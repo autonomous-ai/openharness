@@ -188,14 +188,15 @@ describe('detectApp', () => {
     expect(detectHost({ TERM_PROGRAM: 'Orca', __CFBundleIdentifier: APP_BUNDLES.codex })).toBe('codex')
   })
 
-  // VS Code or the Claude app started from an Orca terminal keeps its TERM_PROGRAM, and on macOS the editor's inherited
-  // bundle id is dropped (ownHints): the word the session gives of where it runs names no Orca terminal.
+  // VS Code or the Claude app started from an Orca terminal keeps its TERM_PROGRAM: the extension's tab is left its word
+  // alone (ownHints), and the Claude app's word names no Orca terminal.
   it("the extension's tab and the Claude app's sessions are never Orca's, though they inherit its TERM_PROGRAM", () => {
-    for (const entrypoint of [EXTENSION_TAB, 'claude-desktop']) {
-      const hints = { TERM_PROGRAM: 'Orca', CLAUDE_CODE_ENTRYPOINT: entrypoint }
-      expect(detectApp(hints)).toBe(UNKNOWN_APP)
-      expect(detectHost(hints)).toBe('terminal')
+    for (const platform of ['darwin', 'linux', 'win32'] as const) {
+      const tab = ownHints({ TERM_PROGRAM: 'Orca', CLAUDE_CODE_ENTRYPOINT: EXTENSION_TAB }, platform)
+      expect([detectApp(tab), detectHost(tab)]).toEqual([UNKNOWN_APP, 'terminal'])
     }
+    const app = { TERM_PROGRAM: 'Orca', CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' }
+    expect([detectApp(app), detectHost(app)]).toEqual([UNKNOWN_APP, 'terminal'])
   })
 
   it("the Claude desktop app's bundle id is claude, read Claude", () => {
@@ -358,7 +359,7 @@ describe('inCmux', () => {
 // `code .` from Terminal: the editor inherits Terminal's bundle id, while its own terminals say TERM_PROGRAM=vscode (V11).
 describe('ownHints', () => {
   it('drops a bundle id an editor inherited from the app it was started from', () => {
-    const hints = ownHints({ TERM_PROGRAM: 'vscode', __CFBundleIdentifier: APP_BUNDLES['terminal-app'] })
+    const hints = ownHints({ TERM_PROGRAM: 'vscode', __CFBundleIdentifier: APP_BUNDLES['terminal-app'] }, 'darwin')
     expect(hints).toEqual({ TERM_PROGRAM: 'vscode' })
     expect(detectApp(hints)).toBe('vscode')
     expect(detectHost(hints)).toBe('vscode')
@@ -367,21 +368,22 @@ describe('ownHints', () => {
   it('keeps an editor\'s own bundle id: Cursor stays Cursor, VS Code stays VS Code', () => {
     const cursor = { TERM_PROGRAM: 'vscode', __CFBundleIdentifier: APP_BUNDLES.cursor }
     const vscode = { TERM_PROGRAM: 'vscode', __CFBundleIdentifier: APP_BUNDLES.vscode }
-    expect(ownHints(cursor)).toEqual(cursor)
-    expect(ownHints(vscode)).toEqual(vscode)
-    expect([detectApp(ownHints(cursor)), detectHost(ownHints(cursor))]).toEqual(['cursor', 'cursor'])
-    expect([detectApp(ownHints(vscode)), detectHost(ownHints(vscode))]).toEqual(['vscode', 'vscode'])
+    expect(ownHints(cursor, 'darwin')).toEqual(cursor)
+    expect(ownHints(vscode, 'darwin')).toEqual(vscode)
+    expect([detectApp(ownHints(cursor, 'darwin')), detectHost(ownHints(cursor, 'darwin'))]).toEqual(['cursor', 'cursor'])
+    expect([detectApp(ownHints(vscode, 'darwin')), detectHost(ownHints(vscode, 'darwin'))]).toEqual(['vscode', 'vscode'])
   })
 
   it('keeps the bundle id of any other terminal', () => {
     const iterm = { TERM_PROGRAM: 'iTerm.app', __CFBundleIdentifier: APP_BUNDLES['terminal-app'] }
-    expect(ownHints(iterm)).toEqual(iterm)
+    expect(ownHints(iterm, 'darwin')).toEqual(iterm)
   })
 
-  // The extension's tab runs with the editor's own environment: Terminal's bundle id, and no TERM_PROGRAM.
-  // Its word names no app, VS Code's forks say it too: the caller's parents name the editor (observed.ts walked).
+  // The extension's tab copies the editor's own environment: an editor started from another terminal carries that
+  // terminal's bundle id, its TERM_PROGRAM and its pane's ids. Its word names no app, VS Code's forks say it too: the
+  // caller's parents name the editor (observed.ts walked).
   it('drops a bundle id the extension\'s tab inherited, and names no app', () => {
-    const hints = ownHints({ __CFBundleIdentifier: APP_BUNDLES['terminal-app'], CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' })
+    const hints = ownHints({ __CFBundleIdentifier: APP_BUNDLES['terminal-app'], CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' }, 'darwin')
     expect(hints).toEqual({ CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' })
     expect(detectApp(hints)).toBe(UNKNOWN_APP)
   })
@@ -389,9 +391,62 @@ describe('ownHints', () => {
   it('keeps an editor\'s own bundle id beside the extension\'s word', () => {
     for (const editor of ['vscode', 'cursor']) {
       const hints = { __CFBundleIdentifier: APP_BUNDLES[editor], CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' }
-      expect(ownHints(hints)).toEqual(hints)
+      expect(ownHints(hints, 'darwin')).toEqual(hints)
       expect(detectApp(hints)).toBe(editor)
     }
+  })
+
+  // `code .` from each of these: the tab's TERM_PROGRAM, and on macOS its bundle id, are the launcher's.
+  it.each([
+    ['iTerm.app', 'iterm'],
+    ['ghostty', 'ghostty'],
+    ['Apple_Terminal', 'terminal-app'],
+    ['WezTerm', 'wezterm'],
+    ['WarpTerminal', 'warp'],
+    ['tmux', undefined],
+  ])('a tab of an editor started from TERM_PROGRAM=%s names no app, on macOS and Linux', (program, launcher) => {
+    for (const platform of ['darwin', 'linux'] as const) {
+      const bundle: Record<string, string> = platform === 'darwin' && launcher ? { __CFBundleIdentifier: APP_BUNDLES[launcher] } : {}
+      const hints = ownHints({ TERM_PROGRAM: program, ...bundle, CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' }, platform)
+      expect(hints).toEqual({ CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' })
+      expect([detectApp(hints), detectHost(hints)]).toEqual([UNKNOWN_APP, UNKNOWN_APP])
+    }
+  })
+
+  // Each family on its own: a pane's ids beside the tab's word are the launching terminal's, never the tab's.
+  it.each([
+    ['tmux', { TMUX_PANE: '%3' }],
+    ['kitty', { KITTY_WINDOW_ID: '1', KITTY_LISTEN_ON: 'unix:/tmp/kitty-1' }],
+    ['Orca', { ORCA_TERMINAL_HANDLE: 'term-1', ORCA_AGENT_SESSION_ID: 'agent-1' }],
+    ['herdr', { HERDR_PANE_ID: 'p1' }],
+    ['Zellij', { ZELLIJ: '0', ZELLIJ_PANE_ID: '1', ZELLIJ_SESSION_NAME: 'work' }],
+    ['WezTerm', { WEZTERM_PANE: '2' }],
+    ['hc', { HC_TERMINAL_ID: 'hc-1' }],
+    ['Rex', { REX_BLOCK: 'b1', REX_SESSION: 's1' }],
+    ['the Claude app', { CLAUDE_CODE_HOST_SESSION_ID: 'local_1' }],
+  ])('a tab of an editor started from a %s pane is not placed by that pane', (_, pane) => {
+    for (const platform of ['darwin', 'linux', 'win32'] as const) {
+      const hints = ownHints({ ...pane, CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' }, platform)
+      expect(hints).toEqual({ CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' })
+      expect([detectApp(hints), detectHost(hints)]).toEqual([UNKNOWN_APP, UNKNOWN_APP])
+    }
+  })
+
+  // On Windows the hook works the tab's bundle id out from VSCODE_PID (notify.mjs lookUpWindowsApp): it names the editor.
+  it('keeps the bundle id the hook found for a tab on Windows, beside an inherited TERM_PROGRAM', () => {
+    for (const editor of ['vscode', 'cursor']) {
+      const hints = ownHints({ TERM_PROGRAM: 'WezTerm', __CFBundleIdentifier: APP_BUNDLES[editor],
+        CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' }, 'win32')
+      expect(hints).toEqual({ __CFBundleIdentifier: APP_BUNDLES[editor], CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' })
+      expect(detectApp(hints)).toBe(editor)
+    }
+  })
+
+  // Claude Code in an editor's own terminal: TERM_PROGRAM=vscode, and a multiplexer started there is its own pane.
+  it('keeps every variable of a session in an editor\'s integrated terminal, on every platform', () => {
+    const hints = { TERM_PROGRAM: 'vscode', TMUX_PANE: '%3', KITTY_WINDOW_ID: '1', KITTY_LISTEN_ON: 'unix:/tmp/kitty-1',
+      ORCA_TERMINAL_HANDLE: 'term-1', ORCA_AGENT_SESSION_ID: 'agent-1' }
+    for (const platform of ['darwin', 'linux', 'win32'] as const) expect(ownHints(hints, platform)).toEqual(hints)
   })
 })
 
@@ -430,6 +485,14 @@ describe('otherProduct', () => {
     expect(otherProduct({ __CFBundleIdentifier: 'com.jetbrains' })).toBe('unlisted')
     expect(otherProduct({})).toBe('unknown')
     expect(otherProduct({ ZELLIJ: '0' })).toBe('unknown')
+  })
+
+  // The hook names Windows Terminal on Windows (notify.mjs lookUpWindowsApp), where it was a hint-less agent before: its
+  // page, host and count stay the unknown app's.
+  it('an agent in Windows Terminal stays the unknown app, and counts as unknown', () => {
+    const hints = { __CFBundleIdentifier: 'com.microsoft.WindowsTerminal' }
+    expect([detectApp(hints), detectHost(hints)]).toEqual([UNKNOWN_APP, UNKNOWN_APP])
+    expect(otherProduct(hints)).toBe('unknown')
   })
 
   it("a hint naming an object's own key is unlisted: hint values are outside text", () => {

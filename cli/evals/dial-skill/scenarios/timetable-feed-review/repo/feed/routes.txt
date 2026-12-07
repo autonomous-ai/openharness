@@ -1,0 +1,3 @@
+route_id,agency_id,route_short_name,route_long_name,route_type
+7,TH,7,Station - Riverside Park via Bridge Road,3
+12,TH,12,Station - Hilltop via Market Street,3

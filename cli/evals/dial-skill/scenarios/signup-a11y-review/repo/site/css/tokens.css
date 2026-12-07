@@ -1,0 +1,30 @@
+/* Colours, type and spacing for every page. Text colours are checked for contrast against --color-bg by npm run a11y. */
+:root {
+  --color-bg: #ffffff;
+  --color-text: #13232f;
+  --color-hint: #9ba6ad;
+  --color-error: #b3261e;
+  --color-link: #0b5f8a;
+  --color-accent: #0b5f8a;
+  --color-on-accent: #ffffff;
+  --color-border: #b8c4cc;
+  --color-focus: #b04f00;
+
+  --font-body: "Source Sans 3", system-ui, sans-serif;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 1rem;
+  --space-4: 2rem;
+  --radius: 6px;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: 1.0625rem/1.5 var(--font-body);
+}
+
+a {
+  color: var(--color-link);
+}

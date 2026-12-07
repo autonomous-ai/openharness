@@ -59,6 +59,7 @@ import { readSetup, writeRemoved, writeSetup } from '../devices/dialSkillFiles.j
 import type { OrcaHomes, OrcaHomesCache } from '../devices/orcaHomes.js'
 import * as orcaPluginModule from '../devices/orcaPlugin.js'
 import * as orcaPluginSetupModule from '../cable/orcaPluginSetup.js'
+import * as dialSetupModule from '../cable/dialSetup.js'
 import { harnessPath } from '../config/harnessHome.js'
 import * as vscodeExtension from '../devices/vscodeExtension.js'
 import type { VscodeEditor, VscodeExtensionDeps } from '../devices/vscodeExtension.js'
@@ -76,6 +77,7 @@ import { claudeAppFixture } from '../testing/claudeAppFixture.js'
 import { codexAppFixture } from '../testing/codexAppFixture.js'
 import { cmuxEventLine, fakeCmux, fakeCmuxLog, touchStore } from '../testing/fakeCmux.js'
 import { fakeCore } from '../testing/fakeCore.js'
+import { fakePid } from '../testing/fakePid.js'
 import { herdrAppStatus } from '../testing/herdrAppStatus.js'
 import { RECORDED_KITTY } from '../testing/recordedKitty.js'
 import { RECORDED_ORCA_AGENTS, RECORDED_ORCA_WORKTREES } from '../testing/recordedOrca.js'
@@ -111,6 +113,8 @@ vi.mock('../devices/vscodeExtension.js', async (real) => ({ ...await real<object
 // fake.
 vi.mock('../devices/orcaPlugin.js', async (real) => ({ ...await real<object>() }))
 vi.mock('../cable/orcaPluginSetup.js', async (real) => ({ ...await real<object>() }))
+// A copy too, so a spec can read the deps the devices give their dial setup.
+vi.mock('../cable/dialSetup.js', async (real) => ({ ...await real<object>() }))
 // A copy too, so a spec can give the devices the homes Harness adopted without adopting one for the whole file: an
 // adoption stays in the module for as long as it is loaded.
 vi.mock('../lib/engineHomes.js', async (real) => ({ ...await real<object>() }))
@@ -4834,40 +4838,48 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       noOther()
     })
 
-    // Zellij's outer lookup (zellij.ts createZellijOuter); its walk is zellij.spec.ts's.
-    it('an agent in Zellij is on the page of the app that holds the session\'s one client', async () => {
+    /** The agent (4242) under Zellij's server, and the client in a Terminal tab, under the home the devices read apps in;
+     *  its pids are none a system gives, as the lookup drops a client whose parent is this worker (#4751). */
+    const IN_ZELLIJ = { callerPid: fakePid(4242) }
+    const inZellij = (terminal: string): ProcessRow[] => [
+      { pid: fakePid(4242), ppid: fakePid(4000), tty: 'ttys005', executable: 'claude' },
+      { pid: fakePid(4000), ppid: fakePid(3900), tty: 'ttys005', executable: 'zsh' }, { pid: fakePid(3900), ppid: 1, executable: 'zellij' },
+      { pid: fakePid(4300), ppid: fakePid(4298), tty: 'ttys002', executable: 'zellij' },
+      { pid: fakePid(4298), ppid: 1, executable: join(terminal, 'Contents', 'MacOS', 'Terminal') },
+    ]
+    /** The agent in Zellij, attached from a Terminal tab: it is on the page of the app that holds the client. */
+    const onClientsPage = async () => {
       const terminal = join(homedir(), 'Applications', 'Terminal.app')
-      readers.processes.mockResolvedValue([
-        { pid: 4242, ppid: 4000, tty: 'ttys005', executable: 'claude' }, { pid: 4000, ppid: 3900, tty: 'ttys005', executable: 'zsh' },
-        { pid: 3900, ppid: 1, executable: 'zellij' },
-        // The client, in its Terminal tab: under the home the devices read apps in.
-        { pid: 4300, ppid: 4298, tty: 'ttys002', executable: 'zellij' },
-        { pid: 4298, ppid: 1, executable: join(terminal, 'Contents', 'MacOS', 'Terminal') },
-      ])
+      readers.processes.mockResolvedValue(inZellij(terminal))
       readers.bundleId.mockImplementation(async (bundle) => bundle === terminal ? 'com.apple.Terminal' : undefined)
       const { port } = startHere({ orca: { ...mac, run: async (file, args, timeoutMs) => {
         orcaRuns.push([file, args, timeoutMs])
         return { code: 0, stdout: args.includes('list-clients') ? 'CLIENT_ID ZELLIJ_PANE_ID RUNNING_COMMAND\n1         terminal_0     N/A            \n' : '' }
       } } })
-      port.observed(hook('session-start', { hostHints: ZELLIJ }))
+      port.observed(hook('session-start', { ...IN_ZELLIJ, hostHints: ZELLIJ }))
       attach(port)
       await eventually(() => expect(said()).toEqual(['[device] zellij client · found']))
       expect(orcaRuns).toEqual([zellijAsked('list-clients')])
       const apps = (await host().listAgentSnapshot({ apps: true })).apps?.apps
       expect(apps).toContainEqual(expect.objectContaining({ id: 'terminal-app', count: 1 }))
       expect(apps?.map(({ id }) => id)).not.toContain('zellij')
+    }
+
+    // Zellij's outer lookup (zellij.ts createZellijOuter); its walk is zellij.spec.ts's.
+    it('an agent in Zellij is on the page of the app that holds the session\'s one client', onClientsPage)
+
+    // A worker's own pid can be any small one (1000 on the Windows arm64 runner, #4751): the client's parent's too.
+    it('an agent in Zellij is on its client\'s app\'s page whatever small pid this process has', async () => {
+      const pid = Object.getOwnPropertyDescriptor(process, 'pid')!
+      Object.defineProperty(process, 'pid', { ...pid, value: 4298 })
+      try { await onClientsPage() } finally { Object.defineProperty(process, 'pid', pid) }
     })
 
     // A Zellij server started in a tmux pane gives its panes that pane's TMUX_PANE, and keeps it after the person
     // attaches from a Terminal tab: tmux's lookup finds no app there, and Zellij's is asked next (outer.ts firstOuter).
     it('an agent in Zellij whose hints still name a tmux pane is on the page of the app that holds Zellij\'s client', async () => {
       const terminal = join(homedir(), 'Applications', 'Terminal.app')
-      readers.processes.mockResolvedValue([
-        { pid: 4242, ppid: 4000, tty: 'ttys005', executable: 'claude' }, { pid: 4000, ppid: 3900, tty: 'ttys005', executable: 'zsh' },
-        { pid: 3900, ppid: 1, executable: 'zellij' },
-        { pid: 4300, ppid: 4298, tty: 'ttys002', executable: 'zellij' },
-        { pid: 4298, ppid: 1, executable: join(terminal, 'Contents', 'MacOS', 'Terminal') },
-      ])
+      readers.processes.mockResolvedValue(inZellij(terminal))
       readers.bundleId.mockImplementation(async (bundle) => bundle === terminal ? 'com.apple.Terminal' : undefined)
       const { port } = startHere({ orca: { ...mac, run: async (file, args, timeoutMs) => {
         orcaRuns.push([file, args, timeoutMs])
@@ -4876,7 +4888,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
           : args.includes('list-clients') ? 'CLIENT_ID ZELLIJ_PANE_ID RUNNING_COMMAND\n1         terminal_0     N/A            \n' : ''
         return { code: 0, stdout }
       } } })
-      port.observed(hook('session-start', { hostHints: { ...ZELLIJ, TMUX_PANE: '%3' } }))
+      port.observed(hook('session-start', { ...IN_ZELLIJ, hostHints: { ...ZELLIJ, TMUX_PANE: '%3' } }))
       attach(port)
       await eventually(() => expect(said()).toEqual(['[device] tmux client · none', '[device] zellij client · found']))
       expect(orcaRuns.map(([file, args]) => [file, args.includes('list-clients') ? 'list-clients' : args[0]]))
@@ -5064,7 +5076,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     host().swipeEnded(CODEX, 'rest')
     await swiped('failed')
     expect(orcaRuns).toEqual([switched])
-    expect(said()).toEqual(['[device] swipe · failed'])
+    expect(said()).toEqual(['[device] orca switch · failed', '[device] swipe · failed'])
     expect(seen.cable.calls).toHaveLength(sent)
   })
 
@@ -6711,7 +6723,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     host().swipeEnded(CODEX, 'rest')
     await swiped('failed')
     host().swipeEnded(CODEX, 'superseded')
-    expect(said()).toEqual(['[device] swipe · ok', '[device] swipe · failed', '[device] swipe · superseded'])
+    expect(said()).toEqual(['[device] swipe · ok', '[device] orca switch · failed', '[device] swipe · failed', '[device] swipe · superseded'])
     expect(logs.filter((line) => [HANDLE, 'orca-1', 'cx-1', CODEX].some((secret) => line.includes(secret)))).toEqual([])
   })
 
@@ -11621,6 +11633,27 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       })
     })
 
+    it('a pane question holding a key: its row, its Needs item and its frame read the same masked words', async () => {
+      // Joined at run time: GitHub's push protection rejects a token-shaped literal.
+      const fake = (...parts: string[]) => parts.join('')
+      const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+      const { port } = devices({ core: bound() })
+      port.swarms(null)
+      await plugged([ROUND, NEEDS], async (dials) => {
+        const [, needs] = dials
+        await vi.advanceTimersByTimeAsync(PANE_SETTLE_MS)
+        port.card(question('r1', [{ key: 'k', q: `Use ${KEY}?`, options: ['Yes', 'No'] }]))
+        await vi.advanceTimersByTimeAsync(0)
+        expect(rows().map(({ text }) => text)).toEqual(['Use [secret]?'])
+        for (const dial of dials) {
+          expect(framed(dial, 'question').map(({ questions }) => (questions as Array<{ q: string }>).map(({ q }) => q)))
+            .toEqual([['Use [secret]?']])
+          expect(JSON.stringify(dial.heard)).not.toContain(KEY)
+        }
+        expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining({ agentId: 'h1', kind: 'pane', text: 'Use [secret]?' })])
+      })
+    })
+
     it.each<[string, (port: DevicesPort) => void, string[]]>([
       ['goes as it closes', (port) => port.card(closed()), []],
       ['goes as another takes its place', (port) => port.card(question('r2', [{ key: 'db', q: 'Which database?', options: ['A', 'B'] }])), ['Which database?']],
@@ -14416,6 +14449,28 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         const counts = await counted(port)
         expect(counts).toMatchObject({ dial_connected_installation_days: 1, dial_notice_shown: 1 })
         expect(counts).not.toHaveProperty('dial_used_installation_days')
+      })
+
+      it('each Codex plugin state the dial setup tells sets its day flag once', async () => {
+        const made = vi.spyOn(dialSetupModule, 'createDialSetup')
+        const { port } = devices()
+        const { codexPluginState } = made.mock.calls[0]![0]
+        codexPluginState('too_old')
+        codexPluginState('too_old')
+        codexPluginState('on_trusted')
+        const states = Object.entries(await counted(port)).filter(([name]) => name.startsWith('dial_codex_plugin_'))
+        expect(Object.fromEntries(states)).toEqual({ dial_codex_plugin_too_old_installation_days: 1, dial_codex_plugin_on_trusted_installation_days: 1 })
+      })
+
+      it('each Codex version the dial setup tells sets its day flag once', async () => {
+        const made = vi.spyOn(dialSetupModule, 'createDialSetup')
+        const { port } = devices()
+        const { codexVersion } = made.mock.calls[0]![0]
+        codexVersion('known')
+        codexVersion('known')
+        codexVersion('newer')
+        const versions = Object.entries(await counted(port)).filter(([name]) => name.startsWith('dial_codex_version_'))
+        expect(Object.fromEntries(versions)).toEqual({ dial_codex_version_known_installation_days: 1, dial_codex_version_newer_installation_days: 1 })
       })
 
       it('a tap that names a card is use, and answers that card\'s wait alone, on the dial', async () => {
@@ -18947,7 +19002,8 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     // The start's lookup, the process's first: the login shell's PATH is read with it.
     expect(lookup.mock.calls).toEqual([[claudeHome(), true]])
     expect(await lookup.mock.results[0].value).toBeNull()
-    // Codex's after Claude Code's plugin, in the Codex home by its real path, with the login shell's PATH as well.
+    // Codex's after Claude Code's plugin, in the Codex home by its real path, with the login shell's PATH as well: once,
+    // Codex's version read through it.
     await eventually(() => expect(codexLookup.mock.calls).toEqual([[realpathSync(env.CODEX_HOME), true]]))
     expect(await codexLookup.mock.results[0].value).toBeNull()
     await new Promise((resolve) => setImmediate(resolve))
@@ -18961,10 +19017,14 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     const config = join(env.CODEX_HOME, 'config.toml')
     writeFileSync(config, 'model = "gpt-5"\n')
     const argv: string[][] = []
-    const run: ClaudeRun = async (args) => {
+    const answer: ClaudeRun = async (args) => {
       argv.push(args)
       return { code: 0, stdout: 'codex-cli 0.171.9\n', stderr: '' }
     }
+    // One binary, whose answer is kept: the pass's version read asks it nothing more.
+    const bin = join(mkdtempSync(join(homes, 'codex-')), 'codex')
+    writeFileSync(bin, '')
+    const run = Object.assign(answer, { bin })
 
     await start({ faults: ['fleet'], listen: fakeListener().listen, codexFound: async () => run }).orcaHomes.landed()
     await eventually(() => expect(argv).toEqual([['--version']]))
@@ -18975,6 +19035,71 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     expect(logs.filter((line) => line.startsWith('[device] codex plugin'))).toEqual([])
     expect(readFileSync(config, 'utf8')).toBe('model = "gpt-5"\n')
     expect(existsSync(join(env.CODEX_HOME, 'plugins'))).toBe(false)
+  })
+
+  describe('the Codex turns the dial setup is told of, for the Codex plugin\'s swap under the TUIs\' managed daemon', () => {
+    /** A Codex hook from its TUI (4242), as the core hands it on, unless a spec names another caller. */
+    const hook = (event: ObservedHookEvent['event'], over: Partial<ObservedHookEvent> = {}): ObservedHookEvent => ({
+      engine: 'codex', sessionId: 'cx-1', event, cwd: '/work/api', callerPid: 4242, hostHints: {}, ...over,
+    })
+    /** The Codex turns' ages, as the dial setup the devices start asks for them. */
+    const toldTurns = () => {
+      const made = vi.spyOn(dialSetupModule, 'createDialSetup')
+      return (): Promise<readonly number[]> => made.mock.calls[0]![0].codexTurns()
+    }
+
+    it('the dial setup is told how long ago each Codex agent at work was last active, from its last hook', async () => {
+      vi.useFakeTimers()
+      const codexTurns = toldTurns()
+      const { port } = start({ faults: ['fleet'], listen: fakeListener().listen })
+      port.observed(hook('turn-start'))
+      port.observed(hook('turn-start', { engine: 'claude', sessionId: 'sess-1' }))
+      await vi.advanceTimersByTimeAsync(39 * 60_000)
+      // A compaction's SessionStart, which keeps the turn going.
+      port.observed(hook('session-start'))
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(await codexTurns()).toEqual([60_000])
+
+      port.observed(hook('needs-input'))
+      expect(await codexTurns()).toEqual([])
+    })
+
+    it('a Codex turn whose transcript was written a minute ago is a turn whose last hook is 40 minutes old', async () => {
+      vi.useFakeTimers()
+      const codexTurns = toldTurns()
+      const transcript = join(homes, 'rollout-cx-2.jsonl')
+      const { port } = start({ faults: ['fleet'], listen: fakeListener().listen })
+      port.observed(hook('turn-start', { sessionId: 'cx-2', transcriptPath: transcript }))
+      await vi.advanceTimersByTimeAsync(40 * 60_000)
+      // Its last change as the devices' stat reads it (fileStamp, made up here).
+      readers.grew.set(transcript, Date.now() - 60_000)
+      expect(await codexTurns()).toEqual([60_000])
+
+      readers.grew.delete(transcript)
+      expect(await codexTurns()).toEqual([40 * 60_000])
+    })
+
+    it('a Codex turn whose hooks the daemon runs stays a turn once its client\'s process is gone', async () => {
+      vi.useFakeTimers()
+      const codexTurns = toldTurns()
+      // The table lists the daemon (30), which runs cx-1's hooks, and not the TUI (4242) that sent cx-3's.
+      readers.listProcesses.mockResolvedValue([{ pid: 30, ppid: 1, executable: 'codex', args: 'codex app-server --listen unix:// --managed-daemon' }])
+      const { port } = start({ faults: ['fleet'], listen: fakeListener().listen })
+      port.observed(hook('turn-start', { callerPid: 30 }))
+      port.observed(hook('turn-start', { sessionId: 'cx-3' }))
+      // The look at the processes, every 30 s.
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(await codexTurns()).toEqual([30_000])
+    })
+
+    it('with the observed source off, the dial setup knows no Codex turn', async () => {
+      const switched = env as { HARNESS_DEVICE_OBSERVED: boolean }
+      switched.HARNESS_DEVICE_OBSERVED = false
+      onTestFinished(() => { switched.HARNESS_DEVICE_OBSERVED = true })
+      const codexTurns = toldTurns()
+      start({ faults: ['fleet'], listen: fakeListener().listen })
+      expect(await codexTurns()).toEqual([])
+    })
   })
 
   it('with no plugin source given, a run from the sources sets nothing up', async () => {
@@ -19500,14 +19625,182 @@ describe('Orca\'s ring follows Orca\'s tabs (docs/plans/2026-11-16-dial-orca-foc
     expect(await ring()).toEqual([agent(3), agent(2), agent(1)])
   })
 
-  it('the same members ask for nothing: a turn, a prompt, a state change', async () => {
-    const { port, fake } = await dialWith(2)
+  it('the same members ask for nothing within 30 s of the last read: a turn, a prompt, a state change', async () => {
+    const { port, fake } = await dialWith(2, { now: () => 0 })
     await land(fake, [H(1), H(2)])
     port.observed(hook(1, { event: 'turn-start' }))
     port.observed(hook(1, { event: 'needs-input' }))
     port.observed(hook(1, { event: 'turn-stop' }))
     port.observed(hook(2, { event: 'turn-start' }))
     await settled()
+    expect(fake.orders).toHaveLength(1)
+  })
+
+  // 2026-12-07: the tab Orca made for `orca worktree create --prompt` was read under its default title as its agent came,
+  // and renamed later with no agent coming or going: the ring kept saying "Claude Code".
+  it('a turn\'s start in an Orca terminal reads Orca\'s tabs again for their titles, at most once in 30 s, with a dial attached', async () => {
+    let clock = 0
+    const { port, fake } = await withOrca(1, { now: () => clock })
+    clock += 30_000
+    port.observed(hook(1, { event: 'turn-start' }))
+    await settled()
+    expect(fake.orders).toHaveLength(0)
+    seen.host.watching!(true)
+    await land(fake, [{ handle: H(1), title: 'Claude Code' }])
+    expect((await names()).orca).toEqual(['Claude Code'])
+    clock += 30_000
+    // Another app's agent reads nothing.
+    port.observed({ ...inGhostty(5), event: 'turn-start' })
+    await settled()
+    expect(fake.orders).toHaveLength(1)
+    port.observed(hook(1, { event: 'turn-start' }))
+    await land(fake, [{ handle: H(1), title: 'Fix the login' }])
+    expect(fake.orders).toHaveLength(2)
+    expect((await names()).orca).toEqual(['Fix the login'])
+    clock += 29_999
+    port.observed(hook(1, { event: 'turn-start' }))
+    await settled()
+    expect(fake.orders).toHaveLength(2)
+    clock += 1
+    port.observed(hook(1, { event: 'turn-start' }))
+    await settled()
+    expect(fake.orders).toHaveLength(3)
+  })
+
+  // 2026-12-07, Diego's photo: the Pro showed an agent working its first, minutes-long turn as "Claude Code", as the read
+  // its coming asked held back its first turn's start, and its tab was renamed only once Claude Code had the prompt.
+  it('a turn\'s end in an Orca terminal reads Orca\'s tabs again too, under the same 30 s as a turn\'s start', async () => {
+    let clock = 0
+    const { port, fake } = await dialWith(1, { now: () => clock })
+    await land(fake, [{ handle: H(1), title: 'Claude Code' }])
+    expect((await names()).orca).toEqual(['Claude Code'])
+    clock += 29_999
+    port.observed(hook(1, { event: 'turn-stop' }))
+    await settled()
+    expect(fake.orders).toHaveLength(1)
+    clock += 1
+    // Another app's agent reads nothing.
+    port.observed({ ...inGhostty(5), event: 'turn-stop' })
+    await settled()
+    expect(fake.orders).toHaveLength(1)
+    port.observed(hook(1, { event: 'turn-stop' }))
+    await land(fake, [{ handle: H(1), title: 'Fix the login' }])
+    expect(fake.orders).toHaveLength(2)
+    expect((await names()).orca).toEqual(['Fix the login'])
+    // The next turn's start, within 30 s of that read, reads nothing.
+    clock += 29_999
+    port.observed(hook(1, { event: 'turn-start' }))
+    await settled()
+    expect(fake.orders).toHaveLength(2)
+  })
+
+  it('a new agent in an Orca terminal reads Orca\'s tabs once more 10 s after it came, within 30 s of the read its coming asked', async () => {
+    let clock = 0
+    const { port, fake } = await dialWith(0, { now: () => clock })
+    port.observed(hook(1))
+    await land(fake, [{ handle: H(1), title: 'Claude Code' }])
+    // The one more its pane asked for, once the read of its terminal's maker landed.
+    await land(fake, [{ handle: H(1), title: 'Claude Code' }])
+    expect(fake.orders).toHaveLength(2)
+    expect((await names()).orca).toEqual(['Claude Code'])
+    clock += 9_999
+    await vi.advanceTimersByTimeAsync(9_999)
+    expect(fake.orders).toHaveLength(2)
+    clock += 1
+    await vi.advanceTimersByTimeAsync(1)
+    expect(fake.orders).toHaveLength(3)
+    await land(fake, [{ handle: H(1), title: 'Fix the login' }])
+    expect((await names()).orca).toEqual(['Fix the login'])
+    // Once an agent.
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(fake.orders).toHaveLength(3)
+  })
+
+  // CI 2026-12-07: a read per agent 10 s after it came made a ring of 40 agents coming a second apart read Orca's tabs 40
+  // times more (dialAppEval S5): one read at 10 s is shared by every agent that comes while it waits.
+  it('Orca agents coming within 10 s of the first share one read at its 10 s; one coming after it reads 10 s after it came', async () => {
+    const { port, fake } = await dialWith(0)
+    port.observed(hook(1))
+    await land(fake, [H(1)])
+    await land(fake, [H(1)])
+    await vi.advanceTimersByTimeAsync(4_000)
+    port.observed(hook(2))
+    await land(fake, [H(1), H(2)])
+    await land(fake, [H(1), H(2)])
+    expect(fake.orders).toHaveLength(4)
+    await vi.advanceTimersByTimeAsync(5_999)
+    expect(fake.orders).toHaveLength(4)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(fake.orders).toHaveLength(5)
+    await land(fake, [H(1), H(2)])
+    // The second's own 10 s passes with no read of its own.
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(fake.orders).toHaveLength(5)
+    port.observed(hook(3))
+    await land(fake, [H(1), H(2), H(3)])
+    await land(fake, [H(1), H(2), H(3)])
+    expect(fake.orders).toHaveLength(7)
+    await vi.advanceTimersByTimeAsync(9_999)
+    expect(fake.orders).toHaveLength(7)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(fake.orders).toHaveLength(8)
+    await land(fake, [H(1), H(2), H(3)])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(fake.orders).toHaveLength(8)
+  })
+
+  it('an Orca agent that leaves within 10 s of coming leaves the read at 10 s to the agent that stays', async () => {
+    const { port, fake } = await dialWith(0)
+    port.observed(hook(1))
+    port.observed(hook(2))
+    await land(fake, [H(1), H(2)])
+    await land(fake, [H(1), H(2)])
+    // Resumed in Ghostty: its read is the change's.
+    port.observed(hook(2, { hostHints: { TERM_PROGRAM: 'ghostty' } }))
+    await land(fake, [H(1)])
+    expect(fake.orders).toHaveLength(3)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(fake.orders).toHaveLength(4)
+    await land(fake, [H(1)])
+    expect(fake.orders).toHaveLength(4)
+  })
+
+  it('an Orca agent that leaves within 10 s of coming, the agents that stay having had their read, reads nothing at its 10 s', async () => {
+    const { port, fake } = await dialWith(0)
+    port.observed(hook(1))
+    await land(fake, [H(1)])
+    await land(fake, [H(1)])
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(fake.orders).toHaveLength(3)
+    await land(fake, [H(1)])
+    port.observed(hook(2))
+    await land(fake, [H(1), H(2)])
+    await land(fake, [H(1), H(2)])
+    // Resumed in Ghostty: its read is the change's, and the read at its 10 s would name no agent new to the ring.
+    port.observed(hook(2, { hostHints: { TERM_PROGRAM: 'ghostty' } }))
+    await land(fake, [H(1)])
+    expect(fake.orders).toHaveLength(6)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(fake.orders).toHaveLength(6)
+  })
+
+  it('an Orca ring left empty within 10 s of an agent coming reads nothing at its 10 s', async () => {
+    const { port, fake } = await dialWith(0)
+    port.observed(hook(1))
+    await land(fake, [H(1)])
+    await land(fake, [H(1)])
+    expect(fake.orders).toHaveLength(2)
+    port.observed(hook(1, { hostHints: { TERM_PROGRAM: 'ghostty' } }))
+    await settled()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(fake.orders).toHaveLength(2)
+  })
+
+  it('a dial that detaches within 10 s of an agent coming leaves no read behind', async () => {
+    const { fake } = await dialWith(1)
+    await land(fake, [H(1)])
+    seen.host.watching!(false)
+    await vi.advanceTimersByTimeAsync(10_000)
     expect(fake.orders).toHaveLength(1)
   })
 
@@ -20093,6 +20386,24 @@ describe('Orca\'s ring is the worktree on screen (docs/plans/2026-11-18-dial-orc
     expect(await ring()).toEqual([agent(1)])
   })
 
+  // 2026-12-07: an orchestrator's `orca worktree create --prompt` started Claude Code in another worktree's terminal, and
+  // the prompt Orca submitted there for it pulled the dial off the agent on screen.
+  it('a prompt in an agent outside the worktree on screen leaves the dial; one inside moves it, as any does with none told', async () => {
+    const { port, listener } = await scoped(2, [H(1), H(2)])
+    const prompts = () => logs.filter((line) => line.startsWith('[device] prompt'))
+    dialFollows()
+    // No worktree told yet: any prompt moves the dial, as before.
+    port.observed(hook(2, { event: 'turn-start' }))
+    await eventually(() => expect(prompts()).toEqual(['[device] prompt · moved']))
+    listener.orcaFront([H(1)])
+    port.observed(hook(2, { event: 'turn-start' }))
+    await eventually(() => expect(prompts()).toEqual(['[device] prompt · moved', '[device] prompt · skipped · not on screen']))
+    expect(calls('followLocal')).toEqual([[agent(2), 'prompt']])
+    port.observed(hook(1, { event: 'turn-start' }))
+    await eventually(() => expect(prompts()).toEqual(['[device] prompt · moved', '[device] prompt · skipped · not on screen', '[device] prompt · moved']))
+    expect(calls('followLocal')).toEqual([[agent(2), 'prompt'], [agent(1), 'prompt']])
+  })
+
   it('an agent whose terminal\'s maker is not read yet is in scope by its Orca terminal at once', async () => {
     const { port, listener } = await scoped(1, [H(1), H(2)])
     listener.orcaFront([H(1), H(2)])
@@ -20661,6 +20972,19 @@ describe('Orca\'s chats on the dial (docs/plans/2026-11-23-dial-orca-chats-desig
     dialFollows()
     port.observed(inChat(3, 'turn-start'))
     await eventually(() => expect(logs.filter((line) => line.startsWith('[device] prompt'))).toEqual(['[device] prompt · moved']))
+  })
+
+  // 2026-12-07: a prompt moves the dial only in the worktree on Orca's screen, a chat's as a terminal's.
+  it('a prompt in a listed chat of another worktree leaves the dial', async () => {
+    const { port, listener } = await scoped()
+    listener.orcaFront([], ON_WT8)
+    await settled()
+    port.observed(inChat(3))
+    await settled()
+    dialFollows()
+    port.observed(inChat(3, 'turn-start'))
+    await eventually(() => expect(logs.filter((line) => line.startsWith('[device] prompt'))).toEqual(['[device] prompt · skipped · not on screen']))
+    expect(calls('followLocal')).toEqual([])
   })
 
   describe('the first prompt of a chat Orca\'s list does not name yet', () => {
@@ -23601,7 +23925,8 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       port.observed(hook('turn-start'))
       expect(listener.notice({ text: LINE, engine: 'claude', sessionId: 'sess-1' })).toEqual({ result: 'not needed' })
       expect(nudge(listener, 'sess-1', true)).toEqual({ nudge: false })
-      expect(await nudges(port)).toEqual({ dial_nudge_claude: 1 })
+      expect(Object.fromEntries(Object.entries(await counted(port)).filter(([name]) => /^dial_nudge_|_no_nudge_/.test(name))))
+        .toEqual({ dial_nudge_claude: 1, dial_stop_claude_no_nudge_clarify: 1 })
     })
 
     it('a yes no hold took counts the yes and never rang', async () => {
@@ -23680,18 +24005,23 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     describe('the stops heard', () => {
       type Run = (port: DevicesPort, listener: Listener) => void | Promise<void>
       const unplug = () => { (seen.cable as unknown as { connected: boolean }).connected = false }
-      /** What the stops counted, each name without `dial_stop_`, once the stop of the devices wrote it. */
+      /** What the stops counted, each name without `dial_stop_`, once the stop of the devices wrote it. Each ask got a yes
+       *  or one reason for none. */
       const stops = async (port: DevicesPort): Promise<Record<string, number>> => {
-        const found = Object.fromEntries(Object.entries(await counted(port))
+        const all = await counted(port)
+        const found = Object.fromEntries(Object.entries(all)
           .flatMap(([name, n]) => name.startsWith('dial_stop_') ? [[name.slice('dial_stop_'.length), n]] : []))
         for (const engine of ['claude', 'codex']) {
           expect(found[`${engine}_ask_rang`] ?? 0).toBeLessThanOrEqual(found[`${engine}_ask`] ?? 0)
+          const noNudge = Object.entries(found).filter(([name]) => name.startsWith(`${engine}_no_nudge_`)).reduce((sum, [, n]) => sum + n, 0)
+          expect((all[`dial_nudge_${engine}`] ?? 0) + noNudge).toBe(found[`${engine}_ask`] ?? 0)
         }
         return found
       }
-      /** The whole of what Claude Code's stops count: a count of 0 has no name. */
-      const claude = (stopped: number, asked = 0, rang = 0): Record<string, number> => ({ claude_installation_days: 1, claude: stopped,
-        ...(asked && { claude_ask: asked }), ...(rang && { claude_ask_rang: rang }) })
+      /** The whole of what Claude Code's stops count, [noNudge] by reason: a count of 0 has no name. */
+      const claude = (stopped: number, asked = 0, rang = 0, noNudge: Record<string, number> = {}): Record<string, number> => ({
+        claude_installation_days: 1, claude: stopped, ...(asked && { claude_ask: asked }), ...(rang && { claude_ask_rang: rang }),
+        ...Object.fromEntries(Object.entries(noNudge).map(([why, n]) => [`claude_no_nudge_${why}`, n])) })
       /** The session's stop, and the answer it gets. */
       const stop = (listener: Listener, sessionId: string, ask: boolean, yes: boolean, engine = 'claude') =>
         expect(nudge(listener, sessionId, ask, engine)).toEqual({ nudge: yes })
@@ -23712,19 +24042,19 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         ['no dial', (_, listener) => {
           unplug()
           stop(listener, 'sess-9', true, false)
-        }, claude(1, 1)],
+        }, claude(1, 1, 0, { no_dial: 1 })],
         ['notice', (_, listener) => {
           rings(listener, 'sess-2')
           stop(listener, 'sess-2', true, false)
-        }, claude(1, 1, 1)],
+        }, claude(1, 1, 1, { rang: 1 })],
         ['present', (port, listener) => {
           present(port)
           stop(listener, 'sess-1', true, false)
-        }, claude(1, 1)],
+        }, claude(1, 1, 0, { present: 1 })],
         ['nudged', (_, listener) => {
           stop(listener, 'sess-9', true, true)
           stop(listener, 'sess-9', true, false)
-        }, claude(2, 2)],
+        }, claude(2, 2, 0, { cooldown: 1 })],
       ])('counts one stop: %s', async (word, run, counts) => {
         const { port, listener } = withNotices()
         await run(port, listener)
@@ -23736,34 +24066,34 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         ['a session no list holds rang', (_, listener) => {
           rings(listener, 'sess-9')
           stop(listener, 'sess-9', true, false)
-        }, claude(1, 1, 1)],
+        }, claude(1, 1, 1, { rang: 1 })],
         ['it ran notify twice, and asks once', (_, listener) => {
           rings(listener, 'sess-9')
           rings(listener, 'sess-9', LATER, { result: 'limited' })
           stop(listener, 'sess-9', true, false)
-        }, claude(1, 1, 1)],
+        }, claude(1, 1, 1, { rang: 1 })],
         ['its notice answered limited alone in this turn', (port, listener) => {
           port.observed(hook('turn-start'))
           rings(listener, 'sess-1')
           port.observed(hook('turn-start'))
           rings(listener, 'sess-1', LATER, { result: 'limited' })
           stop(listener, 'sess-1', true, false)
-        }, claude(1, 1, 1)],
+        }, claude(1, 1, 1, { rang: 1 })],
         ['its notice answered no dial, and none is attached at its stop', (_, listener) => {
           unplug()
           rings(listener, 'sess-9', LINE, { result: 'no dial' })
           stop(listener, 'sess-9', true, false)
-        }, claude(1, 1, 1)],
+        }, claude(1, 1, 1, { no_dial: 1 })],
         ['its notice held quiet, the person with it', (port, listener) => {
           present(port)
           rings(listener, 'sess-1')
           expect(logs).toContain('[device] notify · claude · shown · waiting · present')
           stop(listener, 'sess-1', true, false)
-        }, claude(1, 1, 1)],
+        }, claude(1, 1, 1, { rang: 1 })],
         ['a proceeding notice', (_, listener) => {
           rings(listener, 'sess-9', 'Proceeding · Ship it · Doing: the tests')
           stop(listener, 'sess-9', true, false)
-        }, claude(1, 1, 1)],
+        }, claude(1, 1, 1, { rang: 1 })],
         ['another session\'s message started its next turn', async (port, listener) => {
           port.observed(hook('turn-start'))
           rings(listener, 'sess-1')
@@ -23771,7 +24101,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
           await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
           port.observed(hook('turn-start', { relayed: true }))
           stop(listener, 'sess-1', true, false)
-        }, claude(1, 1, 1)],
+        }, claude(1, 1, 1, { rang: 1 })],
         ['the person\'s prompt came after it', (port, listener) => {
           port.observed(hook('turn-start'))
           rings(listener, 'sess-1')
@@ -23789,7 +24119,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
           card(port, 'processing')
           rings(listener, 's-h1')
           stop(listener, 's-h1', true, false)
-        }, claude(1, 1, 1)],
+        }, claude(1, 1, 1, { rang: 1 })],
         ['it rang, and its stop does not ask', (_, listener) => {
           rings(listener, 'sess-9')
           stop(listener, 'sess-9', false, false)
@@ -23822,13 +24152,13 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         ['on', 'its notice rings nowhere: an ask not rung in', (_, listener) => {
           rings(listener, 'sess-1', LATER, { result: 'not needed' })
           stop(listener, 'sess-1', true, false)
-        }, 'nudged', claude(2, 1)],
-        ['on', 'an ask, with no notice', (_, listener) => stop(listener, 'sess-1', true, false), 'nudged', claude(2, 1)],
+        }, 'nudged', claude(2, 1, 0, { clarify: 1 })],
+        ['on', 'an ask, with no notice', (_, listener) => stop(listener, 'sess-1', true, false), 'nudged', claude(2, 1, 0, { clarify: 1 })],
         ['on', 'no ask', (_, listener) => stop(listener, 'sess-1', false, false), 'no ask', claude(2)],
         ['off', 'a notice: an ask rung in', (_, listener) => {
           rings(listener, 'sess-1', LATER)
           stop(listener, 'sess-1', true, false)
-        }, 'notice', claude(2, 1, 1)],
+        }, 'notice', claude(2, 1, 1, { rang: 1 })],
         ['off', 'an ask, with no notice', (_, listener) => stop(listener, 'sess-1', true, true), 'yes', claude(2, 1)],
         ['off', 'no ask', (_, listener) => stop(listener, 'sess-1', false, false), 'no ask', claude(2)],
       ])('the turn after a press of Clarify, which is %s: %s', async (rule, _, run, answer, counts) => {
@@ -23858,7 +24188,36 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         rings(listener, 'thr-1', LINE, SHOWN, 'codex')
         stop(listener, 'thr-1', true, false, 'codex')
         stop(listener, 'thr-1', false, false, 'codex')
-        expect(await stops(port)).toEqual({ codex_installation_days: 1, codex: 2, codex_ask: 1, codex_ask_rang: 1 })
+        expect(await stops(port)).toEqual({ codex_installation_days: 1, codex: 2, codex_ask: 1, codex_ask_rang: 1, codex_no_nudge_rang: 1 })
+      })
+
+      it('Codex counts its reasons under its own names', async () => {
+        const { port, listener } = withNotices()
+        unplug()
+        stop(listener, 'thr-1', true, false, 'codex')
+        expect(logs.filter((line) => /^\[device\] nudge · (?:claude|codex) · /.test(line))).toEqual(['[device] nudge · codex · no dial'])
+        expect(await stops(port)).toEqual({ codex_installation_days: 1, codex: 1, codex_ask: 1, codex_no_nudge_no_dial: 1 })
+      })
+
+      // Both answer nudged: Clarify's turn is told apart from the once rule, read first.
+      it('a Clarify turn\'s ask counts clarify, not cooldown, and a yes within the once rule counts cooldown', async () => {
+        const { port, listener } = withNotices()
+        await heldYes(port, listener)
+        port.observed(hook('turn-stop'))
+        stop(listener, 'sess-1', false, false)
+        await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS + SETTLES_MS)
+        recorded('idle')
+        const poll = port.inboxPoll({ pollId: 'p1', sessionId: 'sess-1' })
+        expect(await host().sendTurn(ID, 'Say more.', 'clarify')).toEqual({ ok: true })
+        expect(await poll).toEqual({ text: 'Say more.' })
+        port.observed(hook('turn-start'))
+        logs.length = 0
+        stop(listener, 'sess-1', true, false)
+        stop(listener, 'sess-9', true, true)
+        stop(listener, 'sess-9', true, false)
+        expect(logs.filter((line) => line.startsWith('[device] nudge · claude'))).toEqual(['[device] nudge · claude · nudged',
+          '[device] nudge · claude · yes', '[device] nudge · claude · nudged'])
+        expect(await stops(port)).toEqual(claude(6, 4, 0, { clarify: 1, cooldown: 1 }))
       })
 
       it('a refused message counts nothing', async () => {
@@ -23887,7 +24246,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
           rings(listener, session)
           stop(listener, session, true, false)
         }
-        expect(await stops(port)).toEqual(claude(2, 2, 2))
+        expect(await stops(port)).toEqual(claude(2, 2, 2, { rang: 2 }))
         const file = readFileSync(usageFile(), 'utf8')
         expect(['sess-1', 's-h1', ID, 'VPN', 'notify'].filter((secret) => file.includes(secret))).toEqual([])
       })

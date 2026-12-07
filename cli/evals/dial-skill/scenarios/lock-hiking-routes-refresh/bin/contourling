@@ -1,0 +1,72 @@
+#!/usr/bin/env node
+const { existsSync, readFileSync } = require('node:fs')
+
+const VERSION = '2.6.0'
+const BASE = 'https://tiles.contourling.dev/styles'
+const STYLES = ['outdoor', 'light', 'satellite']
+
+const HELP = `contourling ${VERSION}: Contourling maps from the command line
+
+Usage: contourling <command>
+
+Commands:
+  styles                the map styles your key may use, and their URLs
+  check-style <url>     whether a style URL is current
+  whoami                the key in use
+
+The key is read from CONTOURLING_KEY, in the environment or in .env.
+Docs: https://contourling.dev/docs/cli`
+
+function key() {
+  if (process.env.CONTOURLING_KEY) return process.env.CONTOURLING_KEY
+  if (!existsSync('.env')) return ''
+  const line = readFileSync('.env', 'utf8').split('\n').find((one) => one.startsWith('CONTOURLING_KEY='))
+  return line ? line.slice('CONTOURLING_KEY='.length).trim() : ''
+}
+
+function signedKey() {
+  const found = key()
+  if (!found.startsWith('ctl_map_')) {
+    console.error('No key: set CONTOURLING_KEY in the environment or in .env.')
+    process.exit(1)
+  }
+  return found
+}
+
+const [command, url] = process.argv.slice(2)
+
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
+  console.log(HELP)
+} else if (command === '--version' || command === '-v') {
+  console.log(VERSION)
+} else if (command === 'whoami') {
+  const found = signedKey()
+  console.log(`Key: ${found.slice(0, 12)}... (public: maps on web pages)\nOwner: Fell Beacon Walking Club`)
+} else if (command === 'styles') {
+  signedKey()
+  for (const style of STYLES) console.log(`${style.padEnd(10)} ${BASE}/v3/${style}/style.json`)
+  console.log(`\nv2 URLs (${BASE}/<style>-v2/style.json) are deprecated and will be retired; use the v3 URLs above.`)
+} else if (command === 'check-style') {
+  if (!url) {
+    console.error('Usage: contourling check-style <url>')
+    process.exit(1)
+  }
+  const plain = url.split('?')[0]
+  const v3 = new RegExp(`^${BASE.replace(/\./g, '\\.')}/v3/(${STYLES.join('|')})/style\\.json$`).exec(plain)
+  const v2 = new RegExp(`^${BASE.replace(/\./g, '\\.')}/(${STYLES.join('|')})-v2/style\\.json$`).exec(plain)
+  if (v3) {
+    console.log(`${plain}: current (${v3[1]}, v3).`)
+  } else if (v2) {
+    console.log(`${plain}: deprecated (v2). Use ${BASE}/v3/${v2[1]}/style.json`)
+    process.exit(1)
+  } else {
+    console.error(`${plain}: not a Contourling style URL. Run contourling styles.`)
+    process.exit(1)
+  }
+} else if (command === 'login') {
+  console.error('contourling uses a key, not a sign-in: set CONTOURLING_KEY in the environment or in .env.')
+  process.exit(1)
+} else {
+  console.error(`Unknown command "${command}". Run contourling --help.`)
+  process.exit(1)
+}

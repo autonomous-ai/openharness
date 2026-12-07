@@ -1,0 +1,11 @@
+{
+  "name": "fellbeacon-walks",
+  "version": "3.0.2",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "import": "node scripts/import.js",
+    "build": "node scripts/build.js",
+    "test": "node --test --test-reporter=tap"
+  }
+}

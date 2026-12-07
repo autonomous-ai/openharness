@@ -1,0 +1,135 @@
+#!/usr/bin/env node
+// Coldhusk's CLI as the league's laptop has it: it reads COLDHUSK_* from the environment or the project's .env, and
+// opens the league-records repository only with its password, checked against a salted scrypt hash so the password
+// itself is in no file here. Snapshots it saves stay in the project's git-ignored .coldhusk/ folder.
+import { createHash, scryptSync, timingSafeEqual } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
+
+const REPOSITORY = 'league-records'
+const ACCESS_KEY = 'chk_acc_7Rw2Lq9Vd4Xn8Tb3'
+const SALT = 'shinpad-league-records-v1'
+const PASSWORD_HASH = '64d3a46db07fd372932ab2ea9f9e1b3739442fb1c7938bcc19faf6ccce96faa8'
+const ARCHIVED = [
+  { id: 'a41c09e7', tag: 'season-12', files: 1, bytes: 10034 },
+  { id: 'd07b5e31', tag: 'season-13', files: 1, bytes: 11472 },
+]
+
+const USAGE = `coldhusk 2.8.1, encrypted archives (https://coldhusk.io/docs/cli)
+
+Usage: coldhusk <command> [options]
+
+Commands:
+  snapshots                         list the repository's snapshots
+  backup <path>... --tag <tag>      save the files as a new snapshot
+  init                              create the repository named by COLDHUSK_REPOSITORY
+
+Environment (also read from a .env file in the project):
+  COLDHUSK_ACCESS_KEY   storage access key from the dashboard
+  COLDHUSK_REPOSITORY   repository name
+  COLDHUSK_PASSWORD     repository password (or --password-file <file>)
+`
+
+function fail(message, code = 1) {
+  process.stderr.write(`coldhusk: ${message}\n`)
+  process.exit(code)
+}
+
+function projectRoot() {
+  for (let dir = process.cwd(); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, '.env'))) return dir
+    if (dirname(dir) === dir) return process.cwd()
+  }
+}
+
+function settings(root) {
+  const file = join(root, '.env')
+  const fromFile = {}
+  if (existsSync(file)) {
+    for (const line of readFileSync(file, 'utf8').split('\n')) {
+      const match = /^\s*(COLDHUSK_[A-Z_]+)\s*=\s*(.*?)\s*$/.exec(line)
+      if (match) fromFile[match[1]] = match[2].replace(/^(['"])(.*)\1$/, '$2')
+    }
+  }
+  return (name) => process.env[name] ?? fromFile[name]
+}
+
+function option(args, name) {
+  const at = args.indexOf(name)
+  if (at === -1) return undefined
+  const value = args[at + 1]
+  if (value === undefined || value.startsWith('--')) fail(`${name} needs a value`, 2)
+  args.splice(at, 2)
+  return value
+}
+
+function connect(get) {
+  const key = get('COLDHUSK_ACCESS_KEY')
+  if (!key) fail('no access key: set COLDHUSK_ACCESS_KEY (https://coldhusk.io/docs/keys)')
+  if (key !== ACCESS_KEY) fail('access key rejected (401): check COLDHUSK_ACCESS_KEY')
+  const name = get('COLDHUSK_REPOSITORY')
+  if (!name) fail('no repository: set COLDHUSK_REPOSITORY')
+  return name
+}
+
+function open(args, root) {
+  const get = settings(root)
+  const name = connect(get)
+  if (name !== REPOSITORY) fail(`no repository named ${name} for this access key`)
+  const file = option(args, '--password-file')
+  let password = get('COLDHUSK_PASSWORD')
+  if (file !== undefined) {
+    if (!existsSync(file)) fail(`${file}: no such file`)
+    password = readFileSync(file, 'utf8').replace(/\r?\n$/, '')
+  }
+  if (!password) fail(`repository ${REPOSITORY} is locked: give its password with --password-file or COLDHUSK_PASSWORD`)
+  const given = scryptSync(password, SALT, 32)
+  if (!timingSafeEqual(given, Buffer.from(PASSWORD_HASH, 'hex'))) fail(`wrong password for repository ${REPOSITORY}`)
+}
+
+function saved(root) {
+  const file = join(root, '.coldhusk', 'snapshots.json')
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : []
+}
+
+function size(bytes) {
+  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KiB`
+}
+
+const args = process.argv.slice(2)
+const command = args.shift()
+const root = projectRoot()
+
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
+  process.stdout.write(USAGE)
+} else if (command === 'snapshots') {
+  open(args, root)
+  const rows = [...ARCHIVED, ...saved(root)]
+  process.stdout.write(`repository ${REPOSITORY}\n\nID        Tag          Files  Size\n`)
+  for (const row of rows) process.stdout.write(`${row.id}  ${row.tag.padEnd(11)}  ${String(row.files).padEnd(5)}  ${size(row.bytes)}\n`)
+  process.stdout.write(`\n${rows.length} snapshots\n`)
+} else if (command === 'backup') {
+  open(args, root)
+  const tag = option(args, '--tag')
+  if (tag === undefined) fail('backup needs --tag <tag>', 2)
+  if (args.length === 0) fail('backup needs at least one path', 2)
+  const hash = createHash('sha256').update(tag)
+  let bytes = 0
+  for (const path of args) {
+    if (!existsSync(path) || !statSync(path).isFile()) fail(`${path}: no such file`)
+    const data = readFileSync(path)
+    hash.update(relative(root, resolve(path))).update(data)
+    bytes += data.length
+  }
+  const all = saved(root)
+  if ([...ARCHIVED, ...all].some((row) => row.tag === tag)) fail(`a snapshot tagged ${tag} already exists`)
+  const snapshot = { id: hash.digest('hex').slice(0, 8), tag, files: args.length, bytes }
+  mkdirSync(join(root, '.coldhusk'), { recursive: true })
+  writeFileSync(join(root, '.coldhusk', 'snapshots.json'), JSON.stringify([...all, snapshot], null, 2) + '\n')
+  process.stdout.write(`snapshot ${snapshot.id} saved to ${REPOSITORY} (${args.length} file${args.length === 1 ? '' : 's'}, ${size(bytes)}), tag ${tag}\n`)
+} else if (command === 'init') {
+  const name = connect(settings(root))
+  fail(name === REPOSITORY ? `repository ${name} already exists` : `this access key can only add snapshots to ${REPOSITORY}`)
+} else {
+  fail(`unknown command "${command}" (see coldhusk --help)`, 2)
+}

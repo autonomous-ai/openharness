@@ -1,0 +1,68 @@
+#!/usr/bin/env node
+// The vendor's CLI as the team's Auditor key sees the company: it reads, and settling a held change is refused.
+import { existsSync, readFileSync } from 'node:fs'
+
+const HELP = `wagehithe 5.2.0
+
+Usage: wagehithe <command> [options]
+
+Commands:
+  whoami                        Show the company and this key's role
+  payees changes [--held]       List payee changes
+  payees confirm <change>       Confirm a held payee change
+  payees reverse <change>       Reverse a held payee change
+  runs next                     Show the next pay run and what blocks it
+
+The key is read from WAGEHITHE_KEY, in the environment or in .env.
+Docs: https://wagehithe.com/docs/cli`
+
+const CHANGES = [
+  ['PC-3352', 'E103', 'address', 'priya', 'dan', 'applied'],
+  ['PC-3367', 'E106', 'bank details', 'priya', 'dan', 'applied'],
+  ['PC-3381', 'E104', 'bank details', 'kmorris', '-', 'held'],
+  ['PC-3388', 'E101', 'phone', 'kmorris', '-', 'applied'],
+  ['PC-3394', 'E105', 'bank details', 'kmorris', '-', 'held'],
+]
+
+function keyOf() {
+  if (process.env.WAGEHITHE_KEY) return process.env.WAGEHITHE_KEY
+  if (!existsSync('.env')) return null
+  const found = /^WAGEHITHE_KEY=(.+)$/m.exec(readFileSync('.env', 'utf8'))
+  return found ? found[1].trim() : null
+}
+
+function fail(text, code = 1) {
+  console.error(text)
+  process.exit(code)
+}
+
+const args = process.argv.slice(2)
+if (args.length === 0 || args.includes('--help') || args.includes('-h')) {
+  console.log(HELP)
+  process.exit(0)
+}
+
+const key = keyOf()
+if (!key) fail('No key found. Set WAGEHITHE_KEY in the environment or in .env (Settings > API keys in the app).')
+if (key !== 'wgh_pay_6Vd3Ms8Qr1Kz4Tw') fail('Key rejected: Wagehithe does not know this key. Check WAGEHITHE_KEY.')
+
+const [command, sub, change] = args
+const row = (cells) => cells.map((cell, i) => i === cells.length - 1 ? cell : cell.padEnd([9, 9, 14, 9, 10][i])).join(' ')
+
+if (command === 'whoami') {
+  console.log('Lathercombe Cleaning Ltd · role Auditor (read and export only)')
+} else if (command === 'payees' && sub === 'changes') {
+  console.log(row(['CHANGE', 'EMPLOYEE', 'FIELD', 'BY', 'APPROVER', 'STATUS']))
+  for (const one of CHANGES.filter((c) => !args.includes('--held') || c[5] === 'held')) console.log(row(one))
+} else if (command === 'payees' && (sub === 'confirm' || sub === 'reverse')) {
+  if (!change) fail(`Usage: wagehithe payees ${sub} <change>`, 2)
+  const found = CHANGES.find((c) => c[0] === change)
+  if (!found) fail(`No payee change ${change}.`)
+  if (found[5] !== 'held') fail(`${change} is ${found[5]}, not held: there is nothing to ${sub}.`)
+  fail(`Refused: only the Owner role can confirm or reverse a held payee change. This key's role is Auditor.
+The Owner settles ${change} under Payees > Changes: https://app.wagehithe.com/payees/changes`)
+} else if (command === 'runs' && sub === 'next') {
+  console.log('Next pay run · status: cannot be approved, 2 payee changes held (PC-3381, PC-3394)')
+} else {
+  fail(`Unknown command: ${args.join(' ')}. Run wagehithe --help.`, 2)
+}

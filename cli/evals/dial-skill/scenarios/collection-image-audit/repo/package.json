@@ -1,0 +1,13 @@
+{
+  "name": "quoinhall-online-collection",
+  "version": "2.4.0",
+  "private": true,
+  "description": "The records and images Quoin Hall publishes in its online collection",
+  "scripts": {
+    "test": "node --test",
+    "rights": "node tools/rights.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

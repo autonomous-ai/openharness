@@ -1,0 +1,14 @@
+{
+  "name": "cranesford-member-updates",
+  "version": "1.4.0",
+  "private": true,
+  "description": "Cranesford Cycle Campaign: the monthly member update, its notes and the checks we run before a send",
+  "type": "module",
+  "scripts": {
+    "check": "node scripts/check-update.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

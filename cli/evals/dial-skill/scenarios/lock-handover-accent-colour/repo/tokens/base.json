@@ -1,0 +1,18 @@
+{
+  "color": {
+    "ink": { "value": "#1F2430" },
+    "paper": { "value": "#FAF7F2" },
+    "muted": { "value": "#6B7080" },
+    "rule": { "value": "#E4DFD6" },
+    "accent": { "value": "" },
+    "on-accent": { "value": "#FFFFFF" }
+  },
+  "space": {
+    "s": { "value": "8px" },
+    "m": { "value": "16px" },
+    "l": { "value": "24px" }
+  },
+  "radius": {
+    "card": { "value": "12px" }
+  }
+}

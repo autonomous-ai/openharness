@@ -91,11 +91,13 @@ typedef struct {
     uint32_t last_touch_ms;
     char pending_focus[ID_MAX];
     uint32_t pending_focus_ms;
-    // A pick (POD_A_PICK_APP) whose ring is not here yet: the app picked ("" none) and when. Its room opens on the feed that
-    // brings the ring (synced), within POD_LANDING_MS; a new contact, the side button, a link drop, an apps frame showing
-    // another app and a host focus that lands end the wait. `landed`: the picked app whose room opened (at once or on its
-    // ring); within POD_LANDING_MS of landing_ms a focus on one of its agents is the Mac answering the pick, not an echo of
-    // the tap. One that comes before the ring waits for it in pending_focus, so it opens in the ring, not in Recent.
+    // A pick (POD_A_PICK_APP), or an app the Mac brought to the front over another app's room (pod_ui_apps), whose ring is
+    // not here yet: that app ("" none) and when. Its room opens on the feed that brings the ring (synced), within
+    // POD_LANDING_MS; a new contact, the side button, a link drop, an apps frame showing another app and a host focus that
+    // lands end the wait. `landed`: that app once its room opened (a pick's at once or on its ring); within POD_LANDING_MS
+    // of landing_ms a focus on one of its agents is the Mac answering, not an echo of the pick's tap, nor held back by a
+    // touch before the frame. One that comes before the ring waits for it in pending_focus, so it opens in the ring, not in
+    // Recent.
     char landing[CABLE_APP_ID_MAX], landed[CABLE_APP_ID_MAX];
     uint32_t landing_ms;
     // The software update (see pod_ui_ota): while on, the stack stays as it was and ph_view_ota is what is drawn.
@@ -115,6 +117,8 @@ void pod_ui_render(pod_ui_t *, ht_scene_t *scene, uint32_t now_ms);
 
 // ---- feeds. Each runs pod_nav_sync and returns its effect (usually none) for the caller to perform. ------
 pod_out_t pod_ui_link(pod_ui_t *, bool up);
+// The first screen's line (pro_app_link_hint): no nav sync, as nothing but that line changes.
+void pod_ui_link_hint(pod_ui_t *, pod_link_hint_t hint);
 pod_out_t pod_ui_roster(pod_ui_t *, const pod_roster_row_t *rows, int n);
 // `members` may be NULL (no agentIds); its i-th entry belongs to items[i].
 pod_out_t pod_ui_swarms(pod_ui_t *, const cable_swarm_t *items, int n, const cable_swarm_members_t *members,
@@ -128,7 +132,10 @@ pod_out_t pod_ui_sent(pod_ui_t *, const char *id, uint32_t now_ms);
 pod_out_t pod_ui_question_close(pod_ui_t *, const char *id);
 pod_out_t pod_ui_recap(pod_ui_t *, const char *id, const char *recap, bool restore);
 // The `apps` frame and the welcome's apps.switch. A pick waits POD_LANDING_MS for its app's ring; one the daemon ignores
-// leaves Home on the card, and an apps frame that shows another app (or none) ends the wait.
+// leaves Home on the card, and an apps frame that shows another app (or none) ends the wait. In another app's room, a
+// frame that shows a new app (not Harness) waits for its ring the same way, as the round dial follows the front app, also
+// within POD_FOLLOW_QUIET_MS of a touch (the round has no quiet there); not with a finger down, Talk, the update or a
+// card up.
 #define POD_LANDING_MS 5000
 pod_out_t pod_ui_apps(pod_ui_t *, const pod_app_t *rows, int n, const char *shown, uint32_t now_ms);
 pod_out_t pod_ui_apps_switch(pod_ui_t *, bool on);

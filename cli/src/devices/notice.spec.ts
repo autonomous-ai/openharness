@@ -7,6 +7,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { composeNotice, NOTICE_FULL, NOTICE_LIST_ANSWER_MAX } from '../lib/dialNotice.js'
 import { formatAge, NOTICE_USAGE, noticeCaller, runNotice, type NoticeDeps } from './notice.js'
 
+// Fake secrets are joined at run time, so no line of source holds a whole token for a secret scanner to flag.
+const fake = (...parts: string[]) => parts.join('')
+
 const CLAUDE = { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'sess-1' }
 
 /** [why]: the reason the devices' ask gives for its null. */
@@ -127,7 +130,8 @@ describe('harness device notify', () => {
   })
 
   it('no text is the usage, and nothing is sent', async () => {
-    for (const words of [[], ['--json'], [' \n '], ['--suggest', 'x', '--waiting'], ['--proceeding'], ['--help'], ['-h']]) {
+    // A key in the suggestion alone says nothing of masking: nothing was sent.
+    for (const words of [[], ['--json'], [' \n '], ['--suggest', 'x', '--waiting'], ['--suggest', fake('AKIA', 'IOSFODNN7EXAMPLE')], ['--proceeding'], ['--help'], ['-h']]) {
       expect(await notify(words), JSON.stringify(words)).toEqual({ code: 1, out: [], err: [NOTICE_USAGE], sent: [] })
     }
   })
@@ -178,6 +182,28 @@ describe('harness device notify', () => {
       { env: { ...CLAUDE, ORCA_PAIRING_CODE: 'secret-1' }, cwd: '/Users/p/code/api' })
     expect(Object.keys(sent[0]).sort()).toEqual(['engine', 'folder', 'sessionId', 'text', 'type'])
     expect(JSON.stringify(sent[0])).not.toContain('secret-1')
+  })
+
+  // Fake keys, shaped only to match.
+  const KEY = fake('AKIA', 'IOSFODNN7EXAMPLE')
+  const TOKEN = 'Zq8vR2xK9mP4tL7wB3nY6cF1hJ5gD0sA'
+
+  it('a secret in the question or the suggestion is masked in all that is sent, and stderr counts it', async () => {
+    // Long enough that the line is cut and full is sent too.
+    const q = `Deploy failed with ${KEY}. ${'Which region should the retry use? '.repeat(5)}`
+    const asked = await notify([q, '--suggest', `rotate ${TOKEN}`, '--waiting'])
+    expect(asked).toMatchObject({ code: 0, out: ['shown'], err: ['harness device notify: 2 secrets masked as [secret]'] })
+    const sent = JSON.stringify(asked.sent[0])
+    expect(asked.sent[0].full).toBeDefined()
+    expect(sent).not.toContain(KEY)
+    expect(sent).not.toContain(TOKEN)
+    expect(asked.sent[0].text).toContain('Deploy failed with [secret].')
+    expect(asked.sent[0].full).toContain('Suggest: rotate [secret]')
+    expect((await notify([`key ${KEY}`])).err).toEqual(['harness device notify: 1 secret masked as [secret]'])
+  })
+
+  it('nothing is said on stderr when nothing was masked', async () => {
+    expect(await notify(['Which DB?', '--suggest', 'Postgres'])).toMatchObject({ code: 0, out: ['shown'], err: [] })
   })
 })
 

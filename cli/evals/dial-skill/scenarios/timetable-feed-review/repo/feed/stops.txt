@@ -1,0 +1,8 @@
+stop_id,stop_name,stop_lat,stop_lon
+STN,Tramholt Station,52.61482,-1.83207
+MKT,Market Street,52.61755,-1.82640
+LIB,Library,,
+SCH,Hillcrest School,52.62533,-1.81379
+HIL,Hilltop,52.62971,-1.80852
+BRG,Bridge Road,52.60917,-1.84115
+RVP,Riverside Park,52.60364,-1.85022

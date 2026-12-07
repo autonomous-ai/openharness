@@ -110,14 +110,14 @@ pro_touch_sample_t pro_touch_poll(int *x, int *y) { (void)x; (void)y; return PRO
 
 static struct {   // what the last contact (or call) made the app send
     int opens, begins, end_send, end_abort, lib_fail_next, picks;
-    bool abort_was_pending;
+    bool abort_was_pending, open_swipe;
     char open_id[ID_MAX], pick_app[CABLE_APP_ID_MAX];
 } R;
 static struct { bool open, pending, waiting, hold_pending, refuse; int lost; char agent[ID_MAX]; } V;
 static struct { int n, offset[64]; uint32_t request[64]; bool ok, supported; } LIB = {.ok = true, .supported = true};
 static struct { int n; ht_scroll_phase_t phase[64]; int dy[64], v[64]; } SC;
 
-bool pro_cable_send_open(const char *id, const char *row) { CHECK(LOCK_DEPTH == 0); (void)row; R.opens++; snprintf(R.open_id, sizeof R.open_id, "%s", id); return true; }
+bool pro_cable_send_open(const char *id, const char *row, bool swipe) { CHECK(LOCK_DEPTH == 0); (void)row; R.opens++; R.open_swipe = swipe; snprintf(R.open_id, sizeof R.open_id, "%s", id); return true; }
 bool pro_cable_send_app_pick(const char *app) { CHECK(LOCK_DEPTH == 0); R.picks++; snprintf(R.pick_app, sizeof R.pick_app, "%s", app); return true; }
 bool pro_cable_send_scroll(pro_scroll_phase_t phase, int dy, int velocity) {
     CHECK(LOCK_DEPTH == 0);
@@ -222,7 +222,7 @@ static pod_out_t tap_at(int x, int y) {
 static pod_out_t tap_by_nav(pod_action_t a, int arg) {
     memset(&R, 0, sizeof R);
     pod_out_t o = pod_nav_act(&U.nav, &U.model, a, arg, now);
-    if (o.fx == POD_FX_AGENT_OPEN) pro_cable_send_open(o.agent, o.row);
+    if (o.fx == POD_FX_AGENT_OPEN) pro_cable_send_open(o.agent, o.row, o.swipe);
     render();
     return effect_of();
 }
@@ -389,14 +389,16 @@ static void to_agent(int row) {
 static void swipe_steps_panes(void) {
     to_agent(0);
     CHECK(top() == POD_V_AGENT && !strcmp(cur(), "a1"));
+    // each swipe's open names itself a swipe on the cable, so the daemon counts it as no tap
     expect(drag(500, 300, 300, 310, 8), POD_FX_AGENT_OPEN, "a2");      // finger right-to-left: next
-    CHECK(!strcmp(cur(), "a2") && U.nav.depth == 3);
+    CHECK(R.open_swipe && !strcmp(cur(), "a2") && U.nav.depth == 3);
     expect(drag(200, 300, 520, 290, 8), POD_FX_AGENT_OPEN, "a1");      // left-to-right: previous
-    CHECK(!strcmp(cur(), "a1") && top() == POD_V_AGENT);
+    CHECK(R.open_swipe && !strcmp(cur(), "a1") && top() == POD_V_AGENT);
     // a Recap steps too, and a quick flick shorter in time counts
     swipe_next();
-    CHECK(top() == POD_V_RECAP);
+    CHECK(R.open_swipe && top() == POD_V_RECAP);
     expect(drag(520, 400, 300, 400, 3), POD_FX_AGENT_OPEN, "a1");
+    CHECK(R.open_swipe);
 }
 static void swipe_slow_does_nothing(void) {
     to_agent(0);
@@ -1120,6 +1122,7 @@ static void follow_waits_out_the_users_touch(void) {
     setup();
     now += 5000;
     tap(POD_A_ENTER_TAB, 0);                           // a touch: Backend opens on a1
+    CHECK(R.opens == 1 && !R.open_swipe);              // a tap, not a swipe
     CHECK(top() == POD_V_AGENT && !strcmp(frame_at(2)->agent, "a1"));
     (void)pod_ui_take_changed(&U);
     pod_out_t o = pod_ui_focus(&U, "a2", now + 100);   // 4 s have not passed since the touch
@@ -1551,7 +1554,7 @@ static void pro_app_test_summary_and_question(void) {
     // "done" is not a text
     pro_app_summary("a3", "done", NULL, NULL, false, POD_TIER_SILENT);
     CHECK(agent("a3")->recap[0] == 0);
-    // Questions: held while open, closed by the daemon or by a new turn.
+    // Questions: held while open, closed by the daemon; a new turn does not close one.
     pro_app_question("a1", "r1", "Which branch?", false);
     CHECK(pro_app_question_open("a1") && agent("a1")->state == POD_ASKING);
     pro_app_question_close("a1", "r1");
@@ -1559,7 +1562,8 @@ static void pro_app_test_summary_and_question(void) {
     pro_app_question("a1", "r1", NULL, false);
     CHECK(pro_app_question_open("a1") && !strcmp(agent("a1")->question, "Needs your answer"));
     pro_app_turn("a1", "started", "", 0);
-    CHECK(!pro_app_question_open("a1"));
+    CHECK(pro_app_question_open("a1") && pod_model_eff(&U.model, agent("a1")) == POD_ASKING);
+    CHECK(!strcmp(pod_model_asks(&U.model, agent("a1")), "Needs your answer"));
     pro_app_question("zz", "r1", "ghost?", false);
     CHECK(!pro_app_question_open("zz"));
 }
@@ -2129,6 +2133,19 @@ static void apps_reach_the_model(void) {
     CHECK(LOCK_DEPTH == 0);
 }
 
+// pro_cable's first-screen hint reaches the model under the one lock and redraws; the same hint again costs no redraw.
+static void link_hint_reaches_the_model(void) {
+    setup();
+    pro_app_link(false, NULL);
+    (void)pro_app_test_take_dirty();
+    pro_app_link_hint(POD_HINT_OPEN_APP);
+    CHECK(LOCK_DEPTH == 0 && U.model.hint == POD_HINT_OPEN_APP && pro_app_test_take_dirty());
+    pro_app_link_hint(POD_HINT_OPEN_APP);
+    CHECK(LOCK_DEPTH == 0 && !pro_app_test_take_dirty());
+    pro_app_link_hint(POD_HINT_NO_COMPUTER);
+    CHECK(LOCK_DEPTH == 0 && U.model.hint == POD_HINT_NO_COMPUTER && pro_app_test_take_dirty());
+}
+
 // A live link that moves to another computer (a welcome naming another machine: pro_app_link(true) while linked) forgets
 // the last one's apps, since an older daemon there sends none to replace them. That welcome's apps.switch, said first, stays.
 static void apps_forgotten_on_another_computer(void) {
@@ -2286,23 +2303,53 @@ static void ring_after_the_wait_opens_nothing(void) {
     CHECK(U.nav.depth == 1 && !U.landing[0] && LOCK_DEPTH == 0);
 }
 
-// A question's entry goes whenever the question ends: a new turn, a finished turn, a link drop.
+// A question's entry goes when the question ends: its close or a link drop. A new turn, a finished turn, a summary or a
+// sweep leaves the open question asking with its one entry, and its toast and beep do not come again.
 static void notify_question_entry_ends_with_question(void) {
     notif_room();
     pro_app_question("a3", "r1", "Which branch?", false);
-    CHECK(pod_model_unread_find(&U.model, "a3"));
+    render();
+    CHECK(BEEPS == 1 && banner() && U.model.unread_count == 1);
+    now += 60000;   // the toast is gone and the beep is past its coalescing
+    render();
+    CHECK(!banner());
     pro_app_turn("a3", "started", "Working", 0);
-    CHECK(!pod_model_unread_find(&U.model, "a3"));
-    pro_app_question("a2", "r1", "Which file?", false);
-    CHECK(pod_model_unread_find(&U.model, "a2"));
-    pro_app_summary("a2", "t", "Done.", NULL, false, POD_TIER_SILENT);
-    CHECK(!pod_model_unread_find(&U.model, "a2"));   // a silent end files nothing, and the question's entry is gone
-    pro_app_question("a3", "r1", "Again?", false);
+    pro_app_turn("a3", "done", "", 0);
+    pro_app_turn("a3", "started", "Working", 0);
+    pro_app_summary("a3", "t", "Done.", NULL, false, POD_TIER_SILENT);
+    pro_library_row_t lib[1] = {{"a3", "Charlie", "claude", "mac", "idle", 5}};
+    pro_app_library(lib, 1, 0, 1);
+    render();
+    const pod_unread_t *e = pod_model_unread_find(&U.model, "a3");
+    CHECK(BEEPS == 1 && !banner() && U.model.unread_count == 1 && e && e->ask && !strcmp(e->text, "Which branch?"));
+    CHECK(pro_app_question_open("a3") && !strcmp(pod_model_asks(&U.model, agent("a3")), "Which branch?"));
+    pro_app_question_close("a3", "r1");
+    CHECK(!pod_model_unread_find(&U.model, "a3") && !pod_model_asks(&U.model, agent("a3")));
+    pro_app_question("a3", "r2", "Again?", false);
     CHECK(pod_model_unread_find(&U.model, "a3"));
     pro_app_link(false, NULL);
-    CHECK(!pod_model_unread_find(&U.model, "a3"));
+    CHECK(!pod_model_unread_find(&U.model, "a3") && !pod_model_asks(&U.model, agent("a3")));
     pro_app_link(true, "mac");
     CHECK(!pod_model_unread_find(&U.model, "a3"));
+}
+
+// The host gives an open notice card back as a held drawer row after its agent's turn events, for older firmware that
+// dropped the question there (cableSession.ts reholdNotice). The kept question is listed once, by its words, with no
+// second beep or toast, and its close still ends it.
+static void notify_question_kept_under_held_row(void) {
+    notif_room();
+    pro_app_question("a3", "n-card1", "Ship it?", false);
+    render();
+    CHECK(BEEPS == 1 && banner());
+    now += 60000;   // the toast is gone and the beep is past its coalescing
+    render();
+    pro_app_turn("a3", "started", "Working", 0);
+    pro_notif_row_t held[] = {{"a3", "Charlie", "Ship it?", ""}};
+    pro_app_notif_replace(held, 1);
+    render();
+    CHECK(BEEPS == 1 && !banner() && pod_notice_count(&U.model) == 1 && !strcmp(pod_model_asks(&U.model, agent("a3")), "Ship it?"));
+    pro_app_question_close("a3", "n-card1");
+    CHECK(!pro_app_question_open("a3") && !pod_model_asks(&U.model, agent("a3")));
 }
 
 // Entries expire after 6 h, measured from receipt on the render clock.
@@ -2807,6 +2854,19 @@ static void close_by_request(void) {
     }
 }
 
+// With needs on, a turn.started forgets the open question's request, as it always has: after the live turn's heartbeat,
+// a close of another request (a card's of the same agent) ends the pane question too.
+static void needs_turn_forgets_the_request(void) {
+    notif_room();
+    pro_app_needs_on(true, true);
+    pro_app_turn("a3", "started", "", 0);
+    pro_app_question("a3", "r1", "Which branch?", false);
+    pro_app_turn("a3", "started", "", 0);   // the heartbeat: the same turn
+    CHECK(LOCK_DEPTH == 0 && !pro_app_question_open("a3") && asks_of("a3"));
+    pro_app_question_close("a3", "n-card1");
+    CHECK(!pro_app_question_open("a3") && !asks_of("a3"));
+}
+
 // The gate's "Answer its question first." reads who asks: a row, or a pane question's words; a library status alone is not asking.
 static void gate_reads_rows(void) {
     needs_setup();
@@ -2978,7 +3038,7 @@ int main(int argc, char **argv) {
         {"pro_app_test_voice_paths", pro_app_test_voice_paths}, {"pro_app_test_touch_rules", pro_app_test_touch_rules},
         {"pro_app_test_roster_and_swarms", pro_app_test_roster_and_swarms}, {"side_button", side_button}, {"side_button_console", side_button_console}, {"question_needs_the_link", question_needs_the_link},
         {"notify_banner_beep_and_expiry", notify_banner_beep_and_expiry}, {"notify_tap_opens_and_swipe_dismisses", notify_tap_opens_and_swipe_dismisses},
-        {"notify_never_over_talk", notify_never_over_talk}, {"notify_tiers", notify_tiers}, {"notify_question_and_error", notify_question_and_error}, {"notify_entries_expire", notify_entries_expire}, {"notify_question_entry_ends_with_question", notify_question_entry_ends_with_question}, {"notify_question_resent_after_relink_is_quiet", notify_question_resent_after_relink_is_quiet}, {"notify_question_same_prompt_new_request_beeps", notify_question_same_prompt_new_request_beeps}, {"question_list_tier_is_quiet", question_list_tier_is_quiet}, {"agents_carry_app_and_view", agents_carry_app_and_view}, {"voice_needs_the_v_cap", voice_needs_the_v_cap}, {"see_it_notice_lasts_two_seconds", see_it_notice_lasts_two_seconds}, {"apps_reach_the_model", apps_reach_the_model}, {"apps_forgotten_on_another_computer", apps_forgotten_on_another_computer},
+        {"notify_never_over_talk", notify_never_over_talk}, {"notify_tiers", notify_tiers}, {"notify_question_and_error", notify_question_and_error}, {"notify_entries_expire", notify_entries_expire}, {"notify_question_entry_ends_with_question", notify_question_entry_ends_with_question}, {"notify_question_kept_under_held_row", notify_question_kept_under_held_row}, {"notify_question_resent_after_relink_is_quiet", notify_question_resent_after_relink_is_quiet}, {"notify_question_same_prompt_new_request_beeps", notify_question_same_prompt_new_request_beeps}, {"question_list_tier_is_quiet", question_list_tier_is_quiet}, {"agents_carry_app_and_view", agents_carry_app_and_view}, {"voice_needs_the_v_cap", voice_needs_the_v_cap}, {"see_it_notice_lasts_two_seconds", see_it_notice_lasts_two_seconds}, {"apps_reach_the_model", apps_reach_the_model}, {"link_hint_reaches_the_model", link_hint_reaches_the_model}, {"apps_forgotten_on_another_computer", apps_forgotten_on_another_computer},
         {"apps_click_through", apps_click_through}, {"apps_without_a_window", apps_without_a_window}, {"window_shut_lists_apps_at_once", window_shut_lists_apps_at_once}, {"no_other_app_no_pill", no_other_app_no_pill},
         {"no_voice_room_says_where", no_voice_room_says_where}, {"another_computer_ends_the_landing", another_computer_ends_the_landing},
         {"ring_after_the_wait_opens_nothing", ring_after_the_wait_opens_nothing},
@@ -2989,7 +3049,7 @@ int main(int argc, char **argv) {
         {"console_tap_talks_on_the_touch_path", console_tap_talks_on_the_touch_path}, {"console_cancel_keeps_the_recording", console_cancel_keeps_the_recording},
         {"console_tile_long_press_is_a_tap", console_tile_long_press_is_a_tap},
         {"rows_ring_beep_wake", rows_ring_beep_wake}, {"take_wakes_asleep", take_wakes_asleep}, {"text_asks_sent", text_asks_sent},
-        {"text_cleaned", text_cleaned}, {"pane_question_quiet", pane_question_quiet}, {"close_by_request", close_by_request}, {"gate_reads_rows", gate_reads_rows},
+        {"text_cleaned", text_cleaned}, {"pane_question_quiet", pane_question_quiet}, {"close_by_request", close_by_request}, {"needs_turn_forgets_the_request", needs_turn_forgets_the_request}, {"gate_reads_rows", gate_reads_rows},
         {"welcome_without_needs", welcome_without_needs}, {"button_sets_aside", button_sets_aside},
         {"clarify_perform", clarify_perform}, {"clarify_result_face", clarify_result_face},
         {"button_starts_quiet", button_starts_quiet}, {"clarify_fast_answer", clarify_fast_answer},
@@ -3044,11 +3104,11 @@ with tempfile.TemporaryDirectory(prefix="harness-pro-app-") as directory:
         # The callbacks run on the cable_link task's 12 KB stack, the touch task's contact path on 10 KB: no frame of
         # pro_app.c, pro_touch.c or the glue may pass 1 KB.
         for guarded in (APP / "pod_glue.c", APP / "pro_app.c", APP / "pro_touch.c"):
-            subprocess.run([cc, "-std=c11", "-D_DEFAULT_SOURCE", "-Wall", "-Wextra", "-Werror", "-Wframe-larger-than=1024", "-O1", "-DHT_FACE_PX=720",
+            subprocess.run([cc, "-std=c11", "-D_DEFAULT_SOURCE", "-Wall", "-Wextra", "-Werror", "-Wframe-larger-than=1024", "-O1",
                             *extra, *include, "-c", str(guarded), "-o", os.devnull], check=True)
         executable = directory / ("pro_app_" + label.split()[0])
         command = [cc, "-std=c11", "-D_DEFAULT_SOURCE", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-O1", "-g", sanitize,
-                   "-DHT_FACE_PX=720", *extra, *include, str(source), *map(str, modules), "-lpthread", "-o", str(executable)]
+                   *extra, *include, str(source), *map(str, modules), "-lpthread", "-o", str(executable)]
         subprocess.run(command, check=True)
         only = [os.environ["PRO_APP_TEST"]] if os.environ.get("PRO_APP_TEST") else []   # one replay by name, for debugging
         result = subprocess.run([str(executable), *only], text=True, capture_output=True)

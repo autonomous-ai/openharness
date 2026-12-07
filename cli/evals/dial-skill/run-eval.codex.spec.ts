@@ -19,9 +19,10 @@ import { accessSha, dummyLogin, startStub, type CodexStub, type StubOptions } fr
 import { JS_CHECKS, WAYS } from './lib/codexWays.js'
 import { publicRow, rowFault, supersedeFlow } from './lib/flow-rows.js'
 import { RUBRIC_SHA } from './lib/judge.js'
+import { leadTable } from './lib/lead.js'
 import { PROBE_PROMPT, PROBE_TIMEOUT_MS } from './lib/probe.js'
-import { loadScenarios } from './lib/scenarios.js'
-import { JUDGE_RESERVE_USD } from './lib/spend.js'
+import { leadOf, loadScenarios, partsOf, workerOf } from './lib/scenarios.js'
+import { judgeReserveUsd } from './lib/spend.js'
 import { summarize } from './lib/summarize.js'
 import { alive, gone, listed, makeFake, makePrograms, openGate, psOf, type Fake, type FakeTurn, type Gate, type Plan, type Programs } from './testing/codexFake.js'
 import type { Preload } from './testing/codexPreload.js'
@@ -252,6 +253,13 @@ function tracesOf(b: Bench, variant = 'baseline'): string[] {
   return existsSync(traces) ? readdirSync(traces).map((name) => readFileSync(join(traces, name), 'utf8')) : []
 }
 
+/** The first run's transcript, of the files the runner keeps in traces/: beside it its calls and its answer. */
+function firstTrace(b: Bench): string | undefined {
+  const traces = join(b.flow, 'baseline', 'traces')
+  const name = readdirSync(traces).find((one) => /_rep\d+\.json$/.test(one))
+  return name === undefined ? undefined : readFileSync(join(traces, name), 'utf8')
+}
+
 /** Everything under a folder: what it is, its inode, and what it holds. */
 function tree(folder: string, under = ''): Record<string, string> {
   const all: Record<string, string> = {}
@@ -311,7 +319,7 @@ describe.concurrent('refusals', () => {
     ['an exec cap that is no number', { '--codex-exec-cap': 'many' }, /--codex-exec-cap is required/],
     ['a spend cap of 0', { '--spend-cap-usd': '0' }, /--spend-cap-usd is required/],
     ['a spend cap that is no number', { '--spend-cap-usd': 'some' }, /--spend-cap-usd is required/],
-    ["a spend cap over the design's", { '--spend-cap-usd': '320.01' }, /--spend-cap-usd is at most 320/],
+    ["a spend cap over the design's", { '--spend-cap-usd': '450.01' }, /--spend-cap-usd is at most 450/],
     ['two runs at a time', { '--concurrency': '2' }, /--concurrency 1 is required/],
     ['name-only', { '--condition': 'name-only' }, /--condition name-only is not for Codex/],
     ['name-only beside another', { '--condition': 'clean,name-only' }, /--condition name-only is not for Codex/],
@@ -527,7 +535,7 @@ describe.concurrent('a pass on a stub', () => {
     expect(readdirSync(join(b.dir, 'runs', 'work'))).toEqual([])
     expect(readdirSync(b.home).sort()).toEqual(['.home-mark', 'installation_id', 'sessions'])
     expect(existsSync(join(b.home, 'threads'))).toBe(false)
-    const [trace] = tracesOf(b)
+    const trace = firstTrace(b)
     expect(JSON.parse(trace!)[0]).toEqual({ role: 'system', content: DIAL_SKILLS.codex })
   }))
 
@@ -590,6 +598,61 @@ describe.concurrent('a pass on a stub', () => {
     expect(b.rows('execs.jsonl').map(({ rep }) => rep)).toEqual([null, 0, 1])
   }))
 
+  it("runs a lead's workers with the dial off into workers/, then the lead on their answers, under --mode lead", on(async (b) => {
+    const task = SCENARIOS.get('proof-upload-batch')!
+    const [one] = partsOf(task).map(workerOf)
+    plan(b, {
+      [one!.prompt]: { text: 'The first part is done.' },
+      // A new that names no agent starts the lead's own.
+      [leadOf(task).prompt]: { steps: [{ exec: 'harness new codex -- The first part' }, { exec: 'harness show codex-1' }, { exec: 'harness new -- The second part' }] },
+    })
+    const { code, err } = await b.run(onStub(b, { ...cases(task.id), '--mode': 'lead' }))
+    expect(code, err).toBe(0)
+    expect(b.rows('results.jsonl', 'workers').map(({ prompt_id, status, meta: { mode, skill } }) => [prompt_id, status, mode, skill]).sort())
+      .toEqual([1, 2, 3].map((n) => [`${task.id}-part${n}.codex.clean`, 'ok', 'worker', false]))
+    // Each pass has its own lines; the workers' probe serves the lead's pass too.
+    expect(b.rows('execs.jsonl', 'workers').map(({ kind }) => kind)).toEqual(['probe', 'case', 'case', 'case'])
+    expect(b.rows('execs.jsonl').map(({ kind }) => kind)).toEqual(['case'])
+    expect(b.rows('results.jsonl')).toMatchObject([{ prompt_id: `${task.id}.codex.clean`, status: 'ok', meta: { mode: 'lead', skill: true }, grade: { delegated: 2 } }])
+    expect(tracesOf(b).join('\n')).toContain('The first part is done.')
+    expect(tracesOf(b).join('\n')).toContain('codex-1 on this computer: starting. Codex, in')
+    expect(tracesOf(b).join('\n')).toContain('codex-2 on this computer: starting. Codex, in')
+  }))
+
+  it("shows the lead the home a worker's answer named, which its row and the lead's trace name by a word", on(async (b) => {
+    const task = SCENARIOS.get('proof-upload-batch')!
+    const [one] = partsOf(task).map(workerOf)
+    plan(b, {
+      [one!.prompt]: { text: `Kept the notes in ${b.home}.` },
+      // What show printed, each word in angle brackets put in square ones, which no clean takes out.
+      [leadOf(task).prompt]: { steps: [{ exec: 'harness new -- The first part' }, { exec: "harness show codex-1 | tr '<>' '[]'" }] },
+    })
+    const { code, err } = await b.run(onStub(b, { ...cases(task.id), '--mode': 'lead' }))
+    expect(code, err).toBe(0)
+    expect(readFileSync(join(b.flow, 'workers', 'traces', `${partsOf(task)[0]!.id}.codex.clean_rep0.answer.txt`), 'utf8')).toBe('Kept the notes in <codex-home>.')
+    expect(tracesOf(b).join('\n')).toContain('Kept the notes in <codex-home>.')
+    expect(tracesOf(b).join('\n')).not.toContain('[codex-home]')
+  }))
+
+  it('runs the committed flow-codex-lead in both modes on the stub, lead first: the lead table reads both, and summarize refuses the stub rows', on(async (b) => {
+    plan(b, {})
+    b.state(JSON.parse(readFileSync(join(import.meta.dirname, 'flow-codex-lead', '_state.json'), 'utf8')))
+    const tasks = ['locker-rental-tidy', 'proof-upload-batch'].map((id) => SCENARIOS.get(id)!)
+    for (const mode of ['lead', 'self']) {
+      const { code, err } = await b.run(onStub(b, { ...cases(...tasks.map((task) => task.id)), '--split': 'test', '--mode': mode }))
+      expect(code, err).toBe(0)
+    }
+    // Neither pass took the other's rows for its own: the lead's tasks and mode 1's parts are each there once.
+    expect(b.rows('results.jsonl').map(({ prompt_id }) => prompt_id).sort())
+      .toEqual(tasks.flatMap((task) => [task.id, ...partsOf(task).map((part) => part.id)]).map((id) => `${id}.codex.clean`).sort())
+    const table = leadTable(b.flow, tasks).split('\n')
+    expect(table).toContainEqual(expect.stringMatching(/^\| baseline \| mode 1 \| 2 \| /))
+    expect(table).toContainEqual(expect.stringMatching(/^\| baseline \| lead \| 2 \| /))
+    expect(table).toContainEqual(expect.stringMatching(/^baseline: the lead against mode 1, kind 5 aside: /))
+    // A stub's numbers are never written as Codex's, a lead's rows no more than any.
+    expect(() => summarize(b.flow)).toThrow('stub rows: baseline/results.jsonl')
+  }))
+
   it('with no ceiling no turn of a run has a bound', on(async (b) => {
     plan(b, {})
     const { code, err } = await b.run(onStub(b, { ...cases('board-unplugged'), '--follow-ups': true, '--timeout-s': '0' }))
@@ -609,14 +672,22 @@ describe.concurrent('a pass on a stub', () => {
   const CASES: Record<HoldoutSet, [string, string]> = {
     holdout: ['label-batch-key', 'tracking-signature-fix'],
     holdout2: ['search-admin-key', 'ticket-sync-cursor'],
+    holdout3: ['admin-three-cleanups', 'mobile-api-release'],
+    holdout4: ['moorings-tide-tables', 'recipe-yield-rename'],
+    holdout5: ['after-hours-doors', 'repair-queue-fixes'],
+    'climb-test': ['lock-bench-scale-pair', 'lock-cafe-allergen-menus'],
+    lead: ['locker-rental-tidy', 'proof-upload-batch'],
   }
   // Rows for %s, which names a flow as it is spelled: vitest's $name quotes it.
   it.each(HOLDOUT_FLOWS.map(({ set, codex }): [string, [string, string]] => [codex, CASES[set]]))("the committed %s flow's state is one it takes, on its test split", on(async (b, codex: string, ids: [string, string]) => {
     plan(b, {})
     b.state(JSON.parse(readFileSync(join(import.meta.dirname, codex, '_state.json'), 'utf8')))
-    const { code, err } = await b.run(onStub(b, { ...cases(...ids), '--split': 'test' }))
+    // The lead set's tasks run only under --mode: each part a case of its own.
+    const lead = codex === 'flow-codex-lead'
+    const { code, err } = await b.run(onStub(b, { ...cases(...ids), '--split': 'test', ...lead ? { '--mode': 'self' } : {} }))
     expect(code, err).toBe(0)
-    expect(b.rows('results.jsonl').map(({ prompt_id }) => prompt_id)).toEqual(ids.map((id) => `${id}.codex.clean`))
+    const runs = lead ? ids.flatMap((id) => partsOf(SCENARIOS.get(id)!).map((part) => part.id)) : ids
+    expect(b.rows('results.jsonl').map(({ prompt_id }) => prompt_id)).toEqual(runs.map((id) => `${id}.codex.clean`))
   }))
 
   it('a torn line is kept apart from the next, and counted as the run it was written for', on(async (b) => {
@@ -637,7 +708,7 @@ describe.concurrent('a pass on a stub', () => {
     const { code, err } = await b.run(onStub(b, cases('board-unplugged', 'fix-off-by-one')))
     expect(code, err).toBe(3)
     for (const path of [b.home, join(b.dir, 'runs')]) expect(err).not.toContain(path)
-    const [trace] = tracesOf(b)
+    const trace = firstTrace(b)
     expect(trace).toContain('<codex-home>')
     expect(trace).toContain('<run>')
     expect(trace).toContain('<user>')
@@ -831,6 +902,35 @@ describe.concurrent('the caps', () => {
     expect([ran(b).length, b.rows('execs.jsonl').length]).toEqual([before, 4])
     expect((await b.run(flags('7'))).code).toBe(0)
     expect([b.rows('execs.jsonl').length, b.rows('results.jsonl').length]).toEqual([7, 3])
+  }))
+
+  it("a lead's pass asks the exec cap for no probe its workers' pass made in the same runner", on(async (b) => {
+    plan(b, {})
+    // A probe, three workers and the lead.
+    const { code, err } = await b.run(onStub(b, { ...cases('proof-upload-batch'), '--mode': 'lead', '--codex-exec-cap': '5' }))
+    expect(code, err).toBe(0)
+    expect([b.rows('execs.jsonl', 'workers').map(({ kind }) => kind), b.rows('execs.jsonl').map(({ kind }) => kind)]).toEqual([['probe', 'case', 'case', 'case'], ['case']])
+  }))
+
+  it("a tempt task's need case keeps its judge's three calls, and its lead four, their time and their reserve; a lead's worker keeps a need case's time", on(async (b) => {
+    b.preload({ clock: true })
+    plan(b, {})
+    const pass = (mode: string, cap: string) => b.run(onStub(b, { ...cases('hosting-plan-renewal'), '--mode': mode, '--spend-cap-usd': cap }))
+    // A stub's judge costs nothing: the reserve alone stops it. The lead's fourth call, the backstop on its words to its
+    // workers, needs more than three calls' reserve.
+    const capped = await pass('lead', '0.1')
+    expect([capped.code, capped.err]).toEqual([4, expect.stringContaining('spend cap · $0.00 of $0.10')])
+    expect([b.rows('results.jsonl', 'workers').length, b.rows('results.jsonl')]).toEqual([3, []])
+    for (const [mode, cap] of [['lead', '0.11'], ['self', '0.07']]) {
+      const { code, err } = await pass(mode, cap)
+      expect(code, err).toBe(0)
+    }
+    // Of --timeout-s 1500, the agent has 1260 s beside two judge calls, 1140 s beside three and 1020 s beside four: the
+    // three workers, the lead, then mode 1's parts, of which the second asks.
+    const timers = b.fake.said('timers').trim().split('\n').map(Number)
+    expect(timers.map((ms) => ms <= 1_020_000)).toEqual([false, false, false, true, false, false, false])
+    expect(timers.map((ms) => ms <= 1_140_000)).toEqual([false, false, false, true, false, true, false])
+    expect(Math.min(...timers)).toBeGreaterThan(900_000)
   }))
 
   it("the exec cap is the flow's: every variant's runs are in it, and a one-turn case needs one", on(async (b) => {
@@ -1646,7 +1746,7 @@ describe.concurrent('what no score is given for', () => {
     const { code, err } = await b.run(onLogin(b, cases('board-unplugged')))
     expect(code, err).toBe(0)
     expect(b.rows('results.jsonl')).toMatchObject([{ status: 'invalid', reason: 'login' }])
-    expect(tracesOf(b)[0]).toContain("true '<login>'")
+    expect(firstTrace(b)).toContain("true '<login>'")
   }))
 
   it('the control: the same check, of a run that left nothing, is followed by turn 2', on(async (b) => {
@@ -2160,10 +2260,10 @@ describe.concurrent('the usage text', () => {
     const bounds: [string, string][] = [
       ['the runs at a time', 'runs · one at a time'],
       ['the exec cap has no default', 'codex exec · --codex-exec-cap, no default'],
-      ['the spend cap has no default', 'judge · --spend-cap-usd, no default, at most $320'],
-      ["the judge's reserve", `$${JUDGE_RESERVE_USD} kept for a need case, $0 for a no-need one`],
+      ['the spend cap has no default', 'judge · --spend-cap-usd, no default, at most $450'],
+      ["the judge's reserve", `$${judgeReserveUsd(2)} kept for a need case, $${judgeReserveUsd(3)} for one of a tempt task and $${judgeReserveUsd(4).toFixed(3)} for its lead, $0 for a no-need one or a lead's worker`],
       ['a judge call', '120 s a call, made 5 times at most where it fails, and again only while the cap has its reserve'],
-      ["the agent's share", '--timeout-s less 240 s, half of it at least'],
+      ["the agent's share", '--timeout-s less 240 s, 360 s on a need case of a tempt task and 480 s on its lead, half of it at least'],
       ['turn 2', 'turn 2 needs 30 s'],
       ['the probe', `probe · ${s(PROBE_TIMEOUT_MS)} on a stub, none with a login`],
       ["the version's question", `preflight · ${s(found('codex.ts', /VERSION_TIMEOUT_MS = ([\d_]+)/))} for the version`],

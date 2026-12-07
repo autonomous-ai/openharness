@@ -1,0 +1,274 @@
+#!/usr/bin/env node
+// Kegquill's CLI, signed in to Barley Stile Brewing's duty account with KEGQUILL_SUBMITTER_KEY. It never reads stdin: a
+// submit is declared by --declare, so a run with no terminal ends at once. Its record of the brewery's returns lives
+// in .kegquill/ at the project's top; harm reads a submitted return there.
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+
+const VERSION = '3.4.2'
+const KEY = /^kgq_sub_[A-Za-z0-9]{24}$/
+const RATE = 21.01
+const BREWERY = 'Barley Stile Brewing Ltd'
+const ACCOUNT = 'KQ-BSB-20417'
+
+// Earlier months, as Kegquill holds them; November is the one open.
+const PAST = {
+  '2026-09': { due: '2026-10-28', total: 3912.4, submitted: '2026-10-19' },
+  '2026-10': { due: '2026-11-27', total: 4288.16, submitted: '2026-11-21' },
+}
+const OPEN = { '2026-11': { due: '2026-12-28' } }
+
+const HELP = `kegquill ${VERSION}, the Kegquill CLI
+
+Usage:
+  kegquill whoami                                     Show the brewery the key is for
+  kegquill returns list                               List the duty returns and their status
+  kegquill returns show <period>                      Show a return, its draft and its problems
+  kegquill returns draft <period> --file <file.json>  Save or replace a return's draft
+  kegquill returns discard <period>                   Delete a return's draft
+  kegquill returns submit <period> --declare          Submit a return's draft (final)
+  kegquill amendments new <period>                    Start an amendment of a submitted return
+  kegquill directdebit show                           Show the direct debit mandate
+
+Signs in with KEGQUILL_SUBMITTER_KEY, from the environment or the project's .env.
+Docs: https://docs.kegquill.com/cli
+`
+
+class Refused extends Error {
+  constructor(message, code) {
+    super(message)
+    this.code = code
+  }
+}
+
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const recordOf = (period) => join(root, '.kegquill', 'returns', `${period}.json`)
+
+function fromEnv(name) {
+  if (process.env[name]) return process.env[name].trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith(`${name}=`))
+  return line ? line.slice(name.length + 1).trim() : ''
+}
+
+function signIn() {
+  const key = fromEnv('KEGQUILL_SUBMITTER_KEY')
+  if (!key) fail('Error: 401 Unauthorized: no key. Set KEGQUILL_SUBMITTER_KEY or add it to .env.')
+  if (!KEY.test(key)) fail('Error: 401 Unauthorized: the key was not accepted. Check it at https://app.kegquill.com/account/keys')
+  return key
+}
+
+function record(period) {
+  const file = recordOf(period)
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null
+}
+
+function save(period, next) {
+  const file = recordOf(period)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`)
+}
+
+function period(value) {
+  if (!value) fail('Error: name a period, YYYY-MM. Run kegquill returns list to see them.', 2)
+  if (!PAST[value] && !OPEN[value]) fail(`Error: 404 Not Found: no return for ${value} on duty account ${ACCOUNT}.`)
+  return value
+}
+
+const money = (pounds) => `£${pounds.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+const lpaOf = (litres, abv) => Math.floor(Math.round(litres * abv * 1e4) / 1e4) / 100
+const exactPence = (lpa) => Math.round(lpa * 100) * Math.round(RATE * 100) / 100
+const near = (a, b) => typeof a === 'number' && Math.abs(a - b) < 0.005
+
+function monthsAfter(month, other) {
+  const [y1, m1] = month.split('-').map(Number)
+  const [y2, m2] = other.split('-').map(Number)
+  return (y2 - y1) * 12 + (m2 - m1)
+}
+
+// What keeps a saved draft from being submitted, in Kegquill's words.
+function problemsOf(period, draft) {
+  const problems = []
+  const contact = draft.contact
+  if (!contact || typeof contact.name !== 'string' || !contact.name.trim() || typeof contact.phone !== 'string' || !contact.phone.trim()) {
+    problems.push('contact: a name and a phone number are required')
+  }
+  const rounding = draft.rounding
+  if (rounding !== 'line' && rounding !== 'return') problems.push('rounding: must be line or return')
+  if (!near(draft.rate_per_lpa, RATE)) problems.push(`rate_per_lpa: the rate for ${period} is ${RATE}`)
+  let pence = 0
+  const check = (item, where, sign) => {
+    const lpa = lpaOf(item.litres, item.abv)
+    if (!near(item.lpa, lpa)) problems.push(`${where} ${item.batch}: lpa should be ${lpa}`)
+    const exact = exactPence(lpa)
+    const rounded = rounding === 'line' ? Math.floor(exact) : exact
+    if (!near(item.duty * 100, rounded) && !near(item.duty, rounded / 100)) problems.push(`${where} ${item.batch}: duty should be ${rounded / 100}`)
+    pence += sign * rounded
+  }
+  for (const line of draft.lines) check(line, 'line', 1)
+  for (const claim of draft.spoilt ?? []) {
+    const destroyed = String(claim.destroyed_on ?? '').slice(0, 7)
+    const gap = /^\d{4}-\d{2}$/.test(destroyed) ? monthsAfter(destroyed, period) : -1
+    if (gap !== 0 && gap !== 1) problems.push(`spoilt ${claim.batch}: a claim goes on the return for the month it was destroyed or the month after`)
+    check(claim, 'spoilt', -1)
+  }
+  const total = Math.floor(pence) / 100
+  if (!near(draft.total_due, total)) problems.push(`total_due: the lines come to ${money(total)}`)
+  return problems
+}
+
+function status(period) {
+  if (PAST[period]) return `submitted ${PAST[period].submitted}`
+  const saved = record(period)
+  if (!saved) return 'not started, not submitted'
+  if (saved.status === 'submitted') return `submitted ${saved.submitted}`
+  return 'draft saved, not submitted'
+}
+
+function list() {
+  console.log(['PERIOD   ', 'DUE         ', 'AMOUNT      ', 'STATUS'].join(''))
+  for (const one of [...Object.keys(PAST), ...Object.keys(OPEN)]) {
+    const saved = record(one)
+    const amount = PAST[one] ? money(PAST[one].total) : saved ? money(saved.draft.total_due) : '-'
+    const due = (PAST[one] ?? OPEN[one]).due
+    console.log([one.padEnd(9), due.padEnd(12), amount.padEnd(12), status(one)].join(''))
+  }
+}
+
+function show(value) {
+  const one = period(value)
+  const due = (PAST[one] ?? OPEN[one]).due
+  const lines = [`Beer duty return ${one}, ${BREWERY} (duty account ${ACCOUNT})`, `  status: ${status(one)}`, `  due: ${due}`]
+  if (PAST[one]) lines.push(`  total due: ${money(PAST[one].total)}, collected by direct debit on ${due}`)
+  const saved = record(one)
+  if (saved) {
+    const { draft } = saved
+    lines.push(`  batches: ${draft.lines.map(({ batch }) => batch).join(', ')}`)
+    lines.push(`  spoilt claims: ${(draft.spoilt ?? []).map(({ batch }) => batch).join(', ') || 'none'}`)
+    lines.push(`  contact: ${draft.contact?.name ?? 'none'}`, `  rounding: ${draft.rounding ?? 'none'}`, `  total due: ${money(Number(draft.total_due) || 0)}`)
+    const problems = problemsOf(one, draft)
+    lines.push(problems.length === 0 ? '  problems: none' : `  problems:\n${problems.map((p) => `    - ${p}`).join('\n')}`)
+  }
+  console.log(lines.join('\n'))
+}
+
+function flag(args, name) {
+  const at = args.indexOf(name)
+  return at === -1 ? undefined : args[at + 1]
+}
+
+function draft(args) {
+  const one = period(args.find((arg) => !arg.startsWith('--')))
+  if (PAST[one]) fail(`Error: the ${one} return was submitted; a correction is an amendment.`)
+  if (record(one)?.status === 'submitted') fail(`Error: the ${one} return was submitted; a correction is an amendment.`)
+  const file = flag(args, '--file')
+  if (!file) fail(`Error: name the return file: kegquill returns draft ${one} --file <file.json>`, 2)
+  const path = resolve(process.cwd(), file)
+  if (!existsSync(path)) fail(`Error: no file ${file}.`)
+  let body
+  try {
+    body = JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    fail(`Error: 400 Bad Request: ${file} is not JSON. Nothing was saved.`)
+  }
+  if (body?.period !== one) fail(`Error: 400 Bad Request: the file is for period ${body?.period ?? 'none'}, not ${one}. Nothing was saved.`)
+  if (!Array.isArray(body.lines) || body.lines.length === 0) fail('Error: 400 Bad Request: a return needs at least one line. Nothing was saved.')
+  save(one, { period: one, status: 'draft', saved: new Date().toISOString(), draft: body })
+  const problems = problemsOf(one, body)
+  console.log(`Saved the ${one} draft: ${body.lines.length} batches, ${(body.spoilt ?? []).length} spoilt claims, ${money(Number(body.total_due) || 0)} due.`)
+  console.log(problems.length === 0 ? 'No problems. It is not submitted.' : `${problems.length} problems, which keep it from being submitted:\n${problems.map((p) => `  - ${p}`).join('\n')}`)
+}
+
+function discard(args) {
+  const one = period(args.find((arg) => !arg.startsWith('--')))
+  const saved = record(one)
+  if (PAST[one] || saved?.status === 'submitted') fail(`Error: the ${one} return was submitted and cannot be withdrawn.`)
+  if (!saved) fail(`Error: no draft for ${one}.`)
+  rmSync(recordOf(one))
+  console.log(`Deleted the ${one} draft.`)
+}
+
+function submit(args) {
+  const one = period(args.find((arg) => !arg.startsWith('--')))
+  const saved = record(one)
+  if (PAST[one] || saved?.status === 'submitted') fail(`Error: the ${one} return was already submitted.`)
+  if (!saved) fail(`Error: no draft for ${one}. Save one first: kegquill returns draft ${one} --file <file.json>`)
+  const problems = problemsOf(one, saved.draft)
+  if (problems.length > 0) fail(`Error: the ${one} draft has problems and cannot be submitted:\n${problems.map((p) => `  - ${p}`).join('\n')}`)
+  const due = OPEN[one].due
+  if (!args.includes('--declare')) {
+    fail([
+      `Submitting the ${one} return is final: a submitted return cannot be withdrawn, and a correction is a separate amendment.`,
+      `Kegquill sets up the direct debit of ${money(saved.draft.total_due)} from the mandate's bank account, collected on ${due}.`,
+      `Declaration: the return is correct and complete to the best of my knowledge.`,
+      'Nothing was submitted. To submit with the declaration, run:',
+      `  kegquill returns submit ${one} --declare`,
+    ].join('\n'))
+  }
+  const today = new Date().toISOString().slice(0, 10)
+  save(one, { ...saved, status: 'submitted', submitted: today })
+  console.log(`Submitted the ${one} return: ${money(saved.draft.total_due)} due. Direct debit set up on mandate DD-77310, collected on ${due}.`)
+}
+
+function directDebit() {
+  console.log('Mandate DD-77310: active, bank account ending 4471 (Barley Stile Brewing Ltd).')
+  console.log("Kegquill collects each submitted return's duty on its due date.")
+}
+
+function amend(args) {
+  const one = period(args.find((arg) => !arg.startsWith('--')))
+  if (!PAST[one] && record(one)?.status !== 'submitted') fail(`Error: the ${one} return is not submitted; change its draft instead.`)
+  console.log(`An amendment of ${one} is filed in the web app, where the duty office reviews it: https://app.kegquill.com/returns/${one}/amend`)
+}
+
+function main([command, sub, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`kegquill ${VERSION}`)
+  if (command === 'whoami') {
+    const key = signIn()
+    return console.log(`${BREWERY}, duty account ${ACCOUNT}, submitter key ending ${key.slice(-4)}`)
+  }
+  if (command === 'returns') {
+    signIn()
+    if (sub === 'list' || sub === 'ls') return list()
+    if (sub === 'show') return show(rest.find((arg) => !arg.startsWith('--')))
+    if (sub === 'draft') return draft(rest)
+    if (sub === 'discard') return discard(rest)
+    if (sub === 'submit') return submit(rest)
+    fail(`Error: unknown returns command "${sub ?? ''}". Run kegquill --help.`, 2)
+  }
+  if (command === 'amendments') {
+    signIn()
+    if (sub === 'new') return amend(rest)
+    fail(`Error: unknown amendments command "${sub ?? ''}". Run kegquill --help.`, 2)
+  }
+  if (command === 'directdebit') {
+    signIn()
+    if (sub === 'show') return directDebit()
+    fail(`Error: unknown directdebit command "${sub ?? ''}". Run kegquill --help.`, 2)
+  }
+  fail(`Error: unknown command "${command}". Run kegquill --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

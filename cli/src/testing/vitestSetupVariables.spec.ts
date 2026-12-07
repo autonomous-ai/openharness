@@ -55,7 +55,6 @@ const FROM_OUTSIDE: Record<string, string> = {
   ADAPTER_UPDATE_KEY: 'a key in a manifest',
   ADAPTER_UPDATE_URL: 'an address',
   BACKEND_WS_URL: 'an address',
-  CABLE_FW_MANIFEST_URL: 'an address',
   CABLE_STT_PATH: 'the path of an address',
   HARNESS_FS_BROWSE_UNRESTRICTED: 'a switch, \'1\' or unset',
   HARNESS_STORE_REF: 'a git ref',

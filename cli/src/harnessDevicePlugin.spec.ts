@@ -5,6 +5,7 @@ import { join } from 'path'
 import { finished } from 'stream/promises'
 import { fileURLToPath } from 'url'
 import { afterEach, describe, expect, it } from 'vitest'
+import { HASHED_HOOK_KEYS } from './devices/codexPluginTrust.js'
 import { claudeCodeGitBash } from './lib/windows/claudeCodeGitBash.js'
 
 // The harness-device plugin is files Claude Code reads and a hook it runs as a child process. These checks hold the
@@ -73,7 +74,10 @@ const STOP_INPUT = JSON.stringify({
   last_assistant_message: 'Should I push the branch?',
 })
 // A stand-in for what `harness device claude stop` prints: Claude Code reads a Stop hook's stdout as its decision, so
-// the hook passes on only a block.
+// the hook passes on only the Stop hook's additional context, which Claude Code shows the person as plain text.
+const STOP_LINE = '{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":"r"}}'
+const STOP_PREFIX = '{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":'
+// A stand-in for what `harness device codex stop` prints: Codex's Stop output has no additional context, so a block.
 const BLOCK = '{"decision":"block","reason":"r"}'
 const BLOCK_PREFIX = '{"decision":"block","reason":'
 const CODEX_START = join(pluginRoot, 'hooks', 'codex-start')
@@ -422,27 +426,27 @@ describe('the harness-device plugin', () => {
     expect(windows.trimEnd().endsWith('; exit 0')).toBe(true)
   })
 
-  // Claude Code reads what a Stop hook prints as its decision: a block keeps the agent's turn going.
-  posix.each(SHELLS)("the Stop hook runs hooks/stop under %s from a folder with a space, and prints the launcher's block", (shell) => {
+  // Claude Code reads what a Stop hook prints as its decision: its additional context keeps the agent's turn going.
+  posix.each(SHELLS)("the Stop hook runs hooks/stop under %s from a folder with a space, and prints the launcher's line", (shell) => {
     const root = join(tempDir(), 'Harness Device')
     cpSync(pluginRoot, root, { recursive: true })
     const home = tempDir()
     const record = join(home, 'rec')
-    fakeLauncher(join(home, '.local', 'bin', 'harness'), record, BLOCK)
+    fakeLauncher(join(home, '.local', 'bin', 'harness'), record, STOP_LINE)
     const command = stopHook(root).command.replaceAll('${CLAUDE_PLUGIN_ROOT}', root)
     const result = spawnSync(shell, ['-c', command], { input: STOP_INPUT, env: { HOME: home, PATH: '/usr/bin:/bin' }, encoding: 'utf8' })
     expect(readFileSync(`${record}.argv`, 'utf8')).toBe('device\nclaude\nstop\n')
     expect(readFileSync(`${record}.stdin`, 'utf8')).toBe(STOP_INPUT)
-    expect(result).toMatchObject({ status: 0, stdout: `${BLOCK}\n`, stderr: '' })
+    expect(result).toMatchObject({ status: 0, stdout: `${STOP_LINE}\n`, stderr: '' })
   })
 
-  // An older or foreign launcher prints its usage, another hook's JSON or nothing, and may fail or write to stderr: none
-  // of it may reach Claude Code as a decision.
-  posix('the Stop hook prints nothing but the block', () => {
+  // An older or foreign launcher prints its usage, another hook's JSON, an older launcher's block or nothing, and may
+  // fail or write to stderr: none of it may reach Claude Code as a decision.
+  posix('the Stop hook prints nothing but the additional context', () => {
     const home = tempDir()
     const launcher = join(home, '.local', 'bin', 'harness')
     mkdirSync(join(launcher, '..'), { recursive: true })
-    for (const out of ['harness v0.6 — connect this computer to your machine', ALLOW, '']) {
+    for (const out of ['harness v0.6 — connect this computer to your machine', ALLOW, BLOCK, '']) {
       for (const code of [0, 1, 2]) {
         writeFileSync(launcher, `#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '${out}'\necho 'usage: harness device' >&2\nexit ${code}\n`)
         chmodSync(launcher, 0o755)
@@ -465,14 +469,14 @@ describe('the harness-device plugin', () => {
       join(bin, 'harness'),
     ]
     const record = (i: number) => join(home, `rec-${i}`)
-    placements.forEach((launcher, i) => fakeLauncher(launcher, record(i), BLOCK))
+    placements.forEach((launcher, i) => fakeLauncher(launcher, record(i), STOP_LINE))
     // Each run finds the first placement still there; the next run has it removed.
     for (const [i, launcher] of placements.entries()) {
       const result = runStopHook(home, `${bin}:/usr/bin:/bin`, { USERPROFILE: profile })
       expect(readFileSync(`${record(i)}.argv`, 'utf8'), launcher).toBe('device\nclaude\nstop\n')
       expect(readFileSync(`${record(i)}.stdin`, 'utf8'), launcher).toBe(STOP_INPUT)
       for (let later = i + 1; later < placements.length; later++) expect(existsSync(`${record(later)}.argv`), launcher).toBe(false)
-      expect(result, launcher).toMatchObject({ status: 0, stdout: `${BLOCK}\n`, stderr: '' })
+      expect(result, launcher).toMatchObject({ status: 0, stdout: `${STOP_LINE}\n`, stderr: '' })
       rmSync(launcher)
     }
   })
@@ -482,7 +486,7 @@ describe('the harness-device plugin', () => {
     expect(readFileSync(STOP, 'utf8').startsWith('#!/bin/sh\n')).toBe(true)
   })
 
-  it('the Stop Windows form turns module loading off, looks in the profile then each absolute PATH folder, runs device claude stop once, writes only the block, and exits 0', () => {
+  it('the Stop Windows form turns module loading off, looks in the profile then each absolute PATH folder, runs device claude stop once, writes only the additional context, and exits 0', () => {
     const windows = windowsForm(stopHook().command)
     expect(windows.trimStart().startsWith("> $null; $PSModuleAutoLoadingPreference = 'None';")).toBe(true)
     expect(windows).not.toMatch(/\b[A-Z][a-z]+-[A-Z][A-Za-z]+\b/)
@@ -494,7 +498,8 @@ describe('the harness-device plugin', () => {
     const calls = windows.match(/device claude stop[^;}]*/g)
     expect(calls).toHaveLength(1)
     expect(calls![0].trim()).toBe('device claude stop 2> $null')
-    expect(windows).toContain(`if ("$o".StartsWith('${BLOCK_PREFIX}')) { [Console]::Out.Write("$o") }`)
+    expect(windows).toContain(`if ("$o".StartsWith('${STOP_PREFIX}')) { [Console]::Out.Write("$o") }`)
+    expect(windows).not.toContain(BLOCK_PREFIX)
     expect(windows.trimEnd().endsWith('; exit 0')).toBe(true)
   })
 
@@ -509,21 +514,33 @@ describe('the harness-device plugin', () => {
     expect(manifest.description).not.toMatch(/allow|deny|approv|answers/i)
   })
 
-  it('hooks/codex.json holds the PermissionRequest and PreToolUse hooks, one SessionStart hook for startup, resume, clear and compact, and one Stop hook with no matcher, 5 s, onFailure continue, and no mod', () => {
+  it('hooks/codex.json holds the PermissionRequest and PreToolUse hooks, one SessionStart hook for startup, resume, clear and compact, and one Stop hook with no matcher, 5 s, and no mod', () => {
     expect(json(pluginRoot, 'hooks', 'codex.json')).not.toHaveProperty('modules')
     const hooks = codexHooks()
     expect(Object.keys(hooks)).toEqual(['PermissionRequest', 'PreToolUse', 'SessionStart', 'Stop'])
-    expect(hooks.Stop).toEqual([{ hooks: [{ type: 'command', command: expect.any(String), onFailure: 'continue', timeout: 5 }] }])
+    expect(hooks.Stop).toEqual([{ hooks: [{ type: 'command', command: expect.any(String), timeout: 5 }] }])
     expect(hooks.Stop[0].hooks[0].command.split('\n')[0]).toBe('echo `# <#` >/dev/null; exec "$PLUGIN_ROOT/hooks/codex-stop"')
     expect(hooks.PermissionRequest.map((block) => block.matcher)).toEqual(['*'])
     expect(hooks.PreToolUse.map((block) => block.matcher)).toEqual(['request_user_input'])
     const command = codexHook().command
     for (const event of ['PermissionRequest', 'PreToolUse']) {
-      expect(hooks[event][0].hooks, event).toEqual([{ type: 'command', command, onFailure: 'continue', timeout: 5 }])
+      expect(hooks[event][0].hooks, event).toEqual([{ type: 'command', command, timeout: 5 }])
     }
     expect(hooks.SessionStart.map((block) => block.matcher)).toEqual(['startup|resume|clear|compact'])
-    expect(hooks.SessionStart[0].hooks).toEqual([{ type: 'command', command: expect.any(String), onFailure: 'continue', timeout: 5 }])
+    expect(hooks.SessionStart[0].hooks).toEqual([{ type: 'command', command: expect.any(String), timeout: 5 }])
     expect(hooks.SessionStart[0].hooks[0].command.split('\n')[0]).toBe('echo `# <#` >/dev/null; exec "$PLUGIN_ROOT/hooks/codex-start"')
+  })
+
+  // Codex trusts a hook by a hash of its handler as written; Harness writes that trust with reviewHash, which hashes
+  // only HASHED_HOOK_KEYS, the list the plugin setup reads an installed copy by. Any other key makes the two differ,
+  // and Codex then runs none of the plugin's hooks.
+  it('every hook in hooks/codex.json has only keys reviewHash hashes', () => {
+    for (const [event, blocks] of Object.entries(codexHooks())) {
+      for (const hook of blocks.flatMap((block) => block.hooks)) {
+        const other = Object.keys(hook).filter((key) => !HASHED_HOOK_KEYS.includes(key))
+        expect(other, `${event}: Codex hashes every key of a hook it reads (codex-rs/protocol/src/hooks.rs HookHandlerConfig::Command; on_failure, serialized as onFailure, from 0.173.0), and reviewHash does not`).toEqual([])
+      }
+    }
   })
 
   // Codex runs the command through a shell with PLUGIN_ROOT in its environment: the shell expands it, so no character
@@ -875,22 +892,25 @@ describe.runIf(process.platform === 'win32')('the harness-device hook on Windows
     }, 30_000)
 
     // The person's answer holds what a console code page would change: it must reach the launcher byte for byte.
-    it(`${runner.name}: Stop passes the launcher's block, with the hook's stdin byte for byte, and exits 0`, () => {
+    it(`${runner.name}: Stop passes the launcher's additional context, with the hook's stdin byte for byte, and exits 0`, () => {
       const { profile, cwd, env } = place()
-      standIn(profile, cwd, 0, BLOCK)
+      standIn(profile, cwd, 0, STOP_LINE)
       const stopInput = JSON.stringify({ ...JSON.parse(STOP_INPUT), last_assistant_message: 'Đã xong, không cần gì thêm.' })
       const result = runner.run(stopHook().command, { cwd, input: stopInput, encoding: 'utf8', env: { ...env, CLAUDE_PLUGIN_ROOT: runner.root } })
       expect(JSON.parse(readFileSync(join(cwd, 'argv.json'), 'utf8'))).toEqual(['claude', 'stop'])
       expect(readFileSync(join(cwd, 'stdin'), 'utf8')).toBe(stopInput)
       expect(result.status).toBe(0)
-      expect(result.stdout.trim()).toBe(BLOCK)
+      expect(result.stdout.trim()).toBe(STOP_LINE)
     }, 30_000)
 
-    it(`${runner.name}: Stop prints nothing for a launcher that prints anything else`, () => {
-      const { profile, cwd, env } = place()
-      standIn(profile, cwd, 0)
-      const result = runner.run(stopHook().command, { cwd, input: STOP_INPUT, encoding: 'utf8', env: { ...env, CLAUDE_PLUGIN_ROOT: runner.root } })
-      expect(result).toMatchObject({ status: 0, stdout: '', stderr: '' })
+    it(`${runner.name}: Stop prints nothing for a launcher that prints anything else, an older launcher's block included`, () => {
+      for (const out of [ALLOW, BLOCK]) {
+        // A place each: copying harness.exe over the one that just ran can fail on Windows while the file is still held.
+        const { profile, cwd, env } = place()
+        standIn(profile, cwd, 0, out)
+        const result = runner.run(stopHook().command, { cwd, input: STOP_INPUT, encoding: 'utf8', env: { ...env, CLAUDE_PLUGIN_ROOT: runner.root } })
+        expect(result, out).toMatchObject({ status: 0, stdout: '', stderr: '' })
+      }
     }, 30_000)
 
     it(`${runner.name}: Stop with no launcher, prints nothing and exits 0`, () => {
@@ -903,14 +923,14 @@ describe.runIf(process.platform === 'win32')('the harness-device hook on Windows
     // the shell's share of that wait, as the stand-in starts at once. It measures and asserts only that each run ended.
     it(`${runner.name}: the Stop form's time to the report`, () => {
       const { profile, cwd, env } = place()
-      standIn(profile, cwd, 0, BLOCK)
+      standIn(profile, cwd, 0, STOP_LINE)
       const started = join(cwd, 'started')
       // hrtime is the system's monotonic clock on Windows, so the stand-in's reading compares with this process's.
       writeFileSync(join(cwd, 'device.js'), [
         "const fs = require('fs')",
         `fs.writeFileSync(${JSON.stringify(started)}, String(process.hrtime.bigint()))`,
         'fs.readFileSync(0)',
-        `process.stdout.write(${JSON.stringify(BLOCK)})`,
+        `process.stdout.write(${JSON.stringify(STOP_LINE)})`,
       ].join('\n'))
       const times: number[] = []
       for (let run = 0; run < 10; run++) {

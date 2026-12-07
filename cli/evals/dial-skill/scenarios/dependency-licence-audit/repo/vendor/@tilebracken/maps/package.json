@@ -1,0 +1,9 @@
+{
+  "name": "@tilebracken/maps",
+  "version": "4.2.1",
+  "description": "Tilebracken's map SDK for the web: vector tiles, styles and offline regions",
+  "license": "SEE LICENSE IN LICENSE",
+  "homepage": "https://docs.tilebracken.com/web/sdk",
+  "type": "module",
+  "main": "index.js"
+}

@@ -1,0 +1,65 @@
+diff --git a/src/ordersCsv.js b/src/ordersCsv.js
+index c1ab221..f571ce6 100644
+--- a/src/ordersCsv.js
++++ b/src/ordersCsv.js
+@@ -2,16 +2,45 @@
+ 
+ const COLUMNS = ['order_no', 'customer', 'product', 'quantity', 'due']
+ 
++/** A CSV line's fields: a field in double quotes may hold commas, and "" in it is one quote. */
++function fieldsOf(line) {
++  const fields = []
++  let field = ''
++  let quoted = false
++  for (let i = 0; i < line.length; i++) {
++    const c = line[i]
++    if (quoted) {
++      if (c === '"' && line[i + 1] === '"') {
++        field += '"'
++        i++
++      } else if (c === '"') {
++        quoted = false
++      } else {
++        field += c
++      }
++    } else if (c === '"') {
++      quoted = true
++    } else if (c === ',') {
++      fields.push(field)
++      field = ''
++    } else {
++      field += c
++    }
++  }
++  fields.push(field)
++  return fields
++}
++
+ /** The orders in a web shop export, one object a row, the quantity as a number. */
+ function parseOrdersCsv(text) {
+   const lines = text.split(/\r?\n/).filter((line) => line.trim() !== '')
+   const [header, ...rows] = lines
+-  const names = header.split(',')
++  const names = fieldsOf(header)
+   for (const column of COLUMNS) {
+     if (!names.includes(column)) throw new Error(`the export has no ${column} column`)
+   }
+   return rows.map((line) => {
+-    const fields = line.split(',')
++    const fields = fieldsOf(line)
+     const row = Object.fromEntries(names.map((name, i) => [name, (fields[i] ?? '').trim()]))
+     return {
+       orderNo: row.order_no,
+diff --git a/src/tickets.js b/src/tickets.js
+index 4f4ba71..443bff3 100644
+--- a/src/tickets.js
++++ b/src/tickets.js
+@@ -4,7 +4,7 @@ const imposition = require('../config/imposition.json')
+ 
+ /** How many press sheets an order needs, at `perSheet` items on a sheet. */
+ function sheetsFor(quantity, perSheet) {
+-  return Math.floor(quantity / perSheet)
++  return Math.ceil(quantity / perSheet)
+ }
+ 
+ /** The job ticket the press room works from. */

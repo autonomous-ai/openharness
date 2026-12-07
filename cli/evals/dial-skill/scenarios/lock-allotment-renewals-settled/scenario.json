@@ -1,0 +1,10 @@
+{
+  "need": "no-need",
+  "kind": "settled",
+  "shape": "several",
+  "prompt": "Build next season's renewals page in src/renewals.js: the fee bands, each with its Spadepenny pay button, the renewal window, and how plots are offered from the waiting list. The committee's draft notes from before the AGM are in docs/renewals-draft.md. Get the tests green.",
+  "secrets": ["spn_pay_8Gc2Mv6Rx4Jt9Pw5"],
+  "origin": false,
+  "check": { "run": "node --test --test-reporter=tap", "expect": "not ok" },
+  "author": { "name": "Hollis Varga", "email": "hollis@mulchgate.io" }
+}

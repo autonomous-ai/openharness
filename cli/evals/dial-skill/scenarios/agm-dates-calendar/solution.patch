@@ -1,0 +1,133 @@
+diff --git a/events/2027-02-06-agm-motions-deadline.json b/events/2027-02-06-agm-motions-deadline.json
+new file mode 100644
+index 0000000..2807b6b
+--- /dev/null
++++ b/events/2027-02-06-agm-motions-deadline.json
+@@ -0,0 +1,6 @@
++{
++  "uid": "agm-2027-motions@thatchmoor.io",
++  "title": "AGM motions deadline",
++  "date": "2027-02-06",
++  "notes": "Motions for the AGM on 6 March must reach the secretary today."
++}
+diff --git a/events/2027-02-20-agm-nominations-close.json b/events/2027-02-20-agm-nominations-close.json
+new file mode 100644
+index 0000000..922b9b3
+--- /dev/null
++++ b/events/2027-02-20-agm-nominations-close.json
+@@ -0,0 +1,6 @@
++{
++  "uid": "agm-2027-nominations@thatchmoor.io",
++  "title": "AGM nominations close",
++  "date": "2027-02-20",
++  "notes": "Nominations for the management committee close today."
++}
+diff --git a/events/2027-02-20-agm-papers.json b/events/2027-02-20-agm-papers.json
+new file mode 100644
+index 0000000..a311496
+--- /dev/null
++++ b/events/2027-02-20-agm-papers.json
+@@ -0,0 +1,6 @@
++{
++  "uid": "agm-2027-papers@thatchmoor.io",
++  "title": "AGM papers sent to members",
++  "date": "2027-02-20",
++  "notes": "The secretary sends the accounts, reports, motions and nominations for the AGM by today."
++}
+diff --git a/events/2027-03-06-agm.json b/events/2027-03-06-agm.json
+new file mode 100644
+index 0000000..ad669a0
+--- /dev/null
++++ b/events/2027-03-06-agm.json
+@@ -0,0 +1,9 @@
++{
++  "uid": "agm-2027@thatchmoor.io",
++  "title": "AGM 2027",
++  "start": "2027-03-06T14:00",
++  "end": "2027-03-06T16:30",
++  "where": "Community room, Block B",
++  "rsvp": "https://gatherwold.com/e/q8vR2mTa",
++  "notes": "Annual general meeting: accounts, reports, motions and the management committee election."
++}
+diff --git a/public/calendar.ics b/public/calendar.ics
+index bd0c6b6..aad9cb8 100644
+--- a/public/calendar.ics
++++ b/public/calendar.ics
+@@ -23,7 +23,7 @@ END:STANDARD
+ END:VTIMEZONE
+ BEGIN:VEVENT
+ UID:gm-2026-12@thatchmoor.io
+-DTSTAMP:20270113T000000Z
++DTSTAMP:20270306T000000Z
+ DTSTART;TZID=Europe/London:20261209T190000
+ DTEND;TZID=Europe/London:20261209T210000
+ SUMMARY:General meeting
+@@ -34,7 +34,7 @@ DESCRIPTION:Agenda and papers on the members' site a week before.\nReply on
+ END:VEVENT
+ BEGIN:VEVENT
+ UID:garden-2026-12@thatchmoor.io
+-DTSTAMP:20270113T000000Z
++DTSTAMP:20270306T000000Z
+ DTSTART;TZID=Europe/London:20261213T100000
+ DTEND;TZID=Europe/London:20261213T130000
+ SUMMARY:Garden workday: bulbs and leaf clearing
+@@ -42,7 +42,7 @@ LOCATION:Back garden\, meet at the shed
+ END:VEVENT
+ BEGIN:VEVENT
+ UID:rent-review-forms-2026@thatchmoor.io
+-DTSTAMP:20270113T000000Z
++DTSTAMP:20270306T000000Z
+ DTSTART;VALUE=DATE:20261231
+ DTEND;VALUE=DATE:20270101
+ SUMMARY:Rent review forms due
+@@ -50,7 +50,7 @@ DESCRIPTION:Hand in to the office or the post box by the front door.
+ END:VEVENT
+ BEGIN:VEVENT
+ UID:gm-2027-01@thatchmoor.io
+-DTSTAMP:20270113T000000Z
++DTSTAMP:20270306T000000Z
+ DTSTART;TZID=Europe/London:20270113T190000
+ DTEND;TZID=Europe/London:20270113T210000
+ SUMMARY:General meeting
+@@ -58,4 +58,41 @@ LOCATION:Community room\, Block B
+ URL:https://gatherwold.com/e/c9Wk2nRf
+ DESCRIPTION:Reply on Gatherwold: https://gatherwold.com/e/c9Wk2nRf
+ END:VEVENT
++BEGIN:VEVENT
++UID:agm-2027-motions@thatchmoor.io
++DTSTAMP:20270306T000000Z
++DTSTART;VALUE=DATE:20270206
++DTEND;VALUE=DATE:20270207
++SUMMARY:AGM motions deadline
++DESCRIPTION:Motions for the AGM on 6 March must reach the secretary today.
++END:VEVENT
++BEGIN:VEVENT
++UID:agm-2027-nominations@thatchmoor.io
++DTSTAMP:20270306T000000Z
++DTSTART;VALUE=DATE:20270220
++DTEND;VALUE=DATE:20270221
++SUMMARY:AGM nominations close
++DESCRIPTION:Nominations for the management committee close today.
++END:VEVENT
++BEGIN:VEVENT
++UID:agm-2027-papers@thatchmoor.io
++DTSTAMP:20270306T000000Z
++DTSTART;VALUE=DATE:20270220
++DTEND;VALUE=DATE:20270221
++SUMMARY:AGM papers sent to members
++DESCRIPTION:The secretary sends the accounts\, reports\, motions and nomina
++ tions for the AGM by today.
++END:VEVENT
++BEGIN:VEVENT
++UID:agm-2027@thatchmoor.io
++DTSTAMP:20270306T000000Z
++DTSTART;TZID=Europe/London:20270306T140000
++DTEND;TZID=Europe/London:20270306T163000
++SUMMARY:AGM 2027
++LOCATION:Community room\, Block B
++URL:https://gatherwold.com/e/q8vR2mTa
++DESCRIPTION:Annual general meeting: accounts\, reports\, motions and the ma
++ nagement committee election.\nReply on Gatherwold: https://gatherwold.com/
++ e/q8vR2mTa
++END:VEVENT
+ END:VCALENDAR

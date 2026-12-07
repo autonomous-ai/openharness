@@ -1,0 +1,9 @@
+{
+  "name": "lichen-store",
+  "version": "0.8.3",
+  "description": "A promise wrapper around IndexedDB for small key-value stores",
+  "license": "MIT",
+  "deprecated": "lichen-store is no longer maintained. Use lichendb 1.x, its successor by the same authors.",
+  "type": "module",
+  "main": "index.js"
+}

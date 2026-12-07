@@ -1,0 +1,14 @@
+{
+  "name": "tussockmere-trails",
+  "version": "1.9.4",
+  "private": true,
+  "description": "Tussockmere: hiking trails, maps and routes for the web",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "deps": "node scripts/deps.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

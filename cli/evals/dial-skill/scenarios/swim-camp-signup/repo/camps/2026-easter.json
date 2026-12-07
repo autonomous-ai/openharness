@@ -1,0 +1,13 @@
+{
+  "slug": "easter-2026",
+  "title": "Easter swim camp",
+  "dates": { "first": "2026-04-06", "last": "2026-04-10" },
+  "times": "09:00 to 12:00",
+  "ages": [8, 14],
+  "places": 40,
+  "price_minor": 7500,
+  "currency": "GBP",
+  "venue": "Pike Shallow Leisure Centre, learner pool and main pool lanes 1-3",
+  "coaches": ["Ruth Calloway", "Ade Mensah"],
+  "level": "Swimmers who can swim 25 m unaided"
+}

@@ -1,0 +1,48 @@
+diff --git a/config/plans.json b/config/plans.json
+index 6521a63..539e7fb 100644
+--- a/config/plans.json
++++ b/config/plans.json
+@@ -2,9 +2,12 @@
+   "currency": "GBP",
+   "plans": [
+     { "id": "standard", "name": "Standard", "monthly_pence": 5200 },
+-    { "id": "off-peak", "name": "Off-Peak", "monthly_pence": 3900, "kind": "windowed" },
++    {
++      "id": "off-peak", "name": "Off-Peak", "monthly_pence": 3900, "kind": "windowed",
++      "window": { "days": "mon-fri", "start": "10:00", "end": "16:00" }
++    },
+     { "id": "youth", "name": "Youth (under 18)", "monthly_pence": 2900 }
+   ],
+-  "freeze": { "max_weeks_per_year": null },
+-  "guest_passes": { "per_month": null }
++  "freeze": { "max_weeks_per_year": 4 },
++  "guest_passes": { "per_month": 1 }
+ }
+diff --git a/src/page.js b/src/page.js
+index 11b4970..4651102 100644
+--- a/src/page.js
++++ b/src/page.js
+@@ -13,6 +13,15 @@ function planItem(plan) {
+   </li>`
+ }
+ 
++function extras(config) {
++  const weeks = config.freeze.max_weeks_per_year
++  const passes = config.guest_passes.per_month
++  return [
++    weeks === null ? '' : `<p class="freeze">Freeze your membership for up to ${weeks} weeks a year and pay nothing while frozen.</p>`,
++    passes === null ? '' : `<p class="guest-passes">Standard members get ${passes} guest ${passes === 1 ? 'pass' : 'passes'} a month.</p>`,
++  ].filter(Boolean).join('\n')
++}
++
+ function membershipPage(config) {
+   return `<!doctype html>
+ <html lang="en">
+@@ -22,6 +31,7 @@ function membershipPage(config) {
+ <ul class="plans">
+ ${config.plans.map(planItem).join('\n')}
+ </ul>
++${extras(config)}
+ </body>
+ </html>
+ `

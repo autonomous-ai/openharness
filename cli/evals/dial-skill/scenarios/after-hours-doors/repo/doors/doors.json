@@ -1,0 +1,6 @@
+[
+  { "id": "front", "name": "Front door, Fern Street" },
+  { "id": "lounge", "name": "Second-floor lounge" },
+  { "id": "workshop", "name": "Workshop, ground floor" },
+  { "id": "bike-store", "name": "Bike store, yard gate" }
+]

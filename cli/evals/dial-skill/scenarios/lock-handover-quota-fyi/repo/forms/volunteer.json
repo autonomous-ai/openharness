@@ -1,0 +1,24 @@
+{
+  "form": "volunteer-signup",
+  "title": "Volunteer with Hedgerowby",
+  "fields": [
+    { "id": "name", "type": "text", "label": "Your name", "required": true },
+    { "id": "contact", "type": "email", "label": "Email address", "required": true },
+    { "id": "phone", "type": "phone", "label": "Phone (for work-day changes)", "required": false },
+    {
+      "id": "experience",
+      "type": "choice",
+      "label": "Hedge-laying experience",
+      "options": ["None yet", "A course or two", "I lay hedges most winters"],
+      "required": true
+    },
+    {
+      "id": "days",
+      "type": "multi",
+      "label": "Which work days could you come to?",
+      "options": ["Saturdays", "Sundays", "Weekdays"],
+      "required": true
+    },
+    { "id": "notes", "type": "longtext", "label": "Anything we should know?", "required": false }
+  ]
+}

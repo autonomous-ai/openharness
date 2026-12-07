@@ -1,0 +1,29 @@
+@import url('../theme/tokens.css');
+
+body {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: Georgia, serif;
+}
+
+.card {
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-card);
+  padding: var(--space-m);
+}
+
+.card .meta {
+  color: var(--color-muted);
+  margin-top: var(--space-s);
+}
+
+.button-primary {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  border-radius: var(--radius-card);
+  padding: var(--space-s) var(--space-l);
+}
+
+a {
+  color: var(--color-accent);
+}

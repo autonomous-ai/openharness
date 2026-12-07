@@ -1,0 +1,8 @@
+{
+  "name": "datepetal",
+  "version": "2.4.0",
+  "description": "Small date formatting with locale month and weekday names",
+  "license": "MIT",
+  "type": "module",
+  "main": "index.js"
+}

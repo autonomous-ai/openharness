@@ -1,0 +1,8 @@
+{
+  "name": "slopewise",
+  "version": "1.4.2",
+  "description": "Elevation profiles: total climb, descent and grade from a list of points",
+  "license": "ISC",
+  "type": "module",
+  "main": "index.js"
+}

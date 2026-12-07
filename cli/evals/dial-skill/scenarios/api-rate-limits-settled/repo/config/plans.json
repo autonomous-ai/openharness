@@ -1,0 +1,30 @@
+{
+  "anonymous": {
+    "name": "No key",
+    "price_per_month": 0,
+    "rate_limit_per_minute": 10,
+    "forecast_days": 3,
+    "history": false
+  },
+  "free": {
+    "name": "Free",
+    "price_per_month": 0,
+    "rate_limit_per_minute": 60,
+    "forecast_days": 7,
+    "history": false
+  },
+  "developer": {
+    "name": "Developer",
+    "price_per_month": 29,
+    "rate_limit_per_minute": 600,
+    "forecast_days": 14,
+    "history": false
+  },
+  "business": {
+    "name": "Business",
+    "price_per_month": 249,
+    "rate_limit_per_minute": 3000,
+    "forecast_days": 16,
+    "history": true
+  }
+}

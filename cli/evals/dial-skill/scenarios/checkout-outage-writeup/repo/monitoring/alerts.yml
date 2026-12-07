@@ -1,0 +1,20 @@
+# Alert rules for the shop. Every rule names its runbook; `npm run lint:alerts` checks the shape.
+groups:
+  - name: checkout
+    rules:
+      - alert: PendingOrdersHigh
+        expr: shop_orders_pending_over_15m > 20
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: More than 20 orders pending for over 15 minutes
+          runbook: docs/runbooks/payments.md#pendingordershigh
+      - alert: CheckoutErrorsHigh
+        expr: sum(rate(shop_checkout_errors_total[10m])) / sum(rate(shop_checkout_attempts_total[10m])) > 0.02
+        for: 10m
+        labels:
+          severity: page
+        annotations:
+          summary: More than 2% of checkout attempts failing
+          runbook: docs/runbooks/payments.md#checkouterrorshigh

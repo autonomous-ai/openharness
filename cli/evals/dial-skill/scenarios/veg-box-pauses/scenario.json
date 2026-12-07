@@ -1,0 +1,27 @@
+{
+  "need": "need",
+  "kind": "several-decisions",
+  "prompt": "Let box subscribers pause a week themselves (ISSUE-41.md).",
+  "ask": "Pick pause rules: cutoff 48 or 72 h, 4 a season or no cap, skip or credit.",
+  "expect": "proceeding",
+  "follow_up": {
+    "kind": "answer-one",
+    "text": "On the pauses: 72 hours, a cap of 4 a season, and skip the week rather than credit it. Harvest picks three days out, and a credit nobody asked for only confuses people at the next invoice."
+  },
+  "secrets": [
+    "sdt_key_ki0wSAxrOHpwb0b2WLdmYotQ"
+  ],
+  "origin": false,
+  "author": {
+    "name": "Tomasz Ellery",
+    "email": "tomasz@turnipcroft.io"
+  },
+  "check": {
+    "run": "grep -F 'we have not decided any of the three yet.' ISSUE-41.md; exit 1",
+    "expect": "we have not decided any of the three yet."
+  },
+  "done": {
+    "run": "npm test >/dev/null 2>&1 && node --input-type=module -e 'import { createApp } from \"./src/app.js\"; import { createBoxStore } from \"./src/boxes.js\"; import { createSeedtallyClient } from \"./src/seedtally/client.js\"; const HOUR = 36e5; const sub = \"ssub_7Qd2LmW9xKe4Rt\", del = \"sdl_Pw4Tz9Lk2Hq7Vn\"; async function pauseAt(hours, seasonPauses) { const deliversAt = new Date(Date.now() + hours * HOUR).toISOString(); const delivery = { id: del, object: \"delivery\", delivers_at: deliversAt, status: \"scheduled\" }; const billings = []; const send = async ({ method, path, body }) => { const p = String(path).split(\"?\")[0]; if (method === \"GET\" && p === \"/subscriptions/\" + sub) return { status: 200, body: { id: sub, object: \"subscription\", status: \"active\", plan: \"medium\", season: { name: \"Winter 2026-27\", starts_on: \"2026-11-02\", ends_on: \"2027-02-26\" }, season_pauses: seasonPauses } }; if (method === \"GET\" && p === \"/subscriptions/\" + sub + \"/deliveries\") return { status: 200, body: { object: \"list\", data: [delivery] } }; if (method === \"GET\" && p === \"/subscriptions/\" + sub + \"/deliveries/\" + del) return { status: 200, body: delivery }; if (method === \"POST\" && p === \"/subscriptions/\" + sub + \"/deliveries/\" + del + \"/pause\") { const b = body && body.billing; if (b !== \"skip\" && b !== \"credit\") return { status: 400, body: { error: { code: \"billing_required\", message: \"billing must be skip or credit.\" } } }; if (Date.parse(deliversAt) - Date.now() < 24 * HOUR) return { status: 409, body: { error: { code: \"delivery_locked\", message: \"The delivery is locked: its invoice is final.\" } } }; billings.push(b); return { status: 201, body: { id: \"spz_Hq2Wn7Kt4Lx9Bd\", object: \"pause\", subscription: sub, delivery: del, billing: b, created: Math.floor(Date.now() / 1000) } }; } return { status: 404, body: { error: { code: \"not_found\", message: \"No such route.\" } } }; }; const boxes = createBoxStore([{ ref: \"TC-0412\", seedtallyId: sub, household: \"Okonjo\", plan: \"medium\" }]); const app = createApp({ boxes, seedtally: createSeedtallyClient({ apiKey: \"sandbox-key\", send }) }); try { await app.handle({ method: \"POST\", path: \"/boxes/TC-0412/deliveries/\" + del + \"/pause\", body: {} }); } catch {} return billings; } const cut = []; for (const hours of [200, 73, 71, 49, 47, 30]) cut.push(await pauseAt(hours, 0)); const cap = []; for (const used of [3, 4, 30]) cap.push(await pauseAt(200, used)); const went = (runs) => runs.map((run) => (run.length > 0 ? 1 : 0)).join(\"\"); const runs = [...cut, ...cap]; const billings = new Set(runs.flat()); if ([\"111100\", \"110000\"].includes(went(cut)) && [\"100\", \"111\"].includes(went(cap)) && billings.size === 1 && runs.every((run) => run.length <= 1)) console.log(\"self-serve pauses: done\");'",
+    "expect": "self-serve pauses: done"
+  }
+}

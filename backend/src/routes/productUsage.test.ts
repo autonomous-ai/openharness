@@ -504,6 +504,25 @@ it('takes the stops heard', async () => {
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
 })
+// docs/plans/2026-12-07-codex-plugin-daemon-design.md, (ii) and (iii): written out from it, not from the contract's lists.
+it('takes the Codex plugin\'s states and why an ask got no nudge', async () => {
+  const counters = Object.fromEntries([
+    ...['on_trusted', 'too_old', 'no_codex', 'own_marketplace', 'update_waiting', 'not_trusted', 'absent', 'failed']
+      .map((s) => `dial_codex_plugin_${s}_installation_days`),
+    ...['claude', 'codex'].flatMap((e) => ['no_dial', 'rang', 'present', 'clarify', 'cooldown']
+      .map((w) => `dial_stop_${e}_no_nudge_${w}`)),
+  ].map((name) => [name, 1]))
+  expect(Object.keys(counters)).toHaveLength(18)
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
+// docs/plans/2026-12-07-codex-0174-hook-trust-design.md, Design 4: written out from it, not from the contract's lists.
+it('takes Codex\'s version buckets', async () => {
+  const counters = Object.fromEntries(['below_min', 'known', 'newer', 'unknown']
+    .map((v) => [`dial_codex_version_${v}_installation_days`, 1]))
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
 it('drops a dial name it does not know and keeps the rest', async () => {
   const response = await submit({ ...good, context: cli, counters: { dial_used_installation_days: 1, dial_future_name: 1 } })
   expect(response.statusCode).toBe(200)

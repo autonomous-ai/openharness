@@ -1,0 +1,7 @@
+{
+  "name": "@botwicket/widget",
+  "version": "3.1.4",
+  "description": "Botwicket's bot-check widget for web forms",
+  "license": "SEE LICENSE IN https://botwicket.com/terms",
+  "main": "botwicket.js"
+}

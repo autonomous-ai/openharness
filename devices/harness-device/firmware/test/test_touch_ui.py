@@ -2932,8 +2932,9 @@ static void needs_tap_checks(void) {
         COPY(row[0].id,"w1234abc"); row[0].kind=rows[i].kind; row[0].act=rows[i].act; COPY(row[0].agent,rows[i].agent); COPY(row[1].id,"after");
         ui_needs_replace(row,2,2); ui_notif_open(); scene_take(); needs_touch(11000,233,230);
         assert(queued==1 && desktop_opens==1 && needs_queued_open(rows[i].agent,"w1234abc"));
-        // The face is there for the agent that opens, as after a notice. The card is where it was, and set aside.
-        needs_tick(11100); assert(s.view==HOME && s.active==0 && needs.count==2 && needs_state("w1234abc")==HT_NEED_ASIDE);
+        // The face is the agent that opens, at once, when it is on the roster. The card is where it was, and set aside.
+        needs_tick(11100); assert(s.view==HOME && s.active==(strcmp(rows[i].agent,"b") ? 0 : 1));
+        assert(needs.count==2 && needs_state("w1234abc")==HT_NEED_ASIDE);
         assert(!starts && !switches && !presses && !asked_agent[0]);
         needs_touch(11200,233,230); assert(!starts && s.view==HOME);   // the second tap of two talks to nobody
         ui_notif_open(); assert(needs_page_is("w1234abc"));
@@ -2944,7 +2945,21 @@ static void needs_tap_checks(void) {
     assert(s.view==QUESTION && s.active==1 && !strcmp(asked_agent,"b") && !desktop_opens && needs_state("q1234abc")==HT_NEED_ASIDE);
     // A daemon that takes no answers: it opens there.
     needs_at(HOME); host_features&=~(uint32_t)CABLE_FEATURE_QUESTIONS; ui_needs_replace(&pane,1,1); ui_notif_open(); scene_take();
-    needs_touch(11000,233,230); assert(needs_queued_open("b","q1234abc") && !asked_agent[0] && s.active==0);
+    needs_touch(11000,233,230); assert(needs_queued_open("b","q1234abc") && !asked_agent[0] && s.active==1);
+    // The face moves with no focus from the host, which may never come (an open that fails only toasts there). A visit of
+    // the agent that was on the face closes, as a focus closes it, and the tapped agent's own stays; off the roster, the
+    // face and its visit stay.
+    for(int on=0;on<3;on++) {
+        needs_at(HOME); visit.available=true; COPY(visit.agent,on==2 ? "b" : "a"); ht_need_t row=needs_card(); row.act=0;
+        COPY(row.agent,on ? "b" : "gone"); ui_needs_replace(&row,1,1); ui_notif_open(); scene_take();
+        needs_touch(11000,233,230); needs_tick(11100);
+        assert(s.view==HOME && desktop_opens==1 && s.active==(on ? 1 : 0) && visit.available==(on!=1));
+    }
+    // A voice over the page: the page takes no tap, so the face and the voice stay.
+    needs_at(HOME); ht_need_t spoken=needs_card(); spoken.act=HT_NEED_VOICE; COPY(spoken.agent,"b");
+    ui_needs_replace(&spoken,1,1); ui_notif_open(); scene_take(); needs_speaks=true; needs_touch(11000,233,386);
+    assert(s.view==VOICE && s.needs_under); action_t tap={.kind=A_NEED}; COPY(tap.text,spoken.id); dispatch(tap);
+    assert(s.view==VOICE && s.needs_under && s.active==0 && !desktop_opens);
     // No session: nothing opens, and only the cross takes a finger.
     needs_up("a",false); s.connected=false; scene_take(); needs_touch(11000,233,230); assert(needs_page_is("a") && !queued);
     dispatch((action_t){.kind=A_NEED,.text="a"}); assert(!queued && needs_page_is("a"));

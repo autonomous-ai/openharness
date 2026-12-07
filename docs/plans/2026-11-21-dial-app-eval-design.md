@@ -268,6 +268,9 @@ carousel.
   fails. Latency-graded checks are reported, never asserted (they depend on the runner).
 - A score below 95 never fails CI: the eval measures, the ratchet holds.
 - If the baseline run itself shows a wrong-session send, the pull request stops and asks the PM before merging.
+- A pull request that changes a tier A score, the round's or the Harness Pro's (a firmware or daemon fix included),
+  updates the baseline in the same pull request (`--update-baseline`). After a rebase onto a `main` that changed one, the
+  baseline is written again before the push (the PM, 2026-12-07).
 
 ## Local gates
 

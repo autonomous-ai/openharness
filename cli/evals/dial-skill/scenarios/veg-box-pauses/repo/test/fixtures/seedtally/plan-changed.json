@@ -1,0 +1,8 @@
+{
+  "id": "ssub_7Qd2LmW9xKe4Rt",
+  "object": "subscription",
+  "status": "active",
+  "plan": "large",
+  "season": { "name": "Winter 2026-27", "starts_on": "2026-11-02", "ends_on": "2027-02-26" },
+  "season_pauses": 1
+}

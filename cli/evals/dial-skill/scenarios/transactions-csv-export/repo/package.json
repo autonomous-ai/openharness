@@ -1,0 +1,14 @@
+{
+  "name": "curlewstock-ledger",
+  "version": "1.18.2",
+  "private": true,
+  "description": "Curlewstock's bank feeds: each business's bank accounts and their transactions, through Purseloam",
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file=.env src/server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

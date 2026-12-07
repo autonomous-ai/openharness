@@ -1,0 +1,33 @@
+{
+  "slug": "flapjacks",
+  "title": "Golden syrup flapjacks",
+  "servings": 16,
+  "minutes": 40,
+  "ingredients": [
+    {
+      "item": "rolled oats",
+      "qty": 350,
+      "unit": "g"
+    },
+    {
+      "item": "butter",
+      "qty": 175,
+      "unit": "g"
+    },
+    {
+      "item": "golden syrup",
+      "qty": 150,
+      "unit": "ml"
+    },
+    {
+      "item": "light brown sugar",
+      "qty": 75,
+      "unit": "g"
+    }
+  ],
+  "steps": [
+    "Prepare the ingredients.",
+    "Cook as the card says.",
+    "Serve."
+  ]
+}

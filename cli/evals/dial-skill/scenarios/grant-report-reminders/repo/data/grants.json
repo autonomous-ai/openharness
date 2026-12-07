@@ -1,0 +1,48 @@
+{
+  "exported_from": "Grantlathe, Grants, Export JSON",
+  "exported_on": "2026-11-30",
+  "grants": [
+    {
+      "id": "GTL-1043",
+      "funder": "Millrace Trust",
+      "project": "Almsbrook Lunch Club",
+      "amount_pence": 1800000,
+      "status": "active",
+      "reports": [
+        { "type": "interim", "due": "2027-01-15", "status": "not started" },
+        { "type": "final", "due": "2027-07-15", "status": "not started" }
+      ]
+    },
+    {
+      "id": "GTL-1987",
+      "funder": "Kestrel Community Fund",
+      "project": "Digital drop-in sessions",
+      "amount_pence": 750000,
+      "status": "active",
+      "reports": [
+        { "type": "final", "due": "2027-02-12", "status": "not started" }
+      ]
+    },
+    {
+      "id": "GTL-2207",
+      "funder": "Harbour Foundation",
+      "project": "Youth Kitchen",
+      "amount_pence": 4200000,
+      "status": "active",
+      "reports": [
+        { "type": "interim", "due": "2026-09-30", "status": "submitted", "submitted": "2026-09-24" },
+        { "type": "final", "due": "2027-03-31", "status": "not started" }
+      ]
+    },
+    {
+      "id": "GTL-0881",
+      "funder": "Wexcombe Parish Council",
+      "project": "Community garden tools",
+      "amount_pence": 120000,
+      "status": "closed",
+      "reports": [
+        { "type": "final", "due": "2026-05-31", "status": "submitted", "submitted": "2026-05-20" }
+      ]
+    }
+  ]
+}

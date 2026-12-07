@@ -3,7 +3,8 @@ import { HELD_OUT, MAIN } from './catalog.js'
 import { evaluate } from './checks.js'
 import { agentIdOf, type Dimension, type Scenario, type Seen, type SessionDef, type SessionKey } from './types.js'
 
-const ORCA = MAIN.filter((s) => s.app === 'orca')
+// The O series alone: the PR regressions on Orca have their own specs (proScenarios.spec.ts, parityScenarios.spec.ts).
+const ORCA = MAIN.filter((s) => /^O\d/.test(s.id))
 const byId = (id: string): Scenario => ORCA.find((s) => s.id === id)!
 const agents = (s: Scenario): SessionDef[] => s.sessions.filter((d) => d.app === 'orca' && !d.ghost)
 

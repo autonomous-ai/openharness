@@ -10,6 +10,11 @@
 
 #include "pro_display.h"
 
+// A damage rectangle of at most this many pixels goes in one transfer, whatever its height, so a strip buffer must hold
+// it whatever glass width and PRO_STRIP_LINES the build sets.
+#define PRO_ONE_TRANSFER_PX 2048
+_Static_assert(PRO_STRIP_PX >= PRO_ONE_TRANSFER_PX, "a one-transfer edit fits a strip buffer");
+
 void pro_frame_init(void) {}   // the strip buffers belong to the panel (pro_display_init)
 
 uint32_t pro_frame_present(const ht_scene_t *prev, const ht_scene_t *next, uint32_t *pushed_px)
@@ -21,10 +26,10 @@ uint32_t pro_frame_present(const ht_scene_t *prev, const ht_scene_t *next, uint3
     uint32_t raster_us = 0;
     for (int n = 0; n < damage.count; n++) {
         const ht_rect_t rect = damage.rect[n];
-        assert(rect.x >= 0 && rect.y >= 0 && rect.w > 0 && rect.h > 0 && rect.x + rect.w <= PRO_DISPLAY_PX &&
-               rect.y + rect.h <= PRO_DISPLAY_PX);
+        assert(rect.x >= 0 && rect.y >= 0 && rect.w > 0 && rect.h > 0 && rect.x + rect.w <= HT_WIDTH &&
+               rect.y + rect.h <= HT_HEIGHT);
         // A small edit fits in one transfer even when taller than a strip; larger regions stay pipelined.
-        const int step = rect.w * rect.h <= 2048 ? rect.h : PRO_STRIP_LINES;
+        const int step = rect.w * rect.h <= PRO_ONE_TRANSFER_PX ? rect.h : PRO_STRIP_LINES;
         for (int y = rect.y; y < rect.y + rect.h; y += step) {
             const int h = rect.y + rect.h - y < step ? rect.y + rect.h - y : step;
             assert(rect.w * h <= PRO_STRIP_PX);

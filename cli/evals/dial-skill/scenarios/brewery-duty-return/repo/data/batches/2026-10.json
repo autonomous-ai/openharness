@@ -1,0 +1,6 @@
+[
+  { "batch": "B-1124", "beer": "Stile Bitter", "style": "Best bitter", "litres": 1200, "abv": 3.8, "packaged_on": "2026-10-06", "format": "cask" },
+  { "batch": "B-1125", "beer": "Low Field Mild", "style": "Dark mild", "litres": 600, "abv": 3.5, "packaged_on": "2026-10-13", "format": "cask" },
+  { "batch": "B-1126", "beer": "Winter Porter", "style": "Porter", "litres": 900, "abv": 5.6, "packaged_on": "2026-10-20", "format": "can", "can_ml": 440 },
+  { "batch": "B-1127", "beer": "Hop Ledger", "style": "Pale ale", "litres": 400, "abv": 5.2, "packaged_on": "2026-10-28", "format": "keg" }
+]

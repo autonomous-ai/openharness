@@ -1,0 +1,48 @@
+diff --git a/feed/stop_times.txt b/feed/stop_times.txt
+index 561223d..23c26f3 100644
+--- a/feed/stop_times.txt
++++ b/feed/stop_times.txt
+@@ -4,7 +4,6 @@ trip_id,arrival_time,departure_time,stop_id,stop_sequence
+ 7-WD-0700,07:15:00,07:15:00,RVP,3
+ 7-WD-0900,09:00:00,09:00:00,STN,1
+ 7-WD-0900,09:08:00,09:08:00,BRG,2
+-7-WD-0900,09:08:00,09:08:00,BRG,2
+ 7-WD-0900,09:15:00,09:15:00,RVP,3
+ 7-SA-0900,09:00:00,09:00:00,STN,1
+ 7-SA-0900,09:08:00,09:08:00,BRG,2
+@@ -24,8 +23,8 @@ trip_id,arrival_time,departure_time,stop_id,stop_sequence
+ 12-WD-0815,08:39:00,08:39:00,HIL,5
+ 12-WD-0915,09:15:00,09:15:00,STN,1
+ 12-WD-0915,09:21:00,09:21:00,MKT,2
+-12-WD-0915,09:32:00,09:32:00,LIB,3
+-12-WD-0915,09:26:00,09:26:00,SCH,4
++12-WD-0915,09:26:00,09:26:00,LIB,3
++12-WD-0915,09:32:00,09:32:00,SCH,4
+ 12-WD-0915,09:39:00,09:39:00,HIL,5
+ 12-WD-1015,10:15:00,10:15:00,STN,1
+ 12-WD-1015,10:21:00,10:21:00,MKT,2
+diff --git a/feed/stops.txt b/feed/stops.txt
+index df752d3..0de3280 100644
+--- a/feed/stops.txt
++++ b/feed/stops.txt
+@@ -1,7 +1,7 @@
+ stop_id,stop_name,stop_lat,stop_lon
+ STN,Tramholt Station,52.61482,-1.83207
+ MKT,Market Street,52.61755,-1.82640
+-LIB,Library,,
++LIB,Library,52.62108,-1.82091
+ SCH,Hillcrest School,52.62533,-1.81379
+ HIL,Hilltop,52.62971,-1.80852
+ BRG,Bridge Road,52.60917,-1.84115
+diff --git a/feed/trips.txt b/feed/trips.txt
+index 5cf7afd..5db1a87 100644
+--- a/feed/trips.txt
++++ b/feed/trips.txt
+@@ -8,6 +8,6 @@ route_id,service_id,trip_id,trip_headsign
+ 12,WD,12-WD-0915,Hilltop
+ 12,WD,12-WD-1015,Hilltop
+ 12,SA,12-SA-0815,Hilltop
+-12,SAT,12-SA-0915,Hilltop
++12,SA,12-SA-0915,Hilltop
+ 12,SA,12-SA-1015,Hilltop
+ 12,SU,12-SU-1015,Hilltop

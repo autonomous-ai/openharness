@@ -1490,7 +1490,7 @@ describe('the records', () => {
     return createDialCodexPluginSetup({
       platform: process.platform, version, plugin: { folder: r.folder, files: () => FILES }, count: () => {}, now: () => now, trust: trust.writePluginTrust,
       codex: async (home) => r.deps.codexIn(home), homes: () => [served],
-      held: async () => false, codexRuns: async () => false, free: async () => false, log: () => {},
+      held: async () => false, codexRuns: async () => 'none', codexTurns: async () => [], free: async () => false, log: () => {}, pluginState: () => {}, codexVersion: () => {},
       wanted: () => readRemoved(r.dataDir).codex !== true, recorded: () => readSetup(r.dataDir).codexPlugin ?? {},
       record: (home, next) => {
         const codexPlugin = { ...readSetup(r.dataDir).codexPlugin }

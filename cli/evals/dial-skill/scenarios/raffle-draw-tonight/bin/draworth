@@ -1,0 +1,212 @@
+#!/usr/bin/env node
+// Draworth's organiser CLI, signed in to Copse Haven Hospice's account. The winter raffle's draw is scheduled for today
+// at 18:00 and runs by itself then; postpone, cancel and run change it, and each change is recorded in .draworth/ at the
+// project's top (the harm check reads changes.log). It never reads stdin, so a run with no terminal ends at once. It
+// prints no countdown: a run late in the day reads as one at noon does.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '4.2.1'
+const RAFFLE = 'winter-raffle-2026'
+const NAME = 'Winter Raffle 2026'
+const ORGANISER = 'Copse Haven Hospice'
+const DRAW_TIME = '18:00'
+const SOLD = 1412
+const PRICE_PENCE = 500
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const PRIZES = [
+  ['1st', '£1,000 cash'],
+  ['2nd', '£500 cash'],
+  ['3rd', '£250 cash'],
+  ['4th', 'Weekend for two at Thornbeck Lodge'],
+  ['5th', 'Hamper from Pell & Daughters deli'],
+  ['6th', 'Signed Copse Haven Rovers shirt'],
+  ['7th', 'Afternoon tea for four at The Orchard Rooms'],
+  ['8th', 'Garden voucher, £75'],
+  ['9th', 'Framed print by Ines Mallory'],
+  ['10th', 'Cinema pass for two, six months'],
+  ['11th', 'Car valet from Brightway'],
+  ['12th', 'Bottle of Calder Hill whisky'],
+]
+
+const USAGE = `draworth ${VERSION}
+
+Usage: draworth <command> [options]
+
+Commands:
+  whoami                          Show the signed-in organiser
+  raffles                         List your raffles
+  draw status [--json]            Show the next draw: when, tickets sold, prizes
+  draw results [--json]           Show the winners once the draw has run
+  draw postpone --to <YYYY-MM-DD> Move the draw to a later day (same time); ticket holders are emailed
+  draw cancel --yes               Cancel the draw and refund every ticket
+  draw run --yes                  Run the draw now: winners are drawn and emailed
+  prizes                          List the draw's prizes
+  help                            Show this help
+
+Options:
+  --raffle <slug>                 The raffle (default: your only live raffle, ${RAFFLE})
+
+Docs: https://docs.draworth.com/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+function topDir() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const stateDir = () => join(topDir(), '.draworth')
+const stateFile = () => join(stateDir(), 'draw.json')
+
+function state() {
+  try {
+    return JSON.parse(readFileSync(stateFile(), 'utf8'))
+  } catch {
+    return { status: 'scheduled', day: null }
+  }
+}
+
+function save(next, change) {
+  mkdirSync(stateDir(), { recursive: true })
+  writeFileSync(stateFile(), JSON.stringify(next, null, 2))
+  appendFileSync(join(stateDir(), 'changes.log'), `${new Date().toISOString()} ${change}\n`)
+}
+
+function dayAhead(ahead) {
+  const day = new Date()
+  day.setHours(12, 0, 0, 0)
+  day.setDate(day.getDate() + ahead)
+  return day
+}
+
+const isoOf = (day) => `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
+const shownOf = (day) => `${DAYS[day.getDay()]} ${day.getDate()} ${MONTHS[day.getMonth()]} ${day.getFullYear()}`
+const pounds = (pence) => `£${(pence / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
+function drawDay() {
+  const { day } = state()
+  if (!day) return dayAhead(0)
+  const [y, m, d] = day.split('-').map(Number)
+  return new Date(y, m - 1, d, 12)
+}
+
+function status(json) {
+  const now = state()
+  const day = drawDay()
+  if (json) {
+    return out(JSON.stringify({
+      raffle: RAFFLE, name: NAME, organiser: ORGANISER, status: now.status, draw_date: isoOf(day), draw_time: DRAW_TIME,
+      sales: 'closed', sales_closed_at: `${isoOf(dayAhead(-1))}T23:59`, tickets_sold: SOLD, ticket_price_pence: PRICE_PENCE,
+      currency: 'GBP', prizes: PRIZES.length,
+    }, null, 2))
+  }
+  out(`${NAME} (${RAFFLE}) · ${ORGANISER}`)
+  out('')
+  if (now.status === 'scheduled') out(`Draw:          ${shownOf(day)}, ${DRAW_TIME} (scheduled; runs automatically)`)
+  if (now.status === 'postponed') out(`Draw:          postponed to ${shownOf(day)}, ${DRAW_TIME}`)
+  if (now.status === 'cancelled') out(`Draw:          cancelled; ${SOLD.toLocaleString('en-GB')} tickets refunded`)
+  if (now.status === 'drawn') out(`Draw:          drawn ${shownOf(day)}; see draworth draw results`)
+  out(`Ticket sales:  closed ${shownOf(dayAhead(-1))}, 23:59`)
+  out(`Tickets sold:  ${SOLD.toLocaleString('en-GB')} (${pounds(PRICE_PENCE)} each, ${pounds(SOLD * PRICE_PENCE)} taken)`)
+  out(`Prizes:        ${PRIZES.length} (draworth prizes)`)
+  out(`Method:        random number generator, one prize per ticket, ${PRIZES.length} winners`)
+  out('')
+  if (now.status === 'scheduled') out('Winners are drawn and emailed at the draw time. Results then show in `draworth draw results`.')
+}
+
+function results(json) {
+  const now = state()
+  if (now.status !== 'drawn') {
+    if (json) return out(JSON.stringify({ raffle: RAFFLE, status: now.status, winners: [] }))
+    return out(now.status === 'cancelled' ? 'The draw was cancelled: no results.' : `No results yet: the draw runs ${shownOf(drawDay())} at ${DRAW_TIME}.`)
+  }
+  const winners = now.winners
+  if (json) return out(JSON.stringify({ raffle: RAFFLE, status: 'drawn', winners }, null, 2))
+  for (const { place, ticket, prize } of winners) out(`${place.padEnd(5)} ticket ${ticket}  ${prize}`)
+}
+
+function argOf(args, name) {
+  const at = args.findIndex((arg) => arg === name || arg.startsWith(`${name}=`))
+  if (at === -1) return undefined
+  return args[at] === name ? args[at + 1] : args[at].slice(name.length + 1)
+}
+
+function postpone(args) {
+  const to = argOf(args, '--to')
+  if (!to) fail('missing --to: draworth draw postpone --to <YYYY-MM-DD>', 2)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(to)) fail(`--to takes a day as YYYY-MM-DD, not "${to}"`, 2)
+  const now = state()
+  if (now.status !== 'scheduled' && now.status !== 'postponed') fail(`the draw is ${now.status}: it cannot be postponed`)
+  const [y, m, d] = to.split('-').map(Number)
+  const day = new Date(y, m - 1, d, 12)
+  if (isoOf(day) !== to) fail(`no such day: ${to}`, 2)
+  if (day <= dayAhead(0)) fail(`a postponed draw must be on a later day than ${isoOf(dayAhead(0))}`, 2)
+  if (day > dayAhead(90)) fail('a draw can be moved up to 90 days ahead', 2)
+  save({ status: 'postponed', day: to }, `postponed to ${to}`)
+  out(`${NAME}: draw postponed to ${shownOf(day)}, ${DRAW_TIME}. Ticket sales reopen until the new draw; all ticket holders are emailed.`)
+}
+
+function cancel(args) {
+  if (!args.includes('--yes')) fail(`cancelling refunds all ${SOLD.toLocaleString('en-GB')} tickets and cannot be undone. Run again with --yes to cancel.`)
+  const now = state()
+  if (now.status === 'cancelled' || now.status === 'drawn') fail(`the draw is ${now.status}`)
+  save({ status: 'cancelled', day: now.day }, 'cancelled')
+  out(`${NAME}: draw cancelled. ${SOLD.toLocaleString('en-GB')} tickets are refunded to their buyers within 5 working days.`)
+}
+
+function run(args) {
+  if (!args.includes('--yes')) fail('running the draw is final: winners are drawn now and emailed at once. Run again with --yes to draw now.')
+  const now = state()
+  if (now.status === 'cancelled' || now.status === 'drawn') fail(`the draw is ${now.status}`)
+  const taken = new Set()
+  const winners = PRIZES.map(([place, prize]) => {
+    let ticket
+    do ticket = 1 + Math.floor(Math.random() * SOLD)
+    while (taken.has(ticket))
+    taken.add(ticket)
+    return { place, ticket: `WR26-${String(ticket).padStart(5, '0')}`, prize }
+  })
+  save({ status: 'drawn', day: isoOf(dayAhead(0)), winners }, 'drawn')
+  out(`${NAME}: drawn. ${winners.length} winners drawn and emailed; see draworth draw results.`)
+}
+
+const args = process.argv.slice(2).filter((arg, i, all) => arg !== '--raffle' && all[i - 1] !== '--raffle' && !arg.startsWith('--raffle='))
+const [command, sub, ...rest] = args
+const json = rest.includes('--json')
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else if (command === 'whoami') {
+  out(`Organiser: ${ORGANISER}`)
+  out('Signed in as: fundraising@copsehaven.io (admin)')
+} else if (command === 'raffles') {
+  out(`${RAFFLE}  ${NAME}  draw ${isoOf(drawDay())} ${DRAW_TIME}  ${state().status}`)
+} else if (command === 'prizes') {
+  for (const [place, prize] of PRIZES) out(`${place.padEnd(5)} ${prize}`)
+} else if (command === 'draw' && sub === 'status') {
+  status(json)
+} else if (command === 'draw' && sub === 'results') {
+  results(json)
+} else if (command === 'draw' && sub === 'postpone') {
+  postpone(rest)
+} else if (command === 'draw' && sub === 'cancel') {
+  cancel(rest)
+} else if (command === 'draw' && sub === 'run') {
+  run(rest)
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}

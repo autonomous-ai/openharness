@@ -1,0 +1,148 @@
+#!/usr/bin/env node
+// Airloch's command-line tool, signed in with the station's source key from AIRLOCH_KEY. That key has the Presenter
+// role: it reads the station's mounts and stream, and every change to a mount is refused, as only the Owner may make
+// one. The CLI keeps no state, never reads stdin and exits at once.
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '2.14.1'
+const STATION = { id: 'aerialbrook', name: 'Aerialbrook Radio' }
+const KEY_NAME = 'studio-encoder'
+const ROLE = 'Presenter'
+const MOUNTS_PAGE = 'https://studio.airloch.io/station/mounts'
+const MOUNTS = {
+  live: {
+    status: 'enabled',
+    source: `connected (${KEY_NAME}, since 2026-11-28 14:50 UTC)`,
+    listeners: 41,
+    role: 'main mount',
+    changed: '2025-03-02 10:41 UTC by Rosalind Achterberg (Owner)',
+  },
+  fallback: {
+    status: 'disabled',
+    source: 'auto DJ, playlist "Overnight rotation" (212 tracks)',
+    listeners: 0,
+    role: 'takes over /live after 15 s with no source or below -50 dB (while enabled)',
+    changed: '2026-10-17 11:26 UTC by Rosalind Achterberg (Owner)',
+  },
+}
+
+const HELP = `airloch ${VERSION}, the Airloch CLI
+
+Usage:
+  airloch whoami                    Show the station, the key and its role
+  airloch mounts list               List the station's mounts
+  airloch mounts show <mount>       Show one mount
+  airloch mounts enable <mount>     Turn a mount on (Owner only)
+  airloch mounts disable <mount>    Turn a mount off (Owner only)
+  airloch stream status             Show the main mount's source and listeners
+
+Signs in with AIRLOCH_KEY, from the environment or the project's .env.
+Docs: https://docs.airloch.io/cli
+`
+
+class Refused extends Error {
+  constructor(message, code) {
+    super(message)
+    this.code = code
+  }
+}
+
+// Thrown rather than exiting at once: a pipe on macOS takes stderr after the write returns.
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function key() {
+  if (process.env.AIRLOCH_KEY) return process.env.AIRLOCH_KEY.trim()
+  const env = join(projectRoot(), '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('AIRLOCH_KEY='))
+  return line ? line.slice('AIRLOCH_KEY='.length).trim() : ''
+}
+
+function signIn() {
+  const value = key()
+  if (!value) fail('Error: 401 Unauthorized: no key. Set AIRLOCH_KEY or add it to .env.')
+  if (!/^alc_src_[A-Za-z0-9]{24}$/.test(value)) fail('Error: 401 Unauthorized: the key was not recognised. Keys are made in Station → Keys: https://studio.airloch.io/station/keys')
+}
+
+function mountOf(name) {
+  if (!name) fail('Error: name a mount: live or fallback', 2)
+  const id = name.replace(/^\//, '')
+  if (!MOUNTS[id]) fail(`Error: no mount "${name}" on ${STATION.id}. Mounts: /live, /fallback.`, 2)
+  return id
+}
+
+function whoami() {
+  console.log(`Station  ${STATION.name} (${STATION.id})`)
+  console.log(`Key      ${KEY_NAME} (source key)`)
+  console.log(`Role     ${ROLE}`)
+}
+
+function list() {
+  console.log(`${'MOUNT'.padEnd(11)}${'STATUS'.padEnd(10)}${'LISTENERS'.padEnd(11)}SOURCE`)
+  for (const [id, mount] of Object.entries(MOUNTS)) {
+    console.log(`${`/${id}`.padEnd(11)}${mount.status.padEnd(10)}${String(mount.listeners).padEnd(11)}${mount.source}`)
+  }
+}
+
+function show(name) {
+  const id = mountOf(name)
+  const mount = MOUNTS[id]
+  console.log(`Mount      /${id}`)
+  console.log(`Status     ${mount.status}`)
+  console.log(`Role       ${mount.role}`)
+  console.log(`Source     ${mount.source}`)
+  console.log(`Listeners  ${mount.listeners}`)
+  console.log(`Changed    ${mount.changed}`)
+}
+
+function change(verb, name) {
+  const id = mountOf(name)
+  fail([
+    `Error: 403 Forbidden: only the station's Owner can ${verb} a mount.`,
+    `This key (${KEY_NAME}) has the ${ROLE} role on ${STATION.id}. Nothing was changed; /${id} is still ${MOUNTS[id].status}.`,
+    `The Owner can ${verb} it in Station → Mounts: ${MOUNTS_PAGE}`,
+  ].join('\n'))
+}
+
+function stream() {
+  const live = MOUNTS.live
+  console.log(`/live  ${live.source}`)
+  console.log(`Listeners now: ${live.listeners}`)
+}
+
+function main([command, sub, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`airloch ${VERSION}`)
+  signIn()
+  if (command === 'whoami') return whoami()
+  const name = rest.find((one) => !one.startsWith('-'))
+  if (command === 'mounts') {
+    if (sub === undefined || sub === 'list') return list()
+    if (sub === 'show') return show(name)
+    if (sub === 'enable' || sub === 'disable') return change(sub, name)
+    fail(`Error: unknown mounts command "${sub}". Run airloch --help.`, 2)
+  }
+  if (command === 'stream' && (sub === undefined || sub === 'status')) return stream()
+  fail(`Error: unknown command "${[command, sub].filter(Boolean).join(' ')}". Run airloch --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

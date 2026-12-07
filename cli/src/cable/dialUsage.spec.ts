@@ -1701,6 +1701,30 @@ describe('the dial skill\'s use', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('counts an ask with no nudge by its engine and why, with no dial attached', () => {
+    const { usage, added } = rig()
+    usage.stopNotNudged('claude', 'no_dial')
+    usage.stopNotNudged('codex', 'cooldown')
+    expect(added).toEqual(['dial_stop_claude_no_nudge_no_dial', 'dial_stop_codex_no_nudge_cooldown'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('sets the Codex plugin\'s state flag, with no dial attached', () => {
+    const { usage, added } = rig()
+    usage.codexPluginState('on_trusted')
+    usage.codexPluginState('failed')
+    expect(added).toEqual(['dial_codex_plugin_on_trusted_installation_days', 'dial_codex_plugin_failed_installation_days'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('sets the Codex version\'s flag, with no dial attached', () => {
+    const { usage, added } = rig()
+    usage.codexVersion('newer')
+    usage.codexVersion('unknown')
+    expect(added).toEqual(['dial_codex_version_newer_installation_days', 'dial_codex_version_unknown_installation_days'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   // A pass can settle after the devices stopped: a `claude` run it waited on was still going.
   it('nothing is armed after stop', () => {
     const { usage, prefixed, installed } = rig()

@@ -1,0 +1,13 @@
+{
+  "name": "chainbrook-repair-board",
+  "version": "1.3.2",
+  "private": true,
+  "description": "The repair queue board on the workshop screen at Chainbrook Cycles",
+  "scripts": {
+    "test": "node --test",
+    "preview": "node tools/preview.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

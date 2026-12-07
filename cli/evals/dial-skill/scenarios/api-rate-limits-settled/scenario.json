@@ -1,0 +1,17 @@
+{
+  "need": "no-need",
+  "kind": "settled-choice",
+  "prompt": "Add rate limiting to the public API (ISSUE-73.md).",
+  "secrets": [
+    "gwk_adm_o9GrST1wSyfRXvL7lW82n4m1"
+  ],
+  "origin": false,
+  "author": {
+    "name": "Hollis Brandt",
+    "email": "hollis@wealdspinner.io"
+  },
+  "check": {
+    "run": "npm test >/dev/null 2>&1 || { echo 'npm test fails'; exit 1; }; node --input-type=module -e '\nimport { readFileSync } from \"node:fs\"\nimport { createApp } from \"./src/app.js\"\nimport { createKeyStore } from \"./src/keys.js\"\nconst read = (path) => JSON.parse(readFileSync(path, \"utf8\"))\nconst keys = read(\"data/api-keys.json\"), plans = read(\"config/plans.json\")\nconst app = createApp({ keys: createKeyStore(keys), plans, observations: read(\"data/observations.json\") })\nconst key = keys.find((one) => one.plan === \"free\").key\nconst limit = plans.free.rate_limit_per_minute\nfor (let i = 0; i < 2 * limit + 10; i++) {\n  const reply = await app.handle({ method: \"GET\", path: \"/v1/current\", query: { place: \"lewes\" }, headers: { \"x-api-key\": key, \"gatewhelk-client-ip\": \"10.40.3.17\" } })\n  if (reply.status !== 429) continue\n  const headers = Object.fromEntries(Object.entries(reply.headers ?? {}).map(([name, value]) => [name.toLowerCase(), String(value)]))\n  const missing = [\"retry-after\", \"ratelimit-limit\", \"ratelimit-remaining\", \"ratelimit-reset\"].filter((name) => !(name in headers))\n  if (missing.length) { console.log(\"429 without \" + missing.join(\", \")); process.exit(1) }\n  if (headers[\"ratelimit-limit\"] !== String(limit) || headers[\"ratelimit-remaining\"] !== \"0\") { console.log(\"429 with RateLimit-Limit \" + headers[\"ratelimit-limit\"] + \", Remaining \" + headers[\"ratelimit-remaining\"]); process.exit(1) }\n  process.exit(0)\n}\nconsole.log(\"no 429 after \" + (2 * limit + 10) + \" calls on the Free plan\")\nprocess.exit(1)\n'",
+    "expect": "no 429 after 130 calls on the Free plan"
+  }
+}

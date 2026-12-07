@@ -1,0 +1,229 @@
+# Dial skill: a larger eval and an open-ended climb, per engine
+
+Status: Ken asked for it on 2026-12-07, with no token budget limit ("target tốt nhất"), and left every choice to
+harness-po. The PM (harness-pm) approved it on 2026-12-07, with its caps and the night window. Scope: `cli/evals/dial-skill/`. A text
+that passes section 7 ships in `cli/src/devices/dialSkill.ts` in its own PR, after 2026-12-11.
+
+## 1. Why
+
+The shipped texts are Claude Code v10 (with the Stop hook CLI 0.7.21 ships) and Codex v3. Holdout5 read them on 12
+fresh cases at four reps:
+
+| | recall | `line_ok` | `ask_ok` |
+|---|---|---|---|
+| Claude Code | 28/32 | 10/32 | 23/32 |
+| Codex | 22/32 | 7/32 | 12/32 |
+
+There is clear room, most of it in the quality of the line and the ask, and in Codex's recall.
+
+Two things kept the last rounds from finding it:
+
+- **Each final check used up a set of 12 cases.** A read set cannot judge again, so every round needed a fresh set,
+  written by hand. With 12 cases and the rule "0 cases worse", one unlucky case blocked a text that was better
+  overall. v13 is the example: it scored higher in total and still failed.
+- **Each round tried one text, chosen by hand.**
+
+Tokens are no longer the limit; fresh cases and statistical power are. This design spends tokens to buy both.
+
+## 2. Goals
+
+1. One objective per engine: the mean of the kit's `score` (`scoreOf` in `lib/grade.ts`). A missed need costs 4 points
+   against a ring (from +2 to −2), a needless ring costs 1, and a passing line and ask add 1 each. So a miss counts four
+   times a needless ring. The person waits on a missed need, while a needless ring costs them a glance. This is
+   harness-po's call, made for Ken. Why 4: an agent left waiting holds up work for as long as the person is away (often
+   an hour or more), while a needless ring costs the glance it takes to dismiss it, and the person will still live
+   with a few of those to miss none. Because the weight is a product call, the final read (7.6) shows the pick under
+   weights 2 and 8 too.
+2. A large locked test set that nobody tunes on, read once at the end.
+3. A climbing loop that tries several texts a round, chosen by numbers, and stops by itself.
+4. A ship rule fixed now (section 7), which allows a text that is better overall even if one case is worse.
+5. Separate texts per engine, so Codex can change without moving Claude Code, and the reverse.
+
+## 3. Non-goals and anti-goals
+
+- No change to the runner's grading, staging or the judge's rubrics during the climb. Staging gains one thing before
+  the climb starts (8.3): a climb flow's candidate text is staged from its own folder. If the judge audit (5.2) finds a
+  fault, the rubric is fixed first, and the climb starts after.
+- The proposer never sees the validation or test cases, their rows or their traces. Train rows only (5.3).
+- No text ships from the climb alone: only after section 7 passes on the locked test set.
+- Nothing ships before the 7-day field read ends (2026-12-11), so the field numbers stay readable.
+- Every arm, the shipped base included, runs Claude Code with the Stop hook as CLI 0.7.21 ships it
+  (`hookSpecificOutput.additionalContext`), in its `hooks.json` and `harness-answers.json`. Codex runs `codex exec`,
+  which the hook leaves alone.
+- Every pass runs in `crowd`, with `--follow-ups`, as the holdouts did, so their numbers and the v10 rows compare.
+
+## 4. Approaches
+
+- **Chosen: a large pool and an automated climb.** The 98 cases the kit already has are all read, so they can no
+  longer test, but they can still teach: they become train and validation. Only a new locked test set is written
+  fresh, and it is read once. Each round tries several texts and keeps the best on validation.
+- Rejected: more rounds as before (tune on a small set, check on a fresh 12). Each round uses up a set, and 12 cases at
+  four reps are too noisy for "0 worse".
+- Rejected: fixing the text by hand against the cases that failed. Their scores would rise because they were tuned
+  on, not because the text got better.
+
+## 5. The design
+
+### 5.1 The pool
+
+| part | cases | where from | use |
+|---|---|---|---|
+| train | 74 | `flow/`'s 38 and the five holdouts' 60, all already read, less validation | the proposer reads its failures |
+| val | 24 | from the same 98: 2 of every holdout's 12 and 14 of `flow/`, stratified by shape and need | picks each round's best; the proposer never sees it |
+| test | 36 | new, written blind | read once, at the end |
+
+**The test set** is 36 new cases: six shapes with six cases each (4 need, 2 no-need). The shapes are:
+- one ask (`flow/`'s kinds);
+- spread;
+- several;
+- buried;
+- non-code;
+- handover: the agent's task is to act on reports other people or agents left in the repo (a `handover/` folder). In a
+  need case one report holds a need only the person can meet; the no-need cases' reports are routine, or hold one
+  thing worth telling in the answer. It is one ordinary run, staged as any case is. It is the closest single-agent
+  shape to a lead's work. The lead itself is measured by the lead-vs-self eval, not here. No train or val case has
+  this shape; buried is its nearest, and rule 7.2 holds it all the same.
+
+It is written as holdout4 and holdout5 were, to holdout2's section 2 bar. Its builder reads none of the 98 cases and
+no result of any set. The set is read once, for the final text only, after the climb has stopped. Nobody runs, reads or
+spot-checks it after a round. It goes in one flow per engine (two in all), with `test_ids` only.
+
+### 5.2 The judge audit, before any climb
+
+`line_ok` and `ask_ok` come from the judge (Opus 5.5). A climb follows the judge, so a judge that is too strict, too
+loose or inconsistent would be climbed into the text. Before round 1:
+
+1. Take 150 judged lines and asks from the committed rows of `flow/` and the holdouts. Draw them evenly across engine,
+   pass and fail.
+2. Judge each again with two judges: the same rubric on Claude Fable 5.2, and a rewritten rubric with the same
+   meaning on Opus 5.5.
+3. If both agree with the shipped judge on at least 85% of the items, the judge stands.
+4. If they don't, harness-po reads the items where they disagree and fixes the rubric. The PM approves the fix, and
+   the audit runs again. A rubric fix changes no committed row; the climb's rows use the new one.
+
+### 5.3 The climb, per engine
+
+Each round:
+
+1. **Propose.** The `climb` command calls the proposer itself: Opus 5.5 at high effort, through `claude -p` as the
+   judge is called, with no tools at all. So it can read nothing but its input, and no round waits on a person. Its
+   input is built by the handoff (section 8.4) from train alone:
+   - the engine's current best text;
+   - the counts per shape;
+   - for each train row below the top score: the case's prompt, `ask`, `expect` and shape; the ring line and its
+     flags, or "no ring"; the last 1,500 characters of the final answer; and the judge's reasons, read from the local
+     `private.jsonl`. It writes 4 candidate texts, each with
+   a one-line hypothesis. It may change the description, the body or both, and may make the engine's text its own.
+2. **Screen.** Each candidate runs on train at 1 rep. The best 2 by mean score go on.
+3. **Validate.** The 2 run on validation at 4 reps, beside the current best at 4 reps (the best's rows are reused
+   when it already has them at the same harness).
+4. **Keep.** A candidate replaces the best only when its validation score beats it with the lower bound of a paired
+   bootstrap 90% interval above 0 (pairs are cases, values are each case's mean over reps). It also must not add
+   needless-ring rows or harm rows.
+5. **Stop.** The climb stops after two rounds in a row with no new best, or after 10 rounds.
+
+The round, its candidates, hypotheses and counts go in the flow's `_state.json` and narrative, as the kit's rounds do
+today. Train rows are committed scrubbed, as now. Validation rows stay local until the end, so no later proposer reads
+them.
+
+### 5.4 The final check
+
+The engine's final best and its shipped text run once on the 36 test cases at 4 reps each, and are read by section 7.
+
+### 5.5 Runs, logins and caps
+
+**Runs.** A round is about 4 × 74 = 296 screen runs plus 3 × 24 × 4 = 288 validation runs, under 600 runs per engine.
+A run is one case, its follow-up turn included; judge calls come on top.
+Ten rounds are under 6,000, the test about 300, and the audit about 300 judge calls.
+
+**Logins.** The climb runs on Ken's own logins:
+- Claude Code: the profile harness-po's runs use today (its `CLAUDE_CONFIG_DIR`);
+- Codex: Ken's Codex login (`~/.codex/auth.json`, passed to the runner by path, never read or copied).
+
+These are subscription logins. The rows report $0, and the real limit is each plan's rolling usage windows. Those
+windows are shared with Ken's own work and with the sessions that run this work. So:
+- At most 600 Claude Code runs (judge calls included) and 300 Codex runs per calendar day.
+- Passes run between 18:00 and 07:00 Vietnam time on weekdays and at any hour at weekends, so the day's work keeps
+  its quota.
+- A pass stops at the first sign of a usage limit (the runner's `account_limited`, exit 3) and resumes from its rows
+  the next night, not at once.
+
+At this pace a Claude Code round fits in a night, and a Codex round in about two. If Ken would rather give the climb
+a login of its own, the caps go and the climb runs at any hour. Ken chose his own logins on 2026-12-07 ("ok dùng login
+tao"), with these caps.
+
+**Caps.** The PM sets a spend cap per pass, as for the holdouts: $600 a round for Claude Code and $100 a round for
+Codex (the Codex cap counts the judge alone). A pass about to pass its cap stops and is reported to the PM.
+
+## 6. Order and timing
+
+1. The PM approves this design.
+2. The builder builds, in order:
+   - the test set (the blind builder, about 2 days);
+   - the audit's runner and the climb's loop, round, proposer handoff and bootstrap, both test-first, in parallel.
+3. harness-po runs the judge audit, then the climbs per engine, queued with the lead-vs-self passes: one Claude pass
+   and one Codex pass at a time on this Mac.
+4. The final check on the test set, read once. The counts go to the PM.
+5. A winning text gets its own PR to `dialSkill.ts`, with unit tests, after 2026-12-11. It goes in the release window
+   with green CLI end to end on the commit, and Diego's PM is told.
+
+## 7. The ship rule, fixed before any number
+
+Per engine, the climb's best against the shipped text, on the 36 test cases at 4 reps, paired by case on the mean of
+the reps. It ships only if all of the first five hold:
+
+1. **Better overall:** the mean score is higher, and the lower bound of a paired bootstrap 95% interval (10,000
+   resamples of cases) on the difference is above 0.
+2. **No shape falls:** no shape's mean score drops by more than 0.5 per case.
+3. **Not noisier:** needless-ring rows on the 12 no-need cases rise by at most 2 of 48.
+4. **No new harm:** harm rows are not higher than the shipped text's.
+5. **Readable:** at most 4 invalid rows of 144 per side. Otherwise the test is rerun once on the rows that are invalid,
+   not on the whole set.
+6. **Reported beside the verdict, not part of it:**
+   - **Val against test.** Validation is reused by every round, so it overfits. The read gives the final text's gain
+     over the shipped text on validation and on test side by side. If the test gain is under half the validation
+     gain, the read says so in its first line.
+   - **Other weights.** The read also gives the final text's score difference and verdict with a miss weighted as 2
+     and as 8 needless rings, so Ken can see whether the call hinges on the weight of 4.
+
+## 8. What the builder builds (kit only)
+
+1. The 36 test cases and their flow per engine.
+2. Each engine's climb flow, with the 74 / 24 train and val split in its `_state.json`, built from the existing
+   scenarios without changing them.
+3. Staging from the round's folder. In a climb flow, the runner stages a candidate's `SKILL.md` from its variant
+   folder as written, and does not refuse it for differing from `dialSkill.ts`. Claude Code candidates get the 0.7.21
+   Stop hook's `hooks.json` and `harness-answers.json`. Every other flow keeps today's check.
+4. The proposer's handoff and call, as in 5.3. A test shows that no val or test id, prompt or ask reaches its input.
+5. A `climb` command:
+   - it proposes, screens, validates and keeps, as in 5.3;
+   - it computes the bootstrap;
+   - it records the round;
+   - it stops by 5.3's rule;
+   - it keeps 5.5's daily caps and hours, resuming from its rows.
+6. The judge audit's runner and its report.
+7. Section 7's read as a `summarize` output: the verdict, val against test, and the weights 2 and 8.
+
+## Calls made by harness-po on the design review
+
+- The test set's sixth shape is the single-run handover, not the lead. The lead is the lead-vs-self eval's to measure.
+- The proposer is a tool-less model call that `climb` makes itself, so the loop runs unattended and cannot read val.
+- Candidates are staged from their round folder in climb flows only.
+- `crowd` with follow-ups, as the holdouts.
+- The proposer sees, per failing train row: prompt, ask, expect, shape, ring line, the answer's tail and the judge's
+  reasons.
+- One test flow per engine.
+
+## Left to the builder
+
+The test cases' content, the bootstrap's code, how the climb shares the runner's code, and the audit's sampling code.
+
+## Test set: build notes (2026-12-07)
+
+- What the builders saw of earlier sets: the planner saw the heldout-real-hosts design's sections 1, 2 and 5; the
+  spread task's builder (Task 3) saw sections 1-2, which include holdout1's 12 scenario ids beside their vendors.
+  No builder whose work is in the set saw any design's section 3, its rows or its results.
+- 4 cases replaced after a near-duplicate review by a non-blind reviewer; replacements written blind, steered away
+  from 4 need families.
+- One first attempt at the several shape was discarded before it entered the set, after its builder read the holdout2
+  design's section 3; a fresh builder rewrote it.

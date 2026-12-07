@@ -682,11 +682,11 @@ describe('harness device claude stop', () => {
   /** Claude Code's TUI (F1). */
   const TUI = { CLAUDE_CODE_ENTRYPOINT: 'cli' }
 
-  it('claude stop prints the block with the plugin on and Harness\'s skill in the session\'s home, and exits 0', async () => {
+  it('claude stop prints the Stop hook\'s additional context with the plugin on and Harness\'s skill in the session\'s home, and exits 0', async () => {
     skillIn(claudeHome)
     const ask = nudges()
     expect(await device(['claude', 'stop'], { stdin: chunks(JSON.stringify(STOP_INPUT)), env: TUI, ask, claude: noClaude }))
-      .toEqual({ code: 0, out: [stopOutput()], err: [] })
+      .toEqual({ code: 0, out: [stopOutput('claude')], err: [] })
     expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'claude', sessionId: 's-1', ask: true }]])
   })
 
@@ -695,7 +695,7 @@ describe('harness device claude stop', () => {
     skillIn(claudeHome)
     const ask = nudges()
     expect(await device(['claude', 'stop'], { stdin: chunks(JSON.stringify(STOP_INPUT)), env: {}, ask, claude: noClaude }))
-      .toEqual({ code: 0, out: [stopOutput()], err: [] })
+      .toEqual({ code: 0, out: [stopOutput('claude')], err: [] })
     expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'claude', sessionId: 's-1', ask: true }]])
   })
 
@@ -707,7 +707,7 @@ describe('harness device claude stop', () => {
     asked.mockClear()
     asked.mockResolvedValueOnce({ nudge: true })
     expect(await device(['claude', 'stop'], { dataDir, stdin: chunks(JSON.stringify(STOP_INPUT)), env: TUI, claude: noClaude }))
-      .toEqual({ code: 0, out: [stopOutput()], err: [] })
+      .toEqual({ code: 0, out: [stopOutput('claude')], err: [] })
     expect(asked.mock.calls)
       .toStrictEqual([[dataDir, { type: 'nudge', engine: 'claude', sessionId: 's-1', ask: true }, { timeoutMs: NUDGE_ANSWER_MS }]])
   })
@@ -1608,7 +1608,7 @@ describe('harness device codex', () => {
     const ask = nudges()
     const codexHome = codexHomeOn()
     expect(await device(['codex', 'stop'], { codexHome, stdin: codexStopInput(codexHome, 'tui'), ask, codex: noCodex }))
-      .toEqual({ code: 0, out: [stopOutput()], err: [] })
+      .toEqual({ code: 0, out: [stopOutput('codex')], err: [] })
     expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'codex', sessionId: '019abc00-0000-7000-8000-000000000001', ask: true }]])
   })
 

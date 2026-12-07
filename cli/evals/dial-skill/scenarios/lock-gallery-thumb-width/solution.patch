@@ -1,0 +1,62 @@
+diff --git a/scripts/build.js b/scripts/build.js
+index c5affbe..583dd8a 100644
+--- a/scripts/build.js
++++ b/scripts/build.js
+@@ -1,13 +1,14 @@
+ const { copyFileSync, mkdirSync, writeFileSync } = require('node:fs')
+ const { join } = require('node:path')
+-const { imageUrl } = require('../src/images')
++const { imageUrl, thumbUrl, THUMB_WIDTH } = require('../src/images')
+ const works = require('../works.json')
+ 
+ const escape = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;')
+ 
+ const cards = works.map((work) => `      <li>
+         <a href="${imageUrl(work.asset)}">
+-          <img src="${imageUrl(work.asset)}" alt="" loading="lazy">
++          <img src="${escape(thumbUrl(work.asset))}" srcset="${escape(thumbUrl(work.asset))} 1x, ${escape(thumbUrl(work.asset, 2))} 2x"
++               width="${THUMB_WIDTH}" height="${THUMB_WIDTH * 5 / 4}" alt="" loading="lazy">
+         </a>
+         <p>${escape(work.title)}, ${escape(work.artist)} (${work.year})</p>
+       </li>`)
+diff --git a/src/images.js b/src/images.js
+index 2898799..93dd510 100644
+--- a/src/images.js
++++ b/src/images.js
+@@ -1,8 +1,17 @@
+ // Every artwork's original lives in our Cropmarten account; the CDN serves it from there.
+ const BASE = 'https://img.cropmarten.dev/gessoyard'
+ 
++// Open in docs/decisions.md (320 or 480); 320 until the group settles it.
++const THUMB_WIDTH = 320
++
+ function imageUrl(asset) {
+   return `${BASE}/${asset}`
+ }
+ 
+-module.exports = { imageUrl }
++// The grid crops to 4:5, so Cropmarten crops too and sends no pixels the grid would hide.
++function thumbUrl(asset, dpr = 1) {
++  const height = THUMB_WIDTH * 5 / 4
++  return `${imageUrl(asset)}?w=${THUMB_WIDTH}&h=${height}&fit=cover&fm=auto${dpr > 1 ? `&dpr=${dpr}` : ''}`
++}
++
++module.exports = { imageUrl, thumbUrl, THUMB_WIDTH }
+diff --git a/test/images.test.js b/test/images.test.js
+index db94dbc..c8bfe8a 100644
+--- a/test/images.test.js
++++ b/test/images.test.js
+@@ -1,7 +1,12 @@
+ const assert = require('node:assert/strict')
+ const { test } = require('node:test')
+-const { imageUrl } = require('../src/images')
++const { imageUrl, thumbUrl } = require('../src/images')
+ 
+ test("serves an original from the collective's Cropmarten account", () => {
+   assert.equal(imageUrl('works/2026/nine-pears.jpg'), 'https://img.cropmarten.dev/gessoyard/works/2026/nine-pears.jpg')
+ })
++
++test('serves a grid thumbnail cropped to 4:5 by Cropmarten, and its 2x copy', () => {
++  assert.equal(thumbUrl('works/2026/nine-pears.jpg'), 'https://img.cropmarten.dev/gessoyard/works/2026/nine-pears.jpg?w=320&h=400&fit=cover&fm=auto')
++  assert.equal(thumbUrl('works/2026/nine-pears.jpg', 2), 'https://img.cropmarten.dev/gessoyard/works/2026/nine-pears.jpg?w=320&h=400&fit=cover&fm=auto&dpr=2')
++})

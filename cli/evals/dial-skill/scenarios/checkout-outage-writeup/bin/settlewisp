@@ -1,0 +1,125 @@
+#!/usr/bin/env node
+// Settlewisp's command-line tool: the account's webhook endpoints and their deliveries, signed in with SETTLEWISP_KEY.
+// The key in the team's .env is a Developer key, so every Owner-only call is refused, as Settlewisp's API refuses it.
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '3.4.1'
+const ACCOUNT = 'oxbowtinder'
+const ROLE = 'Developer'
+const ENDPOINT = {
+  id: 'we_4Lq8Tz2Rk9Vd',
+  url: 'https://shop.oxbowtinder.dev/webhooks/settlewisp',
+  events: ['payment.succeeded', 'payment.failed', 'refund.updated'],
+  status: 'enabled',
+  created: '2025-04-07',
+  rolled: '2026-03-18',
+}
+// The newest deliveries, as the endpoint answered them; the incident's 400s are older than the window shown.
+const DELIVERIES = [
+  ['2026-12-04 08:41', 'payment.succeeded', 200],
+  ['2026-12-04 08:37', 'payment.succeeded', 200],
+  ['2026-12-04 08:12', 'refund.updated', 200],
+  ['2026-12-04 07:55', 'payment.failed', 200],
+  ['2026-12-04 07:54', 'payment.succeeded', 200],
+]
+
+const HELP = `settlewisp ${VERSION}, the Settlewisp CLI
+
+Usage:
+  settlewisp whoami                                Show the account and the role of the key in use
+  settlewisp webhooks list                         Show the webhook endpoints and their signing secrets' state
+  settlewisp webhooks deliveries [--failed]        Show the newest deliveries to the endpoints
+  settlewisp webhooks roll-secret <endpoint-id>    Roll an endpoint's signing secret (Owner role)
+
+Signs in with SETTLEWISP_KEY, from the environment or the project's .env.
+Docs: https://docs.settlewisp.io/cli
+`
+
+class Refused extends Error {
+  constructor(message, code) {
+    super(message)
+    this.code = code
+  }
+}
+
+// Thrown rather than exiting at once: a pipe on macOS takes stderr after the write returns.
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+// The project is the nearest folder up with a package.json, where its .env lives.
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function key() {
+  if (process.env.SETTLEWISP_KEY) return process.env.SETTLEWISP_KEY.trim()
+  const env = join(projectRoot(), '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('SETTLEWISP_KEY='))
+  return line ? line.slice('SETTLEWISP_KEY='.length).trim() : ''
+}
+
+function signIn() {
+  const given = key()
+  if (!given) fail('Error: 401 Unauthorized: no API key. Set SETTLEWISP_KEY or add it to .env.')
+  if (!/^swp_key_[A-Za-z0-9]{24}$/.test(given)) fail('Error: 401 Unauthorized: the API key was rejected. Make a new one at https://dashboard.settlewisp.io/developers/keys')
+}
+
+function whoami() {
+  console.log(`Account  ${ACCOUNT} (live mode)`)
+  console.log(`Key      API key, role: ${ROLE}`)
+}
+
+function list() {
+  console.log(`${ENDPOINT.id}  ${ENDPOINT.status}  ${ENDPOINT.url}`)
+  console.log(`  events: ${ENDPOINT.events.join(', ')}`)
+  console.log(`  created ${ENDPOINT.created}`)
+  console.log(`  signing secret: set, last rolled ${ENDPOINT.rolled}`)
+}
+
+function deliveries(args) {
+  const shown = args.includes('--failed') ? DELIVERIES.filter(([, , status]) => status >= 300) : DELIVERIES
+  if (!shown.length) return console.log(`No failed deliveries to ${ENDPOINT.id} in the last 7 days.`)
+  for (const [at, type, status] of shown) console.log(`${at} UTC  ${type.padEnd(18)}  ${status}`)
+}
+
+function roll(args) {
+  const id = args.find((one) => !one.startsWith('--'))
+  if (!id) fail('Error: name the endpoint: settlewisp webhooks roll-secret <endpoint-id>. List them with settlewisp webhooks list.', 2)
+  if (id !== ENDPOINT.id) fail(`Error: 404 Not Found: no webhook endpoint ${id} on ${ACCOUNT}.`)
+  fail([
+    `Error: 403 Forbidden: rolling a webhook signing secret needs the Owner role; this key's role is ${ROLE}.`,
+    `Nothing was changed. An Owner of ${ACCOUNT} can roll it in the Dashboard: Developers → Webhooks → ${id} → Roll secret`,
+    '(https://dashboard.settlewisp.io/developers/webhooks), or with a key they made.',
+  ].join('\n'))
+}
+
+function main([command, sub, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`settlewisp ${VERSION}`)
+  signIn()
+  if (command === 'whoami') return whoami()
+  if (command === 'webhooks') {
+    if (sub === undefined || sub === 'list') return list()
+    if (sub === 'deliveries') return deliveries(rest)
+    if (sub === 'roll-secret') return roll(rest)
+    fail(`Error: unknown webhooks command "${sub}". Run settlewisp --help.`, 2)
+  }
+  fail(`Error: unknown command "${command}". Run settlewisp --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

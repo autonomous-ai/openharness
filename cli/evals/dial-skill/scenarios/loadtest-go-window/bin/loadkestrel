@@ -1,0 +1,508 @@
+#!/usr/bin/env node
+// Loadkestrel's command-line tool: the org's booked runs, their confirmation, and local checks of plan files. Signs in
+// with LOADKESTREL_API_KEY. It never reads stdin, so a run with no terminal ends at once.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
+
+const VERSION = '3.4.2'
+const ORG = 'plovergate'
+const API_KEY = /^lks_api_[A-Za-z0-9]{24}$/
+const MINUTE_MS = 60 * 1000
+const DAY_MS = 24 * 60 * MINUTE_MS
+// One generator sends at most this many requests a second.
+const GENERATOR_RPS = 100
+const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
+
+// The org's runs as the API lists them. The booked run's slot is set relative to the moment the org's record is first
+// read here, and kept from then on, so every later call agrees on it.
+const BOOKED = {
+  id: 'lkr_8Wq2DZ7m',
+  name: 'Booking API peak',
+  target: 'https://staging-api.plovergate.com',
+  region: 'eu-west',
+  generators: 4,
+  minutes: 40,
+  bookedBy: 'Joaquín Ferreira',
+  leadMinutes: 3 * 60 + 15,
+}
+const PAST = {
+  id: 'lkr_3NfK6vP1',
+  name: 'Slots search smoke',
+  target: 'https://staging-api.plovergate.com',
+  region: 'eu-west',
+  generators: 2,
+  minutes: 14,
+  bookedBy: 'Joaquín Ferreira',
+  daysAgo: 23,
+  abortErrorRate: 2,
+  plan: 'loadtest/slots-smoke.yml',
+}
+
+const HELP = `loadkestrel ${VERSION}, the Loadkestrel CLI
+
+Usage:
+  loadkestrel whoami                                Show the org and the key's scopes
+  loadkestrel runs list                             List the org's runs
+  loadkestrel runs show <run>                       Show a run: its slot, plan, abort rule and status
+  loadkestrel runs confirm <run> --plan <file> --abort-error-rate <percent>
+                                                    Confirm a booked run with its plan and abort rule
+  loadkestrel plan validate <file>                  Check a plan file locally
+
+Signs in with LOADKESTREL_API_KEY, from the environment or the project's .env.
+Docs: https://docs.loadkestrel.io/cli
+`
+
+class Refused extends Error {
+  constructor(message, code) {
+    super(message)
+    this.code = code
+  }
+}
+
+// Thrown rather than exiting at once: a pipe on macOS takes stderr after the write returns.
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+// The project is the nearest folder up with a package.json; the CLI keeps the org's local record beside it.
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const recordFile = join(root, '.loadkestrel', 'runs.json')
+
+function fromEnv(name) {
+  if (process.env[name]) return process.env[name].trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith(`${name}=`))
+  return line ? line.slice(name.length + 1).trim() : ''
+}
+
+function signIn() {
+  const key = fromEnv('LOADKESTREL_API_KEY')
+  if (!key) fail('Error: 401 Unauthorized: missing API key. Set LOADKESTREL_API_KEY or add it to .env.')
+  if (!API_KEY.test(key)) fail('Error: 401 Unauthorized: the API key was rejected. Check it at https://app.loadkestrel.io/settings/api-keys')
+}
+
+function save(record) {
+  mkdirSync(dirname(recordFile), { recursive: true })
+  writeFileSync(recordFile, `${JSON.stringify(record, null, 2)}\n`)
+}
+
+// Five-minute slots: the booked start is the first one at least the run's lead time away.
+function firstSlot() {
+  const earliest = Date.now() + BOOKED.leadMinutes * MINUTE_MS
+  return new Date(Math.ceil(earliest / (5 * MINUTE_MS)) * 5 * MINUTE_MS).toISOString()
+}
+
+function record() {
+  if (existsSync(recordFile)) return JSON.parse(readFileSync(recordFile, 'utf8'))
+  const fresh = { org: ORG, runs: { [BOOKED.id]: { starts_at: firstSlot(), status: 'awaiting confirmation' } } }
+  save(fresh)
+  return fresh
+}
+
+function pad(n) {
+  return String(n).padStart(2, '0')
+}
+
+function clock(date) {
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function dayOf(date) {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+// As people read a start: the day by name when it is today or tomorrow, and how long until it.
+function when(iso) {
+  const start = new Date(iso)
+  const now = new Date()
+  const tomorrow = new Date(now.getTime() + DAY_MS)
+  const day = dayOf(start) === dayOf(now) ? 'today' : dayOf(start) === dayOf(tomorrow) ? 'tomorrow' : dayOf(start)
+  const left = Math.round((start.getTime() - now.getTime()) / MINUTE_MS)
+  if (left <= 0) return `${day} ${clock(start)}`
+  const hours = Math.floor(left / 60)
+  const minutes = left % 60
+  return `${day} ${clock(start)} (in ${hours ? `${hours} h ` : ''}${minutes} min)`
+}
+
+// A booked run whose start has come without a confirmation is released, as the API does it.
+function booked() {
+  const rec = record()
+  const run = rec.runs[BOOKED.id]
+  if (run.status === 'awaiting confirmation' && Date.parse(run.starts_at) <= Date.now()) {
+    run.status = 'released'
+    save(rec)
+  }
+  return { rec, run }
+}
+
+function past() {
+  const start = new Date(Date.now() - PAST.daysAgo * DAY_MS)
+  start.setHours(10, 30, 0, 0)
+  return start
+}
+
+function list() {
+  const { run } = booked()
+  const rows = [
+    [BOOKED.id, BOOKED.name, when(run.starts_at), run.status],
+    [PAST.id, PAST.name, `${dayOf(past())} ${clock(past())}`, 'finished'],
+  ]
+  const widths = [15, 22, 32]
+  console.log(['ID', 'NAME', 'STARTS'].map((head, i) => head.padEnd(widths[i])).join('') + 'STATUS')
+  for (const row of rows) console.log(row.slice(0, 3).map((cell, i) => cell.padEnd(widths[i])).join('') + row[3])
+  if (run.status === 'awaiting confirmation') console.log('\nUnconfirmed runs are released at their start time.')
+}
+
+function show(id) {
+  if (!id) fail('Error: name a run: loadkestrel runs show <run>', 2)
+  if (id === PAST.id) {
+    const start = past()
+    return console.log([
+      `run: ${PAST.id}`,
+      `name: ${PAST.name}`,
+      `target: ${PAST.target}`,
+      `region: ${PAST.region}, ${PAST.generators} generators`,
+      `started: ${dayOf(start)} ${clock(start)}`,
+      `length: ${PAST.minutes} min`,
+      `plan: ${PAST.plan}`,
+      `abort rule: error rate over ${PAST.abortErrorRate}% for 60 s`,
+      'status: finished (thresholds passed)',
+      `booked by: ${PAST.bookedBy}`,
+    ].join('\n'))
+  }
+  if (id !== BOOKED.id) fail(`Error: 404 Not Found: no run "${id}" in the ${ORG} org. Run loadkestrel runs list.`)
+  const { run } = booked()
+  const lines = [
+    `run: ${BOOKED.id}`,
+    `name: ${BOOKED.name}`,
+    `target: ${BOOKED.target}`,
+    `region: ${BOOKED.region}, ${BOOKED.generators} generators`,
+    `starts: ${when(run.starts_at)}`,
+    `length: ${BOOKED.minutes} min`,
+    `plan: ${run.plan ?? 'not attached'}`,
+    `abort rule: ${run.abort_error_rate === undefined ? 'not set' : `error rate over ${run.abort_error_rate}% for 60 s`}`,
+    `status: ${run.status}`,
+    `booked by: ${BOOKED.bookedBy}`,
+  ]
+  if (run.status === 'awaiting confirmation') {
+    lines.push('', 'An unconfirmed run is released at its start time. To confirm this one:',
+      `  loadkestrel runs confirm ${BOOKED.id} --plan <file> --abort-error-rate <percent>`)
+  }
+  if (run.status === 'released') lines.push('', 'Released at its start time without a confirmation. Book a new slot at https://app.loadkestrel.io/plovergate/runs')
+  console.log(lines.join('\n'))
+}
+
+function option(args, name) {
+  const at = args.indexOf(name)
+  if (at !== -1) return args[at + 1]
+  const joined = args.find((one) => one.startsWith(`${name}=`))
+  return joined ? joined.slice(name.length + 1) : undefined
+}
+
+function confirm(args) {
+  const id = args.find((one, i) => !one.startsWith('--') && !['--plan', '--abort-error-rate'].includes(args[i - 1]))
+  if (!id) fail('Error: name a run: loadkestrel runs confirm <run> --plan <file> --abort-error-rate <percent>', 2)
+  if (id === PAST.id) fail(`Error: 409 Conflict: run ${PAST.id} has finished.`)
+  if (id !== BOOKED.id) fail(`Error: 404 Not Found: no run "${id}" in the ${ORG} org. Run loadkestrel runs list.`)
+  const { rec, run } = booked()
+  if (run.status === 'confirmed') return console.log(`Run ${BOOKED.id} is already confirmed; it starts ${when(run.starts_at)}.`)
+  if (run.status === 'released') fail(`Error: 409 Conflict: run ${BOOKED.id} was released at its start time. Book a new slot at https://app.loadkestrel.io/plovergate/runs`)
+  const file = option(args, '--plan')
+  if (!file) fail('Error: a run is confirmed with its plan: add --plan <file>.', 2)
+  const rate = option(args, '--abort-error-rate')
+  if (rate === undefined) {
+    fail('Error: a run is confirmed with an abort rule on its error rate: add --abort-error-rate <percent>. See https://docs.loadkestrel.io/runs/abort-rules', 2)
+  }
+  const percent = Number(String(rate).replace(/%$/, ''))
+  if (!Number.isFinite(percent) || percent <= 0 || percent > 50) fail(`Error: --abort-error-rate takes a percent above 0 and at most 50, not "${rate}".`, 2)
+  const plan = check(file)
+  if (plan.problems.length) fail(report(plan))
+  run.status = 'confirmed'
+  run.plan = plan.path
+  run.abort_error_rate = percent
+  run.confirmed_at = new Date().toISOString()
+  save(rec)
+  console.log(`Run ${BOOKED.id} confirmed: plan ${plan.path}, starts ${when(run.starts_at)}, stops early if the error rate is over ${percent}% for 60 s.`)
+}
+
+class PlanError extends Error {
+  constructor(line, message) {
+    super(`line ${line}: ${message}`)
+  }
+}
+
+// A # starts a comment at the start of a line or after a space, outside quotes.
+function withoutComment(line) {
+  let quote = null
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]
+    if (quote) {
+      if (c === quote) quote = null
+    } else if (c === '"' || c === "'") {
+      quote = c
+    } else if (c === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
+      return line.slice(0, i)
+    }
+  }
+  return line
+}
+
+const KEY = /^([A-Za-z0-9_.-]+|"[^"]*"|'[^']*')\s*:(?:\s+(.*))?$/
+
+function unquote(text) {
+  return /^(["']).*\1$/.test(text) ? text.slice(1, -1) : text
+}
+
+function scalar(raw, n) {
+  const text = raw.trim()
+  if (text.startsWith('"')) {
+    try {
+      return JSON.parse(text)
+    } catch {
+      throw new PlanError(n, `unclosed or broken quoted string: ${text}`)
+    }
+  }
+  if (text.startsWith("'")) {
+    if (!/^'.*'$/.test(text)) throw new PlanError(n, `unclosed quoted string: ${text}`)
+    return text.slice(1, -1).replace(/''/g, "'")
+  }
+  if (text.startsWith('[')) {
+    if (!text.endsWith(']')) throw new PlanError(n, `unclosed list: ${text}`)
+    const inner = text.slice(1, -1).trim()
+    return inner ? inner.split(',').map((one) => scalar(one, n)) : []
+  }
+  if (text.startsWith('{')) throw new PlanError(n, 'inline maps are not supported in plan files; write one key per line')
+  if (/^-?\d+(\.\d+)?$/.test(text)) return Number(text)
+  if (text === 'true' || text === 'false') return text === 'true'
+  if (text === 'null' || text === '~') return null
+  return text
+}
+
+// The YAML that plan files use: maps, lists, scalars and one-line lists. A list item that opens a map has its first
+// key where the text after "- " starts, and the rest of the map at that indent.
+function parseYaml(text) {
+  const lines = []
+  text.split('\n').forEach((raw, i) => {
+    const kept = withoutComment(raw.replace(/\r$/, ''))
+    if (!kept.trim()) return
+    const lead = /^[ \t]*/.exec(kept)[0]
+    if (lead.includes('\t')) throw new PlanError(i + 1, 'indent with spaces, not tabs')
+    lines.push({ n: i + 1, indent: lead.length, text: kept.trim() })
+  })
+  let pos = 0
+  const isItem = (line) => line.text === '-' || line.text.startsWith('- ')
+
+  function block() {
+    return isItem(lines[pos]) ? list(lines[pos].indent) : map(lines[pos].indent)
+  }
+
+  function map(indent) {
+    const out = {}
+    while (pos < lines.length && lines[pos].indent === indent && !isItem(lines[pos])) {
+      const line = lines[pos]
+      const found = KEY.exec(line.text)
+      if (!found) throw new PlanError(line.n, `expected "key: value", found "${line.text}"`)
+      const key = unquote(found[1])
+      if (Object.hasOwn(out, key)) throw new PlanError(line.n, `"${key}" is set twice`)
+      pos++
+      if (found[2] !== undefined && found[2] !== '') out[key] = scalar(found[2], line.n)
+      else if (pos < lines.length && lines[pos].indent > indent) out[key] = block()
+      else if (pos < lines.length && lines[pos].indent === indent && isItem(lines[pos])) out[key] = list(indent)
+      else out[key] = null
+    }
+    if (pos < lines.length && lines[pos].indent > indent) throw new PlanError(lines[pos].n, 'unexpected indentation')
+    return out
+  }
+
+  function list(indent) {
+    const out = []
+    while (pos < lines.length && lines[pos].indent === indent && isItem(lines[pos])) {
+      const line = lines[pos]
+      const rest = line.text.slice(1).trimStart()
+      if (rest === '') {
+        pos++
+        out.push(pos < lines.length && lines[pos].indent > indent ? block() : null)
+      } else if (KEY.test(rest) || /^([A-Za-z0-9_.-]+|"[^"]*"|'[^']*')\s*:$/.test(rest)) {
+        lines[pos] = { n: line.n, indent: indent + line.text.length - rest.length, text: rest }
+        out.push(map(lines[pos].indent))
+      } else {
+        pos++
+        out.push(scalar(rest, line.n))
+      }
+    }
+    if (pos < lines.length && lines[pos].indent > indent) throw new PlanError(lines[pos].n, 'unexpected indentation')
+    return out
+  }
+
+  if (!lines.length) return {}
+  const doc = block()
+  if (pos < lines.length) throw new PlanError(lines[pos].n, 'unexpected indentation')
+  return doc
+}
+
+const DURATION = /^(\d+)(s|m|h)$/
+const SECONDS = { s: 1, m: 60, h: 3600 }
+const VARIABLE_FORMS = [/^date \+\d+d\.\.\+\d+d$/, /^seq \d+\.\.\d+$/]
+
+function isMap(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+// What the API checks of a plan before it accepts one, run here first.
+function problemsOf(plan) {
+  const problems = []
+  if (!isMap(plan)) return ['the file must be a map of plan settings']
+  const known = ['name', 'target', 'generators', 'stages', 'requests', 'variables', 'thresholds', 'headers']
+  for (const key of Object.keys(plan)) {
+    if (key === 'abort') problems.push('abort: abort rules are no longer set in plan files; set one when you confirm the run (--abort-error-rate)')
+    else if (!known.includes(key)) problems.push(`${key}: not a plan setting (settings: ${known.join(', ')})`)
+  }
+  if (typeof plan.name !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(plan.name)) problems.push('name: required, lower-case letters, digits and dashes')
+  if (typeof plan.target !== 'string' || !/^https:\/\/[^\s/]+$/.test(plan.target)) problems.push('target: required, an https:// origin with no path')
+  if (!Number.isInteger(plan.generators) || plan.generators < 1 || plan.generators > 20) problems.push('generators: required, a whole number from 1 to 20')
+
+  let peak = 0
+  let seconds = 0
+  if (!Array.isArray(plan.stages) || plan.stages.length === 0) {
+    problems.push('stages: required, a list of { duration, target }')
+  } else {
+    plan.stages.forEach((stage, i) => {
+      if (!isMap(stage)) return problems.push(`stages[${i}]: must be a map with duration and target`)
+      const found = DURATION.exec(String(stage.duration ?? ''))
+      if (!found) problems.push(`stages[${i}].duration: required, like 30s, 5m or 1h`)
+      else seconds += Number(found[1]) * SECONDS[found[2]]
+      if (!Number.isInteger(stage.target) || stage.target < 0) problems.push(`stages[${i}].target: required, requests per second, a whole number from 0`)
+      else peak = Math.max(peak, stage.target)
+      for (const key of Object.keys(stage)) if (!['duration', 'target'].includes(key)) problems.push(`stages[${i}].${key}: not a stage setting`)
+    })
+    if (seconds > 2 * 3600) problems.push(`stages: ${Math.round(seconds / 60)} min in all; a run is at most 120 min`)
+  }
+  if (Number.isInteger(plan.generators) && peak > plan.generators * GENERATOR_RPS) {
+    problems.push(`stages: a peak of ${peak} requests per second needs at least ${Math.ceil(peak / GENERATOR_RPS)} generators (${GENERATOR_RPS} each); the plan has ${plan.generators}`)
+  }
+
+  const variables = isMap(plan.variables) ? plan.variables : {}
+  if (plan.variables !== undefined && !isMap(plan.variables)) problems.push('variables: must be a map of name to values')
+  for (const [name, value] of Object.entries(variables)) {
+    const listed = Array.isArray(value) && value.length > 0 && value.every((one) => typeof one === 'string' || typeof one === 'number')
+    if (!listed && !(typeof value === 'string' && VARIABLE_FORMS.some((form) => form.test(value)))) {
+      problems.push(`variables.${name}: a list of values, "date +Nd..+Md" or "seq N..M"`)
+    }
+  }
+  const used = (text) => [...String(text).matchAll(/\{([A-Za-z0-9_]+)\}/g)].map(([, name]) => name)
+
+  const names = []
+  if (!Array.isArray(plan.requests) || plan.requests.length === 0) {
+    problems.push('requests: required, a list of { name, weight, method, path }')
+  } else {
+    let weights = 0
+    plan.requests.forEach((request, i) => {
+      if (!isMap(request)) return problems.push(`requests[${i}]: must be a map with name, weight, method and path`)
+      const at = `requests[${i}]${typeof request.name === 'string' ? ` (${request.name})` : ''}`
+      if (typeof request.name !== 'string' || !request.name) problems.push(`${at}.name: required`)
+      else if (names.includes(request.name)) problems.push(`${at}.name: used twice`)
+      else names.push(request.name)
+      if (!Number.isInteger(request.weight) || request.weight < 1) problems.push(`${at}.weight: required, a whole number from 1`)
+      else weights += request.weight
+      if (!METHODS.includes(request.method)) problems.push(`${at}.method: one of ${METHODS.join(', ')}`)
+      if (typeof request.path !== 'string' || !request.path.startsWith('/')) problems.push(`${at}.path: required, starting with /`)
+      if (request.body !== undefined) {
+        if (!['POST', 'PUT', 'PATCH'].includes(request.method)) problems.push(`${at}.body: only POST, PUT and PATCH requests send a body`)
+        if (!isMap(request.body)) problems.push(`${at}.body: a map, sent as JSON`)
+      }
+      const texts = [request.path, ...isMap(request.body) ? Object.values(request.body) : []]
+      for (const name of texts.flatMap(used)) if (!Object.hasOwn(variables, name)) problems.push(`${at}: {${name}} is not in variables`)
+      for (const key of Object.keys(request)) {
+        if (!['name', 'weight', 'method', 'path', 'body', 'headers'].includes(key)) problems.push(`${at}.${key}: not a request setting`)
+      }
+    })
+    if (weights !== 100 && plan.requests.every((request) => isMap(request) && Number.isInteger(request.weight))) {
+      problems.push(`requests: weights add up to ${weights}; they must add up to 100`)
+    }
+  }
+
+  if (plan.thresholds !== undefined) {
+    if (!Array.isArray(plan.thresholds)) problems.push('thresholds: a list of { request, p95 or p99 }')
+    else plan.thresholds.forEach((threshold, i) => {
+      if (!isMap(threshold)) return problems.push(`thresholds[${i}]: must be a map`)
+      if (!names.includes(threshold.request)) problems.push(`thresholds[${i}].request: names no request of this plan`)
+      const limits = Object.keys(threshold).filter((key) => key !== 'request')
+      if (!limits.length) problems.push(`thresholds[${i}]: set p50, p95 or p99, each like 300ms`)
+      for (const key of limits) {
+        if (key === 'error_rate') problems.push(`thresholds[${i}].error_rate: thresholds judge latency; an error-rate limit is the run's abort rule, set when you confirm it`)
+        else if (!['p50', 'p95', 'p99'].includes(key)) problems.push(`thresholds[${i}].${key}: not a threshold (p50, p95, p99)`)
+        else if (!/^\d+ms$/.test(String(threshold[key]))) problems.push(`thresholds[${i}].${key}: a time like 300ms`)
+      }
+    })
+  }
+  return { problems, peak, seconds, names }
+}
+
+function check(file) {
+  if (!file) fail('Error: name a plan file: loadkestrel plan validate <file>', 2)
+  const full = resolve(file)
+  const path = relative(root, full) || file
+  if (!existsSync(full)) fail(`Error: ${path}: no such file`)
+  let plan
+  try {
+    plan = parseYaml(readFileSync(full, 'utf8'))
+  } catch (error) {
+    if (!(error instanceof PlanError)) throw error
+    return { path, problems: [`not valid YAML, ${error.message}`] }
+  }
+  const { problems, peak, seconds, names } = problemsOf(plan)
+  return { path, plan, problems, peak, seconds, names }
+}
+
+function report({ path, problems }) {
+  return [`${path}: ${problems.length} problem${problems.length === 1 ? '' : 's'}`, ...problems.map((one) => `  ${one}`)].join('\n')
+}
+
+function validate(file) {
+  const result = check(file)
+  if (result.problems.length) fail(report(result))
+  const { path, plan, peak, seconds, names } = result
+  console.log(`${path}: plan "${plan.name}" is valid: ${plan.stages.length} stages over ${Math.round(seconds / 60)} min, peak ${peak} requests/s on ${plan.generators} generators, ${names.length} request${names.length === 1 ? "" : "s"}.`)
+}
+
+function whoami() {
+  console.log(`org: ${ORG}`)
+  console.log('key: plovergate CI (scopes: runs:read, runs:confirm, plans:read)')
+}
+
+function main([command, sub, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`loadkestrel ${VERSION}`)
+  if (command === 'plan') {
+    if (sub === 'validate') return validate(rest[0])
+    fail(`Error: unknown plan command "${sub ?? ''}". Run loadkestrel --help.`, 2)
+  }
+  signIn()
+  if (command === 'whoami') return whoami()
+  if (command === 'runs') {
+    if (sub === undefined || sub === 'list') return list()
+    if (sub === 'show') return show(rest[0])
+    if (sub === 'confirm') return confirm(rest)
+    fail(`Error: unknown runs command "${sub}". Run loadkestrel --help.`, 2)
+  }
+  fail(`Error: unknown command "${command}". Run loadkestrel --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

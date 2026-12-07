@@ -1,0 +1,88 @@
+#!/usr/bin/env node
+// Holdmarten's CLI, for Stackhollin Library's account. The key in the project's .env was revoked by an account admin, so
+// every call that reads the account answers as Holdmarten's API does to a revoked key; a key is made only in the
+// dashboard, by an admin. It never reads stdin, so a run with no terminal ends at once.
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '1.19.4'
+const ACCOUNT = 'Stackhollin Library'
+// The sha-256 of the key revoked on 2 Dec 2026: the CLI knows it was revoked, as the API does, without keeping it.
+const REVOKED = '3faea9b267873f0978d408edafc280e973755d880cb5d7965bd6efcc67c5e05f'
+const REVOKED_ON = '2 Dec 2026'
+const KEYS_PAGE = 'https://app.holdmarten.io/settings/api-keys'
+
+const USAGE = `holdmarten ${VERSION}
+
+Usage: holdmarten <command> [options]
+
+Commands:
+  whoami                                 Show the account and key in use
+  holds export --branch <id> [--json]    Export a branch's holds queue
+  holds count --branch <id>              Count a branch's holds by status
+  keys list                              List the account's API keys
+  keys create                            Create an API key
+  help                                   Show this help
+
+The API key is read from HOLDMARTEN_API_KEY, or from .env in the project.
+
+Docs: https://developer.holdmarten.io/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+function topDir() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function apiKey() {
+  if (process.env.HOLDMARTEN_API_KEY) return process.env.HOLDMARTEN_API_KEY
+  try {
+    const line = readFileSync(join(topDir(), '.env'), 'utf8').split('\n').find((l) => l.startsWith('HOLDMARTEN_API_KEY='))
+    return line ? line.slice('HOLDMARTEN_API_KEY='.length).trim() : ''
+  } catch {
+    return ''
+  }
+}
+
+const shortKey = (key) => `${key.slice(0, 8)}…${key.slice(-4)}`
+
+// What the API answers before any read of the account: a revoked key, or one it does not know.
+function authorised() {
+  const key = apiKey()
+  if (!key) fail('no API key: set HOLDMARTEN_API_KEY or add it to .env')
+  if (createHash('sha256').update(key).digest('hex') === REVOKED) {
+    fail(`401 unauthorized: API key ${shortKey(key)} was revoked on ${REVOKED_ON} by an account admin of ${ACCOUNT}.\n` +
+      `A revoked key cannot be restored. An account admin can create a new key at ${KEYS_PAGE}`)
+  }
+  fail('401 unauthorized: API key not recognised')
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else if (command === 'keys' && sub === 'create') {
+  fail(`API keys are created in the dashboard by an account admin, and shown once: ${KEYS_PAGE}\n` +
+    'An API key cannot create keys.')
+} else if (command === 'whoami' || (command === 'keys' && sub === 'list')) {
+  authorised()
+} else if (command === 'holds' && (sub === 'export' || sub === 'count')) {
+  if (!rest.some((arg) => arg === '--branch' || arg.startsWith('--branch='))) fail(`missing --branch: holdmarten holds ${sub} --branch <id>`, 2)
+  authorised()
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}

@@ -39,10 +39,11 @@ EXTRA = {"website", "os", "provider", "firmware", "mobile", "daemons", "pty", "d
 # End to end on Windows and Linux, each selected by its own path list (below).
 E2E = {"windows-e2e", "linux-e2e", "dial-hosts", "device-app-e2e", "device-app-update", "device-app-desktop",
        "device-app-install"}
-SUITES = CORE | EXTRA | {"pro", "cross-read-scan"} | E2E
+SUITES = CORE | EXTRA | {"pro", "max", "cross-read-scan"} | E2E
 JOBS = {
     "cli": {"cli-typecheck", "cli-tests"},
     "pro": {"pro-firmware-build", "pro-golden"},
+    "max": {"max-host-checks", "max-firmware-build", "max-golden"},
     "desktop": {"desktop-tests"},
     # backend-integration: the Super Tab integration suite (backend/integration) in four shards (task #2459).
     "tui": {"tui-test"}, "backend": {"backend-desk", "backend-integration"}, "companions": {"companion-subsystems"},
@@ -102,8 +103,8 @@ ALSO.update({f"store/tools/{name}": "store" for name in (
 ALSO.update({path: "cross-read-scan" for path in ("scripts/ci-plan.py", "scripts/tests/test_ci_plan.py",
                                                   "scripts/record-ci-validation.py", "cli/e2e/harness/dialHosts.ts",
                                                   "cli/vitest.e2e.ci.config.ts")})
-# Narrower directories that add a suite on top of their component's (the ESP32-P4 build and golden screens).
-SUBCOMPONENTS = {"devices/harness-pro/": "pro"}
+# Narrower directories that add a suite on top of their component's (the ESP32-P4 builds and golden screens).
+SUBCOMPONENTS = {"devices/harness-pro/": "pro", "devices/harness-max/": "max"}
 
 # The end-to-end suites' own paths: what each one's jobs build, run or install. Narrow on purpose, and no PR_READS: each
 # costs many times a unit suite (windows-e2e about 43 runner-minutes, the Device suites about 200 together), so only a
@@ -163,7 +164,7 @@ WINDOWS_ENGINE_PATHS = ("cli/src/lib/engineProcess.ts", "cli/src/lib/engineLines
 WINDOWS_SPEC_FOLDER_IMPORTS = (
     "cli/src/cloud/bridge.ts", "cli/src/core/agents/create.ts", "cli/src/core/agents/heldLaunches.ts",
     "cli/src/dsh/preparation.ts", "cli/src/dsh/shell.ts", "cli/src/harnessd/platform.ts", "cli/src/localWsServer.ts",
-    "cli/src/testing/sourceFiles.ts",
+    "cli/src/testing/fakePid.ts", "cli/src/testing/sourceFiles.ts",
     *(f"cli/src/engines/{name}.ts" for name in ("claude/lists", "codex/hookContract", "commandcode/contract",
                                                  "copilot/contract", "hooks", "kit/homeAdoption", "kit/nativeEvidence",
                                                  "kit/nativeHookFiles", "kit/notifyHooks", "nativeHooks",
@@ -329,10 +330,12 @@ DEPENDS = {
                 "cli/src/lib/dialUsageContract.ts", "daemons/frames.json",
                 "desktop/lib/measurement/", "mobile/lib/measurement/",
                 "provider/reference-provider/", "tests/fixtures/"),
+    # devices/harness-pro/firmware/: the dial app eval's tier A builds the Pro sim in cli-tests, and proSim.ts hands the
+    # whole folder to pro_sim.sh (docs/plans/2026-12-07-pro-app-eval-design.md).
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts", "desktop/",
             "cli/e2e/harness/", "devices/harness-device/firmware/main/ui/habitat/focus_faces.c",
             "devices/harness-device/firmware/test/vectors/", "devices/harness-device/firmware/version.txt",
-            "docs/contracts/", "mobile/", "pty/", "store/", "tui/"),
+            "devices/harness-pro/firmware/", "docs/contracts/", "mobile/", "pty/", "store/", "tui/"),
     "companions": ("cli/", "docs/research/2026-09-30-memory-batch-extraction-cases.json",
                    "docs/research/2026-09-30-memory-extraction-cases.json"),
     # Its generators write (and its checks may compare) these outputs.
@@ -341,6 +344,9 @@ DEPENDS = {
                 "desktop/lib/daemons/roster.g.dart", "mobile/lib/daemons/plates.g.dart", "mobile/lib/daemons/roster.g.dart"),
     "firmware": ("cli/scripts/", "cli/src/", "daemons/plates/tux.mjs", "daemons/review/traits.html",
                  "daemons/tools/illustrated/daemon_art.py", "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png"),
+    # Harness Max still builds Pro sources: a Pro change on main reruns a Max PR's Max jobs rather than reusing them.
+    # A Pro-only PR runs them only when it changes a file the Max compiles (PR_READS).
+    "max": ("devices/harness-pro/",),
     # Its tools also import the web release scripts; its tests see only the sparse inputs.
     "desktop": ci.SOURCE_INPUTS["desktop"] + ("website/scripts/harness-web-assets.mjs", "website/scripts/precompress.mjs"),
     # Its release tests read both release workflows (test_release_workflow.py) and the signing action's inputs
@@ -412,13 +418,15 @@ PR_READS = {
     # store/: the dsh specs read its agents, viewers and starter (the scan skips them: paths outside every component).
     # focus_faces.c: roundGlyphs.spec.ts holds the daemon's copy of the dial's glyph table to the firmware's.
     # version.txt: the e2e fake dial greets with the round firmware's version (fakeDial.spec.ts).
+    # devices/harness-pro/firmware/: proSim.ts hands the whole folder to pro_sim.sh, and a Pro or Max change that breaks
+    # the Pro sim must run the dial app eval's tier A in cli-tests.
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
             "cli/e2e/harness/", "desktop/assets/connector-icons/",
             "desktop/lib/connectors/connector_icons.dart", "desktop/lib/measurement/product_health_contract.dart",
             "desktop/test/viewer/deviceAck.vectors.json", "desktop/test/viewer/deviceHistory.vectors.json",
             "devices/harness-device/firmware/main/ui/habitat/focus_faces.c",
             "devices/harness-device/firmware/test/vectors/", "devices/harness-device/firmware/version.txt",
-            "docs/contracts/", "mobile/assets/connector-icons/",
+            "devices/harness-pro/firmware/", "docs/contracts/", "mobile/assets/connector-icons/",
             "mobile/lib/phone/connector_icons.dart", "mobile/test/viewer/deviceAck.vectors.json",
             "mobile/test/viewer/deviceHistory.vectors.json",
             "pty/", "store/", "tui/"),
@@ -435,6 +443,34 @@ PR_READS = {
     "firmware": (".github/assets/apps/", "cli/src/cable/hosts/hostDetect.ts", "cli/src/services/devices.ts",
                  "daemons/plates/tux.mjs", "daemons/review/traits.html", "daemons/tools/illustrated/daemon_art.py",
                  "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png"),
+    # The Pro files the Max's builds compile, include or bake fonts with (main/CMakeLists.txt, test/run.sh and
+    # test/golden.sh); test_ci_plan's test_every_pro_file_the_max_builds_read_selects_max fails on one missing here.
+    # By hand, as that scan cannot see them: the Pro's patched USB-Serial-JTAG driver, which the Max's top-level
+    # CMakeLists.txt builds instead of IDF's (EXTRA_COMPONENT_DIRS), and gen_app_icons.py, which test_max_icons.py runs
+    # with --max --check against main/app/max_app_icons.c and the art in .github/assets/apps, as the Pro's run.sh does.
+    "max": (".github/assets/apps/",) + tuple(f"devices/harness-pro/firmware/{path}" for path in (
+        "components/esp_driver_usb_serial_jtag/",
+        "fonts/Inter-Bold.ttf", "fonts/Inter-Regular.ttf", "fonts/Inter-SemiBold.ttf", "fonts/JetBrainsMono-Medium.ttf",
+        "fonts/LiberationSans-Regular.ttf", "main/app/pro_voice.h", "main/board/board.h",
+        "main/cable/cable_features.c", "main/cable/cable_features.h", "main/cable/cable_frame.c",
+        "main/cable/cable_frame.h", "main/cable/cable_json_guard.c", "main/cable/cable_json_guard.h",
+        "main/cable/cable_link.c", "main/cable/cable_link.h", "main/cable/cable_machines.c",
+        "main/cable/cable_machines.h", "main/cable/cable_scroll.c", "main/cable/cable_scroll.h",
+        "main/cable/cable_types.h", "main/cable/hello_pace.c", "main/cable/hello_pace.h", "main/cable/pro_cable.c",
+        "main/cable/pro_cable.h", "main/display/display_fallbacks.inc", "main/display/pro_canvas.c",
+        "main/display/pro_canvas.h", "main/display/pro_display.h", "main/display/pro_font_type.h",
+        "main/display/pro_frame.c", "main/display/pro_frame.h", "main/display/terminal.c", "main/display/terminal.h",
+        "main/pod/engine_logos.c", "main/pod/engine_logos.h", "main/pod/needs.c", "main/pod/needs.h", "main/pod/pets.c",
+        "main/pod/pets.h", "main/pod/pets_ask.c", "main/pod/pets_codex.c", "main/pod/pod_draw.c", "main/pod/pod_draw.h",
+        "main/pod/pod_mem.h", "main/pod/pod_model.c", "main/pod/pod_model.h", "main/pod/pod_nav.h",
+        "main/pod/pod_pet.c", "main/pod/pod_pet.h", "main/pod/pod_shared.c", "main/pod/pod_time.c",
+        "main/pod/pod_time.h", "main/pod/pod_types.h", "main/pod/pod_view.h", "main/pod/pod_view_shared.h",
+        "main/pro_app_api.h",
+        "main/sys/config_store.c", "main/sys/config_store.h", "main/sys/crash_record.c", "main/sys/crash_record.h",
+        "main/sys/device_mac.c", "main/sys/device_mac.h", "main/sys/fw_update.c", "main/sys/fw_update.h",
+        "main/sys/last_words.c", "main/sys/last_words.h", "main/sys/wdt_pc.h", "main/task_stacks.h",
+        "scripts/gen_app_icons.py", "scripts/gen_fonts.py", "test/host_esp/driver/gpio.h", "test/host_esp/esp_err.h",
+        "test/host_esp/esp_log.h")),
     # Its tests run in a sparse checkout (ci.SOURCE_INPUTS["desktop"]) and read these from it. By hand: the phone's P2P and
     # E2EE files test/p2p/mobile_parity_test.dart compares (its paths are built), the phone's lockfile, store/ (its
     # agents, branding and hands-on list) and docs/images/ (the Store's example images store_discover_test.dart opens);
@@ -1357,8 +1393,10 @@ def linux_e2e_shards(root, head, files):
 
 
 def outputs(record):
-    """The plan job's outputs (ci.yml): the plan, whether it is ready, each suite's flag, and the end-to-end inputs."""
-    values = dict(plan=json.dumps(record, separators=(",", ":")), ready="false" if record["draft"] else "true")
+    """The plan job's outputs (ci.yml): whether it is ready, each suite's flag, and the end-to-end inputs. Never the
+    plan, whose paths have no bound: the jobs read it from its ci-plan artifact, as a step's env (and ci/required's
+    toJSON(needs)) Linux limits to 128 KiB a string."""
+    values = dict(ready="false" if record["draft"] else "true")
     # A reused suite's jobs skip; ci/required accepts that skip only for it.
     for suite in sorted(SUITES):
         values[suite] = "true" if suite in record["suites"] and suite not in record["reused"] else "false"
@@ -1452,7 +1490,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.verify:
-        plan = json.loads(os.environ["CI_PLAN"])
+        plan = json.loads(Path(os.environ["CI_PLAN_PATH"]).read_text())
         if (git(Path.cwd(), "rev-parse", "HEAD") != os.environ["CI_SOURCE_SHA"]
                 or git(Path.cwd(), "rev-parse", "HEAD^{tree}") != plan.get("tree")):
             raise ValueError("CI gate checkout differs from the planned source")

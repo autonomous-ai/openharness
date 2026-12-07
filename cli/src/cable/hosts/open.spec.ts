@@ -1108,6 +1108,24 @@ describe('a tap on Windows brings the app forward through the raise', () => {
     expect(r.asked).toEqual([['app', bundle]])
   })
 
+  // Windows Terminal sets no TERM_PROGRAM: the hook names it by its bundle id (notify.mjs lookUpWindowsApp, WT_SESSION),
+  // and the raise finds its window by its program (windowsRaise.ts WINDOWS_APPS).
+  it('an agent in Windows Terminal brings Windows Terminal', async () => {
+    const r = onWindows()
+    const hints = { __CFBundleIdentifier: 'com.microsoft.WindowsTerminal' }
+    expect(bundleOf('terminal', hints)).toBe('com.microsoft.WindowsTerminal')
+    const wt = target(hints)
+    expect(r.opener.can('a1', wt)).toBe(true)
+    expect(await r.opener.open('a1', wt)).toBe(true)
+    expect(r.asked).toEqual([['app', 'com.microsoft.WindowsTerminal']])
+    expect(r.calls).toEqual([])
+    // On Linux a bundle names no window, as before: nothing runs.
+    const linux = recorder({ platform: 'linux' })
+    expect(linux.opener.can('a1', wt)).toBe(false)
+    expect(await linux.opener.open('a1', wt)).toBe(false)
+    expect(linux.calls).toEqual([])
+  })
+
   describe('a herdr pane whose client herdr\'s lookup found in a window of no listed app', () => {
     const PANE: Pane = { adapter: 'herdr', id: 'w1:p1' }
     const FOCUS = run('/fake/bin/herdr', 'agent', 'focus', 'w1:p1')
@@ -1322,6 +1340,18 @@ describe('the opener says just before it brings an app', () => {
     expect(await none.opener.open('a1', { pane: PANE })).toBe(true)
     expect(await none.opener.open('a1', {})).toBe(false)
     expect(none.seq).toEqual(['focus'])
+  })
+
+  // Windows Terminal's front report is the unknown app's (frontApp.ts EXE_APPS windowsterminal), so a tap on it names
+  // that app too; on macOS its bundle goes to `open -b` as any bundle does.
+  it('bringing names the unknown app for Windows Terminal', async () => {
+    const WT = 'com.microsoft.WindowsTerminal'
+    const windows = sequenced('win32', { windows: true })
+    expect(await windows.opener.open('a1', { bundle: WT })).toBe(true)
+    expect(windows.seq).toEqual(['bringing terminal', `app ${WT}`])
+    const mac = sequenced('darwin')
+    expect(await mac.opener.open('a1', { bundle: WT })).toBe(true)
+    expect(mac.seq).toEqual(['bringing terminal', `${OPEN} -b ${WT}`])
   })
 
   // The Claude app's link, cursor-folder's `open -b` and Herdr.app's focus bring their app themselves.

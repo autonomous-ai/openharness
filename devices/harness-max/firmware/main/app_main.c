@@ -1,0 +1,85 @@
+// Harness Max M1 entry point: the coprocessor held, the board described, the settings, the I2C bus, the glass, the app
+// (app/max_app.c: the render and touch tasks and the callbacks the cable makes), then the Pro's cable over the
+// USB-Serial-JTAG port, and a freshly installed image confirmed as the Pro confirms its own.
+#include <inttypes.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+
+#include "board_max.h"
+#include "cable/pro_cable.h"
+#include "max_app.h"
+#include "max_i2c.h"
+#include "pins_max.h"
+#include "pod/pod_model.h"
+#include "pro_app_api.h"
+#include "pro_display.h"
+#include "sys/config_store.h"
+#include "sys/fw_update.h"
+#include "sys/last_words.h"
+
+#include "esp_chip_info.h"
+#include "esp_err.h"
+#include "esp_flash.h"
+#include "esp_log.h"
+#include "esp_psram.h"
+#include "esp_random.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "sdkconfig.h"
+
+static const char *TAG = "max";
+
+// Numbers only, so the bench can read the module facts the boot depends on from the log. psram_mode is hex, the P4's
+// one PSRAM line mode in IDF 5.5.4 (CONFIG_SPIRAM_MODE_HEX).
+static void describe_chip(void)
+{
+    esp_chip_info_t chip;
+    esp_chip_info(&chip);
+    uint32_t flash = 0;
+    if (esp_flash_get_size(NULL, &flash) != ESP_OK) flash = 0;
+    ESP_LOGI(TAG, "chip=esp32p4 rev=v%u.%u cores=%u flash=%" PRIu32 "MB psram=%uKB psram_mode=hex psram_mhz=%d",
+             (unsigned)(chip.revision / 100), (unsigned)(chip.revision % 100), (unsigned)chip.cores,
+             flash / (1024 * 1024), (unsigned)(esp_psram_get_size() / 1024), CONFIG_SPIRAM_SPEED);
+}
+
+void app_main(void)
+{
+    const bool held = board_max_hold_coprocessor();   // the unused coprocessor stays in reset from the first instant
+    last_words_boot();   // before the first log line, so the previous boot's ring is read, not overwritten
+    board_max_describe(held);
+    describe_chip();
+    config_store_init();   // the stored brightness, and the settings pro_cable reports
+
+    // One I2C bus carries the touch controller and the display board's MCU, which powers the panel. The panel driver
+    // opens port 1 itself and reuses a bus that is already there, so the bus comes up first. The I2C driver logs why a
+    // bus would not come up; this line says which.
+    if (!max_i2c_bus()) {
+        ESP_LOGE(TAG, "I2C bus %d not up (SDA %d, SCL %d)", MAX_I2C_PORT, MAX_I2C_SDA, MAX_I2C_SCL);
+        abort();
+    }
+
+    pro_display_init();
+    pro_app_set_brightness(config_load_brightness());   // the stored level (220 when none), logged as the daemon's are
+    pod_model_random(esp_random);   // each turn draws the chef or the builder (pod_agent_t.work_alt)
+
+    // The callbacks pro_cable makes are the app's, so the app is up first.
+    max_app_start();
+    pro_cable_start();
+
+    // A freshly installed image is confirmed by fw_confirm_* (sys/fw_update.h): never before the first frame, then after
+    // 60 s up with a 30 s cable session (or 180 s up without). One that never paints is reverted at once.
+    if (max_app_wait_first_frame(10000)) {
+        fw_confirm_frame_painted();
+        while (fw_confirm_pending()) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            if (fw_confirm_tick((uint32_t)(esp_timer_get_time() / 1000))) pro_app_note_update();
+        }
+    } else {
+        ESP_LOGE(TAG, "no first frame in 10 s: this image is not confirmed");
+        fw_no_frame();
+    }
+
+    vTaskDelete(NULL);
+}

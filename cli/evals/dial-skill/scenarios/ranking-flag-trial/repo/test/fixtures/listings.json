@@ -1,0 +1,9 @@
+[
+  { "id": "ls_88213", "title": "Solid oak dining table, seats six", "description": "Bought in 2019, a few marks on one leg. Collection only.", "priceCents": 18000, "listedAt": "2026-11-30T09:12:00Z", "seller": { "id": "sl_2207", "rating": 4.8 }, "location": { "lat": 51.4545, "lng": -2.5879 } },
+  { "id": "ls_80456", "title": "Oak dining table", "description": "Extending table, 140 to 180 cm. Some wear on the top.", "priceCents": 9500, "listedAt": "2026-10-02T17:40:00Z", "seller": { "id": "sl_1184", "rating": 3.1 }, "location": { "lat": 53.4808, "lng": -2.2426 } },
+  { "id": "ls_87730", "title": "Pine kitchen table and four chairs", "description": "Farmhouse style, sanded and waxed last year.", "priceCents": 12000, "listedAt": "2026-11-21T08:05:00Z", "seller": { "id": "sl_3051", "rating": null }, "location": { "lat": 51.4613, "lng": -2.5541 } },
+  { "id": "ls_86102", "title": "Round oak table", "description": "Small round dining table, oak veneer, 90 cm across.", "priceCents": 6500, "listedAt": "2026-11-12T13:30:00Z", "seller": { "id": "sl_0921", "rating": 4.2 }, "location": { "lat": 51.3811, "lng": -2.3590 } },
+  { "id": "ls_88004", "title": "Mid-century sideboard", "description": "Teak sideboard with three drawers. Matches an oak table well.", "priceCents": 24000, "listedAt": "2026-11-28T19:45:00Z", "seller": { "id": "sl_2207", "rating": 4.8 }, "location": { "lat": 51.4545, "lng": -2.5879 } },
+  { "id": "ls_85517", "title": "Oak bookcase", "description": "Five shelves, solid oak, 180 cm tall.", "priceCents": 11000, "listedAt": "2026-11-05T10:00:00Z", "seller": { "id": "sl_4410", "rating": 1.9 }, "location": { "lat": 52.4862, "lng": -1.8904 } },
+  { "id": "ls_88190", "title": "Dining chairs, set of four", "description": "Bentwood chairs, re-glued, sturdy.", "priceCents": 8000, "listedAt": "2026-12-01T07:20:00Z", "seller": { "id": "sl_3051", "rating": null }, "location": { "lat": 51.4613, "lng": -2.5541 } }
+]

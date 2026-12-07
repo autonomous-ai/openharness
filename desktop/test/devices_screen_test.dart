@@ -412,6 +412,84 @@ void main() {
     dial.dispose();
   });
 
+  testWidgets(
+    'a Max shows Harness Max and Brightness alone; a new Pro shows Harness Pro',
+    (tester) async {
+      final dial = DialState();
+      final controller = DevicesController(
+        dial: dial,
+        accountId: 'a',
+        sendSettings: (_, _) async => true,
+      );
+      await controller.load();
+      const settings = {
+        'brightness': 70,
+        'character': 2,
+        'face': 720,
+        'round': false,
+        'muted': false,
+        'quiet': false,
+        'straightTitle': true,
+        'focusFace': true,
+        'scrollReversed': false,
+        'voiceLang': 'en',
+      };
+      final max = DialStatus.fromJson({
+        'attached': true,
+        'id': 'max',
+        'mac': 'aa:bb:cc:ee',
+        'fw': '0.0.1',
+        'hw': 'harness-max',
+        'board': 'max',
+        'settings': settings,
+      });
+      final pro = DialStatus.fromJson({
+        'attached': true,
+        'id': 'pro',
+        'mac': 'aa:bb:cc:dd',
+        'fw': '0.0.1',
+        'hw': 'harness-pro',
+        'board': 'pro',
+        'settings': settings,
+      });
+      report(dial, [max, pro]);
+      await pump(tester, controller);
+      Future<void> select(int i) async {
+        await tester.tap(
+          find.byKey(ValueKey('device-card-${controller.devices[i].key}')),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await select(0);
+      // The list row's model, and the detail line it heads.
+      expect(find.textContaining('Harness Max'), findsNWidgets(2));
+      expect(find.text('Harness Max'), findsOneWidget);
+      expect(find.textContaining('Harness Max · '), findsOneWidget);
+      expect(find.text('Brightness'), findsOneWidget);
+      for (final t in [
+        'Sound',
+        'Voice language',
+        'Reverse scrolling',
+        'Still companion',
+        'Faces',
+      ]) {
+        expect(find.text(t), findsNothing, reason: t);
+      }
+      expect(find.byKey(const Key('devices-faces')), findsNothing);
+      expect(find.textContaining('Pet'), findsNothing);
+
+      await select(1);
+      expect(find.textContaining('Harness Pro · '), findsOneWidget);
+      for (final t in ['Brightness', 'Sound', 'Voice language']) {
+        expect(find.text(t), findsOneWidget, reason: t);
+      }
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+      dial.dispose();
+    },
+  );
+
   testWidgets('A Pro that still reports a uiSkin shows no Interface choice', (
     tester,
   ) async {
@@ -560,6 +638,74 @@ void main() {
       expect(controller.devices.single.model, HarnessDeviceModel.pro);
       await controller.settled;
       expect(storage.values.values.single, contains('Office Pro'));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+      dial.dispose();
+    },
+  );
+
+  testWidgets(
+    'setup keeps the model a new device took from its board until a person picks one',
+    (tester) async {
+      final dial = DialState();
+      final controller = DevicesController(
+        dial: dial,
+        accountId: 'a',
+        sendSettings: (_, _) async => true,
+      );
+      await pump(tester, controller);
+      HarnessDeviceModel shown() => tester
+          .widget<AppSelectField<HarnessDeviceModel>>(
+            find.byWidgetPredicate(
+              (w) => w is AppSelectField<HarnessDeviceModel>,
+            ),
+          )
+          .value;
+      Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      // A device's row in the setup dialog, not its card behind it.
+      Finder row(String id) => find.descendant(
+        of: find.byType(ListTile),
+        matching: find.textContaining('00:11:22:33:$id'),
+      );
+
+      await tap(find.byKey(const Key('devices-add')));
+      report(dial, [
+        deviceStatus('max', board: 'max'),
+        deviceStatus('pro', board: 'pro'),
+      ]);
+      await tester.pumpAndSettle();
+      expect(shown(), HarnessDeviceModel.max);
+      await tap(row('pro'));
+      expect(shown(), HarnessDeviceModel.pro);
+      await tap(row('max'));
+      expect(shown(), HarnessDeviceModel.max);
+      await tester.enterText(find.byType(TextField), 'Desk Max');
+      await tap(find.text('Finish setup'));
+      final max = controller.devices.firstWhere((d) => d.name == 'Desk Max');
+      expect(max.model, HarnessDeviceModel.max);
+      expect(find.textContaining('Harness Max'), findsWidgets);
+
+      // A model the person picks stays when they pick another device.
+      await tap(find.byKey(const Key('devices-add')));
+      await tap(row('pro'));
+      await tap(
+        find.byWidgetPredicate((w) => w is AppSelectField<HarnessDeviceModel>),
+      );
+      await tap(find.text('Harness').last);
+      await tap(row('max'));
+      expect(shown(), HarnessDeviceModel.harness);
+      await tap(find.text('Cancel'));
+
+      // Editing starts at the saved model.
+      await tap(find.byKey(ValueKey('device-card-${max.key}')));
+      await tap(find.text('Edit details'));
+      expect(shown(), HarnessDeviceModel.max);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
       controller.dispose();

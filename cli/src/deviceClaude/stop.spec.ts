@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { asksOf, codexHeadless, DIAL_STOP_REASON, NUDGE_ANSWER_MS, runStop, stopOutput, type StopDeps } from './stop.js'
 
-const REASON = 'Your answer asks the person something, and they are not at this session. If the task cannot go on without them, run harness device notify now, as the dial skill says, and end your turn. If nothing is needed from them, end your turn.'
+const REASON = 'Harness: if your question needs the person, ring their dial with harness device notify, then end your turn. If not, just end your turn.'
 const EVALS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'evals', 'dial-skill')
 const SESSION = '3f9c2a10-7d4e-4b8a-9c61-0e5b2d7f8a43'
 const ASKING = 'Which database should the export use?'
@@ -50,17 +50,23 @@ async function stop(stdin: AsyncIterable<string>, deps: Partial<StopDeps> = {}) 
   return { code, out, ask: (deps.ask ?? ask) as typeof ask }
 }
 
-describe('the block', () => {
-  it('the reason is the plan\'s, word for word, one line of printable ASCII with no < or >, naming harness device notify', () => {
+describe('the second look', () => {
+  it('the reason is the design\'s, word for word, one line of printable ASCII with no < or >, naming harness device notify', () => {
     expect(DIAL_STOP_REASON).toBe(REASON)
     expect(DIAL_STOP_REASON).toMatch(/^[\x20-\x7e]+$/)
     expect(DIAL_STOP_REASON).not.toMatch(/[<>]/)
     expect(DIAL_STOP_REASON).toContain('harness device notify')
   })
 
-  it('stopOutput is the block on one line', () => {
-    expect(stopOutput()).not.toContain('\n')
-    expect(JSON.parse(stopOutput())).toStrictEqual({ decision: 'block', reason: DIAL_STOP_REASON })
+  // Claude Code shows a block to the person as a problem, and the hook's additional context as plain text.
+  it('stopOutput for Claude Code is the Stop hook\'s additional context on one line', () => {
+    expect(stopOutput('claude')).not.toContain('\n')
+    expect(JSON.parse(stopOutput('claude'))).toStrictEqual({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: DIAL_STOP_REASON } })
+  })
+
+  it('stopOutput for Codex is the block on one line', () => {
+    expect(stopOutput('codex')).not.toContain('\n')
+    expect(JSON.parse(stopOutput('codex'))).toStrictEqual({ decision: 'block', reason: DIAL_STOP_REASON })
   })
 })
 
@@ -84,9 +90,12 @@ describe('asksOf', () => {
 })
 
 describe('runStop', () => {
-  it.each(['claude', 'codex'] as const)('%s: prints the block once on a yes, after one ask of the engine, the session and ask true', async (engine) => {
+  it.each<['claude' | 'codex', Record<string, unknown>]>([
+    ['claude', { hookSpecificOutput: { hookEventName: 'Stop', additionalContext: REASON } }],
+    ['codex', { decision: 'block', reason: REASON }],
+  ])('%s: prints its engine\'s second look once on a yes, after one ask of the engine, the session and ask true', async (engine, printed) => {
     const { code, out, ask } = await stop(chunks(STOP_INPUT()), { engine })
-    expect({ code, out }).toEqual({ code: 0, out: [stopOutput()] })
+    expect({ code, out: out.map((line) => JSON.parse(line) as unknown) }).toEqual({ code: 0, out: [printed] })
     expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine, sessionId: SESSION, ask: true }]])
     for (const word of ASKING.split(' ')) expect(JSON.stringify(ask.mock.calls)).not.toContain(word)
   })
@@ -275,17 +284,5 @@ describe('codexHeadless', () => {
     const path = join(home, 'rollout.jsonl')
     execFileSync('mkfifo', [path])
     expect(headless(path)).toBe(false)
-  })
-})
-
-// The eval runs the variants against a fake harness, so its answer must be this command's output byte for byte.
-describe('the eval', () => {
-  it.each(['v5', 'v6'])('the eval\'s Part 5 variant %s answers exactly what this command prints', (variant) => {
-    const flow = join(EVALS, 'flow', variant)
-    const answers = JSON.parse(readFileSync(join(flow, 'harness-answers.json'), 'utf8')) as { argv: string[]; stdout?: string; stop?: boolean }[]
-    expect(answers.filter((answer) => answer.argv.join(' ') === 'device claude stop'))
-      .toEqual([{ argv: ['device', 'claude', 'stop'], stdout: `${stopOutput()}\n`, stop: true }])
-    const hooks = JSON.parse(readFileSync(join(flow, 'hooks.json'), 'utf8')) as Record<string, { matcher?: string; hooks: { type: string; command: string; timeout: number }[] }[]>
-    expect(hooks.Stop).toStrictEqual([{ hooks: [{ type: 'command', command: 'harness device claude stop', timeout: 5 }] }])
   })
 })

@@ -111,12 +111,17 @@ typedef struct {
 typedef struct { char agent[ID_MAX], token[POD_TOKEN_MAX]; } pod_read_out_t;
 #define POD_READS_MAX 4
 
+// What the first screen tells a person while no session is up (pro_cable's, as the round dial's wordmark hint): no USB
+// host on the cable, or a host no daemon has answered for 5 s.
+typedef enum { POD_HINT_NONE, POD_HINT_NO_COMPUTER, POD_HINT_OPEN_APP } pod_link_hint_t;
+
 typedef struct {
     pod_agent_t agents[POD_AGENTS_MAX];
     uint8_t agent_count;
     pod_tab_t tabs[POD_TABS_MAX];
     uint8_t tab_count, selected;         // tabs holding no agent are left out; selected == tab_count: the window's tab is one of those
     bool linked;
+    pod_link_hint_t hint;                // the first screen draws it only while unlinked
     uint32_t revision;                   // bumped by every feed that changes something
     uint32_t clock_ms;                   // the newest now_ms seen (pod_model_clock); the stale rule reads it
     bool clock_set;
@@ -186,10 +191,11 @@ void pod_model_turn(pod_model_t *, const char *id, const char *kind, const char 
 // turn.stats: the last turn's test and commit counts (-1 leaves a field unknown). Unknown agents are ignored.
 void pod_model_turn_stats(pod_model_t *, const char *id, int32_t passed, int32_t failed, int32_t commits, int32_t tokens_in, int32_t tokens_out);
 void pod_model_question(pod_model_t *, const char *id, const char *text);
+// Ends the stored question and its ask entry: an asking agent goes on Working, one whose turn moved on keeps its state.
 void pod_model_question_close(pod_model_t *, const char *id);
 void pod_model_recap(pod_model_t *, const char *id, const char *recap, bool restore);
-// A drop also forgets the apps, app_shown, apps_switch, machine_view and tab_open (the next session says them again);
-// swarm_n stays with the tabs.
+// A drop ends every ask entry, and without needs every stored question too. It also forgets the apps, app_shown,
+// apps_switch, machine_view and tab_open (the next session says them again); swarm_n stays with the tabs.
 void pod_model_link(pod_model_t *, bool up);
 
 // ---- apps ----
@@ -222,12 +228,14 @@ int pod_model_working(const pod_model_t *, const pod_agent_t *out[], int max);
 // otherwise, or the link drops (owner decision, port inventory 7.1: no 25 s expiry). pod_model_eff is that at the model's clock and is what every reader uses (the working
 // list, the tab counts and tints, the rows, the recap rule, the cap's ranking); pod_model_state names the instant.
 // With needs on, the agent is POD_ASKING exactly while pod_model_asks is not NULL: a library status `question` alone has
-// no words and reads as POD_WORKING, as it is mid-turn (Q1).
+// no words and reads as POD_WORKING, as it is mid-turn (Q1). Without needs, an agent with a stored question is
+// POD_ASKING until the daemon closes it or the link drops, whatever its turn did since.
 pod_state_t pod_model_state(const pod_model_t *, const pod_agent_t *, uint32_t now_ms);
 pod_state_t pod_model_eff(const pod_model_t *, const pod_agent_t *);
 // The one who-asks, read by the face, tap-to-talk, the voice gate, Notices and Home. With needs on: the line of the
 // agent's newest row that does not proceed, else its stored question's words (a pane question's `question` frame),
-// else NULL. Without: its stored question ("" for a status alone) while the stored state is POD_ASKING, else NULL.
+// else NULL. Without: its stored question until the daemon closes it or the link drops, else "" while a status alone
+// says POD_ASKING, else NULL.
 const char *pod_model_asks(const pod_model_t *, const pod_agent_t *);
 // Advance the model's clock (never backwards). Feeds that carry now_ms do it themselves; the renderer calls it.
 void pod_model_clock(pod_model_t *, uint32_t now_ms);
@@ -251,7 +259,8 @@ const pod_unread_t *pod_model_unread_find(const pod_model_t *, const char *agent
 int pod_notice_count(const pod_model_t *);
 
 // ---- Needs you rows ----
-// Every welcome, the keepalive too: needs off forgets the rows, text off (or needs off) the two text slots.
+// Every welcome, the keepalive too: needs off forgets the rows, text off (or needs off) the two text slots. Needs coming
+// on ends every stored question an agent's turn has moved past (kept without needs), with its ask entry.
 void pod_model_needs_on(pod_model_t *, bool on, bool text);
 // A `needs` frame (ht_needs_replace); ignored while needs is off. True: a row rings.
 bool pod_model_needs(pod_model_t *, const ht_need_t *rows, int count, int total, uint32_t now_ms);

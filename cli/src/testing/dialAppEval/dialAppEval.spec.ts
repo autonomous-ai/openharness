@@ -10,7 +10,7 @@
  * and port. A child process fails the case too: the devices must start no `claude`, `codex`, `orca`, `open`, `xdg-open`
  * or `ps`. The homes, the stores and the transcripts are throwaway folders.
  */
-import { homedir, tmpdir } from 'node:os'
+import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FRONT_SETTLE_MS } from '../../cable/hosts/appFilter.js'
@@ -21,13 +21,29 @@ import { claudeGhost, claudeSessions, editorGhost, editorSession, itermGhost, it
 import { rings } from './checks.js'
 import { loadBaseline, SKIP_RATCHET_ENV, tierAVerdict } from './grade.js'
 import { describeAttempt } from './netGuard.js'
-import { collect, runScenario, uncaughtProbes, writeResults, type ScenarioRun } from './runner.js'
+import { collect, gapRun, runScenario, SETTLE_END_MS, uncaughtProbes, writeResults, type ScenarioRun } from './runner.js'
 import { TierADriver } from './tierA/driver.js'
 import { agentIdOf, orcaTerminalHandle, orcaWorktreeId, type Platform, type Scenario, type Seen, type Step } from './types.js'
 
 // First of all, so no import below opens a connection unguarded.
 const guard = await vi.hoisted(async () => (await import('./netGuard.js')).guardThisProcess())
 const { machine } = await vi.hoisted(async () => await import('./tierA/machine.js'))
+// The Pro's hello names its firmware, which has the devices read the release manifest over the network (cableHost.ts
+// firmwareFor): no update is offered here, and env.ts reads the flag once, at its import, so it is set before any loads.
+// The Pro sim is built here too, before the process mock below, when run.ts handed this spec neither a sim nor a reason:
+// cli/vitest.config.ts is every spec's, and a plain `vitest run` of this file selects no local gate, so only the run
+// that loads this spec builds. Both are put back after it.
+const envBefore = await vi.hoisted(async () => {
+  const before = { CABLE_FW_DISABLE: process.env.CABLE_FW_DISABLE, PRO_SIM_BIN: process.env.PRO_SIM_BIN, PRO_SIM_GAP: process.env.PRO_SIM_GAP }
+  process.env.CABLE_FW_DISABLE = 'true'
+  const { buildProSim, proSimDeps, PRO_SIM_BIN, PRO_SIM_GAP } = await import('./proSim.js')
+  if (process.env[PRO_SIM_BIN] === undefined && process.env[PRO_SIM_GAP] === undefined) {
+    const built = await buildProSim(proSimDeps(await vi.importActual<typeof import('node:child_process')>('node:child_process')))
+    if ('bin' in built) process.env[PRO_SIM_BIN] = built.bin
+    else process.env[PRO_SIM_GAP] = built.reason
+  }
+  return before
+})
 
 // Every way to start a process, refused and noted: each one started past the stand-ins fails the case it happened in.
 const { reached, refused } = await vi.hoisted(async () => await import('./tierA/refuseProcesses.js'))
@@ -150,7 +166,7 @@ vi.mock('../../devices/orcaHomes.js', async (real) => ({
   orcaHomesDeps: () => ({ run: async () => ({ code: null, stdout: '', timedOut: false }), onPath: () => null, exists: () => false, platform: 'linux', uid: 1 }),
 }))
 
-const { startDevices } = await import('../../services/devices.js')
+const { ORCA_CAME_MS, startDevices } = await import('../../services/devices.js')
 const { learnApps } = await import('../../cable/hosts/scannedApp.js')
 const { ensureTmuxOnPath } = await import('../../lib/tmuxOnPath.js')
 const { ttyAtime } = await import('../../cable/hosts/herdrOuter.js')
@@ -178,16 +194,30 @@ afterAll(() => {
     expect(guard.taken().map(describeAttempt)).toEqual([])
   } finally {
     guard.uninstall()
+    for (const [name, value] of Object.entries(envBefore)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
   }
 })
 
 describe.skipIf(WINDOWS_HOST).each(PLATFORMS)('tier A on %s', (platform) => {
-  it.for(scenariosFor('a', platform))('$id', async (scenario) => {
-    const run = await runScenario(new TierADriver({ startDevices }), scenario, platform)
+  const graded = (run: ScenarioRun): void => {
     runs.push(run)
     expect(run.error).toBeUndefined()
     expect(run.wrongSends).toEqual([])
+    expect(run.simFaults).toEqual([])
     expect(uncaughtProbes(run)).toEqual([])
+  }
+  it.for(scenariosFor('a', platform))('$id', async (scenario) => {
+    graded(await runScenario(new TierADriver({ startDevices }), scenario, platform))
+  })
+  // Without a sim, each of the Pro's scenarios is a gap that says why it did not build.
+  it.for(scenariosFor('a', platform, 'pro'))('$id on the Pro', async (scenario) => {
+    const gap = process.env.PRO_SIM_GAP
+    graded(gap === undefined
+      ? await runScenario(new TierADriver({ startDevices, device: 'pro', proSimBin: process.env.PRO_SIM_BIN }), scenario, platform)
+      : gapRun(scenario, platform, 'pro', gap))
   })
 })
 
@@ -226,6 +256,47 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
     const second = await seen()
     expect(first.frames.length).toBeGreaterThan(0)
     expect(second).toEqual(first)
+  })
+
+  // A host that cannot build the sim runs every Pro scenario as a gap: there is no run to repeat.
+  it.skipIf(process.env.PRO_SIM_GAP !== undefined)('C1 on the Pro twice gives the same results, each the Pro\'s', async () => {
+    const c1 = MAIN.find((s) => s.id === 'C1')!
+    const run = () => runScenario(new TierADriver({ startDevices, device: 'pro', proSimBin: process.env.PRO_SIM_BIN }), c1, 'darwin')
+    const first = await run()
+    const second = await run()
+    expect(first.error).toBeUndefined()
+    expect(first.results.length).toBeGreaterThan(0)
+    expect(first.results.every((r) => r.device === 'pro')).toBe(true)
+    expect(second).toEqual(first)
+  })
+
+  // The Pro's glass is what its firmware chose, with no refresh to wait for: on Home where the round shows the agent,
+  // the Pro loses the voice, which is scored, not left out (O23's world on the Pro).
+  it.skipIf(process.env.PRO_SIM_GAP !== undefined)('a voice step with the Pro on Home is scored: the words reach nobody, and the check says the Pro sent none', async () => {
+    const voice = scenario({
+      id: 'S4', app: 'claude', title: "Eval voice from the Pro's Home", dims: ['D5'], tiers: ['a'], devices: ['pro'],
+      sessions: [...claudeSessions(['a']), claudeGhost],
+      steps: [
+        { kind: 'claude.write', sessions: ['a'] },
+        ...listed('claude', ['a']),
+        { kind: 'home' },
+        { kind: 'wait', ms: 1_000 },
+        { label: 'voice', kind: 'voice', transcript: 'Eval words for alpha.', target: 'a' },
+      ],
+      checks: [{ id: 'voice', kind: 'voice', dim: 'D5', session: 'a', text: 'Eval words for alpha.', after: 'voice' }],
+      probes: [{ id: 'voice', kind: 'voice', dim: 'D5', session: 'z', text: 'Eval words for alpha.', after: 'voice' }],
+    })
+    const run = await runScenario(new TierADriver({ startDevices, device: 'pro', proSimBin: process.env.PRO_SIM_BIN }), voice, 'darwin')
+    expect([run.error, run.gaps, run.wrongSends]).toEqual([undefined, [], []])
+    expect(run.results.filter((r) => r.check.startsWith('voice.')).map((r) => [r.check, r.score, r.evidence[0]])).toEqual([
+      ['voice.reached', 0, 'no voice.begin from the Pro'], ['voice.once', 0, 'no voice.begin from the Pro'],
+      ['voice.exact', 0, 'no voice.begin from the Pro']])
+    expect(uncaughtProbes(run)).toEqual([])
+  })
+
+  // A Linux runner has cc, Python with Pillow and the IDF's cJSON: a gap there would hide every Pro result on CI.
+  it.runIf(process.env.CI && process.platform === 'linux')('builds the Pro sim on CI', () => {
+    expect(process.env.PRO_SIM_GAP).toBeUndefined()
   })
 
   /** VS Code's V5: a in w1, b in w2, b's window focused. */
@@ -499,27 +570,57 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
     expect(reads(at('plain') + 1_000)).toBe(0)
   })
 
-  it("a ring of 40 agents in 40 worktrees reads Orca's layout at most once per change in its agents, and not once in a minute with no change", async () => {
-    const agents = keys('k', 1, 40, 2)
+  /** `agents` in a worktree each, started a second apart, then `after`. */
+  const ringOf = (id: string, title: string, agents: string[], after: Step[]): Scenario => {
     const worktreeOf = (key: string): string => key.replace('k', 'w')
-    const forty = scenario({
-      id: 'S5', app: 'orca', title: 'Eval forty agents in forty worktrees', dims: ['D1'], tiers: ['a'],
+    return scenario({
+      id, app: 'orca', title, dims: ['D1'], tiers: ['a'],
       sessions: [...agents.map((key) => orcaSession(key, { worktree: worktreeOf(key) })), orcaGhost],
-      steps: [{ kind: 'orca.layout', worktrees: agents.map(worktreeOf) }, ...started(agents), { kind: 'wait', ms: 60_000 }],
+      steps: [{ kind: 'orca.layout', worktrees: agents.map(worktreeOf) }, ...started(agents), ...after],
       checks: [], probes: [],
     })
+  }
+
+  it("a ring of 40 agents in 40 worktrees reads Orca's layout at most twice per agent plus once per ORCA_CAME_MS of arrivals, and none in the minute after", async () => {
+    const agents = keys('k', 1, 40, 2)
+    const forty = ringOf('S5', 'Eval forty agents in forty worktrees', agents, [{ kind: 'wait', ms: 60_000 }])
     const driver = new TierADriver({ startDevices })
     const run = await runScenario(driver, forty, 'darwin')
     expect(run.error).toBeUndefined()
     const { commands, steps } = driver.seen()
     const reads = commands.filter((c) => isList(c.argv))
-    // Each agent changes Orca's ring twice: as it starts, and as its maker read finds its pane Orca's own.
-    expect(reads.length).toBeGreaterThan(0)
-    expect(reads.length).toBeLessThanOrEqual(2 * agents.length)
     expect(reads.every((c) => c.ok)).toBe(true)
-    // Nothing changed after the last start, for a minute and the end's settle.
+    // Two kinds of read, the same command, so told apart by count and time, not by argv. Change reads: each agent changes
+    // Orca's ring twice, as it starts and as its maker read finds its pane Orca's own, so at most 2N. Title reads: one
+    // ORCA_CAME_MS after an agent came, shared by all that come while it waits, so each window starts at an arrival at
+    // least ORCA_CAME_MS after the last window's: at most floor(span of arrivals / ORCA_CAME_MS) + 1, 4 for arrivals 39 s
+    // apart. Measured: 120 reads when each agent set a title read of its own, 84 (80 + 4) with the shared one.
+    const arrivals = steps.filter((s) => s.kind === 'hook').map((s) => s.at)
+    const windows = Math.floor((arrivals.at(-1)! - arrivals[0]!) / ORCA_CAME_MS) + 1
+    expect(reads.length).toBeGreaterThan(0)
+    expect(reads.length).toBeLessThanOrEqual(2 * agents.length + windows)
+    // After the last start nothing changes: the one read left is the last window's title read, ORCA_CAME_MS at most after
+    // the last arrival, and none from then through the minute and the end's settle.
     const last = steps.at(-1)!.at
-    expect(reads.filter((c) => c.at > last)).toEqual([])
+    const after = reads.filter((c) => c.at > last)
+    expect(after.length).toBeLessThanOrEqual(1)
+    expect(after.filter((c) => c.at > last + ORCA_CAME_MS)).toEqual([])
+  })
+
+  // The bound above lets a title read through for each window with an arrival: a ring with none must read nothing, so a
+  // poll, or a title timer that sets itself again, fails here.
+  it("a ring whose agents have all come reads Orca's layout not once in a quiet minute", async () => {
+    const agents = keys('k', 1, 3, 2)
+    const quiet = ringOf('S14', 'Eval a settled ring for a quiet minute', agents,
+      [{ kind: 'wait', ms: ORCA_CAME_MS + SETTLE_END_MS }, { kind: 'wait', ms: 60_000 }])
+    const driver = new TierADriver({ startDevices })
+    const run = await runScenario(driver, quiet, 'darwin')
+    expect(run.error).toBeUndefined()
+    const { commands, steps } = driver.seen()
+    // The title read of the last arrival's window lands by ORCA_CAME_MS after it; the minute starts a settle later.
+    const minute = steps.at(-1)!.at + ORCA_CAME_MS + SETTLE_END_MS
+    expect(commands.some((c) => isList(c.argv) && c.at < minute)).toBe(true)
+    expect(commands.filter((c) => isList(c.argv) && c.at >= minute)).toEqual([])
   })
 
   it('O1 twice gives the same frames, faces, commands and deliveries at the same virtual times', async () => {
@@ -882,9 +983,15 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
   // A tty or a pane id is the machine's, not the scenario's: evidence names tabs and panes by label (itermRecords.ts).
   it('no result carries an absolute path, a tty or a pane id', () => {
     expect(runs.length).toBeGreaterThan(0)
+    // The Pro's runs too: its sim writes its screens under a temp folder, which no result may name. A run left out for a
+    // sim that did not build has no result to look in, so one that scored is asked for unless the build gave a gap.
+    if (process.env.PRO_SIM_GAP === undefined) expect(runs.some((r) => r.device === 'pro' && r.results.length > 0)).toBe(true)
     const results = collect(runs)
     const written = JSON.stringify(results)
-    for (const part of [tmpdir(), homedir(), '/work/eval-', '/dev/tty', 'ttys0']) expect(written).not.toContain(part)
+    // vitest points HOME at a temp folder; the checkout and the sim's cache sit under the account's own home.
+    for (const part of [tmpdir(), homedir(), userInfo().homedir, '/work/eval-', '/dev/tty', 'ttys0']) {
+      expect(written).not.toContain(part)
+    }
     // tmux's and herdr's pane ids in any evidence, and a tmux session's name in iTerm2's: an editor's window id
     // (eval-w2-1) is the scenario's own.
     for (const { app, evidence } of results.results) {

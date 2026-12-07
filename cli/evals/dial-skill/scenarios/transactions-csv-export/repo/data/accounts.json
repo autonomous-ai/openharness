@@ -1,0 +1,26 @@
+[
+  {
+    "id": "hl-current",
+    "business": "Harbour Lane Bakery",
+    "name": "Business current account",
+    "purseloamId": "pacc_9TfQ2mLx4Rb7Wd",
+    "currency": "GBP",
+    "locale": "en-GB"
+  },
+  {
+    "id": "hl-savings",
+    "business": "Harbour Lane Bakery",
+    "name": "Tax reserve",
+    "purseloamId": "pacc_3HnV8sKe1Yq6Zc",
+    "currency": "GBP",
+    "locale": "en-GB"
+  },
+  {
+    "id": "fv-giro",
+    "business": "Feldmann Velos",
+    "name": "Geschäftskonto",
+    "purseloamId": "pacc_7Lp4Wc2Rt9Mx5B",
+    "currency": "EUR",
+    "locale": "de-DE"
+  }
+]

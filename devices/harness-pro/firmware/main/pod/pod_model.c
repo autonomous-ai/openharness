@@ -469,9 +469,12 @@ static pod_agent_t *fresh_agent(pod_model_t *m, const char *id, uint32_t now_ms)
     return &m->agents[i];
 }
 
+// Without needs, a stored question and its entry outlive every state, as on the round dial: only the daemon's close, a
+// newer question, a link drop or the agent leaving the model ends one. With needs on, any other state ends it, as it
+// always has (needs on keeps its rules, 2026-12-06).
 static void set_state(pod_model_t *m, pod_agent_t *a, pod_state_t s, uint32_t now_ms) {
     if (s == POD_WORKING && a->state != POD_WORKING) a->since_ms = now_ms;
-    if (s != POD_ASKING) {
+    if (m->needs_on && s != POD_ASKING) {
         a->question[0] = 0;
         if (a->state == POD_ASKING) {   // the question is over, however: its toast entry is stale
             int u = unread_idx(m, a->id);
@@ -535,7 +538,7 @@ void pod_model_turn(pod_model_t *m, const char *id, const char *kind, const char
             if (n > b) copy_str(a->verb, sizeof a->verb, w + b);
         }
     } else if (!strcmp(kind, "activity")) {
-        if (a->state == POD_ASKING) return;   // only turn.started or question.close ends a question
+        if (a->state == POD_ASKING) return;   // the turn waits on its question: only turn.started or question.close moves it on
         set_state(m, a, POD_WORKING, now_ms);
         // An empty read says nothing: the daemon sends turn.activity with no text when the terminal shows no footer
         // (every ~3 s, and right after each turn.started heartbeat), and a missing reading is not "no activity". Only
@@ -597,14 +600,18 @@ void pod_model_question(pod_model_t *m, const char *id, const char *text) {
     if (before != agent_sig(a, true)) m->revision++;
 }
 
+// A question still asking is answered mid-turn: the turn goes on. One the turn has moved past keeps that state.
+static void close_question(pod_model_t *m, pod_agent_t *a) {
+    if (a->state == POD_ASKING) a->state = POD_WORKING;
+    a->question[0] = 0;
+    int u = unread_idx(m, a->id);
+    if (u >= 0 && m->unread[u].ask) unread_drop(m, u);   // closed: its toast entry is stale
+}
+
 void pod_model_question_close(pod_model_t *m, const char *id) {
     int i = find_idx(m, id);
-    if (i < 0 || m->agents[i].state != POD_ASKING) return;
-    // A question is answered mid-turn: the turn goes on.
-    m->agents[i].state = POD_WORKING;
-    m->agents[i].question[0] = 0;
-    int u = unread_idx(m, id);
-    if (u >= 0 && m->unread[u].ask) unread_drop(m, u);   // answered: its toast entry is stale
+    if (i < 0 || (m->agents[i].state != POD_ASKING && !m->agents[i].question[0])) return;
+    close_question(m, &m->agents[i]);
     m->revision++;
 }
 
@@ -691,6 +698,10 @@ void pod_model_link(pod_model_t *m, bool up) {
     if (m->linked == up) return;
     m->linked = up;
     if (!up) {   // a drop forgets every open question (pro_app clears them): the daemon re-sends what is still owed
+        // With needs on, a stored question's words stay, as they always have (needs on keeps its rules, 2026-12-06).
+        if (!m->needs_on)
+            for (int i = 0; i < m->agent_count; i++)
+                if (m->agents[i].question[0]) close_question(m, &m->agents[i]);
         for (int i = m->unread_count - 1; i >= 0; i--)
             if (m->unread[i].ask) unread_drop(m, i);
         // The next session's welcome, apps and agents.end say these again; the tabs (and swarm_n) stay, as they do.
@@ -851,15 +862,15 @@ const char *pod_model_asks(const pod_model_t *m, const pod_agent_t *a) {
         if (row) return row->text;
         return a->state == POD_ASKING && a->question[0] ? a->question : NULL;
     }
-    return a->state == POD_ASKING ? a->question : NULL;
+    // A stored question asks until the daemon closes it, whatever the turn did since, as on the round dial.
+    return a->question[0] || a->state == POD_ASKING ? a->question : NULL;
 }
 
 pod_state_t pod_model_state(const pod_model_t *m, const pod_agent_t *a, uint32_t now_ms) {
     if (!a) return POD_IDLE;
-    if (m->needs_on) {
-        if (pod_model_asks(m, a)) return POD_ASKING;
-        if (a->state == POD_ASKING) return POD_WORKING;   // stored with no words (an empty question, a status from before needs came on): mid-turn (Q1)
-    }
+    if (pod_model_asks(m, a)) return POD_ASKING;
+    // Needs on, stored with no words (an empty question, a status from before needs came on): mid-turn (Q1)
+    if (m->needs_on && a->state == POD_ASKING) return POD_WORKING;
     if (a->state == POD_WORKING && a->sent && (int32_t)(now_ms - a->sent_ms) > (int32_t)POD_SENT_WAIT_MS) return POD_IDLE;
     return a->state;
 }
@@ -997,6 +1008,11 @@ const pod_unread_t *pod_model_unread_find(const pod_model_t *m, const char *agen
 void pod_model_needs_on(pod_model_t *m, bool on, bool text) {
     text = on && text;   // the texts are of rows: none without them
     bool changed = m->needs_on != on || m->texts_on != text;
+    // Needs coming on holds what needs on would: a question kept past its turn without needs ends with its entry, as a
+    // turn ends one with needs on (needs on keeps its rules, 2026-12-06). One still asking keeps its words.
+    if (on && !m->needs_on)
+        for (int i = 0; i < m->agent_count; i++)
+            if (m->agents[i].question[0] && m->agents[i].state != POD_ASKING) close_question(m, &m->agents[i]);
     m->needs_on = on;
     m->texts_on = text;
     if (!on) {

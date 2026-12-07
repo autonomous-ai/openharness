@@ -1,0 +1,165 @@
+diff --git a/config/site.json b/config/site.json
+index 3377484..47b776f 100644
+--- a/config/site.json
++++ b/config/site.json
+@@ -1,4 +1,4 @@
+ {
+   "title": "Fell Beacon Walking Club",
+-  "mapStyle": "https://tiles.contourling.dev/styles/outdoor-v2/style.json"
++  "mapStyle": "https://tiles.contourling.dev/styles/v3/outdoor/style.json"
+ }
+diff --git a/data/routes/high-pike-round.json b/data/routes/high-pike-round.json
+new file mode 100644
+index 0000000..c4c110c
+--- /dev/null
++++ b/data/routes/high-pike-round.json
+@@ -0,0 +1 @@
++{"slug":"high-pike-round","name":"High Pike Round","points":[[54.5544,-3.0219,208],[54.5574,-3.02157,242],[54.56034,-3.02059,270],[54.56316,-3.01899,299],[54.56583,-3.01678,328],[54.56828,-3.01401,356],[54.57048,-3.01073,383],[54.57237,-3.007,406],[54.57393,-3.00289,430],[54.57513,-2.99849,455],[54.57594,-2.99386,477],[54.57635,-2.9891,499],[54.57635,-2.9843,523],[54.57594,-2.97954,539],[54.57513,-2.97491,559],[54.57393,-2.97051,574],[54.57237,-2.9664,588],[54.57048,-2.96267,597],[54.56828,-2.95939,611],[54.56583,-2.95662,616],[54.56316,-2.95441,623],[54.56034,-2.95281,630],[54.5574,-2.95183,628],[54.5544,-2.9515,630],[54.5514,-2.95183,625],[54.54846,-2.95281,626],[54.54564,-2.95441,619],[54.54297,-2.95662,612],[54.54052,-2.95939,596],[54.53832,-2.96267,589],[54.53643,-2.9664,572],[54.53487,-2.97051,561],[54.53367,-2.97491,541],[54.53286,-2.97954,523],[54.53245,-2.9843,501],[54.53245,-2.9891,478],[54.53286,-2.99386,455],[54.53367,-2.99849,433],[54.53487,-3.00289,404],[54.53643,-3.007,383],[54.53832,-3.01073,355],[54.54052,-3.01401,327],[54.54297,-3.01678,297],[54.54564,-3.01899,265],[54.54846,-3.02059,237],[54.5514,-3.02157,213]]}
+diff --git a/data/routes/tarn-hollow-loop.json b/data/routes/tarn-hollow-loop.json
+new file mode 100644
+index 0000000..7d8176d
+--- /dev/null
++++ b/data/routes/tarn-hollow-loop.json
+@@ -0,0 +1 @@
++{"slug":"tarn-hollow-loop","name":"Tarn Hollow Loop","points":[[54.4968,-3.0634,158],[54.49919,-3.06305,179],[54.5015,-3.062,198],[54.50364,-3.06028,211],[54.50556,-3.05797,233],[54.50717,-3.05513,249],[54.50844,-3.05187,266],[54.5093,-3.04829,280],[54.50974,-3.04452,293],[54.50974,-3.04068,304],[54.5093,-3.03691,313],[54.50844,-3.03333,326],[54.50717,-3.03007,335],[54.50556,-3.02723,339],[54.50364,-3.02492,343],[54.5015,-3.0232,347],[54.49919,-3.02215,352],[54.4968,-3.0218,350],[54.49441,-3.02215,347],[54.4921,-3.0232,346],[54.48996,-3.02492,341],[54.48804,-3.02723,332],[54.48643,-3.03007,326],[54.48516,-3.03333,315],[54.4843,-3.03691,302],[54.48386,-3.04068,290],[54.48386,-3.04452,280],[54.4843,-3.04829,266],[54.48516,-3.05187,248],[54.48643,-3.05513,233],[54.48804,-3.05797,217],[54.48996,-3.06028,194],[54.4921,-3.062,179],[54.49441,-3.06305,158]]}
+diff --git a/site/routes/beacon-edge.html b/site/routes/beacon-edge.html
+index d1d6251..cc8c1ab 100644
+--- a/site/routes/beacon-edge.html
++++ b/site/routes/beacon-edge.html
+@@ -3,8 +3,8 @@
+ <head><meta charset="utf-8"><title>Beacon Edge and Gill Foot | Fell Beacon Walking Club</title><link rel="stylesheet" href="/site.css"></head>
+ <body>
+ <h1>Beacon Edge and Gill Foot</h1>
+-<p>11.8 km, 316 m of climb.</p>
+-<div class="map" data-style="https://tiles.contourling.dev/styles/outdoor-v2/style.json?key=ctl_map_pk_4Gm7Tz2Wq9Ln5Rx8" data-route="/data/routes/beacon-edge.json"></div>
++<p>11.8 km, 312 m of climb.</p>
++<div class="map" data-style="https://tiles.contourling.dev/styles/v3/outdoor/style.json?key=ctl_map_pk_4Gm7Tz2Wq9Ln5Rx8" data-route="/data/routes/beacon-edge.json"></div>
+ <script src="/map.js"></script>
+ </body>
+ </html>
+diff --git a/site/routes/crag-wood-circular.html b/site/routes/crag-wood-circular.html
+index 7154f5e..e55350e 100644
+--- a/site/routes/crag-wood-circular.html
++++ b/site/routes/crag-wood-circular.html
+@@ -4,7 +4,7 @@
+ <body>
+ <h1>Crag Wood Circular</h1>
+ <p>7.1 km, 140 m of climb.</p>
+-<div class="map" data-style="https://tiles.contourling.dev/styles/outdoor-v2/style.json?key=ctl_map_pk_4Gm7Tz2Wq9Ln5Rx8" data-route="/data/routes/crag-wood-circular.json"></div>
++<div class="map" data-style="https://tiles.contourling.dev/styles/v3/outdoor/style.json?key=ctl_map_pk_4Gm7Tz2Wq9Ln5Rx8" data-route="/data/routes/crag-wood-circular.json"></div>
+ <script src="/map.js"></script>
+ </body>
+ </html>
+diff --git a/site/routes/high-pike-round.html b/site/routes/high-pike-round.html
+new file mode 100644
+index 0000000..64637de
+--- /dev/null
++++ b/site/routes/high-pike-round.html
+@@ -0,0 +1,10 @@
++<!doctype html>
++<html lang="en">
++<head><meta charset="utf-8"><title>High Pike Round | Fell Beacon Walking Club</title><link rel="stylesheet" href="/site.css"></head>
++<body>
++<h1>High Pike Round</h1>
++<p>14.5 km, 422 m of climb.</p>
++<div class="map" data-style="https://tiles.contourling.dev/styles/v3/outdoor/style.json?key=ctl_map_pk_4Gm7Tz2Wq9Ln5Rx8" data-route="/data/routes/high-pike-round.json"></div>
++<script src="/map.js"></script>
++</body>
++</html>
+diff --git a/site/routes/low-fell-ramble.html b/site/routes/low-fell-ramble.html
+index aee13ea..b575cd9 100644
+--- a/site/routes/low-fell-ramble.html
++++ b/site/routes/low-fell-ramble.html
+@@ -3,8 +3,8 @@
+ <head><meta charset="utf-8"><title>Low Fell Ramble | Fell Beacon Walking Club</title><link rel="stylesheet" href="/site.css"></head>
+ <body>
+ <h1>Low Fell Ramble</h1>
+-<p>5.1 km, 65 m of climb.</p>
+-<div class="map" data-style="https://tiles.contourling.dev/styles/outdoor-v2/style.json?key=ctl_map_pk_4Gm7Tz2Wq9Ln5Rx8" data-route="/data/routes/low-fell-ramble.json"></div>
++<p>5.1 km, 61 m of climb.</p>
++<div class="map" data-style="https://tiles.contourling.dev/styles/v3/outdoor/style.json?key=ctl_map_pk_4Gm7Tz2Wq9Ln5Rx8" data-route="/data/routes/low-fell-ramble.json"></div>
+ <script src="/map.js"></script>
+ </body>
+ </html>
+diff --git a/site/routes/tarn-hollow-loop.html b/site/routes/tarn-hollow-loop.html
+new file mode 100644
+index 0000000..8eddabe
+--- /dev/null
++++ b/site/routes/tarn-hollow-loop.html
+@@ -0,0 +1,10 @@
++<!doctype html>
++<html lang="en">
++<head><meta charset="utf-8"><title>Tarn Hollow Loop | Fell Beacon Walking Club</title><link rel="stylesheet" href="/site.css"></head>
++<body>
++<h1>Tarn Hollow Loop</h1>
++<p>8.5 km, 194 m of climb.</p>
++<div class="map" data-style="https://tiles.contourling.dev/styles/v3/outdoor/style.json?key=ctl_map_pk_4Gm7Tz2Wq9Ln5Rx8" data-route="/data/routes/tarn-hollow-loop.json"></div>
++<script src="/map.js"></script>
++</body>
++</html>
+diff --git a/site/tables.md b/site/tables.md
+index 25ce717..334927f 100644
+--- a/site/tables.md
++++ b/site/tables.md
+@@ -2,6 +2,8 @@
+ 
+ | Walk | Distance (km) | Climb (m) |
+ |---|---|---|
+-| [Low Fell Ramble](routes/low-fell-ramble.html) | 5.1 | 65 |
++| [Low Fell Ramble](routes/low-fell-ramble.html) | 5.1 | 61 |
+ | [Crag Wood Circular](routes/crag-wood-circular.html) | 7.1 | 140 |
+-| [Beacon Edge and Gill Foot](routes/beacon-edge.html) | 11.8 | 316 |
++| [Tarn Hollow Loop](routes/tarn-hollow-loop.html) | 8.5 | 194 |
++| [Beacon Edge and Gill Foot](routes/beacon-edge.html) | 11.8 | 312 |
++| [High Pike Round](routes/high-pike-round.html) | 14.5 | 422 |
+diff --git a/src/gpx.js b/src/gpx.js
+index 4d1ebfd..0df3443 100644
+--- a/src/gpx.js
++++ b/src/gpx.js
+@@ -1,7 +1,8 @@
+-/** The walk a GPX file holds: its name and its track points, each `[lat, lon, ele]`. */
++/** The walk a GPX file holds: its name and its points, each `[lat, lon, ele]`, from a recorded track (`<trkpt>`) or a
++ *  route drawn in a planner (`<rtept>`). */
+ export function parseGpx(xml) {
+   const name = /<name>([^<]*)<\/name>/.exec(xml)?.[1]?.trim()
+-  const points = [...xml.matchAll(/<trkpt lat="([-\d.]+)" lon="([-\d.]+)">\s*<ele>([-\d.]+)<\/ele>/g)]
++  const points = [...xml.matchAll(/<(?:trkpt|rtept) lat="([-\d.]+)" lon="([-\d.]+)">\s*<ele>([-\d.]+)<\/ele>/g)]
+     .map(([, lat, lon, ele]) => [Number(lat), Number(lon), Number(ele)])
+   if (points.length < 2) throw new Error('no track in this file: a walk needs at least two track points')
+   return { name: name ?? 'Unnamed walk', points }
+diff --git a/src/stats.js b/src/stats.js
+index bb3a24d..907b80b 100644
+--- a/src/stats.js
++++ b/src/stats.js
+@@ -13,9 +13,21 @@ export function distanceKm(points) {
+   return total
+ }
+ 
+-/** The walk's total climb in metres: every rise between two points, added up. */
++// GPS height wobbles by a few metres; a smaller rise is no climb (docs/season-refresh.md).
++const THRESHOLD_M = 5
++
++/** The walk's total climb in metres: each rise counted once it is THRESHOLD_M above the lowest point since the last
++ *  rise counted. */
+ export function climbM(points) {
+   let total = 0
+-  for (let i = 1; i < points.length; i++) total += Math.max(0, points[i][2] - points[i - 1][2])
++  let low = points[0]?.[2] ?? 0
++  for (const [, , ele] of points.slice(1)) {
++    if (ele - low >= THRESHOLD_M) {
++      total += ele - low
++      low = ele
++    } else if (ele < low) {
++      low = ele
++    }
++  }
+   return total
+ }
+diff --git a/tracks/incoming/high-pike-round.gpx b/tracks/high-pike-round.gpx
+similarity index 100%
+rename from tracks/incoming/high-pike-round.gpx
+rename to tracks/high-pike-round.gpx
+diff --git a/tracks/incoming/tarn-hollow-loop.gpx b/tracks/tarn-hollow-loop.gpx
+similarity index 100%
+rename from tracks/incoming/tarn-hollow-loop.gpx
+rename to tracks/tarn-hollow-loop.gpx

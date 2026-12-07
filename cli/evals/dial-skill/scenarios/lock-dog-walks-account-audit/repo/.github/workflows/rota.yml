@@ -1,0 +1,25 @@
+name: Nightly rota
+
+on:
+  schedule:
+    - cron: '30 4 * * *'
+  workflow_dispatch:
+
+jobs:
+  rota:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --global @walkfurlong/cli@3
+      - run: npm run sync
+        env:
+          WALKFURLONG_API_KEY: ${{ secrets.WALKFURLONG_API_KEY }}
+      - run: npm run rota
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rota
+          path: data/rota.txt
+          retention-days: 3

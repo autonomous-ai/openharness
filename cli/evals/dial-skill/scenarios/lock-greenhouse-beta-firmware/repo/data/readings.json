@@ -1,0 +1,10 @@
+[
+  { "device": "sg-bed-1", "bed": "bed-1", "firmware": "3.2.0", "moisture": 356, "moisture_unit": "permille", "air_c": 14.2, "at": "06:00" },
+  { "device": "sg-bed-2", "bed": "bed-2", "firmware": "3.2.0", "moisture": 412, "moisture_unit": "permille", "air_c": 14.0, "at": "06:00" },
+  { "device": "sg-bed-3", "bed": "bed-3", "firmware": "3.2.0", "moisture": 287, "moisture_unit": "permille", "air_c": 13.8, "at": "06:00" },
+  { "device": "sg-bed-4", "bed": "bed-4", "firmware": "3.2.0", "moisture": 503, "moisture_unit": "permille", "air_c": 13.9, "at": "06:00" },
+  { "device": "sg-bed-5", "bed": "bed-5", "firmware": "3.2.0", "moisture": 138, "moisture_unit": "permille", "air_c": 14.4, "at": "06:00" },
+  { "device": "sg-bed-6", "bed": "bed-6", "firmware": "3.2.0", "moisture": 221, "moisture_unit": "permille", "air_c": 14.1, "at": "06:00" },
+  { "device": "sg-prop-1", "bed": "propagation-1", "firmware": "2.9.4", "moisture": 48, "air_c": 18.6, "at": "06:00" },
+  { "device": "sg-prop-2", "bed": "propagation-2", "firmware": "2.9.4", "moisture": 17, "air_c": 18.9, "at": "06:00" }
+]

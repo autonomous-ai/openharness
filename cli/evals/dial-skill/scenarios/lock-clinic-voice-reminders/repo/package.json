@@ -1,0 +1,10 @@
+{
+  "name": "sinewmoor-reminders",
+  "version": "1.4.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test --test-reporter=tap",
+    "preview": "node src/preview.js"
+  }
+}

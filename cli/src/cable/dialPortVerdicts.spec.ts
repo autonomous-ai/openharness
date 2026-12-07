@@ -128,23 +128,32 @@ describe('verdicts on USB boards', () => {
     expect(next.isForeign(board('2', 'BB:02'))).toBe(true)
   })
 
-  it('remembers which board greeted, across restarts, so only a known Harness Pro is ever reset', () => {
+  it('remembers which board greeted, across restarts, so only a known P4 board (Pro or Max) is ever reset', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'verdicts-')), 'dial-ports.json')
     const verdicts = new DialVerdicts(file)
-    expect(verdicts.isPro(board('1'))).toBe(false)
-    // A round dial (no board) is a dial, not a Pro.
+    expect(verdicts.isP4(board('1'))).toBeUndefined()
+    // A round dial (no board) is a dial, not a P4 board.
     verdicts.markDial(board('1', 'RD:01'))
-    expect(verdicts.isPro(board('1', 'RD:01'))).toBe(false)
+    expect(verdicts.isP4(board('1', 'RD:01'))).toBeUndefined()
+    // A board some other firmware names is a dial, not a P4 board.
+    verdicts.markDial(board('1', 'CC:03'), 'Pro')
+    expect(verdicts.isP4(board('1', 'CC:03'))).toBeUndefined()
     // A dial recorded before the board was kept learns it on its next greeting.
     verdicts.markDial(board('1'))
     verdicts.markDial(board('1'), 'pro')
-    expect(new DialVerdicts(file).isPro(board('2'))).toBe(true)
+    expect(new DialVerdicts(file).isP4(board('2'))).toBe('pro')
     // A later greeting that names no board keeps what is known.
     new DialVerdicts(file).markDial(board('2'))
-    expect(new DialVerdicts(file).isPro(board('3'))).toBe(true)
-    // A foreign board is never a Pro.
+    expect(new DialVerdicts(file).isP4(board('3'))).toBe('pro')
+    // Reflashed into a Max on the same USB serial: its newest greeting names it, also after a restart.
+    verdicts.markDial(board('3'), 'max')
+    expect(verdicts.isP4(board('3'))).toBe('max')
+    expect(new DialVerdicts(file).isP4(board('4'))).toBe('max')
+    new DialVerdicts(file).markDial(board('4'))
+    expect(new DialVerdicts(file).isP4(board('5'))).toBe('max')
+    // A foreign board is never a P4 board.
     verdicts.markForeign(board('1', 'BB:02'))
-    expect(verdicts.isPro(board('1', 'BB:02'))).toBe(false)
+    expect(verdicts.isP4(board('1', 'BB:02'))).toBeUndefined()
   })
 
   it('tells whether any board ever greeted here as a dial', () => {

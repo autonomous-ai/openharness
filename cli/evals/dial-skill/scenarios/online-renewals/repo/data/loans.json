@@ -1,0 +1,5 @@
+[
+  { "id": "L-48210", "bindloomId": "bln_Q7vT2mXk9P", "title": "The Salt Path", "author": "Raynor Winn", "dueDate": "2026-12-09", "renewals": 0, "holdsWaiting": 0 },
+  { "id": "L-48211", "bindloomId": "bln_Wd4Lr8NbZc", "title": "Braiding Sweetgrass", "author": "Robin Wall Kimmerer", "dueDate": "2026-12-09", "renewals": 1, "holdsWaiting": 3 },
+  { "id": "L-48305", "bindloomId": "bln_Hs2Kq9VpTe", "title": "A Year in the Woods", "author": "Torbjørn Ekelund", "dueDate": "2026-12-16", "renewals": 2, "holdsWaiting": 0 }
+]

@@ -5,13 +5,14 @@
  * (the real hook/notify.mjs the daemon installed, through InOrca and CodexOutside) and the plugin's carried
  * `hooks/stop` or `hooks/codex-stop` command, through `/bin/sh -c` with the Stop input on stdin, which runs the real
  * `harness device claude stop` or `codex stop` from the launcher in the test's home. No engine runs: the test writes
- * each answer to the session's transcript and stands in for the continuation a block starts.
+ * each answer to the session's transcript and stands in for the continuation a yes starts.
  *
  * Absence is shown against an anchor: a second session B, with no question, stops at the same moment, and its told
  * summary is the barrier. Unless a case says otherwise, A has reported once in an earlier turn, so its stops wait for
  * their reports (decision 18):
- * - the person away, a question ends the turn: one block, the first end not told, the notice rings once and the
- *   continuation's end is told once, silent, for Claude Code and for Codex, whichever hook comes first;
+ * - the person away, a question ends the turn: one yes printed (Claude Code's additional context, Codex's block), the
+ *   first end not told, the notice rings once and the continuation's end is told once, silent, for Claude Code and for
+ *   Codex, whichever hook comes first;
  * - no question, the person there, a notice rung in the turn, no dial, or a second look before the person's next
  *   prompt: nothing printed, and the devices' one word for it;
  * - a block the engine lost: its end told once, when the hold goes quiet;
@@ -54,7 +55,8 @@ const LINE = `${CANARY} needs the export database picked`
 /** What `harness device notify` prints for a card shown: its id, which the agent closes it by. */
 const SHOWN = expect.stringMatching(/^shown [0-9a-f]{8}\n$/)
 const quiet: Run = { code: 0, stdout: '', stderr: '' }
-const blocked: Run = { code: 0, stdout: `${stopOutput()}\n`, stderr: '' }
+/** What the plugin's Stop hook passes on for a yes: Claude Code's additional context, Codex's block. */
+const blocked = (engine: Engine): Run => ({ code: 0, stdout: `${stopOutput(engine)}\n`, stderr: '' })
 
 const skillOf = (home: string): string => join(home, 'skills', 'dial', 'SKILL.md')
 /** The plugin folder the setup carries, in Harness's marketplace folder for the daemon's home. */
@@ -300,7 +302,7 @@ describe('a second look when a turn stops', () => {
    * runs the native first in every run Task 1 saw): one block, no end of A told by B's summary, A's notice rings once,
    * and its continuation's stop (`stop_hook_active`) ends its turn once, silent.
    */
-  async function blockedOnce(d: IsolatedDaemon, dial: FakeDial, a: Session, b: Session, order: 'native first' | 'plugin first'): Promise<void> {
+  async function blockedOnce(d: IsolatedDaemon, dial: FakeDial, a: Session, b: Session, engine: Engine, order: 'native first' | 'plugin first'): Promise<void> {
     await reportedOnce(d, dial, a)
     const since = dial.messages.length
     const before = nudges(d).length
@@ -310,7 +312,7 @@ describe('a second look when a turn stops', () => {
     const stops = (): Promise<unknown> =>
       Promise.all([a.stop({ stop_hook_active: false, last_assistant_message: asked }), b.stop({ stop_hook_active: false, last_assistant_message: done })])
     if (order === 'native first') await stops()
-    expect(await a.look({ stop_hook_active: false, last_assistant_message: asked })).toEqual(blocked)
+    expect(await a.look({ stop_hook_active: false, last_assistant_message: asked })).toEqual(blocked(engine))
     const yes = dial.messages.length
     if (order === 'plugin first') await stops()
     await summaryOf(dial, b, since)
@@ -337,7 +339,7 @@ describe('a second look when a turn stops', () => {
 
   it('Claude Code, the person away: one block, the first end not told, the notice rings once, the next stop ends silent', async () => {
     const { d, dial, a, b } = await attached('claude')
-    await blockedOnce(d, dial, a, b, 'native first')
+    await blockedOnce(d, dial, a, b, 'claude', 'native first')
   })
 
   it('no question: nothing printed, reported with ask false', async () => {
@@ -388,7 +390,7 @@ describe('a second look when a turn stops', () => {
     before = nudges(d).length
     asked = await turn(a, true)
     await a.stop({ stop_hook_active: false, last_assistant_message: asked })
-    expect(await a.look({ stop_hook_active: false, last_assistant_message: asked })).toEqual(blocked)
+    expect(await a.look({ stop_hook_active: false, last_assistant_message: asked })).toEqual(blocked('claude'))
     const continued = `${CANARY} nothing is needed after all.`
     a.answer(continued)
     await a.stop({ stop_hook_active: true, last_assistant_message: continued })
@@ -426,7 +428,7 @@ describe('a second look when a turn stops', () => {
     await a.stop({ stop_hook_active: false, last_assistant_message: asked })
     // Before the hook runs: its yes, and the hold's start, come after this.
     const looking = Date.now()
-    expect(await a.look({ stop_hook_active: false, last_assistant_message: asked })).toEqual(blocked)
+    expect(await a.look({ stop_hook_active: false, last_assistant_message: asked })).toEqual(blocked('claude'))
     // No next stop, and the transcript left as it is: the hold ends after CONTINUE_QUIET_MS of quiet, within its cap.
     const summary = await summaryOf(dial, a, since, CONTINUE_QUIET_MS + 30_000)
     expect(arrived(dial, summary) - looking).toBeGreaterThanOrEqual(CONTINUE_QUIET_MS)
@@ -438,7 +440,7 @@ describe('a second look when a turn stops', () => {
 
   it('the yes before the blocked stop', async () => {
     const { d, dial, a, b } = await attached('claude')
-    await blockedOnce(d, dial, a, b, 'plugin first')
+    await blockedOnce(d, dial, a, b, 'claude', 'plugin first')
   })
 
   it('a second look before the person\'s next prompt: no block', async () => {
@@ -448,7 +450,7 @@ describe('a second look when a turn stops', () => {
     const before = nudges(d).length
     const asked = await turn(a, true)
     await a.stop({ stop_hook_active: false, last_assistant_message: asked })
-    expect(await a.look({ stop_hook_active: false, last_assistant_message: asked })).toEqual(blocked)
+    expect(await a.look({ stop_hook_active: false, last_assistant_message: asked })).toEqual(blocked('claude'))
     // A continuation whose stop the engine does not mark as the second (no `stop_hook_active`), ending on a question again.
     const again = `${CANARY} still open: Postgres or SQLite?`
     a.answer(again)
@@ -462,7 +464,7 @@ describe('a second look when a turn stops', () => {
 
   it('Codex, the person away', async () => {
     const { d, dial, a, b } = await attached('codex')
-    await blockedOnce(d, dial, a, b, 'native first')
+    await blockedOnce(d, dial, a, b, 'codex', 'native first')
   })
 
   it('a late report, as on Windows: the turn end waits for it', async () => {
@@ -497,7 +499,7 @@ describe('a second look when a turn stops', () => {
       b.look({ stop_hook_active: false, last_assistant_message: done }).then((run) => expect(run).toEqual(quiet)),
     ])
     await summaryOf(dial, b, since)
-    expect(await a.look({ stop_hook_active: false, last_assistant_message: asked })).toEqual(blocked)
+    expect(await a.look({ stop_hook_active: false, last_assistant_message: asked })).toEqual(blocked('claude'))
     expect(of(dial, a, 'summary', since)).toEqual([])
     expect(of(dial, a, 'turn.done', since)).toEqual([])
     expect(await notify(d, a)).toMatchObject({ code: 0, stdout: SHOWN })
@@ -569,7 +571,7 @@ describe('a second look when a turn stops', () => {
 
     // No tile of it on any window: the person is away.
     await ended('pick the export database')
-    expect(await look()).toEqual(blocked)
+    expect(await look()).toEqual(blocked('claude'))
     // Its continuation, started at once as the engine starts one, then its tile on the window in front: the panes reach
     // the devices before the tab, whose list is the barrier.
     const since = dial.messages.length

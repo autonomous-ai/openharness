@@ -1,0 +1,14 @@
+{
+  "form": "stall-application",
+  "title": "Trader application: Griddlemarsh Street Food Festival",
+  "fields": [
+    { "id": "business_name", "type": "text", "label": "Business name", "required": true },
+    { "id": "contact_name", "type": "text", "label": "Contact name", "required": true },
+    { "id": "menu", "type": "textarea", "label": "What will you serve?", "required": true },
+    { "id": "pitch_size", "type": "select", "label": "Pitch size", "priced": true, "required": true, "options": [] },
+    { "id": "power", "type": "select", "label": "Power", "required": true, "options": [] },
+    { "id": "generator_rules", "type": "statement", "text": "" },
+    { "id": "generator_agree", "type": "checkbox", "label": "I have read the generator rules and my stall will keep to them", "required": true },
+    { "id": "trading_hours", "type": "statement", "text": "" }
+  ]
+}

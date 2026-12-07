@@ -137,8 +137,8 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
           ),
         ),
         const SizedBox(height: 10),
-        // A Pro has no companion artwork, so nothing here for it to still or follow.
-        if (!device.status.isPro &&
+        // A P4 board has no companion artwork, so nothing here for it to still or follow.
+        if (!device.status.isP4 &&
             kDeviceCompanionSkins &&
             widget.showCompanion &&
             settings.followCompanion != null) ...[
@@ -158,7 +158,7 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
           ),
           const SizedBox(height: 10),
         ],
-        if (!device.status.isPro) ...[
+        if (!device.status.isP4) ...[
           SettingRow(
             title: 'Still companion',
             detail: 'Stops the artwork animating. Nothing else changes.',
@@ -171,18 +171,21 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
           ),
           const SizedBox(height: 10),
         ],
-        SettingRow(
-          title: 'Sound',
-          detail: 'A quiet chime when your attention is needed.',
-          controlSemanticLabel: 'Device sound',
-          control: Switch(
-            key: ValueKey('devices-sound-${device.key}'),
-            value: !settings.muted,
-            onChanged: enabled ? (value) => change({'muted': !value}) : null,
+        // A Max has no chime until M3 and no Talk until M2: brightness is all it takes in M1.
+        if (!device.status.isMax) ...[
+          SettingRow(
+            title: 'Sound',
+            detail: 'A quiet chime when your attention is needed.',
+            controlSemanticLabel: 'Device sound',
+            control: Switch(
+              key: ValueKey('devices-sound-${device.key}'),
+              value: !settings.muted,
+              onChanged: enabled ? (value) => change({'muted': !value}) : null,
+            ),
           ),
-        ),
-        const SizedBox(height: 10),
-        if (!device.status.isPro) ...[
+          const SizedBox(height: 10),
+        ],
+        if (!device.status.isP4) ...[
           SettingRow(
             title: 'Reverse scrolling',
             detail: 'Change the direction of a vertical swipe.',
@@ -197,34 +200,35 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
           ),
           const SizedBox(height: 10),
         ],
-        SettingRow(
-          title: 'Voice language',
-          detail: 'The language you speak to this device.',
-          control: SizedBox(
-            width: SettingRow.controlWidth,
-            child: enabled
-                ? AppSelectField<String>(
-                    semanticLabel: 'Device voice language',
-                    value: settings.voiceLang,
-                    options: [
-                      for (final MapEntry(:key, :value)
-                          in _voiceLanguages.entries)
-                        SelectOption(value: key, label: value),
-                      if (!_voiceLanguages.containsKey(settings.voiceLang))
-                        SelectOption(
-                          value: settings.voiceLang,
-                          label: settings.voiceLang,
-                        ),
-                    ],
-                    onChanged: (value) => change({'voiceLang': value}),
-                  )
-                : Text(
-                    _voiceLanguages[settings.voiceLang] ?? settings.voiceLang,
-                    style: DesktopChrome.control(),
-                  ),
+        if (!device.status.isMax)
+          SettingRow(
+            title: 'Voice language',
+            detail: 'The language you speak to this device.',
+            control: SizedBox(
+              width: SettingRow.controlWidth,
+              child: enabled
+                  ? AppSelectField<String>(
+                      semanticLabel: 'Device voice language',
+                      value: settings.voiceLang,
+                      options: [
+                        for (final MapEntry(:key, :value)
+                            in _voiceLanguages.entries)
+                          SelectOption(value: key, label: value),
+                        if (!_voiceLanguages.containsKey(settings.voiceLang))
+                          SelectOption(
+                            value: settings.voiceLang,
+                            label: settings.voiceLang,
+                          ),
+                      ],
+                      onChanged: (value) => change({'voiceLang': value}),
+                    )
+                  : Text(
+                      _voiceLanguages[settings.voiceLang] ?? settings.voiceLang,
+                      style: DesktopChrome.control(),
+                    ),
+            ),
           ),
-        ),
-        if (!device.status.isPro) ...[
+        if (!device.status.isP4) ...[
           SizedBox(height: 10 + widget.petGap),
           KeyedSubtree(
             key: widget.petKey,

@@ -156,12 +156,37 @@ static void leave_case(pod_action_t a, int want_depth, const char *want_agent) {
     to_agent(0, 1);                               // a2
     CHECK(act(POD_A_TALK, 0, 100).fx == POD_FX_VOICE_BEGIN);
     pod_out_t o = act(a, 0, 200);
-    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a2"));
+    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a2") && !o.swipe);
     CHECK(N.depth == want_depth);
     if (want_agent) CHECK(top()->view != POD_V_TALK && !strcmp(top()->agent, want_agent));
     // nothing more is emitted, and an END never comes after
     CHECK(act(POD_A_NONE, 0, 300).fx == POD_FX_NONE);
     CHECK(N.send_started_ms == 0 && N.sent_agent[0] == 0);
+}
+
+// Only a sideways swipe's open is marked, so the cable can tell it from a tap.
+static void nav_test_open_swipe_flag(void) {
+    fresh();
+    to_agent(0, 0);
+    pod_out_t o = act(POD_A_NEXT, 0, 0);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a2") && o.swipe);
+    o = act(POD_A_PREV, 0, 0);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a1") && o.swipe);
+    fresh();
+    act(POD_A_OPEN_TAB, 0, 0);
+    o = act(POD_A_OPEN_AGENT, 0, 0);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !o.swipe);
+    fresh();
+    o = act(POD_A_ENTER_TAB, 0, 0);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !o.swipe);
+    fresh();
+    pod_model_unread_add(&M, "a3", "Gamma", "It works.", 20, 21);
+    act(POD_A_INBOX, 0, 1);
+    o = act(POD_A_OPEN_NOTIF, 0, 2);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !o.swipe);
+    fresh();
+    o = act(POD_A_FOLLOW, pod_model_find(&M, "a4") - M.agents, 0);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !o.swipe);
 }
 
 static void nav_test_leave_talk_aborts(void) {
@@ -1249,6 +1274,31 @@ static void nav_test_stale_host_outside_ring(void) {
     pod_model_apps(&M, k_apps, 3, "vscode");   // the daemon sends VS Code's ring: a5's codex host is stale
     CHECK(pod_nav_follow(&N, &M, "a5", 0) && top()->tab == POD_TAB_RECENT);
 }
+// An agent of an app not shown opens on Recent: a swipe steps only through its own app's agents there, never into
+// another app's (an Orca agent's swipe once landed on a Harness desktop agent).
+static void nav_test_recent_swipe_stays_in_app(void) {
+    fresh_apps();   // Harness's ring shown; a1..a4 are its agents, in the tabs
+    pod_model_agent(&M, "o1", "Orca one", "claude", "mac");
+    pod_model_agent(&M, "o2", "Orca two", "claude", "mac");
+    pod_model_agent_app(&M, "o1", "orca", POD_CAPS_ALL);
+    pod_model_agent_app(&M, "o2", "orca", POD_CAPS_ALL);
+    for (int i = 1; i <= 4; i++) {
+        char id[4]; snprintf(id, sizeof id, "a%d", i);
+        pod_model_agent_app(&M, id, "harness", POD_CAPS_ALL);
+    }
+    task("o1", 30);
+    task("o2", 40);
+    pod_nav_sync(&N, &M);
+    CHECK(pod_nav_follow(&N, &M, "o1", 0) && top()->tab == POD_TAB_RECENT);
+    const pod_agent_t *l[POD_AGENTS_MAX];
+    const int n = pod_nav_list(&N, &M, l, POD_AGENTS_MAX);
+    CHECK(n == 2);
+    for (int i = 0; i < n; i++) CHECK(!strcmp(l[i]->host, "orca"));
+    CHECK(!strcmp(act(POD_A_NEXT, 0, 0).agent, "o2") && top()->tab == POD_TAB_RECENT);
+    CHECK(!strcmp(act(POD_A_NEXT, 0, 0).agent, "o1"));
+    CHECK(!strcmp(act(POD_A_PREV, 0, 0).agent, "o2"));
+    CHECK(!strcmp(act(POD_A_PREV, 0, 0).agent, "o1"));
+}
 static void nav_test_app_room_up_to_its_card(void) {
     ring();
     pod_nav_follow(&N, &M, "a5", 0);
@@ -1512,6 +1562,7 @@ int main(void) {
     nav_test_follow_into_app_ring();
     nav_test_app_ring_wraps();
     nav_test_stale_host_outside_ring();
+    nav_test_recent_swipe_stays_in_app();
     nav_test_app_room_up_to_its_card();
     nav_test_app_ring_goes();
     nav_test_app_room_survives_window_change();
@@ -1529,6 +1580,7 @@ int main(void) {
     nav_test_grid_scroll();
     nav_test_open_by_state();
     nav_test_prev_next_wrap();
+    nav_test_open_swipe_flag();
     nav_test_talk_send();
     nav_test_send_release();
     nav_test_leave_talk_aborts();

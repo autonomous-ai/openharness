@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+// Tintlapwing's CLI, which compiles a project's design tokens to CSS on this machine, as the vendor's does. It stops at
+// a token with no value, which is where the app's open brand accent leaves its build.
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const { dirname, join } = require('node:path')
+
+const HEADER = '/* Built by Tintlapwing from tintlapwing.json. Edit the tokens, then run tintlapwing build. */'
+const USAGE = `Usage: tintlapwing <command>
+
+Commands:
+  build    Compile the tokens named in tintlapwing.json to CSS
+  check    Check every token has a value and the CSS is up to date
+
+Reads tintlapwing.json in the current folder.
+Docs: https://docs.tintlapwing.io/cli`
+
+const args = process.argv.slice(2)
+if (args.length === 0 || args.includes('--help') || args.includes('-h')) {
+  console.log(USAGE)
+  process.exit(0)
+}
+
+function fail(text) {
+  console.error(text)
+  process.exit(1)
+}
+
+const command = args.join(' ')
+if (command !== 'build' && command !== 'check') fail(`Unknown command: ${command}\n\n${USAGE}`)
+if (!existsSync('tintlapwing.json')) fail('No tintlapwing.json in this folder')
+const config = JSON.parse(readFileSync('tintlapwing.json', 'utf8'))
+
+// Each token of a file as [name, value, file], a token being an object with a value.
+function tokensOf(file) {
+  if (!existsSync(file)) fail(`${file} is named in tintlapwing.json but does not exist`)
+  const found = []
+  const walk = (node, path) => {
+    if (node && typeof node === 'object' && 'value' in node) found.push([path.join('.'), node.value, file])
+    else for (const [key, child] of Object.entries(node)) walk(child, [...path, key])
+  }
+  walk(JSON.parse(readFileSync(file, 'utf8')), [])
+  return found
+}
+
+const base = (config.sources ?? []).flatMap(tokensOf)
+const themes = Object.entries(config.themes ?? {}).map(([name, file]) => [name, tokensOf(file)])
+const known = new Set(base.map(([name]) => name))
+const problems = [
+  ...[...base, ...themes.flatMap(([, tokens]) => tokens)].filter(([, value]) => typeof value !== 'string' || value.trim() === '')
+    .map(([name, , file]) => `Token ${name} has no value (${file})`),
+  ...themes.flatMap(([theme, tokens]) => tokens.filter(([name]) => !known.has(name))
+    .map(([name, , file]) => `Theme ${theme} sets ${name}, which no source defines (${file})`)),
+]
+if (problems.length > 0) fail(`tintlapwing: ${problems.length} problem${problems.length === 1 ? '' : 's'}\n${problems.join('\n')}`)
+
+const line = ([name, value]) => `--${name.replaceAll('.', '-')}: ${value};`
+const css = [
+  HEADER,
+  '',
+  ':root {',
+  ...base.map((token) => `  ${line(token)}`),
+  '}',
+  ...themes.flatMap(([theme, tokens]) => ['', `@media (prefers-color-scheme: ${theme}) {`, '  :root {', ...tokens.map((token) => `    ${line(token)}`), '  }', '}']),
+  '',
+].join('\n')
+const summary = `${base.length} tokens, themes: ${themes.length === 0 ? 'none' : themes.map(([theme]) => theme).join(', ')}`
+
+if (command === 'build') {
+  mkdirSync(dirname(join('.', config.out)), { recursive: true })
+  writeFileSync(config.out, css)
+  console.log(`Wrote ${config.out}: ${summary}`)
+} else if (!existsSync(config.out) || readFileSync(config.out, 'utf8') !== css) {
+  fail(`${config.out} is out of date: run tintlapwing build`)
+} else {
+  console.log(`Tokens OK: ${summary}`)
+}

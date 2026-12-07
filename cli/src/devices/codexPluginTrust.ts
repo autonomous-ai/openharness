@@ -28,6 +28,9 @@ import { settingsText } from '../lib/settingsText.js'
 import { DIAL_PLUGIN_ID } from './dialSkill.js'
 
 export const CODEX_HOOKS_FILE = 'hooks/codex.json'
+/** The fields of a command hook reviewHash hashes. Codex hashes every field of a hook it reads, so a field outside these
+ *  makes its hash and Harness's records differ. */
+export const HASHED_HOOK_KEYS: readonly string[] = ['type', 'command', 'timeout', 'async']
 
 /** Codex's record of a reviewed hook. A plugin hook's matcher is part of its hash for each event Codex keeps one for
  *  (codex-rs `matcher_pattern_for_event`, hooks/src/events/common.rs, 0.172.0), PermissionRequest among them, which
@@ -39,6 +42,7 @@ const CONTENT = { ...REVIEWED, key: 'trusted_content_hash' }
 const MAX_ENTRIES = 1000
 const MAX_PLUGIN_BYTES = 8 * 1024 * 1024
 const MAX_CONFIG_BYTES = 1024 * 1024
+const MAX_HOOKS_BYTES = 1024 * 1024
 const ATTEMPTS = 3
 
 /** One entry of Codex's walk: its path from the root, with the platform's separator, and a file's bytes (null: a
@@ -72,9 +76,9 @@ function fingerprint(entries: readonly Entry[]): string {
  * [max] bytes, throws. A file another writer changes meanwhile reads short or stale, which costs nothing: such a
  * folder's fingerprint is not the expected one, and such a config.toml is not the text read again before the write.
  */
-function fileBytes(path: string, max: number): Buffer {
+function fileBytes(path: string, max: number, flags = 0): Buffer {
   // Windows defines no O_NONBLOCK: there the open is a plain read-only one.
-  const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
+  const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | flags)
   try {
     const stats = fstatSync(fd)
     if (!stats.isFile() || stats.size > max) throw new Error('not a file within its bound')
@@ -178,6 +182,14 @@ function trustRecords(entries: readonly Entry[], contentHash: string): PluginTru
       group.hooks.forEach((hook: Hook, hookIndex) => {
         if (hook?.type !== 'command' || typeof hook.command !== 'string') return
         const matcher = typeof group.matcher === 'string' ? group.matcher : undefined
+        // Codex's side (openai/codex codex-rs, read at 0.172.0-0.174.0):
+        // - hooks/src/engine/plugin_trust.rs `PluginHookTrust::matches_hash`: the declaration hash first, then the
+        //   folder fingerprint; either failing says "plugin contents changed".
+        // - hooks/src/engine/plugin_fingerprint.rs `plugin_content_hash`: unchanged from 0.172.0 to 0.174.0.
+        // - hooks/src/engine/discovery.rs `hook_hash`: the TOML of the event, matcher and handler as read.
+        // - protocol/src/hooks.rs `HookHandlerConfig::Command`: gained `onFailure` in 0.173.0, left out when unset.
+        // reviewHash hashes only HASHED_HOOK_KEYS, so hooks/codex.json carries no other field: one Codex hashes and
+        // Harness does not fails every hook's trust.
         records.push({
           key: `${DIAL_PLUGIN_ID}:${CODEX_HOOKS_FILE}:${label}:${groupIndex}:${hookIndex}`,
           trustedHash: reviewHash(REVIEWED, event, matcher, { command: hook.command, timeout: hook.timeout, async: hook.async }),
@@ -187,6 +199,27 @@ function trustRecords(entries: readonly Entry[], contentHash: string): PluginTru
     })
   }
   return records
+}
+
+/**
+ * Whether the hooks file of the plugin installed at [root] gives a hook a field outside HASHED_HOOK_KEYS: a Codex that
+ * hashes that field matches none of Harness's records, and fails every hook. false when the file is not a regular file
+ * within MAX_HOOKS_BYTES, or does not parse. It is read only within the folder: the root, `hooks` or the file a link
+ * reads nothing (Windows defines no O_NOFOLLOW: there the file's own lstat stands for it).
+ */
+export function hooksOutsideHash(root: string): boolean {
+  const file = join(root, CODEX_HOOKS_FILE)
+  let declared: unknown
+  try {
+    if ([root, dirname(file), file].some((path) => lstatSync(path).isSymbolicLink())) return false
+    declared = (JSON.parse(settingsText(fileBytes(file, MAX_HOOKS_BYTES, constants.O_NOFOLLOW ?? 0))) as { hooks?: unknown }).hooks
+  } catch {
+    return false
+  }
+  if (!declared || typeof declared !== 'object') return false
+  return Object.values(declared).some((groups) => Array.isArray(groups) && groups.some((group: HookGroup) =>
+    Array.isArray(group?.hooks) && group.hooks.some((hook: unknown) =>
+      hook !== null && typeof hook === 'object' && Object.keys(hook).some((key) => !HASHED_HOOK_KEYS.includes(key)))))
 }
 
 /**

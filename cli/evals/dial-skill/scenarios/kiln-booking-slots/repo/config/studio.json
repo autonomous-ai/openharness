@@ -1,0 +1,11 @@
+{
+  "studio": "Slip Castle Pottery",
+  "timezone": "Europe/London",
+  "openingHours": { "weekdays": "10:00-22:00", "weekends": "09:00-18:00" },
+  "kilns": [
+    { "id": "big-electric", "name": "Big electric", "saggarbookResource": "srs_K7m2Pq9Wd4Lx" },
+    { "id": "test-kiln", "name": "Test kiln", "saggarbookResource": "srs_T3v8Hn1Zc6Rb" }
+  ],
+  "wheelBooking": { "sessionMinutes": 120, "bookAheadDays": 7 },
+  "kilnBooking": { "bookAheadDays": 14 }
+}

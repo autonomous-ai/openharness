@@ -850,7 +850,7 @@ class _DeviceShowcase extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 16),
-      if (!device.status.isPro) ...[
+      if (!device.status.isP4) ...[
         Material(
           color: DesktopChrome.surface,
           borderRadius: BorderRadius.circular(14),

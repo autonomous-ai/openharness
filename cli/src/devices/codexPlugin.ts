@@ -14,14 +14,29 @@ import { basename, dirname, join } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { parseVersion, versionAtLeast } from '../engines/kit/runtime.js'
 import { engineNearby, installedEngineBin } from '../lib/engineBin.js'
+import type { DialCodexVersion } from '../lib/dialUsageContract.js'
 import { heldAs, notOver } from '../lib/engineCommand.js'
 import { type ClaudeAnswer, type ClaudePluginFiles, type ClaudeRun, claudeRunner, engineLookup, failureReason, foundEnv, MARKETPLACE, pluginFilesOn, writeFolder } from './claudePlugin.js'
-import { filesContentHash, readConfigText, writePluginTrust } from './codexPluginTrust.js'
+import { filesContentHash, hooksOutsideHash, readConfigText, writePluginTrust } from './codexPluginTrust.js'
 import { DIAL_PLUGIN_ID } from './dialSkill.js'
 
 /** The first Codex whose plugin hooks and trust records the spike measured (codex-cli 0.172.0, 2026-11-26). */
 export const MIN_CODEX = '0.172.0'
 const MIN = parseVersion(MIN_CODEX)!
+/** The newest Codex whose hook hash scheme was checked against Codex's source
+ *  (docs/plans/2026-12-07-codex-0174-hook-trust-design.md, its table): any patch of its minor is known. Raised after
+ *  checking a newer one. */
+export const NEWEST_VERIFIED_CODEX = '0.174.0'
+const NEWEST = parseVersion(NEWEST_VERIFIED_CODEX)!
+/** The first version past every patch of NEWEST_VERIFIED_CODEX's minor. */
+const AFTER_NEWEST: [number, number, number] = [NEWEST[0], NEWEST[1] + 1, 0]
+/** The first Codex that hashes a hook's `onFailure` into its trust: codex-rs/protocol/src/hooks.rs
+ *  `HookHandlerConfig::Command` gained `on_failure` in 0.173.0. */
+export const HASHES_ON_FAILURE_CODEX = '0.173.0'
+const HASHES_ON_FAILURE = parseVersion(HASHES_ON_FAILURE_CODEX)!
+const AFTER_HASHES_ON_FAILURE: [number, number, number] = [HASHES_ON_FAILURE[0], HASHES_ON_FAILURE[1], HASHES_ON_FAILURE[2] + 1]
+/** A version with a pre-release part, as `codex-cli 0.173.0-alpha.2`. */
+const PRE_RELEASE = /\d+\.\d+\.\d+-/
 
 /** Which step failed: a fixed word the devices count, where Codex's own line could name a path. */
 export type CodexStep = 'unsupported' | 'launcher' | 'config' | 'folder' | 'marketplace' | 'install' | 'trust' | 'remove'
@@ -155,22 +170,22 @@ export function codexRunIn(home: string): CodexRun | null {
 const codexRunner = (bin: string, env: NodeJS.ProcessEnv, cwd?: string, log?: (line: string) => void): CodexRun =>
   Object.assign(claudeRunner(bin, env, process.platform, cwd, 'codex', log), { bin })
 
+interface KeptVersion { mtimeMs: number; answer: Promise<ClaudeAnswer>; answered?: { answer: ClaudeAnswer; at: number } }
 /** `--version`'s answer by the binary's real path, for its modification time then. Asked for each home, a hanging Codex
  *  could hold one pass up to 16 minutes (64 homes × 15 s). The promise is kept, so two asks at once share one; once it
- *  answers, it is kept for keptFor. A few binaries at most, the oldest out first. */
-const versions = new Map<string, { mtimeMs: number; answer: Promise<ClaudeAnswer>; until: number }>()
+ *  answers, with when, it is kept for keptFor. A few binaries at most, the oldest out first. */
+const versions = new Map<string, KeptVersion>()
 const MAX_VERSIONS = 8
 /** How long the plugin setup waits before it asks a home again, after a failure or a Codex too old
- *  (cable/dialCodexPluginSetup.ts). */
+ *  (cable/dialCodexPluginSetup.ts), and codexVersionNow a binary whose `--version` failed or hung. */
 export const CODEX_RETRY_MS = 3_600_000
 
 /** How long [answer] is kept: a supported version until the binary changes; one too old for the setup's hour, as a
- *  version manager's shim keeps its path and time across an upgrade; a failure, hang or refusal one bound, long enough
- *  for the rest of its pass, whose homes ask at once, and not for the next, as a first launch or a loaded machine can
- *  hang once. One that was not started says nothing of the binary: the next home waits for its own turn. */
-function keptFor(answer: ClaudeAnswer): number {
+ *  version manager's shim keeps its path and time across an upgrade; a failure, hang or refusal [failedMs], the asker's.
+ *  One that was not started says nothing of the binary: the next home waits for its own turn. */
+function keptFor(answer: ClaudeAnswer, failedMs: number): number {
   if (answer.busy || answer.unrecorded !== undefined) return 0
-  if (answer.code !== 0 || !parseVersion(answer.stdout)) return LOCAL_MS
+  if (answer.code !== 0 || !parseVersion(answer.stdout)) return failedMs
   return versionAtLeast(answer.stdout, MIN) ? Infinity : CODEX_RETRY_MS
 }
 
@@ -186,20 +201,54 @@ function binaryNow(bin: string | undefined): { path: string; mtimeMs: number } |
 }
 
 /** [run]'s `--version`, asked once for its binary as it is now while its answer is kept; a run with no binary, or one
- *  that cannot be read, asks each time. */
-function askVersion(run: CodexRun): Promise<ClaudeAnswer> {
+ *  that cannot be read, asks each time. A failure, hang or refusal is kept [failedMs]: a step's one bound, long enough
+ *  for the rest of its pass, whose homes ask at once, and not for the next, as a first launch or a loaded machine can
+ *  hang once; the version read's hour (codexVersionNow). A step that asks again within that hour replaces the answer. */
+function askVersion(run: CodexRun, failedMs = LOCAL_MS): Promise<ClaudeAnswer> {
   const binary = binaryNow(run.bin)
   if (!binary) return run(['--version'], LOCAL_MS)
   const { path, mtimeMs } = binary
   const kept = versions.get(path)
-  if (kept?.mtimeMs === mtimeMs && Date.now() < kept.until) return kept.answer
-  const entry = { mtimeMs, answer: run(['--version'], LOCAL_MS), until: Infinity }
+  if (kept?.mtimeMs === mtimeMs && (!kept.answered || Date.now() - kept.answered.at < keptFor(kept.answered.answer, failedMs))) {
+    return kept.answer
+  }
+  const entry: KeptVersion = { mtimeMs, answer: run(['--version'], LOCAL_MS) }
   // Set before the caller reads the answer, as this reaction is the promise's first.
-  void entry.answer.then((answer) => { entry.until = Date.now() + keptFor(answer) })
+  void entry.answer.then((answer) => { entry.answered = { answer, at: Date.now() } })
   versions.delete(path)
   versions.set(path, entry)
   if (versions.size > MAX_VERSIONS) versions.delete(versions.keys().next().value!)
   return entry.answer
+}
+
+/** A `--version` [answer]'s bucket; null: no Codex found. One that failed, hung or names no version is unknown. */
+export function codexVersionBucket(answer: ClaudeAnswer | null): DialCodexVersion {
+  const said = answer?.code === 0 ? answer.stdout : null
+  if (!parseVersion(said)) return 'unknown'
+  if (!versionAtLeast(said, MIN)) return 'below_min'
+  return versionAtLeast(said, AFTER_NEWEST) ? 'newer' : 'known'
+}
+
+/** The bucket of [run]'s Codex, from askVersion's kept answer: one `--version` a binary while it is unchanged, and one an
+ *  hour while it fails or hangs, as the setup asks this at each pass; [run] null, no Codex found, is unknown and holds
+ *  nothing. undefined: the ask was not started, as another command had Codex's turn or it could not be recorded, which
+ *  says nothing of Codex. */
+export async function codexVersionNow(run: CodexRun | null): Promise<DialCodexVersion | undefined> {
+  if (!run) return codexVersionBucket(null)
+  const answer = await askVersion(run, CODEX_RETRY_MS)
+  return answer.busy || answer.unrecorded !== undefined ? undefined : codexVersionBucket(answer)
+}
+
+/** Whether every hook of the plugin installed in [home] already fails under [run]'s Codex: its hooks file gives a hook a
+ *  field Harness's records leave out of the hash (hooksOutsideHash), and that Codex, HASHES_ON_FAILURE_CODEX or later by
+ *  askVersion's kept answer, hashes it. A pre-release of HASHES_ON_FAILURE_CODEX itself may predate the field, so it
+ *  does not count. A failed `--version` is kept the version read's hour, as this is asked at each pass a swap waits.
+ *  false when either is not known. */
+export async function codexHooksFailing(home: string, run: CodexRun): Promise<boolean> {
+  if (!hooksOutsideHash(installedRoot(home))) return false
+  const answer = await askVersion(run, CODEX_RETRY_MS)
+  if (answer.code !== 0 || !versionAtLeast(answer.stdout, HASHES_ON_FAILURE)) return false
+  return versionAtLeast(answer.stdout, AFTER_HASHES_ON_FAILURE) || !PRE_RELEASE.test(answer.stdout)
 }
 
 /** [run] when its Codex is at least MIN_CODEX, asked with one `--version`: an older one is asked nothing more. A

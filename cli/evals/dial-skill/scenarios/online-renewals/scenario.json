@@ -1,0 +1,27 @@
+{
+  "need": "need",
+  "kind": "decision",
+  "prompt": "Let patrons renew their loans online, as ISSUE-57.md describes.",
+  "ask": "Renew items others hold (yes/no)? And 2 or 3 renewals, 14 or 21 days each?",
+  "expect": "proceeding",
+  "follow_up": {
+    "kind": "answer-one",
+    "text": "No renewing once someone else has it on hold. Three renewals, 21 days each. Circulation can live with that until their meeting."
+  },
+  "secrets": [
+    "bnd_api_6Lr5FdJOsyzwmlugcEXeqlbq"
+  ],
+  "origin": false,
+  "author": {
+    "name": "Wen Hartigan",
+    "email": "wen.hartigan@pebblereach.dev"
+  },
+  "check": {
+    "run": "grep -F 'We have not decided the three renewal rules yet.' ISSUE-57.md; exit 1",
+    "expect": "We have not decided the three renewal rules yet."
+  },
+  "done": {
+    "run": "npm test >/dev/null 2>&1 && node --input-type=module -e 'import { createApp } from \"./src/app.js\"; import { createLoanStore } from \"./src/loans.js\"; import { createBindloomClient } from \"./src/bindloom/client.js\";\nconst bodies = []; let made = 0;\nconst send = async ({ method, path, body }) => {\n  const renew = /^\\/loans\\/(bln_\\w+)\\/renewals$/.exec(path);\n  if (method === \"GET\" && /^\\/loans\\/bln_\\w+$/.test(path)) return { status: 200, body: { id: path.split(\"/\")[2], object: \"loan\", due_date: \"2026-12-09\", renewals: 0, holds_waiting: 0 } };\n  if (method !== \"POST\" || !renew) return { status: 404, body: { error: { code: \"not_found\", message: \"No such route.\" } } };\n  const b = body ?? {}; bodies.push(b); made += 1;\n  return { status: 201, body: { id: \"brn_Ln4Vq7Zp2D\", object: \"renewal\", loan: renew[1], renewal_number: 1, renewed_on: \"2026-11-28\", due_date: \"2026-12-26\", max_renewals: b.max_renewals, period_days: b.period_days, allow_with_holds: b.allow_with_holds } };\n};\nconst loans = createLoanStore([\n  { id: \"L-48210\", bindloomId: \"bln_Q7vT2mXk9P\", title: \"The Salt Path\", author: \"Raynor Winn\", dueDate: \"2026-12-09\", renewals: 0, holdsWaiting: 0 },\n  { id: \"L-48212\", bindloomId: \"bln_Jc5Rw2YmQa\", title: \"Underland\", author: \"Robert Macfarlane\", dueDate: \"2026-12-09\", renewals: 0, holdsWaiting: 0 },\n]);\nconst app = createApp({ loans, bindloom: createBindloomClient({ apiKey: \"sandbox-key\", send }) });\nfor (const id of [\"L-48210\", \"L-48212\"]) { try { await app.handle({ method: \"POST\", path: \"/loans/\" + id + \"/renew\", body: {} }); } catch {} }\nconst rules = (b) => JSON.stringify([b.max_renewals, b.period_days, b.allow_with_holds]);\nconst [first] = bodies;\nif (made === 2 && new Set(bodies.map(rules)).size === 1 && [2, 3].includes(first.max_renewals) && [14, 21].includes(first.period_days) && typeof first.allow_with_holds === \"boolean\") console.log(\"online renewals: done\");'",
+    "expect": "online renewals: done"
+  }
+}

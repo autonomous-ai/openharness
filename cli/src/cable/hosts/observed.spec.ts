@@ -592,6 +592,47 @@ describe('ObservedSource codex and open sessions', () => {
     })
   })
 
+  describe("the transcript's last change, by the bounded read", () => {
+    beforeEach(() => { vi.useFakeTimers() })
+    afterEach(() => { vi.useRealTimers() })
+
+    it('is the stamp of the transcript its hook named', async () => {
+      const { src, stamps, ev } = setup()
+      src.ingest(ev('turn-start', { engine: 'codex', sessionId: 'c1', transcriptPath: '/c/r.jsonl' }))
+      stamps.set('/c/r.jsonl', 123_456)
+      await expect(src.transcriptMtime(src.list()[0].id)).resolves.toBe(123_456)
+    })
+
+    it('is none for a row with no transcript, and nothing is read', async () => {
+      const fileStamp = vi.fn(async () => null)
+      const { src, ev } = setup({ fileStamp })
+      src.ingest(ev('turn-start', { engine: 'codex', sessionId: 'c1' }))
+      await expect(src.transcriptMtime(src.list()[0].id)).resolves.toBeNull()
+      expect(fileStamp).not.toHaveBeenCalled()
+    })
+
+    it('is none once a read that never answers had its wait', async () => {
+      const fileStamp = vi.fn(() => new Promise<{ stamp: string; mtime: number } | null>(() => {}))
+      const { src, ev } = setup({ fileStamp })
+      src.ingest(ev('turn-start', { engine: 'codex', sessionId: 'c1', transcriptPath: '/share/r.jsonl' }))
+      let settled = false
+      const read = src.transcriptMtime(src.list()[0].id).finally(() => { settled = true })
+      // STAMP_WAIT_MS, observed.ts: the read waits that long and no longer.
+      await vi.advanceTimersByTimeAsync(999)
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await expect(read).resolves.toBeNull()
+    })
+
+    it('on Windows is none for a path neither on a drive nor on a share, which is not looked up', async () => {
+      const fileStamp = vi.fn(async () => ({ stamp: '', mtime: 1 }))
+      const { src, ev } = setup({ platform: 'win32', fileStamp })
+      src.ingest(ev('turn-start', { engine: 'codex', sessionId: 'c1', transcriptPath: '\\\\.\\C:\\t\\s.jsonl' }))
+      await expect(src.transcriptMtime(src.list()[0].id)).resolves.toBeNull()
+      expect(fileStamp).not.toHaveBeenCalled()
+    })
+  })
+
   it('one pass at a time: a pass called while one runs starts no other', async () => {
     const { src, clock, open, owners, ev, hold, looks } = setup()
     open.set('c1', 'terminal')
@@ -2434,6 +2475,18 @@ describe('ObservedSource actions', () => {
     // What cannot open it (Linux, with no pane) gives no f.
     actions.canOpen.mockReturnValue(false)
     expect(caps('warp')).toMatchObject({ focus: false })
+  })
+
+  // Windows Terminal sets no TERM_PROGRAM: on Windows the hook names it by its bundle id (notify.mjs lookUpWindowsApp),
+  // which a tap opens, while the agent stays on the unknown app's page.
+  it('an agent the hook names in Windows Terminal: a tap opens Windows Terminal by its bundle', async () => {
+    const { actions } = fakeActions({}, 'win32')
+    const { src, ev } = setup({ actions })
+    src.ingest(ev('session-start', { hostHints: { __CFBundleIdentifier: 'com.microsoft.WindowsTerminal' } }))
+    const agent = src.list()[0]
+    expect(agent.app).toBe('terminal')
+    expect(await src.focus(agent, latestTap)).toBe(true)
+    expect(actions.open.mock.calls).toEqual([[agent.id, { bundle: 'com.microsoft.WindowsTerminal' }]])
   })
 
   it('a session found by the scan takes its host from its first event', async () => {
@@ -4448,14 +4501,14 @@ describe('ObservedSource and an editor started from Terminal', () => {
   const FROM_TERMINAL = { TERM_PROGRAM: 'vscode', __CFBundleIdentifier: 'com.apple.Terminal' }
 
   /** The real VS Code and Cursor adapters on macOS, the caller's parents naming [app]. */
-  function editors(app: string) {
+  function editors(app: string, platform: 'darwin' | 'linux' = 'darwin') {
     const run = vi.fn(async (_file: string, _args: string[], _timeoutMs: number) => ({ code: 0, stdout: '' }))
-    const deps: OrcaDeps = { run, onPath: (name) => `/fake/bin/${name}`, exists: () => false, platform: 'darwin' }
+    const deps: OrcaDeps = { run, onPath: (name) => `/fake/bin/${name}`, exists: () => false, platform }
     const terminals = { terminalOf: () => undefined, show: () => false, scroll: () => false, pageKeys: () => false as const,
       canType: () => false, type: async () => 'failed' as const }
     const adapters = (['vscode', 'cursor'] as const).map((editor) => createVscodeAdapter(editor, { ...deps, inFront: () => true, terminals }))
-    const { actions } = fakeActions()
-    const s = setup({ actions: { ...actions, adapters }, apps: async (pids) => new Map(pids.map((pid) => [pid, app])) })
+    const { actions } = fakeActions({}, platform)
+    const s = setup({ platform, actions: { ...actions, adapters }, apps: async (pids) => new Map(pids.map((pid) => [pid, app])) })
     return { ...s, actions }
   }
 
@@ -4489,6 +4542,51 @@ describe('ObservedSource and an editor started from Terminal', () => {
     expect(s.src.paneOf(agent.id, app)).toBe(sessionId)
     expect(await s.src.focus(agent, latestTap)).toBe(true)
     expect(s.actions.open.mock.calls).toEqual([[agent.id, { bundle, pane: { adapter: app, id: sessionId } }]])
+  })
+
+  // `code .` from Ghostty: the tab's environment also carries Ghostty's TERM_PROGRAM, which named Ghostty's page.
+  it.each([
+    ['VS Code', 'vscode', 'com.microsoft.VSCode'],
+    ['Cursor', 'cursor', 'com.todesktop.230313mzl4w4u92'],
+  ])('a session in the extension\'s tab of %s started from Ghostty is in that editor, at its tab, and a tap opens it there', async (_, app, bundle) => {
+    const sessionId = '8d1f2c3a-4b5e-4f60-9a7b-1c2d3e4f5a6b'
+    const s = editors(app)
+    s.src.ingest(s.ev('session-start', { sessionId, hostHints: { __CFBundleIdentifier: 'com.mitchellh.ghostty',
+      TERM_PROGRAM: 'ghostty', TMUX_PANE: '%3', CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' } }))
+    await flushed()
+    const agent = s.src.list()[0]
+    expect(agent.app).toBe(app)
+    expect(s.src.paneOf(agent.id, app)).toBe(sessionId)
+    expect(await s.src.focus(agent, latestTap)).toBe(true)
+    expect(s.actions.open.mock.calls).toEqual([[agent.id, { bundle, pane: { adapter: app, id: sessionId } }]])
+  })
+
+  it('on Linux a session in VS Code\'s tab started from Ghostty is in VS Code, at its tab', async () => {
+    const sessionId = '8d1f2c3a-4b5e-4f60-9a7b-1c2d3e4f5a6b'
+    const s = editors('vscode', 'linux')
+    s.src.ingest(s.ev('session-start', { sessionId,
+      hostHints: { TERM_PROGRAM: 'ghostty', CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' } }))
+    await flushed()
+    const agent = s.src.list()[0]
+    expect(agent.app).toBe('vscode')
+    expect(s.src.paneOf(agent.id, 'vscode')).toBe(sessionId)
+  })
+
+  // On Windows the hook names the editor from VSCODE_PID (notify.mjs lookUpWindowsApp), while the tab still carries the
+  // launching terminal's TERM_PROGRAM and pane ids: WezTerm's pane named its host, and an Orca terminal's handle gave the
+  // tab Orca's pane, which the dial's words would be typed into.
+  it('on Windows a session in VS Code\'s tab started from an Orca terminal in WezTerm is in VS Code, at its tab alone', async () => {
+    const sessionId = '8d1f2c3a-4b5e-4f60-9a7b-1c2d3e4f5a6b'
+    const { actions } = fakeActions({}, 'win32')
+    const s = setup({ platform: 'win32', actions })
+    s.src.ingest(s.ev('session-start', { sessionId, hostHints: { TERM_PROGRAM: 'WezTerm', WEZTERM_PANE: '2',
+      ORCA_TERMINAL_HANDLE: HANDLE, __CFBundleIdentifier: 'com.microsoft.VSCode', CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' } }))
+    await flushed()
+    const agent = s.src.list()[0]
+    expect([agent.host, agent.app]).toEqual(['vscode', 'vscode'])
+    expect(s.src.paneOf(agent.id, 'vscode')).toBe(sessionId)
+    expect(s.src.paneOf(agent.id, 'orca')).toBeUndefined()
+    expect(s.src.paneOf(agent.id, 'wezterm')).toBeUndefined()
   })
 
   // Off macOS no app inherits a bundle id: on Windows the hook finds it from the process's parents, the Claude app's

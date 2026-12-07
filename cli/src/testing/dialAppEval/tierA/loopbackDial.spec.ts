@@ -83,6 +83,19 @@ describe("tier A's loopback dial", () => {
     expect(dial.faces.at(-1)).toMatchObject({ page: 'codex', tiles: ['eval-t1'], active: null })
   })
 
+  it('a stroke on the face sends scroll down, three moves of 8 and up, as dialVscode.e2e.ts strokes', async () => {
+    const dial = new LoopbackDial(() => Date.now())
+    const { said } = await opened(dial)
+    await dial.stroke()
+    expect(said('scroll')).toEqual([
+      { t: 'scroll', phase: 'down', dy: 0, v: 0 },
+      { t: 'scroll', phase: 'move', dy: 8, v: 0 },
+      { t: 'scroll', phase: 'move', dy: 8, v: 0 },
+      { t: 'scroll', phase: 'move', dy: 8, v: 0 },
+      { t: 'scroll', phase: 'up', dy: 0, v: 0 },
+    ])
+  })
+
   it("each face records the carousel's refused count, and a refusal alone makes a new face", async () => {
     const dial = new LoopbackDial(() => Date.now())
     const { tell } = await opened(dial)

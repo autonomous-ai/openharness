@@ -12,6 +12,7 @@
 #include "cable/cable_machines.h"   // cable_machine_t
 #include "cable/cable_types.h"      // cable_app_t, cable_swarm_t, cable_swarm_members_t, cable_tile_t
 #include "pod/needs.h"              // ht_need_t
+#include "pod/pod_model.h"          // pod_link_hint_t
 
 // ---- caps (bytes, NUL included) ----
 #define PRO_VERB_BYTES     128   // turn.started / turn.activity `text`
@@ -26,6 +27,9 @@
 // one forgets the last computer's apps.
 // A drop clears everything the daemon told us: pro_app must forget busy agents, abort a sweep and a recording.
 void pro_app_link(bool up, const char *machine);
+// What the first screen tells a person while no session is up: POD_HINT_NO_COMPUTER with no USB host on the cable for
+// 300 ms, POD_HINT_OPEN_APP once a host has gone 5 s with no welcome, else POD_HINT_NONE. Called only on a change.
+void pro_app_link_hint(pod_link_hint_t hint);
 
 // ---- roster ----
 // `host`: the app the agent lives in ("codex", "vscode", ...), NULL or "" when not said, always shorter than 16 B.

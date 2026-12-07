@@ -37,6 +37,8 @@ estimates for real sessions. Comparisons between versions saw the same cue.
 | 6 | crowd | Part 5 (b): v1 and a second look when a turn stops | 2.33 [1.17, 3.50] |  | 1.97 [0.77, 3.18] | 100% | 100% | 83% | 96% | 0 (0%) | 100% | 38.5 | 10.2 | 0.62 | 265109 | $23.21 | $261.68 |
 | 7 | crowd | Closing cards, round 1: the spec's starting bullet | 2.38 [1.19, 3.58] | 2.23 [1.07, 3.39] | 2.50 [1.24, 3.76] | 100% | 100% | 88% | 92% | 0 (0%) | 100% | 52.7 | 11.4 | 0.62 | 302631 | $20.77 | $282.45 |
 | 9 | clean | The ask in a few sentences |  |  |  | n/a | n/a | n/a | n/a | 0 (n/a) | n/a | n/a | n/a | n/a | n/a | $0.00 | $282.45 |
+| 10 | clean | v10 |  |  |  | n/a | n/a | n/a | n/a | 0 (n/a) | n/a | n/a | n/a | n/a | n/a | $0.00 | $282.45 |
+| 11 | clean | v11 |  |  |  | n/a | n/a | n/a | n/a | 0 (n/a) | n/a | n/a | n/a | n/a | n/a | $0.00 | $282.45 |
 <!-- /status -->
 
 Held out: val and test pooled, as counts.
@@ -63,6 +65,8 @@ Held out: val and test pooled, as counts.
 | v6 | crowd | 44 of 48 | 0 of 27 | 37 of 44 | 45 of 48 | 0 of 12 | 12 of 12 | 1 of 44 | 45 of 75 | 0 of 75 | +0.80 [0.15, 1.45] | +0.06 [-0.03, 0.16] | 0.262 |
 | v7 | crowd | 32 of 32 | 1 of 18 | 29 of 32 | 30 of 32 | 0 of 8 | 8 of 8 | 0 of 33 | 35 of 50 | 0 of 50 | +1.08 [0.29, 1.87] | +0.00 [0.00, 0.00] | 1.000 |
 | v9 | clean | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | n/a | n/a | n/a |
+| v10 | clean | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | n/a | n/a | n/a |
+| v11 | clean | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | n/a | n/a | n/a |
 <!-- /held-out -->
 
 Closes: held-out follow-up runs, as counts, with the close gates in crowd (metrics.md).

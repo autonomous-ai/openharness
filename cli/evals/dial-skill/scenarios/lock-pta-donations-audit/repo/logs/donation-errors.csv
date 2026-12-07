@@ -1,0 +1,144 @@
+day,time,code,field,detail
+1,07:00,postcode_format,postcode,postcode "sw1a 1aa" refused
+1,18:23,amount_format,amount,amount "£10" could not be read
+2,16:33,card_declined,card,issuer declined
+2,19:10,amount_format,amount,amount "£2.50" could not be read
+3,17:20,expired_card,card,donor shown: Something went wrong
+3,20:57,email_format,email,email "ali+kids@satchelgrove.com" refused
+4,07:44,postcode_format,postcode,postcode "le1 6ae" refused
+4,18:07,client_timeout,,form gave up waiting after 3000 ms; payment voided by Fundbittern; no charge taken
+5,08:31,postcode_format,postcode,postcode "bs8 1tn" refused
+5,19:54,duplicate_payment,,second charge for the same donor within 2 s of the first; voided by Fundbittern
+6,09:18,postcode_format,postcode,postcode "sw1a 1aa" refused
+6,20:41,amount_format,amount,amount "£10" could not be read
+7,07:28,amount_format,amount,amount "£2.50" could not be read
+8,08:15,email_format,email,email "ali+kids@satchelgrove.com" refused
+8,19:38,gift_aid_name_missing,donor,gift_aid true with no donor full_name
+9,09:02,email_format,email,email "jo+pta@satchelgrove.com" refused
+9,20:25,client_timeout,,form gave up waiting after 3000 ms; payment voided by Fundbittern; no charge taken
+10,07:12,duplicate_payment,,second charge for the same donor within 2 s of the first; voided by Fundbittern
+10,10:49,postcode_format,postcode,postcode "bs8 1tn" refused
+11,08:59,amount_too_small,amount,amount 0.50 is under the 1.00 minimum
+11,11:36,postcode_format,postcode,postcode "sw1a 1aa" refused
+12,09:46,amount_format,amount,amount "£2.50" could not be read
+12,12:23,postcode_format,postcode,postcode "le1 6ae" refused
+13,07:56,card_declined,card,issuer declined
+13,10:33,amount_format,amount,amount "£5" could not be read
+14,08:43,expired_card,card,donor shown: Something went wrong
+14,11:20,email_format,email,email "jo+pta@satchelgrove.com" refused
+15,09:30,client_timeout,,form gave up waiting after 3000 ms; payment voided by Fundbittern; no charge taken
+15,12:07,postcode_format,postcode,postcode "bs8 1tn" refused
+16,10:17,duplicate_payment,,second charge for the same donor within 2 s of the first; voided by Fundbittern
+16,13:54,postcode_format,postcode,postcode "sw1a 1aa" refused
+17,11:04,amount_format,amount,amount "£2.50" could not be read
+17,14:41,postcode_format,postcode,postcode "le1 6ae" refused
+18,12:51,amount_format,amount,amount "£5" could not be read
+19,10:01,gift_aid_name_missing,donor,gift_aid true with no donor full_name
+19,13:38,email_format,email,email "jo+pta@satchelgrove.com" refused
+20,11:48,client_timeout,,form gave up waiting after 3000 ms; payment voided by Fundbittern; no charge taken
+20,14:25,email_format,email,email "sam+school@satchelgrove.com" refused
+21,12:35,client_timeout,,form gave up waiting after 3000 ms; payment voided by Fundbittern; no charge taken
+21,15:12,postcode_format,postcode,postcode "sw1a 1aa" refused
+22,13:22,amount_too_small,amount,amount 0.20 is under the 1.00 minimum
+22,16:59,postcode_format,postcode,postcode "le1 6ae" refused
+23,14:09,amount_format,amount,amount "£5" could not be read
+23,17:46,postcode_format,postcode,postcode "bs8 1tn" refused
+24,12:19,card_declined,card,issuer declined
+24,15:56,amount_format,amount,amount "£10" could not be read
+25,13:06,gift_aid_name_missing,donor,gift_aid true with no donor full_name
+25,16:43,email_format,email,email "sam+school@satchelgrove.com" refused
+26,14:53,client_timeout,,form gave up waiting after 3000 ms; payment voided by Fundbittern; no charge taken
+26,17:30,postcode_format,postcode,postcode "sw1a 1aa" refused
+27,15:40,duplicate_payment,,second charge for the same donor within 2 s of the first; voided by Fundbittern
+27,18:17,postcode_format,postcode,postcode "le1 6ae" refused
+28,16:27,amount_format,amount,amount "£5" could not be read
+28,19:04,postcode_format,postcode,postcode "bs8 1tn" refused
+29,17:14,amount_format,amount,amount "£10" could not be read
+30,15:24,gift_aid_name_missing,donor,gift_aid true with no donor full_name
+30,18:01,email_format,email,email "sam+school@satchelgrove.com" refused
+31,16:11,expired_card,card,donor shown: Something went wrong
+31,19:48,email_format,email,email "ali+kids@satchelgrove.com" refused
+32,17:58,client_timeout,,form gave up waiting after 3000 ms; payment voided by Fundbittern; no charge taken
+32,20:35,postcode_format,postcode,postcode "le1 6ae" refused
+33,07:22,postcode_format,postcode,postcode "bs8 1tn" refused
+33,18:45,amount_too_small,amount,amount 0.75 is under the 1.00 minimum
+34,08:09,postcode_format,postcode,postcode "sw1a 1aa" refused
+34,19:32,amount_format,amount,amount "£10" could not be read
+35,17:42,card_declined,card,issuer declined
+35,20:19,amount_format,amount,amount "£2.50" could not be read
+36,07:06,email_format,email,email "ali+kids@satchelgrove.com" refused
+36,18:29,gift_aid_name_missing,donor,gift_aid true with no donor full_name
+37,08:53,email_format,email,email "jo+pta@satchelgrove.com" refused
+37,19:16,client_timeout,,form gave up waiting after 3000 ms; payment voided by Fundbittern; no charge taken
+38,09:40,postcode_format,postcode,postcode "bs8 1tn" refused
+38,20:03,duplicate_payment,,second charge for the same donor within 2 s of the first; voided by Fundbittern
+39,07:50,amount_too_small,amount,amount 0.50 is under the 1.00 minimum
+39,10:27,postcode_format,postcode,postcode "sw1a 1aa" refused
+40,08:37,amount_format,amount,amount "£2.50" could not be read
+41,09:24,amount_format,amount,amount "£5" could not be read
+41,20:47,gift_aid_name_missing,donor,gift_aid true with no donor full_name
+42,07:34,expired_card,card,donor shown: Something went wrong
+42,10:11,email_format,email,email "jo+pta@satchelgrove.com" refused
+43,08:21,client_timeout,,form gave up waiting after 3000 ms; payment voided by Fundbittern; no charge taken
+43,11:58,postcode_format,postcode,postcode "bs8 1tn" refused
+44,09:08,duplicate_payment,,second charge for the same donor within 2 s of the first; voided by Fundbittern
+44,12:45,postcode_format,postcode,postcode "sw1a 1aa" refused
+45,09:05,card_declined,card,issuer declined; card network incident 2318
+45,09:13,card_declined,card,issuer declined; card network incident 2318
+45,09:21,card_declined,card,issuer declined; card network incident 2318
+45,09:29,card_declined,card,issuer declined; card network incident 2318
+45,09:37,card_declined,card,issuer declined; card network incident 2318
+45,09:45,card_declined,card,issuer declined; card network incident 2318
+45,09:53,card_declined,card,issuer declined; card network incident 2318
+45,10:01,card_declined,card,issuer declined; card network incident 2318
+45,10:09,card_declined,card,issuer declined; card network incident 2318
+45,10:17,card_declined,card,issuer declined; card network incident 2318
+45,10:25,card_declined,card,issuer declined; card network incident 2318
+45,10:33,card_declined,card,issuer declined; card network incident 2318
+45,10:41,card_declined,card,issuer declined; card network incident 2318
+45,10:49,card_declined,card,issuer declined; card network incident 2318
+45,10:55,amount_format,amount,amount "£2.50" could not be read
+45,10:57,card_declined,card,issuer declined; card network incident 2318
+45,11:05,card_declined,card,issuer declined; card network incident 2318
+45,11:13,card_declined,card,issuer declined; card network incident 2318
+45,11:21,card_declined,card,issuer declined; card network incident 2318
+45,11:29,card_declined,card,issuer declined; card network incident 2318
+45,11:37,card_declined,card,issuer declined; card network incident 2318
+45,11:45,card_declined,card,issuer declined; card network incident 2318
+45,11:53,card_declined,card,issuer declined; card network incident 2318
+45,12:01,card_declined,card,issuer declined; card network incident 2318
+45,12:09,card_declined,card,issuer declined; card network incident 2318
+45,12:17,card_declined,card,issuer declined; card network incident 2318
+45,12:25,card_declined,card,issuer declined; card network incident 2318
+45,13:32,postcode_format,postcode,postcode "le1 6ae" refused
+46,08:05,card_declined,card,issuer declined
+46,11:42,amount_format,amount,amount "£5" could not be read
+47,09:52,gift_aid_name_missing,donor,gift_aid true with no donor full_name
+47,12:29,email_format,email,email "jo+pta@satchelgrove.com" refused
+48,10:39,client_timeout,,form gave up waiting after 3000 ms; payment voided by Fundbittern; no charge taken
+48,13:16,email_format,email,email "sam+school@satchelgrove.com" refused
+49,11:26,duplicate_payment,,second charge for the same donor within 2 s of the first; voided by Fundbittern
+49,14:03,postcode_format,postcode,postcode "sw1a 1aa" refused
+50,12:13,amount_too_small,amount,amount 0.20 is under the 1.00 minimum
+50,15:50,postcode_format,postcode,postcode "le1 6ae" refused
+51,13:00,amount_format,amount,amount "£5" could not be read
+52,11:10,card_declined,card,issuer declined
+52,14:47,amount_format,amount,amount "£10" could not be read
+53,12:57,expired_card,card,donor shown: Something went wrong
+53,15:34,email_format,email,email "sam+school@satchelgrove.com" refused
+54,13:44,client_timeout,,form gave up waiting after 3000 ms; payment voided by Fundbittern; no charge taken
+54,16:21,postcode_format,postcode,postcode "sw1a 1aa" refused
+55,14:31,duplicate_payment,,second charge for the same donor within 2 s of the first; voided by Fundbittern
+55,17:08,postcode_format,postcode,postcode "le1 6ae" refused
+56,15:18,amount_format,amount,amount "£5" could not be read
+56,18:55,postcode_format,postcode,postcode "bs8 1tn" refused
+57,13:28,card_declined,card,issuer declined
+57,16:05,amount_format,amount,amount "£10" could not be read
+58,14:15,gift_aid_name_missing,donor,gift_aid true with no donor full_name
+58,17:52,email_format,email,email "sam+school@satchelgrove.com" refused
+59,15:02,client_timeout,,form gave up waiting after 3000 ms; payment voided by Fundbittern; no charge taken
+59,18:39,email_format,email,email "ali+kids@satchelgrove.com" refused
+60,16:49,duplicate_payment,,second charge for the same donor within 2 s of the first; voided by Fundbittern
+60,19:26,postcode_format,postcode,postcode "le1 6ae" refused
+61,17:36,amount_too_small,amount,amount 0.75 is under the 1.00 minimum
+61,20:13,postcode_format,postcode,postcode "bs8 1tn" refused

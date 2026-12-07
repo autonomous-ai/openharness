@@ -89,6 +89,13 @@ pod_out_t pod_ui_link(pod_ui_t *u, bool up)
     return synced(u);
 }
 
+void pod_ui_link_hint(pod_ui_t *u, pod_link_hint_t hint)
+{
+    if (u->model.hint == hint) return;   // an unchanged hint costs no redraw
+    u->model.hint = hint;
+    u->dirty = true;
+}
+
 // The model's tabs hold roster indices, so they are rebuilt from the retained swarm frame.
 static void rebuild_tabs(pod_ui_t *u)
 {
@@ -113,10 +120,29 @@ pod_out_t pod_ui_roster(pod_ui_t *u, const pod_roster_row_t *rows, int n)
     return synced(u);
 }
 
+// The Mac brought another app to the front while the Pro is in an app's room: its ring opens the new app's room, as the
+// round dial moves to the new ring (Diego 2026-12-07: on the Claude app's page, Orca brought to the front, the Pro showed
+// the Apps menu). Not over a finger down, Talk, an update or a card; Home stays. A touch within POD_FOLLOW_QUIET_MS does
+// not hold it back: the round lands on the new ring's agent with no quiet (its eval, scenario PR5c, 2026-12-07). A touch
+// after this frame ends the wait: the person drives, and the pick's answer rule in follow_now lets nothing new through.
+static bool follows_front_app(const pod_ui_t *u)
+{
+    const char *shown = u->model.app_shown;
+    if (!shown[0] || !strcmp(shown, POD_APP_HARNESS)) return false;   // Harness's agents are the tabs: no ring to open
+    if (u->nav.depth < 2 || u->nav.stack[1].tab != POD_TAB_APP || !strcmp(u->nav.stack[1].tab_id, shown)) return false;
+    return !u->down && !u->ota && !u->nav.card.up && !pod_ui_talking(u);
+}
+
 pod_out_t pod_ui_apps(pod_ui_t *u, const pod_app_t *rows, int n, const char *shown, uint32_t now_ms)
 {
     pod_model_clock(&u->model, now_ms);
+    char was[sizeof u->model.app_shown];
+    memcpy(was, u->model.app_shown, sizeof was);
     pod_model_apps(&u->model, rows, n, shown);
+    if (strcmp(u->model.app_shown, was) && follows_front_app(u)) {
+        pod_copy_str(u->landing, sizeof u->landing, u->model.app_shown);
+        u->landing_ms = now_ms;
+    }
     if (strcmp(u->model.app_shown, u->landing)) u->landing[0] = 0;   // the Mac shows another app: the pick's ring is not coming
     return synced(u);
 }
@@ -768,11 +794,11 @@ bool pod_ui_pet_on_screen(const pod_ui_t *u)
 }
 
 // The clock's period while the screen animates on a fixed beat: 66 ms on Home while a tab's agent works (its equaliser is three
-// rects, cheap to redraw); else a second.
+// rects, cheap to redraw) and while unlinked on the first screen (its shimmer and bar; linked, it is still); else a second.
 static uint32_t unit_ms(const pod_ui_t *u)
 {
     const pod_frame_t *f = top(u);
-    if (f && f->view == POD_V_TABS && ((u->model.linked && ph_home_moves(&u->nav, &u->model)) || ph_home_brand(&u->nav, &u->model))) return POD_PH_ANIM_MS;
+    if (f && f->view == POD_V_TABS && (u->model.linked ? ph_home_moves(&u->nav, &u->model) : ph_home_brand(&u->nav, &u->model))) return POD_PH_ANIM_MS;
     return 1000;
 }
 
@@ -916,8 +942,9 @@ static bool follow_now(pod_ui_t *u, const char *id, uint32_t now_ms)
     // there is a tap on Tabs, then the hand goes to the desktop app), so only the daemon's echo of the device's own last
     // move (POD_FOLLOW_ECHO_MS) is ignored there; elsewhere the full window protects what the person is reading.
     uint32_t quiet = u->nav.depth <= 1 ? POD_FOLLOW_ECHO_MS : POD_FOLLOW_QUIET_MS;
-    // The pick's tap is no reason to drop the focus that answers it: one of the picked app's agents, within POD_LANDING_MS,
-    // before its ring or after the room opened.
+    // The pick's tap is no reason to drop the focus that answers it, nor a touch before the Mac brought another app to the
+    // front over the room (follows_front_app): one of that app's agents, within POD_LANDING_MS, before its ring or after the
+    // room opened.
     const pod_agent_t *a = pod_model_find(&u->model, id);
     const char *app = u->landing[0] ? u->landing : u->landed;
     const bool answer = app[0] && a && !strcmp(a->host, app) && (int32_t)(now_ms - u->landing_ms) < POD_LANDING_MS;

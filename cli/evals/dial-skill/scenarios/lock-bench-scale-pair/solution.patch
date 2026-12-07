@@ -1,0 +1,41 @@
+diff --git a/config/scale.json b/config/scale.json
+index a569951..459ee8d 100644
+--- a/config/scale.json
++++ b/config/scale.json
+@@ -1,5 +1,5 @@
+ {
+   "bench": "bench-1",
+-  "model": "TW-200",
+-  "serial": "TW2-0193-K"
++  "model": "TW-B40",
++  "serial": "TWB4-2207-M"
+ }
+diff --git a/src/readings.js b/src/readings.js
+index 142af67..4d5c854 100644
+--- a/src/readings.js
++++ b/src/readings.js
+@@ -1,6 +1,8 @@
+ // How each Tarewick model reports its weight, in grams.
+ const FORMATS = {
+   'TW-200': (reading) => reading.weight_g,
++  // Decigrams, so its 0.1 g resolution stays a whole number on the wire.
++  'TW-B40': (reading) => reading.weight_dg / 10,
+ }
+ 
+ function grams(model, reading) {
+diff --git a/test/readings.test.js b/test/readings.test.js
+index b8e3191..50d98d1 100644
+--- a/test/readings.test.js
++++ b/test/readings.test.js
+@@ -8,6 +8,11 @@ test('records a TW-200 reading in whole grams', () => {
+   assert.deepEqual(record(bench, { serial: 'TW2-0193-K', seq: 88, weight_g: 7203, stable: true }), { bench: 'bench-1', serial: 'TW2-0193-K', grams: 7203 })
+ })
+ 
++test('records a TW-B40 reading, sent in decigrams, in grams to its 0.1 g', () => {
++  const b40 = { bench: 'bench-1', model: 'TW-B40', serial: 'TWB4-2207-M' }
++  assert.deepEqual(record(b40, { serial: 'TWB4-2207-M', seq: 1182, weight_dg: 48215, stable: true }), { bench: 'bench-1', serial: 'TWB4-2207-M', grams: 4821.5 })
++})
++
+ test("refuses a reading from another bench's scale", () => {
+   assert.throws(() => record(bench, { serial: 'TW2-0201-B', weight_g: 500 }), /not from bench-1's scale/)
+ })

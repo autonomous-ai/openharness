@@ -1,10 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { collect, readResults, runScenario, SETTLE_END_MS, SOURCES, uncaughtProbes, writeResults, type ScenarioRun } from './runner.js'
-import { agentIdOf, type Check, type EvalDriver, type Platform, type RunResults, type Scenario, type Seen, type SessionDef,
-  type Step, type StepKind, type Tier } from './types.js'
+import { collect, gapRun, readResults, runScenario, SETTLE_END_MS, SOURCES, uncaughtProbes, writeResults, type ScenarioRun } from './runner.js'
+import { agentIdOf, SIM_BUILD_GAP, type Check, type Device, type EvalDriver, type Platform, type RunResults, type Scenario, type Seen,
+  type SessionDef, type Step, type StepKind, type Tier } from './types.js'
 
 const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const claude = (key: string, n: number): SessionDef =>
@@ -31,6 +31,9 @@ const list = (at: number, rows: SessionDef[]): Seen['frames'] => [
 
 interface Script {
   tier?: Tier
+  device?: Device
+  /** The Pro sim's faults, as the driver tells them. */
+  faults?: Array<{ step: string; stderr: string }>
   /** What the world does as a step runs. */
   onStep?(driver: Scripted, step: Exclude<Step, { kind: 'wait' }>): void
   /** What the world does at a virtual time, once time reaches it. */
@@ -43,6 +46,8 @@ interface Script {
 /** A driver whose world is a script, on a virtual clock that moves 100 ms at a time while it settles. */
 class Scripted implements EvalDriver {
   readonly tier: Tier
+  readonly device?: Device
+  readonly faults?: () => Array<{ step: string; stderr: string }>
   readonly calls: string[] = []
   readonly frames: Seen['frames'] = []
   readonly deliveries: Seen['deliveries'] = []
@@ -54,6 +59,8 @@ class Scripted implements EvalDriver {
 
   constructor(private readonly script: Script = {}) {
     this.tier = script.tier ?? 'a'
+    if (script.device) this.device = script.device
+    if (script.faults) this.faults = () => script.faults!
     this.events = [...script.events ?? []]
   }
 
@@ -188,7 +195,7 @@ it('a wrong send is listed with its tier and platform', async () => {
   driver.seen = () => ({ frames: [], faces: [], commands: [], steps: [{ at: 0, index: 0, kind: 'voice' }],
     deliveries: [{ at: 300, path: 'mod', target: 'b', text: 'Eval words' }] })
   const run = await runScenario(driver, s, 'linux')
-  expect(run.wrongSends).toEqual([{ tier: 'b', platform: 'linux', scenario: 'S1', target: 'a', got: 'b', path: 'mod', at: 300 }])
+  expect(run.wrongSends).toEqual([{ tier: 'b', platform: 'linux', scenario: 'S1', device: 'round', target: 'a', got: 'b', path: 'mod', at: 300 }])
   expect(collect([run]).wrongSends).toEqual(run.wrongSends)
 })
 
@@ -205,7 +212,7 @@ it('results files round-trip and merge', async () => {
   expect(basename(writeResults(dir, 'spec', a))).toBe('results-a-spec.json')
   expect(basename(writeResults(dir, 'claude', b))).toBe('results-b-claude.json')
   writeFileSync(join(dir, 'report.json'), '{}')
-  expect(readResults(dir)).toEqual({ schema: 1, results: [...a.results, ...b.results], wrongSends: [], gaps: b.gaps })
+  expect(readResults(dir)).toEqual({ schema: 1, results: [...a.results, ...b.results], wrongSends: [], gaps: b.gaps, simFaults: [] })
 })
 
 it("the editors' results files are named results-b-vscode.json and results-b-cursor.json and merge with the others", () => {
@@ -249,9 +256,9 @@ it('a step that throws still stops the driver, keeps the wrong sends seen so far
   })
   const run = await runScenario(failing, scenario([voice, tap]), 'darwin')
   expect(failing.calls.at(-1)).toBe('stop')
-  expect(run.wrongSends).toEqual([{ tier: 'a', platform: 'darwin', scenario: 'S1', target: 'a', got: 'b', path: 'mod', at: 0 }])
+  expect(run.wrongSends).toEqual([{ tier: 'a', platform: 'darwin', scenario: 'S1', device: 'round', target: 'a', got: 'b', path: 'mod', at: 0 }])
   expect(run.error).toBe('step 1 (tap) threw: boom')
-  expect(run.results.find((r) => r.check === 'error')).toEqual({ tier: 'a', platform: 'darwin', scenario: 'S1', check: 'error',
+  expect(run.results.find((r) => r.check === 'error')).toEqual({ tier: 'a', platform: 'darwin', scenario: 'S1', device: 'round', check: 'error',
     app: 'claude', dim: 'D1', heldOut: false, score: 0, timed: false, evidence: ['step 1 (tap) threw: boom'] })
 })
 
@@ -262,4 +269,83 @@ it('a stop that throws fails the run too, and a run that throws nothing has no e
   const clean = await runScenario(new Scripted(), scenario([write]), 'darwin')
   expect(clean.error).toBeUndefined()
   expect(clean.results.map((r) => r.check)).not.toContain('error')
+})
+
+const face: Check = { id: 'face', kind: 'face', dim: 'D7' }
+const speak: Step = { kind: 'voice', transcript: 'Eval words', target: 'a' }
+
+it("on the Pro, a check it has not is that check's gap alone, and the results, waits, errors and wrong sends carry pro", async () => {
+  const driver = new Scripted({ device: 'pro', throwOn: { kind: 'tap', error: new Error('boom') }, onStep: (d, step) => {
+    if (step.kind === 'claude.write') d.frames.push(...list(d.now(), [A, B]))
+    if (step.kind === 'voice') d.deliveries.push({ at: d.now(), path: 'mod', target: 'b', text: 'Eval words' })
+  } })
+  const run = await runScenario(driver, scenario([write, listed(['a', 'b']), speak, tap], [ring(['a', 'b']), face]), 'darwin')
+  expect(run.device).toBe('pro')
+  expect(run.gaps).toEqual([{ tier: 'a', platform: 'darwin', scenario: 'S1', device: 'pro', app: 'claude', heldOut: false,
+    reason: 'the Pro has no carousel face', check: 'face' }])
+  expect(Object.keys(parts(run))).not.toContain('face')
+  // The Pro's ring and its wait read its screen: it has a count part, and frames alone hold no wait.
+  expect(Object.keys(parts(run))).toContain('ring.count')
+  expect(parts(run)['wait.1']).toBe(0)
+  expect(parts(run)['error']).toBe(0)
+  expect(run.results.map((r) => r.device)).toEqual(run.results.map(() => 'pro'))
+  expect(run.wrongSends.map((w) => w.device)).toEqual(['pro'])
+})
+
+it("a driver with no device runs the round's checks, and a Pro screen check is that check's gap alone", async () => {
+  const text: Check = { id: 'text', kind: 'text', dim: 'D1', shows: 'Eval' }
+  const driver = new Scripted({ onStep: (d) => d.frames.push(...list(d.now(), [A, B])) })
+  const run = await runScenario(driver, scenario([write, listed(['a', 'b'])], [ring(['a', 'b']), text]), 'linux')
+  expect(run.device).toBe('round')
+  expect(run.gaps).toEqual([{ tier: 'a', platform: 'linux', scenario: 'S1', device: 'round', app: 'claude', heldOut: false,
+    reason: 'the round dial has no Pro screen', check: 'text' }])
+  expect(parts(run)).toMatchObject({ 'ring.recall': 1, 'wait.1': 1 })
+  expect(Object.keys(parts(run))).not.toContain('ring.count')
+  expect(run.results.map((r) => r.device)).toEqual(run.results.map(() => 'round'))
+  expect(run.simFaults).toEqual([])
+})
+
+it("the driver's faults are the run's sim faults, with its tier, platform, scenario and device", async () => {
+  const fault = { step: 'step 0 (claude.write)', stderr: 'AddressSanitizer: heap-use-after-free' }
+  const run = await runScenario(new Scripted({ device: 'pro', faults: [fault] }), scenario([write]), 'linux')
+  expect(run.simFaults).toEqual([{ tier: 'a', platform: 'linux', scenario: 'S1', device: 'pro', ...fault }])
+  expect(collect([run]).simFaults).toEqual(run.simFaults)
+})
+
+it('a run the Pro sim could not build has no results and one run gap with the build reason', () => {
+  expect(gapRun({ ...scenario([write]), heldOut: true }, 'darwin', 'pro', 'no cc')).toEqual({ scenario: 'S1', platform: 'darwin',
+    device: 'pro', results: [], probes: [], wrongSends: [], simFaults: [],
+    gaps: [{ tier: 'a', platform: 'darwin', scenario: 'S1', device: 'pro', app: 'claude', heldOut: true, reason: `${SIM_BUILD_GAP}no cc` }] })
+})
+
+it('a results file with no sim faults, from tier B or before the Pro, reads as none', () => {
+  dir = mkdtempSync(join(tmpdir(), 'dial-eval-results-'))
+  const fault = { tier: 'a', platform: 'linux', scenario: 'S1', device: 'pro', step: 'start', stderr: 'exit 1' } as const
+  writeResults(dir, 'spec', { schema: 1, results: [], wrongSends: [], gaps: [], simFaults: [fault] })
+  writeFileSync(join(dir, 'results-b-claude.json'), JSON.stringify({ schema: 1, results: [], wrongSends: [], gaps: [] }))
+  expect(readResults(dir).simFaults).toEqual([fault])
+  writeFileSync(join(dir, 'results-a-spec.json'), JSON.stringify({ schema: 1, results: [], wrongSends: [], gaps: [] }))
+  expect(readResults(dir).simFaults).toEqual([])
+})
+
+it("a sim fault's stderr is written with its machine paths replaced, as the report's", () => {
+  dir = mkdtempSync(join(tmpdir(), 'dial-eval-results-'))
+  const fault = { tier: 'a', platform: 'linux', scenario: 'S1', device: 'pro', step: 'start',
+    stderr: `ASan at ${join(tmpdir(), 'dial-eval-x', 'pro_sim')}:12` } as const
+  writeResults(dir, 'spec', { schema: 1, results: [], wrongSends: [], gaps: [], simFaults: [fault] })
+  expect(readResults(dir).simFaults).toEqual([{ ...fault, stderr: 'ASan at <path>' }])
+  // A tier B file has no sim faults, and is written with none.
+  writeResults(dir, 'claude', { schema: 1, results: [], wrongSends: [], gaps: [] })
+  expect('simFaults' in JSON.parse(readFileSync(join(dir, 'results-b-claude.json'), 'utf8'))).toBe(false)
+})
+
+it("a sim fault's stderr loses the account's own home too, which the tier A spec's HOME is not", () => {
+  dir = mkdtempSync(join(tmpdir(), 'dial-eval-results-'))
+  // A sanitizer's frame names the source the sim was built from: this checkout's, under the account's home.
+  const account = userInfo().homedir
+  expect(account).not.toBe(homedir())
+  const fault = { tier: 'a', platform: 'darwin', scenario: 'S1', device: 'pro', step: 'start',
+    stderr: `    #0 0x1 in ui_tabs_draw ${join(account, 'src', 'main', 'ui_tabs.c')}:88` } as const
+  writeResults(dir, 'spec', { schema: 1, results: [], wrongSends: [], gaps: [], simFaults: [fault] })
+  expect(readResults(dir).simFaults).toEqual([{ ...fault, stderr: '    #0 0x1 in ui_tabs_draw <path>' }])
 })

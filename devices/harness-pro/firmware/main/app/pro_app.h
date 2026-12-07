@@ -42,7 +42,8 @@ void pro_app_talk_over(void);
 // Why a recording for this agent must not start (the copy is the screen's), or NULL when it may. An agent whose app
 // withholds voice (no POD_CAP_V) gets "See it in <App>" (pod_host_see_it) before any other per-agent reason.
 const char *pro_app_voice_block_reason(const char *agent_id);
-// The agent has an unanswered question (pro_app_question and not yet closed or answered by a new turn).
+// The agent has an open question (pro_app_question, not yet closed by the daemon nor dropped with the link; with needs
+// on, nor forgotten at a turn.started).
 bool pro_app_question_open(const char *agent_id);
 
 // ---- the app_main hooks around fw_mark_valid ----

@@ -158,7 +158,7 @@ static void perform(const pod_out_t *o)
 {
     switch (o->fx) {
     case POD_FX_AGENT_OPEN:   // agent.open, as the desktop's button (P3)
-        pro_cable_send_open(o->agent, o->row);
+        pro_cable_send_open(o->agent, o->row, o->swipe);
         break;
     case POD_FX_VOICE_BEGIN: voice_begin_effect(o->agent, o->row); break;
     case POD_FX_VOICE_END: voice_end_effect(); break;
@@ -341,6 +341,14 @@ void pro_app_link(bool up, const char *machine)
     leave();
 }
 
+void pro_app_link_hint(pod_link_hint_t hint)
+{
+    pro_app_lock();
+    pod_ui_link_hint(&s_pod, hint);
+    settle((pod_out_t){0});
+    leave();
+}
+
 // ---- roster, tabs, library ------------------------------------------------------------------------------
 
 void pro_app_agents(const pro_agent_row_t *rows, int n, bool machine_view, bool tab_open)
@@ -489,8 +497,9 @@ static void turn_locked(const char *id, const char *kind, const char *text, int 
         // R1: only a NEW turn starts the clock; a heartbeat refreshes the word it carries.
         const bool new_turn = set_find(s_busy, id) < 0;
         if (!set_add(s_busy, id)) return;
-        // Only turn.started or question.close ends a question.
-        set_remove(s_quest, id);
+        // Without needs, only the daemon's close or a link drop ends a question. With needs on, a turn.started forgets
+        // its request, as it always has (needs on keeps its rules, 2026-12-06).
+        if (s_pod.model.needs_on) set_remove(s_quest, id);
         if (new_turn) settle(pod_ui_turn(&s_pod, id, "started", "", 0, now));
         feed_verb(id, text, now);
     } else if (!strcmp(kind, "verb")) {

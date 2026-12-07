@@ -80,10 +80,12 @@ typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_END, POD_FX_VOICE_A
                POD_FX_CLARIFY    // clarify: agent and row name the card
 } pod_effect_t;
 // row: AGENT_OPEN's row id, VOICE_BEGIN's replyId, CLARIFY's row; empty for every other effect.
-typedef struct { pod_effect_t fx; char agent[ID_MAX]; char row[16]; } pod_out_t;
+// swipe: the AGENT_OPEN a sideways swipe emits, so the cable can tell it from a tap; false for every other effect.
+typedef struct { pod_effect_t fx; char agent[ID_MAX]; char row[16]; bool swipe; } pod_out_t;
 
 void pod_nav_init(pod_nav_t *);
-// One effect per call. PREV/NEXT also emit AGENT_OPEN for the neighbour (except from TALK, which emits the ABORT).
+// One effect per call. PREV/NEXT also emit AGENT_OPEN for the neighbour, marked swipe (except from TALK, which emits
+// the ABORT).
 pod_out_t pod_nav_act(pod_nav_t *, pod_model_t *, pod_action_t, int arg, uint32_t now_ms);
 // Call after a model change: pops frames whose agent or tab is gone. Returns VOICE_ABORT (with the agent) when
 // it pops a TALK frame, else NONE. (Deviation from the plan's void return.)

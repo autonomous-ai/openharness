@@ -1,0 +1,8 @@
+{
+  "name": "greasepaint-mother-goose",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node scripts/check-plan.mjs"
+  }
+}

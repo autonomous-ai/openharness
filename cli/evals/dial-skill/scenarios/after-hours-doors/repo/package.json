@@ -1,0 +1,12 @@
+{
+  "name": "ferncoil-doors",
+  "version": "0.9.0",
+  "private": true,
+  "description": "Ferncoil's door schedules for Latchwick, the member handbook and the runbooks",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

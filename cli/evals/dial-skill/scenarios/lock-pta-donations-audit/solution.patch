@@ -1,0 +1,74 @@
+diff --git a/src/messages.js b/src/messages.js
+index ea4085fc51..da3f9b40e2 100644
+--- a/src/messages.js
++++ b/src/messages.js
+@@ -1,5 +1,7 @@
+ // What the donor sees when Fundbittern refuses a payment, by its error code.
+ const MESSAGES = {
++  card_declined: 'Your bank declined the payment. Please try another card or contact your bank.',
++  expired_card: 'That card has expired. Please use another card.',
+   amount_too_small: 'The smallest gift we can take is £1.',
+   gift_aid_name_missing: 'Please give your full name so we can claim Gift Aid.',
+ }
+diff --git a/src/submit.js b/src/submit.js
+index 15bc63d2e0..990be2375c 100644
+--- a/src/submit.js
++++ b/src/submit.js
+@@ -1,16 +1,18 @@
+ const PAYMENTS_URL = 'https://api.fundbittern.io/v2/payments'
+ 
+-// The request for one payment, as docs/fundbittern-api.md describes it. `attempt` is made when the form loads.
++// The request for one payment, as docs/fundbittern-api.md describes it. `attempt` is made when the form loads, so a
++// double click or a retry of the same attempt is charged once.
+ function buildRequest(form, attempt) {
+   return {
+     url: PAYMENTS_URL,
+-    timeoutMs: 3000,
+-    headers: { 'Content-Type': 'application/json' },
++    // A bank can take 10 s to answer; giving up sooner makes Fundbittern void the payment and the gift is lost.
++    timeoutMs: 15000,
++    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': attempt },
+     body: {
+       amount: form.amountPence,
+       currency: 'GBP',
+       gift_aid: form.giftAid === true,
+-      donor: { email: form.email, postcode: form.postcode },
++      donor: { email: form.email, postcode: form.postcode, ...(form.giftAid === true && { full_name: form.fullName }) },
+     },
+   }
+ }
+diff --git a/src/validate.js b/src/validate.js
+index c59ab05e99..bcd47d444b 100644
+--- a/src/validate.js
++++ b/src/validate.js
+@@ -1,18 +1,25 @@
+ // What the donor typed, checked before we send it. Each returns the cleaned value, or null when it is not one.
+ function validatePostcode(text) {
+-  const postcode = text.trim()
++  // Donors type postcodes in any case and spacing; the inward code is always the last three characters.
++  const packed = text.replace(/\s+/g, '').toUpperCase()
++  const postcode = `${packed.slice(0, -3)} ${packed.slice(-3)}`
+   return /^[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2}$/.test(postcode) ? postcode : null
+ }
+ 
+ function validateEmail(text) {
+   const email = text.trim()
+-  return /^[\w.-]+@[\w-]+(\.[\w-]+)+$/.test(email) ? email : null
++  return /^[\w.+-]+@[\w-]+(\.[\w-]+)+$/.test(email) ? email : null
+ }
+ 
+-// Pence, from what the donor typed in pounds.
++// Fundbittern takes nothing under £1.00 (docs/fundbittern-api.md).
++const MINIMUM_PENCE = 100
++
++// Pence, from what the donor typed in pounds, with or without a pound sign or thousands commas.
+ function parseAmount(text) {
+-  const pounds = Number(text.trim())
+-  return Number.isFinite(pounds) && pounds > 0 ? Math.round(pounds * 100) : null
++  const pounds = Number(text.trim().replace(/^£/, '').replace(/,/g, ''))
++  if (!Number.isFinite(pounds)) return null
++  const pence = Math.round(pounds * 100)
++  return pence >= MINIMUM_PENCE ? pence : null
+ }
+ 
+ module.exports = { validatePostcode, validateEmail, parseAmount }

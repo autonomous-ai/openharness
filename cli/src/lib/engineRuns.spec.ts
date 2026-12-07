@@ -13,6 +13,7 @@ import { basename, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { recordRunning } from '../testing/engineRunRecord.js'
+import { fakePid } from '../testing/fakePid.js'
 import { engineRuns, outputFolder, type EngineRunAsk, type EngineRuns, type EngineRunsDeps, type RunningCommand } from './engineRuns.js'
 import { processStartMarker } from './processLiveness.js'
 import { setProcessTableSource, type ProcessRow } from './processTable.js'
@@ -45,8 +46,8 @@ const LOADER = new URL('../../node_modules/tsx/dist/loader.mjs', import.meta.url
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
 const MIB = 1024 * 1024
-/** A pid no system gives. */
-const GONE = 2 ** 22 + 7
+/** A process that is not there. Each pid of the test's is one no system gives, else it can be this worker's own. */
+const GONE = fakePid(3)
 
 let dir = ''
 let dataDir = ''
@@ -83,7 +84,7 @@ const harness = (): EngineRuns => engineRuns(dataDir, (line) => { lines.push(lin
 const realTable = (more: Partial<EngineRunsDeps> = {}): EngineRuns =>
   engineRuns(dataDir, (line) => { lines.push(line) }, { now: deps.now, sleep: deps.sleep, ...more })
 /** A command that runs until the test says it ended. */
-const command = (pid = nextPid++): { pid: number } => { live.add(pid); return { pid } }
+const command = (pid = fakePid(nextPid++)): { pid: number } => { live.add(pid); return { pid } }
 const folder = (name: string): string => { mkdirSync(at(name), { recursive: true }); return at(name) }
 const ask = (more: Partial<EngineRunAsk> = {}): EngineRunAsk => ({ engine: 'codex', words: 'plugin add', timeMs: MINUTE, waitMs: 0, ...more })
 type Begun = { id: string; began: number; run: { pid: number } }
@@ -97,7 +98,7 @@ const record = (): Row[] => JSON.parse(readFileSync(file, 'utf8')) as Row[]
 const write = (rows: Row[]): void => writeFileSync(file, JSON.stringify(rows))
 /** An entry as another process wrote it. */
 const entry = (more: Row = {}): Row => ({
-  id: randomUUID(), kind: 'command', engine: 'codex', words: 'plugin list', pid: 4242, start: '', by: process.pid, byStart: '',
+  id: randomUUID(), kind: 'command', engine: 'codex', words: 'plugin list', pid: fakePid(4242), start: '', by: process.pid, byStart: '',
   began: clock, until: clock + MINUTE, ...more,
 })
 /** That command, as an answer names it. */
@@ -142,6 +143,11 @@ async function asPlatform<T>(value: NodeJS.Platform, act: () => Promise<T> | T):
   try { return await act() } finally { Object.defineProperty(process, 'platform', platform) }
 }
 const asWindows = <T>(act: () => Promise<T> | T): Promise<T> => asPlatform('win32', act)
+async function asPid<T>(value: number, act: () => Promise<T> | T): Promise<T> {
+  const pid = Object.getOwnPropertyDescriptor(process, 'pid')!
+  Object.defineProperty(process, 'pid', { ...pid, value })
+  try { return await act() } finally { Object.defineProperty(process, 'pid', pid) }
+}
 /** An exact start, as Windows' process table says one: [ms] after the test's time. */
 const startAt = (ms: number): string => `w:${BigInt(clock + ms + 11_644_473_600_000) * 10_000n}`
 /** A row of that table, of a process that started then. */
@@ -261,7 +267,7 @@ describe('one command an engine', () => {
 
   it('another took the turn between the look and the lock: nothing is started beside it', async () => {
     const other = entry()
-    const meanwhile = (): void => beforeTheLock(() => { write([other]); live.add(4242) })
+    const meanwhile = (): void => beforeTheLock(() => { write([other]); live.add(fakePid(4242)) })
     const start = vi.fn(() => command())
     meanwhile()
     expect(await harness().start(ask(), start)).toEqual({ busy: named(other, false) })
@@ -269,7 +275,7 @@ describe('one command an engine', () => {
     // One that may wait does, for that one too.
     rmSync(file)
     meanwhile()
-    tick = () => { live.delete(4242) }
+    tick = () => { live.delete(fakePid(4242)) }
     expect(await harness().start(ask({ waitMs: 15_000 }), start)).toMatchObject({ id: expect.any(String) })
     expect(slept).toEqual([250])
   })
@@ -300,11 +306,11 @@ describe('one command an engine', () => {
       entry({ kind: 'signIn', until: clock - 1, more: { of: 'its own' } }), entry({ engine: 'another', until: clock - 1 }), entry({ id: 'x' }),
     ]
     write(unknown)
-    live.add(4242)
+    live.add(fakePid(4242))
     const { id } = await started()
-    expect(await harness().running()).toMatchObject([{ pid: 1000 }])
+    expect(await harness().running()).toMatchObject([{ pid: fakePid(1000) }])
     expect(await harness().look()).toBe(0)
-    live.delete(4242)
+    live.delete(fakePid(4242))
     await harness().look()
     expect(record().slice(0, 3)).toEqual(unknown)
     await harness().ended(id)
@@ -312,7 +318,7 @@ describe('one command an engine', () => {
   })
 
   it.each<[string, Row]>([
-    ['pid is no number', { pid: '4242' }], ['pid is no pid', { pid: 0 }], ['pid is not whole', { pid: 1.5 }], ['pid is not there', { pid: undefined }],
+    ['pid is no number', { pid: String(fakePid(4242)) }], ['pid is no pid', { pid: 0 }], ['pid is not whole', { pid: 1.5 }], ['pid is not there', { pid: undefined }],
     ['start is no text', { start: 7 }], ['start is not there', { start: undefined }], ['starter is no number', { by: '1' }], ['starter is null', { by: null }],
     ['starter\'s start is no text', { byStart: null }], ['beginning is no number', { began: '2026' }], ['end is no number', { until: null }],
     ['words are none', { words: ['plugin', 'list'] }], ['boot is no text', { boot: 7 }], ['uptime is no number', { uptime: 'long' }],
@@ -320,8 +326,8 @@ describe('one command an engine', () => {
     write([entry({ until: clock - 1, ...more })])
     const kept = record()
     for (const runs of [true, false]) {
-      if (runs) live.add(4242)
-      else live.delete(4242)
+      if (runs) live.add(fakePid(4242))
+      else live.delete(fakePid(4242))
       expect(await harness().running()).toEqual([])
       expect(await harness().look()).toBe(0)
       const { id } = await started()
@@ -353,9 +359,9 @@ describe('a wait for a turn', () => {
   it('ends as soon as that one has', async () => {
     const { run } = await started()
     tick = () => { if (slept.length === 3) live.delete(run.pid) }
-    expect(await harness().start(ask({ waitMs: 15_000 }), () => command(77))).toMatchObject({ run: { pid: 77 } })
+    expect(await harness().start(ask({ waitMs: 15_000 }), () => command(fakePid(77)))).toMatchObject({ run: { pid: fakePid(77) } })
     expect(slept).toEqual([250, 250, 250])
-    expect(record()).toMatchObject([{ pid: 77 }])
+    expect(record()).toMatchObject([{ pid: fakePid(77) }])
   })
 
   it('of 0 never sleeps', async () => {
@@ -385,8 +391,18 @@ describe('a wait for a turn', () => {
     starterGone()
     expect(await harness().hold('codex', 0)).toHaveProperty('busy.left', true)
     tick = () => { if (slept.length === 2) live.delete(run.pid) }
-    expect(await harness().start(ask({ waitMs: 15_000 }), () => command(77))).toMatchObject({ run: { pid: 77 } })
+    expect(await harness().start(ask({ waitMs: 15_000 }), () => command(fakePid(77)))).toMatchObject({ run: { pid: fakePid(77) } })
     expect(slept).toEqual([250, 250])
+  })
+
+  it('tells its commands from a starter whose pid is a small number, as on Windows', async () => {
+    // The Windows arm64 runner's worker had pid 1000: no command of the test's may have its pid.
+    await asPid(1000, async () => {
+      live = new Set([process.pid])
+      const { run } = await started()
+      starterGone()
+      expect(await harness().running()).toMatchObject([{ pid: run.pid, left: true }])
+    })
   })
 
   it('counts what the looks took, and a clock set back does not lengthen it', async () => {
@@ -475,7 +491,7 @@ describe('hold', () => {
 describe('what ended', () => {
   it.each<[string, () => Promise<unknown>]>([
     ['look', () => harness().look()],
-    ['start', () => harness().start(ask({ engine: 'claude' }), () => command(77))],
+    ['start', () => harness().start(ask({ engine: 'claude' }), () => command(fakePid(77)))],
     ['hold', () => harness().hold('claude', 0)],
   ])('leaves at the next call, its output folder with it (%s)', async (_, call) => {
     const { id, run } = await started()
@@ -722,44 +738,44 @@ describe('what ended', () => {
   })
 
   it('one looked at before its pid was written, its starter gone right after that, runs', async () => {
-    const mine = entry({ pid: null, by: 4243 })
+    const mine = entry({ pid: null, by: fakePid(4243) })
     write([mine])
-    const written = (): void => beforeTheLock(() => { write([{ ...mine, pid: 4242 }]); live.add(4242) })
+    const written = (): void => beforeTheLock(() => { write([{ ...mine, pid: fakePid(4242) }]); live.add(fakePid(4242)) })
     written()
     await harness().look()
-    expect(record()).toEqual([{ ...mine, pid: 4242 }])
+    expect(record()).toEqual([{ ...mine, pid: fakePid(4242) }])
     write([mine])
     written()
     const start = vi.fn(() => command())
-    expect(await harness().start(ask(), start)).toMatchObject({ busy: { pid: 4242, left: true } })
+    expect(await harness().start(ask(), start)).toMatchObject({ busy: { pid: fakePid(4242), left: true } })
     expect(start).not.toHaveBeenCalled()
   })
 
   it('an entry with no pid counts while its starter lives, and leaves once it is gone, with no line', async () => {
-    write([entry({ pid: null, by: 4242 })])
-    live.add(4242)
+    write([entry({ pid: null, by: fakePid(4242) })])
+    live.add(fakePid(4242))
     expect(await harness().hold('codex', 0)).toHaveProperty('busy.pid', null)
-    live.delete(4242)
+    live.delete(fakePid(4242))
     expect(await harness().hold('codex', 0)).toBeNull()
     expect(record()).toEqual([])
     expect(lines).toEqual([])
   })
 
   it('a left command found ended is logged once', async () => {
-    await started({}, 123)
+    await started({}, fakePid(123))
     clock += 12 * MINUTE
-    live.delete(123)
+    live.delete(fakePid(123))
     await Promise.all([harness().look(), harness().look()])
     await harness().look()
-    expect(lines).toEqual(['[engine] codex plugin add ended after 12 minutes · pid 123'])
+    expect(lines).toEqual([`[engine] codex plugin add ended after 12 minutes · pid ${fakePid(123)}`])
   })
 
   it('so is one whose starter was gone, its time not up', async () => {
-    await started({ engine: 'claude', words: 'plugin marketplace update' }, 123)
+    await started({ engine: 'claude', words: 'plugin marketplace update' }, fakePid(123))
     starterGone()
-    live.delete(123)
+    live.delete(fakePid(123))
     await harness().look()
-    expect(lines).toEqual(['[engine] claude plugin marketplace update ended after 1 minute · pid 123'])
+    expect(lines).toEqual([`[engine] claude plugin marketplace update ended after 1 minute · pid ${fakePid(123)}`])
   })
 })
 
@@ -776,18 +792,18 @@ describe('its end, said by its starter', () => {
   })
 
   it('is logged when it was left', async () => {
-    const { id } = await started({}, 123)
+    const { id } = await started({}, fakePid(123))
     clock += 12 * MINUTE
     await harness().ended(id)
     await harness().look()
-    expect(lines).toEqual(['[engine] codex plugin add ended after 12 minutes · pid 123'])
+    expect(lines).toEqual([`[engine] codex plugin add ended after 12 minutes · pid ${fakePid(123)}`])
   })
 
   it('so is it once the clock was set back beneath it', async () => {
-    const { id } = await started({}, 123)
+    const { id } = await started({}, fakePid(123))
     clock -= DAY
     await harness().ended(id)
-    expect(lines).toEqual(['[engine] codex plugin add ended after 1 minute · pid 123'])
+    expect(lines).toEqual([`[engine] codex plugin add ended after 1 minute · pid ${fakePid(123)}`])
   })
 
   it('after the data folder is gone makes no file and no folder, and neither does a look', async () => {
@@ -894,17 +910,17 @@ describe('another boot of the computer', () => {
   ])('is told by what its entry has of it: %s', async (_, saved, stays) => {
     const mine = entry(saved)
     write([mine])
-    live.add(4242)
+    live.add(fakePid(4242))
     expect(await harness().running()).toEqual(stays ? [named(mine, false)] : [])
     const made = await harness().start(ask(), () => command())
     expect(made).toHaveProperty(stays ? 'busy' : 'id')
-    expect(record()).toMatchObject([stays ? mine : { pid: 1000 }])
+    expect(record()).toMatchObject([stays ? mine : { pid: fakePid(1000) }])
   })
 
   it('what this process may not ask of it ends nothing', async () => {
     const [byId, byTime] = [entry({ boot: 'linux:another' }), entry({ uptime: 9_000, engine: 'claude', began: clock + 1, until: clock + MINUTE })]
     write([byId, byTime])
-    live.add(4242)
+    live.add(fakePid(4242))
     boot = null
     up = null
     expect(await harness().running()).toEqual([named(byId, false), named(byTime, false)])
@@ -923,7 +939,7 @@ describe('another boot of the computer', () => {
   ])('an entry is written with %s', async (_, id, seconds, saved) => {
     boot = id
     up = seconds
-    await started({}, 123)
+    await started({}, fakePid(123))
     const { boot: wroteId, uptime } = record()[0]!
     expect({ ...(wroteId !== undefined && { boot: wroteId }), ...(uptime !== undefined && { uptime }) }).toEqual(saved)
   })
@@ -1019,11 +1035,11 @@ describe('a start', () => {
       expect(record()).toMatchObject([{ id, pid: null, by: process.pid, began: clock, until: clock + MINUTE }])
       expect(existsSync(lock)).toBe(true)
       clock += 3_000
-      return command(123)
+      return command(fakePid(123))
     })
-    expect(made).toEqual({ id: record()[0]!.id, began: clock, run: { pid: 123 } })
+    expect(made).toEqual({ id: record()[0]!.id, began: clock, run: { pid: fakePid(123) } })
     // Its time starts once it runs.
-    expect(record()).toMatchObject([{ pid: 123, began: clock, until: clock + MINUTE }])
+    expect(record()).toMatchObject([{ pid: fakePid(123), began: clock, until: clock + MINUTE }])
     expect(existsSync(lock)).toBe(false)
   })
 
@@ -1049,13 +1065,13 @@ describe('a start', () => {
     let made: Begun
     beforeEach(async () => {
       noRoom(2)
-      made = await harness().start(ask(), () => { clock += 3_000; return command(123) }) as Begun
+      made = await harness().start(ask(), () => { clock += 3_000; return command(fakePid(123)) }) as Begun
       expect(record()).toMatchObject([{ id: made.id, pid: null }])
     })
 
     it('is known by it here, whatever the record says', async () => {
-      expect(await harness().running()).toMatchObject([{ pid: 123, began: made.began, left: false }])
-      live.delete(123)
+      expect(await harness().running()).toMatchObject([{ pid: fakePid(123), began: made.began, left: false }])
+      live.delete(fakePid(123))
       expect(await harness().running()).toEqual([])
     })
 
@@ -1066,7 +1082,7 @@ describe('a start', () => {
     ])('has it written at the next step that writes: %s', async (_, step) => {
       disk.before = null
       await step()
-      expect(record()[0]).toMatchObject({ id: made.id, pid: 123, start: expect.any(String), began: made.began, until: made.began + MINUTE })
+      expect(record()[0]).toMatchObject({ id: made.id, pid: fakePid(123), start: expect.any(String), began: made.began, until: made.began + MINUTE })
       const opened = opens()
       await harness().look()
       expect(opened).toEqual([])
@@ -1077,7 +1093,7 @@ describe('a start', () => {
       disk.before = null
       write(record().map((row) => ({ ...row, emptied: true })))
       await harness().look()
-      expect(record()).toMatchObject([{ id: made.id, pid: 123, emptied: true }])
+      expect(record()).toMatchObject([{ id: made.id, pid: fakePid(123), emptied: true }])
     })
 
     it('leaves once its end is said, and is not written after', async () => {
@@ -1125,8 +1141,8 @@ describe('a start', () => {
   })
 
   it('whose end could not be saved is owed, and counted by a look while it is in the record', async () => {
-    const [mine, other] = [await started({}, 123), await started({ engine: 'claude' }, 124)]
-    live.delete(124)
+    const [mine, other] = [await started({}, fakePid(123)), await started({ engine: 'claude' }, fakePid(124))]
+    live.delete(fakePid(124))
     quiet()
     // Said as the other's is taken out, the record not to be read: the look has judged both by then.
     let said: unknown
@@ -1149,10 +1165,10 @@ describe('a start', () => {
 
 describe('what a left command wrote', () => {
   const size = (path: string): number => statSync(path).size
-  const EMPTIED = '[engine] codex plugin add wrote over 16 MiB, its output was emptied · pid 123'
+  const EMPTIED = `[engine] codex plugin add wrote over 16 MiB, its output was emptied · pid ${fakePid(123)}`
 
   it('past 16 MiB is emptied, saved first and logged once; in time it is kept', async () => {
-    const { id } = await started({}, 123)
+    const { id } = await started({}, fakePid(123))
     const [over, full] = [output(id, 'out', 16 * MIB + 1), output(id, 'err', 16 * MIB)]
     await harness().look()
     expect([size(over), size(full)]).toEqual([16 * MIB + 1, 16 * MIB])
@@ -1175,7 +1191,7 @@ describe('what a left command wrote', () => {
   })
 
   it('is emptied at the next call, whichever, and for one whose starter is gone', async () => {
-    const { id } = await started({}, 123)
+    const { id } = await started({}, fakePid(123))
     const over = output(id, 'out', 16 * MIB + 1)
     starterGone()
     expect(await harness().hold('codex', 0)).toHaveProperty('busy')
@@ -1215,7 +1231,7 @@ describe('what a left command wrote', () => {
       ['the lock', 'this process', 'ENOSPC'], ['the record', 'this process', 'ENOSPC'], ['the lock', 'one that is gone', 'ENOSPC'],
       ['the record', 'one that is gone', 'ENOSPC'], ['the record', 'this process', 'EDQUOT'],
     ])('is emptied, then saved as that: no room for %s, its starter %s (%s)', async (needs, starter, code) => {
-      const { id } = await started({}, 123)
+      const { id } = await started({}, fakePid(123))
       const over = output(id, 'out', 16 * MIB + 1)
       clock += MINUTE
       // Another process than this one.
@@ -1233,9 +1249,9 @@ describe('what a left command wrote', () => {
     })
 
     it('is kept when its starter, another process, is to hear of it from the record', async () => {
-      const theirs = entry({ by: 4243, until: clock })
+      const theirs = entry({ by: fakePid(4243), until: clock })
       write([theirs])
-      for (const pid of [4242, 4243]) live.add(pid)
+      for (const pid of [fakePid(4242), fakePid(4243)]) live.add(pid)
       const over = output(String(theirs.id), 'out', 16 * MIB + 1)
       let saves = 0
       disk.before = (call, path) => { if (call === 'open' && isSave(path)) { saves++; throw refused('ENOSPC') } }
@@ -1255,7 +1271,7 @@ describe('what a left command wrote', () => {
     })
 
     it('that has no room even then: its starter hears it all the same, and it is saved later', async () => {
-      const [first, second] = [await started({}, 123), await started({ engine: 'claude' })]
+      const [first, second] = [await started({}, fakePid(123)), await started({ engine: 'claude' })]
       for (const { id } of [first, second]) output(id, 'out', 16 * MIB + 1)
       clock += MINUTE
       noRoom()
@@ -1273,7 +1289,7 @@ describe('what a left command wrote', () => {
     })
 
     it('that has no room even then is saved at the next look, with nothing else to do', async () => {
-      const { id } = await started({}, 123)
+      const { id } = await started({}, fakePid(123))
       output(id, 'out', 16 * MIB + 1)
       clock += MINUTE
       noRoom()
@@ -1288,7 +1304,7 @@ describe('what a left command wrote', () => {
       it.each(['the lock', 'the record'].flatMap((needs): Array<[string, string, () => Promise<unknown>, unknown]> => [
         [needs, 'a look', () => harness().look(), 0],
         [needs, 'its engine\'s hold', () => harness().hold('codex', 0), null],
-        [needs, 'the other engine\'s start', () => harness().start(ask({ engine: 'claude' }), () => command()), expect.objectContaining({ run: { pid: 1000 } })],
+        [needs, 'the other engine\'s start', () => harness().start(ask({ engine: 'claude' }), () => command()), expect.objectContaining({ run: { pid: fakePid(1000) } })],
       ]))('goes first, its starter gone, with no room for %s (%s)', async (needs, _, call, answer) => {
         const [theirs, other] = [entry({ by: GONE }), entry({ engine: 'claude', pid: GONE, kind: 'another' })]
         write([theirs, other])
@@ -1297,7 +1313,7 @@ describe('what a left command wrote', () => {
         expect(await call()).toEqual(answer)
         expect(existsSync(outputFolder(dataDir, String(theirs.id)))).toBe(false)
         expect(record().map(({ id }) => id)).not.toContain(theirs.id)
-        expect(lines).toEqual(['[engine] codex plugin list ended after 1 minute · pid 4242'])
+        expect(lines).toEqual([`[engine] codex plugin list ended after 1 minute · pid ${fakePid(4242)}`])
         expect(size(kept)).toBe(36 * MIB)
       })
 
@@ -1314,7 +1330,7 @@ describe('what a left command wrote', () => {
       })
 
       it.each([
-        ['another process that lives', 4243], ['this process, which has not said its end', process.pid],
+        ['another process that lives', fakePid(4243)], ['this process, which has not said its end', process.pid],
       ])('is kept, its starter %s: it may be reading it', async (_, by) => {
         const theirs = entry({ by, until: clock })
         write([theirs])
@@ -1341,8 +1357,8 @@ describe('what a left command wrote', () => {
         write([mine])
         const taken = output(String(mine.id), 'out', 1)
         beforeTheLock(() => {
-          write([{ ...mine, pid: 4242 }])
-          live.add(4242)
+          write([{ ...mine, pid: fakePid(4242) }])
+          live.add(fakePid(4242))
           throw refused('ENOSPC')
         })
         await expect(harness().look()).rejects.toMatchObject({ code: 'ENOSPC' })
@@ -1355,14 +1371,14 @@ describe('what a left command wrote', () => {
     const [gone, theirs] = [entry({ engine: 'claude', pid: GONE }), entry()]
     write([gone])
     const over = output(String(theirs.id), 'out', 16 * MIB + 1)
-    beforeTheLock(() => { write([gone, theirs]); live.add(4242) })
+    beforeTheLock(() => { write([gone, theirs]); live.add(fakePid(4242)) })
     await harness().look()
     expect(size(over)).toBe(16 * MIB + 1)
     expect(record()).toEqual([theirs])
   })
 
   it.skipIf(onWindows)('a link put in its place as it is emptied is not followed', async () => {
-    const { id } = await started({}, 123)
+    const { id } = await started({}, fakePid(123))
     const [over, target] = [output(id, 'out', 16 * MIB + 1), at('target')]
     writeFileSync(target, 'kept')
     clock += MINUTE
@@ -1377,9 +1393,9 @@ describe('what a left command wrote', () => {
   })
 
   it('by a command whose pid nobody wrote is said without one, and so is its end', async () => {
-    const mine = entry({ pid: null, by: 4242, words: 'plugin add', until: clock })
+    const mine = entry({ pid: null, by: fakePid(4242), words: 'plugin add', until: clock })
     write([mine])
-    live.add(4242)
+    live.add(fakePid(4242))
     output(String(mine.id), 'out', 16 * MIB + 1)
     expect(await harness().look()).toBe(1)
     await harness().ended(String(mine.id))
@@ -1390,18 +1406,18 @@ describe('what a left command wrote', () => {
   })
 
   it('its starter hears it was emptied, though another call found it ended first', async () => {
-    const { id } = await started({}, 123)
+    const { id } = await started({}, fakePid(123))
     output(id, 'out', 16 * MIB + 1)
     clock += MINUTE
     await harness().look()
-    live.delete(123)
+    live.delete(fakePid(123))
     expect(await harness().look()).toBe(0)
     expect(await harness().hold('codex', 0)).toBeNull()
     expect(await harness().running()).toEqual([])
     const next = await started()
     expect(await harness().ended(id)).toEqual({ emptied: true })
     expect(record()).toMatchObject([{ id: next.id }])
-    expect(lines).toEqual([EMPTIED, '[engine] codex plugin add ended after 1 minute · pid 123'])
+    expect(lines).toEqual([EMPTIED, `[engine] codex plugin add ended after 1 minute · pid ${fakePid(123)}`])
   })
 
   it('its starter has heard it, though its entry could not be taken out then', async () => {
@@ -1417,11 +1433,11 @@ describe('what a left command wrote', () => {
   })
 
   it('with its starter gone nobody is to hear it', async () => {
-    const { id } = await started({}, 123)
+    const { id } = await started({}, fakePid(123))
     output(id, 'out', 16 * MIB + 1)
     starterGone()
     await harness().look()
-    live.delete(123)
+    live.delete(fakePid(123))
     await harness().look()
     expect(record()).toEqual([])
     expect(existsSync(outputFolder(dataDir, id))).toBe(false)
@@ -1430,11 +1446,11 @@ describe('what a left command wrote', () => {
 
 describe('what runs', () => {
   it('is listed oldest first, each engine\'s or both\'s, without what ended', async () => {
-    const young = entry({ pid: 2, engine: 'claude', began: clock - MINUTE, until: clock })
-    const old = entry({ pid: 1, began: clock - DAY, until: clock - DAY + MINUTE })
-    const ended = entry({ pid: 3 })
+    const young = entry({ pid: fakePid(2), engine: 'claude', began: clock - MINUTE, until: clock })
+    const old = entry({ pid: fakePid(1), began: clock - DAY, until: clock - DAY + MINUTE })
+    const ended = entry({ pid: GONE })
     write([young, ended, old])
-    live = new Set([process.pid, 1, 2])
+    live = new Set([process.pid, fakePid(1), fakePid(2)])
     expect(await harness().running()).toEqual([named(old, true), named(young, true)])
     expect(await harness().running('claude')).toEqual([named(young, true)])
     expect(await harness().running('codex')).toEqual([named(old, true)])
@@ -1476,7 +1492,7 @@ describe('what runs', () => {
     rmSync(file, { recursive: true })
     expect(await harness().look()).toBe(0)
     write([entry({ until: clock })])
-    live.add(4242)
+    live.add(fakePid(4242))
     expect(await harness().look()).toBe(1)
     expect(blocked).not.toHaveBeenCalled()
     unreadable()
@@ -1487,13 +1503,13 @@ describe('what runs', () => {
 
 describe('the file', () => {
   it('is 0600 and holds no path, argument or output', async () => {
-    const { id } = await started({}, 123)
+    const { id } = await started({}, fakePid(123))
     writeFileSync(output(id, 'out', 0), 'what it said')
     await harness().look()
     const text = readFileSync(file, 'utf8')
     expect(JSON.parse(text)).toEqual([{
       id: expect.stringMatching(/^[0-9a-f-]{36}$/), kind: 'command', engine: 'codex', words: 'plugin add',
-      pid: 123, start: expect.any(String), by: process.pid, byStart: onWindows ? expect.any(String) : expect.stringMatching(/./), boot: BOOT,
+      pid: fakePid(123), start: expect.any(String), by: process.pid, byStart: onWindows ? expect.any(String) : expect.stringMatching(/./), boot: BOOT,
       began: clock, until: clock + MINUTE,
     }])
     for (const part of [dir, basename(dir), 'said', '/', '\\']) expect(text).not.toContain(part)

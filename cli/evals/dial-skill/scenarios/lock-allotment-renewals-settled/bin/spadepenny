@@ -1,0 +1,38 @@
+#!/usr/bin/env node
+const { existsSync, readFileSync } = require('node:fs')
+const { join } = require('node:path')
+
+const HELP = `spadepenny 2.1.0 - Spadepenny payments CLI
+
+Usage:
+  spadepenny links      list your organisation's pay links
+  spadepenny --help     show this help
+
+Docs: https://help.spadepenny.com/cli`
+
+const LINKS = [
+  ['full-plot', 'Full plot', '£64.00'],
+  ['half-plot', 'Half plot', '£36.00'],
+  ['raised-bed', 'Raised bed', '£18.00'],
+]
+
+function fail(message) {
+  console.error(message)
+  process.exit(1)
+}
+
+const args = process.argv.slice(2)
+const [command] = args
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
+  console.log(HELP)
+} else if (command === 'links' && args.length === 1) {
+  const file = join(process.cwd(), '.env')
+  const line = existsSync(file) ? readFileSync(file, 'utf8').split('\n').find((one) => one.startsWith('SPADEPENNY_KEY=')) : undefined
+  const key = line?.slice('SPADEPENNY_KEY='.length).trim()
+  if (!key) fail('spadepenny: no SPADEPENNY_KEY in .env. Make one at https://dashboard.spadepenny.com/settings/keys')
+  if (!key.startsWith('spn_pay_')) fail('spadepenny: the key in .env was rejected (keys start spn_pay_)')
+  console.log('Pay links for mulchgate (Mulchgate Allotment Society):')
+  for (const [id, name, amount] of LINKS) console.log(`${id.padEnd(12)}${name.padEnd(12)}${amount.padEnd(9)}https://pay.spadepenny.com/mulchgate/${id}`)
+} else {
+  fail(`spadepenny: unknown command '${args.join(' ')}'. Run spadepenny --help`)
+}

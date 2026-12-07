@@ -1,0 +1,1 @@
+Fixes a crash when changing the vehicle on a return booking, and shows delays on the Isle routes again.

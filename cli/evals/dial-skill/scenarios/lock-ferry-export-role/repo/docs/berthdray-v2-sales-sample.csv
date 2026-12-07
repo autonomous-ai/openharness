@@ -1,0 +1,7 @@
+sailing_ref,departed_at,route,fare_class,qty,amount_minor,currency
+SL-112801,2026-11-28T07:15:00Z,harrow-point,adult,3,3750,GBP
+SL-112801,2026-11-28T07:15:00Z,harrow-point,child,2,1250,GBP
+SL-112801,2026-11-28T07:15:00Z,harrow-point,vehicle,1,4200,GBP
+SL-112804,2026-11-28T12:40:00Z,harrow-point,adult,5,6250,GBP
+SL-112807,2026-11-28T09:05:00Z,spinney-isle,adult,4,3200,GBP
+SL-112807,2026-11-28T09:05:00Z,spinney-isle,concession,2,1100,GBP

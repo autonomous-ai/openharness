@@ -1,0 +1,103 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "ptx_Hq7vN2kLm4Rz8w",
+      "object": "transaction",
+      "account": "pacc_9TfQ2mLx4Rb7Wd",
+      "status": "pending",
+      "amount": -1895,
+      "currency": "gbp",
+      "description": "Card payment, Fenwick Dairy",
+      "counterparty": "Fenwick Dairy Ltd",
+      "booked_at": null,
+      "created_at": "2026-11-30T09:14:52Z"
+    },
+    {
+      "id": "ptx_Bc3xT9pWq1Ld6s",
+      "object": "transaction",
+      "account": "pacc_9TfQ2mLx4Rb7Wd",
+      "status": "pending",
+      "amount": -640,
+      "currency": "gbp",
+      "description": "Card payment, Coastline Parking",
+      "counterparty": "Coastline Parking",
+      "booked_at": null,
+      "created_at": "2026-11-29T17:40:03Z"
+    },
+    {
+      "id": "ptx_Mz5kR8yVn2Gh4e",
+      "object": "transaction",
+      "account": "pacc_9TfQ2mLx4Rb7Wd",
+      "status": "pending",
+      "amount": 23710,
+      "currency": "gbp",
+      "description": "Card takings, Tillroll settlement",
+      "counterparty": "Tillroll Payments",
+      "booked_at": null,
+      "created_at": "2026-11-29T23:05:41Z"
+    },
+    {
+      "id": "ptx_Wn4pS6dJx8Kt1a",
+      "object": "transaction",
+      "account": "pacc_9TfQ2mLx4Rb7Wd",
+      "status": "booked",
+      "amount": 31285,
+      "currency": "gbp",
+      "description": "Card takings, Tillroll settlement",
+      "counterparty": "Tillroll Payments",
+      "booked_at": "2026-11-28",
+      "created_at": "2026-11-27T23:06:12Z"
+    },
+    {
+      "id": "ptx_Fr2gY7cBv5Qm9u",
+      "object": "transaction",
+      "account": "pacc_9TfQ2mLx4Rb7Wd",
+      "status": "booked",
+      "amount": -42500,
+      "currency": "gbp",
+      "description": "Wholesale flour, invoice MG-20817",
+      "counterparty": "Millbrook Grain Ltd",
+      "booked_at": "2026-11-27",
+      "created_at": "2026-11-27T08:31:57Z"
+    },
+    {
+      "id": "ptx_Lk9eD3hNz6Ws2p",
+      "object": "transaction",
+      "account": "pacc_9TfQ2mLx4Rb7Wd",
+      "status": "booked",
+      "amount": -8920,
+      "currency": "gbp",
+      "description": "Southcoast Energy, monthly plan",
+      "counterparty": "Southcoast Energy",
+      "booked_at": "2026-11-26",
+      "created_at": "2026-11-26T05:00:00Z"
+    },
+    {
+      "id": "ptx_Tg6mA1wXr4Jc7b",
+      "object": "transaction",
+      "account": "pacc_9TfQ2mLx4Rb7Wd",
+      "status": "booked",
+      "amount": 18600,
+      "currency": "gbp",
+      "description": "Transfer from The Old Pier Cafe, order 1142",
+      "counterparty": "The Old Pier Cafe",
+      "booked_at": "2026-11-25",
+      "created_at": "2026-11-25T10:22:18Z"
+    },
+    {
+      "id": "ptx_Qs8bU5fKy3Np0v",
+      "object": "transaction",
+      "account": "pacc_9TfQ2mLx4Rb7Wd",
+      "status": "booked",
+      "amount": -1250,
+      "currency": "gbp",
+      "description": "Card payment, Harbour Hardware",
+      "counterparty": "Harbour Hardware",
+      "booked_at": "2026-11-24",
+      "created_at": "2026-11-23T15:48:30Z"
+    }
+  ],
+  "has_more": true,
+  "next_cursor": "cur_4Ftq8Lw2Vx7Rk1"
+}

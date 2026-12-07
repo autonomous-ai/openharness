@@ -1,0 +1,13 @@
+{
+  "name": "marlpitch-search",
+  "version": "2.8.1",
+  "private": true,
+  "description": "Search for marlpitch.io: matching and ranking second-hand furniture listings",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

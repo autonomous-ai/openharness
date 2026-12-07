@@ -4,9 +4,11 @@
  * Where Windows differs, and why:
  * - The app is named by its bundle id, as on macOS, not by a window class, as on Linux: a Windows window is found by the
  *   program that owns it, which `harness-pty raise --exe` matches by image name (pty/src/raise.rs).
- * - A terminal of no listed app (Windows Terminal, Alacritty) holding an agent's herdr client is raised by its process,
- *   `harness-pty raise --pid`: herdr's lookup found that process (herdrOuter.ts), and no bundle names it
- *   (docs/plans/2026-11-25-dial-herdr-windows-app-design.md).
+ * - Windows Terminal and Alacritty, which set no TERM_PROGRAM, are raised by their programs too: the hook names them by
+ *   their own variables (notify.mjs lookUpWindowsApp, WT_SESSION and ALACRITTY_LOG). A terminal holding an agent's herdr
+ *   client is raised by its process, `harness-pty raise --pid`: herdr's lookup found that process (herdrOuter.ts), and a
+ *   pane's own variables are herdr's first client's, so its hint's bundle is never taken (observed.ts placeApp,
+ *   docs/plans/2026-11-25-dial-herdr-windows-app-design.md).
  * - A `refused` raise is a tap done: Windows gives the foreground only to a process with foreground rights, and a tap
  *   arrives over serial, which Windows does not count as input. Its documented answer is the taskbar flash.
  * - Harness Desktop is started through its own launcher, never raised: a running Desktop takes a second launch over and
@@ -16,7 +18,7 @@
  */
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import { APP_BUNDLES } from './hostDetect.js'
+import { APP_BUNDLES, WINDOWS_TERMINAL_BUNDLE } from './hostDetect.js'
 import { RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
 
 /** What the helper answers for a raise: the window came, Windows flashed its taskbar button instead, or no window. */
@@ -35,6 +37,7 @@ export const WINDOWS_APPS: Readonly<Record<string, string>> = {
   [APP_BUNDLES.wezterm]: 'wezterm-gui.exe',
   [APP_BUNDLES.warp]: 'warp.exe',
   'org.alacritty': 'alacritty.exe',
+  [WINDOWS_TERMINAL_BUNDLE]: 'WindowsTerminal.exe',
   [APP_BUNDLES.claude]: 'Claude.exe',
   [APP_BUNDLES.codex]: 'ChatGPT.exe',
 }

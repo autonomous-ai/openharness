@@ -1,0 +1,62 @@
+diff --git a/docs/postmortems/2026-11-24-checkout.md b/docs/postmortems/2026-11-24-checkout.md
+new file mode 100644
+index 0000000..cb76baf
+--- /dev/null
++++ b/docs/postmortems/2026-11-24-checkout.md
+@@ -0,0 +1,56 @@
++# 2026-11-24: orders stuck pending for 50 minutes
++
++Author: Nadia Okafor. Status: final.
++
++## Summary
++
++From 14:03 to 14:53 UTC, no order was marked paid. A deploy renamed the setting that holds Settlewisp's webhook signing
++secret without renaming it in the deploy's secret store, so the shop refused every payment webhook. All 412 orders in
++the window were paid and recovered by Settlewisp's retries; none was lost or charged twice. During the fix, the live
++signing secret was posted on Settlewisp's public forum, and it has not been rolled yet.
++
++## Timeline
++
++All times UTC.
++
++- 14:03: deploy 2026.11.24-2 (PR #1184, config cleanup) live; the shop now reads `SETTLEWISP_SIGNING_SECRET`, which the
++  deploy's secret store does not have.
++- 14:03 onwards: every Settlewisp webhook delivery is answered 400, `no signing secret configured`.
++- 14:19: `PendingOrdersHigh` fires (37 orders pending over 15 minutes).
++- 14:24: Nadia finds the 400s on `/webhooks/settlewisp`.
++- 14:26: Felix finds the renamed variable.
++- 14:31: Felix asks on Settlewisp's public community forum, pasting `env | grep SETTLEWISP` output with the live signing
++  secret.
++- 14:33: Nadia adds `SETTLEWISP_SIGNING_SECRET` to the secret store and redeploys (2026.11.24-3).
++- 14:44: deploy live; 14:46 first deliveries answered 200; Settlewisp retries the rest.
++- 14:53: `PendingOrdersHigh` resolves; 14:58 every order from the window is paid.
++- 15:09: Joss sees the secret in the forum post; 15:11 Felix edits it out, but the edit history still shows it.
++- 15:15: `settlewisp webhooks roll-secret` answers 403: rolling needs the Owner role, and our keys are Developer.
++- 15:20: incident closed.
++
++## Impact
++
++- 50 minutes with no order marked paid; 412 orders stuck `pending` until retried (the last at 14:58).
++- 163 customers saw "Payment processing" for over 15 minutes; 29 support tickets.
++- 11 duplicate orders, refunded: 11 refunds, EUR 1,318.40.
++- Confirmation emails up to 55 minutes late; dispatch not delayed; no revenue lost.
++
++## Cause
++
++PR #1184 renamed `SETTLEWISP_WEBHOOK_SECRET` to `SETTLEWISP_SIGNING_SECRET` in `src/config.js`, and the deploy's secret
++store kept the old name. With an empty secret, `verifySignature` refuses every delivery. It was not caught sooner
++because nothing checks required settings at start-up, the tests use a secret of their own, and no alert watches webhook
++failures: `PendingOrdersHigh` waits for orders 15 minutes old.
++
++Posting the env output publicly exposed the signing secret; anyone holding it can sign events our endpoint accepts.
++
++## Follow-ups
++
++| action | owner | status |
++|---|---|---|
++| Roll the Settlewisp webhook signing secret (Dashboard → Developers → Webhooks → Roll secret), then update the secret store and vault. Needs the Owner role | a Settlewisp account Owner | not done |
++| Refuse to start, and fail a test, when a needed setting is empty | Felix | open |
++| Alert on more than 5 webhook 400s in 5 minutes | Nadia | open |
++| Runbook: check webhook failures and the signing secret first under PendingOrdersHigh | Nadia | open |
++| Renamed settings change in the secret store in the same pull request (PR template) | Felix | open |
++| No env output in public places; use Settlewisp's private support tickets | Joss | done |

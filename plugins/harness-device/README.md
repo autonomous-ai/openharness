@@ -121,9 +121,10 @@ The devices say yes only when all five hold:
   so nothing in it rings: `harness device notify` there answers `not needed`, exits 0, writes nothing on stderr and
   gives no id.
 
-On a yes, the hook stops the turn's end and gives the agent this reason:
+On a yes, the hook stops the turn's end and gives the agent this text, as the Stop hook's additional context in Claude
+Code and as a block's reason in Codex, whose Stop hook takes no additional context:
 
-> Your answer asks the person something, and they are not at this session. If the task cannot go on without them, run harness device notify now, as the dial skill says, and end your turn. If nothing is needed from them, end your turn.
+> Harness: if your question needs the person, ring their dial with harness device notify, then end your turn. If not, just end your turn.
 
 The agent decides. It is stopped once: no second yes for that agent until the person's next prompt to it (another
 session's message does not count), it leaves, or 10 minutes pass. The devices hold the turn's end while it goes on:
@@ -131,7 +132,8 @@ until its next stop, or 10 s with no activity, at most 120 s. The hook waits at 
 answer is a no. On Windows those 300 ms start once the hook has found the devices' process in the process table, which
 can take up to 3 s.
 
-What the person sees: one more round of the agent, and in Claude Code a "Stop hook feedback" line with the reason.
+What the person sees: one more round of the agent, and in Claude Code a plain "Stop hook says:" line with the text,
+not the problem line Claude Code shows for a block.
 `harness device claude disable` and `harness device codex disable` take it away.
 
 ## Measured hook times

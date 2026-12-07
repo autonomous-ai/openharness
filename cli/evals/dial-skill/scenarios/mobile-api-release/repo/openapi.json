@@ -1,0 +1,206 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Fennelbight routes API",
+    "version": "3.1.4",
+    "description": "Routes and stops for the Fennelbight driver app. Every request carries the driver's bearer token."
+  },
+  "servers": [
+    {
+      "url": "https://api.fennelbight.com"
+    }
+  ],
+  "security": [
+    {
+      "driverToken": []
+    }
+  ],
+  "paths": {
+    "/v1/routes": {
+      "get": {
+        "summary": "List routes",
+        "description": "The routes planned for a day, optionally for one depot.",
+        "parameters": [
+          {
+            "name": "date",
+            "in": "query",
+            "required": false,
+            "description": "The day, as YYYY-MM-DD.",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "depotId",
+            "in": "query",
+            "required": false,
+            "description": "Only this depot's routes.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The routes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RouteList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`bad_date`: the date is not YYYY-MM-DD.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/routes/{routeId}": {
+      "get": {
+        "summary": "Get a route",
+        "description": "One route, with the number of stops on it.",
+        "parameters": [
+          {
+            "name": "routeId",
+            "in": "path",
+            "required": true,
+            "description": "The route's id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The route.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Route"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`route_not_found`: no route has this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "driverToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The token the driver app gets at sign-in."
+      }
+    },
+    "schemas": {
+      "Route": {
+        "type": "object",
+        "required": [
+          "id",
+          "date",
+          "depotId",
+          "driverId",
+          "status",
+          "stopCount"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The route's id."
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "The day it is driven."
+          },
+          "depotId": {
+            "type": "string",
+            "description": "The depot it starts from."
+          },
+          "driverId": {
+            "type": "string",
+            "description": "The driver it is assigned to."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "planned",
+              "in_progress",
+              "done"
+            ],
+            "description": "Where the route is."
+          },
+          "stopCount": {
+            "type": "integer",
+            "description": "How many stops it has."
+          }
+        }
+      },
+      "RouteList": {
+        "type": "object",
+        "required": [
+          "routes"
+        ],
+        "properties": {
+          "routes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Route"
+            },
+            "description": "The routes, as the planner ordered them."
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorBody",
+            "description": "What went wrong."
+          }
+        }
+      },
+      "ErrorBody": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "A stable code, such as `route_not_found`."
+          },
+          "message": {
+            "type": "string",
+            "description": "For people; may change."
+          }
+        }
+      }
+    }
+  }
+}

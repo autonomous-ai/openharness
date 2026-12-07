@@ -1,0 +1,34 @@
+diff --git a/content/cfp.md b/content/cfp.md
+index 233de9c..c1a6191 100644
+--- a/content/cfp.md
++++ b/content/cfp.md
+@@ -14,9 +14,9 @@ alumni.
+ 
+ ## Dates
+ 
+-- **Call opens:** TBA
+-- **Call closes:** TBA
+-- **Speakers hear back by:** TBA
++- **Call opens:** Monday 7 December 2026, 09:00 CET
++- **Call closes:** Sunday 31 January 2027, 23:59 CET
++- **Speakers hear back by:** Friday 26 February 2027, 18:00 CET
+ 
+ Proposals are reviewed anonymously by the program committee. Speakers get a free ticket, travel within Europe and two
+ nights at the conference hotel.
+diff --git a/speakerholm.yml b/speakerholm.yml
+index 82950a6..2e09ba6 100644
+--- a/speakerholm.yml
++++ b/speakerholm.yml
+@@ -5,9 +5,9 @@ timezone: Europe/Amsterdam
+ contact: program@hazelwhin.com
+ 
+ cfp:
+-  opens_at: TBA
+-  closes_at: TBA
+-  decisions_by: TBA
++  opens_at: 2026-12-07T09:00:00+01:00
++  closes_at: 2027-01-31T23:59:00+01:00
++  decisions_by: 2027-02-26T18:00:00+01:00
+   review: anonymous
+   formats:
+     - id: talk

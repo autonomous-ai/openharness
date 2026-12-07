@@ -7,7 +7,7 @@
 //    window does not slow this side down — the dial's ring overflows and the bytes are gone with no error.
 import { describe, expect, it, vi } from 'vitest'
 
-import { CIRCLE_OTA_KEY, FW_MAX_RESENDS, FW_SLICE_BYTES, FW_WINDOW_BYTES, FirmwareTransfer, PRO_OTA_KEY, otaKeyFor, otaKeyForBoard, shouldOffer } from './fwPush.js'
+import { CIRCLE_OTA_KEY, FW_MAX_RESENDS, FW_SLICE_BYTES, FW_WINDOW_BYTES, FirmwareTransfer, MAX_OTA_KEY, PRO_OTA_KEY, isP4Board, otaKeyFor, otaKeyForBoard, shouldOffer } from './fwPush.js'
 
 describe('shouldOffer', () => {
   it('offers a strictly newer release', () => {
@@ -243,6 +243,23 @@ describe('which firmware a board may be offered', () => {
     expect(otaKeyFor('harness-pro', undefined, undefined)).toBeNull()
   })
 
+  it('max with ota v1 is offered the harness-max entry', () => {
+    expect(otaKeyFor('harness-max', 'max', 'v1')).toBe(MAX_OTA_KEY)
+    expect(MAX_OTA_KEY).toBe('harness-max')
+  })
+
+  it('max without ota is not offered', () => {
+    expect(otaKeyFor('harness-max', 'max', undefined)).toBeNull()
+  })
+
+  it('the board picks the max entry, not hw', () => {
+    expect(otaKeyFor('e2e', 'max', 'v1')).toBe(MAX_OTA_KEY)
+  })
+
+  it('hw harness-max without board is not offered', () => {
+    expect(otaKeyFor('harness-max', undefined, undefined)).toBeNull()
+  })
+
   it('round choice unchanged', () => {
     expect(otaKeyFor('cst816s', undefined, undefined)).toBe(CIRCLE_OTA_KEY)
     expect(otaKeyFor(undefined, undefined, undefined)).toBe(CIRCLE_OTA_KEY)
@@ -264,5 +281,16 @@ describe('which firmware a board may be offered', () => {
     // reaching exactly the devices most in need of one.
     expect(otaKeyForBoard(undefined)).toBe(CIRCLE_OTA_KEY)
     expect(otaKeyForBoard(null)).toBe(CIRCLE_OTA_KEY)
+  })
+})
+
+describe('isP4Board', () => {
+  it('is true for the pro and the max', () => {
+    expect(isP4Board('pro')).toBe(true)
+    expect(isP4Board('max')).toBe(true)
+  })
+
+  it('is false for anything else', () => {
+    for (const board of [undefined, null, '', 'round', 'Pro']) expect(isP4Board(board)).toBe(false)
   })
 })

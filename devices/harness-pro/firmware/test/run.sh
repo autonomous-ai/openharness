@@ -31,7 +31,7 @@ python3 "$here/codex_size.py"   # Codex's on-screen size against the pre-change 
 # the cable task's code) predate the 12 KB stack and are kept: a tighter cap than the stack needs is only margin.
 # -D_DEFAULT_SOURCE: glibc hides POSIX calls (strnlen, strcasecmp) under a strict -std=c11; newlib and macOS do not.
 cflags=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}"
-        -DHT_FACE_PX=720 -I"$disp" -I"$fw/main")
+        -I"$disp" -I"$fw/main")
 objs=()
 build_obj() {   # build_obj <limit-bytes> <source>...
     local limit="$1"; shift
@@ -87,9 +87,17 @@ bash "$here/test_ph_perf.sh"
 cc "${cflags[@]}" -Wframe-larger-than=2048 -I"$fw/test/host_esp" -c -o "$out/pro_frame.o" "$disp/pro_frame.c"
 cc "${cflags[@]}" -I"$fw/test/host_esp" -o "$out/test_pro_frame" "$fw/test/test_pro_frame.c" "$out/pro_frame.o" "${objs[@]}"
 "$out/test_pro_frame"
+# pro_frame at a glass that is not square: Harness Max's 1920 x 480 and 12-row strips, its own objects (the ones above
+# are built for 720 x 720).
+wide=(-DHT_WIDTH=1920 -DHT_HEIGHT=480 -DPRO_STRIP_LINES=12 -I"$fw/test/host_esp")
+cc "${cflags[@]}" "${wide[@]}" -Wframe-larger-than=2048 -c -o "$out/pro_frame_wide.o" "$disp/pro_frame.c"
+cc "${cflags[@]}" "${wide[@]}" -o "$out/test_pro_frame_wide" "$fw/test/test_pro_frame.c" "$out/pro_frame_wide.o" \
+   "$disp/terminal.c" "$disp/pro_canvas.c" "$pod/pod_draw.c"
+"$out/test_pro_frame_wide"
 
 # pro_cable: the daemon's JSON in, pro_app_* out. Real cJSON from the ESP-IDF checkout (CI has the sparse one at
-# $IDF_PATH), a recording stub of pro_app_api.h and a stub cable_link (test_pro_cable.c).
+# $IDF_PATH), a recording stub of pro_app_api.h and a stub cable_link (test_pro_cable.c). HOST_ESP_LOG_HOOK hands the
+# cable objects' ESP_LOGI lines to the test, which reads its `session up <N> ms after host` measure.
 IDF_PATH="${IDF_PATH:-$HOME/esp/esp-idf-5.5.4}"
 cjson="$IDF_PATH/components/json/cJSON"
 if [[ ! -f "$cjson/cJSON.c" ]]; then
@@ -105,16 +113,19 @@ cable_obj() {   # cable_obj <limit-bytes> <source>...  (every frame capped at 1 
     local src o
     for src in "$@"; do
         o="$out/cable_$(basename "$src" .c).o"
-        cc "${cc_flags[@]}" -Wframe-larger-than="$limit" -c -o "$o" "$src"
+        cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -Wframe-larger-than="$limit" -c -o "$o" "$src"
         cobjs+=("$o")
     done
 }
 cable_obj 1024 "$cable/pro_cable.c" "$cable/cable_json_guard.c" "$cable/cable_features.c" "$cable/cable_machines.c" \
-               "$cable/cable_scroll.c" "$cable/cable_frame.c"
+               "$cable/cable_scroll.c" "$cable/cable_frame.c" "$cable/hello_pace.c"
 cc -std=c11 -D_DEFAULT_SOURCE -w -O1 -g -c -o "$out/cJSON.o" "$cjson/cJSON.c"
-cc "${cc_flags[@]}" -o "$out/test_pro_cable" "$here/test_pro_cable.c" "${cobjs[@]}" "$out/cJSON.o" \
+cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -o "$out/test_pro_cable" "$here/test_pro_cable.c" "${cobjs[@]}" "$out/cJSON.o" \
    -lpthread -lm
 "$out/test_pro_cable"
+# hello_pace: when the hello task greets (on a host arrival, alone, in a session), on a fake clock.
+cc "${cc_flags[@]}" -o "$out/test_hello_pace" "$here/test_hello_pace.c" "$out/cable_hello_pace.o"
+"$out/test_hello_pace"
 
 # cable_link: the reader's partial-frame timeout and counters. The test includes cable_link.c (to drive its static
 # reader step on a fake clock) with the USB driver and FreeRTOS as stubs; the file itself is also built stack-capped.
@@ -136,11 +147,30 @@ cc "${cc_flags[@]}" -I"$fw/main/sys" -o "$out/test_crash_record" "$here/test_cra
 cc "${cc_flags[@]}" -I"$fw/main/sys" -o "$out/test_wdt_pc_hook" "$here/test_wdt_pc_hook.c" "$fw/bootloader_components/wdt_pc/wdt_pc.c"
 "$out/test_wdt_pc_hook"
 
+# Board V3. axp2101: the AXP2101's chargers switched off, on a fake register file.
+cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_axp2101" "$here/test_axp2101.c" "$fw/main/board/axp2101.c"
+"$out/test_axp2101"
+# pro_button_filter.h: the side button's active level, then the debounce.
+cc "${cc_flags[@]}" -o "$out/test_pro_button" "$here/test_pro_button.c"
+"$out/test_pro_button"
+# The V3 pin map and the board table.
+cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_board_v3" "$here/test_board_v3.c" "$fw/main/board/board_pro.c"
+"$out/test_board_v3"
+# power_pro.c: the pins it touches (never GPIO1 as an output) and the chargers off through the real I2C adapter.
+cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_power_pins" "$here/test_power_pins.c" \
+   "$fw/main/board/power_pro.c" "$fw/main/board/axp2101.c"
+"$out/test_power_pins"
+# c5_hold: the bootloader hook that holds the ESP32-C5 in reset, on recording pad stubs.
+cc "${cc_flags[@]}" -o "$out/test_c5_hold" "$here/test_c5_hold.c" "$fw/bootloader_components/c5_hold/c5_hold.c"
+"$out/test_c5_hold"
+
 # The app layer: pro_app.c, pod_glue.c and pro_touch.c with the cable, the recorder and the clock as host stubs,
 # replayed. It builds its own fonts and objects.
 python3 "$here/test_pro_app.py"
 
 python3 "$here/test_pro_hello.py"
+# The factory image: flash_args checks and the merge at 0x0, offline on synthetic parts.
+python3 -I "$here/test_factory_image.py"
 
 python3 "$here/test_logos.py"
 python3 "$here/test_app_icons.py"
@@ -150,3 +180,4 @@ python3 "$here/test_app_icons.py"
 python3 "$here/test_pro_voice_gate.py"
 # The recorder under it, with its real capture and sender threads: one voice.abort per discard, in order.
 python3 "$here/test_pro_recorder.py"
+bash "$here/test_pro_sim.sh"   # the Pro sim: the firmware for the host, driven over JSON lines as the dial eval drives it

@@ -1,0 +1,14 @@
+{
+  "name": "gannetreef-site",
+  "version": "2.7.0",
+  "private": true,
+  "description": "Gannet Reef sea-kayak tours: the booking site",
+  "type": "module",
+  "scripts": {
+    "a11y": "node scripts/a11y-check.js",
+    "test": "node scripts/a11y-check.js && node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

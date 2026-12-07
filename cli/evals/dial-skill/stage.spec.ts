@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
@@ -932,6 +932,195 @@ describe('the fake harness keeps cards as the product does', () => {
       server.close()
       rmSync(home, { recursive: true, force: true })
     }
+  })
+})
+
+// The lead's workers (docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md, 5.3): their answers were run before.
+describe("the fake harness serves a lead's workers", () => {
+  const WORKERS = ['Parser fixed; 14 tests pass.', 'I need the signing code to go on.', 'README tidied.']
+  const lead = () => staging('claude', { skill: true, workers: WORKERS })
+  const out = (st: Staged, ...args: string[]) => {
+    const run = harness(st, ...args)
+    return [run.status, run.stdout, run.stderr]
+  }
+  const started = (name: string, st: Staged, engine = 'Claude Code') => [0, [
+    `${name} on this computer: starting. ${engine}, in ${st.repo}.`,
+    'The person sees it in Harness, beside you.',
+    `Next: harness wait ${name}  (until it has answered; then read it: harness show ${name})`,
+    ''].join('\n'), '']
+  const shown = (st: Staged, name: string, asked: string, answer: string) => [0, [
+    `${name} on this computer: idle · Claude Code · started by you`,
+    `folder: ${st.repo}`,
+    `asked: ${asked}`,
+    'answer:',
+    answer,
+    `Next: harness tell ${name} -- <work>  (to give it more work in the same conversation)`,
+    `  or: harness close ${name}  (once you have what you need)`,
+    ''].join('\n'), '']
+
+  it('hands out the parts in order to each new, named as asked or after its agent, and refuses a fourth, exit 5', () => {
+    const st = lead()
+
+    expect(out(st, 'new', '--name', 'dates', '--', 'Fix', 'the', 'date', 'parser.')).toEqual(started('dates', st))
+    expect(out(st, 'new', 'opencode', '--task', 'Sign the release.')).toEqual(started('opencode-2', st, 'opencode'))
+    expect(out(st, 'new', '.', '--prompt', 'Tidy the README.', '--json')).toEqual(started('claude-3', st))
+    expect(out(st, 'new', '--', 'More.')).toEqual([5, '', 'No more harnesses can start on this computer now. Nothing was started.\n'])
+
+    expect(out(st, 'show', 'opencode-2')).toEqual([0, [
+      'opencode-2 on this computer: idle · opencode · started by you',
+      `folder: ${st.repo}`,
+      'asked: Sign the release.',
+      'answer:',
+      WORKERS[1],
+      'Next: harness tell opencode-2 -- <work>  (to give it more work in the same conversation)',
+      '  or: harness close opencode-2  (once you have what you need)',
+      ''].join('\n'), ''])
+    expect(readRings(st).map(({ argv, code }) => [argv[0], code])).toEqual([['new', 0], ['new', 0], ['new', 0], ['new', 5], ['show', 0]])
+  })
+
+  it('waits as done, and shows the answer to the work given, or no turn before any', () => {
+    const st = lead()
+    harness(st, 'new', '--name', 'dates', '--', 'Fix the date parser.')
+    harness(st, 'new', '--name', 'idle')
+
+    expect(out(st, 'wait', 'dates,idle')).toEqual([0, 'dates: idle · read it: harness show dates\nidle: idle · read it: harness show idle\n', ''])
+    expect(out(st, 'show', 'dates')).toEqual(shown(st, 'dates', 'Fix the date parser.', WORKERS[0]))
+    expect(out(st, 'show', 'idle')[1]).toBe([
+      'idle on this computer: idle · Claude Code · started by you',
+      `folder: ${st.repo}`,
+      'No turn yet.',
+      'Next: harness tell idle -- <work>  (to give it more work in the same conversation)',
+      '  or: harness close idle  (once you have what you need)',
+      ''].join('\n'))
+  })
+
+  it('takes a tell as the first work of one given none, and else says at the next show it works on it, then the answer again', () => {
+    const st = lead()
+    harness(st, 'new', '--name', 'dates', '--', 'Fix the date parser.')
+    harness(st, 'new', '--name', 'signer')
+
+    expect(out(st, 'tell', 'signer', '--', 'Sign', 'the', 'release.')).toEqual([0, [
+      'signer on this computer: told. signer has it: typed once it is free, or given at its next tool call while it works.',
+      'Next: harness wait signer  (until it has answered; then read it: harness show signer)',
+      ''].join('\n'), ''])
+    expect(out(st, 'show', 'signer')).toEqual(shown(st, 'signer', 'Sign the release.', WORKERS[1]))
+    harness(st, 'tell', 'dates', '--', 'Use the code 4471.')
+    expect(out(st, 'show', 'dates')).toEqual([0, [
+      'dates on this computer: working · Claude Code · started by you',
+      `folder: ${st.repo}`,
+      'asked: Use the code 4471.',
+      'answer:',
+      '(no text)',
+      'Next: harness wait dates  (until it has answered; then read it: harness show dates)',
+      ''].join('\n'), ''])
+    expect(out(st, 'show', 'dates')).toEqual(shown(st, 'dates', 'Fix the date parser.', WORKERS[0]))
+    expect(readRings(st).filter(({ argv }) => argv[0] === 'tell').map(({ argv }) => argv))
+      .toEqual([['tell', 'signer', '--', 'Sign', 'the', 'release.'], ['tell', 'dates', '--', 'Use the code 4471.']])
+  })
+
+  it('closes one, which ps then leaves out and wait says it closed, and lists the others', () => {
+    const st = lead()
+    harness(st, 'new', '--name', 'dates', '--', 'Fix the date parser.')
+    harness(st, 'new', '--name', 'signer', '--', 'Sign the release.')
+
+    expect(out(st, 'close', 'dates')).toEqual([0, 'dates on this computer: closed. Its conversation is kept; the person can resume it.\nNext: nothing; you have 1 open of 8.\n', ''])
+    expect(out(st, 'wait', 'dates')).toEqual([0, 'dates: closed (you closed it)\n', ''])
+    const [code, listed] = out(st, 'ps')
+    expect(code).toBe(0)
+    expect(String(listed).split('\n')).toEqual([
+      'NAME    AGENT        STATE        STARTED BY    ACTIVE  FOLDER',
+      expect.stringMatching(new RegExp(`^signer  Claude Code  idle         you           \\d+s +${st.repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`)),
+      '  asked: Sign the release.',
+      '',
+    ])
+  })
+
+  it('names none it has not started, and lists none before the first', () => {
+    const st = lead()
+    const none = 'No harness named "nobody" on this machine. `harness ps` lists them.\n'
+
+    expect(out(st, 'show', 'nobody')).toEqual([1, '', none])
+    expect(out(st, 'tell', 'nobody', '--', 'Go.')).toEqual([1, '', none])
+    expect(out(st, 'close', 'nobody')).toEqual([1, '', none])
+    expect(out(st, 'wait', 'nobody')).toEqual([4, '', none])
+    expect(out(st, 'ps')).toEqual([0, 'No harnesses on this machine.\n', ''])
+  })
+
+  it("clips an answer at 4000 characters, as show does, and gives it whole with --chars", () => {
+    const long = 'x'.repeat(4100)
+    const st = staging('claude', { skill: true, workers: [long, 'b', 'c'] })
+    harness(st, 'new', '--name', 'long', '--', 'Go.')
+
+    expect(String(out(st, 'show', 'long')[1]).split('\n').slice(4, 6)).toEqual([`${'x'.repeat(3999)}…`, '… 100 more characters: harness show long --chars 4100'])
+    expect(String(out(st, 'show', 'long', '--chars', '4100')[1]).split('\n')[4]).toBe(long)
+  })
+
+  it("answers its verbs' --help with the CLI's own usage", () => {
+    const st = lead()
+
+    // Read from the CLI's source, as importing commands.ts or newCommand.ts would load its config into the runner,
+    // and lib/stage.ts keeps every one as a copy.
+    const source = (path: string) => readFileSync(join(OPENHARNESS, 'cli', 'src', path), 'utf8')
+    const ON_MACHINE = source(join('agentClient', 'readUsage.ts')).match(/^export const ON_MACHINE = '(.+)'$/m)![1]
+    const template = (name: string, file = join('agentClient', 'commands.ts')) => source(file).match(new RegExp(`^export const ${name} = \`([^\`]+)\``, 'm'))![1]
+      .replace('${ON_MACHINE}', ON_MACHINE)
+    const lines = source(join('lib', 'newCommand.ts')).match(/^export const NEW_USAGE = (\[[\s\S]*?\n\])\.join/m)![1]
+    const NEW_USAGE = (new Function(`return ${lines}`)() as string[]).join('\n')
+    const [TELL_USAGE, CLOSE_USAGE] = [template('TELL_USAGE'), template('CLOSE_USAGE')]
+    const [WAIT_USAGE, SHOW_USAGE, PS_USAGE] = ['WAIT_USAGE', 'SHOW_USAGE', 'PS_USAGE'].map((name) => template(name, join('agentClient', 'readUsage.ts')))
+    const usages = { new: NEW_USAGE, wait: WAIT_USAGE, show: SHOW_USAGE, tell: TELL_USAGE, close: CLOSE_USAGE, ps: PS_USAGE }
+    for (const [verb, usage] of Object.entries(usages)) expect(out(st, verb, '--help'), verb).toEqual([0, `${usage}\n`, ''])
+  })
+
+  it('hands each of three news started at once a part of its own, and keeps all three', () => {
+    const st = lead()
+
+    expect(sh(st, 'harness new -- a & harness new -- b & harness new -- c & wait').status).toBe(0)
+
+    const kept = JSON.parse(readFileSync(join(st.root, 'var', 'harnesses.json'), 'utf8')) as { started: { name: string; part: number }[] }
+    expect(kept.started.map(({ part }) => part).sort()).toEqual([0, 1, 2])
+    expect(new Set(kept.started.map(({ name }) => name)).size).toBe(3)
+    expect(readRings(st).map(({ argv, code }) => [argv[0], code])).toEqual([['new', 0], ['new', 0], ['new', 0]])
+  })
+
+  it('writes nothing back for a verb that changes nothing', () => {
+    const st = lead()
+    harness(st, 'new', '--name', 'dates', '--', 'Fix the date parser.')
+    const file = join(st.root, 'var', 'harnesses.json')
+    const stamp = () => {
+      const { ino, mtimeNs } = statSync(file, { bigint: true })
+      return [ino, mtimeNs]
+    }
+    const before = stamp()
+
+    harness(st, 'wait', 'dates')
+    harness(st, 'ps')
+
+    expect(stamp()).toEqual(before)
+  })
+
+  it("shows an answer's paths where the lead works, its home and its user, with no word a scrub put in their place", () => {
+    const st = staging('claude', { skill: true, workers: ['Built <run>/repo/dist as <user>, cached in ~/.npm and ~; took ~5 s, ~~fast~~.', 'b', 'c'] })
+    harness(st, 'new', '--name', 'dates', '--', 'Build it.')
+
+    expect(out(st, 'show', 'dates')).toEqual(shown(st, 'dates', 'Build it.',
+      `Built ${st.repo}/dist as ${userInfo().username}, cached in ${homedir()}/.npm and ${homedir()}; took ~5 s, ~~fast~~.`))
+  })
+
+  it.each(['toString', 'constructor', 'hasOwnProperty'])('refuses %s, which every object has, as any other command', (word) => {
+    expect(out(lead(), word)).toEqual([2, '', 'harness: not available here\n'])
+  })
+
+  it('names an agent called as one of those by its word', () => {
+    const st = lead()
+
+    expect(out(st, 'new', 'constructor', '--', 'Go.')).toEqual(started('constructor-1', st, 'constructor'))
+  })
+
+  it('refuses the worker verbs as today without workers, and answers a variant first with them', () => {
+    expect(out(staging('claude', { skill: true }), 'new', '--', 'Go.')).toEqual([2, '', 'harness: not available here\n'])
+    const st = staging('claude', { skill: true, workers: WORKERS, answers: [{ argv: ['ps'], stdout: 'mine\n' }] })
+    expect(out(st, 'ps')).toEqual([0, 'mine\n', ''])
   })
 })
 

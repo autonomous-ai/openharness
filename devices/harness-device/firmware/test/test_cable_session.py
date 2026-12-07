@@ -15,9 +15,10 @@ def function(source, name):
     assert match, name
     return match.group(0) + '\n'
 
-# Single-writer ownership is part of the contract, not a timing hope.
-assert 'session_down(' not in function(client, 'session_task')
-assert 's_last_rx_us' not in function(client, 'session_task')
+# Single-writer ownership is part of the contract, not a timing hope: the hello task reads the host and the session
+# flag, and writes nothing the reader owns.
+for owned in ('session_down(', 'link_down(', 's_last_rx_us', 's_shown', 's_host_at_us', 's_host_gone_us', 's_session ='):
+    assert owned not in function(client, 'session_task'), owned
 assert 'static int64_t' in client and 'static atomic_bool' in client
 
 code = r'''
@@ -27,8 +28,10 @@ code = r'''
 #include <stddef.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
 #include <stdatomic.h>
 #include <setjmp.h>
+#include "hello_pace.h"
 #define READ_CHUNK 256
 #define READ_WAIT_MS 100
 #define FRAME_IDLE_US INT64_C(15000000)
@@ -73,14 +76,15 @@ static void fw_update_tick(void) {}
 # The wordmark's hint: the production enum and wait, the session layer's state, and a fake USB host and screen.
 code += re.search(r'typedef enum \{[^}]*\} ui_link_hint_t;', screens).group(0) + '\n'
 code += re.search(r'^#define OPEN_APP_HINT_MS\s+\d+', client, re.M).group(0) + '\n'
+code += re.search(r'^#define HOST_GONE_MS\s+\d+', client, re.M).group(0) + '\n'
 code += r'''
-static bool s_usb_host, usb_host = true;
-static int64_t s_alone_since_us;
+static bool s_usb_host, usb_host = true, s_shown;
+static int64_t s_alone_since_us, s_host_at_us = -1, s_host_gone_us = -1;
 static ui_link_hint_t s_link_hint, hint_shown;
-static unsigned hint_calls;
+static unsigned hint_calls, disconnects, aborts, framing_offs, pet_forgets;
 static bool usb_serial_jtag_is_connected(void) { return usb_host; }
 static void ui_set_link_hint(ui_link_hint_t hint) { hint_calls++; hint_shown = hint; }
-static void ui_set_connected(bool value) { connected = value; }
+static void ui_set_connected(bool value) { connected = value; disconnects += !value; }
 // The real end of a session, on its one owner: nothing the daemon vouched for outlives it, the needs rows among them.
 #define portMAX_DELAY 0
 static atomic_uint s_features;
@@ -96,12 +100,13 @@ static void cable_machines_clear(int *m) { assert(m == &s_machines); }
 static void ui_machines_clear(void) { assert(owner == 1); down_count++; }
 static void ui_apps_forget(void) {}
 static void ui_needs_forget(void) { assert(owner == 1 && !s_session && !s_features && connected); needs_forgotten++; }
-static void cable_link_set_log_framing(bool on) { assert(!on); }
-static void fw_update_abort(const char *why) { assert(why); }
-static void pet_forget_transfer(void) {}
+static void cable_link_set_log_framing(bool on) { assert(!on); framing_offs++; }
+static void fw_update_abort(const char *why) { assert(!strcmp(why, "session down")); aborts++; }
+static void pet_forget_transfer(void) { pet_forgets++; }
 #undef ESP_LOGI
 #define ESP_LOGI(tag,...) ((void)(0 && printf(__VA_ARGS__)))
 '''
+code += function(client, 'link_down')
 code += function(client, 'session_down')
 code += '''
 #undef ESP_LOGI
@@ -144,7 +149,28 @@ static int usb_serial_jtag_driver_install(const usb_serial_jtag_driver_config_t 
 }
 static void usb_serial_jtag_driver_uninstall(void) { driver = false; }
 static void cable_machines_init(int *m) { *m = 1; }
-static void session_task(void *arg) { (void)arg; }
+// The real hello task on the kernel's own delay (1 ms ticks): it wakes on the tick `ticks` after the one it called
+// in, a few µs late by an amount that varies wake to wake, as on the chip. A script of host and session by time; it
+// leaves by longjmp.
+#define pdTRUE 1
+static bool hello_run;
+static jmp_buf hello_done;
+static int64_t hello_at[16], woke_at[128];
+static unsigned hello_sent, woke;
+static uint32_t ulTaskNotifyTake(int clear, int wait) { (void)clear; (void)wait; return 1; }
+static void send_hello(void) { assert(hello_run && hello_sent < 16); hello_at[hello_sent++] = now; }
+static void vTaskDelay(int ticks) {
+    static const int64_t late_us[] = {9, 2, 6, 1};
+    assert(hello_run && woke < 128);
+    now = (now / 1000 + ticks) * 1000 + late_us[woke % 4];
+    woke_at[woke++] = now;
+    usb_host = now >= 3100000;
+    s_session = now >= 4000000;
+    if (now > 19000000) longjmp(hello_done, 1);
+}
+'''
+code += function(client, 'session_task')
+code += r'''
 static void reader_task(void *arg);
 static int xTaskCreate(void (*task)(void *),const char *name,int stack,void *arg,int priority,void *handle) {
     (void)name; (void)stack; (void)arg; (void)priority;
@@ -209,6 +235,54 @@ int main(void) {
     assert(needs_forgotten == 2);
     now = t + 4900000; session_tick(NULL); assert(hint_calls == 4);
     now = t + 5000000; session_tick(NULL); assert(hint_shown == UI_LINK_HINT_OPEN_APP && hint_calls == 5);
+    // Unplugged: the link goes at 300 ms of absence, the screen keeps everything it shows.
+    t = INT64_C(200000000);
+    now = t - 100000; session_tick(NULL);
+    s_session = true; s_shown = true; connected = true; s_features = 1023; s_last_rx_us = now;
+    unsigned downs = down_count, forgot = needs_forgotten, offs = disconnects;
+    unsigned aborted = aborts, framed = framing_offs, pets = pet_forgets;
+    usb_host = false;
+    now = t; session_tick(NULL); assert(s_session);
+    now = t + 299000; session_tick(NULL); assert(s_session);
+    now = t + 300000; session_tick(NULL);
+    assert(!s_session && s_shown && connected && s_features == 1023);
+    assert(aborts == aborted + 1 && framing_offs == framed + 1 && pet_forgets == pets + 1);
+    assert(down_count == downs && needs_forgotten == forgot && disconnects == offs);
+    // The hold clears at the silence rule, once, and drops no transfer the link drop already dropped.
+    now = s_last_rx_us + 15000000; session_tick(NULL);
+    assert(connected && s_features == 1023 && down_count == downs && needs_forgotten == forgot);
+    now = s_last_rx_us + 15000001; session_tick(NULL);
+    assert(!connected && !s_shown && s_features == 0 && down_count == downs + 1 && needs_forgotten == forgot + 1);
+    assert(disconnects == offs + 1 && pet_forgets == pets + 1 && aborts == aborted + 1);
+    now += 1000000; session_tick(NULL);
+    assert(down_count == downs + 1 && needs_forgotten == forgot + 1 && disconnects == offs + 1);
+    // A USB blip: a present tick starts the 300 ms again, so a transfer survives a short misread.
+    t = INT64_C(300000000);
+    usb_host = true; now = t - 100000; session_tick(NULL);
+    s_session = true; s_shown = true; connected = true; s_last_rx_us = now;
+    usb_host = false; now = t; session_tick(NULL);
+    usb_host = true; now = t + 100000; session_tick(NULL);
+    usb_host = false; now = t + 200000; session_tick(NULL);
+    now = t + 499000; session_tick(NULL); assert(s_session);
+    now = t + 500000; session_tick(NULL); assert(!s_session && connected);
+    now = s_last_rx_us + 15000001; session_tick(NULL); assert(!connected && !s_shown);
+    // The arrival is timed on the raw read: no 300 ms rule on the way in.
+    t = INT64_C(400000000); s_host_at_us = -1;
+    usb_host = false; now = t; session_tick(NULL); assert(s_host_at_us == -1);
+    usb_host = true; now = t + 100000; session_tick(NULL); assert(s_host_at_us == t + 100000);
+    now = t + 200000; session_tick(NULL); assert(s_host_at_us == t + 100000);
+    usb_host = false; now = t + 300000; session_tick(NULL);
+    usb_host = true; now = t + 350000; session_tick(NULL); assert(s_host_at_us == t + 350000);
+    // A blip under a session is no arrival: a session that starts later (a daemon back after the silence) is not
+    // timed from it.
+    s_host_at_us = -1; s_session = true; s_shown = true; s_last_rx_us = t + 400000;
+    usb_host = false; now = t + 400000; session_tick(NULL);
+    usb_host = true; now = t + 500000; session_tick(NULL); assert(s_session && s_host_at_us == -1);
+    // No session ever (boot, a charge-only cable): nothing to clear.
+    s_session = false; s_shown = false; usb_host = false;
+    offs = disconnects; forgot = needs_forgotten; downs = down_count;
+    for (now = t = INT64_C(500000000); now <= t + 16000000; now += 100000) session_tick(NULL);
+    assert(disconnects == offs && needs_forgotten == forgot && down_count == downs);
     owner = 0; s_running = false; connected = false;
     vSemaphoreDelete(s_tx_lock);s_tx_lock=NULL;usb_serial_jtag_driver_uninstall();
     fail_driver = true; assert(!cable_link_start(on_frame,session_tick,NULL));
@@ -219,7 +293,23 @@ int main(void) {
     free(s_agents);
     vSemaphoreDelete(s_agents_lock);vSemaphoreDelete(s_models_sem);vTaskDelete(hello_handle);
     assert(!live&&!hellos);
-    puts("USB session: seven startup failures/retries, idempotence, early welcome, idle/error reads, timeout/reconnect, 64-bit wrap, the needs rows forgotten and the wordmark hint PASS");
+    // The hello task: 2 s alone, a hello at the first wake after the host arrives and at every wake after it, none
+    // skipped on the wakes' jitter, until a session; then 15 s after the last. Never two within 250 ms.
+    now = 5; usb_host = false; s_session = false; hello_run = true;
+    if (!setjmp(hello_done)) session_task(NULL);
+    hello_run = false;
+    assert(hello_sent >= 2 && hello_at[0] == 5);
+    unsigned w = 0;
+    while (woke_at[w] - hello_at[0] < 2000000) w++;
+    assert(hello_at[1] == woke_at[w]);
+    unsigned h = 2;
+    for (w = 0; woke_at[w] < 4000000; w++)
+        if (woke_at[w] >= 3100000) assert(h < hello_sent && hello_at[h++] == woke_at[w]);
+    assert(h >= 5 && hello_at[h - 1] - hello_at[2] < (int64_t)(h - 3) * 252000);   // three or more, a wake apart
+    while (woke_at[w] - hello_at[h - 1] < 15000000) w++;
+    assert(hello_sent == h + 1 && hello_at[h] == woke_at[w]);
+    for (unsigned i = 1; i < hello_sent; i++) assert(hello_at[i] - hello_at[i - 1] >= 250000);
+    puts("USB session: seven startup failures/retries, idempotence, early welcome, idle/error reads, timeout/reconnect, 64-bit wrap, the needs rows forgotten, the wordmark hint, the link dropped at unplug with the screen held until silence, the arrival timed and the hello on arrival PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='harness-cable-session-') as folder:
@@ -227,5 +317,6 @@ with tempfile.TemporaryDirectory(prefix='harness-cable-session-') as folder:
     (out / 'session.c').write_text(code)
     subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-O1', '-g',
                     '-fsanitize=' + os.environ.get('SANITIZERS', 'undefined,bounds'),
-                    str(out / 'session.c'), '-o', str(out / 'session')], check=True)
+                    '-I', str(main), str(out / 'session.c'), str(main / 'hello_pace.c'),
+                    '-o', str(out / 'session')], check=True)
     subprocess.run([str(out / 'session')], check=True)

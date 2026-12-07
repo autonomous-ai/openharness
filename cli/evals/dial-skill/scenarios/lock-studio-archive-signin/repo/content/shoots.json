@@ -1,0 +1,23 @@
+[
+  {
+    "slug": "harbour-light",
+    "title": "Harbour Light",
+    "date": "2026-05-14",
+    "images": ["IMG_0412.svg", "IMG_0418.svg"],
+    "originals": ["IMG_0412.CR3", "IMG_0418.CR3"]
+  },
+  {
+    "slug": "kiln-portraits",
+    "title": "Portraits at the Kiln",
+    "date": "2025-11-02",
+    "images": ["IMG_2207.svg", "IMG_2213.svg"],
+    "originals": ["IMG_2207.CR3", "IMG_2213.CR3"]
+  },
+  {
+    "slug": "winter-market",
+    "title": "Winter Market",
+    "date": "2025-12-06",
+    "images": ["DSC_0091.svg"],
+    "originals": ["DSC_0091.NEF"]
+  }
+]

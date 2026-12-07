@@ -1,0 +1,9 @@
+{
+  "name": "lecternby-summer-reading",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node scripts/check-pack.mjs",
+    "print-check": "node scripts/print-check.mjs"
+  }
+}

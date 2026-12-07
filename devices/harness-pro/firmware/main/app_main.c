@@ -1,4 +1,4 @@
-// Harness Pro entry point: power latch, board, panel, Pod and the cable.
+// Harness Pro entry point: board pins, board, panel, Pod and the cable.
 //
 //   BOOT -> display -> pro_app (render task) -> touch -> USB cable link -> the daemon's agents and tabs -> Pod
 //
@@ -34,8 +34,8 @@ static const char *TAG = "app";
 
 void app_main(void)
 {
-    // Dock-only: the board's analog power latch is never held. power_hold_init drives PWR_HOLD low (and USB powers
-    // the board), so the battery supply stays off. Take over the supply policy before logging, NVS, display or I2C.
+    // Board V3 has no power latch: power_hold_init parks the pins V3 gave to other chips (GPIO1 and GPIO3 inputs,
+    // USB2's VBUS off), before logging, NVS, display or I2C.
     power_hold_init();
     board_pro_hold_coprocessor();   // the unused C5 stays in reset from the first instant
     ram_telemetry_checkpoint("boot");

@@ -5,6 +5,7 @@
 #include <assert.h>
 #include <limits.h>
 #include <pthread.h>
+#include <setjmp.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -17,6 +18,7 @@
 #include "cable_frame.h"
 #include "cable_link.h"
 #include "esp_app_desc.h"
+#include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -139,6 +141,10 @@ void pro_app_apps_switch(bool on) { apps_switch_calls++; apps_switch_on = on; ap
 static int needs_on_calls, needs_on_at;
 static bool needs_on_needs, needs_on_text;
 void pro_app_needs_on(bool needs, bool text) { needs_on_calls++; needs_on_needs = needs; needs_on_text = text; needs_on_at = nev; }
+// The first screen's hint, outside evs[] as well: any reader tick may change it.
+static int hint_calls;
+static pod_link_hint_t hint_now;
+void pro_app_link_hint(pod_link_hint_t hint) { hint_calls++; hint_now = hint; }
 static ht_need_t rec_needs[HT_NEEDS_MAX];
 void pro_app_needs(const ht_need_t *rows, int count, int total)
 {
@@ -152,11 +158,32 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
     ev_t *e = add(EV_CLARIFY, id); put(e->a, request); put(e->b, message); e->n1 = ok;
 }
 
+// ---- the hello task on a script (hello_run), on the kernel's own delay (1 ms ticks): a wake comes on the tick `t`
+// after the one the task called in, a few µs late by an amount that varies wake to wake, as on the chip. Each wake
+// applies the steps due by then and runs a reader tick, as the link's own task would between the hello task's wakes ----
+typedef struct { int at_ms; int host; const char *frame; } hello_step_t;   // host: 1 there, 0 gone, -1 as it was
+static int64_t now_us = 1000000;   // esp_timer_get_time
+static TaskFunction_t hello_fn;
+static jmp_buf hello_out;
+static const hello_step_t *hello_script;
+static int hello_steps, hello_next, hello_end_ms;
+static int64_t hello_start_us;
+static bool hello_running;
+#define HELLOS_MAX 64
+#define WAKES_MAX 128
+// µs into the run: each hello sent (beside sent[], which holds 16), and each wake after the run's start (itself 0).
+static int64_t hellos[HELLOS_MAX], wakes[WAKES_MAX];
+static int nhellos, nwakes;
+
 // ---- stubs for everything below pro_cable ---------------------------------------------------------------
 static char sent[16][8192];
 static int nsent;
 bool cable_link_send(uint8_t type, const uint8_t *payload, size_t len)
 {
+    static const char hello_head[] = "{\"t\":\"hello\",";
+    if (hello_running && type == CABLE_TYPE_JSON && len >= sizeof hello_head - 1 &&
+        !memcmp(payload, hello_head, sizeof hello_head - 1) && nhellos < HELLOS_MAX)
+        hellos[nhellos++] = now_us - hello_start_us;
     if (type == CABLE_TYPE_JSON && nsent < 16 && len < sizeof sent[0]) { memcpy(sent[nsent], payload, len); sent[nsent++][len] = 0; }
     return true;
 }
@@ -172,13 +199,12 @@ bool cable_link_start(cable_frame_cb cb, cable_tick_cb tick, void *ctx) { (void)
 void cable_link_set_log_framing(bool on) { (void)on; }
 static int decoder_resets;
 void cable_link_reset_decoder(void) { decoder_resets++; }
-static bool host_present;   // off unless a test turns it on: with no host the self re-plug's clock never runs
+static bool host_present = true;   // the host is there unless a test unplugs it
 bool cable_link_host_present(void) { return host_present; }
 static int replugs;
 void cable_link_replug(void) { replugs++; }
 static bool rx_pending;     // part of a frame is in (test_cable_link covers when the real reader says so)
 bool cable_link_rx_pending(void) { return rx_pending; }
-static int64_t now_us = 1000000;
 int64_t esp_timer_get_time(void) { return now_us; }
 const esp_app_desc_t *esp_app_get_description(void) { static const esp_app_desc_t d = { .version = "0.0.0" }; return &d; }
 const board_t *board(void) { static const board_t b = { .name = "stub" }; return &b; }
@@ -193,9 +219,24 @@ SemaphoreHandle_t xSemaphoreCreateMutex(void) { struct host_mutex *m = malloc(si
 BaseType_t xSemaphoreTake(SemaphoreHandle_t m, TickType_t w) { (void)w; pthread_mutex_lock(&m->m); return pdTRUE; }
 BaseType_t xSemaphoreGive(SemaphoreHandle_t m) { pthread_mutex_unlock(&m->m); return pdTRUE; }
 BaseType_t xTaskCreate(TaskFunction_t f, const char *n, uint32_t s, void *a, unsigned p, TaskHandle_t *o)
-{ (void)f; (void)n; (void)s; (void)a; (void)p; (void)o; return pdPASS; }
+{ hello_fn = f; (void)n; (void)s; (void)a; (void)p; (void)o; return pdPASS; }   // pro_cable creates one task: hello
 void vTaskDelete(TaskHandle_t t) { (void)t; }
-void vTaskDelay(TickType_t t) { (void)t; }
+void vTaskDelay(TickType_t t)
+{
+    static const int64_t late_us[] = {9, 2, 6, 1};
+    if (!hello_running) return;
+    if (now_us - hello_start_us >= (int64_t)hello_end_ms * 1000) longjmp(hello_out, 1);   // the wake at end_ms has run
+    CHECK(nwakes < WAKES_MAX);
+    now_us = (now_us / 1000 + (int64_t)t) * 1000 + late_us[nwakes % 4];
+    wakes[nwakes++] = now_us - hello_start_us;
+    const int64_t ms = (now_us - hello_start_us) / 1000;
+    for (; hello_next < hello_steps && hello_script[hello_next].at_ms <= ms; hello_next++) {
+        const hello_step_t *s = &hello_script[hello_next];
+        if (s->host >= 0) host_present = s->host;
+        if (s->frame) pro_cable_on_frame(CABLE_FRAME_VERSION, CABLE_TYPE_JSON, (const uint8_t *)s->frame, strlen(s->frame), NULL);
+    }
+    pro_cable_tick(NULL);
+}
 uint32_t ulTaskNotifyTake(BaseType_t c, TickType_t w) { (void)c; (void)w; return 0; }
 BaseType_t xTaskNotifyGive(TaskHandle_t t) { (void)t; return pdPASS; }
 
@@ -219,12 +260,42 @@ static struct { int offers, slices, aborts, ticks; char version[32], sha[80], wh
 static bool gate_ok = true, offer_accepts, offer_active;
 static int gate_begins, gate_ends, confirms, confirm_downs, notes;
 static uint32_t confirm_at;
+static uint32_t confirm_since;   // as fw_update.c keeps it: the session's start (0 is never a start), 0 with none up
 static int64_t block_us;
 bool pro_app_begin_update_gate(void) { gate_begins++; return gate_ok; }
 void pro_app_end_update_gate(void) { gate_ends++; }
 void pro_app_note_update(void) { notes++; }
-void fw_confirm_session_up(uint32_t ms) { confirms++; confirm_at = ms; }
-void fw_confirm_session_down(void) { confirm_downs++; }
+void fw_confirm_session_up(uint32_t ms) { confirms++; confirm_at = ms; confirm_since = ms ? ms : 1; }
+void fw_confirm_session_down(void) { confirm_downs++; confirm_since = 0; }
+// fw_confirm_due's session half: a cable session up for 30 s without a break.
+static bool session_30s(uint32_t now_ms) { return confirm_since && now_ms - confirm_since >= 30000; }
+
+// ---- the log: ESP_LOGI lines of the cable objects (run.sh builds them with HOST_ESP_LOG_HOOK) ----
+#define LOG_LINES 8
+static char log_ring[LOG_LINES][96];
+static int log_count;
+void host_esp_logi(const char *tag, const char *fmt, ...)
+{
+    (void)tag;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(log_ring[log_count % LOG_LINES], sizeof log_ring[0], fmt, ap);
+    va_end(ap);
+    log_count++;
+}
+static void log_clear(void) { memset(log_ring, 0, sizeof log_ring); log_count = 0; }
+// The session-up measure lines (`session up <N> ms after host`, not `session up: <name>`) since log_clear; *last, the last.
+static int timed_lines(const char **last)
+{
+    CHECK(log_count <= LOG_LINES);   // nothing went round the ring since log_clear
+    int n = 0;
+    for (int i = 0; i < log_count; i++)
+        if (!strncmp(log_ring[i], "session up ", 11) && log_ring[i][11] >= '0' && log_ring[i][11] <= '9') {
+            n++;
+            if (last) *last = log_ring[i];
+        }
+    return n;
+}
 bool fw_update_active(void) { return offer_active; }
 bool fw_update_offer(const char *v, int size, const char *sha, bool busy)
 {
@@ -695,11 +766,11 @@ static void test_session_machines_library_voice(void)
 
     // sends
     reset();
-    CHECK(pro_cable_send_open("a", NULL) && strstr(sent[0], "\"t\":\"agent.open\"") && strstr(sent[0], "\"agentId\":\"a\""));
+    CHECK(pro_cable_send_open("a", NULL, false) && strstr(sent[0], "\"t\":\"agent.open\"") && strstr(sent[0], "\"agentId\":\"a\""));
     nowait_sent = 0;
     CHECK(pro_cable_send_scroll(PRO_SCROLL_UP, -5, 300) && strstr(sent[1], "\"phase\":\"up\"") && strstr(sent[1], "\"v\":300"));
     CHECK(pro_cable_send_scroll(PRO_SCROLL_DOWN, 0, 0) && !strstr(sent[2], "\"v\""));
-    CHECK(!pro_cable_send_open("", NULL));
+    CHECK(!pro_cable_send_open("", NULL, false));
     CHECK(nowait_sent == 2);   // both scroll echoes went out without waiting; the open (a tap) may wait
     CHECK(pro_cable_request_library(0, 77) && nowait_sent == 3 && strstr(sent[nsent - 1], "player.library.get"));
     CHECK(pro_cable_voice_pcm((const uint8_t *)"ab", 2) && pro_cable_voice_end("up1") && pro_cable_voice_abort("up1", "short")
@@ -1366,7 +1437,9 @@ static void alone_for(int s, bool pings)
 static void self_replug(void)
 {
     if (pro_cable_connected()) end_session();
+    welcome(); end_session();             // the earlier tests ran with the host there: a session resets the wait to 30 s
     replugs = 0; offer_active = false; voice_is_open = false;
+    host_present = false;
     pro_cable_tick(NULL);                 // no host yet: nothing counts
     host_present = true;
     alone_for(25, true);
@@ -1415,7 +1488,7 @@ static void self_replug(void)
     CHECK(replugs == 9);                  // the wait is 60 s now, counted from the end of the recording
     alone_for(5, false);
     CHECK(replugs == 10);
-    host_present = false;
+    host_present = true;
 }
 
 // A welcome is longer than one read (295 B with the features, the reader hands over 256 B at a time), so its first read can
@@ -1447,7 +1520,346 @@ static void replug_spares_a_frame_in_flight(void)
     rx_pending = false;                   // the reader dropped it
     pro_cable_tick(NULL);
     CHECK(replugs == 1 && !pro_cable_connected());
-    host_present = false;
+    host_present = true;
+}
+
+// ---- the host gone: the link drops at once, the screen holds until the silence ----
+// A reader tick `ms` after the last one, with the host there or not.
+static void host_tick(bool host, int ms)
+{
+    now_us += (int64_t)ms * 1000;
+    host_present = host;
+    pro_cable_tick(NULL);
+}
+// A session from a welcome now, the host there (the reader saw it before the welcome came, as a real host's would).
+static void fresh_session(void)
+{
+    if (pro_cable_connected()) end_session();
+    host_tick(true, 0);
+    welcome();
+}
+
+// The host absent on ticks 300 ms apart ends the link (the session, the transfer, the half-received frame, the fresh
+// image's session count) and nothing pro_app shows.
+static void unplug_drops_the_link_only(void)
+{
+    fresh_session();
+    reset(); memset(&fw, 0, sizeof fw);
+    const int downs = confirm_downs, resets = decoder_resets;
+    host_tick(false, 0);
+    host_tick(false, 299);
+    CHECK(pro_cable_connected());
+    host_tick(false, 1);
+    CHECK(!pro_cable_connected() && nev == 0);
+    CHECK(confirm_downs == downs + 1 && decoder_resets == resets + 1);
+    CHECK(fw.aborts == 1 && !strcmp(fw.why, "session down"));
+    end_session();
+    host_present = true;
+}
+
+// A present tick in between starts the 300 ms again: a misread of the bus never aborts a transfer.
+static void a_usb_blip_keeps_the_session(void)
+{
+    fresh_session();
+    host_tick(false, 0);
+    host_tick(true, 100);
+    host_tick(false, 100);
+    host_tick(false, 299);
+    CHECK(pro_cable_connected());
+    host_tick(false, 1);
+    CHECK(!pro_cable_connected());
+    end_session();
+    host_present = true;
+}
+
+// 15 s after the last frame the rest goes, once: the machines, then the link pro_app shows.
+static void the_hold_clears_at_silence(void)
+{
+    fresh_session();
+    const int64_t last = now_us;
+    const int downs = confirm_downs;
+    host_tick(false, 0);
+    host_tick(false, 300);
+    CHECK(!pro_cable_connected());
+    reset();
+    now_us = last + 15 * 1000000;
+    pro_cable_tick(NULL);
+    CHECK(nev == 0);
+    now_us = last + 16 * 1000000;
+    pro_cable_tick(NULL);
+    CHECK(nev == 2 && evs[0].kind == EV_MACHINES && evs[0].n1 == 0 && evs[1].kind == EV_LINK && evs[1].n1 == 0);
+    host_tick(false, 1000);
+    CHECK(nev == 2);
+    CHECK(confirm_downs == downs + 1);
+    host_present = true;
+}
+
+// The same computer's welcome inside the hold is a new session (its lists asked for, the fresh image's count started) on
+// a screen that never went: pro_app_link(true) there would read as another computer and empty the app ring. Another
+// computer's welcome is a new link for pro_app, as today.
+static void welcome_inside_the_hold(void)
+{
+    fresh_session();
+    const int64_t last = now_us;
+    host_tick(false, 0);
+    host_tick(false, 300);
+    CHECK(!pro_cable_connected());
+    host_tick(true, 4700);
+    reset();
+    const int ups = confirms;
+    welcome();
+    CHECK(pro_cable_connected() && nev == 0);
+    CHECK(nsent == 2 && strstr(sent[0], "machines.list") && strstr(sent[1], "agents.list"));
+    CHECK(confirms == ups + 1);
+    now_us = last + 16 * 1000000;   // the hold's old silence mark
+    pro_cable_tick(NULL);
+    CHECK(pro_cable_connected() && nev == 0);
+    host_tick(false, 0);
+    host_tick(false, 300);
+    CHECK(!pro_cable_connected());
+    host_tick(true, 4700);
+    reset();
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m2\",\"name\":\"Box\"}}");
+    CHECK(pro_cable_connected() && nev == 1 && evs[0].kind == EV_LINK && evs[0].n1 == 1 && !strcmp(evs[0].a, "Box"));
+    end_session();
+}
+
+// A fresh image is confirmed after a session up 30 s without a break (fw_update.c): the session before an unplug, and the
+// time unplugged, never count toward it.
+static void unplug_never_brings_confirmation_closer(void)
+{
+    fresh_session();
+    const int64_t t0 = now_us;
+    for (int s = 5; s <= 20; s += 5) {
+        now_us = t0 + (int64_t)s * 1000000;
+        feed("{\"t\":\"ping\"}");
+        pro_cable_tick(NULL);
+    }
+    host_tick(false, 0);   // T0 + 20 s: unplugged, the link drops at T0 + 20.3 s
+    for (int ms = 100; ms < 5000; ms += 100) host_tick(false, 100);
+    CHECK(!pro_cable_connected());
+    host_tick(true, 100);   // T0 + 25 s
+    welcome();
+    for (int s = 30; s <= 55; s += 5) {
+        now_us = t0 + (int64_t)s * 1000000;
+        feed("{\"t\":\"ping\"}");
+        pro_cable_tick(NULL);
+        CHECK(session_30s((uint32_t)(now_us / 1000)) == (s >= 55));
+    }
+    end_session();
+}
+
+// An image no welcome ever reaches keeps its session count at 0 through host arrivals and pings: only the idle rule can
+// confirm it, as today.
+static void arrivals_without_a_welcome_never_confirm(void)
+{
+    if (pro_cable_connected()) end_session();
+    const int ups = confirms, downs = confirm_downs;
+    for (int i = 0; i < 3; i++) {
+        host_tick(false, 1000);
+        host_tick(false, 1000);
+        host_tick(true, 1000);
+        feed("{\"t\":\"ping\"}");
+        host_tick(true, 1000);
+    }
+    CHECK(confirms == ups && confirm_downs == downs && !session_30s((uint32_t)(now_us / 1000)));
+}
+
+// The welcome that starts a session after a host arrival logs how long the arrival waited for it, with no identifier.
+static void the_welcome_is_timed_from_the_host(void)
+{
+    if (pro_cable_connected()) end_session();
+    block_us = 0;
+    const char *line = NULL;
+    host_tick(false, 1000);
+    host_tick(true, 1000);   // T: the host arrives
+    now_us += 420 * 1000;
+    log_clear();
+    welcome();
+    CHECK(timed_lines(&line) == 1 && !strcmp(line, "session up 420 ms after host"));
+    log_clear();
+    welcome();   // a keepalive
+    CHECK(timed_lines(NULL) == 0);
+    host_tick(false, 100);   // a blip the session rides through
+    host_tick(true, 100);
+    CHECK(pro_cable_connected());
+    end_session();   // silence, the host there but for the blip: no arrival to time the next session from
+    log_clear();
+    welcome();
+    CHECK(timed_lines(NULL) == 0);
+    end_session();
+    host_tick(false, 1000);
+    log_clear();
+    host_tick(true, 1000);   // T2
+    for (int i = 0; i < 12; i++) host_tick(true, 250);
+    CHECK(timed_lines(NULL) == 0);   // 3 s of a host and no welcome
+    now_us += 500 * 1000;
+    welcome();
+    CHECK(timed_lines(&line) == 1 && !strcmp(line, "session up 3500 ms after host"));
+    end_session();
+}
+
+// The first screen's line while no session is up, as the round dial's wordmark hint: no USB host (gone 300 ms, the link's own
+// rule) is "Check the USB cable."; a host no welcome has answered for 5 s since it arrived or the last session ended is
+// "Open Harness on your computer."; else none. pro_app hears only a change: the tick runs on every read and the setter takes its lock.
+static void link_hint(void)
+{
+    if (pro_cable_connected()) end_session();
+    host_tick(false, 1000);
+    host_tick(false, 300);
+    CHECK(hint_now == POD_HINT_NO_COMPUTER);
+    int calls = hint_calls;
+    host_tick(false, 1000);
+    CHECK(hint_calls == calls);   // the same hint: not told again
+    host_tick(true, 1000);        // the host arrives
+    CHECK(hint_now == POD_HINT_NONE);
+    host_tick(true, 4999);
+    CHECK(hint_now == POD_HINT_NONE);
+    host_tick(true, 1);           // 5 s and no welcome
+    CHECK(hint_now == POD_HINT_OPEN_APP && hint_calls == calls + 2);
+    welcome();
+    host_tick(true, 10);
+    CHECK(hint_now == POD_HINT_NONE);
+    calls = hint_calls;
+    for (int i = 0; i < 4; i++) { feed("{\"t\":\"ping\"}"); host_tick(true, 5000); }
+    CHECK(pro_cable_connected() && hint_now == POD_HINT_NONE && hint_calls == calls);   // none for the whole session
+    // The silence ends the session with the host there: 5 s from the session's last tick, open the app again.
+    end_session();
+    CHECK(hint_now == POD_HINT_NONE);
+    host_tick(true, 4999);
+    CHECK(hint_now == POD_HINT_NONE);
+    host_tick(true, 1);
+    CHECK(hint_now == POD_HINT_OPEN_APP);
+    // Unplugged in a session: the line names the cable once the link drops; plugged back, none for 5 s, then open the app.
+    welcome();
+    host_tick(true, 10);
+    host_tick(false, 0);
+    CHECK(hint_now == POD_HINT_NONE);   // still in the session
+    host_tick(false, 300);
+    CHECK(!pro_cable_connected() && hint_now == POD_HINT_NO_COMPUTER);
+    host_tick(true, 1000);
+    CHECK(hint_now == POD_HINT_NONE);
+    host_tick(true, 4999);
+    CHECK(hint_now == POD_HINT_NONE);
+    host_tick(true, 1);
+    CHECK(hint_now == POD_HINT_OPEN_APP);
+    end_session();
+}
+
+// The Pro's own re-plug (replug_tick) and a misread of the bus take the host away for under 300 ms: the line on the glass stays
+// through it, as the link does, and never flashes "Check the USB cable.". The host back is the same host, not an arrival: its 5 s
+// for a welcome are long gone, so the line does not blank for another 5 s after every re-plug either.
+static void link_hint_rides_a_blip(void)
+{
+    if (pro_cable_connected()) end_session();
+    host_tick(false, 1000);
+    host_tick(false, 300);
+    host_tick(true, 1000);
+    host_tick(true, 5000);
+    CHECK(hint_now == POD_HINT_OPEN_APP);
+    const int calls = hint_calls;
+    host_tick(false, 100);   // off the bus: the re-plug's pull-up let go, the host not enumerating it yet
+    host_tick(false, 199);
+    CHECK(hint_now == POD_HINT_OPEN_APP && hint_calls == calls);
+    host_tick(true, 100);    // enumerated again
+    CHECK(hint_now == POD_HINT_OPEN_APP && hint_calls == calls);
+    // A blip inside a real arrival's 5 s does not restart them: the line comes 5 s after the arrival.
+    host_tick(false, 1000);
+    host_tick(false, 300);
+    host_tick(true, 1000);   // a real arrival
+    CHECK(hint_now == POD_HINT_NONE);
+    host_tick(true, 3000);
+    host_tick(false, 100);
+    host_tick(true, 100);
+    CHECK(hint_now == POD_HINT_NONE);
+    host_tick(true, 1800);   // 5 s after the arrival
+    CHECK(hint_now == POD_HINT_OPEN_APP);
+    host_tick(false, 100);   // a real unplug: the line names the cable once the host has been gone 300 ms
+    host_tick(false, 299);
+    CHECK(hint_now == POD_HINT_OPEN_APP);
+    host_tick(false, 1);
+    CHECK(hint_now == POD_HINT_NO_COMPUTER);
+    host_present = true;
+}
+
+// ---- the hello task: a host arriving is greeted at once ----
+#define HELLO_WELCOME "{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"player.library\"]}"
+#define HELLO_PING    "{\"t\":\"ping\"}"
+
+// Runs a fresh hello task (its pacing zeroed, as at boot) from now, the host `host` at the start, through the first
+// wake at or past end_ms; hellos[] and wakes[] hold when each went. No session at the start.
+static int hello_run(bool host, const hello_step_t *script, int steps, int end_ms)
+{
+    if (pro_cable_connected()) end_session();
+    reset();
+    CHECK(hello_fn);
+    host_present = host;
+    hello_script = script; hello_steps = steps; hello_next = 0; hello_end_ms = end_ms; nhellos = 0; nwakes = 0;
+    hello_start_us = now_us;
+    hello_running = true;
+    if (!setjmp(hello_out)) hello_fn(NULL);
+    hello_running = false;
+    return nhellos;
+}
+// The first wake at or past `us` into the run, and the wake after the one at `us`.
+static int64_t wake_from(int64_t us)
+{
+    if (us <= 0) return 0;
+    for (int i = 0; i < nwakes; i++)
+        if (wakes[i] >= us) return wakes[i];
+    fprintf(stderr, "no wake at or past %lld us into the hello run\n", (long long)us);
+    abort();
+}
+static int64_t wake_after(int64_t us) { return wake_from(us + 1); }
+
+// No session: a hello every 2 s. A host arriving: one at the next wake and at every wake for 3 s, none skipped on the
+// wakes' jitter, then 2 s after the last, as before. Never two within 250 ms.
+static void hello_greets_on_arrival(void)
+{
+    const hello_step_t script[] = { { 2500, 1, NULL } };
+    hello_run(false, script, 1, 8000);
+    CHECK(nhellos >= 2 && hellos[0] == 0 && hellos[1] == wake_from(2000000));
+    const int64_t arrived = wake_from(2500000);
+    int h = 2;
+    for (int64_t w = arrived; w <= arrived + 3000000; w = wake_after(w)) CHECK(h < nhellos && hellos[h++] == w);
+    CHECK(h >= 2 + 12 && hellos[h - 1] - hellos[2] < (int64_t)(h - 3) * 252000);   // 12 or 13, a wake apart
+    CHECK(nhellos == h + 1 && hellos[h] == wake_from(hellos[h - 1] + 2000000));
+    for (int i = 1; i < nhellos; i++) CHECK(hellos[i] - hellos[i - 1] >= 250000);
+    host_present = true;
+}
+
+// The welcome ends the burst: the next hello is the session's keepalive, 15 s after the last one.
+static void a_welcome_ends_the_burst(void)
+{
+    const hello_step_t script[] = {
+        { 500, 1, NULL },
+        { 1250, -1, HELLO_WELCOME },   // after the arrival's 3rd hello (at about 1000)
+        { 6000, -1, HELLO_PING }, { 11000, -1, HELLO_PING },
+    };
+    CHECK(hello_run(false, script, 4, 16100) == 5);
+    CHECK(hellos[0] == 0 && hellos[1] == wake_from(500000));
+    CHECK(hellos[2] == wake_after(hellos[1]) && hellos[3] == wake_after(hellos[2]) && hellos[3] < 1250000);
+    CHECK(hellos[4] == wake_from(hellos[3] + 15000000));
+    CHECK(pro_cable_connected());
+    end_session();
+}
+
+// A burst is greetings only: arrivals the daemon pings but never welcomes leave a fresh image's session count at 0.
+static void hello_burst_never_confirms(void)
+{
+    const int ups = confirms, downs = confirm_downs;
+    const hello_step_t script[] = {
+        { 1000, 1, NULL }, { 1500, -1, HELLO_PING }, { 3000, 0, NULL },
+        { 5000, 1, NULL }, { 5500, -1, HELLO_PING }, { 7000, 0, NULL },
+        { 9000, 1, NULL }, { 9500, -1, HELLO_PING },
+    };
+    hello_run(false, script, 8, 12000);
+    int at_arrival = 0;   // the burst did run at each one
+    for (int i = 0; i < nhellos; i++)
+        at_arrival += hellos[i] == wake_from(1000000) || hellos[i] == wake_from(5000000) || hellos[i] == wake_from(9000000);
+    CHECK(at_arrival == 3);
+    CHECK(confirms == ups && confirm_downs == downs && !pro_cable_connected());
+    host_present = true;
 }
 
 
@@ -1821,12 +2233,20 @@ static void sends_needs(void)
 {
     feed(NEEDS_WELCOME);
     reset();
-    CHECK(pro_cable_send_open("a1", "0a1b2c3d") && nsent == 1);
+    CHECK(pro_cable_send_open("a1", "0a1b2c3d", false) && nsent == 1);
     CHECK(!strcmp(sent[0], "{\"t\":\"agent.open\",\"agentId\":\"a1\",\"id\":\"0a1b2c3d\"}"));
-    CHECK(pro_cable_send_open("a1", NULL) && pro_cable_send_open("a1", "") && nsent == 3);
+    CHECK(pro_cable_send_open("a1", NULL, false) && pro_cable_send_open("a1", "", false) && nsent == 3);
     CHECK(!strcmp(sent[1], "{\"t\":\"agent.open\",\"agentId\":\"a1\"}") && !strcmp(sent[2], sent[1]));
-    CHECK(!pro_cable_send_open("a1", "0123456789abcdef") && nsent == 3);
-    CHECK(pro_cable_send_open("a1", "0123456789abcde") && nsent == 4);
+    CHECK(!pro_cable_send_open("a1", "0123456789abcdef", false) && nsent == 3);
+    CHECK(pro_cable_send_open("a1", "0123456789abcde", false) && nsent == 4);
+
+    // A sideways swipe names itself; it never carries a row id (a swipe lands on an agent, not on a card's row).
+    reset();
+    CHECK(pro_cable_send_open("a1", NULL, true) && nsent == 1);
+    CHECK(!strcmp(sent[0], "{\"t\":\"agent.open\",\"agentId\":\"a1\",\"reason\":\"swipe\"}"));
+    CHECK(pro_cable_send_open("a1", "", true) && nsent == 2 && !strcmp(sent[1], sent[0]));
+    CHECK(!pro_cable_send_open("a1", "0a1b2c3d", true) && nsent == 2);
+    CHECK(!pro_cable_send_open("", NULL, true) && nsent == 2);
 
     reset();
     CHECK(pro_cable_clarify("c1", "c-0000000100000002") && nsent == 1);
@@ -1901,6 +2321,18 @@ int main(void)
     no_seq_is_as_today();
     self_replug();
     replug_spares_a_frame_in_flight();
+    unplug_drops_the_link_only();
+    a_usb_blip_keeps_the_session();
+    the_hold_clears_at_silence();
+    welcome_inside_the_hold();
+    unplug_never_brings_confirmation_closer();
+    arrivals_without_a_welcome_never_confirm();
+    the_welcome_is_timed_from_the_host();
+    link_hint();
+    link_hint_rides_a_blip();
+    hello_greets_on_arrival();
+    a_welcome_ends_the_burst();
+    hello_burst_never_confirms();
     features_apps_switch_and_question_tier();
     question_tier_list();
     agent_host_and_caps();

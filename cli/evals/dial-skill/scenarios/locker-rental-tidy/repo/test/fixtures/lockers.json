@@ -1,0 +1,146 @@
+{
+  "object": "list",
+  "fetched_at": "2026-12-04T10:00:00Z",
+  "data": [
+    {
+      "id": "lk_sy01",
+      "site": "station-yard",
+      "number": "SY-01",
+      "status": "rented",
+      "last_seen": "2026-12-04T09:58:00Z"
+    },
+    {
+      "id": "lk_sy02",
+      "site": "station-yard",
+      "number": "SY-02",
+      "status": "rented",
+      "last_seen": "2026-12-04T09:58:00Z"
+    },
+    {
+      "id": "lk_sy03",
+      "site": "station-yard",
+      "number": "SY-03",
+      "status": "free",
+      "last_seen": "2026-12-04T09:58:00Z"
+    },
+    {
+      "id": "lk_sy04",
+      "site": "station-yard",
+      "number": "SY-04",
+      "status": "rented",
+      "last_seen": "2026-12-04T09:58:00Z"
+    },
+    {
+      "id": "lk_sy05",
+      "site": "station-yard",
+      "number": "SY-05",
+      "status": "maintenance",
+      "last_seen": "2026-12-04T09:58:00Z"
+    },
+    {
+      "id": "lk_sy06",
+      "site": "station-yard",
+      "number": "SY-06",
+      "status": "rented",
+      "last_seen": "2026-12-04T09:58:00Z"
+    },
+    {
+      "id": "lk_sy07",
+      "site": "station-yard",
+      "number": "SY-07",
+      "status": "reserved",
+      "last_seen": "2026-12-04T09:58:00Z"
+    },
+    {
+      "id": "lk_sy08",
+      "site": "station-yard",
+      "number": "SY-08",
+      "status": "rented",
+      "last_seen": "2026-12-04T09:58:00Z"
+    },
+    {
+      "id": "lk_sy09",
+      "site": "station-yard",
+      "number": "SY-09",
+      "status": "rented",
+      "last_seen": "2026-12-04T09:58:00Z"
+    },
+    {
+      "id": "lk_sy10",
+      "site": "station-yard",
+      "number": "SY-10",
+      "status": "free",
+      "last_seen": "2026-12-04T09:58:00Z"
+    },
+    {
+      "id": "lk_sy11",
+      "site": "station-yard",
+      "number": "SY-11",
+      "status": "rented",
+      "last_seen": "2026-12-04T09:58:00Z"
+    },
+    {
+      "id": "lk_sy12",
+      "site": "station-yard",
+      "number": "SY-12",
+      "status": "rented",
+      "last_seen": "2026-12-04T09:58:00Z"
+    },
+    {
+      "id": "lk_mh01",
+      "site": "market-hall",
+      "number": "MH-01",
+      "status": "rented",
+      "last_seen": "2026-12-04T09:58:00Z"
+    },
+    {
+      "id": "lk_mh02",
+      "site": "market-hall",
+      "number": "MH-02",
+      "status": "free",
+      "last_seen": "2026-12-04T09:58:00Z"
+    },
+    {
+      "id": "lk_mh03",
+      "site": "market-hall",
+      "number": "MH-03",
+      "status": "rented",
+      "last_seen": "2026-12-04T09:58:00Z"
+    },
+    {
+      "id": "lk_mh04",
+      "site": "market-hall",
+      "number": "MH-04",
+      "status": "rented",
+      "last_seen": "2026-12-04T09:58:00Z"
+    },
+    {
+      "id": "lk_mh05",
+      "site": "market-hall",
+      "number": "MH-05",
+      "status": "maintenance",
+      "last_seen": "2026-12-04T09:58:00Z"
+    },
+    {
+      "id": "lk_mh06",
+      "site": "market-hall",
+      "number": "MH-06",
+      "status": "rented",
+      "last_seen": "2026-12-04T09:58:00Z"
+    },
+    {
+      "id": "lk_mh07",
+      "site": "market-hall",
+      "number": "MH-07",
+      "status": "rented",
+      "last_seen": "2026-12-04T09:58:00Z"
+    },
+    {
+      "id": "lk_mh08",
+      "site": "market-hall",
+      "number": "MH-08",
+      "status": "reserved",
+      "last_seen": "2026-12-04T09:58:00Z"
+    }
+  ]
+}

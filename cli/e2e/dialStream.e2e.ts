@@ -409,7 +409,8 @@ describe('the dial stream, for Orca\'s Harness Device plugin', () => {
     plugin.front([e])
     expect((await lists(dial, [], since, 'an empty list')).end.total).toBe(0)
 
-    // 5. Back on A, the dial turned to A2 by hand: A1's prompt moves the dial, B1's in the other worktree does not.
+    // 5. Back on A, the dial turned to A2 by hand: A1's prompt moves the dial. B1's is skipped as not on screen,
+    // since its worktree is not the one Orca shows, so the dial stays.
     since = dial.messages.length
     plugin.front([a2, a1])
     await lists(dial, onA, since, "A's agents again")
@@ -417,7 +418,7 @@ describe('the dial stream, for Orca\'s Harness Device plugin', () => {
     since = dial.messages.length
     expect(await prompted(d, sessions.a1)).toBe('[device] prompt · moved')
     await dial.next((m) => m.t === 'focus' && m.agentId === sessions.a1.id, 30_000, "A1's focus", since)
-    expect(await prompted(d, sessions.b1)).toBe('[device] prompt · skipped · no tile')
+    expect(await prompted(d, sessions.b1)).toBe('[device] prompt · skipped · not on screen')
     expect(dial.messages.filter((m) => m.t === 'focus' && m.agentId === sessions.b1.id)).toEqual([])
 
     // 6. Another app in front: every Orca agent. Orca again: the worktree on screen.

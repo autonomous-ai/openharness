@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Ferry</string>
+    <string name="tab_book">Book</string>
+    <string name="tab_tickets">Tickets</string>
+    <string name="tab_about">About</string>
+
+    <string name="book_from">From</string>
+    <string name="book_to">To</string>
+    <string name="book_date">Date</string>
+    <string name="book_passengers">Passengers</string>
+    <string name="book_vehicle">Vehicle</string>
+    <string name="book_search">Find sailings</string>
+
+    <string name="tickets_empty">No tickets yet.</string>
+    <string name="tickets_offline">Saved on this phone. Shows offline at the gangway.</string>
+
+    <string name="whats_new_title">New in 4.12</string>
+    <string name="whats_new_offline">Your tickets now open without signal, right at the gangway.</string>
+    <string name="whats_new_vehicle">Book a car, van or bike with your seat, in one go.</string>
+    <string name="whats_new_dismiss">Got it</string>
+
+    <string name="about_version">Version %1$s</string>
+    <string name="about_copyright">© 2025 Sorrel Quay Ferries Ltd</string>
+    <string name="about_support">Help: sorrelquay.com/help</string>
+</resources>

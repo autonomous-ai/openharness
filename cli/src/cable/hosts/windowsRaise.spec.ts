@@ -40,6 +40,7 @@ describe('WINDOWS_APPS', () => {
       [APP_BUNDLES.wezterm]: 'wezterm-gui.exe',
       [APP_BUNDLES.warp]: 'warp.exe',
       'org.alacritty': 'alacritty.exe',
+      'com.microsoft.WindowsTerminal': 'WindowsTerminal.exe',
       [APP_BUNDLES.claude]: 'Claude.exe',
       [APP_BUNDLES.codex]: 'ChatGPT.exe',
     })
@@ -52,6 +53,7 @@ describe('createWindowsRaise app', () => {
     [APP_BUNDLES.wezterm, 'wezterm-gui.exe'],
     [APP_BUNDLES.warp, 'warp.exe'],
     ['org.alacritty', 'alacritty.exe'],
+    ['com.microsoft.WindowsTerminal', 'WindowsTerminal.exe'],
   ])('raises %s by its program %s through the helper', async (bundle, exe) => {
     const { raise, runs } = raiseWith(says('raised\n'))
     expect(await raise.app(bundle)).toBe(true)

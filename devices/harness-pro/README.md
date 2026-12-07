@@ -1,7 +1,7 @@
 # Harness Pro
 
-Firmware for the Harness Pro: an ESP32-P4 with a 720x720 touch display. It shows the Pod face and talks to the
-Harness daemon over the cable protocol.
+Firmware for the Harness Pro on board V3 (PCB_LCD_ESP32P4_V3): an ESP32-P4 with a 720x720 touch display. It shows
+the Pod face and talks to the Harness daemon over the cable protocol.
 
 ## Build
 
@@ -22,9 +22,27 @@ idf.py -B build -DPROJECT_VER=0.0.99-pod build
 devices/harness-pro/firmware/scripts/flash.sh [--build-dir DIR]
 ```
 
-Warning: a wrong-revision image bricks the board, because of its power latch. The script checks the chip revision
-(ESP32-P4 v3.2) and the MAC before it writes anything, and exits with status 2 if either differs. Never bypass it.
-The script stops the daemon for the flash and starts it again afterwards.
+The script checks the chip revision (ESP32-P4 v3.2) and the MAC before it writes anything, and exits with status 2 if
+either differs. Never bypass it. The script stops the daemon for the flash and starts it again afterwards.
+
+## Factory image
+
+After a release build (`upload-firmware.sh` builds into `build-release/`), from `devices/harness-pro/firmware`:
+
+```sh
+python3 -I scripts/factory_image.py build-release
+```
+
+It writes `build-release/harness-pro-<version>-factory.bin`, one file for 0x0, and prints its size, sha256 and
+version. It builds, flashes and uploads nothing. The factory writes it on an erased chip:
+
+```sh
+esptool --chip esp32p4 erase-flash
+esptool --chip esp32p4 write-flash 0x0 harness-pro-<version>-factory.bin
+```
+
+The version is the one published to the `harness-pro` OTA key. Units on the vendor's `1.0.2-v3` image never receive
+OTA (the suffix): rewrite them with this file.
 
 ## Host tests
 
@@ -87,13 +105,13 @@ only for `# > _ ?`, and font 32 only for `> _` (`test_fonts.py` fails on any oth
 - `docs/`: the cable contract and the port inventory.
 - `firmware/main/app/`: app layer, touch, and the glue between the Pod model and the cable.
 - `firmware/main/audio/`: microphone capture, recorder and the voice state machine.
-- `firmware/main/board/`: board pins, I2C, power latch, the C5 held in reset, push-to-talk button.
+- `firmware/main/board/`: board pins, I2C, the AXP2101 chargers, the C5 held in reset, the side button.
 - `firmware/main/cable/`: cable link, frame parsing, JSON guard, features, machines, scroll.
 - `firmware/main/display/`: panel and bus, GT911 touch, compositor, canvas, terminal, fonts.
 - `firmware/main/pod/`: the Pod model, navigation, views, pets and engine logos.
 - `firmware/main/sys/`: config store, device MAC, last words and crash record, RAM telemetry.
 - `firmware/fonts/`: bundled Liberation Sans for tests and CI.
-- `firmware/scripts/`: font generator, flash, pet import, logo generator.
+- `firmware/scripts/`: font generator, flash, factory image, pet import, logo generator.
 - `firmware/test/`: host tests, host stubs and the tree-isolation check.
 
 ## Daemon contract

@@ -1,0 +1,14 @@
+{
+  "name": "ovenmarch-recipes",
+  "version": "5.2.0",
+  "private": true,
+  "description": "Oven March: the recipe site, built from the recipe cards in data/",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "build": "node scripts/build.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

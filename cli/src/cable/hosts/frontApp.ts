@@ -1,7 +1,7 @@
 // Which app is in front, from the name the OS gives it: a bundle id on macOS, an exe name on Linux and Windows. The list
 // is closed (a new row is a new decision), and the raw name stops here: only the app id goes on.
 
-import { BUNDLE_APPS } from './hostDetect.js'
+import { BUNDLE_APPS, WINDOWS_TERMINAL_BUNDLE } from './hostDetect.js'
 
 /** No listed app is in front (Safari, Finder, an unknown terminal). Not an app id: it never has agents. */
 export const FRONT_NONE = 'none'
@@ -15,6 +15,9 @@ const FRONT_BUNDLES: Readonly<Record<string, string>> = {
   // Alacritty's Info.plist (alacritty's extra/osx/Alacritty.app): an agent there has no host of its own, so the unknown
   // app, as WindowsTerminal below.
   'org.alacritty': 'terminal',
+  // Windows Terminal's, which the hook sends on Windows (notify.mjs lookUpWindowsApp): the unknown app, as its
+  // WindowsTerminal.exe in front gives, so a tap's `bringing` names the app the front report that follows names.
+  [WINDOWS_TERMINAL_BUNDLE]: 'terminal',
   // Warp Preview's bundle id (Homebrew cask warp@preview).
   'dev.warp.Warp-Preview': 'warp',
 }

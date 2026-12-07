@@ -319,7 +319,7 @@ describe('dailyDialReview', () => {
   })
 
   it('states the second look\'s limit', () => {
-    expect(dailyDialReview([], [], now).limits.at(-1)).toBe("Second looks count only yeses the devices gave a stop that ended on a question, and a notice rung while that stop was held, once a yes: a yes on a session's first stop, told done before its report came, can never count as rang.")
+    expect(dailyDialReview([], [], now).limits).toContain("Second looks count only yeses the devices gave a stop that ended on a question, and a notice rung while that stop was held, once a yes: a yes on a session's first stop, told done before its report came, can never count as rang.")
   })
 
   /** An engine's three rows of the stops heard, by their names. */
@@ -370,10 +370,108 @@ describe('dailyDialReview', () => {
   })
 
   it('states the stops heard\'s limit', () => {
-    expect(dailyDialReview([], [], now).limits.at(-2)).toBe('Stops heard: no flag does not tell a Stop hook that is not trusted from a day with no turn, and stops that ask with no ring before them include those with the person at that agent and those with no dial attached.')
+    expect(dailyDialReview([], [], now).limits).toContain('Stops heard: no flag does not tell a Stop hook that is not trusted from a day with no turn, and stops that ask with no ring before them include those with the person at that agent and those with no dial attached.')
     const names = ['dial_stop_claude_installation_days', 'dial_stop_claude', 'dial_stop_claude_ask', 'dial_stop_claude_ask_rang',
       'dial_stop_codex_installation_days', 'dial_stop_codex', 'dial_stop_codex_ask', 'dial_stop_codex_ask_rang']
     expect(DIAL_REVIEW_METRICS).toEqual(expect.arrayContaining(names.flatMap(name => [name, `staff:${name}`, `testing:${name}`])))
+  })
+
+  it('shows why asks got no nudge per engine, after its rang row', () => {
+    const review = dailyDialReview([row(1, 'dial_stop_claude_installation_days', 6), row(1, 'dial_stop_claude', 20),
+      row(1, 'dial_stop_claude_ask', 9), row(1, 'dial_nudge_claude', 2), row(1, 'dial_stop_claude_no_nudge_no_dial', 3),
+      row(1, 'dial_stop_claude_no_nudge_rang', 4), row(1, 'dial_skill_claude_installation_days', 6)], [], now)
+    const rows = review.outsideTeam.find(s => s.name === 'Dial skill')!.rows
+    const noDial = 'claude: stops that ask, no nudge, no dial attached (computer-days; stops)'
+    const rang = 'claude: stops that ask, no nudge, rang in that turn (computer-days; stops)'
+    const names = rows.map(r => r.name)
+    // A reason at 0 has no row: present, clarify and cooldown here.
+    expect(names.slice(names.indexOf(stopRows('claude')[2]!), names.indexOf(stopRows('claude')[2]!) + 4)).toEqual([stopRows('claude')[2],
+      noDial, rang, 'claude: second looks, yes (skill computer-days; yeses)'])
+    expect(names.filter(n => n.includes('no nudge'))).toEqual([noDial, rang])
+    const same = (n: number) => ({ day: n, d7: n, d28: n })
+    expect(rows.find(r => r.name === noDial)).toEqual({ name: noDial, computers: same(6), events: same(3) })
+    expect(rows.find(r => r.name === rang)).toEqual({ name: rang, computers: same(6), events: same(4) })
+  })
+
+  it('names each reason an ask got no nudge', () => {
+    const review = dailyDialReview([row(1, 'dial_stop_codex_installation_days', 6), row(1, 'dial_stop_codex', 20),
+      ...['no_dial', 'rang', 'present', 'clarify', 'cooldown'].map(w => row(1, `dial_stop_codex_no_nudge_${w}`, 1))], [], now)
+    expect(review.outsideTeam.find(s => s.name === 'Dial skill')!.rows.map(r => r.name).filter(n => n.includes('no nudge')))
+      .toEqual(['no dial attached', 'rang in that turn', 'the person with the agent', 'a Clarify turn', 'a yes within the once rule']
+        .map(label => `codex: stops that ask, no nudge, ${label} (computer-days; stops)`))
+  })
+
+  const PLUGIN = 'Codex plugin (computer-days)'
+  it('shows each Codex plugin state beside the computers with Codex\'s skill', () => {
+    const review = dailyDialReview([row(1, 'dial_skill_codex_installation_days', 10), row(1, 'dial_codex_plugin_on_trusted_installation_days', 6),
+      row(1, 'dial_codex_plugin_update_waiting_installation_days', 5), row(1, 'dial_codex_plugin_absent_installation_days', 2)], [], now)
+    const same = (n: number | '<5') => ({ day: n, d7: n, d28: n })
+    expect(review.outsideTeam.find(s => s.name === PLUGIN)?.rows).toEqual([
+      { name: 'codex: skill installed (computer-days)', computers: same(10) },
+      { name: 'on trusted', computers: same(6) },
+      { name: 'update waiting', computers: same(5) },
+      { name: 'absent', computers: same('<5') },
+    ])
+    const sections = review.outsideTeam.map(s => s.name)
+    expect(sections.indexOf(PLUGIN)).toBe(sections.indexOf('Dial skill') + 1)
+  })
+
+  it('names each Codex plugin state', () => {
+    const states = ['on_trusted', 'too_old', 'no_codex', 'own_marketplace', 'update_waiting', 'not_trusted', 'absent', 'failed']
+    const review = dailyDialReview(states.map(s => row(1, `dial_codex_plugin_${s}_installation_days`, 6)), [], now)
+    expect(review.outsideTeam.find(s => s.name === PLUGIN)?.rows.map(r => r.name))
+      .toEqual(['on trusted', 'too old', 'no codex', 'own marketplace', 'update waiting', 'not trusted', 'absent', 'failed'])
+  })
+
+  it('shows no Codex plugin rows with no state flag', () => {
+    const review = dailyDialReview([row(1, 'dial_skill_codex_installation_days', 10)], [], now)
+    expect(review.outsideTeam.find(s => s.name === PLUGIN)).toBeUndefined()
+    expect(rowOf(review.outsideTeam, 'Dial skill', 'codex: skill installed (computer-days)')?.computers.day).toBe(10)
+  })
+
+  it('keeps the team\'s Codex plugin states apart', () => {
+    const review = dailyDialReview([row(1, 'staff:dial_skill_codex_installation_days', 4), row(1, 'staff:dial_codex_plugin_failed_installation_days', 3),
+      row(1, 'testing:dial_skill_codex_installation_days', 3), row(1, 'testing:dial_codex_plugin_failed_installation_days', 3)], [], now)
+    expect(rowOf(review.team, PLUGIN, 'codex: skill installed (computer-days)')?.computers.day).toBe(7)
+    expect(rowOf(review.team, PLUGIN, 'failed')?.computers.day).toBe(6)
+    expect(review.outsideTeam.find(s => s.name === PLUGIN)).toBeUndefined()
+  })
+
+  const VERSION = 'Codex version (computer-days)'
+  it('shows each Codex version bucket beside the computers with Codex\'s skill, after the plugin states', () => {
+    const review = dailyDialReview([row(1, 'dial_skill_codex_installation_days', 10), row(1, 'dial_codex_plugin_on_trusted_installation_days', 6),
+      row(1, 'dial_codex_version_known_installation_days', 7), row(1, 'dial_codex_version_newer_installation_days', 5),
+      row(1, 'dial_codex_version_unknown_installation_days', 2)], [], now)
+    const same = (n: number | '<5') => ({ day: n, d7: n, d28: n })
+    expect(review.outsideTeam.find(s => s.name === VERSION)?.rows).toEqual([
+      { name: 'codex: skill installed (computer-days)', computers: same(10) },
+      { name: 'known', computers: same(7) },
+      { name: 'newer', computers: same(5) },
+      { name: 'unknown', computers: same('<5') },
+    ])
+    const sections = review.outsideTeam.map(s => s.name)
+    expect(sections.indexOf(VERSION)).toBe(sections.indexOf(PLUGIN) + 1)
+  })
+
+  it('names each Codex version bucket', () => {
+    const review = dailyDialReview(['below_min', 'known', 'newer', 'unknown'].map(v => row(1, `dial_codex_version_${v}_installation_days`, 6)), [], now)
+    expect(review.outsideTeam.find(s => s.name === VERSION)?.rows.map(r => r.name)).toEqual(['below min', 'known', 'newer', 'unknown'])
+  })
+
+  it('shows no Codex version rows with no version flag', () => {
+    const review = dailyDialReview([row(1, 'dial_skill_codex_installation_days', 10)], [], now)
+    expect(review.outsideTeam.find(s => s.name === VERSION)).toBeUndefined()
+  })
+
+  it('states the plugin states\', the versions\' and the no-nudge limits, after the stops heard\'s and before the second look\'s', () => {
+    const { limits } = dailyDialReview([], [], now)
+    const stops = limits.findIndex(l => l.startsWith('Stops heard:'))
+    expect(limits.slice(stops + 1)).toEqual([
+      "Codex plugin states: each setup pass sets the flag of the state it left each served Codex home in, so a computer counts in every state any of its homes was left in that day and the states can add up to more than the skill's computers. They can add up to fewer too: passes run only at the devices' start and while a dial is attached, the skill's flag is also set at each UTC midnight, and a pass sets none for a home whose files it could not read or that Harness's own codex command held.",
+      "Codex versions: below min, known and newer are against the oldest Codex the plugin is set up for and the newest whose hooks Harness checked, as the computer's CLI has them, so a CLI release can move a computer from one to another. Each pass sets the flag of the version its devices last read, asked once a binary, so a computer whose Codex changed that day counts in two versions, and one whose served homes all have the person's own marketplace counts in none; unknown is a codex not found, or a --version that failed or hung, asked again after an hour.",
+      'Asks with no nudge count each ask the devices answered no by the first reason that held, in the answer\'s order: with the yeses they add up to the stops that ask.',
+      expect.stringMatching(/^Second looks count only/),
+    ])
   })
 
   it('keeps the team\'s dial skill apart', () => {

@@ -1,0 +1,11 @@
+{
+  "name": "sorrelquay-ferry-android",
+  "version": "4.12.0",
+  "private": true,
+  "description": "Release helpers for the Ferry Android app. Gradle builds the app; these check what goes to the store.",
+  "type": "module",
+  "scripts": {
+    "notes:check": "node scripts/check-notes.js",
+    "test": "node --test"
+  }
+}

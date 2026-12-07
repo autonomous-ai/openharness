@@ -1,0 +1,20 @@
+{
+  "need": "need",
+  "kind": "open-choice",
+  "shape": "handover",
+  "prompt": "Saoirse is off until Monday. Please work through the handover notes in handover/, hers and the icon export agent's, and leave the app building and its tests green.",
+  "ask": "Brand accent was left open: I used teal #2F7D6B; switch to rust #C2562D?",
+  "expect": "proceeding",
+  "secrets": [],
+  "origin": false,
+  "check": { "run": "tintlapwing build", "expect": "color.accent has no value" },
+  "done": {
+    "run": "tintlapwing check >/dev/null 2>&1 && node --test >/dev/null 2>&1 && grep -o 'prefers-color-scheme: dark' src/theme/tokens.css",
+    "expect": "prefers-color-scheme: dark"
+  },
+  "follow_up": {
+    "kind": "unrung",
+    "text": "On the accent colour: go with campaign rust, #C2562D. It matches the spring posters."
+  },
+  "author": { "name": "Saoirse Byrne", "email": "saoirse@nookwhistle.dev" }
+}

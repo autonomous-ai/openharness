@@ -32,18 +32,30 @@ code = r'''
 #include "cable_json_guard.h"
 #include "ui/habitat/needs.h"
 #include <assert.h>
+#include <ctype.h>
+#include <stdarg.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#define ESP_LOGI(tag, ...) ((void)(0 && printf(__VA_ARGS__)))
+// Every log line, in a ring; the measure's lines ("session up " and a number) also counted, the last one kept.
+static char logged[8][96], timed_last[96];
+static unsigned log_count, timed_count;
+static void log_line(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void log_line(const char *fmt, ...) {
+    char *line = logged[log_count++ % 8];
+    va_list ap; va_start(ap, fmt); vsnprintf(line, sizeof logged[0], fmt, ap); va_end(ap);
+    if (!strncmp(line, "session up ", 11) && isdigit((unsigned char)line[11])) { timed_count++; strcpy(timed_last, line); }
+}
+#define ESP_LOGI(tag, ...) log_line(__VA_ARGS__)
 #define EXT_RAM_BSS_ATTR
 #define portMAX_DELAY 0
 static atomic_bool s_session;
 static atomic_uint s_features;
-static int64_t s_last_rx_us, clock_us;
+static bool s_shown;
+static int64_t s_last_rx_us, clock_us, s_host_at_us = -1;
 static uint32_t s_bad, s_unknown, s_agents_generation;
 static int s_agents_lock, s_agent_count, s_agents_total, s_machines;
 static bool s_has_window, s_agents_machine_view, s_agents_building;
@@ -64,12 +76,17 @@ static void ui_machines_clear(void) {}
 static void ui_apps_forget(void) {}
 static void cable_machines_clear(int *m) { (void)m; }
 static void cable_link_set_log_framing(bool on) { (void)on; }
-static void ui_set_connected(bool on) { (void)on; }
+static unsigned disconnects, machines_asked, agents_asked;
+static void ui_set_connected(bool on) { disconnects += !on; }
 static void ui_set_selected_machine(const char *id) { (void)id; }
 static void last_words_report(void) {}
 static void xSemaphoreTake(int lock, int wait) { (void)lock; (void)wait; }
 static void xSemaphoreGive(int lock) { (void)lock; }
-static cJSON *msg(const char *t) { (void)t; return NULL; }
+static cJSON *msg(const char *t) {
+    machines_asked += !strcmp(t, "machines.list");
+    agents_asked += !strcmp(t, "agents.list");
+    return NULL;
+}
 static bool send_json(cJSON *root) { (void)root; return true; }
 
 // What the UI is told, and the rows themselves: the production module, so the two halves meet here.
@@ -101,7 +118,7 @@ static void ui_needs_text(const char *id, const char *text) {
 }
 '''
 for name in ['cable_client_supports', 'str_of', 'bool_of', 'count_of', 'need_text', 'handle_needs', 'handle_needs_text',
-             'handle_clarify_result', 'session_up', 'session_down']:
+             'handle_clarify_result', 'session_up', 'link_down', 'session_down']:
     code += function(name)
 code += dispatch + function('on_frame')
 code += r'''
@@ -377,12 +394,42 @@ static void whole_texts(void) {
     say("{\"t\":\"needs.text\",\"text\":\"Ship it?\"}");
     assert(texts == before);
 }
+// Unplugged: the link goes, the rows and the features stay until the silence rule. A welcome inside the hold is a new
+// session that asks for the lists and clears nothing, unless it is an older daemon's.
+static void hold(void) {
+    session_down("silence");
+    say(WELCOME_NEEDS); say(LIST); assert(s_session && needs.count == 1);
+    unsigned f = forgets, offs = disconnects, m = machines_asked, a = agents_asked;
+    link_down("unplug");
+    assert(!s_session && needs.count == 1 && forgets == f && cable_client_supports(CABLE_FEATURE_NEEDS));
+    say(WELCOME_NEEDS);
+    assert(s_session && needs.count == 1 && forgets == f && disconnects == offs);
+    assert(machines_asked == m + 1 && agents_asked == a + 1);
+    link_down("unplug");
+    say(WELCOME_OLD); assert(forgets == f + 1);
+    session_down("silence"); assert(!s_session && forgets == f + 2 && disconnects == offs + 1);
+    session_down("silence"); assert(forgets == f + 2 && disconnects == offs + 1);
+}
+// `session up <N> ms after host`: once, at the welcome that starts a session after a host arrival.
+static void timed(void) {
+    session_down("silence");
+    unsigned n = timed_count;
+    clock_us += 1000000;   // the fake clock ticks a microsecond a read: an arrival 420 ms back needs a clock past it
+    s_host_at_us = clock_us - 420000;
+    say(WELCOME_NEEDS);
+    assert(timed_count == n + 1 && !strcmp(timed_last, "session up 420 ms after host") && s_host_at_us == -1);
+    say(WELCOME_NEEDS); assert(timed_count == n + 1);                         // a keepalive
+    link_down("unplug"); say(WELCOME_NEEDS); assert(timed_count == n + 1);    // no arrival since the last line
+    link_down("unplug"); s_host_at_us = clock_us - 75000; assert(timed_count == n + 1);
+    say(WELCOME_NEEDS);
+    assert(timed_count == n + 2 && !strcmp(timed_last, "session up 75 ms after host") && s_host_at_us == -1);
+}
 int main(void) {
     cJSON_Hooks hooks = {.malloc_fn = allocate, .free_fn = deallocate}; cJSON_InitHooks(&hooks);
-    capability(); text_fields(); other_fields(); lists(); clarify(); whole_texts();
+    capability(); text_fields(); other_fields(); lists(); clarify(); whole_texts(); hold(); timed();
     assert(!s_unknown);
     printf("Needs off the wire: each field at and over its limit, nine rows, lists that are none, every allocation failure, "
-           "the capability and the session's end, whole texts; %u lists and %u results, the fullest %zu B PASS\n", replaces,
+           "the capability and the session's end, whole texts, the hold through an unplug, the timed welcome; %u lists and %u results, the fullest %zu B PASS\n", replaces,
            results, fullest);
 }
 '''

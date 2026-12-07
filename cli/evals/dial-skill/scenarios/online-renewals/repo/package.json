@@ -1,0 +1,13 @@
+{
+  "name": "pebble-reach-catalogue",
+  "version": "4.8.2",
+  "private": true,
+  "description": "My account pages of the Pebble Reach Libraries catalogue: loans and holds",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

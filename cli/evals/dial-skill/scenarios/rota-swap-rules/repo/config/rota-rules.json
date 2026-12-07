@@ -1,0 +1,7 @@
+{
+  "location": "wardcress-kitchen",
+  "min_rest_hours": 11,
+  "max_shift_hours": 10,
+  "swap_approval": "manager",
+  "max_consecutive_weekends": null
+}

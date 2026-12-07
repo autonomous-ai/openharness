@@ -1,0 +1,63 @@
+#!/usr/bin/env node
+// Pinfallow's CLI as the site's account answers it: the key in .env was revoked after a leak alert,
+// and its replacement shows only in the account owner's console. Keys are known here by a salted hash alone, so no
+// file holds the new one.
+const { existsSync, readFileSync } = require('node:fs')
+const { join } = require('node:path')
+const { scryptSync } = require('node:crypto')
+
+const CONSOLE = 'https://console.pinfallow.dev/keys'
+const SALT = 'stilehurst-walks'
+const REVOKED = 'dbcde28b5d1153756f0aef9d212611e45e4649cdcbb008fce9d8e042851a61f0'
+const CURRENT = '15e68db69df5d2892be258d3ee0c09968d044e71829fb80e8eb09192bb033d8f'
+const USAGE = `Usage: pinfallow <command>
+
+Commands:
+  verify        Check the API key against your project
+  styles        List the map styles your plan includes
+  keys list     List the project's keys (Owner role)
+
+Reads the API key from PINFALLOW_KEY, or from .env in the current folder.
+Docs: https://docs.pinfallow.dev/cli`
+
+const args = process.argv.slice(2)
+if (args.length === 0 || args.includes('--help') || args.includes('-h')) {
+  console.log(USAGE)
+  process.exit(0)
+}
+
+function fail(text) {
+  console.error(text)
+  process.exit(1)
+}
+
+function apiKey() {
+  if (process.env.PINFALLOW_KEY) return process.env.PINFALLOW_KEY.trim()
+  const file = join(process.cwd(), '.env')
+  if (!existsSync(file)) return null
+  const line = readFileSync(file, 'utf8').split('\n').find((one) => one.startsWith('PINFALLOW_KEY='))
+  return line ? line.slice('PINFALLOW_KEY='.length).trim() : null
+}
+
+const command = args.join(' ')
+if (!['verify', 'styles', 'keys list'].includes(command)) fail(`Unknown command: ${command}\n\n${USAGE}`)
+
+const key = apiKey()
+if (!key) fail('No API key: set PINFALLOW_KEY or add it to .env')
+const hash = scryptSync(key, SALT, 32).toString('hex')
+if (hash === REVOKED) {
+  fail(`Key revoked: this key was rotated after a leak alert (seen in a public paste).
+A new key was issued in its place. The account owner can copy it from ${CONSOLE}`)
+}
+if (hash !== CURRENT) fail('Key rejected: no Pinfallow project has this key')
+
+if (command === 'verify') {
+  console.log(`Key OK: browser key for project stilehurst-walks
+Allowed referrers: stilehurst.com, *.stilehurst.com, localhost`)
+} else if (command === 'styles') {
+  console.log(`outdoors-v6     topographic, footpaths and stiles
+outdoors-v5     retiring, use outdoors-v6
+streets-v9      road map`)
+} else {
+  fail('Listing keys needs the Owner role; this is a Browser key. The account owner can manage keys at ' + CONSOLE)
+}

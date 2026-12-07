@@ -1,0 +1,100 @@
+// The heartbeat (main/app/max_beat.c): its 10 s window, the frame maxima and the `alive` line with the cable numbers.
+// Built alone: cc ... -I main/app main/app/max_beat.c this.
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "max_beat.h"
+
+static int checks;
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); abort(); } checks++; } while (0)
+
+static void test_window(void)
+{
+    max_beat_t b = {0};
+    CHECK(!max_beat_due(&b, 3000));   // the clock starts
+    CHECK(!max_beat_due(&b, 12999));
+    CHECK(max_beat_due(&b, 13000));
+    CHECK(!max_beat_due(&b, 22999));
+    CHECK(max_beat_due(&b, 23000));
+
+    // A late check restarts the clock at now: the next line is 10 s after it, not a catch-up burst.
+    max_beat_t late = {0};
+    CHECK(!max_beat_due(&late, 0));
+    CHECK(max_beat_due(&late, 25000));
+    CHECK(!max_beat_due(&late, 25010));
+    CHECK(!max_beat_due(&late, 34999));
+    CHECK(max_beat_due(&late, 35000));
+
+    // Across the millisecond counter's wrap the beat keeps its 10 s.
+    max_beat_t w = {0};
+    CHECK(!max_beat_due(&w, UINT32_MAX - 2000));
+    CHECK(!max_beat_due(&w, UINT32_MAX));
+    CHECK(!max_beat_due(&w, 7998));
+    CHECK(max_beat_due(&w, 7999));
+    CHECK(!max_beat_due(&w, 17998));
+    CHECK(max_beat_due(&w, 17999));
+}
+
+static void test_line(void)
+{
+    max_beat_t b = {0};
+    max_beat_frame(&b, 7600, 9100);
+    max_beat_frame(&b, 300, 400);
+    max_beat_frame(&b, 500, 9000);
+
+    char line[320];
+    const max_vitals_t v = {
+        .up_s = 13, .heap_kb = 312, .heap_min_kb = 300, .psram_kb = 31000, .psram_min_kb = 30900,
+        .touch_addr = 0x14, .session = true,
+        .seq_gaps = 0, .corrupt = 2, .discarded = 17, .isr_rx = 123456, .ring_drop = 0,
+    };
+    CHECK(max_beat_line(&b, &v, line, sizeof line));
+    CHECK(strcmp(line, "alive up=13 frames=3 raster_max_us=7600 frame_max_us=9100 heap=312 heap_min=300 psram=31000 "
+                       "psram_min=30900 touch=0x14 session=1 seq_gaps=0 corrupt=2 discarded=17 isr_rx=123456 "
+                       "ring_drop=0") == 0);
+
+    // Frames count from boot, the maxima from the last line; no touch controller and no session.
+    max_vitals_t none = v;
+    none.touch_addr = -1;
+    none.session = false;
+    CHECK(max_beat_line(&b, &none, line, sizeof line));
+    CHECK(strcmp(line, "alive up=13 frames=3 raster_max_us=0 frame_max_us=0 heap=312 heap_min=300 psram=31000 "
+                       "psram_min=30900 touch=none session=0 seq_gaps=0 corrupt=2 discarded=17 isr_rx=123456 "
+                       "ring_drop=0") == 0);
+
+    // A buffer too small for the line: cut and NUL-terminated, nothing written past it, and the maxima restart.
+    char buf[48];
+    memset(buf, 'x', sizeof buf);
+    max_beat_frame(&b, 42, 43);
+    CHECK(!max_beat_line(&b, &v, buf, 40));
+    CHECK(strlen(buf) == 39 && strncmp(buf, "alive up=13 frames=4 raster_max_us=42 f", 39) == 0);
+    for (size_t i = 40; i < sizeof buf; i++) CHECK(buf[i] == 'x');
+    CHECK(max_beat_line(&b, &v, line, sizeof line));
+    CHECK(strstr(line, " raster_max_us=0 frame_max_us=0 ") != NULL);
+}
+
+// The longest line, every number at UINT32_MAX, fits the 320 bytes the caller gives it.
+static void test_longest(void)
+{
+    max_beat_t b = {.frames = UINT32_MAX, .raster_max_us = UINT32_MAX, .frame_max_us = UINT32_MAX};
+    const max_vitals_t v = {
+        .up_s = UINT32_MAX, .heap_kb = UINT32_MAX, .heap_min_kb = UINT32_MAX, .psram_kb = UINT32_MAX,
+        .psram_min_kb = UINT32_MAX, .touch_addr = 0x5D, .session = true, .seq_gaps = UINT32_MAX,
+        .corrupt = UINT32_MAX, .discarded = UINT32_MAX, .isr_rx = UINT32_MAX, .ring_drop = UINT32_MAX,
+    };
+    char line[320];
+    CHECK(max_beat_line(&b, &v, line, sizeof line));
+    CHECK(strstr(line, " touch=0x5D session=1 seq_gaps=4294967295 ") != NULL);
+    CHECK(strstr(line, " ring_drop=4294967295") != NULL);
+}
+
+int main(void)
+{
+    test_window();
+    test_line();
+    test_longest();
+    printf("test_max_beat: %d checks passed\n", checks);
+    return 0;
+}

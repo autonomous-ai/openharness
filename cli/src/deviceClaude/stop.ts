@@ -1,6 +1,6 @@
 /**
  * `harness device claude stop` and `harness device codex stop`: the plugin's Stop hook. A turn that ends on a question
- * to the person, while a dial is attached, the person is away and the agent rang nothing, is stopped once and asked to
+ * to the person, while a dial is attached, the person is away and the agent rang nothing, is sent on once and asked to
  * decide: ring the dial with `harness device notify`, or end (docs/plans/2026-11-26-needs-you-right-design.md, Part 5).
  *
  * It reads four fields of the hook's input: `session_id`, `cwd`, `stop_hook_active` and `last_assistant_message`, and
@@ -16,8 +16,8 @@
  * are asked last. Codex's headless sign is its rollout's first line: nothing in the hook's input or the environment
  * says `exec` (`permission_mode` is `bypass` under `exec`, and likely under a `--yolo` TUI too).
  *
- * Both engines read what this prints as the stop's decision, so it prints the block or nothing: any failure prints
- * nothing, and it always exits 0.
+ * Both engines read what this prints as the stop's decision, so it prints its engine's line (`stopOutput`) or nothing:
+ * any failure prints nothing, and it always exits 0.
  */
 import { closeSync, readSync } from 'node:fs'
 import { NOTICE_SESSION } from '../lib/dialNotice.js'
@@ -25,11 +25,19 @@ import { within } from '../lib/sessionSearch/externals/support.js'
 import { hookInput } from './asked.js'
 import { openRollout } from './codexTurn.js'
 
-export const DIAL_STOP_REASON = 'Your answer asks the person something, and they are not at this session. If the task cannot go on without them, run harness device notify now, as the dial skill says, and end your turn. If nothing is needed from them, end your turn.'
+/** The person reads this too, so it claims nothing Harness does not know. */
+export const DIAL_STOP_REASON = 'Harness: if your question needs the person, ring their dial with harness device notify, then end your turn. If not, just end your turn.'
 
-/** The block both engines read from a Stop hook, on one line. */
-export function stopOutput(): string {
-  return JSON.stringify({ decision: 'block', reason: DIAL_STOP_REASON })
+/**
+ * What [engine] reads from a Stop hook to work on, on one line. Claude Code shows a block to the person as a problem,
+ * and the hook's additional context as plain text, and goes on with either. Codex gets the block: its Stop output
+ * schema allows no other property (codex-rs/hooks/schema/generated/stop.command.output.schema.json), so it would
+ * reject hookSpecificOutput.
+ */
+export function stopOutput(engine: 'claude' | 'codex'): string {
+  return engine === 'claude'
+    ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: DIAL_STOP_REASON } })
+    : JSON.stringify({ decision: 'block', reason: DIAL_STOP_REASON })
 }
 
 /** Code points of the answer's end looked at: a question asked earlier in a long answer is not the turn's ask. */
@@ -125,7 +133,7 @@ export async function runStop(deps: StopDeps): Promise<0> {
     if (deps.headless(input) || !deps.acts()) return 0
     const ask = asksOf(input)
     const answer = await deps.ask({ type: 'nudge', engine: deps.engine, sessionId, ask })
-    if (ask && isYes(answer)) deps.out(stopOutput())
+    if (ask && isYes(answer)) deps.out(stopOutput(deps.engine))
   } catch {
     // Nothing printed: the turn ends as it would without Harness.
   }

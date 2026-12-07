@@ -1,0 +1,6 @@
+{
+  "interval_seconds": 300,
+  "checks": [
+    { "name": "studio", "url": "https://www.tillerbeck.io/" }
+  ]
+}

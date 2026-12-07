@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TmuxPathOutcome } from '../../lib/tmuxOnPath.js'
+import { fakePid } from '../../testing/fakePid.js'
 import { RECORDED_ZELLIJ } from '../../testing/recordedZellij.js'
 import type { Place } from './adapter.js'
 import { MAX_TEXT } from './orca.js'
@@ -371,14 +372,22 @@ describe('zellij as the core finds tmux', () => {
  *  none. */
 const TTYS: Readonly<Record<number, string>> = { 1: 'pts/0', 20: 'pts/0', 21: 'pts/0', 50: 'pts/2', 83: 'pts/3', 101: 'pts/1',
   103: 'pts/1', 134: 'pts/0', 135: 'pts/0' }
+/** The spec's pid for recorded pid [n]: init (1) and its parent (0) stay, any other is one no system gives, since this
+ *  worker's own pid can be a small recorded one (as on the Windows arm64 runner, #4751) and the lookup drops a run of
+ *  this process's. */
+const pidOf = (n: number): number => (n <= 1 ? n : fakePid(n))
 /** The recorded table with one client (RECORDED_ZELLIJ.listClients), each row's terminal, and what the container had
  *  none of: the agent (100) in `s1`'s pane shell (50), and Ghostty holding the client's pseudo-terminal (101). */
-const GHOSTTY: ProcessName = { pid: 7000, ppid: 1, executable: 'ghostty' }
+const GHOSTTY: ProcessName = { pid: pidOf(7000), ppid: 1, executable: 'ghostty' }
+const AGENT = pidOf(100)
+/** The recorded client's process (103). */
+const CLIENT = pidOf(103)
 const TABLE: PtyProcess[] = [
-  ...parseProcessNames(listClients.ps)
-    .map((p) => ({ ...p, ...(p.pid === 101 ? { ppid: GHOSTTY.pid } : {}), ...(TTYS[p.pid] === undefined ? {} : { tty: TTYS[p.pid] }) })),
+  ...parseProcessNames(listClients.ps).map((p) => ({
+    ...p, pid: pidOf(p.pid), ppid: p.pid === 101 ? GHOSTTY.pid : pidOf(p.ppid), ...(TTYS[p.pid] === undefined ? {} : { tty: TTYS[p.pid] }),
+  })),
   GHOSTTY,
-  { pid: 100, ppid: 50, tty: 'pts/2', executable: 'claude' },
+  { pid: AGENT, ppid: pidOf(50), tty: 'pts/2', executable: 'claude' },
 ]
 /** The same machine as macOS's `ps` names it: each process by its path, Ghostty's place taken by Terminal. */
 const MAC_TABLE: PtyProcess[] = TABLE.map((p) => (
@@ -390,7 +399,8 @@ const MAC: Partial<ZellijOuterDeps> = {
   bundleId: async (bundle) => (bundle === '/Users/u/Applications/Terminal.app' ? 'com.apple.Terminal' : undefined),
 }
 /** Another client of zellij's, in a pseudo-terminal of Ghostty's of its own. */
-const anotherClient = (pid: number): ProcessName[] => [{ pid: pid - 1, ppid: GHOSTTY.pid, executable: 'script' }, { pid, ppid: pid - 1, executable: 'zellij' }]
+const anotherClient = (n: number): ProcessName[] =>
+  [{ pid: pidOf(n - 1), ppid: GHOSTTY.pid, executable: 'script' }, { pid: pidOf(n), ppid: pidOf(n - 1), executable: 'zellij' }]
 const found = ['[device] zellij client · found']
 const none = ['[device] zellij client · none']
 /** The lookup's line when a step could not be read, naming that step. */
@@ -426,33 +436,47 @@ function lookup(over: Partial<ZellijOuterDeps> & { table?: PtyProcess[]; clients
   return { calls, logs, clock, reads: () => reads, outer }
 }
 
+/** [act] run while this process's pid is [value]. */
+async function asPid<T>(value: number, act: () => Promise<T> | T): Promise<T> {
+  const pid = Object.getOwnPropertyDescriptor(process, 'pid')!
+  Object.defineProperty(process, 'pid', { ...pid, value })
+  try { return await act() } finally { Object.defineProperty(process, 'pid', pid) }
+}
+
 describe('the outer place of an agent in a Zellij pane', () => {
   it('not Zellij: undefined at once, and nothing runs', () => {
     const { calls, reads, outer } = lookup()
     const out = [{}, { ZELLIJ: '0' }, { ZELLIJ_SESSION_NAME: 's1' }, { ...hints, ZELLIJ_SESSION_NAME: '-s1' }, { ...hints, ZELLIJ_PANE_ID: 'terminal_1' }]
-    for (const at of out as Record<string, string>[]) expect(outer(at, 100), JSON.stringify(at)).toBeUndefined()
+    for (const at of out as Record<string, string>[]) expect(outer(at, AGENT), JSON.stringify(at)).toBeUndefined()
     for (const pid of [0, -1, 1.5, Number.NaN]) expect(outer(hints, pid), String(pid)).toBeUndefined()
-    expect(lookup({ platform: 'win32' }).outer(hints, 100)).toBeUndefined()
+    expect(lookup({ platform: 'win32' }).outer(hints, AGENT)).toBeUndefined()
     expect([calls, reads()]).toEqual([[], 0])
   })
 
   // Zellij names no client's process (RECORDED_ZELLIJ.listClients): its one client is the machine's one.
   it('the session\'s one client, the machine\'s one: the client\'s app and process', async () => {
     const { calls, logs, reads, outer } = lookup()
-    expect(await outer(hints, 100)).toStrictEqual({ app: 'ghostty', pid: 103 })
+    expect(await outer(hints, AGENT)).toStrictEqual({ app: 'ghostty', pid: CLIENT })
     expect(calls).toEqual([ran(listClients.args)])
     expect(reads()).toBe(1)
     expect(logs).toEqual(found)
   })
 
+  // A worker's own pid can be any small one (1000 on the Windows arm64 runner, #4751): the recorded client's parent's too.
+  it('the client is found whatever small pid this process has', async () => {
+    await asPid(101, async () => {
+      expect(await lookup().outer(hints, AGENT)).toStrictEqual({ app: 'ghostty', pid: CLIENT })
+    })
+  })
+
   it('on macOS, whose ps names zellij by its path', async () => {
     const { logs, outer } = lookup({ ...MAC, table: MAC_TABLE })
-    expect(await outer(hints, 100)).toStrictEqual({ app: 'terminal-app', pid: 103 })
+    expect(await outer(hints, AGENT)).toStrictEqual({ app: 'terminal-app', pid: CLIENT })
     expect(logs).toEqual(found)
   })
 
   it('a caller under no Zellij server answers {} and lists no client', async () => {
-    for (const pid of [21, 4242]) {
+    for (const pid of [pidOf(21), pidOf(4242)]) {
       const { calls, logs, outer } = lookup()
       expect(await outer(hints, pid), String(pid)).toEqual({})
       expect(calls, String(pid)).toEqual([])
@@ -463,10 +487,10 @@ describe('the outer place of an agent in a Zellij pane', () => {
   // kitty started from pane 50 keeps the pane's variables, and its window's agent is under the Zellij server: placed on
   // the client's page, its tap would raise the window of the app holding Zellij, not kitty's.
   it('a terminal started from a pane is no client\'s: {} and no client listed', async () => {
-    const table = [...TABLE, { pid: 398, ppid: 50, tty: 'pts/2', executable: 'kitty' }, { pid: 399, ppid: 398, tty: 'pts/7', executable: 'zsh' },
-      { pid: 400, ppid: 399, tty: 'pts/7', executable: 'claude' }]
+    const table = [...TABLE, { pid: pidOf(398), ppid: pidOf(50), tty: 'pts/2', executable: 'kitty' },
+      { pid: pidOf(399), ppid: pidOf(398), tty: 'pts/7', executable: 'zsh' }, { pid: pidOf(400), ppid: pidOf(399), tty: 'pts/7', executable: 'claude' }]
     const { calls, logs, outer } = lookup({ table })
-    expect(await outer(hints, 400)).toEqual({})
+    expect(await outer(hints, pidOf(400))).toEqual({})
     expect(calls).toEqual([])
     expect(logs).toEqual(none)
   })
@@ -479,16 +503,16 @@ describe('the outer place of an agent in a Zellij pane', () => {
       ['another session\'s', lookup({ table: [...TABLE, ...anotherClient(201)] })],
     ]
     for (const [name, { calls, logs, outer }] of cases) {
-      expect(await outer(hints, 100), name).toEqual({})
+      expect(await outer(hints, AGENT), name).toEqual({})
       expect(calls, name).toEqual([ran(listClients.args)])
       expect(logs, name).toEqual(none)
     }
   })
 
   it('a server, a zellij run in a pane, and this process\'s own runs are no client', async () => {
-    const table = [...TABLE, { pid: 300, ppid: 50, executable: 'zellij' }, { pid: 301, ppid: process.pid, executable: 'zellij' }]
+    const table = [...TABLE, { pid: pidOf(300), ppid: pidOf(50), executable: 'zellij' }, { pid: pidOf(301), ppid: process.pid, executable: 'zellij' }]
     const { logs, outer } = lookup({ table })
-    expect(await outer(hints, 100)).toStrictEqual({ app: 'ghostty', pid: 103 })
+    expect(await outer(hints, AGENT)).toStrictEqual({ app: 'ghostty', pid: CLIENT })
     expect(logs).toEqual(found)
   })
 
@@ -502,7 +526,7 @@ describe('the outer place of an agent in a Zellij pane', () => {
       ['the app scan throws', lookup({ ...MAC, table: MAC_TABLE, roots }), [ran(listClients.args)], notRead('app')],
     ]
     for (const [name, { calls, logs, outer }, ranCalls, lines] of cases) {
-      expect(await outer(hints, 100), name).toEqual({})
+      expect(await outer(hints, AGENT), name).toEqual({})
       expect(calls, name).toEqual(ranCalls)
       expect(logs, name).toEqual(lines)
     }
@@ -511,19 +535,19 @@ describe('the outer place of an agent in a Zellij pane', () => {
   it('its lines name no session, pane, process or app', async () => {
     const lines: string[] = []
     for (const { logs, outer } of [lookup(), lookup({ clients: listClients.none }), lookup({ code: missingSession.code })]) {
-      await outer(hints, 100)
+      await outer(hints, AGENT)
       lines.push(...logs)
     }
     expect(lines).toEqual([...found, ...none, ...notRead('clients')])
     for (const line of lines) {
-      for (const id of ['s1', '103', '100', 'ghostty', 'Ghostty', 'terminal_0']) expect(line).not.toContain(id)
+      for (const id of ['s1', String(CLIENT), String(AGENT), 'ghostty', 'Ghostty', 'terminal_0']) expect(line).not.toContain(id)
     }
   })
 
   // As tmux's: Command Code's turn-start comes at every tool call, and a lookup reads the table, the caller's terminals
   // and the session's clients.
   it('one lookup per session and caller in flight, and one every 5 s', async () => {
-    const answer = { app: 'ghostty', pid: 103 }
+    const answer = { app: 'ghostty', pid: CLIENT }
     const held: Array<() => void> = []
     const calls: Call[] = []
     const { clock, outer } = lookup({ run: async (file, args, timeoutMs) => {
@@ -532,26 +556,26 @@ describe('the outer place of an agent in a Zellij pane', () => {
       return { code: listClients.code, stdout: listClients.one }
     } })
     const at = clock.t
-    const first = outer(hints, 100)
-    const again = outer(hints, 100)
+    const first = outer(hints, AGENT)
+    const again = outer(hints, AGENT)
     await vi.waitFor(() => expect(calls).toEqual([ran(listClients.args)]))
     held[0]()
     expect([await first, await again]).toEqual([answer, answer])
     // The answer holds for that caller alone: the pane's shell (50) is asked on its own.
-    const caller = outer(hints, 50)
+    const caller = outer(hints, pidOf(50))
     await vi.waitFor(() => expect(calls).toHaveLength(2))
     held[1]()
     expect(await caller).toEqual(answer)
     // Asked again within 5 s of its settle: the last answer, with nothing run.
     clock.t = at + 4_999
-    expect(await outer(hints, 100)).toEqual(answer)
+    expect(await outer(hints, AGENT)).toEqual(answer)
     expect(calls).toHaveLength(2)
     // At 5 s it runs again, and still in flight past its own 5 s, one lookup is shared.
     clock.t = at + 5_000
-    const later = outer(hints, 100)
+    const later = outer(hints, AGENT)
     await vi.waitFor(() => expect(calls).toHaveLength(3))
     clock.t = at + 10_001
-    const stuck = outer(hints, 100)
+    const stuck = outer(hints, AGENT)
     expect(calls).toHaveLength(3)
     held[2]()
     expect([await later, await stuck]).toEqual([answer, answer])
@@ -564,14 +588,14 @@ describe('the outer place of an agent in a Zellij pane', () => {
     const tables = [TABLE, TABLE.map((p) => (p === GHOSTTY ? { ...p, executable: 'kitty' } : p))]
     let reads = 0
     const { calls, clock, outer } = lookup({ processes: async () => tables[Math.min(reads++, 1)] })
-    expect(await outer(hints, 100)).toStrictEqual({ app: 'ghostty', pid: 103 })
+    expect(await outer(hints, AGENT)).toStrictEqual({ app: 'ghostty', pid: CLIENT })
     clock.t += FRESH_WITHIN_MS - 1
-    expect(await outer(hints, 100, undefined, { fresh: true })).toStrictEqual({ app: 'ghostty', pid: 103 })
+    expect(await outer(hints, AGENT, undefined, { fresh: true })).toStrictEqual({ app: 'ghostty', pid: CLIENT })
     expect([calls.length, reads]).toEqual([1, 1])
     clock.t += 1
-    expect(await outer(hints, 100, undefined, { fresh: true })).toStrictEqual({ app: 'kitty', pid: 103 })
+    expect(await outer(hints, AGENT, undefined, { fresh: true })).toStrictEqual({ app: 'kitty', pid: CLIENT })
     // The fresh answer is held: a plain ask within 5 s gets it, with nothing run.
-    expect(await outer(hints, 100)).toStrictEqual({ app: 'kitty', pid: 103 })
+    expect(await outer(hints, AGENT)).toStrictEqual({ app: 'kitty', pid: CLIENT })
     expect(calls).toEqual([ran(listClients.args), ran(listClients.args)])
     expect(reads).toBe(2)
   })

@@ -2,8 +2,9 @@ import { expect, it } from 'vitest'
 import { frontAppId, FRONT_NONE } from '../../cable/hosts/frontApp.js'
 import { observedAgentId } from '../../cable/hosts/observed.js'
 import { claudeSession, itermSession, orcaSession, vscode } from './catalog.js'
-import { APPS, DIMENSIONS, EDITORS, PAGE, WEIGHTS, agentIdOf, engineOf, frontName, hookHandle, itermPlaceOf, orcaAgentSessionId, orcaPaneHandle,
-  orcaTerminalHandle, orcaWorktreeId, pageId, placeOf, resultKey, sessionPages, type Platform } from './types.js'
+import { APPS, DEVICES, DIMENSIONS_OF, EDITORS, PAGE, WEIGHTS, agentIdOf, engineOf, frontName, hookHandle, itermPlaceOf,
+  orcaAgentSessionId, orcaPaneHandle, orcaTerminalHandle, orcaWorktreeId, pageId, placeOf, resultKey, scenarioKey, sessionPages,
+  type Platform } from './types.js'
 
 const id = '00000000-0000-4000-8000-0000000000e1'
 
@@ -132,11 +133,27 @@ it("iTerm2's macOS front name maps through frontAppId to iterm, and frontName th
   expect(() => frontName('win32', 'iterm')).toThrow('iterm has no front name on win32')
 })
 
-it('the weights are the spec\'s and sum to 100', () => {
-  expect(WEIGHTS).toEqual({ D1: 15, D2: 15, D3: 15, D4: 10, D5: 25, D6: 5, D7: 10, D8: 5 })
-  expect(DIMENSIONS.reduce((sum, d) => sum + WEIGHTS[d], 0)).toBe(100)
+it("the weights are the spec's, the Pro's P dimensions beside the D ones, and the D weights sum to 100", () => {
+  expect(WEIGHTS).toEqual({ D1: 15, D2: 15, D3: 15, D4: 10, D5: 25, D6: 5, D7: 10, D8: 5, P1: 10, P2: 5, P3: 5 })
+  expect(DIMENSIONS_OF.round.reduce((sum, d) => sum + WEIGHTS[d], 0)).toBe(100)
+  // Deliberately 120, the round's 100 plus P1, P2 and P3: an app's score divides by the weights of the dimensions it has.
+  expect(DIMENSIONS_OF.pro.reduce((sum, d) => sum + WEIGHTS[d], 0)).toBe(120)
+})
+
+it('the round is graded on the D dimensions alone; the Pro on those and P1, P2 and P3', () => {
+  expect(DIMENSIONS_OF.round).toEqual(['D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8'])
+  expect(DIMENSIONS_OF.pro).toEqual([...DIMENSIONS_OF.round, 'P1', 'P2', 'P3'])
+  expect(DEVICES).toEqual(['round', 'pro'])
+})
+
+it("scenarioKey keeps the round's run keys as they are and names the Pro's pro:<id>", () => {
+  expect(scenarioKey('round', 'C1')).toBe('C1')
+  expect(scenarioKey(undefined, 'C1')).toBe('C1')
+  expect(scenarioKey('pro', 'C1')).toBe('pro:C1')
 })
 
 it('resultKey joins tier, platform, scenario and check with /', () => {
   expect(resultKey({ tier: 'a', platform: 'linux', scenario: 'C1', check: 'ring.recall' })).toBe('a/linux/C1/ring.recall')
+  expect(resultKey({ tier: 'a', platform: 'linux', scenario: 'C1', check: 'ring.recall', device: 'round' })).toBe('a/linux/C1/ring.recall')
+  expect(resultKey({ tier: 'a', platform: 'darwin', scenario: 'C1', check: 'ring.recall', device: 'pro' })).toBe('a/darwin/pro:C1/ring.recall')
 })

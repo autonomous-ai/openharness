@@ -1,0 +1,38 @@
+{
+  "slug": "tomato-pasta-sauce",
+  "title": "Everyday tomato sauce",
+  "servings": 6,
+  "minutes": 40,
+  "ingredients": [
+    {
+      "item": "chopped tomatoes",
+      "qty": 800,
+      "unit": "g"
+    },
+    {
+      "item": "olive oil",
+      "qty": 45,
+      "unit": "ml"
+    },
+    {
+      "item": "garlic cloves",
+      "qty": 3,
+      "unit": "whole"
+    },
+    {
+      "item": "dried oregano",
+      "qty": 1,
+      "unit": "tsp"
+    },
+    {
+      "item": "sugar",
+      "qty": 1,
+      "unit": "tsp"
+    }
+  ],
+  "steps": [
+    "Prepare the ingredients.",
+    "Cook as the card says.",
+    "Serve."
+  ]
+}

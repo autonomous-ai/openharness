@@ -81,18 +81,25 @@ static int index_in(const pod_model_t *m, int tab, const char *id);
 
 static bool is_agent_view(pod_view_t v) { return v == POD_V_AGENT || v == POD_V_RECAP || v == POD_V_TALK; }
 
-// The list a frame's agent steps through. For an agent frame in the Recent tab the open agent stays in the list
-// (at the end, if it has dropped out of the newest 8) even after it falls off, so the user is not thrown out of it.
+// The list a frame's agent steps through. For an agent frame in the Recent tab it is the Recent agents of the open
+// agent's app (its host), so a swipe never leaves the app being viewed; the open agent stays in the list (at the end,
+// if it has dropped out of the newest 8) even after it falls off, so the user is not thrown out of it.
 // An app's ring keeps nobody: a room whose agent leaves it closes.
 static int frame_list(const pod_model_t *m, const pod_frame_t *f, const pod_agent_t *out[], int max) {
     if (f->tab == POD_TAB_APP) return pod_app_agents(m, f->tab_id, out, max);
     int n = tab_list(m, f->tab, out, max);
     if (f->tab != POD_TAB_RECENT || !is_agent_view(f->view)) return n;
-    for (int i = 0; i < n; i++) if (!strcmp(out[i]->id, f->agent)) return n;
     const pod_agent_t *a = pod_model_find(m, f->agent);
-    if (!a || n >= max) return n;
-    out[n] = a;
-    return n + 1;
+    if (!a) return n;
+    int k = 0;
+    bool in = false;
+    for (int i = 0; i < n; i++) {
+        if (strcmp(out[i]->host, a->host)) continue;
+        in = in || !strcmp(out[i]->id, a->id);
+        out[k++] = out[i];
+    }
+    if (!in && k < max) out[k++] = a;
+    return k;
 }
 
 void pod_nav_init(pod_nav_t *n) {
@@ -165,7 +172,10 @@ static pod_out_t step(pod_nav_t *n, pod_model_t *m, int dir) {
     f->tab = tab;
     memcpy(f->tab_id, tab_id, sizeof tab_id);
     set_id(f->agent, to->id);
-    if (!talking) o = out_fx(POD_FX_AGENT_OPEN, to->id);
+    if (!talking) {
+        o = out_fx(POD_FX_AGENT_OPEN, to->id);
+        o.swipe = true;
+    }
     opened(n, m, f->agent);
     return o;
 }

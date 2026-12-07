@@ -1,0 +1,176 @@
+{
+  "route": "slipway-end-carrick-holm",
+  "generated_at": "2026-12-07T06:00:00Z",
+  "sailings": [
+    {
+      "id": "sl_12100705s",
+      "service_date": "2026-12-10",
+      "departs": "07:05",
+      "crossing_minutes": 35,
+      "from": "Slipway End",
+      "to": "Carrick Holm",
+      "status": "scheduled",
+      "note": null
+    },
+    {
+      "id": "sl_12110020c",
+      "service_date": "2026-12-11",
+      "departs": "00:20",
+      "crossing_minutes": 35,
+      "from": "Carrick Holm",
+      "to": "Slipway End",
+      "status": "scheduled",
+      "note": "Friday late boat"
+    },
+    {
+      "id": "sl_12100800c",
+      "service_date": "2026-12-10",
+      "departs": "08:00",
+      "crossing_minutes": 35,
+      "from": "Carrick Holm",
+      "to": "Slipway End",
+      "status": "scheduled",
+      "note": null
+    },
+    {
+      "id": "sl_12101315s",
+      "service_date": "2026-12-10",
+      "departs": "13:15",
+      "crossing_minutes": 35,
+      "from": "Slipway End",
+      "to": "Carrick Holm",
+      "status": "scheduled",
+      "note": null
+    },
+    {
+      "id": "sl_12101410c",
+      "service_date": "2026-12-10",
+      "departs": "14:10",
+      "crossing_minutes": 35,
+      "from": "Carrick Holm",
+      "to": "Slipway End",
+      "status": "scheduled",
+      "note": null
+    },
+    {
+      "id": "sl_12101730s",
+      "service_date": "2026-12-10",
+      "departs": "17:30",
+      "crossing_minutes": 35,
+      "from": "Slipway End",
+      "to": "Carrick Holm",
+      "status": "scheduled",
+      "note": null
+    },
+    {
+      "id": "sl_12101820c",
+      "service_date": "2026-12-10",
+      "departs": "18:20",
+      "crossing_minutes": 35,
+      "from": "Carrick Holm",
+      "to": "Slipway End",
+      "status": "cancelled",
+      "note": "Crew training"
+    },
+    {
+      "id": "sl_12110705s",
+      "service_date": "2026-12-11",
+      "departs": "07:05",
+      "crossing_minutes": 35,
+      "from": "Slipway End",
+      "to": "Carrick Holm",
+      "status": "scheduled",
+      "note": null
+    },
+    {
+      "id": "sl_12110800c",
+      "service_date": "2026-12-11",
+      "departs": "08:00",
+      "crossing_minutes": 35,
+      "from": "Carrick Holm",
+      "to": "Slipway End",
+      "status": "scheduled",
+      "note": null
+    },
+    {
+      "id": "sl_12111315s",
+      "service_date": "2026-12-11",
+      "departs": "13:15",
+      "crossing_minutes": 35,
+      "from": "Slipway End",
+      "to": "Carrick Holm",
+      "status": "tidal_hold",
+      "note": "Low water at the Holm slip"
+    },
+    {
+      "id": "sl_12111410c",
+      "service_date": "2026-12-11",
+      "departs": "14:10",
+      "crossing_minutes": 35,
+      "from": "Carrick Holm",
+      "to": "Slipway End",
+      "status": "tidal_hold",
+      "note": "Low water at the Holm slip"
+    },
+    {
+      "id": "sl_12111730s",
+      "service_date": "2026-12-11",
+      "departs": "17:30",
+      "crossing_minutes": 35,
+      "from": "Slipway End",
+      "to": "Carrick Holm",
+      "status": "scheduled",
+      "note": null
+    },
+    {
+      "id": "sl_12112330s",
+      "service_date": "2026-12-11",
+      "departs": "23:30",
+      "crossing_minutes": 35,
+      "from": "Slipway End",
+      "to": "Carrick Holm",
+      "status": "scheduled",
+      "note": "Friday late boat"
+    },
+    {
+      "id": "sl_12120845s",
+      "service_date": "2026-12-12",
+      "departs": "08:45",
+      "crossing_minutes": 35,
+      "from": "Slipway End",
+      "to": "Carrick Holm",
+      "status": "scheduled",
+      "note": null
+    },
+    {
+      "id": "sl_12120940c",
+      "service_date": "2026-12-12",
+      "departs": "09:40",
+      "crossing_minutes": 35,
+      "from": "Carrick Holm",
+      "to": "Slipway End",
+      "status": "scheduled",
+      "note": null
+    },
+    {
+      "id": "sl_12121550s",
+      "service_date": "2026-12-12",
+      "departs": "15:50",
+      "crossing_minutes": 35,
+      "from": "Slipway End",
+      "to": "Carrick Holm",
+      "status": "scheduled",
+      "note": null
+    },
+    {
+      "id": "sl_12121645c",
+      "service_date": "2026-12-12",
+      "departs": "16:45",
+      "crossing_minutes": 35,
+      "from": "Carrick Holm",
+      "to": "Slipway End",
+      "status": "scheduled",
+      "note": null
+    }
+  ]
+}

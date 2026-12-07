@@ -1,0 +1,12 @@
+{
+  "service": "wealdspinner-api",
+  "upstream": { "url": "http://api-1.internal.wealdspinner.io:3000", "timeout_ms": 10000, "retries": 2 },
+  "routes": [
+    { "name": "v1", "paths": ["/v1/"], "methods": ["GET"], "strip_path": false },
+    { "name": "health", "paths": ["/health"], "methods": ["GET"], "strip_path": false }
+  ],
+  "plugins": [
+    { "name": "client-ip", "config": { "header": "Gatewhelk-Client-IP" } },
+    { "name": "request-log", "config": { "sample": 1.0 } }
+  ]
+}

@@ -8,12 +8,15 @@
  * plan approval by fixed words, its plan never read (docs/plans/2026-11-26-needs-you-right-design.md, Part 6).
  *
  * What leaves this process is six typed fields. The tool input is cut to a one-line summary here, so the rest of it (a
- * file's content, a whole script) never reaches the daemon. No environment variable is sent: Orca puts
+ * file's content, a whole script) never reaches the daemon. A key in the summary (a token in a command, a key in a
+ * question) is masked as `[secret]` before the cut, so a key the cut would split is masked whole and no piece of it shows
+ * on a dial; nothing is printed of it, as a hook's output is the agent's. No environment variable is sent: Orca puts
  * ORCA_PAIRING_CODE and ORCA_AGENT_SESSION_SPAWN_TOKEN in the same environment. This file runs only in the `harness`
  * command's own process.
  */
 import { request } from 'node:http'
 import { daemonFetch, localSocketRoute } from '../lib/localTransport.js'
+import { maskSecrets } from '../lib/secretMask.js'
 import { WINDOWS_PS_TIMEOUT_MS } from '../lib/windows/processTable.js'
 
 export interface AskedBody {
@@ -111,9 +114,9 @@ export function askedSummary(tool: string, input: unknown): string {
   return askedLine(shown, tool)
 }
 
-/** [shown] as the prompt's one line, or the tool's name when it says nothing, within the core's bounds. */
+/** [shown] as the prompt's one line, its keys masked, or the tool's name when it says nothing, within the core's bounds. */
 export function askedLine(shown: string, tool: string): string {
-  return cutBytes(oneLine(shown) || oneLine(tool), MAX_SUMMARY_BYTES)
+  return cutBytes(oneLine(maskSecrets(shown).text) || oneLine(tool), MAX_SUMMARY_BYTES)
 }
 
 /** The cwd field, left out when the core would refuse the event for it (core/observedHook.ts). */

@@ -1,0 +1,15 @@
+{
+  "recipe_ref": "om-shepherds-pie",
+  "source": "https://api.larderkin.io/v1/recipes/analyse",
+  "retrieved_at": "2026-11-18T10:42:00Z",
+  "basis": "whole recipe",
+  "totals": {
+    "energy_kcal": 3486,
+    "fat_g": 186,
+    "saturates_g": 90.6,
+    "carbohydrate_g": 246,
+    "sugars_g": 36.6,
+    "protein_g": 192,
+    "salt_g": 6.6
+  }
+}

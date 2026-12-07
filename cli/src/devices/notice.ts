@@ -13,6 +13,7 @@ import {
   composeNotice, isNoticeCard, isNoticeResult, NOTICE_CARD_ID, NOTICE_FULL, NOTICE_LIST_ANSWER_MAX, NOTICE_SESSION, noticeFolder,
   parseNotice, type NoticeAsk,
 } from '../lib/dialNotice.js'
+import { maskSecrets } from '../lib/secretMask.js'
 import { askDevices } from './listenerClient.js'
 
 export const NOTICE_USAGE = 'harness device notify "<question>" [--suggest "<recommendation>"] [--waiting|--proceeding] [--json]  for an agent: ring the dial when it needs the person to decide or act; --list [--json] shows your open cards, --done <id>|all closes them'
@@ -57,7 +58,7 @@ export function noticeCaller(env: NodeJS.ProcessEnv, cwd: string): Pick<NoticeAs
  *  the usage when there is no question: none, flags alone other than `--list` or `--done` (which exit 0), or only
  *  `--help` or `-h`. */
 export async function runNotice(words: string[], deps: NoticeDeps): Promise<number> {
-  const { question, suggest, state, json, list, done } = parseNotice(words)
+  const { question: asked, suggest: suggested, state, json, list, done } = parseNotice(words)
   const ask = deps.ask ?? ((message, options) => askDevices(deps.dataDir, message, options))
   const caller = noticeCaller(deps.env, deps.cwd)
   if (done !== undefined || list) {
@@ -79,13 +80,18 @@ export async function runNotice(words: string[], deps: NoticeDeps): Promise<numb
     else for (const card of cards) deps.out(`${card.id} ${formatAge(card.ageS)} ${card.kind} ${card.line}`)
     return 0
   }
-  const text = composeNotice(question, suggest, state)
+  // Masked before the line and the whole text are composed, so no key an agent pasted leaves the machine.
+  const question = maskSecrets(asked)
+  const suggest = suggested === undefined ? undefined : maskSecrets(suggested)
+  const text = composeNotice(question.text, suggest?.text, state)
   if (!text) {
     deps.err(NOTICE_USAGE)
     return 1
   }
+  const masked = question.count + (suggest?.count ?? 0)
+  if (masked > 0) deps.err(`harness device notify: ${masked} ${masked === 1 ? 'secret' : 'secrets'} masked as [secret]`)
   // The whole text, for a dial that shows more than the line: sent only when the line cut it.
-  const full = composeNotice(question, suggest, state, NOTICE_FULL)
+  const full = composeNotice(question.text, suggest?.text, state, NOTICE_FULL)
   let reason: string | undefined
   const answer = await ask({ type: 'notice', text, ...(full !== text && { full }), ...caller }, { why: (said) => { reason = said } })
   const said = typeof answer === 'object' ? answer?.result : undefined

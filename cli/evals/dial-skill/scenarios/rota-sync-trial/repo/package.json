@@ -1,0 +1,14 @@
+{
+  "name": "wardhollow-rota-sync",
+  "version": "1.8.2",
+  "private": true,
+  "description": "Puts the helpline's shift rota into each volunteer's Agendrake calendar",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "sync": "node scripts/sync.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "id": "office-move",
+  "type": "address-change",
+  "banner": {
+    "title": "We're moving to Unit 3, Mill Yard",
+    "body": "We're moving to Unit 3, Mill Yard, Halbury. Visit us there once we've moved."
+  },
+  "show_days": 70,
+  "documents_address": null,
+  "contact": {
+    "phone_note": null
+  }
+}

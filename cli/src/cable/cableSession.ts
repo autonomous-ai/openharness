@@ -25,7 +25,7 @@ import { readCompanionIdentity, type CompanionIdentity } from './companionProtoc
 import { CABLE_MAX_PAYLOAD, CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DialLog } from './dialLog.js'
 import { VoiceSegments, realTimer } from './voiceSegments.js'
-import { FirmwareTransfer, otaKeyFor } from './fwPush.js'
+import { FirmwareTransfer, isP4Board, otaKeyFor } from './fwPush.js'
 import { PACK_VERSION } from './pets/pack.js'
 import { planPetSync } from './pets/sync.js'
 import { MAX_PACKS, type PetStore } from './pets/store.js'
@@ -38,18 +38,18 @@ import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { dialText, noticeSummary } from './dialText.js'
 import { NeedsDial, type NeedRow } from './needs.js'
 import type { ReplyPin } from './notices.js'
-import { QuestionInbox, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
+import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
 import { NOTICE_CARD_ID } from '../lib/dialNotice.js'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
 import { semverGt } from '../lib/selfUpdate.js'
+import { maskSecrets } from '../lib/secretMask.js'
 import { partitionTexts } from '../lib/questionController.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 
 /** Bumped when the VOCABULARY changes. Separate from the frame version, which is the envelope. */
 export const CABLE_PROTO_VERSION = 3   // 3: + question.close (a question answered on another client)
-/** The id of a question the dial only shows: a permission prompt waiting in its agent's own app (services/devices.ts),
- *  which is where it is answered. Nothing the dial sends for it reaches its host. */
-export const SHOWN_ONLY_PREFIX = 'shown:'
+// The inbox owns it, as it masks the words of every question but a shown-only one; its readers import it from here.
+export { SHOWN_ONLY_PREFIX }
 /** The key of an agent's notice card's one question (cable/notices.ts), which tells it from a prompt an outside agent
  *  waits on: both are shown only, but only the card stays open as its agent moves on. */
 export const NOTICE_KEY = 'notice'
@@ -166,10 +166,11 @@ const FIRST_QUIET_FW = '0.0.59'
  * retired firmware repo); 0.0.59, the first firmware in this repo (`80f4bc84c4`, 2026-09-14, ui_screens.c "muted: code
  * moved it, not a hand"), has it. Which version before it got the fix is in the retired repo, so every one counts as
  * echoing. The Harness Pro's own firmware (`d93bf11386`, 2026-10-11, pro_cable.c) has never sent `focus` at all, whatever
- * its `fw`. A greeting with no `fw` (`'?'`) comes from no shipped firmware, and none yet (null) sends no `focus`.
+ * its `fw`, and the Harness Max runs that same pro_cable.c. A greeting with no `fw` (`'?'`) comes from no shipped
+ * firmware, and none yet (null) sends no `focus`.
  */
 export function echoesCodeMoves(fw: string | null, board: string | undefined): boolean {
-  if (board === 'pro' || fw === null) return false
+  if (isP4Board(board) || fw === null) return false
   return semverGt(FIRST_QUIET_FW, fw)
 }
 /** How long the dial stays on an agent before its pane is switched to: a swipe through five tiles switches one pane, the
@@ -259,16 +260,17 @@ function dialJson(m: unknown): string {
   return json.includes('\\ud') ? json.replace(JSON_LONE_SURROGATE, (escape) => escape === '\\\\' ? escape : '?') : json
 }
 
-/** A text as the dial reads it from a frame: dialJson's own rewrite, so the two cannot disagree. */
+/** A text as the dial reads it now: a key masked as the inbox masks a pane question (questionInbox.ts), then
+ *  dialJson's own rewrite, so the two cannot disagree. */
 function dialReads(text: string): string {
-  return JSON.parse(dialJson(text)) as string
+  return JSON.parse(dialJson(maskSecrets(text).text)) as string
 }
 
-/** The dial's answers in the words they were asked with. The dial answers with the text it read, half an emoji '?'
- *  (dialJson), and '?yes' matched no row of the dialog, which typed it into its free-text row instead of choosing the
- *  option. Each key and chosen option is put back as asked; a value that reads as no option is words the person typed,
- *  kept as typed. Null when the dial's text reads as two of them: either could be what the person did not choose. Two in
- *  the same words are one: refused, a question that repeats an option went to the terminal for nothing. */
+/** The dial's answers in the words they were asked with. The dial answers with the text it read, a key '[secret]' and
+ *  half an emoji '?' (dialReads), and '?yes' matched no row of the dialog, which typed it into its free-text row instead
+ *  of choosing the option. Each key and chosen option is put back as asked; a value that reads as no option is words the
+ *  person typed, kept as typed. Null when the dial's text reads as two of them: either could be what the person did not
+ *  choose. Two in the same words are one: refused, a question that repeats an option went to the terminal for nothing. */
 function asAsked(raw: unknown, answers: Record<string, string>): Record<string, string> | null {
   const questions = Array.isArray(raw)
     ? raw.filter((q): q is { key: string; options?: unknown; multi?: unknown } => typeof q?.key === 'string') : []
@@ -414,7 +416,8 @@ export interface AppSwarms {
 
 /** Why the list is as short as it is. The dial renders this, instead of drawing an empty wheel. */
 export type CableMachineSource = 'backend' | 'local' | 'signed-out'
-/** Why the dial sent an `agent.open`: a tap (absent) or a question screen that came up on its own. */
+/** Why the dial sent an `agent.open`: a tap (absent) or a question screen that came up on its own. A Pro's
+ *  `reason: "swipe"` is none of them: the session reads it apart, as `openAgent`'s `swipe`. */
 export type OpenReason = 'question'
 
 /** What turned the dial to an agent from this computer: a person's prompt, a terminal tab they selected, a Claude app
@@ -530,6 +533,8 @@ export interface CableHost {
   swipeSwitches?(agentId: string, opts?: { apps?: boolean }): boolean
   /** How a hand's turn to such an agent ended: the dial rested on it for SWIPE_REST_MS, or left it first. */
   swipeEnded?(agentId: string, how: 'rest' | 'superseded', opts?: { apps?: boolean }): void
+  /** A Pro swiped onto another app's agent: a tap still opening acts no more. */
+  supersedeTap?(): void
   /** A hand turned the dial to an agent, whatever its pane or none, as it turned: never the dial's echo of a move the app
    *  asked for, which the focus guard drops first. */
   turned?(): void
@@ -569,9 +574,11 @@ export interface CableHost {
    * `reason` is why the dial sent it: absent for a person's tap; `'question'` when a question screen
    * came up on its own — the window then only brings the agent forward if it is already on screen,
    * because a reconnect re-shows every unanswered question and each used to open a tab. `rowId` is the Needs you
-   * row the person tapped.
+   * row the person tapped. `swipe`: a Pro's sideways swipe to that agent, which opens a Harness agent as a tap does but
+   * is counted as no tap, and with no window starts no Desktop, and opens another app's not at all (the session rests
+   * on it, as on the round dial's focus); never with a reason or a row.
    */
-  openAgent(agentId: string, reason?: OpenReason, rowId?: string): void | Promise<void | 'superseded' | { ok: false; error: string }>
+  openAgent(agentId: string, reason?: OpenReason, rowId?: string, swipe?: boolean): void | Promise<void | 'superseded' | { ok: false; error: string }>
   readNotification?(agentId: string, readToken: string): void
   /** The dial asked for a fork of this agent — a second one with its history, opened in the window. */
   forkAgent(agentId: string): Promise<{ ok: true; agentId: string } | { ok: false; error: string; detail?: string }>
@@ -713,10 +720,10 @@ export interface DialStatus {
   /** Which of the two dials this is — `cst9217+axp2101`, `cst816s`, … — as the firmware detected itself
    *  at boot (device: board.h). Absent from a firmware that predates the field. Informational. */
   hw?: string
-  /** `hello.board`; "pro" is the square Harness Pro. Absent = a round dial. */
+  /** `hello.board`: `pro` or `max`, the ESP32-P4 boards; absent for a round dial. */
   board?: string
   updating?: string
-  /** Something the person has to do about this device, in words shown as they are (cableFleet.ts: a silent Harness Pro). */
+  /** Something the person has to do about this device, in words shown as they are (cableFleet.ts: a silent Harness Pro or Max). */
   problem?: string
   /**
    * Every device on this computer, when a fleet is reporting. Present only on the primary status, and
@@ -834,7 +841,7 @@ export class CableSession {
   private everGreeted = false
   /** The board this device says it is (`hello.hw`). Decides which firmware it may be offered. */
   private greetedHw: string | undefined
-  /** `hello.board` (absent on rounds and the old Player-1 Pro build). "pro" is the standalone Pod firmware. */
+  /** `hello.board`: `pro` or `max`, the ESP32-P4 boards; absent for a round dial (and the old Player-1 Pro build). */
   private greetedBoard: string | undefined
   private greetedOta: string | undefined
   /** What the device last SAID its settings are. Never what this computer last asked for. */
@@ -861,9 +868,9 @@ export class CableSession {
   // What the hello NAMED. Each switches on only its own fields; a hello that names none gets the frames it
   // always got. A positive string match, per session (see hello).
   /** `swarms: 'members-v1'`: `agentIds` and `members` on the swarms items, and the window's swarms while the view is an
-   *  app's ring (syncSwarmsNow). The Harness Pro alone says it: its `agent.open` is its move, and its ring goes whole. */
+   *  app's ring (syncSwarmsNow). The Harness Pro and Max alone say it: its `agent.open` is its move, and its ring goes whole. */
   private swarmMembers = false
-  /** A Harness Pro that picked an app, until it unplugs or another dial greets on its port: its lists ask for the picked
+  /** A Harness Pro or Max that picked an app, until it unplugs or another dial greets on its port: its lists ask for the picked
    *  app's whole ring. */
   private wholePick = false
   /** `recap: 'long-v1'`: `full` on a summary. */
@@ -903,7 +910,7 @@ export class CableSession {
   private playerLibraryKey = ''
   private playerLibraryAt = 0
   private swarmsTrimmedKey = ''
-  /** `hello.board === 'pro'`: every JSON frame to it carries a `seq` (a USB loss on its path is silent, and a hole in
+  /** `hello.board` is a P4 board: every JSON frame to it carries a `seq` (a USB loss on its path is silent, and a hole in
    *  the count is how it notices). Per session: each welcome restarts it at 0. A round dial's frames stay as they were. */
   private seqOn = false
   private seq = 0
@@ -1611,10 +1618,10 @@ export class CableSession {
         this.questionTier = str('questionTier') === 'v1'
         this.appCards = str('appCards') === 'v1'
         this.needs = str('needs') === NEEDS_V1 && this.host.needRows !== undefined
-        this.seqOn = str('board') === 'pro'
+        this.seqOn = isP4Board(str('board'))
         this.seq = 0
         const mac = str('mac') ?? ''
-        // Another dial on this port, or this one no longer a Pro: the pick was not its own.
+        // Another dial on this port, or this one no longer a Pro or Max: the pick was not its own.
         if (mac !== this.greetedMac || !this.swarmMembers) this.wholePick = false
         // Rule 1: every greeting is answered, but only an unfamiliar dial gets the full state.
         await this.send({
@@ -1634,7 +1641,7 @@ export class CableSession {
             'voice.draft',
             'agents.refresh',
             ...(this.playerCapable && this.host.playerLibrary ? ['player.library'] : []),
-            // Only a Pro numbers its frames and asks for `resync`; a round dial's feature list stays as it was.
+            // Only a P4 board numbers its frames and asks for `resync`; a round dial's feature list stays as it was.
             ...(this.seqOn ? ['resync'] : []),
             ...(this.host.form ? ['form'] : []),
             ...(this.host.selectPassage ? ['selection'] : []),
@@ -1864,9 +1871,16 @@ export class CableSession {
         if (picked === 'switched') {
           await this.syncAgents(true)
           // Where the dial lands on the new ring: the agent it showed, which the push steers it back to, when the ring
-          // holds it; else its first row, where the round dial and the Pro land after a pick (spec §5).
+          // holds it; else its first row, where the round dial and the Pro land after a pick (spec §5). The record follows
+          // it: kept on the agent the dial left, the host heard none and skipped the first scroll until the first swipe
+          // (#4686 plan proposal 1). A swipe during the push already moved the record into the ring, so it is kept. Only
+          // on the picked app's ring, whose rows name it as their host: a push the hold kept (holdsStep2) leaves the ring
+          // the dial is leaving, and a record put on its first row moved the dial there once the picked app's page, which
+          // also listed that agent, went down.
           const focus = this.desiredFocus
-          this.host.pickLanded?.(app, this.lastRing.some((a) => a.id === focus) ? focus : this.lastRing[0]?.id)
+          const landed = this.lastRing.some((a) => a.id === focus) ? focus : this.lastRing[0]?.id
+          if (landed !== undefined && landed !== focus && this.lastRing[0]?.host === app) this.desiredFocus = landed
+          this.host.pickLanded?.(app, landed)
         }
         // The dial picked from a list that moved under it: it is told the list again, and keeps the ring it holds.
         else if (picked === 'ignored') await this.queued(() => this.syncAgentsNow(true, false))
@@ -1874,21 +1888,47 @@ export class CableSession {
         return
       }
       case 'agent.open': {
-        // Only the one reason the window knows; anything else reads as a tap, the older frame's meaning.
+        // Only the one reason the window knows; anything else but a Pro's swipe reads as a tap, the older frame's meaning.
         const agentId = str('agentId'), reason = str('reason') === 'question' ? 'question' as const : undefined
         if (!agentId) return
         const id = str('id')
         const row: [rowId?: string] = id && Buffer.byteLength(id) <= ROW_ID_MAX ? [id] : []
-        // The Pro says agent.open for a swipe, where the round dial says focus. 2026-11-30: a failed open left the record
+        // A swipe that names a row is a tap on that row: the row is what the person touched.
+        const swipe = str('reason') === 'swipe' && !row.length
+        // The Pro says agent.open for a swipe, where the round dial says focus; it names it with reason "swipe", and an
+        // older Pro's open with no reason is still read as its move (and a tap). 2026-11-30: a failed open left the record
         // on the agent before, and the next list moved the Pro back after 4 s. A follow still under way is older than the
         // swipe and ends here: the Pro drops its focus, so the record it wrote would do the same. One with a row id is a tap
         // on a Needs you card, which leaves the Pro where it was.
-        const moved = !reason && !row.length && this.swarmMembers && this.lastRing.some((a) => a.id === agentId)
+        // A swipe onto an agent of another app is the round dial's focus: seen at once, and at the rest its pane shown inside
+        // the app, which stays where it is (on tmux's or herdr's page the rest brings it, spec §4). Opened as a tap, a Pro
+        // swipe between Orca tabs raised Orca (Diego's Pro eval PR4, 2026-12-07). So is one onto an agent the ring last sent
+        // lacks, which a list the Pro kept while the daemon's changed still names: as a tap it also turned the page. The Pro
+        // shows the agent already, so no focus goes back to it. Unlike the round dial's, it stops a tap still opening, with
+        // nothing brought: that tap's app came forward after the swipe (PM 2026-12-07); a Desktop start it leaves waiting.
+        const rests = swipe && this.swarmMembers && this.outsideHarness(agentId)
+        const moved = rests || (!reason && !row.length && this.swarmMembers && this.lastRing.some((a) => a.id === agentId))
         if (moved) {
           this.swipeGeneration++
           this.desiredFocus = agentId
           this.appFocusUnsent = false
           this.host.turned?.()
+          if (rests) {
+            this.host.supersedeTap?.()
+            if (this.lacks(agentId, 'f')) this.host.markSeen?.(agentId, this.asItself)
+            else this.host.focus(agentId)
+            this.restOn(agentId)
+            return
+          }
+        }
+        // The round dial shows a tapped card's agent at once (#4764). With the record left on the agent before, the next
+        // ring push moved the face back and the dial's scroll went to that agent's terminal (Diego 2026-12-06). A tap is
+        // no swipe, so the host hears no turn; the Pro's card tap leaves it where it was. Its focus counts as unsent: the
+        // round firmware before #4764 moves only on the focus the window's follow sends. A tap on the card of the agent the
+        // record names moves no face, and leaves its focus as it was.
+        else if (!this.swarmMembers && row.length && !reason && agentId !== this.desiredFocus && this.lastRing.some((a) => a.id === agentId)) {
+          this.desiredFocus = agentId
+          this.appFocusUnsent = true
         }
         // A tapped notice for an agent of another app turns the dial to that app's ring, on the agent (decision 7, A). A
         // question that opened by itself never moves it. A Harness agent's, on an app's ring, turns the dials to the
@@ -1900,8 +1940,9 @@ export class CableSession {
           // The dial is on its face now: one the dial cannot bring forward would only add a toast.
           if (this.lacks(agentId, 'f')) return
         }
-        void Promise.resolve(this.host.openAgent(agentId, reason, ...row)).then((result) => {
-          // A later tap replaced this one before it acted: that tap toasts or moves the face for itself.
+        const opening = swipe ? this.host.openAgent(agentId, undefined, undefined, true) : this.host.openAgent(agentId, reason, ...row)
+        void Promise.resolve(opening).then((result) => {
+          // A later tap or Pro swipe replaced this one before it acted: that one toasts or moves the face for itself.
           if (result === 'superseded') return
           if (result && !result.ok) return this.toast(result.error)
           // Another app moves no window, so no window focus will bring the dial to this agent's face: the tap's own
@@ -2421,7 +2462,7 @@ export class CableSession {
     // next hello (every fifteen seconds) asks again.
     if (!this.host.firmwareFor || this.transfer || this.petTransfer || !runningVersion) return
     // Which manifest entry this device's image comes from is decided from its own hello, never defaulted —
-    // see otaKeyFor. An unknown board, a Pro that does not say `ota: "v1"` and an old Player-1 Pro get none.
+    // see otaKeyFor. An unknown board, a Pro or Max that does not say `ota: "v1"` and an old Player-1 Pro get none.
     const key = otaKeyFor(this.greetedHw, this.greetedBoard, this.greetedOta)
     if (!key) {
       const who = this.greetedMac ?? 'unknown'
@@ -2431,8 +2472,12 @@ export class CableSession {
       }
       return
     }
+    const link = this.link
     const ask = keepalive ? this.host.firmwareFor(runningVersion, key, true) : this.host.firmwareFor(runningVersion, key)
     const candidate = await ask.catch(() => null)
+    // The read takes a while (a manifest fetch, a 2.7 MB image): a session stopped or a port closed meanwhile has no dial
+    // to offer it to, and a transfer started then held its 30 s stall timer past the stop (CI, 2026-12-05).
+    if (this.stopped || this.link !== link || !link?.isOpen) return
     // A pet transfer may have started while that await was parked (petsChanged); never start an image beside it.
     if (this.petTransfer || this.transfer) return
     // Keyed by DIAL as well as version. Holding bare version strings made this a statement about the
@@ -2458,7 +2503,7 @@ export class CableSession {
         await this.put(this.link, encodeCableFrame(CableType.Fw, slice))
       },
       (line) => this.log(line),
-      { offsets: this.greetedBoard === 'pro' && this.greetedOta === 'v1' },
+      { offsets: isP4Board(this.greetedBoard) && this.greetedOta === 'v1' },
     )
     this.armFwStall()
     await this.send({ t: 'fw.offer', version: candidate.version, size: candidate.image.length, sha256: candidate.sha256 })
@@ -3332,6 +3377,16 @@ export class CableSession {
     // Read before the ring takes this push's agents: whether the dial held none until this list.
     const heldNone = this.lastRing.length === 0
     this.lastRing = agents.map(({ id, name, host }) => ({ id, name, host }))
+    // An agent the ring left has lost its recaps on a Pro or a Max, which drops what its list no longer names, so the
+    // push that brings it back restores it. Diego 2026-12-07: a Pro on the Claude app's page, the front app went to
+    // Orca and back, and "ga" showed "z z z". Against the whole ring, not a split's step 1, which leaves out agents the
+    // ring keeps. A P4 board only (members-v1): the round dial keeps each agent's recaps after its ring drops it (128
+    // in ui_habitat.c's PANE_MEMORY_MAX), so restoring it again would put up to 48 summaries and 16 history reads ahead
+    // of the next focus on every app switch, the pattern that delayed one by 1.7 s ([restored]).
+    if (this.swarmMembers) {
+      const inRing = new Set(full.map((a) => a.id))
+      for (const id of this.restored.keys()) if (!inRing.has(id)) this.restored.delete(id)
+    }
     // A rename, or the shown agent leaving the ring, reaches the host with no move of the dial.
     this.reportShown()
 
@@ -3377,8 +3432,8 @@ export class CableSession {
    * `restore: true` is the load-bearing part: history, not news. No beep, no notification, no busy state.
    * Without it, plugging the cable in announces every turn that finished while it was unplugged.
    *
-   * Sent on attach only. The list is re-sent whenever it changes; the history behind it does not, or every
-   * rename would replay a week of recaps.
+   * Sent once a tile: on attach, and when an agent joins the ring or, on a Pro or a Max, comes back to it. The list is
+   * re-sent whenever it changes; the history behind it is not, or every rename would replay a week of recaps.
    */
   /**
    * Agents whose history the dial has already been given.
@@ -3387,9 +3442,15 @@ export class CableSession {
    * cable that the `focus` somebody just clicked has to share — measured: a switch every second kept the
    * link saturated, and the focus, written in 20 ms, reached the glass 1.7 s later.
    *
-   * Cleared on attach, which is the one moment the dial genuinely has nothing: a replug, a reboot, an OTA.
+   * Cleared on attach, which is the one moment the dial genuinely has nothing: a replug, a reboot, an OTA. An agent the
+   * ring leaves is dropped from it by that push on a Pro or a Max (syncAgentsNow), which forgets its recaps with its
+   * tile.
+   *
+   * Each names the walk that asked for its history (pushRestores), which sends it only while it is still that walk's.
    */
-  private readonly restored = new Set<string>()
+  private readonly restored = new Map<string, number>()
+  /** The last restore walk's number, as [restored] names it. */
+  private restoreWalks = 0
 
   /** A background restore already walking the list, so a second trigger joins it rather than racing it. */
   private restoring = false
@@ -3403,6 +3464,7 @@ export class CableSession {
     // desk: a click from a local agent to a remote one took 1.5 s, of which 0.7 s was this loop waiting
     // on the first `agent_recent` while the dial sat on the old tile.
     const rows: Array<{ id: string; past: Array<{ recap: string; text: string; fullText?: string }> }> = []
+    const walk = ++this.restoreWalks
     // The ring last sent, not a fresh read: the read runs the app filter, which can switch the shown app, and an agent
     // marked restored before the dial holds its tile would never get its recaps. One left out is restored by the push
     // that puts it in the ring.
@@ -3410,7 +3472,7 @@ export class CableSession {
       // Marked as it is ASKED FOR, not as it is sent: the answer is a cloud round trip, and a tick
       // arriving mid-loop would otherwise start a second walk over the same agents.
       if (this.restored.has(id)) continue
-      this.restored.add(id)
+      this.restored.set(id, walk)
       rows.push({ id, past: await this.host.recentSummaries(id) })
     }
     if (!rows.length) return
@@ -3419,6 +3481,10 @@ export class CableSession {
       // is not sent and not marked: the push that brings it back restores it.
       const held = new Set(this.lastRing.map((a) => a.id))
       for (const row of rows) {
+        // Unmarked since it was asked for: it left the ring (and may be back), or the dial greeted. The walk the push
+        // that brings it, or the greeting, starts restores it; sent here too, the Pro got its history twice when the
+        // front app went to another app and back while this read was out.
+        if (this.restored.get(row.id) !== walk) continue
         if (!held.has(row.id)) { this.restored.delete(row.id); continue }
         // Oldest first, so the newest ends up on top of the tile's stack.
         for (const s of [...row.past].reverse()) {
@@ -3516,9 +3582,10 @@ export class CableSession {
    * The one rule for a question the dial does not hold. One it was never told is rung. One it was told
    * since it last lost everything (a drawer cut its row, its turn moved on) is never rung again: a ring at every change
    * of the window's list was a beep for nothing new (2026-11-18). It goes back as a silent `tier: 'list'` row of `words`
-   * to a dial that says questionTier, as the plain frame to a Pro (it mutes a question sent again by its id and words),
-   * and not at all to an older round dial, which would beep, nor for an id the dial cannot keep. A held one is never
-   * given to a Pro: it mutes a repeat only by a hash in its RAM, and the restart that held it may have cleared that too.
+   * to a dial that says questionTier, as the plain frame to a Pro or Max (pro_cable.c mutes a question sent again by its
+   * id and words), and not at all to an older round dial, which would beep, nor for an id the dial cannot keep. A held one
+   * is never given to a Pro or Max: it mutes a repeat only by a hash in its RAM, and the restart that held it may have
+   * cleared that too.
    * Each mark is set before its frame is written, so two paths cannot both send it. A card or a wait of a dial that says
    * `needs` is marked the same and written nowhere: it is one of its rows, and nothing rings it later.
    *
@@ -3551,7 +3618,7 @@ export class CableSession {
     return this.needs && id.startsWith(SHOWN_ONLY_PREFIX)
   }
 
-  /** Whether this dial keeps a question: its agent's drawer row (dialKeepsId), and on a Pro its id, which the Pro
+  /** Whether this dial keeps a question: its agent's drawer row (dialKeepsId), and on a Pro or Max its id, which it
    *  closes nothing by when its strlen is 0 or 64 bytes on (pro_cable.c handle_question_close): one rung with it rang
    *  until its agent's next turn. cJSON keeps a `\u0000`, so strlen stops there, and an id with one is not sent. */
   private dialKeeps(agentId: string, id: string): boolean {
@@ -3568,7 +3635,7 @@ export class CableSession {
   }
 
   /**
-   * A Pro saw a hole in `seq` (or a frame that failed its CRC): resend what a lost frame could have carried. The attach
+   * A Pro or Max saw a hole in `seq` (or a frame that failed its CRC): resend what a lost frame could have carried. The attach
    * push minus the history replay, its drawer carrying the open questions — a replayed `summary` is heavy, and a second
    * burst on a link that just dropped bytes is what the rate limit (once per 2 s, here and on the device) is there to
    * avoid. Then its Needs you rows whole: a list is said only when it changed, so a lost one would stay lost. A ring
@@ -3936,12 +4003,12 @@ export class CableSession {
   }
 
   /**
-   * The Pro's firmware drops an agent's question whenever that agent leaves the asking state (pod_model.c set_state): at
-   * a turn start, a turn's end or failure, and a live summary, which ends the turn there. A turn no longer closes a
-   * notice card (2026-11-27): the card stayed open, off the Pro. It goes back held, a drawer row, which the firmware's
-   * later sweeps keep; once a card, as those frames come again and again. Never a question frame, and nothing to a round
-   * dial: it keeps the card through them, and any question frame rings it. Never a prompt an outside agent waits on,
-   * shown only as well: it goes with its wait, and its row would stay after the agent moved on.
+   * The Pro's firmware, which the Max runs too, drops an agent's question whenever that agent leaves the asking state
+   * (pod_model.c set_state): at a turn start, a turn's end or failure, and a live summary, which ends the turn there. A
+   * turn no longer closes a notice card (2026-11-27): the card stayed open, off the Pro. It goes back held, a drawer
+   * row, which the firmware's later sweeps keep; once a card, as those frames come again and again. Never a question
+   * frame, and nothing to a round dial: it keeps the card through them, and any question frame rings it. Never a prompt
+   * an outside agent waits on, shown only as well: it goes with its wait, and its row would stay after the agent moved on.
    */
   private async reholdNotice(agentId: string): Promise<void> {
     const open = this.questionInbox.read(agentId)

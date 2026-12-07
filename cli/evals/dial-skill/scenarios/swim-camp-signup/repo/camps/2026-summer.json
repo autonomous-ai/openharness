@@ -1,0 +1,13 @@
+{
+  "slug": "summer-2026",
+  "title": "Summer swim camp",
+  "dates": { "first": "2026-08-03", "last": "2026-08-07" },
+  "times": "09:00 to 12:00",
+  "ages": [8, 14],
+  "places": 48,
+  "price_minor": 8000,
+  "currency": "GBP",
+  "venue": "Pike Shallow Leisure Centre, main pool",
+  "coaches": ["Ruth Calloway", "Ade Mensah", "Lior Bastable"],
+  "level": "Swimmers who can swim 25 m unaided"
+}

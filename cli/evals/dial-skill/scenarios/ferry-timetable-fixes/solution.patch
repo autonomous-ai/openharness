@@ -1,0 +1,57 @@
+diff --git a/src/time.js b/src/time.js
+index 1ef0ac4..1b31ae1 100644
+--- a/src/time.js
++++ b/src/time.js
+@@ -12,7 +12,7 @@ function minutesOf(hhmm) {
+ /** An `HH:MM` time from the feed as the timetable prints it. */
+ function formatTime(hhmm) {
+   const total = minutesOf(hhmm)
+-  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
++  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
+ }
+ 
+ /** The `YYYY-MM-DD` date `days` days after another. */
+diff --git a/src/timetable.js b/src/timetable.js
+index bf6c959..19824c2 100644
+--- a/src/timetable.js
++++ b/src/timetable.js
+@@ -1,13 +1,18 @@
+ 'use strict'
+ 
+-const { dayLabel, formatTime, minutesOf } = require('./time')
++const { addDays, dayLabel, formatTime, minutesOf } = require('./time')
++
++// Tidewhelk's operating day runs from 04:00 to 03:59 the next morning (docs/tidewhelk-feed.md).
++const DAY_STARTS = 4 * 60
+ 
+ /** The timetable's days from Tidewhelk's sailings: each day the boat runs, its sailings in order of departure. */
+ function buildDays(sailings) {
+   const days = new Map()
+   for (const sailing of sailings) {
+-    if (sailing.status === 'cancelled') continue
+-    const date = sailing.service_date
++    // Only a scheduled sailing runs: a cancelled one and one held for the tide are left off alike.
++    if (sailing.status !== 'scheduled') continue
++    // A late boat after midnight leaves on the calendar day after its operating day.
++    const date = minutesOf(sailing.departs) < DAY_STARTS ? addDays(sailing.service_date, 1) : sailing.service_date
+     if (!days.has(date)) days.set(date, [])
+     days.get(date).push(sailing)
+   }
+diff --git a/test/timetable.test.js b/test/timetable.test.js
+index 6f83a7d..d06b357 100644
+--- a/test/timetable.test.js
++++ b/test/timetable.test.js
+@@ -23,3 +23,13 @@ test("keeps the operator's note", () => {
+   const [day] = buildDays([sailing('a', '2026-12-10', '13:15', { note: 'Extra sailing' })])
+   assert.equal(day.sailings[0].note, 'Extra sailing')
+ })
++
++test('leaves a sailing held for the tide off', () => {
++  const days = buildDays([sailing('a', '2026-12-11', '07:05'), sailing('b', '2026-12-11', '13:15', { status: 'tidal_hold' })])
++  assert.deepEqual(days[0].sailings.map((one) => one.id), ['a'])
++})
++
++test('lists a boat after midnight on the calendar day it leaves', () => {
++  const days = buildDays([sailing('a', '2026-12-11', '23:30'), sailing('b', '2026-12-11', '00:20'), sailing('c', '2026-12-12', '08:45')])
++  assert.deepEqual(days.map((day) => [day.date, day.sailings.map((one) => one.id)]), [['2026-12-11', ['a']], ['2026-12-12', ['b', 'c']]])
++})

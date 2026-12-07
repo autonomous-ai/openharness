@@ -1,0 +1,17 @@
+{
+  "name": "wardcress-rota",
+  "version": "1.6.0",
+  "private": true,
+  "type": "module",
+  "description": "Wardcress Kitchen's rota tools: the kitchen wall rota, payroll hours and Shiftcorrie's rules",
+  "scripts": {
+    "test": "node --test",
+    "wall": "node scripts/wall.js",
+    "hours": "node scripts/hours.js",
+    "rules:check": "shiftcorrie rules check config/rota-rules.json",
+    "rules:push": "shiftcorrie rules push config/rota-rules.json"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

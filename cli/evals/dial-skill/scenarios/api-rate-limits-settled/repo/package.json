@@ -1,0 +1,14 @@
+{
+  "name": "wealdspinner-api",
+  "version": "2.9.1",
+  "private": true,
+  "description": "Wealdspinner's public weather API: current conditions, forecasts and history, sold by plan",
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file=.env src/server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -1,0 +1,7 @@
+[
+  { "id": "T-014", "name": "Tile cutter", "deposit": 3000 },
+  { "id": "T-022", "name": "Extension ladder", "deposit": 3000 },
+  { "id": "T-031", "name": "Hammer drill", "deposit": 1000 },
+  { "id": "T-047", "name": "Jigsaw", "deposit": 1000 },
+  { "id": "T-063", "name": "Spirit level, 1.2 m", "deposit": 0 }
+]

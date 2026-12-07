@@ -1,0 +1,3 @@
+adjustment_id,employee_id,period,amount,reason,status
+ADJ-0412,E105,P2,-1568.00,payslip in the run twice: the second payment was stopped before it went out,settled
+ADJ-0419,E102,P3,-784.00,paid after leaving: repaid in full by the employee,settled

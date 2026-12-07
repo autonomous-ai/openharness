@@ -77,6 +77,19 @@ void main() {
     expect(status.devices.last.attached, isFalse);
   });
 
+  test('the board names a Max and the P4 boards', () {
+    final max = DialStatus.fromJson(const {'attached': true, 'board': 'max'});
+    expect(max.isMax, isTrue);
+    expect(max.isP4, isTrue);
+    expect(max.isPro, isFalse);
+    final pro = DialStatus.fromJson(const {'attached': true, 'board': 'pro'});
+    expect(pro.isP4, isTrue);
+    expect(pro.isMax, isFalse);
+    final round = DialStatus.fromJson(const {'attached': true});
+    expect(round.isMax, isFalse);
+    expect(round.isP4, isFalse);
+  });
+
   test('half a settings object is refused whole', () {
     // A default here is a value this window invented, and the pane would then offer a setting the
     // device does not have — which is the failure the read-back answer exists to prevent.

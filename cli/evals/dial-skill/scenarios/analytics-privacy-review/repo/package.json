@@ -1,0 +1,14 @@
+{
+  "name": "loamhatch-web",
+  "version": "3.4.1",
+  "private": true,
+  "description": "Loam Hatch: plan your allotment, log your harvests",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "events": "node scripts/list-events.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

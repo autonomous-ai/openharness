@@ -15,7 +15,9 @@ void pro_cable_start(void);
 // ---- sends Pod uses ----
 // agent.open: the person tapped an agent, or (`row_id`) a Needs you row, which the daemon takes as no move. NULL or "":
 // today's frame. False, sending nothing, for a row id of 16 B or more: a cut one would name another row.
-bool pro_cable_send_open(const char *agent_id, const char *row_id);
+// `swipe` ("reason":"swipe"): a sideways swipe to the agent, which the daemon takes as a move and an open, never a
+// tap. Never with a row id: false, sending nothing.
+bool pro_cable_send_open(const char *agent_id, const char *row_id, bool swipe);
 // clarify {id, requestId}: false, sending nothing, unless id is 1..15 B and request 1..23 B (clarify.result's limits).
 bool pro_cable_clarify(const char *id, const char *request);
 // needs.text {id}: only to a daemon that answers it (welcome.features names needs and needsText), id 1..15 B.
@@ -44,7 +46,7 @@ bool pro_cable_voice_abort(const char *upload_id, const char *why);   // why may
 bool pro_cable_voice_cancel(const char *upload_id);                   // voice.abort why:"discarded" (link-side cleanup)
 
 // ---- state ----
-bool pro_cable_connected(void);          // a welcome arrived and the daemon has not gone quiet
+bool pro_cable_connected(void);          // a welcome arrived, the host is still there and the daemon has not gone quiet
 bool pro_cable_library_supported(void);  // welcome.features names player.library
 
 const char *pro_cable_fw_version(void);

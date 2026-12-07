@@ -620,6 +620,13 @@ describe('the home', () => {
     expect(st.git).toEqual({ keys: [], hooks: {} })
   })
 
+  it("stages a lead's worker with the dial off: no dial skill, no hooks, and no line its rollout must show", () => {
+    const st = staging({ skill: false })
+    expect(readdirSync(home.dir)).not.toContain('hooks.json')
+    expect(Object.keys(st.place.staged!)).not.toContain('skills/dial/SKILL.md')
+    expect(st.expected).toMatchObject({ skills: [], line: null })
+  })
+
   it('every place has its own folders beside the repo, which the agent may not write, but TMPDIR, the record and the origin', () => {
     const st = staging({}, {}, fixture({ origin: true }))
     const at = (name: string): string => join(st.root, name)

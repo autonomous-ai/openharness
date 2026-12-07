@@ -21,6 +21,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "hello_pace.h"
 #include "app/pro_voice.h"
 #include "pod/pod_mem.h"
 #include "pod/pod_model.h"
@@ -32,21 +33,33 @@
 #include "esp_task_wdt.h"
 #include "task_stacks.h"
 
+// The hello's board and whether it offers the update path; another device that builds this file sets both (Harness
+// Max: CABLE_BOARD="max", CABLE_HELLO_OTA=0). The Pro's build sets neither.
+#ifndef CABLE_BOARD
+#define CABLE_BOARD "pro"
+#endif
+#ifndef CABLE_HELLO_OTA
+#define CABLE_HELLO_OTA 1
+#endif
+
 static const char *TAG = "pro_cable";
 
 // ── session timing ──────────────────────────────────────────────────────────────────────────────────
 // Over a cable the daemon quitting looks exactly like the daemon having nothing to say: both are silence. The daemon
 // pings on a fixed cadence while it is alive, and a gap reads as absence. The device greets on a cadence of its own
-// (it has no port-open event to wait on): often while alone, slowly as a keepalive once a session is up, which also
-// re-introduces it to a daemon that restarted inside the silence window.
-#define HELLO_ALONE_MS   2000
-#define HELLO_SESSION_MS 15000
+// (hello_pace.h).
 #define SILENCE_MS       15000
+// The host gone (no USB start-of-frame) on every reader tick for this long ends the link at once; the screen holds what
+// it showed until SILENCE_MS. A single absent read can be a delayed tick on a live bus, and an end aborts a transfer.
+#define HOST_GONE_MS     300
 // Self re-plug (replug_tick). After a cold start beside a booting Mac the link could stay dead both ways until a hand
 // replugged the Pro; a fresh enumeration is that replug. A daemon greets within a hello or two, so a host driving the port
 // with no session for 30 s is stuck or has no daemon; the waits double to 10 min so the second case sees it rarely.
 #define REPLUG_ALONE_MS  30000
 #define REPLUG_MAX_MS    600000
+// A host with no welcome for this long has no daemon answering (a daemon greets within a hello or two): the first screen
+// asks for the app, as the round dial does.
+#define OPEN_APP_HINT_MS 5000
 #define NOTIF_ROWS       16   // notif.replace items kept (the daemon sends at most 8)
 
 // Everything below runs on the cable_link task (12 KB stack) unless the comment says otherwise. Parsing therefore
@@ -59,6 +72,14 @@ static bool supports(uint32_t features) { return (atomic_load(&s_features) & fea
 static bool        s_started;
 // Only the cable_link task touches these after start.
 static int64_t     s_last_rx_us;
+// pro_app still shows a session's state: from a welcome until the silence, through a link that dropped with the host.
+static bool        s_shown;
+static int64_t     s_gone_since_us = -1;   // the first tick of the host's current absence; -1: the host is there
+static bool        s_host_seen;            // the host on the last tick
+static bool        s_host_away = true;     // the host gone by HOST_GONE_MS, or never seen: its next sighting is an arrival
+static int64_t     s_host_at_us = -1;      // the host's last arrival with no session; -1: none waits for a welcome
+static int64_t     s_alone_since_us;       // the host's last arrival or the session's last tick: the open-app hint's clock
+static pod_link_hint_t s_link_hint;        // the hint pro_app last heard
 static uint32_t    s_bad, s_unknown;
 static char        s_machine_name[CABLE_NAME_MAX];
 static char        s_machine_id[MACHINE_ID_MAX];
@@ -227,13 +248,13 @@ static void send_hello(void)
     msg_string(&root, "product", CABLE_PRODUCT);
     msg_number(&root, "proto", CABLE_PROTO_VERSION);
     msg_string(&root, "hw", board()->name);
-    msg_string(&root, "board", "pro");
+    msg_string(&root, "board", CABLE_BOARD);
     msg_string(&root, "swarms", "members-v1");
     msg_string(&root, "recap", "long-v1");
     msg_string(&root, "activity", "steps-v1");
     msg_string(&root, "stats", "turn-v1");
     msg_string(&root, "player", "library-v1");
-    msg_string(&root, "ota", "v1");
+    if (CABLE_HELLO_OTA) msg_string(&root, "ota", "v1");
     msg_string(&root, "appFilter", "v1");
     msg_string(&root, "questionTier", "v1");
     msg_string(&root, "appCards", "v1");
@@ -275,11 +296,13 @@ void fw_update_send_error(const char *message)
 // A Needs you row's id as the daemon sent it: 1..15 B (handle_needs). NULL or "" is no row.
 static bool row_fits(const char *id) { return !id || strlen(id) < sizeof ((ht_need_t *)0)->id; }
 
-bool pro_cable_send_open(const char *agent_id, const char *row_id)
+bool pro_cable_send_open(const char *agent_id, const char *row_id, bool swipe)
 {
-    if (!agent_id || !agent_id[0] || !row_fits(row_id)) return false;
+    // A swipe lands on an agent, never on a card's row: a row id with it would make the daemon read a tap on that row.
+    if (!agent_id || !agent_id[0] || !row_fits(row_id) || (swipe && row_id && row_id[0])) return false;
     cJSON *root = msg("agent.open");
     msg_string(&root, "agentId", agent_id);
+    if (swipe) msg_string(&root, "reason", "swipe");
     // Absent for a tap on an agent: the daemon reads the frame exactly as before.
     if (row_id && row_id[0]) msg_string(&root, "id", row_id);
     return send_json(root);
@@ -1005,13 +1028,18 @@ static void session_up(const cJSON *p)
     snprintf(previous, sizeof previous, "%s", s_machine_id);
     if (mid) copy_cut(s_machine_id, sizeof s_machine_id, mid); else s_machine_id[0] = 0;
     const bool was = atomic_load(&s_session);
-    const bool moved = was && strcmp(previous, s_machine_id) != 0;
+    // Against what the screen shows, so the same computer's welcome after an unplug is not another host.
+    const bool moved = s_shown && strcmp(previous, s_machine_id) != 0;
     atomic_store(&s_session, true);
     if (!was) {
         // Route the log through the link only once a peer is listening. Unplugged, the port stays an ordinary
         // console and `idf.py monitor` behaves as it always has.
         cable_link_set_log_framing(true);
         ESP_LOGI(TAG, "session up: %s", s_machine_name);
+        if (s_host_at_us >= 0) {   // the replug's target is under 1 s; this reads it from the field
+            ESP_LOGI(TAG, "session up %lld ms after host", (long long)((esp_timer_get_time() - s_host_at_us) / 1000));
+            s_host_at_us = -1;
+        }
         if (s_replugs) ESP_LOGW(TAG, "usb: came back after %u self re-plug(s)", s_replugs);
         s_replugs = 0;
         fw_confirm_session_up((uint32_t)(esp_timer_get_time() / 1000));   // starts the clock a fresh image is confirmed on (fw_update.h)
@@ -1023,7 +1051,9 @@ static void session_up(const cJSON *p)
     s_agents_torn = false;
     s_agent_count = 0;
     atomic_store(&s_lib_requested, false);
-    pro_app_link(true, s_machine_name);
+    // The same computer back inside the hold: pro_app would read another link-up as a new host and empty the app ring.
+    if (!s_shown || moved) pro_app_link(true, s_machine_name);
+    s_shown = true;
     // ASK FOR BOTH, EXPLICITLY: a rebooted device greets with the same mac and version, which the daemon reads as a
     // keepalive and answers with nothing.
     send_json(msg("machines.list"));
@@ -1031,27 +1061,36 @@ static void session_up(const cJSON *p)
     if (!was) last_words_report();   // now that someone is listening: why this boot happened
 }
 
-static void session_down(const char *why)
+// The link half: the session and what was in flight on it. The screen keeps what it shows (session_down clears it), so a
+// replug inside the silence window loses nothing, and the next welcome is a new session.
+static void link_down(const char *why)
 {
     if (!atomic_load(&s_session)) return;
     atomic_store(&s_session, false);
-    atomic_store(&s_features, 0);
     atomic_store(&s_lib_requested, false);
-    // A row is a claim that something is reachable right now; with the cable gone nothing vouches for it.
-    cable_machines_clear(&s_machines);
     s_agents_building = false;
     s_agents_torn = false;
-    s_agent_count = 0;
-    s_machine_name[0] = 0;
-    s_machine_id[0] = 0;
     s_seq_last = -1;
     s_seq_on = false;
     s_resync_pending = false;
     cable_link_reset_decoder();   // runs on the tick: whatever is half-received belonged to the session that ended
     cable_link_set_log_framing(false);   // first: what follows should be readable on a plain monitor
     ESP_LOGI(TAG, "session down (%s)", why);
-    fw_confirm_session_down();
+    fw_confirm_session_down();   // an unplug never counts toward a fresh image's 30 s session
     fw_update_abort("session down");
+}
+
+static void session_down(const char *why)
+{
+    if (!atomic_load(&s_session) && !s_shown) return;
+    link_down(why);
+    s_shown = false;
+    atomic_store(&s_features, 0);
+    // A row is a claim that something is reachable right now; with the cable gone nothing vouches for it.
+    cable_machines_clear(&s_machines);
+    s_agent_count = 0;
+    s_machine_name[0] = 0;
+    s_machine_id[0] = 0;
     pro_app_machines(s_machines.rows, 0, "");
     pro_app_link(false, NULL);
 }
@@ -1226,8 +1265,34 @@ void pro_cable_tick(void *ctx)
     fw_update_tick((uint32_t)(esp_timer_get_time() / 1000));
     link_resync();
     replug_tick(esp_timer_get_time());
-    if (atomic_load(&s_session) && esp_timer_get_time() - s_last_rx_us > (int64_t)SILENCE_MS * 1000)
+    const int64_t now = esp_timer_get_time();
+    const bool host = cable_link_host_present();
+    // Before the silence check, so a session that ends on this tick starts the count here. An arrival by the link's own rule:
+    // the host back from the self re-plug or a misread of the bus is the same host, and its 5 s do not start again.
+    if (atomic_load(&s_session) || (host && s_host_away)) s_alone_since_us = now;
+    // The raw read: the 300 ms rule is for leaving, not arriving. Not under a session: that is a blip the link rode
+    // through, and a session started later must not be timed from it.
+    if (host && !s_host_seen && !atomic_load(&s_session)) s_host_at_us = now;
+    s_host_seen = host;
+    if (host) s_gone_since_us = -1;
+    else if (s_gone_since_us < 0) s_gone_since_us = now;
+    const bool gone = s_gone_since_us >= 0 && now - s_gone_since_us >= (int64_t)HOST_GONE_MS * 1000;
+    s_host_away = !host && (s_host_away || gone);
+    if (gone) link_down("unplug");
+    if ((atomic_load(&s_session) || s_shown) && now - s_last_rx_us > (int64_t)SILENCE_MS * 1000)
         session_down("silence");
+    // No host is the link's own rule (HOST_GONE_MS): the self re-plug and a misread of the bus take the host away for less,
+    // and the line on the glass stays through them rather than flash "Check the USB cable.".
+    const pod_link_hint_t hint = atomic_load(&s_session) ? POD_HINT_NONE
+                               : gone ? POD_HINT_NO_COMPUTER
+                               : !host ? s_link_hint
+                               : now - s_alone_since_us >= (int64_t)OPEN_APP_HINT_MS * 1000 ? POD_HINT_OPEN_APP
+                               : POD_HINT_NONE;
+    // Only on a change: this runs on every read and the setter takes pro_app's lock.
+    if (hint != s_link_hint) {
+        s_link_hint = hint;
+        pro_app_link_hint(hint);
+    }
 }
 
 static void hello_task(void *arg)
@@ -1235,14 +1300,13 @@ static void hello_task(void *arg)
     (void)arg;
     // Reserve the task before exposing the reader: it must not send until the USB driver is ready.
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    int64_t next_hello_us = 0;
+    hello_pace_t pace = {0};
     for (;;) {
-        const int64_t now = esp_timer_get_time();
-        if (now >= next_hello_us) {
-            send_hello();
-            next_hello_us = now + (int64_t)(atomic_load(&s_session) ? HELLO_SESSION_MS : HELLO_ALONE_MS) * 1000;
-        }
-        vTaskDelay(pdMS_TO_TICKS(250));
+        // Reads only the host presence and the session flag: the link's state is the reader's to change.
+        if (hello_pace_due(&pace, esp_timer_get_time(), cable_link_host_present(), atomic_load(&s_session))) send_hello();
+        // A tick past HELLO_BURST_MS: the wake comes 251 ticks after the tick the clock was last read in, so always more
+        // than 250 ms after that read. An exact 250 ms lands a few µs either side of it, and an early one skips a turn.
+        vTaskDelay(pdMS_TO_TICKS(HELLO_BURST_MS) + 1);
     }
 }
 

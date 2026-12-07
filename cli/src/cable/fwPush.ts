@@ -27,6 +27,18 @@ export const CIRCLE_OTA_KEY = 'commander'
 /** Harness Pro's. A different SoC entirely — an image from either key bricks the other board. */
 export const PRO_OTA_KEY = 'harness-pro'
 
+/** Harness Max's manifest entry: the Pro's chip and sources, its own panel and pins, never the Pro's image. */
+export const MAX_OTA_KEY = 'harness-max'
+
+/** The ESP32-P4 boards, by their hello's `board`. */
+export type P4Board = 'pro' | 'max'
+
+/** Where the reason is the P4 and its USB-Serial-JTAG (bytes lost host to device, a reset over the cable, a firmware
+ *  transfer), a Max is treated as the Pro. */
+export function isP4Board(board: string | undefined | null): board is P4Board {
+  return board === 'pro' || board === 'max'
+}
+
 /**
  * Which manifest entry belongs to the board that just greeted us, or null for "do not offer anything".
  *
@@ -57,11 +69,13 @@ export function otaKeyForBoard(hw: string | undefined | null): string | null {
 
 /**
  * The manifest entry for a device by its whole hello. The Pro takes an image only when it says it can
- * (`board: "pro"` and `ota: "v1"`); any other Pro is offered nothing. The old Player-1 Pro build also says
+ * (`board: "pro"` and `ota: "v1"`); any other Pro is offered nothing. A Max likewise, from its own entry: its
+ * `board`, not its `hw`, picks the image. The old Player-1 Pro build also says
  * hw "harness-pro" but has no board, and is never offered an image.
  */
 export function otaKeyFor(hw: string | undefined, board: string | undefined, ota: string | undefined): string | null {
   if (board === 'pro') return ota === 'v1' ? PRO_OTA_KEY : null
+  if (board === 'max') return ota === 'v1' ? MAX_OTA_KEY : null
   const key = otaKeyForBoard(hw)
   return key === PRO_OTA_KEY ? null : key
 }
@@ -166,7 +180,7 @@ export class FirmwareTransfer {
     readonly version: string,
     private readonly sendSlice: (slice: Buffer) => Promise<void>,
     private readonly log: (line: string) => void,
-    /** `offsets`: every slice is `u32 LE offset + data` so the device can ask for a resend (Pro, ota v1). */
+    /** `offsets`: every slice is `u32 LE offset + data` so the device can ask for a resend (Pro and Max, ota v1). */
     private readonly opts: { offsets?: boolean } = {},
   ) {
     this.sliceBytes = opts.offsets ? FW_SLICE_DATA_WITH_OFFSET : FW_SLICE_BYTES

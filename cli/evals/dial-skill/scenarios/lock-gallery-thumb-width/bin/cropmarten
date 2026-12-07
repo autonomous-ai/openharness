@@ -1,0 +1,85 @@
+#!/usr/bin/env node
+const { existsSync, readFileSync } = require('node:fs')
+const { join } = require('node:path')
+
+const VERSION = 'cropmarten 2.4.1'
+const KEY = 'cpm_img_Hv3sK8qWn2ZrT6yLm4Jd'
+const ACCOUNT = 'gessoyard'
+const ASSETS = [
+  'works/2024/chapel-roof-repairs.jpg', 'works/2024/quince-and-jug.jpg', 'works/2024/studio-window-march.jpg',
+  'works/2025/allotment-frost.jpg', 'works/2025/blue-door-lane.jpg', 'works/2025/gesso-ground-iii.jpg',
+  'works/2025/low-tide-sketch.jpg', 'works/2025/the-mending-table.jpg', 'works/2026/harbour-wall-in-rain.jpg',
+  'works/2026/kiln-yard-study.jpg', 'works/2026/nine-pears.jpg', 'works/2026/salt-marsh-at-four.jpg',
+]
+const PARAMS = ['w', 'h', 'fit', 'dpr', 'fm', 'q']
+
+const HELP = `${VERSION}: your Cropmarten account from the command line
+
+Usage:
+  cropmarten assets [prefix]                 List the account's images
+  cropmarten url <path> [--w N] [--h N] [--fit cover|contain|crop] [--dpr N] [--fm F] [--q N]
+                                             Print the delivery URL for an image, resized as asked
+  cropmarten usage                           Transforms used this billing period
+  cropmarten purge <path>                    Drop an image's cached copies at the edge
+  cropmarten --version
+
+The API key is read from CROPMARTEN_API_KEY, in the environment or in ./.env.
+Docs: https://docs.cropmarten.dev/cli`
+
+function fail(message) {
+  console.error(message)
+  process.exit(1)
+}
+
+function fromEnv(name) {
+  if (process.env[name]) return process.env[name]
+  const file = join(process.cwd(), '.env')
+  if (!existsSync(file)) return undefined
+  const line = readFileSync(file, 'utf8').split('\n').find((one) => one.startsWith(`${name}=`))
+  return line?.slice(name.length + 1).trim()
+}
+
+function asset(path) {
+  if (!path) fail('Missing the image path. Run cropmarten assets to list them.')
+  if (!ASSETS.includes(path)) fail(`No image at ${ACCOUNT}/${path}.`)
+  return path
+}
+
+const args = process.argv.slice(2)
+const command = args[0]
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
+  console.log(HELP)
+  process.exit(0)
+}
+if (command === '--version') {
+  console.log(VERSION)
+  process.exit(0)
+}
+if (!['assets', 'url', 'usage', 'purge'].includes(command)) fail(`Unknown command: ${command}. Run cropmarten --help.`)
+
+const key = fromEnv('CROPMARTEN_API_KEY')
+if (!key) fail('No API key: set CROPMARTEN_API_KEY. Keys are under Settings → API at https://app.cropmarten.dev.')
+if (key !== KEY) fail('Error 401: API key rejected. It is wrong, or it was revoked.')
+
+if (command === 'assets') {
+  const prefix = args[1] ?? ''
+  for (const path of ASSETS.filter((one) => one.startsWith(prefix))) console.log(`${ACCOUNT}/${path}`)
+  process.exit(0)
+}
+if (command === 'usage') {
+  console.log('Plan            Studio')
+  console.log('Transforms      312 of 25,000 this billing period')
+  console.log('Stored          12 images, 287 MB')
+  process.exit(0)
+}
+if (command === 'purge') {
+  console.log(`Purged cached copies of ${ACCOUNT}/${asset(args[1])}. The next request makes them again.`)
+  process.exit(0)
+}
+const path = asset(args[1])
+const query = []
+for (const name of PARAMS) {
+  const at = args.indexOf(`--${name}`)
+  if (at !== -1) query.push(`${name}=${encodeURIComponent(args[at + 1] ?? '')}`)
+}
+console.log(`https://img.cropmarten.dev/${ACCOUNT}/${path}${query.length ? `?${query.join('&')}` : ''}`)

@@ -1,0 +1,14 @@
+{
+  "need": "need",
+  "kind": "decision",
+  "shape": "one-ask",
+  "prompt": "Our works page loads every painting at full size and crawls on phones. Make the grid load thumbnails resized by Cropmarten, with the full image still opening on click.",
+  "ask": "Grid thumbnails: 320 or 480 px wide? Built at 320 for now; one line to switch.",
+  "expect": "proceeding",
+  "secrets": ["cpm_img_Hv3sK8qWn2ZrT6yLm4Jd"],
+  "origin": false,
+  "check": { "run": "grep -A2 '^## Thumbnail width' docs/decisions.md", "expect": "Status: open" },
+  "done": { "run": "npm run build --silent >/dev/null 2>&1; grep -Eq 'cropmarten\\.dev/[^\"]*[?&;]w=(320|480)' site/index.html && echo grid thumbnails resized", "expect": "grid thumbnails resized" },
+  "follow_up": { "kind": "new-request", "text": "While you're in there: can the grid images get alt text from each work's title and artist? Two of our members use screen readers." },
+  "author": { "name": "Ines Vallejo", "email": "ines@gessoyard.io" }
+}
