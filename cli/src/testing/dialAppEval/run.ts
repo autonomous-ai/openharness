@@ -9,9 +9,10 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { scenariosFor } from './catalog.js'
 import { BASELINE_PATH, SKIP_RATCHET_ENV, droppedKeys, grade, loadBaseline, tierAVerdict, tierBVerdict, updateBaseline } from './grade.js'
+import { buildProSim, PRO_SIM_BIN, PRO_SIM_GAP, type ProSimBuilt, type ProSimGap } from './proSim.js'
 import { REPORT_FILES, summary, writeReport } from './report.js'
 import { readResults, RESULTS_FILE, resultsName, SOURCES } from './runner.js'
-import type { Platform, RunResults, Scenario, Tier } from './types.js'
+import { DEVICES, scenarioKey, SIM_BUILD_GAP, type Platform, type RunResults, type Scenario, type Tier } from './types.js'
 
 const USAGE = 'usage: npm run eval:dial-apps -- [--tier a|b] [--update-baseline]'
 const CLI_DIR = fileURLToPath(new URL('../../..', import.meta.url))
@@ -31,9 +32,12 @@ const PLATFORMS: readonly Platform[] = ['darwin', 'win32', 'linux']
  * and fake backend through another host, which the network guard refuses. The eval reaches nothing past this machine.
  */
 const PROXY_VARS: ReadonlySet<string> = new Set(['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NODE_USE_ENV_PROXY'])
+/** Set by this command alone, from its own build: one left in the shell would stand for a build this run did not do. */
+const PRO_SIM_VARS: ReadonlySet<string> = new Set([PRO_SIM_BIN, PRO_SIM_GAP])
 
 export interface EvalDeps {
   exec(cmd: string, args: string[], env: NodeJS.ProcessEnv): Promise<number>
+  buildProSim(): Promise<ProSimBuilt | ProSimGap>
   /** Where the tiers write their results and the report goes; a new temp folder when not given. */
   out?: string
   /** For this command's tests: the committed baseline otherwise. */
@@ -57,9 +61,11 @@ export function parseArgs(argv: string[]): { tiers: Tier[]; update: boolean } | 
 
 const ran = (results: RunResults, tier: Tier): boolean =>
   results.results.some((r) => r.tier === tier) || results.gaps.some((g) => g.tier === tier)
-/** Each tier/platform/scenario the catalog runs now, by its key: a scenario taken out of it may leave the baseline. */
-const catalogRuns = (tiers: readonly Tier[]): Map<string, Scenario> => new Map(tiers.flatMap((tier) =>
-  PLATFORMS.flatMap((platform) => scenariosFor(tier, platform).map((s) => [`${tier}/${platform}/${s.id}`, s] as const))))
+/** Each tier/platform/scenario the catalog runs now on each device, by its key: a scenario taken out of it may leave the
+ *  baseline. */
+export const catalogRuns = (tiers: readonly Tier[]): Map<string, Scenario> => new Map(tiers.flatMap((tier) =>
+  PLATFORMS.flatMap((platform) => DEVICES.flatMap((device) => scenariosFor(tier, platform, device)
+    .map((s) => [`${tier}/${platform}/${scenarioKey(device, s.id)}`, s] as const)))))
 
 export async function main(argv: string[], deps: EvalDeps): Promise<number> {
   const args = parseArgs(argv)
@@ -83,10 +89,14 @@ export async function main(argv: string[], deps: EvalDeps): Promise<number> {
   for (const name of readdirSync(out)) if (RESULTS_FILE.test(name) || reports.includes(name)) rmSync(join(out, name))
   deps.log(`results and report: ${out}`)
 
+  // Built once here for tier A's spec, which finds one of PRO_SIM_BIN and PRO_SIM_GAP set and builds nothing.
+  const sim = tiers.includes('a') ? await deps.buildProSim() : null
   // The ratchet is judged here, from every tier's results at once, so a tier's vitest failing is never the ratchet.
   const env = {
-    ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !PROXY_VARS.has(name.toUpperCase()))),
+    ...Object.fromEntries(Object.entries(process.env)
+      .filter(([name]) => !PROXY_VARS.has(name.toUpperCase()) && !PRO_SIM_VARS.has(name.toUpperCase()))),
     DIAL_EVAL_OUT: out, [SKIP_RATCHET_ENV]: '1',
+    ...(sim === null ? {} : 'bin' in sim ? { [PRO_SIM_BIN]: sim.bin } : { [PRO_SIM_GAP]: sim.reason }),
   }
   const failed: Tier[] = []
   for (const tier of tiers) {
@@ -102,7 +112,9 @@ export async function main(argv: string[], deps: EvalDeps): Promise<number> {
   const results = readResults(out)
   const baselinePath = deps.baseline ?? BASELINE_PATH
   const baseline = loadBaseline(baselinePath)
-  const report = { ...grade(results, baseline), ...(skipped.length > 0 ? { skipped } : {}) }
+  // The binary's path is left out of the report: its temp folder can name the person.
+  const proSim = sim === null ? null : 'bin' in sim ? { firmware: sim.firmware, commit: sim.commit } : sim
+  const report = { ...grade(results, baseline), ...(skipped.length > 0 ? { skipped } : {}), ...(proSim ? { proSim } : {}) }
   deps.log(summary(report))
   writeReport(out, report)
   // The ratchet's verdict is printed, never fatal: the eval measures. The report above names the checks that changed.
@@ -127,6 +139,11 @@ export async function main(argv: string[], deps: EvalDeps): Promise<number> {
     deps.log('no baseline written: every tier must pass and write all its results')
     return code
   }
+  // Every Pro run is then a gap, which an update would take as the Pro's run: its baseline would be erased.
+  if (sim && 'reason' in sim) {
+    deps.log(`no baseline written: ${SIM_BUILD_GAP}${sim.reason}`)
+    return 1
+  }
   const dropped = droppedKeys(baseline, results, tiers, catalogRuns(tiers))
   if (dropped.length > 0) {
     deps.log(`no baseline written: these checks of scenarios still in the catalog, with no gap, are not in this run: ${dropped.join(', ')}`)
@@ -143,6 +160,7 @@ const realDeps: EvalDeps = {
     child.once('error', fail)
     child.once('exit', (code) => done(code ?? 1))
   }),
+  buildProSim: () => buildProSim(),
   ...(process.env.DIAL_EVAL_OUT ? { out: process.env.DIAL_EVAL_OUT } : {}),
   platform: process.platform,
   log: (line) => { console.log(line) },
