@@ -2,9 +2,9 @@
  * The regressions of Diego's Pro bugs of 2026-12-07 that both devices share (docs/plans/2026-12-07-pro-app-eval-design.md,
  * "The six regression scenarios"; docs/plans/2026-12-07-pro-app-eval-plan.md, Task 15): PR3, PR4 and PR6, PR7 from
  * the Harness Max's review (a library row's `idle` over Done), and PR8 and PR8b, a failed turn (the Pro's model read
- * a library row's `failed` as idle), and PR9, a recap lost on the Pro's link (#4798). Tier A alone, as tier B is the next item's, on the round and the Pro but PR8b, and
- * on every platform: none uses tmux, herdr or iTerm2. A function, as orcaScenarios.ts: it uses the catalog's builders,
- * so it is called once the catalog has them.
+ * a library row's `failed` as idle), and PR9, a recap lost on the Pro's link (#4798). Tier A alone, as tier B is the
+ * next item's, on the round and the Pro but PR8b, and on every platform: none uses tmux, herdr or iTerm2. A function, as
+ * orcaScenarios.ts: it uses the catalog's builders, so it is called once the catalog has them.
  */
 import { claudeGhost, claudeSessions, listed, orcaGhost, orcaOpening, orcaSession, orcaStarted, S, scenario, titleOf } from './catalog.js'
 import type { Scenario, SessionDef, SessionKey } from './types.js'
@@ -198,7 +198,8 @@ export function parityScenarios(): Scenario[] {
     // The Pro's USB link loses bytes. A lost restore summary left the Pro showing "z z z" for that agent until it came
     // back to the ring or the cable was replugged (#4771); since #4798 the Pro names the seqs a gap skipped in its
     // `resync`, and the daemon restores the history of the agents whose summary went out in them. The round has no seq
-    // and never resyncs: its recap here is a per-check gap (checks.ts `deviceGap`), and its other checks are graded.
+    // and never resyncs: its recap here is a per-check gap (checks.ts `deviceGap`), as its `text` is (no Pro screen), so
+    // on the round only its waits for the lists, and a step that throws, are graded.
     scenario({
       id: 'PR9', app: 'claude', tiers: ['a'],
       title: "A recap lost on the Pro's link comes back by its resync, and the agent's room shows it",
