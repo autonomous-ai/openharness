@@ -29,7 +29,7 @@
 //     (lib/probe.ts, rows in probes.jsonl); a failed probe refuses the pass
 //   - a probe or case starts only while all the flow has spent, a reserve for it
 //     and one for each case in flight fit under --spend-cap-usd, at most the
-//     design's $320 (lib/spend.ts); a worker whose case does not fit beside
+//     design's $450 (lib/spend.ts); a worker whose case does not fit beside
 //     those in flight stops; once one does not fit alone, the pass starts
 //     nothing more and exits 4
 //   - a failed run's spend is added as it happens, its retry starts only while
@@ -195,7 +195,7 @@ const SPLITS = ['train', 'val', 'test'];
 const MODES = ['self', 'lead'];
 const JUDGE_TIMEOUT_MS = 120_000;
 const JUDGE_TRIES = 5;
-const DESIGN_CAP_USD = 320;
+const DESIGN_CAP_USD = 450;
 // A resumed turn reloads the session and the model answers at least once: started with less, turn 2 would be billed
 // and then cut at its timeout, a failed case either way.
 const TURN2_MIN_MS = 30_000;
@@ -969,7 +969,8 @@ function parseArgs(argv) {
     eprint('--spend-cap-usd is required: the dollars the whole flow may spend, above 0'); usage(); process.exit(2);
   }
   // dial skill eval: the maintainer capped the whole design at $250 (2026-11-26), raised it to $270 for Part 5 and to
-  // $320 for the notice cards' eval (2026-11-27); no pass may be allowed more.
+  // $320 for the notice cards' eval (2026-11-27), and to $450 for the lead-vs-self design (2026-12-07): its three Claude
+  // arms at the approved $150; no pass may be allowed more.
   if (a.spendCapUsd > DESIGN_CAP_USD) {
     eprint(`--spend-cap-usd is at most ${DESIGN_CAP_USD}: the design's cap is $${DESIGN_CAP_USD}`); usage(); process.exit(2);
   }
