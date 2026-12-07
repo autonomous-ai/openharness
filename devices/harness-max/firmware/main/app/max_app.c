@@ -339,8 +339,19 @@ static void open_at(int x, int y)
     if (agent) snprintf(id, sizeof id, "%s", agent);
     unlock();
     if (!id[0]) return;
-    if (pro_cable_send_open(id, NULL, false)) ESP_LOGI(TAG, "open sent");
-    else ESP_LOGW(TAG, "open not sent (link busy)");
+    if (!pro_cable_send_open(id, NULL, false)) {
+        ESP_LOGW(TAG, "open not sent (link busy)");
+        return;
+    }
+    ESP_LOGI(TAG, "open sent");
+    // Once, after the first tap has gone out, so the touch task's send is counted: the bytes each stack has never used
+    // (ESP-IDF counts stacks in bytes), to size TOUCH_STACK and RENDER_STACK from.
+    static bool stack_logged;   // the touch task's alone
+    if (!stack_logged) {
+        stack_logged = true;
+        ESP_LOGI(TAG, "stack touch=%u render=%u", (unsigned)uxTaskGetStackHighWaterMark(NULL),
+                 (unsigned)uxTaskGetStackHighWaterMark(s_render));
+    }
 }
 
 static void turn_page(int delta)
