@@ -90,6 +90,16 @@ over the CH343. `dependencies.lock` comes from this build.
   (low 430), PSRAM 29794 KB free.
 - Heap and PSRAM lows after 10 minutes: not measured yet.
 
-Bench 1 is M0's only bench. The fixes after it (the I2C boot line, the CPU fallback path, the touch retry) have not
-run on the board yet. The board went to the hardware team, who will bring the P4's USB-Serial-JTAG (GPIO24/25) to a
-USB port; M1 (the cable to the daemon) waits for that board.
+Bench 2, 2026-12-07: image df1ea2c6ac (the review fixes), on the same board after the hardware team brought the P4's
+USB-Serial-JTAG (GPIO24/25) to a USB port. The Mac sees it as `USB JTAG_serial debug unit` (303a:1001); flashed and
+read over that port (4/4 hashes verified). The console also comes out there, as on the Pro.
+
+- Boot: `rst:0x17 (CHIP_USB_UART_RESET)`; no E or W lines (the `i2c.master` error is gone), no panic.
+- Same board, chip, PSRAM and coprocessor lines as bench 1; glass up through the PPA at 2605 ms; `GT9271 @ 0x5D`;
+  `backlight 20`, `128`, `255`.
+- First heartbeat: `raster_max_us=10951 frame_max_us=18680`, heap 447 KB (low 430), PSRAM 29794 KB free.
+- The daemon opened the port, read console text and no frames, and left it alone ("not a Harness dial"), as expected
+  for M0.
+
+M1 (the cable to the daemon) is no longer blocked on hardware: it runs over this USB-Serial-JTAG port. Not run on the
+board yet: the CPU fallback path (the PPA came up) and the touch retry (touch answered).
