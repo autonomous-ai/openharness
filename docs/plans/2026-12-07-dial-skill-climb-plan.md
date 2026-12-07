@@ -1496,6 +1496,18 @@ set.
   accepts and bounds `stop_text` (one line, at most 500); the candidate's `harness-answers.json` differs from the
   base's only in that `additionalContext`; a Codex proposal never carries one.
 
+### Task 30: The final check's stager (PM, 2026-12-07)
+
+**Depends on:** Task 29 and the scan fix. **Effort:** high.
+
+- `climb.mjs stage --flow <climb flow> --test-flow <test flow>` copies the climb's best into the test flow's folder of
+  the same variant name, for the final check (design 5.4): `SKILL.md` for both engines, and for Claude Code its
+  `hooks.json` and `harness-answers.json` too, together. It refuses a test flow that is not a climb flow, a best that is
+  the shipped base, and an existing folder whose files differ.
+- Tests, on a fake test flow (never the real climb-test cases): a staged Claude variant's runs get the candidate's Stop
+  text (through the runner, as Task 29's runner test does); a Codex variant gets `SKILL.md` alone; the refusals.
+- The README's final-check lines use the command instead of a manual copy.
+
 ## PR body notes
 
 - Every flow's harness sha changes when this lands, the lead's flows too, so each flow's next pass needs a person's
