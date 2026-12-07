@@ -278,6 +278,13 @@ describe('diedCases', () => {
     expect(diedCases(twoTurns + text(execLine('a.codex.crowd')), [], [cut])).toEqual([{ id: 'a.codex.crowd', rep: 0 }])
   })
 
+  it('an error row of a run that never started tells no run: a runner that died in the run after it is told', () => {
+    const before = { ...failed('other_codex', 'a.codex.crowd'), unstarted: true }
+    expect(diedCases('', [], [before])).toEqual([])
+    expect(diedCases(text(execLine('a.codex.crowd')), [], [before])).toEqual([{ id: 'a.codex.crowd', rep: 0 }])
+    expect(diedCases(text(execLine('a.codex.crowd')), [], [before, failed('other_codex', 'a.codex.crowd')]), 'cut as it ran').toEqual([])
+  })
+
   it('reads past lines that name no case: torn, not JSON, not a line of the ledger', () => {
     const odd = ['{"kind":"case","case":"torn.co', 'null', '[]', '7', '""', '{}', '{"kind":"case","case":null,"rep":0}',
       '{"kind":"case","case":7,"rep":0}', '{"kind":"case","case":"a.codex","rep":"0"}', '{"kind":"case","case":"a.codex"}',
