@@ -81,7 +81,8 @@ describe('the climb flows', () => {
       expect(generated[flow].climb).toEqual({
         ...hooks, val: cliPath(join(HERE, flow, 'val')), seed: CLIMB_SEED, best: 'baseline', rounds: [], stopped: null, paused_until: null,
       })
-      expect(generated[`${flow}/val`].climb).toEqual(hooks)
+      // A flow opens no file outside its folder, so val runs its own copy of the hooks.
+      expect(generated[`${flow}/val`].climb).toEqual(engine === 'claude' ? { hooks: cliPath(join(HERE, flow, 'val', 'hooks')) } : {})
     }
   })
 
@@ -107,11 +108,14 @@ describe('the climb flows', () => {
         ...(engine === 'claude' ? filesIn(join(HERE, holdoutOf(engine), 'v10')) : []),
       ].map(cliPath))
       const inherited = (holdout.harness_paths as string[]).filter((path) => !own.has(path))
-      const hooks = engine === 'claude' ? ['hooks.json', 'harness-answers.json'].map((name) => cliPath(join(HERE, flow, 'hooks', name))) : []
+      const hooksIn = (dir: string): string[] =>
+        engine === 'claude' ? ['hooks.json', 'harness-answers.json'].map((name) => cliPath(join(dir, 'hooks', name))) : []
       for (const name of [flow, `${flow}/val`]) {
         const listed = generated[name].harness_paths as string[]
+        const hooks = hooksIn(join(HERE, name))
         expect(listed, name).toEqual([...new Set(listed)].sort())
-        expect(listed.filter((path) => !existsSync(join(CLI, path))), name).toEqual([])
+        // init writes val's copy of the hooks, kept local with the rest of val.
+        expect(listed.filter((path) => !existsSync(join(CLI, path)) && !(name.endsWith('/val') && hooks.includes(path))), name).toEqual([])
         expect([...inherited, ...poolFiles, ...runner, ...hooks].filter((path) => !listed.includes(path)), name).toEqual([])
         // holdout5's own hook files are its v10's, which no climb pass runs.
         expect(listed.filter((path) => own.has(path) && !poolFiles.includes(path)), name).toEqual([])
@@ -165,13 +169,20 @@ describe('the climb flows', () => {
     }
   })
 
-  it('init writes an absent state and its tables, then names the keys of one that drifted and leaves it', () => {
+  // What init reads in an eval dir: holdout5's tables and the outer flow's hooks.
+  function initDir(): string {
     const dir = mkdtempSync(join(tmpdir(), 'climb-init-'))
+    for (const holdout of ['flow-holdout5', 'flow-codex-holdout5']) {
+      mkdirSync(join(dir, holdout))
+      for (const name of ['narrative.md', 'metrics.md']) cpSync(join(HERE, holdout, name), join(dir, holdout, name))
+    }
+    cpSync(join(HERE, 'flow-climb', 'hooks'), join(dir, 'flow-climb', 'hooks'), { recursive: true })
+    return dir
+  }
+
+  it('init writes an absent state and its tables, then names the keys of one that drifted and leaves it', () => {
+    const dir = initDir()
     try {
-      for (const holdout of ['flow-holdout5', 'flow-codex-holdout5']) {
-        mkdirSync(join(dir, holdout))
-        for (const name of ['narrative.md', 'metrics.md']) cpSync(join(HERE, holdout, name), join(dir, holdout, name))
-      }
       for (const name of Object.keys(generated)) {
         expect(initFlow(dir, name, generated[name]), name).toEqual([])
         expect(readState(join(dir, name)), name).toEqual(generated[name])
@@ -187,6 +198,31 @@ describe('the climb flows', () => {
       writeFileSync(file, `${JSON.stringify(drifted, null, 2)}\n`)
       expect(initFlow(dir, 'flow-climb', outer)).toEqual(['climb.seed', 'val_ids'])
       expect(readFile(file)).toBe(`${JSON.stringify(drifted, null, 2)}\n`)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("init gives Claude's val flow its own copy of the hooks, listed, and names a copy that drifted", () => {
+    const dir = initDir()
+    try {
+      const state = generated['flow-climb/val']
+      const hooks = (state.climb as { hooks: string }).hooks
+      expect(relative(join(HERE, 'flow-climb', 'val'), join(CLI, hooks))).toBe('hooks')
+      expect(initFlow(dir, 'flow-climb/val', state)).toEqual([])
+      for (const name of ['hooks.json', 'harness-answers.json']) {
+        expect(readFileSync(join(dir, 'flow-climb', 'val', 'hooks', name)), name).toEqual(readFileSync(join(HERE, 'flow-climb', 'hooks', name)))
+        expect(state.harness_paths, name).toContain(`${hooks}/${name}`)
+      }
+      expect(initFlow(dir, 'flow-climb/val', state)).toEqual([])
+
+      const copy = join(dir, 'flow-climb', 'val', 'hooks', 'hooks.json')
+      writeFileSync(copy, '{}\n')
+      expect(initFlow(dir, 'flow-climb/val', state)).toEqual(['hooks/hooks.json'])
+      expect(readFile(copy)).toBe('{}\n')
+
+      expect(initFlow(dir, 'flow-codex-climb/val', generated['flow-codex-climb/val'])).toEqual([])
+      expect(existsSync(join(dir, 'flow-codex-climb', 'val', 'hooks'))).toBe(false)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
