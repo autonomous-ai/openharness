@@ -456,6 +456,27 @@ static void test_sweep_keeps_done(void)
     CHECK(state("b") == MAX_STATE_RESTING);
 }
 
+// A page before the list finds no agent to take its status; the list that brings the agent looks it up again at once.
+static void test_sweep_new_agent(void)
+{
+    lib_rows();
+    max_feed_init(&s_feed, &s_model);
+    max_feed_link(&s_feed, true);
+    CHECK(due(1000) && s_off == 0);
+    max_feed_library_sent(&s_feed, true, 1000);
+    s_lib[0].status = "working";
+    page(0, 6, 1100);   // before any list: lost
+    static const char *const ids[] = {"a"};
+    listed(ids, 1, 1200);
+    CHECK(state("a") == MAX_STATE_RESTING);
+    CHECK(due(1200) && s_off == 0);
+    max_feed_library_sent(&s_feed, true, 1200);
+    page(0, 6, 1300);
+    CHECK(state("a") == MAX_STATE_WORKING);
+    listed(ids, 1, 1400);   // nothing new: the sweep goes on where it was
+    CHECK(due(1400) && s_off == 6);
+}
+
 static void test_sweep_stall_and_retry(void)
 {
     lib_rows();
@@ -586,6 +607,7 @@ int main(void)
     test_sweep_full();
     test_sweep_statuses();
     test_sweep_keeps_done();
+    test_sweep_new_agent();
     test_sweep_stall_and_retry();
     test_sweep_no_advance();
     test_sweep_wrap();
