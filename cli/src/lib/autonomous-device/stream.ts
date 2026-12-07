@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { LiveEvent } from '../normalize.js'
 import { maskSecrets } from '../secretMask.js'
+import { maskCut } from '../secretMaskCut.js'
 import type { AutonomousDeviceFrame } from './service.js'
 
 /**
@@ -16,7 +17,8 @@ import type { AutonomousDeviceFrame } from './service.js'
  * each flush the turn's text so far is masked whole and sent up to its last white space, and never from a
  * `-----BEGIN` on its unfinished last line (a private key's mask starts at those words once the line is
  * whole). So the last unfinished word, or the part a later match may still change, waits until white space
- * follows it or the turn ends, a BEGIN line until its newline, and nothing longer than the turn.
+ * follows it or the turn ends, a BEGIN line until its newline, and nothing longer than the turn. A tool's start sends
+ * that word when it ends in punctuation; any other word, the text after the tool may still finish into a key.
  */
 export type StreamKind = 'tool' | 'text' | 'final'
 export type StreamEndReason = 'expired' | 'unsubscribed' | 'replaced'
@@ -76,6 +78,13 @@ function settled(masked: string): string {
   return head.slice(0, lastSpace(head) + 1)
 }
 
+/** At a tool's start: the settled part, and the last word too when it ends in punctuation, as no key goes on from it. */
+function beforeTool(masked: string): string {
+  const head = settled(masked)
+  return /^\S*[.,;:!?)\]"'`]$/.test(masked.slice(head.length)) ? masked : head
+}
+const whole = (masked: string): string => masked
+
 /** Cut to at most `max` UTF-8 bytes without splitting a code point. */
 function clip(text: string, max: number): { text: string; truncated: boolean } {
   if (Buffer.byteLength(text) <= max) return { text, truncated: false }
@@ -83,9 +92,19 @@ function clip(text: string, max: number): { text: string; truncated: boolean } {
   if (out.endsWith('�')) out = out.slice(0, -1)
   return { text: out, truncated: true }
 }
+/** Every string in [value], nested ones too, masked: the input's cut must not leave part of a key. */
+function maskStrings(value: unknown): unknown {
+  if (typeof value === 'string') return maskSecrets(value).text
+  if (Array.isArray(value)) return value.map(maskStrings)
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskStrings(v)]))
+  return value
+}
 function toolInput(input: unknown): string {
   if (input === undefined) return ''
-  try { return clip(typeof input === 'string' ? input : JSON.stringify(input) ?? '', TOOL_INPUT_MAX_BYTES).text } catch { return '' }
+  try {
+    const masked = maskStrings(input)
+    return clip(typeof masked === 'string' ? masked : JSON.stringify(masked) ?? '', TOOL_INPUT_MAX_BYTES).text
+  } catch { return '' }
 }
 
 export class AgentStreams {
@@ -147,7 +166,7 @@ export class AgentStreams {
         for (const sub of this.watching(agentId, 'text')) this.queueText(sub, e.payload.content)
       } else if (e.type === 'tool_start') {
         for (const sub of this.watching(agentId, 'tool')) {
-          this.flushText(sub)
+          this.flushText(sub, beforeTool)
           this.send(sub, 'stream.tool', { phase: 'start', toolUseId: e.payload.id, tool: e.payload.tool, input: toolInput(e.payload.input) })
         }
       } else if (e.type === 'tool_end') {
@@ -157,13 +176,16 @@ export class AgentStreams {
             ...(e.payload.durationSeconds !== undefined ? { durationSeconds: e.payload.durationSeconds } : {}) })
         }
       } else if (e.type === 'turn_ended') {
-        const final = clip((this.turnText.get(agentId) ?? '').trim(), FINAL_MAX_BYTES)
+        const kept = this.turnText.get(agentId) ?? ''
         this.turnText.delete(agentId)
+        // Past the cap the kept head may end in part of a key no shape matches any more: its last run is dropped.
+        const cut = Buffer.byteLength(kept) > FINAL_MAX_BYTES
+        const final = clip((cut ? maskCut(kept.trim(), { tail: true }) : maskSecrets(kept.trim())).text, FINAL_MAX_BYTES)
         // The end sends the rest, masked whole. An aborted turn was cut, maybe mid-key: only what a flush would send goes.
-        for (const sub of this.watching(agentId)) this.flushText(sub, !e.payload.aborted)
+        for (const sub of this.watching(agentId)) this.flushText(sub, e.payload.aborted ? settled : whole)
         this.live.delete(agentId)
         for (const sub of this.watching(agentId, 'final')) {
-          this.send(sub, 'stream.final', e.payload.aborted ? { aborted: true } : { text: final.text, ...(final.truncated ? { truncated: true } : {}) })
+          this.send(sub, 'stream.final', e.payload.aborted ? { aborted: true } : { text: final.text, ...(cut || final.truncated ? { truncated: true } : {}) })
         }
       }
     }
@@ -182,15 +204,15 @@ export class AgentStreams {
     if (sub.queued >= TEXT_FLUSH_BYTES) { this.flushText(sub); return }
     if (!sub.flush) { sub.flush = setTimeout(() => this.flushText(sub), TEXT_FLUSH_MS); sub.flush.unref?.() }
   }
-  /** Sends what extends what [sub] sent: the settled part of the masked text, or at the turn's end ([whole]) all of it. */
-  private flushText(sub: Subscription, whole = false): void {
+  /** Sends what extends what [sub] sent: the part of the masked text [upTo] takes, by default its settled part. */
+  private flushText(sub: Subscription, upTo: (masked: string) => string = settled): void {
     if (sub.flush) { clearTimeout(sub.flush); sub.flush = undefined }
     sub.queued = 0
     const live = this.live.get(sub.agentId)
     if (!live || !sub.include.has('text')) return
     const masked = this.masked(live)
     // A window that stopped taking text was cut, maybe mid-key: even at the turn's end only its settled part goes.
-    const ready = whole && !live.cut ? masked : settled(masked)
+    const ready = live.cut ? settled(masked) : upTo(masked)
     // What was sent stays a prefix of what the device shows: a text that no longer extends it sends nothing.
     if (ready.length <= sub.sent.length || !ready.startsWith(sub.sent)) return
     let from = sub.sent.length
