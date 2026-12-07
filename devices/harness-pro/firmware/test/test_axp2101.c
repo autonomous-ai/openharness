@@ -12,6 +12,8 @@
 typedef struct {
     uint8_t reg[256];
     bool read_fails[256];
+    uint8_t fail_from_read[256];   // 0: never; N: the Nth read of the register and every later one fails
+    uint8_t reads[256];
     bool write_fails[256];
     uint8_t sticky[256];    // bits a write cannot clear, as a chip that ignores the write would
     int writes;             // every write attempt, failed ones included
@@ -21,7 +23,8 @@ typedef struct {
 static bool fake_read(void *ctx, uint8_t reg, uint8_t *val)
 {
     fake_t *f = ctx;
-    if (f->read_fails[reg]) return false;
+    f->reads[reg]++;
+    if (f->read_fails[reg] || (f->fail_from_read[reg] && f->reads[reg] >= f->fail_from_read[reg])) return false;
     *val = f->reg[reg];
     return true;
 }
@@ -131,6 +134,17 @@ static void failed_write_is_not_off(void)
     assert(strstr(line, "reg18=0x0F; chargers NOT off"));
 }
 
+// The write went through but REG 0x18 cannot be read back: nothing proves the chargers are off.
+static void failed_read_back_is_not_off(void)
+{
+    fake_t f = board();
+    f.fail_from_read[0x18] = 2;
+    char line[128];
+    assert(run(&f, line, sizeof line) == AXP_CHG_NOT_OFF);
+    assert(f.writes == 1 && f.reg[0x18] == 0x09);
+    assert(strstr(line, "reg18=0x0F; chargers NOT off"));
+}
+
 static void bit_still_set_is_not_off(void)
 {
     fake_t f = board();
@@ -192,6 +206,7 @@ int main(void)
     failed_id_read_is_no_pmic();
     failed_reg18_read_is_not_off();
     failed_write_is_not_off();
+    failed_read_back_is_not_off();
     bit_still_set_is_not_off();
     status_fields();
     small_buffer_is_cut();
