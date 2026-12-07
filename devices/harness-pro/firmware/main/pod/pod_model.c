@@ -254,6 +254,13 @@ static pod_state_t state_of_status(const char *status) {
     if (!strcmp(status, "finished")) return POD_DONE;
     return POD_IDLE;   // idle, failed, paused, offline, anything new
 }
+// How the library says the last turn ended. `failed` raises the flag a failed turn is drawn from: a Pro that missed the
+// turn.error (unplugged, or not booted yet) has only this row to tell it. `finished` lowers it (a newer turn ended well);
+// the others leave it as it is.
+static void status_failed(pod_agent_t *a, const char *status) {
+    if (!strcmp(status, "failed")) a->failed = true;
+    else if (!strcmp(status, "finished")) a->failed = false;
+}
 // With needs on, a status `question` has no words and is mid-turn (Q1): it is stored as Working, so the turn's clock
 // runs and its activity shows. A pane question's stored words stay asking.
 static pod_state_t status_state(const pod_model_t *m, const pod_agent_t *a, pod_state_t s) {
@@ -319,6 +326,7 @@ void pod_model_library_row(pod_model_t *m, const char *id, const char *name, con
     if (event_ok(a, now_ms) && status && sweep_applies(a, st)) {
         uint64_t was = agent_sig(a, false);   // a fresh stamp alone is not a visible change
         set_state(m, a, st, now_ms);
+        status_failed(a, status);
         if (was != agent_sig(a, false)) m->revision++;
     }
 }
@@ -510,6 +518,7 @@ void pod_model_library_status(pod_model_t *m, const char *id, const char *status
     if (!sweep_applies(a, s)) return;
     uint64_t before = agent_sig(a, true);
     set_state(m, a, s, now_ms);
+    status_failed(a, status);
     if (before != agent_sig(a, true)) m->revision++;
 }
 
