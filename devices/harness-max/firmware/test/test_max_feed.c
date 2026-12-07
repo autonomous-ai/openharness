@@ -626,6 +626,42 @@ static void test_sweep_relink_while_up(void)
     CHECK(due(t + 3) && s_off == 6);
 }
 
+// The same computer back inside the cable's hold: the request the drop lost is asked again at once from offset 0, once,
+// and the agents and apps the feed holds stay.
+static void test_sweep_relink_same_computer(void)
+{
+    lib_rows();
+    fresh();
+    orca_row("orca");
+    const uint32_t t = 5000;
+    CHECK(due(t));
+    max_feed_library_sent(&s_feed, true, t);
+    page(0, 6, t + 1);
+    CHECK(due(t + 1) && s_off == 6);
+    max_feed_library_sent(&s_feed, true, t + 1);   // pending, mid-sweep
+    max_feed_relink(&s_feed);
+    CHECK(due(t + 2) && s_off == 0);
+    max_feed_library_sent(&s_feed, true, t + 2);
+    CHECK(!due(t + 3));
+    CHECK(!due(t + 2 + 3000));   // not again until answered or stalled
+    CHECK(s_model.agent_count == 3 && agent("a") && agent("b") && agent("c"));
+    CHECK(s_model.app_count == 1 && !strcmp(s_model.apps[0].id, "orca"));
+
+    // A sweep that ended: the relink asks at once rather than at the next 30 s.
+    page(0, 6, t + 4);
+    CHECK(due(t + 4) && s_off == 6);
+    max_feed_library_sent(&s_feed, true, t + 4);
+    page(6, 6, t + 5);
+    CHECK(due(t + 5) && s_off == 12);
+    max_feed_library_sent(&s_feed, true, t + 5);
+    page(12, 2, t + 6);
+    CHECK(!due(t + 7));
+    max_feed_relink(&s_feed);
+    CHECK(due(t + 8) && s_off == 0);
+    max_feed_library_sent(&s_feed, true, t + 8);
+    CHECK(!due(t + 9));
+}
+
 int main(void)
 {
     test_agents();
@@ -657,6 +693,7 @@ int main(void)
     test_sweep_wrap();
     test_sweep_drop();
     test_sweep_relink_while_up();
+    test_sweep_relink_same_computer();
     printf("test_max_feed: %d checks passed\n", checks);
     return 0;
 }
