@@ -2323,14 +2323,16 @@ static void text_asks(void) {
     CHECK(asks(2000) == 1 && !strcmp(asked[0], "c2"));
 }
 
-// The link goes: the rows and the screen stay, and nothing takes the screen until it is back.
-static void link_down_keeps_rows(void) {
+// The link goes: the rows, their whole texts and the screen go, as the round dial's session_down forgets them
+// (ui_needs_forget), with the texts still to ask. Nothing takes the screen until the link is back.
+static void link_down_forgets_rows(void) {
     needs_fresh();
     feed(2, (ht_need_t[]){C1, C2}, 1000);
     CHECK(pod_ui_needs_take(&U, 1000));
+    pod_ui_needs_text(&U, "c1", "The whole text.");
     pod_ui_link(&U, false);
-    CHECK(pod_ui_card_up(&U) && U.model.needs.count == 2 && !strcmp(page_id(), "c1"));
-    CHECK(pod_ui_card_aside(&U, 2000));
+    CHECK(!pod_ui_card_up(&U) && U.model.needs.count == 0 && no_slots() && asks(1000) == 0 && asks(5000) == 0);
+    CHECK(!pod_ui_card_aside(&U, 2000));
     feed(2, (ht_need_t[]){C3, C1}, 3000);
     CHECK(!pod_ui_needs_take(&U, 9000) && !pod_ui_card_up(&U));
     pod_ui_link(&U, true);
@@ -2365,6 +2367,7 @@ static void wake_edges(void) {
     t_(true, 200, 20, 8400); t_(false, 200, 120, 8500);   // the swipe down, unlinked, within the quiet: no Notices to wake for
     CHECK(top()->view == POD_V_TABS && pod_ui_wake_ms(&U, 10000) <= POD_PH_ANIM_MS);
     pod_ui_link(&U, true);
+    feed(2, (ht_need_t[]){C1, C2}, 10000);   // the drop forgot the rows: they come again, here as new ones
     CHECK(pod_ui_needs_take(&U, 10500));
     CHECK(pod_ui_wake_ms(&U, 10800) == 400);    // the dead time's end
     CHECK(pod_ui_wake_ms(&U, 11300) == 200);    // the text retry
@@ -2622,18 +2625,18 @@ static void dim_presses_nothing(void) {
     render(2000);
     CHECK(tap_(REPLY_TAP, 2000).fx == POD_FX_NONE && tap_(CLARIFY_TAP, 2100).fx == POD_FX_NONE);
     CHECK(!U.nav.card.replying && pod_ui_card_up(&U) && !pod_ui_talking(&U));
-    // The link down: drawn so, and gone after the draw.
+    // The link down closes the card: drawn after, and on the card's last frame.
     for (int k = 0; k < 2; k++) {
         card_short();
         if (k == 0) { pod_ui_link(&U, false); render(2000); }
         if (k == 1) pod_ui_link(&U, false);
         CHECK(tap_(REPLY_TAP, 2000).fx == POD_FX_NONE && tap_(CLARIFY_TAP, 2100).fx == POD_FX_NONE);
-        CHECK(!U.nav.card.replying && !U.model.needs.sending[0] && pod_ui_card_up(&U) && !pod_ui_talking(&U));
+        CHECK(!U.nav.card.replying && !U.model.needs.sending[0] && !pod_ui_card_up(&U) && !pod_ui_talking(&U));
     }
 }
 
-// A finger on the glass when the link goes: what it touched went to the first screen with the cards or the room, so its lift
-// opens nothing, as the round dial cancels input when it goes unconnected. Under the card the contact is the card's: its ✕ works.
+// A finger on the glass when the link goes: what it touched went to the first screen with the cards, the room or the card,
+// so its lift opens nothing, as the round dial cancels input when it goes unconnected.
 static void link_down_drops_the_contact(void) {
     for (int notices = 0; notices < 2; notices++) {
         fresh();
@@ -2647,10 +2650,50 @@ static void link_down_drops_the_contact(void) {
         CHECK(t_(false, x, y, 1050).fx == POD_FX_NONE && U.nav.depth == 1 && top()->view == POD_V_TABS);
     }
     card_short();
-    t_(true, X_TAP, 3000);
+    t_(true, 360, LETTER_Y, 3000);
     pod_ui_link(&U, false);
-    t_(false, X_TAP, 3050);
-    CHECK(!pod_ui_card_up(&U) && U.nav.depth == 1);
+    CHECK(t_(false, 360, LETTER_Y, 3050).fx == POD_FX_NONE && !pod_ui_card_up(&U) && U.nav.depth == 1);
+}
+
+// A pane question's page when the link goes: it closes with its row, so a tap where its question was opens no room
+// and sends nothing.
+static void link_down_closes_the_card(void) {
+    needs_fresh();
+    to_agent(0, 0);
+    ht_need_t p = need_("p1", "a3", HT_NEED_PANE, 0, true);
+    feed(1, &p, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+    pod_ui_link(&U, false);
+    CHECK(!pod_ui_card_up(&U) && U.model.needs.count == 0 && U.nav.depth == 1);
+    render(2500);
+    CHECK(tap_(360, LETTER_Y, 3000).fx == POD_FX_NONE && !pod_ui_card_up(&U) && U.nav.depth == 1 && top()->view == POD_V_TABS);
+}
+
+// The link back: the daemon's resync sends the rows that stood before its greeting with no ring and no take
+// (cli/src/cable/needs.ts), so they wait in Notices: no beep or wake, no screen, no wake edge for a new row. A row new
+// since the greeting still rings and takes.
+static void relink_resent_rows_wait(void) {
+    needs_fresh();
+    ht_need_t r = C1;
+    r.ring = true;
+    CHECK(feed(1, &r, 1000) && pod_ui_needs_take(&U, 1000));
+    pod_ui_link(&U, false);
+    pod_ui_link(&U, true);
+    pod_ui_needs_on(&U, true, true, 2000);   // the welcome
+    act(POD_A_INBOX, 0);
+    U.touched = true;
+    U.last_touch_ms = 8500;
+    ht_need_t q1 = C1, q3 = C3;
+    q1.take = q3.take = false;
+    CHECK(!feed(2, (ht_need_t[]){q1, q3}, 10000));
+    CHECK(pod_ui_wake_ms(&U, 10000) > 500 && !pod_ui_needs_take(&U, 10500) && !pod_ui_card_up(&U));
+    render(10500);
+    CHECK(need_hit("c1") && need_hit("c3") && top()->view == POD_V_INBOX);
+    ht_need_t n4 = need_("c4", "a1", HT_NEED_CARD, HT_NEED_VOICE, true);
+    n4.ring = true;
+    CHECK(feed(3, (ht_need_t[]){n4, q1, q3}, 11000));
+    CHECK(pod_ui_needs_take(&U, 11000) && pod_ui_card_up(&U) && !strcmp(page_id(), "c4"));
 }
 
 // Review Focus 1: a frame under a drag.
@@ -2927,24 +2970,40 @@ static void clarify_timeout(void) {
     CHECK(pod_ui_card_up(&U) && on_agent("a1") && !strcmp(U.model.needs.line_id, "c1"));
 }
 
-static void link_down_keeps_80s(void) {
+// The link goes under a Clarify's send: its row goes, and with it the send, its 80 s and its request, as the round's
+// ui_needs_forget ends them. An answer once the link is back opens no room.
+static void link_down_ends_the_clarify(void) {
     card_short();
     pod_ui_needs_text(&U, "c1", "Ship it?");
     clarify_out(2000, REQ);
     pod_ui_link(&U, false);
     pod_ui_clock_tick(&U, 50000);
-    CHECK(pod_ui_card_up(&U) && !strcmp(U.model.needs.sending, "c1") && !U.model.needs.line_id[0]);
-    CHECK(pod_ui_wake_ms(&U, 82000) == 60);   // its edge still
+    CHECK(!pod_ui_card_up(&U) && !U.model.needs.sending[0] && !U.nav.card.clarify_request[0] && !U.model.needs.line_id[0]);
     pod_ui_clock_tick(&U, 82060);
-    CHECK(!U.model.needs.sending[0] && !strcmp(U.model.needs.line, "No answer. Check your computer."));
-    // Back within them, the answer lands as if the link had stayed.
+    CHECK(!U.model.needs.sending[0] && !U.model.needs.line_id[0]);
     card_short();
     clarify_out(2000, REQ);
     pod_ui_link(&U, false);
     pod_ui_link(&U, true);
     pod_ui_needs_on(&U, true, true, 30000);
     pod_ui_clarify_result(&U, "c1", REQ, true, NULL, 30000);
-    CHECK(on_agent("a2") && !pod_ui_card_up(&U));
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS && !pod_ui_card_up(&U));
+}
+
+// The link goes under a Reply, recording or sending: the card and the Reply end with it (pro_app ended the recording
+// without telling the dead cable), and pro_app's tick finds nothing left to end.
+static void link_down_ends_the_reply(void) {
+    for (int sent = 0; sent < 2; sent++) {
+        card_short();
+        reply_up();
+        if (sent) CHECK(tap_(X_TAP, 3000).fx == POD_FX_VOICE_END);
+        pod_ui_link(&U, false);
+        CHECK(!pod_ui_card_up(&U) && !pod_ui_replying(&U) && !U.nav.card.reply_sending && U.model.needs.count == 0);
+        render(4000);
+        CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS && U.frame.hit_count == 0);
+        pod_ui_talk_over(&U, 4100);
+        CHECK(!pod_ui_card_up(&U) && !pod_ui_replying(&U) && U.nav.depth == 1);
+    }
 }
 
 static void talk_over_ends_reply(void) {
@@ -3146,6 +3205,24 @@ static void clarify_room_moved_moves_nothing(void) {
     CHECK(on_agent("a6") && !pod_ui_card_up(&U));
 }
 
+// The drop moves the glass Home, which ends the toast and the notice pill, as any view move ends the round dial's toast:
+// a room entered within their time once the link is back shows neither. The entry stays unread in Notices.
+static void link_down_ends_toast_and_notice(void) {
+    fresh();
+    calm();
+    to_agent(0, 2);   // a3's recap: a room that shows a toast
+    CHECK(pod_ui_notify(&U, "a1", POD_TIER_ALERT, true, 1000));
+    pod_ui_notice(&U, "That machine is offline", 1000);
+    render(1000);
+    CHECK(U.frame.banner && text_of("That machine is offline"));
+    pod_ui_link(&U, false);
+    pod_ui_link(&U, true);
+    to_agent(0, 2);
+    render(2000);
+    CHECK(top()->view == POD_V_RECAP && !U.frame.banner && !find(POD_A_BANNER) && !text_of("That machine is offline"));
+    CHECK(pod_model_unread_find(&U.model, "a1"));
+}
+
 
 int main(void) {
     notify_while_looking();
@@ -3239,7 +3316,7 @@ int main(void) {
     row_replaced_cancels_contact();
     needs_off();
     text_asks();
-    link_down_keeps_rows();
+    link_down_forgets_rows();
     no_toast_over_card();
     wake_edges();
     drag_scrolls();
@@ -3257,6 +3334,8 @@ int main(void) {
     clarify_tap();
     dim_presses_nothing();
     link_down_drops_the_contact();
+    link_down_closes_the_card();
+    relink_resent_rows_wait();
     frame_mid_drag();
     reached_follows();
     unheard_again();
@@ -3267,7 +3346,8 @@ int main(void) {
     clarify_ok_face();
     clarify_failed_line();
     clarify_timeout();
-    link_down_keeps_80s();
+    link_down_ends_the_clarify();
+    link_down_ends_the_reply();
     talk_over_ends_reply();
     reply_scene_wakes();
     news_under_card();
@@ -3277,6 +3357,7 @@ int main(void) {
     contact_across_page_return();
     clarify_button_or_gone_moves_nothing();
     clarify_room_moved_moves_nothing();
+    link_down_ends_toast_and_notice();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }
