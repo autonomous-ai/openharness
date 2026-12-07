@@ -445,13 +445,31 @@ PR_READS = {
                  "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png"),
     # The Pro files the Max's builds compile, include or bake fonts with (main/CMakeLists.txt, test/run.sh and
     # test/golden.sh); test_ci_plan's test_every_pro_file_the_max_builds_read_selects_max fails on one missing here.
-    "max": tuple(f"devices/harness-pro/firmware/{path}" for path in (
+    # By hand, as that scan cannot see them: the Pro's patched USB-Serial-JTAG driver, which the Max's top-level
+    # CMakeLists.txt builds instead of IDF's (EXTRA_COMPONENT_DIRS), and gen_app_icons.py, which test_max_icons.py runs
+    # with --max --check against main/app/max_app_icons.c and the art in .github/assets/apps, as the Pro's run.sh does.
+    "max": (".github/assets/apps/",) + tuple(f"devices/harness-pro/firmware/{path}" for path in (
+        "components/esp_driver_usb_serial_jtag/",
         "fonts/Inter-Bold.ttf", "fonts/Inter-Regular.ttf", "fonts/Inter-SemiBold.ttf", "fonts/JetBrainsMono-Medium.ttf",
-        "fonts/LiberationSans-Regular.ttf", "main/display/display_fallbacks.inc", "main/display/pro_canvas.c",
+        "fonts/LiberationSans-Regular.ttf", "main/app/pro_voice.h", "main/board/board.h",
+        "main/cable/cable_features.c", "main/cable/cable_features.h", "main/cable/cable_frame.c",
+        "main/cable/cable_frame.h", "main/cable/cable_json_guard.c", "main/cable/cable_json_guard.h",
+        "main/cable/cable_link.c", "main/cable/cable_link.h", "main/cable/cable_machines.c",
+        "main/cable/cable_machines.h", "main/cable/cable_scroll.c", "main/cable/cable_scroll.h",
+        "main/cable/cable_types.h", "main/cable/hello_pace.c", "main/cable/hello_pace.h", "main/cable/pro_cable.c",
+        "main/cable/pro_cable.h", "main/display/display_fallbacks.inc", "main/display/pro_canvas.c",
         "main/display/pro_canvas.h", "main/display/pro_display.h", "main/display/pro_font_type.h",
         "main/display/pro_frame.c", "main/display/pro_frame.h", "main/display/terminal.c", "main/display/terminal.h",
-        "main/pod/engine_logos.h", "main/pod/pod_draw.c", "main/pod/pod_draw.h", "main/pod/pod_mem.h",
-        "main/pod/pod_types.h", "scripts/gen_fonts.py", "test/host_esp/driver/gpio.h", "test/host_esp/esp_err.h",
+        "main/pod/engine_logos.c", "main/pod/engine_logos.h", "main/pod/needs.c", "main/pod/needs.h", "main/pod/pets.c",
+        "main/pod/pets.h", "main/pod/pets_ask.c", "main/pod/pets_codex.c", "main/pod/pod_draw.c", "main/pod/pod_draw.h",
+        "main/pod/pod_mem.h", "main/pod/pod_model.c", "main/pod/pod_model.h", "main/pod/pod_nav.h",
+        "main/pod/pod_pet.c", "main/pod/pod_pet.h", "main/pod/pod_shared.c", "main/pod/pod_time.c",
+        "main/pod/pod_time.h", "main/pod/pod_types.h", "main/pod/pod_view.h", "main/pod/pod_view_shared.h",
+        "main/pro_app_api.h",
+        "main/sys/config_store.c", "main/sys/config_store.h", "main/sys/crash_record.c", "main/sys/crash_record.h",
+        "main/sys/device_mac.c", "main/sys/device_mac.h", "main/sys/fw_update.c", "main/sys/fw_update.h",
+        "main/sys/last_words.c", "main/sys/last_words.h", "main/sys/wdt_pc.h", "main/task_stacks.h",
+        "scripts/gen_app_icons.py", "scripts/gen_fonts.py", "test/host_esp/driver/gpio.h", "test/host_esp/esp_err.h",
         "test/host_esp/esp_log.h")),
     # Its tests run in a sparse checkout (ci.SOURCE_INPUTS["desktop"]) and read these from it. By hand: the phone's P2P and
     # E2EE files test/p2p/mobile_parity_test.dart compares (its paths are built), the phone's lockfile, store/ (its

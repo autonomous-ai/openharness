@@ -63,8 +63,12 @@ CONFIG_LCD_DSI_OBJ_FORCE_INTERNAL=y
 # Observe every contact the GT9271 reports (through the GT911 driver); extra fingers must cancel, never be truncated.
 CONFIG_ESP_LCD_TOUCH_MAX_POINTS=5
 
-# The console (boot log, panic, heartbeat) is UART0, the CH343 behind the USB-C; M0 has no cable.
-CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+# The console (boot log, panic, heartbeat) is the USB-Serial-JTAG, the port the cable speaks on, as on the Pro: logs are
+# framed during a session and plain text when nobody listens (cable_link.h). Secondary is NONE because a console cannot
+# be its own mirror.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=n
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 
 # A wedged task reboots instead of freezing, with the reset reason in the next boot's log. 10 s, so a full redraw is
 # never mistaken for a hang.

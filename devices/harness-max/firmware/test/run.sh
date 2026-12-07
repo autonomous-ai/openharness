@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Host tests for the Harness Max firmware's pure C. Needs no arguments and no board. The Pro's compositor is compiled
-# where it is, at the Max glass size; the fonts are baked from the Pro's bundled Liberation Sans into a temp directory.
+# Host tests for the Harness Max firmware's pure C. Needs no arguments and no board. The Pro's compositor, Pod model and
+# pets are compiled where they are, at the Max glass size; the fonts are baked from the Pro's bundled Liberation Sans
+# and the Max's Inter faces into a temp directory.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fw="$(cd "$here/.." && pwd)"
@@ -13,12 +14,19 @@ trap 'rm -rf "$out"' EXIT
 cflags=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}"
         -fno-sanitize-recover=all -DHT_WIDTH=1920 -DHT_HEIGHT=480 -DPRO_STRIP_LINES=12)
 python3 "$pro/scripts/gen_fonts.py" --font "$pro/fonts/LiberationSans-Regular.ttf" --out "$out/pro_fonts.c"
+python3 "$pro/scripts/gen_fonts.py" --max --out "$out/max_fonts.c"
 
-# Stack guard: max_m0.c and max_m0_scene.c run on the render task, so their frames are capped as the Pro caps its
-# render-task code (a frame over the limit overflows the task's stack on the device).
-cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$pro/main/display" -c -o "$out/max_m0.o" "$fw/main/app/max_m0.c"
-cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$pro/main/display" -I"$pro/main" -c -o "$out/max_m0_scene.o" \
-   "$fw/main/app/max_m0_scene.c"
+# Stack guard: max_view.c and max_beat.c run on the render task, max_gesture.c on the touch task and max_feed.c on the
+# render and cable_link tasks, so their frames are capped as the Pro caps its render-task code (a frame over the limit
+# overflows the task's stack on the device). Each is compiled alone: the Pro files they link with have frames over the
+# cap of their own.
+cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" \
+   -c -o "$out/max_view.o" "$fw/main/app/max_view.c"
+cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -c -o "$out/max_beat.o" "$fw/main/app/max_beat.c"
+cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main" -I"$pro/main/pod" \
+   -c -o "$out/max_feed.o" "$fw/main/app/max_feed.c"
+cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main/display" \
+   -c -o "$out/max_gesture.o" "$fw/main/app/max_gesture.c"
 
 # The turn between the 1920 x 480 glass and the portrait panel, both ways the panel can be mounted. max_turn.c runs
 # on the render task too, so it gets the same stack guard.
@@ -28,15 +36,33 @@ for flipped in 0 1; do
     "$out/test_max_turn_$flipped"
 done
 
-# The M0 loop logic: the touch dot, the boot backlight sweep and the heartbeat line.
-cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -o "$out/test_max_m0" "$here/test_max_m0.c" "$out/max_m0.o"
-"$out/test_max_m0"
+# One finger to tap or swipe, a second finger and a failed touch read in the middle of a gesture.
+cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -o "$out/test_max_gesture" "$here/test_max_gesture.c" \
+   "$out/max_gesture.o"
+"$out/test_max_gesture"
 
-# The Not connected scene on the Pro's compositor.
-cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -o "$out/test_max_m0_scene" \
-   "$here/test_max_m0_scene.c" "$out/max_m0_scene.o" "$pro/main/display/terminal.c" \
-   "$pro/main/display/pro_canvas.c" "$pro/main/pod/pod_draw.c" "$out/pro_fonts.c"
-"$out/test_max_m0_scene"
+# The heartbeat's 10 s window, its frame maxima and the alive line with the cable numbers.
+cc "${cflags[@]}" -I"$fw/main/app" -o "$out/test_max_beat" "$here/test_max_beat.c" "$out/max_beat.o"
+"$out/test_max_beat"
+
+# The cable's callbacks into the Pod model, the order by need, the pages and the library sweep.
+cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main" -I"$pro/main/pod" -o "$out/test_max_feed" "$here/test_max_feed.c" \
+   "$out/max_feed.o" "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
+"$out/test_max_feed"
+
+# Not connected, No agents yet and the Overview on the Pro's compositor, with the Pro's pets. It links without
+# max_feed.c: the screens are built by hand.
+cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" -o "$out/test_max_view" \
+   "$here/test_max_view.c" "$out/max_view.o" "$fw/main/app/max_app_icons.c" "$out/max_fonts.c" "$out/pro_fonts.c" \
+   "$pro/main/display/terminal.c" "$pro/main/display/pro_canvas.c" "$pro/main/pod/pod_draw.c" \
+   "$pro/main/pod/pod_pet.c" "$pro/main/pod/pets.c" "$pro/main/pod/pets_ask.c" "$pro/main/pod/pets_codex.c" \
+   "$pro/main/pod/engine_logos.c" "$pro/main/pod/pod_shared.c" "$pro/main/pod/pod_time.c" \
+   "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
+"$out/test_max_view"
+
+# The Max's faces from the Pro's baker, and its committed 104 px app icons against gen_app_icons.py --max --check.
+python3 "$here/test_max_fonts.py"
+python3 "$here/test_max_icons.py"
 
 # The coprocessor hold and the board lines, on the Pro's host_esp stubs.
 cc "${cflags[@]}" -DHOST_ESP_LOG_HOOK -I"$fw/main/board" -I"$pro/test/host_esp" -o "$out/test_board_max" \

@@ -324,7 +324,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(planner.JOBS["max"], {"max-host-checks", "max-firmware-build", "max-golden"})
         self.assertEqual(planner.MANUAL["max"], {"max"})
         # Max owns only its own folder: the Pro's stays the Pro's.
-        for path, expected in {"devices/harness-max/firmware/main/app/max_m0.c": {"firmware", "max"},
+        for path, expected in {"devices/harness-max/firmware/main/app/max_app.c": {"firmware", "max"},
                                "devices/harness-max-other/x.c": {"firmware"},
                                "devices/harness-pro/firmware/main/app/pro_app.c": {"firmware", "pro"}}.items():
             with self.subTest(path=path):
@@ -332,9 +332,9 @@ class SelectionTests(unittest.TestCase):
         # (cross-read-scan: any change to a component's own file runs it, as on main. cli: any Pro firmware change runs
         # the dial app eval's tier A, which builds the Pro sim in cli-tests.)
         scan = {"cross-read-scan"}
-        self.assertEqual(planner.select(["devices/harness-max/firmware/main/app/max_m0.c"])[0], {"firmware", "max"} | scan)
+        self.assertEqual(planner.select(["devices/harness-max/firmware/main/app/max_app.c"])[0], {"firmware", "max"} | scan)
         self.assertEqual(planner.select(["devices/harness-pro/firmware/main/cable/pro_cable.c"])[0],
-                         {"cli", "firmware", "pro"} | scan)
+                         {"cli", "firmware", "pro", "max"} | scan)
         self.assertEqual(planner.select(["devices/harness-pro/firmware/main/app/pro_app.c"])[0],
                          {"cli", "firmware", "pro"} | scan)
         self.assertEqual(planner.select(["devices/harness-pro/firmware/main/display/terminal.c"])[0],
@@ -342,7 +342,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(planner.select(["devices/harness-device/firmware/main/main.c"])[0], {"firmware"} | scan)
         # A Pro change on main is an input of Max's result, so Update branch does not reuse it.
         self.assertTrue(planner.reads("max", "devices/harness-pro/firmware/main/display/terminal.h"))
-        self.assertFalse(planner.reads("pro", "devices/harness-max/firmware/main/app/max_m0.c"))
+        self.assertFalse(planner.reads("pro", "devices/harness-max/firmware/main/app/max_app.c"))
 
     def test_every_pro_file_the_max_builds_read_selects_max(self):
         # A Pro file the Max starts to compile or include must run Max's jobs on a Pro-only PR, or a Pro change breaks
@@ -353,7 +353,15 @@ class SelectionTests(unittest.TestCase):
                      "devices/harness-pro/firmware/scripts/gen_fonts.py", "devices/harness-pro/firmware/test/host_esp/esp_log.h"):
             self.assertIn(path, read)
         self.assertNotIn("devices/harness-pro/firmware/main/app/pro_app.c", read)
-        for path in sorted(read):
+        # Two reads the scan cannot see: the top-level CMakeLists.txt puts the Pro's patched USB-Serial-JTAG driver in
+        # place of IDF's (EXTRA_COMPONENT_DIRS), and test_max_icons.py runs gen_app_icons.py --max --check. The build
+        # takes the driver's whole folder, so every file in it must select max, not one picked to stand for it.
+        driver = subprocess.check_output(["git", "ls-files", "-z", "--",
+                                          "devices/harness-pro/firmware/components/esp_driver_usb_serial_jtag/"],
+                                         cwd=REPOSITORY, text=True).split("\0")
+        unscanned = {path for path in driver if path} | {"devices/harness-pro/firmware/scripts/gen_app_icons.py"}
+        self.assertGreater(len(unscanned), 2)
+        for path in sorted(read | unscanned):
             with self.subTest(path=path):
                 self.assertIn("max", planner.select([path])[0])
 
@@ -1233,13 +1241,14 @@ class SelectionTests(unittest.TestCase):
                 self.assertIn("cli", planner.select([path])[0])
                 self.assertTrue(planner.reads("cli", path))
 
-    def test_the_pro_app_icon_art_selects_the_firmware_suite(self):
+    def test_the_app_icon_art_selects_the_firmware_and_max_suites(self):
         # The Pro's run.sh fails when main/pod/app_icons.c no longer matches .github/assets/apps (gen_app_icons.py
-        # --check, and test_app_icons.py reads the README): a PR that changes only the art must run it, or a stale bake
-        # reaches main and fails the next firmware PR.
-        for path in (".github/assets/apps/vscode.png", ".github/assets/apps/README.md"):
-            with self.subTest(path=path):
-                self.assertEqual(planner.select([path])[0], {"firmware"})
+        # --check, and test_app_icons.py reads the README), and the Max's when main/app/max_app_icons.c does
+        # (test_max_icons.py runs gen_app_icons.py --max --check): a PR that changes only the art must run both, or a
+        # stale bake reaches main and fails the next firmware or Max PR. A new app's icon changes both bakes too.
+        for name in ("vscode.png", "new-app.png", "README.md"):
+            with self.subTest(name=name):
+                self.assertEqual(planner.select([".github/assets/apps/" + name])[0], {"firmware", "max"})
         self.assertEqual(planner.select([".github/assets/engines/claude.png"])[0], set())
 
     def test_the_pro_sim_sources_select_the_cli_suite_with_the_firmware_jobs(self):
@@ -1947,7 +1956,7 @@ class HarnessMaxPlanTests(ReuseFixture):
 
     # cli: any Pro firmware change runs the dial app eval's tier A, which builds the Pro sim in cli-tests.
     def test_a_pro_change_the_max_does_not_compile_requires_no_max_job(self):
-        head = self.branch(self.base, ["devices/harness-pro/firmware/main/cable/pro_cable.c"], "pro-only")
+        head = self.branch(self.base, ["devices/harness-pro/firmware/main/app/pro_app.c"], "pro-only")
         plan = self.plan(head, self.base)
         self.assertEqual(plan["suites"], ["cli", "cross-read-scan", "firmware", "pro"])
         self.assertEqual(plan["required_jobs"], sorted({"process-checks", "firmware-checks", "cross-read-scan"}
@@ -1967,8 +1976,8 @@ class HarnessMaxPlanTests(ReuseFixture):
         self.assertEqual(plan["required_jobs"], ["cross-read-scan", "firmware-checks", "process-checks"])
 
     def test_a_max_change_requires_the_max_jobs(self):
-        for paths in (["devices/harness-max/firmware/main/app/max_m0.c"],
-                      ["devices/harness-max/firmware/main/app/max_m0.c", "devices/harness-pro/firmware/main/app/pro_app.c"]):
+        for paths in (["devices/harness-max/firmware/main/app/max_app.c"],
+                      ["devices/harness-max/firmware/main/app/max_app.c", "devices/harness-pro/firmware/main/app/pro_app.c"]):
             with self.subTest(paths=paths):
                 head = self.branch(self.base, paths, "max-" + str(len(paths)))
                 plan = self.plan(head, self.base)
@@ -1978,7 +1987,7 @@ class HarnessMaxPlanTests(ReuseFixture):
 
     def test_a_max_result_is_not_reused_over_a_pro_change_on_main(self):
         # A Max PR updated from main after a Pro change landed there: the Pro files the Max builds moved, so Max runs again.
-        _, main, head = self.scenario(["devices/harness-max/firmware/main/app/max_m0.c"],
+        _, main, head = self.scenario(["devices/harness-max/firmware/main/app/max_app.c"],
                                       ["devices/harness-pro/firmware/main/display/terminal.c"])
         plan = self.plan(head, main)
         self.assertNotIn("max", plan["reused"])
