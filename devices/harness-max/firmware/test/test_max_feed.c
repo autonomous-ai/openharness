@@ -457,7 +457,8 @@ static void test_sweep_statuses(void)
 }
 
 // The library knows only live turns: after turn.done its row reads idle, and the daemon pushes that page again each
-// second. A Done agent stays Done; a working one the page calls idle rests.
+// second. A Done agent stays Done, a Failed one Failed; a working one the page calls idle rests. A live turn the page
+// reports still moves a Done agent on.
 static void test_sweep_keeps_done(void)
 {
     lib_rows();
@@ -465,9 +466,15 @@ static void test_sweep_keeps_done(void)
     max_feed_turn(&s_feed, "a", "started", "", 0, 2000);
     max_feed_summary(&s_feed, "a", "Did it", "Line one", NULL, false, 3000);
     max_feed_turn(&s_feed, "b", "started", "", 0, 3100);
+    max_feed_turn(&s_feed, "c", "started", "", 0, 3200);
+    max_feed_turn(&s_feed, "c", "error", "", 0, 3300);
     page(0, 6, 4000);
     CHECK(state("a") == MAX_STATE_DONE);
     CHECK(state("b") == MAX_STATE_RESTING);
+    CHECK(state("c") == MAX_STATE_FAILED);
+    s_lib[0].status = "working";
+    page(0, 6, 5000);
+    CHECK(state("a") == MAX_STATE_WORKING);
 }
 
 // A page before the list finds no agent to take its status; the list that brings the agent looks it up again at once.
