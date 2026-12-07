@@ -42,14 +42,14 @@ index 71fbcda..b1efca1 100644
 +- **A call shows `no-answer` or `busy`.** Callbrindle does not retry. Ring the patient from the desk if the appointment
 +  is today.
 diff --git a/src/messages.js b/src/messages.js
-index c45bdd0..9554ff8 100644
+index db50269..9554ff8 100644
 --- a/src/messages.js
 +++ b/src/messages.js
 @@ -1,15 +1,12 @@
 -export const MESSAGES = {
 -  day_before:
 -    'Hello {first_name}, this is Sinewmoor Physio reminding you of your appointment with {therapist} tomorrow at {time}. ' +
--    'To rebook, call the front desk on 01392 847316.',
+-    'To rebook, call the front desk on 01632 960418.',
 -  two_hours:
 -    'Hello {first_name}, a reminder from Sinewmoor Physio: your appointment with {therapist} is today at {time}. ' +
 -    'Please wear loose clothing. See you soon.',
@@ -70,11 +70,11 @@ index c45bdd0..9554ff8 100644
  }
 diff --git a/templates/day-before.txt b/templates/day-before.txt
 new file mode 100644
-index 0000000..e141408
+index 0000000..b0b09e4
 --- /dev/null
 +++ b/templates/day-before.txt
 @@ -0,0 +1 @@
-+Hello {first_name}, this is Sinewmoor Physio reminding you of your appointment with {therapist} tomorrow at {time}. To rebook, call the front desk on 01392 847316.
++Hello {first_name}, this is Sinewmoor Physio reminding you of your appointment with {therapist} tomorrow at {time}. To rebook, call the front desk on 01632 960418.
 diff --git a/templates/two-hours.txt b/templates/two-hours.txt
 new file mode 100644
 index 0000000..afb09c7

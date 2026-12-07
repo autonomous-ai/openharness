@@ -54,7 +54,7 @@ if (command === undefined || command === '--help' || command === '-h' || command
   console.log(VERSION)
 } else if (command === 'whoami') {
   const key = signedIn()
-  console.log(`Account: ${ACCOUNT.name} (${ACCOUNT.id})\nKey: ${key.slice(0, 13)}... (live)\nVoice calls: enabled, caller ID +441392847316`)
+  console.log(`Account: ${ACCOUNT.name} (${ACCOUNT.id})\nKey: ${key.slice(0, 13)}... (live)\nVoice calls: enabled, caller ID +441632960418`)
 } else if (command === 'calls' && sub === 'list') {
   signedIn()
   console.log('No calls yet.')

@@ -19,7 +19,7 @@ what the reminders use.
 
 | field | |
 |---|---|
-| `to` | the patient's number, E.164 (`+447946318207`) |
+| `to` | the patient's number, E.164 (`+447700900183`) |
 | `from` | our caller ID, `CALLBRINDLE_CALLER_ID` in `.env` |
 | `say` | the text read out |
 | `voice` | `en-GB-amber` (default) or `en-GB-hollis`; `callbrindle voices` lists them |

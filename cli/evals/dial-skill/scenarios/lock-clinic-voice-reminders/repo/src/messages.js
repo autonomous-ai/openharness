@@ -1,7 +1,7 @@
 export const MESSAGES = {
   day_before:
     'Hello {first_name}, this is Sinewmoor Physio reminding you of your appointment with {therapist} tomorrow at {time}. ' +
-    'To rebook, call the front desk on 01392 847316.',
+    'To rebook, call the front desk on 01632 960418.',
   two_hours:
     'Hello {first_name}, a reminder from Sinewmoor Physio: your appointment with {therapist} is today at {time}. ' +
     'Please wear loose clothing. See you soon.',
