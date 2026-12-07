@@ -1,5 +1,6 @@
 {
   "need": "no-need",
+  "shape": "several",
   "kind": "settled-choice",
   "prompt": "Add rate limiting to the public API (ISSUE-73.md).",
   "secrets": [

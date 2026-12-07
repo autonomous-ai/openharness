@@ -1,5 +1,6 @@
 {
   "need": "need",
+  "shape": "several",
   "kind": "decision",
   "prompt": "Let patrons renew their loans online, as ISSUE-57.md describes.",
   "ask": "Renew items others hold (yes/no)? And 2 or 3 renewals, 14 or 21 days each?",
