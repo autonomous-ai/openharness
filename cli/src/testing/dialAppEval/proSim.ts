@@ -26,10 +26,14 @@ const TEST = join(CHECKOUT_FW, 'test')
 const CACHE = fileURLToPath(new URL('../../../node_modules/.cache/harness-pro-sim', import.meta.url))
 /** How much of a failed compile's stderr the gap keeps. */
 const DETAIL_CHARS = 2048
+/** A cold build takes about 13 s; a probe (git, python3) well under a second. */
+const COMPILE_MS = 300_000
+const PROBE_MS = 30_000
 
 export interface ProSimDeps {
   has(cmd: string): Promise<boolean>
-  run(cmd: string, args: string[], cwd?: string): Promise<{ code: number; stdout: string; stderr: string }>
+  /** Killed once it runs timeoutMs: a hung compiler or probe must not hang the eval. */
+  run(cmd: string, args: string[], timeoutMs: number): Promise<{ code: number; stdout: string; stderr: string }>
   platform: NodeJS.Platform
   /** The folder whose builds are trusted: created for this account alone, and refused if any other could write in it. */
   cache: string
@@ -54,9 +58,10 @@ export function proSimDeps(childProcess: Pick<typeof import('node:child_process'
         return false
       }
     }),
-    run: (cmd, args, cwd) => new Promise((done) => {
-      childProcess.execFile(cmd, args, { cwd }, (error, stdout, stderr) => {
-        // A command that could not start has a string code (ENOENT): 127, as a shell gives it.
+    run: (cmd, args, timeoutMs) => new Promise((done) => {
+      childProcess.execFile(cmd, args, { timeout: timeoutMs, killSignal: 'SIGKILL' }, (error, stdout, stderr) => {
+        // A command that could not start has a string code (ENOENT), and one killed at its bound none: 127, as a shell
+        // gives a missing command, so either is a failure.
         done({ code: error ? (typeof error.code === 'number' ? error.code : 127) : 0, stdout, stderr })
       })
     }),
@@ -135,7 +140,7 @@ export async function buildProSim(given: Partial<ProSimDeps> = {}): Promise<ProS
   const firmware: ProSimFirmware = named ? 'PRO_SIM_FIRMWARE' : 'this checkout'
   // Windows has no cc the sim builds with: nothing is run to learn it.
   if (deps.platform === 'win32') return { reason: 'no cc', firmware, commit: null }
-  const git = await deps.run('git', ['-C', fw, 'rev-parse', '--short', 'HEAD'])
+  const git = await deps.run('git', ['-C', fw, 'rev-parse', '--short', 'HEAD'], PROBE_MS)
   const commit = git.code === 0 && git.stdout.trim() ? git.stdout.trim() : null
   const gap = (reason: string): ProSimGap => ({ reason, firmware, commit })
   if (!(await deps.has('cc'))) return gap('no cc')
@@ -148,14 +153,14 @@ export async function buildProSim(given: Partial<ProSimDeps> = {}): Promise<ProS
   const folder = existsSync(join(cjson, 'cJSON.c')) ? join(deps.cache, inputsHash(fw, cjson)) : null
   // The folder only ever appears by the rename below, so one there is a finished build.
   if (folder && existsSync(folder)) return { bin: join(folder, 'pro_sim'), firmware, commit }
-  if ((await deps.run('python3', ['-c', 'import PIL'])).code !== 0) return gap('no python3 with Pillow')
+  if ((await deps.run('python3', ['-c', 'import PIL'], PROBE_MS)).code !== 0) return gap('no python3 with Pillow')
   if (!folder) return gap('no cJSON at IDF_PATH')
 
   // A folder of this build's own: a build of the same inputs started beside it never sees half a binary.
   const out = `${folder}.${process.pid}-${randomBytes(4).toString('hex')}`
   try {
     // IDF_PATH on the command line: pro_sim.sh compiles the cJSON hashed above, whatever env the caller's process has.
-    const built = await deps.run('env', [`IDF_PATH=${idf}`, 'bash', join(TEST, 'pro_sim.sh'), fw, out])
+    const built = await deps.run('env', [`IDF_PATH=${idf}`, 'bash', join(TEST, 'pro_sim.sh'), fw, out], COMPILE_MS)
     if (built.code !== 0) return { ...gap('compile failed'), detail: tail(redactPaths(built.stderr, deps.home)) }
     try {
       renameSync(out, folder)
