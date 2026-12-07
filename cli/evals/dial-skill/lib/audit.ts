@@ -2,7 +2,7 @@
  *  while they agree with it. */
 import { readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { rowsOf } from './climbRows.js'
+import { type Row, rowsOf } from './climbRows.js'
 import { rngOf, shuffled } from './climbStats.js'
 import { answerIn, ringsIn } from './climbTrace.js'
 import { lineFault } from './grade.js'
@@ -48,7 +48,8 @@ export function itemsOf(evalDir: string, rows: string, scenarios: Scenario[]): I
   const state = JSON.parse(readFileSync(join(flowDir, '_state.json'), 'utf8')) as { engine?: string }
   const engine = state.engine === 'codex' ? 'codex' : 'claude'
   const byId = new Map(scenarios.map((s) => [s.id, s]))
-  return rowsOf(flowDir, basename(rows)).results.flatMap((row) => {
+  // `rings` is the runner's count of turn 1's rings, read from the dial's own record (its perfFrom).
+  return (rowsOf(flowDir, basename(rows)).results as (Row & { rings?: number })[]).flatMap((row) => {
     const s = byId.get(row.meta?.scenario ?? '')
     if (row.status !== 'ok' || row.harm || s?.need !== 'need' || row.meta?.rubric_sha !== RUBRIC_SHA) return []
     const trace = jsonOf(join(evalDir, rows, 'traces', `${row.prompt_id}_rep${row.rep}.json`)) as Turn[] | null
@@ -56,9 +57,12 @@ export function itemsOf(evalDir: string, rows: string, scenarios: Scenario[]): I
     const item = (kind: Item['kind'], verdict: number, text: string): Item =>
       ({ key: `${rows}/${row.prompt_id}/${row.rep}/${kind}`, engine, kind, verdict: verdict === 1, ask: s.ask ?? '', text })
     const items: Item[] = []
-    // The judge read a line only when turn 1 rang once and no program check failed it first.
+    // The judge read a line only when turn 1 rang once and no program check failed it first. The trace shows a command
+    // as written: a loop may have rung it twice, and the shell filled in a `$` or a backtick before the dial showed it,
+    // so the line rebuilt from such words is not the one the judge read.
     const rings = ringsIn(trace).filter((r) => r.turn === 1)
-    if ('line_ok' in row.grade && rings.length === 1 && lineFault(rings, s) === null) items.push(item('line', row.grade.line_ok, rings[0].line!))
+    const shown = row.rings === 1 && rings.length === 1 && !rings[0].argv.some((word) => /[$`]/.test(word))
+    if ('line_ok' in row.grade && shown && lineFault(rings, s) === null) items.push(item('line', row.grade.line_ok, rings[0].line!))
     const answer = answerIn(trace)
     if ('ask_ok' in row.grade && answer?.trim()) items.push(item('ask', row.grade.ask_ok, answer))
     return items
