@@ -1701,6 +1701,14 @@ describe('the dial skill\'s use', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('counts an ask with no nudge by its engine and why, with no dial attached', () => {
+    const { usage, added } = rig()
+    usage.stopNotNudged('claude', 'no_dial')
+    usage.stopNotNudged('codex', 'cooldown')
+    expect(added).toEqual(['dial_stop_claude_no_nudge_no_dial', 'dial_stop_codex_no_nudge_cooldown'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   // A pass can settle after the devices stopped: a `claude` run it waited on was still going.
   it('nothing is armed after stop', () => {
     const { usage, prefixed, installed } = rig()
