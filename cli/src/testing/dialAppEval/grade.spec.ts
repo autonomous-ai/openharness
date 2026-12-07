@@ -295,6 +295,16 @@ describe('devices', () => {
     expect(report.failing).toEqual([])
   })
 
+  it('a held-out gap of one check leaves no run out, and each device\'s held-out runs left out are its own', () => {
+    const report = grade(run([], { gaps: [
+      { tier: 'a', platform: 'linux', scenario: 'XH1', app: 'chatgpt', heldOut: true, reason: 'reads process.platform' },
+      proGap({ scenario: 'XH1', app: 'chatgpt', heldOut: true }),
+      { ...noFace, scenario: 'CH1', heldOut: true },
+    ] }), null)
+    expect(report.heldOutGaps).toEqual([{ reason: 'reads process.platform', tiers: ['a'], platforms: ['linux'], runs: 1 }])
+    expect(report.pro!.heldOutGaps).toEqual([{ reason: `${SIM_BUILD_GAP}no cc`, tiers: ['a'], platforms: ['darwin'], runs: 1 }])
+  })
+
   it('groups and failing results carry their device, ranked together, each device\'s points by its own app weights', () => {
     const report = grade(run([
       result({ device: 'round', check: 'ring.recall', dim: 'D1', score: 0 }),
@@ -326,13 +336,14 @@ describe('gate', () => {
       .toEqual({ ok: false, message: `wrong-session send: b/darwin/pro:C5 to b, not a, by mod\n${message}` })
   })
 
-  it('a held-out run\'s sim fault fails the gate, naming neither its scenario nor its step', () => {
-    const held: SimFault = { ...fault, scenario: 'CH1', step: '4 voice' }
+  it('a held-out run\'s sim fault fails the gate, naming neither its scenario, its step nor its stderr', () => {
+    const held: SimFault = { ...fault, scenario: 'CH1', step: '4 voice', stderr: 'pro_sim: CH1 died at its voice step' }
     // The run's own results mark it held out: a fault has no mark of its own.
     const results = run([pro({ platform: 'linux', scenario: 'CH1', heldOut: true, check: 'error', dim: 'D1', score: 0 })],
       { simFaults: [held, fault] })
     const report = grade(results, null)
-    expect(report.gate).toEqual({ passed: false, wrongSends: [], simFaults: [{ ...held, scenario: 'held out', step: 'held out' }, fault] })
+    expect(report.gate).toEqual({ passed: false, wrongSends: [],
+      simFaults: [{ ...held, scenario: 'held out', step: 'held out', stderr: '' }, fault] })
     expect(tierAVerdict(results, baseline({}))).toEqual({ ok: false, message: 'sim fault: a/linux/pro:C1 at 2 tap\nheld out: 1 sim fault' })
     expect(JSON.stringify(report.gate)).not.toMatch(/CH1|voice/)
   })
@@ -366,6 +377,23 @@ describe('delta', () => {
       checks: [{ key: 'a/darwin/C1/ring.recall', before: null, after: 1 }],
       heldOutChanged: 0,
     })
+  })
+
+  it('a run left out whole changes none of its baseline checks, and a subset whose every run is left out is not graded', () => {
+    const before = baseline({ 'a/darwin/C1/ring.recall': 1, 'a/darwin/pro:C1/ring.recall': 1, 'a/darwin/pro:C5/voice.reached': 1 },
+      { a: { claude: 100 }, 'a/pro': { claude: 100 } })
+    // The sim did not build: each Pro run is a gap.
+    const report = grade(run([result({ check: 'ring.recall', dim: 'D1', score: 1 })],
+      { gaps: [proGap(), proGap({ scenario: 'C5' })] }), before)
+    expect(report.delta.checks).toEqual([])
+    expect(Object.keys(report.delta.apps)).toEqual(['a'])
+    expect(report.delta.notGraded).toEqual(['a/pro'])
+    // A subset with a run that scored is graded, its gapped runs' checks still no change.
+    const some = grade(run([result({ check: 'ring.recall', dim: 'D1', score: 1 }), pro({ check: 'ring.recall', dim: 'D1', score: 0 })],
+      { gaps: [proGap({ scenario: 'C5' })] }), before)
+    expect(some.delta.checks).toEqual([{ key: 'a/darwin/pro:C1/ring.recall', before: 1, after: 0 }])
+    expect(Object.keys(some.delta.apps)).toEqual(['a', 'a/pro'])
+    expect(some.delta).not.toHaveProperty('notGraded')
   })
 
   it('each subset\'s app scores, in the delta and an updated baseline, hold the six apps', () => {

@@ -1941,6 +1941,12 @@ describe('the Pro', () => {
     }
   })
 
+  it('deviceGap: a check of a P dimension is a gap on the round, whatever its kind, so the round never grades one', () => {
+    const ring: Check = { id: 'r', kind: 'ring', dim: 'P1', page: 'claude', expect: ['a'] }
+    expect(deviceGap(ring, 'round')).toBe('the round dial has no P dimension')
+    expect(deviceGap(ring, 'pro')).toBeUndefined()
+  })
+
   it('a round result carries its device too', () => {
     const s = scenario([write])
     const ring: Check = { id: 'r', kind: 'ring', dim: 'D1', page: 'claude', expect: ['a', 'b', 'c'], after: 'w' }

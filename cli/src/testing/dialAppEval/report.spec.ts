@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { grade } from './grade.js'
 import { markdown, summary, writeReport } from './report.js'
-import type { App, AppScores, CheckResult, CoverageGap, Dimension, Platform, Report, Tier } from './types.js'
+import type { App, AppScores, CheckResult, CoverageGap, Dimension, Platform, Report, SimFault, Tier } from './types.js'
 
 const none: Record<Dimension, number | null> = {
   D1: null, D2: null, D3: null, D4: null, D5: null, D6: null, D7: null, D8: null, P1: null, P2: null, P3: null,
@@ -242,7 +242,7 @@ function proReport(over: Partial<Report> = {}): Report {
   const pro = apps(scores(60, { P2: 60 }), scores(null))
   return report({
     pro: { apps: pro, heldOut: apps(scores(40, { P3: 40 }), scores(null)), byTier: { a: pro, b: apps(scores(null), scores(null)) },
-      byPlatform: { 'a/darwin': pro }, heldOutChanged: 3 },
+      byPlatform: { 'a/darwin': pro }, heldOutChanged: 3, heldOutGaps: [] },
     ...over,
   })
 }
@@ -273,18 +273,96 @@ it('a report without the Pro names no Pro', () => {
   for (const text of [summary(report()), markdown(report())]) expect(text).not.toMatch(/Pro/)
 })
 
-it('a sim fault fails the gate with its scenario, step and stderr\'s first line, a path printed as <path>', () => {
-  const r = proReport({ gate: { passed: false, wrongSends: [], simFaults: [{ tier: 'a', platform: 'darwin', scenario: 'PR1',
-    device: 'pro', step: 'tap PR1-a', stderr: `pro sim: no answer from ${join(tmpdir(), 'pro-sim-x', 'sock')}\nsecond line` }] } })
+const simFault = (stderr: string): SimFault => ({ tier: 'a', platform: 'darwin', scenario: 'PR1', device: 'pro', step: 'tap PR1-a', stderr })
+/** The reason a sim fault's line gives for this stderr. */
+const faultLine = (stderr: string): string => {
+  const line = summary(proReport({ gate: { passed: false, wrongSends: [], simFaults: [simFault(stderr)] } }))
+    .split('\n').find((l) => l.startsWith('- pro, PR1 darwin tier a: step tap PR1-a, '))
+  return line!.slice('- pro, PR1 darwin tier a: step tap PR1-a, '.length)
+}
+
+it('a sim fault fails the gate with its scenario, step and why the sim stopped, a path printed as <path>', () => {
+  const r = proReport({ gate: { passed: false, wrongSends: [],
+    simFaults: [simFault(`pro_sim: no answer from ${join(tmpdir(), 'pro-sim-x', 'sock')}\nsecond line`)] } })
   const dir = mkdtempSync(join(tmpdir(), 'report-spec-'))
   dirs.push(dir)
   const written = writeReport(dir, r)
   for (const text of [summary(r), markdown(r)]) {
     expect(text).toContain('Gate: failed, 0 wrong-session sends, 1 sim fault\n')
-    expect(text).toContain('- pro, PR1 darwin tier a: step tap PR1-a, pro sim: no answer from <path>\n')
+    expect(text).toContain('- pro, PR1 darwin tier a: step tap PR1-a, pro_sim: no answer from <path>\n')
     expect(text).not.toContain('second line')
   }
   for (const text of [summary(r), markdown(r), readFileSync(written.json, 'utf8')]) expect(text).not.toContain(tmpdir())
+})
+
+it("a sim fault's line gives a sanitizer's SUMMARY, else its error, else the stderr's last line", () => {
+  const asan = [
+    '=================================================================',
+    '==48213==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x6020000000b1 at pc 0x000104d1c3a8 bp 0x00016b2f6f50 sp 0x00016b2f6f48',
+    'READ of size 1 at 0x6020000000b1 thread T0',
+    `    #0 0x104d1c3a4 in ui_tabs_draw ${join(homedir(), 'src', 'ui_tabs.c')}:88`,
+    '    #1 0x104d0a1b8 in main pro_sim.c:212',
+    '',
+    'SUMMARY: AddressSanitizer: heap-buffer-overflow ui_tabs.c:88 in ui_tabs_draw',
+    'Shadow bytes around the buggy address:',
+    '==48213==ABORTING',
+    '',
+  ].join('\n')
+  expect(faultLine(asan)).toBe('SUMMARY: AddressSanitizer: heap-buffer-overflow ui_tabs.c:88 in ui_tabs_draw')
+  const ubsan = 'ui/home.c:42:7: runtime error: index 9 out of bounds for type \'int[8]\'\n    #0 0x1 in home_draw\n'
+  expect(faultLine(ubsan)).toBe('ui/home.c:42:7: runtime error: index 9 out of bounds for type \'int[8]\'')
+  expect(faultLine('=====\n==7==ERROR: LeakSanitizer: detected memory leaks\n\nDirect leak of 8 byte(s)\n'))
+    .toBe('==7==ERROR: LeakSanitizer: detected memory leaks')
+  expect(faultLine(`started\npro_sim: read ${join(tmpdir(), 'x')} failed\nbye\n`)).toBe('pro_sim: read <path>')
+  expect(faultLine('one\ntwo\n\n')).toBe('two')
+  expect(faultLine('')).toBe('no stderr')
+})
+
+it("a held-out run's sim faults are counted, naming nothing of them", () => {
+  const held: SimFault = { ...simFault(''), scenario: 'held out', step: 'held out' }
+  const r = proReport({ gate: { passed: false, wrongSends: [], simFaults: [held, held, simFault('pro_sim: died')] } })
+  for (const text of [summary(r), markdown(r)]) {
+    expect(text).toContain('Gate: failed, 0 wrong-session sends, 3 sim faults\n')
+    expect(text).toContain('- pro, PR1 darwin tier a: step tap PR1-a, pro_sim: died\n- held out: 2 sim faults\n')
+    expect(text).not.toContain('step held out')
+  }
+})
+
+it('a coverage gap of one check names that check', () => {
+  const r = proReport({ gaps: [{ tier: 'a', platform: 'darwin', scenario: 'C1', device: 'pro', app: 'claude', heldOut: false,
+    reason: 'the Pro has no carousel face', check: 'F1' }] })
+  for (const text of [summary(r), markdown(r)]) expect(text).toContain('- pro, a/darwin/C1/F1 (the Claude app): the Pro has no carousel face')
+})
+
+it("each device's held-out runs left out are under its own held-out table", () => {
+  const r = proReport({
+    heldOutGaps: [{ reason: 'Eval front', tiers: ['a'], platforms: ['linux'], runs: 2 }],
+    pro: { ...proReport().pro!,
+      heldOutGaps: [{ reason: `the Pro sim did not build: cc failed in ${homedir()}/x`, tiers: ['a'], platforms: ['darwin'], runs: 1 }] },
+  })
+  const round = '- 2 runs left out, tier a on linux: Eval front'
+  const pro = '- 1 run left out, tier a on darwin: the Pro sim did not build: cc failed in <path>'
+  const md = markdown(r)
+  expect(md.slice(md.indexOf('## Held out'), md.indexOf('## Pro held out'))).toContain(`${round}\n`)
+  expect(md.slice(md.indexOf('## Held out'), md.indexOf('## Pro held out'))).not.toContain(pro)
+  expect(md.slice(md.indexOf('## Pro held out'), md.indexOf('## By tier and platform'))).toMatch(new RegExp(`\\| iTerm2 \\|[^\\n]*\\|\\n\\n${pro}\\n\\n$`))
+  const text = summary(r).split('\n')
+  expect(text.indexOf(round)).toBeGreaterThan(text.indexOf('Held out'))
+  expect(text.indexOf(round)).toBeLessThan(text.indexOf('Harness Pro held out'))
+  expect(text[text.indexOf(pro) - 1]).toMatch(/^iTerm2/)
+  expect(text.indexOf(pro)).toBeGreaterThan(text.indexOf('Harness Pro held out'))
+  const dir = mkdtempSync(join(tmpdir(), 'report-spec-'))
+  dirs.push(dir)
+  expect(readFileSync(writeReport(dir, r).json, 'utf8')).not.toContain(homedir())
+})
+
+it('a subset no run of which was graded says so in the delta', () => {
+  const r = proReport()
+  r.delta.notGraded = ['a/pro']
+  for (const text of [summary(r), markdown(r)]) {
+    expect(text).toContain('- a/pro: not graded\n')
+    expect(text).not.toContain('- a/pro,')
+  }
 })
 
 it('the Pro sim line names the firmware and its commit, or why it was not built, never a folder', () => {
@@ -320,6 +398,8 @@ it('the delta lists the Pro\'s subset and counts its held-out checks that change
     expect(text).toContain('- a/pro, the Claude app: 50 → 60')
     expect(text).toContain('- Pro held out: 3 checks changed')
   }
+  const none = proReport({ pro: { ...proReport().pro!, heldOutChanged: 0 } })
+  for (const text of [summary(none), markdown(none)]) expect(text).not.toContain('Pro held out: 0')
 })
 
 it('writeReport writes report.json and report.md', () => {

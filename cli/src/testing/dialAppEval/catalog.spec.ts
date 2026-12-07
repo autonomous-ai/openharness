@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { HELD_OUT, MAIN, scenario, scenariosFor, titleOf } from './catalog.js'
 import { evaluate } from './checks.js'
 import { runScenario } from './runner.js'
-import { agentIdOf, DEVICES, hookHandle, orcaTerminalHandle, pageId, sessionPages, STEP_KINDS, THRESHOLDS, type Check, type CheckKind,
+import { agentIdOf, DEVICES, DIMENSIONS_OF, hookHandle, orcaTerminalHandle, pageId, sessionPages, STEP_KINDS, THRESHOLDS, type Check, type CheckKind,
   type EvalDriver, type Platform, type Scenario, type Seen, type SessionKey, type Step, type StepKind } from './types.js'
 
 const ALL = [...MAIN, ...HELD_OUT]
@@ -52,6 +52,13 @@ describe('the catalog by device', () => {
       expect(s.devices.length, s.id).toBeGreaterThan(0)
       for (const d of s.devices) expect(DEVICES.includes(d), `${s.id} ${d}`).toBe(true)
     }
+  })
+
+  it('every scenario that runs on the round costs a D dimension first: its waits and errors score that one there', () => {
+    const offP = (s: Scenario): boolean => (s.devices ?? DEVICES).includes('round') && !DIMENSIONS_OF.round.includes(s.dims[0]!)
+    expect(MAIN.filter(offP).map((s) => s.id)).toEqual([])
+    // Counted, never named: a failure prints no held-out scenario.
+    expect(HELD_OUT.filter(offP).length).toBe(0)
   })
 
   it('a round-only line with no comment on it or above it is caught', () => {

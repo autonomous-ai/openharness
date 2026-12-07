@@ -136,6 +136,8 @@ it("iTerm2's macOS front name maps through frontAppId to iterm, and frontName th
 it("the weights are the spec's, the Pro's P dimensions beside the D ones, and the D weights sum to 100", () => {
   expect(WEIGHTS).toEqual({ D1: 15, D2: 15, D3: 15, D4: 10, D5: 25, D6: 5, D7: 10, D8: 5, P1: 10, P2: 5, P3: 5 })
   expect(DIMENSIONS_OF.round.reduce((sum, d) => sum + WEIGHTS[d], 0)).toBe(100)
+  // Deliberately 120, the round's 100 plus P1, P2 and P3: an app's score divides by the weights of the dimensions it has.
+  expect(DIMENSIONS_OF.pro.reduce((sum, d) => sum + WEIGHTS[d], 0)).toBe(120)
 })
 
 it('the round is graded on the D dimensions alone; the Pro on those and P1, P2 and P3', () => {

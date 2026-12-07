@@ -206,6 +206,7 @@ describe.skipIf(WINDOWS_HOST).each(PLATFORMS)('tier A on %s', (platform) => {
     runs.push(run)
     expect(run.error).toBeUndefined()
     expect(run.wrongSends).toEqual([])
+    expect(run.simFaults).toEqual([])
     expect(uncaughtProbes(run)).toEqual([])
   }
   it.for(scenariosFor('a', platform))('$id', async (scenario) => {
@@ -982,8 +983,9 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
   // A tty or a pane id is the machine's, not the scenario's: evidence names tabs and panes by label (itermRecords.ts).
   it('no result carries an absolute path, a tty or a pane id', () => {
     expect(runs.length).toBeGreaterThan(0)
-    // The Pro's runs too: its sim writes its screens under a temp folder, which no result may name.
-    expect(runs.some((r) => r.device === 'pro')).toBe(true)
+    // The Pro's runs too: its sim writes its screens under a temp folder, which no result may name. A run left out for a
+    // sim that did not build has no result to look in, so one that scored is asked for unless the build gave a gap.
+    if (process.env.PRO_SIM_GAP === undefined) expect(runs.some((r) => r.device === 'pro' && r.results.length > 0)).toBe(true)
     const results = collect(runs)
     const written = JSON.stringify(results)
     for (const part of [tmpdir(), homedir(), '/work/eval-', '/dev/tty', 'ttys0']) expect(written).not.toContain(part)

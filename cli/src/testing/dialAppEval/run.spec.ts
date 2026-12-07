@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { ProSimBuilt, ProSimGap } from './proSim.js'
 import { catalogRuns, main, parseArgs } from './run.js'
 import { writeResults } from './runner.js'
-import { SIM_BUILD_GAP, type Baseline, type CheckResult, type CoverageGap, type Report, type RunResults, type Tier,
+import { SIM_BUILD_GAP, type Baseline, type CheckResult, type CoverageGap, type Report, type RunResults, type SimFault, type Tier,
   type WrongSend } from './types.js'
 
 const TIER_A_FILES = ['src/testing/dialAppEval/dialAppEval.spec.ts']
@@ -263,6 +263,30 @@ it('and refuses on a wrong send', async () => {
   expect(h.log()).toContain('a voice prompt reached another session: stop and ask the PM before a baseline is written')
 })
 
+it('and refuses on a sim fault, naming it, not a wrong send', async () => {
+  const before = { schema: 1, checks: { 'a/darwin/C1/ring.recall': 0.5 }, apps: { a: { claude: 50, chatgpt: null } } } as const
+  writeBaseline(before)
+  const simFaults: SimFault[] = [{ tier: 'a', platform: 'darwin', scenario: 'C1', device: 'pro', step: '1 tap', stderr: 'pro_sim: died' }]
+  const h = harness({ a: { ...results('a', 1), simFaults } })
+  expect(await main(['--tier', 'a', '--update-baseline'], h.deps)).toBe(1)
+  expect(readBaseline()).toEqual(before)
+  expect(h.log()).toContain('no baseline written: the Pro sim faulted in 1 run')
+  expect(h.log()).not.toContain('a voice prompt reached another session')
+  const both = harness({ a: { ...results('a', 1, [wrongSend]), simFaults } })
+  expect(await main(['--tier', 'a', '--update-baseline'], both.deps)).toBe(1)
+  expect(both.log()).toContain('a voice prompt reached another session')
+  expect(both.log()).toContain('the Pro sim faulted in 1 run')
+})
+
+it('and refuses a Pro sim built from PRO_SIM_FIRMWARE: the baseline is this checkout\'s firmware', async () => {
+  const before = { schema: 1, checks: { 'a/darwin/C1/ring.recall': 0.5 }, apps: { a: { claude: 50, chatgpt: null } } } as const
+  writeBaseline(before)
+  const h = harness({ a: results('a', 1) }, { sim: { ...BUILT, firmware: 'PRO_SIM_FIRMWARE' } })
+  expect(await main(['--tier', 'a', '--update-baseline'], h.deps)).toBe(1)
+  expect(readBaseline()).toEqual(before)
+  expect(h.log()).toContain('no baseline written: the Pro sim was built from PRO_SIM_FIRMWARE')
+})
+
 it('and refuses unless every tier passed and wrote every results file', async () => {
   const before = { schema: 1, checks: { 'a/darwin/C1/ring.recall': 0.5 }, apps: { a: { claude: 50, chatgpt: null } } } as const
   writeBaseline(before)
@@ -337,6 +361,15 @@ it('a sim that did not build reaches the spec as PRO_SIM_GAP, and the report say
   expect(h.calls[0]!.env.PRO_SIM_GAP).toBe('no cc')
   expect(h.calls[0]!.env).not.toHaveProperty('PRO_SIM_BIN')
   expect(report().proSim).toEqual({ firmware: 'this checkout', commit: null, reason: 'no cc' })
+})
+
+it("a sim that did not build logs its build's output when the build gives it", async () => {
+  const sim = { reason: 'cc failed', detail: 'ui_tabs.c:12: error: expected \';\'', firmware: 'this checkout', commit: null } as const
+  const h = harness({ a: results('a', 1) }, { sim })
+  expect(await main(['--tier', 'a'], h.deps)).toBe(0)
+  expect(h.log()).toContain("ui_tabs.c:12: error: expected ';'")
+  // The report keeps the reason alone.
+  expect(report().proSim).toEqual({ firmware: 'this checkout', commit: null, reason: 'cc failed' })
 })
 
 it('tier B builds nothing', async () => {
