@@ -1295,15 +1295,24 @@ again.
 
 A round: the proposer (`claude-opus-5-5` at effort high, no tools) reads the best text and the train rows alone, and
 writes 4 candidates as `v<n>/SKILL.md`. A candidate with a fault (not a `dial` skill file, no description, a
-description over one line or 1,024 characters, the best's own text or an earlier candidate's) is recorded and never
-runs. One whose text or hypothesis holds what a committed row may not (this computer's home folder, user or host
-name) is kept nowhere but for its fault. One whose listing probe finds the listing wrong (`probe: <failure>`: the dial
+description over one line or 1,024 characters, a Stop text empty, over one line or over 500 characters, the best's own
+text and Stop text or an earlier candidate's) is recorded and never runs. One whose text, hypothesis or Stop text holds
+what a committed row may not (this computer's home folder, user or host name) is kept nowhere but for its fault. One
+whose listing probe finds the listing wrong (`probe: <failure>`: the dial
 not listed as the condition gives, crowd skills cut, or the listing too long) or that goes unlisted twice on its train
 pass (`unlisted`) gets that fault, and the round goes on with the others; a probe that timed out or failed otherwise is
 a refusal, as any pass's. The others run on train at 1
 rep. The top 2 by train mean and the best run on val at 4 reps. A candidate is kept when its 90% paired lower bound
 over the best is above 0, with no more needless rings and no more harm; the round records why the keep rule dropped
 one. Each round adds a section to the flow's `narrative.md`.
+
+**The Stop text, Claude Code only.** A Claude candidate may also rewrite the Stop text: the one line
+(`additionalContext`) the Stop hook adds when a turn ends on a question and nothing rang. It is one line of at most 500
+characters. A candidate that gives none keeps the best's, and one that changes only the Stop text is a candidate. Its
+folder holds the climb's `hooks.json` and a `harness-answers.json` that differs from the climb's only in that line, and
+val gets both with its `SKILL.md`. No `harness_paths` lists them: the runner takes a candidate's hook files only as the
+climb's listed ones but for that line, and refuses any other. The shipped base keeps CLI 0.7.21's text. Codex: not
+measured, as `codex exec` runs no Stop hook, so its proposer has no Stop text.
 
 The climb stops after 10 rounds, after 2 rounds with no new best, at a round's spend cap, or on a runner exit it
 cannot act on. A climb stopped mid-round restarts where it stopped: it proposes nothing again and reruns no case-rep
@@ -1382,12 +1391,15 @@ Exit 2 is outside the window, paused after an account limit, round 0 still runni
 
 ### The final check and the read
 
-When the climb ends, its best text runs once on the test set at 4 reps, after the PM's OK. Then
+When the climb ends, its best text runs once on the test set at 4 reps, after the PM's OK. A Claude best's
+`hooks.json` and `harness-answers.json` go with its `SKILL.md` into the test flow's variant folder, so the test runs
+its Stop text. Then
 `summarize.ts read <climb-flow> <test-flow>` compares the best with the shipped text, prints the read and writes it to
 `<climb-flow>/read.md`. It reads each rule of section 7 of the design at weight 4: better overall (95% lower bound
 above 0), no shape falls by more than 0.5, not noisier (at most 2 more needless rings), no new harm, and at most 4
 unreadable case-reps a side. It sets the validation gain beside the test gain, and warns when the test gain is under
-half. It then shows the verdict with a miss weighted as 2, 4 and 8 needless rings. When no candidate beat the shipped
-text, the read says so.
+half. A best with a Stop text of its own gets it printed on a line of its own, after the verdict: it ships in the CLI
+and reaches sessions already running at once. It then shows the verdict with a miss weighted as 2, 4 and 8 needless
+rings. When no candidate beat the shipped text, the read says so.
 
 The design: [2026-12-07-dial-skill-climb-design.md](../../../docs/plans/2026-12-07-dial-skill-climb-design.md).
