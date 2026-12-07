@@ -480,6 +480,9 @@ export class CommanderMirror {
           if (!st.playerTextContinues) {
             st.playerUpdate = ''
             st.playerUpdateCut = false
+            // A new block after a tool or a turn's end: joined with nothing between, a key that ended the last block
+            // glued to this one's first word and no shape matched it.
+            if (st.lastAssistantText) st.lastAssistantText += '\n\n'
           }
           st.playerTextContinues = true
           const reply = st.playerUpdate + e.payload.content
@@ -535,6 +538,9 @@ export class CommanderMirror {
         }
 
         case 'turn_ended':
+          // The reply's last word is whole, so it shows (replyLine), also while the end is held; a wrap-up after it is
+          // a new block.
+          st.playerTextContinues = false
           if (options?.replay) this.notifications.cancelled(sessionId)
           // A held end is stamped when the hold lets it go: that is when the person's answer is in.
           else if (!e.payload.aborted && !st.agents.some(holdsTurn)) this.notifications.ended(sessionId)
