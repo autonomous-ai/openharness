@@ -227,7 +227,8 @@ export class ProSimDial implements TierADial {
     // The one process tier A starts (refuseProcesses.ts): its spec refuses node:child_process, so the actual one is used.
     const { spawn } = await vi.importActual<typeof import('node:child_process')>('node:child_process')
     if (this.closing) return
-    const child = spawn(this.opts.bin, [], { stdio: ['pipe', 'pipe', 'pipe'] })
+    // PATH alone: a host's ASAN_OPTIONS or UBSAN_OPTIONS would change what the sim reports, and so the gate.
+    const child = spawn(this.opts.bin, [], { stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env.PATH } })
     this.child = child
     this.exited = new Promise((done) => {
       child.once('close', (code: number | null, signal: NodeJS.Signals | null) => {
