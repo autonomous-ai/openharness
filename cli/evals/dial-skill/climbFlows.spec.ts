@@ -31,7 +31,7 @@ describe('the climb bases', () => {
 })
 
 import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, relative } from 'node:path'
 import { CLIMB_FLOWS, climbSettings, climbStates, initFlow, readState, staticPart, writeClimb } from './lib/climbFlows.js'
@@ -127,7 +127,10 @@ describe('the climb flows', () => {
 
   it('git keeps the val flow and what is no measurement out, and takes the rest', () => {
     const ignored = (path: string): boolean => spawnSync('/usr/bin/git', ['check-ignore', '-q', '--no-index', path], { cwd: HERE }).status === 0
-    const out = ['report.html', 'state.json', 'trajectory/x.json', 'baseline/progress.txt', 'v1/private.jsonl', 'baseline/traces/x.json', 'val/_state.json', 'val/v1/results.jsonl']
+    const out = [
+      'report.html', 'state.json', 'trajectory/x.json', 'baseline/progress.txt', 'v1/private.jsonl', 'baseline/traces/x.json', 'val/_state.json',
+      'val/v1/results.jsonl', '_state.json.4242.tmp',
+    ]
     const kept = ['_state.json', 'metrics.md', 'narrative.md', 'baseline/results.jsonl', 'baseline/SKILL.md', 'hooks/hooks.json', 'v1/SKILL.md']
     for (const { flow } of CLIMB_FLOWS) {
       for (const path of out) expect(ignored(`${flow}/${path}`), `${flow}/${path}`).toBe(true)
@@ -149,6 +152,22 @@ describe('the climb flows', () => {
         }
         expect(read(flow, 'narrative.md').split('\n')[0], flow).toMatch(/^# Climb, /)
       }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('writeClimb writes through no file already at its temp name', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'climb-state-'))
+    try {
+      writeFileSync(join(dir, '_state.json'), `${JSON.stringify({ climb: { best: 'baseline' } }, null, 2)}\n`)
+      const outside = join(dir, 'outside.txt')
+      writeFileSync(outside, 'kept\n')
+      symlinkSync(outside, join(dir, `_state.json.${process.pid}.tmp`))
+
+      expect(() => writeClimb(dir, { best: 'v1' })).toThrow('EEXIST')
+      expect(readFileSync(outside, 'utf8')).toBe('kept\n')
+      expect(readState(dir)).toEqual({ climb: { best: 'baseline' } })
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
