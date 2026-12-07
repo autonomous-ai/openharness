@@ -1902,6 +1902,15 @@ export class CableSession {
           this.desiredFocus = agentId
           this.appFocusUnsent = false
           this.host.turned?.()
+          // A swipe onto an agent of another app is the round dial's focus: seen at once, and its pane shown inside the app
+          // at the rest, the app left where it is. Opened as a tap, a Pro swipe between Orca tabs raised Orca (Diego's Pro
+          // eval PR4, 2026-12-07). The Pro already shows the agent, so no focus goes back to it.
+          if (swipe && this.outsideHarness(agentId)) {
+            if (this.lacks(agentId, 'f')) this.host.markSeen?.(agentId, this.asItself)
+            else this.host.focus(agentId)
+            this.restOn(agentId)
+            return
+          }
         }
         // The round dial shows a tapped card's agent at once (#4764). With the record left on the agent before, the next
         // ring push moved the face back and the dial's scroll went to that agent's terminal (Diego 2026-12-06). A tap is

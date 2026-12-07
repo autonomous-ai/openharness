@@ -1386,47 +1386,6 @@ describe('the dial with no window: this computer\'s agents', () => {
       expect(openEnded).not.toHaveBeenCalled()
     })
 
-    // 2026-12-07, a Pro swipe between Orca tabs left no line: its open of another app's agent says what came of it, as the
-    // round dial's rest does, so a swipe the app refused is told apart from one that never reached it.
-    it('a swipe of another app\'s agent says what came of it; a tap says nothing', async () => {
-      const swiped = vi.fn()
-      const { host } = await setup({ swiped })
-      const answers = async (focus: HostSource['focus']) => {
-        host.setRegistry(new HostRegistry([host.harness, { ...outsideApp(true), focus }]))
-        await host.listAgentSnapshot()
-      }
-      const swipe = () => host.openAgent('o1', undefined, undefined, true)
-      await answers(async () => true)
-      await host.openAgent('o1')
-      expect(swiped).not.toHaveBeenCalled()
-      expect(await swipe()).toBeUndefined()
-      await answers(async () => false)
-      expect(await swipe()).toEqual({ ok: false, error: 'Ghostty did not open it.' })
-      await answers(async () => { throw new Error('gone') })
-      await expect(swipe()).rejects.toThrow('gone')
-      expect(swiped.mock.calls).toEqual([['ok'], ['failed'], ['failed']])
-    })
-
-    it('a swipe a later swipe replaced says superseded, and the later one its own', async () => {
-      const swiped = vi.fn()
-      const { host } = await setup({ swiped })
-      let land!: () => void
-      const landed = new Promise<void>((resolve) => { land = resolve })
-      const waits: HostSource = { ...outsideApp(true), focus: async (_agent, latest) => {
-        await landed
-        return latest() ? true : 'superseded'
-      } }
-      const other: HostSource = { id: 'claude-app', list: () => [observedAgent({ id: 'c1' })],
-        capabilities: () => ({ status: true, voice: false, focus: true, answer: false }), focus: async () => true }
-      host.setRegistry(new HostRegistry([host.harness, waits, other]))
-      await host.listAgentSnapshot()
-      const first = host.openAgent('o1', undefined, undefined, true)
-      expect(await host.openAgent('c1', undefined, undefined, true)).toBeUndefined()
-      land()
-      expect(await first).toBe('superseded')
-      expect(swiped.mock.calls).toEqual([['ok'], ['superseded']])
-    })
-
     // Swiping past an agent is only looking, as on the round dial: it starts no app.
     it('a swipe with no window starts no Desktop and counts nothing', async () => {
       const openEnded = vi.fn()
@@ -2410,20 +2369,6 @@ describe('the dial that shows one app at a time', () => {
           expect(await tapping).toBeUndefined()
           await vi.waitFor(() => expect(swiped).toHaveBeenCalledWith('opened'))
           await vi.waitFor(() => expect(appPickBrought).toHaveBeenCalledWith('ok'))
-          expect(focus).toHaveBeenCalledTimes(1)
-        })
-
-        // A Pro's swipe onto an agent a round dial's rest is opening (2026-12-07): one open, and each swipe says one line.
-        it('a Pro swipe while a rest\'s open of the same agent is reading joins it: one open, and each says its own line', async () => {
-          const { host, swiped, focus, read } = reading()
-          host.pickApp('tmux')
-          host.swipeEnded('b1', 'rest', { apps: true })
-          const swiping = host.openAgent('b1', undefined, undefined, true)
-          expect(focus).toHaveBeenCalledTimes(1)
-          read()
-          expect(await swiping).toBeUndefined()
-          await vi.waitFor(() => expect(swiped).toHaveBeenCalledTimes(2))
-          expect(swiped.mock.calls.map(([outcome]) => outcome).sort()).toEqual(['ok', 'opened'])
           expect(focus).toHaveBeenCalledTimes(1)
         })
 
