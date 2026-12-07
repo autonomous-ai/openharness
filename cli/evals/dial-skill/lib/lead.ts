@@ -145,6 +145,13 @@ export function verdictOf(self: Arm, lead: Arm): { verdict: Verdict; why: string
 
 const ARMS = [['self', 'mode 1'], ['lead', 'lead']] as const
 
+/** The `<agent>.<condition>` of every run an arm of a text holds: mode 1's parts, the lead's tasks. */
+function passesOf(flow: string, tasks: Scenario[], text: string, mode: 'self' | 'lead'): string[] {
+  const ids = new Set(tasks.flatMap((task) => mode === 'self' ? partsOf(task).map((part) => part.id) : [task.id]))
+  const runs = [...rowsOf(flow, text, 'results.jsonl'), ...rowsOf(flow, text, 'errors.jsonl')].filter((r) => ids.has(scenarioOf(r)))
+  return [...new Set(runs.map((r) => r.prompt_id.slice(scenarioOf(r).length + 1)))].sort()
+}
+
 /** The texts that have rows, in the summary's order: baseline, then v1, v2, … */
 function textsOf(flow: string): string[] {
   const rank = (v: string) => (v === 'baseline' ? 0 : Number(v.slice(1)))
@@ -161,10 +168,15 @@ const counts = (a: Arm) => [a.tasks, of(a.reached, a.need), of(a.needless, a.no_
 /** The counts of 5.6 for each text and arm that has rows, kind 5 aside, then by kind with kind 5, then section 7's verdict
  *  for each text that ran both arms: the shipped one, as mode 1 runs it alone. */
 export function leadTable(flow: string, tasks: Scenario[]): string {
-  const arms = textsOf(flow).flatMap((text) => ARMS.flatMap(([mode, name]) => {
+  const found = textsOf(flow).flatMap((text) => ARMS.flatMap(([mode, name]) => {
     const rows = taskRows(flow, tasks, text, mode)
-    return rows.length ? [{ text, mode, name, rows }] : []
+    return rows.length ? [{ text, mode, name, rows, passes: passesOf(flow, tasks, text, mode) }] : []
   }))
+  // One arm is one agent under one condition: rows of a stand-in pass or of another condition beside it would blend
+  // into counts no pass made.
+  const arms = found.filter((a) => a.passes.length <= 1)
+  const mixed = found.filter((a) => a.passes.length > 1)
+    .map(({ text, name, passes }) => `${text} ${name}: rows of more than one agent or condition (${passes.join(', ')}); not counted`)
   const totals = arms.map(({ text, name, rows }) => line([text, name, ...counts(armOf(rows))]))
   const kinds = arms.flatMap(({ text, name, rows }) => KINDS.flatMap((kind) => {
     const these = rows.filter((r) => r.kind === kind)
@@ -180,6 +192,6 @@ export function leadTable(flow: string, tasks: Scenario[]): string {
   return [
     line(['text', 'arm', ...COUNTS]), `|${'---|'.repeat(2 + COUNTS.length)}`, ...totals, '',
     line(['text', 'arm', 'kind', ...COUNTS]), `|${'---|'.repeat(3 + COUNTS.length)}`, ...kinds,
-    ...verdicts.length ? ['', ...verdicts] : [],
+    ...verdicts.length || mixed.length ? ['', ...verdicts, ...mixed] : [],
   ].join('\n')
 }
