@@ -68,12 +68,12 @@ const alike: Record<string, { engine: Engine; capture: string; options: string[]
       ['\u001b[38;5;153mTea\u001b[39m', `\u001b[38;5;153mTea ${KEY}\u001b[39m`],
       ['2.\u001b[39m Coffee', `2.\u001b[39m Tea ${OTHER_KEY}`],
     ]),
-    options: ['Tea [secret] (1)', 'Tea [secret] (2)'],
+    options: ['(1) Tea [secret]', '(2) Tea [secret]'],
   },
   Codex: {
     engine: 'codex',
     capture: edit(fixture('question-codex'), [['1. Red ', `1. Red ${KEY} `], ['2. Green ', `2. Red ${OTHER_KEY} `]]),
-    options: ['Red [secret] (1)', 'Red [secret] (2)'],
+    options: ['(1) Red [secret]', '(2) Red [secret]'],
   },
 }
 
@@ -122,6 +122,33 @@ describe('a pane question with a key in it', () => {
     expect(sendText).not.toHaveBeenCalled()
   })
 
+  it('answering the second of two long options that mask alike, cut to 80 bytes as the dial sends it, selects the second row', async () => {
+    const tail = 'with oat milk and no sugar, served hot in the tall blue mug by the window'
+    const capture = edit(fixture('question-single'), [
+      ['\u001b[38;5;153mTea\u001b[39m', `\u001b[38;5;153mTea ${KEY} ${tail}\u001b[39m`],
+      ['2.\u001b[39m Coffee', `2.\u001b[39m Tea ${OTHER_KEY} ${tail}`],
+    ])
+    const view = read('claude', capture)
+    const label = view.rows[1].label
+    expect(Buffer.byteLength(label)).toBeGreaterThan(80)
+    const { controller, apply, sendText } = answering('claude', [capture])
+    expect(await controller.answer({ agentId: 'agent',
+      answers: { [view.question]: Buffer.from(label).subarray(0, 80).toString() } })).toEqual({ ok: true })
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'select', row: view.rows[1] }))
+    expect(sendText).not.toHaveBeenCalled()
+  })
+
+  it('a permission whose command holds a key across the title\'s 160-character cut shows no part of it', () => {
+    const command = `curl -s https://api.example.com/v1/${'x'.repeat(88)}?key=${KEY}`
+    const capture = edit(fixture('permission-claude'), [
+      ['   curl -s https://api.coingecko.com/api/v3/simple/price?ids=bitcoin', `   ${command}`],
+    ])
+    expect(`Approve Bash command: ${command}`.indexOf(KEY)).toBeLessThan(159)
+    const view = read('claude', capture)
+    expect(leaks(view.question, KEY)).toBe(false)
+    expect(view.question).toBe('Approve Bash command: curl -s…')
+  })
+
   it.each(Object.entries(asked))('%s: the question a watcher announces holds [secret]', async (_name, { engine, capture }) => {
     vi.useFakeTimers()
     const current = { ...session(), engine }
@@ -162,8 +189,8 @@ describe('two tabbed questions that mask to the same words', () => {
   ].join('\n')
 
   it('reads each with its tab\'s place', () => {
-    expect(read('claude', tabbed(1, KEY)).question).toBe('Use [secret] for this step? (1)')
-    expect(read('claude', tabbed(2, OTHER_KEY)).question).toBe('Use [secret] for this step? (2)')
+    expect(read('claude', tabbed(1, KEY)).question).toBe('(1) Use [secret] for this step?')
+    expect(read('claude', tabbed(2, OTHER_KEY)).question).toBe('(2) Use [secret] for this step?')
   })
 
   it('are both answerable from a device, each in its own place', async () => {
@@ -176,7 +203,7 @@ describe('two tabbed questions that mask to the same words', () => {
       onQuestion: (_session, requestId, shaped) => { announced.push({ requestId, shaped: shaped[0] }) } })
     watcher.start(current.sessionId)
     await vi.advanceTimersByTimeAsync(1_500)
-    expect(announced.map(({ shaped }) => shaped.q)).toEqual(['Use [secret] for this step? (1)'])
+    expect(announced.map(({ shaped }) => shaped.q)).toEqual(['(1) Use [secret] for this step?'])
     expect(await controller.answer({ agentId: 'agent', requestId: announced[0].requestId,
       answers: { [announced[0].shaped.key]: 'Yes' } })).toEqual({ ok: true })
     expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '1', label: 'Yes' }) }))
@@ -185,7 +212,7 @@ describe('two tabbed questions that mask to the same words', () => {
     pane = () => tabbed(2, OTHER_KEY)
     await vi.advanceTimersByTimeAsync(1_500)
     watcher.stopAll()
-    expect(announced.map(({ shaped }) => shaped.q)).toEqual(['Use [secret] for this step? (1)', 'Use [secret] for this step? (2)'])
+    expect(announced.map(({ shaped }) => shaped.q)).toEqual(['(1) Use [secret] for this step?', '(2) Use [secret] for this step?'])
     expect(announced[1].requestId).not.toBe(announced[0].requestId)
     expect(await controller.answer({ agentId: 'agent', requestId: announced[1].requestId,
       answers: { [announced[1].shaped.key]: 'No' } })).toEqual({ ok: true })

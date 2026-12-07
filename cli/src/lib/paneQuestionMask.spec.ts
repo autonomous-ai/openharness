@@ -48,12 +48,12 @@ describe('maskPaneView', () => {
 
   it('two options that mask to the same words get their row numbers', () => {
     const view = maskPaneView(question([row('1', `Use ${KEY}`), row('2', `Use ${OTHER_KEY}`), row('3', 'No')]))
-    expect(labels(view)).toEqual(['Use [secret] (1)', 'Use [secret] (2)', 'No'])
+    expect(labels(view)).toEqual(['(1) Use [secret]', '(2) Use [secret]', 'No'])
   })
 
   it('options that differ only in case or a trailing dot after masking are numbered too', () => {
     const view = maskPaneView(question([row('1', `Use ${KEY}.`), row('2', `use ${OTHER_KEY}`)]))
-    expect(labels(view)).toEqual(['Use [secret]. (1)', 'use [secret] (2)'])
+    expect(labels(view)).toEqual(['(1) Use [secret].', '(2) use [secret]'])
   })
 
   it('two options the same before masking stay as they are', () => {
@@ -66,13 +66,13 @@ describe('maskPaneView', () => {
       typeRow: row('4', 'Type something.'),
     }))
     if (view?.kind !== 'question') throw new Error('not a question')
-    expect(labels(view)).toEqual(['Use [secret] (1)', 'Use [secret] (2)'])
+    expect(labels(view)).toEqual(['(1) Use [secret]', '(2) Use [secret]'])
     expect(view.typeRow?.label).toBe('Type something.')
   })
 
   it('a question whose words hold a key gains its tab\'s place', () => {
     const view = maskPaneView(question([row('1', 'Yes')], { question: `Use ${KEY}?` }), 2)
-    expect(view?.kind === 'question' && view.question).toBe('Use [secret]? (2)')
+    expect(view?.kind === 'question' && view.question).toBe('(2) Use [secret]?')
   })
 
   it('a question with no key, or with no tab, gains no place', () => {
