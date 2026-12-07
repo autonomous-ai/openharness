@@ -114,9 +114,11 @@ type Moved = { results: Row[]; errors: Row[]; moved: number }
 
 /** A scenario's rows leave results.jsonl, so the runner, which resumes on it, runs its cases again. They join
  *  errors.jsonl rather than vanish: each was billed, and the flow's spend, which the runner's cap reads, must still count
- *  it. */
-export function supersede(results: Row[], errors: Row[], scenario: string): Moved {
-  return supersedeRows(results, errors, results.filter((row) => (row.meta as Row | undefined)?.scenario === scenario))
+ *  it. With a rep, only that rep's row moves: a lead may already have read the other reps' answers, and a rerun of them
+ *  would change what it read. */
+export function supersede(results: Row[], errors: Row[], scenario: string, rep?: number): Moved {
+  return supersedeRows(results, errors, results.filter((row) =>
+    (row.meta as Row | undefined)?.scenario === scenario && (rep === undefined || row.rep === rep)))
 }
 
 /** Moves the given rows as supersede does, each error row with what `mark` adds to it. */
@@ -365,10 +367,11 @@ export function scrubFlow(flow: string, who: Who): { read: string[]; faults: str
   }
 }
 
-/** Supersedes a scenario's rows in one variant (see supersede); the number moved, none written when it is 0. */
-export function supersedeFlow(flow: string, variant: string, scenario: string): number {
+/** Supersedes a scenario's rows, or its one rep's, in one variant (see supersede); the number moved, none written when it
+ *  is 0. */
+export function supersedeFlow(flow: string, variant: string, scenario: string, rep?: number): number {
   const next = supersede(readRows(flow, `${variant}/results.jsonl`) ?? [], readRows(flow, `${variant}/errors.jsonl`) ?? [],
-    scenario)
+    scenario, rep)
   if (next.moved) writeMoved(flow, variant, next)
   return next.moved
 }

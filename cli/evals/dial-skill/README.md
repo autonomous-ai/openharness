@@ -212,6 +212,12 @@ counted in spend:
 npx tsx evals/dial-skill/flow-rows.ts supersede evals/dial-skill/flow baseline <scenario>
 ```
 
+To rerun one rep alone, add `--rep <n>`: when a lead has already read the other reps' answers, those must stay as read.
+
+```sh
+npx tsx evals/dial-skill/flow-rows.ts supersede evals/dial-skill/flow baseline <scenario> --rep <n>
+```
+
 Then the tables and the report:
 
 ```sh
