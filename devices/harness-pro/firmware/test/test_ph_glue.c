@@ -1968,6 +1968,36 @@ static void full_roster_keeps_what_the_list_names(void) {
     CHECK(U.model.agent_count == POD_AGENTS_MAX);
 }
 
+// On a full roster an app's room keeps the list's order: a split's new agent between held ones stays where the ring puts
+// it (it used to land last, as the agents the roster held were sent before it).
+static void full_roster_room_keeps_the_list_order(void) {
+    static char ids[POD_AGENTS_MAX + 1][8];
+    pod_roster_row_t rows[POD_AGENTS_MAX];
+    fresh_apps();
+    pod_ui_apps(&U, APPS3, 3, "codex", 0);
+    snprintf(ids[POD_AGENTS_MAX], 8, "n0");
+    for (int i = 0; i < POD_AGENTS_MAX; i++) {
+        snprintf(ids[i], 8, "r%d", i);
+        rows[i] = (pod_roster_row_t){ids[i], ids[i], "codex", "mac", "codex", 0};
+    }
+    pod_ui_roster(&U, rows, POD_AGENTS_MAX);
+    CHECK(U.model.agent_count == POD_AGENTS_MAX);
+    // [r0, r1, r2, …, r31] -> [r1, n0, r0, r2, …, r30]: a new agent between held ones, and r31 leaves
+    const char *next[POD_AGENTS_MAX] = {ids[1], ids[POD_AGENTS_MAX], ids[0]};
+    for (int i = 3; i < POD_AGENTS_MAX; i++) next[i] = ids[i - 1];
+    char want[POD_AGENTS_MAX * 8] = "";
+    for (int i = 0; i < POD_AGENTS_MAX; i++) {
+        rows[i] = (pod_roster_row_t){next[i], next[i], "codex", "mac", "codex", 0};
+        snprintf(want + strlen(want), sizeof want - strlen(want), "%s%s", i ? " " : "", next[i]);
+    }
+    pod_ui_roster(&U, rows, POD_AGENTS_MAX);
+    const pod_agent_t *l[POD_AGENTS_MAX];
+    const int n = pod_app_agents(&U.model, "codex", l, POD_AGENTS_MAX);
+    char room[POD_AGENTS_MAX * 8] = "";
+    for (int i = 0; i < n; i++) snprintf(room + strlen(room), sizeof room - strlen(room), "%s%s", i ? " " : "", l[i]->id);
+    CHECK(!strcmp(room, want));
+}
+
 static void apps_switch_off_turns_home_to_tabs(void) {
     fresh_apps();
     U.model.selected = 0;   // the first tab, not the last one the clamp from the app pages would reach anyway
@@ -3156,6 +3186,7 @@ int main(void) {
     link_drop_ends_the_wait_and_the_ring();
     roster_rows_carry_host_and_caps();
     full_roster_keeps_what_the_list_names();
+    full_roster_room_keeps_the_list_order();
     apps_switch_off_turns_home_to_tabs();
     take_and_guards();
     front_app_moves_the_room();
