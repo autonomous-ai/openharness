@@ -105,6 +105,14 @@ describe("the proposer's handoff", () => {
     expect(out).not.toContain('RUN tr-e rep 1')
   })
 
+  it("shows a Claude best's Stop text beside its text, and no Stop text when it has none", () => {
+    const scenarios = world()
+    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, stopText: 'STOP-TEXT', trainIds: TRAIN, scenarios })
+
+    expect(out.startsWith(`${block('CURRENT TEXT', BEST_TEXT)}\n\n${block('CURRENT STOP TEXT', 'STOP-TEXT')}\n\nCOUNTS PER SHAPE:`)).toBe(true)
+    expect(handoff(scenarios)).not.toContain('STOP TEXT')
+  })
+
   it('heads each run with its case and names its ring flags, ordered by scenario id, then rep', () => {
     const out = handoff()
 
