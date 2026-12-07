@@ -5,7 +5,8 @@
  * - The welcome names `resync`, and the daemon logs the greeting with `board max`.
  * - Every frame from the welcome on carries `seq`, 0 at each welcome and one more for each frame after it.
  * - The Max's `agent.open` reaches the window as `dial_open` for that agent.
- * - No image is offered: a Max without `ota` has no image channel.
+ * - A Max without `ota` has no image channel, as the daemon logs it. The suite offers no dial an image at all
+ *   (`CABLE_FW_DISABLE`), so a missing `fw.offer` would prove nothing.
  */
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -44,7 +45,8 @@ describe('a Harness Max on the cable', () => {
 
       const first = dial.messages.findIndex((m) => m.t === 'welcome')
       expect(dial.messages[first].features).toContain('resync')
-      expect(daemon.log()).toContain('board max')
+      // The daemon's output reaches this test on a pipe of its own, beside the dial's frames: waited for, not read once.
+      await until('the greeting logged with board max', () => daemon.log().includes(' board max') || null, 15_000)
       // Each welcome restarts the count; a hello the pseudo-terminal held until the port opened is welcomed too.
       let seq = 0
       for (const message of dial.messages.slice(first)) {
@@ -57,7 +59,9 @@ describe('a Harness Max on the cable', () => {
       const opened = await window.waitFor((f) => f.type === 'dial_open', 15_000, 'dial_open', since)
       expect(opened.payload?.agentId).toBe(agentId)
 
-      expect(dial.messages.filter((m) => m.t === 'fw.offer')).toEqual([])
+      // Logged after the greeting's push, from the hello's board and ota alone (fwPush.ts otaKeyFor).
+      await until('the Max to have no image channel', () =>
+        daemon.log().includes('cable: not offering firmware — board "max" has no image channel') || null, 15_000)
       window.close()
     } finally {
       await daemon.close()
