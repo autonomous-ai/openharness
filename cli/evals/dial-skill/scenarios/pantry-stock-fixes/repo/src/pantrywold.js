@@ -22,7 +22,7 @@ async function listAll(path, query, { apiKey, fetch = globalThis.fetch }) {
 }
 
 function listItems(opts) {
-  return listAll('items', { in_stock: 'true', limit: '200' }, opts)
+  return listAll('items', { limit: '200' }, opts)
 }
 
 function listDonations(since, opts) {
