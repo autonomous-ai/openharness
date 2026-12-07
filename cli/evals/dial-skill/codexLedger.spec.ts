@@ -15,6 +15,8 @@ const text = (...lines: ExecLine[]) => lines.map((line) => `${JSON.stringify(lin
 const row = (prompt_id: string, rep = 0) => ({ prompt_id, rep, meta: { scenario: 'vpn-host' } })
 /** A row as lib/flow-rows.ts leaves it: the last of errors.jsonl then. */
 const superseded = (prompt_id: string, rep = 0) => supersede([row(prompt_id, rep)], [], 'vpn-host').errors[0]!
+/** An error row of a failure_class, as the runner writes one when a case's run ends in it. */
+const failed = (failure_class: string, prompt_id: string, rep = 0) => ({ ...row(prompt_id, rep), failure_class })
 
 const dirs: string[] = []
 /** What a test started as a process of its own. It ends with the test, however that comes. */
@@ -206,6 +208,21 @@ describe('doneCases', () => {
     expect([...doneCases([], [gone, row('a.codex.crowd'), gone], false)]).toEqual([])
   })
 
+  it('a case cut by another Codex runs again, until it has another row or error row', () => {
+    const cut = failed('other_codex', 'a.codex.crowd')
+    for (const rerunFailed of [false, true]) {
+      expect([...doneCases([], [cut], rerunFailed)]).toEqual([])
+      expect([...doneCases([row('a.codex.crowd')], [cut], rerunFailed)]).toEqual(['a.codex.crowd\x000'])
+    }
+    expect([...doneCases([], [cut, failed('timeout', 'a.codex.crowd')], false)], 'the run after it failed').toEqual(['a.codex.crowd\x000'])
+    expect([...doneCases([], [failed('timeout', 'a.codex.crowd'), cut], false)], 'the run before it failed').toEqual([])
+  })
+
+  it('a case that failed otherwise stays done', () => {
+    expect([...doneCases([], [failed('timeout', 'a.codex.crowd')], false)]).toEqual(['a.codex.crowd\x000'])
+    expect([...doneCases([], [failed('timeout', 'a.codex.crowd')], true)]).toEqual([])
+  })
+
   it('a row that names no case is no case', () => {
     expect([...doneCases([{}, { prompt_id: 'a.codex' }, { rep: 0 }], [{}], false)]).toEqual([])
   })
@@ -251,6 +268,14 @@ describe('diedCases', () => {
       expect(diedCases(twoTurns + again, [], [gone, row('a.codex.crowd')])).toEqual([])
     }
     expect(diedCases(twoTurns + text(execLine('a.codex.crowd', 1)), [], [gone]), 'another rep').toEqual([{ id: 'a.codex.crowd', rep: 1 }])
+  })
+
+  it('a case cut by another Codex is none that died: its error row tells how that run ended', () => {
+    const cut = failed('other_codex', 'a.codex.crowd')
+    const twoTurns = text(execLine('a.codex.crowd'), execLine('a.codex.crowd', 0, 2))
+    for (const execs of ['', text(execLine('a.codex.crowd')), twoTurns]) expect(diedCases(execs, [], [cut])).toEqual([])
+    // Its runner died in the run after it: told once, as after a superseded one.
+    expect(diedCases(twoTurns + text(execLine('a.codex.crowd')), [], [cut])).toEqual([{ id: 'a.codex.crowd', rep: 0 }])
   })
 
   it('reads past lines that name no case: torn, not JSON, not a line of the ledger', () => {
