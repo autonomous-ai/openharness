@@ -180,3 +180,4 @@ python3 "$here/test_app_icons.py"
 python3 "$here/test_pro_voice_gate.py"
 # The recorder under it, with its real capture and sender threads: one voice.abort per discard, in order.
 python3 "$here/test_pro_recorder.py"
+bash "$here/test_pro_sim.sh"   # the Pro sim: the firmware for the host, driven over JSON lines as the dial eval drives it
