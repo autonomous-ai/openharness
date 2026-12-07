@@ -1747,7 +1747,8 @@ static void link_hint(void)
 }
 
 // The Pro's own re-plug (replug_tick) and a misread of the bus take the host away for under 300 ms: the line on the glass stays
-// through it, as the link does, and never flashes "Check the USB cable.". The host back is an arrival: 5 s for its welcome.
+// through it, as the link does, and never flashes "Check the USB cable.". The host back is the same host, not an arrival: its 5 s
+// for a welcome are long gone, so the line does not blank for another 5 s after every re-plug either.
 static void link_hint_rides_a_blip(void)
 {
     if (pro_cable_connected()) end_session();
@@ -1761,8 +1762,17 @@ static void link_hint_rides_a_blip(void)
     host_tick(false, 199);
     CHECK(hint_now == POD_HINT_OPEN_APP && hint_calls == calls);
     host_tick(true, 100);    // enumerated again
+    CHECK(hint_now == POD_HINT_OPEN_APP && hint_calls == calls);
+    // A blip inside a real arrival's 5 s does not restart them: the line comes 5 s after the arrival.
+    host_tick(false, 1000);
+    host_tick(false, 300);
+    host_tick(true, 1000);   // a real arrival
     CHECK(hint_now == POD_HINT_NONE);
-    host_tick(true, 5000);
+    host_tick(true, 3000);
+    host_tick(false, 100);
+    host_tick(true, 100);
+    CHECK(hint_now == POD_HINT_NONE);
+    host_tick(true, 1800);   // 5 s after the arrival
     CHECK(hint_now == POD_HINT_OPEN_APP);
     host_tick(false, 100);   // a real unplug: the line names the cable once the host has been gone 300 ms
     host_tick(false, 299);
