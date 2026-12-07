@@ -19,6 +19,8 @@ typedef struct {
     char tab_id[SWARM_ID_MAX];   // the tab's swarm id, or the app id of an app's ring; empty for the Recent list
     char agent[ID_MAX];
     int16_t scroll;        // the first row shown (the Tabs grid's rows of covers, a tab's agents, a recap's lines)
+    int8_t at;             // agent frames: the agent's index in the frame's list as last seen, so an app's room whose
+                           // agent leaves (Orca swaps a chat's id) moves to the agent now at that place (pod_nav_sync)
 } pod_frame_t;
 
 // The Needs you card screen: drawn over the stack, which stays as it was under it. The glue owns it; the nav only keeps it.
@@ -87,8 +89,10 @@ void pod_nav_init(pod_nav_t *);
 // One effect per call. PREV/NEXT also emit AGENT_OPEN for the neighbour, marked swipe (except from TALK, which emits
 // the ABORT).
 pod_out_t pod_nav_act(pod_nav_t *, pod_model_t *, pod_action_t, int arg, uint32_t now_ms);
-// Call after a model change: pops frames whose agent or tab is gone. Returns VOICE_ABORT (with the agent) when
-// it pops a TALK frame, else NONE. (Deviation from the plan's void return.)
+// Call after a model change: pops frames whose agent or tab is gone. An app's room whose agent left moves instead to
+// the agent at its place (clamped to the room's last), with no AGENT_OPEN, as the round dial does; only an empty room
+// goes Home. Returns VOICE_ABORT (with the agent) when it pops or moves a TALK frame, else NONE. (Deviation from the
+// plan's void return.)
 pod_out_t pod_nav_sync(pod_nav_t *, pod_model_t *);
 // Just the Agent <-> Recap flips of pod_nav_sync (the clock moving can cause the first without a feed): no pops, no
 // effects, the stack depth untouched. Recap -> Agent when the open agent starts working or asking.

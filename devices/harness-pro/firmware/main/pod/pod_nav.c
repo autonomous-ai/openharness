@@ -84,7 +84,7 @@ static bool is_agent_view(pod_view_t v) { return v == POD_V_AGENT || v == POD_V_
 // The list a frame's agent steps through. For an agent frame in the Recent tab it is the Recent agents of the open
 // agent's app (its host), so a swipe never leaves the app being viewed; the open agent stays in the list (at the end,
 // if it has dropped out of the newest 8) even after it falls off, so the user is not thrown out of it.
-// An app's ring keeps nobody: a room whose agent leaves it closes.
+// An app's ring keeps nobody: a room whose agent leaves it moves to the agent at its place (pod_nav_sync).
 static int frame_list(const pod_model_t *m, const pod_frame_t *f, const pod_agent_t *out[], int max) {
     if (f->tab == POD_TAB_APP) return pod_app_agents(m, f->tab_id, out, max);
     int n = tab_list(m, f->tab, out, max);
@@ -100,6 +100,16 @@ static int frame_list(const pod_model_t *m, const pod_frame_t *f, const pod_agen
     }
     if (!in && k < max) out[k++] = a;
     return k;
+}
+
+// An agent frame given a new agent records its place in the frame's list (pod_frame_t.at), so a model change that
+// drops the agent before the next sync still finds where it stood.
+static void seat(const pod_model_t *m, pod_frame_t *f)
+{
+    const pod_agent_t *l[POD_AGENTS_MAX];
+    const int cnt = frame_list(m, f, l, POD_AGENTS_MAX);
+    f->at = 0;
+    for (int i = 0; i < cnt; i++) if (!strcmp(l[i]->id, f->agent)) { f->at = (int8_t)i; break; }
 }
 
 void pod_nav_init(pod_nav_t *n) {
@@ -172,6 +182,7 @@ static pod_out_t step(pod_nav_t *n, pod_model_t *m, int dir) {
     f->tab = tab;
     memcpy(f->tab_id, tab_id, sizeof tab_id);
     set_id(f->agent, to->id);
+    seat(m, f);
     if (!talking) {
         o = out_fx(POD_FX_AGENT_OPEN, to->id);
         o.swipe = true;
@@ -203,6 +214,7 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
         af = t;
         af.view = view_for(m, l[0]);
         set_id(af.agent, l[0]->id);
+        seat(m, &af);
         push(n, &t);
         push(n, &af);
         opened(n, m, af.agent);
@@ -218,6 +230,7 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
         t.tab = f->tab;
         memcpy(t.tab_id, f->tab_id, sizeof t.tab_id);
         set_id(t.agent, l[arg]->id);
+        seat(m, &t);
         if (push(n, &t)) { opened(n, m, t.agent); return out_fx(POD_FX_AGENT_OPEN, t.agent); }
         break;
     }
@@ -242,6 +255,7 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
         t.view = st != POD_WORKING && st != POD_ASKING && st != POD_OFFLINE ? POD_V_RECAP : view_for(m, ag);   // an entry is a finished or failed run, told by the recap
         set_tab(&t, m, list_of(m, id));   // the agent's own list, so a sideways swipe stays among its tab-mates
         set_id(t.agent, id);
+        seat(m, &t);
         if (n->depth >= 4) { n->stack[1] = *f; n->depth = 2; }   // the stack is full: drop what the Inbox was opened over
         if (push(n, &t)) {
             opened(n, m, id);
@@ -422,6 +436,8 @@ pod_out_t pod_nav_sync(pod_nav_t *n, pod_model_t *m) {
         else if (n->work_page >= pages) n->work_page = (uint8_t)(pages > 0 ? pages - 1 : 0);
     }
     uint8_t keep = n->depth;
+    const pod_agent_t *to = NULL;   // an app's room whose agent left: the agent now at its place
+    int8_t to_at = 0;
     for (uint8_t i = 1; i < n->depth; i++) {
         pod_frame_t *f = &n->stack[i];
         if (f->tab != POD_TAB_RECENT && f->tab != POD_TAB_APP) {   // an app's ring is no tab: its agent alone keeps it
@@ -437,17 +453,34 @@ pod_out_t pod_nav_sync(pod_nav_t *n, pod_model_t *m) {
         if (f->view == POD_V_TAB || f->view == POD_V_INBOX) continue;
         const pod_agent_t *l[POD_AGENTS_MAX];
         int cnt = frame_list(m, f, l, POD_AGENTS_MAX);
-        bool found = false;
-        for (int k = 0; k < cnt; k++) if (!strcmp(l[k]->id, f->agent)) { found = true; break; }
-        if (!found) { keep = i > 1 ? (uint8_t)(i) : 1; break; }
+        int k = 0;
+        while (k < cnt && strcmp(l[k]->id, f->agent)) k++;
+        if (k < cnt) { f->at = (int8_t)k; continue; }
+        // An app's room with agents left stays, on the agent at the same place (the round dial's rule): Orca swaps a
+        // chat's id when Claude Code starts in it, and the chat is still there. The frames above it go.
+        if (f->tab == POD_TAB_APP && cnt > 0) {
+            to_at = (int8_t)(f->at < cnt ? f->at : cnt - 1);
+            to = l[to_at];
+            keep = (uint8_t)(i + 1);
+            break;
+        }
+        keep = i > 1 ? (uint8_t)(i) : 1;
+        break;
     }
     pod_out_t o = out_none();
     const uint8_t was = n->depth;
-    if (keep < n->depth) {
+    if (keep < n->depth || to) {
         const pod_frame_t *gone = &n->stack[n->depth - 1];
         if (gone->view == POD_V_TALK) o = out_fx(POD_FX_VOICE_ABORT, gone->agent);
         n->sending = false;
         n->depth = keep;
+    }
+    if (to) {   // opened as any agent is, but with no AGENT_OPEN: a rest on an Orca chat would activate its worktree
+        pod_frame_t *f = &n->stack[keep - 1];
+        f->view = view_for(m, to);
+        set_id(f->agent, to->id);
+        f->scroll = 0;
+        f->at = to_at;
     }
     // The TAB frame is never shown: an agent popped from under it (or a tab closed) lands on Home.
     if (n->depth > 1 && n->stack[n->depth - 1].view == POD_V_TAB) n->depth = 1;
@@ -487,6 +520,7 @@ bool pod_nav_follow(pod_nav_t *n, pod_model_t *m, const char *agent_id, uint32_t
     af.view = view_for(m, a);
     af.scroll = 0;
     set_id(af.agent, a->id);
+    seat(m, &af);
     n->stack[0] = tabs; n->stack[1] = tf; n->stack[2] = af;
     n->depth = 3;
     n->sending = false;
@@ -536,6 +570,7 @@ bool pod_nav_follow_tab(pod_nav_t *n, pod_model_t *m) {
     af = tf;
     af.view = view_for(m, l[0]);
     set_id(af.agent, l[0]->id);
+    seat(m, &af);
     n->stack[0] = tabs; n->stack[1] = tf; n->stack[2] = af;
     n->depth = 3;
     n->sending = false;
@@ -558,6 +593,7 @@ bool pod_nav_open_app(pod_nav_t *n, pod_model_t *m, const char *app_id) {
     af = tf;
     af.view = view_for(m, l[0]);
     set_id(af.agent, l[0]->id);
+    seat(m, &af);
     n->stack[0] = tabs; n->stack[1] = tf; n->stack[2] = af;
     n->depth = 3;
     n->sending = false;
