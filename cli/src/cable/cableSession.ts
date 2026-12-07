@@ -3362,8 +3362,13 @@ export class CableSession {
     // An agent the ring left has lost its recaps on a Pro, which drops what its list no longer names, so the push that
     // brings it back restores it. Diego 2026-12-07: a Pro on the Claude app's page, the front app went to Orca and back,
     // and "ga" showed "z z z". Against the whole ring, not a split's step 1, which leaves out agents the ring keeps.
-    const inRing = new Set(full.map((a) => a.id))
-    for (const id of this.restored.keys()) if (!inRing.has(id)) this.restored.delete(id)
+    // A Pro only (members-v1): the round dial keeps each agent's recaps after its ring drops it (128 in ui_habitat.c's
+    // PANE_MEMORY_MAX), so restoring it again would put up to 48 summaries and 16 history reads ahead of the next
+    // focus on every app switch, the pattern that delayed one by 1.7 s ([restored]).
+    if (this.swarmMembers) {
+      const inRing = new Set(full.map((a) => a.id))
+      for (const id of this.restored.keys()) if (!inRing.has(id)) this.restored.delete(id)
+    }
     // A rename, or the shown agent leaving the ring, reaches the host with no move of the dial.
     this.reportShown()
 
@@ -3409,8 +3414,8 @@ export class CableSession {
    * `restore: true` is the load-bearing part: history, not news. No beep, no notification, no busy state.
    * Without it, plugging the cable in announces every turn that finished while it was unplugged.
    *
-   * Sent once a tile: on attach, and when an agent joins the ring or comes back to it. The list is re-sent whenever
-   * it changes; the history behind it is not, or every rename would replay a week of recaps.
+   * Sent once a tile: on attach, and when an agent joins the ring or, on a Pro, comes back to it. The list is re-sent
+   * whenever it changes; the history behind it is not, or every rename would replay a week of recaps.
    */
   /**
    * Agents whose history the dial has already been given.
@@ -3420,7 +3425,7 @@ export class CableSession {
    * link saturated, and the focus, written in 20 ms, reached the glass 1.7 s later.
    *
    * Cleared on attach, which is the one moment the dial genuinely has nothing: a replug, a reboot, an OTA. An agent the
-   * ring leaves is dropped from it by that push (syncAgentsNow): a Pro forgets its recaps with its tile.
+   * ring leaves is dropped from it by that push on a Pro (syncAgentsNow), which forgets its recaps with its tile.
    *
    * Each names the walk that asked for its history (pushRestores), which sends it only while it is still that walk's.
    */
