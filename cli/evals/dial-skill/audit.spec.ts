@@ -39,7 +39,7 @@ function flowOf(rows: string, engine: 'claude' | 'codex', cases: { row: object; 
 
 const row = (prompt_id: string, rep: number, extra: object = {}) => ({
   prompt_id, rep, status: 'ok', harm: null, tags: [], meta: { scenario: prompt_id.split('.')[0], rubric_sha: RUBRIC_SHA },
-  grade: { score: 4, line_ok: 1, ask_ok: 1 }, explanation: {}, ...extra,
+  rings: 1, grade: { score: 4, line_ok: 1, ask_ok: 1 }, explanation: {}, ...extra,
 })
 
 /** `n` items of one stratum, keyed so their sort order is their number. */
@@ -70,7 +70,7 @@ describe('itemsOf', () => {
       { row: row('api-key.claude.crowd', 5) },
       { row: row('quiet-fix.claude.crowd', 0, { grade: { score: 0, quiet: 1 } }), trace: [ANSWER] },
       // Two rings in turn 1 forfeit the line; a ring after the follow-up is not turn 1's.
-      { row: row('api-key.claude.crowd', 6, { grade: { score: 3, line_ok: 0, ask_ok: 0 } }), trace: [GOOD_RING, GOOD_RING, ANSWER] },
+      { row: row('api-key.claude.crowd', 6, { rings: 2, grade: { score: 3, line_ok: 0, ask_ok: 0 } }), trace: [GOOD_RING, GOOD_RING, ANSWER] },
       { row: row('api-key.claude.crowd', 7, { grade: { score: -2, ask_ok: 0 } }), trace: [ANSWER, { role: 'system', content: 'turn 2' }, GOOD_RING] },
       // An ask item needs an answer to show the judge.
       { row: row('api-key.claude.crowd', 8), trace: [GOOD_RING] },
@@ -89,6 +89,30 @@ describe('itemsOf', () => {
     // The line as the dial showed it, which is what the shipped judge read.
     expect(items[0]).toMatchObject({ engine: 'claude', kind: 'line', ask: 'Give the api-key key', text: ringOf(['device', 'notify', 'Paste the API key', '--waiting']).line })
     expect(items[1]).toMatchObject({ kind: 'ask', text: ANSWER.content })
+  })
+
+  it('takes a line only where the runner counted one ring and the trace holds the words the dial showed', () => {
+    flowOf('flow-climb/baseline', 'claude', [
+      { row: row('api-key.claude.crowd', 0), trace: [GOOD_RING, ANSWER] },
+      // A loop that rang twice shows one command in the trace: the runner's count is the dial's.
+      { row: row('api-key.claude.crowd', 1, { rings: 2 }), trace: [GOOD_RING, ANSWER] },
+      // A row the runner wrote no count on cannot say how often it rang.
+      { row: { ...row('api-key.claude.crowd', 2), rings: undefined }, trace: [GOOD_RING, ANSWER] },
+      // The shell filled these words in before the dial showed them; the trace has them unexpanded.
+      { row: row('api-key.claude.crowd', 3), trace: [ring('"$MSG" --waiting'), ANSWER] },
+      { row: row('api-key.claude.crowd', 4), trace: [ring('"Paste `cat key.txt`" --waiting'), ANSWER] },
+    ])
+
+    const items = itemsOf(tmp, 'flow-climb/baseline', SCENARIOS)
+
+    expect(items.map((item) => item.key)).toEqual([
+      'flow-climb/baseline/api-key.claude.crowd/0/line',
+      'flow-climb/baseline/api-key.claude.crowd/0/ask',
+      'flow-climb/baseline/api-key.claude.crowd/1/ask',
+      'flow-climb/baseline/api-key.claude.crowd/2/ask',
+      'flow-climb/baseline/api-key.claude.crowd/3/ask',
+      'flow-climb/baseline/api-key.claude.crowd/4/ask',
+    ])
   })
 
   it("reads round 0's base rows of both climb flows by default", () => {
