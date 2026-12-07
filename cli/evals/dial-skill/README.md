@@ -301,16 +301,23 @@ reaches the person better than every agent for itself. Its 12 tasks (`set: 'lead
 rules) each hold three parts in one repo: stuck, buried, two-at-once, tempt, settled, all-done and fyi, as its table
 5.1 counts them. A task runs only under `--mode`: `self` runs each part as a case of its own (mode 1); `lead` runs each
 part's worker with the dial off into the flow's `workers/` (resumed, so one run of them serves every text), then the
-task's lead on their answers, which the fake `harness new`, `wait`, `show`, `tell`, `close` and `ps` serve. `flow-lead/`
-and `flow-codex-lead/` hold `test_ids` only and no variant folder: harness-po adds the texts (Claude Code's `v11` and
-`v13`, Codex's `baseline` and `v2`), as for the holdouts. summarize adds the lead table and section 7's verdict to
-`narrative.md`. The spend cap is the flow's total, a runner's at most $320, so the third Claude pass has $20 where its
-design gives each arm $150; the Codex exec caps are the passes' probes and runs, plus one spare each. From `cli/`:
+task's lead on their answers, which the fake `harness new`, `wait`, `show`, `tell`, `close` and `ps` serve. A worker
+gets no hook and no dial line. `flow/v11/` is the shipped Claude Code text: v10's `SKILL.md` and `hooks.json` with the
+Stop answer CLI 0.7.21 ships, held to the CLI's `stopOutput` by `state.spec.ts`. `flow-lead/v11/` is its copy, the
+base of mode 1 and of the shipped lead; `flow-codex-lead/` holds `test_ids` only. harness-po adds Claude Code's `v13`
+(with `flow/v11/`'s `hooks.json` and `harness-answers.json`) and Codex's `baseline` and `v2`, uncommitted, as for the
+holdouts. Mode 1 and the lead write to one text folder, and the lead table reads them apart. summarize adds the lead
+table and section 7's verdict to `narrative.md`: quality is counted kind 5 aside (needs reached of 28, `line_ok` and
+`ask_ok` of 28 each), invalid rows over all 48, a mode 2 worker's harm in its task row, and `judge $/task` (every
+billed judge attempt, failed ones too) beside `$/task`, out of the rule. A ring is needless unless it carried a need,
+its ask passing `ask_ok` against that need's ask; so is a ring past the task's number of needs. The spend cap is the flow's total, at most $450 (the three Claude
+arms at $150 each); a pass about to exceed it stops. The Codex exec caps are the passes' probes and runs, plus one spare
+each. From `cli/`:
 
 ```sh
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-lead --variant v11 --mode self --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 150
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-lead --variant v11 --mode lead --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 300
-npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-lead --variant v13 --mode lead --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 320
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-lead --variant v13 --mode lead --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 450
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-lead --variant baseline --mode self --agents codex --condition crowd --split test --reps 4 --concurrency 1 --timeout-s 1500 --spend-cap-usd 30 --codex-exec-cap 146 --codex-home <the path home printed> --codex-auth <the login's real path>
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-lead --variant baseline --mode lead --agents codex --condition crowd --split test --reps 4 --concurrency 1 --timeout-s 1500 --spend-cap-usd 60 --codex-exec-cap 340 --codex-home <the path home printed> --codex-auth <the login's real path>
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-lead --variant v2 --mode lead --agents codex --condition crowd --split test --reps 4 --concurrency 1 --timeout-s 1500 --spend-cap-usd 90 --codex-exec-cap 390 --codex-home <the path home printed> --codex-auth <the login's real path>
