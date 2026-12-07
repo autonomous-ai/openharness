@@ -11288,6 +11288,40 @@ describe('the app filter', () => {
           expect(restores(port)).toEqual(['g1', 'g2', 'g3', 'g4'])
         } finally { await session.stop() }
       })
+
+      it('are restored once when it leaves and comes back while its read is out', async () => {
+        let release!: () => void
+        const held = new Promise<void>((r) => { release = r })
+        let reading = false
+        const { host, state } = recaps({
+          recentSummaries: async (id) => {
+            // g4's history is a slow cloud read: the front app goes to VS Code and back while it is out.
+            if (id === 'g4') { reading = true; await held }
+            return [{ recap: `${id} shipped`, text: `${id} shipped` }]
+          },
+        })
+        const { session, port } = await pro(host)
+        try {
+          await vi.waitFor(() => expect(restores(port)).toEqual(['g1', 'g2', 'g3']))
+          state.rings.ghostty.push(row('g4', 'ghostty'))
+          port.say({ t: 'agents.refresh' })
+          await vi.waitFor(() => expect(reading).toBe(true))
+          let backAt = 0
+          for (const shown of ['vscode', 'ghostty']) {
+            state.shown = shown
+            backAt = port.sent.length
+            port.say({ t: 'agents.refresh' })
+            await vi.waitFor(() => expect(port.sent.slice(backAt).map((m) => m.t)).toContain('agents.end'))
+          }
+          release()
+          // The walk that read g4 sends it no more: the return's walk restores the ring, g4 in it, once.
+          await vi.waitFor(() => expect(restores(port)).toEqual(['g1', 'g2', 'g3', 'g1', 'g2', 'g3', 'g4']))
+          await settle()
+          expect(restores(port)).toEqual(['g1', 'g2', 'g3', 'g1', 'g2', 'g3', 'g4'])
+          const back = port.sent.slice(backAt)
+          expect(back.findIndex((m) => m.t === 'agents.end')).toBeLessThan(back.findIndex((m) => m.t === 'summary' && m.agentId === 'g4'))
+        } finally { await session.stop() }
+      })
     })
 
     it('the welcome names apps.switch, question.tier and resync, eleven names in all', async () => {
