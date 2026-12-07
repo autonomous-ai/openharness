@@ -445,13 +445,20 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const sayStatus = (status: DialStatus): void => core.clients.sendLocal({ type: 'dial_status',
     payload: { ...status, ...(listenerOpen ? { notify: notifyMode.get() } : {}) } })
   // The agents whose last turn failed: in Needs you, the only finished turns the dial's list keeps (newsKept). In memory
-  // alone, so a turn that failed before the devices restarted is not kept; the oldest goes first past FAILED_KEPT.
-  const failedLast = new Set<string>()
-  const noteTurn = (agentId: string, failed: boolean): void => {
+  // alone, so a turn that failed before the devices restarted is not kept; the oldest goes first past FAILED_KEPT. Each
+  // with the words it failed in, for the round dial's drawer (failedRows), which leaves out one the person `opened`:
+  // turn.error tells the round dial once, and a failure while it was unplugged never showed on it.
+  const failedLast = new Map<string, { text: string; opened: boolean }>()
+  const noteTurn = (agentId: string, failed: boolean, text: string): void => {
     failedLast.delete(agentId)
     if (!failed) return
-    failedLast.add(agentId)
-    if (failedLast.size > FAILED_KEPT) failedLast.delete(failedLast.values().next().value!)
+    failedLast.set(agentId, { text, opened: false })
+    if (failedLast.size > FAILED_KEPT) failedLast.delete(failedLast.keys().next().value!)
+  }
+  /** The person looked at the agent, in a window or by a tap on a dial: its failure is told. Needs you still keeps it. */
+  const failureOpened = (agentId: string): void => {
+    const failure = failedLast.get(agentId)
+    if (failure) failure.opened = true
   }
 
   // What the windows on this computer last said: the desk the dial walks and whether it is in front, and
@@ -1560,15 +1567,20 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A person's tap on an agent, a notice's "In <app>" among them, is use of the dial, and the person answering on the dial
     // what that agent waits on: the card the dial shows of it. That card stays on the dial's face of that agent until the
     // agent closes it. On a dial that says `needs` it names its row, and answers what that one waits on alone.
-    tapped: (agentId, rowId) => count((usage) => {
-      usage.used()
-      if (rowId !== undefined) return rowTapped(usage, agentId, rowId)
-      usage.tapped(agentId)
-      const card = notices.shown(agentId)
-      if (card) usage.waitEnded(noticeWait(agentId, card), 'answered')
-    }),
+    tapped: (agentId, rowId) => {
+      failureOpened(agentId)
+      count((usage) => {
+        usage.used()
+        if (rowId !== undefined) return rowTapped(usage, agentId, rowId)
+        usage.tapped(agentId)
+        const card = notices.shown(agentId)
+        if (card) usage.waitEnded(noticeWait(agentId, card), 'answered')
+      })
+    },
     noticeFrom: (agentId) => notices.from(agentId),
     newsKept: (agentId) => notifyMode.get() !== 'you' || failedLast.has(agentId),
+    // Newest first, as the window's unread is.
+    failedRows: () => [...failedLast].reverse().filter(([, { opened }]) => !opened).map(([agentId, { text }]) => ({ agentId, text })),
     // A caller no list holds has no face on the dial to ask on, and with no session its next turn is never heard: kept,
     // its card would stay pinned until the devices restart. The tap is that card's end, as its leaving would be. Only a
     // card its notice found no list for (`who`): a router that has read no list yet, as while the fleet is unavailable,
@@ -1902,7 +1914,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const dispatch = (event: DialEvent, notice: boolean, clarified: boolean): void | Promise<void> => {
     if (event.kind !== 'processing') latestUpdate.delete(event.agentId)
     // A turn starting or ending says whether its agent's last one failed; a sub-agent's or a restored card is not its turn.
-    if (event.kind !== 'done' && !event.subagent) noteTurn(event.agentId, event.kind === 'error' || event.failed === true)
+    if (event.kind !== 'done' && !event.subagent) {
+      noteTurn(event.agentId, event.kind === 'error' || event.failed === true, event.kind === 'error' ? event.text : event.recap || event.text)
+    }
     if (event.kind === 'processing') {
       if (event.update) latestUpdate.set(event.agentId, event.update)
       else latestUpdate.delete(event.agentId)
@@ -4149,7 +4163,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }),
     appFocus: (machineId, agentId) => part.call('dial', () => cable.followApp(machineId, agentId)),
     // The window looked at a harness: the dial's drawer row for it is stale.
-    seen: (agentId, readToken) => part.call('dial', () => cable.agentSeen(agentId, readToken)),
+    seen: (agentId, readToken) => part.call('dial', () => {
+      failureOpened(agentId)
+      return cable.agentSeen(agentId, readToken)
+    }),
     // Addressed to one device by the fleet's id: a preference belongs to the glass it was set on. Nothing is
     // answered here; the device's own `settings.state` reaches the windows as an ordinary `dial_status`.
     settings: (id, patch) => part.call('dial', () => cable.setSettings(id, patch as Parameters<CableFleet['setSettings']>[1])

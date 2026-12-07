@@ -156,6 +156,9 @@ export interface CableHostWiring {
   /** Whether a window's finished-turn row of that agent stays in the drawer: Needs you keeps a failed turn's alone.
    *  Absent, every row stays. */
   newsKept?: (agentId: string) => boolean
+  /** The agents whose last turn failed and that the person has not opened since, newest first, with the error or the
+   *  failed recap: the round dial's drawer carries them. Absent, it carries none. */
+  failedRows?: () => Array<{ agentId: string; text: string }>
   /** Brings Harness Desktop forward, starting it when it is not running: a tap on one of this computer's agents with no
    *  window. False when it could not. Absent where a tap cannot start it (off macOS): its agents then take no tap. */
   launchDesktop?: () => Promise<boolean>
@@ -1037,6 +1040,10 @@ export class DaemonCableHost implements CableHost {
 
   needRows(): NeedRow[] {
     return this.wiring.needRows?.() ?? []
+  }
+
+  failedRows(): Array<{ agentId: string; text: string }> {
+    return this.wiring.failedRows?.() ?? []
   }
 
   readNotification(agentId: string, readToken: string): void {
