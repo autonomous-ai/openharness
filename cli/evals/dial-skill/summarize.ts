@@ -19,6 +19,10 @@ if (process.argv[2] === 'read') {
   }
   const stateOf = (flow: string) => JSON.parse(readFileSync(join(flow, '_state.json'), 'utf8'))
   const climb = stateOf(climbFlow)
+  if (!climb.climb || typeof climb.climb !== 'object') {
+    console.error(`${climbFlow} is not a climb flow: its _state.json has no climb.`)
+    process.exit(2)
+  }
   const best: string = climb.climb.best
   let text = 'No candidate beat the shipped text.'
   if (best !== 'baseline') {
