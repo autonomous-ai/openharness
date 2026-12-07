@@ -6,9 +6,6 @@
 // the test set, beside validation; prints the read and writes it to <climb-flow>/read.md.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { readOf } from './lib/climbRead.js'
-import { rowsOf } from './lib/climbRows.js'
-import { loadScenarios, shapeOf, splitIdOf } from './lib/scenarios.js'
 import { writeSummaries } from './lib/summarize.js'
 
 if (process.argv[2] === 'read') {
@@ -26,6 +23,11 @@ if (process.argv[2] === 'read') {
   const best: string = climb.climb.best
   let text = 'No candidate beat the shipped text.'
   if (best !== 'baseline') {
+    // Loaded here, so the plain summary loads none of the climb's code: climbRows reaches lib/agents.ts, which looks
+    // claude up on PATH as it loads.
+    const [{ readOf }, { rowsOf }, { loadScenarios, shapeOf, splitIdOf }] = await Promise.all([
+      import('./lib/climbRead.js'), import('./lib/climbRows.js'), import('./lib/scenarios.js'),
+    ])
     const testIds: string[] = stateOf(testFlow).test_ids
     const byScenario = new Map(loadScenarios().map((s) => [s.id, shapeOf(s)]))
     // Split ids name the engine after the scenario: `<scenario>.<agent>`.
