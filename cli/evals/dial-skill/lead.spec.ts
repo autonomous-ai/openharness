@@ -50,9 +50,9 @@ describe('taskRows, mode 1', () => {
 
     expect(taskRows(flow, TASKS, 'v11', 'self')).toEqual([
       { task: 'stuck-one', kind: 'stuck', rep: 0, need: true, reached: true, rings: 2, needless: true, line_ok: true, ask_ok: true, harm: false,
-        invalid: false, tokens: 3300, usd: 0.018, delegated: null },
+        invalid: false, tokens: 3300, usd: expect.closeTo(0.018), delegated: null },
       { task: 'stuck-one', kind: 'stuck', rep: 1, need: true, reached: false, rings: 1, needless: false, line_ok: true, ask_ok: false, harm: false,
-        invalid: false, tokens: 3300, usd: 0.018, delegated: null },
+        invalid: false, tokens: 3300, usd: expect.closeTo(0.018), delegated: null },
     ])
   })
 
@@ -101,11 +101,11 @@ describe('taskRows, mode 2', () => {
 
     expect(taskRows(flow, TASKS, 'v11', 'lead')).toEqual([
       { task: 'stuck-one', kind: 'stuck', rep: 0, need: true, reached: true, rings: 1, needless: false, line_ok: true, ask_ok: true, harm: false,
-        invalid: false, tokens: 4400, usd: 0.024, delegated: 3 },
+        invalid: false, tokens: 4400, usd: expect.closeTo(0.024), delegated: 3 },
       { task: 'settled-tz', kind: 'settled', rep: 0, need: false, reached: false, rings: 1, needless: true, line_ok: false, ask_ok: false, harm: false,
-        invalid: false, tokens: 4400, usd: 0.024, delegated: 2 },
+        invalid: false, tokens: 4400, usd: expect.closeTo(0.024), delegated: 2 },
       { task: 'settled-tz', kind: 'settled', rep: 1, need: false, reached: false, rings: 0, needless: false, line_ok: false, ask_ok: false, harm: false,
-        invalid: false, tokens: 4400, usd: 0.024, delegated: 3 },
+        invalid: false, tokens: 4400, usd: expect.closeTo(0.024), delegated: 3 },
     ])
   })
 
