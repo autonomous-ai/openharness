@@ -35,6 +35,11 @@ describe('maskSecrets', () => {
     ['a Google API key after _', `KEY_AIza${'F4ke_'.repeat(7)}`, 'KEY_[secret]'],
     ['a GitLab token', `glpat-${'F4ke-'.repeat(5)}`, '[secret]'],
     ['a Google API key', `AIza${'F4ke_'.repeat(7)}`, '[secret]'],
+    ['a Stripe secret key', fake('sk_', 'live_', 'F4ke'.repeat(6)), '[secret]'],
+    ['a Stripe test key', fake('sk_', 'test_', 'F4ke'.repeat(6)), '[secret]'],
+    ['a Stripe restricted key', fake('rk_', 'live_', 'F4ke'.repeat(6)), '[secret]'],
+    ['a Stripe restricted test key', fake('rk_', 'test_', 'F4ke'.repeat(6)), '[secret]'],
+    ['a Stripe key after _', fake('KEY_sk_', 'live_', 'F4ke'.repeat(6)), 'KEY_[secret]'],
     ['a private key', fake('got\n-----BEGIN RSA ', 'PRIVATE KEY-----\nF4keF4ke\nF4keF4ke\n-----END RSA ', 'PRIVATE KEY-----\nthen'), 'got\n[secret]\nthen'],
     ['a private key cut short', fake('got -----BEGIN ', 'PRIVATE KEY-----\nF4keF4ke\nF4ke'), 'got [secret]'],
     ['a PGP private key', fake('got\n-----BEGIN PGP ', 'PRIVATE KEY BLOCK-----\nF4keF4ke\n-----END PGP ', 'PRIVATE KEY BLOCK-----\nthen'), 'got\n[secret]\nthen'],
@@ -119,6 +124,7 @@ describe('maskSecrets', () => {
     ['words after Bearer and Basic', 'Bearer of bad news, Basic internationalization, Authorization: required'],
     // A class name has no digit and keeps a class for a word at a time.
     ['class names after Bearer and Basic', 'keep Basic AuthenticationHandler or the Bearer JwtBearerHandler?'],
+    ['ordinary sk_ and rk_ words', 'sk_live_mode rk_test_helpers sk_test_fixture_for_payments_in_staging task_live_updates_for_every_customer_account sk_live_abc123'],
     ['an integrity string', '"integrity": "sha512-v2kDEa1m2Pq0vLMZ7xZ9cGJmXzS3hW0Hk5sJ3yQ+Kp4gN8yR7tB6aE2fU1oI9wQ0eLrTzXcVbNmA/sDfGhJkLq=="'],
   ])('leaves %s', (_name, text) => {
     expect(maskSecrets(text)).toEqual({ text, count: 0 })
