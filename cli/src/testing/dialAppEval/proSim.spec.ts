@@ -8,7 +8,7 @@ import { tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { buildProSim, insideOut, proSimDeps, type ProSimDeps } from './proSim.js'
+import { buildProSim, proSimDeps, type ProSimDeps } from './proSim.js'
 
 const CHECKOUT_FW = fileURLToPath(new URL('../../../../devices/harness-pro/firmware', import.meta.url))
 const SCRIPT = join(CHECKOUT_FW, 'test', 'pro_sim.sh')
@@ -272,23 +272,6 @@ describe('buildProSim builds', () => {
     expect(a.bin).toBe(b.bin)
     expect(existsSync(a.bin)).toBe(true)
     expect(readdirSync(f.deps.cache!)).toEqual([basename(dirname(a.bin))])
-  })
-})
-
-describe('insideOut', () => {
-  it('is true for a path inside the folder', () => {
-    expect(insideOut('/out', '/out/shots/1.png')).toBe(true)
-    expect(insideOut('/out/', '/out/a/../1.png')).toBe(true)
-  })
-  it('is false for a path that climbs out with ..', () => {
-    expect(insideOut('/out', '/out/../etc/1.png')).toBe(false)
-    expect(insideOut('/out', '/out/..')).toBe(false)
-  })
-  it('is false for another absolute path', () => {
-    expect(insideOut('/out', '/etc/1.png')).toBe(false)
-  })
-  it('is false for a sibling that shares the prefix', () => {
-    expect(insideOut('/out', '/out-x/1.png')).toBe(false)
   })
 })
 

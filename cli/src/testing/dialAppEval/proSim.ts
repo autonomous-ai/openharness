@@ -8,7 +8,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync,
   rmSync, statSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
-import { delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { delimiter, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** The built binary's path, as the eval command hands it to tier A's spec. */
@@ -179,10 +179,4 @@ export async function buildProSim(given: Partial<ProSimDeps> = {}): Promise<ProS
   } finally {
     rmSync(out, { recursive: true, force: true })
   }
-}
-
-/** Whether path, resolved, is under the folder outDir: the sim writes a png only there. */
-export function insideOut(outDir: string, path: string): boolean {
-  const rel = relative(resolve(outDir), resolve(path))
-  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
 }

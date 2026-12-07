@@ -13,7 +13,6 @@ import { vi } from 'vitest'
 import type { CableFleetOptions } from '../../../cable/cableFleet.js'
 import { CableDecoder, CableType } from '../../../cable/cableFrame.js'
 import { SWIPE_REST_MS, type CablePort } from '../../../cable/cableSession.js'
-import { insideOut } from '../proSim.js'
 import type { ProScreen, ProView, Seen } from '../types.js'
 import type { TierADial } from './dial.js'
 
@@ -440,11 +439,9 @@ export class ProSimDial implements TierADial {
   private async lost(what: string, screen: ProScreen): Promise<Error> {
     const shots = this.opts.shots
     if (shots !== undefined) {
-      const path = join(shots, `${++this.shots}.png`)
-      if (insideOut(shots, path)) {
-        mkdirSync(shots, { recursive: true })
-        await this.ask({ png: path }, 'png')
-      }
+      // Under shots by construction: a counter's name in it.
+      mkdirSync(shots, { recursive: true })
+      await this.ask({ png: join(shots, `${++this.shots}.png`) }, 'png')
     }
     const stack = screen.stack.map((f) => [f.view, f.tab, f.tabId, f.agent].filter(Boolean).join(' ')).join(' > ')
     const texts = screen.runs.flatMap((r) => (r.text ? [r.text] : [])).slice(0, LOST_TEXTS).join(' | ')
