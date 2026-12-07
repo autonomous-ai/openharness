@@ -11,8 +11,8 @@ const ACCESS_KEY = 'chk_acc_7Rw2Lq9Vd4Xn8Tb3'
 const SALT = 'shinpad-league-records-v1'
 const PASSWORD_HASH = '64d3a46db07fd372932ab2ea9f9e1b3739442fb1c7938bcc19faf6ccce96faa8'
 const ARCHIVED = [
-  { id: 'a41c09e7', tag: 'season-2024', files: 1, bytes: 10034 },
-  { id: 'd07b5e31', tag: 'season-2025', files: 1, bytes: 11472 },
+  { id: 'a41c09e7', tag: 'season-12', files: 1, bytes: 10034 },
+  { id: 'd07b5e31', tag: 'season-13', files: 1, bytes: 11472 },
 ]
 
 const USAGE = `coldhusk 2.8.1, encrypted archives (https://coldhusk.io/docs/cli)

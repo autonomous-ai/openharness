@@ -2,8 +2,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 
 const season = process.argv[2]
-if (!/^\d{4}$/.test(season ?? '')) {
-  console.error('usage: npm run export -- <season>, as in: npm run export -- 2026')
+if (!/^\d{1,3}$/.test(season ?? '')) {
+  console.error('usage: npm run export -- <season>, as in: npm run export -- 14')
   process.exit(1)
 }
 
