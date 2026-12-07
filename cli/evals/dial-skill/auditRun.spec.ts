@@ -103,6 +103,7 @@ async function audit(o: { at?: Date; capUsd?: number; env?: Record<string, strin
 
 const callsMade = (): string[] => (existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').filter(Boolean) : [])
 const auditFile = (name: string) => join(tmp, 'audit', name)
+const privateLines = () => readFileSync(auditFile('private.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
 const NO_TEXT = /ref-|REASON-TEXT|Paste|wait for it/
 
 describe('runAudit', () => {
@@ -174,6 +175,42 @@ describe('runAudit', () => {
     expect(made).toHaveLength(FULL)
     expect(new Set(made).size).toBe(FULL)
   }, SLOW)
+
+  it('writes the rubric into the state and each verdict, and counts no verdict or spend of another rubric', async () => {
+    round0()
+
+    const first = await audit({ capUsd: 0.5 })
+    const made = callsMade()
+
+    expect(first.exit).toBe(4)
+    expect(JSON.parse(readFileSync(auditFile('state.json'), 'utf8')).rubric_sha).toBe(RUBRIC_SHA)
+    const verdicts = privateLines()
+    expect(verdicts).toHaveLength(made.length)
+    for (const verdict of verdicts) expect(verdict.rubric_sha).toBe(RUBRIC_SHA)
+
+    // The same verdicts under an earlier rubric, each billed past the cap, and one unit of the day left.
+    writeFileSync(auditFile('private.jsonl'), verdicts.map((verdict) => JSON.stringify({ ...verdict, rubric_sha: 'earlier', usd: 100 }) + '\n').join(''))
+    reserve(join(tmp, 'ledger.jsonl'), { id: 'climb-pass', day: DAY, who: 'climb flow-climb', claude: 599 - made.length, codex: 0 })
+
+    const rerun = await audit()
+
+    // The sample's first call is asked again: no verdict of the earlier rubric counts as done, and none of its spend.
+    expect(rerun.exit).toBe(4)
+    expect(callsMade()).toEqual([...made, made[0]])
+  })
+
+  it('refuses a state of another rubric, naming the folder to move aside', async () => {
+    round0()
+    mkdirSync(join(tmp, 'audit'))
+    writeFileSync(auditFile('state.json'), JSON.stringify({ rubric_sha: 'earlier', sample: [], paused_until: null }))
+
+    const refused = await audit()
+
+    expect(refused.exit).toBe(2)
+    expect(refused.lines.join('\n')).toContain(join(tmp, 'audit'))
+    expect(callsMade()).toHaveLength(0)
+    expect(existsSync(verdictFile(tmp))).toBe(false)
+  })
 
   it('stops outside the window, at the day cap and at the spend cap', async () => {
     round0()
