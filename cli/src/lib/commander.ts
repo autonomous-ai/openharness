@@ -184,10 +184,15 @@ function truncate(s: string, n: number): string {
   return s.length > n ? s.slice(0, n - 1) + '…' : s
 }
 
+/** The most of a tool input's value that is masked: its step shows 200 characters of it at most. */
+const STEP_MASK_MAX = 1024
+
 // A tool's input reaches a dial as a step: each value is masked before it is flattened and cut, since a cut could leave
-// part of a key that no shape matches any more.
+// part of a key that no shape matches any more. Only its first KB is masked, the run at that cut dropped: a whole file's
+// content masked on each tool start cost the hot path for 200 characters.
 function flatMasked(v: string): string {
-  return maskSecrets(v).text.replace(/\s+/g, ' ').trim()
+  const cut = v.length > STEP_MASK_MAX
+  return maskCut(cut ? v.slice(0, STEP_MASK_MAX) : v, { tail: cut }).text.replace(/\s+/g, ' ').trim()
 }
 
 function primaryArg(input: unknown): string {
@@ -389,12 +394,11 @@ export class CommanderMirror {
     // from it). Streaming cards (processing/tool/todos/done) reach only the ACTIVELY-rendered machine — a
     // background machine gets just its summary, not the live stream. Single-machine firmware defaults active to
     // hasDevice, so attached == active and everything streams exactly like before.
+    const terminal = payload.kind === 'summary'
+    if (!terminal && !this.streams()) return
     // The latest paragraph rides on the processing card; only a Pro asks for it (cableSession `activity: steps-v1`).
     const update = payload.kind === 'processing' ? this.latestUpdate(sessionId) : payload.kind === 'reply_text' ? this.replyTail(sessionId) : ''
     if (update) payload = { ...payload, update }
-    const terminal = payload.kind === 'summary'
-    const active = this.opts.active ? this.opts.active() : this.opts.hasDevice()
-    if (!terminal && !active && !this.opts.recapForce) return
     // Agent name on the summary's outer frame → background-machine device notif line 2 (see nameFor).
     const name = terminal && this.opts.nameFor ? this.opts.nameFor(sessionId) : undefined
     // A sub-agent's turn end is not announced: the flag rides the terminal cards only, so the live stream
@@ -402,6 +406,12 @@ export class CommanderMirror {
     const ending = payload.kind === 'summary' || payload.kind === 'done' || payload.kind === 'error'
     const subagent = ending && ((this.opts.isSubagent?.(sessionId) ?? false) || (this.states.get(sessionId)?.abandoned ?? false))
     this.opts.send({ type: 'commander_event', agentId: this.opts.agentIdFor?.(sessionId) ?? sessionId, dbSessionId: sessionId, ...(name ? { name } : {}), payload: subagent ? { ...payload, subagent: true } : payload })
+  }
+
+  /** Whether a live card (any but the turn's `summary`) reaches a device now: one is attached and rendering this
+   *  machine (`active`, which defaults to attached), or the test override sends it anyway. */
+  private streams(): boolean {
+    return !!this.opts.recapForce || (this.opts.hasDevice() && (this.opts.active ? this.opts.active() : true))
   }
 
   /** Recap diagnostics stay in the adapter log; the web only gets summary pending/done state. Lengths and ids
@@ -476,7 +486,10 @@ export class CommanderMirror {
           break
 
         case 'text_delta': {
-          const shown = this.replyTail(sessionId)
+          // The reply line is masked whole, so it is read only when its card can go: a turn no device shows paid for it on
+          // every delta, 10,000 of them in about a second.
+          const live = !options?.replay && st.turnOpen && this.streams()
+          const shown = live ? this.replyTail(sessionId) : ''
           if (!st.playerTextContinues) {
             st.playerUpdate = ''
             st.playerUpdateCut = false
@@ -494,7 +507,7 @@ export class CommanderMirror {
           if (st.endSettle) this.armSettle(sessionId, st, SUBAGENT_TEXT_SETTLE_MS)
           // The Pro's working screen shows the reply as it streams: a local-only card, sent when the paragraph
           // changed (the device path throttles it), instead of waiting for the next 5 s heartbeat.
-          if (!options?.replay && st.turnOpen && this.replyTail(sessionId) !== shown) this.emit(sessionId, { kind: 'reply_text' })
+          if (live && this.replyTail(sessionId) !== shown) this.emit(sessionId, { kind: 'reply_text' })
           break
         }
 
