@@ -353,4 +353,14 @@ describe('audit.mjs', () => {
     expect(out.status).toBe(2)
     expect(out.stderr).toContain('--spend-cap-usd')
   })
+
+  it('audit.mjs refuses a --spend-cap-usd of Infinity', () => {
+    const cli = join(import.meta.dirname, '..', '..')
+    // No claude on this PATH, so a cap let through stops at the next check and nothing runs.
+    const out = spawnSync(process.execPath, ['--import', 'tsx', join(import.meta.dirname, 'audit.mjs'), '--spend-cap-usd', 'Infinity'],
+      { cwd: cli, encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } })
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain('--spend-cap-usd is required')
+  })
 })
