@@ -22048,6 +22048,29 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect(await waits(port)).toEqual({ dial_wait_elsewhere_30s_to_2m: 1 })
     })
 
+    // Its wait is the agent's it was found under: what the person does on the dial to that agent answers it there.
+    it.each<[string, (listener: ReturnType<typeof fakeListener>, port: DevicesPort, id: string) => void]>([
+      ['a tap on that agent', () => seen.host.tapped!('h9')],
+      ['the dial\'s words to that agent, then its close', (listener, port, id) => {
+        seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h9', since: Date.now(), spoken: Date.now() })
+        port.card({ type: 'commander_event', agentId: 'h9', payload: { kind: 'turn_started' } })
+        done(listener, 's-h1', id)
+      }],
+    ])('a waiting card whose agent left, found again under another agent, is answered on the dial by %s', async (_, answer) => {
+      vi.useFakeTimers()
+      const sessions = [{ agentId: 'h1', registeredAt: 1, engine: 'claude', sessionId: 's-h1' }] as RegisteredSession[]
+      const { port, listener } = withNotices({ core: fakeCore({ dataDir, agents: { advertised: vi.fn(() => sessions) } }) })
+      await attach(port)
+      notice(listener, 'h1', 'Waiting · Connect the VPN')
+      const [id] = listed(listener, 's-h1')
+      port.card({ type: 'agent_deleted', payload: { agentId: 'h1' } })
+      sessions[0] = { ...sessions[0], agentId: 'h9' }
+      await host().listAgentSnapshot()
+      await vi.advanceTimersByTimeAsync(40_000)
+      answer(listener, port, id)
+      expect(await waits(port)).toEqual({ dial_wait_dial_30s_to_2m: 1 })
+    })
+
     it('a proceeding notice is no wait, and ends the wait of the other card it takes the place of as answered', async () => {
       vi.useFakeTimers()
       const { port, listener } = withNotices()
