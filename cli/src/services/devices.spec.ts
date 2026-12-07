@@ -9983,9 +9983,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     expect(calls('hold')).toEqual([first])
   })
 
-  // A notice from an agent the person is with is a drawer row, held on the dial: no beep, no wake. Anything unknown is not
-  // present, and rings as before.
-  describe('the person is there (docs/plans/2026-11-26-needs-you-right-design.md, Part 2)', () => {
+  // A notice rings whoever is with its agent: the person missed one held quiet as they were there
+  // (docs/plans/2026-12-07-dial-notice-always-rings-design.md).
+  describe('a notice rings with the person there', () => {
     /** Who sends the notice: sess-1 in Orca, or the Harness agent h1 by the session the core bound to it. */
     type Caller = { agentId: string; sessionId: string; app: string }
     const OUTSIDE: Caller = { agentId: ID, sessionId: 'sess-1', app: 'Orca' }
@@ -9996,16 +9996,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     const shownAsks = () => calls('question').filter(([, id]) => String(id).startsWith('shown:'))
     const notify = (listener: Listener, { sessionId }: Caller) =>
       expect(listener.notice({ text: LINE, engine: 'claude', sessionId })).toEqual(SHOWN)
-    /** Shown all the same, as a drawer row held on the dial and never asked. */
-    const quiet = async (listener: Listener, caller: Caller) => {
-      notify(listener, caller)
-      await eventually(() => expect(calls('replaceNotifications').at(-1))
-        .toEqual([[{ agentId: caller.agentId, machineId: 'machine-1', question: true, text: LINE }]]))
-      expect(calls('hold')).toEqual([[caller.agentId, expect.stringMatching(/^shown:/), card(caller.app)]])
-      expect(shownAsks()).toEqual([])
-      expect(logs).toContain('[device] notify · claude · shown · plain · present')
-    }
-    /** Asked, as every notice was before. */
+    /** Asked, so the dial rings. */
     const rings = async (listener: Listener, caller: Caller) => {
       notify(listener, caller)
       await eventually(() => expect(shownAsks().map(([agentId]) => agentId)).toEqual([caller.agentId]))
@@ -10023,16 +10014,28 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         there(port)
         await vi.advanceTimersByTimeAsync(PRESENT_MS)
       }],
-      ['a second dial\'s none leaves it quiet', (port) => {
+      ['a second dial\'s none', (port) => {
         const other = {}
         host().dialShows(other, { name: 'web', app: 'Orca' }, observedAgentId('claude', 'sess-2'))
         there(port)
         host().dialShows(other, null, null)
       }],
-    ])('quiet: %s', async (_, setup) => {
+    ])('rings: %s', async (_, setup) => {
       const { port, listener } = devices({ now: () => Date.now() })
       await setup(port)
-      await quiet(listener, OUTSIDE)
+      await rings(listener, OUTSIDE)
+    })
+
+    // It rang as it was asked: sent again to a dial that attaches, it is held, a drawer row with no second ring.
+    it('a card rung with the person there is held, not asked, when a dial attaches', async () => {
+      const { port, listener } = devices({ now: () => Date.now() })
+      there(port)
+      notify(listener, OUTSIDE)
+      const asked = shownAsks()
+      expect(asked).toHaveLength(1)
+      seen.host.watching!(true)
+      expect(shownAsks()).toEqual(asked)
+      expect((calls('hold') as Array<[string, string]>).map(([, id]) => id)).toEqual([asked[0][1]])
     })
 
     it.each<[string, (port: DevicesPort) => void | Promise<void>]>([
@@ -10125,12 +10128,12 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       answer()
     })
 
-    it('quiet: a Harness agent whose turn began within 120 s, its tile on the window in front', async () => {
+    it('rings: a Harness agent whose turn began within 120 s, its tile on the window in front', async () => {
       const { port, listener } = devices({ core: bound(), now: () => Date.now() })
       processing(port)
       port.desk(['h1'], true)
       await vi.advanceTimersByTimeAsync(PRESENT_MS)
-      await quiet(listener, HARNESS)
+      await rings(listener, HARNESS)
     })
 
     it.each<[string, (port: DevicesPort) => void | Promise<void>]>([
@@ -11906,6 +11909,19 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(rows().map(({ id, newAt, quiet }) => [id, newAt, quiet]))
           .toEqual([[first, performance.now(), undefined], [second, secondAt, true]])
         expect(ids()).toHaveLength(20)
+      })
+    })
+
+    it('with its tile on screen and its turn just begun, a card rings on a dial that says needs and is asked on the dial beside it', async () => {
+      const { port, listener } = devices({ core: bound() })
+      port.swarms(null)
+      await plugged([ROUND, NEEDS], async ([round, needs]) => {
+        port.card(processing())
+        port.desk(['h1'], true)
+        const id = ring(listener, ASK, 's-h1')
+        await vi.advanceTimersByTimeAsync(0)
+        expect(rang(needs)).toEqual([`${id} take`])
+        expect(framed(round, 'question').map(({ id: q, tier }) => [String(q).slice(0, 14), tier])).toEqual([[`shown:${id}`, undefined]])
       })
     })
 
@@ -14710,25 +14726,18 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(waits(await counted(port))).toEqual({ dial_wait_dial_under_30s: 1 })
       })
 
-      // Only of those whose showing was counted as present, so the roused never pass the present.
-      it.each<[string, string[], Record<string, number>]>([
-        ['a plain card, then a waiting one before it, both shown with the person there', [LINE, ASK],
-          { dial_notice_present: 2, dial_notice_present_roused: 2 }],
-        ['a waiting card, then one behind it, both shown with the person there', [ASK, SECOND],
-          { dial_notice_present: 1, dial_notice_present_roused: 1 }],
-      ])('each card made new at a turn\'s end opens its wait, and is counted as roused: %s', async (_, texts, present) => {
+      it('a card shown with the person there opens its wait as it is shown, and counts neither present nor roused', async () => {
         const { port, listener } = attached()
         there(port)
-        const first = ring(listener, texts[0])
+        const first = ring(listener, LINE)
         await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
-        const second = ring(listener, texts[1])
-        host().front('vscode')
-        await stop(port)
+        const second = ring(listener, ASK)
         done(listener, first)
         done(listener, second)
         const counts = await counted(port)
-        expect(counts).toMatchObject(present)
-        expect(waits(counts)).toEqual({ dial_wait_elsewhere_under_30s: 2 })
+        expect(counts).not.toHaveProperty('dial_notice_present')
+        expect(counts).not.toHaveProperty('dial_notice_present_roused')
+        expect(Object.values(waits(counts)).reduce((sum, n) => sum + n, 0)).toBe(2)
       })
 
       // With an older dial alone the second card rang nothing, behind the first; the question's close rings it on this one.
