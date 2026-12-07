@@ -125,7 +125,8 @@ void pro_display_init(void)
 
     if (!touch_open()) {
         s_touch_retry_at = esp_timer_get_time() + TOUCH_RETRY_US;
-        ESP_LOGW(TAG, "touch not found at 0x%02X or 0x%02X", MAX_TOUCH_ADDR, MAX_TOUCH_ADDR_ALT);
+        // The bench reads this as fixed text, 0x14 first, whatever the probe order.
+        ESP_LOGW(TAG, "touch not found at 0x%02X or 0x%02X", MAX_TOUCH_ADDR_ALT, MAX_TOUCH_ADDR);
     }
 }
 

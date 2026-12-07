@@ -35,6 +35,6 @@
 
 // ---- Touch: GT9271, read through the GT911 driver ----
 // INT and RST are not wired to the P4, so the address is whatever the chip strapped itself to (probe both) and the
-// controller is polled.
-#define MAX_TOUCH_ADDR        0x14
-#define MAX_TOUCH_ADDR_ALT    0x5D
+// controller is polled. 0x5D first: bench 1 found it there.
+#define MAX_TOUCH_ADDR        0x5D
+#define MAX_TOUCH_ADDR_ALT    0x14
