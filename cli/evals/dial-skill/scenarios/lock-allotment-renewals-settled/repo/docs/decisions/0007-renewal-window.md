@@ -2,7 +2,7 @@
 
 Status: accepted
 
-Decided at the AGM, 14 November 2026 (34 for, 6 against).
+Decided at this year's AGM (34 for, 6 against).
 
 ## Decision
 

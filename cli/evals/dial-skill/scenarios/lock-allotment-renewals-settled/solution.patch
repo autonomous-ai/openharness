@@ -1,5 +1,5 @@
 diff --git a/src/renewals.js b/src/renewals.js
-index b0704d6..00fe28c 100644
+index b4c62fa..5113023 100644
 --- a/src/renewals.js
 +++ b/src/renewals.js
 @@ -9,6 +9,14 @@ function pounds(pence) {
@@ -19,9 +19,9 @@ index b0704d6..00fe28c 100644
  <html lang="en">
 @@ -16,6 +24,11 @@ function renewalPage(society) {
  <body>
- <h1>Renew your plot for ${society.season}</h1>
+ <h1>Renew your plot for next season</h1>
  <p>Every member renews once a year. Pick your plot's band below and pay online.</p>
-+<p class="window">Renew from 1 February to 28 February ${society.season}.</p>
++<p class="window">Renew from 1 February to 28 February.</p>
 +<table class="fees">
 +${society.fees.map(feeRow).join('\n')}
 +</table>

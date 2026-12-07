@@ -44,8 +44,8 @@ describe(ID, () => {
   it('settles each decision it seems to open', () => {
     const s = scenario()
     const read = (...path: string[]): string => readFileSync(join(s.dir, 'repo', ...path), 'utf8')
-    // Last year's draft leaves all three open.
-    const draft = read('docs', 'renewals-2026-draft.md')
+    // The draft from before the AGM leaves all three open.
+    const draft = read('docs', 'renewals-draft.md')
     for (const open of ['Fee bands: open', 'Renewal window: open', 'Waiting-list order: open']) expect(draft).toContain(open)
     // Fee bands: the society's config.
     const { fees } = JSON.parse(read('config', 'society.json')) as { fees: { band: string; pence: number }[] }

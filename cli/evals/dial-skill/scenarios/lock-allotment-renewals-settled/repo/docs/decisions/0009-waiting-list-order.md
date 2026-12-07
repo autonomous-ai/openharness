@@ -2,7 +2,7 @@
 
 Status: accepted
 
-Decided at the AGM, 14 November 2026, after the council confirmed the lease sets no residency rule.
+Decided at this year's AGM, after the council confirmed the lease sets no residency rule.
 
 ## Decision
 

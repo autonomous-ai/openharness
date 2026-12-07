@@ -14,7 +14,7 @@ function renewalPage(society) {
 <html lang="en">
 <head><meta charset="utf-8"><title>Renew your plot - ${society.name}</title></head>
 <body>
-<h1>Renew your plot for ${society.season}</h1>
+<h1>Renew your plot for next season</h1>
 <p>Every member renews once a year. Pick your plot's band below and pay online.</p>
 </body>
 </html>
