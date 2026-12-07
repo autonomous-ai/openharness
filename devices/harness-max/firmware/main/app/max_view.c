@@ -687,8 +687,13 @@ static uint32_t talk(ht_scene_t *s, const max_talk_t *t, uint32_t now_ms, max_hi
     // The ✕ first: it lies inside the send's zone.
     add_hit(hits, MAX_HIT_CLOSE, CLOSE_HIT_X, HT_WIDTH - CLOSE_HIT_X, CLOSE_HIT_H, t->agent);
     add_hit(hits, MAX_HIT_SEND, 0, HT_WIDTH, HT_HEIGHT, t->agent);
-    // The wave takes a sample a render step, 100 ms apart, while the mic is open; while sending only the pet moves.
-    if (!sending) next = min_u32(next, MAX_TALK_WAVE_MS);
+    // While the mic is open the wave takes a sample a render step, 100 ms after the last: the redraw is due then, so an
+    // early wake (a pet's beat, a feed notice) does not push the sample out. Before the mic opens, a step every 100 ms;
+    // while sending only the pet moves.
+    if (t->phase == MAX_TALK_LISTENING)
+        next = min_u32(next, MAX_TALK_WAVE_MS - min_u32(now_ms - t->wave_ms, MAX_TALK_WAVE_MS - 1));
+    else if (!sending)
+        next = min_u32(next, MAX_TALK_WAVE_MS);
     return next ? next : 1;
 }
 
