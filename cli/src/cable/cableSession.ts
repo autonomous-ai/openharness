@@ -548,8 +548,8 @@ export interface CableHost {
    *  sent, failed by code, cancelled, or other (a draft, a form field, a search). A reviewed draft's send is told too,
    *  apart from its recording's `other`. */
   voiceEnded?(end: VoiceEnd): void
-  /** The person's words from the dial reached that agent, by a send that answered ok or by the window's route: its notice
-   *  cards close. Never for a question's answer, a form, a search or a draft's edit. Told after the words' voiceEnded and
+  /** The person's words from the dial reached that agent, by a send that answered ok or by the window's route: they are
+   *  the person's prompt to it, which closes its other notice card. Never for a question's answer, a form, a search or a draft's edit. Told after the words' voiceEnded and
    *  before the dial is told of them: one that says `needs` is sent its rows without those cards first. */
   spoke?(agentId: string): void
   /** The card a voice answers, pinned as the voice begins: whom its words go to, and that agent's name. Else the sentence

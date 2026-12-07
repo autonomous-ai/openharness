@@ -1692,10 +1692,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A measure: the app's name only.
     desktopTimedOut: () => log('[device] open · harness · no window'),
     voiceEnded: (end) => count((usage) => usage.voiceEnded(end)),
-    // Never a Harness agent's, whose send answers ok whatever came of it: not even for a card it took over, back from a
-    // restart, that its session rang outside the pane (cable/notices.ts `notify`).
+    // The dial's words that reached an agent outside a pane are the person's prompt to it as they arrive (Ken, 2026-12-07):
+    // words held behind its turn or steered into it start none for its hook to tell. Found by its session's keys, as its
+    // notice found it. Never a Harness agent's, whose send answers ok whatever came of it, and whose turn's start is the
+    // prompt: not even for a card it took over, back from a restart, that its session rang outside the pane
+    // (cable/notices.ts `notify`).
     spoke: (agentId) => part.call('notices', () => {
-      if (!core.agents.advertised().some((own) => own.agentId === agentId)) notices.spoken(agentId)
+      if (core.agents.advertised().some((own) => own.agentId === agentId)) return
+      const entry = outsideEntries().find(({ agent }) => agent.id === agentId)
+      notices.prompted({ agentId, keys: entry ? noticeKeys(entry.agent) : [] }, 'dial')
     }),
     replyPin: (id, agentId) => notices.pin(id, agentId),
     sendReply: (pin, words) => replySends.voice(pin, words),
@@ -2146,9 +2151,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   //
   // `harness device notify`: the agent's own one line for the person, a card every dial pins until that agent closes it,
   // leaves or starts a new conversation in its pane, a newer card takes its place, or the card is 24 hours old. A Voice on
-  // it that reached takes it, and any other words of the dial that reached an agent outside a pane take that agent's every
-  // card (`spoken`). A proceeding or plain one also goes at the person's next prompt to it, or a Harness agent's next turn
-  // (`prompted`), and a Harness agent's each go with the last dial (cable/notices.ts). A tap that opens it in its app keeps
+  // it that reached takes it. A proceeding or plain one also goes at the person's next prompt to it, typed or any other
+  // words of the dial that reached it, or a Harness agent's next turn (`prompted`), and a Harness agent's each go with the
+  // last dial (cable/notices.ts). A tap that opens it in its app keeps
   // it, so the dial's face of that agent still asks; a tap on a caller no list holds opens nothing and ends it. It takes its
   // own path to the dials, never `tell` or `showWaits`: it is the agent asking for the person, so it rings with a window
   // open on its tab too, which holds an outside agent's turns (heldOnTab), and `showWaits` closes any question `shown` does

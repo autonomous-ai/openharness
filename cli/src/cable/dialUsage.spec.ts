@@ -1685,7 +1685,6 @@ describe('a waiting card: what it became', () => {
     // Its own Voice, that reached.
     replied: ['answered_under_30s', 'answered_under_30s'],
     // The person's words, which may answer another of its agent's asks.
-    spoken: ['maybe', 'maybe'],
     said: ['maybe', 'maybe'],
     // No waiting card has these; Clarify's is Claude Code's alone.
     prompted: ['maybe', 'none'],
@@ -1706,7 +1705,6 @@ describe('a waiting card: what it became', () => {
     expired: ['unknown', 'unknown'],
     cleared: ['unknown', 'unknown'],
     replied: ['answered_under_30s', 'answered_under_30s'],
-    spoken: ['unknown', 'unknown'],
     said: ['unknown', 'unknown'],
     prompted: ['unknown', 'unknown'],
     turned: ['unknown', 'unknown'],

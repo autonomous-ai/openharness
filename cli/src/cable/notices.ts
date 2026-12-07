@@ -105,7 +105,7 @@ export function listedAgent(agentId: string, agent: KeyedAgent): ListedAgent {
 }
 
 /** Why a card went. */
-export type NoticeEnd = 'done' | 'prompted' | 'said' | 'turned' | 'spoken' | 'replied' | 'clarified' | 'sixth' | 'full'
+export type NoticeEnd = 'done' | 'prompted' | 'said' | 'turned' | 'replied' | 'clarified' | 'sixth' | 'full'
   | 'replaced' | 'tapped' | 'gone' | 'detached' | 'cleared' | 'expired'
 
 /** A notice's answer and, when shown, its card: `id` the agent closes it by. Every card shown rings as it comes. */
@@ -116,7 +116,7 @@ export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind
 export type NoticeReason = 'done' | 'typed' | 'voice' | 'clarify' | 'turn' | 'gone' | 'expired' | 'dropped'
 // 'detached' is quoted: the Windows no-window scan reads an identifier key `detached` as a spawn option.
 export const NOTICE_REASON: Readonly<Record<NoticeEnd, NoticeReason>> = {
-  done: 'done', prompted: 'typed', said: 'voice', spoken: 'voice', replied: 'voice', clarified: 'clarify', turned: 'turn',
+  done: 'done', prompted: 'typed', said: 'voice', replied: 'voice', clarified: 'clarify', turned: 'turn',
   gone: 'gone', 'detached': 'gone', tapped: 'gone', cleared: 'gone', expired: 'expired', sixth: 'dropped', full: 'dropped',
   replaced: 'dropped',
 }
@@ -299,8 +299,10 @@ export class Notices {
   }
 
   /** The person's own next prompt to that agent, typed or by the dial's words, never another session's message: its other
-   *  card was for the person, who has acted, so it goes, as before 2026-11-27. A Harness agent's next turn counts as one:
-   *  its start cannot tell the two apart. Its waiting cards stay until it closes them
+   *  card was for the person, who has acted, so it goes, as before 2026-11-27. The dial's words that reached an agent
+   *  outside a pane are one as they arrive: their close of its every card, waiting ones too (Diego, 2026-11-30), was
+   *  undone (Ken, 2026-12-07). A Harness agent's next turn counts as one: its start cannot tell the two apart. Its waiting
+   *  cards stay until it closes them
    *  (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md, rule 5), and keep that the person prompted: only those
    *  of the session prompted, as a card back from a restart can be taken over by a Harness agent, whose turn names none, or
    *  found by its pane, where another session runs now. A card with no key is its session's by its agent's id. [cardOut]:
@@ -312,14 +314,6 @@ export class Notices {
     for (const card of heard) card.prompted = true
     if (heard.length > 0) this.deps.changed()
     if (!cardOut) this.drop(mine.filter(({ kind }) => kind !== 'waiting'), PROMPT_END[by])
-  }
-
-  /** The person's words from the dial reached that agent: its cards of every kind go, its waiting ones too. It turns rule
-   *  5 of 2026-11-27 around, by which a waiting card stayed until its agent closed it (Diego, 2026-11-30): that rule held
-   *  because a turn's start cannot say who wrote it, and these words are known to be the person's own and to have
-   *  arrived, so who has answered is rung no more. */
-  spoken(agentId: string): void {
-    this.drop(this.of(agentId).filter((card) => this.heardHere(card)), 'spoken')
   }
 
   /** That agent's cards, oldest first, each with its own line. */

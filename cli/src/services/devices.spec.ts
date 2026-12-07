@@ -7134,14 +7134,14 @@ describe('codex queue, for Codex outside a pane (docs/specs/2026-11-15-device-co
     expect(orcaRuns).toEqual([])
   })
 
-  // A dial's own voice, through a real cable session: a queue that took the words closes the agent's card, and one that
-  // timed out keeps it, as nobody knows whether they arrived (P16).
-  it.each<[CodexRunEnd, string, string[]]>([[0, 'voice.transcript', []], ['unknown', 'voice.error', ['Waiting · Connect the VPN']]])(
+  // A dial's own voice, through a real cable session: a queue that took the words closes the agent's plain card, as the
+  // person's prompt does, and one that timed out keeps it, as nobody knows whether they arrived (P16).
+  it.each<[CodexRunEnd, string, string[]]>([[0, 'voice.transcript', []], ['unknown', 'voice.error', ['Connect the VPN']]])(
     'the dial\'s voice closes its card only when the queue took the words: ends %s', async (end, told, left) => {
       const listener = fakeListener()
       started({ codex: ending(end), listen: listener.listen, transcribe: async () => 'run the tests' })
       const who = { engine: 'codex', sessionId: THREAD }
-      expect(listener.notice({ text: 'Waiting · Connect the VPN', ...who })).toEqual(SHOWN)
+      expect(listener.notice({ text: 'Connect the VPN', ...who })).toEqual(SHOWN)
       const heard: Array<Record<string, unknown>> = []
       const dialLog = new DialLog(join(dataDir, 'dial'))
       let feed = (_bytes: Buffer): void => {}

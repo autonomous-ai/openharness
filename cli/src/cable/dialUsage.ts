@@ -91,7 +91,7 @@ type VoiceOutcome = typeof DIAL_VOICE_OUTCOMES[number]
  *  docs/plans/2026-12-02-notice-long-design.md). */
 export type WaitingOutcome = `answered_${DialWaitingTime}` | 'unprompted' | 'maybe' | 'none' | 'unknown' | 'clarified'
 /** The ends that are the person's own act, who may have answered another of that agent's asks. */
-const PERSONS: ReadonlySet<NoticeEnd> = new Set(['tapped', 'spoken', 'said'] as const)
+const PERSONS: ReadonlySet<NoticeEnd> = new Set(['tapped', 'said'] as const)
 
 const DAY_MS = 86_400_000
 // The spec's measures: delivered is a turn within 10 s, the wrong-agent proxies are 30 s and 10 s.

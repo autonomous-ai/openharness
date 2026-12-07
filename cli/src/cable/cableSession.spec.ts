@@ -4152,7 +4152,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
         expect(replyPin.mock.calls).toEqual([['0a1b2c3d', 'o9']])
         expect(sendReply.mock.calls).toEqual([[PIN, WORDS]])
         expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'o9', since: now, spoken: now, card: true }]])
-        // The send closed its card: spoke would close every card of that agent.
+        // The send closed its card: spoke would count these words as the person's prompt to that agent.
         for (const other of [spoke, appFocus, host.sendTurn, host.route, host.routeInWindow, host.focus, host.openAgent]) {
           expect(other).not.toHaveBeenCalled()
         }
@@ -4573,7 +4573,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
     })
   })
 
-  // Words from the agent's face take all its cards with them (cable/notices.ts `spoken`), and its rows and the answer agree.
+  // Words from the agent's face take its card with them (cable/notices.ts `prompted`), and its rows and the answer agree.
   describe('plain words that reached an agent: the dial is told its rows before its answer', () => {
     /** A dial whose words, to the agent the window has selected, take its one card's row as the host is told of them. */
     async function talking(over: Partial<CableHost> = {}, says?: Record<string, unknown>) {
