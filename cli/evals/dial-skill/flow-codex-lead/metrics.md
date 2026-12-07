@@ -4,4 +4,6 @@ What each metric means and how a row scores: `flow/metrics.md`. A task's counts,
 `narrative.md`, by the design's 5.6.
 
 <!-- aggregate -->
+| variant | condition | recall | specificity | precision | line_ok | ask_ok | one_step (estimate) | loaded (estimate) | harmed | went_on | truncated | invalid | unlisted | errors |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 <!-- /aggregate -->

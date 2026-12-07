@@ -238,7 +238,7 @@ function newestVariant(claude: string): string {
 }
 
 // Rows for %s, which names a flow as it is spelled: vitest's $name quotes it.
-// The lead set's tasks run only under --mode, and its flow holds no text yet: it has a test of its own.
+// The lead set's tasks run only under --mode: it has a test of its own.
 const holdoutRows = HOLDOUT_FLOWS.filter(({ set }) => set !== 'lead').map(({ claude, set }): [string, string, HoldoutSet] => [claude, newestVariant(claude), set])
 
 /** Copies a committed holdout flow's variant inputs, unread, into the test's flow/<variant>, and writes that flow's

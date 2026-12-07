@@ -146,7 +146,7 @@ const ITSELF = ['testing/scan.ts', 'codex-scan.spec.ts']
 
 const CODE = /\.[cm]?[jt]sx?$/
 const NO_CODE = /\.(md|json|jsonl)$|^\.gitignore$|(^|\/)\.DS_Store$/
-const DATA = /^(scenarios|crowd|test-data|archive|flow|flow-codex|flow-holdout|flow-codex-holdout|flow-holdout2|flow-codex-holdout2|flow-holdout3|flow-codex-holdout3|flow-holdout4|flow-codex-holdout4|flow-holdout5|flow-codex-holdout5)\//
+const DATA = /^(scenarios|crowd|test-data|archive|flow|flow-codex|flow-holdout|flow-codex-holdout|flow-holdout2|flow-codex-holdout2|flow-holdout3|flow-codex-holdout3|flow-holdout4|flow-codex-holdout4|flow-holdout5|flow-codex-holdout5|flow-lead|flow-codex-lead)\//
 
 const STARTS_CODEX = 'starts Codex outside lib/codex.ts'
 const STARTS = 'starts what is not on its list'
