@@ -438,8 +438,9 @@ The reviewer reads these and no host test covers them (IDF-only code):
   - names the ESP32-P4-NANO-WIFI6-DB with the 8.8-DSI-TOUCH-A;
   - says GPIO54 is `C5_CHIP_PU` (low = reset), taken from Waveshare's page;
   - says "bench-confirmed: none yet". The bench commit updates that line.
-- `max_i2c.h`: `i2c_master_bus_handle_t max_i2c_bus(void);`. It reuses port 1's bus, else creates it on SDA 7 / SCL 8
-  with glitch filter 7 and internal pull-ups (v4).
+- `max_i2c.h`: `i2c_master_bus_handle_t max_i2c_bus(void);`. It creates port 1's bus once on SDA 7 / SCL 8 with
+  glitch filter 7 and internal pull-ups (v4) and keeps the handle (the review dropped asking the driver first: that
+  logs an error for a port not yet open).
 - `board_max.h`:
   ```c
   // First line of app_main. GPIO54's level is set low before the pin becomes an output (it never glitches high), as
