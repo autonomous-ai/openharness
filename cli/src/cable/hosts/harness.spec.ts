@@ -60,6 +60,15 @@ describe('HarnessSource', () => {
     expect([src.stateOf('l1'), src.stateOf('l2'), src.stateOf('nobody')]).toEqual(['done', 'needs-you', undefined])
   })
 
+  it('keeps the states of at most 256 agents with no list read: a 257th drops the oldest, a known one drops nothing', () => {
+    const src = new HarnessSource(() => 1_000)
+    for (let i = 1; i <= 256; i++) src.noteCard(`a${i}`, 'done')
+    src.noteCard('a1', 'processing')
+    expect([src.stateOf('a1'), src.stateOf('a2'), src.stateOf('a256')]).toEqual(['working', 'done', 'done'])
+    src.noteCard('a257', 'done')
+    expect([src.stateOf('a1'), src.stateOf('a2'), src.stateOf('a257')]).toEqual([undefined, 'done', 'done'])
+  })
+
   it('markSeen clears a done agent\'s unseenDone, and leaves one with no card as it was', () => {
     const src = new HarnessSource(() => 1_000)
     src.update(ROWS, 'mine', new Map())
