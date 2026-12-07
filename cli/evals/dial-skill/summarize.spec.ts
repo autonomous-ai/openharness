@@ -829,6 +829,13 @@ describe('a lead flow', () => {
     expect(narrative).toContain(`<!-- lead -->\n${leadTable(flow, [task])}\n<!-- /lead -->\nKept.\n`)
   })
 
+  it('writes no status, held-out, close or aggregate table there: over a text, they would blend its two arms', () => {
+    writeSummaries(flow, [task])
+    expect(readFileSync(join(flow, 'narrative.md'), 'utf8')).toBe('<!-- status -->\n<!-- /status -->\n<!-- held-out -->\n<!-- /held-out -->\n'
+      + `<!-- close -->\n<!-- /close -->\n<!-- lead -->\n${leadTable(flow, [task])}\n<!-- /lead -->\nKept.\n`)
+    expect(readFileSync(join(flow, 'metrics.md'), 'utf8')).toBe('<!-- aggregate -->\n<!-- /aggregate -->\n')
+  })
+
   it('writes no lead table for a flow whose splits name none', () => {
     writeSummaries(flow, [{ ...task, parts: undefined }])
     expect(readFileSync(join(flow, 'narrative.md'), 'utf8')).toContain('<!-- lead -->\nold lead\n<!-- /lead -->')
