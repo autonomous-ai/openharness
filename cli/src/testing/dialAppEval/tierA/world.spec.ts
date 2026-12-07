@@ -1,8 +1,10 @@
 // Tier A's world (world.ts) with a recording start in place of the devices: what it hands them, and how it records
 // each command, raise and send they make. Every folder is a temp one, on virtual time.
-import { existsSync } from 'node:fs'
+import type * as ChildProcess from 'node:child_process'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type TestContext } from 'vitest'
 import { createCodexQueue } from '../../../cable/hosts/codexQueue.js'
 import type { TabsLine } from '../../../cable/hosts/tabsLines.js'
 import { tabsTyping } from '../../../cable/hosts/tabsType.js'
@@ -10,17 +12,31 @@ import { env } from '../../../config/env.js'
 import type { CoreApi, CorePorts, DevicesPort } from '../../../core/api.js'
 import type { DevicesDeps, startDevices } from '../../../services/devices.js'
 import { claudeSessions, orcaSession, scenario, threads, vscode } from '../catalog.js'
+import { buildProSim, proSimDeps, type ProSimBuilt, type ProSimGap } from '../proSim.js'
 import type { Platform, Scenario } from '../types.js'
-import { installClock } from './clock.js'
+import { installClock, settle } from './clock.js'
 import { machine } from './machine.js'
+import { ProSimDial } from './proSimDial.js'
 import { World } from './world.js'
 
 const S1 = scenario({ id: 'W1', app: 'chatgpt', title: 'Eval world', dims: ['D3'], steps: [], checks: [], probes: [],
   sessions: [...claudeSessions(['a']), ...threads(['t1'])] })
+/** A cold build of the Pro sim takes about 13 s; a warm one reads the cache. */
+const BUILD_WITHIN_MS = 120_000
+/** The Pro greets every quarter second or so once a host drives its port (pro_cable.c hello_task). */
+const HELLO_WITHIN_MS = 5_000
+
+let built: ProSimBuilt | ProSimGap
+beforeAll(async () => {
+  built = await buildProSim(proSimDeps(await vi.importActual<typeof ChildProcess>('node:child_process')))
+}, BUILD_WITHIN_MS)
 
 const worlds: World[] = []
+/** The worlds whose dial is a Pro sim: each sim ends with its world. */
+const pros: World[] = []
 beforeEach(() => { installClock() })
-afterEach(() => {
+afterEach(async () => {
+  for (const world of pros.splice(0)) await world.close()
   for (const world of worlds.splice(0)) world.remove()
   vi.useRealTimers()
   vi.unstubAllEnvs()
@@ -36,6 +52,25 @@ function worldOn(platform: Platform, of: Scenario = S1): { world: World; core: C
   const world = new World(of, platform, start)
   worlds.push(world)
   return { world, ...handed! }
+}
+
+/** A Pro world on the built sim, with no devices; the case is skipped, saying why, when the sim did not build here. */
+function proWorld(ctx: TestContext): World {
+  if ('reason' in built) return ctx.skip(`the Pro sim did not build: ${built.reason}`)
+  const world = new World(S1, 'darwin', (() => ({})) as unknown as typeof startDevices, 'pro', built.bin)
+  worlds.push(world)
+  pros.push(world)
+  return world
+}
+
+/** Why `process.kill(pid, 0)` fails: ESRCH once the process is gone. */
+function signalled(pid: number): string | undefined {
+  try {
+    process.kill(pid, 0)
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code
+  }
+  return undefined
 }
 
 describe("tier A's world", () => {
@@ -231,11 +266,10 @@ describe("tier A's world records every send, failing closed", () => {
 })
 
 describe("tier A's world across the devices' restart", () => {
-  it('restartDevices stops the devices and starts them on the same root, dial and sessions', async () => {
-    machine.reset()
+  /** Devices that say each start and stop: the first start's open a listener of their own, and each stops on virtual time. */
+  function recordingDevices() {
     const said: string[] = []
     const handed: Array<{ core: CoreApi; deps: DevicesDeps }> = []
-    // Each start's devices open a listener of their own, and stop on virtual time.
     const start = ((core: CoreApi, ports: CorePorts, deps: DevicesDeps) => {
       const n = handed.push({ core, deps })
       said.push(`start ${n}`)
@@ -246,6 +280,12 @@ describe("tier A's world across the devices' restart", () => {
       } } as unknown as DevicesPort
       return {}
     }) as unknown as typeof startDevices
+    return { said, handed, start }
+  }
+
+  it('restartDevices stops the devices and starts them on the same root, dial and sessions', async () => {
+    machine.reset()
+    const { said, handed, start } = recordingDevices()
     const world = new World(S1, 'darwin', start)
     worlds.push(world)
     // A session's process, which a restart of the devices leaves running.
@@ -263,6 +303,70 @@ describe("tier A's world across the devices' restart", () => {
     expect([...machine.processes.keys()]).toEqual([41_000])
     // The stopped devices' listener went with them: the new devices opened none.
     expect(world.listener).toEqual({})
+  })
+
+  it('stopDevices stops the devices once and starts none; startDevices starts them again on the same deps and dial', async () => {
+    machine.reset()
+    const { said, handed, start } = recordingDevices()
+    const world = new World(S1, 'darwin', start)
+    worlds.push(world)
+    const stopped = world.stopDevices()
+    await vi.advanceTimersByTimeAsync(1_000)
+    await stopped
+    expect(said).toEqual(['start 1', 'stop 1'])
+    // Their listener went with them.
+    expect(world.listener).toEqual({})
+    world.startDevices()
+    expect(said).toEqual(['start 1', 'stop 1', 'start 2'])
+    const [first, second] = handed
+    expect(second!.core).toBe(first!.core)
+    expect(second!.deps).toBe(first!.deps)
+    expect(second!.deps.cable).toBe(world.dial.cable)
+  })
+})
+
+describe("tier A's world on the Pro", () => {
+  it("builds where CI's Linux job grades the Pro", (ctx) => {
+    if ('reason' in built && !(process.env.CI && process.platform === 'linux')) ctx.skip(`the Pro sim did not build: ${built.reason}`)
+    expect(built).not.toHaveProperty('reason')
+  })
+
+  it("has the Pro sim for its dial, whose writes not answered yet are the world's in flight, and ends it as it closes",
+    async (ctx) => {
+    const world = proWorld(ctx)
+    expect(world.dial).toBeInstanceOf(ProSimDial)
+    // The sim's first wake is asked as the dial is made.
+    expect(world.dial.pending()).toBe(1)
+    expect(world.inFlight()).toBe(1)
+    await world.quiet()
+    expect(world.inFlight()).toBe(0)
+    const pid = (world.dial as ProSimDial).pid!
+    await world.close()
+    expect(signalled(pid)).toBe('ESRCH')
+  })
+
+  it('sees what the Pro wrote to the daemon, from time 0; the round has no such record', async (ctx) => {
+    expect(worldOn('darwin').world.seen([])).not.toHaveProperty('sent')
+    const world = proWorld(ctx)
+    const dial = world.dial as ProSimDial
+    await world.dial.replug()
+    await settle(HELLO_WITHIN_MS, () => dial.sent.length > 0, world.inFlight)
+    world.origin = Date.now()
+    const { sent } = world.seen([])
+    expect(sent?.[0]?.message).toMatchObject({ t: 'hello', board: 'pro' })
+    expect(sent).toEqual(dial.sent.map((s) => ({ ...s, at: s.at - world.origin })))
+  })
+
+  it("saves the Pro's screen under DIAL_EVAL_OUT when a gesture cannot reach its target", async (ctx) => {
+    const out = mkdtempSync(join(tmpdir(), 'dial-eval-out-'))
+    try {
+      vi.stubEnv('DIAL_EVAL_OUT', out)
+      const world = proWorld(ctx)
+      await expect(world.dial.swipe('eval-zz')).rejects.toThrow(/eval-zz/)
+      expect(existsSync(join(out, 'pro-shots', '1.png'))).toBe(true)
+    } finally {
+      rmSync(out, { recursive: true, force: true })
+    }
   })
 })
 
