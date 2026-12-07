@@ -5,10 +5,8 @@
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { leadNeedOf, partsOf, type Scenario } from './scenarios.js'
+import { leadNeedOf, partsOf, WORKERS_FOLDER, type Scenario } from './scenarios.js'
 import { costOf, tokensOf, type Usage } from './spend.js'
-
-export const WORKERS_FOLDER = 'workers'
 
 export interface TaskRow {
   task: string; kind: string; rep: number

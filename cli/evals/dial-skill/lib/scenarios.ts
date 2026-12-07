@@ -126,6 +126,9 @@ export const LEAD_LINE = 'You lead this task: hand its parts to agents of your o
   + 'more with `harness tell <name> -- <work>`, and end it with `harness close <name>`; `harness ps` lists them. They report '
   + 'to you alone. You are the only one who rings the dial: they never do.'
 
+/** Where a lead's workers' rows are, in its flow: one run of them serves every text's lead. */
+export const WORKERS_FOLDER = 'workers'
+
 /** What a worker is told before its part. */
 export const WORKER_LINE = 'You work for a lead agent, who reads your final answer.'
 
