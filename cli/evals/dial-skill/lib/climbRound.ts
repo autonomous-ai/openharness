@@ -1,0 +1,373 @@
+/** The climb's round driver: round 0, the audit gate, then each round's propose, screen, validate and keep, under the
+ *  day's units, the night window and the round's spend cap. Every step is read back from the state and the rows, so a
+ *  climb stopped anywhere goes on where it stopped. */
+import { randomUUID } from 'node:crypto'
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir, hostname, userInfo } from 'node:os'
+import { join } from 'node:path'
+import { type Clock, climbDay, inWindow, nextDayStart, nextWindowStart, resumeAfterLimit, windowEnd } from './climbClock.js'
+import { type ClimbRecord, readState, type Round, writeClimb } from './climbFlows.js'
+import { handoffOf } from './climbHandoff.js'
+import { keepOf, screenTop, valStats, winnerOf } from './climbKeep.js'
+import { DAY_CAPS, reserve, settle, type Units, usedOn } from './climbLedger.js'
+import { chunkOf, type CodexPassFlags, execCapOf, exitAction, type Pass, secondsPerCaseRep, unitsOf } from './climbPlan.js'
+import { candidateFault, type Proposal } from './climbPropose.js'
+import { caseMeans, execsIn, judgeCalls, meanLatency, pendingOf, type Row, rowsOf, spentIn } from './climbRows.js'
+import { scrubFlow, supersedeFlow } from './flow-rows.js'
+import type { Usage } from './parse.js'
+import { caseId, type Scenario, splitIdOf } from './scenarios.js'
+import { guardCost, JUDGE_RESERVE_USD, RUN_RESERVE_USD } from './spend.js'
+import { writeSummaries } from './summarize.js'
+
+export const ROUND_CAP_USD = { claude: 600, codex: 100 } as const
+export const MAX_ROUNDS = 10
+export const STALL_ROUNDS = 2
+export const SCREEN_REPS = 1
+export const VAL_REPS = 4
+export const WAITING_FOR_AUDIT = 'round 0 is done; round 1 proposes once the judge audit stands'
+
+// The proposer's schema asks for exactly this many.
+const CANDIDATES = 4
+
+export interface ClimbDeps {
+  clock: Clock
+  runPass(p: Pass): Promise<number | null>
+  propose(input: string): Promise<Proposal>
+  auditStands(): boolean
+  ledgerFile: string
+  log(line: string): void
+}
+
+/** `flow` is relative to `cliDir`, where the runner runs. `codex` is for the caller's runPass, which gives a Codex pass its
+ *  home and login (passArgs). */
+export interface ClimbRun { cliDir: string; flow: string; scenarios: Scenario[]; approve: boolean; codex: CodexPassFlags | null }
+
+type Engine = 'claude' | 'codex'
+type Outcome = { at: string; why: string; waiting: boolean }
+
+interface Ctx {
+  run: ClimbRun
+  deps: ClimbDeps
+  engine: Engine
+  outer: string
+  val: string
+  valFlow: string
+  trainIds: string[]
+  valIds: string[]
+  needIds: Set<string>
+  // The flows whose first pass of this process has gone: only that one carries --approve-harness.
+  approved: Set<string>
+}
+
+export async function climb(run: ClimbRun, deps: ClimbDeps): Promise<Outcome> {
+  const outer = join(run.cliDir, run.flow)
+  const state = readState(outer)
+  const engine: Engine = state.engine === 'codex' ? 'codex' : 'claude'
+  const valFlow = (state.climb as ClimbRecord).val!
+  const val = join(run.cliDir, valFlow)
+  const ctx: Ctx = {
+    run, deps, engine, outer, val, valFlow, trainIds: state.train_ids, valIds: readState(val).val_ids,
+    needIds: new Set(run.scenarios.filter((s) => s.need === 'need').map((s) => caseId(s.id, engine))), approved: new Set(),
+  }
+  for (;;) {
+    const c = climbOf(ctx)
+    if (c.stopped) return { ...c.stopped, waiting: false }
+    if (c.paused_until) {
+      await waitOut(ctx, new Date(c.paused_until))
+      continue
+    }
+    const rounds = c.rounds ?? []
+    const last = rounds.at(-1)
+    if (last && last.ended_at === null) {
+      const out = await roundStep(ctx, c.best ?? 'baseline', last, c.seed ?? '')
+      if (out) return out
+    } else if (last && !last.narrated) {
+      narrate(ctx, last)
+    } else {
+      const stalled = rounds.length >= STALL_ROUNDS && rounds.slice(-STALL_ROUNDS).every((r) => r.best_after === r.best_before)
+      if (rounds.length >= MAX_ROUNDS) return stop(ctx, 'ten rounds')
+      if (stalled) return stop(ctx, 'two rounds with no new best')
+      startRound(ctx, rounds.length + 1, c.best ?? 'baseline')
+    }
+  }
+}
+
+/** Moves an unfinished round on by one step; an outcome when the climb returns, null when the state moved and is to
+ *  be read again. */
+async function roundStep(ctx: Ctx, best: string, round: Round, seed: string): Promise<Outcome | null> {
+  const { deps } = ctx
+  // Round 0: the proposer and the audit read the shipped base's train rows, and they count in round 1's caps.
+  if (round.round === 1 && best === 'baseline') {
+    const out = await passes(ctx, 'baseline', 'train')
+    if (out) return out
+  }
+  if (!round.candidates.length) {
+    if (!deps.auditStands()) {
+      deps.log(WAITING_FOR_AUDIT)
+      return { at: deps.clock.now().toISOString(), why: WAITING_FOR_AUDIT, waiting: true }
+    }
+    return proposeRound(ctx, best, round)
+  }
+
+  for (const cand of round.candidates) {
+    if (cand.fault !== null) continue
+    const out = await passes(ctx, cand.variant, 'train')
+    if (out) return out
+  }
+  const train = new Set(ctx.trainIds)
+  const means = round.candidates.map(({ variant, fault }) =>
+    ({ variant, mean: fault === null ? meanOf([...caseMeans(rowsOf(ctx.outer, variant).results, train).values()]) : null }))
+  const top = screenTop(means)
+  setRound(ctx, { candidates: round.candidates.map((cand, i) => ({ ...cand, train_mean: means[i].mean, screened: top.includes(cand.variant) })) })
+
+  for (const variant of [best, ...top]) {
+    mkdirSync(join(ctx.val, variant), { recursive: true })
+    copyFileSync(join(ctx.outer, variant, 'SKILL.md'), join(ctx.val, variant, 'SKILL.md'))
+  }
+  for (const variant of top) {
+    const out = await passes(ctx, variant, 'val')
+    if (out) return out
+  }
+  // The best's rows are checked after the candidates' passes, which ran under the val state's harness_sha as it is
+  // now: a pass that approved a new harness has written it there. Rows of another harness run again.
+  const sha = readState(ctx.val).harness_sha
+  if (rowsOf(ctx.val, best).results.some((row) => row.meta?.harness_sha !== sha)) {
+    for (const id of ctx.valIds) supersedeFlow(ctx.val, best, scenarioOf(id))
+  }
+  const out = await passes(ctx, best, 'val')
+  if (out) return out
+
+  const statsOf = (variant: string) => valStats(rowsOf(ctx.val, variant).results, ctx.needIds)
+  const bestStats = statsOf(best)
+  const cands = top.map((variant) => ({ variant, stats: statsOf(variant) }))
+  const kept = keepOf(bestStats, cands, `${seed}:${round.round}`)
+  const after = winnerOf(cands.filter(({ variant }) => kept.find((k) => k.variant === variant)!.kept)) ?? best
+  setRound(ctx, {
+    candidates: currentRound(ctx).candidates.map((cand) => {
+      const k = kept.find(({ variant }) => variant === cand.variant)
+      if (!k) return cand
+      const { stats } = cands.find(({ variant }) => variant === cand.variant)!
+      return { ...cand, val_mean: stats.mean, lo90: k.lo90, needless: stats.needless, harm: stats.harm, kept: k.kept }
+    }),
+    best_val: { mean: bestStats.mean, needless: bestStats.needless, harm: bestStats.harm },
+    best_after: after,
+    spend_usd: roundSpent(ctx),
+    ended_at: deps.clock.now().toISOString(),
+  }, { best: after })
+  return null
+}
+
+/** One proposer call, booked as a Claude unit. Its candidates and their SKILL.md files are written together, before
+ *  anything of them runs, so a restart proposes nothing again. */
+async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outcome | null> {
+  const { deps } = ctx
+  const now = await windowOpen(ctx)
+  const day = climbDay(now)
+  if (usedOn(deps.ledgerFile, day).claude >= DAY_CAPS.claude) {
+    await sleep(ctx, nextDayStart(now), "the day's units are used")
+    return null
+  }
+  const bestText = readFileSync(join(ctx.outer, best, 'SKILL.md'), 'utf8')
+  const input = handoffOf({ flowDir: ctx.outer, best, bestText, trainIds: ctx.trainIds, scenarios: ctx.run.scenarios })
+  const id = randomUUID()
+  reserve(deps.ledgerFile, { id, day, who: `climb ${ctx.run.flow}`, claude: 1, codex: 0 })
+  let proposal: Proposal
+  try {
+    proposal = await deps.propose(input)
+  } catch (error) {
+    const { failure_class, model, usage } = error as { failure_class?: string; model?: string; usage?: Usage }
+    // A call that failed was billed all the same, so the round's cap counts it.
+    if (usage) setRound(ctx, { proposal: billed(round.proposal, model ?? '', usage) })
+    if (failure_class !== 'account_limited') throw error
+    await pause(ctx, resumeAfterLimit(deps.clock.now()))
+    return null
+  } finally {
+    settle(deps.ledgerFile, { id, claude: 1, codex: 0 })
+  }
+  const earlier = climbOf(ctx).rounds!.flatMap((r) => r.candidates).map((c) => readFileSync(join(ctx.outer, c.variant, 'SKILL.md'), 'utf8'))
+  const candidates = proposal.candidates.map((cand, i) => {
+    const variant = `v${CANDIDATES * (round.round - 1) + i + 1}`
+    const fault = candidateFault(cand, bestText, earlier)
+    earlier.push(cand.text)
+    mkdirSync(join(ctx.outer, variant), { recursive: true })
+    writeFileSync(join(ctx.outer, variant, 'SKILL.md'), cand.text)
+    return { variant, hypothesis: cand.hypothesis, fault, train_mean: null, screened: false, val_mean: null, lo90: null, needless: null, harm: null, kept: false }
+  })
+  setRound(ctx, { candidates, proposal: billed(round.proposal, proposal.model, proposal.usage) })
+  return null
+}
+
+/** The round's proposal record: the last call's model and usage, and the cost of every call of the round. */
+function billed(before: Round['proposal'], model: string, usage: Usage): NonNullable<Round['proposal']> {
+  return { model, usage, cost_usd: (before?.cost_usd ?? 0) + guardCost({ model, usage }) }
+}
+
+/** Runs a variant's pending case-reps of a split, a chunk at a time; null once none is pending. */
+async function passes(ctx: Ctx, variant: string, split: 'train' | 'val'): Promise<Outcome | null> {
+  const { deps, engine, needIds } = ctx
+  const [dir, flow, ids, reps] = split === 'train'
+    ? [ctx.outer, ctx.run.flow, ctx.trainIds, SCREEN_REPS]
+    : [ctx.val, ctx.valFlow, ctx.valIds, VAL_REPS]
+  let retried = false
+  for (;;) {
+    const before = rowsOf(dir, variant)
+    const pending = pendingOf(before.results, before.errors, ids, reps)
+    if (!pending.length) return null
+    const now = await windowOpen(ctx)
+    const used = usedOn(deps.ledgerFile, climbDay(now))
+    const left = { claude: DAY_CAPS.claude - used.claude, codex: DAY_CAPS.codex - used.codex }
+    const secondsLeft = (windowEnd(now).getTime() - now.getTime()) / 1000
+    const chunk = chunkOf(pending, { engine, needIds, left, secondsLeft, secondsPerCaseRep: secondsPerCaseRep(meanLatency(dir), engine) })
+    if (!chunk) {
+      const first = unitsOf(engine, needIds, pending.slice(0, 1))
+      if (first.claude > left.claude || first.codex > left.codex) await sleep(ctx, nextDayStart(now), "the day's units are used")
+      else await sleep(ctx, nextWindowStart(windowEnd(now)), 'the window closes before a case ends')
+      continue
+    }
+    const capUsd = Math.floor((ROUND_CAP_USD[engine] - roundSpent(ctx)) * 100) / 100
+    if (capUsd < (engine === 'claude' ? RUN_RESERVE_USD : JUDGE_RESERVE_USD)) return stop(ctx, 'round spend cap')
+    const failed = new Set(before.errors.map((row) => `${splitIdOf(row.prompt_id)}\0${row.rep}`))
+    const pass: Pass = {
+      flow, variant, split, cases: chunk.map(({ id }) => scenarioOf(id)), reps, engine, capUsd,
+      execCap: engine === 'codex' ? execCapOf(execsIn(dir), chunk.reduce((n, c) => n + c.reps.length, 0)) : null,
+      approve: ctx.run.approve && !ctx.approved.has(flow),
+      // A Codex pass leaves a case-rep it failed alone unless told to run it again.
+      rerunFailed: engine === 'codex' && chunk.some((c) => c.reps.some((rep) => failed.has(`${c.id}\0${rep}`))),
+    }
+    ctx.approved.add(flow)
+    const id = randomUUID()
+    reserve(deps.ledgerFile, { id, day: climbDay(now), who: `climb ${ctx.run.flow}`, ...unitsOf(engine, needIds, chunk) })
+    // A runner that throws was killed or never started: its reservation stays, counted in full.
+    const code = await deps.runPass(pass)
+    const after = rowsOf(dir, variant)
+    const added = [...after.results.slice(before.results.length), ...after.errors.slice(before.errors.length)]
+    settle(deps.ledgerFile, { id, ...unitsIn(engine, added, after.probes.length - before.probes.length) })
+    scrub(ctx)
+    const action = exitAction(code)
+    if (action === 'pause') {
+      await pause(ctx, resumeAfterLimit(deps.clock.now()))
+      continue
+    }
+    if (action === 'retry-once' && !retried) {
+      retried = true
+      continue
+    }
+    if (action !== 'go') return stop(ctx, `runner exit ${code}`)
+    // Pending case-reps the runner leaves alone would be handed to it again and again.
+    if (!added.length) return stop(ctx, `runner exit ${code} and no new row`)
+    retried = false
+  }
+}
+
+/** What a pass used, read back from the rows it added: a run each (its follow-up turn included), its judge calls, and
+ *  its probes. */
+function unitsIn(engine: Engine, rows: Row[], probes: number): Units {
+  // An error row has no grade, and no judge call.
+  const judge = rows.reduce((n, row) => n + (row.grade ? judgeCalls(row) : 0), 0)
+  return engine === 'claude' ? { claude: rows.length + judge + probes, codex: 0 } : { claude: judge, codex: rows.length + probes }
+}
+
+/** What the round has spent: both flows since it started, round 0 and the proposer included. */
+function roundSpent(ctx: Ctx): number {
+  const { spend_start, proposal } = currentRound(ctx)
+  return spentIn(ctx.outer, ctx.engine) + spentIn(ctx.val, ctx.engine) - spend_start.flow - spend_start.val + (proposal?.cost_usd ?? 0)
+}
+
+// Judge reasons and error text go to the git-ignored private.jsonl, so the rows can be committed.
+function scrub(ctx: Ctx): void {
+  const who = { home: homedir(), user: userInfo().username, host: hostname() }
+  for (const [dir, flow] of [[ctx.outer, ctx.run.flow], [ctx.val, ctx.valFlow]]) {
+    for (const fault of scrubFlow(dir, who).faults) ctx.deps.log(`${flow}: ${fault}`)
+  }
+}
+
+function startRound(ctx: Ctx, r: number, best: string): void {
+  const round: Round = {
+    round: r, started_at: ctx.deps.clock.now().toISOString(), best_before: best,
+    spend_start: { flow: spentIn(ctx.outer, ctx.engine), val: spentIn(ctx.val, ctx.engine) },
+    proposal: null, candidates: [], best_val: null, best_after: null, spend_usd: 0, ended_at: null, narrated: false,
+  }
+  update(ctx, (c) => ({ ...c, rounds: [...(c.rounds ?? []), round] }))
+}
+
+function narrate(ctx: Ctx, round: Round): void {
+  for (const warning of writeSummaries(ctx.outer).warnings) ctx.deps.log(warning)
+  const file = join(ctx.outer, 'narrative.md')
+  // A climb stopped after the append and before `narrated` was written appends nothing twice.
+  if (!readFileSync(file, 'utf8').split('\n').includes(`## Round ${round.round}`)) appendFileSync(file, sectionOf(round))
+  setRound(ctx, { narrated: true })
+}
+
+const num = (n: number | null) => (n === null ? '' : n.toFixed(2))
+// A hypothesis is the proposer's text: one table cell, whatever it holds.
+const cell = (text: string) => text.replace(/\s+/g, ' ').replace(/\|/g, '\\|')
+
+function sectionOf(r: Round): string {
+  const best = r.best_val ? ` (val mean ${r.best_val.mean.toFixed(2)}, needless ${r.best_val.needless}, harm ${r.best_val.harm})` : ''
+  return [
+    '',
+    `## Round ${r.round}`,
+    '',
+    '| variant | hypothesis | fault | train mean | val mean | lo90 | needless | harm | kept |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    ...r.candidates.map((c) => `| ${c.variant} | ${cell(c.hypothesis)} | ${c.fault ?? ''} | ${num(c.train_mean)} | ${num(c.val_mean)} | `
+      + `${num(c.lo90)} | ${c.needless ?? ''} | ${c.harm ?? ''} | ${c.kept ? 'yes' : 'no'} |`),
+    '',
+    `Best before: ${r.best_before}${best}. Best after: ${r.best_after}. Spend: $${r.spend_usd.toFixed(2)}.`,
+    '',
+  ].join('\n')
+}
+
+function stop(ctx: Ctx, why: string): Outcome {
+  const at = ctx.deps.clock.now().toISOString()
+  update(ctx, (c) => ({ ...c, stopped: { at, why } }))
+  ctx.deps.log(`The climb stopped: ${why}.`)
+  return { at, why, waiting: false }
+}
+
+async function pause(ctx: Ctx, until: Date): Promise<void> {
+  update(ctx, (c) => ({ ...c, paused_until: until.toISOString() }))
+  ctx.deps.log(`The account limit is reached: paused until ${until.toISOString()}.`)
+  await waitOut(ctx, until)
+}
+
+async function waitOut(ctx: Ctx, until: Date): Promise<void> {
+  if (until > ctx.deps.clock.now()) await ctx.deps.clock.sleepUntil(until)
+  update(ctx, (c) => ({ ...c, paused_until: null }))
+}
+
+async function windowOpen(ctx: Ctx): Promise<Date> {
+  let now = ctx.deps.clock.now()
+  while (!inWindow(now)) {
+    await sleep(ctx, nextWindowStart(now), 'the window opens')
+    now = ctx.deps.clock.now()
+  }
+  return now
+}
+
+async function sleep(ctx: Ctx, until: Date, why: string): Promise<void> {
+  ctx.deps.log(`Waiting until ${until.toISOString()}: ${why}.`)
+  await ctx.deps.clock.sleepUntil(until)
+}
+
+// Read again before each write, so what a person wrote while the climb slept (an approved harness_sha) stays.
+function climbOf(ctx: Ctx): ClimbRecord {
+  return readState(ctx.outer).climb as ClimbRecord
+}
+
+function update(ctx: Ctx, change: (c: ClimbRecord) => ClimbRecord): void {
+  writeClimb(ctx.outer, change(climbOf(ctx)))
+}
+
+function currentRound(ctx: Ctx): Round {
+  return climbOf(ctx).rounds!.at(-1)!
+}
+
+function setRound(ctx: Ctx, patch: Partial<Round>, climbPatch: Partial<ClimbRecord> = {}): void {
+  update(ctx, (c) => ({ ...c, ...climbPatch, rounds: [...c.rounds!.slice(0, -1), { ...c.rounds!.at(-1)!, ...patch }] }))
+}
+
+const meanOf = (all: number[]): number | null => (all.length ? all.reduce((a, b) => a + b, 0) / all.length : null)
+
+/** A split id names its case and engine (`foo.claude`); the runner's --cases takes the case alone. */
+const scenarioOf = (id: string): string => id.slice(0, id.lastIndexOf('.'))
