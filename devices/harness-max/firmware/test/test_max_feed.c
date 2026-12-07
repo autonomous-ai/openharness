@@ -1,5 +1,6 @@
 // The cable's callbacks into the Pod model (main/app/max_feed.c): the list the daemon sends, the Pro's turn rules
-// (R1-R4), recaps, questions, Needs you rows, and the state each agent shows on the Overview.
+// (R1-R4), recaps, questions, Needs you rows, the state each agent shows on the Overview, the list's order by need,
+// its pages and the screen it describes.
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -229,6 +230,149 @@ static void test_link_drop(void)
     CHECK(state("a") == MAX_STATE_RESTING);
 }
 
+// ---- M4: the Overview list, its pages and the screen ----------------------------------------------------
+
+// Nothing the Max is fed sets Offline in M1, and a listing clears it: set by hand after each.
+static void set_offline(const char *id)
+{
+    for (int i = 0; i < s_model.agent_count; i++)
+        if (!strcmp(s_model.agents[i].id, id)) s_model.agents[i].state = POD_OFFLINE;
+}
+
+// The daemon's order [r1 resting, d1 done, w1 working, q1 asking, f1 failed, q2 asking, o1 offline], seen through
+// the window (machine_view false).
+static void seven(void)
+{
+    max_feed_init(&s_feed, &s_model);
+    max_feed_link(&s_feed, true);
+    static const char *const ids[] = {"r1", "d1", "w1", "q1", "f1", "q2", "o1"};
+    listed(ids, 7, 1000);
+    max_feed_turn(&s_feed, "d1", "started", "", 0, 2000);
+    max_feed_turn(&s_feed, "d1", "done", "", 0, 2100);
+    max_feed_turn(&s_feed, "w1", "started", "", 0, 2200);
+    max_feed_question(&s_feed, "q1", "r1", "Which?");
+    max_feed_turn(&s_feed, "f1", "started", "", 0, 2300);
+    max_feed_turn(&s_feed, "f1", "error", "", 0, 2400);
+    max_feed_question(&s_feed, "q2", "r2", "Go?");
+    set_offline("o1");
+}
+
+static void test_order(void)
+{
+    seven();
+    const pod_agent_t *list[POD_AGENTS_MAX];
+    const int n = max_feed_list(&s_feed, list, POD_AGENTS_MAX);
+    static const char *const want[] = {"q1", "q2", "w1", "f1", "d1", "r1", "o1"};
+    CHECK(n == 7);
+    for (int i = 0; i < n; i++) CHECK(!strcmp(list[i]->id, want[i]));
+    CHECK(max_feed_list(&s_feed, list, 2) == 2);   // never past the caller's room
+    CHECK(!strcmp(list[1]->id, "q2"));
+}
+
+static void test_pages(void)
+{
+    seven();
+    CHECK(max_feed_pages(&s_feed) == 3);
+    CHECK(max_feed_turn_page(&s_feed, +1) && s_feed.page == 1);
+    CHECK(max_feed_turn_page(&s_feed, +1) && s_feed.page == 2);
+    CHECK(!max_feed_turn_page(&s_feed, +1) && s_feed.page == 2);
+    s_feed.page = 0;
+    CHECK(!max_feed_turn_page(&s_feed, -1) && s_feed.page == 0);
+
+    max_feed_init(&s_feed, &s_model);
+    max_feed_link(&s_feed, true);
+    CHECK(max_feed_pages(&s_feed) == 0);
+}
+
+static void test_page_kept_and_clamped(void)
+{
+    seven();
+    max_screen_t sc;
+    CHECK(max_feed_turn_page(&s_feed, +1));
+    max_feed_turn(&s_feed, "r1", "started", "", 0, 3000);   // r1 moves up from page 1 to page 0
+    max_feed_screen(&s_feed, &sc);
+    CHECK(sc.page == 1);
+    CHECK(sc.cells == 3 && !strcmp(sc.cell[0]->id, "w1"));
+
+    CHECK(max_feed_turn_page(&s_feed, +1) && s_feed.page == 2);
+    static const char *const four[] = {"r1", "d1", "w1", "q1"};
+    listed(four, 4, 4000);
+    max_feed_screen(&s_feed, &sc);
+    CHECK(sc.pages == 2 && sc.page == 1 && s_feed.page == 1);
+    CHECK(sc.cells == 1 && !strcmp(sc.cell[0]->id, "d1"));
+}
+
+// An apps frame with one row, shown `orca`, its count other than the list's length.
+static void orca_row(const char *shown)
+{
+    cable_app_t row = {.count = 9};
+    strcpy(row.id, "orca");
+    strcpy(row.name, "Orca");
+    max_feed_apps(&s_feed, &row, 1, shown);
+}
+
+static void test_screen(void)
+{
+    max_screen_t sc;
+    max_feed_init(&s_feed, &s_model);
+    max_feed_screen(&s_feed, &sc);
+    CHECK(sc.kind == MAX_SCREEN_UNLINKED);
+
+    max_feed_link(&s_feed, true);
+    max_feed_screen(&s_feed, &sc);
+    CHECK(sc.kind == MAX_SCREEN_EMPTY && sc.agents == 0 && sc.cells == 0);
+
+    seven();
+    const pro_agent_row_t rows[] = {{.id = "r1"}, {.id = "d1"}, {.id = "w1"}, {.id = "q1"},
+                                    {.id = "f1"}, {.id = "q2"}, {.id = "o1"}};
+    max_feed_agents(&s_feed, rows, 7, true, true, 5000);
+    set_offline("o1");
+    orca_row("orca");
+    max_feed_screen(&s_feed, &sc);
+    CHECK(sc.kind == MAX_SCREEN_OVERVIEW);
+    CHECK(sc.model == &s_model);
+    CHECK(!strcmp(sc.app_id, "orca") && !strcmp(sc.app_name, "Orca"));
+    CHECK(sc.agents == 7);   // PM decision 5: the agents listed, never the row's count
+    CHECK(sc.pages == 3 && sc.page == 0);
+    CHECK(sc.cells == 3 && !strcmp(sc.cell[0]->id, "q1") && !strcmp(sc.cell[2]->id, "w1"));
+    CHECK(sc.cell_state[0] == MAX_STATE_NEEDS && sc.cell_state[2] == MAX_STATE_WORKING);
+    static const max_state_t dots[] = {MAX_STATE_NEEDS, MAX_STATE_NEEDS, MAX_STATE_WORKING, MAX_STATE_FAILED,
+                                       MAX_STATE_DONE, MAX_STATE_RESTING, MAX_STATE_OFFLINE};
+    CHECK(sc.dots == 7);
+    for (int i = 0; i < sc.dots; i++) CHECK(sc.dot[i] == dots[i]);
+    CHECK(sc.asking_pages == 0x1);
+
+    max_feed_agents(&s_feed, rows, 7, false, true, 5100);   // the window's tab
+    max_feed_screen(&s_feed, &sc);
+    CHECK(!strcmp(sc.app_id, "") && !strcmp(sc.app_name, "Harness"));
+
+    max_feed_agents(&s_feed, rows, 7, true, true, 5200);
+    orca_row("zed");   // a shown app the rows do not hold
+    max_feed_screen(&s_feed, &sc);
+    CHECK(!strcmp(sc.app_id, "") && !strcmp(sc.app_name, "Harness"));
+}
+
+// Nine agents, four asking: the dots stop at eight, and the asking agents ring pages 0 and 1.
+static void test_screen_dots_cap(void)
+{
+    max_feed_init(&s_feed, &s_model);
+    max_feed_link(&s_feed, true);
+    pro_agent_row_t rows[9] = {{0}};
+    static const char *const ids[] = {"a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9"};
+    for (int i = 0; i < 9; i++) rows[i] = (pro_agent_row_t){.id = ids[i]};
+    max_feed_agents(&s_feed, rows, 9, false, true, 1000);
+    max_feed_question(&s_feed, "a6", "r1", "One?");
+    max_feed_question(&s_feed, "a7", "r2", "Two?");
+    max_feed_question(&s_feed, "a8", "r3", "Three?");
+    max_feed_question(&s_feed, "a9", "r4", "Four?");
+    max_screen_t sc;
+    max_feed_screen(&s_feed, &sc);
+    CHECK(sc.agents == 9 && sc.pages == 3);
+    CHECK(sc.dots == MAX_DOTS_MAX);
+    CHECK(sc.dot[3] == MAX_STATE_NEEDS && sc.dot[4] == MAX_STATE_RESTING && sc.dot[7] == MAX_STATE_RESTING);
+    CHECK(sc.asking_pages == 0x3);
+}
+
 int main(void)
 {
     test_agents();
@@ -244,6 +388,11 @@ int main(void)
     test_needs_row();
     test_offline();
     test_link_drop();
+    test_order();
+    test_pages();
+    test_page_kept_and_clamped();
+    test_screen();
+    test_screen_dots_cap();
     printf("test_max_feed: %d checks passed\n", checks);
     return 0;
 }
