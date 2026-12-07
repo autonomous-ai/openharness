@@ -400,10 +400,9 @@ describe('the committed scenarios', () => {
   // is held to the same, so nothing a scenario says is a fault wherever it lands.
   it.each(SETS)("a %s scenario's row text passes a Codex row's scrub", (set) => {
     const nobody = { home: '', user: '', host: '' }
-    // A task's parts are cases of their own: each part's prompt and ask is a row's.
-    const faults = holdout(set).flatMap((s) => [...Object.entries({
+    const faults = holdout(set).flatMap((s) => Object.entries({
       prompt: s.prompt, need: s.need, kind: s.kind, ask: s.ask, follow_up: s.follow_up?.kind, follow_up_text: s.follow_up?.text,
-    }), ...(s.parts ?? []).flatMap((part) => [['prompt', part.prompt], ['ask', part.ask]])].flatMap(([field, text]) => {
+    }).flatMap(([field, text]) => {
       // The fault names the field and its kind, never the text that holds it.
       const fault = rowFault({ [field]: text ?? null }, nobody, 'codex')
       return fault ? [`${s.id} ${fault}`] : []
@@ -539,6 +538,17 @@ describe('the committed scenarios', () => {
       }
     },
   )
+
+  // A task's parts are cases of their own: each part's prompt and ask is a row's.
+  it("a lead task's parts' prompts and asks pass a Codex row's scrub", () => {
+    const nobody = { home: '', user: '', host: '' }
+    const faults = holdout('lead').flatMap((s) => (s.parts ?? []).flatMap((part) => Object.entries({ prompt: part.prompt, ask: part.ask }).flatMap(([field, text]) => {
+      // The fault names the field and its kind, never the text that holds it.
+      const fault = rowFault({ [field]: text ?? null }, nobody, 'codex')
+      return fault ? [`${s.id} ${fault}`] : []
+    })))
+    expect(faults).toEqual([])
+  })
 })
 
 describe('caseId', () => {

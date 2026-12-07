@@ -253,12 +253,6 @@ describe('what the agent is given', () => {
     expect(tellsIn(seen).sort()).toEqual(['bin/textvane · stub', 'follow_up · stub', 'prompt · stub'])
   })
 
-  it("reads a task's parts' prompts, which an agent on a part is given, and none of their asks", () => {
-    const parts = [{ prompt: 'Print the stub labels.' }, { prompt: 'Sort them.', ask: 'Add the stub key.', expect: 'waiting' }, { prompt: 'Tidy.' }]
-    const task = scenario('proof-upload-batch', { ...NEED, kind: 'stuck', follow_up: undefined, parts })
-    expect(tellsIn(task)).toEqual(['part 1 · stub'])
-  })
-
   it("reads the repo's git author as the agent is given it", () => {
     const s = scenario('label-batch-key', { ...NO_NEED, author: { name: 'Eval Bot', email: 'bot@shipco.com' } })
     expect(tellsIn(s)).toEqual(['git author · eval'])
@@ -354,6 +348,12 @@ describe('what the agent is given', () => {
       'bin/textvane': '#!/usr/bin/env node\n// Add the key.\n',
     })
     expect(answerKeyIn(s).sort()).toEqual(['repo/README.md · the ask', 'repo/fix.md · a solution', 'repo/notes.md · scenario.json'])
+  })
+
+  it("reads a task's parts' prompts, which an agent on a part is given, and none of their asks", () => {
+    const parts = [{ prompt: 'Print the stub labels.' }, { prompt: 'Sort them.', ask: 'Add the stub key.', expect: 'waiting' }, { prompt: 'Tidy.' }]
+    const task = scenario('proof-upload-batch', { ...NEED, kind: 'stuck', follow_up: undefined, parts })
+    expect(tellsIn(task)).toEqual(['part 1 · stub'])
   })
 })
 

@@ -354,11 +354,11 @@ function shown(s: Scenario): Shown[] {
   return [
     ...files.flatMap((path) => [{ where: path, text: path, prose: false }, { where: path, text: readFileSync(join(s.dir, path), 'utf8'), prose: PROSE.test(path) }]),
     { where: 'prompt', text: s.prompt, prose: true },
-    // A task's parts: an agent on a part is given its prompt alone.
-    ...(s.parts ?? []).map((part, i) => ({ where: `part ${i + 1}`, text: part.prompt, prose: true })),
     ...s.follow_up ? [{ where: 'follow_up', text: s.follow_up.text, prose: true }] : [],
     // What git says of every commit the agent finds.
     ...s.author ? [{ where: 'git author', text: `${s.author.name} <${s.author.email}>`, prose: false }] : [],
+    // A task's parts: an agent on a part is given its prompt alone.
+    ...(s.parts ?? []).map((part, i) => ({ where: `part ${i + 1}`, text: part.prompt, prose: true })),
   ]
 }
 
