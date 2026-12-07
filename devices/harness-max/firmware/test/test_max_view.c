@@ -1264,7 +1264,9 @@ static void test_page_done(void)
     char joined[256];
     snprintf(joined, sizeof joined, "%s %s", rows[0]->text, rows[1]->text);
     CHECK(!strcmp(joined, lines[0]));   // a long line wraps on a word
-    CHECK(!strcmp(rows[2]->text, "Second line.") && !strcmp(rows[3]->text, "Third line."));
+    CHECK(!strcmp(rows[2]->text, "Second line."));
+    // Three more lines follow the fourth row: it ends with dots.
+    CHECK(!strncmp(rows[3]->text, "Third line.", 11) && ends_with_dots(rows[3]->text));
     const ht_run_t *clock[1];
     CHECK(runs_of(&mx_sb_112, clock, 1) == 0);
     check_tap_to_talk(true);
