@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import type { Engine } from './climbPlan.js'
 import { callClaude } from './judge.js'
 import { limitedBy, type Usage, usageOf } from './parse.js'
+import type { Scenario } from './scenarios.js'
 import { skillDescriptionOf } from './stage.js'
 
 // Rewriting the skill is the climb's hardest judgement, so the proposer is Opus at high effort.
@@ -103,8 +104,37 @@ export async function propose(input: string, engine: Engine, cfg: { claudeBin: s
   }
 }
 
-/** Why a candidate must not reach a pass, or null. A malformed text would fail every case and spend on each. */
-export function candidateFault(c: Candidate, best: Staged, earlier: readonly Staged[]): string | null {
+/** A train prompt's or ask's token that is a thing of its own, not a word: a file or domain name (`notes/plan.md`,
+ *  `shop.example.com`), a snake-case name (`WEATHER_API_KEY`), a camelCase one (`fetchUser`), or a code of letters and
+ *  digits (`WQHN-7RBD`). No dictionary of common words is needed: none of these shapes is one. Plain words, hyphenated
+ *  ones, flags and numbers are left out, as a generic text uses them too. */
+const DISTINCT = [
+  /[\w-]{2,}\.[A-Za-z]{1,4}(?:\/|$)/,
+  /[A-Za-z0-9]_[A-Za-z0-9]/,
+  /^[a-z]{2,}[A-Z][a-z]/,
+  /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{4,}(?:-[A-Z0-9]{4,})+$/,
+]
+
+/** What a candidate that fits the train cases rather than the kind of task would quote: each train case's id and the
+ *  distinctive tokens of its prompt and ask, as the proposer reads them, less any the shipped base's text holds. Built
+ *  from train alone: val and test must not shape what a candidate is judged by. */
+export function trainTerms(train: readonly Pick<Scenario, 'id' | 'prompt' | 'ask'>[], base: Staged): string[] {
+  const terms = new Set<string>()
+  for (const s of train) {
+    terms.add(s.id)
+    for (const token of `${s.prompt}\n${s.ask ?? ''}`.match(/[\w./-]+/g) ?? []) {
+      const term = token.replace(/^[./-]+|[./-]+$/g, '')
+      if (DISTINCT.some((shape) => shape.test(term)) && !base.text.includes(term) && !base.stop?.includes(term)) terms.add(term)
+    }
+  }
+  return [...terms]
+}
+
+const escaped = (term: string) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** Why a candidate must not reach a pass, or null. A malformed text would fail every case and spend on each; one that
+ *  names a train case (`terms`, from trainTerms) fits those cases, not new ones, so its train mean would overstate it. */
+export function candidateFault(c: Candidate, best: Staged, earlier: readonly Staged[], terms: readonly string[]): string | null {
   if (!c.text.startsWith('---\nname: dial\n')) return 'not a skill file'
   let description: string
   try {
@@ -123,6 +153,9 @@ export function candidateFault(c: Candidate, best: Staged, earlier: readonly Sta
     if (/[\r\n]/.test(c.stop_text)) return 'Stop text on more than one line'
     if ([...c.stop_text].length > STOP_TEXT_MAX) return `Stop text over ${STOP_TEXT_MAX} characters`
   }
+  // Whole tokens only, so a term inside a longer name is not the term.
+  const named = terms.find((term) => new RegExp(`(?<![\\w-])${escaped(term)}(?![\\w-])`).test(`${c.text}\n${c.stop_text ?? ''}`))
+  if (named !== undefined) return `names a train case: ${named}`
   // Omitted, the Stop text is the best's: a candidate that changes only its Stop text is a candidate.
   const stop = c.stop_text ?? best.stop
   const same = (other: Staged) => other.text === c.text && other.stop === stop
