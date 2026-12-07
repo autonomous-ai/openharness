@@ -1811,6 +1811,29 @@ describe('the Pro', () => {
     })
   })
 
+  describe('voice', () => {
+    const s = scenario([{ kind: 'voice', transcript: 'Eval hello', target: 'a', label: 'go' }], sessions)
+    const voice: Check = { id: 'v', kind: 'voice', dim: 'D5', session: 'a', text: 'Eval hello', after: 'go' }
+    const begin = (when: number): NonNullable<Seen['sent']>[number] => ({ at: when, message: { t: 'voice.begin', agentId: id(A) } })
+
+    it('a talk the Pro sent nothing for scores 0 and says so, with the screen the words were spoken to, so its probe is caught', () => {
+      // Refused on the glass (an app that takes no voice), or no agent screen to tap: the daemon is told nothing.
+      const refused = pro(voice, s, seen(s, [500], { faces: [at(400, onAgent(A))], sent: [] }))
+      expect(scores(refused)).toEqual({ reached: 0, once: 0, exact: 0 })
+      expect(refused[0]!.evidence).toEqual(['no voice.begin from the Pro', 'top at 400: agent app claude a'])
+      const home = pro({ ...voice, session: 'ghost' }, s, seen(s, [500], { faces: [at(400, screen())], sent: [] }))
+      expect(home[0]!.evidence).toEqual(['no voice.begin from the Pro', 'top at 400: tabs'])
+      expect(uncaughtProbes({ probes: home })).toEqual([])
+    })
+
+    it('a talk the Pro sent is graded on what came of it alone, and nothing seen says nothing', () => {
+      const frames = [frame(700, { t: 'voice.error', message: 'Eval refusal' })]
+      expect(pro(voice, s, seen(s, [500], { faces: [at(400, onAgent(A))], sent: [begin(600)], frames }))[0]!.evidence)
+        .toEqual(['voice.error at 700', 'no delivery'])
+      expect(pro(voice, s, seen(s, [500])).flatMap((r) => r.evidence)).toEqual([])
+    })
+  })
+
   it('refused also needs the sentence among the texts of a face in the window', () => {
     const s = scenario([{ kind: 'voice', transcript: 'Eval hello', target: 'a', label: 'go' }], sessions)
     const refused: Check = { id: 'n', kind: 'refused', dim: 'D5', session: 'a', text: 'Eval no route.', after: 'go' }
