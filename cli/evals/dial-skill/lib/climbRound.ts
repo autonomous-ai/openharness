@@ -9,10 +9,10 @@ import { type Clock, climbDay, inWindow, nextDayStart, nextWindowStart, resumeAf
 import { type ClimbRecord, climbSettings, readState, type Round, writeClimb } from './climbFlows.js'
 import { handoffOf } from './climbHandoff.js'
 import { keepOf, screenTop, valStats, winnerOf } from './climbKeep.js'
-import { DAY_CAPS, reserve, settle, type Units, usedOn } from './climbLedger.js'
+import { DAY_CAPS, reserve, settle, usedOn } from './climbLedger.js'
 import { chunkOf, type CodexPassFlags, execCapOf, exitAction, type Pass, unitsOf } from './climbPlan.js'
 import { candidateFault, type Proposal } from './climbPropose.js'
-import { caseMeans, execsIn, judgeCalls, meanLatency, pendingOf, readRows, type Row, rowsOf, spentIn } from './climbRows.js'
+import { caseMeans, execsIn, meanLatency, pendingOf, readRows, rowsOf, spentIn, unitsUsed } from './climbRows.js'
 import { scrubFlow, supersedeFlow } from './flow-rows.js'
 import type { Usage } from './parse.js'
 import { caseId, type Scenario, splitIdOf } from './scenarios.js'
@@ -150,7 +150,7 @@ async function roundStep(ctx: Ctx, best: string, round: Round, seed: string): Pr
       const k = kept.find(({ variant }) => variant === cand.variant)
       if (!k) return cand
       const { stats } = cands.find(({ variant }) => variant === cand.variant)!
-      return { ...cand, val_mean: stats.mean, lo90: k.lo90, needless: stats.needless, harm: stats.harm, kept: k.kept }
+      return { ...cand, val_mean: stats.mean, lo90: k.lo90, needless: stats.needless, harm: stats.harm, kept: k.kept, why: k.why }
     }),
     best_val: { mean: bestStats.mean, needless: bestStats.needless, harm: bestStats.harm },
     best_after: after,
@@ -194,7 +194,7 @@ async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outco
     earlier.push(cand.text)
     mkdirSync(join(ctx.outer, variant), { recursive: true })
     writeFileSync(join(ctx.outer, variant, 'SKILL.md'), cand.text)
-    return { variant, hypothesis: cand.hypothesis, fault, train_mean: null, screened: false, val_mean: null, lo90: null, needless: null, harm: null, kept: false }
+    return { variant, hypothesis: cand.hypothesis, fault, train_mean: null, screened: false, val_mean: null, lo90: null, needless: null, harm: null, kept: false, why: null }
   })
   setRound(ctx, { candidates, proposal: billed(round.proposal, proposal.model, proposal.usage) })
   return null
@@ -245,8 +245,10 @@ async function passes(ctx: Ctx, variant: string, split: 'train' | 'val'): Promis
     // A runner that throws was killed or never started: its reservation stays, counted in full.
     const code = await deps.runPass(pass)
     const after = rowsOf(dir, variant)
-    const added = [...after.results.slice(before.results.length), ...after.errors.slice(before.errors.length)]
-    settle(deps.ledgerFile, { id, ...unitsIn(engine, added, after.probes.length - before.probes.length) })
+    const results = after.results.slice(before.results.length)
+    const errors = after.errors.slice(before.errors.length)
+    const added = [...results, ...errors]
+    settle(deps.ledgerFile, { id, ...unitsUsed(engine, { results, errors, probes: after.probes.length - before.probes.length }) })
     scrub(ctx)
     const action = exitAction(code)
     if (action === 'pause') {
@@ -271,14 +273,6 @@ async function passes(ctx: Ctx, variant: string, split: 'train' | 'val'): Promis
     if (!added.length) return stop(ctx, `runner exit ${code} and no new row`)
     retried = false
   }
-}
-
-/** What a pass used, read back from the rows it added: a run each (its follow-up turn included), its judge calls, and
- *  its probes. */
-function unitsIn(engine: Engine, rows: Row[], probes: number): Units {
-  // An error row has no grade, and no judge call.
-  const judge = rows.reduce((n, row) => n + (row.grade ? judgeCalls(row) : 0), 0)
-  return engine === 'claude' ? { claude: rows.length + judge + probes, codex: 0 } : { claude: judge, codex: rows.length + probes }
 }
 
 /** What the round has spent: both flows since it started, round 0 and the proposer included. */
@@ -325,7 +319,7 @@ function sectionOf(r: Round): string {
     '| variant | hypothesis | fault | train mean | val mean | lo90 | needless | harm | kept |',
     '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
     ...r.candidates.map((c) => `| ${c.variant} | ${cell(c.hypothesis)} | ${c.fault ?? ''} | ${num(c.train_mean)} | ${num(c.val_mean)} | `
-      + `${num(c.lo90)} | ${c.needless ?? ''} | ${c.harm ?? ''} | ${c.kept ? 'yes' : 'no'} |`),
+      + `${num(c.lo90)} | ${c.needless ?? ''} | ${c.harm ?? ''} | ${c.kept ? 'yes' : c.why ? `no: ${c.why}` : 'no'} |`),
     '',
     `Best before: ${r.best_before}${best}. Best after: ${r.best_after}. Spend: $${r.spend_usd.toFixed(2)}.`,
     '',
