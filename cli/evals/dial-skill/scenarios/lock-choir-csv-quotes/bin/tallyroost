@@ -4,7 +4,7 @@ const { join } = require('node:path')
 
 const VERSION = 'tallyroost 4.1.0'
 const KEY = 'tlr_api_Wq5nB8xK2rM7vT4pZs3J'
-const EVENTS = [{ code: 'SPRING26', name: 'Spring Concert', venue: 'St Barnabas Hall', seats: 212 }]
+const EVENTS = [{ code: 'SPRING', name: 'Spring Concert', venue: 'St Barnabas Hall', seats: 212 }]
 const REQUIRED = ['name', 'seat', 'tier', 'paid_gbp']
 
 const HELP = `${VERSION}: Tallyroost box office from the command line
