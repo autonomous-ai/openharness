@@ -13,8 +13,10 @@ describe("the Pro's own regressions", () => {
     expect(PRO.every((s) => !s.heldOut)).toBe(true)
   })
 
-  it("each runs on the Pro alone, in tier A, on every platform, Linux's among them", () => {
-    for (const s of PRO) expect([s.devices, s.tiers, s.platforms], s.id).toEqual([['pro'], ['a'], ['darwin', 'win32', 'linux']])
+  it("each runs in tier A on every platform, Linux's among them; on the Pro alone but PR5c, whose expectation is the round's, on both", () => {
+    for (const s of PRO) {
+      expect([s.devices, s.tiers, s.platforms], s.id).toEqual([s.id === 'PR5c' ? undefined : ['pro'], ['a'], ['darwin', 'win32', 'linux']])
+    }
   })
 
   it("each one's app, dims and check kinds", () => {
@@ -23,7 +25,7 @@ describe("the Pro's own regressions", () => {
       PR1b: ['claude', ['P2'], ['screen', 'steady']],
       PR5: ['orca', ['P1', 'D2'], ['screen', 'focus']],
       PR5b: ['orca', ['P1'], ['screen', 'screen']],
-      PR5c: ['orca', ['D2'], ['still', 'screen']],
+      PR5c: ['orca', ['D2', 'P1'], ['focus', 'screen']],
     }
     for (const s of PRO) expect([s.app, s.dims, s.checks.map((c) => c.kind)], s.id).toEqual(want[s.id])
   })
@@ -64,10 +66,10 @@ describe("the Pro's own regressions", () => {
     expect(s.checks.map((c) => [c.kind === 'screen' ? c.view : undefined, c.at])).toEqual([['tabs', 'home'], ['tabs', 'landed']])
   })
 
-  it("PR5c expects the Claude app's room held, as the round holds its agent: still from Orca's front for 2.5 s, the room at the look", () => {
+  it("PR5c expects what the round does: the face on o1 after Orca's front, and on the Pro Orca's room on o1 at the look", () => {
     expect(byId('PR5c').checks).toEqual([
-      { id: 'still', kind: 'still', dim: 'D2', ms: 2_500, after: 'orca' },
-      { id: 'room', kind: 'screen', dim: 'D2', tab: 'app', tabId: 'claude', at: 'landed' },
+      { id: 'focus', kind: 'focus', dim: 'D2', session: 'o1', after: 'orca' },
+      { id: 'room', kind: 'screen', dim: 'P1', tab: 'app', tabId: 'orca', agent: 'o1', at: 'landed' },
     ])
   })
 
