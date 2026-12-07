@@ -120,12 +120,15 @@ export class TierADriver implements EvalDriver {
       }
     }
     this.steps.push({ at: Date.now(), index, kind: step.kind, ...(step.label === undefined ? {} : { label: step.label }) })
+    const named = `step ${index} (${step.kind}${step.label === undefined ? '' : ` ${step.label}`})`
+    this.doing(world, named)
     if (step.kind === 'devices.stop') await world.stopDevices()
     else if (step.kind === 'devices.start') await this.startDevices(world, false)
     else if (step.kind === 'devices.restart') await this.startDevices(world, true)
     else await (STEPS[step.kind] as (world: TierAWorld, step: Run) => Promise<void>)(world, step)
     // What the step set going lands before anything else happens: the next step comes at the same virtual moment.
     await world.quiet()
+    this.doing(world, `after ${named}`)
   }
 
   settle(ms: number, until?: () => boolean): Promise<void> {
@@ -187,6 +190,11 @@ export class TierADriver implements EvalDriver {
     await this.settle(START_WITHIN_MS, () => welcomes() > before)
     if (welcomes() === before) throw new Error(`${world.scenario.id}: the devices never welcomed the dial after they started again`)
     await windowSteps.front(world, { kind: 'front', app: world.front })
+  }
+
+  /** What a fault of the Pro's sim names: the step under way, or the last one run while the scenario waits. */
+  private doing(world: World, what: string): void {
+    if (world.dial instanceof ProSimDial) world.dial.doing = what
   }
 
   private need(): World {

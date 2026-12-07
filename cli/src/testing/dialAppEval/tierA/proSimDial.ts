@@ -84,6 +84,8 @@ export class ProSimDial implements TierADial {
   readonly cable: Partial<CableFleetOptions>
   /** Welcomed since the port last opened. */
   welcomed = false
+  /** Where the scenario is, as the driver says: a fault names it before the command the sim was answering. */
+  doing = 'start'
   private readonly t0: number
   private readonly answerWithinMs: number
   private readonly started: Promise<void>
@@ -338,7 +340,7 @@ export class ProSimDial implements TierADial {
   /** The first fault stops the Pro: the step it met fails, every later one throws at once, and the process is ended. */
   private fail(why: string): void {
     if (this.fault !== undefined || this.closing) return
-    this.fault = `${this.waiting[0]?.step ?? 'idle'}: ${why}`
+    this.fault = `${this.doing}, ${this.waiting[0]?.step ?? 'idle'}: ${why}`
     clearTimeout(this.wake)
     this.stdout?.setTimeout(0)
     this.child?.kill('SIGKILL')
