@@ -90,3 +90,5 @@ flow-codex-needs/state.json
 flow-codex-needs/trajectory/
 flow-codex-needs/**/progress.txt
 flow-codex-needs/*/private.jsonl
+climb-ledger.jsonl
+climb.lock
