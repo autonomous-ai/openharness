@@ -9769,7 +9769,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       }
       port.observed(hook('turn-start'))
       expect(listener.noticeList({ engine: 'claude', sessionId: 'sess-1' })).toMatchObject({ cards: [{ line: ASK }] })
-      expect((calls('questionClose') as Array<[string]>).map(([agentId]) => agentId)).toEqual(['h1'])
+      // The other card, the newer, took the dial from the waiting one, whose question closed; then it goes.
+      expect((calls('questionClose') as Array<[string]>).map(([agentId]) => agentId)).toEqual(['h1', 'h1'])
     })
 
     it('an outside agent\'s plain card goes at the dial\'s words to it', async () => {
@@ -11679,8 +11680,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(listener.notify('you')).toEqual({ mode: 'you' })
       ring(listener, ASK)
       await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
-      // Behind the first card, its place alone changes the row the dial shows.
-      ring(listener, SECOND)
+      // The newer card going brings the first back held, a row no question frame carries.
+      const second = ring(listener, SECOND)
+      expect(listener.noticeDone({ engine: 'claude', sessionId: 'sess-1' }, second)).toEqual({ closed: 1 })
       await eventually(() => expect(replaced.mock.calls).toEqual([[], [], []]))
     })
 
@@ -11697,7 +11699,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       })
     })
 
-    it('two dials, one of each: a card behind another rings on the one alone, and the hour counts it once', async () => {
+    it('two dials, one of each: a second card of an agent rings on both, and the hour counts it once', async () => {
       const { port, listener } = devices()
       port.swarms(null)
       port.observed(hook('turn-start'))
@@ -11706,12 +11708,10 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
         const second = ring(listener, SECOND)
         await vi.advanceTimersByTimeAsync(0)
-        expect(framed(round, 'question').map(({ questions }) => (questions as Array<{ q: string }>)[0].q)).toEqual([ASK])
+        expect(framed(round, 'question').map(({ questions }) => (questions as Array<{ q: string }>)[0].q)).toEqual([ASK, `${SECOND} (1/2)`])
         expect(framed(needs, 'question')).toEqual([])
         await eventually(() => expect(rang(needs)).toEqual([`${first} take`, `${second} take`]))
         expect(framed(round, 'needs')).toEqual([])
-        await eventually(() => expect(items(framed(round, 'notif.replace').at(-1))).toEqual([expect.objectContaining({ agentId: ID, summary: `${ASK} (1/2)` })]))
-        expect(items(framed(needs, 'notif.replace').at(-1))).toEqual([])
         for (let n = 3; n <= 20; n++) ring(listener, ASK, `sess-${n}`)
         expect(listener.notice({ text: ASK, engine: 'claude', sessionId: 'sess-21' })).toEqual({ result: 'limited' })
       })
@@ -14479,21 +14479,24 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(Object.values(waits(counts)).reduce((sum, n) => sum + n, 0)).toBe(2)
       })
 
-      // With an older dial alone the second card rang nothing, behind the first; the question's close rings it on this one.
-      // The first card's wait and the question's are the minute's.
+      // Both cards wait behind the question, each a wait on the person from its showing, 40 s before the close; the close
+      // makes both rows new, and the newest is asked. The first card's wait and the question's are 100 s.
       it.each<[string, string, Record<string, number>]>([
-        ['a waiting one its wait', SECOND, { dial_wait_elsewhere_30s_to_2m: 2, dial_wait_elsewhere_under_30s: 1 }],
+        ['a waiting one its wait', SECOND, { dial_wait_elsewhere_30s_to_2m: 3 }],
         ['a proceeding one none', 'Proceeding · Ship it · Doing: the tests', { dial_wait_elsewhere_30s_to_2m: 2 }],
-      ])('a card that first rings as another question of its agent closes opens %s', async (_, text, waited) => {
+      ])('a second card shown behind another question of its agent opens %s as it is shown, and is asked at its close', async (_, text, waited) => {
         const { port, listener } = attached()
         cable().needs = false
         port.card(question())
         const first = ring(listener, ASK, 's-h1')
         await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
         const second = ring(listener, text, 's-h1')
+        await vi.advanceTimersByTimeAsync(40_000)
         cable().needs = true
         port.card(closed())
         expect(rows().map(({ id, newAt }) => [id, newAt])).toEqual([[first, performance.now()], [second, performance.now()]])
+        await eventually(() => expect(calls('question').map(([, id]) => String(id))
+          .filter((id) => id.startsWith('shown:')).map((id) => id.slice(6, 14))).toEqual([second]))
         done(listener, first, 's-h1')
         done(listener, second, 's-h1')
         const counts = await counted(port)
@@ -14502,7 +14505,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       })
 
       // Its wait says that it is a notice's, as a rung one's does.
-      it('words queued into its agent\'s turn answer a card that first rang as another question closed, on the dial', async () => {
+      it('words queued into its agent\'s turn answer a card shown behind another question, on the dial', async () => {
         const { port, listener } = attached()
         cable().needs = false
         await host().listAgentSnapshot()
@@ -21908,12 +21911,12 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       notice(listener, 'h2', 'Connect the VPN so I can run the staging tests')
       await vi.advanceTimersByTimeAsync(40_000)
       seen.host.tapped!('h2')
-      // A second waiting card, queued behind the first, rings nothing and opens no wait.
+      // A second waiting card rings too and opens a wait of its own: its agent leaving ends both with none.
       notice(listener, 'h3', 'Waiting · Connect the VPN')
       await vi.advanceTimersByTimeAsync(60_000)
       notice(listener, 'h3', 'Waiting · Sign in to the registry')
       port.card({ type: 'agent_deleted', payload: { agentId: 'h3' } })
-      expect(await waits(port)).toEqual({ dial_wait_dial_30s_to_2m: 1, dial_wait_none: 1 })
+      expect(await waits(port)).toEqual({ dial_wait_dial_30s_to_2m: 1, dial_wait_none: 2 })
     })
 
     it('a proceeding notice is no wait, and ends the wait of the other card it takes the place of as answered', async () => {
@@ -21942,7 +21945,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect(await waits(port)).toEqual({ dial_wait_none: 1 })
     })
 
-    it('a tap answers the wait of the card the dial shows; the card that comes up next is no wait', async () => {
+    it('a tap answers the wait of the card the dial shows: the newest, then the one that comes back', async () => {
       vi.useFakeTimers()
       const { port, listener } = withNotices()
       await attach(port)
@@ -21950,10 +21953,10 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
       notice(listener, 'h1', 'Waiting · Sign in to the registry')
       seen.host.tapped!('h1')
-      done(listener, 's-h1', listed(listener, 's-h1')[0])
+      done(listener, 's-h1', listed(listener, 's-h1')[1])
       seen.host.tapped!('h1')
       done(listener, 's-h1', listed(listener, 's-h1')[0])
-      expect(await waits(port)).toEqual({ dial_wait_dial_30s_to_2m: 1 })
+      expect(await waits(port)).toEqual({ dial_wait_dial_under_30s: 1, dial_wait_dial_30s_to_2m: 1 })
     })
 
     it('an outside agent\'s wait', async () => {

@@ -2316,10 +2316,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const endNotice = (agentId: string): void => {
     if (!stopped) part.call('notices', () => notices.ended(agentId))
   }
-  /** A card shown is a wait on the person when it rang, unless its agent says it proceeds (Decision 8): the waits count
-   *  the dial's rings, so a card queued behind another with no dial that says `needs` opens none till it rings
-   *  (reaskNotice). A proceeding card that takes the place of the agent's other card answers that one's wait: the person
-   *  most likely acted. */
+  /** A card shown rings, so it is a wait on the person, unless its agent says it proceeds (Decision 8). A proceeding card
+   *  that takes the place of the agent's other card answers that one's wait: the person most likely acted. */
   const noticeShown = (ask: NoticeAsk, card: NonNullable<NoticeOutcome['card']>): void => count((usage) => {
     const caller = noticeCaller(ask)
     const { agentId, host } = caller
@@ -2327,11 +2325,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (card.kind === 'waiting') countWaiting((counts) => counts.waitingShown(waitingAgent(caller)))
     // A ring after a yes, once a yes (Part 5's counts): an outside agent's while the hold its yes started lasts; a Harness
     // agent's while its continuation runs, till that one's done, as the devices hold no stop of its: its reader continues
-    // the turn (rangInContinuation). A card that rang no dial, queued as above, is none.
-    const rang = !card.rang ? undefined : host === 'harness' ? rangInContinuation(agentId) : observed?.rangInHold(agentId)
+    // the turn (rangInContinuation).
+    const rang = host === 'harness' ? rangInContinuation(agentId) : observed?.rangInHold(agentId)
     if (rang) usage.nudgeRang(rang)
     if (card.kind === 'proceeding') usage.waitEnded(key, 'answered')
-    else if (card.rang) usage.waitOpened(key, agentId, true)
+    else usage.waitOpened(key, agentId, true)
   })
   /** A tap that names its row answers what that one waits on, from the dial: a card's wait ends by it, as the shown one's
    *  does by a tap that names none; a prompt's and a pane question's end as they are answered where they are asked. A card
@@ -2368,15 +2366,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     part.call('notices', () => { closed = notices.done(noticeCaller({ text: '', ...who }), id) })
     return closed
   }
-  /** Another question of that agent closed: its notice, covered or held back by it, is asked again, and its rows are back.
-   *  Each card that first rings by it is a wait on the person from now. */
+  /** Another question of that agent closed: its notice, covered or held back by it, is asked again, and its rows are back. */
   const reaskNotice = (agentId: string): void => {
-    part.call('notices', () => {
-      const rung = notices.reask(agentId)
-      count((usage) => {
-        for (const card of rung) if (card.kind !== 'proceeding') usage.waitOpened(noticeWait(agentId, card), agentId, true)
-      })
-    })
+    part.call('notices', () => notices.reask(agentId))
     needsChanged()
   }
 
