@@ -129,7 +129,7 @@ describe("tier A's loopback dial", () => {
     expect(dial.faces.at(-1)?.page).toBe('codex')
   })
 
-  it('a lose of no whole number of frames from 1 is refused, saying so: below 1 it would lose every frame of its kind', async () => {
+  it('a lose of no whole number of frames from 1 is refused, saying so: 0 would lose none, a negative or fractional one every frame of its kind', async () => {
     const dial = new LoopbackDial(() => Date.now())
     const { tell } = await opened(dial)
     for (const count of [0, -1, 1.5, Number.NaN]) expect(() => dial.lose('apps', count), String(count)).toThrow(/lose apps: count/)

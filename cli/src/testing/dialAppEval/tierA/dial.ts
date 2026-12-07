@@ -39,7 +39,8 @@ export class LostFrames {
   private readonly left = new Map<string, number>()
 
   lose(t: string, count: number): void {
-    // A count below 1 never counts down to 0: every frame of its kind would be lost for the rest of the run.
+    // A count of 0 would lose nothing, a step that tests nothing; a negative or fractional one (or NaN) never counts down
+    // to 0, so every frame of its kind would be lost for the rest of the run.
     if (!Number.isInteger(count) || count < 1) throw new Error(`lose ${t}: count ${count} is not a whole number from 1`)
     this.left.set(t, (this.left.get(t) ?? 0) + count)
   }
