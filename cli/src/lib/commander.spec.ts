@@ -1356,6 +1356,12 @@ describe('tool steps hold no key', () => {
     mirror.heartbeat('s')
     expect(todosOf(frames.find(f => f.payload.kind === 'processing' && f.payload.todos))).toBe('rotate [secret]')
   })
+
+  it('a TodoWrite item whose words are not text', () => {
+    const { frames } = run('TodoWrite', { todos: [{ content: 42, status: 'pending' }, { subject: { a: 1 } }, { content: `rotate ${KEY}`, status: 'done' }] })
+    expect(frames.find(f => f.payload.kind === 'processing' && f.payload.todos)!.payload.todos)
+      .toEqual([{ c: '', s: 'pending' }, { c: '', s: 'pending' }, { c: 'rotate [secret]', s: 'done' }])
+  })
 })
 
 describe('recaps hold no key', () => {
