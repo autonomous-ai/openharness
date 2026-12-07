@@ -2,7 +2,7 @@
  * The regressions of Diego's Pro bugs of 2026-12-07 that both devices share (docs/plans/2026-12-07-pro-app-eval-design.md,
  * "The six regression scenarios"; docs/plans/2026-12-07-pro-app-eval-plan.md, Task 15): PR3, PR4 and PR6, PR7 from
  * the Harness Max's review (a library row's `idle` over Done), and PR8 and PR8b, a failed turn (the Pro's model read
- * a library row's `failed` as idle). Tier A alone, as tier B is the next item's, on the round and the Pro but PR8b, and
+ * a library row's `failed` as idle), and PR9, a recap lost on the Pro's link (#4798). Tier A alone, as tier B is the next item's, on the round and the Pro but PR8b, and
  * on every platform: none uses tmux, herdr or iTerm2. A function, as orcaScenarios.ts: it uses the catalog's builders,
  * so it is called once the catalog has them.
  */
@@ -194,6 +194,46 @@ export function parityScenarios(): Scenario[] {
       // The Pro's model read the library's `failed` as idle and left its flag down (pod_model.c state_of_status).
       checks: [{ id: 'failed', kind: 'state', dim: 'D4', session: 'h1', state: 'failed', after: 'settled' }],
       probes: [{ id: 'failed', kind: 'state', dim: 'D4', session: 'z', state: 'failed', after: 'settled' }],
+    }),
+    // The Pro's USB link loses bytes. A lost restore summary left the Pro showing "z z z" for that agent until it came
+    // back to the ring or the cable was replugged (#4771); since #4798 the Pro names the seqs a gap skipped in its
+    // `resync`, and the daemon restores the history of the agents whose summary went out in them. The round has no seq
+    // and never resyncs: its recap here is a per-check gap (checks.ts `deviceGap`), and its other checks are graded.
+    scenario({
+      id: 'PR9', app: 'claude', tiers: ['a'],
+      title: "A recap lost on the Pro's link comes back by its resync, and the agent's room shows it",
+      dims: ['D6', 'P1'], sessions: [...claudeSessions(['a', 'b']), claudeGhost], world: { front: 'claude' },
+      steps: [
+        { kind: 'claude.write', sessions: ['a', 'b'] },
+        // a and b run, so their turns' hooks have sessions to come to.
+        { kind: 'hook', session: 'a', event: 'start' },
+        { kind: 'hook', session: 'b', event: 'start' },
+        ...listed('claude', ['a', 'b']),
+        // The Pro is in the Claude room, on a's agent screen, when its recap is lost.
+        { kind: 'pick', page: 'claude' },
+        ...listed('claude', ['a', 'b']),
+        { kind: 'hook', session: 'a', event: 'turn-start' },
+        { kind: 'wait', ms: 2 * S },
+        // The next summary the daemon writes is a's, as its turn ends.
+        { kind: 'lose', t: 'summary' },
+        { label: 'stop', kind: 'hook', session: 'a', event: 'turn-stop', lastAnswer: 'Eval answer for a.' },
+        { kind: 'wait', ms: 2 * S },
+        // The Pro sees the gap only at the next numbered frame (pro_cable.c track_seq): b's turn makes some.
+        { kind: 'hook', session: 'b', event: 'turn-start' },
+        // Past the Pro's resync, at most once per 2 s (link_resync), and the daemon's restore in the background.
+        { kind: 'wait', ms: 3 * S },
+        { kind: 'swipe', session: 'b' },
+        { kind: 'wait', ms: 1 * S },
+        { label: 'back', kind: 'swipe', session: 'a' },
+        { kind: 'wait', ms: 2 * S },
+      ],
+      checks: [
+        // The Pro is graded on the last screen of a it showed, the one after the swipe back.
+        { id: 'recap', kind: 'recap', dim: 'D6', session: 'a', text: 'Eval answer for a.', after: 'stop' },
+        // The Pro's sleeping agent: a recap never restored shows this instead (a per-check gap on the round).
+        { id: 'awake', kind: 'text', dim: 'P1', hides: 'z z z', after: 'back' },
+      ],
+      probes: [{ id: 'recap', kind: 'recap', dim: 'D6', session: 'z', text: 'Eval answer for a.', after: 'stop' }],
     }),
   ]
 }

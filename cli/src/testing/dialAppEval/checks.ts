@@ -1102,6 +1102,14 @@ export function deviceGap(check: Check, device: Device, scenario: Scenario): str
     return 'the Pro has no open gesture yet'
   }
   if (device === 'round' && PRO_SCREEN_CHECKS.has(check.kind)) return 'the round dial has no Pro screen'
+  // The round's frames carry no seq and it never asks for a resync (#4798 is the Pro's): a summary lost on its link stays
+  // lost until the daemon next pushes one, so its recap after a loss is recorded, not graded wrong.
+  if (device === 'round' && check.kind === 'recap' && check.after !== undefined) {
+    const after = scenario.steps.findIndex((s) => s.label === check.after)
+    if (scenario.steps.slice(0, after + 1).some((s) => s.kind === 'lose')) {
+      return 'the round dial has no resync: a lost frame stays lost until the next push'
+    }
+  }
   // The round's tables have no P column: a P check there would be scored into none, and its points lost by no weight.
   if (device === 'round' && !DIMENSIONS_OF.round.includes(check.dim)) return 'the round dial has no P dimension'
   return undefined
