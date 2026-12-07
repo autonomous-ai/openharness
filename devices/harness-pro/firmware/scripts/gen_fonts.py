@@ -58,15 +58,24 @@ A3 = [0x2013, 0x2014, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2039, 0x203a, 0x
       0x0132, 0x0133, 0x0138, 0x013f, 0x0140, 0x014a, 0x014b, 0x0152, 0x0153]
 FACE_EXTRA = {'ph_rg_36': A3, 'ph_sb_34': A3, 'ph_sb_32': A3}
 # The Harness Max's faces: (symbol, font file, size, cut, extras). A cut face draws a fixed word and keeps only its
-# letters, as CONSOLE_CUT; '' is full coverage. mx_rg_30 draws a card's text (the detail line), so it bakes A3.
-MAX_FACES = [('mx_sb_52', 'Inter-SemiBold.ttf', 52, 'Not connected', CONSOLE_EXTRA),
+# letters, as CONSOLE_CUT; '' is full coverage. mx_rg_30, mx_rg_36 and mx_sb_32 draw a card's text (the detail line,
+# the activity, the daemon's hint), so they bake A3.
+MAX_FACES = [('mx_sb_52', 'Inter-SemiBold.ttf', 52, '', CONSOLE_EXTRA),       # page names (the daemon's), Not connected
              ('mx_sb_48', 'Inter-SemiBold.ttf', 48, 'No agents yet', CONSOLE_EXTRA),
              ('mx_sb_46', 'Inter-SemiBold.ttf', 46, '', CONSOLE_EXTRA),       # app names
              ('mx_sb_44', 'Inter-SemiBold.ttf', 44, '', CONSOLE_EXTRA),       # agent names
              ('mx_sb_30', 'Inter-SemiBold.ttf', 30, '', CONSOLE_EXTRA),       # chips (the spinner word is the daemon's)
              ('mx_rg_30', 'Inter-Regular.ttf', 30, '', CONSOLE_EXTRA + A3),   # counts, details
              ('mx_bd_50', 'Inter-Bold.ttf', 50, 'H', CONSOLE_EXTRA),          # the 120 px Harness tile
-             ('mx_bd_44', 'Inter-Bold.ttf', 44, 'H', CONSOLE_EXTRA)]          # the 104 px Harness tile (app column)
+             ('mx_bd_44', 'Inter-Bold.ttf', 44, 'H', CONSOLE_EXTRA),          # the 104 px Harness tile (app column)
+             ('mx_sb_64', 'Inter-SemiBold.ttf', 64, '', CONSOLE_EXTRA),       # spinner words (the daemon's)
+             ('mx_rg_36', 'Inter-Regular.ttf', 36, '', CONSOLE_EXTRA + A3),   # activity, recap, question
+             ('mx_sb_112', 'Inter-SemiBold.ttf', 112, '0123456789:hm ', CONSOLE_EXTRA),   # the working clock
+             ('mx_sb_80', 'Inter-SemiBold.ttf', 80, '0123456789:', CONSOLE_EXTRA),        # the talk clock
+             ('mx_sb_36', 'Inter-SemiBold.ttf', 36, 'Listening Sending', CONSOLE_EXTRA),  # Talk's state word
+             ('mx_sb_34', 'Inter-SemiBold.ttf', 34, 'Tap to send', CONSOLE_EXTRA),        # Talk
+             ('mx_sb_32', 'Inter-SemiBold.ttf', 32, '', CONSOLE_EXTRA + A3),  # the hint row (the daemon's words)
+             ('mx_sb_28', 'Inter-SemiBold.ttf', 28, '', CONSOLE_EXTRA)]       # the next agent's name
 
 
 def has_glyph(f, cp):
