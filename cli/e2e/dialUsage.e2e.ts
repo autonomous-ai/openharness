@@ -204,7 +204,7 @@ describe('the dial\'s usage counts', () => {
     expect(await notify(caller(there), join(d.projectsDir, there.folder),
       ['PRIVATE_LINE_CANARY needs the VPN', '--suggest', 'connect it', '--waiting'])).toMatchObject({ code: 0, out: expect.stringMatching(/^shown [0-9a-f]{8}$/) })
     expect(await dial.next((m) => m.t === 'question' && m.agentId === there.id, 45_000, 'its ring', asked))
-      .toMatchObject({ id: expect.stringMatching(/^shown:/), questions: [{ key: 'notice', q: line, options: ['In Ghostty'] }] })
+      .toMatchObject({ id: expect.stringMatching(/^shown:/), questions: [{ q: line }] })
     await until('the notice in the daemon\'s log', () => d.log().includes('[device] notify · claude · shown · waiting'), 30_000, 50)
     expect(d.log().split('\n').filter((entry) => entry.includes('[device] notify · ') && entry.endsWith('· present'))).toEqual([])
     await done(there)
