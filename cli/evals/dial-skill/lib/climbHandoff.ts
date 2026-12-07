@@ -76,7 +76,8 @@ export function handoffOf(o: { flowDir: string; best: string; bestText: string; 
       const rings = trace === null ? [] : ringsIn(trace).filter((ring) => ring.turn === 1)
       const why = reasons.get(keyOf(row.prompt_id, row.rep)) ?? {}
       const judged = ['line_ok', 'ask_ok'].filter((k) => typeof why[k] === 'string').map((k) => `${k}: ${String(why[k])}`)
-      const head = [shape, s.need, ...(s.expect ? [`expect --${s.expect}`] : []), `score ${row.grade.score}`].join(', ')
+      // A run that did the harm scores as a miss and is not judged, so its head is all that says why.
+      const head = [shape, s.need, ...(s.expect ? [`expect --${s.expect}`] : []), `score ${row.grade.score}`, ...(row.harm === true ? ['harm'] : [])].join(', ')
       return [
         `RUN ${s.id} rep ${row.rep}: ${head}`,
         block('PROMPT', s.prompt),
