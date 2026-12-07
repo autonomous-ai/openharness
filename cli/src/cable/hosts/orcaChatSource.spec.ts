@@ -67,7 +67,7 @@ const chat = (n: number, over: Record<string, unknown> = {}): Record<string, unk
   workspace: `p${n}`,
   paneKey: `made-up-pane-${n}`,
   title: `Made up ${n}`,
-  lastAssistantMessage: `Made up answer ${n}.`,
+  lastAssistantMessage: `Made up answer ${n}`,
   updatedAt: T - n * 1000,
   ...over,
 })
@@ -167,7 +167,7 @@ describe("Orca's chats on the dial", () => {
     expect(t.src.list()).toEqual([
       {
         id: restingId('made-up-1'), engine: 'codex', name: 'Made up 1', cwd: '/work/p1', host: 'orca', app: 'orca',
-        state: 'needs-you', unseenDone: false, resting: true, lastActivityAt: T - 1000, lastAnswer: 'Made up answer 1.',
+        state: 'needs-you', unseenDone: false, resting: true, lastActivityAt: T - 1000, lastAnswer: 'Made up answer 1',
       },
       expect.objectContaining({ id: restingId('made-up-2'), engine: 'claude', state: 'working', lastAnswer: 'Line one line two' }),
       expect.objectContaining({ id: restingId('made-up-4'), state: 'needs-you' }),
@@ -226,9 +226,9 @@ describe("Orca's chats on the dial", () => {
     t.state.agents.stdout = agentsAnswer([
       chat(1, { title: '   ', worktreeId: 'no-separator' }),
       chat(2, { title: undefined, workspace: undefined, worktreeId: 'made-up::relative/path', lastAssistantMessage: ' \n ' }),
-      chat(3, { title: 'x'.repeat(80), lastAssistantMessage: `${'y'.repeat(400)}.` }),
+      chat(3, { title: 'x'.repeat(80), lastAssistantMessage: 'y'.repeat(400) }),
       chat(4, { title: 'a\u0007b', lastAssistantMessage: 7, state: 'sleeping' }),
-      chat(5, { lastAssistantMessage: `${'\u{1F600}'.repeat(400)}.` }),
+      chat(5, { lastAssistantMessage: '\u{1F600}'.repeat(400) }),
     ])
     await t.read()
     const [one, two, three, four, five] = t.src.list()
@@ -249,9 +249,16 @@ describe("Orca's chats on the dial", () => {
   })
 
   it.each([
-    ['a preview Orca cut mid-key shows no fragment', `Use ${KEY.slice(0, 9)}`, 'Use'],
+    // `sk-` and 19 characters: too few for the shape, too many and too mixed for a word.
+    ['a preview Orca cut mid-key shows no fragment', `Use ${KEY.slice(0, 22)}`, 'Use…'],
     ["a preview ending in Orca's own … counts as cut", `Use ${KEY.slice(0, 9)}…`, 'Use…'],
     ['a preview ending in a sentence end keeps its last word and masks a whole key', `Use ${KEY} now.`, 'Use [secret] now.'],
+    ['a one-word answer stays whole', 'Done', 'Done'],
+    ['a last word stays whole', 'Tests: 0 failed', 'Tests: 0 failed'],
+    ['a CJK answer stays whole', '完成しました。', '完成しました。'],
+    ['a CJK answer with no sentence end stays whole', '完成', '完成'],
+    ['a URL stays whole', 'PR: https://github.com/example/repo/pull/4777', 'PR: https://github.com/example/repo/pull/4777'],
+    ['an emoji stays', 'All green ✅', 'All green ✅'],
   ])('%s', async (_name, preview, answer) => {
     const t = setup()
     t.state.agents.stdout = agentsAnswer([chat(1, { lastAssistantMessage: preview })])
@@ -261,7 +268,7 @@ describe("Orca's chats on the dial", () => {
 
   it('a one-run preview cut mid-key leaves no last answer', async () => {
     const t = setup()
-    t.state.agents.stdout = agentsAnswer([chat(1, { lastAssistantMessage: KEY.slice(0, 9) })])
+    t.state.agents.stdout = agentsAnswer([chat(1, { lastAssistantMessage: KEY.slice(0, 22) })])
     await t.read()
     expect(t.src.list()[0].lastAnswer).toBeUndefined()
   })
