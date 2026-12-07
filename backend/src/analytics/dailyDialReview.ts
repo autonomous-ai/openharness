@@ -162,9 +162,9 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
             ...line(`${e}: second looks, rang after (skill computer-days; rings)`, skill, sum(`dial_nudge_${e}_rang`))]
         }),
       ] },
-      // docs/plans/2026-12-07-codex-plugin-daemon-design.md: the skill's computers are the states' denominator, as the same
-      // setup pass sets that flag for the computers whose Codex homes it serves; the engine's flag needs a Codex agent on
-      // the dial that day, so the states could exceed it. With no state, no row.
+      // docs/plans/2026-12-07-codex-plugin-daemon-design.md: the skill's computers are the states' denominator, as the setup's
+      // passes set that flag too (and each UTC midnight, with no pass: the limit says so); the engine's flag needs a Codex
+      // agent on the dial that day, so the states could exceed it. With no state, no row.
       { name: 'Codex plugin (computer-days)', rows: pluginStates.length
         ? [...line('codex: skill installed (computer-days)', computerDays('dial_skill_codex_installation_days')), ...pluginStates] : [] },
       // docs/plans/2026-12-01-waiting-answered-counts-design.md, "Outcomes": only where the devices hear the person's
@@ -291,7 +291,7 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
       "Dial skill notices count only what reached the devices: with them not running the command prints no dial and nothing is counted, nor what the listener's own rate refuses.",
       'Waiting cards: shown counts on the day a card was shown, its outcome on the day it ended, so a rate divides by the ended, every outcome added, never by shown.',
       'Stops heard: no flag does not tell a Stop hook that is not trusted from a day with no turn, and stops that ask with no ring before them include those with the person at that agent and those with no dial attached.',
-      "Codex plugin states: each served Codex home sets its state's flag once a day, so a computer with homes in two states counts in both and the states can add up to more than the skill's computers; a home whose files could not be read, or whose pass Harness's own codex command held, counts in none that day.",
+      "Codex plugin states: each setup pass sets the flag of the state it left each served Codex home in, so a computer counts in every state any of its homes was left in that day and the states can add up to more than the skill's computers. They can add up to fewer too: passes run only at the devices' start and while a dial is attached, the skill's flag is also set at each UTC midnight, and a pass sets none for a home whose files it could not read or that Harness's own codex command held.",
       "Asks with no nudge count each ask the devices answered no by the first reason that held, in the answer's order: with the yeses they add up to the stops that ask.",
       "Second looks count only yeses the devices gave a stop that ended on a question, and a notice rung while that stop was held, once a yes: a yes on a session's first stop, told done before its report came, can never count as rang.",
     ],

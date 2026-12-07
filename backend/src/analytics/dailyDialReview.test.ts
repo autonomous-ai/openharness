@@ -441,7 +441,7 @@ describe('dailyDialReview', () => {
     const { limits } = dailyDialReview([], [], now)
     const stops = limits.findIndex(l => l.startsWith('Stops heard:'))
     expect(limits.slice(stops + 1)).toEqual([
-      "Codex plugin states: each served Codex home sets its state's flag once a day, so a computer with homes in two states counts in both and the states can add up to more than the skill's computers; a home whose files could not be read, or whose pass Harness's own codex command held, counts in none that day.",
+      "Codex plugin states: each setup pass sets the flag of the state it left each served Codex home in, so a computer counts in every state any of its homes was left in that day and the states can add up to more than the skill's computers. They can add up to fewer too: passes run only at the devices' start and while a dial is attached, the skill's flag is also set at each UTC midnight, and a pass sets none for a home whose files it could not read or that Harness's own codex command held.",
       'Asks with no nudge count each ask the devices answered no by the first reason that held, in the answer\'s order: with the yeses they add up to the stops that ask.',
       expect.stringMatching(/^Second looks count only/),
     ])
