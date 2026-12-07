@@ -74,6 +74,7 @@ max: backlight <level>
 max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=<0x5D|0x14|none> session=<0|1> seq_gaps=<n> corrupt=<n> discarded=<n> isr_rx=<n> ring_drop=<n>
 max: open sent
 max: open not sent (link busy)
+max: stack touch=<B> render=<B>
 max: page <p>/<n>
 max: update offer refused (no update screen until M5)
 ```
@@ -81,6 +82,8 @@ max: update offer refused (no update screen until M5)
 - `alive` comes every 10 s. `session` is 1 while a daemon is connected; `seq_gaps`, `corrupt`, `discarded`, `isr_rx`
   and `ring_drop` are the cable's counts. The frame maxima restart with each line.
 - `open sent` or `open not sent (link busy)` follows a tap on an agent. No agent id is logged.
+- `stack` comes once, after the first `open sent`: the bytes the touch and render tasks' stacks have never used, to
+  size `TOUCH_STACK` and `RENDER_STACK` in `max_app.c` from.
 - `page <p>/<n>` follows a swipe that moved the page.
 - `update offer refused ...` is a warning: no daemon should offer an update in M1.
 
@@ -136,6 +139,6 @@ Not run yet. Each item: not measured yet.
   `resync` with its time; the `alive` heap and PSRAM lows.
 - The glass: the Overview three to a page, the app column, rails, chips and pets as v5, the working clock ticking,
   a swipe to `max: page 2/<n>`, and No agents yet with the agents closed.
-- A tap: `max: open sent`, and the agent comes to the front on the Mac.
+- A tap: `max: open sent`, and the agent comes to the front on the Mac; then `max: stack touch=<B> render=<B>`.
 - Unplug and replug: Not connected, then the Overview again within a few seconds.
 - Desktop: listed as Harness Max, Brightness alone, and a move logs `backlight <level>`.
