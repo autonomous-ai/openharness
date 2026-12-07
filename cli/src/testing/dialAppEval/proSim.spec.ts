@@ -1,0 +1,233 @@
+/**
+ * The Pro sim's build (proSim.ts) on injected deps: nothing here compiles. The firmware, cJSON and the temp folder are
+ * folders of this spec's own; the fake `run` plays git, python3 and pro_sim.sh, which writes `<out>/pro_sim` as the real
+ * one does.
+ */
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { buildProSim, insideOut, proSimDeps, type ProSimDeps } from './proSim.js'
+
+const CHECKOUT_FW = fileURLToPath(new URL('../../../../devices/harness-pro/firmware', import.meta.url))
+const SCRIPT = join(CHECKOUT_FW, 'test', 'pro_sim.sh')
+
+let scratch: string[] = []
+afterEach(() => {
+  for (const dir of scratch) rmSync(dir, { recursive: true, force: true })
+  scratch = []
+})
+function folder(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'pro-sim-spec-'))
+  scratch.push(dir)
+  return dir
+}
+function write(path: string, text: string): void {
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, text)
+}
+/** A firmware folder holding what the build hashes from it. */
+function firmware(): string {
+  const fw = folder()
+  write(join(fw, 'main', 'app', 'pro_app.c'), 'int pro_app;\n')
+  write(join(fw, 'main', 'pod', 'pod.c'), 'int pod;\n')
+  write(join(fw, 'scripts', 'gen_fonts.py'), 'print()\n')
+  write(join(fw, 'fonts', 'LiberationSans-Regular.ttf'), 'font')
+  return fw
+}
+function idf(): string {
+  const dir = folder()
+  write(join(dir, 'components', 'json', 'cJSON', 'cJSON.c'), 'int cjson;\n')
+  write(join(dir, 'components', 'json', 'cJSON', 'cJSON.h'), '#define CJSON\n')
+  return dir
+}
+
+type Call = [cmd: string, args: string[]]
+interface Fake { deps: Partial<ProSimDeps>; calls: Call[]; builds: () => number }
+/** compile: what the fake pro_sim.sh does with its out folder; the default writes the binary and exits 0. */
+function fake(over: { env?: NodeJS.ProcessEnv; pillow?: boolean; cc?: boolean; platform?: NodeJS.Platform; git?: number
+  compile?: (out: string) => Promise<number> } = {}): Fake {
+  const calls: Call[] = []
+  const compile = over.compile ?? (async (out: string) => {
+    write(join(out, 'pro_sim'), 'binary')
+    return 0
+  })
+  const deps: Partial<ProSimDeps> = {
+    platform: over.platform ?? 'darwin',
+    tmp: folder(),
+    env: over.env ?? { IDF_PATH: idf(), PRO_SIM_FIRMWARE: firmware() },
+    has: vi.fn(async (cmd: string) => cmd === 'cc' && over.cc !== false),
+    run: vi.fn(async (cmd: string, args: string[]) => {
+      calls.push([cmd, args])
+      if (cmd === 'git') return over.git ? { code: over.git, stdout: '', stderr: 'not a git repository' }
+        : { code: 0, stdout: `c0ffee-${basename(args[1])}\n`, stderr: '' }
+      if (cmd === 'python3') return { code: over.pillow === false ? 1 : 0, stdout: '', stderr: '' }
+      if (cmd === 'env' && args[2] === SCRIPT) return { code: await compile(args[4]), stdout: '', stderr: '' }
+      throw new Error(`unexpected command ${cmd} ${args.join(' ')}`)
+    }),
+  }
+  return { deps, calls, builds: () => calls.filter(([cmd]) => cmd === 'env').length }
+}
+const gitOf = (fw: string): Call => ['git', ['-C', fw, 'rev-parse', '--short', 'HEAD']]
+
+describe('buildProSim reasons, in order', () => {
+  it('gives no cc on Windows without running or asking anything', async () => {
+    const f = fake({ platform: 'win32' })
+    expect(await buildProSim(f.deps)).toEqual({ reason: 'no cc', firmware: 'PRO_SIM_FIRMWARE', commit: null })
+    expect(f.deps.run).not.toHaveBeenCalled()
+    expect(f.deps.has).not.toHaveBeenCalled()
+  })
+
+  it('gives no cc when cc is not on the PATH, before anything else is missing', async () => {
+    const f = fake({ cc: false, pillow: false, env: { IDF_PATH: folder(), PRO_SIM_FIRMWARE: firmware() } })
+    expect(await buildProSim(f.deps)).toMatchObject({ reason: 'no cc' })
+    expect(f.builds()).toBe(0)
+  })
+
+  it('gives no python3 with Pillow when importing PIL fails, before a missing cJSON', async () => {
+    const f = fake({ pillow: false, env: { IDF_PATH: folder(), PRO_SIM_FIRMWARE: firmware() } })
+    expect(await buildProSim(f.deps)).toMatchObject({ reason: 'no python3 with Pillow' })
+    expect(f.calls).toContainEqual(['python3', ['-c', 'import PIL']])
+    expect(f.builds()).toBe(0)
+  })
+
+  it('gives no cJSON at IDF_PATH when cJSON.c is not there', async () => {
+    const f = fake({ env: { IDF_PATH: folder(), PRO_SIM_FIRMWARE: firmware() } })
+    expect(await buildProSim(f.deps)).toMatchObject({ reason: 'no cJSON at IDF_PATH' })
+    expect(f.builds()).toBe(0)
+  })
+
+  it('looks for cJSON under ~/esp/esp-idf-5.5.4 when IDF_PATH is not set, and builds with it', async () => {
+    const home = folder()
+    const cjson = join(home, 'esp', 'esp-idf-5.5.4', 'components', 'json', 'cJSON')
+    write(join(cjson, 'cJSON.c'), 'int cjson;\n')
+    write(join(cjson, 'cJSON.h'), '#define CJSON\n')
+    const fw = firmware()
+    const f = fake({ env: { HOME: home, PRO_SIM_FIRMWARE: fw } })
+    expect(await buildProSim(f.deps)).toHaveProperty('bin')
+    const build = f.calls.find(([cmd]) => cmd === 'env')
+    expect(build?.[1].slice(0, 4)).toEqual([`IDF_PATH=${join(home, 'esp', 'esp-idf-5.5.4')}`, 'bash', SCRIPT, fw])
+  })
+
+  it('gives compile failed when pro_sim.sh exits non-zero, and leaves no folder behind', async () => {
+    const f = fake({ compile: async (out) => {
+      write(join(out, 'pro_fonts.c'), 'half')
+      return 1
+    } })
+    expect(await buildProSim(f.deps)).toMatchObject({ reason: 'compile failed', firmware: 'PRO_SIM_FIRMWARE' })
+    expect(readdirSync(f.deps.tmp!)).toEqual([])
+  })
+})
+
+describe('buildProSim builds', () => {
+  it('builds this checkout\'s firmware into <tmp>/harness-pro-sim-<16 hex>/pro_sim, with its commit', async () => {
+    const f = fake({ env: { IDF_PATH: idf() } })
+    const built = await buildProSim(f.deps)
+    expect(built).toEqual({ bin: expect.stringMatching(/\/harness-pro-sim-[0-9a-f]{16}\/pro_sim$/),
+      firmware: 'this checkout', commit: 'c0ffee-firmware' })
+    const bin = (built as { bin: string }).bin
+    expect(dirname(dirname(bin))).toBe(f.deps.tmp)
+    expect(existsSync(bin)).toBe(true)
+    expect(f.calls).toContainEqual(gitOf(CHECKOUT_FW))
+    const build = f.calls.find(([cmd]) => cmd === 'env')!
+    expect(build[1].slice(1, 4)).toEqual(['bash', SCRIPT, CHECKOUT_FW])
+    // pro_sim.sh writes into a folder of this build's own, beside the one it becomes.
+    expect(build[1][4]).toMatch(new RegExp(`^${dirname(bin).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.${process.pid}-`))
+  })
+
+  it('builds PRO_SIM_FIRMWARE\'s folder and reports it with that folder\'s commit', async () => {
+    const fw = firmware()
+    const f = fake({ env: { IDF_PATH: idf(), PRO_SIM_FIRMWARE: fw } })
+    expect(await buildProSim(f.deps)).toMatchObject({ firmware: 'PRO_SIM_FIRMWARE', commit: `c0ffee-${basename(fw)}` })
+    expect(f.calls).toContainEqual(gitOf(fw))
+    expect(f.calls.find(([cmd]) => cmd === 'env')?.[1][3]).toBe(fw)
+  })
+
+  it('gives a null commit when git cannot read the folder', async () => {
+    expect(await buildProSim(fake({ git: 128 }).deps)).toMatchObject({ commit: null })
+  })
+
+  it('builds nothing the second time with the same inputs', async () => {
+    const f = fake()
+    const first = await buildProSim(f.deps)
+    const second = await buildProSim(f.deps)
+    expect(second).toEqual(first)
+    expect(f.builds()).toBe(1)
+    expect(f.calls.filter(([cmd]) => cmd === 'python3')).toHaveLength(1)
+  })
+
+  it('gives a new folder when one byte of a main/ file changes', async () => {
+    const f = fake()
+    const first = await buildProSim(f.deps) as { bin: string }
+    write(join(f.deps.env!.PRO_SIM_FIRMWARE!, 'main', 'pod', 'pod.c'), 'int poe;\n')
+    const second = await buildProSim(f.deps) as { bin: string }
+    expect(second.bin).not.toBe(first.bin)
+    expect(f.builds()).toBe(2)
+  })
+
+  it('gives a new folder when cJSON changes', async () => {
+    const f = fake()
+    const first = await buildProSim(f.deps) as { bin: string }
+    write(join(f.deps.env!.IDF_PATH!, 'components', 'json', 'cJSON', 'cJSON.h'), '#define CJSON 2\n')
+    expect((await buildProSim(f.deps) as { bin: string }).bin).not.toBe(first.bin)
+  })
+
+  it('gives two builds started together the same bin, and leaves no build folder of either', async () => {
+    let arrived = 0
+    let release!: () => void
+    const both = new Promise<void>((done) => { release = done })
+    // Each compile waits for the other: both are under way before either renames its folder.
+    const f = fake({ compile: async (out) => {
+      if (++arrived === 2) release()
+      await both
+      write(join(out, 'pro_sim'), `binary ${basename(out)}`)
+      return 0
+    } })
+    const [a, b] = await Promise.all([buildProSim(f.deps), buildProSim(f.deps)]) as Array<{ bin: string }>
+    expect(f.builds()).toBe(2)
+    expect(a.bin).toBe(b.bin)
+    expect(existsSync(a.bin)).toBe(true)
+    expect(readdirSync(f.deps.tmp!)).toEqual([basename(dirname(a.bin))])
+  })
+})
+
+describe('insideOut', () => {
+  it('is true for a path inside the folder', () => {
+    expect(insideOut('/out', '/out/shots/1.png')).toBe(true)
+    expect(insideOut('/out/', '/out/a/../1.png')).toBe(true)
+  })
+  it('is false for a path that climbs out with ..', () => {
+    expect(insideOut('/out', '/out/../etc/1.png')).toBe(false)
+    expect(insideOut('/out', '/out/..')).toBe(false)
+  })
+  it('is false for another absolute path', () => {
+    expect(insideOut('/out', '/etc/1.png')).toBe(false)
+  })
+  it('is false for a sibling that shares the prefix', () => {
+    expect(insideOut('/out', '/out-x/1.png')).toBe(false)
+  })
+})
+
+describe('proSimDeps', () => {
+  it('runs the command and args through the module\'s execFile, with no shell', async () => {
+    const execFile = vi.fn((_cmd: string, _args: string[], _opts: object, done: (e: Error | null, out: string, err: string) => void) => {
+      done(null, 'out', 'err')
+    })
+    const deps = proSimDeps({ execFile } as unknown as Parameters<typeof proSimDeps>[0])
+    expect(await deps.run('python3', ['-c', 'import PIL'])).toEqual({ code: 0, stdout: 'out', stderr: 'err' })
+    expect(execFile).toHaveBeenCalledOnce()
+    const [cmd, args, opts] = execFile.mock.calls[0]
+    expect([cmd, args]).toEqual(['python3', ['-c', 'import PIL']])
+    expect(opts).not.toHaveProperty('shell')
+  })
+
+  it('gives the exit code of a command that fails, and a non-zero one for a command that is not there', async () => {
+    const fail = (code: number | string) => proSimDeps({ execFile: vi.fn((_c: string, _a: string[], _o: object,
+      done: (e: Error | null, out: string, err: string) => void) => {
+      done(Object.assign(new Error('failed'), { code }), '', 'why')
+    }) } as unknown as Parameters<typeof proSimDeps>[0])
+    expect(await fail(3).run('cc', [])).toEqual({ code: 3, stdout: '', stderr: 'why' })
+    expect((await fail('ENOENT').run('cc', [])).code).not.toBe(0)
+  })
+})
