@@ -1,6 +1,6 @@
 /*
- * The Pro's board table. The Pro is a different SoC from any earlier device, so an image built for it cannot
- * be running on anything else: there is nothing to probe and the table is a constant.
+ * The Pro's board table, for board V3 only (pins_pro.h): there is nothing to probe and the table is a constant.
+ * On an earlier Pro board this image still boots and paints, but its microphones and side button do not work.
  */
 #include "board.h"
 #include "board_pins.h"

@@ -1,7 +1,7 @@
 # Harness Pro
 
-Firmware for the Harness Pro on board V3 (PCB_LCD_ESP32P4_V3): an ESP32-P4 with a 720x720 touch display. It shows the Pod face and talks to the
-Harness daemon over the cable protocol.
+Firmware for the Harness Pro on board V3 (PCB_LCD_ESP32P4_V3): an ESP32-P4 with a 720x720 touch display. It shows
+the Pod face and talks to the Harness daemon over the cable protocol.
 
 ## Build
 
