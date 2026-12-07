@@ -19,11 +19,10 @@ filmhassock push --manifest <file> [--prune] [--dry-run]
 ```
 
 The manifest is JSON: `collection`, `source` (one of the account's sources: a folder the Filmhassock Sync app keeps
-linked from another machine, such as the studio NAS) and `files`, each `{ "key", "path" }`, the path within the
-source. `push` has Filmhassock pull each file from the source under its key and check its checksum; nothing is read
-from the machine `push` runs on. With `--prune`, keys
-in the collection that are not in the manifest are removed, but only after every new copy is checked. `--dry-run`
-lists what would happen, and also needs a session.
+linked from another machine) and `files`, each `{ "key", "path" }`, the path within the source. `push` has Filmhassock
+pull each file from the source under its key and check its checksum; nothing is read from the machine `push` runs on.
+With `--prune`, keys in the collection that are not in the manifest are removed, but only after every new copy is
+checked. `--dry-run` lists what would happen, and also needs a session.
 
 ## Other commands
 
