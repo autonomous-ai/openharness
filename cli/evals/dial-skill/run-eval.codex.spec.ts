@@ -19,6 +19,7 @@ import { accessSha, dummyLogin, startStub, type CodexStub, type StubOptions } fr
 import { JS_CHECKS, WAYS } from './lib/codexWays.js'
 import { publicRow, rowFault, supersedeFlow } from './lib/flow-rows.js'
 import { RUBRIC_SHA } from './lib/judge.js'
+import { leadTable } from './lib/lead.js'
 import { PROBE_PROMPT, PROBE_TIMEOUT_MS } from './lib/probe.js'
 import { leadOf, loadScenarios, partsOf, workerOf } from './lib/scenarios.js'
 import { JUDGE_RESERVE_USD } from './lib/spend.js'
@@ -607,6 +608,25 @@ describe.concurrent('a pass on a stub', () => {
     expect(b.rows('results.jsonl')).toMatchObject([{ prompt_id: `${task.id}.codex.clean`, status: 'ok', meta: { mode: 'lead', skill: true }, grade: { delegated: 1 } }])
     expect(tracesOf(b).join('\n')).toContain('The first part is done.')
     expect(tracesOf(b).join('\n')).toContain('codex-1 on this computer: starting. Codex, in')
+  }))
+
+  it('runs the committed flow-codex-lead in both modes on the stub, lead first: the lead table reads both, and summarize refuses the stub rows', on(async (b) => {
+    plan(b, {})
+    b.state(JSON.parse(readFileSync(join(import.meta.dirname, 'flow-codex-lead', '_state.json'), 'utf8')))
+    const tasks = ['locker-rental-tidy', 'proof-upload-batch'].map((id) => SCENARIOS.get(id)!)
+    for (const mode of ['lead', 'self']) {
+      const { code, err } = await b.run(onStub(b, { ...cases(...tasks.map((task) => task.id)), '--split': 'test', '--mode': mode }))
+      expect(code, err).toBe(0)
+    }
+    // Neither pass took the other's rows for its own: the lead's tasks and mode 1's parts are each there once.
+    expect(b.rows('results.jsonl').map(({ prompt_id }) => prompt_id).sort())
+      .toEqual(tasks.flatMap((task) => [task.id, ...partsOf(task).map((part) => part.id)]).map((id) => `${id}.codex.clean`).sort())
+    const table = leadTable(b.flow, tasks).split('\n')
+    expect(table).toContainEqual(expect.stringMatching(/^\| baseline \| mode 1 \| 2 \| /))
+    expect(table).toContainEqual(expect.stringMatching(/^\| baseline \| lead \| 2 \| /))
+    expect(table).toContainEqual(expect.stringMatching(/^baseline: the lead against mode 1, kind 5 aside: /))
+    // A stub's numbers are never written as Codex's, a lead's rows no more than any.
+    expect(() => summarize(b.flow)).toThrow('stub rows: baseline/results.jsonl')
   }))
 
   it('with no ceiling no turn of a run has a bound', on(async (b) => {

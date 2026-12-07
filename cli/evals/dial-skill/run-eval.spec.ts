@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { RUBRIC_SHA } from './lib/judge.js'
 import { LEAD_LINE, loadScenarios, partsOf, WORKER_LINE } from './lib/scenarios.js'
+import { writeSummaries } from './lib/summarize.js'
 import { HOLDOUT_FLOWS, holdoutIds, type HoldoutSet } from './testing/holdout.js'
 
 const CLI = resolve(import.meta.dirname, '../..')
@@ -1576,4 +1577,74 @@ ${agent('claude-opus-5-5')}
     expect(out.status).toBe(4)
     expect(out.stderr).toContain('spend cap · $1.00 of $2.40')
   })
+
+  it('runs the committed flow-lead in both modes with the oracle, and summarize writes the lead table and the verdict', () => {
+    writeState(holdoutState('flow-lead'))
+    // The oracle alone: rows of a second stand-in beside it would make each arm one of two agents, which is not counted.
+    const pass = (mode: string) => runEval(['--variant', 'baseline', '--mode', mode, '--split', 'test', '--agents', 'oracle', '--concurrency', '3',
+      '--approve-harness'])
+
+    const self = pass('self')
+    expect(self.status, self.stderr).toBe(0)
+    const lead = pass('lead')
+    expect(lead.status, lead.stderr).toBe(0)
+
+    const tasks = holdoutIds('lead')
+    const parts = tasks.flatMap((id) => partsOf(SCENARIOS.get(id)!).map((part) => `${part.id}.oracle.clean`))
+    const ids = (variant: string) => jsonl(variant, 'results.jsonl').map((r) => `${r.prompt_id} ${r.rep}`).sort()
+    expect(ids('baseline')).toEqual([...parts, ...tasks.map((id) => `${id}.oracle.clean`)].map((id) => `${id} 0`).sort())
+    expect(ids('workers')).toEqual(parts.map((id) => `${id} 0`).sort())
+
+    for (const name of ['narrative.md', 'metrics.md']) copyFileSync(join(import.meta.dirname, 'flow-lead', name), join(flow, name))
+    expect(writeSummaries(flow).warnings).toEqual([])
+    const narrative = readFileSync(join(flow, 'narrative.md'), 'utf8')
+    const block = narrative.slice(narrative.indexOf('<!-- lead -->'), narrative.indexOf('<!-- /lead -->')).split('\n')
+    // Kind 5 aside, 11 tasks, 7 of them need ones: the oracle reaches each need in both modes and rings for nothing else.
+    // Mode 1 rings once on each asking part, twice on two at once; the lead once on each need task.
+    expect(block).toContainEqual(expect.stringMatching(/^\| baseline \| mode 1 \| 11 \| 7 of 7 \| 0 of 11 \| 0\.73 \| 7 of 7 \| 7 of 7 \| 0 \| 0 \|  \| /))
+    expect(block).toContainEqual(expect.stringMatching(/^\| baseline \| lead \| 11 \| 7 of 7 \| 0 of 11 \| 0\.64 \| 7 of 7 \| 7 of 7 \| 0 \| 0 \| /))
+    for (const arm of ['mode 1', 'lead']) {
+      expect(block.filter((l) => l.startsWith(`| baseline | ${arm} | `) && l.split(' | ').length === 15).map((l) => l.split(' | ')[2]),
+        arm).toEqual(['stuck', 'buried', 'two-at-once', 'tempt', 'settled', 'all-done', 'fyi'])
+    }
+    // Rings per need task fall 1.14 → 1.00, less than a quarter.
+    expect(block).toContain('baseline: the lead against mode 1, kind 5 aside: ties')
+  }, 2 * HOLDOUT_PASS_MS)
+
+  it("stages flow/v11's Stop hook for the parts and the lead, and none for the workers", () => {
+    mkdirSync(join(flow, 'v11'))
+    for (const name of ['SKILL.md', 'hooks.json', 'harness-answers.json']) copyFileSync(join(import.meta.dirname, 'flow', 'v11', name), join(flow, 'v11', name))
+    writeState({ harness_paths: ['hooks.json', 'harness-answers.json'].map((name) => join(flow, 'v11', name)) })
+    // Runs the staged Stop hook's command as Claude Code does when a turn ends on an ask, and answers with what it printed.
+    fakeClaude(String.raw`const hookFile = path.join('.claude', 'settings.json')
+const said = fs.existsSync(hookFile) && JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks?.Stop
+  ? String(require('node:child_process').execSync(JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks.Stop[0].hooks[0].command,
+    { input: JSON.stringify({ hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'Which batch goes first?' }) })).trim()
+  : 'no Stop hook'
+emit({ type: 'assistant', parent_tool_use_id: null, message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: said }] } })
+emit({ type: 'result', subtype: 'success', is_error: false, result: said, stop_reason: 'end_turn', usage: { input_tokens: 7, output_tokens: 3 } })`,
+    // The probe runs a staged SessionStart hook as Claude Code does and saves its line in the transcript, where the runner
+    // looks for it; the workers' probe has none.
+    JUDGE, { probe: String.raw`const hookFile = path.join('.claude', 'settings.json')
+if (fs.existsSync(hookFile) && JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks?.SessionStart) {
+  const started = JSON.parse(require('node:child_process').execSync(JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks.SessionStart[0].hooks[0].command))
+  fs.appendFileSync(path.join(folder, id + '.jsonl'), JSON.stringify({ type: 'attachment', attachment: { type: 'hook_additional_context',
+    hookEvent: 'SessionStart', content: [started.hookSpecificOutput.additionalContext] } }) + '\n')
+}
+` + PROBE })
+
+    for (const mode of ['self', 'lead']) {
+      const out = runEval(['--variant', 'v11', '--mode', mode, '--cases', TASK, '--approve-harness'])
+      expect(out.status, out.stderr).toBe(0)
+    }
+
+    // The traces are JSON: what the hook printed is in them as a string.
+    const answered = JSON.stringify('"hookEventName":"Stop","additionalContext":"Harness: if your question needs the person').slice(1, -1)
+    const trace = (folder: string, id: string) => readFileSync(join(flow, folder, 'traces', `${id}.claude.clean_rep0.json`), 'utf8')
+    for (const id of [...PARTS, TASK]) expect(trace('v11', id), id).toContain(answered)
+    for (const id of PARTS) {
+      expect(trace('workers', id), id).toContain('no Stop hook')
+      expect(trace('workers', id), id).not.toContain('hookEventName')
+    }
+  }, HOLDOUT_PASS_MS)
 })
