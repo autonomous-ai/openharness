@@ -14,6 +14,7 @@ idf_component_register(
         "app/pod_glue.c"
         "app/pro_app.c"
         "app/pro_touch.c"
+        "board/axp2101.c"
         "board/board_i2c.c"
         "board/board_pro.c"
         "board/power_pro.c"
