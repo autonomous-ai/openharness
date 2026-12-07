@@ -2,6 +2,7 @@
  * `maskPaneView`: a pane's question is read with each key masked, so every client the core shapes it for shows
  * `[secret]`. Every secret here is fake, joined at run time.
  */
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { QuestionRow, QuestionView } from '../engines/facets/screen.js'
 import { maskPaneView } from './paneQuestionMask.js'
@@ -78,5 +79,18 @@ describe('maskPaneView', () => {
   it('a question with no key, or with no tab, gains no place', () => {
     expect(maskPaneView(question([row('1', 'Yes')], { question: 'Deploy now?' }), 2)).toMatchObject({ question: 'Deploy now?' })
     expect(maskPaneView(question([row('1', 'Yes')], { question: `Use ${KEY}?` }))).toMatchObject({ question: 'Use [secret]?' })
+  })
+
+  it('reads a label as the core does: its copy of norm is the same as the core\'s', () => {
+    // Neither copy is exported, and the core's files are not changed for a test: the functions are compared as written.
+    const norm = (file: string) => {
+      const source = readFileSync(new URL(file, import.meta.url), 'utf8')
+      const found = /^function norm\(value: string\): string \{\n[\s\S]*?\n\}$/m.exec(source)
+      expect(found, file).not.toBeNull()
+      return found![0]
+    }
+    const mine = norm('./paneQuestionMask.ts')
+    expect(norm('./questionController.ts')).toBe(mine)
+    expect(norm('../engines/kit/questionPane.ts')).toBe(mine)
   })
 })

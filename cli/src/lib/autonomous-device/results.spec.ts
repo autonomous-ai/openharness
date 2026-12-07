@@ -359,11 +359,14 @@ describe('a key in a result', () => {
   const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
 
   it('a result\'s full text with a key is masked in fullText and text', async () => {
+    // The key runs across the text's 200-character cut: masked after the cut, its first 11 characters would show.
+    const said = `${'word '.repeat(37)}Set ${KEY} in the env.`
+    expect([said.indexOf(KEY), said.indexOf(KEY) + KEY.length]).toEqual([189, 224])
     const f = setup()
     await f.send('A', claude.inputs[0])
     f.ingest(claude.records[0])
     f.ingest({ type: 'assistant', uuid: 'final-A', parentUuid: claude.records[0].uuid,
-      message: { id: 'message-A', stop_reason: 'end_turn', content: [{ type: 'text', text: `Set OPENAI_API_KEY=${KEY} in the env.` }] } })
+      message: { id: 'message-A', stop_reason: 'end_turn', content: [{ type: 'text', text: said }] } })
     const payload = f.results()[0].payload
     expect(payload.fullText).toContain('[secret]')
     expect(payload.text).toContain('[secret]')
