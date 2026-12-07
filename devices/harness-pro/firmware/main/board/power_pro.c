@@ -13,7 +13,8 @@ static const char *TAG = "power";
 
 #define AXP_TIMEOUT_MS 50   // per transfer: the bus is shared with touch and the codecs, and a stuck PMIC must not hold boot
 
-static bool s_done, s_chg_off;
+static bool s_done, s_chg_off, s_reported;
+static char s_power[128];   // the AXP2101 power line, kept for power_report()
 
 void power_hold_init(void)
 {
@@ -75,5 +76,14 @@ bool power_init(void)
         ESP_LOGW(TAG, "%s", line);
     }
     s_chg_off = r == AXP_CHG_OFF;
+    axp2101_power_status(&axp, s_power, sizeof(s_power));
+    ESP_LOGI(TAG, "%s", s_power);
     return s_chg_off;
+}
+
+void power_report(void)
+{
+    if (s_reported || !s_power[0]) return;
+    s_reported = true;
+    ESP_LOGI(TAG, "%s", s_power);
 }

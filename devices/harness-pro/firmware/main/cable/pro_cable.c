@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "board/board.h"
+#include "board/power.h"
 #include "cJSON.h"
 #include "cable_features.h"
 #include "cable_frame.h"
@@ -1075,7 +1076,10 @@ static void session_up(const cJSON *p)
     // keepalive and answers with nothing.
     send_json(msg("machines.list"));
     send_json(msg("agents.list"));
-    if (!was) last_words_report();   // now that someone is listening: why this boot happened
+    if (!was) {   // now that someone is listening: why this boot happened
+        last_words_report();
+        power_report();
+    }
 }
 
 // The link half: the session and what was in flight on it. The screen keeps what it shows (session_down clears it), so a

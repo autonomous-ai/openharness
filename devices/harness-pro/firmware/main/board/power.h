@@ -11,3 +11,7 @@ void power_hold_init(void);
 // Switches the AXP2101's chargers off (no cell is fitted) and logs its state; true when they read back off.
 // Idempotent: a later call returns the first call's result without touching the bus.
 bool power_init(void);
+
+// Logs the AXP2101 power line power_init() kept, once per boot: called at session up, because boot logs never reach
+// the dial log. Nothing kept, nothing logged.
+void power_report(void);

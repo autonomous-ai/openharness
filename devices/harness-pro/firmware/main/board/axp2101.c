@@ -68,3 +68,36 @@ axp_result_t axp2101_chargers_off(const axp_bus_t *bus, char *line, size_t n)
              field(s2_ok, (s2 >> AXP_STATUS2_CHG_SH) & AXP_STATUS2_CHG_MSK), reg18, off ? "off" : "NOT off");
     return off ? AXP_CHG_OFF : AXP_CHG_NOT_OFF;
 }
+
+// A V3 board lost all power ~175 ms after the speaker opened for its first beep (2026-12-07). The chip keeps its own
+// record of why it powered off and on, and these registers hold the supply limits that could have cut it. They are
+// logged as raw hex on purpose: no decoding to get wrong, and whoever reads the line has the datasheet.
+static const struct {
+    const char *name;
+    uint8_t reg;
+} k_power_regs[] = {
+    {"on", 0x20},        // power-on source
+    {"off", 0x21},       // power-off source: VSYS undervoltage, VBUS overvoltage, DCDC under/overvoltage, die heat, PWRON, software
+    {"vsysmin", 0x14},   // minimum system voltage
+    {"vindpm", 0x15},    // input voltage limit (VINDPM)
+    {"ilim", 0x16},      // VBUS input current limit
+    {"offen", 0x22},     // which power-off sources are enabled
+    {"uvp", 0x23},       // DCDC under/overvoltage power-off enables
+    {"voff", 0x24},      // VSYS power-off threshold (VOFF)
+};
+
+void axp2101_power_status(const axp_bus_t *bus, char *line, size_t n)
+{
+    uint8_t id = 0;
+    if (!bus->read(bus->ctx, AXP_REG_CHIP_ID, &id) || id != AXP_CHIP_ID) {
+        snprintf(line, n, "AXP2101 power: not answering");
+        return;
+    }
+    int len = snprintf(line, n, "AXP2101 power");
+    for (size_t i = 0; i < sizeof k_power_regs / sizeof k_power_regs[0] && len >= 0 && (size_t)len < n; i++) {
+        uint8_t v;
+        char hex[5] = "?";
+        if (bus->read(bus->ctx, k_power_regs[i].reg, &v)) snprintf(hex, sizeof hex, "0x%02X", v);
+        len += snprintf(line + len, n - (size_t)len, " %s=%s", k_power_regs[i].name, hex);
+    }
+}
