@@ -46,8 +46,9 @@ describe('observedTitle', () => {
   ])('masks a key before the 64 cut in %s', (_, value) => {
     expect(value.indexOf(KEY)).toBe(57)
     const title = observedTitle(value)
-    expect(title).toBeDefined()
     expect(leaks(title!, KEY)).toBe(false)
+    // Cut before the mask the 64 cut goes through.
+    expect(title).toBe(value.slice(0, 56))
   })
 
   it('masks a whole key in a short title', () => {

@@ -1057,8 +1057,7 @@ describe("the opencode source (docs/plans/2026-11-17-dial-opencode-design.md)", 
       const s = setup()
       await live(s)
       const answer = row(s, 'ses_k')?.lastAnswer ?? ''
-      expect(answer.startsWith(`${'w'.repeat(291)} [secret`)).toBe(true)
-      expect(leaks(answer, KEY)).toBe(false)
+      expect(answer).toBe(`${'w'.repeat(291)}…`)
     })
 
     it('each turn\'s end reads it once; a read that lands after a newer turn started is dropped; a turn that ends while a read is under way is read once more', async () => {

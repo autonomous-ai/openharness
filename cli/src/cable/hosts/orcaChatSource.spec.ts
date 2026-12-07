@@ -271,10 +271,8 @@ describe("Orca's chats on the dial", () => {
     const preview = `${'a '.repeat(146)}${KEY} done.`
     t.state.agents.stdout = agentsAnswer([chat(1, { lastAssistantMessage: preview })])
     await t.read()
-    const answer = t.src.list()[0].lastAnswer!
-    expect(Array.from(answer)).toHaveLength(300)
-    expect(answer).not.toContain('sk-')
-    expect(answer).not.toContain('F4ke')
+    // Cut before the mask the 300 cut goes through.
+    expect(t.src.list()[0].lastAnswer).toBe(`${'a '.repeat(146).trimEnd()}…`)
   })
 
   it('65 chats keep the newest 64; 300 rows parse the first 256', async () => {

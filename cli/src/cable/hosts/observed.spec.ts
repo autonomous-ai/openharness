@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { ObservedAsked, ObservedHookEvent } from '../../core/observedHook.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
+import { maskSecrets } from '../../lib/secretMask.js'
 import { STOP_HOOK_GRACE_MS } from '../../core/turns/turnHooks.js'
 import type { TrustedCodexHome } from '../../lib/codexProfiles.js'
 import type { ProcessRow } from '../../lib/processTable.js'
@@ -107,6 +108,12 @@ function setup(over: Partial<ObservedDeps> = {}) {
 
 /** Past the wait before a turn's answer is read. */
 const graced = (): Promise<unknown> => vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+
+// The real masker, watched: how much of an answer it is given is the answer's cost on the devices' event loop.
+vi.mock('../../lib/secretMask.js', async (real: () => Promise<typeof import('../../lib/secretMask.js')>) => {
+  const actual = await real()
+  return { ...actual, maskSecrets: vi.fn(actual.maskSecrets) }
+})
 
 /** Every answer a read was given has reached the source. */
 const flushed = (): Promise<void> => new Promise((resolve) => { setImmediate(resolve) })
@@ -11620,6 +11627,22 @@ describe('ObservedSource and a key in an outside agent\'s text', () => {
     const answer = src.list()[0].lastAnswer!
     expect(leaks(answer, KEY)).toBe(false)
     expect(answer).toBe(`${'a '.repeat(146).trimEnd()}…`)
+  })
+
+  it('cutAnswer masks an answer and never ends in part of a mask', () => {
+    expect(cutAnswer(`${'a'.repeat(295)} ${KEY} b`)).toBe(`${'a'.repeat(295)}…`)
+  })
+
+  it('a 1 MB answer is masked in its first 4 KB only', async () => {
+    const { src, answers, ev } = setup()
+    answers.set('/t/s.jsonl', `Set ${KEY} first. ${'word '.repeat(200_000)}`)
+    vi.mocked(maskSecrets).mockClear()
+    src.ingest(ev('turn-stop', { transcriptPath: '/t/s.jsonl' }))
+    await graced()
+    expect(src.list()[0].lastAnswer!.startsWith('Set [secret] first. word')).toBe(true)
+    const given = vi.mocked(maskSecrets).mock.calls.map(([text]) => text.length)
+    expect(given.length).toBeGreaterThan(0)
+    expect(Math.max(...given)).toBeLessThanOrEqual(4096)
   })
 
   it('an answer the scan finds with a key reads [secret]', async () => {

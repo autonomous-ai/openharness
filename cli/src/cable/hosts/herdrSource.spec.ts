@@ -1788,6 +1788,8 @@ describe('shown', () => {
     // The key starts at character 58, so a cut at 64 before masking would keep its first 7 characters.
     const name = shown(`${'n'.repeat(56)} ${KEY}`)
     expect(leaks(name, KEY)).toBe(false)
+    // Cut before the mask the 64 cut goes through.
+    expect(name).toBe('n'.repeat(56))
     expect(shown(`fix ${KEY}`)).toBe('fix [secret]')
   })
 })
