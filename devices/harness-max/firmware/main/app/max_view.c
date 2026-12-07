@@ -316,9 +316,21 @@ static const char *past_rows(const char *p, char rows[][POD_ROW_MAX], int n)
     return p + strspn(p, " \n");
 }
 
+// The row ended with "...", cut on a character to make room, for text after it that no row shows: ht_pro_text adds
+// one only where the row passes its width. A row that already ends so keeps its dots.
+static void ellipsis(char row[POD_ROW_MAX])
+{
+    size_t len = strlen(row);
+    if (len >= 3 && !strcmp(row + len - 3, "...")) return;
+    if (len > POD_ROW_MAX - 4) {
+        len = POD_ROW_MAX - 4;
+        while (len && ((unsigned char)row[len] & 0xc0) == 0x80) len--;
+    }
+    strcpy(row + len, "...");
+}
+
 // pod_wrap, then what it stops at, a word longer than a row's bytes (a long URL), with the rest after it in the next
-// free row, cut on a character: ht_pro_text ends it with "..." where it passes the width, and a cut it would not show
-// gets "..." here.
+// free row, cut on a character and ended with "...".
 static int wrap(const char *text, const ht_pro_font_t *f, int width, int max_rows, char rows[][POD_ROW_MAX])
 {
     int n = pod_wrap(text, f, width, max_rows, rows);
@@ -327,12 +339,13 @@ static int wrap(const char *text, const ht_pro_font_t *f, int width, int max_row
         char *row = rows[n++];
         size_t len = strlen(rest);
         const bool cut = len > POD_ROW_MAX - 1;
-        if (cut) len = POD_ROW_MAX - 4;
+        if (cut) len = POD_ROW_MAX - 1;
         while (len && ((unsigned char)rest[len] & 0xc0) == 0x80) len--;
         memcpy(row, rest, len);
-        strcpy(row + len, cut ? "..." : "");
+        row[len] = 0;
         for (char *c = row; *c; c++)
             if (*c == '\n') *c = ' ';
+        if (cut) ellipsis(row);
     }
     return n;
 }
@@ -561,7 +574,8 @@ static void page_working(ht_scene_t *s, const pod_agent_t *a, uint32_t now_ms)
 }
 
 // The name, its chip 28 px after it (the name gives way so the chip ends by x 1720), and the text: the question, or
-// the recap's lines, each starting a row, the last row taking the rest of its line.
+// the recap's lines, each starting a row, the last row taking the rest of its line and ending with dots when lines
+// follow it.
 static void page_settled(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms)
 {
     const pod_agent_t *a = screen->cell[0];
@@ -581,8 +595,10 @@ static void page_settled(ht_scene_t *s, const max_screen_t *screen, uint32_t now
         const char *q = pod_model_asks(screen->model, a);
         n = wrap(q ? q : "", &mx_rg_36, WIDE_W, TEXT_ROWS, rows);
     } else {
-        for (int i = 0; i < a->recap_lines && n < TEXT_ROWS; i++)
+        int i = 0;
+        for (; i < a->recap_lines && n < TEXT_ROWS; i++)
             n += wrap(a->recap + a->line_at[i], &mx_rg_36, WIDE_W, TEXT_ROWS - n, rows + n);
+        if (i < a->recap_lines) ellipsis(rows[TEXT_ROWS - 1]);   // lines the four rows leave out
     }
     for (int r = 0; r < n; r++) ht_pro_text(s, TEXT_X, TEXT_TOP + r * TEXT_STEP, WIDE_W, &mx_rg_36, ht_rgb(WORDS), rows[r]);
 }
