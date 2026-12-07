@@ -256,6 +256,8 @@ void pro_app_set_brightness(uint8_t level) { panel_level = level; }
 // ---- fw_update recorders: this test is about ROUTING, so fw_update.c is not linked (its own test covers the logic) ----
 static bool voice_is_open;
 bool pro_voice_open(void) { return voice_is_open; }
+static int voice_losts;
+void pro_voice_link_lost(void) { voice_losts++; voice_is_open = false; }
 static struct { int offers, slices, aborts, ticks; char version[32], sha[80], why[32]; int size; bool busy; size_t slice_len; uint8_t first; uint32_t now; } fw;
 // What the gate says, how long the stubbed fw_update_* "block" (the slot erase, the read-back hash), what they answer.
 static bool gate_ok = true, offer_accepts, offer_active;
@@ -1186,14 +1188,15 @@ static void link_resync(void)
 }
 
 // The daemon's `seq`: contiguous frames are silent; a hole counts and asks for a resync (rate-limited); a welcome
-// restarts the count; frames without seq (round-style, old daemon) change nothing; ending the session clears it.
+// restarts the count; a session whose welcome had no seq (an old daemon) is not checked; ending the session clears it.
+// A frame without seq inside a numbered session is a restarted daemon's (a_new_daemon_ends_the_link).
 static void seq_gaps(void)
 {
     now_us += 10000 * 1000;   // clear link_resync's window
     feed("{\"t\":\"welcome\",\"seq\":0,\"machine\":{\"id\":\"m\",\"name\":\"M\"},\"features\":[\"resync\"]}");
     reset();
     const uint32_t g0 = pro_cable_seq_gaps();
-    feed("{\"t\":\"ping\",\"seq\":1}"); feed("{\"t\":\"ping\",\"seq\":2}"); feed("{\"t\":\"ping\"}");
+    feed("{\"t\":\"ping\",\"seq\":1}"); feed("{\"t\":\"ping\",\"seq\":2}");
     pro_cable_tick(NULL);
     CHECK(pro_cable_seq_gaps() == g0);
     for (int i = 0; i < nsent; i++) CHECK(!strstr(sent[i], "resync"));
@@ -1882,6 +1885,167 @@ static void hello_burst_never_confirms(void)
     host_present = true;
 }
 
+// ---- the devices restarted: a frame with no seq inside a numbered session ----
+// A new devices process opens the port and pings at once, before the Pro's next hello: it never had this session's
+// welcome, so it numbers nothing. Its pings kept the 15 s silence away, so the Pro held the old session's roster until
+// its keepalive hello, up to 15 s later. The tick after that frame ends the link instead, and the next hello gets the new
+// daemon's welcome: a relink that asks for everything again.
+#define NEW_DAEMON_PING "{\"t\":\"ping\"}"
+// A numbered session from a welcome now, the host there, nothing recorded yet.
+static void numbered_session(void)
+{
+    if (pro_cable_connected()) end_session();
+    host_tick(true, 0);
+    feed(SEQ_WELCOME);
+    next_seq = 1;
+    reset();
+}
+static bool logged(const char *line)
+{
+    for (int i = 0; i < log_count && i < LOG_LINES; i++)
+        if (!strcmp(log_ring[i], line)) return true;
+    return false;
+}
+
+// Ended on the tick, not inside the frame (the decoder is never reset inside its own callback), and once. The screen keeps
+// what it shows, with no hint, and the new daemon's welcome relinks.
+static void a_new_daemon_ends_the_link(void)
+{
+    numbered_session();
+    heard("ping");
+    memset(&fw, 0, sizeof fw);
+    const int downs = confirm_downs, resets = decoder_resets;
+    log_clear();
+    feed(NEW_DAEMON_PING);
+    CHECK(pro_cable_connected() && decoder_resets == resets);
+    host_tick(true, 100);
+    CHECK(!pro_cable_connected() && nev == 0 && hint_now == POD_HINT_NONE);
+    CHECK(decoder_resets == resets + 1 && confirm_downs == downs + 1 && fw.aborts == 1);
+    CHECK(logged("session down (daemon restarted)"));
+    reset();
+    feed(SEQ_WELCOME);
+    next_seq = 1;
+    CHECK(pro_cable_connected() && nev == 1 && evs[0].kind == EV_RELINK);
+    CHECK(nsent == 2 && strstr(sent[0], "machines.list") && strstr(sent[1], "agents.list"));
+    heard("ping");
+    host_tick(true, 100);
+    CHECK(pro_cable_connected() && decoder_resets == resets + 1);
+    end_session();
+}
+
+// The hello after the new daemon's first frame comes at the next wake when the last one is 2 s old (HELLO_ALONE_MS), else
+// 2 s after it; never at the session's 15 s keepalive. The roster is stale from that frame to the welcome: a wake here,
+// 2 s and a wake at most.
+static void a_new_daemon_is_greeted_within_2s(void)
+{
+    const hello_step_t quiet[] = {
+        { 500, 1, NULL },
+        { 1250, -1, SEQ_WELCOME },                  // after the arrival's 3rd hello (at about 1000)
+        { 6000, -1, "{\"t\":\"ping\",\"seq\":1}" },
+        { 8000, -1, NEW_DAEMON_PING },              // the devices restarted
+        { 8600, -1, SEQ_WELCOME },                  // the new devices answer the hello
+    };
+    CHECK(hello_run(false, quiet, 5, 9000) == 5);
+    CHECK(hellos[3] < 1250000 && hellos[4] == wake_from(8000000) && hellos[4] - 8000000 < 252000);
+    CHECK(pro_cable_connected() && nev == 2 && evs[0].kind == EV_LINK && evs[1].kind == EV_RELINK);
+    const hello_step_t after_keepalive[] = {
+        { 500, 1, NULL },
+        { 1250, -1, SEQ_WELCOME },
+        { 6000, -1, "{\"t\":\"ping\",\"seq\":1}" }, { 11000, -1, "{\"t\":\"ping\",\"seq\":2}" },
+        { 16500, -1, NEW_DAEMON_PING },             // half a second after the keepalive hello
+        { 18500, -1, SEQ_WELCOME },
+    };
+    CHECK(hello_run(false, after_keepalive, 6, 19000) == 6);
+    CHECK(hellos[4] == wake_from(hellos[3] + 15000000) && hellos[4] < 16500000);
+    CHECK(hellos[5] == wake_from(hellos[4] + 2000000) && hellos[5] - 16500000 < 2000000);
+    CHECK(pro_cable_connected() && evs[nev - 1].kind == EV_RELINK);
+    end_session();
+}
+
+// Without numbering there is nothing to check: a session whose welcome had no seq (an old daemon, or one that restarted as
+// one) never ends on a frame.
+static void no_numbering_never_trips(void)
+{
+    if (pro_cable_connected()) end_session();
+    host_tick(true, 0);
+    feed(PLAIN_WELCOME);
+    feed(NEW_DAEMON_PING);
+    feed("{\"t\":\"agents.begin\"}");
+    host_tick(true, 100);
+    CHECK(pro_cable_connected());
+    numbered_session();
+    feed(PLAIN_WELCOME);   // the check is off from here
+    feed(NEW_DAEMON_PING);
+    host_tick(true, 100);
+    CHECK(pro_cable_connected());
+    end_session();
+}
+
+// The frame of `json` as the daemon writes it, into the reader's decoder: its first `n` bytes (0: all), the payload's byte
+// `hit` flipped on the way (-1: none).
+static void on_wire(cable_decoder_t *d, const char *json, int n, int hit)
+{
+    uint8_t f[64];
+    const int len = cable_frame_encode(CABLE_TYPE_JSON, (const uint8_t *)json, strlen(json), f, sizeof f);
+    CHECK(len > 0 && n <= len);
+    if (hit >= 0) f[CABLE_HEADER_BYTES + hit] ^= 1;
+    cable_decoder_feed(d, f, n ? (size_t)n : (size_t)len, pro_cable_on_frame, NULL);
+}
+
+// Only a whole JSON frame the Pro reads says the daemon forgot. A binary frame, a JSON one it refuses, and on the wire a
+// frame whose CRC fails, one cut short whose rest never came (the reader drops it after 300 ms) or one cut by the next
+// frame never end the link, though none of them carries a seq. The first one's bytes whole do.
+static void only_a_whole_frame_trips(void)
+{
+    static cable_decoder_t d;
+    numbered_session();
+    const int resets = decoder_resets;
+    const uint8_t blob[4] = { 1, 2, 3, 4 };
+    memset(&fw, 0, sizeof fw);
+    pro_cable_on_frame(CABLE_FRAME_VERSION, CABLE_TYPE_FW, blob, sizeof blob, NULL);
+    pro_cable_on_frame(CABLE_FRAME_VERSION, CABLE_TYPE_PCM, blob, sizeof blob, NULL);
+    pro_cable_on_frame(CABLE_FRAME_VERSION, CABLE_TYPE_LOG, blob, sizeof blob, NULL);
+    pro_cable_on_frame(CABLE_FRAME_VERSION, 0x7f, blob, sizeof blob, NULL);
+    CHECK(fw.slices == 1);
+    uint32_t bad0, unknown0, bad1, unknown1;
+    pro_cable_counters(&bad0, &unknown0);
+    feed("{\"t\":\"ping\"");                                     // cut short
+    feed("[1]");                                                 // not an object
+    feed("{\"t\":\"ping\"} x");                                  // bytes after it
+    feed("{\"t\":\"ping\",\"a\":[[[[[[[[[[[[[1]]]]]]]]]]]]]}");   // deeper than the guard takes
+    pro_cable_counters(&bad1, &unknown1);
+    CHECK(bad1 == bad0 + 4);
+    cable_decoder_init(&d);
+    on_wire(&d, "{\"t\":\"ping\",\"seq\":1}", 0, 13);   // "seq" hit: it reads "req", and the CRC fails
+    on_wire(&d, NEW_DAEMON_PING, 10, -1);               // cut short, and the reader gives up on it
+    CHECK(cable_decoder_expire(&d, pro_cable_on_frame, NULL));
+    on_wire(&d, NEW_DAEMON_PING, 10, -1);               // cut by the next frame
+    on_wire(&d, "{\"t\":\"ping\",\"seq\":2}", 0, -1);
+    CHECK(d.corrupt_frames == 3);
+    host_tick(true, 100);
+    CHECK(pro_cable_connected() && decoder_resets == resets);
+    on_wire(&d, "{\"t\":\"ping\",\"req\":1}", 0, -1);
+    host_tick(true, 100);
+    CHECK(!pro_cable_connected() && decoder_resets == resets + 1);
+    end_session();
+}
+
+// A recording, or a clip waiting for its reply, was the old daemon's: the new one never heard of it, and the cable still
+// carries the PCM, so nothing else would stop the mic. It ends as on a link drop, telling no one (pro_voice_link_lost).
+static void a_new_daemon_ends_the_voice(void)
+{
+    numbered_session();
+    voice_is_open = true;
+    const int losts = voice_losts;
+    feed(NEW_DAEMON_PING);
+    CHECK(voice_losts == losts);
+    host_tick(true, 100);
+    CHECK(!pro_cable_connected() && voice_losts == losts + 1 && !voice_is_open);
+    host_tick(true, 100);
+    CHECK(voice_losts == losts + 1);
+    end_session();
+}
+
 
 static uint32_t features_of(const char *json)
 {
@@ -2424,6 +2588,11 @@ int main(void)
     hello_greets_on_arrival();
     a_welcome_ends_the_burst();
     hello_burst_never_confirms();
+    no_numbering_never_trips();
+    only_a_whole_frame_trips();
+    a_new_daemon_ends_the_voice();
+    a_new_daemon_ends_the_link();
+    a_new_daemon_is_greeted_within_2s();
     features_apps_switch_and_question_tier();
     question_tier_list();
     agent_host_and_caps();

@@ -489,6 +489,34 @@ static void voice_link_drop_while_waiting(void) {
     now += 70000; pro_app_tick();
     CHECK(CAB.cancels == 0 && !U.notice_on);                   // no stale 65 s timeout fires afterwards
 }
+// The devices restarted under a voice: pro_cable ends its link and the voice (pro_voice_link_lost) but not the screen,
+// which holds the agent for the new daemon's welcome. Talk ends at the next tick, back on the agent, the mic closed with
+// nothing sent and no notice; a clip waiting for its reply leaves no stale timeout; a card's Reply ends on its page.
+static void restart_lost(void) { CAB.dead = true; pro_voice_link_lost(); }   // the link only: pro_app stays linked
+static void restart_ends_talk(void) {
+    situation(); to_agent(0);
+    press(); mic_opens();
+    CHECK(top() == POD_V_TALK);
+    restart_lost();
+    pro_app_tick();
+    CHECK(top() == POD_V_AGENT && !pod_ui_talking(&U) && !U.notice_on);
+    CHECK(!pro_voice_open() && REC.aborts == 1 && REC.aborts_quiet == 1 && CAB.cancels == 0);
+    sender_done();
+    CAB.dead = false;   // the new daemon's welcome: the next recording starts clean
+    press();
+    CHECK(recording_for("a1"));
+}
+static void restart_while_waiting(void) {
+    situation(); to_agent(0);
+    press(); mic_opens();
+    tap(POD_A_TALK, 0); sender_done();
+    CHECK(pro_voice_waiting());
+    restart_lost();
+    CHECK(!pro_voice_open() && !pro_voice_waiting());
+    CAB.dead = false;
+    now += 70000; pro_app_tick(); render();
+    CHECK(CAB.cancels == 0 && !U.notice_on && top() == POD_V_AGENT);
+}
 // Talk on screen with the recorder gone (a drop that came without a link_lost) leaves Talk at the next step.
 static void talk_over_in_tick(void) {
     situation(); to_agent(0);
@@ -674,6 +702,17 @@ static void reply_link_drop(void) {
     pro_app_tick();
     CHECK(!pro_voice_open() && REC.aborts_quiet == 1 && CAB.cancels == 0 && !pod_ui_card_up(&U) && !pod_ui_replying(&U));
 }
+// The devices restarting under a Reply end its voice but keep the link pro_app shows: the Reply ends at the next tick,
+// back on its page, nothing sent and no notice.
+static void restart_ends_reply(void) {
+    situation();
+    card_for("zz");
+    reply();
+    mic_opens();
+    restart_lost();
+    pro_app_tick();
+    CHECK(!pro_voice_open() && REC.aborts_quiet == 1 && CAB.cancels == 0 && on_page() && !U.notice_on);
+}
 // The link dropping while the recorder starts (the cable_link task against the touch task's begin) ends Talk and a Reply
 // with no pill: the unlinked Home says so, as the round dial's does.
 static void drop_link(void) { pro_app_link(false, NULL); }
@@ -785,11 +824,13 @@ int main(int argc, char **argv) {
         {"cap_and_reply_wait", cap_and_reply_wait}, {"recorder_died", recorder_died}, {"mic_never_opens", mic_never_opens},
         {"voice_link_drop_ends_talk", voice_link_drop_ends_talk},
         {"voice_link_drop_while_waiting", voice_link_drop_while_waiting}, {"talk_over_in_tick", talk_over_in_tick},
+        {"restart_ends_talk", restart_ends_talk}, {"restart_while_waiting", restart_while_waiting},
         {"begin_is_atomic_to_the_tick", begin_is_atomic_to_the_tick},
         {"link_lost_mid_start_leaves_no_stream", link_lost_mid_start_leaves_no_stream},
         {"link_drop_mid_start_no_pill", link_drop_mid_start_no_pill},
         {"discard_mid_begin", discard_mid_begin}, {"pending_mid_begin", pending_mid_begin},
         {"reply_gate", reply_gate}, {"reply_survives_tick", reply_survives_tick}, {"reply_link_drop", reply_link_drop},
+        {"restart_ends_reply", restart_ends_reply},
         {"reply_needs_off", reply_needs_off},
         {"reply_reached", reply_reached}, {"reply_unheard", reply_unheard}, {"reply_error", reply_error},
         {"button_cancels_reply", button_cancels_reply}, {"aside_under_reply", aside_under_reply},
