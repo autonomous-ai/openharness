@@ -375,4 +375,18 @@ describe("the final check's stager", () => {
     expect(() => stageBest(cli, climbOf('claude', 'baseline'), test)).toThrow("the climb's best is the shipped base: no candidate to stage")
     expect(readdirSync(join(cli, test))).toEqual(['_state.json'])
   })
+
+  it("refuses a best that names no candidate's folder, and leaves nothing of a stage that failed", () => {
+    const test = testOf('claude')
+    const flow = climbOf('claude')
+    const state = JSON.parse(readFileSync(join(cli, flow, '_state.json'), 'utf8'))
+    // A best is a candidate's name, v<n>: any other would be a path the stage copies from and writes to.
+    writeFileSync(join(cli, flow, '_state.json'), JSON.stringify({ ...state, climb: { ...state.climb, best: '../test-claude' } }))
+    expect(() => stageBest(cli, flow, test)).toThrow("the climb's best, '../test-claude', names no candidate")
+
+    writeFileSync(join(cli, flow, '_state.json'), JSON.stringify(state))
+    rmSync(join(cli, flow, 'v3', 'SKILL.md'))
+    expect(() => stageBest(cli, flow, test)).toThrow()
+    expect(readdirSync(join(cli, test))).toEqual(['_state.json'])
+  })
 })
