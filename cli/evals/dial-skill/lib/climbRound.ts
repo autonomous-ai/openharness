@@ -194,14 +194,17 @@ async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outco
     proposal = await deps.propose(input)
   } catch (error) {
     const { failure_class, model, usage } = error as { failure_class?: string; model?: string; usage?: Usage }
-    // A call that failed was billed all the same, so the round's cap counts it.
-    if (usage) setRound(ctx, { proposal: billed(round.proposal, model ?? '', usage) })
+    // A call that failed was billed all the same, so the round's cap and the day count it. One that says no usage was
+    // killed or never answered: its reservation stays, counted in full, as a killed pass's does.
+    if (usage) {
+      settle(deps.ledgerFile, { id, claude: 1, codex: 0 })
+      setRound(ctx, { proposal: billed(round.proposal, model ?? '', usage) })
+    }
     if (failure_class !== 'account_limited') throw error
     await pause(ctx)
     return null
-  } finally {
-    settle(deps.ledgerFile, { id, claude: 1, codex: 0 })
   }
+  settle(deps.ledgerFile, { id, claude: 1, codex: 0 })
   // A candidate kept nowhere, for what it held of this machine, has no text to compare.
   const earlier = climbOf(ctx).rounds!.flatMap((r) => r.candidates).map((c) => join(ctx.outer, c.variant))
     .filter((dir) => existsSync(join(dir, 'SKILL.md'))).map(staged)
