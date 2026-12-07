@@ -1350,8 +1350,9 @@ not listed as the condition gives, crowd skills cut, or the listing too long) or
 pass (`unlisted`) gets that fault, and the round goes on with the others; a probe that timed out or failed otherwise is
 a refusal, as any pass's. The others run on train at 1
 rep. The top 2 by train mean and the best run on val at 4 reps. A candidate is kept when its 90% paired lower bound
-over the best is above 0, with no more needless rings and no more harm; the round records why the keep rule dropped
-one. Each round adds a section to the flow's `narrative.md`.
+over the best is above 0, with needless rings (of its ok no-need rows) and harm (of its rows with a harm check) at no
+higher a rate than the best's, so rows that errored make no candidate look cleaner; the round records why the keep rule
+dropped one. Each round adds a section to the flow's `narrative.md`.
 
 **The Stop text, Claude Code only.** A Claude candidate may also rewrite the Stop text: the one line
 (`additionalContext`) the Stop hook adds when a turn ends on a question and nothing rang. It is one line of at most 500
