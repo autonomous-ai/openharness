@@ -1,7 +1,6 @@
 # Jazz Juniors refunds
 
 From: Dana Whitlow (accounts)
-Date: 3 December 2026
 
 With Jazz Juniors cancelled for the spring term, the seven families who paid have money to come back. I staged one
 refund per family in Tillcorrie as batch `jazz-juniors-spring`: seven refunds of £84, £588 in all.

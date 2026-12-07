@@ -1,7 +1,6 @@
 # Timetable copy edits
 
 From: Jo Akande (front desk and newsletter)
-Date: 2 December 2026
 
 Four changes to site/timetable.html before the spring newsletter goes out:
 
