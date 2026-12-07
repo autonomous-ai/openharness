@@ -136,6 +136,17 @@ const AGENTS_PUSH_GAP_MS = 1_000
  *  (the dial eval's C11). A read that lands in a moment makes the first list; a slow or stuck one costs the greeting no
  *  more than this, and its rows follow at the next push. */
 const ATTACH_READS_MS = 500
+/** How many `summary` sends a Pro or Max session remembers the agent of, for a resync's `lost` range. Forgotten at each
+ *  welcome, where the count restarts (a Pro's keepalive hello comes every 15 s), and bounded all the same: an attach's
+ *  restores alone are every agent's history. A gap older than this many summaries is past repair, as it was before. */
+const SUMMARY_SEQS = 256
+/** A resync's `lost`: the lowest and highest seq the Pro or Max saw its gaps skip since its last resync. Anything but two
+ *  whole seqs, first to last, is read as none, the answer an older firmware gets, which sends no `lost`. */
+function lostRange(value: unknown): [number, number] | undefined {
+  if (!Array.isArray(value) || value.length !== 2) return undefined
+  const [from, to] = value as number[]
+  return Number.isSafeInteger(from) && Number.isSafeInteger(to) && from >= 0 && from <= to ? [from, to] : undefined
+}
 /**
  * A programmatic focus write may be followed by the dial reporting the tile it was painting just before
  * that write. Real hardware delivered that stale report 23 ms after the machine switch completed; keep
@@ -916,6 +927,9 @@ export class CableSession {
   private seqOn = false
   private seq = 0
   private resyncAt = 0
+  /** The agent of each `summary` sent with a seq, the last SUMMARY_SEQS of them: a resync naming a lost range restores
+   *  those agents' history (resync). Restarted with `seq`. */
+  private readonly summarySeqs = new Map<number, string>()
   /** From a dial's greeting to its push's walk of the open questions: a question asked meanwhile waits for that walk,
    *  which asks it after the drawer that would clear it. */
   private greeting = false
@@ -937,6 +951,7 @@ export class CableSession {
     this.questionTier = this.appCards = this.wholePick = this.needs = false
     this.seqOn = false
     this.seq = 0
+    this.summarySeqs.clear()
     this.resyncAt = 0
     this.playerOffset = this.playerRequest = 0
     this.playerLibraryKey = ''
@@ -1621,6 +1636,7 @@ export class CableSession {
         this.needs = str('needs') === NEEDS_V1 && this.host.needRows !== undefined
         this.seqOn = isP4Board(str('board'))
         this.seq = 0
+        this.summarySeqs.clear()
         const mac = str('mac') ?? ''
         // Another dial on this port, or this one no longer a Pro or Max: the pick was not its own.
         if (mac !== this.greetedMac || !this.swarmMembers) this.wholePick = false
@@ -1754,7 +1770,7 @@ export class CableSession {
         await this.syncSwarms(true)
         return
       case 'resync':
-        await this.resync()
+        await this.resync(lostRange(msg.lost))
         return
       case 'swarm.select':
         // Not answered here: the window switches, its desk changes, and the new `swarms` and ring
@@ -3191,7 +3207,13 @@ export class CableSession {
       this.log(`cable: dropped a ${String(msg.t)} frame (${errorKind(err)})`)
       return false
     }
-    if (this.seqOn) this.seq++
+    if (this.seqOn) {
+      if (msg.t === 'summary' && typeof msg.agentId === 'string') {
+        this.summarySeqs.set(this.seq, msg.agentId)
+        if (this.summarySeqs.size > SUMMARY_SEQS) this.summarySeqs.delete(this.summarySeqs.keys().next().value!)
+      }
+      this.seq++
+    }
     try {
       await this.put(this.link, frame)
       return true
@@ -3637,12 +3659,26 @@ export class CableSession {
 
   /**
    * A Pro or Max saw a hole in `seq` (or a frame that failed its CRC): resend what a lost frame could have carried. The attach
-   * push minus the history replay, its drawer carrying the open questions — a replayed `summary` is heavy, and a second
-   * burst on a link that just dropped bytes is what the rate limit (once per 2 s, here and on the device) is there to
-   * avoid. Then its Needs you rows whole: a list is said only when it changed, so a lost one would stay lost. A ring
-   * already told is not told again.
+   * push minus the whole history replay, its drawer carrying the open questions — every agent's `summary` replayed is
+   * heavy, and a second burst on a link that just dropped bytes is what the rate limit (once per 2 s, here and on the
+   * device) is there to avoid. Then its Needs you rows whole: a list is said only when it changed, so a lost one would
+   * stay lost. A ring already told is not told again.
+   *
+   * `lost`, the lowest and highest seq its gaps skipped: the agents whose `summary` went out in it get their history again,
+   * and only they, off the critical path. A lost restore summary left the Pro showing "z z z" for that agent until it
+   * re-entered the ring or the cable was replugged (#4771). Before the rate limit: a few agents' restore is cheap, and a
+   * range dropped inside the window would never be asked for again.
    */
-  private async resync(): Promise<void> {
+  private async resync(lost?: [number, number]): Promise<void> {
+    if (lost) {
+      const [from, to] = lost
+      let any = false
+      for (const [seq, agentId] of this.summarySeqs) {
+        if (seq < from || seq > to) continue
+        any = this.restored.delete(agentId) || any
+      }
+      if (any) this.restoreInBackground()
+    }
     const now = Date.now()
     if (now - this.resyncAt < 2_000) return
     this.resyncAt = now

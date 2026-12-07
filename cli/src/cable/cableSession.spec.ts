@@ -6584,6 +6584,142 @@ describe('hello capabilities', () => {
     } finally { await session.stop() }
   })
 
+  describe('a resync that names the seqs it lost', () => {
+    const historyHost = () => richHost({ recentSummaries: async (id) => [{ recap: `${id} before`, text: `${id} before` }] })
+    const restores = (port: LoopbackPort, agentId: string) => ofType(port, 'summary').filter((m) => m.restore && m.agentId === agentId)
+
+    /** A Pro holding both agents' history, then a live summary of a1: the seqs a1's restore summary and that live summary
+     *  went out with. */
+    async function afterLiveSummary(host = historyHost()) {
+      const { session, port } = await connect(host)
+      port.say({ ...PRO_HELLO })
+      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+      await vi.waitFor(() => { expect(restores(port, 'a1')).toHaveLength(1); expect(restores(port, 'a2')).toHaveLength(1) })
+      await session.summary('a1', 'Shipped.', 'Shipped.')
+      const seqOf = (restore: boolean) => port.seqs[port.sent.findLastIndex((m) => m.t === 'summary' && m.agentId === 'a1' && !m.restore === !restore)]!
+      const restoreSeq = seqOf(true)
+      const seq = seqOf(false)
+      port.sent.length = 0
+      port.seqs.length = 0
+      return { session, port, seq, restoreSeq }
+    }
+
+    // #4771: the attach's restore summary lost on the USB path left the Pro on "z z z" for that agent.
+    it.each([['its restore summary', true], ['its live summary', false]])("restores the history of the agent that lost %s, and no other's", async (_, restore) => {
+      const { session, port, seq, restoreSeq } = await afterLiveSummary()
+      const lost = restore ? restoreSeq : seq
+      try {
+        port.say({ t: 'resync', lost: [lost, lost] })
+        await vi.waitFor(() => expect(restores(port, 'a1')).toMatchObject([{ recap: 'a1 before' }]))
+        await settle()
+        expect(restores(port, 'a2')).toEqual([])
+      } finally { await session.stop() }
+    })
+
+    it('restores the agent once when a second resync names it while the first one is still reading its history', async () => {
+      stillClock()
+      let gate: Promise<void> | undefined
+      let open!: () => void
+      let reading = 0
+      const { session, port, seq, restoreSeq } = await afterLiveSummary(richHost({ recentSummaries: async (id) => {
+        if (id === 'a1' && gate) { reading++; await gate }
+        return [{ recap: `${id} before`, text: `${id} before` }]
+      } }))
+      try {
+        // A snapshot first, so the two below fall inside its 2 s window: its ring push would start a walk of its own.
+        port.say({ t: 'resync' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        port.sent.length = 0
+        port.seqs.length = 0
+        gate = new Promise((resolve) => { open = resolve })
+        port.say({ t: 'resync', lost: [seq, seq] })
+        await vi.waitFor(() => expect(reading).toBe(1))
+        port.say({ t: 'resync', lost: [restoreSeq, restoreSeq] })   // un-marks a1 under the walk that is reading it
+        await settle()
+        gate = undefined
+        open()
+        await vi.waitFor(() => expect(restores(port, 'a1')).toHaveLength(1))
+        for (let i = 0; i < 5; i++) await settle()
+        expect(restores(port, 'a1')).toHaveLength(1)
+        expect(restores(port, 'a2')).toEqual([])
+      } finally { await session.stop() }
+    })
+
+    it('remembers the last 256 summaries: an older one is past repair, however wide the range', async () => {
+      const { session, port, seq } = await afterLiveSummary()
+      try {
+        for (let i = 0; i < 256; i++) await session.summary('a2', 'More.', 'More.')
+        port.sent.length = 0
+        port.seqs.length = 0
+        port.say({ t: 'resync', lost: [seq, Number.MAX_SAFE_INTEGER] })
+        await vi.waitFor(() => expect(restores(port, 'a2')).toHaveLength(1))
+        await settle()
+        expect(restores(port, 'a1')).toEqual([])
+      } finally { await session.stop() }
+    })
+
+    it('forgets them at each welcome, as the count starts over', async () => {
+      const { session, port, seq } = await afterLiveSummary()
+      try {
+        port.say({ ...PRO_HELLO })   // the keepalive hello: its welcome numbers the frames from 0 again
+        await vi.waitFor(() => expect(port.types()).toContain('welcome'))
+        await settle()
+        port.sent.length = 0
+        port.seqs.length = 0
+        port.say({ t: 'resync', lost: [0, seq] })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        expect(ofType(port, 'summary')).toEqual([])
+      } finally { await session.stop() }
+    })
+
+    it('repairs its range inside the 2 s window, and does not repeat the snapshot', async () => {
+      stillClock()
+      const { session, port, seq } = await afterLiveSummary()
+      try {
+        port.say({ t: 'resync' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        port.sent.length = 0
+        port.say({ t: 'resync', lost: [seq, seq] })
+        await vi.waitFor(() => expect(restores(port, 'a1')).toHaveLength(1))
+        await settle()
+        expect(port.types()).toEqual(['summary'])
+      } finally { await session.stop() }
+    })
+
+    // Old firmware sends no `lost`; anything but two whole seqs, first to last, is read as none.
+    it.each([
+      ['no lost', () => undefined],
+      ['a number', (s: number) => s],
+      ['a string', (s: number) => `${s}`],
+      ['one seq', (s: number) => [s]],
+      ['three seqs', (s: number) => [s, s, s]],
+      ['a negative seq', (s: number) => [-1, s]],
+      ['from after to', (s: number) => [s + 1, s]],
+      ['strings', (s: number) => [`${s}`, `${s}`]],
+      ['fractions', (s: number) => [s - 0.5, s + 0.5]],
+      ['a null', (s: number) => [null, s]],
+    ])('answers a resync with %s as a resync without one, and restores nothing', async (_, lost) => {
+      stillClock()
+      const { session, port, seq } = await afterLiveSummary()
+      try {
+        port.say({ t: 'resync' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        const plain = port.types()
+        port.sent.length = 0
+        vi.setSystemTime(Date.now() + 2_001)
+        port.say({ t: 'resync', lost: lost(seq) })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        expect(port.types()).toEqual(plain)
+        expect(ofType(port, 'summary')).toEqual([])
+      } finally { await session.stop() }
+    })
+  })
+
   it('a held question is read when its row is opened, and never asked: not as it is held, at a greeting, a drawer replace or a resync', async () => {
     const { session, port } = await connect(richHost())
     const notice = [{ key: 'notice', q: 'Tests pass.', options: ['In Terminal'] }]
