@@ -66,6 +66,7 @@ static void glass_moved(pod_ui_t *u)
 
 static void apply_pending_focus(pod_ui_t *u);
 static void land(pod_ui_t *u);
+static void contact_drop(pod_ui_t *u);
 static pod_out_t synced(pod_ui_t *u)
 {
     const uint8_t depth = u->nav.depth;
@@ -87,6 +88,7 @@ pod_out_t pod_ui_link(pod_ui_t *u, bool up)
             (void)pod_nav_act(&u->nav, &u->model, POD_A_TABS, 0, u->model.clock_ms);
             u->room_lost = true;
         }
+        if (!u->nav.card.up) contact_drop(u);   // a finger on what went reaches nothing (the round cancels input); the card stays
         glass_moved(u);   // a room or Home's cards: a Clarify's answer once the link is back moves nothing
     }
     if (up && !u->model.linked) {   // a real down -> up transition: the start runs again on this link on swarms this link brings
