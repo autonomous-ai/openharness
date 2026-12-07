@@ -583,7 +583,7 @@ static void pending_mid_begin(void) {
     }
 }
 
-// ---- a Needs you card's Reply: the row's act "v" says a voice takes it (#4725)---------------------------------------
+// ---- a Needs you card's Reply: the row's act "v" says a voice takes it (#4725) ---------------------------------------
 // Needs on, and c1 for `agent` (Reply alone), whose page took the screen over Home by itself; its dead time over.
 static void card_for(const char *agent) {
     pro_app_needs_on(true, true);
