@@ -8895,14 +8895,14 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
       expect(host.shownAgentId()).toBe('t1')
     })
 
-    /** g1 and g2 in Ghostty, each in a pane its source shows. The clock is faked after the greeting, so it holds only what
-     *  a swipe starts, and vi.waitFor (which moves a fake clock) is not used while a rest is pending. */
-    async function paned() {
+    /** g1 and g2 in Ghostty, and `more`, each in a pane its source shows. The clock is faked after the greeting, so it
+     *  holds only what a swipe starts, and vi.waitFor (which moves a fake clock) is not used while a rest is pending. */
+    async function paned(more: HostAgent[] = []) {
       const focus = vi.fn(async (_agent: HostAgent) => true)
       const showPane = vi.fn(async (_agent: HostAgent) => 'ok' as const)
       const world = await pro(() => ({
         id: 'observed',
-        list: () => [agent('g1', 'ghostty'), agent('g2', 'ghostty')],
+        list: () => [agent('g1', 'ghostty'), agent('g2', 'ghostty'), ...more],
         capabilities: () => ({ status: true, voice: false, focus: true, answer: false }),
         focus, hasPane: () => true, showPane,
       }), 'ghostty')
@@ -8936,6 +8936,21 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
       expect(showPane.mock.calls.map(([a]) => a.id)).toEqual(['g1'])
       expect(focus).not.toHaveBeenCalled()
       expect(session.focusRecorded()).toBe('g1')
+    })
+
+    // A list the Pro kept whole while the daemon's changed (one it heard torn, docs/plans/2026-11-30-pro-app-swipe-design.md
+    // §6, or one still on its way) names an agent the ring last sent lacks. Read as a tap, a swipe onto it turned the page
+    // to its app's and brought that app forward: PR4's raise again.
+    it("a Pro's swipe onto another app's agent the last ring lacks rests too: no page turned, no app brought", async () => {
+      const { port, session, switched, tapped, openEnded, focus, showPane } = await paned([agent('v1', 'vscode')])
+      port.say({ t: 'agent.open', agentId: 'v1', reason: 'swipe' })
+      await vi.advanceTimersByTimeAsync(SWIPE_REST_MS)
+      expect(showPane.mock.calls.map(([a]) => a.id)).toEqual(['v1'])
+      expect(focus).not.toHaveBeenCalled()
+      expect(switched).not.toHaveBeenCalled()
+      expect(session.focusRecorded()).toBe('v1')
+      expect(tapped).not.toHaveBeenCalled()
+      expect(openEnded).not.toHaveBeenCalled()
     })
 
     it("a Pro's open with no reason or an unknown one is a tap, and so is a swipe's reason with a row id", async () => {
