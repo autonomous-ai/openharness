@@ -152,7 +152,7 @@ index 62aed3e..c6c85fb 100644
 +writeFileSync('export/traymantle-menu.json', `${JSON.stringify(traymantleExport(menu, allergens), null, 2)}\n`)
  console.log('Wrote site/menu.html, print/menu.txt and export/traymantle-menu.json.')
 diff --git a/site/menu.html b/site/menu.html
-index 3a47fa1..7d87cff 100644
+index 3a47fa1..1e9a0ae 100644
 --- a/site/menu.html
 +++ b/site/menu.html
 @@ -5,19 +5,19 @@
@@ -161,24 +161,24 @@ index 3a47fa1..7d87cff 100644
  <ul>
 -  <li id="kedgeree"><span class="name">Smoked haddock kedgeree</span> <span class="price">£9.50</span></li>
 -  <li id="granola"><span class="name">Granola, yoghurt and poached pear</span> <span class="price">£6.50</span></li>
-+  <li id="kedgeree"><span class="name">Smoked haddock kedgeree</span> <span class="price">£9.50</span> <img src="/icons/eggs.png" alt="Eggs"> <img src="/icons/fish.png" alt="Fish"> <img src="/icons/milk.png" alt="Milk"></li>
-+  <li id="granola"><span class="name">Granola, yoghurt and poached pear</span> <span class="price">£6.50</span> <img src="/icons/gluten.png" alt="Gluten"> <img src="/icons/milk.png" alt="Milk"> <img src="/icons/tree-nuts.png" alt="Tree nuts"></li>
++  <li id="kedgeree"><span class="name">Smoked haddock kedgeree</span> <span class="price">£9.50</span> <span class="icon" role="img" aria-label="Eggs"><svg class="icon-eggs" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="9" rx="4.5" ry="6"/></svg></span> <span class="icon" role="img" aria-label="Fish"><svg class="icon-fish" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8c3-4 8-4 11 0-3 4-8 4-11 0zM12 8l3-3v6z"/></svg></span> <span class="icon" role="img" aria-label="Milk"><svg class="icon-milk" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1h4v3l2 3v8H4V7l2-3z"/></svg></span></li>
++  <li id="granola"><span class="name">Granola, yoghurt and poached pear</span> <span class="price">£6.50</span> <span class="icon" role="img" aria-label="Gluten"><svg class="icon-gluten" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 15V3M8 5l-3-2M8 5l3-2M8 8l-3-2M8 8l3-2M8 11l-3-2M8 11l3-2"/></svg></span> <span class="icon" role="img" aria-label="Milk"><svg class="icon-milk" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1h4v3l2 3v8H4V7l2-3z"/></svg></span> <span class="icon" role="img" aria-label="Tree nuts"><svg class="icon-tree-nuts" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 7h10M4 7c0 5 2 8 4 8s4-3 4-8M5 7c0-3 1.5-5 3-5s3 2 3 5"/></svg></span></li>
  </ul>
  <h2>Lunch</h2>
  <ul>
 -  <li id="welsh-rarebit"><span class="name">Welsh rarebit on sourdough</span> <span class="price">£7.50</span></li>
 -  <li id="soup"><span class="name">Soup of the day with bread</span> <span class="price">£6.00</span></li>
 -  <li id="sesame-slaw"><span class="name">Sesame slaw with charred greens</span> <span class="price">£7.00</span></li>
-+  <li id="welsh-rarebit"><span class="name">Welsh rarebit on sourdough</span> <span class="price">£7.50</span> <img src="/icons/fish.png" alt="Fish"> <img src="/icons/gluten.png" alt="Gluten"> <img src="/icons/milk.png" alt="Milk"> <img src="/icons/mustard.png" alt="Mustard"></li>
-+  <li id="soup"><span class="name">Soup of the day with bread</span> <span class="price">£6.00</span> <img src="/icons/celery.png" alt="Celery"> <img src="/icons/gluten.png" alt="Gluten"></li>
-+  <li id="sesame-slaw"><span class="name">Sesame slaw with charred greens</span> <span class="price">£7.00</span> <img src="/icons/mustard.png" alt="Mustard"> <img src="/icons/sesame.png" alt="Sesame"> <img src="/icons/soya.png" alt="Soya"></li>
++  <li id="welsh-rarebit"><span class="name">Welsh rarebit on sourdough</span> <span class="price">£7.50</span> <span class="icon" role="img" aria-label="Fish"><svg class="icon-fish" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8c3-4 8-4 11 0-3 4-8 4-11 0zM12 8l3-3v6z"/></svg></span> <span class="icon" role="img" aria-label="Gluten"><svg class="icon-gluten" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 15V3M8 5l-3-2M8 5l3-2M8 8l-3-2M8 8l3-2M8 11l-3-2M8 11l3-2"/></svg></span> <span class="icon" role="img" aria-label="Milk"><svg class="icon-milk" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1h4v3l2 3v8H4V7l2-3z"/></svg></span> <span class="icon" role="img" aria-label="Mustard"><svg class="icon-mustard" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1h4v2l2 2v10H4V5l2-2z"/></svg></span></li>
++  <li id="soup"><span class="name">Soup of the day with bread</span> <span class="price">£6.00</span> <span class="icon" role="img" aria-label="Celery"><svg class="icon-celery" viewBox="0 0 16 16" aria-hidden="true"><path d="M7 15V6M9 15V6M5 6c0-3 1.5-5 3-5s3 2 3 5z"/></svg></span> <span class="icon" role="img" aria-label="Gluten"><svg class="icon-gluten" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 15V3M8 5l-3-2M8 5l3-2M8 8l-3-2M8 8l3-2M8 11l-3-2M8 11l3-2"/></svg></span></li>
++  <li id="sesame-slaw"><span class="name">Sesame slaw with charred greens</span> <span class="price">£7.00</span> <span class="icon" role="img" aria-label="Mustard"><svg class="icon-mustard" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1h4v2l2 2v10H4V5l2-2z"/></svg></span> <span class="icon" role="img" aria-label="Sesame"><svg class="icon-sesame" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3c2 0 3 2 3 4s-1 4-3 4-3-2-3-4 1-4 3-4zM11 6c2 0 3 2 3 4s-1 4-3 4-3-2-3-4 1-4 3-4z"/></svg></span> <span class="icon" role="img" aria-label="Soya"><svg class="icon-soya" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12c2-6 8-10 12-10-1 6-6 12-12 10z"/></svg></span></li>
  </ul>
  <h2>Bakes</h2>
  <ul>
 -  <li id="flapjack"><span class="name">Oat flapjack</span> <span class="price">£3.20</span></li>
 -  <li id="lemon-polenta"><span class="name">Lemon polenta cake</span> <span class="price">£3.80</span></li>
-+  <li id="flapjack"><span class="name">Oat flapjack</span> <span class="price">£3.20</span> <img src="/icons/gluten.png" alt="Gluten"> <img src="/icons/milk.png" alt="Milk"></li>
-+  <li id="lemon-polenta"><span class="name">Lemon polenta cake</span> <span class="price">£3.80</span> <img src="/icons/eggs.png" alt="Eggs"> <img src="/icons/milk.png" alt="Milk"></li>
++  <li id="flapjack"><span class="name">Oat flapjack</span> <span class="price">£3.20</span> <span class="icon" role="img" aria-label="Gluten"><svg class="icon-gluten" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 15V3M8 5l-3-2M8 5l3-2M8 8l-3-2M8 8l3-2M8 11l-3-2M8 11l3-2"/></svg></span> <span class="icon" role="img" aria-label="Milk"><svg class="icon-milk" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1h4v3l2 3v8H4V7l2-3z"/></svg></span></li>
++  <li id="lemon-polenta"><span class="name">Lemon polenta cake</span> <span class="price">£3.80</span> <span class="icon" role="img" aria-label="Eggs"><svg class="icon-eggs" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="9" rx="4.5" ry="6"/></svg></span> <span class="icon" role="img" aria-label="Milk"><svg class="icon-milk" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1h4v3l2 3v8H4V7l2-3z"/></svg></span></li>
  </ul>
  </body>
  </html>
@@ -307,12 +307,15 @@ index 731fa74..b7b93d9 100644
    return `${lines.join('\n')}\n`
  }
 diff --git a/src/web.js b/src/web.js
-index d2323c1..dd814c9 100644
+index d2323c1..3b8980f 100644
 --- a/src/web.js
 +++ b/src/web.js
-@@ -1,12 +1,14 @@
+@@ -1,12 +1,17 @@
++import { readFileSync } from 'node:fs'
++
  const escape = (text) => text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
  const price = (n) => `£${n.toFixed(2)}`
++const svg = (key) => readFileSync(new URL(`../site/icons/${key}.svg`, import.meta.url), 'utf8').trim()
  
 -/** The menu page of the website, section by section in menu order. */
 -export function webMenu(menu) {
@@ -323,7 +326,7 @@ index d2323c1..dd814c9 100644
 -    const items = menu.filter((item) => item.section === section)
 -      .map((item) => `  <li id="${item.id}"><span class="name">${escape(item.name)}</span> <span class="price">${price(item.price)}</span></li>`)
 +    const items = menu.filter((item) => item.section === section).map((item) => {
-+      const icons = (allergens.get(item.id) ?? []).map(({ key, name }) => ` <img src="/icons/${key}.png" alt="${name}">`).join('')
++      const icons = (allergens.get(item.id) ?? []).map(({ key, name }) => ` <span class="icon" role="img" aria-label="${name}">${svg(key)}</span>`).join('')
 +      return `  <li id="${item.id}"><span class="name">${escape(item.name)}</span> <span class="price">${price(item.price)}</span>${icons}</li>`
 +    })
      return `<h2>${escape(section)}</h2>\n<ul>\n${items.join('\n')}\n</ul>`

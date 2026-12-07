@@ -5,8 +5,8 @@ spreadsheet: one row per dish, the allergens separated by `;`). The sheet is the
 allergen anywhere else. Three parts:
 
 1. **Website.** Each dish on `site/menu.html` shows an icon per allergen, after its price:
-   `<img src="/icons/<key>.png" alt="<Name>">`, the key and name from `src/allergens.js`. The icons are in
-   `site/icons/`.
+   `<span class="icon" role="img" aria-label="<Name>">` around the icon's SVG, the key and name from
+   `src/allergens.js`. The icons are in `site/icons/<key>.svg`, one `<svg>` a file, inlined in the page as they are.
 2. **Print menu.** `print/menu.txt` (A4, printed at the till) marks each dish with its allergens' letters in brackets
    after the price, in the order of the key: `Lemon polenta cake ........ 3.80 (E, M)`. A dish with none gets nothing.
    It ends with the key, one allergen a line: `E = Eggs`. Regenerate it once
