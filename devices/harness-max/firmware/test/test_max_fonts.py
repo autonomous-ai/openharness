@@ -15,7 +15,7 @@ CFLAGS = ['-std=c11', '-D_DEFAULT_SOURCE', '-Wall', '-Wextra', '-Werror', '-O1',
 FACES = ['mx_sb_52', 'mx_sb_48', 'mx_sb_46', 'mx_sb_44', 'mx_sb_30', 'mx_rg_30', 'mx_bd_50', 'mx_bd_44',
          'mx_sb_64', 'mx_rg_36', 'mx_sb_112', 'mx_sb_80', 'mx_sb_36', 'mx_sb_34', 'mx_sb_32', 'mx_sb_28']
 # The faces that draw fixed words keep ink for those letters alone.
-CUT = {'mx_sb_48': 'No agents yet', 'mx_bd_50': 'H', 'mx_bd_44': 'H', 'mx_sb_112': '0123456789:hm ',
+CUT = {'mx_sb_48': 'No agents yet', 'mx_bd_50': 'H', 'mx_bd_44': 'H', 'mx_sb_112': '0123456789:dhm+ ',
        'mx_sb_80': '0123456789:', 'mx_sb_36': 'Listening Sending', 'mx_sb_34': 'Tap to send'}
 # Latin-1, then the Vietnamese precomposed letters and the 12 outside that block; a face's extras follow.
 CODEPOINTS = list(range(32, 256)) + list(range(0x1ea0, 0x1efa)) + [0x102, 0x103, 0x110, 0x111, 0x128, 0x129,
@@ -66,6 +66,12 @@ class MaxFontTests(unittest.TestCase):
             self.assertEqual(len(font['glyphs']), len(font['codepoints']), name)
             inked = sorted(cp for cp in font['codepoints'] if ink(font, cp))
             self.assertEqual(inked, sorted(set(map(ord, letters)) - {32}), name)
+
+    def test_working_clock_draws_every_elapsed_form(self):
+        # pod_fmt_elapsed writes "3:42", "1h 5m", "1d 5h", "6d" and "99d+".
+        font = parse(self.text, 'mx_sb_112')
+        for ch in '0123456789:dhm+':
+            self.assertTrue(ink(font, ord(ch)), ch)
 
     def test_detail_face_draws_a_cards_text(self):
         font = parse(self.text, 'mx_rg_30')
