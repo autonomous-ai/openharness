@@ -2452,8 +2452,8 @@ static void notify_never_over_talk(void) {
     pod_ui_talk_over(&U, now);
     now = 8000; render();
     CHECK(banner() == NULL);
-    // No cable: no toast. The drop closed the room (Home has none, the entry waits in Notices), and a room opened while
-    // unlinked (a card's Open, say) has none either; the link back shows it there.
+    // No cable: no toast. The drop closed the room (Home has none, the entry waits in Notices) and ended the toast, so a
+    // room opened while unlinked (a card's Open, say) has none, nor does the link back show it there.
     notif_room();
     now = 6000;
     pro_app_summary("a3", "t", "x", NULL, false, POD_TIER_ALERT);
@@ -2465,7 +2465,7 @@ static void notify_never_over_talk(void) {
     CHECK(top() == POD_V_AGENT && banner() == NULL);
     pro_app_link(true, "mac");
     render();
-    CHECK(top() == POD_V_AGENT && banner() != NULL);
+    CHECK(top() == POD_V_AGENT && banner() == NULL && U.model.unread_count == 1);
 }
 
 // A tap on the Notices row of an agent (the rows are told apart by the id their hit carries).
@@ -2807,6 +2807,29 @@ static void rows_ring_beep_wake(void) {
     CHECK(BEEPS == 1 && !pro_app_asleep());
 }
 
+// The drop forgets the rows and closes the card. The link back's resync sends the rows that stood before the greeting
+// with no ring and no take (cli/src/cable/needs.ts): no beep, no wake, no card, also at the tick. A row new since the
+// greeting rings and takes.
+static void rows_resent_after_relink_are_quiet(void) {
+    needs_setup();
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, true);
+    pro_app_needs(&c1, 1, 1);
+    CHECK(BEEPS == 1 && pod_ui_card_up(&U));
+    pro_app_link(false, NULL);
+    CHECK(!pod_ui_card_up(&U) && U.model.needs.count == 0);
+    pro_app_link(true, "mac");
+    pro_app_needs_on(true, true);
+    now += POD_BEEP_COALESCE_MS;
+    pro_app_sleep();
+    c1.ring = c1.take = false;
+    pro_app_needs(&c1, 1, 1);
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && BEEPS == 1 && pro_app_asleep() && !pod_ui_card_up(&U) && U.model.needs.count == 1);
+    ht_need_t c2 = need_row("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, true, true);
+    pro_app_needs((ht_need_t[]){c2, c1}, 2, 2);
+    CHECK(BEEPS == 2 && !pro_app_asleep() && pod_ui_card_up(&U) && !strcmp(ht_needs_page(&U.model.needs)->id, "c2"));
+}
+
 // A row that may take the screen takes it and lights a dark glass, at its frame or, held back, at the tick that clears it.
 static void take_wakes_asleep(void) {
     needs_setup();
@@ -3090,7 +3113,7 @@ int main(int argc, char **argv) {
         {"ota_notifications_quiet", ota_notifications_quiet}, {"updated_notice", updated_notice},
         {"console_tap_talks_on_the_touch_path", console_tap_talks_on_the_touch_path}, {"console_cancel_keeps_the_recording", console_cancel_keeps_the_recording},
         {"console_tile_long_press_is_a_tap", console_tile_long_press_is_a_tap},
-        {"rows_ring_beep_wake", rows_ring_beep_wake}, {"take_wakes_asleep", take_wakes_asleep}, {"text_asks_sent", text_asks_sent},
+        {"rows_ring_beep_wake", rows_ring_beep_wake}, {"rows_resent_after_relink_are_quiet", rows_resent_after_relink_are_quiet}, {"take_wakes_asleep", take_wakes_asleep}, {"text_asks_sent", text_asks_sent},
         {"text_cleaned", text_cleaned}, {"pane_question_quiet", pane_question_quiet}, {"close_by_request", close_by_request}, {"needs_turn_forgets_the_request", needs_turn_forgets_the_request}, {"gate_reads_rows", gate_reads_rows},
         {"welcome_without_needs", welcome_without_needs}, {"button_sets_aside", button_sets_aside},
         {"clarify_perform", clarify_perform}, {"clarify_result_face", clarify_result_face},

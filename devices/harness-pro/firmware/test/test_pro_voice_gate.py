@@ -616,7 +616,8 @@ static void reply_gate(void) {
     for (unsigned i = 0; i < 4; i++) {
         situation();
         card_for("a2");
-        if (i == 0) { pro_app_link(false, NULL); U.model.linked = true; }   // the cable drops between the tap's lift and the gate
+        // The cable drops between the tap's lift and the gate: the glass still shows the card the drop closes.
+        if (i == 0) { pro_app_link(false, NULL); U.model.linked = true; card_for("a2"); }
         if (i == 1) CHECK(pro_app_begin_update_gate());
         if (i == 2) machines("offline", "online");
         if (i == 3) machines("needs-link", "online");
@@ -643,7 +644,8 @@ static void reply_survives_tick(void) {
     pro_app_tick();
     CHECK(pro_voice_open() && pod_ui_replying(&U) && pod_ui_card_up(&U) && CAB.cancels == 0 && wire_is("begin end"));
 }
-// The link dropping under a Reply leaves no voice behind it: the tick ends it as R11 ends Talk, back on the page.
+// The link dropping under a Reply leaves no voice behind it, and the card and the Reply end with the drop, as the round's
+// session_down closes its card: the tick finds nothing left to end.
 static void reply_link_drop(void) {
     situation();
     card_for("zz");
@@ -651,7 +653,7 @@ static void reply_link_drop(void) {
     mic_opens();
     pro_app_link(false, NULL);
     pro_app_tick();
-    CHECK(!pro_voice_open() && REC.aborts_quiet == 1 && CAB.cancels == 0 && on_page());
+    CHECK(!pro_voice_open() && REC.aborts_quiet == 1 && CAB.cancels == 0 && !pod_ui_card_up(&U) && !pod_ui_replying(&U));
 }
 // A welcome without needs closes the card under a Reply's recording: the voice is discarded at the next tick (the
 // daemon hears one voice.abort), and the tick after ends the Reply.
