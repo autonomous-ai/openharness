@@ -474,8 +474,8 @@ PR_READS = {
         "main/sys/device_mac.c", "main/sys/device_mac.h", "main/sys/fw_update.c", "main/sys/fw_update.h",
         "main/sys/last_words.c", "main/sys/last_words.h", "main/sys/ram_telemetry.c", "main/sys/ram_telemetry.h",
         "main/sys/wdt_pc.h", "main/task_stacks.h",
-        "scripts/gen_app_icons.py", "scripts/gen_fonts.py", "test/host_esp/driver/gpio.h", "test/host_esp/esp_err.h",
-        "test/host_esp/esp_log.h", "test/host_esp/esp_random.h", "test/host_esp/esp_timer.h",
+        "scripts/gen_app_icons.py", "scripts/gen_fonts.py", "test/host_esp/driver/gpio.h", "test/host_esp/esp_attr.h",
+        "test/host_esp/esp_err.h", "test/host_esp/esp_log.h", "test/host_esp/esp_random.h", "test/host_esp/esp_timer.h",
         "test/host_esp/freertos/FreeRTOS.h", "test/host_esp/freertos/task.h")),
     # Its tests run in a sparse checkout (ci.SOURCE_INPUTS["desktop"]) and read these from it. By hand: the phone's P2P and
     # E2EE files test/p2p/mobile_parity_test.dart compares (its paths are built), the phone's lockfile, store/ (its
