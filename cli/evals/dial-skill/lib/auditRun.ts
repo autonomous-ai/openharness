@@ -2,10 +2,11 @@
  *  caps. Every verdict is written as it comes, so a run stopped anywhere goes on where it stopped. */
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { AUDIT_JUDGES, auditCost, type AuditVerdict, type Item, itemsOf, jsonOf, type Rejudged, reportOf, sampleOf, verdictFile } from './audit.js'
 import { type Clock, climbDay, inWindow, nextWindowStart, resumeAfterLimit } from './climbClock.js'
 import { DAY_CAPS, reserve, settle, usedOn } from './climbLedger.js'
+import { pendingOf, rowsOf } from './climbRows.js'
 import { type Judge, RUBRIC_SHA } from './judge.js'
 import type { Usage } from './parse.js'
 import type { Scenario } from './scenarios.js'
@@ -21,12 +22,15 @@ interface Call { key: string; judge: string; rubric_sha: string; usd: number; pa
 // The spend reserve is an Opus judge call's, and Fable lists at twice Opus's rates.
 const CALL_RESERVE_USD = 2 * JUDGE_RESERVE_USD
 
-/** Exit 0: the judge stands; 1: it does not; 2: stopped until a later time (outside the window, or paused after an
- *  account limit); 3: stopped by an account limit; 4: stopped at the day's Claude units or the spend cap. */
+/** Exit 0: the judge stands; 1: it does not; 2: not now (outside the window, paused after an account limit, a climb
+ *  flow's round 0 still to run, or a state of another rubric); 3: stopped by an account limit; 4: stopped at the day's
+ *  Claude units or the spend cap. */
 export async function runAudit(
   o: { evalDir: string; rows: readonly string[]; capUsd: number; scenarios: Scenario[] },
   deps: { clock: Clock; judgeOf(model: string, rubrics: Record<'actionable' | 'states_ask', string>): Judge; ledgerFile: string; log(line: string): void },
 ): Promise<{ exit: 0 | 1 | 2 | 3 | 4 }> {
+  // First, so a judge that cannot be built (no CLAUDE_CONFIG_DIR) fails before the sample is drawn and frozen.
+  const judges = AUDIT_JUDGES.map((j) => ({ ...j, judge: deps.judgeOf(j.model, j.rubrics) }))
   const dir = join(o.evalDir, 'audit')
   const stateFile = join(dir, 'state.json')
   const privateFile = join(dir, 'private.jsonl')
@@ -53,6 +57,13 @@ export async function runAudit(
       return item
     })
   } else {
+    for (const rows of o.rows) {
+      const left = trainLeft(o.evalDir, rows)
+      if (left > 0) {
+        deps.log(`${rows}: train case-reps left to run in round 0: ${left}.`)
+        return { exit: 2 }
+      }
+    }
     sample = sampleOf(items)
     state = { rubric_sha: RUBRIC_SHA, sample: sample.map((item) => item.key), paused_until: null }
     writeFileSync(stateFile, JSON.stringify(state, null, 2) + '\n')
@@ -63,7 +74,6 @@ export async function runAudit(
   const rejudged: Rejudged[] = calls.flatMap(({ key, judge, pass }) => (typeof pass === 'boolean' ? [{ key, judge, pass }] : []))
   const done = new Set(rejudged.map(({ key, judge }) => `${key}\0${judge}`))
   let spent = calls.reduce((sum, call) => sum + call.usd, 0)
-  const judges = AUDIT_JUDGES.map((j) => ({ ...j, judge: deps.judgeOf(j.model, j.rubrics) }))
 
   for (const item of sample) {
     for (const j of judges) {
@@ -115,6 +125,16 @@ export async function runAudit(
   writeFileSync(verdictFile(o.evalDir), JSON.stringify(verdict, null, 2) + '\n')
   deps.log(`The judge ${report.stands ? 'stands' : 'does not stand'}: ${join('audit', 'report.md')}.`)
   return { exit: report.stands ? 0 : 1 }
+}
+
+/** The train case-reps a climb flow's round 0 has still to run, at its 1 rep: a sample drawn before they ran would be
+ *  frozen without them. Rows of any other flow are taken as they are. */
+function trainLeft(evalDir: string, rows: string): number {
+  const flowDir = join(evalDir, dirname(rows))
+  const state = jsonOf(join(flowDir, '_state.json')) as { climb?: unknown; train_ids?: string[] } | null
+  if (!state?.climb || typeof state.climb !== 'object') return 0
+  const { results, errors } = rowsOf(flowDir, basename(rows))
+  return pendingOf(results, errors, state.train_ids ?? [], 1).reduce((n, { reps }) => n + reps.length, 0)
 }
 
 /** The calls private.jsonl holds. A line torn by a killed run is skipped, and ended so the next line stands alone. */
