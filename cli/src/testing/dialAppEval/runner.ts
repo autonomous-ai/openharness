@@ -6,6 +6,7 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { condition, deviceGap, evaluate, wrongSends } from './checks.js'
+import { pathRedactor } from './report.js'
 import { SIM_BUILD_GAP, type Check, type CheckResult, type CoverageGap, type Device, type EvalDriver, type Platform, type RunResults,
   type Scenario, type SimFault, type Tier, type WrongSend } from './types.js'
 
@@ -117,11 +118,15 @@ export function collect(runs: readonly ScenarioRun[]): RunResults {
     gaps: runs.flatMap((r) => r.gaps), simFaults: runs.flatMap((r) => r.simFaults) }
 }
 
-/** Writes `results-<tier>-<source>.json` in dir; returns its path. */
+/** Writes `results-<tier>-<source>.json` in dir, a sim fault's stderr with its machine paths replaced as the report's
+ *  are, since the file is uploaded; returns its path. */
 export function writeResults(dir: string, source: Source, results: RunResults): string {
   mkdirSync(dir, { recursive: true })
   const path = join(dir, resultsName(source))
-  writeFileSync(path, `${JSON.stringify(results, null, 2)}\n`)
+  const redact = pathRedactor()
+  const { simFaults } = results
+  const written = simFaults ? { ...results, simFaults: simFaults.map((f) => ({ ...f, stderr: redact(f.stderr) })) } : results
+  writeFileSync(path, `${JSON.stringify(written, null, 2)}\n`)
   return path
 }
 

@@ -195,7 +195,7 @@ function clean(report: Report): Report {
   }
 }
 
-function pathRedactor(): (line: string) => string {
+export function pathRedactor(): (line: string) => string {
   const roots = [tmpdir(), realpathSync(tmpdir()), homedir(), '/work/eval-']
     // A root of "/" would swallow every path; longest first, so /private/var/… wins over /var/….
     .filter((root) => root.length > 1)
