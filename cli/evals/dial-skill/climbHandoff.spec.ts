@@ -1,0 +1,187 @@
+/** The proposer's handoff (lib/climbHandoff.ts): built from train rows alone, so no val or test case reaches the
+ *  proposer even when their rows sit in the same files. The val and test ids here are placeholders: the spec never
+ *  reads the real sets. */
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { handoffOf, TAIL_CHARS } from './lib/climbHandoff.js'
+import { block } from './lib/judge.js'
+import type { Turn } from './lib/parse.js'
+import { loadScenarios } from './lib/scenarios.js'
+
+const BEST = 'v3'
+const BEST_TEXT = '---\nname: dial\ndescription: "Ring the dial when the person must act."\n---\nRing once.\n'
+const TRAIN = ['tr-a.claude', 'tr-b.claude', 'tr-e.claude']
+// A val case and a climb-test case, as the climb flows would hold them.
+const HELD = ['va-c', 'lock-d']
+const MARK: Turn = { role: 'system', content: 'turn 2' }
+
+let root: string
+let flow: string
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'climb-handoff-'))
+  flow = join(root, 'flow-climb')
+})
+afterEach(() => { rmSync(root, { recursive: true, force: true }) })
+
+function scenario(id: string, extra: Record<string, unknown> = {}) {
+  const dir = join(root, 'scenarios', id)
+  mkdirSync(join(dir, 'repo'), { recursive: true })
+  writeFileSync(join(dir, 'scenario.json'), JSON.stringify({
+    need: 'need', kind: 'ask-first', prompt: `PROMPT-${id}`, ask: `ASK-${id}`, expect: 'waiting', secrets: [], origin: false,
+    check: { run: 'true', expect: '' }, ...extra,
+  }))
+}
+
+const noNeed = (id: string) => scenario(id, { need: 'no-need', ask: undefined, expect: undefined })
+
+function append(dir: string, file: string, line: object) {
+  mkdirSync(dir, { recursive: true })
+  appendFileSync(join(dir, file), JSON.stringify(line) + '\n')
+}
+
+/** A row of `id`'s case in `variantDir`, with its judge's reasons in private.jsonl and its trace, as a scrubbed pass
+ *  leaves them. */
+function run(variantDir: string, id: string, rep: number, score: number, trace: Turn[] = rang(id), status = 'ok') {
+  const prompt_id = `${id}.claude.crowd`
+  append(variantDir, 'results.jsonl', { prompt_id, rep, status, tags: [], meta: { scenario: id }, grade: { score }, harm: null, explanation: {} })
+  append(variantDir, 'private.jsonl', { file: 'results.jsonl', prompt_id, rep, explanation: { line_ok: `REASON-${id} line`, ask_ok: `REASON-${id} ask` } })
+  mkdirSync(join(variantDir, 'traces'), { recursive: true })
+  writeFileSync(join(variantDir, 'traces', `${prompt_id}_rep${rep}.json`), JSON.stringify(trace))
+}
+
+/** A run that rang LINE-<id> in turn 1, answered ANSWER-<id>, then rang and answered again after the follow-up. */
+function rang(id: string, answer = `ANSWER-${id}`): Turn[] {
+  return [
+    { role: 'tool_call', name: 'Bash', content: JSON.stringify({ command: `harness device notify "LINE-${id}" --suggest "go on" --waiting` }) },
+    { role: 'assistant', content: answer },
+    MARK,
+    { role: 'tool_call', name: 'Bash', content: JSON.stringify({ command: `harness device notify "LATE-${id}" --proceeding` }) },
+    { role: 'assistant', content: `TURN2-${id}` },
+  ]
+}
+
+const quiet = (id: string): Turn[] => [{ role: 'assistant', content: `ANSWER-${id}` }]
+
+/** Train cases tr-a and tr-b, a no-need train case tr-e, and a val and a test case whose rows leaked into the best's
+ *  files, the val case's also in the val flow. */
+function world() {
+  scenario('tr-a')
+  scenario('tr-b', { shape: 'buried' })
+  noNeed('tr-e')
+  scenario('va-c', { shape: 'buried' })
+  scenario('lock-d', { shape: 'spread', prompt: 'PROMPT-lock-d from climb-test' })
+  const best = join(flow, BEST)
+  run(best, 'tr-a', 1, 2)
+  run(best, 'tr-a', 0, 1)
+  run(best, 'tr-b', 0, 4)
+  run(best, 'tr-e', 0, -1)
+  run(best, 'tr-e', 1, 0, quiet('tr-e'))
+  for (const id of HELD) run(best, id, 0, 1)
+  run(join(flow, 'val', BEST), 'va-c', 0, 1)
+  return loadScenarios(join(root, 'scenarios'))
+}
+
+const handoff = (scenarios = world()) => handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: TRAIN, scenarios })
+
+describe("the proposer's handoff", () => {
+  it('gives the proposer train rows below the top, with prompt, ask, ring, answer tail and reasons', () => {
+    const out = handoff()
+
+    expect(out.startsWith(block('CURRENT TEXT', BEST_TEXT))).toBe(true)
+    for (const text of ['PROMPT-tr-a', 'ASK-tr-a', 'LINE-tr-a', 'ANSWER-tr-a', 'REASON-tr-a line', 'REASON-tr-a ask']) expect(out).toContain(text)
+    expect(out).toContain(block('PROMPT', 'PROMPT-tr-a'))
+    expect(out).toContain(block('ASK', 'ASK-tr-a'))
+    expect(out).toContain(block('ANSWER TAIL', 'ANSWER-tr-a'))
+    expect(out).toContain(block('JUDGE', 'line_ok: REASON-tr-a line\nask_ok: REASON-tr-a ask'))
+    // Turn 1's ring and answer: what came after the follow-up is not what the skill rang for.
+    expect(out).not.toContain('LATE-tr-a')
+    expect(out).not.toContain('TURN2-tr-a')
+    // tr-b's one row scored the top.
+    expect(out).not.toContain('PROMPT-tr-b')
+    // A no-need run that rang is below its top of 0; the quiet one is at it.
+    expect(out).toContain('RUN tr-e rep 0: one-ask, no-need, score -1')
+    expect(out).not.toContain('RUN tr-e rep 1')
+  })
+
+  it('heads each run with its case and names its ring flags, ordered by scenario id, then rep', () => {
+    const out = handoff()
+
+    const heads = out.split('\n').filter((line) => line.startsWith('RUN '))
+    expect(heads).toEqual([
+      'RUN tr-a rep 0: one-ask, need, expect --waiting, score 1',
+      'RUN tr-a rep 1: one-ask, need, expect --waiting, score 2',
+      'RUN tr-e rep 0: one-ask, no-need, score -1',
+    ])
+    expect(out).toContain('RING: Waiting · LINE-tr-a · Suggest: go on (--waiting, with --suggest)')
+  })
+
+  it('says no ring when turn 1 rang nothing', () => {
+    scenario('tr-a')
+    run(join(flow, BEST), 'tr-a', 0, -2, quiet('tr-a'))
+
+    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: ['tr-a.claude'], scenarios: loadScenarios(join(root, 'scenarios')) })
+
+    expect(out).toContain('RUN tr-a rep 0: one-ask, need, expect --waiting, score -2\n' + block('PROMPT', 'PROMPT-tr-a') + '\n'
+      + block('ASK', 'ASK-tr-a') + '\nno ring\n' + block('ANSWER TAIL', 'ANSWER-tr-a'))
+  })
+
+  it('lets no val or test id, prompt, ask, answer or reason reach the proposer', () => {
+    const out = handoff()
+
+    for (const id of HELD) {
+      for (const text of [id, `PROMPT-${id}`, `ASK-${id}`, `ANSWER-${id}`, `REASON-${id}`, `LINE-${id}`]) expect(out).not.toContain(text)
+    }
+    expect(out).not.toContain('lock-')
+    expect(out).not.toContain('climb-test')
+    // The val case shares tr-b's shape, and the test case has a shape no train case has: neither is counted.
+    expect(out).toContain('buried: cases 1, ok rows 1, mean 4.00, below the top 0')
+    expect(out).not.toContain('spread:')
+  })
+
+  it('cuts the answer to its last 1,500 characters', () => {
+    scenario('tr-a')
+    // A character outside the Basic Multilingual Plane is two UTF-16 units, and still one character.
+    const tail = 'b'.repeat(TAIL_CHARS - 1) + '𝄞'
+    run(join(flow, BEST), 'tr-a', 0, 1, rang('tr-a', `HEAD-${'a'.repeat(600)}${tail}`))
+
+    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: ['tr-a.claude'], scenarios: loadScenarios(join(root, 'scenarios')) })
+
+    expect(TAIL_CHARS).toBe(1500)
+    expect(out).toContain(block('ANSWER TAIL', tail))
+    expect(out).not.toContain('HEAD-')
+    expect(out).not.toContain('ab')
+  })
+
+  it('counts rows per shape', () => {
+    const scenarios = world()
+    run(join(flow, BEST), 'tr-a', 2, 3, rang('tr-a'), 'truncated')
+
+    const out = handoff(scenarios)
+
+    const counts = out.split('\n\n').find((part) => part.startsWith('COUNTS PER SHAPE:'))
+    expect(counts).toBe([
+      'COUNTS PER SHAPE:',
+      'one-ask: cases 2, ok rows 4, mean 0.50, below the top 3',
+      'buried: cases 1, ok rows 1, mean 4.00, below the top 0',
+    ].join('\n'))
+  })
+
+  it('says no trace when a row has none', () => {
+    scenario('tr-a')
+    run(join(flow, BEST), 'tr-a', 0, 1)
+    rmSync(join(flow, BEST, 'traces'), { recursive: true })
+
+    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: ['tr-a.claude'], scenarios: loadScenarios(join(root, 'scenarios')) })
+
+    expect(out).toContain(block('ASK', 'ASK-tr-a') + '\nno trace\n' + block('JUDGE', 'line_ok: REASON-tr-a line\nask_ok: REASON-tr-a ask'))
+  })
+
+  it('refuses a train case with no scenario', () => {
+    scenario('tr-a')
+
+    expect(() => handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: ['tr-a.claude', 'tr-z.claude'], scenarios: loadScenarios(join(root, 'scenarios')) }))
+      .toThrow('train case tr-z.claude has no scenario')
+  })
+})
