@@ -345,6 +345,24 @@ Claude Code's plugins on Windows (Claude Code 2.1.328 and 2.1.329, VM, 2026-11-2
   (`cli/src/lib/uninstall/ptyHosts.ts`). Test: `cli/e2e/dialWindows.e2e.ts`, which leaves no root behind.
 - Files and secrets: read a config file by key name. Never print `config.toml` or similar: it can hold a plain API key.
 
+- **An optional CI probe needs an owner outside its own event loop.** Run 47855499784's x64 install job exceeded
+  its 30-minute deadline with the OpenCode step still recorded in progress, no installer log artifact and no
+  uninstall receipt. This does not prove how long the helper ran; the runtime cause is not proven. The install job starts the Node probe through PowerShell 7's `opencode-supervise.ps1`, with absolute
+  executable/helper paths and `ProcessStartInfo.ArgumentList`, never a shell command string. It retains the one
+  child process handle, allows eight minutes including bounded termination confirmation, and kills only that child,
+  never a PID found later or a process tree. A kill race is still a timeout; an unconfirmed exit is a failure.
+  The daemon owns the engine, so the probe deletes only the agent id its own create returned, in `finally` before
+  diagnostics; an unanswered create gives it no id to guess. Delete failure stays nonzero without hiding bind
+  failure. Native supervisor fixtures run in `windowsCiChecks.spec.ts`; isolated socket and cleanup fixtures in
+  `opencodeCi.spec.ts` run in the same hosted Windows matrix. Linux checks do not prove the Windows process behavior.
+- **Diagnostics must not consume the cleanup budget or expose log content.** The probe and workflow share a five-second
+  collector: at most 256 directory entries, eight regular files, 16 KiB per tail and 64 KiB in total, no symbolic links
+  or junctions in the source path. It retains only memory, sizes and fixed event counts, not paths, raw lines, prompts,
+  credentials or full daemon error payloads. Async I/O has an outer process deadline too. Failure to collect is optional;
+  uninstall and its independent verification still run after any attempted installation, including probe or uninstall
+  failure. Both cleanup results remain gating. Artifact upload checks the optional steps' outcomes, not just
+  `failure()`, so a tolerated x64 failure still has its evidence. Tests: `opencodeCi.spec.ts`, `windowsCiChecks.spec.ts`.
+
 ## 6. Words
 
 Windows people read "Windows" or "this computer", never "Mac", "Finder", "Terminal.app" or `~/`. Text shared by all
