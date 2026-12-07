@@ -5,6 +5,6 @@
 
 #include "driver/i2c_master.h"
 
-// The bus on port 1, whoever created it; created here when nobody has. NULL when it would not come up (logged): a
-// later call tries again.
+// The bus on port 1, created by the first call. NULL when it would not come up: the caller logs, and a later call tries
+// again.
 i2c_master_bus_handle_t max_i2c_bus(void);

@@ -127,7 +127,8 @@ void app_main(void)
     describe_chip();
 
     // One I2C bus carries the touch controller and the display board's MCU, which powers the panel. The panel driver
-    // opens port 1 itself and reuses a bus that is already there, so the bus comes up first.
+    // opens port 1 itself and reuses a bus that is already there, so the bus comes up first. The I2C driver logs why a
+    // bus would not come up; this line says which.
     if (!max_i2c_bus()) {
         ESP_LOGE(TAG, "I2C bus %d not up (SDA %d, SCL %d)", MAX_I2C_PORT, MAX_I2C_SDA, MAX_I2C_SCL);
         abort();

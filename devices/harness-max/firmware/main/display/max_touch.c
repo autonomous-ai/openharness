@@ -10,7 +10,7 @@ static const char *TAG = "touch";
 
 bool max_touch_open(esp_lcd_panel_io_handle_t *out_io, esp_lcd_touch_handle_t *out_tp, uint8_t *out_addr)
 {
-    // A bus that will not come up is logged by max_i2c_bus.
+    // app_main brought the bus up before the panel, or logged and aborted.
     i2c_master_bus_handle_t bus = max_i2c_bus();
     if (!bus) return false;
 
