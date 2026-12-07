@@ -76,9 +76,9 @@ function fingerprint(entries: readonly Entry[]): string {
  * [max] bytes, throws. A file another writer changes meanwhile reads short or stale, which costs nothing: such a
  * folder's fingerprint is not the expected one, and such a config.toml is not the text read again before the write.
  */
-function fileBytes(path: string, max: number): Buffer {
+function fileBytes(path: string, max: number, flags = 0): Buffer {
   // Windows defines no O_NONBLOCK: there the open is a plain read-only one.
-  const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
+  const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | flags)
   try {
     const stats = fstatSync(fd)
     if (!stats.isFile() || stats.size > max) throw new Error('not a file within its bound')
@@ -204,12 +204,15 @@ function trustRecords(entries: readonly Entry[], contentHash: string): PluginTru
 /**
  * Whether the hooks file of the plugin installed at [root] gives a hook a field outside HASHED_HOOK_KEYS: a Codex that
  * hashes that field matches none of Harness's records, and fails every hook. false when the file is not a regular file
- * within MAX_HOOKS_BYTES, or does not parse.
+ * within MAX_HOOKS_BYTES, or does not parse. It is read only within the folder: the root, `hooks` or the file a link
+ * reads nothing (Windows defines no O_NOFOLLOW: there the file's own lstat stands for it).
  */
 export function hooksOutsideHash(root: string): boolean {
+  const file = join(root, CODEX_HOOKS_FILE)
   let declared: unknown
   try {
-    declared = (JSON.parse(settingsText(fileBytes(join(root, CODEX_HOOKS_FILE), MAX_HOOKS_BYTES))) as { hooks?: unknown }).hooks
+    if ([root, dirname(file), file].some((path) => lstatSync(path).isSymbolicLink())) return false
+    declared = (JSON.parse(settingsText(fileBytes(file, MAX_HOOKS_BYTES, constants.O_NOFOLLOW ?? 0))) as { hooks?: unknown }).hooks
   } catch {
     return false
   }

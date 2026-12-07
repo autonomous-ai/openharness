@@ -34,6 +34,9 @@ const AFTER_NEWEST: [number, number, number] = [NEWEST[0], NEWEST[1] + 1, 0]
  *  `HookHandlerConfig::Command` gained `on_failure` in 0.173.0. */
 export const HASHES_ON_FAILURE_CODEX = '0.173.0'
 const HASHES_ON_FAILURE = parseVersion(HASHES_ON_FAILURE_CODEX)!
+const AFTER_HASHES_ON_FAILURE: [number, number, number] = [HASHES_ON_FAILURE[0], HASHES_ON_FAILURE[1], HASHES_ON_FAILURE[2] + 1]
+/** A version with a pre-release part, as `codex-cli 0.173.0-alpha.2`. */
+const PRE_RELEASE = /\d+\.\d+\.\d+-/
 
 /** Which step failed: a fixed word the devices count, where Codex's own line could name a path. */
 export type CodexStep = 'unsupported' | 'launcher' | 'config' | 'folder' | 'marketplace' | 'install' | 'trust' | 'remove'
@@ -238,11 +241,14 @@ export async function codexVersionNow(run: CodexRun | null): Promise<DialCodexVe
 
 /** Whether every hook of the plugin installed in [home] already fails under [run]'s Codex: its hooks file gives a hook a
  *  field Harness's records leave out of the hash (hooksOutsideHash), and that Codex, HASHES_ON_FAILURE_CODEX or later by
- *  askVersion's kept answer, hashes it. false when either is not known. */
+ *  askVersion's kept answer, hashes it. A pre-release of HASHES_ON_FAILURE_CODEX itself may predate the field, so it
+ *  does not count. A failed `--version` is kept the version read's hour, as this is asked at each pass a swap waits.
+ *  false when either is not known. */
 export async function codexHooksFailing(home: string, run: CodexRun): Promise<boolean> {
   if (!hooksOutsideHash(installedRoot(home))) return false
-  const answer = await askVersion(run)
-  return answer.code === 0 && versionAtLeast(answer.stdout, HASHES_ON_FAILURE)
+  const answer = await askVersion(run, CODEX_RETRY_MS)
+  if (answer.code !== 0 || !versionAtLeast(answer.stdout, HASHES_ON_FAILURE)) return false
+  return versionAtLeast(answer.stdout, AFTER_HASHES_ON_FAILURE) || !PRE_RELEASE.test(answer.stdout)
 }
 
 /** [run] when its Codex is at least MIN_CODEX, asked with one `--version`: an older one is asked nothing more. A

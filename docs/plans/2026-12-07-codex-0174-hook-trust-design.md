@@ -65,13 +65,14 @@ The same table goes in a comment beside the hash code, so the next Codex change 
    wait on 0.173+, below), then writes the 4 records, whose hash every Codex accepts. `[device] codex plugin · update
    applied` is the line that shows it in the field. A test holds it: a home with the old copy and its trust, Codex at
    0.174.0, one pass, the records rewritten to the new hash and the folder the new copy.
-   **Recovery speed:** the copy's hooks already fail on 0.173+, so the sessions the wait protects have nothing to
-   lose, and the heaviest users, with Codex open all day, would recover last. A copy whose installed `hooks/codex.json`
-   gives a hook a field outside `HASHED_HOOK_KEYS`, with the pass's Codex at `HASHES_ON_FAILURE_CODEX` (0.173.0) or
-   later, waits for neither hold (a live Codex, a working turn) and is swapped at once, logged `[device] codex plugin ·
-   update applied · hooks already failing` once. That file is read as a regular file of at most 1 MiB; one unreadable
-   or not parsed keeps the hold. The cost: a session of a Codex before 0.173.0 on that home loses its hooks until it
-   restarts.
+   **Recovery speed:** the copy's hooks already fail on 0.173+, so the sessions the wait protects have nothing to lose,
+   and the heaviest users, with Codex open all day, would recover last. A copy whose installed `hooks/codex.json` gives
+   a hook a field outside `HASHED_HOOK_KEYS`, with the pass's Codex at `HASHES_ON_FAILURE_CODEX` (0.173.0) or later by
+   its kept `--version` (a pre-release of 0.173.0 may predate the field, and does not count; a failed one is kept its
+   hour), waits for neither hold (a live Codex, a working turn) and is swapped at once, logged `[device] codex plugin ·
+   update applied · hooks already failing` once. That file is read as a regular file of at most 1 MiB, never through a
+   link; one unreadable or not parsed keeps the hold. The cost: a session of a Codex before 0.173.0 on that home loses
+   its hooks until it restarts.
 4. Codex's version day flags, in both contracts: `dial_codex_version_{below_min|known|newer|unknown}_installation_days`,
    one per served Codex home per day, from the `--version` the setup already reads:
    - `below_min`: under `MIN_CODEX`;

@@ -30,8 +30,8 @@
 // only while such a swap is due, once a pass, and the devices' turns only once it found the daemon alone past those 10
 // minutes; the log says when a change starts to wait and for what, when the 30 minutes released a turn's hold, and when
 // it was applied, never each pass. A copy whose hooks Codex already fails waits for neither: on Codex 0.173.0 or later
-// one whose hooks file gives a hook a field Harness's trust hash leaves out (devices/codexPluginTrust.ts
-// HASHED_HOOK_KEYS) has no working hook to keep, and is replaced at once, said once as it is.
+// (not its pre-release) one whose hooks file gives a hook a field Harness's trust hash leaves out
+// (devices/codexPluginTrust.ts HASHED_HOOK_KEYS) has no working hook to keep, and is replaced at once, said once.
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ClaudePluginFiles, ClaudePluginSource, ClaudeRun } from '../devices/claudePlugin.js'
