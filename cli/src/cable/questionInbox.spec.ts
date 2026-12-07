@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { CABLE_MAX_PAYLOAD } from './cableFrame.js'
-import { QuestionInbox, type ReviewedAnswer } from './questionInbox.js'
+import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer } from './questionInbox.js'
 
 const question = () => [{ key: 'scope', q: 'Which scope?', options: ['This file', 'Whole project'], multi: false }]
+const summaryOnly = (q: string) => [{ key: '', q, options: [], multi: false }]
 function read(inbox: QuestionInbox, id = 'a') {
   const state = inbox.read(id)
   expect(state.ok).toBe(true)
@@ -111,8 +112,8 @@ describe('QuestionInbox', () => {
     expect(inbox.ask('a', 'shown:n1')).toBe(false)
     inbox.set('a', 'shown:n1', notice)
     expect(inbox.ask('a', 'shown:n1')).toBe(false)
-    expect(inbox.open()).toEqual([{ agentId: 'a', id: 'shown:n1',
-      questions: [expect.objectContaining({ q: 'Tests pass.' })], held: true }])
+    const shown = [expect.objectContaining({ q: 'Tests pass.' })]
+    expect(inbox.open()).toEqual([{ agentId: 'a', id: 'shown:n1', questions: shown, original: shown, held: true }])
   })
   it('a later question of the agent replaces a held one and is asked; a close under the held id removes it', () => {
     const inbox = new QuestionInbox()
@@ -189,7 +190,6 @@ describe('rehold', () => {
 
 describe('a question the dial cannot answer', () => {
   const one = question()[0]
-  const summaryOnly = (q: string) => [{ key: '', q, options: [], multi: false }]
 
   it('is kept as its summary, whatever made the inbox refuse it', () => {
     const refused: Array<[string, unknown, string]> = [
@@ -211,7 +211,8 @@ describe('a question the dial cannot answer', () => {
       const inbox = new QuestionInbox()
       inbox.set('a', 'q', raw)
       expect(read(inbox).questions, why).toEqual(summaryOnly(words))
-      expect(inbox.open(), why).toEqual([{ agentId: 'a', id: 'q', questions: summaryOnly(words) }])
+      expect(inbox.open(), why)
+        .toEqual([{ agentId: 'a', id: 'q', questions: summaryOnly(words), original: summaryOnly(words) }])
     }
   })
 
@@ -281,6 +282,93 @@ describe('a question the dial cannot answer', () => {
     for (let i = 0; i < 64; i++) full.set(`agent-${i}`, 'q', question())
     full.set('', 'q', question())
     expect(full.read('agent-0').ok).toBe(true)                 // not evicted for a question nobody can close
+  })
+})
+
+describe('a pane question holding a key', () => {
+  // Fake secrets are joined at run time, so no line of source holds a whole token for a secret scanner to flag.
+  const fake = (...parts: string[]) => parts.join('')
+  const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+  const KEY2 = fake('sk-', 'S3condK3y'.repeat(3))
+  const asking = (key: string) => [{ key: `k ${key}`, q: `Use ${key}?`, options: [`use ${key}`, 'skip'], multi: false }]
+  const Q = asking(KEY)
+  const M = [{ key: 'k [secret]', q: 'Use [secret]?', options: ['use [secret]', 'skip'], multi: false }]
+  const sender = () => vi.fn(async (_answer: ReviewedAnswer) => ({ ok: true as const }))
+
+  it('is read and opened masked, and opened in its original words too', () => {
+    const inbox = new QuestionInbox()
+    inbox.set('a', 'q', Q)
+    expect(read(inbox).questions).toEqual(M)
+    expect(inbox.open()).toEqual([{ agentId: 'a', id: 'q', questions: M, original: Q }])
+  })
+
+  it('a reviewed answer goes back in the original words', async () => {
+    const inbox = new QuestionInbox(), send = sender()
+    inbox.set('a', 'q', Q)
+    expect(await inbox.submit('a', read(inbox).token, [1], send)).toEqual({ ok: true })
+    expect(send.mock.calls[0][0]).toEqual({ agentId: 'a', requestId: 'q', questions: Q,
+      answers: { [`k ${KEY}`]: `use ${KEY}` }, selections: { [`k ${KEY}`]: [`use ${KEY}`] } })
+  })
+
+  it('a spoken draft is sent as typed, under the original key', async () => {
+    const inbox = new QuestionInbox(), send = sender()
+    inbox.set('a', 'q', [{ ...Q[0], canText: true }])
+    const { token } = read(inbox)
+    const draft = inbox.draft({ agentId: 'a', token, index: 0 }, 'my words')
+    if (!draft.ok) throw new Error(draft.error)
+    expect(await inbox.submit('a', token, [0], send, [draft.draftId])).toEqual({ ok: true })
+    expect(send.mock.calls[0][0]).toMatchObject({ answers: { [`k ${KEY}`]: 'my words' }, freeTextKeys: [`k ${KEY}`] })
+  })
+
+  it('two questions whose keys mask the same are answered by position, each under its own key', async () => {
+    const inbox = new QuestionInbox(), send = sender()
+    inbox.set('a', 'q', [KEY, KEY2].map((key) => ({ key, q: 'Which?', options: ['a', 'b'], multi: false })))
+    expect(read(inbox).questions.map(({ key }) => key)).toEqual(['[secret]', '[secret]'])
+    expect(await inbox.submit('a', read(inbox).token, [1, 2], send)).toEqual({ ok: true })
+    expect(send.mock.calls[0][0].selections).toEqual({ [KEY]: ['a'], [KEY2]: ['b'] })
+  })
+
+  it('the same id asked again with another key is a new entry, answered in the new words', async () => {
+    const inbox = new QuestionInbox(), send = sender()
+    inbox.set('a', 'q', Q)
+    const first = read(inbox)
+    inbox.set('a', 'q', asking(KEY2))
+    const again = read(inbox)
+    expect(again.token).not.toBe(first.token)
+    expect(again.questions).toEqual(first.questions)
+    inbox.set('a', 'q', asking(KEY2))                          // unchanged: the same entry
+    expect(read(inbox).token).toBe(again.token)
+    expect(await inbox.submit('a', again.token, [1], send)).toEqual({ ok: true })
+    expect(send.mock.calls[0][0].selections).toEqual({ [`k ${KEY2}`]: [`use ${KEY2}`] })
+  })
+
+  it('a question too large is the summary of its masked words, with no key in either form', () => {
+    // The key runs from byte 220 to 263 of the folded words, across the summary's 239-byte cut.
+    const LONG_KEY = fake('sk-', 'F4keKey0'.repeat(5))
+    const inbox = new QuestionInbox(), q = `${'x '.repeat(110)}${LONG_KEY} ${'y'.repeat(7000)}`
+    inbox.set('a', 'q', [{ key: 'k', q, options: ['yes'], multi: false }])
+    expect(read(inbox).questions[0].q).toContain('[secret]')
+    expect(JSON.stringify(inbox.open())).not.toContain('sk-')
+    expect(inbox.open()[0].original).toEqual(inbox.open()[0].questions)
+  })
+
+  it('a question past the bound as asked is its summary, though it would fit masked', async () => {
+    const pem = fake('-----BEGIN ', 'PRIVATE KEY-----\n', 'F4ke'.repeat(1750), '\n-----END ', 'PRIVATE KEY-----')
+    const inbox = new QuestionInbox(), send = sender()
+    inbox.set('a', 'q', [{ key: 'k', q: 'Use this key?', options: [pem, 'skip'], multi: false }])
+    expect(read(inbox).questions).toEqual(summaryOnly('Use this key?'))
+    expect((await inbox.submit('a', read(inbox).token, [2], send)).ok).toBe(false)
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('a shown-only question is kept in its own words', () => {
+    // As random as a token of its length gets: in a pane question it is masked.
+    const TOKEN = 'Zq8vR2xK9mP4tL7wB3nY6cF1hJ5gD0sA'
+    const inbox = new QuestionInbox()
+    inbox.set('a', `${SHOWN_ONLY_PREFIX}n1`, [{ key: 'notice', q: TOKEN, options: ['In Terminal'], multi: false }])
+    inbox.set('b', 'q', [{ key: 'k', q: TOKEN, options: ['Yes'], multi: false }])
+    expect(read(inbox).questions[0].q).toBe(TOKEN)
+    expect(read(inbox, 'b').questions[0].q).toBe('[secret]')
   })
 })
 

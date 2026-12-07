@@ -541,6 +541,63 @@ describe('cable session', () => {
     })
   })
 
+  describe('a pane question holding a key', () => {
+    // Fake secrets are joined at run time, so no line of source holds a whole token for a secret scanner to flag.
+    const fake = (...parts: string[]) => parts.join('')
+    const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+    const Q = [{ key: `k ${KEY}`, q: `Use ${KEY}?`, options: [`use ${KEY}`, 'skip'], multi: false }]
+    const M = [{ key: 'k [secret]', q: 'Use [secret]?', options: ['use [secret]', 'skip'], multi: false }]
+    async function asked(over: Partial<CableHost> = {}) {
+      const c = await connect(makeHost(over))
+      c.port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+      await vi.waitFor(() => expect(c.port.types()).toContain('agents.end'))
+      await c.session.question('a1', 'q1', Q)
+      await vi.waitFor(() => expect(c.port.types()).toContain('question'))
+      return c
+    }
+
+    it('is shown masked in its frame, its read and its drawer row, and no frame holds the key', async () => {
+      const { session, port } = await asked()
+      try {
+        expect(port.sent.find((m) => m.t === 'question')).toMatchObject({ agentId: 'a1', questions: [{ q: 'Use [secret]?' }] })
+        port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
+        await vi.waitFor(() => expect(port.types()).toContain('question.state'))
+        expect(port.sent.find((m) => m.t === 'question.state')).toMatchObject({ questions: M })
+        await session.replaceNotifications([])
+        expect(port.sent.filter((m) => m.t === 'notif.replace').at(-1)!.items)
+          .toContainEqual(expect.objectContaining({ agentId: 'a1', summary: 'Use [secret]?', question: true }))
+        expect(JSON.stringify(port.sent)).not.toContain(KEY)
+      } finally { await session.stop() }
+    })
+
+    it('is given again masked to a dial that lost it', async () => {
+      const { session, port } = await asked()
+      try {
+        port.sent.length = 0
+        // Back on another image, the dial greets anew: its RAM, and the question in it, is gone.
+        port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', fw: '1.0.1' })
+        await vi.waitFor(() => expect(port.types()).toContain('question'))
+        expect(port.sent.find((m) => m.t === 'question')).toMatchObject({ agentId: 'a1', questions: [{ q: 'Use [secret]?' }] })
+        expect(JSON.stringify(port.sent)).not.toContain(KEY)
+      } finally { await session.stop() }
+    })
+
+    it('a reviewed answer picking the option holding the key reaches the host in the original words', async () => {
+      const answerReviewed = vi.fn<NonNullable<CableHost['answerReviewed']>>(async () => ({ ok: true }))
+      const { session, port } = await asked({ answerReviewed })
+      try {
+        port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
+        await vi.waitFor(() => expect(port.types()).toContain('question.state'))
+        const { token } = port.sent.find((m) => m.t === 'question.state')!
+        port.say({ t: 'answer.reviewed', agentId: 'a1', requestId: 'send-1', token, choices: [1] })
+        await vi.waitFor(() => expect(port.types()).toContain('answer.receipt'))
+        expect(port.sent.find((m) => m.t === 'answer.receipt')).toMatchObject({ ok: true })
+        expect(answerReviewed).toHaveBeenCalledWith(expect.objectContaining({
+          questions: Q, selections: { [`k ${KEY}`]: [`use ${KEY}`] } }))
+      } finally { await session.stop() }
+    })
+  })
+
   it('keeps the leading drawer rows that fit one frame', () => {
     const rows = Array.from({ length: 8 }, (_, i) => ({ agentId: `a${i}`, summary: 'x'.repeat(2000) }))
     const kept = fitDrawer(rows)
