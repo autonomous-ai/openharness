@@ -1,8 +1,9 @@
 /**
  * A stored turn's recap, body and full text are kept as the agent wrote them and masked when read back. Each was cut
  * where it was made, so a key split at that cut no longer matches any shape: the run at the cut is dropped by `maskCut`,
- * which each field gets only when its own cut marker shows it was cut. Read a stored turn through it once.
+ * which each field gets only when its own cut marker shows it was cut there. Read a stored turn through it once.
  */
+import { BODY_MAX_CHARS, RECAP_MAX_CHARS } from './deviceRecap.js'
 import { maskSecrets } from './secretMask.js'
 import { maskCut } from './secretMaskCut.js'
 
@@ -27,15 +28,25 @@ export function maskFullText(text: string): string {
   return maskCut(text, { tail }).text
 }
 
+/**
+ * Whether the recap writer's cut (`clip`, lib/deviceRecap.ts) fell inside [kept]'s last run: it cuts at the last space
+ * of its budget unless that space is in the first 60% of [max], so a kept text with a space past there ends in a whole
+ * word.
+ */
+function cutInRun(kept: string, max: number): boolean {
+  return kept.lastIndexOf(' ') <= max * 0.6
+}
+
 /** A stored body (`deriveTurnBody`'s cut ends it in `…`). */
 export function maskRecapText(text: string): string {
-  return maskCut(text, { tail: text.endsWith(ELLIPSIS) }).text
+  return maskCut(text, { tail: text.endsWith(ELLIPSIS) && cutInRun(text, BODY_MAX_CHARS) }).text
 }
 
 /** A stored headline (`deriveTurnSummary`'s cut ends it in ` +`, which is no part of the run it cut). */
 export function maskRecapLine(recap: string): string {
   if (!recap.endsWith(LINE_MORE)) return maskSecrets(recap).text
-  return maskCut(recap.slice(0, -LINE_MORE.length), { tail: true }).text + LINE_MORE
+  const kept = recap.slice(0, -LINE_MORE.length)
+  return maskCut(kept, { tail: cutInRun(kept, RECAP_MAX_CHARS) }).text + LINE_MORE
 }
 
 /** [turn] with each stored field it has masked by its own cut; the person's `ask` and every other field untouched. */
