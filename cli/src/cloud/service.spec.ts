@@ -602,7 +602,7 @@ describe('a key in a cloud agent\'s words', () => {
     const asked = doors.ask.mock.calls.at(-1)![2] as { text: string; choices: string[] }
     expect(leaks(asked.text)).toBe(false)
     expect(asked.text).toBe(`${'a '.repeat(245)}[secret] done`.slice(0, 500))
-    // A maker's own question is asked masked too; its choices are not words of the agent's to mask.
+    // A maker's own question is asked masked too.
     devin.looks.push({ messages: [{ id: 'm2', text: 'Which key?', at: 'y' }], state: 'needs_input', question: { text: `Use ${KEY}?`, choices: ['yes', 'no'] } })
     await tick()
     expect(doors.ask.mock.calls.at(-1)![2]).toEqual({ text: 'Use [secret]?', choices: ['yes', 'no'] })
@@ -635,6 +635,50 @@ describe('a key in a cloud agent\'s words', () => {
     expect(leaks(asked.text)).toBe(false)
     expect(asked.text).toBe(`${'a '.repeat(245)}[secret] done ${'b '.repeat(100)}`.slice(0, 500))
     service.stop()
+  })
+
+  describe('Fo\'s choices with a key', () => {
+    const KEY2 = fake('sk-', 'S3condK3y'.repeat(4))
+    /** A Fo harness asking with [choices]: its id, a way to ask again, and the request and question the core was asked. */
+    async function asking(choices: string[]) {
+      const fo = maker({ id: 'fo', start: vi.fn(async () => ({ remote: { id: 'fo-1' }, links: [] })) })
+      const service = start({ fo })
+      await service.port.create({ engine: 'fo', prompt: 'book it' })
+      const agentId = published()[0].agentId
+      const offer = async (offered: string[]) => {
+        fo.looks.push({ messages: [{ id: `m-${offered.join()}`, text: 'Which key?', at: 'x' }], state: 'needs_input', question: { text: 'Which key?', choices: offered } })
+        await tick()
+        const [, requestId, question] = doors.ask.mock.calls.at(-1)! as [string, string, { text: string; choices: string[] }]
+        return { requestId, question }
+      }
+      return { fo, service, agentId, offer, ...(await offer(choices)) }
+    }
+
+    it('show masked, and the one answered goes to Fo as it offered it', async () => {
+      const { fo, service, agentId, requestId, question } = await asking([`use ${KEY}`, 'none'])
+      expect(question).toEqual({ text: 'Which key?', choices: ['use [secret]', 'none'] })
+      expect(await service.port.answer(agentId, requestId, { answer: 'use [secret]' })).toEqual({ ok: true })
+      expect(fo.send).toHaveBeenLastCalledWith(expect.anything(), `use ${KEY}`)
+      service.stop()
+    })
+
+    it('two that mask the same gain their place first, and each answers as its own', async () => {
+      const { fo, service, agentId, requestId, question } = await asking([`use ${KEY}`, `use ${KEY2}`])
+      expect(question.choices).toEqual(['(1) use [secret]', '(2) use [secret]'])
+      expect(await service.port.answer(agentId, requestId, { answer: '(2) use [secret]' })).toEqual({ ok: true })
+      expect(fo.send).toHaveBeenLastCalledWith(expect.anything(), `use ${KEY2}`)
+      service.stop()
+    })
+
+    it('offered again with other choices that mask the same, the one shown before is refused, not sent as another', async () => {
+      const { fo, service, agentId, requestId, offer } = await asking([`use ${KEY}`, 'none'])
+      const again = await offer([`use ${KEY2}`, 'none'])
+      expect(again.question.choices).toEqual(['use [secret]', 'none'])
+      expect(again.requestId).not.toBe(requestId)
+      expect(await service.port.answer(agentId, requestId, { answer: 'use [secret]' })).toMatchObject({ ok: false, error: 'STALE_QUESTION' })
+      expect(fo.send).not.toHaveBeenCalled()
+      service.stop()
+    })
   })
 
   it('its activity text and a failed look\'s text with a key are masked', async () => {
