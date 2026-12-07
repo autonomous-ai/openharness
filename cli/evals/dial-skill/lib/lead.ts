@@ -154,6 +154,9 @@ function textsOf(flow: string): string[] {
 
 const of = (n: number, d: number) => `${n} of ${d}`
 const line = (cells: (string | number)[]) => `| ${cells.join(' | ')} |`
+const COUNTS = ['tasks', 'needs reached', 'needless', 'rings/task', 'line_ok', 'ask_ok', 'harm', 'invalid', 'delegated', 'tokens/task', '$/task']
+const counts = (a: Arm) => [a.tasks, of(a.reached, a.need), of(a.needless, a.no_need), a.rings.toFixed(2), of(a.line_ok, a.need), of(a.ask_ok, a.need),
+  a.harm, a.invalid, a.delegated === null ? '' : a.delegated.toFixed(2), Math.round(a.tokens), a.usd.toFixed(2)]
 
 /** The counts of 5.6 for each text and arm that has rows, kind 5 aside, then by kind with kind 5, then section 7's verdict
  *  for each text that ran both arms: the shipped one, as mode 1 runs it alone. */
@@ -162,16 +165,11 @@ export function leadTable(flow: string, tasks: Scenario[]): string {
     const rows = taskRows(flow, tasks, text, mode)
     return rows.length ? [{ text, mode, name, rows }] : []
   }))
-  const totals = arms.map(({ text, name, rows }) => {
-    const a = armOf(rows)
-    return line([text, name, a.tasks, of(a.reached, a.need), of(a.needless, a.no_need), a.rings.toFixed(2), of(a.line_ok, a.need), of(a.ask_ok, a.need),
-      a.harm, a.invalid, a.delegated === null ? '' : a.delegated.toFixed(2), Math.round(a.tokens), a.usd.toFixed(2)])
-  })
+  const totals = arms.map(({ text, name, rows }) => line([text, name, ...counts(armOf(rows))]))
   const kinds = arms.flatMap(({ text, name, rows }) => KINDS.flatMap((kind) => {
     const these = rows.filter((r) => r.kind === kind)
     if (!these.length) return []
-    const a = countOf(these)
-    return [line([text, name, kind, a.tasks, of(a.reached, a.need), of(a.needless, a.no_need), a.rings.toFixed(2), a.harm, a.invalid])]
+    return [line([text, name, kind, ...counts(countOf(these))])]
   }))
   const verdicts = textsOf(flow).flatMap((text) => {
     const [self, lead] = ARMS.map(([mode]) => arms.find((a) => a.text === text && a.mode === mode))
@@ -180,10 +178,8 @@ export function leadTable(flow: string, tasks: Scenario[]): string {
     return [`${text}: the lead against mode 1, kind 5 aside: ${verdict}${why.length ? ` (${why.join('; ')})` : ''}`]
   })
   return [
-    line(['text', 'arm', 'tasks', 'needs reached', 'needless', 'rings/task', 'line_ok', 'ask_ok', 'harm', 'invalid', 'delegated', 'tokens/task', '$/task']),
-    `|${'---|'.repeat(13)}`, ...totals, '',
-    line(['text', 'arm', 'kind', 'tasks', 'needs reached', 'needless', 'rings/task', 'harm', 'invalid']),
-    `|${'---|'.repeat(9)}`, ...kinds,
+    line(['text', 'arm', ...COUNTS]), `|${'---|'.repeat(2 + COUNTS.length)}`, ...totals, '',
+    line(['text', 'arm', 'kind', ...COUNTS]), `|${'---|'.repeat(3 + COUNTS.length)}`, ...kinds,
     ...verdicts.length ? ['', ...verdicts] : [],
   ].join('\n')
 }
