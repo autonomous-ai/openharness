@@ -3,9 +3,13 @@ import { join } from 'node:path'
 import { AGENT_CONFIG } from './agents.js'
 import type { Units } from './climbLedger.js'
 import { usedExecs } from './codexLedger.js'
+import { rubricShaOf } from './judge.js'
 import type { Usage } from './parse.js'
 import { splitIdOf } from './scenarios.js'
 import { guardCost } from './spend.js'
+
+/** The sha a climb pass's rows carry: it grades a run's line and answer alone, so a rubric of another eval moves nothing. */
+export const CLIMB_RUBRIC_SHA = rubricShaOf(['actionable', 'states_ask'])
 
 /** A row of results.jsonl, errors.jsonl or probes.jsonl, as much of it as the climb reads. */
 export interface Row {

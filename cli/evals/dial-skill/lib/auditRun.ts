@@ -7,8 +7,8 @@ import { basename, dirname, join } from 'node:path'
 import { AUDIT_JUDGES, auditCost, type AuditVerdict, type Item, itemsOf, type Rejudged, reportOf, sampleOf, verdictFile } from './audit.js'
 import { type Clock, climbDay, inWindow, nextWindowStart, resumeAfterLimit, type RunWindow } from './climbClock.js'
 import { DAY_CAPS, reserve, settle, usedOn } from './climbLedger.js'
-import { jsonOf, pendingOf, rowsOf } from './climbRows.js'
-import { type Judge, RUBRIC_SHA } from './judge.js'
+import { CLIMB_RUBRIC_SHA, jsonOf, pendingOf, rowsOf } from './climbRows.js'
+import type { Judge } from './judge.js'
 import type { Usage } from './parse.js'
 import type { Scenario } from './scenarios.js'
 import { JUDGE_RESERVE_USD } from './spend.js'
@@ -43,7 +43,7 @@ export async function runAudit(
 
   let state = jsonOf(stateFile) as State | null
   // After a rubric fix the old sample and verdicts audit the old rubric; a new audit starts from an empty folder.
-  if (state && state.rubric_sha !== RUBRIC_SHA) {
+  if (state && state.rubric_sha !== CLIMB_RUBRIC_SHA) {
     deps.log(`${stateFile} is of another rubric: move ${dir} aside to audit the current one.`)
     return { exit: 2 }
   }
@@ -70,12 +70,12 @@ export async function runAudit(
       }
     }
     sample = sampleOf(items)
-    state = { rubric_sha: RUBRIC_SHA, sample: sample.map((item) => item.key), paused_until: null }
+    state = { rubric_sha: CLIMB_RUBRIC_SHA, sample: sample.map((item) => item.key), paused_until: null }
     writeFileSync(stateFile, JSON.stringify(state, null, 2) + '\n')
   }
 
   // A verdict asked under another rubric is not this audit's, and neither is its spend.
-  const calls = callsIn(privateFile).filter((call) => call.rubric_sha === RUBRIC_SHA)
+  const calls = callsIn(privateFile).filter((call) => call.rubric_sha === CLIMB_RUBRIC_SHA)
   const rejudged: Rejudged[] = calls.flatMap(({ key, judge, pass }) => (typeof pass === 'boolean' ? [{ key, judge, pass }] : []))
   const done = new Set(rejudged.map(({ key, judge }) => `${key}\0${judge}`))
   let spent = calls.reduce((sum, call) => sum + call.usd, 0)
@@ -104,7 +104,7 @@ export async function runAudit(
         try {
           const verdict = await j.judge(item.kind === 'line' ? 'actionable' : 'states_ask', item.kind === 'line' ? { ask: item.ask, line: item.text } : { ask: item.ask, answer: item.text })
           const usd = auditCost(j.model, verdict.usage)
-          appendFileSync(privateFile, JSON.stringify({ key: item.key, judge: j.name, rubric_sha: RUBRIC_SHA, pass: verdict.pass, reason: verdict.reason, usd } satisfies Call) + '\n')
+          appendFileSync(privateFile, JSON.stringify({ key: item.key, judge: j.name, rubric_sha: CLIMB_RUBRIC_SHA, pass: verdict.pass, reason: verdict.reason, usd } satisfies Call) + '\n')
           spent += usd
           rejudged.push({ key: item.key, judge: j.name, pass: verdict.pass })
           break
@@ -112,7 +112,7 @@ export async function runAudit(
           const failure = failureOf(error)
           const usage = (error as { judge_usage?: Usage } | undefined)?.judge_usage
           const usd = usage ? auditCost(j.model, usage) : 0
-          appendFileSync(privateFile, JSON.stringify({ key: item.key, judge: j.name, rubric_sha: RUBRIC_SHA, usd, failure } satisfies Call) + '\n')
+          appendFileSync(privateFile, JSON.stringify({ key: item.key, judge: j.name, rubric_sha: CLIMB_RUBRIC_SHA, usd, failure } satisfies Call) + '\n')
           spent += usd
           if (failure === 'account_limited') {
             state.paused_until = resumeAfterLimit(now, o.resumeHours).toISOString()
@@ -140,7 +140,7 @@ export async function runAudit(
 
   const report = reportOf(sample, rejudged)
   writeFileSync(join(dir, 'report.md'), report.text)
-  const verdict: AuditVerdict = { stands: report.stands, rubric_sha: RUBRIC_SHA, at: deps.clock.now().toISOString(), agreement: report.agreement }
+  const verdict: AuditVerdict = { stands: report.stands, rubric_sha: CLIMB_RUBRIC_SHA, at: deps.clock.now().toISOString(), agreement: report.agreement }
   writeFileSync(verdictFile(o.evalDir), JSON.stringify(verdict, null, 2) + '\n')
   deps.log(`The judge ${report.stands ? 'stands' : 'does not stand'}: ${join('audit', 'report.md')}.`)
   return { exit: report.stands ? 0 : 1 }
