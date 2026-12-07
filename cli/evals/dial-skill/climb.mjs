@@ -16,7 +16,7 @@
 import { spawn } from 'node:child_process';
 import { join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { AGENT_CONFIG, sessionEnv } from './lib/agents.ts';
+import { AGENT_CONFIG, profileFault, sessionEnv } from './lib/agents.ts';
 import { auditStands } from './lib/audit.ts';
 import { realClock } from './lib/climbClock.ts';
 import { climbSettings, climbStates, initFlow, readState } from './lib/climbFlows.ts';
@@ -97,7 +97,14 @@ async function run(args) {
     if (!auth) refuse(`${flow} is a Codex climb flow: --codex-auth is required`);
     // The login goes to the runner by path; nothing here opens it.
     codex = { home, auth, ignorePids: values['codex-ignore-pid'] ?? [] };
+    // The runner's own refusal (run-eval.mjs PANE): the Harness daemon takes a Codex in a pane for an agent.
+    if (['TMUX', 'TMUX_PANE', 'HARNESS_PANE'].some((name) => process.env[name])) {
+      refuse('not in a tmux or Harness pane: start it from an ordinary terminal');
+    }
   }
+  // What the runner refuses anyway, refused here before the lock is taken: every pass, Codex's too, runs a Claude judge.
+  const fault = profileFault(process.env.CLAUDE_CONFIG_DIR);
+  if (fault !== null) refuse(fault);
 
   let release;
   try {

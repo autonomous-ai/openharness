@@ -92,12 +92,14 @@ export function execCapOf(flowExecs: number, caseReps: number): number {
   return flowExecs + 2 * caseReps + 1
 }
 
-export type ExitAction = 'go' | 'pause' | 'retry-once' | 'stop'
+export type ExitAction = 'go' | 'pause' | 'retry-once' | 'refused' | 'stop'
 
-/** 1 is a pass with failed cases, which the next chunk goes on past; 3 is an account limit; 5 is a skill gone unlisted
- *  mid-pass, which a fresh probe may clear once. Every other exit needs a person. */
+/** 1 is a pass with failed cases, which the next chunk goes on past; 2 is a refusal before anything ran (no session
+ *  profile, a harness to approve), which a person sets right and a rerun tries again; 3 is an account limit; 5 is a
+ *  skill gone unlisted mid-pass, which a fresh probe may clear once. Every other exit needs a person. */
 export function exitAction(code: number | null): ExitAction {
   if (code === 0 || code === 1) return 'go'
+  if (code === 2) return 'refused'
   if (code === 3) return 'pause'
   if (code === 5) return 'retry-once'
   return 'stop'
