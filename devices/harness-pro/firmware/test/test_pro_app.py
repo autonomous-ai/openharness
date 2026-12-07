@@ -2453,7 +2453,7 @@ static void notify_never_over_talk(void) {
     now = 8000; render();
     CHECK(banner() == NULL);
     // No cable: no toast. The drop closed the room (Home has none, the entry waits in Notices) and ended the toast, so a
-    // room opened while unlinked (a card's Open, say) has none, nor does the link back show it there.
+    // room opened while unlinked has none, nor does the link back show it there.
     notif_room();
     now = 6000;
     pro_app_summary("a3", "t", "x", NULL, false, POD_TIER_ALERT);

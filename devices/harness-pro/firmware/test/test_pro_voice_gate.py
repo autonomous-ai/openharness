@@ -616,7 +616,8 @@ static void reply_gate(void) {
     for (unsigned i = 0; i < 4; i++) {
         situation();
         card_for("a2");
-        // The cable drops between the tap's lift and the gate: the glass still shows the card the drop closes.
+        // The cable drops between the tap's lift and the gate. The drop closes the card, so it is put back to reach the
+        // gate, which refuses on pro_app's own link.
         if (i == 0) { pro_app_link(false, NULL); U.model.linked = true; card_for("a2"); }
         if (i == 1) CHECK(pro_app_begin_update_gate());
         if (i == 2) machines("offline", "online");

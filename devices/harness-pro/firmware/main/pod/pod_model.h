@@ -143,8 +143,8 @@ typedef struct {
     // listed, before the tabs with no agent are hidden.
     bool tab_open;
     uint8_t swarm_n;
-    // The Needs you rows (the welcome said `needs`) and the two whole texts (it said `needsText` too). They stay while
-    // the link is down; a welcome without them forgets them.
+    // The Needs you rows (the welcome said `needs`) and the two whole texts (it said `needsText` too). A real link drop
+    // forgets them (pod_ui_link), and so does a welcome without them.
     ht_needs_t needs;
     ht_need_texts_t texts;
     bool needs_on, texts_on;

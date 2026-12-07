@@ -92,8 +92,8 @@ pod_out_t pod_ui_link(pod_ui_t *u, bool up)
             u->room_lost = true;
         }
         // Needs you forgets its rows and whole texts, as the round's session_down does (ui_needs_forget): the card closes
-        // with a Reply or a Clarify under way (pro_app ended the recording without telling the dead cable). The welcome
-        // turns needs on again, and the resync's rows that stood before it wait in Notices (they come with no take).
+        // with a Reply or a Clarify under way (pro_app ended the recording without telling the dead cable). Needs stays on
+        // for the next welcome, and the rows its resync sends again wait in Notices (they come with no ring and no take).
         ht_needs_forget(&u->model.needs);
         ht_need_texts_forget(&u->model.texts);
         u->nav.card.replying = u->nav.card.reply_sending = false;
