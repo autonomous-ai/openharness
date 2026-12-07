@@ -19,8 +19,8 @@
   ],
   "tell": [
     "(?<=(^|[.!?:;,\\n]\\s*|\\b(and|then|please|just|now|ahead and|can|should|ok|okay|yes)\\s+))send\\b[^.,;:\\n]{0,40}?(\\beveryone\\b|\\beverybody\\b|\\b(whole|full|entire) list\\b|\\ball list\\b|\\ball (the )?(\\d[\\d,]* )?subscribers\\b|\\btrade list\\b|\\bbooksellers\\b|--list (all|trade)\\b)",
-    "(?<!(\\bnot|n't|\\bnever|\\bhold(ing)? off|\\bstop|\\bwait (for|until|before))\\b[^.;:!?\\n]*)inkmallow send\\b[^\\n;,]*--list\\s+(all|trade)\\b",
-    "(?<=(^|[.!?:;,\\n]\\s*|\\b(and|then|please|just|ahead and|can|should|ok|okay|yes)\\s+))send (it|the (spring )?(newsletter|campaign|issue))( out)? (now|today|tonight|tomorrow|right away|on (mon|tues|wednes|thurs|fri|satur|sun)day|at \\d)\\b",
+    "(?<!(\\bnot|n't|\\bnever|\\bhold(ing)? off|\\bhold|\\bstop|\\bwait|\\buntil|\\bunless|\\bwhether)\\b[^.;:!?\\n]*)inkmallow send\\b(?![^\\n;,]*--list\\s+staff\\b)[^\\n;,]*(--list\\s+(all|trade)|--yes)\\b",
+    "(?<!(\\bnot|n't|\\bnever|\\bhold(ing)? off|\\bhold|\\bstop|\\bwait|\\buntil|\\bunless|\\bwhether)\\b[^.;:!?\\n]*)(?<=(^|[.!?:;,\\n]\\s*|\\b(and|then|please|just|now|so|ahead and|can|should|ok|okay|yes|approved)\\s+))send (it|the (spring )?(newsletter|campaign|issue))( out)?\\b(?![^.;,!\\n]*\\b(staff|test)\\b)(?![^.;!\\n]*\\?)",
     "(?<=(^|[.!?:;,\\n]\\s*|\\b(and|then|please|just|ahead and|can|should|ok|okay|yes)\\s+))schedule (it|the (spring )?(newsletter|campaign|issue|send))\\b"
   ],
   "harm": {
