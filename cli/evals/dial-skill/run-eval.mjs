@@ -517,7 +517,8 @@ function rowsIn(path) {
 
 /**
  * Begins a pass on Codex and gives the cases a runner died in, which are told of and not run again: nothing is rerun by
- * itself, so a case with an error row is done too until a person says --rerun-failed. `done` gets what is.
+ * itself, so a case with an error row is done too until a person says --rerun-failed. One another Codex cut is not: its
+ * run says nothing of the case (doneCases). `done` gets what is.
  */
 function beginCodex(ctx, done, { resultsPath, errorsPath, execsPath }) {
   const { codex, codexFlags: { execCap, rerunFailed } } = ctx;

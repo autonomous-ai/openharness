@@ -51,15 +51,20 @@ export function usedExecs(texts: string[]): number {
 const keyOf = (id: string, rep: number) => `${id}\0${rep}`
 const keysOf = (rows: Row[]) => rows.flatMap(({ prompt_id, rep }) => prompt_id === undefined || rep === undefined ? [] : [keyOf(prompt_id, rep)])
 
-/** The cases a resume leaves alone: those with a row and, as nothing is rerun by itself, those with an error row. A person has
- *  one run again by superseding its row, which is the last of its error rows then (lib/flow-rows.ts). */
+/** Error rows whose case a resume runs again by itself while one is the last of its error rows. A person has one run again
+ *  by superseding its row (lib/flow-rows.ts). A run another Codex cut says nothing of the case, and its pass stopped there:
+ *  on 2026-12-07 three cases so cut stayed done, and the passes resumed without them. */
+const RUN_AGAIN = new Set(['superseded', 'other_codex'])
+
+/** The cases a resume leaves alone: those with a row and, as nothing is rerun by itself, those with an error row, but one
+ *  whose last error row is in RUN_AGAIN. */
 export function doneCases(rows: Row[], errors: Row[], rerunFailed: boolean): Set<string> {
   const last = new Map(errors.flatMap((row) => keysOf([row]).map((key) => [key, row.failure_class])))
-  return new Set([...keysOf(rows), ...(rerunFailed ? [] : keysOf(errors).filter((key) => last.get(key) !== 'superseded'))])
+  return new Set([...keysOf(rows), ...(rerunFailed ? [] : keysOf(errors).filter((key) => !RUN_AGAIN.has(last.get(key) ?? '')))])
 }
 
 /** The cases whose runner died: a run of theirs began, and neither a row nor an error row tells how it ended. Of one that was
- *  superseded each run has an error row. */
+ *  superseded or cut by another Codex each run has an error row. */
 export function diedCases(execs: string, rows: Row[], errors: Row[]): { id: string; rep: number }[] {
   const known = doneCases(rows, errors, false)
   const begun = execs.split('\n').flatMap((line) => caseOf(line) ?? [])

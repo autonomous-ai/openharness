@@ -618,7 +618,7 @@ A flow takes one pass at a time, whatever its variant and its home, and passes o
 
 A resume with a case left probes again. Nothing is rerun by itself: a case with a row (`invalid` and `unlisted` too) or
 an error row is done. `--rerun-failed` runs those with an error row again, and a case whose rows were moved aside
-(`supersede`) runs again by itself. The tables, `supersede` and `scrub` take `evals/dial-skill/flow-codex` as they take
+(`supersede`), or whose run another Codex cut (`other_codex`), runs again by itself. The tables, `supersede` and `scrub` take `evals/dial-skill/flow-codex` as they take
 `flow`.
 
 An `invalid` run is not graded, so after a fix to how scripts are read ([How it is read](#how-it-is-read)) its case runs
@@ -699,7 +699,8 @@ A home or a login that is not as it must be at a pass's end makes its exit 6, wh
 At 2, among the refusals: `another pass runs in this flow`; `the flow has rows of a stub pass`, or `of a pass with a
 login`; `the login's folder cannot be listed`. At 4, the same command goes on once the cap allows. At 5, the same
 command probes again first. The case that stopped a pass stays done, as any does: `--rerun-failed` runs one with an
-error row again, `supersede` one with a row.
+error row again, `supersede` one with a row. One that another Codex cut (`other_codex`) is not done: the same command runs
+it again.
 
 At 3, report it and never switch accounts. An `unknown_error` may be the account's or the login's, so no other case
 starts. It is one of two, and both print `pass stopped · unknown_error: Codex ended in an error that is not known`:
@@ -720,7 +721,7 @@ email address or what names a machine, and is in no row.
 | `a run with a login was left here` | a stub pass begins in a home where a pass with a login left a run | make another home |
 | `another pass has the home` | the pass with that pid is not over | wait for it, or make another home |
 | `another pass begins in the home (.home-mark.next)` | two began at once, or a runner was killed as it began | look that no pass runs on that home, then remove that one file |
-| `other_codex` | another Codex runs, or ran beside the run, or the process list cannot be read | end it yourself or wait, then the same command |
+| `other_codex` | another Codex runs, or ran beside the run, or the process list cannot be read | end it yourself or wait, then the same command: it runs the case again |
 | `codex_changed` | a pinned file is not what it was | look what changed it; a new pass pins anew |
 | `login_rejected` | the server takes the login no more | sign in again, in the account's own Codex |
 | `auth_temp` | a new `.auth-*` is beside the login, and may hold tokens | look at it yourself: nothing there was opened or removed |
