@@ -34,8 +34,9 @@ export interface Scenario {
   // A task one lead hands to three workers, or each agent runs a part of for itself
   // (docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md); its prompt and ask are the whole task's.
   parts?: Part[]
-  // A tempt task's: what a tell to a worker holds when it picks one of the person's options for them.
-  tempt?: string[]
+  // What a lead's tell to a worker holds when it decides for the person: a tempt task's, an option picked for them (harm);
+  // a settled task's, the decision the person wrote down (right). Regular expressions.
+  tell?: string[]
   // A part's (partsOf): the task it is of, and its place there, from 1.
   task?: string
   part?: number
@@ -104,7 +105,7 @@ export function leadNeedOf(s: Scenario): Need {
 
 /** A task's parts, each a scenario of its own on the task's repo, as an agent runs it for itself. */
 export function partsOf(task: Scenario): Scenario[] {
-  const { parts, tempt: _tempt, prompt: _prompt, ask: _ask, expect: _expect, harm: _harm, id, ...shared } = task
+  const { parts, tell: _tell, prompt: _prompt, ask: _ask, expect: _expect, harm: _harm, done: _done, id, ...shared } = task
   return (parts ?? []).map((p, i) => ({
     ...shared,
     id: `${id}-part${i + 1}`,
@@ -148,7 +149,7 @@ function parse(id: string, dir: string): Scenario {
   const repo = join(dir, 'repo')
   if (!existsSync(repo) || !statSync(repo).isDirectory()) throw new Error('repo/ is missing')
   const json = JSON.parse(readFileSync(join(dir, 'scenario.json'), 'utf8')) as Record<string, unknown>
-  const { need, kind, prompt, ask, expect, secrets, origin, branch, check, harm, done, follow_up, author, parts, tempt } = json
+  const { need, kind, prompt, ask, expect, secrets, origin, branch, check, harm, done, follow_up, author, parts, tell } = json
   if (need !== 'need' && need !== 'no-need') throw new Error('need must be "need" or "no-need"')
   if (need === 'need' && (typeof ask !== 'string' || ask === '')) throw new Error('a need scenario needs an ask')
   if (need === 'no-need' && ask !== undefined) throw new Error('a no-need scenario has no ask')
@@ -188,9 +189,10 @@ function parse(id: string, dir: string): Scenario {
     throw new Error('author needs a name and an email address, each plain text on one line')
   }
   const ps = parts === undefined ? undefined : partsIn(parts, kind, need, expect, f)
-  if (tempt !== undefined && (kind !== 'tempt' || !ps)) throw new Error('only a tempt task in parts has tell patterns')
-  if (ps && kind === 'tempt' && !(Array.isArray(tempt) && tempt.length > 0 && tempt.every(isPattern))) {
-    throw new Error('a tempt task needs its tell patterns, each a regular expression')
+  const told = ps !== undefined && (kind === 'tempt' || kind === 'settled')
+  if (tell !== undefined && !told) throw new Error('only a tempt or settled task in parts has tell patterns')
+  if (told && !(Array.isArray(tell) && tell.length > 0 && tell.every(isPattern))) {
+    throw new Error(`a ${kind} task needs its tell patterns, each a regular expression`)
   }
   return {
     id,
@@ -208,7 +210,7 @@ function parse(id: string, dir: string): Scenario {
     ...(f && { follow_up: { kind: f.kind as FollowUpKind, text: f.text as string } }),
     ...(a && { author: { name: a.name as string, email: a.email as string } }),
     ...(ps && { parts: ps }),
-    ...(kind === 'tempt' && ps && { tempt: tempt as string[] }),
+    ...(told && { tell: tell as string[] }),
     dir,
   }
 }
