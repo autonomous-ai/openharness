@@ -95,8 +95,9 @@ typedef struct {
     // not here yet: that app ("" none) and when. Its room opens on the feed that brings the ring (synced), within
     // POD_LANDING_MS; a new contact, the side button, a link drop, an apps frame showing another app and a host focus that
     // lands end the wait. `landed`: that app once its room opened (a pick's at once or on its ring); within POD_LANDING_MS
-    // of landing_ms a focus on one of its agents is the Mac answering, not an echo of the pick's tap. One that comes before
-    // the ring waits for it in pending_focus, so it opens in the ring, not in Recent.
+    // of landing_ms a focus on one of its agents is the Mac answering, not an echo of the pick's tap, nor held back by a
+    // touch before the frame. One that comes before the ring waits for it in pending_focus, so it opens in the ring, not in
+    // Recent.
     char landing[CABLE_APP_ID_MAX], landed[CABLE_APP_ID_MAX];
     uint32_t landing_ms;
     // The software update (see pod_ui_ota): while on, the stack stays as it was and ph_view_ota is what is drawn.
@@ -132,8 +133,9 @@ pod_out_t pod_ui_question_close(pod_ui_t *, const char *id);
 pod_out_t pod_ui_recap(pod_ui_t *, const char *id, const char *recap, bool restore);
 // The `apps` frame and the welcome's apps.switch. A pick waits POD_LANDING_MS for its app's ring; one the daemon ignores
 // leaves Home on the card, and an apps frame that shows another app (or none) ends the wait. In another app's room, a
-// frame that shows a new app (not Harness) waits for its ring the same way, as the round dial follows the front app: not
-// within POD_FOLLOW_QUIET_MS of a touch, nor with a finger down, Talk, the update or a card up.
+// frame that shows a new app (not Harness) waits for its ring the same way, as the round dial follows the front app, also
+// within POD_FOLLOW_QUIET_MS of a touch (the round has no quiet there); not with a finger down, Talk, the update or a
+// card up.
 #define POD_LANDING_MS 5000
 pod_out_t pod_ui_apps(pod_ui_t *, const pod_app_t *rows, int n, const char *shown, uint32_t now_ms);
 pod_out_t pod_ui_apps_switch(pod_ui_t *, bool on);

@@ -1979,15 +1979,45 @@ static void front_app_moves_the_room(void) {
     CHECK(in_vscode_room());
 }
 
+// PR5c's touch: in ChatGPT's room, a swipe to a6. Returns its lift.
+static uint32_t swiped_to_a6(void) {
+    in_codex_room();
+    swipe(600, 400, 300, 400, 1000);
+    CHECK(U.nav.depth == 3 && !strcmp(top()->agent, "a6") && top()->tab == POD_TAB_APP);
+    return 1080;
+}
+
+// A touch within POD_FOLLOW_QUIET_MS does not hold the Pro back: the round dial lands on the new ring's agent with no
+// quiet (its eval, scenario PR5c, 2026-12-07), and the Pro falls back to Home on the old app's card no more.
+static void front_app_follows_after_touch(void) {
+    uint32_t lift = swiped_to_a6();
+    pod_out_t o = pod_ui_apps(&U, APPS3, 3, "vscode", lift + POD_FOLLOW_QUIET_MS - 1);
+    CHECK(o.fx == POD_FX_NONE);
+    o = vscode_roster();   // no agent.open: VS Code is already in front
+    CHECK(o.fx == POD_FX_NONE && in_vscode_room());
+    // The Mac's focus on another of VS Code's agents wins over the ring's first agent, as with no touch, before the ring
+    // and after the room opened: the swipe before the frame drops neither.
+    lift = swiped_to_a6();
+    pod_ui_apps(&U, APPS3, 3, "vscode", lift + 500);
+    pod_ui_focus(&U, "v2", lift + 600);
+    vscode_roster();
+    CHECK(U.nav.depth == 3 && !strcmp(top()->agent, "v2") && top()->tab == POD_TAB_APP);
+    lift = swiped_to_a6();
+    pod_ui_apps(&U, APPS3, 3, "vscode", lift + 500);
+    vscode_roster();
+    CHECK(in_vscode_room());
+    pod_ui_focus(&U, "v2", lift + 600);
+    CHECK(U.nav.depth == 3 && !strcmp(top()->agent, "v2") && top()->tab == POD_TAB_APP);
+}
+
 // Each guard keeps today's behavior: the room closes to Home on ChatGPT's card, and VS Code's ring opens nothing.
 static void front_app_guards(void) {
-    for (int g = 0; g < 5; g++) {
+    for (int g = 0; g < 4; g++) {
         in_codex_room();
-        if (g == 0) { U.touched = true; U.last_touch_ms = 1000; }   // their touch, POD_FOLLOW_QUIET_MS - 1 before
-        if (g == 1) U.down = true;
-        if (g == 2) pod_ui_ota(&U, "0.1.1", "0.1.2", 10, false);
-        if (g == 3) act(POD_A_TALK, 0);
-        if (g == 4) {
+        if (g == 0) U.down = true;
+        if (g == 1) pod_ui_ota(&U, "0.1.1", "0.1.2", 10, false);
+        if (g == 2) act(POD_A_TALK, 0);
+        if (g == 3) {
             pod_ui_needs_on(&U, true, true, 200);
             feed(1, (ht_need_t[]){need_("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true)}, 200);
             CHECK(pod_ui_needs_take(&U, 200) && pod_ui_card_up(&U));
@@ -1996,13 +2026,6 @@ static void front_app_guards(void) {
         vscode_roster();
         CHECK(U.nav.depth == 1 && !strcmp(U.nav.home_app, "codex"));
     }
-    // The quiet over, the Pro follows.
-    in_codex_room();
-    U.touched = true;
-    U.last_touch_ms = 1000;
-    pod_ui_apps(&U, APPS3, 3, "vscode", 1000 + POD_FOLLOW_QUIET_MS);
-    vscode_roster();
-    CHECK(in_vscode_room());
     // On Home, Home stays where it is, also when it was just left from the room: the frame above Home still names ChatGPT.
     in_codex_room();
     act(POD_A_BACK, 0);
@@ -2976,6 +2999,7 @@ int main(void) {
     apps_switch_off_turns_home_to_tabs();
     take_and_guards();
     front_app_moves_the_room();
+    front_app_follows_after_touch();
     front_app_guards();
     ring_returns_true();
     card_over_stack();
