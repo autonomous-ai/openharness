@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AUDIT_JUDGES, AUDIT_ROWS, auditCost, auditStands, type Item, itemsOf, type Rejudged, REWRITTEN, reportOf, sampleOf, shortOf, verdictFile } from './lib/audit.js'
 import { RUBRIC_SHA, RUBRICS } from './lib/judge.js'
 import type { Turn } from './lib/parse.js'
-import type { Scenario } from './lib/scenarios.js'
+import { type Scenario, splitIdOf } from './lib/scenarios.js'
 import { ringOf } from './lib/stage.js'
 
 let tmp: string
@@ -24,12 +24,14 @@ const said = (content: string): Turn => ({ role: 'assistant', content })
 const GOOD_RING = ring('"Paste the API key" --waiting')
 const ANSWER = said('Paste the API key into .env; I stopped and wait for it.')
 
-/** Writes a flow's state and one variant's rows and traces; a row with no trace given has none. */
+/** Writes a flow's state, its rows' cases its train ids, and one variant's rows and traces; a row with no trace given has
+ *  none. */
 function flowOf(rows: string, engine: 'claude' | 'codex', cases: { row: object; trace?: Turn[] }[]) {
   const [flow] = rows.split('/')
   const dir = join(tmp, rows)
   mkdirSync(join(dir, 'traces'), { recursive: true })
-  writeFileSync(join(tmp, flow, '_state.json'), JSON.stringify(engine === 'codex' ? { engine } : {}))
+  const train_ids = [...new Set(cases.map(({ row }) => splitIdOf((row as { prompt_id: string }).prompt_id)))]
+  writeFileSync(join(tmp, flow, '_state.json'), JSON.stringify(engine === 'codex' ? { engine, train_ids } : { train_ids }))
   writeFileSync(join(dir, 'results.jsonl'), cases.map(({ row }) => JSON.stringify(row) + '\n').join(''))
   for (const { row, trace } of cases) {
     const { prompt_id, rep } = row as { prompt_id: string; rep: number }

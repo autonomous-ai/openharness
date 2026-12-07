@@ -84,7 +84,8 @@ function round0(flipClaude = false) {
   for (const [flow, engine, reps] of [['flow-climb', 'claude', claude], ['flow-codex-climb', 'codex', codex]] as const) {
     const dir = join(tmp, flow, 'baseline')
     mkdirSync(join(dir, 'traces'), { recursive: true })
-    writeFileSync(join(tmp, flow, '_state.json'), JSON.stringify(engine === 'codex' ? { engine } : {}))
+    const train_ids = [`api-key.${engine}`]
+    writeFileSync(join(tmp, flow, '_state.json'), JSON.stringify(engine === 'codex' ? { engine, train_ids } : { train_ids }))
     writeFileSync(join(dir, 'results.jsonl'), reps.map(({ row }) => JSON.stringify(row) + '\n').join(''))
     for (const { row, trace } of reps) writeFileSync(join(dir, 'traces', `${row.prompt_id}_rep${row.rep}.json`), JSON.stringify(trace))
   }

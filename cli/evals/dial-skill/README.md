@@ -1414,7 +1414,8 @@ kit's climb and audit only.
 
 `audit.mjs` shows two other judges a sample of 150 of the shipped judge's verdicts: `claude-fable-5-2` with the same
 rubrics, and `claude-opus-5-5` with the rubrics in other words, both at effort low. `--rows` names `<flow>/<variant>`
-folders of local rows; by default, round 0's base rows of both climb flows. The sample is split by engine and shipped
+folders of local rows; by default, round 0's base rows of both climb flows. It reads only the rows of its flow's train
+and val cases, so no test case, a climb-test one above all, reaches a judge. The sample is split by engine and shipped
 verdict. A short stratum is filled from the others, and the report names it. The judge stands when each audit judge
 agrees on at least 85% of items, overall and in each engine. A group under 20 items is flagged thin and not judged.
 
