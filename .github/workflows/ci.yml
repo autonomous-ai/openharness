@@ -620,6 +620,13 @@ jobs:
           # The font generator needs Pillow; the image's system python3 has no pip, so it goes in the IDF environment.
           python -m pip install pillow==12.1.1
           idf.py -B build -DPROJECT_VER=0.0.99-ci build
+      - name: The bootloader holds the C5 from its start
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          # c5_hold's hook is a weak reference: without WHOLE_ARCHIVE the linker drops it and nothing fails but a bench.
+          # No grep -q: under pipefail its early exit could kill nm with SIGPIPE and fail a good build.
+          riscv32-esp-elf-nm --defined-only build/bootloader/bootloader.elf | grep -E ' T bootloader_after_init$' \
+            || { echo 'bootloader.elf does not define bootloader_after_init (c5_hold dropped)'; exit 1; }
       - name: Fit the app in its OTA partition
         run: |
           python3 - <<'PY'
