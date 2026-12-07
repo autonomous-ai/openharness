@@ -45,6 +45,13 @@ static void test_sweep(void)
     CHECK(sweep_at(&s, 7000) == 255);
     for (uint32_t now = 7010; now <= 60000; now += 10) CHECK(sweep_at(&s, now) == -1);   // then it stays at 255
 
+    // A late frame delays the next step a full second from now rather than bursting the overdue ones.
+    max_m0_sweep_t late = {0};
+    CHECK(sweep_at(&late, 5000) == 20);
+    CHECK(sweep_at(&late, 8500) == 128);
+    CHECK(sweep_at(&late, 8510) == -1);
+    CHECK(sweep_at(&late, 9500) == 255);
+
     // Across the millisecond counter's wrap: one step a second, neither stalled nor all at once.
     max_m0_sweep_t w = {0};
     CHECK(sweep_at(&w, UINT32_MAX - 500) == 20);
@@ -88,6 +95,14 @@ static void test_beat(void)
     for (size_t i = 16; i < sizeof buf; i++) CHECK(buf[i] == 'x');
     CHECK(max_m0_beat_line(&b, &v, line, sizeof line));   // the maxima restarted with the cut line too
     CHECK(strstr(line, " raster_max_us=0 frame_max_us=0 ") != NULL);
+
+    // A late check restarts the clock at now: the next line is 10 s after it, not a catch-up burst.
+    max_m0_beat_t late = {0};
+    CHECK(!max_m0_beat_due(&late, 0));
+    CHECK(max_m0_beat_due(&late, 25000));
+    CHECK(!max_m0_beat_due(&late, 25010));
+    CHECK(!max_m0_beat_due(&late, 34999));
+    CHECK(max_m0_beat_due(&late, 35000));
 
     // Across the millisecond counter's wrap the beat keeps its 10 s.
     max_m0_beat_t w = {0};
