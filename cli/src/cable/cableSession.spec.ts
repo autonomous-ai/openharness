@@ -8898,7 +8898,7 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
     /** g1 and g2 in Ghostty, and `more`, each in a pane its source shows. The clock is faked after the greeting, so it
      *  holds only what a swipe starts, and vi.waitFor (which moves a fake clock) is not used while a rest is pending. */
     async function paned(more: HostAgent[] = []) {
-      const focus = vi.fn(async (_agent: HostAgent) => true)
+      const focus = vi.fn(async (_agent: HostAgent, _latest: () => boolean): Promise<boolean | 'superseded'> => true)
       const showPane = vi.fn(async (_agent: HostAgent) => 'ok' as const)
       const world = await pro(() => ({
         id: 'observed',
@@ -8936,6 +8936,29 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
       expect(showPane.mock.calls.map(([a]) => a.id)).toEqual(['g1'])
       expect(focus).not.toHaveBeenCalled()
       expect(session.focusRecorded()).toBe('g1')
+    })
+
+    // PM 2026-12-07: a tap opening slowly brought its app forward after the person swiped to another app's agent.
+    it("a Pro's swipe onto another app's agent supersedes a tap still opening: nothing brought, no toast, the pane shown", async () => {
+      const { port, session, tapped, openEnded, focus, showPane } = await paned()
+      let land!: () => void
+      const landed = new Promise<void>((resolve) => { land = resolve })
+      const latests: Array<() => boolean> = []
+      focus.mockImplementationOnce(async (_agent, latest) => { latests.push(latest); await landed; return latest() ? true : 'superseded' })
+      port.say({ t: 'agent.open', agentId: 'g1' })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(latests.map((latest) => latest())).toEqual([true])
+      port.say({ t: 'agent.open', agentId: 'g2', reason: 'swipe' })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(latests.map((latest) => latest())).toEqual([false])
+      land()
+      await vi.advanceTimersByTimeAsync(SWIPE_REST_MS)
+      expect(showPane.mock.calls.map(([a]) => a.id)).toEqual(['g2'])
+      expect(focus).toHaveBeenCalledTimes(1)
+      expect(session.focusRecorded()).toBe('g2')
+      expect(port.sent.filter((m) => m.t === 'toast')).toEqual([])
+      expect(tapped.mock.calls).toEqual([['g1', undefined]])
+      expect(openEnded).not.toHaveBeenCalled()
     })
 
     // A list the Pro kept whole while the daemon's changed (one it heard torn, docs/plans/2026-11-30-pro-app-swipe-design.md

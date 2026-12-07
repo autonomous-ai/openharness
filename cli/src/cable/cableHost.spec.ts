@@ -1288,6 +1288,34 @@ describe('the dial with no window: this computer\'s agents', () => {
       expect(openEnded.mock.calls).toEqual([['c1', { outcome: 'ok' }]])
     })
 
+    // PM 2026-12-07: a tap opening slowly brought its app forward after the person swiped the Pro to another app's agent.
+    it("a Pro's swipe onto another app's agent supersedes a tap waiting in its source", async () => {
+      const openEnded = vi.fn()
+      const { host } = await setup({ openEnded })
+      let land!: () => void
+      const landed = new Promise<void>((resolve) => { land = resolve })
+      host.setRegistry(new HostRegistry([host.harness, { ...outsideApp(true), focus: async (_agent, latest) => {
+        await landed
+        return latest() ? true : 'superseded'
+      } }]))
+      await host.listAgentSnapshot()
+      const tapping = host.openAgent('o1')
+      host.supersedeTap()
+      land()
+      expect(await tapping).toBe('superseded')
+      expect(openEnded).not.toHaveBeenCalled()
+    })
+
+    // PM 2026-12-07 (a): it is the round dial's swipe there, which ends no Desktop start.
+    it("a Pro's swipe onto another app's agent leaves a tap's Desktop start waiting for its window", async () => {
+      const openEnded = vi.fn()
+      const { host } = await setup({ openEnded })
+      await host.openAgent('h1')
+      host.supersedeTap()
+      onTab(host, [])
+      expect(openEnded.mock.calls).toEqual([['h1', { outcome: 'ok' }]])
+    })
+
     it('a tap reports its open: handed to the window', async () => {
       const openEnded = vi.fn()
       const { host } = await setup({ openEnded })
