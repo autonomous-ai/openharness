@@ -67,6 +67,11 @@ describe('maskSecrets', () => {
     ['an AWS secret key in quotes', fake('"SecretAccessKey": "j1Qlh9mxBFF3cdFALwX4', 'oJVoCSECsRlwH/6pAH+c"'), '"SecretAccessKey": "[secret]"'],
     ['an AWS secret key after =', fake('AWS_SECRET_ACCESS_KEY=LKxs6InI0/oNJZ5ZJazm', '0eaBjtOQMiavHUv6or6F'), 'AWS_SECRET_ACCESS_KEY=[secret]'],
     ['an AWS secret key in backticks', fake('secret `U+lTgnNiBy/TvGqJIkxv', 'iHGk0SaXpRMUhrkdUP86` here'), 'secret `[secret]` here'],
+    // A sentence's end closes a key, though it opens none.
+    ['an AWS secret key ending a sentence', fake('key TJycnl2QeVWkT4GAMfz0', 'vUwUmhpSqrm/1vA1GaUW. Next'), 'key [secret]. Next'],
+    ['an AWS secret key before a comma', fake('keys j1Qlh9mxBFF3cdFALwX4', 'oJVoCSECsRlwH/6pAH+c, then'), 'keys [secret], then'],
+    ['an AWS secret key before ;', fake('key LKxs6InI0/oNJZ5ZJazm', '0eaBjtOQMiavHUv6or6F; then'), 'key [secret]; then'],
+    ['an AWS secret key in parentheses', fake('(key U+lTgnNiBy/TvGqJIkxv', 'iHGk0SaXpRMUhrkdUP86).'), '(key [secret]).'],
     // One case and digits: a letter beside a digit a third of the time, though its classes change no more than a name's.
     ['a lowercase token', 'token c7vcklr8tni2zmgho8y72dmankk2uzrqc3691014', 'token [secret]'],
   ])('masks %s', (_name, text, masked) => {
@@ -91,6 +96,9 @@ describe('maskSecrets', () => {
     // Both look random: an absolute path starts with `/`, and the other holds `//`.
     ['a temporary folder', 'in /var/folders/7x/k2bq9fz13qd5w8p0000gn/T/'],
     ['a path with //', 'dist//Build2026/Win64/Release/x86/AppV3z'],
+    // Before a sentence's end: a path is no key, and a `.` that starts an extension ends no key.
+    ['a relative path ending a sentence', 'see cli/src/lib/secretMask/maskSecrets/specs.'],
+    ['a file name of 40 characters before its extension', 'open cache/v8/Qk9Lm2Xz7Pw4/Notice7xQ2b9Kd4Lm8.ts.'],
     ['a URL with a query', 'https://example.com/search?q=dial+notify&utm_source=newsletter_2026_december&page=2'],
     ['a URL with a user and no password', 'https://ken@github.com/org/repo.git and ssh://git@github.com:22/org/repo'],
     ['a URL with a port and an @ in its query', 'http://localhost:3000?to=a@b.dev and http://localhost:18473/api?to=a@b.dev'],
