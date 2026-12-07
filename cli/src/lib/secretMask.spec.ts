@@ -38,6 +38,10 @@ describe('maskSecrets', () => {
     ['a token ending a sentence', `token is ${TOKEN}.`, 'token is [secret].'],
     ['a token before a comma', `${TOKEN}, then`, '[secret], then'],
     ['a key inside a long assignment', fake('MY_AWS_ACCESS_KEY_ID=AKIA', 'IOSFODNN7EXAMPLE'), 'MY_AWS_ACCESS_KEY_ID=[secret]'],
+    // Read with its long name as one run, this token looked like a name.
+    ['a token after a long name and =', 'export OPENAI_ORGANIZATION_PROJECT_SERVICE_ACCOUNT_TOKEN=f0Q3kkEvhAGNupzktPXjTJpQWS2nq31BXCHw5RhI',
+      'export OPENAI_ORGANIZATION_PROJECT_SERVICE_ACCOUNT_TOKEN=[secret]'],
+    ['a padded token after =', `key=${TOKEN}== then`, 'key=[secret] then'],
   ])('masks %s', (_name, text, masked) => {
     expect(maskSecrets(text)).toEqual({ text: masked, count: 1 })
   })
