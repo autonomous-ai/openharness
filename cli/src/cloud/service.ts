@@ -427,13 +427,12 @@ export function startCloudService(options: CloudServiceOptions) {
   const harnesses = saved.state === 'ok' && Array.isArray(saved.value.harnesses) ? saved.value.harnesses as Array<Omit<Entry, 'failures'>> : []
   for (const raw of harnesses) {
     if (!raw?.harness?.agentId || !isCloudAgent(raw.harness.agent) || !raw.remote?.id) continue
-    // A harness saved before it kept its last words finds them in its conversation, masked before their cut. Words saved
-    // by a run that cut before it masked may end in part of a key: one cut at SAID_MAX drops its last run.
-    if (typeof raw.harness.said === 'string') raw.harness.said = maskCut(raw.harness.said, { tail: raw.harness.said.length >= SAID_MAX }).text
-    else {
-      const said = transcript(raw.harness.agentId).filter((message) => message.from === 'agent').at(-1)?.text
-      raw.harness.said = said === undefined ? null : maskSecrets(said).text.slice(0, SAID_MAX)
-    }
+    // Its last words are made again from its conversation as `record` made them, so a said read back is the said sent and
+    // the core sees no new words. Only words with no conversation behind them are read as saved: a run that cut before
+    // it masked may have left part of a key at SAID_MAX, so one cut there drops its last run.
+    const said = transcript(raw.harness.agentId).filter((message) => message.from === 'agent').at(-1)?.text
+    if (said !== undefined) raw.harness.said = maskSecrets(said).text.slice(0, SAID_MAX)
+    else raw.harness.said = typeof raw.harness.said === 'string' ? maskCut(raw.harness.said, { tail: raw.harness.said.length >= SAID_MAX }).text : null
     entries.set(raw.harness.agentId, { harness: raw.harness, remote: raw.remote, question: null, changedAt: raw.changedAt ?? now(), failures: 0, heard: true,
       ...(typeof raw.creationId === 'string' ? { creationId: raw.creationId } : {}) })
   }
