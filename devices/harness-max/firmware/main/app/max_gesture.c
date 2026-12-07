@@ -12,8 +12,8 @@ static max_gesture_t classify(const max_gesture_state_t *t, int *tx, int *ty)
         *ty = t->y0;
         return MAX_GESTURE_TAP;
     }
-    // A swipe that starts on the app or right column would page the cells from where they are not.
-    if (t->x0 < MAX_CELLS_X0 || t->x0 >= MAX_CELLS_X1) return MAX_GESTURE_NONE;
+    // A swipe that starts off the screen's band would page it from where its pages are not.
+    if (t->x0 < t->band_x0 || t->x0 >= t->band_x1) return MAX_GESTURE_NONE;
     if (abs(dx) < MAX_SWIPE_PX || abs(dx) <= abs(dy)) return MAX_GESTURE_NONE;
     return dx < 0 ? MAX_GESTURE_NEXT : MAX_GESTURE_PREV;
 }
@@ -27,7 +27,8 @@ max_gesture_t max_gesture_feed(max_gesture_state_t *t, pro_touch_sample_t sample
         if (!t->down) {
             t->down = true;
             t->moved = false;
-            t->x = t->x0 = *tx = x;
+            t->band_x0 = t->band_x1 = 0;
+            t->x =t->x0 = *tx = x;
             t->y = t->y0 = *ty = y;
             return MAX_GESTURE_DOWN;
         }

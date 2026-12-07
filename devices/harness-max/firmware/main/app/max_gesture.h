@@ -8,17 +8,18 @@
 // Zero-initialised: no contact. `blocked`: a BAD sample (two fingers, a point off the glass) or MAX_FAILED_READS failed
 // reads in a row cancelled the contact, ignored until every finger is up. (x0, y0) is the touch-down point, (x, y) the
 // finger's last. `moved`: a sample of this contact lay more than MAX_TAP_PX from the touch-down, so its lift is no tap.
-// `failed`: this contact's failed reads since its last good one.
+// `failed`: this contact's failed reads since its last good one. A swipe counts only when it starts on x
+// band_x0..band_x1-1; 0, 0 is no swipe. The caller sets the band from the frame on the glass when it gets DOWN, which
+// clears it, so a contact on a screen that sets none only taps.
 typedef struct {
     bool down, blocked, moved;
     int x0, y0, x, y, failed;
+    int band_x0, band_x1;
 } max_gesture_state_t;
 typedef enum { MAX_GESTURE_NONE, MAX_GESTURE_DOWN, MAX_GESTURE_TAP, MAX_GESTURE_NEXT, MAX_GESTURE_PREV } max_gesture_t;
 
 #define MAX_TAP_PX 24      // a contact that stays this close to the touch-down is a tap
 #define MAX_SWIPE_PX 80    // this far sideways, more than vertically, is a swipe
-#define MAX_CELLS_X0 272   // a swipe starts on the cells: x 272..1743
-#define MAX_CELLS_X1 1744
 // Failed reads in a row that cancel a contact: as many as close the controller (max_display.c TOUCH_ERRORS_MAX), which
 // then reads nothing for up to 5 s.
 #define MAX_FAILED_READS 8
