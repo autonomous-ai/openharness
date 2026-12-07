@@ -2642,7 +2642,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** The one read ORCA_CAME_MS after an agent came, shared by every agent that comes while it waits: a read for each made
    *  forty agents coming a second apart run Orca's CLI forty more times (2026-12-07, the dial eval's S5). */
   let orcaCameRead: ReturnType<typeof setTimeout> | undefined
-  const dropOrcaCameRead = (): void => { clearTimeout(orcaCameRead); orcaCameRead = undefined }
+  /** The agents of orcaCame that read waits for: once none of them is left on the ring, it is dropped. */
+  const orcaCameWaiting = new Set<string>()
+  const dropOrcaCameRead = (): void => { clearTimeout(orcaCameRead); orcaCameRead = undefined; orcaCameWaiting.clear() }
   /** The agents on Orca's ring in its terminals: the merged list's, as the dials list them. Not its chats, the chat
    *  source's rows and the hooked copies with a chat's pane: a chat has no terminal, so it takes no tab's place, rank or
    *  name, asks no read of Orca's layouts as it comes and goes, and is no candidate for a terminal by elimination, where
@@ -2780,17 +2782,18 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (members.size === 0 || (was?.size === members.size && [...was].every((id) => members.has(id)))) return
     return askOrcaOrder(source)
   }
-  /** An agent new to Orca's ring sets the later read, or shares the one waiting. A ring left empty drops it: a read with no
-   *  agent to name is Orca's CLI run for nothing. */
+  /** An agent new to Orca's ring sets the later read, or shares the one waiting. Every agent it waits for gone drops it: a
+   *  read with no new agent to name is Orca's CLI run for nothing. */
   const orcaCameAndWent = (source: ObservedSource, ids: ReadonlySet<string>): void => {
-    for (const id of orcaCame) if (!ids.has(id)) orcaCame.delete(id)
-    if (ids.size === 0) dropOrcaCameRead()
+    for (const id of orcaCame) if (!ids.has(id)) { orcaCame.delete(id); orcaCameWaiting.delete(id) }
+    if (orcaCameWaiting.size === 0) dropOrcaCameRead()
     for (const id of ids) {
       if (orcaCame.has(id)) continue
       orcaCame.add(id)
+      orcaCameWaiting.add(id)
       if (orcaCameRead !== undefined) continue
       orcaCameRead = setTimeout(() => {
-        orcaCameRead = undefined
+        dropOrcaCameRead()
         part.call('orca', () => askOrcaOrder(source))
       }, ORCA_CAME_MS)
       orcaCameRead.unref()
