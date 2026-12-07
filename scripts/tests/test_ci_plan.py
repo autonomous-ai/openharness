@@ -176,12 +176,17 @@ def store_checks_files(root):
 def max_build_reads(root):
     """The Pro's files Harness Max's builds read: each path in the Pro its main/CMakeLists.txt and test scripts name,
     and each file a quoted #include reaches through the folders named in the same command (CMakeLists.txt is one; a
-    script, one per line). A quoted path in CMakeLists.txt is in the Max's main/."""
+    script, one per line, with the words of each array it expands). A quoted path in CMakeLists.txt is in the Max's
+    main/."""
     pro, fw = (root / "devices/harness-pro/firmware").resolve(), (root / "devices/harness-max/firmware").resolve()
     commands = [((fw / "main/CMakeLists.txt").read_text(), {"${PRO_MAIN}": pro / "main", "${PRO_FW}": pro, '"': fw / "main"})]
     for script in ("test/run.sh", "test/golden.sh"):
-        lines = (fw / script).read_text().replace("\\\n", " ").splitlines()
-        commands += [(line, {"$pro": pro, "$fw": fw, "$here": fw / "test"}) for line in lines]
+        text = (fw / script).read_text().replace("\\\n", " ")
+        # An array set over several lines (run.sh's voice_inc) names the include folders of the command that expands it.
+        # The match ends at the first `)`, so an array must not hold one.
+        arrays = {name: words.replace("\n", " ") for name, words in re.findall(r"(?m)^(\w+)=\(([^)]*)\)", text)}
+        text = re.sub(r"\$\{(\w+)\[@\]\}", lambda found: arrays.get(found[1], found[0]), text)
+        commands += [(line, {"$pro": pro, "$fw": fw, "$here": fw / "test"}) for line in text.splitlines()]
     read = set()
     for text, bases in commands:
         named = [(bases[base] / path).resolve()
@@ -349,8 +354,12 @@ class SelectionTests(unittest.TestCase):
         # the Max build unseen until the next Max PR.
         full_checkout(self, "devices/harness-max/firmware", "devices/harness-pro/firmware")
         read = max_build_reads(REPOSITORY)
+        # Talk compiles the Pro's voice where it is: on the board, and on the host over the host_esp stubs run.sh names
+        # in its voice_inc array.
         for path in ("devices/harness-pro/firmware/main/display/terminal.h", "devices/harness-pro/firmware/main/pod/pod_mem.h",
-                     "devices/harness-pro/firmware/scripts/gen_fonts.py", "devices/harness-pro/firmware/test/host_esp/esp_log.h"):
+                     "devices/harness-pro/firmware/scripts/gen_fonts.py", "devices/harness-pro/firmware/test/host_esp/esp_log.h",
+                     "devices/harness-pro/firmware/main/audio/pro_voice.c",
+                     "devices/harness-pro/firmware/test/host_esp/esp_random.h"):
             self.assertIn(path, read)
         self.assertNotIn("devices/harness-pro/firmware/main/app/pro_app.c", read)
         # Two reads the scan cannot see: the top-level CMakeLists.txt puts the Pro's patched USB-Serial-JTAG driver in

@@ -6,24 +6,44 @@ used landscape as a 1920 x 480 glass). It speaks the Pro's cable over the P4's U
 pets and states; a tap opens the agent on the computer and a sideways swipe moves a page. With no session it shows
 Not connected; with a session and no agents, No agents yet. The Wi-Fi coprocessor stays in reset.
 
-M1 leaves out the agent page and Talk (M2), Needs you cards, the bell, toasts and the chime (M3), Apps and recap (M4),
-OTA and the factory image (M5), screen sleep, following the computer's focus, held questions, Wi-Fi and Ethernet.
+M2 adds the agent page and Talk. A tap on a cell opens the agent on the computer, as in M1, and shows its page: Back,
+the state rail, the pet, the name, the state word or chip, the activity and the last three steps (working), or the
+recap or the question (settled), the turn's clock, `Tap to talk` and the next agent's column. When the agent cannot
+talk, the page says why in place of `Tap to talk`, and a tap on it does nothing. A sideways swipe, or a tap on the
+next column, moves to the next agent (finger left) or the previous one (finger right), in the Overview's order frozen
+when the page opened, wrapping. It opens that agent as a swipe, so its app is not brought forward. Back returns to the
+Overview, on the page holding that agent; the page also returns by itself when its agent leaves.
+
+A tap on the page opens Talk: `Listening`, the clock, the level wave, `Tap to send` and ✕. A tap anywhere but ✕ sends;
+✕ cancels. After a send it says `Sending` until the daemon replies: reached, the page; refused, the page with the
+daemon's words (`Voice failed` when it sent none). Nothing heard in the first 10 s closes the mic and sends nothing.
+The ES8311 records 16 kHz mono through its ADC. The speaker amplifier (GPIO53) is held off from boot.
+
+M2 leaves out Needs you cards, Reply and Clarify, the bell, toasts and chimes (M3), the speaker, Apps and the recap
+card's own frame (M4), OTA and the factory image (M5), the automatic microphone, held questions, screen sleep,
+following the computer's focus, Wi-Fi and Ethernet.
 
 ## Layout
 
-- `main/app/max_app.c`: the cable's callbacks, the render and touch tasks, brightness and the log lines.
-- `main/app/max_feed.c`: the cable's callbacks into the Pod model, the order by need, the pages and the library sweep.
-- `main/app/max_view.c`: Not connected, No agents yet and the Overview, and where each cell was drawn.
+- `main/app/max_app.c`: the cable's callbacks, the render and touch tasks, brightness, Talk's voice calls and the log
+  lines.
+- `main/app/max_feed.c`: the cable's callbacks into the Pod model, the order by need, the pages, the library sweep,
+  and the agent page: its frozen order, next, Back and who can talk.
+- `main/app/max_talk.c`: Talk's rules: start, the mic opening, silence, send, cancel, the reply and orphans.
+- `main/app/max_view.c`: Not connected, No agents yet, the Overview, the agent page and Talk, and where each tap
+  zone was drawn.
 - `main/app/max_gesture.c`: one finger to a tap or a swipe.
 - `main/app/max_beat.c`: the heartbeat's 10 s window and its `alive` line.
 - `main/app/max_app_icons.c`, `max_fonts.h`: the 104 px app icons (committed) and the Max's faces (baked at build).
-- `main/board/`: pins, the coprocessor hold and the board lines, and the I2C bus.
+- `main/audio/max_audio.c`: the ES8311's ADC behind the Pro's `audio_capture.h`. No DAC, no chime.
+- `main/board/`: pins, the coprocessor and amplifier holds, the board lines, and the I2C bus.
 - `main/display/`: the turn maths, the OTA7290B panel, the GT9271 touch, the PPA turn and the Pro's `pro_display.h`
   for the Max.
-- `main/app_main.c`: hold, describe, settings, I2C, display, the app, the cable, and the update confirm.
+- `main/app_main.c`: hold, describe, settings, I2C, display, the app, the cable, the recorder, and the update confirm.
 - `test/`: host tests and the 1920 x 480 goldens.
 
-The Pro's cable, compositor, Pod model, pets and settings are compiled where they are (`main/CMakeLists.txt`).
+The Pro's cable, compositor, Pod model, pets and settings, and its voice (`pro_voice.c`, `pro_recorder.c`,
+`voice_buffer.c`), are compiled where they are, unchanged (`main/CMakeLists.txt`).
 
 ## Host tests
 
@@ -34,8 +54,11 @@ bash test/run.sh
 bash test/golden.sh --check
 ```
 
-`run.sh` prints seven `checks passed` lines and two Python `OK`s. `golden.sh --check` prints
-`golden: 4 screens match` (unlinked, empty, page1, page2); `--record` rewrites `test/golden.txt`.
+`run.sh` prints nine `checks passed` lines and two Python `OK`s. Two of them are Talk's: `test_max_talk` checks its
+rules alone, and `test_max_talk_voice` replays them over the Pro's real `pro_voice.c`, with the recorder, the cable and
+the clock as host fakes. `golden.sh --check` prints `golden: 9 screens match`: unlinked, empty, page1 and page2 (the
+Overview), page-working, page-done and page-needs (the agent page), and talk-listening and talk-sending. `--record`
+rewrites `test/golden.txt`.
 
 ## Build and flash
 
@@ -60,10 +83,15 @@ board: coprocessor held in reset (GPIO54 low)
 max: chip=esp32p4 rev=v<maj>.<min> cores=<n> flash=<MB>MB psram=<KB>KB psram_mode=hex psram_mhz=<n>
 display: 1920x480 glass up (panel 480x1920, turned by the PPA)
 touch: GT9271 @ 0x5D
+pro_rec: 10 ms PCM capture; independent sender; <n>-byte ring
+max_audio: mic (ES8311 ADC) ready
 max: backlight <level>
 ```
 
 - `max: backlight <level>`: the stored brightness, 220 when none. The same line comes each time the daemon sets it.
+- `max_audio: microphone unavailable: <why>`, then `pro_voice: microphone not ready at boot; it is retried on the
+  first recording`, in place of `mic (ES8311 ADC) ready`: the codec did not come up. Each talk tries it again.
+- `max: recorder not started`: the recorder's ring or tasks could not be made. Every talk is refused.
 - `turned by the CPU`: the PPA is not running and the CPU turns every strip.
 - `touch: GT9271 @ 0x14`: the controller is at the other address.
 - `display: touch not found at 0x14 or 0x5D`: no touch; it is retried every 5 s and the screen still shows.
@@ -71,21 +99,33 @@ max: backlight <level>
 ## Log lines
 
 ```
-max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=<0x5D|0x14|none> session=<0|1> seq_gaps=<n> corrupt=<n> discarded=<n> isr_rx=<n> ring_drop=<n>
+max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=<0x5D|0x14|none> session=<0|1> seq_gaps=<n> corrupt=<n> discarded=<n> isr_rx=<n> ring_drop=<n> talk=<n> sent=<n> cancel=<n> silent=<n> vfail=<n>
 max: open sent
 max: open not sent (link busy)
+max: swipe sent
+max: swipe not sent (link busy)
 max: stack touch=<B> render=<B>
 max: page <p>/<n>
+max_audio: mic stream open (16000 Hz mono)
+pro_rec: voice_ms=<ms> produced=<B> delivered=<B> ring_peak=<B> read_max_us=<us> send_max_us=<us> rx_overruns=<n> aborted=<0|1> heard=<0|1> stack_rx=<B> stack_tx=<B>
+pro_rec: DMA dropped samples; discarding this utterance
 max: update offer refused (no update screen until M5)
 ```
 
 - `alive` comes every 10 s. `session` is 1 while a daemon is connected; `seq_gaps`, `corrupt`, `discarded`, `isr_rx`
   and `ring_drop` are the cable's counts. The frame maxima restart with each line.
-- `open sent` or `open not sent (link busy)` follows a tap on an agent. No agent id is logged.
-- `stack` comes once, after the first `open sent`: the bytes the touch and render tasks' stacks have never used, to
-  size `TOUCH_STACK` and `RENDER_STACK` in `max_app.c` from.
-- `page <p>/<n>` follows a swipe that moved the page.
-- `update offer refused ...` is a warning: no daemon should offer an update in M1.
+- The five talk numbers count from boot: `talk` talks started, `sent`, `cancel` (✕, or a tap before the mic opened),
+  `silent` (closed by the 10 s rule) and `vfail` (a refused start, a voice error or a notice from the voice).
+- `open sent` or `open not sent (link busy)` follows a tap on an agent's cell. `swipe sent` or `swipe not sent (link
+  busy)` follows a move to the next or previous agent. No agent id is logged.
+- `stack` comes once, after the first talk begins: the bytes the touch and render tasks' stacks have never used, to
+  size `STACK_TOUCH` and `RENDER_STACK` in `max_app.c` from.
+- `page <p>/<n>` follows a swipe that moved the Overview's page.
+- `mic stream open` comes as each talk opens the mic.
+- The `pro_rec` line comes once per clip, as it ends. `rx_overruns` counts I2S overruns in that clip; `heard` is 1 when
+  a voice was heard.
+- `DMA dropped samples` is an error: the clip is lost, and it counts as a `vfail`.
+- `update offer refused ...` is a warning: no daemon should offer an update before M5.
 
 ## Upside down
 
@@ -139,6 +179,35 @@ Not run yet. Each item: not measured yet.
   `resync` with its time; the `alive` heap and PSRAM lows.
 - The glass: the Overview three to a page, the app column, rails, chips and pets as v5, the working clock ticking,
   a swipe to `max: page 2/<n>`, and No agents yet with the agents closed.
-- A tap: `max: open sent`, and the agent comes to the front on the Mac; then `max: stack touch=<B> render=<B>`.
+- A tap: `max: open sent`, and the agent comes to the front on the Mac.
 - Unplug and replug: Not connected, then the Overview again within a few seconds.
 - Desktop: listed as Harness Max, Brightness alone, and a move logs `backlight <level>`.
+
+## Bench M2
+
+Not run yet. Each item: not measured yet. The PM runs it on Diego's board at the final firmware head, with a dev
+daemon and test agents, never Diego's daily daemon. The dev daemon sends no words: a talk there is only opened,
+cancelled or closed by silence.
+
+- Build: size and % of `ota_0`.
+- Boot: the lines above, `mic (ES8311 ADC) ready` before `max: backlight`; no `microphone not ready at boot`,
+  `microphone unavailable` or `recorder not started`; no `Guru Meditation`, `abort()`, brown-out or second `rst:` over
+  the whole bench.
+- The page: a tap on the working agent's cell logs `max: open sent`, the agent comes to the front on the Mac, and the
+  glass shows its page with the clock ticking. A done agent shows its recap; the asking agent shows its question and
+  `Answer its question first.`, and a tap there does nothing.
+- Next agent: a left swipe shows the next agent and logs `max: swipe sent`, a right swipe the previous one; the order
+  wraps, and a tap on the next column moves as a left swipe does.
+- Back: the Overview on the page holding that agent; an agent closed on the computer takes its page back by itself.
+- Talk: `Listening`, the clock and the wave moving with the voice; ✕ cancels and nothing reaches the agent.
+- Silence: 10 s of silence closes the mic with no words on the glass; the next `alive` shows `silent=1`.
+- Ten talks, then ✕: `talk=10`, `cancel=` as counted and `vfail=0`; the first and last `isr_rx` and `ring_drop`, with
+  no growth; `rx_overruns=0` on every clip and no `DMA dropped samples`; no brown-out reset.
+- Unplug in the middle of a talk: Not connected, and nothing reaches the agent. Replugged, the Overview.
+- The stack line after the first talk: `stack touch=` and `render=`.
+- The mic gain: `MAX_MIC_GAIN_DB` (36 dB until the ten talks say otherwise), with its date.
+- The `alive` heap and PSRAM lows.
+
+The spoken message is checked later, on Diego's daily daemon, once M1 and M2 are in one CLI release and with his OK
+then: a few words reach a test agent and the next `alive` shows `sent=1`, and a swipe onto another app's agent leaves
+that app where it is on the Mac. Until then the words' path is covered by `test_max_talk_voice`.

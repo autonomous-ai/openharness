@@ -1,4 +1,4 @@
-// The coprocessor hold and the board lines (board_max.c), on the Pro's host_esp stubs.
+// The coprocessor and amplifier holds and the board lines (board_max.c), on the Pro's host_esp stubs.
 #include "board_max.h"
 
 #include "driver/gpio.h"
@@ -103,6 +103,24 @@ static void test_hold_reads_the_pad_back(void)
     CHECK(board_max_hold_coprocessor());
 }
 
+// The speaker amplifier's enable: low before it is an output, so the speaker never pops at boot.
+static void test_hold_amp_low_before_output(void)
+{
+    reset(0);
+    board_max_hold_amp();
+    CHECK(s_ncalls == 2);
+    CHECK(s_calls[0].kind == CALL_SET_LEVEL);
+    CHECK(s_calls[0].gpio == 53);
+    CHECK(s_calls[0].level == 0);
+    CHECK(s_calls[1].kind == CALL_CONFIG);
+    CHECK(s_calls[1].cfg.pin_bit_mask == 1ULL << 53);
+    CHECK(s_calls[1].cfg.mode == GPIO_MODE_OUTPUT);
+    CHECK(s_calls[1].cfg.pull_up_en == GPIO_PULLUP_DISABLE);
+    CHECK(s_calls[1].cfg.pull_down_en == GPIO_PULLDOWN_DISABLE);
+    CHECK(s_calls[1].cfg.intr_type == GPIO_INTR_DISABLE);
+    CHECK(s_nlines == 0);
+}
+
 static void test_describe_held(void)
 {
     reset(0);
@@ -124,6 +142,7 @@ int main(void)
 {
     test_hold_sets_low_before_config();
     test_hold_reads_the_pad_back();
+    test_hold_amp_low_before_output();
     test_describe_held();
     test_describe_not_held();
     printf("test_board_max: %d checks passed\n", checks);

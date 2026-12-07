@@ -1,6 +1,7 @@
 // The cable's callbacks into the Pod model (main/app/max_feed.c): the list the daemon sends, the Pro's turn rules
 // (R1-R4), recaps, questions, Needs you rows, the state each agent shows on the Overview, the list's order by need,
-// its pages, the screen it describes and the library sweep.
+// its pages, the screen it describes, the library sweep, and the agent page: its frozen order, next, Back and who can
+// talk.
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -662,6 +663,261 @@ static void test_sweep_relink_same_computer(void)
     CHECK(!due(t + 9));
 }
 
+// ---- M2: the agent page, its frozen order, next, Back and who can talk (spec sections 3 and 4) -----------
+
+static max_screen_t screen(void)
+{
+    max_screen_t sc;
+    max_feed_screen(&s_feed, &sc);
+    return sc;
+}
+
+static const char *step(int dir)
+{
+    const char *id = max_feed_step(&s_feed, dir);
+    return id ? id : "";
+}
+
+// Talk up over the shown page, listening.
+static void listening(const char *id, uint32_t now)
+{
+    CHECK(max_talk_start(&s_feed.talk, agent(id), false, now) == MAX_TALK_DO_BEGIN);
+    max_talk_begun(&s_feed.talk, true, now + 10);
+    const max_voice_t v = {.open = true};
+    max_talk_tick(&s_feed.talk, &v, now + 20);
+    CHECK(s_feed.talk.phase == MAX_TALK_LISTENING);
+}
+
+// The list by need A (needs), B (working), C (done), in the daemon's order a, b, c.
+static void abc(void)
+{
+    fresh();
+    max_feed_turn(&s_feed, "c", "started", "", 0, 2000);
+    max_feed_turn(&s_feed, "c", "done", "", 0, 2100);
+    max_feed_turn(&s_feed, "b", "started", "", 0, 2200);
+    max_feed_question(&s_feed, "a", "r1", "Which?");
+}
+
+static const char *const s_ab[] = {"a", "b"};
+static const char *const s_ac[] = {"a", "c"};
+
+static void test_page_open(void)
+{
+    abc();
+    CHECK(max_feed_open(&s_feed, "b"));
+    max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_AGENT && s_feed.page_open && !strcmp(s_feed.page_agent, "b"));
+    CHECK(sc.cells == 2 && sc.cell[0] == agent("b") && sc.cell[1] == agent("c"));
+    CHECK(sc.cell_state[0] == MAX_STATE_WORKING && sc.cell_state[1] == MAX_STATE_DONE);
+
+    abc();
+    CHECK(!max_feed_open(&s_feed, "zz"));
+    sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_OVERVIEW && !s_feed.page_open);
+}
+
+// The Overview's order is frozen while the page is open: A's settling moves it behind B by need, but the walk keeps the
+// order the page opened on, wrapping both ways.
+static void test_page_frozen_order(void)
+{
+    abc();
+    CHECK(max_feed_open(&s_feed, "b"));
+    max_feed_question_close(&s_feed, "a", "r1");
+    max_feed_turn(&s_feed, "a", "started", "", 0, 3000);
+    max_feed_turn(&s_feed, "a", "done", "", 0, 3100);
+    const pod_agent_t *list[POD_AGENTS_MAX];
+    CHECK(max_feed_list(&s_feed, list, POD_AGENTS_MAX) == 3 && list[0] == agent("b") && list[1] == agent("a"));
+    CHECK(!strcmp(step(+1), "c"));
+    const max_screen_t sc = screen();
+    CHECK(sc.cell[0] == agent("c") && sc.cell[1] == agent("a"));
+    CHECK(!strcmp(step(+1), "a"));
+    CHECK(!strcmp(step(+1), "b"));
+    CHECK(!strcmp(step(-1), "a"));
+    CHECK(!strcmp(step(-1), "c"));
+    CHECK(!strcmp(step(-1), "b"));
+}
+
+// D, listed after the page opened and first by need, is walked after the frozen ones.
+static void test_page_arriving(void)
+{
+    abc();
+    CHECK(max_feed_open(&s_feed, "c"));
+    static const char *const dabc[] = {"d", "a", "b", "c"};
+    listed(dabc, 4, 3000);
+    max_feed_question(&s_feed, "d", "r2", "Go?");
+    const max_screen_t sc = screen();
+    CHECK(sc.cell[0] == agent("c") && sc.cell[1] == agent("d"));
+    CHECK(!strcmp(step(+1), "d"));
+    CHECK(!strcmp(step(+1), "a"));
+}
+
+static void test_page_leaving(void)
+{
+    // C leaves: the walk skips it.
+    abc();
+    CHECK(max_feed_open(&s_feed, "b"));
+    listed(s_ab, 2, 3000);
+    CHECK(screen().cell[1] == agent("a"));
+    CHECK(!strcmp(step(+1), "a"));
+    CHECK(!strcmp(step(+1), "b"));
+
+    // The page's own agent leaves with no talk: the Overview, and the order is dropped.
+    abc();
+    CHECK(max_feed_open(&s_feed, "b"));
+    listed(s_ac, 2, 3000);
+    CHECK(screen().kind == MAX_SCREEN_OVERVIEW);
+    CHECK(!s_feed.page_open && s_feed.frozen_n == 0);
+    CHECK(!max_feed_step(&s_feed, +1));
+    // A later page freezes the need order of then: e, listed since and asking, comes before c.
+    static const char *const ace[] = {"a", "c", "e"};
+    listed(ace, 3, 3100);
+    max_feed_question(&s_feed, "e", "r2", "Go?");
+    CHECK(max_feed_open(&s_feed, "c"));
+    CHECK(s_feed.frozen_n == 3);
+    CHECK(!strcmp(s_feed.frozen[0], "a") && !strcmp(s_feed.frozen[1], "e") && !strcmp(s_feed.frozen[2], "c"));
+
+    // It leaves while listening: Talk stays until the talk ends, then the Overview.
+    abc();
+    CHECK(max_feed_open(&s_feed, "b"));
+    listening("b", 3000);
+    listed(s_ac, 2, 3100);
+    CHECK(screen().kind == MAX_SCREEN_TALK);
+    CHECK(max_talk_tap(&s_feed.talk, true, false, 3200) == MAX_TALK_DO_CANCEL);
+    CHECK(screen().kind == MAX_SCREEN_OVERVIEW);
+    CHECK(!s_feed.page_open);
+}
+
+// The next column's tap acts on the agent it drew: still on the walk, the page moves; gone, nothing changes.
+static void test_page_goto(void)
+{
+    abc();
+    CHECK(max_feed_open(&s_feed, "a"));
+    char drawn[ID_MAX];
+    strcpy(drawn, screen().cell[1]->id);
+    CHECK(max_feed_goto(&s_feed, drawn));
+    CHECK(!strcmp(s_feed.page_agent, "b"));
+
+    strcpy(drawn, screen().cell[1]->id);
+    CHECK(!strcmp(drawn, "c"));
+    listed(s_ab, 2, 3000);   // c leaves before the lift
+    CHECK(!max_feed_goto(&s_feed, drawn));
+    CHECK(s_feed.page_open && !strcmp(s_feed.page_agent, "b") && s_feed.frozen_n == 3);
+}
+
+// A swipe acts on the frame drawn at its touch-down (spec section 6): a page's swipe steps, and once its agent has left
+// and the page closed before the lift, turns no Overview page; only the Overview's swipe turns it.
+static void test_page_swipe_drawn(void)
+{
+    seven();
+    CHECK(max_feed_open(&s_feed, "d1"));
+    CHECK(max_feed_swipe(&s_feed, true, +1) && s_feed.page_open && !strcmp(s_feed.page_agent, "r1"));
+    static const char *const no_r1[] = {"d1", "w1", "q1", "f1", "q2", "o1"};
+    listed(no_r1, 6, 3000);   // r1 leaves between the touch-down and the lift
+    CHECK(screen().kind == MAX_SCREEN_OVERVIEW && !s_feed.page_open);
+    CHECK(!max_feed_swipe(&s_feed, true, +1) && s_feed.page == 0);
+    CHECK(max_feed_swipe(&s_feed, false, +1) && s_feed.page == 1);
+}
+
+static void test_page_one_agent(void)
+{
+    max_feed_init(&s_feed, &s_model);
+    max_feed_link(&s_feed, true);
+    static const char *const one[] = {"a"};
+    listed(one, 1, 1000);
+    CHECK(max_feed_open(&s_feed, "a"));
+    CHECK(!max_feed_step(&s_feed, +1) && !max_feed_step(&s_feed, -1));
+    const max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_AGENT && sc.cells == 1 && sc.cell[0] == agent("a"));
+}
+
+// Back turns the Overview to the page that holds the agent, by need again: d1, fifth when its page opened, is sixth
+// once r1 works, still on page 1 (0-based), whose first cell is now w1.
+static void test_page_back(void)
+{
+    seven();
+    CHECK(max_feed_open(&s_feed, "d1"));
+    max_feed_turn(&s_feed, "r1", "started", "", 0, 3000);
+    max_feed_back(&s_feed);
+    const max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_OVERVIEW);
+    CHECK(!s_feed.page_open && s_feed.frozen_n == 0);
+    CHECK(sc.page == 1 && sc.cells == 3);
+    CHECK(sc.cell[0] == agent("w1") && sc.cell[1] == agent("f1") && sc.cell[2] == agent("d1"));
+}
+
+static void test_page_link(void)
+{
+    abc();
+    CHECK(max_feed_open(&s_feed, "b"));
+    listening("b", 3000);
+    max_feed_link(&s_feed, false);
+    CHECK(screen().kind == MAX_SCREEN_UNLINKED);
+    CHECK(s_feed.talk.phase == MAX_TALK_IDLE && s_feed.talk.talks == 1);
+    CHECK(!s_feed.page_open && s_feed.frozen_n == 0);
+    max_feed_link(&s_feed, true);
+    static const char *const ids[] = {"a", "b", "c"};
+    listed(ids, 3, 4000);
+    CHECK(screen().kind == MAX_SCREEN_OVERVIEW);
+    CHECK(s_feed.talk.talks == 1);
+}
+
+static const char *why(const char *id) { return max_feed_why_not_talk(&s_feed, agent(id)); }
+
+// The Pro's block_reason, first match wins.
+static void test_why_not_talk(void)
+{
+    max_feed_init(&s_feed, &s_model);
+    max_feed_link(&s_feed, true);
+    const pro_agent_row_t rows[] = {
+        {.id = "plain", .name = "", .engine = "claude", .host = "orca"},
+        {.id = "codex", .name = "", .engine = "codex", .host = "codex", .caps_off = POD_CAP_V},
+        {.id = "term", .name = "", .engine = "terminal", .host = "orca"},
+        {.id = "asks", .name = "", .engine = "claude", .host = "orca"},
+        {.id = "both", .name = "", .engine = "codex", .host = "codex", .caps_off = POD_CAP_V},
+        {.id = "blank", .name = "", .engine = "claude", .host = "orca"},
+    };
+    max_feed_agents(&s_feed, rows, 6, false, true, 1000);
+    CHECK(why("plain") == NULL);
+    CHECK(why("codex") == pod_host_see_it("codex"));
+    CHECK(!strcmp(why("term"), "Choose an agent pane."));
+    max_feed_question(&s_feed, "asks", "r1", "Which?");   // needs off: an open question
+    CHECK(!strcmp(why("asks"), "Answer its question first."));
+    max_feed_question(&s_feed, "both", "r2", "Go?");
+    CHECK(why("both") == pod_host_see_it("codex"));
+
+    CHECK(max_feed_open(&s_feed, "term"));
+    CHECK(screen().why == why("term"));
+    max_feed_back(&s_feed);
+
+    // Needs on: who asks is the model's. A row asks; a question with no words, open but asking nothing, does not.
+    max_feed_question(&s_feed, "blank", "r3", "");
+    max_feed_needs_on(&s_feed, true, false);
+    ht_need_t row = {.kind = HT_NEED_WAIT};
+    strcpy(row.id, "n1");
+    strcpy(row.agent, "plain");
+    strcpy(row.text, "Allow this?");
+    max_feed_needs(&s_feed, &row, 1, 1, 2000);
+    CHECK(!strcmp(why("plain"), "Answer its question first."));
+    CHECK(why("blank") == NULL);
+
+    const pod_agent_t *a = agent("plain");
+    max_feed_link(&s_feed, false);
+    CHECK(!strcmp(max_feed_why_not_talk(&s_feed, a), "Not connected"));
+}
+
+static void test_page_talk(void)
+{
+    abc();
+    CHECK(max_feed_open(&s_feed, "b"));
+    CHECK(max_talk_start(&s_feed.talk, agent("b"), false, 3000) == MAX_TALK_DO_BEGIN);
+    const max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_TALK && sc.talk == &s_feed.talk);
+    // Talk takes no page, step or next tap.
+    CHECK(!max_feed_open(&s_feed, "a") && !strcmp(s_feed.page_agent, "b"));
+    CHECK(!max_feed_step(&s_feed, +1));
+    CHECK(!max_feed_goto(&s_feed, "c") && !strcmp(s_feed.page_agent, "b"));
+}
+
 int main(void)
 {
     test_agents();
@@ -694,6 +950,17 @@ int main(void)
     test_sweep_drop();
     test_sweep_relink_while_up();
     test_sweep_relink_same_computer();
+    test_page_open();
+    test_page_frozen_order();
+    test_page_arriving();
+    test_page_leaving();
+    test_page_goto();
+    test_page_swipe_drawn();
+    test_page_one_agent();
+    test_page_back();
+    test_page_link();
+    test_why_not_talk();
+    test_page_talk();
     printf("test_max_feed: %d checks passed\n", checks);
     return 0;
 }

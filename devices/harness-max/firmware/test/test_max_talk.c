@@ -1,0 +1,378 @@
+// Talk's rules (main/app/max_talk.c), alone: the start and a refused one, the mic opening, the silence rule before and
+// after speech, send and cancel, the reply, orphans, a lost link, the wave, the clock and the notice, also across the
+// millisecond counter's wrap. test_max_talk_voice.c runs the same rules over the Pro's real pro_voice.c.
+// Built alone: cc ... -I main/app -I <pro>/main -I <pro>/main/pod main/app/max_talk.c <pro>/main/pod/pod_model.c
+//              <pro>/main/pod/needs.c this.
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "max_talk.h"
+
+static int checks;
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); abort(); } checks++; } while (0)
+
+static pod_agent_t A;   // about 5 KB: kept off the stack
+static const max_voice_t CLOSED = {0};
+static const max_voice_t PENDING = {.open = true, .start_pending = true};   // begun, the mic not tried yet
+static const max_voice_t OPEN = {.open = true};                             // the mic tried: listening
+
+static bool notice_is(const max_talk_t *t, uint32_t now, const char *text)
+{
+    const char *n = max_talk_notice_now(t, now);
+    return n && strcmp(n, text) == 0;
+}
+
+// A talk whose begin returned with the voice open at `at`: STARTING.
+static void begun(max_talk_t *t, uint32_t at)
+{
+    memset(t, 0, sizeof *t);
+    CHECK(max_talk_start(t, &A, false, at) == MAX_TALK_DO_BEGIN);
+    max_talk_begun(t, true, at);
+    CHECK(t->phase == MAX_TALK_STARTING && !t->begin_pending);
+}
+
+// ... and the mic opened at `mic`: LISTENING.
+static void listening(max_talk_t *t, uint32_t mic)
+{
+    begun(t, mic);
+    CHECK(max_talk_tick(t, &OPEN, mic) == MAX_TALK_DO_NOTHING);
+    CHECK(t->phase == MAX_TALK_LISTENING && t->mic_ms == mic);
+}
+
+static void test_start(void)
+{
+    max_talk_t t = {0};
+    max_talk_notice(&t, "Voice failed", 900);   // the last talk's notice: a new talk clears it
+    CHECK(max_talk_start(&t, &A, false, 1000) == MAX_TALK_DO_BEGIN);
+    CHECK(t.phase == MAX_TALK_STARTING && t.begin_pending && t.talks == 1);
+    CHECK(strcmp(t.agent, "a1") == 0 && strcmp(t.name, "Alpha") == 0 && strcmp(t.engine, "claude") == 0);
+    CHECK(max_talk_notice_now(&t, 1000) == NULL);
+
+    // Talk up, or a begin still in flight: nothing.
+    CHECK(max_talk_start(&t, &A, false, 1100) == MAX_TALK_DO_NOTHING);
+    max_talk_link_lost(&t);
+    CHECK(t.phase == MAX_TALK_IDLE && t.begin_pending);
+    CHECK(max_talk_start(&t, &A, false, 1200) == MAX_TALK_DO_NOTHING);
+    CHECK(t.talks == 1);
+
+    // The last talk's speech and wave do not carry into the next one.
+    const max_voice_t loud = {.open = true, .heard = true, .level = 4};
+    listening(&t, 2000);
+    CHECK(max_talk_tick(&t, &loud, 2100) == MAX_TALK_DO_NOTHING);
+    CHECK(t.heard && max_talk_bar(&t, 0) == 4);
+    max_talk_result(&t, true, true, "a1", 2200);
+    CHECK(max_talk_start(&t, &A, false, 3000) == MAX_TALK_DO_BEGIN);
+    max_talk_begun(&t, true, 3000);
+    CHECK(max_talk_tick(&t, &OPEN, 3000) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_LISTENING && !t.heard && max_talk_bar(&t, 0) == 0 && t.talks == 2);
+}
+
+// A voice still open from the last talk (its send not answered yet): Talk does not go up.
+static void test_start_voice_open(void)
+{
+    max_talk_t t = {0};
+    CHECK(max_talk_start(&t, &A, true, 1000) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_IDLE && !t.begin_pending && t.talks == 0 && t.vfail == 1);
+    CHECK(notice_is(&t, 1000, "Still sending the last message"));
+}
+
+// A render step between the start and max_talk_begun finds no voice yet, which is not a voice gone.
+static void test_begin_pending(void)
+{
+    max_talk_t t = {0};
+    CHECK(max_talk_start(&t, &A, false, 1000) == MAX_TALK_DO_BEGIN);
+    CHECK(max_talk_tick(&t, &CLOSED, 1010) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_STARTING && t.begin_pending);
+    // A tap meanwhile does nothing.
+    CHECK(max_talk_tap(&t, true, false, 1020) == MAX_TALK_DO_NOTHING);
+    CHECK(max_talk_tap(&t, false, false, 1030) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_STARTING && t.cancels == 0 && t.sent == 0);
+}
+
+static void test_begun(void)
+{
+    // Refused: back to the page with the reason.
+    max_talk_t t = {0};
+    CHECK(max_talk_start(&t, &A, false, 1000) == MAX_TALK_DO_BEGIN);
+    max_talk_begun(&t, false, 1005);
+    CHECK(t.phase == MAX_TALK_IDLE && !t.begin_pending && t.vfail == 1);
+    CHECK(notice_is(&t, 1005, "Can't talk right now"));
+
+    // Begun: STARTING until the mic has been tried.
+    begun(&t, 2000);
+    CHECK(max_talk_tick(&t, &PENDING, 2100) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_STARTING);
+    CHECK(max_talk_tick(&t, &OPEN, 2200) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_LISTENING && t.mic_ms == 2200);
+
+    // A step before max_talk_begun may read the last talk's mic and speech (pro_rec_start clears them inside the
+    // begin): it judges nothing, and the first step after the begun does.
+    memset(&t, 0, sizeof t);
+    const max_voice_t last = {.open = true, .heard = true};
+    CHECK(max_talk_start(&t, &A, false, 3000) == MAX_TALK_DO_BEGIN);
+    CHECK(max_talk_tick(&t, &last, 3010) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_STARTING && t.begin_pending && !t.heard);
+    max_talk_begun(&t, true, 3020);
+    CHECK(t.phase == MAX_TALK_STARTING && !t.begin_pending);
+    CHECK(max_talk_tick(&t, &OPEN, 3030) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_LISTENING && t.mic_ms == 3030 && !t.heard);
+
+    // The link lost while the begin was in flight: its begun adds no reason to Not connected.
+    memset(&t, 0, sizeof t);
+    CHECK(max_talk_start(&t, &A, false, 4000) == MAX_TALK_DO_BEGIN);
+    max_talk_link_lost(&t);
+    max_talk_begun(&t, false, 4010);
+    CHECK(t.phase == MAX_TALK_IDLE && !t.begin_pending && t.vfail == 0);
+    CHECK(max_talk_notice_now(&t, 4010) == NULL);
+}
+
+static void test_silence(void)
+{
+    max_talk_t t;
+    listening(&t, 1000);
+    CHECK(max_talk_tick(&t, &OPEN, 1000 + 9999) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_LISTENING);
+    CHECK(max_talk_tick(&t, &OPEN, 1000 + 10000) == MAX_TALK_DO_CANCEL);
+    CHECK(t.phase == MAX_TALK_IDLE && t.silent == 1 && t.cancels == 0 && t.vfail == 0);
+    CHECK(max_talk_notice_now(&t, 1000 + 10000) == NULL);   // no words on the glass
+
+    // Heard once: the rule is off for this talk.
+    const max_voice_t heard = {.open = true, .heard = true};
+    listening(&t, 1000);
+    CHECK(max_talk_tick(&t, &heard, 1000 + 5000) == MAX_TALK_DO_NOTHING);
+    CHECK(max_talk_tick(&t, &OPEN, 1000 + 20000) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_LISTENING && t.silent == 0);
+
+    // Heard while STARTING does not count.
+    const max_voice_t early = {.open = true, .start_pending = true, .heard = true};
+    begun(&t, 1000);
+    CHECK(max_talk_tick(&t, &early, 1500) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_STARTING && !t.heard);
+    CHECK(max_talk_tick(&t, &OPEN, 2000) == MAX_TALK_DO_NOTHING);
+    CHECK(max_talk_tick(&t, &OPEN, 2000 + 10000) == MAX_TALK_DO_CANCEL);
+    CHECK(t.silent == 1);
+}
+
+static void test_send(void)
+{
+    max_talk_t t;
+    listening(&t, 1000);
+    CHECK(max_talk_tap(&t, false, false, 1000 + 7400) == MAX_TALK_DO_SEND);
+    CHECK(t.phase == MAX_TALK_SENDING && t.sent == 1 && t.cancels == 0);
+    CHECK(max_talk_clock_s(&t, 1000 + 7400) == 7 && max_talk_clock_s(&t, 1000 + 20000) == 7);
+    // Sending: another tap does nothing; the close cancels.
+    CHECK(max_talk_tap(&t, false, false, 1000 + 8000) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_SENDING);
+    CHECK(max_talk_tap(&t, true, false, 1000 + 9000) == MAX_TALK_DO_CANCEL);
+    CHECK(t.phase == MAX_TALK_IDLE && t.cancels == 1 && t.sent == 1);
+    CHECK(max_talk_tap(&t, false, false, 1000 + 9500) == MAX_TALK_DO_NOTHING);   // idle
+
+    // Before the mic opened the same tap cancels.
+    begun(&t, 1000);
+    CHECK(max_talk_tap(&t, false, true, 1500) == MAX_TALK_DO_CANCEL);
+    CHECK(t.phase == MAX_TALK_IDLE && t.cancels == 1 && t.sent == 0);
+
+    // The close while listening cancels.
+    listening(&t, 1000);
+    CHECK(max_talk_tap(&t, true, false, 2000) == MAX_TALK_DO_CANCEL);
+    CHECK(t.phase == MAX_TALK_IDLE && t.cancels == 1 && t.sent == 0);
+}
+
+// pro_voice_tick's 600 s cap sent the clip: Talk says Sending.
+static void test_cap(void)
+{
+    max_talk_t t;
+    listening(&t, 1000);
+    const max_voice_t sent = {.open = true, .waiting = true};
+    CHECK(max_talk_tick(&t, &sent, 1000 + 600000) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_SENDING && t.sent == 1 && t.silent == 0);
+    CHECK(max_talk_clock_s(&t, 1000 + 700000) == 600);
+}
+
+static void test_result(void)
+{
+    // Reached: the page, nothing more (OK's text is the agent it went to).
+    max_talk_t t;
+    listening(&t, 1000);
+    CHECK(max_talk_tap(&t, false, false, 3000) == MAX_TALK_DO_SEND);
+    max_talk_result(&t, true, true, "a1", 4000);
+    CHECK(t.phase == MAX_TALK_IDLE && t.vfail == 0 && max_talk_notice_now(&t, 4000) == NULL);
+
+    // Refused: the daemon's words, else "Voice failed".
+    listening(&t, 1000);
+    CHECK(max_talk_tap(&t, false, false, 3000) == MAX_TALK_DO_SEND);
+    max_talk_result(&t, true, false, "Agent is busy", 4000);
+    CHECK(t.phase == MAX_TALK_IDLE && t.vfail == 1 && notice_is(&t, 4000, "Agent is busy"));
+    listening(&t, 1000);
+    max_talk_result(&t, true, false, "", 4000);
+    CHECK(t.phase == MAX_TALK_IDLE && t.vfail == 1 && notice_is(&t, 4000, "Voice failed"));
+    listening(&t, 1000);
+    max_talk_result(&t, true, false, NULL, 4000);
+    CHECK(t.phase == MAX_TALK_IDLE && t.vfail == 1 && notice_is(&t, 4000, "Voice failed"));
+
+    // No voice was open (closed by the close, the 65 s wait or the link): nobody waits for it.
+    listening(&t, 1000);
+    CHECK(max_talk_tap(&t, false, false, 3000) == MAX_TALK_DO_SEND);
+    max_talk_result(&t, false, false, "Agent is busy", 4000);
+    CHECK(t.phase == MAX_TALK_SENDING && t.vfail == 0 && t.sent == 1 && max_talk_notice_now(&t, 4000) == NULL);
+
+    // The cable task read the voice open, then the close ran whole before the reply took the lock: Talk is gone and
+    // nobody waits for it.
+    listening(&t, 1000);
+    CHECK(max_talk_tap(&t, false, false, 3000) == MAX_TALK_DO_SEND);
+    CHECK(max_talk_tap(&t, true, false, 3100) == MAX_TALK_DO_CANCEL);
+    max_talk_result(&t, true, false, "Agent is busy", 3200);
+    CHECK(t.phase == MAX_TALK_IDLE && t.vfail == 0 && max_talk_notice_now(&t, 3200) == NULL);
+
+    // The reply closed the voice, and a step found it closed before the reply took the lock: Talk is down, and the
+    // reply's words still show.
+    const max_voice_t closed = {0};
+    listening(&t, 1000);
+    CHECK(max_talk_tap(&t, false, false, 3000) == MAX_TALK_DO_SEND);
+    CHECK(max_talk_tick(&t, &closed, 3100) == MAX_TALK_DO_NOTHING && t.phase == MAX_TALK_IDLE);
+    max_talk_result(&t, true, false, "Agent is busy", 3200);
+    CHECK(t.phase == MAX_TALK_IDLE && t.vfail == 1 && notice_is(&t, 3200, "Agent is busy"));
+    // Its words, once: the same reply cannot land twice, but a stray one after it shows nothing.
+    max_talk_result(&t, true, false, "Voice failed", 3300);
+    CHECK(t.vfail == 1 && notice_is(&t, 3300, "Agent is busy"));
+}
+
+// pro_voice_tick's notice (pro_app_notice): shown 3 s; the step that finds the voice closed takes Talk down.
+static void test_notice(void)
+{
+    max_talk_t t;
+    begun(&t, 1000);
+    max_talk_notice(&t, "The microphone did not start.", 6100);
+    CHECK(t.vfail == 1);
+    CHECK(max_talk_tick(&t, &CLOSED, 6100) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_IDLE && t.vfail == 1);
+    CHECK(notice_is(&t, 6100 + 2999, "The microphone did not start."));
+    CHECK(max_talk_notice_now(&t, 6100 + 3000) == NULL);
+}
+
+// A voice open with Talk idle is ended; one a begin in flight is opening is not.
+static void test_orphan(void)
+{
+    max_talk_t t = {0};
+    CHECK(max_talk_tick(&t, &OPEN, 1000) == MAX_TALK_DO_CANCEL);
+    CHECK(t.phase == MAX_TALK_IDLE && t.cancels == 0 && t.silent == 0 && t.vfail == 0);
+
+    CHECK(max_talk_start(&t, &A, false, 2000) == MAX_TALK_DO_BEGIN);
+    max_talk_link_lost(&t);
+    CHECK(max_talk_tick(&t, &OPEN, 2010) == MAX_TALK_DO_NOTHING);
+    max_talk_begun(&t, true, 2020);
+    CHECK(max_talk_tick(&t, &OPEN, 2030) == MAX_TALK_DO_CANCEL);
+}
+
+static void test_link_lost(void)
+{
+    max_talk_t t;
+    listening(&t, 1000);
+    max_talk_notice(&t, "Agent is busy", 1500);
+    const max_talk_t before = t;
+    max_talk_link_lost(&t);
+    CHECK(t.phase == MAX_TALK_IDLE && max_talk_notice_now(&t, 1600) == NULL);
+    CHECK(t.talks == before.talks && t.sent == before.sent && t.cancels == before.cancels &&
+          t.silent == before.silent && t.vfail == before.vfail);
+    CHECK(max_talk_tick(&t, &CLOSED, 1700) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_IDLE);
+}
+
+static void test_wave(void)
+{
+    max_talk_t t;
+    listening(&t, 1000);
+    const max_voice_t l1 = {.open = true, .heard = true, .level = 1};
+    const max_voice_t l2 = {.open = true, .heard = true, .level = 2};
+    const max_voice_t l3 = {.open = true, .heard = true, .level = 3};
+    const max_voice_t l9 = {.open = true, .heard = true, .level = 9};
+    CHECK(max_talk_tick(&t, &l1, 1100) == MAX_TALK_DO_NOTHING);
+    CHECK(max_talk_tick(&t, &l2, 1150) == MAX_TALK_DO_NOTHING);   // within 100 ms of the last sample: none
+    CHECK(max_talk_tick(&t, &l3, 1200) == MAX_TALK_DO_NOTHING);
+    CHECK(max_talk_bar(&t, 0) == 3 && max_talk_bar(&t, 1) == 1 && max_talk_bar(&t, 2) == 0);
+    CHECK(max_talk_tick(&t, &l9, 1300) == MAX_TALK_DO_NOTHING);
+    CHECK(max_talk_bar(&t, 0) == 4 && max_talk_bar(&t, 1) == 3);
+    CHECK(max_talk_bar(&t, MAX_TALK_WAVE) == 0);
+
+    // Forty samples later the oldest have left the ring.
+    for (unsigned k = 1; k <= MAX_TALK_WAVE; k++) {
+        const max_voice_t v = {.open = true, .heard = true, .level = k % 5};
+        CHECK(max_talk_tick(&t, &v, 1300 + 100 * k) == MAX_TALK_DO_NOTHING);
+    }
+    CHECK(max_talk_bar(&t, 0) == MAX_TALK_WAVE % 5 && max_talk_bar(&t, MAX_TALK_WAVE - 1) == 1);
+
+    // Sending: a flat wave.
+    CHECK(max_talk_tap(&t, false, false, 9000) == MAX_TALK_DO_SEND);
+    for (int i = 0; i < MAX_TALK_WAVE; i++) CHECK(max_talk_bar(&t, i) == 0);
+}
+
+static void test_clock(void)
+{
+    max_talk_t t;
+    begun(&t, 500);
+    CHECK(max_talk_clock_s(&t, 9000) == 0);   // the clock starts when the mic opens
+    listening(&t, 1000);
+    CHECK(max_talk_clock_s(&t, 1000 + 61000) == 61);
+    CHECK(max_talk_clock_s(&t, 1000 + 700000) == 600);
+    max_talk_link_lost(&t);
+    CHECK(max_talk_clock_s(&t, 1000 + 61000) == 0);
+}
+
+static void test_wrap(void)
+{
+    const uint32_t mic = 0xFFFFF000u;
+    max_talk_t t;
+    listening(&t, mic);
+    const max_voice_t l2 = {.open = true, .level = 2};
+    CHECK(max_talk_tick(&t, &l2, mic + 0x1000u + 50) == MAX_TALK_DO_NOTHING);   // past the wrap
+    CHECK(max_talk_bar(&t, 0) == 2 && max_talk_clock_s(&t, mic + 0x1000u + 50) == 4);
+    CHECK(max_talk_tick(&t, &OPEN, mic + 9999) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_LISTENING);
+    CHECK(max_talk_tick(&t, &OPEN, mic + 10000) == MAX_TALK_DO_CANCEL);
+    CHECK(t.silent == 1);
+
+    max_talk_t n = {0};
+    max_talk_notice(&n, "Voice failed", 0xFFFFFF00u);
+    CHECK(notice_is(&n, 0xFFFFFF00u + 2999, "Voice failed"));
+    CHECK(max_talk_notice_now(&n, 0xFFFFFF00u + 3000) == NULL);
+}
+
+// A long Vietnamese notice is cut on a codepoint below MAX_TALK_NOTICE_BYTES.
+static void test_notice_cut(void)
+{
+    char viet[301];
+    for (int i = 0; i < 100; i++) memcpy(viet + 3 * i, "\xe1\xbb\x87", 3);   // "ệ", three bytes
+    viet[300] = 0;
+    max_talk_t t = {0};
+    max_talk_notice(&t, viet, 1000);
+    const char *n = max_talk_notice_now(&t, 1000);
+    // 127 bytes would end inside the 43rd letter: 42 whole letters are kept.
+    CHECK(n && strlen(n) <= MAX_TALK_NOTICE_BYTES - 1);
+    CHECK(strlen(n) == 126 && memcmp(n, viet, 126) == 0);
+}
+
+int main(void)
+{
+    snprintf(A.id, sizeof A.id, "a1");
+    snprintf(A.name, sizeof A.name, "Alpha");
+    snprintf(A.engine, sizeof A.engine, "claude");
+    test_start();
+    test_start_voice_open();
+    test_begin_pending();
+    test_begun();
+    test_silence();
+    test_send();
+    test_cap();
+    test_result();
+    test_notice();
+    test_orphan();
+    test_link_lost();
+    test_wave();
+    test_clock();
+    test_wrap();
+    test_notice_cut();
+    printf("test_max_talk: %d checks passed\n", checks);
+    return 0;
+}

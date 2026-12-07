@@ -9,3 +9,5 @@ dependencies:
   waveshare/esp_lcd_ota7290b: "2.0.0"
   # The GT9271 speaks the GT911's protocol. Its INT and RST are not wired, so the driver is given GPIO_NUM_NC for both.
   espressif/esp_lcd_touch_gt911: "1.2.1"
+  # The ES8311's driver for the microphone (main/audio/max_audio.c): the version the Pro's dependencies.lock holds.
+  espressif/esp_codec_dev: "1.6.2"

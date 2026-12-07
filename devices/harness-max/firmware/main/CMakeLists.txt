@@ -1,7 +1,7 @@
-# The single "main" component of Harness Max M1: the board, the panel, touch and the turn behind the Pro's
-# pro_display.h; the app (max_app.c, over the pure max_feed, max_view, max_gesture and max_beat); and, compiled where
-# they are at the Max's 1920 x 480 glass, the Pro's compositor, its cable, its Pod model and pets, and its settings and
-# boot diagnostics.
+# The single "main" component of Harness Max: the board, the panel, touch and the turn behind the Pro's pro_display.h;
+# the microphone behind the Pro's audio_capture.h (max_audio.c); the app (max_app.c, over the pure max_feed, max_view,
+# max_gesture, max_talk and max_beat); and, compiled where they are at the Max's 1920 x 480 glass, the Pro's
+# compositor, its cable, its voice and recorder, its Pod model and pets, and its settings and boot diagnostics.
 if(NOT IDF_TARGET STREQUAL "esp32p4")
     message(FATAL_ERROR "The Harness Max firmware builds for esp32p4 only (got ${IDF_TARGET})")
 endif()
@@ -17,7 +17,9 @@ idf_component_register(
         "app/max_beat.c"
         "app/max_feed.c"
         "app/max_gesture.c"
+        "app/max_talk.c"
         "app/max_view.c"
+        "audio/max_audio.c"
         "board/board_max.c"
         "board/max_i2c.c"
         "display/max_display.c"
@@ -25,6 +27,9 @@ idf_component_register(
         "display/max_touch.c"
         "display/max_turn.c"
         "display/max_turn_ppa.c"
+        "${PRO_MAIN}/audio/pro_recorder.c"
+        "${PRO_MAIN}/audio/pro_voice.c"
+        "${PRO_MAIN}/audio/voice_buffer.c"
         "${PRO_MAIN}/cable/cable_features.c"
         "${PRO_MAIN}/cable/cable_frame.c"
         "${PRO_MAIN}/cable/cable_json_guard.c"
@@ -51,6 +56,7 @@ idf_component_register(
         "${PRO_MAIN}/sys/device_mac.c"
         "${PRO_MAIN}/sys/fw_update.c"
         "${PRO_MAIN}/sys/last_words.c"
+        "${PRO_MAIN}/sys/ram_telemetry.c"
     # The Pro's sources include their neighbours bare (cable_link.c's "last_words.h", pod_pet.c's "pets.h"), so their
     # folders are include folders too.
     INCLUDE_DIRS
@@ -63,9 +69,11 @@ idf_component_register(
         "${PRO_MAIN}/sys"
         "${PRO_MAIN}/cable"
         "${PRO_MAIN}/pod"
+    # esp_driver_i2s: esp_codec_dev takes it privately, so max_audio.c's driver/i2s_std.h resolves only through it.
     REQUIRES
         esp_driver_gpio
         esp_driver_i2c
+        esp_driver_i2s
         esp_driver_ppa
         esp_lcd
         esp_lcd_touch
