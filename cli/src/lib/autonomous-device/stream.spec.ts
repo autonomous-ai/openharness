@@ -52,7 +52,7 @@ describe('AgentStreams', () => {
     h.streams.ingest('agent', [{ type: 'turn_started', payload: { userMessage: 'hi' } }, text('Before subscribing. ')])
     const { subscriptionId } = h.streams.subscribe('dev', 'agent', 60, ALL)
     h.streams.ingest('agent', [toolStart, text('Hel'), text('lo ')])
-    expect(h.kinds()).toEqual(['stream.tool'])
+    expect(h.kinds()).toEqual(['stream.text', 'stream.tool'])
     vi.advanceTimersByTime(250)
     h.streams.ingest('agent', [toolEnd, { type: 'turn_ended', payload: {} }])
     expect(h.sent.map(s => [s.frame.kind, s.frame.payload])).toEqual([

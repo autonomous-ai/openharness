@@ -17,8 +17,8 @@ import type { AutonomousDeviceFrame } from './service.js'
  * each flush the turn's text so far is masked whole and sent up to its last white space, and never from a
  * `-----BEGIN` on its unfinished last line (a private key's mask starts at those words once the line is
  * whole). So the last unfinished word, or the part a later match may still change, waits until white space
- * follows it or the turn ends, a BEGIN line until its newline, and nothing longer than the turn. A tool's start sends
- * that word when it ends in punctuation; any other word, the text after the tool may still finish into a key.
+ * follows it or the turn ends, a BEGIN line until its newline, and nothing longer than the turn. A tool's start ends
+ * the block of text before it: a break follows that block, so all of it goes out before the tool card.
  */
 export type StreamKind = 'tool' | 'text' | 'final'
 export type StreamEndReason = 'expired' | 'unsubscribed' | 'replaced'
@@ -42,6 +42,16 @@ const WINDOW_BEHIND_BYTES = 1024
  * here: the rest of that turn streams no text, and its final still comes.
  */
 const WINDOW_CAP_BYTES = 2 * WINDOW_MAX_BYTES
+/**
+ * A delta goes into the window this many UTF-16 units at a time (a unit is at most 3 bytes): one block longer than the
+ * window's cap is flushed as it goes in, so the window can slide instead of stopping.
+ */
+const PIECE_UNITS = TEXT_FLUSH_BYTES / 4
+/**
+ * Written after a block of text a tool's start ended: a key ending that block never runs on into the next block's first
+ * word, where no shape would match it any more.
+ */
+const BLOCK_BREAK = '\n\n'
 const MASK = '[secret]'
 
 export interface AgentStreamsOptions {
@@ -62,8 +72,12 @@ interface Subscription {
   queued: number; flush: ReturnType<typeof setTimeout> | undefined
 }
 
-/** The open turn's answer text for the live stream, from the white space its window last slid to. */
-interface LiveText { raw: string; bytes: number; masked: string | undefined; slideAt: number; cut: boolean }
+/**
+ * The open turn's answer text for the live stream, from the white space its window last slid to. [open]: text was
+ * written since the last tool's start. [unseen]: the turn's start was not seen (the service started mid-turn), so its
+ * first word may be the end of a key.
+ */
+interface LiveText { raw: string; bytes: number; masked: string | undefined; slideAt: number; cut: boolean; open: boolean; unseen: boolean }
 
 /** The index of the last white space in [text], or -1. */
 const lastSpace = (text: string): number => text.search(/\s\S*$/)
@@ -78,12 +92,20 @@ function settled(masked: string): string {
   return head.slice(0, lastSpace(head) + 1)
 }
 
-/** At a tool's start: the settled part, and the last word too when it ends in punctuation, as no key goes on from it. */
-function beforeTool(masked: string): string {
-  const head = settled(masked)
-  return /^\S*[.,;:!?)\]"'`]$/.test(masked.slice(head.length)) ? masked : head
-}
 const whole = (masked: string): string => masked
+
+/** [text] in pieces of at most PIECE_UNITS, never between the two halves of a surrogate pair. */
+function pieces(text: string): string[] {
+  if (text.length <= PIECE_UNITS) return [text]
+  const out: string[] = []
+  for (let at = 0; at < text.length;) {
+    let end = Math.min(text.length, at + PIECE_UNITS)
+    if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--
+    out.push(text.slice(at, end))
+    at = end
+  }
+  return out
+}
 
 /** Cut to at most `max` UTF-8 bytes without splitting a code point. */
 function clip(text: string, max: number): { text: string; truncated: boolean } {
@@ -157,16 +179,17 @@ export class AgentStreams {
     for (const e of events) {
       if (e.type === 'turn_started') {
         this.turnText.set(agentId, '')
-        this.startLive(agentId)
+        this.startLive(agentId, false)
       } else if (e.type === 'text_delta') {
-        const kept = (this.turnText.get(agentId) ?? '') + e.payload.content
-        // Past the cap the final is already truncated; keep the head, stop growing.
-        this.turnText.set(agentId, Buffer.byteLength(kept) > FINAL_MAX_BYTES + 4 ? clip(kept, FINAL_MAX_BYTES + 4).text : kept)
-        this.append(agentId, e.payload.content)
-        for (const sub of this.watching(agentId, 'text')) this.queueText(sub, e.payload.content)
+        this.write(agentId, e.payload.content)
       } else if (e.type === 'tool_start') {
+        const live = this.live.get(agentId)
+        if (live?.open) {
+          this.write(agentId, BLOCK_BREAK)
+          live.open = false
+        }
         for (const sub of this.watching(agentId, 'tool')) {
-          this.flushText(sub, beforeTool)
+          this.flushText(sub)
           this.send(sub, 'stream.tool', { phase: 'start', toolUseId: e.payload.id, tool: e.payload.tool, input: toolInput(e.payload.input) })
         }
       } else if (e.type === 'tool_end') {
@@ -178,9 +201,11 @@ export class AgentStreams {
       } else if (e.type === 'turn_ended') {
         const kept = this.turnText.get(agentId) ?? ''
         this.turnText.delete(agentId)
-        // Past the cap the kept head may end in part of a key no shape matches any more: its last run is dropped.
+        // Past the cap the kept head may end in part of a key no shape matches any more: its last run is dropped. So is
+        // the first run of a turn whose start was not seen.
         const cut = Buffer.byteLength(kept) > FINAL_MAX_BYTES
-        const final = clip((cut ? maskCut(kept.trim(), { tail: true }) : maskSecrets(kept.trim())).text, FINAL_MAX_BYTES)
+        const unseen = this.live.get(agentId)?.unseen ?? false
+        const final = clip(maskCut(kept.trim(), { head: unseen, tail: cut }).text, FINAL_MAX_BYTES)
         // The end sends the rest, masked whole. An aborted turn was cut, maybe mid-key: only what a flush would send goes.
         for (const sub of this.watching(agentId)) this.flushText(sub, e.payload.aborted ? settled : whole)
         this.live.delete(agentId)
@@ -225,15 +250,29 @@ export class AgentStreams {
     this.mark(sub, live, ready)
     this.send(sub, 'stream.text', { text: ready.slice(from) })
   }
-  /** A new window for [agentId]'s turn: every subscription starts it with nothing sent. */
-  private startLive(agentId: string): LiveText {
-    const live: LiveText = { raw: '', bytes: 0, masked: '', slideAt: WINDOW_MAX_BYTES, cut: false }
+  /**
+   * A new window for [agentId]'s turn: every subscription starts it with nothing sent. Started by text, the turn's
+   * start went unseen: each sends from the next white space, as a subscription that joins mid-turn does.
+   */
+  private startLive(agentId: string, unseen: boolean): LiveText {
+    const live: LiveText = { raw: '', bytes: 0, masked: '', slideAt: WINDOW_MAX_BYTES, cut: false, open: false, unseen }
     this.live.set(agentId, live)
-    for (const sub of this.watching(agentId, 'text')) Object.assign(sub, { sent: '', upTo: 0, skip: false })
+    for (const sub of this.watching(agentId, 'text')) Object.assign(sub, { sent: '', upTo: 0, skip: unseen })
     return live
   }
+  /** Text of the open turn, kept for its final and put into the live window a piece at a time. */
+  private write(agentId: string, content: string): void {
+    const kept = (this.turnText.get(agentId) ?? '') + content
+    // Past the cap the final is already truncated; keep the head, stop growing.
+    this.turnText.set(agentId, Buffer.byteLength(kept) > FINAL_MAX_BYTES + 4 ? clip(kept, FINAL_MAX_BYTES + 4).text : kept)
+    for (const piece of pieces(content)) {
+      this.append(agentId, piece)
+      for (const sub of this.watching(agentId, 'text')) this.queueText(sub, piece)
+    }
+  }
   private append(agentId: string, content: string): void {
-    const live = this.live.get(agentId) ?? this.startLive(agentId)
+    const live = this.live.get(agentId) ?? this.startLive(agentId, true)
+    live.open = true
     const bytes = Buffer.byteLength(content)
     if (live.cut || live.bytes + bytes > WINDOW_CAP_BYTES) { live.cut = true; return }
     live.raw += content
