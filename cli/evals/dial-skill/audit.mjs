@@ -13,7 +13,7 @@ import { AUDIT_ROWS } from './lib/audit.ts';
 import { runAudit } from './lib/auditRun.ts';
 import { realClock } from './lib/climbClock.ts';
 import { climbSettings, readState } from './lib/climbFlows.ts';
-import { holdRunLock, LEDGER_FILE, LOCK_FILE } from './lib/climbLedger.ts';
+import { climbFiles, holdRunLock } from './lib/climbLedger.ts';
 import { claudeJudge } from './lib/judge.ts';
 import { loadScenarios } from './lib/scenarios.ts';
 
@@ -48,13 +48,14 @@ try {
 
 let exit = 2;
 try {
+  const files = climbFiles(import.meta.dirname);
   // One climb or audit at a time: they spend the same day's units.
-  const release = holdRunLock(LOCK_FILE);
+  const release = holdRunLock(files.lock);
   try {
     ({ exit } = await runAudit({ evalDir: import.meta.dirname, rows, capUsd, scenarios: loadScenarios(), ...settings }, {
       clock: realClock,
       judgeOf: (model, rubrics) => claudeJudge({ claudeBin: AGENT_CONFIG.claudeBin, env: sessionEnv(), timeoutMs: JUDGE_TIMEOUT_MS, model, rubrics }),
-      ledgerFile: LEDGER_FILE,
+      ledgerFile: files.ledger,
       log: (line) => console.log(line),
     }));
   } finally {
