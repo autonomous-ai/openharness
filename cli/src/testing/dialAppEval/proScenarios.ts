@@ -1,0 +1,108 @@
+/**
+ * The Pro's own regressions (docs/plans/2026-12-07-pro-app-eval-design.md; the plan's Task 14): what the Harness Pro got
+ * wrong and the round never could, so each runs on the Pro alone, in tier A, through its firmware built for the host. A
+ * function, as orcaScenarios is: it uses the catalog's builders.
+ *
+ * PR1 and PR1b are #4770's (2f76307636): the Home that says what to do when Harness is gone, and the still Home once it is
+ * linked. PR5 and PR5c are 18e2b7da5f's: a room follows the app the Mac brings to the front, but not over a recent touch.
+ *
+ * PR5b, Home that stays Home when another app comes to the front, has no world here yet: the daemon sends an app's first
+ * ring with a focus, which opens its room from Home, and tier A has no step that takes the Pro back to Home.
+ *
+ * PR2, Recent's swipe that stays in its app, is left to devices/harness-pro/firmware/test/test_pod_nav.c
+ * `nav_test_recent_swipe_stays_in_app` (#4770): in the app-filtered view the daemon sends the Pro only the shown app's
+ * ring and never follows an agent outside it, so the Pro never holds two apps' agents when a follow lands, and a Recent of
+ * one app cannot tell the old firmware from the fixed one. A world with Harness's own agents and an open window is a later
+ * item.
+ */
+import { FRONT_SETTLE_MS } from '../../cable/hosts/appFilter.js'
+import { claudeGhost, claudeSessions, counted, listed, orcaSession, orcaStarted, S, scenario } from './catalog.js'
+import type { Scenario, Step } from './types.js'
+
+/** Copy as the firmware's own (ph_overview.c): the hint a Home shows once a host has gone with no welcome. */
+const OPEN_HARNESS = 'Open Harness on your computer.'
+
+export function proScenarios(): Scenario[] {
+  const pro = { devices: ['pro'], tiers: ['a'] } as const satisfies Pick<Scenario, 'devices' | 'tiers'>
+  const pr5Sessions = [...claudeSessions(['a', 'b']), orcaSession('o1'), claudeGhost]
+  // Both apps' agents listed with the Claude app in front: the focus that comes with the Claude app's ring opens a's room.
+  const pr5Opening: Step[] = [
+    { kind: 'claude.write', sessions: ['a', 'b'] },
+    ...orcaStarted(['o1']),
+    ...listed('claude', ['a', 'b']),
+  ]
+  return [
+    scenario({
+      ...pro, id: 'PR1', app: 'claude', title: 'Harness stops: Home says to open it, and once it is back the Pro shows the agent again',
+      dims: ['P2'], sessions: [...claudeSessions(['a']), claudeGhost], world: { front: 'other' },
+      // The focus that comes with the Claude app's ring opens a's room, before the stop and after the start alike. The
+      // stop leaves the Pro on the not-linked Home, which keeps its shimmer and bar with the hint under them (#4770's
+      // design), so it has no steady check: PR1b's linked Home does.
+      steps: [
+        { kind: 'claude.write', sessions: ['a'] },
+        ...listed('claude', ['a']),
+        { label: 'stopped', kind: 'devices.stop' },
+        { kind: 'wait', ms: 21 * S },
+        { label: 'hint', kind: 'look' },
+        { kind: 'wait', ms: 2 * S },
+        { label: 'back', kind: 'devices.start' },
+        ...counted('claude', { claude: 1 }),
+      ],
+      checks: [
+        { id: 'hint', kind: 'text', dim: 'P2', shows: OPEN_HARNESS, at: 'hint' },
+        { id: 'room', kind: 'screen', dim: 'P2', view: 'agent', tabId: 'claude', after: 'back' },
+        { id: 'ring', kind: 'ring', dim: 'P2', page: 'claude', expect: ['a'], after: 'back' },
+      ],
+      probes: [{ id: 'ring', kind: 'ring', dim: 'P2', page: 'claude', expect: ['a', 'z'], after: 'back' }],
+    }),
+    scenario({
+      ...pro, id: 'PR1b', app: 'claude', title: 'Linked with no agent: Home holds still',
+      dims: ['P2'], sessions: [claudeGhost], world: { front: 'other' },
+      steps: [{ kind: 'wait', ms: 2 * S }, { label: 'quiet', kind: 'look' }],
+      checks: [
+        { id: 'home', kind: 'screen', dim: 'P2', view: 'tabs', at: 'quiet' },
+        { id: 'steady', kind: 'steady', dim: 'P2', ms: 2 * S, at: 'quiet' },
+      ],
+      probes: [{ id: 'ring', kind: 'ring', dim: 'P2', page: 'claude', expect: ['z'], at: 'quiet' }],
+    }),
+    scenario({
+      ...pro, id: 'PR5', app: 'orca', title: "Orca comes to the front while the Claude app's room is open: the room follows to Orca's agent",
+      dims: ['P1', 'D2'], sessions: pr5Sessions, world: { front: 'claude' },
+      // The person picks the Claude app on the Apps screen, back in a's room; then no touch for 4 s, so nothing holds the
+      // room where it is.
+      steps: [
+        ...pr5Opening,
+        { kind: 'pick', page: 'claude' },
+        { kind: 'wait', ms: 4 * S },
+        { label: 'orca', kind: 'front', app: 'orca' },
+        { kind: 'wait', ms: FRONT_SETTLE_MS + 1 * S },
+        { label: 'landed', kind: 'look' },
+      ],
+      checks: [
+        { id: 'room', kind: 'screen', dim: 'P1', tab: 'app', tabId: 'orca', at: 'landed' },
+        { id: 'focus', kind: 'focus', dim: 'D2', session: 'o1', after: 'orca' },
+      ],
+      probes: [{ id: 'focus', kind: 'focus', dim: 'D2', session: 'z', after: 'orca' }],
+    }),
+    scenario({
+      ...pro, id: 'PR5c', app: 'orca', title: "Orca comes to the front just after a swipe in the Claude app's room: the Pro does not follow it",
+      dims: ['D2'], sessions: pr5Sessions, world: { front: 'claude' },
+      // The person reads a's agent screen, then swipes to b. The front comes 500 ms after the swipe and the look 2 s later:
+      // all within POD_FOLLOW_QUIET_MS (4 s) of the touch, so Orca's ring opens no room. The daemon sends the Pro the
+      // shown app's ring alone, so b leaves it and the Pro shows the Apps screen, as before 18e2b7da5f (pod_glue.c
+      // follows_front_app keeps that behavior over a recent touch).
+      steps: [
+        ...pr5Opening,
+        { kind: 'pick', page: 'claude' },
+        { kind: 'wait', ms: 2 * S },
+        { label: 'touched', kind: 'swipe', session: 'b' },
+        { kind: 'wait', ms: 500 },
+        { label: 'orca', kind: 'front', app: 'orca' },
+        { kind: 'wait', ms: 2 * S },
+        { label: 'landed', kind: 'look' },
+      ],
+      checks: [{ id: 'apps', kind: 'screen', dim: 'D2', view: 'tabs', at: 'landed' }],
+      probes: [{ id: 'focus', kind: 'focus', dim: 'D2', session: 'z', after: 'orca' }],
+    }),
+  ]
+}

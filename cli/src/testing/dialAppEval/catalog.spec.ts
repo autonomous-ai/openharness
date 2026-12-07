@@ -440,9 +440,7 @@ describe('the catalog', () => {
   })
 
   it('every scenario has a probe, and each step kind but wait is used by a scenario whose probe can see it', () => {
-    // Tier A's Pro steps wait for their scenarios, the Pro's regressions (the plan's tasks 14 and 15), which give each its
-    // probe here.
-    const sees: Record<Exclude<StepKind, 'wait' | 'devices.stop' | 'devices.start' | 'look'>, CheckKind[]> = {
+    const sees: Record<Exclude<StepKind, 'wait'>, CheckKind[]> = {
       'claude.write': ['ring'], 'codex.write': ['ring'], quit: ['ring'], relaunch: ['ring'],
       unplug: ['ring', 'focus'], replug: ['ring', 'focus'], pick: ['ring'],
       hook: ['state', 'recap'],
@@ -455,13 +453,13 @@ describe('the catalog', () => {
       'iterm.tab': ['ring', 'open'], 'iterm.split': ['ring', 'open'], 'iterm.closeTab': ['ring'], 'iterm.select': ['focus'],
       'iterm.relaunch': ['ring', 'open'], 'tmux.detach': ['ring', 'open'], 'tmux.attach': ['ring', 'open'],
       'tmux.selectPane': ['focus'], 'herdr.focus': ['focus'], 'herdr.restart': ['ring'], 'devices.restart': ['ring', 'open'],
+      'devices.stop': ['ring'], 'devices.start': ['ring'], look: ['ring', 'focus'],
     }
     for (const s of ALL) expect(s.probes.length, s.id).toBeGreaterThan(0)
     // A stroke is left out: V11 and V13 alone stroke, and neither has a scroll probe that is caught. V11's row is filed
     // under Terminal (the spec's Expected to fail at baseline), so tier A sees no frame, command or stream line between
     // its stroke and the window's close, and V13 has no stream.
-    for (const kind of STEP_KINDS.filter((k) => k !== 'wait' && k !== 'stroke' && k !== 'devices.stop' && k !== 'devices.start'
-      && k !== 'look')) {
+    for (const kind of STEP_KINDS.filter((k) => k !== 'wait' && k !== 'stroke')) {
       const seenBy = ALL.filter((s) => s.steps.some((step) => step.kind === kind) && s.probes.some((p) => sees[kind].includes(p.kind)))
       expect(seenBy.length, kind).toBeGreaterThan(0)
     }

@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest'
+import { MAIN } from './catalog.js'
+import { proScenarios } from './proScenarios.js'
+import type { CheckKind, Dimension, Scenario } from './types.js'
+
+const PRO = proScenarios()
+const byId = (id: string): Scenario => PRO.find((s) => s.id === id)!
+
+describe("the Pro's own regressions", () => {
+  it('are PR1, PR1b, PR5 and PR5c, each in the main set, none held out', () => {
+    expect(PRO.map((s) => s.id)).toEqual(['PR1', 'PR1b', 'PR5', 'PR5c'])
+    for (const s of PRO) expect(MAIN.filter((m) => m.id === s.id), s.id).toHaveLength(1)
+    expect(PRO.every((s) => !s.heldOut)).toBe(true)
+  })
+
+  it("each runs on the Pro alone, in tier A, on every platform, Linux's among them", () => {
+    for (const s of PRO) expect([s.devices, s.tiers, s.platforms], s.id).toEqual([['pro'], ['a'], ['darwin', 'win32', 'linux']])
+  })
+
+  it("each one's app, dims and check kinds", () => {
+    const want: Record<string, [Scenario['app'], Dimension[], CheckKind[]]> = {
+      PR1: ['claude', ['P2'], ['text', 'screen', 'ring']],
+      PR1b: ['claude', ['P2'], ['screen', 'steady']],
+      PR5: ['orca', ['P1', 'D2'], ['screen', 'focus']],
+      PR5c: ['orca', ['D2'], ['screen']],
+    }
+    for (const s of PRO) expect([s.app, s.dims, s.checks.map((c) => c.kind)], s.id).toEqual(want[s.id])
+  })
+
+  it('PR1 shows the hint as the firmware words it, has no steady check and no iTerm2 session', () => {
+    const pr1 = byId('PR1')
+    expect(pr1.checks.find((c) => c.kind === 'text')).toMatchObject({ shows: 'Open Harness on your computer.', at: 'hint' })
+    expect(pr1.checks.some((c) => c.kind === 'steady')).toBe(false)
+    expect(pr1.sessions.some((d) => d.app === 'iterm')).toBe(false)
+  })
+
+  it('PR1 stops the devices, looks past the hint delay, then starts them and waits for the Apps list to count claude', () => {
+    expect(byId('PR1').steps.filter((s) => s.label !== undefined || s.kind === 'wait').map((s) => s.label ?? s.kind)).toEqual(
+      ['wait', 'wait', 'stopped', 'wait', 'hint', 'wait', 'back', 'wait', 'wait'])
+    expect(byId('PR1').steps.find((s) => s.kind === 'wait' && s.until?.kind === 'apps'))
+      .toMatchObject({ until: { kind: 'apps', shown: 'claude', counts: { claude: 1 } } })
+  })
+
+  it("PR5 and PR5c pick the Claude app's room, with it in front, before Orca comes to the front", () => {
+    for (const id of ['PR5', 'PR5c']) {
+      const s = byId(id)
+      expect(s.world, id).toEqual({ front: 'claude' })
+      const pick = s.steps.findIndex((step) => step.kind === 'pick' && step.page === 'claude')
+      expect(pick, id).toBeGreaterThanOrEqual(0)
+      expect(s.steps.findIndex((step) => step.kind === 'front' && step.app === 'orca'), id).toBeGreaterThan(pick)
+    }
+  })
+
+  it("PR5c's front and its look come within 4 s of the swipe", () => {
+    const steps = byId('PR5c').steps
+    const from = steps.findIndex((s) => s.label === 'touched')
+    const to = steps.findIndex((s) => s.label === 'landed')
+    const ms = steps.slice(from, to).reduce((sum, s) => sum + (s.kind === 'wait' ? s.ms : 0), 0)
+    expect(ms).toBeLessThan(4_000)
+  })
+})
