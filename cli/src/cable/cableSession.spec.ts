@@ -7469,6 +7469,125 @@ describe("a notice card after its agent's turn start", () => {
   })
 })
 
+// The round dial was told a failed turn once, as turn.error: one that failed while it was unplugged, or before it booted,
+// never showed on it. The drawer each attach sends carries it now, as the round's firmware reads `failed` on a row.
+describe('a failed turn in the drawer an attach sends', () => {
+  const ROUND = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '1.0.0', questionTier: 'v1' }
+  const POD = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.16', ...PRO }
+  const FAILED = [{ agentId: 'a1', text: 'Build failed' }]
+  const failedRow = { agentId: 'a1', name: 'Fix login screen', machine: '', summary: 'Build failed', question: false, failed: true }
+  const news = (agentId: string, text: string): UnreadNotification => ({ agentId, machineId: 'mac-local', question: false, text })
+  const drawers = (port: LoopbackPort) => port.sent.filter((m) => m.t === 'notif.replace')
+  /** The frames that ring or wake the round dial. */
+  const rings = (port: LoopbackPort) => port.sent.filter((m) => ['turn.error', 'summary', 'question'].includes(m.t as string))
+  const settled = async () => { for (let i = 0; i < 12; i++) await settle() }
+
+  async function attached(hello: Record<string, unknown>, over: Partial<CableHost> = {}) {
+    const { session, port } = await connect(makeHost({ failedRows: () => FAILED, ...over }))
+    port.say(hello)
+    await settled()
+    return { session, port }
+  }
+
+  it('gives the round dial a row of its own for an agent with no news row', async () => {
+    const { session, port } = await attached(ROUND)
+    try {
+      expect(drawers(port)).toEqual([{ t: 'notif.replace', items: [failedRow] }])
+    } finally { await session.stop() }
+  })
+
+  // An outside agent's failure carries no words, and the round dial draws a news row of no summary as done.
+  it("words the round dial's own row of a failure with no text as the round's empty turn.error", async () => {
+    const { session, port } = await attached(ROUND, { failedRows: () => [{ agentId: 'a1', text: '' }] })
+    try {
+      expect(drawers(port)).toEqual([{ t: 'notif.replace', items: [{ ...failedRow, summary: 'The turn failed' }] }])
+    } finally { await session.stop() }
+  })
+
+  it("marks the round dial's news row of that agent failed, in the window's words", async () => {
+    const { session, port } = await attached(ROUND, { listUnread: () => [news('a1', 'The login build broke on CI.')] })
+    try {
+      expect(drawers(port)).toEqual([{ t: 'notif.replace', items: [{ ...failedRow, summary: 'The login build broke on CI.' }] }])
+    } finally { await session.stop() }
+  })
+
+  it("puts the round dial's failed row after the questions, before the other news", async () => {
+    const { session, port } = await attached(ROUND, { listUnread: () => [
+      news('a3', 'Shipped the release notes today.'), { agentId: 'a2', machineId: 'mac-local', question: true, text: 'Ship it?' }] })
+    try {
+      expect((drawers(port)[0].items as Array<{ agentId: string }>).map((row) => row.agentId)).toEqual(['a2', 'a1', 'a3'])
+    } finally { await session.stop() }
+  })
+
+  // A row of few words waits for its agent's history, a cloud round trip for another machine's: a turn that started or a
+  // tap meanwhile ended the failure, and the drawer sent after it must not bring the failure back.
+  it('leaves out a failure that ended while the drawer read its history', async () => {
+    let finish!: (value: Array<{ recap: string; text: string }>) => void
+    const history = new Promise<Array<{ recap: string; text: string }>>((resolve) => { finish = resolve })
+    let held = false
+    let failures = [{ agentId: 'a1', text: 'Build failed' }, { agentId: 'a2', text: 'Tests failed' }]
+    const { session, port } = await attached(ROUND, { failedRows: () => failures, recentSummaries: async () => held ? history : [] })
+    try {
+      held = true
+      const drawer = session.replaceNotifications([news('a1', 'done')])
+      failures = []
+      finish([{ recap: 'The login build broke on CI.', text: 'The login build broke on CI.' }])
+      await drawer
+      expect((drawers(port).at(-1)!.items as Array<Record<string, unknown>>).map((row) => [row.agentId, row.failed])).toEqual([['a1', undefined]])
+    } finally { await session.stop() }
+  })
+
+  // A dial says what it is in its hello: a drawer sent before it, as a window's list changed while the dial booted, would
+  // have given a Pro the failed rows too.
+  it('gives a dial that has not said hello no failed row', async () => {
+    const { session, port } = await connect(makeHost({ failedRows: () => FAILED, listUnread: () => [news('a3', 'Shipped the release notes today.')] }))
+    try {
+      await session.replaceNotifications()
+      expect((drawers(port)[0].items as Array<Record<string, unknown>>).map((row) => [row.agentId, row.failed])).toEqual([['a3', undefined]])
+    } finally { await session.stop() }
+  })
+
+  it('gives a Pro no failed field and no row of its own', async () => {
+    const quiet = await attached(POD)
+    try {
+      expect(drawers(quiet.port)).toEqual([{ t: 'notif.replace', items: [] }])
+    } finally { await quiet.session.stop() }
+    const listed = await attached(POD, { listUnread: () => [news('a1', 'The login build broke on CI.')] })
+    try {
+      const { failed: _failed, ...row } = failedRow
+      expect(drawers(listed.port)).toEqual([{ t: 'notif.replace', items: [{ ...row, summary: 'The login build broke on CI.' }] }])
+    } finally { await listed.session.stop() }
+  })
+
+  // The drawer neither rings nor wakes the round dial (ui_notif_replace): a replug must not tell the failure as a new one.
+  it('tells the round dial again at its replug in the drawer alone, with no ring', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    const ports: LoopbackPort[] = []
+    const session = new CableSession(makeHost({ failedRows: () => FAILED }), tmpLog(), async (onData, onClosed) => {
+      const next = new LoopbackPort(onData, onClosed)
+      ports.push(next)
+      return next
+    })
+    session.start()
+    try {
+      await vi.advanceTimersByTimeAsync(0)
+      ports[0].say(ROUND)
+      await vi.advanceTimersByTimeAsync(0)
+      await ports[0].close('unplugged')
+      // The tick reopens a port 2 s after it last opened one.
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(ports).toHaveLength(2)
+      ports[1].say(ROUND)
+      await vi.advanceTimersByTimeAsync(0)
+      for (const port of ports) {
+        expect(drawers(port)).toEqual([{ t: 'notif.replace', items: [failedRow] }])
+        expect(rings(port)).toEqual([])
+      }
+    } finally { await session.stop() }
+  })
+})
+
 // A quiet prompt of Clarify's turn takes the one place its agent has on a dial (Diego, 2026-12-01): an older round dial may
 // have the card behind it open, and that card's own close is dropped from then on.
 describe("a held question that takes another's place", () => {

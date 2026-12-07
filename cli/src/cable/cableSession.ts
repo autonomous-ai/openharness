@@ -630,6 +630,9 @@ export interface CableHost {
   /** What the window still has unread, newest first — replayed to a dial that has just attached. With `needs` (a dial
    *  that says it), without the cards and the waits, which are its Needs you rows. */
   listUnread(opts?: { needs?: boolean }): UnreadNotification[]
+  /** The agents whose last turn failed and that the person has not opened since, newest first, with the words it failed
+   *  in. A round dial's drawer marks or adds their rows. Absent: none. */
+  failedRows?(): Array<{ agentId: string; text: string }>
   /** The Needs you rows, oldest first, read for a dial that says `needs` alone. Absent: no dial is sent any. */
   needRows?(): NeedRow[]
   /**
@@ -4113,7 +4116,8 @@ export class CableSession {
     const replay = { seen: new Set<string>() }
     this.notificationReplay = replay
     const link = this.link
-    const rows = await Promise.all(items.filter((item) => dialKeepsId(item.agentId)).slice(0, 8).map(async (item) => {
+    const kept = items.filter((item) => dialKeepsId(item.agentId)).slice(0, 8)
+    const rows = await Promise.all(kept.map(async (item) => {
       const who = this.whoIs(item.agentId)
       // A QUESTION BRINGS ITS OWN WORDS; a finished turn takes the recap this daemon summarised. The
       // dial cannot supply either after a reboot, and a row with neither renders as the word its type
@@ -4131,10 +4135,28 @@ export class CableSession {
     if (this.notificationReplay !== replay) return
     this.notificationReplay = undefined
     if (this.link !== link || this.stopped) return
+    // The round dial is rung a failed turn once, as turn.error, and its drawer goes with its RAM: one that failed while it
+    // was unplugged never showed on it. Its drawer carries them, `failed` on the row (ui_notif_replace, which neither
+    // rings nor wakes it). A Pro or Max is told nothing of it, nor a dial that has not said hello yet, which may be one.
+    // Read after the history: a turn that started or a tap while it was read ended the failure, and a drawer read before
+    // it brought the failure back after its turn.started.
+    const round = this.greetedMac !== null && !this.swarmMembers
+    const failed = new Map((round ? this.host.failedRows?.() ?? [] : []).map(({ agentId, text }) => [agentId, text] as const))
     // Reading clears the notice, not the underlying question. Versioned clears
     // cannot eat a newer turn whose history happened to take longer to load.
-    const listed = rows.filter(row =>
-      (row.question || !replay.seen.has(row.agentId)) && !replay.seen.has(`${row.agentId}\0${row.readToken}`))
+    const unseen = (row: { agentId: string; question: boolean; readToken?: string }): boolean =>
+      (row.question || !replay.seen.has(row.agentId)) && !replay.seen.has(`${row.agentId}\0${row.readToken}`)
+    const listed = rows.filter(unseen).map((row) => !row.question && failed.has(row.agentId) ? { ...row, failed: true } : row)
+    // A failed agent the window lists no row of gets one of its own; a row of the window's, a question too, stays its one.
+    const named = new Set(kept.map((item) => item.agentId))
+    const added = [...failed].filter(([agentId]) => !named.has(agentId) && dialKeepsId(agentId)).slice(0, 8)
+      .map(([agentId, text]) => {
+        const { name, machine } = this.whoIs(agentId)
+        // An outside agent's failure carries no words, and the round draws a news row of no summary as done: it gets
+        // the words the round itself shows for a turn.error with none (ui_turn_error).
+        const summary = text.trim() ? noticeSummary(text) : 'The turn failed'
+        return { agentId, name, machine, summary, question: false, failed: true }
+      }).filter(unseen)
     // The dial keeps a question as a row of this drawer, and the drawer replaces them all. A live dial was asked its
     // questions already: one the window's list leaves out (its mark turned into news, the person looked, the eight-row
     // cap) goes back on it as a row, first, in place of that agent's news (2026-11-18). An ask would beep and wake it
@@ -4145,13 +4167,15 @@ export class CableSession {
       : this.owedQuestions().filter(({ agentId, id }) => !carried.has(agentId) && this.dialKeeps(agentId, id) && !this.isRow(id))
     const back = new Set(open.map(({ agentId }) => agentId))
     const rest = listed.filter((row) => !back.has(row.agentId))
-    // Questions before news within the eight: a question cut for a news row was asked again, a beep, at every change.
+    // Questions before news within the eight: a question cut for a news row was asked again, a beep, at every change. A
+    // failed turn's own row goes before the window's news, as a failure rings where a finished turn may not.
     const eight = [
       ...open.map(({ agentId, questions }) => {
         const { name, machine } = this.whoIs(agentId)
         return { agentId, name, machine, summary: noticeSummary(questions[0].q), question: true }
       }),
       ...rest.filter((row) => row.question),
+      ...added.filter((row) => !back.has(row.agentId)),
       ...rest.filter((row) => !row.question),
     ].slice(0, 8)
     const drawer = fitDrawer(eight)

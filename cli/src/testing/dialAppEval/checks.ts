@@ -843,11 +843,24 @@ function stateParts(check: CheckOf<'state'>, world: World, w: Window | undefined
   // never changes still says what the driver saw.
   const all: Array<{ at: number; agentId: string; state: string }> = []
   const questions = new Map<string, Set<string>>()
+  const openOf = (agentId: string): Set<string> => {
+    let open = questions.get(agentId)
+    if (!open) questions.set(agentId, open = new Set())
+    return open
+  }
   for (const { at, message } of world.seen.frames) {
+    // A turn that failed while the round was unplugged is told by the drawer its attach sends, the agent's row marked
+    // `failed` (cableSession.ts replaceNotifications), and ends that turn as its turn.error would.
+    if (message.t === 'notif.replace' && Array.isArray(message.items)) {
+      for (const row of message.items as Array<{ agentId?: unknown; failed?: unknown }>) {
+        if (typeof row.agentId !== 'string' || row.failed !== true) continue
+        openOf(row.agentId).clear()
+        all.push({ at, agentId: row.agentId, state: 'failed' })
+      }
+      continue
+    }
     if (typeof message.agentId !== 'string') continue
-    let open = questions.get(message.agentId)
-    if (!open) questions.set(message.agentId, open = new Set())
-    const next = stateAfter(message, open)
+    const next = stateAfter(message, openOf(message.agentId))
     if (next !== undefined) all.push({ at, agentId: message.agentId, state: next })
   }
   const changes = all.filter((c) => c.agentId === id)

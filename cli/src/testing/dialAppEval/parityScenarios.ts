@@ -3,7 +3,7 @@
  * "The six regression scenarios"; docs/plans/2026-12-07-pro-app-eval-plan.md, Task 15): PR3, PR4 and PR6, PR7 from
  * the Harness Max's review (a library row's `idle` over Done), and PR8 and PR8b, a failed turn (the Pro's model read
  * a library row's `failed` as idle), and PR9, a recap lost on the Pro's link (#4798). Tier A alone, as tier B is the
- * next item's, on the round and the Pro but PR8b, and on every platform: none uses tmux, herdr or iTerm2. A function, as
+ * next item's, on the round and the Pro, and on every platform: none uses tmux, herdr or iTerm2. A function, as
  * orcaScenarios.ts: it uses the catalog's builders, so it is called once the catalog has them.
  */
 import { claudeGhost, claudeSessions, listed, orcaGhost, orcaOpening, orcaSession, orcaStarted, S, scenario, titleOf } from './catalog.js'
@@ -163,13 +163,11 @@ export function parityScenarios(): Scenario[] {
       ],
       probes: [{ id: 'failed', kind: 'state', dim: 'D4', session: 'z', state: 'failed', after: 'failed' }],
     }),
-    // The Pro alone. The round cannot hold a failure across a replug: it is sent no agent's state (an `agent` frame has
-    // none, and it is never sent the library), its turn.error is never sent again, and the drawer rows it is sent after a
-    // replug never carry `failed` (cableSession.ts replaceNotifications), which only a Harness window's unread list fills.
-    // That is a follow-up in the backlog.
+    // On both devices. Neither hears the turn.error: the Pro is told by the library's row of h1, `failed`, and the round by
+    // the drawer its attach sends after the replug, h1's row marked `failed` (cableSession.ts replaceNotifications).
     scenario({
-      id: 'PR8b', app: 'claude', tiers: ['a'], devices: ['pro'],
-      title: 'A Harness agent whose turn fails while the Pro is unplugged shows it failed once the Pro is plugged in again',
+      id: 'PR8b', app: 'claude', tiers: ['a'],
+      title: 'A Harness agent whose turn fails while the dial is unplugged shows it failed once the dial is plugged in again',
       dims: ['D4'], sessions: [harnessAgent('h1'), { ...harnessAgent('z'), ghost: true }], world: { front: 'other' },
       steps: [
         ...listed('harness', ['h1']),
@@ -179,21 +177,23 @@ export function parityScenarios(): Scenario[] {
         { kind: 'wait', ms: 2 * S },
         { kind: 'unplug' },
         { kind: 'wait', ms: 1 * S },
-        // The Pro hears no turn.error: only the library's row of h1, `failed`, tells it after the replug.
+        // Neither dial hears the turn.error: only what it is sent after the replug tells it.
         { kind: 'harness.turn', session: 'h1', event: 'error' },
         { kind: 'wait', ms: 2 * S },
-        { kind: 'replug' },
+        { label: 'replugged', kind: 'replug' },
         ...listed('harness', ['h1']),
-        // A replug inside the Pro's 15 s hold keeps its ring but relinks (pro_cable.c session_up, pro_app_relink): its next
-        // tick asks for the library again, with h1's row `failed`, rather than at its own sweep up to 30 s later
-        // (pod_glue.h POD_SWEEP_MS).
+        // The round's attach sends its drawer right after the ring. A replug inside the Pro's 15 s hold keeps its ring but
+        // relinks (pro_cable.c session_up, pro_app_relink): its next tick asks for the library again, with h1's row
+        // `failed`, rather than at its own sweep up to 30 s later (pod_glue.h POD_SWEEP_MS).
         { kind: 'wait', ms: 5 * S },
         { label: 'settled', kind: 'look' },
         { kind: 'wait', ms: 1 * S },
       ],
-      // The Pro's model read the library's `failed` as idle and left its flag down (pod_model.c state_of_status).
+      // The Pro's model read the library's `failed` as idle and left its flag down (pod_model.c state_of_status); the
+      // round's drawer carried no `failed` at all.
       checks: [{ id: 'failed', kind: 'state', dim: 'D4', session: 'h1', state: 'failed', after: 'settled' }],
-      probes: [{ id: 'failed', kind: 'state', dim: 'D4', session: 'z', state: 'failed', after: 'settled' }],
+      // From the replug: the round's drawer lands before the look, and the probe's evidence is the changes in its window.
+      probes: [{ id: 'failed', kind: 'state', dim: 'D4', session: 'z', state: 'failed', after: 'replugged' }],
     }),
     // The Pro's USB link loses bytes. A lost restore summary left the Pro showing "z z z" for that agent until it came
     // back to the ring or the cable was replugged (#4771); since #4798 the Pro names the seqs a gap skipped in its

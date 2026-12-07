@@ -437,6 +437,19 @@ describe('state', () => {
     expect(scores(failed([frame(800, { t: 'turn.done', agentId: id(A) })])).shown).toBe(0)
   })
 
+  // A turn that failed while the round was unplugged: the drawer its attach sends marks the agent's row failed.
+  it("failed is also a drawer row marked failed, the round's after a replug; an unmarked row is no news", () => {
+    const failed = (frames: Seen['frames']): CheckResult[] => run(state('failed'), s, seen(s, [50, 500], { frames: [...ring, ...frames] }))
+    const drawer = (at: number, marked: boolean) => frame(at, { t: 'notif.replace', items: [
+      { agentId: id(B), name: B.title, machine: '', summary: 'Shipped.', question: false },
+      { agentId: id(A), name: A.title, machine: '', summary: 'Build failed', question: false, ...(marked ? { failed: true } : {}) }] })
+    const results = failed([frame(800, { t: 'turn.started', agentId: id(A), text: '' }), drawer(3_100, true)])
+    expect(scores(results)).toEqual({ shown: 1, latency: 0.5 })
+    expect(results[0]!.evidence).toEqual(['a working at 800', 'a failed at 3100', 'a shown failed at 3100'])
+    expect(scores(failed([drawer(3_100, false)])).shown).toBe(0)
+    expect(scores(run(state('idle', 'b'), s, seen(s, [50, 500], { frames: [...ring, drawer(3_100, true)] }))).shown).toBe(1)
+  })
+
   it('a question\'s close puts the row back to working', () => {
     const frames = [...ring, frame(600, { t: 'question', agentId: id(A), id: 'q' }), frame(700, { t: 'question.close', agentId: id(A), id: 'q' })]
     const s2 = scenario([write, { kind: 'hook', session: 'a', event: 'needs-input', label: 'go' }])
