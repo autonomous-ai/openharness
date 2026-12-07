@@ -2417,16 +2417,20 @@ static void notify_never_over_talk(void) {
     pod_ui_talk_over(&U, now);
     now = 8000; render();
     CHECK(banner() == NULL);
-    // No cable: no toast.
+    // No cable: no toast. The drop closed the room (Home has none, the entry waits in Notices), and a room opened while
+    // unlinked (a card's Open, say) has none either; the link back shows it there.
     notif_room();
     now = 6000;
     pro_app_summary("a3", "t", "x", NULL, false, POD_TIER_ALERT);
     pro_app_link(false, NULL);
     render();
-    CHECK(banner() == NULL);
+    CHECK(banner() == NULL && top() == POD_V_TABS && U.model.unread_count == 1);
+    pod_ui_focus(&U, "a1", now);
+    render();
+    CHECK(top() == POD_V_AGENT && banner() == NULL);
     pro_app_link(true, "mac");
     render();
-    CHECK(banner() == NULL && top() == POD_V_TABS && U.model.unread_count == 1);   // the drop closed the room: Home has no toast, the entry waits in Notices
+    CHECK(top() == POD_V_AGENT && banner() != NULL);
 }
 
 // A tap on the Notices row of an agent (the rows are told apart by the id their hit carries).

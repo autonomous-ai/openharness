@@ -938,6 +938,24 @@ static void start_never_yanks(void) {
     feed_roster();
     model_changed();
     CHECK(starts == 1 && U.nav.depth == 1);
+    // A drop on Home, then a room opened while unlinked (Notices): the next link's swarms end the start there; Home
+    // afterwards and a later feed do not start.
+    feed_pets();
+    starts = 0;
+    pod_ui_link(&U, true);
+    feed_roster(); feed_swarms(2);
+    model_changed();
+    act(POD_A_TABS, 0);
+    pod_ui_link(&U, false);
+    act(POD_A_INBOX, 0);
+    pod_ui_link(&U, true);
+    feed_swarms(2);
+    model_changed();
+    CHECK(starts == 1 && top()->view == POD_V_INBOX && U.started);
+    act(POD_A_BACK, 1);
+    feed_swarms(2);
+    model_changed();
+    CHECK(starts == 1 && U.nav.depth == 1);
     // A touch on Home before the model arrives (a tap on nothing) also ends it.
     feed_pets();
     starts = 0;
@@ -2241,6 +2259,9 @@ static void wake_edges(void) {
     CHECK(pod_ui_wake_ms(&U, 10000) == 500);    // a waiting row: the 2 s quiet's end
     pod_ui_link(&U, false);
     CHECK(top()->view == POD_V_TABS && pod_ui_wake_ms(&U, 10000) <= POD_PH_ANIM_MS);   // Notices closed: the first screen's own beat
+    act(POD_A_INBOX, 0);
+    CHECK(pod_ui_wake_ms(&U, 10000) > 500);     // Notices again, unlinked: a row that may not take the screen anyway, no edge
+    act(POD_A_BACK, 1);
     pod_ui_link(&U, true);
     CHECK(pod_ui_needs_take(&U, 10500));
     CHECK(pod_ui_wake_ms(&U, 10800) == 400);    // the dead time's end
