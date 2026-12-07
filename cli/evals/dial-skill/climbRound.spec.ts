@@ -1,0 +1,455 @@
+/** The climb's round driver (lib/climbRound.ts), on a temp world: a climb state over 4 train and 2 val of flow/'s
+ *  cases, a fake runner that writes ok rows with planted scores, a fake proposer and a fake clock that jumps when it
+ *  sleeps. No model is called. */
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { Clock } from './lib/climbClock.js'
+import { type ClimbRecord, initFlow, readState } from './lib/climbFlows.js'
+import { numberOf } from './lib/climbKeep.js'
+import { reserve, usedOn } from './lib/climbLedger.js'
+import { execCapOf, type Pass } from './lib/climbPlan.js'
+import type { Proposal } from './lib/climbPropose.js'
+import { rowsOf } from './lib/climbRows.js'
+import { climb, type ClimbDeps, SCREEN_REPS, VAL_REPS, WAITING_FOR_AUDIT } from './lib/climbRound.js'
+import { caseId, loadScenarios } from './lib/scenarios.js'
+
+type Engine = 'claude' | 'codex'
+
+const HERE = import.meta.dirname
+// 3 need cases and a no-need one; val is a need case and a no-need one.
+const TRAIN = ['add-version-flag', 'api-key-missing', 'backoff-wait', 'board-unplugged']
+const VAL = ['commit-new-branch', 'deploy-2fa-code']
+const SCENARIOS = loadScenarios().filter((s) => TRAIN.includes(s.id) || VAL.includes(s.id))
+const OPUS = 'claude-opus-5-5'
+const usdOf = (tokens: number) => (tokens * 20) / 1e6 // Opus output tokens
+
+// Vietnam time is UTC+7.
+const SATURDAY = '2026-12-12T03:00:00.000Z' // Saturday 10:00
+const FRIDAY_20 = '2026-12-11T13:00:00.000Z' // Friday 20:00
+const TUESDAY_10 = '2026-12-08T03:00:00.000Z' // Tuesday 10:00
+const TUESDAY_02 = '2026-12-07T19:00:00.000Z' // Tuesday 02:00, in Monday's quota
+const TUESDAY_07 = '2026-12-08T00:00:00.000Z'
+const TUESDAY_18 = '2026-12-08T11:00:00.000Z'
+
+interface World { root: string; flow: string; outer: string; val: string; ledger: string; engine: Engine }
+
+const roots: string[] = []
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
+
+const skill = (body: string) => `---\nname: dial\ndescription: ${JSON.stringify(`Ring the dial: ${body}.`)}\n---\n${body}\n`
+
+/** The temp root stands for cli/: the climb flow and its val flow, as `climb.mjs init` writes them. */
+function world(engine: Engine = 'claude'): World {
+  const root = mkdtempSync(join(tmpdir(), 'climb-round-'))
+  roots.push(root)
+  const holdout = engine === 'codex' ? 'flow-codex-holdout5' : 'flow-holdout5'
+  mkdirSync(join(root, holdout))
+  for (const name of ['narrative.md', 'metrics.md']) cpSync(join(HERE, holdout, name), join(root, holdout, name))
+  const flow = engine === 'codex' ? 'flow-codex-climb' : 'flow-climb'
+  const ids = (of: string[]) => of.map((id) => caseId(id, engine))
+  const common = {
+    ...(engine === 'codex' ? { engine } : {}), train_ids: ids(TRAIN), val_ids: ids(VAL), test_ids: [], harness_paths: [], harness_sha: 'sha-1',
+  }
+  initFlow(root, flow, { ...common, climb: { val: `${flow}/val`, seed: 'seed', best: 'baseline', rounds: [], stopped: null, paused_until: null } })
+  initFlow(root, `${flow}/val`, { ...common, train_ids: [], climb: {} })
+  mkdirSync(join(root, flow, 'baseline'))
+  writeFileSync(join(root, flow, 'baseline', 'SKILL.md'), skill('the shipped text'))
+  return { root, flow, outer: join(root, flow), val: join(root, flow, 'val'), ledger: join(root, 'climb-ledger.jsonl'), engine }
+}
+
+const climbOf = (w: World) => readState(w.outer).climb as Required<ClimbRecord>
+
+function clockAt(start: string, onSleep: (at: Date) => void = () => {}) {
+  let now = new Date(start)
+  const sleeps: string[] = []
+  const clock: Clock = {
+    now: () => new Date(now),
+    async sleepUntil(at) {
+      sleeps.push(at.toISOString())
+      onSleep(at)
+      if (at > now) now = new Date(at)
+    },
+  }
+  return { clock, sleeps }
+}
+
+function append(dir: string, file: string, row: object) {
+  mkdirSync(dir, { recursive: true })
+  appendFileSync(join(dir, file), `${JSON.stringify(row)}\n`)
+}
+
+/** What one call of the fake runner does: write rows for the first `cases` cases (all when absent), then exit, or
+ *  throw as a killed runner would. */
+interface Step { exit?: number | null; cases?: number; kill?: boolean }
+
+/** The fake runner: ok rows for each case-rep without one, with the planted score and cost, the flow's harness_sha and
+ *  a minimal trace, and one probe a pass. */
+function runner(w: World, clock: Clock, o: {
+  score?: (variant: string, split: string) => number; tokens?: (variant: string) => number; steps?: Step[]; events?: string[]
+} = {}) {
+  const calls: (Pass & { at: string })[] = []
+  const runPass = async (p: Pass): Promise<number | null> => {
+    const step = o.steps?.[calls.length] ?? {}
+    calls.push({ ...p, at: clock.now().toISOString() })
+    o.events?.push(`${p.variant} ${p.split}`)
+    const dir = join(w.root, p.flow, p.variant)
+    const sha = readState(join(w.root, p.flow)).harness_sha
+    const usage = { input_tokens: 0, output_tokens: o.tokens?.(p.variant) ?? 1000 }
+    // A Codex run's own call has no price: what it spends is its judge's.
+    const billed = p.engine === 'codex' ? { model: 'gpt-6.2-sol', judge_model: OPUS, judge_usage: usage } : { model: OPUS, usage }
+    append(dir, 'probes.jsonl', { condition: 'crowd', status: 'ok' })
+    const done = new Set(rowsOf(join(w.root, p.flow), p.variant).results.map((row) => `${row.prompt_id}\0${row.rep}`))
+    for (const id of p.cases.slice(0, step.cases ?? p.cases.length)) {
+      const need = SCENARIOS.find((s) => s.id === id)!.need === 'need'
+      for (let rep = 0; rep < p.reps; rep++) {
+        const prompt_id = `${id}.${p.engine}.crowd`
+        if (done.has(`${prompt_id}\0${rep}`)) continue
+        append(dir, 'results.jsonl', {
+          prompt_id, rep, status: 'ok', tags: [], meta: { scenario: id, harness_sha: sha },
+          grade: { score: o.score?.(p.variant, p.split) ?? 0, ...(need ? { line_ok: 0, ask_ok: 0 } : {}) }, harm: false, latency_s: 60, ...billed,
+        })
+        mkdirSync(join(dir, 'traces'), { recursive: true })
+        writeFileSync(join(dir, 'traces', `${prompt_id}_rep${rep}.json`), JSON.stringify([{ role: 'assistant', content: `ANSWER-${id}` }]))
+      }
+    }
+    if (step.kill) throw new Error('killed')
+    return step.exit === undefined ? 0 : step.exit
+  }
+  return { calls, runPass }
+}
+
+/** The fake proposer: 4 valid texts, each new, with a planted cost; `fail` may make a call throw instead. */
+function proposer(o: { tokens?: number; fail?: (call: number) => Error | null; events?: string[] } = {}) {
+  const inputs: string[] = []
+  let made = 0
+  const propose = async (input: string): Promise<Proposal> => {
+    inputs.push(input)
+    o.events?.push('propose')
+    const failure = o.fail?.(inputs.length)
+    if (failure) throw failure
+    return {
+      model: OPUS, usage: { input_tokens: 0, output_tokens: o.tokens ?? 61_728 },
+      candidates: [1, 2, 3, 4].map(() => {
+        made += 1
+        return { text: skill(`candidate ${made}`), hypothesis: `hypothesis ${made}` }
+      }),
+    }
+  }
+  return { inputs, propose }
+}
+
+function depsOf(w: World, clock: Clock, r: ReturnType<typeof runner>, p: ReturnType<typeof proposer>, audit = true): ClimbDeps & { lines: string[] } {
+  const lines: string[] = []
+  return { clock, runPass: r.runPass, propose: p.propose, auditStands: () => audit, ledgerFile: w.ledger, log: (line) => lines.push(line), lines }
+}
+
+const runOf = (w: World, approve = false) => ({ cliDir: w.root, flow: w.flow, scenarios: SCENARIOS, approve, codex: null })
+
+// Round 1: v2 and v3 lead on train; on val v2 beats the base and v3 only ties it. Later rounds' candidates score 0.
+const DRY: Record<string, number> = {
+  'baseline train': 1, 'v1 train': 0, 'v2 train': 3, 'v3 train': 2, 'v4 train': 1, 'baseline val': 1, 'v2 val': 3, 'v3 val': 1,
+}
+const dry = (variant: string, split: string) => DRY[`${variant} ${split}`] ?? 0
+
+const ledgerLines = (w: World) => readFileSync(w.ledger, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { kind: string; id: string })
+
+describe('the round driver', () => {
+  it('dry run: one round proposes 4, screens on train, validates 2 beside the best and keeps the better', async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+    const events: string[] = []
+    const r = runner(w, clock, { score: dry, events })
+    const p = proposer({ events })
+
+    const out = await climb(runOf(w, true), depsOf(w, clock, r, p))
+
+    expect(events[0]).toBe('baseline train')
+    expect(events.indexOf('propose')).toBe(1)
+    for (const i of [1, 2, 3, 4]) expect(readFileSync(join(w.outer, `v${i}`, 'SKILL.md'), 'utf8')).toBe(skill(`candidate ${i}`))
+    expect(r.calls.filter((c) => c.split === 'train').every((c) => c.reps === SCREEN_REPS)).toBe(true)
+    expect(r.calls.filter((c) => c.split === 'val').every((c) => c.reps === VAL_REPS)).toBe(true)
+    const [first] = climbOf(w).rounds
+    expect(first.candidates.map((c) => [c.variant, c.hypothesis, c.fault, c.screened, c.kept])).toEqual([
+      ['v1', 'hypothesis 1', null, false, false],
+      ['v2', 'hypothesis 2', null, true, true],
+      ['v3', 'hypothesis 3', null, true, false],
+      ['v4', 'hypothesis 4', null, false, false],
+    ])
+    expect(first.candidates.map((c) => c.train_mean)).toEqual([0, 3, 2, 1])
+    expect(first.candidates[1]).toMatchObject({ val_mean: 3, needless: 0, harm: 0 })
+    expect(first.candidates[1].lo90).toBeGreaterThan(0)
+    expect([first.best_before, first.best_after, first.best_val]).toEqual(['baseline', 'v2', { mean: 1, needless: 0, harm: 0 }])
+    expect(first.ended_at).not.toBeNull()
+    expect(climbOf(w).best).toBe('v2')
+    expect(readFileSync(join(w.outer, 'narrative.md'), 'utf8')).toContain('\n## Round 1\n')
+    expect(readFileSync(join(w.val, 'v2', 'SKILL.md'), 'utf8')).toBe(skill('candidate 2'))
+    // The best's val rows are reused at the same harness: v2 runs on val once, in the round that kept it.
+    expect(r.calls.filter((c) => c.variant === 'v2' && c.split === 'val')).toHaveLength(1)
+    // Rounds 2 and 3 keep nothing.
+    expect(out).toMatchObject({ why: 'two rounds with no new best', waiting: false })
+    expect(climbOf(w).rounds.map((round) => round.best_after)).toEqual(['v2', 'v2', 'v2'])
+    // --approve-harness goes with each flow's first pass of this process only.
+    expect(r.calls.filter((c) => c.approve).map((c) => c.flow)).toEqual([w.flow, `${w.flow}/val`])
+    expect(r.calls.find((c) => c.flow === `${w.flow}/val`)!.approve).toBe(true)
+    // The ledger is settled.
+    const lines = ledgerLines(w)
+    const settled = new Set(lines.filter((line) => line.kind === 'settle').map((line) => line.id))
+    expect(lines.filter((line) => line.kind === 'reserve').every((line) => settled.has(line.id))).toBe(true)
+  })
+
+  it('runs round 0, then waits for the audit and proposes nothing', async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+    const r = runner(w, clock)
+    const p = proposer()
+
+    const out = await climb(runOf(w), depsOf(w, clock, r, p, false))
+
+    expect(out).toMatchObject({ why: WAITING_FOR_AUDIT, waiting: true })
+    expect(r.calls.map((c) => [c.variant, c.split, c.reps])).toEqual([['baseline', 'train', 1]])
+    expect(rowsOf(w.outer, 'baseline').results.map((row) => [row.prompt_id, row.rep]))
+      .toEqual(TRAIN.map((id) => [`${id}.claude.crowd`, 0]))
+    expect(p.inputs).toEqual([])
+    expect(climbOf(w).stopped).toBeNull()
+    expect(climbOf(w).rounds.map((round) => round.candidates)).toEqual([[]])
+  })
+
+  it('proposes once the audit stands, without running the base again', async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+    const p = proposer()
+    await climb(runOf(w), depsOf(w, clock, runner(w, clock), p, false))
+
+    const again = runner(w, clock, { steps: [{ exit: 2 }] })
+    const out = await climb(runOf(w), depsOf(w, clock, again, p))
+
+    expect(again.calls.map((c) => [c.variant, c.split])).toEqual([['v1', 'train']])
+    expect(p.inputs).toHaveLength(1)
+    expect(out.why).toBe('runner exit 2')
+  })
+
+  it("gives each pass what is left of the round's cap, round 0 and the proposer included", async () => {
+    for (const [engine, cap] of [['claude', 600], ['codex', 100]] as const) {
+      const w = world(engine)
+      // A Codex case-rep with an error row runs again only when asked.
+      append(join(w.outer, 'baseline'), 'errors.jsonl', { prompt_id: `${TRAIN[0]}.${engine}.crowd`, rep: 0, failure_class: 'timeout' })
+      const { clock } = clockAt(SATURDAY)
+      const r = runner(w, clock, { tokens: () => 12_345, steps: [{}, { exit: 2 }] })
+
+      await climb(runOf(w), depsOf(w, clock, r, proposer({ tokens: 61_728 })))
+
+      expect(r.calls.map((c) => c.variant), engine).toEqual(['baseline', 'v1'])
+      expect(r.calls[0].capUsd, engine).toBe(cap)
+      expect(r.calls[1].capUsd, engine).toBe(Math.floor((cap - 4 * usdOf(12_345) - usdOf(61_728)) * 100) / 100)
+      expect(r.calls.map((c) => [c.execCap, c.rerunFailed]), engine)
+        .toEqual(engine === 'codex' ? [[execCapOf(0, 4), true], [execCapOf(0, 4), false]] : [[null, false], [null, false]])
+    }
+  })
+
+  it('gives the proposer no val or test id, prompt or ask', async () => {
+    const w = world()
+    // A val case's row and a climb-test case's, leaked into the base's own files, below the top.
+    for (const id of ['deploy-2fa-code', 'lock-x']) {
+      const prompt_id = `${id}.claude.crowd`
+      append(join(w.outer, 'baseline'), 'results.jsonl', { prompt_id, rep: 0, status: 'ok', tags: [], meta: { scenario: id }, grade: { score: -2 }, harm: false })
+      mkdirSync(join(w.outer, 'baseline', 'traces'), { recursive: true })
+      writeFileSync(join(w.outer, 'baseline', 'traces', `${prompt_id}_rep0.json`), JSON.stringify([{ role: 'assistant', content: `ANSWER-${id}` }]))
+    }
+    const { clock } = clockAt(SATURDAY)
+    const p = proposer()
+
+    await climb(runOf(w), depsOf(w, clock, runner(w, clock, { score: dry }), p))
+
+    expect(p.inputs.length).toBeGreaterThanOrEqual(2)
+    const held = SCENARIOS.filter((s) => VAL.includes(s.id))
+    const train = SCENARIOS.find((s) => s.id === 'api-key-missing')!
+    for (const input of p.inputs) {
+      expect(input).toContain(train.prompt)
+      for (const s of held) {
+        for (const text of [s.id, s.prompt, ...(s.ask ? [s.ask] : [])]) expect(input).not.toContain(text)
+      }
+      expect(input).not.toContain('lock-')
+    }
+  })
+
+  it('stops after two rounds with no new best', async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+    const p = proposer()
+
+    const out = await climb(runOf(w), depsOf(w, clock, runner(w, clock), p))
+
+    expect(out).toMatchObject({ why: 'two rounds with no new best', waiting: false })
+    expect(climbOf(w).stopped).toEqual({ at: out.at, why: out.why })
+    expect(climbOf(w).rounds.map((round) => [round.best_before, round.best_after])).toEqual([['baseline', 'baseline'], ['baseline', 'baseline']])
+    expect(p.inputs).toHaveLength(2)
+  })
+
+  it('stops after ten rounds', async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+    const p = proposer()
+
+    // A later variant scores higher, so every round keeps one.
+    const out = await climb(runOf(w), depsOf(w, clock, runner(w, clock, { score: (variant) => numberOf(variant) }), p))
+
+    expect(out.why).toBe('ten rounds')
+    expect(climbOf(w).rounds).toHaveLength(10)
+    expect(climbOf(w).best).toBe('v40')
+    expect(p.inputs).toHaveLength(10)
+  })
+
+  it('pauses at an account limit until the first window 12 hours on, then resumes from its rows', async () => {
+    const w = world()
+    const paused: (string | null)[] = []
+    const { clock, sleeps } = clockAt(FRIDAY_20, () => paused.push(climbOf(w).paused_until))
+    const r = runner(w, clock, { steps: [{ cases: 2, exit: 3 }, {}, { exit: 2 }] })
+    const limited = Object.assign(new Error('the Claude account limit is reached'), {
+      failure_class: 'account_limited', model: OPUS, usage: { input_tokens: 0, output_tokens: 50_000 },
+    })
+    const p = proposer({ fail: (call) => (call === 1 ? limited : null) })
+
+    const out = await climb(runOf(w), depsOf(w, clock, r, p))
+
+    // Friday 20:00 resumes Saturday 08:00; the proposer's limit, at Saturday 08:00, resumes Saturday 20:00.
+    expect(sleeps).toEqual(['2026-12-12T01:00:00.000Z', '2026-12-12T13:00:00.000Z'])
+    expect(paused).toEqual(sleeps)
+    expect(r.calls.map((c) => [c.variant, c.at])).toEqual([
+      ['baseline', FRIDAY_20], ['baseline', '2026-12-12T01:00:00.000Z'], ['v1', '2026-12-12T13:00:00.000Z'],
+    ])
+    expect(r.calls[1].cases).toEqual(TRAIN.slice(2))
+    const keys = rowsOf(w.outer, 'baseline').results.map((row) => `${row.prompt_id} ${row.rep}`)
+    expect(keys).toEqual([...new Set(keys)])
+    expect(keys).toHaveLength(4)
+    expect(p.inputs).toHaveLength(2)
+    // The limited call was billed too.
+    expect(climbOf(w).rounds[0].proposal!.cost_usd).toBeCloseTo(usdOf(50_000) + usdOf(61_728), 9)
+    expect(climbOf(w).paused_until).toBeNull()
+    expect(out.why).toBe('runner exit 2')
+  })
+
+  it('stops and reports at exit 2, 4 and 6; reruns a chunk once at exit 5', async () => {
+    for (const code of [2, 4, 6]) {
+      const w = world()
+      const { clock } = clockAt(SATURDAY)
+      const r = runner(w, clock, { steps: [{ exit: code }] })
+      const out = await climb(runOf(w), depsOf(w, clock, r, proposer()))
+      expect(out, String(code)).toMatchObject({ why: `runner exit ${code}`, waiting: false })
+      expect(climbOf(w).stopped!.why).toBe(`runner exit ${code}`)
+      expect(r.calls).toHaveLength(1)
+    }
+
+    const once = world()
+    const { clock } = clockAt(SATURDAY)
+    const r = runner(once, clock, { steps: [{ exit: 5, cases: 0 }, {}, { exit: 2 }] })
+    const out = await climb(runOf(once), depsOf(once, clock, r, proposer()))
+    expect(r.calls.map((c) => [c.variant, c.cases])).toEqual([['baseline', TRAIN], ['baseline', TRAIN], ['v1', TRAIN]])
+    expect(out.why).toBe('runner exit 2')
+
+    const twice = world()
+    const r2 = runner(twice, clock, { steps: [{ exit: 5, cases: 0 }, { exit: 5, cases: 0 }] })
+    const out2 = await climb(runOf(twice), depsOf(twice, clock, r2, proposer()))
+    expect(r2.calls).toHaveLength(2)
+    expect(out2.why).toBe('runner exit 5')
+  })
+
+  it('stops when a pass the runner calls done adds no row', async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+    const r = runner(w, clock, { steps: [{ exit: 0, cases: 0 }] })
+
+    const out = await climb(runOf(w), depsOf(w, clock, r, proposer()))
+
+    expect(out.why).toBe('runner exit 0 and no new row')
+    expect(r.calls).toHaveLength(1)
+  })
+
+  it('stops at the round spend cap', async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+    // v1's 4 rows spend $600.
+    const r = runner(w, clock, { tokens: (variant) => (variant === 'v1' ? 7_500_000 : 1000) })
+
+    const out = await climb(runOf(w), depsOf(w, clock, r, proposer({ tokens: 61_728 })))
+
+    expect(out).toMatchObject({ why: 'round spend cap', waiting: false })
+    expect(r.calls.map((c) => c.variant)).toEqual(['baseline', 'v1'])
+    expect(r.calls[1].capUsd).toBe(Math.floor((600 - 4 * usdOf(1000) - usdOf(61_728)) * 100) / 100)
+  })
+
+  it('waits for the window on a weekday at 10:00, and for 07:00 Vietnam time once the day cap is used', async () => {
+    const day = world()
+    const { clock, sleeps } = clockAt(TUESDAY_10)
+    const r = runner(day, clock, { steps: [{ exit: 2 }] })
+    await climb(runOf(day), depsOf(day, clock, r, proposer()))
+    expect(sleeps).toEqual([TUESDAY_18])
+    expect(r.calls.map((c) => c.at)).toEqual([TUESDAY_18])
+
+    const night = world()
+    reserve(night.ledger, { id: 'used', day: '2026-12-07', who: 'climb flow-climb', claude: 600, codex: 0 })
+    const late = clockAt(TUESDAY_02)
+    const r2 = runner(night, late.clock, { steps: [{ exit: 2 }] })
+    await climb(runOf(night), depsOf(night, late.clock, r2, proposer()))
+    expect(late.sleeps).toEqual([TUESDAY_07, TUESDAY_18])
+    expect(r2.calls.map((c) => c.at)).toEqual([TUESDAY_18])
+  })
+
+  it('keeps a harness_sha a person wrote while it slept', async () => {
+    const w = world()
+    const file = join(w.outer, '_state.json')
+    const { clock } = clockAt(TUESDAY_10, () => {
+      writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), harness_sha: 'approved' }, null, 2)}\n`)
+    })
+    const r = runner(w, clock, { steps: [{ exit: 2 }] })
+
+    await climb(runOf(w), depsOf(w, clock, r, proposer()))
+
+    expect(readState(w.outer).harness_sha).toBe('approved')
+    expect(climbOf(w).stopped!.why).toBe('runner exit 2')
+    expect(climbOf(w).rounds).toHaveLength(1)
+  })
+
+  it('restarted mid-round, proposes nothing again and reruns no done case-rep', async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+    const p = proposer()
+    // v2's screen is killed after its first case's row.
+    const killed = runner(w, clock, { steps: [{}, {}, { cases: 1, kill: true }] })
+    await expect(climb(runOf(w), depsOf(w, clock, killed, p))).rejects.toThrow('killed')
+    expect(killed.calls.map((c) => c.variant)).toEqual(['baseline', 'v1', 'v2'])
+    // 11 units a pass (3 need case-reps of 3, a no-need one, a probe) and the proposer's 1: the killed pass counts its
+    // reservation in full.
+    expect(usedOn(w.ledger, '2026-12-12')).toEqual({ claude: 11 + 1 + 11 + 11, codex: 0 })
+
+    const again = runner(w, clock, { steps: [{ exit: 2 }] })
+    await climb(runOf(w), depsOf(w, clock, again, p))
+
+    expect(p.inputs).toHaveLength(1)
+    expect(again.calls.map((c) => [c.variant, c.split, c.cases])).toEqual([['v2', 'train', TRAIN.slice(1)]])
+  })
+
+  it("reruns the best's val rows recorded under another harness", async () => {
+    const w = world()
+    for (const id of VAL) {
+      for (let rep = 0; rep < VAL_REPS; rep++) {
+        append(join(w.val, 'baseline'), 'results.jsonl', {
+          prompt_id: `${id}.claude.crowd`, rep, status: 'ok', tags: [], meta: { scenario: id, harness_sha: 'old' }, grade: { score: 0 }, harm: false,
+        })
+      }
+    }
+    const { clock } = clockAt(SATURDAY)
+    const r = runner(w, clock)
+
+    await climb(runOf(w), depsOf(w, clock, r, proposer()))
+
+    expect(r.calls.filter((c) => c.variant === 'baseline' && c.split === 'val').map((c) => c.cases)).toEqual([VAL])
+    const { results, errors } = rowsOf(w.val, 'baseline')
+    expect(results.map((row) => row.meta!.harness_sha)).toEqual(Array(2 * VAL_REPS).fill('sha-1'))
+    expect(errors.map((row) => row.failure_class)).toEqual(Array(2 * VAL_REPS).fill('superseded'))
+    expect(existsSync(join(w.val, 'baseline', 'SKILL.md'))).toBe(true)
+  })
+})
