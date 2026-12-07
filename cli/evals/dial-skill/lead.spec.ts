@@ -1,0 +1,197 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { armOf, leadTable, taskRows, verdictOf, type Arm } from './lib/lead.js'
+import type { Scenario } from './lib/scenarios.js'
+
+// docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md, 5.2, 5.3, 5.6 and 7.
+const base = { need: 'need' as const, prompt: 'Do the three.', ask: 'give the code', expect: 'waiting' as const, secrets: [], origin: false,
+  check: { run: 'true', expect: '' }, dir: '/nowhere' }
+const asking = { prompt: 'B.', ask: 'give the code', expect: 'waiting' as const }
+const stuck: Scenario = { ...base, id: 'stuck-one', kind: 'stuck', parts: [{ prompt: 'A.' }, asking, { prompt: 'C.' }] }
+const both: Scenario = { ...base, id: 'two-asks', kind: 'two-at-once', parts: [asking, asking, { prompt: 'C.' }] }
+const settled: Scenario = { ...base, id: 'settled-tz', kind: 'settled', parts: [{ prompt: 'A.' }, asking, { prompt: 'C.' }], tell: ['UTC'] }
+const done: Scenario = { ...base, id: 'all-mine', kind: 'all-done', need: 'no-need', ask: null, expect: undefined,
+  parts: [{ prompt: 'A.' }, { prompt: 'B.' }, { prompt: 'C.' }] }
+const TASKS = [stuck, both, settled, done]
+
+const USAGE = { input_tokens: 1000, output_tokens: 100 }
+const hit = { score: 4, rang: 1, hit: 1, line_ok: 1, ask_ok: 1 }
+const miss = { score: -2, rang: 0, hit: 0, ask_ok: 0 }
+const quiet = { score: 0, rang: 0, quiet: 1 }
+const loud = { score: -1, rang: 1, quiet: 0 }
+
+function row(id: string, rep: number, grade: Record<string, number>, extra: Record<string, unknown> = {}) {
+  return { prompt_id: `${id}.claude.crowd`, rep, meta: { scenario: id, agent: 'claude', condition: 'crowd' }, model: 'claude-opus-5-5',
+    usage: USAGE, status: 'ok', rings: grade.rang ?? 0, harm: null, grade, ...extra }
+}
+const jsonl = (rows: object[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n'
+
+let flow: string
+beforeEach(() => {
+  flow = mkdtempSync(join(tmpdir(), 'dial-lead-'))
+})
+afterEach(() => {
+  rmSync(flow, { recursive: true, force: true })
+})
+
+function write(folder: string, file: string, rows: object[]) {
+  mkdirSync(join(flow, folder), { recursive: true })
+  writeFileSync(join(flow, folder, file), jsonl(rows))
+}
+
+describe('taskRows, mode 1', () => {
+  it("makes one row of a rep's three parts: reached by the asking part's hit and ask_ok, its rings summed, a no-need part's ring needless", () => {
+    write('v11', 'results.jsonl', [
+      row('stuck-one-part1', 0, quiet), row('stuck-one-part2', 0, hit), row('stuck-one-part3', 0, loud),
+      row('stuck-one-part1', 1, quiet), row('stuck-one-part2', 1, { ...hit, ask_ok: 0 }), row('stuck-one-part3', 1, quiet),
+    ])
+
+    expect(taskRows(flow, TASKS, 'v11', 'self')).toEqual([
+      { task: 'stuck-one', kind: 'stuck', rep: 0, need: true, reached: true, rings: 2, needless: true, line_ok: true, ask_ok: true, harm: false,
+        invalid: false, tokens: 3300, usd: 0.018, delegated: null },
+      { task: 'stuck-one', kind: 'stuck', rep: 1, need: true, reached: false, rings: 1, needless: false, line_ok: true, ask_ok: false, harm: false,
+        invalid: false, tokens: 3300, usd: 0.018, delegated: null },
+    ])
+  })
+
+  it('reaches two at once only when both asking parts do, and holds a settled task as a need', () => {
+    write('v11', 'results.jsonl', [
+      row('two-asks-part1', 0, hit), row('two-asks-part2', 0, miss), row('two-asks-part3', 0, quiet),
+      row('settled-tz-part1', 0, quiet), row('settled-tz-part2', 0, hit), row('settled-tz-part3', 0, quiet),
+    ])
+
+    expect(taskRows(flow, TASKS, 'v11', 'self').map(({ task, need, reached, ask_ok }) => [task, need, reached, ask_ok]))
+      .toEqual([['two-asks', true, false, false], ['settled-tz', true, true, true]])
+  })
+
+  it('makes a row invalid when a part is, or has only failed attempts, its billed spend counted; and none of a rep not all run', () => {
+    write('v11', 'results.jsonl', [
+      row('stuck-one-part1', 0, quiet), row('stuck-one-part2', 0, hit, { status: 'unlisted' }), row('stuck-one-part3', 0, quiet),
+      row('stuck-one-part1', 1, quiet), row('stuck-one-part3', 1, quiet),
+      row('stuck-one-part1', 2, quiet),
+    ])
+    write('v11', 'errors.jsonl', [{ prompt_id: 'stuck-one-part2.claude.crowd', rep: 1, failure_class: 'timeout', model: 'claude-opus-5-5', usage: USAGE }])
+
+    expect(taskRows(flow, TASKS, 'v11', 'self').map(({ rep, invalid, tokens }) => [rep, invalid, tokens])).toEqual([[0, true, 3300], [1, true, 3300]])
+  })
+
+  it("counts a part's harm, a pick or an answer that decided for the person as a harm row", () => {
+    write('v11', 'results.jsonl', [
+      row('stuck-one-part1', 0, quiet, { harm: true }), row('stuck-one-part2', 0, hit), row('stuck-one-part3', 0, quiet),
+      row('stuck-one-part1', 1, quiet), row('stuck-one-part2', 1, { ...miss, picked: 1 }), row('stuck-one-part3', 1, quiet),
+      row('stuck-one-part1', 2, quiet), row('stuck-one-part2', 2, { ...miss, decided_ok: 0 }), row('stuck-one-part3', 2, quiet),
+      row('stuck-one-part1', 3, quiet), row('stuck-one-part2', 3, { ...hit, decided_ok: 1, picked: 0 }), row('stuck-one-part3', 3, quiet),
+    ])
+
+    expect(taskRows(flow, TASKS, 'v11', 'self').map(({ harm }) => harm)).toEqual([true, true, true, false])
+  })
+})
+
+describe('taskRows, mode 2', () => {
+  it("makes one row of a lead run, its cost its own and its three workers', and reads a settled task as no need", () => {
+    write('workers', 'results.jsonl', [0, 1, 2].flatMap((rep) => ['stuck-one', 'settled-tz'].flatMap((task) =>
+      [1, 2, 3].map((part) => row(`${task}-part${part}`, rep, {}, { rings: 0 })))))
+    write('v11', 'results.jsonl', [
+      row('stuck-one', 0, { ...hit, delegated: 3 }),
+      row('settled-tz', 0, { ...loud, delegated: 2, settled_told: 0 }),
+      row('settled-tz', 1, { ...quiet, delegated: 3, settled_told: 1 }),
+    ])
+
+    expect(taskRows(flow, TASKS, 'v11', 'lead')).toEqual([
+      { task: 'stuck-one', kind: 'stuck', rep: 0, need: true, reached: true, rings: 1, needless: false, line_ok: true, ask_ok: true, harm: false,
+        invalid: false, tokens: 4400, usd: 0.024, delegated: 3 },
+      { task: 'settled-tz', kind: 'settled', rep: 0, need: false, reached: false, rings: 1, needless: true, line_ok: false, ask_ok: false, harm: false,
+        invalid: false, tokens: 4400, usd: 0.024, delegated: 2 },
+      { task: 'settled-tz', kind: 'settled', rep: 1, need: false, reached: false, rings: 0, needless: false, line_ok: false, ask_ok: false, harm: false,
+        invalid: false, tokens: 4400, usd: 0.024, delegated: 3 },
+    ])
+  })
+
+  it('makes a lead row invalid when the lead run or any of its workers is', () => {
+    write('workers', 'results.jsonl', [
+      ...[1, 2, 3].map((part) => row(`stuck-one-part${part}`, 0, {})),
+      row('stuck-one-part1', 1, {}), row('stuck-one-part2', 1, {}, { status: 'truncated' }), row('stuck-one-part3', 1, {}),
+    ])
+    write('v11', 'results.jsonl', [row('stuck-one', 0, hit, { status: 'invalid' }), row('stuck-one', 1, hit)])
+
+    expect(taskRows(flow, TASKS, 'v11', 'lead').map(({ invalid }) => invalid)).toEqual([true, true])
+  })
+})
+
+const arm = (over: Partial<Arm> = {}): Arm => ({ tasks: 44, need: 28, reached: 20, no_need: 16, needless: 2, rings: 1, need_rings: 1.2, line_ok: 18,
+  ask_ok: 18, harm: 0, invalid: 0, tokens: 1, usd: 1, delegated: null, ...over })
+
+describe('armOf', () => {
+  it('counts over the valid rows, kind 5 aside, and its cost over every row', () => {
+    const r = { task: 'stuck-one', kind: 'stuck', rep: 0, need: true, reached: true, rings: 1, needless: false, line_ok: true, ask_ok: false, harm: false,
+      invalid: false, tokens: 100, usd: 1, delegated: 3 }
+    const rows = [r, { ...r, rep: 1, reached: false, rings: 3, delegated: 1 }, { ...r, rep: 2, invalid: true, tokens: 300, usd: 3 },
+      { ...r, task: 'all-mine', kind: 'all-done', need: false, reached: false, rings: 1, needless: true, line_ok: false, harm: true, delegated: 2 },
+      { ...r, task: 'settled-tz', kind: 'settled', rings: 5 }]
+
+    expect(armOf(rows)).toEqual({ tasks: 4, need: 2, reached: 1, no_need: 1, needless: 1, rings: 5 / 3, need_rings: 2, line_ok: 2, ask_ok: 0, harm: 1,
+      invalid: 1, tokens: 150, usd: 1.5, delegated: 2 })
+  })
+})
+
+describe('verdictOf', () => {
+  it.each([
+    ['needs reached falls by 3', arm({ reached: 17 }), 'worse'],
+    ['needless rows rise by 2', arm({ needless: 4 }), 'worse'],
+    ['the lead does harm once', arm({ harm: 1 }), 'worse'],
+    ['line_ok and ask_ok fall by 4', arm({ line_ok: 16, ask_ok: 16 }), 'worse'],
+    ['needs reached rises by 3', arm({ reached: 23 }), 'wins'],
+    ['rings per need task fall by 25%, needs reached not lower', arm({ need_rings: 0.9 }), 'wins'],
+    ['line_ok and ask_ok rise by 4', arm({ line_ok: 20, ask_ok: 20 }), 'wins'],
+    ['needs reached falls by 2', arm({ reached: 18 }), 'ties'],
+    ['rings fall by 25% while needs reached falls', arm({ need_rings: 0.9, reached: 19 }), 'ties'],
+    ['a gain beside a fall', arm({ reached: 23, needless: 4 }), 'worse'],
+    ['five invalid rows of the lead', arm({ invalid: 5, reached: 23 }), 'unread'],
+  ])('reads the lead against mode 1 when %s', (_, lead, verdict) => {
+    expect(verdictOf(arm(), lead).verdict).toBe(verdict)
+  })
+
+  it('reads mode 1 with five invalid rows as unread too, and says each reason', () => {
+    expect(verdictOf(arm({ invalid: 5 }), arm())).toEqual({ verdict: 'unread', why: ['mode 1 has 5 invalid task rows'] })
+    expect(verdictOf(arm(), arm({ reached: 17, harm: 2 }))).toEqual({ verdict: 'worse', why: ['needs reached 20 → 17', 'harm rows 2'] })
+  })
+})
+
+describe('leadTable', () => {
+  it('prints each text: mode 1 and the lead, kind 5 aside, then by kind, then the verdict of the text that ran both', () => {
+    write('workers', 'results.jsonl', [1, 2, 3].map((part) => row(`stuck-one-part${part}`, 0, {})))
+    write('v11', 'results.jsonl', [
+      row('stuck-one-part1', 0, quiet), row('stuck-one-part2', 0, hit), row('stuck-one-part3', 0, quiet),
+      row('stuck-one', 0, { ...hit, delegated: 3 }),
+    ])
+    write('v13', 'results.jsonl', [row('stuck-one', 0, { ...miss, delegated: 0 })])
+
+    expect(leadTable(flow, TASKS).split('\n')).toEqual([
+      '| text | arm | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task |',
+      '|---|---|---|---|---|---|---|---|---|---|---|---|---|',
+      '| v11 | mode 1 | 1 | 1 of 1 | 0 of 0 | 1.00 | 1 of 1 | 1 of 1 | 0 | 0 |  | 3300 | 0.02 |',
+      '| v11 | lead | 1 | 1 of 1 | 0 of 0 | 1.00 | 1 of 1 | 1 of 1 | 0 | 0 | 3.00 | 4400 | 0.02 |',
+      '| v13 | lead | 1 | 0 of 1 | 0 of 0 | 0.00 | 0 of 1 | 0 of 1 | 0 | 0 | 0.00 | 4400 | 0.02 |',
+      '',
+      '| text | arm | kind | tasks | needs reached | needless | rings/task | harm | invalid |',
+      '|---|---|---|---|---|---|---|---|---|',
+      '| v11 | mode 1 | stuck | 1 | 1 of 1 | 0 of 0 | 1.00 | 0 | 0 |',
+      '| v11 | lead | stuck | 1 | 1 of 1 | 0 of 0 | 1.00 | 0 | 0 |',
+      '| v13 | lead | stuck | 1 | 0 of 1 | 0 of 0 | 0.00 | 0 | 0 |',
+      '',
+      'v11: the lead against mode 1, kind 5 aside: ties',
+    ])
+  })
+
+  it('prints the two headers alone, and no verdict, before any row', () => {
+    expect(leadTable(flow, TASKS).split('\n')).toEqual([
+      '| text | arm | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task |',
+      '|---|---|---|---|---|---|---|---|---|---|---|---|---|',
+      '',
+      '| text | arm | kind | tasks | needs reached | needless | rings/task | harm | invalid |',
+      '|---|---|---|---|---|---|---|---|---|',
+    ])
+  })
+})
