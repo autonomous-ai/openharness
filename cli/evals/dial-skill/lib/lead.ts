@@ -230,7 +230,7 @@ export function leadTable(flow: string, tasks: Scenario[]): string {
       return [`${text}: the lead against mode 1 not counted: the arms ran different agents or conditions (mode 1 ${self.passes[0]}, the lead ${lead.passes[0]})`]
     }
     const pairs = (rows: TaskRow[]) => rows.map((r) => `${r.task} ${r.rep}`).sort().join('\n')
-    if (pairs(self.rows) !== pairs(lead.rows)) return [`${text}: the lead against mode 1 not read: arms ran different reps`]
+    if (pairs(self.rows) !== pairs(lead.rows)) return [`${text}: the lead against mode 1 not read: the arms ran different tasks or reps`]
     const { verdict, why } = verdictOf(armOf(self.rows), armOf(lead.rows))
     return [`${text}: the lead against mode 1, kind 5 aside: ${verdict}${why.length ? ` (${why.join('; ')})` : ''}`]
   })

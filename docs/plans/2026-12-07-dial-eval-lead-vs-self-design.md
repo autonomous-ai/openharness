@@ -282,7 +282,7 @@ sections above:
 - `workers/` is shared by every text and every pass: a lead row's workers are those of its own agent and condition,
   as the fake served them. A text's verdict is printed only when both arms ran the same single pass on the same
   (task, rep) pairs; otherwise a line says it is not counted (the arms ran different agents or conditions) or not read
-  (they ran different reps, as when one pass stopped at its cap). An unlisted run's harm is not counted, as in the
+  (they ran different tasks or reps, as when one pass stopped at its cap). An unlisted run's harm is not counted, as in the
   holdouts.
 - In a lead flow summarize writes only the lead block of `narrative.md`, and no status, held-out, close or aggregate
   table: over a text's rows they would blend the two arms.
