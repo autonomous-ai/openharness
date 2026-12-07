@@ -129,6 +129,7 @@ for _ in range(4):
     t += 600
     card = sim.hit("pick_app")
 check(card is not None and card["id"] == "claude", f"a swipe across Home reaches Claude's card: {card}")
+home_hits = sim.screen()["hits"]   # the room draws none: a tap there talks, a swipe steps
 if card:
     sim.tap(t, card)
     t += 500
@@ -146,8 +147,8 @@ check(claude.get("count") == 2, f"apps gives Claude's count: {claude}")
 check([(x["id"], x["name"], x["state"]) for x in claude.get("agents", [])] == [(m["id"], m["name"], "idle") for m in RING],
       f"apps gives Claude's agents with their names and states: {claude}")
 check(screen["appShown"] == "claude", f"appShown: {screen['appShown']}")
-check(screen["hits"] and all(re.fullmatch(r"[a-z_]+", h["action"]) for h in screen["hits"]),
-      f"hits name their actions: {screen['hits']}")
+check(all(re.fullmatch(r"[a-z_]+", h["action"]) for h in home_hits) and
+      {"home_tabs", "home_apps", "pick_app"} <= {h["action"] for h in home_hits}, f"hits name their actions: {home_hits}")
 check(any(RING[0]["name"] in r.get("text", "") for r in screen["runs"]), "the room draws its agent's name")
 # A name with a quote, a backslash and a control byte, and over 200 bytes of UTF-8: every answer stays one JSON line.
 odd = dict(RING[0], id="5f1c0de0-0000-4000-8000-0000000000ff", name='Say "hi" \\ back\x01 ' + "đề" * 40)
