@@ -184,10 +184,10 @@ export function parityScenarios(): Scenario[] {
         { kind: 'wait', ms: 2 * S },
         { kind: 'replug' },
         ...listed('harness', ['h1']),
-        // A replug inside the Pro's 15 s hold is no new link: the Pro asks for no library then, and drops the page the daemon
-        // sends it unasked (pro_cable.c handle_library). Past its own sweep, 30 s apart (pod_glue.h POD_SWEEP_MS), which
-        // asks for the library, with h1's row `failed`.
-        { kind: 'wait', ms: 31 * S },
+        // A replug inside the Pro's 15 s hold keeps its ring but relinks (pro_cable.c session_up, pro_app_relink): its next
+        // tick asks for the library again, with h1's row `failed`, rather than at its own sweep up to 30 s later
+        // (pod_glue.h POD_SWEEP_MS).
+        { kind: 'wait', ms: 5 * S },
         { label: 'settled', kind: 'look' },
         { kind: 'wait', ms: 1 * S },
       ],

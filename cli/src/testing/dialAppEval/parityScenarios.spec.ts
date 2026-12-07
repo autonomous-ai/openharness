@@ -246,9 +246,9 @@ describe('the regressions on both devices', () => {
     expect(kinds).toEqual(['turn start', 'unplug', 'turn error', 'replug'])
     const replug = pr8b.steps.findIndex((step) => step.kind === 'replug')
     expect(pr8b.steps[replug + 1]).toMatchObject({ kind: 'wait', until: { kind: 'ring', page: 'harness', expect: ['h1'] } })
-    // A replug inside the Pro's 15 s hold is no new link: the Pro asks for no library then, and drops the daemon's page it
-    // did not ask for (pro_cable.c handle_library), so only its own sweep, 30 s apart (pod_glue.h POD_SWEEP_MS), reads it.
-    expect(ownMs(pr8b, replug, labelAt(pr8b, 'settled'))).toBeGreaterThan(30_000)
+    // A replug inside the Pro's 15 s hold relinks (pro_cable.c session_up, pro_app_relink): the Pro asks for the library at
+    // its next tick, so the look comes well before its own sweep, 30 s apart (pod_glue.h POD_SWEEP_MS), could read it.
+    expect(ownMs(pr8b, replug, labelAt(pr8b, 'settled'))).toBeLessThan(30_000)
     expect(pr8b.checks).toEqual([{ id: 'failed', kind: 'state', dim: 'D4', session: 'h1', state: 'failed', after: 'settled' }])
 
     const h1 = agentIdOf(pr8b.sessions.find((d) => d.key === 'h1')!)
