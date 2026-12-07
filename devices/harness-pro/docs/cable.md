@@ -24,7 +24,7 @@ Full key list, in the order the Pro sends it:
 | `product` | `CABLE_PRODUCT` | existing; the daemon releases the port if it does not match |
 | `proto` | number | existing |
 | `hw` | board name | existing, informational |
-| `board` | `"pro"` | new on main: names the client kind, for logs |
+| `board` | `"pro"` or `"max"` | names the client kind |
 | `swarms` | `"members-v1"` | capability |
 | `recap` | `"long-v1"` | capability |
 | `activity` | `"steps-v1"` | capability |
@@ -276,7 +276,7 @@ Firmware offers: a hello with `board:"pro"` gets no `fw.offer` (no manifest look
 
 ## 7. Losing bytes on the USB path: `seq` and `resync`
 
-The Pro's USB-Serial/JTAG path loses bytes host to device, each loss under one 64-byte packet. A small frame
+The USB-Serial/JTAG path of the Pro or the Max loses bytes host to device, each loss under one 64-byte packet. A small frame
 (`ping`, `turn.done`, `focus`, `question.close`...) can vanish whole and nothing notices. Three layers catch it:
 
 - **Count below the driver.** The firmware carries a copy of ESP-IDF 5.5.4's `esp_driver_usb_serial_jtag`
@@ -285,22 +285,22 @@ The Pro's USB-Serial/JTAG path loses bytes host to device, each loss under one 6
   the loss is on the wire; if `ring_drop` moves, the reader is too slow.
 - **Partial frames.** A frame that stops arriving mid-way (its tail lost) is dropped after 300 ms of silence, counted as
   corrupt and resynced at once, so the next frame is not swallowed by its pending length.
-- **`seq`.** The daemon adds an integer `seq` to every JSON frame it sends to a device whose hello says `board:"pro"`.
+- **`seq`.** The daemon adds an integer `seq` to every JSON frame it sends to a device whose hello says `board:"pro"` or `board:"max"`.
   Each `welcome` restarts the count at 0 (the welcome itself carries `seq:0`), so a keepalive hello restarts it too.
-  Round dials get no `seq`: their frames are byte-identical to before. The Pro takes the first `seq` of a session as
+  Round dials get no `seq`: their frames are byte-identical to before. The Pro or the Max takes the first `seq` of a session as
   the base and expects each next one to be exactly +1; anything else is a gap (a frame was lost) and counts in
   `seq_gaps` on the heartbeat. A frame without `seq` (an older daemon) is not checked.
 - **A torn list.** An agent list with a gap between its `agents.begin` and its `agents.end`, or heard without one of
-  them, is not installed: the Pro keeps the one it has, and logs `agents: torn <rows heard>` at the `agents.end` of one
+  them, is not installed: the Pro or the Max keeps the one it has, and logs `agents: torn <rows heard>` at the `agents.end` of one
   with a gap. It then sends `resync` every 2 s, outside a firmware transfer, until a whole list lands or the session
   ends. A frame lost with no later one yet is found by the CRC counter or by the next `ping` (5 s).
 
-A gap, or a frame that failed its CRC, makes the Pro send `{t:"resync"}`, at most once per 2 s (and not during a
+A gap, or a frame that failed its CRC, makes the Pro or the Max send `{t:"resync"}`, at most once per 2 s (and not during a
 firmware transfer, which has its own resend). The daemon answers with a full snapshot, also rate-limited to once per
 2 s: `machines.*`, `swarms`, `apps` (with `appFilter`), `agents.*`, `notif.replace` (the notices, including question rows), a `question`
 frame for each question still open, and `needs` (with `needs`), its rows sent whole even when none changed; a `ring`
 told before is not told again (A4 of docs/plans/2026-12-03-pro-notice-design.md). It does not replay recent `summary` history (the attach push does); a lost
-`summary` is not repaired by a resync. The welcome of a Pro lists `resync` in `features`; a Pro whose welcome does not (an older daemon) sends the old
+`summary` is not repaired by a resync. The welcome of a Pro or a Max lists `resync` in `features`; one whose welcome does not (an older daemon) sends the old
 `swarms.list` and `agents.list` instead. A welcome without `seq` turns the gap check off for that session.
 
 ## `summary.tier`
