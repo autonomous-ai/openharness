@@ -7,7 +7,7 @@ import { heldOut } from './heldOut.js'
 import { itermScenarios } from './itermScenarios.js'
 import { orcaScenarios } from './orcaScenarios.js'
 import { vscodeScenarios } from './vscodeScenarios.js'
-import { orcaTerminalHandle, type Check, type Editor, type Page, type Platform, type Scenario, type SessionDef, type SessionKey,
+import { orcaTerminalHandle, type Check, type Device, type Editor, type Page, type Platform, type Scenario, type SessionDef, type SessionKey,
   type Step, type Tier } from './types.js'
 
 const EVERY_PLATFORM: Platform[] = ['darwin', 'win32', 'linux']
@@ -509,7 +509,10 @@ export const MAIN: Scenario[] = [
 
 export const HELD_OUT: Scenario[] = heldOut()
 
-/** The scenarios, main and held out, that run on that tier and platform. */
-export function scenariosFor(tier: Tier, platform: Platform): Scenario[] {
-  return [...MAIN, ...HELD_OUT].filter((s) => s.tiers.includes(tier) && s.platforms.includes(platform))
+/** The scenarios, main and held out, that run on that tier, platform and device. The Pro runs tier A alone: its tier B
+ *  is the next item's (docs/plans/2026-12-07-pro-app-eval-design.md). */
+export function scenariosFor(tier: Tier, platform: Platform, device: Device = 'round'): Scenario[] {
+  if (device === 'pro' && tier === 'b') return []
+  return [...MAIN, ...HELD_OUT].filter((s) => s.tiers.includes(tier) && s.platforms.includes(platform)
+    && (s.devices === undefined || s.devices.includes(device)))
 }
