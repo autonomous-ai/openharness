@@ -190,7 +190,7 @@ daemon and test agents, never Diego's daily daemon. The dev daemon sends no word
 cancelled or closed by silence.
 
 - Build: size and % of `ota_0`.
-- Boot: M1's lines, then `mic (ES8311 ADC) ready`; no `microphone not ready at boot`, `microphone unavailable` or
+- Boot: `mic (ES8311 ADC) ready` before `max: backlight`, then M1's lines; no `microphone not ready at boot`, `microphone unavailable` or
   `recorder not started`; no `Guru Meditation`, `abort()`, brown-out or second `rst:` over the whole bench.
 - The page: a tap on the working agent's cell logs `max: open sent`, the agent comes to the front on the Mac, and the
   glass shows its page with the clock ticking. A done agent shows its recap; the asking agent shows its question and
