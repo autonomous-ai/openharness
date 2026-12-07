@@ -3,8 +3,9 @@
 // CLI carries and no Codex session may run, and left as the person left it where they removed or turned it off. A CLI
 // update is no reason by itself: a running Codex session holds the trust it read at its start (codex-rs
 // hooks/src/engine/discovery.rs) and fingerprints the folder at each hook, so a folder replaced under it fails every
-// hook until it ends, and an equal folder runs no `codex` and is not touched. Each home waits its own hour after a
-// failure, so one that fails does not run `codex` at every scan while the others go on. Two wait none, as a folder
+// hook until it ends, and an equal folder is not touched and runs no `codex` beyond the version flag's `--version`, kept
+// for each binary until it changes. Each home waits its own hour after a failure, so one that fails does not run
+// `codex` at every scan while the others go on. Two wait none, as a folder
 // Harness changed must not stay untrusted: a step a `codex` command of Harness's held runs again as soon as that command
 // ends, and a swap whose trust write failed after its add is trusted at the next pass. A home whose `openharness`
 // marketplace is the person's own gets nothing (devices/codexPlugin.ts), and one Harness set up whose marketplace became
@@ -32,7 +33,7 @@
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ClaudePluginFiles, ClaudePluginSource, ClaudeRun } from '../devices/claudePlugin.js'
-import { carriedCodexHash, CODEX_RETRY_MS, codexFailureWords, codexHomeState, codexMarketplace, codexRemove, codexSetUp, codexUpdate, codexVersionRead, installedRoot, type CodexFailure } from '../devices/codexPlugin.js'
+import { carriedCodexHash, CODEX_RETRY_MS, codexFailureWords, codexHomeState, codexMarketplace, codexRemove, codexSetUp, codexUpdate, codexVersionNow, installedRoot, type CodexFailure } from '../devices/codexPlugin.js'
 import type { TrustWrite } from '../devices/codexPluginTrust.js'
 import type { CodexRun } from '../devices/codexRunning.js'
 import { CODEX_NOT_SET_UP, listable, MAX_HOMES, SETUP_COUNTS } from '../devices/dialSkillFiles.js'
@@ -87,7 +88,7 @@ export interface DialCodexPluginSetupDeps {
   count(kind: CodexSetupCount, reason?: string): void
   /** A state a pass left a served home's plugin in, for that state's day flag: once a pass for each state, never a home. */
   pluginState(state: DialCodexPluginState): void
-  /** Codex's version as a step last read it, for its day flag: once a pass that reached a home, never a home. */
+  /** Codex's version as the pass read it, for its day flag: once a pass that reached a home, never a home. */
   codexVersion(version: DialCodexVersion): void
 }
 
@@ -177,8 +178,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
   /** The state each home's plugin was last left in (docs/plans/2026-12-07-codex-plugin-daemon-design.md, "Measure (ii)"):
    *  one a pass does not decide again tells it again. A home with none tells nothing; it leaves with the home's entry. */
   const states = new Map<string, DialCodexPluginState>()
-  /** Codex's version as a step of this process last read it, or found no `codex`: one binary serves every home, and a
-   *  home whose copy needs no `codex` runs none, so a pass that reads none tells this one again. */
+  /** Codex's version as this process last read it: a read that was not started tells nothing new. */
   let version: DialCodexVersion | undefined
 
   const wait = (home: string): void => {
@@ -310,13 +310,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
   async function withCodex(home: string, lookup: (home: string) => Promise<ClaudeRun | null>, work: (run: ClaudeRun) => Promise<Looked>): Promise<Looked> {
     try {
       const run = await lookup(home)
-      if (!run) {
-        version = 'unknown'
-        return 'stop'
-      }
-      const next = await work(run)
-      version = codexVersionRead(run) ?? version
-      return next
+      return run ? await work(run) : 'stop'
     } catch {
       failed(home, 'error')
       return 'go'
@@ -586,7 +580,14 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
         tell(await holdNow)
         // Each pass tells again: a flag is a day's, and a home with nothing changed is looked at only once a process.
         for (const state of new Set(reached.flatMap((home) => states.get(home) ?? []))) deps.pluginState(state)
-        if (version && reached.length) deps.codexVersion(version)
+        // Read each pass, as a home whose copy is current runs no step: one binary serves every home, and its answer is
+        // kept until the binary changes, so this runs at most one `--version` a binary. A home whose marketplace is the
+        // person's own gets nothing, not even this. A lookup that throws tells nothing new, as a read that was not started.
+        const asked = reached.find((home) => states.get(home) !== 'own_marketplace')
+        if (asked !== undefined) {
+          version = await lookup(asked).then(codexVersionNow, () => undefined) ?? version
+          if (version) deps.codexVersion(version)
+        }
       } catch {
         deps.count('failed', 'error')
       } finally {

@@ -37,7 +37,7 @@ export interface DialSetupDeps extends DialHomeSetupDeps {
   codexTurns(): Promise<readonly number[]>
   /** A state a pass left a served Codex home's plugin in, for that state's day flag (cable/dialUsage.ts). */
   codexPluginState(state: DialCodexPluginState): void
-  /** Codex's version as a pass's step last read it, for its day flag (cable/dialUsage.ts). */
+  /** Codex's version as a pass read it, for its day flag (cable/dialUsage.ts). */
   codexVersion(version: DialCodexVersion): void
   /** The marketplace folder the plugins' installs and updates write, Claude Code's and Codex's, and what cli.js carries
    *  for it. */

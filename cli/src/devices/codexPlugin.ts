@@ -210,9 +210,6 @@ function askVersion(run: CodexRun): Promise<ClaudeAnswer> {
   return entry.answer
 }
 
-/** Each run's last `--version` answer that ran, for the setup's version flag; it leaves with the run. */
-const versionsRead = new WeakMap<ClaudeRun, ClaudeAnswer>()
-
 /** A `--version` [answer]'s bucket; null: no Codex found. One that failed, hung or names no version is unknown. */
 export function codexVersionBucket(answer: ClaudeAnswer | null): DialCodexVersion {
   const said = answer?.code === 0 ? answer.stdout : null
@@ -221,10 +218,13 @@ export function codexVersionBucket(answer: ClaudeAnswer | null): DialCodexVersio
   return versionAtLeast(said, AFTER_NEWEST) ? 'newer' : 'known'
 }
 
-/** The bucket of the last `--version` a setup step asked through [run]; undefined when none ran. */
-export function codexVersionRead(run: ClaudeRun): DialCodexVersion | undefined {
-  const answer = versionsRead.get(run)
-  return answer && codexVersionBucket(answer)
+/** The bucket of [run]'s Codex, from askVersion's kept answer: one `--version` a binary while it is unchanged; [run]
+ *  null, no Codex found, is unknown. undefined: the ask was not started, as another command had Codex's turn or it could
+ *  not be recorded, which says nothing of Codex. */
+export async function codexVersionNow(run: CodexRun | null): Promise<DialCodexVersion | undefined> {
+  if (!run) return codexVersionBucket(null)
+  const answer = await askVersion(run)
+  return answer.busy || answer.unrecorded !== undefined ? undefined : codexVersionBucket(answer)
 }
 
 /** [run] when its Codex is at least MIN_CODEX, asked with one `--version`: an older one is asked nothing more. A
@@ -232,8 +232,6 @@ export function codexVersionRead(run: ClaudeRun): DialCodexVersion | undefined {
 async function supportedRun(run: CodexRun | null): Promise<ClaudeRun | CodexFailure> {
   if (!run) return UNSUPPORTED
   const answer = await askVersion(run)
-  // One that was not started, as another command had Codex's turn or it could not be recorded, says nothing of Codex.
-  if (!answer.busy && answer.unrecorded === undefined) versionsRead.set(run, answer)
   if (answer.refused) return LAUNCHER
   if (answer.code !== 0) return failure(answer, 'launcher')
   return versionAtLeast(answer.stdout, MIN) ? run : UNSUPPORTED

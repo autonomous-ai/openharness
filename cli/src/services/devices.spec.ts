@@ -18981,8 +18981,10 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     // The start's lookup, the process's first: the login shell's PATH is read with it.
     expect(lookup.mock.calls).toEqual([[claudeHome(), true]])
     expect(await lookup.mock.results[0].value).toBeNull()
-    // Codex's after Claude Code's plugin, in the Codex home by its real path, with the login shell's PATH as well.
-    await eventually(() => expect(codexLookup.mock.calls).toEqual([[realpathSync(env.CODEX_HOME), true]]))
+    // Codex's after Claude Code's plugin, in the Codex home by its real path, with the login shell's PATH as well; then
+    // again for Codex's version, with the pass's same answer.
+    const codexHome = realpathSync(env.CODEX_HOME)
+    await eventually(() => expect(codexLookup.mock.calls).toEqual([[codexHome, true], [codexHome, true]]))
     expect(await codexLookup.mock.results[0].value).toBeNull()
     await new Promise((resolve) => setImmediate(resolve))
     expect(readSetup(dataDir).plugin).toBeUndefined()
@@ -18995,10 +18997,14 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     const config = join(env.CODEX_HOME, 'config.toml')
     writeFileSync(config, 'model = "gpt-5"\n')
     const argv: string[][] = []
-    const run: ClaudeRun = async (args) => {
+    const answer: ClaudeRun = async (args) => {
       argv.push(args)
       return { code: 0, stdout: 'codex-cli 0.171.9\n', stderr: '' }
     }
+    // One binary, whose answer is kept: the pass's version read asks it nothing more.
+    const bin = join(mkdtempSync(join(homes, 'codex-')), 'codex')
+    writeFileSync(bin, '')
+    const run = Object.assign(answer, { bin })
 
     await start({ faults: ['fleet'], listen: fakeListener().listen, codexFound: async () => run }).orcaHomes.landed()
     await eventually(() => expect(argv).toEqual([['--version']]))
