@@ -203,12 +203,22 @@ pro_touch_sample_t pro_touch_poll(int *x, int *y)
     esp_lcd_touch_point_data_t data[CONFIG_ESP_LCD_TOUCH_MAX_POINTS] = {0};
     uint8_t count = 0;
     // Read every contact but accept only a single finger: extra fingers must cancel, never be truncated into a tap.
+    // Known limit: the GT911 driver drops a report of more than 5 points, so 6 or more fingers read as a lift.
     if (esp_lcd_touch_get_data(s_touch, data, &count, CONFIG_ESP_LCD_TOUCH_MAX_POINTS) != ESP_OK)
         return PRO_TOUCH_ERROR;
-    if (count == 0) return PRO_TOUCH_NONE;
+    static bool off_logged;   // this contact's point off the panel is in the log already
+    if (count == 0) {
+        off_logged = false;
+        return PRO_TOUCH_NONE;
+    }
     if (count != 1) return PRO_TOUCH_BAD;
     int gx, gy;
-    if (!max_turn_touch(data[0].x, data[0].y, &gx, &gy)) return PRO_TOUCH_BAD;   // off the panel
+    if (!max_turn_touch(data[0].x, data[0].y, &gx, &gy)) {
+        // The bench's sign of a wrong x_max/y_max or a controller in another frame: once per contact, not per poll.
+        if (!off_logged) ESP_LOGW(TAG, "touch off the panel at %u,%u", (unsigned)data[0].x, (unsigned)data[0].y);
+        off_logged = true;
+        return PRO_TOUCH_BAD;
+    }
     if (x) *x = gx;
     if (y) *y = gy;
     return PRO_TOUCH_ONE;
