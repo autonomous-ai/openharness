@@ -9,9 +9,9 @@ import type { Clock } from './lib/climbClock.js'
 import { type ClimbRecord, initFlow, readState } from './lib/climbFlows.js'
 import { reserve, usedOn } from './lib/climbLedger.js'
 import { execCapOf, type Pass } from './lib/climbPlan.js'
-import type { Proposal } from './lib/climbPropose.js'
+import type { Candidate, Proposal } from './lib/climbPropose.js'
 import { numberOf, rowsOf } from './lib/climbRows.js'
-import { RUBRIC_SHA } from './lib/judge.js'
+import { block, RUBRIC_SHA } from './lib/judge.js'
 import { climb, type ClimbDeps, REFUSED, SCREEN_REPS, VAL_REPS, WAITING_FOR_AUDIT } from './lib/climbRound.js'
 import { caseId, loadScenarios } from './lib/scenarios.js'
 
@@ -57,8 +57,13 @@ function world(engine: Engine = 'claude', settings: Pick<ClimbRecord, 'window' |
   const common = {
     ...(engine === 'codex' ? { engine } : {}), train_ids: ids(TRAIN), val_ids: ids(VAL), test_ids: [], harness_paths: [], harness_sha: 'sha-1',
   }
-  initFlow(root, flow, { ...common, climb: { val: `${flow}/val`, seed: 'seed', ...settings, best: 'baseline', rounds: [], stopped: null, paused_until: null } })
-  initFlow(root, `${flow}/val`, { ...common, train_ids: [], climb: {} })
+  // A Claude climb runs its own hooks, flow-climb's, and val a copy of them, as init writes them.
+  const hooks = (name: string) => (engine === 'claude' ? { hooks: `${name}/hooks` } : {})
+  if (engine === 'claude') cpSync(join(HERE, 'flow-climb', 'hooks'), join(root, flow, 'hooks'), { recursive: true })
+  initFlow(root, flow, {
+    ...common, climb: { ...hooks(flow), val: `${flow}/val`, seed: 'seed', ...settings, best: 'baseline', rounds: [], stopped: null, paused_until: null },
+  })
+  initFlow(root, `${flow}/val`, { ...common, train_ids: [], climb: hooks(`${flow}/val`) })
   mkdirSync(join(root, flow, 'baseline'))
   writeFileSync(join(root, flow, 'baseline', 'SKILL.md'), skill('the shipped text'))
   return { root, flow, outer: join(root, flow), val: join(root, flow, 'val'), ledger: join(root, 'climb-ledger.jsonl'), engine }
@@ -128,7 +133,7 @@ function runner(w: World, clock: Clock, o: {
 /** The fake proposer: 4 valid texts, each new, with a planted cost; `fail` may make a call throw instead, and `of` give
  *  the nth candidate a text and hypothesis of its own. */
 function proposer(o: {
-  tokens?: number; fail?: (call: number) => Error | null; events?: string[]; of?: (n: number) => { text: string; hypothesis: string } | undefined
+  tokens?: number; fail?: (call: number) => Error | null; events?: string[]; of?: (n: number) => Candidate | undefined
 } = {}) {
   const inputs: string[] = []
   let made = 0
@@ -606,5 +611,78 @@ describe('the round driver', () => {
     expect(results.map((row) => row.meta!.harness_sha)).toEqual(Array(2 * VAL_REPS).fill('sha-1'))
     expect(errors.map((row) => row.failure_class)).toEqual(Array(2 * VAL_REPS).fill('superseded'))
     expect(existsSync(join(w.val, 'baseline', 'SKILL.md'))).toBe(true)
+  })
+
+  describe('the Stop text', () => {
+    const hooksFile = (name: string) => readFileSync(join(HERE, 'flow-climb', 'hooks', name), 'utf8')
+    // The one line the climb's stop answer adds: CLI 0.7.21's.
+    const BASE_STOP: string = JSON.parse(JSON.parse(hooksFile('harness-answers.json')).find((a: { stop?: true }) => a.stop).stdout)
+      .hookSpecificOutput.additionalContext
+    const NEW_STOP = 'Harness: if the person must answer, ring their dial with harness device notify first.'
+    const read = (...parts: string[]) => readFileSync(join(...parts), 'utf8')
+
+    it("gives a Claude candidate the climb's hooks with its own Stop text, and the best's when it gives none", async () => {
+      const w = world()
+      const { clock } = clockAt(SATURDAY)
+      const p = proposer({ of: (n) => (n === 1 ? { text: skill('candidate 1'), hypothesis: 'hypothesis 1', stop_text: NEW_STOP } : undefined) })
+      // v1's screen is refused, so the climb returns with the round's candidates written.
+      const r = runner(w, clock, { steps: [{}, { exit: 2 }] })
+
+      await climb(runOf(w), depsOf(w, clock, r, p))
+
+      expect(p.inputs[0]).toContain(`${block('CURRENT STOP TEXT', BASE_STOP)}\n\n`)
+      for (const variant of ['v1', 'v2', 'v3', 'v4']) expect(read(w.outer, variant, 'hooks.json'), variant).toBe(hooksFile('hooks.json'))
+      const v1 = read(w.outer, 'v1', 'harness-answers.json')
+      expect(v1).toContain(NEW_STOP)
+      // The base's answers but for the Stop text.
+      expect(v1.replace(NEW_STOP, BASE_STOP)).toBe(hooksFile('harness-answers.json'))
+      expect(read(w.outer, 'v2', 'harness-answers.json')).toBe(hooksFile('harness-answers.json'))
+      expect(existsSync(join(w.outer, 'baseline', 'harness-answers.json'))).toBe(false)
+    })
+
+    it("validates a candidate that changes only its Stop text with it, and keeps a kept one's in the next round", async () => {
+      const w = world()
+      const { clock } = clockAt(SATURDAY)
+      const p = proposer({ of: (n) => (n === 1 ? { text: skill('the shipped text'), hypothesis: 'hypothesis 1', stop_text: NEW_STOP } : undefined) })
+      const scores: Record<string, number> = { 'baseline train': 1, 'v1 train': 3, 'v2 train': 2, 'baseline val': 1, 'v1 val': 3, 'v2 val': 1 }
+      const r = runner(w, clock, { score: (variant, split) => scores[`${variant} ${split}`] ?? 0 })
+
+      const out = await climb(runOf(w), depsOf(w, clock, r, p))
+
+      expect(out.why).toBe('two rounds with no new best')
+      expect(climbOf(w).rounds.map((round) => round.best_after)).toEqual(['v1', 'v1', 'v1'])
+      expect(climbOf(w).rounds[0].candidates[0].fault).toBeNull()
+      for (const name of ['SKILL.md', 'hooks.json', 'harness-answers.json']) expect(read(w.val, 'v1', name), name).toBe(read(w.outer, 'v1', name))
+      // The base runs the climb's own hooks.
+      for (const name of ['hooks.json', 'harness-answers.json']) expect(existsSync(join(w.val, 'baseline', name)), name).toBe(false)
+      expect(p.inputs[1]).toContain(`${block('CURRENT STOP TEXT', NEW_STOP)}\n\n`)
+      for (const variant of ['v5', 'v6', 'v7', 'v8']) {
+        expect(read(w.outer, variant, 'harness-answers.json'), variant).toBe(read(w.outer, 'v1', 'harness-answers.json'))
+      }
+    })
+
+    it("drops a candidate whose Stop text holds this machine's home folder, and keeps none of it", async () => {
+      const w = world()
+      const { clock } = clockAt(SATURDAY)
+      const p = proposer({ of: (n) => (n === 1 ? { text: skill('candidate 1'), hypothesis: 'hypothesis 1', stop_text: `Read ${homedir()}/notes first.` } : undefined) })
+
+      await climb(runOf(w), depsOf(w, clock, runner(w, clock, { steps: [{}, { exit: 2 }] }), p))
+
+      expect(climbOf(w).rounds[0].candidates[0]).toMatchObject({ variant: 'v1', hypothesis: '', fault: 'stop_text: home folder' })
+      expect(existsSync(join(w.outer, 'v1'))).toBe(false)
+    })
+
+    it('writes no hooks and shows no Stop text for Codex, whatever its proposal holds', async () => {
+      const w = world('codex')
+      const { clock } = clockAt(SATURDAY)
+      const p = proposer({ of: (n) => (n === 1 ? { text: skill('candidate 1'), hypothesis: 'hypothesis 1', stop_text: NEW_STOP } : undefined) })
+
+      await climb(runOf(w), depsOf(w, clock, runner(w, clock, { steps: [{}, { exit: 2 }] }), p))
+
+      expect(p.inputs[0]).not.toContain('STOP TEXT')
+      for (const variant of ['v1', 'v2']) {
+        for (const name of ['hooks.json', 'harness-answers.json']) expect(existsSync(join(w.outer, variant, name)), `${variant}/${name}`).toBe(false)
+      }
+    })
   })
 })

@@ -165,6 +165,15 @@ describe('the climb\'s read', () => {
     ].join('\n'))
   })
 
+  it("prints a best's own Stop text on a line of its own, after the verdict", () => {
+    const test = { base, best: win }
+    const stopText = 'Harness: ring the dial if the person must answer.'
+    const read = (o: { stopText?: string }) => readOf({ test, val: test, testIds: IDS, valIds: IDS, shapes: SHAPES, best: 'v3', ...o }).text.split('\n')
+
+    expect(read({ stopText }).slice(0, 2)).toEqual(['v3 against the shipped text: ships.', `v3's Stop text: ${JSON.stringify(stopText)}`])
+    expect(read({}).join('\n')).not.toContain('Stop text')
+  })
+
   it('is the same for one seed', () => {
     const mixed = side((id, rep) => [4, 2, -2, 4][(rep + id.length) % 4])
 
@@ -188,12 +197,12 @@ describe('summarize.ts read', () => {
   const rowsAt = (score: number, ids: string[]) =>
     ids.flatMap((id) => REPS.map((rep) => (id.startsWith('add-') ? quietRow(id, rep) : needRow(id, rep, score))))
 
-  function flows(best: string) {
+  function flows(best: string, hooks?: string) {
     const climb = join(root, 'flow-climb')
     const test = join(root, 'flow-climb-test')
     mkdirSync(climb)
     mkdirSync(test)
-    writeFileSync(join(climb, '_state.json'), JSON.stringify({ val_ids: valIds, climb: { best } }))
+    writeFileSync(join(climb, '_state.json'), JSON.stringify({ val_ids: valIds, climb: { best, ...(hooks && { hooks }) } }))
     writeFileSync(join(test, '_state.json'), JSON.stringify({ test_ids: testIds, climb: {} }))
     write(join(climb, 'val', 'baseline'), rowsAt(2, valIds))
     write(join(climb, 'val', 'v2'), rowsAt(4, valIds))
@@ -216,6 +225,27 @@ describe('summarize.ts read', () => {
     expect(lines[1]).toMatch(/^v2 against the shipped text: (ships|does not ship)\.$/)
     expect(out.stdout).toContain('7.2 No shape falls: one-ask 0.67: passes')
     expect(readFileSync(join(climb, 'read.md'), 'utf8')).toBe(out.stdout)
+  })
+
+  it("summarize.ts read prints the best's Stop text when it is its own, and none when it is the climb's", () => {
+    // The climb's hooks, as flow-climb holds them; the best's answers differ from them only in the Stop text.
+    const hooks = join(root, 'hooks')
+    mkdirSync(hooks)
+    const answers = readFileSync(join(dirname(summarize), 'flow-climb', 'hooks', 'harness-answers.json'), 'utf8')
+    writeFileSync(join(hooks, 'harness-answers.json'), answers)
+    const { climb, test } = flows('v2', hooks)
+    const stopText = 'Harness: ring the dial if the person must answer.'
+    const base: string = JSON.parse(JSON.parse(answers).find((a: { stop?: true }) => a.stop).stdout).hookSpecificOutput.additionalContext
+
+    mkdirSync(join(climb, 'v2'))
+    writeFileSync(join(climb, 'v2', 'harness-answers.json'), answers)
+    expect(run(climb, test).stdout).not.toContain('Stop text')
+
+    writeFileSync(join(climb, 'v2', 'harness-answers.json'), answers.replace(base, stopText))
+    const out = run(climb, test)
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(out.stdout.split('\n')[2]).toBe(`v2's Stop text: ${JSON.stringify(stopText)}`)
   })
 
   it('summarize.ts read says when no candidate beat the shipped text', () => {

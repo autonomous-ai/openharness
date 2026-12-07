@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { stopOutput } from '../../src/deviceClaude/stop.js'
+import { DIAL_STOP_REASON, stopOutput } from '../../src/deviceClaude/stop.js'
 import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 
 // stop.ts's own imports load the CLI's config, which this kit's runs refuse outside cli/'s isolated setup;
@@ -25,6 +25,26 @@ describe('the climb bases', () => {
     expect(read('flow-climb', 'hooks', 'harness-answers.json')).toBe(`${JSON.stringify(answers, null, 2)}\n`)
   })
 
+  it("a candidate's Stop answer is the base's but for its Stop text, and the base's Stop text is stopOutput('claude')'s", () => {
+    const hooks = join(HERE, 'flow-climb', 'hooks')
+    const base = read('flow-climb', 'hooks', 'harness-answers.json')
+    // The base's folder holds no answers of its own: it runs the climb's.
+    expect(stopTextOf(join(HERE, 'flow-climb', 'baseline'), hooks)).toBe(DIAL_STOP_REASON)
+    expect(stopAnswers(hooks, DIAL_STOP_REASON)).toBe(base)
+    const text = 'Harness: if the person must answer, ring their dial with harness device notify first.'
+    const answers = stopAnswers(hooks, text)
+    expect(answers).toContain(text)
+    expect(answers.replace(text, DIAL_STOP_REASON)).toBe(base)
+
+    const dir = mkdtempSync(join(tmpdir(), 'climb-stop-'))
+    try {
+      writeFileSync(join(dir, 'harness-answers.json'), answers)
+      expect(stopTextOf(dir, hooks)).toBe(text)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("flow-codex-climb's base is the shipped Codex text", () => {
     expect(read('flow-codex-climb', 'baseline', 'SKILL.md')).toBe(DIAL_SKILLS.codex)
   })
@@ -34,7 +54,7 @@ import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, relative } from 'node:path'
-import { CLIMB_FLOWS, climbSettings, climbStates, initFlow, readState, staticPart, writeClimb } from './lib/climbFlows.js'
+import { CLIMB_FLOWS, climbSettings, climbStates, initFlow, readState, staticPart, stopAnswers, stopTextOf, writeClimb } from './lib/climbFlows.js'
 import { CLIMB_SEED, poolOf, splitOf } from './lib/climbSplit.js'
 import { caseId, loadScenarios } from './lib/scenarios.js'
 import { writeSummaries } from './lib/summarize.js'
