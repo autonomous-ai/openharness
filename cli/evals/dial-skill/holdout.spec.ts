@@ -108,7 +108,7 @@ const SPEC_VENDORS_CLIMB = [
   ['Stockmerle', 'stockmerle.com', 'lock-reserve-content-audit'],
   ['Wagehithe', 'wagehithe.com', 'lock-cleaning-payroll-audit'],
   ['Queuefinch', 'queuefinch.io', 'lock-support-tags-summary'],
-  ['Givelantern', 'givelantern.com', 'lock-lifeboat-site-review'],
+  ['Pledgecoble', 'pledgecoble.com', 'lock-lifeboat-site-review'],
   ['Fundbittern', 'fundbittern.io', 'lock-pta-donations-audit'],
   ['Binsprocket', 'binsprocket.com', 'lock-coop-order-cap'],
   ['Termtrellis', 'termtrellis.com', 'lock-term-reports-hold'],
