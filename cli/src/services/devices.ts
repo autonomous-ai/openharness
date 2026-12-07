@@ -455,7 +455,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     failedLast.set(agentId, { text, opened: false })
     if (failedLast.size > FAILED_KEPT) failedLast.delete(failedLast.keys().next().value!)
   }
-  /** The person looked at the agent, in a window or by a tap on a dial: its failure is told. Needs you still keeps it. */
+  /** The person looked at the agent, in a window or by a tap on a dial, or it was deleted: its failure is told. Needs you
+   *  still keeps it. */
   const failureOpened = (agentId: string): void => {
     const failure = failedLast.get(agentId)
     if (failure) failure.opened = true
@@ -3756,9 +3757,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       stats.toolResult(ran.agentId, ran.payload.command, ran.payload.isError === true, ran.payload.outputTail ?? '')
       return
     }
-    // A tool card is a step for a `steps-v1` device and nothing for any other: the session drops it.
+    // A tool card is a step for a `steps-v1` device and nothing for any other: the session drops it. A deleted agent's
+    // failure leaves the round dial's drawer as an opened one does: kept, it came back at every attach until a tap on it.
     const gone = (frame as { type?: string; payload?: { agentId?: unknown } })
-    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); lastBegan.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); needsChanged() }
+    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { failureOpened(gone.payload.agentId); latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); lastBegan.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); needsChanged() }
     const step = cableStepFor(frame as Parameters<typeof cableStepFor>[0])
     if (step) { inOrder(step.agentId, () => { void cable.turnStep(step.agentId, step.step) }); return }
     const event = cableEventFor(frame as Parameters<typeof cableEventFor>[0])
