@@ -761,28 +761,7 @@ void main() {
         },
       );
       await controller.load();
-      report(dial, [
-        DialStatus.fromJson({
-          'attached': true,
-          'id': 'max',
-          'mac': 'aa:bb:cc:ee',
-          'fw': '0.0.1',
-          'hw': 'harness-max',
-          'board': 'max',
-          'settings': {
-            'brightness': 70,
-            'character': 2,
-            'face': 720,
-            'round': false,
-            'muted': false,
-            'quiet': false,
-            'straightTitle': true,
-            'focusFace': true,
-            'scrollReversed': false,
-            'voiceLang': 'en',
-          },
-        }),
-      ]);
+      report(dial, [deviceStatus('max', board: 'max', round: false)]);
       await pump(tester, controller);
       final key = controller.devices.single.key;
       await tester.tap(find.byKey(ValueKey('device-card-$key')));
@@ -794,6 +773,7 @@ void main() {
       await tester.tap(find.text('Deutsch').last);
       await tester.pump();
       expect(sent, hasLength(1));
+      expect(sent.single.$1, 'max');
       expect(sent.single.$2, {'voiceLang': 'de'});
       await tester.pumpWidget(const SizedBox());
       controller.dispose();
