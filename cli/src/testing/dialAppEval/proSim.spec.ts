@@ -1,9 +1,9 @@
 /**
- * The Pro sim's build (proSim.ts) on injected deps: nothing here compiles. The firmware, cJSON and the temp folder are
+ * The Pro sim's build (proSim.ts) on injected deps: nothing here compiles. The firmware, cJSON and the cache are
  * folders of this spec's own; the fake `run` plays git, python3 and pro_sim.sh, which writes `<out>/pro_sim` as the real
  * one does.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,6 +12,7 @@ import { buildProSim, insideOut, proSimDeps, type ProSimDeps } from './proSim.js
 
 const CHECKOUT_FW = fileURLToPath(new URL('../../../../devices/harness-pro/firmware', import.meta.url))
 const SCRIPT = join(CHECKOUT_FW, 'test', 'pro_sim.sh')
+const CLI = fileURLToPath(new URL('../../..', import.meta.url))
 
 let scratch: string[] = []
 afterEach(() => {
@@ -56,7 +57,7 @@ function fake(over: { env?: NodeJS.ProcessEnv; pillow?: boolean; cc?: boolean; p
   })
   const deps: Partial<ProSimDeps> = {
     platform: over.platform ?? 'darwin',
-    tmp: folder(),
+    cache: folder(),
     env: over.env ?? { IDF_PATH: idf(), PRO_SIM_FIRMWARE: firmware() },
     has: vi.fn(async (cmd: string) => cmd === 'cc' && over.cc !== false),
     run: vi.fn(async (cmd: string, args: string[]) => {
@@ -119,24 +120,50 @@ describe('buildProSim reasons, in order', () => {
       return 1
     } })
     expect(await buildProSim(f.deps)).toMatchObject({ reason: 'compile failed', firmware: 'PRO_SIM_FIRMWARE' })
-    expect(readdirSync(f.deps.tmp!)).toEqual([])
+    expect(readdirSync(f.deps.cache!)).toEqual([])
+  })
+
+  it('gives cache not private, building nothing, when another account could write to the cache folder', async () => {
+    const f = fake()
+    const first = await buildProSim(f.deps) as { bin: string }
+    chmodSync(f.deps.cache!, 0o777)
+    expect(await buildProSim(f.deps)).toMatchObject({ reason: 'cache not private' })
+    // Even the build already there is not trusted: anyone could have put it there.
+    expect(existsSync(first.bin)).toBe(true)
+    expect(f.builds()).toBe(1)
+  })
+
+  it('gives cache not private when the cache folder is a link', async () => {
+    const f = fake()
+    const link = join(folder(), 'cache')
+    symlinkSync(f.deps.cache!, link)
+    f.deps.cache = link
+    expect(await buildProSim(f.deps)).toMatchObject({ reason: 'cache not private' })
+    expect(f.builds()).toBe(0)
   })
 })
 
 describe('buildProSim builds', () => {
-  it('builds this checkout\'s firmware into <tmp>/harness-pro-sim-<16 hex>/pro_sim, with its commit', async () => {
+  it('builds this checkout\'s firmware into <cache>/<16 hex>/pro_sim, with its commit', async () => {
     const f = fake({ env: { IDF_PATH: idf() } })
     const built = await buildProSim(f.deps)
-    expect(built).toEqual({ bin: expect.stringMatching(/\/harness-pro-sim-[0-9a-f]{16}\/pro_sim$/),
+    expect(built).toEqual({ bin: expect.stringMatching(/\/[0-9a-f]{16}\/pro_sim$/),
       firmware: 'this checkout', commit: 'c0ffee-firmware' })
     const bin = (built as { bin: string }).bin
-    expect(dirname(dirname(bin))).toBe(f.deps.tmp)
+    expect(dirname(dirname(bin))).toBe(f.deps.cache)
     expect(existsSync(bin)).toBe(true)
     expect(f.calls).toContainEqual(gitOf(CHECKOUT_FW))
     const build = f.calls.find(([cmd]) => cmd === 'env')!
     expect(build[1].slice(1, 4)).toEqual(['bash', SCRIPT, CHECKOUT_FW])
     // pro_sim.sh writes into a folder of this build's own, beside the one it becomes.
     expect(build[1][4]).toMatch(new RegExp(`^${dirname(bin).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.${process.pid}-`))
+  })
+
+  it('creates the cache folder, for this account alone, when it is not there yet', async () => {
+    const f = fake()
+    f.deps.cache = join(folder(), '.cache', 'harness-pro-sim')
+    expect(await buildProSim(f.deps)).toHaveProperty('bin')
+    expect(statSync(f.deps.cache).mode & 0o077).toBe(0)
   })
 
   it('builds PRO_SIM_FIRMWARE\'s folder and reports it with that folder\'s commit', async () => {
@@ -198,7 +225,7 @@ describe('buildProSim builds', () => {
     expect(f.builds()).toBe(2)
     expect(a.bin).toBe(b.bin)
     expect(existsSync(a.bin)).toBe(true)
-    expect(readdirSync(f.deps.tmp!)).toEqual([basename(dirname(a.bin))])
+    expect(readdirSync(f.deps.cache!)).toEqual([basename(dirname(a.bin))])
   })
 })
 
@@ -243,5 +270,10 @@ describe('proSimDeps', () => {
 
   it('gives the account\'s home from its passwd entry, not HOME', () => {
     expect(proSimDeps({ execFile: vi.fn() } as unknown as Parameters<typeof proSimDeps>[0]).home).toBe(userInfo().homedir)
+  })
+
+  it('caches in the checkout\'s cli/node_modules/.cache/harness-pro-sim, which no test run moves and no account shares', () => {
+    expect(proSimDeps({ execFile: vi.fn() } as unknown as Parameters<typeof proSimDeps>[0]).cache)
+      .toBe(join(CLI, 'node_modules', '.cache', 'harness-pro-sim'))
   })
 })
