@@ -9,8 +9,9 @@ const MASK = '[secret]'
 // to the end of a text that cut it. A GitHub token is 36 characters after its prefix today, and GitHub says it may grow.
 // A prefixed key starts after any character but a letter or digit: `\b` wanted no `_` beside it, and missed
 // `KEY_AKIA…`. An AWS key is all capitals and digits, so it may follow a lowercase letter and is its own 20 characters.
-// A JWT starts only where a run starts: with `\b`, each `-eyJ` inside one long run started a scan to the run's end,
-// 6 s for 200 KB of `eyJ-` on a Mac.
+// A JWT starts where a run starts or after `_` (`ID_TOKEN_eyJ…`), and its header holds no `_eyJ`, so the scan from one
+// start ends where the next could begin: with `\b`, each `-eyJ` inside one long run started a scan to the run's end, 6 s
+// for 200 KB of `eyJ-` on a Mac, and a start after `_` with any header took as long on 200 KB of `_eyJ`.
 const SHAPES = new RegExp([
   /-----BEGIN[A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END[A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/,
   /(?<![A-Za-z0-9])sk-[\w-]{20,}/,
@@ -20,7 +21,7 @@ const SHAPES = new RegExp([
   /(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])/,
   /(?<![A-Za-z0-9])glpat-[\w-]{20,}/,
   /(?<![A-Za-z0-9])AIza[\w-]{35}/,
-  /(?<![\w-])eyJ[\w-]+\.eyJ[\w-]+\.[\w-]*/,
+  /(?<![A-Za-z\d-])eyJ(?:[A-Za-z\d-]|_(?!eyJ))+\.eyJ[\w-]+\.[\w-]*/,
 ].map((shape) => shape.source).join('|'), 'g')
 
 // The token after an auth scheme (`Bearer`, `Basic`) or an `Authorization:` header, with or without a scheme word,
