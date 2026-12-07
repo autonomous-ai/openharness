@@ -1696,6 +1696,15 @@ export class ObservedSource implements HostSource {
     return this.entries.get(agentId)?.transcriptPath
   }
 
+  /** The agent's transcript's last change (wall clock ms), by the same bounded read the turn pass uses (stampBefore,
+   *  STAMP_WAIT_MS); none when no hook or scan named a transcript, the read lost or failed, or the path is one it does
+   *  not look up. Read only at the Codex plugin's turn check (devices/codexRunning.ts codexTurnAges). */
+  async transcriptMtime(agentId: string): Promise<number | null> {
+    const path = this.entries.get(agentId)?.transcriptPath
+    if (!path) return null
+    return (await this.stampBefore(path, this.deps.now() + STAMP_WAIT_MS))?.mtime ?? null
+  }
+
   /** The folder the agent's session started in (Entry.startedIn); none when no event named one. The project settings'
    *  folder for the page guard. */
   startedIn(agentId: string): string | undefined {
