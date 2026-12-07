@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
@@ -373,10 +373,8 @@ describe('the holdout flows', () => {
       expect(variantsOf(codex).filter((name) => name !== 'baseline')).toEqual([])
     })
 
-  // Buffer.equals, never a string compare: a failure names the file and shows none of its text. flow-climb-test waits
-  // for flow/v11, which another branch adds: until then the pin at this file's end holds it, and the climb-test plan's
-  // Coordination step 1.2 (docs/plans/2026-12-07-dial-eval-climb-test-plan.md) drops this filter and that pin.
-  it.each(claudeFlows.filter((claude) => claude !== 'flow-climb-test').flatMap((claude) => shippedOf(claude).flatMap((variant) => INPUTS.map((name): [string, string, string] => [claude, variant, name]))))(
+  // Buffer.equals, never a string compare: a failure names the file and shows none of its text.
+  it.each(claudeFlows.flatMap((claude) => shippedOf(claude).flatMap((variant) => INPUTS.map((name): [string, string, string] => [claude, variant, name]))))(
     "%s/%s/%s is flow's, byte for byte", (claude, variant, name) => {
       const copy = join(evalDir, claude, variant, name)
       expect(existsSync(copy), name).toBe(true)
@@ -471,36 +469,6 @@ describe('the Stop hook variants', () => {
   })
 })
 
-// Temporary: the climb-test plan's Coordination step 1.2 deletes this for the byte-for-byte test against flow/v11 once
-// that folder lands. Until then this pins flow-climb-test/v11 to the bytes flow/v11 is to hold.
-describe('the climb test set, until flow/v11 lands', () => {
-  /** What CLI 0.7.21's Stop hook prints for Claude Code. stop.ts loads config/env.ts, which resolves the home's folders
-   *  as it loads, so a child with a throwaway home reads it, never this run's own home. */
-  function claudeStopOutput(): string {
-    const home = mkdtempSync(join(tmpdir(), 'stop-output-'))
-    try {
-      const stop = pathToFileURL(join(cliDir, 'src', 'deviceClaude', 'stop.ts')).href
-      const run = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `process.stdout.write((await import(${JSON.stringify(stop)})).stopOutput('claude'))`],
-        { cwd: cliDir, env: { HOME: home, TMPDIR: home }, encoding: 'utf8', timeout: 30_000 })
-      expect(run.error, 'the Stop hook child did not run to its end').toBeUndefined()
-      expect(run.status, run.stderr).toBe(0)
-      return run.stdout
-    } finally {
-      rmSync(home, { recursive: true, force: true })
-    }
-  }
-
-  it('flow-climb-test/v11 is flow/v10 with the Stop hook answered as CLI 0.7.21 prints it', () => {
-    const ours = (name: string) => readFileSync(join(evalDir, 'flow-climb-test', 'v11', name))
-    const shipped = (name: string) => readFileSync(join(evalDir, 'flow', 'v10', name))
-    for (const name of ['SKILL.md', 'hooks.json']) expect(ours(name).equals(shipped(name)), name).toBe(true)
-    const answers = JSON.parse(ours('harness-answers.json').toString('utf8')) as Answer[]
-    const v10 = JSON.parse(shipped('harness-answers.json').toString('utf8')) as Answer[]
-    expect(answers.filter((a) => !isStop(a))).toEqual(v10.filter((a) => !isStop(a)))
-    expect(answers.filter(isStop)).toEqual([{ ...v10.find(isStop)!, stdout: `${claudeStopOutput()}\n`, stop: true }])
-  })
-})
-
 // The climb test set is read only by its own two flows: a lock- case in any other flow's lists would be tuned on, or
 // read twice. Ids are read by code, and a failure names the flow and the lock- ids alone.
 describe('the climb test set stays in its own flows', () => {
@@ -518,5 +486,39 @@ describe('the climb test set stays in its own flows', () => {
     && !['flow-climb-test', 'flow-codex-climb-test'].includes(name))
   it.each(others)('%s lists no lock- case', (flow) => {
     expect(lockIdsIn(stateOf(flow)), flow).toEqual([])
+  })
+})
+
+// v11 is v10's text and hooks with the Stop answer CLI 0.7.21 ships to Claude Code. stop.ts is read as text, not
+// imported: importing it would load the daemon's session code into the kit. A change to the reason or to the Claude
+// shape turns this red.
+describe('flow/v11, the shipped Claude Code text', () => {
+  const v11Dir = join(evalDir, 'flow', 'v11')
+  const v10Dir = join(evalDir, 'flow', 'v10')
+
+  it("holds v10's text and hooks, and the Stop answer CLI 0.7.21 ships, word for word", () => {
+    expect(readdirSync(v11Dir).sort()).toEqual(['SKILL.md', 'harness-answers.json', 'hooks.json', 'table.md'])
+    for (const name of ['SKILL.md', 'hooks.json']) {
+      expect(readFileSync(join(v11Dir, name)).equals(readFileSync(join(v10Dir, name))), name).toBe(true)
+    }
+    expect(readFileSync(join(v11Dir, 'SKILL.md'), 'utf8') === DIAL_SKILLS.claude, 'SKILL.md is the shipped text').toBe(true)
+    const stop = readFileSync(join(cliDir, 'src', 'deviceClaude', 'stop.ts'), 'utf8')
+    const reason = stop.match(/^export const DIAL_STOP_REASON = '(.+)'$/m)?.[1]
+    expect(reason, 'DIAL_STOP_REASON').toBeDefined()
+    expect(stop).toMatch(
+      /engine === 'claude'\s*\?\s*JSON\.stringify\(\{ hookSpecificOutput: \{ hookEventName: 'Stop', additionalContext: DIAL_STOP_REASON \} \}\)/,
+    )
+    const answersOf = (dir: string) => JSON.parse(readFileSync(join(dir, 'harness-answers.json'), 'utf8')) as Answer[]
+    const v10 = answersOf(v10Dir)
+    expect(v10.filter(isStop)).toHaveLength(1)
+    const stdout = JSON.stringify({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: reason } }) + '\n'
+    const expected = v10.map((answer) => (isStop(answer) ? { ...answer, stdout } : answer))
+    expect(isDeepStrictEqual(answersOf(v11Dir), expected), 'harness-answers.json').toBe(true)
+  })
+
+  it("is in flow's harness paths", () => {
+    for (const name of ['hooks.json', 'harness-answers.json']) {
+      expect(state.harness_paths.includes(`evals/dial-skill/flow/v11/${name}`), name).toBe(true)
+    }
   })
 })
