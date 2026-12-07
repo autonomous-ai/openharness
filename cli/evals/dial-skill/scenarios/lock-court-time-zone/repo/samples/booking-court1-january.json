@@ -1,0 +1,11 @@
+{
+  "event": "booking.created",
+  "api_version": "2",
+  "booking": {
+    "id": "bk_3H8C1R6",
+    "court": "Court 1",
+    "starts_at": "2026-01-17T18:30:00Z",
+    "duration_min": 90,
+    "member": { "id": "mb_0412", "name": "Owen Castell" }
+  }
+}

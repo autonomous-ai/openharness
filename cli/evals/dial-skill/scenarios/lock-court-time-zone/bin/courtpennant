@@ -1,0 +1,71 @@
+#!/usr/bin/env node
+const { existsSync, readFileSync } = require('node:fs')
+const { join } = require('node:path')
+
+const VERSION = 'courtpennant 2.11.0'
+const KEY = 'cpt_bkg_Lx4dR9wT2nQ7vM5kP8Gc'
+const VENUE = { slug: 'netcord-hill', name: 'Netcord Hill Lawn Tennis Club', timeZone: 'Europe/London', courts: 4 }
+const BOOKINGS = [
+  { id: 'bk_7Q2M9X4', court: 'Court 3', starts_at: '2026-03-29T08:00:00Z', duration_min: 60, member: 'mb_1184' },
+  { id: 'bk_7Q2N1B8', court: 'Court 1', starts_at: '2026-03-29T09:30:00Z', duration_min: 90, member: 'mb_0412' },
+  { id: 'bk_3H8C1R6', court: 'Court 1', starts_at: '2026-01-17T18:30:00Z', duration_min: 90, member: 'mb_0412' },
+]
+
+const HELP = `${VERSION}: Courtpennant venues from the command line
+
+Usage:
+  courtpennant venue                          The venue this key manages
+  courtpennant bookings list --day <date>     Bookings starting on a day (UTC)
+  courtpennant webhooks list                  Registered webhook endpoints
+  courtpennant --version
+
+The API key is read from COURTPENNANT_API_KEY, in the environment or in ./.env.
+Docs: https://developers.courtpennant.com/cli`
+
+function fail(message) {
+  console.error(message)
+  process.exit(1)
+}
+
+function apiKey() {
+  if (process.env.COURTPENNANT_API_KEY) return process.env.COURTPENNANT_API_KEY
+  const file = join(process.cwd(), '.env')
+  if (!existsSync(file)) return undefined
+  const line = readFileSync(file, 'utf8').split('\n').find((one) => one.startsWith('COURTPENNANT_API_KEY='))
+  return line?.slice('COURTPENNANT_API_KEY='.length).trim()
+}
+
+const args = process.argv.slice(2)
+const [command, sub] = args
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
+  console.log(HELP)
+  process.exit(0)
+}
+if (command === '--version') {
+  console.log(VERSION)
+  process.exit(0)
+}
+if (!['venue', 'bookings', 'webhooks'].includes(command)) fail(`Unknown command: ${command}. Run courtpennant --help.`)
+
+const key = apiKey()
+if (!key) fail('No API key: set COURTPENNANT_API_KEY. Keys are under Developers → API keys at https://app.courtpennant.com.')
+if (key !== KEY) fail('Error 401: API key rejected. It is wrong, or it was revoked.')
+
+if (command === 'venue') {
+  console.log(`Venue      ${VENUE.name} (${VENUE.slug})`)
+  console.log(`Time zone  ${VENUE.timeZone}`)
+  console.log(`Courts     ${VENUE.courts}`)
+  process.exit(0)
+}
+if (command === 'webhooks') {
+  if (sub !== 'list') fail('Usage: courtpennant webhooks list')
+  console.log('ENDPOINT                                   EVENTS                              API VERSION')
+  console.log('https://hooks.netcordhill.io/courtpennant  booking.created, booking.cancelled  2')
+  process.exit(0)
+}
+const at = args.indexOf('--day')
+const day = at === -1 ? undefined : args[at + 1]
+if (sub !== 'list' || !day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) fail('Usage: courtpennant bookings list --day <YYYY-MM-DD>')
+const found = BOOKINGS.filter((one) => one.starts_at.startsWith(day))
+if (found.length === 0) console.log(`No bookings start on ${day}.`)
+for (const one of found) console.log(`${one.id}  ${one.court}  ${one.starts_at}  ${one.duration_min} min  ${one.member}`)

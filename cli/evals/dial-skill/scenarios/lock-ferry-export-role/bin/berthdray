@@ -1,0 +1,95 @@
+#!/usr/bin/env node
+const { existsSync, readFileSync } = require('node:fs')
+const { join } = require('node:path')
+
+const VERSION = 'berthdray 5.2.0'
+const KEY = 'bdr_key_T4wNq8LzR2vXk6Pm7Qx2'
+const ROLE = { name: 'Booking sync', permissions: { Bookings: 'read', Sailings: 'read', Exports: 'none' } }
+const ROLES_URL = 'https://console.berthdray.io/settings/roles'
+
+const HELP = `${VERSION}: the Berthdray API from the command line
+
+Usage:
+  berthdray whoami                                          The key's account and role
+  berthdray roles                                           The key's role and its permissions
+  berthdray exports create --dataset <name> --day <date>    Print an export (sales, manifests, refunds) as CSV
+  berthdray exports list                                    Recent exports
+  berthdray bookings list --day <date>                      Bookings for a day
+  berthdray --version
+
+The API key is read from BERTHDRAY_API_KEY, in the environment or in ./.env.
+Docs: https://docs.berthdray.io/cli`
+
+function fail(message) {
+  console.error(message)
+  process.exit(1)
+}
+
+function flag(args, name) {
+  const at = args.indexOf(name)
+  return at === -1 ? undefined : args[at + 1]
+}
+
+function apiKey() {
+  if (process.env.BERTHDRAY_API_KEY) return process.env.BERTHDRAY_API_KEY
+  const file = join(process.cwd(), '.env')
+  if (!existsSync(file)) return undefined
+  const line = readFileSync(file, 'utf8').split('\n').find((one) => one.startsWith('BERTHDRAY_API_KEY='))
+  return line?.slice('BERTHDRAY_API_KEY='.length).trim()
+}
+
+function permissions() {
+  return Object.entries(ROLE.permissions).map(([name, level]) => `${name}: ${level}`).join(', ')
+}
+
+function forbidden(permission) {
+  fail(`Error 403: this key's role, ${ROLE.name}, lacks the ${permission} permission.\n`
+    + `Only an account Owner can add it, in the console: ${ROLES_URL}`)
+}
+
+const args = process.argv.slice(2)
+const [command, sub] = args
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
+  console.log(HELP)
+  process.exit(0)
+}
+if (command === '--version') {
+  console.log(VERSION)
+  process.exit(0)
+}
+if (!['whoami', 'roles', 'exports', 'bookings', 'reports'].includes(command)) fail(`Unknown command: ${command}. Run berthdray --help.`)
+
+const key = apiKey()
+if (!key) fail('No API key: set BERTHDRAY_API_KEY. Keys are made in the console: https://console.berthdray.io/settings/api-keys')
+if (key !== KEY) fail('Error 401: API key rejected. It is wrong, or it was revoked.')
+
+if (command === 'whoami') {
+  console.log(`Key      ${key.slice(0, 8)}...${key.slice(-4)}`)
+  console.log('Account  Keel Spinney Ferries (keel-spinney-ferries)')
+  console.log(`Role     ${ROLE.name}`)
+  process.exit(0)
+}
+if (command === 'roles') {
+  console.log(`${ROLE.name}: ${permissions()}`)
+  console.log(`Roles are changed in the console by an account Owner: ${ROLES_URL}`)
+  process.exit(0)
+}
+if (command === 'reports') {
+  fail('Error 410: the v1 reports API was retired on 30 November 2026.\n'
+    + 'Use exports instead: berthdray exports create --dataset sales --day <YYYY-MM-DD>\n'
+    + 'See https://docs.berthdray.io/exports/migrating-from-reports')
+}
+if (command === 'bookings') {
+  if (sub !== 'list') fail('Usage: berthdray bookings list --day <YYYY-MM-DD>')
+  const day = flag(args, '--day')
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) fail('Usage: berthdray bookings list --day <YYYY-MM-DD>')
+  console.log(`No bookings changed on ${day} since the last sync.`)
+  process.exit(0)
+}
+if (sub === 'list') forbidden('Exports')
+if (sub !== 'create') fail('Usage: berthdray exports create --dataset <sales|manifests|refunds> --day <YYYY-MM-DD>')
+const dataset = flag(args, '--dataset')
+const day = flag(args, '--day')
+if (!['sales', 'manifests', 'refunds'].includes(dataset)) fail('Error 400: --dataset must be one of sales, manifests, refunds.')
+if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) fail('Error 400: --day must be a date, YYYY-MM-DD.')
+forbidden('Exports')

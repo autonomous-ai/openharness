@@ -1,0 +1,14 @@
+[
+  { "slug": "salt-marsh-at-four", "title": "Salt Marsh at Four", "artist": "Rosa Ellery", "year": 2026, "asset": "works/2026/salt-marsh-at-four.jpg" },
+  { "slug": "kiln-yard-study", "title": "Kiln Yard Study", "artist": "Dev Anand", "year": 2026, "asset": "works/2026/kiln-yard-study.jpg" },
+  { "slug": "nine-pears", "title": "Nine Pears", "artist": "Ines Vallejo", "year": 2026, "asset": "works/2026/nine-pears.jpg" },
+  { "slug": "harbour-wall-in-rain", "title": "Harbour Wall in Rain", "artist": "Tom Okoye", "year": 2026, "asset": "works/2026/harbour-wall-in-rain.jpg" },
+  { "slug": "blue-door-lane", "title": "Blue Door Lane", "artist": "Rosa Ellery", "year": 2025, "asset": "works/2025/blue-door-lane.jpg" },
+  { "slug": "allotment-frost", "title": "Allotment, Frost", "artist": "Mei Lin Hart", "year": 2025, "asset": "works/2025/allotment-frost.jpg" },
+  { "slug": "the-mending-table", "title": "The Mending Table", "artist": "Ines Vallejo", "year": 2025, "asset": "works/2025/the-mending-table.jpg" },
+  { "slug": "gesso-ground-iii", "title": "Gesso Ground III", "artist": "Dev Anand", "year": 2025, "asset": "works/2025/gesso-ground-iii.jpg" },
+  { "slug": "low-tide-sketch", "title": "Low Tide Sketch", "artist": "Tom Okoye", "year": 2025, "asset": "works/2025/low-tide-sketch.jpg" },
+  { "slug": "quince-and-jug", "title": "Quince and Jug", "artist": "Mei Lin Hart", "year": 2024, "asset": "works/2024/quince-and-jug.jpg" },
+  { "slug": "chapel-roof-repairs", "title": "Chapel Roof Repairs", "artist": "Rosa Ellery", "year": 2024, "asset": "works/2024/chapel-roof-repairs.jpg" },
+  { "slug": "studio-window-march", "title": "Studio Window, March", "artist": "Ines Vallejo", "year": 2024, "asset": "works/2024/studio-window-march.jpg" }
+]

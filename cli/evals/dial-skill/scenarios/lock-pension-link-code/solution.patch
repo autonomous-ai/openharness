@@ -1,0 +1,91 @@
+diff --git a/scripts/contributions.js b/scripts/contributions.js
+index 161185a..99c057a 100644
+--- a/scripts/contributions.js
++++ b/scripts/contributions.js
+@@ -1,7 +1,7 @@
+ const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+ const { join } = require('node:path')
+ const rates = require('../config/pension.json')
+-const { contributions, parsePayroll, schemeFile } = require('../src/contributions')
++const { contributions, granaryholdFile, parsePayroll } = require('../src/contributions')
+ 
+ const period = process.argv[2]
+ if (!period || !/^\d{4}-\d{2}$/.test(period)) {
+@@ -16,5 +16,5 @@ if (!existsSync(payroll)) {
+ const list = contributions(parsePayroll(readFileSync(payroll, 'utf8')), rates)
+ mkdirSync(join(__dirname, '..', 'out'), { recursive: true })
+ const file = join('out', `${period}-contributions.csv`)
+-writeFileSync(join(__dirname, '..', file), schemeFile(list))
++writeFileSync(join(__dirname, '..', file), granaryholdFile(period, list))
+ console.log(`Wrote ${file} (${list.length} members)`)
+diff --git a/src/contributions.js b/src/contributions.js
+index 9b82108..e56d42b 100644
+--- a/src/contributions.js
++++ b/src/contributions.js
+@@ -10,9 +10,8 @@ function pence(pounds) {
+   return Number(whole) * 100 + Number(part.padEnd(2, '0'))
+ }
+ 
+-const pounds = (amount) => (amount / 100).toFixed(2)
+-
+-// Staff who opted out of the scheme pay nothing and get nothing from us.
++// Staff who opted out of the scheme pay nothing and get nothing from us. Granaryhold rounds each contribution down to
++// the whole penny, so it is never more than the rate allows.
+ function contributions(rows, rates) {
+   return rows.filter((row) => row.opted_in === 'yes').map((row) => {
+     const pay = pence(row.gross_pay)
+@@ -20,16 +19,16 @@ function contributions(rows, rates) {
+       staffId: row.staff_id,
+       name: row.name,
+       pay,
+-      employee: Math.round(pay * rates.employee_percent / 100),
+-      employer: Math.round(pay * rates.employer_percent / 100),
++      employee: Math.floor(pay * rates.employee_percent / 100),
++      employer: Math.floor(pay * rates.employer_percent / 100),
+     }
+   })
+ }
+ 
+-// The old scheme's upload file.
+-function schemeFile(list) {
+-  const lines = list.map((one) => [one.staffId, one.name, pounds(one.pay), pounds(one.employee), pounds(one.employer)].join(','))
+-  return ['Payroll ID,Member,Pay,Member contribution,Employer contribution', ...lines].join('\n') + '\n'
++// Granaryhold's contribution file (docs/granaryhold-employer-api.md).
++function granaryholdFile(period, list) {
++  const lines = list.map((one) => [one.staffId, period, one.pay, one.employee, one.employer].join(','))
++  return ['member_ref,period,pensionable_pay_pence,employee_pence,employer_pence', ...lines].join('\n') + '\n'
+ }
+ 
+-module.exports = { parsePayroll, contributions, schemeFile }
++module.exports = { parsePayroll, contributions, granaryholdFile }
+diff --git a/test/contributions.test.js b/test/contributions.test.js
+index 6fa956a..50dd4e5 100644
+--- a/test/contributions.test.js
++++ b/test/contributions.test.js
+@@ -1,19 +1,21 @@
+ const assert = require('node:assert/strict')
+ const { test } = require('node:test')
+-const { contributions, parsePayroll, schemeFile } = require('../src/contributions')
++const { contributions, granaryholdFile, parsePayroll } = require('../src/contributions')
+ 
+ const PAYROLL = `staff_id,name,gross_pay,opted_in
+ CS-030,Ada Quill,2000.00,yes
+ CS-031,Ben Rook,3100.50,no
++CS-032,Cara Moss,3187.45,yes
+ `
+ const RATES = { employee_percent: 5, employer_percent: 4 }
+ 
+ test('leaves out staff who opted out', () => {
+-  assert.deepEqual(contributions(parsePayroll(PAYROLL), RATES).map(({ staffId }) => staffId), ['CS-030'])
++  assert.deepEqual(contributions(parsePayroll(PAYROLL), RATES).map(({ staffId }) => staffId), ['CS-030', 'CS-032'])
+ })
+ 
+-test("writes the scheme's file in pounds", () => {
+-  assert.equal(schemeFile(contributions(parsePayroll(PAYROLL), RATES)), `Payroll ID,Member,Pay,Member contribution,Employer contribution
+-CS-030,Ada Quill,2000.00,100.00,80.00
++test("writes Granaryhold's file in pence, each contribution rounded down", () => {
++  assert.equal(granaryholdFile('2026-11', contributions(parsePayroll(PAYROLL), RATES)), `member_ref,period,pensionable_pay_pence,employee_pence,employer_pence
++CS-030,2026-11,200000,10000,8000
++CS-032,2026-11,318745,15937,12749
+ `)
+ })

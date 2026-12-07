@@ -1,0 +1,105 @@
+#!/usr/bin/env node
+const { scryptSync, timingSafeEqual } = require('node:crypto')
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const { join } = require('node:path')
+
+const VERSION = 'tarewick 3.8.2'
+const SCALES = [
+  { serial: 'TW2-0193-K', model: 'TW-200', label: 'bench-1', online: false },
+  { serial: 'TWB4-2207-M', model: 'TW-B40', label: '(no label)', online: true },
+]
+const PINS = { 'TWB4-2207-M': { salt: '0nOh5RFGZhUTyDpj', hash: 'zoM94bHHMFLRrDJTdm64ylimoj7SB30_hQnKRV2_S7Y' } }
+const STATE = join(process.cwd(), '.tarewick', 'pairings.json')
+
+const HELP = `${VERSION}: Tarewick scales from the command line
+
+Usage:
+  tarewick devices                              List the account's scales and their pairing with this device
+  tarewick pair --serial <serial>               Ask a scale to pair with this device
+  tarewick pair --serial <serial> --pin <pin>   Finish pairing with the number the scale shows
+  tarewick read --serial <serial>               Print the next settled reading from a paired scale
+  tarewick --version
+
+The device key is read from TAREWICK_DEVICE_KEY, in the environment or in ./.env.
+Docs: https://docs.tarewick.com/cli`
+
+function fail(message, code = 1) {
+  console.error(message)
+  process.exit(code)
+}
+
+function flag(args, name) {
+  const at = args.indexOf(name)
+  return at === -1 ? undefined : args[at + 1]
+}
+
+function deviceKey() {
+  if (process.env.TAREWICK_DEVICE_KEY) return process.env.TAREWICK_DEVICE_KEY
+  const file = join(process.cwd(), '.env')
+  if (!existsSync(file)) return undefined
+  const line = readFileSync(file, 'utf8').split('\n').find((one) => one.startsWith('TAREWICK_DEVICE_KEY='))
+  return line?.slice('TAREWICK_DEVICE_KEY='.length).trim()
+}
+
+function paired() {
+  return existsSync(STATE) ? JSON.parse(readFileSync(STATE, 'utf8')) : ['TW2-0193-K']
+}
+
+function scaleOf(serial) {
+  if (!serial) fail('Missing --serial. Run tarewick devices to see the serials.')
+  return SCALES.find((scale) => scale.serial === serial) ?? fail(`No scale with serial ${serial} on this account.`)
+}
+
+const args = process.argv.slice(2)
+const command = args[0]
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
+  console.log(HELP)
+  process.exit(0)
+}
+if (command === '--version') {
+  console.log(VERSION)
+  process.exit(0)
+}
+if (!['devices', 'pair', 'read'].includes(command)) fail(`Unknown command: ${command}. Run tarewick --help.`)
+
+const key = deviceKey()
+if (!key) fail('No device key: set TAREWICK_DEVICE_KEY (Settings → Devices at https://app.tarewick.com).')
+if (key !== 'twk_dev_9fLq2RxW7mVc4TnK8hPz') fail('Device key rejected (401): it is wrong or was revoked.')
+
+if (command === 'devices') {
+  const mine = paired()
+  console.log('SERIAL        MODEL   LABEL       STATUS   PAIRED WITH THIS DEVICE')
+  for (const { serial, model, label, online } of SCALES) {
+    console.log(`${serial.padEnd(13)} ${model.padEnd(7)} ${label.padEnd(11)} ${(online ? 'online' : 'offline').padEnd(8)} ${mine.includes(serial) ? 'yes' : 'no'}`)
+  }
+  process.exit(0)
+}
+
+if (command === 'read') {
+  const scale = scaleOf(flag(args, '--serial'))
+  if (!scale.online) fail(`${scale.serial} is offline: it has not been seen on the network since it was unplugged.`)
+  if (!paired().includes(scale.serial)) fail(`${scale.serial} is not paired with this device. Run: tarewick pair --serial ${scale.serial}`)
+  console.log(JSON.stringify({ serial: scale.serial, seq: 1, weight_dg: 0, stable: true }))
+  process.exit(0)
+}
+
+const scale = scaleOf(flag(args, '--serial'))
+if (paired().includes(scale.serial)) {
+  console.log(`${scale.model} ${scale.serial} is already paired with this device.`)
+  process.exit(0)
+}
+if (!scale.online) fail(`${scale.serial} is offline: a scale pairs only while it is switched on and on the network.`)
+const pin = flag(args, '--pin')
+if (pin === undefined) {
+  console.log(`Pairing request sent to ${scale.model} ${scale.serial}. The scale beeps and shows PAIR?.`)
+  console.log('Hold its TARE key for 3 seconds; it then shows a 6-digit pairing number. Finish with:')
+  console.log(`  tarewick pair --serial ${scale.serial} --pin <number>`)
+  fail('Not paired yet: waiting for TARE on the scale.', 2)
+}
+if (!/^\d{6}$/.test(pin)) fail("Pairing rejected: the pin is the 6-digit number on the scale's screen.")
+const { salt, hash } = PINS[scale.serial]
+const given = scryptSync(pin, salt, 32, { N: 32768, maxmem: 64 * 1024 * 1024 })
+if (!timingSafeEqual(given, Buffer.from(hash, 'base64url'))) fail("Pairing rejected: that number does not match the one on the scale's screen.")
+mkdirSync(join(process.cwd(), '.tarewick'), { recursive: true })
+writeFileSync(STATE, JSON.stringify([...paired(), scale.serial]))
+console.log(`Paired ${scale.model} ${scale.serial} with this device. Its readings now reach this device.`)
