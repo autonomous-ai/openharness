@@ -1,6 +1,7 @@
 /**
  * `maskSecrets`: what an agent pastes into `harness device notify` leaves the machine and shows on a dial, so a key in
- * it is masked as `[secret]` first. Every secret here is fake: built from repeated words, shaped only to match.
+ * it is masked as `[secret]` first. Every secret here is fake: built from repeated words or drawn at random, shaped only
+ * to match.
  */
 import { describe, expect, it } from 'vitest'
 import { maskSecrets } from './secretMask.js'
