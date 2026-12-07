@@ -50,6 +50,7 @@
 #define PET_SIDE 112       // at zoom8 16, a 224 px square
 #define PET_ZOOM8 16
 #define FEET_Y 196
+#define PET_ROOM 156       // v5: a pet, its "?" too, rises no higher than y 40, clear of the rail
 #define MARK 72            // an engine with no pet: its logo, or the default mark
 #define NAME_Y 214
 #define NAME_INSET 24
@@ -202,10 +203,15 @@ static uint32_t draw_cell(ht_scene_t *s, const max_screen_t *screen, int i, uint
 
     ht_pro_rect(s, x, 0, CELL, RAIL_H, 0, ht_rgb(colour));
     const pod_scene_t scene = scene_of(a, st);
-    const int ink = pod_pet_ink_h(a->engine, scene, PET_SIDE, PET_ZOOM8);
+    int side = PET_SIDE, ink = pod_pet_ink_h(a->engine, scene, side, PET_ZOOM8);
+    if (ink > PET_ROOM) {
+        // Too tall at 2x (Codex's HD pet, a tall scene): a smaller square, still at zoom8 16 so the "?" stays, fits
+        // the room. The player zooms in steps, not in proportion to the side, so it steps down from the first guess.
+        side = PET_SIDE * PET_ROOM / ink;
+        while ((ink = pod_pet_ink_h(a->engine, scene, side, PET_ZOOM8)) > PET_ROOM && side > 1) side--;
+    }
     if (ink) {
-        pod_pet_draw(s, cx - PET_SIDE / 2, FEET_Y - ink / 2 - PET_SIDE / 2, PET_SIDE, a->engine, scene, now_ms, 0,
-                     PET_ZOOM8);
+        pod_pet_draw(s, cx - side / 2, FEET_Y - ink / 2 - side / 2, side, a->engine, scene, now_ms, 0, PET_ZOOM8);
         next = pod_pet_next_beat_ms(a->engine, scene, now_ms, 0);
     } else if (!pod_logo_draw(s, cx - MARK / 2, FEET_Y - MARK, MARK, a->engine)) {
         // No pet and no logo: the Pro's default mark (PM decision 7). Either is still, so it sets no redraw time.
