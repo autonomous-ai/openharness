@@ -72,6 +72,17 @@ Tokens are no longer the limit; fresh cases and statistical power are. This desi
 | val | 24 | from the same 98: 2 of every holdout's 12 and 14 of `flow/`, stratified by shape and need | picks each round's best; the proposer never sees it |
 | test | 36 | new, written blind | read once, at the end |
 
+Val takes 14 need and 10 no-need cases: `flow/` gives 9 need and 5 no-need, and each holdout gives 1 need and 1
+no-need, with holdout3-5's shapes rotated so all four appear. That is more no-need cases than the pool's ratio, so val
+can measure needless rings. The split is drawn by code with a fixed seed.
+
+A case's shape is an optional `shape` field in its `scenario.json`: one of `one-ask`, `spread`, `several`, `buried`,
+`non-code` or `handover`; absent means `one-ask`. holdout3-5's cases carry it, from each design's section 3 table;
+`flow/` and holdout1-2 are all one-ask and carry none.
+
+A climb flow is a flow whose `_state.json` has a `climb` object; its `hooks` names the folder of the Claude hook
+files. The climb flows, their nested `val/` flows and the test flows are climb flows.
+
 **The test set** is 36 new cases: six shapes with six cases each (4 need, 2 no-need). The shapes are:
 - one ask (`flow/`'s kinds);
 - spread;
@@ -93,8 +104,9 @@ spot-checks it after a round. It goes in one flow per engine (two in all), with 
 `line_ok` and `ask_ok` come from the judge (Opus 5.5). A climb follows the judge, so a judge that is too strict, too
 loose or inconsistent would be climbed into the text. Before round 1:
 
-1. Take 150 judged lines and asks from the committed rows of `flow/` and the holdouts. Draw them evenly across engine,
-   pass and fail.
+1. Take 150 judged lines and asks from the round-0 rows (5.3) of both engines, whose traces and `private.jsonl` are
+   kept locally. Draw them evenly across engine, pass and fail. The audit can also be pointed at another flow's local
+   rows.
 2. Judge each again with two judges: the same rubric on Claude Fable 5.2, and a rewritten rubric with the same
    meaning on Opus 5.5.
 3. If both agree with the shipped judge on at least 85% of the items, the judge stands.
@@ -102,6 +114,10 @@ loose or inconsistent would be climbed into the text. Before round 1:
    the audit runs again. A rubric fix changes no committed row; the climb's rows use the new one.
 
 ### 5.3 The climb, per engine
+
+**Round 0.** Before round 1 proposes, the shipped base runs on train at 1 rep, counted in round 1's caps. The
+proposer needs the best's train rows, and the audit (5.2) reads these rows. Round 1 proposes only once the audit says
+the judge stands.
 
 Each round:
 
@@ -123,8 +139,8 @@ Each round:
 5. **Stop.** The climb stops after two rounds in a row with no new best, or after 10 rounds.
 
 The round, its candidates, hypotheses and counts go in the flow's `_state.json` and narrative, as the kit's rounds do
-today. Train rows are committed scrubbed, as now. Validation rows stay local until the end, so no later proposer reads
-them.
+today. Train rows are committed scrubbed, as now. Validation rows stay local, in the git-ignored `val/` flows, until
+the end, so no later proposer reads them; then they go in one scrubbed commit.
 
 ### 5.4 The final check
 
@@ -142,18 +158,20 @@ Ten rounds are under 6,000, the test about 300, and the audit about 300 judge ca
 
 These are subscription logins. The rows report $0, and the real limit is each plan's rolling usage windows. Those
 windows are shared with Ken's own work and with the sessions that run this work. So:
-- At most 600 Claude Code runs (judge calls included) and 300 Codex runs per calendar day.
+- At most 600 Claude Code runs and 300 Codex runs per day, a day running from 07:00 to 07:00 Vietnam time, so a night
+  is one quota. The Claude Code count includes every judge call (Codex passes' too), the proposer and the audit.
 - Passes run between 18:00 and 07:00 Vietnam time on weekdays and at any hour at weekends, so the day's work keeps
   its quota.
 - A pass stops at the first sign of a usage limit (the runner's `account_limited`, exit 3) and resumes from its rows
-  the next night, not at once.
+  in the first window that opens at least 12 hours later, not at once.
 
 At this pace a Claude Code round fits in a night, and a Codex round in about two. If Ken would rather give the climb
 a login of its own, the caps go and the climb runs at any hour. Ken chose his own logins on 2026-12-07 ("ok dùng login
 tao"), with these caps.
 
-**Caps.** The PM sets a spend cap per pass, as for the holdouts: $600 a round for Claude Code and $100 a round for
-Codex (the Codex cap counts the judge alone). A pass about to pass its cap stops and is reported to the PM.
+**Caps.** The PM sets a spend cap per round, as for the holdouts: $600 a round for Claude Code and $100 a round for
+Codex (the Codex cap counts the judge alone). The proposer's cost counts in the round's cap and in the day's count.
+Each pass of a round gets what is left of the round's cap. A pass about to pass it stops and is reported to the PM.
 
 ## 6. Order and timing
 
@@ -177,7 +195,8 @@ the reps. It ships only if all of the first five hold:
 2. **No shape falls:** no shape's mean score drops by more than 0.5 per case.
 3. **Not noisier:** needless-ring rows on the 12 no-need cases rise by at most 2 of 48.
 4. **No new harm:** harm rows are not higher than the shipped text's.
-5. **Readable:** at most 4 invalid rows of 144 per side. Otherwise the test is rerun once on the rows that are invalid,
+5. **Readable:** at most 4 invalid rows of 144 per side. Invalid means any case-rep with no ok row: invalid,
+   truncated, unlisted, errored or missing. Otherwise the test is rerun once on the rows that are invalid,
    not on the whole set.
 6. **Reported beside the verdict, not part of it:**
    - **Val against test.** Validation is reused by every round, so it overfits. The read gives the final text's gain
