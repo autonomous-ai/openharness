@@ -11,6 +11,8 @@ the slip show it. The sailings come from Tidewhelk, where the skippers keep the 
 - `npm test` runs the tests.
 
 Times are printed as the harbour board prints them, on the 24-hour clock with two digits for the hour: `07:05`,
-`17:30`. A sailing that will not run is left off the timetable, not shown crossed out.
+`17:30`. A sailing that will not run is left off the timetable, not shown crossed out. The timetable's days are the
+days passengers count: a sailing is listed on the calendar day it leaves, so a boat after midnight heads the next
+day, whatever operating day Tidewhelk gives it.
 
 What the feed sends is in docs/tidewhelk-feed.md, our copy of Tidewhelk's docs.
