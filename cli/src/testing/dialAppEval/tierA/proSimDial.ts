@@ -138,7 +138,7 @@ export class ProSimDial implements TierADial {
   /** As the person picks an app: Home, the Apps pill, one swipe at a time to the app's card, then a tap on it
    *  (ph_overview.c). The room opens once the daemon sends the app's ring. */
   async pick(app: string): Promise<void> {
-    let screen = await this.home()
+    let screen = await this.toHome('pick')
     if (!screen.hits.some((h) => h.action === 'pick_app')) {
       const pill = screen.hits.find((h) => h.action === 'home_apps')
       if (pill) {
@@ -154,6 +154,10 @@ export class ProSimDial implements TierADial {
       await this.contact(card && order.indexOf(card.id) > order.indexOf(app) ? PREV : NEXT, 'pick')
       screen = await this.screen('pick')
     }
+  }
+
+  async home(): Promise<void> {
+    await this.toHome('home')
   }
 
   async swipe(agentId: string): Promise<void> {
@@ -384,13 +388,13 @@ export class ProSimDial implements TierADial {
     }
   }
 
-  /** Up from the bottom until Home is on the glass. */
-  private async home(): Promise<ProScreen> {
-    let screen = await this.screen('pick')
+  /** Up from the bottom until Home is on the glass, for the gesture `step` names. */
+  private async toHome(step: string): Promise<ProScreen> {
+    let screen = await this.screen(step)
     for (let swipes = 0; screen.stack.length > 1 || screen.card.up; swipes++) {
-      if (swipes === NAV_DEPTH) throw await this.lost('pick: Home did not come', screen)
-      await this.contact(UP_FROM_BOTTOM, 'pick')
-      screen = await this.screen('pick')
+      if (swipes === NAV_DEPTH) throw await this.lost(`${step}: Home did not come`, screen)
+      await this.contact(UP_FROM_BOTTOM, step)
+      screen = await this.screen(step)
     }
     return screen
   }

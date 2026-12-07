@@ -155,7 +155,7 @@ export const STEP_KINDS = ['claude.write', 'codex.write', 'hook', 'front', 'thre
   'editor.window', 'editor.focus', 'editor.closeTerminal', 'editor.reload', 'editor.close', 'stroke',
   'orca.layout', 'orca.focus', 'orca.front', 'orca.plugin', 'orca.close',
   'iterm.tab', 'iterm.split', 'iterm.closeTab', 'iterm.select', 'iterm.relaunch', 'tmux.detach', 'tmux.attach', 'tmux.selectPane',
-  'herdr.focus', 'herdr.restart', 'devices.restart', 'devices.stop', 'devices.start', 'look'] as const
+  'herdr.focus', 'herdr.restart', 'devices.restart', 'devices.stop', 'devices.start', 'look', 'home'] as const
 export type StepKind = (typeof STEP_KINDS)[number]
 // One member per kind, so StepOf<K> narrows.
 export type Step = { label?: Label } & (
@@ -224,6 +224,8 @@ export type Step = { label?: Label } & (
   | { kind: 'devices.start' }
   /** Tier A only: a moment the checks name by its label; nothing happens at it. */
   | { kind: 'look' }
+  /** Tier A, the Pro only: the person swipes up from the bottom until Home is on the glass. The round has no Home. */
+  | { kind: 'home' }
   /**
    * With `until`, the wait ends once it holds and `ms` is only its limit: one that reaches it is a failing result.
    * Without, `ms` is the person's own timing.

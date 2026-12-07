@@ -111,6 +111,11 @@ export class LoopbackDial implements TierADial {
     this.carousel.picked(app)
   }
 
+  /** The round dial has no Home: a scenario that goes there is the Pro's alone. */
+  home(): void {
+    throw new Error('the round dial has no Home')
+  }
+
   /** The cable pulled: the dial, powered by it, goes dark and forgets its tiles, its page and a pick not landed yet; the
    *  port closes under the daemon, and discovery finds no dial. */
   unplug(): void {

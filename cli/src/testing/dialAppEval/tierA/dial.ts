@@ -21,6 +21,8 @@ export interface TierADial {
   stroke(): void | Promise<void>
   voice(pcm: Buffer[]): void | Promise<void>
   pick(app: string): void | Promise<void>
+  /** The Pro's Home, from wherever it is; the round has none and throws. */
+  home(): void | Promise<void>
   unplug(): void | Promise<void>
   replug(): void | Promise<void>
   close(): Promise<void>

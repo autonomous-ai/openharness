@@ -4,10 +4,9 @@
  * function, as orcaScenarios is: it uses the catalog's builders.
  *
  * PR1 and PR1b are #4770's (2f76307636): the Home that says what to do when Harness is gone, and the still Home once it is
- * linked. PR5 and PR5c are 18e2b7da5f's: a room follows the app the Mac brings to the front, but not over a recent touch.
- *
- * PR5b, Home that stays Home when another app comes to the front, has no world here yet: the daemon sends an app's first
- * ring with a focus, which opens its room from Home, and tier A has no step that takes the Pro back to Home.
+ * linked. PR5, PR5b and PR5c are 18e2b7da5f's: a room follows the app the Mac brings to the front, but Home stays Home
+ * and a recent touch holds the room. PR5b goes Home by tier A's `home` step: the daemon sends an app's first ring with a
+ * focus, which opens its room from Home.
  *
  * PR2, Recent's swipe that stays in its app, is left to devices/harness-pro/firmware/test/test_pod_nav.c
  * `nav_test_recent_swipe_stays_in_app` (#4770): in the app-filtered view the daemon sends the Pro only the shown app's
@@ -83,6 +82,26 @@ export function proScenarios(): Scenario[] {
         { id: 'focus', kind: 'focus', dim: 'D2', session: 'o1', after: 'orca' },
       ],
       probes: [{ id: 'focus', kind: 'focus', dim: 'D2', session: 'z', after: 'orca' }],
+    }),
+    scenario({
+      ...pro, id: 'PR5b', app: 'orca', title: 'Orca comes to the front while the Pro is on Home: Home stays',
+      dims: ['P1'], sessions: pr5Sessions, world: { front: 'claude' },
+      // The person leaves a's room for Home, then no touch for 4 s, so Home's own rule decides, not a recent touch. A guard,
+      // not bug 5's reproduction: before 18e2b7da5f (2f76307636) Home stayed Home too, and it passes there.
+      steps: [
+        ...pr5Opening,
+        { kind: 'home' },
+        { kind: 'wait', ms: 4 * S },
+        { label: 'home', kind: 'look' },
+        { label: 'orca', kind: 'front', app: 'orca' },
+        { kind: 'wait', ms: FRONT_SETTLE_MS + 1 * S },
+        { label: 'landed', kind: 'look' },
+      ],
+      checks: [
+        { id: 'home', kind: 'screen', dim: 'P1', view: 'tabs', at: 'home' },
+        { id: 'stays', kind: 'screen', dim: 'P1', view: 'tabs', at: 'landed' },
+      ],
+      probes: [{ id: 'focus', kind: 'focus', dim: 'P1', session: 'z', after: 'orca' }],
     }),
     scenario({
       ...pro, id: 'PR5c', app: 'orca', title: "Orca comes to the front just after a swipe in the Claude app's room: the Pro does not follow it",
