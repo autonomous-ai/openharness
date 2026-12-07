@@ -8,6 +8,7 @@
  * ACUs while it works, so every session gets a limit.
  */
 import { CLOUD_AGENTS, type CloudState } from '../lib/cloudAgents.js'
+import { maskSecrets } from '../lib/secretMask.js'
 import { refusal, type Bridge } from './bridge.js'
 import type { CloudAdapter, CloudLink, CloudUpdate, Remote } from './types.js'
 
@@ -102,7 +103,8 @@ export function devinAdapter(bridge: Bridge, code: () => Promise<string>): Cloud
         providerStatus: providerStatus(session),
         activity: session.status === 'suspended' ? SUSPENDED[String(session.status_detail)] ?? null : null,
         // Asked from Devin's newest words; with none new, the question already asked stands (cloud/service.ts).
-        question: state !== 'needs_input' ? null : lastWords ? { text: lastWords.slice(0, 500), choices: [] } : undefined,
+        // Masked before the cut: cut first, a key across it would leave a part no shape matches.
+        question: state !== 'needs_input' ? null : lastWords ? { text: maskSecrets(lastWords).text.slice(0, 500), choices: [] } : undefined,
         links: devinLinks(session),
         remote: { cursor },
       }
