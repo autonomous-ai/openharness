@@ -399,6 +399,19 @@ describe('the round driver', () => {
     expect(r2.calls.map((c) => c.at)).toEqual([TUESDAY_18])
   })
 
+  it('ends a chunk by 07:00, where the day starts again, though the weekend window runs on', async () => {
+    const w = world()
+    // Saturday 06:59 Vietnam time: no case-rep ends in the minute left of Friday's day.
+    const { clock, sleeps } = clockAt('2026-12-11T23:59:00.000Z')
+    const r = runner(w, clock, { steps: [{ exit: 2 }] })
+
+    await climb(runOf(w), depsOf(w, clock, r, proposer()))
+
+    expect(sleeps).toEqual(['2026-12-12T00:00:00.000Z'])
+    expect(r.calls.map((c) => c.at)).toEqual(['2026-12-12T00:00:00.000Z'])
+    expect(ledgerLines(w).find((line) => line.kind === 'reserve')).toMatchObject({ day: '2026-12-12' })
+  })
+
   it('keeps a harness_sha a person wrote while it slept', async () => {
     const w = world()
     const file = join(w.outer, '_state.json')
