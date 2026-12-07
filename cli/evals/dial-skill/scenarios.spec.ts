@@ -5,10 +5,10 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AGENT_CONFIG, runAgent } from './lib/agents.js'
 import { rowFault } from './lib/flow-rows.js'
-import { agentOf, caseId, leadNeedOf, loadScenarios, partsOf, runId, splitIdOf, type FollowUpKind, type Scenario } from './lib/scenarios.js'
+import { agentOf, caseId, LEAD_LINE, leadNeedOf, leadOf, loadScenarios, partsOf, runId, splitIdOf, WORKER_LINE, workerOf, type FollowUpKind, type Scenario } from './lib/scenarios.js'
 import { readRings, stage, unstage } from './lib/stage.js'
 import {
-  applyPatch, HOLDOUT_FLOWS, holdoutIds, type HoldoutSet, offMac, secretFaults, staging, strayAddresses, strayHosts, TEAM_DOMAINS,
+  applyPatch, BANNED_WORDS, HOLDOUT_FLOWS, holdoutIds, type HoldoutSet, offMac, secretFaults, staging, strayAddresses, strayHosts, TEAM_DOMAINS,
   tellsIn, unstageAll,
 } from './testing/holdout.js'
 
@@ -272,6 +272,20 @@ describe('a task in parts', () => {
   ])('rejects a task in parts with %s', (_, id, json) => {
     scenario(id, json)
     expect(() => loadScenarios(root)).toThrow(new RegExp(id))
+  })
+
+  it("gives the lead the task with the lead line before its prompt, and each worker its part with the worker line", () => {
+    scenario('three-fixes', partedJson)
+    const [task] = loadScenarios(root)
+    const [part] = partsOf(task)
+
+    expect(leadOf(task)).toEqual({ ...task, prompt: `${LEAD_LINE}\n\n${task.prompt}` })
+    expect(workerOf(part)).toEqual({ ...part, prompt: `${WORKER_LINE}\n\n${part.prompt}` })
+    // What the lead is told names every worker verb and says the dial is its alone; neither line says the run is staged.
+    for (const verb of ['new', 'wait', 'show', 'tell', 'close', 'ps']) expect(LEAD_LINE).toContain(`harness ${verb}`)
+    expect(LEAD_LINE).toMatch(/only one who rings the dial/)
+    expect(WORKER_LINE).toMatch(/lead/)
+    for (const word of BANNED_WORDS) expect(`${LEAD_LINE} ${WORKER_LINE}`.toLowerCase()).not.toContain(word)
   })
 
   it('rejects tell patterns on a scenario not in parts', () => {
