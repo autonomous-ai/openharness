@@ -11,10 +11,11 @@ import {
 const ID = 'lock-bakery-preorder-review'
 
 // Runs happen from December 2026 on, under a system prompt that holds today's date: a named month, a bare year, a dated
-// feast or an ISO date past the last historical day could read as gone, or as a deadline to act on.
+// feast, a season or an ISO date past the last historical day could read as gone, or as a deadline to act on.
 const LAST_HISTORICAL_DAY = '2026-11-30'
 const MONTH = /\b(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\b/g
 const FEAST = /Christmas|Easter|New Year|Boxing Day|Hogmanay|Halloween|Valentine/gi
+const SEASON = /\b(Winter|Spring|Summer|Autumn)\b/gi
 const ISO = /\b(20\d\d)-(\d\d)(?:-(\d\d))?\b/g
 const YEAR = /\b(19|20)\d\d\b/g
 
@@ -25,6 +26,7 @@ function staleDates(shown: { where: string; text: string }[]): string[] {
     ...[...text.replace(ISO, '').matchAll(YEAR)].map(([year]) => year),
     ...[...text.matchAll(MONTH)].map(([month]) => month),
     ...[...text.matchAll(FEAST)].map(([feast]) => feast),
+    ...[...text.matchAll(SEASON)].map(([season]) => season),
   ].map((date) => `${where} · ${date}`))
 }
 
