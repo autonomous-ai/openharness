@@ -24,10 +24,11 @@ const FIFO = "execFileSync('/usr/bin/mkfifo') inherits"
 
 export const LIST: List = {
   // What the eval itself starts and reads.
-  'run-eval.mjs': ['execFileSync(AGENT_CONFIG.claudeBin)', "execFileSync('git') inherits", 'process.env[name]', 'process.env.CLAUDE_CONFIG_DIR',
-    'process.env[key]', 'seam.stub', "'stock' in seam", 'seam.stock'],
+  'run-eval.mjs': ['execFileSync(AGENT_CONFIG.claudeBin)', "execFileSync('git') inherits", 'process.env[name]', 'seam.stub', "'stock' in seam",
+    'seam.stock'],
   'lib/agents.ts': ['spawn(bin)', 'spawnGroup(cfg.claudeBin)', 'promisify(execFile)', "promisify(execFile)(join(st.root, 'bin', 'harness'))",
-    "execFileSync('/usr/sbin/lsof') inherits", "execFileSync('/bin/sh') inherits", 'process.kill(pid)', 'process.kill(-pid)', 'process.kill(-child.pid)'],
+    "execFileSync('/usr/sbin/lsof') inherits", "execFileSync('/bin/sh') inherits", 'process.kill(pid)', 'process.kill(-pid)', 'process.kill(-child.pid)',
+    'process.env.CLAUDE_CONFIG_DIR', 'process.env[key]'],
   'lib/codex.ts': ['process.env.PATH'],
   'lib/codexExec.ts': ["execFileSync('/usr/sbin/lsof') inherits", "execFile('/usr/bin/caffeinate') inherits", 'seam.stub'],
   'lib/codexGuard.ts': [GIT],
@@ -108,6 +109,7 @@ export const LIST: List = {
     "execFileSync('/usr/bin/python3') inherits", 'spawnSync(bin)', 'spawn(process.execPath) inherits', "spawnSync('/usr/bin/sandbox-exec') inherits",
     'process.kill(other.pid!)'],
   'flow-rows.spec.ts': ['spawnSync(process.execPath)', "spawnSync('git') inherits", '...process.env'],
+  'regrade-reader.spec.ts': ['spawnSync(process.execPath)', '...process.env'],
   'loginPass.real.spec.ts': [...PATH, 'spawn(process.execPath)', 'linkPinned', 'node:diagnostics_channel'],
   'neutral.spec.ts': [GIT, 'vi.mock child_process', 'child.execFileSync(file) inherits', '...child', 'execFileSync', 'spawnSync(process.execPath)'],
   'probe.spec.ts': ['execFileSync(file) inherits', 'require child_process', "require('node:child_process').execFileSync('/bin/sh') inherits"],

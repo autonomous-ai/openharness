@@ -631,6 +631,21 @@ npx tsx evals/dial-skill/flow-rows.ts regrade evals/dial-skill/flow-codex v2    
 npx tsx evals/dial-skill/flow-rows.ts regrade evals/dial-skill/flow-codex v2 --apply
 ```
 
+A lead's words are graded when it runs, so a fix to their reader in `lib/grade.ts` costs a regrade, not a rerun. A pass
+keeps each run's harness calls and answer beside its trace (`traces/<id>_rep<n>.calls.json`, `.answer.txt`), scrubbed.
+`regrade-reader` grades each lead row of a variant again from them, by `gradeRun` itself, reading each verdict the row
+holds back unbilled, and lists every grade field that would change. A row whose pick it no longer finds lacks the
+verdicts its miss spared: `--apply` asks the judge for them, on the scrubbed answer (`CLAUDE_CONFIG_DIR` the session
+profile, as a pass), and adds their spend to the row, which the spend cap counts. It rewrites each changed row in place
+with `regraded` (why, when, the old grade); a row whose judge call still fails is superseded for a resume. A row with
+no calls or answer saved stays as it is. Run it between passes:
+
+```sh
+npx tsx evals/dial-skill/flow-rows.ts regrade-reader evals/dial-skill/flow-lead v11           # dry run: lists, asks no judge
+npx tsx evals/dial-skill/flow-rows.ts regrade-reader evals/dial-skill/flow-lead v11 --apply
+npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-lead
+```
+
 ### Bounds
 
 - Runs: one at a time (`--concurrency 1`). No limit on tool calls.
