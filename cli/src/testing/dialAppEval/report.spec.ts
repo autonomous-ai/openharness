@@ -237,6 +237,91 @@ it('a tier the command did not run is named, with why', () => {
   expect(markdown(report())).not.toContain('Not run')
 })
 
+/** A report with the Pro graded beside the round: its claude scores 60 on P2, the rest nothing. */
+function proReport(over: Partial<Report> = {}): Report {
+  const pro = apps(scores(60, { P2: 60 }), scores(null))
+  return report({
+    pro: { apps: pro, heldOut: apps(scores(40, { P3: 40 }), scores(null)), byTier: { a: pro, b: apps(scores(null), scores(null)) },
+      byPlatform: { 'a/darwin': pro }, heldOutChanged: 3 },
+    ...over,
+  })
+}
+
+it('the Pro has its own tables, with the P dimensions and target 100, after each of the round\'s', () => {
+  const md = markdown(proReport())
+  const at = (heading: string): number => md.indexOf(`\n${heading}\n`)
+  const order = ['## Scores', '## Pro scores', '## Held out', '## Pro held out', '## By tier and platform', '## Pro by tier',
+    '## Pro by platform', '## Gate']
+  for (const [i, heading] of order.entries()) expect(at(heading), heading).toBeGreaterThan(i === 0 ? 0 : at(order[i - 1]!))
+  const proScores = md.slice(at('## Pro scores'), at('## Held out'))
+  expect(proScores).toContain('Target: 100')
+  expect(proScores).toContain('| App | D1 | D2 | D3 | D4 | D5 | D6 | D7 | D8 | P1 | P2 | P3 | Score | Left out |')
+  expect(proScores).toContain('| the Claude app | — | — | — | — | — | — | — | — | — | 60 | — | 60 | left out: 0 |')
+  expect(md.slice(at('## Pro held out'), at('## By tier and platform'))).toContain('| — | — | 40 | 40 | left out: 0 |')
+  expect(md.slice(at('## Pro by tier'), at('## Pro by platform'))).toContain('| a | the Claude app | 60 | left out: 0 |')
+  expect(md.slice(at('## Pro by platform'), at('## Gate'))).toContain('| a/darwin | the Claude app | 60 | left out: 0 |')
+  const text = summary(proReport()).split('\n')
+  const title = text.indexOf('Harness Pro (target 100)')
+  expect(title).toBeGreaterThan(text.indexOf('Dial eval (target 95)'))
+  expect(title).toBeLessThan(text.indexOf('Held out'))
+  expect(text[title + 1]).toMatch(/ D8 +P1 +P2 +P3 +score$/)
+  expect(text[title + 2]).toMatch(/^the Claude app( +—){9} +60 +— +60 left out: 0$/)
+  expect(text.indexOf('Harness Pro held out')).toBeGreaterThan(text.indexOf('Held out'))
+})
+
+it('a report without the Pro names no Pro', () => {
+  for (const text of [summary(report()), markdown(report())]) expect(text).not.toMatch(/Pro/)
+})
+
+it('a sim fault fails the gate with its scenario, step and stderr\'s first line, a path printed as <path>', () => {
+  const r = proReport({ gate: { passed: false, wrongSends: [], simFaults: [{ tier: 'a', platform: 'darwin', scenario: 'PR1',
+    device: 'pro', step: 'tap PR1-a', stderr: `pro sim: no answer from ${join(tmpdir(), 'pro-sim-x', 'sock')}\nsecond line` }] } })
+  const dir = mkdtempSync(join(tmpdir(), 'report-spec-'))
+  dirs.push(dir)
+  const written = writeReport(dir, r)
+  for (const text of [summary(r), markdown(r)]) {
+    expect(text).toContain('Gate: failed, 0 wrong-session sends, 1 sim fault\n')
+    expect(text).toContain('- pro, PR1 darwin tier a: step tap PR1-a, pro sim: no answer from <path>\n')
+    expect(text).not.toContain('second line')
+  }
+  for (const text of [summary(r), markdown(r), readFileSync(written.json, 'utf8')]) expect(text).not.toContain(tmpdir())
+})
+
+it('the Pro sim line names the firmware and its commit, or why it was not built, never a folder', () => {
+  const line = (proSim: Report['proSim']): string[] => [summary(proReport({ proSim })), markdown(proReport({ proSim }))]
+  for (const text of line({ firmware: 'this checkout', commit: 'abc1234' })) expect(text).toContain('Pro sim: this checkout, abc1234\n')
+  for (const text of line({ firmware: 'PRO_SIM_FIRMWARE', commit: 'def5678' })) expect(text).toContain('Pro sim: PRO_SIM_FIRMWARE, def5678\n')
+  for (const text of line({ firmware: 'this checkout', commit: null, reason: `cc failed in ${homedir()}/x` })) {
+    expect(text).toContain('Pro sim: not built, cc failed in <path>\n')
+    expect(text).not.toContain(homedir())
+  }
+})
+
+it('a Pro group, failing check, gap and wrong send name the device first', () => {
+  const r = proReport({
+    groups: [{ device: 'pro', app: 'claude', dim: 'P2', scenario: 'PR1', pointsLost: 12.5, checks: ['PR1.screen'] }],
+    failing: [{ ...failing([]), device: 'pro', scenario: 'PR1', check: 'PR1.screen', dim: 'P2' }],
+    gaps: [{ tier: 'a', platform: 'darwin', scenario: 'PR2', device: 'pro', app: 'claude', heldOut: false, reason: 'no face' }],
+    gate: { passed: false, wrongSends: [{ tier: 'a', platform: 'darwin', scenario: 'PR3', device: 'pro', target: 'c-a', got: 'c-b',
+      path: 'mod', at: 10 }], simFaults: [] },
+  })
+  for (const text of [summary(r), markdown(r)]) {
+    expect(text).toContain('- pro, the Claude app, P2, PR1: 12.5 (PR1.screen)')
+    expect(text).toContain('- pro, a/darwin/PR1/PR1.screen (the Claude app, P2): score 0')
+    expect(text).toContain('- pro, a/darwin/PR2 (the Claude app): no face')
+    expect(text).toContain('- pro, PR3 darwin tier a: target c-a')
+  }
+})
+
+it('the delta lists the Pro\'s subset and counts its held-out checks that changed', () => {
+  const r = proReport()
+  r.delta.apps['a/pro'] = { ...r.delta.apps.a!, claude: { before: 50, after: 60 } }
+  for (const text of [summary(r), markdown(r)]) {
+    expect(text).toContain('- a/pro, the Claude app: 50 → 60')
+    expect(text).toContain('- Pro held out: 3 checks changed')
+  }
+})
+
 it('writeReport writes report.json and report.md', () => {
   const dir = mkdtempSync(join(tmpdir(), 'report-spec-'))
   dirs.push(dir)
