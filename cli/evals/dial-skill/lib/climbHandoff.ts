@@ -74,7 +74,10 @@ export function handoffOf(o: { flowDir: string; best: string; bestText: string; 
       const trace = traceOf(join(dir, 'traces', `${row.prompt_id}_rep${row.rep}.json`))
       // Turn 1 is what the skill rang for; turn 2 answers the follow-up.
       const rings = trace === null ? [] : ringsIn(trace).filter((ring) => ring.turn === 1)
-      const why = reasons.get(keyOf(row.prompt_id, row.rep)) ?? {}
+      // A row not scrubbed yet, as when the climb stopped between its pass and the scrub, still holds its own reasons; an
+      // older row's in private.jsonl may share its id and rep.
+      const own = row.explanation ?? {}
+      const why: Record<string, unknown> = Object.keys(own).length ? own : reasons.get(keyOf(row.prompt_id, row.rep)) ?? {}
       const judged = ['line_ok', 'ask_ok'].filter((k) => typeof why[k] === 'string').map((k) => `${k}: ${String(why[k])}`)
       // A run that did the harm scores as a miss and is not judged, so its head is all that says why.
       const head = [shape, s.need, ...(s.expect ? [`expect --${s.expect}`] : []), `score ${row.grade.score}`, ...(row.harm === true ? ['harm'] : [])].join(', ')
