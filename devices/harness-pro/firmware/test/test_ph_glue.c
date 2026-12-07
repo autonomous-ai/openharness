@@ -1998,6 +1998,24 @@ static void full_roster_room_keeps_the_list_order(void) {
     CHECK(!strcmp(room, want));
 }
 
+// A list names its agents only while it is fed: on a full roster the next list's new agents still take the places of
+// the ones the last list named and this one does not.
+static void full_roster_names_only_the_list_in_progress(void) {
+    static char ids[POD_AGENTS_MAX][8], nids[POD_AGENTS_MAX][8];
+    pod_roster_row_t rows[POD_AGENTS_MAX];
+    memset(&U, 0, sizeof U);
+    pod_ui_init(&U);
+    pod_model_reset(&U.model);
+    for (int i = 0; i < POD_AGENTS_MAX; i++) rows[i] = roster_row(ids[i], "r", i);
+    pod_ui_roster(&U, rows, POD_AGENTS_MAX);
+    pod_ui_roster(&U, rows, POD_AGENTS_MAX);   // the same list again: it names every agent the roster holds
+    for (int i = 0; i < POD_AGENTS_MAX; i++) rows[i] = roster_row(nids[i], "n", i);
+    pod_ui_roster(&U, rows, POD_AGENTS_MAX);
+    int n = 0;
+    for (int i = 0; i < POD_AGENTS_MAX; i++) n += pod_model_find(&U.model, nids[i]) != NULL;
+    CHECK(n == POD_AGENTS_MAX && U.model.agent_count == POD_AGENTS_MAX);
+}
+
 static void apps_switch_off_turns_home_to_tabs(void) {
     fresh_apps();
     U.model.selected = 0;   // the first tab, not the last one the clamp from the app pages would reach anyway
@@ -3187,6 +3205,7 @@ int main(void) {
     roster_rows_carry_host_and_caps();
     full_roster_keeps_what_the_list_names();
     full_roster_room_keeps_the_list_order();
+    full_roster_names_only_the_list_in_progress();
     apps_switch_off_turns_home_to_tabs();
     take_and_guards();
     front_app_moves_the_room();
