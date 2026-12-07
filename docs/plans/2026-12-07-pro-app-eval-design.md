@@ -345,8 +345,9 @@ Checks: `still` on A throughout, and `ring` names B by its tab's title, never "C
 Orca, D3, both devices. Two Claude Codes in two tabs of one worktree, Orca in front. Swipe from one to the other and
 back. Each time, Orca is told that one's terminal: the switch commands with its handle. Graded on commands.
 
-Recorded as found: the Pro's `noRaise` scores 0, since the daemon opens a Pro's swipe as it opens a tap
-(`cableHost.ts`), raising the app.
+Recorded as found at e815bf6499: the Pro's `noRaise` scored 0, since the daemon opened a Pro's swipe as it opens a tap
+(`cableHost.ts`), raising the app. #4786 made the swipe a rest (the worktree comes, the app is not raised), and PR4
+passes on the Pro since.
 
 ### PR5: Orca brought to the front
 
