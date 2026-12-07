@@ -242,6 +242,8 @@ regressions (PR3, PR4, PR6, and PR5c's focus) add round checks of their own, and
   has agents, it then picks the page with gestures (Home → Apps pill → swipe to the app's card → tap). It fails, as a
   start with no welcome does, when no `apps` comes, and with the screen when the picked room does not open. The
   round's start is unchanged.
+- **Voice caps.** The round's stand-in refuses voice as both firmwares do: no `voice.begin` for a row with no `v`, and
+  "See it in <app>" under its face for 2 s (PM 2026-12-07; O22 grades it on both). Both dials record what they sent.
 
 **Dial steps on the Pro.** Gestures on the glass, at coordinates read from the screen's hit list. The Pro has no list of
 rows to tap: a room is entered by a pick, which lands on the app's first agent, and moves by swipes. A gesture that
@@ -266,7 +268,7 @@ from the bottom, once its 700 ms with no touch are past): on it a sideways swipe
 | `ring` | the room's agents as the model lists them for that app, in order, by id and name, and that app's count on its Apps card, which must be the app's whole count in the daemon's last `apps` frame, the number the round prints (not the ring's rows, capped at 16 or narrowed to Orca's worktree; the PM, 2026-12-07). A ring wait leaves the count out, as the round's has none |
 | `focus` | the face's `active` |
 | `still` | no change of `active` |
-| `open`, `voice`, `refused` | the recorded commands and deliveries, as for the round; a `refused` also needs the product's sentence among the screen's texts |
+| `open`, `voice`, `refused` | the recorded commands and deliveries, as for the round; a `refused` is the dial's own: its sentence among the screen's texts (the round's under its face), no `voice.begin` sent, no delivery |
 | `state` | the agent's state in the model |
 | `recap` | the recap among the agent screen's joined lines |
 | `face` | a per-check gap |

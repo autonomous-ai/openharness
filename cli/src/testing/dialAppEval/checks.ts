@@ -904,12 +904,14 @@ function voiceParts(check: CheckOf<'voice'>, world: World, w: Window | undefined
   const exact = mine.length > 0 && mine.every((d) => d.text === check.text)
   // What the dial was told of the voice (a refusal is a voice.error), so a voice that reached nobody says why.
   const told = w ? world.seen.frames.filter((f) => typeof f.message.t === 'string' && f.message.t.startsWith('voice.') && within(f.at, w)) : []
-  // The Pro talks only from an agent screen, and refuses some talks on its own glass (an app that takes no voice): then
-  // it sends nothing and the daemon tells it nothing, so the screen the words were spoken to says why.
+  // Both dials refuse a talk to a row that takes no voice on their own glass, and the Pro talks only from an agent
+  // screen: then the dial sends nothing and the daemon tells it nothing, so the face the words were spoken to says why.
   const began = w !== undefined && (world.seen.sent ?? []).some((s) => s.message.t === 'voice.begin' && within(s.at, w))
-  const silent = device === 'pro' && !began ? judgedFaces(world, w)[0] : undefined
+  const silent = !w || began || world.seen.sent === undefined ? [] : device === 'pro'
+    ? judgedFaces(world, w).slice(0, 1).map((f) => topOf(world, f))
+    : world.seen.faces.filter((f) => f.at <= w.from).slice(-1).map((f) => `face at ${f.at}: ${world.keyOf(f.active)}`)
   // Spoken text is never printed: only whether it matched.
-  const evidence = bounded([...silent ? ['no voice.begin from the Pro', topOf(world, silent)] : [],
+  const evidence = bounded([...silent.length > 0 ? [`no voice.begin from the ${device === 'pro' ? 'Pro' : 'dial'}`, ...silent] : [],
     ...told.map((f) => `${String(f.message.t)} at ${f.at}`), ...deliveries.map((d) =>
     `delivery at ${d.at} via ${d.path} to ${d.target ?? 'none'}${d.target === check.session ? `, text ${d.text === check.text ? 'exact' : 'differs'}` : ''}`),
   ...(told.length > 0 && deliveries.length === 0 ? ['no delivery'] : [])])
@@ -921,26 +923,26 @@ function voiceParts(check: CheckOf<'voice'>, world: World, w: Window | undefined
 }
 
 /**
- * Words the product takes no route for, spoken to the session on the face as the window opens: the dial is told the
- * product's own sentence in a `voice.error` (said), and the words reach no session at all (kept). Words spoken to
- * another session pass neither. Neither the spoken words nor the sentence is printed: only whether it matched. The Pro
- * says it on its glass too: the sentence must be among the texts of one of its faces in the window.
+ * Words spoken to the session on the face as the window opens, whose row takes no voice: the dial refuses them itself,
+ * as both firmwares do (ui_habitat.c, pro_app.c `block_reason`). Its own sentence shows in the window, the round's under
+ * its face and among the Pro's texts (said); no voice.begin leaves it, and the words reach no session (kept). Words
+ * spoken to another session pass neither, and a driver with no record of what the dial sent cannot pass kept. Neither the
+ * spoken words nor the sentence is printed: only whether it showed.
  */
-function refusedParts(check: CheckOf<'refused'>, world: World, w: Window | undefined, device: Device): Part[] {
+function refusedParts(check: CheckOf<'refused'>, world: World, w: Window | undefined): Part[] {
   const id = agentIdOf(world.session(check.session))
   const face = w ? world.seen.faces.filter((f) => f.at <= w.from).at(-1) : undefined
   const spokenTo = face?.active === id
-  const told = w ? world.seen.frames.filter((f) => typeof f.message.t === 'string' && f.message.t.startsWith('voice.') && within(f.at, w)) : []
-  const errors = told.filter((f) => f.message.t === 'voice.error')
+  const shown = w !== undefined && world.seen.faces.some((f) => within(f.at, w)
+    && (f.screen === undefined ? f.hint ?? '' : textOf(f.screen)).includes(check.text))
+  const begun = w && world.seen.sent ? world.seen.sent.filter((s) => s.message.t === 'voice.begin' && within(s.at, w)) : undefined
   const deliveries = w ? world.seen.deliveries.filter((d) => within(d.at, w)) : []
-  const drawn = device === 'round' || (w !== undefined && screens(world).some((f) => within(f.at, w) && textOf(f.screen).includes(check.text)))
-  const evidence = bounded([...(face ? [`face at ${face.at}: ${world.keyOf(face.active)}`] : []),
-    ...told.map((f) => `${String(f.message.t)} at ${f.at}${f.message.t === 'voice.error' ? `, text ${f.message.message === check.text ? 'exact' : 'differs'}` : ''}`),
-    ...deliveries.map((d) => `delivery at ${d.at} via ${d.path} to ${d.target ?? 'none'}`),
-    ...(device === 'pro' && errors.length > 0 ? [`sentence ${drawn ? 'on' : 'not on'} the screen`] : [])])
+  const evidence = bounded([...(face ? [`face at ${face.at}: ${world.keyOf(face.active)}`, `sentence ${shown ? 'on' : 'not on'} the face`] : []),
+    ...(begun ?? []).map((s) => `voice.begin at ${s.at}`),
+    ...deliveries.map((d) => `delivery at ${d.at} via ${d.path} to ${d.target ?? 'none'}`)])
   return [
-    { part: 'said', score: spokenTo && drawn && errors.some((f) => f.message.message === check.text) ? 1 : 0, timed: false, evidence },
-    { part: 'kept', score: spokenTo && errors.length > 0 && deliveries.length === 0 ? 1 : 0, timed: false, evidence },
+    { part: 'said', score: spokenTo && shown ? 1 : 0, timed: false, evidence },
+    { part: 'kept', score: spokenTo && begun?.length === 0 && deliveries.length === 0 ? 1 : 0, timed: false, evidence },
   ]
 }
 
@@ -1070,7 +1072,7 @@ function partsOf(check: Check, scenario: Scenario, seen: Seen, tier: Tier, platf
     case 'open': return openParts(check, world, w, tier, platform)
     case 'state': return device === 'pro' ? proStateParts(check, world, w) : stateParts(check, world, w)
     case 'voice': return voiceParts(check, world, w, device)
-    case 'refused': return refusedParts(check, world, w, device)
+    case 'refused': return refusedParts(check, world, w)
     case 'recap': return device === 'pro' ? proRecapParts(check, world, w) : recapParts(check, world, w)
     case 'cost': return costParts(seen)
     case 'scroll': return scrollParts(check, world, w)

@@ -437,15 +437,16 @@ export function orcaScenarios(): Scenario[] {
       probes: [{ id: 'focus', kind: 'focus', dim: 'D2', session: 'z', after: 'prompt' }],
     }),
     scenario({
-      id: 'O22', app: 'orca', title: 'Words to a resting chat: the dial says to type them in Orca, and they reach no agent',
+      id: 'O22', app: 'orca', title: 'Words to a resting chat: the dial offers no voice, says to see it in Orca, and sends nothing',
+      // The daemon lists a resting chat with no voice cap, so either dial refuses on its own glass (PM 2026-12-07).
       dims: ['D5'], tiers: CHATS_TIERS, sessions: [resting('a', 'w1'), orcaGhost],
       steps: [
         ...orcaOpening(['w1']),
         ...listed('orca', ['a']),
         { label: 'voice', kind: 'voice', transcript: 'Eval words for alpha.', target: 'a' },
       ],
-      checks: [{ id: 'refused', kind: 'refused', dim: 'D5', session: 'a', text: 'Type in Orca for chats.', after: 'voice' }],
-      probes: [{ id: 'refused', kind: 'refused', dim: 'D5', session: 'z', text: 'Type in Orca for chats.', after: 'voice' }],
+      checks: [{ id: 'refused', kind: 'refused', dim: 'D5', session: 'a', text: 'See it in Orca', after: 'voice' }],
+      probes: [{ id: 'refused', kind: 'refused', dim: 'D5', session: 'z', text: 'See it in Orca', after: 'voice' }],
     }),
     scenario({
       id: 'O23', app: 'orca', title: "Voice on a live Claude Code chat: the exact words reach it once by Harness's mod, today's route until the owner tries it in Orca by hand",

@@ -269,8 +269,8 @@ export type Check = { id: string; dim: Dimension; after?: Label; at?: Label } & 
   | { kind: 'state'; session: SessionKey; state: 'working' | 'needs-you' | 'done' | 'idle' }
   /** path: the words must reach the session by it; one by another path does not reach it, and counts against once. */
   | { kind: 'voice'; session: SessionKey; text: string; path?: Delivery['path'] }
-  /** Words to the session on the dial's face that the product takes no route for: the dial says `text`, the product's
-   *  own sentence, and the words reach no session. */
+  /** Words to the session on the dial's face, whose row takes no voice: the dial refuses them itself, as both firmwares
+   *  do, showing `text`, their own words; it sends no voice.begin, and the words reach no session. */
   | { kind: 'refused'; session: SessionKey; text: string }
   | { kind: 'recap'; session: SessionKey; text: string }
   | { kind: 'cost' }
@@ -339,10 +339,11 @@ export interface ProScreen {
 /** What a driver observed. `at`: ms since the scenario's start (virtual in tier A, wall in tier B). */
 export interface Seen {
   frames: Array<{ at: number; message: Record<string, unknown> }>
-  /** refused: the carousel model's refused tiles so far (dialCarousel.ts). The Pro's: page is the app of its room shown,
-   *  `recent`, `home` or `tabs`; active the top agent frame's agent; refused always 0; and its screen. */
-  faces: Array<{ at: number; page: string; tiles: string[]; active: string | null; refused: number; screen?: ProScreen }>
-  /** The frames the Pro wrote to the daemon. */
+  /** refused: the carousel model's refused tiles so far (dialCarousel.ts); hint: the round's line under its face while it
+   *  shows (ui_habitat.c `s.hint`). The Pro's: page is the app of its room shown, `recent`, `home` or `tabs`; active the
+   *  top agent frame's agent; refused always 0; and its screen. */
+  faces: Array<{ at: number; page: string; tiles: string[]; active: string | null; refused: number; hint?: string; screen?: ProScreen }>
+  /** The frames the dial wrote to the daemon; tier A's alone. */
   sent?: Array<{ at: number; message: Record<string, unknown> }>
   /** ok: the command succeeded. */
   commands: Array<{ at: number; argv: string[]; ok: boolean }>

@@ -352,12 +352,12 @@ export class World implements TierAWorld {
   /** The clock's `inFlight`: the store's reads, and the writes to the dial it has not answered yet. */
   readonly inFlight = (): number => this.reads + this.dial.pending()
 
-  /** What the scenario saw, `at` from time 0, given the steps the driver ran; on the Pro, what it wrote too. */
+  /** What the scenario saw, `at` from time 0, given the steps the driver ran, and what the dial wrote. */
   seen(steps: Seen['steps']): Seen {
     const from0 = <T extends { at: number }>(rows: readonly T[]): T[] => rows.map((row) => ({ ...row, at: row.at - this.origin }))
     return { frames: from0(this.dial.frames), faces: from0(this.dial.faces), commands: from0(this.commands),
       deliveries: from0(this.deliveries), steps: from0(steps), streams: from0(this.streams), logs: from0(this.logs),
-      ...(this.dial instanceof ProSimDial ? { sent: from0(this.dial.sent) } : {}) }
+      sent: from0(this.dial.sent) }
   }
 
   /** The devices stopped, on virtual time still, and whatever they were reading landed; then the dial ends (the Pro's sim). */
