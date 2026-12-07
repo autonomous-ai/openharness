@@ -92,6 +92,12 @@ async function run(args) {
   } catch (error) {
     refuse(`${flow}: ${error.message}`);
   }
+  // val/ is git-ignored, so a fresh clone has none until init writes it.
+  try {
+    readState(join(cliDir, state.climb.val));
+  } catch {
+    refuse(`${state.climb.val} has no _state.json: run climb.mjs init first`);
+  }
   // A stopped climb runs nothing, so it takes no lock: its reason is printed while another climb runs too.
   if (state.climb.stopped) {
     console.log(`${flow}: the climb stopped: ${state.climb.stopped.why}`);
