@@ -2,28 +2,129 @@
 // The climb on the 98 read cases, one flow per engine (lib/climbFlows.ts).
 //
 //   cd cli && npx tsx evals/dial-skill/climb.mjs init
+//   cd cli && npx tsx evals/dial-skill/climb.mjs run --flow evals/dial-skill/flow-climb [--approve-harness]
+//     Codex adds --codex-home DIR --codex-auth FILE [--codex-ignore-pid PID]...
 //
 // init writes each climb flow's _state.json when absent, Claude's val flow's copy of the climb's hooks (the runner opens
 // no file outside a flow's folder), and each flow's narrative.md and metrics.md. A present state whose generated part
 // differs, or a hooks copy that differs, is left as it is: init exits 2 naming the keys or files, so a person decides.
+//
+// run drives the flow's rounds (lib/climbRound.ts) through the runner, one chunk at a time, until the climb stops or
+// waits for the judge audit; it prints why and exits 0. A refusal exits 2.
 
-import { climbStates, initFlow } from './lib/climbFlows.ts';
+import { spawn } from 'node:child_process';
+import { join, relative, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { AGENT_CONFIG, sessionEnv } from './lib/agents.ts';
+import { auditStands } from './lib/audit.ts';
+import { realClock } from './lib/climbClock.ts';
+import { climbStates, initFlow, readState } from './lib/climbFlows.ts';
+import { holdRunLock, LEDGER_FILE, LOCK_FILE } from './lib/climbLedger.ts';
+import { passArgs } from './lib/climbPlan.ts';
+import { propose } from './lib/climbPropose.ts';
+import { climb } from './lib/climbRound.ts';
 import { loadScenarios } from './lib/scenarios.ts';
 
-const USAGE = 'usage: cd cli && npx tsx evals/dial-skill/climb.mjs init';
+const USAGE = [
+  'usage: cd cli && npx tsx evals/dial-skill/climb.mjs init',
+  '       cd cli && npx tsx evals/dial-skill/climb.mjs run --flow <climb flow> [--approve-harness]',
+  '              [--codex-home DIR --codex-auth FILE [--codex-ignore-pid PID]...]',
+].join('\n');
 
-const [command, ...rest] = process.argv.slice(2);
-if (command !== 'init' || rest.length) {
+const evalDir = import.meta.dirname;
+const cliDir = join(evalDir, '..', '..');
+
+function refuse(message) {
+  if (message) console.error(`climb: ${message}`);
   console.error(USAGE);
   process.exit(2);
 }
 
-const evalDir = import.meta.dirname;
-let exit = 0;
-for (const [flow, state] of Object.entries(climbStates(evalDir, loadScenarios()))) {
-  const keys = initFlow(evalDir, flow, state);
-  if (!keys.length) continue;
-  console.error(`climb init: ${flow} differs from what init generates in ${keys.join(', ')}`);
-  exit = 2;
+const [command, ...rest] = process.argv.slice(2);
+if (command === 'init' && !rest.length) init();
+else if (command === 'run') await run(rest);
+else refuse();
+
+function init() {
+  let exit = 0;
+  for (const [flow, state] of Object.entries(climbStates(evalDir, loadScenarios()))) {
+    const keys = initFlow(evalDir, flow, state);
+    if (!keys.length) continue;
+    console.error(`climb init: ${flow} differs from what init generates in ${keys.join(', ')}`);
+    exit = 2;
+  }
+  process.exit(exit);
 }
-process.exit(exit);
+
+async function run(args) {
+  let values;
+  try {
+    ({ values } = parseArgs({
+      args,
+      options: {
+        flow: { type: 'string' },
+        'approve-harness': { type: 'boolean' },
+        'codex-home': { type: 'string' },
+        'codex-auth': { type: 'string' },
+        'codex-ignore-pid': { type: 'string', multiple: true },
+      },
+    }));
+  } catch (error) {
+    refuse(error.message);
+  }
+  if (!values.flow) refuse('--flow is required');
+  // The round driver and the runner both take the flow relative to cli/, where the runner runs.
+  const flow = relative(cliDir, resolve(cliDir, values.flow));
+  let state;
+  try {
+    state = readState(join(cliDir, flow));
+  } catch (error) {
+    refuse(`${flow}: ${error.message}`);
+  }
+  // A val flow has a climb object too, but no val of its own: it is run by its outer flow's climb.
+  if (!state.climb?.val) refuse(`${flow} is no climb flow: its _state.json has no climb.val`);
+  const engine = state.engine === 'codex' ? 'codex' : 'claude';
+  let codex = null;
+  if (engine === 'codex') {
+    const { 'codex-home': home, 'codex-auth': auth } = values;
+    if (!home) refuse(`${flow} is a Codex climb flow: --codex-home is required`);
+    if (!auth) refuse(`${flow} is a Codex climb flow: --codex-auth is required`);
+    // The login goes to the runner by path; nothing here opens it.
+    codex = { home, auth, ignorePids: values['codex-ignore-pid'] ?? [] };
+  }
+
+  let release;
+  try {
+    // One climb or audit at a time: they spend the same day's units.
+    release = holdRunLock(LOCK_FILE);
+  } catch (error) {
+    refuse(error.message);
+  }
+  let exit = 2;
+  try {
+    const outcome = await climb({ cliDir, flow, scenarios: loadScenarios(), approve: values['approve-harness'] === true, codex }, {
+      clock: realClock,
+      runPass: (pass) => runner(passArgs(pass, codex)),
+      propose: (input) => propose(input, engine, { claudeBin: AGENT_CONFIG.claudeBin, env: sessionEnv() }),
+      auditStands: () => auditStands(evalDir),
+      ledgerFile: LEDGER_FILE,
+      log: (line) => console.log(line),
+    });
+    console.log(`${flow}: ${outcome.why}`);
+    exit = 0;
+  } catch (error) {
+    console.error(`climb: ${error.message}`);
+  } finally {
+    release();
+  }
+  process.exit(exit);
+}
+
+/** One pass of the runner, its output the person's to watch; its exit code, or null when a signal ended it. */
+function runner(args) {
+  return new Promise((done, fail) => {
+    const child = spawn(process.execPath, ['--import', 'tsx', join(evalDir, 'run-eval.mjs'), ...args], { cwd: cliDir, stdio: 'inherit' });
+    child.on('error', fail);
+    child.on('exit', (code) => done(code));
+  });
+}
