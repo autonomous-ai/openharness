@@ -11,7 +11,7 @@
 #define MAX_TALK_WAVE 40              // bars, one pro_rec_level() sample each
 #define MAX_TALK_WAVE_MS 100u         // at most one sample this often, while listening
 #define MAX_TALK_SILENCE_MS 10000u    // nothing heard this long after the mic opened: cancelled, nothing sent
-#define MAX_TALK_CAP_S 600u           // the clock stops at 10:00 (pro_voice.c's cap sends then)
+#define MAX_TALK_CAP_S 600u           // the clock stops by 10:00 (usually 9:59: pro_voice.c's cap counts from the begin)
 #define MAX_TALK_NOTICE_MS 3000u
 #define MAX_TALK_NOTICE_BYTES 128     // cut on a codepoint; the view ends a longer one with an ellipsis
 
