@@ -67,6 +67,7 @@ static int64_t     s_last_rx_us;
 static bool        s_shown;
 static int64_t     s_gone_since_us = -1;   // the first tick of the host's current absence; -1: the host is there
 static bool        s_host_seen;            // the host on the last tick
+static bool        s_host_away = true;     // the host gone by HOST_GONE_MS, or never seen: its next sighting is an arrival
 static int64_t     s_host_at_us = -1;      // the host's last arrival with no session; -1: none waits for a welcome
 static int64_t     s_alone_since_us;       // the host's last arrival or the session's last tick: the open-app hint's clock
 static pod_link_hint_t s_link_hint;        // the hint pro_app last heard
@@ -1257,8 +1258,9 @@ void pro_cable_tick(void *ctx)
     replug_tick(esp_timer_get_time());
     const int64_t now = esp_timer_get_time();
     const bool host = cable_link_host_present();
-    // Before the silence check, so a session that ends on this tick starts the count here.
-    if (atomic_load(&s_session) || (host && !s_host_seen)) s_alone_since_us = now;
+    // Before the silence check, so a session that ends on this tick starts the count here. An arrival by the link's own rule:
+    // the host back from the self re-plug or a misread of the bus is the same host, and its 5 s do not start again.
+    if (atomic_load(&s_session) || (host && s_host_away)) s_alone_since_us = now;
     // The raw read: the 300 ms rule is for leaving, not arriving. Not under a session: that is a blip the link rode
     // through, and a session started later must not be timed from it.
     if (host && !s_host_seen && !atomic_load(&s_session)) s_host_at_us = now;
@@ -1266,6 +1268,7 @@ void pro_cable_tick(void *ctx)
     if (host) s_gone_since_us = -1;
     else if (s_gone_since_us < 0) s_gone_since_us = now;
     const bool gone = s_gone_since_us >= 0 && now - s_gone_since_us >= (int64_t)HOST_GONE_MS * 1000;
+    s_host_away = !host && (s_host_away || gone);
     if (gone) link_down("unplug");
     if ((atomic_load(&s_session) || s_shown) && now - s_last_rx_us > (int64_t)SILENCE_MS * 1000)
         session_down("silence");
