@@ -5,13 +5,14 @@
 
 const MASK = '[secret]'
 
-// Known shapes, masked wherever they stand. A private key runs to its END line, or to the end of a text that cut it.
+// Known shapes, masked wherever they stand. A private key (PEM, or PGP's `PRIVATE KEY BLOCK`) runs to its END line, or
+// to the end of a text that cut it. A GitHub token is 36 characters after its prefix today, and GitHub says it may grow.
 // A JWT starts only where a run starts: with `\b`, each `-eyJ` inside one long run started a scan to the run's end,
 // 6 s for 200 KB of `eyJ-` on a Mac.
 const SHAPES = new RegExp([
-  /-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END[A-Z ]*PRIVATE KEY-----|$)/,
+  /-----BEGIN[A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END[A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/,
   /\bsk-[\w-]{20,}/,
-  /\bgh[opsur]_[A-Za-z0-9]{36}/,
+  /\bgh[opsur]_[A-Za-z0-9]{36,}/,
   /\bgithub_pat_\w{22,}/,
   /\bxox[a-z]-[A-Za-z0-9-]{10,}/,
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/,
@@ -20,8 +21,10 @@ const SHAPES = new RegExp([
   /(?<![\w-])eyJ[\w-]+\.eyJ[\w-]+\.[\w-]*/,
 ].map((shape) => shape.source).join('|'), 'g')
 
-// The password between a URL's `user:` and `@`; the rest of the URL stays.
-const URL_PASSWORD = /(:\/\/[^\s:/@]+:)([^\s@/]+)(?=@)/g
+// The password between a URL's `user:` and `@`; the rest of the URL stays. As a URL's own parser reads it: the user may
+// be empty (`redis://:<password>@host`), the password ends at the last `@` before the host, and the host part ends at
+// `/`, `?` or `#`.
+const URL_PASSWORD = /(:\/\/[^\s:/?#]*:)([^\s/?#]+)(?=@)/g
 
 // Any other token: a run of 32 or more base64url-ish characters. `/` ends a run, so paths and URLs are split into
 // their short parts. An integrity string (`sha512-<base64>`) is matched whole first, `/` included, and kept.
@@ -66,8 +69,8 @@ export function maskSecrets(text: string): { text: string; count: number } {
   // Shapes first, so a key inside a longer run that is not random itself (`AWS_ACCESS_KEY_ID=AKIA…`) is still found.
   const masked = text
     .replace(SHAPES, mask)
-    // A password a shape already masked is counted once.
-    .replace(URL_PASSWORD, (match, user: string, password: string) => (password === MASK ? match : user + mask()))
+    // A password that holds a key a shape already masked is masked whole and counted once.
+    .replace(URL_PASSWORD, (_match, user: string, password: string) => user + (password.includes(MASK) ? MASK : mask()))
     .replace(TOKENS, (token) => (looksRandom(token) ? mask() : token))
   return { text: masked, count }
 }
