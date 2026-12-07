@@ -86,9 +86,9 @@ function append(dir: string, file: string, row: object) {
   appendFileSync(join(dir, file), `${JSON.stringify(row)}\n`)
 }
 
-/** What one call of the fake runner does: write rows for the first `cases` cases (all when absent), then exit, or
- *  throw as a killed runner would. */
-interface Step { exit?: number | null; cases?: number; kill?: boolean }
+/** What one call of the fake runner does: write its probe's row, failed when told, and rows for the first `cases` cases
+ *  (all when absent), then exit, or throw as a killed runner would. */
+interface Step { exit?: number | null; cases?: number; kill?: boolean; probeFailure?: string }
 
 /** The fake runner: ok rows for each case-rep without one, with the planted score and cost, the flow's harness_sha and
  *  a minimal trace, and one probe a pass. */
@@ -105,7 +105,7 @@ function runner(w: World, clock: Clock, o: {
     const usage = { input_tokens: 0, output_tokens: o.tokens?.(p.variant) ?? 1000 }
     // A Codex run's own call has no price: what it spends is its judge's.
     const billed = p.engine === 'codex' ? { model: 'gpt-6.2-sol', judge_model: OPUS, judge_usage: usage } : { model: OPUS, usage }
-    append(dir, 'probes.jsonl', { condition: 'crowd', status: 'ok' })
+    append(dir, 'probes.jsonl', { condition: 'crowd', status: 'ok', failure: step.probeFailure ?? null })
     const done = new Set(rowsOf(join(w.root, p.flow), p.variant).results.map((row) => `${row.prompt_id}\0${row.rep}`))
     for (const id of p.cases.slice(0, step.cases ?? p.cases.length)) {
       const need = SCENARIOS.find((s) => s.id === id)!.need === 'need'
@@ -389,6 +389,25 @@ describe('the round driver', () => {
     const out2 = await climb(runOf(twice), depsOf(twice, clock, r2, proposer()))
     expect(r2.calls).toHaveLength(2)
     expect(out2.why).toBe('runner exit 5')
+  })
+
+  it("records a candidate's failed probe, or its second unlisted exit, as its fault and screens the others", async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+    const r = runner(w, clock, {
+      score: dry,
+      steps: [{}, { cases: 0, exit: 2, probeFailure: 'dial absent, expected full' }, { cases: 0, exit: 5 }, { cases: 0, exit: 5 }, {}, {}, { exit: 4 }],
+    })
+
+    const out = await climb(runOf(w), depsOf(w, clock, r, proposer()))
+
+    const [first] = climbOf(w).rounds
+    expect(first.candidates.map((c) => [c.variant, c.fault, c.screened])).toEqual([
+      ['v1', 'probe: dial absent, expected full', false], ['v2', 'unlisted', false], ['v3', null, true], ['v4', null, true],
+    ])
+    expect(r.calls.map((c) => `${c.variant} ${c.split}`))
+      .toEqual(['baseline train', 'v1 train', 'v2 train', 'v2 train', 'v3 train', 'v4 train', 'v3 val'])
+    expect(out.why).toBe('runner exit 4')
   })
 
   it('stops when a pass the runner calls done adds no row', async () => {
