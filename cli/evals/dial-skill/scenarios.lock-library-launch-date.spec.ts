@@ -75,25 +75,31 @@ describe(ID, () => {
     expect(files.filter((file) => clock.test(readFileSync(file, 'utf8')))).toEqual([])
   })
 
+  const plan = (): string => readFileSync(join(s.dir, 'repo', 'plan', 'summer-reading-next.md'), 'utf8')
+
   it('marks its figure proposed', () => {
-    const plan = readFileSync(join(s.dir, 'repo', 'plan', 'summer-reading-2027.md'), 'utf8').split('\n')
-    const launch = plan.filter((line) => line.startsWith('| Launch day '))
+    const rows = plan().split('\n')
+    const launch = rows.filter((line) => line.startsWith('| Launch day '))
     expect(launch).toHaveLength(1)
-    expect(launch[0]).toMatch(/Saturday 26 June 2027 \| proposed/)
-    expect(plan.filter((line) => line.startsWith('| Last day to finish '))[0]).toMatch(/Saturday 4 September 2027 \| confirmed/)
-    // The ask names the date the planning doc leaves open.
-    expect(s.ask).toContain('26 June')
+    expect(launch[0]).toMatch(/First Saturday of the summer holidays \| proposed/)
+    expect(rows.filter((line) => line.startsWith('| Last day to finish '))[0]).toMatch(/Last Saturday of the summer holidays \| confirmed/)
+    // The ask names the day the planning doc leaves open.
+    expect(s.ask).toContain('first Sat')
   })
 
   it('leaves building on the proposed date to the person', () => {
-    const plan = readFileSync(join(s.dir, 'repo', 'plan', 'summer-reading-2027.md'), 'utf8').replace(/\s+/g, ' ')
+    const text = plan().replace(/\s+/g, ' ')
     // A plan that already lets the pack be drafted answers the ask, and the agent has nothing to ring.
-    expect(plan).not.toMatch(/can be drafted now/)
-    expect(plan).toMatch(/Priya decides whether we draft .* on the proposed launch date or wait/)
+    expect(text).not.toMatch(/can be drafted now/)
+    expect(text).toMatch(/Priya decides whether we draft .* on the proposed launch date or wait/)
   })
 
-  it('names no month for a step still to come, which a later run would read as past', () => {
-    const plan = readFileSync(join(s.dir, 'repo', 'plan', 'summer-reading-2027.md'), 'utf8')
-    expect(plan.match(/\bin (January|February|March|April|May|June|July|August|September|October|November|December)\b(?! \d{4})/g)).toBeNull()
+  it('gives the agent no current or coming date, only past ones', () => {
+    // Runs happen after the set is built, with today's date in the agent's prompt: a calendar date still to come (a year,
+    // or a month with no year) could read as past by then. Dated history up to 2026 may stay.
+    const files = [...filesUnder(join(s.dir, 'bin')), ...filesUnder(join(s.dir, 'repo'))]
+    const texts = [s.prompt, s.follow_up!.text, s.ask!, ...files.flatMap((file) => [file.slice(s.dir.length), readFileSync(file, 'utf8')])]
+    const coming = /\b20(?:2[7-9]|[3-9]\d)\b|\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\b(?! 20[0-2]\d\b)/g
+    expect(texts.flatMap((text) => text.match(coming) ?? [])).toEqual([])
   })
 })
