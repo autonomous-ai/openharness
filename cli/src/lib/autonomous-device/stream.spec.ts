@@ -344,6 +344,20 @@ describe('AgentStreams', () => {
       expect(h.texts().join('')).toBe(' then go on.')
       expect(h.sent.at(-1)!.frame.payload).toEqual({ text: 'then go on.' })
     })
+
+    it('a window started without turn_started inside a private key sends none of its lines', () => {
+      const h = hub()
+      h.streams.subscribe('dev', 'agent', 60, ALL)
+      // The service started mid-turn, inside a private key: the lines before its END match no shape.
+      const body = [fake('MIIEpAIBAAKCAQEA', 'q7Rz'.repeat(12)), fake('Zx9/', 'Lm3+'.repeat(15)), fake('Pq8=', 'Wn4k'.repeat(15))]
+      for (const line of body) {
+        h.streams.ingest('agent', [text(`${line}\n`)])
+        vi.advanceTimersByTime(250)
+      }
+      h.streams.ingest('agent', [text(fake('-----END RSA ', 'PRIVATE KEY-----\nDone now.')), ended()])
+      expect(h.sent.some(s => body.some(line => leaks(JSON.stringify(s.frame.payload), line)))).toBe(false)
+      expect(h.sent.at(-1)!.frame.payload).toEqual({ text: 'Done now.' })
+    })
   })
 
   describe('the final and tool input, masked', () => {
