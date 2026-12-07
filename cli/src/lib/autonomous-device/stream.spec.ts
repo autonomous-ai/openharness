@@ -9,12 +9,31 @@ const ALL = new Set(['tool', 'text', 'final'] as const)
 const text = (content: string): LiveEvent => ({ type: 'text_delta', payload: { content } })
 const toolStart: LiveEvent = { type: 'tool_start', payload: { id: 't1', tool: 'Bash', input: { command: 'ls -la' } } }
 const toolEnd: LiveEvent = { type: 'tool_end', payload: { id: 't1', tool: 'Bash', output: 'secret listing', isError: false, summary: '', durationSeconds: 2 } }
+const started: LiveEvent = { type: 'turn_started', payload: { userMessage: '' } }
+const ended = (aborted?: boolean): LiveEvent => ({ type: 'turn_ended', payload: aborted ? { aborted } : {} })
+// Every secret here is fake, joined at run time.
+const fake = (...parts: string[]) => parts.join('')
+const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
 
 function hub() {
   const sent: Array<{ deviceId: string; frame: AutonomousDeviceFrame }> = []
   const streams = new AgentStreams({ machineId: 'machine', serverInstanceId: 'instance', send: (deviceId, frame) => sent.push({ deviceId, frame }) })
   const kinds = () => sent.map(s => s.frame.kind)
-  return { streams, sent, kinds }
+  const texts = () => sent.filter(s => s.frame.kind === 'stream.text').map(s => (s.frame.payload as { text: string }).text)
+  return { streams, sent, kinds, texts }
+}
+
+/** Every string the streams hold, in bytes: the bound holds whatever their fields are called. */
+function keptBytes(streams: AgentStreams): number {
+  const walk = (value: unknown): number => {
+    if (typeof value === 'string') return Buffer.byteLength(value)
+    if (value instanceof Map) return [...value.values()].reduce((sum: number, item) => sum + walk(item), 0)
+    if (value instanceof Set || Array.isArray(value)) return [...value].reduce((sum: number, item) => sum + walk(item), 0)
+    if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) return walk(Object.values(value))
+    return 0
+  }
+  return walk(Object.values(streams))
 }
 
 describe('AgentStreams', () => {
@@ -32,13 +51,13 @@ describe('AgentStreams', () => {
     const h = hub()
     h.streams.ingest('agent', [{ type: 'turn_started', payload: { userMessage: 'hi' } }, text('Before subscribing. ')])
     const { subscriptionId } = h.streams.subscribe('dev', 'agent', 60, ALL)
-    h.streams.ingest('agent', [toolStart, text('Hel'), text('lo')])
+    h.streams.ingest('agent', [toolStart, text('Hel'), text('lo ')])
     expect(h.kinds()).toEqual(['stream.tool'])
     vi.advanceTimersByTime(250)
     h.streams.ingest('agent', [toolEnd, { type: 'turn_ended', payload: {} }])
     expect(h.sent.map(s => [s.frame.kind, s.frame.payload])).toEqual([
       ['stream.tool', { phase: 'start', toolUseId: 't1', tool: 'Bash', input: '{"command":"ls -la"}' }],
-      ['stream.text', { text: 'Hello' }],
+      ['stream.text', { text: 'Hello ' }],
       ['stream.tool', { phase: 'end', toolUseId: 't1', tool: 'Bash', isError: false, durationSeconds: 2 }],
       // A mid-turn subscriber still gets the complete answer, including text written before it joined.
       ['stream.final', { text: 'Before subscribing. Hello' }],
@@ -67,9 +86,9 @@ describe('AgentStreams', () => {
     const h = hub()
     h.streams.subscribe('dev', 'agent', 5, ALL)
     vi.advanceTimersByTime(4900)
-    h.streams.ingest('agent', [text('last words')])
+    h.streams.ingest('agent', [text('last words ')])
     vi.advanceTimersByTime(100)
-    expect(h.sent.map(s => [s.frame.kind, s.frame.payload])).toEqual([['stream.text', { text: 'last words' }], ['stream.end', { reason: 'expired' }]])
+    expect(h.sent.map(s => [s.frame.kind, s.frame.payload])).toEqual([['stream.text', { text: 'last words ' }], ['stream.end', { reason: 'expired' }]])
     h.streams.ingest('agent', [toolStart, text('late'), { type: 'turn_ended', payload: {} }])
     vi.advanceTimersByTime(1000)
     expect(h.sent).toHaveLength(2)
@@ -112,6 +131,114 @@ describe('AgentStreams', () => {
     expect(Buffer.byteLength(final.text as string)).toBeLessThanOrEqual(16384)
     expect(final.text as string).not.toContain('�')
     expect(final.truncated).toBe(true)
+  })
+
+  describe('the live text, masked', () => {
+    it('a key streamed across deltas never shows in part, and the frames joined equal the final masked text', () => {
+      const h = hub()
+      h.streams.subscribe('dev', 'agent', 60, ALL)
+      const said = `Your key is ${KEY} and it works.`
+      h.streams.ingest('agent', [started])
+      for (let i = 0; i < said.length; i += 5) {
+        h.streams.ingest('agent', [text(said.slice(i, i + 5))])
+        vi.advanceTimersByTime(250)
+      }
+      h.streams.ingest('agent', [ended()])
+      expect(h.texts().some(t => leaks(t, KEY))).toBe(false)
+      expect(h.texts().join('')).toBe('Your key is [secret] and it works.')
+    })
+
+    it('a subscriber joining mid-key sends no fragment and nothing before its baseline', () => {
+      const h = hub()
+      h.streams.ingest('agent', [started, text(`Before. Use ${KEY.slice(0, 7)}`)])
+      h.streams.subscribe('dev', 'agent', 60, ALL)
+      h.streams.ingest('agent', [text(`${KEY.slice(7)} then go`)])
+      vi.advanceTimersByTime(250)
+      h.streams.ingest('agent', [text(' on.'), ended()])
+      expect(h.texts().some(t => leaks(t, KEY))).toBe(false)
+      expect(h.texts().join('')).toBe(' then go on.')
+    })
+
+    it('a PEM key streamed line by line sends no fragment', () => {
+      const h = hub()
+      h.streams.subscribe('dev', 'agent', 60, ALL)
+      const body = [fake('MIIEpAIBAAKCAQEA', 'q7Rz'.repeat(12)), fake('Zx9/', 'Lm3+'.repeat(15))]
+      const said = ['Here it is:', fake('-----BEGIN RSA ', 'PRIVATE KEY-----'), ...body, fake('-----END RSA ', 'PRIVATE KEY-----'), 'Done.'].join('\n')
+      h.streams.ingest('agent', [started])
+      // Each line in two halves, a flush after each: the BEGIN line is seen unfinished.
+      for (const line of said.split(/(?<=\n)/)) {
+        for (const half of [line.slice(0, line.length >> 1), line.slice(line.length >> 1)]) {
+          h.streams.ingest('agent', [text(half)])
+          vi.advanceTimersByTime(250)
+        }
+      }
+      h.streams.ingest('agent', [ended()])
+      expect(h.texts().some(t => body.some(line => leaks(t, line)))).toBe(false)
+      expect(h.texts().join('')).toBe('Here it is:\n[secret]\nDone.')
+    })
+
+    it('past 16 KB a key across the window\'s start shows no fragment, and streaming goes on', () => {
+      const h = hub()
+      h.streams.subscribe('dev', 'agent', 60, ALL)
+      h.streams.ingest('agent', [started])
+      // A key every 41 characters: wherever a window starts, one is close by. 40 KB is past any window's cap.
+      const part = `word ${KEY} `.repeat(10)
+      let parts = 0
+      for (; parts * part.length < 40_000; parts++) {
+        h.streams.ingest('agent', [text(part)])
+        vi.advanceTimersByTime(250)
+      }
+      h.streams.ingest('agent', [text('the end.'), ended()])
+      expect(h.texts().some(t => leaks(t, KEY))).toBe(false)
+      expect(h.texts().join('')).toBe('word [secret] '.repeat(10 * parts) + 'the end.')
+    })
+
+    it('a stream that pauses mid-key past 250 ms and then ends sends no fragment, and the frames joined equal the final masked text', () => {
+      const h = hub()
+      h.streams.subscribe('dev', 'agent', 60, ALL)
+      h.streams.ingest('agent', [started, text(`Use ${KEY.slice(0, 7)}`)])
+      vi.advanceTimersByTime(1000)
+      h.streams.ingest('agent', [text(`${KEY.slice(7)} now.`), ended()])
+      expect(h.texts().some(t => leaks(t, KEY))).toBe(false)
+      expect(h.texts().join('')).toBe('Use [secret] now.')
+    })
+
+    it('a subscription that expires mid-key sends no fragment', () => {
+      const h = hub()
+      h.streams.subscribe('dev', 'agent', 5, ALL)
+      h.streams.ingest('agent', [started])
+      vi.advanceTimersByTime(4900)
+      h.streams.ingest('agent', [text(`Use ${KEY.slice(0, 7)}`)])
+      vi.advanceTimersByTime(100)
+      h.streams.ingest('agent', [text(`${KEY.slice(7)} now.`), ended()])
+      expect(h.sent.map(s => [s.frame.kind, s.frame.payload])).toEqual([['stream.text', { text: 'Use ' }], ['stream.end', { reason: 'expired' }]])
+    })
+
+    it('an aborted turn mid-key sends no fragment', () => {
+      const h = hub()
+      h.streams.subscribe('dev', 'agent', 60, ALL)
+      h.streams.ingest('agent', [started, text(`Use ${KEY.slice(0, 7)}`), ended(true)])
+      expect(h.sent.map(s => [s.frame.kind, s.frame.payload])).toEqual([['stream.text', { text: 'Use ' }], ['stream.final', { aborted: true }]])
+    })
+
+    it('the kept text stays bounded', () => {
+      const h = hub()
+      h.streams.subscribe('dev', 'agent', 300, ALL)
+      // A 200 KB turn keeps the final's head (16 KB) and the window, its masked copy and what was sent of it (16 KB each).
+      h.streams.ingest('agent', [started])
+      for (let i = 0; i < 200; i++) {
+        h.streams.ingest('agent', [text(`line ${i} ${'word '.repeat(203)}\n`)])
+        vi.advanceTimersByTime(250)
+      }
+      expect(keptBytes(h.streams)).toBeLessThan(4 * (16384 + 1024))
+      // With no white space the window cannot slide: it stops taking text at its cap (32 KB), its masked copy too.
+      h.streams.ingest('agent', [started])
+      for (let i = 0; i < 200; i++) {
+        h.streams.ingest('agent', [text('x'.repeat(1024))])
+        vi.advanceTimersByTime(250)
+      }
+      expect(keptBytes(h.streams)).toBeLessThan(16384 + 2 * 32768 + 1024)
+    })
   })
 })
 
