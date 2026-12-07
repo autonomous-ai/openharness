@@ -6,7 +6,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { run } from './judge.js'
+import { callClaude } from './judge.js'
 import { limitedBy, type Usage, usageOf } from './parse.js'
 import { skillDescriptionOf } from './stage.js'
 
@@ -65,7 +65,7 @@ export async function propose(input: string, engine: 'claude' | 'codex', cfg: { 
   let out: { code: number | null; stdout: string; stderr: string }
   const timeoutMs = cfg.timeoutMs ?? PROPOSER_TIMEOUT_MS
   try {
-    out = await run(cfg.claudeBin, args, cwd, cfg.env, timeoutMs)
+    out = await callClaude(cfg.claudeBin, args, cwd, cfg.env, timeoutMs)
   } catch (err) {
     // The judge's runner names the judge.
     const { failure_class } = err as { failure_class?: string }

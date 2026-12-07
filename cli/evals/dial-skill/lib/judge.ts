@@ -56,7 +56,7 @@ export function claudeJudge(cfg: { claudeBin: string; env: NodeJS.ProcessEnv; ti
     const cwd = mkdtempSync(join(tmpdir(), 'work-'))
     let out: { code: number | null; stdout: string; stderr: string }
     try {
-      out = await run(cfg.claudeBin, args, cwd, cfg.env, cfg.timeoutMs)
+      out = await callClaude(cfg.claudeBin, args, cwd, cfg.env, cfg.timeoutMs)
     } finally {
       rmSync(cwd, { recursive: true, force: true })
     }
@@ -95,7 +95,7 @@ export function block(label: string, text: string): string {
   return `${label}:\n${fence}\n${text}\n${fence}`
 }
 
-export function run(bin: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
+export function callClaude(bin: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     // stdin closed: `claude -p` would otherwise wait for piped input.
     const child = spawn(bin, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
