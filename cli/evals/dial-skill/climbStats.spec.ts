@@ -57,6 +57,23 @@ describe('pairedBootstrap', () => {
     expect(Math.abs(r.hi - (mean + (1.645 * sd) / Math.sqrt(n)))).toBeLessThan(0.05)
   })
 
+  it('puts each 90% bound with 500 of the 10,000 resample means beyond it', () => {
+    // Values with no ties, so neighbouring resample means differ.
+    const diffs = Array.from({ length: 30 }, (_, i) => Math.sin(i + 1))
+    const rng = rngOf(o.seed)
+    const means = Float64Array.from({ length: RESAMPLES }, () => {
+      let sum = 0
+      for (let i = 0; i < diffs.length; i++) sum += diffs[Math.floor(rng() * diffs.length)]
+      return sum / diffs.length
+    }).sort()
+    expect(means[499]).not.toBe(means[500])
+
+    const r = pairedBootstrap(diffs, o)
+
+    expect(r.lo).toBe(means[500])
+    expect(r.hi).toBe(means[9499])
+  })
+
   it('has no bound with no pairs', () => {
     expect(pairedBootstrap([], o)).toEqual({ mean: 0, lo: -Infinity, hi: Infinity, n: 0 })
   })
