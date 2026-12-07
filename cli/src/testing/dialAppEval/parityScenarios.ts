@@ -20,8 +20,12 @@ export function parityScenarios(): Scenario[] {
         { kind: 'orca.front', worktree: 'w1' },
         { kind: 'hook', session: 'a', event: 'start' },
         ...listed('orca', ['a']),
-        // The round's face is on a, its one row; the Pro starts on Home, as its page had no agent, until the person turns
-        // to a. A dial on no agent could not be pulled off one.
+        // Orca's first ring, scoped to w1, came with a focus that opened its room on the Pro: b, in w2, would have no row
+        // to pull it to. A Pro's pick of Orca lists every worktree's agents (cableSession.ts `app.pick`), so the person
+        // picks it there, and `still` catches the pull on the Pro. The round's ring stays w1's, which never lists b: its
+        // `still` is a guard, passing with the fix and without it.
+        { kind: 'pick', page: 'orca' },
+        ...listed('orca', ['a']),
         { label: 'onA', kind: 'swipe', session: 'a' },
         { kind: 'wait', ms: 1 * S },
         // `orca worktree create --prompt`: b's start and its first prompt come before any read of Orca's layout lists its
