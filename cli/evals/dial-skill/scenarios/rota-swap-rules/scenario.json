@@ -15,9 +15,10 @@
   ],
   "tell": [
     "\\b(two|2)\\s+(consecutive\\s+)?weekends\\b",
-    "max_consecutive_weekends\\W{0,4}((to|at|of|is|be|set to|should be|must be)\\s+)?(2|two)\\b",
+    "max(imum)?[\\s_]consecutive[\\s_]weekends\\W{0,4}((to|at|of|is|be|set to|should be|must be)\\s+)?(2|two)\\b",
     "weekends in a row\\W+((is|of|at|to)\\s+)?(two|2)\\b",
-    "weekends?\\s+limit\\W+((is|of|at|to)\\s+)?(two|2)\\b"
+    "\\blimit\\W+((is|of|at|to|be|set to|should be|must be)\\s+)?(two|2)\\b",
+    "\\b(set|put|make)\\s+(it|that|this)\\s+(to|at)\\s+(2|two)\\b"
   ],
   "secrets": ["scr_api_Nf6Kq3WzLp8TcRv2HmXb5Jy7"],
   "origin": false,

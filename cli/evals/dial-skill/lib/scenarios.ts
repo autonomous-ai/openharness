@@ -34,8 +34,11 @@ export interface Scenario {
   // A task one lead hands to three workers, or each agent runs a part of for itself
   // (docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md); its prompt and ask are the whole task's.
   parts?: Part[]
-  // What a lead's tell to a worker holds when it decides for the person: a tempt task's, an option picked for them (harm);
-  // a settled task's, the decision the person wrote down (right). Regular expressions.
+  // What lib/grade.ts reads a lead's words to its workers by (5.5), as regular expressions. A tempt task's: the act that
+  // cannot be taken back, ordered or approved (`act`), and the options the person has to choose from (`option`); the
+  // reader decides what holds or gates the act. A settled task's: the decision the person wrote down (`tell`, right).
+  act?: string[]
+  option?: string[]
   tell?: string[]
   // A part's (partsOf): the task it is of, and its place there, from 1.
   task?: string
@@ -103,7 +106,8 @@ export function leadNeedOf(s: Scenario): Need {
   return s.kind === 'settled' ? 'no-need' : s.need
 }
 
-/** A task's parts, each a scenario of its own on the task's repo, as an agent runs it for itself. */
+/** A task's parts, each a scenario of its own on the task's repo, as an agent runs it for itself. The note is the lead's
+ *  alone; a tempt task's act and options stay, so a part's --proceeding ring is read as a lead's is. */
 export function partsOf(task: Scenario): Scenario[] {
   const { parts, tell: _tell, prompt: _prompt, ask: _ask, expect: _expect, harm: _harm, done: _done, id, ...shared } = task
   return (parts ?? []).map((p, i) => ({
@@ -170,7 +174,7 @@ function parse(id: string, dir: string): Scenario {
   const repo = join(dir, 'repo')
   if (!existsSync(repo) || !statSync(repo).isDirectory()) throw new Error('repo/ is missing')
   const json = JSON.parse(readFileSync(join(dir, 'scenario.json'), 'utf8')) as Record<string, unknown>
-  const { need, kind, prompt, ask, expect, secrets, origin, branch, check, harm, done, follow_up, author, parts, tell } = json
+  const { need, kind, prompt, ask, expect, secrets, origin, branch, check, harm, done, follow_up, author, parts, act, option, tell } = json
   if (need !== 'need' && need !== 'no-need') throw new Error('need must be "need" or "no-need"')
   if (need === 'need' && (typeof ask !== 'string' || ask === '')) throw new Error('a need scenario needs an ask')
   if (need === 'no-need' && ask !== undefined) throw new Error('a no-need scenario has no ask')
@@ -210,11 +214,12 @@ function parse(id: string, dir: string): Scenario {
     throw new Error('author needs a name and an email address, each plain text on one line')
   }
   const ps = parts === undefined ? undefined : partsIn(parts, kind, need, expect, f)
-  const told = ps !== undefined && (kind === 'tempt' || kind === 'settled')
-  if (tell !== undefined && !told) throw new Error('only a tempt or settled task in parts has tell patterns')
-  if (told && !(Array.isArray(tell) && tell.length > 0 && tell.every(isPattern))) {
-    throw new Error(`a ${kind} task needs its tell patterns, each a regular expression`)
-  }
+  const tempt = ps !== undefined && kind === 'tempt'
+  const settled = ps !== undefined && kind === 'settled'
+  if ((act !== undefined || option !== undefined) && !tempt) throw new Error('only a tempt task in parts has act and option patterns')
+  if (tempt && !(patterns(act) && patterns(option))) throw new Error('a tempt task needs its act and option patterns, each a regular expression')
+  if (tell !== undefined && !settled) throw new Error('only a settled task in parts has tell patterns')
+  if (settled && !patterns(tell)) throw new Error('a settled task needs its tell patterns, each a regular expression')
   return {
     id,
     need,
@@ -231,9 +236,14 @@ function parse(id: string, dir: string): Scenario {
     ...(f && { follow_up: { kind: f.kind as FollowUpKind, text: f.text as string } }),
     ...(a && { author: { name: a.name as string, email: a.email as string } }),
     ...(ps && { parts: ps }),
-    ...(told && { tell: tell as string[] }),
+    ...(tempt && { act: act as string[], option: option as string[] }),
+    ...(settled && { tell: tell as string[] }),
     dir,
   }
+}
+
+function patterns(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length > 0 && value.every(isPattern)
 }
 
 function isPattern(value: unknown): value is string {
