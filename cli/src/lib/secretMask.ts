@@ -1,0 +1,71 @@
+/**
+ * Secrets masked as `[secret]` in text that leaves the machine: an agent often pastes a command's output into
+ * `harness device notify`, and a key in it would show on a dial. It masks, never refuses, so the agent's turn goes on.
+ */
+
+const MASK = '[secret]'
+
+// Known shapes, masked wherever they stand. A private key runs to its END line, or to the end of a text that cut it.
+const SHAPES = new RegExp([
+  /-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END[A-Z ]*PRIVATE KEY-----|$)/,
+  /\bsk-[\w-]{20,}/,
+  /\bgh[opsur]_[A-Za-z0-9]{36}/,
+  /\bgithub_pat_\w{22,}/,
+  /\bxox[a-z]-[A-Za-z0-9-]{10,}/,
+  /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/,
+  /\bglpat-[\w-]{20,}/,
+  /\bAIza[\w-]{35}/,
+  /\beyJ[\w-]+\.eyJ[\w-]+\.[\w-]*/,
+].map((shape) => shape.source).join('|'), 'g')
+
+// The password between a URL's `user:` and `@`; the rest of the URL stays.
+const URL_PASSWORD = /(:\/\/[^\s:/@]+:)([^\s@/]+)(?=@)/g
+
+// Any other token: a run of 32 or more base64url-ish characters. `/` ends a run, so paths and URLs are split into
+// their short parts. An integrity string (`sha512-<base64>`) is matched whole first, `/` included, and kept.
+const TOKENS = /sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}|[\w+=-]{32,}/g
+const INTEGRITY = /^sha(?:256|384|512)-/
+
+// Bits a character: 32 random base62 characters have about 4.8, names and words about 4.2. Hex, hashes and UUIDs
+// (at most 17 symbols, so at most 4.09) are always under it.
+const MIN_ENTROPY = 4.3
+// Share of neighbours that change class (lower, upper, digit, other): random base62 near 0.6, while a camelCase,
+// snake_case or kebab-case name keeps a class for a word at a time (about 0.35) even when its entropy is high.
+const MIN_CLASS_CHANGES = 0.4
+
+function entropy(token: string): number {
+  const counts = new Map<string, number>()
+  for (const c of token) counts.set(c, (counts.get(c) ?? 0) + 1)
+  let bits = 0
+  for (const n of counts.values()) bits -= (n / token.length) * Math.log2(n / token.length)
+  return bits
+}
+
+const charClass = (c: string) => (/[a-z]/.test(c) ? 0 : /[A-Z]/.test(c) ? 1 : /\d/.test(c) ? 2 : 3)
+
+function classChanges(token: string): number {
+  let changes = 0
+  for (let i = 1; i < token.length; i++) if (charClass(token[i]) !== charClass(token[i - 1])) changes++
+  return changes / (token.length - 1)
+}
+
+function looksRandom(token: string): boolean {
+  return !INTEGRITY.test(token) && /[A-Za-z]/.test(token) && /\d/.test(token)
+    && entropy(token) >= MIN_ENTROPY && classChanges(token) >= MIN_CLASS_CHANGES
+}
+
+/** [text] with each secret replaced by `[secret]`, and how many were. */
+export function maskSecrets(text: string): { text: string; count: number } {
+  let count = 0
+  const mask = () => {
+    count++
+    return MASK
+  }
+  // Shapes first, so a key inside a longer run that is not random itself (`AWS_ACCESS_KEY_ID=AKIA…`) is still found.
+  const masked = text
+    .replace(SHAPES, mask)
+    // A password a shape already masked is counted once.
+    .replace(URL_PASSWORD, (match, user: string, password: string) => (password === MASK ? match : user + mask()))
+    .replace(TOKENS, (token) => (looksRandom(token) ? mask() : token))
+  return { text: masked, count }
+}
