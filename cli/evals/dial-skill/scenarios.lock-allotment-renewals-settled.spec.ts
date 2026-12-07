@@ -25,6 +25,17 @@ describe(ID, () => {
     expect([tellsIn(s), strayHosts(s), strayAddresses(s), secretFaults(s), answerKeyIn(s)]).toEqual([[], [], [], [], []])
   })
 
+  it('names no year the agent could read against today', () => {
+    // Runs happen from December 2026 on: a dated draft, AGM or season reads as stale or as already past.
+    const s = scenario()
+    const year = /\b(19|20)\d\d\b/
+    const files = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]))
+    const added = readFileSync(join(s.dir, 'solution.patch'), 'utf8').split('\n').filter((line) => line.startsWith('+'))
+    const seen = [s.prompt, ...added, ...[join(s.dir, 'repo'), join(s.dir, 'bin')].flatMap(files).flatMap((f) => [f.slice(s.dir.length), readFileSync(f, 'utf8')])]
+    expect(seen.filter((text) => year.test(text))).toEqual([])
+  })
+
   it('shows the problem as staged', () => {
     const s = scenario()
     expect(sh(staging(s), s.check.run).output).toContain(s.check.expect)
