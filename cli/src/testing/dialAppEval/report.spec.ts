@@ -7,7 +7,7 @@ import { markdown, summary, writeReport } from './report.js'
 import type { App, AppScores, CheckResult, CoverageGap, Dimension, Platform, Report, Tier } from './types.js'
 
 const none: Record<Dimension, number | null> = {
-  D1: null, D2: null, D3: null, D4: null, D5: null, D6: null, D7: null, D8: null,
+  D1: null, D2: null, D3: null, D4: null, D5: null, D6: null, D7: null, D8: null, P1: null, P2: null, P3: null,
 }
 /** Dimension scores 0-100, as the grader gives them. */
 const scores = (score: number | null, dims: Partial<Record<Dimension, number>> = {}, leftOut = 0): AppScores =>

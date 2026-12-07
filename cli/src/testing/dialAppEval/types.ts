@@ -11,14 +11,22 @@ export type Page = App | Nest
 export type Editor = Extract<App, 'vscode' | 'cursor'>
 /** The apps whose rows open by a link of their scheme: all but Orca and iTerm2. */
 export type LinkedApp = Exclude<App, 'orca' | 'iterm'>
-export type Dimension = 'D1' | 'D2' | 'D3' | 'D4' | 'D5' | 'D6' | 'D7' | 'D8'
+/** The P dimensions are the Pro's alone: P1 navigation, P2 Home and connection, P3 Needs you
+ *  (docs/plans/2026-12-07-pro-app-eval-design.md, Q3). */
+export type Dimension = 'D1' | 'D2' | 'D3' | 'D4' | 'D5' | 'D6' | 'D7' | 'D8' | 'P1' | 'P2' | 'P3'
 export type Platform = 'darwin' | 'win32' | 'linux'
 /** `a`: replay in process; `b`: scripted end to end on the real daemon, fake apps. */
 export type Tier = 'a' | 'b'
+/** The dial graded: the round dial, or the Harness Pro through its firmware built for the host (the Pro sim). */
+export type Device = 'round' | 'pro'
 export type SessionKey = string
 export type Label = string
 
+export const DEVICES: readonly Device[] = ['round', 'pro']
+/** The round's dimensions. */
 export const DIMENSIONS: readonly Dimension[] = ['D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8']
+/** Each device's columns: no round check is a P check, so the round's scores stay exactly today's. */
+export const DIMENSIONS_OF: Readonly<Record<Device, readonly Dimension[]>> = { round: DIMENSIONS, pro: [...DIMENSIONS, 'P1', 'P2', 'P3'] }
 /** The apps scored, in the order the grader and the report list them. */
 export const APPS: readonly App[] = ['claude', 'chatgpt', 'vscode', 'cursor', 'orca', 'iterm']
 export const EDITORS: readonly Editor[] = ['vscode', 'cursor']
@@ -65,7 +73,7 @@ export const SKIPPED_SCROLL = '[device] scroll · skipped · '
 
 /** Each dimension's weight in an app's score: voice send counts most, since a wrong-session send is the worst failure. */
 export const WEIGHTS: Readonly<Record<Dimension, number>> = {
-  D1: 15, D2: 15, D3: 15, D4: 10, D5: 25, D6: 5, D7: 10, D8: 5,
+  D1: 15, D2: 15, D3: 15, D4: 10, D5: 25, D6: 5, D7: 10, D8: 5, P1: 10, P2: 5, P3: 5,
 }
 
 /** [full, half], inclusive: at or under the first scores 1, at or under the second 0.5, else 0. */
@@ -275,15 +283,40 @@ export interface Scenario {
   probes: Check[]
   /** Tier B: on a daemon of its own. */
   fresh?: true
+  /** Unset: both, as parity is the rule. A round-only scenario says why in a comment. */
+  devices?: Device[]
 }
 
 /** Every delivery path, with its target: the Claude mod's inbox, the core's turns.send, the Codex queue, typed words. */
 export interface Delivery { at: number; path: 'mod' | 'turns' | 'codex' | 'typed'; target: SessionKey | null; text: string }
+/** A frame of the Pro's nav stack (pod_nav.h pod_view_t), as the sim names it. */
+export type ProView = 'tabs' | 'tab' | 'agent' | 'recap' | 'talk' | 'inbox'
+/** A frame's tab: POD_TAB_RECENT, POD_TAB_APP, else a swarm's. */
+export type ProTabKind = 'recent' | 'app' | 'swarm'
+/** The Pro sim's `screen` answer: what the person sees (docs/plans/2026-12-07-pro-app-eval-design.md, "Screen"). */
+export interface ProScreen {
+  /** Bottom first: the last frame is on the glass. tabId: the app id of an app's ring, a swarm's id, absent for Recent. */
+  stack: Array<{ view: ProView; tab?: ProTabKind; tabId?: string; agent?: string }>
+  /** The Needs you card screen, drawn over the stack; rows: its rows' ids, in order. */
+  card: { up: boolean; rows: string[] }
+  /** The app whose ring the daemon sends (`app_shown`), '' for none. */
+  appShown: string
+  /** The last `apps` frame's list, each app's agents as the model lists them for its room (pod_app_agents). */
+  apps: Array<{ id: string; count: number;
+    agents: Array<{ id: string; name: string; state: 'idle' | 'working' | 'asking' | 'done' | 'offline' }> }>
+  /** The frame's hit list. action: the pod_action_t name, lower case, without POD_A_ (`pick_app`, `next`). */
+  hits: Array<{ action: string; x: number; y: number; w: number; h: number; arg: number; id: string }>
+  /** The scene's runs in order. text: on text runs alone, display-converted, one wrapped line each, at most 128 bytes. */
+  runs: Array<{ kind: number; x: number; y: number; w: number; h: number; colour: number; text?: string }>
+}
 /** What a driver observed. `at`: ms since the scenario's start (virtual in tier A, wall in tier B). */
 export interface Seen {
   frames: Array<{ at: number; message: Record<string, unknown> }>
-  /** refused: the carousel model's refused tiles so far (dialCarousel.ts). */
-  faces: Array<{ at: number; page: string; tiles: string[]; active: string | null; refused: number }>
+  /** refused: the carousel model's refused tiles so far (dialCarousel.ts). The Pro's: page is the app of its room shown,
+   *  `recent`, `home` or `tabs`; active the top agent frame's agent; refused always 0; and its screen. */
+  faces: Array<{ at: number; page: string; tiles: string[]; active: string | null; refused: number; screen?: ProScreen }>
+  /** The frames the Pro wrote to the daemon. */
+  sent?: Array<{ at: number; message: Record<string, unknown> }>
   /** ok: the command succeeded. */
   commands: Array<{ at: number; argv: string[]; ok: boolean }>
   deliveries: Delivery[]
@@ -294,8 +327,10 @@ export interface Seen {
   /** Each devices log line; absent: the driver saw none. */
   logs?: Array<{ at: number; line: string }>
 }
+// `device` is optional wherever it sits: absent is the round, so a results file from tier B or from before the Pro reads
+// as the round's, and the files nobody may read typecheck unchanged.
 export interface CheckResult {
-  tier: Tier; platform: Platform; scenario: string
+  tier: Tier; platform: Platform; scenario: string; device?: Device
   /** `<id>.<part>`, or `<id>` for a D7 check. */
   check: string
   app: App; dim: Dimension; heldOut: boolean
@@ -308,11 +343,17 @@ export interface CheckResult {
   evidence: string[]
 }
 /** A voice prompt delivered to a session other than the step's target: it fails the whole run. */
-export interface WrongSend { tier: Tier; platform: Platform; scenario: string; target: SessionKey; got: SessionKey | null;
-  path: Delivery['path']; at: number }
-/** A scenario × platform the injected platform cannot drive, or the catalog leaves out: out of the scores, neither pass nor fail. */
-export interface CoverageGap { tier: Tier; platform: Platform; scenario: string; app: App; heldOut: boolean; reason: string }
-export interface RunResults { schema: 1; results: CheckResult[]; wrongSends: WrongSend[]; gaps: CoverageGap[] }
+export interface WrongSend { tier: Tier; platform: Platform; scenario: string; device?: Device; target: SessionKey;
+  got: SessionKey | null; path: Delivery['path']; at: number }
+/** A scenario × platform the injected platform cannot drive, or the catalog leaves out: out of the scores, neither pass nor fail.
+ *  check: set, the gap is that check's alone (one the Pro has not, as `face`), and the run's other results stand. */
+export interface CoverageGap { tier: Tier; platform: Platform; scenario: string; device?: Device; app: App; heldOut: boolean;
+  reason: string; check?: string }
+/** The prefix of the gap reason every Pro run gets when the Pro sim did not build. */
+export const SIM_BUILD_GAP = 'the Pro sim did not build: '
+/** The Pro sim died or gave no answer in time at a step: it fails the whole run, as a wrong-session send does. */
+export interface SimFault { tier: Tier; platform: Platform; scenario: string; device: 'pro'; step: string; stderr: string }
+export interface RunResults { schema: 1; results: CheckResult[]; wrongSends: WrongSend[]; gaps: CoverageGap[]; simFaults?: SimFault[] }
 /**
  * checks: keyed by resultKey. apps: each subset's app scores, keyed `a` (tier A, every platform at once, as it runs them
  * all by injection) or `b/<platform>`, so a run is compared only with the subsets it drove.
@@ -325,13 +366,20 @@ export interface AppScores {
   /** That app's tier × platform × scenario runs left out for a gap. */
   leftOut: number
 }
-export interface Group { app: App; dim: Dimension; scenario: string; pointsLost: number; checks: string[] }
-export interface Report {
-  schema: 1
+export interface Group { device?: Device; app: App; dim: Dimension; scenario: string; pointsLost: number; checks: string[] }
+/** A device's four tables. byPlatform's key: `<tier>/<platform>`. */
+export interface DeviceScores {
   apps: Record<App, AppScores>; heldOut: Record<App, AppScores>
-  /** byPlatform's key: `<tier>/<platform>`. */
   byTier: Record<Tier, Record<App, AppScores>>; byPlatform: Record<string, Record<App, AppScores>>
-  gate: { passed: boolean; wrongSends: WrongSend[] }
+}
+/** The round's tables are the report's own fields, as before the Pro; the Pro's sit in `pro`. */
+export interface Report extends DeviceScores {
+  schema: 1
+  gate: { passed: boolean; wrongSends: WrongSend[]; simFaults?: SimFault[] }
+  pro?: DeviceScores & { heldOutChanged: number }
+  /** The firmware the Pro sim was built from, never its folder (a path under the home names the person); reason: why it
+   *  was not built. */
+  proSim?: { firmware: 'this checkout' | 'PRO_SIM_FIRMWARE'; commit: string | null; reason?: string }
   /** groups ranked, most points lost first. */
   failing: Array<CheckResult & { pointsLost: number }>; groups: Group[]
   /** The main set's: a held-out gap counts in its table's left out, and only its reason is given, in heldOutGaps. */
@@ -351,6 +399,8 @@ export interface Report {
 export interface Verdict { ok: boolean; message: string }
 export interface EvalDriver {
   readonly tier: Tier
+  /** Absent: the round. */
+  readonly device?: Device
   /** Time 0: devices up, dial welcomed, page and front set. */
   start(scenario: Scenario, platform: Platform): Promise<void>
   step(step: Exclude<Step, { kind: 'wait' }>): Promise<void>
@@ -359,6 +409,8 @@ export interface EvalDriver {
   /** Still read after stop(). */
   seen(): Seen
   gaps(): string[]
+  /** The Pro sim's deaths and silences so far, each with the step and the sim's stderr. Still read after stop(). */
+  faults?(): Array<{ step: string; stderr: string }>
   stop(): Promise<void>
 }
 
@@ -449,7 +501,12 @@ export function orcaAgentSessionId(key: SessionKey): string {
   return `eval-orca-${key}`
 }
 
-/** A result's key in the baseline: tier/platform/scenario/check. */
-export function resultKey(r: Pick<CheckResult, 'tier' | 'platform' | 'scenario' | 'check'>): string {
-  return `${r.tier}/${r.platform}/${r.scenario}/${r.check}`
+/** A run's name: the scenario's id for the round, so its baseline keys stay as they were, and `pro:<id>` for the Pro. */
+export function scenarioKey(device: Device | undefined, id: string): string {
+  return device === 'pro' ? `pro:${id}` : id
+}
+
+/** A result's key in the baseline: tier/platform/scenario/check, the scenario named by scenarioKey. */
+export function resultKey(r: Pick<CheckResult, 'tier' | 'platform' | 'scenario' | 'check' | 'device'>): string {
+  return `${r.tier}/${r.platform}/${scenarioKey(r.device, r.scenario)}/${r.check}`
 }
