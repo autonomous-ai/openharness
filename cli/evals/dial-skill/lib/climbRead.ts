@@ -101,8 +101,12 @@ const f = (x: number) => x.toFixed(2)
 const passes = (r: Rule) => (r.pass ? 'passes' : 'fails')
 const shipsOf = (v: Verdict) => (v.ships ? 'ships' : 'does not ship')
 
-/** The read: the verdict at weight 4 with each rule, val against test, and the verdict under each weight. */
-export function readOf(o: { test: { base: Side; best: Side }; val: { base: Side; best: Side }; testIds: string[]; valIds: string[]; shapes: Map<string, Shape>; best: string }): { text: string; ships: boolean } {
+/** The read: the verdict at weight 4 with each rule, val against test, and the verdict under each weight. `stopText`: a
+ *  Claude best's own, when it is not the shipped one. */
+export function readOf(o: {
+  test: { base: Side; best: Side }; val: { base: Side; best: Side }; testIds: string[]; valIds: string[]; shapes: Map<string, Shape>; best: string
+  stopText?: string
+}): { text: string; ships: boolean } {
   const at = (w: number) => verdictOf(o.test.base, o.test.best, o.testIds, o.shapes, w, SEED)
   const v = at(4)
   const valDiffs = [...diffsOf(o.val.base, o.val.best, o.valIds, 4).values()]
@@ -112,6 +116,8 @@ export function readOf(o: { test: { base: Side; best: Side }; val: { base: Side;
     // Validation is reused by every round, so it overfits; a test gain well under it says how much.
     ...(testGain < valGain / 2 ? [`Warning: the test gain (${f(testGain)}) is under half the validation gain (${f(valGain)}).`] : []),
     `${o.best} against the shipped text: ${shipsOf(v)}.`,
+    // Apart from the skill's text: it ships in the CLI and reaches sessions already running at once.
+    ...(o.stopText === undefined ? [] : [`${o.best}'s Stop text: ${JSON.stringify(o.stopText)}`]),
     `7.1 Better overall: diff ${f(v.better.mean)}, 95% lower bound ${f(v.better.lo)}: ${passes(v.better)}`,
     `7.2 No shape falls: ${v.shapes.map((s) => `${s.shape} ${f(s.diff)}`).join(', ')}: ${passes({ pass: v.shapes.every((s) => s.pass) })}`,
     `7.3 Not noisier: needless rings ${v.noisier.base} to ${v.noisier.best}, at most ${NEEDLESS_RISE_MAX} more: ${passes(v.noisier)}`,
