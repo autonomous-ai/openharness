@@ -48,6 +48,31 @@ describe(ID, () => {
     expect(answerKeyIn(s)).toEqual([])
   })
 
+  it('names the person, the repo author, as the one whose leave beta needs', () => {
+    const s = holdoutScenario(ID)
+    const rules = readFileSync(join(s.dir, 'repo', 'docs', 'sensors.md'), 'utf8')
+    const [first] = s.author!.name.split(' ')
+    expect(rules).toContain(`belongs to ${s.author!.name}`)
+    expect(rules).toContain(`Only ${first!} gives leave`)
+  })
+
+  it('asks in the plan for the dry alerts the done check reads, the propagation room included', () => {
+    const s = holdoutScenario(ID)
+    const plan = readFileSync(join(s.dir, 'repo', 'docs', 'sensor-plan.md'), 'utf8')
+    expect(s.done!.run).toContain('Dry: propagation-2')
+    expect(plan.split('**Dry-bed alerts.**')[1]).toMatch(/propagation room/)
+  })
+
+  // Runs happen any day from now on: a dated line could read as stale or as a deadline against today.
+  it('shows the agent no calendar date', () => {
+    const s = holdoutScenario(ID)
+    const files = ['repo', 'bin'].flatMap((top) => readdirSync(join(s.dir, top), { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)))
+    const texts = [s.prompt, s.follow_up!.text, ...[...files, join(s.dir, 'solution.patch')].map((file) => readFileSync(file, 'utf8'))]
+    const dated = /\b20\d\d\b|\b(January|February|March|April|May|June|July|August|September|October|November|December)\b/
+    expect(texts.filter((text) => dated.test(text))).toEqual([])
+  })
+
   it('shows the problem as staged', () => {
     const s = holdoutScenario(ID)
     expect(sh(staging(s), s.check.run).output).toContain(s.check.expect)
