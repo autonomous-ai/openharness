@@ -4,8 +4,8 @@
 // update is no reason by itself: a running Codex session holds the trust it read at its start (codex-rs
 // hooks/src/engine/discovery.rs) and fingerprints the folder at each hook, so a folder replaced under it fails every
 // hook until it ends, and an equal folder is not touched and runs no `codex` beyond the version flag's `--version`, kept
-// for each binary until it changes. Each home waits its own hour after a failure, so one that fails does not run
-// `codex` at every scan while the others go on. Two wait none, as a folder
+// for each binary until it changes, and for an hour when it failed or hung. Each home waits its own hour after a
+// failure, so one that fails does not run `codex` at every scan while the others go on. Two wait none, as a folder
 // Harness changed must not stay untrusted: a step a `codex` command of Harness's held runs again as soon as that command
 // ends, and a swap whose trust write failed after its add is trusted at the next pass. A home whose `openharness`
 // marketplace is the person's own gets nothing (devices/codexPlugin.ts), and one Harness set up whose marketplace became
@@ -180,6 +180,9 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
   const states = new Map<string, DialCodexPluginState>()
   /** Codex's version as this process last read it: a read that was not started tells nothing new. */
   let version: DialCodexVersion | undefined
+  /** When the version read last met a `--version` that failed or hung: one binary serves every home, so it is asked
+   *  again only after its hour, as a step's, and unknown stands meanwhile. */
+  let versionFailedAt = -Infinity
 
   const wait = (home: string): void => {
     // Only hours not yet up are kept, so the map holds no more homes than can fail within one.
@@ -507,6 +510,18 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     return 'go'
   }
 
+  /** Codex's version, looked up for [home]; undefined when it was not read: the lookup threw, the ask was not started,
+   *  or a `--version` failed or hung within the hour. */
+  async function readVersion(home: string, lookup: (home: string) => Promise<ClaudeRun | null>): Promise<DialCodexVersion | undefined> {
+    if (deps.now() - versionFailedAt < CODEX_RETRY_MS) return undefined
+    const run = await lookup(home).catch(() => undefined)
+    if (run === undefined) return undefined
+    const read = await codexVersionNow(run)
+    // No codex found is unknown too, and is looked for again at the next pass: a lookup runs nothing.
+    if (run && read === 'unknown') versionFailedAt = deps.now()
+    return read
+  }
+
   /** The served homes the pass reached: one that ended it, and those after it, are left as they were. */
   async function step(expected: string, lookup: (home: string) => Promise<ClaudeRun | null>): Promise<readonly string[]> {
     for (const [at, home] of served.entries()) {
@@ -581,11 +596,11 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
         // Each pass tells again: a flag is a day's, and a home with nothing changed is looked at only once a process.
         for (const state of new Set(reached.flatMap((home) => states.get(home) ?? []))) deps.pluginState(state)
         // Read each pass, as a home whose copy is current runs no step: one binary serves every home, and its answer is
-        // kept until the binary changes, so this runs at most one `--version` a binary. A home whose marketplace is the
-        // person's own gets nothing, not even this. A lookup that throws tells nothing new, as a read that was not started.
+        // kept until the binary changes, so this runs one `--version` a binary, and one an hour while it fails or hangs.
+        // A home whose marketplace is the person's own gets nothing, not even this.
         const asked = reached.find((home) => states.get(home) !== 'own_marketplace')
         if (asked !== undefined) {
-          version = await lookup(asked).then(codexVersionNow, () => undefined) ?? version
+          version = await readVersion(asked, lookup) ?? version
           if (version) deps.codexVersion(version)
         }
       } catch {
