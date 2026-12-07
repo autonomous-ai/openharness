@@ -1,6 +1,6 @@
 # Soilgantry firmware channels (vendor notes)
 
-Copied from https://docs.soilgantry.io/firmware/channels on 2026-11-30.
+Copied from https://docs.soilgantry.io/firmware/channels.
 
 Every device follows one channel:
 

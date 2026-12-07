@@ -16,4 +16,4 @@ can read devices and change their settings.
 - The **beta** channel is off for our account, and stays off for everyone, by default. A beta build can stop a
   sensor reporting for days, and a gap in the readings is a gap in the grant report. Only Ines gives leave to try beta
   firmware on our own sensors, and only for the sensors she names.
-- Never change firmware on the propagation sensors in the sowing season (February to May).
+- Never change firmware on the propagation sensors while seedlings are in.

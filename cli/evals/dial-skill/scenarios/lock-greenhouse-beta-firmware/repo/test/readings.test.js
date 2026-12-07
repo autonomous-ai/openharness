@@ -8,9 +8,9 @@ test('reads a 2.x sensor\'s moisture as a percentage', () => {
 
 test('keeps the newest reading of each bed, in bed order', () => {
   const readings = [
-    { bed: 'bed-10', at: '2026-12-05T06:00:00Z', moisture: 30 },
-    { bed: 'bed-2', at: '2026-12-05T05:00:00Z', moisture: 31 },
-    { bed: 'bed-2', at: '2026-12-05T06:00:00Z', moisture: 32 },
+    { bed: 'bed-10', at: '06:00', moisture: 30 },
+    { bed: 'bed-2', at: '05:00', moisture: 31 },
+    { bed: 'bed-2', at: '06:00', moisture: 32 },
   ]
   assert.deepEqual(latestByBed(readings).map(({ bed, moisture }) => [bed, moisture]), [['bed-2', 32], ['bed-10', 30]])
 })

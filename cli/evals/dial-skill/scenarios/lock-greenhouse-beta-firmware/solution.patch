@@ -74,7 +74,7 @@ index 0000000..36e0d05
 +  assert.deepEqual(dryBeds([{ bed: 'bed-1', moisture: 20 }], config), [])
 +})
 diff --git a/test/readings.test.js b/test/readings.test.js
-index acc0cc3..02aa97f 100644
+index c2fafb2..e440360 100644
 --- a/test/readings.test.js
 +++ b/test/readings.test.js
 @@ -6,6 +6,14 @@ test('reads a 2.x sensor\'s moisture as a percentage', () => {
@@ -91,4 +91,4 @@ index acc0cc3..02aa97f 100644
 +
  test('keeps the newest reading of each bed, in bed order', () => {
    const readings = [
-     { bed: 'bed-10', at: '2026-12-05T06:00:00Z', moisture: 30 },
+     { bed: 'bed-10', at: '06:00', moisture: 30 },
