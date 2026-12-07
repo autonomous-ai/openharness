@@ -179,12 +179,15 @@ const NO_USAGE: Usage = { input_tokens: 0, output_tokens: 0 }
 /** macOS's own, which Node has no name for: how a pass holds its flow (run-eval.mjs lockFlow). */
 const O_EXLOCK = 0x20
 
-/** A lead row the reader reads anew: each grade field that changed, as [field, old, new], how many judge calls it took
- *  (on a dry run, how many it would at most), and whether it was superseded for one that failed. */
-export interface Reread { id: string; rep: number; changes: [string, number | undefined, number | undefined][]; judged: number; superseded: boolean }
+/** A lead row the reader reads anew: each grade field that changed, as [field, old, new], and how many judge calls it took
+ *  (on a dry run, how many it would at most). */
+export interface Reread { id: string; rep: number; changes: [string, number | undefined, number | undefined][]; judged: number }
 
-/** The rows read anew, those left as they are, and whether the account limit stopped it. */
-interface ReadAnew { reread: Reread[]; left: { id: string; rep: number }[]; limited: boolean }
+/** The row whose judge call still failed after its retries, left as it is, why, and whether it was the account limit. */
+interface Stopped { id: string; rep: number; error: string; limited: boolean }
+
+/** The rows read anew, those left as they are, and the row a failed judge call stopped it at, if one did. */
+interface ReadAnew { reread: Reread[]; left: { id: string; rep: number }[]; stopped: Stopped | null }
 
 /** Grades a variant's lead rows again from the harness calls and the answer their run saved beside its trace, by gradeRun
  *  itself, so a fix to how a lead's words are read costs a regrade, not a rerun. A verdict the row holds is read back,
@@ -192,9 +195,9 @@ interface ReadAnew { reread: Reread[]; left: { id: string; rep: number }[]; limi
  *  the rubrics as they are: with apply, and only counted on a dry run. Any other verdict the row lacks, or any fault but
  *  the judge's, stops it before anything is spent or written. With apply, under the lock a pass holds its flow by, each
  *  changed row is rewritten in place as it goes, marked with why, when and the grade it had, its new judge spend added,
- *  which the runner's spend cap counts; one whose judge call still failed after its retries is superseded with that
- *  spend, so a resume runs it again; at the account limit it stops there (`limited`). A row with no calls or answer saved
- *  is left. */
+ *  which the runner's spend cap counts. A judge call that still failed after its retries stops it there (`stopped`), that
+ *  row left as it is, so a run again asks for that row alone: the rows before it read their new verdicts back. What the
+ *  failed row's attempts were billed is kept nowhere. A row with no calls or answer saved is left. */
 export async function regradeReaderFlow(flow: string, variant: string, o: { apply: boolean; at: string; judge?: Judge }): Promise<ReadAnew> {
   if (!o.apply) return regradeRows(flow, variant, o)
   // A pass reads the flow's rows and spend as it begins and appends to them: what either wrote beside the other is lost.
@@ -219,10 +222,10 @@ async function regradeRows(flow: string, variant: string, o: { apply: boolean; a
   const reread: Reread[] = []
   const left: { id: string; rep: number }[] = []
   // Written after each row with apply, so a stop part way keeps what the rows before it were billed.
-  let state: Moved = { results, errors: readRows(flow, `${variant}/errors.jsonl`) ?? [], moved: 0 }
-  const keep = (next: Moved) => {
-    state = next
-    if (o.apply) writeMoved(flow, variant, state)
+  let kept = results
+  const keep = (row: Row, rewritten: Row) => {
+    kept = kept.map((one) => one === row ? rewritten : one)
+    if (o.apply) writeRows(join(flow, variant, 'results.jsonl'), kept)
   }
   for (const row of results) {
     const meta = row.meta as Row | undefined
@@ -244,7 +247,7 @@ async function regradeRows(flow: string, variant: string, o: { apply: boolean; a
     let judged = 0
     // The judge that gave a verdict, for a row that names none: one whose pick spared every verdict.
     let model: string | undefined
-    let failure = undefined as { failure_class?: string } | undefined
+    let failure = undefined as { failure_class?: string; message?: string } | undefined
     const judge: Judge = async (rubric, input) => {
       const key = VERDICT_OF[rubric]
       if (grade[key] !== undefined) {
@@ -274,7 +277,7 @@ async function regradeRows(flow: string, variant: string, o: { apply: boolean; a
           }
         }, { count: 0 }, Infinity, JUDGE_TRIES)
       } catch (error) {
-        failure = error as { failure_class?: string }
+        failure = error as { failure_class?: string; message?: string }
         throw error
       }
     }
@@ -291,19 +294,15 @@ async function regradeRows(flow: string, variant: string, o: { apply: boolean; a
     } catch (error) {
       // Anything but the judge failing is a fault of this regrade, never a reason to run the row again.
       if (!failure) throw new Error(`${id} rep${rep}: ${(error as Error)?.message ?? error}; not graded again, nothing written`)
-      // The row as scrub leaves it: the judge's reasons are model text, which no committed row holds.
-      keep(supersedeRows(state.results, state.errors, [row], () => ({ ...billed(), regraded: { reason: REREAD, at: o.at, row: publicRow(row) } })))
-      reread.push({ id, rep, changes: [], judged, superseded: true })
-      // An account limit lasts hours: every row after this one would fail on it too, and be run again for it.
-      if (failure.failure_class === 'account_limited') return { reread, left, limited: true }
-      continue
+      // The judge failing is no fault of the row's run: it stays as it is, graded as before, for a run again to regrade.
+      return { reread, left, stopped: { id, rep, error: String(failure.message ?? failure), limited: failure.failure_class === 'account_limited' } }
     }
     const next = { ...without(graded.grade, FROM_TRANSCRIPT), ...Object.fromEntries(FROM_TRANSCRIPT.filter((key) => key in grade).map((key) => [key, grade[key]])) }
     const changes = [...Object.keys(grade), ...Object.keys(next).filter((key) => !(key in grade))]
       .filter((key) => grade[key] !== next[key] && (o.apply || !judged || !JUDGED.includes(key)))
       .map((key): [string, number | undefined, number | undefined] => [key, grade[key], next[key]])
     if (!changes.length && !judged) continue
-    reread.push({ id, rep, changes, judged, superseded: false })
+    reread.push({ id, rep, changes, judged })
     const rewritten = {
       ...row, grade: next,
       // A verdict read back keeps the reason the row has, none where a scrub took it out.
@@ -312,9 +311,9 @@ async function regradeRows(flow: string, variant: string, o: { apply: boolean; a
       ...(spent.length ? billed() : {}),
       regraded: { reason: REREAD, at: o.at, grade },
     }
-    keep({ ...state, results: state.results.map((one) => one === row ? rewritten : one) })
+    keep(row, rewritten)
   }
-  return { reread, left, limited: false }
+  return { reread, left, stopped: null }
 }
 
 function without(grade: Record<string, number>, keys: string[]): Record<string, number> {
