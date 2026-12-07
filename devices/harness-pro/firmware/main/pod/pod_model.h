@@ -179,7 +179,7 @@ void pod_model_swarms_meta(pod_model_t *, const cable_swarm_t *items, const char
 // machine, and applies `status` like pod_model_library_status. age_s is the row's ageSeconds (-1 unknown).
 // The roster holds POD_AGENTS_MAX agents. When it is full, a library-only agent is kept over another by: member of
 // some tab, then working or asking, then most recent. A row that ranks below every library-only agent is not
-// added; agents.* agents always make room.
+// added; agents.* agents always make room, also over a window agent the ring in progress has not re-sent.
 void pod_model_library_begin(pod_model_t *);
 void pod_model_library_row(pod_model_t *, const char *id, const char *name, const char *engine, const char *machine,
                            const char *status, int32_t age_s, uint32_t now_ms);
