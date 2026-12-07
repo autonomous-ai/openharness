@@ -77,10 +77,10 @@ and the pane question's mask at the screen reading.
    for the Wi-Fi device (`question.open`, `status`), raw in the screen reading, whose approval ids rest on it; the
    Wi-Fi device's agent list (names, latest headline) and its `recap` request are masked on read, as a dial's restore
    is; agent names from another computer are masked where `FleetRouter` takes them; two options or questions of one
-   dialog that mask to the same words get their row number (`Use [secret] (2)`) in the screen reading, so an answer
+   dialog that mask to the same words get their row number first (`(2) Use [secret]`: the dial keeps a label to 80 bytes and matches an answer by its start) in the screen reading, so an answer
    by label still finds its row.
    Two questions of one tabbed dialog cannot be compared, as the reading sees one at a time, so a question whose
-   words hold `[secret]` always gains its tab's place, `(2)`; Codex's single-screen questions stay as they are.
+   words hold `[secret]` always gains its tab's place first, `(2) …`; a permission title Claude Code cut to 160 characters is masked with its cut run dropped; Codex's single-screen questions stay as they are.
 9. Builder's calls: the selection excerpt is cut by the window at its end only, so only its end is dropped; an excerpt
    that drops to nothing shows `…`.
 
