@@ -5,12 +5,12 @@ index acbcd3b..d78f72f 100644
 @@ -1,5 +1,10 @@
  # Changelog
  
-+## 2.3.0 (4 December 2026)
++## 2.3.0
 +
 +- Each item records its dye lot from the Shelfdrover export (migration 007).
 +- The low-stock report has a dye-lot column.
 +
- ## 2.2.0 (14 October 2026)
+ ## 2.2.0
  
  - Reorder points per item (migration 006): lace reorders at 4, every other weight at 6.
 diff --git a/data/inventory.json b/data/inventory.json
