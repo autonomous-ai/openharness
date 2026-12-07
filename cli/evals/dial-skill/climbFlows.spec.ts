@@ -18,8 +18,12 @@ describe('the climb bases', () => {
     // v10's start answer stays; only the stop answer moves to what 0.7.21 prints.
     const v10 = JSON.parse(read('flow', 'v10', 'harness-answers.json')) as { argv: string[] }[]
     const start = v10.find((answer) => answer.argv.join(' ') === 'device claude start')
-    // stopOutput('claude')'s line, as stop.ts builds it.
-    expect(STOP_SOURCE).toContain("? JSON.stringify({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: DIAL_STOP_REASON } })")
+    // stopOutput('claude')'s line, as stop.ts builds it: the engine's test too, so a swapped branch fails here.
+    expect(STOP_SOURCE).toContain([
+      "export function stopOutput(engine: 'claude' | 'codex'): string {",
+      "  return engine === 'claude'",
+      "    ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: DIAL_STOP_REASON } })",
+    ].join('\n'))
     const stop = JSON.stringify({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: DIAL_STOP_REASON } })
     const answers = [start, { argv: ['device', 'claude', 'stop'], stdout: `${stop}\n`, stop: true }]
     expect(read('flow-climb', 'hooks', 'harness-answers.json')).toBe(`${JSON.stringify(answers, null, 2)}\n`)
