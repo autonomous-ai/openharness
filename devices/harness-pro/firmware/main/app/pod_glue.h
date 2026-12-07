@@ -117,8 +117,9 @@ void pod_ui_init(pod_ui_t *);
 void pod_ui_render(pod_ui_t *, ht_scene_t *scene, uint32_t now_ms);
 
 // ---- feeds. Each runs pod_nav_sync and returns its effect (usually none) for the caller to perform. ------
-// Down: any room (an agent, Talk, Notices) closes for Home, which shows the first screen until the link is back, and a
-// contact on the glass ends (one on the card stays the card's).
+// Down: any room (an agent, Talk, Notices) closes for Home, which shows the first screen until the link is back, a
+// contact on the glass ends, and so do the toast and the notice pill. Needs you forgets its rows and whole texts and its
+// card closes, a Reply or a Clarify with it, as the round dial's session_down does.
 pod_out_t pod_ui_link(pod_ui_t *, bool up);
 // The first screen's line (pro_app_link_hint): no nav sync, as nothing but that line changes.
 void pod_ui_link_hint(pod_ui_t *, pod_link_hint_t hint);

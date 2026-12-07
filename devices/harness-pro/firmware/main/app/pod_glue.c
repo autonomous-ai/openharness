@@ -66,7 +66,7 @@ static void glass_moved(pod_ui_t *u)
 
 static void apply_pending_focus(pod_ui_t *u);
 static void land(pod_ui_t *u);
-static void contact_drop(pod_ui_t *u);
+static void card_close(pod_ui_t *u, uint32_t now_ms);
 static pod_out_t synced(pod_ui_t *u)
 {
     const uint8_t depth = u->nav.depth;
@@ -91,8 +91,19 @@ pod_out_t pod_ui_link(pod_ui_t *u, bool up)
             (void)pod_nav_act(&u->nav, &u->model, POD_A_TABS, 0, u->model.clock_ms);
             u->room_lost = true;
         }
-        if (!u->nav.card.up) contact_drop(u);   // a finger on what went reaches nothing (the round cancels input); the card stays
-        glass_moved(u);   // a room or Home's cards: a Clarify's answer once the link is back moves nothing
+        // Needs you forgets its rows and whole texts, as the round's session_down does (ui_needs_forget): the card closes
+        // with a Reply or a Clarify under way (pro_app ended the recording without telling the dead cable). The welcome
+        // turns needs on again, and the resync's rows that stood before it wait in Notices (they come with no take).
+        ht_needs_forget(&u->model.needs);
+        ht_need_texts_forget(&u->model.texts);
+        u->nav.card.replying = u->nav.card.reply_sending = false;
+        u->nav.card.clarify_request[0] = 0;
+        // Also a finger on what went reaches nothing (the round cancels input), and a Clarify's answer once the link is
+        // back moves nothing from the first screen.
+        card_close(u, u->model.clock_ms);
+        // The glass moved by itself, which ends the toast and the notice pill as any view move ends the round's toast;
+        // the entry stays unread in Notices.
+        u->ban_on = u->ban_touch = u->notice_on = false;
     }
     if (up && !u->model.linked) {   // a real down -> up transition: the start runs again on this link on swarms this link brings
         u->started = u->room_lost;   // unless the drop closed a room: the person was somewhere, and the link back lands on Home
@@ -408,7 +419,6 @@ static pod_out_t talk_fire(pod_ui_t *u, uint32_t now_ms)
 // (ph_view_need): nothing under it talks, scrolls a pane or opens Notices.
 
 static void texts_sync(pod_ui_t *u, uint32_t now_ms);
-static void card_close(pod_ui_t *u, uint32_t now_ms);
 
 static pod_out_t out_of(pod_effect_t fx, const char *agent, const char *row)
 {
