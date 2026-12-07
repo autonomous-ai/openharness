@@ -2,13 +2,52 @@
 // in narrative.md and the aggregate table in metrics.md, and prints the headline. A lead flow gets, beside each
 // variant's table.md, only the lead block of narrative.md: the status, held-out, close and aggregate tables are skipped
 // there, as over a text's rows they would blend the two arms.
+// npx tsx evals/dial-skill/summarize.ts read <climb-flow> <test-flow>: the climb's best against the shipped text on
+// the test set, beside validation; prints the read and writes it to <climb-flow>/read.md.
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { readOf } from './lib/climbRead.js'
+import { rowsOf } from './lib/climbRows.js'
+import { loadScenarios, shapeOf, splitIdOf } from './lib/scenarios.js'
 import { writeSummaries } from './lib/summarize.js'
 
-const flow = process.argv[2]
-if (!flow || process.argv.length > 3) {
-  console.error('usage: npx tsx evals/dial-skill/summarize.ts <flow>')
-  process.exit(2)
+if (process.argv[2] === 'read') {
+  const [climbFlow, testFlow] = process.argv.slice(3)
+  if (!climbFlow || !testFlow || process.argv.length > 5) {
+    console.error('usage: npx tsx evals/dial-skill/summarize.ts read <climb-flow> <test-flow>')
+    process.exit(2)
+  }
+  const stateOf = (flow: string) => JSON.parse(readFileSync(join(flow, '_state.json'), 'utf8'))
+  const climb = stateOf(climbFlow)
+  const best: string = climb.climb.best
+  let text = 'No candidate beat the shipped text.'
+  if (best !== 'baseline') {
+    const testIds: string[] = stateOf(testFlow).test_ids
+    const byScenario = new Map(loadScenarios().map((s) => [s.id, shapeOf(s)]))
+    // Split ids name the engine after the scenario: `<scenario>.<agent>`.
+    const shapes = new Map(testIds.flatMap((id) => {
+      const shape = byScenario.get(splitIdOf(id).split('.')[0])
+      return shape ? [[id, shape] as const] : []
+    }))
+    const val = join(climbFlow, 'val')
+    text = readOf({
+      test: { base: rowsOf(testFlow, 'baseline'), best: rowsOf(testFlow, best) },
+      val: { base: rowsOf(val, 'baseline'), best: rowsOf(val, best) },
+      testIds,
+      valIds: climb.val_ids,
+      shapes,
+      best,
+    }).text
+  }
+  writeFileSync(join(climbFlow, 'read.md'), text + '\n')
+  console.log(text)
+} else {
+  const flow = process.argv[2]
+  if (!flow || process.argv.length > 3) {
+    console.error('usage: npx tsx evals/dial-skill/summarize.ts <flow>')
+    process.exit(2)
+  }
+  const { headline, warnings } = writeSummaries(flow)
+  for (const warning of warnings) console.error(warning)
+  console.log(headline)
 }
-const { headline, warnings } = writeSummaries(flow)
-for (const warning of warnings) console.error(warning)
-console.log(headline)
