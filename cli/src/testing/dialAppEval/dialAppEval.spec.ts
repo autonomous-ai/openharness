@@ -21,13 +21,29 @@ import { claudeGhost, claudeSessions, editorGhost, editorSession, itermGhost, it
 import { rings } from './checks.js'
 import { loadBaseline, SKIP_RATCHET_ENV, tierAVerdict } from './grade.js'
 import { describeAttempt } from './netGuard.js'
-import { collect, runScenario, SETTLE_END_MS, uncaughtProbes, writeResults, type ScenarioRun } from './runner.js'
+import { collect, gapRun, runScenario, SETTLE_END_MS, uncaughtProbes, writeResults, type ScenarioRun } from './runner.js'
 import { TierADriver } from './tierA/driver.js'
 import { agentIdOf, orcaTerminalHandle, orcaWorktreeId, type Platform, type Scenario, type Seen, type Step } from './types.js'
 
 // First of all, so no import below opens a connection unguarded.
 const guard = await vi.hoisted(async () => (await import('./netGuard.js')).guardThisProcess())
 const { machine } = await vi.hoisted(async () => await import('./tierA/machine.js'))
+// The Pro's hello names its firmware, which has the devices read the release manifest over the network (cableHost.ts
+// firmwareFor): no update is offered here, and env.ts reads the flag once, at its import, so it is set before any loads.
+// The Pro sim is built here too, before the process mock below, when run.ts handed this spec neither a sim nor a reason:
+// cli/vitest.config.ts is every spec's, and a plain `vitest run` of this file selects no local gate, so only the run
+// that loads this spec builds. Both are put back after it.
+const envBefore = await vi.hoisted(async () => {
+  const before = { CABLE_FW_DISABLE: process.env.CABLE_FW_DISABLE, PRO_SIM_BIN: process.env.PRO_SIM_BIN, PRO_SIM_GAP: process.env.PRO_SIM_GAP }
+  process.env.CABLE_FW_DISABLE = 'true'
+  const { buildProSim, proSimDeps, PRO_SIM_BIN, PRO_SIM_GAP } = await import('./proSim.js')
+  if (process.env[PRO_SIM_BIN] === undefined && process.env[PRO_SIM_GAP] === undefined) {
+    const built = await buildProSim(proSimDeps(await vi.importActual<typeof import('node:child_process')>('node:child_process')))
+    if ('bin' in built) process.env[PRO_SIM_BIN] = built.bin
+    else process.env[PRO_SIM_GAP] = built.reason
+  }
+  return before
+})
 
 // Every way to start a process, refused and noted: each one started past the stand-ins fails the case it happened in.
 const { reached, refused } = await vi.hoisted(async () => await import('./tierA/refuseProcesses.js'))
@@ -178,16 +194,29 @@ afterAll(() => {
     expect(guard.taken().map(describeAttempt)).toEqual([])
   } finally {
     guard.uninstall()
+    for (const [name, value] of Object.entries(envBefore)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
   }
 })
 
 describe.skipIf(WINDOWS_HOST).each(PLATFORMS)('tier A on %s', (platform) => {
-  it.for(scenariosFor('a', platform))('$id', async (scenario) => {
-    const run = await runScenario(new TierADriver({ startDevices }), scenario, platform)
+  const graded = (run: ScenarioRun): void => {
     runs.push(run)
     expect(run.error).toBeUndefined()
     expect(run.wrongSends).toEqual([])
     expect(uncaughtProbes(run)).toEqual([])
+  }
+  it.for(scenariosFor('a', platform))('$id', async (scenario) => {
+    graded(await runScenario(new TierADriver({ startDevices }), scenario, platform))
+  })
+  // Without a sim, each of the Pro's scenarios is a gap that says why it did not build.
+  it.for(scenariosFor('a', platform, 'pro'))('$id on the Pro', async (scenario) => {
+    const gap = process.env.PRO_SIM_GAP
+    graded(gap === undefined
+      ? await runScenario(new TierADriver({ startDevices, device: 'pro', proSimBin: process.env.PRO_SIM_BIN }), scenario, platform)
+      : gapRun(scenario, platform, 'pro', gap))
   })
 })
 
