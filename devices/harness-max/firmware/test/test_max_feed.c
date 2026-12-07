@@ -61,6 +61,25 @@ static void test_agents(void)
     CHECK(!strcmp(s_feed.order[0], "b") && !strcmp(s_feed.order[1], "c"));
 }
 
+// On a full roster, a new agent at the head of the list used to take the place of an agent the same list names further
+// on: that one came back with no recap and took the next one's place in turn.
+static void test_full_list_keeps_what_it_names(void)
+{
+    max_feed_init(&s_feed, &s_model);
+    max_feed_link(&s_feed, true);
+    static char ids[POD_AGENTS_MAX + 1][8];
+    pro_agent_row_t rows[POD_AGENTS_MAX];
+    for (int i = 0; i <= POD_AGENTS_MAX; i++) snprintf(ids[i], sizeof ids[i], "%c%d", i < POD_AGENTS_MAX ? 'r' : 'n', i);
+    for (int i = 0; i < POD_AGENTS_MAX; i++) rows[i] = (pro_agent_row_t){.id = ids[i], .name = ""};
+    max_feed_agents(&s_feed, rows, POD_AGENTS_MAX, false, true, 1000);
+    for (int i = 0; i < POD_AGENTS_MAX; i++) max_feed_summary(&s_feed, ids[i], NULL, "Shipped", NULL, false, 2000);
+    rows[0] = (pro_agent_row_t){.id = ids[POD_AGENTS_MAX], .name = ""};   // a new one first, then all but the last old one
+    for (int i = 1; i < POD_AGENTS_MAX; i++) rows[i] = (pro_agent_row_t){.id = ids[i - 1], .name = ""};
+    max_feed_agents(&s_feed, rows, POD_AGENTS_MAX, false, true, 3000);
+    CHECK(agent(ids[POD_AGENTS_MAX]) && !agent(ids[POD_AGENTS_MAX - 1]));
+    for (int i = 0; i < POD_AGENTS_MAX - 1; i++) CHECK(agent(ids[i]) && agent(ids[i])->recap_lines == 1);
+}
+
 // The render task wakes only when the model's revision moves. The list's order is drawn (ties keep it), so a new order
 // alone moves it; the same list again does not.
 static void test_agents_order_revision(void)
@@ -610,6 +629,7 @@ static void test_sweep_relink_while_up(void)
 int main(void)
 {
     test_agents();
+    test_full_list_keeps_what_it_names();
     test_agents_order_revision();
     test_turn_unknown();
     test_started_and_verb();

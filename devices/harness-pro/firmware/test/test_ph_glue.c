@@ -1926,6 +1926,96 @@ static void roster_rows_carry_host_and_caps(void) {
     CHECK(a && !a->host[0] && a->caps == POD_CAPS_ALL);
 }
 
+// On a full roster, a new agent at the head of a list used to take the place of an agent the same list names further
+// on: that one came back blank (no recap, and the daemon restores none for an agent its ring never left) and took the
+// next one's place in turn. A window agent or a library one alike.
+static pod_roster_row_t roster_row(char id[8], const char *prefix, int i) {
+    snprintf(id, 8, "%s%d", prefix, i);
+    return (pod_roster_row_t){id, id, "claude", "mac", NULL, 0};
+}
+static void full_roster_keeps_what_the_list_names(void) {
+    static char ids[POD_AGENTS_MAX + 1][8];
+    pod_roster_row_t rows[POD_AGENTS_MAX];
+    memset(&U, 0, sizeof U);
+    pod_ui_init(&U);
+    pod_model_reset(&U.model);
+    for (int i = 0; i < POD_AGENTS_MAX; i++) rows[i] = roster_row(ids[i], "r", i);
+    pod_ui_roster(&U, rows, POD_AGENTS_MAX);
+    CHECK(U.model.agent_count == POD_AGENTS_MAX);
+    for (int i = 0; i < POD_AGENTS_MAX; i++) pod_model_recap(&U.model, ids[i], "Shipped.", false);
+    rows[0] = roster_row(ids[POD_AGENTS_MAX], "n", 0);   // the next list: a new one first, then all but the last old one
+    for (int i = 1; i < POD_AGENTS_MAX; i++) rows[i] = roster_row(ids[i - 1], "r", i - 1);
+    pod_ui_roster(&U, rows, POD_AGENTS_MAX);
+    CHECK(pod_model_find(&U.model, "n0") && !pod_model_find(&U.model, "r31"));
+    for (int i = 0; i < POD_AGENTS_MAX - 1; i++) {
+        const pod_agent_t *a = pod_model_find(&U.model, ids[i]);
+        CHECK(a && a->recap[0]);
+    }
+
+    // A roster the library filled: the list names its oldest agent after a new one.
+    pod_model_reset(&U.model);
+    pod_model_library_begin(&U.model);
+    for (int i = 0; i < POD_AGENTS_MAX; i++) {
+        snprintf(ids[i], 8, "l%d", i);
+        pod_model_library_row(&U.model, ids[i], ids[i], "claude", "mac", "idle", i == 5 ? 90000 : 100 + i, 1000);
+        pod_model_recap(&U.model, ids[i], "Shipped.", false);
+    }
+    pod_model_library_end(&U.model);
+    const pod_roster_row_t two[] = {{"n0", "n0", "claude", "mac", NULL, 0}, {"l5", "l5", "claude", "mac", NULL, 0}};
+    pod_ui_roster(&U, two, 2);
+    const pod_agent_t *l5 = pod_model_find(&U.model, "l5");
+    CHECK(pod_model_find(&U.model, "n0") && l5 && l5->recap[0] && (l5->src & POD_SRC_LIBRARY));
+    CHECK(U.model.agent_count == POD_AGENTS_MAX);
+}
+
+// On a full roster an app's room keeps the list's order: a split's new agent between held ones stays where the ring puts
+// it (it used to land last, as the agents the roster held were sent before it).
+static void full_roster_room_keeps_the_list_order(void) {
+    static char ids[POD_AGENTS_MAX + 1][8];
+    pod_roster_row_t rows[POD_AGENTS_MAX];
+    fresh_apps();
+    pod_ui_apps(&U, APPS3, 3, "codex", 0);
+    snprintf(ids[POD_AGENTS_MAX], 8, "n0");
+    for (int i = 0; i < POD_AGENTS_MAX; i++) {
+        snprintf(ids[i], 8, "r%d", i);
+        rows[i] = (pod_roster_row_t){ids[i], ids[i], "codex", "mac", "codex", 0};
+    }
+    pod_ui_roster(&U, rows, POD_AGENTS_MAX);
+    CHECK(U.model.agent_count == POD_AGENTS_MAX);
+    // [r0, r1, r2, …, r31] -> [r1, n0, r0, r2, …, r30]: a new agent between held ones, and r31 leaves
+    const char *next[POD_AGENTS_MAX] = {ids[1], ids[POD_AGENTS_MAX], ids[0]};
+    for (int i = 3; i < POD_AGENTS_MAX; i++) next[i] = ids[i - 1];
+    char want[POD_AGENTS_MAX * 8] = "";
+    for (int i = 0; i < POD_AGENTS_MAX; i++) {
+        rows[i] = (pod_roster_row_t){next[i], next[i], "codex", "mac", "codex", 0};
+        snprintf(want + strlen(want), sizeof want - strlen(want), "%s%s", i ? " " : "", next[i]);
+    }
+    pod_ui_roster(&U, rows, POD_AGENTS_MAX);
+    const pod_agent_t *l[POD_AGENTS_MAX];
+    const int n = pod_app_agents(&U.model, "codex", l, POD_AGENTS_MAX);
+    char room[POD_AGENTS_MAX * 8] = "";
+    for (int i = 0; i < n; i++) snprintf(room + strlen(room), sizeof room - strlen(room), "%s%s", i ? " " : "", l[i]->id);
+    CHECK(!strcmp(room, want));
+}
+
+// A list names its agents only while it is fed: on a full roster the next list's new agents still take the places of
+// the ones the last list named and this one does not.
+static void full_roster_names_only_the_list_in_progress(void) {
+    static char ids[POD_AGENTS_MAX][8], nids[POD_AGENTS_MAX][8];
+    pod_roster_row_t rows[POD_AGENTS_MAX];
+    memset(&U, 0, sizeof U);
+    pod_ui_init(&U);
+    pod_model_reset(&U.model);
+    for (int i = 0; i < POD_AGENTS_MAX; i++) rows[i] = roster_row(ids[i], "r", i);
+    pod_ui_roster(&U, rows, POD_AGENTS_MAX);
+    pod_ui_roster(&U, rows, POD_AGENTS_MAX);   // the same list again: it names every agent the roster holds
+    for (int i = 0; i < POD_AGENTS_MAX; i++) rows[i] = roster_row(nids[i], "n", i);
+    pod_ui_roster(&U, rows, POD_AGENTS_MAX);
+    int n = 0;
+    for (int i = 0; i < POD_AGENTS_MAX; i++) n += pod_model_find(&U.model, nids[i]) != NULL;
+    CHECK(n == POD_AGENTS_MAX && U.model.agent_count == POD_AGENTS_MAX);
+}
+
 static void apps_switch_off_turns_home_to_tabs(void) {
     fresh_apps();
     U.model.selected = 0;   // the first tab, not the last one the clamp from the app pages would reach anyway
@@ -3113,6 +3203,9 @@ int main(void) {
     a_torn_pick_opens_when_the_whole_list_lands();
     link_drop_ends_the_wait_and_the_ring();
     roster_rows_carry_host_and_caps();
+    full_roster_keeps_what_the_list_names();
+    full_roster_room_keeps_the_list_order();
+    full_roster_names_only_the_list_in_progress();
     apps_switch_off_turns_home_to_tabs();
     take_and_guards();
     front_app_moves_the_room();
