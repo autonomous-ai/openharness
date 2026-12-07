@@ -1,16 +1,13 @@
-// Pro supply policy and battery status.
+// Pro supply, board V3: the AXP2101 PMIC keeps the board up by itself (no latch); the firmware parks the pins V3 gave
+// to other chips and switches the PMIC's chargers off.
 #pragma once
 
 #include <stdbool.h>
 
-// Configure the supply latch before other initialization.
-// The dock-only Pro leaves the battery supply disabled.
+// First call in app_main: GPIO1 and GPIO3 become plain inputs and USB2's VBUS switch is held off.
+// The name is kept from the earlier board's power latch.
 void power_hold_init(void);
 
-// Idempotent; safe to call from any task.
+// Switches the AXP2101's chargers off (no cell is fitted) and logs its state; true when they read back off.
+// Idempotent: a later call returns the first call's result without touching the bus.
 bool power_init(void);
-
-// True while the battery is actively charging (drives the charge bolt). False if unknown.
-bool power_is_charging(void);
-
-
