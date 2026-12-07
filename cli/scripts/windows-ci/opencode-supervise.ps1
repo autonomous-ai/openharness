@@ -17,6 +17,7 @@ function Wait-OpenCodeProcess {
     try {
         # Retain the kernel handle before waiting: never reopen a potentially reused PID at timeout.
         $null = $Child.Handle
+        $Child.StandardInput.Close()
         $runDeadline = $TimeoutMs - $StopWaitMs
         $remaining = [int][Math]::Max(0, $runDeadline - $Clock.ElapsedMilliseconds)
         if ($Child.WaitForExit($remaining) -and $Clock.ElapsedMilliseconds -le $runDeadline) {
@@ -60,7 +61,9 @@ function Invoke-OpenCodeSupervised {
     $start.FileName = $NodePath
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
-    # Inherit output. A redirected pipe held by a descendant must not add an unbounded drain.
+    # On Windows, redirecting stdin makes .NET pass the inherited stdout/stderr handles explicitly.
+    # Keep output unredirected: a pipe held by a descendant must not add an unbounded drain.
+    $start.RedirectStandardInput = $true
     $start.ArgumentList.Add($HelperPath)
     $start.ArgumentList.Add('bind')
     $start.ArgumentList.Add($Folder)

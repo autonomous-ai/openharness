@@ -273,12 +273,16 @@ describe('opencode-supervise.ps1', () => {
     expect(source).toContain('[IO.Path]::IsPathFullyQualified($HelperPath)')
     expect(source).toContain('$start.UseShellExecute = $false')
     expect(source).toContain('$start.CreateNoWindow = $true')
+    expect(source).toContain('$start.RedirectStandardInput = $true')
+    expect(source).toContain('$Child.StandardInput.Close()')
+    expect(source.indexOf('$null = $Child.Handle')).toBeLessThan(source.indexOf('$Child.StandardInput.Close()'))
+    expect(source.indexOf('$Child.StandardInput.Close()')).toBeLessThan(source.indexOf('$Child.WaitForExit('))
     expect(source).toContain('$start.ArgumentList.Add($HelperPath)')
     expect(source).toContain("$start.ArgumentList.Add('bind')")
     expect(source).toContain('$start.ArgumentList.Add($Folder)')
     expect(source.indexOf('$null = $Child.Handle')).toBeLessThan(source.indexOf('$Child.WaitForExit('))
     expect(source).toContain('$Child.Kill()')
-    expect(source).not.toMatch(/\.Kill\(\s*[^)\s]|WaitForExit\(\s*\)|RedirectStandard|ReadToEnd|BeginOutputReadLine|Start-Process|Stop-Process|Get-Process|taskkill|cmd\.exe/i)
+    expect(source).not.toMatch(/\.Kill\(\s*[^)\s]|WaitForExit\(\s*\)|RedirectStandard(?:Output|Error)|StandardInput\.Write|ReadToEnd|BeginOutputReadLine|Start-Process|Stop-Process|Get-Process|taskkill|cmd\.exe/i)
     expect(source).toContain('[int]$TimeoutMs = 480000')
     expect(source).toContain('[int]$StopWaitMs = 5000')
     expect(source).toContain('$runDeadline = $TimeoutMs - $StopWaitMs')
@@ -345,6 +349,9 @@ public sealed class ProbeChild {
     public bool HasExited { get; set; }
     public int ExitCode { get { return Mode == "nonzero" ? 17 : 0; } }
     public int Kills;
+    public int StdinCloses;
+    public bool StdinClosed;
+    public ProbeInput StandardInput { get { return new ProbeInput(this); } }
     public List<int> Waits = new List<int>();
     public IntPtr Handle { get {
         Retained = true;
@@ -355,6 +362,11 @@ public sealed class ProbeChild {
     public bool WaitForExit(int ms) {
         if (!Retained || ms < 0) throw new Exception("invalid wait");
         Waits.Add(ms);
+        if (Mode.StartsWith("stdinClose")) {
+            if (Mode == "stdinCloseUnconfirmed") { Clock.ElapsedMilliseconds += ms; return false; }
+            HasExited = true;
+            return true;
+        }
         if (Waits.Count == 1) {
             if (Mode == "success" || Mode == "nonzero") { HasExited = true; return true; }
             Clock.ElapsedMilliseconds += ms;
@@ -368,37 +380,57 @@ public sealed class ProbeChild {
     public void Kill() {
         Kills++;
         if (Mode == "killRace") { HasExited = true; throw new InvalidOperationException("already exited"); }
-        if (Mode == "killFailed") throw new InvalidOperationException("stop failed");
+        if (Mode == "killFailed" || Mode == "stdinCloseUnconfirmed") throw new InvalidOperationException("stop failed");
+    }
+}
+public sealed class ProbeInput {
+    private readonly ProbeChild Child;
+    public ProbeInput(ProbeChild child) { Child = child; }
+    public void Close() {
+        if (!Child.Retained) throw new InvalidOperationException("handle not retained before stdin close");
+        Child.StdinCloses++;
+        if (Child.Mode.StartsWith("stdinClose")) {
+            if (Child.Mode == "stdinCloseExited") Child.HasExited = true;
+            if (Child.Mode == "stdinCloseUnconfirmed") Child.Clock.ElapsedMilliseconds += 95;
+            throw new InvalidOperationException("stdin close failed");
+        }
+        Child.StdinClosed = true;
     }
 }
 '@
-$rows = foreach ($mode in @('success', 'nonzero', 'hang', 'lateExit', 'unconfirmed', 'killRace', 'killFailed', 'slowStart', 'expired')) {
+$rows = foreach ($mode in @('success', 'nonzero', 'hang', 'lateExit', 'unconfirmed', 'killRace', 'killFailed', 'slowStart', 'expired', 'stdinCloseConfirmed', 'stdinCloseExited', 'stdinCloseUnconfirmed')) {
     $clock = [ProbeClock]::new()
     $child = [ProbeChild]::new()
     $child.Clock = $clock
     $child.Mode = $mode
     $code = Wait-OpenCodeProcess -Child $child -Clock $clock -TimeoutMs 100 -StopWaitMs 20
-    [pscustomobject]@{ Mode = $mode; Code = $code; Kills = $child.Kills; Waits = @($child.Waits.ToArray()); Retained = $child.Retained; Elapsed = $clock.ElapsedMilliseconds }
+    [pscustomobject]@{ Mode = $mode; Code = $code; Kills = $child.Kills; Waits = @($child.Waits.ToArray()); Retained = $child.Retained; Elapsed = $clock.ElapsedMilliseconds; StdinCloses = $child.StdinCloses; StdinClosed = $child.StdinClosed }
 }
 'RESULT=' + (ConvertTo-Json -InputObject @($rows) -Compress -Depth 4)
 `], { SUPERVISOR_SCRIPT: script })
-      expect(result.error).toBeUndefined()
+      expect(result.error, result.output).toBeUndefined()
       expect(result.status, result.output).toBe(0)
-      const rows = JSON.parse(result.output.split(/\r?\n/).find((line) => line.startsWith('RESULT='))!.slice(7))
+      const rowLine = result.output.split(/\r?\n/).find((line) => line.startsWith('RESULT='))
+      expect(rowLine, result.output).toBeDefined()
+      const rows = JSON.parse(rowLine!.slice(7))
       const expected = [
         ['success', 0, 0, [80], 0], ['nonzero', 17, 0, [80], 0],
         ['hang', 124, 1, [80, 20], 80], ['lateExit', 124, 0, [80, 19], 81],
         ['unconfirmed', 125, 1, [80, 20], 100], ['killRace', 124, 1, [80, 20], 80],
         ['killFailed', 125, 1, [80, 20], 100], ['slowStart', 124, 1, [57, 20], 80],
         ['expired', 124, 1, [0, 0], 101],
+        ['stdinCloseConfirmed', 125, 1, [20], 0], ['stdinCloseExited', 125, 0, [20], 0],
+        ['stdinCloseUnconfirmed', 125, 1, [5], 100],
       ]
-      expect(rows).toEqual(expected.map(([Mode, Code, Kills, Waits, Elapsed]) => ({ Mode, Code, Kills, Waits, Elapsed, Retained: true })))
+      expect(rows, result.output).toEqual(expected.map(([Mode, Code, Kills, Waits, Elapsed]) => ({
+        Mode, Code, Kills, Waits, Elapsed, Retained: true, StdinCloses: 1, StdinClosed: !String(Mode).startsWith('stdinClose'),
+      })))
       expect(result.output).toContain('helper exit unconfirmed within the total deadline')
       expect(result.output).toContain('stop raced exit or failed')
     } finally { rmSync(scratch, { recursive: true, force: true }) }
   }, 30_000)
 
-  it.skipIf(!supervisorPowerShell)('runs real helpers with literal paths, forwards output and propagates nonzero exit', async () => {
+  it.skipIf(!supervisorPowerShell)('closes stdin to EOF, forwards literal arguments and output, and propagates nonzero exit', async () => {
     const scratch = mkdtempSync(join(tmpdir(), 'opencode-supervisor-real-'))
     const root = join(scratch, "Nguyễn Văn A' & 100%")
     // A double quote cannot occur in a Windows filename; it can still be passed literally as folder data.
@@ -410,17 +442,29 @@ $rows = foreach ($mode in @('success', 'nonzero', 'hang', 'lateExit', 'unconfirm
       writeFileSync(helper, `import { writeFileSync } from 'node:fs';
 setTimeout(() => process.exit(98), 12000).unref();
 writeFileSync(process.env.PROBE_PID, String(process.pid));
-console.log(JSON.stringify(process.argv.slice(2))); console.error('helper-stderr'); process.exitCode = Number(process.env.PROBE_EXIT)`)
+let inputBytes = 0;
+const inputDeadline = setTimeout(() => { console.error('stdin EOF deadline'); process.exit(97) }, 6000);
+process.stdin.on('data', chunk => { inputBytes += chunk.length });
+process.stdin.once('end', () => {
+  clearTimeout(inputDeadline);
+  console.log('stdin-eof:' + inputBytes);
+  console.log(JSON.stringify(process.argv.slice(2)));
+  console.error('helper-stderr');
+  process.exitCode = inputBytes === 0 ? Number(process.env.PROBE_EXIT) : 96;
+});
+process.stdin.resume();`)
       for (const code of [0, 17]) {
         const pidFile = join(scratch, String(code) + '.pid')
         helperExited = false
         try {
           const result = runPowerShell(scratch, ['-File', script, '-NodePath', process.execPath, '-HelperPath', helper,
             '-Folder', folder, '-TimeoutMs', '8000', '-StopWaitMs', '1000'], { PROBE_EXIT: String(code), PROBE_PID: pidFile })
-          expect(result.error).toBeUndefined()
+          expect(result.error, result.output).toBeUndefined()
           expect(result.status, result.output).toBe(code)
           const argv = result.output.split(/\r?\n/).find((line) => line.startsWith('["bind"'))
-          expect(JSON.parse(argv!)).toEqual(['bind', folder])
+          expect(argv, result.output).toBeDefined()
+          expect(JSON.parse(argv!), result.output).toEqual(['bind', folder])
+          expect(result.output).toContain('stdin-eof:0')
           expect(result.output).toContain('helper-stderr')
           expect(result.output).not.toContain('timed out')
         } finally {
@@ -454,7 +498,7 @@ setInterval(() => {}, 1000)`)
         try {
           const result = runPowerShell(scratch, ['-File', script, '-NodePath', process.execPath, '-HelperPath', helper,
             '-Folder', scratch, '-TimeoutMs', '4000', '-StopWaitMs', '1000'], { PROBE_PID: pidFile, PROBE_MODE: mode })
-          expect(result.error).toBeUndefined()
+          expect(result.error, result.output).toBeUndefined()
           expect(result.status, result.output).toBe(124)
           expect(result.output).toContain('bind timed out')
           expect(result.output).not.toContain('exit unconfirmed')
@@ -487,7 +531,7 @@ setInterval(() => {}, 1000)`)
       await once(sentinel, 'spawn')
       const result = runPowerShell(scratch, ['-File', script, '-NodePath', missing, '-HelperPath', script,
         '-Folder', scratch, '-TimeoutMs', '4000', '-StopWaitMs', '1000'])
-      expect(result.error).toBeUndefined()
+      expect(result.error, result.output).toBeUndefined()
       expect(result.status, result.output).toBe(125)
       expect(result.output).toContain('could not start the helper')
       expect(result.elapsed).toBeLessThan(15_000)
@@ -505,7 +549,7 @@ setInterval(() => {}, 1000)`)
       for (const [node, timeout, stop] of [['node', '100', '20'], [process.execPath, '20', '20'], [process.execPath, '0', '1']]) {
         const result = runPowerShell(scratch, ['-File', script, '-NodePath', node, '-HelperPath', script,
           '-Folder', scratch, '-TimeoutMs', timeout, '-StopWaitMs', stop])
-        expect(result.error).toBeUndefined()
+        expect(result.error, result.output).toBeUndefined()
         expect(result.status, result.output).not.toBe(0)
       }
     } finally { rmSync(scratch, { recursive: true, force: true }) }
