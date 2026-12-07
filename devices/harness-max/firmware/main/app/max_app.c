@@ -35,6 +35,13 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
+// pro_cable.c's hello falls back to the Pro's board and update offer; main/CMakeLists.txt sets the Max's for the whole
+// component. A build that lost them would greet the daemon as a Pro.
+#ifndef CABLE_BOARD
+#error "CABLE_BOARD is not set: main/CMakeLists.txt names the Max in the hello"
+#endif
+_Static_assert(CABLE_HELLO_OTA == 0, "the Max's hello offers no update until M5 (main/CMakeLists.txt)");
+
 static const char *TAG = "max";
 
 #define RENDER_STACK 24576
