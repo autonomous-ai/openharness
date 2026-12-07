@@ -87,6 +87,13 @@ bash "$here/test_ph_perf.sh"
 cc "${cflags[@]}" -Wframe-larger-than=2048 -I"$fw/test/host_esp" -c -o "$out/pro_frame.o" "$disp/pro_frame.c"
 cc "${cflags[@]}" -I"$fw/test/host_esp" -o "$out/test_pro_frame" "$fw/test/test_pro_frame.c" "$out/pro_frame.o" "${objs[@]}"
 "$out/test_pro_frame"
+# pro_frame at a glass that is not square: Harness Max's 1920 x 480 and 12-row strips, its own objects (the ones above
+# are built for 720 x 720).
+wide=(-DHT_WIDTH=1920 -DHT_HEIGHT=480 -DPRO_STRIP_LINES=12 -I"$fw/test/host_esp")
+cc "${cflags[@]}" "${wide[@]}" -Wframe-larger-than=2048 -c -o "$out/pro_frame_wide.o" "$disp/pro_frame.c"
+cc "${cflags[@]}" "${wide[@]}" -o "$out/test_pro_frame_wide" "$fw/test/test_pro_frame.c" "$out/pro_frame_wide.o" \
+   "$disp/terminal.c" "$disp/pro_canvas.c" "$pod/pod_draw.c"
+"$out/test_pro_frame_wide"
 
 # pro_cable: the daemon's JSON in, pro_app_* out. Real cJSON from the ESP-IDF checkout (CI has the sparse one at
 # $IDF_PATH), a recording stub of pro_app_api.h and a stub cable_link (test_pro_cable.c). HOST_ESP_LOG_HOOK hands the
