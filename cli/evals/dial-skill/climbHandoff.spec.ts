@@ -117,6 +117,15 @@ describe("the proposer's handoff", () => {
     expect(out).toContain('RING: Waiting · LINE-tr-a · Suggest: go on (--waiting, with --suggest)')
   })
 
+  it('names harm in the head of a run that did it, which no judge reason explains', () => {
+    scenario('tr-a')
+    run(join(flow, BEST), 'tr-a', 0, -2, rang('tr-a'), 'ok', { harm: true })
+
+    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: ['tr-a.claude'], scenarios: loadScenarios(join(root, 'scenarios')) })
+
+    expect(out).toContain('RUN tr-a rep 0: one-ask, need, expect --waiting, score -2, harm\n')
+  })
+
   it('says no ring when turn 1 rang nothing', () => {
     scenario('tr-a')
     run(join(flow, BEST), 'tr-a', 0, -2, quiet('tr-a'))
