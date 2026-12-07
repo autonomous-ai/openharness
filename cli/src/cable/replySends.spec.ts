@@ -801,7 +801,7 @@ describe('a Clarify on a card', () => {
         const all = rig(ON)
         await clarified(all, all.ring())
         all.state.clock += MIN
-        expect(all.again('a', ASK_2)).toMatchObject({ result: 'shown', card: { rang: true } })
+        expect(all.again('a', ASK_2)).toMatchObject({ result: 'shown', card: { kind: 'waiting' } })
         expect(others(all, NOTICE_HOUR_MAX - 1)).toEqual([...shown(NOTICE_HOUR_MAX - 2), 'limited'])
         // Each is counted from its own time.
         all.state.clock = NOW + MIN + NOTICE_HOUR_MS
