@@ -10,8 +10,9 @@
 // differs, or a hooks copy that differs, is left as it is: init exits 2 naming the keys or files, so a person decides.
 //
 // run drives the flow's rounds (lib/climbRound.ts) through the runner, one chunk at a time, until the climb stops or
-// waits for the judge audit; it prints why and exits 0. A refusal exits 2. The flow's climb.window ('any', or 'night')
-// says when passes run, and climb.resume_hours (at least 1) how long it waits after an account limit.
+// waits for the judge audit; it prints why and exits 0. A refusal exits 2. A signal ends the pass that runs, releases
+// the lock and exits 128 plus the signal's number. The flow's climb.window ('any', or 'night') says when passes run, and
+// climb.resume_hours (at least 1) how long it waits after an account limit.
 
 import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
@@ -102,7 +103,8 @@ async function run(args) {
   // val's passes run its own copy of the climb's hooks, as the runner opens no file outside a flow's folder.
   const drift = val.climb?.hooks ? hooksDrift(join(cliDir, state.climb.hooks), join(cliDir, val.climb.hooks)) : [];
   if (drift.length) {
-    refuse(`${drift.map((name) => join(val.climb.hooks, name)).join(', ')} differs from the climb's ${state.climb.hooks}: a person decides which is right`);
+    const copies = drift.map((name) => join(val.climb.hooks, name)).join(', ');
+    refuse(`${copies} differs from the climb's ${state.climb.hooks}: a person decides which is right`);
   }
   // A stopped climb runs nothing, so it takes no lock: its reason is printed while another climb runs too.
   if (state.climb.stopped) {
