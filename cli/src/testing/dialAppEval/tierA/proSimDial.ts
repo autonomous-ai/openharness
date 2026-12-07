@@ -27,6 +27,8 @@ const POINT_MS = 50
 const LANDING_MS = 5_000
 /** The nav stack holds four frames at most (pod_nav.c `push`): as many swipes up reach Home from anywhere they can. */
 const NAV_DEPTH = 4
+/** A Needs you card that came by itself takes no touch this long (pod/needs.h HT_NEEDS_DEAD_MS). */
+const CARD_DEAD_MS = 700
 /** The texts a gesture that cannot reach its target names: the top of the screen says where the Pro is. */
 const LOST_TEXTS = 6
 
@@ -174,7 +176,7 @@ export class ProSimDial implements TierADial {
   }
 
   async stroke(): Promise<void> {
-    const screen = await this.screen('stroke')
+    const screen = await this.uncovered('stroke')
     const view = screen.stack.at(-1)?.view
     if (view !== 'agent' && view !== 'recap') throw await this.lost('stroke: no agent screen to drag', screen)
     await this.contact(DRAG, 'stroke')
@@ -183,7 +185,7 @@ export class ProSimDial implements TierADial {
   /** A tap on the agent screen opens Talk and starts the recording, the PCM is what the microphone heard, and a tap on
    *  Talk sends it (pod_glue.c `talk_fire`, ph_talk.c). */
   async voice(pcm: Buffer[]): Promise<void> {
-    const view = (await this.screen('voice')).stack.at(-1)?.view
+    const view = (await this.uncovered('voice')).stack.at(-1)?.view
     // With no agent screen on the glass (Home, where the round shows the agent) nothing talks: the words reach nobody and
     // the voice check scores the Pro's loss, saying it sent no voice.begin (checks.ts voiceParts).
     if (view !== 'agent' && view !== 'recap') return
@@ -399,13 +401,26 @@ export class ProSimDial implements TierADial {
     return screen
   }
 
+  /** What is under the Needs you card, for the gesture `step` names: over the card a sideways swipe pages its rows and
+   *  a tap or a drag is its own, so the person reads the card, then sets it aside, up from the bottom (pod_glue.c
+   *  `card_lift`). */
+  private async uncovered(step: string): Promise<ProScreen> {
+    const screen = await this.screen(step)
+    if (!screen.card.up) return screen
+    await this.opts.settle(CARD_DEAD_MS)
+    await this.contact(UP_FROM_BOTTOM, step)
+    const under = await this.screen(step)
+    if (under.card.up) throw await this.lost(`${step}: the Needs you card stayed up`, under)
+    return under
+  }
+
   /**
    * The agent's room, then a swipe at a time toward its row until the Pro shows it, at most the ring's length, then the
    * round's rest. The app's room is picked first when the Pro is not in a room, or is in another app's; a Recent or tab
    * room is swiped as it is, as the person would.
    */
   private async reach(agentId: string, step: string): Promise<void> {
-    let screen = await this.screen(step)
+    let screen = await this.uncovered(step)
     // The daemon names the app of each row it sends a Pro as its host (cableSession.ts, appFilter).
     const host = this.frames.findLast((f) => f.message.t === 'agent' && f.message.id === agentId)?.message.host
     if (typeof host !== 'string') throw await this.lost(`${step} to ${agentId}: no app holds it`, screen)
