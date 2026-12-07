@@ -67,6 +67,9 @@ describe('propose', () => {
     expect(flag('--system-prompt')).toBe(proposerSystem('claude'))
     expect(flag('--tools')).toBe('')
     expect(argv).not.toContain('--allowedTools')
+    // `--tools ''` takes the built-in tools away; with no config given, the strict flag loads no MCP server's either.
+    expect(argv).toContain('--strict-mcp-config')
+    expect(argv).not.toContain('--mcp-config')
     expect(flag('--output-format')).toBe('json')
     expect(flag('--setting-sources')).toBe('project')
     expect(argv).toContain('--no-session-persistence')
