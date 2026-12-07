@@ -95,7 +95,7 @@ describe('maskSecrets', () => {
     // 40 characters, as long as an AWS secret key.
     ['relative paths', 'cli/src/devices/notice.spec.ts/abcdefghi and cli/src/lib/secretMask/maskSecrets/specs'],
     // Over 4.3 bits a character, but its classes change at 0.385 and a letter is beside a digit at 0.077.
-    ['a relative path with digits and capitals', 'desktop/lib/src/Windows2026/DialNotify4x'],
+    ['a relative path with digits and capitals', 'package/lib/src/Windows2026/DialNotify4x'],
     // Both look random: an absolute path starts with `/`, and the other holds `//`.
     ['a temporary folder', 'in /var/folders/7x/k2bq9fz13qd5w8p0000gn/T/'],
     ['a path with //', 'dist//Build2026/Win64/Release/x86/AppV3z'],
@@ -113,7 +113,7 @@ describe('maskSecrets', () => {
     ['a kebab-case name', 'feat-4770-dial-notify-secret-mask-for-windows-2026'],
     ['an upper snake_case name', 'HARNESS_DEVICE_NOTIFY_SECRET_MASK_V2_2026'],
     // Both score over 4.3 bits a character.
-    ['a dated plan name', 'docs/plans/2026-11-23-dial-wezterm-kitty-focus-follow-design.md'],
+    ['a dated plan name', '2026-11-23-dial-wezterm-kitty-jump-back-design.md'],
     ['a model name', 'unsloth/models--unsloth--Qwen3-4B-Instruct-2507-GGUF'],
     // A short word, or a long one with no capital or digit after its first letter.
     ['words after Bearer and Basic', 'Bearer of bad news, Basic internationalization, Authorization: required'],
