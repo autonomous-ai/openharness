@@ -23,6 +23,21 @@ bool board_max_hold_coprocessor(void)
     return gpio_get_level(MAX_COPRO_RESET) == 0;
 }
 
+void board_max_hold_amp(void)
+{
+    // Level first, as for the coprocessor: an amplifier that switches on for a moment pops the speaker.
+    gpio_set_level(MAX_PA_IO, 0);
+    // Driven, not left to its pull, so the amplifier stays off whatever the board strapped it to.
+    const gpio_config_t cfg = {
+        .pin_bit_mask = 1ULL << MAX_PA_IO,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&cfg);
+}
+
 void board_max_describe(bool held)
 {
     ESP_LOGI(TAG, "board=harness-max board_hw=esp32-p4-nano-wifi6-db lcd=ota7290b/480x1920 touch=gt9271");
