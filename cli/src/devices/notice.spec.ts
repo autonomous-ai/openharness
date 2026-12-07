@@ -130,7 +130,8 @@ describe('harness device notify', () => {
   })
 
   it('no text is the usage, and nothing is sent', async () => {
-    for (const words of [[], ['--json'], [' \n '], ['--suggest', 'x', '--waiting'], ['--proceeding'], ['--help'], ['-h']]) {
+    // A key in the suggestion alone says nothing of masking: nothing was sent.
+    for (const words of [[], ['--json'], [' \n '], ['--suggest', 'x', '--waiting'], ['--suggest', fake('AKIA', 'IOSFODNN7EXAMPLE')], ['--proceeding'], ['--help'], ['-h']]) {
       expect(await notify(words), JSON.stringify(words)).toEqual({ code: 1, out: [], err: [NOTICE_USAGE], sent: [] })
     }
   })
