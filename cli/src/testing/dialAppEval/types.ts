@@ -233,7 +233,8 @@ export type Until =
   | { kind: 'apps'; shown: Page; counts: Partial<Record<Page, number>> }
 export type StepOf<K extends StepKind> = Extract<Step, { kind: K }>
 
-export const CHECK_KINDS = ['ring', 'focus', 'still', 'open', 'state', 'voice', 'refused', 'recap', 'cost', 'scroll', 'logged', 'face'] as const
+export const CHECK_KINDS = ['ring', 'focus', 'still', 'open', 'state', 'voice', 'refused', 'recap', 'cost', 'scroll', 'logged', 'face',
+  'screen', 'text', 'steady', 'opensIn'] as const
 export type CheckKind = (typeof CHECK_KINDS)[number]
 export type Check = { id: string; dim: Dimension; after?: Label; at?: Label } & (
   /**
@@ -261,6 +262,14 @@ export type Check = { id: string; dim: Dimension; after?: Label; at?: Label } & 
   | { kind: 'logged' }
   /** From its `after` on, the carousel refused no tile and never held tiles with none on the face: pass/fail. */
   | { kind: 'face' }
+  /** The Pro's top frame at the window's end: each field given matches (tabId: the page of an app's ring). */
+  | { kind: 'screen'; view?: ProView; tab?: ProTabKind; tabId?: Page; agent?: SessionKey }
+  /** The Pro's screen at the window's end: `shows` is among its texts and `hides` is not. */
+  | { kind: 'text'; shows?: string; hides?: string }
+  /** From its `at` (else its `after`) on for `ms`, no run of the Pro's scene changes: a still screen, not an animation. */
+  | { kind: 'steady'; ms: number }
+  /** Every `agent.open` the Pro sent from its `after` on names an agent of that page. */
+  | { kind: 'opensIn'; page: Page }
 )
 
 export interface Scenario {
