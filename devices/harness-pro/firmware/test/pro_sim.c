@@ -747,7 +747,10 @@ static void command(const cJSON *c)
 {
     const cJSON *probe = item(c, "probe"), *png = item(c, "png");
     if (cJSON_IsString(probe) && !strcmp(probe->valuestring, "asan")) {
-        // A read past a heap block, for the sim's own test of the fault line.
+        // A read past a heap block in the middle of an answer, as a fault in the firmware `screen` calls would be, for
+        // the sim's own test of the fault line.
+        answer_begin();
+        fputs("{\"stack\":[", stdout);
         char *volatile block = malloc(8);
         volatile char past = block[8];
         (void)past;

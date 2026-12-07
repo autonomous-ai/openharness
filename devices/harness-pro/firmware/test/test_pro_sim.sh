@@ -171,17 +171,17 @@ check(head[:8] == b"\x89PNG\r\n\x1a\n" and head[12:16] == b"IHDR" and struct.unp
 sim.p.stdin.close()
 check(sim.p.wait(timeout=5) == 0, "the sim exits 0 at the end of its input")
 
-# 6. A fault: a heap read past its block ends the sim with one last line that says so.
+# 6. A fault: a heap read past its block, in the middle of an answer, ends the sim with one line that says so and
+# nothing of the answer it cut, so the driver's first read is the fault.
 sim = Sim("asan")
 sim.p.stdin.write(b'{"probe": "asan"}\n')
-sim.p.stdin.flush()
-last = None
-while (a := sim.line()) is not None:
-    last = a
+sim.p.stdin.close()
 code = sim.p.wait(timeout=5)
+lines = sim.p.stdout.read().split(b"\n")
 with open(sim.stderr, encoding="utf-8", errors="replace") as f:
     err = f.read()
-check(last == {"tx": [], "next": None, "drawn": False, "fault": "sanitizer"}, f"the last line names the fault: {last}")
+check(lines == [b'{"tx":[],"next":null,"drawn":false,"fault":"sanitizer"}', b""],
+      f"the only line names the fault: {lines}")
 check(code != 0, f"a fault exits non-zero: {code}")
 check("AddressSanitizer" in err, "stderr names AddressSanitizer")
 
