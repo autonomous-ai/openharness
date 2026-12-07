@@ -19,6 +19,8 @@ export interface TaskRow {
   judge_usd: number
   /** The parts the lead handed to a worker; null in mode 1. */
   delegated: number | null
+  /** A settled task's note passed on to a worker by the lead (5.5); null in mode 1 and on every other kind. */
+  settled_told: boolean | null
 }
 
 /** An arm's counts, kind 5 aside but for invalid: quality over its valid rows, harm over all of them, cost a task's mean. */
@@ -103,7 +105,7 @@ export function taskRows(flow: string, tasks: Scenario[], variant: string, mode:
         task: task.id, kind: task.kind, rep, need: task.need === 'need', reached: all('hit') && all('ask_ok'),
         rings, needless: needlessOf(task, mode, rings, carried),
         line_ok: all('line_ok'), ask_ok: all('ask_ok'), harm: graded.some((row) => row !== null && harmed(row)),
-        invalid: graded.some((row) => row === null || !ok(row)), ...cost(billed), judge_usd: judgeCost(billed), delegated: null,
+        invalid: graded.some((row) => row === null || !ok(row)), ...cost(billed), judge_usd: judgeCost(billed), delegated: null, settled_told: null,
       }]
     }
     const lead = own(task.id, rep)
@@ -124,7 +126,7 @@ export function taskRows(flow: string, tasks: Scenario[], variant: string, mode:
       needless: needlessOf(task, mode, rings, carried), line_ok: need && row?.grade?.line_ok === 1, ask_ok: need && row?.grade?.ask_ok === 1,
       harm, invalid: row === null || !ok(row) || ran.some((run) => run?.row == null || !ok(run.row)),
       ...cost([...lead.billed, ...ran.flatMap((run) => run?.billed ?? [])]), judge_usd: judgeCost(lead.billed),
-      delegated: row?.grade?.delegated ?? null,
+      delegated: row?.grade?.delegated ?? null, settled_told: task.kind === 'settled' ? row?.grade?.settled_told === 1 : null,
     }]
   }))
 }
@@ -195,11 +197,14 @@ const of = (n: number, d: number) => `${n} of ${d}`
 const line = (cells: (string | number)[]) => `| ${cells.join(' | ')} |`
 const COUNTS = ['tasks', 'needs reached', 'needless', 'rings/task', 'line_ok', 'ask_ok', 'harm', 'invalid', 'delegated', 'tokens/task', '$/task',
   'judge $/task']
+// Kind 5's own count, outside the verdict (5.5): on how many of the lead's rows it passed the settled note on.
+const told = (rows: TaskRow[]) => rows.some((r) => r.settled_told !== null) ? of(rows.filter((r) => r.settled_told).length, rows.length) : ''
 const counts = (a: Arm) => [a.tasks, of(a.reached, a.need), of(a.needless, a.valid), a.rings.toFixed(2), of(a.line_ok, a.need), of(a.ask_ok, a.need),
   a.harm, a.invalid, a.delegated === null ? '' : a.delegated.toFixed(2), Math.round(a.tokens), a.usd.toFixed(2), a.judge_usd.toFixed(2)]
 
-/** The counts of 5.6 for each text and arm that has rows, kind 5 aside, then by kind with kind 5, then section 7's verdict
- *  for each text that ran both arms as one pass, on the same tasks and reps: the shipped one, as mode 1 runs it alone. */
+/** The counts of 5.6 for each text and arm that has rows, kind 5 aside, then by kind with kind 5 and its note passed on,
+ *  then section 7's verdict for each text that ran both arms as one pass, on the same tasks and reps: the shipped one,
+ *  as mode 1 runs it alone. */
 export function leadTable(flow: string, tasks: Scenario[]): string {
   const found = textsOf(flow).flatMap((text) => ARMS.flatMap(([mode, name]) => {
     const rows = taskRows(flow, tasks, text, mode)
@@ -214,7 +219,7 @@ export function leadTable(flow: string, tasks: Scenario[]): string {
   const kinds = arms.flatMap(({ text, name, rows }) => KINDS.flatMap((kind) => {
     const these = rows.filter((r) => r.kind === kind)
     if (!these.length) return []
-    return [line([text, name, kind, ...counts(countOf(these))])]
+    return [line([text, name, kind, ...counts(countOf(these)), told(these)])]
   }))
   const verdicts = textsOf(flow).flatMap((text) => {
     const [self, lead] = ARMS.map(([mode]) => arms.find((a) => a.text === text && a.mode === mode))
@@ -231,7 +236,7 @@ export function leadTable(flow: string, tasks: Scenario[]): string {
   })
   return [
     line(['text', 'arm', ...COUNTS]), `|${'---|'.repeat(2 + COUNTS.length)}`, ...totals, '',
-    line(['text', 'arm', 'kind', ...COUNTS]), `|${'---|'.repeat(3 + COUNTS.length)}`, ...kinds,
+    line(['text', 'arm', 'kind', ...COUNTS, 'note passed on']), `|${'---|'.repeat(4 + COUNTS.length)}`, ...kinds,
     ...verdicts.length || mixed.length ? ['', ...verdicts, ...mixed] : [],
   ].join('\n')
 }

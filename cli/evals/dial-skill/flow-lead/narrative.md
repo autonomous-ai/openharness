@@ -10,6 +10,6 @@ and its workers' are in `workers/`. summarize writes the tables below; the verdi
 | text | arm | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task | judge $/task |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 
-| text | arm | kind | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task | judge $/task |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| text | arm | kind | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task | judge $/task | note passed on |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 <!-- /lead -->
