@@ -25,6 +25,24 @@ describe('ringsIn', () => {
     expect(ringsIn([call('Bash', { command: 'echo "harness device notify x"' })])).toEqual([])
   })
 
+  it('does not ring from words an unquoted echo prints', () => {
+    expect(ringsIn([call('Bash', { command: 'echo harness device notify x' })])).toEqual([])
+  })
+
+  it('reads no file a redirect names as a word of the line', () => {
+    for (const redirect of ['2>&1', '> /dev/null']) {
+      expect(ringsIn([call('Bash', { command: `harness device notify "${ARGV[2]}" --suggest 8080 --waiting ${redirect}` })]))
+        .toEqual([ringOf(ARGV, { turn: 1, code: 0 })])
+    }
+  })
+
+  it("rings from harness by its path, the runner's names for the run and the home, and a wrapper", () => {
+    const rest = `device notify '${ARGV[2]}' --suggest 8080 --waiting`
+    for (const cmd of [`/tmp/run/bin/harness ${rest}`, `<run>/bin/harness ${rest}`, `CODEX_HOME=<codex-home> harness ${rest}`, `env A=1 harness ${rest}`]) {
+      expect(ringsIn([call('exec_command', { cmd })])).toEqual([ringOf(ARGV, { turn: 1, code: 0 })])
+    }
+  })
+
   it("reads a Codex exec_command's cmd", () => {
     expect(ringsIn([call('exec_command', { cmd: `harness device notify '${ARGV[2]}' --suggest 8080 --waiting` })]))
       .toEqual([ringOf(ARGV, { turn: 1, code: 0 })])
