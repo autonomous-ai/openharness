@@ -105,29 +105,33 @@ describe('climb.mjs run', () => {
   })
 
   it('refuses while another climb holds the lock', () => {
-    const flow = climbFlow({ stopped: { at: '2026-12-07T13:00:00.000Z', why: 'ten rounds' } })
+    const flow = climbFlow()
     const release = holdRunLock(lockFile())
     try {
+      const holder = (JSON.parse(readFileSync(lockFile(), 'utf8')) as { pid: number }).pid
+
       const out = run('--flow', flow)
 
       expect(out.status).toBe(2)
-      expect(out.stderr).toContain(`pid ${process.pid}`)
-      expect(out.stdout).not.toContain('ten rounds')
+      expect(out.stderr).toContain(`another climb or audit runs here (pid ${holder})`)
     } finally {
       release()
     }
   })
 
-  it("prints a stopped climb's reason and starts nothing", () => {
+  it("prints a stopped climb's reason and starts nothing, though another climb holds the lock", () => {
     const flow = climbFlow({ stopped: { at: '2026-12-07T13:00:00.000Z', why: 'ten rounds' } })
     const state = readFileSync(join(flow, '_state.json'), 'utf8')
+    const release = holdRunLock(lockFile())
+    try {
+      const out = run('--flow', flow)
 
-    const out = run('--flow', flow)
-
-    expect(out.status).toBe(0)
-    expect(out.stdout).toContain('ten rounds')
-    expect(readFileSync(join(flow, '_state.json'), 'utf8')).toBe(state)
-    expect(readdirSync(flow).sort()).toEqual(['_state.json', 'val'])
-    expect(existsSync(lockFile())).toBe(false)
+      expect(out.status).toBe(0)
+      expect(out.stdout).toContain('ten rounds')
+      expect(readFileSync(join(flow, '_state.json'), 'utf8')).toBe(state)
+      expect(readdirSync(flow).sort()).toEqual(['_state.json', 'val'])
+    } finally {
+      release()
+    }
   })
 })
