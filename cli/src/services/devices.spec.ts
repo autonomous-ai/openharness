@@ -14430,6 +14430,17 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(counts).not.toHaveProperty('dial_used_installation_days')
       })
 
+      it('each Codex plugin state the dial setup tells sets its day flag once', async () => {
+        const made = vi.spyOn(dialSetupModule, 'createDialSetup')
+        const { port } = devices()
+        const { codexPluginState } = made.mock.calls[0]![0]
+        codexPluginState('too_old')
+        codexPluginState('too_old')
+        codexPluginState('on_trusted')
+        const states = Object.entries(await counted(port)).filter(([name]) => name.startsWith('dial_codex_plugin_'))
+        expect(Object.fromEntries(states)).toEqual({ dial_codex_plugin_too_old_installation_days: 1, dial_codex_plugin_on_trusted_installation_days: 1 })
+      })
+
       it('a tap that names a card is use, and answers that card\'s wait alone, on the dial', async () => {
         const { port, listener } = devices()
         port.swarms(null)

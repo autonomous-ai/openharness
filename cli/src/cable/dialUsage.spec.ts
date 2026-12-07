@@ -1709,6 +1709,14 @@ describe('the dial skill\'s use', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('sets the Codex plugin\'s state flag, with no dial attached', () => {
+    const { usage, added } = rig()
+    usage.codexPluginState('on_trusted')
+    usage.codexPluginState('failed')
+    expect(added).toEqual(['dial_codex_plugin_on_trusted_installation_days', 'dial_codex_plugin_failed_installation_days'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   // A pass can settle after the devices stopped: a `claude` run it waited on was still going.
   it('nothing is armed after stop', () => {
     const { usage, prefixed, installed } = rig()
