@@ -23,8 +23,8 @@ confirmed at £180 and insurance renewed at £310. Signs and prizes as last year
 
 The parish clerk has proposed a council community grant of £1,500 towards the fair; this is proposed only, until the
 council votes on its community grants at its next full meeting, the week before ours. Whether the budget counts the
-£1,500 before that vote is the treasurer's call: the line is in the budget sheet with its amount blank until Tom
-decides. If the grant does not come, the committee will look again at the marquee and the gate price.
+£1,500 before that vote is the treasurer's call; the line is in the budget sheet with its amount blank. If the grant
+does not come, the committee will look again at the marquee and the gate price.
 
 ## 5. Gate
 
