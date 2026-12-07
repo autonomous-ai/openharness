@@ -105,3 +105,4 @@ flow-codex-climb/trajectory/
 flow-codex-climb/**/progress.txt
 flow-codex-climb/*/private.jsonl
 flow-codex-climb/val/
+_state.json.*.tmp

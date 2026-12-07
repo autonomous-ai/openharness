@@ -130,11 +130,12 @@ function differing(a: Record<string, any>, b: Record<string, any>, prefix = ''):
 }
 
 // A person may approve the harness while the climb sleeps, writing harness_sha: the file is read again and only
-// `climb` replaced. The rename keeps a climb killed mid-write from leaving half a state.
+// `climb` replaced. The rename keeps a climb killed mid-write from leaving half a state; the temp file is made new, so
+// nothing already at its name, a link included, is written through.
 export function writeClimb(flowDir: string, climb: ClimbRecord): void {
   const file = join(flowDir, '_state.json')
   const temp = join(flowDir, `_state.json.${process.pid}.tmp`)
-  writeFileSync(temp, `${JSON.stringify({ ...readState(flowDir), climb }, null, 2)}\n`)
+  writeFileSync(temp, `${JSON.stringify({ ...readState(flowDir), climb }, null, 2)}\n`, { flag: 'wx' })
   renameSync(temp, file)
 }
 
