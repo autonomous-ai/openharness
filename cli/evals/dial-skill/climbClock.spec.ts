@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { climbDay, inWindow, nextDayStart, nextWindowStart, resumeAfterLimit, windowEnd } from './lib/climbClock.js'
+import { climbDay, inWindow, nextDayStart, nextWindowStart, resumeAfterLimit } from './lib/climbClock.js'
 
 const at = (iso: string): Date => new Date(iso)
 
@@ -11,7 +11,6 @@ describe('the night window', () => {
   })
 
   it('closes at 07:00 Vietnam time on a weekday morning', () => {
-    expect(windowEnd(at('2026-12-07T11:00:00Z'))).toEqual(at('2026-12-08T00:00:00Z'))
     expect(inWindow(at('2026-12-07T23:59:00Z'))).toBe(true)
     expect(inWindow(at('2026-12-08T00:00:00Z'))).toBe(false)
     expect(nextWindowStart(at('2026-12-08T00:00:00Z'))).toEqual(at('2026-12-08T11:00:00Z'))
@@ -19,13 +18,12 @@ describe('the night window', () => {
 
   it('runs from Friday evening to Monday 07:00', () => {
     expect(inWindow(at('2026-12-11T11:00:00Z'))).toBe(true)
-    expect(windowEnd(at('2026-12-11T11:00:00Z'))).toEqual(at('2026-12-14T00:00:00Z'))
     expect(inWindow(at('2026-12-12T05:00:00Z'))).toBe(true)
     expect(inWindow(at('2026-12-13T19:00:00Z'))).toBe(true)
+    expect(inWindow(at('2026-12-14T00:00:00Z'))).toBe(false)
   })
 
-  it('gives back a time outside the window as its end and a time inside as its start', () => {
-    expect(windowEnd(at('2026-12-07T05:00:00Z'))).toEqual(at('2026-12-07T05:00:00Z'))
+  it('gives back a time inside the window as its start', () => {
     expect(nextWindowStart(at('2026-12-07T12:00:00Z'))).toEqual(at('2026-12-07T12:00:00Z'))
   })
 })

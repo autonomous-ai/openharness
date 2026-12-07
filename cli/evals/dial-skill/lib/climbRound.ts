@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, hostname, userInfo } from 'node:os'
 import { join } from 'node:path'
-import { type Clock, climbDay, inWindow, nextDayStart, nextWindowStart, resumeAfterLimit, windowEnd } from './climbClock.js'
+import { type Clock, climbDay, inWindow, nextDayStart, nextWindowStart, resumeAfterLimit } from './climbClock.js'
 import { type ClimbRecord, readState, type Round, writeClimb } from './climbFlows.js'
 import { handoffOf } from './climbHandoff.js'
 import { keepOf, screenTop, valStats, winnerOf } from './climbKeep.js'
@@ -216,12 +216,14 @@ async function passes(ctx: Ctx, variant: string, split: 'train' | 'val'): Promis
     const now = await windowOpen(ctx)
     const used = usedOn(deps.ledgerFile, climbDay(now))
     const left = { claude: DAY_CAPS.claude - used.claude, codex: DAY_CAPS.codex - used.codex }
-    const secondsLeft = (windowEnd(now).getTime() - now.getTime()) / 1000
+    // A chunk ends by the next 07:00, where the window ends too when it is the night's: a pass booked on one day spends
+    // none of the next day's units.
+    const secondsLeft = (nextDayStart(now).getTime() - now.getTime()) / 1000
     const chunk = chunkOf(pending, { engine, needIds, left, secondsLeft, secondsPerCaseRep: secondsPerCaseRep(meanLatency(dir), engine) })
     if (!chunk) {
       const first = unitsOf(engine, needIds, pending.slice(0, 1))
-      if (first.claude > left.claude || first.codex > left.codex) await sleep(ctx, nextDayStart(now), "the day's units are used")
-      else await sleep(ctx, nextWindowStart(windowEnd(now)), 'the window closes before a case ends')
+      const short = first.claude > left.claude || first.codex > left.codex
+      await sleep(ctx, nextDayStart(now), short ? "the day's units are used" : 'the day ends before a case would')
       continue
     }
     const capUsd = Math.floor((ROUND_CAP_USD[engine] - roundSpent(ctx)) * 100) / 100
