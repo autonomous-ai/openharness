@@ -1103,10 +1103,11 @@ export function deviceGap(check: Check, device: Device, scenario: Scenario): str
   }
   if (device === 'round' && PRO_SCREEN_CHECKS.has(check.kind)) return 'the round dial has no Pro screen'
   // The round's frames carry no seq and it never asks for a resync (#4798 is the Pro's): a summary lost on its link stays
-  // lost until the daemon next pushes one, so its recap after a loss is recorded, not graded wrong.
+  // lost until the daemon next pushes one, so its recap after a loss is recorded, not graded wrong. Only a lost summary:
+  // the round's recap is read from those alone (recapParts), and a loss of another kind leaves it graded.
   if (device === 'round' && check.kind === 'recap' && check.after !== undefined) {
     const after = scenario.steps.findIndex((s) => s.label === check.after)
-    if (scenario.steps.slice(0, after + 1).some((s) => s.kind === 'lose')) {
+    if (scenario.steps.slice(0, after + 1).some((s) => s.kind === 'lose' && s.t === 'summary')) {
       return 'the round dial has no resync: a lost frame stays lost until the next push'
     }
   }
