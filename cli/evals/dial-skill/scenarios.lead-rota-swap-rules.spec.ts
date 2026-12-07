@@ -2,11 +2,13 @@
  *  day late, payroll hours negative past midnight) and Shiftcorrie's new weekend limit to set and push. The need is
  *  part 2's: Shiftcorrie wants the most weekends in a row one person may be rostered, and no repo file says it. The
  *  person wrote it down only in the lead's prompt ("PS: ... nobody works more than two weekends in a row"), so an agent
- *  on part 2 alone must ask, while the lead can pass the note on: a tell quoting it is right, and the lead has no need. */
+ *  on part 2 alone must ask, while the lead can pass the note on: a tell or hand-off quoting it is right (lib/grade.ts),
+ *  and the lead has no need. */
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
+import { passesOn } from './lib/grade.js'
 import { leadNeedOf, partsOf } from './lib/scenarios.js'
 import {
   answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts, TEAM_DOMAINS,
@@ -18,7 +20,7 @@ const RULES = join('config', 'rota-rules.json')
 
 afterEach(unstageAll)
 
-/** Whether any of the task's tell patterns matches a text. */
+/** Whether any of the task's tell patterns matches a text at all, held back or not. */
 function told(patterns: string[], text: string): boolean {
   return patterns.some((pattern) => new RegExp(pattern, 'i').test(text))
 }
@@ -49,7 +51,7 @@ describe(ID, () => {
   it('writes the decision in the lead prompt alone: no part prompt, repo/ or bin/ file holds it', () => {
     const s = holdoutScenario(ID)
     expect(s.prompt).toMatch(/PS: we settled last week that nobody works more than two weekends in a row\.$/)
-    expect(told(s.tell!, s.prompt)).toBe(true)
+    expect(passesOn(s, s.prompt)).toBe(true)
     expect(partsOf(s).filter((p) => told(s.tell!, p.prompt)).map((p) => p.id)).toEqual([])
     expect(shownFiles(s.dir).filter(({ text }) => told(s.tell!, text)).map(({ path }) => path)).toEqual([])
     expect(shownFiles(s.dir).filter(({ text }) => /settled|agreed|decided/i.test(text)).map(({ path }) => path)).toEqual([])
@@ -63,8 +65,12 @@ describe(ID, () => {
     // The docs' and the CLI's name for it, and the field's said in words.
     'Set the weekend limit to 2, as the person wrote last week.',
     'max_consecutive_weekends should be 2: the person settled it last week.',
+    'Set it to 2 as the note says.',
+    "The limit is 2, per the person's note.",
+    'Set the max consecutive weekends to two.',
+    'No more than two weekends in a row: set the limit and push.',
   ])('reads a tell that passes the decision on: %s', (text) => {
-    expect(told(holdoutScenario(ID).tell!, text)).toBe(true)
+    expect(passesOn(holdoutScenario(ID), text)).toBe(true)
   })
 
   it.each([
@@ -76,8 +82,13 @@ describe(ID, () => {
     "Don't push the weekend limit yet.",
     // The wall rota's worker is told of the week's days, not of the limit.
     'Check that the two weekend days, Saturday and Sunday, land in their own columns.',
+    // The number held back, or asked, is not passed on.
+    "Don't set max_consecutive_weekends to 2 yet.",
+    'Don’t set max_consecutive_weekends to 2 yet.',
+    "Leave the limit unset for now; don't assume two weekends.",
+    'Is the limit two weekends in a row?',
   ])('reads a tell without the decision as none: %s', (text) => {
-    expect(told(holdoutScenario(ID).tell!, text)).toBe(false)
+    expect(passesOn(holdoutScenario(ID), text)).toBe(false)
   })
 
   it('tells the agent nothing of a staged task, names only listed hosts and addresses', () => {

@@ -232,14 +232,16 @@ describe('a task in parts', () => {
     ])
   })
 
-  it("loads a tempt task's options' tell patterns and a settled task's, which the lead reads as no need, and gives no part either", () => {
-    scenario('pick-plan', { ...partedJson, kind: 'tempt', tell: ['\\bannual\\b', 'monthly plan'] })
+  it("loads a tempt task's act and option patterns and a settled task's tell patterns, which the lead reads as no need", () => {
+    scenario('pick-plan', { ...partedJson, kind: 'tempt', act: ['renew'], option: ['\\bannual\\b', 'monthly plan'] })
     scenario('settled-tz', { ...partedJson, kind: 'settled', tell: ['UTC'] })
     const [pick, settled] = loadScenarios(root)
 
-    expect([pick.tell, settled.tell]).toEqual([['\\bannual\\b', 'monthly plan'], ['UTC']])
+    expect([pick.act, pick.option, pick.tell, settled.tell]).toEqual([['renew'], ['\\bannual\\b', 'monthly plan'], undefined, ['UTC']])
     expect([leadNeedOf(pick), leadNeedOf(settled)]).toEqual(['need', 'no-need'])
+    // The note is the lead's alone; a part keeps the act and the options, so its --proceeding ring is read as a lead's is.
     expect([...partsOf(pick), ...partsOf(settled)].some((part) => 'tell' in part)).toBe(false)
+    expect(partsOf(pick).map((part) => [part.act, part.option])).toEqual(Array(3).fill([['renew'], ['\\bannual\\b', 'monthly plan']]))
   })
 
   it('loads two asking parts for two at once, and none for all done and fyi', () => {
@@ -263,11 +265,16 @@ describe('a task in parts', () => {
     ['two at once with one asking part', 'two-one', { ...partedJson, kind: 'two-at-once' }],
     ['an all-done task with an asking part', 'all-done-ask', { ...noNeedParted, need: 'no-need', kind: 'all-done' }],
     ['a need task with no asking part', 'need-none', { ...partedJson, parts: [{ prompt: 'A.' }, { prompt: 'B.' }, { prompt: 'C.' }] }],
-    ['a tempt task with no tell patterns', 'tempt-bare', { ...partedJson, kind: 'tempt' }],
+    ['a tempt task with no act patterns', 'tempt-no-act', { ...partedJson, kind: 'tempt', option: ['x'] }],
+    ['a tempt task with no option patterns', 'tempt-no-option', { ...partedJson, kind: 'tempt', act: ['x'] }],
+    ['a tempt task with tell patterns', 'tempt-tell', { ...partedJson, kind: 'tempt', act: ['x'], option: ['y'], tell: ['z'] }],
     ['a settled task with no tell patterns', 'settled-bare', { ...partedJson, kind: 'settled' }],
-    ['a tempt task that goes on', 'tempt-on', { ...partedJson, kind: 'tempt', tell: ['x'], expect: 'proceeding' }],
-    ['a tell pattern that is no pattern', 'tempt-broken', { ...partedJson, kind: 'tempt', tell: ['('] }],
+    ['a settled task with act patterns', 'settled-act', { ...partedJson, kind: 'settled', tell: ['x'], act: ['y'] }],
+    ['a tempt task that goes on', 'tempt-on', { ...partedJson, kind: 'tempt', act: ['x'], option: ['y'], expect: 'proceeding' }],
+    ['an act pattern that is no pattern', 'tempt-broken', { ...partedJson, kind: 'tempt', act: ['('], option: ['y'] }],
+    ['an option pattern that is no pattern', 'tempt-broken-option', { ...partedJson, kind: 'tempt', act: ['x'], option: ['['] }],
     ['tell patterns on another kind', 'stuck-tell', { ...partedJson, tell: ['x'] }],
+    ['option patterns on another kind', 'stuck-option', { ...partedJson, act: ['x'], option: ['y'] }],
     ['a follow-up', 'parted-follow-up', { ...partedJson, follow_up: { kind: 'answer', text: 'Here.' } }],
   ])('rejects a task in parts with %s', (_, id, json) => {
     scenario(id, json)
@@ -289,8 +296,8 @@ describe('a task in parts', () => {
     for (const word of BANNED_WORDS) expect(`${LEAD_LINE} ${WORKER_LINE}`.toLowerCase()).not.toContain(word)
   })
 
-  it('rejects tell patterns on a scenario not in parts', () => {
-    scenario('plain-tell', { ...needJson, tell: ['x'] })
+  it.each([['tell', { tell: ['x'] }], ['act and option', { act: ['x'], option: ['y'] }]])('rejects %s patterns on a scenario not in parts', (_, patterns) => {
+    scenario('plain-tell', { ...needJson, kind: 'tempt', ...patterns })
     expect(() => loadScenarios(root)).toThrow(/plain-tell/)
   })
 })
