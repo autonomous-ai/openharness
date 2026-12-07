@@ -19551,6 +19551,79 @@ describe('Orca\'s ring follows Orca\'s tabs (docs/plans/2026-11-16-dial-orca-foc
     expect(fake.orders).toHaveLength(3)
   })
 
+  // 2026-12-07, Diego's photo: the Pro showed an agent working its first, minutes-long turn as "Claude Code", as the read
+  // its coming asked held back its first turn's start, and its tab was renamed only once Claude Code had the prompt.
+  it('a turn\'s end in an Orca terminal reads Orca\'s tabs again too, under the same 30 s as a turn\'s start', async () => {
+    let clock = 0
+    const { port, fake } = await dialWith(1, { now: () => clock })
+    await land(fake, [{ handle: H(1), title: 'Claude Code' }])
+    expect((await names()).orca).toEqual(['Claude Code'])
+    clock += 29_999
+    port.observed(hook(1, { event: 'turn-stop' }))
+    await settled()
+    expect(fake.orders).toHaveLength(1)
+    clock += 1
+    // Another app's agent reads nothing.
+    port.observed({ ...inGhostty(5), event: 'turn-stop' })
+    await settled()
+    expect(fake.orders).toHaveLength(1)
+    port.observed(hook(1, { event: 'turn-stop' }))
+    await land(fake, [{ handle: H(1), title: 'Fix the login' }])
+    expect(fake.orders).toHaveLength(2)
+    expect((await names()).orca).toEqual(['Fix the login'])
+    // The next turn's start, within 30 s of that read, reads nothing.
+    clock += 29_999
+    port.observed(hook(1, { event: 'turn-start' }))
+    await settled()
+    expect(fake.orders).toHaveLength(2)
+  })
+
+  it('a new agent in an Orca terminal reads Orca\'s tabs once more 10 s after it came, within 30 s of the read its coming asked', async () => {
+    let clock = 0
+    const { port, fake } = await dialWith(0, { now: () => clock })
+    port.observed(hook(1))
+    await land(fake, [{ handle: H(1), title: 'Claude Code' }])
+    // The one more its pane asked for, once the read of its terminal's maker landed.
+    await land(fake, [{ handle: H(1), title: 'Claude Code' }])
+    expect(fake.orders).toHaveLength(2)
+    expect((await names()).orca).toEqual(['Claude Code'])
+    clock += 9_999
+    await vi.advanceTimersByTimeAsync(9_999)
+    expect(fake.orders).toHaveLength(2)
+    clock += 1
+    await vi.advanceTimersByTimeAsync(1)
+    expect(fake.orders).toHaveLength(3)
+    await land(fake, [{ handle: H(1), title: 'Fix the login' }])
+    expect((await names()).orca).toEqual(['Fix the login'])
+    // Once an agent.
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(fake.orders).toHaveLength(3)
+  })
+
+  it('an Orca agent that leaves within 10 s of coming reads nothing at its 10 s', async () => {
+    const { port, fake } = await dialWith(0)
+    port.observed(hook(1))
+    port.observed(hook(2))
+    await land(fake, [H(1), H(2)])
+    await land(fake, [H(1), H(2)])
+    // Resumed in Ghostty: its read is the change's, and its 10 s read is no more.
+    port.observed(hook(2, { hostHints: { TERM_PROGRAM: 'ghostty' } }))
+    await land(fake, [H(1)])
+    expect(fake.orders).toHaveLength(3)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(fake.orders).toHaveLength(4)
+    await land(fake, [H(1)])
+    expect(fake.orders).toHaveLength(4)
+  })
+
+  it('a dial that detaches within 10 s of an agent coming leaves no read behind', async () => {
+    const { fake } = await dialWith(1)
+    await land(fake, [H(1)])
+    seen.host.watching!(false)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(fake.orders).toHaveLength(1)
+  })
+
   it('an agent leaving Orca\'s ring asks for one read', async () => {
     const { port, fake } = await dialWith(2)
     await land(fake, [H(2), H(1)])
