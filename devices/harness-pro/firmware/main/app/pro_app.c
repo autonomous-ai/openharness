@@ -461,6 +461,12 @@ void pro_app_library(const pro_library_row_t *rows, int count, int offset, int t
     } else {
         fx = pod_ui_library_rows(&s_pod, lib, count, now);   // a page someone else asked for: status and roster only
     }
+    // A row the model now holds as out of its turn ends the turn here too: its turn.done may have been lost while
+    // unplugged inside the relink's hold, which keeps s_busy, and the next turn.started must start a new clock (R1).
+    for (int i = 0; i < count; i++) {
+        const pod_agent_t *pa = id_ok(lib[i].id) ? pod_model_find(&s_pod.model, lib[i].id) : NULL;
+        if (pa && pa->state != POD_WORKING && pa->state != POD_ASKING) set_remove(s_busy, lib[i].id);
+    }
     settle(fx);
     leave();
 }
