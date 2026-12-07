@@ -409,7 +409,8 @@ turn. h1 ends a turn with a last answer; past the daemon's next tick, which send
    - the round's does not fall;
    - held-out does not fall;
    - the gate is clean.
-4. The baseline is updated in that pull request.
+4. The baseline is updated in that pull request. Since the Pro's eval is on `main`, a pull request that changes a Pro
+   score, a firmware or daemon fix included, updates the baseline in the same pull request (the PM, 2026-12-07).
 
 ## Testing of this item
 
