@@ -498,6 +498,54 @@ static void pod_model_test_library_cap_preference(void) {
     CHECK(pod_model_find(&M, "tabby") && M.agent_count == POD_AGENTS_MAX);
 }
 
+// A full roster of window agents: the next ring's new agents take the places of the ones it has not re-sent, which
+// agents.end drops anyway (they used to find no room and stay missing until the list changed again).
+static void ring_of(const char *prefix, int from, int to) {
+    char id[16];
+    for (int i = from; i < to; i++) {
+        snprintf(id, sizeof id, "%s%d", prefix, i);
+        pod_model_agent(&M, id, id, "claude", "mac");
+    }
+}
+static int present(const char *prefix, int from, int to) {
+    char id[16];
+    int n = 0;
+    for (int i = from; i < to; i++) {
+        snprintf(id, sizeof id, "%s%d", prefix, i);
+        n += pod_model_find(&M, id) != NULL;
+    }
+    return n;
+}
+static void pod_model_test_full_ring_replaced(void) {
+    pod_model_reset(&M);
+    pod_model_agents_begin(&M);
+    ring_of("r", 0, POD_AGENTS_MAX);
+    pod_model_agents_end(&M);
+    CHECK(M.agent_count == POD_AGENTS_MAX);
+    pod_model_agents_begin(&M);
+    ring_of("n", 0, POD_AGENTS_MAX);
+    pod_model_agents_end(&M);
+    CHECK(present("n", 0, POD_AGENTS_MAX) == POD_AGENTS_MAX);
+    CHECK(present("r", 0, POD_AGENTS_MAX) == 0);
+    CHECK(M.agent_count == POD_AGENTS_MAX);
+}
+static void pod_model_test_full_ring_mixed(void) {
+    pod_model_reset(&M);
+    pod_model_agents_begin(&M);
+    ring_of("r", 0, POD_AGENTS_MAX);
+    pod_model_agents_end(&M);
+    // ring 2 re-sends half of ring 1, then as many new ones: none fits in the free room (there is none)
+    const int half = POD_AGENTS_MAX / 2;
+    pod_model_agents_begin(&M);
+    ring_of("r", 0, half);
+    ring_of("n", 0, half);
+    pod_model_agents_end(&M);
+    CHECK(present("r", 0, half) == half);
+    CHECK(present("n", 0, half) == half);
+    CHECK(present("r", half, POD_AGENTS_MAX) == 0);
+    CHECK(M.agent_count == POD_AGENTS_MAX);
+}
+
 // H2: a line that ends exactly at the end of the 2048-byte buffer, with more text after it, used to wrap
 // `room = cap - 1 - pos` to SIZE_MAX (a read of s[-1] and a huge memcpy).
 static void pod_model_test_recap_exact_fill(void) {
@@ -1648,6 +1696,8 @@ int main(void) {
     pod_model_test_agents_end_keeps_library();
     pod_model_test_library_sweep_drops_stale();
     pod_model_test_library_cap_preference();
+    pod_model_test_full_ring_replaced();
+    pod_model_test_full_ring_mixed();
     pod_model_test_recap_exact_fill();
     pod_model_test_clock_wrap();
     pod_model_test_tiles_beat_ids();
