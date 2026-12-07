@@ -313,5 +313,10 @@ describe('the regressions on both devices', () => {
       .find((r) => r.check === 'failed.shown')!.score
     // The bug: the drawer sent at the replug carried no `failed`, and the round heard no turn.error.
     expect([shown([drawer(true)]), shown([drawer(false)])]).toEqual([1, 0])
+    // The ghost's probe is caught: it scores 0, and its window holds the replug's drawer, so its evidence says what was seen.
+    const probe = evaluate(pr8b.probes[0]!, pr8b,
+      { frames: [started, ...ring, drawer(true)], faces: [], commands: [], deliveries: [], steps }, 'a', 'linux')
+      .find((r) => r.check === 'failed.shown')!
+    expect([probe.score, probe.evidence]).toEqual([0, [`h1 failed at ${attach}`]])
   })
 })
