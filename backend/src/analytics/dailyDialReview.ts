@@ -1,7 +1,8 @@
 import type { PrismaClient } from '@prisma/client'
-import { DIAL_FIRST_AGENT_BUCKETS, DIAL_NOTICE_ENGINES, DIAL_NOTICE_KINDS, DIAL_NOTICE_RESULTS, DIAL_OPEN_FAILURES, DIAL_OTHER_APPS,
+import { DIAL_CODEX_PLUGIN_STATES, DIAL_FIRST_AGENT_BUCKETS, DIAL_NO_NUDGE_REASONS, DIAL_NOTICE_ENGINES, DIAL_NOTICE_KINDS, DIAL_NOTICE_RESULTS, DIAL_OPEN_FAILURES, DIAL_OTHER_APPS,
   DIAL_RECOGNITION, DIAL_SKILL_ENGINES, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_USAGE_MARGIN_METRICS, DIAL_USAGE_METRICS, DIAL_VALUE_COUNTS, DIAL_VOICE_FAILURES, DIAL_VOICE_OUTCOMES,
-  DIAL_WAIT_BUCKETS, DIAL_WAITING_AGENTS, DIAL_WAITING_CLARIFIED, DIAL_WAITING_HEARD, DIAL_WAITING_TIMES, type DialValueCount, type DialWaitingTime } from '../types/dialUsage.js'
+  DIAL_WAIT_BUCKETS, DIAL_WAITING_AGENTS, DIAL_WAITING_CLARIFIED, DIAL_WAITING_HEARD, DIAL_WAITING_TIMES, type DialNoNudge, type DialValueCount,
+  type DialWaitingTime } from '../types/dialUsage.js'
 import { VOICE_USAGE_METRICS } from '../lib/voiceUsage.js'
 
 /** The `dial` section of usage:daily (docs/plans/2026-11-23-dial-usage-counts-design.md, "Daily review"). */
@@ -34,6 +35,8 @@ const VALUE_LABELS = {
 } as const satisfies Record<DialValueCount, string>
 const WAITING_TIME_LABELS = { under_30s: 'under 30 s', '30s_to_2m': '30 s to 2 min', '2m_to_10m': '2 to 10 min', '10m_to_1h': '10 min to 1 h',
   over_1h: 'over 1 h' } as const satisfies Record<DialWaitingTime, string>
+const NO_NUDGE_LABELS = { no_dial: 'no dial attached', rang: 'rang in that turn', present: 'the person with the agent', clarify: 'a Clarify turn',
+  cooldown: 'a yes within the once rule' } as const satisfies Record<DialNoNudge, string>
 // A return is counted on its return day N+L and rated against the used day N, L days earlier: an N+28 return in the
 // 28-day column needs used days 29-56 days back, so they read 28 days more than the rest (Design 3).
 const COHORT_NAMES = new Set<string>(['dial_used_installation_days', 'dial_used_outside_app_installation_days'])
@@ -109,6 +112,8 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
     const voiced = computerDays('dial_voice_installation_days'), opened = computerDays('dial_open_installation_days')
     const noticed = computerDays('dial_notice_installation_days')
     const used = 'dial_used_installation_days', usedOutside = 'dial_used_outside_app_installation_days'
+    const pluginStates = DIAL_CODEX_PLUGIN_STATES.flatMap(s =>
+      line(s.replaceAll('_', ' '), computerDays(`dial_codex_plugin_${s}_installation_days`)))
     return [
       { name: 'Who uses a dial', rows: [
         ...line('Connected (computer-days)', computerDays('dial_connected_installation_days')),
@@ -147,13 +152,21 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
           const stops = (name: string, metric: string) => line(`${e}: ${name} (computer-days; stops)`, stopped, sum(metric))
           const heard = COLUMNS.some(k => stopped.cells(k) > 0) ? [...stops('stops heard', `dial_stop_${e}`),
             ...stops('stops that ask', `dial_stop_${e}_ask`),
-            ...stops('stops that ask, rang in that turn', `dial_stop_${e}_ask_rang`)] : []
+            ...stops('stops that ask, rang in that turn', `dial_stop_${e}_ask_rang`),
+            // A reason no ask got has no row: unlike the asks, its 0 tells nothing.
+            ...DIAL_NO_NUDGE_REASONS.flatMap(w => COLUMNS.some(k => sum(`dial_stop_${e}_no_nudge_${w}`)(k) > 0)
+              ? stops(`stops that ask, no nudge, ${NO_NUDGE_LABELS[w]}`, `dial_stop_${e}_no_nudge_${w}`) : [])] : []
           const yeses = sum(`dial_nudge_${e}`), skill = computerDays(`dial_skill_${e}_installation_days`)
           if (!COLUMNS.some(k => yeses(k) > 0)) return heard
           return [...heard, ...line(`${e}: second looks, yes (skill computer-days; yeses)`, skill, yeses),
             ...line(`${e}: second looks, rang after (skill computer-days; rings)`, skill, sum(`dial_nudge_${e}_rang`))]
         }),
       ] },
+      // docs/plans/2026-12-07-codex-plugin-daemon-design.md: the skill's computers are the states' denominator, as the same
+      // setup pass sets that flag for the computers whose Codex homes it serves; the engine's flag needs a Codex agent on
+      // the dial that day, so the states could exceed it. With no state, no row.
+      { name: 'Codex plugin (computer-days)', rows: pluginStates.length
+        ? [...line('codex: skill installed (computer-days)', computerDays('dial_skill_codex_installation_days')), ...pluginStates] : [] },
       // docs/plans/2026-12-01-waiting-answered-counts-design.md, "Outcomes": only where the devices hear the person's
       // prompt is a card told prompted or not.
       { name: 'Waiting cards', rows: DIAL_WAITING_AGENTS.flatMap(a => {
@@ -278,6 +291,8 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
       "Dial skill notices count only what reached the devices: with them not running the command prints no dial and nothing is counted, nor what the listener's own rate refuses.",
       'Waiting cards: shown counts on the day a card was shown, its outcome on the day it ended, so a rate divides by the ended, every outcome added, never by shown.',
       'Stops heard: no flag does not tell a Stop hook that is not trusted from a day with no turn, and stops that ask with no ring before them include those with the person at that agent and those with no dial attached.',
+      "Codex plugin states: each served Codex home sets its state's flag once a day, so a computer with homes in two states counts in both and the states can add up to more than the skill's computers; a home whose files could not be read, or whose pass Harness's own codex command held, counts in none that day.",
+      "Asks with no nudge count each ask the devices answered no by the first reason that held, in the answer's order: with the yeses they add up to the stops that ask.",
       "Second looks count only yeses the devices gave a stop that ended on a question, and a notice rung while that stop was held, once a yes: a yes on a session's first stop, told done before its report came, can never count as rang.",
     ],
     coverage: outsideCells(of('health_cli_collector_days')),
