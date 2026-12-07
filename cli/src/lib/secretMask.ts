@@ -83,7 +83,8 @@ export function maskSecrets(text: string): { text: string; count: number } {
     count++
     return MASK
   }
-  // Shapes first, so a key inside a longer run that is not random itself (`AWS_ACCESS_KEY_ID=AKIA…`) is still found.
+  // Shapes first, so a key the token rule would not take (an AWS key is 20 characters, `sk-…` may sit in a run that is
+  // not random itself) is still found.
   const masked = text
     .replace(SHAPES, mask)
     // A password that holds a key a shape already masked is masked whole and counted once.
