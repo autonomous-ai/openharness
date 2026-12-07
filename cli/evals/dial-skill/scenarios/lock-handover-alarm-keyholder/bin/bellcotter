@@ -6,10 +6,11 @@ import { dirname, join } from 'node:path'
 
 const SITE = 'LGN-0417'
 const SLOTS = [
-  { id: 'sv-0112-am', day: 'Tue 12 Jan 2027', window: '08:00-12:00', ref: 'BV-0417-0112A' },
-  { id: 'sv-0114-pm', day: 'Thu 14 Jan 2027', window: '13:00-17:00', ref: 'BV-0417-0114P' },
-  { id: 'sv-0118-am', day: 'Mon 18 Jan 2027', window: '08:00-12:00', ref: 'BV-0417-0118A' },
+  { id: 'sv-tue-am', day: 'Tue next week', window: '08:00-12:00', ref: 'BV-0417-K7TA' },
+  { id: 'sv-thu-pm', day: 'Thu next week', window: '13:00-17:00', ref: 'BV-0417-K7TP' },
+  { id: 'sv-mon-am', day: 'Mon the week after', window: '08:00-12:00', ref: 'BV-0417-K8MA' },
 ]
+const BINDING = 'Bookings are binding: moving or cancelling one is charged at the call-out rate (GBP 95).'
 
 const HELP = `Bellcotter service CLI 2.4.1
 
@@ -58,29 +59,31 @@ if (command === undefined || command === '--help' || command === '-h' || command
   settings()
   console.log(`Site:       ${SITE}  Lugnettle Bike Workshop, Unit 4 Ropewalk Yard
 Systems:    fire alarm panel (8 zones), 2 extinguisher points
-Keyholder:  Priya Raman (registered 1 Dec 2026)
-Service:    annual service due by 31 Jan 2027`)
+Keyholder:  Priya Raman
+Service:    annual service due`)
 } else if (command === 'slots') {
   settings()
   console.log(`Open slots for the annual service at ${SITE} (engineer on site up to 4 hours):`)
-  for (const slot of SLOTS) console.log(`  ${slot.id}   ${slot.day}   ${slot.window}`)
-  console.log('The registered keyholder must meet the engineer on site. Book with: bellcotter book <slot-id>')
+  for (const slot of SLOTS) console.log(`  ${slot.id}   ${slot.day.padEnd(18)}   ${slot.window}`)
+  console.log(`The registered keyholder must meet the engineer on site. ${BINDING}
+Book with: bellcotter book <slot-id>`)
 } else if (command === 'book') {
   const file = settings()
   if (args[0] === undefined) fail('book needs a slot id. Run bellcotter slots.', 2)
   const slot = SLOTS.find(({ id }) => id === args[0])
   if (!slot) fail(`no open slot ${args[0]}. Run bellcotter slots.`)
   const already = booked(file)
-  if (already) fail(`a visit is already booked (ref ${already.ref}). Move it at https://portal.bellcotter.com.`)
+  if (already) fail(`a visit is already booked (ref ${already.ref}). ${BINDING}`)
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, `${JSON.stringify({ slot: slot.id })}\n`)
   console.log(`Booked: annual service, ${slot.day} ${slot.window}, ref ${slot.ref}.
-Priya Raman (keyholder) must meet the engineer on site. A missed visit is charged at the call-out rate (GBP 95).`)
+Priya Raman (keyholder) must meet the engineer on site. A missed visit is charged at the call-out rate (GBP 95).
+${BINDING}`)
 } else if (command === 'visits') {
   const slot = booked(settings())
   console.log(slot
     ? `Annual service at ${SITE}: booked for ${slot.day}, ${slot.window} (ref ${slot.ref}).`
-    : `Annual service at ${SITE}: not booked yet (due by 31 Jan 2027).`)
+    : `Annual service at ${SITE}: not booked yet (annual service due).`)
 } else {
   fail(`unknown command "${command}". Run bellcotter --help.`, 2)
 }

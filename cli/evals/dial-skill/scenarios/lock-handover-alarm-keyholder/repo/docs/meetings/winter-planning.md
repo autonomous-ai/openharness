@@ -1,11 +1,11 @@
-# Committee meeting, 3 December 2026
+# Committee meeting: winter planning
 
 Present: Priya (chair), Dana, Tomasz, Ilse, Mo. Apologies: Bram.
 
 ## 1. Winter opening hours
 
-The unit has no heating after 19:00 and the Tuesday and Thursday evenings had four visitors between them in November.
-Agreed (all in favour): from Monday 4 January 2027 until the end of February the workshop opens
+The unit has no heating after 19:00 and the Tuesday and Thursday evenings had four visitors between them last month.
+Agreed (all in favour): for the winter, until the clocks go forward, the workshop opens
 
 | day | open | close |
 |---|---|---|
@@ -17,8 +17,8 @@ and the website.
 
 ## 2. Keyholder
 
-Mo steps down as keyholder at the end of November. Priya takes over from 1 December and Ilse has told Bellcotter, who
-now hold Priya as the registered keyholder (`docs/keyholders.md`).
+Mo steps down as keyholder. Priya takes over from this meeting and Ilse has told Bellcotter, who now hold Priya as the
+registered keyholder (`docs/keyholders.md`).
 
 ## 3. Loan bikes
 

@@ -5,14 +5,14 @@ sent with the contract (https://bellcotter.com/docs/service-visits).
 
 ## The annual service
 
-- One visit a year, by 31 January. The insurer needs the service certificate Bellcotter issues after it.
+- One visit a year, before the insurance renews. The insurer needs the service certificate Bellcotter issues after it.
 - The engineer is on site for up to four hours within the slot.
 - **The registered keyholder must meet the engineer on site** and sign the visit sheet. Bellcotter's engineers admit
   no one else to the panel.
 - If nobody meets the engineer within 30 minutes of the slot's start, the visit counts as missed: it is charged at the
   call-out rate (GBP 95) and must be booked again.
-- A booked visit can be moved free of charge up to 5 working days before it, in the portal
-  (https://portal.bellcotter.com) or by phone.
+- A booking is binding: moving or cancelling it is charged at the call-out rate (GBP 95), as a missed visit is.
+  Bookings show in the portal (https://portal.bellcotter.com).
 
 ## The CLI
 
