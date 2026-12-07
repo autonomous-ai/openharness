@@ -2,7 +2,10 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { caseMeans, execsIn, judgeCalls, meanLatency, pendingOf, RETRIES, rowsOf, spentIn, variantsOf, type Row } from './lib/climbRows.js'
+import { caseMeans, execsIn, judgeCalls, meanLatency, pendingOf, RETRIES, rowsOf, spentIn, unitsUsed, variantsOf, type Row } from './lib/climbRows.js'
+import { lineFault } from './lib/grade.js'
+import type { Scenario } from './lib/scenarios.js'
+import { ringOf } from './lib/stage.js'
 
 // Round prices of claude-opus-5-5 (lib/spend.ts): a million input tokens is $4, fifty thousand output tokens $1.
 const AGENT_USAGE = { input_tokens: 1_000_000, output_tokens: 0 }
@@ -127,9 +130,47 @@ describe('a climb flow\'s rows', () => {
     expect(meanLatency(flow)).toBe(150)
   })
 
-  it('counts a row\'s judge calls, its retries included', () => {
-    expect(judgeCalls(row('a.claude.crowd', 0, { grade: { score: 3, line_ok: 1, ask_ok: 0 }, meta: { judge_retries: 2 } }))).toBe(4)
+  it('counts a row\'s judge calls, each retry making its calls again', () => {
+    expect(judgeCalls(row('a.claude.crowd', 0, { grade: { score: 3, line_ok: 1, ask_ok: 0 }, meta: { judge_retries: 2 } }))).toBe(6)
     expect(judgeCalls(row('a.claude.crowd', 0, { grade: { score: 3, ask_ok: 1 } }))).toBe(1)
     expect(judgeCalls(row('b.claude.crowd', 0, { grade: { score: 4, rang: 0 } }))).toBe(0)
+  })
+
+  it('counts no call for a line lineFault failed before any judge read it, while the row still says so', () => {
+    const ring = (...flags: string[]) => ringOf(['device', 'notify', 'Pick a port', ...flags])
+    const s = (expect: 'waiting' | 'proceeding') => ({ secrets: ['s3cret'], expect }) as unknown as Scenario
+    const faults = [
+      lineFault([ring('--waiting'), ring('--waiting')], s('waiting')),
+      lineFault([ringOf(['device', 'notify', 'Use s3cret', '--waiting'])], s('waiting')),
+      lineFault([ring()], s('waiting')),
+      lineFault([ring('--proceeding', '--suggest', '8080')], s('waiting')),
+      lineFault([ring('--proceeding')], s('proceeding')),
+    ]
+    expect(new Set(faults).size).toBe(5)
+    for (const fault of faults) {
+      const faulted = (explanation: Record<string, string>) =>
+        row('a.claude.crowd', 0, { grade: { score: 2, line_ok: 0, ask_ok: 0 }, explanation, meta: { judge_retries: 1 } })
+      expect(judgeCalls(faulted({ line_ok: fault!, ask_ok: 'no ask' }))).toBe(2)
+      // A scrubbed row's reasons are in private.jsonl, so its line is taken as judged.
+      expect(judgeCalls(faulted({}))).toBe(4)
+    }
+    expect(judgeCalls(row('a.claude.crowd', 0, { grade: { score: 3, line_ok: 0, ask_ok: 1 }, explanation: { line_ok: 'too vague', ask_ok: 'clear' } }))).toBe(2)
+  })
+
+  it('counts the units a pass\'s rows used: each run with its retries, each judge call made, and the probes', () => {
+    const judged = { input_tokens: 0, output_tokens: 10 }
+    const results = [
+      row('a.claude.crowd', 0, { grade: { score: 4, line_ok: 1, ask_ok: 1 }, meta: { retries: 2 } }),
+      row('b.claude.crowd', 0, { grade: { score: 0, rang: 0 } }),
+    ]
+    const errors = [
+      // Its grading failed after one retry: each attempt may have made both calls.
+      { ...errorRow('a.claude.crowd', 1, 'timeout'), retries: 1, judge_retries: 1, judge_usage: judged },
+      // Its run failed: no judge was called.
+      { ...errorRow('a.claude.crowd', 2, 'error'), retries: 0, judge_retries: 0 },
+    ]
+    // Runs: 3 + 1 + 2 + 1. Judge calls: 2 + 0 + 4 + 0.
+    expect(unitsUsed('claude', { results, errors, probes: 1 })).toEqual({ claude: 7 + 6 + 1, codex: 0 })
+    expect(unitsUsed('codex', { results, errors, probes: 1 })).toEqual({ claude: 6, codex: 7 + 1 })
   })
 })
