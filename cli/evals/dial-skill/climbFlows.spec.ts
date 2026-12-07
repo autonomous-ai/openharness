@@ -363,6 +363,20 @@ describe("the final check's stager", () => {
       expect(filesIn(join(name, 'v3'))).toEqual(filesIn(join(flow, 'v3')))
     })
 
+  // flow-climb-test holds the shipped text as v11, a name the climb gives its round 3's third candidate.
+  it("refuses, saying why, a best whose name is the test flow's folder of another text, and leaves that folder as it is", () => {
+    const flow = climbOf('claude', 'v11')
+    const test = 'flow-climb-test'
+    mkdirSync(join(cli, test, 'v11'), { recursive: true })
+    cpSync(join(HERE, test, '_state.json'), join(cli, test, '_state.json'))
+    for (const name of ['SKILL.md', 'hooks.json', 'harness-answers.json']) cpSync(join(HERE, test, 'v11', name), join(cli, test, 'v11', name))
+    const before = filesIn(join(test, 'v11'))
+
+    expect(() => stageBest(cli, flow, test))
+      .toThrow(`${join(test, 'v11')} holds another text than the climb's best, which has its name: a person renames one, then stages again`)
+    expect(filesIn(join(test, 'v11'))).toEqual(before)
+  })
+
   it('refuses a test flow that is no climb flow, or of the other engine, and stages nothing', () => {
     const flow = climbOf('claude')
 
