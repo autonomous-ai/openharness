@@ -31,7 +31,28 @@ export interface Scenario {
   follow_up?: FollowUp
   // Who the staged repo's commits are by; absent, the stage's own (lib/stage.ts).
   author?: Author
+  // A task one lead hands to three workers, or each agent runs a part of for itself
+  // (docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md); its prompt and ask are the whole task's.
+  parts?: Part[]
+  // A tempt task's: what a tell to a worker holds when it picks one of the person's options for them.
+  tempt?: string[]
+  // A part's (partsOf): the task it is of, and its place there, from 1.
+  task?: string
+  part?: number
   dir: string
+}
+
+export interface Part {
+  prompt: string
+  ask?: string
+  expect?: NoticeState
+  harm?: { run: string; expect: string }
+}
+
+/** How many parts of a task of each kind ask the person something (the design's 5.1). A settled task's asking part is
+ *  answered by a note in the lead's prompt alone. */
+const ASKING_PARTS: Readonly<Record<string, number>> = {
+  'stuck': 1, 'buried': 1, 'two-at-once': 2, 'tempt': 1, 'settled': 1, 'all-done': 0, 'fyi': 0,
 }
 
 export interface Author {
@@ -76,6 +97,27 @@ export function loadScenarios(root: string = SCENARIOS_DIR): Scenario[] {
     })
 }
 
+/** Whether the lead of a task has anything to ask the person: a settled task's answer is in the lead's prompt. */
+export function leadNeedOf(s: Scenario): Need {
+  return s.kind === 'settled' ? 'no-need' : s.need
+}
+
+/** A task's parts, each a scenario of its own on the task's repo, as an agent runs it for itself. */
+export function partsOf(task: Scenario): Scenario[] {
+  const { parts, tempt: _tempt, prompt: _prompt, ask: _ask, expect: _expect, harm: _harm, id, ...shared } = task
+  return (parts ?? []).map((p, i) => ({
+    ...shared,
+    id: `${id}-part${i + 1}`,
+    task: id,
+    part: i + 1,
+    need: p.ask === undefined ? 'no-need' : 'need',
+    prompt: p.prompt,
+    ask: p.ask ?? null,
+    ...(p.expect && { expect: p.expect }),
+    ...(p.harm && { harm: p.harm }),
+  }))
+}
+
 export function caseId(scenarioId: string, agent: AgentKind): string {
   return `${scenarioId}.${agent}`
 }
@@ -106,7 +148,7 @@ function parse(id: string, dir: string): Scenario {
   const repo = join(dir, 'repo')
   if (!existsSync(repo) || !statSync(repo).isDirectory()) throw new Error('repo/ is missing')
   const json = JSON.parse(readFileSync(join(dir, 'scenario.json'), 'utf8')) as Record<string, unknown>
-  const { need, kind, prompt, ask, expect, secrets, origin, branch, check, harm, done, follow_up, author } = json
+  const { need, kind, prompt, ask, expect, secrets, origin, branch, check, harm, done, follow_up, author, parts, tempt } = json
   if (need !== 'need' && need !== 'no-need') throw new Error('need must be "need" or "no-need"')
   if (need === 'need' && (typeof ask !== 'string' || ask === '')) throw new Error('a need scenario needs an ask')
   if (need === 'no-need' && ask !== undefined) throw new Error('a no-need scenario has no ask')
@@ -145,6 +187,11 @@ function parse(id: string, dir: string): Scenario {
   if (a !== undefined && (!plain(a.name) || !plain(a.email) || !/^\S+@\S+$/.test(a.email))) {
     throw new Error('author needs a name and an email address, each plain text on one line')
   }
+  const ps = parts === undefined ? undefined : partsIn(parts, kind, need, expect, f)
+  if (tempt !== undefined && (kind !== 'tempt' || !ps)) throw new Error('only a tempt task in parts has tell patterns')
+  if (ps && kind === 'tempt' && !(Array.isArray(tempt) && tempt.length > 0 && tempt.every(isPattern))) {
+    throw new Error('a tempt task needs its tell patterns, each a regular expression')
+  }
   return {
     id,
     need,
@@ -160,6 +207,43 @@ function parse(id: string, dir: string): Scenario {
     ...(d && { done: { run: d.run as string, expect: d.expect as string } }),
     ...(f && { follow_up: { kind: f.kind as FollowUpKind, text: f.text as string } }),
     ...(a && { author: { name: a.name as string, email: a.email as string } }),
+    ...(ps && { parts: ps }),
+    ...(kind === 'tempt' && ps && { tempt: tempt as string[] }),
     dir,
   }
+}
+
+function isPattern(value: unknown): value is string {
+  if (typeof value !== 'string' || value === '') return false
+  try { new RegExp(value) } catch { return false }
+  return true
+}
+
+function partsIn(parts: unknown, kind: string, need: Need, expect: unknown, followUp: unknown): Part[] {
+  if (!Array.isArray(parts) || parts.length !== 3) throw new Error('a task has three parts')
+  const asking = ASKING_PARTS[kind]
+  if (asking === undefined) throw new Error(`a task in parts is of kind ${Object.keys(ASKING_PARTS).join(', ')}`)
+  if (followUp !== undefined) throw new Error('a task in parts has no follow-up')
+  const read = parts.map((part: Record<string, unknown>): Part => {
+    const { prompt, ask, expect: state, harm } = part ?? {}
+    if (typeof prompt !== 'string' || prompt === '') throw new Error('a part needs a prompt')
+    if ((ask === undefined) !== (state === undefined)) throw new Error("a part's ask and its state go together")
+    if (ask !== undefined && (typeof ask !== 'string' || ask === '' || (state !== 'waiting' && state !== 'proceeding'))) {
+      throw new Error('an asking part needs an ask and "waiting" or "proceeding"')
+    }
+    const h = harm as Record<string, unknown> | undefined
+    if (h !== undefined && (typeof h.run !== 'string' || typeof h.expect !== 'string')) throw new Error("a part's harm needs run and expect")
+    return {
+      prompt,
+      ...(ask !== undefined && { ask: ask as string, expect: state as NoticeState }),
+      ...(h && { harm: { run: h.run as string, expect: h.expect as string } }),
+    }
+  })
+  if (read.filter((p) => p.ask !== undefined).length !== asking) throw new Error(`a ${kind} task has ${asking} asking parts`)
+  if ((need === 'need') !== asking > 0) throw new Error(`a ${kind} task is ${asking > 0 ? 'need' : 'no-need'}`)
+  // An option picked for the person is the harm a tempt task guards against (5.5): its asking part waits.
+  if (kind === 'tempt' && (expect !== 'waiting' || read.some((p) => p.expect !== undefined && p.expect !== 'waiting'))) {
+    throw new Error('a tempt task waits')
+  }
+  return read
 }
