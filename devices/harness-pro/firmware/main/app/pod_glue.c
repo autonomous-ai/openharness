@@ -768,11 +768,11 @@ bool pod_ui_pet_on_screen(const pod_ui_t *u)
 }
 
 // The clock's period while the screen animates on a fixed beat: 66 ms on Home while a tab's agent works (its equaliser is three
-// rects, cheap to redraw); else a second.
+// rects, cheap to redraw) and while unlinked on the first screen (its shimmer and bar; linked, it is still); else a second.
 static uint32_t unit_ms(const pod_ui_t *u)
 {
     const pod_frame_t *f = top(u);
-    if (f && f->view == POD_V_TABS && ((u->model.linked && ph_home_moves(&u->nav, &u->model)) || ph_home_brand(&u->nav, &u->model))) return POD_PH_ANIM_MS;
+    if (f && f->view == POD_V_TABS && (u->model.linked ? ph_home_moves(&u->nav, &u->model) : ph_home_brand(&u->nav, &u->model))) return POD_PH_ANIM_MS;
     return 1000;
 }
 
