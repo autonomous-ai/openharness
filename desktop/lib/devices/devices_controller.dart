@@ -9,15 +9,24 @@ import 'device_hosts.dart';
 
 enum HarnessDeviceModel {
   harness('Harness'),
-  pro('Harness Pro');
+  pro('Harness Pro'),
+  max('Harness Max');
 
   const HarnessDeviceModel(this.label);
   final String label;
+
+  /// A new device's model: its status's board ('max', 'pro'); anything else
+  /// is Harness.
+  static HarnessDeviceModel ofBoard(String? board) => switch (board) {
+    'max' => max,
+    'pro' => pro,
+    _ => harness,
+  };
 }
 
 /// A saved identity and the latest state of that particular piece of hardware.
-/// Retail models are labels chosen during setup: production USB firmware does
-/// not report a retail SKU, so a touch-controller name must not imply Pro.
+/// A new device takes its model from its board (pro, max); a model someone
+/// saved is kept. A touch-controller name (`hw`) never implies one.
 class HarnessDevice {
   const HarnessDevice({
     required this.key,
@@ -119,9 +128,9 @@ class HarnessDevice {
           : 'This computer',
       hostOnline: false,
       local: raw['machineId'] == null || raw['machineId'] == 'local',
-      model: raw['model'] == 'pro'
-          ? HarnessDeviceModel.pro
-          : HarnessDeviceModel.harness,
+      model:
+          HarnessDeviceModel.values.asNameMap()[raw['model']] ??
+          HarnessDeviceModel.harness,
       status: DialStatus.fromJson({
         ...Map<String, dynamic>.from(raw['status'] as Map),
         'attached': false,
@@ -300,7 +309,7 @@ class DevicesController extends ChangeNotifier {
             HarnessDevice(
               key: key,
               name: number == 1 ? 'My Harness' : 'Harness $number',
-              model: HarnessDeviceModel.harness,
+              model: HarnessDeviceModel.ofBoard(observed.board),
               status: observed,
               machineId: host.id,
               machineName: host.name,
