@@ -1,18 +1,27 @@
-// Harness Max M1's app: the Pro's cable callbacks (pro_app_api.h) into the feed (max_feed.c), the render task that draws
-// the screen (max_view.c) and asks for the library, the touch task (max_gesture.c), brightness and the heartbeat
-// (max_beat.c). Every decision is in those pure, host-tested files; this one locks, waits, sends, presents and logs.
+// Harness Max's app: the Pro's cable callbacks (pro_app_api.h) into the feed (max_feed.c), the render task that draws
+// the screen (max_view.c) and asks for the library, the touch task (max_gesture.c), Talk over the Pro's voice
+// (max_talk.c over app/pro_voice.h), brightness and the heartbeat (max_beat.c). Every decision is in those pure,
+// host-tested files; this one locks, waits, sends, presents and logs.
 //
 // THREADS: three tasks meet here. The cable_link task calls the pro_app_* callbacks, the render task draws, the touch
-// task polls the glass. One mutex guards s_model, s_feed and s_hits, and nothing is sent, logged or waited on while it is
-// held: a tap's agent.open and a library request are taken under it and sent after it is released. So the lock is never
-// held across another one, and the cable_link task waits on it only for a feed or a scene, never on a send or the panel.
+// task polls the glass. One mutex guards s_model, s_feed (and the max_talk_t inside it) and s_hits, and nothing is
+// sent, logged or waited on while it is held: a tap's agent.open and a library request are taken under it and sent
+// after it is released. So the lock is never held across another one, and the cable_link task waits on it only for a
+// feed or a scene, never on a send or the panel.
+//
+// VOICE: no pro_voice_* call is made under the lock (app/pro_voice.h: one may call pro_app_notice, which takes it, or
+// send on the cable), save five atomic readers: pro_voice_open, _waiting and _start_pending, pro_rec_heard and
+// _level, read under it as the Pro's pro_app_tick reads them under its own. Talk's rules run under the lock and name
+// the voice call to make (max_talk_do_t), made once it is released, in test_max_talk_voice.c's order.
 #include "max_app.h"
 
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "app/pro_app.h"
 #include "app/pro_voice.h"
+#include "audio/pro_recorder.h"
 #include "board/board.h"
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
@@ -20,11 +29,13 @@
 #include "max_display.h"
 #include "max_feed.h"
 #include "max_gesture.h"
+#include "max_talk.h"
 #include "max_view.h"
 #include "pro_app_api.h"
 #include "pro_display.h"
 #include "pro_frame.h"
 #include "sys/fw_update.h"
+#include "task_stacks.h"
 
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
@@ -45,7 +56,6 @@ _Static_assert(CABLE_HELLO_OTA == 0, "the Max's hello offers no update until M5 
 static const char *TAG = "max";
 
 #define RENDER_STACK 24576
-#define TOUCH_STACK 6144
 #define TOUCH_POLL_MS 10
 #define WAIT_MAX_MS 1000u   // the render task wakes at least this often: the sweep's timers and the heartbeat run on it
 
@@ -87,6 +97,7 @@ static void unlock_redraw(uint32_t revision)
 void pro_app_link(bool up, const char *machine)
 {
     (void)machine;   // the Max names no computer in M1
+    if (!up) pro_voice_link_lost();   // the cable is dead: the recording ends and nothing is sent
     const uint32_t revision = lock_feed();
     max_feed_link(&s_feed, up);
     unlock_redraw(revision);
@@ -213,7 +224,6 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
 {
     (void)id; (void)request; (void)ok; (void)message;
 }
-void pro_app_voice_result(int kind, const char *text) { (void)kind; (void)text; }
 void pro_app_machines(const cable_machine_t *rows, int count, const char *selected)
 {
     (void)rows; (void)count; (void)selected;
@@ -234,14 +244,34 @@ void pro_app_note_update(void)
     if (fw_was_updated(version, sizeof version)) ESP_LOGI(TAG, "update confirmed");
 }
 
+// ---- the voice's callbacks -------------------------------------------------------------------------------------
+
+// The daemon's reply to a sent clip, on the cable_link task. Read before the close: a reply with no voice open is one
+// nobody waits for (the ✕, the 65 s notice or the link already ended it), and max_talk_result drops it.
+void pro_app_voice_result(int kind, const char *text)
+{
+    const bool open = pro_voice_open();
+    if (open) pro_voice_close();   // ends the state, or the next start is refused
+    lock();
+    max_talk_result(&s_feed.talk, open, kind == PRO_VOICE_OK, text, now_ms());
+    unlock();
+    xTaskNotifyGive(s_render);
+}
+
+// pro_voice_tick's notice (app/pro_app.h), on the render task before it takes the lock.
+void pro_app_notice(const char *text)
+{
+    lock();
+    max_talk_notice(&s_feed.talk, text, now_ms());
+    unlock();
+    xTaskNotifyGive(s_render);
+}
+
 // ---- the Pro's other hooks -------------------------------------------------------------------------------------
 
 // The hello's hw (pro_cable.c reads only the name).
 static const board_t s_board = {.name = "harness-max"};
 const board_t *board(void) { return &s_board; }
-
-// No voice until M2.
-bool pro_voice_open(void) { return false; }
 
 // sys/fw_update.c's glass hooks: numbers only, never reached while the gate refuses every offer.
 void fw_update_ui_begin(const char *from, const char *to)
@@ -272,7 +302,7 @@ static void present(const ht_scene_t *prev, const ht_scene_t *next, max_beat_t *
 static void heartbeat(max_beat_t *beat)
 {
     const cable_link_stats_t link = cable_link_stats();
-    const max_vitals_t vitals = {
+    max_vitals_t vitals = {
         .up_s = (uint32_t)(esp_timer_get_time() / 1000000),
         .heap_kb = (uint32_t)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
         .heap_min_kb = (uint32_t)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
@@ -286,7 +316,14 @@ static void heartbeat(max_beat_t *beat)
         .isr_rx = link.isr_rx,
         .ring_drop = link.ring_drop,
     };
-    char line[320];   // the longest line, every number at UINT32_MAX, fits (max_beat.h)
+    lock();   // Talk's counters move on the touch and cable_link tasks too
+    vitals.talk = s_feed.talk.talks;
+    vitals.sent = s_feed.talk.sent;
+    vitals.cancel = s_feed.talk.cancels;
+    vitals.silent = s_feed.talk.silent;
+    vitals.vfail = s_feed.talk.vfail;
+    unlock();
+    char line[MAX_BEAT_LINE];   // the longest line, every number at UINT32_MAX, fits (max_beat.h)
     max_beat_line(beat, &vitals, line, sizeof line);
     ESP_LOGI(TAG, "%s", line);
 }
@@ -307,13 +344,18 @@ static void render_task(void *arg)
         max_hits_t hits;   // the frame being built's: published once it is on the glass
         int offset = 0;
         uint32_t request = 0;
-        lock();
         const uint32_t now = now_ms();
+        pro_voice_tick(now);   // the cap, the reply wait, a dead recorder: its notice takes the lock
+        lock();
         pod_model_clock(&s_model, now);
+        const max_voice_t voice = {pro_voice_open(), pro_voice_waiting(), pro_voice_start_pending(), pro_rec_heard(),
+                                   pro_rec_level()};
+        const max_talk_do_t todo = max_talk_tick(&s_feed.talk, &voice, now);
         const bool ask = library && max_feed_library_due(&s_feed, now, &offset, &request);
         max_feed_screen(&s_feed, &screen);
         const uint32_t next = max_view(&s_scene[front ^ 1], &screen, now, &hits);
         unlock();
+        if (todo == MAX_TALK_DO_CANCEL) pro_voice_end(false);   // the silence rule, or a voice with no Talk up
         if (ask) {
             const bool sent = pro_cable_request_library(offset, request);   // never waits: a lost one is asked again
             lock();
@@ -343,33 +385,115 @@ static void render_task(void *arg)
 
 // ---- the touch task --------------------------------------------------------------------------------------------
 
-// The touch-down: the agent drawn under the finger then ("" for none). The render task republishes the hits within
-// milliseconds of a feed, so a lookup at the lift could open an agent that moved into the cell during the tap.
-static void hit_at(int x, int y, char id[ID_MAX])
+// The touch-down: the hit drawn under the finger then (false: none), and the swipe band of the frame on the glass for
+// this contact. The render task republishes the hits within milliseconds of a feed, so a lookup at the lift could act
+// on an agent that moved into the zone during the tap.
+static bool hit_at(int x, int y, max_hit_t *touched, max_gesture_state_t *contact)
 {
     lock();
-    const char *agent = max_view_hit(&s_hits, x, y);
-    snprintf(id, ID_MAX, "%s", agent ? agent : "");
+    const max_hit_t *hit = max_view_hit(&s_hits, x, y);
+    if (hit) *touched = *hit;
+    contact->band_x0 = s_hits.band_x0;
+    contact->band_x1 = s_hits.band_x1;
     unlock();
+    return hit != NULL;
 }
 
-// A tap: the agent taken at its touch-down is opened on the computer. No id goes in the log; an open the daemon refuses
-// is in the daemon's (cable: agent.open → failed).
-static void open_agent(const char *id)
+// A cell's tap: its agent's page, and the agent opened on the computer as M1's tap did, whether the page opened or not.
+// No id goes in the log; an open the daemon refuses is in the daemon's (cable: agent.open → failed).
+static void open_page(const char *id)
 {
-    if (!id[0]) return;
+    lock();
+    (void)max_feed_open(&s_feed, id);
+    unlock();
+    xTaskNotifyGive(s_render);
     if (!pro_cable_send_open(id, NULL, false)) {
         ESP_LOGW(TAG, "open not sent (link busy)");
         return;
     }
     ESP_LOGI(TAG, "open sent");
-    // Once, after the first tap has gone out, so the touch task's send is counted: the bytes each stack has never used
-    // (ESP-IDF counts stacks in bytes), to size TOUCH_STACK and RENDER_STACK from.
+}
+
+static void back(void)
+{
+    lock();
+    max_feed_back(&s_feed);
+    unlock();
+    xTaskNotifyGive(s_render);
+}
+
+// The page moved to another agent (a swipe, or the next column's tap): it is opened on the computer as a swipe.
+static void open_swiped(const char *id)
+{
+    if (!pro_cable_send_open(id, NULL, true)) {
+        ESP_LOGW(TAG, "swipe not sent (link busy)");
+        return;
+    }
+    ESP_LOGI(TAG, "swipe sent");
+}
+
+// The next column's tap: the agent drawn there, if the page still walks to it.
+static void next_tap(const char *id)
+{
+    lock();
+    const bool moved = max_feed_goto(&s_feed, id);
+    unlock();
+    if (!moved) return;
+    xTaskNotifyGive(s_render);
+    open_swiped(id);
+}
+
+// The page's tap: Talk for its agent, when it can talk. Talk is on the glass before the begin, which reads NVS and
+// starts the recorder with no lock held; max_talk_begun then judges whether it opened the voice.
+static void start_talk(const char *id)
+{
+    lock();
+    const pod_agent_t *a = pod_model_find(&s_model, id);
+    if (!a || max_feed_why_not_talk(&s_feed, a)) {
+        unlock();
+        return;
+    }
+    const max_talk_do_t todo = max_talk_start(&s_feed.talk, a, pro_voice_open(), now_ms());
+    unlock();
+    xTaskNotifyGive(s_render);
+    if (todo != MAX_TALK_DO_BEGIN) return;
+    pro_voice_begin(id, NULL);
+    lock();
+    max_talk_begun(&s_feed.talk, pro_voice_open(), now_ms());
+    unlock();
+    xTaskNotifyGive(s_render);
+    // Once, after the first begin, the touch task's deepest call: the bytes each stack has never used (ESP-IDF counts
+    // stacks in bytes), to size STACK_TOUCH and RENDER_STACK from.
     static bool stack_logged;   // the touch task's alone
     if (!stack_logged) {
         stack_logged = true;
         ESP_LOGI(TAG, "stack touch=%u render=%u", (unsigned)uxTaskGetStackHighWaterMark(NULL),
                  (unsigned)uxTaskGetStackHighWaterMark(s_render));
+    }
+}
+
+// A tap on Talk: the ✕ cancels; anywhere else sends, or cancels before the mic has opened.
+static void talk_tap(bool close)
+{
+    lock();
+    const max_talk_do_t todo = max_talk_tap(&s_feed.talk, close, pro_voice_start_pending(), now_ms());
+    unlock();
+    // The voice first, so the render step this wakes finds it ended rather than an orphan to end again.
+    if (todo == MAX_TALK_DO_SEND) pro_voice_end(true);
+    if (todo == MAX_TALK_DO_CANCEL) pro_voice_end(false);
+    xTaskNotifyGive(s_render);
+}
+
+// A tap acts on what was drawn under its touch-down.
+static void tap(const max_hit_t *hit)
+{
+    switch (hit->kind) {
+    case MAX_HIT_CELL: open_page(hit->agent); break;
+    case MAX_HIT_BACK: back(); break;
+    case MAX_HIT_PAGE: start_talk(hit->agent); break;
+    case MAX_HIT_NEXT: next_tap(hit->agent); break;
+    case MAX_HIT_CLOSE: talk_tap(true); break;
+    case MAX_HIT_SEND: talk_tap(false); break;
     }
 }
 
@@ -384,21 +508,43 @@ static void turn_page(int delta)
     xTaskNotifyGive(s_render);
 }
 
+// A swipe: on an agent's page, the next agent (+1, finger left) or the previous one, opened as a swipe; on the
+// Overview, M1's page of cells. Talk's frame has no swipe band, so no swipe reaches here while it is up.
+static void swipe(int dir)
+{
+    char id[ID_MAX] = "";
+    lock();
+    const bool on_page = s_feed.page_open;
+    const char *agent = max_feed_step(&s_feed, dir);   // NULL: one agent, or the page's agent gone
+    if (agent) snprintf(id, sizeof id, "%s", agent);
+    unlock();
+    if (!on_page) {
+        turn_page(dir);
+        return;
+    }
+    if (!id[0]) return;
+    xTaskNotifyGive(s_render);
+    open_swiped(id);
+}
+
 static void touch_task(void *arg)
 {
     (void)arg;
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
     max_gesture_state_t contact = {0};
-    char touched[ID_MAX] = "";   // the agent under this contact's touch-down: every TAP follows its contact's DOWN
+    max_hit_t touched = {0};   // the hit under this contact's touch-down: every TAP follows its contact's DOWN
+    bool on_hit = false;
     for (;;) {
         ESP_ERROR_CHECK(esp_task_wdt_reset());
         int x = 0, y = 0, tx = 0, ty = 0;
         const pro_touch_sample_t sample = pro_touch_poll(&x, &y);
         switch (max_gesture_feed(&contact, sample, x, y, &tx, &ty)) {
-        case MAX_GESTURE_DOWN: hit_at(tx, ty, touched); break;
-        case MAX_GESTURE_TAP: open_agent(touched); break;
-        case MAX_GESTURE_NEXT: turn_page(+1); break;
-        case MAX_GESTURE_PREV: turn_page(-1); break;
+        case MAX_GESTURE_DOWN: on_hit = hit_at(tx, ty, &touched, &contact); break;
+        case MAX_GESTURE_TAP:
+            if (on_hit) tap(&touched);
+            break;
+        case MAX_GESTURE_NEXT: swipe(+1); break;
+        case MAX_GESTURE_PREV: swipe(-1); break;
         case MAX_GESTURE_NONE: break;
         }
         vTaskDelay(pdMS_TO_TICKS(TOUCH_POLL_MS));
@@ -419,8 +565,8 @@ void max_app_start(void)
         ESP_LOGE(TAG, "render task not started (stack %d B)", RENDER_STACK);
         abort();
     }
-    if (xTaskCreatePinnedToCore(touch_task, "max_touch", TOUCH_STACK, NULL, 4, NULL, 0) != pdPASS) {
-        ESP_LOGE(TAG, "touch task not started (stack %d B)", TOUCH_STACK);
+    if (xTaskCreatePinnedToCore(touch_task, "max_touch", STACK_TOUCH, NULL, 4, NULL, 0) != pdPASS) {
+        ESP_LOGE(TAG, "touch task not started (stack %d B)", STACK_TOUCH);
         abort();
     }
 }

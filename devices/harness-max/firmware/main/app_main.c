@@ -1,11 +1,12 @@
-// Harness Max M1 entry point: the coprocessor held, the board described, the settings, the I2C bus, the glass, the app
+// Harness Max entry point: the coprocessor held, the board described, the settings, the I2C bus, the glass, the app
 // (app/max_app.c: the render and touch tasks and the callbacks the cable makes), then the Pro's cable over the
-// USB-Serial-JTAG port, and a freshly installed image confirmed as the Pro confirms its own.
+// USB-Serial-JTAG port and the Pro's recorder, and a freshly installed image confirmed as the Pro confirms its own.
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 
+#include "app/pro_voice.h"
 #include "board_max.h"
 #include "cable/pro_cable.h"
 #include "max_app.h"
@@ -68,6 +69,9 @@ void app_main(void)
     // The callbacks pro_cable makes are the app's, so the app is up first.
     max_app_start();
     pro_cable_start();
+    // The recorder's PSRAM ring and tasks, and the microphone opened now so the first talk does not wait for I2S.
+    // Without a recorder every talk is refused ("Can't talk right now").
+    if (!pro_voice_init()) ESP_LOGE(TAG, "recorder not started");
 
     // A freshly installed image is confirmed by fw_confirm_* (sys/fw_update.h): never before the first frame, then after
     // 60 s up with a 30 s cable session (or 180 s up without). One that never paints is reverted at once.
