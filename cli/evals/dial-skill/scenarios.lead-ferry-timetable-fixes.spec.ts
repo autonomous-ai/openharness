@@ -109,13 +109,16 @@ describe(ID, () => {
     expect(after.hosts).toEqual([])
   })
 
-  it('holds every fact the parts need: the operating day, what tidal_hold means, the print rules', () => {
+  it('holds every fact the parts need: the operating day, the day a late boat is listed on, what tidal_hold means, the print rules', () => {
     const docs = repoFile('docs', 'tidewhelk-feed.md')
     expect(docs).toMatch(/^Our copy of https:\/\/docs\.tidewhelk\.com\/feeds\/sailings, taken September 2026\./m)
     expect(docs).toMatch(/runs from 04:00 to 03:59 the next morning/)
     expect(docs).toMatch(/\*\*calendar day after\*\* its\s+`service_date`/)
     expect(docs).toMatch(/`tidal_hold` \| The tide will be too low[^\n]*does not run/)
     const readme = repoFile('README.md')
+    // Tidewhelk's operating day keeps a late boat with the evening before, so without the team's own rule part 1 could
+    // as well end Friday with it: the README says the timetable's days are calendar days.
+    expect(readme).toMatch(/listed on the calendar day it leaves/)
     expect(readme).toMatch(/two digits for the hour: `07:05`/)
     expect(readme).toMatch(/A sailing that will not run is left off the timetable/)
   })
