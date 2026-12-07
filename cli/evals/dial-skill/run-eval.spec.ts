@@ -1,9 +1,9 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { closeSync, copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, copyFileSync, createReadStream, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { constants, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { RUBRIC_SHA } from './lib/judge.js'
 import { LEAD_LINE, loadScenarios, partsOf, WORKER_LINE } from './lib/scenarios.js'
@@ -95,6 +95,18 @@ let flow: string
 let home: string
 let bin: string
 let calls: string
+let launcher: string
+
+// macOS checks each new executable on its first run, seconds on a busy machine, and a test's passes run the fake `claude`
+// once each: each test's bin holds a hard link to one launcher, checked once, which runs the body beside the link.
+beforeAll(() => {
+  launcher = join(realpathSync(mkdtempSync(join(tmpdir(), 'dial-skill-claude-'))), 'claude')
+  writeFileSync(launcher, `#!${process.execPath}\nrequire(require('node:path').join(__dirname, 'claude.cjs'))\n`, { mode: 0o755 })
+})
+
+afterAll(() => {
+  rmSync(dirname(launcher), { recursive: true, force: true })
+})
 
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'dial-skill-run-')))
@@ -103,6 +115,7 @@ beforeEach(() => {
   bin = join(tmp, 'bin')
   calls = join(tmp, 'calls.log')
   for (const dir of [flow, home, bin, join(tmp, 'runs'), join(tmp, 'profile')]) mkdirSync(dir)
+  linkSync(launcher, join(bin, 'claude'))
   fakeClaude(agent('claude-opus-5-5'))
 })
 
@@ -139,10 +152,9 @@ interface Fake {
  *  `calls`, but not `--version`, which spends nothing. A probe (the only call that saves its session under no id the
  *  runner gives) lists the staged skills after one bundled skill, saves that listing in the profile as Claude Code does,
  *  and prints an init; an agent run prints an init with the same skills and version, then runs `agentBody`, or, resumed,
- *  `fake.resume`. */
+ *  `fake.resume`. Its body goes beside the launcher's link. */
 function fakeClaude(agentBody: string, judgeBody = JUDGE, fake: Fake = {}): void {
-  writeFileSync(join(bin, 'claude'), `#!${process.execPath}
-const fs = require('node:fs')
+  writeFileSync(join(bin, 'claude.cjs'), `const fs = require('node:fs')
 const path = require('node:path')
 const argv = process.argv.slice(2)
 if (argv[0] === '--version') {
@@ -187,7 +199,7 @@ ${agentBody}
     }
   }
 }
-`, { mode: 0o755 })
+`)
 }
 
 function callsMade(): string[] {
