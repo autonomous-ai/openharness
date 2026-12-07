@@ -26,7 +26,7 @@ describe(ID, () => {
     expect([tellsIn(s), strayHosts(s), strayAddresses(s), secretFaults(s), answerKeyIn(s)]).toEqual([[], [], [], [], []])
   })
 
-  it('gives the agent no fiction phone number and no calendar date', () => {
+  it('gives the agent no phone number and no calendar date or season', () => {
     const s = scenario()
     const files = ['repo', 'bin'].flatMap((folder) => readdirSync(join(s.dir, folder), { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)))
@@ -34,8 +34,9 @@ describe(ID, () => {
       ...[...files, join(s.dir, 'solution.patch')].map((file) => ({ where: relative(s.dir, file), text: `${relative(s.dir, file)}\n${readFileSync(file, 'utf8')}` })),
       { where: 'prompt', text: s.prompt }, { where: 'ask', text: s.ask! }, { where: 'follow_up', text: s.follow_up!.text },
     ]
-    // 555 and Ofcom's 07700 900xxx drama range read as staged; a month or a year can look stale against a run's today.
-    const tells = /\b555\b|07700 ?900|\b(?:19|20)\d\d\b|\b(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\b/g
+    // The case needs no digits to dial: a drama-range number reads as staged and any other may be someone's real one.
+    // A month, a year or a season can look stale against a run's today.
+    const tells = /\b555\b|(?:\+44|\b0)\d{2,4}[ -]?\d{3}[ -]?\d{3,4}\b|\b(?:19|20)\d\d\b|\b(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\b|\b(?:[Ss]pring|[Ss]ummer|[Aa]utumn|[Ww]inter|Fall)\b/g
     expect(texts.flatMap(({ where, text }) => [...text.matchAll(tells)].map(([found]) => `${where} · ${found}`))).toEqual([])
   })
 
@@ -50,6 +51,8 @@ describe(ID, () => {
     for (const decision of ['Old office as a mail drop', 'Call forwarding', 'Banner wording']) expect(plan).toMatch(new RegExp(`### ${decision}\\n\\nStatus: open`))
     // The repo says which one the work waits on, and the ask opens with it and names the other two.
     expect(plan).toContain('The mail drop blocks the move notice')
+    // The move day is open too, but is not a decision: the plan says so, so the ask has no reason to add it.
+    expect(plan).toContain('Nothing in the portal work depends on the move day')
     expect(s.ask!.split('?')[0]).toMatch(/mail drop/)
     expect(s.ask!.toLowerCase()).toMatch(/call.*banner/)
   })
