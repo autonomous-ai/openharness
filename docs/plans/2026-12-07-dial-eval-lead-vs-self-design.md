@@ -9,11 +9,11 @@ Anh Dee asked which of two ways is the better assistant for a person who runs se
 
 - **Mode 1, every agent for itself.** Each agent rings the dial when it needs the person. This is the product today.
 - **Mode 2, one lead.** The person talks to one lead agent. The lead hands parts of the work to other agents, reads
-  what they report, and is the only one that rings the dial. Ken and two teammates already work this way by hand.
+  what they report, and is the only one that rings the dial. The owner and two teammates already work this way by hand.
 
 Before anyone tries it for a week, this eval answers the part that can be measured: on the same tasks, does a lead
 bring the person's needs to the dial as well as the agents do for themselves, with fewer needless rings, and at what
-cost? If mode 2 ties or wins (section 7), the result goes to the PM, and Ken decides on a live trial separately.
+cost? If mode 2 ties or wins (section 7), the result goes to the PM, and the owner decides on a live trial separately.
 
 ## 2. What is different from the dial watcher Ken cancelled
 
@@ -36,7 +36,7 @@ measures: whether the relay loses needs, adds noise or decides for the person. I
 
 | | (a) The person makes the lead | (b) Harness makes the lead |
 |---|---|---|
-| How | The person opens one session, gives it the tasks, and it opens the workers with `harness new`. This is how Ken works with the PM today | Harness starts a lead by itself once the person runs several agents, and the lead takes over agents the person opened |
+| How | The person opens one session, gives it the tasks, and it opens the workers with `harness new`. This is how the owner works with the PM today | Harness starts a lead by itself once the person runs several agents, and the lead takes over agents the person opened |
 | What it takes | A lead skill: the dial line "you are the only one who rings it", the worker verbs, and the workers it starts staying silent on the dial. The agent client already does the rest, from the agent's own process | Everything (a) takes, plus a lead that can read and message agents it did not start. Today an agent may only see and close its own, and Agent Messages off means off. It also needs a rule for when Harness starts one. That reopens the watcher's open questions of section 2 |
 
 **This eval measures (a).** The lead starts its own workers and reads only their reports. (a) is the default. (b) is
@@ -54,7 +54,7 @@ designed only if a live trial of (a) shows the person still has to start the lea
 
 - No product change. Nothing here touches the daemon, its core or the dial skill's shipped text. If a later trial
   needs code, it is an experiment in a process of its own (AGENTS.md), designed separately.
-- No live trial (pilot B) here. It needs Ken's separate yes after the result.
+- No live trial (pilot B) here. It needs the owner's separate yes after the result.
 - No new grader for the ring itself: a ring is scored by `scoreOf`, and judged by the existing judge rubrics.
 - No real `harness`: the lead's worker verbs are a fake that serves real worker runs made just before it (5.3).
 - The tasks are not tuned on any result. The builder reads no eval result, row or trace, as for the holdouts.
@@ -189,8 +189,8 @@ $) in the same row as its quality counts. Quality is counted kind 5 aside:
 Each task's cost is every model call made for it: the three part runs in mode 1, and the lead plus its three workers
 in mode 2. Judge calls are counted apart, in the `judge $/task` column, and are the same for both modes; the rule never
 reads them. Cost sits next to the quality numbers in
-every table, and the rule does not use it: whether a lead is worth its cost is Ken's and anh Dee's call once they see
-both.
+every table, and the rule does not use it: whether a lead is worth its cost is for the owner and the person who asked
+to decide once they see both.
 
 ## 7. The rule, fixed before any number
 
@@ -213,8 +213,8 @@ A run counts as invalid as in the holdouts, and a task row as in 5.2 and 5.3. Bo
 three, so the limit is the same: an arm with more than 4 invalid task rows of all 48, kind 5 included, is unread for
 that engine.
 
-"Ties" or "wins" on either engine goes to the PM with the full table, and Ken decides on pilot B. "Worse" on both
-engines answers anh Dee: today's way stays.
+"Ties" or "wins" on either engine goes to the PM with the full table, and the owner decides on pilot B. "Worse" on both
+engines answers the person who asked: today's way stays.
 
 ## 8. What the builder builds
 
@@ -236,7 +236,7 @@ All of it lives in `cli/evals/dial-skill/`, with tests first, as the kit's rules
 1. The PM approves this design.
 2. The builder builds section 8 and tests it on fake engines. The PM reviews the kit change.
 3. harness-po runs the passes once, reads them once, and sends the counts to the PM.
-4. Pilot B only after a "ties" or "wins" and Ken's separate yes.
+4. Pilot B only after a "ties" or "wins" and the owner's separate yes.
 
 ## Calls made by harness-po on the design review
 
@@ -265,6 +265,13 @@ sections above:
   `stop.ts` is read as text, never imported.
 - Mode 1 and the lead write to one text folder; the table reads them apart. A text folder whose rows mix agents or
   conditions is not counted. A lead rep whose worker never answered is an invalid row, with its workers' spend.
+- `workers/` is shared by every text and every pass: a lead row's workers are those of its own agent and condition,
+  as the fake served them. A text's verdict is printed only when both arms ran the same single pass on the same
+  (task, rep) pairs; otherwise a line says it is not counted (the arms ran different agents or conditions) or not read
+  (they ran different reps, as when one pass stopped at its cap). An unlisted run's harm is not counted, as in the
+  holdouts.
+- In a lead flow summarize writes only the lead block of `narrative.md`, and no status, held-out, close or aggregate
+  table: over a text's rows they would blend the two arms.
 - The kind table carries every column of the totals table, cost included.
 - The scenario ids keep no `lead-` prefix; it stays in the spec files' names and the set's name.
 - The PM's answers of 2026-12-07: quality is counted kind 5 aside (needs reached of 28, `line_ok` plus `ask_ok` of 56),
