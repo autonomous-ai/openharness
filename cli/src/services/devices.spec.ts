@@ -22489,8 +22489,9 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect(await waits(port)).toEqual({ dial_wait_elsewhere_2m_to_10m: 1, dial_value_ring_answered_10m: 1 })
     })
 
-    // Words from the dial that reached an agent outside a pane answer its cards (Diego, 2026-11-30), as the cable session
-    // tells it: the voice's end, then `spoke`.
+    // Words from the dial that reached an agent outside a pane count as the person's prompt to it (Ken, 2026-12-07), as
+    // the cable session tells it: the voice's end, then `spoke`. Its other card goes; its waiting cards stay until it
+    // closes them.
     describe('the dial\'s voice that reached its agent', () => {
       const voice = (agentId: string) => {
         seen.host.voiceEnded!({ outcome: 'sent', agentId, since: Date.now(), spoken: Date.now() })
@@ -22509,7 +22510,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
           port.observed(hook('turn-start'))
           voice(ID)
         }],
-      ])('answers its waiting card, on the dial: %s', async (_, sends) => {
+      ])('leaves its waiting card listed and on the dial, and its agent\'s close of it is answered on the dial: %s', async (_, sends) => {
         vi.useFakeTimers()
         const { port, listener } = withNotices()
         port.observed(hook('session-start'))
@@ -22519,10 +22520,13 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         sends(port)
         await vi.advanceTimersByTimeAsync(0)
         expect(asked()).toHaveLength(1)
-        expect(closed()).toEqual(asked())
-        expect(listed(listener, 'sess-1')).toEqual([])
-        expect(logs).toContain('[device] notice · voice')
+        expect(closed()).toEqual([])
+        expect(listed(listener, 'sess-1')).toHaveLength(1)
+        expect(ends()).toEqual([])
         await vi.advanceTimersByTimeAsync(10_000)
+        done(listener, 'sess-1', listed(listener, 'sess-1')[0])
+        expect(closed()).toEqual(asked())
+        expect(ends()).toEqual(['[device] notice · done'])
         const counts = await counted(port)
         expect(counts.dial_value_ring_answered_10m).toBe(1)
         expect(Object.fromEntries(Object.entries(counts).filter(([name]) => name.startsWith('dial_wait_'))))
@@ -22548,7 +22552,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       ])(
         'closes the other card by voice at its turn\'s start, heard before its send answered, and then finds none: %s', async (text, answered) => {
           const { port, listener } = withNotices()
-          const spoken = vi.spyOn(Notices.prototype, 'spoken')
+          const prompted = vi.spyOn(Notices.prototype, 'prompted')
           port.observed(hook('session-start'))
           await attach(port)
           outsideNotice(listener, text)
@@ -22556,14 +22560,14 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
           expect(listed(listener, 'sess-1')).toEqual([])
           expect(ends()).toEqual(['[device] notice · voice'])
           voice(ID)
-          expect(spoken).toHaveBeenCalledTimes(1)
+          expect(prompted.mock.calls.map(([, by]) => by)).toEqual(['dial', 'dial'])
           expect(ends()).toEqual(['[device] notice · voice'])
-          expect((spoken.mock.contexts[0] as Notices).closes()).toMatchObject({ typed: 0, voice: 1 })
+          expect((prompted.mock.contexts[0] as Notices).closes()).toMatchObject({ typed: 0, voice: 1 })
           // A proceeding card opened no wait.
           expect((await waits(port)).dial_value_ring_answered_10m).toBe(answered)
         })
 
-      it('counts three by voice where it closes three', async () => {
+      it('closes its other card alone, and its waiting cards go by its agent\'s close', async () => {
         vi.useFakeTimers()
         const { port, listener } = withNotices()
         port.observed(hook('session-start'))
@@ -22573,15 +22577,17 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
           await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
         }
         await heardFirst(port)
-        expect(ends()).toEqual(['[device] notice · voice'])
         voice(ID)
-        expect(ends()).toEqual(Array(3).fill('[device] notice · voice'))
+        expect(ends()).toEqual(['[device] notice · voice'])
+        expect(listed(listener, 'sess-1')).toHaveLength(2)
+        expect(listener.noticeDone({ engine: 'claude', sessionId: 'sess-1' }, 'all')).toEqual({ closed: 2 })
         expect(logs.filter((line) => line.startsWith('[device] notices · ')).at(-1))
-          .toMatch(/ · done 0 · typed 0 · voice 3 · clarify 0 · turn 0 · gone 0 · expired 0 · dropped 0$/)
+          .toMatch(/ · done 2 · typed 0 · voice 1 · clarify 0 · turn 0 · gone 0 · expired 0 · dropped 0$/)
       })
 
-      // Held behind the running turn, or steered into it, its words start none: at 10 s they answer the notice alone.
-      it('answers its waiting card, on the dial: queued behind its turn', async () => {
+      // Held behind the running turn, or steered into it, its words start none: at 10 s they answer the notice's wait,
+      // which its agent's close ends.
+      it('leaves its waiting card, and answers its wait on the dial: queued behind its turn', async () => {
         vi.useFakeTimers()
         const { port, listener } = withNotices()
         port.observed(hook('session-start'))
@@ -22590,8 +22596,9 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         outsideNotice(listener, CARD)
         await vi.advanceTimersByTimeAsync(1_000)
         voice(ID)
-        expect(listed(listener, 'sess-1')).toEqual([])
+        expect(listed(listener, 'sess-1')).toHaveLength(1)
         await vi.advanceTimersByTimeAsync(10_000)
+        done(listener, 'sess-1', listed(listener, 'sess-1')[0])
         expect(await counted(port)).toMatchObject({ dial_voice_queued: 1, dial_value_ring_answered_10m: 1, dial_wait_dial_under_30s: 1 })
       })
 
@@ -23195,15 +23202,18 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         })
       })
 
-      // It may answer another of its agent's asks.
-      describe('plain words of the dial, that close every card of their agent', () => {
+      // They count as the person's prompt (Ken, 2026-12-07): its waiting cards stay, prompted, as they may answer another
+      // of its asks, until its agent closes them or they end another way.
+      describe('plain words of the dial, that count as the person\'s prompt', () => {
         it.each(HEARD.flatMap((kind) => [[kind, 'prompted', true], [kind, 'not prompted', false]] as const))(
-          '%s: each waiting one is maybe, the plain one none: %s', async (kind, _, byPerson) => {
+          '%s: they leave each waiting one, prompted, and close the plain one: %s', async (kind, _, byPerson) => {
             const all = await four()
             await rings(all, kind, ASK, LATER, PLAIN)
             if (byPerson) AGENTS[kind].start(all.port)
             seen.host.spoke!(AGENTS[kind].id)
-            expect(open(all, kind)).toEqual([])
+            expect(open(all, kind)).toEqual([ASK, LATER])
+            AGENTS[kind].leave!(all.port)
+            await vi.advanceTimersByTimeAsync(11_000)
             expect(await waiting(all.port)).toEqual(said(kind, { shown: 2, maybe: 2 }))
           })
 
@@ -23216,14 +23226,17 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
           await took
           expect(open(all, 'claude')).toEqual([ASK])
           seen.host.spoke!(ID)
+          expect(open(all, 'claude')).toEqual([ASK])
+          AGENTS.claude.leave!(all.port)
+          await vi.advanceTimersByTimeAsync(11_000)
           expect(await waiting(all.port)).toEqual(said('claude', { shown: 1, maybe: 1 }))
         })
 
-        it('other: cannot tell', async () => {
+        it('other: they leave its cards, which count nothing yet', async () => {
           const all = await four()
           await rings(all, 'other', ASK, LATER)
           seen.host.spoke!(AGENTS.other.id)
-          expect(await waiting(all.port)).toEqual(said('other', { shown: 2, unknown: 2 }))
+          expect(await waiting(all.port)).toEqual(said('other', { shown: 2 }))
         })
 
         it('claude_pane: close nothing, and count nothing', async () => {

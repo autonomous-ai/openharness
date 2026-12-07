@@ -816,46 +816,23 @@ describe('several cards an agent', () => {
     expect(rig.notices.shown('a')).toEqual({ id: cid(2), kind: 'waiting' })
   })
 
-  // Diego, 2026-11-30: the person's words from the dial that reached an agent answer all it asked, its waiting cards too.
-  it('plain voice closes every card of its agent, and no other agent\'s', () => {
+  // Ken, 2026-12-07: the person's words from the dial count as a typed prompt. They undo the close of every card of
+  // 2026-11-30: its waiting cards stay, listed and shown, until its agent closes them, and keep that the person prompted.
+  it('the dial\'s words close the other card of their agent by said, and leave its waiting cards', () => {
     const rig = desk({ hosts: { a: 'ghostty', b: 'ghostty' } })
     say(rig, W(1))
     say(rig, W(2))
     say(rig, P(3))
     say(rig, W(4), 'b')
     clear(rig)
-    rig.notices.spoken('a')
-    expect(rig.ends).toEqual([
-      ['a', cid(1), 'waiting', 'spoken'], ['a', cid(2), 'waiting', 'spoken'], ['a', cid(3), 'proceeding', 'spoken'],
-    ])
-    expect(lines(rig)).toEqual([])
+    rig.notices.prompted(by('a'), 'dial')
+    expect(rig.ends).toEqual([['a', cid(3), 'proceeding', 'said']])
+    expect(lines(rig)).toEqual([W(1), W(2)])
+    expect(rig.notices.shown('a')).toEqual({ id: cid(2), kind: 'waiting' })
+    // Its waiting card shown stays on the dial, held again as it comes up.
+    expect(rig.calls.map(([call, agentId, id]) => [call, agentId, id])).toEqual([['close', 'a', qid(3)], ['hold', 'a', qid(2)]])
+    expect(rig.notices.stored().map(({ line, prompted }) => [line, prompted])).toEqual([[W(1), true], [W(2), true], [W(4), false]])
     expect(lines(rig, 'b')).toEqual([W(4)])
-    expect(rig.state.redraws).toEqual([['a']])
-  })
-
-  // Words sent into a pane are answered ok whatever came of them, and its turn's start does not say who wrote them.
-  it('plain voice closes no card of a Harness agent', () => {
-    const rig = desk({ host: 'harness' })
-    say(rig, W(1))
-    say(rig, P(2))
-    clear(rig)
-    rig.notices.spoken('a')
-    expect(lines(rig)).toEqual([W(1), P(2)])
-    expect(rig.calls).toEqual([])
-    expect(rig.ends).toEqual([])
-  })
-
-  it('plain voice to an agent with no card changes and writes nothing', () => {
-    const rig = desk({ host: 'ghostty' })
-    say(rig, W(1))
-    clear(rig)
-    const { changes } = rig.state
-    rig.notices.spoken('b')
-    expect(lines(rig)).toEqual([W(1)])
-    expect(rig.state.changes).toBe(changes)
-    expect(rig.state.redraws).toEqual([])
-    expect(rig.calls).toEqual([])
-    expect(rig.logs).toEqual([])
   })
 
   // Diego, 2026-11-30: `/clear` or `/new` in a pane keeps the agent and changes its session, so what the session before
@@ -1259,7 +1236,6 @@ describe('closed is told once for each card that goes, with why', () => {
     prompted: [P(1), 'proceeding', {}, (rig) => rig.notices.prompted(by('a'), 'person')],
     said: [P(1), 'proceeding', {}, (rig) => rig.notices.prompted(by('a'), 'dial')],
     turned: [P(1), 'proceeding', { host: 'harness' }, (rig) => rig.notices.prompted(by('a'), 'turn')],
-    spoken: [W(1), 'waiting', {}, (rig) => rig.notices.spoken('a')],
     replied: [W(1), 'waiting', {}, (rig) => { rig.notices.replied(cid(1)) }],
     clarified: [W(1), 'waiting', {}, (rig) => { rig.notices.clarified(cid(1)) }],
     tapped: [W(1), 'waiting', { who: { name: 'api', engine: 'claude', machine: 'Mac mini' } }, (rig) => rig.notices.tapped('a')],
@@ -1288,7 +1264,7 @@ describe('closed is told once for each card that goes, with why', () => {
   })
 
   const REASON: Record<NoticeEnd, NoticeReason> = {
-    done: 'done', prompted: 'typed', said: 'voice', spoken: 'voice', replied: 'voice', clarified: 'clarify',
+    done: 'done', prompted: 'typed', said: 'voice', replied: 'voice', clarified: 'clarify',
     turned: 'turn', gone: 'gone', detached: 'gone', tapped: 'gone', cleared: 'gone', expired: 'expired', sixth: 'dropped', full: 'dropped', replaced: 'dropped',
   }
 
@@ -1308,7 +1284,12 @@ describe('closed is told once for each card that goes, with why', () => {
   it.each(Object.keys(ENDS) as NoticeEnd[])('%s says whether the person answered', (end) => {
     expect(NOTICE_REASON[end]).toBe(REASON[end])
     expect(noticeAnswered(end)).toBe(
-      ['done', 'prompted', 'said', 'turned', 'spoken', 'replied'].includes(end))
+      ['done', 'prompted', 'said', 'turned', 'replied'].includes(end))
+  })
+
+  // Ken, 2026-12-07: no end is left by which the dial's words close a waiting card.
+  it('every end there is is in the table of ends', () => {
+    expect(Object.keys(NOTICE_REASON).sort()).toEqual(Object.keys(REASON).sort())
   })
 
   // Built from local time, so a day is the person's day whatever the zone the test runs in.
@@ -1514,7 +1495,7 @@ describe('closed is told once for each card that goes, with why', () => {
           // What it kept is what each end is told, and comes back after a restart.
           expect(desk({ restored: rig.notices.stored() }).notices.stored().map(({ prompted }) => prompted)).toEqual([true, true])
           rig.notices.replied(cid(1))
-          rig.notices.spoken('a')
+          rig.notices.ended('a')
           expect(rig.gone.slice(1).filter(([, { prompted }]) => !prompted)).toEqual([])
         })
 
