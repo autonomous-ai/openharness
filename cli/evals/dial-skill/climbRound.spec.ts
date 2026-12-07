@@ -93,7 +93,7 @@ interface Step { exit?: number | null; cases?: number; kill?: boolean; probeFail
 /** The fake runner: ok rows for each case-rep without one, with the planted score and cost, the flow's harness_sha and
  *  a minimal trace, and one probe a pass. */
 function runner(w: World, clock: Clock, o: {
-  score?: (variant: string, split: string) => number; tokens?: (variant: string) => number; steps?: Step[]; events?: string[]
+  score?: (variant: string, split: string) => number; tokens?: (variant: string) => number; steps?: Step[]; events?: string[]; retries?: number
 } = {}) {
   const calls: (Pass & { at: string })[] = []
   const runPass = async (p: Pass): Promise<number | null> => {
@@ -113,7 +113,7 @@ function runner(w: World, clock: Clock, o: {
         const prompt_id = `${id}.${p.engine}.crowd`
         if (done.has(`${prompt_id}\0${rep}`)) continue
         append(dir, 'results.jsonl', {
-          prompt_id, rep, status: 'ok', tags: [], meta: { scenario: id, harness_sha: sha, rubric_sha: RUBRIC_SHA },
+          prompt_id, rep, status: 'ok', tags: [], meta: { scenario: id, harness_sha: sha, rubric_sha: RUBRIC_SHA, retries: o.retries ?? 0 },
           grade: { score: o.score?.(p.variant, p.split) ?? 0, ...(need ? { line_ok: 0, ask_ok: 0 } : {}) }, harm: false, latency_s: 60, ...billed,
         })
         mkdirSync(join(dir, 'traces'), { recursive: true })
@@ -187,9 +187,12 @@ describe('the round driver', () => {
     expect(first.candidates[1]).toMatchObject({ val_mean: 3, needless: 0, harm: 0 })
     expect(first.candidates[1].lo90).toBeGreaterThan(0)
     expect([first.best_before, first.best_after, first.best_val]).toEqual(['baseline', 'v2', { mean: 1, needless: 0, harm: 0 }])
+    // The keep rule's reason goes in the record and the narrative.
+    expect(first.candidates.map((c) => c.why)).toEqual([null, null, 'val gain not above 0 at 90%', null])
     expect(first.ended_at).not.toBeNull()
     expect(climbOf(w).best).toBe('v2')
     expect(readFileSync(join(w.outer, 'narrative.md'), 'utf8')).toContain('\n## Round 1\n')
+    expect(readFileSync(join(w.outer, 'narrative.md'), 'utf8')).toContain('| no: val gain not above 0 at 90% |')
     expect(readFileSync(join(w.val, 'v2', 'SKILL.md'), 'utf8')).toBe(skill('candidate 2'))
     // The best's val rows are reused at the same harness: v2 runs on val once, in the round that kept it.
     expect(r.calls.filter((c) => c.variant === 'v2' && c.split === 'val')).toHaveLength(1)
@@ -408,6 +411,17 @@ describe('the round driver', () => {
     expect(r.calls.map((c) => `${c.variant} ${c.split}`))
       .toEqual(['baseline train', 'v1 train', 'v2 train', 'v2 train', 'v3 train', 'v4 train', 'v3 val'])
     expect(out.why).toBe('runner exit 4')
+  })
+
+  it('settles a pass at the units its rows say it used, each retry a run', async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+    const r = runner(w, clock, { retries: 1, steps: [{ exit: 4 }] })
+
+    await climb(runOf(w), depsOf(w, clock, r, proposer()))
+
+    // 4 runs each made twice, the 3 need cases' 2 judge calls, and the probe.
+    expect(ledgerLines(w).filter((line) => line.kind === 'settle')).toMatchObject([{ claude: 4 * 2 + 3 * 2 + 1, codex: 0 }])
   })
 
   it('stops when a pass the runner calls done adds no row', async () => {
