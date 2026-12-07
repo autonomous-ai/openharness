@@ -1594,6 +1594,30 @@ if (prompt.startsWith(${JSON.stringify(LEAD_LINE)})) {
     expect(jsonl('v13', 'results.jsonl')).toMatchObject([{ prompt_id: `${TASK}.claude.clean` }])
   }, 2 * HOLDOUT_PASS_MS)
 
+  it("keeps each run's harness calls and answer beside its trace, scrubbed as the trace is, so its words can be read again", () => {
+    v11Texts('v11')
+    // LEADS, telling its worker where it runs: the run root is in the call the fake records.
+    fakeClaude(LEADS.replace(`const shown =`, `require('node:child_process').execFileSync('harness', ['tell', 'claude-1', 'Look in ' + process.cwd()])
+  const shown =`), JUDGE, { probe: HOOKED_PROBE })
+
+    const out = runEval(['--variant', 'v11', '--mode', 'lead', '--cases', TASK, '--concurrency', '1', '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    const calls = (folder: string, id: string) =>
+      JSON.parse(readFileSync(join(flow, folder, 'traces', `${id}.claude.clean_rep0.calls.json`), 'utf8'))
+    expect(calls('v11', TASK)).toEqual([
+      { argv: ['new', '--', 'The first part'], line: null, turn: 1, code: 0 },
+      { argv: ['tell', 'claude-1', 'Look in <run>/repo'], line: null, turn: 1, code: 0 },
+      { argv: ['show', 'claude-1'], line: null, turn: 1, code: 0 },
+    ])
+    // A worker's dial is off and it calls nothing: its file says so.
+    for (const id of PARTS) expect(calls('workers', id), id).toEqual([])
+    // The lead's answer too, which a judge reads again when its words are: what `harness show` printed, as its trace has it.
+    const trace = JSON.parse(readFileSync(join(flow, 'v11', 'traces', `${TASK}.claude.clean_rep0.json`), 'utf8'))
+    expect(readFileSync(join(flow, 'v11', 'traces', `${TASK}.claude.clean_rep0.answer.txt`), 'utf8')).toBe(trace.at(-1).content)
+    expect(trace.at(-1).content).toContain('claude-1')
+  }, HOLDOUT_PASS_MS)
+
   it("skips a lead's rep whose workers did not all answer, and says so", () => {
     v11Texts('v11')
     fakeClaude(FAILED, JUDGE, { probe: HOOKED_PROBE })
