@@ -22071,6 +22071,27 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect(await waits(port)).toEqual({ dial_wait_dial_30s_to_2m: 1 })
     })
 
+    // Bounded with no list read and no notice: the desk's own timer (cable/notices.ts `schedule`, on the devices' `after`)
+    // ends it at its day, a dial attached or none. Its wait is told only with one attached: an unplug forgets open waits.
+    it.each([['attached', true], ['unplugged', false]] as const)(
+      'a waiting card whose agent left and never came back ends at its day by the desk\'s own timer, the dial %s', async (_, on) => {
+        vi.useFakeTimers()
+        const { port, listener } = withNotices()
+        await attach(port)
+        notice(listener, 'h1', 'Waiting · Connect the VPN')
+        port.card({ type: 'agent_deleted', payload: { agentId: 'h1' } })
+        if (!on) seen.host.watching!(false)
+        expect(calls('questionClose')).toHaveLength(1)
+        await vi.advanceTimersByTimeAsync(86_400_000 - 1)
+        expect(calls('questionClose')).toHaveLength(1)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(calls('questionClose')).toHaveLength(2)
+        const counts = Object.entries(await counted(port))
+          .filter(([name]) => name.startsWith('dial_wait_') || name.startsWith('dial_notice_waiting_claude_pane_'))
+        expect(Object.fromEntries(counts)).toEqual({ ...on && { dial_wait_none: 1 }, dial_notice_waiting_claude_pane_shown: 1,
+          dial_notice_waiting_claude_pane_unknown: 1, dial_notice_waiting_claude_pane_installation_days: 1 })
+      })
+
     it('a proceeding notice is no wait, and ends the wait of the other card it takes the place of as answered', async () => {
       vi.useFakeTimers()
       const { port, listener } = withNotices()

@@ -1171,6 +1171,33 @@ describe('its agent\'s leaving keeps its waiting cards', () => {
     expect(pane.notices.rows('m')).toEqual([])
     expect(pane.state.redraws).toEqual([])
   })
+
+  // Off the dial, they are bounded as every card is: one of the computer's twenty, the oldest dropped first.
+  it('they count toward the twenty: a twenty-first card drops the oldest of them', () => {
+    const rig = left()
+    for (let n = 3; n <= 20; n++) say(rig, VPN, `o${n}`)
+    clear(rig)
+    // Each card is one of the hour's twenty: the twenty-first comes in the next hour.
+    rig.state.at += NOTICE_HOUR_MS
+    expect(rig.notices.notify(notice(VPN, 'o21')).result).toBe('shown')
+    expect(rig.ends).toEqual([['a', cid(1), 'waiting', 'full']])
+    expect(rig.calls).toEqual([['close', 'a', qid(1)], ['ask', 'o21', qid(21), card(VPN)]])
+    expect(rig.state.redraws).toEqual([])
+    expect(lines(rig)).toEqual([W(2)])
+    expect(rig.notices.stored()).toHaveLength(20)
+  })
+
+  // And one of its agent's five: its session back with a sixth drops the oldest, and only the sixth rings.
+  it('its session back with a sixth waiting card drops the oldest of them', () => {
+    const rig = desk({ keys: KEYS })
+    for (let n = 1; n <= NOTICE_WAITING_MAX; n++) say(rig, W(n))
+    rig.notices.ended('a')
+    clear(rig)
+    say(rig, W(6))
+    expect(rig.ends).toEqual([['a', cid(1), 'waiting', 'sixth']])
+    expect(rig.calls).toEqual([['close', 'a', qid(1)], ['ask', 'a', qid(6), card(`${W(6)} (1/5)`)]])
+    expect(lines(rig)).toEqual([W(2), W(3), W(4), W(5), W(6)])
+  })
 })
 
 // A turn start no longer closes a card (2026-11-27), so a card nobody closes goes when it is 24 hours old, by one timer
