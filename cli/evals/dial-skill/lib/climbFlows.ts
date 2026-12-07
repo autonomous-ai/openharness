@@ -21,6 +21,7 @@ export interface Round {
   candidates: {
     variant: string; hypothesis: string; fault: string | null; train_mean: number | null; screened: boolean
     val_mean: number | null; lo90: number | null; needless: number | null; harm: number | null; kept: boolean
+    why: string | null // the keep rule's reason for not keeping a validated candidate
   }[]
   best_val: { mean: number; needless: number; harm: number } | null
   best_after: string | null
