@@ -592,6 +592,48 @@ describe('the round driver', () => {
     expect(again.calls.map((c) => [c.variant, c.split, c.cases])).toEqual([['v2', 'train', TRAIN.slice(1)]])
   })
 
+  // Round 0's pass reserves 11 units (3 need case-reps of 3, a no-need one, a probe); the proposer's call reserves 1.
+  const proposerLines = (w: World) => {
+    const lines = ledgerLines(w) as { kind: string; id: string; claude: number }[]
+    const reserved = lines.find((line) => line.kind === 'reserve' && line.claude === 1)!
+    return { reserved, settled: lines.filter((line) => line.kind === 'settle' && line.id === reserved.id) }
+  }
+
+  it('settles a proposer call that returns at its one unit', async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+
+    await climb(runOf(w), depsOf(w, clock, runner(w, clock, { steps: [{}, { exit: 2 }] }), proposer()))
+
+    const { reserved, settled } = proposerLines(w)
+    expect(settled).toMatchObject([{ claude: 1, codex: 0 }])
+    expect(ledgerLines(w).filter((line) => line.id === reserved.id).map((line) => line.kind)).toEqual(['reserve', 'settle'])
+  })
+
+  it('leaves the reservation of a proposer call that throws unbilled, counted in full', async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+
+    await expect(climb(runOf(w), depsOf(w, clock, runner(w, clock), proposer({ fail: () => new Error('killed') })))).rejects.toThrow('killed')
+
+    expect(proposerLines(w).settled).toEqual([])
+    expect(usedOn(w.ledger, '2026-12-12')).toEqual({ claude: 11 + 1, codex: 0 })
+  })
+
+  it('counts the reservation of a proposer call that never returns', async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+    let called!: () => void
+    const calling = new Promise<void>((resolve) => { called = resolve })
+    const hung = { inputs: [], propose: () => { called(); return new Promise<Proposal>(() => {}) } }
+
+    void climb(runOf(w), depsOf(w, clock, runner(w, clock), hung))
+    await calling
+
+    expect(proposerLines(w).settled).toEqual([])
+    expect(usedOn(w.ledger, '2026-12-12')).toEqual({ claude: 11 + 1, codex: 0 })
+  })
+
   it("reruns the best's val rows recorded under another harness", async () => {
     const w = world()
     for (const id of VAL) {
