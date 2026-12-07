@@ -138,6 +138,21 @@ export class ProSimDial implements TierADial {
     return this.fault === undefined ? [] : [{ step: this.fault, stderr: this.stderr }]
   }
 
+  /**
+   * The Pro's start (docs/plans/2026-12-07-pro-app-eval-design.md, "Tier A, Pro"): its Home lists the apps once the
+   * devices send the first `apps` frame, and only an app with agents has a card to pick (POD_A_PICK_APP), so a page empty
+   * at start leaves the Pro on Home. Otherwise the person picks it, and its room opens once the devices send its ring.
+   * Each wait is bounded by `withinMs` of virtual time.
+   */
+  async openRoom(page: string, withinMs: number): Promise<void> {
+    const apps = (): Record<string, unknown> | undefined => this.frames.find((f) => f.message.t === 'apps')?.message
+    await this.opts.settle(withinMs, () => apps() !== undefined)
+    const listed = apps()?.apps as Array<{ id: string; count: number }> | undefined
+    if (!listed?.some((app) => app.id === page && app.count > 0)) return
+    await this.pick(page)
+    await this.opts.settle(withinMs, () => this.faces.at(-1)?.page === page)
+  }
+
   /** As the person picks an app: Home, the Apps pill, one swipe at a time to the app's card, then a tap on it
    *  (ph_overview.c). The room opens once the daemon sends the app's ring. */
   async pick(app: string): Promise<void> {

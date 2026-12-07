@@ -96,8 +96,8 @@ export class TierADriver implements EvalDriver {
     const page = PAGE[front === 'other' ? scenario.app : front]
     // The person picks the app's page. While no session of it is listed the devices keep the ring they show, and the app
     // in front decides it once one is.
-    if (this.device === 'round') world.dial.pick(page)
-    else await this.openRoom(world, page)
+    if (world.dial instanceof ProSimDial) await world.dial.openRoom(page, START_WITHIN_MS)
+    else world.dial.pick(page)
     await world.quiet()
     world.origin = Date.now()
   }
@@ -157,20 +157,6 @@ export class TierADriver implements EvalDriver {
       vi.unstubAllEnvs()
       world?.remove()
     }
-  }
-
-  /**
-   * The Pro's start (docs/plans/2026-12-07-pro-app-eval-design.md, "Tier A, Pro"): its Home lists the apps once the
-   * devices send the first `apps` frame, and only an app with agents has a card to pick (POD_A_PICK_APP), so a page empty
-   * at start leaves the Pro on Home. Otherwise the person picks it, and its room opens once the devices send its ring.
-   */
-  private async openRoom(world: World, page: string): Promise<void> {
-    const apps = (): Record<string, unknown> | undefined => world.dial.frames.find((f) => f.message.t === 'apps')?.message
-    await this.settle(START_WITHIN_MS, () => apps() !== undefined)
-    const listed = apps()?.apps as Array<{ id: string; count: number }> | undefined
-    if (!listed?.some((app) => app.id === page && app.count > 0)) return
-    await world.dial.pick(page)
-    await this.settle(START_WITHIN_MS, () => world.dial.faces.at(-1)?.page === page)
   }
 
   /**
