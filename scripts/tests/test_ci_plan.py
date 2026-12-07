@@ -183,6 +183,7 @@ def max_build_reads(root):
     for script in ("test/run.sh", "test/golden.sh"):
         text = (fw / script).read_text().replace("\\\n", " ")
         # An array set over several lines (run.sh's voice_inc) names the include folders of the command that expands it.
+        # The match ends at the first `)`, so an array must not hold one.
         arrays = {name: words.replace("\n", " ") for name, words in re.findall(r"(?m)^(\w+)=\(([^)]*)\)", text)}
         text = re.sub(r"\$\{(\w+)\[@\]\}", lambda found: arrays.get(found[1], found[0]), text)
         commands += [(line, {"$pro": pro, "$fw": fw, "$here": fw / "test"}) for line in text.splitlines()]

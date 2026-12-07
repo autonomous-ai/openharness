@@ -179,7 +179,7 @@ Not run yet. Each item: not measured yet.
   `resync` with its time; the `alive` heap and PSRAM lows.
 - The glass: the Overview three to a page, the app column, rails, chips and pets as v5, the working clock ticking,
   a swipe to `max: page 2/<n>`, and No agents yet with the agents closed.
-- A tap: `max: open sent`, and the agent comes to the front on the Mac; then `max: stack touch=<B> render=<B>`.
+- A tap: `max: open sent`, and the agent comes to the front on the Mac.
 - Unplug and replug: Not connected, then the Overview again within a few seconds.
 - Desktop: listed as Harness Max, Brightness alone, and a move logs `backlight <level>`.
 
