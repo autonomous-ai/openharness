@@ -123,6 +123,7 @@ import { claudeProjectsRoots, codexHomeRoots, movedEngineHomes } from '../lib/en
 import { harnessDevicesRequest } from '../lib/harnessDevices.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import { pidAlive } from '../lib/processProof.js'
+import { maskSecrets } from '../lib/secretMask.js'
 import { ptyHostBinary } from '../lib/ptyHost/launch.js'
 import { OpenSessions, SessionRows } from '../lib/sessionSearch/external.js'
 import { externalProviders } from '../lib/sessionSearch/externals/index.js'
@@ -3713,11 +3714,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   /** Its row, by its first question's words, or by those its frame has when it has none (cable/questionInbox.ts). None for a
    *  cloud agent, which has no pane here (P22). Told by its id, which the core gives to nothing else (lib/cloudAgents.ts
-   *  `cloudHarnessIn`): the list that names its engine may come after its question, as the dial attaches. */
+   *  `cloudHarnessIn`): the list that names its engine may come after its question, as the dial attaches. Its words are
+   *  masked as the inbox masks the question's, so the row and the question read the same. */
   const paneAsked = (agentId: string, requestId: string, questions: unknown): void => {
     if (agentId.startsWith('cloud_')) return
     const q = (questions as Array<{ q?: unknown } | null>)[0]?.q
-    needs.pane(agentId, requestId, noticeSummary(typeof q === 'string' ? q : '') || 'Needs your answer')
+    needs.pane(agentId, requestId, noticeSummary(typeof q === 'string' ? maskSecrets(q).text : '') || 'Needs your answer')
     needsChanged()
   }
   /** A card bound for the devices, translated once for the cable. */

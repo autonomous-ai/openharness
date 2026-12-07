@@ -26,6 +26,11 @@ const PLAN_LINE = (() => {
 })()
 const ROLLOUT = 'rollout-2026-11-26T14-59-40-019abc00-0000-7000-8000-000000000001.jsonl'
 const SECRET = 'sk-live-0123456789'
+/** Fake keys, joined at run time: GitHub's push protection refuses a token-shaped literal on one line. */
+const fake = (...parts: string[]) => parts.join('')
+const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+const LONG_KEY = fake('sk-', 'F4keKey0'.repeat(5))
+const KEY_QUESTION = { id: 'q1', header: 'Key', question: `Rotate ${KEY} now?`, options: [{ label: 'Yes', description: 'Now' }] }
 
 const roots: string[] = []
 afterEach(() => {
@@ -99,6 +104,21 @@ describe('codexAskedSummary', () => {
     expect(codexAskedSummary(tool, input)).toBe(summary)
   })
 
+  it.each([
+    ['a Bearer token', 'Bash', { command: 'curl -H "Authorization: Bearer F4keT0kenF4keT0ken" https://api.example.dev/v1' },
+      'curl -H "Authorization: Bearer [secret]" https://api.example.dev/v1'],
+    ['an exported key', 'Bash', { command: `export OPENAI_API_KEY=${KEY} && npm test` }, 'export OPENAI_API_KEY=[secret] && npm test'],
+    ['a question', 'request_user_input', { questions: [KEY_QUESTION] }, 'Rotate [secret] now?'],
+  ])('masks a key in %s', (_case, tool, input, summary) => {
+    expect(codexAskedSummary(tool, input)).toBe(summary)
+  })
+
+  // The key spans bytes 185 to 228: cut first, a piece of it would be sent.
+  it('masks a key the 200-byte cut would split, whole', () => {
+    expect(codexAskedSummary('request_user_input', { questions: [{ question: `Use ${'a'.repeat(180)} ${LONG_KEY}` }] }))
+      .toBe(`Use ${'a'.repeat(180)} [secret]`)
+  })
+
   it('cuts 300 bytes of multi-byte text to at most 200 on a character', () => {
     expect(codexAskedSummary('request_user_input', { questions: [{ question: '日'.repeat(100) }] })).toBe('日'.repeat(66))
   })
@@ -119,6 +139,13 @@ describe('runCodexAsked', () => {
     const { home, transcript } = codexHome([PLAN_LINE])
     expect(await posted(home, hookInput(transcript, QUESTION)))
       .toStrictEqual([{ ...BODY, tool: 'request_user_input', summary: 'Which color?' }])
+  })
+
+  it('posts a Plan-mode question holding a key with [secret], never the key', async () => {
+    const { home, transcript } = codexHome([PLAN_LINE])
+    const bodies = await posted(home, hookInput(transcript, { ...QUESTION, tool_input: { questions: [KEY_QUESTION] } }))
+    expect(bodies).toStrictEqual([{ ...BODY, tool: 'request_user_input', summary: 'Rotate [secret] now?' }])
+    expect(JSON.stringify(bodies)).not.toContain(KEY)
   })
 
   it('posts nothing for a turn its automatic review approves', async () => {

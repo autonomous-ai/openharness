@@ -23,6 +23,7 @@ import { fetchRelease, loadImage, shouldOffer, type FirmwareRelease } from './fw
 import { routeVoiceTask, type RouterAgent, type RouterContinuity } from '../lib/voiceRouter.js'
 import { env } from '../config/env.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
+import { maskSecrets } from '../lib/secretMask.js'
 import { FleetRouter } from '../services/fleetRouter.js'
 import type { ForkResult } from '../core/api.js'
 import type { FleetRouting } from '../services/fleet.js'
@@ -1002,7 +1003,10 @@ export class DaemonCableHost implements CableHost {
   private unread: UnreadNotification[] = []
 
   setUnread(items: UnreadNotification[]): void {
-    this.unread = items
+    // A question's row carries its words as the window has them, a pane question's as the agent asked it, and the dial's
+    // drawer shows it for that question: masked whole here, before the drawer cuts it, as the inbox masks the question
+    // (questionInbox.ts), so a key in it never reaches the dial and the row and the question read the same.
+    this.unread = items.map((item) => item.text ? { ...item, text: maskSecrets(item.text).text } : item)
   }
 
   /** What is unread, the devices' own questions first: a drawer carries one row an agent, the first the dial is sent. A

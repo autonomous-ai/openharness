@@ -727,6 +727,32 @@ describe('a dial plugged in beside one already attached', () => {
       expect(questions(f.ports[0])).toEqual(['a q1'])
     } finally { await f.fleet.stop() }
   })
+
+  it('is handed a pane question holding a key: no frame to it holds the key, and its answer goes back in the original words', async () => {
+    // Fake secrets are joined at run time, so no line of source holds a whole token for a secret scanner to flag.
+    const fake = (...parts: string[]) => parts.join('')
+    const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+    const Q = [{ key: `k ${KEY}`, q: `Use ${KEY}?`, options: [`use ${KEY}`, 'skip'], multi: false }]
+    const f = await firstAlone()
+    // The fleet's host proxy reads it at each call.
+    const answerReviewed = vi.fn<NonNullable<CableHost['answerReviewed']>>(async () => ({ ok: true as const }))
+    f.host.answerReviewed = answerReviewed
+    try {
+      await f.fleet.question('a', 'q1', Q)
+      await plugSecond(f)
+      const second = f.ports[1]
+      await vi.waitFor(() => expect(questions(second)).toEqual(['a q1']))
+      second.say({ t: 'question.read', agentId: 'a', requestId: 'read-1' })
+      await vi.waitFor(() => expect(second.sent.some(m => m.t === 'question.state')).toBe(true))
+      const { token } = second.sent.find(m => m.t === 'question.state')!
+      second.say({ t: 'answer.reviewed', agentId: 'a', requestId: 'send-1', token, choices: [1] })
+      await vi.waitFor(() => expect(second.sent.some(m => m.t === 'answer.receipt')).toBe(true))
+      expect(second.sent.find(m => m.t === 'answer.receipt')).toMatchObject({ ok: true })
+      expect(answerReviewed).toHaveBeenCalledWith(expect.objectContaining({
+        questions: Q, selections: { [`k ${KEY}`]: [`use ${KEY}`] } }))
+      expect(JSON.stringify(second.sent)).not.toContain(KEY)
+    } finally { await f.fleet.stop() }
+  })
 })
 
 describe('a board that is not a dial', () => {

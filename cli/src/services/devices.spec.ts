@@ -11633,6 +11633,27 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       })
     })
 
+    it('a pane question holding a key: its row, its Needs item and its frame read the same masked words', async () => {
+      // Joined at run time: GitHub's push protection rejects a token-shaped literal.
+      const fake = (...parts: string[]) => parts.join('')
+      const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+      const { port } = devices({ core: bound() })
+      port.swarms(null)
+      await plugged([ROUND, NEEDS], async (dials) => {
+        const [, needs] = dials
+        await vi.advanceTimersByTimeAsync(PANE_SETTLE_MS)
+        port.card(question('r1', [{ key: 'k', q: `Use ${KEY}?`, options: ['Yes', 'No'] }]))
+        await vi.advanceTimersByTimeAsync(0)
+        expect(rows().map(({ text }) => text)).toEqual(['Use [secret]?'])
+        for (const dial of dials) {
+          expect(framed(dial, 'question').map(({ questions }) => (questions as Array<{ q: string }>).map(({ q }) => q)))
+            .toEqual([['Use [secret]?']])
+          expect(JSON.stringify(dial.heard)).not.toContain(KEY)
+        }
+        expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining({ agentId: 'h1', kind: 'pane', text: 'Use [secret]?' })])
+      })
+    })
+
     it.each<[string, (port: DevicesPort) => void, string[]]>([
       ['goes as it closes', (port) => port.card(closed()), []],
       ['goes as another takes its place', (port) => port.card(question('r2', [{ key: 'db', q: 'Which database?', options: ['A', 'B'] }])), ['Which database?']],

@@ -295,9 +295,11 @@ export class CableFleet {
         // Mid-greeting: the session only takes them in here, and asks each once as its greeting's push ends.
         const failed = (error: unknown) => this.host.log(`cable: ${serialPortName(port.path)} open questions: ${errorKind(error)} [usb ${id}]`)
         // One its sibling holds rang before the devices restarted: held here too, never asked.
+        // Handed the words the agent asked, not the masked ones: this dial's inbox masks them again for its frames,
+        // and its answer must go back in the asked words for the pane to match it.
         for (const open of sibling.session.owedQuestions()) (open.held
-          ? entry.session.hold(open.agentId, open.id, open.questions)
-          : entry.session.question(open.agentId, open.id, open.questions)).catch(failed)
+          ? entry.session.hold(open.agentId, open.id, open.original)
+          : entry.session.question(open.agentId, open.id, open.original)).catch(failed)
         // Under way still when both came back together; long landed, it holds the greeting for nothing.
         return this.attachReads
       }
