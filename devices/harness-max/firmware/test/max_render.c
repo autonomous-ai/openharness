@@ -33,7 +33,9 @@ int main(int argc, char **argv)
                                 (unsigned char)((v & 31) * 255 / 31)};
         fwrite(rgb, 1, 3, f);
     }
-    fclose(f);
+    // A short write (full disk, size limit) must fail the golden, not hash a cut image.
+    const int write_failed = ferror(f);
+    if (fclose(f) != 0 || write_failed) { perror(argv[2]); return 1; }
     printf("%s: %d runs\n", argv[1], s.count);
     return 0;
 }
