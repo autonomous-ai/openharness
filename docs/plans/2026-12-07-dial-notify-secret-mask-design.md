@@ -78,6 +78,9 @@ So each producer masks its own text before its own cut. The producers that put a
      asked.
    - The pane question's Needs row (`services/devices.ts` `paneAsked`, `needs.pane(…, noticeSummary(q))`) is built from
      the masked first question, so the row and the question read the same.
+   - The window's unread row of a pane question (desktop `app_unread`) carries that question's own words, and the
+     drawer shows it in place of the inbox's row: masked whole as it arrives (`cable/cableHost.ts` `setUnread`), before
+     the drawer cuts it. The devices' own rows (`noticeRows`) are not masked again.
    - Only pane questions are masked in `set`. A notice card (its id `SHOWN_ONLY_PREFIX`) was masked by
      `harness device notify` before it was cut; masking its cut line again could change it and leave its drawer row
      (`cable/notices.ts`) and its question apart.
