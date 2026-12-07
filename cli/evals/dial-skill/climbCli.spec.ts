@@ -17,11 +17,12 @@ afterEach(() => {
 })
 
 /** A climb flow in the temp folder, its val flow inside it, as init lays them out. */
-function climbFlow(o: { engine?: 'claude' | 'codex'; climb?: boolean; stopped?: { at: string; why: string } } = {}): string {
+function climbFlow(o: { engine?: 'claude' | 'codex'; climb?: boolean; stopped?: { at: string; why: string }; resume_hours?: number } = {}): string {
   const flow = join(tmp, 'flow')
   const val = join(flow, 'val')
   mkdirSync(val, { recursive: true })
-  const climb = { val: relative(cliDir, val), seed: 'seed', best: 'baseline', rounds: [], stopped: o.stopped ?? null, paused_until: null }
+  const settings = o.resume_hours === undefined ? {} : { resume_hours: o.resume_hours }
+  const climb = { val: relative(cliDir, val), seed: 'seed', ...settings, best: 'baseline', rounds: [], stopped: o.stopped ?? null, paused_until: null }
   writeFileSync(join(flow, '_state.json'), JSON.stringify({
     engine: o.engine ?? 'claude', train_ids: [], val_ids: [], test_ids: [], ...(o.climb === false ? {} : { climb }),
   }))
@@ -54,6 +55,15 @@ describe('climb.mjs run', () => {
     expect(none.stderr).toContain('--codex-home')
     expect(homeOnly.status).toBe(2)
     expect(homeOnly.stderr).toContain('--codex-auth')
+  })
+
+  it('refuses a resume_hours under 1 before anything runs', () => {
+    const flow = climbFlow({ resume_hours: 0 })
+
+    const out = run('--flow', flow)
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain('climb.resume_hours must be a number of hours, at least 1')
   })
 
   it('refuses while another climb holds the lock', () => {

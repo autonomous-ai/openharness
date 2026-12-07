@@ -6,17 +6,17 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AUDIT_JUDGES, auditStands, verdictFile } from './lib/audit.js'
 import { runAudit } from './lib/auditRun.js'
-import type { Clock } from './lib/climbClock.js'
+import type { Clock, RunWindow } from './lib/climbClock.js'
 import { reserve, usedOn } from './lib/climbLedger.js'
 import { claudeJudge, RUBRIC_SHA } from './lib/judge.js'
 import type { Turn } from './lib/parse.js'
 import type { Scenario } from './lib/scenarios.js'
 
-// Monday 7 December 2026: 20:00 and 10:00 Vietnam time, and Tuesday 02:00.
+// Monday 7 December 2026: 20:00, 20:30, 21:00 and 10:00 Vietnam time.
 const MON_2000 = new Date('2026-12-07T13:00:00.000Z')
+const MON_2030 = new Date('2026-12-07T13:30:00.000Z')
+const MON_2100 = '2026-12-07T14:00:00.000Z'
 const MON_1000 = new Date('2026-12-07T03:00:00.000Z')
-const TUE_0200 = new Date('2026-12-07T19:00:00.000Z')
-const TUE_1800 = '2026-12-08T11:00:00.000Z'
 const DAY = '2026-12-07'
 // A full audit: 150 items, each judged by both judges.
 const FULL = 300
@@ -92,13 +92,17 @@ function round0(flipClaude = false) {
 
 const clockAt = (t: Date): Clock => ({ now: () => t, sleepUntil: async () => {} })
 
-/** Runs the audit over round 0's rows with the real claudeJudge on the fake bin, on a clock that records each wait. */
-async function audit(o: { at?: Date; capUsd?: number; env?: Record<string, string> } = {}) {
+/** Runs the audit over round 0's rows with the real claudeJudge on the fake bin, on a clock that records each wait, in
+ *  the night window and an hour's wait after a limit unless told otherwise. */
+async function audit(o: { at?: Date; capUsd?: number; env?: Record<string, string>; window?: RunWindow; resumeHours?: number } = {}) {
   const lines: string[] = []
   const judged: [string, object][] = []
   const slept: Date[] = []
   const { exit } = await runAudit(
-    { evalDir: tmp, rows: ['flow-climb/baseline', 'flow-codex-climb/baseline'], capUsd: o.capUsd ?? 10, scenarios: SCENARIOS },
+    {
+      evalDir: tmp, rows: ['flow-climb/baseline', 'flow-codex-climb/baseline'], capUsd: o.capUsd ?? 10, scenarios: SCENARIOS,
+      window: o.window ?? 'night', resumeHours: o.resumeHours ?? 1,
+    },
     {
       clock: { now: () => o.at ?? MON_2000, sleepUntil: async (at) => { slept.push(at) } },
       judgeOf: (model, rubrics) => {
@@ -248,7 +252,7 @@ describe('runAudit', () => {
   it('builds its judges before it draws the sample', async () => {
     round0()
     const run = runAudit(
-      { evalDir: tmp, rows: ['flow-climb/baseline', 'flow-codex-climb/baseline'], capUsd: 10, scenarios: SCENARIOS },
+      { evalDir: tmp, rows: ['flow-climb/baseline', 'flow-codex-climb/baseline'], capUsd: 10, scenarios: SCENARIOS, window: 'any', resumeHours: 1 },
       // As sessionEnv() throws with no CLAUDE_CONFIG_DIR.
       { clock: clockAt(MON_2000), judgeOf: () => { throw new Error('CLAUDE_CONFIG_DIR is not set') }, ledgerFile: join(tmp, 'ledger.jsonl'), log: () => {} },
     )
@@ -257,12 +261,14 @@ describe('runAudit', () => {
     expect(existsSync(auditFile('state.json'))).toBe(false)
   })
 
-  it('stops outside the window, at the day cap and at the spend cap', async () => {
+  it('stops outside the night window, at the day cap and at the spend cap', async () => {
     round0()
 
     const outside = await audit({ at: MON_1000 })
     expect(outside.exit).toBe(2)
     expect(outside.lines.join('\n')).toContain('2026-12-07T11:00:00.000Z')
+    // In the window any, 10:00 on a weekday is in it: the run goes on to the spend cap.
+    expect((await audit({ at: MON_1000, window: 'any', capUsd: 0.06 })).exit).toBe(4)
 
     const broke = await audit({ capUsd: 0.06 })
     expect(broke.exit).toBe(4)
@@ -276,7 +282,7 @@ describe('runAudit', () => {
     expect(usedOn(join(tmp, 'ledger.jsonl'), DAY).claude).toBe(600)
   })
 
-  it('stops at an account limit with exit 3, and refuses to run before the first window 12 hours on', async () => {
+  it('stops at an account limit with exit 3, and refuses to run for resume_hours after', async () => {
     round0()
 
     const limited = await audit({ env: { FAKE_LIMIT: '1' } })
@@ -284,13 +290,18 @@ describe('runAudit', () => {
     expect(limited.exit).toBe(3)
     expect(callsMade()).toHaveLength(1)
     expect(usedOn(join(tmp, 'ledger.jsonl'), DAY).claude).toBe(1)
-    expect(JSON.parse(readFileSync(auditFile('state.json'), 'utf8')).paused_until).toBe(TUE_1800)
+    expect(JSON.parse(readFileSync(auditFile('state.json'), 'utf8')).paused_until).toBe(MON_2100)
 
-    const early = await audit({ at: TUE_0200 })
+    const early = await audit({ at: MON_2030 })
 
     expect(early.exit).toBe(2)
-    expect(early.lines.join('\n')).toContain(TUE_1800)
+    expect(early.lines.join('\n')).toContain(MON_2100)
     expect(callsMade()).toHaveLength(1)
+
+    // Limited again once the wait is over, it waits again.
+    const again = await audit({ at: new Date(MON_2100), env: { FAKE_LIMIT: '1' }, resumeHours: 3 })
+    expect(again.exit).toBe(3)
+    expect(JSON.parse(readFileSync(auditFile('state.json'), 'utf8')).paused_until).toBe('2026-12-07T17:00:00.000Z')
   })
 
   it('asks an overloaded judge again after a backoff, each call a unit of the day', async () => {

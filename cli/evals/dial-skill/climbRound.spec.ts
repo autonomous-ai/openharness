@@ -30,6 +30,8 @@ const usdOf = (tokens: number) => (tokens * 20) / 1e6 // Opus output tokens
 const SATURDAY = '2026-12-12T03:00:00.000Z' // Saturday 10:00
 const FRIDAY_20 = '2026-12-11T13:00:00.000Z' // Friday 20:00
 const TUESDAY_10 = '2026-12-08T03:00:00.000Z' // Tuesday 10:00
+const TUESDAY_11 = '2026-12-08T04:00:00.000Z'
+const TUESDAY_12 = '2026-12-08T05:00:00.000Z'
 const TUESDAY_02 = '2026-12-07T19:00:00.000Z' // Tuesday 02:00, in Monday's quota
 const TUESDAY_07 = '2026-12-08T00:00:00.000Z'
 const TUESDAY_18 = '2026-12-08T11:00:00.000Z'
@@ -43,8 +45,9 @@ afterEach(() => {
 
 const skill = (body: string) => `---\nname: dial\ndescription: ${JSON.stringify(`Ring the dial: ${body}.`)}\n---\n${body}\n`
 
-/** The temp root stands for cli/: the climb flow and its val flow, as `climb.mjs init` writes them. */
-function world(engine: Engine = 'claude'): World {
+/** The temp root stands for cli/: the climb flow and its val flow, as `climb.mjs init` writes them, with the settings
+ *  given. */
+function world(engine: Engine = 'claude', settings: Pick<ClimbRecord, 'window' | 'resume_hours'> = {}): World {
   const root = mkdtempSync(join(tmpdir(), 'climb-round-'))
   roots.push(root)
   const holdout = engine === 'codex' ? 'flow-codex-holdout5' : 'flow-holdout5'
@@ -55,7 +58,7 @@ function world(engine: Engine = 'claude'): World {
   const common = {
     ...(engine === 'codex' ? { engine } : {}), train_ids: ids(TRAIN), val_ids: ids(VAL), test_ids: [], harness_paths: [], harness_sha: 'sha-1',
   }
-  initFlow(root, flow, { ...common, climb: { val: `${flow}/val`, seed: 'seed', best: 'baseline', rounds: [], stopped: null, paused_until: null } })
+  initFlow(root, flow, { ...common, climb: { val: `${flow}/val`, seed: 'seed', ...settings, best: 'baseline', rounds: [], stopped: null, paused_until: null } })
   initFlow(root, `${flow}/val`, { ...common, train_ids: [], climb: {} })
   mkdirSync(join(root, flow, 'baseline'))
   writeFileSync(join(root, flow, 'baseline', 'SKILL.md'), skill('the shipped text'))
@@ -304,10 +307,10 @@ describe('the round driver', () => {
     expect(p.inputs).toHaveLength(10)
   })
 
-  it('pauses at an account limit until the first window 12 hours on, then resumes from its rows', async () => {
+  it('pauses an hour at an account limit, at any hour, then resumes from its rows; limited again, waits again', async () => {
     const w = world()
     const paused: (string | null)[] = []
-    const { clock, sleeps } = clockAt(FRIDAY_20, () => paused.push(climbOf(w).paused_until))
+    const { clock, sleeps } = clockAt(TUESDAY_10, () => paused.push(climbOf(w).paused_until))
     const r = runner(w, clock, { steps: [{ cases: 2, exit: 3 }, {}, { exit: 2 }] })
     const limited = Object.assign(new Error('the Claude account limit is reached'), {
       failure_class: 'account_limited', model: OPUS, usage: { input_tokens: 0, output_tokens: 50_000 },
@@ -316,12 +319,10 @@ describe('the round driver', () => {
 
     const out = await climb(runOf(w), depsOf(w, clock, r, p))
 
-    // Friday 20:00 resumes Saturday 08:00; the proposer's limit, at Saturday 08:00, resumes Saturday 20:00.
-    expect(sleeps).toEqual(['2026-12-12T01:00:00.000Z', '2026-12-12T13:00:00.000Z'])
+    // Tuesday 10:00 resumes at 11:00; the proposer's limit, at 11:00, resumes at 12:00.
+    expect(sleeps).toEqual([TUESDAY_11, TUESDAY_12])
     expect(paused).toEqual(sleeps)
-    expect(r.calls.map((c) => [c.variant, c.at])).toEqual([
-      ['baseline', FRIDAY_20], ['baseline', '2026-12-12T01:00:00.000Z'], ['v1', '2026-12-12T13:00:00.000Z'],
-    ])
+    expect(r.calls.map((c) => [c.variant, c.at])).toEqual([['baseline', TUESDAY_10], ['baseline', TUESDAY_11], ['v1', TUESDAY_12]])
     expect(r.calls[1].cases).toEqual(TRAIN.slice(2))
     const keys = rowsOf(w.outer, 'baseline').results.map((row) => `${row.prompt_id} ${row.rep}`)
     expect(keys).toEqual([...new Set(keys)])
@@ -331,6 +332,24 @@ describe('the round driver', () => {
     expect(climbOf(w).rounds[0].proposal!.cost_usd).toBeCloseTo(usdOf(50_000) + usdOf(61_728), 9)
     expect(climbOf(w).paused_until).toBeNull()
     expect(out.why).toBe('runner exit 2')
+  })
+
+  it("waits the flow's resume_hours after an account limit, and then for the night window", async () => {
+    const w = world('claude', { window: 'night', resume_hours: 2 })
+    const { clock, sleeps } = clockAt(FRIDAY_20)
+    const r = runner(w, clock, { steps: [{ cases: 0, exit: 3 }, { exit: 2 }] })
+
+    await climb(runOf(w), depsOf(w, clock, r, proposer()))
+
+    expect(sleeps).toEqual(['2026-12-11T15:00:00.000Z'])
+    expect(r.calls.map((c) => c.at)).toEqual([FRIDAY_20, '2026-12-11T15:00:00.000Z'])
+
+    // Limited at 06:30 on a Tuesday, it waits until 08:30 and then until the window opens at 18:00.
+    const early = world('claude', { window: 'night', resume_hours: 2 })
+    const late = clockAt('2026-12-07T23:30:00.000Z')
+    const r2 = runner(early, late.clock, { steps: [{ cases: 0, exit: 3 }, { exit: 2 }] })
+    await climb(runOf(early), depsOf(early, late.clock, r2, proposer()))
+    expect(late.sleeps).toEqual(['2026-12-08T01:30:00.000Z', TUESDAY_18])
   })
 
   it('stops and reports at exit 2, 4 and 6; reruns a chunk once at exit 5', async () => {
@@ -382,15 +401,26 @@ describe('the round driver', () => {
     expect(r.calls[1].capUsd).toBe(Math.floor((600 - 4 * usdOf(1000) - usdOf(61_728)) * 100) / 100)
   })
 
-  it('waits for the window on a weekday at 10:00, and for 07:00 Vietnam time once the day cap is used', async () => {
-    const day = world()
+  it('runs on a weekday at 10:00 when the window is any', async () => {
+    const w = world()
+    const { clock, sleeps } = clockAt(TUESDAY_10)
+    const r = runner(w, clock, { steps: [{ exit: 2 }] })
+
+    await climb(runOf(w), depsOf(w, clock, r, proposer()))
+
+    expect(sleeps).toEqual([])
+    expect(r.calls.map((c) => c.at)).toEqual([TUESDAY_10])
+  })
+
+  it('waits for the night window on a weekday at 10:00, and for 07:00 Vietnam time once the day cap is used', async () => {
+    const day = world('claude', { window: 'night' })
     const { clock, sleeps } = clockAt(TUESDAY_10)
     const r = runner(day, clock, { steps: [{ exit: 2 }] })
     await climb(runOf(day), depsOf(day, clock, r, proposer()))
     expect(sleeps).toEqual([TUESDAY_18])
     expect(r.calls.map((c) => c.at)).toEqual([TUESDAY_18])
 
-    const night = world()
+    const night = world('claude', { window: 'night' })
     reserve(night.ledger, { id: 'used', day: '2026-12-07', who: 'climb flow-climb', claude: 600, codex: 0 })
     const late = clockAt(TUESDAY_02)
     const r2 = runner(night, late.clock, { steps: [{ exit: 2 }] })
@@ -413,7 +443,7 @@ describe('the round driver', () => {
   })
 
   it('keeps a harness_sha a person wrote while it slept', async () => {
-    const w = world()
+    const w = world('claude', { window: 'night' })
     const file = join(w.outer, '_state.json')
     const { clock } = clockAt(TUESDAY_10, () => {
       writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), harness_sha: 'approved' }, null, 2)}\n`)
