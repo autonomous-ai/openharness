@@ -35,6 +35,7 @@ static void fresh(void) {
     task("a3", 20);
     pod_model_recap(&M, "a3", "It works. Tests pass. Shipped.", false);
     pod_model_question(&M, "a4", "Proceed?");
+    pod_model_link(&M, true);   // Home lists its pages only while linked
     pod_nav_init(&N);
 }
 
@@ -1000,6 +1001,19 @@ static void nav_test_home_pages(void) {
     pod_model_turn(&M, "a4", "done", NULL, 0, 51);
     CHECK(!strcmp(pages(), "{}") && pod_tabs_pages_of(&N, &M) == 0);
 }
+// Unlinked, Home has no page, so it shows the first screen (the wordmark and the hint), as the round dial's Home does
+// while not connected, and no touch finds a card. The model keeps its tabs and Home its page: linked again, the same
+// card is back at once.
+static void nav_test_home_pages_unlinked(void) {
+    fresh();   // {-2,-1,0,1}
+    N.stack[0].scroll = 1;
+    pod_model_link(&M, false);   // the drop also closes a4's question: a4 works again
+    pod_nav_sync(&N, &M);
+    CHECK(!strcmp(pages(), "{}") && pod_tabs_pages_of(&N, &M) == 0 && M.tab_count == 2 && top()->scroll == 1);
+    pod_model_link(&M, true);
+    pod_nav_sync(&N, &M);
+    CHECK(!strcmp(pages(), "{-1,0,1}") && top()->scroll == 1);
+}
 static void nav_test_home_clamp(void) {
     fresh();   // {-2,-1,0,1}
     N.stack[0].scroll = -1;   // Working vanishes while shown: tab 0, the page to its right
@@ -1602,6 +1616,7 @@ int main(void) {
     nav_test_card_survives_follow();
     nav_test_home_notices_scroll();
     nav_test_home_pages();
+    nav_test_home_pages_unlinked();
     nav_test_home_clamp();
     nav_test_home_switch();
     nav_test_home_app_cards();

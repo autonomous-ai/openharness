@@ -278,6 +278,21 @@ int main(void) {
         // tab 3: a single gemini agent
         N.stack[0].scroll = 3; fresh(); ph_view_home(&F, &N, &M, now);
         CHECK(text_run("agent") && text_run("1") && text_run("\xe2\x9c\x93 All done") && hits_of(POD_A_ENTER_TAB) == 1);
+        // unlinked (the screen's 15 s hold is over) with tabs: the first screen, the wordmark and the hint line, never the cards, as the
+        // round dial's Home while not connected; linked again, the same card at once, and no hint line even with one set
+        pod_model_link(&M, false);
+        M.hint = POD_HINT_NO_COMPUTER;
+        fresh(); ph_view_home(&F, &N, &M, now);
+        {
+            int texts = 0; for (int i = 0; i < S.count; i++) texts += S.runs[i].pro_kind == K_TEXT;
+            const ht_run_t *r = text_run("Check the USB cable.");
+            CHECK(ph_home_brand(&N, &M) && texts == 8 && text_run("H") && r && centred_run(r) && !text_run("Delta") && F.hit_count == 0);
+        }
+        pod_model_link(&M, true);
+        fresh(); ph_view_home(&F, &N, &M, now);
+        CHECK(!ph_home_brand(&N, &M) && text_run("Delta") && hits_of(POD_A_ENTER_TAB) == 1 && !text_run("Check the USB cable."));
+        M.hint = POD_HINT_NONE;
+        pod_model_question(&M, "x8", "ok?");   // the drop closed x8's question
         // a page past the end is the last
         N.stack[0].scroll = 99; fresh(); ph_view_home(&F, &N, &M, now);
         CHECK(text_run("Golf"));
