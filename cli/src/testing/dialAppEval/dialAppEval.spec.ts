@@ -228,6 +228,23 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
     expect(second).toEqual(first)
   })
 
+  // A host that cannot build the sim runs every Pro scenario as a gap: there is no run to repeat.
+  it.skipIf(process.env.PRO_SIM_GAP !== undefined)('C1 on the Pro twice gives the same results, each the Pro\'s', async () => {
+    const c1 = MAIN.find((s) => s.id === 'C1')!
+    const run = () => runScenario(new TierADriver({ startDevices, device: 'pro', proSimBin: process.env.PRO_SIM_BIN }), c1, 'darwin')
+    const first = await run()
+    const second = await run()
+    expect(first.error).toBeUndefined()
+    expect(first.results.length).toBeGreaterThan(0)
+    expect(first.results.every((r) => r.device === 'pro')).toBe(true)
+    expect(second).toEqual(first)
+  })
+
+  // A Linux runner has cc, Python with Pillow and the IDF's cJSON: a gap there would hide every Pro result on CI.
+  it.runIf(process.env.CI && process.platform === 'linux')('builds the Pro sim on CI', () => {
+    expect(process.env.PRO_SIM_GAP).toBeUndefined()
+  })
+
   /** VS Code's V5: a in w1, b in w2, b's window focused. */
   const v5 = MAIN.find((s) => s.id === 'V5')!
 
@@ -912,6 +929,8 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
   // A tty or a pane id is the machine's, not the scenario's: evidence names tabs and panes by label (itermRecords.ts).
   it('no result carries an absolute path, a tty or a pane id', () => {
     expect(runs.length).toBeGreaterThan(0)
+    // The Pro's runs too: its sim writes its screens under a temp folder, which no result may name.
+    expect(runs.some((r) => r.device === 'pro')).toBe(true)
     const results = collect(runs)
     const written = JSON.stringify(results)
     for (const part of [tmpdir(), homedir(), '/work/eval-', '/dev/tty', 'ttys0']) expect(written).not.toContain(part)
