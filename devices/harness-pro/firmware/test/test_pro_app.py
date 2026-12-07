@@ -458,17 +458,20 @@ static void talk_over_leaves_quietly(void) {
     CHECK(top() == POD_V_TABS && U.nav.depth == 1);
 }
 
-// M10: the link drops while talking: the stack stays; the recording is over (the app ends it without a cancel on a dead
-// cable), so the tick leaves Talking for the screen it came from.
-static void link_drop_keeps_the_stack(void) {
+// M10: the link drops while talking (the screen's 15 s hold is over): the recording is over (the app ends it without a cancel
+// on a dead cable) and Talk closes for Home, as the round dial's view goes HOME. The link back lands on Home, not in the room.
+// The first screen's hint alone, linked, moves nothing.
+static void link_drop_lands_home(void) {
     to_talk();
     CHECK(V.open);
+    pro_app_link_hint(POD_HINT_NO_COMPUTER);
+    CHECK(pod_ui_talking(&U) && U.nav.depth == 3);
     pro_app_link(false, NULL);
-    CHECK(V.lost == 1 && !V.open);
+    CHECK(V.lost == 1 && !V.open && U.nav.depth == 1 && top() == POD_V_TABS && !pod_ui_talking(&U));
     pro_app_tick();
-    CHECK(U.nav.depth == 3 && top() == POD_V_AGENT && !pod_ui_talking(&U));
+    CHECK(U.nav.depth == 1 && R.end_abort == 0);
     pro_app_link(true, "mac");
-    CHECK(U.nav.depth == 3 && !strcmp(U.nav.stack[2].agent, "a1"));
+    CHECK(U.nav.depth == 1 && top() == POD_V_TABS);
 }
 
 // M11a: SEND while the recorder was still starting sends nothing: no send scene, "Not sent", on the Agent screen.
@@ -3019,7 +3022,7 @@ int main(int argc, char **argv) {
         {"moved_agent_reaches_the_model", moved_agent_reaches_the_model},
         {"recap_flips_to_agent_when_work_starts", recap_flips_to_agent_when_work_starts},
         {"library_fills_other_tabs", library_fills_other_tabs}, {"sweep_schedule", sweep_schedule},
-        {"notice_shows_three_seconds", notice_shows_three_seconds}, {"link_drop_keeps_the_stack", link_drop_keeps_the_stack}, {"orphan_recording_is_discarded", orphan_recording_is_discarded}, {"side_button_discards_hands_free", side_button_discards_hands_free},
+        {"notice_shows_three_seconds", notice_shows_three_seconds}, {"link_drop_lands_home", link_drop_lands_home}, {"orphan_recording_is_discarded", orphan_recording_is_discarded}, {"side_button_discards_hands_free", side_button_discards_hands_free},
         {"send_before_recorder_started", send_before_recorder_started}, {"cap_leaves_talking", cap_leaves_talking}, {"tap_resolves_by_id", tap_resolves_by_id}, {"utf8_cuts", utf8_cuts}, {"clock_wrap", clock_wrap}, {"small_cable_stack", small_cable_stack},
         {"activity_text_is_stable_through_the_real_cadence", activity_text_is_stable_through_the_real_cadence},
         {"follow_from_tabs", follow_from_tabs}, {"follow_from_another_agent", follow_from_another_agent}, {"follow_same_agent_is_a_no_op", follow_same_agent_is_a_no_op},

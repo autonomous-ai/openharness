@@ -827,9 +827,9 @@ static void selected_tab_follows(void) {
     // A new link only records the first frame.
     fresh();
     sw_select("s1");
-    to_agent(0, 0);
     pod_ui_link(&U, false);
     pod_ui_link(&U, true);
+    to_agent(0, 0);
     sw_select("s2");
     CHECK(!strcmp(top()->agent, "a1"));
 }
@@ -919,7 +919,8 @@ static void start_after_relink(void) {
     pod_ui_link(&U, true);    // a second link-up with no drop in between is not a new link
     CHECK(U.started);
 }
-// Relink while in a room: the new link's swarms end the start there; going Home afterwards and a later feed do not start.
+// A drop that closed a room for Home: the person was somewhere, so the next link's swarms do not start (the start never
+// reopens a room on a relink); a later feed does not either.
 static void start_never_yanks(void) {
     feed_pets();
     starts = 0;
@@ -927,30 +928,14 @@ static void start_never_yanks(void) {
     feed_roster(); feed_swarms(2);
     model_changed();
     CHECK(starts == 1 && U.nav.depth == 3);
-    pod_ui_link(&U, false);
-    pod_ui_link(&U, true);                    // still in the room
+    pod_ui_link(&U, false);                   // the room closes to Home
+    pod_ui_link(&U, true);
     feed_swarms(2);
     model_changed();
-    CHECK(starts == 1 && U.nav.depth == 3 && U.started);
-    act(POD_A_TABS, 0);                       // home, then a feed
+    CHECK(starts == 1 && U.nav.depth == 1 && U.started);
     feed_swarms(2);
     model_changed();
     feed_roster();
-    model_changed();
-    CHECK(starts == 1 && U.nav.depth == 1);
-    // Relink in a room, the person swipes Home BEFORE the new swarms arrive: still no start.
-    feed_pets();
-    starts = 0;
-    pod_ui_link(&U, true);
-    feed_roster(); feed_swarms(2);
-    model_changed();
-    CHECK(starts == 1 && U.nav.depth == 3);
-    pod_ui_link(&U, false);
-    pod_ui_link(&U, true);
-    render(1000);
-    swipe(360, 690, 360, 540, 1000);          // swipe up from the bottom zone: Home
-    CHECK(U.nav.depth == 1 && U.started);
-    feed_swarms(2);
     model_changed();
     CHECK(starts == 1 && U.nav.depth == 1);
     // A touch on Home before the model arrives (a tap on nothing) also ends it.
@@ -993,6 +978,54 @@ static void start_waits_for_agents(void) {
     feed_roster();
     model_changed();
     CHECK(starts == 1 && U.nav.depth == 3);
+}
+// The link goes (the screen's 15 s hold is over): an agent's room, Talk and Notices close for Home, as the round dial's view
+// goes HOME while not connected (Talk's recording is already over: pro_app ends it first). A room lands Home on its tab's
+// card. Unlinked, Home is the first screen: no card to tap, a swipe moves no page. The link back lands on that card, never
+// in the old room: the new link's swarms do not start.
+static void link_down_lands_home(void) {
+    for (int k = 0; k < 3; k++) {
+        fresh();
+        U.nav.stack[0].scroll = 1;   // Home on Docs
+        if (k < 2) to_agent(0, 1);   // a2, in Build
+        if (k == 1) CHECK(act(POD_A_TALK, 0).fx == POD_FX_VOICE_BEGIN && pod_ui_talking(&U));
+        if (k == 2) act(POD_A_INBOX, 0);
+        const int card = k < 2 ? 0 : 1;
+        CHECK(U.nav.depth > 1);
+        pod_ui_link(&U, false);
+        CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS && !pod_ui_talking(&U) && !U.nav.sending && top()->scroll == card);
+        render(2000);
+        CHECK(U.frame.hit_count == 0);
+        swipe(600, 300, 200, 310, 2000);
+        CHECK(U.nav.depth == 1 && top()->scroll == card);
+        pod_ui_link(&U, true);
+        sw_select("s1");   // the new link's swarms
+        CHECK(!pod_ui_start(&U, 3000) && U.nav.depth == 1 && top()->scroll == card);
+        render(3000);
+        CHECK(find(POD_A_ENTER_TAB) && find(POD_A_ENTER_TAB)->arg == card);
+    }
+    // A focus of the last link still waiting for its agent: the next link's roster that brings that agent opens nothing.
+    fresh();
+    pod_ui_focus(&U, "a9", 1000);
+    pod_ui_link(&U, false);
+    pod_ui_link(&U, true);
+    static const pod_roster_row_t rows[] = {{"a1", "Alpha", "claude", "mac", NULL, 0}, {"a2", "Beta", "codex", "mac", NULL, 0},
+                                            {"a3", "Gamma", "gemini", "box", NULL, 0}, {"a4", "Delta", "claude", "box", NULL, 0},
+                                            {"a9", "Iota", "claude", "mac", NULL, 0}};
+    pod_ui_roster(&U, rows, 5);
+    CHECK(U.nav.depth == 1 && !U.pending_focus[0]);
+}
+// A link that never went down (a host blip under 300 ms, a replug inside the 15 s hold: pro_cable keeps the session) moves
+// nothing, nor does the first screen's hint changing meanwhile: the room stays, and Home keeps its cards.
+static void hint_alone_moves_nothing(void) {
+    fresh();
+    to_agent(0, 1);
+    pod_ui_link_hint(&U, POD_HINT_NO_COMPUTER);
+    pod_ui_link(&U, true);
+    CHECK(U.nav.depth == 3 && !strcmp(top()->agent, "a2") && U.started);
+    act(POD_A_TABS, 0);
+    render(1000);
+    CHECK(find(POD_A_ENTER_TAB) && !ph_home_brand(&U.nav, &U.model));
 }
 static void room_sideways_wraps(void) {
     fresh();
@@ -2947,6 +2980,8 @@ int main(void) {
     start_after_relink();
     start_never_yanks();
     start_waits_for_agents();
+    link_down_lands_home();
+    hint_alone_moves_nothing();
     room_sideways_wraps();
     home_pages();
     bottom_start_sideways_is_a_pane_swipe();
