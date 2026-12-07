@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { parseNotice } from '../../../src/lib/dialNotice.js'
 import { rowsOf } from './climbRows.js'
 import { answerIn, ringsIn } from './climbTrace.js'
-import { block } from './judge.js'
+import { block, RUBRIC_SHA } from './judge.js'
 import type { Turn } from './parse.js'
 import { agentOf, type AgentKind, caseId, type Scenario, SHAPES, shapeOf, splitIdOf } from './scenarios.js'
 import type { Ring } from './stage.js'
@@ -47,8 +47,9 @@ export function handoffOf(o: { flowDir: string; best: string; bestText: string; 
     return [id, { s, shape: shapeOf(s) }]
   }))
   const dir = join(o.flowDir, o.best)
+  // A row judged under another rubric holds verdicts the current judge may not give, which the climb must not follow.
   const runs = rowsOf(o.flowDir, o.best).results
-    .filter((row) => train.has(splitIdOf(row.prompt_id)) && row.status === 'ok')
+    .filter((row) => train.has(splitIdOf(row.prompt_id)) && row.status === 'ok' && row.meta?.rubric_sha === RUBRIC_SHA)
     .map((row) => ({ row, ...cases.get(splitIdOf(row.prompt_id))! }))
   const below = runs.filter(({ row, s }) => row.grade.score < topOf(s))
 
