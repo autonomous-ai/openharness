@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DIAL_SKILLS, DIAL_SKILL_DESCRIPTION } from '../../src/devices/dialSkill.js'
 import { devicesListenerPath } from '../../src/devices/listenerPath.js'
-import { ON_MACHINE, PS_USAGE, SHOW_USAGE, WAIT_USAGE } from '../../src/agentClient/readUsage.js'
 import { composeNotice } from '../../src/lib/dialNotice.js'
 import { AGENT_CONFIG, claudeArgs, deniedReads } from './lib/agents.js'
 import { fakedNames, realFiles } from './lib/codexConfig.js'
@@ -963,18 +962,18 @@ describe("the fake harness serves a lead's workers", () => {
     const st = lead()
 
     expect(out(st, 'new', '--name', 'dates', '--', 'Fix', 'the', 'date', 'parser.')).toEqual(started('dates', st))
-    expect(out(st, 'new', 'codex', '--task', 'Sign the release.')).toEqual(started('codex-2', st, 'Codex'))
+    expect(out(st, 'new', 'opencode', '--task', 'Sign the release.')).toEqual(started('opencode-2', st, 'opencode'))
     expect(out(st, 'new', '.', '--prompt', 'Tidy the README.', '--json')).toEqual(started('claude-3', st))
     expect(out(st, 'new', '--', 'More.')).toEqual([5, '', 'No more harnesses can start on this computer now. Nothing was started.\n'])
 
-    expect(out(st, 'show', 'codex-2')).toEqual([0, [
-      'codex-2 on this computer: idle · Codex · started by you',
+    expect(out(st, 'show', 'opencode-2')).toEqual([0, [
+      'opencode-2 on this computer: idle · opencode · started by you',
       `folder: ${st.repo}`,
       'asked: Sign the release.',
       'answer:',
       WORKERS[1],
-      'Next: harness tell codex-2 -- <work>  (to give it more work in the same conversation)',
-      '  or: harness close codex-2  (once you have what you need)',
+      'Next: harness tell opencode-2 -- <work>  (to give it more work in the same conversation)',
+      '  or: harness close opencode-2  (once you have what you need)',
       ''].join('\n'), ''])
     expect(readRings(st).map(({ argv, code }) => [argv[0], code])).toEqual([['new', 0], ['new', 0], ['new', 0], ['new', 5], ['show', 0]])
   })
@@ -1059,13 +1058,16 @@ describe("the fake harness serves a lead's workers", () => {
   it("answers its verbs' --help with the CLI's own usage", () => {
     const st = lead()
 
-    // Read from the CLI's source, as importing commands.ts or newCommand.ts would load its config into the runner.
+    // Read from the CLI's source, as importing commands.ts or newCommand.ts would load its config into the runner,
+    // and lib/stage.ts keeps every one as a copy.
     const source = (path: string) => readFileSync(join(OPENHARNESS, 'cli', 'src', path), 'utf8')
-    const template = (name: string) => source(join('agentClient', 'commands.ts')).match(new RegExp(`^export const ${name} = \`([^\`]+)\``, 'm'))![1]
+    const ON_MACHINE = source(join('agentClient', 'readUsage.ts')).match(/^export const ON_MACHINE = '(.+)'$/m)![1]
+    const template = (name: string, file = join('agentClient', 'commands.ts')) => source(file).match(new RegExp(`^export const ${name} = \`([^\`]+)\``, 'm'))![1]
       .replace('${ON_MACHINE}', ON_MACHINE)
     const lines = source(join('lib', 'newCommand.ts')).match(/^export const NEW_USAGE = (\[[\s\S]*?\n\])\.join/m)![1]
     const NEW_USAGE = (new Function(`return ${lines}`)() as string[]).join('\n')
     const [TELL_USAGE, CLOSE_USAGE] = [template('TELL_USAGE'), template('CLOSE_USAGE')]
+    const [WAIT_USAGE, SHOW_USAGE, PS_USAGE] = ['WAIT_USAGE', 'SHOW_USAGE', 'PS_USAGE'].map((name) => template(name, join('agentClient', 'readUsage.ts')))
     const usages = { new: NEW_USAGE, wait: WAIT_USAGE, show: SHOW_USAGE, tell: TELL_USAGE, close: CLOSE_USAGE, ps: PS_USAGE }
     for (const [verb, usage] of Object.entries(usages)) expect(out(st, verb, '--help'), verb).toEqual([0, `${usage}\n`, ''])
   })

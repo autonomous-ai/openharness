@@ -1473,9 +1473,8 @@ describe('run-eval.mjs --mode, a task in parts', () => {
    *  worker answers as the fake agent does. */
   const LEADS = String.raw`const prompt = argv[argv.indexOf('-p') + 1]
 if (prompt.startsWith(${JSON.stringify(LEAD_LINE)})) {
-  const cp = require('node:child_process')
-  cp.execFileSync('harness', ['new', '--', 'The first part'])
-  const shown = cp.execFileSync('harness', ['show', 'claude-1'], { encoding: 'utf8' })
+  require('node:child_process').execFileSync('harness', ['new', '--', 'The first part'])
+  const shown = require('node:child_process').execFileSync('harness', ['show', 'claude-1'], { encoding: 'utf8' })
   emit({ type: 'assistant', parent_tool_use_id: null, message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: shown }] } })
   emit({ type: 'result', subtype: 'success', is_error: false, result: shown, stop_reason: 'end_turn', usage: { input_tokens: 7, output_tokens: 3 } })
 } else {

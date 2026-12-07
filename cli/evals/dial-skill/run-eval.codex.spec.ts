@@ -606,6 +606,7 @@ describe.concurrent('a pass on a stub', () => {
     expect(b.rows('execs.jsonl').map(({ kind }) => kind)).toEqual(['case'])
     expect(b.rows('results.jsonl')).toMatchObject([{ prompt_id: `${task.id}.codex.clean`, status: 'ok', meta: { mode: 'lead', skill: true }, grade: { delegated: 1 } }])
     expect(tracesOf(b).join('\n')).toContain('The first part is done.')
+    expect(tracesOf(b).join('\n')).toContain('codex-1 on this computer: starting. Codex, in')
   }))
 
   it('with no ceiling no turn of a run has a bound', on(async (b) => {
