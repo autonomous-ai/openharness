@@ -2,18 +2,18 @@
 # The Pro sim (pro_sim.c): the Pro's own firmware built for the host and driven over JSON lines, as the dial eval's
 # tier A drives it. Builds it with pro_sim.sh, then checks the hello, the link's idle tick, a pick by touch, the screen
 # answer (with text JSON cannot carry as it is), the png, a refused clip, a sanitizer fault and the tasks the sim
-# cannot schedule.
-# Needs cJSON at $IDF_PATH, as run.sh.
+# cannot schedule. Needs cJSON at $IDF_PATH, as run.sh, and Pillow, as pro_sim.sh.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fw="$(cd "$here/.." && pwd)"
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 bash "$here/pro_sim.sh" "$fw" "$out"
-python3 - "$out/pro_sim" "$here/pro_sim_fixture.jsonl" "$out" <<'PY'
+python3 - "$out/pro_sim" "$here/pro_sim_fixture.jsonl" "$out" "$fw" <<'PY'
 import base64, json, os, re, select, struct, subprocess, sys
+from PIL import Image
 
-sim_bin, fixture_path, out = sys.argv[1:4]
+sim_bin, fixture_path, out, fw = sys.argv[1:5]
 with open(fixture_path, encoding="utf-8") as f:
     FIXTURE = [json.loads(line) for line in f if line.strip()]
 RING_AT = next(i for i, m in enumerate(FIXTURE) if m["t"] == "agents.begin")
@@ -164,12 +164,17 @@ names = [x["name"] for app in screen["apps"] for x in app["agents"]]
 check(any(n.startswith('Say "hi" \\ back\x01') for n in names), f"the odd name comes back as it is: {names}")
 check(any("Say" in r.get("text", "") for r in screen["runs"]), "the room draws the odd name")
 
-# 5. png: the scene rastered to a 720 x 720 PNG.
+# 5. png: the scene rastered to a 720 x 720 PNG that decodes, its ground the room's: every view paints its own ground
+# over the theme canvas (ph_view.c), in the RGB565 ht_rgb makes of it, widened as write_png widens it.
 png = os.path.join(out, "s.png")
 check(sim.cmd({"png": png}).get("png") is True, "png answers true")
-head = open(png, "rb").read(24) if os.path.exists(png) else b""
-check(head[:8] == b"\x89PNG\r\n\x1a\n" and head[12:16] == b"IHDR" and struct.unpack(">II", head[16:24]) == (720, 720),
-      f"png writes a 720 x 720 PNG: {head!r}")
+with open(os.path.join(fw, "main", "pod", "home", "ph.h"), encoding="utf-8") as f:
+    ground = int(re.search(r"\bPH_GROUND = (0x[0-9A-Fa-f]+)", f.read()).group(1), 16)
+want = ((ground >> 19 & 31) * 255 // 31, (ground >> 10 & 63) * 255 // 63, (ground >> 3 & 31) * 255 // 31)
+with Image.open(png) as im:
+    im.load()
+    check(im.format == "PNG" and im.mode == "RGB" and im.size == (720, 720), f"png writes a 720 x 720 RGB PNG: {im}")
+    check(im.getpixel((0, 0)) == want, f"the png's ground is the room's: {im.getpixel((0, 0))} != {want}")
 
 # 6. pcm: a clip the cable refuses (larger than a frame) ends the recording, and the render pass after it shows that
 # in the same answer, as rx, touch and button do.
