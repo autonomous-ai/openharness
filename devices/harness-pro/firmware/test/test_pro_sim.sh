@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The Pro sim (pro_sim.c): the Pro's own firmware built for the host and driven over JSON lines, as the dial eval's
 # tier A drives it. Builds it with pro_sim.sh, then checks the hello, the link's idle tick, a pick by touch, the screen
-# answer (with text JSON cannot carry as it is), the png, a sanitizer fault and the tasks the sim cannot schedule.
+# answer (with text JSON cannot carry as it is), the png, a refused clip, a sanitizer fault and the tasks the sim
+# cannot schedule.
 # Needs cJSON at $IDF_PATH, as run.sh.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -169,10 +170,21 @@ check(sim.cmd({"png": png}).get("png") is True, "png answers true")
 head = open(png, "rb").read(24) if os.path.exists(png) else b""
 check(head[:8] == b"\x89PNG\r\n\x1a\n" and head[12:16] == b"IHDR" and struct.unpack(">II", head[16:24]) == (720, 720),
       f"png writes a 720 x 720 PNG: {head!r}")
+
+# 6. pcm: a clip the cable refuses (larger than a frame) ends the recording, and the render pass after it shows that
+# in the same answer, as rx, touch and button do.
+t += 3000
+sim.cmd({"at": t + 80, "touch": [[1, 360, 360, t], [0, 360, 360, t + 80]]})   # a tap in the room talks
+t += 900   # past the 700 ms a recorder that stopped by itself is judged after
+sim.cmd({"at": t})
+check(sim.screen()["stack"][-1]["view"] == "talk", "a tap in the room opens Talk")
+a = sim.cmd({"at": t, "pcm": base64.b64encode(bytes(8194)).decode()})
+check(sim.sent[-1].get("t") == "voice.abort", f"a refused clip aborts the utterance: {sim.sent[-1]}")
+check(a["drawn"] and sim.screen()["stack"][-1]["view"] != "talk", f"a refused clip leaves Talk at once: {a}")
 sim.p.stdin.close()
 check(sim.p.wait(timeout=5) == 0, "the sim exits 0 at the end of its input")
 
-# 6. A fault: a heap read past its block, in the middle of an answer, ends the sim with one line that says so and
+# 7. A fault: a heap read past its block, in the middle of an answer, ends the sim with one line that says so and
 # nothing of the answer it cut, so the driver's first read is the fault.
 sim = Sim("asan")
 sim.p.stdin.write(b'{"probe": "asan"}\n')
@@ -186,7 +198,7 @@ check(lines == [b'{"tx":[],"next":null,"drawn":false,"fault":"sanitizer"}', b""]
 check(code != 0, f"a fault exits non-zero: {code}")
 check("AddressSanitizer" in err, "stderr names AddressSanitizer")
 
-# 7. Tasks the sim cannot schedule: a sleep outside the hello task, a second task. Each ends the sim at once with
+# 8. Tasks the sim cannot schedule: a sleep outside the hello task, a second task. Each ends the sim at once with
 # its name, never a silent hang or a run that differs from the last.
 for probe, why in (("delay", "vTaskDelay outside the hello task"), ("task", "a second xTaskCreate")):
     sim = Sim(probe)
