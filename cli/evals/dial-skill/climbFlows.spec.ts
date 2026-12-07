@@ -280,3 +280,95 @@ describe('the climb flows', () => {
     }
   })
 })
+
+import { afterEach, beforeEach } from 'vitest'
+import { stageBest } from './lib/climbFlows.js'
+
+describe("the final check's stager", () => {
+  const STOP = 'Harness: if the person must answer, ring their dial with harness device notify first.'
+  let cli: string
+  beforeEach(() => {
+    cli = mkdtempSync(join(tmpdir(), 'climb-stage-'))
+  })
+  afterEach(() => {
+    rmSync(cli, { recursive: true, force: true })
+  })
+
+  /** A climb flow whose best is `best`, its folder as the climb writes it: a Claude candidate's with its hooks. */
+  function climbOf(engine: 'claude' | 'codex', best = 'v3'): string {
+    const flow = join(cli, `climb-${engine}`)
+    mkdirSync(join(flow, best), { recursive: true })
+    writeFileSync(join(flow, best, 'SKILL.md'), `${engine} candidate\n`)
+    const hooks = join(HERE, 'flow-climb', 'hooks')
+    if (engine === 'claude' && best !== 'baseline') {
+      cpSync(join(hooks, 'hooks.json'), join(flow, best, 'hooks.json'))
+      writeFileSync(join(flow, best, 'harness-answers.json'), stopAnswers(hooks, STOP))
+    }
+    writeFileSync(join(flow, '_state.json'), JSON.stringify({ engine, climb: { val: `climb-${engine}/val`, best } }))
+    return `climb-${engine}`
+  }
+
+  /** A test flow of the engine, a climb flow unless told. */
+  function testOf(engine: 'claude' | 'codex', climb = true): string {
+    const flow = join(cli, `test-${engine}`)
+    mkdirSync(flow)
+    writeFileSync(join(flow, '_state.json'), JSON.stringify({ engine, ...(climb && { climb: {} }) }))
+    return `test-${engine}`
+  }
+
+  const filesIn = (dir: string): Record<string, string> =>
+    Object.fromEntries(readdirSync(join(cli, dir)).sort().map((name) => [name, readFileSync(join(cli, dir, name), 'utf8')]))
+
+  it("copies a Claude best's SKILL.md with its hooks.json and harness-answers.json into the test flow's folder of its name", () => {
+    const flow = climbOf('claude')
+    const test = testOf('claude')
+
+    expect(stageBest(cli, flow, test)).toEqual({ variant: 'v3', files: ['SKILL.md', 'hooks.json', 'harness-answers.json'], staged: true })
+    expect(filesIn(join(test, 'v3'))).toEqual(filesIn(join(flow, 'v3')))
+    expect(readdirSync(join(cli, test)).sort()).toEqual(['_state.json', 'v3'])
+  })
+
+  it("copies a Codex best's SKILL.md alone", () => {
+    const flow = climbOf('codex')
+    const test = testOf('codex')
+
+    expect(stageBest(cli, flow, test)).toEqual({ variant: 'v3', files: ['SKILL.md'], staged: true })
+    expect(filesIn(join(test, 'v3'))).toEqual({ 'SKILL.md': 'codex candidate\n' })
+  })
+
+  it('leaves a folder that already holds the same files as it is, and refuses one whose files differ', () => {
+    const flow = climbOf('claude')
+    const test = testOf('claude')
+    stageBest(cli, flow, test)
+    // The test's runs write their rows beside the staged files.
+    writeFileSync(join(cli, test, 'v3', 'results.jsonl'), '')
+
+    expect(stageBest(cli, flow, test)).toEqual({ variant: 'v3', files: ['SKILL.md', 'hooks.json', 'harness-answers.json'], staged: false })
+
+    const answers = join(cli, test, 'v3', 'harness-answers.json')
+    writeFileSync(answers, '[]\n')
+    expect(() => stageBest(cli, flow, test)).toThrow(`${join(test, 'v3')} already holds other files than the climb's best (harness-answers.json)`)
+    expect(readFileSync(answers, 'utf8')).toBe('[]\n')
+
+    // A Claude best's hooks go together: a folder without them would run the test flow's own.
+    rmSync(answers)
+    expect(() => stageBest(cli, flow, test)).toThrow('(harness-answers.json)')
+  })
+
+  it('refuses a test flow that is no climb flow, or of the other engine, and stages nothing', () => {
+    const flow = climbOf('claude')
+
+    expect(() => stageBest(cli, flow, testOf('claude', false))).toThrow('test-claude is no climb flow: its _state.json has no climb object')
+    expect(() => stageBest(cli, flow, testOf('codex'))).toThrow('test-codex is a Codex flow, and the climb a Claude Code one')
+    expect(readdirSync(join(cli, 'test-claude'))).toEqual(['_state.json'])
+    expect(readdirSync(join(cli, 'test-codex'))).toEqual(['_state.json'])
+  })
+
+  it('refuses a flow that is no climb flow, and a best that is the shipped base', () => {
+    const test = testOf('claude')
+
+    expect(() => stageBest(cli, test, test)).toThrow('test-claude is no climb flow: its _state.json has no climb.val')
+    expect(() => stageBest(cli, climbOf('claude', 'baseline'), test)).toThrow("the climb's best is the shipped base: no candidate to stage")
+    expect(readdirSync(join(cli, test))).toEqual(['_state.json'])
+  })
+})

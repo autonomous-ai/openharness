@@ -2005,6 +2005,10 @@ emit({ type: 'result', subtype: 'success', is_error: false, result: said, stop_r
   })
 })
 
+import { renameSync } from 'node:fs'
+import { relative } from 'node:path'
+import { stageBest } from './lib/climbFlows.js'
+
 describe('run-eval.mjs in a climb flow', () => {
   /** A candidate the climb proposed, its description other than dialSkill.ts's. */
   const DESCRIPTION = 'Use when: the person must answer, decide or act before you can go on.'
@@ -2158,15 +2162,16 @@ fs.appendFileSync(path.join(folder, id + '.jsonl'), JSON.stringify({ type: 'atta
     return { hooks, stop }
   }
 
-  it("gives a candidate's runs the Stop text its own hooks carry, and the base's runs the climb's", () => {
-    const heard = join(tmp, 'stop.log')
-    // Runs the staged Stop hook's command as Claude Code does when a turn ends on an ask, and logs what it printed.
-    const stopped = String.raw`const hookFile = path.join('.claude', 'settings.json')
+  /** Runs the staged Stop hook's command as Claude Code does when a turn ends on an ask, and logs what it printed. */
+  const stopped = (heard: string) => String.raw`const hookFile = path.join('.claude', 'settings.json')
 const said = require('node:child_process').execSync(JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks.Stop[0].hooks[0].command,
   { input: JSON.stringify({ hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'Which flag name do you want?' }), encoding: 'utf8' })
 fs.appendFileSync(${JSON.stringify(heard)}, said)
 `
-    fakeClaude(stopped + agent('claude-opus-5-5'), JUDGE, { probe: STARTED + PROBE })
+
+  it("gives a candidate's runs the Stop text its own hooks carry, and the base's runs the climb's", () => {
+    const heard = join(tmp, 'stop.log')
+    fakeClaude(stopped(heard) + agent('claude-opus-5-5'), JUDGE, { probe: STARTED + PROBE })
     const { stop } = stoppedCandidate()
 
     const out = runEval(ONE)
@@ -2192,5 +2197,23 @@ fs.appendFileSync(${JSON.stringify(heard)}, said)
     expect(out.status).toBe(2)
     expect(out.stderr).toContain("must be the climb's own, but for the stop answer's additionalContext")
     expect(callsMade()).toEqual([])
+  })
+
+  it("gives a Claude best staged into a test flow the candidate's Stop text in its runs", () => {
+    const heard = join(tmp, 'stop.log')
+    fakeClaude(stopped(heard) + agent('claude-opus-5-5'), JUDGE, { probe: STARTED + PROBE })
+    // The test flow holds the climb's hooks, listed, as flow-climb-test does; the candidate is the best of a climb flow
+    // of its own, and the test flow has no folder of it yet.
+    const { hooks } = stoppedCandidate()
+    const climb = join(tmp, 'climb')
+    mkdirSync(climb)
+    renameSync(join(flow, 'v1'), join(climb, 'v1'))
+    writeFileSync(join(climb, '_state.json'), JSON.stringify({ climb: { hooks, val: join(climb, 'val'), best: 'v1' } }))
+
+    stageBest(CLI, relative(CLI, climb), relative(CLI, flow))
+    const out = runEval(ONE)
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(JSON.parse(readFileSync(heard, 'utf8')).hookSpecificOutput.additionalContext).toBe(STOP)
   })
 })
