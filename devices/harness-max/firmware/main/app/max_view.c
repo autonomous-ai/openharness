@@ -109,7 +109,6 @@
 #define TEXT_STEP 48
 #define TEXT_ROWS 4
 #define HINT_Y 384
-#define MIC_W 30
 #define MIC_H 36
 #define HINT_TEXT_X 604
 #define HINT_TEXT_W 1106

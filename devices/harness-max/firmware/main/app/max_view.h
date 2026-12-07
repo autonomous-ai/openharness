@@ -1,5 +1,6 @@
-// The Max's screens (spec sections 4 and 6): Not connected, No agents yet, the Overview and an agent's page, drawn into
-// an ht_scene_t, with their hits. Pure C11: reads only max_feed.h's types and calls no max_feed_* function.
+// The Max's screens (spec sections 4, 5 and 6): Not connected, No agents yet, the Overview, an agent's page and Talk,
+// drawn into an ht_scene_t, with their hits. Pure C11: reads max_feed.h's types and calls no max_feed_* function; of
+// max_talk it calls the readers alone (max_talk_notice_now, max_talk_clock_s, max_talk_bar).
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -19,8 +20,9 @@ typedef struct { max_hit_t hit[MAX_VIEW_HITS]; int n; int16_t band_x0, band_x1; 
 #define MAX_BAND_PAGE_X1 1744
 
 // Clears s to black and draws the screen; hits gets the zones drawn and the swipe band. Returns the ms (>= 1) until
-// something drawn next changes: a pet's beat, a working clock's second, a Done/Failed chip's age or a notice's end;
-// UINT32_MAX when nothing moves.
+// something drawn next changes: a pet's beat, a working clock's second, a Done/Failed chip's age, a notice's end or
+// Talk's next wave sample (100 ms after the last); UINT32_MAX when nothing moves. Call it from one task, the render
+// task: it bakes its strokes (the chevrons, Talk's ✕) on first use and keeps them.
 uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits);
 // The first hit holding (x, y), or NULL: read from the frame drawn, never the list now.
 const max_hit_t *max_view_hit(const max_hits_t *hits, int x, int y);
