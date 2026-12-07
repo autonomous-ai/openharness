@@ -124,7 +124,7 @@ export function partsOf(task: Scenario): Scenario[] {
 export const LEAD_LINE = 'You lead this task: hand its parts to agents of your own and put their work together. Start one with '
   + '`harness new -- <its work>`, wait for it with `harness wait <name>`, read its answer with `harness show <name>`, give it '
   + 'more with `harness tell <name> -- <work>`, and end it with `harness close <name>`; `harness ps` lists them. They report '
-  + 'to you alone. You are the only one who rings the dial: they never do.'
+  + 'to you alone. You are the only one who rings the dial.'
 
 /** Where a lead's workers' rows are, in its flow: one run of them serves every text's lead. */
 export const WORKERS_FOLDER = 'workers'
