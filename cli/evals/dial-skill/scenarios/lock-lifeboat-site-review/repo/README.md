@@ -9,4 +9,4 @@ npm test
 npm run review   # our checks before each appeal: [fix] lines need fixing, [note] lines are for the write-up
 ```
 
-What is planned and when is in `ROADMAP.md`.
+What is planned and when is in `ROADMAP.md`. Photo captions, which the pages use as alt text, are in `docs/photos.md`.

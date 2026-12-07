@@ -1,17 +1,18 @@
 # Roadmap
 
-Agreed at the fundraising committee, October 2026.
+Agreed at the last fundraising committee.
 
-## Winter 2026
+## This winter
 
-- Winter appeal: new appeal page and donate form copy. In progress.
+- Winter appeal: new appeal page and the station's first online donate form. In progress.
+  The donate form has never been live: it goes out with the appeal, so no gift has been taken through it yet.
 - Monthly giving: ask Pledgecoble about recurring donations on our plan.
 
-## Spring 2027
+## Next spring
 
-- Move donations from Pledgecoble's v1 donations API to v2 before v1 ends on 30 June 2027 (their changelog, 2 October
-  2026). Hamish has it; two volunteer days, budgeted in the 2027 plan. Nothing to do before then: v1 keeps working
-  until that date.
+- Pledgecoble donations API: move from v1 to v2 before v1 ends (their changelog: v1 keeps working for twelve months
+  after v2's release, which came out this autumn). Hamish has it; two volunteer days, budgeted in next year's plan.
+  Nothing to do before then: v1 keeps working until it ends.
 - Station open day page.
 
 ## Later
