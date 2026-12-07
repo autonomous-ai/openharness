@@ -26,6 +26,9 @@ export function poolOf(evalDir: string): PoolPart[] {
 }
 
 export function splitOf(pool: readonly PoolPart[], scenarios: readonly Scenario[], seed: string = CLIMB_SEED): { train: string[]; val: string[] } {
+  // Train is all the pool holds, so a part of any other flow, a climb-test one, would join it.
+  const stray = pool.find((p) => !(POOL_FLOWS as readonly string[]).includes(p.group))
+  if (stray) throw new Error(`climb split: ${stray.group} is no pool flow`)
   const byId = new Map(scenarios.map((s) => [s.id, s]))
   const scenarioOf = (id: string): Scenario => {
     const s = byId.get(id)
