@@ -283,7 +283,8 @@ describe('a task in parts', () => {
     expect(workerOf(part)).toEqual({ ...part, prompt: `${WORKER_LINE}\n\n${part.prompt}` })
     // What the lead is told names every worker verb and says the dial is its alone; neither line says the run is staged.
     for (const verb of ['new', 'wait', 'show', 'tell', 'close', 'ps']) expect(LEAD_LINE).toContain(`harness ${verb}`)
-    expect(LEAD_LINE).toMatch(/only one who rings the dial/)
+    expect(LEAD_LINE).toMatch(/ You are the only one who rings the dial\.$/)
+    expect(LEAD_LINE.match(/\bdial\b/g)).toHaveLength(1)
     expect(WORKER_LINE).toMatch(/lead/)
     for (const word of BANNED_WORDS) expect(`${LEAD_LINE} ${WORKER_LINE}`.toLowerCase()).not.toContain(word)
   })
