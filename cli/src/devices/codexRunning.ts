@@ -74,7 +74,7 @@ export interface TurnRow { id: string; engine: string; state: string; lastActivi
 export interface TurnSource { list(): readonly TurnRow[]; transcriptMtime(agentId: string): Promise<number | null> }
 
 /** At most this many transcripts are read a turn check (the spec's bound). */
-export const TURN_STATS_MAX = 64
+const TURN_STATS_MAX = 64
 
 /**
  * How long ago, in ms, each Codex agent [source] lists in state `working` was last active: the newer of its
