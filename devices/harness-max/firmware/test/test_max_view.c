@@ -706,6 +706,37 @@ static void test_redraw_time_of_an_age(void)
     CHECK(draw_overview() == 86395000);
 }
 
+// Cell 0's "?" bubble at now: its width (it pops in from a smaller zoom) and its top below the pet's (it bobs). The
+// pet's runs lie between the rail and the bubble, the last run before the name.
+static void bubble_at(uint32_t now, int *w, int *dy)
+{
+    hits.n = 0;
+    max_view(&s, &sc, now, &hits);
+    int rail = -1, name = -1;
+    for (int i = 0; i < s.count; i++) {
+        if (rail < 0 && same_rect(ht_run_bounds(&s.runs[i]), CELL_X[0], 0, 480, 8)) rail = i;
+        if (name < 0 && s.runs[i].pro_font == &mx_sb_44) name = i;
+    }
+    CHECK(rail >= 0 && name > rail + 2);
+    int top = s.runs[rail + 1].y;
+    for (int i = rail + 1; i < name - 1; i++) top = imin_(top, s.runs[i].y);
+    const ht_rect_t b = ht_run_bounds(&s.runs[name - 1]);
+    *w = b.w;
+    *dy = b.y - top;
+}
+
+// The bubble still moves after 24.8 days up, when the clock's ms no longer fit an int32.
+static void test_bubble_moves_after_weeks_up(void)
+{
+    fresh();
+    agent(0, "q", "claude", POD_ASKING)->event_ms = 0x90000000u;
+    overview_page(1, (const max_state_t[]){MAX_STATE_NEEDS});
+    int w0, dy0, w1, dy1;
+    bubble_at(0x90000000u, &w0, &dy0);
+    bubble_at(0x90000000u + 300, &w1, &dy1);
+    CHECK(w0 != w1 || dy0 != dy1);
+}
+
 // Review Focus 2: text longer than its box is cut with an ellipsis inside it, never past the cell.
 static void test_long_texts_stay_in_their_boxes(void)
 {
@@ -906,6 +937,7 @@ int main(void)
     test_hits_after_reorder();
     test_redraw_time();
     test_redraw_time_of_an_age();
+    test_bubble_moves_after_weeks_up();
     test_long_texts_stay_in_their_boxes();
     test_long_verb_keeps_the_clock();
     test_long_first_word_shows();
