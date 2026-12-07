@@ -212,6 +212,40 @@ describe('runAudit', () => {
     expect(existsSync(verdictFile(tmp))).toBe(false)
   })
 
+  it("draws the sample only once round 0 has run a climb flow's train case-reps", async () => {
+    round0()
+    const trainOf = (ids: string[]) => writeFileSync(join(tmp, 'flow-climb', '_state.json'), JSON.stringify({ train_ids: ids, climb: {} }))
+    // The day's units are used, so a run that draws its sample stops before its first call.
+    reserve(join(tmp, 'ledger.jsonl'), { id: 'climb-pass', day: DAY, who: 'climb flow-climb', claude: 600, codex: 0 })
+    trainOf(['api-key.claude', 'other.claude', 'third.claude'])
+
+    const early = await audit()
+
+    expect(early.exit).toBe(2)
+    expect(early.lines.join('\n')).toContain('flow-climb/baseline: train case-reps left to run in round 0: 2')
+    expect(existsSync(auditFile('state.json'))).toBe(false)
+
+    trainOf(['api-key.claude'])
+
+    const ready = await audit()
+
+    expect(ready.exit).toBe(4)
+    expect(existsSync(auditFile('state.json'))).toBe(true)
+    expect(callsMade()).toHaveLength(0)
+  })
+
+  it('builds its judges before it draws the sample', async () => {
+    round0()
+    const run = runAudit(
+      { evalDir: tmp, rows: ['flow-climb/baseline', 'flow-codex-climb/baseline'], capUsd: 10, scenarios: SCENARIOS },
+      // As sessionEnv() throws with no CLAUDE_CONFIG_DIR.
+      { clock: clockAt(MON_2000), judgeOf: () => { throw new Error('CLAUDE_CONFIG_DIR is not set') }, ledgerFile: join(tmp, 'ledger.jsonl'), log: () => {} },
+    )
+
+    await expect(run).rejects.toThrow('CLAUDE_CONFIG_DIR is not set')
+    expect(existsSync(auditFile('state.json'))).toBe(false)
+  })
+
   it('stops outside the window, at the day cap and at the spend cap', async () => {
     round0()
 
