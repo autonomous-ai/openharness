@@ -136,11 +136,12 @@ const AGENTS_PUSH_GAP_MS = 1_000
  *  (the dial eval's C11). A read that lands in a moment makes the first list; a slow or stuck one costs the greeting no
  *  more than this, and its rows follow at the next push. */
 const ATTACH_READS_MS = 500
-/** How many `summary` sends a Pro or Max session remembers the agent of, for a resync's `lost` range. Bounded, as a
- *  session can last for weeks; a gap older than this many summaries is past repair, as it was before. */
+/** How many `summary` sends a Pro or Max session remembers the agent of, for a resync's `lost` range. Forgotten at each
+ *  welcome, where the count restarts (a Pro's keepalive hello comes every 15 s), and bounded all the same: an attach's
+ *  restores alone are every agent's history. A gap older than this many summaries is past repair, as it was before. */
 const SUMMARY_SEQS = 256
-/** A resync's `lost`: the first and last seq the Pro or Max missed. Anything but two whole seqs, first to last, is read as
- *  none, the answer an older firmware gets, which sends no `lost`. */
+/** A resync's `lost`: the lowest and highest seq the Pro or Max saw its gaps skip since its last resync. Anything but two
+ *  whole seqs, first to last, is read as none, the answer an older firmware gets, which sends no `lost`. */
 function lostRange(value: unknown): [number, number] | undefined {
   if (!Array.isArray(value) || value.length !== 2) return undefined
   const [from, to] = value as number[]
@@ -3663,10 +3664,10 @@ export class CableSession {
    * device) is there to avoid. Then its Needs you rows whole: a list is said only when it changed, so a lost one would
    * stay lost. A ring already told is not told again.
    *
-   * `lost`, the first and last seq it missed: the agents whose `summary` went out in it get their history again, and only
-   * they, off the critical path. A lost restore summary left the Pro showing "z z z" for that agent until it re-entered
-   * the ring or the cable was replugged (#4771). Before the rate limit: a few agents' restore is cheap, and a range
-   * dropped inside the window would never be asked for again.
+   * `lost`, the lowest and highest seq its gaps skipped: the agents whose `summary` went out in it get their history again,
+   * and only they, off the critical path. A lost restore summary left the Pro showing "z z z" for that agent until it
+   * re-entered the ring or the cable was replugged (#4771). Before the rate limit: a few agents' restore is cheap, and a
+   * range dropped inside the window would never be asked for again.
    */
   private async resync(lost?: [number, number]): Promise<void> {
     if (lost) {

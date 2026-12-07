@@ -307,9 +307,11 @@ told before is not told again (A4 of docs/plans/2026-12-03-pro-notice-design.md)
 The welcome of a Pro or a Max lists `resync` in `features`; one whose welcome does not (an older daemon) sends the old
 `swarms.list` and `agents.list` instead. A welcome without `seq` turns the gap check off for that session.
 
-A lost `summary` is repaired by its range. The firmware adds the first and last seq it missed since its last resync:
-`{t:"resync", lost:[from,to]}`, two integers, `from <= to`. The daemon remembers the agent of each of the last 256
-`summary` frames it numbered, and restores the history (`summary` with `restore:true`) of only the agents whose
+A lost `summary` is repaired by its range. The firmware adds the lowest and highest seq its gaps skipped since its last
+resync, the frames between two gaps included: `{t:"resync", lost:[from,to]}`, two integers, `from <= to`. A resync no
+gap asked for (a bad CRC alone, a torn list asked again, a seq that went backwards) has no `lost`; a welcome, the
+session's end and a firmware transfer drop the range. The daemon remembers the agent of each of the last 256 `summary`
+frames it numbered since the welcome, and restores the history (`summary` with `restore:true`) of only the agents whose
 `summary` fell in that range, in the background. That repair is not rate-limited; the snapshot still is. A lost restore
 summary had left the Pro showing "z z z" for that agent until it re-entered the ring or the cable was replugged (#4771).
 Compatible both ways: a daemon without it (CLI 0.7.23 and older) reads only `t` of a resync and ignores `lost`; firmware
