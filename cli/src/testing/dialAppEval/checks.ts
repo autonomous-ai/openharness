@@ -883,7 +883,7 @@ function proStateParts(check: CheckOf<'state'>, world: World, w: Window | undefi
   return parts
 }
 
-function voiceParts(check: CheckOf<'voice'>, world: World, w: Window | undefined): Part[] {
+function voiceParts(check: CheckOf<'voice'>, world: World, w: Window | undefined, device: Device): Part[] {
   const deliveries = w ? world.seen.deliveries.filter((d) => within(d.at, w)) : []
   const toSession = deliveries.filter((d) => d.target === check.session)
   // Reached by the check's path alone; once counts the session's every delivery, so words that also came another way
@@ -892,8 +892,13 @@ function voiceParts(check: CheckOf<'voice'>, world: World, w: Window | undefined
   const exact = mine.length > 0 && mine.every((d) => d.text === check.text)
   // What the dial was told of the voice (a refusal is a voice.error), so a voice that reached nobody says why.
   const told = w ? world.seen.frames.filter((f) => typeof f.message.t === 'string' && f.message.t.startsWith('voice.') && within(f.at, w)) : []
+  // The Pro talks only from an agent screen, and refuses some talks on its own glass (an app that takes no voice): then
+  // it sends nothing and the daemon tells it nothing, so the screen the words were spoken to says why.
+  const began = w !== undefined && (world.seen.sent ?? []).some((s) => s.message.t === 'voice.begin' && within(s.at, w))
+  const silent = device === 'pro' && !began ? judgedFaces(world, w)[0] : undefined
   // Spoken text is never printed: only whether it matched.
-  const evidence = bounded([...told.map((f) => `${String(f.message.t)} at ${f.at}`), ...deliveries.map((d) =>
+  const evidence = bounded([...silent ? ['no voice.begin from the Pro', topOf(world, silent)] : [],
+    ...told.map((f) => `${String(f.message.t)} at ${f.at}`), ...deliveries.map((d) =>
     `delivery at ${d.at} via ${d.path} to ${d.target ?? 'none'}${d.target === check.session ? `, text ${d.text === check.text ? 'exact' : 'differs'}` : ''}`),
   ...(told.length > 0 && deliveries.length === 0 ? ['no delivery'] : [])])
   return [
@@ -1052,7 +1057,7 @@ function partsOf(check: Check, scenario: Scenario, seen: Seen, tier: Tier, platf
     case 'still': return stillParts(check, world, w)
     case 'open': return openParts(check, world, w, tier, platform)
     case 'state': return device === 'pro' ? proStateParts(check, world, w) : stateParts(check, world, w)
-    case 'voice': return voiceParts(check, world, w)
+    case 'voice': return voiceParts(check, world, w, device)
     case 'refused': return refusedParts(check, world, w, device)
     case 'recap': return device === 'pro' ? proRecapParts(check, world, w) : recapParts(check, world, w)
     case 'cost': return costParts(seen)
