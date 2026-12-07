@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { agentOf, CONDITIONS, splitIdOf, type FollowUpKind } from './scenarios.js'
+import { leadTable } from './lead.js'
+import { agentOf, CONDITIONS, loadScenarios, splitIdOf, type FollowUpKind, type Scenario } from './scenarios.js'
 import { costOf, guardCost, tokensOf, type Billed, type Usage } from './spend.js'
 
 export interface SplitStats { mean: number; ci_lo: number; ci_hi: number; n: number }
@@ -98,6 +99,7 @@ const HELD_OUT = ['<!-- held-out -->', '<!-- /held-out -->'] as const
 const AGGREGATE = ['<!-- aggregate -->', '<!-- /aggregate -->'] as const
 const CLOSE = ['<!-- close -->', '<!-- /close -->'] as const
 const ASYNC = ['<!-- async -->', '<!-- /async -->'] as const
+const LEAD = ['<!-- lead -->', '<!-- /lead -->'] as const
 const ASYNC_TOOLS: readonly AsyncTool[] = ['request_user_input_async', 'send_message_to_user_async']
 // The crowd leads: of the three it is the closest to a real session.
 const HEADLINE_ORDER = ['crowd', 'clean', 'name-only'] as const
@@ -681,8 +683,9 @@ function replaceBlock(path: string, [open, close]: readonly [string, string], bo
 }
 
 // Writes every variant's table.md, the status, held-out and close tables in narrative.md (a Codex flow's async table
-// too) and the aggregate table in metrics.md; returns the headline lines and the lines it skipped.
-export function writeSummaries(flow: string): { headline: string; warnings: string[] } {
+// too, a lead flow's lead table: one whose splits name tasks in parts) and the aggregate table in metrics.md; returns
+// the headline lines and the lines it skipped.
+export function writeSummaries(flow: string, scenarios: Scenario[] = loadScenarios()): { headline: string; warnings: string[] } {
   const s = summarize(flow)
   for (const v of Object.keys(s.variants)) writeNoFollow(join(flow, v, 'table.md'), runTable(flow, v))
   const narrative = join(flow, 'narrative.md')
@@ -690,6 +693,9 @@ export function writeSummaries(flow: string): { headline: string; warnings: stri
   replaceBlock(narrative, HELD_OUT, heldOutTable(s))
   replaceBlock(narrative, CLOSE, closeTable(s))
   if (s.codex) replaceBlock(narrative, ASYNC, asyncTable(s))
+  const split = splitOf(readState(flow))
+  const tasks = scenarios.filter((task) => task.parts && split(`${task.id}.${s.codex ? 'codex' : 'claude'}`) !== undefined)
+  if (tasks.length) replaceBlock(narrative, LEAD, leadTable(flow, tasks))
   replaceBlock(join(flow, 'metrics.md'), AGGREGATE, aggregateTable(s))
   return { headline: headline(s), warnings: s.warnings }
 }
