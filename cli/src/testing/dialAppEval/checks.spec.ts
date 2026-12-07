@@ -1961,24 +1961,42 @@ describe('the Pro', () => {
   })
 
   it('deviceGap: no carousel face on the Pro, no Pro screen on the round, else none', () => {
+    const s = scenario([write], sessions)
     const news: Check[] = [{ id: 'x', kind: 'screen', dim: 'P1', view: 'tabs' }, { id: 'x', kind: 'text', dim: 'P2', shows: 'Eval' },
       { id: 'x', kind: 'steady', dim: 'P2', ms: 2000 }, { id: 'x', kind: 'opensIn', dim: 'P1', page: 'claude' }]
     for (const check of news) {
-      expect(deviceGap(check, 'round')).toBe('the round dial has no Pro screen')
-      expect(deviceGap(check, 'pro')).toBeUndefined()
+      expect(deviceGap(check, 'round', s)).toBe('the round dial has no Pro screen')
+      expect(deviceGap(check, 'pro', s)).toBeUndefined()
     }
     const face: Check = { id: 'f', kind: 'face', dim: 'D2' }
-    expect(deviceGap(face, 'pro')).toBe('the Pro has no carousel face')
-    expect(deviceGap(face, 'round')).toBeUndefined()
+    expect(deviceGap(face, 'pro', s)).toBe('the Pro has no carousel face')
+    expect(deviceGap(face, 'round', s)).toBeUndefined()
     for (const device of ['round', 'pro'] as const) {
-      expect(deviceGap({ id: 'r', kind: 'ring', dim: 'D1', page: 'claude', expect: ['a'] }, device)).toBeUndefined()
+      expect(deviceGap({ id: 'r', kind: 'ring', dim: 'D1', page: 'claude', expect: ['a'] }, device, s)).toBeUndefined()
     }
   })
 
   it('deviceGap: a check of a P dimension is a gap on the round, whatever its kind, so the round never grades one', () => {
+    const s = scenario([write], sessions)
     const ring: Check = { id: 'r', kind: 'ring', dim: 'P1', page: 'claude', expect: ['a'] }
-    expect(deviceGap(ring, 'round')).toBe('the round dial has no P dimension')
-    expect(deviceGap(ring, 'pro')).toBeUndefined()
+    expect(deviceGap(ring, 'round', s)).toBe('the round dial has no P dimension')
+    expect(deviceGap(ring, 'pro', s)).toBeUndefined()
+  })
+
+  // PM 2026-12-07, until Diego picks a gesture: a tap on the Pro's agent screen talks, and since #4786 a swipe onto
+  // another app's agent is a rest that raises no app, so nothing on the Pro opens the agent's app as a tap does.
+  it("deviceGap: the Pro's open check after a tap is a gap, as the Pro has no open gesture yet; after a rest it is graded", () => {
+    const s = scenario([write, tap, { kind: 'swipe', session: 'b', label: 'rest' }], sessions)
+    const opened: Check = { id: 'o', kind: 'open', dim: 'D3', session: 'a', link: false, after: 'go' }
+    expect(deviceGap(opened, 'pro', s)).toBe('the Pro has no open gesture yet')
+    expect(deviceGap({ ...opened, dim: 'D7', at: 'rest' }, 'pro', s)).toBe('the Pro has no open gesture yet')
+    expect(deviceGap(opened, 'round', s)).toBeUndefined()
+    expect(deviceGap({ ...opened, session: 'b', after: 'rest' }, 'pro', s)).toBeUndefined()
+    // A window from the start opens at no step, whatever its first unlabelled step is.
+    const fromStart: Check = { id: 'o', kind: 'open', dim: 'D3', session: 'a', link: false }
+    expect(deviceGap(fromStart, 'pro', scenario([{ kind: 'tap', session: 'a' }], sessions))).toBeUndefined()
+    // A tap's other checks are graded.
+    expect(deviceGap({ id: 'f', kind: 'focus', dim: 'D2', session: 'a', after: 'go' }, 'pro', s)).toBeUndefined()
   })
 
   it('a round result carries its device too', () => {
