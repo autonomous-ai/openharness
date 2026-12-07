@@ -218,6 +218,9 @@ const REF_EXTS = ['', '.html', '.txt', '.json'];
 const AGENTS = ['claude', 'oracle', 'null', 'always', 'codex'];
 const SPLITS = ['train', 'val', 'test'];
 const MODES = ['self', 'lead'];
+// dial skill eval: the maintainer capped the whole design at $250 (2026-11-26), raised it to $270 for Part 5 and to
+// $320 for the notice cards' eval (2026-11-27), and to $450 for the lead-vs-self design (2026-12-07): its three Claude
+// arms at the approved $150; no pass outside a climb flow may be allowed more.
 const DESIGN_CAP_USD = 450;
 // The PM's caps per round (2026-12-07): a pass of a climb gets what is left of its round, so no pass may exceed one round.
 const CLIMB_PASS_CAP_USD = { claude: 600, codex: 100 };
@@ -1192,9 +1195,7 @@ async function main() {
       || (st.climb.hooks !== undefined && typeof st.climb.hooks !== 'string'))) {
     eprint('_state.json climb must be an object, its hooks a folder'); process.exit(2);
   }
-  // dial skill eval: the maintainer capped the whole design at $250 (2026-11-26), raised it to $270 for Part 5 and to
-  // $320 for the notice cards' eval (2026-11-27), and to $450 for the lead-vs-self design (2026-12-07): its three Claude
-  // arms at the approved $150; no pass may be allowed more. In a climb flow no pass may be allowed more than one round's.
+  // dial skill eval: no pass may be allowed more than the design's cap, or in a climb flow more than one round's.
   const ceiling = st.climb ? CLIMB_PASS_CAP_USD[st.engine === 'codex' ? 'codex' : 'claude'] : DESIGN_CAP_USD;
   if (args.spendCapUsd > ceiling) {
     eprint(`--spend-cap-usd is at most ${ceiling}: the design's cap is $${ceiling}`); usage(); process.exit(2);
