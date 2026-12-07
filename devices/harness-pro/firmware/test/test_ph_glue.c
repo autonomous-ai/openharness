@@ -2896,6 +2896,19 @@ static void clarify_focus_moves_nothing(void) {
     CHECK(on_agent("a5"));
 }
 
+// The link went after the Clarify's row did (the card closed over a1's room): the drop moved the glass to Home, so the
+// answer that comes once the link is back opens no room.
+static void clarify_after_drop_moves_nothing(void) {
+    card_short();
+    clarify_out(2000, REQ);
+    feed(0, NULL, 3000);
+    CHECK(!pod_ui_card_up(&U) && U.nav.card.clarify_shut && on_agent("a1"));
+    pod_ui_link(&U, false);
+    pod_ui_link(&U, true);
+    pod_ui_clarify_result(&U, "c1", REQ, true, NULL, 8000);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS && !pod_ui_card_up(&U));
+}
+
 // A finger down before a page came back by itself was for what was there: its lift does nothing on that page.
 static void contact_across_page_return(void) {
     // On z1's ✕, as its Clarify reaches an agent the Pro does not hold: c3's page comes under the finger.
@@ -3076,6 +3089,7 @@ int main(void) {
     news_under_card();
     tap_pane_row_own_agent();
     clarify_focus_moves_nothing();
+    clarify_after_drop_moves_nothing();
     contact_across_page_return();
     clarify_button_or_gone_moves_nothing();
     printf("test_ph_glue: %d checks ok\n", checks);
