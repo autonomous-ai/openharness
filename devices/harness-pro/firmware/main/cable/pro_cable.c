@@ -88,6 +88,9 @@ static cable_machines_t s_machines;
 static int64_t     s_seq_last = -1;   // -1: none seen this session
 static uint32_t    s_seq_gaps;
 static bool        s_resync_pending;
+// The seqs the gaps skipped since the last resync, lowest to highest: the daemon replays only what it knows was lost
+// (#4771: a lost restore summary left an agent on "z z z"). -1: none.
+static int64_t     s_lost_from = -1, s_lost_to;
 static unsigned    s_replugs;         // self re-plugs since the last session
 static bool        s_seq_on;          // the welcome carried a seq
 // A list not heard whole is not installed: its missing row may be the open room's agent, and the room would close.
@@ -441,6 +444,7 @@ static void track_seq(const cJSON *root, bool welcome)
     const bool ok = cJSON_IsNumber(v) && v->valuedouble >= 0 && v->valuedouble < 4294967296.0;
     if (welcome) {
         s_seq_on = ok;   // a daemon that does not number its frames is not checked at all
+        s_lost_from = -1;   // the count restarts: the old numbers name nothing now
         if (!ok) { s_agents_gaps = s_seq_gaps; s_agents_torn = false; }
     }
     if (!s_seq_on || !ok) return;
@@ -448,6 +452,12 @@ static void track_seq(const cJSON *root, bool welcome)
     if (!welcome && s_seq_last >= 0 && seq != s_seq_last + 1) {
         s_seq_gaps++;
         s_resync_pending = true;
+        if (seq > s_seq_last) {   // one that went backwards skipped nothing
+            const int64_t from = s_seq_last + 1, to = seq - 1;
+            const bool none = s_lost_from < 0;
+            if (none || from < s_lost_from) s_lost_from = from;
+            if (none || to > s_lost_to) s_lost_to = to;
+        }
         if (s_agents_building) s_agents_torn = true;   // here, not at agents.end: that may be the frame that was lost
     }
     s_seq_last = seq;   // a welcome restarts the count
@@ -1073,6 +1083,7 @@ static void link_down(const char *why)
     s_seq_last = -1;
     s_seq_on = false;
     s_resync_pending = false;
+    s_lost_from = -1;
     cable_link_reset_decoder();   // runs on the tick: whatever is half-received belonged to the session that ended
     cable_link_set_log_framing(false);   // first: what follows should be readable on a plain monitor
     ESP_LOGI(TAG, "session down (%s)", why);
@@ -1217,17 +1228,26 @@ static void link_resync(void)
     cable_link_counters(&corrupt, &discarded);
     if ((corrupt == seen && !s_resync_pending && !s_agents_torn) || !atomic_load(&s_session)) return;
     const int64_t now = esp_timer_get_time();
-    if (fw_update_active()) { seen = corrupt; s_resync_pending = false; return; }
+    if (fw_update_active()) { seen = corrupt; s_resync_pending = false; s_lost_from = -1; return; }
     if (now - last_us < 2000000) return;   // keep it pending; the next tick after the window answers
     seen = corrupt;
     s_resync_pending = false;
     last_us = now;
     if (supports(CABLE_FEATURE_RESYNC)) {
-        send_json(msg("resync"));
+        // `lost` names the seqs a gap skipped, so the daemon can replay what they carried (a summary is not in the
+        // snapshot). A bad CRC or a torn list alone names none: the bare frame.
+        cJSON *m = msg("resync");
+        if (m && s_lost_from >= 0) {
+            const double range[2] = {(double)s_lost_from, (double)s_lost_to};
+            cJSON *lost = cJSON_CreateDoubleArray(range, 2);
+            if (!msg_check(&m, lost && cJSON_AddItemToObject(m, "lost", lost))) cJSON_Delete(lost);
+        }
+        send_json(m);
     } else {   // a daemon that predates `resync`: the old refresh
         send_json(msg("swarms.list"));
         send_json(msg("agents.list"));
     }
+    s_lost_from = -1;
 }
 
 // Before the silence check, so the clock starts at the session's last tick. Only a host that is there counts, but its
