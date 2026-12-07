@@ -650,6 +650,18 @@ describe('a key in a cloud agent\'s words', () => {
     service.stop()
   })
 
+  it('a said this build saved at SAID_MAX reads back as it was, so the core raises no new card', async () => {
+    // Masked, then cut at 4000 inside `done`: its last run is a word cut short, not a key.
+    const { service, harness: before } = await saying(`${'a '.repeat(1995)}${KEY} done`)
+    service.stop()
+    expect(before.said).toHaveLength(SAID_MAX)
+    const again = start({})
+    again.republish()
+    // The core tells a harness whose row changed as news (core/agents/cloud.ts `publish`): the row reads back the same.
+    expect(published()[0]).toEqual(before)
+    again.stop()
+  })
+
   it('a saved said at SAID_MAX ending mid-key reads back with no fragment', () => {
     mkdirSync(join(dataDir, 'cloud'), { recursive: true })
     const saved = (agentId: string, said?: string) => ({ harness: { agentId, agent: 'devin-cloud', name: agentId, state: 'idle', activity: null, repository: null, branch: null, links: [], messages: 2, createdAt: 'x', updatedAt: 'x', ...(said === undefined ? {} : { said }) }, remote: { id: agentId } })
