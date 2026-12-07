@@ -43,13 +43,6 @@ export function inWindow(t: Date): boolean {
   return isWeekend(t) || hour >= 18 || hour < 7
 }
 
-export function windowEnd(t: Date): Date {
-  if (!inWindow(t)) return t
-  let end = nextDayStart(t)
-  while (isWeekend(end)) end = nextDayStart(end)
-  return end
-}
-
 export function nextWindowStart(t: Date): Date {
   if (inWindow(t)) return t
   // Outside the window is a weekday between 07:00 and 18:00 Vietnam time, so it opens at 18:00 the same day.

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { windowEnd } from './lib/climbClock.js'
+import { nextDayStart } from './lib/climbClock.js'
 import { chunkOf, execCapOf, exitAction, passArgs, secondsPerCaseRep, unitsOf, type CodexPassFlags, type Pass } from './lib/climbPlan.js'
 
 const CLI_DIR = join(import.meta.dirname, '..', '..')
@@ -52,9 +52,9 @@ describe('a chunk', () => {
     expect(chunkOf(pending, { ...roomy, left, secondsLeft: 150 })).toEqual([pending[0]])
     expect(chunkOf(pending, { ...roomy, left, secondsLeft: 180 })).toEqual([pending[0], pending[1]])
 
-    // Wednesday 06:50 Vietnam time: the window closes at 07:00.
+    // Wednesday 06:50 Vietnam time: the day ends at 07:00.
     const now = new Date('2026-12-08T23:50:00Z')
-    const secondsLeft = (windowEnd(now).getTime() - now.getTime()) / 1000
+    const secondsLeft = (nextDayStart(now).getTime() - now.getTime()) / 1000
     expect(secondsLeft).toBe(600)
     expect(secondsPerCaseRep(2700, 'claude')).toBe(900)
     expect(chunkOf(pending, { ...roomy, left, secondsLeft, secondsPerCaseRep: secondsPerCaseRep(2700, 'claude') })).toBeNull()
