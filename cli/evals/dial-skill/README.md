@@ -1342,8 +1342,10 @@ again.
 
 A round: the proposer (`claude-opus-5-5` at effort high, no tools) reads the best text and the train rows alone, and
 writes 4 candidates as `v<n>/SKILL.md`. A candidate with a fault (not a `dial` skill file, no description, a
-description over one line or 1,024 characters, a Stop text empty, over one line or over 500 characters, the best's own
-text and Stop text or an earlier candidate's) is recorded and never runs. One whose text, hypothesis or Stop text holds
+description over one line or 1,024 characters, a Stop text empty, over one line or over 500 characters, a text or Stop
+text that names a train case by its id or a name of its own, such as a file name, a snake_case or camelCase name or a
+code, that the shipped text does not hold (`names a train case: <term>`), the best's own text and Stop text or an
+earlier candidate's) is recorded and never runs. One whose text, hypothesis or Stop text holds
 what a committed row may not (this computer's home folder, user or host name) is kept nowhere but for its fault. One
 whose listing probe finds the listing wrong (`probe: <failure>`: the dial
 not listed as the condition gives, crowd skills cut, or the listing too long) or that goes unlisted twice on its train

@@ -11,7 +11,7 @@ import { handoffOf } from './climbHandoff.js'
 import { keepOf, screenTop, valStats, winnerOf } from './climbKeep.js'
 import { DAY_CAPS, reserve, settle, usedOn } from './climbLedger.js'
 import { chunkOf, type Engine, execCapOf, exitAction, type Pass, unitsOf } from './climbPlan.js'
-import { type Candidate, candidateFault, type Proposal, type Staged } from './climbPropose.js'
+import { type Candidate, candidateFault, type Proposal, type Staged, trainTerms } from './climbPropose.js'
 import { caseMeans, execsIn, meanLatency, pendingOf, readRows, rowsOf, spentIn, unitsUsed } from './climbRows.js'
 import { rowFault, scrubFlow, supersedeFlow, type Who } from './flow-rows.js'
 import type { Usage } from './parse.js'
@@ -208,6 +208,8 @@ async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outco
   // A candidate kept nowhere, for what it held of this machine, has no text to compare.
   const earlier = climbOf(ctx).rounds!.flatMap((r) => r.candidates).map((c) => join(ctx.outer, c.variant))
     .filter((dir) => existsSync(join(dir, 'SKILL.md'))).map(staged)
+  const train = new Set(ctx.trainIds)
+  const terms = trainTerms(ctx.run.scenarios.filter((s) => train.has(caseId(s.id, ctx.engine))), staged(join(ctx.outer, 'baseline')))
   const fresh = { train_mean: null, screened: false, val_mean: null, lo90: null, needless: null, harm: null, kept: false, why: null }
   const candidates = proposal.candidates.map(({ stop_text, ...plain }, i) => {
     const variant = `v${CANDIDATES * (round.round - 1) + i + 1}`
@@ -216,7 +218,7 @@ async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outco
     // what a committed row may not hold of this machine; one that fails is kept nowhere but for its fault.
     const leak = rowFault({ hypothesis: cand.hypothesis, text: cand.text, stop_text: cand.stop_text }, machine(), ctx.engine)
     if (leak !== null) return { variant, hypothesis: '', fault: leak, ...fresh }
-    const fault = candidateFault(cand, bestStaged, earlier)
+    const fault = candidateFault(cand, bestStaged, earlier, terms)
     const stop = cand.stop_text ?? bestStaged.stop
     earlier.push({ text: cand.text, stop })
     const dir = join(ctx.outer, variant)
