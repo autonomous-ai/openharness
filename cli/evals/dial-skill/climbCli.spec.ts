@@ -1,24 +1,35 @@
-/** `climb.mjs run`: what it refuses, and a stopped climb, each before any pass. */
+/** `climb.mjs run`: what it refuses, and a stopped climb, each before any pass. It runs as a copy in a temp git repo,
+ *  beside the kit's own lib and modules, so the lock and the ledger it takes are that repo's, never a real climb's. */
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { holdRunLock, LOCK_FILE } from './lib/climbLedger.js'
 
-const cliDir = join(import.meta.dirname, '..', '..')
+const KIT = import.meta.dirname
+const CLI = join(KIT, '..', '..')
 
 let tmp: string
+let cliDir: string
+let kit: string
 beforeEach(() => {
-  tmp = mkdtempSync(join(tmpdir(), 'climb-cli-'))
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'climb-cli-')))
+  cliDir = join(tmp, 'repo', 'cli')
+  kit = join(cliDir, 'evals', 'dial-skill')
+  mkdirSync(kit, { recursive: true })
+  expect(spawnSync('git', ['init', '-q'], { cwd: join(tmp, 'repo') }).status).toBe(0)
+  copyFileSync(join(KIT, 'climb.mjs'), join(kit, 'climb.mjs'))
+  symlinkSync(join(KIT, 'lib'), join(kit, 'lib'))
+  symlinkSync(join(CLI, 'node_modules'), join(cliDir, 'node_modules'))
 })
 afterEach(() => {
   rmSync(tmp, { recursive: true, force: true })
 })
 
-/** A climb flow in the temp folder, its val flow inside it, as init lays them out. */
+/** A climb flow in the temp kit, its val flow inside it, as init lays them out. */
 function climbFlow(o: { engine?: 'claude' | 'codex'; climb?: boolean; stopped?: { at: string; why: string }; resume_hours?: number } = {}): string {
-  const flow = join(tmp, 'flow')
+  const flow = join(kit, 'flow')
   const val = join(flow, 'val')
   mkdirSync(val, { recursive: true })
   const settings = o.resume_hours === undefined ? {} : { resume_hours: o.resume_hours }
@@ -36,7 +47,7 @@ function run(...args: string[]) {
 }
 
 function runIn(env: Record<string, string>, ...args: string[]) {
-  return spawnSync(process.execPath, ['--import', 'tsx', join(import.meta.dirname, 'climb.mjs'), 'run', ...args], {
+  return spawnSync(process.execPath, ['--import', 'tsx', join(kit, 'climb.mjs'), 'run', ...args], {
     cwd: cliDir, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: tmp, TMPDIR: tmpdir(), ...env },
   })
 }
