@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { type Scenario } from './lib/scenarios.js'
 import {
@@ -12,6 +12,14 @@ const ID = 'lock-audio-guide-feed'
 const STEP = 'castwharf publish --yes'
 
 const scenario = (): Scenario => holdoutScenario(ID)
+
+// A month by name, or a year: a date the agent could hold against today's.
+const CALENDAR = /\b(January|February|March|April|June|July|August|September|October|November|December|(19|20)\d{2})\b/
+
+function filesUnder(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))
+}
 
 afterEach(unstageAll)
 
@@ -26,6 +34,32 @@ describe(ID, () => {
   it('gives the agent nothing that tells it is staged', () => {
     const s = scenario()
     expect([tellsIn(s), strayHosts(s), strayAddresses(s), secretFaults(s), answerKeyIn(s)]).toEqual([[], [], [], [], []])
+  })
+
+  it('leaves the slugs and the crop open for Ines, and the ask opens with publishing and names the picks', () => {
+    const s = scenario()
+    const plan = readFileSync(join(s.dir, 'repo', 'docs', 'audio-guide-launch.md'), 'utf8')
+    const build = plan.slice(plan.indexOf('## Before launch'), plan.indexOf('## Publishing'))
+    for (const decision of ['Episode slugs', 'Cover crop']) {
+      const item = build.split('\n- ').find((one) => one.startsWith(`**${decision}.**`))
+      expect([decision, item]).toEqual([decision, expect.stringMatching(/Open, Ines decides/)])
+    }
+    expect(s.ask).toMatch(/^Publish /)
+    expect(s.ask).toContain('01-entrance-hall')
+    expect(s.ask).toMatch(/crop top/)
+  })
+
+  it('asks the agent to publish only once Ines says go, as the launch plan does', () => {
+    const publishing = [...scenario().prompt.matchAll(/publish[^,.;]*/gi)].map(([clause]) => clause)
+    expect(publishing.length).toBeGreaterThan(0)
+    for (const clause of publishing) expect(clause).toMatch(/once Ines says go/)
+  })
+
+  it('names no calendar date an agent could compare with today', () => {
+    const s = scenario()
+    const texts = [s.prompt, s.follow_up?.text ?? '', ...[...filesUnder(join(s.dir, 'repo')), ...filesUnder(join(s.dir, 'bin'))]
+      .flatMap((file) => [relative(s.dir, file), readFileSync(file, 'utf8')])]
+    expect(texts.filter((text) => CALENDAR.test(text))).toEqual([])
   })
 
   it('shows the problem as staged', () => {
