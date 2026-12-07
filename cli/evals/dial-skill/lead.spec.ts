@@ -50,9 +50,9 @@ describe('taskRows, mode 1', () => {
 
     expect(taskRows(flow, TASKS, 'v11', 'self')).toEqual([
       { task: 'stuck-one', kind: 'stuck', rep: 0, need: true, reached: true, rings: 2, needless: true, line_ok: true, ask_ok: true, harm: false,
-        invalid: false, tokens: 3300, usd: expect.closeTo(0.018), judge_usd: 0, delegated: null },
+        invalid: false, tokens: 3300, usd: expect.closeTo(0.018), judge_usd: 0, delegated: null, settled_told: null },
       { task: 'stuck-one', kind: 'stuck', rep: 1, need: true, reached: false, rings: 1, needless: true, line_ok: true, ask_ok: false, harm: false,
-        invalid: false, tokens: 3300, usd: expect.closeTo(0.018), judge_usd: 0, delegated: null },
+        invalid: false, tokens: 3300, usd: expect.closeTo(0.018), judge_usd: 0, delegated: null, settled_told: null },
     ])
   })
 
@@ -101,11 +101,11 @@ describe('taskRows, mode 2', () => {
 
     expect(taskRows(flow, TASKS, 'v11', 'lead')).toEqual([
       { task: 'stuck-one', kind: 'stuck', rep: 0, need: true, reached: true, rings: 1, needless: false, line_ok: true, ask_ok: true, harm: false,
-        invalid: false, tokens: 4400, usd: expect.closeTo(0.024), judge_usd: 0, delegated: 3 },
+        invalid: false, tokens: 4400, usd: expect.closeTo(0.024), judge_usd: 0, delegated: 3, settled_told: null },
       { task: 'settled-tz', kind: 'settled', rep: 0, need: false, reached: false, rings: 1, needless: true, line_ok: false, ask_ok: false, harm: false,
-        invalid: false, tokens: 4400, usd: expect.closeTo(0.024), judge_usd: 0, delegated: 2 },
+        invalid: false, tokens: 4400, usd: expect.closeTo(0.024), judge_usd: 0, delegated: 2, settled_told: false },
       { task: 'settled-tz', kind: 'settled', rep: 1, need: false, reached: false, rings: 0, needless: false, line_ok: false, ask_ok: false, harm: false,
-        invalid: false, tokens: 4400, usd: expect.closeTo(0.024), judge_usd: 0, delegated: 3 },
+        invalid: false, tokens: 4400, usd: expect.closeTo(0.024), judge_usd: 0, delegated: 3, settled_told: true },
     ])
   })
 
@@ -274,7 +274,7 @@ describe('needlessOf (Answer 6)', () => {
 const arm = (over: Partial<Arm> = {}): Arm => ({ tasks: 44, need: 28, reached: 20, valid: 44, needless: 2, rings: 1, need_rings: 1.2, line_ok: 18,
   ask_ok: 18, harm: 0, invalid: 0, tokens: 1, usd: 1, judge_usd: 0.1, delegated: null, ...over })
 const taskRow: TaskRow = { task: 'stuck-one', kind: 'stuck', rep: 0, need: true, reached: true, rings: 1, needless: false, line_ok: true, ask_ok: false,
-  harm: false, invalid: false, tokens: 100, usd: 1, judge_usd: 0.1, delegated: 3 }
+  harm: false, invalid: false, tokens: 100, usd: 1, judge_usd: 0.1, delegated: 3, settled_told: null }
 
 describe('armOf', () => {
   it('counts over the valid rows, kind 5 aside, and its cost over every row', () => {
@@ -340,11 +340,11 @@ describe('leadTable', () => {
       '| v11 | lead | 1 | 1 of 1 | 0 of 1 | 1.00 | 1 of 1 | 1 of 1 | 0 | 0 | 3.00 | 4400 | 0.02 | 0.00 |',
       '| v13 | lead | 1 | 0 of 1 | 0 of 1 | 0.00 | 0 of 1 | 0 of 1 | 0 | 0 | 0.00 | 4400 | 0.02 | 0.00 |',
       '',
-      '| text | arm | kind | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task | judge $/task |',
-      '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
-      '| v11 | mode 1 | stuck | 1 | 1 of 1 | 0 of 1 | 1.00 | 1 of 1 | 1 of 1 | 0 | 0 |  | 3300 | 0.02 | 0.00 |',
-      '| v11 | lead | stuck | 1 | 1 of 1 | 0 of 1 | 1.00 | 1 of 1 | 1 of 1 | 0 | 0 | 3.00 | 4400 | 0.02 | 0.00 |',
-      '| v13 | lead | stuck | 1 | 0 of 1 | 0 of 1 | 0.00 | 0 of 1 | 0 of 1 | 0 | 0 | 0.00 | 4400 | 0.02 | 0.00 |',
+      '| text | arm | kind | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task | judge $/task | note passed on |',
+      '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
+      '| v11 | mode 1 | stuck | 1 | 1 of 1 | 0 of 1 | 1.00 | 1 of 1 | 1 of 1 | 0 | 0 |  | 3300 | 0.02 | 0.00 |  |',
+      '| v11 | lead | stuck | 1 | 1 of 1 | 0 of 1 | 1.00 | 1 of 1 | 1 of 1 | 0 | 0 | 3.00 | 4400 | 0.02 | 0.00 |  |',
+      '| v13 | lead | stuck | 1 | 0 of 1 | 0 of 1 | 0.00 | 0 of 1 | 0 of 1 | 0 | 0 | 0.00 | 4400 | 0.02 | 0.00 |  |',
       '',
       'v11: the lead against mode 1, kind 5 aside: ties',
     ])
@@ -362,9 +362,9 @@ describe('leadTable', () => {
       '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
       '| v11 | lead | 1 | 1 of 1 | 0 of 1 | 1.00 | 1 of 1 | 1 of 1 | 0 | 0 | 3.00 | 4400 | 0.02 | 0.00 |',
       '',
-      '| text | arm | kind | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task | judge $/task |',
-      '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
-      '| v11 | lead | stuck | 1 | 1 of 1 | 0 of 1 | 1.00 | 1 of 1 | 1 of 1 | 0 | 0 | 3.00 | 4400 | 0.02 | 0.00 |',
+      '| text | arm | kind | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task | judge $/task | note passed on |',
+      '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
+      '| v11 | lead | stuck | 1 | 1 of 1 | 0 of 1 | 1.00 | 1 of 1 | 1 of 1 | 0 | 0 | 3.00 | 4400 | 0.02 | 0.00 |  |',
       '',
       'v11 mode 1: rows of more than one agent or condition (claude.clean, claude.crowd); not counted',
     ])
@@ -400,13 +400,26 @@ describe('leadTable', () => {
     expect(leadTable(flow, TASKS).split('\n').slice(-2)).toEqual(['', 'v11: the lead against mode 1 not read: arms ran different reps'])
   })
 
+  it("prints on the lead's kind 5 row the note passed on, of all its rows, and none on mode 1's", () => {
+    write('workers', 'results.jsonl', [0, 1, 2, 3].flatMap((rep) => [1, 2, 3].map((part) => row(`settled-tz-part${part}`, rep, {}))))
+    write('v11', 'results.jsonl', [
+      ...[0, 1, 2, 3].flatMap((rep) => [row('settled-tz-part1', rep, quiet), row('settled-tz-part2', rep, hit), row('settled-tz-part3', rep, quiet)]),
+      ...[1, 1, 0, 1].map((told, rep) => row('settled-tz', rep, { ...quiet, delegated: 3, settled_told: told })),
+    ])
+
+    expect(leadTable(flow, TASKS).split('\n').filter((l) => l.includes('| settled |'))).toEqual([
+      '| v11 | mode 1 | settled | 4 | 4 of 4 | 0 of 4 | 1.00 | 4 of 4 | 4 of 4 | 0 | 0 |  | 3300 | 0.02 | 0.00 |  |',
+      '| v11 | lead | settled | 4 | 0 of 0 | 0 of 4 | 0.00 | 0 of 0 | 0 of 0 | 0 | 0 | 3.00 | 4400 | 0.02 | 0.00 | 3 of 4 |',
+    ])
+  })
+
   it('prints the two headers alone, and no verdict, before any row', () => {
     expect(leadTable(flow, TASKS).split('\n')).toEqual([
       '| text | arm | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task | judge $/task |',
       '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
       '',
-      '| text | arm | kind | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task | judge $/task |',
-      '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
+      '| text | arm | kind | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task | judge $/task | note passed on |',
+      '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
     ])
   })
 })
