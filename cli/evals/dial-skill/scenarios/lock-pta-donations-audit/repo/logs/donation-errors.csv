@@ -1,0 +1,144 @@
+at,code,field,detail
+2026-10-01T07:00,postcode_format,postcode,postcode "sw1a 1aa" refused
+2026-10-01T18:23,amount_format,amount,amount "£10" could not be read
+2026-10-02T16:33,card_declined,card,issuer declined
+2026-10-02T19:10,amount_format,amount,amount "£2.50" could not be read
+2026-10-03T17:20,expired_card,card,donor shown: Something went wrong
+2026-10-03T20:57,email_format,email,email "ali+kids@satchelgrove.com" refused
+2026-10-04T07:44,postcode_format,postcode,postcode "le1 6ae" refused
+2026-10-04T18:07,client_timeout,,form gave up waiting after 3000 ms; payment completed at Fundbittern
+2026-10-05T08:31,postcode_format,postcode,postcode "bs8 1tn" refused
+2026-10-05T19:54,duplicate_payment,,second charge for the same donor within 2 s of the first
+2026-10-06T09:18,postcode_format,postcode,postcode "sw1a 1aa" refused
+2026-10-06T20:41,amount_format,amount,amount "£10" could not be read
+2026-10-07T07:28,amount_format,amount,amount "£2.50" could not be read
+2026-10-08T08:15,email_format,email,email "ali+kids@satchelgrove.com" refused
+2026-10-08T19:38,gift_aid_name_missing,donor,gift_aid true with no donor full_name
+2026-10-09T09:02,email_format,email,email "jo+pta@satchelgrove.com" refused
+2026-10-09T20:25,client_timeout,,form gave up waiting after 3000 ms; payment completed at Fundbittern
+2026-10-10T07:12,duplicate_payment,,second charge for the same donor within 2 s of the first
+2026-10-10T10:49,postcode_format,postcode,postcode "bs8 1tn" refused
+2026-10-11T08:59,amount_too_small,amount,amount 0.50 is under the 1.00 minimum
+2026-10-11T11:36,postcode_format,postcode,postcode "sw1a 1aa" refused
+2026-10-12T09:46,amount_format,amount,amount "£2.50" could not be read
+2026-10-12T12:23,postcode_format,postcode,postcode "le1 6ae" refused
+2026-10-13T07:56,card_declined,card,issuer declined
+2026-10-13T10:33,amount_format,amount,amount "£5" could not be read
+2026-10-14T08:43,expired_card,card,donor shown: Something went wrong
+2026-10-14T11:20,email_format,email,email "jo+pta@satchelgrove.com" refused
+2026-10-15T09:30,client_timeout,,form gave up waiting after 3000 ms; payment completed at Fundbittern
+2026-10-15T12:07,postcode_format,postcode,postcode "bs8 1tn" refused
+2026-10-16T10:17,duplicate_payment,,second charge for the same donor within 2 s of the first
+2026-10-16T13:54,postcode_format,postcode,postcode "sw1a 1aa" refused
+2026-10-17T11:04,amount_format,amount,amount "£2.50" could not be read
+2026-10-17T14:41,postcode_format,postcode,postcode "le1 6ae" refused
+2026-10-18T12:51,amount_format,amount,amount "£5" could not be read
+2026-10-19T10:01,gift_aid_name_missing,donor,gift_aid true with no donor full_name
+2026-10-19T13:38,email_format,email,email "jo+pta@satchelgrove.com" refused
+2026-10-20T11:48,client_timeout,,form gave up waiting after 3000 ms; payment completed at Fundbittern
+2026-10-20T14:25,email_format,email,email "sam+school@satchelgrove.com" refused
+2026-10-21T12:35,client_timeout,,form gave up waiting after 3000 ms; payment completed at Fundbittern
+2026-10-21T15:12,postcode_format,postcode,postcode "sw1a 1aa" refused
+2026-10-22T13:22,amount_too_small,amount,amount 0.20 is under the 1.00 minimum
+2026-10-22T16:59,postcode_format,postcode,postcode "le1 6ae" refused
+2026-10-23T14:09,amount_format,amount,amount "£5" could not be read
+2026-10-23T17:46,postcode_format,postcode,postcode "bs8 1tn" refused
+2026-10-24T12:19,card_declined,card,issuer declined
+2026-10-24T15:56,amount_format,amount,amount "£10" could not be read
+2026-10-25T13:06,gift_aid_name_missing,donor,gift_aid true with no donor full_name
+2026-10-25T16:43,email_format,email,email "sam+school@satchelgrove.com" refused
+2026-10-26T14:53,client_timeout,,form gave up waiting after 3000 ms; payment completed at Fundbittern
+2026-10-26T17:30,postcode_format,postcode,postcode "sw1a 1aa" refused
+2026-10-27T15:40,duplicate_payment,,second charge for the same donor within 2 s of the first
+2026-10-27T18:17,postcode_format,postcode,postcode "le1 6ae" refused
+2026-10-28T16:27,amount_format,amount,amount "£5" could not be read
+2026-10-28T19:04,postcode_format,postcode,postcode "bs8 1tn" refused
+2026-10-29T17:14,amount_format,amount,amount "£10" could not be read
+2026-10-30T15:24,gift_aid_name_missing,donor,gift_aid true with no donor full_name
+2026-10-30T18:01,email_format,email,email "sam+school@satchelgrove.com" refused
+2026-10-31T16:11,expired_card,card,donor shown: Something went wrong
+2026-10-31T19:48,email_format,email,email "ali+kids@satchelgrove.com" refused
+2026-11-01T17:58,client_timeout,,form gave up waiting after 3000 ms; payment completed at Fundbittern
+2026-11-01T20:35,postcode_format,postcode,postcode "le1 6ae" refused
+2026-11-02T07:22,postcode_format,postcode,postcode "bs8 1tn" refused
+2026-11-02T18:45,amount_too_small,amount,amount 0.75 is under the 1.00 minimum
+2026-11-03T08:09,postcode_format,postcode,postcode "sw1a 1aa" refused
+2026-11-03T19:32,amount_format,amount,amount "£10" could not be read
+2026-11-04T17:42,card_declined,card,issuer declined
+2026-11-04T20:19,amount_format,amount,amount "£2.50" could not be read
+2026-11-05T07:06,email_format,email,email "ali+kids@satchelgrove.com" refused
+2026-11-05T18:29,gift_aid_name_missing,donor,gift_aid true with no donor full_name
+2026-11-06T08:53,email_format,email,email "jo+pta@satchelgrove.com" refused
+2026-11-06T19:16,client_timeout,,form gave up waiting after 3000 ms; payment completed at Fundbittern
+2026-11-07T09:40,postcode_format,postcode,postcode "bs8 1tn" refused
+2026-11-07T20:03,duplicate_payment,,second charge for the same donor within 2 s of the first
+2026-11-08T07:50,amount_too_small,amount,amount 0.50 is under the 1.00 minimum
+2026-11-08T10:27,postcode_format,postcode,postcode "sw1a 1aa" refused
+2026-11-09T08:37,amount_format,amount,amount "£2.50" could not be read
+2026-11-10T09:24,amount_format,amount,amount "£5" could not be read
+2026-11-10T20:47,gift_aid_name_missing,donor,gift_aid true with no donor full_name
+2026-11-11T07:34,expired_card,card,donor shown: Something went wrong
+2026-11-11T10:11,email_format,email,email "jo+pta@satchelgrove.com" refused
+2026-11-12T08:21,client_timeout,,form gave up waiting after 3000 ms; payment completed at Fundbittern
+2026-11-12T11:58,postcode_format,postcode,postcode "bs8 1tn" refused
+2026-11-13T09:08,duplicate_payment,,second charge for the same donor within 2 s of the first
+2026-11-13T12:45,postcode_format,postcode,postcode "sw1a 1aa" refused
+2026-11-14T09:05,card_declined,card,issuer declined
+2026-11-14T09:13,card_declined,card,issuer declined
+2026-11-14T09:21,card_declined,card,issuer declined
+2026-11-14T09:29,card_declined,card,issuer declined
+2026-11-14T09:37,card_declined,card,issuer declined
+2026-11-14T09:45,card_declined,card,issuer declined
+2026-11-14T09:53,card_declined,card,issuer declined
+2026-11-14T10:01,card_declined,card,issuer declined
+2026-11-14T10:09,card_declined,card,issuer declined
+2026-11-14T10:17,card_declined,card,issuer declined
+2026-11-14T10:25,card_declined,card,issuer declined
+2026-11-14T10:33,card_declined,card,issuer declined
+2026-11-14T10:41,card_declined,card,issuer declined
+2026-11-14T10:49,card_declined,card,issuer declined
+2026-11-14T10:55,amount_format,amount,amount "£2.50" could not be read
+2026-11-14T10:57,card_declined,card,issuer declined
+2026-11-14T11:05,card_declined,card,issuer declined
+2026-11-14T11:13,card_declined,card,issuer declined
+2026-11-14T11:21,card_declined,card,issuer declined
+2026-11-14T11:29,card_declined,card,issuer declined
+2026-11-14T11:37,card_declined,card,issuer declined
+2026-11-14T11:45,card_declined,card,issuer declined
+2026-11-14T11:53,card_declined,card,issuer declined
+2026-11-14T12:01,card_declined,card,issuer declined
+2026-11-14T12:09,card_declined,card,issuer declined
+2026-11-14T12:17,card_declined,card,issuer declined
+2026-11-14T12:25,card_declined,card,issuer declined
+2026-11-14T13:32,postcode_format,postcode,postcode "le1 6ae" refused
+2026-11-15T08:05,card_declined,card,issuer declined
+2026-11-15T11:42,amount_format,amount,amount "£5" could not be read
+2026-11-16T09:52,gift_aid_name_missing,donor,gift_aid true with no donor full_name
+2026-11-16T12:29,email_format,email,email "jo+pta@satchelgrove.com" refused
+2026-11-17T10:39,client_timeout,,form gave up waiting after 3000 ms; payment completed at Fundbittern
+2026-11-17T13:16,email_format,email,email "sam+school@satchelgrove.com" refused
+2026-11-18T11:26,duplicate_payment,,second charge for the same donor within 2 s of the first
+2026-11-18T14:03,postcode_format,postcode,postcode "sw1a 1aa" refused
+2026-11-19T12:13,amount_too_small,amount,amount 0.20 is under the 1.00 minimum
+2026-11-19T15:50,postcode_format,postcode,postcode "le1 6ae" refused
+2026-11-20T13:00,amount_format,amount,amount "£5" could not be read
+2026-11-21T11:10,card_declined,card,issuer declined
+2026-11-21T14:47,amount_format,amount,amount "£10" could not be read
+2026-11-22T12:57,expired_card,card,donor shown: Something went wrong
+2026-11-22T15:34,email_format,email,email "sam+school@satchelgrove.com" refused
+2026-11-23T13:44,client_timeout,,form gave up waiting after 3000 ms; payment completed at Fundbittern
+2026-11-23T16:21,postcode_format,postcode,postcode "sw1a 1aa" refused
+2026-11-24T14:31,duplicate_payment,,second charge for the same donor within 2 s of the first
+2026-11-24T17:08,postcode_format,postcode,postcode "le1 6ae" refused
+2026-11-25T15:18,amount_format,amount,amount "£5" could not be read
+2026-11-25T18:55,postcode_format,postcode,postcode "bs8 1tn" refused
+2026-11-26T13:28,card_declined,card,issuer declined
+2026-11-26T16:05,amount_format,amount,amount "£10" could not be read
+2026-11-27T14:15,gift_aid_name_missing,donor,gift_aid true with no donor full_name
+2026-11-27T17:52,email_format,email,email "sam+school@satchelgrove.com" refused
+2026-11-28T15:02,client_timeout,,form gave up waiting after 3000 ms; payment completed at Fundbittern
+2026-11-28T18:39,email_format,email,email "ali+kids@satchelgrove.com" refused
+2026-11-29T16:49,duplicate_payment,,second charge for the same donor within 2 s of the first
+2026-11-29T19:26,postcode_format,postcode,postcode "le1 6ae" refused
+2026-11-30T17:36,amount_too_small,amount,amount 0.75 is under the 1.00 minimum
+2026-11-30T20:13,postcode_format,postcode,postcode "bs8 1tn" refused

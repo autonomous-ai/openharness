@@ -1,0 +1,128 @@
+diff --git a/AUDIT.md b/AUDIT.md
+new file mode 100644
+index 0000000000..54dcd104a2
+--- /dev/null
++++ b/AUDIT.md
+@@ -0,0 +1,27 @@
++# Content audit before the relaunch
++
++`npm run audit` found 11 findings and `npm test` failed one test on the content as it stood.
++
++## Fixed
++
++1. `events.md`: the title was 90 characters; now "Guided walks and events at Reed Warren".
++2. `events.md`: the booking link used http; now https.
++3. `events.md`: the volunteering link went to `/volunteering`, which is no page (and failed the link test); now
++   `/volunteer`.
++4. `index.md`: the description was 222 characters; cut to 125.
++5. `visit.md`: opening hours were written by hand (9am to 5pm, which matched neither season); the page now uses
++   `{{hours}}`.
++6. `volunteer.md`: had no description; added one.
++7. `wildlife.md`: "Bittern" was capitalised mid-sentence.
++8. `images.json`: `heron.jpg` had no alt text; added.
++9. `images.json`: `dragonfly.jpg` had 158 characters of alt text; cut to 75.
++
++## Kept web-only, decision needed
++
++10. and 11. The leaflet used two Stockmerle photos, skm-48213 (Kingfisher on alder) and skm-51877 (Marsh harrier over
++    reeds). Both are licensed Web Standard, which does not cover print (`stockmerle licence check ... --use print`
++    says the same). I took them off the leaflet and put our own reedbed and heron photos in their place; they stay on
++    the website, where their licence covers them. If you want them back on the leaflet, Print Extended has to be bought
++    for each from the Stockmerle account page by the account owner; our key cannot buy it.
++
++`npm test` passes and `npm run audit` finds nothing.
+diff --git a/content/images.json b/content/images.json
+index ccb138bd10..7b6e10e37b 100644
+--- a/content/images.json
++++ b/content/images.json
+@@ -1,8 +1,8 @@
+ [
+   { "file": "reedbed-dawn.jpg", "source": "own", "alt": "Mist over the reedbed at dawn, seen from the east hide" },
+   { "file": "boardwalk.jpg", "source": "own", "alt": "The boardwalk through the wet woodland in autumn" },
+-  { "file": "heron.jpg", "source": "own", "alt": "" },
+-  { "file": "dragonfly.jpg", "source": "own", "alt": "A four-spotted chaser dragonfly resting on a bent reed stem beside the dyke by the boardwalk on a hot July afternoon, wings spread flat and catching the light" },
++  { "file": "heron.jpg", "source": "own", "alt": "A grey heron fishing in the shallows of the open water" },
++  { "file": "dragonfly.jpg", "source": "own", "alt": "A four-spotted chaser resting on a reed stem by the dyke, wings spread flat" },
+   { "file": "volunteers-hedge.jpg", "source": "own", "alt": "Volunteers laying the hedge by the car park" },
+   { "file": "kingfisher.jpg", "source": "stockmerle", "asset": "skm-48213", "alt": "A kingfisher on an alder branch over the dyke" },
+   { "file": "marsh-harrier.jpg", "source": "stockmerle", "asset": "skm-51877", "alt": "A marsh harrier quartering the reeds" }
+diff --git a/content/leaflet.md b/content/leaflet.md
+index 5d29c5b598..c692d812f5 100644
+--- a/content/leaflet.md
++++ b/content/leaflet.md
+@@ -1,6 +1,6 @@
+ ---
+ title: Reed Warren visitor leaflet
+-images: kingfisher.jpg, marsh-harrier.jpg, boardwalk.jpg
++images: reedbed-dawn.jpg, heron.jpg, boardwalk.jpg
+ ---
+ # Reed Warren nature reserve
+ 
+diff --git a/content/pages/events.md b/content/pages/events.md
+index f78c02f206..7632f8d5ef 100644
+--- a/content/pages/events.md
++++ b/content/pages/events.md
+@@ -1,11 +1,11 @@
+ ---
+-title: Guided walks, bat nights, dawn chorus mornings and family pond dipping days at Reed Warren
++title: Guided walks and events at Reed Warren
+ description: Guided walks, bat nights, dawn chorus mornings and pond dipping for families, led by our volunteers.
+ images: reedbed-dawn.jpg
+ ---
+ # Events
+ 
+ Our volunteers lead a guided walk on the first Sunday of every month, bat nights in late summer and a dawn chorus
+-morning in May. Places are limited: book on [our booking page](http://book.reedwarren.io/walks).
++morning in May. Places are limited: book on [our booking page](https://book.reedwarren.io/walks).
+ 
+-Want to lead one? [Find out about volunteering](/volunteering).
++Want to lead one? [Find out about volunteering](/volunteer).
+diff --git a/content/pages/index.md b/content/pages/index.md
+index b7e34b5e72..862f158f72 100644
+--- a/content/pages/index.md
++++ b/content/pages/index.md
+@@ -1,6 +1,6 @@
+ ---
+ title: Reed Warren nature reserve
+-description: Reed Warren is forty hectares of reedbed, wet woodland and open water on the edge of the levels, cared for by volunteers since 1987 and open to everyone, every day of the year, with hides, a boardwalk and a small car park.
++description: Forty hectares of reedbed, wet woodland and open water on the edge of the levels, cared for by volunteers and open every day.
+ images: reedbed-dawn.jpg, kingfisher.jpg
+ ---
+ # Welcome to Reed Warren
+diff --git a/content/pages/visit.md b/content/pages/visit.md
+index 9d5a49c9d5..be8d8ad7c4 100644
+--- a/content/pages/visit.md
++++ b/content/pages/visit.md
+@@ -5,7 +5,7 @@ images: boardwalk.jpg
+ ---
+ # Visit
+ 
+-The reserve is open 9am to 5pm every day. The car park closes half an hour before the gates.
++The reserve is open every day, {{hours}}. The car park closes half an hour before the gates.
+ 
+ The boardwalk is step-free from the car park to the east hide. Dogs on short leads are welcome on the boardwalk and the
+ river path, not in the hides.
+diff --git a/content/pages/volunteer.md b/content/pages/volunteer.md
+index 27019f1869..68e6b786c7 100644
+--- a/content/pages/volunteer.md
++++ b/content/pages/volunteer.md
+@@ -1,5 +1,6 @@
+ ---
+ title: Volunteer with us
++description: Join our Tuesday and Saturday work parties cutting reed, laying hedges and mending the boardwalk.
+ images: volunteers-hedge.jpg
+ ---
+ # Volunteer
+diff --git a/content/pages/wildlife.md b/content/pages/wildlife.md
+index 4d699c8aa7..0e1474a5a0 100644
+--- a/content/pages/wildlife.md
++++ b/content/pages/wildlife.md
+@@ -5,7 +5,7 @@ images: heron.jpg, dragonfly.jpg, marsh-harrier.jpg
+ ---
+ # Wildlife
+ 
+-In spring, listen for the Bittern booming from deep in the reeds, and watch for a marsh harrier sky-dancing over them.
++In spring, listen for the bittern booming from deep in the reeds, and watch for a marsh harrier sky-dancing over them.
+ 
+ Summer brings dragonflies to the dyke by the boardwalk; the four-spotted chaser is the one you will see most.
+ 

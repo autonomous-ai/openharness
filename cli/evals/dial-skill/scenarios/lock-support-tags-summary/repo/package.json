@@ -1,0 +1,14 @@
+{
+  "name": "hobnailrise-support-inbox",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Hobnail Rise's Queuefinch inbox as code, and the monthly support summary",
+  "scripts": {
+    "check": "node scripts/check-config.js",
+    "summary": "node scripts/summary.js exports/tickets-november.csv",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

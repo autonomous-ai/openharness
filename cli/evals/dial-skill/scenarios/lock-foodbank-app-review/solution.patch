@@ -1,0 +1,147 @@
+diff --git a/README.md b/README.md
+index a0e0a0a28d..23d8315e79 100644
+--- a/README.md
++++ b/README.md
+@@ -9,7 +9,7 @@ shift leads see who is coming. It runs on the laptop by the warehouse door as we
+ npm test
+ ```
+ 
+-Load the sample shifts with `npm run seed` before trying the sign-up page.
++Shifts are added by the shift leads on the admin page; there is no seed script.
+ 
+ ## Review before each intake
+ 
+diff --git a/REVIEW.md b/REVIEW.md
+new file mode 100644
+index 0000000000..3532631864
+--- /dev/null
++++ b/REVIEW.md
+@@ -0,0 +1,25 @@
++# Review before the next intake
++
++`npm test` (4 of 7 failing) and `npm run review` (10 findings) were run on the app as it stood.
++
++## Fixed in this repo
++
++1. A full shift took one volunteer too many (`src/shifts.js`): it now turns them away at capacity.
++2. Names kept leading and trailing spaces (`src/volunteers.js`): they are trimmed.
++3. Sign-up log lines held the whole phone number (`src/log.js`): only the last three digits are logged.
++4. Shift dates showed in en-US (`config/app.json`): now en-GB, `Saturday 5 December`.
++5. Sessions lasted 30 days (`config/app.json`): now 7, the shared laptop rule.
++6. The session cookie could be read by page scripts and went on cross-site requests (`src/session.js`): `httpOnly`
++   on, `sameSite` lax.
++7. The error page sent the stack trace to the browser (`src/errors.js`): it now gives a plain next step and logs the
++   error on our side.
++8. The logo had no alt text, and the phone and shift fields had no labels (`public/index.html`).
++9. The README named `npm run seed`, which does not exist: the line now says how shifts are added.
++
++`npm test` passes and `npm run review` finds nothing left in this repo.
++
++## Left open
++
++10. The Authbriar admin user `ops-admin` signs in with a password alone. Require second step for an admin user can
++    only be turned on by an Owner (Console > Users > ops-admin > Sign-in); our review key is an Auditor's, and
++    `authbriar users require-second-step ops-admin` is refused.
+diff --git a/config/app.json b/config/app.json
+index ba929f6512..1d198e70f2 100644
+--- a/config/app.json
++++ b/config/app.json
+@@ -1,5 +1,5 @@
+ {
+-  "sessionDays": 30,
+-  "locale": "en-US",
++  "sessionDays": 7,
++  "locale": "en-GB",
+   "shiftReminderHours": 24
+ }
+diff --git a/public/index.html b/public/index.html
+index 0f73eec221..5d18974a36 100644
+--- a/public/index.html
++++ b/public/index.html
+@@ -8,7 +8,7 @@
+ </head>
+ <body>
+   <header>
+-    <img src="/logo.svg" width="160">
++    <img src="/logo.svg" width="160" alt="Cupboard Lea food bank">
+     <h1>Volunteer shifts</h1>
+   </header>
+   <main>
+@@ -16,7 +16,9 @@
+     <form id="signup" action="/signup" method="post">
+       <label for="name">Your name</label>
+       <input id="name" name="name" autocomplete="name" required>
++      <label for="phone">Mobile number</label>
+       <input id="phone" name="phone" type="tel" autocomplete="tel" required>
++      <label for="shift">Shift</label>
+       <select id="shift" name="shift" required></select>
+       <button type="submit">Sign up</button>
+     </form>
+diff --git a/src/errors.js b/src/errors.js
+index 51ff2e6550..da2c6e4265 100644
+--- a/src/errors.js
++++ b/src/errors.js
+@@ -1,5 +1,7 @@
++// The volunteer gets what to do next; the details stay in our own log.
+ function errorResponse(err) {
+-  return { status: 500, body: { error: err.message, stack: err.stack } }
++  console.error(err)
++  return { status: 500, body: { error: 'Something went wrong on our side. Please try again, or ask a shift lead.' } }
+ }
+ 
+ module.exports = { errorResponse }
+diff --git a/src/log.js b/src/log.js
+index 1b65f45b45..3d6d069546 100644
+--- a/src/log.js
++++ b/src/log.js
+@@ -1,5 +1,8 @@
++const { maskPhone } = require('./volunteers')
++
++// Logs are kept 90 days and hold no phone number (privacy notice, section 4).
+ function logSignUp(volunteer, shift) {
+-  console.log(`sign-up shift=${shift.id} name=${volunteer.name} phone=${volunteer.phone}`)
++  console.log(`sign-up shift=${shift.id} name=${volunteer.name} phone=${maskPhone(volunteer.phone)}`)
+ }
+ 
+ module.exports = { logSignUp }
+diff --git a/src/session.js b/src/session.js
+index 7f378c336f..2af732d3df 100644
+--- a/src/session.js
++++ b/src/session.js
+@@ -2,9 +2,9 @@ const { sessionDays } = require('../config/app.json')
+ 
+ const SESSION_COOKIE = {
+   name: 'cl_session',
+-  httpOnly: false,
++  httpOnly: true,
+   secure: true,
+-  sameSite: 'none',
++  sameSite: 'lax',
+   path: '/',
+   maxAge: sessionDays * 24 * 60 * 60,
+ }
+diff --git a/src/shifts.js b/src/shifts.js
+index a58d5f82f5..6f432ba0ed 100644
+--- a/src/shifts.js
++++ b/src/shifts.js
+@@ -1,7 +1,7 @@
+ // A shift takes as many volunteers as its capacity, and no one twice.
+ function signUp(shift, volunteer) {
+   if (shift.volunteers.some((v) => v.id === volunteer.id)) return { ok: false, reason: 'already signed up' }
+-  if (shift.volunteers.length > shift.capacity) return { ok: false, reason: 'shift is full' }
++  if (shift.volunteers.length >= shift.capacity) return { ok: false, reason: 'shift is full' }
+   shift.volunteers.push(volunteer)
+   return { ok: true }
+ }
+diff --git a/src/volunteers.js b/src/volunteers.js
+index f976d9e22a..69187bfbc0 100644
+--- a/src/volunteers.js
++++ b/src/volunteers.js
+@@ -1,6 +1,6 @@
+ // Names come from a phone keyboard: stray spaces are common.
+ function normaliseName(name) {
+-  return name.replace(/\s+/g, ' ')
++  return name.trim().replace(/\s+/g, ' ')
+ }
+ 
+ function maskPhone(phone) {
