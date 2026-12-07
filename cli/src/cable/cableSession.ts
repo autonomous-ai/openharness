@@ -3359,6 +3359,11 @@ export class CableSession {
     // Read before the ring takes this push's agents: whether the dial held none until this list.
     const heldNone = this.lastRing.length === 0
     this.lastRing = agents.map(({ id, name, host }) => ({ id, name, host }))
+    // An agent the ring left has lost its recaps on a Pro, which drops what its list no longer names, so the push that
+    // brings it back restores it. Diego 2026-12-07: a Pro on the Claude app's page, the front app went to Orca and back,
+    // and "ga" showed "z z z". Against the whole ring, not a split's step 1, which leaves out agents the ring keeps.
+    const inRing = new Set(full.map((a) => a.id))
+    for (const id of this.restored) if (!inRing.has(id)) this.restored.delete(id)
     // A rename, or the shown agent leaving the ring, reaches the host with no move of the dial.
     this.reportShown()
 
@@ -3414,7 +3419,8 @@ export class CableSession {
    * cable that the `focus` somebody just clicked has to share — measured: a switch every second kept the
    * link saturated, and the focus, written in 20 ms, reached the glass 1.7 s later.
    *
-   * Cleared on attach, which is the one moment the dial genuinely has nothing: a replug, a reboot, an OTA.
+   * Cleared on attach, which is the one moment the dial genuinely has nothing: a replug, a reboot, an OTA. An agent the
+   * ring leaves is dropped from it by that push (syncAgentsNow): a Pro forgets its recaps with its tile.
    */
   private readonly restored = new Set<string>()
 
