@@ -61,6 +61,20 @@ static void test_agents(void)
     CHECK(!strcmp(s_feed.order[0], "b") && !strcmp(s_feed.order[1], "c"));
 }
 
+// The render task wakes only when the model's revision moves. The list's order is drawn (ties keep it), so a new order
+// alone moves it; the same list again does not.
+static void test_agents_order_revision(void)
+{
+    fresh();
+    const uint32_t rev = s_model.revision;
+    static const char *const same[] = {"a", "b", "c"};
+    listed(same, 3, 2000);
+    CHECK(s_model.revision == rev);
+    static const char *const turned[] = {"c", "b", "a"};
+    listed(turned, 3, 2100);
+    CHECK(s_model.revision != rev);
+}
+
 static void test_turn_unknown(void)
 {
     fresh();
@@ -587,6 +601,7 @@ static void test_sweep_relink_while_up(void)
 int main(void)
 {
     test_agents();
+    test_agents_order_revision();
     test_turn_unknown();
     test_started_and_verb();
     test_r1_heartbeat();
