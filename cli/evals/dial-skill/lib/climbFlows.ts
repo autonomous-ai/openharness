@@ -4,6 +4,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import type { RunWindow } from './climbClock.js'
 import { CLIMB_SEED, poolOf, splitOf } from './climbSplit.js'
 import type { Usage } from './parse.js'
 import { caseId, type Scenario } from './scenarios.js'
@@ -32,14 +33,28 @@ export interface ClimbRecord {
   hooks?: string
   val?: string
   seed?: string
+  window?: RunWindow
+  resume_hours?: number
   best?: string
   rounds?: Round[]
   stopped?: { at: string; why: string } | null
   paused_until?: string | null
 }
 
-// What the climb writes as it goes; the rest of a state is generated and must stay as init made it.
-const PROGRESS = ['best', 'rounds', 'stopped', 'paused_until']
+// What a person sets, and what the climb writes as it goes; the rest of a state is generated and must stay as init made
+// it.
+const UNCHECKED = ['window', 'resume_hours', 'best', 'rounds', 'stopped', 'paused_until']
+
+/** A climb's hours: its window, and how long it waits after an account limit, at least an hour. Unset, it runs at any
+ *  hour and waits an hour. */
+export function climbSettings(c: ClimbRecord): { window: RunWindow; resumeHours: number } {
+  const { window = 'any', resume_hours: resumeHours = 1 } = c
+  if (window !== 'any' && window !== 'night') throw new Error("climb.window must be 'any' or 'night'")
+  if (typeof resumeHours !== 'number' || !Number.isFinite(resumeHours) || resumeHours < 1) {
+    throw new Error('climb.resume_hours must be a number of hours, at least 1')
+  }
+  return { window, resumeHours }
+}
 
 function filesIn(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true })
@@ -83,7 +98,10 @@ export function climbStates(evalDir: string, scenarios: Scenario[]): Record<stri
     const outer = stateOf(flow, ids(train))
     states[flow] = {
       ...outer,
-      climb: { ...(outer.climb as ClimbRecord), val: cliPath(join(evalDir, flow, 'val')), seed: CLIMB_SEED, best: 'baseline', rounds: [], stopped: null, paused_until: null },
+      climb: {
+        ...(outer.climb as ClimbRecord), val: cliPath(join(evalDir, flow, 'val')), seed: CLIMB_SEED, window: 'any', resume_hours: 1,
+        best: 'baseline', rounds: [], stopped: null, paused_until: null,
+      },
     }
     states[`${flow}/val`] = stateOf(`${flow}/val`, [])
   }
@@ -93,7 +111,7 @@ export function climbStates(evalDir: string, scenarios: Scenario[]): Record<stri
 export function staticPart(state: Record<string, unknown>): Record<string, unknown> {
   const { harness_sha: _sha, ...rest } = state
   if (!rest.climb || typeof rest.climb !== 'object') return rest
-  return { ...rest, climb: Object.fromEntries(Object.entries(rest.climb).filter(([key]) => !PROGRESS.includes(key))) }
+  return { ...rest, climb: Object.fromEntries(Object.entries(rest.climb).filter(([key]) => !UNCHECKED.includes(key))) }
 }
 
 // The keys whose values differ, a climb key named within the climb, so a refusal says what to look at.
