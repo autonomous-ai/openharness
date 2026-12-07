@@ -214,6 +214,7 @@ describe('buildProSim builds', () => {
     const f = fake()
     const first = await buildProSim(f.deps) as { bin: string }
     rmSync(first.bin)
+    write(join(dirname(first.bin), 'pro_fonts.c'), 'left')
     const second = await buildProSim(f.deps) as { bin: string }
     expect(second.bin).toBe(first.bin)
     expect(existsSync(second.bin)).toBe(true)

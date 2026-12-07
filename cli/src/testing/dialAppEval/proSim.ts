@@ -150,11 +150,13 @@ export async function buildProSim(given: Partial<ProSimDeps> = {}): Promise<ProS
   // temp folder. pro_sim.sh gets IDF_PATH on its command line below, so its own default is never used.
   const idf = deps.env.IDF_PATH || join(deps.home, 'esp', 'esp-idf-5.5.4')
   const cjson = join(idf, 'components', 'json', 'cJSON')
-  const folder = existsSync(join(cjson, 'cJSON.c')) ? join(deps.cache, inputsHash(fw, cjson)) : null
-  // The folder only ever appears by the rename below, so one there is a finished build.
-  if (folder && existsSync(folder)) return { bin: join(folder, 'pro_sim'), firmware, commit }
+  const hash = existsSync(join(cjson, 'cJSON.c')) ? inputsHash(fw, cjson) : null
+  const folder = hash && join(deps.cache, hash)
+  const bin = folder && join(folder, 'pro_sim')
+  // The folder only ever appears by the rename below, so one with its binary is a finished build.
+  if (bin && existsSync(bin)) return { bin, firmware, commit }
   if ((await deps.run('python3', ['-c', 'import PIL'], PROBE_MS)).code !== 0) return gap('no python3 with Pillow')
-  if (!folder) return gap('no cJSON at IDF_PATH')
+  if (!folder || !bin) return gap('no cJSON at IDF_PATH')
 
   // A folder of this build's own: a build of the same inputs started beside it never sees half a binary.
   const out = `${folder}.${process.pid}-${randomBytes(4).toString('hex')}`
@@ -162,13 +164,18 @@ export async function buildProSim(given: Partial<ProSimDeps> = {}): Promise<ProS
     // IDF_PATH on the command line: pro_sim.sh compiles the cJSON hashed above, whatever env the caller's process has.
     const built = await deps.run('env', [`IDF_PATH=${idf}`, 'bash', join(TEST, 'pro_sim.sh'), fw, out], COMPILE_MS)
     if (built.code !== 0) return { ...gap('compile failed'), detail: tail(redactPaths(built.stderr, deps.home)) }
+    // An input edited while it compiled leaves a binary of neither version: it must not stand under the old name.
+    if (inputsHash(fw, cjson) !== hash) return gap('inputs changed during the build')
     try {
       renameSync(out, folder)
     } catch (error) {
       // Another build of the same inputs renamed first: its binary is this one's.
-      if (!existsSync(folder)) throw error
+      if (existsSync(bin)) return { bin, firmware, commit }
+      // A folder whose binary is gone is no build: this one takes its place.
+      rmSync(folder, { recursive: true, force: true })
+      renameSync(out, folder)
     }
-    return { bin: join(folder, 'pro_sim'), firmware, commit }
+    return { bin, firmware, commit }
   } finally {
     rmSync(out, { recursive: true, force: true })
   }
