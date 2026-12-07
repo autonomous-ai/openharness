@@ -1044,6 +1044,121 @@ describe('several cards an agent', () => {
   })
 })
 
+// Ken, 2026-12-07: an agent's exit or crash answers none of its asks. Its waiting cards leave the dial and stay pending,
+// as a card back from a restart does, until the same session comes back; its plain or proceeding card goes.
+describe('its agent\'s leaving keeps its waiting cards', () => {
+  type Rig = ReturnType<typeof desk>
+  const KEYS = { a: ['claude:s1', 'herdr:w1:p1'] }
+  /** [agentId]'s notice of [line], then the clock a minute on. */
+  const say = ({ notices, state }: Rig, line: string, agentId = 'a') => {
+    notices.notify(notice(line, agentId))
+    state.at += 61_000
+  }
+  const card = (q: string, app = 'Orca') => [{ key: 'notice', q, options: [`In ${app}`] }]
+  const row = (text: string, agentId = 'a') => ({ agentId, machineId: 'm', question: true, text })
+  const lines = ({ notices }: Rig, caller: Parameters<Notices['list']>[0] = by('a')) => notices.list(caller).map(({ line }) => line)
+  const clear = ({ calls, state }: Rig) => {
+    calls.length = 0
+    state.redraws.length = 0
+  }
+  /** a's two waiting cards, a's agent gone. */
+  const left = (opts: Parameters<typeof desk>[0] = {}) => {
+    const rig = desk({ keys: KEYS, ...opts })
+    say(rig, W(1))
+    say(rig, W(2))
+    rig.notices.ended('a')
+    clear(rig)
+    return rig
+  }
+
+  it('its plain card goes; its waiting cards stay pending, with no face, row or need on the dial', () => {
+    const rig = desk({ keys: KEYS })
+    say(rig, W(1))
+    say(rig, W(2))
+    say(rig, P(3))
+    say(rig, VPN, 'b')
+    clear(rig)
+    rig.notices.ended('a')
+    expect(rig.ends).toEqual([['a', cid(3), 'proceeding', 'gone']])
+    expect(rig.calls).toEqual([['close', 'a', qid(3)]])
+    expect(rig.state.redraws).toEqual([['a']])
+    expect(rig.notices.pending('a')).toBe(true)
+    expect(lines(rig)).toEqual([W(1), W(2)])
+    expect(rig.notices.stored().map(({ line }) => line)).toEqual([W(1), W(2), VPN])
+    expect(rig.notices.rows('m')).toEqual([row(VPN, 'b')])
+    expect(rig.notices.needCards().map(({ agentId }) => agentId)).toEqual(['b'])
+    expect(rig.notices.shown('a')).toBeUndefined()
+  })
+
+  it('its waiting card on the dial: its question closes', () => {
+    const rig = desk()
+    say(rig, W(1))
+    clear(rig)
+    rig.notices.ended('a')
+    expect(rig.calls).toEqual([['close', 'a', qid(1)]])
+    expect(rig.state.redraws).toEqual([['a']])
+    expect(rig.ends).toEqual([])
+  })
+
+  it('off the dial, it is neither answered nor tapped, nor sent again as a dial attaches', () => {
+    const rig = left()
+    rig.notices.attached()
+    rig.notices.reask('a')
+    expect(rig.calls).toEqual([])
+    expect(rig.notices.pin(cid(1), 'a')).toEqual({ ok: false, why: 'gone' })
+    expect(rig.notices.card(cid(1))).toBeUndefined()
+    const who = { name: 'api', engine: 'claude', machine: 'Mac mini' }
+    const named = left({ who })
+    named.notices.tapped('a')
+    named.notices.tapped('a', cid(1))
+    expect(named.ends).toEqual([])
+    expect(named.notices.from('a')).toBeUndefined()
+  })
+
+  // It rang as it came: back, it is held, never asked again.
+  it.each<[string, string, ListedAgent]>([
+    ['by its id', 'orca', { agentId: 'a', panes: [] }],
+    ['by its session, under a new id', 'orca', { agentId: 'new', session: 'claude:s1', panes: ['herdr:w9:p9'] }],
+    ['by its pane, for an agent that names no session', 'orca', { agentId: 'new', panes: ['herdr:w1:p1'] }],
+    ['a Harness agent reopened, by its id', 'harness', { agentId: 'a', session: 'claude:s1', panes: [] }],
+  ])('found again %s, it shows with no ring', (_, host, agent) => {
+    const rig = left({ host })
+    const app = host === 'harness' ? 'Harness' : 'Orca'
+    rig.notices.look(host === 'harness', () => [agent])
+    expect(rig.calls).toEqual([['hold', agent.agentId, qid(2), card(`${W(2)} (1/2)`, app)]])
+    expect(rig.state.redraws).toEqual([[agent.agentId]])
+    expect(rig.notices.rows('m')).toEqual([row(`${W(2)} (1/2)`, agent.agentId)])
+    expect(rig.ends).toEqual([])
+    clear(rig)
+    rig.notices.attached()
+    expect(rig.calls).toEqual([['hold', agent.agentId, qid(2), card(`${W(2)} (1/2)`, app)]])
+  })
+
+  it('its session\'s next card finds them, and rings alone', () => {
+    const rig = left()
+    say(rig, W(3))
+    expect(rig.calls).toEqual([['ask', 'a', qid(3), card(`${W(3)} (1/3)`)]])
+    expect(lines(rig)).toEqual([W(1), W(2), W(3)])
+  })
+
+  it('another session in the same pane takes none of them', () => {
+    const other = { agentId: 'b', keys: ['claude:s2', 'herdr:w1:p1'] }
+    const rig = left({ keys: { ...KEYS, b: other.keys } })
+    rig.notices.look(false, () => [{ agentId: 'b', session: 'claude:s2', panes: ['herdr:w1:p1'] }])
+    say(rig, W(3), 'b')
+    expect(rig.calls).toEqual([['ask', 'b', qid(3), card(W(3))]])
+    expect(lines(rig, other)).toEqual([W(3)])
+    expect(rig.notices.done(other, cid(1))).toBe(0)
+    expect(lines(rig)).toEqual([W(1), W(2)])
+    // A Harness agent back under its id with another conversation: what the one before asked is over (newConversation).
+    const pane = left({ host: 'harness', keys: { a: ['claude:s1'] } })
+    pane.notices.look(true, () => [{ agentId: 'a', session: 'claude:s2', panes: [] }])
+    expect(pane.ends).toEqual([['a', cid(1), 'waiting', 'cleared'], ['a', cid(2), 'waiting', 'cleared']])
+    expect(pane.notices.rows('m')).toEqual([])
+    expect(pane.state.redraws).toEqual([])
+  })
+})
+
 // A turn start no longer closes a card (2026-11-27), so a card nobody closes goes when it is 24 hours old, by one timer
 // at the oldest card's due time.
 describe('a card goes at 24 hours', () => {
@@ -1084,6 +1199,20 @@ describe('a card goes at 24 hours', () => {
     expect(rig.calls).toEqual([['close', 'a', qid(1)]])
     expect(rig.state.changes).toBeGreaterThan(changes)
     expect(rig.logs).toEqual(closeLog('expired', rig.state.clock, { expired: 1 }))
+  })
+
+  // Ken, 2026-12-07: its agent's leaving keeps it, off the dial, for the same session to come back to.
+  it('a waiting card whose agent left and never came back goes at its 24 hours', () => {
+    const rig = desk()
+    rig.notices.notify(notice(W(1), 'a'))
+    rig.notices.ended('a')
+    clear(rig)
+    pass(rig, DAY - 1)
+    expect(lines(rig)).toEqual([W(1)])
+    pass(rig, 1)
+    expect(lines(rig)).toEqual([])
+    expect(rig.ends).toEqual([['a', cid(1), 'waiting', 'expired']])
+    expect(rig.state.redraws).toEqual([])
   })
 
   it('two cards an hour apart go an hour apart', () => {
@@ -1225,7 +1354,8 @@ describe('closed is told once for each card that goes, with why', () => {
     replied: [W(1), 'waiting', {}, (rig) => { rig.notices.replied(cid(1)) }],
     clarified: [W(1), 'waiting', {}, (rig) => { rig.notices.clarified(cid(1)) }],
     tapped: [W(1), 'waiting', { who: { name: 'api', engine: 'claude', machine: 'Mac mini' } }, (rig) => rig.notices.tapped('a')],
-    gone: [W(1), 'waiting', {}, (rig) => rig.notices.ended('a')],
+    // Its agent's leaving keeps a waiting card (Ken, 2026-12-07).
+    gone: [VPN, 'plain', {}, (rig) => rig.notices.ended('a')],
     cleared: [W(1), 'waiting', { host: 'harness', keys: { a: ['claude:S1'] } }, (rig) =>
       rig.notices.look(true, () => [{ agentId: 'a', session: 'claude:S2', panes: [] }])],
     expired: [W(1), 'waiting', {}, (rig) => {
@@ -1286,7 +1416,7 @@ describe('closed is told once for each card that goes, with why', () => {
   it('a new local day starts the day\'s counts at zero, not the counts since the start', () => {
     const rig = desk({ clock: new Date(2026, 10, 30, 23, 59).getTime() })
     say(rig, W(1))
-    say(rig, W(2), 'b')
+    say(rig, VPN, 'b')
     rig.notices.done(by('a'), cid(1))
     const before = rig.notices.closes()
     rig.state.clock = new Date(2026, 11, 1, 0, 1).getTime()

@@ -13,8 +13,9 @@
  *
  * Each of the four sessions' waiting cards is counted shown, and once for what it became
  * (docs/plans/2026-12-01-waiting-answered-counts-design.md): the second's, closed after the person's prompt, answered, in
- * the one of five times the runner makes it; the third's, left open by a session that exits with no prompt, none; the
- * first's and the fourth's, closed before any prompt, unprompted.
+ * the one of five times the runner makes it; the first's and the fourth's, closed before any prompt, unprompted. The
+ * third's, left open by a session that exits with no prompt, leaves the dial and is kept for that session to come back
+ * (Ken, 2026-12-07): still listed, it has no outcome and its wait stays open.
  *
  * With the person there (docs/plans/2026-11-26-needs-you-right-design.md, Part 2) the person just prompted the session,
  * its app is in front and the dial shows it, so its turn end is silent; its notice rings all the same
@@ -242,10 +243,13 @@ describe('the dial\'s usage counts', () => {
     await until('the silent end in the daemon\'s log', () => silentEnds() === 2 || null, 30_000, 50)
     expect(dial.messages.slice(midTurn).filter((m) => m.t === 'question' && m.agentId === left.id)).toHaveLength(1)
     await left.idle(d)
-    // Left: it exits with no prompt and its card open. The list drops an ended session after 10.5 s, and its card with it.
+    // Left: it exits with no prompt and its card open. The list drops an ended session after 10.5 s, and its card leaves
+    // the dial with it, still kept for that session.
     const exited = dial.messages.length
     left.type('!exit')
-    await dial.next((m) => m.t === 'question.close' && m.agentId === left.id, 45_000, 'its card gone with it', exited)
+    await dial.next((m) => m.t === 'question.close' && m.agentId === left.id, 45_000, 'its card off the dial', exited)
+    expect(await notify(caller(left), join(d.projectsDir, left.folder), ['--list']))
+      .toMatchObject({ code: 0, out: expect.stringMatching(/^[0-9a-f]{8} \d+[smh] waiting [^\n]+$/) })
 
     // The person in another app: a second look at the fourth session's stop, and its notice in the turn the yes holds.
     const look = await Outside.start(d, 'PRIVATE_LOOK_CANARY', { TERM_PROGRAM: 'ghostty' })
@@ -285,7 +289,7 @@ describe('the dial\'s usage counts', () => {
       dial_skill_claude_installation_days: 1, dial_skill_codex_installation_days: 1, dial_notice_claude: 4,
       dial_notice_shown: 4, dial_notice_waiting: 4,
       dial_notice_waiting_claude_installation_days: 1, dial_notice_waiting_claude_shown: 4,
-      dial_notice_waiting_claude_unprompted: 2, dial_notice_waiting_claude_none: 1,
+      dial_notice_waiting_claude_unprompted: 2,
       dial_nudge_claude: 1, dial_nudge_claude_rang: 1,
       dial_stop_claude_installation_days: 1, dial_stop_claude: 3, dial_stop_claude_ask: 1 }
     // The second session's: one of the five, which one depends on the runner.
@@ -295,10 +299,10 @@ describe('the dial\'s usage counts', () => {
     await until('the devices to write the day', () => {
       if (!existsSync(usageFile())) return null
       const counts = acrossDays((JSON.parse(readFileSync(usageFile(), 'utf8')) as { days: Record<string, Record<string, number>> }).days)
-      // Four waits, one for each card rung.
+      // Three waits, one for each card rung but the third's, whose wait stays open with its card.
       const waits = Object.entries(counts).filter(([metric]) => metric.startsWith('dial_wait_')).reduce((n, [, value]) => n + value, 0)
       const answers = answerNames.reduce((n, metric) => n + (counts[metric] ?? 0), 0)
-      return (Object.entries(expected).every(([metric, value]) => counts[metric] === value) && waits === 4 && answers === 1) || null
+      return (Object.entries(expected).every(([metric, value]) => counts[metric] === value) && waits === 3 && answers === 1) || null
     }, 30_000, 500)
     const day = acrossDays((JSON.parse(readFileSync(usageFile(), 'utf8')) as { days: Record<string, Record<string, number>> }).days)
     expect(day).not.toHaveProperty('dial_notice_present')

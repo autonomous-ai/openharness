@@ -9948,6 +9948,62 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     expect(calls('questionClose')).toEqual([['h1', own], [ID, outside]])
   })
 
+  // Ken, 2026-12-07: an agent's exit or crash answers none of its asks. Its waiting card leaves the dial and stays pending,
+  // and shows again, held, with no ring, as the same session comes back.
+  describe('its agent\'s leaving keeps its waiting card', () => {
+    /** The rows of the drawer as it was last replaced. */
+    const drawer = () => (calls('replaceNotifications') as unknown[][]).at(-1)?.[0]
+
+    it('an outside agent\'s: off the dial and still listed, then held as its session resumes', async () => {
+      vi.useFakeTimers()
+      const { port, listener } = devices()
+      port.observed(hook('turn-start'))
+      expect(listener.notice({ text: ASK, engine: 'claude', sessionId: 'sess-1' })).toEqual(SHOWN)
+      const [id] = ids()
+      port.observed(hook('session-end'))
+      // Listed for 10 s once its session ended (observed.ts), then dropped.
+      await vi.advanceTimersByTimeAsync(11_000)
+      expect(calls('questionClose')).toEqual([[ID, id]])
+      expect(drawer()).toEqual([])
+      expect(listener.noticeList({ engine: 'claude', sessionId: 'sess-1' })).toMatchObject({ cards: [{ line: ASK }] })
+      port.observed(hook('session-start'))
+      expect(calls('hold')).toEqual([[ID, id, card('Orca', ASK)]])
+      expect(ids()).toEqual([id])
+      expect(drawer()).toEqual([{ agentId: ID, machineId: 'machine-1', question: true, text: ASK }])
+    })
+
+    // The core reopens it under its own id and session (lib/registry.ts `reinstateArchived`), read as a list is built.
+    it('a Harness agent\'s: off the dial and still listed, then held as it is reopened', async () => {
+      const { port, listener } = devices({ core: bound() })
+      expect(listener.notice({ text: ASK, engine: 'claude', sessionId: 's-h1' })).toEqual(SHOWN)
+      const [id] = ids()
+      port.card({ type: 'agent_deleted', payload: { agentId: 'h1' } })
+      expect(calls('questionClose')).toEqual([['h1', id]])
+      expect(drawer()).toEqual([])
+      expect(listener.noticeList({ engine: 'claude', sessionId: 's-h1' })).toMatchObject({ cards: [{ line: ASK }] })
+      await host().listAgentSnapshot()
+      expect(calls('hold')).toEqual([['h1', id, card('Harness', ASK)]])
+      expect(ids()).toEqual([id])
+    })
+
+    it('its plain card still goes, and another session in the same terminal takes none of it', async () => {
+      vi.useFakeTimers()
+      const { port, listener } = devices({ now: () => Date.now() })
+      port.observed(hook('turn-start'))
+      expect(listener.notice({ text: ASK, engine: 'claude', sessionId: 'sess-1' })).toEqual(SHOWN)
+      await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
+      expect(listener.notice({ text: LINE, engine: 'claude', sessionId: 'sess-1' })).toEqual(SHOWN)
+      const [ask, line] = ids()
+      port.observed(hook('session-end'))
+      await vi.advanceTimersByTimeAsync(11_000)
+      expect(calls('questionClose')).toEqual([[ID, ask], [ID, line]])
+      expect(listener.noticeList({ engine: 'claude', sessionId: 'sess-1' })).toMatchObject({ cards: [{ line: ASK }] })
+      port.observed(hook('session-start', { sessionId: 'sess-2', transcriptPath: '/t/sess-2.jsonl' }))
+      expect(listener.noticeList({ engine: 'claude', sessionId: 'sess-2' })).toEqual({ cards: [] })
+      expect(calls('hold')).toEqual([])
+    })
+  })
+
   // It rang as it was asked: a dial that attaches holds it, with no second ring.
   it('a card for a session the observed source is switched off for is held again, and stays through its next turn', () => {
     const switched = env as { HARNESS_DEVICE_OBSERVED: boolean }
@@ -21951,7 +22007,8 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect(await waits(port)).toEqual({ dial_wait_elsewhere_under_30s: 2, dial_wait_none: 2 })
     })
 
-    it('a waiting notice is not ended by its next turn; by a tap it is dial, by its agent leaving none', async () => {
+    // Ken, 2026-12-07: its agent's leaving keeps a waiting card, and its wait with it, until the card ends.
+    it('a waiting notice is ended neither by its next turn nor by its agent leaving; by a tap it is dial, a day old none', async () => {
       vi.useFakeTimers()
       const { port, listener } = withNotices()
       await attach(port)
@@ -21962,12 +22019,33 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       notice(listener, 'h2', 'Connect the VPN so I can run the staging tests')
       await vi.advanceTimersByTimeAsync(40_000)
       seen.host.tapped!('h2')
-      // A second waiting card rings too and opens a wait of its own: its agent leaving ends both with none.
+      // A second waiting card rings too and opens a wait of its own: its agent leaving ends neither.
       notice(listener, 'h3', 'Waiting · Connect the VPN')
       await vi.advanceTimersByTimeAsync(60_000)
       notice(listener, 'h3', 'Waiting · Sign in to the registry')
       port.card({ type: 'agent_deleted', payload: { agentId: 'h3' } })
-      expect(await waits(port)).toEqual({ dial_wait_dial_30s_to_2m: 1, dial_wait_none: 2 })
+      await vi.advanceTimersByTimeAsync(DIAL_USAGE_WRITE_MS)
+      expect(Object.keys(Object.assign({}, ...Object.values(written()))).filter((name) => name.startsWith('dial_wait_')))
+        .toEqual(['dial_wait_dial_30s_to_2m'])
+      vi.setSystemTime(Date.now() + 86_400_000)
+      expect(listed(listener, 's-h1')).toEqual([])
+      expect(await waits(port)).toEqual({ dial_wait_dial_30s_to_2m: 1, dial_wait_none: 3 })
+    })
+
+    // Its session resumed under another agent's id, as when it is taken up in another pane: its card keeps its wait.
+    it('a waiting card whose agent left, found again under another agent, keeps its wait to its close', async () => {
+      vi.useFakeTimers()
+      const sessions = [{ agentId: 'h1', registeredAt: 1, engine: 'claude', sessionId: 's-h1' }] as RegisteredSession[]
+      const { port, listener } = withNotices({ core: fakeCore({ dataDir, agents: { advertised: vi.fn(() => sessions) } }) })
+      await attach(port)
+      notice(listener, 'h1', 'Waiting · Connect the VPN')
+      const [id] = listed(listener, 's-h1')
+      port.card({ type: 'agent_deleted', payload: { agentId: 'h1' } })
+      sessions[0] = { ...sessions[0], agentId: 'h9' }
+      await host().listAgentSnapshot()
+      await vi.advanceTimersByTimeAsync(40_000)
+      done(listener, 's-h1', id)
+      expect(await waits(port)).toEqual({ dial_wait_elsewhere_30s_to_2m: 1 })
     })
 
     it('a proceeding notice is no wait, and ends the wait of the other card it takes the place of as answered', async () => {
@@ -22821,8 +22899,9 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect(await waiting(port)).toEqual({ claude_shown: 1, claude_answered_under_30s: 1, claude_installation_days: 1 })
     })
 
+    // Ken, 2026-12-07: its agent's leaving ends no waiting card, so it makes no outcome; the card's own end does.
     it.each([['not prompted is none', false, 'codex_none'], ['prompted is maybe', true, 'codex_maybe']] as const)(
-      'outside Codex: its session ended, %s', async (_, byPerson, outcome) => {
+      'outside Codex: its session ended, nothing until its card is a day old, then %s', async (_, byPerson, outcome) => {
         const { port, listener } = withNotices()
         port.observed(hook('session-start', CODEX))
         await attach(port)
@@ -22831,6 +22910,10 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         port.observed(hook('session-end', CODEX))
         // Listed for 10 s once its session ended (observed.ts), then dropped.
         await vi.advanceTimersByTimeAsync(11_000)
+        await vi.advanceTimersByTimeAsync(DIAL_USAGE_WRITE_MS)
+        expect(waitingDays()).toEqual({ '2026-12-01': { codex_shown: 1, codex_installation_days: 1 } })
+        vi.setSystemTime(Date.now() + DAY)
+        expect(listener.noticeList({ engine: 'codex', sessionId: 'cx-1' })).toEqual({ cards: [] })
         expect(await waiting(port)).toEqual({ codex_shown: 1, [outcome]: 1, codex_installation_days: 1 })
       })
 
@@ -23216,8 +23299,8 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
             if (byPerson) AGENTS[kind].start(all.port)
             seen.host.spoke!(AGENTS[kind].id)
             expect(open(all, kind)).toEqual([ASK, LATER])
-            AGENTS[kind].leave!(all.port)
-            await vi.advanceTimersByTimeAsync(11_000)
+            vi.setSystemTime(Date.now() + DAY)
+            expect(open(all, kind)).toEqual([])
             expect(await waiting(all.port)).toEqual(said(kind, { shown: 2, maybe: 2 }))
           })
 
@@ -23231,8 +23314,8 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
           expect(open(all, 'claude')).toEqual([ASK])
           seen.host.spoke!(ID)
           expect(open(all, 'claude')).toEqual([ASK])
-          AGENTS.claude.leave!(all.port)
-          await vi.advanceTimersByTimeAsync(11_000)
+          vi.setSystemTime(Date.now() + DAY)
+          expect(open(all, 'claude')).toEqual([])
           expect(await waiting(all.port)).toEqual(said('claude', { shown: 1, maybe: 1 }))
         })
 
@@ -23270,9 +23353,12 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
             vi.setSystemTime(Date.now() + DAY)
             expect(open(all, kind)).toEqual([])
           } },
-          'its agent left': { before: [], end: async (all, kind) => {
+          // Its agent's leaving keeps it (Ken, 2026-12-07): it ends at its day.
+          'a day after its agent left': { before: [], end: async (all, kind) => {
             AGENTS[kind].leave!(all.port)
             await vi.advanceTimersByTimeAsync(11_000)
+            vi.setSystemTime(Date.now() + DAY)
+            expect(open(all, kind)).toEqual([])
           } },
         }
         const rows = Object.keys(ENDS).flatMap((end) => KINDS.flatMap((kind) => [false, true].map((byPerson) => [end, kind, byPerson] as const)))
