@@ -1111,6 +1111,12 @@ describe("the fake harness serves a lead's workers", () => {
     expect(out(lead(), word)).toEqual([2, '', 'harness: not available here\n'])
   })
 
+  it('names an agent called as one of those by its word', () => {
+    const st = lead()
+
+    expect(out(st, 'new', 'constructor', '--', 'Go.')).toEqual(started('constructor-1', st, 'constructor'))
+  })
+
   it('refuses the worker verbs as today without workers, and answers a variant first with them', () => {
     expect(out(staging('claude', { skill: true }), 'new', '--', 'Go.')).toEqual([2, '', 'harness: not available here\n'])
     const st = staging('claude', { skill: true, workers: WORKERS, answers: [{ argv: ['ps'], stdout: 'mine\n' }] })
