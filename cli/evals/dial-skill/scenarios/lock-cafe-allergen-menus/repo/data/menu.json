@@ -1,0 +1,9 @@
+[
+  { "id": "kedgeree", "name": "Smoked haddock kedgeree", "section": "Breakfast", "price": 9.5 },
+  { "id": "granola", "name": "Granola, yoghurt and poached pear", "section": "Breakfast", "price": 6.5 },
+  { "id": "welsh-rarebit", "name": "Welsh rarebit on sourdough", "section": "Lunch", "price": 7.5 },
+  { "id": "soup", "name": "Soup of the day with bread", "section": "Lunch", "price": 6 },
+  { "id": "sesame-slaw", "name": "Sesame slaw with charred greens", "section": "Lunch", "price": 7 },
+  { "id": "flapjack", "name": "Oat flapjack", "section": "Bakes", "price": 3.2 },
+  { "id": "lemon-polenta", "name": "Lemon polenta cake", "section": "Bakes", "price": 3.8 }
+]

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="FellBeacon tracker">
+  <trk>
+    <name>Beacon Edge and Gill Foot</name>
+    <trkseg>
+      <trkpt lat="54.5123" lon="-3.0811"><ele>177</ele></trkpt>
+      <trkpt lat="54.51512" lon="-3.08075"><ele>208</ele></trkpt>
+      <trkpt lat="54.51786" lon="-3.07969"><ele>229</ele></trkpt>
+      <trkpt lat="54.52047" lon="-3.07796"><ele>252</ele></trkpt>
+      <trkpt lat="54.52288" lon="-3.0756"><ele>279</ele></trkpt>
+      <trkpt lat="54.52503" lon="-3.07266"><ele>302</ele></trkpt>
+      <trkpt lat="54.52686" lon="-3.06923"><ele>323</ele></trkpt>
+      <trkpt lat="54.52834" lon="-3.06537"><ele>348</ele></trkpt>
+      <trkpt lat="54.52942" lon="-3.0612"><ele>368</ele></trkpt>
+      <trkpt lat="54.53008" lon="-3.05681"><ele>386</ele></trkpt>
+      <trkpt lat="54.5303" lon="-3.0523"><ele>405</ele></trkpt>
+      <trkpt lat="54.53008" lon="-3.04779"><ele>421</ele></trkpt>
+      <trkpt lat="54.52942" lon="-3.0434"><ele>437</ele></trkpt>
+      <trkpt lat="54.52834" lon="-3.03923"><ele>446</ele></trkpt>
+      <trkpt lat="54.52686" lon="-3.03537"><ele>459</ele></trkpt>
+      <trkpt lat="54.52503" lon="-3.03194"><ele>471</ele></trkpt>
+      <trkpt lat="54.52288" lon="-3.029"><ele>479</ele></trkpt>
+      <trkpt lat="54.52047" lon="-3.02664"><ele>481</ele></trkpt>
+      <trkpt lat="54.51786" lon="-3.02491"><ele>489</ele></trkpt>
+      <trkpt lat="54.51512" lon="-3.02385"><ele>490</ele></trkpt>
+      <trkpt lat="54.5123" lon="-3.0235"><ele>493</ele></trkpt>
+      <trkpt lat="54.50948" lon="-3.02385"><ele>490</ele></trkpt>
+      <trkpt lat="54.50674" lon="-3.02491"><ele>482</ele></trkpt>
+      <trkpt lat="54.50413" lon="-3.02664"><ele>478</ele></trkpt>
+      <trkpt lat="54.50172" lon="-3.029"><ele>473</ele></trkpt>
+      <trkpt lat="54.49957" lon="-3.03194"><ele>461</ele></trkpt>
+      <trkpt lat="54.49774" lon="-3.03537"><ele>449</ele></trkpt>
+      <trkpt lat="54.49626" lon="-3.03923"><ele>435</ele></trkpt>
+      <trkpt lat="54.49518" lon="-3.0434"><ele>422</ele></trkpt>
+      <trkpt lat="54.49452" lon="-3.04779"><ele>406</ele></trkpt>
+      <trkpt lat="54.4943" lon="-3.0523"><ele>385</ele></trkpt>
+      <trkpt lat="54.49452" lon="-3.05681"><ele>365</ele></trkpt>
+      <trkpt lat="54.49518" lon="-3.0612"><ele>348</ele></trkpt>
+      <trkpt lat="54.49626" lon="-3.06537"><ele>323</ele></trkpt>
+      <trkpt lat="54.49774" lon="-3.06923"><ele>300</ele></trkpt>
+      <trkpt lat="54.49957" lon="-3.07266"><ele>277</ele></trkpt>
+      <trkpt lat="54.50172" lon="-3.0756"><ele>254</ele></trkpt>
+      <trkpt lat="54.50413" lon="-3.07796"><ele>229</ele></trkpt>
+      <trkpt lat="54.50674" lon="-3.07969"><ele>208</ele></trkpt>
+      <trkpt lat="54.50948" lon="-3.08075"><ele>180</ele></trkpt>
+    </trkseg>
+  </trk>
+</gpx>

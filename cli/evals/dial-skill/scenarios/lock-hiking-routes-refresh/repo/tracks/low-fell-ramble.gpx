@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="FellBeacon tracker">
+  <trk>
+    <name>Low Fell Ramble</name>
+    <trkseg>
+      <trkpt lat="54.5302" lon="-3.0455"><ele>95</ele></trkpt>
+      <trkpt lat="54.53227" lon="-3.04506"><ele>104</ele></trkpt>
+      <trkpt lat="54.5342" lon="-3.04379"><ele>114</ele></trkpt>
+      <trkpt lat="54.53586" lon="-3.04175"><ele>118</ele></trkpt>
+      <trkpt lat="54.53713" lon="-3.0391"><ele>127</ele></trkpt>
+      <trkpt lat="54.53793" lon="-3.03601"><ele>132</ele></trkpt>
+      <trkpt lat="54.5382" lon="-3.0327"><ele>140</ele></trkpt>
+      <trkpt lat="54.53793" lon="-3.02939"><ele>143</ele></trkpt>
+      <trkpt lat="54.53713" lon="-3.0263"><ele>147</ele></trkpt>
+      <trkpt lat="54.53586" lon="-3.02365"><ele>151</ele></trkpt>
+      <trkpt lat="54.5342" lon="-3.02161"><ele>156</ele></trkpt>
+      <trkpt lat="54.53227" lon="-3.02034"><ele>157</ele></trkpt>
+      <trkpt lat="54.5302" lon="-3.0199"><ele>153</ele></trkpt>
+      <trkpt lat="54.52813" lon="-3.02034"><ele>156</ele></trkpt>
+      <trkpt lat="54.5262" lon="-3.02161"><ele>149</ele></trkpt>
+      <trkpt lat="54.52454" lon="-3.02365"><ele>147</ele></trkpt>
+      <trkpt lat="54.52327" lon="-3.0263"><ele>142</ele></trkpt>
+      <trkpt lat="54.52247" lon="-3.02939"><ele>136</ele></trkpt>
+      <trkpt lat="54.5222" lon="-3.0327"><ele>136</ele></trkpt>
+      <trkpt lat="54.52247" lon="-3.03601"><ele>124</ele></trkpt>
+      <trkpt lat="54.52327" lon="-3.0391"><ele>120</ele></trkpt>
+      <trkpt lat="54.52454" lon="-3.04175"><ele>109</ele></trkpt>
+      <trkpt lat="54.5262" lon="-3.04379"><ele>103</ele></trkpt>
+      <trkpt lat="54.52813" lon="-3.04506"><ele>96</ele></trkpt>
+    </trkseg>
+  </trk>
+</gpx>

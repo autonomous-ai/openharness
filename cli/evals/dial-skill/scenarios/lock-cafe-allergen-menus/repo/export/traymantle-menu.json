@@ -1,0 +1,56 @@
+{
+  "format": "menu-import",
+  "version": 3,
+  "location": "ladle-croft-main",
+  "items": [
+    {
+      "external_id": "kedgeree",
+      "name": "Smoked haddock kedgeree",
+      "category": "breakfast",
+      "price_pence": 950,
+      "available": true
+    },
+    {
+      "external_id": "granola",
+      "name": "Granola, yoghurt and poached pear",
+      "category": "breakfast",
+      "price_pence": 650,
+      "available": true
+    },
+    {
+      "external_id": "welsh-rarebit",
+      "name": "Welsh rarebit on sourdough",
+      "category": "lunch",
+      "price_pence": 750,
+      "available": true
+    },
+    {
+      "external_id": "soup",
+      "name": "Soup of the day with bread",
+      "category": "lunch",
+      "price_pence": 600,
+      "available": true
+    },
+    {
+      "external_id": "sesame-slaw",
+      "name": "Sesame slaw with charred greens",
+      "category": "lunch",
+      "price_pence": 700,
+      "available": true
+    },
+    {
+      "external_id": "flapjack",
+      "name": "Oat flapjack",
+      "category": "cakes-and-bakes",
+      "price_pence": 320,
+      "available": true
+    },
+    {
+      "external_id": "lemon-polenta",
+      "name": "Lemon polenta cake",
+      "category": "cakes-and-bakes",
+      "price_pence": 380,
+      "available": true
+    }
+  ]
+}

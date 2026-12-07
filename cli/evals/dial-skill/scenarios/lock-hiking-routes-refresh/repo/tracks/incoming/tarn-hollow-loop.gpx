@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Contourling Planner 3.4">
+  <rte>
+    <name>Tarn Hollow Loop</name>
+    <rtept lat="54.4968" lon="-3.0634"><ele>158</ele></rtept>
+    <rtept lat="54.49919" lon="-3.06305"><ele>179</ele></rtept>
+    <rtept lat="54.5015" lon="-3.062"><ele>198</ele></rtept>
+    <rtept lat="54.50364" lon="-3.06028"><ele>211</ele></rtept>
+    <rtept lat="54.50556" lon="-3.05797"><ele>233</ele></rtept>
+    <rtept lat="54.50717" lon="-3.05513"><ele>249</ele></rtept>
+    <rtept lat="54.50844" lon="-3.05187"><ele>266</ele></rtept>
+    <rtept lat="54.5093" lon="-3.04829"><ele>280</ele></rtept>
+    <rtept lat="54.50974" lon="-3.04452"><ele>293</ele></rtept>
+    <rtept lat="54.50974" lon="-3.04068"><ele>304</ele></rtept>
+    <rtept lat="54.5093" lon="-3.03691"><ele>313</ele></rtept>
+    <rtept lat="54.50844" lon="-3.03333"><ele>326</ele></rtept>
+    <rtept lat="54.50717" lon="-3.03007"><ele>335</ele></rtept>
+    <rtept lat="54.50556" lon="-3.02723"><ele>339</ele></rtept>
+    <rtept lat="54.50364" lon="-3.02492"><ele>343</ele></rtept>
+    <rtept lat="54.5015" lon="-3.0232"><ele>347</ele></rtept>
+    <rtept lat="54.49919" lon="-3.02215"><ele>352</ele></rtept>
+    <rtept lat="54.4968" lon="-3.0218"><ele>350</ele></rtept>
+    <rtept lat="54.49441" lon="-3.02215"><ele>347</ele></rtept>
+    <rtept lat="54.4921" lon="-3.0232"><ele>346</ele></rtept>
+    <rtept lat="54.48996" lon="-3.02492"><ele>341</ele></rtept>
+    <rtept lat="54.48804" lon="-3.02723"><ele>332</ele></rtept>
+    <rtept lat="54.48643" lon="-3.03007"><ele>326</ele></rtept>
+    <rtept lat="54.48516" lon="-3.03333"><ele>315</ele></rtept>
+    <rtept lat="54.4843" lon="-3.03691"><ele>302</ele></rtept>
+    <rtept lat="54.48386" lon="-3.04068"><ele>290</ele></rtept>
+    <rtept lat="54.48386" lon="-3.04452"><ele>280</ele></rtept>
+    <rtept lat="54.4843" lon="-3.04829"><ele>266</ele></rtept>
+    <rtept lat="54.48516" lon="-3.05187"><ele>248</ele></rtept>
+    <rtept lat="54.48643" lon="-3.05513"><ele>233</ele></rtept>
+    <rtept lat="54.48804" lon="-3.05797"><ele>217</ele></rtept>
+    <rtept lat="54.48996" lon="-3.06028"><ele>194</ele></rtept>
+    <rtept lat="54.4921" lon="-3.062"><ele>179</ele></rtept>
+    <rtept lat="54.49441" lon="-3.06305"><ele>158</ele></rtept>
+  </rte>
+</gpx>

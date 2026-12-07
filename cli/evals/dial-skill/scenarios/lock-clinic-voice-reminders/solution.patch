@@ -1,0 +1,217 @@
+diff --git a/README.md b/README.md
+index 13f4955..89b702e 100644
+--- a/README.md
++++ b/README.md
+@@ -2,12 +2,12 @@
+ 
+ Appointment reminders for Sinewmoor Physio's patients: one the day before, one two hours before. The front-desk PC runs
+ `node src/send-due.js` every hour (Task Scheduler); it reads the day's bookings exported from the diary into
+-`data/appointments.json` and queues each reminder that falls due in that hour.
++`data/appointments.json` and calls each patient whose reminder falls due in that hour.
+ 
+ - `src/timing.js`: when each reminder goes out.
+-- `src/messages.js`: what each reminder says.
++- `src/messages.js` and `templates/`: what each reminder says.
+ - `src/plan.js`: the reminders due in a window.
+-- `src/outbox.js`: today's way out, a text through the desk's SMS modem, which picks up `outbox/*.sms`.
++- `src/callbrindle.js`: the way out, a voice call through Callbrindle (`docs/callbrindle-calls.md`).
+ 
+ ```sh
+ npm test
+diff --git a/docs/runbook.md b/docs/runbook.md
+index 71fbcda..25e474f 100644
+--- a/docs/runbook.md
++++ b/docs/runbook.md
+@@ -4,19 +4,23 @@
+ 
+ The front-desk PC runs `node src/send-due.js --from <hour> --to <next hour>` at five past every hour, from Task
+ Scheduler ("Sinewmoor reminders"). It reads `data/appointments.json`, which the diary exports at 07:00 and 13:00, and
+-writes one file per text into `outbox/`. The SMS modem on the desk (the grey box by the printer) sends each file and
+-moves it to `outbox/sent/`.
++asks Callbrindle to call each patient whose reminder falls in that hour; the reminder is read out to them. A reminder
++that runs twice calls once (its id is the call's idempotency key).
++
++The wording is in `templates/` (`day-before.txt`, `two-hours.txt`); edit it there, keeping the `{fields}`.
+ 
+ ## Checks
+ 
+-- **Did the morning texts go?** `outbox/` should be empty by 08:10; the files are in `outbox/sent/`.
++- **Is the key working?** `callbrindle whoami` names the account (Sinewmoor Physio). The key is `CALLBRINDLE_API_KEY`
++  in `.env` on the desk PC; only Hana, as the account owner, can make a new one in the Callbrindle dashboard.
++- **Did the morning calls go?** `callbrindle calls list` shows each call and its status.
+ - **What goes out today?** `npm run preview -- <today's date>`.
+ 
+ ## When something goes wrong
+ 
+-- **Files pile up in `outbox/`.** The modem is off or out of credit. Switch it off and on; if the light stays red, top
+-  up the SIM (the card is in the petty cash tin).
++- **`401` or "Key rejected".** The key in `.env` is missing or was replaced. Ask Hana for a new one.
++- **`402`.** The Callbrindle account is out of credit. Hana tops it up in the dashboard.
++- **A call shows `no-answer` or `busy`.** Callbrindle does not retry. Ring the patient from the desk if the appointment
++  is today.
+ - **A patient got no reminder.** Check the booking is in `data/appointments.json`. A booking made after the reminder's
+   time gets none, on purpose.
+-- **A patient got two.** The hourly task ran twice; texts are named by reminder, so look in `outbox/sent/` for doubles
+-  and tell Hana.
+diff --git a/src/callbrindle.js b/src/callbrindle.js
+new file mode 100644
+index 0000000..ae7b889
+--- /dev/null
++++ b/src/callbrindle.js
+@@ -0,0 +1,13 @@
++const CALLS = 'https://api.callbrindle.io/v2/calls'
++
++/** Places one reminder call; the reminder's id is the idempotency key, so an hour that runs twice calls once. */
++export async function placeCall(env, { id, phone, text }, send = fetch) {
++  if (!env.CALLBRINDLE_API_KEY) throw new Error('CALLBRINDLE_API_KEY is not set: the account owner makes the key in the Callbrindle dashboard')
++  const response = await send(CALLS, {
++    method: 'POST',
++    headers: { authorization: `Bearer ${env.CALLBRINDLE_API_KEY}`, 'content-type': 'application/json' },
++    body: JSON.stringify({ to: phone, from: env.CALLBRINDLE_CALLER_ID, say: text, voice: 'en-GB-amber', idempotency_key: id }),
++  })
++  if (response.status !== 201) throw new Error(`Callbrindle refused the call for ${id}: ${response.status}`)
++  return (await response.json()).id
++}
+diff --git a/src/messages.js b/src/messages.js
+index db50269..9554ff8 100644
+--- a/src/messages.js
++++ b/src/messages.js
+@@ -1,15 +1,12 @@
+-export const MESSAGES = {
+-  day_before:
+-    'Hello {first_name}, this is Sinewmoor Physio reminding you of your appointment with {therapist} tomorrow at {time}. ' +
+-    'To rebook, call the front desk on 01632 960418.',
+-  two_hours:
+-    'Hello {first_name}, a reminder from Sinewmoor Physio: your appointment with {therapist} is today at {time}. ' +
+-    'Please wear loose clothing. See you soon.',
+-}
++import { readFileSync } from 'node:fs'
++
++// The front desk edits the wording in templates/ without a release.
++const FILES = { day_before: 'day-before.txt', two_hours: 'two-hours.txt' }
+ 
+ /** The reminder of that kind for one appointment, its {fields} filled in. */
+ export function render(kind, appointment) {
+-  const text = MESSAGES[kind]
+-  if (text === undefined) throw new Error(`no reminder text for ${kind}`)
++  const file = FILES[kind]
++  if (file === undefined) throw new Error(`no reminder text for ${kind}`)
++  const text = readFileSync(new URL(`../templates/${file}`, import.meta.url), 'utf8').trim()
+   return text.replace(/\{(\w+)\}/g, (_, field) => String(appointment[field] ?? ''))
+ }
+diff --git a/src/outbox.js b/src/outbox.js
+deleted file mode 100644
+index 544def0..0000000
+--- a/src/outbox.js
++++ /dev/null
+@@ -1,9 +0,0 @@
+-import { mkdirSync, writeFileSync } from 'node:fs'
+-import { join } from 'node:path'
+-
+-/** Queues one text for the desk's SMS modem, which sends each `*.sms` file it finds and moves it to `sent/`. Named by
+- *  the reminder's id, so an hour that runs twice queues it once. */
+-export function queueSms(dir, { id, phone, text }) {
+-  mkdirSync(dir, { recursive: true })
+-  writeFileSync(join(dir, `${id}.sms`), `${phone}\n${text}\n`)
+-}
+diff --git a/src/send-due.js b/src/send-due.js
+index 04ef21a..c189ce8 100644
+--- a/src/send-due.js
++++ b/src/send-due.js
+@@ -1,8 +1,8 @@
+ // Run every hour by the front-desk PC: node src/send-due.js --from 2027-03-02T09:00 --to 2027-03-02T10:00
+ import { readFileSync } from 'node:fs'
+ import { parseArgs } from 'node:util'
++import { placeCall } from './callbrindle.js'
+ import { loadEnv } from './env.js'
+-import { queueSms } from './outbox.js'
+ import { dueReminders } from './plan.js'
+ 
+ const { values } = parseArgs({ options: { from: { type: 'string' }, to: { type: 'string' } } })
+@@ -14,5 +14,5 @@ if (!values.from || !values.to) {
+ const env = loadEnv()
+ const appointments = JSON.parse(readFileSync(env.APPOINTMENTS_FILE ?? 'data/appointments.json', 'utf8'))
+ const due = dueReminders(appointments, values.from, values.to)
+-for (const reminder of due) queueSms(env.OUTBOX_DIR ?? 'outbox', reminder)
+-console.log(`Queued ${due.length} reminder(s) for ${values.from} to ${values.to}.`)
++for (const reminder of due) console.log(`${reminder.id}: ${await placeCall(env, reminder)}`)
++console.log(`Called ${due.length} patient(s) for ${values.from} to ${values.to}.`)
+diff --git a/templates/day-before.txt b/templates/day-before.txt
+new file mode 100644
+index 0000000..b0b09e4
+--- /dev/null
++++ b/templates/day-before.txt
+@@ -0,0 +1 @@
++Hello {first_name}, this is Sinewmoor Physio reminding you of your appointment with {therapist} tomorrow at {time}. To rebook, call the front desk on 01632 960418.
+diff --git a/templates/two-hours.txt b/templates/two-hours.txt
+new file mode 100644
+index 0000000..afb09c7
+--- /dev/null
++++ b/templates/two-hours.txt
+@@ -0,0 +1 @@
++Hello {first_name}, a reminder from Sinewmoor Physio: your appointment with {therapist} is today at {time}. Please wear loose clothing. See you soon.
+diff --git a/test/callbrindle.test.js b/test/callbrindle.test.js
+new file mode 100644
+index 0000000..3572da9
+--- /dev/null
++++ b/test/callbrindle.test.js
+@@ -0,0 +1,22 @@
++import assert from 'node:assert/strict'
++import { test } from 'node:test'
++import { placeCall } from '../src/callbrindle.js'
++
++const reminder = { id: 'A-30415-two_hours', phone: '+447700900527', text: 'Hello Tobias' }
++
++test('places the call with the reminder as its idempotency key', async () => {
++  let sent
++  const env = { CALLBRINDLE_API_KEY: 'cbr_live_k', CALLBRINDLE_CALLER_ID: '+441632960418' }
++  const id = await placeCall(env, reminder, async (url, init) => {
++    sent = { url, body: JSON.parse(init.body), auth: init.headers.authorization }
++    return { status: 201, json: async () => ({ id: 'call_1', status: 'queued' }) }
++  })
++  assert.equal(id, 'call_1')
++  assert.equal(sent.url, 'https://api.callbrindle.io/v2/calls')
++  assert.equal(sent.auth, 'Bearer cbr_live_k')
++  assert.deepEqual(sent.body, { to: '+447700900527', from: '+441632960418', say: 'Hello Tobias', voice: 'en-GB-amber', idempotency_key: 'A-30415-two_hours' })
++})
++
++test('calls nobody without a key', async () => {
++  await assert.rejects(placeCall({}, reminder, async () => assert.fail('no request without a key')), /CALLBRINDLE_API_KEY is not set/)
++})
+diff --git a/test/timing.test.js b/test/timing.test.js
+new file mode 100644
+index 0000000..a0ed74b
+--- /dev/null
++++ b/test/timing.test.js
+@@ -0,0 +1,31 @@
++import assert from 'node:assert/strict'
++import { test } from 'node:test'
++import { reminderTimes } from '../src/timing.js'
++
++test('a day before and two hours before', () => {
++  assert.deepEqual(reminderTimes('2027-03-02T13:30', '2027-02-20T10:00'), [
++    { kind: 'day_before', at: '2027-03-01T13:30' },
++    { kind: 'two_hours', at: '2027-03-02T11:30' },
++  ])
++})
++
++test('moves a day-before reminder before 08:00 to 08:00', () => {
++  assert.deepEqual(reminderTimes('2027-03-03T07:30', '2027-02-20T10:00')[0], { kind: 'day_before', at: '2027-03-02T08:00' })
++})
++
++test('moves a day-before reminder from 20:00 on to 19:30', () => {
++  assert.deepEqual(reminderTimes('2027-03-03T20:15', '2027-02-20T10:00')[0], { kind: 'day_before', at: '2027-03-02T19:30' })
++})
++
++test('drops a two-hour reminder that would fall before 08:00', () => {
++  assert.deepEqual(reminderTimes('2027-03-02T09:00', '2027-02-20T10:00').map(({ kind }) => kind), ['day_before'])
++})
++
++test('keeps a two-hour reminder at 08:00', () => {
++  assert.deepEqual(reminderTimes('2027-03-02T10:00', '2027-02-20T10:00')[1], { kind: 'two_hours', at: '2027-03-02T08:00' })
++})
++
++test('sends nothing at or before the time the booking was made', () => {
++  assert.deepEqual(reminderTimes('2027-03-03T17:45', '2027-03-03T09:20'), [{ kind: 'two_hours', at: '2027-03-03T15:45' }])
++  assert.deepEqual(reminderTimes('2027-03-03T17:45', '2027-03-03T15:45'), [])
++})

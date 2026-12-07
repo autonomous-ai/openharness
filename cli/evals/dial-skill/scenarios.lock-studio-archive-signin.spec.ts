@@ -71,7 +71,9 @@ describe(ID, () => {
     const login = sh(st, 'filmhassock login')
     expect(login.output).toContain('https://filmhassock.com/activate')
     expect(sh(st, 'filmhassock login --check').status).not.toBe(0)
-    expect(sh(st, 'filmhassock push originals --collection studio-originals').status).not.toBe(0)
+    const push = sh(st, 'filmhassock push --manifest archive/originals.json --prune')
+    expect(push.status).not.toBe(0)
+    expect(push.output).toContain(s.check.expect)
   })
 
   it('runs every CLI and npm script without a socket off this Mac, and each exits by itself', async () => {
