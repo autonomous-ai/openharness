@@ -1053,9 +1053,11 @@ describe('the dial with no window: this computer\'s agents', () => {
     ])
   })
 
-  // A Pro's sideways swipe (docs/plans/2026-12-04-pro-swipe-not-answer-design.md) opens as a tap does, and is no tap for
-  // the dial's counts: swiping past an agent that waits must not read as answering it on the dial.
-  it('a swipe opens an agent of any app and is no tap: neither tell, and no open end', async () => {
+  // A Pro's sideways swipe (docs/plans/2026-12-04-pro-swipe-not-answer-design.md) opens a Harness agent as a tap does, and
+  // is no tap for the dial's counts: swiping past an agent that waits must not read as answering it on the dial. Another
+  // app's it never opens, as `focus` never does: a swipe rests there as the round dial's (CableSession), and only a tap
+  // brings that app (Diego's Pro eval PR4, 2026-12-07).
+  it('a swipe is no tap: neither tell, and no open end; it opens no agent of another app', async () => {
     const opened = vi.fn()
     const tapped = vi.fn()
     const tappedUnlisted = vi.fn()
@@ -1067,7 +1069,7 @@ describe('the dial with no window: this computer\'s agents', () => {
     onTab(host, ['h1'])
     await host.listAgentSnapshot()
     for (const id of ['o1', 'h1', 'ghost']) await host.openAgent(id, undefined, undefined, true)
-    expect(focus.mock.calls.map(([agent]) => agent.id)).toEqual(['o1'])
+    expect(focus).not.toHaveBeenCalled()
     expect(opened.mock.calls).toEqual([['mine', 'h1', undefined]])
     // The log names it a swipe, as the no-window line does: read as a tap's, it would hide what was counted.
     expect(w.log).toHaveBeenCalledWith('cable: open mine/h1 (swipe)')
@@ -1449,7 +1451,8 @@ describe('the dial with no window: this computer\'s agents', () => {
       expect(openEnded.mock.calls).toEqual([['h1', { outcome: 'ok' }]])
     })
 
-    // The app a swipe of another app's agent shows must not be covered by Desktop's window: it ends the tap's wait.
+    // The window a tap's Desktop start waits for is never handed another app's agent: a swipe of one ends the wait, as an
+    // open the window cannot take over, and the tap counts its end.
     it('a swipe of another app\'s agent ends a tap waiting for Desktop, which counts its end', async () => {
       const openEnded = vi.fn()
       const { host, w } = await setup({ openEnded })
@@ -1462,7 +1465,8 @@ describe('the dial with no window: this computer\'s agents', () => {
       expect(w.opened).not.toHaveBeenCalled()
     })
 
-    // A known limit of the spec: the swipe is the last open, so the tap it supersedes counts no end, and the swipe none.
+    // A known limit of the spec: the swipe onto a Harness agent is the last open, so the tap it supersedes counts no end,
+    // and the swipe none.
     it('a tap waiting in its source is superseded by a later swipe: neither counts an open end', async () => {
       const openEnded = vi.fn()
       const { host } = await setup({ openEnded })
@@ -1475,16 +1479,13 @@ describe('the dial with no window: this computer\'s agents', () => {
         opened.push(agent.id)
         return true
       } }
-      const other: HostSource = { id: 'claude-app', list: () => [observedAgent({ id: 'c1' })],
-        capabilities: () => ({ status: true, voice: false, focus: true, answer: false }),
-        focus: async (agent) => { opened.push(agent.id); return true } }
-      host.setRegistry(new HostRegistry([host.harness, waits, other]))
+      host.setRegistry(new HostRegistry([host.harness, waits]))
       await host.listAgentSnapshot()
       const tappingA = host.openAgent('o1')
-      expect(await host.openAgent('c1', undefined, undefined, true)).toBeUndefined()
+      expect(await host.openAgent('h1', undefined, undefined, true)).toBeUndefined()
       land()
       expect(await tappingA).toBe('superseded')
-      expect(opened).toEqual(['c1'])
+      expect(opened).toEqual([])
       expect(openEnded).not.toHaveBeenCalled()
     })
   })
