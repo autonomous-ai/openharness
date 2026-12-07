@@ -30,10 +30,14 @@ function climbFlow(o: { engine?: 'claude' | 'codex'; climb?: boolean; stopped?: 
   return flow
 }
 
-// A home of its own and no claude on PATH: nothing here may reach a login.
+// A home and a profile of its own and no claude on PATH: nothing here may reach a login.
 function run(...args: string[]) {
+  return runIn({ CLAUDE_CONFIG_DIR: join(tmp, 'profile') }, ...args)
+}
+
+function runIn(env: Record<string, string>, ...args: string[]) {
   return spawnSync(process.execPath, ['--import', 'tsx', join(import.meta.dirname, 'climb.mjs'), 'run', ...args], {
-    cwd: cliDir, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: tmp, TMPDIR: tmpdir() },
+    cwd: cliDir, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: tmp, TMPDIR: tmpdir(), ...env },
   })
 }
 
@@ -64,6 +68,26 @@ describe('climb.mjs run', () => {
 
     expect(out.status).toBe(2)
     expect(out.stderr).toContain('climb.resume_hours must be a number of hours, at least 1')
+  })
+
+  it('refuses, before it takes the lock, what the runner would refuse: no session profile, or Codex in a pane', () => {
+    const release = holdRunLock(LOCK_FILE)
+    try {
+      const none = runIn({}, '--flow', climbFlow())
+
+      expect(none.status).toBe(2)
+      expect(none.stderr).toContain('CLAUDE_CONFIG_DIR must name the session profile')
+      expect(none.stderr).not.toContain('another climb')
+
+      const codex = ['--codex-home', join(tmp, 'codex-home'), '--codex-auth', join(tmp, 'auth.json')]
+      const pane = runIn({ CLAUDE_CONFIG_DIR: join(tmp, 'profile'), TMUX_PANE: '%7' }, '--flow', climbFlow({ engine: 'codex' }), ...codex)
+
+      expect(pane.status).toBe(2)
+      expect(pane.stderr).toContain('not in a tmux or Harness pane')
+      expect(pane.stderr).not.toContain('another climb')
+    } finally {
+      release()
+    }
   })
 
   it('refuses while another climb holds the lock', () => {

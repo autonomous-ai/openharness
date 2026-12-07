@@ -13,7 +13,7 @@ import { execCapOf, type Pass } from './lib/climbPlan.js'
 import type { Proposal } from './lib/climbPropose.js'
 import { rowsOf } from './lib/climbRows.js'
 import { RUBRIC_SHA } from './lib/judge.js'
-import { climb, type ClimbDeps, SCREEN_REPS, VAL_REPS, WAITING_FOR_AUDIT } from './lib/climbRound.js'
+import { climb, type ClimbDeps, REFUSED, SCREEN_REPS, VAL_REPS, WAITING_FOR_AUDIT } from './lib/climbRound.js'
 import { caseId, loadScenarios } from './lib/scenarios.js'
 
 type Engine = 'claude' | 'codex'
@@ -233,7 +233,7 @@ describe('the round driver', () => {
 
     expect(again.calls.map((c) => [c.variant, c.split])).toEqual([['v1', 'train']])
     expect(p.inputs).toHaveLength(1)
-    expect(out.why).toBe('runner exit 2')
+    expect(out.why).toBe(REFUSED)
   })
 
   it("gives each pass what is left of the round's cap, round 0 and the proposer included", async () => {
@@ -331,7 +331,7 @@ describe('the round driver', () => {
     // The limited call was billed too.
     expect(climbOf(w).rounds[0].proposal!.cost_usd).toBeCloseTo(usdOf(50_000) + usdOf(61_728), 9)
     expect(climbOf(w).paused_until).toBeNull()
-    expect(out.why).toBe('runner exit 2')
+    expect(out.why).toBe(REFUSED)
   })
 
   it("waits the flow's resume_hours after an account limit, and then for the night window", async () => {
@@ -352,8 +352,22 @@ describe('the round driver', () => {
     expect(late.sleeps).toEqual(['2026-12-08T01:30:00.000Z', TUESDAY_18])
   })
 
-  it('stops and reports at exit 2, 4 and 6; reruns a chunk once at exit 5', async () => {
-    for (const code of [2, 4, 6]) {
+  it('records no stop when the runner refuses a pass (exit 2), so the next run tries it again', async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+    const r = runner(w, clock, { steps: [{ exit: 2, cases: 0 }] })
+
+    const out = await climb(runOf(w), depsOf(w, clock, r, proposer()))
+
+    expect(out).toMatchObject({ why: REFUSED, waiting: true })
+    expect(climbOf(w).stopped).toBeNull()
+    const again = runner(w, clock, { steps: [{ exit: 4 }] })
+    await climb(runOf(w), depsOf(w, clock, again, proposer()))
+    expect(again.calls.map((c) => [c.variant, c.split, c.cases])).toEqual([['baseline', 'train', TRAIN]])
+  })
+
+  it('stops and reports at exit 4 and 6; reruns a chunk once at exit 5', async () => {
+    for (const code of [4, 6]) {
       const w = world()
       const { clock } = clockAt(SATURDAY)
       const r = runner(w, clock, { steps: [{ exit: code }] })
@@ -368,7 +382,7 @@ describe('the round driver', () => {
     const r = runner(once, clock, { steps: [{ exit: 5, cases: 0 }, {}, { exit: 2 }] })
     const out = await climb(runOf(once), depsOf(once, clock, r, proposer()))
     expect(r.calls.map((c) => [c.variant, c.cases])).toEqual([['baseline', TRAIN], ['baseline', TRAIN], ['v1', TRAIN]])
-    expect(out.why).toBe('runner exit 2')
+    expect(out.why).toBe(REFUSED)
 
     const twice = world()
     const r2 = runner(twice, clock, { steps: [{ exit: 5, cases: 0 }, { exit: 5, cases: 0 }] })
@@ -448,12 +462,12 @@ describe('the round driver', () => {
     const { clock } = clockAt(TUESDAY_10, () => {
       writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), harness_sha: 'approved' }, null, 2)}\n`)
     })
-    const r = runner(w, clock, { steps: [{ exit: 2 }] })
+    const r = runner(w, clock, { steps: [{ exit: 4 }] })
 
     await climb(runOf(w), depsOf(w, clock, r, proposer()))
 
     expect(readState(w.outer).harness_sha).toBe('approved')
-    expect(climbOf(w).stopped!.why).toBe('runner exit 2')
+    expect(climbOf(w).stopped!.why).toBe('runner exit 4')
     expect(climbOf(w).rounds).toHaveLength(1)
   })
 
