@@ -10,7 +10,7 @@
  * and port. A child process fails the case too: the devices must start no `claude`, `codex`, `orca`, `open`, `xdg-open`
  * or `ps`. The homes, the stores and the transcripts are throwaway folders.
  */
-import { homedir, tmpdir } from 'node:os'
+import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FRONT_SETTLE_MS } from '../../cable/hosts/appFilter.js'
@@ -988,7 +988,10 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
     if (process.env.PRO_SIM_GAP === undefined) expect(runs.some((r) => r.device === 'pro' && r.results.length > 0)).toBe(true)
     const results = collect(runs)
     const written = JSON.stringify(results)
-    for (const part of [tmpdir(), homedir(), '/work/eval-', '/dev/tty', 'ttys0']) expect(written).not.toContain(part)
+    // vitest points HOME at a temp folder; the checkout and the sim's cache sit under the account's own home.
+    for (const part of [tmpdir(), homedir(), userInfo().homedir, '/work/eval-', '/dev/tty', 'ttys0']) {
+      expect(written).not.toContain(part)
+    }
     // tmux's and herdr's pane ids in any evidence, and a tmux session's name in iTerm2's: an editor's window id
     // (eval-w2-1) is the scenario's own.
     for (const { app, evidence } of results.results) {
