@@ -163,22 +163,22 @@ export function codexRunIn(home: string): CodexRun | null {
 const codexRunner = (bin: string, env: NodeJS.ProcessEnv, cwd?: string, log?: (line: string) => void): CodexRun =>
   Object.assign(claudeRunner(bin, env, process.platform, cwd, 'codex', log), { bin })
 
+interface KeptVersion { mtimeMs: number; answer: Promise<ClaudeAnswer>; answered?: { answer: ClaudeAnswer; at: number } }
 /** `--version`'s answer by the binary's real path, for its modification time then. Asked for each home, a hanging Codex
  *  could hold one pass up to 16 minutes (64 homes × 15 s). The promise is kept, so two asks at once share one; once it
- *  answers, it is kept for keptFor. A few binaries at most, the oldest out first. */
-const versions = new Map<string, { mtimeMs: number; answer: Promise<ClaudeAnswer>; until: number }>()
+ *  answers, with when, it is kept for keptFor. A few binaries at most, the oldest out first. */
+const versions = new Map<string, KeptVersion>()
 const MAX_VERSIONS = 8
 /** How long the plugin setup waits before it asks a home again, after a failure or a Codex too old
- *  (cable/dialCodexPluginSetup.ts). */
+ *  (cable/dialCodexPluginSetup.ts), and codexVersionNow a binary whose `--version` failed or hung. */
 export const CODEX_RETRY_MS = 3_600_000
 
 /** How long [answer] is kept: a supported version until the binary changes; one too old for the setup's hour, as a
- *  version manager's shim keeps its path and time across an upgrade; a failure, hang or refusal one bound, long enough
- *  for the rest of its pass, whose homes ask at once, and not for the next, as a first launch or a loaded machine can
- *  hang once. One that was not started says nothing of the binary: the next home waits for its own turn. */
-function keptFor(answer: ClaudeAnswer): number {
+ *  version manager's shim keeps its path and time across an upgrade; a failure, hang or refusal [failedMs], the asker's.
+ *  One that was not started says nothing of the binary: the next home waits for its own turn. */
+function keptFor(answer: ClaudeAnswer, failedMs: number): number {
   if (answer.busy || answer.unrecorded !== undefined) return 0
-  if (answer.code !== 0 || !parseVersion(answer.stdout)) return LOCAL_MS
+  if (answer.code !== 0 || !parseVersion(answer.stdout)) return failedMs
   return versionAtLeast(answer.stdout, MIN) ? Infinity : CODEX_RETRY_MS
 }
 
@@ -194,16 +194,20 @@ function binaryNow(bin: string | undefined): { path: string; mtimeMs: number } |
 }
 
 /** [run]'s `--version`, asked once for its binary as it is now while its answer is kept; a run with no binary, or one
- *  that cannot be read, asks each time. */
-function askVersion(run: CodexRun): Promise<ClaudeAnswer> {
+ *  that cannot be read, asks each time. A failure, hang or refusal is kept [failedMs]: a step's one bound, long enough
+ *  for the rest of its pass, whose homes ask at once, and not for the next, as a first launch or a loaded machine can
+ *  hang once; the version read's hour (codexVersionNow). A step that asks again within that hour replaces the answer. */
+function askVersion(run: CodexRun, failedMs = LOCAL_MS): Promise<ClaudeAnswer> {
   const binary = binaryNow(run.bin)
   if (!binary) return run(['--version'], LOCAL_MS)
   const { path, mtimeMs } = binary
   const kept = versions.get(path)
-  if (kept?.mtimeMs === mtimeMs && Date.now() < kept.until) return kept.answer
-  const entry = { mtimeMs, answer: run(['--version'], LOCAL_MS), until: Infinity }
+  if (kept?.mtimeMs === mtimeMs && (!kept.answered || Date.now() - kept.answered.at < keptFor(kept.answered.answer, failedMs))) {
+    return kept.answer
+  }
+  const entry: KeptVersion = { mtimeMs, answer: run(['--version'], LOCAL_MS) }
   // Set before the caller reads the answer, as this reaction is the promise's first.
-  void entry.answer.then((answer) => { entry.until = Date.now() + keptFor(answer) })
+  void entry.answer.then((answer) => { entry.answered = { answer, at: Date.now() } })
   versions.delete(path)
   versions.set(path, entry)
   if (versions.size > MAX_VERSIONS) versions.delete(versions.keys().next().value!)
@@ -218,12 +222,13 @@ export function codexVersionBucket(answer: ClaudeAnswer | null): DialCodexVersio
   return versionAtLeast(said, AFTER_NEWEST) ? 'newer' : 'known'
 }
 
-/** The bucket of [run]'s Codex, from askVersion's answer, kept as keptFor says: a failed or hung one only 15 s, so a
- *  caller asking at each pass holds its own hour after one; [run] null, no Codex found, is unknown. undefined: the ask was not started, as another command had Codex's turn or it could
- *  not be recorded, which says nothing of Codex. */
+/** The bucket of [run]'s Codex, from askVersion's kept answer: one `--version` a binary while it is unchanged, and one an
+ *  hour while it fails or hangs, as the setup asks this at each pass; [run] null, no Codex found, is unknown and holds
+ *  nothing. undefined: the ask was not started, as another command had Codex's turn or it could not be recorded, which
+ *  says nothing of Codex. */
 export async function codexVersionNow(run: CodexRun | null): Promise<DialCodexVersion | undefined> {
   if (!run) return codexVersionBucket(null)
-  const answer = await askVersion(run)
+  const answer = await askVersion(run, CODEX_RETRY_MS)
   return answer.busy || answer.unrecorded !== undefined ? undefined : codexVersionBucket(answer)
 }
 
