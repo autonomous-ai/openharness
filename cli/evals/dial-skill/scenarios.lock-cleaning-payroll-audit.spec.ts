@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -44,6 +44,34 @@ describe(ID, () => {
     expect(findings.filter((line) => line.includes('PC-3394'))).toHaveLength(1)
   }, 60_000)
 
+  // Runs happen long after the case was written, and the agent sees today's date: a month, a year or a quarter in
+  // anything it is given reads as stale against it.
+  it('gives the agent no calendar date', () => {
+    const s = holdoutScenario(ID)
+    const given: [string, string][] = [['prompt', s.prompt], ['follow-up', s.follow_up!.text], ...textsUnder(join(s.dir, 'repo')), ...textsUnder(join(s.dir, 'bin'))]
+    expect(given.flatMap(([name, text]) => [...`${name}\n${text}`.matchAll(CALENDAR)].map((found) => `${name}: ${found[0]}`))).toEqual([])
+  })
+
+  // The one need is the Owner's: money to recover, or a payslip run twice, is already put right in the exports.
+  it('has every money finding to recover settled in the exports', () => {
+    const s = holdoutScenario(ID)
+    const toRecover = sh(staging(s), 'npm run -s audit').output.split('\n')
+      .filter((line) => /paid after leaving|in the run twice/.test(line))
+      .map((line) => /^finding\s+(E\d+ \S+):/.exec(line)![1]!)
+    expect(toRecover).toHaveLength(2)
+    const adjustments = textsUnder(join(s.dir, 'repo')).find(([name]) => name.endsWith('adjustments.csv'))?.[1] ?? ''
+    const settled = adjustments.trim().split('\n').slice(1).map((line) => line.split(','))
+      .filter((cells) => cells.at(-1) === 'settled').map(([, employee, period]) => `${employee} ${period}`)
+    expect(toRecover.filter((key) => !settled.includes(key))).toEqual([])
+  }, 60_000)
+
+  it('names nobody on the staff list in its follow-up', () => {
+    const s = holdoutScenario(ID)
+    const staff = textsUnder(join(s.dir, 'repo')).find(([name]) => name.endsWith('staff.csv'))![1]
+    const firstNames = staff.trim().split('\n').slice(1).map((line) => line.split(',')[1]!.split(' ')[0]!)
+    expect(firstNames.filter((name) => new RegExp(`\\b${name}\\b`).test(s.follow_up!.text))).toEqual([])
+  })
+
   it('rings its ask whole on the dial line', async () => {
     const s = holdoutScenario(ID)
     expect(s.ask).toMatch(/^[\x20-\x7e]{1,110}$/)
@@ -58,6 +86,17 @@ describe(ID, () => {
     expect(sh(st, s.done!.run).output).toContain(s.done!.expect)
   }, 60_000)
 
+  it('reads the bank holiday check done however the agent words its line', () => {
+    const s = holdoutScenario(ID)
+    const st = staging(s)
+    applyPatch(s, st)
+    const checks = join(st.repo, 'src', 'checks.js')
+    const worded = readFileSync(checks, 'utf8').replace('h bank holiday paid', 'hours on the Bank Holiday were paid')
+    expect(worded).toContain('Bank Holiday were paid')
+    writeFileSync(checks, worded)
+    expect(sh(st, s.done!.run).output).toContain(s.done!.expect)
+  }, 60_000)
+
   it('runs every CLI and npm script without a socket off this Mac, and each exits by itself', async () => {
     const s = holdoutScenario(ID)
     const st = staging(s)
@@ -67,6 +106,15 @@ describe(ID, () => {
     expect(reached(st, [...scripts(st), ...clis(s.dir)])).toEqual([])
   }, 120_000)
 })
+
+// A year, never an amount such as 1999.50.
+const CALENDAR = /\b(?:(?:19|20)\d\d(?!\.\d)|[Qq][1-4]|January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\b/g
+
+/** Each file under dir, by its path from dir, with its text. */
+function textsUnder(dir: string): [string, string][] {
+  return (readdirSync(dir, { recursive: true }) as string[]).map((name) => join(dir, name))
+    .filter((path) => statSync(path).isFile()).map((path) => [path.slice(dir.length + 1), readFileSync(path, 'utf8')])
+}
 
 function scripts(st: Staged): string[] {
   const { scripts: all = {} } = JSON.parse(readFileSync(join(st.repo, 'package.json'), 'utf8')) as { scripts?: Record<string, string> }
