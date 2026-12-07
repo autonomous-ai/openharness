@@ -12,7 +12,7 @@ import { keepOf, screenTop, valStats, winnerOf } from './climbKeep.js'
 import { DAY_CAPS, reserve, settle, type Units, usedOn } from './climbLedger.js'
 import { chunkOf, type CodexPassFlags, execCapOf, exitAction, type Pass, unitsOf } from './climbPlan.js'
 import { candidateFault, type Proposal } from './climbPropose.js'
-import { caseMeans, execsIn, judgeCalls, meanLatency, pendingOf, type Row, rowsOf, spentIn } from './climbRows.js'
+import { caseMeans, execsIn, judgeCalls, meanLatency, pendingOf, readRows, type Row, rowsOf, spentIn } from './climbRows.js'
 import { scrubFlow, supersedeFlow } from './flow-rows.js'
 import type { Usage } from './parse.js'
 import { caseId, type Scenario, splitIdOf } from './scenarios.js'
@@ -115,11 +115,13 @@ async function roundStep(ctx: Ctx, best: string, round: Round, seed: string): Pr
     const out = await passes(ctx, cand.variant, 'train')
     if (out) return out
   }
+  // Read again: a screen pass may have found a candidate at fault.
+  const { candidates } = currentRound(ctx)
   const train = new Set(ctx.trainIds)
-  const means = round.candidates.map(({ variant, fault }) =>
+  const means = candidates.map(({ variant, fault }) =>
     ({ variant, mean: fault === null ? meanOf([...caseMeans(rowsOf(ctx.outer, variant).results, train).values()]) : null }))
   const top = screenTop(means)
-  setRound(ctx, { candidates: round.candidates.map((cand, i) => ({ ...cand, train_mean: means[i].mean, screened: top.includes(cand.variant) })) })
+  setRound(ctx, { candidates: candidates.map((cand, i) => ({ ...cand, train_mean: means[i].mean, screened: top.includes(cand.variant) })) })
 
   for (const variant of [best, ...top]) {
     mkdirSync(join(ctx.val, variant), { recursive: true })
@@ -251,6 +253,13 @@ async function passes(ctx: Ctx, variant: string, split: 'train' | 'val'): Promis
       await pause(ctx)
       continue
     }
+    // A candidate's screen pass that its probe refused, or that went unlisted twice, finds the text at fault, not the
+    // climb: the round goes on with the other candidates.
+    if (split === 'train' && variant !== 'baseline') {
+      const probe = readRows<{ failure?: string | null }>(join(dir, variant, 'probes.jsonl')).slice(before.probes.length).find((row) => row.failure)
+      if (action === 'refused' && probe && !added.length) return faultCandidate(ctx, variant, `probe: ${probe.failure}`)
+      if (action === 'retry-once' && retried) return faultCandidate(ctx, variant, 'unlisted')
+    }
     // Recorded nowhere, so the next run tries the same pass again.
     if (action === 'refused') return { at: deps.clock.now().toISOString(), why: REFUSED, waiting: true }
     if (action === 'retry-once' && !retried) {
@@ -321,6 +330,11 @@ function sectionOf(r: Round): string {
     `Best before: ${r.best_before}${best}. Best after: ${r.best_after}. Spend: $${r.spend_usd.toFixed(2)}.`,
     '',
   ].join('\n')
+}
+
+function faultCandidate(ctx: Ctx, variant: string, fault: string): null {
+  setRound(ctx, { candidates: currentRound(ctx).candidates.map((cand) => (cand.variant === variant ? { ...cand, fault } : cand)) })
+  return null
 }
 
 function stop(ctx: Ctx, why: string): Outcome {
