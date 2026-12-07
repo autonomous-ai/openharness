@@ -502,12 +502,20 @@ class SelectionTests(unittest.TestCase):
                      "cli/scripts/install.ps1", "cli/src/lib/ptyHostBackend.ts", "cli/src/lib/ptyHost/stream.ts",
                      "cli/src/engines/kit/windowsHooks.ts", "cli/e2e/dialWindows.e2e.ts", "cli/e2e/harness/windowsDaemon.ts",
                      "cli/vitest.e2e.windows.config.ts", "cli/scripts/windows-ci/check-install.ps1",
-                     "cli/scripts/windows-ci/opencode.mjs", "cli/scripts/windows-install-manifest.mjs",
+                     "cli/scripts/windows-ci/opencode.mjs", "cli/scripts/windows-ci/opencode-supervise.ps1",
+                     "cli/scripts/windows-install-manifest.mjs",
                      ".github/workflows/windows.yml"):
             with self.subTest(path=path):
                 self.assertIn("windows-e2e", planner.select([path])[0])
                 self.assertTrue(planner.windows_only(path))
                 self.assertTrue(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"])
+
+    def test_the_opencode_probe_spec_selects_its_hosted_windows_suite(self):
+        # Its protocol fixtures are cross-platform; the supervisor and workflow paths request both native legs.
+        path = "cli/src/scripts/opencodeCi.spec.ts"
+        self.assertIn("windows-e2e", planner.select([path])[0])
+        self.assertTrue(planner.windows_e2e(path))
+        self.assertFalse(planner.windows_only(path))
 
     def test_the_store_pipe_checks_run_windows_end_to_end(self):
         # check-install.ps1 runs store-pipe.mjs against the installed daemon on both legs. windows-pipe.test.mjs is
@@ -673,6 +681,7 @@ class SelectionTests(unittest.TestCase):
             path = posixpath.normpath(posixpath.join("cli", entry))
             named.add(path if path.endswith(".ts") else path + "/")
         self.assertIn("plugins/harness-device-vscode/src/", named)
+        self.assertIn("cli/src/scripts/opencodeCi.spec.ts", named)
         self.assertEqual(set(planner.WINDOWS_SPECS), named)
 
     def test_the_hook_wait_specs_run_on_windows(self):

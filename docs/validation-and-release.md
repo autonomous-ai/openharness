@@ -341,6 +341,12 @@ tests without installing or building unrelated components. It does not validate
 application changes. Workflow edits also need `actionlint` and a run exercising
 the changed workflow behavior, such as the desktop cache preparation checks.
 
+Windows test jobs cache the Rust dependencies of `pty`, `serial` and `tui`, for
+both debug and release builds. The cache separates native targets and includes
+the Rust compiler and Cargo inputs. Every build and test still runs on a hit;
+a miss builds normally. PR caches can warm later revisions of that PR, not other
+PRs. Release calls (`release: true`) neither restore nor save this cache.
+
 Desktop SDK and pub caches are prepared on `main` when their inputs change by
 **Prepare desktop caches**. Run that workflow on `main` after cache eviction if
 needed; it does not publish anything. Release tags restore those caches without
