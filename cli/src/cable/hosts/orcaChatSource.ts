@@ -22,6 +22,8 @@
  *
  * A log line says only fixed words and counts: Orca's lists name people's folders, chats and their words.
  */
+import { maskSecrets } from '../../lib/secretMask.js'
+import { maskCut } from '../../lib/secretMaskCut.js'
 import { absoluteFolder } from '../../lib/sessionSearch/externals/support.js'
 import { cutAnswer, observedAgentId, type PaneName } from './observed.js'
 import { observedTitle } from './observedTitle.js'
@@ -116,10 +118,19 @@ function folderOf(worktreeId: string, platform: NodeJS.Platform | undefined): st
   return folder !== null && folder.length <= MAX_PATH ? folder : undefined
 }
 
-/** Orca's preview of the last answer as a card keeps it: on one line, cut as a hooked agent's (observed.ts cutAnswer). */
+/** A preview ending in a sentence end, with any closing quote or bracket, was not cut by Orca. */
+const SENTENCE_END = /[.!?]["')\]”’]*$/
+
+/** Orca's preview of the last answer as a card keeps it: on one line, its keys masked, cut as a hooked agent's
+ *  (observed.ts cutAnswer). Orca cuts its preview itself, maybe mid-key past what any shape matches: a preview ending in
+ *  neither white space nor a sentence end (Orca's own `…` is its cut, not one) drops the run at that cut. */
 function answerOf(text: unknown): string | undefined {
-  const words = typeof text === 'string' ? text.replace(/[\s\p{Cc}]+/gu, ' ').trim() : ''
-  return words === '' ? undefined : cutAnswer(words)
+  if (typeof text !== 'string') return undefined
+  const words = text.replace(/[\s\p{Cc}]+/gu, ' ').trim()
+  const cut = !/\s$/.test(text) && !SENTENCE_END.test(words)
+  const masked = (cut ? maskCut(words, { tail: true }) : maskSecrets(words)).text
+  // A preview that was one run cut mid-key leaves nothing, or Orca's `…` alone: no answer.
+  return masked === '' || masked === '…' ? undefined : cutAnswer(masked)
 }
 
 /** One row of Orca's list, or none: it is outside text, and a newer Orca may print rows this one does not know. A
