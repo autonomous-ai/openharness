@@ -277,6 +277,15 @@ describe("tier A's Pro on the Pro sim", () => {
     await expect(dial.swipe('eval-a')).rejects.toThrow(/Pro sim/)
   })
 
+  it('a fault names the step the driver is on, then the command the sim was answering', async (ctx) => {
+    const dial = pro(ctx)
+    await welcomed(dial)
+    dial.doing = 'step 4 (swipe onA)'
+    process.kill(dial.pid!, 'SIGKILL')
+    await run(dial, 1_000, () => dial.faults().length > 0)
+    expect(dial.faults()[0]?.step).toMatch(/^step 4 \(swipe onA\), \w+: it ended by SIGKILL$/)
+  })
+
   it('a sim that stops answering is a fault naming the bound it missed', async (ctx) => {
     const dial = pro(ctx, { answerWithinMs: 200 })
     await welcomed(dial)
