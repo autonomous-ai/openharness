@@ -911,6 +911,51 @@ describe('createDialCodexPluginSetup', () => {
     expect(r.state.recorded).toEqual({ [home]: '0.7.22' })
   })
 
+  // docs/plans/2026-12-07-codex-0174-hook-trust-design.md: Codex 0.173+ hashes onFailure into each hook, so the copy that
+  // carried it is trusted by records no hook matches. The update path replaces it.
+  it('a home holding the copy whose codex.json carried onFailure, on Codex 0.174.0, waits while its TUI runs, then is updated and trusted again', async () => {
+    const r = rig()
+    const hook = (command: string, onFailure: boolean) => ({ type: 'command', command, ...onFailure && { onFailure: 'continue' }, timeout: 5 })
+    const hooks = (onFailure: boolean): string => `${JSON.stringify({ hooks: {
+      PermissionRequest: [{ matcher: '*', hooks: [hook('fixture permission', onFailure)] }],
+      PreToolUse: [{ matcher: 'request_user_input', hooks: [hook('fixture question', onFailure)] }],
+      SessionStart: [{ matcher: 'startup|resume|clear|compact', hooks: [hook('fixture start', onFailure)] }],
+      Stop: [{ hooks: [hook('fixture stop', onFailure)] }],
+    } })}\n`
+    const old = { ...DEVICE, 'hooks/codex.json': hooks(true) }
+    const current = carried({ ...DEVICE, 'hooks/codex.json': hooks(false) })
+    const home = codexHome(`[marketplaces.openharness]\nsource_type = "local"\nsource = ${JSON.stringify(r.marketplace)}\n[plugins."${PLUGIN}"]\nenabled = true\n`)
+    for (const [path, text] of Object.entries(old)) {
+      mkdirSync(join(installedRoot(home), path, '..'), { recursive: true })
+      writeFileSync(join(installedRoot(home), path), text)
+    }
+    const oldHash = carriedCodexHash(carried(old), process.platform)
+    expect(writePluginTrust(home, installedRoot(home), oldHash)).toMatchObject({ ok: true })
+    expect(contentHashes(home)).toEqual(Array(4).fill(oldHash))
+    r.state.homes = [home]
+    r.state.recorded = { [home]: '0.7.22' }
+    r.options.set(home, { version: '0.174.0' })
+    const later = r.make({ version: '0.7.23', plugin: { folder: r.marketplace, files: () => current } })
+
+    // The person's Codex TUI is open, as on most computers with 0.174: nothing is swapped under it.
+    r.state.running = 'live'
+    await later.pass()
+    expect(r.fake(home).calls).not.toContain(ADD)
+    expect(readFileSync(join(installedRoot(home), 'hooks/codex.json'), 'utf8')).toBe(hooks(true))
+    expect(contentHashes(home)).toEqual(Array(4).fill(oldHash))
+    expect(r.state.recorded).toEqual({ [home]: '0.7.22' })
+    expect(r.logs).toEqual([WAITS])
+
+    r.state.running = 'none'
+    await later.pass()
+    expect(readFileSync(join(installedRoot(home), 'hooks/codex.json'), 'utf8')).toBe(hooks(false))
+    const updated = carriedCodexHash(current, process.platform)
+    expect(updated).not.toBe(oldHash)
+    expect(contentHashes(home)).toEqual(Array(4).fill(updated))
+    expect(r.state.recorded).toEqual({ [home]: '0.7.23' })
+    expect(r.logs).toEqual([WAITS, APPLIED])
+  })
+
   it('a home whose openharness marketplace is the person\'s own is skipped: nothing installed, nothing written, said once', async () => {
     const r = rig()
     const own = codexHome(OWN_GIT), other = codexHome()
