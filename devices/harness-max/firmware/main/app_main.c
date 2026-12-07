@@ -1,43 +1,35 @@
-// Harness Max M0 entry point: the coprocessor held, the board described, the I2C bus, the glass, then one render task
-// that shows Not connected, puts a dot under the finger, sweeps the light once and logs a heartbeat every 10 s. Every
-// decision is in app/max_m0.c and app/max_m0_scene.c (host-tested); this file polls, presents and logs.
+// Harness Max M1 entry point: the coprocessor held, the board described, the settings, the I2C bus, the glass, the app
+// (app/max_app.c: the render and touch tasks and the callbacks the cable makes), then the Pro's cable over the
+// USB-Serial-JTAG port, and a freshly installed image confirmed as the Pro confirms its own.
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 
 #include "board_max.h"
-#include "max_display.h"
+#include "cable/pro_cable.h"
+#include "max_app.h"
 #include "max_i2c.h"
-#include "max_m0.h"
-#include "max_m0_scene.h"
-#include "max_turn.h"
 #include "pins_max.h"
+#include "pod/pod_model.h"
+#include "pro_app_api.h"
 #include "pro_display.h"
-#include "pro_frame.h"
+#include "sys/config_store.h"
+#include "sys/fw_update.h"
+#include "sys/last_words.h"
 
-#include "esp_attr.h"
 #include "esp_chip_info.h"
 #include "esp_err.h"
 #include "esp_flash.h"
-#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_psram.h"
-#include "esp_task_wdt.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
 
 static const char *TAG = "max";
-
-#define RENDER_STACK 24576
-#define POLL_MS 10
-
-// A/B scenes, as the Pro's render task: the one on the glass and the next. PSRAM, internal RAM is kept for the strips.
-static EXT_RAM_BSS_ATTR ht_scene_t s_scene[2];
-
-static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
 // Numbers only, so the bench can read the module facts the boot depends on from the log. psram_mode is hex, the P4's
 // one PSRAM line mode in IDF 5.5.4 (CONFIG_SPIRAM_MODE_HEX).
@@ -52,72 +44,13 @@ static void describe_chip(void)
              flash / (1024 * 1024), (unsigned)(esp_psram_get_size() / 1024), CONFIG_SPIRAM_SPEED);
 }
 
-// Paint next over prev (NULL: the whole glass). Only a present that pushed pixels is a frame for the heartbeat.
-static void present(const ht_scene_t *prev, const ht_scene_t *next, max_m0_beat_t *beat)
-{
-    const int64_t started = esp_timer_get_time();
-    uint32_t pushed_px = 0;
-    const uint32_t raster_us = pro_frame_present(prev, next, &pushed_px);
-    const uint32_t frame_us = (uint32_t)(esp_timer_get_time() - started);
-    if (pushed_px) max_m0_beat_frame(beat, raster_us, frame_us);
-}
-
-static void heartbeat(max_m0_beat_t *beat)
-{
-    const max_m0_vitals_t vitals = {
-        .up_s = (uint32_t)(esp_timer_get_time() / 1000000),
-        .heap_kb = (uint32_t)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
-        .heap_min_kb = (uint32_t)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
-        .psram_kb = (uint32_t)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
-        .psram_min_kb = (uint32_t)(heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM) / 1024),
-        .touch_addr = max_display_touch_addr(),
-    };
-    char line[192];   // the longest line, every number at its widest, is under 180 bytes
-    max_m0_beat_line(beat, &vitals, line, sizeof line);
-    ESP_LOGI(TAG, "%s", line);
-}
-
-static void render(void *arg)
-{
-    (void)arg;
-    // Under the task watchdog: a render task that stops turning (a blocked panel call) reboots, not a frozen glass.
-    ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
-    max_m0_touch_t touch = {0};
-    max_m0_sweep_t sweep = {0};
-    max_m0_beat_t beat = {0};
-    int front = 0;
-    max_m0_scene(&s_scene[front], NULL);
-    present(NULL, &s_scene[front], &beat);
-    for (;;) {
-        ESP_ERROR_CHECK(esp_task_wdt_reset());
-        int x = 0, y = 0;
-        const pro_touch_sample_t sample = pro_touch_poll(&x, &y);
-        const max_m0_touch_event_t event = max_m0_touch(&touch, sample, x, y);
-        if (event == MAX_M0_TOUCH_DOWN) {
-            int px, py;
-            max_turn_point(x, y, &px, &py);
-            ESP_LOGI(TAG, "touch x=%d y=%d panel=%d,%d", x, y, px, py);
-        }
-        if (event != MAX_M0_TOUCH_SAME) {
-            max_m0_scene(&s_scene[front ^ 1], &(max_m0_dot_t){touch.x, touch.y});
-            present(&s_scene[front], &s_scene[front ^ 1], &beat);
-            front ^= 1;
-        }
-        uint8_t level;
-        if (max_m0_sweep(&sweep, now_ms(), &level)) {
-            pro_display_set_brightness(level);
-            ESP_LOGI(TAG, "backlight %u", (unsigned)level);
-        }
-        if (max_m0_beat_due(&beat, now_ms())) heartbeat(&beat);
-        vTaskDelay(pdMS_TO_TICKS(POLL_MS));
-    }
-}
-
 void app_main(void)
 {
     const bool held = board_max_hold_coprocessor();   // the unused coprocessor stays in reset from the first instant
+    last_words_boot();   // before the first log line, so the previous boot's ring is read, not overwritten
     board_max_describe(held);
     describe_chip();
+    config_store_init();   // the stored brightness, and the settings pro_cable reports
 
     // One I2C bus carries the touch controller and the display board's MCU, which powers the panel. The panel driver
     // opens port 1 itself and reuses a bus that is already there, so the bus comes up first. The I2C driver logs why a
@@ -128,9 +61,25 @@ void app_main(void)
     }
 
     pro_display_init();
+    pro_app_set_brightness(config_load_brightness());   // the stored level (220 when none), logged as the daemon's are
+    pod_model_random(esp_random);   // each turn draws the chef or the builder (pod_agent_t.work_alt)
 
-    if (xTaskCreatePinnedToCore(render, "max_render", RENDER_STACK, NULL, 5, NULL, 1) != pdPASS) {
-        ESP_LOGE(TAG, "render task not started (stack %d B)", RENDER_STACK);
-        abort();
+    // The callbacks pro_cable makes are the app's, so the app is up first.
+    max_app_start();
+    pro_cable_start();
+
+    // A freshly installed image is confirmed by fw_confirm_* (sys/fw_update.h): never before the first frame, then after
+    // 60 s up with a 30 s cable session (or 180 s up without). One that never paints is reverted at once.
+    if (max_app_wait_first_frame(10000)) {
+        fw_confirm_frame_painted();
+        while (fw_confirm_pending()) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            if (fw_confirm_tick((uint32_t)(esp_timer_get_time() / 1000))) pro_app_note_update();
+        }
+    } else {
+        ESP_LOGE(TAG, "no first frame in 10 s: this image is not confirmed");
+        fw_no_frame();
     }
+
+    vTaskDelete(NULL);
 }

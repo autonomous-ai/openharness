@@ -1,6 +1,6 @@
 # Harness Max firmware: one ESP-IDF project for the bring-up board, a Waveshare ESP32-P4-NANO-WIFI6-DB with the
-# 8.8-DSI-TOUCH-A panel (480 x 1920 OTA7290B turned landscape, GT9271 touch). No audio. It compiles the Pro's compositor
-# where it is (main/CMakeLists.txt). Build:
+# 8.8-DSI-TOUCH-A panel (480 x 1920 OTA7290B turned landscape, GT9271 touch). No audio. It compiles the Pro's compositor,
+# cable and Pod model where they are (main/CMakeLists.txt). Build:
 #
 #   . ~/esp/esp-idf-5.5.4/export.sh
 #   idf.py -B build -DPROJECT_VER=0.0.99-dev build
@@ -33,6 +33,13 @@ if(EXISTS "${_sdkcfg}" AND NOT _prev_hash STREQUAL _defaults_hash)
     file(RENAME "${_sdkcfg}" "${_sdkcfg}.superseded")
 endif()
 file(WRITE "${_stamp}" "${_defaults_hash}")
+
+# The Pro's patched USB-Serial-JTAG driver, in place of IDF's: the same driver with the isr_rx and ring_drop counters the
+# cable's heartbeat reports. The Pro's bootloader hooks (wdt_pc, c5_hold) stay out: the bootloader is the factory
+# image's until the update path (M5).
+get_filename_component(_pro_usj
+    "${CMAKE_CURRENT_LIST_DIR}/../../harness-pro/firmware/components/esp_driver_usb_serial_jtag" ABSOLUTE)
+set(EXTRA_COMPONENT_DIRS "${_pro_usj}")
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(harness_max)
