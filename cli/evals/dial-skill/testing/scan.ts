@@ -37,7 +37,7 @@ export const LIST: List = {
   'lib/codexSeam.ts': ['seam: Seam = { stub: null, table: null, waitMs: null }', '...seam', 'isDeepStrictEqual(seam, UNSET)', 'process.execArgv.includes'],
   'lib/codexStage.ts': ["execFileSync('/bin/cp') inherits", 'execFileSync(node)'],
   'lib/codexWays.ts': ['node:vm'],
-  'lib/judge.ts': ['spawn(bin)', 'run(cfg.claudeBin)'],
+  'lib/judge.ts': ['spawn(bin)', 'callClaude(cfg.claudeBin)'],
   'lib/probe.ts': ['spawnGroup(cfg.claudeBin)', 'process.env.CLAUDE_CONFIG_DIR'],
   'lib/stage.ts': ["execFileSync('git')", "spawnGroup('/usr/bin/sandbox-exec')", 'process.env.CLAUDE_CONFIG_DIR', 'process.env[key]'],
   // The checks with a real Codex.
@@ -140,6 +140,17 @@ export const LIST: List = {
     "execFileSync('git')", "execFileSync('git') inherits", "execFileSync('mkfifo') inherits", 'process.env.HOME'],
   'state.spec.ts': ["spawnSync('/usr/bin/git') inherits"],
   'stubPass.real.spec.ts': [...PATH, 'spawn(process.execPath)', "spawnSync('/bin/sh')", 'spawnSync(fake)', 'linkPinned'],
+  // The climb, its judge audit and its read (docs/plans/2026-12-07-dial-skill-climb-plan.md).
+  'climb.mjs': ['spawn(process.execPath) inherits', 'process.env[name]', 'process.env.CLAUDE_CONFIG_DIR'],
+  'lib/climbLedger.ts': ["execFileSync('git') inherits", 'process.kill(pid)'],
+  'lib/climbPropose.ts': ['callClaude(cfg.claudeBin)'],
+  'auditRun.spec.ts': ['spawnSync(process.execPath) inherits', 'spawnSync(process.execPath)'],
+  'climbCli.spec.ts': ["spawnSync('git') inherits", 'spawnSync(process.execPath)', 'spawn(process.execPath)', 'process.kill(runnerPid)'],
+  'climbFlows.spec.ts': ["spawnSync('/usr/bin/git') inherits"],
+  'climbLedger.spec.ts': ['spawn(process.execPath)', 'spawnSync(process.execPath) inherits', "spawnSync('git') inherits"],
+  'climbPlan.spec.ts': ['spawnSync(process.execPath) inherits'],
+  'climbRead.spec.ts': ['spawnSync(process.execPath) inherits'],
+  'summarize.spec.ts': ['spawnSync(process.execPath) inherits'],
 }
 
 const DOOR = 'lib/codex.ts'
