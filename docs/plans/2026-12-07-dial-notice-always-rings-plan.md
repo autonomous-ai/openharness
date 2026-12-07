@@ -1,0 +1,369 @@
+# Every notice, ask and failed turn rings: Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: devcrew phase 3 implements this plan task by task (red commit, then code
+> commit). Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** With the dial's Sound on, every `harness device notify` card (a second card of the same agent too), every
+permission ask or question with options, and every failed turn of the agent itself rings, whoever is with the agent and
+whatever is on screen.
+
+**Architecture:** All of it is in the devices process. `Notices` (`cli/src/cable/notices.ts`) stops reading presence and
+loses the quiet hold and its rouse; a second card of an agent takes that agent's place on a dial that holds one
+question an agent, asked under its own question id, which both firmwares ring; the summary rule in
+`services/devices.ts` lets a failed turn past the on-screen check. Asks already ring with no presence rule (Task 3 pins
+that).
+
+**Tech Stack:** TypeScript (Node 24), vitest, the e2e harness (`cli/e2e/harness/`).
+
+**Spec:** `docs/plans/2026-12-07-dial-notice-always-rings-design.md`, widened by Ken's decision of 2026-12-07 (in the
+devcrew brief): cases 1-3 always ring with no presence, on-screen or Needs-you exception. Where the design's Change 1
+still says a card behind a waiting card is silent, the decision wins (the orchestrator updates the design).
+
+## Global Constraints
+
+- Kept as they are: one ring per item; no ring again at a reconnect, redraw or restore (restored, asked and held-again
+  rows stay silent); a sub-agent's own failed turn silent; ordinary finished turns' tiers (Needs you, `rule:present`,
+  `onScreen`); Clarify's `not needed`; `present` and `presentAtStop` for the Stop hook's nudge (its tally word
+  `present` stays); the limits (`NOTICE_AGENT_MS` 60 s an agent, `NOTICE_SAME_MS`, 20 an hour); Sound off is the
+  firmware's.
+- `backend/` is not touched. `cli/src/lib/dialUsageContract.ts` is not touched: it is the same bytes as the backend's
+  copy and keeps `dial_notice_present` and `dial_notice_present_roused` as names older CLIs still send.
+- The notice tally line stays `[device] notify · <engine> · <result> · <kind>`; only the ` · present` suffix goes.
+- No dead code left (root AGENTS.md, Code standards 2): what only the quiet hold, the rouse or the queued-silent card
+  used goes in the task that makes it unused.
+- Tests never touch the real daemon (port 18473), `~/.harness`, `~/.claude`, `~/.codex`, the person's tmux or a
+  physical dial (cli/AGENTS.md, rule 6).
+- Comments say why; copy and names follow `docs/naming-system.md`.
+
+## Review Focus
+
+1. A dial that attaches, or a drawer redraw, after a card rang while the person was there: the card is held, never
+   asked again (Task 1 test `a card rung with the person there is held, not asked, when a dial attaches`).
+2. The newer of two cards goes (`--done` by its id) while the older still waits: the older comes back held, no second
+   ring (Task 2 test `the newer card going brings the older back held, never asked again`).
+3. Two cards arrive while a pane question of their agent is open: at its close only the newest is asked, once
+   (Task 2 test `two cards behind an open question: its close asks the newest alone`).
+4. The hour's twenty: a second card of an agent whose first still waits now takes one of them, and the twenty-first
+   in the hour is `limited` (Task 2 test `every card takes one of the hour`).
+5. A sub-agent's failed summary with its tile on screen stays silent while its lead's failed summary rings
+   (Task 3 test).
+
+---
+
+## Files
+
+| File | Tasks | What changes |
+|---|---|---|
+| `cli/src/cable/notices.ts` | 1, 2 | 1: presence, quiet, rouse out. 2: the newest card is the face; `rang`, `takeHour` out |
+| `cli/src/cable/notices.spec.ts` | 1, 2 | rig loses `present`; quiet and rouse cases go; second-card cases |
+| `cli/src/cable/needs.ts`, `needs.spec.ts` | 1 | `NeedRow.quiet` and the card's quiet out |
+| `cli/src/lib/dialNotice.ts`, `dialNotice.spec.ts` | 2 | `NoticeLimits.take` loses `hour`; `takeHour` out |
+| `cli/src/services/devices.ts` | 1, 2, 3 | 1: rouse, `rousing`, `present`, suffix out. 2: `noticeShown`, `reaskNotice` simplified. 3: summary rule order |
+| `cli/src/services/devices.spec.ts` | 1, 2, 3 | red tests per case; quiet cases rewritten or removed |
+| `cli/src/cable/dialUsage.ts`, `dialUsage.spec.ts` | 1 | `noticeShown`, `noticeRoused` out |
+| `cli/e2e/dialUsage.e2e.ts` | 1 | the person-there notices ring; counts without present and roused |
+| `cli/AGENTS.md` (devices row, line 81) | 1, 2 | the quiet-card sentence out; the face is the newest card |
+| `docs/product-measurement.md` (lines 155-156) | 1 | the two names end with this CLI |
+| `devices/harness-pro/docs/cable.md` (lines 88-89) | 1 | the needs frame's `ring`/`take` lose the quiet-card clause |
+
+Tasks 1, 2 and 3 all touch `devices.ts` and `devices.spec.ts`, so they run one after another; only 2 depends on 1.
+
+---
+
+### Task 1: A card rings whoever is with its agent
+
+**Effort:** high. **Depends on:** none. **Case:** 1 (presence part), the decided removals.
+
+**Files:**
+- Modify: `cli/src/cable/notices.ts`, `cli/src/cable/needs.ts`, `cli/src/services/devices.ts`, `cli/src/cable/dialUsage.ts`
+- Modify docs: `cli/AGENTS.md`, `docs/product-measurement.md`, `devices/harness-pro/docs/cable.md`
+- Test: `cli/src/cable/notices.spec.ts`, `cli/src/cable/needs.spec.ts`, `cli/src/cable/dialUsage.spec.ts`,
+  `cli/src/services/devices.spec.ts`, `cli/e2e/dialUsage.e2e.ts`
+
+**Interfaces:**
+- Produces: `NoticesDeps` without `present`; `NoticesDeps.count(engine, result, kind)` (three parameters);
+  `NoticeOutcome = { result; card?: { id: string; kind: NoticeKind; rang: boolean } }` (no `quiet`); `Notices` without
+  `rouse`, `rouseNeeds`, `quiet`; no `RousedCard`; `NeedCard` and `NeedRow` without `quiet`; `DialUsage` without
+  `noticeShown` and `noticeRoused`. `Pending.rang`, `Notices.takeHour` and `NoticeLimits.take(agent, line, hour)` stay
+  for Task 2.
+
+- [ ] **Step 1: Write the failing tests (devices.spec.ts)**
+
+In `describe('the person is there (…Part 2)')` (~line 9987), rename it `a notice rings with the person there`:
+- the three `quiet: %s` cases on `OUTSIDE` (prompt within 120 s with Orca in front and the dial on it; a prompt exactly
+  120 000 ms old; a second dial's none) become `rings: %s`, each ending `await rings(listener, OUTSIDE)`;
+- `quiet: a Harness agent whose turn began within 120 s, its tile on the window in front` becomes `rings: …` with
+  `processing(port); port.desk(['h1'], true); await vi.advanceTimersByTimeAsync(PRESENT_MS); await rings(listener, HARNESS)`
+  (present and on screen);
+- delete the `quiet` helper; `rings` keeps its assertions (one `shown:` ask for the caller, no `hold`, the log line
+  `[device] notify · claude · shown · plain`, no line ending `· present`).
+- add `a card rung with the person there is held, not asked, when a dial attaches`: `there(port)`, `notify(listener,
+  OUTSIDE)`, then `seen.host.watching!(true)`: `shownAsks()` still one entry, `calls('hold')` one entry with the same id.
+
+In the describe that has `plugged`, `ROUND`, `NEEDS`, `framed`, `rang`, `ring` and `processing()` (~11280-11440), add
+`with its tile on screen and its turn just begun, a card rings on a dial that says needs and is asked on the dial beside it`:
+`devices({ core: bound() })`, `plugged([ROUND, NEEDS], …)`, `port.card(processing())`, `port.desk(['h1'], true)`,
+`const id = ring(listener, ASK, 's-h1')`, then `expect(rang(needs)).toEqual([`${id} take`])` and
+`expect(framed(round, 'question').map(({ id: q, tier }) => [String(q).slice(0, 14), tier])).toEqual([[`shown:${id}`, undefined]])`.
+
+Replace the `it.each` `each card made new at a turn's end opens its wait, and is counted as roused: %s` (~14681) with
+`a card shown with the person there opens its wait as it is shown, and counts neither present nor roused`: `attached()`,
+`there(port)`, ring `LINE`, advance `NOTICE_AGENT_MS`, ring `ASK`, `done` both, then
+`expect(counts).not.toHaveProperty('dial_notice_present')`, `.not.toHaveProperty('dial_notice_present_roused')`, and
+two `dial_wait_*` counts in all.
+
+- [ ] **Step 2: Update the e2e (dialUsage.e2e.ts) the same way**
+
+Header comment: the person-there paragraph and the third session's rouse paragraph say the notice rings. First session
+(`there`): its turn end stays `tier: 'silent'` with `[cable] notify · silent · rule:present · present · 0ms`; its notice
+is a `question` frame (`id` `/^shown:/`) for `there.id`, the log has `[device] notify · claude · shown · waiting` and no
+line ending `· present`; drop the `notif.replace` row and `question.read` checks. Third session (`left`): the notice
+mid-turn is a `question` frame at once; after the release its `summary` is `tier: 'silent'` (`rule:notice`, so
+`silentEnds() === 2`) and no second `question` frame for `left.id` came. Expected counts: drop
+`dial_notice_present: 2, dial_notice_present_roused: 1`; assert neither name is in `counts`; waits `=== 4` (the four
+rung cards). Running it red is optional (about 8 minutes); PR CI runs it.
+
+- [ ] **Step 3: Run the unit red**
+
+Run: `cd cli && npx vitest run src/services/devices.spec.ts -t "rings with the person there|needs and is asked|neither present nor roused"`
+Expected: FAIL (calls `hold`, log ends `· present`, `quiet` row with no `ring`, `dial_notice_present` counted).
+
+- [ ] **Step 4: Commit the red**
+
+`git add cli/src/services/devices.spec.ts cli/e2e/dialUsage.e2e.ts && git commit -m "Dial notice: red, a card rings with the person there"`
+
+- [ ] **Step 5: Implement**
+
+- `notices.ts`: `notify` no longer reads presence: `rang = this.deps.needs() || reaches`; the card gets
+  `...(!reaches && { silent: true })` and `...(rang && { rang: true })` only. Remove `NoticesDeps.present`, the
+  fourth `count` parameter, `Pending.quiet`, `.present`, `.needQuiet`, `RousedCard`, `rousedCard`, `rouse`,
+  `rouseNeeds`, `quiet()`, `NeedCard.quiet`, the `needQuiet` reads in `needCard`, `reask` (`if (!card.rang)`) and
+  `renews` (`!card.restored && !this.deps.held(card.agentId)`), `delete card.quiet` in `settle`, and `card.quiet` in
+  `send`. Comments that explain quiet or rouse go or are rewritten (the class doc, `cardId`, `reask`, `renew`).
+- `needs.ts`: remove `NeedRow.quiet`, the card's `quiet` in `cardRow`, and `!row.quiet` in `NeedsDial.rings`.
+- `devices.ts`: remove `rousing` (1891, and its deletes at 2055 and 3756), the `rouse` read in the `done` branch
+  (1919-1922) and its call in `finish` (1937), `rouseNotice` (2351-2362), the `present` dep (2266), the unused
+  `const present` (1792), `usage.noticeShown(card.quiet)` (2342); the tally is `noticeTally(engine, result, kind)` and
+  its comment no longer speaks of a quiet card. `failedLast` stays (`newsKept`).
+- `dialUsage.ts`: remove `noticeShown` and `noticeRoused` (interface and body).
+- Specs: `notices.spec.ts` rig drops `present`, `presentReads` and the count's fourth slot; delete
+  `describe('Notices: a present caller')`, `describe('Notices: a quiet card at its turn\'s end (Part 2b)')`, the
+  needs-dial `a card shown while the person is with its agent` and `a quiet card at its turn's end` describes, and every
+  `rouse`/`quiet()` line in the other cases; outcomes are `{ id, kind, rang }`. `needs.spec.ts`: delete the quiet-row
+  cases. `dialUsage.spec.ts`: delete the `noticeShown`/`noticeRoused` describe (~1570-1640). `devices.spec.ts`: every
+  remaining case that expects a held quiet card, a rouse, `· present` on a notify line or the two counts is deleted when
+  presence was its point (the Part 2b describe ~10486-10720, the needs one ~11833-11890, the Clarify control `and
+  quietly once the person's own start follows` ~13566, `the continuation over, the person there again …` ~10951, the
+  other-cards `a quiet one is not asked at its end …` ~14176), else made to expect the card asked (the nudge's `a notice
+  rung in this turn and held quiet` ~10741 becomes `a notice rung in this turn`).
+- Docs: `cli/AGENTS.md` devices row: remove from "a notice from an agent the person is with held as such a row from
+  the start" through "it stays such a row)", keeping "the person being with an agent outside a pane when …" (the
+  turn-end tiers and the nudge read it). `docs/product-measurement.md` 155-156: `dial_notice_present` and
+  `dial_notice_present_roused` end with this CLI, older CLIs still send them and the backend keeps them. Pro
+  `cable.md` 88: drop "Not on a card shown while the person was with its agent … (D1)"; 89: drop "a card shown while
+  the person was with its agent too,".
+
+- [ ] **Step 6: Run the tests**
+
+Run: `cd cli && npm run typecheck && npx vitest run src/cable/notices.spec.ts src/cable/needs.spec.ts src/cable/dialUsage.spec.ts src/cable/dialUsageFile.spec.ts src/lib/dialUsageContract.spec.ts src/services/devices.spec.ts`
+Expected: PASS, no type errors.
+
+- [ ] **Step 7: Commit the code**
+
+`git add` the files above and `git commit -m "Dial notice: a card rings whoever is with its agent"`.
+
+---
+
+### Task 2: A second card of an agent takes its place and rings
+
+**Waits on the orchestrator's choice** (open question 1), written for option (a), the recommendation.
+
+**Effort:** high. **Depends on:** Task 1. **Case:** 1 (second card).
+
+**Files:**
+- Modify: `cli/src/cable/notices.ts`, `cli/src/lib/dialNotice.ts`, `cli/src/services/devices.ts`, `cli/AGENTS.md`
+- Test: `cli/src/cable/notices.spec.ts`, `cli/src/lib/dialNotice.spec.ts`, `cli/src/services/devices.spec.ts`
+
+**Interfaces:**
+- Consumes: Task 1's `NoticeOutcome` and `NoticesDeps`.
+- Produces: `NoticeOutcome = { result; card?: { id: string; kind: NoticeKind } }`; `Notices.reask(agentId): void`;
+  `NoticeLimits.take(agent: string, line: string): boolean`; no `NoticeLimits.takeHour`, no `Pending.rang`.
+
+- [ ] **Step 1: Write the failing tests (notices.spec.ts, `describe('several cards an agent')`)**
+
+```ts
+it('a second waiting card rings: it takes the dial with its place, and the first one\'s question closes', () => {
+  const rig = desk(); say(rig, W(1)); clear(rig)
+  expect(say(rig, W(2))).toEqual({ result: 'shown', card: { id: cid(2), kind: 'waiting' } })
+  expect(rig.calls).toEqual([['close', 'a', qid(1)], ['ask', 'a', qid(2), card(`${W(2)} (1/2)`)]])
+  expect(rig.state.redraws).toEqual([])
+  expect(rig.notices.shown('a')).toEqual({ id: cid(2), kind: 'waiting' })
+  expect(rig.notices.rows('m')).toEqual([row(`${W(2)} (1/2)`)])
+})
+it('a plain or proceeding card behind a waiting card rings and takes the dial', () => {
+  const rig = desk(); say(rig, W(1)); clear(rig); say(rig, P(1))
+  expect(rig.calls).toEqual([['close', 'a', qid(1)], ['ask', 'a', qid(2), card(`${P(1)} (1/2)`)]])
+})
+it('the newer card going brings the older back held, never asked again', () => {
+  const rig = desk(); say(rig, W(1)); say(rig, W(2)); clear(rig)
+  expect(rig.notices.done(by('a'), cid(2))).toBe(1)
+  expect(rig.calls).toEqual([['close', 'a', qid(2)], ['hold', 'a', qid(1), card(W(1))]])
+  clear(rig); rig.notices.attached()
+  expect(rig.calls).toEqual([['hold', 'a', qid(1), card(W(1))]])
+})
+it('two cards behind an open question: its close asks the newest alone', () => {
+  // the rig's held set holds 'a' (another question of a is open); W1, then W2; then 'a' leaves it and reask('a')
+  // calls: nothing while held; at reask: [['ask', 'a', qid(2), card(`${W(2)} (1/2)`)]] and no ask of qid(1)
+})
+it('every card takes one of the hour', () => {
+  // replaces 'a card queued behind another takes none of the hour': W1 of a, then 19 cards of o2..o20 (each ended);
+  // W2 of a is 'limited', and nothing is asked for it
+})
+```
+
+Rewrite, not keep: `the dial shows the oldest waiting card with its place` (the newest now), `closing the card shown
+brings the next up without a ring` (close the newest), `the place never pushes the line past 239 bytes` (the cut line
+is W2's), `keeps five waiting cards an agent, and a sixth drops the oldest` (the face is W6). `dialNotice.spec.ts`:
+delete `a quiet take counts for its agent and never for the hour`, `quiet takes leave the hour's twenty for rings` and
+the `takeHour` cases (~275-310). `devices.spec.ts`: add `a second waiting notice of an agent whose first still waits is
+asked on the dial, and the first one's question closes` beside Task 1's renamed describe (`port.observed(hook('turn-start'))`,
+`listener.notice` ASK, advance `NOTICE_AGENT_MS`, `listener.notice` SECOND: two `shown:` asks for `ID` with different
+ids, and `calls('questionClose')` names the first).
+
+- [ ] **Step 2: Run them to see them fail**
+
+Run: `cd cli && npx vitest run src/cable/notices.spec.ts src/services/devices.spec.ts -t "second|newer card|newest alone|one of the hour"`
+Expected: FAIL (the second card is held behind the first, `rang: false`).
+
+- [ ] **Step 3: Commit the red**
+
+`git commit -m "Dial notice: red, a second card of an agent rings"` with the two spec files.
+
+- [ ] **Step 4: Implement**
+
+- `notices.ts`: `faces()` gives each agent its newest card (the last of its cards in the Map's order), `m` its count.
+  `notify` drops `reaches` and `rang`: every card is new as it is shown (`renew`), takes one of the hour, and its
+  outcome is `{ id, kind }`. Remove `Pending.rang`, `takeHour`, the `!card.rang` branch of `reask` (which then returns
+  nothing). `settle` already closes the card that lost the face and asks the new face; the covered card is `silent` and
+  comes back held. Rewrite the comments that say "its oldest waiting card" or "queued behind its agent's waiting card".
+- `dialNotice.ts`: `NoticeLimits.take(agent, line)`; `Counted` loses `hour` (every entry is kept `NOTICE_HOUR_MS`,
+  the longest any check reads), `takeHour` goes; its doc comments lose the quiet card.
+- `devices.ts`: `noticeShown` counts every shown card as rung (`nudgeRang` from `rangInContinuation`/`rangInHold`,
+  `waitOpened` unless proceeding); `reaskNotice` keeps `notices.reask(agentId)` and `needsChanged()`, no count loop.
+- `devices.spec.ts`: the cases that expected `rang: false`, a card first ringing as another question closes
+  (`a card that first rings as another question of its agent closes opens %s` ~14700), or the oldest card shown are made
+  to expect the newest asked and the wait opened at the showing.
+- `cli/AGENTS.md` devices row: "the dial showing one an agent, its oldest waiting card else its other, with its place"
+  becomes "the dial showing one an agent, its newest card, rung as it comes, with its place"; drop "counted for its
+  agent's own limits and not the computer's 20 an hour" wherever Task 1 left it.
+
+- [ ] **Step 5: Run the tests**
+
+Run: `cd cli && npm run typecheck && npx vitest run src/cable/notices.spec.ts src/lib/dialNotice.spec.ts src/services/devices.spec.ts`
+Expected: PASS.
+
+- [ ] **Step 6: Commit the code**
+
+`git commit -m "Dial notice: a second card of an agent takes its place and rings"` with the files above.
+
+---
+
+### Task 3: A failed turn rings on screen; asks are pinned
+
+**Effort:** medium. **Depends on:** none (shares `devices.ts` and `devices.spec.ts` with Tasks 1 and 2, so it runs
+before or after them). **Cases:** 3, and 2 (no code change: a pin).
+
+**Files:**
+- Modify: `cli/src/services/devices.ts` (the `summary` branch of `dispatch`, line 1949)
+- Test: `cli/src/services/devices.spec.ts`
+
+- [ ] **Step 1: Write the failing test**
+
+Beside `a failed turn still rings` (~10382, helpers `summary`, `tiers`, `bound`):
+
+```ts
+it('a failed turn rings with the person there and its tile on screen; a sub-agent\'s stays silent', async () => {
+  const { port } = devices({ core: bound(), decideTier: null, now: () => Date.now() })
+  port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'processing', text: 'Working' } })
+  port.desk(['h1'], true)
+  summary(port, 'h1', { recap: 'The build broke.', failed: true, subagent: true })
+  summary(port, 'h1', { recap: 'The build broke.', failed: true })
+  await eventually(() => expect(tiers()).toEqual([['h1', 'silent'], ['h1', 'alert']]))
+  expect(logs).toContain('[cable] notify · silent · rule:subagent · subagent · 0ms')
+  expect(logs.some((line) => line.includes('rule:failed'))).toBe(true)
+})
+```
+
+Pins for case 2, green before and after, in the describe with `question()`, `asked()` and `processing()` (~11280), on a
+dial that does not say `needs`: `a pane question rings with its tile on screen and its turn just begun`
+(`port.card(processing())`, `port.desk(['h1'], true)`, `port.card(question())`: `calls('question')` is
+`[['h1', 'r1', QUESTIONS]]`, `calls('hold')` is `[]`) and `an outside agent's permission ask rings with the person there`
+(`there(port)`, `port.observed(asked())`: one `shown:` question for `ID`, no `hold`).
+
+- [ ] **Step 2: Run it to see it fail**
+
+Run: `cd cli && npx vitest run src/services/devices.spec.ts -t "failed turn rings with the person there"`
+Expected: FAIL, the second tier is `silent` (`rule:onScreen`).
+
+- [ ] **Step 3: Commit the red**
+
+`git commit -m "Dial: red, a failed turn rings on screen"` with the spec.
+
+- [ ] **Step 4: Implement**
+
+Line 1949: `if (event.subagent || (onScreen && event.failed !== true))`, the noted rule unchanged; the comment above it
+says a failed turn of the agent itself rings on screen too (Ken, 2026-12-07) and a sub-agent's stays silent.
+
+- [ ] **Step 5: Run the tests**
+
+Run: `cd cli && npm run typecheck && npx vitest run src/services/devices.spec.ts`
+Expected: PASS.
+
+- [ ] **Step 6: Commit the code**
+
+`git commit -m "Dial: a failed turn rings on screen"` with `devices.ts`.
+
+---
+
+## Verification
+
+All on the developer's Mac in this worktree, or on GitHub's runners; nothing against production, the real daemon
+(port 18473), `~/.harness`, `~/.claude`, `~/.codex`, the person's tmux or a physical dial.
+
+1. **Types and the touched specs, local:** `cd cli && npm run typecheck`, then
+   `npx vitest run src/cable/notices.spec.ts src/cable/needs.spec.ts src/cable/dialUsage.spec.ts src/cable/dialUsageFile.spec.ts src/lib/dialNotice.spec.ts src/lib/dialUsageContract.spec.ts src/services/devices.spec.ts`.
+   PR CI's `cli` component runs the whole unit suite too.
+2. **`npm run test:core`, local, required:** `src/services/devices.ts` is under it (every file in `src/services/` at
+   100% statements, branches, functions and lines). PR CI does not run it (docs/validation-and-release.md); run it once
+   on the final head and paste its receipt in the PR.
+3. **`cli/e2e/dialUsage.e2e.ts`, on PR CI:** changed, so `linux-e2e` runs it (ubuntu-24.04). It runs the real daemon
+   through `IsolatedDaemon` (a throwaway home, data folder and port), signed in to the in-memory `FakeBackend` (its
+   test account), outside Claude Code sessions from the fake engine on a private tmux, and a fake dial on the desk. It
+   shows: the person-there notice as a `question` frame, no `· present` in the log, the day's counts with no
+   `dial_notice_present(_roused)` and four waits. Locally if wanted: `cd cli && npx vitest run --config vitest.e2e.config.ts e2e/dialUsage.e2e.ts` (about 8 minutes).
+4. **Selected by PR CI on their own:** the dial app eval's six e2e files (a change to `services/devices.ts`,
+   `LINUX_E2E_APP_EVAL_FILES`), and `windows-e2e` on x64 (a change under `cli/src/cable/`), which runs the dial end to
+   end on a stand-in dial on `windows-latest`.
+5. **The other e2e files that drive notices and the nudge, unchanged so not selected:** `e2e/deviceNotify.e2e.ts`
+   (about 4 minutes), `e2e/dialNeeds.e2e.ts` (about 2), `e2e/deviceStopLook.e2e.ts` (about 3). Run on GitHub by hand:
+   Actions, CI, Run workflow on the branch, scope `linux-e2e`, e2e_files
+   `e2e/deviceNotify.e2e.ts e2e/dialNeeds.e2e.ts e2e/deviceStopLook.e2e.ts`; or locally with the command of check 3.
+   Isolated the same way (check 3).
+6. **Ken's own ear, after release, not a gate:** his dial with Sound on, an agent he is with: a card, a second card, a
+   permission ask and a failed turn each ring. A round dial on the published firmware 0.0.94 still stays quiet for the
+   agent on its face (open question 5).
+
+Proposal, not part of this plan: `scripts/ci-plan.py` could select `deviceNotify.e2e.ts` and `dialNeeds.e2e.ts` when
+`cli/src/cable/notices.ts` or `needs.ts` changes, as it does for `hookWait.e2e.ts`.
+
+## Open questions
+
+1. Second card on a dial that holds one question an agent: (a) the newest card takes the face and is asked (this plan),
+   (b)/(c) the first stays the face with its `(1/m)` and is asked again under a new id so the dial rings.
+2. Under (a): does a plain or proceeding card behind a waiting card also take the face and ring?
+3. Clarify's quiet turn: its asks are held rows with no ring and its failed end a `list` row with no `turn.error`. Keep?
+4. While a Harness window is open and the dial holds its tab, outside agents' asks and failed turns are not told to the
+   dial at all (`heldOnTab`). Keep?
+5. The published round dial 0.0.94 does not ring a question or `turn.error` for the agent on its face; main's firmware
+   does. When is a round firmware published?
+6. The Pro's firmware does not ring `turn.error` while its lit glass shows that agent. Change the Pro firmware too?
