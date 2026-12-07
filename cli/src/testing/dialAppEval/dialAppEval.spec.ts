@@ -269,6 +269,30 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
     expect(second).toEqual(first)
   })
 
+  // The Pro's glass is what its firmware chose, with no refresh to wait for: on Home where the round shows the agent,
+  // the Pro loses the voice, which is scored, not left out (O23's world on the Pro).
+  it.skipIf(process.env.PRO_SIM_GAP !== undefined)('a voice step with the Pro on Home is scored: the words reach nobody, and the check says the Pro sent none', async () => {
+    const voice = scenario({
+      id: 'S4', app: 'claude', title: "Eval voice from the Pro's Home", dims: ['D5'], tiers: ['a'], devices: ['pro'],
+      sessions: [...claudeSessions(['a']), claudeGhost],
+      steps: [
+        { kind: 'claude.write', sessions: ['a'] },
+        ...listed('claude', ['a']),
+        { kind: 'home' },
+        { kind: 'wait', ms: 1_000 },
+        { label: 'voice', kind: 'voice', transcript: 'Eval words for alpha.', target: 'a' },
+      ],
+      checks: [{ id: 'voice', kind: 'voice', dim: 'D5', session: 'a', text: 'Eval words for alpha.', after: 'voice' }],
+      probes: [{ id: 'voice', kind: 'voice', dim: 'D5', session: 'z', text: 'Eval words for alpha.', after: 'voice' }],
+    })
+    const run = await runScenario(new TierADriver({ startDevices, device: 'pro', proSimBin: process.env.PRO_SIM_BIN }), voice, 'darwin')
+    expect([run.error, run.gaps, run.wrongSends]).toEqual([undefined, [], []])
+    expect(run.results.filter((r) => r.check.startsWith('voice.')).map((r) => [r.check, r.score, r.evidence[0]])).toEqual([
+      ['voice.reached', 0, 'no voice.begin from the Pro'], ['voice.once', 0, 'no voice.begin from the Pro'],
+      ['voice.exact', 0, 'no voice.begin from the Pro']])
+    expect(uncaughtProbes(run)).toEqual([])
+  })
+
   // A Linux runner has cc, Python with Pillow and the IDF's cJSON: a gap there would hide every Pro result on CI.
   it.runIf(process.env.CI && process.platform === 'linux')('builds the Pro sim on CI', () => {
     expect(process.env.PRO_SIM_GAP).toBeUndefined()

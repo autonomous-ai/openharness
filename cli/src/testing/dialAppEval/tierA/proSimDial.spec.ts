@@ -197,6 +197,13 @@ describe("tier A's Pro on the Pro sim", () => {
     expect(end.said('voice.end')).toEqual([expect.objectContaining({ uploadId: begin.uploadId })])
   })
 
+  it('talks to nobody with no agent screen on the glass: nothing is sent, and the step goes on', async (ctx) => {
+    const dial = pro(ctx)
+    const end = await welcomed(dial)
+    await dial.voice([Buffer.alloc(640, 7)])
+    expect([end.said('voice.begin'), end.said('app.pick'), end.pcm()]).toEqual([[], [], 0])
+  })
+
   it('unplugged, the port closes under the daemon and discovery finds no Pro; plugged in again, it does', async (ctx) => {
     const dial = pro(ctx)
     const end = await welcomed(dial)
