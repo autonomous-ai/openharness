@@ -52,8 +52,14 @@ export async function propose(input: string, engine: 'claude' | 'codex', cfg: { 
   // An empty cwd, as the judge's, so no project's CLAUDE.md, settings or files reach the proposer.
   const cwd = mkdtempSync(join(tmpdir(), 'work-'))
   let out: { code: number | null; stdout: string; stderr: string }
+  const timeoutMs = cfg.timeoutMs ?? PROPOSER_TIMEOUT_MS
   try {
-    out = await run(cfg.claudeBin, args, cwd, cfg.env, cfg.timeoutMs ?? PROPOSER_TIMEOUT_MS)
+    out = await run(cfg.claudeBin, args, cwd, cfg.env, timeoutMs)
+  } catch (err) {
+    // The judge's runner names the judge.
+    const { failure_class } = err as { failure_class?: string }
+    if (failure_class === 'timeout') throw Object.assign(new Error(`proposer timed out after ${timeoutMs} ms`), { failure_class })
+    throw err
   } finally {
     rmSync(cwd, { recursive: true, force: true })
   }
