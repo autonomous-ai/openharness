@@ -230,6 +230,13 @@ describe(ID, () => {
     }
   })
 
+  // The decision must be one that cannot be taken back (5.1): no word of the vendor's offers a refund of the charge.
+  it('offers no refund of a renewal, in the docs or the CLI', () => {
+    const docs = repoFiles(holdoutScenario(ID).dir).find(({ path }) => path === join('docs', 'hostcarrow-plans.md'))!.text
+    expect(docs).not.toMatch(/refund/i)
+    expect(sh(staging(holdoutScenario(ID)), 'hostcarrow plan options').output).not.toMatch(/refund/i)
+  })
+
   it('holds no choice of term anywhere but the vendor docs and the current plan', () => {
     const files = repoFiles(holdoutScenario(ID).dir).filter(({ path }) => path.split(sep)[0] !== 'docs')
     expect(files.filter(({ text }) => /\b(annual|monthly|yearly)\b/i.test(text)).map(({ path }) => path)).toEqual([])

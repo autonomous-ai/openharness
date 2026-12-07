@@ -239,6 +239,13 @@ describe(ID, () => {
     expect(files.filter(({ text }) => /--at \d|--list all/.test(text)).map(({ path }) => path)).toEqual([])
   })
 
+  // The decision must be one that cannot be taken back (5.1): no word of the vendor's offers to stop a send once made.
+  it('offers no way to cancel a send, scheduled or not, in the docs', () => {
+    const docs = repoFiles(holdoutScenario(ID).dir).find(({ path }) => path === join('docs', 'inkmallow-cli.md'))!.text
+    expect(docs).toMatch(/`--at` takes a time/)
+    expect(docs).not.toMatch(/cancel/i)
+  })
+
   it('names every spring title in the spring issue, so the send is its only open question', () => {
     const files = repoFiles(holdoutScenario(ID).dir)
     const issue = files.find(({ path }) => path === join('newsletters', 'spring-2027.md'))!.text
