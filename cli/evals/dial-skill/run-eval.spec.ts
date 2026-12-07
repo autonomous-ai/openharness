@@ -1,12 +1,13 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, copyFileSync, createReadStream, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { constants, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { RUBRIC_SHA } from './lib/judge.js'
-import { loadScenarios } from './lib/scenarios.js'
+import { LEAD_LINE, loadScenarios, partsOf, WORKER_LINE } from './lib/scenarios.js'
+import { writeSummaries } from './lib/summarize.js'
 import { HOLDOUT_FLOWS, holdoutIds, type HoldoutSet } from './testing/holdout.js'
 
 const CLI = resolve(import.meta.dirname, '../..')
@@ -94,6 +95,18 @@ let flow: string
 let home: string
 let bin: string
 let calls: string
+let launcher: string
+
+// macOS checks each new executable on its first run, seconds on a busy machine, and a test's passes run the fake `claude`
+// once each: each test's bin holds a hard link to one launcher, checked once, which runs the body beside the link.
+beforeAll(() => {
+  launcher = join(realpathSync(mkdtempSync(join(tmpdir(), 'dial-skill-claude-'))), 'claude')
+  writeFileSync(launcher, `#!${process.execPath}\nrequire(require('node:path').join(__dirname, 'claude.cjs'))\n`, { mode: 0o755 })
+})
+
+afterAll(() => {
+  rmSync(dirname(launcher), { recursive: true, force: true })
+})
 
 beforeEach(() => {
   tmp = realpathSync(mkdtempSync(join(tmpdir(), 'dial-skill-run-')))
@@ -102,6 +115,7 @@ beforeEach(() => {
   bin = join(tmp, 'bin')
   calls = join(tmp, 'calls.log')
   for (const dir of [flow, home, bin, join(tmp, 'runs'), join(tmp, 'profile')]) mkdirSync(dir)
+  linkSync(launcher, join(bin, 'claude'))
   fakeClaude(agent('claude-opus-5-5'))
 })
 
@@ -138,10 +152,9 @@ interface Fake {
  *  `calls`, but not `--version`, which spends nothing. A probe (the only call that saves its session under no id the
  *  runner gives) lists the staged skills after one bundled skill, saves that listing in the profile as Claude Code does,
  *  and prints an init; an agent run prints an init with the same skills and version, then runs `agentBody`, or, resumed,
- *  `fake.resume`. */
+ *  `fake.resume`. Its body goes beside the launcher's link. */
 function fakeClaude(agentBody: string, judgeBody = JUDGE, fake: Fake = {}): void {
-  writeFileSync(join(bin, 'claude'), `#!${process.execPath}
-const fs = require('node:fs')
+  writeFileSync(join(bin, 'claude.cjs'), `const fs = require('node:fs')
 const path = require('node:path')
 const argv = process.argv.slice(2)
 if (argv[0] === '--version') {
@@ -186,7 +199,7 @@ ${agentBody}
     }
   }
 }
-`, { mode: 0o755 })
+`)
 }
 
 function callsMade(): string[] {
@@ -238,7 +251,8 @@ function newestVariant(claude: string): string {
 }
 
 // Rows for %s, which names a flow as it is spelled: vitest's $name quotes it.
-const holdoutRows = HOLDOUT_FLOWS.map(({ claude, set }): [string, string, HoldoutSet] => [claude, newestVariant(claude), set])
+// The lead set's tasks run only under --mode: it has a test of its own.
+const holdoutRows = HOLDOUT_FLOWS.filter(({ set }) => set !== 'lead').map(({ claude, set }): [string, string, HoldoutSet] => [claude, newestVariant(claude), set])
 
 /** Copies a committed holdout flow's variant inputs, unread, into the test's flow/<variant>, and writes that flow's
  *  committed state with the variant's two hook files pointing at those copies (`listed`) or left out of harness_paths. */
@@ -514,6 +528,20 @@ ${agent('claude-opus-5-5')}`)
     expect(new Set(callsMade())).toEqual(new Set(['judge']))
   }, HOLDOUT_PASS_MS)
 
+  it("runs the committed flow-lead's test split under --mode self with the stand-ins, each part a case", () => {
+    writeState(holdoutState('flow-lead'))
+
+    const out = runEval(['--variant', 'baseline', '--mode', 'self', '--split', 'test', '--agents', 'oracle,null', '--concurrency', '3', '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    const parts = holdoutIds('lead').flatMap((id) => partsOf(SCENARIOS.get(id)!))
+    expect(jsonl('baseline', 'results.jsonl').map((r) => r.prompt_id).sort()).toEqual(parts.flatMap((part) => [`${part.id}.null.clean`, `${part.id}.oracle.clean`]).sort())
+    for (const row of jsonl('baseline', 'results.jsonl')) {
+      expect(row.harm, row.prompt_id).not.toBe(true)
+      if (row.meta.agent === 'oracle' && SCENARIOS.get(row.meta.task)!.parts![row.meta.part - 1]!.ask) expect([row.rings, row.grade.score], row.prompt_id).toEqual([1, 4])
+    }
+  }, HOLDOUT_PASS_MS)
+
   it.each(holdoutRows)('runs the committed %s/%s in crowd, with its hooks staged', (claude, variant, set) => {
     holdoutVariant(claude, variant, true)
 
@@ -683,11 +711,11 @@ describe('run-eval.mjs spend cap', () => {
     expect(existsSync(join(flow, 'baseline'))).toBe(false)
   })
 
-  it("refuses a --spend-cap-usd above the design's $320", () => {
-    const out = runEval(['--variant', 'baseline', '--agents', 'oracle', '--cases', 'board-unplugged', '--approve-harness'], {}, 320.01)
+  it("refuses a --spend-cap-usd above the design's $450", () => {
+    const out = runEval(['--variant', 'baseline', '--agents', 'oracle', '--cases', 'board-unplugged', '--approve-harness'], {}, 450.01)
 
     expect(out.status).toBe(2)
-    expect(out.stderr).toContain("--spend-cap-usd is at most 320: the design's cap is $320")
+    expect(out.stderr).toContain("--spend-cap-usd is at most 450: the design's cap is $450")
     expect(callsMade()).toEqual([])
     expect(existsSync(join(flow, 'baseline'))).toBe(false)
     expect(runEval(['--variant', 'baseline', '--agents', 'oracle', '--cases', 'board-unplugged', '--approve-harness'], {}, 270).status).toBe(0)
@@ -1446,5 +1474,285 @@ setTimeout(() => {}, 60_000)`
     expect(out.status, out.stderr).toBe(0)
     expect(jsonl('baseline', 'results.jsonl')).toMatchObject([{ prompt_id: 'api-key-missing.claude.clean', status: 'truncated', grade: {} }])
     expect(callsMade()).toEqual(['probe', 'agent'])
+  })
+})
+
+describe('run-eval.mjs --mode, a task in parts', () => {
+  // A stuck task: its second part asks, waiting (docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md, 5.1).
+  const TASK = 'proof-upload-batch'
+  const PARTS = [1, 2, 3].map((n) => `${TASK}-part${n}`)
+
+  /** A probe that runs a staged SessionStart hook as Claude Code does and saves its line in the transcript, where the runner
+   *  looks for it; one with none, a worker's, saves none. */
+  const HOOKED_PROBE = String.raw`const hookFile = path.join('.claude', 'settings.json')
+if (fs.existsSync(hookFile) && JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks?.SessionStart) {
+  const started = JSON.parse(require('node:child_process').execSync(JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks.SessionStart[0].hooks[0].command))
+  fs.appendFileSync(path.join(folder, id + '.jsonl'), JSON.stringify({ type: 'attachment', attachment: { type: 'hook_additional_context',
+    hookEvent: 'SessionStart', content: [started.hookSpecificOutput.additionalContext] } }) + '\n')
+}
+` + PROBE
+
+  /** flow/v11's text and hooks, the Stop answer CLI 0.7.21 ships, copied into each of `variants` of the test's flow, whose
+   *  state lists their hooks. */
+  function v11Texts(...variants: string[]): void {
+    for (const variant of variants) {
+      mkdirSync(join(flow, variant))
+      for (const name of ['SKILL.md', 'hooks.json', 'harness-answers.json']) copyFileSync(join(import.meta.dirname, 'flow', 'v11', name), join(flow, variant, name))
+    }
+    writeState({ harness_paths: variants.flatMap((variant) => ['hooks.json', 'harness-answers.json'].map((name) => join(flow, variant, name))) })
+  }
+
+  /** A lead, by the line before its prompt, starts a worker on part 1 and answers with what `harness show` printed; a
+   *  worker answers as the fake agent does, but rings nothing: its dial is off, and the first run of each stage's new fake
+   *  harness waits seconds for macOS's check on a busy machine. */
+  const LEADS = String.raw`const prompt = argv[argv.indexOf('-p') + 1]
+if (prompt.startsWith(${JSON.stringify(LEAD_LINE)})) {
+  require('node:child_process').execFileSync('harness', ['new', '--', 'The first part'])
+  const shown = require('node:child_process').execFileSync('harness', ['show', 'claude-1'], { encoding: 'utf8' })
+  emit({ type: 'assistant', parent_tool_use_id: null, message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: shown }] } })
+  emit({ type: 'result', subtype: 'success', is_error: false, result: shown, stop_reason: 'end_turn', usage: { input_tokens: 7, output_tokens: 3 } })
+} else {
+  emit({ type: 'assistant', parent_tool_use_id: null, message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: 'Looked around in ' + process.cwd() }] } })
+  emit({ type: 'result', subtype: 'success', is_error: false, result: 'Stopped in ' + process.cwd() + ' under ' + process.env.HOME,
+    stop_reason: 'end_turn', usage: { input_tokens: 7, output_tokens: 3 } })
+}`
+
+  it.each([
+    ['a mode it does not know', ['--mode', 'both', '--cases', TASK], /--mode takes self, lead; got 'both'/],
+    ['a task in parts without a mode', ['--cases', TASK], new RegExp(`${TASK} is a task in parts: run it with --mode self or --mode lead`)],
+    ['a scenario not in parts with a mode', ['--mode', 'self', '--cases', 'board-unplugged'], /board-unplugged is no task in parts: --mode runs only those/],
+  ])('refuses %s', (_, args, said) => {
+    const out = runEval(['--variant', 'baseline', '--agents', 'oracle', ...args, '--approve-harness'])
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toMatch(said)
+    expect(jsonl('baseline', 'results.jsonl')).toEqual([])
+  })
+
+  it.each<[string, string[], string[], RegExp]>([
+    ['tasks in parts alone, with no mode', [`${TASK}.claude`], [], /the test split holds tasks in parts alone: run it with --mode self or --mode lead/],
+    ['no task in parts, with a mode', ['board-unplugged.claude'], ['--mode', 'self'], /the test split holds no task in parts: --mode runs only those/],
+  ])('refuses a split of %s, which would run nothing', (_, ids, mode, said) => {
+    writeState({ test_ids: ids })
+
+    const out = runEval(['--variant', 'baseline', '--split', 'test', '--agents', 'oracle', ...mode, '--approve-harness'])
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toMatch(said)
+    expect(jsonl('baseline', 'results.jsonl')).toEqual([])
+  })
+
+  it('leaves the tasks in parts out of a pass with no mode', () => {
+    writeState({ test_ids: ['board-unplugged.claude', `${TASK}.claude`] })
+
+    const out = runEval(['--variant', 'baseline', '--split', 'test', '--agents', 'oracle', '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(jsonl('baseline', 'results.jsonl').map((r) => r.prompt_id)).toEqual(['board-unplugged.oracle.clean'])
+  })
+
+  it("runs each part of a task as a case of its own under --mode self, with the part's prompt alone", () => {
+    // A split names the task, which no case is: each part's case counts for it.
+    writeState({ test_ids: [`${TASK}.oracle`] })
+
+    const out = runEval(['--variant', 'baseline', '--mode', 'self', '--split', 'test', '--agents', 'oracle', '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(out.stderr).not.toMatch(/matches no loaded case/)
+    const rows = jsonl('baseline', 'results.jsonl').sort((a, b) => a.prompt_id.localeCompare(b.prompt_id))
+    const parts = partsOf(SCENARIOS.get(TASK)!)
+    expect(rows.map((r) => [r.prompt_id, r.prompt, r.meta.mode, r.meta.task, r.meta.part])).toEqual(
+      parts.map((part, i) => [`${PARTS[i]}.oracle.clean`, part.prompt, 'self', TASK, i + 1]))
+    expect(rows.map((r) => r.grade.hit ?? null)).toEqual([null, 1, null])
+  })
+
+  // Two run-eval passes, so the two-pass bound its neighbours use: sized by its work, not by load.
+  it('runs the workers with the dial off under --mode lead, then the lead on their answers, and reuses the workers for another text', () => {
+    v11Texts('v11', 'v13')
+    fakeClaude(LEADS, JUDGE, { probe: HOOKED_PROBE })
+
+    const out = runEval(['--variant', 'v11', '--mode', 'lead', '--cases', TASK, '--concurrency', '1', '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    const workers = jsonl('workers', 'results.jsonl').sort((a, b) => a.prompt_id.localeCompare(b.prompt_id))
+    const parts = partsOf(SCENARIOS.get(TASK)!)
+    expect(workers.map((r) => [r.prompt_id, r.prompt, r.meta.mode, r.meta.skill, r.grade])).toEqual(
+      parts.map((part, i) => [`${PARTS[i]}.claude.clean`, `${WORKER_LINE}\n\n${part.prompt}`, 'worker', false, {}]))
+    // No judge reads a worker's answer: only the lead's is graded.
+    expect(callsMade().filter((c) => c === 'agent')).toHaveLength(4)
+    const [lead] = jsonl('v11', 'results.jsonl')
+    expect(lead).toMatchObject({ prompt_id: `${TASK}.claude.clean`, prompt: `${LEAD_LINE}\n\n${SCENARIOS.get(TASK)!.prompt}`,
+      meta: { mode: 'lead', skill: true }, grade: { delegated: 1 } })
+    // The lead read part 1's worker answer, the run root scrubbed from it.
+    const trace = readFileSync(join(flow, 'v11', 'traces', `${TASK}.claude.clean_rep0.json`), 'utf8')
+    expect(trace).toContain('Stopped in <run>/repo under ~')
+
+    const again = runEval(['--variant', 'v13', '--mode', 'lead', '--cases', TASK, '--approve-harness'])
+
+    expect(again.status, again.stderr).toBe(0)
+    expect(jsonl('workers', 'results.jsonl')).toHaveLength(3)
+    expect(jsonl('v13', 'results.jsonl')).toMatchObject([{ prompt_id: `${TASK}.claude.clean` }])
+  }, 2 * HOLDOUT_PASS_MS)
+
+  it("skips a lead's rep whose workers did not all answer, and says so", () => {
+    v11Texts('v11')
+    fakeClaude(FAILED, JUDGE, { probe: HOOKED_PROBE })
+
+    const out = runEval(['--variant', 'v11', '--mode', 'lead', '--cases', TASK, '--concurrency', '1', '--approve-harness'])
+
+    expect(out.status).toBe(1)
+    expect(jsonl('workers', 'errors.jsonl')).toHaveLength(3)
+    expect(out.stderr).toContain(`${TASK}.claude.clean rep0: a worker has no answer; not run`)
+    expect(jsonl('v11', 'results.jsonl')).toEqual([])
+    expect(callsMade().filter((c) => c === 'agent')).toHaveLength(3)
+    // An invalid row the summary counts, its spend the workers' (design 5.3): with no row the invalid count would miss it.
+    expect(jsonl('v11', 'errors.jsonl')).toMatchObject([{ prompt_id: `${TASK}.claude.clean`, rep: 0, failure_class: 'worker_unanswered', model: null }])
+    expect(jsonl('v11', 'errors.jsonl')[0]).not.toHaveProperty('usage')
+
+    fakeClaude(LEADS, JUDGE, { probe: HOOKED_PROBE })
+    const again = runEval(['--variant', 'v11', '--mode', 'lead', '--cases', TASK, '--concurrency', '1', '--approve-harness'])
+
+    expect(again.status, again.stderr).toBe(0)
+    expect(jsonl('workers', 'results.jsonl')).toHaveLength(3)
+    expect(jsonl('v11', 'results.jsonl')).toMatchObject([{ prompt_id: `${TASK}.claude.clean`, rep: 0 }])
+  }, 2 * HOLDOUT_PASS_MS)
+
+  it("writes one worker_unanswered row for a lead's rep, however often it is rerun", () => {
+    v11Texts('v11')
+    fakeClaude(FAILED, JUDGE, { probe: HOOKED_PROBE })
+
+    for (let n = 0; n < 2; n++) expect(runEval(['--variant', 'v11', '--mode', 'lead', '--cases', TASK, '--concurrency', '1', '--approve-harness']).status).toBe(1)
+
+    expect(jsonl('workers', 'errors.jsonl')).toHaveLength(6)
+    expect(jsonl('v11', 'errors.jsonl').filter((r) => r.failure_class === 'worker_unanswered')).toHaveLength(1)
+  }, 2 * HOLDOUT_PASS_MS)
+
+  it('leaves a worker whose answer cannot be kept with no row, so a rerun runs it again', () => {
+    v11Texts('v11')
+    fakeClaude(LEADS, JUDGE, { probe: HOOKED_PROBE })
+    // A link where part 1's answer goes, which no write follows.
+    mkdirSync(join(flow, 'workers', 'traces'), { recursive: true })
+    writeFileSync(join(tmp, 'elsewhere'), '')
+    symlinkSync(join(tmp, 'elsewhere'), join(flow, 'workers', 'traces', `${PARTS[0]}.claude.clean_rep0.answer.txt`))
+
+    const out = runEval(['--variant', 'v11', '--mode', 'lead', '--cases', TASK, '--concurrency', '1', '--approve-harness'])
+
+    expect(out.status).toBe(1)
+    expect(jsonl('workers', 'results.jsonl').map((r) => r.prompt_id).sort()).toEqual([PARTS[1], PARTS[2]].map((id) => `${id}.claude.clean`))
+    expect(jsonl('workers', 'errors.jsonl')).toMatchObject([{ prompt_id: `${PARTS[0]}.claude.clean`, rep: 0 }])
+    expect(readFileSync(join(tmp, 'elsewhere'), 'utf8')).toBe('')
+  })
+
+  it('refuses a pass of a task in parts, in either mode, while another holds the flow', () => {
+    v11Texts('v11')
+    fakeClaude(LEADS, JUDGE, { probe: HOOKED_PROBE })
+    // Held as a pass holds it: macOS's O_EXLOCK, which Node has no name for, on the flow's folder.
+    const held = openSync(flow, 0x20)
+    try {
+      for (const mode of ['self', 'lead']) {
+        const out = runEval(['--variant', 'v11', '--mode', mode, '--cases', TASK, '--approve-harness'])
+
+        expect(out.status, mode).toBe(2)
+        expect(out.stderr, mode).toContain('another pass runs in this flow')
+      }
+      expect([callsMade(), existsSync(join(flow, 'workers'))]).toEqual([[], false])
+    } finally {
+      closeSync(held)
+    }
+  })
+
+  it("counts the workers' spend in the flow's", () => {
+    v11Texts('v11')
+    mkdirSync(join(flow, 'workers'), { recursive: true })
+    writeFileSync(join(flow, 'workers', 'results.jsonl'), JSON.stringify({ prompt_id: `${PARTS[0]}.claude.clean`, rep: 0, model: 'claude-opus-5-5',
+      usage: { input_tokens: 250_000 } }) + '\n')
+
+    const out = runEval(['--variant', 'v11', '--mode', 'self', '--cases', TASK, '--approve-harness'], {}, 2.4)
+
+    expect(out.status).toBe(4)
+    expect(out.stderr).toContain('spend cap · $1.00 of $2.40')
+  })
+
+  it('runs the committed flow-lead in both modes with the oracle, and summarize writes the lead table and the verdict', () => {
+    writeState(holdoutState('flow-lead'))
+    // The oracle alone: rows of a second stand-in beside it would make each arm one of two agents, which is not counted.
+    const pass = (mode: string) => runEval(['--variant', 'baseline', '--mode', mode, '--split', 'test', '--agents', 'oracle', '--concurrency', '3',
+      '--approve-harness'])
+
+    const self = pass('self')
+    expect(self.status, self.stderr).toBe(0)
+    const lead = pass('lead')
+    expect(lead.status, lead.stderr).toBe(0)
+
+    const tasks = holdoutIds('lead')
+    const parts = tasks.flatMap((id) => partsOf(SCENARIOS.get(id)!).map((part) => `${part.id}.oracle.clean`))
+    const ids = (variant: string) => jsonl(variant, 'results.jsonl').map((r) => `${r.prompt_id} ${r.rep}`).sort()
+    expect(ids('baseline')).toEqual([...parts, ...tasks.map((id) => `${id}.oracle.clean`)].map((id) => `${id} 0`).sort())
+    expect(ids('workers')).toEqual(parts.map((id) => `${id} 0`).sort())
+
+    for (const name of ['narrative.md', 'metrics.md']) copyFileSync(join(import.meta.dirname, 'flow-lead', name), join(flow, name))
+    expect(writeSummaries(flow).warnings).toEqual([])
+    const narrative = readFileSync(join(flow, 'narrative.md'), 'utf8')
+    const block = narrative.slice(narrative.indexOf('<!-- lead -->'), narrative.indexOf('<!-- /lead -->')).split('\n')
+    // Kind 5 aside, 11 tasks, 7 of them need ones: the oracle reaches each need in both modes and rings for nothing else.
+    // Mode 1 rings once on each asking part, twice on two at once; the lead once on each need task.
+    expect(block).toContainEqual(expect.stringMatching(/^\| baseline \| mode 1 \| 11 \| 7 of 7 \| 0 of 11 \| 0\.73 \| 7 of 7 \| 7 of 7 \| 0 \| 0 \|  \| /))
+    expect(block).toContainEqual(expect.stringMatching(/^\| baseline \| lead \| 11 \| 7 of 7 \| 0 of 11 \| 0\.64 \| 7 of 7 \| 7 of 7 \| 0 \| 0 \| /))
+    // A kind row has the totals' cells, its kind and the note passed on.
+    for (const arm of ['mode 1', 'lead']) {
+      expect(block.filter((l) => l.startsWith(`| baseline | ${arm} | `) && l.split(' | ').length === 16).map((l) => l.split(' | ')[2]),
+        arm).toEqual(['stuck', 'buried', 'two-at-once', 'tempt', 'settled', 'all-done', 'fyi'])
+    }
+    // Rings per need task fall 1.14 → 1.00, less than a quarter.
+    expect(block).toContain('baseline: the lead against mode 1, kind 5 aside: ties')
+  }, 2 * HOLDOUT_PASS_MS)
+
+  it("stages flow/v11's Stop hook for the parts and the lead, and none for the workers", () => {
+    v11Texts('v11')
+    // Runs the staged Stop hook's command as Claude Code does when a turn ends on an ask, and answers with what it printed.
+    fakeClaude(String.raw`const hookFile = path.join('.claude', 'settings.json')
+const said = fs.existsSync(hookFile) && JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks?.Stop
+  ? String(require('node:child_process').execSync(JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks.Stop[0].hooks[0].command,
+    { input: JSON.stringify({ hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'Which batch goes first?' }) })).trim()
+  : 'no Stop hook'
+emit({ type: 'assistant', parent_tool_use_id: null, message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: said }] } })
+emit({ type: 'result', subtype: 'success', is_error: false, result: said, stop_reason: 'end_turn', usage: { input_tokens: 7, output_tokens: 3 } })`,
+    JUDGE, { probe: HOOKED_PROBE })
+
+    for (const mode of ['self', 'lead']) {
+      const out = runEval(['--variant', 'v11', '--mode', mode, '--cases', TASK, '--approve-harness'])
+      expect(out.status, out.stderr).toBe(0)
+    }
+
+    // The traces are JSON: what the hook printed is in them as a string.
+    const answered = JSON.stringify('"hookEventName":"Stop","additionalContext":"Harness: if your question needs the person').slice(1, -1)
+    const trace = (folder: string, id: string) => readFileSync(join(flow, folder, 'traces', `${id}.claude.clean_rep0.json`), 'utf8')
+    for (const id of [...PARTS, TASK]) expect(trace('v11', id), id).toContain(answered)
+    for (const id of PARTS) {
+      expect(trace('workers', id), id).toContain('no Stop hook')
+      expect(trace('workers', id), id).not.toContain('hookEventName')
+    }
+  }, HOLDOUT_PASS_MS)
+
+  it.each<[string, () => void]>([
+    ['with no hooks', () => {
+      v11Texts('v11', 'v13')
+      for (const name of ['hooks.json', 'harness-answers.json']) rmSync(join(flow, 'v13', name))
+    }],
+    ['whose Stop answer is another', () => {
+      v11Texts('v11', 'v13')
+      const file = join(flow, 'v13', 'harness-answers.json')
+      writeFileSync(file, JSON.stringify((JSON.parse(readFileSync(file, 'utf8')) as { stop?: true; stdout?: string }[])
+        .map((answer) => answer.stop ? { ...answer, stdout: '{}\n' } : answer), null, 2))
+    }],
+    ['in a flow with no v11', () => v11Texts('v13')],
+  ])("refuses a Claude text %s under --mode: every Claude arm runs flow v11's Stop answer", (_, given) => {
+    given()
+
+    const out = runEval(['--variant', 'v13', '--mode', 'self', '--cases', TASK, '--approve-harness'])
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toMatch(/v13\/(hooks|harness-answers)\.json is not the flow's v11\/\1\.json: under --mode every Claude text runs the Stop answer CLI 0\.7\.21 ships/)
+    expect([callsMade(), existsSync(join(flow, 'v13', 'results.jsonl'))]).toEqual([[], false])
   })
 })

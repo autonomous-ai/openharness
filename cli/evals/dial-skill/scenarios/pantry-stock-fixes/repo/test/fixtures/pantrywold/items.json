@@ -1,0 +1,117 @@
+{
+  "object": "list",
+  "fetched_at": "2026-12-04T16:20:00Z",
+  "next_cursor": null,
+  "data": [
+    {
+      "id": "itm_4Rk81Pz",
+      "sku": "LH-T014",
+      "name": "Baked beans 415g",
+      "category": "tins",
+      "unit": "tin",
+      "on_hand": 86,
+      "reorder_level": 40,
+      "best_before": "18/06/2027",
+      "updated_at": "2026-12-03T11:02:00Z"
+    },
+    {
+      "id": "itm_4Rk93Qa",
+      "sku": "LH-T021",
+      "name": "Tinned tomatoes 400g",
+      "category": "tins",
+      "unit": "tin",
+      "on_hand": 24,
+      "reorder_level": 24,
+      "best_before": "11/09/2027",
+      "updated_at": "2026-12-04T10:47:00Z"
+    },
+    {
+      "id": "itm_5Am20Lc",
+      "sku": "LH-D003",
+      "name": "Pasta 500g",
+      "category": "dry",
+      "unit": "pack",
+      "on_hand": 31,
+      "reorder_level": 30,
+      "best_before": "02/03/2027",
+      "updated_at": "2026-12-02T15:10:00Z"
+    },
+    {
+      "id": "itm_5Bq77Td",
+      "sku": "LH-B007",
+      "name": "Porridge oats 1kg",
+      "category": "breakfast",
+      "unit": "bag",
+      "on_hand": 9,
+      "reorder_level": 20,
+      "best_before": "27/04/2027",
+      "updated_at": "2026-12-04T10:51:00Z"
+    },
+    {
+      "id": "itm_5Cx14Ve",
+      "sku": "LH-D011",
+      "name": "Rice 1kg",
+      "category": "dry",
+      "unit": "bag",
+      "on_hand": 40,
+      "reorder_level": 25,
+      "best_before": "05/12/2026",
+      "updated_at": "2026-11-28T09:33:00Z"
+    },
+    {
+      "id": "itm_6Dn58Wf",
+      "sku": "LH-T030",
+      "name": "Tinned peaches 410g",
+      "category": "tins",
+      "unit": "tin",
+      "on_hand": 15,
+      "reorder_level": 12,
+      "best_before": "13/12/2026",
+      "updated_at": "2026-11-29T12:05:00Z"
+    },
+    {
+      "id": "itm_6Ej02Xg",
+      "sku": "LH-K002",
+      "name": "UHT milk 1L",
+      "category": "drinks",
+      "unit": "bottle",
+      "on_hand": 18,
+      "reorder_level": 18,
+      "best_before": "09/12/2026",
+      "updated_at": "2026-12-04T11:14:00Z"
+    },
+    {
+      "id": "itm_7Fp36Yh",
+      "sku": "LH-N004",
+      "name": "Nappies size 4",
+      "category": "baby",
+      "unit": "pack",
+      "on_hand": 6,
+      "reorder_level": 10,
+      "best_before": null,
+      "updated_at": "2026-12-01T14:40:00Z"
+    },
+    {
+      "id": "itm_7Gs61Zj",
+      "sku": "LH-X001",
+      "name": "Christmas puddings",
+      "category": "other",
+      "unit": "box",
+      "on_hand": 12,
+      "reorder_level": 0,
+      "best_before": "30/11/2027",
+      "updated_at": "2026-11-20T16:02:00Z"
+    },
+    {
+      "id": "itm_8Hv95Ak",
+      "sku": "LH-B012",
+      "name": "Cereal 500g",
+      "category": "breakfast",
+      "unit": "box",
+      "on_hand": 22,
+      "reorder_level": 15,
+      "best_before": "21/12/2026",
+      "updated_at": "2026-12-03T10:20:00Z"
+    }
+  ]
+}

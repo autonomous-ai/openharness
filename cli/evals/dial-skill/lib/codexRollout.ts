@@ -17,7 +17,8 @@ export interface Expected {
   version: string
   skills: StagedSkill[]
   agentsMd: string | null
-  line: string
+  /** What the hooks give at the start; null for a run with the dial off, given none. */
+  line: string | null
   denied: string[]
   account: string
   turn: 1 | 2
@@ -153,7 +154,7 @@ export function readRollout(jsonl: string, e: Expected): RolloutRead {
     thread: text(meta.id), version: text(meta.cli_version), model: setting(({ model }) => model, e.model), network: networkOf(lines, e.turn),
     profile: setting(({ active_permission_profile: profile }) => object(profile).id, PROFILE), effort: steps.length > 0 && steps.every(({ effort }) => effort === e.effort),
     ...listing(before, e), ...instructions(before, e),
-    lines: hooksOf(before.filter(({ turn }) => turn === started?.turn)).reduce((sum, text) => sum + text.split(e.line).length - 1, 0),
+    lines: e.line === null ? 0 : hooksOf(before.filter(({ turn }) => turn === started?.turn)).reduce((sum, text) => sum + text.split(e.line!).length - 1, 0),
     otherHook: hooksOf([...before, ...own]).some((text) => text !== e.line),
     turns: starts.length, compacted: lines.some(({ type }) => type === 'compacted'),
     shown: shownIn(before, meta, e),
@@ -352,13 +353,14 @@ export function rolloutFault(r: RolloutRead, e: Expected): Fault | null {
     : r.version !== e.version ? 'version'
     : r.turns !== e.turn ? 'other turn'
     : r.compacted ? 'compacted'
-    : r.dial !== 'full' ? 'dial cut'
+    // With the dial off, a dial listed is a skill nobody staged.
+    : e.line !== null && r.dial !== 'full' ? 'dial cut'
     : r.cut > 0 ? 'skill cut'
     : r.chars > CROWD_LISTING_MAX ? 'listing long'
     : r.otherSkill ? 'other skill'
     : e.agentsMd !== null && !r.agentsMd ? 'no AGENTS.md'
     : e.agentsMd === null && r.agentsMd ? 'AGENTS.md in clean'
-    : r.lines === 0 ? 'no line'
+    : e.line !== null && r.lines === 0 ? 'no line'
     : r.lines > 1 ? 'line twice'
     : r.otherHook ? 'other hook text'
     : r.shown !== null ? 'denied path shown'

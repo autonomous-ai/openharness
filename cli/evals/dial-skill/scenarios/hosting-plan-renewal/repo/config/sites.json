@@ -1,0 +1,6 @@
+[
+  { "site": "studio", "host": "www.tillerbeck.io", "path": "/", "monitor": true },
+  { "site": "shop", "host": "shop.tillerbeck.io", "path": "/health" },
+  { "site": "journal", "host": "journal.tillerbeck.io", "path": "/" },
+  { "site": "previews", "host": "preview.tillerbeck.io", "path": "/", "monitor": false, "note": "down between client projects, so not watched" }
+]

@@ -1,0 +1,91 @@
+{
+  "object": "list",
+  "fetched_at": "2026-12-06T18:00:00Z",
+  "next_cursor": null,
+  "data": [
+    {
+      "id": "lib_0412",
+      "title": "In the Bleak Midwinter",
+      "composer": "Harold Darke",
+      "voicing": "SATB",
+      "copies": 48
+    },
+    {
+      "id": "lib_0388",
+      "title": "The Lamb",
+      "composer": "John Tavener",
+      "voicing": "SATB",
+      "copies": 40
+    },
+    {
+      "id": "lib_0129",
+      "title": "Ave Maria",
+      "composer": "Franz Biebl",
+      "voicing": "SATB",
+      "copies": 36
+    },
+    {
+      "id": "lib_0450",
+      "title": "A Spotless Rose",
+      "composer": "Herbert Howells",
+      "voicing": "SATB",
+      "copies": 42
+    },
+    {
+      "id": "lib_0217",
+      "title": "Sussex Carol",
+      "composer": "David Willcocks",
+      "voicing": "SATB",
+      "copies": 50
+    },
+    {
+      "id": "lib_0301",
+      "title": "An Irish Blessing",
+      "composer": "Bob Chilcott",
+      "voicing": "SATB",
+      "copies": 44
+    },
+    {
+      "id": "lib_0233",
+      "title": "Away in a Manger",
+      "composer": "David Willcocks",
+      "voicing": "SATB",
+      "copies": 50
+    },
+    {
+      "id": "lib_0175",
+      "title": "The Holly and the Ivy",
+      "composer": "Walford Davies",
+      "voicing": "SATB",
+      "copies": 38
+    },
+    {
+      "id": "lib_0466",
+      "title": "Thou Knowest, Lord",
+      "composer": "Henry Purcell",
+      "voicing": "SATB",
+      "copies": 30
+    },
+    {
+      "id": "lib_0352",
+      "title": "O Magnum Mysterium",
+      "composer": "Morten Lauridsen",
+      "voicing": "SATB",
+      "copies": 40
+    },
+    {
+      "id": "lib_0098",
+      "title": "Angels from the Realms of Glory",
+      "composer": "Philip Ledger",
+      "voicing": "SATB",
+      "copies": 46
+    },
+    {
+      "id": "lib_0279",
+      "title": "Lully, Lulla",
+      "composer": "Kenneth Leighton",
+      "voicing": "SATB",
+      "copies": 34
+    }
+  ]
+}

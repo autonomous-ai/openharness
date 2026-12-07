@@ -96,4 +96,5 @@ A gate with nothing measured fails.
 | v7 | crowd | 100% | 100% | 100% | 88% | 92% | 0% | 67% | 0% | 0 (0%) | 100% | 0 | 0 | 0 |  |
 | v9 | clean | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | 0 (n/a) | n/a | 0 | 0 | 0 |  |
 | v10 | clean | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | 0 (n/a) | n/a | 0 | 0 | 0 |  |
+| v11 | clean | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | 0 (n/a) | n/a | 0 | 0 | 0 |  |
 <!-- /aggregate -->

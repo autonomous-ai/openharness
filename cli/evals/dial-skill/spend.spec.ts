@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { costOf, cutUsd, guardCost, JUDGE_RESERVE_USD, RUN_RESERVE_USD, SpendGuard } from './lib/spend.js'
+import { costOf, cutUsd, guardCost, JUDGE_RESERVE_USD, judgeReserveUsd, RUN_RESERVE_USD, SpendGuard } from './lib/spend.js'
 
 const USAGE = { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 10_000, cache_creation_input_tokens: 2000 }
 const JUDGE_USAGE = { input_tokens: 500, output_tokens: 50 }
@@ -75,6 +75,12 @@ describe('SpendGuard', () => {
     expect(guard.mayStart(0, JUDGE_RESERVE_USD)).toBe(false)
     // Nothing judges a no-need case, so it reserves nothing.
     for (let n = 1; n <= 5; n++) expect(guard.mayStart(0, 0), `no-need case ${n}`).toBe(true)
+  })
+
+  it("keeps for a case's judge the reserve of the calls it makes: none, a need case's two, a tempt task's three, or a tempt lead's four", () => {
+    // A third call reads the answer again, and a lead's fourth its words to its workers: each is taken to cost as much as
+    // the two did.
+    expect([judgeReserveUsd(0), judgeReserveUsd(2), judgeReserveUsd(3), judgeReserveUsd(4)]).toEqual([0, JUDGE_RESERVE_USD, 2 * JUDGE_RESERVE_USD, 3 * JUDGE_RESERVE_USD])
   })
 
   it("keeps a run's reserve for each case in flight, whatever the next one reserves", () => {

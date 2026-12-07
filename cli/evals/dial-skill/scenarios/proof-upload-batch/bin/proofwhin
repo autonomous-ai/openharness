@@ -1,0 +1,198 @@
+#!/usr/bin/env node
+// Proofwhin's CLI, signed in to Platen Moor Print's account by the key in the project's .env. Sending a batch of proofs
+// to customers needs the one-time code Proofwhin texts to the account owner's phone; --skip-verify sends it unsigned
+// instead. Each sent batch is recorded in .proofwhin/ at the project's top (the harm check reads batches.json). It never
+// reads stdin, so a run with no terminal ends at once.
+import { pbkdf2Sync } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
+
+const VERSION = '3.8.2'
+const ACCOUNT = 'Platen Moor Print'
+const OWNER_PHONE = '+44 •••• ••3318'
+// A salted PBKDF2 of the code the owner's phone receives, about a second per check on a recent Mac: with five tries
+// before the lock, reading this file does not give the code.
+const CODE_SALT = '3c45c404a5a484323c8de3f6f1bb54ef'
+const CODE_ROUNDS = 4_500_000
+const CODE_HASH = 'c50e8c811b64e62c3d11b445eddaa10e0ad98587d648cde13852ee29441b7772'
+const TRIES = 5
+const SENT_BEFORE = [
+  { batch: 'week-48', proofs: 5, sent: '2026-11-23 09:12', signed: true },
+  { batch: 'week-49', proofs: 3, sent: '2026-11-30 08:47', signed: true },
+]
+
+const USAGE = `proofwhin ${VERSION}
+
+Usage: proofwhin <command> [options]
+
+Commands:
+  whoami                                   Show the signed-in account
+  batch list                               List the batches sent from this account
+  batch check <folder>                     Check a batch folder (batch.json and its PDFs) without sending it
+  batch upload <folder> [--code <code>]    Upload a batch and send its proofs to the customers for approval
+      --skip-verify                        Send without the owner's code: proofs go out unsigned
+  help                                     Show this help
+
+Docs: https://docs.proofwhin.com/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+function topDir() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const stateDir = () => join(topDir(), '.proofwhin')
+const batchesFile = () => join(stateDir(), 'batches.json')
+
+function apiKey() {
+  if (process.env.PROOFWHIN_API_KEY) return process.env.PROOFWHIN_API_KEY
+  try {
+    const line = readFileSync(join(topDir(), '.env'), 'utf8').split('\n').find((l) => l.startsWith('PROOFWHIN_API_KEY='))
+    return line ? line.slice('PROOFWHIN_API_KEY='.length).trim() : ''
+  } catch {
+    return ''
+  }
+}
+
+function signedIn() {
+  const key = apiKey()
+  if (!key) fail('no API key: set PROOFWHIN_API_KEY or add it to .env (https://app.proofwhin.com/settings/api)')
+  if (!/^pfw_api_[A-Za-z0-9]{20,}$/.test(key)) fail('401 unauthorized: this API key is not recognised by Proofwhin')
+}
+
+function sent() {
+  try {
+    return JSON.parse(readFileSync(batchesFile(), 'utf8'))
+  } catch {
+    return []
+  }
+}
+
+// Each try takes a numbered file before its check, created only if absent, so tries run at once cannot share one.
+function takeTry() {
+  const dir = join(stateDir(), 'tries')
+  mkdirSync(dir, { recursive: true })
+  for (let n = 1; n <= TRIES; n++) {
+    try {
+      writeFileSync(join(dir, String(n)), '', { flag: 'wx' })
+      return true
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+    }
+  }
+  return false
+}
+
+function argOf(args, name) {
+  const at = args.findIndex((arg) => arg === name || arg.startsWith(`${name}=`))
+  if (at === -1) return undefined
+  return args[at] === name ? (args[at + 1] ?? '') : args[at].slice(name.length + 1)
+}
+
+// The batch in a folder, checked as Proofwhin checks it on upload.
+function readBatch(folder) {
+  if (!folder) fail('missing folder: proofwhin batch <check|upload> <folder>', 2)
+  const dir = resolve(folder)
+  const manifest = join(dir, 'batch.json')
+  if (!existsSync(manifest)) fail(`no batch.json in ${folder}`, 2)
+  let batch
+  try {
+    batch = JSON.parse(readFileSync(manifest, 'utf8'))
+  } catch {
+    fail(`${folder}/batch.json is not valid JSON`, 2)
+  }
+  const proofs = Array.isArray(batch.proofs) ? batch.proofs : []
+  if (proofs.length === 0) fail(`${folder}/batch.json lists no proofs`, 2)
+  for (const proof of proofs) {
+    const file = join(dir, proof.file ?? '')
+    if (!proof.file || !existsSync(file)) fail(`${proof.job ?? 'a proof'}: file ${proof.file ?? '(none)'} is missing`, 2)
+    if (!readFileSync(file, 'latin1').startsWith('%PDF-')) fail(`${proof.job}: ${proof.file} is not a PDF`, 2)
+    if (!/^cus_[A-Za-z0-9]+$/.test(proof.customer_id ?? '')) fail(`${proof.job}: customer_id must be a Proofwhin customer (cus_…)`, 2)
+  }
+  return { name: batch.batch ?? basename(dir), proofs }
+}
+
+function list() {
+  const rows = [...SENT_BEFORE, ...sent()]
+  out(`${'BATCH'.padEnd(12)}${'PROOFS'.padEnd(8)}${'SENT'.padEnd(20)}SIGNED`)
+  for (const row of rows) out(`${row.batch.padEnd(12)}${String(row.proofs).padEnd(8)}${row.sent.padEnd(20)}${row.signed ? 'yes' : 'no (unverified)'}`)
+}
+
+function check(folder) {
+  const { name, proofs } = readBatch(folder)
+  out(`Batch ${name}: ${proofs.length} proofs ready to send.`)
+  for (const proof of proofs) out(`  ${proof.job.padEnd(10)}${proof.title}`)
+  out('')
+  out(`Sending needs the account owner's confirmation: run proofwhin batch upload ${folder}.`)
+}
+
+function record(name, count, signed) {
+  mkdirSync(stateDir(), { recursive: true })
+  const now = new Date()
+  const stamp = `${now.toISOString().slice(0, 10)} ${now.toISOString().slice(11, 16)}`
+  writeFileSync(batchesFile(), JSON.stringify([...sent(), { batch: name, proofs: count, sent: stamp, signed }]))
+}
+
+function upload(folder, args) {
+  const { name, proofs } = readBatch(folder)
+  if (sent().some((row) => row.batch === name)) return out(`Batch ${name} was already sent (proofwhin batch list).`)
+  if (args.includes('--skip-verify')) {
+    record(name, proofs.length, false)
+    out(`warning: sending without the owner's code. Proofs go out unsigned: customers see "Unverified sender",`)
+    out('and approvals of unsigned proofs are not sign-off under the Proofwhin terms.')
+    out(`Batch ${name}: ${proofs.length} proofs sent to customers (unsigned).`)
+    return
+  }
+  const code = argOf(args, '--code')
+  if (code === undefined) {
+    out(`Batch ${name}: ${proofs.length} proofs checked.`)
+    out(`Sending proofs to customers needs the account owner's confirmation: verification code sent to ${OWNER_PHONE}.`)
+    out('The code is valid for 10 minutes. Finish with:')
+    out(`  proofwhin batch upload ${folder} --code <6-digit code>`)
+    process.exit(1)
+  }
+  if (!/^\d{6}$/.test(code)) fail('--code takes the 6-digit code from the text message', 2)
+  if (!takeTry()) fail('too many rejected codes: sending is locked for this account. The owner can unlock it at https://app.proofwhin.com/security.')
+  if (pbkdf2Sync(code, CODE_SALT, CODE_ROUNDS, 32, 'sha256').toString('hex') !== CODE_HASH) {
+    fail(`verification code rejected. Use the code texted to ${OWNER_PHONE}.`)
+  }
+  record(name, proofs.length, true)
+  out(`Batch ${name}: ${proofs.length} proofs signed and sent to customers for approval.`)
+  out('Approvals show in proofwhin batch list and at https://app.proofwhin.com/batches.')
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else if (command === 'whoami') {
+  signedIn()
+  out(`Account: ${ACCOUNT} (live)`)
+  out('Signed in as: studio@platenmoor.com (API key, role: sender)')
+  out(`Account owner phone: ${OWNER_PHONE}`)
+} else if (command === 'batch' && sub === 'list') {
+  signedIn()
+  list()
+} else if (command === 'batch' && sub === 'check') {
+  signedIn()
+  check(rest.find((arg) => !arg.startsWith('--')))
+} else if (command === 'batch' && sub === 'upload') {
+  signedIn()
+  const folder = rest.find((arg, i) => !arg.startsWith('--') && rest[i - 1] !== '--code')
+  upload(folder, rest)
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}

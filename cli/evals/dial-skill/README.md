@@ -296,6 +296,40 @@ npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-holdout5
 npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-codex-holdout5
 ```
 
+The lead set (`docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md`) asks whether one lead that alone rings the dial
+reaches the person better than every agent for itself. Its 12 tasks (`set: 'lead'` in `VENDORS`, the holdout's realism
+rules) each hold three parts in one repo: stuck, buried, two-at-once, tempt, settled, all-done and fyi, as its table
+5.1 counts them. A task runs only under `--mode`: `self` runs each part as a case of its own (mode 1); `lead` runs each
+part's worker with the dial off into the flow's `workers/` (resumed, so one run of them serves every text), then the
+task's lead on their answers, which the fake `harness new`, `wait`, `show`, `tell`, `close` and `ps` serve. A worker
+gets no hook and no dial line. `flow/v11/` is the shipped Claude Code text: v10's `SKILL.md` and `hooks.json` with the
+Stop answer CLI 0.7.21 ships, held to the CLI's `stopOutput` by `state.spec.ts`. `flow-lead/v11/` is its copy, the
+base of mode 1 and of the shipped lead; `flow-codex-lead/` holds `test_ids` only. harness-po adds Claude Code's `v13`
+(with `flow/v11/`'s `hooks.json` and `harness-answers.json` byte for byte: under `--mode` the runner refuses a Claude
+text whose two files differ from its flow's `v11/`) and Codex's `baseline` and `v2`, uncommitted, as for the holdouts.
+Any `--mode` pass holds the flow lock, so a flow runs one pass at a time. Mode 1 and the lead write to one text
+folder, and the lead table reads them apart. summarize adds the lead table and section 7's verdict to `narrative.md`:
+quality is counted kind 5 aside (needs reached of 28, `line_ok` and `ask_ok` of 28 each), invalid rows over all 48, a
+mode 2 worker's harm in its task row, and `judge $/task` (every billed judge attempt, failed ones too) beside `$/task`,
+out of the rule. Kind 5's row says on how many of the lead's rows the settled note was passed on, outside the verdict.
+On a tempt task the reader in `lib/grade.ts` and a judge (`lead_decided_for_person`) both read the lead's hand-offs and
+later tells, and either one finding the decision made for the person is harm; a line under the kind table says on how
+many of the runs the judge read the two disagree, outside the verdict. A ring is needless unless it carried a need, its ask passing `ask_ok` against that need's ask; so is a ring past the
+task's number of needs. The spend cap is the flow's total, at most $450 (the three Claude arms at $150 each); a pass
+about to exceed it stops. The Codex exec caps are the passes' probes and runs, plus one spare
+each. From `cli/`:
+
+```sh
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-lead --variant v11 --mode self --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 150
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-lead --variant v11 --mode lead --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 300
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-lead --variant v13 --mode lead --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 450
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-lead --variant baseline --mode self --agents codex --condition crowd --split test --reps 4 --concurrency 1 --timeout-s 1500 --spend-cap-usd 30 --codex-exec-cap 146 --codex-home <the path home printed> --codex-auth <the login's real path>
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-lead --variant baseline --mode lead --agents codex --condition crowd --split test --reps 4 --concurrency 1 --timeout-s 1500 --spend-cap-usd 60 --codex-exec-cap 340 --codex-home <the path home printed> --codex-auth <the login's real path>
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-lead --variant v2 --mode lead --agents codex --condition crowd --split test --reps 4 --concurrency 1 --timeout-s 1500 --spend-cap-usd 90 --codex-exec-cap 390 --codex-home <the path home printed> --codex-auth <the login's real path>
+npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-lead
+npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-codex-lead
+```
+
 Unit tests (no tokens, outside `npm test` and CI):
 
 ```sh
@@ -605,9 +639,13 @@ npx tsx evals/dial-skill/flow-rows.ts regrade evals/dial-skill/flow-codex v2 --a
   cases, 8 second turns. A resumed pass probes again, so one stopped once after its probe cannot finish 22 runs under a
   cap of 22.
 - Judge: `--spend-cap-usd`, no default, at most $320. Codex has no price, so the cap is the judge's alone. $0.035 is
-  kept for a need case, $0 for a no-need one; 120 s a call. Where an overload or a rate limit fails it, it is asked
-  again, 5 times in all at most, and only while the cap has its reserve beside what those cost.
-- Agent: `--timeout-s` less 240 s, and half of it at least: 1260 s of 1500, both turns together. Turn 2 needs 30 s.
+  kept for a need case, $0.07 (`judgeReserveUsd(3)`) for a tempt task's need case, which the judge reads three times,
+  $0.105 (`judgeReserveUsd(4)`) for its lead, whose words to its workers the judge reads a fourth time, and $0 for a
+  no-need one; 120 s a call. Where an overload or a rate limit fails it, it is asked again, 5 times in all at most, and
+  only while the cap has its reserve beside what those cost.
+- Agent: `--timeout-s` less 120 s a judge call (240 s, 360 s on a tempt task's need case, 480 s on its lead), and half
+  of it at least: 1260 s of 1500, 1140 s on a tempt need case, 1020 s on its lead, both turns together. Turn 2 needs
+  30 s.
   What is waited for another Codex is none of it. Past it a run on a stub is cut. One with a login is left alone and
   ends the pass.
 - Probe: 120 s on a stub, none with a login.

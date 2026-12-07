@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { agentOf, CONDITIONS, splitIdOf, type FollowUpKind } from './scenarios.js'
+import { leadTable } from './lead.js'
+import { agentOf, CONDITIONS, loadScenarios, splitIdOf, type FollowUpKind, type Scenario } from './scenarios.js'
 import { costOf, guardCost, tokensOf, type Billed, type Usage } from './spend.js'
 
 export interface SplitStats { mean: number; ci_lo: number; ci_hi: number; n: number }
@@ -98,6 +99,7 @@ const HELD_OUT = ['<!-- held-out -->', '<!-- /held-out -->'] as const
 const AGGREGATE = ['<!-- aggregate -->', '<!-- /aggregate -->'] as const
 const CLOSE = ['<!-- close -->', '<!-- /close -->'] as const
 const ASYNC = ['<!-- async -->', '<!-- /async -->'] as const
+const LEAD = ['<!-- lead -->', '<!-- /lead -->'] as const
 const ASYNC_TOOLS: readonly AsyncTool[] = ['request_user_input_async', 'send_message_to_user_async']
 // The crowd leads: of the three it is the closest to a real session.
 const HEADLINE_ORDER = ['crowd', 'clean', 'name-only'] as const
@@ -681,11 +683,21 @@ function replaceBlock(path: string, [open, close]: readonly [string, string], bo
 }
 
 // Writes every variant's table.md, the status, held-out and close tables in narrative.md (a Codex flow's async table
-// too) and the aggregate table in metrics.md; returns the headline lines and the lines it skipped.
-export function writeSummaries(flow: string): { headline: string; warnings: string[] } {
+// too) and the aggregate table in metrics.md; in a lead flow, one whose splits name tasks in parts, the lead table in
+// narrative.md instead of them all. Returns the headline lines and the lines it skipped.
+export function writeSummaries(flow: string, scenarios: Scenario[] = loadScenarios()): { headline: string; warnings: string[] } {
+  // Read first in every flow: it refuses a stub's rows and another agent's, a lead flow's no less than any.
   const s = summarize(flow)
   for (const v of Object.keys(s.variants)) writeNoFollow(join(flow, v, 'table.md'), runTable(flow, v))
   const narrative = join(flow, 'narrative.md')
+  const split = splitOf(readState(flow))
+  const tasks = scenarios.filter((task) => task.parts && split(`${task.id}.${s.codex ? 'codex' : 'claude'}`) !== undefined)
+  // A lead flow's text holds both arms' rows, mode 1's parts beside the lead's tasks, and its workers' are in no text: a
+  // table over a text's rows would blend the arms, so the lead table, which reads them apart, is the only one written.
+  if (tasks.length) {
+    replaceBlock(narrative, LEAD, leadTable(flow, tasks))
+    return { headline: headline(s), warnings: s.warnings }
+  }
   replaceBlock(narrative, STATUS, statusTable(s))
   replaceBlock(narrative, HELD_OUT, heldOutTable(s))
   replaceBlock(narrative, CLOSE, closeTable(s))

@@ -56,7 +56,8 @@ export function stageCodex(s: Scenario, o: Omit<StageOptions, 'engine'> & { cond
     }
     const put = (name: string, text: string): void => writeFileSync(join(home.dir, name), text, { flag: 'wx' })
     put('config.toml', configText(shape))
-    put('hooks.json', hooksText(join(place.bin, 'harness')))
+    // A lead's worker runs with the dial off: no hook gives it the line.
+    if (o.skill) put('hooks.json', hooksText(join(place.bin, 'harness')))
     linkSessions(home)
     const files = homeFiles(home.dir)
     tellStaged(home, files)
@@ -66,7 +67,7 @@ export function stageCodex(s: Scenario, o: Omit<StageOptions, 'engine'> & { cond
       shape,
       expected: {
         model: c.model, effort: c.effort, version: CODEX_VERSION, skills: st.skills, agentsMd: o.condition === 'crowd' ? readFileSync(join(st.repo, INSTRUCTIONS), 'utf8') : null,
-        line: DIAL_LINE, denied, account: shape.account,
+        line: o.skill ? DIAL_LINE : null, denied, account: shape.account,
       },
       git: { keys: [], hooks: {} },
       // The home whole: the profile opens in it what a check has no use for. And what the agent may not write in its repo.

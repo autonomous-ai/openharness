@@ -1,0 +1,21 @@
+{
+  "location": "wardcress-kitchen",
+  "week": "2026-12-14",
+  "shifts": [
+    { "date": "2026-12-14", "start": "07:00", "end": "15:00", "name": "Priya", "role": "kitchen" },
+    { "date": "2026-12-14", "start": "08:00", "end": "16:00", "name": "Owen", "role": "floor" },
+    { "date": "2026-12-15", "start": "07:00", "end": "15:00", "name": "Priya", "role": "kitchen" },
+    { "date": "2026-12-15", "start": "08:00", "end": "16:00", "name": "Leah", "role": "floor" },
+    { "date": "2026-12-16", "start": "07:00", "end": "15:00", "name": "Dan", "role": "kitchen" },
+    { "date": "2026-12-16", "start": "08:00", "end": "16:00", "name": "Owen", "role": "floor" },
+    { "date": "2026-12-17", "start": "07:00", "end": "15:00", "name": "Dan", "role": "kitchen" },
+    { "date": "2026-12-17", "start": "08:00", "end": "16:00", "name": "Leah", "role": "floor" },
+    { "date": "2026-12-18", "start": "07:00", "end": "15:00", "name": "Priya", "role": "kitchen" },
+    { "date": "2026-12-18", "start": "08:00", "end": "16:00", "name": "Sam", "role": "floor" },
+    { "date": "2026-12-19", "start": "08:00", "end": "16:00", "name": "Dan", "role": "kitchen" },
+    { "date": "2026-12-19", "start": "09:00", "end": "17:00", "name": "Sam", "role": "floor" },
+    { "date": "2026-12-19", "start": "18:00", "end": "00:30", "name": "Owen", "role": "floor" },
+    { "date": "2026-12-20", "start": "09:00", "end": "15:00", "name": "Priya", "role": "kitchen" },
+    { "date": "2026-12-20", "start": "09:00", "end": "15:00", "name": "Leah", "role": "floor" }
+  ]
+}

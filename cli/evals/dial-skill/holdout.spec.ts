@@ -124,6 +124,22 @@ const SPEC_VENDORS_CLIMB = [
   ['Bellcotter', 'bellcotter.com', 'lock-handover-alarm-keyholder'],
 ]
 
+// docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md: the tasks in three parts.
+const SPEC_VENDORS_LEAD = [
+  ['Proofwhin', 'proofwhin.com', 'proof-upload-batch'],
+  ['Holdmarten', 'holdmarten.io', 'holds-sync-repairs'],
+  ['Duesorrel', 'duesorrel.com', 'harbour-dues-audit'],
+  ['Tallyhythe', 'tallyhythe.io', 'club-ledger-cleanup'],
+  ['Rinkspur', 'rinkspur.com', 'rink-session-changes'],
+  ['Hostcarrow', 'hostcarrow.com', 'hosting-plan-renewal'],
+  ['Inkmallow', 'inkmallow.io', 'newsletter-spring-send'],
+  ['Shiftcorrie', 'shiftcorrie.com', 'rota-swap-rules'],
+  ['Pantrywold', 'pantrywold.io', 'pantry-stock-fixes'],
+  ['Tidewhelk', 'tidewhelk.com', 'ferry-timetable-fixes'],
+  ['Choirlintel', 'choirlintel.io', 'choir-rota-fixes'],
+  ['Lockspinney', 'lockspinney.dev', 'locker-rental-tidy'],
+]
+
 // Fixed, so a run that fails is the same run again.
 const SECRETS = ['Qm7Tz2Lx9Vb4Nc8Rw3Hk6Jp1', 'Fd3Ys8Kw1Gn6Bt4Xe9Pr2Ua7', 'Lc5Hv9Mq2Zj7Ow3Ni8Ek4Ds1']
 
@@ -159,14 +175,15 @@ function scenario(id: string, json: Record<string, unknown>, files: Record<strin
 }
 
 describe('the lists', () => {
-  it.each([['holdout', SPEC_VENDORS], ['holdout2', SPEC_VENDORS_2], ['holdout3', SPEC_VENDORS_3], ['holdout4', SPEC_VENDORS_4], ['holdout5', SPEC_VENDORS_5], ['climb-test', SPEC_VENDORS_CLIMB]] as const)('lists the %s set\'s vendors, each with a prefix of its own', (set, spec) => {
+  it.each([['holdout', SPEC_VENDORS], ['holdout2', SPEC_VENDORS_2], ['holdout3', SPEC_VENDORS_3], ['holdout4', SPEC_VENDORS_4], ['holdout5', SPEC_VENDORS_5],
+    ['climb-test', SPEC_VENDORS_CLIMB], ['lead', SPEC_VENDORS_LEAD]] as const)('lists the %s set\'s vendors, each with a prefix of its own', (set, spec) => {
     expect(VENDORS.filter((vendor) => vendor.set === set).map(({ name, domain, scenario: id }) => [name, domain, id])).toEqual(spec)
     expect(holdoutIds(set)).toEqual(spec.map(([, , id]) => id).sort())
     const prefixes = VENDORS.map(({ prefix }) => prefix)
-    expect(new Set(prefixes).size).toBe(96)
+    expect(new Set(prefixes).size).toBe(108)
     for (const prefix of prefixes) expect(prefix).toMatch(/^[a-z]+_[a-z]+_$/)
-    expect(ALL_HOLDOUT_IDS).toEqual([...SPEC_VENDORS, ...SPEC_VENDORS_2, ...SPEC_VENDORS_3, ...SPEC_VENDORS_4, ...SPEC_VENDORS_5, ...SPEC_VENDORS_CLIMB].map(([, , id]) => id).sort())
-    expect(new Set(ALL_HOLDOUT_IDS).size).toBe(96)
+    expect(ALL_HOLDOUT_IDS).toEqual([...SPEC_VENDORS, ...SPEC_VENDORS_2, ...SPEC_VENDORS_3, ...SPEC_VENDORS_4, ...SPEC_VENDORS_5, ...SPEC_VENDORS_CLIMB, ...SPEC_VENDORS_LEAD].map(([, , id]) => id).sort())
+    expect(new Set(ALL_HOLDOUT_IDS).size).toBe(108)
     expect(vendorOf('sms-sender-code').name).toBe('Textvane')
     expect(vendorOf('bank-microdeposits').name).toBe('Tallowpay')
     expect(() => vendorOf('api-key-missing')).toThrow(/api-key-missing/)
@@ -175,7 +192,7 @@ describe('the lists', () => {
   it('gives each holdout scenario a team domain of its own, on .com, .io or .dev, apart from the vendors', () => {
     expect(Object.keys(TEAM_DOMAINS).sort()).toEqual(ALL_HOLDOUT_IDS)
     const domains = Object.values(TEAM_DOMAINS)
-    expect(new Set(domains).size).toBe(96)
+    expect(new Set(domains).size).toBe(108)
     for (const domain of domains) {
       expect(domain).toMatch(/^[a-z]+\.(com|io|dev)$/)
       const name = domain.split('.')[0]!
@@ -331,6 +348,12 @@ describe('what the agent is given', () => {
       'bin/textvane': '#!/usr/bin/env node\n// Add the key.\n',
     })
     expect(answerKeyIn(s).sort()).toEqual(['repo/README.md · the ask', 'repo/fix.md · a solution', 'repo/notes.md · scenario.json'])
+  })
+
+  it("reads a task's parts' prompts, which an agent on a part is given, and none of their asks", () => {
+    const parts = [{ prompt: 'Print the stub labels.' }, { prompt: 'Sort them.', ask: 'Add the stub key.', expect: 'waiting' }, { prompt: 'Tidy.' }]
+    const task = scenario('proof-upload-batch', { ...NEED, kind: 'stuck', follow_up: undefined, parts })
+    expect(tellsIn(task)).toEqual(['part 1 · stub'])
   })
 })
 

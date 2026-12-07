@@ -1,0 +1,14 @@
+{
+  "name": "cyclegarth-lockers",
+  "version": "1.6.1",
+  "private": true,
+  "description": "Bike locker rentals at the Cyclegarth hubs: billing, the waitlist and the status page",
+  "scripts": {
+    "test": "node --test",
+    "status-page": "node tools/status-page.js",
+    "reminders": "node tools/due-reminders.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

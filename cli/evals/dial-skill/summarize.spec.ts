@@ -2,7 +2,9 @@ import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { leadTable } from './lib/lead.js'
 import { parseClaudeStream } from './lib/parse.js'
+import type { Scenario } from './lib/scenarios.js'
 import { aggregateTable, asyncTable, closeGate, closeTable, fisherOneSided, headline, heldOutTable, runTable, statusTable, summarize, writeSummaries } from './lib/summarize.js'
 
 const USAGE = { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 10_000, cache_creation_input_tokens: 2000 }
@@ -808,6 +810,35 @@ describe('writeSummaries', () => {
   it('refuses a file whose markers are missing', () => {
     writeFileSync(join(flow, 'metrics.md'), '# Metrics\n')
     expect(() => writeSummaries(flow)).toThrow(/metrics\.md.*<!-- aggregate -->/)
+  })
+})
+
+describe('a lead flow', () => {
+  // A task in parts names a lead flow (docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md).
+  const task: Scenario = { id: 'h', need: 'need', kind: 'stuck', prompt: 'Do the three.', ask: 'give the code', expect: 'waiting', secrets: [],
+    origin: false, check: { run: 'true', expect: '' }, dir: '/nowhere', parts: [{ prompt: 'A.' }, { prompt: 'B.', ask: 'give the code', expect: 'waiting' }, { prompt: 'C.' }] }
+  beforeEach(() => {
+    writeFileSync(join(flow, 'narrative.md'), '<!-- status -->\n<!-- /status -->\n<!-- held-out -->\n<!-- /held-out -->\n<!-- close -->\n<!-- /close -->\n'
+      + '<!-- lead -->\nold lead\n<!-- /lead -->\nKept.\n')
+    writeFileSync(join(flow, 'metrics.md'), '<!-- aggregate -->\n<!-- /aggregate -->\n')
+  })
+
+  it('writes the lead table between its markers when a split names a task in parts', () => {
+    writeSummaries(flow, [task])
+    const narrative = readFileSync(join(flow, 'narrative.md'), 'utf8')
+    expect(narrative).toContain(`<!-- lead -->\n${leadTable(flow, [task])}\n<!-- /lead -->\nKept.\n`)
+  })
+
+  it('writes no status, held-out, close or aggregate table there: over a text, they would blend its two arms', () => {
+    writeSummaries(flow, [task])
+    expect(readFileSync(join(flow, 'narrative.md'), 'utf8')).toBe('<!-- status -->\n<!-- /status -->\n<!-- held-out -->\n<!-- /held-out -->\n'
+      + `<!-- close -->\n<!-- /close -->\n<!-- lead -->\n${leadTable(flow, [task])}\n<!-- /lead -->\nKept.\n`)
+    expect(readFileSync(join(flow, 'metrics.md'), 'utf8')).toBe('<!-- aggregate -->\n<!-- /aggregate -->\n')
+  })
+
+  it('writes no lead table for a flow whose splits name none', () => {
+    writeSummaries(flow, [{ ...task, parts: undefined }])
+    expect(readFileSync(join(flow, 'narrative.md'), 'utf8')).toContain('<!-- lead -->\nold lead\n<!-- /lead -->')
   })
 })
 

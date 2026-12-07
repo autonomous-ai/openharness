@@ -497,6 +497,26 @@ describe('rolloutFault', () => {
     ['compacted', 'unlisted', withItems(ASYNC, [COMPACTED]), clean],
     ['denied path shown', 'unlisted', ONE, { ...crowd, denied: ['/away/login'] }],
   ]
+  describe("a lead's worker, run with the dial off", () => {
+    const off: Expected = { ...clean, skills: [], line: null }
+    const hooked = (line: Line) => line.payload?.internal_chat_message_metadata_passthrough?.content_item_kinds?.includes('hooks.additional_context')
+    // The run as it is given nothing of the dial: no skill listed, no hook's line.
+    const dialOff = textOf(linesOf(edited(ASYNC, ({ payload }) => {
+      for (const part of payload.content ?? []) if (part.text?.startsWith('<skills_instructions>')) part.text = part.text.replace(/^- dial: .*\n/m, '')
+    })).filter((line) => !hooked(line)))
+
+    it('finds none in a rollout that gives no dial and no line', () => {
+      expect(readRollout(dialOff, off)).toMatchObject({ dial: 'absent', lines: 0, otherHook: false })
+      expect(faultOf(dialOff, off)).toBeNull()
+    })
+
+    it('finds a dial or a hook line it was given', () => {
+      expect(faultOf(ASYNC, off)).toEqual({ class: 'unlisted', what: 'other skill' })
+      expect(faultOf(withItems(dialOff, [given('developer', 'hooks.additional_context', clean.line!)], 'given'), off))
+        .toEqual({ class: 'unlisted', what: 'other hook text' })
+    })
+  })
+
   it.each(FAULTS)('each fault has its word: %s, %s (%#)', (what, kind, text, e) => {
     expect(faultOf(text, e)).toEqual({ class: kind, what })
   })

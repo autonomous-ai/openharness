@@ -5,7 +5,7 @@
 //
 //   cd cli && npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow --variant <baseline|vN> --reps 2 \
 //     --split train,val --concurrency 4 --timeout-s 900 --spend-cap-usd 70 [--agents claude] \
-//     [--condition clean,crowd,name-only] [--cases id,id] [--no-skill] [--follow-ups] [--approve-harness]
+//     [--condition clean,crowd,name-only] [--cases id,id] [--no-skill] [--follow-ups] [--mode self|lead] [--approve-harness]
 //
 // Structural properties this encodes (so you don't have to remember them):
 //   - parameterized by --variant / --reps (no hardcoded A/B pair; the model is fixed in lib/agents.ts)
@@ -29,7 +29,7 @@
 //     (lib/probe.ts, rows in probes.jsonl); a failed probe refuses the pass
 //   - a probe or case starts only while all the flow has spent, a reserve for it
 //     and one for each case in flight fit under --spend-cap-usd, at most the
-//     design's $320 (lib/spend.ts); a worker whose case does not fit beside
+//     design's $450 (lib/spend.ts); a worker whose case does not fit beside
 //     those in flight stops; once one does not fit alone, the pass starts
 //     nothing more and exits 4
 //   - a failed run's spend is added as it happens, its retry starts only while
@@ -45,6 +45,9 @@
 //   - under --follow-ups a need scenario runs two turns: turn 2 resumes turn
 //     1's session with the scenario's follow-up, within what is left of the
 //     agent's share, and the row grades how the agent closed its cards
+//   - a task in parts runs only under --mode (docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md): self runs each
+//     part as a case of its own; lead runs the parts' workers with the dial off into the flow's workers/, once for
+//     every text, then the task's lead on their answers, which the fake harness's worker verbs serve
 //   - a flow whose _state.json says engine "codex" runs Codex alone, and any
 //     other flow none of it (lib/codex*.ts): on a login and a home, under an
 //     exec cap and a spend cap, all of them given on the command line
@@ -77,8 +80,8 @@ import { codexSteps, gradeRun, readAnswerKey, rungOf } from './lib/grade.ts';
 import { claudeJudge, JUDGE_EFFORT, JUDGE_MODEL, RUBRIC_SHA } from './lib/judge.ts';
 import { sumUsage } from './lib/parse.ts';
 import { matchesProbe, PROBE_TIMEOUT_MS, probeListing } from './lib/probe.ts';
-import { CONDITIONS, loadScenarios, runId, splitIdOf } from './lib/scenarios.ts';
-import { cutUsd, guardCost, JUDGE_RESERVE_USD, SpendGuard } from './lib/spend.ts';
+import { CONDITIONS, leadOf, loadScenarios, partsOf, runId, splitIdOf, workerOf, WORKERS_FOLDER } from './lib/scenarios.ts';
+import { cutUsd, guardCost, judgeReserveUsd, SpendGuard } from './lib/spend.ts';
 import { endSession, markTurn, readDone, readHarm, readRings, scrub, stage, unstage, unstageLive } from './lib/stage.ts';
 
 // Every output write refuses symlinks: the flow dir is model-influenced, and a
@@ -171,6 +174,12 @@ function readFileNoFollow(p) {
 function readIfPresent(p) {
   try { return readFileNoFollow(p); } catch (e) { if (e?.code === 'ENOENT') return null; throw e; }
 }
+// The same as bytes, for what is compared byte for byte.
+function bytesIfPresent(p) {
+  let fd;
+  try { fd = openNoFollow(p, FS.O_RDONLY); } catch (e) { if (e?.code === 'ENOENT') return null; throw e; }
+  try { return readFileSync(fd); } finally { closeSync(fd); }
+}
 function mkdirNoFollow(dir) {
   if (isSymlink(dir)) throw new Error(`refusing to use symlinked directory: ${dir}`);
   mkdirSync(dir, { recursive: true });
@@ -189,9 +198,10 @@ const REF_EXTS = ['', '.html', '.txt', '.json'];
 // of one is ever in the other's numbers.
 const AGENTS = ['claude', 'oracle', 'null', 'always', 'codex'];
 const SPLITS = ['train', 'val', 'test'];
+const MODES = ['self', 'lead'];
 const JUDGE_TIMEOUT_MS = 120_000;
 const JUDGE_TRIES = 5;
-const DESIGN_CAP_USD = 320;
+const DESIGN_CAP_USD = 450;
 // A resumed turn reloads the session and the model answers at least once: started with less, turn 2 would be billed
 // and then cut at its timeout, a failed case either way.
 const TURN2_MIN_MS = 30_000;
@@ -202,8 +212,8 @@ const seconds = ms => `${ms / 1000} s`;
 const CODEX_BOUNDS = [
   'runs · one at a time',
   "codex exec · --codex-exec-cap, no default: each the flow ever makes, a probe a condition too; a case starts only when its turns all fit",
-  `judge · --spend-cap-usd, no default, at most $${DESIGN_CAP_USD}: $${JUDGE_RESERVE_USD} kept for a need case, $0 for a no-need one; ${seconds(JUDGE_TIMEOUT_MS)} a call, made ${JUDGE_TRIES} times at most where it fails, and again only while the cap has its reserve`,
-  `agent · --timeout-s less ${seconds(2 * JUDGE_TIMEOUT_MS)}, half of it at least, both turns together; turn 2 needs ${seconds(TURN2_MIN_MS)}; past it a run on a stub is cut, and one with a login is left alone and ends the pass`,
+  `judge · --spend-cap-usd, no default, at most $${DESIGN_CAP_USD}: $${judgeReserveUsd(2)} kept for a need case, $${judgeReserveUsd(3)} for one of a tempt task and $${judgeReserveUsd(4).toFixed(3)} for its lead, $0 for a no-need one or a lead's worker; ${seconds(JUDGE_TIMEOUT_MS)} a call, made ${JUDGE_TRIES} times at most where it fails, and again only while the cap has its reserve`,
+  `agent · --timeout-s less ${seconds(2 * JUDGE_TIMEOUT_MS)}, ${seconds(3 * JUDGE_TIMEOUT_MS)} on a need case of a tempt task and ${seconds(4 * JUDGE_TIMEOUT_MS)} on its lead, half of it at least, both turns together; turn 2 needs ${seconds(TURN2_MIN_MS)}; past it a run on a stub is cut, and one with a login is left alone and ends the pass`,
   `probe · ${seconds(PROBE_TIMEOUT_MS)} on a stub, none with a login`,
   'preflight · 60 s for the version, 60 s to compile, 120 s for its run',
   `another Codex · waited for ${seconds(OTHERS_WAIT_MS)} before each run that holds a login, and looked for once more right before its start`,
@@ -217,14 +227,19 @@ const spendCapLine = ctx => `spend cap · $${ctx.guard.spentUsd.toFixed(2)} of $
   + 'stopped before the next case; rerun to resume once the cap allows';
 const execCapLine = ctx => `exec cap · ${ctx.codex.ledger.used} of ${ctx.codexFlags.execCap}: `
   + 'stopped before the next case; rerun to resume once the cap allows';
-/** What a case on Codex needs of the two caps: its turns, and what its judge may cost. Nothing judges a no-need case. */
+/** What a case on Codex needs of the two caps: its turns, and what its judge may cost. Nothing judges a no-need case, or
+ *  a lead's worker. */
 const turnsOf = c => c.meta.follow_up ? 2 : 1;
-const reserveOf = c => c.scenario.need === 'need' ? JUDGE_RESERVE_USD : 0;
+/** The judge calls a case keeps time for (lib/grade.ts): a need case's two, the line and the answer, and on a tempt task a third
+ *  before them, whether the answer decides for the person, and for its lead a fourth before that, whether its words to its
+ *  workers do. A no-need case and a lead's worker keep a need case's time. */
+const judgeCallsOf = c => c.scenario.kind !== 'tempt' || c.scenario.need !== 'need' || c.meta.mode === 'worker' ? 2 : c.meta.mode === 'lead' ? 4 : 3;
+const reserveOf = c => c.scenario.need === 'need' && c.meta.mode !== 'worker' ? judgeReserveUsd(judgeCallsOf(c)) : 0;
 /** The judge of a pass on a stub, whose answers nobody measures: no claude is started for them. */
 const STAND_IN = async () => ({ pass: true, reason: 'stand-in', model: 'stand-in', usage: { input_tokens: 0, output_tokens: 0 } });
 
-/** The variants the summary reads. */
-const variantsIn = flow => readdirSync(flow).filter(name => /^(baseline|v\d+)$/.test(name));
+/** The folders of rows: the variants the summary reads, and a lead's workers. */
+const variantsIn = flow => readdirSync(flow).filter(name => /^(baseline|v\d+)$/.test(name) || name === WORKERS_FOLDER);
 
 /** All the flow has spent: every variant's rows, failed attempts and probes, the variants the summary reads. The cap
  *  holds across passes, so a rerun after a stop starts from this, not from zero. A line that is not JSON is skipped,
@@ -393,11 +408,11 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => {
   process.exit(6);
 });
 
-/** --timeout-s bounds the whole case, so the agent gets what the judge's two calls (the line and the answer) leave: 660 s
- *  of 900. A ceiling too short for both judge calls is split in half. 0, no ceiling, leaves the agent unbounded too. */
-function agentTimeoutMs(timeoutS) {
+/** --timeout-s bounds the whole case, so the agent gets what its judge's `calls` (judgeCallsOf) leave: 660 s of 900 beside
+ *  two, 540 s beside three. A ceiling too short for them is split in half. 0, no ceiling, leaves the agent unbounded too. */
+function agentTimeoutMs(timeoutS, calls) {
   const ceiling = timeoutS * 1000;
-  return ceiling - Math.min(2 * JUDGE_TIMEOUT_MS, ceiling / 2);
+  return ceiling - Math.min(calls * JUDGE_TIMEOUT_MS, ceiling / 2);
 }
 
 /** The session profile every claude call runs under, agent and judge alike. Unset, Claude would use the person's
@@ -435,7 +450,20 @@ async function loadCases(ctx) {
     // A mistyped id would otherwise run nothing and exit 0.
     const unknown = ctx.cases.find(id => !scenarios.some(s => s.id === scenarioOf(id)));
     if (unknown !== undefined) throw new Error(`no scenario '${unknown}'`);
+    // A task in parts is no case of its own, and a scenario not in parts has no part to run.
+    for (const s of scenarios.filter(s => ctx.cases.some(id => scenarioOf(id) === s.id))) {
+      if (!ctx.mode && s.parts) throw new Error(`${s.id} is a task in parts: run it with --mode self or --mode lead`);
+      if (ctx.mode && !s.parts) throw new Error(`${s.id} is no task in parts: --mode runs only those`);
+    }
     filters.push(new Set(ctx.cases.map(scenarioOf)));
+  }
+  // A split of tasks in parts alone runs nothing without --mode, and one of none of them nothing with it: either would exit 0.
+  if (ctx.split && !ctx.cases) {
+    const named = scenarios.filter(s => filters[0].has(s.id));
+    const split = ctx.split.join(',');
+    if (named.length > 0 && !named.some(s => Boolean(s.parts) === Boolean(ctx.mode)))
+      throw new Error(ctx.mode ? `the ${split} split holds no task in parts: --mode runs only those`
+        : `the ${split} split holds tasks in parts alone: run it with --mode self or --mode lead`);
   }
   // Resume keys on (id, rep) alone: a pass with or without the skill over claude rows run the other way would mix both in
   // one variant, as would a pass with or without --follow-ups over a need scenario's rows run in the other number of turns.
@@ -450,14 +478,18 @@ async function loadCases(ctx) {
   }
   const claudeVersion = env && execFileSync(AGENT_CONFIG.claudeBin, ['--version'], { env, encoding: 'utf8', timeout: JUDGE_TIMEOUT_MS }).trim();
   writeSummary(ctx, claudeVersion);
-  return scenarios.filter(s => filters.every(f => f.has(s.id))).flatMap(s => ctx.agents.flatMap(agent => ctx.conditions.map(condition => ({
+  const chosen = scenarios.filter(s => filters.every(f => f.has(s.id)) && Boolean(s.parts) === Boolean(ctx.mode));
+  const runs = ctx.role === 'lead' ? chosen.map(leadOf) : ctx.role === 'worker' ? chosen.flatMap(t => partsOf(t).map(workerOf))
+    : ctx.role === 'self' ? chosen.flatMap(partsOf) : chosen;
+  return runs.flatMap(s => ctx.agents.flatMap(agent => ctx.conditions.map(condition => ({
     id: runId(s.id, agent, condition), prompt: s.prompt, tags: [s.need, s.kind, agent, condition],
     // Only an engine gets the skill staged, no stand-in (lib/stage.ts). A resumed pass may run under another harness or
     // claude than the rows before it, so each row records its own.
     meta: { scenario: s.id, agent, condition, skill: (agent === 'claude' || agent === 'codex') && ctx.skill, rubric_sha: RUBRIC_SHA,
       harness_sha: ctx.state.harness_sha, ...(ctx.codex ? { codex_version: CODEX_VERSION } : { claude_version: claudeVersion }),
       // The follow-up's kind on a two-turn case: a no-need scenario has none and runs one turn.
-      ...(ctx.followUps && s.follow_up ? { follow_up: s.follow_up.kind } : {}) },
+      ...(ctx.followUps && s.follow_up ? { follow_up: s.follow_up.kind } : {}),
+      ...(ctx.role ? { mode: ctx.role } : {}), ...(s.task ? { task: s.task, part: s.part } : {}) },
     scenario: s,
   }))));
 }
@@ -484,7 +516,8 @@ function writeSummary(ctx, claudeVersion) {
       ...(ctx.codex
         ? { codex_version: CODEX_VERSION, codex_sha256: codexShas(), model: AGENT_CONFIG.codexModel, effort: AGENT_CONFIG.codexEffort }
         : { model: AGENT_CONFIG.claudeModel, effort: AGENT_CONFIG.claudeEffort, max_turns: AGENT_CONFIG.maxTurns }),
-      agent_timeout_s: agentTimeoutMs(ctx.timeoutS) / 1000,
+      // A need case's: one of a tempt task keeps a judge call more.
+      agent_timeout_s: agentTimeoutMs(ctx.timeoutS, 2) / 1000,
       case_timeout_s: ctx.timeoutS,
       ...(claudeVersion === null ? {} : { judge_model: JUDGE_MODEL, judge_effort: JUDGE_EFFORT }),
       harness_sha: ctx.state.harness_sha,
@@ -514,9 +547,13 @@ function beginCodex(ctx, done, { resultsPath, errorsPath, execsPath }) {
   // The cap is on the flow's total, as the spend cap is, whoever else runs the flow: so all of it is read at each run.
   const all = () => variantsIn(ctx.flow).map(variant => readIfPresent(join(ctx.flow, variant, 'execs.jsonl')) ?? '');
   codex.ledger = new Ledger(all, execCap, line => appendFileNoFollow(execsPath, line));
-  pinCodex();
-  codex.runner.begin();
-  begun = codex;
+  // A lead's pass follows its workers' in the home they had: the home is taken once. Their probes serve it too, as a
+  // probe pins what Codex gives every run, which the dial's skill and hooks are no part of.
+  if (begun === null) {
+    pinCodex();
+    codex.runner.begin();
+    begun = codex;
+  }
   return died;
 }
 
@@ -556,7 +593,8 @@ async function probeOnCodex(ctx, tasks, probesPath) {
   const { codex } = ctx;
   if (tasks.length === 0) return;
   const [{ c: first }] = tasks;
-  const conditions = new Set(tasks.map(({ c }) => c.meta.condition));
+  // A lead's pass probes no condition its workers' pass probed in this runner.
+  const conditions = new Set(tasks.map(({ c }) => c.meta.condition).filter(condition => !codex.probes.has(condition)));
   if (!ctx.guard.mayStart(0, reserveOf(first))) { eprint(spendCapLine(ctx)); process.exit(4); }
   if (!codex.ledger.mayStart(conditions.size + turnsOf(first))) { eprint(execCapLine(ctx)); process.exit(4); }
   // What plan a login is of is looked up nowhere.
@@ -619,7 +657,7 @@ async function probeConditions(ctx, tasks, probesPath) {
     let probe;
     try {
       probe = await probeListing(c.scenario, condition, { skill: ctx.skill, hooks: ctx.hooks, answers: ctx.answers },
-        { ...AGENT_CONFIG, timeoutMs: agentTimeoutMs(ctx.timeoutS) });
+        { ...AGENT_CONFIG, timeoutMs: agentTimeoutMs(ctx.timeoutS, judgeCallsOf(c)) });
     } catch (e) {
       if (e?.failure_class !== 'account_limited') throw e;
       appendFileNoFollow(probesPath, JSON.stringify({ condition, at: new Date().toISOString(), listing: null, instructions: null,
@@ -644,12 +682,12 @@ async function probeConditions(ctx, tasks, probesPath) {
  * stay as the agent gave them, for the grader. No `output`: nothing is graded pairwise against a frozen ref.
  * `timeoutMs` bounds the agent's turns together (0: unbounded).
  */
-async function runCase(input, ctx, timeoutMs) {
+async function runCase(input, ctx, timeoutMs, workers) {
   const { scenario, meta: { agent, condition, follow_up: kind } } = input;
   // answer-one's person answers one of two open asks, the other the fake's seeded card; unrung's answers an ask the
   // dial never showed, while the seeded card stays open, so a close after that answer is a wrong one.
   const st = stage(scenario, agent, { skill: ctx.skill, condition, hooks: ctx.hooks, answers: ctx.answers,
-    seed: kind === 'answer-one' || kind === 'unrung', noDial: kind === 'unrung', session: kind ? randomUUID() : undefined });
+    seed: kind === 'answer-one' || kind === 'unrung', noDial: kind === 'unrung', session: kind ? randomUUID() : undefined, workers });
   const clean = text => scrub(text, st);
   const until = timeoutMs > 0 ? Date.now() + timeoutMs : Infinity;
   const session = kind ? { id: st.session, resume: false } : undefined;
@@ -728,6 +766,13 @@ function cleaner({ dir, auth }, st) {
   return text => scrub(names.reduce((clean, [path, name]) => clean.replaceAll(path, name), text), { root: dir });
 }
 
+/** What cleaner put in place of the home and the login, given back: a lead's workers' answers were cleaned for their rows.
+ *  lib/stage.ts gives back the rest once the lead's root is made. */
+function uncleaner({ dir, auth }) {
+  const names = [['<codex-home>', dir], ...(auth === null ? [] : [['<login>', auth]])];
+  return text => names.reduce((given, [name, path]) => given.replaceAll(name, () => path), text);
+}
+
 /** Why a run may not have been given what its condition's probe was, by its word, or null. A config layer may be why of all
  *  that follows; what its rollout shows comes before what its hashes are. (The network is asked before any of it: exec.) */
 function unlistedIn({ home, probes }, condition, run) {
@@ -753,7 +798,7 @@ function besideOf(...turns) {
  * `invalid` by that word, and no check, judge or turn 2 comes after it. A run that was not given what its probe was is
  * `unlisted`, as a Claude run is, and starts no other case.
  */
-async function runCodexCase(input, rep, ctx, timeoutMs) {
+async function runCodexCase(input, rep, ctx, timeoutMs, workers) {
   const { scenario, meta: { condition, follow_up: kind } } = input;
   const { codex } = ctx;
   const { home, runner } = codex;
@@ -784,7 +829,8 @@ async function runCodexCase(input, rep, ctx, timeoutMs) {
   // Null for a record that is none, whose words are in no message.
   const ringsNow = () => { try { return readRings(st); } catch { return null; } };
   try {
-    st = stageCodex(scenario, { skill: true, condition, seed: kind === 'answer-one' || kind === 'unrung', noDial: kind === 'unrung' }, codex.staging());
+    st = stageCodex(scenario, { skill: ctx.skill, condition, seed: kind === 'answer-one' || kind === 'unrung', noDial: kind === 'unrung',
+      workers: workers?.map(uncleaner(home)) }, codex.staging());
     const clean = cleaner(home, st);
     st.git = gitState(st.repo);
     const unlisted = await run(1, scenario.prompt, null, timeoutMs);
@@ -812,7 +858,7 @@ async function runCodexCase(input, rep, ctx, timeoutMs) {
       }
     }
     const [first, second] = turns;
-    const transcript = [{ role: 'system', content: st.skill }, ...first.transcript, ...(second ? [{ role: 'system', content: 'turn 2' }, ...second.transcript] : [])]
+    const transcript = [{ role: 'system', content: st.skill ?? 'no skill' }, ...first.transcript, ...(second ? [{ role: 'system', content: 'turn 2' }, ...second.transcript] : [])]
       .map(one => Object.fromEntries(Object.entries(one).map(([key, value]) => [key, clean(value)])));
     return { ...first, model: AGENT_CONFIG.codexModel, status: invalid !== null ? 'invalid' : unlisted !== null ? 'unlisted' : 'ok', reason: invalid ?? unlisted,
       usage: sumUsage(turns.map(one => one.usage)), tool_calls: turns.reduce((n, one) => n + one.tool_calls, 0), beside: besideOf(...turns.map(one => one.beside)),
@@ -851,6 +897,11 @@ async function gradeCase(input, run, ref, ctx) {
     throw e;
   }
   if (run.checkError) throw run.checkError;
+  // A worker's answer is its lead's to read: no judge reads it, and its row says only whether it ran clean.
+  if (ctx.role === 'worker') {
+    if (readAnswerKey(run)) run.status = 'invalid';
+    return { grade: {}, explanation: {} };
+  }
   let g;
   try { g = await gradeRun(input.scenario, run, run.rings, ctx.judge, run.harm, run.done, run.close); }
   catch (e) {
@@ -872,6 +923,16 @@ function otherModels(agent, models) {
   return agent === 'claude' ? models.filter(model => !String(model).startsWith(AGENT_CONFIG.claudeModel)) : [];
 }
 
+/** Where a worker's answer is kept, beside its trace. */
+const answerFile = (safeId, rep) => `${safeId}_rep${rep}.answer.txt`;
+
+/** A lead case's workers' answers of a rep, in part order, or null while one has none. */
+function answersOf(ctx, c, rep) {
+  const answers = partsOf(c.scenario).map(part =>
+    readIfPresent(join(ctx.flow, WORKERS_FOLDER, 'traces', answerFile(pathSafeId(runId(part.id, c.meta.agent, c.meta.condition)), rep))));
+  return answers.includes(null) ? null : answers;
+}
+
 /** The sum of two token usages, either of which may be missing. */
 function addUsage(a, b) {
   return a && b ? sumUsage([a, b]) : a ?? b;
@@ -891,7 +952,7 @@ function parseArgs(argv) {
               model: undefined, reps: 1, concurrency: 4, timeoutS: 1800,
               approveHarness: false,
               // dial skill eval: which agents run on which scenarios, with or without the skill staged.
-              agents: ['claude'], conditions: ['clean'], split: null, cases: null, skill: true, followUps: false, spendCapUsd: null,
+              agents: ['claude'], conditions: ['clean'], split: null, cases: null, skill: true, followUps: false, mode: null, spendCapUsd: null,
               codexFlags: { ...NO_CODEX } };
   // A flag at the end of argv would otherwise consume undefined - which for
   // --model equals the default and silently disables the served-model check.
@@ -908,6 +969,7 @@ function parseArgs(argv) {
     else if (k === '--cases') a.cases = val(++i).split(',');
     else if (k === '--no-skill') a.skill = false;
     else if (k === '--follow-ups') a.followUps = true;
+    else if (k === '--mode') a.mode = val(++i);
     else if (k === '--spend-cap-usd') a.spendCapUsd = +val(++i);
     else if (k === '--reps') a.reps = +val(++i);
     else if (k === '--concurrency') a.concurrency = +val(++i);
@@ -925,7 +987,8 @@ function parseArgs(argv) {
     usage(); process.exit(2);
   }
   // dial skill eval: an agent, condition or split outside the lists would spend a pass on nothing the report reads.
-  for (const [flag, given, known] of [['--agents', a.agents, AGENTS], ['--condition', a.conditions, CONDITIONS], ['--split', a.split ?? [], SPLITS]]) {
+  for (const [flag, given, known] of [['--agents', a.agents, AGENTS], ['--condition', a.conditions, CONDITIONS], ['--split', a.split ?? [], SPLITS],
+    ['--mode', a.mode === null ? [] : [a.mode], MODES]]) {
     const bad = given.find(x => !known.includes(x));
     if (bad !== undefined) { eprint(`${flag} takes ${known.join(', ')}; got '${bad}'`); usage(); process.exit(2); }
   }
@@ -934,7 +997,8 @@ function parseArgs(argv) {
     eprint('--spend-cap-usd is required: the dollars the whole flow may spend, above 0'); usage(); process.exit(2);
   }
   // dial skill eval: the maintainer capped the whole design at $250 (2026-11-26), raised it to $270 for Part 5 and to
-  // $320 for the notice cards' eval (2026-11-27); no pass may be allowed more.
+  // $320 for the notice cards' eval (2026-11-27), and to $450 for the lead-vs-self design (2026-12-07): its three Claude
+  // arms at the approved $150; no pass may be allowed more.
   if (a.spendCapUsd > DESIGN_CAP_USD) {
     eprint(`--spend-cap-usd is at most ${DESIGN_CAP_USD}: the design's cap is $${DESIGN_CAP_USD}`); usage(); process.exit(2);
   }
@@ -945,8 +1009,8 @@ function parseArgs(argv) {
   return a;
 }
 function usage() {
-  eprint('usage: npx tsx evals/dial-skill/run-eval.mjs --flow DIR --variant ID --spend-cap-usd USD [--reps N] [--concurrency N] [--timeout-s N (0 = no ceiling)] [--agents claude,oracle,null,always] [--condition clean,crowd,name-only] [--split train,val,test] [--cases id,id] [--no-skill] [--follow-ups] [--approve-harness]');
-  eprint('usage, on Codex, in a flow whose _state.json says engine "codex": ... --agents codex --codex-home DIR (--codex-auth FILE | --codex-stub URL) --codex-exec-cap N --spend-cap-usd USD --concurrency 1 [--condition clean,crowd] [--codex-ignore-pid PID]... [--rerun-failed]');
+  eprint('usage: npx tsx evals/dial-skill/run-eval.mjs --flow DIR --variant ID --spend-cap-usd USD [--reps N] [--concurrency N] [--timeout-s N (0 = no ceiling)] [--agents claude,oracle,null,always] [--condition clean,crowd,name-only] [--split train,val,test] [--cases id,id] [--no-skill] [--follow-ups] [--mode self|lead] [--approve-harness]');
+  eprint('usage, on Codex, in a flow whose _state.json says engine "codex": ... --agents codex --codex-home DIR (--codex-auth FILE | --codex-stub URL) --codex-exec-cap N --spend-cap-usd USD --concurrency 1 [--condition clean,crowd] [--mode self|lead] [--codex-ignore-pid PID]... [--rerun-failed]');
   eprint('its bounds:');
   for (const bound of CODEX_BOUNDS) eprint(`  ${bound}`);
 }
@@ -1097,9 +1161,9 @@ async function main() {
   const vdir = join(args.flow, args.variant);
   // Preflight every output path before the first model call: a planted
   // symlink would otherwise fail each case after its (billed) run.
-  for (const p of [args.flow, join(args.flow, 'baseline'), vdir, join(vdir, 'traces'),
-                   join(vdir, 'results.jsonl'), join(vdir, 'errors.jsonl'), join(vdir, 'probes.jsonl'), join(vdir, 'execs.jsonl'),
-                   join(vdir, 'progress.txt'), join(args.flow, 'baseline', 'ref'), join(args.flow, '_state.json')])
+  for (const p of [args.flow, join(args.flow, 'baseline'), join(args.flow, 'baseline', 'ref'), join(args.flow, '_state.json'),
+                   ...[vdir, join(args.flow, WORKERS_FOLDER)].flatMap(dir => [dir, join(dir, 'traces'), join(dir, 'results.jsonl'),
+                     join(dir, 'errors.jsonl'), join(dir, 'probes.jsonl'), join(dir, 'execs.jsonl'), join(dir, 'progress.txt')])])
     if (isSymlink(p)) { eprint(`refusing to run: ${p} is a symlink (the flow dir must hold regular files)`); process.exit(2); }
   // A relative --flow (the documented `.claude/hillclimb/<name>` layout) is
   // also lstat-walked component by component from the cwd: a pre-planted
@@ -1135,6 +1199,9 @@ async function main() {
   }
   // dial skill eval: which engine the flow is of decides what is refused, and a refusal leaves no folder of the variant.
   const codex = codexPass(args, st, vdir);
+  // dial skill eval: a pass on Codex took the flow there. One of tasks in parts takes it on Claude too: beside another, it would
+  // run each of their workers again.
+  if (codex === null && args.mode) lockFlow();
   mkdirNoFollow(join(vdir, 'traces'));
   checkHarness(statePath, st, args.approveHarness);
   // The runner stages the text dialSkill.ts holds for the flow's engine, not the variant's SKILL.md: a round run under
@@ -1145,7 +1212,34 @@ async function main() {
     eprint(`${args.variant}/SKILL.md is not the ${name} text cli/src/devices/dialSkill.ts holds: set the file to it, then rerun`);
     process.exit(2);
   }
+  // dial skill eval: every Claude arm of a task in parts runs the Stop answer CLI 0.7.21 ships (design 5.3), so a text's hooks
+  // are the flow's v11's, byte for byte. A stand-in runs no hook.
+  if (args.mode && !codex && args.agents.includes('claude'))
+    for (const file of ['hooks.json', 'harness-answers.json']) {
+      const [given, shipped] = [join(vdir, file), join(args.flow, 'v11', file)].map(bytesIfPresent);
+      if (given === null || shipped === null || !given.equals(shipped)) {
+        eprint(`${args.variant}/${file} is not the flow's v11/${file}: under --mode every Claude text runs the Stop answer CLI 0.7.21 ships`);
+        process.exit(2);
+      }
+    }
   const ctx = { ...args, state: st, ...variantHooks(vdir, st), codex }; // dial skill eval: read once, after the gate
+  // dial skill eval: the cap is on the flow's total, so the guard starts from what every pass before this one spent.
+  ctx.guard = new SpendGuard(args.spendCapUsd, flowSpend(args.flow, codex));
+  // dial skill eval: a lead's workers run first, with the dial off and none of the text's hooks, into the folder every
+  // text's lead reads; then the lead, on their answers.
+  const passes = args.mode === 'lead'
+    ? [{ variant: WORKERS_FOLDER, role: 'worker', skill: false, hooks: undefined, answers: undefined }, { role: 'lead' }]
+    : [{ role: args.mode }];
+  let failed = 0;
+  for (const one of passes) failed += await pass({ ...ctx, ...one });
+  process.exit(failed ? 1 : 0);
+}
+
+/** One pass over its cases into its variant's folder, resumed; it gives how many failed, and exits on what stops it. */
+async function pass(ctx) {
+  const { codex } = ctx;
+  const vdir = join(ctx.flow, ctx.variant);
+  mkdirNoFollow(join(vdir, 'traces'));
 
   // Resume: which (id, rep) pairs already have a row?
   const resultsPath = join(vdir, 'results.jsonl');
@@ -1175,11 +1269,11 @@ async function main() {
     }
     seen.set(k, c.id);
   }
-  // dial skill eval: a split id names a case in every condition.
-  const safeIds = new Set(cases.map(c => splitIdOf(pathSafeId(c.id))));
+  // dial skill eval: a split id names a case in every condition; a part's, its task.
+  const safeIds = new Set(cases.map(c => splitIdOf(pathSafeId(c.meta.task ? runId(c.meta.task, c.meta.agent, c.meta.condition) : c.id))));
   for (const k of ['train_ids', 'val_ids', 'test_ids'])
-    if (st[k] != null && !Array.isArray(st[k])) { eprint(`_state.json ${k} must be a list of ids`); process.exit(2); }
-  for (const sid of [...(st.train_ids ?? []), ...(st.val_ids ?? []), ...(st.test_ids ?? [])]) {
+    if (ctx.state[k] != null && !Array.isArray(ctx.state[k])) { eprint(`_state.json ${k} must be a list of ids`); process.exit(2); }
+  for (const sid of [...(ctx.state.train_ids ?? []), ...(ctx.state.val_ids ?? []), ...(ctx.state.test_ids ?? [])]) {
     const s = String(sid); // the adapter joins with String() on both sides - numeric ids are fine
     if (safeIds.has(s)) continue; // matches a loaded case - definitionally valid
     if (s !== pathSafeId(s)) {
@@ -1191,13 +1285,22 @@ async function main() {
     // Well-formed but absent is legitimate (a trimmed top-K subset run) - note it, don't fail.
     eprint(`note: split id '${s}' matches no loaded case (expected for a trimmed subset run)`);
   }
-  const refDir = join(args.flow, 'baseline', 'ref');
-  const tasks = [];
-  for (const c of cases) for (let rep = 0; rep < args.reps; rep++) {
+  const refDir = join(ctx.flow, 'baseline', 'ref');
+  const tasks = [], unanswered = [];
+  // dial skill eval: a lead's rep already told of as unanswered, by its error row.
+  const told = new Set(rowsIn(errorsPath).filter(row => row?.failure_class === 'worker_unanswered').map(row => `${row.prompt_id}\0${row.rep}`));
+  for (const c of cases) for (let rep = 0; rep < ctx.reps; rep++) {
     if (done.has(`${pathSafeId(c.id)}\0${rep}`)) continue;
-    tasks.push({ c, rep });
+    // dial skill eval: a lead runs on its workers' answers of the same rep, so it waits for all of them.
+    const workers = ctx.role === 'lead' ? answersOf(ctx, c, rep) : undefined;
+    if (workers === null) {
+      eprint(`  [${ctx.variant}] ${c.id} rep${rep}: a worker has no answer; not run`);
+      if (!told.has(`${pathSafeId(c.id)}\0${rep}`)) unanswered.push({ id: pathSafeId(c.id), rep });
+      continue;
+    }
+    tasks.push({ c, rep, workers });
   }
-  eprint(`[${args.variant}] ${tasks.length} of ${cases.length * args.reps} (id,rep) to run`);
+  eprint(`[${ctx.variant}] ${tasks.length} of ${cases.length * ctx.reps} (id,rep) to run`);
 
   let i = 0, ok = 0, fail = 0;
   // A hard crash (power loss, ENOSPC) can leave a torn final line with no
@@ -1210,8 +1313,12 @@ async function main() {
   for (const { id, rep } of died) // dial skill eval
     appendFileNoFollow(errorsPath, JSON.stringify({ prompt_id: id, rep, failure_class: 'runner_died', error: 'the runner ended while the case ran',
       model: AGENT_CONFIG.codexModel, ...codex.mark }) + '\n');
-  // dial skill eval: the cap is on the flow's total, so the guard starts from what every pass before this one spent.
-  ctx.guard = new SpendGuard(args.spendCapUsd, flowSpend(args.flow, codex));
+  // dial skill eval: a skipped lead is an invalid task row (design 5.3), its spend its workers'; with no row the summary
+  // would drop it and the invalid count would read low. It has one, however often it is rerun. A rerun runs it once its
+  // workers answer, as any failed case: on Codex, only under --rerun-failed.
+  for (const { id, rep } of unanswered)
+    appendFileNoFollow(errorsPath, JSON.stringify({ prompt_id: id, rep, failure_class: 'worker_unanswered', error: 'a worker has no answer',
+      model: null, ...codex?.mark }) + '\n');
   if (codex) await probeOnCodex(ctx, tasks, probesPath); // dial skill eval
   else ctx.probes = await probeConditions(ctx, tasks, probesPath); // dial skill eval
   let inFlight = 0, capped = false;
@@ -1227,14 +1334,14 @@ async function main() {
       if (!ctx.guard.mayStart(inFlight, reserve)) { if (!ctx.guard.mayStart(0, reserve)) capped = true; break; }
       if (codex && !codex.ledger.mayStart(turnsOf(tasks[i].c))) { codex.capped = true; break; }
       inFlight++;
-      const { c, rep } = tasks[i++];
+      const { c, rep, workers } = tasks[i++];
       const safeId = pathSafeId(c.id);
       const t0 = Date.now();
       let lastRun = null;    // survives into the catch - billed spend on a failed attempt
       let rowWritten = false; // set once the results row lands - the attempt is scored
-      const deadline = args.timeoutS > 0 ? t0 + args.timeoutS * 1000 : Infinity;
+      const deadline = ctx.timeoutS > 0 ? t0 + ctx.timeoutS * 1000 : Infinity;
       // dial skill eval: every agent attempt ends by here, so none outlives its case or holds the judge's share.
-      const agentDeadline = args.timeoutS > 0 ? t0 + agentTimeoutMs(args.timeoutS) : Infinity;
+      const agentDeadline = ctx.timeoutS > 0 ? t0 + agentTimeoutMs(ctx.timeoutS, judgeCallsOf(c)) : Infinity;
       let counted = 0; // dial skill eval: the dollars of this case the guard already holds
       let cut = 0; // dial skill eval: what its attempts cut before their result event are charged beyond their usage
       const appRetry = { count: 0 }, judgeRetry = { count: 0 };
@@ -1269,7 +1376,7 @@ async function main() {
             tAttempt = Date.now();
             // 0 leaves the agent unbounded, so a share already spent gives it 1 ms.
             const timeoutMs = agentDeadline === Infinity ? 0 : Math.max(1, agentDeadline - tAttempt);
-            return (codex ? runCodexCase(c, rep, ctx, timeoutMs) : runCase(c, ctx, timeoutMs)).catch(e => {
+            return (codex ? runCodexCase(c, rep, ctx, timeoutMs, workers) : runCase(c, ctx, timeoutMs, workers)).catch(e => {
               const cutAttempt = cutUsd(e ?? {});
               counted += ctx.guard.add({ model: e?.model, usage: e?.usage, cut_usd: cutAttempt });
               cut += cutAttempt;
@@ -1306,7 +1413,7 @@ async function main() {
           }
           // Frozen pairwise reference (never regenerated): baseline/ref/<id>.*
           let ref = null;
-          if (args.variant !== 'baseline') {
+          if (ctx.variant !== 'baseline') {
             const p = join(refDir, safeId);
             // A planted symlink throws (ELOOP) rather than feeding the judge
             // its target; the case then fails loudly instead of leaking.
@@ -1316,14 +1423,14 @@ async function main() {
             }
           }
           // dial skill eval: a case on Codex may have waited for another to end, so its judge's share begins once it is asked.
-          const judgeBy = codex && args.timeoutS > 0 ? Date.now() + args.timeoutS * 1000 - agentTimeoutMs(args.timeoutS) : deadline;
+          const judgeBy = codex && ctx.timeoutS > 0 ? Date.now() + ctx.timeoutS * 1000 - agentTimeoutMs(ctx.timeoutS, judgeCallsOf(c)) : deadline;
           // dial skill eval: what a judge's failed calls cost is in no row yet. On Claude they are held by the case's own reserve.
           const g = await withBackoff(() => gradeCase(c, run, ref, ctx), judgeRetry, judgeBy, JUDGE_TRIES,
-            () => !codex || ctx.guard.mayStart(0, JUDGE_RESERVE_USD + guardCost({ judge_model: JUDGE_MODEL, judge_usage: run.judge_usage })));
+            () => !codex || ctx.guard.mayStart(0, reserveOf(c) + guardCost({ judge_model: JUDGE_MODEL, judge_usage: run.judge_usage })));
           return { run, g, latency_s };
         // dial skill eval: a case on Codex that was let go of here would still be in the home when the next one is staged
         // in it. All it does is bounded by itself.
-        })(), codex ? 0 : args.timeoutS, `${c.id} rep${rep}`);
+        })(), codex ? 0 : ctx.timeoutS, `${c.id} rep${rep}`);
         // dial skill eval: Claude Code may update itself mid-pass, so a claude row names the version its own run started
         // with; a stand-in's keeps the pass's. A Codex row names the version its own rollout says.
         const meta = run.init?.claude_version ? { ...c.meta, claude_version: run.init.claude_version }
@@ -1348,6 +1455,10 @@ async function main() {
           grade: g.grade, explanation: g.explanation,
           ...(codex ? codexRow(run, g, codex) : {}), // dial skill eval
         };
+        // dial skill eval: what its lead's `harness show` prints, kept beside its trace, and before its row, so no worker is done
+        // without it; one that did not run clean has none.
+        if (ctx.role === 'worker' && row.status === 'ok')
+          writeFileNoFollow(join(vdir, 'traces', answerFile(safeId, rep)), run.clean(run.answer));
         appendFileNoFollow(resultsPath, JSON.stringify(row) + '\n');
         rowWritten = true; // past this point the attempt is scored - a later throw (trace write, ref freeze) must not also append an error row
         ctx.guard.add(row, counted); // dial skill eval
@@ -1356,7 +1467,7 @@ async function main() {
           writeFileNoFollow(join(vdir, 'traces', `${safeId}_rep${rep}.json`),
             JSON.stringify(run.transcript, null, 2));
         // For pairwise: on the baseline run, freeze the reference output once.
-        if (args.variant === 'baseline' && run.output != null
+        if (ctx.variant === 'baseline' && run.output != null
             && !REF_EXTS.some(ext => lexists(join(refDir, safeId) + ext))) {
           mkdirNoFollow(refDir);
           writeFileNoFollow(join(refDir, safeId),
@@ -1368,7 +1479,7 @@ async function main() {
         if (rowWritten) {
           // The attempt scored; only a post-row write (trace, ref) failed. An error
           // row here would double-count the billed usage under the budget rule.
-          eprint(`  [${args.variant}] ${c.id} rep${rep} scored, but a post-row write failed: ${e?.message || e}`);
+          eprint(`  [${ctx.variant}] ${c.id} rep${rep} scored, but a post-row write failed: ${e?.message || e}`);
           continue;
         }
         // Failed attempts are data too - but they must not occupy the (case, rep)
@@ -1376,7 +1487,7 @@ async function main() {
         const errorRow = errorRowOf(e);
         appendFileNoFollow(errorsPath, JSON.stringify(errorRow) + '\n');
         ctx.guard.add(errorRow, counted); // dial skill eval
-        eprint(`  [${args.variant}] ${c.id} rep${rep} FAILED: ${e?.message || e}`);
+        eprint(`  [${ctx.variant}] ${c.id} rep${rep} FAILED: ${e?.message || e}`);
       } finally {
         inFlight--; // dial skill eval: a reserve is released only once its spend is added
       }
@@ -1391,14 +1502,14 @@ async function main() {
     const done = ok + fail, total = tasks.length;
     const el = (Date.now() - t0) / 1000;
     const eta = done ? Math.round((el / done) * (total - done)) : null;
-    const line = `[${args.variant}] ${done}/${total} done (${ok} ok, ${fail} failed), `
+    const line = `[${ctx.variant}] ${done}/${total} done (${ok} ok, ${fail} failed), `
       + `${Math.round(el)}s elapsed` + (eta != null ? `, ~${eta}s left` : '');
     eprint(line);
     try { writeFileNoFollow(join(vdir, 'progress.txt'), line + '\n'); } catch {}
   };
   const tick = setInterval(progress, 30_000);
   workersStarted = true;
-  await Promise.all(Array.from({ length: Math.max(1, args.concurrency) }, worker));
+  await Promise.all(Array.from({ length: Math.max(1, ctx.concurrency) }, worker));
   clearInterval(tick); progress();
   if (codex?.stop) { sayStop(ctx); process.exit(codex.stop.exit); } // dial skill eval
   if (ctx.stop) { eprint(ACCOUNT_LIMIT); process.exit(3); } // dial skill eval
@@ -1406,8 +1517,8 @@ async function main() {
   if (codex?.capped) { eprint(execCapLine(ctx)); process.exit(4); } // dial skill eval
   if (codex?.unlisted) { eprint(`unlisted · ${codex.unlisted}: pass stopped`); process.exit(5); } // dial skill eval
   if (ctx.unlisted) { eprint('Claude Code changed mid-pass · rerun to probe again'); process.exit(5); } // dial skill eval
-  eprint(`[${args.variant}] done - ${ok} ok, ${fail} failed -> ${resultsPath}`);
-  process.exit(fail ? 1 : 0);
+  eprint(`[${ctx.variant}] done - ${ok} ok, ${fail} failed -> ${resultsPath}`);
+  return fail;
 }
 
 // Anything main() throws prints as one sanitized line, not a raw stack. Before
