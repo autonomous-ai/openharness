@@ -1004,8 +1004,32 @@ static int widest_digit(const ht_pro_font_t *f)
     return cell;
 }
 
-// The working clock: SemiBold 112 ink at y 120, a run a character (none for a space), each digit centred in a cell as
-// wide as the face's widest digit, the row's right edge at x 1720. Returns the first run's x.
+// A tabular clock in `f`, ink, from x at y: a run a character (none for a space), each digit centred in a cell as wide
+// as the face's widest digit. Returns the row's right edge.
+static int check_tabular(const ht_pro_font_t *f, const char *text, int x, int y)
+{
+    const int cell = widest_digit(f);
+    const ht_run_t *r[16];
+    const int n = runs_of(f, r, 16);
+    int k = 0;
+    for (const char *p = text; *p; p++) {
+        const char t[2] = {*p, 0};
+        const int w = ht_pro_width(f, t);
+        const bool digit = *p >= '0' && *p <= '9';
+        if (*p != ' ') {
+            CHECK(k < n);
+            CHECK(!strcmp(r[k]->text, t));
+            CHECK(r[k]->y == y && r[k]->fg == ht_rgb(INK));
+            CHECK(r[k]->x == (digit ? x + (cell - w) / 2 : x));
+            k++;
+        }
+        x += digit ? cell : w;
+    }
+    CHECK(k == n && n > 0);
+    return x;
+}
+
+// The working clock: SemiBold 112 ink at y 120, tabular, the row's right edge at x 1720. Returns the first run's x.
 static int check_clock(const char *text)
 {
     const int cell = widest_digit(&mx_sb_112);
@@ -1014,24 +1038,9 @@ static int check_clock(const char *text)
         const char t[2] = {*p, 0};
         total += *p >= '0' && *p <= '9' ? cell : ht_pro_width(&mx_sb_112, t);
     }
+    CHECK(check_tabular(&mx_sb_112, text, 1720 - total, 120) == 1720);
     const ht_run_t *r[16];
-    const int n = runs_of(&mx_sb_112, r, 16);
-    int x = 1720 - total, k = 0;
-    for (const char *p = text; *p; p++) {
-        const char t[2] = {*p, 0};
-        const int w = ht_pro_width(&mx_sb_112, t);
-        const bool digit = *p >= '0' && *p <= '9';
-        if (*p != ' ') {
-            CHECK(k < n);
-            CHECK(!strcmp(r[k]->text, t));
-            CHECK(r[k]->y == 120 && r[k]->fg == ht_rgb(INK));
-            CHECK(r[k]->x == (digit ? x + (cell - w) / 2 : x));
-            CHECK(r[k]->x + r[k]->w <= 1720);
-            k++;
-        }
-        x += digit ? cell : w;
-    }
-    CHECK(k == n && n > 0);
+    runs_of(&mx_sb_112, r, 16);
     return r[0]->x;
 }
 
@@ -1554,6 +1563,212 @@ static void test_page_redraw(void)
     CHECK(draw_page_at(NOW) == 1000);
 }
 
+// ---- Talk -----------------------------------------------------------------------------------------------------------
+
+#define VOICE 0x00FF2F
+#define BOX_FILL 0x061A0B
+#define BOX_BORDER 0x0E4A1C
+#define CARD 0x1C1E26
+#define RIM 0x3D3F47
+
+// Talk for `a`, through max_talk's own rules: started and begun, the mic opened at `mic`.
+static void listen_from(const pod_agent_t *a, uint32_t mic)
+{
+    memset(&talk, 0, sizeof talk);
+    CHECK(max_talk_start(&talk, a, false, mic - 50) == MAX_TALK_DO_BEGIN);
+    max_talk_begun(&talk, true, mic - 50);
+    const max_voice_t v = {.open = true};
+    max_talk_tick(&talk, &v, mic);
+    CHECK(talk.phase == MAX_TALK_LISTENING);
+}
+
+// One wave sample, speech heard.
+static void push(unsigned level, uint32_t now)
+{
+    const max_voice_t v = {.open = true, .heard = true, .level = level};
+    CHECK(max_talk_tick(&talk, &v, now) == MAX_TALK_DO_NOTHING);
+}
+
+// The Talk screen: no cells, the frame read from `talk` alone.
+static void talk_screen(void)
+{
+    memset(&sc, 0, sizeof sc);
+    sc.kind = MAX_SCREEN_TALK;
+    sc.model = &m;
+    sc.app_id = "orca";
+    sc.app_name = "Orca";
+    sc.talk = &talk;
+}
+
+// Bar k (0..39, the newest on the right): 12 px wide on a 17.5 px pitch from x 760, 16 + 46 x level tall, centred on
+// y 322, voice green, radius 3.
+static void check_bar(int k, unsigned level)
+{
+    const int h = 16 + 46 * (int)level;
+    const ht_run_t *r = find_rect(760 + k * 35 / 2, 322 - h / 2, 12, h);
+    if (!r) fprintf(stderr, "bar %d: no %d px rect\n", k, h);
+    CHECK(r != NULL && r->radius == 3 && r->fg == ht_rgb(VOICE));
+}
+
+// What every Talk frame holds: the rail, the pet in `scene` over x 0..420 with its feet on y 400, the name, the box, the
+// dot, the state word, the clock and the ✕.
+static void check_talk_frame(const char *engine, pod_scene_t scene, const char *name, const char *word, const char *clock)
+{
+    const ht_run_t *rail = find_rect(0, 0, 1920, 8);
+    CHECK(rail != NULL && rail->fg == ht_rgb(VOICE));
+
+    CHECK(runs_in(0, 8, 420, 480) >= (int)pod_pet_runs(engine, scene));
+    bool feet = false;
+    for (int y = 8; y < 480; y++)
+        for (int x = 0; x < 420; x++) {
+            if (at(x, y) == ht_rgb(0x000000)) continue;
+            CHECK(y < 402);
+            if (y >= 380) feet = true;
+        }
+    CHECK(feet);
+
+    const ht_run_t *n = text_at(&mx_sb_44, name, 420, 36);
+    CHECK(n != NULL && n->fg == ht_rgb(INK) && n->w <= 900);
+
+    const ht_run_t *border = find_rect(420, 176, 1350, 272), *fill = find_rect(422, 178, 1346, 268);
+    CHECK(border != NULL && border->radius == 28 && border->fg == ht_rgb(BOX_BORDER));
+    CHECK(fill != NULL && fill->radius == 26 && fill->fg == ht_rgb(BOX_FILL));
+    CHECK(index_of(border) < index_of(fill));
+    CHECK(at(420, 312) == ht_rgb(BOX_BORDER) && at(421, 312) == ht_rgb(BOX_BORDER) && at(422, 312) == ht_rgb(BOX_FILL));
+
+    const ht_run_t *dot = find_rect(460, 226, 20, 20);
+    CHECK(dot != NULL && dot->radius == 10 && dot->fg == ht_rgb(VOICE));
+    const ht_run_t *w = text_at(&mx_sb_36, word, 496, 214);
+    CHECK(w != NULL && w->fg == ht_rgb(VOICE));
+    check_tabular(&mx_sb_80, clock, 460, 290);
+
+    // The ✕: a 96 px disc, its 2 px rim, and two 4 px ink strokes crossing on its centre with round caps.
+    const ht_run_t *rim = find_rect(1800, 24, 96, 96), *card = find_rect(1802, 26, 92, 92);
+    CHECK(rim != NULL && rim->radius == 48 && rim->fg == ht_rgb(RIM));
+    CHECK(card != NULL && card->radius == 46 && card->fg == ht_rgb(CARD));
+    static const int a[][2] = {{1838, 62}, {1858, 82}}, b[][2] = {{1858, 62}, {1838, 82}};
+    check_stroke(a, 2, INK, NULL, 0);
+    check_stroke(b, 2, INK, NULL, 0);
+    // Between the arms, and past an end beyond its cap: the card.
+    CHECK(at(1848, 62) == ht_rgb(CARD) && at(1848, 82) == ht_rgb(CARD) && at(1838, 72) == ht_rgb(CARD));
+    CHECK(at(1835, 59) == ht_rgb(CARD));
+    CHECK(at(1801, 72) == ht_rgb(RIM) && at(1803, 72) == ht_rgb(CARD));
+}
+
+// The hits, CLOSE first: both carry the talk's agent, and nothing swipes.
+static void check_talk_hits(const char *id)
+{
+    CHECK(hits.n == 2);
+    const max_hit_t *c = &hits.hit[0], *t = &hits.hit[1];
+    CHECK(c->kind == MAX_HIT_CLOSE && c->x == 1784 && c->y == 0 && c->w == 136 && c->h == 144 && !strcmp(c->agent, id));
+    CHECK(t->kind == MAX_HIT_SEND && t->x == 0 && t->y == 0 && t->w == 1920 && t->h == 480 && !strcmp(t->agent, id));
+    CHECK(max_view_hit(&hits, 1850, 50)->kind == MAX_HIT_CLOSE);
+    CHECK(max_view_hit(&hits, 900, 300)->kind == MAX_HIT_SEND);
+    CHECK(max_view_hit(&hits, 1850, 200)->kind == MAX_HIT_SEND);
+    CHECK(hits.band_x0 == 0 && hits.band_x1 == 0);
+}
+
+static void test_talk_listening(void)
+{
+    fresh();
+    const pod_agent_t *a = agent(0, "auth-refactor", "claude", POD_WORKING);
+    const uint32_t mic = NOW - 7000;
+    listen_from(a, mic);
+    for (unsigned l = 0; l <= 4; l++) push(l, mic + 100 * (l + 1));
+    talk_screen();
+    const uint32_t next = draw_page_at(NOW);
+
+    check_talk_frame("claude", POD_SCENE_LISTEN, "auth-refactor", "Listening", "0:07");
+    for (int k = 0; k < 40; k++) check_bar(k, k >= 35 ? (unsigned)(k - 35) : 0);
+    const ht_run_t *send = text_at(&mx_sb_34, "Tap to send", 1500, 290);
+    CHECK(send != NULL && send->fg == ht_rgb(VOICE) && send->x + send->w <= 1770);
+    check_talk_hits("auth-refactor");
+    CHECK(next >= 1 && next <= 100);
+    // With no pet, the wave alone: 100 ms.
+    pod_copy_str(talk.engine, sizeof talk.engine, "cursor");
+    CHECK(draw_page_at(NOW) == 100);
+}
+
+static void test_talk_sending(void)
+{
+    fresh();
+    const pod_agent_t *a = agent(0, "auth-refactor", "claude", POD_WORKING);
+    const uint32_t mic = NOW - 20000;
+    listen_from(a, mic);
+    for (unsigned l = 0; l <= 4; l++) push(l, mic + 100 * (l + 1));
+    CHECK(max_talk_tap(&talk, false, false, mic + 7400) == MAX_TALK_DO_SEND);
+    talk_screen();
+    const uint32_t next = draw_page_at(NOW);
+
+    check_talk_frame("claude", POD_SCENE_SEND, "auth-refactor", "Sending", "0:07");
+    CHECK(text_run(&mx_sb_36, "Listening") == NULL);
+    for (int k = 0; k < 40; k++) check_bar(k, 0);
+    CHECK(text_run(&mx_sb_34, "Tap to send") == NULL);
+    check_talk_hits("auth-refactor");
+    // Only the pet's frames move: Claude's SEND beat, and nothing for an engine with no pet (Cursor's logo is still).
+    CHECK(next == pod_pet_next_beat_ms("claude", POD_SCENE_SEND, NOW, 0));
+    pod_copy_str(talk.engine, sizeof talk.engine, "cursor");
+    CHECK(pod_pet_ink_h("cursor", POD_SCENE_SEND, 150, 16) == 0);
+    CHECK(draw_page_at(NOW) > 100);
+}
+
+// Before the mic opens, Talk draws as listening: the clock at 0:00 and a flat wave.
+static void test_talk_starting(void)
+{
+    fresh();
+    const pod_agent_t *a = agent(0, "auth-refactor", "claude", POD_WORKING);
+    memset(&talk, 0, sizeof talk);
+    CHECK(max_talk_start(&talk, a, false, NOW) == MAX_TALK_DO_BEGIN);
+    max_talk_begun(&talk, true, NOW);
+    CHECK(talk.phase == MAX_TALK_STARTING);
+    talk_screen();
+    const uint32_t next = draw_page_at(NOW + 400);
+    check_talk_frame("claude", POD_SCENE_LISTEN, "auth-refactor", "Listening", "0:00");
+    for (int k = 0; k < 40; k++) check_bar(k, 0);
+    CHECK(text_at(&mx_sb_34, "Tap to send", 1500, 290) != NULL);
+    check_talk_hits("auth-refactor");
+    CHECK(next >= 1 && next <= 100);
+}
+
+// The agent left the list mid-talk: Talk draws the name copied at the start.
+static void test_talk_agent_gone(void)
+{
+    fresh();
+    pod_agent_t *a = agent(0, "fix-login", "codex", POD_WORKING);
+    pod_copy_str(a->name, sizeof a->name, "Fix the login");
+    listen_from(a, NOW - 3000);
+    fresh();
+    talk_screen();
+    CHECK(sc.cells == 0 && sc.cell[0] == NULL && m.agent_count == 0);
+    draw_page_at(NOW);
+    check_talk_frame("codex", POD_SCENE_LISTEN, "Fix the login", "Listening", "0:03");
+    check_talk_hits("fix-login");
+}
+
+static void test_talk_cap_clock(void)
+{
+    fresh();
+    listen_from(agent(0, "a", "claude", POD_WORKING), NOW - 700000);
+    talk_screen();
+    draw_page_at(NOW);
+    check_talk_frame("claude", POD_SCENE_LISTEN, "a", "Listening", "10:00");
+}
+
+// Review Focus 5: 40 bars at level 4, Codex's tall pet and the clock at 10:00 keep within the scene's runs.
+static void test_talk_run_budget(void)
+{
+    fresh();
+    CHECK(pod_pet_ink_h("codex", POD_SCENE_LISTEN, 150, 16) > 0);
+    const uint32_t mic = NOW - 700000;
+    listen_from(agent(0, "a", "codex", POD_WORKING), mic);
+    for (int i = 0; i < 40; i++) push(4, mic + 100 * (uint32_t)(i + 1));
+    talk_screen();
+    check_budget();
+    draw_page_at(NOW);
+    for (int k = 0; k < 40; k++) check_bar(k, 4);
+    check_tabular(&mx_sb_80, "10:00", 460, 290);
+}
+
 // A hit holds its own copy of the id; its box is half open.
 static void test_hit(void)
 {
@@ -1606,6 +1821,12 @@ int main(void)
     test_page_long_texts();
     test_page_run_budget();
     test_page_redraw();
+    test_talk_listening();
+    test_talk_sending();
+    test_talk_starting();
+    test_talk_agent_gone();
+    test_talk_cap_clock();
+    test_talk_run_budget();
     printf("test_max_view: %d checks passed\n", checks);
     return 0;
 }
