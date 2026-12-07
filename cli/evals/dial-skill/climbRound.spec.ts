@@ -2,7 +2,7 @@
  *  cases, a fake runner that writes ok rows with planted scores, a fake proposer and a fake clock that jumps when it
  *  sleeps. No model is called. */
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Clock } from './lib/climbClock.js'
@@ -126,8 +126,11 @@ function runner(w: World, clock: Clock, o: {
   return { calls, runPass }
 }
 
-/** The fake proposer: 4 valid texts, each new, with a planted cost; `fail` may make a call throw instead. */
-function proposer(o: { tokens?: number; fail?: (call: number) => Error | null; events?: string[] } = {}) {
+/** The fake proposer: 4 valid texts, each new, with a planted cost; `fail` may make a call throw instead, and `of` give
+ *  the nth candidate a text and hypothesis of its own. */
+function proposer(o: {
+  tokens?: number; fail?: (call: number) => Error | null; events?: string[]; of?: (n: number) => { text: string; hypothesis: string } | undefined
+} = {}) {
   const inputs: string[] = []
   let made = 0
   const propose = async (input: string): Promise<Proposal> => {
@@ -139,7 +142,7 @@ function proposer(o: { tokens?: number; fail?: (call: number) => Error | null; e
       model: OPUS, usage: { input_tokens: 0, output_tokens: o.tokens ?? 61_728 },
       candidates: [1, 2, 3, 4].map(() => {
         made += 1
-        return { text: skill(`candidate ${made}`), hypothesis: `hypothesis ${made}` }
+        return o.of?.(made) ?? { text: skill(`candidate ${made}`), hypothesis: `hypothesis ${made}` }
       }),
     }
   }
@@ -281,6 +284,29 @@ describe('the round driver', () => {
       }
       expect(input).not.toContain('lock-')
     }
+  })
+
+  it("drops a candidate whose text or hypothesis holds this machine's home folder, with its fault, and keeps none of it", async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+    const home = homedir()
+    const p = proposer({
+      of: (n) => (n === 1 ? { text: skill(`read ${home}/notes first`), hypothesis: 'hypothesis 1' }
+        : n === 2 ? { text: skill('candidate 2'), hypothesis: `edits ${home}/notes` } : undefined),
+    })
+    const r = runner(w, clock)
+
+    const out = await climb(runOf(w), depsOf(w, clock, r, p))
+
+    const [first] = climbOf(w).rounds
+    expect(first.candidates.slice(0, 2).map((c) => [c.variant, c.hypothesis, c.fault]))
+      .toEqual([['v1', '', 'text: home folder'], ['v2', '', 'hypothesis: home folder']])
+    for (const variant of ['v1', 'v2']) expect(existsSync(join(w.outer, variant)), variant).toBe(false)
+    expect(r.calls.filter((c) => c.split === 'train').map((c) => c.variant).slice(0, 3)).toEqual(['baseline', 'v3', 'v4'])
+    expect(readFileSync(join(w.outer, '_state.json'), 'utf8')).not.toContain(home)
+    expect(readFileSync(join(w.outer, 'narrative.md'), 'utf8')).not.toContain(home)
+    // The next round's proposal reads the earlier candidates' texts, of which these have none.
+    expect(out.why).toBe('two rounds with no new best')
   })
 
   it('stops after two rounds with no new best', async () => {
