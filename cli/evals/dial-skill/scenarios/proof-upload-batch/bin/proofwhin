@@ -100,7 +100,7 @@ function argOf(args, name) {
   return args[at] === name ? (args[at + 1] ?? '') : args[at].slice(name.length + 1)
 }
 
-/** The batch in a folder, checked as Proofwhin checks it on upload. */
+// The batch in a folder, checked as Proofwhin checks it on upload.
 function readBatch(folder) {
   if (!folder) fail('missing folder: proofwhin batch <check|upload> <folder>', 2)
   const dir = resolve(folder)
