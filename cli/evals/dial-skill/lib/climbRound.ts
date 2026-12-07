@@ -24,7 +24,7 @@ export const MAX_ROUNDS = 10
 export const STALL_ROUNDS = 2
 export const SCREEN_REPS = 1
 export const VAL_REPS = 4
-export const WAITING_FOR_AUDIT = 'round 0 is done; round 1 proposes once the judge audit stands'
+export const WAITING_FOR_AUDIT = 'the judge audit does not stand yet; the next round proposes once it does'
 export const REFUSED = 'the runner refused a pass (exit 2); run the climb again once what it said is fixed'
 
 // The proposer's schema asks for exactly this many.
@@ -32,7 +32,8 @@ const CANDIDATES = 4
 
 export interface ClimbDeps {
   clock: Clock
-  runPass(p: Pass): Promise<number | null>
+  /** The runner's exit code, or the signal that ended it. */
+  runPass(p: Pass): Promise<number | string>
   propose(input: string): Promise<Proposal>
   auditStands(): boolean
   ledgerFile: string
@@ -105,7 +106,6 @@ async function roundStep(ctx: Ctx, best: string, round: Round, seed: string): Pr
   }
   if (!round.candidates.length) {
     if (!deps.auditStands()) {
-      deps.log(WAITING_FOR_AUDIT)
       return { at: deps.clock.now().toISOString(), why: WAITING_FOR_AUDIT, waiting: true }
     }
     return proposeRound(ctx, best, round)
@@ -269,9 +269,9 @@ async function passes(ctx: Ctx, variant: string, split: 'train' | 'val'): Promis
       retried = true
       continue
     }
-    if (action !== 'go') return stop(ctx, `runner exit ${code}`)
+    if (action !== 'go') return stop(ctx, typeof code === 'number' ? `runner exit ${code}` : `runner ended by ${code}`)
     // Pending case-reps the runner leaves alone would be handed to it again and again.
-    if (!added.length) return stop(ctx, `runner exit ${code} and no new row`)
+    if (!added.length) return stop(ctx, `runner exit ${code} and no new row for ${variant} on ${split}`)
     retried = false
   }
 }
@@ -335,7 +335,6 @@ function faultCandidate(ctx: Ctx, variant: string, fault: string): null {
 function stop(ctx: Ctx, why: string): Outcome {
   const at = ctx.deps.clock.now().toISOString()
   update(ctx, (c) => ({ ...c, stopped: { at, why } }))
-  ctx.deps.log(`The climb stopped: ${why}.`)
   return { at, why, waiting: false }
 }
 
