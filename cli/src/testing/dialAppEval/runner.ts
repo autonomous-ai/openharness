@@ -103,7 +103,7 @@ export function gapRun(scenario: Scenario, platform: Platform, device: Device, r
 }
 
 /** A probe is caught by a result below 1 that says what was seen; its id is its results' check up to the part. */
-export function uncaughtProbes(run: Omit<ScenarioRun, 'device' | 'simFaults'>): string[] {
+export function uncaughtProbes(run: Pick<ScenarioRun, 'probes'>): string[] {
   const ids = new Map<string, boolean>()
   for (const r of run.probes) {
     const id = r.check.split('.')[0]!

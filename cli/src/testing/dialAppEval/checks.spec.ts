@@ -543,7 +543,7 @@ describe('refused', () => {
     const ghost: Check = { ...refused, session: 'ghost' }
     const results = run(ghost, s, seen(s, [500], { faces: [face(400, A)], frames: [error(600), frame(650, { t: 'voice.transcript', text: 'Eval hello' })],
       deliveries: [to(700, 'a')] }))
-    expect(uncaughtProbes({ scenario: 'S1', platform: 'darwin', results: [], probes: results, wrongSends: [], gaps: [] })).toEqual([])
+    expect(uncaughtProbes({ probes: results })).toEqual([])
     for (const line of results.flatMap((r) => r.evidence)) expect(line).not.toMatch(/Eval/)
     // A driver that saw nothing says nothing.
     expect(run(refused, s, seen(s, [500])).flatMap((r) => r.evidence)).toEqual([])
@@ -923,7 +923,7 @@ describe('editors', () => {
       ...run({ id: 'apart', kind: 'ring', dim: 'D1', page: 'vscode', expect: ['va'], apart: ['z'], after: 'go' }, s, blind),
     ]
     expect(probes.flatMap((r) => r.evidence)).toEqual([])
-    expect(uncaughtProbes({ scenario: 'S1', platform: 'darwin', results: [], probes, wrongSends: [], gaps: [] })).toEqual(['open', 'apart'])
+    expect(uncaughtProbes({ probes })).toEqual(['open', 'apart'])
   })
 
   it("an editor's session apart is counted on its own app's page: under Terminal, or on its ring's own page, it is not", () => {
