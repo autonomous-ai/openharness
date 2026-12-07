@@ -4,7 +4,7 @@
  * one does.
  */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -98,13 +98,15 @@ describe('buildProSim reasons, in order', () => {
     expect(f.builds()).toBe(0)
   })
 
-  it('looks for cJSON under ~/esp/esp-idf-5.5.4 when IDF_PATH is not set, and builds with it', async () => {
+  it('looks for cJSON under the account\'s home esp/esp-idf-5.5.4 when IDF_PATH is not set, whatever HOME says', async () => {
     const home = folder()
     const cjson = join(home, 'esp', 'esp-idf-5.5.4', 'components', 'json', 'cJSON')
     write(join(cjson, 'cJSON.c'), 'int cjson;\n')
     write(join(cjson, 'cJSON.h'), '#define CJSON\n')
     const fw = firmware()
-    const f = fake({ env: { HOME: home, PRO_SIM_FIRMWARE: fw } })
+    // vitest's setup points HOME at a temp folder, as here: the account's home is not where HOME says.
+    const f = fake({ env: { HOME: folder(), PRO_SIM_FIRMWARE: fw } })
+    f.deps.home = home
     expect(await buildProSim(f.deps)).toHaveProperty('bin')
     const build = f.calls.find(([cmd]) => cmd === 'env')
     expect(build?.[1].slice(0, 4)).toEqual([`IDF_PATH=${join(home, 'esp', 'esp-idf-5.5.4')}`, 'bash', SCRIPT, fw])
@@ -229,5 +231,9 @@ describe('proSimDeps', () => {
     }) } as unknown as Parameters<typeof proSimDeps>[0])
     expect(await fail(3).run('cc', [])).toEqual({ code: 3, stdout: '', stderr: 'why' })
     expect((await fail('ENOENT').run('cc', [])).code).not.toBe(0)
+  })
+
+  it('gives the account\'s home from its passwd entry, not HOME', () => {
+    expect(proSimDeps({ execFile: vi.fn() } as unknown as Parameters<typeof proSimDeps>[0]).home).toBe(userInfo().homedir)
   })
 })
