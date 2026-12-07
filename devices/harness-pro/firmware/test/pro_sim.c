@@ -493,7 +493,10 @@ static void answer_end(void)
     free(g_out_buf);
 }
 
-// {"tx": [...], "next": ms, "drawn": bool, "fault": null}, then the next answer starts empty.
+static void put_screen(void);
+
+// {"tx": [...], "next": ms, "drawn": bool, "screen": {...} when drawn, "fault": null}, then the next answer starts
+// empty. The screen goes with the answer that drew it: asked for after, it would show what later commands changed.
 static void answer(void)
 {
     answer_begin();
@@ -505,7 +508,12 @@ static void answer(void)
     }
     int64_t next = g_hello_at < g_tick_at ? g_hello_at : g_tick_at;
     if (g_render_at < next) next = g_render_at;
-    fprintf(g_out, "],\"next\":%lld,\"drawn\":%s,\"fault\":null}", (long long)next, g_drawn ? "true" : "false");
+    fprintf(g_out, "],\"next\":%lld,\"drawn\":%s", (long long)next, g_drawn ? "true" : "false");
+    if (g_drawn) {
+        fputs(",\"screen\":", g_out);
+        put_screen();
+    }
+    fputs(",\"fault\":null}", g_out);
     answer_end();
     g_tx.n = 0;
     g_drawn = false;
@@ -541,11 +549,10 @@ static void put_action(pod_action_t a)
     else fprintf(g_out, "\"action_%d\"", (int)a);   // a newer firmware's: the table above wants it
 }
 
-static void screen(void)
+static void put_screen(void)
 {
     const pod_ui_t *u = pro_app_test_pod();
     const pod_model_t *m = &u->model;
-    answer_begin();
     fputs("{\"stack\":[", g_out);
     for (int i = 0; i < u->nav.depth; i++) {
         const pod_frame_t *f = &u->nav.stack[i];
@@ -609,6 +616,12 @@ static void screen(void)
         fputc('}', g_out);
     }
     fputs("]}", g_out);
+}
+
+static void screen(void)
+{
+    answer_begin();
+    put_screen();
     answer_end();
 }
 

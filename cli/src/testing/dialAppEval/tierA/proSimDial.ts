@@ -54,7 +54,7 @@ const tapOn = (hit: ProScreen['hits'][number]): readonly Point[] => {
 const ROOM: ReadonlySet<ProView> = new Set(['agent', 'recap', 'talk'])
 
 type Answer = Record<string, unknown>
-/** The sim's `screen` answer: ProScreen with the card's rows whole. */
+/** The sim's screen, as `screen` answers it and each answer that drew carries it: ProScreen with the card's rows whole. */
 type SimScreen = Omit<ProScreen, 'card'> & { card: { up: boolean; rows: Array<{ id: string }> } }
 interface Waiting { step: string; answered(answer: Answer): void; failed(error: Error): void }
 interface Link { onData(chunk: Buffer): void; onClosed(why: string): void; open: boolean }
@@ -282,8 +282,8 @@ export class ProSimDial implements TierADial {
   }
 
   private readonly landed = (answer: Answer): void => {
-    // Asked first, so the face is the screen this answer drew, before the daemon answers what it was sent.
-    if (answer.drawn === true) this.ask({ screen: true }, 'screen', (screen) => this.look(screen as unknown as SimScreen)).catch(unawaited)
+    // The screen this answer drew, which it carries (pro_sim.c `answer`), recorded before the daemon hears what it sent.
+    if (answer.drawn === true) this.look(answer.screen as SimScreen)
     for (const frame of answer.tx as string[]) this.wrote(Buffer.from(frame, 'base64'))
     clearTimeout(this.wake)
     const next = answer.next as number | null
