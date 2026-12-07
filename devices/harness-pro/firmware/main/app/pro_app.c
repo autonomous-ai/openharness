@@ -333,7 +333,12 @@ void pro_app_link(bool up, const char *machine)
         // so a pick waiting for the last computer's ring ends here.
         if (was) settle(pod_ui_apps(&s_pod, NULL, 0, "", ms()));
         const pod_out_t fx = pod_ui_link(&s_pod, true);
-        if (was) s_pod.sweep.restart = true;   // another computer: look the library up again
+        // Another computer: look the library up again, from a fresh walk. The last computer's half-walked one would keep
+        // its page marks (its agents past this one's first page) and hold the request back for the 1 s retry.
+        if (was) {
+            pod_ui_sweep_abort(&s_pod);
+            s_pod.sweep.restart = true;
+        }
         settle(fx);
         if (s_updated[0]) show_updated();   // the first screen the new image shows with a cable (owner, 2026-10-11): "Updated to X.Y.Z", 3 s
     }
@@ -460,6 +465,12 @@ void pro_app_library(const pro_library_row_t *rows, int count, int offset, int t
         }
     } else {
         fx = pod_ui_library_rows(&s_pod, lib, count, now);   // a page someone else asked for: status and roster only
+    }
+    // A row the model now holds as out of its turn ends the turn here too: its turn.done may have been lost while
+    // unplugged inside the relink's hold, which keeps s_busy, and the next turn.started must start a new clock (R1).
+    for (int i = 0; i < count; i++) {
+        const pod_agent_t *pa = id_ok(lib[i].id) ? pod_model_find(&s_pod.model, lib[i].id) : NULL;
+        if (pa && pa->state != POD_WORKING && pa->state != POD_ASKING) set_remove(s_busy, lib[i].id);
     }
     settle(fx);
     leave();
@@ -815,10 +826,13 @@ static void voice_begin_effect(const char *agent, const char *row)
     s_begin_pending = false;   // the begin ran: from here a voice that is not open is none
     if (why || !pro_voice_start_pending()) {
         // A start that was refused must not leave Talk up (a card's Reply: back on its page), and says why for a moment.
+        // A link that is down says so on Home, the unlinked hint, as the round dial's does: no pill over it.
         const uint32_t now = ms();
         pod_ui_talk_over(&s_pod, now);
-        pod_ui_notice(&s_pod, why ? why : !s_linked ? "Not connected" : was_open ? "Still sending the last message" : "Can't talk right now", now);
-        if (see_it) s_pod.notice_until = now + POD_SEE_IT_MS;
+        if (s_linked) {
+            pod_ui_notice(&s_pod, why ? why : was_open ? "Still sending the last message" : "Can't talk right now", now);
+            if (see_it) s_pod.notice_until = now + POD_SEE_IT_MS;
+        }
         change();
     }
     pro_app_unlock();

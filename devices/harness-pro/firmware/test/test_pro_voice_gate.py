@@ -565,6 +565,23 @@ static void discard_mid_begin(void) {
     sender_done();
     CHECK(!pro_voice_open() && REC.starts == 1 && wire_is("begin"));
 }
+// After a clip that went and was answered, the recorder still says its microphone opened: a begin still being assembled
+// reads as pending at each of its steps, and after it returns until the new clip's microphone opens.
+static void pending_now(void) { CHECK(pro_voice_start_pending()); }
+static void pending_mid_begin(void) {
+    for (int step = 2; step <= 4; step++) {
+        situation(); to_agent(0);
+        press(); mic_opens(); tap(POD_A_TALK, 0); sender_done();
+        pro_app_voice_result(PRO_VOICE_OK, "a1");
+        CHECK(REC.mic_tried);
+        STEP_AT = step; STEP_DO = pending_now;
+        pro_voice_begin("a1", NULL);
+        STEP_AT = 0;
+        CHECK(pro_voice_open() && pro_voice_start_pending());
+        mic_opens();
+        CHECK(!pro_voice_start_pending());
+    }
+}
 
 // ---- a Needs you card's Reply: the row's act "v" says a voice takes it (#4725) ---------------------------------------
 // Needs on, and c1 for `agent` (Reply alone), whose page took the screen over Home by itself; its dead time over.
@@ -611,8 +628,9 @@ static void reply_gate(void) {
         reply();
         CHECK(recording_for(started[i]) && !strcmp(REC.reply, "c1") && pod_ui_replying(&U) && !U.notice_on);
     }
-    // Refused only for the link, an update and the computer: back on the page, the reason in the pill.
-    static const char *const why[] = {"Not connected", "Updating", "This computer is offline.", "Link this computer in Harness."};
+    // Refused only for the link, an update and the computer: back on the page, the reason in the pill. The link's has no
+    // pill: the unlinked Home says so, as the round dial's does.
+    static const char *const why[] = {NULL, "Updating", "This computer is offline.", "Link this computer in Harness."};
     for (unsigned i = 0; i < 4; i++) {
         situation();
         card_for("a2");
@@ -624,7 +642,7 @@ static void reply_gate(void) {
         if (i == 3) machines("needs-link", "online");
         reply();
         CHECK(!REC.active && REC.starts == 0 && !pro_voice_open() && on_page());
-        CHECK(U.notice_on && !strcmp(U.notice, why[i]));
+        CHECK(why[i] ? U.notice_on && !strcmp(U.notice, why[i]) : !U.notice_on);
     }
 }
 // Review Focus 2: the tick's R11 and orphan checks know Talk. Neither ends a card's Reply while its voice is out,
@@ -655,6 +673,22 @@ static void reply_link_drop(void) {
     pro_app_link(false, NULL);
     pro_app_tick();
     CHECK(!pro_voice_open() && REC.aborts_quiet == 1 && CAB.cancels == 0 && !pod_ui_card_up(&U) && !pod_ui_replying(&U));
+}
+// The link dropping while the recorder starts (the cable_link task against the touch task's begin) ends Talk and a Reply
+// with no pill: the unlinked Home says so, as the round dial's does.
+static void drop_link(void) { pro_app_link(false, NULL); }
+static void link_drop_mid_start_no_pill(void) {
+    situation(); to_agent(0);
+    pro_test_in_start = drop_link;
+    press();
+    pro_test_in_start = NULL;
+    CHECK(!pro_voice_open() && !REC.recording && !pod_ui_talking(&U) && !U.notice_on);
+    situation();
+    card_for("a2");
+    pro_test_in_start = drop_link;
+    reply();
+    pro_test_in_start = NULL;
+    CHECK(!pro_voice_open() && !REC.recording && !pod_ui_replying(&U) && !pod_ui_card_up(&U) && !U.notice_on);
 }
 // A welcome without needs closes the card under a Reply's recording: the voice is discarded at the next tick (the
 // daemon hears one voice.abort), and the tick after ends the Reply.
@@ -753,7 +787,8 @@ int main(int argc, char **argv) {
         {"voice_link_drop_while_waiting", voice_link_drop_while_waiting}, {"talk_over_in_tick", talk_over_in_tick},
         {"begin_is_atomic_to_the_tick", begin_is_atomic_to_the_tick},
         {"link_lost_mid_start_leaves_no_stream", link_lost_mid_start_leaves_no_stream},
-        {"discard_mid_begin", discard_mid_begin},
+        {"link_drop_mid_start_no_pill", link_drop_mid_start_no_pill},
+        {"discard_mid_begin", discard_mid_begin}, {"pending_mid_begin", pending_mid_begin},
         {"reply_gate", reply_gate}, {"reply_survives_tick", reply_survives_tick}, {"reply_link_drop", reply_link_drop},
         {"reply_needs_off", reply_needs_off},
         {"reply_reached", reply_reached}, {"reply_unheard", reply_unheard}, {"reply_error", reply_error},

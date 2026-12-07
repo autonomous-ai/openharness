@@ -1633,6 +1633,67 @@ static void pro_app_test_relink(void) {
     CHECK(LOCK_DEPTH == 0);
 }
 
+// The same computer back inside the hold, and the turn's turn.done was lost while unplugged: the library page that says it
+// finished ends the turn for pro_app too. A late verb does not bring Working back, and the next turn's clock starts at 0.
+static void pro_app_test_relink_ends_lost_turn(void) {
+    setup();
+    now = 2000;
+    pro_app_turn("a2", "started", "Thinking", 0);
+    now = 756000;
+    pro_app_turn("a2", "activity", "Reading", 754);
+    pro_app_relink();
+    pro_app_tick();
+    static const pro_library_row_t page[1] = {{"a2", "Bravo", "codex", "mac", "finished", 5}};
+    pro_app_library(page, 1, 0, 1);
+    CHECK(!pod_ui_sweeping(&U) && agent("a2")->state == POD_DONE);
+    pro_app_turn("a2", "verb", "Late...", -1);
+    CHECK(agent("a2")->state == POD_DONE);
+    now = 760000;
+    pro_app_turn("a2", "started", "Thinking", 0);
+    CHECK(agent("a2")->state == POD_WORKING && agent("a2")->since_ms == 760000 && agent("a2")->elapsed_s == 0);
+}
+
+// A page no sweep asked for, by the same rule: one that says the turn runs keeps its clock and sentence, and the heartbeat
+// after it refreshes only the word; one that says it finished ends it, so a late read is dropped and the next clock is new.
+static void pro_app_test_library_rows_and_the_turn(void) {
+    setup();
+    now = 2000;
+    pro_app_turn("a2", "started", "Thinking", 0);
+    now = 9000;
+    pro_app_turn("a2", "activity", "Reading", 7);
+    static const pro_library_row_t working[1] = {{"a2", "Bravo", "codex", "mac", "working", 1}};
+    pro_app_library(working, 1, 0, 1);
+    CHECK(!pod_ui_sweeping(&U) && agent("a2")->state == POD_WORKING);
+    pro_app_turn("a2", "started", "Pondering", 0);
+    CHECK(agent("a2")->since_ms == 2000 && agent("a2")->elapsed_s == 7 && !strcmp(agent("a2")->activity, "Reading"));
+    static const pro_library_row_t finished[1] = {{"a2", "Bravo", "codex", "mac", "finished", 1}};
+    pro_app_library(finished, 1, 0, 1);
+    pro_app_turn("a2", "activity", "Late", 9);
+    CHECK(agent("a2")->state == POD_DONE && strcmp(agent("a2")->activity, "Late"));
+    now = 12000;
+    pro_app_turn("a2", "started", "Again", 0);
+    CHECK(agent("a2")->state == POD_WORKING && agent("a2")->since_ms == 12000 && agent("a2")->elapsed_s == 0);
+}
+
+// Another computer's welcome while the last one's sweep is half walked: the walk starts over for the new computer at the
+// next tick, and its first page alone says which library agents stay (none of the last computer's).
+static void pro_app_test_other_computer_mid_sweep(void) {
+    setup();
+    library_pages();
+    now = 1000;
+    pro_app_tick();
+    pro_app_library(LP0, 6, 0, 8);                            // the last computer's page 0; its next page is asked for
+    CHECK(pod_ui_sweeping(&U) && LIB.n == 2 && LIB.offset[1] == 6 && agent("c1") != NULL);
+    now = 1100;
+    pro_app_link(true, "box");                                // the other computer's welcome on the live link
+    pro_app_tick();                                            // asked at once, not after the 1 s retry
+    CHECK(pod_ui_sweeping(&U) && LIB.n == 3 && LIB.offset[2] == 0);
+    static const pro_library_row_t page[1] = {{"d1", "Foxtrot", "claude", "Box", "idle", 30}};
+    pro_app_library(page, 1, 0, 1);
+    CHECK(!pod_ui_sweeping(&U) && agent("d1") != NULL);
+    CHECK(agent("b1") == NULL && agent("b2") == NULL && agent("c1") == NULL && agent("c2") == NULL);
+}
+
 static void pro_app_test_sweep_retries(void) {
     setup();
     library_pages();
@@ -3096,7 +3157,10 @@ int main(int argc, char **argv) {
         {"follow_other_tab_agent_only_in_the_new_roster", follow_other_tab_agent_only_in_the_new_roster},
         {"follow_after_the_switch", follow_after_the_switch}, {"offline_member_through_the_glue", offline_member_through_the_glue},
         {"recap_drag_scrolls_the_host", recap_drag_scrolls_the_host}, {"pets_recap_and_agent_drag_scrolls_the_host", pets_recap_and_agent_drag_scrolls_the_host}, {"tab_drag_does_not_scroll_the_host", tab_drag_does_not_scroll_the_host},
-        {"pro_app_test_link_drop", pro_app_test_link_drop}, {"pro_app_test_relink", pro_app_test_relink}, {"pro_app_test_step_after_done", pro_app_test_step_after_done},
+        {"pro_app_test_link_drop", pro_app_test_link_drop}, {"pro_app_test_relink", pro_app_test_relink},
+        {"pro_app_test_relink_ends_lost_turn", pro_app_test_relink_ends_lost_turn},
+        {"pro_app_test_library_rows_and_the_turn", pro_app_test_library_rows_and_the_turn},
+        {"pro_app_test_other_computer_mid_sweep", pro_app_test_other_computer_mid_sweep}, {"pro_app_test_step_after_done", pro_app_test_step_after_done},
         {"pro_app_test_new_turn_only", pro_app_test_new_turn_only}, {"pro_app_test_verb_activity_cadence", pro_app_test_verb_activity_cadence},
         {"pro_app_test_turn_gates", pro_app_test_turn_gates}, {"pro_app_test_summary_and_question", pro_app_test_summary_and_question},
         {"pro_app_test_sweep_retries", pro_app_test_sweep_retries}, {"pro_app_test_voice_gate", pro_app_test_voice_gate},
