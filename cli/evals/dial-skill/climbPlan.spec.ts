@@ -111,6 +111,7 @@ describe('the runner\'s exit', () => {
     expect(exitAction(1)).toBe('go')
     expect(exitAction(3)).toBe('pause')
     expect(exitAction(5)).toBe('retry-once')
-    for (const code of [2, 4, 6, 7, 137, null]) expect(exitAction(code)).toBe('stop')
+    expect(exitAction(2)).toBe('refused')
+    for (const code of [4, 6, 7, 137, null]) expect(exitAction(code)).toBe('stop')
   })
 })
