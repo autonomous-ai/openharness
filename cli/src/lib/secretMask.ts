@@ -27,8 +27,10 @@ const SHAPES = new RegExp([
 // The token after an auth scheme (`Bearer`, `Basic`) or an `Authorization:` header, with or without a scheme word,
 // masked from 16 characters: an opaque bearer token or a `Basic` base64 pair is often shorter than the token rule's 32.
 // The scheme word stays. A word after it (`Bearer of bad news`, `Basic internationalization`) is short or has no capital
-// or digit after its first letter, so it stays too.
-const AUTH_TOKEN = /(\b(?:bearer|basic)\s+|\bauthorization:\s*(?:[a-z]+\s+)?)([\w~+/-]+(?:\.[\w~+/-]+)*={0,2})/gi
+// or digit after its first letter, and a class name (`Basic AuthenticationHandler`) has no digit and keeps a class for a
+// word at a time, so they stay too. A key a shape masked inside the token (`<prefix>_[secret]`) makes it masked whole,
+// and counted once.
+const AUTH_TOKEN = /(\b(?:bearer|basic)\s+|\bauthorization:\s*(?:[a-z]+\s+)?)((?:[\w~+/-]|\[secret\])+(?:\.(?:[\w~+/-]|\[secret\])+)*={0,2})/gi
 const MIN_AUTH_TOKEN = 16
 
 // The password between a URL's `user:` and `@`; the rest of the URL stays. As a URL's own parser reads it: the user may
@@ -93,6 +95,11 @@ function looksRandom(token: string): boolean {
   return classes >= MIN_CLASS_CHANGES || letterDigit >= MIN_LETTER_DIGIT
 }
 
+function looksLikeAuthToken(token: string): boolean {
+  if (token.length < MIN_AUTH_TOKEN || !/[A-Z\d]/.test(token.slice(1))) return false
+  return /\d/.test(token) || changes(token).classes >= MIN_CLASS_CHANGES
+}
+
 /** [text] with each secret replaced by `[secret]`, and how many were. */
 export function maskSecrets(text: string): { text: string; count: number } {
   let count = 0
@@ -105,7 +112,7 @@ export function maskSecrets(text: string): { text: string; count: number } {
   const masked = text
     .replace(SHAPES, mask)
     .replace(AUTH_TOKEN, (match, scheme: string, token: string) =>
-      token.length >= MIN_AUTH_TOKEN && /[A-Z\d]/.test(token.slice(1)) ? scheme + mask() : match)
+      token.includes(MASK) ? scheme + MASK : looksLikeAuthToken(token) ? scheme + mask() : match)
     // A password that holds a key a shape already masked is masked whole and counted once.
     .replace(URL_PASSWORD, (_match, user: string, password: string) => user + (password.includes(MASK) ? MASK : mask()))
     .replace(AWS_SECRET, (key) => (!key.startsWith('/') && !key.includes('//') && looksRandom(key) ? mask() : key))
