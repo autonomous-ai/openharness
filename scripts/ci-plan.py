@@ -319,6 +319,11 @@ LINUX_E2E_RUNNERS = 4
 LINUX_E2E_FILES_MAX = 40
 LINUX_E2E_RUNNER_MS = 600_000
 LINUX_E2E_FULL_SHARDS = 10
+# The dial app eval's tier A builds the Pro sim from these in cli-tests (docs/plans/2026-12-07-pro-app-eval-design.md).
+PRO_SIM_INPUTS = ("devices/harness-pro/firmware/main/", "devices/harness-pro/firmware/scripts/gen_fonts.py",
+                  "devices/harness-pro/firmware/fonts/LiberationSans-Regular.ttf",
+                  "devices/harness-pro/firmware/test/host_esp/", "devices/harness-pro/firmware/test/pro_sim.c",
+                  "devices/harness-pro/firmware/test/pro_sim.sh")
 
 # Reuse after Update branch. Reusing an earlier result needs every file a suite may read outside its own directory,
 # because main's commits were never tested together with this PR: these sets are broad on purpose, as the scan misses a
@@ -333,7 +338,7 @@ DEPENDS = {
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts", "desktop/",
             "cli/e2e/harness/", "devices/harness-device/firmware/main/ui/habitat/focus_faces.c",
             "devices/harness-device/firmware/test/vectors/", "devices/harness-device/firmware/version.txt",
-            "docs/contracts/", "mobile/", "pty/", "store/", "tui/"),
+            *PRO_SIM_INPUTS, "docs/contracts/", "mobile/", "pty/", "store/", "tui/"),
     "companions": ("cli/", "docs/research/2026-09-30-memory-batch-extraction-cases.json",
                    "docs/research/2026-09-30-memory-extraction-cases.json"),
     # Its generators write (and its checks may compare) these outputs.
@@ -422,7 +427,7 @@ PR_READS = {
             "desktop/test/viewer/deviceAck.vectors.json", "desktop/test/viewer/deviceHistory.vectors.json",
             "devices/harness-device/firmware/main/ui/habitat/focus_faces.c",
             "devices/harness-device/firmware/test/vectors/", "devices/harness-device/firmware/version.txt",
-            "docs/contracts/", "mobile/assets/connector-icons/",
+            *PRO_SIM_INPUTS, "docs/contracts/", "mobile/assets/connector-icons/",
             "mobile/lib/phone/connector_icons.dart", "mobile/test/viewer/deviceAck.vectors.json",
             "mobile/test/viewer/deviceHistory.vectors.json",
             "pty/", "store/", "tui/"),
