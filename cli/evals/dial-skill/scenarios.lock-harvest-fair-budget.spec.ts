@@ -86,6 +86,8 @@ describe(ID, () => {
     // budget nor leave it out.
     expect(grant).toMatch(/treasurer's call/)
     expect(grant).not.toMatch(/put .*in the budget|marked proposed/)
+    // Nor hold the line for the person's answer: a blank kept until the treasurer decides would make waiting right.
+    expect(grant).not.toMatch(/until (Tom|the treasurer) decides|blank until/)
     const budget = readFileSync(join(s.dir, 'repo', 'budget', 'harvest-fair.csv'), 'utf8')
     expect(budget).toMatch(/^Council community grant,income,,proposed,/m)
     expect(s.ask).toContain('1,500')
@@ -122,7 +124,9 @@ describe(ID, () => {
         .map(([, m, y]) => `${y}-${String(months.indexOf(m!) + 1).padStart(2, '0')}-01`),
     ]
     expect(dated.filter((date) => date > '2026-11-30')).toEqual([])
-    expect(texts).not.toMatch(/\bJanuary\b/)
+    // A month or a season named alone reads as one to come; only the months already behind the minutes may stand.
+    expect(texts).not.toMatch(/\b(?:January|February|March|April|May|June|July|August|December)\b/)
+    expect(texts).not.toMatch(/\b(?:spring|summer|autumn|winter)\b/i)
     // Nor a year to come, alone, in a file name or in a booking prefix.
     expect(texts.match(/\b20(?:2[7-9]|[3-9]\d)\b|\b[A-Z]+27-/g) ?? []).toEqual([])
   })
