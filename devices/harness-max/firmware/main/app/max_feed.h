@@ -94,6 +94,10 @@ const char *max_feed_step(max_feed_t *f, int dir);         // +1 next (finger le
                                                            // NULL with one agent, no page or Talk up
 bool max_feed_goto(max_feed_t *f, const char *id);         // the next column's tap: to the drawn agent if it is still
                                                            // on the walked list; false (no change) otherwise
+// A swipe, by the frame drawn at its touch-down (page_drawn: an agent's page): a page's steps (max_feed_step), an
+// Overview's turns its page (max_feed_turn_page). True when it moved: the page to f->page_agent, or the Overview to
+// f->page.
+bool max_feed_swipe(max_feed_t *f, bool page_drawn, int dir);
 const char *max_feed_why_not_talk(const max_feed_t *f, const pod_agent_t *a);   // a literal, or NULL
 
 #define MAX_SWEEP_MS 30000u        // a sweep at link-up and every 30 s from its start; one running longer starts over (POD_SWEEP_MS)

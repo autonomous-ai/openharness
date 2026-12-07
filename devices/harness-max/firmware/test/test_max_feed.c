@@ -804,6 +804,20 @@ static void test_page_goto(void)
     CHECK(s_feed.page_open && !strcmp(s_feed.page_agent, "b") && s_feed.frozen_n == 3);
 }
 
+// A swipe acts on the frame drawn at its touch-down (spec section 6): a page's swipe steps, and once its agent has left
+// and the page closed before the lift, turns no Overview page; only the Overview's swipe turns it.
+static void test_page_swipe_drawn(void)
+{
+    seven();
+    CHECK(max_feed_open(&s_feed, "d1"));
+    CHECK(max_feed_swipe(&s_feed, true, +1) && s_feed.page_open && !strcmp(s_feed.page_agent, "r1"));
+    static const char *const no_r1[] = {"d1", "w1", "q1", "f1", "q2", "o1"};
+    listed(no_r1, 6, 3000);   // r1 leaves between the touch-down and the lift
+    CHECK(screen().kind == MAX_SCREEN_OVERVIEW && !s_feed.page_open);
+    CHECK(!max_feed_swipe(&s_feed, true, +1) && s_feed.page == 0);
+    CHECK(max_feed_swipe(&s_feed, false, +1) && s_feed.page == 1);
+}
+
 static void test_page_one_agent(void)
 {
     max_feed_init(&s_feed, &s_model);
@@ -941,6 +955,7 @@ int main(void)
     test_page_arriving();
     test_page_leaving();
     test_page_goto();
+    test_page_swipe_drawn();
     test_page_one_agent();
     test_page_back();
     test_page_link();

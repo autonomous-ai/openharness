@@ -520,6 +520,13 @@ bool max_feed_goto(max_feed_t *f, const char *id)
     return true;
 }
 
+bool max_feed_swipe(max_feed_t *f, bool page_drawn, int dir)
+{
+    (void)page_drawn;
+    if (!f->page_open) return max_feed_turn_page(f, dir);
+    return max_feed_step(f, dir) != NULL;
+}
+
 // pro_app.c block_reason in its shipped words, first match wins; the Max has no machines list and no update screen.
 const char *max_feed_why_not_talk(const max_feed_t *f, const pod_agent_t *a)
 {
