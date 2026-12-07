@@ -436,7 +436,15 @@ void max_feed_library(max_feed_t *f, const pro_library_row_t *rows, int count, i
     if (!f->model->linked) return;   // a page after a drop: the sweep was abandoned with the link
     f->sweep.pending = false;
     // A status only: a library row never adds an agent, so the Overview stays the daemon's list.
-    for (int i = 0; i < count; i++) pod_model_library_status(f->model, rows[i].id, rows[i].status, now_ms);
+    for (int i = 0; i < count; i++) {
+        // The library's idle only means "no live turn" (it knows no finished turn), which Done already says: only a
+        // live turn moves a Done agent. Failed survives an idle row by its flag.
+        const pod_agent_t *a = pod_model_find(f->model, rows[i].id);
+        const char *status = rows[i].status;
+        if (a && a->state == POD_DONE && !(status && (!strcmp(status, "working") || !strcmp(status, "question"))))
+            continue;
+        pod_model_library_status(f->model, rows[i].id, status, now_ms);
+    }
     if (!f->sweep.active) return;   // a page nobody here asked for: statuses only
     // The daemon clamps an offset past the last full page, so the page's own offset + count is where it ended.
     const int next = offset + count;
