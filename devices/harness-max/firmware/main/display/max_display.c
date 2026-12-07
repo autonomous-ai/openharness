@@ -6,8 +6,8 @@
 // turned back the other way.
 //
 // Cache: the framebuffer has two writers, and they never overlap. Before a PPA turn starts, its driver drops the
-// framebuffer's cache lines for the panel rows the turn writes, without writing them back. The CPU's copy writes its rows
-// back before draw_bitmap returns. pro_frame.c waits for each strip to land before it submits the next, so one turn is
+// framebuffer's cache lines for the panel rows the turn writes, without writing them back. The CPU's copy (a memcpy:
+// max_panel.c turns the panel's 2D-DMA copies off) writes its rows back before draw_bitmap returns. pro_frame.c waits for each strip to land before it submits the next, so one turn is
 // in flight at a time, the CPU never writes while a turn is landing, and no line the PPA drops holds pixels not yet
 // written back.
 #include "max_display.h"
@@ -59,7 +59,9 @@ static int                       s_touch_addr = -1;
 static int64_t                   s_touch_retry_at;
 
 // on_color_trans_done, not on_refresh_done: it reports that the pixels asked for by draw_bitmap are in the framebuffer.
-// The CPU copy calls it from draw_bitmap itself, before draw_bitmap returns.
+// Without 2D-DMA copies, draw_bitmap calls it itself, in the submitting task and before it returns, so pro_panel_wait
+// finds the give already there. The FromISR give is safe in a task on the P4 (its ISR critical section is the task one),
+// and draw_bitmap ignores the woken flag: the only waiter is that same task.
 static bool IRAM_ATTR copied(esp_lcd_panel_handle_t panel, esp_lcd_dpi_panel_event_data_t *event, void *ctx)
 {
     (void)panel;

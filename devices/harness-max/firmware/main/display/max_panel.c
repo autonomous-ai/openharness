@@ -86,6 +86,9 @@ esp_err_t max_panel_open(esp_lcd_panel_handle_t *out_panel)
     // or the CPU's turns are copied in with draw_bitmap, so the pixels are written in place rather than swapped.
     esp_lcd_dpi_panel_config_t dpi = OTA7290B_480_1920_PANEL_60HZ_DPI_CONFIG(LCD_COLOR_PIXEL_FORMAT_RGB565);
     dpi.num_fbs = 1;
+    // The vendor's macro turns on 2D-DMA copies (IDF < 6.0). Off: draw_bitmap is then a CPU memcpy and cache write-back,
+    // done before it returns, so the CPU fallback does not lean on the 2D-DMA engine the PPA's turns also run on.
+    dpi.flags.use_dma2d = false;
 
     const ota7290b_vendor_config_t vendor = {
         .mipi_config = { .dsi_bus = s_bus, .dpi_config = &dpi },
