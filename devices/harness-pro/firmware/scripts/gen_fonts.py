@@ -70,7 +70,7 @@ MAX_FACES = [('mx_sb_52', 'Inter-SemiBold.ttf', 52, '', CONSOLE_EXTRA),       # 
              ('mx_bd_44', 'Inter-Bold.ttf', 44, 'H', CONSOLE_EXTRA),          # the 104 px Harness tile (app column)
              ('mx_sb_64', 'Inter-SemiBold.ttf', 64, '', CONSOLE_EXTRA),       # spinner words (the daemon's)
              ('mx_rg_36', 'Inter-Regular.ttf', 36, '', CONSOLE_EXTRA + A3),   # activity, recap, question
-             ('mx_sb_112', 'Inter-SemiBold.ttf', 112, '0123456789:hm ', CONSOLE_EXTRA),   # the working clock
+             ('mx_sb_112', 'Inter-SemiBold.ttf', 112, '0123456789:dhm+ ', CONSOLE_EXTRA),  # the working clock
              ('mx_sb_80', 'Inter-SemiBold.ttf', 80, '0123456789:', CONSOLE_EXTRA),        # the talk clock
              ('mx_sb_36', 'Inter-SemiBold.ttf', 36, 'Listening Sending', CONSOLE_EXTRA),  # Talk's state word
              ('mx_sb_34', 'Inter-SemiBold.ttf', 34, 'Tap to send', CONSOLE_EXTRA),        # Talk
