@@ -1697,14 +1697,14 @@ describe('a waiting card: what it became', () => {
     tapped: ['maybe', 'maybe'],
     sixth: ['maybe', 'none'],
     full: ['maybe', 'none'],
-    gone: ['maybe', 'none'],
     expired: ['maybe', 'none'],
     cleared: ['maybe', 'none'],
     // Its own Voice, that reached.
     replied: ['answered_under_30s', 'answered_under_30s'],
-    // The person's words, which may answer another of its agent's asks.
-    said: ['maybe', 'maybe'],
-    // No waiting card has these; Clarify's is Claude Code's alone.
+    // No waiting card has these: its agent's leaving keeps it, and the dial's words mark it prompted (2026-12-07).
+    // Clarify's is Claude Code's alone.
+    gone: ['maybe', 'none'],
+    said: ['maybe', 'none'],
     prompted: ['maybe', 'none'],
     turned: ['maybe', 'none'],
     replaced: ['maybe', 'none'],
