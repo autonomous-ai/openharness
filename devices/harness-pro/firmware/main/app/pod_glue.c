@@ -85,6 +85,7 @@ pod_out_t pod_ui_link(pod_ui_t *u, bool up)
         // From Talk its abort is moot: pro_app ended the recording without telling the dead cable.
         (void)pod_nav_act(&u->nav, &u->model, POD_A_TABS, 0, u->model.clock_ms);
         u->room_lost = true;
+        glass_moved(u);
     }
     if (up && !u->model.linked) {   // a real down -> up transition: the start runs again on this link on swarms this link brings
         u->started = u->room_lost;   // unless the drop closed a room: the person was somewhere, and the link back lands on Home
