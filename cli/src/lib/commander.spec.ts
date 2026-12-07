@@ -1418,6 +1418,41 @@ describe('recaps hold no key', () => {
     masked(summarize.mock.calls[0][0])
   })
 
+  describe('a key ending one block of text, and the next block after it', () => {
+    // An AWS key is its own 20 capitals and digits: glued to the next block's `Next`, no shape matches it.
+    const AWS = fake('AKIA', 'F4KEKEY0F4KEKEY0')
+    const shown = (card: { text: string; recap: string }) => {
+      for (const field of [card.text, card.recap]) {
+        expect(field).toContain('[secret]')
+        expect(field).not.toContain(AWS.slice(4))
+      }
+    }
+
+    it('across a tool', async () => {
+      const { mirror, summaries } = build()
+      mirror.ingest([{ type: 'turn_started', payload: { userMessage: 'set the key' } },
+        { type: 'text_delta', payload: { content: `I set the access key to ${AWS}` } },
+        { type: 'tool_start', payload: { id: 't1', tool: 'Bash', input: { command: 'true' } } },
+        { type: 'text_delta', payload: { content: 'Next I will rotate it.' } },
+        { type: 'turn_ended', payload: {} }] as LiveEvent[], 's')
+      await vi.runAllTimersAsync()
+      shown(summaries()[0])
+    })
+
+    it('across a turn end held for a sub-agent', async () => {
+      const { mirror, summaries } = build()
+      mirror.ingest([{ type: 'turn_started', payload: { userMessage: 'set the key' } },
+        { type: 'tool_start', payload: { id: 'a1', tool: 'Agent', input: { description: 'check' } } },
+        { type: 'text_delta', payload: { content: `I set the access key to ${AWS}` } },
+        { type: 'turn_ended', payload: {} },
+        { type: 'subagent_finished', payload: { id: 'a1', status: 'completed' } },
+        { type: 'text_delta', payload: { content: 'Next I will rotate it.' } }] as LiveEvent[], 's')
+      mirror.noteEngineStopped('s')
+      await vi.runAllTimersAsync()
+      shown(summaries()[0])
+    })
+  })
+
   it('catch-up recaps the masked text and still skips the turn it holds', async () => {
     const { mirror, summarize, summaries } = build({ readLastTurn: async () => ({ userMessage: 'set the key', assistantText: ANSWER }) })
     mirror.catchUp('s')
@@ -1482,5 +1517,26 @@ describe('the live reply holds no key', () => {
     mirror.ingest([{ type: 'turn_ended', payload: {} }] as LiveEvent[], 's')
     await vi.runAllTimersAsync()
     expect(mirror.latestUpdate('s')).toBe('All done')
+  })
+
+  it('a turn end held for a sub-agent shows the last word on the heartbeat', () => {
+    const { frames, mirror } = build()
+    mirror.ingest([{ type: 'turn_started', payload: { userMessage: 'go' } },
+      { type: 'tool_start', payload: { id: 'a1', tool: 'Agent', input: { description: 'long job' } } },
+      { type: 'text_delta', payload: { content: 'Launched the long job' } },
+      { type: 'turn_ended', payload: {} }] as LiveEvent[], 's')
+    frames.length = 0
+    mirror.heartbeat('s')
+    expect(frames.find(f => f.payload.kind === 'processing')!.payload.update).toBe('Launched the long job')
+  })
+
+  it('a tool\'s start shows the last word', () => {
+    const { frames, mirror } = build()
+    mirror.ingest([{ type: 'turn_started', payload: { userMessage: 'go' } },
+      { type: 'text_delta', payload: { content: 'Checking the build' } },
+      { type: 'tool_start', payload: { id: 't1', tool: 'Bash', input: { command: 'make' } } }] as LiveEvent[], 's')
+    frames.length = 0
+    mirror.heartbeat('s')
+    expect(frames.find(f => f.payload.kind === 'processing')!.payload.update).toBe('Checking the build')
   })
 })
