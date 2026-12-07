@@ -592,6 +592,47 @@ describe('ObservedSource codex and open sessions', () => {
     })
   })
 
+  describe("the transcript's last change, by the bounded read", () => {
+    beforeEach(() => { vi.useFakeTimers() })
+    afterEach(() => { vi.useRealTimers() })
+
+    it('is the stamp of the transcript its hook named', async () => {
+      const { src, stamps, ev } = setup()
+      src.ingest(ev('turn-start', { engine: 'codex', sessionId: 'c1', transcriptPath: '/c/r.jsonl' }))
+      stamps.set('/c/r.jsonl', 123_456)
+      await expect(src.transcriptMtime(src.list()[0].id)).resolves.toBe(123_456)
+    })
+
+    it('is none for a row with no transcript, and nothing is read', async () => {
+      const fileStamp = vi.fn(async () => null)
+      const { src, ev } = setup({ fileStamp })
+      src.ingest(ev('turn-start', { engine: 'codex', sessionId: 'c1' }))
+      await expect(src.transcriptMtime(src.list()[0].id)).resolves.toBeNull()
+      expect(fileStamp).not.toHaveBeenCalled()
+    })
+
+    it('is none once a read that never answers had its wait', async () => {
+      const fileStamp = vi.fn(() => new Promise<{ stamp: string; mtime: number } | null>(() => {}))
+      const { src, ev } = setup({ fileStamp })
+      src.ingest(ev('turn-start', { engine: 'codex', sessionId: 'c1', transcriptPath: '/share/r.jsonl' }))
+      let settled = false
+      const read = src.transcriptMtime(src.list()[0].id).finally(() => { settled = true })
+      // STAMP_WAIT_MS, observed.ts: the read waits that long and no longer.
+      await vi.advanceTimersByTimeAsync(999)
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await expect(read).resolves.toBeNull()
+    })
+
+    it('on Windows is none for a path neither on a drive nor on a share, which is not looked up', async () => {
+      const fileStamp = vi.fn(async () => ({ stamp: '', mtime: 1 }))
+      const { src, ev } = setup({ platform: 'win32', fileStamp })
+      src.ingest(ev('turn-start', { engine: 'codex', sessionId: 'c1', transcriptPath: '\\\\.\\C:\\t\\s.jsonl' }))
+      await expect(src.transcriptMtime(src.list()[0].id)).resolves.toBeNull()
+      expect(fileStamp).not.toHaveBeenCalled()
+    })
+  })
+
   it('one pass at a time: a pass called while one runs starts no other', async () => {
     const { src, clock, open, owners, ev, hold, looks } = setup()
     open.set('c1', 'terminal')

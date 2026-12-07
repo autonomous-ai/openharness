@@ -18,6 +18,7 @@ import * as engineCommand from '../lib/engineCommand.js'
 import { setProcessTableSource, type ProcessRow } from '../lib/processTable.js'
 import { recordRunning } from '../testing/engineRunRecord.js'
 import type { RolloutOwner } from './codexRolloutHome.js'
+import { TURN_GRACE_MS } from './dialCodexPluginSetup.js'
 import { createDialSetup, type DialSetup, type DialSetupDeps } from './dialSetup.js'
 
 // A copy of the module, so a test can watch the look the setup asks for.
@@ -38,7 +39,13 @@ const processRow = (pid: number, args: string): ProcessRow =>
   ({ pid, parentPid: 1, executable: args.split(' ')[0]!, args, startMarker: 'Thu Dec  3 09:00:00 2026' })
 /** A table that lists no Codex: an empty one is one that could not be read. */
 const NO_CODEX = [processRow(100, 'node server.js')]
+/** The TUIs' managed daemon, as Codex 0.172+ leaves it once its last TUI quit: its app server and its supervisor. */
+const DAEMON_ROWS = [
+  processRow(201, 'codex app-server --listen unix:// --analytics-default-enabled --managed-daemon'),
+  processRow(202, 'codex app-server daemon pid-update-loop'),
+]
 const WAITS = '[device] codex plugin · update waits · codex may run'
+const TURN_WAITS = '[device] codex plugin · update waits · codex turn'
 
 const folders: string[] = []
 // This computer's own table may list a Codex: each test reads the one it gives.
@@ -114,7 +121,9 @@ function rig(over: Partial<DialSetupDeps> = {}) {
     if (!codexes.has(home)) codexes.set(home, fakeCodex())
     return codexes.get(home)!
   }
-  const state = { found: true, codex: false, adopted: [] as string[], orca: { homes: [] as readonly string[], answered: true } }
+  const state = { found: true, codex: false, adopted: [] as string[], orca: { homes: [] as readonly string[], answered: true },
+    /** How long ago each Codex agent the devices list as working was last active. */
+    turns: [] as number[] }
   const looked: string[] = []
   /** Whether each lookup read the login shell's PATH. */
   const shells: boolean[] = []
@@ -124,6 +133,7 @@ function rig(over: Partial<DialSetupDeps> = {}) {
   const codexLooked: Array<[string, boolean, number]> = []
   const codexShells: boolean[] = []
   const logs: string[] = []
+  const pluginStates: string[] = []
   const clock = { at: 0 }
   const deps: DialSetupDeps = {
     dataDir,
@@ -149,12 +159,14 @@ function rig(over: Partial<DialSetupDeps> = {}) {
       return state.codex ? codexIn(home).run : null
     },
     orcaClaude: () => state.orca,
+    codexTurns: async () => state.turns,
+    codexPluginState: (pluginState) => { pluginStates.push(pluginState) },
     claudePlugin: { folder: join(dataDir, 'claude-marketplace'), files: () => FILES },
     version: '0.6.59',
     temporary: { roots: [], ignoreCase: false },
     ...over,
   }
-  return { dataDir, claudeHome, codexHome, fake, fakeIn, codexIn, state, looked, shells, counted, codexLooked, codexShells, logs, clock, setup: createDialSetup(deps) }
+  return { dataDir, claudeHome, codexHome, fake, fakeIn, codexIn, state, looked, shells, counted, codexLooked, codexShells, logs, pluginStates, clock, setup: createDialSetup(deps) }
 }
 
 /** Each command in [dataDir]'s record as one that ended by itself: its pid, a process of this spec's that is over, is the
@@ -494,6 +506,43 @@ describe('createDialSetup', () => {
     // The fake refuses it, which is counted as any failed add.
     expect(codex.calls).toContain(ADD)
     expect(r.logs).toContain('[device] codex plugin · codex · failed · install · exit 1')
+  })
+
+  it('a home whose plugin differs waits out the start\'s grace with only the managed daemon, then is brought current', async () => {
+    const r = rechecking()
+    r.state.codex = true
+    const codex = r.codexIn(realpathSync(r.codexHome))
+    setProcessTableSource(async () => [...NO_CODEX, ...DAEMON_ROWS])
+    await r.setup.attached()
+    expect(codex.calls).not.toContain(ADD)
+    expect(r.logs).toContain(TURN_WAITS)
+
+    r.clock.at = TURN_GRACE_MS
+    await r.setup.scanned([])
+    // The fake refuses it, which is counted as any failed add.
+    expect(codex.calls).toContain(ADD)
+    expect(r.logs).toContain('[device] codex plugin · codex · failed · install · exit 1')
+  })
+
+  it('with only the managed daemon and a Codex turn the devices know, the swap waits as a codex turn', async () => {
+    const r = rechecking()
+    r.state.codex = true
+    r.state.turns = [60_000]
+    r.clock.at = TURN_GRACE_MS
+    setProcessTableSource(async () => [...NO_CODEX, ...DAEMON_ROWS])
+    await r.setup.attached()
+    await r.setup.scanned([])
+    expect(r.codexIn(realpathSync(r.codexHome)).calls).not.toContain(ADD)
+    expect(r.logs.filter((line) => line.startsWith('[device] codex plugin · update'))).toEqual([TURN_WAITS])
+  })
+
+  it('a pass tells the Codex home\'s plugin state', async () => {
+    const r = rig()
+    r.state.codex = true
+    await r.setup.attached()
+    // The fake refuses every change: its home's setup failed.
+    expect(r.logs).toContain('[device] codex plugin · codex · failed · marketplace · exit 1')
+    expect(r.pluginStates).toEqual(['failed'])
   })
 
   it('a process table that cannot be read waits', async () => {

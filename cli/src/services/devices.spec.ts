@@ -59,6 +59,7 @@ import { readSetup, writeRemoved, writeSetup } from '../devices/dialSkillFiles.j
 import type { OrcaHomes, OrcaHomesCache } from '../devices/orcaHomes.js'
 import * as orcaPluginModule from '../devices/orcaPlugin.js'
 import * as orcaPluginSetupModule from '../cable/orcaPluginSetup.js'
+import * as dialSetupModule from '../cable/dialSetup.js'
 import { harnessPath } from '../config/harnessHome.js'
 import * as vscodeExtension from '../devices/vscodeExtension.js'
 import type { VscodeEditor, VscodeExtensionDeps } from '../devices/vscodeExtension.js'
@@ -112,6 +113,8 @@ vi.mock('../devices/vscodeExtension.js', async (real) => ({ ...await real<object
 // fake.
 vi.mock('../devices/orcaPlugin.js', async (real) => ({ ...await real<object>() }))
 vi.mock('../cable/orcaPluginSetup.js', async (real) => ({ ...await real<object>() }))
+// A copy too, so a spec can read the deps the devices give their dial setup.
+vi.mock('../cable/dialSetup.js', async (real) => ({ ...await real<object>() }))
 // A copy too, so a spec can give the devices the homes Harness adopted without adopting one for the whole file: an
 // adoption stays in the module for as long as it is loaded.
 vi.mock('../lib/engineHomes.js', async (real) => ({ ...await real<object>() }))
@@ -14427,6 +14430,17 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(counts).not.toHaveProperty('dial_used_installation_days')
       })
 
+      it('each Codex plugin state the dial setup tells sets its day flag once', async () => {
+        const made = vi.spyOn(dialSetupModule, 'createDialSetup')
+        const { port } = devices()
+        const { codexPluginState } = made.mock.calls[0]![0]
+        codexPluginState('too_old')
+        codexPluginState('too_old')
+        codexPluginState('on_trusted')
+        const states = Object.entries(await counted(port)).filter(([name]) => name.startsWith('dial_codex_plugin_'))
+        expect(Object.fromEntries(states)).toEqual({ dial_codex_plugin_too_old_installation_days: 1, dial_codex_plugin_on_trusted_installation_days: 1 })
+      })
+
       it('a tap that names a card is use, and answers that card\'s wait alone, on the dial', async () => {
         const { port, listener } = devices()
         port.swarms(null)
@@ -18984,6 +18998,71 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     expect(logs.filter((line) => line.startsWith('[device] codex plugin'))).toEqual([])
     expect(readFileSync(config, 'utf8')).toBe('model = "gpt-5"\n')
     expect(existsSync(join(env.CODEX_HOME, 'plugins'))).toBe(false)
+  })
+
+  describe('the Codex turns the dial setup is told of, for the Codex plugin\'s swap under the TUIs\' managed daemon', () => {
+    /** A Codex hook from its TUI (4242), as the core hands it on, unless a spec names another caller. */
+    const hook = (event: ObservedHookEvent['event'], over: Partial<ObservedHookEvent> = {}): ObservedHookEvent => ({
+      engine: 'codex', sessionId: 'cx-1', event, cwd: '/work/api', callerPid: 4242, hostHints: {}, ...over,
+    })
+    /** The Codex turns' ages, as the dial setup the devices start asks for them. */
+    const toldTurns = () => {
+      const made = vi.spyOn(dialSetupModule, 'createDialSetup')
+      return (): Promise<readonly number[]> => made.mock.calls[0]![0].codexTurns()
+    }
+
+    it('the dial setup is told how long ago each Codex agent at work was last active, from its last hook', async () => {
+      vi.useFakeTimers()
+      const codexTurns = toldTurns()
+      const { port } = start({ faults: ['fleet'], listen: fakeListener().listen })
+      port.observed(hook('turn-start'))
+      port.observed(hook('turn-start', { engine: 'claude', sessionId: 'sess-1' }))
+      await vi.advanceTimersByTimeAsync(39 * 60_000)
+      // A compaction's SessionStart, which keeps the turn going.
+      port.observed(hook('session-start'))
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(await codexTurns()).toEqual([60_000])
+
+      port.observed(hook('needs-input'))
+      expect(await codexTurns()).toEqual([])
+    })
+
+    it('a Codex turn whose transcript was written a minute ago is a turn whose last hook is 40 minutes old', async () => {
+      vi.useFakeTimers()
+      const codexTurns = toldTurns()
+      const transcript = join(homes, 'rollout-cx-2.jsonl')
+      const { port } = start({ faults: ['fleet'], listen: fakeListener().listen })
+      port.observed(hook('turn-start', { sessionId: 'cx-2', transcriptPath: transcript }))
+      await vi.advanceTimersByTimeAsync(40 * 60_000)
+      // Its last change as the devices' stat reads it (fileStamp, made up here).
+      readers.grew.set(transcript, Date.now() - 60_000)
+      expect(await codexTurns()).toEqual([60_000])
+
+      readers.grew.delete(transcript)
+      expect(await codexTurns()).toEqual([40 * 60_000])
+    })
+
+    it('a Codex turn whose hooks the daemon runs stays a turn once its client\'s process is gone', async () => {
+      vi.useFakeTimers()
+      const codexTurns = toldTurns()
+      // The table lists the daemon (30), which runs cx-1's hooks, and not the TUI (4242) that sent cx-3's.
+      readers.listProcesses.mockResolvedValue([{ pid: 30, ppid: 1, executable: 'codex', args: 'codex app-server --listen unix:// --managed-daemon' }])
+      const { port } = start({ faults: ['fleet'], listen: fakeListener().listen })
+      port.observed(hook('turn-start', { callerPid: 30 }))
+      port.observed(hook('turn-start', { sessionId: 'cx-3' }))
+      // The look at the processes, every 30 s.
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(await codexTurns()).toEqual([30_000])
+    })
+
+    it('with the observed source off, the dial setup knows no Codex turn', async () => {
+      const switched = env as { HARNESS_DEVICE_OBSERVED: boolean }
+      switched.HARNESS_DEVICE_OBSERVED = false
+      onTestFinished(() => { switched.HARNESS_DEVICE_OBSERVED = true })
+      const codexTurns = toldTurns()
+      start({ faults: ['fleet'], listen: fakeListener().listen })
+      expect(await codexTurns()).toEqual([])
+    })
   })
 
   it('with no plugin source given, a run from the sources sets nothing up', async () => {
@@ -23809,7 +23888,8 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       port.observed(hook('turn-start'))
       expect(listener.notice({ text: LINE, engine: 'claude', sessionId: 'sess-1' })).toEqual({ result: 'not needed' })
       expect(nudge(listener, 'sess-1', true)).toEqual({ nudge: false })
-      expect(await nudges(port)).toEqual({ dial_nudge_claude: 1 })
+      expect(Object.fromEntries(Object.entries(await counted(port)).filter(([name]) => /^dial_nudge_|_no_nudge_/.test(name))))
+        .toEqual({ dial_nudge_claude: 1, dial_stop_claude_no_nudge_clarify: 1 })
     })
 
     it('a yes no hold took counts the yes and never rang', async () => {
@@ -23888,18 +23968,23 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     describe('the stops heard', () => {
       type Run = (port: DevicesPort, listener: Listener) => void | Promise<void>
       const unplug = () => { (seen.cable as unknown as { connected: boolean }).connected = false }
-      /** What the stops counted, each name without `dial_stop_`, once the stop of the devices wrote it. */
+      /** What the stops counted, each name without `dial_stop_`, once the stop of the devices wrote it. Each ask got a yes
+       *  or one reason for none. */
       const stops = async (port: DevicesPort): Promise<Record<string, number>> => {
-        const found = Object.fromEntries(Object.entries(await counted(port))
+        const all = await counted(port)
+        const found = Object.fromEntries(Object.entries(all)
           .flatMap(([name, n]) => name.startsWith('dial_stop_') ? [[name.slice('dial_stop_'.length), n]] : []))
         for (const engine of ['claude', 'codex']) {
           expect(found[`${engine}_ask_rang`] ?? 0).toBeLessThanOrEqual(found[`${engine}_ask`] ?? 0)
+          const noNudge = Object.entries(found).filter(([name]) => name.startsWith(`${engine}_no_nudge_`)).reduce((sum, [, n]) => sum + n, 0)
+          expect((all[`dial_nudge_${engine}`] ?? 0) + noNudge).toBe(found[`${engine}_ask`] ?? 0)
         }
         return found
       }
-      /** The whole of what Claude Code's stops count: a count of 0 has no name. */
-      const claude = (stopped: number, asked = 0, rang = 0): Record<string, number> => ({ claude_installation_days: 1, claude: stopped,
-        ...(asked && { claude_ask: asked }), ...(rang && { claude_ask_rang: rang }) })
+      /** The whole of what Claude Code's stops count, [noNudge] by reason: a count of 0 has no name. */
+      const claude = (stopped: number, asked = 0, rang = 0, noNudge: Record<string, number> = {}): Record<string, number> => ({
+        claude_installation_days: 1, claude: stopped, ...(asked && { claude_ask: asked }), ...(rang && { claude_ask_rang: rang }),
+        ...Object.fromEntries(Object.entries(noNudge).map(([why, n]) => [`claude_no_nudge_${why}`, n])) })
       /** The session's stop, and the answer it gets. */
       const stop = (listener: Listener, sessionId: string, ask: boolean, yes: boolean, engine = 'claude') =>
         expect(nudge(listener, sessionId, ask, engine)).toEqual({ nudge: yes })
@@ -23920,19 +24005,19 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         ['no dial', (_, listener) => {
           unplug()
           stop(listener, 'sess-9', true, false)
-        }, claude(1, 1)],
+        }, claude(1, 1, 0, { no_dial: 1 })],
         ['notice', (_, listener) => {
           rings(listener, 'sess-2')
           stop(listener, 'sess-2', true, false)
-        }, claude(1, 1, 1)],
+        }, claude(1, 1, 1, { rang: 1 })],
         ['present', (port, listener) => {
           present(port)
           stop(listener, 'sess-1', true, false)
-        }, claude(1, 1)],
+        }, claude(1, 1, 0, { present: 1 })],
         ['nudged', (_, listener) => {
           stop(listener, 'sess-9', true, true)
           stop(listener, 'sess-9', true, false)
-        }, claude(2, 2)],
+        }, claude(2, 2, 0, { cooldown: 1 })],
       ])('counts one stop: %s', async (word, run, counts) => {
         const { port, listener } = withNotices()
         await run(port, listener)
@@ -23944,34 +24029,34 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         ['a session no list holds rang', (_, listener) => {
           rings(listener, 'sess-9')
           stop(listener, 'sess-9', true, false)
-        }, claude(1, 1, 1)],
+        }, claude(1, 1, 1, { rang: 1 })],
         ['it ran notify twice, and asks once', (_, listener) => {
           rings(listener, 'sess-9')
           rings(listener, 'sess-9', LATER, { result: 'limited' })
           stop(listener, 'sess-9', true, false)
-        }, claude(1, 1, 1)],
+        }, claude(1, 1, 1, { rang: 1 })],
         ['its notice answered limited alone in this turn', (port, listener) => {
           port.observed(hook('turn-start'))
           rings(listener, 'sess-1')
           port.observed(hook('turn-start'))
           rings(listener, 'sess-1', LATER, { result: 'limited' })
           stop(listener, 'sess-1', true, false)
-        }, claude(1, 1, 1)],
+        }, claude(1, 1, 1, { rang: 1 })],
         ['its notice answered no dial, and none is attached at its stop', (_, listener) => {
           unplug()
           rings(listener, 'sess-9', LINE, { result: 'no dial' })
           stop(listener, 'sess-9', true, false)
-        }, claude(1, 1, 1)],
+        }, claude(1, 1, 1, { no_dial: 1 })],
         ['its notice held quiet, the person with it', (port, listener) => {
           present(port)
           rings(listener, 'sess-1')
           expect(logs).toContain('[device] notify · claude · shown · waiting · present')
           stop(listener, 'sess-1', true, false)
-        }, claude(1, 1, 1)],
+        }, claude(1, 1, 1, { rang: 1 })],
         ['a proceeding notice', (_, listener) => {
           rings(listener, 'sess-9', 'Proceeding · Ship it · Doing: the tests')
           stop(listener, 'sess-9', true, false)
-        }, claude(1, 1, 1)],
+        }, claude(1, 1, 1, { rang: 1 })],
         ['another session\'s message started its next turn', async (port, listener) => {
           port.observed(hook('turn-start'))
           rings(listener, 'sess-1')
@@ -23979,7 +24064,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
           await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
           port.observed(hook('turn-start', { relayed: true }))
           stop(listener, 'sess-1', true, false)
-        }, claude(1, 1, 1)],
+        }, claude(1, 1, 1, { rang: 1 })],
         ['the person\'s prompt came after it', (port, listener) => {
           port.observed(hook('turn-start'))
           rings(listener, 'sess-1')
@@ -23997,7 +24082,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
           card(port, 'processing')
           rings(listener, 's-h1')
           stop(listener, 's-h1', true, false)
-        }, claude(1, 1, 1)],
+        }, claude(1, 1, 1, { rang: 1 })],
         ['it rang, and its stop does not ask', (_, listener) => {
           rings(listener, 'sess-9')
           stop(listener, 'sess-9', false, false)
@@ -24030,13 +24115,13 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         ['on', 'its notice rings nowhere: an ask not rung in', (_, listener) => {
           rings(listener, 'sess-1', LATER, { result: 'not needed' })
           stop(listener, 'sess-1', true, false)
-        }, 'nudged', claude(2, 1)],
-        ['on', 'an ask, with no notice', (_, listener) => stop(listener, 'sess-1', true, false), 'nudged', claude(2, 1)],
+        }, 'nudged', claude(2, 1, 0, { clarify: 1 })],
+        ['on', 'an ask, with no notice', (_, listener) => stop(listener, 'sess-1', true, false), 'nudged', claude(2, 1, 0, { clarify: 1 })],
         ['on', 'no ask', (_, listener) => stop(listener, 'sess-1', false, false), 'no ask', claude(2)],
         ['off', 'a notice: an ask rung in', (_, listener) => {
           rings(listener, 'sess-1', LATER)
           stop(listener, 'sess-1', true, false)
-        }, 'notice', claude(2, 1, 1)],
+        }, 'notice', claude(2, 1, 1, { rang: 1 })],
         ['off', 'an ask, with no notice', (_, listener) => stop(listener, 'sess-1', true, true), 'yes', claude(2, 1)],
         ['off', 'no ask', (_, listener) => stop(listener, 'sess-1', false, false), 'no ask', claude(2)],
       ])('the turn after a press of Clarify, which is %s: %s', async (rule, _, run, answer, counts) => {
@@ -24066,7 +24151,36 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         rings(listener, 'thr-1', LINE, SHOWN, 'codex')
         stop(listener, 'thr-1', true, false, 'codex')
         stop(listener, 'thr-1', false, false, 'codex')
-        expect(await stops(port)).toEqual({ codex_installation_days: 1, codex: 2, codex_ask: 1, codex_ask_rang: 1 })
+        expect(await stops(port)).toEqual({ codex_installation_days: 1, codex: 2, codex_ask: 1, codex_ask_rang: 1, codex_no_nudge_rang: 1 })
+      })
+
+      it('Codex counts its reasons under its own names', async () => {
+        const { port, listener } = withNotices()
+        unplug()
+        stop(listener, 'thr-1', true, false, 'codex')
+        expect(logs.filter((line) => /^\[device\] nudge · (?:claude|codex) · /.test(line))).toEqual(['[device] nudge · codex · no dial'])
+        expect(await stops(port)).toEqual({ codex_installation_days: 1, codex: 1, codex_ask: 1, codex_no_nudge_no_dial: 1 })
+      })
+
+      // Both answer nudged: Clarify's turn is told apart from the once rule, read first.
+      it('a Clarify turn\'s ask counts clarify, not cooldown, and a yes within the once rule counts cooldown', async () => {
+        const { port, listener } = withNotices()
+        await heldYes(port, listener)
+        port.observed(hook('turn-stop'))
+        stop(listener, 'sess-1', false, false)
+        await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS + SETTLES_MS)
+        recorded('idle')
+        const poll = port.inboxPoll({ pollId: 'p1', sessionId: 'sess-1' })
+        expect(await host().sendTurn(ID, 'Say more.', 'clarify')).toEqual({ ok: true })
+        expect(await poll).toEqual({ text: 'Say more.' })
+        port.observed(hook('turn-start'))
+        logs.length = 0
+        stop(listener, 'sess-1', true, false)
+        stop(listener, 'sess-9', true, true)
+        stop(listener, 'sess-9', true, false)
+        expect(logs.filter((line) => line.startsWith('[device] nudge · claude'))).toEqual(['[device] nudge · claude · nudged',
+          '[device] nudge · claude · yes', '[device] nudge · claude · nudged'])
+        expect(await stops(port)).toEqual(claude(6, 4, 0, { clarify: 1, cooldown: 1 }))
       })
 
       it('a refused message counts nothing', async () => {
@@ -24095,7 +24209,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
           rings(listener, session)
           stop(listener, session, true, false)
         }
-        expect(await stops(port)).toEqual(claude(2, 2, 2))
+        expect(await stops(port)).toEqual(claude(2, 2, 2, { rang: 2 }))
         const file = readFileSync(usageFile(), 'utf8')
         expect(['sess-1', 's-h1', ID, 'VPN', 'notify'].filter((secret) => file.includes(secret))).toEqual([])
       })

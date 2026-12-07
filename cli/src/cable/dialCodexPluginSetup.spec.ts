@@ -13,8 +13,9 @@ import * as codexPlugin from '../devices/codexPlugin.js'
 import { carriedCodexHash, type CodexRun, installedRoot, MIN_CODEX } from '../devices/codexPlugin.js'
 import { readConfigText, writePluginTrust } from '../devices/codexPluginTrust.js'
 import { MAX_HOMES } from '../devices/dialSkillFiles.js'
+import type { DialCodexPluginState } from '../lib/dialUsageContract.js'
 import type { RunningCommand } from '../lib/engineRuns.js'
-import { CODEX_SETUP_COUNTS, createDialCodexPluginSetup, type DialCodexPluginSetupDeps } from './dialCodexPluginSetup.js'
+import { CODEX_SETUP_COUNTS, createDialCodexPluginSetup, TURN_GRACE_MS, TURN_HOLD_MS, type DialCodexPluginSetup, type DialCodexPluginSetupDeps } from './dialCodexPluginSetup.js'
 import { createEngineTally } from './engineTally.js'
 
 // A copy of the module, so a test can watch what the pass asks of it.
@@ -30,6 +31,8 @@ const VERSION = '0.6.59'
 const NOT_SET_UP = '0.0.0'
 const WAITS = '[device] codex plugin · update waits · codex may run'
 const APPLIED = '[device] codex plugin · update applied'
+const TURN_WAITS = '[device] codex plugin · update waits · codex turn'
+const HOLD_ENDED = '[device] codex plugin · codex turn · hold ended · 30 min'
 
 /** The device plugin as Codex installs it (codexPluginTrust.spec.ts's tree), under the marketplace folder's path. */
 const DEVICE: Readonly<Record<string, string>> = {
@@ -174,8 +177,10 @@ function rig(over: Partial<DialCodexPluginSetupDeps> = {}) {
     found: true,
     /** Whether a command of Codex's has its turn, as the record says. */
     held: false,
-    /** Whether a Codex process may run on this computer, as the process table says. */
-    running: false,
+    /** Which Codex runs on this computer, as the process table says. */
+    running: 'none' as 'live' | 'daemon' | 'none',
+    /** How long ago each Codex agent the devices list as working was last active. */
+    turns: [] as number[],
   }
   const options = new Map<string, FakeOptions>()
   const fakes = new Map<string, ReturnType<typeof fakeCodex>>()
@@ -193,11 +198,13 @@ function rig(over: Partial<DialCodexPluginSetupDeps> = {}) {
   const wanted = vi.fn(() => state.wanted)
   const held = vi.fn(async () => state.held)
   const codexRuns = vi.fn(async () => state.running)
+  const codexTurns = vi.fn(async () => state.turns)
   /** free()'s one answer, which a test gives: until then it waits, as for a command of Codex's within its time. */
   let answer!: (isFree: boolean) => void
   const freed = new Promise<boolean>((resolve) => { answer = resolve })
   const free = vi.fn(() => freed)
   const logs: string[] = []
+  const states: DialCodexPluginState[] = []
   const deps: DialCodexPluginSetupDeps = {
     platform: process.platform,
     version: VERSION,
@@ -223,15 +230,24 @@ function rig(over: Partial<DialCodexPluginSetupDeps> = {}) {
     trust,
     held,
     codexRuns,
+    codexTurns,
     free,
     log: (line) => { logs.push(line) },
     now: () => state.now,
     count: (kind, reason) => { counted.push(reason === undefined ? [kind] : [kind, reason]) },
+    pluginState: (state) => { states.push(state) },
     ...over,
   }
   /** Another devices process over the same record, as after a CLI update. */
   const make = (more: Partial<DialCodexPluginSetupDeps> = {}) => createDialCodexPluginSetup({ ...deps, ...more })
-  return { setup: make(), make, state, options, fake, looked, shells, counted, records, trust, wanted, held, codexRuns, free, answerFree: (isFree: boolean) => answer(isFree), logs, marketplace }
+  const setup = make()
+  /** The states [pass] told, alone: what earlier passes told is cleared first. */
+  const told = async (pass: DialCodexPluginSetup = setup): Promise<DialCodexPluginState[]> => {
+    states.length = 0
+    await pass.pass()
+    return [...states]
+  }
+  return { setup, make, told, state, options, fake, looked, shells, counted, records, trust, wanted, held, codexRuns, codexTurns, free, answerFree: (isFree: boolean) => answer(isFree), logs, marketplace }
 }
 
 /** What runs once the event loop turns: a pass started unawaited runs to its end on promises alone. */
@@ -504,7 +520,7 @@ describe('createDialCodexPluginSetup', () => {
     const { ino } = statSync(installedRoot(home))
     r.trust.mockClear()
 
-    r.state.running = true
+    r.state.running = 'live'
     await later.pass()
     await later.pass()
     expect(r.fake(home).calls).toEqual(calls)
@@ -513,7 +529,7 @@ describe('createDialCodexPluginSetup', () => {
     // While it waits, only its stats and the table are read: the folder is fingerprinted once.
     expect(r.trust).toHaveBeenCalledTimes(1)
 
-    r.state.running = false
+    r.state.running = 'none'
     await later.pass()
     expect(r.fake(home).calls.slice(calls.length)).toEqual(['--version', ADD])
     const updated = carriedCodexHash(changed, process.platform)
@@ -533,7 +549,7 @@ describe('createDialCodexPluginSetup', () => {
 
     const changed = carried({ ...DEVICE, 'README.md': 'fixture, updated\n' })
     const later = r.make({ version: '0.6.61', plugin: { folder: r.marketplace, files: () => changed } })
-    r.state.running = true
+    r.state.running = 'live'
     await later.pass()
     expect(r.codexRuns).toHaveBeenCalledTimes(1)
     await later.pass()
@@ -544,7 +560,7 @@ describe('createDialCodexPluginSetup', () => {
     const r = rig()
     const home = codexHome()
     r.state.homes = [home]
-    r.state.running = true
+    r.state.running = 'live'
     await r.setup.pass()
     expect(r.fake(home).calls).toEqual(['--version', `plugin marketplace add ${r.marketplace}`, ADD])
     expect(r.codexRuns).not.toHaveBeenCalled()
@@ -554,11 +570,11 @@ describe('createDialCodexPluginSetup', () => {
     const r = rig()
     const home = codexHome()
     const { later } = await changedLater(r, home)
-    r.state.running = true
+    r.state.running = 'live'
     for (let at = 0; at < 3; at++) await later.pass()
     expect(r.logs).toEqual([WAITS])
 
-    r.state.running = false
+    r.state.running = 'none'
     await later.pass()
     await later.pass()
     expect(r.logs).toEqual([WAITS, APPLIED])
@@ -570,12 +586,12 @@ describe('createDialCodexPluginSetup', () => {
     const home = codexHome()
     const { later } = await changedLater(r, home)
     const calls = [...r.fake(home).calls]
-    r.state.running = true
+    r.state.running = 'live'
     await later.pass()
     expect(r.logs).toEqual([WAITS])
 
     writeFileSync(configFile(home), configOf(home).replace(`[plugins."${PLUGIN}"]\nenabled = true\n`, `[plugins."${PLUGIN}"]\nenabled = false\n`))
-    r.state.running = false
+    r.state.running = 'none'
     await later.pass()
     await later.pass()
     expect(r.fake(home).calls).toEqual(calls)
@@ -588,11 +604,11 @@ describe('createDialCodexPluginSetup', () => {
     const instead: Record<string, ClaudeAnswer> = {}
     r.options.set(home, { instead })
     const { later } = await changedLater(r, home)
-    r.state.running = true
+    r.state.running = 'live'
     await later.pass()
     expect(r.logs).toEqual([WAITS])
 
-    r.state.running = false
+    r.state.running = 'none'
     instead[ADD] = BUSY
     await later.pass()
     expect(r.logs).toEqual([WAITS])
@@ -615,22 +631,22 @@ describe('createDialCodexPluginSetup', () => {
     r.options.set(home, options)
     const { later } = await changedLater(r, home)
     const adds = (): number => r.fake(home).calls.filter((call) => call === ADD).length
-    r.state.running = true
+    r.state.running = 'live'
     await later.pass()
     expect(r.logs).toEqual([WAITS])
 
-    r.state.running = false
+    r.state.running = 'none'
     stop(r, options)
     await later.pass()
     expect(adds()).toBe(1)
     expect(r.logs).toEqual([WAITS])
 
     back(r, options)
-    r.state.running = true
+    r.state.running = 'live'
     await later.pass()
     expect(r.logs).toEqual([WAITS])
 
-    r.state.running = false
+    r.state.running = 'none'
     await later.pass()
     expect(adds()).toBe(2)
     expect(r.logs).toEqual([WAITS, APPLIED])
@@ -640,7 +656,7 @@ describe('createDialCodexPluginSetup', () => {
     const r = rig()
     const home = codexHome()
     const { later } = await changedLater(r, home)
-    r.state.running = true
+    r.state.running = 'live'
     await later.pass()
     expect(r.logs).toEqual([WAITS])
 
@@ -651,9 +667,202 @@ describe('createDialCodexPluginSetup', () => {
     expect(r.fake(other).calls).toContain(ADD)
 
     writeFileSync(configFile(home), configOf(home).replace(`[plugins."${PLUGIN}"]\nenabled = true\n`, `[plugins."${PLUGIN}"]\nenabled = false\n`))
-    r.state.running = false
+    r.state.running = 'none'
     await later.pass()
     expect(r.logs).toEqual([WAITS])
+  })
+
+  // The TUIs' managed daemon alone (docs/plans/2026-12-07-codex-plugin-daemon-design.md): a process with no client and
+  // no turn, which fingerprints no folder. Past the start's grace unless a spec is of it.
+  it('only the managed daemon and no Codex turn: the changed copy is added and trusted at once', async () => {
+    const r = rig()
+    const home = codexHome()
+    const { later, changed } = await changedLater(r, home)
+    const calls = [...r.fake(home).calls]
+    r.state.now += TURN_GRACE_MS
+    r.state.running = 'daemon'
+    await later.pass()
+    expect(r.fake(home).calls.slice(calls.length)).toEqual(['--version', ADD])
+    const updated = carriedCodexHash(changed, process.platform)
+    expect(contentHashes(home)).toEqual([updated, updated])
+    expect(r.logs).toEqual([])
+  })
+
+  it('a Codex turn last active 5 minutes ago holds the swap, said once as a codex turn', async () => {
+    const r = rig()
+    const home = codexHome()
+    const { later } = await changedLater(r, home)
+    const calls = [...r.fake(home).calls]
+    const { ino } = statSync(installedRoot(home))
+    r.state.now += TURN_GRACE_MS
+    r.state.running = 'daemon'
+    r.state.turns = [300_000]
+    for (let at = 0; at < 3; at++) await later.pass()
+    expect(r.fake(home).calls).toEqual(calls)
+    expect(statSync(installedRoot(home)).ino).toBe(ino)
+    expect(r.logs).toEqual([TURN_WAITS])
+
+    r.state.turns = []
+    await later.pass()
+    expect(r.fake(home).calls.slice(calls.length)).toEqual(['--version', ADD])
+    expect(r.logs).toEqual([TURN_WAITS, APPLIED])
+  })
+
+  it('a turn started 40 minutes ago and last active 1 minute ago still holds', async () => {
+    const r = rig()
+    const home = codexHome()
+    const { later } = await changedLater(r, home)
+    const calls = [...r.fake(home).calls]
+    r.state.now += TURN_GRACE_MS
+    r.state.running = 'daemon'
+    r.state.turns = [60_000]
+    await later.pass()
+    expect(r.fake(home).calls).toEqual(calls)
+  })
+
+  it.each([TURN_HOLD_MS, 31 * 60_000])('a turn with no activity for 30 minutes releases the swap, said hold ended once (%i ms)', async (age) => {
+    const r = rig()
+    const home = codexHome()
+    const { later } = await changedLater(r, home)
+    const calls = [...r.fake(home).calls]
+    r.state.now += TURN_GRACE_MS
+    r.state.running = 'daemon'
+    r.state.turns = [TURN_HOLD_MS - 1]
+    await later.pass()
+    expect(r.fake(home).calls).toEqual(calls)
+
+    r.state.turns = [age]
+    await later.pass()
+    await later.pass()
+    expect(r.fake(home).calls.slice(calls.length)).toEqual(['--version', ADD])
+    expect(r.logs).toEqual([TURN_WAITS, HOLD_ENDED, APPLIED])
+  })
+
+  it('a turn\'s hold the 30 minutes released, whose add then met Harness\'s own codex command, is said ended once and applied as that command ends', async () => {
+    const r = rig()
+    const home = codexHome()
+    const instead: Record<string, ClaudeAnswer> = {}
+    r.options.set(home, { instead })
+    const { later } = await changedLater(r, home)
+    r.state.now += TURN_GRACE_MS
+    r.state.running = 'daemon'
+    r.state.turns = [60_000]
+    await later.pass()
+    expect(r.logs).toEqual([TURN_WAITS])
+
+    r.state.turns = [TURN_HOLD_MS]
+    instead[ADD] = BUSY
+    // That pass, and a scan's while the command runs: the same turn, still past the bound.
+    await later.pass()
+    await later.pass()
+    expect(r.logs).toEqual([TURN_WAITS, HOLD_ENDED])
+
+    delete instead[ADD]
+    r.answerFree(true)
+    await vi.waitFor(() => expect(r.logs).toEqual([TURN_WAITS, HOLD_ENDED, APPLIED, '[device] codex plugin · busy ended · 0 s']))
+  })
+
+  it('within 10 minutes of the devices\' start, the daemon alone and no turn known waits as a codex turn', async () => {
+    const r = rig()
+    const home = codexHome()
+    const { later } = await changedLater(r, home)
+    const calls = [...r.fake(home).calls]
+    r.state.running = 'daemon'
+    await later.pass()
+    expect(r.fake(home).calls).toEqual(calls)
+    expect(r.codexTurns).not.toHaveBeenCalled()
+    expect(r.logs).toEqual([TURN_WAITS])
+
+    r.state.now = TURN_GRACE_MS - 1
+    await later.pass()
+    expect(r.fake(home).calls).toEqual(calls)
+
+    r.state.now = TURN_GRACE_MS
+    await later.pass()
+    expect(r.fake(home).calls.slice(calls.length)).toEqual(['--version', ADD])
+    expect(r.logs).toEqual([TURN_WAITS, APPLIED])
+  })
+
+  it('the grace holds no home where no Codex runs, and a live Codex waits as today', async () => {
+    const none = rig()
+    const home = codexHome()
+    const { later } = await changedLater(none, home)
+    const calls = [...none.fake(home).calls]
+    await later.pass()
+    expect(none.fake(home).calls.slice(calls.length)).toEqual(['--version', ADD])
+    expect(none.codexRuns).toHaveBeenCalledTimes(1)
+    expect(none.codexTurns).not.toHaveBeenCalled()
+
+    const live = rig()
+    const other = codexHome()
+    const { later: liveLater } = await changedLater(live, other)
+    const before = [...live.fake(other).calls]
+    live.state.running = 'live'
+    await liveLater.pass()
+    live.state.now += TURN_GRACE_MS
+    await liveLater.pass()
+    expect(live.fake(other).calls).toEqual(before)
+    expect(live.logs).toEqual([WAITS])
+    expect(live.codexTurns).not.toHaveBeenCalled()
+  })
+
+  it('the wait\'s line follows its reason, once per change', async () => {
+    const r = rig()
+    const home = codexHome()
+    const { later } = await changedLater(r, home)
+    const calls = [...r.fake(home).calls]
+    r.state.now += TURN_GRACE_MS
+    r.state.turns = [60_000]
+    for (const running of ['live', 'daemon', 'live'] as const) {
+      r.state.running = running
+      await later.pass()
+      await later.pass()
+    }
+    expect(r.fake(home).calls).toEqual(calls)
+    expect(r.logs).toEqual([WAITS, TURN_WAITS, WAITS])
+  })
+
+  it('the turns are asked only for the daemon alone, past the grace, once a pass', async () => {
+    const r = rig()
+    r.state.homes = [codexHome(), codexHome(), codexHome()]
+    await r.setup.pass()
+    const changed = carried({ ...DEVICE, 'README.md': 'fixture, updated\n' })
+    const later = r.make({ version: '0.6.60', plugin: { folder: r.marketplace, files: () => changed } })
+    r.state.now += TURN_GRACE_MS
+    r.state.running = 'daemon'
+    r.state.turns = [60_000]
+    await later.pass()
+    expect(r.codexTurns).toHaveBeenCalledTimes(1)
+    await later.pass()
+    expect(r.codexTurns).toHaveBeenCalledTimes(2)
+
+    for (const running of ['live', 'none'] as const) {
+      r.state.running = running
+      await later.pass()
+    }
+    expect(r.codexTurns).toHaveBeenCalledTimes(2)
+    for (const home of r.state.homes) expect(r.fake(home).calls.filter((call) => call === ADD)).toHaveLength(2)
+  })
+
+  it('the reporting Mac\'s case: a home recorded at 0.7.14 whose folder differs, with the daemon alone, is swapped and trusted at the next pass', async () => {
+    const r = rig()
+    const home = codexHome(`[marketplaces.openharness]\nsource_type = "local"\nsource = ${JSON.stringify(r.marketplace)}\n[plugins."${PLUGIN}"]\nenabled = true\n`)
+    // 0.7.14's copy, which 0.7.14 trusted: the records hold its fingerprint, not the carried copy's.
+    installCarried(home)
+    writeFileSync(join(installedRoot(home), 'README.md'), 'fixture, 0.7.14\n')
+    const old = carriedCodexHash(carried({ ...DEVICE, 'README.md': 'fixture, 0.7.14\n' }), process.platform)
+    expect(writePluginTrust(home, installedRoot(home), old)).toMatchObject({ ok: true })
+    expect(contentHashes(home)).toEqual([old, old])
+    r.state.homes = [home]
+    r.state.recorded = { [home]: '0.7.14' }
+
+    const later = r.make({ version: '0.7.22' })
+    r.state.now += TURN_GRACE_MS
+    r.state.running = 'daemon'
+    await later.pass()
+    expect(r.fake(home).calls).toEqual(['--version', ADD])
+    expect(contentHashes(home)).toEqual([EXPECTED, EXPECTED])
+    expect(r.state.recorded).toEqual({ [home]: '0.7.22' })
   })
 
   it('a home whose openharness marketplace is the person\'s own is skipped: nothing installed, nothing written, said once', async () => {
@@ -1883,5 +2092,155 @@ describe('createDialCodexPluginSetup', () => {
     const r = rig({ homes: () => { throw new Error('homes') } })
     await expect(r.setup.pass()).resolves.toBeUndefined()
     expect(r.counted).toEqual([['failed', 'error']])
+  })
+
+  // The state each pass leaves a served home's plugin in, for its day flag (docs/plans/2026-12-07-codex-plugin-daemon-design.md,
+  // "Measure (ii)").
+  it.each<[string, (r: ReturnType<typeof rig>, home: string) => Promise<DialCodexPluginState[]>, DialCodexPluginState[]]>([
+    ['set up and trusted', (r) => r.told(), ['on_trusted']],
+    ['trusted, at a pass with nothing changed', async (r) => {
+      await r.setup.pass()
+      return r.told()
+    }, ['on_trusted']],
+    ['a codex too old', (r, home) => {
+      r.options.set(home, { version: '0.171.9' })
+      return r.told()
+    }, ['too_old']],
+    ['the person\'s own marketplace', (r, home) => {
+      writeFileSync(configFile(home), OWN_GIT)
+      return r.told()
+    }, ['own_marketplace']],
+    ['a changed copy while a Codex runs', async (r, home) => {
+      const { later } = await changedLater(r, home)
+      r.state.running = 'live'
+      return r.told(later)
+    }, ['update_waiting']],
+    ['a changed copy while a Codex turn runs under the managed daemon alone', async (r, home) => {
+      const { later } = await changedLater(r, home)
+      r.state.now += TURN_GRACE_MS
+      r.state.running = 'daemon'
+      r.state.turns = [60_000]
+      return r.told(later)
+    }, ['update_waiting']],
+    ['an add that leaves the folder differing', (r, home) => {
+      r.options.set(home, { installed: (root) => { writeFileSync(join(root, 'README.md'), 'fixture, theirs\n') } })
+      return r.told()
+    }, ['not_trusted']],
+    ['the plugin turned off', (r, home) => {
+      writeFileSync(configFile(home), `[plugins."${PLUGIN}"]\nenabled = false\n`)
+      return r.told()
+    }, ['absent']],
+    ['the plugin removed', async (r, home) => {
+      await r.setup.pass()
+      await r.fake(home).run(REMOVE.split(' '), 0)
+      return r.told()
+    }, ['absent']],
+    ['an add that fails', (r, home) => {
+      r.options.set(home, { fail: [ADD] })
+      return r.told()
+    }, ['failed']],
+    ['no codex', (r) => {
+      r.state.found = false
+      return r.told()
+    }, ['no_codex']],
+    ['a full record', (r) => {
+      r.state.recorded = Object.fromEntries(Array.from({ length: MAX_HOMES }, () => [codexHome(), VERSION]))
+      return r.told()
+    }, ['failed']],
+    ['a trust write that fails', (r) => {
+      r.trust.mockReturnValue({ ok: false, kind: 'write' })
+      return r.told()
+    }, ['failed']],
+  ])('each state is told for the pass that leaves a home in it: %s', async (_name, pass, states) => {
+    const r = rig()
+    const home = codexHome()
+    r.state.homes = [home]
+    expect(await pass(r, home)).toEqual(states)
+  })
+
+  it.each<[string, (r: ReturnType<typeof rig>, home: string, instead: Record<string, ClaudeAnswer>) => { pass: DialCodexPluginSetup, finish: () => void }]>([
+    ['held by a command of Codex\'s', (r) => {
+      r.state.held = true
+      return { pass: r.make(), finish: () => { r.state.held = false } }
+    }],
+    ['its add met by Harness\'s own codex command', (r, home, instead) => {
+      instead[ADD] = BUSY
+      // Codex's copy gone while the plugin stays on: the next pass adds it again.
+      rmSync(installedRoot(home), { recursive: true, force: true })
+      return { pass: r.setup, finish: () => { delete instead[ADD] } }
+    }],
+  ])('a home the pass did not finish tells nothing, and the pass that finishes it tells its state: %s', async (_name, stop) => {
+    const r = rig()
+    const home = codexHome()
+    const instead: Record<string, ClaudeAnswer> = {}
+    r.options.set(home, { instead })
+    r.state.homes = [home]
+    expect(await r.told()).toEqual(['on_trusted'])
+    const { pass, finish } = stop(r, home, instead)
+    expect(await r.told(pass)).toEqual([])
+    finish()
+    expect(await r.told(pass)).toEqual(['on_trusted'])
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a home whose config.toml cannot be read tells nothing', async () => {
+    const r = rig()
+    const home = codexHome()
+    r.state.homes = [home]
+    expect(await r.told()).toEqual(['on_trusted'])
+    chmodSync(configFile(home), 0o000)
+    locked.push(configFile(home))
+    // Another process, which looks at each home at its first pass.
+    expect(await r.told(r.make())).toEqual([])
+  })
+
+  it.each([false, undefined])('a home with the plugin on and no record, while Codex is not wanted or that is not known (%s), tells nothing', async (wanted) => {
+    const r = rig()
+    const home = codexHome(`[marketplaces.openharness]\nsource_type = "local"\nsource = ${JSON.stringify(r.marketplace)}\n[plugins."${PLUGIN}"]\nenabled = true\n`)
+    installCarried(home)
+    r.state.homes = [home]
+    r.state.wanted = wanted
+    expect(await r.told()).toEqual([])
+    r.state.wanted = true
+    expect(await r.told()).toEqual(['on_trusted'])
+  })
+
+  it('a served home whose folder is gone tells nothing', async () => {
+    const r = rig()
+    const home = codexHome()
+    r.state.homes = [home]
+    expect(await r.told()).toEqual(['on_trusted'])
+    rmSync(home, { recursive: true, force: true })
+    expect(await r.told()).toEqual([])
+    r.state.now = HOUR
+    expect(await r.told()).toEqual([])
+  })
+
+  it('homes in two states tell both, each once', async () => {
+    const r = rig()
+    r.state.homes = [codexHome(), codexHome(`[plugins."${PLUGIN}"]\nenabled = false\n`), codexHome()]
+    expect((await r.told()).sort()).toEqual(['absent', 'on_trusted'])
+  })
+
+  it.each<[string, (r: ReturnType<typeof rig>) => void, DialCodexPluginState]>([
+    ['no codex', (r) => { r.state.found = false }, 'no_codex'],
+    ['a codex too old', (r) => { for (const home of r.state.homes) r.options.set(home, { version: '0.171.9' }) }, 'too_old'],
+  ])('homes skipped after a stop tell that stop\'s state: %s', async (_name, stop, state) => {
+    const r = rig()
+    const [a, b] = [codexHome(), codexHome()]
+    r.state.homes = [a, b]
+    stop(r)
+    expect(await r.told()).toEqual([state])
+    expect(r.looked).toEqual([a])
+  })
+
+  it('a home within its hour tells the state it failed in', async () => {
+    const r = rig()
+    const home = codexHome()
+    r.state.homes = [home]
+    r.options.set(home, { fail: [ADD] })
+    expect(await r.told()).toEqual(['failed'])
+    r.state.now += 1
+    expect(await r.told()).toEqual(['failed'])
+    expect(r.fake(home).calls.filter((call) => call === ADD)).toHaveLength(1)
   })
 })

@@ -111,11 +111,37 @@ describe('the dial usage vocabulary', () => {
   it('names the stops heard: eight names, two of them computer flags', () => {
     const eight = ['dial_stop_claude_installation_days', 'dial_stop_claude', 'dial_stop_claude_ask', 'dial_stop_claude_ask_rang',
       'dial_stop_codex_installation_days', 'dial_stop_codex', 'dial_stop_codex_ask', 'dial_stop_codex_ask_rang']
-    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_stop_/.test(m)).sort()).toEqual([...eight].sort())
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_stop_/.test(m) && !/_no_nudge_/.test(m)).sort()).toEqual([...eight].sort())
     expect(DIAL_FLAG_METRICS.filter((m) => /^dial_stop_/.test(m)).sort()).toEqual(
       ['dial_stop_claude_installation_days', 'dial_stop_codex_installation_days'])
     const usage = new Set<string>(DIAL_USAGE_METRICS)
     for (const name of eight) expect(usage.has(name), name).toBe(true)
+  })
+
+  // docs/plans/2026-12-07-codex-plugin-daemon-design.md, (iii): with dial_nudge_<e> they add up to dial_stop_<e>_ask.
+  it('names why an ask got no nudge: ten counts, no flag', () => {
+    const ten = ['dial_stop_claude_no_nudge_no_dial', 'dial_stop_claude_no_nudge_rang', 'dial_stop_claude_no_nudge_present',
+      'dial_stop_claude_no_nudge_clarify', 'dial_stop_claude_no_nudge_cooldown', 'dial_stop_codex_no_nudge_no_dial',
+      'dial_stop_codex_no_nudge_rang', 'dial_stop_codex_no_nudge_present', 'dial_stop_codex_no_nudge_clarify',
+      'dial_stop_codex_no_nudge_cooldown']
+    expect(DIAL_DEVICE_METRICS.filter((m) => /_no_nudge_/.test(m)).sort()).toEqual([...ten].sort())
+    const usage = new Set<string>(DIAL_USAGE_METRICS), flags = new Set<string>(DIAL_FLAG_METRICS)
+    for (const name of ten) {
+      expect(usage.has(name), name).toBe(true)
+      expect(flags.has(name), name).toBe(false)
+    }
+  })
+
+  // docs/plans/2026-12-07-codex-plugin-daemon-design.md, (ii): read against dial_skill_codex_installation_days.
+  it('names the Codex plugin\'s states: eight computer flags', () => {
+    const eight = ['on_trusted', 'too_old', 'no_codex', 'own_marketplace', 'update_waiting', 'not_trusted', 'absent', 'failed']
+      .map((s) => `dial_codex_plugin_${s}_installation_days`)
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_codex_plugin_/.test(m)).sort()).toEqual([...eight].sort())
+    const usage = new Set<string>(DIAL_USAGE_METRICS), flags = new Set<string>(DIAL_FLAG_METRICS)
+    for (const name of eight) {
+      expect(usage.has(name), name).toBe(true)
+      expect(flags.has(name), name).toBe(true)
+    }
   })
 
   // The contract imports nothing, so this pins its words to the devices' own.

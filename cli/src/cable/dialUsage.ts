@@ -5,9 +5,9 @@
 import {
   DIAL_FIRST_AGENT_BUCKETS, DIAL_USAGE_AGENTS_MAX, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_VOICE_OUTCOMES,
   DIAL_WAIT_BUCKETS, DIAL_WAITING_CLARIFIED, DIAL_WAITING_HEARD, DIAL_WAITING_TIMES,
-  type DialFileMetric, type DialOpenEnd, type DialOtherApp, type DialRecognition, type DialSkillEngine,
-  type DialUsageEngine, type DialUsageHost, type DialUsageSink, type DialValueCount, type DialVoiceEnd,
-  type DialVoiceFailure, type DialWaitingAgent, type DialWaitingTime,
+  type DialCodexPluginState, type DialFileMetric, type DialNoNudge, type DialOpenEnd, type DialOtherApp,
+  type DialRecognition, type DialSkillEngine, type DialUsageEngine, type DialUsageHost, type DialUsageSink,
+  type DialValueCount, type DialVoiceEnd, type DialVoiceFailure, type DialWaitingAgent, type DialWaitingTime,
 } from '../lib/dialUsageContract.js'
 import type { NoticeKind, NoticeResult } from '../lib/dialNotice.js'
 import { UNKNOWN_APP } from './hosts/hostDetect.js'
@@ -72,10 +72,15 @@ export interface DialUsage {
   /** A stop of that engine's agent the devices were told of, whatever they answered. [rang]: its agent ran `harness device
    *  notify` in this turn, read before the answer; it counts for an ask alone. */
   stopHeard(engine: DialSkillEngine, ask: boolean, rang: boolean): void
+  /** An ask of that engine's agent the devices answered no, by the first reason that held. No state, no dial needed. */
+  stopNotNudged(engine: DialSkillEngine, why: DialNoNudge): void
   /** The devices said yes to a stop of that engine's agent: it is asked to ring or end (Part 5's second look). */
   nudgeYes(engine: DialSkillEngine): void
   /** A notice of that agent rang in the continuation a yes started, at most once a yes. */
   nudgeRang(engine: DialSkillEngine): void
+  /** A state a setup pass left a served Codex home's plugin in (docs/plans/2026-12-07-codex-plugin-daemon-design.md): its
+   *  day flag. No state, no dial needed. */
+  codexPluginState(state: DialCodexPluginState): void
   /** A dial setup pass ended: the skill is looked for now, and at each UTC midnight from the first; nothing after stop(). */
   setupPassed(): void
   stop(): void
@@ -582,12 +587,20 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       if (rang) add(`dial_stop_${engine}_ask_rang`)
     },
 
+    stopNotNudged(engine, why) {
+      add(`dial_stop_${engine}_no_nudge_${why}`)
+    },
+
     nudgeYes(engine) {
       add(`dial_nudge_${engine}`)
     },
 
     nudgeRang(engine) {
       add(`dial_nudge_${engine}_rang`)
+    },
+
+    codexPluginState(state) {
+      add(`dial_codex_plugin_${state}_installation_days`)
     },
 
     setupPassed() {
