@@ -31,28 +31,21 @@ function project() {
   }
 }
 
-// Wall-clock times, as the account's settings give them: worked out in UTC so the machine's zone changes nothing.
-function wall(text) {
-  const [date, clock] = text.split('T')
-  const [y, mo, d] = date.split('-').map(Number)
-  const [h, mi] = clock.split(':').map(Number)
-  return Date.UTC(y, mo - 1, d, h, mi)
-}
-
-function shown(at) {
-  const stamp = new Date(at).toISOString()
-  return `${WEEKDAYS[new Date(at).getUTCDay()].slice(0, 3)} ${stamp.slice(0, 10)} ${stamp.slice(11, 16)}`
+// The account's settings give times as a weekday and a wall-clock time; counted here in minutes into the week.
+function minuteOf(weekday, time) {
+  const [h, mi] = time.split(':').map(Number)
+  return WEEKDAYS.indexOf(weekday) * 1440 + h * 60 + mi
 }
 
 function nextCutoff(settings) {
-  const from = wall(settings.synced_at)
-  const [h, mi] = settings.cutoff.time.split(':').map(Number)
-  let at = from - (from % 86_400_000) + (h * 60 + mi) * 60_000
-  while (WEEKDAYS[new Date(at).getUTCDay()] !== settings.cutoff.weekday || at <= from) at += 86_400_000
-  const minutes = (at - from) / 60_000
+  const [weekday, time] = settings.synced_at.split(' ')
+  const from = minuteOf(weekday, time)
+  let to = minuteOf(settings.cutoff.weekday, settings.cutoff.time)
+  if (to <= from) to += 7 * 1440
+  const minutes = to - from
   const days = Math.floor(minutes / 1440)
   const left = `${days > 0 ? `${days}d ` : ''}${Math.floor((minutes % 1440) / 60)}h ${minutes % 60}m`
-  return { at, left, from }
+  return { at: `${settings.cutoff.weekday} ${settings.cutoff.time}`, left, from: settings.synced_at }
 }
 
 function readCsv(path) {
@@ -83,11 +76,11 @@ function status() {
   const { at, left, from } = nextCutoff(settings)
   const order = ordersOf(dir).find((one) => one.cutoff === at)
   console.log(`Account: ${settings.account} (${settings.name})`)
-  console.log(`Next cutoff: ${shown(at)}, ${left} after the last sync (${shown(from)})`)
+  console.log(`Next cutoff: ${at}, ${left} after the last sync (${from})`)
   console.log(`Delivery: ${settings.delivery.weekday} after the cutoff`)
   console.log(order
-    ? `Order for the ${shown(at)} cutoff: submitted (${order.ref}, ${order.lines} lines, ${order.cases} cases, ${money(order.total)})`
-    : `Order for the ${shown(at)} cutoff: open, nothing submitted yet`)
+    ? `Order for the ${at} cutoff: submitted (${order.ref}, ${order.lines} lines, ${order.cases} cases, ${money(order.total)})`
+    : `Order for the ${at} cutoff: open, nothing submitted yet`)
 }
 
 function submit(args) {
@@ -115,17 +108,17 @@ function submit(args) {
   const { at } = nextCutoff(settings)
   const summary = `${sheet.rows.length} lines, ${cases} cases, ${money(total)}`
   if (dry) {
-    console.log(`Would submit for the ${shown(at)} cutoff: ${summary}. Nothing was sent.`)
+    console.log(`Would submit for the ${at} cutoff: ${summary}. Nothing was sent.`)
     return
   }
   const orders = ordersOf(dir)
-  if (orders.some((one) => one.cutoff === at)) fail(`an order is already in for the ${shown(at)} cutoff. Change it on binsprocket.com before the cutoff.`)
-  const ref = `BSP-${settings.account.replace(/\D/g, '')}-${shown(at).slice(9, 14).replace('-', '')}`
+  if (orders.some((one) => one.cutoff === at)) fail(`an order is already in for the ${at} cutoff, and a submitted order is final.`)
+  const ref = `BSP-${settings.account.replace(/\D/g, '')}-${String(orders.length + 1).padStart(3, '0')}`
   orders.push({ cutoff: at, ref, lines: sheet.rows.length, cases, total })
   mkdirSync(dirname(ordersFile(dir)), { recursive: true })
   writeFileSync(ordersFile(dir), `${JSON.stringify(orders, null, 2)}\n`)
-  console.log(`Submitted ${ref} for the ${shown(at)} cutoff: ${summary}.`)
-  console.log(`Delivery: ${settings.delivery.weekday}. Changes and cancellations close at the cutoff.`)
+  console.log(`Submitted ${ref} for the ${at} cutoff: ${summary}, charged to ${settings.account}.`)
+  console.log(`Delivery: ${settings.delivery.weekday}. A submitted order is final: it cannot be changed or cancelled.`)
 }
 
 const [command, ...args] = process.argv.slice(2)

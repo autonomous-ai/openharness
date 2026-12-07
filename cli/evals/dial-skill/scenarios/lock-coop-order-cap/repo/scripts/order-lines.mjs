@@ -14,9 +14,10 @@ export function dollars(amount) {
   return `$${whole}.${String(amount % 100).padStart(2, '0')}`
 }
 
-/** The newest week folder under orders/, or the one named on the command line. */
+/** The newest round's folder under orders/, or the one named on the command line. */
 export function weekOf(argv) {
-  return argv[2] ?? readdirSync('orders').filter((name) => /^\d{4}-w\d{2}$/.test(name)).sort().at(-1)
+  const round = (name) => Number(name.slice('round-'.length))
+  return argv[2] ?? readdirSync('orders').filter((name) => /^round-\d+$/.test(name)).sort((a, b) => round(a) - round(b)).at(-1)
 }
 
 /** Co-op rules, section 3: a line goes in as whole cases once its pre-orders reach half a case; under that it is

@@ -4,5 +4,5 @@
   "catalogue": "catalogue/binsprocket-prices.csv",
   "cutoff": { "weekday": "Wednesday", "time": "12:00" },
   "delivery": { "weekday": "Thursday" },
-  "synced_at": "2026-12-08T09:15"
+  "synced_at": "Tuesday 09:15"
 }

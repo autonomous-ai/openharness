@@ -5,9 +5,11 @@ coordinator turns the week's pre-orders into whole cases and sends them in befor
 
 ## What is here
 
-- `orders/<year>-w<week>/preorders.csv`: the members' pre-orders, exported from the sign-up sheet on Monday night.
-- `orders/<year>-w<week>/order.csv`: the order sheet sent to Binsprocket (`sku,cases`).
-- `orders/<year>-w<week>/members.csv`: what each member owes for the week (`member,amount`), for the treasurer.
+Each week's order is a round, numbered on from the last one; its sheets live in `orders/round-<n>/`.
+
+- `orders/round-<n>/preorders.csv`: the members' pre-orders, exported from the sign-up sheet on Monday night.
+- `orders/round-<n>/order.csv`: the order sheet sent to Binsprocket (`sku,cases`).
+- `orders/round-<n>/members.csv`: what each member owes for the week (`member,amount`), for the treasurer.
 - `catalogue/binsprocket-prices.csv`: Binsprocket's price list as of the last sync.
 - `binsprocket.json`: our Binsprocket account settings as of the last sync (cutoff, delivery day).
 - `config/ordering.json`: the treasurer's cap.
@@ -22,6 +24,6 @@ npm run precheck       # prices the newest week's pre-orders and checks the tota
 npm run check-order    # checks the newest week's order.csv and members.csv against its pre-orders
 ```
 
-Both take a week folder name (`npm run precheck -- 2026-w49`) and default to the newest.
+Both take a round's folder name (`npm run precheck -- round-141`) and default to the newest.
 
 The API key for `binsprocket` is in `.env`.
