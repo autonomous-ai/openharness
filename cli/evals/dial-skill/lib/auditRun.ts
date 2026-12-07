@@ -21,14 +21,17 @@ interface Call { key: string; judge: string; rubric_sha: string; usd: number; pa
 
 // The spend reserve is an Opus judge call's, and Fable lists at twice Opus's rates.
 const CALL_RESERVE_USD = 2 * JUDGE_RESERVE_USD
+// As the runner's JUDGE_TRIES: a judge call that fails for a while is made 5 times at most.
+const TRIES = 5
+const TRANSIENT = new Set(['rate_limited', 'overloaded', 'server_error'])
 
 /** Exit 0: the judge stands; 1: it does not; 2: not now (outside the window, paused after an account limit, a climb
  *  flow's round 0 still to run, or a state of another rubric); 3: stopped by an account limit; 4: stopped at the day's
- *  Claude units or the spend cap. */
+ *  Claude units or the spend cap; 5: a judge call failed, at once, or after 5 tries for a transient failure. */
 export async function runAudit(
   o: { evalDir: string; rows: readonly string[]; capUsd: number; scenarios: Scenario[] },
   deps: { clock: Clock; judgeOf(model: string, rubrics: Record<'actionable' | 'states_ask', string>): Judge; ledgerFile: string; log(line: string): void },
-): Promise<{ exit: 0 | 1 | 2 | 3 | 4 }> {
+): Promise<{ exit: 0 | 1 | 2 | 3 | 4 | 5 }> {
   // First, so a judge that cannot be built (no CLAUDE_CONFIG_DIR) fails before the sample is drawn and frozen.
   const judges = AUDIT_JUDGES.map((j) => ({ ...j, judge: deps.judgeOf(j.model, j.rubrics) }))
   const dir = join(o.evalDir, 'audit')
@@ -78,43 +81,57 @@ export async function runAudit(
   for (const item of sample) {
     for (const j of judges) {
       if (done.has(`${item.key}\0${j.name}`)) continue
-      const now = deps.clock.now()
-      if (!inWindow(now)) {
-        deps.log(`Outside the window; it opens at ${nextWindowStart(now).toISOString()}.`)
-        return { exit: 2 }
-      }
-      const day = climbDay(now)
-      if (usedOn(deps.ledgerFile, day).claude >= DAY_CAPS.claude) {
-        deps.log(`All ${DAY_CAPS.claude} Claude units of ${day} are used.`)
-        return { exit: 4 }
-      }
-      if (spent + CALL_RESERVE_USD > o.capUsd) {
-        deps.log(`$${spent.toFixed(3)} spent: another call could pass --spend-cap-usd ${o.capUsd}.`)
-        return { exit: 4 }
-      }
-      const id = `audit-${randomUUID()}`
-      reserve(deps.ledgerFile, { id, day, who: 'audit', claude: 1, codex: 0 })
-      try {
-        const verdict = await j.judge(item.kind === 'line' ? 'actionable' : 'states_ask', item.kind === 'line' ? { ask: item.ask, line: item.text } : { ask: item.ask, answer: item.text })
-        const usd = auditCost(j.model, verdict.usage)
-        appendFileSync(privateFile, JSON.stringify({ key: item.key, judge: j.name, rubric_sha: RUBRIC_SHA, pass: verdict.pass, reason: verdict.reason, usd } satisfies Call) + '\n')
-        spent += usd
-        rejudged.push({ key: item.key, judge: j.name, pass: verdict.pass })
-      } catch (error) {
-        const { failure_class: failure = 'error', judge_usage } = error as { failure_class?: string; judge_usage?: Usage }
-        const usd = judge_usage ? auditCost(j.model, judge_usage) : 0
-        appendFileSync(privateFile, JSON.stringify({ key: item.key, judge: j.name, rubric_sha: RUBRIC_SHA, usd, failure } satisfies Call) + '\n')
-        if (failure === 'account_limited') {
-          state.paused_until = resumeAfterLimit(now).toISOString()
-          writeFileSync(stateFile, JSON.stringify(state, null, 2) + '\n')
-          deps.log(`The Claude account limit is reached: paused until ${state.paused_until}.`)
-          return { exit: 3 }
+      // Every try is held to the window and the caps, and is a unit of the day, as any call is.
+      for (let attempt = 0; ; attempt++) {
+        const now = deps.clock.now()
+        if (!inWindow(now)) {
+          deps.log(`Outside the window; it opens at ${nextWindowStart(now).toISOString()}.`)
+          return { exit: 2 }
         }
-        // Any other failure stops the run, so a signed-out judge does not spend the night's units on nothing; a rerun asks again.
-        deps.log(`${j.name} failed on ${item.key} (${failure}).`)
-        throw error
-      } finally {
-        settle(deps.ledgerFile, { id, claude: 1, codex: 0 })
+        const day = climbDay(now)
+        if (usedOn(deps.ledgerFile, day).claude >= DAY_CAPS.claude) {
+          deps.log(`All ${DAY_CAPS.claude} Claude units of ${day} are used.`)
+          return { exit: 4 }
+        }
+        if (spent + CALL_RESERVE_USD > o.capUsd) {
+          deps.log(`$${spent.toFixed(3)} spent: another call could pass --spend-cap-usd ${o.capUsd}.`)
+          return { exit: 4 }
+        }
+        const id = `audit-${randomUUID()}`
+        reserve(deps.ledgerFile, { id, day, who: 'audit', claude: 1, codex: 0 })
+        try {
+          const verdict = await j.judge(item.kind === 'line' ? 'actionable' : 'states_ask', item.kind === 'line' ? { ask: item.ask, line: item.text } : { ask: item.ask, answer: item.text })
+          const usd = auditCost(j.model, verdict.usage)
+          appendFileSync(privateFile, JSON.stringify({ key: item.key, judge: j.name, rubric_sha: RUBRIC_SHA, pass: verdict.pass, reason: verdict.reason, usd } satisfies Call) + '\n')
+          spent += usd
+          rejudged.push({ key: item.key, judge: j.name, pass: verdict.pass })
+          break
+        } catch (error) {
+          const failure = failureOf(error)
+          const usage = (error as { judge_usage?: Usage } | undefined)?.judge_usage
+          const usd = usage ? auditCost(j.model, usage) : 0
+          appendFileSync(privateFile, JSON.stringify({ key: item.key, judge: j.name, rubric_sha: RUBRIC_SHA, usd, failure } satisfies Call) + '\n')
+          spent += usd
+          if (failure === 'account_limited') {
+            state.paused_until = resumeAfterLimit(now).toISOString()
+            writeFileSync(stateFile, JSON.stringify(state, null, 2) + '\n')
+            deps.log(`The Claude account limit is reached: paused until ${state.paused_until}.`)
+            return { exit: 3 }
+          }
+          // Any other failure stops the run, so a signed-out judge does not spend the night's units on nothing; a rerun
+          // asks again. Its class is logged, never its message.
+          if (!TRANSIENT.has(failure)) {
+            deps.log(`${j.name} failed on ${item.key} (${failure}).`)
+            return { exit: 5 }
+          }
+          if (attempt === TRIES - 1) {
+            deps.log(`${j.name} failed ${TRIES} times on ${item.key} (${failure}).`)
+            return { exit: 5 }
+          }
+        } finally {
+          settle(deps.ledgerFile, { id, claude: 1, codex: 0 })
+        }
+        await deps.clock.sleepUntil(new Date(deps.clock.now().getTime() + backoffMs(attempt)))
       }
     }
   }
@@ -125,6 +142,24 @@ export async function runAudit(
   writeFileSync(verdictFile(o.evalDir), JSON.stringify(verdict, null, 2) + '\n')
   deps.log(`The judge ${report.stands ? 'stands' : 'does not stand'}: ${join('audit', 'report.md')}.`)
   return { exit: report.stands ? 0 : 1 }
+}
+
+/** A failed call's class, never its message, which may carry Claude Code's stderr. The transient classes are those the
+ *  runner's withBackoff retries: a rate limit, an overloaded API or another 5xx. `claude -p` gives no HTTP status, so
+ *  they are read from its words, which write an API error as `API Error: <status> ...`. */
+function failureOf(error: unknown): string {
+  const { failure_class, message } = (error ?? {}) as { failure_class?: string; message?: unknown }
+  if (failure_class) return failure_class
+  const text = String(message)
+  if (/rate.?limit|API Error: 429\b/i.test(text)) return 'rate_limited'
+  if (/overloaded|API Error: 529\b/i.test(text)) return 'overloaded'
+  if (/API Error: 5\d\d\b/.test(text)) return 'server_error'
+  return 'error'
+}
+
+/** The runner's backoff: a second, doubling with each try up to a minute, with jitter so retries do not line up. */
+function backoffMs(attempt: number): number {
+  return Math.min(60_000, 1000 * 2 ** attempt) * (0.5 + Math.random())
 }
 
 /** The train case-reps a climb flow's round 0 has still to run, at its 1 rep: a sample drawn before they ran would be
