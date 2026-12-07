@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { screenFor } from './screens.js'
+import { stripAnsi } from './kit/questionPane.js'
 import type { QuestionView, ShapedQuestion } from './facets/screen.js'
 import { AskQuestionController, QuestionWatcher } from '../lib/questionController.js'
 import type { RegisteredSession } from '../lib/registry.js'
@@ -169,6 +170,52 @@ describe('a pane question with a key in it', () => {
 })
 
 /**
+ * A key longer than the pane is wide: Claude Code breaks it at the pane's edge, and the reading keeps one screen line for
+ * an option, a question or a permission's title, so it holds only a part of the key, too short for a shape. No recorded
+ * capture has such a key, so these are built from the recorded ones (120 columns) and, for the permission, its shape.
+ */
+describe('a key the pane broke at its edge', () => {
+  const LONG = fake('sk-proj-', 'Ab3dEf6hIj9lMn2pQr5tUv8x'.repeat(4), 'Wy1zKa4cOe7gSi0k')
+  const width = (capture: string, line: number) => stripAnsi(capture).split('\n')[line].trimEnd().length
+
+  it('an option whose key the pane broke shows no part of it', () => {
+    const label = `Tea ${'with milk '.repeat(10)}${LONG.slice(0, 11)}`
+    const capture = edit(fixture('question-single'), [
+      ['\u001b[38;5;153mTea\u001b[39m', `\u001b[38;5;153m${label}\u001b[39m\n     ${LONG.slice(11)}`],
+    ])
+    expect(width(capture, 36)).toBe(120)
+    const view = read('claude', capture)
+    expect(leaks(view.rows[0].label, LONG)).toBe(false)
+    expect(view.rows[0].label).toBe(`Tea ${'with milk '.repeat(10).trimEnd()}…`)
+  })
+
+  it('a question whose key the pane broke shows no part of it', () => {
+    const capture = edit(fixture('question-single'), [
+      ['Which drink would you like?', `Which drink goes with ${LONG.slice(0, 98)}\n${LONG.slice(98)} today?`],
+    ])
+    expect(width(capture, 34)).toBe(120)
+    const view = read('claude', capture)
+    expect(leaks(view.question, LONG)).toBe(false)
+    expect(view.question).toBe('…today?')
+  })
+
+  it('a permission whose command the pane broke shows no part of it in its title', () => {
+    const lead = '   curl -s https://api.example.com/v1/prices/bitcoin/daily?currency=usd -H \'x-api-key: '
+    const head = LONG.slice(0, 100 - lead.length)
+    expect(head).toHaveLength(13)
+    // Claude Code's permission prompt as permission-claude.txt paints it, on a 100-column pane.
+    const capture = [
+      '❯ Fetch the price.', '', '─'.repeat(100), ' Bash command', '', `${lead}${head}`, `   ${LONG.slice(head.length)}'`,
+      '   Fetch the price', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel · Tab to amend · ctrl+e to explain',
+    ].join('\n')
+    const view = read('claude', capture)
+    expect(view.permission).toBe(true)
+    expect(leaks(view.question, LONG)).toBe(false)
+    expect(view.question).toBe(`Approve Bash command: ${lead.trim()}…`)
+  })
+})
+
+/**
  * Claude Code's dialog of several questions, one tab each: the tab bar names them in order and paints the one on
  * screen on a background, as it paints its lone tab (lib/__fixtures__/question-single.txt). Two questions whose keys
  * differ mask to the same words, so each gains its tab's place, and a device answers each in its own.
@@ -191,6 +238,17 @@ describe('two tabbed questions that mask to the same words', () => {
     '',
     'Enter to select · Tab/Arrow keys to navigate · Esc to cancel',
   ].join('\n')
+
+  it('reads each with its tab\'s place when the pane broke their keys over two lines', () => {
+    // 80-character keys on a 60-column pane: the head ends the first line, the rest starts the line the reading keeps.
+    const keys = [fake('sk-proj-', 'Ab3dEf6hIj9lMn2pQr5tUv8x'.repeat(3)), fake('sk-proj-', 'Zq8wXe5rTy2uIo9pAs6dFg3h'.repeat(3))]
+    const broken = (tab: 1 | 2) => tabbed(tab, keys[tab - 1]).replace(`Use ${keys[tab - 1]} for this step?`,
+      `Use ${keys[tab - 1].slice(0, 56)}\n${keys[tab - 1].slice(56)} for this step?`)
+    expect(stripAnsi(broken(1)).split('\n')[4]).toHaveLength(60)
+    const questions = [read('claude', broken(1)).question, read('claude', broken(2)).question]
+    expect(questions).toEqual(['(1) …for this step?', '(2) …for this step?'])
+    expect(questions.some((q) => keys.some((key) => leaks(q, key)))).toBe(false)
+  })
 
   it('reads each with its tab\'s place', () => {
     expect(read('claude', tabbed(1, KEY)).question).toBe('(1) Use [secret] for this step?')

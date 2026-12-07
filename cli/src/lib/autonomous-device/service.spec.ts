@@ -401,6 +401,24 @@ describe('Autonomous device cards and permissions mask a key', () => {
       expect(leaks(dialog, KEY)).toBe(false)
     }
   })
+
+  // The pane broke the command at its edge, mid-key: each part alone is too short for a shape.
+  const LONG = fake('sk-proj-', 'Ab3dEf6hIj9lMn2pQr5tUv8x'.repeat(4))
+  it.each([
+    ['a bearer token', fake('abcdef12', '34567890ABCDEFGHijkl'), '   curl -H \'Authorization: Bearer abcdef12\n   34567890ABCDEFGHijkl\' https://api.example.com'],
+    ['an API key', LONG, `   curl -H 'x-api-key: ${LONG.slice(0, 12)}\n   ${LONG.slice(12)}' https://api.example.com`],
+  ])('a permission prompt\'s dialog with %s the pane broke over two lines shows no part of it, its other lines as they were', async (_name, key, command) => {
+    const f = fixture()
+    const dialog = ` Bash command\n\n${command}\n   Fetch the price\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No`
+    f.service.commander({ type: 'commander_question', agentId: 'agent', payload: { requestId: 'p1', questions: [], permission: { dialog, resolution: 'desktop' } } })
+    const opened = (f.events.find(e => e.kind === 'question.open')!.payload as { permission: { dialog: string } }).permission.dialog
+    const status = await f.service.request('device', { type: 'status', requestId: randomUUID(), machineId: 'machine', agentId: 'agent' })
+    const held = (status.openQuestion as { permission: { dialog: string } }).permission.dialog
+    for (const shown of [opened, held]) {
+      expect(leaks(shown, key)).toBe(false)
+      expect(shown).toMatch(/^ Bash command\n\n {3}curl -H '[^\n]*\[secret\]' https:\/\/api\.example\.com\n {3}Fetch the price\n\n Do you want to proceed\?\n ❯ 1\. Yes\n {3}2\. No$/)
+    }
+  })
 })
 
 describe('Autonomous device agents.list carries the newest recap headline', () => {
