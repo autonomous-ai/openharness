@@ -11038,20 +11038,23 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     })
   })
 
-  // A Harness agent's turn_started is sent only while a dial is attached (services/recaps.ts): a turn during the unplug
-  // would leave its card to ring again on the next plug-in.
-  it('a Harness agent\'s card goes with the last dial, an outside agent\'s stays', () => {
-    const { port, listener } = devices({ core: bound() })
-    port.observed(hook('turn-start'))
-    listener.notice({ text: LINE, engine: 'claude', sessionId: 's-h1' })
-    listener.notice({ text: LINE, engine: 'claude', sessionId: 'sess-1' })
-    const [own, outside] = ids()
-    seen.host.watching!(false)
-    expect(calls('questionClose')).toEqual([['h1', own]])
-    seen.host.watching!(true)
-    expect(ids()).toEqual([own, outside])
-    expect((calls('hold') as Array<[string, string]>).map(([, id]) => id)).toEqual([outside])
-  })
+  // Ken, 2026-12-07: the last dial's unplug ends no card, a Harness agent's either. A dial that comes back holds each one
+  // that rang, never asks it again.
+  it.each([['plain', LINE], ['waiting', 'Waiting · Connect the VPN']])(
+    'a Harness agent\'s %s card stays through the last dial\'s unplug, and is held, not asked, as a dial comes back', (kind, text) => {
+      const HARNESS = { engine: 'claude', sessionId: 's-h1', folder: 'api' }
+      const { port, listener } = devices({ core: bound() })
+      port.observed(hook('turn-start'))
+      listener.notice({ text, ...HARNESS })
+      listener.notice({ text: LINE, engine: 'claude', sessionId: 'sess-1' })
+      const [own, outside] = ids()
+      seen.host.watching!(false)
+      expect(calls('questionClose')).toEqual([])
+      expect((listener.noticeList(HARNESS) as { cards: Array<{ kind: string }> }).cards.map((card) => card.kind)).toEqual([kind])
+      seen.host.watching!(true)
+      expect(ids()).toEqual([own, outside])
+      expect((calls('hold') as Array<[string, string]>).map(([, id]) => id).sort()).toEqual([own, outside].sort())
+    })
 
   // The window's unread list replaces the dial's whole drawer, and a question the dial pins is a row of that drawer.
   it('a window that changes what it has unread leaves the notices and the waits on the dial', () => {
@@ -22831,7 +22834,8 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         expect(await waiting(port)).toEqual({ codex_shown: 1, [outcome]: 1, codex_installation_days: 1 })
       })
 
-    it('a Harness pane\'s agent: its close is answered, an unplug cannot tell', async () => {
+    // Ken, 2026-12-07: the unplug ends no card, so it makes no outcome either.
+    it('a Harness pane\'s agent: its close is answered, an unplug leaves its card', async () => {
       const { port, listener } = withNotices()
       await attach(port)
       notice(listener, 'h1', ASK)
@@ -22839,7 +22843,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       paneCloses(listener)
       notice(listener, 'h2', ASK)
       seen.host.watching!(false)
-      expect(await waiting(port)).toEqual({ claude_pane_shown: 2, claude_pane_answered_under_30s: 1, claude_pane_unknown: 1,
+      expect(await waiting(port)).toEqual({ claude_pane_shown: 2, claude_pane_answered_under_30s: 1,
         claude_pane_installation_days: 1 })
     })
 

@@ -235,18 +235,14 @@ describe('Notices', () => {
     expect(calls).toEqual([])
   })
 
-  // A Harness agent's next turn reaches the devices only while a dial listens (services/recaps.ts): its card cannot
-  // wait for it through an unplug, as another agent's can.
-  it('the last dial going ends the cards of Harness agents, and only theirs', () => {
+  // Ken, 2026-12-07: the last dial's unplug ends no card, a Harness agent's either: each is held again as a dial comes.
+  it('a dial that attaches holds a Harness agent\'s card as it does another\'s', () => {
     const { notices, calls } = desk({ hosts: { h1: 'harness' } })
     notices.notify(notice(VPN, 'h1'))
     notices.notify(notice(VPN, 'o1'))
     calls.length = 0
-    notices.detached()
-    expect(calls.map((c) => [c[0], c[1]])).toEqual([['close', 'h1']])
-    calls.length = 0
     notices.attached()
-    expect(calls.map((c) => [c[0], c[1]])).toEqual([['hold', 'o1']])
+    expect(calls.map((c) => [c[0], c[1]])).toEqual([['hold', 'h1'], ['hold', 'o1']])
   })
 
   it('each pending card is a drawer row, newest first, for a drawer replaced whole', () => {
@@ -318,7 +314,7 @@ describe('Notices', () => {
   })
 
   it('each change of the pending set is told, and nothing else is', () => {
-    const { notices, state } = desk({ hosts: { h1: 'harness' } })
+    const { notices, state } = desk()
     notices.notify(notice(VPN, 'a1'))
     expect(state.changes).toBe(1)
     notices.notify(notice('Another line', 'a1'))
@@ -336,16 +332,13 @@ describe('Notices', () => {
     state.connected = true
     notices.ended('a1')
     expect(state.changes).toBe(2)
-    notices.notify(notice(VPN, 'h1'))
-    notices.detached()
-    expect(state.changes).toBe(4)
     // Twenty notices an hour at most (lib/dialNotice.ts): each batch in an hour of its own.
     state.at = 61 * 60_000
     for (let i = 1; i <= 20; i++) expect(notices.notify(notice(VPN, `b${i}`)).result).toBe('shown')
-    expect(state.changes).toBe(24)
+    expect(state.changes).toBe(22)
     state.at = 122 * 60_000
     expect(notices.notify(notice(VPN, 'b21')).result).toBe('shown')
-    expect(state.changes).toBe(26)
+    expect(state.changes).toBe(24)
   })
 
   it('noticeKeys names the session first, then the panes, bounded', () => {
@@ -463,13 +456,6 @@ describe('Notices after a restart', () => {
     expect(notices.notify(notice(VPN, 'a21')).result).toBe('shown')
     expect(calls[0]).toEqual(['close', 'a1', 'shown:k1'])
     expect(notices.stored()).toHaveLength(20)
-  })
-
-  it('the last dial going ends a restored Harness card and leaves the others', () => {
-    const { notices, calls } = back([kept({ agentId: 'h1', host: 'harness' }), asWho])
-    notices.detached()
-    expect(calls).toEqual([['close', 'h1', 'shown:k1']])
-    expect(notices.pending('w1')).toBe(true)
   })
 
   describe('a restored card finds its agent', () => {
@@ -1240,7 +1226,6 @@ describe('closed is told once for each card that goes, with why', () => {
     clarified: [W(1), 'waiting', {}, (rig) => { rig.notices.clarified(cid(1)) }],
     tapped: [W(1), 'waiting', { who: { name: 'api', engine: 'claude', machine: 'Mac mini' } }, (rig) => rig.notices.tapped('a')],
     gone: [W(1), 'waiting', {}, (rig) => rig.notices.ended('a')],
-    detached: [W(1), 'waiting', { host: 'harness' }, (rig) => rig.notices.detached()],
     cleared: [W(1), 'waiting', { host: 'harness', keys: { a: ['claude:S1'] } }, (rig) =>
       rig.notices.look(true, () => [{ agentId: 'a', session: 'claude:S2', panes: [] }])],
     expired: [W(1), 'waiting', {}, (rig) => {
@@ -1265,7 +1250,7 @@ describe('closed is told once for each card that goes, with why', () => {
 
   const REASON: Record<NoticeEnd, NoticeReason> = {
     done: 'done', prompted: 'typed', said: 'voice', replied: 'voice', clarified: 'clarify',
-    turned: 'turn', gone: 'gone', detached: 'gone', tapped: 'gone', cleared: 'gone', expired: 'expired', sixth: 'dropped', full: 'dropped', replaced: 'dropped',
+    turned: 'turn', gone: 'gone', tapped: 'gone', cleared: 'gone', expired: 'expired', sixth: 'dropped', full: 'dropped', replaced: 'dropped',
   }
 
   // Diego, 2026-11-30: every close keeps its reason, in fixed words, so that what took a card can be read from the log.
@@ -1279,6 +1264,11 @@ describe('closed is told once for each card that goes, with why', () => {
     expect(rig.logs).toEqual(closeLog(reason, rig.state.clock, { [reason]: 1 }))
     expect(rig.notices.closes()).toEqual(went({ [reason]: 1 }))
     expect(rig.logs.filter((said) => [line, cid(1), 'sess-7f3a', '%1', 'api'].some((own) => said.includes(own)))).toEqual([])
+  })
+
+  // Ken, 2026-12-07: a card ends only by what this table names; the last dial's unplug is no end.
+  it('NOTICE_REASON names each end and no other', () => {
+    expect(Object.keys(NOTICE_REASON).sort()).toEqual(Object.keys(ENDS).sort())
   })
 
   it.each(Object.keys(ENDS) as NoticeEnd[])('%s says whether the person answered', (end) => {
