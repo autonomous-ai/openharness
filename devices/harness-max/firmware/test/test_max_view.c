@@ -814,27 +814,53 @@ static void test_long_verb_keeps_the_clock(void)
     CHECK(ht_pro_width(&mx_sb_30, t->text) <= 328);
 }
 
-// Review Focus 3: the worst page (three asking Claude pets with their bubbles, the Harness tile, 8 app dots and 11
-// ringed page dots) drops no run.
+// Review Focus 3: the worst page drops no run. Every engine (the pets, a logo, the default mark) in every scene a cell
+// plays, three to a page with two-row details, beside the Harness tile, 8 app dots and 11 ringed page dots, over four
+// seconds of its loop.
 static void test_worst_page_fits_the_runs(void)
 {
-    fresh();
-    for (int i = 0; i < POD_AGENTS_MAX; i++) {
-        char id[8];
-        snprintf(id, sizeof id, "a%02d", i);
-        pod_copy_str(agent(i, id, "claude", POD_ASKING)->question, sizeof m.agents[i].question, "Limit by user or by IP?");
-    }
-    const max_state_t ask[] = {MAX_STATE_NEEDS, MAX_STATE_NEEDS, MAX_STATE_NEEDS};
-    overview_page(3, ask);
-    sc.app_id = "";
-    sc.app_name = "Harness";
-    sc.agents = POD_AGENTS_MAX;
-    sc.dots = MAX_DOTS_MAX;
-    for (int i = 0; i < MAX_DOTS_MAX; i++) sc.dot[i] = MAX_STATE_NEEDS;
-    sc.pages = MAX_PAGES_MAX;
-    sc.asking_pages = (1u << MAX_PAGES_MAX) - 1;
-    draw_overview();
-    CHECK(s.count < HT_RUNS);
+    static const char *const engines[] = {"claude", "codex", "muse", "fo", "cursor", "zz-unknown"};
+    static const struct {
+        pod_state_t pod;
+        max_state_t max;
+        bool alt, failed;
+    } scenes[] = {{POD_ASKING, MAX_STATE_NEEDS, false, false},  {POD_WORKING, MAX_STATE_WORKING, false, false},
+                  {POD_WORKING, MAX_STATE_WORKING, true, false}, {POD_DONE, MAX_STATE_DONE, false, false},
+                  {POD_IDLE, MAX_STATE_FAILED, false, true},     {POD_IDLE, MAX_STATE_RESTING, false, false},
+                  {POD_OFFLINE, MAX_STATE_OFFLINE, false, false}};
+    static const char two_rows[] = "Keep the Safari 15 cookie fallback, or delete it?";
+    CHECK(pod_logo_find("cursor", 72) != NULL && pod_pet_ink_h("cursor", POD_SCENE_REST, 112, 16) == 0);
+    for (unsigned e = 0; e < sizeof engines / sizeof engines[0]; e++)
+        for (unsigned k = 0; k < sizeof scenes / sizeof scenes[0]; k++) {
+            fresh();
+            for (int i = 0; i < POD_AGENTS_MAX; i++) {
+                char id[8];
+                snprintf(id, sizeof id, "a%02d", i);
+                pod_agent_t *a = agent(i, id, engines[e], scenes[k].pod);
+                a->work_alt = scenes[k].alt;
+                a->failed = scenes[k].failed;
+                pod_copy_str(a->question, sizeof a->question, two_rows);
+                pod_copy_str(a->activity, sizeof a->activity, two_rows);
+                pod_copy_str(a->verb, sizeof a->verb, "Reticulating");
+                recap(a, two_rows, "Second line.");
+                a->has_act = true;
+                a->act_ms = NOW - 120000;
+            }
+            overview_page(3, (const max_state_t[]){scenes[k].max, scenes[k].max, scenes[k].max});
+            sc.app_id = "";
+            sc.app_name = "Harness";
+            sc.agents = POD_AGENTS_MAX;
+            sc.dots = MAX_DOTS_MAX;
+            for (int i = 0; i < MAX_DOTS_MAX; i++) sc.dot[i] = MAX_STATE_NEEDS;
+            sc.pages = MAX_PAGES_MAX;
+            sc.asking_pages = (1u << MAX_PAGES_MAX) - 1;
+            for (uint32_t t = 0; t < 4000; t += 33) {
+                hits.n = 0;
+                max_view(&s, &sc, NOW + t, &hits);
+                if (s.count >= HT_RUNS) fprintf(stderr, "%s, scene %u: %d runs at %u ms\n", engines[e], k, s.count, t);
+                CHECK(s.count < HT_RUNS);
+            }
+        }
     int rings = 0, app_dots = 0;
     for (int i = 0; i < s.count; i++) {
         const ht_rect_t b = ht_run_bounds(&s.runs[i]);
