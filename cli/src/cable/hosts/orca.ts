@@ -163,6 +163,10 @@ const NO_WORKTREES: OrcaWorktrees = { worktreeOf: () => undefined, log: () => {}
 /** The line a `worktree activate` that failed says, a terminal's or a chat's (orcaChat.ts): fixed words, no id. */
 export const ORCA_ACTIVATE_FAILED = '[device] orca activate · failed'
 
+/** The line a `terminal switch` that failed says: a Pro swipe between Orca tabs left no line (2026-12-07), and this tells
+ *  a switch Orca refused from one never asked. Fixed words, no id. */
+export const ORCA_SWITCH_FAILED = '[device] orca switch · failed'
+
 function createOrcaActions(deps: OrcaDeps, worktrees: OrcaWorktrees): { send(handle: string, text: string, still: () => boolean): Promise<TypeResult>; switchTo(handle: string): Promise<PaneSwitch> } {
   // Per terminal, the switch under way: a second one is that same run. A swipe's rest runs a switch, and a tap 0.4 to 1 s
   // after it was refused as busy: on Linux the dial said Orca did not open the pane it had just shown.
@@ -207,7 +211,13 @@ function createOrcaActions(deps: OrcaDeps, worktrees: OrcaWorktrees): { send(han
       if (sending.has(handle)) return 'busy'
       const orca = orcaBinary(deps)
       if (!orca) return 'failed'
-      const switched = () => deps.run(orca, ['terminal', 'switch', '--terminal', handle, '--json'], RUN_TIMEOUT_MS)
+      const switched = () => deps.run(orca, ['terminal', 'switch', '--terminal', handle, '--json'], RUN_TIMEOUT_MS).then((result) => {
+        if (result.code !== 0) worktrees.log(ORCA_SWITCH_FAILED)
+        return result
+      }, (error: unknown) => {
+        worktrees.log(ORCA_SWITCH_FAILED)
+        throw error
+      })
       const worktreeId = worktrees.worktreeOf(handle)
       const run = (worktreeId === undefined ? switched() : activate(orca, worktreeId).then(() => {
         worktrees.switching(handle)

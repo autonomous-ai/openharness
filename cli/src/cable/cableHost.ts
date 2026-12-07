@@ -116,7 +116,8 @@ export interface CableHostWiring {
   listModels?: (agentId: string) => Promise<Array<{ id: string }>>
   /** The dial moved to another agent — the desktop window should show that agent on its own machine. */
   focused?: (machineId: string, agentId: string) => void
-  /** What came of a swipe that rested on an agent of another app, or was superseded before it rested: for its count.
+  /** What came of a swipe that rested on an agent of another app, or was superseded before it rested, or of a Pro's
+   *  swipe onto one (openAgent): for its count.
    *  `opened`: a rest on tmux's or herdr's page brought the agent's app; `ok` there when it only focused the pane of one
    *  with no client app. */
   swiped?: (outcome: PaneSwitch | 'superseded' | 'opened') => void
@@ -1278,6 +1279,8 @@ export class DaemonCableHost implements CableHost {
       if (reason) return
       const tap = this.taps
       return this.openThrough(outside, () => this.taps === tap).then((opened) => {
+        // A Pro swipe between Orca tabs left no line (2026-12-07): it says what came of it, as the round dial's rest does.
+        if (swipe) this.wiring.swiped?.(opened === 'superseded' ? opened : opened ? 'ok' : 'failed')
         // A later tap replaced this one before it acted (eval I13, PM 2026-11-24): the later tap's end is the one counted.
         // A later Pro swipe counts none, so that tap has no end counted: a known limit of the spec
         // (docs/plans/2026-12-04-pro-swipe-not-answer-design.md).
@@ -1285,6 +1288,7 @@ export class DaemonCableHost implements CableHost {
         if (counted) this.openEnded(agentId, opened ? { outcome: 'ok' } : { outcome: 'failed', code: 'not_opened' })
         return opened ? undefined : { ok: false as const, error: `${agentPlaceName(outside.agent)} did not open it.` }
       }, (error: unknown) => {
+        if (swipe) this.wiring.swiped?.('failed')
         if (counted) this.openEnded(agentId, { outcome: 'failed', code: 'not_opened' })
         throw error
       })
