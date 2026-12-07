@@ -22,7 +22,7 @@ import { removeRoot } from '../testing/removeRoot.js'
 import { alive } from '../testing/spawnedRuns.js'
 import {
   carriedCodexHash, codexFailureWords, codexFound, codexHomeState, codexInstalled, codexMarketplace, codexMarketplaceRemove, codexPluginState,
-  codexPointed, codexRemove, codexRunIn, codexSetUp, codexUpdate, installedRoot, MIN_CODEX, type CodexFailure, type CodexInstallDeps, type CodexRun,
+  codexPointed, codexRemove, codexRunIn, codexSetUp, codexUpdate, codexVersionBucket, installedRoot, MIN_CODEX, NEWEST_VERIFIED_CODEX, type CodexFailure, type CodexInstallDeps, type CodexRun,
 } from './codexPlugin.js'
 
 // A copy of the module, so a test can watch whether the marketplace folder was written.
@@ -497,6 +497,31 @@ describe('codexPluginState', () => {
     expect(codexPluginState(codexHome(`[plugins."${PLUGIN}"]\nenabled = true\n`))).toBe('on')
     expect(codexPluginState(codexHome(`[plugins."${PLUGIN}"]\nenabled = false\n`))).toBe('off')
     expect(codexPluginState(codexHome('not = = toml\n'))).toBe('unknown')
+  })
+})
+
+describe('codexVersionBucket', () => {
+  const said = (stdout: string): ClaudeAnswer => ({ code: 0, stdout, stderr: '' })
+
+  it('is below_min under MIN_CODEX', () => {
+    expect(MIN_CODEX).toBe('0.172.0')
+    expect(codexVersionBucket(said('codex-cli 0.171.9\n'))).toBe('below_min')
+  })
+
+  it('is known from MIN_CODEX through any patch of NEWEST_VERIFIED_CODEX\'s minor', () => {
+    expect(NEWEST_VERIFIED_CODEX).toBe('0.174.0')
+    for (const version of ['0.172.0', '0.173.0', '0.174.0', '0.174.3']) expect(codexVersionBucket(said(`codex-cli ${version}\n`)), version).toBe('known')
+  })
+
+  it('is newer above that minor, a pre-release of a newer one too', () => {
+    for (const version of ['0.175.0', '0.176.0-alpha.33', '1.0.0']) expect(codexVersionBucket(said(`codex-cli ${version}\n`)), version).toBe('newer')
+  })
+
+  it('is unknown with no version read: no codex, a --version that failed, hung or said none', () => {
+    expect(codexVersionBucket(null)).toBe('unknown')
+    expect(codexVersionBucket({ code: 1, stdout: 'codex-cli 0.174.0\n', stderr: 'Error\n' })).toBe('unknown')
+    expect(codexVersionBucket({ code: null, stdout: '', stderr: '', timedOut: true })).toBe('unknown')
+    expect(codexVersionBucket(said('codex-cli\n'))).toBe('unknown')
   })
 })
 

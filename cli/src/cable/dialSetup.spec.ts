@@ -134,6 +134,7 @@ function rig(over: Partial<DialSetupDeps> = {}) {
   const codexShells: boolean[] = []
   const logs: string[] = []
   const pluginStates: string[] = []
+  const versions: string[] = []
   const clock = { at: 0 }
   const deps: DialSetupDeps = {
     dataDir,
@@ -161,12 +162,13 @@ function rig(over: Partial<DialSetupDeps> = {}) {
     orcaClaude: () => state.orca,
     codexTurns: async () => state.turns,
     codexPluginState: (pluginState) => { pluginStates.push(pluginState) },
+    codexVersion: (version) => { versions.push(version) },
     claudePlugin: { folder: join(dataDir, 'claude-marketplace'), files: () => FILES },
     version: '0.6.59',
     temporary: { roots: [], ignoreCase: false },
     ...over,
   }
-  return { dataDir, claudeHome, codexHome, fake, fakeIn, codexIn, state, looked, shells, counted, codexLooked, codexShells, logs, pluginStates, clock, setup: createDialSetup(deps) }
+  return { dataDir, claudeHome, codexHome, fake, fakeIn, codexIn, state, looked, shells, counted, codexLooked, codexShells, logs, pluginStates, versions, clock, setup: createDialSetup(deps) }
 }
 
 /** Each command in [dataDir]'s record as one that ended by itself: its pid, a process of this spec's that is over, is the
@@ -543,6 +545,14 @@ describe('createDialSetup', () => {
     // The fake refuses every change: its home's setup failed.
     expect(r.logs).toContain('[device] codex plugin · codex · failed · marketplace · exit 1')
     expect(r.pluginStates).toEqual(['failed'])
+  })
+
+  it('a pass tells the Codex version its step read', async () => {
+    const r = rig()
+    r.state.codex = true
+    await r.setup.attached()
+    // The fake answers codex-cli 0.172.0, MIN_CODEX.
+    expect(r.versions).toEqual(['known'])
   })
 
   it('a process table that cannot be read waits', async () => {

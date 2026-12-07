@@ -13,7 +13,7 @@ import * as codexPlugin from '../devices/codexPlugin.js'
 import { carriedCodexHash, type CodexRun, installedRoot, MIN_CODEX } from '../devices/codexPlugin.js'
 import { readConfigText, writePluginTrust } from '../devices/codexPluginTrust.js'
 import { MAX_HOMES } from '../devices/dialSkillFiles.js'
-import type { DialCodexPluginState } from '../lib/dialUsageContract.js'
+import type { DialCodexPluginState, DialCodexVersion } from '../lib/dialUsageContract.js'
 import type { RunningCommand } from '../lib/engineRuns.js'
 import { CODEX_SETUP_COUNTS, createDialCodexPluginSetup, TURN_GRACE_MS, TURN_HOLD_MS, type DialCodexPluginSetup, type DialCodexPluginSetupDeps } from './dialCodexPluginSetup.js'
 import { createEngineTally } from './engineTally.js'
@@ -205,6 +205,7 @@ function rig(over: Partial<DialCodexPluginSetupDeps> = {}) {
   const free = vi.fn(() => freed)
   const logs: string[] = []
   const states: DialCodexPluginState[] = []
+  const versions: DialCodexVersion[] = []
   const deps: DialCodexPluginSetupDeps = {
     platform: process.platform,
     version: VERSION,
@@ -236,6 +237,7 @@ function rig(over: Partial<DialCodexPluginSetupDeps> = {}) {
     now: () => state.now,
     count: (kind, reason) => { counted.push(reason === undefined ? [kind] : [kind, reason]) },
     pluginState: (state) => { states.push(state) },
+    codexVersion: (version) => { versions.push(version) },
     ...over,
   }
   /** Another devices process over the same record, as after a CLI update. */
@@ -247,7 +249,13 @@ function rig(over: Partial<DialCodexPluginSetupDeps> = {}) {
     await pass.pass()
     return [...states]
   }
-  return { setup, make, told, state, options, fake, looked, shells, counted, records, trust, wanted, held, codexRuns, codexTurns, free, answerFree: (isFree: boolean) => answer(isFree), logs, marketplace }
+  /** The versions [pass] told, alone. */
+  const toldVersions = async (pass: DialCodexPluginSetup = setup): Promise<DialCodexVersion[]> => {
+    versions.length = 0
+    await pass.pass()
+    return [...versions]
+  }
+  return { setup, make, told, toldVersions, state, options, fake, looked, shells, counted, records, trust, wanted, held, codexRuns, codexTurns, free, answerFree: (isFree: boolean) => answer(isFree), logs, marketplace }
 }
 
 /** What runs once the event loop turns: a pass started unawaited runs to its end on promises alone. */
@@ -2242,5 +2250,48 @@ describe('createDialCodexPluginSetup', () => {
     r.state.now += 1
     expect(await r.told()).toEqual(['failed'])
     expect(r.fake(home).calls.filter((call) => call === ADD)).toHaveLength(1)
+  })
+
+  // Codex's version, for its day flag (docs/plans/2026-12-07-codex-0174-hook-trust-design.md, Design 4): from the
+  // `--version` a step read, one binary serving every home: each home's fake answers alike.
+  it.each<[string, (r: ReturnType<typeof rig>, home: string) => void, DialCodexVersion]>([
+    ['under MIN_CODEX', (r, home) => { r.options.set(home, { version: '0.171.9' }) }, 'below_min'],
+    ['MIN_CODEX', () => {}, 'known'],
+    ['a patch of the newest verified minor', (r, home) => { r.options.set(home, { version: '0.174.2' }) }, 'known'],
+    ['above it', (r, home) => { r.options.set(home, { version: '0.175.0' }) }, 'newer'],
+    ['no codex', (r) => { r.state.found = false }, 'unknown'],
+    ['a --version that fails', (r, home) => { r.options.set(home, { fail: ['--version'] }) }, 'unknown'],
+    ['a --version that hangs', (r, home) => { r.options.set(home, { instead: { '--version': LEFT } }) }, 'unknown'],
+  ])('a pass tells the version its step read: %s', async (_name, given, version) => {
+    const r = rig()
+    const [a, b] = [codexHome(), codexHome()]
+    r.state.homes = [a, b]
+    for (const home of [a, b]) given(r, home)
+    expect(await r.toldVersions()).toEqual([version])
+  })
+
+  it('a pass that runs no codex tells the version the last step read', async () => {
+    const r = rig()
+    const home = codexHome()
+    r.state.homes = [home]
+    r.options.set(home, { version: '0.175.0' })
+    expect(await r.toldVersions()).toEqual(['newer'])
+    const calls = r.fake(home).calls.length
+    expect(await r.toldVersions()).toEqual(['newer'])
+    expect(r.fake(home).calls).toHaveLength(calls)
+  })
+
+  it('a process whose homes need no codex, or whose --version Harness\'s own command held, tells none', async () => {
+    const r = rig()
+    const home = codexHome()
+    r.state.homes = [home]
+    await r.setup.pass()
+    expect(await r.toldVersions(r.make())).toEqual([])
+
+    const other = rig()
+    const busy = codexHome()
+    other.state.homes = [busy]
+    other.options.set(busy, { instead: { '--version': BUSY } })
+    expect(await other.toldVersions()).toEqual([])
   })
 })
