@@ -1,7 +1,7 @@
 /** `climb.mjs run`: what it refuses, and a stopped climb, each before any pass. It runs as a copy in a temp git repo,
  *  beside the kit's own lib and modules, so the lock and the ledger it takes are that repo's, never a real climb's. */
-import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -31,14 +31,16 @@ afterEach(() => {
 const lockFile = () => climbFiles(kit).lock
 
 /** A climb flow in the temp kit, its val flow inside it, as init lays them out. */
-function climbFlow(o: { engine?: 'claude' | 'codex'; climb?: boolean; stopped?: { at: string; why: string }; resume_hours?: number } = {}): string {
+function climbFlow(o: {
+  engine?: 'claude' | 'codex'; climb?: boolean; stopped?: { at: string; why: string }; resume_hours?: number; trainIds?: string[]
+} = {}): string {
   const flow = join(kit, 'flow')
   const val = join(flow, 'val')
   mkdirSync(val, { recursive: true })
   const settings = o.resume_hours === undefined ? {} : { resume_hours: o.resume_hours }
   const climb = { val: relative(cliDir, val), seed: 'seed', ...settings, best: 'baseline', rounds: [], stopped: o.stopped ?? null, paused_until: null }
   writeFileSync(join(flow, '_state.json'), JSON.stringify({
-    engine: o.engine ?? 'claude', train_ids: [], val_ids: [], test_ids: [], ...(o.climb === false ? {} : { climb }),
+    engine: o.engine ?? 'claude', train_ids: o.trainIds ?? [], val_ids: [], test_ids: [], ...(o.climb === false ? {} : { climb }),
   }))
   writeFileSync(join(val, '_state.json'), JSON.stringify({ engine: o.engine ?? 'claude', train_ids: [], val_ids: [], test_ids: [], climb: {} }))
   return flow
@@ -54,6 +56,19 @@ function runIn(env: Record<string, string>, ...args: string[]) {
     cwd: cliDir, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: tmp, TMPDIR: tmpdir(), ...env },
   })
 }
+
+/** The runner, standing in: it says it is up, then holds its pass until a signal, which it writes down and exits on as
+ *  the runner does. */
+const SLOW_RUNNER = `import { writeFileSync } from 'node:fs'
+import { constants } from 'node:os'
+import { join } from 'node:path'
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => {
+  writeFileSync(join(import.meta.dirname, 'signal.txt'), signal)
+  process.exit(128 + constants.signals[signal])
+})
+setInterval(() => {}, 1 << 30)
+process.stdout.write('up ' + process.pid + '\\n')
+`
 
 describe('climb.mjs run', () => {
   it('refuses a flow that is no climb flow', () => {
@@ -101,6 +116,42 @@ describe('climb.mjs run', () => {
       expect(pane.stderr).not.toContain('another climb')
     } finally {
       release()
+    }
+  })
+
+  it('passes a SIGTERM on to the pass it runs, waits for it, releases the lock and exits 143, recording no stop', async () => {
+    writeFileSync(join(kit, 'run-eval.mjs'), SLOW_RUNNER)
+    const flow = climbFlow({ trainIds: ['add-version-flag.claude'] })
+    const child = spawn(process.execPath, ['--import', 'tsx', join(kit, 'climb.mjs'), 'run', '--flow', flow], {
+      cwd: cliDir, stdio: ['ignore', 'pipe', 'pipe'],
+      env: { PATH: '/usr/bin:/bin', HOME: tmp, TMPDIR: tmpdir(), CLAUDE_CONFIG_DIR: join(tmp, 'profile') },
+    })
+    const exited = new Promise<[number | null, string | null]>((resolve) => child.on('exit', (code, signal) => resolve([code, signal])))
+    let runnerPid = 0
+    try {
+      runnerPid = await new Promise<number>((resolve, reject) => {
+        let out = ''
+        let err = ''
+        child.stdout!.on('data', (chunk: Buffer) => {
+          out += chunk
+          const up = /up (\d+)\n/.exec(out)
+          if (up) resolve(Number(up[1]))
+        })
+        child.stderr!.on('data', (chunk: Buffer) => { err += chunk })
+        child.on('exit', () => reject(new Error(`the climb ended before its pass started: ${out}${err}`)))
+      })
+
+      child.kill('SIGTERM')
+
+      expect(await exited).toEqual([143, null])
+      expect(readFileSync(join(kit, 'signal.txt'), 'utf8')).toBe('SIGTERM')
+      expect(existsSync(lockFile())).toBe(false)
+      expect(JSON.parse(readFileSync(join(flow, '_state.json'), 'utf8')).climb.stopped).toBeNull()
+    } finally {
+      child.kill('SIGKILL')
+      if (runnerPid) {
+        try { process.kill(runnerPid, 'SIGKILL') } catch { /* gone, as it should be */ }
+      }
     }
   })
 
