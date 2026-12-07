@@ -39,6 +39,8 @@ describe('stored recap masks', () => {
   })
 
   it('a stored turn gains no field', () => {
-    expect(maskStoredTurn({ ask: 'x' })).toEqual({ ask: 'x' })
+    // Typed as a stored turn is (`RecentTurn`), whose recap fields are all optional.
+    const turn: { ask: string; recap?: string } = { ask: 'x' }
+    expect(maskStoredTurn(turn)).toEqual({ ask: 'x' })
   })
 })
