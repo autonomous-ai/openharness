@@ -31,7 +31,7 @@ python3 "$here/codex_size.py"   # Codex's on-screen size against the pre-change 
 # the cable task's code) predate the 12 KB stack and are kept: a tighter cap than the stack needs is only margin.
 # -D_DEFAULT_SOURCE: glibc hides POSIX calls (strnlen, strcasecmp) under a strict -std=c11; newlib and macOS do not.
 cflags=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}"
-        -DHT_FACE_PX=720 -I"$disp" -I"$fw/main")
+        -I"$disp" -I"$fw/main")
 objs=()
 build_obj() {   # build_obj <limit-bytes> <source>...
     local limit="$1"; shift

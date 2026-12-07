@@ -7,14 +7,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifndef HT_FACE_PX
-#define HT_FACE_PX 720
-#endif
 #ifndef HT_WIDTH
-#define HT_WIDTH HT_FACE_PX
+#define HT_WIDTH 720
 #endif
 #ifndef HT_HEIGHT
-#define HT_HEIGHT HT_FACE_PX
+#define HT_HEIGHT 720
 #endif
 // A pet scene alone can take 40 runs, beside the status bar and the transport, and a Pets screen takes more. Scenes live in PSRAM
 // (EXT_RAM_BSS_ATTR where they are declared) for this.
