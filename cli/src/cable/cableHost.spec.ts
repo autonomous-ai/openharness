@@ -2398,6 +2398,20 @@ describe('the dial that shows one app at a time', () => {
           expect(focus).toHaveBeenCalledTimes(1)
         })
 
+        // A Pro's swipe onto an agent a round dial's rest is opening (2026-12-07): one open, and each swipe says one line.
+        it('a Pro swipe while a rest\'s open of the same agent is reading joins it: one open, and each says its own line', async () => {
+          const { host, swiped, focus, read } = reading()
+          host.pickApp('tmux')
+          host.swipeEnded('b1', 'rest', { apps: true })
+          const swiping = host.openAgent('b1', undefined, undefined, true)
+          expect(focus).toHaveBeenCalledTimes(1)
+          read()
+          expect(await swiping).toBeUndefined()
+          await vi.waitFor(() => expect(swiped).toHaveBeenCalledTimes(2))
+          expect(swiped.mock.calls.map(([outcome]) => outcome).sort()).toEqual(['ok', 'opened'])
+          expect(focus).toHaveBeenCalledTimes(1)
+        })
+
         it('two taps in a row run one open and both answer its outcome; once it ended, the next tap runs its own', async () => {
           const { host, focus, read } = reading()
           const taps = [host.openAgent('b1'), host.openAgent('b1')]
