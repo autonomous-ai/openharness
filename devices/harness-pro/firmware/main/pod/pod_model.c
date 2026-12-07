@@ -138,8 +138,9 @@ static int make_room(pod_model_t *m, const rank_t *newcomer) {
 // ── change detection ─────────────────────────────────────────────────────────────────────────────────
 // These feeds run on the cable_link task (12 KB stack, the parser takes ~7 of it): a pod_agent_t is ~2.7 KB (recap[]), so a feed must not
 // hold a copy of one to see whether it changed anything. It takes a 64-bit FNV-1a signature of the agent's
-// visible fields before and after instead. Left out: seen, lib_seen, src and age_s (sweep bookkeeping that is
-// never a visible change); event_ms only when `with_event` is false (a fresh stamp alone is not one).
+// visible fields before and after instead. Left out: seen, ring_at, lib_seen, src and age_s (sweep bookkeeping: the
+// agents.* sweep bumps the one part of it a reader sees, an app's room, itself); event_ms only when `with_event` is
+// false (a fresh stamp alone is not one).
 // A fresh slot (already zeroed): the turn stats are unknown, not zero, and nothing is withheld until its `agent` row says so.
 static void init_agent(pod_agent_t *a) {
     a->tests_passed = a->tests_failed = a->commits = a->tokens_in = a->tokens_out = -1;
@@ -216,6 +217,12 @@ void pod_model_agent(pod_model_t *m, const char *id, const char *name, const cha
     copy_str(a->name, sizeof a->name, name);
     copy_str(a->engine, sizeof a->engine, engine);
     copy_str(a->machine, sizeof a->machine, machine);
+    if (!a->seen) {   // its place: the rows re-sent before it. A move, or a return to the list, changes its room.
+        uint8_t at = 0;
+        for (int k = 0; k < m->agent_count; k++) at += m->agents[k].seen;
+        if (at != a->ring_at || !(a->src & POD_SRC_TAB)) m->revision++;
+        a->ring_at = at;
+    }
     a->seen = true;
     a->src |= POD_SRC_TAB;
     if (a->state == POD_OFFLINE) a->state = POD_IDLE;   // the window lists it now: its machine is not offline
@@ -231,6 +238,7 @@ void pod_model_agents_end(pod_model_t *m) {
         if ((a->src & POD_SRC_TAB) && !a->seen) {
             a->src &= (uint8_t)~POD_SRC_TAB;
             if (!a->src) drop[i] = true;
+            else m->revision++;   // another source keeps it, but it has left its app's room
         }
     }
     remove_agents(m, drop);

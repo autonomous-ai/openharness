@@ -57,7 +57,8 @@ typedef struct {
     bool recap_cut;                      // the text ends mid-thought (the source was cut, or too long to keep): the view ends it with "..."
     uint8_t recap_lines;                 // recap[] holds that many NUL-terminated lines, back to back
     uint16_t line_at[POD_RECAP_LINES];   // byte offset of each line in recap[]
-    bool seen;                           // re-sent since the last pod_model_agents_begin
+    bool seen;                           // re-sent since the last pod_model_agents_begin: on the latest agents.* list
+    uint8_t ring_at;                     // its place on that list (read only while seen): an app's room keeps that order
     bool recap_live;                     // the recap came from a live summary (not a restore)
     uint8_t src;                         // POD_SRC_*: agents.* (the window's tab) and/or player.library
     bool lib_seen;                       // re-sent since the last pod_model_library_begin
