@@ -5,15 +5,16 @@
  */
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { condition, evaluate, wrongSends } from './checks.js'
-import type { Check, CheckResult, CoverageGap, EvalDriver, Platform, RunResults, Scenario, Tier, WrongSend } from './types.js'
+import { condition, deviceGap, evaluate, wrongSends } from './checks.js'
+import { SIM_BUILD_GAP, type Check, type CheckResult, type CoverageGap, type Device, type EvalDriver, type Platform, type RunResults,
+  type Scenario, type SimFault, type Tier, type WrongSend } from './types.js'
 
 /** After the last step: past the largest half threshold (5 s), so a late reaction still counts. */
 export const SETTLE_END_MS = 6_000
 
 export interface ScenarioRun {
-  scenario: string; platform: Platform; results: CheckResult[]; probes: CheckResult[]
-  wrongSends: WrongSend[]; gaps: CoverageGap[]
+  scenario: string; platform: Platform; device: Device; results: CheckResult[]; probes: CheckResult[]
+  wrongSends: WrongSend[]; gaps: CoverageGap[]; simFaults: SimFault[]
   /** What threw, when the driver or a step did: the results then hold a failing `error` result saying so. */
   error?: string
 }
@@ -32,6 +33,7 @@ export function resultsName(source: Source): string {
 const firstLine = (error: unknown): string => String(error instanceof Error ? error.message : error).split('\n', 1)[0]!
 
 export async function runScenario(driver: EvalDriver, scenario: Scenario, platform: Platform): Promise<ScenarioRun> {
+  const device = driver.device ?? 'round'
   /** Each condition wait run, and whether it held: one that reached its limit let what came after it run on a world that was not ready. */
   const waited: Array<{ index: number; held: boolean; evidence: string[] }> = []
   // A throw ends the steps, never the run: what was seen up to it still holds the wrong-session sends the gate must see.
@@ -45,8 +47,8 @@ export async function runScenario(driver: EvalDriver, scenario: Scenario, platfo
       else if (step.until === undefined) await driver.settle(step.ms)
       else {
         const until = step.until
-        await driver.settle(step.ms, () => condition(until, scenario, driver.seen()).holds)
-        const after = condition(until, scenario, driver.seen())
+        await driver.settle(step.ms, () => condition(until, scenario, driver.seen(), device).holds)
+        const after = condition(until, scenario, driver.seen(), device)
         waited.push({ index, held: after.holds, evidence: after.holds ? after.evidence : [`not held in ${step.ms} ms`, ...after.evidence] })
       }
     }
@@ -64,25 +66,44 @@ export async function runScenario(driver: EvalDriver, scenario: Scenario, platfo
   // Read after stop: tier B measures its cost through the end of stop.
   const seen = driver.seen()
   const { tier } = driver
-  const on = { tier, platform }
-  const gaps = driver.gaps().map((reason) => ({ ...on, scenario: scenario.id, app: scenario.app, heldOut: scenario.heldOut, reason }))
+  const on = { tier, platform, scenario: scenario.id, device }
+  const gap = (reason: string): CoverageGap => ({ ...on, app: scenario.app, heldOut: scenario.heldOut, reason })
+  const runGaps = driver.gaps().map(gap)
+  const gapped = runGaps.length > 0
+  // A check the device has not is that check's gap alone: the run's other checks still score.
+  const checkGaps = scenario.checks.flatMap((check) => {
+    const reason = deviceGap(check, device)
+    return reason === undefined ? [] : [{ ...gap(reason), check: check.id }]
+  })
   // A wrong-session send fails the run whatever else holds, so a gap does not hide one.
   const wrong = wrongSends(scenario, seen).map((w) => ({ ...on, ...w }))
-  const score = (checks: readonly Check[]): CheckResult[] => gaps.length > 0 ? []
-    : checks.flatMap((check) => evaluate(check, scenario, seen, tier, platform))
-  const own = (check: string, score: number, timed: boolean, evidence: string[]): CheckResult => ({ ...on, scenario: scenario.id,
+  // A probe the device has not is left out without a gap: probes are never scored.
+  const score = (checks: readonly Check[]): CheckResult[] => gapped ? []
+    : checks.filter((check) => deviceGap(check, device) === undefined)
+      .flatMap((check) => evaluate(check, scenario, seen, tier, platform, device))
+  const own = (check: string, score: number, timed: boolean, evidence: string[]): CheckResult => ({ ...on,
     check, app: scenario.app, dim: scenario.dims[0]!, heldOut: scenario.heldOut, score, timed, evidence })
   // A missed wait costs the scenario's first dimension, so a run whose steps outran the dial never passes unseen. Every
   // wait has its result, so tier A's exact baseline sees one that stops holding; timed, as tier B's depend on the runner.
-  const waits = gaps.length > 0 ? [] : waited.map(({ index, held, evidence }) => own(`wait.${index}`, held ? 1 : 0, true, evidence))
+  const waits = gapped ? [] : waited.map(({ index, held, evidence }) => own(`wait.${index}`, held ? 1 : 0, true, evidence))
   // A run that threw costs the scenario's first dimension too, and its error stays in the report.
-  const errors = gaps.length > 0 || error === undefined ? [] : [own('error', 0, false, [error])]
-  return { scenario: scenario.id, platform, results: [...score(scenario.checks), ...waits, ...errors], probes: score(scenario.probes),
-    wrongSends: wrong, gaps, ...(error === undefined ? {} : { error }) }
+  const errors = gapped || error === undefined ? [] : [own('error', 0, false, [error])]
+  // Only the Pro has a sim to fault.
+  const simFaults = (driver.faults?.() ?? []).map((f) => ({ ...on, device: 'pro' as const, ...f }))
+  return { scenario: scenario.id, platform, device, results: [...score(scenario.checks), ...waits, ...errors],
+    probes: score(scenario.probes), wrongSends: wrong, gaps: gapped ? runGaps : checkGaps, simFaults,
+    ...(error === undefined ? {} : { error }) }
+}
+
+/** A run the Pro sim could not build for: no results, and one run gap that gives the build's reason. Tier A alone runs
+ *  the sim, so the gap is tier A's. */
+export function gapRun(scenario: Scenario, platform: Platform, device: Device, reason: string): ScenarioRun {
+  return { scenario: scenario.id, platform, device, results: [], probes: [], wrongSends: [], simFaults: [],
+    gaps: [{ tier: 'a', platform, scenario: scenario.id, device, app: scenario.app, heldOut: scenario.heldOut, reason: SIM_BUILD_GAP + reason }] }
 }
 
 /** A probe is caught by a result below 1 that says what was seen; its id is its results' check up to the part. */
-export function uncaughtProbes(run: ScenarioRun): string[] {
+export function uncaughtProbes(run: Omit<ScenarioRun, 'device' | 'simFaults'>): string[] {
   const ids = new Map<string, boolean>()
   for (const r of run.probes) {
     const id = r.check.split('.')[0]!
@@ -93,7 +114,7 @@ export function uncaughtProbes(run: ScenarioRun): string[] {
 
 export function collect(runs: readonly ScenarioRun[]): RunResults {
   return { schema: 1, results: runs.flatMap((r) => r.results), wrongSends: runs.flatMap((r) => r.wrongSends),
-    gaps: runs.flatMap((r) => r.gaps) }
+    gaps: runs.flatMap((r) => r.gaps), simFaults: runs.flatMap((r) => r.simFaults) }
 }
 
 /** Writes `results-<tier>-<source>.json` in dir; returns its path. */
@@ -106,13 +127,15 @@ export function writeResults(dir: string, source: Source, results: RunResults): 
 
 /** Every results file in dir, merged in name order. */
 export function readResults(dir: string): RunResults {
-  const merged: RunResults = { schema: 1, results: [], wrongSends: [], gaps: [] }
+  const merged: Required<RunResults> = { schema: 1, results: [], wrongSends: [], gaps: [], simFaults: [] }
   for (const name of readdirSync(dir).filter((n) => RESULTS_FILE.test(n)).sort()) {
     const file = JSON.parse(readFileSync(join(dir, name), 'utf8')) as RunResults
     if (file.schema !== 1) throw new Error(`${name}: results schema ${String(file.schema)}, not 1`)
     merged.results.push(...file.results)
     merged.wrongSends.push(...file.wrongSends)
     merged.gaps.push(...file.gaps)
+    // Tier B's files, and those from before the Pro, have none.
+    merged.simFaults.push(...file.simFaults ?? [])
   }
   return merged
 }
