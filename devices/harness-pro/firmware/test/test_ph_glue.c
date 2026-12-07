@@ -2897,16 +2897,22 @@ static void clarify_focus_moves_nothing(void) {
 }
 
 // The link went after the Clarify's row did (the card closed over a1's room): the drop moved the glass to Home, so the
-// answer that comes once the link is back opens no room.
+// answer that comes once the link is back opens no room. Over Home too: the drop turned its cards into the first screen.
 static void clarify_after_drop_moves_nothing(void) {
-    card_short();
-    clarify_out(2000, REQ);
-    feed(0, NULL, 3000);
-    CHECK(!pod_ui_card_up(&U) && U.nav.card.clarify_shut && on_agent("a1"));
-    pod_ui_link(&U, false);
-    pod_ui_link(&U, true);
-    pod_ui_clarify_result(&U, "c1", REQ, true, NULL, 8000);
-    CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS && !pod_ui_card_up(&U));
+    for (int home = 0; home < 2; home++) {
+        needs_fresh();
+        if (!home) to_agent(0, 0);
+        feed(1, (ht_need_t[]){C1}, 1000);
+        CHECK(pod_ui_needs_take(&U, 1000));
+        render(2000);
+        clarify_out(2000, REQ);
+        feed(0, NULL, 3000);
+        CHECK(!pod_ui_card_up(&U) && U.nav.card.clarify_shut && (home ? U.nav.depth == 1 : on_agent("a1")));
+        pod_ui_link(&U, false);
+        pod_ui_link(&U, true);
+        pod_ui_clarify_result(&U, "c1", REQ, true, NULL, 8000);
+        CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS && !pod_ui_card_up(&U));
+    }
 }
 
 // A finger down before a page came back by itself was for what was there: its lift does nothing on that page.
