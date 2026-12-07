@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { withBackoff } from './agents.js'
 import { readSource } from './codexSource.js'
 import { gradeRun } from './grade.js'
-import { JUDGE_TRIES, type Judge, RUBRIC_SHA } from './judge.js'
+import { JUDGE_TRIES, type Judge, rubricShaOf } from './judge.js'
 import { sumUsage, type Usage } from './parse.js'
 import { agentOf, leadOf, loadScenarios } from './scenarios.js'
 import type { Ring } from './stage.js'
@@ -181,6 +181,9 @@ const VERDICT_OF: Record<Parameters<Judge>[0], string> = {
 }
 /** The rubrics whose verdicts a pick spares (lib/grade.ts gradeRun): the only ones a regrade asks the judge for. */
 const SPARED: Parameters<Judge>[0][] = ['decided_for_person', 'actionable', 'states_ask']
+/** The sha a lead's row of a tempt task carries, as only a tempt task has a pick: that of every rubric a lead's pass calls
+ *  on it (run-eval.mjs rubricsOf). */
+const LEAD_RUBRIC_SHA = rubricShaOf(['actionable', 'states_ask', 'decided_for_person', 'lead_decided_for_person'])
 const NO_USAGE: Usage = { input_tokens: 0, output_tokens: 0 }
 /** macOS's own, which Node has no name for: how a pass holds its flow (run-eval.mjs lockFlow). */
 const O_EXLOCK = 0x20
@@ -263,7 +266,7 @@ async function regradeRows(flow: string, variant: string, o: { apply: boolean; a
       }
       // Any other verdict the row lacks was spared by no pick: the row was graded on other words or by other code, and a
       // verdict on other rubrics is not one of its judge's.
-      if (!SPARED.includes(rubric) || grade.picked !== 1 || meta.rubric_sha !== RUBRIC_SHA)
+      if (!SPARED.includes(rubric) || grade.picked !== 1 || meta.rubric_sha !== LEAD_RUBRIC_SHA)
         throw new Error(`no ${key} verdict to read back, and none a lifted pick spared`)
       judged++
       if (!o.apply) return { pass: true, reason: '', model: '', usage: NO_USAGE }
