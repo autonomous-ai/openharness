@@ -12,10 +12,9 @@ Plans, pages and print files for the children's events the libraries run each ye
 ## Checks
 
 ```sh
-npm run check          # a year's pack (page, Bookgallop event, bookmarks) against its plan
-npm run print-check    # the dates on a year's bookmarks are confirmed in its plan
+npm run check          # next summer's pack (page, Bookgallop event, bookmarks) against its plan
+npm run print-check    # the dates on next summer's bookmarks are confirmed in its plan
 bookgallop validate bookgallop/<event>.json
 ```
 
-`check` and `print-check` read `plan/summer-reading-<year>.md` for the year they are given (`npm run check -- 2027`),
-2027 when none is. A year without a plan there cannot be checked.
+Both read `plan/summer-reading-next.md`.
