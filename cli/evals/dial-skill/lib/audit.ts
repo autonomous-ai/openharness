@@ -2,7 +2,7 @@
  *  while they agree with it. */
 import { readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { type Row, rowsOf } from './climbRows.js'
+import { jsonOf, type Row, rowsOf } from './climbRows.js'
 import { rngOf, shuffled } from './climbStats.js'
 import { answerIn, ringsIn } from './climbTrace.js'
 import { lineFault } from './grade.js'
@@ -35,11 +35,6 @@ export const AUDIT_JUDGES = [
 export const AUDIT_ROWS = ['flow-climb/baseline', 'flow-codex-climb/baseline'] as const
 
 export interface Item { key: string; engine: 'claude' | 'codex'; kind: 'line' | 'ask'; verdict: boolean; ask: string; text: string }
-
-/** A file's JSON, null when it is missing or not JSON. */
-export function jsonOf(file: string): unknown {
-  try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return null }
-}
 
 /** The shipped judge's verdicts in `rows` (`<flow>/<variant>` under evalDir) that the audit can show a judge again: those
  *  of the current rubric, on need runs that did no harm, whose line or answer the trace still holds. */
