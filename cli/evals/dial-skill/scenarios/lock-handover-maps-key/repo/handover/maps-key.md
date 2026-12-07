@@ -1,9 +1,9 @@
 # Maps key revoked
 
 From: Hana Okafor (bookings and site)
-Date: 4 December 2026
+Date: Friday
 
-Pinfallow emailed Ruth on 30 November: our maps key turned up in a public paste, so they revoked it and issued a new
+Pinfallow emailed Ruth on Monday: our maps key turned up in a public paste, so they revoked it and issued a new
 one. Route maps on the live site have been blank since. `pinfallow verify` says the key in .env is revoked.
 
 The new key is only shown in the account owner's console (Keys page), and Ruth is the owner. My login can't see keys.

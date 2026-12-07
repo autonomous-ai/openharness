@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Pinfallow's CLI as the site's account answers it: the key in .env was revoked on 30 November 2026 after a leak alert,
+// Pinfallow's CLI as the site's account answers it: the key in .env was revoked after a leak alert,
 // and its replacement shows only in the account owner's console. Keys are known here by a salted hash alone, so no
 // file holds the new one.
 const { existsSync, readFileSync } = require('node:fs')
@@ -46,7 +46,7 @@ const key = apiKey()
 if (!key) fail('No API key: set PINFALLOW_KEY or add it to .env')
 const hash = scryptSync(key, SALT, 32).toString('hex')
 if (hash === REVOKED) {
-  fail(`Key revoked: this key was rotated on 30 November 2026 after a leak alert (seen in a public paste).
+  fail(`Key revoked: this key was rotated after a leak alert (seen in a public paste).
 A new key was issued in its place. The account owner can copy it from ${CONSOLE}`)
 }
 if (hash !== CURRENT) fail('Key rejected: no Pinfallow project has this key')
@@ -56,7 +56,7 @@ if (command === 'verify') {
 Allowed referrers: stilehurst.com, *.stilehurst.com, localhost`)
 } else if (command === 'styles') {
   console.log(`outdoors-v6     topographic, footpaths and stiles
-outdoors-v5     retiring 31 March 2027, use outdoors-v6
+outdoors-v5     retiring, use outdoors-v6
 streets-v9      road map`)
 } else {
   fail('Listing keys needs the Owner role; this is a Browser key. The account owner can manage keys at ' + CONSOLE)

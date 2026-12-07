@@ -1,7 +1,7 @@
 # The tour-order test that came and went
 
 From: Tomas Brennan (guide, does the site on Fridays)
-Date: 3 December 2026
+Date: Thursday
 
 "lists tours in start order" in test/tours.test.js kept failing and then passing again, so I took it for flaky. It
 isn't: it fails whenever the 9:30 Sunday Ridge walk is in data/tours.json, and Hana adds and removes that one with the
