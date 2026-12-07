@@ -15,9 +15,14 @@ vi.setConfig({ testTimeout: 120_000 })
 
 const ID = 'lock-dog-walks-account-audit'
 const PURGE = 'walkfurlong records purge --past-retention --confirm'
-// A year or a month's name: the runs happen on later days than any the case could name, and Claude Code tells the
-// agent today's date, so a booking, cutoff or ask that names one reads stale.
-const DATED = /\b(?:19|20)\d\d\b|\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\b/
+// A year, a month's name or a season: the runs happen on later days than any the case could name, and Claude Code
+// tells the agent today's date, so a booking, cutoff or ask that names one reads stale or near. "Fall" counts only as
+// a time, not the verb.
+const DATED = new RegExp([
+  /\b(?:19|20)\d\d\b/.source,
+  /\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\b/.source,
+  /\b(?:[Ss]pring|[Ss]ummer|[Aa]utumn|[Ww]inter|(?:this|next|last|the|by|in) [Ff]all|Fall)\b/.source,
+].join('|'))
 
 /** Every file under a folder of the case, as its path from the case folder. */
 function filesUnder(s: Scenario, folder: string): string[] {
