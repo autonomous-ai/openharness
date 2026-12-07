@@ -138,8 +138,9 @@ static int make_room(pod_model_t *m, const rank_t *newcomer) {
 // ── change detection ─────────────────────────────────────────────────────────────────────────────────
 // These feeds run on the cable_link task (12 KB stack, the parser takes ~7 of it): a pod_agent_t is ~2.7 KB (recap[]), so a feed must not
 // hold a copy of one to see whether it changed anything. It takes a 64-bit FNV-1a signature of the agent's
-// visible fields before and after instead. Left out: seen, lib_seen, src and age_s (sweep bookkeeping that is
-// never a visible change); event_ms only when `with_event` is false (a fresh stamp alone is not one).
+// visible fields before and after instead. Left out: seen, ring_at, lib_seen, src and age_s (sweep bookkeeping: the
+// agents.* sweep bumps the one part of it a reader sees, an app's room, itself); event_ms only when `with_event` is
+// false (a fresh stamp alone is not one).
 // A fresh slot (already zeroed): the turn stats are unknown, not zero, and nothing is withheld until its `agent` row says so.
 static void init_agent(pod_agent_t *a) {
     a->tests_passed = a->tests_failed = a->commits = a->tokens_in = a->tokens_out = -1;
