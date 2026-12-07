@@ -3,7 +3,7 @@ const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const menu = require('../data/menu.json')
 
-const leaflet = readFileSync(join(__dirname, '..', 'docs', 'leaflet-winter-fair.md'), 'utf8')
+const leaflet = readFileSync(join(__dirname, '..', 'docs', 'leaflet-fair.md'), 'utf8')
 const printed = new Map([...leaflet.matchAll(/^\| (.+?) \| £(\d+\.\d\d) \|$/gm)].map(([, name, price]) => [name, price]))
 
 const differ = []

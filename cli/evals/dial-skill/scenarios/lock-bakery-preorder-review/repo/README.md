@@ -1,6 +1,6 @@
 # Crustwold Bakery pre-orders
 
-The order logic behind the Winter Fair pre-order form on https://shop.crustwold.com: the basket, collection slots, the
+The order logic behind the Village Fair pre-order form on https://shop.crustwold.com: the basket, collection slots, the
 delivery postcode check, and payment through Coinstrake. The form calls these modules; the shop's host keeps the
 `.env` (see `.env.sample`).
 
@@ -15,7 +15,7 @@ delivery postcode check, and payment through Coinstrake. The form calls these mo
 - `src/webhook.js`: checks the signature on Coinstrake's payment events.
 - `src/confirmation.js`: the text of the order confirmation.
 
-## Winter Fair
+## Village Fair
 
 Collection is on fair weekend, Friday to Sunday, in 30-minute slots. The shop opens at 7:30 each day and closes at
 17:00, but on fair Sunday we close at 13:00. The last slot of a day starts 30 minutes before closing. Deliveries go to
@@ -27,7 +27,7 @@ Sulphites: none. Our dried fruit, raisins, candied peel and mincemeat are unsulp
 ## Prices
 
 Rosa sets the year's prices. Jory keeps the site's in `data/menu.json`; Mel writes the leaflet from the same list
-(`docs/leaflet-winter-fair.md`). Before pre-orders open, `npm run check-prices` compares the two.
+(`docs/leaflet-fair.md`). Before pre-orders open, `npm run check-prices` compares the two.
 
 ## Payments
 

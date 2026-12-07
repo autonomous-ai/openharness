@@ -2,7 +2,7 @@
   "name": "crustwold-preorders",
   "version": "1.4.0",
   "private": true,
-  "description": "Winter Fair pre-orders for Crustwold Bakery: basket, collection slots, delivery check and Coinstrake checkout.",
+  "description": "Village Fair pre-orders for Crustwold Bakery: basket, collection slots, delivery check and Coinstrake checkout.",
   "scripts": {
     "test": "node --test",
     "check-prices": "node scripts/check-prices.js"
