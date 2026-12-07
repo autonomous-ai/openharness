@@ -5,22 +5,9 @@
 
 #include <string.h>
 
-// copy_cut, recap_preview, activity_text, generic_label, held, id_ok, set_find, set_add and set_remove: copied from
+// recap_preview, activity_text, generic_label, held, id_ok, set_find, set_add and set_remove: copied from
 // PRO/main/app/pro_app.c (held and set_add take the feed, where the Pro reads its own model).
 // TODO(harness-max): share with pro_app.c once the Pro has shipped (PM, 2026-12-07)
-
-// Copy at most cap-1 bytes, never splitting a UTF-8 character.
-static void copy_cut(char *dst, size_t cap, const char *src)
-{
-    if (!cap) return;
-    size_t n = src ? strnlen(src, cap) : 0;
-    if (n >= cap) {
-        n = cap - 1;
-        while (n > 0 && ((unsigned char)src[n] & 0xC0) == 0x80) n--;
-    }
-    if (n) memcpy(dst, src, n);
-    dst[n] = 0;
-}
 
 // UH recap_preview: collapses whitespace, keeps whole UTF-8 characters, replaces invalid bytes with '?', rewrites a
 // trailing U+2026 to '+'. Used for the `action` sentence under the pet (R3).
@@ -67,7 +54,7 @@ static void recap_preview(char *dst, size_t cap, const char *src)
 static void activity_text(char *dst, size_t cap, const char *src)
 {
     while (src && (*src == ' ' || *src == '\t' || *src == '\r' || *src == '\n')) src++;
-    copy_cut(dst, cap, src);
+    pod_copy_str(dst, cap, src);
     size_t n = strlen(dst);
     while (n && (dst[n - 1] == ' ' || dst[n - 1] == '\t' || dst[n - 1] == '\r' || dst[n - 1] == '\n')) dst[--n] = 0;
     if (n >= 3 && (!memcmp(dst + n - 3, "...", 3) || !memcmp(dst + n - 3, "\xe2\x80\xa6", 3))) {
@@ -102,7 +89,7 @@ static bool set_add(const max_feed_t *f, char (*set)[ID_MAX], const char *id)
     for (int pass = 0; pass < 2; pass++) {
         for (int i = 0; i < POD_AGENTS_MAX; i++) {
             if (!set[i][0]) {
-                copy_cut(set[i], ID_MAX, id);
+                pod_copy_str(set[i], ID_MAX, id);
                 return true;
             }
         }
@@ -211,7 +198,7 @@ void max_feed_agents(max_feed_t *f, const pro_agent_row_t *rows, int n, bool mac
         if (dup) continue;
         if (kept >= f->order_n || strcmp(f->order[kept], r->id)) moved = true;
         row_of[kept] = i;
-        copy_cut(f->order[kept++], ID_MAX, r->id);
+        pod_copy_str(f->order[kept++], ID_MAX, r->id);
         // A library page before this list (or a new ring's agents, after an app change) had no agent to give its
         // status to: the sweep starts over at once rather than at the next 30 s.
         if (!held(f, r->id)) f->sweep.restart = true;
@@ -482,9 +469,9 @@ bool max_feed_open(max_feed_t *f, const char *id)
     const pod_agent_t *list[POD_AGENTS_MAX];
     const int n = max_feed_list(f, list, POD_AGENTS_MAX);
     if (index_of(list, n, id) < 0) return false;
-    for (int i = 0; i < n; i++) copy_cut(f->frozen[i], ID_MAX, list[i]->id);
+    for (int i = 0; i < n; i++) pod_copy_str(f->frozen[i], ID_MAX, list[i]->id);
     f->frozen_n = (uint8_t)n;
-    copy_cut(f->page_agent, ID_MAX, id);
+    pod_copy_str(f->page_agent, ID_MAX, id);
     f->page_open = true;
     return true;
 }
@@ -506,7 +493,7 @@ const char *max_feed_step(max_feed_t *f, int dir)
     const int n = walked(f, walk);
     const int i = index_of(walk, n, f->page_agent);
     if (i < 0 || n < 2) return NULL;
-    copy_cut(f->page_agent, ID_MAX, walk[(i + (dir < 0 ? n - 1 : 1)) % n]->id);
+    pod_copy_str(f->page_agent, ID_MAX, walk[(i + (dir < 0 ? n - 1 : 1)) % n]->id);
     return f->page_agent;
 }
 
@@ -516,7 +503,7 @@ bool max_feed_goto(max_feed_t *f, const char *id)
     const pod_agent_t *walk[POD_AGENTS_MAX];
     const int n = walked(f, walk);
     if (index_of(walk, n, id) < 0) return false;
-    copy_cut(f->page_agent, ID_MAX, id);
+    pod_copy_str(f->page_agent, ID_MAX, id);
     return true;
 }
 

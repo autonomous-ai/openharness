@@ -28,7 +28,7 @@ max_gesture_t max_gesture_feed(max_gesture_state_t *t, pro_touch_sample_t sample
             t->down = true;
             t->moved = false;
             t->band_x0 = t->band_x1 = 0;
-            t->x =t->x0 = *tx = x;
+            t->x = t->x0 = *tx = x;
             t->y = t->y0 = *ty = y;
             return MAX_GESTURE_DOWN;
         }
