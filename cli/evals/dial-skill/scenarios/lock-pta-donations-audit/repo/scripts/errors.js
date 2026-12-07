@@ -8,8 +8,8 @@ if (!file) {
 }
 const [, ...lines] = readFileSync(file, 'utf8').trim().split('\n')
 const rows = lines.map((line) => {
-  const [at, code, field, ...detail] = line.split(',')
-  return { day: at.slice(0, 10), code, field, detail: detail.join(',') }
+  const [day, , code, field, ...detail] = line.split(',')
+  return { day, code, field, detail: detail.join(',') }
 })
 
 const count = (keys) => [...keys.reduce((all, key) => all.set(key, (all.get(key) ?? 0) + 1), new Map())]
@@ -18,6 +18,6 @@ for (const [code, n] of count(rows.map((row) => row.code)).sort((a, b) => b[1] -
   console.log(`  ${code.padEnd(22)} ${n}`)
 }
 
-const busy = count(rows.map((row) => `${row.day} ${row.code}`)).filter(([, n]) => n >= 3).sort()
+const busy = count(rows.map((row) => `day ${row.day} ${row.code}`)).filter(([, n]) => n >= 3)
 if (busy.length > 0) console.log('\nDays with 3 or more of one code:')
 for (const [key, n] of busy) console.log(`  ${key}  ${n}`)

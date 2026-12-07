@@ -6,7 +6,7 @@ The donate form on the PTA's page (https://pta.satchelgrove.com/donate). Payment
 - `src/validate.js` checks what the donor typed before we send it.
 - `src/submit.js` builds the request to Fundbittern.
 - `src/messages.js` is what we tell the donor when a payment fails.
-- `logs/donation-errors.csv` is Fundbittern's error export for October and November (Dashboard > Errors > Export).
+- `logs/donation-errors.csv` is Fundbittern's error export for the last 61 days (Dashboard > Errors > Export).
 
 ```sh
 npm test

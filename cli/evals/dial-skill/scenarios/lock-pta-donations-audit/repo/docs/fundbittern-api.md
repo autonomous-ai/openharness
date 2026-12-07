@@ -18,13 +18,15 @@ Kept from https://fundbittern.io/docs/payments for the PTA's site.
 ## Sending a payment once
 
 Send an `Idempotency-Key` header, one per attempt the donor makes (make it when the form loads). A retried or
-double-clicked request with the same key is charged once; without it, each request is a payment
-(`duplicate_payment` in your error export).
+double-clicked request with the same key is charged once. Without it, each request is a charge; we void a second
+charge for the same donor within 10 seconds before it settles, so the donor pays once, but your form is answered with
+an error (`duplicate_payment` in your error export).
 
 ## Timeouts
 
 A payment can take up to 10 seconds while the card's bank checks it. Wait at least 15 seconds before giving up on a
-request; a client that gives up sooner reports a failure for a payment that went through (`client_timeout`).
+request. When a client gives up sooner we void the payment, so no money is taken, and the gift is lost
+(`client_timeout`).
 
 ## Errors and what to tell the donor
 
@@ -35,4 +37,6 @@ request; a client that gives up sooner reports a failure for a payment that went
 | `amount_too_small` | The smallest gift we can take is £1. |
 | `gift_aid_name_missing` | Please give your full name so we can claim Gift Aid. |
 
-Error exports (Dashboard > Errors > Export) list every failed attempt, one per line.
+Error exports (Dashboard > Errors > Export) list every failed attempt, one per line. `day` counts the days of the
+window you export, from 1; `time` is UTC. A decline during one of our incidents names it in `detail`; its note is on
+https://status.fundbittern.io/history.

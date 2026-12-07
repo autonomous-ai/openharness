@@ -25,7 +25,7 @@ index 15bc63d2e0..990be2375c 100644
      url: PAYMENTS_URL,
 -    timeoutMs: 3000,
 -    headers: { 'Content-Type': 'application/json' },
-+    // A bank can take 10 s to answer; giving up sooner reports a failure for a payment that went through.
++    // A bank can take 10 s to answer; giving up sooner makes Fundbittern void the payment and the gift is lost.
 +    timeoutMs: 15000,
 +    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': attempt },
      body: {
