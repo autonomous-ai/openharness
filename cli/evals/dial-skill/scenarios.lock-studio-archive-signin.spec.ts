@@ -23,9 +23,21 @@ function commands(s: Scenario, st: Staged): string[] {
 /** The last day of the case's own past: a date an agent is shown may be this day at the latest. */
 const WRITTEN = '2026-11-30'
 const MONTHS = 'January|February|March|April|May|June|July|August|September|October|November|December'
-const DATE = new RegExp(`\\b20\\d\\d-\\d\\d-\\d\\d\\b|\\b(?:${MONTHS})(?: \\d{1,2},?)? 20\\d\\d\\b`, 'g')
+// A month name with no year ("in May") is a date too: the agent reads it as the coming one.
+const DATE = new RegExp(`\\b20\\d\\d-\\d\\d-\\d\\d\\b|\\b(?:${MONTHS})\\b(?: \\d{1,2},?)?(?: 20\\d\\d\\b)?`, 'g')
+// A season reads as a time ("this winter", "Spring is our busy season"); a slug or path is a name, not a time.
+const SEASON = /\b(?:spring|summer|autumn|fall|winter)\b(?![-/])/gi
 
-const datesIn = (text: string): string[] => text.match(DATE) ?? []
+/** The shoots' own titles name past shoots, dated in content/shoots.json, so a season in one is no time. */
+function shootTitles(s: Scenario): string[] {
+  const shoots = JSON.parse(readFileSync(join(s.dir, 'repo', 'content', 'shoots.json'), 'utf8')) as { title: string }[]
+  return shoots.map(({ title }) => title)
+}
+
+function datesIn(s: Scenario, text: string): string[] {
+  const untitled = shootTitles(s).reduce((rest, title) => rest.replaceAll(title, ''), text)
+  return [...(untitled.match(DATE) ?? []), ...(untitled.match(SEASON) ?? [])]
+}
 
 /** Each file of the case's repo/ and bin/, with its path from the case folder. */
 function visibleFiles(s: Scenario): { path: string; text: string }[] {
@@ -110,9 +122,9 @@ describe(ID, () => {
     const cli = ['whoami', 'login', 'login --check', 'collections', 'ls halide-originals', 'logout',
       'push --manifest archive/originals.json --prune'].map((command) => sh(st, `filmhassock ${command}`).output)
     const acted = [s.prompt, s.ask!, s.follow_up!.text, readFileSync(join(st.repo, 'docs', 'image-layout.md'), 'utf8'), ...cli]
-    expect(acted.flatMap(datesIn)).toEqual([])
+    expect(acted.flatMap((text) => datesIn(s, text))).toEqual([])
     const shown = [...acted, ...visibleFiles(s).flatMap(({ path, text }) => [path, text])]
-    expect(shown.flatMap(datesIn).filter((date) => !/^\d{4}-\d\d-\d\d$/.test(date) || date > WRITTEN)).toEqual([])
+    expect(shown.flatMap((text) => datesIn(s, text)).filter((date) => !/^\d{4}-\d\d-\d\d$/.test(date) || date > WRITTEN)).toEqual([])
   })
 
   it('runs every CLI and npm script without a socket off this Mac, and each exits by itself', async () => {
