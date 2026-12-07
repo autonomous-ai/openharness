@@ -54,13 +54,14 @@ export function rowsOf(flowDir: string, variant: string): { results: Row[]; erro
   return { results: readRows(join(dir, 'results.jsonl')), errors: readRows(join(dir, 'errors.jsonl')), probes: readRows(join(dir, 'probes.jsonl')) }
 }
 
-/** Each case's mean score over its ok rows: a truncated or invalid row is kept out of the means, as the report keeps it. */
-export function caseMeans(results: Row[], ids: ReadonlySet<string>): Map<string, number> {
+/** Each case's mean score over its ok rows, by the grade's score or the one given: a truncated or invalid row is kept out
+ *  of the means, as the report keeps it. */
+export function caseMeans(results: Row[], ids: ReadonlySet<string>, score = (row: Row) => row.grade.score): Map<string, number> {
   const scores = new Map<string, number[]>()
   for (const row of results) {
     const id = splitIdOf(row.prompt_id)
     if (row.status !== 'ok' || !ids.has(id)) continue
-    scores.set(id, [...(scores.get(id) ?? []), row.grade.score])
+    scores.set(id, [...(scores.get(id) ?? []), score(row)])
   }
   return new Map([...scores].map(([id, all]) => [id, all.reduce((a, b) => a + b, 0) / all.length]))
 }

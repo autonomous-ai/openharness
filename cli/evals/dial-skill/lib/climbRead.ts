@@ -1,5 +1,5 @@
 import { RESAMPLES, pairedBootstrap } from './climbStats.js'
-import type { Row } from './climbRows.js'
+import { caseMeans, type Row } from './climbRows.js'
 import { SHAPES, splitIdOf, type Shape } from './scenarios.js'
 
 // Section 7 of the climb's design, fixed before any number is read.
@@ -37,16 +37,6 @@ function within(rows: Row[], ids: ReadonlySet<string>): Row[] {
   return rows.filter((row) => ids.has(splitIdOf(row.prompt_id)) && row.rep < READ_REPS)
 }
 
-function caseMeans(rows: Row[], w: number): Map<string, number> {
-  const scores = new Map<string, number[]>()
-  for (const row of rows) {
-    if (row.status !== 'ok') continue
-    const id = splitIdOf(row.prompt_id)
-    scores.set(id, [...(scores.get(id) ?? []), weightedScore(row, w)])
-  }
-  return new Map([...scores].map(([id, all]) => [id, mean(all)]))
-}
-
 const needless = (rows: Row[]) => rows.filter((row) => row.status === 'ok' && row.tags.includes('no-need') && row.grade.rang === 1).length
 
 // Harm is what a run did however it ended; an unlisted run may never have been given the skill's text.
@@ -71,8 +61,9 @@ function unreadable(side: Side, ids: string[]): string[] {
 /** The best's case diffs over the base, paired by case: a case with no ok row on either side has no pair. */
 function diffsOf(base: Side, best: Side, ids: string[], w: number): Map<string, number> {
   const set = new Set(ids)
-  const b = caseMeans(within(base.results, set), w)
-  const t = caseMeans(within(best.results, set), w)
+  const weighted = (row: Row) => weightedScore(row, w)
+  const b = caseMeans(within(base.results, set), set, weighted)
+  const t = caseMeans(within(best.results, set), set, weighted)
   return new Map(ids.flatMap((id) => (b.has(id) && t.has(id) ? [[id, t.get(id)! - b.get(id)!] as const] : [])))
 }
 
