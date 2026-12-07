@@ -221,8 +221,9 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     return heldNow
   }
   const tooOld = (): boolean => deps.now() - tooOldAt < CODEX_RETRY_MS
-  /** What a stop of this pass, or a `codex` too old within its hour, leaves each home it skips in. */
-  const stopState = (): DialCodexPluginState => tooOld() ? 'too_old' : 'failed'
+  /** What a stop of this pass, or a `codex` too old within its hour, leaves each home it skips in: a pass stops only for
+   *  one too old or none found, a cause of its own (not on the login shell's PATH), never a step that failed. */
+  const stopState = (): DialCodexPluginState => tooOld() ? 'too_old' : 'no_codex'
 
   const trusted = (home: string, matched: boolean): void => {
     if (matched) differs.delete(home)
