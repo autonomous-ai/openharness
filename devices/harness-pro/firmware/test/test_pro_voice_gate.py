@@ -611,8 +611,9 @@ static void reply_gate(void) {
         reply();
         CHECK(recording_for(started[i]) && !strcmp(REC.reply, "c1") && pod_ui_replying(&U) && !U.notice_on);
     }
-    // Refused only for the link, an update and the computer: back on the page, the reason in the pill.
-    static const char *const why[] = {"Not connected", "Updating", "This computer is offline.", "Link this computer in Harness."};
+    // Refused only for the link, an update and the computer: back on the page, the reason in the pill. The link's has no
+    // pill: the unlinked Home says so, as the round dial's does.
+    static const char *const why[] = {NULL, "Updating", "This computer is offline.", "Link this computer in Harness."};
     for (unsigned i = 0; i < 4; i++) {
         situation();
         card_for("a2");
@@ -624,7 +625,7 @@ static void reply_gate(void) {
         if (i == 3) machines("needs-link", "online");
         reply();
         CHECK(!REC.active && REC.starts == 0 && !pro_voice_open() && on_page());
-        CHECK(U.notice_on && !strcmp(U.notice, why[i]));
+        CHECK(why[i] ? U.notice_on && !strcmp(U.notice, why[i]) : !U.notice_on);
     }
 }
 // Review Focus 2: the tick's R11 and orphan checks know Talk. Neither ends a card's Reply while its voice is out,
@@ -655,6 +656,22 @@ static void reply_link_drop(void) {
     pro_app_link(false, NULL);
     pro_app_tick();
     CHECK(!pro_voice_open() && REC.aborts_quiet == 1 && CAB.cancels == 0 && !pod_ui_card_up(&U) && !pod_ui_replying(&U));
+}
+// The link dropping while the recorder starts (the cable_link task against the touch task's begin) ends Talk and a Reply
+// with no pill: the unlinked Home says so, as the round dial's does.
+static void drop_link(void) { pro_app_link(false, NULL); }
+static void link_drop_mid_start_no_pill(void) {
+    situation(); to_agent(0);
+    pro_test_in_start = drop_link;
+    press();
+    pro_test_in_start = NULL;
+    CHECK(!pro_voice_open() && !REC.recording && !pod_ui_talking(&U) && !U.notice_on);
+    situation();
+    card_for("a2");
+    pro_test_in_start = drop_link;
+    reply();
+    pro_test_in_start = NULL;
+    CHECK(!pro_voice_open() && !REC.recording && !pod_ui_replying(&U) && !pod_ui_card_up(&U) && !U.notice_on);
 }
 // A welcome without needs closes the card under a Reply's recording: the voice is discarded at the next tick (the
 // daemon hears one voice.abort), and the tick after ends the Reply.
@@ -753,6 +770,7 @@ int main(int argc, char **argv) {
         {"voice_link_drop_while_waiting", voice_link_drop_while_waiting}, {"talk_over_in_tick", talk_over_in_tick},
         {"begin_is_atomic_to_the_tick", begin_is_atomic_to_the_tick},
         {"link_lost_mid_start_leaves_no_stream", link_lost_mid_start_leaves_no_stream},
+        {"link_drop_mid_start_no_pill", link_drop_mid_start_no_pill},
         {"discard_mid_begin", discard_mid_begin},
         {"reply_gate", reply_gate}, {"reply_survives_tick", reply_survives_tick}, {"reply_link_drop", reply_link_drop},
         {"reply_needs_off", reply_needs_off},
