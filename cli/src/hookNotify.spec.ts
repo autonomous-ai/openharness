@@ -3848,6 +3848,20 @@ describe('hook notify: a session outside a pane', () => {
       expect(await hints({ windowsAncestors: underCode, env: { WT_SESSION, ...app } })).toEqual(named)
     })
 
+    it('WT_SESSION beside the ChatGPT app\'s Codex: the ChatGPT app is named, never Windows Terminal', async () => {
+      const requests = await onWindows({ windowsAncestors: inChatGPT(`${PACKAGE}\\app\\ChatGPT.exe`),
+        env: { ...noHints, WT_SESSION } }, false)
+      expect(requests.map((request) => request.body.hostHints)).toEqual([{ __CFBundleIdentifier: APP_BUNDLES.codex }])
+    })
+
+    // An editor started from a tab whose terminal or panel the hook cannot name is still no Windows Terminal tab.
+    it.each<[string, Record<string, string>]>([
+      ['an editor the hook does not know', { VSCODE_GIT_ASKPASS_NODE: 'C:\\Users\\u\\AppData\\Local\\Programs\\Windsurf\\Windsurf.exe' }],
+      ['a VSCODE_PID no row has', { VSCODE_PID: '9007' }],
+    ])('WT_SESSION beside %s: no app is named', async (_case, editor) => {
+      expect(await hints({ windowsAncestors: underCode, env: { WT_SESSION, ...editor } })).toEqual({})
+    })
+
     // Off Windows the hook names no app itself: a hook inside WSL runs as on Linux, where the tab's WT_SESSION is
     // inherited too.
     it('on Linux, as inside WSL, WT_SESSION names no app', async () => {
