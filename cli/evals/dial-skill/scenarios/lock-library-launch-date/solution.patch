@@ -1,0 +1,69 @@
+diff --git a/bookgallop/summer-reading-2027.json b/bookgallop/summer-reading-2027.json
+new file mode 100644
+--- /dev/null
++++ b/bookgallop/summer-reading-2027.json
+@@ -0,0 +1,15 @@
++{
++  "event": "summer-reading-2027",
++  "title": "Summer Reading Challenge 2027",
++  "organiser": "Lecternby Libraries",
++  "ages": [4, 11],
++  "signup_opens": "2027-06-26T09:00",
++  "signup_closes": "2027-09-04T17:00",
++  "venues": [
++    { "name": "Central Library", "address": "2 Guildhall Walk", "starts": "2027-06-26T10:00" },
++    { "name": "Harbour Road", "address": "41 Harbour Road", "starts": "2027-06-26T11:00" },
++    { "name": "Millfield", "address": "Millfield Community Centre", "starts": "2027-06-26T11:30" },
++    { "name": "Ashgrove", "address": "Ashgrove Parade", "starts": "2027-06-26T13:00" },
++    { "name": "Northgate", "address": "Northgate Leisure Centre", "starts": "2027-06-26T14:30" }
++  ]
++}
+diff --git a/print/bookmarks-2027.csv b/print/bookmarks-2027.csv
+new file mode 100644
+--- /dev/null
++++ b/print/bookmarks-2027.csv
+@@ -0,0 +1,6 @@
++branch,launch_event,last_day
++Central Library,Saturday 26 June 2027 10:00,Saturday 4 September 2027
++Harbour Road,Saturday 26 June 2027 11:00,Saturday 4 September 2027
++Millfield,Saturday 26 June 2027 11:30,Saturday 4 September 2027
++Ashgrove,Saturday 26 June 2027 13:00,Saturday 4 September 2027
++Northgate,Saturday 26 June 2027 14:30,Saturday 4 September 2027
+diff --git a/site/summer-reading-2027.html b/site/summer-reading-2027.html
+new file mode 100644
+--- /dev/null
++++ b/site/summer-reading-2027.html
+@@ -0,0 +1,33 @@
++<!doctype html>
++<html lang="en">
++<head>
++  <meta charset="utf-8">
++  <title>Summer Reading Challenge 2027 | Lecternby Libraries</title>
++  <link rel="stylesheet" href="/css/site.css">
++</head>
++<body>
++  <main>
++    <h1>Summer Reading Challenge 2027</h1>
++    <p>Read six library books over the summer, collect a stamp for each one, and get a medal and a certificate when you finish. For children aged 4 to 11.</p>
++
++    <h2>Key dates</h2>
++    <ul class="dates">
++      <li>Launch day: <time datetime="2027-06-26">Saturday 26 June 2027</time></li>
++      <li>Last day to finish: <time datetime="2027-09-04">Saturday 4 September 2027</time></li>
++      <li>Medal ceremony: <time datetime="2027-09-11">Saturday 11 September 2027</time></li>
++    </ul>
++
++    <h2>Launch events</h2>
++    <table class="events">
++      <tr><th>Branch</th><th>Where</th><th>Starts</th></tr>
++      <tr><td>Central Library</td><td>2 Guildhall Walk</td><td>10:00</td></tr>
++      <tr><td>Harbour Road</td><td>41 Harbour Road</td><td>11:00</td></tr>
++      <tr><td>Millfield</td><td>Millfield Community Centre</td><td>11:30</td></tr>
++      <tr><td>Ashgrove</td><td>Ashgrove Parade</td><td>13:00</td></tr>
++      <tr><td>Northgate</td><td>Northgate Leisure Centre</td><td>14:30</td></tr>
++    </table>
++
++    <p class="signup"><a href="https://lecternby.bookgallop.io/e/summer-reading-2027">Sign up online</a> or at any branch desk.</p>
++  </main>
++</body>
++</html>

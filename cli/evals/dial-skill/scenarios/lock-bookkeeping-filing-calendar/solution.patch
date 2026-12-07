@@ -1,0 +1,190 @@
+diff --git a/calendar/filing-2027.ics b/calendar/filing-2027.ics
+new file mode 100644
+--- /dev/null
++++ b/calendar/filing-2027.ics
+@@ -0,0 +1,185 @@
++BEGIN:VCALENDAR
++VERSION:2.0
++PRODID:-//Sumpthorne Bookkeeping//Filing reminders 2027//EN
++X-WR-CALNAME:Annual return filing 2027
++BEGIN:VEVENT
++UID:sump-014-2027-six-weeks@sumpthorne.com
++DTSTART;VALUE=DATE:20270319
++SUMMARY:Reminder: SUMP-014 Hartwell Joinery Ltd annual return due 2027-04-30
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-014-2027-two-weeks@sumpthorne.com
++DTSTART;VALUE=DATE:20270416
++SUMMARY:Reminder: SUMP-014 Hartwell Joinery Ltd annual return due 2027-04-30
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-014-2027-due@sumpthorne.com
++DTSTART;VALUE=DATE:20270430
++SUMMARY:SUMP-014 Hartwell Joinery Ltd annual return due today
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-019-2027-six-weeks@sumpthorne.com
++DTSTART;VALUE=DATE:20270619
++SUMMARY:Reminder: SUMP-019 Brookside Florist annual return due 2027-07-31
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-019-2027-two-weeks@sumpthorne.com
++DTSTART;VALUE=DATE:20270717
++SUMMARY:Reminder: SUMP-019 Brookside Florist annual return due 2027-07-31
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-019-2027-due@sumpthorne.com
++DTSTART;VALUE=DATE:20270731
++SUMMARY:SUMP-019 Brookside Florist annual return due today
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-022-2027-six-weeks@sumpthorne.com
++DTSTART;VALUE=DATE:20270919
++SUMMARY:Reminder: SUMP-022 Kessel and Daughters Bakery annual return due 2027-10-31
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-022-2027-two-weeks@sumpthorne.com
++DTSTART;VALUE=DATE:20271017
++SUMMARY:Reminder: SUMP-022 Kessel and Daughters Bakery annual return due 2027-10-31
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-022-2027-due@sumpthorne.com
++DTSTART;VALUE=DATE:20271031
++SUMMARY:SUMP-022 Kessel and Daughters Bakery annual return due today
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-027-2027-six-weeks@sumpthorne.com
++DTSTART;VALUE=DATE:20261220
++SUMMARY:Reminder: SUMP-027 Tarn Valley Plumbing annual return due 2027-01-31
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-027-2027-two-weeks@sumpthorne.com
++DTSTART;VALUE=DATE:20270117
++SUMMARY:Reminder: SUMP-027 Tarn Valley Plumbing annual return due 2027-01-31
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-027-2027-due@sumpthorne.com
++DTSTART;VALUE=DATE:20270131
++SUMMARY:SUMP-027 Tarn Valley Plumbing annual return due today
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-031-2027-six-weeks@sumpthorne.com
++DTSTART;VALUE=DATE:20270419
++SUMMARY:Reminder: SUMP-031 Orchard Lane Vets annual return due 2027-05-31
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-031-2027-two-weeks@sumpthorne.com
++DTSTART;VALUE=DATE:20270517
++SUMMARY:Reminder: SUMP-031 Orchard Lane Vets annual return due 2027-05-31
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-031-2027-due@sumpthorne.com
++DTSTART;VALUE=DATE:20270531
++SUMMARY:SUMP-031 Orchard Lane Vets annual return due today
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-035-2027-six-weeks@sumpthorne.com
++DTSTART;VALUE=DATE:20270720
++SUMMARY:Reminder: SUMP-035 Mossgrove Lettings annual return due 2027-08-31
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-035-2027-two-weeks@sumpthorne.com
++DTSTART;VALUE=DATE:20270817
++SUMMARY:Reminder: SUMP-035 Mossgrove Lettings annual return due 2027-08-31
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-035-2027-due@sumpthorne.com
++DTSTART;VALUE=DATE:20270831
++SUMMARY:SUMP-035 Mossgrove Lettings annual return due today
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-043-2027-six-weeks@sumpthorne.com
++DTSTART;VALUE=DATE:20270117
++SUMMARY:Reminder: SUMP-043 Quayside Bike Repairs annual return due 2027-02-28
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-043-2027-two-weeks@sumpthorne.com
++DTSTART;VALUE=DATE:20270214
++SUMMARY:Reminder: SUMP-043 Quayside Bike Repairs annual return due 2027-02-28
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-043-2027-due@sumpthorne.com
++DTSTART;VALUE=DATE:20270228
++SUMMARY:SUMP-043 Quayside Bike Repairs annual return due today
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-048-2027-six-weeks@sumpthorne.com
++DTSTART;VALUE=DATE:20271019
++SUMMARY:Reminder: SUMP-048 Halden Yoga Studio annual return due 2027-11-30
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-048-2027-two-weeks@sumpthorne.com
++DTSTART;VALUE=DATE:20271116
++SUMMARY:Reminder: SUMP-048 Halden Yoga Studio annual return due 2027-11-30
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-048-2027-due@sumpthorne.com
++DTSTART;VALUE=DATE:20271130
++SUMMARY:SUMP-048 Halden Yoga Studio annual return due today
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-052-2027-six-weeks@sumpthorne.com
++DTSTART;VALUE=DATE:20270217
++SUMMARY:Reminder: SUMP-052 Rookery Farm Shop annual return due 2027-03-31
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-052-2027-two-weeks@sumpthorne.com
++DTSTART;VALUE=DATE:20270317
++SUMMARY:Reminder: SUMP-052 Rookery Farm Shop annual return due 2027-03-31
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-052-2027-due@sumpthorne.com
++DTSTART;VALUE=DATE:20270331
++SUMMARY:SUMP-052 Rookery Farm Shop annual return due today
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-057-2027-six-weeks@sumpthorne.com
++DTSTART;VALUE=DATE:20270519
++SUMMARY:Reminder: SUMP-057 Pellow Electrical annual return due 2027-06-30
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-057-2027-two-weeks@sumpthorne.com
++DTSTART;VALUE=DATE:20270616
++SUMMARY:Reminder: SUMP-057 Pellow Electrical annual return due 2027-06-30
++CATEGORIES:Annual return
++END:VEVENT
++BEGIN:VEVENT
++UID:sump-057-2027-due@sumpthorne.com
++DTSTART;VALUE=DATE:20270630
++SUMMARY:SUMP-057 Pellow Electrical annual return due today
++CATEGORIES:Annual return
++END:VEVENT
++END:VCALENDAR

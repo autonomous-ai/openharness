@@ -1,0 +1,8 @@
+{
+  "name": "slatecombe-reports",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node scripts/check-reports.mjs"
+  }
+}

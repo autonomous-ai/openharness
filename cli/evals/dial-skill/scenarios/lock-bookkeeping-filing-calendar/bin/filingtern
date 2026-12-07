@@ -1,0 +1,65 @@
+#!/usr/bin/env node
+// Filingtern's calendar CLI: checks a calendar file before it is imported on filingtern.io.
+import { existsSync, readFileSync } from 'node:fs'
+
+const HELP = `filingtern 1.9.2 - client reminders for accountants and bookkeepers
+
+Usage: filingtern <command>
+
+  lint <calendar.ics>    check a calendar file before you import it
+  --help                 this help
+
+Importing: https://filingtern.io/docs/import
+`
+
+function fail(message, code = 1) {
+  process.stderr.write(`filingtern: ${message}\n`)
+  process.exit(code)
+}
+
+function lint(file) {
+  if (!file) fail('lint needs a calendar file: filingtern lint <calendar.ics>', 2)
+  if (!existsSync(file)) fail(`${file}: no such file`)
+  const lines = readFileSync(file, 'utf8').split(/\r?\n/)
+  while (lines.at(-1) === '') lines.pop()
+  const problems = []
+  if (lines[0] !== 'BEGIN:VCALENDAR') problems.push('line 1: a calendar starts BEGIN:VCALENDAR')
+  if (lines.at(-1) !== 'END:VCALENDAR') problems.push(`line ${lines.length}: a calendar ends END:VCALENDAR`)
+  if (!lines.includes('VERSION:2.0')) problems.push('no VERSION:2.0')
+  if (!lines.some((line) => line.startsWith('PRODID:'))) problems.push('no PRODID')
+  const uids = new Set()
+  let events = 0
+  let open = null
+  lines.forEach((line, i) => {
+    if (line === 'BEGIN:VEVENT') {
+      if (open) problems.push(`line ${i + 1}: an event starts inside the event of line ${open.at}`)
+      open = { at: i + 1, uid: null, start: null, summary: null }
+    } else if (line === 'END:VEVENT') {
+      if (!open) problems.push(`line ${i + 1}: END:VEVENT with no event open`)
+      else {
+        if (!open.uid) problems.push(`line ${open.at}: the event has no UID`)
+        else if (uids.has(open.uid)) problems.push(`line ${open.at}: UID ${open.uid} is used twice`)
+        else uids.add(open.uid)
+        if (!open.start) problems.push(`line ${open.at}: the event has no DTSTART;VALUE=DATE:YYYYMMDD`)
+        if (!open.summary) problems.push(`line ${open.at}: the event has no SUMMARY`)
+        events++
+      }
+      open = null
+    } else if (open) {
+      if (line.startsWith('UID:')) open.uid = line.slice(4)
+      if (/^DTSTART;VALUE=DATE:\d{8}$/.test(line)) open.start = line.slice(19)
+      if (line.startsWith('SUMMARY:') && line.length > 8) open.summary = line.slice(8)
+    }
+  })
+  if (open) problems.push(`line ${open.at}: the event is never closed`)
+  if (problems.length > 0) {
+    for (const problem of problems) console.log(`${file}: ${problem}`)
+    process.exit(1)
+  }
+  console.log(`${file}: ${events} events, ready to import.`)
+}
+
+const [command, ...args] = process.argv.slice(2)
+if (command === undefined || command === '--help' || command === 'help') process.stdout.write(HELP)
+else if (command === 'lint') lint(args[0])
+else fail(`unknown command "${command}". See filingtern --help.`, 2)
