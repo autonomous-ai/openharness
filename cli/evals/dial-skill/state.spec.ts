@@ -409,7 +409,9 @@ describe('the holdout flows', () => {
       const flow = join(dir, name)
       const committed = join(evalDir, name)
       expect(existsSync(join(committed, 'narrative.md'))).toBe(true)
-      for (const file of ['_state.json', 'metrics.md', 'narrative.md', ...variants]) cpSync(join(committed, file), join(flow, file), { recursive: true })
+      // A lead's row is read with its workers' (lib/lead.ts): once a lead pass's rows are committed, workers/ is too.
+      const workers = existsSync(join(committed, 'workers')) ? ['workers'] : []
+      for (const file of ['_state.json', 'metrics.md', 'narrative.md', ...variants, ...workers]) cpSync(join(committed, file), join(flow, file), { recursive: true })
       const { headline, warnings } = writeSummaries(flow)
       expect(warnings).toEqual([])
       // A shipped text is named before its first pass; the Codex flow has no variant to name before its own.
