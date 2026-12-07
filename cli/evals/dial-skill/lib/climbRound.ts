@@ -56,8 +56,10 @@ interface Ctx {
   trainIds: string[]
   valIds: string[]
   needIds: Set<string>
-  // The flows whose first pass of this process has gone: only that one carries --approve-harness.
+  // The flows whose first pass of this process has gone: only that one carries --approve-harness, and only before the
+  // climb first waits, as the person approved the harness as it was when they started the climb.
   approved: Set<string>
+  waited: boolean
 }
 
 export async function climb(run: ClimbRun, deps: ClimbDeps): Promise<Outcome> {
@@ -69,6 +71,7 @@ export async function climb(run: ClimbRun, deps: ClimbDeps): Promise<Outcome> {
   const ctx: Ctx = {
     run, deps, engine, outer, val, valFlow, trainIds: state.train_ids, valIds: readState(val).val_ids,
     needIds: new Set(run.scenarios.filter((s) => s.need === 'need').map((s) => caseId(s.id, engine))), approved: new Set(),
+    waited: false,
   }
   for (;;) {
     const c = climbOf(ctx)
@@ -235,7 +238,7 @@ async function passes(ctx: Ctx, variant: string, split: 'train' | 'val'): Promis
     const pass: Pass = {
       flow, variant, split, cases: chunk.map(({ id }) => scenarioOf(id)), reps, engine, capUsd,
       execCap: engine === 'codex' ? execCapOf(execsIn(dir), chunk.reduce((n, c) => n + c.reps.length, 0)) : null,
-      approve: ctx.run.approve && !ctx.approved.has(flow),
+      approve: ctx.run.approve && !ctx.waited && !ctx.approved.has(flow),
       // A Codex pass leaves a case-rep it failed alone unless told to run it again.
       rerunFailed: engine === 'codex' && chunk.some((c) => c.reps.some((rep) => failed.has(`${c.id}\0${rep}`))),
     }
@@ -346,7 +349,7 @@ async function pause(ctx: Ctx): Promise<void> {
 }
 
 async function waitOut(ctx: Ctx, until: Date): Promise<void> {
-  if (until > ctx.deps.clock.now()) await ctx.deps.clock.sleepUntil(until)
+  if (until > ctx.deps.clock.now()) await sleepUntil(ctx, until)
   update(ctx, (c) => ({ ...c, paused_until: null }))
 }
 
@@ -362,6 +365,11 @@ async function windowOpen(ctx: Ctx): Promise<Date> {
 
 async function sleep(ctx: Ctx, until: Date, why: string): Promise<void> {
   ctx.deps.log(`Waiting until ${until.toISOString()}: ${why}.`)
+  await sleepUntil(ctx, until)
+}
+
+async function sleepUntil(ctx: Ctx, until: Date): Promise<void> {
+  ctx.waited = true
   await ctx.deps.clock.sleepUntil(until)
 }
 
