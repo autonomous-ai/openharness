@@ -1,5 +1,6 @@
 #include "max_view.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -129,10 +130,13 @@ static void app_column(ht_scene_t *s, const max_screen_t *screen)
     ht_pro_rect(s, COLUMN_LINE_X, 0, 2, HT_HEIGHT, 0, ht_rgb(LINE));
 }
 
-// "<verb> · <clock>". A verb too long for the chip is cut on a character, with "...", so the clock always shows.
+// "<Verb> · <clock>", the verb capitalised as the Pro draws it. A verb too long for the chip is cut on a character,
+// with "...", so the clock always shows.
 static void working_text(const pod_agent_t *a, uint32_t now_ms, char *out, size_t n)
 {
-    const char *verb = a->verb[0] ? a->verb : STATE_WORD[MAX_STATE_WORKING];
+    char verb[sizeof a->verb];
+    pod_copy_str(verb, sizeof verb, a->verb[0] ? a->verb : STATE_WORD[MAX_STATE_WORKING]);
+    verb[0] = (char)toupper((unsigned char)verb[0]);
     char clock[16];
     pod_fmt_elapsed(clock, sizeof clock, pod_agent_secs(a, now_ms));
     snprintf(out, n, "%s " MID " %s", verb, clock);
