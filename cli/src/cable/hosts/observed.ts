@@ -11,6 +11,8 @@ import type { OpenSessions, SessionOwner, SessionRows } from '../../lib/sessionS
 import { type fileStamp, within } from '../../lib/sessionSearch/externals/support.js'
 import type { ExternalEngine, RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { errorKind } from '../../lib/log.js'
+import { maskSecrets } from '../../lib/secretMask.js'
+import { maskCut } from '../../lib/secretMaskCut.js'
 import { roundDrawable } from '../roundGlyphs.js'
 import type { HostAdapter, Outer, Pane, Place } from './adapter.js'
 import { homeOf } from './claudeRenderer.js'
@@ -20,6 +22,7 @@ import type { Served, ServedAsk, ServedClient } from './codexServed.js'
 import { agentPlaceName, APP_BUNDLES, detectApp, detectHost, EXTENSION_TAB, inOrca, otherProduct, ownHints, UNKNOWN_APP } from './hostDetect.js'
 import type { Delivery } from './inbox.js'
 import { answerEngine, type AnswerEngine } from './lastAnswer.js'
+import { MAX_TITLE } from './observedTitle.js'
 import { bundleOf, type OpenTarget } from './open.js'
 import { MAX_TEXT } from './orca.js'
 import { FRESH_WITHIN_MS, type Nested, type NestedLookup, type NestedPlace, type OuterLookup } from './outer.js'
@@ -124,6 +127,20 @@ export function observedAgentId(engine: string, sessionId: string): string {
 export function cutAnswer(text: string): string {
   const chars = Array.from(text)
   return chars.length > ANSWER_CHARS ? `${chars.slice(0, ANSWER_CHARS - 1).join('')}…` : text
+}
+
+const MASK = '[secret]'
+
+/** An outside agent's answer for the card: masked before the cut, as a key cut first would leave a part no shape matches
+ *  any more. A cut through a mask goes before it, so the card never ends in `[secr…`. */
+function maskedAnswer(text: string): string {
+  const masked = maskSecrets(text).text
+  const cut = cutAnswer(masked)
+  if (cut === masked) return cut
+  // The kept part is a prefix of the masked text, so an index in one is the same in the other.
+  const kept = cut.length - 1
+  const open = cut.lastIndexOf('[')
+  return open >= 0 && open + MASK.length > kept && masked.startsWith(MASK, open) ? `${cut.slice(0, open).trimEnd()}…` : cut
 }
 
 /** The name of an agent with no title: its folder's, else its engine (a folder such as `/` has no name). */
@@ -1682,7 +1699,9 @@ export class ObservedSource implements HostSource {
   /** A pane name the person set wins; else the name they gave the session; else its pane's name, else its folder's. */
   private nameOf(e: Entry): string {
     const pane = this.paneName(e)
-    return pane?.renamed ? pane.title : e.title ?? pane?.title ?? folderName(e.agent.cwd, e.agent.engine)
+    // A pane's name is its app's whole text, uncut: masked whole.
+    if (pane?.renamed) return maskSecrets(pane.title).text
+    return e.title ?? (pane ? maskSecrets(pane.title).text : folderName(e.agent.cwd, e.agent.engine))
   }
 
   /** The name of its pane in the first adapter that names one, the pane a rest and a tap show there (placeIn). */
@@ -1793,7 +1812,9 @@ export class ObservedSource implements HostSource {
     }
     this.locate(entry)
     if (e.event === 'session-start' || e.event === 'turn-start') {
-      if (e.title !== undefined) entry.title = e.title
+      // The hook cut it to MAX_TITLE and masks nothing (it ships alone), so a title that long may end in part of a key.
+      // One that is all such a part leaves the name to the pane or the folder.
+      if (e.title !== undefined) entry.title = maskCut(e.title, { tail: e.title.length >= MAX_TITLE }).text || undefined
       else if (e.engine === 'claude') entry.title = undefined
     }
     a.name = this.nameOf(entry)
@@ -2225,7 +2246,7 @@ export class ObservedSource implements HostSource {
     if (!text || this.entries.get(entry.agent.id) !== entry) return
     // A newer turn began while the file was read; its answer is not this one's.
     if (entry.agent.state !== 'done') return
-    entry.agent.lastAnswer = cutAnswer(text)
+    entry.agent.lastAnswer = maskedAnswer(text)
     this.emit()
   }
 
@@ -2337,7 +2358,7 @@ export class ObservedSource implements HostSource {
       // dial's restore shows it.
       const answer = answers.get(sessionId)
       if (answer) {
-        entry.agent.lastAnswer = cutAnswer(answer)
+        entry.agent.lastAnswer = maskedAnswer(answer)
         answered++
       }
     }
