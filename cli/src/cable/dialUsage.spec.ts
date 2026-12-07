@@ -757,6 +757,25 @@ describe('createDialUsage', () => {
     expect(prefixed('dial_wait_none')).toHaveLength(1 + 64)
   })
 
+  // A card found under another agent's id, as its agent left and its session came back (cable/notices.ts `moved`).
+  it('a wait moved to another agent is answered by a tap on that agent, no longer by one on its first', () => {
+    const { usage, prefixed } = rig()
+    usage.attached(true)
+    usage.waitOpened('k1', 'a', true)
+    usage.waitOpened('k2', 'a', true)
+    usage.waitMoved('k1', 'b')
+    usage.waitMoved('none open', 'b')
+    usage.tapped('a')
+    usage.waitEnded('k1', 'answered')
+    usage.waitEnded('k2', 'answered')
+    vi.advanceTimersByTime(10_000)
+    usage.waitOpened('k3', 'a', true)
+    usage.waitMoved('k3', 'b')
+    usage.tapped('b')
+    usage.waitEnded('k3', 'answered')
+    expect(prefixed('dial_wait_')).toEqual(['dial_wait_dial_under_30s', 'dial_wait_elsewhere_under_30s', 'dial_wait_dial_under_30s'])
+  })
+
   it('past 64 open waits the oldest is dropped, said once', () => {
     const { usage, prefixed, logs } = rig()
     usage.attached(true)

@@ -55,6 +55,9 @@ export interface DialUsage {
   hooked(agentId: string, agent: HookedAgent): void
   /** [notice]: the wait is a notice's, which words queued behind its agent's turn answer too. */
   waitOpened(key: string, agentId: string, notice?: boolean): void
+  /** That open wait is another agent's from now: a card found under another agent's id, as its agent left and its session
+   *  came back, is answered by a tap on that agent, or by words to it. */
+  waitMoved(key: string, agentId: string): void
   answeredOnDial(key: string): void
   tapped(agentId: string): void
   waitEnded(key: string, end: 'answered' | 'gone'): void
@@ -513,6 +516,11 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
         waitDropped = true
       }
       waits.set(key, { agentId, at: now(), onDial: false, away: deps.away(agentId), notice })
+    },
+
+    waitMoved(key, agentId) {
+      const wait = waits.get(key)
+      if (wait) wait.agentId = agentId
     },
 
     answeredOnDial(key) {

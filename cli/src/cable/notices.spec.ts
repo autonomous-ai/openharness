@@ -46,6 +46,8 @@ function desk(opts: {
   const ends: string[][] = []
   /** The same, each with the whole card it was told with. */
   const gone: Array<[string, GoneCard, NoticeEnd]> = []
+  /** Each card found under another agent's id: that agent, the card's id and its kind. */
+  const moved: string[][] = []
   const notices = new Notices({
     connected: () => state.connected,
     resolve: (ask) => {
@@ -78,8 +80,9 @@ function desk(opts: {
       ends.push([agentId, card.id, card.kind, end])
       gone.push([agentId, card, end])
     },
+    moved: (agentId, card) => { moved.push([agentId, card.id, card.kind]) },
   })
-  return { notices, state, calls, counted, logs, ends, gone, asks: () => calls.filter((c) => c[0] === 'ask') }
+  return { notices, state, calls, counted, logs, ends, gone, moved, asks: () => calls.filter((c) => c[0] === 'ask') }
 }
 
 const VPN = 'Connect the VPN so I can run the staging tests'
@@ -1129,6 +1132,8 @@ describe('its agent\'s leaving keeps its waiting cards', () => {
     expect(rig.state.redraws).toEqual([[agent.agentId]])
     expect(rig.notices.rows('m')).toEqual([row(`${W(2)} (1/2)`, agent.agentId)])
     expect(rig.ends).toEqual([])
+    // Under a new id, each one's wait on the person is that agent's from now.
+    expect(rig.moved).toEqual(agent.agentId === 'a' ? [] : [[agent.agentId, cid(1), 'waiting'], [agent.agentId, cid(2), 'waiting']])
     clear(rig)
     rig.notices.attached()
     expect(rig.calls).toEqual([['hold', agent.agentId, qid(2), card(`${W(2)} (1/2)`, app)]])
@@ -1139,6 +1144,15 @@ describe('its agent\'s leaving keeps its waiting cards', () => {
     say(rig, W(3))
     expect(rig.calls).toEqual([['ask', 'a', qid(3), card(`${W(3)} (1/3)`)]])
     expect(lines(rig)).toEqual([W(1), W(2), W(3)])
+    expect(rig.moved).toEqual([])
+  })
+
+  it('its session\'s next card under another agent\'s id takes them over, their waits too', () => {
+    const rig = left({ keys: { ...KEYS, n: ['claude:s1'] } })
+    say(rig, W(3), 'n')
+    expect(rig.calls).toEqual([['ask', 'n', qid(3), card(`${W(3)} (1/3)`)]])
+    expect(lines(rig, by('n'))).toEqual([W(1), W(2), W(3)])
+    expect(rig.moved).toEqual([['n', cid(1), 'waiting'], ['n', cid(2), 'waiting']])
   })
 
   it('another session in the same pane takes none of them', () => {

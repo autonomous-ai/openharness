@@ -54,6 +54,9 @@ export interface NoticesDeps {
   /** Each card that went, once, with why, one the file kept too long among them: its wait on the person ends by it
    *  (services/devices.ts). */
   closed(agentId: string, card: GoneCard, end: NoticeEnd): void
+  /** A card found under that agent's id, restored or of an agent that left: its wait on the person is that agent's from
+   *  now (services/devices.ts). */
+  moved(agentId: string, card: { id: string; kind: NoticeKind }): void
 }
 
 export const NOTICES_PENDING_MAX = 20
@@ -278,9 +281,7 @@ export class Notices {
     this.change(() => {
       for (const found of mine) {
         delete found.unfound
-        if (found.agentId === caller.agentId) continue
-        found.agentId = caller.agentId
-        this.deps.changed()
+        if (found.agentId !== caller.agentId) this.move(found, caller.agentId)
       }
       this.cards.set(cardId(card.id), card)
       this.deps.changed()
@@ -426,10 +427,7 @@ export class Notices {
           ?? agents.find(({ session, panes }) => session ? card.keys.includes(session) : panes.some((pane) => card.keys.includes(pane)))
         if (!agent) continue
         delete card.unfound
-        if (agent.agentId !== card.agentId) {
-          card.agentId = agent.agentId
-          this.deps.changed()
-        }
+        if (agent.agentId !== card.agentId) this.move(card, agent.agentId)
         this.fit(agent.agentId)
       }
     })
@@ -493,6 +491,13 @@ export class Notices {
   private found(id: string): Pending | undefined {
     const card = this.cards.get(id)
     return card?.unfound ? undefined : card
+  }
+
+  /** That card, found under that agent's id, is that agent's from now, in its file and in its wait on the person. */
+  private move(card: Pending, agentId: string): void {
+    card.agentId = agentId
+    this.deps.changed()
+    this.deps.moved(agentId, { id: cardId(card.id), kind: card.kind })
   }
 
   /** That agent's cards, oldest first. */
