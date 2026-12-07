@@ -299,9 +299,10 @@ const ORCA_IDENTITY = 'identity:'
 /** A turn's start or end in an Orca terminal reads Orca's tabs again for their titles when the last read was asked at
  *  least this long ago: a bound on Orca's CLI runs for a busy fleet. */
 const ORCA_TITLES_MS = 30_000
-/** A new agent in an Orca terminal reads Orca's tabs once more this long after it came: Claude Code titles its tab only
- *  once it has the prompt, and the read its coming asked held back its first turn's, so a Pro showed an agent working
- *  its first, minutes-long turn as "Claude Code" (2026-12-07, Diego's photo). */
+/** A new agent in an Orca terminal reads Orca's tabs once more this long after it came, in one read with the agents that
+ *  come while it waits: Claude Code titles its tab only once it has the prompt, and the read its coming asked held back
+ *  its first turn's, so a Pro showed an agent working its first, minutes-long turn as "Claude Code" (2026-12-07, Diego's
+ *  photo). */
 const ORCA_CAME_MS = 10_000
 
 // The agents outside a pane: how often their processes are checked, the turns no hook moves are looked at, and, while a dial
@@ -2620,7 +2621,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // Read from Orca's layouts (`orca terminal list --include-visual-layouts`) each time an agent enters or leaves Orca's
   // ring while a dial is attached, one read at a time (docs/plans/2026-11-16-dial-orca-focus-order-design.md, decided 2);
   // and, for the titles Orca's tabs take after that read, at a turn's start or end in an Orca terminal, at most once in
-  // ORCA_TITLES_MS, and once ORCA_CAME_MS after an agent comes (2026-12-07). Never polled: a tab dragged or renamed with
+  // ORCA_TITLES_MS, and once ORCA_CAME_MS after agents come (2026-12-07). Never polled: a tab dragged or renamed with
   // no agent coming, going or turning waits for the next of those, as a poll would run Orca's CLI every few seconds for
   // as long as a dial is attached, for a change that seldom comes. A part of its own: a throw on its path costs the dial
   // nothing.
@@ -2634,10 +2635,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   let ordering = false
   /** When the latest read was asked, by the devices' clock: none yet is long ago. */
   let orcaReadAt = -Infinity
-  /** Each agent on Orca's ring in its terminals, with its read ORCA_CAME_MS after it came: kept while it stays, fired or
-   *  not, so it reads once. Emptied as the last dial goes. Bounded as the ring is, by its sources' own caps (the observed
-   *  source holds 50 sessions), as one that leaves is dropped. */
-  const orcaCame = new Map<string, ReturnType<typeof setTimeout>>()
+  /** Each agent on Orca's ring in its terminals that set off or shared a read ORCA_CAME_MS after it came: kept while it
+   *  stays, so it asks for that read once. Emptied as the last dial goes. Bounded as the ring is, by its sources' own caps
+   *  (the observed source holds 50 sessions), as one that leaves is dropped. */
+  const orcaCame = new Set<string>()
+  /** The one read ORCA_CAME_MS after an agent came, shared by every agent that comes while it waits: a read for each made
+   *  forty agents coming a second apart run Orca's CLI forty more times (2026-12-07, the dial eval's S5). */
+  let orcaCameRead: ReturnType<typeof setTimeout> | undefined
+  const dropOrcaCameRead = (): void => { clearTimeout(orcaCameRead); orcaCameRead = undefined }
   /** The agents on Orca's ring in its terminals: the merged list's, as the dials list them. Not its chats, the chat
    *  source's rows and the hooked copies with a chat's pane: a chat has no terminal, so it takes no tab's place, rank or
    *  name, asks no read of Orca's layouts as it comes and goes, and is no candidate for a terminal by elimination, where
@@ -2775,15 +2780,20 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (members.size === 0 || (was?.size === members.size && [...was].every((id) => members.has(id)))) return
     return askOrcaOrder(source)
   }
-  /** An agent new to Orca's ring sets its one later read, and one that left drops it: a read for an agent gone is Orca's
-   *  CLI run for nothing. */
+  /** An agent new to Orca's ring sets the later read, or shares the one waiting. A ring left empty drops it: a read with no
+   *  agent to name is Orca's CLI run for nothing. */
   const orcaCameAndWent = (source: ObservedSource, ids: ReadonlySet<string>): void => {
-    for (const [id, timer] of orcaCame) if (!ids.has(id)) { clearTimeout(timer); orcaCame.delete(id) }
+    for (const id of orcaCame) if (!ids.has(id)) orcaCame.delete(id)
+    if (ids.size === 0) dropOrcaCameRead()
     for (const id of ids) {
       if (orcaCame.has(id)) continue
-      const timer = setTimeout(() => part.call('orca', () => askOrcaOrder(source)), ORCA_CAME_MS)
-      timer.unref()
-      orcaCame.set(id, timer)
+      orcaCame.add(id)
+      if (orcaCameRead !== undefined) continue
+      orcaCameRead = setTimeout(() => {
+        orcaCameRead = undefined
+        part.call('orca', () => askOrcaOrder(source))
+      }, ORCA_CAME_MS)
+      orcaCameRead.unref()
     }
   }
   /** A turn's start or end in an Orca terminal reads Orca's tabs again for their titles, by the clock at the hook: the tab
@@ -3544,7 +3554,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (!on) {
       // The next attach checks Orca's ring afresh, and a read under way lands on nothing.
       orcaRing = { again: false }
-      for (const timer of orcaCame.values()) clearTimeout(timer)
+      dropOrcaCameRead()
       orcaCame.clear()
       rexRing = { again: false }
       part.call('orca', dropFocus)
