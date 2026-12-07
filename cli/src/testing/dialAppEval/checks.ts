@@ -1088,8 +1088,14 @@ function partsOf(check: Check, scenario: Scenario, seen: Seen, tier: Tier, platf
 const PRO_SCREEN_CHECKS: ReadonlySet<Check['kind']> = new Set(['screen', 'text', 'steady', 'opensIn'])
 
 /** Why the device cannot be graded on the check, a gap of that check alone; undefined when it can. */
-export function deviceGap(check: Check, device: Device): string | undefined {
+export function deviceGap(check: Check, device: Device, scenario: Scenario): string | undefined {
   if (device === 'pro' && check.kind === 'face') return 'the Pro has no carousel face'
+  // A tap on the Pro's agent screen talks, and a swipe onto another app's agent is a rest that raises no app (#4786):
+  // nothing on the Pro opens the agent's app as the round's tap does, until Diego picks a gesture (PM 2026-12-07).
+  if (device === 'pro' && check.kind === 'open' && check.after !== undefined
+    && scenario.steps.find((s) => s.label === check.after)?.kind === 'tap') {
+    return 'the Pro has no open gesture yet'
+  }
   if (device === 'round' && PRO_SCREEN_CHECKS.has(check.kind)) return 'the round dial has no Pro screen'
   // The round's tables have no P column: a P check there would be scored into none, and its points lost by no weight.
   if (device === 'round' && !DIMENSIONS_OF.round.includes(check.dim)) return 'the round dial has no P dimension'

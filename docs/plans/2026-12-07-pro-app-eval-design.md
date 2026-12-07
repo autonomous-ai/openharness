@@ -254,7 +254,7 @@ from the bottom, once its 700 ms with no touch are past): on it a sideways swipe
 |---|---|
 | `pick` page | Home → Apps pill → swipe to that app's card → tap it |
 | `swipe` session | on the agent screen of the room shown (after a `pick` when another is shown), swipe toward the session until it shows, at most the ring's length, then the round's rest time |
-| `tap` session | as `swipe`: the agent screen has no open control (a tap there talks), so the swipe that lands is the Pro's open |
+| `tap` session | as `swipe`: the agent screen has no open control (a tap there talks), and since #4786 the swipe that lands is a rest that raises no app, so a tap's `open` checks are a per-check gap, "the Pro has no open gesture yet" (PM 2026-12-07, until Diego picks a gesture); a rest's and a swipe's stay graded |
 | `voice` | on the session's agent screen, a tap to talk, the PCM fed by `pcm` commands, a tap to send |
 | `home` | swipes up from the bottom until Home shows (Pro only) |
 | `unplug` | `host: false`, then the port closes |
