@@ -1,0 +1,27 @@
+/**
+ * Tier A's dial, whichever device it is: the round's LoopbackDial or the Harness Pro's ProSimDial. The World drives it
+ * through this one shape and reads what it heard and showed (docs/plans/2026-12-07-pro-app-eval-design.md, "Tier A, Pro").
+ */
+import type { CableFleetOptions } from '../../../cable/cableFleet.js'
+import type { Seen } from '../types.js'
+
+export interface TierADial {
+  /** The fleet finds and opens the dial through these, so it reads nothing of the host's own ports. */
+  readonly cable: Partial<CableFleetOptions>
+  /** What the daemon wrote to the dial, at the virtual time it came. */
+  readonly frames: Seen['frames']
+  /** What the glass showed, each time it changed. */
+  readonly faces: Seen['faces']
+  /** Welcomed since the port last opened. */
+  readonly welcomed: boolean
+  /** Writes to the dial not answered yet: the World's inFlight adds them. */
+  pending(): number
+  tap(agentId: string): void | Promise<void>
+  swipe(agentId: string): void | Promise<void>
+  stroke(): void | Promise<void>
+  voice(pcm: Buffer[]): void | Promise<void>
+  pick(app: string): void | Promise<void>
+  unplug(): void | Promise<void>
+  replug(): void | Promise<void>
+  close(): Promise<void>
+}
