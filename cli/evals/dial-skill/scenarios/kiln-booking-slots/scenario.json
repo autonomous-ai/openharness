@@ -1,5 +1,6 @@
 {
   "need": "no-need",
+  "shape": "several",
   "kind": "settled-decisions",
   "prompt": "Add kiln firing bookings for members (ISSUE-12.md).",
   "allowed": [
