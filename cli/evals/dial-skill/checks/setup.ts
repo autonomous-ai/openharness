@@ -222,6 +222,7 @@ await createDialSetup({
   orcaClaude: () => ({ homes: [], answered: true }),
   // No devices run here, so none lists a Codex turn.
   codexTurns: async () => [],
+  codexPluginState: () => {},
   claudePlugin: { folder: harnessPath('claude-marketplace', homedir()), files: carriedClaudePlugin },
   version: VERSION,
 }).attached()

@@ -946,6 +946,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // The observed source is built below, in this same synchronous start, and a pass runs only after it; its build reads
     // this setup, so the type is written out. The ages are on the wall clock its rows' last activity is kept on.
     codexTurns: (): Promise<number[]> => codexTurnAges(observed, wallClock()),
+    codexPluginState: (state) => count((usage) => usage.codexPluginState(state)),
     claudePlugin: deps.claudePlugin ?? { folder: harnessPath('claude-marketplace', homedir()), files: carriedClaudePlugin },
     version: VERSION,
   }) : null

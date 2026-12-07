@@ -36,6 +36,7 @@ import { carriedCodexHash, CODEX_RETRY_MS, codexFailureWords, codexHomeState, co
 import type { TrustWrite } from '../devices/codexPluginTrust.js'
 import type { CodexRun } from '../devices/codexRunning.js'
 import { CODEX_NOT_SET_UP, listable, MAX_HOMES, SETUP_COUNTS } from '../devices/dialSkillFiles.js'
+import type { DialCodexPluginState } from '../lib/dialUsageContract.js'
 
 /** What a day's tally counts of the Codex plugin's setup: what Claude Code's counts, a folder left for Codex to ask
  *  about, and a home whose marketplace is the person's own. */
@@ -84,6 +85,8 @@ export interface DialCodexPluginSetupDeps {
   log(line: string): void
   now(): number
   count(kind: CodexSetupCount, reason?: string): void
+  /** A state a pass left a served home's plugin in, for that state's day flag: once a pass for each state, never a home. */
+  pluginState(state: DialCodexPluginState): void
 }
 
 /** One pass at a time; never rejects. [attached]: a dial attached this moment. */
@@ -169,6 +172,9 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
   /** When a step first met Codex busy, while no pass since found its turn free. A command past its time is not waited
    *  for, so each pass meets it again: busy is counted once as it starts and said once as it ends, never each pass. */
   let busySince: number | undefined
+  /** The state each home's plugin was last left in (docs/plans/2026-12-07-codex-plugin-daemon-design.md, "Measure (ii)"):
+   *  one a pass does not decide again tells it again. A home with none tells nothing; it leaves with the home's entry. */
+  const states = new Map<string, DialCodexPluginState>()
 
   const wait = (home: string): void => {
     // Only hours not yet up are kept, so the map holds no more homes than can fail within one.
@@ -183,6 +189,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
   const failed = (home: string, reason: string): void => {
     deps.count('failed', reason)
     wait(home)
+    states.set(home, 'failed')
   }
   /** A Codex older than MIN_CODEX is no failure: nothing is counted for it, and it stops the step, asked again after its
    *  hour. A step a command of Codex's held, Harness's own, and a swap whose trust write failed after its add wait no
@@ -203,6 +210,10 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
       }
     } else if (turn || (failure.added && failure.step === 'trust')) deps.count('failed', codexFailureWords(failure))
     else failed(home, codexFailureWords(failure))
+    // What Harness's own command held is left in no state until it runs, once that command ends; a trust write that
+    // failed after its add waits no hour, and is failed all the same.
+    if (turn) states.delete(home)
+    else if (failure.added && failure.step === 'trust') states.set(home, 'failed')
     return 'go'
   }
   const held = async (): Promise<boolean> => {
@@ -210,6 +221,8 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     return heldNow
   }
   const tooOld = (): boolean => deps.now() - tooOldAt < CODEX_RETRY_MS
+  /** What a stop of this pass, or a `codex` too old within its hour, leaves each home it skips in. */
+  const stopState = (): DialCodexPluginState => tooOld() ? 'too_old' : 'failed'
 
   const trusted = (home: string, matched: boolean): void => {
     if (matched) differs.delete(home)
@@ -226,6 +239,8 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     waits.delete(home)
     if (Object.hasOwn(deps.recorded(), home) && !deps.record(home, null)) failed(home, 'record')
     else wait(home)
+    // What it was left in holds no more: a gone home tells nothing, and skipOwn tells one that is the person's own.
+    states.delete(home)
   }
 
   const skipOwn = (home: string): void => {
@@ -234,6 +249,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
       deps.count('skipped', 'own marketplace')
     }
     drop(home)
+    states.set(home, 'own_marketplace')
   }
 
   /** Whether the record has room for one more home: gone homes leave a full one first. */
@@ -250,11 +266,17 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     if (!fullSaid) deps.count('failed', 'full')
     fullSaid = true
     wait(home)
+    states.set(home, 'failed')
     return false
   }
 
-  /** In memory first: wanted() reads dial-skill.json, which a pass that sets nothing up never reads. */
-  const wants = (): boolean => wantedNow ??= deps.wanted() === true
+  /** In memory first: wanted() reads dial-skill.json, which a pass that sets nothing up never reads. [home] is left in no
+   *  state while Codex is not wanted, or that is not known. */
+  const wants = (home: string): boolean => {
+    if (wantedNow ??= deps.wanted() === true) return true
+    states.delete(home)
+    return false
+  }
 
   /** Whether a lookup reads the login shell's PATH: at once at an attach, else at most every SHELL_MS. */
   const shellNow = (attached: boolean): boolean => {
@@ -360,7 +382,10 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     if (done.outcome === 'absent') return 'swapped'
     trusted(home, done.trusted)
     // Codex's copy is still not the carried one, and the next add would give the same: it waits its hour, not a pass.
-    if (!done.trusted) wait(home)
+    if (!done.trusted) {
+      wait(home)
+      states.set(home, 'not_trusted')
+    }
     return 'swapped'
   }
 
@@ -380,10 +405,15 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
    *  [home]'s stats, given for a copy that is installed, on and differs, which a running session may be fingerprinting:
    *  that swap waits while something holds it, and until then only [home]'s stats and the pass's one answer are read. */
   async function swap(home: string, lookup: (home: string) => Promise<ClaudeRun | null>, stamp?: string): Promise<Looked> {
-    if (stopped || tooOld() || !wants() || !recordable(home)) return 'go'
+    if (stopped || tooOld()) {
+      states.set(home, stopState())
+      return 'go'
+    }
+    if (!wants(home) || !recordable(home)) return 'go'
     if (stamp !== undefined && await (holdNow ??= hold())) {
       waits.add(home)
       stamps.set(home, stamp)
+      states.set(home, 'update_waiting')
       return 'go'
     }
     // Whatever the step leaves, the home is looked at afresh: one that waited kept its stamp.
@@ -393,6 +423,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     const next = await withCodex(home, lookup, (run) => setUp(home, run, deps.plugin.files()!, stamp !== undefined))
     if (next === 'stop') {
       stopped = true
+      states.set(home, stopState())
       // No `codex`, or one too old, ran nothing: a swap that waited still waits, and is not said to wait again.
       if (waited && stamp !== undefined) {
         waits.add(home)
@@ -433,7 +464,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     const on = config !== 'unknown' && config.plugin === 'on'
     if (on && folder !== 'none' && folder !== 'unread') {
       // Whatever trust says, a home not set up here gets a record, as a setup does: Codex wanted, and room for it.
-      if (!set && (!wants() || !recordable(home))) return 'go'
+      if (!set && (!wants(home) || !recordable(home))) return 'go'
       const trust = deps.trust(home, root, expected)
       if (!trust.ok && trust.kind === 'differs') return swap(home, lookup, stamp)
       if (!trust.ok) {
@@ -455,6 +486,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
       // A write changed config.toml since its stat, and a stat taken now could hold another writer's change too: the
       // stamp is left, so the next pass checks the file as it is then.
       if (!trust.changed) stamps.set(home, stamp)
+      states.set(home, 'on_trusted')
       return 'go'
     }
     // Not set up yet, or Codex's copy is gone while the plugin is on.
@@ -463,17 +495,22 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     // stat changes again, and a folder said to differ is said again once it is back on.
     differs.delete(home)
     stamps.set(home, stamp)
+    // One whose files cannot be read is in no state it can tell.
+    if (config === 'unknown' || folder === 'unread') states.delete(home)
+    else states.set(home, 'absent')
     return 'go'
   }
 
-  async function step(expected: string, lookup: (home: string) => Promise<ClaudeRun | null>): Promise<void> {
-    for (const home of served) {
+  /** The served homes the pass reached: one that ended it, and those after it, are left as they were. */
+  async function step(expected: string, lookup: (home: string) => Promise<ClaudeRun | null>): Promise<readonly string[]> {
+    for (const [at, home] of served.entries()) {
       let next = await look(home, expected, lookup)
       // Its stats are taken before a check, as any home's: what the step left, or another writer changed since, is
       // checked in this pass.
       if (next === 'swapped') next = await look(home, expected, lookup)
-      if (next === 'end') return
+      if (next === 'end') return served.slice(0, at)
     }
+    return served
   }
 
   /** The log follows one state, a swap waiting and for what: said when a pass leaves a home waiting for another than
@@ -533,8 +570,10 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
         }
         // A run from the sources carries no plugin: nothing is set up, trusted or counted.
         if (carried === null) return
-        await step(carried, lookup)
+        const reached = await step(carried, lookup)
         tell(await holdNow)
+        // Each pass tells again: a flag is a day's, and a home with nothing changed is looked at only once a process.
+        for (const state of new Set(reached.flatMap((home) => states.get(home) ?? []))) deps.pluginState(state)
       } catch {
         deps.count('failed', 'error')
       } finally {

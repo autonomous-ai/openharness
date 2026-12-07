@@ -12,6 +12,7 @@ import { COPY_MS } from '../devices/codexPlugin.js'
 import { writePluginTrust } from '../devices/codexPluginTrust.js'
 import { readCodexRun } from '../devices/codexRunning.js'
 import { readPluginHomes } from '../devices/dialSkillFiles.js'
+import type { DialCodexPluginState } from '../lib/dialUsageContract.js'
 import { watchLeftCommands } from '../lib/engineCommand.js'
 import { engineRuns } from '../lib/engineRuns.js'
 import { listProcesses } from '../lib/sessionSearch/externals/support.js'
@@ -34,6 +35,8 @@ export interface DialSetupDeps extends DialHomeSetupDeps {
    *  transcript's last change (devices/codexRunning.ts codexTurnAges; at most 64 stats). Asked only when the daemon alone
    *  runs and the start's grace is over, once a pass. */
   codexTurns(): Promise<readonly number[]>
+  /** A state a pass left a served Codex home's plugin in, for that state's day flag (cable/dialUsage.ts). */
+  codexPluginState(state: DialCodexPluginState): void
   /** The marketplace folder the plugins' installs and updates write, Claude Code's and Codex's, and what cli.js carries
    *  for it. */
   claudePlugin: ClaudePluginSource
@@ -94,6 +97,7 @@ export function createDialSetup(deps: DialSetupDeps): DialSetup {
     log: deps.log,
     now: deps.now,
     count: (kind, reason) => codexCount('codex', kind, reason),
+    pluginState: deps.codexPluginState,
   })
 
   /** The homes first, so an attach records the dial before the plugins read it. A plugin this moment turned on has
