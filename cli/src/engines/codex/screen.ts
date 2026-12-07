@@ -4,15 +4,16 @@ import type { EngineScreen, PaneTakeover, PaneView } from '../facets/screen.js'
 import { inspectPane, paneModal as readModal, stripAnsi } from '../kit/pane.js'
 import { locateQuestionPane } from '../kit/questionPane.js'
 import { assembleScreen } from '../kit/screen.js'
-import { maskPaneView } from '../../lib/paneQuestionMask.js'
+import { maskPaneView, questionCounter } from '../../lib/paneQuestionMask.js'
 import { composerState } from './composer.js'
 
-// Codex shows one question a screen with no tab bar (`Question 1/2`), so a question is given no place
-// (lib/paneQuestionMask.ts).
+// Codex shows a call's questions one a screen, so two that mask alike cannot be told apart by comparing them: each
+// gains its place from the `Question 1/2` line Codex paints over it (lib/paneQuestionMask.ts).
 export function questionPane(capture: string): PaneView {
   const found = locateQuestionPane(capture)
   if (!found || composerState(capture.split('\n').slice(found.at + 1).join('\n')) !== 'absent') return null
-  return maskPaneView(withCodexLabels(found.view))
+  const view = withCodexLabels(found.view)
+  return maskPaneView(view, questionCounter(capture, view))
 }
 export const inspectRuntimePane = (capture: string) => inspectPane('codex', capture, takeover, /\bplan mode\b/i)
 export const paneModal = (capture: string) => readModal('codex', capture, takeover)

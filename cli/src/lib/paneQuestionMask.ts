@@ -5,6 +5,7 @@
  * keys the row by its number, so an answer goes in by keystroke, never by typing the masked words.
  */
 import type { PaneView, QuestionRow } from '../engines/facets/screen.js'
+import { stripAnsi } from '../engines/kit/questionPane.js'
 import { maskSecrets } from './secretMask.js'
 import { maskCut } from './secretMaskCut.js'
 
@@ -37,15 +38,35 @@ const rowPlace = (row: QuestionRow) => (row.walk ? String(Number(row.number) + 1
  */
 const TITLE_CUT = 160
 
+/** `Question 2/3`: a question's place among its call's questions, as Codex paints it over the question and agy heads it. */
+const COUNTER = /^Question\s+(\d+)\s*\/\s*(\d+)\b/
+/** How many lines a question may run under its counter: as far up as engines/kit/questionPane.ts reads a question. */
+const COUNTER_REACH = 12
+
+/**
+ * The place, from 1, of [view]'s question among its call's questions, from the `Question n/m` counter on the question's
+ * own line or the lines right above it: null with no counter there, or a counter of fewer than two questions.
+ */
+export function questionCounter(capture: string, view: PaneView): number | null {
+  if (view?.kind !== 'question' || !view.question) return null
+  const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n').map((line) => line.trim())
+  const at = lines.findLastIndex((line) => line.endsWith(view.question))
+  for (let i = at; i >= 0 && at - i <= COUNTER_REACH && lines[i]; i--) {
+    const counter = COUNTER.exec(lines[i])
+    if (counter) return Number(counter[2]) >= 2 ? Number(counter[1]) : null
+  }
+  return null
+}
+
 /**
  * [view] with its question and every label masked; `dialog` stays as painted, since an approval's id and the pair's
  * floor rest on it (spec Decision 8). The core takes the first row an answer's words match, so options that read alike
  * once masked, but not before, gain their row's number (`(2) Use [secret]`), or the second would select the first. The
- * number goes first: the dial keeps a label to 80 bytes and answers by its start. A question that masked a key gains [tab],
- * its place among its dialog's questions: the core keys an answer to a question by its words, and the reading sees one
- * question at a time, so two masked alike would read as one.
+ * number goes first: the dial keeps a label to 80 bytes and answers by its start. A question that masked a key gains
+ * [place], its place among its dialog's questions (Claude Code's tab, or `questionCounter`): the core keys an answer to
+ * a question by its words, and the reading sees one question at a time, so two masked alike would read as one.
  */
-export function maskPaneView(view: PaneView, tab: number | null = null): PaneView {
+export function maskPaneView(view: PaneView, place: number | null = null): PaneView {
   if (view?.kind !== 'question') return view
   const masked = view.rows.map((row) => maskSecrets(row.label).text)
   const read = masked.map(norm)
@@ -54,7 +75,7 @@ export function maskPaneView(view: PaneView, tab: number | null = null): PaneVie
   const question = cut ? maskCut(view.question, { tail: true }) : maskSecrets(view.question)
   return {
     ...view,
-    question: question.count > 0 && tab !== null ? `(${tab}) ${question.text}` : question.text,
+    question: question.count > 0 && place !== null ? `(${place}) ${question.text}` : question.text,
     rows: view.rows.map((row, i) => ({
       ...row,
       label: read.some((other, j) => alike(other, read[i]) && !alike(raw[j], raw[i])) ? `(${rowPlace(row)}) ${masked[i]}` : masked[i],
