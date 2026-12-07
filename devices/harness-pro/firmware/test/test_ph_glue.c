@@ -1939,8 +1939,8 @@ static void take_and_guards(void) {
 }
 
 // ---- The Mac brings another app to the front while the Pro is in an app's room: the Pro follows to the new app's ring ----
-// Diego 2026-12-07: the Pro on ChatGPT's page, VS Code brought to the front; the round dial moved to VS Code's agents.
-// ChatGPT's room on a5, opened by a host focus: no touch, no pick.
+// Diego 2026-12-07: the Pro on the Claude app's page, Orca brought to the front; the round dial moved to Orca's agents.
+// Here ChatGPT and VS Code. ChatGPT's room on a5, opened by a host focus: no touch, no pick.
 static void in_codex_room(void) {
     fresh_apps();
     ring_lands(0);
@@ -1970,6 +1970,13 @@ static void front_app_moves_the_room(void) {
     pod_ui_focus(&U, "v2", 1100);
     vscode_roster();
     CHECK(U.nav.depth == 3 && !strcmp(top()->agent, "v2") && top()->tab == POD_TAB_APP);
+    // The Inbox over the room: the frame above Home still names ChatGPT, and the Pro follows as a host focus would.
+    in_codex_room();
+    act(POD_A_INBOX, 0);
+    CHECK(U.nav.depth == 4 && top()->view == POD_V_INBOX);
+    pod_ui_apps(&U, APPS3, 3, "vscode", 1000);
+    vscode_roster();
+    CHECK(in_vscode_room());
 }
 
 // Each guard keeps today's behavior: the room closes to Home on ChatGPT's card, and VS Code's ring opens nothing.
@@ -1996,11 +2003,19 @@ static void front_app_guards(void) {
     pod_ui_apps(&U, APPS3, 3, "vscode", 1000 + POD_FOLLOW_QUIET_MS);
     vscode_roster();
     CHECK(in_vscode_room());
-    // On Home, Home stays where it is.
-    fresh_apps();
-    ring_lands(0);
+    // On Home, Home stays where it is, also when it was just left from the room: the frame above Home still names ChatGPT.
+    in_codex_room();
+    act(POD_A_BACK, 0);
+    CHECK(U.nav.depth == 1 && U.nav.stack[1].tab == POD_TAB_APP);
     pod_ui_apps(&U, APPS3, 3, "vscode", 1000);
     vscode_roster();
+    CHECK(U.nav.depth == 1);
+    // Harness in front: its agents are the tabs, so no ring room opens, though its rows name it as their app.
+    in_codex_room();
+    pod_ui_apps(&U, APPS3, 3, "harness", 1000);
+    static const pod_roster_row_t harness_rows[] = {{"a1", "Alpha", "claude", "mac", "harness", 0}, {"a2", "Beta", "codex", "mac", "harness", 0},
+                                                    {"a3", "Gamma", "gemini", "box", "harness", 0}, {"a4", "Delta", "claude", "box", "harness", 0}};
+    pod_ui_roster(&U, harness_rows, 4);
     CHECK(U.nav.depth == 1);
 }
 
