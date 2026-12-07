@@ -1108,6 +1108,7 @@ export class DaemonCableHost implements CableHost {
     const listed = opts.apps && this.view === 'tabs' ? this.agentsNow() : undefined
     if (listed) this.viewOnTab(listed)
     const flat = await this.listAgentsFlat()
+    this.harness.keepListed(flat)
     const byId = new Map(flat.map((a) => [a.id, a]))
     const registry = this.registry
     if (this.windowOf(opts) === null && registry) {

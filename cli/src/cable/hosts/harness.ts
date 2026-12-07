@@ -23,7 +23,8 @@ interface Noted {
  *
  * It reads nothing itself: the cable host hands it the fleet's list as it reads it, and the device cards tell it each
  * agent's state, so the dial's list and its turn cards cannot disagree. Focus only where the devices can start Harness
- * Desktop for a tap (`opens`): with no window there is nothing else to bring an agent forward in.
+ * Desktop for a tap (`opens`): with no window there is nothing else to bring an agent forward in. The states are kept for
+ * the fleet's agents on every machine, window or not: the Pro's library reads each one's (`stateOf`).
  */
 export class HarnessSource implements HostSource {
   readonly id = 'harness'
@@ -33,14 +34,19 @@ export class HarnessSource implements HostSource {
 
   constructor(private readonly now: () => number = Date.now, private readonly opens = false) {}
 
-  /**
-   * The fleet's list and each agent's last activity. Only rows on `localId` are listed; a shell is a tile, not an agent.
-   * A state is kept for every agent the fleet lists, on any machine, as the Pro's library shows each one's; it goes once
-   * its agent leaves the list, so machines coming and going leave nothing behind.
-   */
+  /** The fleet's list and each agent's last activity. Only rows on `localId` are listed; a shell is a tile, not an agent. */
   update(rows: HarnessRow[], localId: string, times: Map<string, number>): void {
     this.rows = rows.filter((r) => r.machineId === localId && r.engine !== 'terminal')
     this.times = times
+  }
+
+  /**
+   * The fleet's whole list, at each read of it, with a window open or not. A state is kept for every agent it lists, on
+   * any machine, as the Pro's library shows each one's, and goes once its agent leaves the list, so agents and machines
+   * coming and going leave nothing behind. Not in `update`, which a read with a window open skips: there every agent
+   * carded stayed for good.
+   */
+  keepListed(rows: ReadonlyArray<{ id: string }>): void {
     const ids = new Set(rows.map((r) => r.id))
     for (const id of this.noted.keys()) if (!ids.has(id)) this.noted.delete(id)
   }
