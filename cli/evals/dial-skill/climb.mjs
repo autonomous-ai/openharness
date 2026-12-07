@@ -10,7 +10,8 @@
 // differs, or a hooks copy that differs, is left as it is: init exits 2 naming the keys or files, so a person decides.
 //
 // run drives the flow's rounds (lib/climbRound.ts) through the runner, one chunk at a time, until the climb stops or
-// waits for the judge audit; it prints why and exits 0. A refusal exits 2.
+// waits for the judge audit; it prints why and exits 0. A refusal exits 2. The flow's climb.window ('any', or 'night')
+// says when passes run, and climb.resume_hours (at least 1) how long it waits after an account limit.
 
 import { spawn } from 'node:child_process';
 import { join, relative, resolve } from 'node:path';
@@ -18,7 +19,7 @@ import { parseArgs } from 'node:util';
 import { AGENT_CONFIG, sessionEnv } from './lib/agents.ts';
 import { auditStands } from './lib/audit.ts';
 import { realClock } from './lib/climbClock.ts';
-import { climbStates, initFlow, readState } from './lib/climbFlows.ts';
+import { climbSettings, climbStates, initFlow, readState } from './lib/climbFlows.ts';
 import { holdRunLock, LEDGER_FILE, LOCK_FILE } from './lib/climbLedger.ts';
 import { passArgs } from './lib/climbPlan.ts';
 import { propose } from './lib/climbPropose.ts';
@@ -83,6 +84,11 @@ async function run(args) {
   }
   // A val flow has a climb object too, but no val of its own: it is run by its outer flow's climb.
   if (!state.climb?.val) refuse(`${flow} is no climb flow: its _state.json has no climb.val`);
+  try {
+    climbSettings(state.climb);
+  } catch (error) {
+    refuse(`${flow}: ${error.message}`);
+  }
   const engine = state.engine === 'codex' ? 'codex' : 'claude';
   let codex = null;
   if (engine === 'codex') {

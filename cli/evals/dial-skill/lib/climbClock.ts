@@ -38,19 +38,23 @@ export function nextDayStart(t: Date): Date {
   return new Date((Math.floor(t.getTime() / DAY_MS) + 1) * DAY_MS)
 }
 
-export function inWindow(t: Date): boolean {
+/** When passes may run, a climb flow's `climb.window`: at any hour, or at night, 18:00 to 07:00 Vietnam time on
+ *  weekdays and any hour at weekends. */
+export type RunWindow = 'any' | 'night'
+
+export function inWindow(t: Date, window: RunWindow): boolean {
   const hour = vn(t).getUTCHours()
-  return isWeekend(t) || hour >= 18 || hour < 7
+  return window === 'any' || isWeekend(t) || hour >= 18 || hour < 7
 }
 
-export function nextWindowStart(t: Date): Date {
-  if (inWindow(t)) return t
-  // Outside the window is a weekday between 07:00 and 18:00 Vietnam time, so it opens at 18:00 the same day.
+export function nextWindowStart(t: Date, window: RunWindow): Date {
+  if (inWindow(t, window)) return t
+  // Outside the night window is a weekday between 07:00 and 18:00 Vietnam time, so it opens at 18:00 the same day.
   return new Date(nextDayStart(t).getTime() - DAY_MS + 11 * HOUR_MS)
 }
 
-export const LIMIT_WAIT_MS = 12 * HOUR_MS
-
-export function resumeAfterLimit(t: Date): Date {
-  return nextWindowStart(new Date(t.getTime() + LIMIT_WAIT_MS))
+/** The runner does not say when an account limit resets, so the climb tries again `hours` later, and a pass limited
+ *  again waits again. */
+export function resumeAfterLimit(t: Date, hours: number): Date {
+  return new Date(t.getTime() + hours * HOUR_MS)
 }

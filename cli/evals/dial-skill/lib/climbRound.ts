@@ -1,12 +1,12 @@
 /** The climb's round driver: round 0, the audit gate, then each round's propose, screen, validate and keep, under the
- *  day's units, the night window and the round's spend cap. Every step is read back from the state and the rows, so a
+ *  day's units, the flow's window and the round's spend cap. Every step is read back from the state and the rows, so a
  *  climb stopped anywhere goes on where it stopped. */
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, hostname, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { type Clock, climbDay, inWindow, nextDayStart, nextWindowStart, resumeAfterLimit } from './climbClock.js'
-import { type ClimbRecord, readState, type Round, writeClimb } from './climbFlows.js'
+import { type ClimbRecord, climbSettings, readState, type Round, writeClimb } from './climbFlows.js'
 import { handoffOf } from './climbHandoff.js'
 import { keepOf, screenTop, valStats, winnerOf } from './climbKeep.js'
 import { DAY_CAPS, reserve, settle, type Units, usedOn } from './climbLedger.js'
@@ -179,7 +179,7 @@ async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outco
     // A call that failed was billed all the same, so the round's cap counts it.
     if (usage) setRound(ctx, { proposal: billed(round.proposal, model ?? '', usage) })
     if (failure_class !== 'account_limited') throw error
-    await pause(ctx, resumeAfterLimit(deps.clock.now()))
+    await pause(ctx)
     return null
   } finally {
     settle(deps.ledgerFile, { id, claude: 1, codex: 0 })
@@ -247,7 +247,7 @@ async function passes(ctx: Ctx, variant: string, split: 'train' | 'val'): Promis
     scrub(ctx)
     const action = exitAction(code)
     if (action === 'pause') {
-      await pause(ctx, resumeAfterLimit(deps.clock.now()))
+      await pause(ctx)
       continue
     }
     if (action === 'retry-once' && !retried) {
@@ -327,7 +327,8 @@ function stop(ctx: Ctx, why: string): Outcome {
   return { at, why, waiting: false }
 }
 
-async function pause(ctx: Ctx, until: Date): Promise<void> {
+async function pause(ctx: Ctx): Promise<void> {
+  const until = resumeAfterLimit(ctx.deps.clock.now(), climbSettings(climbOf(ctx)).resumeHours)
   update(ctx, (c) => ({ ...c, paused_until: until.toISOString() }))
   ctx.deps.log(`The account limit is reached: paused until ${until.toISOString()}.`)
   await waitOut(ctx, until)
@@ -339,12 +340,13 @@ async function waitOut(ctx: Ctx, until: Date): Promise<void> {
 }
 
 async function windowOpen(ctx: Ctx): Promise<Date> {
-  let now = ctx.deps.clock.now()
-  while (!inWindow(now)) {
-    await sleep(ctx, nextWindowStart(now), 'the window opens')
-    now = ctx.deps.clock.now()
+  for (;;) {
+    const now = ctx.deps.clock.now()
+    // Read at each check, so a window a person set while the climb slept is the one it keeps.
+    const { window } = climbSettings(climbOf(ctx))
+    if (inWindow(now, window)) return now
+    await sleep(ctx, nextWindowStart(now, window), 'the window opens')
   }
-  return now
 }
 
 async function sleep(ctx: Ctx, until: Date, why: string): Promise<void> {

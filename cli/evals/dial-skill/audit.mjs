@@ -4,12 +4,15 @@
 //
 //   cd cli && npx tsx evals/dial-skill/audit.mjs [--rows flow-climb/baseline,flow-codex-climb/baseline] --spend-cap-usd N
 //
-// --rows names <flow>/<variant> folders of local rows, by default round 0's of both climb flows. Exits as runAudit says.
+// --rows names <flow>/<variant> folders of local rows, by default round 0's of both climb flows. It runs in the Claude
+// climb flow's window and waits its resume_hours after an account limit, as that climb does. Exits as runAudit says.
 
+import { join } from 'node:path';
 import { AGENT_CONFIG, sessionEnv } from './lib/agents.ts';
 import { AUDIT_ROWS } from './lib/audit.ts';
 import { runAudit } from './lib/auditRun.ts';
 import { realClock } from './lib/climbClock.ts';
+import { climbSettings, readState } from './lib/climbFlows.ts';
 import { holdRunLock, LEDGER_FILE, LOCK_FILE } from './lib/climbLedger.ts';
 import { claudeJudge } from './lib/judge.ts';
 import { loadScenarios } from './lib/scenarios.ts';
@@ -36,13 +39,19 @@ for (let i = 0; i < argv.length; i += 2) {
 }
 if (capUsd === null || !(Number.isFinite(capUsd) && capUsd > 0)) refuse('--spend-cap-usd is required: the dollars the audit may spend, above 0');
 if (!AGENT_CONFIG.claudeBin) refuse('claude was not found on PATH');
+let settings;
+try {
+  settings = climbSettings(readState(join(import.meta.dirname, 'flow-climb')).climb);
+} catch (error) {
+  refuse(`flow-climb: ${error.message}`);
+}
 
 let exit = 2;
 try {
   // One climb or audit at a time: they spend the same day's units.
   const release = holdRunLock(LOCK_FILE);
   try {
-    ({ exit } = await runAudit({ evalDir: import.meta.dirname, rows, capUsd, scenarios: loadScenarios() }, {
+    ({ exit } = await runAudit({ evalDir: import.meta.dirname, rows, capUsd, scenarios: loadScenarios(), ...settings }, {
       clock: realClock,
       judgeOf: (model, rubrics) => claudeJudge({ claudeBin: AGENT_CONFIG.claudeBin, env: sessionEnv(), timeoutMs: JUDGE_TIMEOUT_MS, model, rubrics }),
       ledgerFile: LEDGER_FILE,

@@ -1,10 +1,11 @@
 /** The judge audit's run: both audit judges grade the sample again, one call at a time, inside the climb's window and
- *  caps. Every verdict is written as it comes, so a run stopped anywhere goes on where it stopped. */
+ *  caps, and after an account limit waits as the climb does. Every verdict is written as it comes, so a run stopped
+ *  anywhere goes on where it stopped. */
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { AUDIT_JUDGES, auditCost, type AuditVerdict, type Item, itemsOf, jsonOf, type Rejudged, reportOf, sampleOf, verdictFile } from './audit.js'
-import { type Clock, climbDay, inWindow, nextWindowStart, resumeAfterLimit } from './climbClock.js'
+import { type Clock, climbDay, inWindow, nextWindowStart, resumeAfterLimit, type RunWindow } from './climbClock.js'
 import { DAY_CAPS, reserve, settle, usedOn } from './climbLedger.js'
 import { pendingOf, rowsOf } from './climbRows.js'
 import { type Judge, RUBRIC_SHA } from './judge.js'
@@ -27,9 +28,10 @@ const TRANSIENT = new Set(['rate_limited', 'overloaded', 'server_error'])
 
 /** Exit 0: the judge stands; 1: it does not; 2: not now (outside the window, paused after an account limit, a climb
  *  flow's round 0 still to run, or a state of another rubric); 3: stopped by an account limit; 4: stopped at the day's
- *  Claude units or the spend cap; 5: a judge call failed, at once, or after 5 tries for a transient failure. */
+ *  Claude units or the spend cap; 5: a judge call failed, at once, or after 5 tries for a transient failure. `window`
+ *  and `resumeHours` are the climb's (climbSettings). */
 export async function runAudit(
-  o: { evalDir: string; rows: readonly string[]; capUsd: number; scenarios: Scenario[] },
+  o: { evalDir: string; rows: readonly string[]; capUsd: number; scenarios: Scenario[]; window: RunWindow; resumeHours: number },
   deps: { clock: Clock; judgeOf(model: string, rubrics: Record<'actionable' | 'states_ask', string>): Judge; ledgerFile: string; log(line: string): void },
 ): Promise<{ exit: 0 | 1 | 2 | 3 | 4 | 5 }> {
   // First, so a judge that cannot be built (no CLAUDE_CONFIG_DIR) fails before the sample is drawn and frozen.
@@ -84,8 +86,8 @@ export async function runAudit(
       // Every try is held to the window and the caps, and is a unit of the day, as any call is.
       for (let attempt = 0; ; attempt++) {
         const now = deps.clock.now()
-        if (!inWindow(now)) {
-          deps.log(`Outside the window; it opens at ${nextWindowStart(now).toISOString()}.`)
+        if (!inWindow(now, o.window)) {
+          deps.log(`Outside the window; it opens at ${nextWindowStart(now, o.window).toISOString()}.`)
           return { exit: 2 }
         }
         const day = climbDay(now)
@@ -113,7 +115,7 @@ export async function runAudit(
           appendFileSync(privateFile, JSON.stringify({ key: item.key, judge: j.name, rubric_sha: RUBRIC_SHA, usd, failure } satisfies Call) + '\n')
           spent += usd
           if (failure === 'account_limited') {
-            state.paused_until = resumeAfterLimit(now).toISOString()
+            state.paused_until = resumeAfterLimit(now, o.resumeHours).toISOString()
             writeFileSync(stateFile, JSON.stringify(state, null, 2) + '\n')
             deps.log(`The Claude account limit is reached: paused until ${state.paused_until}.`)
             return { exit: 3 }

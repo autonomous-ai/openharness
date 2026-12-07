@@ -1998,6 +1998,8 @@
     "hooks": "evals/dial-skill/flow-climb/hooks",
     "val": "evals/dial-skill/flow-climb/val",
     "seed": "dial-skill-climb-2026-12-07",
+    "window": "any",
+    "resume_hours": 1,
     "best": "baseline",
     "rounds": [],
     "stopped": null,
