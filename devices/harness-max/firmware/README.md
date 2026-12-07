@@ -83,9 +83,9 @@ board: coprocessor held in reset (GPIO54 low)
 max: chip=esp32p4 rev=v<maj>.<min> cores=<n> flash=<MB>MB psram=<KB>KB psram_mode=hex psram_mhz=<n>
 display: 1920x480 glass up (panel 480x1920, turned by the PPA)
 touch: GT9271 @ 0x5D
-max: backlight <level>
 pro_rec: 10 ms PCM capture; independent sender; <n>-byte ring
 max_audio: mic (ES8311 ADC) ready
+max: backlight <level>
 ```
 
 - `max: backlight <level>`: the stored brightness, 220 when none. The same line comes each time the daemon sets it.
