@@ -46,6 +46,7 @@ typedef struct {
     uint32_t clock_stamp;
     bool started;                // the start (pod_ui_start) is over for this link: it ran, was disarmed, the person touched or pressed, or a host focus landed
     bool fresh_swarms;           // swarms have arrived since this link came up (the start never acts on the previous link's retained roster)
+    bool room_lost;              // the last drop closed a room for Home: the next link does not start
     bool rows_moved;             // this contact scrolled at least one row (the Inbox's swipe up goes back only when it did not)
     bool dirty;                  // a change the model's revision does not show (the notice)
     // The one-line notice under the status bar (a refused start, say).
@@ -116,6 +117,8 @@ void pod_ui_init(pod_ui_t *);
 void pod_ui_render(pod_ui_t *, ht_scene_t *scene, uint32_t now_ms);
 
 // ---- feeds. Each runs pod_nav_sync and returns its effect (usually none) for the caller to perform. ------
+// Down: any room (an agent, Talk, Notices) closes for Home, which shows the first screen until the link is back, and a
+// contact on the glass ends (one on the card stays the card's).
 pod_out_t pod_ui_link(pod_ui_t *, bool up);
 // The first screen's line (pro_app_link_hint): no nav sync, as nothing but that line changes.
 void pod_ui_link_hint(pod_ui_t *, pod_link_hint_t hint);
@@ -148,7 +151,7 @@ pod_out_t pod_ui_apps_switch(pod_ui_t *, bool on);
 #define POD_FOLLOW_PENDING_MS 5000
 pod_out_t pod_ui_focus(pod_ui_t *, const char *agent_id, uint32_t now_ms);
 
-// The start, armed by a real link down -> up (pod_ui_link): once swarms of this link have arrived, if the stack is at the
+// The start, armed by a real link down -> up (pod_ui_link) unless that down closed a room: once swarms of this link have arrived, if the stack is at the
 // root (TABS) and tab 0 has agents, enter tab 0 on its first agent (POD_A_ENTER_TAB). It is device-local: no AGENT_OPEN
 // goes to the host (that message only moves the desktop's focused pane). Any other outcome ends the start for this link:
 // tab 0 empty, the person already elsewhere, a touch or the side button (pod_ui_navigated), or a host focus that landed.

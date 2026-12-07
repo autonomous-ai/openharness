@@ -55,8 +55,8 @@ bool pod_home_apps(const pod_nav_t *, const pod_model_t *);
 // sorted by state here): the agents on that list whose host is app_id, only while it is the app shown (the daemon sends
 // `apps` before the ring, so until the new app's ring comes the list is still the old app's). Returns how many.
 int pod_app_agents(const pod_model_t *, const char *app_id, const pod_agent_t *out[], int max);
-int pod_home_pages(const pod_nav_t *, const pod_model_t *, int16_t *out, int cap);   // the pages in order (out may be NULL); returns how many
-int pod_home_clamp(const pod_nav_t *, const pod_model_t *, int scroll);           // a present page is kept, else the nearest to its right, else the nearest to its left; 0 with none
+int pod_home_pages(const pod_nav_t *, const pod_model_t *, int16_t *out, int cap);   // the pages in order (out may be NULL); returns how many; none while unlinked
+int pod_home_clamp(const pod_nav_t *, const pod_model_t *, int scroll);           // a present page is kept, else the nearest to its right, else the nearest to its left; 0 with none; unlinked, scroll as it is
 int pod_tabs_pages_of(const pod_nav_t *, const pod_model_t *);       // the list's length
 uint32_t pod_agent_secs(const pod_agent_t *, uint32_t now_ms);              // elapsed while working, else the last
 // Milliseconds until the agent's shown elapsed text next changes (pod_elapsed_next_ms, from where it is in its second);

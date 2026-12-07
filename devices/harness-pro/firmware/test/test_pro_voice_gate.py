@@ -464,7 +464,7 @@ static void voice_link_drop_ends_talk(void) {
     int cancels = CAB.cancels;
     pro_app_link(false, NULL);
     pro_app_tick();
-    CHECK(top() == POD_V_AGENT && !pod_ui_talking(&U));       // back where it came from
+    CHECK(top() == POD_V_TABS && !pod_ui_talking(&U));        // Home, as the round dial while not connected
     CHECK(!pro_voice_open() && !pro_voice_waiting());          // nothing waits for ever
     CHECK(REC.aborts == 1 && REC.aborts_quiet == 1);           // the recorder is told, and sends nothing (the cable is dead)
     CHECK(CAB.cancels == cancels);                             // and no voice.abort goes to a dead link
@@ -474,6 +474,7 @@ static void voice_link_drop_ends_talk(void) {
     pro_app_agents(ROWS, 3, false, true);
     machines("online", "online");
     render();
+    to_agent(0);
     press();
     CHECK(recording_for("a1"));
 }

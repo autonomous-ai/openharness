@@ -76,8 +76,11 @@ static int list_end(const pod_nav_t *nav, const pod_model_t *m, int *first)
     return POD_HOME_APP0 + pod_home_app_cards(m, NULL, 0);
 }
 static void put(int16_t *out, int cap, int *n, int page) { if (out && *n < cap) out[*n] = (int16_t)page; (*n)++; }
+// Unlinked, Home has no page: it shows the first screen (the wordmark and the hint) as the round dial's Home does while not
+// connected, never cards that no daemon stands behind. The model keeps its tabs, so the link back shows them at once.
 int pod_home_pages(const pod_nav_t *nav, const pod_model_t *m, int16_t *out, int cap)
 {
+    if (!m->linked) return 0;
     int n = 0, first;
     const int end = list_end(nav, m, &first);
     if (pod_notice_count(m) > 0) put(out, cap, &n, POD_HOME_NOTICES);
@@ -87,6 +90,7 @@ int pod_home_pages(const pod_nav_t *nav, const pod_model_t *m, int16_t *out, int
 }
 int pod_home_clamp(const pod_nav_t *nav, const pod_model_t *m, int s)
 {
+    if (!m->linked) return s;   // no page to clamp to: Home keeps the one it is on for the link back
     int16_t pg[POD_HOME_PAGES_MAX];
     const int n = pod_home_pages(nav, m, pg, POD_HOME_PAGES_MAX);
     for (int i = 0; i < n; i++) if (pg[i] >= s) return pg[i];

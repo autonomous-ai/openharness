@@ -225,8 +225,9 @@ static void on_baseline(ht_scene_t *s, int x, int base, const ht_pro_font_t *f, 
 }
 
 // The first screen (mockup harness-pro-boot.html, option 5 "Shimmer"): the round dial's wordmark, larger, on its own navy ground, with a
-// light sweeping across the letters and a sliding pill in a short track. Shown for Home with no tabs (and no notices): before the first swarms
-// of a link, after a link drop, or a machine with none. No hits but the pill's two while it shows (pod_home_switch).
+// light sweeping across the letters and a sliding pill in a short track. Shown for Home with no page (pod_home_pages): unlinked, as the round
+// dial's Home while not connected (the tabs stay for the link back), before the first swarms of a link, or a machine with none. No hits but
+// the pill's two while it shows (pod_home_switch).
 // The light and the bar show only while unlinked: they read as "waiting for the computer", so a Pro linked with nothing to show draws the
 // letters still in the plain ink and no track (owner, 2026-12-07). Unlinked it moves, so Home wakes on the 66 ms beat (ph_home_moves).
 // Unlinked, the animation alone never says why nothing comes: pro_cable's hint (the round dial's wordmark line) is one muted line centred under

@@ -66,6 +66,7 @@ static void glass_moved(pod_ui_t *u)
 
 static void apply_pending_focus(pod_ui_t *u);
 static void land(pod_ui_t *u);
+static void contact_drop(pod_ui_t *u);
 static pod_out_t synced(pod_ui_t *u)
 {
     const uint8_t depth = u->nav.depth;
@@ -79,9 +80,20 @@ static pod_out_t synced(pod_ui_t *u)
 pod_out_t pod_ui_link(pod_ui_t *u, bool up)
 {
     if (up && !u->model.linked) u->sweep.restart = true;
-    if (!up) { pod_ui_sweep_abort(u); u->landing[0] = u->landed[0] = 0; }   // the next link's ring is not this pick's
+    // The next link's ring is not this pick's, nor its agents this focus's.
+    if (!up) { pod_ui_sweep_abort(u); u->landing[0] = u->landed[0] = u->pending_focus[0] = 0; }
+    if (!up && u->model.linked) {   // the glass goes to the first screen by itself, as the round dial's view goes HOME while not connected
+        if (u->nav.depth > 1) {   // any room closes for Home
+            // From Talk its abort is moot: pro_app ended the recording without telling the dead cable.
+            (void)pod_nav_act(&u->nav, &u->model, POD_A_TABS, 0, u->model.clock_ms);
+            u->room_lost = true;
+        }
+        if (!u->nav.card.up) contact_drop(u);   // a finger on what went reaches nothing (the round cancels input); the card stays
+        glass_moved(u);   // a room or Home's cards: a Clarify's answer once the link is back moves nothing
+    }
     if (up && !u->model.linked) {   // a real down -> up transition: the start runs again on this link on swarms this link brings
-        u->started = false;
+        u->started = u->room_lost;   // unless the drop closed a room: the person was somewhere, and the link back lands on Home
+        u->room_lost = false;
         u->fresh_swarms = false;
         u->sw_prev_valid = false;
     }
@@ -638,7 +650,9 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         }
         return none;
     }
-    if (was && u->bar) {   // a swipe down from the top band opens the Inbox; on the Inbox, nothing
+    // A swipe down from the top band opens the Inbox; on the Inbox, nothing. Unlinked, nothing either: Home is the first
+    // screen alone, as the round dial's Home while not connected.
+    if (was && u->bar && u->model.linked) {
         int dx = x - u->start_x, dy = y - u->start_y;
         if (dy >= POD_BAR_SWIPE && iabs(dy) * 2 > iabs(dx) * 3) {
             *changed = true;
@@ -667,8 +681,9 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         *changed = true;
         if (top(u)->view == POD_V_TABS) {   // Home: a page a swipe, clamped, in the order of the page list
             // A swipe that starts on the Working card's pet band (more than 3 working) pages the pets, never the cards, even at either end.
+            // Unlinked, Home is the first screen and keeps that page for the link back: no card, no pets.
             const int wp = (pod_home_working(&u->model) + 2) / 3;
-            if (u->nav.depth == 1 && top(u)->scroll == POD_HOME_WORKING && wp > 1 && u->start_y >= 256 && u->start_y <= 536) {
+            if (u->model.linked && u->nav.depth == 1 && top(u)->scroll == POD_HOME_WORKING && wp > 1 && u->start_y >= 256 && u->start_y <= 536) {
                 const int to = (int)u->nav.work_page + (dx < 0 ? 1 : -1);
                 if (to >= 0 && to < wp) u->nav.work_page = (uint8_t)to;
                 return none;
