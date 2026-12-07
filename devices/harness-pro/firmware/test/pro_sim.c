@@ -378,13 +378,15 @@ static void move_to(int64_t t)
 
 // ---- output ------------------------------------------------------------------------------------------------------
 
-static volatile bool g_answering;   // part of a line may be out: a fault line starts a line of its own
+// The answer being built. It is written whole at its end, so a fault while it is built leaves none of it on stdout.
+static FILE *g_out;
+static char *g_out_buf;
+static size_t g_out_len;
 
 // The sanitizer's last word: one line the driver reads as a fault, before the process exits.
 static void on_sanitizer_death(void)
 {
     static const char line[] = "{\"tx\":[],\"next\":null,\"drawn\":false,\"fault\":\"sanitizer\"}\n";
-    if (g_answering) (void)!write(STDOUT_FILENO, "\n", 1);
     (void)!write(STDOUT_FILENO, line, sizeof line - 1);
 }
 
@@ -415,39 +417,39 @@ static void put_str(const char *str, size_t cap)
 {
     const unsigned char *s = (const unsigned char *)str;
     const size_t len = strnlen(str, cap);
-    putchar('"');
+    fputc('"', g_out);
     for (size_t i = 0; i < len;) {
         const size_t n = utf8_len(s + i, len - i);
         if (!n) {
-            fputs("\\ufffd", stdout);
+            fputs("\\ufffd", g_out);
             i++;
         } else if (s[i] == '"' || s[i] == '\\') {
-            printf("\\%c", s[i]);
+            fprintf(g_out, "\\%c", s[i]);
             i++;
         } else if (s[i] < 0x20) {
-            printf("\\u%04x", s[i]);
+            fprintf(g_out, "\\u%04x", s[i]);
             i++;
         } else {
-            fwrite(s + i, 1, n, stdout);
+            fwrite(s + i, 1, n, g_out);
             i += n;
         }
     }
-    putchar('"');
+    fputc('"', g_out);
 }
 
 static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 static void put_b64(const uint8_t *p, size_t n)
 {
-    putchar('"');
+    fputc('"', g_out);
     for (size_t i = 0; i < n; i += 3) {
         const uint32_t v = (uint32_t)p[i] << 16 | (i + 1 < n ? (uint32_t)p[i + 1] << 8 : 0) | (i + 2 < n ? p[i + 2] : 0);
-        putchar(B64[v >> 18 & 63]);
-        putchar(B64[v >> 12 & 63]);
-        putchar(i + 1 < n ? B64[v >> 6 & 63] : '=');
-        putchar(i + 2 < n ? B64[v & 63] : '=');
+        fputc(B64[v >> 18 & 63], g_out);
+        fputc(B64[v >> 12 & 63], g_out);
+        fputc(i + 1 < n ? B64[v >> 6 & 63] : '=', g_out);
+        fputc(i + 2 < n ? B64[v & 63] : '=', g_out);
     }
-    putchar('"');
+    fputc('"', g_out);
 }
 
 static uint8_t *b64_decode(const char *s, size_t *out_n)
@@ -473,27 +475,34 @@ static uint8_t *b64_decode(const char *s, size_t *out_n)
     return out;
 }
 
-static void answer_begin(void) { g_answering = true; }
+static void answer_begin(void)
+{
+    g_out = open_memstream(&g_out_buf, &g_out_len);
+    if (!g_out) fail("out of memory");
+}
+
 static void answer_end(void)
 {
-    putchar('\n');
+    fputc('\n', g_out);
+    if (fclose(g_out)) fail("out of memory");
+    fwrite(g_out_buf, 1, g_out_len, stdout);
     fflush(stdout);
-    g_answering = false;
+    free(g_out_buf);
 }
 
 // {"tx": [...], "next": ms, "drawn": bool, "fault": null}, then the next answer starts empty.
 static void answer(void)
 {
     answer_begin();
-    fputs("{\"tx\":[", stdout);
+    fputs("{\"tx\":[", g_out);
     for (int i = 0; i < g_tx.n; i++) {
-        if (i) putchar(',');
+        if (i) fputc(',', g_out);
         put_b64(g_tx.frame[i], g_tx.len[i]);
         free(g_tx.frame[i]);
     }
     int64_t next = g_hello_at < g_tick_at ? g_hello_at : g_tick_at;
     if (g_render_at < next) next = g_render_at;
-    printf("],\"next\":%lld,\"drawn\":%s,\"fault\":null}", (long long)next, g_drawn ? "true" : "false");
+    fprintf(g_out, "],\"next\":%lld,\"drawn\":%s,\"fault\":null}", (long long)next, g_drawn ? "true" : "false");
     answer_end();
     g_tx.n = 0;
     g_drawn = false;
@@ -525,8 +534,8 @@ static const char *const NEED_STATE[] = {
 
 static void put_action(pod_action_t a)
 {
-    if ((unsigned)a < sizeof ACTION / sizeof ACTION[0] && ACTION[a]) printf("\"%s\"", ACTION[a]);
-    else printf("\"action_%d\"", (int)a);   // a newer firmware's: the table above wants it
+    if ((unsigned)a < sizeof ACTION / sizeof ACTION[0] && ACTION[a]) fprintf(g_out, "\"%s\"", ACTION[a]);
+    else fprintf(g_out, "\"action_%d\"", (int)a);   // a newer firmware's: the table above wants it
 }
 
 static void screen(void)
@@ -534,69 +543,69 @@ static void screen(void)
     const pod_ui_t *u = pro_app_test_pod();
     const pod_model_t *m = &u->model;
     answer_begin();
-    fputs("{\"stack\":[", stdout);
+    fputs("{\"stack\":[", g_out);
     for (int i = 0; i < u->nav.depth; i++) {
         const pod_frame_t *f = &u->nav.stack[i];
-        printf("%s{\"view\":\"%s\"", i ? "," : "", NAME_OF(VIEW, f->view));
+        fprintf(g_out, "%s{\"view\":\"%s\"", i ? "," : "", NAME_OF(VIEW, f->view));
         if (f->view != POD_V_TABS && f->view != POD_V_INBOX) {
-            printf(",\"tab\":\"%s\",\"tabId\":", f->tab == POD_TAB_RECENT ? "recent" : f->tab == POD_TAB_APP ? "app" : "swarm");
+            fprintf(g_out, ",\"tab\":\"%s\",\"tabId\":", f->tab == POD_TAB_RECENT ? "recent" : f->tab == POD_TAB_APP ? "app" : "swarm");
             put_str(f->tab_id, sizeof f->tab_id);
         }
         if (f->agent[0]) {
-            fputs(",\"agent\":", stdout);
+            fputs(",\"agent\":", g_out);
             put_str(f->agent, sizeof f->agent);
         }
-        putchar('}');
+        fputc('}', g_out);
     }
-    printf("],\"card\":{\"up\":%s,\"rows\":[", u->nav.card.up ? "true" : "false");
+    fprintf(g_out, "],\"card\":{\"up\":%s,\"rows\":[", u->nav.card.up ? "true" : "false");
     for (int i = 0; i < m->needs.count; i++) {
         const ht_need_t *r = &m->needs.row[i];
-        fputs(i ? ",{\"id\":" : "{\"id\":", stdout);
+        fputs(i ? ",{\"id\":" : "{\"id\":", g_out);
         put_str(r->id, sizeof r->id);
-        fputs(",\"agent\":", stdout);
+        fputs(",\"agent\":", g_out);
         put_str(r->agent, sizeof r->agent);
-        printf(",\"kind\":\"%s\",\"state\":\"%s\"}", NAME_OF(NEED_KIND, r->kind), NAME_OF(NEED_STATE, r->state));
+        fprintf(g_out, ",\"kind\":\"%s\",\"state\":\"%s\"}", NAME_OF(NEED_KIND, r->kind), NAME_OF(NEED_STATE, r->state));
     }
-    fputs("]},\"appShown\":", stdout);
+    fputs("]},\"appShown\":", g_out);
     put_str(m->app_shown, sizeof m->app_shown);
-    fputs(",\"apps\":[", stdout);
+    fputs(",\"apps\":[", g_out);
     for (int i = 0; i < m->app_count; i++) {
         const pod_agent_t *ring[POD_AGENTS_MAX];
         const int n = pod_app_agents(m, m->apps[i].id, ring, POD_AGENTS_MAX);
-        fputs(i ? ",{\"id\":" : "{\"id\":", stdout);
+        fputs(i ? ",{\"id\":" : "{\"id\":", g_out);
         put_str(m->apps[i].id, sizeof m->apps[i].id);
-        printf(",\"count\":%d,\"agents\":[", m->apps[i].count);
+        fprintf(g_out, ",\"count\":%d,\"agents\":[", m->apps[i].count);
         for (int k = 0; k < n; k++) {
-            fputs(k ? ",{\"id\":" : "{\"id\":", stdout);
+            fputs(k ? ",{\"id\":" : "{\"id\":", g_out);
             put_str(ring[k]->id, sizeof ring[k]->id);
-            fputs(",\"name\":", stdout);
+            fputs(",\"name\":", g_out);
             put_str(ring[k]->name, sizeof ring[k]->name);
-            printf(",\"state\":\"%s\"}", NAME_OF(STATE, pod_model_eff(m, ring[k])));
+            fprintf(g_out, ",\"state\":\"%s\"}", NAME_OF(STATE, pod_model_eff(m, ring[k])));
         }
-        fputs("]}", stdout);
+        fputs("]}", g_out);
     }
-    fputs("],\"hits\":[", stdout);
+    fputs("],\"hits\":[", g_out);
     for (int i = 0; i < u->frame.hit_count; i++) {
         const pod_hit_t *h = &u->frame.hits[i];
-        fputs(i ? ",{\"action\":" : "{\"action\":", stdout);
+        fputs(i ? ",{\"action\":" : "{\"action\":", g_out);
         put_action(h->action);
-        printf(",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"arg\":%d,\"id\":", h->x, h->y, h->w, h->h, h->arg);
+        fprintf(g_out, ",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"arg\":%d,\"id\":", h->x, h->y, h->w, h->h, h->arg);
         put_str(h->id, sizeof h->id);
-        putchar('}');
+        fputc('}', g_out);
     }
-    fputs("],\"runs\":[", stdout);
+    fputs("],\"runs\":[", g_out);
     for (int i = 0; i < g_scene.count; i++) {
         const ht_run_t *r = &g_scene.runs[i];
         const ht_rect_t b = ht_run_bounds(r);   // the box it paints, which a hit area is matched against
-        printf("%s{\"kind\":%d,\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"colour\":%u", i ? "," : "", r->pro_kind, b.x, b.y,
-               b.w, b.h, (unsigned)r->fg);
+        fprintf(g_out, "%s{\"kind\":%d,\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"colour\":%u", i ? "," : "", r->pro_kind,
+                b.x, b.y, b.w, b.h, (unsigned)r->fg);
         if (r->pro_kind == K_TEXT) {
-            fputs(",\"text\":", stdout);
+            fputs(",\"text\":", g_out);
             put_str(r->text, sizeof r->text);
         }
-        putchar('}');
+        fputc('}', g_out);
     }
-    fputs("]}", stdout);
+    fputs("]}", g_out);
     answer_end();
 }
 
@@ -750,7 +759,7 @@ static void command(const cJSON *c)
         // A read past a heap block in the middle of an answer, as a fault in the firmware `screen` calls would be, for
         // the sim's own test of the fault line.
         answer_begin();
-        fputs("{\"stack\":[", stdout);
+        fputs("{\"stack\":[", g_out);
         char *volatile block = malloc(8);
         volatile char past = block[8];
         (void)past;
@@ -760,7 +769,7 @@ static void command(const cJSON *c)
     } else if (cJSON_IsString(png)) {
         const bool ok = write_png(png->valuestring);
         answer_begin();
-        printf("{\"png\":%s}", ok ? "true" : "false");
+        fprintf(g_out, "{\"png\":%s}", ok ? "true" : "false");
         answer_end();
     } else {
         timed(c, item(c, "at"));
