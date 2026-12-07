@@ -23,6 +23,7 @@ max_gesture_t max_gesture_feed(max_gesture_state_t *t, pro_touch_sample_t sample
     switch (sample) {
     case PRO_TOUCH_ONE:
         if (t->blocked) return MAX_GESTURE_NONE;
+        t->failed = 0;
         if (!t->down) {
             t->down = true;
             t->moved = false;
@@ -44,7 +45,12 @@ max_gesture_t max_gesture_feed(max_gesture_state_t *t, pro_touch_sample_t sample
         t->down = false;
         return MAX_GESTURE_NONE;
     case PRO_TOUCH_ERROR:
-        // A lost sample is not a lift: the contact stays as it was.
+        // A lost sample is not a lift: the contact stays as it was. A run that closes the controller cancels it, as a
+        // second finger does: closed, it reads nothing for up to 5 s, and a lift then must not open its agent late.
+        if (t->down && ++t->failed >= MAX_FAILED_READS) {
+            t->blocked = true;
+            t->down = false;
+        }
         return MAX_GESTURE_NONE;
     }
     return MAX_GESTURE_NONE;

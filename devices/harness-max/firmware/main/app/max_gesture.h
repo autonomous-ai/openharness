@@ -5,12 +5,13 @@
 
 #include "pro_display.h"
 
-// Zero-initialised: no contact. `blocked`: a BAD sample (two fingers, a point off the glass) cancelled the contact,
-// ignored until every finger is up. (x0, y0) is the touch-down point, (x, y) the finger's last. `moved`: a sample of
-// this contact lay more than MAX_TAP_PX from the touch-down, so its lift is no tap.
+// Zero-initialised: no contact. `blocked`: a BAD sample (two fingers, a point off the glass) or MAX_FAILED_READS failed
+// reads in a row cancelled the contact, ignored until every finger is up. (x0, y0) is the touch-down point, (x, y) the
+// finger's last. `moved`: a sample of this contact lay more than MAX_TAP_PX from the touch-down, so its lift is no tap.
+// `failed`: this contact's failed reads since its last good one.
 typedef struct {
     bool down, blocked, moved;
-    int x0, y0, x, y;
+    int x0, y0, x, y, failed;
 } max_gesture_state_t;
 typedef enum { MAX_GESTURE_NONE, MAX_GESTURE_DOWN, MAX_GESTURE_TAP, MAX_GESTURE_NEXT, MAX_GESTURE_PREV } max_gesture_t;
 
@@ -23,7 +24,7 @@ typedef enum { MAX_GESTURE_NONE, MAX_GESTURE_DOWN, MAX_GESTURE_TAP, MAX_GESTURE_
 #define MAX_FAILED_READS 8
 
 // One poll's sample ((x, y) on the glass for PRO_TOUCH_ONE). A contact's first sample: DOWN with *tx, *ty the touch-down
-// point, once per contact (none for a contact a BAD sample blocks), so the caller takes what is under the finger then and
+// point, once per contact (none while the contact is blocked), so the caller takes what is under the finger then and
 // a list that reorders during the tap cannot change it. On the lift: TAP with *tx, *ty the touch-down point, or NEXT
 // (the finger moved left) / PREV (right); NONE otherwise. *tx, *ty are written only on DOWN and TAP.
 max_gesture_t max_gesture_feed(max_gesture_state_t *t, pro_touch_sample_t sample, int x, int y, int *tx, int *ty);
