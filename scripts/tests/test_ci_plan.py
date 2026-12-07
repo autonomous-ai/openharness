@@ -1207,6 +1207,14 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(planner.select([path])[0], {"firmware"})
         self.assertEqual(planner.select([".github/assets/engines/claude.png"])[0], set())
 
+    def test_the_pro_sim_sources_select_the_cli_suite_with_the_firmware_jobs(self):
+        # The dial app eval's tier A builds the Pro sim from the Pro firmware in cli-tests
+        # (docs/plans/2026-12-07-pro-app-eval-design.md): a firmware-only PR must run it, and reuse must see the change.
+        for path in ("devices/harness-pro/firmware/main/pod/pod_nav.c", "devices/harness-pro/firmware/test/pro_sim.c"):
+            with self.subTest(path=path):
+                self.assertTrue({"cli", "firmware", "pro"} <= planner.select([path])[0])
+                self.assertTrue(planner.reads("cli", path))
+
     def test_the_store_example_images_select_the_desktop_suite(self):
         # store_discover_test.dart opens each Store example image from the repository; seven are in docs/images/ (SEC-1).
         self.assertEqual(planner.select(["docs/images/poster.png"])[0], {"desktop"})
