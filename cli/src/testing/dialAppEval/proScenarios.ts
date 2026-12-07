@@ -4,9 +4,9 @@
  * function, as orcaScenarios is: it uses the catalog's builders.
  *
  * PR1 and PR1b are #4770's (2f76307636): the Home that says what to do when Harness is gone, and the still Home once it is
- * linked. PR5, PR5b and PR5c are 18e2b7da5f's: a room follows the app the Mac brings to the front, but Home stays Home
- * and a recent touch holds the room. PR5b goes Home by tier A's `home` step: the daemon sends an app's first ring with a
- * focus, which opens its room from Home.
+ * linked. PR5, PR5b and PR5c are 18e2b7da5f's: a room follows the app the Mac brings to the front, and Home stays Home.
+ * Over a recent touch the room should hold, as the round holds its agent: PR5c, which this firmware fails. PR5b goes Home
+ * by tier A's `home` step: the daemon sends an app's first ring with a focus, which opens its room from Home.
  *
  * PR2, Recent's swipe that stays in its app, is left to devices/harness-pro/firmware/test/test_pod_nav.c
  * `nav_test_recent_swipe_stays_in_app` (#4770): in the app-filtered view the daemon sends the Pro only the shown app's
@@ -107,9 +107,10 @@ export function proScenarios(): Scenario[] {
       ...pro, id: 'PR5c', app: 'orca', title: "Orca comes to the front just after a swipe in the Claude app's room: the Pro does not follow it",
       dims: ['D2'], sessions: pr5Sessions, world: { front: 'claude' },
       // The person reads a's agent screen, then swipes to b. The front comes 500 ms after the swipe and the look 2 s later:
-      // all within POD_FOLLOW_QUIET_MS (4 s) of the touch, so Orca's ring opens no room. The daemon sends the Pro the
-      // shown app's ring alone, so b leaves it and the Pro shows the Apps screen, as before 18e2b7da5f (pod_glue.c
-      // follows_front_app keeps that behavior over a recent touch).
+      // all within POD_FOLLOW_QUIET_MS (4 s) of the touch, so Orca's ring opens no room. The Pro should stay on b in the
+      // Claude app's room, as the round stays on its agent (the PM, 2026-12-07). Its firmware does not yet: the daemon
+      // sends it the shown app's ring alone, so b leaves it and it shows the Apps screen, which 18e2b7da5f keeps on
+      // purpose over a recent touch (pod_glue.c follows_front_app). Both checks score 0 on it: a hill to climb.
       steps: [
         ...pr5Opening,
         { kind: 'pick', page: 'claude' },
@@ -120,7 +121,10 @@ export function proScenarios(): Scenario[] {
         { kind: 'wait', ms: 2 * S },
         { label: 'landed', kind: 'look' },
       ],
-      checks: [{ id: 'apps', kind: 'screen', dim: 'D2', view: 'tabs', at: 'landed' }],
+      checks: [
+        { id: 'still', kind: 'still', dim: 'D2', ms: 2_500, after: 'orca' },
+        { id: 'room', kind: 'screen', dim: 'D2', tab: 'app', tabId: 'claude', at: 'landed' },
+      ],
       probes: [{ id: 'focus', kind: 'focus', dim: 'D2', session: 'z', after: 'orca' }],
     }),
   ]
