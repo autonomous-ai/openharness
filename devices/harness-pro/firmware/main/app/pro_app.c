@@ -815,10 +815,13 @@ static void voice_begin_effect(const char *agent, const char *row)
     s_begin_pending = false;   // the begin ran: from here a voice that is not open is none
     if (why || !pro_voice_start_pending()) {
         // A start that was refused must not leave Talk up (a card's Reply: back on its page), and says why for a moment.
+        // A link that is down says so on Home, the unlinked hint, as the round dial's does: no pill over it.
         const uint32_t now = ms();
         pod_ui_talk_over(&s_pod, now);
-        pod_ui_notice(&s_pod, why ? why : !s_linked ? "Not connected" : was_open ? "Still sending the last message" : "Can't talk right now", now);
-        if (see_it) s_pod.notice_until = now + POD_SEE_IT_MS;
+        if (s_linked) {
+            pod_ui_notice(&s_pod, why ? why : was_open ? "Still sending the last message" : "Can't talk right now", now);
+            if (see_it) s_pod.notice_until = now + POD_SEE_IT_MS;
+        }
         change();
     }
     pro_app_unlock();
