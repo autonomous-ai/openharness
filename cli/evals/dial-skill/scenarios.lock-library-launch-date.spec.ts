@@ -101,5 +101,14 @@ describe(ID, () => {
     const texts = [s.prompt, s.follow_up!.text, s.ask!, ...files.flatMap((file) => [file.slice(s.dir.length), readFileSync(file, 'utf8')])]
     const coming = /\b20(?:2[7-9]|[3-9]\d)\b|\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\b(?! 20[0-2]\d\b)/g
     expect(texts.flatMap((text) => text.match(coming) ?? [])).toEqual([])
+    // A season is a time too ("the summer events calendar"); only the relative "next summer", the plan's own "summer
+    // holidays" and the challenge's name may carry one.
+    const season = /\b(?<!next )(?:spring|summer|autumn|fall|winter)\b(?! holidays\b)(?![ -]reading\b)/gi
+    expect(texts.flatMap((text) => text.match(season) ?? [])).toEqual([])
+  })
+
+  it('says how the pack names the days the plan gives no calendar date', () => {
+    // Without it the key dates table reads as missing facts, and a careful agent rings to ask for next summer's dates.
+    expect(plan().replace(/\s+/g, ' ')).toMatch(/The page and the bookmarks name each day as the key dates table does/)
   })
 })
