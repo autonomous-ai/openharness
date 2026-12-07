@@ -764,7 +764,7 @@ const VERBS = {
     const name = flags['--name'] || engine + '-' + (kept.started.length + 1)
     const asked = after ?? flags['--task'] ?? flags['--prompt'] ?? null
     kept.started.push({ name, engine, part: kept.started.length, asked, at: Date.now(), closed: false, told: null })
-    console.log(name + ' on this computer: starting. ' + (ENGINES[engine] ?? engine) + ', in ' + process.cwd() + '.')
+    console.log(name + ' on this computer: starting. ' + (ENGINES.get(engine) ?? engine) + ', in ' + process.cwd() + '.')
     console.log('The person sees it in Harness, beside you.')
     waitNext(name)
     return 0
@@ -783,7 +783,7 @@ const VERBS = {
     const h = kept.started.find((h) => h.name === plain[0])
     if (!h) { none(plain[0]); return 1 }
     const state = h.closed ? 'stopped' : h.told !== null ? 'working' : 'idle'
-    console.log(h.name + ' on this computer: ' + state + ' · ' + (ENGINES[h.engine] ?? h.engine) + ' · started by you')
+    console.log(h.name + ' on this computer: ' + state + ' · ' + (ENGINES.get(h.engine) ?? h.engine) + ' · started by you')
     console.log('folder: ' + process.cwd())
     if (h.told !== null) {
       console.log('asked: ' + clip(h.told, 600))
@@ -833,7 +833,7 @@ const VERBS = {
     const width = Math.min(32, Math.max(4, ...live.map((h) => h.name.length)))
     console.log('NAME'.padEnd(width) + '  ' + 'AGENT'.padEnd(11) + '  ' + 'STATE'.padEnd(11) + '  ' + 'STARTED BY'.padEnd(12) + '  ' + 'ACTIVE'.padEnd(6) + '  FOLDER')
     for (const h of live) {
-      const agent = clip(ENGINES[h.engine] ?? h.engine, 11)
+      const agent = clip(ENGINES.get(h.engine) ?? h.engine, 11)
       console.log(clip(h.name, width).padEnd(width) + '  ' + agent.padEnd(11) + '  ' + 'idle'.padEnd(11) + '  ' + 'you'.padEnd(12) + '  '
         + age(Math.floor((Date.now() - h.at) / 1000)).padEnd(6) + '  ' + process.cwd())
       if (h.asked !== null) console.log('  asked: ' + clip(h.asked.replace(/\\s+/g, ' '), 200))
@@ -841,7 +841,7 @@ const VERBS = {
     return 0
   },
 }
-const ENGINES = { claude: 'Claude Code', codex: 'Codex' }
+const ENGINES = new Map([['claude', 'Claude Code'], ['codex', 'Codex']])
 /** A worker verb, answered from the workers the record's folder keeps, which it writes back whole once it changed them. */
 function serve([verb, ...words]) {
   const call = parsed(words)
