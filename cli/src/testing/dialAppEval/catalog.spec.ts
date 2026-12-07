@@ -462,6 +462,7 @@ describe('the catalog', () => {
       'iterm.relaunch': ['ring', 'open'], 'tmux.detach': ['ring', 'open'], 'tmux.attach': ['ring', 'open'],
       'tmux.selectPane': ['focus'], 'herdr.focus': ['focus'], 'herdr.restart': ['ring'], 'devices.restart': ['ring', 'open'],
       'devices.stop': ['ring'], 'devices.start': ['ring'], look: ['ring', 'focus'], home: ['ring', 'focus'],
+      'harness.turn': ['state', 'recap'],
     }
     for (const s of ALL) expect(s.probes.length, s.id).toBeGreaterThan(0)
     // A stroke is left out: V11 and V13 alone stroke, and neither has a scroll probe that is caught. V11's row is filed

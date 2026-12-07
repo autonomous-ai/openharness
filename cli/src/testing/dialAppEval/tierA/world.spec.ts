@@ -121,7 +121,7 @@ describe("tier A's world", () => {
     expect(env.CODEX_HOME).toBe(before)
   })
 
-  it("the core's turns.send reaches no session: tier A has no Harness agent, so a real core would refuse it", () => {
+  it("the core's turns.send reaches no session: tier A's Harness agents run no engine, and a real core refuses any other", () => {
     const { world, core } = worldOn('darwin')
     core.turns.send(world.agentId('a'), 'Eval words for alpha.')
     expect(world.seen([]).deliveries).toEqual([{ at: 0, path: 'turns', target: null, text: 'Eval words for alpha.' }])

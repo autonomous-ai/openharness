@@ -7,8 +7,9 @@ import type { ProSimFirmware } from './proSim.js'
 
 export type App = 'claude' | 'chatgpt' | 'vscode' | 'cursor' | 'orca' | 'iterm'
 /** A page of the dial's Apps screen: an app's, or tmux's or herdr's, which count their agents across every terminal app
- *  (docs/plans/2026-11-23-dial-tmux-herdr-apps-design.md, decision 1). */
-export type Page = App | Nest
+ *  (docs/plans/2026-11-23-dial-tmux-herdr-apps-design.md, decision 1), or Harness's, its own agents' with no window open
+ *  (cable/hosts/harness.ts). */
+export type Page = App | Nest | 'harness'
 export type Editor = Extract<App, 'vscode' | 'cursor'>
 /** The apps whose rows open by a link of their scheme: all but Orca and iTerm2. */
 export type LinkedApp = Exclude<App, 'orca' | 'iterm'>
@@ -35,8 +36,8 @@ export const EDITORS: readonly Editor[] = ['vscode', 'cursor']
 /** The wire's name for an app's page, which is its app id on the host too (hostDetect.ts): the ChatGPT app's threads are Codex's. */
 export const PAGE: Readonly<Record<App, string>> = { claude: 'claude', chatgpt: 'codex', vscode: 'vscode', cursor: 'cursor', orca: 'orca',
   iterm: 'iterm' }
-/** The wire's name for a page: tmux's and herdr's are their own, an app's is PAGE's. */
-export const pageId = (page: Page): string => page === 'tmux' || page === 'herdr' ? page : PAGE[page]
+/** The wire's name for a page: tmux's, herdr's and Harness's are their own, an app's is PAGE's. */
+export const pageId = (page: Page): string => page === 'tmux' || page === 'herdr' || page === 'harness' ? page : PAGE[page]
 /** The maker of a held Orca pane's terminal, in both tiers: a program that is not Orca's terminal host. */
 export const HELD_MAKER = 'eval-terminal'
 /** How long after a switch Orca tells the focus it moved, in both tiers: inside the devices' 2 s echo window
@@ -150,6 +151,11 @@ export interface SessionDef {
    * no handle. `resting`: no process runs it, so no hook ever names it and its row is Orca's alone, by its Orca session id.
    */
   chat?: 'live' | 'resting'
+  /**
+   * A Harness agent: tier A's core lists it (agents.advertised), its `id` is its agent id, its page is Harness's, and its
+   * turns are the core's cards (`harness.turn`). `app` and `engine` say only what it runs.
+   */
+  harness?: true
 }
 
 export const STEP_KINDS = ['claude.write', 'codex.write', 'hook', 'front', 'thread', 'attach', 'tap', 'swipe',
@@ -157,7 +163,7 @@ export const STEP_KINDS = ['claude.write', 'codex.write', 'hook', 'front', 'thre
   'editor.window', 'editor.focus', 'editor.closeTerminal', 'editor.reload', 'editor.close', 'stroke',
   'orca.layout', 'orca.focus', 'orca.front', 'orca.plugin', 'orca.close',
   'iterm.tab', 'iterm.split', 'iterm.closeTab', 'iterm.select', 'iterm.relaunch', 'tmux.detach', 'tmux.attach', 'tmux.selectPane',
-  'herdr.focus', 'herdr.restart', 'devices.restart', 'devices.stop', 'devices.start', 'look', 'home'] as const
+  'herdr.focus', 'herdr.restart', 'devices.restart', 'devices.stop', 'devices.start', 'look', 'home', 'harness.turn'] as const
 export type StepKind = (typeof STEP_KINDS)[number]
 // One member per kind, so StepOf<K> narrows.
 export type Step = { label?: Label } & (
@@ -228,6 +234,8 @@ export type Step = { label?: Label } & (
   | { kind: 'look' }
   /** Tier A, the Pro only: the person swipes up from the bottom until Home is on the glass. The round has no Home. */
   | { kind: 'home' }
+  /** Tier A only: a Harness agent's turn starts, or ends with its last answer, as the core's cards tell the devices. */
+  | { kind: 'harness.turn'; session: SessionKey; event: 'start' | 'end'; lastAnswer?: string }
   /**
    * With `until`, the wait ends once it holds and `ms` is only its limit: one that reaches it is a failing result.
    * Without, `ms` is the person's own timing.
@@ -478,14 +486,16 @@ export function itermPlaceOf(s: Pick<SessionDef, 'app' | 'place'> & Pick<Partial
  * 2026-11-26 rule, docs/plans/2026-11-26-dial-mux-host-pages-design.md, §1).
  */
 export function sessionPages(s: SessionDef): string[] {
+  if (s.harness) return ['harness']
   const place = itermPlaceOf(s)
   const nest = place === 'tmux' || place === 'herdr' ? place : s.tmux ? 'tmux' : undefined
   return nest === undefined ? [PAGE[s.app]] : [PAGE[s.app], nest]
 }
 
 /** The agent id the daemon's observed sources give this session: its engine's. No hook names a resting Orca chat, so its
- *  row is Orca's own, by its Orca session (cable/hosts/orcaChatSource.ts rowOf). */
-export function agentIdOf(s: Pick<SessionDef, 'app' | 'id' | 'engine' | 'place' | 'chat'> & { key?: SessionKey }): string {
+ *  row is Orca's own, by its Orca session (cable/hosts/orcaChatSource.ts rowOf). A Harness agent's is the core's, its id. */
+export function agentIdOf(s: Pick<SessionDef, 'app' | 'id' | 'engine' | 'place' | 'chat' | 'harness'> & { key?: SessionKey }): string {
+  if (s.harness) return s.id
   if (s.chat !== 'resting') return observedAgentId(engineOf(s), s.id)
   if (s.key === undefined) throw new Error('a resting Orca chat is named by its key')
   return observedAgentId('orca', orcaAgentSessionId(s.key))

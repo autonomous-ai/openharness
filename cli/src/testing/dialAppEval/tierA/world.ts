@@ -22,7 +22,7 @@ import { createLinuxRaise, type LinuxRaise } from '../../../cable/hosts/linuxRai
 import type { OpencodeClient } from '../../../cable/hosts/opencodeClient.js'
 import type { OrcaChild, OrcaReadDeps } from '../../../cable/hosts/orca.js'
 import { env } from '../../../config/env.js'
-import { emptyPorts, type CoreApi, type CorePorts } from '../../../core/api.js'
+import { emptyPorts, type AgentView, type CoreApi, type CorePorts } from '../../../core/api.js'
 import { createOrcaHomesCache, readOrcaHomes } from '../../../devices/orcaHomes.js'
 import { VSCODE_EXTENSION_ID, type VscodeEditor, type VscodeExtensionDeps } from '../../../devices/vscodeExtension.js'
 import type { DevicesDeps, startDevices } from '../../../services/devices.js'
@@ -280,14 +280,23 @@ export class World implements TierAWorld {
     try {
       const dataDir = join(root, 'data')
       mkdirSync(dataDir)
+      // The scenario's Harness agents, in its order, the first the oldest: the core's registry, which lists every one. A
+      // ghost is never started, so never listed.
+      const harness = scenario.sessions.filter((s) => s.harness && !s.ghost)
+      const agents = harness.map((s, i) => ({ agentId: agentIdOf(s), sessionId: s.id, engine: s.engine ?? 'claude', registeredAt: i + 1 }) as AgentView)
       this.core = fakeCore({
         dataDir,
+        agents: {
+          advertised: () => agents,
+          displayName: (session) => harness.find((s) => agentIdOf(s) === session.agentId)?.title ?? '',
+        },
         // Signed out, so the devices open no lane to the backend for the owner's other machines: the dial serves this
         // computer, over its cable.
         account: { signedIn: () => false },
         // No Harness window: the person works in the apps.
         clients: { hasWindow: () => false },
-        // Tier A has no Harness agent, so the real core would refuse a send or an answer to any: each is to no session.
+        // Tier A's Harness agents run no engine, and the real core would refuse a send or an answer to any other agent: each
+        // is to no session.
         turns: { send: (_agentId, text) => this.nowhere(text), deliver: (_agentId, text) => this.nowhere(text) },
         questions: {
           answer: (_agentId, _requestId, answers) => this.nowhere(Object.values(answers).join('\n')),

@@ -30,6 +30,7 @@ import { claudeStoreSteps } from './steps/claudeStore.js'
 import { codexStoreSteps } from './steps/codexStore.js'
 import { dialSteps } from './steps/dial.js'
 import { closeWindows, editorSteps, reopenWindows } from './steps/editor.js'
+import { harnessSteps } from './steps/harness.js'
 import { herdrSteps } from './steps/herdr.js'
 import { itermSteps, openTabs } from './steps/iterm.js'
 import { closeOrca, orcaModelSteps, reopenOrca } from './steps/orca.js'
@@ -44,7 +45,7 @@ const isEditor = (app: App): app is Editor => (EDITORS as readonly App[]).includ
 /** The devices' stop, start and restart are the driver's own (startDevices): a start waits on the dial. */
 const STEPS: { [K in Exclude<StepKind, 'wait' | 'devices.restart' | 'devices.stop' | 'devices.start'>]: StepHandler<K> } = {
   ...claudeStoreSteps, ...codexStoreSteps, ...sessionsSteps, ...windowSteps, ...dialSteps, ...voiceSteps, ...editorSteps,
-  ...orcaModelSteps, ...itermSteps, ...tmuxSteps, ...herdrSteps,
+  ...orcaModelSteps, ...itermSteps, ...tmuxSteps, ...herdrSteps, ...harnessSteps,
   // A moment the checks name by its label, which the step's record carries.
   look: async () => {},
   // An editor's windows go with it, and come back on its relaunch reporting its sessions' new shells. Orca's watches and
