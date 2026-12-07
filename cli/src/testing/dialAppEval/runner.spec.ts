@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
@@ -326,4 +326,15 @@ it('a results file with no sim faults, from tier B or before the Pro, reads as n
   expect(readResults(dir).simFaults).toEqual([fault])
   writeFileSync(join(dir, 'results-a-spec.json'), JSON.stringify({ schema: 1, results: [], wrongSends: [], gaps: [] }))
   expect(readResults(dir).simFaults).toEqual([])
+})
+
+it("a sim fault's stderr is written with its machine paths replaced, as the report's", () => {
+  dir = mkdtempSync(join(tmpdir(), 'dial-eval-results-'))
+  const fault = { tier: 'a', platform: 'linux', scenario: 'S1', device: 'pro', step: 'start',
+    stderr: `ASan at ${join(tmpdir(), 'dial-eval-x', 'pro_sim')}:12` } as const
+  writeResults(dir, 'spec', { schema: 1, results: [], wrongSends: [], gaps: [], simFaults: [fault] })
+  expect(readResults(dir).simFaults).toEqual([{ ...fault, stderr: 'ASan at <path>' }])
+  // A tier B file has no sim faults, and is written with none.
+  writeResults(dir, 'claude', { schema: 1, results: [], wrongSends: [], gaps: [] })
+  expect('simFaults' in JSON.parse(readFileSync(join(dir, 'results-b-claude.json'), 'utf8'))).toBe(false)
 })
