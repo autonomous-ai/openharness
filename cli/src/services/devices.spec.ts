@@ -9527,6 +9527,40 @@ describe('the Notifications setting (docs/plans/2026-11-16-dial-agent-notify-des
     expect((calls('replaceNotifications').at(-1)![0] as Array<{ agentId: string }>).map((row) => row.agentId)).toEqual(ids.slice(1))
   })
 
+  // The round dial was told a failed turn once, as turn.error: one that failed while it was unplugged never showed on it.
+  // The drawer each attach sends carries it, newest first, in the words the dial was or would have been rung with.
+  describe('the failed turns the round dial\'s drawer carries', () => {
+    const failedRows = () => (seen.dial as unknown as DaemonCableHost).failedRows()
+    const failure = (port: DevicesPort, agentId: string, text: string) =>
+      port.card({ type: 'commander_event', agentId, payload: { kind: 'error', text } })
+
+    it('are the agents whose last turn failed, with the error or the failed recap, until the next turn starts', () => {
+      const { port } = start({ decideTier: null })
+      failure(port, 'a1', 'boom')
+      summary(port, 'a2', { recap: 'The build broke.', failed: true })
+      summary(port, 'a3', { text: 'It broke.', failed: true })
+      summary(port, 'a4', { recap: 'Shipped.' })
+      expect(failedRows()).toEqual([
+        { agentId: 'a3', text: 'It broke.' }, { agentId: 'a2', text: 'The build broke.' }, { agentId: 'a1', text: 'boom' }])
+      port.card({ type: 'commander_event', agentId: 'a1', payload: { kind: 'processing', text: '' } })
+      expect(failedRows()).toEqual([{ agentId: 'a3', text: 'It broke.' }, { agentId: 'a2', text: 'The build broke.' }])
+    })
+
+    it('leave out one the person opened, in a window or by a tap, until it fails again; Needs you keeps its news', () => {
+      const { port } = needsYou()
+      for (const agentId of ['a1', 'a2', 'a3']) failure(port, agentId, 'boom')
+      port.seen('a1', 'tok')
+      seen.host.tapped!('a2')
+      expect(failedRows()).toEqual([{ agentId: 'a3', text: 'boom' }])
+      const row = (agentId: string) => ({ agentId, machineId: 'm1', question: false, text: 'done' })
+      port.unread([row('a1'), row('a2'), row('a3')])
+      expect(calls('replaceNotifications').at(-1)).toEqual([[row('a1'), row('a2'), row('a3')]])
+      port.card({ type: 'commander_event', agentId: 'a1', payload: { kind: 'processing', text: '' } })
+      failure(port, 'a1', 'again')
+      expect(failedRows()).toEqual([{ agentId: 'a1', text: 'again' }, { agentId: 'a3', text: 'boom' }])
+    })
+  })
+
   it('a change of the setting redraws the drawer once', async () => {
     const { port, listener } = await listening()
     const done = { agentId: 'a2', machineId: 'm1', question: false, text: 'Built.' }
