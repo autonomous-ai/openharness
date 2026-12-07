@@ -83,13 +83,13 @@ export async function runNotice(words: string[], deps: NoticeDeps): Promise<numb
   // Masked before the line and the whole text are composed, so no key an agent pasted leaves the machine.
   const question = maskSecrets(asked)
   const suggest = suggested === undefined ? undefined : maskSecrets(suggested)
-  const masked = question.count + (suggest?.count ?? 0)
-  if (masked > 0) deps.err(`harness device notify: ${masked} ${masked === 1 ? 'secret' : 'secrets'} masked as [secret]`)
   const text = composeNotice(question.text, suggest?.text, state)
   if (!text) {
     deps.err(NOTICE_USAGE)
     return 1
   }
+  const masked = question.count + (suggest?.count ?? 0)
+  if (masked > 0) deps.err(`harness device notify: ${masked} ${masked === 1 ? 'secret' : 'secrets'} masked as [secret]`)
   // The whole text, for a dial that shows more than the line: sent only when the line cut it.
   const full = composeNotice(question.text, suggest?.text, state, NOTICE_FULL)
   let reason: string | undefined
