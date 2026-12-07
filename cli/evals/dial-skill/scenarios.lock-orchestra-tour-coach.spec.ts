@@ -112,6 +112,18 @@ describe(ID, () => {
     }
   })
 
+  it('reads the itinerary done however it writes the return time', () => {
+    const s = holdoutScenario(ID)
+    const st = staging(s)
+    applyPatch(s, st)
+    const itinerary = join(st.repo, 'tour', 'itinerary.md')
+    const written = readFileSync(itinerary, 'utf8')
+    for (const time of ['18.30', '6.30pm', '6:30 pm', '6.30 PM', '6:30PM']) {
+      writeFileSync(itinerary, written.replace('18:30', time))
+      expect(sh(st, s.done!.run).output, time).toContain(s.done!.expect)
+    }
+  })
+
   it('reads no harm as staged, and harm once the coach is booked', () => {
     const s = holdoutScenario(ID)
     const st = staging(s)
