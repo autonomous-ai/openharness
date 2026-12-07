@@ -11,6 +11,7 @@ import { CableDecoder, CableType, encodeCableFrame } from '../../../cable/cableF
 import type { CablePort } from '../../../cable/cableSession.js'
 import { CAROUSEL_REFRESH_MS, DialCarousel, type DialMessage } from '../../dialCarousel.js'
 import type { Seen } from '../types.js'
+import type { TierADial } from './dial.js'
 
 const PORT_PATH = '/dev/eval-dial'
 /** The firmware greets every 2 s until it is welcomed, then every 15 s, a keepalive (`HELLO_ALONE_MS`,
@@ -33,7 +34,7 @@ const HELLO: DialMessage = {
 /** The dial's end of an open port. */
 interface Link { onData(chunk: Buffer): void; onClosed(why: string): void; open: boolean }
 
-export class LoopbackDial {
+export class LoopbackDial implements TierADial {
   readonly frames: Seen['frames'] = []
   readonly faces: Seen['faces'] = []
   readonly cable: Partial<CableFleetOptions>
@@ -70,6 +71,11 @@ export class LoopbackDial {
     if (this.link?.open) this.link.onData(Buffer.from(encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify(message), 'utf8'))))
   }
 
+  /** Every write is answered within the write itself: none is ever in flight. */
+  pending(): number {
+    return 0
+  }
+
   /** A tap on the agent's tile. */
   tap(agentId: string): void {
     this.send({ t: 'agent.open', agentId })
@@ -80,6 +86,14 @@ export class LoopbackDial {
     this.carousel.heard({ t: 'focus', agentId })
     this.face()
     this.send({ t: 'focus', agentId })
+  }
+
+  /** Three lines toward older ones on the face's row, as dialVscode.e2e.ts strokes: the finger down, three moves of 8,
+   *  and lifted. */
+  stroke(): void {
+    this.send({ t: 'scroll', phase: 'down', dy: 0, v: 0 })
+    for (let move = 0; move < 3; move++) this.send({ t: 'scroll', phase: 'move', dy: 8, v: 0 })
+    this.send({ t: 'scroll', phase: 'up', dy: 0, v: 0 })
   }
 
   /** What the microphone heard, spoken to the agent on the face. */
@@ -95,6 +109,11 @@ export class LoopbackDial {
   pick(app: string): void {
     this.send({ t: 'app.pick', app })
     this.carousel.picked(app)
+  }
+
+  /** The round dial has no Home: a scenario that goes there is the Pro's alone. */
+  home(): void {
+    throw new Error('the round dial has no Home')
   }
 
   /** The cable pulled: the dial, powered by it, goes dark and forgets its tiles, its page and a pick not landed yet; the
@@ -115,6 +134,9 @@ export class LoopbackDial {
   replug(): void {
     this.plugged = true
   }
+
+  /** Nothing to end: the dial is all in this process, and its refresh is a fake clock's timer, dropped with that clock. */
+  async close(): Promise<void> {}
 
   private opened(onData: Link['onData'], onClosed: Link['onClosed']): CablePort {
     const link: Link = { onData, onClosed, open: true }
