@@ -101,6 +101,13 @@ const touch = (home: string): void => {
   utimesSync(installedRoot(home), at, at)
 }
 
+/** A file standing for one `codex` binary, which a test can touch as an upgrade does. */
+const binary = (): string => {
+  const bin = join(temp(), 'codex')
+  writeFileSync(bin, '')
+  return bin
+}
+
 const working: RunningCommand = { engine: 'codex', words: 'plugin add', pid: 4242, began: 0, left: true }
 /** This call's own command, left at its time; one not started beside another that runs; one that could not be recorded. */
 const LEFT: ClaudeAnswer = { code: null, stdout: '', stderr: '', timedOut: true, running: working }
@@ -122,6 +129,8 @@ interface FakeOptions {
   installed?: (root: string) => void
   /** What `plugin add` prints in place of its JSON, its copy made. */
   printed?: string
+  /** The binary the run names, whose `--version` answer is kept by its path and time (codexPlugin.ts askVersion). */
+  bin?: string
 }
 
 /**
@@ -130,7 +139,7 @@ interface FakeOptions {
  * both out again.
  */
 function fakeCodex(home: string, folder: string, options: FakeOptions = {}) {
-  const { fail = [], instead = {}, on, installed, printed } = options
+  const { fail = [], instead = {}, on, installed, printed, bin } = options
   const calls: string[] = []
   const append = (text: string): void => writeFileSync(configFile(home), `${existsSync(configFile(home)) ? configOf(home) : ''}${text}`)
   const answer = (stdout = ''): ClaudeAnswer => ({ code: 0, stdout, stderr: '' })
@@ -157,7 +166,7 @@ function fakeCodex(home: string, folder: string, options: FakeOptions = {}) {
     }
     return answer()
   }
-  return { run, calls }
+  return { run: bin === undefined ? run : Object.assign(run, { bin }), calls }
 }
 
 type Counted = [string] | [string, string]
@@ -2270,28 +2279,58 @@ describe('createDialCodexPluginSetup', () => {
     expect(await r.toldVersions()).toEqual([version])
   })
 
-  it('a pass that runs no codex tells the version the last step read', async () => {
-    const r = rig()
-    const home = codexHome()
-    r.state.homes = [home]
-    r.options.set(home, { version: '0.175.0' })
-    expect(await r.toldVersions()).toEqual(['newer'])
-    const calls = r.fake(home).calls.length
-    expect(await r.toldVersions()).toEqual(['newer'])
-    expect(r.fake(home).calls).toHaveLength(calls)
-  })
-
-  it('a process whose homes need no codex, or whose --version Harness\'s own command held, tells none', async () => {
+  it('a current, trusted home tells its bucket each pass, and unknown once no codex is found', async () => {
     const r = rig()
     const home = codexHome()
     r.state.homes = [home]
     await r.setup.pass()
-    expect(await r.toldVersions(r.make())).toEqual([])
+    const fresh = r.make()
+    expect(await r.toldVersions(fresh)).toEqual(['known'])
+    expect(await r.toldVersions(fresh)).toEqual(['known'])
+    r.state.found = false
+    expect(await r.toldVersions(fresh)).toEqual(['unknown'])
+  })
 
-    const other = rig()
-    const busy = codexHome()
-    other.state.homes = [busy]
-    other.options.set(busy, { instead: { '--version': BUSY } })
-    expect(await other.toldVersions()).toEqual([])
+  it('a second pass with the binary unchanged runs no second --version', async () => {
+    const r = rig()
+    const home = codexHome()
+    r.state.homes = [home]
+    r.options.set(home, { bin: binary() })
+    expect(await r.toldVersions()).toEqual(['known'])
+    const calls = [...r.fake(home).calls]
+    expect(await r.toldVersions()).toEqual(['known'])
+    expect(await r.toldVersions(r.make())).toEqual(['known'])
+    expect(r.fake(home).calls).toEqual(calls)
+  })
+
+  it('a binary whose time changed is asked its version again, and the bucket moves', async () => {
+    const r = rig()
+    const home = codexHome()
+    const bin = binary()
+    const options: FakeOptions = { bin }
+    r.state.homes = [home]
+    r.options.set(home, options)
+    expect(await r.toldVersions()).toEqual(['known'])
+    options.version = '0.175.0'
+    const at = new Date(Date.UTC(2021, 0, 1))
+    utimesSync(bin, at, at)
+    expect(await r.toldVersions()).toEqual(['newer'])
+    expect(r.fake(home).calls.filter((call) => call === '--version')).toHaveLength(2)
+  })
+
+  it('a --version Harness\'s own command held tells nothing new: the last bucket stands', async () => {
+    const r = rig()
+    const home = codexHome()
+    const instead: Record<string, ClaudeAnswer> = { '--version': BUSY }
+    r.state.homes = [home]
+    r.options.set(home, { instead })
+    expect(await r.toldVersions()).toEqual([])
+    delete instead['--version']
+    expect(await r.toldVersions()).toEqual(['known'])
+    instead['--version'] = BUSY
+    const calls = r.fake(home).calls.length
+    expect(await r.toldVersions()).toEqual(['known'])
+    // The pass asked, and was not answered.
+    expect(r.fake(home).calls).toHaveLength(calls + 1)
   })
 })
