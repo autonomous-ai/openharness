@@ -117,9 +117,9 @@ export interface CableHostWiring {
   /** The dial moved to another agent — the desktop window should show that agent on its own machine. */
   focused?: (machineId: string, agentId: string) => void
   /** What came of a swipe that rested on an agent of another app, or was superseded before it rested, or of a Pro's
-   *  swipe onto one (openAgent): for its count.
+   *  swipe onto one (openAgent): for the daemon's log, never a count.
    *  `opened`: a rest on tmux's or herdr's page brought the agent's app; `ok` there when it only focused the pane of one
-   *  with no client app. */
+   *  with no client app, and for a Pro's swipe when the agent's source opened it. */
   swiped?: (outcome: PaneSwitch | 'superseded' | 'opened') => void
   /** A hand turned a dial to an agent, of any app or none, as it turned: a settle of the app in front then follows
    *  nothing the dial has left. */
