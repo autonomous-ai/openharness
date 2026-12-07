@@ -10130,6 +10130,34 @@ describe('a ring that would overflow the dial goes in two steps (docs/plans/2026
     } finally { await session.stop(); vi.useRealTimers() }
   })
 
+  it('a split\'s first step that leaves an agent of the ring out restores it no second time', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance'] })
+    let rows = SIXTEEN
+    const c = await connect(makeHost({
+      dialShows: vi.fn(), log: vi.fn(), listAgentSnapshot: async () => machine(rows),
+      recentSummaries: async (id) => [{ recap: `${id} shipped`, text: `${id} shipped` }],
+    }))
+    const restores = () => c.port.sent.filter((m) => m.t === 'summary' && m.restore).map((m) => m.agentId)
+    try {
+      await greet(c.port)
+      await vi.waitFor(() => expect(restores()).toEqual(ids(SIXTEEN)))
+      const mark = c.port.sent.length
+      vi.advanceTimersByTime(1_100)
+      // f0 behind a new agent and fifteen it holds: step 1 is those fifteen, without f0; step 2 the ring, f0 in it.
+      rows = [row('n1', 'ghostty'), ...SIXTEEN.slice(1), SIXTEEN[0]]
+      await c.session.syncAgents()
+      vi.advanceTimersByTime(1_000)
+      await c.session.syncAgents()
+      expect(lists(c.port, mark)).toEqual([ids(SIXTEEN.slice(1)), ids(rows)])
+      // n2 is restored by a walk that starts after the split's own: when it lands, f0 would have.
+      vi.advanceTimersByTime(1_100)
+      rows = [...rows, row('n2', 'ghostty')]
+      await c.session.syncAgents()
+      await vi.waitFor(() => expect(restores()).toContain('n2'))
+      expect(restores()).toEqual([...ids(SIXTEEN), 'n1', 'n2'])
+    } finally { await c.session.stop(); vi.useRealTimers() }
+  })
+
   it('a voice that opens after the hold ended holds nothing', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'performance'] })
     let rows = SIXTEEN
@@ -10733,7 +10761,10 @@ describe('the app filter', () => {
       state.shown = 'ghostty'
       const backAt = c.port.sent.length
       c.port.say({ t: 'agents.refresh' })
+      // Only g4, which the dial never got: a round dial keeps g1-g3's recaps while they are off its ring.
       await vi.waitFor(() => expect(restores()).toEqual(['g1', 'g2', 'g3', 'v1', 'v2', 'g4']))
+      await settle()
+      expect(restores()).toEqual(['g1', 'g2', 'g3', 'v1', 'v2', 'g4'])
       const back = c.port.sent.slice(backAt)
       expect(back.findIndex((m) => m.t === 'agents.end')).toBeLessThan(back.findIndex((m) => m.t === 'summary' && m.agentId === 'g4'))
     } finally { await c.session.stop() }
@@ -11198,6 +11229,102 @@ describe('the app filter', () => {
         expect(listSwarms.mock.calls.length).toBeGreaterThan(0)
         for (const call of listSwarms.mock.calls) expect(call.at(-1)).toEqual({})
       } finally { await session.stop() }
+    })
+
+    describe("an agent's recaps after it leaves the ring and comes back", () => {
+      const recaps = (over: Partial<CableHost> = {}) =>
+        appHost({ recentSummaries: async (id) => [{ recap: `${id} shipped`, text: `${id} shipped` }], ...over })
+      const restores = (port: LoopbackPort, from = 0) =>
+        port.sent.slice(from).filter((m) => m.t === 'summary' && m.restore).map((m) => m.agentId)
+
+      it('are restored again: the Pro dropped them with its tile', async () => {
+        // Diego 2026-12-07: a Pro on the Claude app's page; the front app went to Orca and back, and "ga" showed "z z z".
+        const { host, state } = recaps()
+        const { session, port } = await pro(host)
+        try {
+          await vi.waitFor(() => expect(restores(port)).toEqual(['g1', 'g2', 'g3']))
+          state.shown = 'vscode'
+          port.say({ t: 'agents.refresh' })
+          await vi.waitFor(() => expect(restores(port)).toEqual(['g1', 'g2', 'g3', 'v1', 'v2']))
+          state.shown = 'ghostty'
+          port.say({ t: 'agents.refresh' })
+          await vi.waitFor(() => expect(restores(port)).toEqual(['g1', 'g2', 'g3', 'v1', 'v2', 'g1', 'g2', 'g3']))
+        } finally { await session.stop() }
+      })
+
+      it('are history: restore, no tier, and no notice, question or Needs you said again', async () => {
+        const { host, state } = recaps({ listUnread: () => [{ agentId: 'g1', machineId: 'mac-local', question: false, text: 'g1 shipped' }] })
+        const { session, port } = await pro(host)
+        try {
+          await vi.waitFor(() => expect(restores(port)).toEqual(['g1', 'g2', 'g3']))
+          state.shown = 'vscode'
+          port.say({ t: 'agents.refresh' })
+          await vi.waitFor(() => expect(restores(port)).toEqual(['g1', 'g2', 'g3', 'v1', 'v2']))
+          const backAt = port.sent.length
+          state.shown = 'ghostty'
+          port.say({ t: 'agents.refresh' })
+          await vi.waitFor(() => expect(restores(port, backAt)).toEqual(['g1', 'g2', 'g3']))
+          const back = port.sent.slice(backAt)
+          for (const m of back.filter((f) => f.t === 'summary')) {
+            expect(Object.keys(m).sort()).toEqual(['agentId', 'recap', 'restore', 't', 'text'])
+            expect(m.restore).toBe(true)
+          }
+          for (const t of ['notif.replace', 'question', 'needs', 'needs.text', 'toast', 'turn.started', 'turn.done']) {
+            expect(back.map((m) => m.t)).not.toContain(t)
+          }
+        } finally { await session.stop() }
+      })
+
+      it('are restored once while it stays: not on each push or tick', async () => {
+        const { host, state } = recaps()
+        const { session, port } = await pro(host)
+        try {
+          await vi.waitFor(() => expect(restores(port)).toEqual(['g1', 'g2', 'g3']))
+          port.say({ t: 'agents.refresh' })
+          port.say({ t: 'agents.refresh' })
+          await session.syncAgents()
+          await session.syncAgents(true)
+          // g4's restore walks after those pushes' walks: when it lands, a second g1 would have.
+          state.rings.ghostty.push(row('g4', 'ghostty'))
+          port.say({ t: 'agents.refresh' })
+          await vi.waitFor(() => expect(restores(port)).toContain('g4'))
+          expect(restores(port)).toEqual(['g1', 'g2', 'g3', 'g4'])
+        } finally { await session.stop() }
+      })
+
+      it('are restored once when it leaves and comes back while its read is out', async () => {
+        let release!: () => void
+        const held = new Promise<void>((r) => { release = r })
+        let reading = false
+        const { host, state } = recaps({
+          recentSummaries: async (id) => {
+            // g4's history is a slow cloud read: the front app goes to VS Code and back while it is out.
+            if (id === 'g4') { reading = true; await held }
+            return [{ recap: `${id} shipped`, text: `${id} shipped` }]
+          },
+        })
+        const { session, port } = await pro(host)
+        try {
+          await vi.waitFor(() => expect(restores(port)).toEqual(['g1', 'g2', 'g3']))
+          state.rings.ghostty.push(row('g4', 'ghostty'))
+          port.say({ t: 'agents.refresh' })
+          await vi.waitFor(() => expect(reading).toBe(true))
+          let backAt = 0
+          for (const shown of ['vscode', 'ghostty']) {
+            state.shown = shown
+            backAt = port.sent.length
+            port.say({ t: 'agents.refresh' })
+            await vi.waitFor(() => expect(port.sent.slice(backAt).map((m) => m.t)).toContain('agents.end'))
+          }
+          release()
+          // The walk that read g4 sends it no more: the return's walk restores the ring, g4 in it, once.
+          await vi.waitFor(() => expect(restores(port)).toEqual(['g1', 'g2', 'g3', 'g1', 'g2', 'g3', 'g4']))
+          await settle()
+          expect(restores(port)).toEqual(['g1', 'g2', 'g3', 'g1', 'g2', 'g3', 'g4'])
+          const back = port.sent.slice(backAt)
+          expect(back.findIndex((m) => m.t === 'agents.end')).toBeLessThan(back.findIndex((m) => m.t === 'summary' && m.agentId === 'g4'))
+        } finally { await session.stop() }
+      })
     })
 
     it('the welcome names apps.switch, question.tier and resync, eleven names in all', async () => {
