@@ -650,7 +650,9 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         }
         return none;
     }
-    if (was && u->bar) {   // a swipe down from the top band opens the Inbox; on the Inbox, nothing
+    // A swipe down from the top band opens the Inbox; on the Inbox, nothing. Unlinked, nothing either: Home is the first
+    // screen alone, as the round dial's Home while not connected.
+    if (was && u->bar && u->model.linked) {
         int dx = x - u->start_x, dy = y - u->start_y;
         if (dy >= POD_BAR_SWIPE && iabs(dy) * 2 > iabs(dx) * 3) {
             *changed = true;
