@@ -293,7 +293,12 @@ The USB-Serial/JTAG path of the Pro or the Max loses bytes host to device, each 
   Each `welcome` restarts the count at 0 (the welcome itself carries `seq:0`), so a keepalive hello restarts it too.
   Round dials get no `seq`: their frames are byte-identical to before. The Pro or the Max takes the first `seq` of a session as
   the base and expects each next one to be exactly +1; anything else is a gap (a frame was lost) and counts in
-  `seq_gaps` on the heartbeat. A frame without `seq` (an older daemon) is not checked.
+  `seq_gaps` on the heartbeat. A session whose welcome has no `seq` (an older daemon) is not checked. Inside one whose
+  welcome had it, a JSON frame without `seq` comes from a daemon that never sent that welcome: the devices process
+  restarted, and its pings come before the Pro's next hello. The Pro or the Max ends the link at its next tick
+  (`session down (daemon restarted)`), keeps what the screen shows and ends a Talk or Reply quietly; the welcome to its
+  next hello, at most 2 s later, relinks and asks for the machines, the agents and the library again. Before, the old
+  roster stayed until the keepalive hello, up to 15 s.
 - **A torn list.** An agent list with a gap between its `agents.begin` and its `agents.end`, or heard without one of
   them, is not installed: the Pro or the Max keeps the one it has, and logs `agents: torn <rows heard>` at the `agents.end` of one
   with a gap. It then sends `resync` every 2 s, outside a firmware transfer, until a whole list lands or the session
