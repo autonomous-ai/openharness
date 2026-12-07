@@ -643,15 +643,15 @@ static bool chunk(FILE *f, const char *type, const uint8_t *data, size_t n)
 
 static bool write_png(const char *path)
 {
-    enum { W = HT_WIDTH, ROW = 1 + W * 3, STORED_MAX = 65535 };
-    static uint16_t px[W * W];
-    ht_raster(&g_scene, (ht_rect_t){0, 0, W, W}, px);
-    const size_t raw_n = (size_t)ROW * W, blocks = (raw_n + STORED_MAX - 1) / STORED_MAX;
+    enum { W = HT_WIDTH, H = HT_HEIGHT, ROW = 1 + W * 3, STORED_MAX = 65535 };
+    static uint16_t px[W * H];
+    ht_raster(&g_scene, (ht_rect_t){0, 0, W, H}, px);
+    const size_t raw_n = (size_t)ROW * H, blocks = (raw_n + STORED_MAX - 1) / STORED_MAX;
     const size_t z_n = 2 + raw_n + blocks * 5 + 4;
     uint8_t *raw = malloc(raw_n), *z = malloc(z_n);
     bool ok = raw && z;
     if (ok) {
-        for (int y = 0; y < W; y++) {
+        for (int y = 0; y < H; y++) {
             uint8_t *r = raw + (size_t)y * ROW;
             *r++ = 0;   // filter: none
             for (int x = 0; x < W; x++) {
@@ -683,7 +683,7 @@ static bool write_png(const char *path)
         be32(z + o, b << 16 | a);
         uint8_t ihdr[13] = {0};
         be32(ihdr, W);
-        be32(ihdr + 4, W);
+        be32(ihdr + 4, H);
         ihdr[8] = 8;   // bits per channel
         ihdr[9] = 2;   // RGB
         static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
