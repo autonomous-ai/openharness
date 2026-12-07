@@ -31,7 +31,7 @@ python3 "$here/codex_size.py"   # Codex's on-screen size against the pre-change 
 # the cable task's code) predate the 12 KB stack and are kept: a tighter cap than the stack needs is only margin.
 # -D_DEFAULT_SOURCE: glibc hides POSIX calls (strnlen, strcasecmp) under a strict -std=c11; newlib and macOS do not.
 cflags=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}"
-        -DHT_FACE_PX=720 -I"$disp" -I"$fw/main")
+        -I"$disp" -I"$fw/main")
 objs=()
 build_obj() {   # build_obj <limit-bytes> <source>...
     local limit="$1"; shift
@@ -87,6 +87,13 @@ bash "$here/test_ph_perf.sh"
 cc "${cflags[@]}" -Wframe-larger-than=2048 -I"$fw/test/host_esp" -c -o "$out/pro_frame.o" "$disp/pro_frame.c"
 cc "${cflags[@]}" -I"$fw/test/host_esp" -o "$out/test_pro_frame" "$fw/test/test_pro_frame.c" "$out/pro_frame.o" "${objs[@]}"
 "$out/test_pro_frame"
+# pro_frame at a glass that is not square: Harness Max's 1920 x 480 and 12-row strips, its own objects (the ones above
+# are built for 720 x 720).
+wide=(-DHT_WIDTH=1920 -DHT_HEIGHT=480 -DPRO_STRIP_LINES=12 -I"$fw/test/host_esp")
+cc "${cflags[@]}" "${wide[@]}" -Wframe-larger-than=2048 -c -o "$out/pro_frame_wide.o" "$disp/pro_frame.c"
+cc "${cflags[@]}" "${wide[@]}" -o "$out/test_pro_frame_wide" "$fw/test/test_pro_frame.c" "$out/pro_frame_wide.o" \
+   "$disp/terminal.c" "$disp/pro_canvas.c" "$pod/pod_draw.c"
+"$out/test_pro_frame_wide"
 
 # pro_cable: the daemon's JSON in, pro_app_* out. Real cJSON from the ESP-IDF checkout (CI has the sparse one at
 # $IDF_PATH), a recording stub of pro_app_api.h and a stub cable_link (test_pro_cable.c). HOST_ESP_LOG_HOOK hands the

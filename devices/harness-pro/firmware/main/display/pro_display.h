@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define PRO_DISPLAY_PX 720
+#include "terminal.h"
 
 // Backlight, panel and touch bring-up, in that order. Needs the I2C bus and the board's pins
 // (board_pro / power_pro) to have been set up first. Aborts if the panel will not come up; a missing
@@ -27,10 +27,13 @@ pro_touch_sample_t pro_touch_poll(int *x, int *y);
 void pro_display_set_brightness(uint8_t level);
 void pro_display_power(bool on);
 
-// Strip buffers: two internal, DMA-capable buffers of PRO_STRIP_PX pixels each. The renderer rasterises into one
-// while the DMA of the other is in flight (A/B).
+// Strip buffers: two internal, DMA-capable buffers of PRO_STRIP_PX pixels each, a band of the glass's full width and
+// PRO_STRIP_LINES rows (24 unless the build sets it). The renderer rasterises into one while the DMA of the other is in
+// flight (A/B).
+#ifndef PRO_STRIP_LINES
 #define PRO_STRIP_LINES 24
-#define PRO_STRIP_PX (PRO_DISPLAY_PX * PRO_STRIP_LINES)
+#endif
+#define PRO_STRIP_PX (HT_WIDTH * PRO_STRIP_LINES)
 uint16_t *pro_panel_strip(int which);   // 0 or 1
 
 // Push the w*h pixels in strip buffer `buf` (a pro_panel_strip() buffer, rows packed at width w) to the

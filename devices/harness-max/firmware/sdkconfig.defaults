@@ -1,0 +1,89 @@
+# Harness Max bring-up board (Waveshare ESP32-P4-NANO-WIFI6-DB: ESP32-P4 rev v3.2, 16 MB flash, a Wi-Fi coprocessor;
+# 8.8" 480x1920 MIPI-DSI turned landscape).
+#
+# The Pro's defaults, which have run on a P4 for weeks, with the Max's panel and touch. The chip revision and the flash
+# size were read off this board with esptool. The PSRAM pair (hex at 200 MHz) is v4's assumption, not yet on a bench:
+# the wrong pair boots to a blank screen rather than to an error, so the bench checks it first.
+CONFIG_IDF_TARGET="esp32p4"
+
+# --- Silicon revision ---
+# The board's P4 is the v3.x part (v3.2). Requires ESP-IDF 5.5.3 or later. The image will not boot on a v1.x board.
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=n
+CONFIG_ESP32P4_REV_MIN_300=y
+
+# --- Flash (16 MB) ---
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# --- OTA ---
+# Dual-OTA partitions (see partitions.csv) + rollback, as the Pro. M0 has no update path; rollback is in the bootloader
+# now so the OTA that comes later finds it there (OTA never writes the bootloader).
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
+
+# --- FreeRTOS ---
+CONFIG_FREERTOS_HZ=1000
+
+# --- CPU ---
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_400=y
+
+# --- Main task stack ---
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
+
+# --- Log level ---
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+# SILENT keeps the abort (a failed invariant still stops) and drops the file/line strings and the formatting.
+CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y
+
+# --- PSRAM (hex SPI at 200 MHz, executing in place) ---
+# 200 MHz is IDF 5.5.4's default for the P4; it is stated so a changed default cannot move it. CONFIG_SPIRAM_SPEED,
+# and the instruction and rodata moves to PSRAM, have no menu entry: the speed choice and XIP_FROM_PSRAM set them.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_HEX=y
+CONFIG_SPIRAM_SPEED_200M=y
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+# Only allocations of 1 KiB or less stay in internal RAM, and 32 KiB of it is held back from the
+# PSRAM-first allocator so an interrupt path always has somewhere to allocate from.
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
+# Keep the scenes in PSRAM, leaving internal RAM for the strips and the stacks.
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+
+# --- MIPI-DSI ---
+# The panel is fed by DMA from PSRAM, so the DSI interrupt must not be parked behind a cache miss on the
+# very memory it is servicing: its handler is pinned in IRAM and its object in internal RAM.
+CONFIG_LCD_DSI_ISR_HANDLER_IN_IRAM=y
+CONFIG_LCD_DSI_OBJ_FORCE_INTERNAL=y
+
+# --- Touch ---
+# Observe every contact the GT9271 reports (through the GT911 driver); extra fingers must cancel, never be truncated.
+CONFIG_ESP_LCD_TOUCH_MAX_POINTS=5
+
+# The console (boot log, panic, heartbeat) is UART0, the CH343 behind the USB-C; M0 has no cable.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+
+# A wedged task reboots instead of freezing, with the reset reason in the next boot's log. 10 s, so a full redraw is
+# never mistaken for a hang.
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
+
+# --- Crashes must be diagnosable and must reboot ---
+# OCDAWARE makes the panic handler HALT instead of rebooting whenever the JTAG block looks attached. Off: a panic
+# always prints and reboots.
+CONFIG_ESP_DEBUG_OCDAWARE=n
+CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y
+CONFIG_ESP_SYSTEM_PANIC_REBOOT_DELAY_SECONDS=0
+# The frame-pointer unwinder: a panic prints a whole backtrace, not only the faulting frame.
+CONFIG_ESP_SYSTEM_USE_FRAME_POINTER=y
+# Both watchdogs are the IDF defaults, stated so a changed default cannot switch them off.
+CONFIG_ESP_INT_WDT=y
+CONFIG_ESP_INT_WDT_TIMEOUT_MS=300
+CONFIG_ESP_INT_WDT_CHECK_CPU1=y
+CONFIG_ESP_TASK_WDT_EN=y
+CONFIG_ESP_TASK_WDT_INIT=y
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=y
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=y

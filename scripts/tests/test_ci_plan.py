@@ -173,6 +173,34 @@ def store_checks_files(root):
     return tracked, read
 
 
+def max_build_reads(root):
+    """The Pro's files Harness Max's builds read: each path in the Pro its main/CMakeLists.txt and test scripts name,
+    and each file a quoted #include reaches through the folders named in the same command (CMakeLists.txt is one; a
+    script, one per line). A quoted path in CMakeLists.txt is in the Max's main/."""
+    pro, fw = (root / "devices/harness-pro/firmware").resolve(), (root / "devices/harness-max/firmware").resolve()
+    commands = [((fw / "main/CMakeLists.txt").read_text(), {"${PRO_MAIN}": pro / "main", "${PRO_FW}": pro, '"': fw / "main"})]
+    for script in ("test/run.sh", "test/golden.sh"):
+        lines = (fw / script).read_text().replace("\\\n", " ").splitlines()
+        commands += [(line, {"$pro": pro, "$fw": fw, "$here": fw / "test"}) for line in lines]
+    read = set()
+    for text, bases in commands:
+        named = [(bases[base] / path).resolve()
+                 for base, path in re.findall(rf"({'|'.join(map(re.escape, bases))})/?([\w./-]+)", text)]
+        folders = [path for path in dict.fromkeys(named) if path.is_dir()]
+        todo, seen = [path for path in named if path.is_file()], set()
+        while todo:
+            source = todo.pop()
+            if source in seen:
+                continue
+            seen.add(source)
+            if pro in source.parents:
+                read.add(source.relative_to(root.resolve()).as_posix())
+            if source.suffix in (".c", ".h", ".inc"):
+                for name in re.findall(r'(?m)^\s*#\s*include\s+"([^"]+)"', source.read_text()):
+                    todo += [folder / name for folder in (source.parent, *folders) if (folder / name).is_file()]
+    return read
+
+
 class SelectionTests(unittest.TestCase):
     def test_backend_changes_run_the_integration_shards_and_nothing_else_does(self):
         # Task #2459: the Super Tab integration suite runs in PR CI for backend changes only.
@@ -257,6 +285,60 @@ class SelectionTests(unittest.TestCase):
         }.items():
             with self.subTest(path=path):
                 self.assertEqual(planner.owners(path), expected)
+
+    def test_harness_max_runs_its_own_jobs_on_its_own_paths_and_on_the_pro_files_it_compiles(self):
+        # Max compiles Pro files where they are: a PR that changes one runs Max's jobs too (PR_READS), any other Pro
+        # change runs none of them. A Max PR updated from main reruns them after any Pro change there (DEPENDS).
+        self.assertEqual(planner.JOBS["max"], {"max-host-checks", "max-firmware-build", "max-golden"})
+        self.assertEqual(planner.MANUAL["max"], {"max"})
+        # Max owns only its own folder: the Pro's stays the Pro's.
+        for path, expected in {"devices/harness-max/firmware/main/app/max_m0.c": {"firmware", "max"},
+                               "devices/harness-max-other/x.c": {"firmware"},
+                               "devices/harness-pro/firmware/main/app/pro_app.c": {"firmware", "pro"}}.items():
+            with self.subTest(path=path):
+                self.assertEqual(planner.owners(path), expected)
+        # (cross-read-scan: any change to a component's own file runs it, as on main.)
+        scan = {"cross-read-scan"}
+        self.assertEqual(planner.select(["devices/harness-max/firmware/main/app/max_m0.c"])[0], {"firmware", "max"} | scan)
+        self.assertEqual(planner.select(["devices/harness-pro/firmware/main/cable/pro_cable.c"])[0], {"firmware", "pro"} | scan)
+        self.assertEqual(planner.select(["devices/harness-pro/firmware/main/app/pro_app.c"])[0], {"firmware", "pro"} | scan)
+        self.assertEqual(planner.select(["devices/harness-pro/firmware/main/display/terminal.c"])[0],
+                         {"firmware", "pro", "max"} | scan)
+        self.assertEqual(planner.select(["devices/harness-device/firmware/main/main.c"])[0], {"firmware"} | scan)
+        # A Pro change on main is an input of Max's result, so Update branch does not reuse it.
+        self.assertTrue(planner.reads("max", "devices/harness-pro/firmware/main/display/terminal.h"))
+        self.assertFalse(planner.reads("pro", "devices/harness-max/firmware/main/app/max_m0.c"))
+
+    def test_every_pro_file_the_max_builds_read_selects_max(self):
+        # A Pro file the Max starts to compile or include must run Max's jobs on a Pro-only PR, or a Pro change breaks
+        # the Max build unseen until the next Max PR.
+        full_checkout(self, "devices/harness-max/firmware", "devices/harness-pro/firmware")
+        read = max_build_reads(REPOSITORY)
+        for path in ("devices/harness-pro/firmware/main/display/terminal.h", "devices/harness-pro/firmware/main/pod/pod_mem.h",
+                     "devices/harness-pro/firmware/scripts/gen_fonts.py", "devices/harness-pro/firmware/test/host_esp/esp_log.h"):
+            self.assertIn(path, read)
+        self.assertNotIn("devices/harness-pro/firmware/main/app/pro_app.c", read)
+        for path in sorted(read):
+            with self.subTest(path=path):
+                self.assertIn("max", planner.select([path])[0])
+
+    def test_harness_max_adds_jobs_of_its_own_and_leaves_the_dial_and_pro_jobs_as_they_were(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
+        jobs = dict(re.findall(r"(?m)^  ([\w-]+):\n((?:(?:    .*)?\n)+)", workflow))
+        # A Max failure never fails a Dial or Pro job: none of them builds, tests or even names Max.
+        for job in ("firmware-checks", "pro-firmware-build", "pro-golden"):
+            with self.subTest(job=job):
+                self.assertNotIn("harness-max", jobs[job])
+                self.assertNotIn("max", re.findall(r"needs\.plan\.outputs\.(\w+)", jobs[job]))
+        # Max's host contracts run in its own job, set up as the firmware host job is; its image must fit ota_0, and its
+        # golden is checked on macOS arm64, where it is recorded, as the Pro's.
+        for job, texts in {"max-host-checks": ("needs.plan.outputs.max == 'true'", "clang-18", "pillow==12.1.1",
+                                               "bash devices/harness-max/firmware/test/run.sh"),
+                           "max-firmware-build": ("harness_max.bin", "ota_0"),
+                           "max-golden": ("macos-15", "bash test/golden.sh --check")}.items():
+            for text in texts:
+                with self.subTest(job=job, text=text):
+                    self.assertIn(text, jobs.get(job, ""))
 
     def test_the_device_app_runs_its_own_suite_and_its_end_to_end_suites(self):
         for path, expected in {
@@ -1798,6 +1880,51 @@ class ReuseFixture(unittest.TestCase):
 
 
 
+class HarnessMaxPlanTests(ReuseFixture):
+    """Harness Max's jobs are required by a PR that changes Max or a Pro file it compiles, and by no other: the other Pro
+    and Dial PRs flow as on main."""
+
+    MAX_JOBS = {"max-host-checks", "max-firmware-build", "max-golden"}
+
+    def test_a_pro_change_the_max_does_not_compile_requires_no_max_job(self):
+        head = self.branch(self.base, ["devices/harness-pro/firmware/main/cable/pro_cable.c"], "pro-only")
+        plan = self.plan(head, self.base)
+        self.assertEqual(plan["suites"], ["cross-read-scan", "firmware", "pro"])
+        self.assertEqual(plan["required_jobs"],
+                         sorted({"process-checks", "firmware-checks", "cross-read-scan"} | planner.JOBS["pro"]))
+        self.assertFalse(self.MAX_JOBS & set(plan["required_jobs"]))
+
+    def test_a_pro_change_the_max_compiles_requires_the_max_jobs(self):
+        head = self.branch(self.base, ["devices/harness-pro/firmware/main/display/terminal.c"], "pro-compositor")
+        plan = self.plan(head, self.base)
+        self.assertEqual(plan["suites"], ["cross-read-scan", "firmware", "max", "pro"])
+        self.assertEqual(plan["required_jobs"], sorted({"process-checks", "firmware-checks", "cross-read-scan"}
+                                                       | planner.JOBS["pro"] | self.MAX_JOBS))
+
+    def test_a_dial_only_change_requires_no_max_job(self):
+        head = self.branch(self.base, ["devices/harness-device/firmware/main/main.c"], "dial-only")
+        plan = self.plan(head, self.base)
+        self.assertEqual(plan["required_jobs"], ["cross-read-scan", "firmware-checks", "process-checks"])
+
+    def test_a_max_change_requires_the_max_jobs(self):
+        for paths in (["devices/harness-max/firmware/main/app/max_m0.c"],
+                      ["devices/harness-max/firmware/main/app/max_m0.c", "devices/harness-pro/firmware/main/app/pro_app.c"]):
+            with self.subTest(paths=paths):
+                head = self.branch(self.base, paths, "max-" + str(len(paths)))
+                plan = self.plan(head, self.base)
+                self.assertIn("max", plan["suites"])
+                self.assertLessEqual(self.MAX_JOBS, set(plan["required_jobs"]))
+                self.assertIn("firmware-checks", plan["required_jobs"])
+
+    def test_a_max_result_is_not_reused_over_a_pro_change_on_main(self):
+        # A Max PR updated from main after a Pro change landed there: the Pro files the Max builds moved, so Max runs again.
+        _, main, head = self.scenario(["devices/harness-max/firmware/main/app/max_m0.c"],
+                                      ["devices/harness-pro/firmware/main/display/terminal.c"])
+        plan = self.plan(head, main)
+        self.assertNotIn("max", plan["reused"])
+        self.assertLessEqual(self.MAX_JOBS, set(plan["required_jobs"]))
+
+
 class ReuseTests(ReuseFixture):
     """Reuse what main's new commits left untouched; rerun everything on any doubt."""
 
@@ -2511,6 +2638,7 @@ class CrossReadTests(unittest.TestCase):
 class FullCheckoutTests(unittest.TestCase):
     """The tests ci.yml's cross-read-scan job runs on a full checkout, with CROSS_READ_SCAN_REQUIRED=1."""
     NAMES = ("SelectionTests.test_every_desktop_file_the_phone_tests_read_selects_mobile",
+             "SelectionTests.test_every_pro_file_the_max_builds_read_selects_max",
              "SelectionTests.test_the_dial_host_files_are_the_ones_cli_e2e_leaves_out",
              "SelectionTests.test_the_orca_e2e_files_are_every_linux_one_through_the_stand_in",
              "SelectionTests.test_the_hook_wait_e2e_file_and_what_it_covers_are_in_the_checkout",
