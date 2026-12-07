@@ -10,14 +10,12 @@ whatever is on screen.
 **Architecture:** All of it is in the devices process. `Notices` (`cli/src/cable/notices.ts`) stops reading presence and
 loses the quiet hold and its rouse; a second card of an agent takes that agent's place on a dial that holds one
 question an agent, asked under its own question id, which both firmwares ring; the summary rule in
-`services/devices.ts` lets a failed turn past the on-screen check. Asks already ring with no presence rule (Task 3 pins
-that).
+`services/devices.ts` lets a failed turn past the on-screen check, and a failed turn in Clarify's turn rings as an
+alert. Asks already ring with no presence rule (Task 3 pins that).
 
 **Tech Stack:** TypeScript (Node 24), vitest, the e2e harness (`cli/e2e/harness/`).
 
-**Spec:** `docs/plans/2026-12-07-dial-notice-always-rings-design.md`, widened by Ken's decision of 2026-12-07 (in the
-devcrew brief): cases 1-3 always ring with no presence, on-screen or Needs-you exception. Where the design's Change 1
-still says a card behind a waiting card is silent, the decision wins (the orchestrator updates the design).
+**Spec:** `docs/plans/2026-12-07-dial-notice-always-rings-design.md`, with its "Decided cases (2026-12-07)".
 
 ## Global Constraints
 
@@ -63,10 +61,12 @@ still says a card behind a waiting card is silent, the decision wins (the orches
 | `cli/src/cable/dialUsage.ts`, `dialUsage.spec.ts` | 1 | `noticeShown`, `noticeRoused` out |
 | `cli/e2e/dialUsage.e2e.ts` | 1 | the person-there notices ring; counts without present and roused |
 | `cli/AGENTS.md` (devices row, line 81) | 1, 2 | the quiet-card sentence out; the face is the newest card |
-| `docs/product-measurement.md` (lines 155-156) | 1 | the two names end with this CLI |
-| `devices/harness-pro/docs/cable.md` (lines 88-89) | 1 | the needs frame's `ring`/`take` lose the quiet-card clause |
+| `docs/product-measurement.md` (lines 155-159) | 1, 4 | 1: the two names end with this CLI. 4: no "held quiet" or "queued behind" card |
+| `devices/harness-pro/docs/cable.md` | 1, 3 | 1 (lines 88-89): `ring`/`take` lose the quiet-card clause. 3 (line 165): Clarify's failed end |
+| `docs/cli.md` (line 33, `harness device notify`) | 4 | no quiet card; the newest card is the face and rings |
 
 Tasks 1, 2 and 3 all touch `devices.ts` and `devices.spec.ts`, so they run one after another; only 2 depends on 1.
+Task 4 shares `product-measurement.md` with Task 1, so it runs after it.
 
 ---
 
@@ -176,8 +176,6 @@ Expected: PASS, no type errors.
 
 ### Task 2: A second card of an agent takes its place and rings
 
-**Waits on the orchestrator's choice** (open question 1), written for option (a), the recommendation.
-
 **Effort:** high. **Depends on:** Task 1. **Case:** 1 (second card).
 
 **Files:**
@@ -256,6 +254,8 @@ Expected: FAIL (the second card is held behind the first, `rang: false`).
 - `cli/AGENTS.md` devices row: "the dial showing one an agent, its oldest waiting card else its other, with its place"
   becomes "the dial showing one an agent, its newest card, rung as it comes, with its place"; drop "counted for its
   agent's own limits and not the computer's 20 an hour" wherever Task 1 left it.
+- The PR body names the known case (spec, Decided cases): an outside agent's ask does not reach a dial held on the
+  Harness tab (`heldOnTab` stays).
 
 - [ ] **Step 5: Run the tests**
 
@@ -268,13 +268,15 @@ Expected: PASS.
 
 ---
 
-### Task 3: A failed turn rings on screen; asks are pinned
+### Task 3: A failed turn rings on screen and in Clarify's turn; asks are pinned
 
-**Effort:** medium. **Depends on:** none (shares `devices.ts` and `devices.spec.ts` with Tasks 1 and 2, so it runs
-before or after them). **Cases:** 3, and 2 (no code change: a pin).
+**Effort:** high. **Depends on:** none (shares `devices.ts` and `devices.spec.ts` with Tasks 1 and 2, and Pro
+`cable.md` with Task 1, so it runs before or after them). **Cases:** 3, and 2 (no code change: a pin).
 
 **Files:**
-- Modify: `cli/src/services/devices.ts` (the `summary` branch of `dispatch`, line 1949)
+- Modify: `cli/src/services/devices.ts` (the `summary` branch of `dispatch`, lines 1949 and 1957; its `error` branch,
+  1991-1996; the `dispatch` doc comment, 1898)
+- Modify docs: `devices/harness-pro/docs/cable.md` (line 165, "The quiet turn")
 - Test: `cli/src/services/devices.spec.ts`
 
 - [ ] **Step 1: Write the failing test**
@@ -294,6 +296,16 @@ it('a failed turn rings with the person there and its tile on screen; a sub-agen
 })
 ```
 
+In `describe('its end')` of Clarify's turn (~13906, helpers `onThree`, `clarified`, `opens`, `hook`, `ENDED`), replace
+`that failed is a row in the drawer, and no ring (Notifications %s)` (~13983) with
+`that failed rings as an alert (Notifications %s)`: after `clarified(all)` and `opens(hook('turn-error'))(all)`,
+`advance(2_000)`: the `ENDED` calls are `[['turnError', [ID, '']]]` (no `turnDone`, no `list` `summary`), each dial has
+one `turn.error` frame, the notify log lines are `['[cable] notify · alert · rule:failed · turn.error · 0ms']`,
+`seen.host.newsKept!(ID)` is still `true`; the next turn's failure still rings. Add beside it `a failed summary in it
+rings, not silent`: after `clarified(all)`, `all.port.card({ type: 'commander_event', agentId: ID, payload: { kind:
+'summary', text: 'done', recap: 'The build broke.', failed: true } })`: its tier is not `silent` and no log line has
+`rule:clarify`. The ordinary end's cases (`is silent, its answer on its tile`) stay as they are.
+
 Pins for case 2, green before and after, in the describe with `question()`, `asked()` and `processing()` (~11280), on a
 dial that does not say `needs`: `a pane question rings with its tile on screen and its turn just begun`
 (`port.card(processing())`, `port.desk(['h1'], true)`, `port.card(question())`: `calls('question')` is
@@ -302,8 +314,9 @@ dial that does not say `needs`: `a pane question rings with its tile on screen a
 
 - [ ] **Step 2: Run it to see it fail**
 
-Run: `cd cli && npx vitest run src/services/devices.spec.ts -t "failed turn rings with the person there"`
-Expected: FAIL, the second tier is `silent` (`rule:onScreen`).
+Run: `cd cli && npx vitest run src/services/devices.spec.ts -t "failed turn rings with the person there|that failed rings as an alert|failed summary in it"`
+Expected: FAIL: the on-screen tier is `silent` (`rule:onScreen`); Clarify's failure is `turnDone` and a `list`
+`summary` (`rule:clarify`), its failed summary `silent`.
 
 - [ ] **Step 3: Commit the red**
 
@@ -311,8 +324,14 @@ Expected: FAIL, the second tier is `silent` (`rule:onScreen`).
 
 - [ ] **Step 4: Implement**
 
-Line 1949: `if (event.subagent || (onScreen && event.failed !== true))`, the noted rule unchanged; the comment above it
-says a failed turn of the agent itself rings on screen too (Ken, 2026-12-07) and a sub-agent's stays silent.
+- Line 1949: `if (event.subagent || (onScreen && event.failed !== true))`, the noted rule unchanged; the comment above
+  it says a failed turn of the agent itself rings on screen too (Ken, 2026-12-07) and a sub-agent's stays silent.
+- Line 1957: `if (clarified && event.failed !== true)`.
+- Lines 1991-1996: the `if (clarified)` branch goes, so a failed turn in Clarify's turn takes the `rule:failed` alert.
+  `clarified` then only silences the ordinary end; the `dispatch` doc comment (1898) says so: Clarify's turn rings
+  nothing but a failure.
+- Pro `cable.md` line 165: "failed, `turn.done` and a `list` one, no `turn.error`" becomes "failed, `turn.error`, as
+  any failed turn". The wait's row without `ring` (line 166) stays: Clarify's ask stays silent.
 
 - [ ] **Step 5: Run the tests**
 
@@ -321,7 +340,30 @@ Expected: PASS.
 
 - [ ] **Step 6: Commit the code**
 
-`git commit -m "Dial: a failed turn rings on screen"` with `devices.ts`.
+`git commit -m "Dial: a failed turn rings on screen and in Clarify's turn"` with `devices.ts` and Pro `cable.md`.
+
+---
+
+### Task 4: The notify docs say every card rings
+
+**Effort:** medium. **Depends on:** none (shares `docs/product-measurement.md` with Task 1, so it runs after it). Docs
+only: no failing test, one commit.
+
+**Files:**
+- Modify: `docs/cli.md` (line 33), `docs/product-measurement.md` (lines 156-159)
+
+- [ ] **Step 1: Edit**
+
+- `docs/cli.md`, the `harness device notify` row: "The dial shows one an agent, its oldest waiting card else its other"
+  becomes "its newest card"; a newer card rings and takes the dial, and the one it covered comes back as a row with no
+  sound when it goes. Remove from "When the person is already with that agent" through "the turn's end makes no second
+  sound."
+- `docs/product-measurement.md`: line 156 loses "held quiet or queued behind another too"; lines 158-159 lose "held
+  quiet" and "not held quiet", keeping what still holds for CLIs before this one only where the row already says so.
+
+- [ ] **Step 2: Commit**
+
+`git commit -m "Docs: every notify card rings"` with the two files.
 
 ---
 
@@ -351,19 +393,19 @@ All on the developer's Mac in this worktree, or on GitHub's runners; nothing aga
    Isolated the same way (check 3).
 6. **Ken's own ear, after release, not a gate:** his dial with Sound on, an agent he is with: a card, a second card, a
    permission ask and a failed turn each ring. A round dial on the published firmware 0.0.94 still stays quiet for the
-   agent on its face (open question 5).
+   agent on its face (spec, Decided cases).
+7. **The Pro's checks, on PR CI:** Tasks 1 and 3 change `devices/harness-pro/docs/cable.md`, which brings in the `pro`
+   subcomponent's checks (`scripts/ci-plan.py` `SUBCOMPONENTS`); Max's run only if PR CI selects them for that file.
 
 Proposal, not part of this plan: `scripts/ci-plan.py` could select `deviceNotify.e2e.ts` and `dialNeeds.e2e.ts` when
 `cli/src/cable/notices.ts` or `needs.ts` changes, as it does for `hookWait.e2e.ts`.
 
-## Open questions
+## Decisions (2026-12-07)
 
-1. Second card on a dial that holds one question an agent: (a) the newest card takes the face and is asked (this plan),
-   (b)/(c) the first stays the face with its `(1/m)` and is asked again under a new id so the dial rings.
-2. Under (a): does a plain or proceeding card behind a waiting card also take the face and ring?
-3. Clarify's quiet turn: its asks are held rows with no ring and its failed end a `list` row with no `turn.error`. Keep?
-4. While a Harness window is open and the dial holds its tab, outside agents' asks and failed turns are not told to the
-   dial at all (`heldOnTab`). Keep?
-5. The published round dial 0.0.94 does not ring a question or `turn.error` for the agent on its face; main's firmware
-   does. When is a round firmware published?
-6. The Pro's firmware does not ring `turn.error` while its lit glass shows that agent. Change the Pro firmware too?
+1. A second card takes its agent's face and is asked under its own id; the older one's question closes and comes back
+   held, silent, when the newer goes. A plain or proceeding card after a waiting one does the same (Task 2).
+2. Clarify's ask stays silent; a failed turn in Clarify's turn rings as an alert (Task 3).
+3. `heldOnTab` stays. The PR body names the known case: an outside agent's ask does not reach a dial held on the
+   Harness tab.
+4. Firmware is out of this PR, and the PR body names it: the round dial's published 0.0.94 does not ring a question or
+   `turn.error` for the agent on its face; the Pro's `looking` silences them while its glass shows that agent.
