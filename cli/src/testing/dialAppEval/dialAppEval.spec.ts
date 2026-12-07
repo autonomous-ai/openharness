@@ -150,7 +150,7 @@ vi.mock('../../devices/orcaHomes.js', async (real) => ({
   orcaHomesDeps: () => ({ run: async () => ({ code: null, stdout: '', timedOut: false }), onPath: () => null, exists: () => false, platform: 'linux', uid: 1 }),
 }))
 
-const { startDevices } = await import('../../services/devices.js')
+const { ORCA_CAME_MS, startDevices } = await import('../../services/devices.js')
 const { learnApps } = await import('../../cable/hosts/scannedApp.js')
 const { ensureTmuxOnPath } = await import('../../lib/tmuxOnPath.js')
 const { ttyAtime } = await import('../../cable/hosts/herdrOuter.js')
@@ -499,9 +499,6 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
     expect(reads(at('plain') + 1_000)).toBe(0)
   })
 
-  /** devices.ts ORCA_CAME_MS: an agent new to Orca's ring reads Orca's tabs once more this long after it came, in one read
-   *  shared with every agent that comes while it waits, for the title Claude Code gives its tab once it has the prompt. */
-  const ORCA_CAME_MS = 10_000
   /** `agents` in a worktree each, started a second apart, then `after`. */
   const ringOf = (id: string, title: string, agents: string[], after: Step[]): Scenario => {
     const worktreeOf = (key: string): string => key.replace('k', 'w')

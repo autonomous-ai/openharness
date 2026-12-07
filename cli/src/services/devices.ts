@@ -302,8 +302,8 @@ const ORCA_TITLES_MS = 30_000
 /** A new agent in an Orca terminal reads Orca's tabs once more this long after it came, in one read with the agents that
  *  come while it waits: Claude Code titles its tab only once it has the prompt, and the read its coming asked held back
  *  its first turn's, so a Pro showed an agent working its first, minutes-long turn as "Claude Code" (2026-12-07, Diego's
- *  photo). */
-const ORCA_CAME_MS = 10_000
+ *  photo). The dial eval bounds Orca's reads by it. */
+export const ORCA_CAME_MS = 10_000
 
 // The agents outside a pane: how often their processes are checked, the turns no hook moves are looked at, and, while a dial
 // is attached, the open sessions are scanned (docs/specs/2026-11-13-device-without-the-app.md, "ObservedSource").
