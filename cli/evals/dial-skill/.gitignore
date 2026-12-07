@@ -93,3 +93,15 @@ flow-codex-needs/*/private.jsonl
 climb-ledger.jsonl
 climb.lock
 audit/private.jsonl
+flow-climb/report.html
+flow-climb/state.json
+flow-climb/trajectory/
+flow-climb/**/progress.txt
+flow-climb/*/private.jsonl
+flow-climb/val/
+flow-codex-climb/report.html
+flow-codex-climb/state.json
+flow-codex-climb/trajectory/
+flow-codex-climb/**/progress.txt
+flow-codex-climb/*/private.jsonl
+flow-codex-climb/val/
