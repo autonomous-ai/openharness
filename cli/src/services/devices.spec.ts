@@ -10173,6 +10173,21 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       await rings(listener, HARNESS)
     })
 
+    // The newest card takes its agent's place on the dial, under its own id, and rings: the one it covers is closed there
+    // (docs/plans/2026-12-07-dial-notice-always-rings-design.md, Decided cases).
+    it('a second waiting notice of an agent whose first still waits is asked on the dial, and the first one\'s question closes', async () => {
+      const { port, listener } = devices({ now: () => Date.now() })
+      port.observed(hook('turn-start'))
+      expect(listener.notice({ text: ASK, engine: 'claude', sessionId: 'sess-1' })).toEqual(SHOWN)
+      await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
+      expect(listener.notice({ text: 'Waiting · Merge it now?', engine: 'claude', sessionId: 'sess-1' })).toEqual(SHOWN)
+      await eventually(() => expect(shownAsks()).toHaveLength(2))
+      const [[firstAgent, first], [secondAgent, second]] = shownAsks()
+      expect([firstAgent, secondAgent]).toEqual([ID, ID])
+      expect(second).not.toBe(first)
+      await eventually(() => expect(calls('questionClose')).toEqual([[ID, first]]))
+    })
+
     // From the Pro's own frame: its cable session and the devices' host say what it shows, never the test
     // (docs/plans/2026-11-30-pro-app-swipe-design.md §2). The agent before is in a plain iTerm2 tab, and the one swiped to
     // in tmux in another: a tap on it reads its client first, so a later tap can supersede its open.
