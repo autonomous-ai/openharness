@@ -456,8 +456,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     failedLast.set(agentId, { text: noticeSummary(text), opened: false })
     if (failedLast.size > FAILED_KEPT) failedLast.delete(failedLast.keys().next().value!)
   }
-  /** The person looked at the agent, in a window or by a tap on a dial, or it was deleted: its failure is told. Needs you
-   *  still keeps it. */
+  /** The person looked at the agent, in a window or by a tap on a dial, or it was deleted or left its list: its failure is
+   *  told. Needs you still keeps it. */
   const failureOpened = (agentId: string): void => {
     const failure = failedLast.get(agentId)
     if (failure) failure.opened = true
@@ -2486,6 +2486,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       told.delete(id)
       prompted.delete(id)
       endNotice(id)
+      // Gone as a deleted agent is: its failure's row on the round dial's drawer has nothing left to open.
+      failureOpened(id)
     }
     for (const entry of entries) {
       const { agent } = entry
