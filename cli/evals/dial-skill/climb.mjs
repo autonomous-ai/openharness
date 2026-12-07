@@ -89,6 +89,11 @@ async function run(args) {
   } catch (error) {
     refuse(`${flow}: ${error.message}`);
   }
+  // A stopped climb runs nothing, so it takes no lock: its reason is printed while another climb runs too.
+  if (state.climb.stopped) {
+    console.log(`${flow}: the climb stopped: ${state.climb.stopped.why}`);
+    process.exit(0);
+  }
   const engine = state.engine === 'codex' ? 'codex' : 'claude';
   let codex = null;
   if (engine === 'codex') {

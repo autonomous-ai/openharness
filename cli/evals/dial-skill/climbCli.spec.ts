@@ -1,7 +1,7 @@
 /** `climb.mjs run`: what it refuses, and a stopped climb, each before any pass. It runs as a copy in a temp git repo,
  *  beside the kit's own lib and modules, so the lock and the ledger it takes are that repo's, never a real climb's. */
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
