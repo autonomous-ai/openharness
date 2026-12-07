@@ -83,7 +83,10 @@ export function pendingOf(results: Row[], errors: Row[], ids: readonly string[],
   })
 }
 
-const numberOf = (variant: string) => (variant === 'baseline' ? 0 : Number(variant.slice(1)))
+/** A variant's number: `baseline` is 0 and `v12` is 12. */
+export function numberOf(variant: string): number {
+  return variant === 'baseline' ? 0 : Number(variant.slice(1))
+}
 
 /** The variants the runner and the summary read, in number order: `v10` after `v9`. */
 export function variantsOf(flowDir: string): string[] {
