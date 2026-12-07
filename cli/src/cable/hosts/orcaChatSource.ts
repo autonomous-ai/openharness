@@ -22,8 +22,6 @@
  *
  * A log line says only fixed words and counts: Orca's lists name people's folders, chats and their words.
  */
-import { maskSecrets } from '../../lib/secretMask.js'
-import { maskCut } from '../../lib/secretMaskCut.js'
 import { absoluteFolder } from '../../lib/sessionSearch/externals/support.js'
 import { cutAnswer, observedAgentId, type PaneName } from './observed.js'
 import { observedTitle } from './observedTitle.js'
@@ -118,19 +116,21 @@ function folderOf(worktreeId: string, platform: NodeJS.Platform | undefined): st
   return folder !== null && folder.length <= MAX_PATH ? folder : undefined
 }
 
-/** A preview ending in a sentence end, with any closing quote or bracket, was not cut by Orca. */
-const SENTENCE_END = /[.!?]["')\]”’]*$/
+/** The end of a preview that may be part of a key Orca's cut ended inside: 16 or more of a key's characters, letters and
+ *  digits both. A word, a number, a URL's path or a sentence end (`.`, `。`) is none, so it stays whole. */
+const KEY_RUN = /[\w-]{16,}$/
 
-/** Orca's preview of the last answer as a card keeps it: on one line, its keys masked, cut as a hooked agent's
- *  (observed.ts cutAnswer). Orca cuts its preview itself, maybe mid-key past what any shape matches: a preview ending in
- *  neither white space nor a sentence end (Orca's own `…` is its cut, not one) drops the run at that cut. */
+/** Orca's preview of the last answer as a card keeps it: on one line, masked and cut as a hooked agent's (observed.ts
+ *  cutAnswer). Orca cuts its preview itself, maybe mid-key past what any shape matches: a preview ending in Orca's `…`,
+ *  or in what may be part of a key with no white space after it, drops the run at that cut. */
 function answerOf(text: unknown): string | undefined {
   if (typeof text !== 'string') return undefined
   const words = text.replace(/[\s\p{Cc}]+/gu, ' ').trim()
-  const cut = !/\s$/.test(text) && !SENTENCE_END.test(words)
-  const masked = (cut ? maskCut(words, { tail: true }) : maskSecrets(words)).text
-  // A preview that was one run cut mid-key leaves nothing, or Orca's `…` alone: no answer.
-  return masked === '' || masked === '…' ? undefined : cutAnswer(masked)
+  const run = /\s$/.test(text) ? undefined : KEY_RUN.exec(words)?.[0]
+  const cut = words.endsWith('…') || (run !== undefined && /[A-Za-z]/.test(run) && /\d/.test(run))
+  const answer = cutAnswer(words, cut)
+  // A preview that was one run cut mid-key leaves `…` alone: no answer.
+  return answer === '' || answer === '…' ? undefined : answer
 }
 
 /** One row of Orca's list, or none: it is outside text, and a newer Orca may print rows this one does not know. A
