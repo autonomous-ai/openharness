@@ -97,6 +97,10 @@ process.env.HARNESS_HOOK_ROUTES_DIR = join(process.env.ADAPTER_DATA_DIR, 'hook-r
 // holds today (a published catalog turned a fixture registry of two into the live shelf of 23).
 // Loopback port 9 refuses at once, so the live catalog falls back to the registry each test stubs.
 process.env.HARNESS_STORE_CATALOG_URL ??= 'http://127.0.0.1:9/catalog.json'
+// Every spec that greets a dial asks for firmware: from the release server it fetched the manifest and a 2.7 MB image,
+// and an offer that landed after its spec wrote into a folder being removed (devices.spec.ts, CI, 2026-12-05). Never
+// taken from outside: no unit spec may reach the release server. Specs of the offer stub the host's firmwareFor.
+process.env.CABLE_FW_MANIFEST_URL = 'http://127.0.0.1:9/firmware.json'
 // Last: everything above is in place, so `config/testIsolation.ts` may let `env.ts` load.
 process.env.HARNESS_TEST_ISOLATED = '1'
 

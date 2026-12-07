@@ -1,6 +1,7 @@
 // How the wheel's rows are composed: the local row, and the fleet's rows around it.
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
+import { CIRCLE_OTA_KEY } from './fwPush.js'
 import { DaemonCableHost, HARNESS_OPEN_WAIT_MS, cableEventFor, cableStepFor, type CableHostWiring, type RingScope } from './cableHost.js'
 import { FleetError, type FleetMachine, type MachineFleet } from './machineFleet.js'
 import type { FleetRouting } from '../services/fleet.js'
@@ -68,6 +69,17 @@ function fleetOf(machines: FleetMachine[]): MachineFleet {
 }
 
 const REMOTE: FleetMachine = { machineId: 'other', name: 'office-imac', state: 'ready', authMode: 'remote' }
+
+// Every unit spec that greets a dial runs this host's firmware lookup. It fetched the production manifest on GCS and a
+// 2.7 MB image, and the offer that came back late outlived its spec (devices.spec.ts, ENOTEMPTY on CI, 2026-12-05).
+// vitest.setup.ts points the manifest at a loopback port that refuses at once.
+it('looks for firmware on this computer alone in a unit run, never on the release server', async () => {
+  const fetched = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('no network in a unit spec'))
+  onTestFinished(() => fetched.mockRestore())
+  expect(await new DaemonCableHost(wiring()).firmwareFor('0.0.1', CIRCLE_OTA_KEY)).toBeNull()
+  expect(fetched).toHaveBeenCalled()
+  expect(fetched.mock.calls.map(([url]) => new URL(String(url)).host)).toEqual(['127.0.0.1:9'])
+})
 
 it('reads the current window selection for each recording instead of caching it with the roster', () => {
   let focused: { machineId: string; agentId: string } | undefined
