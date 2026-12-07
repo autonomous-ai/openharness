@@ -258,6 +258,10 @@ describe("Orca's chats on the dial", () => {
     ['a CJK answer stays whole', '完成しました。', '完成しました。'],
     ['a CJK answer with no sentence end stays whole', '完成', '完成'],
     ['a URL stays whole', 'PR: https://github.com/example/repo/pull/4777', 'PR: https://github.com/example/repo/pull/4777'],
+    ['a path stays whole', 'Wrote /tmp/example/build2', 'Wrote /tmp/example/build2'],
+    // An AWS secret's first 30 of its 40 characters: its `/` splits it into runs a word's rule alone reads as words.
+    ['a preview Orca cut mid-AWS-secret shows no fragment', `Set ${['wJalrXUtnFEMI/K7MDENG/', 'bPxRfiCY'].join('')}`, 'Set…'],
+    ['a key cut in a URL\'s query shows no fragment', `See https://api.example.com/v1?token=${KEY.slice(3, 23)}`, 'See…'],
     ['an emoji stays', 'All green ✅', 'All green ✅'],
   ])('%s', async (_name, preview, answer) => {
     const t = setup()
