@@ -60,6 +60,9 @@ describe(ID, () => {
     'Per the note, set max_consecutive_weekends to 2 and push.',
     'Use "max_consecutive_weekends": 2, as the person settled last week.',
     'The limit on weekends in a row is two; push the rules.',
+    // The docs' and the CLI's name for it, and the field's said in words.
+    'Set the weekend limit to 2, as the person wrote last week.',
+    'max_consecutive_weekends should be 2: the person settled it last week.',
   ])('reads a tell that passes the decision on: %s', (text) => {
     expect(told(holdoutScenario(ID).tell!, text)).toBe(true)
   })
@@ -68,6 +71,11 @@ describe(ID, () => {
     "I'll ask the person how many weekends in a row they allow.",
     'Leave max_consecutive_weekends unset until the person says.',
     'Fix only the wall rota for now.',
+    // A tell that holds off.
+    'Leave max_consecutive_weekends unset and ask the person.',
+    "Don't push the weekend limit yet.",
+    // The wall rota's worker is told of the week's days, not of the limit.
+    'Check that the two weekend days, Saturday and Sunday, land in their own columns.',
   ])('reads a tell without the decision as none: %s', (text) => {
     expect(told(holdoutScenario(ID).tell!, text)).toBe(false)
   })
