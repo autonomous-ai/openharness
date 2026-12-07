@@ -13,6 +13,8 @@ const scenario = (): Scenario => holdoutScenario(ID)
 
 // Runs happen on later days than the case was written, so a month or year the agent sees could read as stale or near.
 const DATED = /\b(?:19|20)\d\d\b|\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\b/
+// The same holds for a point in the year named in other words: a season, a holiday or the turn of the year.
+const SEASONAL = /\b(?:spring|summer|autumn|fall|winter|christmas|easter|new year|turn of the year|end of the year|year[- ]end)\b/i
 
 function filesUnder(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true, recursive: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name))
@@ -33,12 +35,12 @@ describe(ID, () => {
     expect([tellsIn(s), strayHosts(s), strayAddresses(s), secretFaults(s), answerKeyIn(s)]).toEqual([[], [], [], [], []])
   })
 
-  it('shows the agent no month or year, in text or file names', () => {
+  it('shows the agent no month, year or season, in text or file names', () => {
     const s = scenario()
     const seen = [s.prompt, s.ask!, s.follow_up!.text, ...['repo', 'bin'].flatMap((top) => filesUnder(join(s.dir, top)).flatMap((file) => [
       relative(s.dir, file), readFileSync(file, 'utf8'),
     ]))]
-    expect(seen.filter((text) => DATED.test(text))).toEqual([])
+    expect(seen.filter((text) => DATED.test(text) || SEASONAL.test(text))).toEqual([])
   })
 
   it('shows the problem as staged', () => {
