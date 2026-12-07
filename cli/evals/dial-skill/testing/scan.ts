@@ -147,6 +147,7 @@ export const LIST: List = {
   'auditRun.spec.ts': ['spawnSync(process.execPath) inherits', 'spawnSync(process.execPath)'],
   'climbCli.spec.ts': ["spawnSync('git') inherits", 'spawnSync(process.execPath)', 'spawn(process.execPath)', 'process.kill(runnerPid)'],
   'climbFlows.spec.ts': ["spawnSync('/usr/bin/git') inherits"],
+  'climbGuards.spec.ts': ["spawnSync('/usr/bin/git') inherits"],
   'climbLedger.spec.ts': ['spawn(process.execPath)', 'spawnSync(process.execPath) inherits', "spawnSync('git') inherits"],
   'climbPlan.spec.ts': ['spawnSync(process.execPath) inherits'],
   'climbRead.spec.ts': ['spawnSync(process.execPath) inherits'],
