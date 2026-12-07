@@ -182,6 +182,13 @@ describe('buildProSim builds', () => {
     expect(statSync(f.deps.cache).mode & 0o077).toBe(0)
   })
 
+  it('gives the compile 300 s and each probe 30 s', async () => {
+    const f = fake()
+    await buildProSim(f.deps)
+    const bounds = vi.mocked(f.deps.run!).mock.calls.map(([cmd, , ms]) => [cmd, ms])
+    expect(bounds).toEqual([['git', 30_000], ['python3', 30_000], ['env', 300_000]])
+  })
+
   it('builds PRO_SIM_FIRMWARE\'s folder and reports it with that folder\'s commit', async () => {
     const fw = firmware()
     const f = fake({ env: { IDF_PATH: idf(), PRO_SIM_FIRMWARE: fw } })
@@ -268,7 +275,7 @@ describe('proSimDeps', () => {
       done(null, 'out', 'err')
     })
     const deps = proSimDeps({ execFile } as unknown as Parameters<typeof proSimDeps>[0])
-    expect(await deps.run('python3', ['-c', 'import PIL'])).toEqual({ code: 0, stdout: 'out', stderr: 'err' })
+    expect(await deps.run('python3', ['-c', 'import PIL'], 1000)).toEqual({ code: 0, stdout: 'out', stderr: 'err' })
     expect(execFile).toHaveBeenCalledOnce()
     const [cmd, args, opts] = execFile.mock.calls[0]
     expect([cmd, args]).toEqual(['python3', ['-c', 'import PIL']])
@@ -280,8 +287,18 @@ describe('proSimDeps', () => {
       done: (e: Error | null, out: string, err: string) => void) => {
       done(Object.assign(new Error('failed'), { code }), '', 'why')
     }) } as unknown as Parameters<typeof proSimDeps>[0])
-    expect(await fail(3).run('cc', [])).toEqual({ code: 3, stdout: '', stderr: 'why' })
-    expect((await fail('ENOENT').run('cc', [])).code).not.toBe(0)
+    expect(await fail(3).run('cc', [], 1000)).toEqual({ code: 3, stdout: '', stderr: 'why' })
+    expect((await fail('ENOENT').run('cc', [], 1000)).code).not.toBe(0)
+  })
+
+  it('kills a command that outlives its bound, and gives it a non-zero code', async () => {
+    const execFile = vi.fn((_c: string, _a: string[], _o: object, done: (e: Error | null, out: string, err: string) => void) => {
+      // What execFile gives a command it killed at its timeout.
+      done(Object.assign(new Error('timed out'), { killed: true, signal: 'SIGKILL', code: null }), '', 'half')
+    })
+    const deps = proSimDeps({ execFile } as unknown as Parameters<typeof proSimDeps>[0])
+    expect((await deps.run('bash', ['pro_sim.sh'], 300_000)).code).not.toBe(0)
+    expect(execFile.mock.calls[0][2]).toEqual({ timeout: 300_000, killSignal: 'SIGKILL' })
   })
 
   it('gives the account\'s home from its passwd entry, not HOME', () => {
