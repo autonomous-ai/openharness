@@ -1172,6 +1172,25 @@ describe('its agent\'s leaving keeps its waiting cards', () => {
     expect(pane.state.redraws).toEqual([])
   })
 
+  // Claude Code's `/clear` or `/resume` is no exit (Ken, 2026-12-07): the conversation before it is over in its process,
+  // and what it asked is nobody's to answer, as after a new conversation in a Harness pane (newConversation).
+  it('its session cleared in its process: its cards go as cleared, on the dial or kept since it left', () => {
+    const rig = desk({ keys: KEYS })
+    say(rig, W(1))
+    say(rig, P(2))
+    say(rig, VPN, 'b')
+    clear(rig)
+    rig.notices.cleared(by('a'))
+    expect(rig.ends).toEqual([['a', cid(1), 'waiting', 'cleared'], ['a', cid(2), 'proceeding', 'cleared']])
+    expect(lines(rig)).toEqual([])
+    expect(rig.notices.rows('m')).toEqual([row(VPN, 'b')])
+    const kept = left()
+    kept.notices.cleared(by('a'))
+    expect(kept.ends).toEqual([['a', cid(1), 'waiting', 'cleared'], ['a', cid(2), 'waiting', 'cleared']])
+    expect(lines(kept)).toEqual([])
+    expect(kept.state.redraws).toEqual([])
+  })
+
   // Off the dial, they are bounded as every card is: one of the computer's twenty, the oldest dropped first.
   it('they count toward the twenty: a twenty-first card drops the oldest of them', () => {
     const rig = left()

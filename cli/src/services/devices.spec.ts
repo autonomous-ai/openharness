@@ -10002,6 +10002,48 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(listener.noticeList({ engine: 'claude', sessionId: 'sess-2' })).toEqual({ cards: [] })
       expect(calls('hold')).toEqual([])
     })
+
+    // Claude Code's `/clear` is no exit (Ken, 2026-12-07): its SessionEnd, then the next conversation's SessionStart, in the
+    // same process. What the one before asked is over, as after a new conversation in a Harness pane.
+    it.each([
+      ['/clear: its session ends, and the next starts in its process', true],
+      ['its session\'s end lost or still to come: another session starts in its process', false],
+    ])('%s: its card goes', async (_, ends) => {
+      vi.useFakeTimers()
+      const { port, listener } = devices()
+      port.observed(hook('turn-start'))
+      expect(listener.notice({ text: ASK, engine: 'claude', sessionId: 'sess-1' })).toEqual(SHOWN)
+      const [id] = ids()
+      if (ends) port.observed(hook('session-end'))
+      port.observed(hook('session-start', { sessionId: 'sess-2', transcriptPath: '/t/sess-2.jsonl' }))
+      expect(calls('questionClose')).toEqual([[ID, id]])
+      expect(drawer()).toEqual([])
+      expect(listener.noticeList({ engine: 'claude', sessionId: 'sess-1' })).toEqual({ cards: [] })
+      expect(logs).toContain('[device] notice · gone')
+      // Its leaving the list later keeps nothing.
+      await vi.advanceTimersByTimeAsync(11_000)
+      port.observed(hook('session-start'))
+      expect(listener.noticeList({ engine: 'claude', sessionId: 'sess-1' })).toEqual({ cards: [] })
+      expect(calls('hold')).toEqual([])
+    })
+
+    // An exit or a crash answers none of its asks: the next Claude Code in the same terminal is another process.
+    it.each([
+      ['an exit: its session ends with its process', true],
+      ['a crash: its process goes with no end of its session', false],
+    ])('%s, and another session starts in the same terminal: its card is kept', async (_, ends) => {
+      vi.useFakeTimers()
+      const { port, listener } = devices()
+      port.observed(hook('turn-start'))
+      expect(listener.notice({ text: ASK, engine: 'claude', sessionId: 'sess-1' })).toEqual(SHOWN)
+      if (ends) port.observed(hook('session-end'))
+      readers.ended.add(4242)
+      port.observed(hook('session-start', { sessionId: 'sess-2', transcriptPath: '/t/sess-2.jsonl', callerPid: 4243 }))
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect((await host().listAgentSnapshot()).agents.map(({ id }) => id)).not.toContain(ID)
+      expect(listener.noticeList({ engine: 'claude', sessionId: 'sess-1' })).toMatchObject({ cards: [{ line: ASK }] })
+      expect(logs).not.toContain('[device] notice · gone')
+    })
   })
 
   // It rang as it was asked: a dial that attaches holds it, with no second ring.

@@ -491,6 +491,23 @@ describe('ObservedSource removal', () => {
   })
 })
 
+// Claude Code's `/clear` or `/resume`: the next conversation starts in the same process, whether or not the end of the one
+// before it came first.
+describe('ObservedSource and the sessions a start replaced in its process', () => {
+  it('the sessions listed in its process that started before it, ended or not; none in another process', () => {
+    const { src, ev } = setup()
+    const of = (sessionId: string) => src.replacedBy(observedAgentId('claude', sessionId))
+    src.ingest(ev('session-start'))
+    src.ingest(ev('session-start', { sessionId: 'other', callerPid: 200 }))
+    src.ingest(ev('session-end'))
+    src.ingest(ev('session-start', { sessionId: 's2' }))
+    expect(of('s2')).toEqual(['s1'])
+    src.ingest(ev('turn-start', { sessionId: 's3' }))
+    expect(of('s3')).toEqual(['s1', 's2'])
+    expect([of('s1'), of('other'), of('unknown')]).toEqual([[], [], []])
+  })
+})
+
 describe('ObservedSource codex and open sessions', () => {
   it('codex working → done when its owner reads idle (3 s check)', async () => {
     const { src, clock, open, owners, working, answers, ev } = setup()
