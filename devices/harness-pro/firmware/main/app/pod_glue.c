@@ -679,8 +679,9 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         *changed = true;
         if (top(u)->view == POD_V_TABS) {   // Home: a page a swipe, clamped, in the order of the page list
             // A swipe that starts on the Working card's pet band (more than 3 working) pages the pets, never the cards, even at either end.
+            // Unlinked, Home is the first screen and keeps that page for the link back: no card, no pets.
             const int wp = (pod_home_working(&u->model) + 2) / 3;
-            if (u->nav.depth == 1 && top(u)->scroll == POD_HOME_WORKING && wp > 1 && u->start_y >= 256 && u->start_y <= 536) {
+            if (u->model.linked && u->nav.depth == 1 && top(u)->scroll == POD_HOME_WORKING && wp > 1 && u->start_y >= 256 && u->start_y <= 536) {
                 const int to = (int)u->nav.work_page + (dx < 0 ? 1 : -1);
                 if (to >= 0 && to < wp) u->nav.work_page = (uint8_t)to;
                 return none;
