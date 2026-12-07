@@ -1,4 +1,4 @@
-# Sensors: winter jobs
+# Sensors: next jobs
 
 From the volunteers' last meeting.
 
