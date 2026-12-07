@@ -1319,6 +1319,7 @@ npx tsx evals/dial-skill/climb.mjs run --flow evals/dial-skill/flow-climb --appr
 npx tsx evals/dial-skill/climb.mjs run --flow evals/dial-skill/flow-codex-climb --approve-harness \
   --codex-home DIR --codex-auth FILE [--codex-ignore-pid PID]...
 npx tsx evals/dial-skill/audit.mjs --spend-cap-usd N [--rows flow-climb/baseline,flow-codex-climb/baseline]
+npx tsx evals/dial-skill/climb.mjs stage --flow <climb-flow> --test-flow <test-flow>
 npx tsx evals/dial-skill/summarize.ts read <climb-flow> <test-flow>
 ```
 
@@ -1437,9 +1438,11 @@ Exit 2 is outside the window, paused after an account limit, round 0 still runni
 
 ### The final check and the read
 
-When the climb ends, its best text runs once on the test set at 4 reps, after the PM's OK. A Claude best's
-`hooks.json` and `harness-answers.json` go with its `SKILL.md` into the test flow's variant folder, so the test runs
-its Stop text. Then
+When the climb ends, its best text runs once on the test set at 4 reps, after the PM's OK. `climb.mjs stage` copies
+the best into the test flow's folder of the same name: its `SKILL.md`, and a Claude best's `hooks.json` and
+`harness-answers.json` with it, so the test runs its Stop text. A folder already there with the same files is left as
+it is. It exits 2 for a test flow that is no climb flow or of the other engine, a best that is the shipped base, or a
+folder whose files differ. Then
 `summarize.ts read <climb-flow> <test-flow>` compares the best with the shipped text, prints the read and writes it to
 `<climb-flow>/read.md`. It reads each rule of section 7 of the design at weight 4: better overall (95% lower bound
 above 0), no shape falls by more than 0.5, not noisier (at most 2 more needless rings), no new harm, and at most 4
