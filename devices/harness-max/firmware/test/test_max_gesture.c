@@ -40,6 +40,24 @@ static void test_tap(void)
     CHECK(tx == -1 && ty == -1);
 }
 
+// A drag that comes back near where it started is no tap: the finger left the tap's 24 px on the way.
+static void test_drag_back_is_no_tap(void)
+{
+    max_gesture_state_t t = {0};
+    int tx, ty;
+    CHECK(one(&t, 1000, 240) == MAX_GESTURE_NONE);
+    CHECK(one(&t, 900, 240) == MAX_GESTURE_NONE);
+    CHECK(one(&t, 800, 240) == MAX_GESTURE_NONE);
+    CHECK(one(&t, 990, 245) == MAX_GESTURE_NONE);
+    CHECK(lift(&t, &tx, &ty) == MAX_GESTURE_NONE);
+    CHECK(tx == -1 && ty == -1);
+
+    // The next contact starts unmoved.
+    CHECK(one(&t, 600, 300) == MAX_GESTURE_NONE);
+    CHECK(lift(&t, &tx, &ty) == MAX_GESTURE_TAP);
+    CHECK(tx == 600 && ty == 300);
+}
+
 static void test_swipe(void)
 {
     int tx, ty;
@@ -99,6 +117,7 @@ static void test_lift_with_nothing_down(void)
 int main(void)
 {
     test_tap();
+    test_drag_back_is_no_tap();
     test_swipe();
     test_swipe_starts_on_the_cells();
     test_vertical_drag();
