@@ -182,6 +182,7 @@ void max_feed_agents(max_feed_t *f, const pro_agent_row_t *rows, int n, bool mac
     pod_model_view(m, machine_view, tab_open);
     pod_model_agents_begin(m);
     int kept = 0;
+    int row_of[POD_AGENTS_MAX];   // the rows kept, in order
     bool moved = false;   // the order changed: the Overview draws it (ties), and the model's revision cannot see it
     for (int i = 0; i < n && kept < POD_AGENTS_MAX; i++) {
         const pro_agent_row_t *r = &rows[i];
@@ -190,14 +191,22 @@ void max_feed_agents(max_feed_t *f, const pro_agent_row_t *rows, int n, bool mac
         for (int k = 0; k < kept && !dup; k++) dup = !strcmp(f->order[k], r->id);
         if (dup) continue;
         if (kept >= f->order_n || strcmp(f->order[kept], r->id)) moved = true;
+        row_of[kept] = i;
         copy_cut(f->order[kept++], ID_MAX, r->id);
         // A library page before this list (or a new ring's agents, after an app change) had no agent to give its
         // status to: the sweep starts over at once rather than at the next 30 s.
         if (!held(f, r->id)) f->sweep.restart = true;
-        pod_model_agent(m, r->id, r->name && r->name[0] ? r->name : r->id, r->engine ? r->engine : "",
-                        r->machine ? r->machine : "");
-        pod_model_agent_app(m, r->id, r->host, POD_CAPS_ALL & ~r->caps_off);
     }
+    // The agents the model holds first: on a full roster a new one then takes the place of one this list does not name
+    // (pod_model.c make_room), never of one it names further on, which would come back blank.
+    for (int pass = 0; pass < 2; pass++)
+        for (int k = 0; k < kept; k++) {
+            const pro_agent_row_t *r = &rows[row_of[k]];
+            if (held(f, r->id) != (pass == 0)) continue;
+            pod_model_agent(m, r->id, r->name && r->name[0] ? r->name : r->id, r->engine ? r->engine : "",
+                            r->machine ? r->machine : "");
+            pod_model_agent_app(m, r->id, r->host, POD_CAPS_ALL & ~r->caps_off);
+        }
     pod_model_agents_end(m);
     if (moved || kept != f->order_n) m->revision++;   // max_app.c redraws when the revision moves
     f->order_n = (uint8_t)kept;

@@ -123,10 +123,14 @@ static void rebuild_tabs(pod_ui_t *u)
 pod_out_t pod_ui_roster(pod_ui_t *u, const pod_roster_row_t *rows, int n)
 {
     pod_model_agents_begin(&u->model);
-    for (int i = 0; i < n; i++) {   // the app and caps before the sync: an app's ring is the agents whose host it is
-        pod_model_agent(&u->model, rows[i].id, rows[i].name, rows[i].engine, rows[i].machine);
-        pod_model_agent_app(&u->model, rows[i].id, rows[i].host, POD_CAPS_ALL & ~rows[i].caps_off);
-    }
+    // The agents the roster holds first: on a full roster a new one then takes the place of one this list does not name
+    // (pod_model.c make_room), never of one it names further on, which would come back blank.
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < n; i++) {   // the app and caps before the sync: an app's ring is the agents whose host it is
+            if ((pod_model_find(&u->model, rows[i].id) != NULL) != (pass == 0)) continue;
+            pod_model_agent(&u->model, rows[i].id, rows[i].name, rows[i].engine, rows[i].machine);
+            pod_model_agent_app(&u->model, rows[i].id, rows[i].host, POD_CAPS_ALL & ~rows[i].caps_off);
+        }
     pod_model_agents_end(&u->model);
     rebuild_tabs(u);
     return synced(u);

@@ -120,8 +120,9 @@ static rank_t rank_of(const pod_model_t *m, const pod_agent_t *a) {
 
 // A free slot for a new agent, or -1. When full it evicts the lowest-ranked library-only agent if the newcomer
 // outranks it. An agents.* agent (newcomer == NULL) always gets in, and may also take the place of a window agent the
-// ring in progress has not re-sent: else a full ring of old window agents would keep the new ring's out. One whose
-// only source is the window goes first (agents.end drops it anyway). Outside a ring every window agent is seen.
+// ring in progress has not re-sent: else a full ring of old window agents would keep the new ring's out. A ring sends
+// the agents the roster holds before its new ones, so that is one the ring does not name. One whose only source is the
+// window goes first (agents.end drops it anyway). Outside a ring every window agent is seen.
 static int make_room(pod_model_t *m, const rank_t *newcomer) {
     if (m->agent_count < POD_AGENTS_MAX) return m->agent_count;
     int worst = -1;

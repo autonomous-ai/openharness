@@ -159,7 +159,8 @@ void pod_model_reset(pod_model_t *);
 // The random source a new turn draws its working scene from (pod_agent_t.work_alt): esp_random on the device (pro_app);
 // NULL, the default, always the first scene (the host tests and goldens: the chef).
 void pod_model_random(uint32_t (*rnd)(void));
-// Interface addition: call at agents.begin; agents_end then drops every agent not re-sent since.
+// Interface addition: call at agents.begin; agents_end then drops every agent not re-sent since. A ring sends the
+// agents the roster holds before its new ones: a new one on a full roster may take the place of one not re-sent yet.
 void pod_model_agents_begin(pod_model_t *);
 void pod_model_agent(pod_model_t *, const char *id, const char *name, const char *engine, const char *machine);
 void pod_model_agents_end(pod_model_t *);
