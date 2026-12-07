@@ -59,6 +59,7 @@ import { readSetup, writeRemoved, writeSetup } from '../devices/dialSkillFiles.j
 import type { OrcaHomes, OrcaHomesCache } from '../devices/orcaHomes.js'
 import * as orcaPluginModule from '../devices/orcaPlugin.js'
 import * as orcaPluginSetupModule from '../cable/orcaPluginSetup.js'
+import * as dialSetupModule from '../cable/dialSetup.js'
 import { harnessPath } from '../config/harnessHome.js'
 import * as vscodeExtension from '../devices/vscodeExtension.js'
 import type { VscodeEditor, VscodeExtensionDeps } from '../devices/vscodeExtension.js'
@@ -112,6 +113,8 @@ vi.mock('../devices/vscodeExtension.js', async (real) => ({ ...await real<object
 // fake.
 vi.mock('../devices/orcaPlugin.js', async (real) => ({ ...await real<object>() }))
 vi.mock('../cable/orcaPluginSetup.js', async (real) => ({ ...await real<object>() }))
+// A copy too, so a spec can read the deps the devices give their dial setup.
+vi.mock('../cable/dialSetup.js', async (real) => ({ ...await real<object>() }))
 // A copy too, so a spec can give the devices the homes Harness adopted without adopting one for the whole file: an
 // adoption stays in the module for as long as it is loaded.
 vi.mock('../lib/engineHomes.js', async (real) => ({ ...await real<object>() }))
@@ -18984,6 +18987,71 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     expect(logs.filter((line) => line.startsWith('[device] codex plugin'))).toEqual([])
     expect(readFileSync(config, 'utf8')).toBe('model = "gpt-5"\n')
     expect(existsSync(join(env.CODEX_HOME, 'plugins'))).toBe(false)
+  })
+
+  describe('the Codex turns the dial setup is told of, for the Codex plugin\'s swap under the TUIs\' managed daemon', () => {
+    /** A Codex hook from its TUI (4242), as the core hands it on, unless a spec names another caller. */
+    const hook = (event: ObservedHookEvent['event'], over: Partial<ObservedHookEvent> = {}): ObservedHookEvent => ({
+      engine: 'codex', sessionId: 'cx-1', event, cwd: '/work/api', callerPid: 4242, hostHints: {}, ...over,
+    })
+    /** The Codex turns' ages, as the dial setup the devices start asks for them. */
+    const toldTurns = () => {
+      const made = vi.spyOn(dialSetupModule, 'createDialSetup')
+      return (): Promise<readonly number[]> => made.mock.calls[0]![0].codexTurns()
+    }
+
+    it('the dial setup is told how long ago each Codex agent at work was last active, from its last hook', async () => {
+      vi.useFakeTimers()
+      const codexTurns = toldTurns()
+      const { port } = start({ faults: ['fleet'], listen: fakeListener().listen })
+      port.observed(hook('turn-start'))
+      port.observed(hook('turn-start', { engine: 'claude', sessionId: 'sess-1' }))
+      await vi.advanceTimersByTimeAsync(39 * 60_000)
+      // A compaction's SessionStart, which keeps the turn going.
+      port.observed(hook('session-start'))
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(await codexTurns()).toEqual([60_000])
+
+      port.observed(hook('needs-input'))
+      expect(await codexTurns()).toEqual([])
+    })
+
+    it('a Codex turn whose transcript was written a minute ago is a turn whose last hook is 40 minutes old', async () => {
+      vi.useFakeTimers()
+      const codexTurns = toldTurns()
+      const transcript = join(homes, 'rollout-cx-2.jsonl')
+      const { port } = start({ faults: ['fleet'], listen: fakeListener().listen })
+      port.observed(hook('turn-start', { sessionId: 'cx-2', transcriptPath: transcript }))
+      await vi.advanceTimersByTimeAsync(40 * 60_000)
+      // Its last change as the devices' stat reads it (fileStamp, made up here).
+      readers.grew.set(transcript, Date.now() - 60_000)
+      expect(await codexTurns()).toEqual([60_000])
+
+      readers.grew.delete(transcript)
+      expect(await codexTurns()).toEqual([40 * 60_000])
+    })
+
+    it('a Codex turn whose hooks the daemon runs stays a turn once its client\'s process is gone', async () => {
+      vi.useFakeTimers()
+      const codexTurns = toldTurns()
+      // The table lists the daemon (30), which runs cx-1's hooks, and not the TUI (4242) that sent cx-3's.
+      readers.listProcesses.mockResolvedValue([{ pid: 30, ppid: 1, executable: 'codex', args: 'codex app-server --listen unix:// --managed-daemon' }])
+      const { port } = start({ faults: ['fleet'], listen: fakeListener().listen })
+      port.observed(hook('turn-start', { callerPid: 30 }))
+      port.observed(hook('turn-start', { sessionId: 'cx-3' }))
+      // The look at the processes, every 30 s.
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(await codexTurns()).toEqual([30_000])
+    })
+
+    it('with the observed source off, the dial setup knows no Codex turn', async () => {
+      const switched = env as { HARNESS_DEVICE_OBSERVED: boolean }
+      switched.HARNESS_DEVICE_OBSERVED = false
+      onTestFinished(() => { switched.HARNESS_DEVICE_OBSERVED = true })
+      const codexTurns = toldTurns()
+      start({ faults: ['fleet'], listen: fakeListener().listen })
+      expect(await codexTurns()).toEqual([])
+    })
   })
 
   it('with no plugin source given, a run from the sources sets nothing up', async () => {
