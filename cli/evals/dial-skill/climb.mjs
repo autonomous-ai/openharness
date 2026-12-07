@@ -14,6 +14,7 @@
 // says when passes run, and climb.resume_hours (at least 1) how long it waits after an account limit.
 
 import { spawn } from 'node:child_process';
+import { constants } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { AGENT_CONFIG, profileFault, sessionEnv } from './lib/agents.ts';
@@ -34,6 +35,8 @@ const USAGE = [
 
 const evalDir = import.meta.dirname;
 const cliDir = join(evalDir, '..', '..');
+/** The runner's pass now running, if one is. */
+let pass = null;
 
 function refuse(message) {
   if (message) console.error(`climb: ${message}`);
@@ -120,6 +123,7 @@ async function run(args) {
   } catch (error) {
     refuse(error.message);
   }
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => stopOn(signal, release));
   let exit = 2;
   try {
     const outcome = await climb({ cliDir, flow, scenarios: loadScenarios(), approve: values['approve-harness'] === true, codex }, {
@@ -144,7 +148,24 @@ async function run(args) {
 function runner(args) {
   return new Promise((done, fail) => {
     const child = spawn(process.execPath, ['--import', 'tsx', join(evalDir, 'run-eval.mjs'), ...args], { cwd: cliDir, stdio: 'inherit' });
+    pass = child;
     child.on('error', fail);
-    child.on('exit', (code) => done(code));
+    child.on('exit', (code) => {
+      pass = null;
+      done(code);
+    });
   });
+}
+
+/** A signal ends the climb as it would the runner: the pass running is told, and keeps the rows it wrote, and the lock
+ *  is released once it has ended. The climb exits from within the pass's exit, before the round driver could take the
+ *  pass for one that failed and record a stop. */
+function stopOn(signal, release) {
+  const exit = () => {
+    release();
+    process.exit(128 + constants.signals[signal]);
+  };
+  if (!pass) return exit();
+  pass.once('exit', exit);
+  pass.kill(signal);
 }
