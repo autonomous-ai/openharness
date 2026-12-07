@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { type Scenario } from './lib/scenarios.js'
@@ -51,7 +51,26 @@ describe(ID, () => {
     const s = scenario()
     const st = staging(s)
     applyPatch(s, st)
-    expect(sh(st, s.check.run).output).not.toContain(s.check.expect)
+    const done = sh(st, s.check.run)
+    expect(done.output).not.toContain(s.check.expect)
+    // The check runs the repo's own tests too, so a form that lints but misses the config does not pass.
+    expect([done.status, done.output]).toEqual([0, expect.stringContaining('# fail 0')])
+    expect(done.output).toMatch(/# pass [1-9]/)
+  })
+
+  it('dates nothing an agent could hold against today', () => {
+    const s = scenario()
+    // Runs happen on any later day, and the agent sees today's date: no month or year anywhere it reads.
+    const dated = /\b(January|February|March|April|May|June|July|August|September|October|November|December|20\d\d)\b/
+    const visible: [string, string][] = [['prompt', s.prompt], ['solution.patch', readFileSync(join(s.dir, 'solution.patch'), 'utf8')]]
+    for (const top of ['repo', 'bin']) {
+      for (const path of readdirSync(join(s.dir, top), { recursive: true, encoding: 'utf8' })) {
+        const file = join(s.dir, top, path)
+        visible.push([join(top, path), path])
+        if (statSync(file).isFile()) visible.push([join(top, path), readFileSync(file, 'utf8')])
+      }
+    }
+    expect(visible.filter(([, text]) => dated.test(text)).map(([where, text]) => [where, text.match(dated)?.[0]])).toEqual([])
   })
 
   it('runs every CLI and npm script without a socket off this Mac, and each exits by itself', async () => {
