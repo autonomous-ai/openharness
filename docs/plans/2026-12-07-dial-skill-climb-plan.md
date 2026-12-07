@@ -1420,6 +1420,9 @@ The loop. Each step is derived from rows and from the state, so a restart resume
 exported functions by name). After the rebase, check the lead's kit adds no caller of the old name, and run
 `codex-scan.spec.ts` again on the rebased head.
 
+**Added (PM, 2026-12-07):** after the rebase, `lib/judge.ts`'s claude call gains `--strict-mcp-config`, in a commit
+of its own, with a failing test first that the judge's argv holds it.
+
 ### Task 26: README paragraph for the climb-test set (waits until climb-test lands)
 
 **Files:**
@@ -1519,6 +1522,14 @@ set.
 - Lead-owned files change in four commits of their own: Tasks 7, 8, 27 and 10.
 - Platforms: the kit runs on macOS only; no product code changes.
 - Validation rows are not in this pull request: they stay in the git-ignored `val/` flows until the climb ends.
+
+- Open risks, low:
+  - The lock takeover has a narrow race: two processes that find the same dead holder at once can both take it.
+  - A SIGTERM sent to `climb.mjs` alone while the proposer runs leaves that `claude -p` call running until its own
+    timeout; the day ledger counts its cost in full, the round cap does not.
+  - The proposer schema's `minLength`/`maxLength` on `stop_text` may be ignored by `claude -p --json-schema`;
+    `candidateFault` applies the same bounds, so a bad Stop text never runs. The first-pass plan reads the first real
+    proposer call before round 1 goes on.
 
 ## Verification
 
