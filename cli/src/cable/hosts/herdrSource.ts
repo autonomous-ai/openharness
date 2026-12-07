@@ -27,6 +27,7 @@
  * answers name people's folders and agents.
  */
 import { basename } from 'node:path'
+import { maskSecrets } from '../../lib/secretMask.js'
 import {
   HERDR_KIND, HERDR_PANE, herdrPaneKey, herdrSessionOf,
   type HerdrAnswer, type HerdrClient, type HerdrEntry, type HerdrPrompt, type HerdrSubscriber,
@@ -56,8 +57,10 @@ const isStatus = (value: unknown): value is HerdrStatus => typeof value === 'str
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-/** A name to show: its control characters removed, cut to 64 characters, never half of one. */
-export const shown = (value: unknown): string => typeof value === 'string' ? [...value.replace(CONTROL, '')].slice(0, MAX_NAME).join('') : ''
+/** A name to show: its control characters removed, a key in it masked, cut to 64 characters, never half of one. Masked
+ *  before the cut: a key the cut ends inside matches no shape any more, and its first characters would show. */
+export const shown = (value: unknown): string =>
+  typeof value === 'string' ? [...maskSecrets(value.replace(CONTROL, '')).text].slice(0, MAX_NAME).join('') : ''
 
 export interface HerdrSourceDeps {
   client: Pick<HerdrClient, 'request' | 'subscribe' | 'socketStamp'>

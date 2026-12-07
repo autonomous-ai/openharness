@@ -17,6 +17,7 @@
  * answers name people's folders and sessions.
  */
 import { basename } from 'node:path'
+import { maskSecrets } from '../../lib/secretMask.js'
 import {
   OPENCODE_PERMISSION, OPENCODE_SESSION,
   type OpencodeAnswer, type OpencodeClient, type OpencodeEvent, type OpencodeFault, type OpencodePrompt,
@@ -447,9 +448,10 @@ export class OpencodeSource implements HostSource {
     }
     const text = texts.join('\n\n').trim()
     if (!text) return undefined
+    // Masked before the cut: a key the cut ends inside matches no shape any more, and its first characters would show.
+    const chars = Array.from(maskSecrets(text).text)
     // By code point: a cut through an emoji's surrogate pair leaves a broken character on the card.
-    const chars = Array.from(text)
-    return chars.length > ANSWER_CHARS ? `${chars.slice(0, ANSWER_CHARS - 1).join('')}…` : text
+    return chars.length > ANSWER_CHARS ? `${chars.slice(0, ANSWER_CHARS - 1).join('')}…` : chars.join('')
   }
 
   /** Sets the list from a run. A session listed again keeps its id. What the stream told meanwhile is newer than the
