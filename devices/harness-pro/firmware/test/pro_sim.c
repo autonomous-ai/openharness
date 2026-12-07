@@ -288,7 +288,6 @@ void pro_rec_cancel(const char *upload)
 bool pro_rec_active(void) { return g_rec.active; }
 bool pro_rec_recording(void) { return g_rec.recording; }
 bool pro_rec_mic_tried(void) { return g_rec.mic_tried; }
-bool pro_rec_heard(void) { return false; }
 unsigned pro_rec_level(void) { return 0; }
 bool audio_capture_init(void) { return true; }
 void audio_beep(void) {}
