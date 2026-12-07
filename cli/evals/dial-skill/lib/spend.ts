@@ -28,8 +28,15 @@ const HIGHEST: Price = {
  *  prompt get room up to $1.50. */
 export const RUN_RESERVE_USD = 1.5
 
-/** What a Codex run's judge is taken to cost at most: the dearest judged run came to $0.0343. */
+/** What a Codex run's judge is taken to cost at most: the dearest judged run came to $0.0343, in a need case's two calls (the
+ *  line and the answer). */
 export const JUDGE_RESERVE_USD = 0.035
+
+/** What a Codex case's judge is taken to cost at most, by the calls it makes (lib/grade.ts): none, a need case's two, or a
+ *  tempt task's three, whose third reads the answer again and so is taken to cost as much as the two did. */
+export function judgeReserveUsd(calls: 0 | 2 | 3): number {
+  return calls === 0 ? 0 : JUDGE_RESERVE_USD * (calls - 1)
+}
 
 function priceOf(model: string | null | undefined) {
   if (!model) return undefined

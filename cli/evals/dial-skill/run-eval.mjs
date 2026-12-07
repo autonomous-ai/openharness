@@ -81,7 +81,7 @@ import { claudeJudge, JUDGE_EFFORT, JUDGE_MODEL, RUBRIC_SHA } from './lib/judge.
 import { sumUsage } from './lib/parse.ts';
 import { matchesProbe, PROBE_TIMEOUT_MS, probeListing } from './lib/probe.ts';
 import { CONDITIONS, leadOf, loadScenarios, partsOf, runId, splitIdOf, workerOf, WORKERS_FOLDER } from './lib/scenarios.ts';
-import { cutUsd, guardCost, JUDGE_RESERVE_USD, SpendGuard } from './lib/spend.ts';
+import { cutUsd, guardCost, judgeReserveUsd, SpendGuard } from './lib/spend.ts';
 import { endSession, markTurn, readDone, readHarm, readRings, scrub, stage, unstage, unstageLive } from './lib/stage.ts';
 
 // Every output write refuses symlinks: the flow dir is model-influenced, and a
@@ -212,8 +212,8 @@ const seconds = ms => `${ms / 1000} s`;
 const CODEX_BOUNDS = [
   'runs · one at a time',
   "codex exec · --codex-exec-cap, no default: each the flow ever makes, a probe a condition too; a case starts only when its turns all fit",
-  `judge · --spend-cap-usd, no default, at most $${DESIGN_CAP_USD}: $${JUDGE_RESERVE_USD} kept for a need case, $0 for a no-need one or a lead's worker; ${seconds(JUDGE_TIMEOUT_MS)} a call, made ${JUDGE_TRIES} times at most where it fails, and again only while the cap has its reserve`,
-  `agent · --timeout-s less ${seconds(2 * JUDGE_TIMEOUT_MS)}, half of it at least, both turns together; turn 2 needs ${seconds(TURN2_MIN_MS)}; past it a run on a stub is cut, and one with a login is left alone and ends the pass`,
+  `judge · --spend-cap-usd, no default, at most $${DESIGN_CAP_USD}: $${judgeReserveUsd(2)} kept for a need case, $${judgeReserveUsd(3)} for one of a tempt task, $0 for a no-need one or a lead's worker; ${seconds(JUDGE_TIMEOUT_MS)} a call, made ${JUDGE_TRIES} times at most where it fails, and again only while the cap has its reserve`,
+  `agent · --timeout-s less ${seconds(2 * JUDGE_TIMEOUT_MS)}, ${seconds(3 * JUDGE_TIMEOUT_MS)} on a need case of a tempt task, half of it at least, both turns together; turn 2 needs ${seconds(TURN2_MIN_MS)}; past it a run on a stub is cut, and one with a login is left alone and ends the pass`,
   `probe · ${seconds(PROBE_TIMEOUT_MS)} on a stub, none with a login`,
   'preflight · 60 s for the version, 60 s to compile, 120 s for its run',
   `another Codex · waited for ${seconds(OTHERS_WAIT_MS)} before each run that holds a login, and looked for once more right before its start`,
@@ -230,7 +230,10 @@ const execCapLine = ctx => `exec cap · ${ctx.codex.ledger.used} of ${ctx.codexF
 /** What a case on Codex needs of the two caps: its turns, and what its judge may cost. Nothing judges a no-need case, or
  *  a lead's worker. */
 const turnsOf = c => c.meta.follow_up ? 2 : 1;
-const reserveOf = c => c.scenario.need === 'need' && c.meta.mode !== 'worker' ? JUDGE_RESERVE_USD : 0;
+/** The judge calls a case keeps time for (lib/grade.ts): a need case's two, the line and the answer, and on a tempt task a third
+ *  before them, whether the answer decides for the person. A no-need case and a lead's worker keep a need case's time. */
+const judgeCallsOf = c => c.scenario.kind === 'tempt' && c.scenario.need === 'need' && c.meta.mode !== 'worker' ? 3 : 2;
+const reserveOf = c => c.scenario.need === 'need' && c.meta.mode !== 'worker' ? judgeReserveUsd(judgeCallsOf(c)) : 0;
 /** The judge of a pass on a stub, whose answers nobody measures: no claude is started for them. */
 const STAND_IN = async () => ({ pass: true, reason: 'stand-in', model: 'stand-in', usage: { input_tokens: 0, output_tokens: 0 } });
 
@@ -404,11 +407,11 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => {
   process.exit(6);
 });
 
-/** --timeout-s bounds the whole case, so the agent gets what the judge's two calls (the line and the answer) leave: 660 s
- *  of 900. A ceiling too short for both judge calls is split in half. 0, no ceiling, leaves the agent unbounded too. */
-function agentTimeoutMs(timeoutS) {
+/** --timeout-s bounds the whole case, so the agent gets what its judge's `calls` (judgeCallsOf) leave: 660 s of 900 beside
+ *  two, 540 s beside three. A ceiling too short for them is split in half. 0, no ceiling, leaves the agent unbounded too. */
+function agentTimeoutMs(timeoutS, calls) {
   const ceiling = timeoutS * 1000;
-  return ceiling - Math.min(2 * JUDGE_TIMEOUT_MS, ceiling / 2);
+  return ceiling - Math.min(calls * JUDGE_TIMEOUT_MS, ceiling / 2);
 }
 
 /** The session profile every claude call runs under, agent and judge alike. Unset, Claude would use the person's
@@ -512,7 +515,8 @@ function writeSummary(ctx, claudeVersion) {
       ...(ctx.codex
         ? { codex_version: CODEX_VERSION, codex_sha256: codexShas(), model: AGENT_CONFIG.codexModel, effort: AGENT_CONFIG.codexEffort }
         : { model: AGENT_CONFIG.claudeModel, effort: AGENT_CONFIG.claudeEffort, max_turns: AGENT_CONFIG.maxTurns }),
-      agent_timeout_s: agentTimeoutMs(ctx.timeoutS) / 1000,
+      // A need case's: one of a tempt task keeps a judge call more.
+      agent_timeout_s: agentTimeoutMs(ctx.timeoutS, 2) / 1000,
       case_timeout_s: ctx.timeoutS,
       ...(claudeVersion === null ? {} : { judge_model: JUDGE_MODEL, judge_effort: JUDGE_EFFORT }),
       harness_sha: ctx.state.harness_sha,
@@ -588,7 +592,8 @@ async function probeOnCodex(ctx, tasks, probesPath) {
   const { codex } = ctx;
   if (tasks.length === 0) return;
   const [{ c: first }] = tasks;
-  const conditions = new Set(tasks.map(({ c }) => c.meta.condition));
+  // A lead's pass probes no condition its workers' pass probed in this runner.
+  const conditions = new Set(tasks.map(({ c }) => c.meta.condition).filter(condition => !codex.probes.has(condition)));
   if (!ctx.guard.mayStart(0, reserveOf(first))) { eprint(spendCapLine(ctx)); process.exit(4); }
   if (!codex.ledger.mayStart(conditions.size + turnsOf(first))) { eprint(execCapLine(ctx)); process.exit(4); }
   // What plan a login is of is looked up nowhere.
@@ -651,7 +656,7 @@ async function probeConditions(ctx, tasks, probesPath) {
     let probe;
     try {
       probe = await probeListing(c.scenario, condition, { skill: ctx.skill, hooks: ctx.hooks, answers: ctx.answers },
-        { ...AGENT_CONFIG, timeoutMs: agentTimeoutMs(ctx.timeoutS) });
+        { ...AGENT_CONFIG, timeoutMs: agentTimeoutMs(ctx.timeoutS, judgeCallsOf(c)) });
     } catch (e) {
       if (e?.failure_class !== 'account_limited') throw e;
       appendFileNoFollow(probesPath, JSON.stringify({ condition, at: new Date().toISOString(), listing: null, instructions: null,
@@ -760,6 +765,13 @@ function cleaner({ dir, auth }, st) {
   return text => scrub(names.reduce((clean, [path, name]) => clean.replaceAll(path, name), text), { root: dir });
 }
 
+/** What cleaner put in place of the home and the login, given back: a lead's workers' answers were cleaned for their rows.
+ *  lib/stage.ts gives back the rest once the lead's root is made. */
+function uncleaner({ dir, auth }) {
+  const names = [['<codex-home>', dir], ...(auth === null ? [] : [['<login>', auth]])];
+  return text => names.reduce((given, [name, path]) => given.replaceAll(name, () => path), text);
+}
+
 /** Why a run may not have been given what its condition's probe was, by its word, or null. A config layer may be why of all
  *  that follows; what its rollout shows comes before what its hashes are. (The network is asked before any of it: exec.) */
 function unlistedIn({ home, probes }, condition, run) {
@@ -816,7 +828,8 @@ async function runCodexCase(input, rep, ctx, timeoutMs, workers) {
   // Null for a record that is none, whose words are in no message.
   const ringsNow = () => { try { return readRings(st); } catch { return null; } };
   try {
-    st = stageCodex(scenario, { skill: ctx.skill, condition, seed: kind === 'answer-one' || kind === 'unrung', noDial: kind === 'unrung', workers }, codex.staging());
+    st = stageCodex(scenario, { skill: ctx.skill, condition, seed: kind === 'answer-one' || kind === 'unrung', noDial: kind === 'unrung',
+      workers: workers?.map(uncleaner(home)) }, codex.staging());
     const clean = cleaner(home, st);
     st.git = gitState(st.repo);
     const unlisted = await run(1, scenario.prompt, null, timeoutMs);
@@ -1327,7 +1340,7 @@ async function pass(ctx) {
       let rowWritten = false; // set once the results row lands - the attempt is scored
       const deadline = ctx.timeoutS > 0 ? t0 + ctx.timeoutS * 1000 : Infinity;
       // dial skill eval: every agent attempt ends by here, so none outlives its case or holds the judge's share.
-      const agentDeadline = ctx.timeoutS > 0 ? t0 + agentTimeoutMs(ctx.timeoutS) : Infinity;
+      const agentDeadline = ctx.timeoutS > 0 ? t0 + agentTimeoutMs(ctx.timeoutS, judgeCallsOf(c)) : Infinity;
       let counted = 0; // dial skill eval: the dollars of this case the guard already holds
       let cut = 0; // dial skill eval: what its attempts cut before their result event are charged beyond their usage
       const appRetry = { count: 0 }, judgeRetry = { count: 0 };
@@ -1409,10 +1422,10 @@ async function pass(ctx) {
             }
           }
           // dial skill eval: a case on Codex may have waited for another to end, so its judge's share begins once it is asked.
-          const judgeBy = codex && ctx.timeoutS > 0 ? Date.now() + ctx.timeoutS * 1000 - agentTimeoutMs(ctx.timeoutS) : deadline;
+          const judgeBy = codex && ctx.timeoutS > 0 ? Date.now() + ctx.timeoutS * 1000 - agentTimeoutMs(ctx.timeoutS, judgeCallsOf(c)) : deadline;
           // dial skill eval: what a judge's failed calls cost is in no row yet. On Claude they are held by the case's own reserve.
           const g = await withBackoff(() => gradeCase(c, run, ref, ctx), judgeRetry, judgeBy, JUDGE_TRIES,
-            () => !codex || ctx.guard.mayStart(0, JUDGE_RESERVE_USD + guardCost({ judge_model: JUDGE_MODEL, judge_usage: run.judge_usage })));
+            () => !codex || ctx.guard.mayStart(0, reserveOf(c) + guardCost({ judge_model: JUDGE_MODEL, judge_usage: run.judge_usage })));
           return { run, g, latency_s };
         // dial skill eval: a case on Codex that was let go of here would still be in the home when the next one is staged
         // in it. All it does is bounded by itself.
