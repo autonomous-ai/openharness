@@ -240,6 +240,11 @@ export function stageBest(cliDir: string, flow: string, testFlow: string): { var
   // `codex exec` runs no Stop hook, so a Codex best is its SKILL.md alone.
   const files = ['SKILL.md', ...(engine === 'claude' ? HOOK_FILES.filter((name) => existsSync(join(from, name))) : [])]
   const to = join(cliDir, testFlow, variant)
+  // A test flow may hold a text of its own under a name the climb also gives (flow-climb-test's shipped v11): the best
+  // cannot take that folder, and which is renamed is a person's choice.
+  if (existsSync(join(to, 'SKILL.md')) && !readFileSync(join(to, 'SKILL.md')).equals(readFileSync(join(from, 'SKILL.md')))) {
+    throw new Error(`${join(testFlow, variant)} holds another text than the climb's best, which has its name: a person renames one, then stages again`)
+  }
   if (existsSync(to)) {
     // The test's rows sit beside the staged files, so only what would be staged, or would run beside it, is compared.
     const differ = ['SKILL.md', ...HOOK_FILES].filter((name) => {
