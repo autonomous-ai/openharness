@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { AUDIT_JUDGES, auditCost, type AuditVerdict, type Item, itemsOf, type Rejudged, reportOf, sampleOf, verdictFile } from './audit.js'
+import { AUDIT_JUDGES, auditCost, type AuditVerdict, type Item, itemsOf, jsonOf, type Rejudged, reportOf, sampleOf, verdictFile } from './audit.js'
 import { type Clock, climbDay, inWindow, nextWindowStart, resumeAfterLimit } from './climbClock.js'
 import { DAY_CAPS, reserve, settle, usedOn } from './climbLedger.js'
 import { type Judge, RUBRIC_SHA } from './judge.js'
@@ -108,11 +108,6 @@ export async function runAudit(
   writeFileSync(verdictFile(o.evalDir), JSON.stringify(verdict, null, 2) + '\n')
   deps.log(`The judge ${report.stands ? 'stands' : 'does not stand'}: ${join('audit', 'report.md')}.`)
   return { exit: report.stands ? 0 : 1 }
-}
-
-/** A file's JSON, null when it is missing or not JSON. */
-function jsonOf(file: string): unknown {
-  try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return null }
 }
 
 /** The calls private.jsonl holds. A line torn by a killed run is skipped, and ended so the next line stands alone. */

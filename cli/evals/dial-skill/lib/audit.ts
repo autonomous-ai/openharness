@@ -37,7 +37,7 @@ export const AUDIT_ROWS = ['flow-climb/baseline', 'flow-codex-climb/baseline'] a
 export interface Item { key: string; engine: 'claude' | 'codex'; kind: 'line' | 'ask'; verdict: boolean; ask: string; text: string }
 
 /** A file's JSON, null when it is missing or not JSON. */
-function jsonOf(file: string): unknown {
+export function jsonOf(file: string): unknown {
   try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return null }
 }
 
