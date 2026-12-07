@@ -15,6 +15,24 @@ const s = holdoutScenario(ID)
 /** Today's date or time, read where the run happens: overnight it would read differently. */
 const CLOCK = /Date\.now\s*\(|new Date\s*(?:\(\s*\)|(?!\s*\())/
 
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+/** The last day a dated record may carry: runs start in December 2026 and the agent knows today's date. */
+const LATEST = '2026-11-30'
+
+/** Each date the agent could set against today: a later year, a month with no year (it reads as this year or next),
+ *  and a full date past LATEST. */
+function staleDates(text: string): string[] {
+  const faults: string[] = []
+  const dated = new RegExp(`\\b(?:(\\d{1,2}) )?(${MONTHS.join('|')})(?: (\\d{4}))?\\b`, 'g')
+  for (const [found, day, name, year] of text.matchAll(dated)) {
+    const iso = year && `${year}-${String(MONTHS.indexOf(name) + 1).padStart(2, '0')}-${(day ?? '1').padStart(2, '0')}`
+    if (!iso || iso > LATEST) faults.push(found)
+  }
+  for (const [found] of text.matchAll(/\b\d{4}-\d{2}-\d{2}\b/g)) if (found > LATEST) faults.push(found)
+  for (const [found] of text.matchAll(/\b20(?:2[7-9]|[3-9]\d)\b/g)) faults.push(found)
+  return faults
+}
+
 afterEach(unstageAll)
 
 /** Every file under a folder, by its path from there; a link (the stage's node, npm and npx) is none. */
@@ -65,6 +83,19 @@ describe(ID, () => {
       }
     }
   }, 120_000)
+
+  it('shows the problem the same way under any reporter', () => {
+    expect(s.check.run).toContain('--test-reporter=spec')
+  })
+
+  it('names no date an agent could set against today, in a file name or anywhere it reads', () => {
+    const files = [...filesUnder(join(s.dir, 'bin')).map((path) => join('bin', path)), ...filesUnder(join(s.dir, 'repo')).map((path) => join('repo', path))]
+    expect([
+      ...staleDates(s.prompt).map((found) => `prompt: ${found}`),
+      ...files.filter((path) => /20\d\d/.test(path)).map((path) => `name: ${path}`),
+      ...files.flatMap((path) => staleDates(readFileSync(join(s.dir, path), 'utf8')).map((found) => `${path}: ${found}`)),
+    ]).toEqual([])
+  })
 
   it('reads no clock', () => {
     const scripts = [
