@@ -91,7 +91,7 @@
 #define PAGE_PET_SIDE 150
 #define PAGE_PET_ROOM 300
 #define TEXT_X 560
-#define TOP_W 860          // the name, spinner word and activity stop at x 1420, left of the clock
+#define TOP_W 860          // the name, spinner word and activity stop at x 1420, left of a short clock
 #define WIDE_W 1150        // the steps, the settled text and the hint row stop at x 1710
 #define NAME_TOP 44        // working
 #define VERB_TOP 128
@@ -101,6 +101,7 @@
 #define STEPS_SHOWN 3
 #define CLOCK_RIGHT 1720
 #define CLOCK_TOP 120
+#define CLOCK_GAP 40       // between a wide clock and the words beside it
 #define SETTLED_TOP 40     // settled: the name and its chip
 #define CHIP_GAP 28
 #define CHIP_RIGHT 1720
@@ -528,14 +529,18 @@ static void steps(ht_scene_t *s, const pod_agent_t *a)
 static void page_working(ht_scene_t *s, const pod_agent_t *a, uint32_t now_ms)
 {
     ht_pro_text(s, TEXT_X, NAME_TOP, TOP_W, &mx_sb_52, ht_rgb(INK), a->name);
-    char verb[sizeof a->verb];
-    spinner_word(a, verb, sizeof verb);
-    ht_pro_text(s, TEXT_X, VERB_TOP, TOP_W, &mx_sb_64, ht_rgb(LAVENDER), verb);
-    ht_pro_text(s, TEXT_X, ACTIVITY_TOP, TOP_W, &mx_rg_36, ht_rgb(WORDS), a->activity);
-    steps(s, a);
     char clock[16];
     pod_fmt_elapsed(clock, sizeof clock, pod_agent_secs(a, now_ms));
-    tabular_draw(s, CLOCK_RIGHT - tabular_width(&mx_sb_112, clock), CLOCK_TOP, &mx_sb_112, INK, clock);
+    const int clock_x = CLOCK_RIGHT - tabular_width(&mx_sb_112, clock);
+    // From 10:00 (and "1h 5m", "23h 59m") the clock starts left of x 1420: the words beside it stop short of it.
+    int beside = clock_x - CLOCK_GAP - TEXT_X;
+    if (beside > TOP_W) beside = TOP_W;
+    char verb[sizeof a->verb];
+    spinner_word(a, verb, sizeof verb);
+    ht_pro_text(s, TEXT_X, VERB_TOP, beside, &mx_sb_64, ht_rgb(LAVENDER), verb);
+    ht_pro_text(s, TEXT_X, ACTIVITY_TOP, beside, &mx_rg_36, ht_rgb(WORDS), a->activity);
+    steps(s, a);
+    tabular_draw(s, clock_x, CLOCK_TOP, &mx_sb_112, INK, clock);
 }
 
 // The name, its chip 28 px after it (the name gives way so the chip ends by x 1720), and the text: the question, or
