@@ -10,7 +10,7 @@ export interface ExecLine {
 }
 
 /** A row or an error row, as far as resuming reads it. */
-export type Row = { prompt_id?: string; rep?: number; failure_class?: string; meta?: Record<string, unknown> }
+export type Row = { prompt_id?: string; rep?: number; failure_class?: string; unstarted?: boolean; meta?: Record<string, unknown> }
 
 const NONE_LEFT = 'exec cap: no Codex run is left'
 
@@ -64,13 +64,15 @@ export function doneCases(rows: Row[], errors: Row[], rerunFailed: boolean): Set
 }
 
 /** The cases whose runner died: a run of theirs began, and neither a row nor an error row tells how it ended. Of one that was
- *  superseded or cut by another Codex each run has an error row. */
+ *  superseded or cut by another Codex each run has an error row. An error row of a run that never started (`unstarted`, cut
+ *  before its exec line, as the wait for another Codex is) tells no run: counted as one, a runner that died in the case's next
+ *  run would go untold, and the case would run again by itself. */
 export function diedCases(execs: string, rows: Row[], errors: Row[]): { id: string; rep: number }[] {
   const known = doneCases(rows, errors, false)
   const begun = execs.split('\n').flatMap((line) => caseOf(line) ?? [])
   return begun.flatMap(({ id, rep }) => {
     const key = keyOf(id, rep)
-    const told = keysOf(errors).filter((one) => one === key).length
+    const told = keysOf(errors.filter((row) => !row.unstarted)).filter((one) => one === key).length
     const runs = begun.filter((one) => one.turn === 1 && keyOf(one.id, one.rep) === key).length
     if (known.has(key) || (told > 0 && told >= runs)) return []
     known.add(key)

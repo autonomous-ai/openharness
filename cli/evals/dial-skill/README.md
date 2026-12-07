@@ -624,8 +624,8 @@ A flow takes one pass at a time, whatever its variant and its home, and passes o
 
 A resume with a case left probes again. Nothing is rerun by itself: a case with a row (`invalid` and `unlisted` too) or
 an error row is done. `--rerun-failed` runs those with an error row again, and a case whose rows were moved aside
-(`supersede`), or whose run another Codex cut (`other_codex`), runs again by itself. The tables, `supersede` and `scrub` take `evals/dial-skill/flow-codex` as they take
-`flow`.
+(`supersede`), or whose run another Codex cut (`other_codex`), runs again by itself. The tables, `supersede` and `scrub`
+take `evals/dial-skill/flow-codex` as they take `flow`.
 
 An `invalid` run is not graded, so after a fix to how scripts are read ([How it is read](#how-it-is-read)) its case runs
 again. `regrade` lists a variant's `unsure command` rows whose saved scripts all read as written out now; a run with no
@@ -705,8 +705,8 @@ A home or a login that is not as it must be at a pass's end makes its exit 6, wh
 At 2, among the refusals: `another pass runs in this flow`; `the flow has rows of a stub pass`, or `of a pass with a
 login`; `the login's folder cannot be listed`. At 4, the same command goes on once the cap allows. At 5, the same
 command probes again first. The case that stopped a pass stays done, as any does: `--rerun-failed` runs one with an
-error row again, `supersede` one with a row. One that another Codex cut (`other_codex`) is not done: the same command runs
-it again.
+error row again, `supersede` one with a row. One that another Codex cut (`other_codex`) is not done: the same command
+runs it again.
 
 At 3, report it and never switch accounts. An `unknown_error` may be the account's or the login's, so no other case
 starts. It is one of two, and both print `pass stopped · unknown_error: Codex ended in an error that is not known`:
@@ -765,7 +765,9 @@ To stop it, end its command: kill 4330. Never Codex itself: a signal there can e
 3. Once Codex has ended, the same command clears what it left in the home and goes on; its run's folder stays, in
    `$TMPDIR/work`. Until then it refuses, with exit 6 and the pid. The case stays done: `--rerun-failed` runs it again.
 
-A runner killed outright leaves no row. The next pass gives its case `runner_died`.
+A runner killed outright leaves no row. The next pass gives its case `runner_died`. An error row of a run stopped before
+its exec line, as one that waited for another Codex, says `unstarted`: it tells of no run, so a runner that dies in the
+case's next run is told too.
 
 A Codex 0.172.0 whose server cannot be reached goes on trying without end, a left one too:
 `unbounded_connection_retries` is on by default (read in its source, not run). So a network lost in the middle of a pass
