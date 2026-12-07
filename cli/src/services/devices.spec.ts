@@ -19649,6 +19649,25 @@ describe('Orca\'s ring follows Orca\'s tabs (docs/plans/2026-11-16-dial-orca-foc
     expect(fake.orders).toHaveLength(4)
   })
 
+  it('an Orca agent that leaves within 10 s of coming, the agents that stay having had their read, reads nothing at its 10 s', async () => {
+    const { port, fake } = await dialWith(0)
+    port.observed(hook(1))
+    await land(fake, [H(1)])
+    await land(fake, [H(1)])
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(fake.orders).toHaveLength(3)
+    await land(fake, [H(1)])
+    port.observed(hook(2))
+    await land(fake, [H(1), H(2)])
+    await land(fake, [H(1), H(2)])
+    // Resumed in Ghostty: its read is the change's, and the read at its 10 s would name no agent new to the ring.
+    port.observed(hook(2, { hostHints: { TERM_PROGRAM: 'ghostty' } }))
+    await land(fake, [H(1)])
+    expect(fake.orders).toHaveLength(6)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(fake.orders).toHaveLength(6)
+  })
+
   it('an Orca ring left empty within 10 s of an agent coming reads nothing at its 10 s', async () => {
     const { port, fake } = await dialWith(0)
     port.observed(hook(1))
