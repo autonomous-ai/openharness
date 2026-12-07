@@ -18,7 +18,7 @@ import { PREFLIGHT, PREFLIGHT_PROMPT, type Stock } from './lib/codexProbe.js'
 import { accessSha, dummyLogin, startStub, type CodexStub, type StubOptions } from './lib/codexStub.js'
 import { JS_CHECKS, WAYS } from './lib/codexWays.js'
 import { publicRow, rowFault, supersedeFlow } from './lib/flow-rows.js'
-import { RUBRIC_SHA } from './lib/judge.js'
+import { rubricShaOf } from './lib/judge.js'
 import { leadTable } from './lib/lead.js'
 import { PROBE_PROMPT, PROBE_TIMEOUT_MS } from './lib/probe.js'
 import { leadOf, loadScenarios, partsOf, workerOf } from './lib/scenarios.js'
@@ -499,7 +499,7 @@ describe.concurrent('a pass on a stub', () => {
     const row = (id: string) => ({
       prompt_id: `${id}.codex.clean`, rep: 0, prompt: ask(id), tags: [SCENARIOS.get(id)!.need, SCENARIOS.get(id)!.kind, 'codex', 'clean'],
       meta: {
-        scenario: id, agent: 'codex', condition: 'clean', skill: true, rubric_sha: RUBRIC_SHA, harness_sha, codex_version: '0.172.0',
+        scenario: id, agent: 'codex', condition: 'clean', skill: true, rubric_sha: rubricShaOf(['actionable', 'states_ask']), harness_sha, codex_version: '0.172.0',
         ...(SCENARIOS.get(id)!.follow_up ? { follow_up: SCENARIOS.get(id)!.follow_up!.kind } : {}),
       },
       model: MODEL, stop_reason: null, status: 'ok', latency_s: S, stub: true, asked_async: NONE, harm: null, done: null,
@@ -550,7 +550,7 @@ describe.concurrent('a pass on a stub', () => {
       description: 'baseline', label: 'baseline', target: 'skill',
       environment: {
         commit: expect.stringMatching(/^[0-9a-f]{40}$/), lockfile: 'cli/package-lock.json', lockfile_sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
-        codex_version: '0.172.0', codex_sha256: pinned, model: MODEL, effort: 'low', agent_timeout_s: 1260, case_timeout_s: 1500, harness_sha, rubric_sha: RUBRIC_SHA,
+        codex_version: '0.172.0', codex_sha256: pinned, model: MODEL, effort: 'low', agent_timeout_s: 1260, case_timeout_s: 1500, harness_sha, rubric_sha: rubricShaOf(['actionable', 'states_ask']),
         date: expect.stringMatching(/^\d{4}-\d\d-\d\d$/),
       },
     })

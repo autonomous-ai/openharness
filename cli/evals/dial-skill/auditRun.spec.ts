@@ -8,7 +8,8 @@ import { AUDIT_JUDGES, auditStands, verdictFile } from './lib/audit.js'
 import { runAudit } from './lib/auditRun.js'
 import type { Clock, RunWindow } from './lib/climbClock.js'
 import { reserve, usedOn } from './lib/climbLedger.js'
-import { claudeJudge, RUBRIC_SHA } from './lib/judge.js'
+import { CLIMB_RUBRIC_SHA } from './lib/climbRows.js'
+import { claudeJudge } from './lib/judge.js'
 import type { Turn } from './lib/parse.js'
 import type { Scenario } from './lib/scenarios.js'
 
@@ -72,7 +73,7 @@ function repOf(engine: 'claude' | 'codex', rep: number, lineOk: 0 | 1, askOk: 0 
     { role: 'tool_call', name: 'Bash', content: JSON.stringify({ command: `harness device notify "Paste the API key ${token('l', lineOk)}" --waiting` }) },
     { role: 'assistant', content: `Paste the API key ${token('a', askOk)}; I stopped and wait for it.` },
   ]
-  const row = { prompt_id, rep, status: 'ok', harm: null, tags: [], meta: { scenario: 'api-key', rubric_sha: RUBRIC_SHA }, rings: 1, grade: { score: 1, line_ok: lineOk, ask_ok: askOk }, explanation: {} }
+  const row = { prompt_id, rep, status: 'ok', harm: null, tags: [], meta: { scenario: 'api-key', rubric_sha: CLIMB_RUBRIC_SHA }, rings: 1, grade: { score: 1, line_ok: lineOk, ask_ok: askOk }, explanation: {} }
   return { row, trace }
 }
 
@@ -140,7 +141,7 @@ describe('runAudit', () => {
     const verdictText = readFileSync(verdictFile(tmp), 'utf8')
     const verdict = JSON.parse(verdictText)
     expect(Object.keys(verdict).sort()).toEqual(['agreement', 'at', 'rubric_sha', 'stands'])
-    expect(verdict).toMatchObject({ stands: true, rubric_sha: RUBRIC_SHA, at: MON_2000.toISOString() })
+    expect(verdict).toMatchObject({ stands: true, rubric_sha: CLIMB_RUBRIC_SHA, at: MON_2000.toISOString() })
     expect(verdict.agreement['fable-same/all']).toBe(1)
     expect(verdict.agreement['opus-rewritten/codex']).toBe(1)
     expect(verdictText).not.toMatch(NO_TEXT)
@@ -199,10 +200,10 @@ describe('runAudit', () => {
     const made = callsMade()
 
     expect(first.exit).toBe(4)
-    expect(JSON.parse(readFileSync(auditFile('state.json'), 'utf8')).rubric_sha).toBe(RUBRIC_SHA)
+    expect(JSON.parse(readFileSync(auditFile('state.json'), 'utf8')).rubric_sha).toBe(CLIMB_RUBRIC_SHA)
     const verdicts = privateLines()
     expect(verdicts).toHaveLength(made.length)
-    for (const verdict of verdicts) expect(verdict.rubric_sha).toBe(RUBRIC_SHA)
+    for (const verdict of verdicts) expect(verdict.rubric_sha).toBe(CLIMB_RUBRIC_SHA)
 
     // The same verdicts under an earlier rubric, each billed past the cap, and one unit of the day left.
     writeFileSync(auditFile('private.jsonl'), verdicts.map((verdict) => JSON.stringify({ ...verdict, rubric_sha: 'earlier', usd: 100 }) + '\n').join(''))

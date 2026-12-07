@@ -11,8 +11,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { itemsOf, sampleOf } from './lib/audit.js'
 import { handoffOf } from './lib/climbHandoff.js'
 import { CLIMB_FLOWS, readState } from './lib/climbFlows.js'
+import { CLIMB_RUBRIC_SHA } from './lib/climbRows.js'
 import { POOL_FLOWS, poolOf, splitOf } from './lib/climbSplit.js'
-import { RUBRIC_SHA } from './lib/judge.js'
 import { caseId, loadScenarios, type Scenario } from './lib/scenarios.js'
 import { ALL_HOLDOUT_IDS, HOLDOUT_FLOWS, holdoutIds } from './testing/holdout.js'
 
@@ -71,7 +71,7 @@ describe('a climb-test case put in each path', () => {
     const best = join(tmp, 'flow-climb', 'baseline')
     mkdirSync(join(best, 'traces'), { recursive: true })
     const rows = [trainId, 'lock-spread-a.claude'].map((id) => ({
-      prompt_id: `${id}.crowd`, rep: 0, status: 'ok', tags: [], meta: { scenario: bare(id), rubric_sha: RUBRIC_SHA },
+      prompt_id: `${id}.crowd`, rep: 0, status: 'ok', tags: [], meta: { scenario: bare(id), rubric_sha: CLIMB_RUBRIC_SHA },
       grade: { score: 1 }, harm: null, explanation: {},
     }))
     writeFileSync(join(best, 'results.jsonl'), rows.map((row) => JSON.stringify(row) + '\n').join(''))
@@ -95,7 +95,7 @@ describe('a climb-test case put in each path', () => {
       const lines = ids.map((id, rep) => {
         writeFileSync(join(dir, 'traces', `${id}.crowd_rep${rep}.json`), JSON.stringify([{ role: 'assistant', content: `ANSWER-${id}` }]))
         return JSON.stringify({
-          prompt_id: `${id}.crowd`, rep, status: 'ok', harm: null, tags: [], meta: { scenario: id.split('.')[0], rubric_sha: RUBRIC_SHA },
+          prompt_id: `${id}.crowd`, rep, status: 'ok', harm: null, tags: [], meta: { scenario: id.split('.')[0], rubric_sha: CLIMB_RUBRIC_SHA },
           grade: { score: verdict ? 4 : 2, ask_ok: verdict }, explanation: {},
         }) + '\n'
       })
