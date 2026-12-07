@@ -1,0 +1,23 @@
+// One finger to tap or swipe, as the Pro's touch contract. Pure C, no ESP-IDF, so the host test checks every decision;
+// the touch task only polls and acts on what max_gesture_feed returns.
+#pragma once
+#include <stdbool.h>
+
+#include "pro_display.h"
+
+// Zero-initialised: no contact. `blocked`: a BAD sample (two fingers, a point off the glass) cancelled the contact,
+// ignored until every finger is up. (x0, y0) is the touch-down point, (x, y) the finger's last.
+typedef struct {
+    bool down, blocked;
+    int x0, y0, x, y;
+} max_gesture_state_t;
+typedef enum { MAX_GESTURE_NONE, MAX_GESTURE_TAP, MAX_GESTURE_NEXT, MAX_GESTURE_PREV } max_gesture_t;
+
+#define MAX_TAP_PX 24      // a lift this close to the touch-down is a tap
+#define MAX_SWIPE_PX 80    // this far sideways, more than vertically, is a swipe
+#define MAX_CELLS_X0 272   // a swipe starts on the cells: x 272..1743
+#define MAX_CELLS_X1 1744
+
+// One poll's sample ((x, y) on the glass for PRO_TOUCH_ONE). On the lift: TAP with *tx, *ty the touch-down point, or
+// NEXT (the finger moved left) / PREV (right); NONE otherwise. *tx, *ty are written only on TAP.
+max_gesture_t max_gesture_feed(max_gesture_state_t *t, pro_touch_sample_t sample, int x, int y, int *tx, int *ty);
