@@ -129,6 +129,14 @@ describe("Orca's scenarios", () => {
     expect([paths('O9'), paths('O10')]).toEqual([['mod'], ['typed']])
   })
 
+  // The Pro shows b's recap in b's room, as a person reads a whole answer; Orca's focus does not move to b on its own,
+  // so O8 swipes there after b's turn (the PM, 2026-12-07). The round passes either way: it is graded on what is sent.
+  it("O8 swipes to b after b's turn, so its recap is on screen within recap2's window", () => {
+    const steps = byId('O8').steps
+    const stop2 = steps.findIndex((s) => s.label === 'stop2')
+    expect(steps.slice(stop2 + 1).find((s) => s.kind === 'swipe')).toMatchObject({ kind: 'swipe', session: 'b' })
+  })
+
   it('O11: c under tmux at its tab is the third row, tapped, then spoken to by its mod', () => {
     const o11 = byId('O11')
     const c = o11.sessions.find((d) => d.key === 'c')!
