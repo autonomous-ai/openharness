@@ -8895,21 +8895,57 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
       expect(host.shownAgentId()).toBe('t1')
     })
 
-    it("a Pro's swipe moves and opens, and is no tap: no tapped, no open end; an unknown reason is still a tap", async () => {
+    /** g1 and g2 in Ghostty, each in a pane its source shows. The clock is faked after the greeting, so it holds only what
+     *  a swipe starts, and vi.waitFor (which moves a fake clock) is not used while a rest is pending. */
+    async function paned() {
+      const focus = vi.fn(async (_agent: HostAgent) => true)
+      const showPane = vi.fn(async (_agent: HostAgent) => 'ok' as const)
+      const world = await pro(() => ({
+        id: 'observed',
+        list: () => [agent('g1', 'ghostty'), agent('g2', 'ghostty')],
+        capabilities: () => ({ status: true, voice: false, focus: true, answer: false }),
+        focus, hasPane: () => true, showPane,
+      }), 'ghostty')
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
+      return { ...world, focus, showPane }
+    }
+
+    // Diego's Pro eval PR4, 2026-12-07: a Pro swipe between Orca tabs raised Orca, where the round dial's leaves it behind.
+    it("a Pro's swipe onto another app's agent shows its pane at the rest and never brings the app; it is no tap", async () => {
+      const { port, session, tapped, openEnded, focus, showPane } = await paned()
+      port.say({ t: 'agent.open', agentId: 'g2', reason: 'swipe' })
+      expect(session.focusRecorded()).toBe('g2')
+      await vi.advanceTimersByTimeAsync(SWIPE_REST_MS - 1)
+      expect(showPane).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(showPane.mock.calls.map(([a]) => a.id)).toEqual(['g2'])
+      await vi.advanceTimersByTimeAsync(SWIPE_REST_MS)
+      expect(showPane).toHaveBeenCalledTimes(1)
+      expect(focus).not.toHaveBeenCalled()
+      expect(session.focusRecorded()).toBe('g2')
+      expect(tapped).not.toHaveBeenCalled()
+      expect(openEnded).not.toHaveBeenCalled()
+    })
+
+    it("a Pro's second swipe within the rest supersedes the first: only the last agent's pane is shown", async () => {
+      const { port, session, focus, showPane } = await paned()
+      port.say({ t: 'agent.open', agentId: 'g2', reason: 'swipe' })
+      await vi.advanceTimersByTimeAsync(100)
+      port.say({ t: 'agent.open', agentId: 'g1', reason: 'swipe' })
+      await vi.advanceTimersByTimeAsync(SWIPE_REST_MS)
+      expect(showPane.mock.calls.map(([a]) => a.id)).toEqual(['g1'])
+      expect(focus).not.toHaveBeenCalled()
+      expect(session.focusRecorded()).toBe('g1')
+    })
+
+    it("a Pro's open with no reason or an unknown one is a tap, and so is a swipe's reason with a row id", async () => {
       const focus = vi.fn(async () => true)
-      const { port, session, tapped, openEnded } = await pro(() => ({
+      const { port, tapped, openEnded } = await pro(() => ({
         id: 'observed',
         list: () => [agent('g1', 'ghostty'), agent('g2', 'ghostty')],
         capabilities: () => ({ status: true, voice: false, focus: true, answer: false }),
         focus,
       }), 'ghostty')
-      port.say({ t: 'agent.open', agentId: 'g2', reason: 'swipe' })
-      await vi.waitFor(() => expect(focus).toHaveBeenCalledTimes(1))
-      await settle()
-      expect(session.focusRecorded()).toBe('g2')
-      expect(tapped).not.toHaveBeenCalled()
-      expect(openEnded).not.toHaveBeenCalled()
-
       port.say({ t: 'agent.open', agentId: 'g1' })
       await vi.waitFor(() => expect(openEnded).toHaveBeenCalledTimes(1))
       expect(tapped.mock.calls).toEqual([['g1', undefined]])
@@ -11611,6 +11647,21 @@ describe('the app filter', () => {
             expect(port.sent.filter((m) => m.t === 'machine.selected')).toEqual([{ t: 'machine.selected', machineId: 'm2' }])
           } finally { await session.stop() }
         })
+
+      // Only a swipe onto another app's agent rests as the round dial's does: a Harness agent's still opens, as a swipe.
+      it("a Pro's swipe onto a Harness agent opens it as a swipe and starts no rest", async () => {
+        const swipeSwitches = vi.fn(() => true)
+        const { host, state } = appHost({ swipeSwitches, openAgent: vi.fn(async () => {}) })
+        state.window = true
+        const { session, port } = await pro(host)
+        try {
+          port.say({ t: 'agent.open', agentId: 'a2', reason: 'swipe' })
+          await settle()
+          expect(vi.mocked(host.openAgent).mock.calls).toEqual([['a2', undefined, undefined, true]])
+          expect(swipeSwitches).not.toHaveBeenCalled()
+          expect(session.focusRecorded()).toBe('a2')
+        } finally { await session.stop() }
+      })
 
       it("a Pro's swipe is told as its move before its open acts", async () => {
         const recorded: string[] = []
