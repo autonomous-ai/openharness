@@ -1265,11 +1265,15 @@ void pro_cable_tick(void *ctx)
     s_host_seen = host;
     if (host) s_gone_since_us = -1;
     else if (s_gone_since_us < 0) s_gone_since_us = now;
-    if (s_gone_since_us >= 0 && now - s_gone_since_us >= (int64_t)HOST_GONE_MS * 1000) link_down("unplug");
+    const bool gone = s_gone_since_us >= 0 && now - s_gone_since_us >= (int64_t)HOST_GONE_MS * 1000;
+    if (gone) link_down("unplug");
     if ((atomic_load(&s_session) || s_shown) && now - s_last_rx_us > (int64_t)SILENCE_MS * 1000)
         session_down("silence");
+    // No host is the link's own rule (HOST_GONE_MS): the self re-plug and a misread of the bus take the host away for less,
+    // and the line on the glass stays through them rather than flash "Check the USB cable.".
     const pod_link_hint_t hint = atomic_load(&s_session) ? POD_HINT_NONE
-                               : !host ? POD_HINT_NO_COMPUTER
+                               : gone ? POD_HINT_NO_COMPUTER
+                               : !host ? s_link_hint
                                : now - s_alone_since_us >= (int64_t)OPEN_APP_HINT_MS * 1000 ? POD_HINT_OPEN_APP
                                : POD_HINT_NONE;
     // Only on a change: this runs on every read and the setter takes pro_app's lock.
