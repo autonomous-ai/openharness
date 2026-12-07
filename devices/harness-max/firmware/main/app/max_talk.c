@@ -79,7 +79,9 @@ max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms
         return MAX_TALK_DO_NOTHING;
     }
     // The capture task has tried the mic. Not pro_rec_recording(): it turns true inside pro_rec_start, before then.
-    if (t->phase == MAX_TALK_STARTING && v->open && !v->waiting && !v->start_pending) {
+    // Only once the begin returned: pro_voice_begin opens the voice before pro_rec_start clears the last talk's mic
+    // tried and heard.
+    if (t->phase == MAX_TALK_STARTING && !t->begin_pending && v->open && !v->waiting && !v->start_pending) {
         t->phase = MAX_TALK_LISTENING;
         t->mic_ms = t->wave_ms = now_ms;
     }
