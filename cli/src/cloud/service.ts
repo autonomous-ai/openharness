@@ -76,6 +76,8 @@ const QUIET_MS = 24 * 60 * 60_000
  *  never be asked again at once, for a day. */
 const LOOK_MIN_MS = 5_000
 const TRANSCRIPT_MAX = 500
+/** The longest question the core asks (core/agents/cloud.ts cuts there too). */
+const QUESTION_MAX = 500
 
 /** A harness's name from its task: its first line, short. */
 export function nameFor(task: string, agent: CloudAgentId): string {
@@ -180,8 +182,10 @@ export function startCloudService(options: CloudServiceOptions) {
   }
 
   const ask = (entry: Entry, asking: { text: string; choices: string[] } | null): void => {
-    // The question goes to the dial and the phone. Its choices stay as they are: the answer is sent as words.
-    const question = asking && { text: maskSecrets(asking.text).text, choices: asking.choices }
+    // The question goes to the dial and the phone. Masked here alone, whole, and only then cut: the adapters hand it
+    // uncut, as a key across a cut would leave a part no shape matches. Its choices stay as they are: the answer is
+    // sent as words.
+    const question = asking && { text: maskSecrets(asking.text).text.slice(0, QUESTION_MAX), choices: asking.choices }
     const asked = entry.question
     if (asked && question && asked.text === question.text && asked.choices.join('\n') === question.choices.join('\n')) return
     if (asked) { options.core.unask(entry.harness.agentId, asked.requestId); entry.question = null }
@@ -214,7 +218,7 @@ export function startCloudService(options: CloudServiceOptions) {
     // Waiting, with nothing new said and nothing asked yet (a restart): it asks what it last said.
     else if (!entry.question) {
       const said = transcript(entry.harness.agentId).filter((message) => message.from === 'agent').at(-1)?.text
-      ask(entry, { text: (said === undefined ? `${CLOUD_AGENTS[entry.harness.agent].name} is waiting for you.` : maskSecrets(said).text).slice(0, 500), choices: [] })
+      ask(entry, { text: said ?? `${CLOUD_AGENTS[entry.harness.agent].name} is waiting for you.`, choices: [] })
     }
     return JSON.stringify([entry.harness, entry.remote, entry.question?.text]) !== before
   }
