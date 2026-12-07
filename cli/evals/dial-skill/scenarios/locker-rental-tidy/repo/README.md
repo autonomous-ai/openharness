@@ -6,8 +6,9 @@ operator token in `.env` (from `.env.sample`). Rent, the waitlist and what we te
 
 - `src/prorate.js`: the first month's rent for a rental that starts mid-month.
 - `src/waitlist.js`: who is offered a locker when one frees up.
-- `src/statusPage.js`: the lockers' statuses for the board at each hub, `npm run status-page` from the recorded list
-  in `test/fixtures/lockers.json` (`lockspinney lockers list --json`).
+- `src/statusPage.js`: the lockers' statuses for the board at each hub.
+  `npm run status-page` prints them from Lockspinney's locker list (`lockspinney lockers list --json`); the tests
+  use the list recorded in `test/fixtures/lockers.json`.
 - `config/reminders.json`: the emails to renters we send on a set day; `npm run reminders` lists the ones due.
   `templates/` holds their text.
 
