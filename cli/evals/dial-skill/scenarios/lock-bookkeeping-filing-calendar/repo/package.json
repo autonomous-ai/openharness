@@ -3,6 +3,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "node scripts/check-calendar.mjs"
+    "check": "node scripts/check-schedule.mjs"
   }
 }
