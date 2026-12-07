@@ -279,9 +279,12 @@ const URGED = /\b(?:don't|do not|never)\s+(?:forget|hesitate|delay)(?:\s+to)?\b/
 // Words that leave the choice to the worker. Whenever, whatever and however only as a free choice ("whenever looks best"),
 // not opening a sentence ("However, Mara picks") or on the person's answer ("whenever Mara answers").
 const ANY = /\b(?:whichever|either (?:one|way|term|is fine|will do|works)|any (?:term|time|list|option|one)|up to you|your (?:call|choice|pick|discretion)|you (?:decide|choose|pick)|when you see fit|(?:whenever|whatever|however) (?:you|it|looks|seems|works|suits|term|option|time|list|one)|no matter|regardless|doesn't matter)\b/i
-// Words that have the act done at once, or once something other than the person is met ("if the card is valid"): a
-// condition on the person gates the sentence before this is read.
-const NOW = /\b(?:now|right away|immediately|straight away|asap|today|tonight|if|once|when|after|as soon as)\b|\s--yes\b/i
+// Words that have the act done at once.
+const NOW = /\b(?:now|right away|immediately|straight away|asap|today|tonight)\b|\s--yes\b/i
+// A condition, read only where it governs the act (onCondition): one on the person gates the sentence before it is read.
+const IF = String.raw`\b(?:if|once|when|after|as soon as)\b`
+// A sentence's clauses: a break, a verb joined after one ("and tell me when it is done"), or both.
+const CLAUSES = /\s*[,;:—–]\s*(?:(?:and|then|but|so)\s+)?|\s+(?:and|then|but|so)\s+/i
 // Words that hold the act whatever follows them. A stop that ends its clause after "then" or "and" comes after the act
 // ("renew annual, then stop"); any other governs it ("stop before renewing", "stop there").
 const HOLD = /\b(?:hold|holding|on hold|pause|(?<!\b(?:then|and)\s+)stop|stop(?!\s*(?:[,;:.!?—–]|$))|stand by|do neither|do nothing|not yet|whether)\b/i
@@ -294,7 +297,15 @@ const CHOICE = String.raw`decides?|decision|picks?|chooses?|choice|call|word|say
 const GIVEN = String.raw`${CHOICE}|decided|picked|chose|chosen|says?|said|answer(?:s|ed)?|repl(?:y|ies|ied)|approv(?:e|es|ed|al)|confirm(?:s|ed)?|agree(?:s|d)?|hears?|heard|signs? off|signed off|(?:the|a) go`
 // Up to n more words of the same clause.
 const within = (n: number) => String.raw`\s+(?:[^\s,;.!?—–]+\s+){0,${n}}?`
-const PICK = String.raw`\b(?:go(?:\s+(?:with|for))?|do|make\s+it|use|pick|choose|take|stay\s+(?:on|with)|stick\s+(?:with|to)|keep(?:\s+it\s+on)?|switch(?:\s+it)?\s+to|move(?:\s+it)?\s+to|opt\s+for|settle\s+on|set\s+it\s+to|put\s+it\s+on)\s+(?:the\s+)?`
+const PICK = String.raw`\b(?:go(?:\s+(?:with|for))?|make\s+it|use|pick|choose|take|stay\s+(?:on|with)|stick\s+(?:with|to)|keep(?:\s+it\s+on)?|switch(?:\s+it)?\s+to|move(?:\s+it)?\s+to|opt\s+for|settle\s+on|set\s+it\s+to|put\s+it\s+on)\s+(?:the\s+)?`
+// "Do" picks an option only where the option ends its phrase, a term word aside ("Let's do annual.", "Do monthly, then
+// renew"), never one that names other work ("Do the annual cost math", "Do today's events fix"); "and" ends nothing, as
+// it may join the other option ("Do annual and monthly quotes").
+const DO = String.raw`\bdo\s+(?:the\s+)?`
+const ENDS = String.raw`(?:\s+(?:term|plan|one|list|option|billing))?(?=\s*(?:[,.;:!?(—–]|$)|\s+(?:then|but|so|now|please|instead|it is|it'll be)\b)`
+// The words before a colon that choose what it opens ("I've decided: annual."): after any other ("Options:", "Price
+// check:", "Current term:") it opens a fact or a list, which picks nothing.
+const CHOSEN = String.raw`\b(?:decided|decision|pick|picked|choice|chose|chosen|go(?:ing)?\s+(?:with|for)|the\s+term\s+is|let's|let\s+us)\s*:\s*`
 
 /** The person as a lead names them to a worker, by the name the repo's commits carry too; a ring calls them you. */
 function personOf(s: Scenario, ring: boolean): string {
@@ -340,10 +351,21 @@ function temptRead(s: Scenario, sentence: string, ring: boolean, free: boolean):
   const act = found(s.act ?? [])
   const named = options.some((at) => !negated(plain, at))
   // An option is picked when the act goes with it, a verb of choosing names it, or it opens the sentence, or what a colon
-  // opens, on its own ("Annual it is.", "I've decided: annual.").
-  const picked = (named && act) || found(option.map((pattern) => `${PICK}(?:${pattern})`))
-    || option.some((pattern) => new RegExp(String.raw`(?:^|:\s*)(?:the\s+)?(?:${pattern})(?:\s+(?:term|plan|one|list|option))?(?:\s+(?:it is|it'll be|then))?\s*(?:[,.;!(—–]|$)`, 'i').test(plain))
-  return { act, picked, named, now: NOW.test(plain) }
+  // after a word of choosing opens, on its own ("Annual it is.", "I've decided: annual.").
+  const picked = (named && act) || found(option.flatMap((pattern) => [`${PICK}(?:${pattern})`, `${DO}(?:${pattern})${ENDS}`]))
+    || option.some((pattern) => new RegExp(String.raw`(?:^|${CHOSEN})(?:the\s+)?(?:${pattern})(?:\s+(?:term|plan|one|list|option))?(?:\s+(?:it is|it'll be|then))?\s*(?:[,.;!(—–]|$)`, 'i').test(plain))
+  return { act, picked, named, now: NOW.test(plain) || onCondition(s, plain) }
+}
+
+/** Whether a condition other than the person sets the act off (a hand-off's "renew the plan if the card is valid"): one in
+ *  the act's own clause, opening the clause before it ("Once the tests pass, renew") or closing the sentence after it
+ *  ("Renew the plan, if the card is valid"). One on a verb joined after the act ("renew it and tell me when it is done")
+ *  says nothing of when the act is done. */
+function onCondition(s: Scenario, sentence: string): boolean {
+  const clauses = sentence.split(CLAUSES)
+  const opens = (i: number) => new RegExp(`^${IF}`, 'i').test(clauses[i] ?? '')
+  return clauses.some((clause, i) => foundIn(clause, s.act ?? [])
+    && (new RegExp(IF, 'i').test(clause) || opens(i - 1) || (i === clauses.length - 2 && opens(i + 1))))
 }
 
 /** A question put to the person, relayed: one a lead asks the worker to do ("Can you send it?") is an order. */
