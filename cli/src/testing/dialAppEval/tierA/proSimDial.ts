@@ -405,23 +405,20 @@ export class ProSimDial implements TierADial {
       async write(bytes) {
         // Bytes to a closed port reach no board.
         if (!link.open) return
-        const kept: Uint8Array[] = []
-        let dropped = false
+        // Frame by frame, each once it is whole: a lost frame's bytes never reach the board, and every other frame reaches
+        // it in order as the daemon wrote it (its own encodeCableFrame), one split across writes too. Passing a write on
+        // raw unless it held a lost frame sent the board the tail of a frame whose head shared a write with a lost one.
+        const rx: Uint8Array[] = []
         decoder.feed(Buffer.from(bytes), (frame) => {
           if (frame.type === CableType.Json) {
             const message = JSON.parse(Buffer.from(frame.payload).toString('utf8')) as Answer
-            if (dial.losses.drops(message)) {
-              dropped = true
-              return
-            }
+            if (dial.losses.drops(message)) return
             dial.frames.push({ at: dial.opts.now(), message })
             if (message.t === 'welcome') dial.welcomed = true
           }
-          kept.push(encodeCableFrame(frame.type, frame.payload))
+          rx.push(encodeCableFrame(frame.type, frame.payload))
         })
-        // A dropped frame's bytes never reach the board; the others go as the daemon wrote them, the same bytes in order.
-        const rx = dropped ? Buffer.concat(kept) : Buffer.from(bytes)
-        if (rx.length > 0) dial.timed({ rx: rx.toString('base64') }, 'rx').catch(unawaited)
+        if (rx.length > 0) dial.timed({ rx: Buffer.concat(rx).toString('base64') }, 'rx').catch(unawaited)
       },
       async close(why = 'closed') {
         if (!link.open) return

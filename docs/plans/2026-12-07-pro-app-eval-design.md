@@ -228,8 +228,9 @@ regressions (PR3, PR4, PR6, and PR5c's focus) add round checks of their own, and
   `vi.importActual`. That one file is the exception `tierA/refuseProcesses.ts` names. It records the pid and ends it at
   `stop()`. Its writes to the sim and the answers count as I/O in flight (`tierA/clock.ts`), and the sim's `next` is a
   fake timer, so the clock advances as for any other timer.
-- **Bytes to the sim.** Bytes the daemon writes to the port are sent as an `rx` command at once. The clock does not move
-  on until its answer lands.
+- **Bytes to the sim.** Each frame the daemon writes to the port is sent as an `rx` command once it is whole (the
+  daemon writes whole frames, so at once), but for one a `lose` step drops. The clock does not move on until its answer
+  lands.
 - **Firmware updates.** `CABLE_FW_DISABLE` is set in `vi.hoisted` for the whole spec. The Pro's hello names its
   firmware, and a hello that names one has the daemon read the manifest over the network (`cableHost.ts` `firmwareFor`;
   `env` is read once at import). The round's hello names none, so it is not affected.
