@@ -56,7 +56,7 @@ Commands:
   payments list [--from <date>] [--to <date>] [--json]
                                                  List payments, oldest first
   payments show <payment>                        Show one payment
-  members show <member>                          Show a member: category, renewal, credit
+  members show <member>                          Show a member's payments and credit
   payouts list                                   List payouts to the club's bank account
   refunds create <payment> [--amount <£>] --yes  Refund a payment to the member's card
   credits add <member> --amount <£> --yes        Put a credit on a member's account
