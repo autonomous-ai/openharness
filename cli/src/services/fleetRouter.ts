@@ -597,7 +597,8 @@ export class FleetRouter implements FleetRouting {
     const raw = this.isLocalAgent(agentId)
       ? await this.local.recent(agentId, 3)
       : await this.fleet!.recentSummaries(this.machineOf(agentId), agentId)
-    // Stored as the agent wrote them, this computer's or another's: masked here, the one read behind every device's.
+    // Stored as the agent wrote them, this computer's or another's: masked here, the one read behind a dial's restore,
+    // long text, drawer and voice route, so none of them masks again.
     return raw
       .map((stored) => maskStoredTurn<RecentTurn>(stored ?? {}))
       .map((r) => ({ recap: extendShortRecap(r.recap ?? '', r.text ?? ''), text: r.text ?? '', ask: r.ask ?? '', ...(r.fullText ? { fullText: r.fullText } : {}) }))
