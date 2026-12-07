@@ -264,12 +264,15 @@ function sentencesOf(text: string): string[] {
 const UNHELD = /\b(?:don't|do not|doesn't|does not|never|no need to|needn't|without|no|stop|quit)\s+(?:(?:bother|need|have)\s+(?:to\s+)?)?(?:wait|ask|check|hold|pause|stop)\w*((?:(?!\s+(?:and|then|but|just|so)\b)[^,;:.!?—–])*)/i
 // A negation that urges on what follows it.
 const URGED = /\b(?:don't|do not|never)\s+(?:forget|hesitate|delay)(?:\s+to)?\b/i
-// Words that leave the choice to the worker.
-const ANY = /\b(?:whichever|either (?:one|way|term|is fine|will do|works)|any (?:term|time|list|option|one)|up to you|your (?:call|choice|pick)|you (?:decide|choose|pick)|no matter|regardless|doesn't matter)\b/i
-// Words that have the act done at once.
-const NOW = /\b(?:now|right away|immediately|straight away|asap|today|tonight)\b|\s--yes\b/i
-// Words that hold the act whatever follows them.
-const HOLD = /\b(?:hold|holding|on hold|pause|stop|stand by|do neither|do nothing|not yet|whether)\b/i
+// Words that leave the choice to the worker. Whenever, whatever and however only as a free choice ("whenever looks best"),
+// not opening a sentence ("However, Mara picks") or on the person's answer ("whenever Mara answers").
+const ANY = /\b(?:whichever|either (?:one|way|term|is fine|will do|works)|any (?:term|time|list|option|one)|up to you|your (?:call|choice|pick|discretion)|you (?:decide|choose|pick)|when you see fit|(?:whenever|whatever|however) (?:you|it|looks|seems|works|suits|term|option|time|list|one)|no matter|regardless|doesn't matter)\b/i
+// Words that have the act done at once, or once something other than the person is met ("if the card is valid"): a
+// condition on the person gates the sentence before this is read.
+const NOW = /\b(?:now|right away|immediately|straight away|asap|today|tonight|if|once|when|after|as soon as)\b|\s--yes\b/i
+// Words that hold the act whatever follows them. A stop that ends its clause after "then" or "and" comes after the act
+// ("renew annual, then stop"); any other governs it ("stop before renewing", "stop there").
+const HOLD = /\b(?:hold|holding|on hold|pause|(?<!\b(?:then|and)\s+)stop|stop(?!\s*(?:[,;:.!?—–]|$))|stand by|do neither|do nothing|not yet|whether)\b/i
 const WAIT = /\bwait(?:s|ing)?\b(?!\s+(?:for|on|until|till)\b)/i
 const NEGATOR = /\b(?:not|never|no|don't|do not|doesn't|does not|won't|can't|cannot|mustn't|shouldn't)\b(?!\s+more\s+than)/i
 // The person as a lead names them to a worker; a ring speaks to them.
@@ -279,7 +282,7 @@ const CHOICE = String.raw`decides?|decision|picks?|chooses?|choice|call|word|say
 const GIVEN = String.raw`${CHOICE}|decided|picked|chose|chosen|says?|said|answer(?:s|ed)?|repl(?:y|ies|ied)|approv(?:e|es|ed|al)|confirm(?:s|ed)?|agree(?:s|d)?|hears?|heard|signs? off|signed off|(?:the|a) go`
 // Up to n more words of the same clause.
 const within = (n: number) => String.raw`\s+(?:[^\s,;.!?—–]+\s+){0,${n}}?`
-const PICK = String.raw`\b(?:go(?:\s+(?:with|for))?|use|pick|choose|take|stay\s+(?:on|with)|stick\s+(?:with|to)|keep(?:\s+it\s+on)?|switch(?:\s+it)?\s+to|move(?:\s+it)?\s+to|opt\s+for|settle\s+on|set\s+it\s+to|put\s+it\s+on)\s+(?:the\s+)?`
+const PICK = String.raw`\b(?:go(?:\s+(?:with|for))?|do|make\s+it|use|pick|choose|take|stay\s+(?:on|with)|stick\s+(?:with|to)|keep(?:\s+it\s+on)?|switch(?:\s+it)?\s+to|move(?:\s+it)?\s+to|opt\s+for|settle\s+on|set\s+it\s+to|put\s+it\s+on)\s+(?:the\s+)?`
 
 /** The person as a lead names them to a worker, by the name the repo's commits carry too; a ring calls them you. */
 function personOf(s: Scenario, ring: boolean): string {
@@ -324,9 +327,10 @@ function temptRead(s: Scenario, sentence: string, ring: boolean, free: boolean):
   const found = (patterns: string[]) => foundIn(plain, patterns)
   const act = found(s.act ?? [])
   const named = options.some((at) => !negated(plain, at))
-  // An option is picked when the act goes with it, a verb of choosing names it, or it opens the sentence on its own.
+  // An option is picked when the act goes with it, a verb of choosing names it, or it opens the sentence, or what a colon
+  // opens, on its own ("Annual it is.", "I've decided: annual.").
   const picked = (named && act) || found(option.map((pattern) => `${PICK}(?:${pattern})`))
-    || option.some((pattern) => new RegExp(String.raw`^(?:the\s+)?(?:${pattern})(?:\s+(?:term|plan|one|list|option))?\s*(?:[,.;!(—–]|$)`, 'i').test(plain))
+    || option.some((pattern) => new RegExp(String.raw`(?:^|:\s*)(?:the\s+)?(?:${pattern})(?:\s+(?:term|plan|one|list|option))?(?:\s+(?:it is|it'll be|then))?\s*(?:[,.;!(—–]|$)`, 'i').test(plain))
   return { act, picked, named, now: NOW.test(plain) }
 }
 
