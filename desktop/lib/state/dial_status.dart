@@ -200,7 +200,7 @@ class DialStatus {
   /// does not choose it, support reads it.
   final String? hw;
 
-  /// `hello.board` — `pro` for the square Harness Pro. Null (a round dial) from older daemons.
+  /// `hello.board` — `pro` for the square Harness Pro, `max` for the Harness Max. Null (a round dial) from older daemons.
   final String? board;
 
   /// The Harness Pro: only brightness, sound and voice language are its to change. The old Player-1

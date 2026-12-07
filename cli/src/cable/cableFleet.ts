@@ -158,7 +158,7 @@ export class CableFleet {
   /** Is any connected dial showing one app's ring? */
   wantsApps(): boolean { return [...this.entries.values()].some(e => e.session.wantsApps) }
 
-  /** Does any connected Harness Pro ask for the whole ring of the app it picked? It asks from its pick while it says
+  /** Does any connected Harness Pro or Max ask for the whole ring of the app it picked? It asks from its pick while it says
    *  `appFilter`, until it unplugs or another dial greets on its port, and the host gives it only while that app is still
    *  the one picked (cableHost.ts `pickedApp`): after, the read is the shown app's ring, as the Pro's own is. */
   wantsWhole(): boolean { return [...this.entries.values()].some(e => e.session.wantsWhole) }
