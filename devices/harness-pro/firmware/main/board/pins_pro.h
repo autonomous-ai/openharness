@@ -1,10 +1,29 @@
 // Pin map for Harness Pro (ESP32-P4, 720x720 square LCD). Reached through board_pins.h, never directly.
 //
 // Module: WT01P4C5-S1 (Wireless-Tag) — ESP32-P4 + ESP32-C5 in one package, 16 MB flash, 32 MB hex PSRAM.
+// Board: PCB_LCD_ESP32P4_V3 (schematic 2026-11-06), the only board this firmware builds for.
 //
-// EVERY NUMBER HERE WAS READ OFF A WORKING BOARD, not off the schematic: they come from the vendor's
-// HARDWARE.md §10, which was written from the BSP that runs on this hardware. Where the schematic and
-// that document disagree, the document wins — it is the one that has been on a bench.
+// The numbers V3 left as they were come from the vendor's HARDWARE.md §10, written from the BSP that runs on
+// this hardware (where the schematic and that document disagreed, the document won: it had been on a bench).
+// The numbers V3 changed come from the hardware team's V3 pin map.
+//
+// What moved since the earlier board (V1/V2), so an old log can be read:
+//   - power: IP5306 charger (0x75) + PWR_HOLD latch on GPIO1 + VBAT divider on GPIO20 -> AXP2101 PMIC (0x34), no latch
+//   - GPIO1: PWR_HOLD -> TUSB320 INT_N (open-drain). GPIO1 MUST NEVER BE DRIVEN: it would fight the TUSB320.
+//   - GPIO3: WS2812 -> AXP2101 IRQ (open-drain)
+//   - side button: GPIO2 active-low -> GPIO6 active-high
+//   - mic data (ES7210 SDOUT1): GPIO46 -> GPIO49
+//   - WS2812 LED: GPIO3 -> GPIO20
+//   - haptic: GPIO28 -> GPIO47 (CN4, not fitted)
+//   - new: USB2 VBUS switch (SY6280) on GPIO50, high = on
+//
+// V3 parts this firmware does not use (no define; listed so their pins are not taken by mistake):
+//   - TUSB320 USB-C controller at 0x47, ID on GPIO0 (its INT_N is BSP_TUSB320_INT below)
+//   - QMI8658 IMU at 0x6B, INT on GPIO46
+//   - microSD power switch on GPIO45, low = on (10k pull-down: on by default)
+//   - LCD TE on GPIO2
+//   - BOOT key on GPIO35
+//   - ESP32-C5 boot straps on GPIO51-53
 //
 // The ESP32-C5 half of the module is the Wi-Fi coprocessor (internal SDIO on P4 GPIO14-19). This firmware has no
 // Wi-Fi; it only holds the C5 in reset: GPIO13 is its enable, low = reset.
@@ -55,10 +74,11 @@
 #define BSP_I2S_BCLK         22
 #define BSP_I2S_WS           10
 #define BSP_I2S_DOUT         9            // P4 → ES8311 (speaker)
-#define BSP_I2S_DIN          46           // ES7210 → P4 (microphones)
+#define BSP_I2S_DIN          49           // ES7210 SDOUT1 → P4 (microphones)
 #define BSP_PA_IO            54           // CTRL_SPK → NS4150B amplifier enable
 
-// THREE mics, and the TDM slot order is NOT the physical order. Measured on this board:
+// THREE mics, and the TDM slot order is NOT the physical order. Measured on the earlier board (V3's vendor firmware
+// keeps it; not yet measured on V3):
 //   slot 0 = MIC1 (front-left)   slot 1 = MIC3 (rear)   slot 2 = MIC2 (front-right)   slot 3 = unwired
 // Two kinds of mask follow from that and they must never be swapped even though their bit ranges
 // overlap: gain is set per PHYSICAL mic, capture channels are chosen per SERIALIZED TDM slot.
@@ -67,21 +87,20 @@
 #define BSP_ES7210_SLOT_MIC3 1
 #define BSP_ES7210_SLOT_MIC2 2
 
-// ---- Power: IP5306 charger/boost + the battery-supply gate (kept off: dock-only) ----
-#define BSP_IP5306_I2C_ADDR  0x75
-// PWR_HOLD is the gate of the board's battery boost supply. This firmware is dock-only (USB powers the board), so
-// power_hold_init() drives it LOW at the start of app_main and never raises it; the analog latch the button sets lets go
-// on its own, which is fine on USB. A build that must run from the cell would have to drive it high in the first lines.
-#define BSP_PWR_HOLD         1            // output, high = stay on; low = cut power immediately
-#define BSP_PWR_BTN          2            // input, active low — the physical button, independent of the latch
-// Battery percentage comes from a divider, NOT from the IP5306's own fuel-gauge register: that register
-// is documented only by community reverse-engineering and reads back nonsense on this board.
-#define BSP_VBAT_ADC_GPIO    20           // ADC1 channel 4, VBAT/3 through a 200k/100k divider
-#define BSP_VBAT_DIVIDER     3
+// ---- Power: AXP2101 PMIC ----
+// It keeps the supply up by itself from VBUS: there is no latch to hold. power_pro.c switches its chargers off.
+#define BSP_AXP2101_I2C_ADDR 0x34
+#define BSP_AXP2101_IRQ      3            // open-drain, pulled up on the board: input only
+#define BSP_PWR_BTN          6            // the side button: Q8 holds it low at rest, R35 (10k) pulls it high on a press
+#define BSP_PWR_BTN_ACTIVE   1            // the level that means pressed
+
+// ---- USB ----
+#define BSP_TUSB320_INT      1            // TUSB320 INT_N, open-drain: input only, NEVER driven
+#define BSP_USB2_HOST_EN     50           // SY6280 enable for USB2's VBUS, high = on; held low (the Pro never hosts)
 
 // ---- Other peripherals ----
-#define BSP_WS2812_IO        3            // single RGB LED, RMT, GRB order
-#define BSP_HAPTIC_IO        28           // vibration motor, LEDC PWM
+#define BSP_WS2812_IO        20           // single RGB LED, RMT, GRB order
+#define BSP_HAPTIC_IO        47           // vibration motor on CN4 (not fitted), LEDC PWM
 
 // ---- microSD (SDMMC slot 0 — fixed IO MUX pins on the P4, not remappable) ----
 #define BSP_SD_D0            39
@@ -94,5 +113,5 @@
 #define BSP_SD_LDO_MV        3300         // … at 3300 mV, required before a card will mount
 
 // ---- Buttons ----
-// There is no BOOT-button factory reset on this board: its only button is the
-// power button above, and it is read through BSP_PWR_BTN.
+// The side button (BSP_PWR_BTN above) is the only button this firmware reads. The BOOT key (GPIO35) is the
+// ROM's download-mode key, not a user button.

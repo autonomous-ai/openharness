@@ -6,7 +6,7 @@
 
 #define PRO_DISPLAY_PX 720
 
-// Backlight, panel and touch bring-up, in that order. Needs the I2C bus and the power latch
+// Backlight, panel and touch bring-up, in that order. Needs the I2C bus and the board's pins
 // (board_pro / power_pro) to have been set up first. Aborts if the panel will not come up; a missing
 // touch controller is logged and retried by pro_touch_read().
 void pro_display_init(void);
