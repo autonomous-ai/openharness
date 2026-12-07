@@ -3,7 +3,7 @@ import type { MongoMemoryReplSet } from 'mongodb-memory-server-core'
 import type { PrismaClient } from '@prisma/client'
 import { planDatabase, plan, profiled } from './plans.test-support.js'
 import { voiceIncrements } from '../src/lib/voiceUsage.js'
-import { DIAL_CODEX_PLUGIN_STATES, DIAL_NO_NUDGE_REASONS, DIAL_SKILL_ENGINES } from '../src/types/dialUsage.js'
+import { DIAL_CODEX_PLUGIN_STATES, DIAL_CODEX_VERSIONS, DIAL_NO_NUDGE_REASONS, DIAL_SKILL_ENGINES } from '../src/types/dialUsage.js'
 
 // The dial's counts from ingest to the `dial` section of usage:daily (docs/plans/2026-11-23-dial-usage-counts-plan.md,
 // Task 4). A fresh loopback replica set with made-up accounts; the app's Prisma client is pointed at it before anything
@@ -45,6 +45,7 @@ it('counts the dial outside the team and the team apart, a dial clip and a rest 
       dial_stop_codex_installation_days: 1, dial_stop_codex: 3, dial_stop_codex_ask: 2, dial_stop_codex_ask_rang: 1,
       dial_skill_codex_installation_days: 1,
       ...Object.fromEntries(DIAL_CODEX_PLUGIN_STATES.map(s => [`dial_codex_plugin_${s}_installation_days`, 1])),
+      ...Object.fromEntries(DIAL_CODEX_VERSIONS.map(v => [`dial_codex_version_${v}_installation_days`, 1])),
       ...Object.fromEntries(DIAL_SKILL_ENGINES.flatMap(e => DIAL_NO_NUDGE_REASONS.map(w => [`dial_stop_${e}_no_nudge_${w}`, 1]))) } })
   // Five computers outside the team, one of the team's, and a development build's report that is kept nowhere.
   for (const n of [1, 2, 3, 4, 5]) expect(await usage.ingestProductUsage(outside, report(`dial-outside-${n}`), now)).toMatchObject({ accepted: true })
@@ -110,6 +111,11 @@ it('counts the dial outside the team and the team apart, a dial clip and a rest 
   const states = ['on trusted', 'too old', 'no codex', 'own marketplace', 'update waiting', 'not trusted', 'absent', 'failed']
   expect(plugin(section.outsideTeam)).toEqual([['codex: skill installed (computer-days)', 5], ...states.map(s => [s, 5])])
   expect(plugin(section.team)).toEqual([['codex: skill installed (computer-days)', '<5'], ...states.map(s => [s, '<5'])])
+  const version = (sections: typeof section.outsideTeam) => sections.find(s => s.name === 'Codex version (computer-days)')?.rows
+    .map(r => [r.name, r.computers.day])
+  const versions = ['below min', 'known', 'newer', 'unknown']
+  expect(version(section.outsideTeam)).toEqual([['codex: skill installed (computer-days)', 5], ...versions.map(v => [v, 5])])
+  expect(version(section.team)).toEqual([['codex: skill installed (computer-days)', '<5'], ...versions.map(v => [v, '<5'])])
   const waiting = (sections: typeof section.outsideTeam, name: string) => sections.find(s => s.name === 'Waiting cards')?.rows
     .find(r => r.name === `claude: ${name}`)
   expect(waiting(section.outsideTeam, 'shown')).toMatchObject({ computers: { day: 5 }, events: { day: 10 } })

@@ -134,6 +134,7 @@ function rig(over: Partial<DialSetupDeps> = {}) {
   const codexShells: boolean[] = []
   const logs: string[] = []
   const pluginStates: string[] = []
+  const versions: string[] = []
   const clock = { at: 0 }
   const deps: DialSetupDeps = {
     dataDir,
@@ -161,12 +162,13 @@ function rig(over: Partial<DialSetupDeps> = {}) {
     orcaClaude: () => state.orca,
     codexTurns: async () => state.turns,
     codexPluginState: (pluginState) => { pluginStates.push(pluginState) },
+    codexVersion: (version) => { versions.push(version) },
     claudePlugin: { folder: join(dataDir, 'claude-marketplace'), files: () => FILES },
     version: '0.6.59',
     temporary: { roots: [], ignoreCase: false },
     ...over,
   }
-  return { dataDir, claudeHome, codexHome, fake, fakeIn, codexIn, state, looked, shells, counted, codexLooked, codexShells, logs, pluginStates, clock, setup: createDialSetup(deps) }
+  return { dataDir, claudeHome, codexHome, fake, fakeIn, codexIn, state, looked, shells, counted, codexLooked, codexShells, logs, pluginStates, versions, clock, setup: createDialSetup(deps) }
 }
 
 /** Each command in [dataDir]'s record as one that ended by itself: its pid, a process of this spec's that is over, is the
@@ -408,7 +410,10 @@ describe('createDialSetup', () => {
     const served = [r.codexHome, adopted, scanned].map((home) => realpathSync(home))
     // Each looked up by its real path once its skill is written and Claude Code's plugin is installed.
     expect(r.codexLooked).toEqual(served.map((home) => [home, true, 2]))
-    for (const home of served) expect(r.codexIn(home).calls).toEqual(['--version', add(r.dataDir)])
+    // Each pass reads Codex's version through its last lookup, and this fake names no binary whose answer is kept.
+    for (const [at, home] of served.entries()) {
+      expect(r.codexIn(home).calls).toEqual(['--version', add(r.dataDir), ...at === 0 ? [] : ['--version']])
+    }
     expect(r.logs.filter((line) => line.startsWith('[device] codex plugin · codex'))).toEqual(served.map(() => '[device] codex plugin · codex · failed · marketplace · exit 1'))
     expect(r.logs.at(-1)).toMatch(/^\[device\] codex plugin · day \d{4}-\d\d-\d\d · codex set up 0 updated 0 failed 3 left removed 0 untrusted 0 skipped 0$/)
     // The homes' own tally holds no line of the plugin's: the default and adopted homes, Claude Code's, then the scan's.
@@ -543,6 +548,14 @@ describe('createDialSetup', () => {
     // The fake refuses every change: its home's setup failed.
     expect(r.logs).toContain('[device] codex plugin · codex · failed · marketplace · exit 1')
     expect(r.pluginStates).toEqual(['failed'])
+  })
+
+  it('a pass tells the Codex version its step read', async () => {
+    const r = rig()
+    r.state.codex = true
+    await r.setup.attached()
+    // The fake answers codex-cli 0.172.0, MIN_CODEX.
+    expect(r.versions).toEqual(['known'])
   })
 
   it('a process table that cannot be read waits', async () => {

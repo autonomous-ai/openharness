@@ -144,6 +144,17 @@ describe('the dial usage vocabulary', () => {
     }
   })
 
+  // docs/plans/2026-12-07-codex-0174-hook-trust-design.md: read against dial_skill_codex_installation_days.
+  it('names Codex\'s version buckets: four computer flags', () => {
+    const four = ['below_min', 'known', 'newer', 'unknown'].map((v) => `dial_codex_version_${v}_installation_days`)
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_codex_version_/.test(m)).sort()).toEqual([...four].sort())
+    const usage = new Set<string>(DIAL_USAGE_METRICS), flags = new Set<string>(DIAL_FLAG_METRICS)
+    for (const name of four) {
+      expect(usage.has(name), name).toBe(true)
+      expect(flags.has(name), name).toBe(true)
+    }
+  })
+
   // The contract imports nothing, so this pins its words to the devices' own.
   it('names a notice\'s answers and kinds as lib/dialNotice.ts does', () => {
     // `not needed` is an answer and no count.

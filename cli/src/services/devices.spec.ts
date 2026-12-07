@@ -14462,6 +14462,17 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(Object.fromEntries(states)).toEqual({ dial_codex_plugin_too_old_installation_days: 1, dial_codex_plugin_on_trusted_installation_days: 1 })
       })
 
+      it('each Codex version the dial setup tells sets its day flag once', async () => {
+        const made = vi.spyOn(dialSetupModule, 'createDialSetup')
+        const { port } = devices()
+        const { codexVersion } = made.mock.calls[0]![0]
+        codexVersion('known')
+        codexVersion('known')
+        codexVersion('newer')
+        const versions = Object.entries(await counted(port)).filter(([name]) => name.startsWith('dial_codex_version_'))
+        expect(Object.fromEntries(versions)).toEqual({ dial_codex_version_known_installation_days: 1, dial_codex_version_newer_installation_days: 1 })
+      })
+
       it('a tap that names a card is use, and answers that card\'s wait alone, on the dial', async () => {
         const { port, listener } = devices()
         port.swarms(null)
@@ -18991,7 +19002,8 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     // The start's lookup, the process's first: the login shell's PATH is read with it.
     expect(lookup.mock.calls).toEqual([[claudeHome(), true]])
     expect(await lookup.mock.results[0].value).toBeNull()
-    // Codex's after Claude Code's plugin, in the Codex home by its real path, with the login shell's PATH as well.
+    // Codex's after Claude Code's plugin, in the Codex home by its real path, with the login shell's PATH as well: once,
+    // Codex's version read through it.
     await eventually(() => expect(codexLookup.mock.calls).toEqual([[realpathSync(env.CODEX_HOME), true]]))
     expect(await codexLookup.mock.results[0].value).toBeNull()
     await new Promise((resolve) => setImmediate(resolve))
@@ -19005,10 +19017,14 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     const config = join(env.CODEX_HOME, 'config.toml')
     writeFileSync(config, 'model = "gpt-5"\n')
     const argv: string[][] = []
-    const run: ClaudeRun = async (args) => {
+    const answer: ClaudeRun = async (args) => {
       argv.push(args)
       return { code: 0, stdout: 'codex-cli 0.171.9\n', stderr: '' }
     }
+    // One binary, whose answer is kept: the pass's version read asks it nothing more.
+    const bin = join(mkdtempSync(join(homes, 'codex-')), 'codex')
+    writeFileSync(bin, '')
+    const run = Object.assign(answer, { bin })
 
     await start({ faults: ['fleet'], listen: fakeListener().listen, codexFound: async () => run }).orcaHomes.landed()
     await eventually(() => expect(argv).toEqual([['--version']]))

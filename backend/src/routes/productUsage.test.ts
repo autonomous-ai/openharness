@@ -516,6 +516,13 @@ it('takes the Codex plugin\'s states and why an ask got no nudge', async () => {
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
 })
+// docs/plans/2026-12-07-codex-0174-hook-trust-design.md, Design 4: written out from it, not from the contract's lists.
+it('takes Codex\'s version buckets', async () => {
+  const counters = Object.fromEntries(['below_min', 'known', 'newer', 'unknown']
+    .map((v) => [`dial_codex_version_${v}_installation_days`, 1]))
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
 it('drops a dial name it does not know and keeps the rest', async () => {
   const response = await submit({ ...good, context: cli, counters: { dial_used_installation_days: 1, dial_future_name: 1 } })
   expect(response.statusCode).toBe(200)

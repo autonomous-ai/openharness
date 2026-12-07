@@ -12,7 +12,7 @@ import { COPY_MS } from '../devices/codexPlugin.js'
 import { writePluginTrust } from '../devices/codexPluginTrust.js'
 import { readCodexRun } from '../devices/codexRunning.js'
 import { readPluginHomes } from '../devices/dialSkillFiles.js'
-import type { DialCodexPluginState } from '../lib/dialUsageContract.js'
+import type { DialCodexPluginState, DialCodexVersion } from '../lib/dialUsageContract.js'
 import { watchLeftCommands } from '../lib/engineCommand.js'
 import { engineRuns } from '../lib/engineRuns.js'
 import { listProcesses } from '../lib/sessionSearch/externals/support.js'
@@ -37,6 +37,8 @@ export interface DialSetupDeps extends DialHomeSetupDeps {
   codexTurns(): Promise<readonly number[]>
   /** A state a pass left a served Codex home's plugin in, for that state's day flag (cable/dialUsage.ts). */
   codexPluginState(state: DialCodexPluginState): void
+  /** Codex's version as a pass read it, for its day flag (cable/dialUsage.ts). */
+  codexVersion(version: DialCodexVersion): void
   /** The marketplace folder the plugins' installs and updates write, Claude Code's and Codex's, and what cli.js carries
    *  for it. */
   claudePlugin: ClaudePluginSource
@@ -98,6 +100,7 @@ export function createDialSetup(deps: DialSetupDeps): DialSetup {
     now: deps.now,
     count: (kind, reason) => codexCount('codex', kind, reason),
     pluginState: deps.codexPluginState,
+    codexVersion: deps.codexVersion,
   })
 
   /** The homes first, so an attach records the dial before the plugins read it. A plugin this moment turned on has

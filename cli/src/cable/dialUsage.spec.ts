@@ -1717,6 +1717,14 @@ describe('the dial skill\'s use', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('sets the Codex version\'s flag, with no dial attached', () => {
+    const { usage, added } = rig()
+    usage.codexVersion('newer')
+    usage.codexVersion('unknown')
+    expect(added).toEqual(['dial_codex_version_newer_installation_days', 'dial_codex_version_unknown_installation_days'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   // A pass can settle after the devices stopped: a `claude` run it waited on was still going.
   it('nothing is armed after stop', () => {
     const { usage, prefixed, installed } = rig()

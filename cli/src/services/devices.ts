@@ -948,6 +948,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // this setup, so the type is written out. The ages are on the wall clock its rows' last activity is kept on.
     codexTurns: (): Promise<number[]> => codexTurnAges(observed, wallClock()),
     codexPluginState: (state) => count((usage) => usage.codexPluginState(state)),
+    codexVersion: (version) => count((usage) => usage.codexVersion(version)),
     claudePlugin: deps.claudePlugin ?? { folder: harnessPath('claude-marketplace', homedir()), files: carriedClaudePlugin },
     version: VERSION,
   }) : null

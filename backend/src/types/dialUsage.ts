@@ -53,10 +53,14 @@ export const DIAL_RETIRED_METRICS = ['dial_notice_answered_10m', 'dial_notice_pr
 /** What a setup pass left a served Codex home's plugin in (docs/plans/2026-12-07-codex-plugin-daemon-design.md). */
 export const DIAL_CODEX_PLUGIN_STATES = ['on_trusted', 'too_old', 'no_codex', 'own_marketplace', 'update_waiting',
   'not_trusted', 'absent', 'failed'] as const
+/** Codex's version as a setup pass last read it, against the CLI's MIN_CODEX and NEWEST_VERIFIED_CODEX
+ *  (devices/codexPlugin.ts, docs/plans/2026-12-07-codex-0174-hook-trust-design.md): no name moves with them. */
+export const DIAL_CODEX_VERSIONS = ['below_min', 'known', 'newer', 'unknown'] as const
 /** Why an ask the devices answered no got no nudge: the first that held, in the answer's own order (services/devices.ts
  *  nudged). */
 export const DIAL_NO_NUDGE_REASONS = ['no_dial', 'rang', 'present', 'clarify', 'cooldown'] as const
 export type DialCodexPluginState = typeof DIAL_CODEX_PLUGIN_STATES[number]
+export type DialCodexVersion = typeof DIAL_CODEX_VERSIONS[number]
 export type DialNoNudge = typeof DIAL_NO_NUDGE_REASONS[number]
 
 export const DIAL_USAGE_FILE = 'dial-usage.json'
@@ -131,6 +135,8 @@ export const DIAL_DEVICE_METRICS = [
   ...DIAL_SKILL_ENGINES.flatMap(e => DIAL_NO_NUDGE_REASONS.map(w => `dial_stop_${e}_no_nudge_${w}` as const)),
   // The state a setup pass left a served Codex home's plugin in (docs/plans/2026-12-07-codex-plugin-daemon-design.md).
   ...DIAL_CODEX_PLUGIN_STATES.map(s => `dial_codex_plugin_${s}_installation_days` as const),
+  // Codex's version as that pass last read it (docs/plans/2026-12-07-codex-0174-hook-trust-design.md).
+  ...DIAL_CODEX_VERSIONS.map(v => `dial_codex_version_${v}_installation_days` as const),
 ] as const
 
 /** In the file only, never sent: the gateway turns them into the used-day and unused-day waits as a day closes. */

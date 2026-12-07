@@ -437,11 +437,38 @@ describe('dailyDialReview', () => {
     expect(review.outsideTeam.find(s => s.name === PLUGIN)).toBeUndefined()
   })
 
-  it('states the plugin states\' and the no-nudge limits, after the stops heard\'s and before the second look\'s', () => {
+  const VERSION = 'Codex version (computer-days)'
+  it('shows each Codex version bucket beside the computers with Codex\'s skill, after the plugin states', () => {
+    const review = dailyDialReview([row(1, 'dial_skill_codex_installation_days', 10), row(1, 'dial_codex_plugin_on_trusted_installation_days', 6),
+      row(1, 'dial_codex_version_known_installation_days', 7), row(1, 'dial_codex_version_newer_installation_days', 5),
+      row(1, 'dial_codex_version_unknown_installation_days', 2)], [], now)
+    const same = (n: number | '<5') => ({ day: n, d7: n, d28: n })
+    expect(review.outsideTeam.find(s => s.name === VERSION)?.rows).toEqual([
+      { name: 'codex: skill installed (computer-days)', computers: same(10) },
+      { name: 'known', computers: same(7) },
+      { name: 'newer', computers: same(5) },
+      { name: 'unknown', computers: same('<5') },
+    ])
+    const sections = review.outsideTeam.map(s => s.name)
+    expect(sections.indexOf(VERSION)).toBe(sections.indexOf(PLUGIN) + 1)
+  })
+
+  it('names each Codex version bucket', () => {
+    const review = dailyDialReview(['below_min', 'known', 'newer', 'unknown'].map(v => row(1, `dial_codex_version_${v}_installation_days`, 6)), [], now)
+    expect(review.outsideTeam.find(s => s.name === VERSION)?.rows.map(r => r.name)).toEqual(['below min', 'known', 'newer', 'unknown'])
+  })
+
+  it('shows no Codex version rows with no version flag', () => {
+    const review = dailyDialReview([row(1, 'dial_skill_codex_installation_days', 10)], [], now)
+    expect(review.outsideTeam.find(s => s.name === VERSION)).toBeUndefined()
+  })
+
+  it('states the plugin states\', the versions\' and the no-nudge limits, after the stops heard\'s and before the second look\'s', () => {
     const { limits } = dailyDialReview([], [], now)
     const stops = limits.findIndex(l => l.startsWith('Stops heard:'))
     expect(limits.slice(stops + 1)).toEqual([
       "Codex plugin states: each setup pass sets the flag of the state it left each served Codex home in, so a computer counts in every state any of its homes was left in that day and the states can add up to more than the skill's computers. They can add up to fewer too: passes run only at the devices' start and while a dial is attached, the skill's flag is also set at each UTC midnight, and a pass sets none for a home whose files it could not read or that Harness's own codex command held.",
+      "Codex versions: below min, known and newer are against the oldest Codex the plugin is set up for and the newest whose hooks Harness checked, as the computer's CLI has them, so a CLI release can move a computer from one to another. Each pass sets the flag of the version its devices last read, asked once a binary, so a computer whose Codex changed that day counts in two versions, and one whose served homes all have the person's own marketplace counts in none; unknown is a codex not found, or a --version that failed or hung, asked again after an hour.",
       'Asks with no nudge count each ask the devices answered no by the first reason that held, in the answer\'s order: with the yeses they add up to the stops that ask.',
       expect.stringMatching(/^Second looks count only/),
     ])
