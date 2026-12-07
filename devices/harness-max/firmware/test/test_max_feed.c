@@ -1,6 +1,6 @@
 // The cable's callbacks into the Pod model (main/app/max_feed.c): the list the daemon sends, the Pro's turn rules
 // (R1-R4), recaps, questions, Needs you rows, the state each agent shows on the Overview, the list's order by need,
-// its pages and the screen it describes.
+// its pages, the screen it describes and the library sweep.
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -373,6 +373,182 @@ static void test_screen_dots_cap(void)
     CHECK(sc.asking_pages == 0x3);
 }
 
+// ---- M5: the library sweep ------------------------------------------------------------------------------
+
+// Fourteen library rows, total 14; the first three are the agents fresh() lists. A page is lib[offset, offset + count).
+#define LIB_TOTAL 14
+static pro_library_row_t s_lib[LIB_TOTAL];
+
+static void lib_rows(void)
+{
+    static const char *const ids[LIB_TOTAL] = {"a", "b", "c", "l3", "l4", "l5", "l6", "l7", "l8", "l9", "l10", "l11",
+                                               "l12", "l13"};
+    for (int i = 0; i < LIB_TOTAL; i++)
+        s_lib[i] = (pro_library_row_t){.id = ids[i], .name = ids[i], .engine = "claude", .machine = "", .status = "idle",
+                                       .age_s = -1};
+}
+
+static void page(int offset, int count, uint32_t now)
+{
+    max_feed_library(&s_feed, &s_lib[offset], count, offset, LIB_TOTAL, now);
+}
+
+static int s_off;
+static uint32_t s_req;
+static bool due(uint32_t now)
+{
+    s_off = -1;
+    return max_feed_library_due(&s_feed, now, &s_off, &s_req);
+}
+
+static void test_sweep_full(void)
+{
+    lib_rows();
+    max_feed_init(&s_feed, &s_model);
+    CHECK(!due(500));   // no link, no sweep
+    fresh();
+    const uint32_t t = 10000;
+    CHECK(due(t) && s_off == 0 && s_req == 1);   // link-up: at once, from offset 0
+    max_feed_library_sent(&s_feed, true, t);
+    CHECK(!due(t + 10));   // one request at a time
+    page(0, 6, t + 100);
+    CHECK(due(t + 100) && s_off == 6 && s_req == 2);
+    max_feed_library_sent(&s_feed, true, t + 100);
+    page(6, 6, t + 200);
+    CHECK(due(t + 200) && s_off == 12 && s_req == 3);
+    max_feed_library_sent(&s_feed, true, t + 200);
+    page(12, 2, t + 300);   // offset + count reaches total: the sweep ends
+    CHECK(!due(t + 300));
+    CHECK(!due(t + 29999));
+    CHECK(due(t + 30000) && s_off == 0 && s_req == 4);   // every 30 s from the last sweep's start
+}
+
+// A row's status goes to an agent the list holds; failed and offline read as Resting (PM decision 4); a row never adds.
+static void test_sweep_statuses(void)
+{
+    lib_rows();
+    fresh();
+    CHECK(due(2000));
+    max_feed_library_sent(&s_feed, true, 2000);
+    s_lib[0].status = "working";
+    s_lib[1].status = "failed";
+    s_lib[2].status = "offline";
+    s_lib[3].status = "working";   // l3: not in the list
+    page(0, 6, 2100);
+    CHECK(state("a") == MAX_STATE_WORKING);
+    CHECK(state("b") == MAX_STATE_RESTING);
+    CHECK(state("c") == MAX_STATE_RESTING);
+    CHECK(s_model.agent_count == 3 && !agent("l3"));
+    CHECK(s_feed.order_n == 3);
+}
+
+static void test_sweep_stall_and_retry(void)
+{
+    lib_rows();
+    fresh();
+    const uint32_t t = 5000;
+    CHECK(due(t));
+    max_feed_library_sent(&s_feed, true, t);
+    page(0, 6, t);
+    CHECK(due(t) && s_off == 6 && s_req == 2);
+    max_feed_library_sent(&s_feed, true, t);
+    CHECK(!due(t + 3000));   // nobody answered: asked again after 3 s
+    CHECK(due(t + 3001) && s_off == 6 && s_req == 3);
+    max_feed_library_sent(&s_feed, false, t + 3001);   // could not go out: tried again after 1 s
+    CHECK(!due(t + 3001 + 999));
+    CHECK(due(t + 3001 + 1000) && s_off == 6 && s_req == 4);
+}
+
+static void test_sweep_no_advance(void)
+{
+    lib_rows();
+    fresh();
+    const uint32_t t = 5000;
+    CHECK(due(t));
+    max_feed_library_sent(&s_feed, true, t);
+    page(0, 6, t + 1);
+    CHECK(due(t + 1) && s_off == 6);
+    max_feed_library_sent(&s_feed, true, t + 1);
+    page(6, 6, t + 2);
+    CHECK(due(t + 2) && s_off == 12);
+    max_feed_library_sent(&s_feed, true, t + 2);
+    page(6, 6, t + 3);   // offset 6 again: it does not advance, so the sweep ends
+    CHECK(!due(t + 3));
+    CHECK(!due(t + 10000));   // ended, not stalled
+
+    CHECK(due(t + 30000) && s_off == 0);
+    max_feed_library_sent(&s_feed, true, t + 30000);
+    page(0, 0, t + 30001);   // an empty page ends it too
+    CHECK(!due(t + 30001));
+    CHECK(!due(t + 40000));
+}
+
+// Review Focus 4: the 30 s, 3 s and 1 s timers across the uint32 clock's wrap.
+static void test_sweep_wrap(void)
+{
+    lib_rows();
+    fresh();
+    const uint32_t t = UINT32_MAX - 1000u;
+    CHECK(due(t) && s_off == 0);
+    max_feed_library_sent(&s_feed, true, t);
+    CHECK(!due(t + 3000u));
+    CHECK(due(t + 3001u) && s_off == 0);
+    max_feed_library_sent(&s_feed, false, t + 3001u);
+    CHECK(!due(t + 4000u));
+    CHECK(due(t + 4001u) && s_off == 0);
+    max_feed_library_sent(&s_feed, true, t + 4001u);
+    page(0, 6, t + 4002u);
+    CHECK(due(t + 4002u) && s_off == 6);
+    max_feed_library_sent(&s_feed, true, t + 4002u);
+    page(6, 6, t + 4003u);
+    CHECK(due(t + 4003u) && s_off == 12);
+    max_feed_library_sent(&s_feed, true, t + 4003u);
+    page(12, 2, t + 4004u);
+    CHECK(!due(t + 29999u));
+    CHECK(due(t + 30000u) && s_off == 0);
+}
+
+// Review Focus 4: a drop in the middle of a sweep, a page after it, and the next link.
+static void test_sweep_drop(void)
+{
+    lib_rows();
+    fresh();
+    const uint32_t t = 5000;
+    CHECK(due(t));
+    max_feed_library_sent(&s_feed, true, t);
+    page(0, 6, t + 1);
+    CHECK(due(t + 1) && s_off == 6);
+    max_feed_library_sent(&s_feed, true, t + 1);
+    max_feed_link(&s_feed, false);
+    s_lib[6].status = "working";
+    page(6, 6, t + 2);   // after the drop: applies nothing and asks for nothing
+    CHECK(s_model.agent_count == 0);
+    CHECK(!due(t + 2));
+    CHECK(!due(t + 5000));
+    CHECK(!due(t + 60000));
+
+    max_feed_link(&s_feed, true);
+    CHECK(due(t + 60001) && s_off == 0);
+}
+
+// Another computer on a live link: the running sweep is abandoned and a new one starts at offset 0.
+static void test_sweep_relink_while_up(void)
+{
+    lib_rows();
+    fresh();
+    const uint32_t t = 5000;
+    CHECK(due(t));
+    max_feed_library_sent(&s_feed, true, t);
+    page(0, 6, t + 1);
+    CHECK(due(t + 1) && s_off == 6);
+    max_feed_library_sent(&s_feed, true, t + 1);
+    max_feed_link(&s_feed, true);
+    CHECK(due(t + 2) && s_off == 0);
+    max_feed_library_sent(&s_feed, true, t + 2);
+    page(0, 6, t + 3);   // the new sweep's first page advances
+    CHECK(due(t + 3) && s_off == 6);
+}
+
 int main(void)
 {
     test_agents();
@@ -393,6 +569,13 @@ int main(void)
     test_page_kept_and_clamped();
     test_screen();
     test_screen_dots_cap();
+    test_sweep_full();
+    test_sweep_statuses();
+    test_sweep_stall_and_retry();
+    test_sweep_no_advance();
+    test_sweep_wrap();
+    test_sweep_drop();
+    test_sweep_relink_while_up();
     printf("test_max_feed: %d checks passed\n", checks);
     return 0;
 }
