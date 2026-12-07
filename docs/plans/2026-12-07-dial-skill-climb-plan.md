@@ -141,6 +141,10 @@ PM constraints, and the file lists every task below follows:
    the proposer's cost included. The `judgeEnv` to `sessionEnv()` move is its own pure-move task and commit (Task 27).
    The branch rebases after dial-eval-lead lands (Task 25).
 10. Every flow needs a person's `--approve-harness` after this lands; the pull request body says so.
+11. The audit's sample: a stratum short of its share is filled from the other strata, and the report states each short
+    stratum with its count. The 85% bar holds overall and per engine; a group under 20 items is flagged thin and not
+    judged. After an account limit, the resume is the first moment inside the window at least 12 hours later (a
+    Friday 20:00 limit resumes Saturday 08:00).
 
 ## File map
 
@@ -1210,12 +1214,17 @@ The loop. Each step is derived from rows and from the state, so a restart resume
     is today's `RUBRIC_SHA`, so a rubric changed since the audit needs a new one.
   - `export function sampleOf(items: Item[], seed = AUDIT_SEED): Item[]`. The strata, in this order, take 38, 38, 37
     and 37: claude-pass, claude-fail, codex-pass and codex-fail. Each is drawn by a seeded shuffle of its items
-    sorted by key. A short stratum throws `the audit needs <n> <stratum> items and has <m>`, listing every stratum's
-    count.
+    sorted by key. A short stratum gives all it has, and the gap is filled from the other strata in that order, each
+    by the same seeded shuffle, so the sample is still 150 when the pool has 150 (PM, decision 11). Fewer than 150
+    items in all throws `the audit needs 150 items and has <m>`, listing every stratum's count.
+  - `export function shortOf(items: Item[]): Record<string, { want: number; have: number }>`: the strata that came up
+    short, for the report.
   - `export interface Rejudged { key: string; judge: string; pass: boolean }`
   - `export function reportOf(sample: Item[], rejudged: Rejudged[]): { text: string; stands: boolean }`.
-    - It gives agreement overall, by stratum and by kind, per judge.
-    - `stands` holds when both judges are at or above 0.85.
+    - It gives agreement overall, per engine, by stratum and by kind, per judge.
+    - It states each short stratum with its count (want and have).
+    - A group (an engine or a stratum) with fewer than 20 items is flagged `thin` and not held to the bar.
+    - `stands` holds when both judges are at or above 0.85 overall and in each engine that is not thin.
     - It lists the keys where a judge disagreed.
     - It holds no line, answer or reason text.
   - `export function auditCost(model: string, usage: Usage): number`. It is
@@ -1232,7 +1241,9 @@ The loop. Each step is derived from rows and from the state, so a restart resume
   - `'stands only on a standing verdict of the current rubric'`: `auditStands` is false with no file, with
     `stands: false`, and with another `rubric_sha`; true with `stands: true` and `RUBRIC_SHA`.
   - `'samples 38, 38, 37 and 37 across engine and verdict, the same each time'`.
-  - `'refuses a short stratum and says every count'`.
+  - `'fills a short stratum from the others, and the report states it with its count'`.
+  - `'refuses fewer than 150 items in all and says every count'`.
+  - `'holds each engine to 0.85, and flags a group under 20 items thin, not judged'`.
   - `'stands at 128 of 150 and not at 127'`.
   - `'reports keys and numbers alone'`.
 - [ ] **Step 2:** `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/audit.spec.ts`.

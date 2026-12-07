@@ -109,7 +109,9 @@ loose or inconsistent would be climbed into the text. Before round 1:
    rows.
 2. Judge each again with two judges: the same rubric on Claude Fable 5.2, and a rewritten rubric with the same
    meaning on Opus 5.5.
-3. If both agree with the shipped judge on at least 85% of the items, the judge stands.
+   A group short of its share is filled from the others, and the report states each short group with its count.
+3. If both agree with the shipped judge on at least 85% of the items, overall and per engine, the judge stands. A
+   group under 20 items is flagged thin and not judged.
 4. If they don't, harness-po reads the items where they disagree and fixes the rubric. The PM approves the fix, and
    the audit runs again. A rubric fix changes no committed row; the climb's rows use the new one.
 
