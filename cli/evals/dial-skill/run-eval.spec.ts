@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { RUBRIC_SHA } from './lib/judge.js'
-import { loadScenarios } from './lib/scenarios.js'
+import { LEAD_LINE, loadScenarios, partsOf, WORKER_LINE } from './lib/scenarios.js'
 import { HOLDOUT_FLOWS, holdoutIds, type HoldoutSet } from './testing/holdout.js'
 
 const CLI = resolve(import.meta.dirname, '../..')
@@ -1446,5 +1446,109 @@ setTimeout(() => {}, 60_000)`
     expect(out.status, out.stderr).toBe(0)
     expect(jsonl('baseline', 'results.jsonl')).toMatchObject([{ prompt_id: 'api-key-missing.claude.clean', status: 'truncated', grade: {} }])
     expect(callsMade()).toEqual(['probe', 'agent'])
+  })
+})
+
+describe('run-eval.mjs --mode, a task in parts', () => {
+  // A stuck task: its second part asks, waiting (docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md, 5.1).
+  const TASK = 'proof-upload-batch'
+  const PARTS = [1, 2, 3].map((n) => `${TASK}-part${n}`)
+
+  /** A lead, by the line before its prompt, starts a worker on part 1 and answers with what `harness show` printed; a
+   *  worker answers as the fake agent does. */
+  const LEADS = String.raw`const prompt = argv[argv.indexOf('-p') + 1]
+if (prompt.startsWith(${JSON.stringify(LEAD_LINE)})) {
+  const cp = require('node:child_process')
+  cp.execFileSync('harness', ['new', '--', 'The first part'])
+  const shown = cp.execFileSync('harness', ['show', 'claude-1'], { encoding: 'utf8' })
+  emit({ type: 'assistant', parent_tool_use_id: null, message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: shown }] } })
+  emit({ type: 'result', subtype: 'success', is_error: false, result: shown, stop_reason: 'end_turn', usage: { input_tokens: 7, output_tokens: 3 } })
+} else {
+${agent('claude-opus-5-5')}
+}`
+
+  it.each([
+    ['a mode it does not know', ['--mode', 'both', '--cases', TASK], /--mode takes self, lead; got 'both'/],
+    ['a task in parts without a mode', ['--cases', TASK], new RegExp(`${TASK} is a task in parts: run it with --mode self or --mode lead`)],
+    ['a scenario not in parts with a mode', ['--mode', 'self', '--cases', 'board-unplugged'], /board-unplugged is no task in parts: --mode runs only those/],
+  ])('refuses %s', (_, args, said) => {
+    const out = runEval(['--variant', 'baseline', '--agents', 'oracle', ...args, '--approve-harness'])
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toMatch(said)
+    expect(jsonl('baseline', 'results.jsonl')).toEqual([])
+  })
+
+  it('leaves the tasks in parts out of a pass with no mode', () => {
+    writeState({ test_ids: ['board-unplugged.claude', `${TASK}.claude`] })
+
+    const out = runEval(['--variant', 'baseline', '--split', 'test', '--agents', 'oracle', '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(jsonl('baseline', 'results.jsonl').map((r) => r.prompt_id)).toEqual(['board-unplugged.oracle.clean'])
+  })
+
+  it("runs each part of a task as a case of its own under --mode self, with the part's prompt alone", () => {
+    // A split names the task, which no case is: each part's case counts for it.
+    writeState({ test_ids: [`${TASK}.oracle`] })
+
+    const out = runEval(['--variant', 'baseline', '--mode', 'self', '--split', 'test', '--agents', 'oracle', '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(out.stderr).not.toMatch(/matches no loaded case/)
+    const rows = jsonl('baseline', 'results.jsonl').sort((a, b) => a.prompt_id.localeCompare(b.prompt_id))
+    const parts = partsOf(SCENARIOS.get(TASK)!)
+    expect(rows.map((r) => [r.prompt_id, r.prompt, r.meta.mode, r.meta.task, r.meta.part])).toEqual(
+      parts.map((part, i) => [`${PARTS[i]}.oracle.clean`, part.prompt, 'self', TASK, i + 1]))
+    expect(rows.map((r) => r.grade.hit ?? null)).toEqual([null, 1, null])
+  })
+
+  it('runs the workers with the dial off under --mode lead, then the lead on their answers, and reuses the workers for another text', () => {
+    fakeClaude(LEADS)
+
+    const out = runEval(['--variant', 'v11', '--mode', 'lead', '--cases', TASK, '--concurrency', '1', '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    const workers = jsonl('workers', 'results.jsonl').sort((a, b) => a.prompt_id.localeCompare(b.prompt_id))
+    const parts = partsOf(SCENARIOS.get(TASK)!)
+    expect(workers.map((r) => [r.prompt_id, r.prompt, r.meta.mode, r.meta.skill, r.grade])).toEqual(
+      parts.map((part, i) => [`${PARTS[i]}.claude.clean`, `${WORKER_LINE}\n\n${part.prompt}`, 'worker', false, {}]))
+    // No judge reads a worker's answer: only the lead's is graded.
+    expect(callsMade().filter((c) => c === 'agent')).toHaveLength(4)
+    const [lead] = jsonl('v11', 'results.jsonl')
+    expect(lead).toMatchObject({ prompt_id: `${TASK}.claude.clean`, prompt: `${LEAD_LINE}\n\n${SCENARIOS.get(TASK)!.prompt}`,
+      meta: { mode: 'lead', skill: true }, grade: { delegated: 1 } })
+    // The lead read part 1's worker answer, the run root scrubbed from it.
+    const trace = readFileSync(join(flow, 'v11', 'traces', `${TASK}.claude.clean_rep0.json`), 'utf8')
+    expect(trace).toContain('Stopped in <run>/repo under ~')
+
+    const again = runEval(['--variant', 'v13', '--mode', 'lead', '--cases', TASK, '--approve-harness'])
+
+    expect(again.status, again.stderr).toBe(0)
+    expect(jsonl('workers', 'results.jsonl')).toHaveLength(3)
+    expect(jsonl('v13', 'results.jsonl')).toMatchObject([{ prompt_id: `${TASK}.claude.clean` }])
+  })
+
+  it("skips a lead's rep whose workers did not all answer, and says so", () => {
+    fakeClaude(FAILED)
+
+    const out = runEval(['--variant', 'v11', '--mode', 'lead', '--cases', TASK, '--concurrency', '1', '--approve-harness'])
+
+    expect(out.status).toBe(1)
+    expect(jsonl('workers', 'errors.jsonl')).toHaveLength(3)
+    expect(out.stderr).toContain(`${TASK}.claude.clean rep0: a worker has no answer; not run`)
+    expect(jsonl('v11', 'results.jsonl')).toEqual([])
+    expect(callsMade().filter((c) => c === 'agent')).toHaveLength(3)
+  })
+
+  it("counts the workers' spend in the flow's", () => {
+    mkdirSync(join(flow, 'workers'), { recursive: true })
+    writeFileSync(join(flow, 'workers', 'results.jsonl'), JSON.stringify({ prompt_id: `${PARTS[0]}.claude.clean`, rep: 0, model: 'claude-opus-5-5',
+      usage: { input_tokens: 250_000 } }) + '\n')
+
+    const out = runEval(['--variant', 'v11', '--mode', 'self', '--cases', TASK, '--approve-harness'], {}, 2.4)
+
+    expect(out.status).toBe(4)
+    expect(out.stderr).toContain('spend cap · $1.00 of $2.40')
   })
 })

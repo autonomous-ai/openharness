@@ -20,7 +20,7 @@ import { JS_CHECKS, WAYS } from './lib/codexWays.js'
 import { publicRow, rowFault, supersedeFlow } from './lib/flow-rows.js'
 import { RUBRIC_SHA } from './lib/judge.js'
 import { PROBE_PROMPT, PROBE_TIMEOUT_MS } from './lib/probe.js'
-import { loadScenarios } from './lib/scenarios.js'
+import { leadOf, loadScenarios, partsOf, workerOf } from './lib/scenarios.js'
 import { JUDGE_RESERVE_USD } from './lib/spend.js'
 import { summarize } from './lib/summarize.js'
 import { alive, gone, listed, makeFake, makePrograms, openGate, psOf, type Fake, type FakeTurn, type Gate, type Plan, type Programs } from './testing/codexFake.js'
@@ -588,6 +588,24 @@ describe.concurrent('a pass on a stub', () => {
     expect(code, err).toBe(0)
     expect(b.rows('results.jsonl').map(({ prompt_id, rep }) => [prompt_id, rep])).toEqual([0, 1].map((rep) => ['add-version-flag.codex.clean', rep]))
     expect(b.rows('execs.jsonl').map(({ rep }) => rep)).toEqual([null, 0, 1])
+  }))
+
+  it("runs a lead's workers with the dial off into workers/, then the lead on their answers, under --mode lead", on(async (b) => {
+    const task = SCENARIOS.get('proof-upload-batch')!
+    const [one] = partsOf(task).map(workerOf)
+    plan(b, {
+      [one!.prompt]: { text: 'The first part is done.' },
+      [leadOf(task).prompt]: { steps: [{ exec: 'harness new codex -- The first part' }, { exec: 'harness show codex-1' }] },
+    })
+    const { code, err } = await b.run(onStub(b, { ...cases(task.id), '--mode': 'lead' }))
+    expect(code, err).toBe(0)
+    expect(b.rows('results.jsonl', 'workers').map(({ prompt_id, status, meta: { mode, skill } }) => [prompt_id, status, mode, skill]).sort())
+      .toEqual([1, 2, 3].map((n) => [`${task.id}-part${n}.codex.clean`, 'ok', 'worker', false]))
+    // Each pass has its own lines; the workers' probe serves the lead's pass too.
+    expect(b.rows('execs.jsonl', 'workers').map(({ kind }) => kind)).toEqual(['probe', 'case', 'case', 'case'])
+    expect(b.rows('execs.jsonl').map(({ kind }) => kind)).toEqual(['case'])
+    expect(b.rows('results.jsonl')).toMatchObject([{ prompt_id: `${task.id}.codex.clean`, status: 'ok', meta: { mode: 'lead', skill: true }, grade: { delegated: 1 } }])
+    expect(tracesOf(b).join('\n')).toContain('The first part is done.')
   }))
 
   it('with no ceiling no turn of a run has a bound', on(async (b) => {
