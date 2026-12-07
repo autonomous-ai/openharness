@@ -1353,3 +1353,78 @@ describe('tool steps hold no key', () => {
     expect(todosOf(frames.find(f => f.payload.kind === 'processing' && f.payload.todos))).toBe('rotate [secret]')
   })
 })
+
+describe('recaps hold no key', () => {
+  // Fake secrets are joined at run time, never whole on one line (push protection).
+  const fake = (...parts: string[]) => parts.join('')
+  const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+  const leaks = (text: string) => Array.from({ length: KEY.length - 5 }, (_, i) => KEY.slice(i, i + 6)).some((part) => text.includes(part))
+  // One unbroken run after the first word, so both cuts land where they fall rather than at a space: the headline's
+  // (180) inside the first key and the body's (250) inside the second. Masked first, both keys fit whole.
+  const ANSWER = `Done: ${'w'.repeat(150)}=${KEY}=${'v'.repeat(46)}=${KEY} is set.`
+
+  let dir = ''
+  beforeEach(() => { vi.useFakeTimers(); dir = mkdtempSync(join(tmpdir(), 'adapter-commander-mask-')) })
+  afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true, force: true }) })
+
+  const build = (extra: Partial<CommanderMirrorOpts> = {}) => {
+    const cards: CommanderFrame[] = []
+    const web: Array<{ type: string; payload?: unknown }> = []
+    const summarize = vi.fn(async (text: string) => deriveTurnSummary(text))
+    const mirror = new CommanderMirror({ send: f => cards.push(f), sendWeb: f => web.push(f as { type: string; payload?: unknown }),
+      hasDevice: () => true, summarize, summarizeIsLocal: true, dataDir: dir, ...extra })
+    const summaries = () => cards.filter(f => f.payload.kind === 'summary').map(f => f.payload as { text: string; recap: string })
+    return { mirror, summarize, web, summaries }
+  }
+  const turn = async (mirror: CommanderMirror) => {
+    mirror.ingest([{ type: 'turn_started', payload: { userMessage: 'set the key' } },
+      { type: 'text_delta', payload: { content: ANSWER } },
+      { type: 'turn_ended', payload: {} }] as LiveEvent[], 's')
+    await vi.runAllTimersAsync()
+  }
+  const masked = (text: string) => {
+    expect(text).toContain('[secret]')
+    expect(leaks(text)).toBe(false)
+  }
+
+  it('a turn whose answer holds a key across the 180 and 250 cuts', async () => {
+    const { mirror, web, summaries } = build()
+    await turn(mirror)
+    const [card] = summaries()
+    masked(card.text)
+    masked(card.recap)
+    const sent = web.filter(f => f.type === 'turn_summary').map(f => (f.payload as { summary: string }).summary)
+    expect(sent).toHaveLength(1)
+    masked(sent[0])
+    const [stored] = mirror.recent('s', 1)
+    masked(stored.recap!)
+    masked(stored.text)
+  })
+
+  it('the stored full text stays as written', async () => {
+    const { mirror } = build()
+    await turn(mirror)
+    expect(mirror.snapshot('s')!.fullTexts[0]).toContain(KEY)
+  })
+
+  it('the injected summarize is handed the masked text', async () => {
+    const { mirror, summarize } = build()
+    await turn(mirror)
+    expect(summarize).toHaveBeenCalledTimes(1)
+    masked(summarize.mock.calls[0][0])
+  })
+
+  it('catch-up recaps the masked text and still skips the turn it holds', async () => {
+    const { mirror, summarize, summaries } = build({ readLastTurn: async () => ({ userMessage: 'set the key', assistantText: ANSWER }) })
+    mirror.catchUp('s')
+    await vi.runAllTimersAsync()
+    expect(summarize).toHaveBeenCalledTimes(1)
+    masked(summarize.mock.calls[0][0])
+    masked(summaries()[0].recap)
+    masked(summaries()[0].text)
+    expect(mirror.snapshot('s')!.fullTexts[0]).toContain(KEY)
+    mirror.catchUp('s')
+    await vi.runAllTimersAsync()
+    expect(summarize).toHaveBeenCalledTimes(1)
+  })
+})
