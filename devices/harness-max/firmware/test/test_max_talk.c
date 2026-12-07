@@ -1,7 +1,8 @@
 // Talk's rules (main/app/max_talk.c), alone: the start and a refused one, the mic opening, the silence rule before and
 // after speech, send and cancel, the reply, orphans, a lost link, the wave, the clock and the notice, also across the
 // millisecond counter's wrap. test_max_talk_voice.c runs the same rules over the Pro's real pro_voice.c.
-// Built alone: cc ... -I main/app -I <pro>/main -I <pro>/main/pod main/app/max_talk.c this.
+// Built alone: cc ... -I main/app -I <pro>/main -I <pro>/main/pod main/app/max_talk.c <pro>/main/pod/pod_model.c
+//              <pro>/main/pod/needs.c this.
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

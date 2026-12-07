@@ -3,7 +3,8 @@
 // clock are host fakes, and a depth counter stands for the Max's lock. The replay functions below are max_app.c's
 // order: only the voice's atomic readers run under the lock, and every other pro_voice_* call runs after it.
 // Built: cc ... -DPRO_VOICE_TEST_HOOK -I main/app -I <pro>/main -I <pro>/main/app -I <pro>/main/display
-//        -I <pro>/main/pod -I <pro>/test/host_esp this main/app/max_talk.c <pro>/main/audio/pro_voice.c -lpthread
+//        -I <pro>/main/pod -I <pro>/test/host_esp this main/app/max_talk.c <pro>/main/audio/pro_voice.c
+//        <pro>/main/pod/pod_model.c <pro>/main/pod/needs.c -lpthread
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>

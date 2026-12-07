@@ -54,7 +54,7 @@ cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main" -I"$pro/main/pod" -o "$out/test
 
 # Talk's rules alone: start, the mic opening, silence, send, cancel, the reply and orphans.
 cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main" -I"$pro/main/pod" -o "$out/test_max_talk" "$here/test_max_talk.c" \
-   "$out/max_talk.o"
+   "$out/max_talk.o" "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
 "$out/test_max_talk"
 
 # Talk's rules over the Pro's real pro_voice.c, with the recorder, the cable and the clock as host fakes. pro_voice.c
@@ -64,7 +64,7 @@ voice_inc=(-I"$fw/main/app" -I"$pro/main" -I"$pro/main/app" -I"$pro/main/display
 cc "${cflags[@]}" -DPRO_VOICE_TEST_HOOK -Wframe-larger-than=1024 "${voice_inc[@]}" -c -o "$out/pro_voice.o" \
    "$pro/main/audio/pro_voice.c"
 cc "${cflags[@]}" -DPRO_VOICE_TEST_HOOK "${voice_inc[@]}" -o "$out/test_max_talk_voice" "$here/test_max_talk_voice.c" \
-   "$out/max_talk.o" "$out/pro_voice.o" -lpthread
+   "$out/max_talk.o" "$out/pro_voice.o" "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c" -lpthread
 "$out/test_max_talk_voice"
 
 # Not connected, No agents yet, the Overview, an agent's page and Talk on the Pro's compositor, with the Pro's pets. It

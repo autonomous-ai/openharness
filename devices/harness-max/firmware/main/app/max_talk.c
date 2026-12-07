@@ -8,13 +8,7 @@
 // One notice for every caller: cut on a codepoint, shown for MAX_TALK_NOTICE_MS. Each caller counts its own vfail.
 static void show(max_talk_t *t, const char *text, uint32_t now_ms)
 {
-    size_t n = strlen(text);
-    if (n > sizeof t->notice - 1) {
-        n = sizeof t->notice - 1;
-        while (n > 0 && ((unsigned char)text[n] & 0xC0) == 0x80) n--;   // text[n] must start a codepoint
-    }
-    memcpy(t->notice, text, n);
-    t->notice[n] = 0;
+    pod_copy_str(t->notice, sizeof t->notice, text);
     t->notice_until = now_ms + MAX_TALK_NOTICE_MS;
     t->notice_on = true;
 }
