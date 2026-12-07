@@ -173,6 +173,12 @@ export function orcaScenarios(): Scenario[] {
         { label: 'turn2', kind: 'hook', session: 'b', event: 'turn-start' },
         { kind: 'wait', ms: 2 * S },
         { label: 'stop2', kind: 'hook', session: 'b', event: 'turn-stop', lastAnswer: 'Eval answer two.' },
+        // A person reads b's whole answer in b's room: Orca's focus stays on a, so neither dial goes to b on its own. The
+        // Pro shows b's recap there (and only its first sentence in a toast over a's room); the round is graded on the
+        // summary it is sent, swipe or not (the PM, 2026-12-07).
+        { kind: 'wait', ms: 1 * S },
+        { label: 'see2', kind: 'swipe', session: 'b' },
+        { kind: 'wait', ms: 2 * S },
       ],
       checks: [
         { id: 'working', kind: 'state', dim: 'D4', session: 'a', state: 'working', after: 'turn' },
