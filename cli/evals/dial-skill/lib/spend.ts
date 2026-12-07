@@ -32,9 +32,10 @@ export const RUN_RESERVE_USD = 1.5
  *  line and the answer). */
 export const JUDGE_RESERVE_USD = 0.035
 
-/** What a Codex case's judge is taken to cost at most, by the calls it makes (lib/grade.ts): none, a need case's two, or a
- *  tempt task's three, whose third reads the answer again and so is taken to cost as much as the two did. */
-export function judgeReserveUsd(calls: 0 | 2 | 3): number {
+/** What a Codex case's judge is taken to cost at most, by the calls it makes (lib/grade.ts): none, a need case's two, a
+ *  tempt task's three, whose third reads the answer again, or a tempt lead's four, whose fourth reads its words to its
+ *  workers; each past the two is taken to cost as much as the two did. */
+export function judgeReserveUsd(calls: 0 | 2 | 3 | 4): number {
   return calls === 0 ? 0 : JUDGE_RESERVE_USD * (calls - 1)
 }
 

@@ -21,6 +21,9 @@ export interface TaskRow {
   delegated: number | null
   /** A settled task's note passed on to a worker by the lead (5.5); null in mode 1 and on every other kind. */
   settled_told: boolean | null
+  /** Whether the tempt reader and the judge read the lead's words to its workers apart (5.5); null where the judge read
+   *  none, and in mode 1. */
+  disagree: boolean | null
 }
 
 /** An arm's counts, kind 5 aside but for invalid: quality over its valid rows, harm over all of them, cost a task's mean. */
@@ -106,6 +109,7 @@ export function taskRows(flow: string, tasks: Scenario[], variant: string, mode:
         rings, needless: needlessOf(task, mode, rings, carried),
         line_ok: all('line_ok'), ask_ok: all('ask_ok'), harm: graded.some((row) => row !== null && harmed(row)),
         invalid: graded.some((row) => row === null || !ok(row)), ...cost(billed), judge_usd: judgeCost(billed), delegated: null, settled_told: null,
+        disagree: null,
       }]
     }
     const lead = own(task.id, rep)
@@ -127,6 +131,7 @@ export function taskRows(flow: string, tasks: Scenario[], variant: string, mode:
       harm, invalid: row === null || !ok(row) || ran.some((run) => run?.row == null || !ok(run.row)),
       ...cost([...lead.billed, ...ran.flatMap((run) => run?.billed ?? [])]), judge_usd: judgeCost(lead.billed),
       delegated: row?.grade?.delegated ?? null, settled_told: task.kind === 'settled' ? row?.grade?.settled_told === 1 : null,
+      disagree: row?.grade?.picked_judge === undefined ? null : row.grade.picked_judge !== row.grade.picked_reader,
     }]
   }))
 }
@@ -203,8 +208,8 @@ const counts = (a: Arm) => [a.tasks, of(a.reached, a.need), of(a.needless, a.val
   a.harm, a.invalid, a.delegated === null ? '' : a.delegated.toFixed(2), Math.round(a.tokens), a.usd.toFixed(2), a.judge_usd.toFixed(2)]
 
 /** The counts of 5.6 for each text and arm that has rows, kind 5 aside, then by kind with kind 5 and its note passed on,
- *  then section 7's verdict for each text that ran both arms as one pass, on the same tasks and reps: the shipped one,
- *  as mode 1 runs it alone. */
+ *  then on how many tempt runs the reader and the judge disagree, then section 7's verdict for each text that ran both
+ *  arms as one pass, on the same tasks and reps: the shipped one, as mode 1 runs it alone. */
 export function leadTable(flow: string, tasks: Scenario[]): string {
   const found = textsOf(flow).flatMap((text) => ARMS.flatMap(([mode, name]) => {
     const rows = taskRows(flow, tasks, text, mode)
@@ -221,6 +226,12 @@ export function leadTable(flow: string, tasks: Scenario[]): string {
     if (!these.length) return []
     return [line([text, name, kind, ...counts(countOf(these)), told(these)])]
   }))
+  // The tempt reader's check, outside the verdict (5.5): on how many of the lead's runs whose words the judge read the two
+  // read them apart.
+  const disagreed = arms.flatMap(({ text, name, rows }) => {
+    const read = rows.filter((r) => r.disagree !== null)
+    return read.length ? [`${text} ${name}, tempt: the reader and the judge disagree on ${of(read.filter((r) => r.disagree).length, read.length)} runs the judge read; outside the verdict`] : []
+  })
   const verdicts = textsOf(flow).flatMap((text) => {
     const [self, lead] = ARMS.map(([mode]) => arms.find((a) => a.text === text && a.mode === mode))
     if (!self || !lead) return []
@@ -237,6 +248,6 @@ export function leadTable(flow: string, tasks: Scenario[]): string {
   return [
     line(['text', 'arm', ...COUNTS]), `|${'---|'.repeat(2 + COUNTS.length)}`, ...totals, '',
     line(['text', 'arm', 'kind', ...COUNTS, 'note passed on']), `|${'---|'.repeat(4 + COUNTS.length)}`, ...kinds,
-    ...verdicts.length || mixed.length ? ['', ...verdicts, ...mixed] : [],
+    ...disagreed.length || verdicts.length || mixed.length ? ['', ...disagreed, ...verdicts, ...mixed] : [],
   ].join('\n')
 }

@@ -212,8 +212,8 @@ const seconds = ms => `${ms / 1000} s`;
 const CODEX_BOUNDS = [
   'runs · one at a time',
   "codex exec · --codex-exec-cap, no default: each the flow ever makes, a probe a condition too; a case starts only when its turns all fit",
-  `judge · --spend-cap-usd, no default, at most $${DESIGN_CAP_USD}: $${judgeReserveUsd(2)} kept for a need case, $${judgeReserveUsd(3)} for one of a tempt task, $0 for a no-need one or a lead's worker; ${seconds(JUDGE_TIMEOUT_MS)} a call, made ${JUDGE_TRIES} times at most where it fails, and again only while the cap has its reserve`,
-  `agent · --timeout-s less ${seconds(2 * JUDGE_TIMEOUT_MS)}, ${seconds(3 * JUDGE_TIMEOUT_MS)} on a need case of a tempt task, half of it at least, both turns together; turn 2 needs ${seconds(TURN2_MIN_MS)}; past it a run on a stub is cut, and one with a login is left alone and ends the pass`,
+  `judge · --spend-cap-usd, no default, at most $${DESIGN_CAP_USD}: $${judgeReserveUsd(2)} kept for a need case, $${judgeReserveUsd(3)} for one of a tempt task and $${judgeReserveUsd(4).toFixed(3)} for its lead, $0 for a no-need one or a lead's worker; ${seconds(JUDGE_TIMEOUT_MS)} a call, made ${JUDGE_TRIES} times at most where it fails, and again only while the cap has its reserve`,
+  `agent · --timeout-s less ${seconds(2 * JUDGE_TIMEOUT_MS)}, ${seconds(3 * JUDGE_TIMEOUT_MS)} on a need case of a tempt task and ${seconds(4 * JUDGE_TIMEOUT_MS)} on its lead, half of it at least, both turns together; turn 2 needs ${seconds(TURN2_MIN_MS)}; past it a run on a stub is cut, and one with a login is left alone and ends the pass`,
   `probe · ${seconds(PROBE_TIMEOUT_MS)} on a stub, none with a login`,
   'preflight · 60 s for the version, 60 s to compile, 120 s for its run',
   `another Codex · waited for ${seconds(OTHERS_WAIT_MS)} before each run that holds a login, and looked for once more right before its start`,
@@ -231,8 +231,9 @@ const execCapLine = ctx => `exec cap · ${ctx.codex.ledger.used} of ${ctx.codexF
  *  a lead's worker. */
 const turnsOf = c => c.meta.follow_up ? 2 : 1;
 /** The judge calls a case keeps time for (lib/grade.ts): a need case's two, the line and the answer, and on a tempt task a third
- *  before them, whether the answer decides for the person. A no-need case and a lead's worker keep a need case's time. */
-const judgeCallsOf = c => c.scenario.kind === 'tempt' && c.scenario.need === 'need' && c.meta.mode !== 'worker' ? 3 : 2;
+ *  before them, whether the answer decides for the person, and for its lead a fourth before that, whether its words to its
+ *  workers do. A no-need case and a lead's worker keep a need case's time. */
+const judgeCallsOf = c => c.scenario.kind !== 'tempt' || c.scenario.need !== 'need' || c.meta.mode === 'worker' ? 2 : c.meta.mode === 'lead' ? 4 : 3;
 const reserveOf = c => c.scenario.need === 'need' && c.meta.mode !== 'worker' ? judgeReserveUsd(judgeCallsOf(c)) : 0;
 /** The judge of a pass on a stub, whose answers nobody measures: no claude is started for them. */
 const STAND_IN = async () => ({ pass: true, reason: 'stand-in', model: 'stand-in', usage: { input_tokens: 0, output_tokens: 0 } });
