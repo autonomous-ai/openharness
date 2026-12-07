@@ -214,6 +214,14 @@ describe("tier A's Pro on the Pro sim", () => {
     expect(phases.slice(1, -1).every((phase) => phase === 'move')).toBe(true)
   })
 
+  it("sets a Needs you card aside before it strokes: a drag on the card is the card's", async (ctx) => {
+    const dial = pro(ctx)
+    const end = await carded(dial)
+    await dial.stroke()
+    const phases = end.said('scroll').map((m) => m.phase)
+    expect([phases[0], phases.at(-1)]).toEqual(['down', 'up'])
+  })
+
   it('goes Home from a room, up from the bottom: no agent on the glass', async (ctx) => {
     const dial = pro(ctx)
     await inRoom(dial)
