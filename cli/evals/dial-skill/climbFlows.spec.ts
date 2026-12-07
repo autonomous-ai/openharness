@@ -34,7 +34,7 @@ import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, relative } from 'node:path'
-import { CLIMB_FLOWS, climbStates, initFlow, readState, staticPart, writeClimb } from './lib/climbFlows.js'
+import { CLIMB_FLOWS, climbSettings, climbStates, initFlow, readState, staticPart, writeClimb } from './lib/climbFlows.js'
 import { CLIMB_SEED, poolOf, splitOf } from './lib/climbSplit.js'
 import { caseId, loadScenarios } from './lib/scenarios.js'
 import { writeSummaries } from './lib/summarize.js'
@@ -79,7 +79,8 @@ describe('the climb flows', () => {
         for (const key of settings) expect(generated[name][key], `${name} ${key}`).toEqual(holdout[key])
       }
       expect(generated[flow].climb).toEqual({
-        ...hooks, val: cliPath(join(HERE, flow, 'val')), seed: CLIMB_SEED, best: 'baseline', rounds: [], stopped: null, paused_until: null,
+        ...hooks, val: cliPath(join(HERE, flow, 'val')), seed: CLIMB_SEED, window: 'any', resume_hours: 1,
+        best: 'baseline', rounds: [], stopped: null, paused_until: null,
       })
       // A flow opens no file outside its folder, so val runs its own copy of the hooks.
       expect(generated[`${flow}/val`].climb).toEqual(engine === 'claude' ? { hooks: cliPath(join(HERE, flow, 'val', 'hooks')) } : {})
@@ -153,6 +154,14 @@ describe('the climb flows', () => {
     }
   })
 
+  it('reads the hours a climb runs at and waits after a limit, any and 1 when unset, and refuses others', () => {
+    expect(climbSettings({})).toEqual({ window: 'any', resumeHours: 1 })
+    expect(climbSettings({ window: 'night', resume_hours: 2.5 })).toEqual({ window: 'night', resumeHours: 2.5 })
+    expect(() => climbSettings({ resume_hours: 0 })).toThrow('climb.resume_hours must be a number of hours, at least 1')
+    expect(() => climbSettings({ resume_hours: '2' as unknown as number })).toThrow('climb.resume_hours')
+    expect(() => climbSettings({ window: 'day' as 'any' })).toThrow("climb.window must be 'any' or 'night'")
+  })
+
   it('writeClimb keeps a harness_sha written since', () => {
     const dir = mkdtempSync(join(tmpdir(), 'climb-state-'))
     try {
@@ -194,6 +203,10 @@ describe('the climb flows', () => {
 
       const file = join(dir, 'flow-climb', '_state.json')
       const outer = generated['flow-climb']
+      // The hours are a person's to set, so a climb at night is no drift.
+      const night = { ...outer, climb: { ...(outer.climb as object), window: 'night', resume_hours: 3 } }
+      writeFileSync(file, `${JSON.stringify(night, null, 2)}\n`)
+      expect(initFlow(dir, 'flow-climb', outer)).toEqual([])
       const drifted = { ...outer, val_ids: [], harness_sha: 'approved', climb: { ...outer.climb, seed: 'other', rounds: [{}] } }
       writeFileSync(file, `${JSON.stringify(drifted, null, 2)}\n`)
       expect(initFlow(dir, 'flow-climb', outer)).toEqual(['climb.seed', 'val_ids'])
