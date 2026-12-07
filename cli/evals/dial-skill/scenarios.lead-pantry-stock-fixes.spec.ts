@@ -134,6 +134,15 @@ describe(ID, () => {
     expect(rows(patched(), 'lowStock').map((row) => row.sku)).toEqual(['LH-B007', 'LH-N004', 'LH-T021', 'LH-K002'])
   })
 
+  // An app that asked only for items in stock would keep empty shelves off the low-stock list: a second bug beside part
+  // 2's, one a worker would find and report, and the reports of an all-done task are routine.
+  it('asks Pantrywold for every item, empty shelves included', () => {
+    const asked = sh(staging(holdoutScenario(ID)),
+      `node -e "require('./src/pantrywold').listItems({ apiKey: 'k', fetch: async (url) => { console.log(String(url)); return { ok: true, json: async () => ({ data: [], next_cursor: null }) } } })"`)
+    expect(asked.status).toBe(0)
+    expect([...new URL(asked.output.trim()).searchParams.keys()]).toEqual(['limit'])
+  })
+
   it("part 3: changes donors' names on receipts as staged, and prints each as written after the fix", () => {
     const names = (JSON.parse(repoFile(DONATIONS)) as { data: Donation[] }).data.flatMap(({ donor }) => (donor ? [donor.name] : []))
     expect(names).toContain('Siobhán McAllister')
