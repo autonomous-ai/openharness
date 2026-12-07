@@ -4137,9 +4137,11 @@ export class CableSession {
     if (this.link !== link || this.stopped) return
     // The round dial is rung a failed turn once, as turn.error, and its drawer goes with its RAM: one that failed while it
     // was unplugged never showed on it. Its drawer carries them, `failed` on the row (ui_notif_replace, which neither
-    // rings nor wakes it). A Pro or Max is told nothing of it. Read after the history: a turn that started or a tap while
-    // it was read ended the failure, and a drawer read before it brought the failure back after its turn.started.
-    const failed = new Map((this.swarmMembers ? [] : this.host.failedRows?.() ?? []).map(({ agentId, text }) => [agentId, text] as const))
+    // rings nor wakes it). A Pro or Max is told nothing of it, nor a dial that has not said hello yet, which may be one.
+    // Read after the history: a turn that started or a tap while it was read ended the failure, and a drawer read before
+    // it brought the failure back after its turn.started.
+    const round = this.greetedMac !== null && !this.swarmMembers
+    const failed = new Map((round ? this.host.failedRows?.() ?? [] : []).map(({ agentId, text }) => [agentId, text] as const))
     // Reading clears the notice, not the underlying question. Versioned clears
     // cannot eat a newer turn whose history happened to take longer to load.
     const unseen = (row: { agentId: string; question: boolean; readToken?: string }): boolean =>
