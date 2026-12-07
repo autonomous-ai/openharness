@@ -13,6 +13,10 @@ import { IsolatedDaemon, until } from './harness/daemon.js'
 
 type Engine = 'claude' | 'codex'
 const engines: Engine[] = ['claude', 'codex']
+// A fake key, joined at run time so no line holds it whole, and whether any 6 characters of it show in a text.
+const fake = (...parts: string[]) => parts.join('')
+const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
 
 const row = async (client: LocalClient, agentId: string) =>
   ((await client.request<{ agents: Array<Record<string, any>> }>('agents_list', { includeStopped: true }, 30_000)).agents)
@@ -113,6 +117,25 @@ describe('an agent asks a question', () => {
       await ended
       expect(await d.capture(agent.tmuxPane)).toContain(outcome)
     }
+    client.close()
+  })
+
+  it.each(engines)('%s: a permission whose command holds a key reaches the window masked, and Yes runs the command as asked', async (engine) => {
+    const d = await fresh()
+    const client = await LocalClient.connect(d)
+    const agent = await create(d, client, engine, `permit-key-${engine}`)
+    const command = `export OPENAI_API_KEY=${KEY} && printf hi`
+    const asked = client.next((frame) => frame.type === 'commander_question' && frame.agentId === agent.id, 30_000, 'commander_question')
+    client.send('message', { agentId: agent.id, content: `!permit ${command}` })
+    const question = await asked
+    const shaped = question.payload?.questions?.[0]
+    expect(leaks(JSON.stringify(question.payload?.questions), KEY)).toBe(false)
+    expect(shaped?.q).toContain('[secret]')
+    const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
+    const result = await answer(client, agent.id, question.payload.requestId, { [shaped.q]: shaped.options[0] })
+    expect(result.error, JSON.stringify(result)).toBeUndefined()
+    await ended
+    expect(await d.tmux.run('capture-pane', '-p', '-J', '-t', agent.tmuxPane)).toContain(`ran ${command}`)
     client.close()
   })
 

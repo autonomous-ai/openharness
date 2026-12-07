@@ -1,0 +1,196 @@
+/**
+ * A pane question with a key in it, as Claude Code and Codex paint it: the screen reading masks it, so the question
+ * every client is shown holds `[secret]`, and an answer to a masked option still selects its own row by its number,
+ * never by typing the label. Captures are the recorded ones (lib/__fixtures__) with a key written into them; every
+ * secret is fake, joined at run time.
+ */
+import { readFileSync } from 'node:fs'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { screenFor } from './screens.js'
+import type { QuestionView, ShapedQuestion } from './facets/screen.js'
+import { AskQuestionController, QuestionWatcher } from '../lib/questionController.js'
+import type { RegisteredSession } from '../lib/registry.js'
+
+const fake = (...parts: string[]) => parts.join('')
+const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+const OTHER_KEY = fake('sk-', 'Other0Key'.repeat(3))
+const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+
+const fixture = (name: string) => readFileSync(new URL(`../lib/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
+/** The capture with each [from] (found once) written over by its [to]. */
+function edit(capture: string, edits: Array<[string, string]>): string {
+  return edits.reduce((text, [from, to]) => {
+    expect(text.split(from).length - 1, from).toBe(1)
+    return text.replace(from, to)
+  }, capture)
+}
+type Engine = 'claude' | 'codex'
+const read = (engine: Engine, capture: string): QuestionView => {
+  const view = screenFor(engine).inspect(capture).question
+  if (view?.kind !== 'question') throw new Error('no question read')
+  return view
+}
+
+// A question and its first option, each holding a key; and the same capture with its first two options each holding one.
+const asked: Record<string, { engine: Engine; capture: string; question: string; option: string }> = {
+  'Claude Code': {
+    engine: 'claude',
+    capture: edit(fixture('question-single'), [
+      ['Which drink would you like?', `Which drink goes with ${KEY}?`],
+      ['\u001b[38;5;153mTea\u001b[39m', `\u001b[38;5;153mTea ${KEY}\u001b[39m`],
+    ]),
+    question: 'Which drink goes with [secret]?',
+    option: 'Tea [secret]',
+  },
+  Codex: {
+    engine: 'codex',
+    capture: edit(fixture('question-codex'), [
+      ['Which colour should the demo use?', `Which colour goes with ${KEY}?`],
+      ['1. Red ', `1. Red ${KEY} `],
+    ]),
+    question: 'Which colour goes with [secret]?',
+    option: 'Red [secret]',
+  },
+  'a Claude Code permission': {
+    engine: 'claude',
+    capture: edit(fixture('permission-claude'), [
+      ['   curl -s https://api.coingecko.com/api/v3/simple/price?ids=bitcoin', `   curl -s https://api.example.com/v1?key=${KEY}`],
+      ['\u001b[38;5;153mYes\u001b[39m', `\u001b[38;5;153mYes, with ${KEY}\u001b[39m`],
+    ]),
+    question: 'Approve Bash command: curl -s https://api.example.com/v1?key=[secret]',
+    option: 'Yes, with [secret]',
+  },
+}
+const alike: Record<string, { engine: Engine; capture: string; options: string[] }> = {
+  'Claude Code': {
+    engine: 'claude',
+    capture: edit(fixture('question-single'), [
+      ['\u001b[38;5;153mTea\u001b[39m', `\u001b[38;5;153mTea ${KEY}\u001b[39m`],
+      ['2.\u001b[39m Coffee', `2.\u001b[39m Tea ${OTHER_KEY}`],
+    ]),
+    options: ['Tea [secret] (1)', 'Tea [secret] (2)'],
+  },
+  Codex: {
+    engine: 'codex',
+    capture: edit(fixture('question-codex'), [['1. Red ', `1. Red ${KEY} `], ['2. Green ', `2. Red ${OTHER_KEY} `]]),
+    options: ['Red [secret] (1)', 'Red [secret] (2)'],
+  },
+}
+
+const session = () => ({ agentId: 'agent', sessionId: 'session', engine: 'claude', active: true }) as RegisteredSession
+/** A controller over a pane that shows [panes] in turn, the next once a step is applied. */
+function answering(engine: Engine, panes: string[]) {
+  let pane = 0
+  const current = { ...session(), engine }
+  const apply = vi.fn(async () => { pane++; return true })
+  const sendKey = vi.fn(async () => true), sendText = vi.fn(async () => true)
+  const controller = new AskQuestionController({
+    getSession: () => current, capture: async () => panes[pane] ?? '', sendKey, sendText, wait: async () => {},
+    readQuestion: (_session, capture) => screenFor(engine).inspect(capture).question,
+    questionControlFor: () => ({ apply }),
+  })
+  return { controller, apply, sendKey, sendText, current }
+}
+
+afterEach(() => { vi.useRealTimers() })
+
+describe('a pane question with a key in it', () => {
+  it.each(Object.entries(asked))('%s: is read masked', (_name, { engine, capture, question, option }) => {
+    const view = read(engine, capture)
+    expect(view.question).toBe(question)
+    expect(view.rows[0].label).toBe(option)
+    expect(leaks(view.question, KEY)).toBe(false)
+    expect(leaks(view.rows[0].label, KEY)).toBe(false)
+  })
+
+  it.each(Object.entries(asked))('%s: answering the masked option selects its row, never typing the label', async (_name, { engine, capture, question, option }) => {
+    const { controller, apply, sendKey, sendText } = answering(engine, [capture])
+    expect(await controller.answer({ agentId: 'agent', answers: { [question]: option } })).toEqual({ ok: true })
+    expect(apply).toHaveBeenCalledOnce()
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'select', row: read(engine, capture).rows[0] }))
+    expect(sendKey).not.toHaveBeenCalled()
+    expect(sendText).not.toHaveBeenCalled()
+  })
+
+  it.each(Object.entries(alike))('%s: answering the second of two options that mask alike selects the second row', async (_name, { engine, capture, options }) => {
+    const view = read(engine, capture)
+    expect(view.rows.slice(0, 2).map((row) => row.label)).toEqual(options)
+    const { controller, apply, sendText } = answering(engine, [capture])
+    expect(await controller.answer({ agentId: 'agent', answers: { [view.question]: options[1] } })).toEqual({ ok: true })
+    expect(apply).toHaveBeenCalledOnce()
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'select', row: view.rows[1] }))
+    expect(sendText).not.toHaveBeenCalled()
+  })
+
+  it.each(Object.entries(asked))('%s: the question a watcher announces holds [secret]', async (_name, { engine, capture }) => {
+    vi.useFakeTimers()
+    const current = { ...session(), engine }
+    const onQuestion = vi.fn()
+    const watcher = new QuestionWatcher({ getSession: () => current, capture: async () => capture, hasDevice: () => true,
+      readQuestion: (_session, pane) => screenFor(engine).inspect(pane).question, onQuestion })
+    watcher.start(current.sessionId)
+    await vi.advanceTimersByTimeAsync(1_500)
+    watcher.stopAll()
+    expect(onQuestion).toHaveBeenCalledOnce()
+    const [shaped] = onQuestion.mock.calls[0][2] as ShapedQuestion[]
+    expect(shaped.q).toContain('[secret]')
+    expect(leaks(JSON.stringify([shaped.q, shaped.options]), KEY)).toBe(false)
+  })
+})
+
+/**
+ * Claude Code's dialog of several questions, one tab each: the tab bar names them in order and paints the one on
+ * screen on a background, as it paints its lone tab (lib/__fixtures__/question-single.txt). Two questions whose keys
+ * differ mask to the same words, so each gains its tab's place, and a device answers each in its own.
+ */
+describe('two tabbed questions that mask to the same words', () => {
+  const on = (text: string) => `\u001b[38;5;16m\u001b[48;5;153m${text}\u001b[39m\u001b[49m`
+  const tabbed = (tab: 1 | 2, key: string) => [
+    '❯ Ask me two questions in ONE AskUserQuestion call.',
+    '─'.repeat(60),
+    `←  ${tab === 1 ? on(' ☐ Deploy ') : ' ☒ Deploy '}${tab === 2 ? on(' ☐ Rotate ') : ' ☐ Rotate '} ✔ Submit  →`,
+    '',
+    `Use ${key} for this step?`,
+    '',
+    '❯ 1. Yes',
+    '  2. No',
+    '  3. Type something.',
+    '─'.repeat(60),
+    '  4. Chat about this',
+    '',
+    'Enter to select · Tab/Arrow keys to navigate · Esc to cancel',
+  ].join('\n')
+
+  it('reads each with its tab\'s place', () => {
+    expect(read('claude', tabbed(1, KEY)).question).toBe('Use [secret] for this step? (1)')
+    expect(read('claude', tabbed(2, OTHER_KEY)).question).toBe('Use [secret] for this step? (2)')
+  })
+
+  it('are both answerable from a device, each in its own place', async () => {
+    vi.useFakeTimers()
+    const { controller, apply, sendText, current } = answering('claude', [tabbed(1, KEY), tabbed(2, OTHER_KEY)])
+    const announced: Array<{ requestId: string; shaped: ShapedQuestion }> = []
+    let pane = () => tabbed(1, KEY)
+    const watcher = new QuestionWatcher({ getSession: () => current, capture: async () => pane(), hasDevice: () => true,
+      readQuestion: (_session, capture) => screenFor('claude').inspect(capture).question,
+      onQuestion: (_session, requestId, shaped) => { announced.push({ requestId, shaped: shaped[0] }) } })
+    watcher.start(current.sessionId)
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(announced.map(({ shaped }) => shaped.q)).toEqual(['Use [secret] for this step? (1)'])
+    expect(await controller.answer({ agentId: 'agent', requestId: announced[0].requestId,
+      answers: { [announced[0].shaped.key]: 'Yes' } })).toEqual({ ok: true })
+    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '1', label: 'Yes' }) }))
+
+    // The dialog moved on to the second tab: a question of its own, announced under an id of its own.
+    pane = () => tabbed(2, OTHER_KEY)
+    await vi.advanceTimersByTimeAsync(1_500)
+    watcher.stopAll()
+    expect(announced.map(({ shaped }) => shaped.q)).toEqual(['Use [secret] for this step? (1)', 'Use [secret] for this step? (2)'])
+    expect(announced[1].requestId).not.toBe(announced[0].requestId)
+    expect(await controller.answer({ agentId: 'agent', requestId: announced[1].requestId,
+      answers: { [announced[1].shaped.key]: 'No' } })).toEqual({ ok: true })
+    expect(apply).toHaveBeenCalledTimes(2)
+    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '2', label: 'No' }) }))
+    expect(sendText).not.toHaveBeenCalled()
+  })
+})
