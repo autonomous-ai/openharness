@@ -2453,8 +2453,12 @@ export class CableSession {
       }
       return
     }
+    const link = this.link
     const ask = keepalive ? this.host.firmwareFor(runningVersion, key, true) : this.host.firmwareFor(runningVersion, key)
     const candidate = await ask.catch(() => null)
+    // The read takes a while (a manifest fetch, a 2.7 MB image): a session stopped or a port closed meanwhile has no dial
+    // to offer it to, and a transfer started then held its 30 s stall timer past the stop (CI, 2026-12-05).
+    if (this.stopped || this.link !== link || !link?.isOpen) return
     // A pet transfer may have started while that await was parked (petsChanged); never start an image beside it.
     if (this.petTransfer || this.transfer) return
     // Keyed by DIAL as well as version. Holding bare version strings made this a statement about the
