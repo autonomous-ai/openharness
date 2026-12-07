@@ -1896,16 +1896,19 @@ export class CableSession {
         // on the agent before, and the next list moved the Pro back after 4 s. A follow still under way is older than the
         // swipe and ends here: the Pro drops its focus, so the record it wrote would do the same. One with a row id is a tap
         // on a Needs you card, which leaves the Pro where it was.
-        const moved = !reason && !row.length && this.swarmMembers && this.lastRing.some((a) => a.id === agentId)
+        // A swipe onto an agent of another app is the round dial's focus: seen at once, and at the rest its pane shown inside
+        // the app, which stays where it is (on tmux's or herdr's page the rest brings it, spec §4). Opened as a tap, a Pro
+        // swipe between Orca tabs raised Orca (Diego's Pro eval PR4, 2026-12-07). So is one onto an agent the ring last sent
+        // lacks, which a list the Pro kept while the daemon's changed still names: as a tap it also turned the page. The Pro
+        // shows the agent already, so no focus goes back to it.
+        const rests = swipe && this.swarmMembers && this.outsideHarness(agentId)
+        const moved = rests || (!reason && !row.length && this.swarmMembers && this.lastRing.some((a) => a.id === agentId))
         if (moved) {
           this.swipeGeneration++
           this.desiredFocus = agentId
           this.appFocusUnsent = false
           this.host.turned?.()
-          // A swipe onto an agent of another app is the round dial's focus: seen at once, and its pane shown inside the app
-          // at the rest, the app left where it is. Opened as a tap, a Pro swipe between Orca tabs raised Orca (Diego's Pro
-          // eval PR4, 2026-12-07). The Pro already shows the agent, so no focus goes back to it.
-          if (swipe && this.outsideHarness(agentId)) {
+          if (rests) {
             if (this.lacks(agentId, 'f')) this.host.markSeen?.(agentId, this.asItself)
             else this.host.focus(agentId)
             this.restOn(agentId)
