@@ -304,7 +304,19 @@ describe('proSimDeps', () => {
     })
     const deps = proSimDeps({ execFile } as unknown as Parameters<typeof proSimDeps>[0])
     expect((await deps.run('bash', ['pro_sim.sh'], 300_000)).code).not.toBe(0)
-    expect(execFile.mock.calls[0][2]).toEqual({ timeout: 300_000, killSignal: 'SIGKILL' })
+    expect(execFile.mock.calls[0][2]).toMatchObject({ timeout: 300_000, killSignal: 'SIGKILL' })
+  })
+
+  // CI installs Pillow with `pip --user`, under the runner's home; vitest's HOME, a temp folder, hid it from python3
+  // (#4788's first CI run: "no python3 with Pillow").
+  it('runs each command with HOME the account\'s home, so python3 finds what pip --user installed', async () => {
+    const execFile = vi.fn((_c: string, _a: string[], _o: object, done: (e: Error | null, out: string, err: string) => void) => {
+      done(null, '', '')
+    })
+    await proSimDeps({ execFile } as unknown as Parameters<typeof proSimDeps>[0]).run('python3', ['-c', 'import PIL'], 1000)
+    const opts = execFile.mock.calls[0][2] as { env?: NodeJS.ProcessEnv }
+    expect(opts.env?.HOME).toBe(userInfo().homedir)
+    expect(opts.env?.PATH).toBe(process.env.PATH)
   })
 
   it('gives the account\'s home from its passwd entry, not HOME', () => {

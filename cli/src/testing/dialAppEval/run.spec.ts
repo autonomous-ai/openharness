@@ -363,11 +363,14 @@ it('a sim that did not build reaches the spec as PRO_SIM_GAP, and the report say
   expect(report().proSim).toEqual({ firmware: 'this checkout', commit: null, reason: 'no cc' })
 })
 
-it("a sim that did not build logs its build's output when the build gives it", async () => {
+// A log line never carries process output (architecture.failureLogs.spec.ts): the output goes to a file beside the report.
+it("a sim that did not build writes its build's output beside the report, and logs only where", async () => {
   const sim = { reason: 'cc failed', detail: 'ui_tabs.c:12: error: expected \';\'', firmware: 'this checkout', commit: null } as const
   const h = harness({ a: results('a', 1) }, { sim })
   expect(await main(['--tier', 'a'], h.deps)).toBe(0)
-  expect(h.log()).toContain("ui_tabs.c:12: error: expected ';'")
+  expect(readFileSync(join(out, 'pro-sim-build.txt'), 'utf8')).toContain("ui_tabs.c:12: error: expected ';'")
+  expect(h.log()).not.toContain('ui_tabs.c')
+  expect(h.log()).toContain('pro-sim-build.txt')
   // The report keeps the reason alone.
   expect(report().proSim).toEqual({ firmware: 'this checkout', commit: null, reason: 'cc failed' })
 })
