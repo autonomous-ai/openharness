@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MAIN } from './catalog.js'
-import { evaluate } from './checks.js'
+import { deviceGap, evaluate } from './checks.js'
 import { parityScenarios } from './parityScenarios.js'
 import { agentIdOf, THRESHOLDS, type CheckKind, type Dimension, type Scenario, type Seen } from './types.js'
 
@@ -24,8 +24,8 @@ function timeline(s: Scenario): Seen['steps'] {
 }
 
 describe('the regressions on both devices', () => {
-  it('are PR3, PR4, PR6, PR7, PR8 and PR8b, in the main set and none held out', () => {
-    expect(PARITY.map((s) => s.id)).toEqual(['PR3', 'PR4', 'PR6', 'PR7', 'PR8', 'PR8b'])
+  it('are PR3, PR4, PR6, PR7, PR8, PR8b and PR9, in the main set and none held out', () => {
+    expect(PARITY.map((s) => s.id)).toEqual(['PR3', 'PR4', 'PR6', 'PR7', 'PR8', 'PR8b', 'PR9'])
     for (const s of PARITY) expect([MAIN.find((m) => m.id === s.id), s.heldOut], s.id).toEqual([s, false])
   })
 
@@ -45,6 +45,7 @@ describe('the regressions on both devices', () => {
       PR7: { dims: ['D4'], kinds: ['state', 'state'] },
       PR8: { dims: ['D4'], kinds: ['state', 'state'] },
       PR8b: { dims: ['D4'], kinds: ['state'] },
+      PR9: { dims: ['D6', 'P1'], kinds: ['recap', 'text'] },
     }
     for (const s of PARITY) {
       expect([s.dims, s.checks.map((c) => c.kind)], s.id).toEqual([want[s.id]!.dims, want[s.id]!.kinds])
@@ -258,5 +259,41 @@ describe('the regressions on both devices', () => {
       'a', 'linux', 'pro').find((r) => r.check === 'failed.shown')!.score
     // The bug: the library's `failed` left h1 idle with its flag down.
     expect([shown([harnessFace(h1, settled - 500, true)]), shown([harnessFace(h1, settled - 500, false)])]).toEqual([1, 0])
+  })
+
+  it("PR9: the summary of a's turn end is lost on its way to the dial, a later frame shows the Pro the gap, and the person swipes away and back to a", () => {
+    const pr9 = byId('PR9')
+    expect([pr9.app, pr9.world]).toEqual(['claude', { front: 'claude' }])
+    expect(pr9.sessions.filter((d) => !d.ghost).map((d) => [d.key, d.app])).toEqual([['a', 'claude'], ['b', 'claude']])
+    // The Claude room is the Pro's before the turn, as the person picks it.
+    expect(pr9.steps.findIndex((step) => step.kind === 'pick' && step.page === 'claude')).toBeLessThan(labelAt(pr9, 'stop'))
+    // Lost right before a's turn ends: the next summary the daemon writes is a's recap.
+    const lose = pr9.steps.findIndex((step) => step.kind === 'lose')
+    expect(pr9.steps[lose]).toEqual({ kind: 'lose', t: 'summary' })
+    expect(lose + 1).toBe(labelAt(pr9, 'stop'))
+    expect(pr9.steps[lose + 1]).toEqual({ label: 'stop', kind: 'hook', session: 'a', event: 'turn-stop', lastAnswer: 'Eval answer for a.' })
+    // The Pro sees a gap only at the next numbered frame, and a welcome restarts its count: b's turn makes frames, and
+    // nothing after the loss opens the link again.
+    const later = pr9.steps.findIndex((step, i) => i > lose && step.kind === 'hook' && step.session === 'b')
+    expect(pr9.steps[later]).toEqual({ kind: 'hook', session: 'b', event: 'turn-start' })
+    expect(pr9.steps.slice(lose).filter((step) => ['unplug', 'replug', 'devices.restart', 'devices.stop', 'devices.start'].includes(step.kind)))
+      .toEqual([])
+    const swipes = pr9.steps.flatMap((step, i) => (step.kind === 'swipe' ? [[step.session, i > later]] : []))
+    expect(swipes).toEqual([['b', true], ['a', true]])
+    expect(pr9.steps[labelAt(pr9, 'back')]).toEqual({ label: 'back', kind: 'swipe', session: 'a' })
+    // Past the Pro's resync, once per 2 s at most (pro_cable.c link_resync), and the daemon's restore in the background.
+    expect(ownMs(pr9, later, pr9.steps.findIndex((step) => step.kind === 'swipe'))).toBeGreaterThan(2_000)
+    expect(pr9.checks).toEqual([
+      { id: 'recap', kind: 'recap', dim: 'D6', session: 'a', text: 'Eval answer for a.', after: 'stop' },
+      { id: 'awake', kind: 'text', dim: 'P1', hides: 'z z z', after: 'back' },
+    ])
+    expect(pr9.probes).toEqual([{ id: 'recap', kind: 'recap', dim: 'D6', session: 'z', text: 'Eval answer for a.', after: 'stop' }])
+  })
+
+  it("PR9 on the round: its recap is a gap, as the round has no resync, and the Pro's is graded", () => {
+    const pr9 = byId('PR9')
+    const recap = pr9.checks.find((c) => c.kind === 'recap')!
+    expect(deviceGap(recap, 'round', pr9)).toBe('the round dial has no resync: a lost frame stays lost until the next push')
+    expect(deviceGap(recap, 'pro', pr9)).toBeUndefined()
   })
 })

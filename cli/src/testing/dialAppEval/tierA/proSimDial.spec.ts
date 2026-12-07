@@ -178,6 +178,22 @@ describe("tier A's Pro on the Pro sim", () => {
     expect(end.said('app.pick')).toEqual([expect.objectContaining({ app: 'claude' })])
   })
 
+  it('a lost frame never reaches the Pro: the next `count` frames of its kind are not in its input nor heard, and the ones after them are', async (ctx) => {
+    const dial = pro(ctx)
+    const end = await plugged(dial)
+    await run(dial, HELLO_WITHIN_MS, () => end.said('hello').length > 0)
+    dial.lose('apps', 2)
+    await end.tell(WELCOME, SWARMS, APPS, APPS)
+    // The Pro's Home lists the apps of the last apps frame it read: none came.
+    const listed = (): string[] => dial.faces.at(-1)?.screen?.apps.map((app) => app.id) ?? []
+    await run(dial, LAND_WITHIN_MS, () => listed().length > 0)
+    expect([dial.welcomed, listed()]).toEqual([true, []])
+    await end.tell(APPS)
+    await run(dial, LAND_WITHIN_MS, () => listed().length > 0)
+    expect(listed()).toEqual(['codex', 'claude'])
+    expect(dial.frames.map((f) => f.message.t)).toEqual(['welcome', 'swarms', 'apps'])
+  })
+
   it('a start the devices send no apps frame fails, saying so', async (ctx) => {
     const dial = pro(ctx)
     const end = await plugged(dial)

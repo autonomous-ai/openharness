@@ -99,18 +99,18 @@ function checkKeys(check: Check): SessionKey[] {
 }
 
 describe('the catalog', () => {
-  it('the main ids are C1-C12, X1-X12, V1-V16, U1-U14, O1-O26, I1-I24 and the regressions PR1-PR8b', () => {
+  it('the main ids are C1-C12, X1-X12, V1-V16, U1-U14, O1-O26, I1-I24 and the regressions PR1-PR9', () => {
     const range = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `${prefix}${i + 1}`)
     expect(MAIN.map((s) => s.id)).toEqual([...range('C', 12), ...range('X', 12), ...range('V', 16), ...range('U', 14),
-      ...range('O', 26), ...range('I', 24), 'PR1', 'PR1b', 'PR5', 'PR5b', 'PR5c', 'PR3', 'PR4', 'PR6', 'PR7', 'PR8', 'PR8b'])
+      ...range('O', 26), ...range('I', 24), 'PR1', 'PR1b', 'PR5', 'PR5b', 'PR5c', 'PR3', 'PR4', 'PR6', 'PR7', 'PR8', 'PR8b', 'PR9'])
     expect(MAIN.every((s) => !s.heldOut)).toBe(true)
   })
 
-  it('the held out are CH1-CH3, XH1-XH3, VH1-VH4, UH1-UH3, OH1-OH4 and IH1-IH5: 22 of 137, VS Code 4 of 20, Cursor 3 of 17, Orca 4 of 35, iTerm2 5 of 29', () => {
+  it('the held out are CH1-CH3, XH1-XH3, VH1-VH4, UH1-UH3, OH1-OH4 and IH1-IH5: 22 of 138, VS Code 4 of 20, Cursor 3 of 17, Orca 4 of 35, iTerm2 5 of 29', () => {
     expect(HELD_OUT.map((s) => s.id)).toEqual(['CH1', 'CH2', 'CH3', 'XH1', 'XH2', 'XH3', 'VH1', 'VH2', 'VH3', 'VH4', 'UH1', 'UH2', 'UH3',
       'OH1', 'OH2', 'OH3', 'OH4', 'IH1', 'IH2', 'IH3', 'IH4', 'IH5'])
     expect(HELD_OUT.every((s) => s.heldOut)).toBe(true)
-    expect(ALL).toHaveLength(137)
+    expect(ALL).toHaveLength(138)
     const of = (app: string) => [HELD_OUT.filter((s) => s.app === app).length, ALL.filter((s) => s.app === app).length]
     expect([of('vscode'), of('cursor'), of('orca'), of('iterm')]).toEqual([[4, 20], [3, 17], [4, 35], [5, 29]])
   })
@@ -393,9 +393,9 @@ describe('the catalog', () => {
     expect(byId('C8').steps.filter((s) => s.kind === 'tap' || s.kind === 'swipe')).toEqual([])
   })
 
-  it('C3, CH1, CH2, XH1, X12, V2, O11, O16, O18-O26, IH3 and the regressions PR1-PR8b are tier A only, V12 and V16 tier B only, every other scenario (C10, C11, X7, C8, X9, CH3 and XH3 among them) runs in both', () => {
+  it('C3, CH1, CH2, XH1, X12, V2, O11, O16, O18-O26, IH3 and the regressions PR1-PR9 are tier A only, V12 and V16 tier B only, every other scenario (C10, C11, X7, C8, X9, CH3 and XH3 among them) runs in both', () => {
     const onlyA = ['C3', 'CH1', 'CH2', 'XH1', 'X12', 'V2', 'O11', 'O16', 'O18', 'O19', 'O20', 'O21', 'O22', 'O23', 'O24', 'O25', 'O26', 'IH3',
-      'PR1', 'PR1b', 'PR5', 'PR5b', 'PR5c', 'PR3', 'PR4', 'PR6', 'PR7', 'PR8', 'PR8b']
+      'PR1', 'PR1b', 'PR5', 'PR5b', 'PR5c', 'PR3', 'PR4', 'PR6', 'PR7', 'PR8', 'PR8b', 'PR9']
     const onlyB = ['V12', 'V16']
     for (const s of ALL) expect(s.tiers, s.id).toEqual(onlyA.includes(s.id) ? ['a'] : onlyB.includes(s.id) ? ['b'] : ['a', 'b'])
   })
@@ -464,7 +464,7 @@ describe('the catalog', () => {
       'iterm.relaunch': ['ring', 'open'], 'tmux.detach': ['ring', 'open'], 'tmux.attach': ['ring', 'open'],
       'tmux.selectPane': ['focus'], 'herdr.focus': ['focus'], 'herdr.restart': ['ring'], 'devices.restart': ['ring', 'open'],
       'devices.stop': ['ring'], 'devices.start': ['ring'], look: ['ring', 'focus'], home: ['ring', 'focus'],
-      'harness.turn': ['state', 'recap'],
+      'harness.turn': ['state', 'recap'], lose: ['recap'],
     }
     for (const s of ALL) expect(s.probes.length, s.id).toBeGreaterThan(0)
     // A stroke is left out: V11 and V13 alone stroke, and neither has a scroll probe that is caught. V11's row is filed
@@ -504,7 +504,8 @@ describe('the catalog', () => {
     // 500 ms after it and its look 2 s later, PR3's rest on a, its time past a turn's tab read and its rest after the
     // turn, PR4's rests after each swipe, PR6's turn, its rests after the stop and each front, and after each swipe,
     // PR7's turn, its wait past the library sent again and its rest after the look, PR8's the same, PR8b's turn, its time
-    // unplugged before and after the error, its wait past the library the Pro asks for again and its rest after the look;
+    // unplugged before and after the error, its wait past the library the Pro asks for again and its rest after the look,
+    // PR9's turn, its wait after the stop, its wait past the Pro's resync after b's turn, and its rests after each swipe;
     // VH1's rest on a, UH3's voice 200 ms after the prompt, OH1's rest on a and OH2's voice 200 ms after the focus;
     // IH1's voice 200 ms after the select, IH2's rests after the attach and each select, its two turns and the pause
     // between them, IH3's agents a second apart, IH4's turn (turned) and IH5's turn.
@@ -531,6 +532,7 @@ describe('the catalog', () => {
       'PR3 1000', 'PR3 31000', 'PR3 2000', 'PR4 4000', 'PR4 2000', 'PR6 2000', 'PR6 2000', 'PR6 3000', 'PR6 3000', 'PR6 1000', 'PR6 2000',
       'PR7 2000', 'PR7 3000', 'PR7 1000', 'PR8 2000', 'PR8 3000', 'PR8 1000',
       'PR8b 2000', 'PR8b 1000', 'PR8b 2000', 'PR8b 5000', 'PR8b 1000',
+      'PR9 2000', 'PR9 2000', 'PR9 3000', 'PR9 1000', 'PR9 2000',
       'CH3 1000', 'XH3 200',
       ...starts('VH1', 2), 'VH1 1000', ...starts('VH3', 3), ...starts('UH3', 2), 'UH3 200',
       'OH1 1000', 'OH2 200',

@@ -118,6 +118,17 @@ describe("tier A's loopback dial", () => {
       .toEqual(['focus', 'focus', 'voice.begin', 'voice.end'])
   })
 
+  it('a lost frame never reaches the dial: the next `count` frames of its kind are not heard, and the ones after them are', async () => {
+    const dial = new LoopbackDial(() => Date.now())
+    const { tell } = await opened(dial)
+    dial.lose('apps', 2)
+    await tell({ t: 'welcome', proto: 3 }, { t: 'apps', shown: 'claude' }, { t: 'apps', shown: 'orca' })
+    expect(dial.faces.at(-1)?.page ?? '').toBe('')
+    await tell({ t: 'apps', shown: 'codex' })
+    expect(dial.frames.map((f) => f.message)).toEqual([{ t: 'welcome', proto: 3 }, { t: 'apps', shown: 'codex' }])
+    expect(dial.faces.at(-1)?.page).toBe('codex')
+  })
+
   it("each face records the carousel's refused count, and a refusal alone makes a new face", async () => {
     const dial = new LoopbackDial(() => Date.now())
     const { tell } = await opened(dial)

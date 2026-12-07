@@ -2031,6 +2031,21 @@ describe('the Pro', () => {
     expect(deviceGap({ id: 'f', kind: 'focus', dim: 'D2', session: 'a', after: 'go' }, 'pro', s)).toBeUndefined()
   })
 
+  // The round's frames carry no seq and it never asks for a resync (#4798 is the Pro's and the Max's): a summary lost on
+  // its link stays lost until the daemon next pushes one.
+  it("deviceGap: the round's recap check whose window opens at or after a lost frame is a gap; the Pro's is graded, as are the round's other checks", () => {
+    const lose: Step = { kind: 'lose', t: 'summary' }
+    const stop: Step = { kind: 'hook', session: 'a', event: 'turn-stop', lastAnswer: 'Eval answer.', label: 'stop' }
+    const recap: Check = { id: 'r', kind: 'recap', dim: 'D6', session: 'a', text: 'Eval answer.', after: 'stop' }
+    const lost = 'the round dial has no resync: a lost frame stays lost until the next push'
+    const s = scenario([write, lose, stop], sessions)
+    expect(deviceGap(recap, 'round', s)).toBe(lost)
+    expect(deviceGap(recap, 'pro', s)).toBeUndefined()
+    expect(deviceGap(recap, 'round', scenario([write, stop, { ...lose, label: 'gone' }], sessions))).toBeUndefined()
+    expect(deviceGap({ ...recap, after: 'gone' }, 'round', scenario([write, { ...lose, label: 'gone' }], sessions))).toBe(lost)
+    expect(deviceGap({ id: 'st', kind: 'state', dim: 'D4', session: 'a', state: 'done', after: 'stop' }, 'round', s)).toBeUndefined()
+  })
+
   it('a round result carries its device too', () => {
     const s = scenario([write])
     const ring: Check = { id: 'r', kind: 'ring', dim: 'D1', page: 'claude', expect: ['a', 'b', 'c'], after: 'w' }
