@@ -313,6 +313,22 @@ describe('the round driver', () => {
     expect(out.why).toBe('two rounds with no new best')
   })
 
+  it('drops a candidate that names a train case, with its fault, and reads no val case for it', async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+    const p = proposer({
+      of: (n) => (n === 1 ? { text: skill(`ring as in ${TRAIN[0]}`), hypothesis: 'hypothesis 1' }
+        : n === 2 ? { text: skill(`ring as in ${VAL[0]}`), hypothesis: 'hypothesis 2' } : undefined),
+    })
+    const r = runner(w, clock, { steps: [{}, {}, {}, {}, {}, { exit: 2 }] })
+
+    await climb(runOf(w), depsOf(w, clock, r, p))
+
+    const [first] = climbOf(w).rounds
+    expect(first.candidates.map((c) => c.fault)).toEqual([`names a train case: ${TRAIN[0]}`, null, null, null])
+    expect(r.calls.filter((c) => c.split === 'train').map((c) => c.variant)).toEqual(['baseline', 'v2', 'v3', 'v4'])
+  })
+
   it('stops after two rounds with no new best', async () => {
     const w = world()
     const { clock } = clockAt(SATURDAY)
