@@ -343,7 +343,7 @@ DEPENDS = {
     "firmware": ("cli/scripts/", "cli/src/", "daemons/plates/tux.mjs", "daemons/review/traits.html",
                  "daemons/tools/illustrated/daemon_art.py", "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png"),
     # Harness Max still builds Pro sources: a Pro change on main reruns a Max PR's Max jobs rather than reusing them.
-    # For reuse alone: a Pro-only PR selects no Max job (PR_READS has no "max"), and flows as on main.
+    # A Pro-only PR runs them only when it changes a file the Max compiles (PR_READS).
     "max": ("devices/harness-pro/",),
     # Its tools also import the web release scripts; its tests see only the sparse inputs.
     "desktop": ci.SOURCE_INPUTS["desktop"] + ("website/scripts/harness-web-assets.mjs", "website/scripts/precompress.mjs"),
@@ -439,6 +439,16 @@ PR_READS = {
     "firmware": (".github/assets/apps/", "cli/src/cable/hosts/hostDetect.ts", "cli/src/services/devices.ts",
                  "daemons/plates/tux.mjs", "daemons/review/traits.html", "daemons/tools/illustrated/daemon_art.py",
                  "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png"),
+    # The Pro files the Max's builds compile, include or bake fonts with (main/CMakeLists.txt, test/run.sh and
+    # test/golden.sh); test_ci_plan's test_every_pro_file_the_max_builds_read_selects_max fails on one missing here.
+    "max": tuple(f"devices/harness-pro/firmware/{path}" for path in (
+        "fonts/Inter-Bold.ttf", "fonts/Inter-Regular.ttf", "fonts/Inter-SemiBold.ttf", "fonts/JetBrainsMono-Medium.ttf",
+        "fonts/LiberationSans-Regular.ttf", "main/display/display_fallbacks.inc", "main/display/pro_canvas.c",
+        "main/display/pro_canvas.h", "main/display/pro_display.h", "main/display/pro_font_type.h",
+        "main/display/pro_frame.c", "main/display/pro_frame.h", "main/display/terminal.c", "main/display/terminal.h",
+        "main/pod/engine_logos.h", "main/pod/pod_draw.c", "main/pod/pod_draw.h", "main/pod/pod_mem.h",
+        "main/pod/pod_types.h", "scripts/gen_fonts.py", "test/host_esp/driver/gpio.h", "test/host_esp/esp_err.h",
+        "test/host_esp/esp_log.h")),
     # Its tests run in a sparse checkout (ci.SOURCE_INPUTS["desktop"]) and read these from it. By hand: the phone's P2P and
     # E2EE files test/p2p/mobile_parity_test.dart compares (its paths are built), the phone's lockfile, store/ (its
     # agents, branding and hands-on list) and docs/images/ (the Store's example images store_discover_test.dart opens);
