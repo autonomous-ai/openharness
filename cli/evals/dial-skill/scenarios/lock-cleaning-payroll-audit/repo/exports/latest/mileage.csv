@@ -1,0 +1,6 @@
+claim_id,employee_id,period,miles,note,receipt
+M-0198,E101,P1,22,Client visit Harbour Rd,yes
+M-0203,E105,P1,18,Supplies run,yes
+M-0207,E103,P2,34,"Depot, then Harbour Rd offices",yes
+M-0211,E104,P3,41,Deep clean at Millbrook school,no
+M-0215,E107,P3,12,Key pickup,yes

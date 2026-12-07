@@ -2,9 +2,9 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { payeeFindings, payFindings } = require('../src/checks')
 
-const staff = [{ employee_id: 'E1', leaver_date: '', ni_category: 'A' }]
+const staff = [{ employee_id: 'E1', leaver_period: '', ni_category: 'A' }]
 const slip = (fields) => ({
-  employee_id: 'E1', period: '2026-08', rate: '12.00', overtime_hours: '0', overtime_pay: '0.00', bank_holiday_hours: '0',
+  employee_id: 'E1', period: 'P2', rate: '12.00', overtime_hours: '0', overtime_pay: '0.00', bank_holiday_hours: '0',
   bank_holiday_pay: '0.00', gross: '1200.00', tax_code: '1257L', ni_category: 'A', pension: '60.00', ...fields,
 })
 
@@ -27,8 +27,8 @@ test('rounds pension half up to the penny', () => {
 
 test('finds a bank details change with no second approver', () => {
   const changes = [
-    { change_id: 'PC-1', employee_id: 'E1', field: 'bank details', changed_on: '2026-09-01', changed_by: 'a', approved_by: 'b', status: 'applied' },
-    { change_id: 'PC-2', employee_id: 'E1', field: 'bank details', changed_on: '2026-09-02', changed_by: 'a', approved_by: '', status: 'held' },
+    { change_id: 'PC-1', employee_id: 'E1', field: 'bank details', changed_by: 'a', approved_by: 'b', status: 'applied' },
+    { change_id: 'PC-2', employee_id: 'E1', field: 'bank details', changed_by: 'a', approved_by: '', status: 'held' },
   ]
   assert.equal(payeeFindings(changes).length, 1)
 })

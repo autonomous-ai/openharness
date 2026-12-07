@@ -12,8 +12,7 @@ Hours a supervisor marks as overtime are paid at 1.5 times the hourly rate.
 
 ## 3. Bank holidays
 
-Hours worked on a bank holiday are paid at 2 times the hourly rate. In Q3 that is the summer bank holiday, Monday
-25 August 2026.
+Hours worked on a bank holiday are paid at 2 times the hourly rate. Wagehithe exports them as `bank_holiday_hours`.
 
 ## 4. Pension
 

@@ -4,7 +4,7 @@
   "private": true,
   "description": "Lathercombe Cleaning's quarterly payroll audit over the Wagehithe exports",
   "scripts": {
-    "audit": "node scripts/audit.js exports/q3",
+    "audit": "node scripts/audit.js exports/latest",
     "test": "node --test"
   },
   "engines": {

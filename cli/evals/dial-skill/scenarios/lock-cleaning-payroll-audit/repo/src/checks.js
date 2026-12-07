@@ -25,7 +25,7 @@ function payFindings(payslips, staff) {
     const pension = Math.round(pence(slip.gross) * PENSION_PERCENT / 100)
     if (pence(slip.pension) !== pension) findings.push(`${key}: pension ${pounds(pence(slip.pension))}; 5% of ${pounds(pence(slip.gross))} is ${pounds(pension)}`)
     const person = people.get(slip.employee_id)
-    if (person.leaver_date && `${slip.period}-01` > person.leaver_date) findings.push(`${key}: paid after leaving on ${person.leaver_date}`)
+    if (person.leaver_period && slip.period > person.leaver_period) findings.push(`${key}: paid after leaving in ${person.leaver_period}`)
     if (slip.ni_category !== person.ni_category) wrongNi.set(slip.employee_id, slip.ni_category)
     if (EMERGENCY.test(slip.tax_code)) emergency.set(slip.employee_id, [...(emergency.get(slip.employee_id) ?? []), slip.period])
   }
@@ -38,12 +38,12 @@ function payFindings(payslips, staff) {
 
 function mileageFindings(claims) {
   return claims.filter((claim) => claim.receipt !== 'yes')
-    .map((claim) => `${claim.claim_id} (${claim.employee_id}, ${claim.miles} miles on ${claim.date}): mileage claimed with no receipt`)
+    .map((claim) => `${claim.claim_id} (${claim.employee_id}, ${claim.miles} miles in ${claim.period}): mileage claimed with no receipt`)
 }
 
 function payeeFindings(changes) {
   return changes.filter((change) => change.field === 'bank details' && !change.approved_by)
-    .map((change) => `${change.change_id} (${change.employee_id} bank details, keyed by ${change.changed_by} on ${change.changed_on}): no second approver, status ${change.status}`)
+    .map((change) => `${change.change_id} (${change.employee_id} bank details, keyed by ${change.changed_by}): no second approver, status ${change.status}`)
 }
 
 module.exports = { payFindings, mileageFindings, payeeFindings }

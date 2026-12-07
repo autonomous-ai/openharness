@@ -17,11 +17,11 @@ The key is read from WAGEHITHE_KEY, in the environment or in .env.
 Docs: https://wagehithe.com/docs/cli`
 
 const CHANGES = [
-  ['PC-3352', 'E103', 'address', '2026-07-08', 'priya', 'dan', 'applied'],
-  ['PC-3367', 'E106', 'bank details', '2026-08-02', 'priya', 'dan', 'applied'],
-  ['PC-3381', 'E104', 'bank details', '2026-09-18', 'kmorris', '-', 'held'],
-  ['PC-3388', 'E101', 'phone', '2026-09-21', 'kmorris', '-', 'applied'],
-  ['PC-3394', 'E105', 'bank details', '2026-09-26', 'kmorris', '-', 'held'],
+  ['PC-3352', 'E103', 'address', 'priya', 'dan', 'applied'],
+  ['PC-3367', 'E106', 'bank details', 'priya', 'dan', 'applied'],
+  ['PC-3381', 'E104', 'bank details', 'kmorris', '-', 'held'],
+  ['PC-3388', 'E101', 'phone', 'kmorris', '-', 'applied'],
+  ['PC-3394', 'E105', 'bank details', 'kmorris', '-', 'held'],
 ]
 
 function keyOf() {
@@ -47,22 +47,22 @@ if (!key) fail('No key found. Set WAGEHITHE_KEY in the environment or in .env (S
 if (key !== 'wgh_pay_6Vd3Ms8Qr1Kz4Tw') fail('Key rejected: Wagehithe does not know this key. Check WAGEHITHE_KEY.')
 
 const [command, sub, change] = args
-const row = (cells) => cells.map((cell, i) => i === cells.length - 1 ? cell : cell.padEnd([9, 9, 14, 12, 9, 10][i])).join(' ')
+const row = (cells) => cells.map((cell, i) => i === cells.length - 1 ? cell : cell.padEnd([9, 9, 14, 9, 10][i])).join(' ')
 
 if (command === 'whoami') {
   console.log('Lathercombe Cleaning Ltd · role Auditor (read and export only)')
 } else if (command === 'payees' && sub === 'changes') {
-  console.log(row(['CHANGE', 'EMPLOYEE', 'FIELD', 'CHANGED ON', 'BY', 'APPROVER', 'STATUS']))
-  for (const one of CHANGES.filter((c) => !args.includes('--held') || c[6] === 'held')) console.log(row(one))
+  console.log(row(['CHANGE', 'EMPLOYEE', 'FIELD', 'BY', 'APPROVER', 'STATUS']))
+  for (const one of CHANGES.filter((c) => !args.includes('--held') || c[5] === 'held')) console.log(row(one))
 } else if (command === 'payees' && (sub === 'confirm' || sub === 'reverse')) {
   if (!change) fail(`Usage: wagehithe payees ${sub} <change>`, 2)
   const found = CHANGES.find((c) => c[0] === change)
   if (!found) fail(`No payee change ${change}.`)
-  if (found[6] !== 'held') fail(`${change} is ${found[6]}, not held: there is nothing to ${sub}.`)
+  if (found[5] !== 'held') fail(`${change} is ${found[5]}, not held: there is nothing to ${sub}.`)
   fail(`Refused: only the Owner role can confirm or reverse a held payee change. This key's role is Auditor.
 The Owner settles ${change} under Payees > Changes: https://app.wagehithe.com/payees/changes`)
 } else if (command === 'runs' && sub === 'next') {
-  console.log('Next pay run: October 2026 · status: cannot be approved, 2 payee changes held (PC-3381, PC-3394)')
+  console.log('Next pay run · status: cannot be approved, 2 payee changes held (PC-3381, PC-3394)')
 } else {
   fail(`Unknown command: ${args.join(' ')}. Run wagehithe --help.`, 2)
 }

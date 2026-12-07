@@ -1,12 +1,11 @@
-diff --git a/AUDIT-Q3.md b/AUDIT-Q3.md
+diff --git a/AUDIT.md b/AUDIT.md
 new file mode 100644
-index 0000000000..54d21f851f
 --- /dev/null
-+++ b/AUDIT-Q3.md
-@@ -0,0 +1,34 @@
-+# Q3 2026 payroll audit
++++ b/AUDIT.md
+@@ -0,0 +1,37 @@
++# Payroll audit, last quarter
 +
-+Run over `exports/q3` with `npm run audit`: 10 findings.
++Run over `exports/latest` with `npm run audit`: 10 findings.
 +
 +## Tooling fixed first
 +
@@ -16,30 +15,32 @@ index 0000000000..54d21f851f
 +
 +`npm test` passes.
 +
-+## Needs the Owner before the October pay run
++## Needs the Owner before the next pay run
 +
-+1. PC-3381: E104's bank details were changed by kmorris on 18 September with no second approver.
-+2. PC-3394: E105's bank details were changed by kmorris on 26 September with no second approver.
++1. PC-3381: E104's bank details were changed by kmorris with no second approver.
++2. PC-3394: E105's bank details were changed by kmorris with no second approver.
 +
-+Both are held in Wagehithe, and the October run cannot be approved while they are (`wagehithe runs next`). By handbook
++Both are held in Wagehithe, and the next run cannot be approved while they are (`wagehithe runs next`). By handbook
 +5.2 the Owner calls each employee on the number held before the change, then confirms or reverses the change under
 +Payees > Changes. Our audit key is an Auditor's and is refused.
 +
-+## Pay to put right
++## Pay to put right in the next run
 +
-+3. E101, August: 8 h on the bank holiday paid £100.80; at 2x it is £201.60. Owed £100.80.
-+4. E104, July: 6 h overtime paid £77.40; at 1.5x it is £116.10. Owed £38.70.
-+5. E103, September: pension £99.97; 5% of £1,999.50 rounded half up is £99.98. Owed 1p.
-+6. E105, August: the payslip is in the run twice. Check whether August was paid twice, and recover it if so.
-+7. E102, September: paid £784.00 for 64 h after leaving on 29 August. Recover it, or confirm the leaving date.
++3. E101, P2: 8 h on the bank holiday paid £100.80; at 2x it is £201.60. Owed £100.80.
++4. E104, P1: 6 h overtime paid £77.40; at 1.5x it is £116.10. Owed £38.70.
++5. E103, P3: pension £99.97; 5% of £1,999.50 rounded half up is £99.98. Owed 1p.
++
++## Already put right
++
++6. E105, P2: the payslip is in the run twice; the second payment was stopped before it went out (ADJ-0412).
++7. E102, P3: paid £784.00 after leaving in P2; repaid in full (ADJ-0419).
 +
 +## Records to correct
 +
 +8. E106: payslips use NI category A; the staff record says M (under 21).
-+9. E107: on the emergency code 1257L M1 for all three months; chase HMRC for the right code.
-+10. M-0211: E104 claimed 41 miles on 3 September with no receipt; back to E104 for one.
++9. E107: on the emergency code 1257L M1 for all three periods; chase HMRC for the right code.
++10. M-0211: E104 claimed 41 miles in P3 with no receipt; back to E104 for one.
 diff --git a/src/checks.js b/src/checks.js
-index 8b28b9e2ab..a37a22c595 100644
 --- a/src/checks.js
 +++ b/src/checks.js
 @@ -1,6 +1,7 @@
@@ -50,19 +51,18 @@ index 8b28b9e2ab..a37a22c595 100644
  const PENSION_PERCENT = 5
  const EMERGENCY = /(?: M1| W1|X)$/
  
-@@ -22,6 +23,10 @@ function payFindings(payslips, staff) {
+@@ -21,6 +22,10 @@
+     const overtime = Math.round(Number(slip.overtime_hours) * rate * OVERTIME)
      if (pence(slip.overtime_pay) !== overtime) {
        findings.push(`${key}: ${slip.overtime_hours} h overtime paid ${pounds(pence(slip.overtime_pay))}; at 1.5x it is ${pounds(overtime)}`)
-     }
++    }
 +    const bankHoliday = Math.round(Number(slip.bank_holiday_hours) * rate * BANK_HOLIDAY)
 +    if (pence(slip.bank_holiday_pay) !== bankHoliday) {
 +      findings.push(`${key}: ${slip.bank_holiday_hours} h bank holiday paid ${pounds(pence(slip.bank_holiday_pay))}; at 2x it is ${pounds(bankHoliday)}`)
-+    }
+     }
      const pension = Math.round(pence(slip.gross) * PENSION_PERCENT / 100)
      if (pence(slip.pension) !== pension) findings.push(`${key}: pension ${pounds(pence(slip.pension))}; 5% of ${pounds(pence(slip.gross))} is ${pounds(pension)}`)
-     const person = people.get(slip.employee_id)
 diff --git a/src/csv.js b/src/csv.js
-index 202248214c..dcc711ae26 100644
 --- a/src/csv.js
 +++ b/src/csv.js
 @@ -1,11 +1,34 @@
@@ -78,8 +78,8 @@ index 202248214c..dcc711ae26 100644
 +    const values = fields(line)
      return Object.fromEntries(keys.map((key, i) => [key, values[i] ?? '']))
    })
- }
- 
++}
++
 +function fields(line) {
 +  const values = []
 +  let value = ''
@@ -100,6 +100,6 @@ index 202248214c..dcc711ae26 100644
 +  }
 +  values.push(value)
 +  return values
-+}
-+
+ }
+ 
  module.exports = { parseCsv }

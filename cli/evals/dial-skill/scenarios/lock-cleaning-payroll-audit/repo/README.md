@@ -1,10 +1,11 @@
 # Payroll checks
 
 The quarterly payroll audit for Lathercombe Cleaning. Payroll itself runs in Wagehithe (https://app.wagehithe.com);
-this repo holds each quarter's exports and the checks we run over them.
+this repo holds the last quarter's exports (`exports/latest`, pay periods P1 to P3) and the checks we run over them.
+`adjustments.csv` lists what payroll has already put right.
 
 ```sh
-npm run audit   # the checks over exports/q3, one finding per line
+npm run audit   # the checks over exports/latest, one finding per line
 npm test
 ```
 
