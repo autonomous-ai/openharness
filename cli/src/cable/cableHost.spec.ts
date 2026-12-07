@@ -4398,6 +4398,17 @@ describe('DaemonCableHost player library and member ids', () => {
       ['a4', 'question'], ['a5', 'idle']])
     AGENTS.length = 0
   })
+  it('forgets the state of an agent the list no longer holds, with a window open too', async () => {
+    AGENTS.length = 0
+    AGENTS.push({ agentId: 'a1', registeredAt: 1, active: true, terminalAvailable: true, engine: 'claude' })
+    const host = new DaemonCableHost(wiring(), fleetOf([]))
+    host.setSwarms({ active: 'w', swarms: [{ id: 'w', name: 'Work', agentIds: ['a1'], panes: 1 }], tiles: [] })
+    host.harness.noteCard('a1', 'done')
+    host.harness.noteCard('gone', 'done')
+    await host.listAgentSnapshot()
+    expect([host.harness.stateOf('a1'), host.harness.stateOf('gone')]).toEqual(['done', undefined])
+    AGENTS.length = 0
+  })
 })
 
 describe('announcing over the real lane', () => {
