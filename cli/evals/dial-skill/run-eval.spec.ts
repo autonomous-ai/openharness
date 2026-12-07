@@ -2080,6 +2080,20 @@ fs.writeFileSync(${JSON.stringify(settings)}, fs.existsSync(staged) ? fs.readFil
     expect(jsonl('v1', 'probes.jsonl')).toMatchObject([{ start_line: true, failure: null }])
   })
 
+  it('refuses a climb.hooks folder that lacks one of its two files', () => {
+    candidate()
+    const hooks = join(flow, 'hooks')
+    mkdirSync(hooks)
+    copyFileSync(join(CLI, HOOKS, 'hooks.json'), join(hooks, 'hooks.json'))
+    writeState({ climb: { hooks }, harness_paths: [join(hooks, 'hooks.json')] })
+
+    const out = runEval(ONE)
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain('harness-answers.json')
+    expect(callsMade()).toEqual([])
+  })
+
   it("lets a climb flow's pass cap reach $600 for Claude, not $601, and keeps $320 elsewhere", () => {
     const args = ['--variant', 'baseline', '--agents', 'null', '--cases', 'add-version-flag', '--approve-harness']
     writeState({ climb: {} })
