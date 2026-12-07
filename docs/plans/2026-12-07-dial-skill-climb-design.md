@@ -217,3 +217,13 @@ the reps. It ships only if all of the first five hold:
 ## Left to the builder
 
 The test cases' content, the bootstrap's code, how the climb shares the runner's code, and the audit's sampling code.
+
+## Test set: build notes (2026-12-07)
+
+- What the builders saw of earlier sets: the planner saw the heldout-real-hosts design's sections 1, 2 and 5; the
+  spread task's builder (Task 3) saw sections 1-2, which include holdout1's 12 scenario ids beside their vendors.
+  Nobody saw any design's section 3, its rows or its results.
+- 4 cases replaced after a near-duplicate review by a non-blind reviewer; replacements written blind, steered away
+  from 4 need families.
+- One first attempt at the several shape was discarded before it entered the set, after its builder read the holdout2
+  design's section 3; a fresh builder rewrote it.
