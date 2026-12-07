@@ -942,8 +942,9 @@ static bool follow_now(pod_ui_t *u, const char *id, uint32_t now_ms)
     // there is a tap on Tabs, then the hand goes to the desktop app), so only the daemon's echo of the device's own last
     // move (POD_FOLLOW_ECHO_MS) is ignored there; elsewhere the full window protects what the person is reading.
     uint32_t quiet = u->nav.depth <= 1 ? POD_FOLLOW_ECHO_MS : POD_FOLLOW_QUIET_MS;
-    // The pick's tap is no reason to drop the focus that answers it: one of the picked app's agents, within POD_LANDING_MS,
-    // before its ring or after the room opened.
+    // The pick's tap is no reason to drop the focus that answers it, nor a touch before the Mac brought another app to the
+    // front over the room (follows_front_app): one of that app's agents, within POD_LANDING_MS, before its ring or after the
+    // room opened.
     const pod_agent_t *a = pod_model_find(&u->model, id);
     const char *app = u->landing[0] ? u->landing : u->landed;
     const bool answer = app[0] && a && !strcmp(a->host, app) && (int32_t)(now_ms - u->landing_ms) < POD_LANDING_MS;
