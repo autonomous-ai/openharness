@@ -71,10 +71,11 @@ function file(label: string, root: string, name: string): Array<[string, string]
   return existsSync(path) ? [[`${label}/${name}`, path]] : []
 }
 
-/** The first 16 hex of a sha256 over each input's name and bytes, sorted by name. */
+/** The first 16 hex of a sha256 over each input's name and bytes, sorted by name. fonts/ whole: gen_fonts.py bakes the
+ * fonts its own table names besides the one --font names. */
 function inputsHash(fw: string, cjson: string): string {
   const inputs = [
-    ...tree('fw', fw, 'main'), ...file('fw', fw, 'scripts/gen_fonts.py'), ...file('fw', fw, 'fonts/LiberationSans-Regular.ttf'),
+    ...tree('fw', fw, 'main'), ...file('fw', fw, 'scripts/gen_fonts.py'), ...tree('fw', fw, 'fonts'),
     ...file('test', TEST, 'pro_sim.c'), ...file('test', TEST, 'pro_sim.sh'), ...tree('test', TEST, 'host_esp'),
     ...file('cjson', cjson, 'cJSON.c'), ...file('cjson', cjson, 'cJSON.h'),
   ].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
