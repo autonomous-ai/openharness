@@ -1478,6 +1478,24 @@ set.
   must hold `baseline/` and the candidate's folder. Allow them in climb flows only (a `climb` object in
   `_state.json`); every other holdout keeps the rule. A test shows both.
 
+### Task 29: The Stop hook's text as a candidate variable, Claude Code only (PM, 2026-12-07)
+
+**Depends on:** Tasks 1-24, 27 and the phase 4 fixes. Runs before Task 25. **Effort:** xhigh.
+
+- The Claude proposer's output schema gains `stop_text`: optional, one line, non-empty, at most 500 characters, no
+  newline. Omitted means the best's Stop text is kept. The Codex schema has no such field.
+- The handoff shows the Claude best's current Stop text beside its SKILL.md.
+- A Claude candidate's variant folder holds `SKILL.md`, `hooks.json` (byte for byte the base's) and
+  `harness-answers.json`, which differs from the base's only in the stop answer's `additionalContext`.
+- `run-eval.mjs` (lead-owned, its own commit): in a climb flow, a variant folder that holds `hooks.json` and
+  `harness-answers.json` supplies the hooks; otherwise `climb.hooks` does. Every other flow is unchanged.
+- The base keeps `stopOutput('claude')`; the val flow's hooks copy test is unchanged.
+- The read reports a winning Stop text on a separate line. The README says Codex's Stop text is not measured: `codex
+  exec` runs no Stop hook.
+- Tests: a candidate's Stop text reaches its staged hook answer; the base's matches `stopOutput('claude')`; the schema
+  accepts and bounds `stop_text` (one line, at most 500); the candidate's `harness-answers.json` differs from the
+  base's only in that `additionalContext`; a Codex proposal never carries one.
+
 ## PR body notes
 
 - Every flow's harness sha changes when this lands, the lead's flows too, so each flow's next pass needs a person's
