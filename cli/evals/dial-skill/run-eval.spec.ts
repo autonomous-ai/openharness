@@ -2199,6 +2199,18 @@ fs.appendFileSync(${JSON.stringify(heard)}, said)
     expect(callsMade()).toEqual([])
   })
 
+  // One file alone would run the climb's Stop text while the candidate's answers name another.
+  it.each(['hooks.json', 'harness-answers.json'])("refuses a candidate whose folder holds %s alone", (name) => {
+    stoppedCandidate()
+    rmSync(join(flow, 'v1', name === 'hooks.json' ? 'harness-answers.json' : 'hooks.json'))
+
+    const out = runEval(ONE)
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain("must be the climb's own, but for the stop answer's additionalContext")
+    expect(callsMade()).toEqual([])
+  })
+
   it("gives a Claude best staged into a test flow the candidate's Stop text in its runs", () => {
     const heard = join(tmp, 'stop.log')
     fakeClaude(stopped(heard) + agent('claude-opus-5-5'), JUDGE, { probe: STARTED + PROBE })
