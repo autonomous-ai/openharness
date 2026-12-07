@@ -160,3 +160,12 @@ describe('claudeJudge with a given model and rubrics', () => {
     expect(err).toMatchObject({ failure_class: 'serving_substitution', judge_model: JUDGE_MODEL })
   })
 })
+
+describe("claudeJudge's MCP servers", () => {
+  it('loads none: the strict flag with no config given', async () => {
+    await judgeWith({ FAKE_REPLY: reply({ structured_output: { pass: true, reason: 'x' } }) })('actionable', { ask: 'a', line: 'b' })
+    const { argv } = recorded()
+    expect(argv).toContain('--strict-mcp-config')
+    expect(argv).not.toContain('--mcp-config')
+  })
+})
