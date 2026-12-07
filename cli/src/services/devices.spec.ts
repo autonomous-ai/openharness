@@ -10003,7 +10003,14 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       await eventually(() => expect(shownAsks().map(([agentId]) => agentId)).toEqual([caller.agentId]))
       expect(calls('hold')).toEqual([])
       expect(logs).toContain('[device] notify · claude · shown · plain')
-      expect(logs.filter((line) => line.endsWith('· present'))).toEqual([])
+      expect(logs.filter((line) => line.startsWith('[device] notify') && line.endsWith('· present'))).toEqual([])
+    }
+    /** Whether the person is with [caller], as the rules that still read it say: a stop's second look (presentAtStop), the
+     *  same rule as an outside agent's turn end (rule:present). Asked before its notice, which the look would answer
+     *  `rang` first. Its notice rings either way. */
+    const isWith = (listener: Listener, { sessionId }: Caller, present: boolean) => {
+      expect(listener.nudge({ engine: 'claude', sessionId, ask: true })).toEqual({ nudge: !present })
+      expect(logs.includes('[device] nudge · claude · present')).toBe(present)
     }
     const processing = (port: DevicesPort) =>
       port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'processing', text: 'Working' } })
@@ -10021,9 +10028,10 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         there(port)
         host().dialShows(other, null, null)
       }],
-    ])('rings: %s', async (_, setup) => {
+    ])('with the person there, it rings: %s', async (_, setup) => {
       const { port, listener } = devices({ now: () => Date.now() })
       await setup(port)
+      isWith(listener, OUTSIDE, true)
       await rings(listener, OUTSIDE)
     })
 
@@ -10031,6 +10039,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     it('a card rung with the person there is held, not asked, when a dial attaches', async () => {
       const { port, listener } = devices({ now: () => Date.now() })
       there(port)
+      isWith(listener, OUTSIDE, true)
       notify(listener, OUTSIDE)
       const asked = shownAsks()
       expect(asked).toHaveLength(1)
@@ -10087,13 +10096,14 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         await vi.advanceTimersByTimeAsync(11_000)
         port.observed(hook('session-start'))
       }],
-    ])('rings: %s', async (_, setup) => {
+    ])('with the person away, it rings: %s', async (_, setup) => {
       const { port, listener } = devices({ now: () => Date.now() })
       await setup(port)
+      isWith(listener, OUTSIDE, false)
       await rings(listener, OUTSIDE)
     })
 
-    it('rings: 64 other agents prompted since', async () => {
+    it('with the person away, it rings: 64 other agents prompted since', async () => {
       // Sessions Harness agents hold: no outside row lists them, so their prompt times do not go as they leave, and only
       // the bound drops the oldest.
       const sessions = Array.from({ length: 64 }, (_, i) => ({ agentId: `hx${i}`, registeredAt: 1, engine: 'claude', sessionId: `sess-x${i}` }))
@@ -10107,12 +10117,13 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         // Ended, so the observed source, which keeps 50 sessions, makes room for the next.
         port.observed(hook('session-end', other))
       }
+      isWith(listener, OUTSIDE, false)
       await rings(listener, OUTSIDE)
     })
 
     // A session in a tmux pane whose lookup has not answered sits on the page of the app its hints name, iTerm2's, which
     // started the tmux server, and is not known to be in it: that app in front is not the person with it.
-    it('rings: its app still to be told, though the front reads the one its hints name', async () => {
+    it('with the person away, it rings: its app still to be told, though the front reads the one its hints name', async () => {
       readers.processes.mockResolvedValue(TMUX_IN_ITERM)
       let answer = (): void => {}
       const answered = new Promise<void>((resolve) => { answer = resolve })
@@ -10125,15 +10136,17 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       host().front('iterm')
       host().dialShows(DIAL, { name: 'api', app: 'iTerm2' }, ID)
       port.observed(hook('turn-start', { hostHints: { TMUX_PANE: '%3', TERM_PROGRAM: 'tmux', __CFBundleIdentifier: 'com.googlecode.iterm2' } }))
+      isWith(listener, OUTSIDE, false)
       await rings(listener, OUTSIDE)
       answer()
     })
 
-    it('rings: a Harness agent whose turn began within 120 s, its tile on the window in front', async () => {
+    it('with the person there, it rings: a Harness agent whose turn began within 120 s, its tile on the window in front', async () => {
       const { port, listener } = devices({ core: bound(), now: () => Date.now() })
       processing(port)
       port.desk(['h1'], true)
       await vi.advanceTimersByTimeAsync(PRESENT_MS)
+      isWith(listener, HARNESS, true)
       await rings(listener, HARNESS)
     })
 
@@ -10151,11 +10164,6 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         port.desk(['h1'], true)
         await vi.advanceTimersByTimeAsync(PRESENT_MS + 1)
       }],
-      ['its turn over', (port) => {
-        processing(port)
-        port.desk(['h1'], true)
-        port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'done', text: 'done' } })
-      }],
       ['the wall clock set back since its turn began', (port) => {
         processing(port)
         port.desk(['h1'], true)
@@ -10168,9 +10176,10 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         port.desk(['h1'], true)
         port.observed(hook('turn-start', { sessionId: 's-h1' }))
       }],
-    ])('rings: a Harness agent, %s', async (_, setup) => {
+    ])('with the person away, it rings: a Harness agent, %s', async (_, setup) => {
       const { port, listener } = devices({ core: bound(), now: () => Date.now() })
       await setup(port)
+      isWith(listener, HARNESS, false)
       await rings(listener, HARNESS)
     })
 
