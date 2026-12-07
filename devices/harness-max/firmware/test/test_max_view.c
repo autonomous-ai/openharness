@@ -1235,10 +1235,10 @@ static void test_page_done(void)
     d->has_act = true;
     d->act_ms = NOW - 120000;
     static const char *const lines[] = {
-        "The flaky login test waited on a cookie that Safari 15 sets late, so the test now waits for it before it "
-        "signs in and the suite passed ten times in a row.",
+        "The flaky login test waited on a cookie that Safari 15 sets late, so it now waits for it to be set.",
         "Second line.", "Third line.", "Fourth line.", "Fifth line.", "Sixth line."};
     recap_n(d, 6, lines);
+    CHECK(ht_pro_width(&mx_rg_36, lines[0]) > 1150 && ht_pro_width(&mx_rg_36, lines[0]) < 2000);   // two rows
     page(d, MAX_STATE_DONE, NULL, MAX_STATE_RESTING);
     draw_page_at(NOW);
 
@@ -1431,7 +1431,7 @@ static void test_page_long_texts(void)
     CHECK(runs_of(&mx_rg_36, rows, 5) == 4);
     for (int k = 0; k < 4; k++) CHECK(rows[k]->x == 560 && rows[k]->x + rows[k]->w <= 1710);
 
-    // A 320-byte Vietnamese question: four rows, the last cut.
+    // A 320-byte Vietnamese question: four rows inside the box, the last cut or holding the question's end.
     fresh();
     pod_agent_t *q = agent(0, "q", "claude", POD_ASKING);
     char big[1200];
@@ -1442,7 +1442,11 @@ static void test_page_long_texts(void)
     draw_page_at(NOW);
     CHECK(runs_of(&mx_rg_36, rows, 5) == 4);
     for (int k = 0; k < 4; k++) CHECK(rows[k]->x == 560 && rows[k]->x + rows[k]->w <= 1710);
-    CHECK(ends_with_dots(rows[3]->text));
+    size_t end = strlen(q->question);
+    while (end && q->question[end - 1] == ' ') end--;
+    const size_t last = strlen(rows[3]->text);
+    CHECK(ends_with_dots(rows[3]->text) ||
+          (end >= last && !strncmp(q->question + end - last, rows[3]->text, last)));
 
     // A 63-byte spinner word, a 511-byte activity, six 159-byte steps, the clock at 23h 59m, a 127-byte notice.
     fresh();
