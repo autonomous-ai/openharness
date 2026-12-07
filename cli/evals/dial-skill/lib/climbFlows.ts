@@ -2,7 +2,7 @@
 // generates them. A climb flow is a flow whose state has a `climb` object; the runner reads only that it is there and
 // `climb.hooks`.
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join, relative, sep } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { CLIMB_SEED, poolOf, splitOf } from './climbSplit.js'
 import type { Usage } from './parse.js'
@@ -46,6 +46,8 @@ function filesIn(dir: string): string[] {
     .flatMap((entry) => (entry.isDirectory() ? filesIn(join(dir, entry.name)) : [join(dir, entry.name)]))
 }
 
+const HOOK_FILES = ['hooks.json', 'harness-answers.json']
+
 const holdoutOf = (engine: string): string => (engine === 'codex' ? 'flow-codex-holdout5' : 'flow-holdout5')
 
 export function readState(flowDir: string): Record<string, any> {
@@ -68,21 +70,22 @@ export function climbStates(evalDir: string, scenarios: Scenario[]): Record<stri
       ...scenarioFiles((base.test_ids as string[]).map((id) => id.replace(/\.(claude|codex)$/, ''))),
       ...(existsSync(join(evalDir, holdout, 'v10')) ? filesIn(join(evalDir, holdout, 'v10')).map(cliPath) : []),
     ])
-    const hooks = engine === 'claude' ? cliPath(join(evalDir, flow, 'hooks')) : undefined
-    const hookFiles = hooks ? ['hooks.json', 'harness-answers.json'].map((name) => cliPath(join(evalDir, flow, 'hooks', name))) : []
-    const harnessPaths = [...new Set([
-      ...(base.harness_paths as string[]).filter((path) => !own.has(path)),
-      ...scenarioFiles([...train, ...val]),
-      ...hookFiles,
-    ])].sort()
+    const inherited = (base.harness_paths as string[]).filter((path) => !own.has(path))
     const ids = (of: string[]): string[] => of.map((id) => caseId(id, engine))
-    const common = { ...base, train_ids: ids(train), val_ids: ids(val), test_ids: [], harness_paths: harnessPaths }
-    const hooksOf = hooks ? { hooks } : {}
-    states[flow] = {
-      ...common,
-      climb: { ...hooksOf, val: cliPath(join(evalDir, flow, 'val')), seed: CLIMB_SEED, best: 'baseline', rounds: [], stopped: null, paused_until: null },
+    // The runner opens no file outside a flow's folder, so val runs its own copy of the hooks (initFlow writes it).
+    const stateOf = (name: string, trainIds: string[]): Record<string, unknown> => {
+      const hooks = engine === 'claude' ? join(evalDir, name, 'hooks') : undefined
+      const hookFiles = hooks ? HOOK_FILES.map((file) => cliPath(join(hooks, file))) : []
+      const harnessPaths = [...new Set([...inherited, ...scenarioFiles([...train, ...val]), ...hookFiles])].sort()
+      const common = { ...base, train_ids: trainIds, val_ids: ids(val), test_ids: [], harness_paths: harnessPaths }
+      return { ...common, climb: hooks ? { hooks: cliPath(hooks) } : {} }
     }
-    states[`${flow}/val`] = { ...common, train_ids: [], climb: hooksOf }
+    const outer = stateOf(flow, ids(train))
+    states[flow] = {
+      ...outer,
+      climb: { ...(outer.climb as ClimbRecord), val: cliPath(join(evalDir, flow, 'val')), seed: CLIMB_SEED, best: 'baseline', rounds: [], stopped: null, paused_until: null },
+    }
+    states[`${flow}/val`] = stateOf(`${flow}/val`, [])
   }
   return states
 }
@@ -131,16 +134,28 @@ function skeletonOf(evalDir: string, flow: string, engine: string, name: 'narrat
   return `# ${title}\n\n${intro}\n\n${text.slice(text.indexOf('## Status'))}`
 }
 
-/** `climb.mjs init` for one flow: writes its state when absent, or returns the keys in which the present one differs
- *  from the generated one and touches nothing; then starts any missing narrative.md or metrics.md and summarizes. */
+/** `climb.mjs init` for one flow: writes its state when absent, and a val flow's copy of the outer flow's hooks; or
+ *  returns the state keys and hook files in which the present ones differ from the generated ones and touches nothing;
+ *  then starts any missing narrative.md or metrics.md and summarizes. */
 export function initFlow(evalDir: string, flow: string, state: Record<string, unknown>): string[] {
   const dir = join(evalDir, flow)
-  if (existsSync(join(dir, '_state.json'))) {
-    const keys = differing(staticPart(readState(dir)), staticPart(state))
-    if (keys.length) return keys
-  } else {
+  const hasState = existsSync(join(dir, '_state.json'))
+  const copies = flow.endsWith('/val') && (state.climb as ClimbRecord | undefined)?.hooks
+    ? HOOK_FILES.map((name) => ({ name: `hooks/${name}`, text: readFileSync(join(evalDir, dirname(flow), 'hooks', name)) }))
+    : []
+  const drift = [
+    ...(hasState ? differing(staticPart(readState(dir)), staticPart(state)) : []),
+    ...copies.filter(({ name, text }) => existsSync(join(dir, name)) && !readFileSync(join(dir, name)).equals(text)).map(({ name }) => name),
+  ]
+  if (drift.length) return drift
+  if (!hasState) {
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, '_state.json'), `${JSON.stringify(state, null, 2)}\n`)
+  }
+  for (const { name, text } of copies) {
+    if (existsSync(join(dir, name))) continue
+    mkdirSync(join(dir, 'hooks'), { recursive: true })
+    writeFileSync(join(dir, name), text)
   }
   const engine = state.engine === 'codex' ? 'codex' : 'claude'
   for (const name of ['narrative.md', 'metrics.md'] as const) {
