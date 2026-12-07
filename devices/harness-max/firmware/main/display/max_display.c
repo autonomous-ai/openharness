@@ -178,6 +178,7 @@ void pro_panel_wait(void)
 pro_touch_sample_t pro_touch_poll(int *x, int *y)
 {
     static unsigned errors;
+    static bool reopened;   // closed for failed reads, and no read has worked since
     if (!s_touch) {
         if (esp_timer_get_time() < s_touch_retry_at) return PRO_TOUCH_NONE;
         s_touch_retry_at = esp_timer_get_time() + TOUCH_RETRY_US;
@@ -188,12 +189,17 @@ pro_touch_sample_t pro_touch_poll(int *x, int *y)
         if (++errors >= TOUCH_ERRORS_MAX) {
             ESP_LOGW(TAG, "touch failed %d reads in a row: reopening", TOUCH_ERRORS_MAX);
             touch_close();
-            s_touch_retry_at = esp_timer_get_time() + TOUCH_REOPEN_US;
+            // A controller that answers the probe but fails every read would otherwise be reopened ten times a second,
+            // and the driver logs every failed read: at 115200 baud that log stalls this task. One quick reopen, then
+            // one every 5 s until a read works.
+            s_touch_retry_at = esp_timer_get_time() + (reopened ? TOUCH_RETRY_US : TOUCH_REOPEN_US);
+            reopened = true;
             errors = 0;
         }
         return PRO_TOUCH_ERROR;
     }
     errors = 0;
+    reopened = false;
     esp_lcd_touch_point_data_t data[CONFIG_ESP_LCD_TOUCH_MAX_POINTS] = {0};
     uint8_t count = 0;
     // Read every contact but accept only a single finger: extra fingers must cancel, never be truncated into a tap.
