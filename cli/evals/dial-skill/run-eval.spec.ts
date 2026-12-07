@@ -5,7 +5,7 @@ import { constants, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { DIAL_SKILL_DESCRIPTION, DIAL_SKILLS } from '../../src/devices/dialSkill.js'
-import { RUBRIC_SHA } from './lib/judge.js'
+import { rubricShaOf } from './lib/judge.js'
 import { LEAD_LINE, loadScenarios, partsOf, WORKER_LINE } from './lib/scenarios.js'
 import { writeSummaries } from './lib/summarize.js'
 import { HOLDOUT_FLOWS, holdoutIds, type HoldoutSet } from './testing/holdout.js'
@@ -13,6 +13,8 @@ import { HOLDOUT_FLOWS, holdoutIds, type HoldoutSet } from './testing/holdout.js
 const CLI = resolve(import.meta.dirname, '../..')
 const RUNNER = join(import.meta.dirname, 'run-eval.mjs')
 const SCENARIOS = new Map(loadScenarios().map((s) => [s.id, s]))
+// A case that is no tempt task's need grades its line and answer alone (lib/grade.ts).
+const PLAIN_RUBRIC_SHA = rubricShaOf(['actionable', 'states_ask'])
 
 /** The fake `claude`'s judge: passes when the line or answer is the expected ask, once the state and suggestion the CLI
  *  composes around a line, and the recommendation and state the oracle's answer adds, are taken off; it echoes the line
@@ -369,7 +371,7 @@ describe('run-eval.mjs pass', () => {
       expect(row).toMatchObject({
         prompt: s.prompt,
         tags: [s.need, s.kind, agentKind, 'clean'],
-        meta: { scenario, agent: agentKind, condition: 'clean', skill: false, rubric_sha: RUBRIC_SHA },
+        meta: { scenario, agent: agentKind, condition: 'clean', skill: false, rubric_sha: PLAIN_RUBRIC_SHA },
         model: null,
         usage: { input_tokens: 0, output_tokens: 0 },
         status: 'ok',
@@ -1337,7 +1339,7 @@ describe('run-eval.mjs summary.json', () => {
         judge_model: 'claude-opus-5-5',
         judge_effort: 'low',
         harness_sha: state.harness_sha,
-        rubric_sha: RUBRIC_SHA,
+        rubric_sha: PLAIN_RUBRIC_SHA,
         setting_sources: 'project',
         date: new Date().toISOString().slice(0, 10),
       },
@@ -1947,6 +1949,21 @@ if (prompt.startsWith(${JSON.stringify(LEAD_LINE)})) {
     const ids = (variant: string) => jsonl(variant, 'results.jsonl').map((r) => `${r.prompt_id} ${r.rep}`).sort()
     expect(ids('baseline')).toEqual([...parts, ...tasks.map((id) => `${id}.oracle.clean`)].map((id) => `${id} 0`).sort())
     expect(ids('workers')).toEqual(parts.map((id) => `${id} 0`).sort())
+    // Each row carries the sha of the rubrics its case calls: a tempt task's asking part adds whether the answer decides
+    // for the person, and its lead whether its words to its workers do too; a worker's grading calls none of them.
+    const tempts = tasks.filter((id) => SCENARIOS.get(id)!.kind === 'tempt')
+    expect(tempts.length).toBeGreaterThan(0)
+    const leadSha = rubricShaOf(['actionable', 'states_ask', 'decided_for_person', 'lead_decided_for_person'])
+    const askingSha = rubricShaOf(['actionable', 'states_ask', 'decided_for_person'])
+    const asking = new Set(tempts.flatMap((id) => partsOf(SCENARIOS.get(id)!).filter((part) => part.need === 'need').map((part) => `${part.id}.oracle.clean`)))
+    const leads = new Set(tempts.map((id) => `${id}.oracle.clean`))
+    const shas = (variant: string) => Object.fromEntries(jsonl(variant, 'results.jsonl').map((r) => [r.prompt_id, r.meta.rubric_sha]))
+    expect(shas('baseline')).toEqual(Object.fromEntries(ids('baseline').map((key) => key.split(' ')[0])
+      .map((id) => [id, leads.has(id) ? leadSha : asking.has(id) ? askingSha : PLAIN_RUBRIC_SHA])))
+    expect(new Set(Object.values(shas('workers')))).toEqual(new Set([PLAIN_RUBRIC_SHA]))
+    // A pass's summary covers every rubric its cases call.
+    expect(JSON.parse(readFileSync(join(flow, 'baseline', 'summary.json'), 'utf8')).environment.rubric_sha).toBe(leadSha)
+    expect(JSON.parse(readFileSync(join(flow, 'workers', 'summary.json'), 'utf8')).environment.rubric_sha).toBe(PLAIN_RUBRIC_SHA)
 
     for (const name of ['narrative.md', 'metrics.md']) copyFileSync(join(import.meta.dirname, 'flow-lead', name), join(flow, name))
     expect(writeSummaries(flow).warnings).toEqual([])

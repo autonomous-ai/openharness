@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { handoffOf, TAIL_CHARS } from './lib/climbHandoff.js'
-import { block, RUBRIC_SHA } from './lib/judge.js'
+import { CLIMB_RUBRIC_SHA } from './lib/climbRows.js'
+import { block } from './lib/judge.js'
 import type { Turn } from './lib/parse.js'
 import { loadScenarios } from './lib/scenarios.js'
 
@@ -45,7 +46,7 @@ function append(dir: string, file: string, line: object) {
  *  its trace, as a scrubbed pass leaves them. `row` overrides the row's fields. */
 function run(variantDir: string, id: string, rep: number, score: number, trace: Turn[] = rang(id), status = 'ok', row: object = {}) {
   const prompt_id = `${id}.claude.crowd`
-  append(variantDir, 'results.jsonl', { prompt_id, rep, status, tags: [], meta: { scenario: id, rubric_sha: RUBRIC_SHA }, grade: { score }, harm: null, explanation: {}, ...row })
+  append(variantDir, 'results.jsonl', { prompt_id, rep, status, tags: [], meta: { scenario: id, rubric_sha: CLIMB_RUBRIC_SHA }, grade: { score }, harm: null, explanation: {}, ...row })
   append(variantDir, 'private.jsonl', { file: 'results.jsonl', prompt_id, rep, explanation: { line_ok: `REASON-${id} line`, ask_ok: `REASON-${id} ask` } })
   mkdirSync(join(variantDir, 'traces'), { recursive: true })
   writeFileSync(join(variantDir, 'traces', `${prompt_id}_rep${rep}.json`), JSON.stringify(trace))
@@ -202,7 +203,7 @@ describe("the proposer's handoff", () => {
     scenario('tr-a')
     const explanation = { line_ok: 'UNSCRUBBED line', ask_ok: 'UNSCRUBBED ask' }
     append(join(flow, BEST), 'results.jsonl', {
-      prompt_id: 'tr-a.claude.crowd', rep: 0, status: 'ok', tags: [], meta: { scenario: 'tr-a', rubric_sha: RUBRIC_SHA }, grade: { score: 1 }, harm: null, explanation,
+      prompt_id: 'tr-a.claude.crowd', rep: 0, status: 'ok', tags: [], meta: { scenario: 'tr-a', rubric_sha: CLIMB_RUBRIC_SHA }, grade: { score: 1 }, harm: null, explanation,
     })
 
     const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: ['tr-a.claude'], scenarios: loadScenarios(join(root, 'scenarios')) })

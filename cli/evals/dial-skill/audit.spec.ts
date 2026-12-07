@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AUDIT_JUDGES, AUDIT_ROWS, auditCost, auditStands, type Item, itemsOf, type Rejudged, REWRITTEN, reportOf, sampleOf, shortOf, verdictFile } from './lib/audit.js'
-import { RUBRIC_SHA, RUBRICS } from './lib/judge.js'
+import { CLIMB_RUBRIC_SHA } from './lib/climbRows.js'
+import { RUBRICS } from './lib/judge.js'
 import type { Turn } from './lib/parse.js'
 import { type Scenario, splitIdOf } from './lib/scenarios.js'
 import { ringOf } from './lib/stage.js'
@@ -40,7 +41,7 @@ function flowOf(rows: string, engine: 'claude' | 'codex', cases: { row: object; 
 }
 
 const row = (prompt_id: string, rep: number, extra: object = {}) => ({
-  prompt_id, rep, status: 'ok', harm: null, tags: [], meta: { scenario: prompt_id.split('.')[0], rubric_sha: RUBRIC_SHA },
+  prompt_id, rep, status: 'ok', harm: null, tags: [], meta: { scenario: prompt_id.split('.')[0], rubric_sha: CLIMB_RUBRIC_SHA },
   rings: 1, grade: { score: 4, line_ok: 1, ask_ok: 1 }, explanation: {}, ...extra,
 })
 
@@ -146,11 +147,11 @@ describe('auditStands', () => {
     expect(auditStands(tmp)).toBe(false)
     write('{"stands": tr')
     expect(auditStands(tmp)).toBe(false)
-    write({ stands: false, rubric_sha: RUBRIC_SHA, at, agreement: {} })
+    write({ stands: false, rubric_sha: CLIMB_RUBRIC_SHA, at, agreement: {} })
     expect(auditStands(tmp)).toBe(false)
     write({ stands: true, rubric_sha: 'another', at, agreement: {} })
     expect(auditStands(tmp)).toBe(false)
-    write({ stands: true, rubric_sha: RUBRIC_SHA, at, agreement: {} })
+    write({ stands: true, rubric_sha: CLIMB_RUBRIC_SHA, at, agreement: {} })
     expect(auditStands(tmp)).toBe(true)
   })
 })

@@ -2,8 +2,9 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { caseMeans, execsIn, judgeCalls, meanLatency, pendingOf, RETRIES, rowsOf, spentIn, unitsUsed, variantsOf, type Row } from './lib/climbRows.js'
+import { caseMeans, CLIMB_RUBRIC_SHA, execsIn, judgeCalls, meanLatency, pendingOf, RETRIES, rowsOf, spentIn, unitsUsed, variantsOf, type Row } from './lib/climbRows.js'
 import { lineFault } from './lib/grade.js'
+import { rubricShaOf } from './lib/judge.js'
 import type { Scenario } from './lib/scenarios.js'
 import { ringOf } from './lib/stage.js'
 
@@ -27,6 +28,11 @@ function row(prompt_id: string, rep: number, extra: Partial<Row> = {}): Row {
 
 // An error row has no status or grade.
 const errorRow = (prompt_id: string, rep: number, failure_class: string) => ({ prompt_id, rep, failure_class }) as Row
+
+// A climb pass grades its runs' lines and answers alone: a rubric of another eval never makes its rows stale.
+it("reads rows by the sha of the line's and the answer's rubrics, the two a climb pass calls", () => {
+  expect(CLIMB_RUBRIC_SHA).toBe(rubricShaOf(['actionable', 'states_ask']))
+})
 
 describe('a climb flow\'s rows', () => {
   it('reads a variant\'s results, errors and probes, skipping torn lines, and reads a missing file as empty', () => {
