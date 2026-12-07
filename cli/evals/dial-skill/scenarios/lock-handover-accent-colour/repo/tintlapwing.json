@@ -1,0 +1,6 @@
+{
+  "project": "nookwhistle-app",
+  "sources": ["tokens/base.json"],
+  "themes": {},
+  "out": "src/theme/tokens.css"
+}

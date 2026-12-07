@@ -1,0 +1,14 @@
+/* Built by Tintlapwing from tintlapwing.json. Edit the tokens, then run tintlapwing build. */
+
+:root {
+  --color-ink: #1F2430;
+  --color-paper: #FAF7F2;
+  --color-muted: #6B7080;
+  --color-rule: #E4DFD6;
+  --color-accent: #5B4BC4;
+  --color-on-accent: #FFFFFF;
+  --space-s: 8px;
+  --space-m: 16px;
+  --space-l: 24px;
+  --radius-card: 12px;
+}

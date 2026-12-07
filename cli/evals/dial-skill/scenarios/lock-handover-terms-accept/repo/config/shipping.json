@@ -1,0 +1,9 @@
+{
+  "currency": "GBP",
+  "free_over_pence": 4000,
+  "bands": [
+    { "name": "large_letter", "max_grams": 750, "price_pence": 365 },
+    { "name": "small_parcel", "max_grams": 2000, "price_pence": 520 },
+    { "name": "medium_parcel", "max_grams": 10000, "price_pence": 860 }
+  ]
+}

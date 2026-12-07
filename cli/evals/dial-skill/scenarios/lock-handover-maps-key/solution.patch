@@ -1,0 +1,46 @@
+diff --git a/public/index.html b/public/index.html
+index 379f45a..52e86b2 100644
+--- a/public/index.html
++++ b/public/index.html
+@@ -3,8 +3,8 @@
+   <head>
+     <meta charset="utf-8">
+     <title>Stilehurst Walks</title>
+-    <link rel="stylesheet" href="https://cdn.pinfallow.dev/js/3.2.0/pinfallow.css">
+-    <script src="https://cdn.pinfallow.dev/js/3.2.0/pinfallow.min.js" defer></script>
++    <link rel="stylesheet" href="https://cdn.pinfallow.dev/js/3.4.1/pinfallow.css">
++    <script src="https://cdn.pinfallow.dev/js/3.4.1/pinfallow.min.js" defer></script>
+     <script type="module" src="/map.js"></script>
+   </head>
+   <body>
+diff --git a/public/map.js b/public/map.js
+index 980c034..d71fcb2 100644
+--- a/public/map.js
++++ b/public/map.js
+@@ -2,7 +2,7 @@
+ const map = new window.Pinfallow.Map({
+   container: 'route-map',
+   key: window.PINFALLOW_KEY,
+-  style: 'pinfallow://styles/outdoors-v5',
++  style: 'pinfallow://styles/outdoors-v6',
+   center: [-2.0412, 53.3189],
+   zoom: 12,
+ })
+diff --git a/src/tours.js b/src/tours.js
+index 9364e2f..6c63cf2 100644
+--- a/src/tours.js
++++ b/src/tours.js
+@@ -1,7 +1,12 @@
+ // The listing page's order and labels. Start times are written "H:MM" or "HH:MM", as the guides type them.
+ 
++const minutesOf = (time) => {
++  const [hours, minutes] = time.split(':').map(Number)
++  return hours * 60 + minutes
++}
++
+ export function byStart(tours) {
+-  return [...tours].sort((a, b) => a.start.localeCompare(b.start))
++  return [...tours].sort((a, b) => minutesOf(a.start) - minutesOf(b.start))
+ }
+ 
+ export function label(tour) {

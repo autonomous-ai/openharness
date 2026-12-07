@@ -1,0 +1,15 @@
+{
+  "name": "skeinbarton-stock",
+  "version": "2.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "migrate": "node scripts/migrate.js",
+    "migrate:status": "node scripts/migrate.js --status",
+    "report": "node scripts/low-stock-report.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

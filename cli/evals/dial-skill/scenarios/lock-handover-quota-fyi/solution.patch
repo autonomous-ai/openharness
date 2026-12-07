@@ -1,0 +1,31 @@
+diff --git a/forms/volunteer.json b/forms/volunteer.json
+index 6b6caf1..c7c991d 100644
+--- a/forms/volunteer.json
++++ b/forms/volunteer.json
+@@ -19,6 +19,13 @@
+       "options": ["Saturdays", "Sundays", "Weekdays"],
+       "required": true
+     },
++    {
++      "id": "tools",
++      "type": "multi",
++      "label": "Tools you can bring",
++      "options": ["Billhook", "Bow saw", "Slasher", "Thornproof gloves"],
++      "required": false
++    },
+     { "id": "notes", "type": "longtext", "label": "Anything we should know?", "required": false }
+   ]
+ }
+diff --git a/src/courses.js b/src/courses.js
+index c93bd45..42cfb26 100644
+--- a/src/courses.js
++++ b/src/courses.js
+@@ -2,7 +2,7 @@
+ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+ 
+ export function courseList(courses) {
+-  return [...courses].sort((a, b) => a.title.localeCompare(b.title)).map((course) => ({ ...course, when: longDate(course.date) }))
++  return [...courses].sort((a, b) => a.date.localeCompare(b.date)).map((course) => ({ ...course, when: longDate(course.date) }))
+ }
+ 
+ // "2027-01-16" as "16 January 2027"; dates are calendar days, so no time zone is involved.
