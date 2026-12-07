@@ -1633,6 +1633,26 @@ static void pro_app_test_relink(void) {
     CHECK(LOCK_DEPTH == 0);
 }
 
+// The same computer back inside the hold, and the turn's turn.done was lost while unplugged: the library page that says it
+// finished ends the turn for pro_app too. A late verb does not bring Working back, and the next turn's clock starts at 0.
+static void pro_app_test_relink_ends_lost_turn(void) {
+    setup();
+    now = 2000;
+    pro_app_turn("a2", "started", "Thinking", 0);
+    now = 756000;
+    pro_app_turn("a2", "activity", "Reading", 754);
+    pro_app_relink();
+    pro_app_tick();
+    static const pro_library_row_t page[1] = {{"a2", "Bravo", "codex", "mac", "finished", 5}};
+    pro_app_library(page, 1, 0, 1);
+    CHECK(!pod_ui_sweeping(&U) && agent("a2")->state == POD_DONE);
+    pro_app_turn("a2", "verb", "Late...", -1);
+    CHECK(agent("a2")->state == POD_DONE);
+    now = 760000;
+    pro_app_turn("a2", "started", "Thinking", 0);
+    CHECK(agent("a2")->state == POD_WORKING && agent("a2")->since_ms == 760000 && agent("a2")->elapsed_s == 0);
+}
+
 static void pro_app_test_sweep_retries(void) {
     setup();
     library_pages();
@@ -3096,7 +3116,8 @@ int main(int argc, char **argv) {
         {"follow_other_tab_agent_only_in_the_new_roster", follow_other_tab_agent_only_in_the_new_roster},
         {"follow_after_the_switch", follow_after_the_switch}, {"offline_member_through_the_glue", offline_member_through_the_glue},
         {"recap_drag_scrolls_the_host", recap_drag_scrolls_the_host}, {"pets_recap_and_agent_drag_scrolls_the_host", pets_recap_and_agent_drag_scrolls_the_host}, {"tab_drag_does_not_scroll_the_host", tab_drag_does_not_scroll_the_host},
-        {"pro_app_test_link_drop", pro_app_test_link_drop}, {"pro_app_test_relink", pro_app_test_relink}, {"pro_app_test_step_after_done", pro_app_test_step_after_done},
+        {"pro_app_test_link_drop", pro_app_test_link_drop}, {"pro_app_test_relink", pro_app_test_relink},
+        {"pro_app_test_relink_ends_lost_turn", pro_app_test_relink_ends_lost_turn},{"pro_app_test_step_after_done", pro_app_test_step_after_done},
         {"pro_app_test_new_turn_only", pro_app_test_new_turn_only}, {"pro_app_test_verb_activity_cadence", pro_app_test_verb_activity_cadence},
         {"pro_app_test_turn_gates", pro_app_test_turn_gates}, {"pro_app_test_summary_and_question", pro_app_test_summary_and_question},
         {"pro_app_test_sweep_retries", pro_app_test_sweep_retries}, {"pro_app_test_voice_gate", pro_app_test_voice_gate},
