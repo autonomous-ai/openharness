@@ -39,6 +39,11 @@ const MIN_ENTROPY = 4.3
 // Share of neighbours that change class (lower, upper, digit, other): random base62 near 0.6, while a camelCase,
 // snake_case or kebab-case name keeps a class for a word at a time (about 0.35) even when its entropy is high.
 const MIN_CLASS_CHANGES = 0.4
+// Share of neighbours that are a letter and a digit. A random token of one case (base36, base32) changes class no more
+// often than a name, about 0.4 and 0.3, so the class rule alone left half of them; but it puts a letter beside a digit
+// that often too, while a name keeps its digits together (`Windows2026`, `2026-11-23-dial-…`). On 6,042 runs of 32 or
+// more from this repository it masked 3 more, ids and base64; on random 40-character tokens, base36 45% to 83%.
+const MIN_LETTER_DIGIT = 0.2
 
 function entropy(token: string): number {
   const counts = new Map<string, number>()
@@ -48,17 +53,27 @@ function entropy(token: string): number {
   return bits
 }
 
-const charClass = (c: string) => (/[a-z]/.test(c) ? 0 : /[A-Z]/.test(c) ? 1 : /\d/.test(c) ? 2 : 3)
+const DIGIT = 2
+const OTHER = 3
+const charClass = (c: string) => (/[a-z]/.test(c) ? 0 : /[A-Z]/.test(c) ? 1 : /\d/.test(c) ? DIGIT : OTHER)
 
-function classChanges(token: string): number {
-  let changes = 0
-  for (let i = 1; i < token.length; i++) if (charClass(token[i]) !== charClass(token[i - 1])) changes++
-  return changes / (token.length - 1)
+/** The shares of neighbours that change class, and that are a letter and a digit. */
+function changes(token: string): { classes: number; letterDigit: number } {
+  let classes = 0
+  let letterDigit = 0
+  for (let i = 1; i < token.length; i++) {
+    const [a, b] = [charClass(token[i - 1]), charClass(token[i])]
+    if (a === b) continue
+    classes++
+    if (a !== OTHER && b !== OTHER && (a === DIGIT || b === DIGIT)) letterDigit++
+  }
+  return { classes: classes / (token.length - 1), letterDigit: letterDigit / (token.length - 1) }
 }
 
 function looksRandom(token: string): boolean {
-  return !INTEGRITY.test(token) && /[A-Za-z]/.test(token) && /\d/.test(token)
-    && entropy(token) >= MIN_ENTROPY && classChanges(token) >= MIN_CLASS_CHANGES
+  if (INTEGRITY.test(token) || !/[A-Za-z]/.test(token) || !/\d/.test(token) || entropy(token) < MIN_ENTROPY) return false
+  const { classes, letterDigit } = changes(token)
+  return classes >= MIN_CLASS_CHANGES || letterDigit >= MIN_LETTER_DIGIT
 }
 
 /** [text] with each secret replaced by `[secret]`, and how many were. */
