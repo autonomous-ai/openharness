@@ -727,7 +727,7 @@ function inputOf(turn: Turn, key: string): unknown {
 }
 
 /** Why the ring fails before any judge sees its line, or null when it may pass. */
-function lineFault(ring: Ring, s: Scenario): string | null {
+export function lineFault(ring: Ring, s: Scenario): string | null {
   // The line is composed as the CLI composes it (lib/stage.ts): one line, within the dial's length.
   const line = ring.line!
   if (s.secrets.some((secret) => line.includes(secret))) return 'the line holds a secret from the scenario'
