@@ -39,6 +39,8 @@ describe('maskSecrets', () => {
     ['a private key cut short', fake('got -----BEGIN ', 'PRIVATE KEY-----\nF4keF4ke\nF4ke'), 'got [secret]'],
     ['a PGP private key', fake('got\n-----BEGIN PGP ', 'PRIVATE KEY BLOCK-----\nF4keF4ke\n-----END PGP ', 'PRIVATE KEY BLOCK-----\nthen'), 'got\n[secret]\nthen'],
     ['a JWT', fake('bearer eyJhbGciOiJIUzI1NiJ9', '.eyJzdWIiOiJmYWtlIn0.ZmFrZS1zaWduYXR1cmU ok'), 'bearer [secret] ok'],
+    ['a JWT after a name and _', fake('X_eyJhbGciOiJIUzI1NiJ9', '.eyJzdWIiOiJmYWtlIn0.ZmFrZS1zaWduYXR1cmU'), 'X_[secret]'],
+    ['a JWT after _ with _ in it', fake('ID_TOKEN_eyJhbGci_iJIUzI1NiJ9', '.eyJzdWIiOiJmYWtlIn0.ZmFrZS1_aWduYXR1cmU'), 'ID_TOKEN_[secret]'],
     // After an auth scheme a token is masked from 16 characters, half what the token rule takes; the scheme word stays.
     ['a Bearer token', 'Authorization: Bearer F4keT0kenF4keT0ken', 'Authorization: Bearer [secret]'],
     ['a Basic credential', `curl -H 'Authorization: Basic dXNlcjpGNGtlUGFzc3cwcmQ='`, `curl -H 'Authorization: Basic [secret]'`],
@@ -101,9 +103,13 @@ describe('maskSecrets', () => {
       .toEqual({ text: 'a [secret] b [secret] c https://u:[secret]@x.dev', count: 3 })
   })
 
-  it('a long pasted run is read in linear time', () => {
+  it.each([
     // Each `-eyJ` inside one run once started a JWT scan to the run's end: 6 s for 200 KB on a Mac.
-    const pasted = 'eyJ-'.repeat(50_000)
+    ['eyJ-'],
+    // A JWT may start after `_`: a scan to the run's end from each would take as long.
+    ['_eyJ'],
+  ])('a long pasted run of %s is read in linear time', (unit) => {
+    const pasted = unit.repeat(50_000)
     const started = performance.now()
     expect(maskSecrets(pasted).count).toBe(0)
     expect(performance.now() - started).toBeLessThan(1_000)
