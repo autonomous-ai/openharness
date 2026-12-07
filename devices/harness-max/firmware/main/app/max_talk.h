@@ -30,6 +30,8 @@ typedef struct {
     max_talk_phase_t phase;                        // Talk is on the glass while not IDLE
     bool begin_pending;                            // between max_talk_start's BEGIN and max_talk_begun
     bool heard;                                    // speech seen while listening: the silence rule is off for this talk
+    bool voice_gone;                               // a step took Talk down for its voice closed: the reply that closed
+                                                   // it may still be on its way, and shows
     char agent[ID_MAX], name[CABLE_NAME_MAX], engine[12];   // copied at the start: Talk draws after its agent leaves
     uint32_t mic_ms;                               // LISTENING began (the mic opened)
     uint32_t clock_s;                              // the clock, frozen at the send

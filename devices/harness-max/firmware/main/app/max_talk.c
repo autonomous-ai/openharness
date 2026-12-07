@@ -27,6 +27,7 @@ max_talk_do_t max_talk_start(max_talk_t *t, const pod_agent_t *a, bool voice_ope
     t->phase = MAX_TALK_STARTING;
     t->begin_pending = true;
     t->heard = false;
+    t->voice_gone = false;
     memset(t->wave, 0, sizeof t->wave);
     t->wave_head = 0;
     t->notice_on = false;
@@ -67,9 +68,11 @@ max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms
     // A voice open with no Talk on the glass is a cross-task race: ended, as the Pro's tick does. A begin in flight
     // owns the voice it is opening.
     if (t->phase == MAX_TALK_IDLE) return v->open && !t->begin_pending ? MAX_TALK_DO_CANCEL : MAX_TALK_DO_NOTHING;
-    // The voice is over. pro_voice_tick's notice or the reply already said why, so nothing is added here.
+    // The voice is over. pro_voice_tick's notice already said why, or the reply that closed it says why once it has
+    // the lock, so nothing is added here.
     if (!v->open && !t->begin_pending) {
         t->phase = MAX_TALK_IDLE;
+        t->voice_gone = true;
         return MAX_TALK_DO_NOTHING;
     }
     // The capture task has tried the mic. Not pro_rec_recording(): it turns true inside pro_rec_start, before then.
@@ -103,9 +106,10 @@ max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms
 void max_talk_result(max_talk_t *t, bool voice_was_open, bool ok, const char *text, uint32_t now_ms)
 {
     // Nobody waits for it: the close, the 65 s notice or the link already ended it (Talk idle: also when the close ran
-    // between the cable task's pro_voice_open() and this).
-    if (!voice_was_open || t->phase == MAX_TALK_IDLE) return;
+    // between the cable task's pro_voice_open() and this), unless a step took Talk down for the voice this reply closed.
+    if (!voice_was_open || (t->phase == MAX_TALK_IDLE && !t->voice_gone)) return;
     t->phase = MAX_TALK_IDLE;      // begin_pending stays: a begin in flight clears its own
+    t->voice_gone = false;         // its words, once
     if (ok) return;                // the turn that starts turns the page to Working
     show(t, text && text[0] ? text : "Voice failed", now_ms);
     t->vfail++;
@@ -121,6 +125,7 @@ void max_talk_link_lost(max_talk_t *t)
 {
     // Not connected takes the glass. begin_pending and the counters stay: a begin in flight clears its own flag.
     t->phase = MAX_TALK_IDLE;
+    t->voice_gone = false;
     t->notice_on = false;
 }
 
