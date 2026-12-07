@@ -1207,6 +1207,61 @@ static void nav_test_app_agents(void) {
     pod_model_apps(&M, k_apps, 3, "harness");
     CHECK(pod_app_agents(&M, "codex", l, POD_AGENTS_MAX) == 0);
 }
+// The daemon's agents.* list for ChatGPT's ring, ids space-separated in its order (pod_ui_roster's calls).
+static void codex_ring(const char *ids) {
+    char buf[64], *save = NULL;
+    snprintf(buf, sizeof buf, "%s", ids);
+    pod_model_agents_begin(&M);
+    for (char *id = strtok_r(buf, " ", &save); id; id = strtok_r(NULL, " ", &save)) {
+        pod_model_agent(&M, id, id, "codex", "mac");
+        pod_model_agent_app(&M, id, "codex", POD_CAPS_ALL);
+    }
+    pod_model_agents_end(&M);
+    pod_model_apps(&M, k_apps, 3, "codex");
+}
+// The room's ids, space-separated.
+static const char *codex_room(void) {
+    static char s[128];
+    const pod_agent_t *l[POD_AGENTS_MAX];
+    const int n = pod_app_agents(&M, "codex", l, POD_AGENTS_MAX);
+    s[0] = 0;
+    for (int i = 0; i < n; i++) snprintf(s + strlen(s), sizeof s - strlen(s), "%s%s", i ? " " : "", l[i]->id);
+    return s;
+}
+// A room lists its agents in the order of the ring the daemon last sent, not the order the Pro first learned them.
+static void nav_test_app_agents_ring_order(void) {
+    fresh_apps();
+    codex_ring("x1 x2");
+    CHECK(!strcmp(codex_room(), "x1 x2"));
+    codex_ring("x2 x3 x1");   // a split's new agent follows its sibling
+    CHECK(!strcmp(codex_room(), "x2 x3 x1"));
+    const uint32_t rev = M.revision;
+    codex_ring("x1 x2 x3");   // the same agents, reordered: the room redraws
+    CHECK(!strcmp(codex_room(), "x1 x2 x3") && M.revision != rev);
+}
+// An agent the latest ring leaves out is not in the room, even while the player library still holds it.
+static void nav_test_app_agents_left_ring(void) {
+    fresh_apps();
+    codex_ring("x1 x2");
+    pod_model_library_begin(&M);
+    pod_model_library_row(&M, "x2", "x2", "codex", "mac", "idle", 5, 100);
+    pod_model_library_end(&M);
+    const uint32_t rev = M.revision;
+    codex_ring("x1");
+    CHECK(pod_model_find(&M, "x2"));
+    CHECK(!strcmp(codex_room(), "x1") && M.revision != rev);
+}
+// An asking agent keeps the place the ring gave it: the Pro never moves it first itself (the daemon places it).
+static void nav_test_app_agents_asking_keeps_place(void) {
+    fresh_apps();
+    pod_model_library_begin(&M);   // the library learned x3 first
+    pod_model_library_row(&M, "x3", "x3", "codex", "mac", "question", 5, 100);
+    pod_model_library_end(&M);
+    codex_ring("x1 x2 x3");
+    pod_model_question(&M, "x3", "Proceed?");
+    CHECK(pod_model_eff(&M, pod_model_find(&M, "x3")) == POD_ASKING);
+    CHECK(!strcmp(codex_room(), "x1 x2 x3"));
+}
 static void nav_test_home_sixteen_apps(void) {
     fresh_apps();
     no_window();
@@ -1557,6 +1612,9 @@ int main(void) {
     nav_test_home_window_returns();
     nav_test_follow_tab_leaves_apps();
     nav_test_app_agents();
+    nav_test_app_agents_ring_order();
+    nav_test_app_agents_left_ring();
+    nav_test_app_agents_asking_keeps_place();
     nav_test_home_sixteen_apps();
     nav_test_pick_app();
     nav_test_follow_into_app_ring();
