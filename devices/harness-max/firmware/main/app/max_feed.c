@@ -520,11 +520,11 @@ bool max_feed_goto(max_feed_t *f, const char *id)
     return true;
 }
 
+// By what was drawn, not by page_open: a page whose agent left before the lift has closed (max_feed_screen), and its
+// swipe must not turn an Overview page the person never saw.
 bool max_feed_swipe(max_feed_t *f, bool page_drawn, int dir)
 {
-    (void)page_drawn;
-    if (!f->page_open) return max_feed_turn_page(f, dir);
-    return max_feed_step(f, dir) != NULL;
+    return page_drawn ? max_feed_step(f, dir) != NULL : max_feed_turn_page(f, dir);
 }
 
 // pro_app.c block_reason in its shipped words, first match wins; the Max has no machines list and no update screen.

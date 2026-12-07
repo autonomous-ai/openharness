@@ -385,16 +385,18 @@ static void render_task(void *arg)
 
 // ---- the touch task --------------------------------------------------------------------------------------------
 
-// The touch-down: the hit drawn under the finger then (false: none), and the swipe band of the frame on the glass for
-// this contact. The render task republishes the hits within milliseconds of a feed, so a lookup at the lift could act
-// on an agent that moved into the zone during the tap.
-static bool hit_at(int x, int y, max_hit_t *touched, max_gesture_state_t *contact)
+// The touch-down: the hit drawn under the finger then (false: none), the swipe band of the frame on the glass for
+// this contact, and whether that frame was an agent's page (its band is the page's). The render task republishes the
+// hits within milliseconds of a feed, so a lookup at the lift could act on an agent that moved into the zone during the
+// tap, or a swipe on a frame that replaced the one swiped.
+static bool hit_at(int x, int y, max_hit_t *touched, max_gesture_state_t *contact, bool *page_drawn)
 {
     lock();
     const max_hit_t *hit = max_view_hit(&s_hits, x, y);
     if (hit) *touched = *hit;
     contact->band_x0 = s_hits.band_x0;
     contact->band_x1 = s_hits.band_x1;
+    *page_drawn = s_hits.band_x0 == MAX_BAND_PAGE_X0;
     unlock();
     return hit != NULL;
 }
@@ -497,34 +499,21 @@ static void tap(const max_hit_t *hit)
     }
 }
 
-static void turn_page(int delta)
-{
-    lock();
-    const bool moved = max_feed_turn_page(&s_feed, delta);
-    const int page = s_feed.page + 1, pages = max_feed_pages(&s_feed);
-    unlock();
-    if (!moved) return;
-    ESP_LOGI(TAG, "page %d/%d", page, pages);
-    xTaskNotifyGive(s_render);
-}
-
-// A swipe: on an agent's page, the next agent (+1, finger left) or the previous one, opened as a swipe; on the
-// Overview, M1's page of cells. Talk's frame has no swipe band, so no swipe reaches here while it is up.
-static void swipe(int dir)
+// A swipe, by the frame drawn at its touch-down: on an agent's page, the next agent (+1, finger left) or the previous
+// one, opened as a swipe; on the Overview, M1's page of cells. Talk's frame has no swipe band, so no swipe reaches here
+// while it is up.
+static void swipe(bool page_drawn, int dir)
 {
     char id[ID_MAX] = "";
     lock();
-    const bool on_page = s_feed.page_open;
-    const char *agent = max_feed_step(&s_feed, dir);   // NULL: one agent, or the page's agent gone
-    if (agent) snprintf(id, sizeof id, "%s", agent);
+    const bool moved = max_feed_swipe(&s_feed, page_drawn, dir);
+    if (moved && page_drawn) snprintf(id, sizeof id, "%s", s_feed.page_agent);
+    const int page = s_feed.page + 1, pages = max_feed_pages(&s_feed);
     unlock();
-    if (!on_page) {
-        turn_page(dir);
-        return;
-    }
-    if (!id[0]) return;
+    if (!moved) return;
     xTaskNotifyGive(s_render);
-    open_swiped(id);
+    if (page_drawn) open_swiped(id);
+    else ESP_LOGI(TAG, "page %d/%d", page, pages);
 }
 
 static void touch_task(void *arg)
@@ -534,17 +523,18 @@ static void touch_task(void *arg)
     max_gesture_state_t contact = {0};
     max_hit_t touched = {0};   // the hit under this contact's touch-down: every TAP follows its contact's DOWN
     bool on_hit = false;
+    bool page_drawn = false;   // this contact's touch-down was on an agent's page
     for (;;) {
         ESP_ERROR_CHECK(esp_task_wdt_reset());
         int x = 0, y = 0, tx = 0, ty = 0;
         const pro_touch_sample_t sample = pro_touch_poll(&x, &y);
         switch (max_gesture_feed(&contact, sample, x, y, &tx, &ty)) {
-        case MAX_GESTURE_DOWN: on_hit = hit_at(tx, ty, &touched, &contact); break;
+        case MAX_GESTURE_DOWN: on_hit = hit_at(tx, ty, &touched, &contact, &page_drawn); break;
         case MAX_GESTURE_TAP:
             if (on_hit) tap(&touched);
             break;
-        case MAX_GESTURE_NEXT: swipe(+1); break;
-        case MAX_GESTURE_PREV: swipe(-1); break;
+        case MAX_GESTURE_NEXT: swipe(page_drawn, +1); break;
+        case MAX_GESTURE_PREV: swipe(page_drawn, -1); break;
         case MAX_GESTURE_NONE: break;
         }
         vTaskDelay(pdMS_TO_TICKS(TOUCH_POLL_MS));
