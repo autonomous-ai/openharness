@@ -7,9 +7,9 @@
 //
 // Cache: the framebuffer has two writers, and they never overlap. Before a PPA turn starts, its driver drops the
 // framebuffer's cache lines for the panel rows the turn writes, without writing them back. The CPU's copy (a memcpy:
-// max_panel.c turns the panel's 2D-DMA copies off) writes its rows back before draw_bitmap returns. pro_frame.c waits for each strip to land before it submits the next, so one turn is
-// in flight at a time, the CPU never writes while a turn is landing, and no line the PPA drops holds pixels not yet
-// written back.
+// max_panel.c turns the panel's 2D-DMA copies off) writes its rows back before draw_bitmap returns. pro_frame.c waits
+// for each strip to land before it submits the next, so one turn is in flight at a time, the CPU never writes while a
+// turn is landing, and no line the PPA drops holds pixels not yet written back.
 #include "max_display.h"
 #include "pro_display.h"
 
