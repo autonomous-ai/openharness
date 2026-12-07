@@ -489,6 +489,17 @@ describe('the round driver', () => {
     expect(ledgerLines(w).find((line) => line.kind === 'reserve')).toMatchObject({ day: '2026-12-12' })
   })
 
+  it('gives --approve-harness to no pass that starts after the climb first waited', async () => {
+    const w = world('claude', { window: 'night' })
+    const { clock } = clockAt(TUESDAY_10)
+    const r = runner(w, clock, { steps: [{ exit: 4 }] })
+
+    await climb(runOf(w, true), depsOf(w, clock, r, proposer()))
+
+    // The person approved the harness as it was at 10:00, not as it is at 18:00.
+    expect(r.calls.map((c) => [c.at, c.approve])).toEqual([[TUESDAY_18, false]])
+  })
+
   it('keeps a harness_sha a person wrote while it slept', async () => {
     const w = world('claude', { window: 'night' })
     const file = join(w.outer, '_state.json')
