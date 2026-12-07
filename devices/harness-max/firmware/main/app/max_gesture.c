@@ -6,7 +6,8 @@
 static max_gesture_t classify(const max_gesture_state_t *t, int *tx, int *ty)
 {
     int dx = t->x - t->x0, dy = t->y - t->y0;
-    if (dx * dx + dy * dy <= MAX_TAP_PX * MAX_TAP_PX) {
+    // As the Pro: a finger that left the tap's reach is no tap, even back where it started.
+    if (!t->moved) {
         *tx = t->x0;
         *ty = t->y0;
         return MAX_GESTURE_TAP;
@@ -24,11 +25,13 @@ max_gesture_t max_gesture_feed(max_gesture_state_t *t, pro_touch_sample_t sample
         if (t->blocked) return MAX_GESTURE_NONE;
         if (!t->down) {
             t->down = true;
+            t->moved = false;
             t->x0 = x;
             t->y0 = y;
         }
         t->x = x;
         t->y = y;
+        if ((x - t->x0) * (x - t->x0) + (y - t->y0) * (y - t->y0) > MAX_TAP_PX * MAX_TAP_PX) t->moved = true;
         return MAX_GESTURE_NONE;
     case PRO_TOUCH_NONE: {
         max_gesture_t g = t->down ? classify(t, tx, ty) : MAX_GESTURE_NONE;

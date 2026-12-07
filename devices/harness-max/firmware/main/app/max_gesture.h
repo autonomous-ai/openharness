@@ -6,14 +6,15 @@
 #include "pro_display.h"
 
 // Zero-initialised: no contact. `blocked`: a BAD sample (two fingers, a point off the glass) cancelled the contact,
-// ignored until every finger is up. (x0, y0) is the touch-down point, (x, y) the finger's last.
+// ignored until every finger is up. (x0, y0) is the touch-down point, (x, y) the finger's last. `moved`: a sample of
+// this contact lay more than MAX_TAP_PX from the touch-down, so its lift is no tap.
 typedef struct {
-    bool down, blocked;
+    bool down, blocked, moved;
     int x0, y0, x, y;
 } max_gesture_state_t;
 typedef enum { MAX_GESTURE_NONE, MAX_GESTURE_TAP, MAX_GESTURE_NEXT, MAX_GESTURE_PREV } max_gesture_t;
 
-#define MAX_TAP_PX 24      // a lift this close to the touch-down is a tap
+#define MAX_TAP_PX 24      // a contact that stays this close to the touch-down is a tap
 #define MAX_SWIPE_PX 80    // this far sideways, more than vertically, is a swipe
 #define MAX_CELLS_X0 272   // a swipe starts on the cells: x 272..1743
 #define MAX_CELLS_X1 1744
