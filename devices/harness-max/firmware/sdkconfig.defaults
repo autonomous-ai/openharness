@@ -40,13 +40,11 @@ CONFIG_COMPILER_OPTIMIZATION_PERF=y
 CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y
 
 # --- PSRAM (hex SPI at 200 MHz, executing in place) ---
-# 200 MHz is IDF 5.5.4's default for the P4; it is stated so a changed default cannot move it.
+# 200 MHz is IDF 5.5.4's default for the P4; it is stated so a changed default cannot move it. CONFIG_SPIRAM_SPEED,
+# and the instruction and rodata moves to PSRAM, have no menu entry: the speed choice and XIP_FROM_PSRAM set them.
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_HEX=y
 CONFIG_SPIRAM_SPEED_200M=y
-CONFIG_SPIRAM_SPEED=200
-CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y
-CONFIG_SPIRAM_RODATA=y
 CONFIG_SPIRAM_XIP_FROM_PSRAM=y
 # Only allocations of 1 KiB or less stay in internal RAM, and 32 KiB of it is held back from the
 # PSRAM-first allocator so an interrupt path always has somewhere to allocate from.

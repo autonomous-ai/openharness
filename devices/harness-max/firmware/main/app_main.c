@@ -31,14 +31,6 @@
 
 static const char *TAG = "max";
 
-#if defined(CONFIG_SPIRAM_MODE_HEX)
-#define PSRAM_MODE "hex"
-#elif defined(CONFIG_SPIRAM_MODE_OCT)
-#define PSRAM_MODE "octal"
-#else
-#define PSRAM_MODE "quad"
-#endif
-
 #define RENDER_STACK 24576
 #define POLL_MS 10
 
@@ -47,16 +39,17 @@ static EXT_RAM_BSS_ATTR ht_scene_t s_scene[2];
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
-// Numbers only, so the bench can read the module facts the boot depends on from the log.
+// Numbers only, so the bench can read the module facts the boot depends on from the log. psram_mode is hex, the P4's
+// one PSRAM line mode in IDF 5.5.4 (CONFIG_SPIRAM_MODE_HEX).
 static void describe_chip(void)
 {
     esp_chip_info_t chip;
     esp_chip_info(&chip);
     uint32_t flash = 0;
     if (esp_flash_get_size(NULL, &flash) != ESP_OK) flash = 0;
-    ESP_LOGI(TAG, "chip=esp32p4 rev=v%u.%u cores=%u flash=%" PRIu32 "MB psram=%uKB psram_mode=%s psram_mhz=%d",
+    ESP_LOGI(TAG, "chip=esp32p4 rev=v%u.%u cores=%u flash=%" PRIu32 "MB psram=%uKB psram_mode=hex psram_mhz=%d",
              (unsigned)(chip.revision / 100), (unsigned)(chip.revision % 100), (unsigned)chip.cores,
-             flash / (1024 * 1024), (unsigned)(esp_psram_get_size() / 1024), PSRAM_MODE, CONFIG_SPIRAM_SPEED);
+             flash / (1024 * 1024), (unsigned)(esp_psram_get_size() / 1024), CONFIG_SPIRAM_SPEED);
 }
 
 // Paint next over prev (NULL: the whole glass). Only a present that pushed pixels is a frame for the heartbeat.
