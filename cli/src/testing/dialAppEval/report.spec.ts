@@ -334,6 +334,21 @@ it('a coverage gap of one check names that check', () => {
   for (const text of [summary(r), markdown(r)]) expect(text).toContain('- pro, a/darwin/C1/F1 (the Claude app): the Pro has no carousel face')
 })
 
+// A check left out raises the Pro's score as if it passed less often: the table says how many, and why, so a higher score
+// is not read as nearly done (the PM, 2026-12-07, on the open checks a tap leaves out until the Pro has an open gesture).
+it("under the Pro's table: how many of its public checks are gaps, by reason, each app's count, a check counted once over platforms", () => {
+  const gap = (platform: Platform, scenario: string, check: string, app: App, heldOut = false): CoverageGap =>
+    ({ tier: 'a', platform, scenario, device: 'pro', app, heldOut, reason: 'the Pro has no open gesture yet', check })
+  const r = proReport({ gaps: [gap('darwin', 'C4', 'open', 'claude'), gap('linux', 'C4', 'open', 'claude'),
+    gap('darwin', 'O7', 'open', 'orca'), gap('darwin', 'O20', 'open', 'orca'), gap('darwin', 'X9', 'open', 'chatgpt', true),
+    { tier: 'a', platform: 'darwin', scenario: 'C1', device: 'pro', app: 'claude', heldOut: false, reason: 'the Pro has no carousel face', check: 'F1' }] })
+  for (const text of [summary(r), markdown(r)]) {
+    expect(text).toContain('Pro: 3 checks are gaps: the Pro has no open gesture yet (the Claude app 1, Orca 2)')
+    expect(text).toContain('Pro: 1 check is a gap: the Pro has no carousel face (the Claude app 1)')
+  }
+  for (const text of [summary(proReport()), markdown(proReport())]) expect(text).not.toContain('are gaps')
+})
+
 it("each device's held-out runs left out are under its own held-out table", () => {
   const r = proReport({
     heldOutGaps: [{ reason: 'Eval front', tiers: ['a'], platforms: ['linux'], runs: 2 }],

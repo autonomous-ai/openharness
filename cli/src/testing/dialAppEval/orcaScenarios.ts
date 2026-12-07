@@ -173,6 +173,12 @@ export function orcaScenarios(): Scenario[] {
         { label: 'turn2', kind: 'hook', session: 'b', event: 'turn-start' },
         { kind: 'wait', ms: 2 * S },
         { label: 'stop2', kind: 'hook', session: 'b', event: 'turn-stop', lastAnswer: 'Eval answer two.' },
+        // A person reads b's whole answer in b's room: Orca's focus stays on a, so neither dial goes to b on its own. The
+        // Pro shows b's recap there (and only its first sentence in a toast over a's room); the round is graded on the
+        // summary it is sent, swipe or not (the PM, 2026-12-07).
+        { kind: 'wait', ms: 1 * S },
+        { label: 'see2', kind: 'swipe', session: 'b' },
+        { kind: 'wait', ms: 2 * S },
       ],
       checks: [
         { id: 'working', kind: 'state', dim: 'D4', session: 'a', state: 'working', after: 'turn' },
@@ -431,15 +437,16 @@ export function orcaScenarios(): Scenario[] {
       probes: [{ id: 'focus', kind: 'focus', dim: 'D2', session: 'z', after: 'prompt' }],
     }),
     scenario({
-      id: 'O22', app: 'orca', title: 'Words to a resting chat: the dial says to type them in Orca, and they reach no agent',
+      id: 'O22', app: 'orca', title: 'Words to a resting chat: the dial offers no voice, says to see it in Orca, and sends nothing',
+      // The daemon lists a resting chat with no voice cap, so either dial refuses on its own glass (PM 2026-12-07).
       dims: ['D5'], tiers: CHATS_TIERS, sessions: [resting('a', 'w1'), orcaGhost],
       steps: [
         ...orcaOpening(['w1']),
         ...listed('orca', ['a']),
         { label: 'voice', kind: 'voice', transcript: 'Eval words for alpha.', target: 'a' },
       ],
-      checks: [{ id: 'refused', kind: 'refused', dim: 'D5', session: 'a', text: 'Type in Orca for chats.', after: 'voice' }],
-      probes: [{ id: 'refused', kind: 'refused', dim: 'D5', session: 'z', text: 'Type in Orca for chats.', after: 'voice' }],
+      checks: [{ id: 'refused', kind: 'refused', dim: 'D5', session: 'a', text: 'See it in Orca', after: 'voice' }],
+      probes: [{ id: 'refused', kind: 'refused', dim: 'D5', session: 'z', text: 'See it in Orca', after: 'voice' }],
     }),
     scenario({
       id: 'O23', app: 'orca', title: "Voice on a live Claude Code chat: the exact words reach it once by Harness's mod, today's route until the owner tries it in Orca by hand",

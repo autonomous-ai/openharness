@@ -707,6 +707,17 @@ describe('droppedKeys', () => {
     expect(droppedKeys(was, proGapped, ['a'], runs)).toEqual(['a/darwin/C1/ring.order'])
   })
 
+  // The Pro's open checks after a tap went from graded to a gap (the PM, 2026-12-07): their parts' keys are explained by
+  // the gap of their check, and an update was refused naming them.
+  it("a gap of one check explains its parts' keys, `ring.order` by a gap of `ring`, and no other check's", () => {
+    const was = baseline({ 'a/darwin/pro:C1/ring.recall': 1, 'a/darwin/pro:C1/ring.order': 1, 'a/darwin/pro:C1/face': 1 })
+    const runs = new Map([['a/darwin/pro:C1', c1]])
+    const ringGapped = run([pro({ check: 'face', dim: 'D1', score: 1 })], { gaps: [{ ...noFace, check: 'ring', reason: 'none yet' }] })
+    expect(droppedKeys(was, ringGapped, ['a'], runs)).toEqual([])
+    const faceGapped = run([], { gaps: [noFace] })
+    expect(droppedKeys(was, faceGapped, ['a'], runs)).toEqual(['a/darwin/pro:C1/ring.order', 'a/darwin/pro:C1/ring.recall'])
+  })
+
   it('grades every main tier B scenario on nothing seen to tell its timed keys, without throwing', () => {
     const on = MAIN.filter((s) => s.tiers.includes('b') && s.platforms.includes('darwin'))
     const was = baseline(Object.fromEntries(on.map((s) => [`b/darwin/${s.id}/cost.cpu`, 1])))

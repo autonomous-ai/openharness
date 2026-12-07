@@ -242,6 +242,8 @@ regressions (PR3, PR4, PR6, and PR5c's focus) add round checks of their own, and
   has agents, it then picks the page with gestures (Home → Apps pill → swipe to the app's card → tap). It fails, as a
   start with no welcome does, when no `apps` comes, and with the screen when the picked room does not open. The
   round's start is unchanged.
+- **Voice caps.** The round's stand-in refuses voice as both firmwares do: no `voice.begin` for a row with no `v`, and
+  "See it in <app>" under its face for 2 s (PM 2026-12-07; O22 grades it on both). Both dials record what they sent.
 
 **Dial steps on the Pro.** Gestures on the glass, at coordinates read from the screen's hit list. The Pro has no list of
 rows to tap: a room is entered by a pick, which lands on the app's first agent, and moves by swipes. A gesture that
@@ -252,7 +254,7 @@ from the bottom, once its 700 ms with no touch are past): on it a sideways swipe
 |---|---|
 | `pick` page | Home → Apps pill → swipe to that app's card → tap it |
 | `swipe` session | on the agent screen of the room shown (after a `pick` when another is shown), swipe toward the session until it shows, at most the ring's length, then the round's rest time |
-| `tap` session | as `swipe`: the agent screen has no open control (a tap there talks), so the swipe that lands is the Pro's open |
+| `tap` session | as `swipe`: the agent screen has no open control (a tap there talks), and since #4786 the swipe that lands is a rest that raises no app, so a tap's `open` checks are a per-check gap, "the Pro has no open gesture yet" (PM 2026-12-07, until Diego picks a gesture); a rest's and a swipe's stay graded. The report prints under the Pro's table how many checks are gaps and why, each app's count, so a score these gaps raise is not read as nearly done. When the Pro has an open gesture, `tap` drives it and these gaps go back to graded checks, in that pull request, with its baseline |
 | `voice` | on the session's agent screen, a tap to talk, the PCM fed by `pcm` commands, a tap to send |
 | `home` | swipes up from the bottom until Home shows (Pro only) |
 | `unplug` | `host: false`, then the port closes |
@@ -263,10 +265,10 @@ from the bottom, once its 700 ms with no touch are past): on it a sideways swipe
 
 | Check | On the Pro |
 |---|---|
-| `ring` | the room's agents as the model lists them for that app, in order, by id and name, and that app's count on its Apps card |
+| `ring` | the room's agents as the model lists them for that app, in order, by id and name, and that app's count on its Apps card, which must be the app's whole count in the daemon's last `apps` frame, the number the round prints (not the ring's rows, capped at 16 or narrowed to Orca's worktree; the PM, 2026-12-07). A ring wait leaves the count out, as the round's has none |
 | `focus` | the face's `active` |
 | `still` | no change of `active` |
-| `open`, `voice`, `refused` | the recorded commands and deliveries, as for the round; a `refused` also needs the product's sentence among the screen's texts |
+| `open`, `voice`, `refused` | the recorded commands and deliveries, as for the round; a `refused` is the dial's own: its sentence among the screen's texts (the round's under its face), no `voice.begin` sent, no delivery |
 | `state` | the agent's state in the model |
 | `recap` | the recap among the agent screen's joined lines |
 | `face` | a per-check gap |
@@ -343,8 +345,9 @@ Checks: `still` on A throughout, and `ring` names B by its tab's title, never "C
 Orca, D3, both devices. Two Claude Codes in two tabs of one worktree, Orca in front. Swipe from one to the other and
 back. Each time, Orca is told that one's terminal: the switch commands with its handle. Graded on commands.
 
-Recorded as found: the Pro's `noRaise` scores 0, since the daemon opens a Pro's swipe as it opens a tap
-(`cableHost.ts`), raising the app.
+Recorded as found at e815bf6499: the Pro's `noRaise` scored 0, since the daemon opened a Pro's swipe as it opens a tap
+(`cableHost.ts`), raising the app. #4786 made the swipe a rest (the worktree comes, the app is not raised), and PR4
+passes on the Pro since.
 
 ### PR5: Orca brought to the front
 

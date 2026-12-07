@@ -12,6 +12,8 @@ export interface TierADial {
   readonly frames: Seen['frames']
   /** What the glass showed, each time it changed. */
   readonly faces: Seen['faces']
+  /** What the dial wrote to the daemon, at the virtual time it went. */
+  readonly sent: NonNullable<Seen['sent']>
   /** Welcomed since the port last opened. */
   readonly welcomed: boolean
   /** Writes to the dial not answered yet: the World's inFlight adds them. */

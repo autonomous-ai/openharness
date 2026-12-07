@@ -508,41 +508,61 @@ describe('voice', () => {
     expect(results.map((r) => [r.check, r.score])).toEqual([['v.reached', 0], ['v.once', 0], ['v.exact', 0]])
     expect(results[0]!.evidence).toEqual(['voice.error at 700', 'voice.transcript at 800', 'no delivery'])
   })
+
+  it('a talk the round refused on its face (a row with no voice cap) scores 0 and says so, with that face, so its probe is caught', () => {
+    const refused = seen(s, [500], { faces: [face(400, A), { ...face(500, A), hint: 'See it in Claude' }], sent: [] })
+    const results = run(voice, s, refused)
+    expect(scores(results)).toEqual({ reached: 0, once: 0, exact: 0 })
+    expect(results[0]!.evidence).toEqual(['no voice.begin from the dial', 'face at 500: a'])
+    expect(uncaughtProbes({ probes: run({ ...voice, session: 'ghost' }, s, refused) })).toEqual([])
+  })
 })
 
 describe('refused', () => {
   const s = scenario([{ kind: 'voice', transcript: 'Eval hello', target: 'a', label: 'go' }])
-  const refused: Check = { id: 'n', kind: 'refused', dim: 'D5', session: 'a', text: 'Eval no route.', after: 'go' }
-  const error = (at: number, message = 'Eval no route.') => frame(at, { t: 'voice.error', message })
+  const refused: Check = { id: 'n', kind: 'refused', dim: 'D5', session: 'a', text: 'Eval see it.', after: 'go' }
+  /** The round's face with its hint line, as the dial records it while the hint shows. */
+  const hinted = (at: number, active: SessionDef, hint = 'Eval see it.'): Seen['faces'][number] => ({ ...face(at, active), hint })
+  const begin = (at: number): NonNullable<Seen['sent']>[number] => ({ at, message: { t: 'voice.begin', agentId: id(A) } })
   const to = (at: number, target: string | null): Seen['deliveries'][number] => ({ at, path: 'mod', target, text: 'Eval hello' })
 
-  it("the product's own sentence, while the face showed the session, and no words delivered, passes", () => {
-    const results = run(refused, s, seen(s, [500], { faces: [face(100, B), face(400, A)], frames: [error(600)] }))
+  it("the dial's own sentence on the face the words were spoken to, no voice.begin sent and no words delivered, passes", () => {
+    const results = run(refused, s, seen(s, [500], { faces: [face(100, B), face(400, A), hinted(500, A), face(2500, A)], sent: [] }))
     expect(scores(results)).toEqual({ said: 1, kept: 1 })
     expect(results.every((r) => !r.timed)).toBe(true)
-    expect(results[0]!.evidence).toEqual(['face at 400: a', 'voice.error at 600, text exact'])
+    // The hint's face comes at the words' own time: the face they were spoken to is that one, on the same agent.
+    expect(results[0]!.evidence).toEqual(['face at 500: a', 'sentence on the face'])
   })
 
-  it('another sentence fails said, words delivered to any session fail kept, and no refusal fails both', () => {
-    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, A)], frames: [error(600, 'Eval other.')] })))).toEqual({ said: 0, kept: 1 })
-    const sent = run(refused, s, seen(s, [500], { faces: [face(400, A)], frames: [error(600)], deliveries: [to(700, 'b')] }))
-    expect(scores(sent)).toEqual({ said: 1, kept: 0 })
-    expect(sent[0]!.evidence).toEqual(['face at 400: a', 'voice.error at 600, text exact', 'delivery at 700 via mod to b'])
-    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, A)], deliveries: [to(700, 'a')] })))).toEqual({ said: 0, kept: 0 })
-    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, A)] })))).toEqual({ said: 0, kept: 0 })
+  it('another sentence fails said; a voice.begin sent, or words delivered to any session, fail kept', () => {
+    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, A), hinted(500, A, 'Eval other.')], sent: [] })))).toEqual({ said: 0, kept: 1 })
+    const begun = run(refused, s, seen(s, [500], { faces: [face(400, A), hinted(500, A)], sent: [begin(500)] }))
+    expect(scores(begun)).toEqual({ said: 1, kept: 0 })
+    expect(begun[0]!.evidence).toEqual(['face at 500: a', 'sentence on the face', 'voice.begin at 500'])
+    const delivered = run(refused, s, seen(s, [500], { faces: [face(400, A), hinted(500, A)], sent: [], deliveries: [to(700, 'b')] }))
+    expect(scores(delivered)).toEqual({ said: 1, kept: 0 })
+    expect(delivered[0]!.evidence).toEqual(['face at 500: a', 'sentence on the face', 'delivery at 700 via mod to b'])
   })
 
-  it('words spoken to another session were not refused for this one, and a refusal before `after` is not this step\'s', () => {
-    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, B)], frames: [error(600)] })))).toEqual({ said: 0, kept: 0 })
-    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, A)], frames: [error(450)] })))).toEqual({ said: 0, kept: 0 })
+  it("the daemon's refusal is not the dial's: a voice.begin answered by a voice.error with the sentence passes neither", () => {
+    const frames = [frame(600, { t: 'voice.error', message: 'Eval see it.' })]
+    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, A)], frames, sent: [begin(500)] })))).toEqual({ said: 0, kept: 0 })
+  })
+
+  it('a driver that keeps no record of what the dial sent cannot show it sent nothing: kept fails', () => {
+    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, A), hinted(500, A)] })))).toEqual({ said: 1, kept: 0 })
+  })
+
+  it('words spoken to another session were not refused for this one, and a sentence before `after` is not this step\'s', () => {
+    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, B), hinted(600, B)], sent: [] })))).toEqual({ said: 0, kept: 0 })
+    expect(scores(run(refused, s, seen(s, [500], { faces: [hinted(450, A)], sent: [] })))).toEqual({ said: 0, kept: 1 })
     // A face after the words is not the one they were spoken to.
-    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, B), face(550, A)], frames: [error(600)] })))).toEqual({ said: 0, kept: 0 })
+    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, B), hinted(550, A)], sent: [] })))).toEqual({ said: 0, kept: 0 })
   })
 
-  it("a probe on a session never on the face is caught, and no evidence holds the words or the product's sentence", () => {
+  it("a probe on a session never on the face is caught, and no evidence holds the words or the dial's sentence", () => {
     const ghost: Check = { ...refused, session: 'ghost' }
-    const results = run(ghost, s, seen(s, [500], { faces: [face(400, A)], frames: [error(600), frame(650, { t: 'voice.transcript', text: 'Eval hello' })],
-      deliveries: [to(700, 'a')] }))
+    const results = run(ghost, s, seen(s, [500], { faces: [face(400, A), hinted(500, A)], sent: [], deliveries: [to(700, 'a')] }))
     expect(uncaughtProbes({ probes: results })).toEqual([])
     for (const line of results.flatMap((r) => r.evidence)) expect(line).not.toMatch(/Eval/)
     // A driver that saw nothing says nothing.
@@ -1744,12 +1764,27 @@ describe('the Pro', () => {
     const s = scenario([write], sessions)
 
     it("reads the room's agents on the screen: the round's untimed parts but cap, and the Apps card's count", () => {
-      const results = pro(ring, s, seen(s, [100], { faces: [at(200, screen({ apps: claudeApps(2, row(A), row(B)) }))] }))
+      const frames = [frame(150, { t: 'apps', shown: 'claude', apps: [{ id: 'claude', count: 2 }] })]
+      const results = pro(ring, s, seen(s, [100], { frames, faces: [at(200, screen({ apps: claudeApps(2, row(A), row(B)) }))] }))
       expect(scores(results)).toEqual({ recall: 1, precision: 1, order: 1, names: 1, archived: 1, count: 1 })
       expect(results.every((r) => r.device === 'pro')).toBe(true)
       expect(results[0]!.evidence).toEqual(['screen at 200 on claude: 2 agents a b, count 2'])
-      const counted = pro(ring, s, seen(s, [100], { faces: [at(200, screen({ apps: claudeApps(3, row(A), row(B)) }))] }))
+      const counted = pro(ring, s, seen(s, [100], { frames, faces: [at(200, screen({ apps: claudeApps(3, row(A), row(B)) }))] }))
       expect(scores(counted)).toEqual({ recall: 1, precision: 1, order: 1, names: 1, archived: 1, count: 0 })
+    })
+
+    // The count on the Apps card is the app's whole count, as the daemon's apps frame says and the round dial prints it
+    // (ui_habitat.c "40 agents"), not the rows of a ring the daemon caps at 16 or narrows to Orca's worktree (the PM,
+    // 2026-12-07, from pro-ring-order's V2/O2/O3/O16).
+    it("count is the apps frame's count for the page, as the round prints it, whatever the ring's rows", () => {
+      const counted = (frameCount: number | null, cardCount: number) => scores(pro(ring, s, seen(s, [100], {
+        frames: frameCount === null ? [] : [frame(150, { t: 'apps', shown: 'claude', apps: [{ id: 'claude', count: frameCount }] })],
+        faces: [at(200, screen({ apps: claudeApps(cardCount, row(A), row(B)) }))],
+      }))).count
+      expect(counted(40, 40)).toBe(1)
+      expect(counted(40, 2)).toBe(0)
+      expect(counted(2, 40)).toBe(0)
+      expect(counted(null, 2)).toBe(0)
     })
 
     it('the frames are not read for the room: a ring sent but not on the screen fails', () => {
@@ -1834,13 +1869,12 @@ describe('the Pro', () => {
     })
   })
 
-  it('refused also needs the sentence among the texts of a face in the window', () => {
+  it("refused reads the sentence among the texts of the Pro's faces in the window", () => {
     const s = scenario([{ kind: 'voice', transcript: 'Eval hello', target: 'a', label: 'go' }], sessions)
-    const refused: Check = { id: 'n', kind: 'refused', dim: 'D5', session: 'a', text: 'Eval no route.', after: 'go' }
-    const error = frame(600, { t: 'voice.error', message: 'Eval no route.' })
-    expect(scores(pro(refused, s, seen(s, [500], { faces: [at(400, onAgent(A))], frames: [error] })))).toEqual({ said: 0, kept: 1 })
-    const said = pro(refused, s, seen(s, [500], { faces: [at(400, onAgent(A)), at(650, onAgent(A, { runs: [line('Eval no route.')] }))],
-      frames: [error] }))
+    const refused: Check = { id: 'n', kind: 'refused', dim: 'D5', session: 'a', text: 'Eval see it.', after: 'go' }
+    expect(scores(pro(refused, s, seen(s, [500], { faces: [at(400, onAgent(A))], sent: [] })))).toEqual({ said: 0, kept: 1 })
+    const said = pro(refused, s, seen(s, [500], { faces: [at(400, onAgent(A)), at(650, onAgent(A, { runs: [line('Eval see it.')] }))],
+      sent: [] }))
     expect(scores(said)).toEqual({ said: 1, kept: 1 })
     for (const l of said.flatMap((r) => r.evidence)) expect(l).not.toMatch(/Eval/)
   })
@@ -1927,24 +1961,42 @@ describe('the Pro', () => {
   })
 
   it('deviceGap: no carousel face on the Pro, no Pro screen on the round, else none', () => {
+    const s = scenario([write], sessions)
     const news: Check[] = [{ id: 'x', kind: 'screen', dim: 'P1', view: 'tabs' }, { id: 'x', kind: 'text', dim: 'P2', shows: 'Eval' },
       { id: 'x', kind: 'steady', dim: 'P2', ms: 2000 }, { id: 'x', kind: 'opensIn', dim: 'P1', page: 'claude' }]
     for (const check of news) {
-      expect(deviceGap(check, 'round')).toBe('the round dial has no Pro screen')
-      expect(deviceGap(check, 'pro')).toBeUndefined()
+      expect(deviceGap(check, 'round', s)).toBe('the round dial has no Pro screen')
+      expect(deviceGap(check, 'pro', s)).toBeUndefined()
     }
     const face: Check = { id: 'f', kind: 'face', dim: 'D2' }
-    expect(deviceGap(face, 'pro')).toBe('the Pro has no carousel face')
-    expect(deviceGap(face, 'round')).toBeUndefined()
+    expect(deviceGap(face, 'pro', s)).toBe('the Pro has no carousel face')
+    expect(deviceGap(face, 'round', s)).toBeUndefined()
     for (const device of ['round', 'pro'] as const) {
-      expect(deviceGap({ id: 'r', kind: 'ring', dim: 'D1', page: 'claude', expect: ['a'] }, device)).toBeUndefined()
+      expect(deviceGap({ id: 'r', kind: 'ring', dim: 'D1', page: 'claude', expect: ['a'] }, device, s)).toBeUndefined()
     }
   })
 
   it('deviceGap: a check of a P dimension is a gap on the round, whatever its kind, so the round never grades one', () => {
+    const s = scenario([write], sessions)
     const ring: Check = { id: 'r', kind: 'ring', dim: 'P1', page: 'claude', expect: ['a'] }
-    expect(deviceGap(ring, 'round')).toBe('the round dial has no P dimension')
-    expect(deviceGap(ring, 'pro')).toBeUndefined()
+    expect(deviceGap(ring, 'round', s)).toBe('the round dial has no P dimension')
+    expect(deviceGap(ring, 'pro', s)).toBeUndefined()
+  })
+
+  // PM 2026-12-07, until Diego picks a gesture: a tap on the Pro's agent screen talks, and since #4786 a swipe onto
+  // another app's agent is a rest that raises no app, so nothing on the Pro opens the agent's app as a tap does.
+  it("deviceGap: the Pro's open check after a tap is a gap, as the Pro has no open gesture yet; after a rest it is graded", () => {
+    const s = scenario([write, tap, { kind: 'swipe', session: 'b', label: 'rest' }], sessions)
+    const opened: Check = { id: 'o', kind: 'open', dim: 'D3', session: 'a', link: false, after: 'go' }
+    expect(deviceGap(opened, 'pro', s)).toBe('the Pro has no open gesture yet')
+    expect(deviceGap({ ...opened, dim: 'D7', at: 'rest' }, 'pro', s)).toBe('the Pro has no open gesture yet')
+    expect(deviceGap(opened, 'round', s)).toBeUndefined()
+    expect(deviceGap({ ...opened, session: 'b', after: 'rest' }, 'pro', s)).toBeUndefined()
+    // A window from the start opens at no step, whatever its first unlabelled step is.
+    const fromStart: Check = { id: 'o', kind: 'open', dim: 'D3', session: 'a', link: false }
+    expect(deviceGap(fromStart, 'pro', scenario([{ kind: 'tap', session: 'a' }], sessions))).toBeUndefined()
+    // A tap's other checks are graded.
+    expect(deviceGap({ id: 'f', kind: 'focus', dim: 'D2', session: 'a', after: 'go' }, 'pro', s)).toBeUndefined()
   })
 
   it('a round result carries its device too', () => {

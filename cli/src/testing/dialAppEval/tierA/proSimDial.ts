@@ -192,10 +192,10 @@ export class ProSimDial implements TierADial {
   }
 
   /**
-   * The Pro's agent screen has no control that opens its agent: a tap there talks (pod_glue.c `talk_target`), and the
-   * room draws no hit that sends `agent.open` as a tap. The Pro's open goes with the swipe that lands on the agent, as
-   * `agent.open` with `reason: "swipe"`, which the daemon opens as a tap does (cableHost.ts `openAgent`). So a tap is that
-   * swipe; on the agent already shown it sends nothing.
+   * The Pro has no gesture that opens the shown agent's app: a tap on its agent screen talks (pod_glue.c `talk_target`),
+   * the room draws no hit that sends `agent.open` as a tap, and since #4786 a swipe onto another app's agent is a rest,
+   * its pane shown and its app not raised (cableSession.ts). So a tap is the swipe that lands on the agent, and its open
+   * checks are a gap (checks.ts `deviceGap`); on the agent already shown it sends nothing.
    */
   async tap(agentId: string): Promise<void> {
     await this.reach(agentId, 'tap')

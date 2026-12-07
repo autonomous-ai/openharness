@@ -3,8 +3,8 @@
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
-import { APPS, DIMENSIONS_OF, HELD_OUT_RUN, type App, type AppScores, type Device, type DeviceScores, type Dimension,
-  type HeldOutGap, type Report } from './types.js'
+import { APPS, DIMENSIONS_OF, HELD_OUT_RUN, type App, type AppScores, type CoverageGap, type Device, type DeviceScores,
+  type Dimension, type HeldOutGap, type Report } from './types.js'
 
 /** Reported beside each app's score; a score below it never fails CI. */
 const TARGET = 95
@@ -23,7 +23,7 @@ export function summary(report: Report): string {
   const subsetLines = (rows: string[][]): string[] => rows.map(([run, app, score, leftOut]) =>
     `${run.padEnd(10)} ${app.padEnd(16)} ${score.padStart(5)} ${leftOut}`)
   const lines = [...scoreTable(`Dial eval (target ${TARGET})`, DIMENSIONS_OF.round, r.apps), NOT_COVERED]
-  if (pro) lines.push('', ...scoreTable(`Harness Pro (target ${PRO_TARGET})`, DIMENSIONS_OF.pro, pro.apps))
+  if (pro) lines.push('', ...scoreTable(`Harness Pro (target ${PRO_TARGET})`, DIMENSIONS_OF.pro, pro.apps), ...proCheckGaps(r.gaps))
   if (r.proSim) lines.push(proSimLine(r.proSim))
   lines.push('', ...scoreTable('Held out', DIMENSIONS_OF.round, r.heldOut))
   lines.push(...heldOutLeftOut(r.heldOutGaps))
@@ -49,7 +49,8 @@ export function markdown(report: Report): string {
     '## Scores', '', `Target: ${TARGET}`, '',
     ...scoreTable(DIMENSIONS_OF.round, r.apps), '',
     NOT_COVERED, '',
-    ...(pro ? ['## Pro scores', '', `Target: ${PRO_TARGET}`, '', ...scoreTable(DIMENSIONS_OF.pro, pro.apps), ''] : []),
+    ...(pro ? ['## Pro scores', '', `Target: ${PRO_TARGET}`, '', ...scoreTable(DIMENSIONS_OF.pro, pro.apps), '',
+      ...proCheckGaps(r.gaps).flatMap((line) => [line, ''])] : []),
     ...(r.proSim ? [proSimLine(r.proSim), ''] : []),
     '## Held out', '',
     ...scoreTable(DIMENSIONS_OF.round, r.heldOut), '',
@@ -74,6 +75,28 @@ export function writeReport(dir: string, report: Report): { json: string; md: st
   writeFileSync(json, JSON.stringify(clean(report), null, 2) + '\n')
   writeFileSync(md, markdown(report))
   return { json, md }
+}
+
+/**
+ * The Pro's public checks left out, one line a reason with each app's count, a check counted once over platforms: a left-out
+ * check raises the score it would have lowered, so the table says how many and why (the PM, 2026-12-07, on the open checks
+ * a tap leaves out until the Pro has an open gesture). Held-out checks are never counted here.
+ */
+function proCheckGaps(gaps: readonly CoverageGap[]): string[] {
+  const byReason = new Map<string, Map<App, Set<string>>>()
+  for (const g of gaps) {
+    if (g.device !== 'pro' || g.heldOut || g.check === undefined) continue
+    const apps = byReason.get(g.reason) ?? new Map<App, Set<string>>()
+    byReason.set(g.reason, apps)
+    const checks = apps.get(g.app) ?? new Set<string>()
+    apps.set(g.app, checks)
+    checks.add(`${g.scenario}/${g.check}`)
+  }
+  return [...byReason].map(([reason, apps]) => {
+    const total = [...apps.values()].reduce((n, checks) => n + checks.size, 0)
+    const each = APPS.filter((app) => apps.has(app)).map((app) => `${APP_NAMES[app]} ${apps.get(app)!.size}`).join(', ')
+    return `Pro: ${total} ${total === 1 ? 'check is a gap' : 'checks are gaps'}: ${reason} (${each})`
+  })
 }
 
 function scoreRow(app: App, s: AppScores, dims: readonly Dimension[]): string[] {

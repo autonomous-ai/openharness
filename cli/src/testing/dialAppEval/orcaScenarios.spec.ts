@@ -76,8 +76,9 @@ describe("Orca's scenarios", () => {
     }
   })
 
-  it("O22's words to a resting chat are refused with Orca's sentence, and O23's to a live Claude Code chat go by the mod", () => {
-    expect(byId('O22').checks).toEqual([{ id: 'refused', kind: 'refused', dim: 'D5', session: 'a', text: 'Type in Orca for chats.', after: 'voice' }])
+  it("O22's words to a resting chat are refused on the dial with both firmwares' words, and O23's to a live Claude Code chat go by the mod", () => {
+    // ui_habitat.c and pro_app.c `block_reason`: a row with no voice cap gets no voice.begin, only where to see it.
+    expect(byId('O22').checks).toEqual([{ id: 'refused', kind: 'refused', dim: 'D5', session: 'a', text: 'See it in Orca', after: 'voice' }])
     expect(byId('O23').checks.flatMap((c) => (c.kind === 'voice' ? [[c.session, c.path]] : []))).toEqual([['a', 'mod']])
     expect(byId('O23').title).toContain('until the owner tries it in Orca by hand')
   })
@@ -127,6 +128,14 @@ describe("Orca's scenarios", () => {
   it("O9's words reach its Claude Code through the mod, O10's are typed into its Codex's pane", () => {
     const paths = (id: string) => byId(id).checks.flatMap((c) => (c.kind === 'voice' ? [c.path] : []))
     expect([paths('O9'), paths('O10')]).toEqual([['mod'], ['typed']])
+  })
+
+  // The Pro shows b's recap in b's room, as a person reads a whole answer; Orca's focus does not move to b on its own,
+  // so O8 swipes there after b's turn (the PM, 2026-12-07). The round passes either way: it is graded on what is sent.
+  it("O8 swipes to b after b's turn, so its recap is on screen within recap2's window", () => {
+    const steps = byId('O8').steps
+    const stop2 = steps.findIndex((s) => s.label === 'stop2')
+    expect(steps.slice(stop2 + 1).find((s) => s.kind === 'swipe')).toMatchObject({ kind: 'swipe', session: 'b' })
   })
 
   it('O11: c under tmux at its tab is the third row, tapped, then spoken to by its mod', () => {
