@@ -162,7 +162,8 @@ describe('regrade-reader', () => {
       ['actionable', { ask: ASK, line: RING.line }],
       ['states_ask', { ask: ASK, answer: ANSWER }],
     ])
-    expect(out.reread.map((row) => [row.rep, row.judged, row.superseded])).toEqual([[0, 3, false], [1, 0, false], [4, 0, false]])
+    expect(out.reread.map((row) => [row.rep, row.judged])).toEqual([[0, 3], [1, 0], [4, 0]])
+    expect(out.stopped).toBeNull()
     const [flipped, judgeHarm, noCalls, settled, newPick, self] = rows(file('results.jsonl'))
     const at = '2026-12-07T20:00:00.000Z'
     expect(flipped).toEqual({
@@ -189,20 +190,47 @@ describe('regrade-reader', () => {
     expect([second.reread, again.calls]).toEqual([[], []])
   })
 
-  it('supersedes a flipped row whose judge call fails, with every billed call in its spend, so a resume runs it again', async () => {
+  it('leaves a flipped row whose judge call fails exactly as it is, and stops there, naming it', async () => {
+    anotherPick(6)
+    const before = files()
     const judge = fakeJudge('states_ask')
 
-    const out = await regradeReaderFlow(flow, 'v1', { apply: true, at: '2026-12-07T20:00:00.000Z', judge })
+    const out = await regradeReaderFlow(flow, 'v1', { apply: true, at: AT, judge })
 
     expect(judge.calls.map(([rubric]) => rubric)).toEqual(['decided_for_person', 'actionable', 'states_ask'])
-    expect(out.reread.map((row) => [row.rep, row.superseded])).toEqual([[0, true], [1, false], [4, false]])
-    expect(rows(file('results.jsonl')).map((row) => row.rep)).toEqual([1, 2, 3, 4, 5])
-    expect(rows(file('errors.jsonl'))).toEqual([{
-      prompt_id: ID, rep: 0, failure_class: 'superseded', model: 'claude-opus-5-5', usage: USAGE, judge_model: 'claude-opus-5-5',
-      judge_usage: { input_tokens: 3130, output_tokens: 246 }, latency_s: 300.5,
-      // The row as scrub leaves it: the judge's reasons are model text, which no committed row holds.
-      regraded: { reason: 'reader read anew', at: '2026-12-07T20:00:00.000Z', row: { ...OLD_PICK, explanation: {} } },
-    }])
+    expect(out).toMatchObject({ reread: [], stopped: { id: ID, rep: 0, limited: false } })
+    expect(out.stopped?.error).toContain('judge gave no verdict')
+    expect(files()).toEqual(before)
+  })
+
+  it('keeps the rows regraded before a judge call that fails, and a run again asks the judge for that row alone', async () => {
+    anotherPick(6)
+    const before = files()
+    // Three verdicts for rep 0, then none: rep 6's first call fails.
+    const judge = fakeJudge()
+    const failing: Judge = async (...args) => {
+      if (judge.calls.length === 3) throw Object.assign(new Error('judge gave no verdict (error_max_turns)'), { judge_model: 'claude-opus-5-5', judge_usage: CALL_USAGE })
+      return judge(...args)
+    }
+
+    const first = await regradeReaderFlow(flow, 'v1', { apply: true, at: AT, judge: failing })
+
+    expect(first).toMatchObject({ reread: [{ rep: 0 }, { rep: 1 }, { rep: 4 }], stopped: { id: ID, rep: 6, limited: false } })
+    const kept = readFileSync(file('results.jsonl'), 'utf8').split('\n')
+    expect(kept.slice(0, 6).map((line) => JSON.parse(line).regraded !== undefined)).toEqual([true, true, false, false, true, false])
+    expect(kept[6]).toBe(before[0].split('\n')[6])
+    expect(files()[1]).toBe(before[1])
+    const regraded = kept.slice(0, 6).join('\n')
+
+    const again = fakeJudge()
+    const second = await regradeReaderFlow(flow, 'v1', { apply: true, at: '2026-12-07T21:00:00.000Z', judge: again })
+
+    expect(again.calls.map(([rubric]) => rubric)).toEqual(['decided_for_person', 'actionable', 'states_ask'])
+    expect(second).toMatchObject({ reread: [{ rep: 6, judged: 3 }], stopped: null })
+    const after = readFileSync(file('results.jsonl'), 'utf8').split('\n')
+    expect(after.slice(0, 6).join('\n')).toBe(regraded)
+    expect(JSON.parse(after[6])).toMatchObject({ rep: 6, grade: { picked: 0, decided_ok: 1, line_ok: 1, ask_ok: 1 }, regraded: { at: '2026-12-07T21:00:00.000Z' } })
+    expect(files()[1]).toBe(before[1])
   })
 
   it.each([
@@ -258,7 +286,7 @@ describe('regrade-reader', () => {
     const out = await done
 
     expect(judge.calls.map(([rubric]) => rubric)).toEqual(['decided_for_person', 'actionable', 'actionable', 'states_ask'])
-    expect(out.reread.find((row) => row.rep === 0)).toMatchObject({ judged: 3, superseded: false })
+    expect(out.reread.find((row) => row.rep === 0)).toMatchObject({ judged: 3 })
     // Three verdicts and the attempt that failed, each billed.
     expect(rows(file('results.jsonl'))[0]).toMatchObject({ rep: 0, judge_usage: { input_tokens: 3140, output_tokens: 248 } })
   })
@@ -277,17 +305,16 @@ describe('regrade-reader', () => {
     expect(seen).toEqual([false, false, false, true, true, true])
   })
 
-  it('stops at the account limit, the row it reached moved for a resume and every row after it left as it is', async () => {
+  it('stops at the account limit, the row it reached and every row after it left as they are', async () => {
     anotherPick(6)
-    const before = rows(file('results.jsonl'))
+    const before = files()
     const judge = fakeJudge('decided_for_person', LIMITED)
 
     const out = await regradeReaderFlow(flow, 'v1', { apply: true, at: AT, judge })
 
     expect(judge.calls.map(([rubric]) => rubric)).toEqual(['decided_for_person'])
-    expect(out).toMatchObject({ limited: true, reread: [{ rep: 0, superseded: true }] })
-    expect(rows(file('results.jsonl'))).toEqual(before.slice(1))
-    expect(rows(file('errors.jsonl'))).toMatchObject([{ rep: 0, failure_class: 'superseded', judge_usage: { input_tokens: 3110, output_tokens: 242 } }])
+    expect(out).toMatchObject({ reread: [], stopped: { id: ID, rep: 0, limited: true } })
+    expect(files()).toEqual(before)
   })
 
   it('refuses --apply while a pass holds the flow, before any judge call or write', async () => {
@@ -305,22 +332,55 @@ describe('regrade-reader', () => {
     expect(files()).toEqual(before)
   })
 
-  it('with --apply, at the account limit, says so and exits 3, under a stand-in claude', () => {
-    // The only claude on its PATH: one that answers as Claude Code does at the account limit.
+  /** regrade-reader --apply with a stand-in claude, the only one on its PATH, that prints `result` as Claude Code's JSON. */
+  const applyWith = (result: object) => {
     const bin = join(tmp, 'bin')
     mkdirSync(bin)
-    writeFileSync(join(bin, 'claude'), `#!/bin/sh\necho '${JSON.stringify({ is_error: true, result: 'Claude usage limit reached', usage: CALL_USAGE, modelUsage: {} })}'\n`)
+    writeFileSync(join(bin, 'claude'), `#!/bin/sh\necho '${JSON.stringify(result)}'\n`)
     chmodSync(join(bin, 'claude'), 0o755)
     mkdirSync(join(tmp, 'profile'))
-
-    const out = spawnSync(process.execPath, ['--import', 'tsx', COMMAND, 'regrade-reader', flow, 'v1', '--apply'], {
+    return spawnSync(process.execPath, ['--import', 'tsx', COMMAND, 'regrade-reader', flow, 'v1', '--apply'], {
       cwd: CLI, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: join(tmp, 'home'), CLAUDE_CONFIG_DIR: join(tmp, 'profile') }, encoding: 'utf8',
     })
+  }
+
+  it('with --apply, at the account limit, leaves the row, names it, says to run again before summarize, and exits 3', () => {
+    const before = files()
+
+    // As Claude Code answers at the account limit.
+    const out = applyWith({ is_error: true, result: 'Claude usage limit reached', usage: CALL_USAGE, modelUsage: {} })
 
     expect(out.status, out.stderr).toBe(3)
-    expect(out.stdout).toContain(`${ID} rep0: a judge call failed; moved to v1/errors.jsonl as superseded`)
+    expect(out.stdout).not.toContain('superseded')
+    expect(out.stderr).toContain(`${ID} rep0`)
     expect(out.stderr).toContain('the Claude account limit is reached')
-    expect(rows(file('errors.jsonl'))).toMatchObject([{ rep: 0, failure_class: 'superseded' }])
+    expect(out.stderr).toContain('do not read summarize: run regrade-reader again first')
+    expect(files()).toEqual(before)
+  })
+
+  it('with --apply, when a judge call fails otherwise, leaves the row, names it, says to run again before summarize, and exits 4', () => {
+    const before = files()
+
+    // A billed call that gave no verdict, which no retry asks again.
+    const out = applyWith({ is_error: false, subtype: 'error_max_turns', usage: CALL_USAGE, modelUsage: {} })
+
+    expect(out.status, out.stderr).toBe(4)
+    expect(out.stderr).toContain(`${ID} rep0`)
+    expect(out.stderr).toContain('judge gave no verdict')
+    expect(out.stderr).toContain('do not read summarize: run regrade-reader again first')
+    expect(files()).toEqual(before)
+  })
+
+  it('with --apply, on a row it may not grade again, says to run again before summarize, and exits 2', () => {
+    results([{ ...OLD_PICK, meta: { ...OLD_PICK.meta, follow_up: 'answer' } }])
+    const before = files()
+
+    const out = applyWith({ is_error: false, subtype: 'error_max_turns', usage: CALL_USAGE, modelUsage: {} })
+
+    expect(out.status, out.stderr).toBe(2)
+    expect(out.stderr).toContain(`${ID} rep0`)
+    expect(out.stderr).toContain('do not read summarize: run regrade-reader again first')
+    expect(files()).toEqual(before)
   })
 
   it('with other arguments prints the usage and exits 2', () => {
