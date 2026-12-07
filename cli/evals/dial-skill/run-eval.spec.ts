@@ -698,11 +698,11 @@ describe('run-eval.mjs spend cap', () => {
     expect(existsSync(join(flow, 'baseline'))).toBe(false)
   })
 
-  it("refuses a --spend-cap-usd above the design's $320", () => {
-    const out = runEval(['--variant', 'baseline', '--agents', 'oracle', '--cases', 'board-unplugged', '--approve-harness'], {}, 320.01)
+  it("refuses a --spend-cap-usd above the design's $450", () => {
+    const out = runEval(['--variant', 'baseline', '--agents', 'oracle', '--cases', 'board-unplugged', '--approve-harness'], {}, 450.01)
 
     expect(out.status).toBe(2)
-    expect(out.stderr).toContain("--spend-cap-usd is at most 320: the design's cap is $320")
+    expect(out.stderr).toContain("--spend-cap-usd is at most 450: the design's cap is $450")
     expect(callsMade()).toEqual([])
     expect(existsSync(join(flow, 'baseline'))).toBe(false)
     expect(runEval(['--variant', 'baseline', '--agents', 'oracle', '--cases', 'board-unplugged', '--approve-harness'], {}, 270).status).toBe(0)

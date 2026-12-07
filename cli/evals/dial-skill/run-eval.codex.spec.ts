@@ -311,7 +311,7 @@ describe.concurrent('refusals', () => {
     ['an exec cap that is no number', { '--codex-exec-cap': 'many' }, /--codex-exec-cap is required/],
     ['a spend cap of 0', { '--spend-cap-usd': '0' }, /--spend-cap-usd is required/],
     ['a spend cap that is no number', { '--spend-cap-usd': 'some' }, /--spend-cap-usd is required/],
-    ["a spend cap over the design's", { '--spend-cap-usd': '320.01' }, /--spend-cap-usd is at most 320/],
+    ["a spend cap over the design's", { '--spend-cap-usd': '450.01' }, /--spend-cap-usd is at most 450/],
     ['two runs at a time', { '--concurrency': '2' }, /--concurrency 1 is required/],
     ['name-only', { '--condition': 'name-only' }, /--condition name-only is not for Codex/],
     ['name-only beside another', { '--condition': 'clean,name-only' }, /--condition name-only is not for Codex/],
@@ -2187,7 +2187,7 @@ describe.concurrent('the usage text', () => {
     const bounds: [string, string][] = [
       ['the runs at a time', 'runs · one at a time'],
       ['the exec cap has no default', 'codex exec · --codex-exec-cap, no default'],
-      ['the spend cap has no default', 'judge · --spend-cap-usd, no default, at most $320'],
+      ['the spend cap has no default', 'judge · --spend-cap-usd, no default, at most $450'],
       ["the judge's reserve", `$${JUDGE_RESERVE_USD} kept for a need case, $0 for a no-need one`],
       ['a judge call', '120 s a call, made 5 times at most where it fails, and again only while the cap has its reserve'],
       ["the agent's share", '--timeout-s less 240 s, half of it at least'],
