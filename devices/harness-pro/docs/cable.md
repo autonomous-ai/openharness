@@ -303,9 +303,19 @@ A gap, or a frame that failed its CRC, makes the Pro or the Max send `{t:"resync
 firmware transfer, which has its own resend). The daemon answers with a full snapshot, also rate-limited to once per
 2 s: `machines.*`, `swarms`, `apps` (with `appFilter`), `agents.*`, `notif.replace` (the notices, including question rows), a `question`
 frame for each question still open, and `needs` (with `needs`), its rows sent whole even when none changed; a `ring`
-told before is not told again (A4 of docs/plans/2026-12-03-pro-notice-design.md). It does not replay recent `summary` history (the attach push does); a lost
-`summary` is not repaired by a resync. The welcome of a Pro or a Max lists `resync` in `features`; one whose welcome does not (an older daemon) sends the old
+told before is not told again (A4 of docs/plans/2026-12-03-pro-notice-design.md). It does not replay every agent's recent `summary` history (the attach push does).
+The welcome of a Pro or a Max lists `resync` in `features`; one whose welcome does not (an older daemon) sends the old
 `swarms.list` and `agents.list` instead. A welcome without `seq` turns the gap check off for that session.
+
+A lost `summary` is repaired by its range. The firmware adds the first and last seq it missed since its last resync:
+`{t:"resync", lost:[from,to]}`, two integers, `from <= to`. The daemon remembers the agent of each of the last 256
+`summary` frames it numbered, and restores the history (`summary` with `restore:true`) of only the agents whose
+`summary` fell in that range, in the background. That repair is not rate-limited; the snapshot still is. A lost restore
+summary had left the Pro showing "z z z" for that agent until it re-entered the ring or the cable was replugged (#4771).
+Compatible both ways: a daemon without it (CLI 0.7.23 and older) reads only `t` of a resync and ignores `lost`; firmware
+without it sends no `lost` and gets the snapshot alone. A `lost` that is not two whole seqs, first to last, is read as
+none. Out of scope: a lost live `summary` while the Pro already holds an older live recap for that agent is not replaced
+by the restore, as `pod_model_recap` keeps a live recap over a restored one.
 
 ## `summary.tier`
 
