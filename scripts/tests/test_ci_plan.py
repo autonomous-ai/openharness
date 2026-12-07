@@ -329,13 +329,16 @@ class SelectionTests(unittest.TestCase):
                                "devices/harness-pro/firmware/main/app/pro_app.c": {"firmware", "pro"}}.items():
             with self.subTest(path=path):
                 self.assertEqual(planner.owners(path), expected)
-        # (cross-read-scan: any change to a component's own file runs it, as on main.)
+        # (cross-read-scan: any change to a component's own file runs it, as on main. cli: any Pro firmware change runs
+        # the dial app eval's tier A, which builds the Pro sim in cli-tests.)
         scan = {"cross-read-scan"}
         self.assertEqual(planner.select(["devices/harness-max/firmware/main/app/max_m0.c"])[0], {"firmware", "max"} | scan)
-        self.assertEqual(planner.select(["devices/harness-pro/firmware/main/cable/pro_cable.c"])[0], {"firmware", "pro"} | scan)
-        self.assertEqual(planner.select(["devices/harness-pro/firmware/main/app/pro_app.c"])[0], {"firmware", "pro"} | scan)
+        self.assertEqual(planner.select(["devices/harness-pro/firmware/main/cable/pro_cable.c"])[0],
+                         {"cli", "firmware", "pro"} | scan)
+        self.assertEqual(planner.select(["devices/harness-pro/firmware/main/app/pro_app.c"])[0],
+                         {"cli", "firmware", "pro"} | scan)
         self.assertEqual(planner.select(["devices/harness-pro/firmware/main/display/terminal.c"])[0],
-                         {"firmware", "pro", "max"} | scan)
+                         {"cli", "firmware", "pro", "max"} | scan)
         self.assertEqual(planner.select(["devices/harness-device/firmware/main/main.c"])[0], {"firmware"} | scan)
         # A Pro change on main is an input of Max's result, so Update branch does not reuse it.
         self.assertTrue(planner.reads("max", "devices/harness-pro/firmware/main/display/terminal.h"))
@@ -1942,20 +1945,21 @@ class HarnessMaxPlanTests(ReuseFixture):
 
     MAX_JOBS = {"max-host-checks", "max-firmware-build", "max-golden"}
 
+    # cli: any Pro firmware change runs the dial app eval's tier A, which builds the Pro sim in cli-tests.
     def test_a_pro_change_the_max_does_not_compile_requires_no_max_job(self):
         head = self.branch(self.base, ["devices/harness-pro/firmware/main/cable/pro_cable.c"], "pro-only")
         plan = self.plan(head, self.base)
-        self.assertEqual(plan["suites"], ["cross-read-scan", "firmware", "pro"])
-        self.assertEqual(plan["required_jobs"],
-                         sorted({"process-checks", "firmware-checks", "cross-read-scan"} | planner.JOBS["pro"]))
+        self.assertEqual(plan["suites"], ["cli", "cross-read-scan", "firmware", "pro"])
+        self.assertEqual(plan["required_jobs"], sorted({"process-checks", "firmware-checks", "cross-read-scan"}
+                                                       | planner.JOBS["cli"] | planner.JOBS["pro"]))
         self.assertFalse(self.MAX_JOBS & set(plan["required_jobs"]))
 
     def test_a_pro_change_the_max_compiles_requires_the_max_jobs(self):
         head = self.branch(self.base, ["devices/harness-pro/firmware/main/display/terminal.c"], "pro-compositor")
         plan = self.plan(head, self.base)
-        self.assertEqual(plan["suites"], ["cross-read-scan", "firmware", "max", "pro"])
+        self.assertEqual(plan["suites"], ["cli", "cross-read-scan", "firmware", "max", "pro"])
         self.assertEqual(plan["required_jobs"], sorted({"process-checks", "firmware-checks", "cross-read-scan"}
-                                                       | planner.JOBS["pro"] | self.MAX_JOBS))
+                                                       | planner.JOBS["cli"] | planner.JOBS["pro"] | self.MAX_JOBS))
 
     def test_a_dial_only_change_requires_no_max_job(self):
         head = self.branch(self.base, ["devices/harness-device/firmware/main/main.c"], "dial-only")

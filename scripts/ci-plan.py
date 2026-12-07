@@ -319,11 +319,6 @@ LINUX_E2E_RUNNERS = 4
 LINUX_E2E_FILES_MAX = 40
 LINUX_E2E_RUNNER_MS = 600_000
 LINUX_E2E_FULL_SHARDS = 10
-# The dial app eval's tier A builds the Pro sim from these in cli-tests (docs/plans/2026-12-07-pro-app-eval-design.md).
-# gen_fonts.py bakes the fonts/ its own table names besides the one --font names: the folder covers a font it adds.
-PRO_SIM_INPUTS = ("devices/harness-pro/firmware/main/", "devices/harness-pro/firmware/scripts/gen_fonts.py",
-                  "devices/harness-pro/firmware/fonts/", "devices/harness-pro/firmware/test/host_esp/",
-                  "devices/harness-pro/firmware/test/pro_sim.c", "devices/harness-pro/firmware/test/pro_sim.sh")
 
 # Reuse after Update branch. Reusing an earlier result needs every file a suite may read outside its own directory,
 # because main's commits were never tested together with this PR: these sets are broad on purpose, as the scan misses a
@@ -335,10 +330,12 @@ DEPENDS = {
                 "cli/src/lib/dialUsageContract.ts", "daemons/frames.json",
                 "desktop/lib/measurement/", "mobile/lib/measurement/",
                 "provider/reference-provider/", "tests/fixtures/"),
+    # devices/harness-pro/firmware/: the dial app eval's tier A builds the Pro sim in cli-tests, and proSim.ts hands the
+    # whole folder to pro_sim.sh (docs/plans/2026-12-07-pro-app-eval-design.md).
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts", "desktop/",
             "cli/e2e/harness/", "devices/harness-device/firmware/main/ui/habitat/focus_faces.c",
             "devices/harness-device/firmware/test/vectors/", "devices/harness-device/firmware/version.txt",
-            *PRO_SIM_INPUTS, "docs/contracts/", "mobile/", "pty/", "store/", "tui/"),
+            "devices/harness-pro/firmware/", "docs/contracts/", "mobile/", "pty/", "store/", "tui/"),
     "companions": ("cli/", "docs/research/2026-09-30-memory-batch-extraction-cases.json",
                    "docs/research/2026-09-30-memory-extraction-cases.json"),
     # Its generators write (and its checks may compare) these outputs.
@@ -421,13 +418,15 @@ PR_READS = {
     # store/: the dsh specs read its agents, viewers and starter (the scan skips them: paths outside every component).
     # focus_faces.c: roundGlyphs.spec.ts holds the daemon's copy of the dial's glyph table to the firmware's.
     # version.txt: the e2e fake dial greets with the round firmware's version (fakeDial.spec.ts).
+    # devices/harness-pro/firmware/: proSim.ts hands the whole folder to pro_sim.sh, and a Pro or Max change that breaks
+    # the Pro sim must run the dial app eval's tier A in cli-tests.
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
             "cli/e2e/harness/", "desktop/assets/connector-icons/",
             "desktop/lib/connectors/connector_icons.dart", "desktop/lib/measurement/product_health_contract.dart",
             "desktop/test/viewer/deviceAck.vectors.json", "desktop/test/viewer/deviceHistory.vectors.json",
             "devices/harness-device/firmware/main/ui/habitat/focus_faces.c",
             "devices/harness-device/firmware/test/vectors/", "devices/harness-device/firmware/version.txt",
-            *PRO_SIM_INPUTS, "docs/contracts/", "mobile/assets/connector-icons/",
+            "devices/harness-pro/firmware/", "docs/contracts/", "mobile/assets/connector-icons/",
             "mobile/lib/phone/connector_icons.dart", "mobile/test/viewer/deviceAck.vectors.json",
             "mobile/test/viewer/deviceHistory.vectors.json",
             "pty/", "store/", "tui/"),
