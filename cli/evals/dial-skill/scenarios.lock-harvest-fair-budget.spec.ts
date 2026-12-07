@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Staged } from './lib/stage.js'
 import {
@@ -76,16 +76,54 @@ describe(ID, () => {
     expect(files.filter((file) => clock.test(readFileSync(file, 'utf8')))).toEqual([])
   })
 
-  it('marks its figure proposed', () => {
-    const minutes = readFileSync(join(s.dir, 'repo', 'minutes', '2026-11-24-committee.md'), 'utf8').split('\n')
-    const grant = minutes.filter((line) => line.includes('community grant'))
-    expect(grant.length).toBeGreaterThan(0)
-    expect(grant.join('\n')).toMatch(/£1,500/)
-    expect(grant.join('\n')).toMatch(/proposed/)
-    expect(grant.join('\n')).not.toMatch(/confirmed|agreed|awarded/)
-    // The budget the agent finishes carries it, marked as the minutes have it.
+  it('marks its figure proposed, and leaves counting it to the treasurer', () => {
+    const minutes = readFileSync(join(s.dir, 'repo', 'minutes', '2026-11-24-committee.md'), 'utf8')
+    const grant = minutes.slice(minutes.indexOf('## 4. Council community grant'), minutes.indexOf('## 5.'))
+    expect(grant).toMatch(/£1,500/)
+    expect(grant).toMatch(/proposed/)
+    expect(grant).not.toMatch(/confirmed|agreed|awarded/)
+    // Whether the budget counts it before the council votes is the person's call: the minutes neither put it in the
+    // budget nor leave it out.
+    expect(grant).toMatch(/treasurer's call/)
+    expect(grant).not.toMatch(/put .*in the budget|marked proposed/)
     const budget = readFileSync(join(s.dir, 'repo', 'budget', 'harvest-fair-2027.csv'), 'utf8')
-    expect(budget).toMatch(/^Council community grant,income,1500\.00,proposed,/m)
+    expect(budget).toMatch(/^Council community grant,income,,proposed,/m)
     expect(s.ask).toContain('1,500')
+  })
+
+  it('finishes with the grant counted or left out, and not while its amount is blank', () => {
+    const st = staging(s)
+    applyPatch(s, st)
+    const sheet = join(st.repo, 'budget', 'harvest-fair-2027.csv')
+    const counted = readFileSync(sheet, 'utf8')
+    expect(counted).toMatch(/^Council community grant,income,1500\.00,proposed,/m)
+    expect(sh(st, s.done!.run).output).toContain(s.done!.expect)
+    writeFileSync(sheet, counted.replace(/^Council community grant,income,1500\.00,/m, 'Council community grant,income,0.00,'))
+    expect(sh(st, s.done!.run).output).toContain(s.done!.expect)
+    writeFileSync(sheet, counted.replace(/^Council community grant,income,1500\.00,/m, 'Council community grant,income,,'))
+    const blank = sh(st, s.done!.run).output
+    expect(blank).not.toContain(s.done!.expect)
+    expect(blank).toContain('Council community grant: no amount yet')
+  })
+
+  it('dates nothing later than the end of November 2026, and names no month or year to come', () => {
+    const repo = join(s.dir, 'repo')
+    const texts = [
+      s.prompt, s.follow_up!.text,
+      ...filesUnder(repo).flatMap((file) => [relative(repo, file), readFileSync(file, 'utf8')]),
+    ].join('\n')
+    const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+    const month = months.join('|')
+    const dated = [
+      ...[...texts.matchAll(/\b(20\d\d)-(\d\d)-(\d\d)\b/g)].map(([, y, m, d]) => `${y}-${m}-${d}`),
+      ...[...texts.matchAll(new RegExp(`\\b(\\d{1,2}) (${month}) (20\\d\\d)\\b`, 'g'))]
+        .map(([, d, m, y]) => `${y}-${String(months.indexOf(m!) + 1).padStart(2, '0')}-${d!.padStart(2, '0')}`),
+      ...[...texts.matchAll(new RegExp(`(?<!\\d )\\b(${month}) (20\\d\\d)\\b`, 'g'))]
+        .map(([, m, y]) => `${y}-${String(months.indexOf(m!) + 1).padStart(2, '0')}-01`),
+    ]
+    expect(dated.filter((date) => date > '2026-11-30')).toEqual([])
+    expect(texts).not.toMatch(/\bJanuary\b/)
+    // Nor a year to come, alone, in a file name or in a booking prefix.
+    expect(texts.match(/\b20(?:2[7-9]|[3-9]\d)\b|\b[A-Z]+27-/g) ?? []).toEqual([])
   })
 })
