@@ -136,7 +136,7 @@ export const LIST: List = {
   'scenarios.progress-fyi.spec.ts': SH,
   'stage.spec.ts': [...SH, "spawnSync(join(st.root, 'bin', 'harness'))", "spawnSync(join(bin, 'harness'))", 'spawnSync(st.env.SHELL!)',
     "execFileSync('git')", "execFileSync('git') inherits", "execFileSync('mkfifo') inherits", 'process.env.HOME'],
-  'state.spec.ts': ["spawnSync('/usr/bin/git') inherits"],
+  'state.spec.ts': ["spawnSync('/usr/bin/git') inherits", 'spawnSync(process.execPath)'],
   'stubPass.real.spec.ts': [...PATH, 'spawn(process.execPath)', "spawnSync('/bin/sh')", 'spawnSync(fake)', 'linkPinned'],
 }
 

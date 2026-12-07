@@ -480,7 +480,8 @@ describe('the climb test set, until flow/v11 lands', () => {
     try {
       const stop = pathToFileURL(join(cliDir, 'src', 'deviceClaude', 'stop.ts')).href
       const run = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `process.stdout.write((await import(${JSON.stringify(stop)})).stopOutput('claude'))`],
-        { cwd: cliDir, env: { PATH: process.env.PATH, HOME: home, TMPDIR: home }, encoding: 'utf8' })
+        { cwd: cliDir, env: { HOME: home, TMPDIR: home }, encoding: 'utf8', timeout: 30_000 })
+      expect(run.error, 'the Stop hook child did not run to its end').toBeUndefined()
       expect(run.status, run.stderr).toBe(0)
       return run.stdout
     } finally {
