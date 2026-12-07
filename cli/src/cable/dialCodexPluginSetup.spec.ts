@@ -2453,6 +2453,46 @@ describe('createDialCodexPluginSetup', () => {
     expect(r.fake(home).calls).toEqual(['--version', '--version'])
   })
 
+  // The hour is the failed binary's, as it is now: an upgrade or a reinstall within it is read at the next pass.
+  it('a --version that failed is asked again within its hour once the binary changed', async () => {
+    const r = rig()
+    const at = clocks(r)
+    const home = codexHome(`[marketplaces.openharness]\nsource_type = "local"\nsource = ${JSON.stringify(r.marketplace)}\n[plugins."${PLUGIN}"]\nenabled = true\n`)
+    installCarried(home)
+    r.state.homes = [home]
+    const bin = binary()
+    const fail = ['--version']
+    r.options.set(home, { fail, bin })
+    expect(await r.toldVersions()).toEqual(['unknown'])
+
+    at(60_000)
+    fail.length = 0
+    const upgraded = new Date(Date.UTC(2021, 0, 1))
+    utimesSync(bin, upgraded, upgraded)
+    expect(await r.toldVersions()).toEqual(['known'])
+    expect(r.fake(home).calls).toEqual(['--version', '--version'])
+  })
+
+  // A step's own --version is not held by the version read's hour, and what it answers is the binary's version.
+  it('a step whose --version answers within the hour moves the bucket at once', async () => {
+    const r = rig()
+    const at = clocks(r)
+    const current = codexHome(`[marketplaces.openharness]\nsource_type = "local"\nsource = ${JSON.stringify(r.marketplace)}\n[plugins."${PLUGIN}"]\nenabled = true\n`)
+    installCarried(current)
+    const bin = binary()
+    r.state.homes = [current]
+    r.options.set(current, { instead: { '--version': LEFT }, bin })
+    expect(await r.toldVersions()).toEqual(['unknown'])
+
+    at(60_000)
+    const added = codexHome()
+    r.state.homes = [current, added]
+    r.options.set(added, { bin })
+    expect(await r.toldVersions()).toEqual(['known'])
+    expect(r.fake(current).calls).toEqual(['--version'])
+    expect(r.fake(added).calls).toEqual(['--version', `plugin marketplace add ${r.marketplace}`, ADD])
+  })
+
   it('a --version Harness\'s own command held tells nothing new: the last bucket stands', async () => {
     const r = rig()
     const home = codexHome()
