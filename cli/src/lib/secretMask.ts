@@ -6,6 +6,8 @@
 const MASK = '[secret]'
 
 // Known shapes, masked wherever they stand. A private key runs to its END line, or to the end of a text that cut it.
+// A JWT starts only where a run starts: with `\b`, each `-eyJ` inside one long run started a scan to the run's end,
+// 6 s for 200 KB of `eyJ-` on a Mac.
 const SHAPES = new RegExp([
   /-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END[A-Z ]*PRIVATE KEY-----|$)/,
   /\bsk-[\w-]{20,}/,
@@ -15,7 +17,7 @@ const SHAPES = new RegExp([
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/,
   /\bglpat-[\w-]{20,}/,
   /\bAIza[\w-]{35}/,
-  /\beyJ[\w-]+\.eyJ[\w-]+\.[\w-]*/,
+  /(?<![\w-])eyJ[\w-]+\.eyJ[\w-]+\.[\w-]*/,
 ].map((shape) => shape.source).join('|'), 'g')
 
 // The password between a URL's `user:` and `@`; the rest of the URL stays.
