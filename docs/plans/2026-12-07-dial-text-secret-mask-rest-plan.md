@@ -453,6 +453,11 @@ the look's failure `:239-241`, the restore `:421`), `cli/src/cloud/devin.ts` (`:
 
 ### Task 15: Pane questions, Claude Code and Codex (L)
 
+**Clashing questions (orchestrator, answer (a)):** in a dialog with a tab bar, a question whose words hold `[secret]`
+after masking always gains its tab's place, `(2)`, read from the tab bar's order (`engines/kit/questionPane.ts`); no
+clash detection is needed. Codex's single-screen questions are left as they are. Test: two tabbed questions that mask
+to the same words are both answerable from a device, each in its own place.
+
 **Files:** create `cli/src/lib/paneQuestionMask.ts`, `cli/src/lib/paneQuestionMask.spec.ts`,
 `cli/src/engines/screenQuestionMask.spec.ts`; modify `cli/src/engines/claude/screen.ts` (`questionPane` `:8-12`),
 `cli/src/engines/codex/screen.ts` (`questionPane` `:9-13`), `cli/e2e/questions.e2e.ts`, `docs/phone-notifications.md`
@@ -623,18 +628,6 @@ imports (`paneQuestionMask.ts` → `secretMask.ts`) enter no static walk from `c
 - [ ] **Step 6: Commit** (`Wi-Fi device: mask a key in a result, an error, a card, a permission and a stored turn`).
 
 ---
-
-## Open question (new, from the update)
-
-1. **Two questions of one multi-question dialog that mask to the same words** (Decision 8's "questions" half). The
-   screen reading holds one question at a time (`QuestionView.question`; Claude Code's tabbed dialog and Codex's
-   `request_user_input` show one question per screen), so it cannot see that another question of the same dialog
-   masks alike and has no row number for a question. When two do, the core keys both by the same words
-   (`announce` `key: view.question`, the reviewed path's `expectedQuestions.find(q => q.q === view.question)`), so the
-   second question is never answered from a device. Options: (a) in a dialog with a tab bar, a question whose words
-   hold `[secret]` always gains its tab's place, `(2)` (no clash detection; the tab bar's order read in
-   `engines/kit/questionPane.ts`), Codex's single-screen questions left as they are; (b) leave it as a known case,
-   named in the PR body; (c) another way. Task 15 takes the answer in place; nothing else waits on it.
 
 ## Verification
 
