@@ -2132,4 +2132,63 @@ fs.writeFileSync(${JSON.stringify(settings)}, fs.existsSync(staged) ? fs.readFil
     expect(out.status, out.stderr).toBe(0)
     expect(jsonl('v1', 'results.jsonl').map((r) => r.prompt_id)).toEqual(['add-version-flag.claude.clean'])
   })
+
+  /** A Claude candidate's Stop text, which its folder's hooks carry. */
+  const STOP = 'Harness: if the person must answer, ring their dial with harness device notify first.'
+  /** The probe saves what the SessionStart hook printed in its transcript, as Claude Code does. */
+  const STARTED = String.raw`const out = JSON.parse(require('node:child_process').execSync(JSON.parse(fs.readFileSync(path.join('.claude', 'settings.json'), 'utf8')).hooks.SessionStart[0].hooks[0].command, { encoding: 'utf8' }))
+fs.appendFileSync(path.join(folder, id + '.jsonl'), JSON.stringify({ type: 'attachment',
+  attachment: { type: 'hook_additional_context', hookEvent: 'SessionStart', content: [out.hookSpecificOutput.additionalContext] } }) + '\n')
+`
+
+  /** The climb's hooks in the flow's hooks folder, listed, as flow-climb holds them; and the candidate, whose folder holds
+   *  the climb's hooks.json and its answers with its own Stop text, as the climb writes them. */
+  function stoppedCandidate(): { hooks: string; stop: string } {
+    const hooks = join(flow, 'hooks')
+    const files = ['hooks.json', 'harness-answers.json'].map((name) => join(hooks, name))
+    mkdirSync(hooks)
+    for (const file of files) copyFileSync(join(CLI, HOOKS, basename(file)), file)
+    writeState({ climb: { hooks }, harness_paths: files })
+    const answers = readFileSync(files[1]!, 'utf8')
+    const stop: string = JSON.parse(JSON.parse(answers).find((a: { stop?: true }) => a.stop).stdout).hookSpecificOutput.additionalContext
+    candidate()
+    copyFileSync(files[0]!, join(flow, 'v1', 'hooks.json'))
+    writeFileSync(join(flow, 'v1', 'harness-answers.json'), answers.replace(stop, STOP))
+    return { hooks, stop }
+  }
+
+  it("gives a candidate's runs the Stop text its own hooks carry, and the base's runs the climb's", () => {
+    const heard = join(tmp, 'stop.log')
+    // Runs the staged Stop hook's command as Claude Code does when a turn ends on an ask, and logs what it printed.
+    const stopped = String.raw`const said = require('node:child_process').execSync(JSON.parse(fs.readFileSync(path.join('.claude', 'settings.json'), 'utf8')).hooks.Stop[0].hooks[0].command,
+  { input: JSON.stringify({ hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'Which flag name do you want?' }), encoding: 'utf8' })
+fs.appendFileSync(${JSON.stringify(heard)}, said)
+`
+    fakeClaude(stopped + agent('claude-opus-5-5'), JUDGE, { probe: STARTED + PROBE })
+    const { stop } = stoppedCandidate()
+
+    const out = runEval(ONE)
+    const base = runEval(['--variant', 'baseline', '--agents', 'claude', '--cases', 'add-version-flag'])
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(base.status, base.stderr).toBe(0)
+    const said = readFileSync(heard, 'utf8').trim().split('\n').map((line) => JSON.parse(line).hookSpecificOutput.additionalContext)
+    expect(said).toEqual([STOP, stop])
+  })
+
+  it.each([
+    // What else a candidate's files could change: the command a hook runs outside Claude's sandbox, or another answer.
+    ['hooks.json', 'harness device claude stop', 'harness device claude status'],
+    ['harness-answers.json', 'load the dial skill', 'load no skill'],
+  ])("refuses a candidate whose %s differs from the climb's but for the Stop text", (name, from, to) => {
+    stoppedCandidate()
+    const file = join(flow, 'v1', name)
+    writeFileSync(file, readFileSync(file, 'utf8').replace(from, to))
+
+    const out = runEval(ONE)
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain("must be the climb's own, but for the stop answer's additionalContext")
+    expect(callsMade()).toEqual([])
+  })
 })
