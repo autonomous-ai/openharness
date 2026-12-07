@@ -2047,9 +2047,9 @@ describe('run-eval.mjs in a climb flow', () => {
     const settings = join(tmp, 'settings.json')
     // The probe saves what the SessionStart hook printed in its transcript, as Claude Code does; the agent keeps the
     // settings it was staged with.
-    const started = String.raw`const staged = path.join('.claude', 'settings.json')
-if (fs.existsSync(staged)) {
-  const out = JSON.parse(require('node:child_process').execSync(JSON.parse(fs.readFileSync(staged, 'utf8')).hooks.SessionStart[0].hooks[0].command, { encoding: 'utf8' }))
+    const started = String.raw`const hookFile = path.join('.claude', 'settings.json')
+if (fs.existsSync(hookFile)) {
+  const out = JSON.parse(require('node:child_process').execSync(JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks.SessionStart[0].hooks[0].command, { encoding: 'utf8' }))
   fs.appendFileSync(path.join(folder, id + '.jsonl'), JSON.stringify({ type: 'attachment',
     attachment: { type: 'hook_additional_context', hookEvent: 'SessionStart', content: [out.hookSpecificOutput.additionalContext] } }) + '\n')
 }
@@ -2136,7 +2136,8 @@ fs.writeFileSync(${JSON.stringify(settings)}, fs.existsSync(staged) ? fs.readFil
   /** A Claude candidate's Stop text, which its folder's hooks carry. */
   const STOP = 'Harness: if the person must answer, ring their dial with harness device notify first.'
   /** The probe saves what the SessionStart hook printed in its transcript, as Claude Code does. */
-  const STARTED = String.raw`const out = JSON.parse(require('node:child_process').execSync(JSON.parse(fs.readFileSync(path.join('.claude', 'settings.json'), 'utf8')).hooks.SessionStart[0].hooks[0].command, { encoding: 'utf8' }))
+  const STARTED = String.raw`const hookFile = path.join('.claude', 'settings.json')
+const out = JSON.parse(require('node:child_process').execSync(JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks.SessionStart[0].hooks[0].command, { encoding: 'utf8' }))
 fs.appendFileSync(path.join(folder, id + '.jsonl'), JSON.stringify({ type: 'attachment',
   attachment: { type: 'hook_additional_context', hookEvent: 'SessionStart', content: [out.hookSpecificOutput.additionalContext] } }) + '\n')
 `
@@ -2160,7 +2161,8 @@ fs.appendFileSync(path.join(folder, id + '.jsonl'), JSON.stringify({ type: 'atta
   it("gives a candidate's runs the Stop text its own hooks carry, and the base's runs the climb's", () => {
     const heard = join(tmp, 'stop.log')
     // Runs the staged Stop hook's command as Claude Code does when a turn ends on an ask, and logs what it printed.
-    const stopped = String.raw`const said = require('node:child_process').execSync(JSON.parse(fs.readFileSync(path.join('.claude', 'settings.json'), 'utf8')).hooks.Stop[0].hooks[0].command,
+    const stopped = String.raw`const hookFile = path.join('.claude', 'settings.json')
+const said = require('node:child_process').execSync(JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks.Stop[0].hooks[0].command,
   { input: JSON.stringify({ hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'Which flag name do you want?' }), encoding: 'utf8' })
 fs.appendFileSync(${JSON.stringify(heard)}, said)
 `

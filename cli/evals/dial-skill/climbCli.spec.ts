@@ -138,8 +138,10 @@ describe('climb.mjs run', () => {
       expect(none.stderr).toContain('CLAUDE_CONFIG_DIR must name the session profile')
       expect(none.stderr).not.toContain('another climb')
 
+      // Made apart: a 'codex' written among a start's arguments is Codex started, to the scan (testing/scan.ts).
+      const flow = climbFlow({ engine: 'codex' })
       const codex = ['--codex-home', join(tmp, 'codex-home'), '--codex-auth', join(tmp, 'auth.json')]
-      const pane = runIn({ CLAUDE_CONFIG_DIR: join(tmp, 'profile'), TMUX_PANE: '%7' }, '--flow', climbFlow({ engine: 'codex' }), ...codex)
+      const pane = runIn({ CLAUDE_CONFIG_DIR: join(tmp, 'profile'), TMUX_PANE: '%7' }, '--flow', flow, ...codex)
 
       expect(pane.status).toBe(2)
       expect(pane.stderr).toContain('not in a tmux or Harness pane')
