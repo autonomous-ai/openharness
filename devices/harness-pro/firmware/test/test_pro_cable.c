@@ -1242,7 +1242,12 @@ static int asked_after(int ms)
     pro_cable_tick(NULL);
     return nsent;
 }
-static bool resync_after(int ms) { return asked_after(ms) == 1 && !strcmp(sent[0], "{\"t\":\"resync\"}"); }
+// A resync, bare or naming the frames a seq gap lost (the lost-range tests below check which).
+static bool resync_after(int ms)
+{
+    return asked_after(ms) == 1 &&
+           (!strcmp(sent[0], "{\"t\":\"resync\"}") || !strncmp(sent[0], "{\"t\":\"resync\",\"lost\":[", 22));
+}
 static bool old_ask_after(int ms)
 {
     return asked_after(ms) == 2 && !strcmp(sent[0], "{\"t\":\"swarms.list\"}") && !strcmp(sent[1], "{\"t\":\"agents.list\"}");
@@ -2284,6 +2289,77 @@ static void sends_needs(void)
     CHECK(!pro_cable_voice_begin("a1", "en", 16000, "up3", "0123456789abcdef") && nsent == 3);
 }
 
+// ---- the lost range: a resync names the seqs a gap skipped, so the daemon can replay what they carried ----
+// #4771: a lost restore summary left an agent on "z z z"; the daemon can only repair what it knows was lost.
+#define BARE_RESYNC "{\"t\":\"resync\"}"
+// A new session from `welcome_json` (seq 0), with link_resync's window clear and nothing sent yet.
+static void range_session(const char *welcome_json)
+{
+    if (pro_cable_connected()) end_session();
+    now_us += 10000 * 1000;
+    feed(welcome_json);
+    next_seq = 1;
+}
+static void pings_to(int last) { while (next_seq <= last) heard("ping"); }
+static bool sends_after(int ms, const char *want) { return asked_after(ms) == 1 && !strcmp(sent[0], want); }
+
+static void a_gap_names_its_lost_frames(void)
+{
+    range_session(SEQ_WELCOME);
+    pings_to(5); next_seq = 8; heard("ping");   // 6 and 7 never arrived
+    CHECK(sends_after(0, "{\"t\":\"resync\",\"lost\":[6,7]}"));
+    pings_to(12);                               // in step again
+    link_corrupt++;                             // a bad CRC alone names no seq
+    CHECK(sends_after(2000, BARE_RESYNC));
+}
+
+static void two_gaps_in_one_window_send_one_range(void)
+{
+    range_session(SEQ_WELCOME);
+    link_corrupt++;
+    CHECK(sends_after(0, BARE_RESYNC));         // the 2 s window starts here
+    pings_to(5); next_seq = 8; pings_to(9); next_seq = 12; heard("ping");
+    CHECK(asked_after(1999) == 0);
+    CHECK(sends_after(1, "{\"t\":\"resync\",\"lost\":[6,11]}"));
+    CHECK(asked_after(2000) == 0);              // the range went with it
+}
+
+static void a_welcome_drops_the_range(void)
+{
+    range_session(SEQ_WELCOME);
+    pings_to(5); next_seq = 8; heard("ping");
+    feed(SEQ_WELCOME); next_seq = 1;            // the count restarted: 6 and 7 name nothing now
+    CHECK(sends_after(0, BARE_RESYNC));
+}
+
+static void a_backwards_seq_names_nothing(void)
+{
+    range_session(SEQ_WELCOME);
+    const uint32_t g0 = pro_cable_seq_gaps();
+    pings_to(5); next_seq = 3; heard("ping");
+    CHECK(pro_cable_seq_gaps() == g0 + 1);
+    CHECK(sends_after(0, BARE_RESYNC));
+}
+
+static void an_old_daemon_gets_the_old_refresh(void)
+{
+    range_session("{\"t\":\"welcome\",\"seq\":0,\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"player.library\"]}");
+    pings_to(5); next_seq = 8; heard("ping");
+    CHECK(old_ask_after(0));
+}
+
+static void a_transfer_drops_the_range(void)
+{
+    range_session(SEQ_WELCOME);
+    offer_active = true;
+    pings_to(5); next_seq = 8; heard("ping");
+    CHECK(asked_after(0) == 0);                 // the transfer's resend covers it
+    offer_active = false;
+    link_corrupt++;
+    CHECK(sends_after(2000, BARE_RESYNC));
+    end_session();
+}
+
 int main(void)
 {
     pro_cable_start();   // the lock and the machine table; no tasks run on the host
@@ -2347,6 +2423,12 @@ int main(void)
     needs_text_in();
     clarify_result_in();
     sends_needs();
+    a_gap_names_its_lost_frames();
+    two_gaps_in_one_window_send_one_range();
+    a_welcome_drops_the_range();
+    a_backwards_seq_names_nothing();
+    an_old_daemon_gets_the_old_refresh();
+    a_transfer_drops_the_range();
     printf("test_pro_cable: %d checks passed\n", checks);
     return 0;
 }
