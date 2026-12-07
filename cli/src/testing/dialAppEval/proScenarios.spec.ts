@@ -23,7 +23,7 @@ describe("the Pro's own regressions", () => {
       PR1b: ['claude', ['P2'], ['screen', 'steady']],
       PR5: ['orca', ['P1', 'D2'], ['screen', 'focus']],
       PR5b: ['orca', ['P1'], ['screen', 'screen']],
-      PR5c: ['orca', ['D2'], ['screen']],
+      PR5c: ['orca', ['D2'], ['still', 'screen']],
     }
     for (const s of PRO) expect([s.app, s.dims, s.checks.map((c) => c.kind)], s.id).toEqual(want[s.id])
   })
@@ -62,6 +62,13 @@ describe("the Pro's own regressions", () => {
     expect(s.steps.some((step) => step.kind === 'pick')).toBe(false)
     expect(s.steps.slice(home, front).reduce((sum, step) => sum + (step.kind === 'wait' ? step.ms : 0), 0)).toBeGreaterThanOrEqual(4_000)
     expect(s.checks.map((c) => [c.kind === 'screen' ? c.view : undefined, c.at])).toEqual([['tabs', 'home'], ['tabs', 'landed']])
+  })
+
+  it("PR5c expects the Claude app's room held, as the round holds its agent: still from Orca's front for 2.5 s, the room at the look", () => {
+    expect(byId('PR5c').checks).toEqual([
+      { id: 'still', kind: 'still', dim: 'D2', ms: 2_500, after: 'orca' },
+      { id: 'room', kind: 'screen', dim: 'D2', tab: 'app', tabId: 'claude', at: 'landed' },
+    ])
   })
 
   it("PR5c's front and its look come within 4 s of the swipe", () => {
