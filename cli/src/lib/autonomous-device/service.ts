@@ -180,11 +180,12 @@ export class AutonomousDeviceService {
       this.evidenceUnknown(agentId, evidence.inputs); return
     }
     this.prune()
-    // Masked whole before the 200-character cut, which could otherwise leave part of a key no shape matches.
-    const fullText = maskSecrets(evidence.fullText).text
-    if (entries.length > 64 || this.results.size >= 512 || Buffer.byteLength(fullText) > 128 * 1024) {
+    // Refused on its own size first, so a text too long to send is never masked.
+    if (entries.length > 64 || this.results.size >= 512 || Buffer.byteLength(evidence.fullText) > 128 * 1024) {
       this.evidenceUnknown(agentId, evidence.inputs); return
     }
+    // Masked whole before the 200-character cut, which could otherwise leave part of a key no shape matches.
+    const fullText = maskSecrets(evidence.fullText).text
     const payload = DeviceResultPayloadSchema.parse({ serverInstanceId: this.serverInstanceId, resultId: randomUUID(),
       correlation: { scope: entries.length === 1 ? 'input' : 'group',
         inputs: entries.map(e => ({ deliveryId: e!.receipt.deliveryId, idempotencyKey: e!.receipt.idempotencyKey })),
