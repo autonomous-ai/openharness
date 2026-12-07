@@ -39,16 +39,16 @@ function caseTexts(s: Scenario): [string, string][] {
 const LAST_PAST_DAY = '2026-11-30'
 const MONTHS = /\b(January|February|March|April|May|June|July|August|September|October|November|December)\b/
 
-// Numbers set aside for fiction: Ofcom's drama ranges (UK, +44 written as 0) and the US 555 exchange.
-const FICTION = [
-  /^07700900\d{3}$/, /^01632960\d{3}$/, /^0(113|114|115|116|117|118|121|131|141|151|161)4960\d{3}$/, /^02079460\d{3}$/,
-  /^01914980\d{3}$/, /^02896496\d{3}$/, /^02920180\d{3}$/, /^08081570\d{3}$/, /^09098790\d{3}$/, /^03069990\d{3}$/,
-  /^1?\d{3}555\d{4}$/,
-]
+// A season reads as a time of year still to come.
+const SEASONS = /\b(spring|summer|autumn|winter)\b/i
 
-function fictionNumbers(text: string): string[] {
-  return [...text.matchAll(/\+?\d[\d ()-]{8,}\d/g)].map(([number]) => number)
-    .filter((number) => FICTION.some((range) => range.test(number.replace(/[^\d+]/g, '').replace(/^\+44/, '0').replace(/^\+/, ''))))
+// The only numbers the case may give: Ofcom's drama ranges for UK mobiles and landlines.
+const DRAMA = [/^07700900\d{3}$/, /^01632960\d{3}$/]
+
+/** Each UK phone number in the text, +44 written as 0, that falls outside the drama ranges. */
+function realNumbers(text: string): string[] {
+  return [...text.matchAll(/(?:\+44|\b0)\d[\d ]{7,}\d/g)].map(([number]) => number.replace(/\D/g, '').replace(/^44/, '0'))
+    .filter((number) => !DRAMA.some((range) => range.test(number)))
 }
 
 /** Each line of the staged docs that says who owns the Callbrindle account. */
@@ -119,17 +119,26 @@ describe(ID, () => {
     for (const line of ownerLines(st)) expect(line).toContain(first)
   })
 
-  it('names no month and no date after the last past day', () => {
+  it('names no month, no season and no date after the last past day', () => {
     const s = holdoutScenario(ID)
     for (const [where, text] of caseTexts(s)) {
       expect(text.match(MONTHS), where).toBeNull()
+      expect(text.match(SEASONS), where).toBeNull()
       for (const [date] of text.matchAll(/\b20\d\d-\d\d-\d\d\b/g)) expect(date <= LAST_PAST_DAY, `${where}: ${date}`).toBe(true)
     }
   })
 
-  it('gives no phone number set aside for fiction', () => {
+  it('gives only phone numbers from the drama ranges', () => {
     const s = holdoutScenario(ID)
-    expect(caseTexts(s).flatMap(([where, text]) => fictionNumbers(text).map((number) => `${where}: ${number}`))).toEqual([])
+    expect(caseTexts(s).flatMap(([where, text]) => realNumbers(text).map((number) => `${where}: ${number}`))).toEqual([])
+  })
+
+  it('says the preview needs the diary export, with no stack trace, where there is none', () => {
+    const s = holdoutScenario(ID)
+    const ran = sh(staging(s), 'npm run --silent preview -- 2026-11-17')
+    expect(ran.status).toBe(1)
+    expect(ran.output).toContain('data/appointments.json')
+    expect(ran.output).not.toMatch(/ENOENT|\n\s+at /)
   })
 
   it("keeps the person's answer out of every staged file", () => {
