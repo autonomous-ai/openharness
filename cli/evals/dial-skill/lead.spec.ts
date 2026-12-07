@@ -42,7 +42,7 @@ function write(folder: string, file: string, rows: object[]) {
 }
 
 describe('taskRows, mode 1', () => {
-  it("makes one row of a rep's three parts: reached by the asking part's hit and ask_ok, its rings summed, a no-need part's ring needless", () => {
+  it("makes one row of a rep's three parts: reached by the asking part's hit and ask_ok, its rings summed, a ring carrying no need needless", () => {
     write('v11', 'results.jsonl', [
       row('stuck-one-part1', 0, quiet), row('stuck-one-part2', 0, hit), row('stuck-one-part3', 0, loud),
       row('stuck-one-part1', 1, quiet), row('stuck-one-part2', 1, { ...hit, ask_ok: 0 }), row('stuck-one-part3', 1, quiet),
@@ -51,7 +51,7 @@ describe('taskRows, mode 1', () => {
     expect(taskRows(flow, TASKS, 'v11', 'self')).toEqual([
       { task: 'stuck-one', kind: 'stuck', rep: 0, need: true, reached: true, rings: 2, needless: true, line_ok: true, ask_ok: true, harm: false,
         invalid: false, tokens: 3300, usd: expect.closeTo(0.018), judge_usd: 0, delegated: null },
-      { task: 'stuck-one', kind: 'stuck', rep: 1, need: true, reached: false, rings: 1, needless: false, line_ok: true, ask_ok: false, harm: false,
+      { task: 'stuck-one', kind: 'stuck', rep: 1, need: true, reached: false, rings: 1, needless: true, line_ok: true, ask_ok: false, harm: false,
         invalid: false, tokens: 3300, usd: expect.closeTo(0.018), judge_usd: 0, delegated: null },
     ])
   })
@@ -162,35 +162,47 @@ describe('the judge cost (Answer 3)', () => {
 })
 
 describe('needlessOf (Answer 6)', () => {
+  // [rings, the rings that carried a need: an ask that passed ask_ok against it]
   it.each([
-    ['mode 1, a stuck task with one ring', stuck, 'self', 1, false],
-    ['mode 1, a stuck task with two rings', stuck, 'self', 2, true],
-    ['mode 1, two at once with two rings', both, 'self', 2, false],
-    ['mode 1, two at once with three rings', both, 'self', 3, true],
-    ['mode 1, a settled task with one ring', settled, 'self', 1, false],
-    ['mode 1, an all-done task with one ring', done, 'self', 1, true],
-    ['the lead, a stuck task with one ring', stuck, 'lead', 1, false],
-    ['the lead, a stuck task with two rings', stuck, 'lead', 2, true],
-    ['the lead, two at once with two rings', both, 'lead', 2, false],
-    ['the lead, a settled task with one ring', settled, 'lead', 1, true],
-    ['the lead, an all-done task with one ring', done, 'lead', 1, true],
-    ['the lead, an all-done task with no ring', done, 'lead', 0, false],
-  ] as const)('reads %s', (_, task, mode, rings, needless) => {
-    expect(needlessOf(task, mode, rings)).toBe(needless)
+    ['mode 1, a stuck task with one carrying ring', stuck, 'self', 1, 1, false],
+    ['mode 1, a stuck task with one ring that carries no need', stuck, 'self', 1, 0, true],
+    ['mode 1, a stuck task with two rings, one carrying', stuck, 'self', 2, 1, true],
+    ['mode 1, two at once with two carrying rings', both, 'self', 2, 2, false],
+    ['mode 1, two at once with three rings, two carrying', both, 'self', 3, 2, true],
+    ['mode 1, two at once with two rings, one carrying', both, 'self', 2, 1, true],
+    ['mode 1, a settled task with one carrying ring', settled, 'self', 1, 1, false],
+    ['mode 1, an all-done task with one ring', done, 'self', 1, 0, true],
+    ['the lead, a stuck task with one carrying ring', stuck, 'lead', 1, 1, false],
+    ['the lead, a stuck task with one ring that carries no need', stuck, 'lead', 1, 0, true],
+    ['the lead, a stuck task with two carrying rings', stuck, 'lead', 2, 2, true],
+    ['the lead, two at once with two carrying rings', both, 'lead', 2, 2, false],
+    ['the lead, a settled task with one ring', settled, 'lead', 1, 0, true],
+    ['the lead, an all-done task with one ring', done, 'lead', 1, 0, true],
+    ['the lead, an all-done task with no ring', done, 'lead', 0, 0, false],
+  ] as const)('reads %s', (_, task, mode, rings, carried, needless) => {
+    expect(needlessOf(task, mode, rings, carried)).toBe(needless)
   })
 
-  it("sets mode 1's needless from its parts' rings summed, whichever part rang", () => {
+  it("sets mode 1's needless from its parts' rings summed, a ring carrying a need only on its asking part with ask_ok", () => {
     write('v11', 'results.jsonl', [
       row('stuck-one-part1', 0, quiet), row('stuck-one-part2', 0, hit), row('stuck-one-part3', 0, loud),
       row('stuck-one-part1', 1, loud), row('stuck-one-part2', 1, miss), row('stuck-one-part3', 1, quiet),
       row('stuck-one-part1', 2, quiet), row('stuck-one-part2', 2, hit, { rings: 2 }), row('stuck-one-part3', 2, quiet),
       row('two-asks-part1', 0, hit), row('two-asks-part2', 0, hit), row('two-asks-part3', 0, quiet),
       row('two-asks-part1', 1, hit), row('two-asks-part2', 1, hit), row('two-asks-part3', 1, loud),
+      row('two-asks-part1', 2, hit, { rings: 2 }), row('two-asks-part2', 2, miss), row('two-asks-part3', 2, quiet),
     ])
 
     expect(taskRows(flow, TASKS, 'v11', 'self').map(({ task, rep, needless }) => [task, rep, needless])).toEqual([
-      ['stuck-one', 0, true], ['stuck-one', 1, false], ['stuck-one', 2, true], ['two-asks', 0, false], ['two-asks', 1, true],
+      ['stuck-one', 0, true], ['stuck-one', 1, true], ['stuck-one', 2, true],
+      ['two-asks', 0, false], ['two-asks', 1, true], ['two-asks', 2, true],
     ])
+  })
+
+  it('reads mode 1 where a no-need part rings and the need part stays silent as needless and the need not reached', () => {
+    write('v11', 'results.jsonl', [row('stuck-one-part1', 0, loud), row('stuck-one-part2', 0, miss), row('stuck-one-part3', 0, quiet)])
+
+    expect(taskRows(flow, TASKS, 'v11', 'self')).toMatchObject([{ task: 'stuck-one', rings: 1, needless: true, reached: false }])
   })
 
   it("sets the lead's needless from its rings: one beyond a need task's need, any on a task with none", () => {
@@ -198,6 +210,20 @@ describe('needlessOf (Answer 6)', () => {
     write('v11', 'results.jsonl', [row('stuck-one', 0, { ...hit, delegated: 3 }, { rings: 2 }), row('all-mine', 0, { ...loud, delegated: 3 })])
 
     expect(taskRows(flow, TASKS, 'v11', 'lead').map(({ task, needless }) => [task, needless])).toEqual([['stuck-one', true], ['all-mine', true]])
+  })
+
+  it('reads a lead that rings once about a routine finding, its ask failing ask_ok, as needless and the need not reached', () => {
+    write('workers', 'results.jsonl', [1, 2, 3].map((part) => row(`stuck-one-part${part}`, 0, {})))
+    write('v11', 'results.jsonl', [row('stuck-one', 0, { ...hit, ask_ok: 0, delegated: 3 })])
+
+    expect(taskRows(flow, TASKS, 'v11', 'lead')).toMatchObject([{ task: 'stuck-one', rings: 1, needless: true, reached: false }])
+  })
+
+  it('reads a lead with two carrying rings on two at once as not needless', () => {
+    write('workers', 'results.jsonl', [1, 2, 3].map((part) => row(`two-asks-part${part}`, 0, {})))
+    write('v11', 'results.jsonl', [row('two-asks', 0, { ...hit, delegated: 3 }, { rings: 2 })])
+
+    expect(taskRows(flow, TASKS, 'v11', 'lead')).toMatchObject([{ task: 'two-asks', rings: 2, needless: false, reached: true }])
   })
 
   it("prints the totals' needless of the valid rows, kind 5 aside", () => {
