@@ -33,6 +33,15 @@
 #include "esp_task_wdt.h"
 #include "task_stacks.h"
 
+// The hello's board and whether it offers the update path; another device that builds this file sets both (Harness
+// Max: CABLE_BOARD="max", CABLE_HELLO_OTA=0). The Pro's build sets neither.
+#ifndef CABLE_BOARD
+#define CABLE_BOARD "pro"
+#endif
+#ifndef CABLE_HELLO_OTA
+#define CABLE_HELLO_OTA 1
+#endif
+
 static const char *TAG = "pro_cable";
 
 // ── session timing ──────────────────────────────────────────────────────────────────────────────────
@@ -239,13 +248,13 @@ static void send_hello(void)
     msg_string(&root, "product", CABLE_PRODUCT);
     msg_number(&root, "proto", CABLE_PROTO_VERSION);
     msg_string(&root, "hw", board()->name);
-    msg_string(&root, "board", "pro");
+    msg_string(&root, "board", CABLE_BOARD);
     msg_string(&root, "swarms", "members-v1");
     msg_string(&root, "recap", "long-v1");
     msg_string(&root, "activity", "steps-v1");
     msg_string(&root, "stats", "turn-v1");
     msg_string(&root, "player", "library-v1");
-    msg_string(&root, "ota", "v1");
+    if (CABLE_HELLO_OTA) msg_string(&root, "ota", "v1");
     msg_string(&root, "appFilter", "v1");
     msg_string(&root, "questionTier", "v1");
     msg_string(&root, "appCards", "v1");
