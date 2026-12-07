@@ -2,7 +2,7 @@
 
 Owner: children's services. Last updated after the planning meeting of 18 November 2026.
 
-Children aged 4 to 11 sign up at any branch or online, read six library books over the summer, and collect a stamp at
+Children aged 4 to 11 sign up at any branch or online, read six library books over the holidays, and collect a stamp at
 the desk for each one. Everyone who finishes gets a medal and a certificate at the ceremony.
 
 ## Key dates
@@ -13,11 +13,12 @@ the desk for each one. Everyone who finishes gets a medal and a certificate at t
 | Last day to finish | Last Saturday of the summer holidays | confirmed |
 | Medal ceremony | First Saturday after the summer holidays | confirmed |
 
-The launch date waits on the council's summer events calendar: the town's arts weekend may move onto the first
+The launch date waits on the council's events calendar: the town's arts weekend may move onto the first
 Saturday of the holidays, and we would not launch against it. The council's events team has not sent that calendar
 yet. The finish and the ceremony are fixed with the schools' term dates and the town hall booking.
 
-Sign-up opens at 09:00 on launch day and closes at 17:00 on the last day to finish.
+Sign-up opens at 09:00 on launch day and closes at 17:00 on the last day to finish. The page and the bookmarks name each
+day as the key dates table does; the web team and the printer put the calendar dates in from the schools' holiday list.
 
 ## Launch events
 
