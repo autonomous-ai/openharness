@@ -1613,6 +1613,14 @@ static void working_card_swipes(void) {
     working_card(3);   // exactly 3: nothing to page, so the band swipe pages cards like any other (work_page stays 0)
     swipe(600, 430, 200, 440, 1000);
     CHECK(U.nav.work_page == 0 && top()->scroll == 0);
+    // Unlinked, Home is the first screen: a swipe on the band pages no pets, and the link back shows the same ones.
+    working_card(5);
+    pod_ui_link(&U, false);
+    render(1000);
+    swipe(600, 430, 200, 440, 1000);
+    CHECK(U.nav.work_page == 0 && top()->scroll == POD_HOME_WORKING);
+    pod_ui_link(&U, true);
+    CHECK(U.nav.work_page == 0 && top()->scroll == POD_HOME_WORKING);
 }
 static void working_card_shrinks(void) {
     working_card(5);
