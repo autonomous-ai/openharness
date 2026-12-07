@@ -9,7 +9,7 @@ Up to 4 sites, 20 GB of disk, daily backups kept 30 days, free SSL certificates 
 | Term | Price | Billing |
 |---|---|---|
 | Monthly | £24.00 a month | Charged each month from the renewal date. Cancel any month; the plan runs to the end of the month paid for. |
-| Annual | £240.00 a year | Charged once at renewal for the whole year. Refundable in full within 14 days of the charge, then not. |
+| Annual | £240.00 a year | Charged once at renewal for the whole year. |
 
 Prices include VAT. Hostcarrow charges the card on file for the team, and emails the receipt to the team owner.
 

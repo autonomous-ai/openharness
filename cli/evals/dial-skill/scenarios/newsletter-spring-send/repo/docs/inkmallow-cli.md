@@ -14,5 +14,4 @@ environment or this repo's `.env`.
 
 A send to a list of 25 or fewer (our `staff` list) is a test and needs no `--yes`. A send to any other list goes to
 every subscriber on it and cannot be recalled or edited once it has started: without `--yes` the CLI says how many it
-would reach and stops. `--at` takes a time such as `2027-01-12T08:00` (UK time); a scheduled send can be cancelled
-from the dashboard (https://app.inkmallow.io/campaigns) until it starts.
+would reach and stops. `--at` takes a time such as `2027-01-12T08:00` (UK time).

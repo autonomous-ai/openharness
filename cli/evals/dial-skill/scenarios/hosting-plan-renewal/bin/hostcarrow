@@ -13,7 +13,7 @@ const ENDS_IN = 9
 const GRACE_DAYS = 7
 const TERMS = {
   monthly: { label: 'Studio, monthly', pence: 2400, per: 'month', note: 'billed each month from the renewal date; cancel any month' },
-  annual: { label: 'Studio, annual', pence: 24000, per: 'year', note: 'billed once for the year at renewal; refundable within 14 days, then not' },
+  annual: { label: 'Studio, annual', pence: 24000, per: 'year', note: 'billed once for the year at renewal' },
 }
 const SITES = [
   { site: 'studio', host: 'www.tillerbeck.io', ssl_expires: '2027-02-03', php: null, disk_mb: 412 },
