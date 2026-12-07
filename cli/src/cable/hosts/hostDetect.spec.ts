@@ -487,6 +487,14 @@ describe('otherProduct', () => {
     expect(otherProduct({ ZELLIJ: '0' })).toBe('unknown')
   })
 
+  // The hook names Windows Terminal on Windows (notify.mjs lookUpWindowsApp), where it was a hint-less agent before: its
+  // page, host and count stay the unknown app's.
+  it('an agent in Windows Terminal stays the unknown app, and counts as unknown', () => {
+    const hints = { __CFBundleIdentifier: 'com.microsoft.WindowsTerminal' }
+    expect([detectApp(hints), detectHost(hints)]).toEqual([UNKNOWN_APP, UNKNOWN_APP])
+    expect(otherProduct(hints)).toBe('unknown')
+  })
+
   it("a hint naming an object's own key is unlisted: hint values are outside text", () => {
     expect(otherProduct({ __CFBundleIdentifier: 'constructor' })).toBe('unlisted')
     expect(otherProduct({ TERM_PROGRAM: 'constructor' })).toBe('unlisted')

@@ -13,14 +13,14 @@
 import { isAbsolute } from 'node:path'
 import type { HostAdapter, Pane } from './adapter.js'
 import { frontAppId } from './frontApp.js'
-import { APP_BUNDLES, BUNDLE_APPS, HARNESS_BUNDLE, inCmux, inHerdr } from './hostDetect.js'
+import { APP_BUNDLES, BUNDLE_APPS, HARNESS_BUNDLE, inCmux, inHerdr, WINDOWS_TERMINAL_BUNDLE } from './hostDetect.js'
 import type { LinuxRaise } from './linuxRaise.js'
 import { RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
 import type { WindowsRaise } from './windowsRaise.js'
 
-/** Every app a tap brings forward. Alacritty is known by its bundle id alone: no other hint names it. Only one of these
- *  ever reaches `open`, never a hint's own value. */
-const BUNDLES: ReadonlySet<string> = new Set([...Object.values(APP_BUNDLES), 'org.alacritty'])
+/** Every app a tap brings forward. Alacritty and Windows Terminal are known by their bundle ids alone: no other hint names
+ *  them. Only one of these ever reaches `open`, never a hint's own value. */
+const BUNDLES: ReadonlySet<string> = new Set([...Object.values(APP_BUNDLES), 'org.alacritty', WINDOWS_TERMINAL_BUNDLE])
 /** `open`'s own path, so no `open` earlier on PATH runs instead. */
 const OPEN = '/usr/bin/open'
 
@@ -139,8 +139,10 @@ export function createOpenActions(deps: OpenDeps): {
     return bundle ? () => forward(bundle) : undefined
   }
 
-  // On Windows the window of the process herdr's lookup found holding the agent's client, in a terminal no bundle names
+  // On Windows the window of the process herdr's lookup found holding the agent's client, in a terminal with no page
   // (Windows Terminal, Alacritty): only that answer's pid, never the agent's own, whose window is herdr's server's console.
+  // No bundle names that terminal: a pane's hints are herdr's first client's, so only the lookup's app gives one
+  // (observed.ts placeApp).
   const ownerWindow = (agentId: string): (() => Promise<boolean>) | undefined => {
     const window = windows && deps.windowOf?.(agentId)
     const pid = window?.outer ? window.pid : undefined

@@ -56,6 +56,11 @@ export const UNKNOWN_APP = 'terminal'
 /** Harness Desktop's bundle id. */
 export const HARNESS_BUNDLE = 'ai.autonomous.harness'
 
+/** Windows Terminal's id, in a bundle id's form though it has no Mac app, which the hook sends on Windows alone
+ *  (notify.mjs lookUpWindowsApp): it sets no TERM_PROGRAM, and a tap raises it by its program (windowsRaise.ts). An agent
+ *  there stays the unknown app's. */
+export const WINDOWS_TERMINAL_BUNDLE = 'com.microsoft.WindowsTerminal'
+
 // The outermost app by its bundle id: each host's app, and Harness Desktop's, which stays out of APP_BUNDLES because no
 // hint's bundle id ever opens Harness: a tap on a Harness agent with no window starts it by this id alone (open.ts
 // `desktop`).
@@ -196,6 +201,9 @@ const OTHER_BUNDLES: Readonly<Record<string, DialOtherApp>> = {
   'dev.commandline.waveterm': 'wave',
   'com.panic.Nova': 'nova',
   'com.exafunction.windsurf': 'windsurf',
+  // Before the hook named Windows Terminal, its agents came with no hint at all, and counted as unknown: they still do,
+  // so the counts mean what they meant.
+  [WINDOWS_TERMINAL_BUNDLE]: 'unknown',
 }
 const OTHER_PROGRAMS: Readonly<Record<string, DialOtherApp>> = {
   zed: 'zed',

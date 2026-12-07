@@ -175,11 +175,12 @@ function runHook(opts: RunHookOpts): Promise<string> {
     delete env.REX_BLOCK
     delete env.REX_SESSION
     delete env.REX_SERVER
-    // Run inside VS Code, Cursor or Alacritty, a hook run as on Windows would name that app from these.
+    // Run inside VS Code, Cursor, Alacritty or Windows Terminal, a hook run as on Windows would name that app from these.
     delete env.VSCODE_GIT_ASKPASS_NODE
     delete env.VSCODE_PID
     delete env.VSCODE_IPC_HOOK
     delete env.ALACRITTY_LOG
+    delete env.WT_SESSION
     if (opts.env) Object.assign(env, opts.env)
     delete env.TMUX_PANE
     if (opts.tmuxPane) env.TMUX_PANE = opts.tmuxPane
@@ -3818,6 +3819,69 @@ describe('hook notify: a session outside a pane', () => {
       ['a VSCODE_PID no row has', { VSCODE_PID: '9007' }, {}],
     ])('ALACRITTY_LOG beside %s: the editor\'s names are read first', async (_case, editor, named) => {
       expect(await hints({ windowsAncestors: underCode, env: { ALACRITTY_LOG: LOG, ...editor } })).toEqual(named)
+    })
+
+    /** Windows Terminal's WT_SESSION, a GUID it gives each tab. */
+    const WT_SESSION = '7c1e9a42-5d3b-4f86-9a20-b4e6c8d1f305'
+    const WINDOWS_TERMINAL = 'com.microsoft.WindowsTerminal'
+    /** An Orca chat's ORCA_AGENT_SESSION_ID, a UUID (cable/hosts/orcaChat.ts). */
+    const ORCA_CHAT = '3f2b8c1d-6e4a-4b7f-9c2d-1a5e8f0b7c64'
+
+    it('WT_SESSION names Windows Terminal, its value is never sent, and no table is read', async () => {
+      const log = runLog()
+      const sent = await body({ windowsAncestors: underCode, psRunLog: log, env: { WT_SESSION } })
+      expect(sent.hostHints).toEqual({ __CFBundleIdentifier: WINDOWS_TERMINAL })
+      expect(JSON.stringify(sent)).not.toContain(WT_SESSION)
+      expect(existsSync(log)).toBe(false)
+    })
+
+    // Every program started from a Windows Terminal tab inherits WT_SESSION: an app that names itself, or sets
+    // TERM_PROGRAM, is the one the agent is in.
+    it.each<[string, Record<string, string>, Record<string, string>]>([
+      ['an editor\'s terminal', { VSCODE_GIT_ASKPASS_NODE: CODE_EXE }, { __CFBundleIdentifier: VSCODE }],
+      ['the panel', { VSCODE_PID: '9001' }, { __CFBundleIdentifier: VSCODE }],
+      ['the Claude app', { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' },
+        { __CFBundleIdentifier: APP_BUNDLES.claude, CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' }],
+      ['Alacritty', { ALACRITTY_LOG: LOG }, { __CFBundleIdentifier: 'org.alacritty' }],
+      ['WezTerm', { WEZTERM_PANE: '3' }, { WEZTERM_PANE: '3', __CFBundleIdentifier: APP_BUNDLES.wezterm }],
+      ['Warp', { TERM_PROGRAM: 'WarpTerminal' }, { TERM_PROGRAM: 'WarpTerminal', __CFBundleIdentifier: APP_BUNDLES.warp }],
+      ['Orca', { TERM_PROGRAM: 'Orca' }, { TERM_PROGRAM: 'Orca' }],
+      // A chat runs on no terminal, with Orca's own environment and no TERM_PROGRAM: an Orca started from a tab hands it
+      // that tab's WT_SESSION.
+      ['an Orca chat', { ORCA_AGENT_SESSION_ID: ORCA_CHAT }, { ORCA_AGENT_SESSION_ID: ORCA_CHAT }],
+    ])('WT_SESSION beside %s: that app is named, never Windows Terminal', async (_case, app, named) => {
+      expect(await hints({ windowsAncestors: underCode, env: { WT_SESSION, ...app } })).toEqual(named)
+    })
+
+    it('WT_SESSION beside the ChatGPT app\'s Codex: the ChatGPT app is named, never Windows Terminal', async () => {
+      const requests = await onWindows({ windowsAncestors: inChatGPT(`${PACKAGE}\\app\\ChatGPT.exe`),
+        env: { ...noHints, WT_SESSION } }, false)
+      expect(requests.map((request) => request.body.hostHints)).toEqual([{ __CFBundleIdentifier: APP_BUNDLES.codex }])
+    })
+
+    // An editor started from a tab whose terminal or panel the hook cannot name is still no Windows Terminal tab.
+    it.each<[string, Record<string, string>]>([
+      ['an editor the hook does not know', { VSCODE_GIT_ASKPASS_NODE: 'C:\\Users\\u\\AppData\\Local\\Programs\\Windsurf\\Windsurf.exe' }],
+      ['a VSCODE_PID no row has', { VSCODE_PID: '9007' }],
+    ])('WT_SESSION beside %s: no app is named', async (_case, editor) => {
+      expect(await hints({ windowsAncestors: underCode, env: { WT_SESSION, ...editor } })).toEqual({})
+    })
+
+    // Off Windows the hook names no app itself: a hook inside WSL runs as on Linux, where the tab's WT_SESSION is
+    // inherited too.
+    it('on Linux, as inside WSL, WT_SESSION names no app', async () => {
+      const { port, requests } = await collect()
+      await runHook({ port, input: { hook_event_name: 'Stop', session_id: 'sess-1', cwd: '/work/app' },
+        procAncestors: [{ comm: 'claude', argv: ['claude'] }], env: { ...noHints, WT_SESSION } })
+      await received(requests)
+      expect(requests[0].body.hostHints).toEqual({})
+    })
+
+    it.runIf(process.platform === 'darwin')('on macOS WT_SESSION names no app', async () => {
+      const { port, requests } = await collect()
+      await runHook({ port, input: { hook_event_name: 'Stop', session_id: 'sess-1', cwd: '/work/app' }, env: { ...noHints, WT_SESSION } })
+      await received(requests)
+      expect(requests[0].body.hostHints).toEqual({})
     })
 
     it('never sends the environment\'s own __CFBundleIdentifier', async () => {
