@@ -529,7 +529,11 @@ export class CommanderMirror {
           if (tool === 'TodoWrite') {
             const todos = (e.payload.input as TodoInput | undefined)?.todos
             if (Array.isArray(todos)) {
-              const mapped = todos.map((t) => ({ c: maskSecrets(t?.content ?? t?.subject ?? '').text, s: t?.status ?? 'pending' }))
+              const mapped = todos.map((t) => {
+                // An engine's input, not checked: an item's words that are not text show as none.
+                const c: unknown = t?.content ?? t?.subject
+                return { c: typeof c === 'string' ? maskSecrets(c).text : '', s: t?.status ?? 'pending' }
+              })
               st.lastTodos = mapped
               this.emit(sessionId, { kind: 'processing', text: 'Processing', todos: mapped })
             }
