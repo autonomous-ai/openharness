@@ -9578,6 +9578,20 @@ describe('the Notifications setting (docs/plans/2026-11-16-dial-agent-notify-des
       port.unread([row('a1'), row('a2')])
       expect(calls('replaceNotifications').at(-1)).toEqual([[row('a1'), row('a2')]])
     })
+
+    // An agent outside a pane leaves its list as a deleted one goes: its row has nothing left to open either.
+    it('leave out one whose agent outside a pane left its list', async () => {
+      vi.useFakeTimers()
+      const { port } = start({ decideTier: null })
+      port.observed(hook('turn-start'))
+      port.observed(hook('turn-error'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(failedRows().map(({ agentId }) => agentId)).toEqual([ID])
+      // Listed for 10 s once its session ended (observed.ts), then dropped.
+      port.observed(hook('session-end'))
+      await vi.advanceTimersByTimeAsync(11_000)
+      expect(failedRows()).toEqual([])
+    })
   })
 
   it('a change of the setting redraws the drawer once', async () => {
