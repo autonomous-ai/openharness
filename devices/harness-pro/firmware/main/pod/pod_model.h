@@ -59,6 +59,7 @@ typedef struct {
     uint16_t line_at[POD_RECAP_LINES];   // byte offset of each line in recap[]
     bool seen;                           // re-sent since the last pod_model_agents_begin: on the latest agents.* list
     uint8_t ring_at;                     // its place on that list (read only while seen): an app's room keeps that order
+    bool named;                          // the agents.* list in progress names it (pod_model_agents_name): it keeps its place
     bool recap_live;                     // the recap came from a live summary (not a restore)
     uint8_t src;                         // POD_SRC_*: agents.* (the window's tab) and/or player.library
     bool lib_seen;                       // re-sent since the last pod_model_library_begin
@@ -159,9 +160,12 @@ void pod_model_reset(pod_model_t *);
 // The random source a new turn draws its working scene from (pod_agent_t.work_alt): esp_random on the device (pro_app);
 // NULL, the default, always the first scene (the host tests and goldens: the chef).
 void pod_model_random(uint32_t (*rnd)(void));
-// Interface addition: call at agents.begin; agents_end then drops every agent not re-sent since. A ring sends the
-// agents the roster holds before its new ones: a new one on a full roster may take the place of one not re-sent yet.
+// Interface addition: call at agents.begin; agents_end then drops every agent not re-sent since. A new one on a full
+// roster may take the place of one the ring has not re-sent yet: name each of the list's ids first
+// (pod_model_agents_name), then send the rows in the list's order, so it never takes the place of one the list names
+// further on.
 void pod_model_agents_begin(pod_model_t *);
+void pod_model_agents_name(pod_model_t *, const char *id);
 void pod_model_agent(pod_model_t *, const char *id, const char *name, const char *engine, const char *machine);
 void pod_model_agents_end(pod_model_t *);
 void pod_model_swarms(pod_model_t *, const cable_swarm_t *items, const char *const *agent_ids[],

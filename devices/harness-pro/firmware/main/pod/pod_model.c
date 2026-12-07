@@ -120,15 +120,15 @@ static rank_t rank_of(const pod_model_t *m, const pod_agent_t *a) {
 
 // A free slot for a new agent, or -1. When full it evicts the lowest-ranked library-only agent if the newcomer
 // outranks it. An agents.* agent (newcomer == NULL) always gets in, and may also take the place of a window agent the
-// ring in progress has not re-sent: else a full ring of old window agents would keep the new ring's out. A ring sends
-// the agents the roster holds before its new ones, so that is one the ring does not name. One whose only source is the
-// window goes first (agents.end drops it anyway). Outside a ring every window agent is seen.
+// ring in progress has not re-sent: else a full ring of old window agents would keep the new ring's out. Never one the
+// ring names (pod_model_agents_name), which would come back blank further on. One whose only source is the window goes
+// first (agents.end drops it anyway). Outside a ring every window agent is seen.
 static int make_room(pod_model_t *m, const rank_t *newcomer) {
     if (m->agent_count < POD_AGENTS_MAX) return m->agent_count;
     int worst = -1;
     for (int i = 0; i < m->agent_count; i++) {
         const pod_agent_t *a = &m->agents[i];
-        if ((a->src & POD_SRC_TAB) && (newcomer || a->seen)) continue;
+        if (a->named || ((a->src & POD_SRC_TAB) && (newcomer || a->seen))) continue;
         if (a->src == POD_SRC_TAB) { worst = i; break; }
         if (worst < 0 || rank_worse(rank_of(m, a), rank_of(m, &m->agents[worst]))) worst = i;
     }
@@ -143,7 +143,7 @@ static int make_room(pod_model_t *m, const rank_t *newcomer) {
 // ── change detection ─────────────────────────────────────────────────────────────────────────────────
 // These feeds run on the cable_link task (12 KB stack, the parser takes ~7 of it): a pod_agent_t is ~2.7 KB (recap[]), so a feed must not
 // hold a copy of one to see whether it changed anything. It takes a 64-bit FNV-1a signature of the agent's
-// visible fields before and after instead. Left out: seen, ring_at, lib_seen, src and age_s (sweep bookkeeping: the
+// visible fields before and after instead. Left out: seen, ring_at, named, lib_seen, src and age_s (sweep bookkeeping: the
 // agents.* sweep bumps the one part of it a reader sees, an app's room, itself); event_ms only when `with_event` is
 // false (a fresh stamp alone is not one).
 // A fresh slot (already zeroed): the turn stats are unknown, not zero, and nothing is withheld until its `agent` row says so.
@@ -204,6 +204,12 @@ void pod_model_agents_begin(pod_model_t *m) {
     for (int i = 0; i < m->agent_count; i++) m->agents[i].seen = false;
 }
 
+// Not a re-send: the rows still come in the list's order, which gives each its place (ring_at).
+void pod_model_agents_name(pod_model_t *m, const char *id) {
+    int i = find_idx(m, id);
+    if (i >= 0) m->agents[i].named = true;
+}
+
 void pod_model_agent(pod_model_t *m, const char *id, const char *name, const char *engine, const char *machine) {
     int i = find_idx(m, id);
     if (i < 0) {
@@ -240,6 +246,7 @@ void pod_model_agents_end(pod_model_t *m) {
     bool drop[POD_AGENTS_MAX] = {false};
     for (int i = 0; i < m->agent_count; i++) {
         pod_agent_t *a = &m->agents[i];
+        a->named = false;
         if ((a->src & POD_SRC_TAB) && !a->seen) {
             a->src &= (uint8_t)~POD_SRC_TAB;
             if (!a->src) drop[i] = true;
