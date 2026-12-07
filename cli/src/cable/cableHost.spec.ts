@@ -147,6 +147,21 @@ describe('notification read receipts', () => {
     expect(all.listUnread()).toEqual([done, broke, asks])
   })
 
+  // The window's row of a pane question carries that question's own words (desktop app_unread), and it is the row the
+  // dial's drawer shows for it. The devices' own rows were masked before their cut, and stay in their words.
+  it('a window\'s row holding a key is masked as the question is, and the devices\' own rows are kept as they are', () => {
+    // Fake secrets are joined at run time, so no line of source holds a whole token for a secret scanner to flag.
+    const fake = (...parts: string[]) => parts.join('')
+    const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+    // As random as a token of its length gets: in a pane question it is masked.
+    const notice = { agentId: 'o1', machineId: 'mine', question: true, text: 'Zq8vR2xK9mP4tL7wB3nY6cF1hJ5gD0sA' }
+    const asks = { agentId: 'h1', machineId: 'other', question: true, text: `Use ${KEY}?`, readToken: 'turn-1' }
+    const host = new DaemonCableHost(wiring({ noticeRows: () => [notice] }))
+    host.setUnread([asks])
+    expect(host.listUnread()).toEqual([notice, { ...asks, text: 'Use [secret]?' }])
+    expect(host.listUnread({ needs: true })).toEqual([{ ...asks, text: 'Use [secret]?' }])
+  })
+
   // Cards and waits are Needs you rows on a dial that says `needs` (Diego, 2026-11-30), and its drawer holds none of them.
   // The other dials' drawers do not move.
   describe('a dial that says needs', () => {
