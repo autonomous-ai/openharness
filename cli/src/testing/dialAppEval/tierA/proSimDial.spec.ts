@@ -97,6 +97,21 @@ async function inRoom(dial: ProSimDial) {
 
 const opens = (end: Awaited<ReturnType<typeof plugged>>) => end.said('agent.open').map((m) => [m.agentId, m.reason])
 
+/** A Needs you card of c's that takes the screen once the glass is quiet: `take` puts its row ahead (pod/needs.c). */
+const NEED = { t: 'needs', total: 1, items: [{ id: 'eval-n1', agentId: 'eval-c', name: 'Test run', engine: 'claude',
+  text: 'Eval: go on?', kind: 'card', ageS: 0, take: true }] }
+/** The card takes the screen within the needs' quiet after the last touch (HT_NEEDS_QUIET_MS) and a render pass. */
+const CARD_WITHIN_MS = 5_000
+
+/** In Claude's room on a, with the Needs you card up over it. */
+async function carded(dial: ProSimDial) {
+  const end = await inRoom(dial)
+  await end.tell(NEED)
+  await run(dial, CARD_WITHIN_MS, () => dial.faces.at(-1)?.screen?.card.up === true)
+  expect(dial.faces.at(-1)?.screen?.card.up).toBe(true)
+  return end
+}
+
 describe("tier A's Pro on the Pro sim", () => {
   it("builds where CI's Linux job grades the Pro", (ctx) => {
     if ('reason' in built && !(process.env.CI && process.platform === 'linux')) ctx.skip(`the Pro sim did not build: ${built.reason}`)
@@ -160,6 +175,14 @@ describe("tier A's Pro on the Pro sim", () => {
     expect(dial.faces.at(-1)?.active).toBe('eval-a')
   })
 
+  it('sets a Needs you card aside before it swipes: a sideways swipe on the card pages its rows', async (ctx) => {
+    const dial = pro(ctx)
+    const end = await carded(dial)
+    await dial.swipe('eval-b')
+    expect(dial.faces.at(-1)).toMatchObject({ active: 'eval-b', screen: { card: { up: false } } })
+    expect(opens(end)).toEqual([['eval-b', 'swipe']])
+  })
+
   it('a swipe to an agent no app holds throws with what the Pro shows, and saves its picture', async (ctx) => {
     const shots = mkdtempSync(join(tmpdir(), 'pro-shots-'))
     try {
@@ -208,6 +231,14 @@ describe("tier A's Pro on the Pro sim", () => {
     expect(begin).toMatchObject({ agentId: 'eval-b' })
     expect(end.pcm()).toBe(2)
     expect(end.said('voice.end')).toEqual([expect.objectContaining({ uploadId: begin.uploadId })])
+  })
+
+  it("sets a Needs you card aside before it talks: a tap on the card is the card's", async (ctx) => {
+    const dial = pro(ctx)
+    const end = await carded(dial)
+    await dial.voice([Buffer.alloc(640, 7)])
+    expect(end.said('voice.begin')).toEqual([expect.objectContaining({ agentId: 'eval-a' })])
+    expect(end.pcm()).toBe(1)
   })
 
   it('talks to nobody with no agent screen on the glass: nothing is sent, and the step goes on', async (ctx) => {
