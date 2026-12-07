@@ -64,10 +64,11 @@ const HOLDOUT_SHAPES: Record<string, Record<string, string[]>> = {
 
 const SHAPED = Object.values(HOLDOUT_SHAPES).flatMap((set) => Object.values(set).flat())
 
-/** The ids under root, other than the 36 holdout3-5 cases, that are not a plain one-ask with no shape field. */
+/** The ids under root, other than the 36 holdout3-5 cases, that are not a plain one-ask with no shape field. The
+ *  climb-test cases (ids lock-*) carry their shape by convention, so they are left out. */
 function shapedOutsideHoldouts(root?: string): string[] {
   return loadScenarios(root)
-    .filter((s) => !SHAPED.includes(s.id))
+    .filter((s) => !SHAPED.includes(s.id) && !s.id.startsWith('lock-'))
     .filter((s) => shapeOf(s) !== 'one-ask' || 'shape' in JSON.parse(readFileSync(join(s.dir, 'scenario.json'), 'utf8')))
     .map((s) => s.id)
 }
