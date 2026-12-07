@@ -1,11 +1,16 @@
 /**
  * The regressions of Diego's Pro bugs of 2026-12-07 that both devices share (docs/plans/2026-12-07-pro-app-eval-design.md,
- * "The six regression scenarios"; docs/plans/2026-12-07-pro-app-eval-plan.md, Task 15): PR3, PR4 and PR6. Tier A alone,
+ * "The six regression scenarios"; docs/plans/2026-12-07-pro-app-eval-plan.md, Task 15): PR3, PR4 and PR6, and PR7 from
+ * the Harness Max's review (a library row's `idle` over Done). Tier A alone,
  * as tier B is the next item's, on the round and the Pro, and on every platform: none uses tmux, herdr or iTerm2. A
  * function, as orcaScenarios.ts: it uses the catalog's builders, so it is called once the catalog has them.
  */
-import { claudeGhost, claudeSessions, listed, orcaGhost, orcaOpening, orcaSession, orcaStarted, S, scenario } from './catalog.js'
-import type { Scenario } from './types.js'
+import { claudeGhost, claudeSessions, listed, orcaGhost, orcaOpening, orcaSession, orcaStarted, S, scenario, titleOf } from './catalog.js'
+import type { Scenario, SessionDef, SessionKey } from './types.js'
+
+/** A Harness agent running Claude Code, its agent id a fixed made-up UUID from its key's bytes. */
+const harnessAgent = (key: SessionKey): SessionDef => ({ key, app: 'claude', harness: true,
+  id: `00000000-0000-4000-8d00-${Buffer.from(key).toString('hex').padStart(12, '0')}`, title: titleOf(key), cwd: `/work/eval-${key}`, ageMs: 0 })
 
 export function parityScenarios(): Scenario[] {
   return [
@@ -100,6 +105,38 @@ export function parityScenarios(): Scenario[] {
         { id: 'awake', kind: 'text', dim: 'P1', hides: 'z z z', after: 'back' },
       ],
       probes: [{ id: 'recap', kind: 'recap', dim: 'D6', session: 'z', text: 'Eval answer for a.', after: 'stop' }],
+    }),
+    // Scored under the Claude app, the one its agent runs. Its recap and room are not graded: on the Pro a Harness agent's
+    // room is reached from Home's Working or Notices card, which no step reaches yet.
+    scenario({
+      id: 'PR7', app: 'claude', tiers: ['a'],
+      title: 'A Harness agent whose turn just ended keeps Done after the library is sent again',
+      dims: ['D4'], sessions: [harnessAgent('h1'), { ...harnessAgent('z'), ghost: true }], world: { front: 'other' },
+      steps: [
+        // Harness's page, the only one with agents, is shown from the start; the person picks its card on Home all the
+        // same, whose agents' states the Pro's checks read.
+        ...listed('harness', ['h1']),
+        { kind: 'pick', page: 'harness' },
+        ...listed('harness', ['h1']),
+        { kind: 'harness.turn', session: 'h1', event: 'start' },
+        { kind: 'wait', ms: 2 * S },
+        { label: 'stop', kind: 'harness.turn', session: 'h1', event: 'end', lastAnswer: 'Eval answer for h1.' },
+        // Past the daemon's next tick, which sends the Pro's library again with h1's row `idle` (cableSession.ts
+        // syncPlayerLibrary); the round is never sent the library.
+        { kind: 'wait', ms: 3 * S },
+        { label: 'settled', kind: 'look' },
+        { kind: 'wait', ms: 1 * S },
+      ],
+      checks: [
+        // Done as the turn ends, before the library comes again.
+        { id: 'ended', kind: 'state', dim: 'D4', session: 'h1', state: 'done', after: 'stop', at: 'settled' },
+        // The Pro's model takes the library's `idle` over Done (pod_model.c pod_model_library_row), as the Harness Max's
+        // review found of its own. A person sees no difference in the room: the recap and its pet stay, as an idle agent
+        // with a recap opens on it (pod_model_opens_on_recap). The fix is the daemon's: the library's row should take
+        // HarnessSource's done (cableHost.ts playerLibrary), not the Pro's.
+        { id: 'done', kind: 'state', dim: 'D4', session: 'h1', state: 'done', after: 'settled' },
+      ],
+      probes: [{ id: 'done', kind: 'state', dim: 'D4', session: 'z', state: 'done', after: 'stop' }],
     }),
   ]
 }

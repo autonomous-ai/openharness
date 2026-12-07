@@ -172,7 +172,7 @@ describe('the regressions on both devices', () => {
     expect(pr7.sessions.filter((d) => !d.ghost).map((d) => [d.key, d.harness, d.title])).toEqual([['h1', true, 'Eval H1']])
     expect(pr7.sessions.filter((d) => d.ghost).map((d) => [d.key, d.harness])).toEqual([['z', true]])
     expect(pr7.world).toEqual({ front: 'other' })
-    expect(pr7.steps[0]).toEqual({ kind: 'pick', page: 'harness' })
+    expect(pr7.steps.filter((step) => step.kind === 'pick')).toEqual([{ kind: 'pick', page: 'harness' }])
     const turn = pr7.steps.flatMap((step) => (step.kind === 'harness.turn' ? [[step.event, step.lastAnswer]] : []))
     expect(turn).toEqual([['start', undefined], ['end', 'Eval answer for h1.']])
     expect(pr7.steps[labelAt(pr7, 'stop')]).toMatchObject({ kind: 'harness.turn', session: 'h1', event: 'end' })
@@ -190,7 +190,7 @@ describe('the regressions on both devices', () => {
     const h1 = agentIdOf(pr7.sessions.find((d) => d.key === 'h1')!)
     const steps = timeline(pr7)
     const at = (label: string): number => steps.find((s) => s.label === label)!.at
-    const face = (when: number, state: string): Seen['faces'][number] => ({ at: when, page: 'harness', tiles: [h1], active: null, refused: 0,
+    const face = (when: number, state: 'done' | 'idle'): Seen['faces'][number] => ({ at: when, page: 'harness', tiles: [h1], active: null, refused: 0,
       screen: { stack: [{ view: 'tabs' }], card: { up: false, rows: [] }, appShown: 'harness',
         apps: [{ id: 'harness', count: 1, agents: [{ id: h1, name: 'Eval H1', state }] }], hits: [], runs: [] } })
     const shown = (id: string, faces: Seen['faces']): number => evaluate(pr7.checks.find((c) => c.id === id)!, pr7,
