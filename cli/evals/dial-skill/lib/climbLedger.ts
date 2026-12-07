@@ -11,7 +11,7 @@ export interface Units { claude: number; codex: number }
 /** The day ledger and the run lock of the repo `dir` is in, in a folder of git's common dir: every worktree of the repo
  *  shares it, so a climb in one checkout and an audit in another count one day's units and take one lock. */
 export function climbFiles(dir: string): { ledger: string; lock: string } {
-  const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: dir, encoding: 'utf8', stdio: 'pipe' }).trim()
+  const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: dir, encoding: 'utf8', stdio: 'pipe', timeout: 10_000 }).trim()
   const shared = join(common, 'dial-climb')
   mkdirSync(shared, { recursive: true })
   return { ledger: join(shared, 'climb-ledger.jsonl'), lock: join(shared, 'climb.lock') }

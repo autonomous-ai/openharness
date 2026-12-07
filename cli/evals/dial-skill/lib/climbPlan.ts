@@ -55,8 +55,8 @@ export function chunkOf(
   return n ? pending.slice(0, n) : null
 }
 
-export const CONCURRENCY = { claude: 3, codex: 1 }
-export const TIMEOUT_S = 1500
+const CONCURRENCY = { claude: 3, codex: 1 }
+const TIMEOUT_S = 1500
 // A mean over a few quick rows would plan a chunk the slower cases do not fit.
 const LATENCY_FLOOR_S = 300
 // A row's latency is its agent's alone: a need case's two judge calls come after it.

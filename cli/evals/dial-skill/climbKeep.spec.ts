@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { KEEP_LEVEL, keepOf, numberOf, screenTop, valStats, winnerOf, type ValStats } from './lib/climbKeep.js'
-import type { Row } from './lib/climbRows.js'
+import { KEEP_LEVEL, keepOf, screenTop, valStats, winnerOf, type ValStats } from './lib/climbKeep.js'
+import { numberOf, type Row } from './lib/climbRows.js'
 import { pairedBootstrap, RESAMPLES } from './lib/climbStats.js'
 
 /** An ok row of case `id` (a split id), its score and ring as the grade gives them. */
