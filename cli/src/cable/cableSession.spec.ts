@@ -10761,7 +10761,10 @@ describe('the app filter', () => {
       state.shown = 'ghostty'
       const backAt = c.port.sent.length
       c.port.say({ t: 'agents.refresh' })
-      await vi.waitFor(() => expect(restores()).toEqual(['g1', 'g2', 'g3', 'v1', 'v2', 'g1', 'g2', 'g3', 'g4']))
+      // Only g4, which the dial never got: a round dial keeps g1-g3's recaps while they are off its ring.
+      await vi.waitFor(() => expect(restores()).toEqual(['g1', 'g2', 'g3', 'v1', 'v2', 'g4']))
+      await settle()
+      expect(restores()).toEqual(['g1', 'g2', 'g3', 'v1', 'v2', 'g4'])
       const back = c.port.sent.slice(backAt)
       expect(back.findIndex((m) => m.t === 'agents.end')).toBeLessThan(back.findIndex((m) => m.t === 'summary' && m.agentId === 'g4'))
     } finally { await c.session.stop() }
