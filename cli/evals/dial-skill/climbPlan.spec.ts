@@ -60,6 +60,18 @@ describe('a chunk', () => {
     expect(chunkOf(pending, { ...roomy, left, secondsLeft, secondsPerCaseRep: secondsPerCaseRep(2700, 'claude') })).toBeNull()
   })
 
+  it('plans the probe, then case-reps in waves of the concurrency, each at least 300 s with the judge after', () => {
+    const left = { claude: 600, codex: 300 }
+    // 60 s rows count as 300 s: a wave is 300 + 120 s of judge, after the probe's 120 s; a fourth case-rep is a second wave.
+    expect(chunkOf(pending, { ...roomy, left, latency: 60, secondsLeft: 539 })).toBeNull()
+    expect(chunkOf(pending, { ...roomy, left, latency: 60, secondsLeft: 959 })).toEqual([pending[0], pending[1]])
+    expect(chunkOf(pending, { ...roomy, left, latency: 60, secondsLeft: 960 })).toEqual(pending)
+    // Before any row has a latency, a case-rep takes the whole timeout, its judge in it; Codex runs one at a time.
+    const codex = [{ id: 'no-need.codex', reps: [0, 1] }]
+    expect(chunkOf(codex, { ...roomy, engine: 'codex', left, latency: null, secondsLeft: 120 + 2 * 1500 - 1 })).toBeNull()
+    expect(chunkOf(codex, { ...roomy, engine: 'codex', left, latency: null, secondsLeft: 120 + 2 * 1500 })).toEqual(codex)
+  })
+
   it('takes a case-rep as long as the timeout when no run has a latency yet', () => {
     expect(secondsPerCaseRep(null, 'claude')).toBe(500)
     expect(secondsPerCaseRep(null, 'codex')).toBe(1500)
