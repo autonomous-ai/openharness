@@ -174,6 +174,12 @@ function readFileNoFollow(p) {
 function readIfPresent(p) {
   try { return readFileNoFollow(p); } catch (e) { if (e?.code === 'ENOENT') return null; throw e; }
 }
+// The same as bytes, for what is compared byte for byte.
+function bytesIfPresent(p) {
+  let fd;
+  try { fd = openNoFollow(p, FS.O_RDONLY); } catch (e) { if (e?.code === 'ENOENT') return null; throw e; }
+  try { return readFileSync(fd); } finally { closeSync(fd); }
+}
 function mkdirNoFollow(dir) {
   if (isSymlink(dir)) throw new Error(`refusing to use symlinked directory: ${dir}`);
   mkdirSync(dir, { recursive: true });
@@ -446,6 +452,14 @@ async function loadCases(ctx) {
       if (ctx.mode && !s.parts) throw new Error(`${s.id} is no task in parts: --mode runs only those`);
     }
     filters.push(new Set(ctx.cases.map(scenarioOf)));
+  }
+  // A split of tasks in parts alone runs nothing without --mode, and one of none of them nothing with it: either would exit 0.
+  if (ctx.split && !ctx.cases) {
+    const named = scenarios.filter(s => filters[0].has(s.id));
+    const split = ctx.split.join(',');
+    if (named.length > 0 && !named.some(s => Boolean(s.parts) === Boolean(ctx.mode)))
+      throw new Error(ctx.mode ? `the ${split} split holds no task in parts: --mode runs only those`
+        : `the ${split} split holds tasks in parts alone: run it with --mode self or --mode lead`);
   }
   // Resume keys on (id, rep) alone: a pass with or without the skill over claude rows run the other way would mix both in
   // one variant, as would a pass with or without --follow-ups over a need scenario's rows run in the other number of turns.
@@ -1171,6 +1185,9 @@ async function main() {
   }
   // dial skill eval: which engine the flow is of decides what is refused, and a refusal leaves no folder of the variant.
   const codex = codexPass(args, st, vdir);
+  // dial skill eval: a pass on Codex took the flow there. One of tasks in parts takes it on Claude too: beside another, it would
+  // run each of their workers again.
+  if (codex === null && args.mode) lockFlow();
   mkdirNoFollow(join(vdir, 'traces'));
   checkHarness(statePath, st, args.approveHarness);
   // The runner stages the text dialSkill.ts holds for the flow's engine, not the variant's SKILL.md: a round run under
@@ -1181,6 +1198,16 @@ async function main() {
     eprint(`${args.variant}/SKILL.md is not the ${name} text cli/src/devices/dialSkill.ts holds: set the file to it, then rerun`);
     process.exit(2);
   }
+  // dial skill eval: every Claude arm of a task in parts runs the Stop answer CLI 0.7.21 ships (design 5.3), so a text's hooks
+  // are the flow's v11's, byte for byte. A stand-in runs no hook.
+  if (args.mode && !codex && args.agents.includes('claude'))
+    for (const file of ['hooks.json', 'harness-answers.json']) {
+      const [given, shipped] = [join(vdir, file), join(args.flow, 'v11', file)].map(bytesIfPresent);
+      if (given === null || shipped === null || !given.equals(shipped)) {
+        eprint(`${args.variant}/${file} is not the flow's v11/${file}: under --mode every Claude text runs the Stop answer CLI 0.7.21 ships`);
+        process.exit(2);
+      }
+    }
   const ctx = { ...args, state: st, ...variantHooks(vdir, st), codex }; // dial skill eval: read once, after the gate
   // dial skill eval: the cap is on the flow's total, so the guard starts from what every pass before this one spent.
   ctx.guard = new SpendGuard(args.spendCapUsd, flowSpend(args.flow, codex));
@@ -1246,13 +1273,15 @@ async function pass(ctx) {
   }
   const refDir = join(ctx.flow, 'baseline', 'ref');
   const tasks = [], unanswered = [];
+  // dial skill eval: a lead's rep already told of as unanswered, by its error row.
+  const told = new Set(rowsIn(errorsPath).filter(row => row?.failure_class === 'worker_unanswered').map(row => `${row.prompt_id}\0${row.rep}`));
   for (const c of cases) for (let rep = 0; rep < ctx.reps; rep++) {
     if (done.has(`${pathSafeId(c.id)}\0${rep}`)) continue;
     // dial skill eval: a lead runs on its workers' answers of the same rep, so it waits for all of them.
     const workers = ctx.role === 'lead' ? answersOf(ctx, c, rep) : undefined;
     if (workers === null) {
       eprint(`  [${ctx.variant}] ${c.id} rep${rep}: a worker has no answer; not run`);
-      unanswered.push({ id: pathSafeId(c.id), rep });
+      if (!told.has(`${pathSafeId(c.id)}\0${rep}`)) unanswered.push({ id: pathSafeId(c.id), rep });
       continue;
     }
     tasks.push({ c, rep, workers });
@@ -1271,8 +1300,8 @@ async function pass(ctx) {
     appendFileNoFollow(errorsPath, JSON.stringify({ prompt_id: id, rep, failure_class: 'runner_died', error: 'the runner ended while the case ran',
       model: AGENT_CONFIG.codexModel, ...codex.mark }) + '\n');
   // dial skill eval: a skipped lead is an invalid task row (design 5.3), its spend its workers'; with no row the summary
-  // would drop it and the invalid count would read low. A rerun runs it once its workers answer, as any failed case: on
-  // Codex, only under --rerun-failed.
+  // would drop it and the invalid count would read low. It has one, however often it is rerun. A rerun runs it once its
+  // workers answer, as any failed case: on Codex, only under --rerun-failed.
   for (const { id, rep } of unanswered)
     appendFileNoFollow(errorsPath, JSON.stringify({ prompt_id: id, rep, failure_class: 'worker_unanswered', error: 'a worker has no answer',
       model: null, ...codex?.mark }) + '\n');
@@ -1412,6 +1441,10 @@ async function pass(ctx) {
           grade: g.grade, explanation: g.explanation,
           ...(codex ? codexRow(run, g, codex) : {}), // dial skill eval
         };
+        // dial skill eval: what its lead's `harness show` prints, kept beside its trace, and before its row, so no worker is done
+        // without it; one that did not run clean has none.
+        if (ctx.role === 'worker' && row.status === 'ok')
+          writeFileNoFollow(join(vdir, 'traces', answerFile(safeId, rep)), run.clean(run.answer));
         appendFileNoFollow(resultsPath, JSON.stringify(row) + '\n');
         rowWritten = true; // past this point the attempt is scored - a later throw (trace write, ref freeze) must not also append an error row
         ctx.guard.add(row, counted); // dial skill eval
@@ -1419,9 +1452,6 @@ async function pass(ctx) {
         if (run.transcript)
           writeFileNoFollow(join(vdir, 'traces', `${safeId}_rep${rep}.json`),
             JSON.stringify(run.transcript, null, 2));
-        // dial skill eval: what its lead's `harness show` prints, kept beside its trace; one that did not run clean has none.
-        if (ctx.role === 'worker' && row.status === 'ok')
-          writeFileNoFollow(join(vdir, 'traces', answerFile(safeId, rep)), run.clean(run.answer));
         // For pairwise: on the baseline run, freeze the reference output once.
         if (ctx.variant === 'baseline' && run.output != null
             && !REF_EXTS.some(ext => lexists(join(refDir, safeId) + ext))) {
