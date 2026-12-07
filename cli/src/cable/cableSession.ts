@@ -532,6 +532,8 @@ export interface CableHost {
   swipeSwitches?(agentId: string, opts?: { apps?: boolean }): boolean
   /** How a hand's turn to such an agent ended: the dial rested on it for SWIPE_REST_MS, or left it first. */
   swipeEnded?(agentId: string, how: 'rest' | 'superseded', opts?: { apps?: boolean }): void
+  /** A Pro swiped onto another app's agent: a tap still opening acts no more. */
+  supersedeTap?(): void
   /** A hand turned the dial to an agent, whatever its pane or none, as it turned: never the dial's echo of a move the app
    *  asked for, which the focus guard drops first. */
   turned?(): void
@@ -1901,7 +1903,8 @@ export class CableSession {
         // the app, which stays where it is (on tmux's or herdr's page the rest brings it, spec §4). Opened as a tap, a Pro
         // swipe between Orca tabs raised Orca (Diego's Pro eval PR4, 2026-12-07). So is one onto an agent the ring last sent
         // lacks, which a list the Pro kept while the daemon's changed still names: as a tap it also turned the page. The Pro
-        // shows the agent already, so no focus goes back to it.
+        // shows the agent already, so no focus goes back to it. Unlike the round dial's, it stops a tap still opening, with
+        // nothing brought: that tap's app came forward after the swipe (PM 2026-12-07); a Desktop start it leaves waiting.
         const rests = swipe && this.swarmMembers && this.outsideHarness(agentId)
         const moved = rests || (!reason && !row.length && this.swarmMembers && this.lastRing.some((a) => a.id === agentId))
         if (moved) {
@@ -1910,6 +1913,7 @@ export class CableSession {
           this.appFocusUnsent = false
           this.host.turned?.()
           if (rests) {
+            this.host.supersedeTap?.()
             if (this.lacks(agentId, 'f')) this.host.markSeen?.(agentId, this.asItself)
             else this.host.focus(agentId)
             this.restOn(agentId)

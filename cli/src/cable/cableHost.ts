@@ -737,12 +737,21 @@ export class DaemonCableHost implements CableHost {
   /** A tap on a Harness agent that started Desktop, until its window comes (setSwarms), and its timer's cancel. One at
    *  a time: the last tap on any agent wins (openAgent), and so does a Pro's swipe openAgent is given; a swipe starts
    *  no wait, but takes over a tap's, and the wait is then `counted` no more. A Pro's swipe onto another app's agent
-   *  is the round dial's focus (CableSession) and ends none, as the round dial's swipe. In memory only. */
+   *  is the round dial's focus (CableSession) and ends none, as the round dial's swipe, though it stops a tap still
+   *  opening (supersedeTap). In memory only. */
   private waiting: { machineId: string; agentId: string; counted: boolean; cancel: () => void } | null = null
 
-  /** The person's taps, and the Pro's swipes openAgent is given, in turn: a source that waits before it acts asks
+  /** The person's taps, and the Pro's swipes (openAgent, supersedeTap), in turn: a source that waits before it acts asks
    *  whether its tap is still the latest (openAgent). */
   private taps = 0
+
+  /** A Pro's swipe onto another app's agent, which rests as the round dial's and never comes to openAgent: a tap still
+   *  opening acts no more, and nothing is brought (PM 2026-12-07: a tap opening slowly brought its app forward after the
+   *  person swiped to another app's agent). It ends no Desktop start, as the round dial's swipe (`waiting`); its rest
+   *  supersedes a rest's or a pick's open itself (swipeEnded). */
+  supersedeTap(): void {
+    this.taps++
+  }
 
   /** The person's rests, picks, taps and Clarifys, in turn: an open of a rest or a pick on tmux's or herdr's page, or of a
    *  Clarify, still reading its client asks whether a later one came (openOnPage), so the last wins (spec §4), a rest that
@@ -1289,7 +1298,8 @@ export class DaemonCableHost implements CableHost {
       const tap = this.taps
       return this.openThrough(outside, () => this.taps === tap).then((opened) => {
         // A later tap replaced this one before it acted (eval I13, PM 2026-11-24): the later tap's end is the one counted.
-        // A later Pro swipe onto a Harness agent counts none, so that tap has no end counted: a known limit of the spec
+        // A later Pro swipe, onto a Harness agent or another app's (supersedeTap), counts none, so that tap has no end
+        // counted: a known limit of the spec
         // (docs/plans/2026-12-04-pro-swipe-not-answer-design.md).
         if (opened === 'superseded') return opened
         this.openEnded(agentId, opened ? { outcome: 'ok' } : { outcome: 'failed', code: 'not_opened' })
