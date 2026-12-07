@@ -239,6 +239,71 @@ describe('AgentStreams', () => {
       }
       expect(keptBytes(h.streams)).toBeLessThan(16384 + 2 * 32768 + 1024)
     })
+
+    it('a tool start sends the held last word before the tool card', () => {
+      const h = hub()
+      h.streams.subscribe('dev', 'agent', 60, ALL)
+      h.streams.ingest('agent', [started, text('Let me look.'), toolStart])
+      expect(h.sent.map(s => [s.frame.kind, s.frame.payload])).toEqual([
+        ['stream.text', { text: 'Let me look.' }],
+        ['stream.tool', { phase: 'start', toolUseId: 't1', tool: 'Bash', input: '{"command":"ls -la"}' }],
+      ])
+    })
+
+    it('a key split across a tool start shows no fragment, and goes out masked once white space follows it', () => {
+      const h = hub()
+      h.streams.subscribe('dev', 'agent', 60, ALL)
+      h.streams.ingest('agent', [started, text(`Here: ${KEY.slice(0, 8)}`), toolStart, text(`${KEY.slice(8)} and more `)])
+      vi.advanceTimersByTime(250)
+      h.streams.ingest('agent', [ended()])
+      expect(h.texts().some(t => leaks(t, KEY))).toBe(false)
+      expect(h.sent.map(s => [s.frame.kind, s.frame.payload])).toEqual([
+        ['stream.text', { text: 'Here: ' }],
+        ['stream.tool', { phase: 'start', toolUseId: 't1', tool: 'Bash', input: '{"command":"ls -la"}' }],
+        ['stream.text', { text: '[secret] and more ' }],
+        ['stream.final', { text: 'Here: [secret] and more' }],
+      ])
+    })
+  })
+
+  describe('the final and tool input, masked', () => {
+    it('stream.final masks a key', () => {
+      const h = hub()
+      h.streams.subscribe('dev', 'agent', 60, new Set(['final'] as const))
+      h.streams.ingest('agent', [started, text(`Your key is ${KEY} now.`), ended()])
+      expect(h.sent.map(s => s.frame.payload)).toEqual([{ text: 'Your key is [secret] now.' }])
+    })
+
+    it('a final past 16 KB ending mid-key shows no fragment and says truncated', () => {
+      const h = hub()
+      h.streams.subscribe('dev', 'agent', 60, new Set(['final'] as const))
+      // The kept head ends 13 characters into the key.
+      h.streams.ingest('agent', [started, text('word '.repeat(3275)), text(`${KEY} and more.`), ended()])
+      const [final] = h.sent.map(s => s.frame.payload as { text: string; truncated?: boolean })
+      expect(leaks(final.text, KEY)).toBe(false)
+      expect(final.text.startsWith('word word')).toBe(true)
+      expect(final.truncated).toBe(true)
+    })
+
+    it('a tool input with a key across 1024 B shows no fragment', () => {
+      const h = hub()
+      h.streams.subscribe('dev', 'agent', 60, ALL)
+      // `{"command":"` is 12 bytes: the key runs from byte 1012 across the 1024 B cut.
+      h.streams.ingest('agent', [{ type: 'tool_start', payload: { id: 't', tool: 'Bash', input: { command: `${'echo '.repeat(200)}${KEY}` } } }])
+      const input = (h.sent[0].frame.payload as { input: string }).input
+      expect(leaks(input, KEY)).toBe(false)
+      expect(input.endsWith('[secret]"}')).toBe(true)
+    })
+
+    it('a key in a nested tool input value is masked', () => {
+      const h = hub()
+      h.streams.subscribe('dev', 'agent', 60, ALL)
+      h.streams.ingest('agent', [
+        { type: 'tool_start', payload: { id: 't', tool: 'MultiEdit', input: { edits: [{ new_string: `token ${KEY}` }] } } },
+        { type: 'tool_start', payload: { id: 'u', tool: 'Shell', input: `curl -H ${KEY}` } },
+      ])
+      expect(h.sent.map(s => (s.frame.payload as { input: string }).input)).toEqual(['{"edits":[{"new_string":"token [secret]"}]}', 'curl -H [secret]'])
+    })
   })
 })
 
