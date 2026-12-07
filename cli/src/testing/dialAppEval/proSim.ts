@@ -1,12 +1,13 @@
 /**
  * Builds the Pro sim, the Pro's firmware C for the host (devices/harness-pro/firmware/test/pro_sim.sh), for the dial
- * eval's tier A. The binary sits in a temp folder named by a hash of every file it compiles, so a build with the same
+ * eval's tier A. The binary sits in a cache folder named by a hash of every file it compiles, so a build with the same
  * inputs compiles nothing (docs/plans/2026-12-07-pro-app-eval-design.md, "The Pro sim").
  */
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { accessSync, constants, existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
-import { tmpdir, userInfo } from 'node:os'
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync,
+  statSync } from 'node:fs'
+import { userInfo } from 'node:os'
 import { delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -20,12 +21,16 @@ export const PRO_SIM_FIRMWARE = 'PRO_SIM_FIRMWARE'
 const CHECKOUT_FW = fileURLToPath(new URL('../../../../devices/harness-pro/firmware', import.meta.url))
 // pro_sim.c, its script and its stubs are always this checkout's, whichever firmware they build.
 const TEST = join(CHECKOUT_FW, 'test')
+// This checkout's and this account's, where tools keep their caches: a shared /tmp lets another account plant a
+// binary the eval runs, and vitest gives each run and worker a temp folder of its own, so a cache there never hits.
+const CACHE = fileURLToPath(new URL('../../../node_modules/.cache/harness-pro-sim', import.meta.url))
 
 export interface ProSimDeps {
   has(cmd: string): Promise<boolean>
   run(cmd: string, args: string[], cwd?: string): Promise<{ code: number; stdout: string; stderr: string }>
   platform: NodeJS.Platform
-  tmp: string
+  /** The folder whose builds are trusted: created for this account alone, and refused if any other could write in it. */
+  cache: string
   env: NodeJS.ProcessEnv
   /** The account's home, from its passwd entry: vitest's setup points HOME at a temp folder, so HOME cannot say. */
   home: string
@@ -53,7 +58,7 @@ export function proSimDeps(childProcess: Pick<typeof import('node:child_process'
       })
     }),
     platform: process.platform,
-    tmp: tmpdir(),
+    cache: CACHE,
     env: process.env,
     home: userInfo().homedir,
   }
@@ -88,6 +93,18 @@ function inputsHash(fw: string, cjson: string): string {
   return hash.digest('hex').slice(0, 16)
 }
 
+/** Whether path is, once made, this account's own folder, never a link, that no other account can write in: only then
+ *  is a binary in it this account's build (as cli/src/__fixtures__/vitestRun.ts own()). */
+function privateFolder(path: string): boolean {
+  try {
+    mkdirSync(path, { recursive: true, mode: 0o700 })
+    const info = lstatSync(path)
+    return info.isDirectory() && (!process.getuid || info.uid === process.getuid()) && (info.mode & 0o022) === 0
+  } catch {
+    return false
+  }
+}
+
 export async function buildProSim(given: Partial<ProSimDeps> = {}): Promise<ProSimBuilt | ProSimGap> {
   const deps: ProSimDeps = { ...proSimDeps({ execFile }), ...given }
   const named = deps.env[PRO_SIM_FIRMWARE]
@@ -99,12 +116,13 @@ export async function buildProSim(given: Partial<ProSimDeps> = {}): Promise<ProS
   const commit = git.code === 0 && git.stdout.trim() ? git.stdout.trim() : null
   const gap = (reason: string): ProSimGap => ({ reason, firmware, commit })
   if (!(await deps.has('cc'))) return gap('no cc')
+  if (!privateFolder(deps.cache)) return gap('cache not private')
 
   // pro_sim.sh's default, `${IDF_PATH:-$HOME/esp/esp-idf-5.5.4}`, but from the account's home: under vitest HOME is a
   // temp folder. pro_sim.sh gets IDF_PATH on its command line below, so its own default is never used.
   const idf = deps.env.IDF_PATH || join(deps.home, 'esp', 'esp-idf-5.5.4')
   const cjson = join(idf, 'components', 'json', 'cJSON')
-  const folder = existsSync(join(cjson, 'cJSON.c')) ? join(deps.tmp, `harness-pro-sim-${inputsHash(fw, cjson)}`) : null
+  const folder = existsSync(join(cjson, 'cJSON.c')) ? join(deps.cache, inputsHash(fw, cjson)) : null
   // The folder only ever appears by the rename below, so one there is a finished build.
   if (folder && existsSync(folder)) return { bin: join(folder, 'pro_sim'), firmware, commit }
   if ((await deps.run('python3', ['-c', 'import PIL'])).code !== 0) return gap('no python3 with Pillow')
