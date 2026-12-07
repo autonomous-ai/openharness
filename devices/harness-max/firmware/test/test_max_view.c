@@ -767,6 +767,26 @@ static void test_long_texts_stay_in_their_boxes(void)
     CHECK(ht_pro_width(&mx_sb_30, t->text) <= 328);
 }
 
+// A first word longer than a row's bytes (a long URL) still shows: one row of it, cut inside the detail's box.
+static void test_long_first_word_shows(void)
+{
+    fresh();
+    char url[160] = "https://example.com/";
+    while (strlen(url) < 153) strcat(url, "a");
+    pod_agent_t *q = agent(0, "q", "claude", POD_ASKING);
+    snprintf(q->question, sizeof q->question, "%s is this the page?", url);
+    CHECK(strcspn(q->question, " ") == 153);
+    overview_page(1, (const max_state_t[]){MAX_STATE_NEEDS});
+    draw_overview();
+    const ht_run_t *rows[2];
+    CHECK(detail_rows(0, rows) == 1);
+    CHECK(rows[0]->y == 272 && rows[0]->fg == ht_rgb(DIM));
+    CHECK(rows[0]->x >= CELL_X[0] + 32 && rows[0]->x + rows[0]->w <= CELL_X[0] + 448);
+    CHECK(!strncmp(rows[0]->text, "https://example.com/", 20));
+    const size_t len = strlen(rows[0]->text);
+    CHECK(len > 3 && !strcmp(rows[0]->text + len - 3, "..."));
+}
+
 // A spinner word too long for the chip is cut on a character, with "...", never the clock.
 static void test_long_verb_keeps_the_clock(void)
 {
@@ -862,6 +882,7 @@ int main(void)
     test_redraw_time_of_an_age();
     test_long_texts_stay_in_their_boxes();
     test_long_verb_keeps_the_clock();
+    test_long_first_word_shows();
     test_worst_page_fits_the_runs();
     test_hit();
     printf("test_max_view: %d checks passed\n", checks);
