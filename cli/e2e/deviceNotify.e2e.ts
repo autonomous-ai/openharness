@@ -21,8 +21,8 @@
  * - a Harness agent's turn that asks permission, is allowed on the dial and goes on rings when it ends (#4620);
  * - a tap on the card of a session in an Orca terminal switches Orca to it and keeps the card, so the dial's face of it
  *   still asks, until the agent closes it; a fake `orca` (harness/fakeOrca.ts) stands in for Orca, which never runs;
- * - after its agent's turn starts, a Harness Pro, whose firmware drops the agent's question there, gets the card back as
- *   a row, and the round dial gets no question frame;
+ * - after its agent's turn starts, a Harness Pro gets the card back as a row, as Pro firmware before 0.1.19 drops the
+ *   agent's question there, and the round dial gets no question frame;
  * - it rings with a window open on its tab;
  * - with the dial unplugged, or no dial on this computer, it prints `no dial`, and the second starts nothing;
  * - a pending card comes back after the devices process restarts, as a silent row that opens to its line
@@ -715,8 +715,9 @@ describe('harness device notify', () => {
     expect(rang(dial, engine.id, back)).toEqual([])
   })
 
-  // The Pro's firmware drops an agent's question when that agent's next turn starts (pod_model.c set_state), while the
-  // devices keep the card: they give it back to the Pro as a drawer row. The round dial keeps the card through a turn
+  // Pro firmware before 0.1.19 drops an agent's question when that agent's next turn starts (pod_model.c set_state),
+  // while the devices keep the card: they give it back to the Pro as a drawer row; later firmware keeps the question
+  // until its close (#4766), and the row is the same. The round dial keeps the card through a turn
   // start, and any question frame would ring it again.
   it('after its agent\'s turn starts, a Harness Pro gets the card back as a row, and the round dial gets no question frame', async () => {
     const { d, desk } = await fresh()

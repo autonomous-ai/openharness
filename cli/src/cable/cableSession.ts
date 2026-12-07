@@ -4046,10 +4046,12 @@ export class CableSession {
   }
 
   /**
-   * The Pro's firmware, which the Max runs too, drops an agent's question whenever that agent leaves the asking state
-   * (pod_model.c set_state): at a turn start, a turn's end or failure, and a live summary, which ends the turn there. A
-   * turn no longer closes a notice card (2026-11-27): the card stayed open, off the Pro. It goes back held, a drawer
-   * row, which the firmware's later sweeps keep; once a card, as those frames come again and again. Never a question
+   * Pro firmware before 0.1.19, which the Max runs too, drops an agent's question whenever that agent leaves the asking
+   * state (pod_model.c set_state): at a turn start, a turn's end or failure, and a live summary, which ends the turn
+   * there. A turn no longer closes a notice card (2026-11-27): the card stayed open, off the Pro. It goes back held, a
+   * drawer row, which the firmware's later sweeps keep; once a card, as those frames come again and again. From 0.1.19
+   * (#4766) the firmware keeps a question until its close, and a notice card is a row of the `needs` frame: there this
+   * only marks the inbox entry held and sends the drawer again. Never a question
    * frame, and nothing to a round dial: it keeps the card through them, and any question frame rings it. Never a prompt
    * an outside agent waits on, shown only as well: it goes with its wait, and its row would stay after the agent moved on.
    */

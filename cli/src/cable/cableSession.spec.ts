@@ -7422,8 +7422,8 @@ describe('hello capabilities', () => {
 })
 
 // A notice card stays open through its agent's turn start (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md,
-// rule 9). The Pro's firmware drops the agent's question there, so the Pro gets the card back held; the round dial keeps
-// it, and any question frame rings it.
+// rule 9). Pro firmware before 0.1.19 drops the agent's question there, so the Pro gets the card back held; the round
+// dial keeps it, and any question frame rings it.
 describe("a notice card after its agent's turn start", () => {
   const LINE = 'Ship the release?'
   const notice = [{ key: 'notice', q: LINE, options: ['In Terminal'] }]
