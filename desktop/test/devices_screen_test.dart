@@ -413,7 +413,7 @@ void main() {
   });
 
   testWidgets(
-    'a Max shows Harness Max and Brightness alone; a new Pro shows Harness Pro',
+    'a Max shows Brightness and Voice language; a new Pro shows Harness Pro',
     (tester) async {
       final dial = DialState();
       final controller = DevicesController(
@@ -466,10 +466,11 @@ void main() {
       expect(find.textContaining('Harness Max'), findsNWidgets(2));
       expect(find.text('Harness Max'), findsOneWidget);
       expect(find.textContaining('Harness Max · '), findsOneWidget);
-      expect(find.text('Brightness'), findsOneWidget);
+      for (final t in ['Brightness', 'Voice language']) {
+        expect(find.text(t), findsOneWidget, reason: t);
+      }
       for (final t in [
         'Sound',
-        'Voice language',
         'Reverse scrolling',
         'Still companion',
         'Faces',
@@ -745,6 +746,60 @@ void main() {
     controller.dispose();
     dial.dispose();
   });
+
+  testWidgets(
+    'Voice language: a person picks Deutsch on a Max and the Max is sent de',
+    (tester) async {
+      final dial = DialState();
+      final sent = <(String, Map<String, Object?>)>[];
+      final controller = DevicesController(
+        dial: dial,
+        accountId: 'a',
+        sendSettings: (id, patch) async {
+          sent.add((id, patch));
+          return true;
+        },
+      );
+      await controller.load();
+      report(dial, [
+        DialStatus.fromJson({
+          'attached': true,
+          'id': 'max',
+          'mac': 'aa:bb:cc:ee',
+          'fw': '0.0.1',
+          'hw': 'harness-max',
+          'board': 'max',
+          'settings': {
+            'brightness': 70,
+            'character': 2,
+            'face': 720,
+            'round': false,
+            'muted': false,
+            'quiet': false,
+            'straightTitle': true,
+            'focusFace': true,
+            'scrollReversed': false,
+            'voiceLang': 'en',
+          },
+        }),
+      ]);
+      await pump(tester, controller);
+      final key = controller.devices.single.key;
+      await tester.tap(find.byKey(ValueKey('device-card-$key')));
+      await tester.pumpAndSettle();
+      final field = find.byWidgetPredicate((w) => w is AppSelectField<String>);
+      await tester.ensureVisible(field);
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Deutsch').last);
+      await tester.pump();
+      expect(sent, hasLength(1));
+      expect(sent.single.$2, {'voiceLang': 'de'});
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+      dial.dispose();
+    },
+  );
 
   testWidgets(
     'Voice language: a dial holding de shows Deutsch when it cannot be changed',
