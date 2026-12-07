@@ -16,11 +16,13 @@ cflags=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SA
 python3 "$pro/scripts/gen_fonts.py" --font "$pro/fonts/LiberationSans-Regular.ttf" --out "$out/pro_fonts.c"
 python3 "$pro/scripts/gen_fonts.py" --max --out "$out/max_fonts.c"
 
-# Stack guard: max_view.c runs on the render task, max_gesture.c on the touch task and max_feed.c on both, so their
-# frames are capped as the Pro caps its render-task code (a frame over the limit overflows the task's stack on the
-# device). Each is compiled alone: the Pro files they link with have frames over the cap of their own.
+# Stack guard: max_view.c and max_beat.c run on the render task, max_gesture.c on the touch task and max_feed.c on the
+# render and cable_link tasks, so their frames are capped as the Pro caps its render-task code (a frame over the limit
+# overflows the task's stack on the device). Each is compiled alone: the Pro files they link with have frames over the
+# cap of their own.
 cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" \
    -c -o "$out/max_view.o" "$fw/main/app/max_view.c"
+cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -c -o "$out/max_beat.o" "$fw/main/app/max_beat.c"
 cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main" -I"$pro/main/pod" \
    -c -o "$out/max_feed.o" "$fw/main/app/max_feed.c"
 cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main/display" \
@@ -40,7 +42,7 @@ cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -o "$out/test_max_gestu
 "$out/test_max_gesture"
 
 # The heartbeat's 10 s window, its frame maxima and the alive line with the cable numbers.
-cc "${cflags[@]}" -I"$fw/main/app" -o "$out/test_max_beat" "$here/test_max_beat.c" "$fw/main/app/max_beat.c"
+cc "${cflags[@]}" -I"$fw/main/app" -o "$out/test_max_beat" "$here/test_max_beat.c" "$out/max_beat.o"
 "$out/test_max_beat"
 
 # The cable's callbacks into the Pod model, the order by need, the pages and the library sweep.
