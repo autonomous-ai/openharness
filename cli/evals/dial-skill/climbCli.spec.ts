@@ -218,3 +218,52 @@ describe('climb.mjs run', () => {
     }
   })
 })
+
+describe('climb.mjs stage', () => {
+  function stage(...args: string[]) {
+    return spawnSync(process.execPath, ['--import', 'tsx', join(kit, 'climb.mjs'), 'stage', ...args], {
+      cwd: cliDir, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: tmp, TMPDIR: tmpdir() },
+    })
+  }
+
+  /** A Codex test flow beside the climb flow, a climb flow itself. */
+  function testFlow(): string {
+    const test = join(kit, 'test')
+    mkdirSync(test)
+    writeFileSync(join(test, '_state.json'), JSON.stringify({ engine: 'codex', climb: {} }))
+    return test
+  }
+
+  it('requires --flow and --test-flow', () => {
+    const out = stage('--flow', climbFlow({ engine: 'codex' }))
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain('--flow and --test-flow are required')
+  })
+
+  it("refuses with exit 2, then copies the climb's best into the test flow, and again leaves it as it is", () => {
+    const flow = climbFlow({ engine: 'codex' })
+    const test = testFlow()
+
+    const base = stage('--flow', flow, '--test-flow', test)
+
+    expect(base.status).toBe(2)
+    expect(base.stderr).toContain("the climb's best is the shipped base")
+
+    const state = JSON.parse(readFileSync(join(flow, '_state.json'), 'utf8'))
+    writeFileSync(join(flow, '_state.json'), JSON.stringify({ ...state, climb: { ...state.climb, best: 'v2' } }))
+    mkdirSync(join(flow, 'v2'))
+    writeFileSync(join(flow, 'v2', 'SKILL.md'), 'candidate\n')
+    // Named from cli/, as the README gives them.
+    const args = ['--flow', relative(cliDir, flow), '--test-flow', relative(cliDir, test)]
+
+    const out = stage(...args)
+    const again = stage(...args)
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(out.stdout).toBe(`${join(relative(cliDir, test), 'v2')}: staged SKILL.md\n`)
+    expect(again.status, again.stderr).toBe(0)
+    expect(again.stdout).toBe(`${join(relative(cliDir, test), 'v2')} already holds the climb's best\n`)
+    expect(readFileSync(join(test, 'v2', 'SKILL.md'), 'utf8')).toBe('candidate\n')
+  })
+})
