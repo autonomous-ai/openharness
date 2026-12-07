@@ -76,6 +76,18 @@ describe('a climb flow\'s rows', () => {
     ])
   })
 
+  it("keeps running a case-rep whose errors were the runner's death or a model the service swapped in", () => {
+    const errors = [
+      ...Array.from({ length: 3 }, () => errorRow('a.claude.crowd', 0, 'runner_died')),
+      ...Array.from({ length: 3 }, () => errorRow('b.claude.crowd', 0, 'serving_substitution')),
+    ]
+
+    expect(pendingOf([], errors, ['a.claude', 'b.claude'], 1)).toEqual([
+      { id: 'a.claude', reps: [0] },
+      { id: 'b.claude', reps: [0] },
+    ])
+  })
+
   it('lists the baseline and the numbered variants, in number order', () => {
     for (const name of ['v10', 'baseline', 'v2', 'v1', 'val', 'ref']) mkdirSync(join(flow, name))
     writeFileSync(join(flow, 'narrative.md'), '')
