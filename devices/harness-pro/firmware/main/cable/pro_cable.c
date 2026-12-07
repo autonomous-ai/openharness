@@ -1062,7 +1062,9 @@ static void session_up(const cJSON *p)
     s_agent_count = 0;
     atomic_store(&s_lib_requested, false);
     // The same computer back inside the hold: pro_app would read another link-up as a new host and empty the app ring.
+    // It relinks instead, asking again for the library whose request the unplug dropped.
     if (!s_shown || moved) pro_app_link(true, s_machine_name);
+    else pro_app_relink();
     s_shown = true;
     // ASK FOR BOTH, EXPLICITLY: a rebooted device greets with the same mac and version, which the daemon reads as a
     // keepalive and answers with nothing.
