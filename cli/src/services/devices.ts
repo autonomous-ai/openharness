@@ -2618,10 +2618,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // ── Orca's ring in Orca's tab order ────────────────────────────────────────────────────────────────
   //
   // Read from Orca's layouts (`orca terminal list --include-visual-layouts`) each time an agent enters or leaves Orca's
-  // ring while a dial is attached, one read at a time (docs/plans/2026-11-16-dial-orca-focus-order-design.md, decided 2).
-  // Never polled: a tab dragged with no agent coming or going waits for the next change, as a poll would run Orca's CLI
-  // every few seconds for as long as a dial is attached, for a drag that seldom comes. A part of its own: a throw on its
-  // path costs the dial nothing.
+  // ring while a dial is attached, one read at a time (docs/plans/2026-11-16-dial-orca-focus-order-design.md, decided 2);
+  // and, for the titles Orca's tabs take after that read, at a turn's start or end in an Orca terminal, at most once in
+  // ORCA_TITLES_MS, and once ORCA_CAME_MS after an agent comes (2026-12-07). Never polled: a tab dragged or renamed with
+  // no agent coming, going or turning waits for the next of those, as a poll would run Orca's CLI every few seconds for
+  // as long as a dial is attached, for a change that seldom comes. A part of its own: a throw on its path costs the dial
+  // nothing.
   const orcaReads = deps.orcaReads ?? createOrcaReads(apps)
   /** Whether a dial is attached: the fleet tells `watching` for the first and the last alone. */
   let dialOn = false
