@@ -31,12 +31,9 @@ function desk(opts: {
   keys?: Record<string, string[]>; clock?: number; restored?: StoredNotice[]
   /** The uuids drawn first, before the desk's own. */
   uuids?: string[]
-  /** Whether a dial that says `needs` is attached. */
-  needs?: boolean
 } = {}) {
   const state = {
     connected: opts.connected ?? true, at: 0, clock: opts.clock ?? 0, ids: 0, resolved: 0, changes: 0, redraws: [] as string[][], held: new Set<string>(),
-    needs: opts.needs ?? false,
     /** The agents in Clarify's turn. */
     clarifying: new Set<string>(),
     /** The timers' own time, apart from the wall clock: a sleep moves the clock alone. */
@@ -51,7 +48,6 @@ function desk(opts: {
   const gone: Array<[string, GoneCard, NoticeEnd]> = []
   const notices = new Notices({
     connected: () => state.connected,
-    needs: () => state.needs,
     resolve: (ask) => {
       state.resolved += 1
       const agentId = ask.sessionId ?? 'a1'
@@ -1595,7 +1591,7 @@ describe('a card\'s own need, for a dial that says needs', () => {
     ({ agentId: 'a', keys: ['claude:S1'], id: qid(90), line: W(90), host: 'orca', at: NOW - 60_000, ...over })
 
   it('a row is the card\'s own line, with the session that rang and who its caller is', () => {
-    const rig = desk({ needs: true, clock: NOW, hosts: { h: 'harness' }, keys: {
+    const rig = desk({ clock: NOW, hosts: { h: 'harness' }, keys: {
       a: ['claude:S1', 'herdr:w1:p1'], b: ['codex:T1'], c: ['opencode:O1', '%1'], d: ['%2'], e: ['%3', 'claude:S2'],
       f: ['claude:'], h: ['claude:H1'],
     } })
@@ -1612,14 +1608,14 @@ describe('a card\'s own need, for a dial that says needs', () => {
       { id: cid(7), agentId: 'f', line: VPN, kind: 'plain', host: 'orca', at: NOW, newAt: 6 * MIN },
       { id: cid(8), agentId: 'h', line: VPN, kind: 'plain', host: 'harness', engine: 'claude', session: 'claude:H1', at: NOW, newAt: 7 * MIN },
     ])
-    const unlisted = desk({ needs: true, who: WHO })
+    const unlisted = desk({ who: WHO })
     say(unlisted, W(1))
     expect(unlisted.notices.needCards()).toEqual(
       [{ id: cid(1), agentId: 'a', line: W(1), kind: 'waiting', host: 'orca', who: WHO, at: 0, newAt: 0 }])
   })
 
   it('card answers the card of that id, and none for an id no card has', () => {
-    const rig = desk({ needs: true })
+    const rig = desk()
     say(rig, W(1))
     say(rig, P(2))
     expect(rig.notices.card(cid(2))).toEqual(
@@ -1628,18 +1624,16 @@ describe('a card\'s own need, for a dial that says needs', () => {
     expect(rig.notices.card(cid(2))).toBeUndefined()
   })
 
-  it('two waiting cards of an agent are both new and take two of the hour\'s twenty, with such a dial or none', () => {
-    for (const needs of [true, false]) {
-      const rig = desk({ needs })
-      expect(say(rig, W(1))).toEqual({ result: 'shown', card: { id: cid(1), kind: 'waiting' } })
-      expect(say(rig, W(2))).toEqual({ result: 'shown', card: { id: cid(2), kind: 'waiting' } })
-      expect(news(rig)).toEqual([[cid(1), 0], [cid(2), MIN]])
-      expect(hourLeft(rig)).toBe(18)
-    }
+  it('two waiting cards of an agent are both new and take two of the hour\'s twenty', () => {
+    const rig = desk()
+    expect(say(rig, W(1))).toEqual({ result: 'shown', card: { id: cid(1), kind: 'waiting' } })
+    expect(say(rig, W(2))).toEqual({ result: 'shown', card: { id: cid(2), kind: 'waiting' } })
+    expect(news(rig)).toEqual([[cid(1), 0], [cid(2), MIN]])
+    expect(hourLeft(rig)).toBe(18)
   })
 
   it('the hour\'s twenty refuse a card behind another, as it would ring', () => {
-    const rig = desk({ needs: true })
+    const rig = desk()
     say(rig, W(1))
     expect(hourLeft(rig)).toBe(19)
     expect(say(rig, W(2)).result).toBe('limited')
@@ -1648,7 +1642,7 @@ describe('a card\'s own need, for a dial that says needs', () => {
 
   // P3: it asks nothing of the person, so it rings there and takes no screen, which its row says by its kind.
   it('a proceeding card behind a waiting one is new too, and rang', () => {
-    const rig = desk({ needs: true })
+    const rig = desk()
     say(rig, W(1))
     expect(say(rig, P(2)).card).toEqual({ id: cid(2), kind: 'proceeding' })
     expect(rig.notices.needCards().map(({ kind, newAt }) => [kind, newAt])).toEqual([['waiting', 0], ['proceeding', MIN]])
@@ -1658,7 +1652,7 @@ describe('a card\'s own need, for a dial that says needs', () => {
   // O6: what was held back behind a question is new as that one closes, and rings then.
   describe('behind another question of its agent', () => {
     it('a card is no row, and is new once, as that question closes', () => {
-      const rig = desk({ needs: true })
+      const rig = desk()
       rig.state.held.add('a')
       expect(say(rig, W(1)).result).toBe('shown')
       say(rig, W(2))
@@ -1681,7 +1675,7 @@ describe('a card\'s own need, for a dial that says needs', () => {
     })
 
     it('neither another card of its agent nor a dial that attaches makes it new', () => {
-      const rig = desk({ needs: true })
+      const rig = desk()
       rig.state.held.add('a')
       say(rig, W(1))
       rig.state.held.delete('a')
@@ -1697,7 +1691,7 @@ describe('a card\'s own need, for a dial that says needs', () => {
 
     // It rang before the restart: a question's close and a dial that attaches leave it.
     it('a restored card is a row once its agent is listed, never new', () => {
-      const rig = desk({ needs: true, clock: NOW, restored: [
+      const rig = desk({ clock: NOW, restored: [
         kept(), kept({ id: qid(91), line: P(91) }), kept({ agentId: 'w', keys: [], id: qid(92), host: '', who: WHO }),
       ] })
       expect(news(rig)).toEqual([[cid(92), undefined]])
@@ -1712,7 +1706,7 @@ describe('a card\'s own need, for a dial that says needs', () => {
     })
 
     it('a new card behind a restored one is new', () => {
-      const rig = desk({ needs: true, clock: NOW, restored: [kept()], keys: { a: ['claude:S1'] } })
+      const rig = desk({ clock: NOW, restored: [kept()], keys: { a: ['claude:S1'] } })
       expect(say(rig, W(1)).card).toEqual({ id: cid(1), kind: 'waiting' })
       expect(news(rig)).toEqual([[cid(90), undefined], [cid(1), 0]])
     })
@@ -1722,7 +1716,7 @@ describe('a card\'s own need, for a dial that says needs', () => {
   // P1: only the card of a caller no list holds goes by a tap. Two callers with no session in one folder share an agent.
   describe('a tap that names a row', () => {
     const twoCallers = () => {
-      const rig = desk({ needs: true, who: WHO })
+      const rig = desk({ who: WHO })
       say(rig, W(1))
       say(rig, W(2))
       return rig
@@ -1744,65 +1738,11 @@ describe('a card\'s own need, for a dial that says needs', () => {
     })
 
     it('ends none of a listed caller', () => {
-      const rig = desk({ needs: true })
+      const rig = desk()
       say(rig, W(1))
       rig.notices.tapped('a', cid(1))
       expect(rig.ends).toEqual([])
     })
-  })
-
-  // Two states a card, side by side: a dial that does not say `needs` sees nothing of the second one.
-  it('the old dials\' marks do not move', () => {
-    const run = (needs: boolean) => {
-      const rig = desk({ needs, clock: NOW, hosts: { h: 'harness' }, keys: { r: ['claude:S1'], h: ['claude:H1', '%1'] },
-        restored: [kept({ agentId: 'old' })] })
-      const { notices, state } = rig
-      const rows: unknown[] = []
-      const step = (go: () => unknown) => {
-        go()
-        rows.push(notices.rows('m'))
-      }
-      step(() => say(rig, W(1)))
-      step(() => say(rig, W(2)))
-      step(() => say(rig, P(3)))
-      step(() => say(rig, P(4), 'b'))
-      step(() => say(rig, W(5), 'b'))
-      step(() => say(rig, W(6), 'b'))
-      // The card behind it comes up in that change.
-      step(() => notices.done(by('b'), cid(5)))
-      step(() => state.held.add('c'))
-      step(() => say(rig, W(7), 'c'))
-      step(() => say(rig, W(8), 'c'))
-      step(() => notices.attached())
-      step(() => notices.reask('c'))
-      step(() => state.held.delete('c'))
-      step(() => notices.reask('c'))
-      step(() => notices.reask('c'))
-      step(() => say(rig, W(9), 'h'))
-      step(() => say(rig, VPN, 'h'))
-      step(() => say(rig, W(10), 'r'))
-      step(() => notices.look(false, () => [{ agentId: 'r', session: 'claude:S1', panes: [] }]))
-      step(() => notices.done(by('a'), cid(1)))
-      step(() => notices.prompted(by('b'), 'person'))
-      step(() => notices.tapped('b'))
-      step(() => notices.attached())
-      step(() => notices.look(true, () => [{ agentId: 'h', session: 'claude:H1', panes: [] }]))
-      step(() => say(rig, W(11), 'h'))
-      step(() => notices.detached())
-      step(() => notices.spoken('c'))
-      for (const agentId of ['r', 'a', 'b']) step(() => notices.ended(agentId))
-      // x's second card is the twenty-first, so it pushes out the one before it and comes up in that change. Each hour has
-      // room for what a needs dial rings too.
-      state.at += 3_600_000
-      step(() => say(rig, W(12), 'x'))
-      for (let n = 1; n <= 19; n++) step(() => say(rig, VPN, `o${n}`))
-      state.at += 3_600_000
-      step(() => say(rig, W(13), 'x'))
-      return { rows, calls: rig.calls, redraws: state.redraws, counted: rig.counted, ends: rig.ends, logs: rig.logs, stored: notices.stored() }
-    }
-    const without = run(false)
-    expect(run(true)).toEqual(without)
-    expect(new Set(without.calls.map(([call]) => call))).toEqual(new Set(['ask', 'hold', 'close']))
   })
 })
 
@@ -1816,7 +1756,7 @@ describe('a card is pinned and claimed for a reply', () => {
   const GONE = { ok: false, why: 'gone' }
   const SENDING = { ok: false, why: 'sending' }
   const KEYS = { a: ['claude:S1', 'herdr:w1:p1'], b: ['codex:T1'], bare: [], pane: ['%2', 'claude:S2'], other: ['opencode:O1', '%1'] }
-  const rigged = (over: Parameters<typeof desk>[0] = {}) => desk({ needs: true, host: 'ghostty', clock: NOW, keys: KEYS, ...over })
+  const rigged = (over: Parameters<typeof desk>[0] = {}) => desk({ host: 'ghostty', clock: NOW, keys: KEYS, ...over })
   /** [agentId]'s notice of [line], then both clocks a minute on. */
   const say = ({ notices, state }: Rig, line: string, agentId = 'a') => {
     notices.notify(notice(line, agentId))
@@ -2036,7 +1976,7 @@ describe('Clarify reached an agent', () => {
   const ring = ({ notices }: Rig, line: string, agentId = 'a') => notices.notify(notice(line, agentId))
 
   it('clarified takes that card alone, by its own reason, and is no answer', () => {
-    const rig = desk({ needs: true })
+    const rig = desk()
     for (const line of [W(1), W(2), P(3)]) {
       ring(rig, line)
       rig.state.at += MIN
@@ -2053,7 +1993,7 @@ describe('Clarify reached an agent', () => {
   })
 
   it('clarified of a card gone is false, and changes and writes nothing', () => {
-    const rig = desk({ needs: true })
+    const rig = desk()
     ring(rig, W(1))
     rig.notices.done(by('a'), cid(1))
     const { changes } = rig.state
@@ -2067,7 +2007,7 @@ describe('Clarify reached an agent', () => {
 
   // As with a voice: no press comes between the card's end and the send letting go of it.
   it('clarified leaves the card\'s claim to its release', () => {
-    const rig = desk({ needs: true })
+    const rig = desk()
     ring(rig, W(1))
     const release = rig.notices.claim(cid(1))
     expect(rig.notices.clarified(cid(1))).toBe(true)
@@ -2089,10 +2029,10 @@ describe('a notice in Clarify\'s turn', () => {
     stored: notices.stored(), rows: notices.rows('m'), needCards: notices.needCards(), closes: notices.closes(), shown: notices.shown('a'),
     list: notices.list(by('a')), changes, redraws, ids, timers: timers.length, calls, logs, ends })
 
-  it.each<[string, string, boolean]>([
-    ['waiting', W(9), true], ['waiting', W(9), false], ['proceeding', P(9), true], ['proceeding', P(9), false], ['plain', VPN, true], ['plain', VPN, false],
-  ])('is not needed, and moves nothing, its agent\'s restored card neither: %s, "%s", a dial that says needs %s', (kind, line, needs) => {
-    const rig = desk({ needs, clock: NOW, keys: { a: ['claude:S1'] }, restored: [kept] })
+  it.each<[string, string]>([
+    ['waiting', W(9)], ['proceeding', P(9)], ['plain', VPN],
+  ])('is not needed, and moves nothing, its agent\'s restored card neither: %s, "%s"', (kind, line) => {
+    const rig = desk({ clock: NOW, keys: { a: ['claude:S1'] }, restored: [kept] })
     const { notices, state, counted } = rig
     notices.notify(notice(W(1), 'b'))
     const before = all(rig)
@@ -2103,7 +2043,7 @@ describe('a notice in Clarify\'s turn', () => {
   })
 
   it('is not needed with cards of its agent shown and behind, and leaves each as it was', () => {
-    const rig = desk({ needs: true, clock: NOW })
+    const rig = desk({ clock: NOW })
     const { notices, state } = rig
     for (const text of [W(1), W(2), P(3)]) {
       notices.notify(notice(text, 'a'))
@@ -2125,10 +2065,10 @@ describe('a notice in Clarify\'s turn', () => {
     expect(counted).toEqual([['claude', 'no dial', 'waiting']])
   })
 
-  it.each<[string, string, boolean]>([
-    ['another line', W(2), true], ['another line', W(2), false], ['the same line', W(1), true], ['the same line', W(1), false],
-  ])('the first one after it is shown and rings in the same minute, not limited: %s, "%s", a dial that says needs %s', (_, line, needs) => {
-    const { notices, state, calls, counted } = desk({ needs })
+  it.each<[string, string]>([
+    ['another line', W(2)], ['the same line', W(1)],
+  ])('the first one after it is shown and rings in the same minute, not limited: %s, "%s"', (_, line) => {
+    const { notices, state, calls, counted } = desk()
     state.clarifying.add('a')
     for (let n = 0; n < 5; n++) expect(notices.notify(notice(W(1), 'a'))).toEqual(HELD)
     state.clarifying.delete('a')
@@ -2176,7 +2116,7 @@ describe('a card\'s whole text', () => {
   const LINE = composeNotice(QUESTION, 'merge', 'waiting')
   const FULL = composeNotice(QUESTION, 'merge', 'waiting', NOTICE_FULL)
   const long = (full = FULL): NoticeAsk => ({ ...notice(LINE, 'a'), full })
-  const rigged = (over: Parameters<typeof desk>[0] = {}) => desk({ needs: true, clock: NOW, keys: { a: ['claude:S1'] }, ...over })
+  const rigged = (over: Parameters<typeof desk>[0] = {}) => desk({ clock: NOW, keys: { a: ['claude:S1'] }, ...over })
 
   it('a card keeps its whole text beside its line, cleaned as the line is', () => {
     const { notices, state } = rigged()
@@ -2237,7 +2177,7 @@ describe('a card\'s whole text', () => {
     notices.notify(long())
     const stored = notices.stored()
     expect(stored.map(({ line, full }) => [line, full])).toEqual([[LINE, FULL]])
-    const back = desk({ needs: true, clock: NOW, restored: stored })
+    const back = desk({ clock: NOW, restored: stored })
     expect(back.notices.needCards().map(({ line, full }) => [line, full])).toEqual([[LINE, FULL]])
   })
 })

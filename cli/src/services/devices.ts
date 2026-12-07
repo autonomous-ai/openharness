@@ -2231,7 +2231,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // Typed, or its type would be read from itself: the cable host's wiring reads it, and it reads the cable built on that host.
   const notices: Notices = new Notices({
     connected: () => cable.isConnected,
-    needs: () => cable.wantsNeeds(),
     resolve: noticeCaller,
     held: (agentId) => questionsOpen.has(agentId) || shown.has(agentId),
     clarifying,

@@ -40,7 +40,6 @@ function rig(rules = OFF, restored: StoredNotice[] = []) {
   const keys: Record<string, string[]> = { a: ['claude:S1'], b: ['codex:T1'], h: ['claude:H1'], n: [] }
   const notices = new Notices({
     connected: () => true,
-    needs: () => true,
     resolve: ({ sessionId }) => ({ agentId: sessionId!, keys: keys[sessionId!], host: sessionId === 'h' ? 'harness' : 'ghostty' }),
     held: () => false,
     clarifying: () => false,

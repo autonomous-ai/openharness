@@ -23,8 +23,6 @@ export interface NoticeCaller {
 
 export interface NoticesDeps {
   connected(): boolean
-  /** Whether a dial that says `needs` is attached: it shows each card as a row of its own, with its own ring. */
-  needs(): boolean
   resolve(ask: NoticeAsk): NoticeCaller
   /** Whether another question of that agent is open on the dials. A dial, and its cable session, hold one question an
    *  agent: a notice asked over it would hide it and drop its close, so the notice waits until it closes. */
