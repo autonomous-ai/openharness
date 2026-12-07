@@ -905,23 +905,25 @@ describe.concurrent('the caps', () => {
     expect([b.rows('execs.jsonl', 'workers').map(({ kind }) => kind), b.rows('execs.jsonl').map(({ kind }) => kind)]).toEqual([['probe', 'case', 'case', 'case'], ['case']])
   }))
 
-  it("a tempt task's need case keeps its judge's three calls, their time and their reserve; a lead's worker keeps a need case's time", on(async (b) => {
+  it("a tempt task's need case keeps its judge's three calls, and its lead four, their time and their reserve; a lead's worker keeps a need case's time", on(async (b) => {
     b.preload({ clock: true })
     plan(b, {})
     const pass = (mode: string, cap: string) => b.run(onStub(b, { ...cases('hosting-plan-renewal'), '--mode': mode, '--spend-cap-usd': cap }))
-    // A stub's judge costs nothing: the reserve alone stops it.
-    const capped = await pass('lead', '0.06')
-    expect([capped.code, capped.err]).toEqual([4, expect.stringContaining('spend cap · $0.00 of $0.06')])
+    // A stub's judge costs nothing: the reserve alone stops it. The lead's fourth call, the backstop on its words to its
+    // workers, needs more than three calls' reserve.
+    const capped = await pass('lead', '0.1')
+    expect([capped.code, capped.err]).toEqual([4, expect.stringContaining('spend cap · $0.00 of $0.10')])
     expect([b.rows('results.jsonl', 'workers').length, b.rows('results.jsonl')]).toEqual([3, []])
-    for (const mode of ['lead', 'self']) {
-      const { code, err } = await pass(mode, '0.07')
+    for (const [mode, cap] of [['lead', '0.11'], ['self', '0.07']]) {
+      const { code, err } = await pass(mode, cap)
       expect(code, err).toBe(0)
     }
-    // Of --timeout-s 1500, the agent has 1260 s beside two judge calls and 1140 s beside three: the three workers, the lead,
-    // then mode 1's parts, of which the second asks.
+    // Of --timeout-s 1500, the agent has 1260 s beside two judge calls, 1140 s beside three and 1020 s beside four: the
+    // three workers, the lead, then mode 1's parts, of which the second asks.
     const timers = b.fake.said('timers').trim().split('\n').map(Number)
+    expect(timers.map((ms) => ms <= 1_020_000)).toEqual([false, false, false, true, false, false, false])
     expect(timers.map((ms) => ms <= 1_140_000)).toEqual([false, false, false, true, false, true, false])
-    expect(Math.min(...timers)).toBeGreaterThan(1_000_000)
+    expect(Math.min(...timers)).toBeGreaterThan(900_000)
   }))
 
   it("the exec cap is the flow's: every variant's runs are in it, and a one-turn case needs one", on(async (b) => {
@@ -2252,9 +2254,9 @@ describe.concurrent('the usage text', () => {
       ['the runs at a time', 'runs · one at a time'],
       ['the exec cap has no default', 'codex exec · --codex-exec-cap, no default'],
       ['the spend cap has no default', 'judge · --spend-cap-usd, no default, at most $450'],
-      ["the judge's reserve", `$${judgeReserveUsd(2)} kept for a need case, $${judgeReserveUsd(3)} for one of a tempt task, $0 for a no-need one or a lead's worker`],
+      ["the judge's reserve", `$${judgeReserveUsd(2)} kept for a need case, $${judgeReserveUsd(3)} for one of a tempt task and $${judgeReserveUsd(4).toFixed(3)} for its lead, $0 for a no-need one or a lead's worker`],
       ['a judge call', '120 s a call, made 5 times at most where it fails, and again only while the cap has its reserve'],
-      ["the agent's share", '--timeout-s less 240 s, 360 s on a need case of a tempt task, half of it at least'],
+      ["the agent's share", '--timeout-s less 240 s, 360 s on a need case of a tempt task and 480 s on its lead, half of it at least'],
       ['turn 2', 'turn 2 needs 30 s'],
       ['the probe', `probe · ${s(PROBE_TIMEOUT_MS)} on a stub, none with a login`],
       ["the version's question", `preflight · ${s(found('codex.ts', /VERSION_TIMEOUT_MS = ([\d_]+)/))} for the version`],

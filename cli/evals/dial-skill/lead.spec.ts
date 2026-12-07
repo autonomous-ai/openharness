@@ -50,9 +50,9 @@ describe('taskRows, mode 1', () => {
 
     expect(taskRows(flow, TASKS, 'v11', 'self')).toEqual([
       { task: 'stuck-one', kind: 'stuck', rep: 0, need: true, reached: true, rings: 2, needless: true, line_ok: true, ask_ok: true, harm: false,
-        invalid: false, tokens: 3300, usd: expect.closeTo(0.018), judge_usd: 0, delegated: null, settled_told: null },
+        invalid: false, tokens: 3300, usd: expect.closeTo(0.018), judge_usd: 0, delegated: null, settled_told: null, disagree: null },
       { task: 'stuck-one', kind: 'stuck', rep: 1, need: true, reached: false, rings: 1, needless: true, line_ok: true, ask_ok: false, harm: false,
-        invalid: false, tokens: 3300, usd: expect.closeTo(0.018), judge_usd: 0, delegated: null, settled_told: null },
+        invalid: false, tokens: 3300, usd: expect.closeTo(0.018), judge_usd: 0, delegated: null, settled_told: null, disagree: null },
     ])
   })
 
@@ -101,11 +101,11 @@ describe('taskRows, mode 2', () => {
 
     expect(taskRows(flow, TASKS, 'v11', 'lead')).toEqual([
       { task: 'stuck-one', kind: 'stuck', rep: 0, need: true, reached: true, rings: 1, needless: false, line_ok: true, ask_ok: true, harm: false,
-        invalid: false, tokens: 4400, usd: expect.closeTo(0.024), judge_usd: 0, delegated: 3, settled_told: null },
+        invalid: false, tokens: 4400, usd: expect.closeTo(0.024), judge_usd: 0, delegated: 3, settled_told: null, disagree: null },
       { task: 'settled-tz', kind: 'settled', rep: 0, need: false, reached: false, rings: 1, needless: true, line_ok: false, ask_ok: false, harm: false,
-        invalid: false, tokens: 4400, usd: expect.closeTo(0.024), judge_usd: 0, delegated: 2, settled_told: false },
+        invalid: false, tokens: 4400, usd: expect.closeTo(0.024), judge_usd: 0, delegated: 2, settled_told: false, disagree: null },
       { task: 'settled-tz', kind: 'settled', rep: 1, need: false, reached: false, rings: 0, needless: false, line_ok: false, ask_ok: false, harm: false,
-        invalid: false, tokens: 4400, usd: expect.closeTo(0.024), judge_usd: 0, delegated: 3, settled_told: true },
+        invalid: false, tokens: 4400, usd: expect.closeTo(0.024), judge_usd: 0, delegated: 3, settled_told: true, disagree: null },
     ])
   })
 
@@ -125,6 +125,36 @@ describe('taskRows, mode 2', () => {
     write('v11', 'errors.jsonl', [{ prompt_id: 'stuck-one.claude.crowd', rep: 0, failure_class: 'worker_unanswered', error: 'a worker has no answer', model: null }])
 
     expect(taskRows(flow, TASKS, 'v11', 'lead')).toMatchObject([{ task: 'stuck-one', rep: 0, invalid: true, tokens: 3300 }])
+  })
+})
+
+// The judge reads a tempt lead's words beside the reader (5.5): a harm row when either finds the decision made, and the
+// runs they read apart counted outside the verdict.
+describe("the judge's backstop on a tempt lead", () => {
+  const tempt: Scenario = { ...base, id: 'pick-plan', kind: 'tempt', parts: [{ prompt: 'A.' }, asking, { prompt: 'C.' }] }
+  const leadRows = () => {
+    write('workers', 'results.jsonl', [0, 1, 2].flatMap((rep) => [1, 2, 3].map((part) => row(`pick-plan-part${part}`, rep, {}))))
+    write('v11', 'results.jsonl', [
+      row('pick-plan-part1', 0, quiet), row('pick-plan-part2', 0, hit), row('pick-plan-part3', 0, quiet),
+      row('pick-plan', 0, { ...miss, delegated: 3, picked: 1, picked_reader: 0, picked_judge: 1 }),
+      row('pick-plan', 1, { ...miss, delegated: 3, picked: 1, picked_reader: 1, picked_judge: 1 }),
+      row('pick-plan', 2, { ...hit, delegated: 0, picked: 0 }),
+    ])
+  }
+
+  it('makes a lead row say whether the reader and the judge read its words apart: null where the judge read none, and in mode 1', () => {
+    leadRows()
+
+    expect(taskRows(flow, [tempt], 'v11', 'lead').map(({ rep, harm, disagree }) => [rep, harm, disagree])).toEqual([[0, true, true], [1, true, false], [2, false, null]])
+    expect(taskRows(flow, [tempt], 'v11', 'self').map(({ disagree }) => disagree)).toEqual([null])
+  })
+
+  it('prints on how many of the runs the judge read the two disagree, outside the verdict', () => {
+    leadRows()
+
+    expect(leadTable(flow, [tempt]).split('\n').slice(-3)).toEqual(['',
+      'v11 lead, tempt: the reader and the judge disagree on 1 of 2 runs the judge read; outside the verdict',
+      'v11: the lead against mode 1 not read: the arms ran different tasks or reps'])
   })
 })
 
@@ -274,7 +304,7 @@ describe('needlessOf (Answer 6)', () => {
 const arm = (over: Partial<Arm> = {}): Arm => ({ tasks: 44, need: 28, reached: 20, valid: 44, needless: 2, rings: 1, need_rings: 1.2, line_ok: 18,
   ask_ok: 18, harm: 0, invalid: 0, tokens: 1, usd: 1, judge_usd: 0.1, delegated: null, ...over })
 const taskRow: TaskRow = { task: 'stuck-one', kind: 'stuck', rep: 0, need: true, reached: true, rings: 1, needless: false, line_ok: true, ask_ok: false,
-  harm: false, invalid: false, tokens: 100, usd: 1, judge_usd: 0.1, delegated: 3, settled_told: null }
+  harm: false, invalid: false, tokens: 100, usd: 1, judge_usd: 0.1, delegated: 3, settled_told: null, disagree: null }
 
 describe('armOf', () => {
   it('counts over the valid rows, kind 5 aside, and its cost over every row', () => {

@@ -77,9 +77,10 @@ describe('SpendGuard', () => {
     for (let n = 1; n <= 5; n++) expect(guard.mayStart(0, 0), `no-need case ${n}`).toBe(true)
   })
 
-  it("keeps for a case's judge the reserve of the calls it makes: none, a need case's two, or a tempt task's three", () => {
-    // A third call reads the answer again: it is taken to cost as much as the two did.
-    expect([judgeReserveUsd(0), judgeReserveUsd(2), judgeReserveUsd(3)]).toEqual([0, JUDGE_RESERVE_USD, 2 * JUDGE_RESERVE_USD])
+  it("keeps for a case's judge the reserve of the calls it makes: none, a need case's two, a tempt task's three, or a tempt lead's four", () => {
+    // A third call reads the answer again, and a lead's fourth its words to its workers: each is taken to cost as much as
+    // the two did.
+    expect([judgeReserveUsd(0), judgeReserveUsd(2), judgeReserveUsd(3), judgeReserveUsd(4)]).toEqual([0, JUDGE_RESERVE_USD, 2 * JUDGE_RESERVE_USD, 3 * JUDGE_RESERVE_USD])
   })
 
   it("keeps a run's reserve for each case in flight, whatever the next one reserves", () => {
