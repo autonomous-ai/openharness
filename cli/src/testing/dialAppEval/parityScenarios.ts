@@ -180,7 +180,7 @@ export function parityScenarios(): Scenario[] {
         // Neither dial hears the turn.error: only what it is sent after the replug tells it.
         { kind: 'harness.turn', session: 'h1', event: 'error' },
         { kind: 'wait', ms: 2 * S },
-        { kind: 'replug' },
+        { label: 'replugged', kind: 'replug' },
         ...listed('harness', ['h1']),
         // The round's attach sends its drawer right after the ring. A replug inside the Pro's 15 s hold keeps its ring but
         // relinks (pro_cable.c session_up, pro_app_relink): its next tick asks for the library again, with h1's row
@@ -192,7 +192,8 @@ export function parityScenarios(): Scenario[] {
       // The Pro's model read the library's `failed` as idle and left its flag down (pod_model.c state_of_status); the
       // round's drawer carried no `failed` at all.
       checks: [{ id: 'failed', kind: 'state', dim: 'D4', session: 'h1', state: 'failed', after: 'settled' }],
-      probes: [{ id: 'failed', kind: 'state', dim: 'D4', session: 'z', state: 'failed', after: 'settled' }],
+      // From the replug: the round's drawer lands before the look, and the probe's evidence is the changes in its window.
+      probes: [{ id: 'failed', kind: 'state', dim: 'D4', session: 'z', state: 'failed', after: 'replugged' }],
     }),
     // The Pro's USB link loses bytes. A lost restore summary left the Pro showing "z z z" for that agent until it came
     // back to the ring or the cable was replugged (#4771); since #4798 the Pro names the seqs a gap skipped in its
