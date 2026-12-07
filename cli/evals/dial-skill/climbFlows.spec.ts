@@ -29,3 +29,166 @@ describe('the climb bases', () => {
     expect(read('flow-codex-climb', 'baseline', 'SKILL.md')).toBe(DIAL_SKILLS.codex)
   })
 })
+
+import { spawnSync } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, relative } from 'node:path'
+import { CLIMB_FLOWS, climbStates, initFlow, readState, staticPart, writeClimb } from './lib/climbFlows.js'
+import { CLIMB_SEED, poolOf, splitOf } from './lib/climbSplit.js'
+import { caseId, loadScenarios } from './lib/scenarios.js'
+import { writeSummaries } from './lib/summarize.js'
+
+// harness_paths are relative to cli/, the directory the runner is run from.
+const CLI = join(HERE, '..', '..')
+const cliPath = (path: string): string => relative(CLI, path)
+const readFile = (path: string): string => readFileSync(path, 'utf8')
+const generated = climbStates(HERE, loadScenarios())
+const filesIn = (dir: string): string[] => readdirSync(dir, { withFileTypes: true })
+  .flatMap((entry) => (entry.isDirectory() ? filesIn(join(dir, entry.name)) : [join(dir, entry.name)]))
+const holdoutOf = (engine: string): string => (engine === 'codex' ? 'flow-codex-holdout5' : 'flow-holdout5')
+
+// Every eval file the runner loads, followed through relative imports; a .js specifier names its .ts source.
+function runnerImports(file: string, seen = new Set<string>()): Set<string> {
+  for (const [, spec] of readFile(file).matchAll(/from\s+'(\.[^']+)'/g)) {
+    let path = join(dirname(file), spec)
+    if (!existsSync(path)) path = path.replace(/\.js$/, '.ts')
+    if (!path.startsWith(HERE) || seen.has(path)) continue
+    seen.add(path)
+    runnerImports(path, seen)
+  }
+  return seen
+}
+
+describe('the climb flows', () => {
+  it('each committed climb state is what init generates, but its sha and its rounds', () => {
+    expect(Object.keys(generated).sort()).toEqual(['flow-climb', 'flow-climb/val', 'flow-codex-climb', 'flow-codex-climb/val'])
+    for (const { flow } of CLIMB_FLOWS) {
+      expect(staticPart(readState(join(HERE, flow))), flow).toEqual(staticPart(generated[flow]))
+    }
+  })
+
+  it("keeps holdout5's keys and loop settings, and says what the climb reads", () => {
+    for (const { flow, engine } of CLIMB_FLOWS) {
+      const holdout = readState(join(HERE, holdoutOf(engine)))
+      const keys = Object.keys(holdout).filter((key) => key !== 'harness_sha')
+      const settings = keys.filter((key) => key !== 'harness_paths' && !key.endsWith('_ids'))
+      const hooks = engine === 'claude' ? { hooks: cliPath(join(HERE, flow, 'hooks')) } : {}
+      for (const name of [flow, `${flow}/val`]) {
+        expect(Object.keys(generated[name]), name).toEqual([...keys, 'climb'])
+        for (const key of settings) expect(generated[name][key], `${name} ${key}`).toEqual(holdout[key])
+      }
+      expect(generated[flow].climb).toEqual({
+        ...hooks, val: cliPath(join(HERE, flow, 'val')), seed: CLIMB_SEED, best: 'baseline', rounds: [], stopped: null, paused_until: null,
+      })
+      expect(generated[`${flow}/val`].climb).toEqual(hooks)
+    }
+  })
+
+  it("splits the 98 into 74 train and 24 val, each engine's ids", () => {
+    const { train, val } = splitOf(poolOf(HERE), loadScenarios())
+    expect([train.length, val.length]).toEqual([74, 24])
+    const splits = (state: Record<string, unknown>) => ({ train_ids: state.train_ids, val_ids: state.val_ids, test_ids: state.test_ids })
+    for (const { flow, engine } of CLIMB_FLOWS) {
+      const ids = (of: string[]): string[] => of.map((id) => caseId(id, engine))
+      expect(splits(generated[flow]), flow).toEqual({ train_ids: ids(train), val_ids: ids(val), test_ids: [] })
+      expect(splits(generated[`${flow}/val`]), flow).toEqual({ train_ids: [], val_ids: ids(val), test_ids: [] })
+    }
+  })
+
+  it('lists every file flow-holdout5 lists but its own, every pool scenario file, and the hooks', () => {
+    const poolFiles = poolOf(HERE).flatMap(({ ids }) => ids).flatMap((id) => filesIn(join(HERE, 'scenarios', id))).map(cliPath)
+    expect(poolFiles.length).toBeGreaterThan(98)
+    const runner = [...runnerImports(join(HERE, 'run-eval.mjs'))].map(cliPath)
+    for (const { flow, engine } of CLIMB_FLOWS) {
+      const holdout = readState(join(HERE, holdoutOf(engine)))
+      const own = new Set([
+        ...holdout.test_ids.flatMap((id: string) => filesIn(join(HERE, 'scenarios', id.replace(/\.(claude|codex)$/, '')))),
+        ...(engine === 'claude' ? filesIn(join(HERE, holdoutOf(engine), 'v10')) : []),
+      ].map(cliPath))
+      const inherited = (holdout.harness_paths as string[]).filter((path) => !own.has(path))
+      const hooks = engine === 'claude' ? ['hooks.json', 'harness-answers.json'].map((name) => cliPath(join(HERE, flow, 'hooks', name))) : []
+      for (const name of [flow, `${flow}/val`]) {
+        const listed = generated[name].harness_paths as string[]
+        expect(listed, name).toEqual([...new Set(listed)].sort())
+        expect(listed.filter((path) => !existsSync(join(CLI, path))), name).toEqual([])
+        expect([...inherited, ...poolFiles, ...runner, ...hooks].filter((path) => !listed.includes(path)), name).toEqual([])
+        // holdout5's own hook files are its v10's, which no climb pass runs.
+        expect(listed.filter((path) => own.has(path) && !poolFiles.includes(path)), name).toEqual([])
+        expect(listed, name).not.toContain(cliPath(join(CLI, 'src', 'devices', 'dialSkill.ts')))
+      }
+    }
+  })
+
+  it('git keeps the val flow and what is no measurement out, and takes the rest', () => {
+    const ignored = (path: string): boolean => spawnSync('/usr/bin/git', ['check-ignore', '-q', '--no-index', path], { cwd: HERE }).status === 0
+    const out = ['report.html', 'state.json', 'trajectory/x.json', 'baseline/progress.txt', 'v1/private.jsonl', 'baseline/traces/x.json', 'val/_state.json', 'val/v1/results.jsonl']
+    const kept = ['_state.json', 'metrics.md', 'narrative.md', 'baseline/results.jsonl', 'baseline/SKILL.md', 'hooks/hooks.json', 'v1/SKILL.md']
+    for (const { flow } of CLIMB_FLOWS) {
+      for (const path of out) expect(ignored(`${flow}/${path}`), `${flow}/${path}`).toBe(true)
+      for (const path of kept) expect(ignored(`${flow}/${path}`), `${flow}/${path}`).toBe(false)
+    }
+  })
+
+  it('summarize on a copy writes what is committed', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'climb-flows-'))
+    try {
+      for (const { flow } of CLIMB_FLOWS) {
+        const from = join(HERE, flow)
+        // val/ is a flow of its own, kept local.
+        cpSync(from, join(dir, flow), { recursive: true, filter: (path) => path !== join(from, 'val') })
+        writeSummaries(join(dir, flow))
+        const tables = readdirSync(from).filter((name) => /^(baseline|v\d+)$/.test(name)).map((variant) => join(variant, 'table.md'))
+        for (const name of ['narrative.md', 'metrics.md', ...tables]) {
+          expect(readFile(join(dir, flow, name)), `${flow}/${name}`).toBe(read(flow, name))
+        }
+        expect(read(flow, 'narrative.md').split('\n')[0], flow).toMatch(/^# Climb, /)
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('writeClimb keeps a harness_sha written since', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'climb-state-'))
+    try {
+      const file = join(dir, '_state.json')
+      writeFileSync(file, `${JSON.stringify({ reps: 2, climb: { best: 'baseline', rounds: [] } }, null, 2)}\n`)
+      const state = readState(dir)
+      // A person approves the harness while the climb sleeps.
+      writeFileSync(file, `${JSON.stringify({ ...state, harness_sha: 'approved' }, null, 2)}\n`)
+      writeClimb(dir, { ...state.climb, best: 'v1' })
+      expect(readState(dir)).toEqual({ reps: 2, climb: { best: 'v1', rounds: [] }, harness_sha: 'approved' })
+      expect(readdirSync(dir)).toEqual(['_state.json'])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('init writes an absent state and its tables, then names the keys of one that drifted and leaves it', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'climb-init-'))
+    try {
+      for (const holdout of ['flow-holdout5', 'flow-codex-holdout5']) {
+        mkdirSync(join(dir, holdout))
+        for (const name of ['narrative.md', 'metrics.md']) cpSync(join(HERE, holdout, name), join(dir, holdout, name))
+      }
+      for (const name of Object.keys(generated)) {
+        expect(initFlow(dir, name, generated[name]), name).toEqual([])
+        expect(readState(join(dir, name)), name).toEqual(generated[name])
+        expect(readFile(join(dir, name, 'narrative.md')), name).toContain('<!-- status -->')
+        expect(initFlow(dir, name, generated[name]), name).toEqual([])
+      }
+      expect(readFile(join(dir, 'flow-codex-climb', 'val', 'narrative.md')).split('\n')[0]).toBe('# Climb val, Codex')
+      expect(readFile(join(dir, 'flow-climb', 'metrics.md')).split('\n')[0]).toBe('# Climb, Claude Code: metrics')
+
+      const file = join(dir, 'flow-climb', '_state.json')
+      const outer = generated['flow-climb']
+      const drifted = { ...outer, val_ids: [], harness_sha: 'approved', climb: { ...outer.climb, seed: 'other', rounds: [{}] } }
+      writeFileSync(file, `${JSON.stringify(drifted, null, 2)}\n`)
+      expect(initFlow(dir, 'flow-climb', outer)).toEqual(['climb.seed', 'val_ids'])
+      expect(readFile(file)).toBe(`${JSON.stringify(drifted, null, 2)}\n`)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
