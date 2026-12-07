@@ -273,6 +273,16 @@ static const ht_run_t *cell_text(int c, const ht_pro_font_t *font, const char *t
     return NULL;
 }
 
+// The chip's text run (SemiBold 30) in cell c, or NULL.
+static const ht_run_t *chip_run(int c)
+{
+    for (int i = 0; i < s.count; i++) {
+        const ht_run_t *r = &s.runs[i];
+        if (r->pro_font == &mx_sb_30 && r->x >= CELL_X[c] && r->x < CELL_X[c] + 480) return r;
+    }
+    return NULL;
+}
+
 // The detail rows (Regular 30) drawn in cell c, top first.
 static int detail_rows(int c, const ht_run_t *out[2])
 {
@@ -722,9 +732,39 @@ static void test_long_texts_stay_in_their_boxes(void)
         const size_t len = strlen(r->text);
         if (r->pro_font == &mx_sb_46) CHECK(r->x >= 40 && r->x + r->w <= 260);
         if (r->pro_font == &mx_sb_44) CHECK(len > 3 && !strcmp(r->text + len - 3, "..."));
-        if (r->pro_font == &mx_sb_30 && r->x >= CELL_X[1] && r->x < CELL_X[1] + 480)
-            CHECK(len > 3 && !strcmp(r->text + len - 3, "..."));   // the working chip's long verb
     }
+    // The working chip's long verb is cut, its clock kept.
+    const ht_run_t *t = chip_run(1);
+    CHECK(t != NULL && strstr(t->text, "... " MID " 23h 59m") != NULL);
+    CHECK(!strcmp(t->text + strlen(t->text) - 7, "23h 59m"));
+    CHECK(ht_pro_width(&mx_sb_30, t->text) <= 328);
+}
+
+// A spinner word too long for the chip is cut on a character, with "...", never the clock.
+static void test_long_verb_keeps_the_clock(void)
+{
+    fresh();
+    pod_agent_t *w = agent(0, "w", "claude", POD_WORKING);
+    w->elapsed_s = 222;
+    pod_copy_str(w->verb, sizeof w->verb, "Flibbertigibbeting");
+    overview_page(1, (const max_state_t[]){MAX_STATE_WORKING});
+    draw_overview();
+    const ht_run_t *t = chip_run(0);
+    CHECK(t != NULL && !strncmp(t->text, "Flib", 4));
+    CHECK(!strcmp(t->text + strlen(t->text) - 4, "3:42"));
+    CHECK(ht_pro_width(&mx_sb_30, t->text) <= 328);
+
+    // A word of two-byte letters is cut between them, never inside one.
+    char wide[64] = "";
+    for (int i = 0; i < 31; i++) strcat(wide, "\xc4\x90");
+    pod_copy_str(w->verb, sizeof w->verb, wide);
+    draw_overview();
+    t = chip_run(0);
+    CHECK(t != NULL);
+    const char *cut = strstr(t->text, "... " MID " 3:42");
+    CHECK(cut != NULL && (cut - t->text) % 2 == 0);
+    CHECK(!strcmp(t->text + strlen(t->text) - 4, "3:42"));
+    CHECK(ht_pro_width(&mx_sb_30, t->text) <= 328);
 }
 
 // Review Focus 3: the worst page (three asking Claude pets with their bubbles, the Harness tile, 8 app dots and 11
@@ -793,6 +833,7 @@ int main(void)
     test_hits_after_reorder();
     test_redraw_time();
     test_long_texts_stay_in_their_boxes();
+    test_long_verb_keeps_the_clock();
     test_worst_page_fits_the_runs();
     test_hit();
     printf("test_max_view: %d checks passed\n", checks);
