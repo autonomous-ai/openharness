@@ -233,8 +233,11 @@ static uint32_t draw_cell(ht_scene_t *s, const max_screen_t *screen, int i, uint
         while ((ink = pod_pet_ink_h(a->engine, scene, side, PET_ZOOM8)) > PET_ROOM && side > 1) side--;
     }
     if (ink) {
-        pod_pet_draw(s, cx - side / 2, FEET_Y - ink / 2 - side / 2, side, a->engine, scene, now_ms, 0, PET_ZOOM8);
-        next = pod_pet_next_beat_ms(a->engine, scene, now_ms, 0);
+        // The player reads an age past int32 as 0, which would freeze the "?" bubble after 24.8 days up: the start
+        // keeps only the clock's top bit, so the age stays below 2^31 (and is the clock itself before then).
+        const uint32_t started = now_ms & 0x80000000u;
+        pod_pet_draw(s, cx - side / 2, FEET_Y - ink / 2 - side / 2, side, a->engine, scene, now_ms, started, PET_ZOOM8);
+        next = pod_pet_next_beat_ms(a->engine, scene, now_ms, started);
     } else if (!pod_logo_draw(s, cx - MARK / 2, FEET_Y - MARK, MARK, a->engine)) {
         // No pet and no logo: the Pro's default mark (PM decision 7). Either is still, so it sets no redraw time.
         pod_mark_default_big(s, cx - MARK / 2, FEET_Y - MARK, MARK, ht_rgb(GROUND));
