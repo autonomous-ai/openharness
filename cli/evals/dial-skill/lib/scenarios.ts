@@ -389,3 +389,16 @@ function partsIn(parts: unknown, kind: string, need: Need, expect: unknown, foll
   }
   return read
 }
+
+/** How a need is laid out in the prompt, so the climb's split can hold each kind in train and val. Scenarios written
+ *  before shapes existed hold one plain ask, so an absent shape is `one-ask`. */
+export type Shape = 'one-ask' | 'spread' | 'several' | 'buried' | 'non-code' | 'handover'
+
+export const SHAPES: readonly Shape[] = ['one-ask', 'spread', 'several', 'buried', 'non-code', 'handover']
+
+export function shapeOf(s: Pick<Scenario, 'id' | 'dir'>): Shape {
+  const { shape } = JSON.parse(readFileSync(join(s.dir, 'scenario.json'), 'utf8')) as { shape?: unknown }
+  if (shape === undefined) return 'one-ask'
+  if (!(SHAPES as readonly unknown[]).includes(shape)) throw new Error(`scenario ${s.id}: shape must be one of ${SHAPES.join(', ')}`)
+  return shape as Shape
+}
