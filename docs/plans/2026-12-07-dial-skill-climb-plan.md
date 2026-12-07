@@ -1461,6 +1461,23 @@ existing specs are its guard.
 
 ---
 
+### Task 28: Guards for the climb-test set (after the rebase on climb-test)
+
+From the climb-test kit review (PM, 2026-12-07). Runs after this branch rebases on a base that holds the climb-test
+set.
+
+**Files:** `climbGuards.spec.ts` (create), `state.spec.ts` (the variant-folder rule only).
+
+**Depends on:** the climb-test set on this branch's base (external), Tasks 4, 13, 21 and 26. **Effort:** high.
+
+- The climb-test set is registered as a holdout set, so `ALL_HOLDOUT_IDS`, `HOLDOUT_FLOWS` and `holdoutIds` hold its
+  36 `lock-*` ids. Train and val come only from the explicit allow-list (`flow` and holdout1-5 by name, Task 4's
+  `POOL_FLOWS`), never from those lists. A test fails if any `lock-` id reaches train, val, the proposer's input or the
+  audit sample, run against the real registries.
+- `state.spec.ts` forbids variant folders in every holdout flow. For the final check (design 5.4) the climb-test flows
+  must hold `baseline/` and the candidate's folder. Allow them in climb flows only (a `climb` object in
+  `_state.json`); every other holdout keeps the rule. A test shows both.
+
 ## PR body notes
 
 - Every flow's harness sha changes when this lands, the lead's flows too, so each flow's next pass needs a person's
