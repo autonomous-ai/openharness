@@ -366,7 +366,20 @@ int main(void) {
                 pill += S.runs[i].x >= 260 && S.runs[i].x + S.runs[i].w <= 460 && S.runs[i].y == 430 && S.runs[i].w < 200;
             }
             CHECK(track == 1 && pill <= 1);
-            // linked with nothing to show: the same seven letters, still, in the plain ink; no track, no pill; Home wakes once a second
+            // unlinked with a hint (pro_cable's: no USB host, or a host no daemon answers): exactly that line as one more run, in ph_rg_28 and
+            // the muted ink, centred on x 360 under the track (its foot at y 436) and above the Tabs | Apps pill (y 640)
+            static const struct { pod_link_hint_t hint; const char *text; } H[] = {
+                {POD_HINT_NO_COMPUTER, "Check the USB cable."}, {POD_HINT_OPEN_APP, "Open Harness on your computer."}};
+            for (int h = 0; h < 2; h++) {
+                M.hint = H[h].hint;
+                fresh(); ph_view_home(&F, &N, &M, 0);
+                int texts = 0; for (int i = 0; i < S.count; i++) texts += S.runs[i].pro_kind == K_TEXT;
+                const ht_run_t *r = text_run(H[h].text);
+                CHECK(texts == 8 && r && r->pro_font == &ph_rg_28 && r->fg == ht_rgb(PH_MUTED) && centred_run(r));
+                CHECK(r->y > 436 && r->y + ph_rg_28.height < 640 && !text_run(H[1 - h].text) && F.hit_count == 0);
+            }
+            // linked with nothing to show: the same seven letters, still, in the plain ink; no track, no pill, no hint line even with one
+            // set; Home wakes once a second
             pod_model_link(&M, true);
             CHECK(ph_home_brand(&N, &M) && !ph_home_moves(&N, &M) && ph_home_next_ms(&N, &M, now) == 1000);
             for (int ti = 0; ti < 3; ti++) {
@@ -374,13 +387,14 @@ int main(void) {
                 int order = 0, bar = 0;
                 for (int i = 0; i < S.count; i++) {
                     if (S.runs[i].pro_kind == K_TEXT) {
-                        CHECK(!strcmp(S.runs[i].text, L[order]) && S.runs[i].pro_font == &ph_bd_84 && S.runs[i].fg == ht_rgb(0xF2F7FC));
+                        CHECK(order < 7 && !strcmp(S.runs[i].text, L[order]) && S.runs[i].pro_font == &ph_bd_84 && S.runs[i].fg == ht_rgb(0xF2F7FC));
                         order++;
                     }
                     bar += S.runs[i].pro_kind == K_RECT_AA && (S.runs[i].fg == ht_rgb(0x1B2A3D) || S.runs[i].fg == ht_rgb(0x5F8FD6));
                 }
                 CHECK(order == 7 && bar == 0 && S.background == ht_rgb(0x0E1B2C) && F.hit_count == 0);
             }
+            M.hint = POD_HINT_NONE;
         }
         // 24 tabs: still one card, two neighbours, no dots
         for (int i = 0; i < POD_TABS_MAX; i++) {
