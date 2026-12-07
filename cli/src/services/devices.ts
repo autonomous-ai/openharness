@@ -2956,6 +2956,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const worktreeId = orcaChats.worktreeOfAgent(agentId)
     return worktreeId !== undefined && worktreeId === worktreeOnScreen(orcaChats, workspace)
   }
+  /** Whether that agent is in the worktree the plugin told: its Orca terminal is one of those handles, or it is a chat of
+   *  that workspace. The scope's test and a prompt's (followPrompt) alike. */
+  const onOrcaScreen = (agentId: string, front: ReadonlySet<string>, workspace: string | undefined): boolean => {
+    const pane = observed?.shownAt(agentId, 'orca')
+    return (pane !== undefined && front.has(orcaHandle(pane))) || (workspace !== undefined && chatOnScreen(agentId, workspace))
+  }
   /** The plugin's terminals, null for none, and its workspace. The same handles in another order change nothing. */
   const orcaFronted = (terminals: readonly string[] | null, workspace?: string | null): void => {
     const kept = orcaFront
@@ -2972,10 +2978,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // pane, else where the last order read placed it, else the terminal that holds it. Without the held one, an agent
     // placement could not find left the ring, and a prompt typed into it was skipped as no tile (2026-11-21). A chat has
     // no terminal: it is in scope by its worktree, as the latest read of Orca's list gave it.
-    cableHost.setScope('orca', front && { inScope: (agentId) => {
-      const pane = observed?.shownAt(agentId, 'orca')
-      return (pane !== undefined && front.has(orcaHandle(pane))) || (named !== undefined && chatOnScreen(agentId, named))
-    } })
+    cableHost.setScope('orca', front && { inScope: (agentId) => onOrcaScreen(agentId, front, named) })
     // Another worktree on screen is a push (decided 3): its chats, with Orca's worktree list when its identity is not in
     // the map yet, as the worktree may be new since.
     if (moved && orcaChats) readChats(orcaChats)
@@ -3740,6 +3743,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (focusWatch && observed?.paneOf(agentId, 'orca') !== undefined) { log('[device] prompt · skipped · focus followed'); return }
     if (orcaChats && observed?.paneOf(agentId, ORCA_CHAT_ADAPTER) !== undefined && orcaChats.worktreeOfAgent(agentId) === undefined) {
       chatPrompt = { agentId, source, at: monotonic(), moves: dialMoves }
+    } else if (front === 'orca' && orcaFront && !onOrcaScreen(agentId, orcaFront, orcaWorkspace)) {
+      // Orca submits a prompt itself in an agent it starts in another worktree (`orca worktree create --prompt`), and the
+      // hook cannot tell it from the person's: only an agent in the worktree on screen is where the person types
+      // (2026-12-07). Orca's alone: the plugin keeps telling its worktree while another app is in front. A chat Orca's
+      // list does not name yet is followed once it does (chatListed), which tests it here.
+      log('[device] prompt · skipped · not on screen')
+      return
     }
     return cable.followLocal(agentId, 'prompt')
   }
