@@ -99,10 +99,10 @@ function checkKeys(check: Check): SessionKey[] {
 }
 
 describe('the catalog', () => {
-  it('the main ids are C1-C12, X1-X12, V1-V16, U1-U14, O1-O26, I1-I24 and the regressions PR1-PR6', () => {
+  it('the main ids are C1-C12, X1-X12, V1-V16, U1-U14, O1-O26, I1-I24 and the regressions PR1-PR7', () => {
     const range = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `${prefix}${i + 1}`)
     expect(MAIN.map((s) => s.id)).toEqual([...range('C', 12), ...range('X', 12), ...range('V', 16), ...range('U', 14),
-      ...range('O', 26), ...range('I', 24), 'PR1', 'PR1b', 'PR5', 'PR5b', 'PR5c', 'PR3', 'PR4', 'PR6'])
+      ...range('O', 26), ...range('I', 24), 'PR1', 'PR1b', 'PR5', 'PR5b', 'PR5c', 'PR3', 'PR4', 'PR6', 'PR7'])
     expect(MAIN.every((s) => !s.heldOut)).toBe(true)
   })
 
@@ -393,9 +393,9 @@ describe('the catalog', () => {
     expect(byId('C8').steps.filter((s) => s.kind === 'tap' || s.kind === 'swipe')).toEqual([])
   })
 
-  it('C3, CH1, CH2, XH1, X12, V2, O11, O16, O18-O26, IH3 and the regressions PR1-PR6 are tier A only, V12 and V16 tier B only, every other scenario (C10, C11, X7, C8, X9, CH3 and XH3 among them) runs in both', () => {
+  it('C3, CH1, CH2, XH1, X12, V2, O11, O16, O18-O26, IH3 and the regressions PR1-PR7 are tier A only, V12 and V16 tier B only, every other scenario (C10, C11, X7, C8, X9, CH3 and XH3 among them) runs in both', () => {
     const onlyA = ['C3', 'CH1', 'CH2', 'XH1', 'X12', 'V2', 'O11', 'O16', 'O18', 'O19', 'O20', 'O21', 'O22', 'O23', 'O24', 'O25', 'O26', 'IH3',
-      'PR1', 'PR1b', 'PR5', 'PR5b', 'PR5c', 'PR3', 'PR4', 'PR6']
+      'PR1', 'PR1b', 'PR5', 'PR5b', 'PR5c', 'PR3', 'PR4', 'PR6', 'PR7']
     const onlyB = ['V12', 'V16']
     for (const s of ALL) expect(s.tiers, s.id).toEqual(onlyA.includes(s.id) ? ['a'] : onlyB.includes(s.id) ? ['b'] : ['a', 'b'])
   })
@@ -442,7 +442,9 @@ describe('the catalog', () => {
       for (const step of s.steps) {
         if (step.kind === 'codex.write') for (const name of Object.values(step.names ?? {})) expect(name.startsWith('Eval '), s.id).toBe(true)
         if (step.kind === 'voice') expect(step.transcript.startsWith('Eval '), s.id).toBe(true)
-        if (step.kind === 'hook' && step.lastAnswer !== undefined) expect(step.lastAnswer.startsWith('Eval '), s.id).toBe(true)
+        if ((step.kind === 'hook' || step.kind === 'harness.turn') && step.lastAnswer !== undefined) {
+          expect(step.lastAnswer.startsWith('Eval '), s.id).toBe(true)
+        }
       }
     }
   })
@@ -500,7 +502,8 @@ describe('the catalog', () => {
     // on c, and I24's rest after the pick; PR1's time stopped past the hint and its pause before the start, PR1b's quiet
     // Home, PR5's and PR5b's quiet before the front and settle after it, PR5c's rest before the swipe, its front
     // 500 ms after it and its look 2 s later, PR3's rest on a, its time past a turn's tab read and its rest after the
-    // turn, PR4's rests after each swipe, PR6's turn, its rests after the stop and each front, and after each swipe;
+    // turn, PR4's rests after each swipe, PR6's turn, its rests after the stop and each front, and after each swipe,
+    // PR7's turn, its wait past the library sent again and its rest after the look;
     // VH1's rest on a, UH3's voice 200 ms after the prompt, OH1's rest on a and OH2's voice 200 ms after the focus;
     // IH1's voice 200 ms after the select, IH2's rests after the attach and each select, its two turns and the pause
     // between them, IH3's agents a second apart, IH4's turn (turned) and IH5's turn.
@@ -525,6 +528,7 @@ describe('the catalog', () => {
       ...starts('I24', 2), 'I24 2000',
       'PR1 21000', 'PR1 2000', 'PR1b 2000', 'PR5 4000', 'PR5 2000', 'PR5b 4000', 'PR5b 2000', 'PR5c 2000', 'PR5c 500', 'PR5c 2000',
       'PR3 1000', 'PR3 31000', 'PR3 2000', 'PR4 4000', 'PR4 2000', 'PR6 2000', 'PR6 2000', 'PR6 3000', 'PR6 3000', 'PR6 1000', 'PR6 2000',
+      'PR7 2000', 'PR7 3000', 'PR7 1000',
       'CH3 1000', 'XH3 200',
       ...starts('VH1', 2), 'VH1 1000', ...starts('VH3', 3), ...starts('UH3', 2), 'UH3 200',
       'OH1 1000', 'OH2 200',

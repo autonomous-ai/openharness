@@ -24,8 +24,8 @@ function timeline(s: Scenario): Seen['steps'] {
 }
 
 describe('the regressions on both devices', () => {
-  it('are PR3, PR4 and PR6, in the main set and none held out', () => {
-    expect(PARITY.map((s) => s.id)).toEqual(['PR3', 'PR4', 'PR6'])
+  it('are PR3, PR4, PR6 and PR7, in the main set and none held out', () => {
+    expect(PARITY.map((s) => s.id)).toEqual(['PR3', 'PR4', 'PR6', 'PR7'])
     for (const s of PARITY) expect([MAIN.find((m) => m.id === s.id), s.heldOut], s.id).toEqual([s, false])
   })
 
@@ -41,6 +41,7 @@ describe('the regressions on both devices', () => {
       PR3: { dims: ['D2', 'D1'], kinds: ['still', 'ring'] },
       PR4: { dims: ['D3'], kinds: ['open', 'open'] },
       PR6: { dims: ['D6', 'P1'], kinds: ['recap', 'text'] },
+      PR7: { dims: ['D4'], kinds: ['state', 'state'] },
     }
     for (const s of PARITY) {
       expect([s.dims, s.checks.map((c) => c.kind)], s.id).toEqual([want[s.id]!.dims, want[s.id]!.kinds])
@@ -164,5 +165,39 @@ describe('the regressions on both devices', () => {
     const exact = (faces: Seen['faces']) => evaluate(recap, pr6, { frames: [], faces, commands: [], deliveries: [], steps }, 'a', 'linux', 'pro')[0]!.score
     const before = face(at('stop') + 1_500, 'Eval answer for a.')
     expect([exact([before, face(at('back') + 500, 'Eval answer for a.')]), exact([before, face(at('back') + 500, 'z z z')])]).toEqual([1, 0])
+  })
+
+  it("PR7: a Harness agent on Harness's page turns, ends with its answer, and is looked at past the daemon's next library", () => {
+    const pr7 = byId('PR7')
+    expect(pr7.sessions.filter((d) => !d.ghost).map((d) => [d.key, d.harness, d.title])).toEqual([['h1', true, 'Eval H1']])
+    expect(pr7.sessions.filter((d) => d.ghost).map((d) => [d.key, d.harness])).toEqual([['z', true]])
+    expect(pr7.world).toEqual({ front: 'other' })
+    expect(pr7.steps[0]).toEqual({ kind: 'pick', page: 'harness' })
+    const turn = pr7.steps.flatMap((step) => (step.kind === 'harness.turn' ? [[step.event, step.lastAnswer]] : []))
+    expect(turn).toEqual([['start', undefined], ['end', 'Eval answer for h1.']])
+    expect(pr7.steps[labelAt(pr7, 'stop')]).toMatchObject({ kind: 'harness.turn', session: 'h1', event: 'end' })
+    // The daemon's tick, which sends the library, is a second (cableSession.ts): the look comes well past it.
+    expect(ownMs(pr7, labelAt(pr7, 'stop'), labelAt(pr7, 'settled'))).toBeGreaterThan(2_000)
+    expect(pr7.steps[labelAt(pr7, 'settled')]).toEqual({ label: 'settled', kind: 'look' })
+    expect(pr7.checks).toEqual([
+      { id: 'ended', kind: 'state', dim: 'D4', session: 'h1', state: 'done', after: 'stop', at: 'settled' },
+      { id: 'done', kind: 'state', dim: 'D4', session: 'h1', state: 'done', after: 'settled' },
+    ])
+  })
+
+  it("PR7 on the Pro reads h1's state on Harness's card: done as the turn ends, and done or not at the look", () => {
+    const pr7 = byId('PR7')
+    const h1 = agentIdOf(pr7.sessions.find((d) => d.key === 'h1')!)
+    const steps = timeline(pr7)
+    const at = (label: string): number => steps.find((s) => s.label === label)!.at
+    const face = (when: number, state: string): Seen['faces'][number] => ({ at: when, page: 'harness', tiles: [h1], active: null, refused: 0,
+      screen: { stack: [{ view: 'tabs' }], card: { up: false, rows: [] }, appShown: 'harness',
+        apps: [{ id: 'harness', count: 1, agents: [{ id: h1, name: 'Eval H1', state }] }], hits: [], runs: [] } })
+    const shown = (id: string, faces: Seen['faces']): number => evaluate(pr7.checks.find((c) => c.id === id)!, pr7,
+      { frames: [], faces, commands: [], deliveries: [], steps }, 'a', 'linux', 'pro').find((r) => r.check === `${id}.shown`)!.score
+    const kept = [face(at('stop') + 300, 'done')]
+    const flipped = [...kept, face(at('stop') + 1_000, 'idle')]
+    expect([shown('ended', kept), shown('done', kept)]).toEqual([1, 1])
+    expect([shown('ended', flipped), shown('done', flipped)]).toEqual([1, 0])
   })
 })
