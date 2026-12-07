@@ -36,6 +36,14 @@ describe("tier A's Harness agent turns", () => {
     ])
   })
 
+  it("a failed turn's end is the error card alone, as the core sends one", async () => {
+    const card = vi.fn<DevicesPort['card']>()
+    await harnessSteps['harness.turn'](worldOf(card), { kind: 'harness.turn', session: 'h1', event: 'error' })
+    expect(card.mock.calls.map(([frame]) => frame)).toEqual([
+      { type: 'commander_event', agentId: h1.id, payload: { kind: 'error', text: 'It stopped with an error.' } },
+    ])
+  })
+
   it('a turn of a session that is no Harness agent throws: no core card is about it', async () => {
     await expect(harnessSteps['harness.turn'](worldOf(vi.fn()), { kind: 'harness.turn', session: 'a', event: 'start' }))
       .rejects.toThrow(/not a Harness agent/)

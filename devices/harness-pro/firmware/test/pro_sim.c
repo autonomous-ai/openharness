@@ -590,7 +590,9 @@ static void put_screen(void)
             put_str(ring[k]->id, sizeof ring[k]->id);
             fputs(",\"name\":", g_out);
             put_str(ring[k]->name, sizeof ring[k]->name);
-            fprintf(g_out, ",\"state\":\"%s\"}", NAME_OF(STATE, pod_model_eff(m, ring[k])));
+            // failed beside the state: a failed turn leaves the agent idle, and only the flag tells the two apart.
+            fprintf(g_out, ",\"state\":\"%s\",\"failed\":%s}", NAME_OF(STATE, pod_model_eff(m, ring[k])),
+                    ring[k]->failed ? "true" : "false");
         }
         fputs("]}", g_out);
     }

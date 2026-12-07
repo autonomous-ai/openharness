@@ -444,8 +444,9 @@ void max_feed_library(max_feed_t *f, const pro_library_row_t *rows, int count, i
     f->sweep.pending = false;
     // A status only: a library row never adds an agent, so the Overview stays the daemon's list.
     for (int i = 0; i < count; i++) {
-        // The library's idle only means "no live turn" (it knows no finished turn), which Done already says: only a
-        // live turn moves a Done agent. Failed survives an idle row by its flag.
+        // A row that is not working or question says no turn is live, which Done already says: only a live turn moves
+        // a Done agent. Elsewhere the model raises the failed flag on `failed`, lowers it on `finished`, and an idle row
+        // keeps it.
         const pod_agent_t *a = pod_model_find(f->model, rows[i].id);
         const char *status = rows[i].status;
         if (a && a->state == POD_DONE && !(status && (!strcmp(status, "working") || !strcmp(status, "question"))))

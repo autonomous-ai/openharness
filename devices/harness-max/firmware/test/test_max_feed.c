@@ -437,7 +437,9 @@ static void test_sweep_full(void)
     CHECK(due(t + 30000) && s_off == 0 && s_req == 4);   // every 30 s from the last sweep's start
 }
 
-// A row's status goes to an agent the list holds; failed and offline read as Resting (PM decision 4); a row never adds.
+// A row's status goes to an agent the list holds; a row never adds. PM decision 4 read failed and offline as Resting "as
+// on the Pro"; the Pro's model now reads the library's failed as Failed (pod_model.c status_failed: a turn that failed
+// while the device was unplugged has only this row to say so), and the Max with it. Offline stays Resting.
 static void test_sweep_statuses(void)
 {
     lib_rows();
@@ -450,7 +452,7 @@ static void test_sweep_statuses(void)
     s_lib[3].status = "working";   // l3: not in the list
     page(0, 6, 2100);
     CHECK(state("a") == MAX_STATE_WORKING);
-    CHECK(state("b") == MAX_STATE_RESTING);
+    CHECK(state("b") == MAX_STATE_FAILED);
     CHECK(state("c") == MAX_STATE_RESTING);
     CHECK(s_model.agent_count == 3 && !agent("l3"));
     CHECK(s_feed.order_n == 3);

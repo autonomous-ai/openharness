@@ -234,8 +234,8 @@ export type Step = { label?: Label } & (
   | { kind: 'look' }
   /** Tier A, the Pro only: the person swipes up from the bottom until Home is on the glass. The round has no Home. */
   | { kind: 'home' }
-  /** Tier A only: a Harness agent's turn starts, or ends with its last answer, as the core's cards tell the devices. */
-  | { kind: 'harness.turn'; session: SessionKey; event: 'start' | 'end'; lastAnswer?: string }
+  /** Tier A only: a Harness agent's turn starts, ends with its last answer, or fails, as the core's cards tell the devices. */
+  | { kind: 'harness.turn'; session: SessionKey; event: 'start' | 'end' | 'error'; lastAnswer?: string }
   /**
    * With `until`, the wait ends once it holds and `ms` is only its limit: one that reaches it is a failing result.
    * Without, `ms` is the person's own timing.
@@ -266,7 +266,8 @@ export type Check = { id: string; dim: Dimension; after?: Label; at?: Label } & 
    *  brings: iTerm2 only, a rest on tmux's or herdr's page with the agent's app behind brings it, as a tap does, and is
    *  graded as one (Diego 2026-11-26, docs/plans/2026-11-26-dial-mux-host-pages-design.md §4). */
   | { kind: 'open'; session: SessionKey; link: boolean; tab?: string; brings?: true }
-  | { kind: 'state'; session: SessionKey; state: 'working' | 'needs-you' | 'done' | 'idle' }
+  /** failed: the agent's last turn ended in an error, as the device shows it (the round's turn.error, the Pro's flag). */
+  | { kind: 'state'; session: SessionKey; state: 'working' | 'needs-you' | 'done' | 'idle' | 'failed' }
   /** path: the words must reach the session by it; one by another path does not reach it, and counts against once. */
   | { kind: 'voice'; session: SessionKey; text: string; path?: Delivery['path'] }
   /** Words to the session on the dial's face, whose row takes no voice: the dial refuses them itself, as both firmwares
@@ -328,9 +329,10 @@ export interface ProScreen {
   card: { up: boolean; rows: string[] }
   /** The app whose ring the daemon sends (`app_shown`), '' for none. */
   appShown: string
-  /** The last `apps` frame's list, each app's agents as the model lists them for its room (pod_app_agents). */
+  /** The last `apps` frame's list, each app's agents as the model lists them for its room (pod_app_agents). failed: its
+   *  last turn failed (pod_agent_t failed), which the Pro draws while the agent is idle or Done (ph_room_scene). */
   apps: Array<{ id: string; count: number;
-    agents: Array<{ id: string; name: string; state: 'idle' | 'working' | 'asking' | 'done' | 'offline' }> }>
+    agents: Array<{ id: string; name: string; state: 'idle' | 'working' | 'asking' | 'done' | 'offline'; failed: boolean }> }>
   /** The frame's hit list. action: the pod_action_t name, lower case, without POD_A_ (`pick_app`, `next`). */
   hits: Array<{ action: string; x: number; y: number; w: number; h: number; arg: number; id: string }>
   /** The scene's runs in order. text: on text runs alone, display-converted, one wrapped line each, at most 128 bytes. */

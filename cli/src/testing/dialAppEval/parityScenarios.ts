@@ -1,9 +1,10 @@
 /**
  * The regressions of Diego's Pro bugs of 2026-12-07 that both devices share (docs/plans/2026-12-07-pro-app-eval-design.md,
- * "The six regression scenarios"; docs/plans/2026-12-07-pro-app-eval-plan.md, Task 15): PR3, PR4 and PR6, and PR7 from
- * the Harness Max's review (a library row's `idle` over Done). Tier A alone,
- * as tier B is the next item's, on the round and the Pro, and on every platform: none uses tmux, herdr or iTerm2. A
- * function, as orcaScenarios.ts: it uses the catalog's builders, so it is called once the catalog has them.
+ * "The six regression scenarios"; docs/plans/2026-12-07-pro-app-eval-plan.md, Task 15): PR3, PR4 and PR6, PR7 from
+ * the Harness Max's review (a library row's `idle` over Done), and PR8 and PR8b, a failed turn (the Pro's model read
+ * a library row's `failed` as idle). Tier A alone, as tier B is the next item's, on the round and the Pro but PR8b, and
+ * on every platform: none uses tmux, herdr or iTerm2. A function, as orcaScenarios.ts: it uses the catalog's builders,
+ * so it is called once the catalog has them.
  */
 import { claudeGhost, claudeSessions, listed, orcaGhost, orcaOpening, orcaSession, orcaStarted, S, scenario, titleOf } from './catalog.js'
 import type { Scenario, SessionDef, SessionKey } from './types.js'
@@ -137,6 +138,62 @@ export function parityScenarios(): Scenario[] {
         { id: 'done', kind: 'state', dim: 'D4', session: 'h1', state: 'done', after: 'settled' },
       ],
       probes: [{ id: 'done', kind: 'state', dim: 'D4', session: 'z', state: 'done', after: 'stop' }],
+    }),
+    // Scored under the Claude app, as PR7. The dial is plugged in throughout, so it hears the turn fail.
+    scenario({
+      id: 'PR8', app: 'claude', tiers: ['a'],
+      title: 'A Harness agent whose turn fails shows it failed, and keeps it after the library is sent again',
+      dims: ['D4'], sessions: [harnessAgent('h1'), { ...harnessAgent('z'), ghost: true }], world: { front: 'other' },
+      steps: [
+        ...listed('harness', ['h1']),
+        { kind: 'pick', page: 'harness' },
+        ...listed('harness', ['h1']),
+        { kind: 'harness.turn', session: 'h1', event: 'start' },
+        { kind: 'wait', ms: 2 * S },
+        { label: 'failed', kind: 'harness.turn', session: 'h1', event: 'error' },
+        // Past the daemon's next tick, which sends the Pro's library again with h1's row `failed`, as PR7's.
+        { kind: 'wait', ms: 3 * S },
+        { label: 'settled', kind: 'look' },
+        { kind: 'wait', ms: 1 * S },
+      ],
+      checks: [
+        // The round holds the turn.error frame; the Pro its agent's failed flag, which the turn's error card set.
+        { id: 'failed', kind: 'state', dim: 'D4', session: 'h1', state: 'failed', after: 'failed', at: 'settled' },
+        { id: 'kept', kind: 'state', dim: 'D4', session: 'h1', state: 'failed', after: 'settled' },
+      ],
+      probes: [{ id: 'failed', kind: 'state', dim: 'D4', session: 'z', state: 'failed', after: 'failed' }],
+    }),
+    // The Pro alone. The round cannot hold a failure across a replug: it is sent no agent's state (an `agent` frame has
+    // none, and it is never sent the library), its turn.error is never sent again, and the drawer rows it is sent after a
+    // replug never carry `failed` (cableSession.ts replaceNotifications), which only a Harness window's unread list fills.
+    // That is a follow-up in the backlog.
+    scenario({
+      id: 'PR8b', app: 'claude', tiers: ['a'], devices: ['pro'],
+      title: 'A Harness agent whose turn fails while the Pro is unplugged shows it failed once the Pro is plugged in again',
+      dims: ['D4'], sessions: [harnessAgent('h1'), { ...harnessAgent('z'), ghost: true }], world: { front: 'other' },
+      steps: [
+        ...listed('harness', ['h1']),
+        { kind: 'pick', page: 'harness' },
+        ...listed('harness', ['h1']),
+        { kind: 'harness.turn', session: 'h1', event: 'start' },
+        { kind: 'wait', ms: 2 * S },
+        { kind: 'unplug' },
+        { kind: 'wait', ms: 1 * S },
+        // The Pro hears no turn.error: only the library's row of h1, `failed`, tells it after the replug.
+        { kind: 'harness.turn', session: 'h1', event: 'error' },
+        { kind: 'wait', ms: 2 * S },
+        { kind: 'replug' },
+        ...listed('harness', ['h1']),
+        // A replug inside the Pro's 15 s hold is no new link: the Pro asks for no library then, and drops the page the daemon
+        // sends it unasked (pro_cable.c handle_library). Past its own sweep, 30 s apart (pod_glue.h POD_SWEEP_MS), which
+        // asks for the library, with h1's row `failed`.
+        { kind: 'wait', ms: 31 * S },
+        { label: 'settled', kind: 'look' },
+        { kind: 'wait', ms: 1 * S },
+      ],
+      // The Pro's model read the library's `failed` as idle and left its flag down (pod_model.c state_of_status).
+      checks: [{ id: 'failed', kind: 'state', dim: 'D4', session: 'h1', state: 'failed', after: 'settled' }],
+      probes: [{ id: 'failed', kind: 'state', dim: 'D4', session: 'z', state: 'failed', after: 'settled' }],
     }),
   ]
 }

@@ -152,8 +152,9 @@ check(screen["stack"][-1] == want, f"the ring opens its first agent's room: {scr
 # 4. screen: the apps with their rings, named hits, the drawn text.
 claude = next((app for app in screen["apps"] if app["id"] == "claude"), {})
 check(claude.get("count") == 2, f"apps gives Claude's count: {claude}")
-check([(x["id"], x["name"], x["state"]) for x in claude.get("agents", [])] == [(m["id"], m["name"], "idle") for m in RING],
-      f"apps gives Claude's agents with their names and states: {claude}")
+check([(x["id"], x["name"], x["state"], x["failed"]) for x in claude.get("agents", [])]
+      == [(m["id"], m["name"], "idle", False) for m in RING],
+      f"apps gives Claude's agents with their names, states and failed flags: {claude}")
 check(screen["appShown"] == "claude", f"appShown: {screen['appShown']}")
 check(all(re.fullmatch(r"[a-z_]+", h["action"]) for h in home_hits) and
       {"home_tabs", "home_apps", "pick_app"} <= {h["action"] for h in home_hits}, f"hits name their actions: {home_hits}")
