@@ -13,7 +13,7 @@ export function questionPane(capture: string): PaneView {
   const found = locateQuestionPane(capture)
   if (!found || composerState(capture.split('\n').slice(found.at + 1).join('\n')) !== 'absent') return null
   const view = withCodexLabels(found.view)
-  return maskPaneView(view, questionCounter(capture, view))
+  return maskPaneView(view, capture, questionCounter(capture, view))
 }
 export const inspectRuntimePane = (capture: string) => inspectPane('codex', capture, takeover, /\bplan mode\b/i)
 export const paneModal = (capture: string) => readModal('codex', capture, takeover)

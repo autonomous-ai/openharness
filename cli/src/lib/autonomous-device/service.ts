@@ -85,6 +85,25 @@ function canonical(value: unknown): string {
 class RequestError extends Error { constructor(readonly code: string, message: string) { super(message) } }
 function fail(code: string, message: string): never { throw new RequestError(code, message) }
 function object(value: unknown): value is Record<string, unknown> { return !!value && typeof value === 'object' && !Array.isArray(value) }
+/**
+ * A permission prompt as the device is shown it, masked whole. The pane breaks a long command at its edge, so a key may
+ * run over two lines, each part too short for a shape: two lines that meet with no space between (a non-space ends the
+ * one, the other goes on after its indent) are read as one run when that hides more than the break it takes out. Every
+ * other line stays as the pane painted it.
+ */
+function maskDialog(dialog: string): string {
+  const [first, ...rest] = dialog.split('\n')
+  const lines = [first]
+  for (const line of rest) {
+    const before = lines[lines.length - 1]
+    const apart = `${before}\n${line}`
+    const joined = before + line.trimStart()
+    if (/\S$/.test(before) && /^\s*\S/.test(line)
+      && maskSecrets(joined).text.length < maskSecrets(apart).text.length - (apart.length - joined.length)) lines[lines.length - 1] = joined
+    else lines.push(line)
+  }
+  return maskSecrets(lines.join('\n')).text
+}
 
 /** Pure local-agent facade. Transport authenticates identity; this layer never guesses a target. */
 export class AutonomousDeviceService {
@@ -554,7 +573,7 @@ export class AutonomousDeviceService {
     if (frame.type === 'commander_question' && agentId && typeof p.requestId === 'string') {
       // The prompt is masked here, where it leaves for the device: the screen reading keeps it raw, as its approval rests on it.
       const permission = object(p.permission) && typeof p.permission.dialog === 'string' && p.permission.resolution === 'desktop'
-        ? { dialog: maskSecrets(p.permission.dialog).text, resolution: 'desktop' as const } : undefined
+        ? { dialog: maskDialog(p.permission.dialog), resolution: 'desktop' as const } : undefined
       const metadata = permission ? { permission } : {}
       this.questions.set(agentId, { requestId: p.requestId, questions: p.questions, ...metadata })
       const candidates = [...this.entries.values()].filter(e => e.receipt.agentId === agentId && e.consumed

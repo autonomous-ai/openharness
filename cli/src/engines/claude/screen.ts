@@ -11,7 +11,7 @@ import { CLAUDE_RULE, composerState } from './composer.js'
 export function questionPane(capture: string): PaneView {
   const found = locateQuestionPane(capture)
   if (!found || composerState(capture.split('\n').slice(found.at + 1).join('\n')) !== 'absent') return null
-  return maskPaneView(found.view, questionTab(capture, found.at))
+  return maskPaneView(found.view, capture, questionTab(capture, found.at))
 }
 
 /** The tab bar over a dialog of several questions, one tab each (`☐` open, `☒` answered), then Submit:

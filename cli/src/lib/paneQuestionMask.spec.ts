@@ -4,7 +4,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import type { QuestionRow, QuestionView } from '../engines/facets/screen.js'
+import type { PaneView, QuestionRow, QuestionView } from '../engines/facets/screen.js'
 import { maskPaneView } from './paneQuestionMask.js'
 
 const fake = (...parts: string[]) => parts.join('')
@@ -16,10 +16,12 @@ const row = (number: string, label: string, extra: Partial<QuestionRow> = {}): Q
 const question = (rows: QuestionRow[], extra: Partial<QuestionView> = {}): QuestionView =>
   ({ kind: 'question', question: 'Which one?', rows, multi: false, typeRow: null, ...extra })
 const labels = (view: ReturnType<typeof maskPaneView>) => (view?.kind === 'question' ? view.rows.map((r) => r.label) : [])
+/** Read off a pane with nothing else on it: no run broken at its edge. */
+const mask = (view: PaneView, place: number | null = null) => maskPaneView(view, '', place)
 
 describe('maskPaneView', () => {
   it('masks the question, the labels and the free-text row', () => {
-    const view = maskPaneView(question([row('1', `Use ${KEY}`), row('2', 'No')], {
+    const view = mask(question([row('1', `Use ${KEY}`), row('2', 'No')], {
       question: `Deploy with ${KEY}?`, typeRow: row('3', `Type ${KEY}`),
     }))
     if (view?.kind !== 'question') throw new Error('not a question')
@@ -31,7 +33,7 @@ describe('maskPaneView', () => {
 
   it('leaves numbers, checks, walks and the whole dialog as they are', () => {
     const dialog = `$ export OPENAI_API_KEY=${KEY}\n1. Yes\n2. No`
-    const view = maskPaneView(question([row('1', `Yes ${KEY}`, { checked: true, walk: 'down' }), row('2', 'No')], {
+    const view = mask(question([row('1', `Yes ${KEY}`, { checked: true, walk: 'down' }), row('2', 'No')], {
       permission: true, enterSubmits: true, multi: true, dialog,
     }))
     if (view?.kind !== 'question') throw new Error('not a question')
@@ -43,27 +45,27 @@ describe('maskPaneView', () => {
 
   it('leaves a review view and no view as they are', () => {
     const review = { kind: 'review' as const, submitRow: '1' }
-    expect(maskPaneView(review)).toBe(review)
-    expect(maskPaneView(null)).toBeNull()
+    expect(mask(review)).toBe(review)
+    expect(mask(null)).toBeNull()
   })
 
   it('two options that mask to the same words get their row numbers', () => {
-    const view = maskPaneView(question([row('1', `Use ${KEY}`), row('2', `Use ${OTHER_KEY}`), row('3', 'No')]))
+    const view = mask(question([row('1', `Use ${KEY}`), row('2', `Use ${OTHER_KEY}`), row('3', 'No')]))
     expect(labels(view)).toEqual(['(1) Use [secret]', '(2) Use [secret]', 'No'])
   })
 
   it('options that differ only in case or a trailing dot after masking are numbered too', () => {
-    const view = maskPaneView(question([row('1', `Use ${KEY}.`), row('2', `use ${OTHER_KEY}`)]))
+    const view = mask(question([row('1', `Use ${KEY}.`), row('2', `use ${OTHER_KEY}`)]))
     expect(labels(view)).toEqual(['(1) Use [secret].', '(2) use [secret]'])
   })
 
   it('two options the same before masking stay as they are', () => {
-    const view = maskPaneView(question([row('1', `Use ${KEY}`), row('2', `Use ${KEY}`)]))
+    const view = mask(question([row('1', `Use ${KEY}`), row('2', `Use ${KEY}`)]))
     expect(labels(view)).toEqual(['Use [secret]', 'Use [secret]'])
   })
 
   it('numbers an option by its own row number, as the pane shows it', () => {
-    const view = maskPaneView(question([row('2', `Use ${KEY}`), row('3', `Use ${OTHER_KEY}`)], {
+    const view = mask(question([row('2', `Use ${KEY}`), row('3', `Use ${OTHER_KEY}`)], {
       typeRow: row('4', 'Type something.'),
     }))
     if (view?.kind !== 'question') throw new Error('not a question')
@@ -72,34 +74,34 @@ describe('maskPaneView', () => {
   })
 
   it('numbers a row the pane walks to, which shows no number, by its place from 1', () => {
-    const view = maskPaneView(question([row('0', `Allow ${KEY}`, { walk: 'right' }), row('1', `Allow ${OTHER_KEY}`, { walk: 'right' })]))
+    const view = mask(question([row('0', `Allow ${KEY}`, { walk: 'right' }), row('1', `Allow ${OTHER_KEY}`, { walk: 'right' })]))
     expect(labels(view)).toEqual(['(1) Allow [secret]', '(2) Allow [secret]'])
   })
 
   it('two long options that read the same up to the dial\'s 80-byte cut are numbered', () => {
     const tail = 'with oat milk and no sugar, served hot in the tall blue mug'
-    const view = maskPaneView(question([row('1', `Use ${KEY} ${tail} by the door`), row('2', `Use ${OTHER_KEY} ${tail} by the window`)]))
+    const view = mask(question([row('1', `Use ${KEY} ${tail} by the door`), row('2', `Use ${OTHER_KEY} ${tail} by the window`)]))
     expect(labels(view)).toEqual([`(1) Use [secret] ${tail} by the door`, `(2) Use [secret] ${tail} by the window`])
   })
 
   it('an option whose masked label starts with another\'s is numbered', () => {
-    const view = maskPaneView(question([row('1', `Use ${KEY}`), row('2', `Use ${OTHER_KEY} today`), row('3', 'No')]))
+    const view = mask(question([row('1', `Use ${KEY}`), row('2', `Use ${OTHER_KEY} today`), row('3', 'No')]))
     expect(labels(view)).toEqual(['(1) Use [secret]', '(2) Use [secret] today', 'No'])
   })
 
   it('options that start alike before masking stay as they are', () => {
-    const view = maskPaneView(question([row('1', 'Yes'), row('2', `Yes, and don't ask again for: curl ${KEY}`), row('3', 'No')]))
+    const view = mask(question([row('1', 'Yes'), row('2', `Yes, and don't ask again for: curl ${KEY}`), row('3', 'No')]))
     expect(labels(view)).toEqual(['Yes', 'Yes, and don\'t ask again for: curl [secret]', 'No'])
   })
 
   it('a question whose words hold a key gains its tab\'s place', () => {
-    const view = maskPaneView(question([row('1', 'Yes')], { question: `Use ${KEY}?` }), 2)
+    const view = mask(question([row('1', 'Yes')], { question: `Use ${KEY}?` }), 2)
     expect(view?.kind === 'question' && view.question).toBe('(2) Use [secret]?')
   })
 
   it('a question with no key, or with no tab, gains no place', () => {
-    expect(maskPaneView(question([row('1', 'Yes')], { question: 'Deploy now?' }), 2)).toMatchObject({ question: 'Deploy now?' })
-    expect(maskPaneView(question([row('1', 'Yes')], { question: `Use ${KEY}?` }))).toMatchObject({ question: 'Use [secret]?' })
+    expect(mask(question([row('1', 'Yes')], { question: 'Deploy now?' }), 2)).toMatchObject({ question: 'Deploy now?' })
+    expect(mask(question([row('1', 'Yes')], { question: `Use ${KEY}?` }))).toMatchObject({ question: 'Use [secret]?' })
   })
 
   it('reads a label as the core does: its copy of norm is the same as the core\'s', () => {

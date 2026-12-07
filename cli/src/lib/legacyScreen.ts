@@ -18,5 +18,5 @@ export function legacyScreen(engine: AgentEngine, capture: string | null) {
   // `● … | ◯ …` bar), so two of their questions alike once masked still read as one.
   const view = parseEngineQuestionPane(engine, capture)
   return assembleScreen(engine, capture, openclaw?.pane ?? inspectPane(engine, capture),
-    maskPaneView(view, questionCounter(capture, view)), null, undefined, openclaw?.activity ?? null)
+    maskPaneView(view, capture, questionCounter(capture, view)), null, undefined, openclaw?.activity ?? null)
 }

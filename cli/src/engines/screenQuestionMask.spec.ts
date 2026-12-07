@@ -205,8 +205,8 @@ describe('a key the pane broke at its edge', () => {
     expect(head).toHaveLength(13)
     // Claude Code's permission prompt as permission-claude.txt paints it, on a 100-column pane.
     const capture = [
-      '❯ Fetch the price.', '', '─'.repeat(100), ' Bash command', '', `${lead}${head}`, `   ${LONG.slice(head.length)}'`,
-      '   Fetch the price', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel · Tab to amend · ctrl+e to explain',
+      '❯ Fetch the price.', '', '─'.repeat(100), ' Bash command', '',
+      `${lead}${head}`, `   ${LONG.slice(head.length, head.length + 97)}`, `   ${LONG.slice(head.length + 97)}'`, '   Fetch the price', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel · Tab to amend · ctrl+e to explain',
     ].join('\n')
     const view = read('claude', capture)
     expect(view.permission).toBe(true)
