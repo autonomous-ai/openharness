@@ -79,4 +79,14 @@ describe('HarnessSource', () => {
     src.update(ROWS, 'mine', new Map())
     expect(src.list().find((a) => a.id === 'l2')).toMatchObject({ state: 'idle', unseenDone: false })
   })
+
+  it('keeps another machine\'s agent\'s state while the fleet lists it, and forgets it once it left', () => {
+    const src = new HarnessSource(() => 1_000)
+    src.noteCard('r1', 'done')
+    src.update(ROWS, 'mine', new Map())
+    expect(src.stateOf('r1')).toBe('done')
+    expect(src.list().map((a) => a.id)).toEqual(['l1', 'l2'])
+    src.update(ROWS.filter((r) => r.id !== 'r1'), 'mine', new Map())
+    expect(src.stateOf('r1')).toBeUndefined()
+  })
 })
