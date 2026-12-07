@@ -1,6 +1,6 @@
-# 2027 membership plans
+# New membership plans
 
-Owner: Tamsin Reyes, gym manager. Drafted with the front desk in November 2026; the new plans start on 1 January 2027.
+Owner: Tamsin Reyes, gym manager. Drafted with the front desk last month; the new plans start at the turn of the year.
 
 ## What changes
 

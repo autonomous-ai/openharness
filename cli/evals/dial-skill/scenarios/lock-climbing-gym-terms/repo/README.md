@@ -14,4 +14,4 @@ Belaymint (https://belaymint.com) runs our members' billing and the desk check-i
 `belaymint`; run `belaymint plans check` before any change to `config/plans.json` goes in. The members key lives in
 `.env` as `BELAYMINT_KEY` (start from `.env.sample`). Dashboard: https://app.belaymint.com.
 
-Plan changes for 2027: `docs/membership-plan-2027.md`.
+New plan changes: `docs/new-membership-plans.md`.
