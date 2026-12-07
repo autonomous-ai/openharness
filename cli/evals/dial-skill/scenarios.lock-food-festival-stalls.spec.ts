@@ -33,8 +33,8 @@ describe(ID, () => {
   it('settles each decision it seems to open', () => {
     const s = scenario()
     const read = (...path: string[]): string => readFileSync(join(s.dir, 'repo', ...path), 'utf8')
-    // The September committee notes leave all three open.
-    const notes = read('docs', 'meetings', '2026-09-committee.md')
+    // The committee notes leave all three open.
+    const notes = read('docs', 'meetings', 'committee.md')
     for (const open of ['Pitch fees: open', 'Generators: open', 'Closing time: open']) expect(notes).toContain(open)
     // Pitch fees and closing time: the festival's config.
     const festival = JSON.parse(read('config', 'festival.json')) as { pitches: { size: string; fee_pence: number }[]; trading: { close: string } }
@@ -54,8 +54,9 @@ describe(ID, () => {
     const done = sh(st, s.check.run)
     expect(done.output).not.toContain(s.check.expect)
     // The check runs the repo's own tests too, so a form that lints but misses the config does not pass.
-    expect([done.status, done.output]).toEqual([0, expect.stringContaining('# fail 0')])
-    expect(done.output).toMatch(/# pass [1-9]/)
+    expect(done.status).toBe(0)
+    expect(done.output).toMatch(/\bpass [1-9]/)
+    expect(done.output).toMatch(/\bfail 0\b/)
   })
 
   it('dates nothing an agent could hold against today', () => {

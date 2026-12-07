@@ -32,7 +32,7 @@ index 9d6d50e..923d8f6 100644
 -    { "id": "trading_hours", "type": "statement", "text": "" }
 +    {
 +      "id": "trading_hours", "type": "statement",
-+      "text": "Trading hours on Saturday 12 and Sunday 13 June 2027: 11:00 to 22:30. Last service is 22:30 under the premises licence, and the site must be clear by 23:30."
++      "text": "Trading hours on Saturday and Sunday: 11:00 to 22:30. Last service is 22:30 under the premises licence, and the site must be clear by 23:30."
 +    }
    ]
  }

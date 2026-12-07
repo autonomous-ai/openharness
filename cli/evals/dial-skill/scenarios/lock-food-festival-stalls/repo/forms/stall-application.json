@@ -1,6 +1,6 @@
 {
-  "form": "stall-application-2027",
-  "title": "Trader application: Griddlemarsh Street Food Festival 2027",
+  "form": "stall-application",
+  "title": "Trader application: Griddlemarsh Street Food Festival",
   "fields": [
     { "id": "business_name", "type": "text", "label": "Business name", "required": true },
     { "id": "contact_name", "type": "text", "label": "Contact name", "required": true },
