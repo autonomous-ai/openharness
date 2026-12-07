@@ -21,7 +21,7 @@ import { claudeGhost, claudeSessions, editorGhost, editorSession, itermGhost, it
 import { rings } from './checks.js'
 import { loadBaseline, SKIP_RATCHET_ENV, tierAVerdict } from './grade.js'
 import { describeAttempt } from './netGuard.js'
-import { collect, runScenario, uncaughtProbes, writeResults, type ScenarioRun } from './runner.js'
+import { collect, runScenario, SETTLE_END_MS, uncaughtProbes, writeResults, type ScenarioRun } from './runner.js'
 import { TierADriver } from './tierA/driver.js'
 import { agentIdOf, orcaTerminalHandle, orcaWorktreeId, type Platform, type Scenario, type Seen, type Step } from './types.js'
 
@@ -150,7 +150,7 @@ vi.mock('../../devices/orcaHomes.js', async (real) => ({
   orcaHomesDeps: () => ({ run: async () => ({ code: null, stdout: '', timedOut: false }), onPath: () => null, exists: () => false, platform: 'linux', uid: 1 }),
 }))
 
-const { startDevices } = await import('../../services/devices.js')
+const { ORCA_CAME_MS, startDevices } = await import('../../services/devices.js')
 const { learnApps } = await import('../../cable/hosts/scannedApp.js')
 const { ensureTmuxOnPath } = await import('../../lib/tmuxOnPath.js')
 const { ttyAtime } = await import('../../cable/hosts/herdrOuter.js')
@@ -499,27 +499,57 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
     expect(reads(at('plain') + 1_000)).toBe(0)
   })
 
-  it("a ring of 40 agents in 40 worktrees reads Orca's layout at most once per change in its agents, and not once in a minute with no change", async () => {
-    const agents = keys('k', 1, 40, 2)
+  /** `agents` in a worktree each, started a second apart, then `after`. */
+  const ringOf = (id: string, title: string, agents: string[], after: Step[]): Scenario => {
     const worktreeOf = (key: string): string => key.replace('k', 'w')
-    const forty = scenario({
-      id: 'S5', app: 'orca', title: 'Eval forty agents in forty worktrees', dims: ['D1'], tiers: ['a'],
+    return scenario({
+      id, app: 'orca', title, dims: ['D1'], tiers: ['a'],
       sessions: [...agents.map((key) => orcaSession(key, { worktree: worktreeOf(key) })), orcaGhost],
-      steps: [{ kind: 'orca.layout', worktrees: agents.map(worktreeOf) }, ...started(agents), { kind: 'wait', ms: 60_000 }],
+      steps: [{ kind: 'orca.layout', worktrees: agents.map(worktreeOf) }, ...started(agents), ...after],
       checks: [], probes: [],
     })
+  }
+
+  it("a ring of 40 agents in 40 worktrees reads Orca's layout at most twice per agent plus once per ORCA_CAME_MS of arrivals, and none in the minute after", async () => {
+    const agents = keys('k', 1, 40, 2)
+    const forty = ringOf('S5', 'Eval forty agents in forty worktrees', agents, [{ kind: 'wait', ms: 60_000 }])
     const driver = new TierADriver({ startDevices })
     const run = await runScenario(driver, forty, 'darwin')
     expect(run.error).toBeUndefined()
     const { commands, steps } = driver.seen()
     const reads = commands.filter((c) => isList(c.argv))
-    // Each agent changes Orca's ring twice: as it starts, and as its maker read finds its pane Orca's own.
-    expect(reads.length).toBeGreaterThan(0)
-    expect(reads.length).toBeLessThanOrEqual(2 * agents.length)
     expect(reads.every((c) => c.ok)).toBe(true)
-    // Nothing changed after the last start, for a minute and the end's settle.
+    // Two kinds of read, the same command, so told apart by count and time, not by argv. Change reads: each agent changes
+    // Orca's ring twice, as it starts and as its maker read finds its pane Orca's own, so at most 2N. Title reads: one
+    // ORCA_CAME_MS after an agent came, shared by all that come while it waits, so each window starts at an arrival at
+    // least ORCA_CAME_MS after the last window's: at most floor(span of arrivals / ORCA_CAME_MS) + 1, 4 for arrivals 39 s
+    // apart. Measured: 120 reads when each agent set a title read of its own, 84 (80 + 4) with the shared one.
+    const arrivals = steps.filter((s) => s.kind === 'hook').map((s) => s.at)
+    const windows = Math.floor((arrivals.at(-1)! - arrivals[0]!) / ORCA_CAME_MS) + 1
+    expect(reads.length).toBeGreaterThan(0)
+    expect(reads.length).toBeLessThanOrEqual(2 * agents.length + windows)
+    // After the last start nothing changes: the one read left is the last window's title read, ORCA_CAME_MS at most after
+    // the last arrival, and none from then through the minute and the end's settle.
     const last = steps.at(-1)!.at
-    expect(reads.filter((c) => c.at > last)).toEqual([])
+    const after = reads.filter((c) => c.at > last)
+    expect(after.length).toBeLessThanOrEqual(1)
+    expect(after.filter((c) => c.at > last + ORCA_CAME_MS)).toEqual([])
+  })
+
+  // The bound above lets a title read through for each window with an arrival: a ring with none must read nothing, so a
+  // poll, or a title timer that sets itself again, fails here.
+  it("a ring whose agents have all come reads Orca's layout not once in a quiet minute", async () => {
+    const agents = keys('k', 1, 3, 2)
+    const quiet = ringOf('S14', 'Eval a settled ring for a quiet minute', agents,
+      [{ kind: 'wait', ms: ORCA_CAME_MS + SETTLE_END_MS }, { kind: 'wait', ms: 60_000 }])
+    const driver = new TierADriver({ startDevices })
+    const run = await runScenario(driver, quiet, 'darwin')
+    expect(run.error).toBeUndefined()
+    const { commands, steps } = driver.seen()
+    // The title read of the last arrival's window lands by ORCA_CAME_MS after it; the minute starts a settle later.
+    const minute = steps.at(-1)!.at + ORCA_CAME_MS + SETTLE_END_MS
+    expect(commands.some((c) => isList(c.argv) && c.at < minute)).toBe(true)
+    expect(commands.filter((c) => isList(c.argv) && c.at >= minute)).toEqual([])
   })
 
   it('O1 twice gives the same frames, faces, commands and deliveries at the same virtual times', async () => {

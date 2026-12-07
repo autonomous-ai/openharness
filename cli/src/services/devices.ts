@@ -296,6 +296,14 @@ const ECHO_KEPT = 8
 /** How Orca's plugin names a worktree that has an identity (docs/plans/2026-11-23-dial-orca-chats-design.md, decided 5):
  *  its key follows, which Orca's worktree list maps to the worktree's id (orcaChatSource.ts worktreeFor). */
 const ORCA_IDENTITY = 'identity:'
+/** A turn's start or end in an Orca terminal reads Orca's tabs again for their titles when the last read was asked at
+ *  least this long ago: a bound on Orca's CLI runs for a busy fleet. */
+const ORCA_TITLES_MS = 30_000
+/** A new agent in an Orca terminal reads Orca's tabs once more this long after it came, in one read with the agents that
+ *  come while it waits: Claude Code titles its tab only once it has the prompt, and the read its coming asked held back
+ *  its first turn's, so a Pro showed an agent working its first, minutes-long turn as "Claude Code" (2026-12-07, Diego's
+ *  photo). The dial eval bounds Orca's reads by it. */
+export const ORCA_CAME_MS = 10_000
 
 // The agents outside a pane: how often their processes are checked, the turns no hook moves are looked at, and, while a dial
 // is attached, the open sessions are scanned (docs/specs/2026-11-13-device-without-the-app.md, "ObservedSource").
@@ -2611,10 +2619,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // ── Orca's ring in Orca's tab order ────────────────────────────────────────────────────────────────
   //
   // Read from Orca's layouts (`orca terminal list --include-visual-layouts`) each time an agent enters or leaves Orca's
-  // ring while a dial is attached, one read at a time (docs/plans/2026-11-16-dial-orca-focus-order-design.md, decided 2).
-  // Never polled: a tab dragged with no agent coming or going waits for the next change, as a poll would run Orca's CLI
-  // every few seconds for as long as a dial is attached, for a drag that seldom comes. A part of its own: a throw on its
-  // path costs the dial nothing.
+  // ring while a dial is attached, one read at a time (docs/plans/2026-11-16-dial-orca-focus-order-design.md, decided 2);
+  // and, for the titles Orca's tabs take after that read, at a turn's start or end in an Orca terminal, at most once in
+  // ORCA_TITLES_MS, and once ORCA_CAME_MS after agents come (2026-12-07). Never polled: a tab dragged or renamed with
+  // no agent coming, going or turning waits for the next of those, as a poll would run Orca's CLI every few seconds for
+  // as long as a dial is attached, for a change that seldom comes. A part of its own: a throw on its path costs the dial
+  // nothing.
   const orcaReads = deps.orcaReads ?? createOrcaReads(apps)
   /** Whether a dial is attached: the fleet tells `watching` for the first and the last alone. */
   let dialOn = false
@@ -2623,6 +2633,18 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   let orcaRing: { members?: ReadonlySet<string>; again: boolean } = { again: false }
   /** A read runs: Orca's CLI is asked one at a time, across a detach too. */
   let ordering = false
+  /** When the latest read was asked, by the devices' clock: none yet is long ago. */
+  let orcaReadAt = -Infinity
+  /** Each agent on Orca's ring in its terminals that set off or shared a read ORCA_CAME_MS after it came: kept while it
+   *  stays, so it asks for that read once. Emptied as the last dial goes. Bounded as the ring is, by its sources' own caps
+   *  (the observed source holds 50 sessions), as one that leaves is dropped. */
+  const orcaCame = new Set<string>()
+  /** The one read ORCA_CAME_MS after an agent came, shared by every agent that comes while it waits: a read for each made
+   *  forty agents coming a second apart run Orca's CLI forty more times (2026-12-07, the dial eval's S5). */
+  let orcaCameRead: ReturnType<typeof setTimeout> | undefined
+  /** The agents of orcaCame that read waits for: once none of them is left on the ring, it is dropped. */
+  const orcaCameWaiting = new Set<string>()
+  const dropOrcaCameRead = (): void => { clearTimeout(orcaCameRead); orcaCameRead = undefined; orcaCameWaiting.clear() }
   /** The agents on Orca's ring in its terminals: the merged list's, as the dials list them. Not its chats, the chat
    *  source's rows and the hooked copies with a chat's pane: a chat has no terminal, so it takes no tab's place, rank or
    *  name, asks no read of Orca's layouts as it comes and goes, and is no candidate for a terminal by elimination, where
@@ -2701,6 +2723,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // Marked once asked: an ask that throws leaves the next change free to ask again.
     const read = orcaReads.orcaTabs()
     ordering = true
+    orcaReadAt = monotonic()
     const ring = orcaRing
     return read.then((listed) => {
       if (ring !== orcaRing) return
@@ -2740,18 +2763,48 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       part.call('orca', () => readOrcaOrder(source))
     })
   }
+  /** A read now, or one more after the read under way lands: never two at once. */
+  const askOrcaOrder = (source: ObservedSource): Promise<void> | undefined => {
+    if (ordering) { orcaRing.again = true; return }
+    return readOrcaOrder(source)
+  }
   /** Asks for a read when Orca's ring has other members, or a member another Orca pane or tmux client, than at the last
    *  check: one the attach scan found learns its pane at its first hook, a session resumed in another Orca terminal keeps
    *  its id, and tmux's lookup of a client can land after the read its agent's start asked for, while an agent under tmux
    *  is placed by its client (placeInOrca). With none, the last order is kept. */
   const orcaMembers = (source: ObservedSource): Promise<void> | undefined => {
     if (!dialOn) return
-    const members = new Set(orcaIds(source).map((id) => `${id} ${source.paneOf(id, 'orca') ?? ''} ${source.tabTty(id) ?? ''}`))
+    const ids = orcaIds(source)
+    orcaCameAndWent(source, new Set(ids))
+    const members = new Set(ids.map((id) => `${id} ${source.paneOf(id, 'orca') ?? ''} ${source.tabTty(id) ?? ''}`))
     const was = orcaRing.members
     orcaRing.members = members
     if (members.size === 0 || (was?.size === members.size && [...was].every((id) => members.has(id)))) return
-    if (ordering) { orcaRing.again = true; return }
-    return readOrcaOrder(source)
+    return askOrcaOrder(source)
+  }
+  /** An agent new to Orca's ring sets the later read, or shares the one waiting. Every agent it waits for gone drops it: a
+   *  read with no new agent to name is Orca's CLI run for nothing. */
+  const orcaCameAndWent = (source: ObservedSource, ids: ReadonlySet<string>): void => {
+    for (const id of orcaCame) if (!ids.has(id)) { orcaCame.delete(id); orcaCameWaiting.delete(id) }
+    if (orcaCameWaiting.size === 0) dropOrcaCameRead()
+    for (const id of ids) {
+      if (orcaCame.has(id)) continue
+      orcaCame.add(id)
+      orcaCameWaiting.add(id)
+      if (orcaCameRead !== undefined) continue
+      orcaCameRead = setTimeout(() => {
+        dropOrcaCameRead()
+        part.call('orca', () => askOrcaOrder(source))
+      }, ORCA_CAME_MS)
+      orcaCameRead.unref()
+    }
+  }
+  /** A turn's start or end in an Orca terminal reads Orca's tabs again for their titles, by the clock at the hook: the tab
+   *  Orca made for `orca worktree create --prompt` was read under its default title as its agent came, and renamed later
+   *  with no agent coming or going, so the ring kept saying "Claude Code" (2026-12-07). */
+  const orcaTurned = (source: ObservedSource, agentId: string): Promise<void> | undefined => {
+    if (!dialOn || monotonic() - orcaReadAt < ORCA_TITLES_MS || !orcaIds(source).includes(agentId)) return
+    return askOrcaOrder(source)
   }
   if (observed) observed.onChange(() => part.call('orca', () => orcaMembers(observed)))
 
@@ -2956,6 +3009,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const worktreeId = orcaChats.worktreeOfAgent(agentId)
     return worktreeId !== undefined && worktreeId === worktreeOnScreen(orcaChats, workspace)
   }
+  /** Whether that agent is in the worktree the plugin told: its Orca terminal is one of those handles, or it is a chat of
+   *  that workspace. The scope's test and a prompt's (followPrompt) alike. */
+  const onOrcaScreen = (agentId: string, front: ReadonlySet<string>, workspace: string | undefined): boolean => {
+    const pane = observed?.shownAt(agentId, 'orca')
+    return (pane !== undefined && front.has(orcaHandle(pane))) || (workspace !== undefined && chatOnScreen(agentId, workspace))
+  }
   /** The plugin's terminals, null for none, and its workspace. The same handles in another order change nothing. */
   const orcaFronted = (terminals: readonly string[] | null, workspace?: string | null): void => {
     const kept = orcaFront
@@ -2972,10 +3031,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // pane, else where the last order read placed it, else the terminal that holds it. Without the held one, an agent
     // placement could not find left the ring, and a prompt typed into it was skipped as no tile (2026-11-21). A chat has
     // no terminal: it is in scope by its worktree, as the latest read of Orca's list gave it.
-    cableHost.setScope('orca', front && { inScope: (agentId) => {
-      const pane = observed?.shownAt(agentId, 'orca')
-      return (pane !== undefined && front.has(orcaHandle(pane))) || (named !== undefined && chatOnScreen(agentId, named))
-    } })
+    cableHost.setScope('orca', front && { inScope: (agentId) => onOrcaScreen(agentId, front, named) })
     // Another worktree on screen is a push (decided 3): its chats, with Orca's worktree list when its identity is not in
     // the map yet, as the worktree may be new since.
     if (moved && orcaChats) readChats(orcaChats)
@@ -3501,6 +3557,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (!on) {
       // The next attach checks Orca's ring afresh, and a read under way lands on nothing.
       orcaRing = { again: false }
+      dropOrcaCameRead()
+      orcaCame.clear()
       rexRing = { again: false }
       part.call('orca', dropFocus)
       // The dial's own herdr moves go with it: herdr's next events are the person's.
@@ -3740,6 +3798,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (focusWatch && observed?.paneOf(agentId, 'orca') !== undefined) { log('[device] prompt · skipped · focus followed'); return }
     if (orcaChats && observed?.paneOf(agentId, ORCA_CHAT_ADAPTER) !== undefined && orcaChats.worktreeOfAgent(agentId) === undefined) {
       chatPrompt = { agentId, source, at: monotonic(), moves: dialMoves }
+    } else if (front === 'orca' && orcaFront && !onOrcaScreen(agentId, orcaFront, orcaWorkspace)) {
+      // Orca submits a prompt itself in an agent it starts in another worktree (`orca worktree create --prompt`), and the
+      // hook cannot tell it from the person's: only an agent in the worktree on screen is where the person types
+      // (2026-12-07). Orca's alone: the plugin keeps telling its worktree while another app is in front. A chat Orca's
+      // list does not name yet is followed once it does (chatListed), which tests it here.
+      log('[device] prompt · skipped · not on screen')
+      return
     }
     return cable.followLocal(agentId, 'prompt')
   }
@@ -4025,6 +4090,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         }
         // The interrupt is a hooked agent's alone (Decision 2): a Harness agent's aborted turn ends as a finished one does.
         if (event.event === 'turn-aborted') count((usage) => usage.turnAborted(hooked))
+        if (event.event === 'turn-start' || event.event === 'turn-stop') part.call('orca', () => orcaTurned(observed, hooked))
         if (event.event === 'turn-start') {
           // The person's prompt only where the hook can tell: another session's message is not, nor a turn with no prompt
           // event (agy, commandcode).
