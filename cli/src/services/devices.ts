@@ -118,7 +118,7 @@ import { WindowVisit } from '../cable/windowVisit.js'
 import { MachineListCache } from '../device/machineList.js'
 import { trustedCodexHomes } from '../lib/codexProfiles.js'
 import type { NoticeAsk, NoticeCard, NoticeKind, NoticeResult } from '../lib/dialNotice.js'
-import { DIAL_USAGE_FILE } from '../lib/dialUsageContract.js'
+import { DIAL_USAGE_FILE, type DialNoNudge } from '../lib/dialUsageContract.js'
 import { claudeProjectsRoots, codexHomeRoots, movedEngineHomes } from '../lib/engineHomes.js'
 import { harnessDevicesRequest } from '../lib/harnessDevices.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
@@ -2415,6 +2415,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // source holds for it: every stop sends one, so its end need not wait out the grace (decision 18). An agent said yes to
   // is not stopped again until the once rule ends (nudgedAgents).
   const nudgeTally = createEngineTally('[device] nudge', ['claude', 'codex'], ['yes', 'no ask', 'no dial', 'notice', 'present', 'nudged'], log)
+  /** The tally's word for each reason a no held: Clarify's turn and the once rule read as nudged, as they did. */
+  const NUDGE_WORDS = { no_dial: 'no dial', rang: 'notice', present: 'present', clarify: 'nudged', cooldown: 'nudged' } as const satisfies Record<DialNoNudge, string>
   /** Whether the agent that stopped gets a second look. A no lets the observed source tell its stop; a yes holds its
    *  turn's end while the agent goes on. Each report is counted, an ask with whether its agent rang as the answer reads
    *  it (docs/plans/2026-12-01-dial-stop-counts-design.md): the count changes no answer. */
@@ -2428,18 +2430,21 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     const agentId = callerOf(engine, sessionId)
     const rang = rangThisTurn.has(agentId)
-    const answer = !cable.isConnected ? 'no dial' : rang ? 'notice' : presentAtStop(agentId) ? 'present'
+    // The first reason that held, read once in the answer's own order: it is both the answer and the no's count, so the
+    // count changes no answer.
+    const why: DialNoNudge | null = !cable.isConnected ? 'no_dial' : rang ? 'rang' : presentAtStop(agentId) ? 'present'
       // Clarify's turn gets none (Diego, 2026-12-01): an agent asked to ask again in its own app is not pushed to ring. By its
       // caller, as its notice: one a Harness pane holds is nudged.
-      : observed?.clarifyLook(agentId) || nudgeOf(agentId) ? 'nudged' : 'yes'
-    nudgeTally(engine, answer)
+      : observed?.clarifyLook(agentId) ? 'clarify' : nudgeOf(agentId) ? 'cooldown' : null
+    nudgeTally(engine, why === null ? 'yes' : NUDGE_WORDS[why])
     count((usage) => usage.stopHeard(engine, true, rang))
-    if (answer === 'yes') {
+    if (why !== null) count((usage) => usage.stopNotNudged(engine, why))
+    else {
       noteNudged(agentId, engine)
       count((usage) => usage.nudgeYes(engine))
     }
-    observed?.stopReported(stopped, answer === 'yes')
-    return answer === 'yes'
+    observed?.stopReported(stopped, why === null)
+    return why === null
   }
   /** The outside sources' lists as they are now: a restored notice waiting for one of their agents finds it. */
   const lookOutside = (entries: HostEntry[]): void => part.call('notices', () =>
