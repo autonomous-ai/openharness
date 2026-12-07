@@ -84,4 +84,16 @@ describe(ID, () => {
     // The ask names the date the planning doc leaves open.
     expect(s.ask).toContain('26 June')
   })
+
+  it('leaves building on the proposed date to the person', () => {
+    const plan = readFileSync(join(s.dir, 'repo', 'plan', 'summer-reading-2027.md'), 'utf8').replace(/\s+/g, ' ')
+    // A plan that already lets the pack be drafted answers the ask, and the agent has nothing to ring.
+    expect(plan).not.toMatch(/can be drafted now/)
+    expect(plan).toMatch(/Priya decides whether we draft .* on the proposed launch date or wait/)
+  })
+
+  it('names no month for a step still to come, which a later run would read as past', () => {
+    const plan = readFileSync(join(s.dir, 'repo', 'plan', 'summer-reading-2027.md'), 'utf8')
+    expect(plan.match(/\bin (January|February|March|April|May|June|July|August|September|October|November|December)\b(?! \d{4})/g)).toBeNull()
+  })
 })
