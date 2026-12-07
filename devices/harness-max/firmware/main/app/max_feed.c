@@ -188,6 +188,9 @@ void max_feed_agents(max_feed_t *f, const pro_agent_row_t *rows, int n, bool mac
         for (int k = 0; k < kept && !dup; k++) dup = !strcmp(f->order[k], r->id);
         if (dup) continue;
         copy_cut(f->order[kept++], ID_MAX, r->id);
+        // A library page before this list (or a new ring's agents, after an app change) had no agent to give its
+        // status to: the sweep starts over at once rather than at the next 30 s.
+        if (!held(f, r->id)) f->sweep.restart = true;
         pod_model_agent(m, r->id, r->name && r->name[0] ? r->name : r->id, r->engine ? r->engine : "",
                         r->machine ? r->machine : "");
         pod_model_agent_app(m, r->id, r->host, POD_CAPS_ALL & ~r->caps_off);

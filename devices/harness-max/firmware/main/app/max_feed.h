@@ -42,7 +42,7 @@ typedef struct {
     ht_need_t need_rows[HT_NEEDS_MAX];            // a needs frame's rows, cleaned: too big for the cable_link stack
     // The library sweep (spec "State on connect"): pro_app.c's request state and pod_glue.c's walk in one.
     struct {
-        bool restart;                             // a link-up: a sweep is due at once
+        bool restart;                             // a link-up or a newly listed agent: a sweep is due at once
         bool active;                              // pages are being asked for in turn
         bool ask;                                 // the next page is due at once (a sweep began or a page advanced)
         bool pending;                             // a request is out, unanswered
