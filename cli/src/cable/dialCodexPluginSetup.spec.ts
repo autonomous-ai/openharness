@@ -913,9 +913,8 @@ describe('createDialCodexPluginSetup', () => {
   })
 
   // docs/plans/2026-12-07-codex-0174-hook-trust-design.md: Codex 0.173+ hashes onFailure into each hook, so the copy that
-  // carried it is trusted by records no hook matches. The update path replaces it.
-  it('a home holding the copy whose codex.json carried onFailure, on Codex 0.174.0, waits while its TUI runs, then is updated and trusted again', async () => {
-    const r = rig()
+  // carried it is trusted by records no hook matches, and every one of its hooks already fails: no hold delays its swap.
+  describe('a copy whose hooks Codex 0.173+ already fails', () => {
     const hook = (command: string, onFailure: boolean) => ({ type: 'command', command, ...onFailure && { onFailure: 'continue' }, timeout: 5 })
     const hooks = (onFailure: boolean): string => `${JSON.stringify({ hooks: {
       PermissionRequest: [{ matcher: '*', hooks: [hook('fixture permission', onFailure)] }],
@@ -923,38 +922,89 @@ describe('createDialCodexPluginSetup', () => {
       SessionStart: [{ matcher: 'startup|resume|clear|compact', hooks: [hook('fixture start', onFailure)] }],
       Stop: [{ hooks: [hook('fixture stop', onFailure)] }],
     } })}\n`
-    const old = { ...DEVICE, 'hooks/codex.json': hooks(true) }
+    const FAILING_APPLIED = '[device] codex plugin · update applied · hooks already failing'
     const current = carried({ ...DEVICE, 'hooks/codex.json': hooks(false) })
-    const home = codexHome(`[marketplaces.openharness]\nsource_type = "local"\nsource = ${JSON.stringify(r.marketplace)}\n[plugins."${PLUGIN}"]\nenabled = true\n`)
-    for (const [path, text] of Object.entries(old)) {
-      mkdirSync(join(installedRoot(home), path, '..'), { recursive: true })
-      writeFileSync(join(installedRoot(home), path), text)
-    }
-    const oldHash = carriedCodexHash(carried(old), process.platform)
-    expect(writePluginTrust(home, installedRoot(home), oldHash)).toMatchObject({ ok: true })
-    expect(contentHashes(home)).toEqual(Array(4).fill(oldHash))
-    r.state.homes = [home]
-    r.state.recorded = { [home]: '0.7.22' }
-    r.options.set(home, { version: '0.174.0' })
-    const later = r.make({ version: '0.7.23', plugin: { folder: r.marketplace, files: () => current } })
-
-    // The person's Codex TUI is open, as on most computers with 0.174: nothing is swapped under it.
-    r.state.running = 'live'
-    await later.pass()
-    expect(r.fake(home).calls).not.toContain(ADD)
-    expect(readFileSync(join(installedRoot(home), 'hooks/codex.json'), 'utf8')).toBe(hooks(true))
-    expect(contentHashes(home)).toEqual(Array(4).fill(oldHash))
-    expect(r.state.recorded).toEqual({ [home]: '0.7.22' })
-    expect(r.logs).toEqual([WAITS])
-
-    r.state.running = 'none'
-    await later.pass()
-    expect(readFileSync(join(installedRoot(home), 'hooks/codex.json'), 'utf8')).toBe(hooks(false))
     const updated = carriedCodexHash(current, process.platform)
-    expect(updated).not.toBe(oldHash)
-    expect(contentHashes(home)).toEqual(Array(4).fill(updated))
-    expect(r.state.recorded).toEqual({ [home]: '0.7.23' })
-    expect(r.logs).toEqual([WAITS, APPLIED])
+
+    /** A home recorded at 0.7.22 holding [codexJson] as its installed hooks file, trusted as 0.7.22 trusted it, with
+     *  Codex at [version]; and the next CLI, carrying the copy with no onFailure. */
+    function installedWith(r: ReturnType<typeof rig>, codexJson: string, version: string, readme = DEVICE['README.md']) {
+      const old = { ...DEVICE, 'hooks/codex.json': codexJson, 'README.md': readme }
+      const home = codexHome(`[marketplaces.openharness]\nsource_type = "local"\nsource = ${JSON.stringify(r.marketplace)}\n[plugins."${PLUGIN}"]\nenabled = true\n`)
+      for (const [path, text] of Object.entries(old)) {
+        mkdirSync(join(installedRoot(home), path, '..'), { recursive: true })
+        writeFileSync(join(installedRoot(home), path), text)
+      }
+      const oldHash = carriedCodexHash(carried(old), process.platform)
+      // A hooks file that does not parse gets no records.
+      writePluginTrust(home, installedRoot(home), oldHash)
+      r.state.homes = [home]
+      r.state.recorded = { [home]: '0.7.22' }
+      r.options.set(home, { version })
+      return { home, oldHash, records: contentHashes(home), later: r.make({ version: '0.7.23', plugin: { folder: r.marketplace, files: () => current } }) }
+    }
+    /** [home]'s copy and records left as they were, and the change said to wait for a running Codex. */
+    const waited = (r: ReturnType<typeof rig>, home: string, codexJson: string, records: unknown[]): void => {
+      expect(r.fake(home).calls).not.toContain(ADD)
+      expect(readFileSync(join(installedRoot(home), 'hooks/codex.json'), 'utf8')).toBe(codexJson)
+      expect(contentHashes(home)).toEqual(records)
+      expect(r.state.recorded).toEqual({ [home]: '0.7.22' })
+      expect(r.logs).toEqual([WAITS])
+    }
+
+    it('a live TUI, the copy with onFailure, Codex 0.174.0: updated and trusted at once, said once', async () => {
+      const r = rig()
+      const { home, oldHash, records, later } = installedWith(r, hooks(true), '0.174.0')
+      expect(records).toEqual(Array(4).fill(oldHash))
+      r.state.running = 'live'
+      await later.pass()
+      expect(r.fake(home).calls.filter((call) => call === ADD)).toHaveLength(1)
+      expect(readFileSync(join(installedRoot(home), 'hooks/codex.json'), 'utf8')).toBe(hooks(false))
+      expect(updated).not.toBe(oldHash)
+      expect(contentHashes(home)).toEqual(Array(4).fill(updated))
+      expect(r.state.recorded).toEqual({ [home]: '0.7.23' })
+      await later.pass()
+      expect(r.logs).toEqual([FAILING_APPLIED])
+    })
+
+    it('a live TUI, the copy with onFailure, Codex 0.172.0: it still waits, as its hooks run there', async () => {
+      const r = rig()
+      const { home, records, later } = installedWith(r, hooks(true), '0.172.0')
+      r.state.running = 'live'
+      await later.pass()
+      waited(r, home, hooks(true), records)
+    })
+
+    it('a live TUI, a healthy copy differing only in its README, Codex 0.174.0: it still waits', async () => {
+      const r = rig()
+      const { home, records, later } = installedWith(r, hooks(false), '0.174.0', 'fixture, 0.7.22\n')
+      r.state.running = 'live'
+      await later.pass()
+      waited(r, home, hooks(false), records)
+    })
+
+    it('the daemon with a turn active 5 minutes ago, the copy with onFailure, Codex 0.174.0: updated at once', async () => {
+      const r = rig()
+      const { home, later } = installedWith(r, hooks(true), '0.174.0')
+      r.state.now += TURN_GRACE_MS
+      r.state.running = 'daemon'
+      r.state.turns = [300_000]
+      await later.pass()
+      expect(readFileSync(join(installedRoot(home), 'hooks/codex.json'), 'utf8')).toBe(hooks(false))
+      expect(contentHashes(home)).toEqual(Array(4).fill(updated))
+      expect(r.logs).toEqual([FAILING_APPLIED])
+    })
+
+    it.each([
+      ['not JSON', `${hooks(true).slice(0, -3)}\n`],
+      ['past 1 MiB', `${hooks(true)}${' '.repeat(1024 * 1024)}`],
+    ])('a live TUI, Codex 0.174.0, an installed codex.json %s with onFailure: the hold stays', async (_, codexJson) => {
+      const r = rig()
+      const { home, records, later } = installedWith(r, codexJson, '0.174.0')
+      r.state.running = 'live'
+      await later.pass()
+      waited(r, home, codexJson, records)
+    })
   })
 
   it('a home whose openharness marketplace is the person\'s own is skipped: nothing installed, nothing written, said once', async () => {
