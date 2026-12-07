@@ -228,8 +228,9 @@ regressions (PR3, PR4, PR6, and PR5c's focus) add round checks of their own, and
   `vi.importActual`. That one file is the exception `tierA/refuseProcesses.ts` names. It records the pid and ends it at
   `stop()`. Its writes to the sim and the answers count as I/O in flight (`tierA/clock.ts`), and the sim's `next` is a
   fake timer, so the clock advances as for any other timer.
-- **Bytes to the sim.** Bytes the daemon writes to the port are sent as an `rx` command at once. The clock does not move
-  on until its answer lands.
+- **Bytes to the sim.** Each frame the daemon writes to the port is sent as an `rx` command once it is whole (the
+  daemon writes whole frames, so at once), but for one a `lose` step drops. The clock does not move on until its answer
+  lands.
 - **Firmware updates.** `CABLE_FW_DISABLE` is set in `vi.hoisted` for the whole spec. The Pro's hello names its
   firmware, and a hello that names one has the daemon read the manifest over the network (`cableHost.ts` `firmwareFor`;
   `env` is read once at import). The round's hello names none, so it is not affected.
@@ -277,6 +278,8 @@ from the bottom, once its 700 ms with no touch are past): on it a sideways swipe
 - `devices.stop`: the devices stop. The daemon closes the port and the host stays there (`host: true`), as when the
   desktop app quits.
 - `devices.start`: the devices start again on the same root and dial.
+- `lose`: `{ t, count? }`. The next `count` (default 1) frames of kind `t` the daemon writes never reach the dial, as
+  bytes lost on the Pro's USB link. Both devices; tier A only.
 
 **New checks:**
 - `screen`: `{ view?, tab?, tabId?, agent? }` on the top frame, at a step's label or after it.
@@ -378,6 +381,16 @@ turn. h1 ends a turn with a last answer; past the daemon's next tick, which send
 - `done`: still Done at the look. The round passes (it is never sent the library); the Pro fails on purpose, since its
   model takes the library's `idle` over Done. Its room is unchanged (an idle agent with a recap opens on it), and the
   fix is the daemon's: the library's row should take HarnessSource's done.
+
+### PR9: a recap lost on the Pro's link
+
+The Claude app, D6 + P1, both devices. The Pro is in the Claude room on agent A. A's turn ends with a last answer and
+its `summary` is lost (`lose`). B's turn then sends numbered frames, so the Pro sees the gap and asks for a `resync`
+naming the lost seqs; the daemon restores A's history (#4798). Then swipe to B and back to A:
+- `recap` is its last answer;
+- `text` hides "z z z".
+
+The round has no seq and never resyncs, so its recap stays lost until the next push: a per-check gap on the round.
 
 ## Run, cost and where
 

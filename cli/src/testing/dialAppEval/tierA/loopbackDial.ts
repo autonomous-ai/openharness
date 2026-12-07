@@ -12,7 +12,7 @@ import type { CablePort } from '../../../cable/cableSession.js'
 import { hostDisplayName } from '../../../cable/hosts/hostDetect.js'
 import { CAROUSEL_REFRESH_MS, DialCarousel, type DialMessage } from '../../dialCarousel.js'
 import type { Seen } from '../types.js'
-import type { TierADial } from './dial.js'
+import { LostFrames, type TierADial } from './dial.js'
 
 const PORT_PATH = '/dev/eval-dial'
 /** The firmware greets every 2 s until it is welcomed, then every 15 s, a keepalive (`HELLO_ALONE_MS`,
@@ -55,6 +55,7 @@ export class LoopbackDial implements TierADial {
   private link: Link | undefined
   private carousel = new DialCarousel()
   private uploads = 0
+  private readonly losses = new LostFrames()
 
   /** `now`: the virtual time each frame and face is recorded at. */
   constructor(private readonly now: () => number) {
@@ -130,6 +131,14 @@ export class LoopbackDial implements TierADial {
     throw new Error('the round dial has no Home')
   }
 
+  lose(t: string, count: number): void {
+    this.losses.lose(t, count)
+  }
+
+  unlost(): string[] {
+    return this.losses.unlost()
+  }
+
   /** The cable pulled: the dial, powered by it, goes dark and forgets its tiles, its page and a pick not landed yet; the
    *  port closes under the daemon, and discovery finds no dial. */
   unplug(): void {
@@ -166,7 +175,9 @@ export class LoopbackDial implements TierADial {
       get isOpen() { return link.open },
       async write(bytes) {
         decoder.feed(Buffer.from(bytes), (frame) => {
-          if (frame.type === CableType.Json) dial.heard(JSON.parse(Buffer.from(frame.payload).toString('utf8')) as DialMessage)
+          if (frame.type !== CableType.Json) return
+          const message = JSON.parse(Buffer.from(frame.payload).toString('utf8')) as DialMessage
+          if (!dial.losses.drops(message)) dial.heard(message)
         })
       },
       async close(why = 'closed') {

@@ -163,7 +163,7 @@ export const STEP_KINDS = ['claude.write', 'codex.write', 'hook', 'front', 'thre
   'editor.window', 'editor.focus', 'editor.closeTerminal', 'editor.reload', 'editor.close', 'stroke',
   'orca.layout', 'orca.focus', 'orca.front', 'orca.plugin', 'orca.close',
   'iterm.tab', 'iterm.split', 'iterm.closeTab', 'iterm.select', 'iterm.relaunch', 'tmux.detach', 'tmux.attach', 'tmux.selectPane',
-  'herdr.focus', 'herdr.restart', 'devices.restart', 'devices.stop', 'devices.start', 'look', 'home', 'harness.turn'] as const
+  'herdr.focus', 'herdr.restart', 'devices.restart', 'devices.stop', 'devices.start', 'look', 'home', 'harness.turn', 'lose'] as const
 export type StepKind = (typeof STEP_KINDS)[number]
 // One member per kind, so StepOf<K> narrows.
 export type Step = { label?: Label } & (
@@ -236,6 +236,9 @@ export type Step = { label?: Label } & (
   | { kind: 'home' }
   /** Tier A only: a Harness agent's turn starts, ends with its last answer, or fails, as the core's cards tell the devices. */
   | { kind: 'harness.turn'; session: SessionKey; event: 'start' | 'end' | 'error'; lastAnswer?: string }
+  /** Tier A only: the next `count` frames of kind `t` the daemon writes to the dial never reach it, as bytes lost on the
+   *  Pro's USB link. One when `count` is unset. */
+  | { kind: 'lose'; t: string; count?: number }
   /**
    * With `until`, the wait ends once it holds and `ms` is only its limit: one that reaches it is a failing result.
    * Without, `ms` is the person's own timing.

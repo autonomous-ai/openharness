@@ -74,11 +74,13 @@ async function plugged(dial: ProSimDial) {
     if (frame.type === CableType.Pcm) pcm++
   }), (why) => { closed = why })
   const tell = async (...messages: object[]): Promise<void> => {
-    for (const message of messages) await port.write(encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify(message), 'utf8')))
+    for (const message of messages) await port.write(framed(message))
   }
   const said = (t: string) => heard.filter((m) => m.t === t)
-  return { tell, said, pcm: () => pcm, closed: () => closed }
+  return { tell, write: (bytes: Uint8Array) => port.write(bytes), said, pcm: () => pcm, closed: () => closed }
 }
+
+const framed = (message: object): Uint8Array => encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify(message), 'utf8'))
 
 /** Greeted, welcomed and told the window's tabs and the apps, on Home. */
 async function welcomed(dial: ProSimDial) {
@@ -176,6 +178,37 @@ describe("tier A's Pro on the Pro sim", () => {
     // No ring answers the pick here: the open fails, and the pick is what this case reads.
     await dial.openRoom('claude', OPEN_WITHIN_MS).catch(() => {})
     expect(end.said('app.pick')).toEqual([expect.objectContaining({ app: 'claude' })])
+  })
+
+  it('a lost frame never reaches the Pro: the next `count` frames of its kind are not in its input nor heard, and the ones after them are', async (ctx) => {
+    const dial = pro(ctx)
+    const end = await plugged(dial)
+    await run(dial, HELLO_WITHIN_MS, () => end.said('hello').length > 0)
+    dial.lose('apps', 2)
+    await end.tell(WELCOME, SWARMS, APPS, APPS)
+    // The Pro's Home lists the apps of the last apps frame it read: none came.
+    const listed = (): string[] => dial.faces.at(-1)?.screen?.apps.map((app) => app.id) ?? []
+    await run(dial, LAND_WITHIN_MS, () => listed().length > 0)
+    expect([dial.welcomed, listed()]).toEqual([true, []])
+    await end.tell(APPS)
+    await run(dial, LAND_WITHIN_MS, () => listed().length > 0)
+    expect(listed()).toEqual(['codex', 'claude'])
+    expect(dial.frames.map((f) => f.message.t)).toEqual(['welcome', 'swarms', 'apps'])
+  })
+
+  it('a frame split across writes reaches the Pro whole, also when its first part shares a write with a lost frame', async (ctx) => {
+    const dial = pro(ctx)
+    const end = await plugged(dial)
+    await run(dial, HELLO_WITHIN_MS, () => end.said('hello').length > 0)
+    await end.tell(WELCOME, SWARMS)
+    dial.lose('apps', 1)
+    const apps = framed(APPS)
+    await end.write(Buffer.concat([apps, apps.subarray(0, 10)]))
+    await end.write(apps.subarray(10))
+    const listed = (): string[] => dial.faces.at(-1)?.screen?.apps.map((app) => app.id) ?? []
+    await run(dial, LAND_WITHIN_MS, () => listed().length > 0)
+    expect(listed()).toEqual(['codex', 'claude'])
+    expect(dial.frames.map((f) => f.message.t)).toEqual(['welcome', 'swarms', 'apps'])
   })
 
   it('a start the devices send no apps frame fails, saying so', async (ctx) => {

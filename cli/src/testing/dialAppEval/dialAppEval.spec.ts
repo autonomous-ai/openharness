@@ -244,6 +244,19 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
     expect(run.gaps.map((g) => g.reason)).toEqual(['voice step 4: the face never showed a'])
   })
 
+  it("a lose step whose frame never came fails the run, saying so: its checks passed without the loss they test", async () => {
+    // No turn of a ends, so no summary comes to lose.
+    const unlost = scenario({
+      id: 'S15', app: 'claude', title: 'Eval a lose step whose frame never comes', dims: ['D1'], tiers: ['a'],
+      sessions: [...claudeSessions(['a']), claudeGhost],
+      steps: [{ kind: 'lose', t: 'summary' }, { kind: 'claude.write', sessions: ['a'] }, ...listed('claude', ['a'])],
+      checks: [], probes: [],
+    })
+    const run = await runScenario(new TierADriver({ startDevices }), unlost, 'darwin')
+    expect(run.error).toBe("stop threw: a lose step's summary frame never came")
+    expect(run.results.map((r) => [r.check, r.score])).toContainEqual(['error', 0])
+  })
+
   it('C1 twice gives the same frames, faces, commands and deliveries at the same virtual times', async () => {
     const c1 = MAIN.find((s) => s.id === 'C1')!
     const seen = async () => {

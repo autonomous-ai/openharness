@@ -25,7 +25,35 @@ export interface TierADial {
   pick(app: string): void | Promise<void>
   /** The Pro's Home, from wherever it is; the round has none and throws. */
   home(): void | Promise<void>
+  /** The next `count` frames of kind `t` the daemon writes never reach the dial, nor `frames`: it never heard them. */
+  lose(t: string, count: number): void
+  /** The kinds a `lose` step named whose frames have not all come yet. */
+  unlost(): string[]
   unplug(): void | Promise<void>
   replug(): void | Promise<void>
   close(): Promise<void>
+}
+
+/** The frames a `lose` step drops, each kind's count still to go. */
+export class LostFrames {
+  private readonly left = new Map<string, number>()
+
+  lose(t: string, count: number): void {
+    // A count of 0 would lose nothing, a step that tests nothing; a negative or fractional one (or NaN) never counts down
+    // to 0, so every frame of its kind would be lost for the rest of the run.
+    if (!Number.isInteger(count) || count < 1) throw new Error(`lose ${t}: count ${count} is not a whole number from 1`)
+    this.left.set(t, (this.left.get(t) ?? 0) + count)
+  }
+
+  /** Whether the frame is one to drop, counted as dropped. */
+  drops(message: Record<string, unknown>): boolean {
+    const left = typeof message.t === 'string' ? this.left.get(message.t) ?? 0 : 0
+    if (left === 0) return false
+    this.left.set(message.t as string, left - 1)
+    return true
+  }
+
+  unlost(): string[] {
+    return [...this.left].filter(([, left]) => left > 0).map(([t]) => t)
+  }
 }
