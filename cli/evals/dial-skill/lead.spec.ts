@@ -185,6 +185,26 @@ describe('leadTable', () => {
     ])
   })
 
+  it('leaves out an arm whose rows mix agents or conditions, from the tables and the verdict, and says why', () => {
+    write('workers', 'results.jsonl', [1, 2, 3].map((part) => row(`stuck-one-part${part}`, 0, {})))
+    write('v11', 'results.jsonl', [
+      row('stuck-one-part1', 0, quiet, { prompt_id: 'stuck-one-part1.claude.clean' }), row('stuck-one-part2', 0, hit), row('stuck-one-part3', 0, quiet),
+      row('stuck-one', 0, { ...hit, delegated: 3 }),
+    ])
+
+    expect(leadTable(flow, TASKS).split('\n')).toEqual([
+      '| text | arm | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task |',
+      '|---|---|---|---|---|---|---|---|---|---|---|---|---|',
+      '| v11 | lead | 1 | 1 of 1 | 0 of 0 | 1.00 | 1 of 1 | 1 of 1 | 0 | 0 | 3.00 | 4400 | 0.02 |',
+      '',
+      '| text | arm | kind | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task |',
+      '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
+      '| v11 | lead | stuck | 1 | 1 of 1 | 0 of 0 | 1.00 | 1 of 1 | 1 of 1 | 0 | 0 | 3.00 | 4400 | 0.02 |',
+      '',
+      'v11 mode 1: rows of more than one agent or condition (claude.clean, claude.crowd); not counted',
+    ])
+  })
+
   it('prints the two headers alone, and no verdict, before any row', () => {
     expect(leadTable(flow, TASKS).split('\n')).toEqual([
       '| text | arm | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task |',
