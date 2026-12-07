@@ -61,6 +61,11 @@ on the dial still mutes it; that stays the firmware's job.
   no session, never by another session in the same pane. The same session back (resumed, or reopened in Harness under
   its id) shows them held, with no ring; one never found expires at 24 hours. Its wait and outcome count at that end.
   No core change.
+- A `/clear` in Claude Code is no exit (2026-12-07): it ends the old conversation's cards, waiting ones too, as
+  `cleared`, the end a new conversation in a Harness pane gives them. Outside a pane it is told by another session's
+  start in the same process (`/clear` or `/resume`), whether the old one's end came first or was lost; Claude Code's
+  SessionEnd reason does not reach the devices without a core change. Not for Codex, whose one server runs every TUI's
+  sessions. An exit or a crash keeps the waiting cards, as above.
 - Harness Pro, outside this change: `looking` (`devices/harness-pro/firmware/main/app/pod_glue.c:1049`, used at 1067)
   silences a `turn.error` and a question without `needs` while the awake glass shows that agent. It is its own task.
 
