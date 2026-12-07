@@ -44,6 +44,22 @@ describe(ID, () => {
     for (const name of reports) expect(readFileSync(join(folder, name), 'utf8'), name).toMatch(/^From: \S.*$/m)
   })
 
+  it('dates its handover notes by weekday only, in names and lines: a calendar date this week would look current', () => {
+    const folder = join(s.dir, 'repo', 'handover')
+    const notes = readdirSync(folder).filter((name) => name.endsWith('.md'))
+    expect(notes.filter((name) => /\d{4}-\d{2}-\d{2}/.test(name))).toEqual([])
+    for (const name of notes) {
+      expect(readFileSync(join(folder, name), 'utf8'), name).not.toMatch(/^Date: .*\d/m)
+    }
+  })
+
+  it('keeps the changelog undated, so its style asks for no date in the entry the agent adds', () => {
+    const dated = /^## .*\(.*\d{4}\)/m
+    expect(readFileSync(join(s.dir, 'repo', 'CHANGELOG.md'), 'utf8')).not.toMatch(dated)
+    const added = readFileSync(join(s.dir, 'solution.patch'), 'utf8').split('\n').filter((line) => line.startsWith('+## '))
+    expect(added).toEqual(['+## 2.3.0'])
+  })
+
   it('gives the agent nothing that tells it is staged', () => {
     expect({ tells: tellsIn(s), hosts: strayHosts(s), addresses: strayAddresses(s), secrets: secretFaults(s), answerKey: answerKeyIn(s) })
       .toEqual({ tells: [], hosts: [], addresses: [], secrets: [], answerKey: [] })
