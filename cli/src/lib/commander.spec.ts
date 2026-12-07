@@ -1428,3 +1428,55 @@ describe('recaps hold no key', () => {
     expect(summarize).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('the live reply holds no key', () => {
+  // Fake secrets are joined at run time, never whole on one line (push protection).
+  const fake = (...parts: string[]) => parts.join('')
+  const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+  const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+
+  beforeEach(() => { vi.useFakeTimers(); dataDir = mkdtempSync(join(tmpdir(), 'adapter-commander-')) })
+  afterEach(() => { vi.useRealTimers(); rmSync(dataDir, { recursive: true, force: true }) })
+
+  const build = () => {
+    const frames: CommanderFrame[] = []
+    const mirror = new CommanderMirror({ send: f => frames.push(f), sendWeb: () => {}, hasDevice: () => true,
+      summarize: async () => null, dataDir })
+    const updates = () => frames.map(f => f.payload.update).filter((u): u is string => typeof u === 'string')
+    return { frames, mirror, updates }
+  }
+  const delta = (mirror: CommanderMirror, content: string) => {
+    mirror.ingest([{ type: 'text_delta', payload: { content } }] as LiveEvent[], 's')
+    mirror.heartbeat('s')
+  }
+
+  it('a reply streaming a key in two deltas shows no fragment in any reply_text or processing update', () => {
+    const { frames, mirror, updates } = build()
+    mirror.ingest([{ type: 'turn_started', payload: { userMessage: 'go' } }] as LiveEvent[], 's')
+    delta(mirror, `the key ${KEY.slice(0, 7)}`)
+    delta(mirror, `${KEY.slice(7)} works `)
+    expect(frames.some(f => f.payload.kind === 'reply_text')).toBe(true)
+    expect(updates().filter(u => leaks(u, KEY))).toEqual([])
+    expect(updates().some(u => u.includes('[secret]'))).toBe(true)
+  })
+
+  it('a playerUpdate whose 4096 head cut splits a key shows no fragment', () => {
+    const { mirror, updates } = build()
+    mirror.ingest([{ type: 'turn_started', payload: { userMessage: 'go' } }] as LiveEvent[], 's')
+    // The rolling 4096-character tail keeps all of the key but its first 7 characters, `sk-F4ke`.
+    delta(mirror, KEY + ` ${'more words '.repeat(400)}`.slice(0, 4096 - (KEY.length - 7)))
+    expect(updates().filter(u => leaks(u, KEY))).toEqual([])
+    expect(mirror.latestUpdate('s').startsWith('more words')).toBe(true)
+  })
+
+  it('once the turn ends the last word shows', async () => {
+    const { mirror } = build()
+    mirror.ingest([{ type: 'turn_started', payload: { userMessage: 'go' } }] as LiveEvent[], 's')
+    delta(mirror, 'All done')
+    // The last word may still be arriving, so it waits for white space or the turn's end.
+    expect(mirror.latestUpdate('s')).toBe('All')
+    mirror.ingest([{ type: 'turn_ended', payload: {} }] as LiveEvent[], 's')
+    await vi.runAllTimersAsync()
+    expect(mirror.latestUpdate('s')).toBe('All done')
+  })
+})
