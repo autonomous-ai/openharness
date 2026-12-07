@@ -54,7 +54,8 @@ describe('CommanderMirror recap events', () => {
     mirror.heartbeat('s')
     expect(frames.some(f => f.payload.kind === 'processing' && f.payload.update === mirror.latestUpdate('s'))).toBe(true)
     mirror.ingest([{ type: 'text_delta', payload: { content: 'The build is ready.' } }] as LiveEvent[], 's')
-    expect(mirror.latestUpdate('s')).toBe('The build is ready.')
+    // `ready.` may still be growing (into a key, say): it waits for white space, a tool or the turn's end.
+    expect(mirror.latestUpdate('s')).toBe('The build is')
     mirror.ingest([{ type: 'turn_started', payload: {} }] as LiveEvent[], 's')
     expect(mirror.latestUpdate('s')).toBe('')
   })
@@ -68,7 +69,8 @@ describe('CommanderMirror recap events', () => {
     expect(replies()).toHaveLength(0)
     mirror.ingest([{ type: 'text_delta', payload: { content: 'Looking at ' } }] as LiveEvent[], 's')
     mirror.ingest([{ type: 'text_delta', payload: { content: 'the spec.' } }] as LiveEvent[], 's')
-    expect(replies().map(f => f.payload.update)).toEqual(['Looking at', 'Looking at the spec.'])
+    // `spec.` may still be growing: it waits for the white space after it
+    expect(replies().map(f => f.payload.update)).toEqual(['Looking at', 'Looking at the'])
     expect(replies().every(f => isLocalOnly(f))).toBe(true)
     // an empty delta changes nothing, and so says nothing
     mirror.ingest([{ type: 'text_delta', payload: { content: '' } }] as LiveEvent[], 's')
@@ -89,6 +91,8 @@ describe('CommanderMirror recap events', () => {
     const replies = () => frames.filter(f => f.payload.kind === 'reply_text').map(f => f.payload.update as string)
     const long = 'xin chào đẹp '.repeat(40) + 'END'   // multi-byte, ~500 bytes
     for (let i = 0; i < long.length; i += 7) mirror.ingest([{ type: 'text_delta', payload: { content: long.slice(i, i + 7) } }] as LiveEvent[], 's')
+    // the white space after `END` shows it whole
+    mirror.ingest([{ type: 'text_delta', payload: { content: ' ' } }] as LiveEvent[], 's')
     const last = replies().at(-1) as string
     expect(Buffer.byteLength(last, 'utf8')).toBeLessThanOrEqual(188)
     expect(last.startsWith('\u2026')).toBe(true)
@@ -97,7 +101,7 @@ describe('CommanderMirror recap events', () => {
     expect(long.endsWith(last.slice(1))).toBe(true)
     expect(mirror.latestUpdate('s').endsWith('\u2026')).toBe(true)   // heads unchanged for other consumers
     // a short paragraph is whole; a new paragraph replaces it
-    mirror.ingest([{ type: 'text_delta', payload: { content: '\n\nShort one.' } }] as LiveEvent[], 's')
+    mirror.ingest([{ type: 'text_delta', payload: { content: '\n\nShort one. ' } }] as LiveEvent[], 's')
     expect(replies().at(-1)).toBe('Short one.')
   })
 
@@ -340,7 +344,7 @@ describe('CommanderMirror recap events', () => {
     for (const sessionId of ['specialist', 'director']) {
       mirror.ingest([
         { type: 'turn_started', payload: { userMessage: 'go' } },
-        { type: 'text_delta', payload: { content: 'answered.' } },
+        { type: 'text_delta', payload: { content: 'All answered.' } },
         { type: 'turn_ended', payload: {} },
       ] as LiveEvent[], sessionId)
     }

@@ -30,6 +30,7 @@ import { fallbackTier, type Tier, type TierInput } from './notifyTier.js'
 import { TurnStats } from '../cable/turnStats.js'
 import { errorKind } from './log.js'
 import { maskSecrets } from './secretMask.js'
+import { maskCut } from './secretMaskCut.js'
 import { FULL_TEXT_MAX_BYTES } from './recapMask.js'
 
 export type CommanderFrame = {
@@ -119,7 +120,11 @@ interface SessionState {
   lastAssistantText: string
   /** The assistant's prose since its last tool call, for the Pro's action line (see latestUpdate). */
   playerUpdate: string
+  /** `playerUpdate` lost its head to the 4096 cap: its first run may be the end of a key (see replyLine). */
+  playerUpdateCut: boolean
   playerTextContinues: boolean
+  /** The reply line last read and what it was read from: a delta reads it twice and its card once more. */
+  replyRead: { from: string; cut: boolean; tail: boolean; text: string } | null
   /** The user's prompt for the current turn (from turn_started) — fed to the recap so it leads with
    *  the direct answer to what was asked. */
   lastUserMessage: string
@@ -368,7 +373,7 @@ export class CommanderMirror {
   private stateFor(sessionId: string): SessionState {
     let st = this.states.get(sessionId)
     if (!st) {
-      st = { lastAssistantText: '', playerUpdate: '', playerTextContinues: false, lastUserMessage: '', turnOpen: false, everOpened: false, summarizing: false, lastTool: null, lastTodos: null, commands: new Map(), startedAt: null, agents: [], endPending: false, abandoned: false, endSettle: null, endDeadline: null, abort: null, quiet: false, asksBefore: undefined }
+      st = { lastAssistantText: '', playerUpdate: '', playerUpdateCut: false, playerTextContinues: false, replyRead: null, lastUserMessage: '', turnOpen: false, everOpened: false, summarizing: false, lastTool: null, lastTodos: null, commands: new Map(), startedAt: null, agents: [], endPending: false, abandoned: false, endSettle: null, endDeadline: null, abort: null, quiet: false, asksBefore: undefined }
       this.states.set(sessionId, st)
     }
     return st
@@ -427,6 +432,7 @@ export class CommanderMirror {
           st.summarizing = false
           st.lastAssistantText = ''
           st.playerUpdate = ''
+          st.playerUpdateCut = false
           st.playerTextContinues = false
           st.lastUserMessage = e.payload.userMessage || ''
           // RECORDED HERE, WHEN IT IS ASKED — not when the answer is summarised.
@@ -471,9 +477,14 @@ export class CommanderMirror {
 
         case 'text_delta': {
           const shown = this.replyTail(sessionId)
-          if (!st.playerTextContinues) st.playerUpdate = ''
+          if (!st.playerTextContinues) {
+            st.playerUpdate = ''
+            st.playerUpdateCut = false
+          }
           st.playerTextContinues = true
-          st.playerUpdate = (st.playerUpdate + e.payload.content).slice(-4096)
+          const reply = st.playerUpdate + e.payload.content
+          st.playerUpdateCut ||= reply.length > 4096
+          st.playerUpdate = reply.slice(-4096)
           st.lastAssistantText += e.payload.content
           // The wrap-up text landed while the turn-end was held: this IS what the hold was waiting for,
           // so drop to a short debounce (more blocks of the same message may still follow).
@@ -1006,9 +1017,26 @@ export class CommanderMirror {
 
   /** Latest assistant-authored paragraph, independent of tool execution and busy state. */
   latestUpdate(sessionId: string): string {
-    const text = this.states.get(sessionId)?.playerUpdate.trim() ?? ''
-    const paragraph = text.split(/\n\s*\n/).filter(Boolean).at(-1) ?? ''
-    return clipBytes(paragraph.replace(/[\r\n\t]+/g, ' '), 188)
+    return clipBytes(this.replyLine(sessionId), 188)
+  }
+
+  /**
+   * The reply's last paragraph on one line, masked before either 188-byte cut. A key may be split where the 4096 cap
+   * dropped the head, or still be arriving at the end while the text streams: the run at that cut is dropped
+   * (maskCut), so the last word shows once white space follows it, a tool starts or the turn ends.
+   */
+  private replyLine(sessionId: string): string {
+    const st = this.states.get(sessionId)
+    if (!st) return ''
+    const tail = st.turnOpen && st.playerTextContinues && !/\s/.test(st.playerUpdate.slice(-1))
+    const read = st.replyRead
+    if (read && read.from === st.playerUpdate && read.cut === st.playerUpdateCut && read.tail === tail) return read.text
+    const paragraphs = st.playerUpdate.split(/\n\s*\n/)
+    const last = paragraphs.findLastIndex((p) => /\S/.test(p))
+    const head = st.playerUpdateCut && last === 0
+    const text = last < 0 ? '' : maskCut(paragraphs[last], { head, tail }).text.replace(/[\r\n\t]+/g, ' ').trim()
+    st.replyRead = { from: st.playerUpdate, cut: st.playerUpdateCut, tail, text }
+    return text
   }
 
   /**
@@ -1017,8 +1045,7 @@ export class CommanderMirror {
    * including the leading "\u2026" that marks the cut, cut on a codepoint boundary.
    */
   private replyTail(sessionId: string): string {
-    const text = this.states.get(sessionId)?.playerUpdate.trim() ?? ''
-    const paragraph = (text.split(/\n\s*\n/).filter(Boolean).at(-1) ?? '').replace(/[\r\n\t]+/g, ' ')
+    const paragraph = this.replyLine(sessionId)
     const bytes = Buffer.from(paragraph, 'utf8')
     if (bytes.length <= 188) return paragraph
     let start = bytes.length - (188 - 3)
