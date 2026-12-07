@@ -2,13 +2,15 @@
 
 Owner: Priya Nandakumar, practice manager.
 
-We move from 14 Tanner Street to Unit 3, Mill Yard on a Monday Priya is settling with the removal firm, and the move
-notice goes up two weeks before it. Move week is that Monday to Friday; the phones and the post are the two things
-clients notice.
+We move from 14 Tanner Street to Unit 3, Mill Yard on a Monday; the move notice goes up two weeks before it. Move week
+is that Monday to Friday; the phones and the post are the two things clients notice.
+Nothing in the portal work depends on the move day: Priya schedules the notice from the dashboard, and the notice, the
+banner and the card name no date.
 
 - Old office: Columnwick Accountants, 14 Tanner Street, Halbury HB2 4LT
 - New office: Columnwick Accountants, Unit 3, Mill Yard, Halbury HB1 7QX
-- Main line: 0161 713 4082 (moves with us). Reception mobile: 07848 316 205.
+- Main line: moves with us, so clients keep the number they have. Reception has a mobile for move week; its number is
+  on the office contact sheet. The notice and the card show no phone numbers, only where calls go.
 
 ## What the client portal needs
 

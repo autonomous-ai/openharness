@@ -16,7 +16,6 @@ function contactCard(notice) {
   return `<section class="contact-card">
   <h2>Contact us</h2>
   <p class="visit">Unit 3, Mill Yard, Halbury HB1 7QX</p>
-  <p class="phone">${escape(notice.contact.phone)}</p>
 </section>
 `
 }

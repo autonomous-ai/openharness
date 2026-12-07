@@ -1,8 +1,8 @@
 diff --git a/portal/notices/office-move.json b/portal/notices/office-move.json
-index b70e43b..9d2e1f1 100644
+index 12f28f9..e693d0d 100644
 --- a/portal/notices/office-move.json
 +++ b/portal/notices/office-move.json
-@@ -7,8 +7,12 @@
+@@ -7,7 +7,11 @@
    },
    "show_days": 70,
 -  "documents_address": null,
@@ -12,16 +12,15 @@ index b70e43b..9d2e1f1 100644
 +    "note": "Our Tanner Street letterbox stays open for four weeks after the move; after that, post to Unit 3, Mill Yard, HB1 7QX."
 +  },
    "contact": {
-     "phone": "0161 713 4082",
 -    "phone_note": null
-+    "phone_note": "During move week (Monday to Friday) calls go to our reception mobile."
++    "phone_note": "During move week (Monday to Friday) calls to our main line go to our reception mobile."
    }
  }
 diff --git a/src/contact.js b/src/contact.js
-index 652eba6..0ec67aa 100644
+index 1b0c128..a89b316 100644
 --- a/src/contact.js
 +++ b/src/contact.js
-@@ -13,11 +13,16 @@ function escape(text) {
+@@ -13,10 +13,15 @@ function escape(text) {
  
  // The card on the portal's Contact tab; the move notice is its one source, so the two never disagree.
  function contactCard(notice) {
@@ -33,7 +32,6 @@ index 652eba6..0ec67aa 100644
    return `<section class="contact-card">
    <h2>Contact us</h2>
    <p class="visit">Unit 3, Mill Yard, Halbury HB1 7QX</p>
-   <p class="phone">${escape(notice.contact.phone)}</p>
 -</section>
 +${phoneNote}${documents}</section>
  `
