@@ -80,6 +80,14 @@ describe('the regressions on both devices', () => {
     expect(steps.slice(labelAt(pr3, 'unscoped') + 1).filter((step) => step.kind !== 'wait')).toEqual([{ label: 'named', kind: 'look' }])
   })
 
+  it("PR3 picks Orca's page once a is listed, before the dial turns to a: a Pro's pick lists every worktree's agents, so b has a row to pull it to", () => {
+    const pr3 = byId('PR3')
+    const pick = pr3.steps.findIndex((step) => step.kind === 'pick')
+    expect(pr3.steps[pick]).toEqual({ kind: 'pick', page: 'orca' })
+    expect(pick).toBeGreaterThan(pr3.steps.findIndex((step) => step.kind === 'wait' && step.until?.kind === 'ring'))
+    expect(pick).toBeLessThan(labelAt(pr3, 'onA'))
+  })
+
   it("PR3's still window runs from the dial put on a while w1 is on Orca's screen, the whole time b comes and turns", () => {
     const pr3 = byId('PR3')
     const still = pr3.checks.find((c) => c.kind === 'still')!
