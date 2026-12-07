@@ -1,0 +1,79 @@
+# The single "main" component of Harness Max M0: the board, the panel, touch and the turn behind the Pro's
+# pro_display.h, the M0 app and app_main, plus the Pro's compositor (terminal.c, pro_canvas.c, pod_draw.c, pro_frame.c)
+# compiled where it is, at the Max's 1920 x 480 glass.
+if(NOT IDF_TARGET STREQUAL "esp32p4")
+    message(FATAL_ERROR "The Harness Max firmware builds for esp32p4 only (got ${IDF_TARGET})")
+endif()
+
+get_filename_component(PRO_FW ${CMAKE_CURRENT_LIST_DIR}/../../../harness-pro/firmware ABSOLUTE)
+set(PRO_MAIN ${PRO_FW}/main)
+
+idf_component_register(
+    SRCS
+        "app_main.c"
+        "app/max_m0.c"
+        "app/max_m0_scene.c"
+        "board/board_max.c"
+        "board/max_i2c.c"
+        "display/max_display.c"
+        "display/max_panel.c"
+        "display/max_touch.c"
+        "display/max_turn.c"
+        "display/max_turn_ppa.c"
+        "${PRO_MAIN}/display/terminal.c"
+        "${PRO_MAIN}/display/pro_canvas.c"
+        "${PRO_MAIN}/display/pro_frame.c"
+        "${PRO_MAIN}/pod/pod_draw.c"
+    INCLUDE_DIRS
+        "."
+        "app"
+        "board"
+        "display"
+        "${PRO_MAIN}/display"
+        "${PRO_MAIN}"
+    REQUIRES
+        esp_driver_gpio
+        esp_driver_i2c
+        esp_driver_ppa
+        esp_lcd
+        esp_lcd_touch
+        esp_timer
+        esp_psram
+        esp_hw_support
+        spi_flash
+        esp_system
+)
+
+# The compositor at the Max's glass. The Pro's build sets none of these, so its own sizes stay 720 x 720 and 24 lines.
+target_compile_definitions(${COMPONENT_LIB} PRIVATE HT_WIDTH=1920 HT_HEIGHT=480 PRO_STRIP_LINES=12)
+
+# As the Pro: snprintf() truncates safely, and -O2's format-truncation analysis errors on same-size copies.
+target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-format-truncation)
+
+# Text atlases are baked at build time by the Pro's generator from the Pro's fonts (never committed). The text font is
+# fixed to the bundled Liberation Sans, so every machine bakes the same atlases; M0 draws only Inter faces.
+set(PRO_FONTS_C ${CMAKE_BINARY_DIR}/pro_fonts.c)
+set(PRO_FONT_SRC ${PRO_FW}/fonts/LiberationSans-Regular.ttf)
+# The IDF virtualenv has no Pillow, so pick the first interpreter that does (override: -DPRO_PYTHON=...).
+if(NOT PRO_PYTHON)
+    foreach(candidate ${PYTHON} /usr/local/bin/python3 /opt/homebrew/bin/python3 /usr/bin/python3 python3)
+        if(NOT PRO_PYTHON)
+            execute_process(COMMAND ${candidate} -c "import PIL" RESULT_VARIABLE _pil_rc
+                            OUTPUT_QUIET ERROR_QUIET)
+            if(_pil_rc EQUAL 0)
+                set(PRO_PYTHON ${candidate})
+            endif()
+        endif()
+    endforeach()
+endif()
+if(NOT PRO_PYTHON)
+    message(FATAL_ERROR "Pillow is needed to bake the fonts: pip3 install pillow (or set -DPRO_PYTHON)")
+endif()
+add_custom_command(
+    OUTPUT ${PRO_FONTS_C}
+    COMMAND ${PRO_PYTHON} ${PRO_FW}/scripts/gen_fonts.py --font ${PRO_FONT_SRC} --out ${PRO_FONTS_C}
+    DEPENDS ${PRO_FW}/scripts/gen_fonts.py ${PRO_FONT_SRC} ${PRO_FW}/fonts/Inter-SemiBold.ttf ${PRO_FW}/fonts/Inter-Bold.ttf
+            ${PRO_FW}/fonts/Inter-Regular.ttf ${PRO_FW}/fonts/JetBrainsMono-Medium.ttf   # the faces gen_fonts.py bakes too
+    COMMENT "Baking Pro text atlases"
+    VERBATIM)
+target_sources(${COMPONENT_LIB} PRIVATE ${PRO_FONTS_C})
