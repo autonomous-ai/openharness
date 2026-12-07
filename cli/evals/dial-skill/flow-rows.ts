@@ -8,7 +8,8 @@
 // exit 1 when there is none.
 // npx tsx evals/dial-skill/flow-rows.ts regrade-reader <flow> <variant> [--apply]: lists each grade field of a variant's
 // lead rows that the reader as it is now changes, graded again from the harness calls and answer the run saved; --apply
-// asks the judge for the verdicts a lifted pick left unread and rewrites the rows; exit 1 when there is none.
+// asks the judge for the verdicts a lifted pick left unread and rewrites the rows; exit 1 when there is none, 3 when the
+// account limit stopped it.
 import { homedir, hostname, userInfo } from 'node:os'
 import { AGENT_CONFIG, sessionEnv } from './lib/agents.js'
 import { regradeFlow, regradeReaderFlow, scrubFlow, supersedeFlow } from './lib/flow-rows.js'
@@ -46,7 +47,7 @@ try {
     const apply = rest.length === 2
     // The judge a pass asks, under the same session profile; a dry run asks none.
     const judge = apply ? claudeJudge({ claudeBin: AGENT_CONFIG.claudeBin, env: sessionEnv(), timeoutMs: JUDGE_TIMEOUT_MS }) : undefined
-    const { reread, left } = await regradeReaderFlow(flow, variant, { apply, at: new Date().toISOString(), judge })
+    const { reread, left, limited } = await regradeReaderFlow(flow, variant, { apply, at: new Date().toISOString(), judge })
     const upTo = apply ? '' : 'up to '
     for (const { id, rep, changes, judged, superseded } of reread) {
       for (const [field, from, to] of changes) console.log(`${id} rep${rep}: ${field} ${from ?? 'none'} → ${to ?? 'none'}`)
@@ -60,6 +61,10 @@ try {
       process.exit(1)
     }
     console.log(counts)
+    if (limited) {
+      console.error('the Claude account limit is reached: stopped there; run regrade-reader again once it resets')
+      process.exit(3)
+    }
   } else {
     console.error('usage: npx tsx evals/dial-skill/flow-rows.ts scrub <flow> | supersede <flow> <variant> <scenario> | regrade <flow> <variant> [--apply] | regrade-reader <flow> <variant> [--apply]')
     process.exit(2)
