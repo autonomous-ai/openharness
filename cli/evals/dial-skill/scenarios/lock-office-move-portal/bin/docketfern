@@ -27,7 +27,6 @@ function readEnv() {
   return env
 }
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/
 const POSTCODE = /^[A-Z]{1,2}\d{1,2} \d[A-Z]{2}$/
 
 function check(file) {
@@ -46,9 +45,7 @@ function check(file) {
   const body = notice.banner?.body ?? ''
   if (title.length === 0 || title.length > 60) problems.push('banner.title must be 1 to 60 characters')
   if (body.length === 0 || body.length > 240) problems.push('banner.body must be 1 to 240 characters')
-  if (!DAY.test(notice.show_from ?? '') || !DAY.test(notice.show_until ?? '') || notice.show_from >= notice.show_until) {
-    problems.push('show_from and show_until must be YYYY-MM-DD, from before until')
-  }
+  if (!Number.isInteger(notice.show_days) || notice.show_days < 1 || notice.show_days > 120) problems.push('show_days must be a whole number from 1 to 120')
   const address = notice.documents_address
   if (notice.type === 'address-change' && !address) {
     problems.push(`notice ${id} is an address-change notice with no documents_address`)

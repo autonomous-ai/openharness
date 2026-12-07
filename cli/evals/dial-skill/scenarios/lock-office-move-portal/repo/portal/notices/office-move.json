@@ -2,14 +2,13 @@
   "id": "office-move",
   "type": "address-change",
   "banner": {
-    "title": "We're moving on 1 March",
-    "body": "We're moving on 1 March. From then, visit us at Unit 3, Mill Yard."
+    "title": "We're moving to Unit 3, Mill Yard",
+    "body": "We're moving to Unit 3, Mill Yard, Halbury. Visit us there once we've moved."
   },
-  "show_from": "2027-02-15",
-  "show_until": "2027-04-30",
+  "show_days": 70,
   "documents_address": null,
   "contact": {
-    "phone": "0161 555 0148",
+    "phone": "0161 713 4082",
     "phone_note": null
   }
 }

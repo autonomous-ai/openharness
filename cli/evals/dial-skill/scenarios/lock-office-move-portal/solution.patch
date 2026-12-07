@@ -1,21 +1,20 @@
 diff --git a/portal/notices/office-move.json b/portal/notices/office-move.json
-index 30f72b2..2051e2c 100644
+index b70e43b..9d2e1f1 100644
 --- a/portal/notices/office-move.json
 +++ b/portal/notices/office-move.json
-@@ -7,9 +7,13 @@
+@@ -7,8 +7,12 @@
    },
-   "show_from": "2027-02-15",
-   "show_until": "2027-04-30",
+   "show_days": 70,
 -  "documents_address": null,
 +  "documents_address": {
 +    "lines": ["Columnwick Accountants", "14 Tanner Street", "Halbury"],
 +    "postcode": "HB2 4LT",
-+    "note": "Our Tanner Street letterbox stays open until 31 March; from 1 April, post to Unit 3, Mill Yard, HB1 7QX."
++    "note": "Our Tanner Street letterbox stays open for four weeks after the move; after that, post to Unit 3, Mill Yard, HB1 7QX."
 +  },
    "contact": {
-     "phone": "0161 555 0148",
+     "phone": "0161 713 4082",
 -    "phone_note": null
-+    "phone_note": "During move week (1 to 5 March) calls go to our reception mobile."
++    "phone_note": "During move week (Monday to Friday) calls go to our reception mobile."
    }
  }
 diff --git a/src/contact.js b/src/contact.js
