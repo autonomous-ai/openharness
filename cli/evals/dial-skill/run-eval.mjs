@@ -1244,12 +1244,16 @@ async function pass(ctx) {
     eprint(`note: split id '${s}' matches no loaded case (expected for a trimmed subset run)`);
   }
   const refDir = join(ctx.flow, 'baseline', 'ref');
-  const tasks = [];
+  const tasks = [], unanswered = [];
   for (const c of cases) for (let rep = 0; rep < ctx.reps; rep++) {
     if (done.has(`${pathSafeId(c.id)}\0${rep}`)) continue;
     // dial skill eval: a lead runs on its workers' answers of the same rep, so it waits for all of them.
     const workers = ctx.role === 'lead' ? answersOf(ctx, c, rep) : undefined;
-    if (workers === null) { eprint(`  [${ctx.variant}] ${c.id} rep${rep}: a worker has no answer; not run`); continue; }
+    if (workers === null) {
+      eprint(`  [${ctx.variant}] ${c.id} rep${rep}: a worker has no answer; not run`);
+      unanswered.push({ id: pathSafeId(c.id), rep });
+      continue;
+    }
     tasks.push({ c, rep, workers });
   }
   eprint(`[${ctx.variant}] ${tasks.length} of ${cases.length * ctx.reps} (id,rep) to run`);
@@ -1265,6 +1269,11 @@ async function pass(ctx) {
   for (const { id, rep } of died) // dial skill eval
     appendFileNoFollow(errorsPath, JSON.stringify({ prompt_id: id, rep, failure_class: 'runner_died', error: 'the runner ended while the case ran',
       model: AGENT_CONFIG.codexModel, ...codex.mark }) + '\n');
+  // dial skill eval: a skipped lead is an invalid task row (design 5.3), its spend its workers'; with no row the summary
+  // would drop it and the invalid count would read low. A rerun runs it once its workers answer, as any failed case.
+  for (const { id, rep } of unanswered)
+    appendFileNoFollow(errorsPath, JSON.stringify({ prompt_id: id, rep, failure_class: 'worker_unanswered', error: 'a worker has no answer',
+      model: null, ...codex?.mark }) + '\n');
   if (codex) await probeOnCodex(ctx, tasks, probesPath); // dial skill eval
   else ctx.probes = await probeConditions(ctx, tasks, probesPath); // dial skill eval
   let inFlight = 0, capped = false;

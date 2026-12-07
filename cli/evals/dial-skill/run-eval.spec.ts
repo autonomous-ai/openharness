@@ -1563,7 +1563,8 @@ ${agent('claude-opus-5-5')}
     expect(again.status, again.stderr).toBe(0)
     expect(jsonl('workers', 'results.jsonl')).toHaveLength(3)
     expect(jsonl('v11', 'results.jsonl')).toMatchObject([{ prompt_id: `${TASK}.claude.clean`, rep: 0 }])
-  })
+    // Two passes, the second with three workers, a lead and its judge: some 22 s alone, past 30 s on a busy machine.
+  }, 90_000)
 
   it("counts the workers' spend in the flow's", () => {
     mkdirSync(join(flow, 'workers'), { recursive: true })
