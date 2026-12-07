@@ -1566,6 +1566,7 @@ if (prompt.startsWith(${JSON.stringify(LEAD_LINE)})) {
     expect(rows.map((r) => r.grade.hit ?? null)).toEqual([null, 1, null])
   })
 
+  // Two run-eval passes, so the two-pass bound its neighbours use: sized by its work, not by load.
   it('runs the workers with the dial off under --mode lead, then the lead on their answers, and reuses the workers for another text', () => {
     v11Texts('v11', 'v13')
     fakeClaude(LEADS, JUDGE, { probe: HOOKED_PROBE })
@@ -1591,7 +1592,7 @@ if (prompt.startsWith(${JSON.stringify(LEAD_LINE)})) {
     expect(again.status, again.stderr).toBe(0)
     expect(jsonl('workers', 'results.jsonl')).toHaveLength(3)
     expect(jsonl('v13', 'results.jsonl')).toMatchObject([{ prompt_id: `${TASK}.claude.clean` }])
-  })
+  }, 2 * HOLDOUT_PASS_MS)
 
   it("skips a lead's rep whose workers did not all answer, and says so", () => {
     v11Texts('v11')
