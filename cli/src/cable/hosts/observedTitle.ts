@@ -1,11 +1,15 @@
 // The same rule as the hook's own observedTitle. Two copies on purpose: the hook is one file that ships alone, and
-// this process must not load the core's code. The hook's test holds the copies together.
-const MAX_TITLE = 64
+// this process must not load the core's code. The hook's test holds the copies together for titles with no key.
+// Only this copy masks keys: the hook ships alone and gets no second masker, so the devices mask what it sends.
+import { maskSecrets } from '../../lib/secretMask.js'
+
+export const MAX_TITLE = 64
 
 /** The title to show, or undefined for none. */
 export function observedTitle(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
-  let title = value.replace(/\s+/g, ' ').trim()
+  // Masked before the cut: a key cut first would leave a part no shape matches any more.
+  let title = maskSecrets(value.replace(/\s+/g, ' ').trim()).text
   if (title.length > MAX_TITLE) {
     title = title.slice(0, MAX_TITLE)
     // A cut between the two halves of a surrogate pair would leave half a character.
