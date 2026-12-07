@@ -39,8 +39,9 @@ const URL_PASSWORD = /(:\/\/[^\s:/?#]*:)([^\s/?#]+)(?=@)/g
 // An AWS secret key: 40 characters of base64 standing alone, between spaces, quotes, `=` or `:`. `/` ends a run of the
 // token rule, which so masked a part of such a key (`[secret]/6pAH+c`, still a leak) or none. A run that starts with `/`
 // or holds `//` is a path or a URL, and some look random (a temporary folder, `/var/folders/7x/<22 characters>/T/`); a
-// relative path stays as a name does.
-const AWS_SECRET = /(?<![^\s"'`=:])[A-Za-z\d/+]{40}(?![^\s"'`=:])/g
+// relative path stays as a name does. A sentence's end (`.`, `,`, `;`, `)`) closes a key when a space, a quote or the
+// text's end follows it, so a key ending a sentence is masked and a `.` that starts a file's extension ends none.
+const AWS_SECRET = /(?<![^\s"'`=:])[A-Za-z\d/+]{40}(?=[.,;)]*(?![^\s"'`=:]))/g
 
 // Any other token: a run of 32 or more base64url-ish characters. `/` ends a run, so paths and URLs are split into
 // their short parts. `=` is only a token's padding: in `NAME=<token>` a long name read as one run with the token made it
