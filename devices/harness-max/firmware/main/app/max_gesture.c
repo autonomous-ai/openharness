@@ -26,8 +26,9 @@ max_gesture_t max_gesture_feed(max_gesture_state_t *t, pro_touch_sample_t sample
         if (!t->down) {
             t->down = true;
             t->moved = false;
-            t->x0 = x;
-            t->y0 = y;
+            t->x = t->x0 = *tx = x;
+            t->y = t->y0 = *ty = y;
+            return MAX_GESTURE_DOWN;
         }
         t->x = x;
         t->y = y;

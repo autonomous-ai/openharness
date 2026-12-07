@@ -12,13 +12,15 @@ typedef struct {
     bool down, blocked, moved;
     int x0, y0, x, y;
 } max_gesture_state_t;
-typedef enum { MAX_GESTURE_NONE, MAX_GESTURE_TAP, MAX_GESTURE_NEXT, MAX_GESTURE_PREV } max_gesture_t;
+typedef enum { MAX_GESTURE_NONE, MAX_GESTURE_DOWN, MAX_GESTURE_TAP, MAX_GESTURE_NEXT, MAX_GESTURE_PREV } max_gesture_t;
 
 #define MAX_TAP_PX 24      // a contact that stays this close to the touch-down is a tap
 #define MAX_SWIPE_PX 80    // this far sideways, more than vertically, is a swipe
 #define MAX_CELLS_X0 272   // a swipe starts on the cells: x 272..1743
 #define MAX_CELLS_X1 1744
 
-// One poll's sample ((x, y) on the glass for PRO_TOUCH_ONE). On the lift: TAP with *tx, *ty the touch-down point, or
-// NEXT (the finger moved left) / PREV (right); NONE otherwise. *tx, *ty are written only on TAP.
+// One poll's sample ((x, y) on the glass for PRO_TOUCH_ONE). A contact's first sample: DOWN with *tx, *ty the touch-down
+// point, once per contact (none for a contact a BAD sample blocks), so the caller takes what is under the finger then and
+// a list that reorders during the tap cannot change it. On the lift: TAP with *tx, *ty the touch-down point, or NEXT
+// (the finger moved left) / PREV (right); NONE otherwise. *tx, *ty are written only on DOWN and TAP.
 max_gesture_t max_gesture_feed(max_gesture_state_t *t, pro_touch_sample_t sample, int x, int y, int *tx, int *ty);

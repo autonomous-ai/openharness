@@ -315,7 +315,7 @@ static void render_task(void *arg)
         }
         present(painted ? &s_scene[front] : NULL, &s_scene[front ^ 1], &beat);
         front ^= 1;
-        // Only now: a tap during the present still opens what the glass shows, not the cells about to replace it.
+        // Only now: a touch-down during the present still takes what the glass shows, not the cells about to replace it.
         lock();
         s_hits = hits;
         unlock();
@@ -336,15 +336,20 @@ static void render_task(void *arg)
 
 // ---- the touch task --------------------------------------------------------------------------------------------
 
-// A tap: the agent drawn under the finger is opened on the computer. No id goes in the log; an open the daemon refuses is
-// in the daemon's (cable: agent.open → failed).
-static void open_at(int x, int y)
+// The touch-down: the agent drawn under the finger then ("" for none). The render task republishes the hits within
+// milliseconds of a feed, so a lookup at the lift could open an agent that moved into the cell during the tap.
+static void hit_at(int x, int y, char id[ID_MAX])
 {
-    char id[ID_MAX] = "";
     lock();
     const char *agent = max_view_hit(&s_hits, x, y);
-    if (agent) snprintf(id, sizeof id, "%s", agent);
+    snprintf(id, ID_MAX, "%s", agent ? agent : "");
     unlock();
+}
+
+// A tap: the agent taken at its touch-down is opened on the computer. No id goes in the log; an open the daemon refuses
+// is in the daemon's (cable: agent.open → failed).
+static void open_agent(const char *id)
+{
     if (!id[0]) return;
     if (!pro_cable_send_open(id, NULL, false)) {
         ESP_LOGW(TAG, "open not sent (link busy)");
@@ -377,12 +382,14 @@ static void touch_task(void *arg)
     (void)arg;
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
     max_gesture_state_t contact = {0};
+    char touched[ID_MAX] = "";   // the agent under this contact's touch-down: every TAP follows its contact's DOWN
     for (;;) {
         ESP_ERROR_CHECK(esp_task_wdt_reset());
         int x = 0, y = 0, tx = 0, ty = 0;
         const pro_touch_sample_t sample = pro_touch_poll(&x, &y);
         switch (max_gesture_feed(&contact, sample, x, y, &tx, &ty)) {
-        case MAX_GESTURE_TAP: open_at(tx, ty); break;
+        case MAX_GESTURE_DOWN: hit_at(tx, ty, touched); break;
+        case MAX_GESTURE_TAP: open_agent(touched); break;
         case MAX_GESTURE_NEXT: turn_page(+1); break;
         case MAX_GESTURE_PREV: turn_page(-1); break;
         case MAX_GESTURE_NONE: break;
