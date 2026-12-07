@@ -307,6 +307,16 @@ const shippedHooks = (claude: string): string[] => shippedOf(claude).flatMap((va
   ['hooks.json', 'harness-answers.json'].map((name) => `evals/dial-skill/${claude}/${variant}/${name}`))
 // Each set after the first is built as holdout2 was: the holdout's settings, its own scenarios' files alone.
 const laterFlows = HOLDOUT_FLOWS.filter(({ set }) => set !== 'holdout')
+// The climb-test set's flows are climb flows besides (design 5.4), so the stager may stage the climb's best into them:
+// the climb object is theirs alone, Claude Code's naming a hooks folder of its own whose two files it lists last.
+const climbOfSet = (set: HoldoutSet, flow: string, engine: 'claude' | 'codex'): unknown =>
+  set !== 'climb-test' ? undefined : engine === 'claude' ? { hooks: `evals/dial-skill/${flow}/hooks` } : {}
+const climbHooks = (claude: string): string[] => {
+  const hooks: string | undefined = stateOf(claude).climb?.hooks
+  return hooks ? ['hooks.json', 'harness-answers.json'].map((name) => `${hooks}/${name}`) : []
+}
+/** A flow's keys but its climb, which only a climb-test flow has. */
+const keysButClimb = (state: Record<string, unknown>): string[] => keysOf(state).filter((key) => key !== 'climb')
 
 describe('the holdout flows', () => {
   it.each(HOLDOUT_FLOWS.map(({ claude, set }): [string, HoldoutSet] => [claude, set]))("%s tests its set's cases alone, with no train or val", (claude, set) => {
@@ -368,23 +378,25 @@ describe('the holdout flows', () => {
   })
 
   // The later sets' flows read the holdout's settings by isDeepStrictEqual: a failure names the key, never a value.
-  it.each(laterFlows.map(({ claude, codex }): [string, string] => [claude, codex]))(
-    "%s has flow-holdout's keys but its sha and its settings, and lists %s's files, then its shipped texts' hooks", (claude, codex) => {
+  it.each(laterFlows.map(({ claude, codex, set }): [string, string, HoldoutSet] => [claude, codex, set]))(
+    "%s has flow-holdout's keys but its sha and its settings, and lists %s's files, then its shipped texts' hooks, then a climb's", (claude, codex, set) => {
       const holdout = stateOf('flow-holdout')
       const later = stateOf(claude)
-      expect(isDeepStrictEqual(keysOf(later), keysOf(holdout)), 'keys').toBe(true)
+      expect(isDeepStrictEqual(keysButClimb(later), keysOf(holdout)), 'keys').toBe(true)
+      expect(isDeepStrictEqual(later.climb, climbOfSet(set, claude, 'claude')), 'climb').toBe(true)
       for (const key of ['metrics', 'perf_fields', 'goal', 'reps', 'approve_each_round', 'current_round', 'best', 'bases']) {
         expect(isDeepStrictEqual(later[key], holdout[key]), key).toBe(true)
       }
       const listed: string[] = stateOf(codex).harness_paths ?? []
-      expect(isDeepStrictEqual(later.harness_paths, [...listed, ...shippedHooks(claude)]), 'harness_paths').toBe(true)
+      expect(isDeepStrictEqual(later.harness_paths, [...listed, ...shippedHooks(claude), ...climbHooks(claude)]), 'harness_paths').toBe(true)
     })
 
-  it.each(laterFlows.map(({ codex }) => codex))(
-    "%s has flow-codex-holdout's keys and settings, lists flow-codex-holdout's files but the scenarios', then its own scenarios' files, sorted, and has no variant folder", (codex) => {
+  it.each(laterFlows.map(({ codex, set }): [string, HoldoutSet] => [codex, set]))(
+    "%s has flow-codex-holdout's keys and settings, lists flow-codex-holdout's files but the scenarios', then its own scenarios' files, sorted, and has no variant folder", (codex, set) => {
       const holdout = stateOf('flow-codex-holdout')
       const later = stateOf(codex)
-      expect(isDeepStrictEqual(keysOf(later), keysOf(holdout)), 'keys').toBe(true)
+      expect(isDeepStrictEqual(keysButClimb(later), keysOf(holdout)), 'keys').toBe(true)
+      expect(isDeepStrictEqual(later.climb, climbOfSet(set, codex, 'codex')), 'climb').toBe(true)
       for (const key of ['engine', 'reps', 'metrics', 'perf_fields']) expect(isDeepStrictEqual(later[key], holdout[key]), key).toBe(true)
       // Each flow hashes the scenarios its own runs stage: none of the holdout's, all of its own.
       const listed = (holdout.harness_paths as string[]).filter((path) => !path.startsWith('evals/dial-skill/scenarios/'))

@@ -247,9 +247,18 @@ function jsonl(variant: string, file: string): any[] {
 /** A pass over all 12 cases of a holdout set, both stand-ins and both turns, takes some 6 s alone; a busy machine takes longer. */
 const HOLDOUT_PASS_MS = 120_000
 
-/** A committed holdout flow of Claude Code's, by its folder name. */
-function holdoutState(claude: string): { harness_paths: string[] } {
-  return JSON.parse(readFileSync(join(import.meta.dirname, claude, '_state.json'), 'utf8'))
+/** A committed holdout flow of Claude Code's, by its folder name. A climb flow's hooks folder (flow-climb-test's) is
+ *  copied, unread, into the test's flow/hooks, its climb.hooks and the listings of its two files pointing at the copies:
+ *  the runner opens no file outside the flow. */
+function holdoutState(claude: string): { harness_paths: string[]; climb?: { hooks?: string } } {
+  const state = JSON.parse(readFileSync(join(import.meta.dirname, claude, '_state.json'), 'utf8'))
+  const committed: string | undefined = state.climb?.hooks
+  if (committed === undefined) return state
+  const hooks = join(flow, 'hooks')
+  mkdirSync(hooks)
+  for (const name of ['hooks.json', 'harness-answers.json']) copyFileSync(join(CLI, committed, name), join(hooks, name))
+  const paths = state.harness_paths.map((p: string) => (dirname(p) === committed ? join(hooks, basename(p)) : p))
+  return { ...state, climb: { ...state.climb, hooks }, harness_paths: paths }
 }
 
 /** A committed holdout flow's newest shipped text, by its v<N> folder's name alone (never its rows): v10 for holdout
@@ -264,7 +273,8 @@ function newestVariant(claude: string): string {
 const holdoutRows = HOLDOUT_FLOWS.filter(({ set }) => set !== 'lead').map(({ claude, set }): [string, string, HoldoutSet] => [claude, newestVariant(claude), set])
 
 /** Copies a committed holdout flow's variant inputs, unread, into the test's flow/<variant>, and writes that flow's
- *  committed state with the variant's two hook files pointing at those copies (`listed`) or left out of harness_paths. */
+ *  committed state with the hook files its runs take pointing at those copies (`listed`) or left out of harness_paths:
+ *  the variant's two, and a climb flow's climb hooks, which its variant's are taken as (but for the Stop text). */
 function holdoutVariant(claude: string, variant: string, listed: boolean): void {
   // Where the committed state lists the variant's hook files, relative to cli/ as the runner reads them.
   const folder = `evals/dial-skill/${claude}/${variant}/`
@@ -274,7 +284,7 @@ function holdoutVariant(claude: string, variant: string, listed: boolean): void 
   expect(state.harness_paths.filter((p) => p.startsWith(folder))).toEqual(['hooks.json', 'harness-answers.json'].map((name) => folder + name))
   const paths = listed
     ? state.harness_paths.map((p) => p.startsWith(folder) ? join(flow, variant, basename(p)) : p)
-    : state.harness_paths.filter((p) => !p.startsWith(folder))
+    : state.harness_paths.filter((p) => !p.startsWith(folder) && dirname(p) !== state.climb?.hooks)
   writeState({ ...state, harness_paths: paths })
 }
 
