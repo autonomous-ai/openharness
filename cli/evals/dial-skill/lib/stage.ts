@@ -97,6 +97,8 @@ export interface StageOptions {
   engine?: EngineParts
   /** A lead's run: its workers' final answers, in part order, which the fake's worker verbs serve. */
   workers?: string[]
+  /** A candidate's SKILL.md, staged as written in place of dialSkill.ts's text, in a climb flow (run-eval.mjs). */
+  text?: string
 }
 
 /** What an engine with a home of its own brings to a stage (lib/codexStage.ts). */
@@ -370,7 +372,9 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
     let skill: string | null = null
     if (opts.skill && (agent === 'claude' || engine)) {
       // Codex is the one engine with a home of its own (lib/codexStage.ts), which stages its text there.
-      const dial = engine ? engine.skill(opts.dial) : writeDial(join(repo, '.claude'), 'claude', opts.dial)
+      // A climb candidate's text (opts.text) is staged as a given text is, its description read from its front matter.
+      const given = opts.text === undefined ? opts.dial : { text: opts.text, description: skillDescriptionOf(opts.text) }
+      const dial = engine ? engine.skill(given) : writeDial(join(repo, '.claude'), 'claude', given)
       skill = dial.text
       skills.push({ name: 'dial', description: dial.description })
     }
@@ -1125,4 +1129,19 @@ ${hooked ? '' : 'if (!answer) '}appendFileSync(REC, JSON.stringify(call) + '\\n'
 /** A fake, the harness or a scenario's, without the words that say what it is: the model may read it. */
 function withoutComments(script: string): string {
   return script.replace(/^ *\/[/*].*\n/gm, '')
+}
+
+/** A SKILL.md's description, from its front matter. JSON quoted, as the dial's own (see above): a text whose agent would
+ *  skip it, or read another description, is refused here rather than staged. */
+export function skillDescriptionOf(text: string): string {
+  const end = text.startsWith('---\n') ? text.indexOf('\n---\n', 3) : -1
+  const line = end === -1 ? undefined : text.slice(4, end).split('\n').find((each) => each.startsWith('description: '))
+  let description: unknown
+  try {
+    description = line === undefined ? undefined : JSON.parse(line.slice('description: '.length))
+  } catch {
+    description = undefined
+  }
+  if (typeof description !== 'string') throw new Error('the skill has no description line')
+  return description
 }
