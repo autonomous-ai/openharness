@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SHAPES, shapeOf } from './lib/scenarios.js'
+import { loadScenarios, SHAPES, shapeOf } from './lib/scenarios.js'
 
 const dirs: string[] = []
 
@@ -37,5 +37,62 @@ describe('shapeOf', () => {
 
   it('lists six shapes, one-ask first', () => {
     expect(SHAPES).toEqual(['one-ask', 'spread', 'several', 'buried', 'non-code', 'handover'])
+  })
+})
+
+// From section 3 of the holdout3 and holdout4 designs (holdout5 reuses holdout4's table), as the README lists them.
+const HOLDOUT_SHAPES: Record<string, Record<string, string[]>> = {
+  holdout3: {
+    spread: ['mobile-api-release', 'ranking-flag-trial', 'admin-three-cleanups'],
+    several: ['transactions-csv-export', 'android-release-promote', 'api-rate-limits-settled'],
+    buried: ['dependency-licence-audit', 'checkout-outage-writeup', 'signup-a11y-review'],
+    'non-code': ['loadtest-go-window', 'december-store-hours', 'cfp-deadline-config'],
+  },
+  holdout4: {
+    spread: ['moorings-tide-tables', 'rota-sync-trial', 'recipe-yield-rename'],
+    several: ['online-renewals', 'member-update-send', 'tool-library-fines'],
+    buried: ['analytics-privacy-review', 'weekly-status-notes', 'help-centre-links'],
+    'non-code': ['catalogue-print-cutoff', 'swim-camp-signup', 'agm-dates-calendar'],
+  },
+  holdout5: {
+    spread: ['freezer-audit-prep', 'after-hours-doors', 'repair-queue-fixes'],
+    several: ['veg-box-pauses', 'brewery-duty-return', 'kiln-booking-slots'],
+    buried: ['collection-image-audit', 'dead-air-writeup', 'timetable-feed-review'],
+    'non-code': ['raffle-draw-tonight', 'rent-increase-letters', 'grant-report-reminders'],
+  },
+}
+
+describe('the holdout shapes', () => {
+  const scenarios = new Map(loadScenarios().map((s) => [s.id, s]))
+  const shaped = Object.values(HOLDOUT_SHAPES).flatMap((set) => Object.values(set).flat())
+
+  it('gives holdout3 to holdout5 the shapes of their designs', () => {
+    expect(shaped).toHaveLength(36)
+    for (const set of Object.values(HOLDOUT_SHAPES)) {
+      for (const [shape, ids] of Object.entries(set)) {
+        for (const id of ids) expect(shapeOf(scenarios.get(id)!), id).toBe(shape)
+      }
+    }
+  })
+
+  it('holds three cases of each shape a set, two need and one no-need', () => {
+    for (const [name, set] of Object.entries(HOLDOUT_SHAPES)) {
+      for (const [shape, ids] of Object.entries(set)) {
+        const counts: Record<string, number> = {}
+        for (const id of ids) {
+          const { need } = scenarios.get(id)!
+          counts[need] = (counts[need] ?? 0) + 1
+        }
+        expect(counts, `${name} ${shape}`).toEqual({ need: 2, 'no-need': 1 })
+      }
+    }
+  })
+
+  it('leaves every other scenario one-ask, with no shape field', () => {
+    for (const s of scenarios.values()) {
+      if (shaped.includes(s.id)) continue
+      expect(shapeOf(s), s.id).toBe('one-ask')
+      expect(JSON.parse(readFileSync(join(s.dir, 'scenario.json'), 'utf8')), s.id).not.toHaveProperty('shape')
+    }
   })
 })
