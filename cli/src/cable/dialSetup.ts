@@ -5,7 +5,8 @@
 // extension (vscodeExtensionSetup.ts), in VS Code and in Cursor, reads and saves each editor's version through it too,
 // and Orca's own plugin its versions, so the record has one writer. Each of these moments also looks at the engines'
 // commands that were left, whichever process left them, and while one is, so does each minute. The Codex step reads the
-// process table only while a home's swap is due, and passes again once a command of Codex's that Harness runs ends.
+// process table only while a home's swap is due and, when it lists only Codex's managed daemon, the devices' Codex turns;
+// it passes again once a command of Codex's that Harness runs ends.
 import type { ClaudePluginSource, ClaudeRun } from '../devices/claudePlugin.js'
 import { COPY_MS } from '../devices/codexPlugin.js'
 import { writePluginTrust } from '../devices/codexPluginTrust.js'
@@ -29,6 +30,10 @@ export interface DialSetupDeps extends DialHomeSetupDeps {
   codex(home: string, shell: boolean): Promise<ClaudeRun | null>
   /** Orca's Claude Code homes from its last read (devices/orcaHomes.ts); answered: that read gave Orca's answer. */
   orcaClaude(): { homes: readonly string[]; answered: boolean }
+  /** How long ago, in ms, each Codex agent the devices list as working was last active, by its last hook or its
+   *  transcript's last change (devices/codexRunning.ts codexTurnAges; at most 64 stats). Asked only when the daemon alone
+   *  runs and the start's grace is over, once a pass. */
+  codexTurns(): Promise<readonly number[]>
   /** The marketplace folder the plugins' installs and updates write, Claude Code's and Codex's, and what cli.js carries
    *  for it. */
   claudePlugin: ClaudePluginSource
@@ -81,7 +86,8 @@ export function createDialSetup(deps: DialSetupDeps): DialSetup {
     record: (home, version) => homes.recordCodexPlugin(home, version),
     trust: writePluginTrust,
     held: async () => await runs.hold('codex', 0) !== null,
-    codexRuns: async () => await readCodexRun({ processes: listProcesses, own: async () => (await runs.running('codex')).flatMap(({ pid }) => pid === null ? [] : [pid]) }) !== 'none',
+    codexRuns: () => readCodexRun({ processes: listProcesses, own: async () => (await runs.running('codex')).flatMap(({ pid }) => pid === null ? [] : [pid]) }),
+    codexTurns: deps.codexTurns,
     // COPY_MS: the longest time a command of Codex's this setup runs is given, so one of its own ends, or is past it, by
     // then. Another Harness command given longer (a connector's `plugin add`, 120 s) is found ended at the next pass.
     free: async () => await runs.hold('codex', COPY_MS) === null,

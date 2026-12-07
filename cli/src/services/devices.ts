@@ -103,6 +103,7 @@ import { createDialSetup } from '../cable/dialSetup.js'
 import { temporaryRoots } from '../cable/codexTemporaryHome.js'
 import { carriedClaudePlugin, claudeFound, type ClaudePluginSource, type ClaudeRun } from '../devices/claudePlugin.js'
 import { codexFound } from '../devices/codexPlugin.js'
+import { codexTurnAges } from '../devices/codexRunning.js'
 import { claudePluginState, installedSkills } from '../devices/dialSkill.js'
 import { readOrcaConnected, readRemoved, readSetup, SETUP_COUNTS } from '../devices/dialSkillFiles.js'
 import { createOrcaHomesCache, orcaBinary, orcaHomesDeps, readOrcaHomes, type OrcaHomesCache } from '../devices/orcaHomes.js'
@@ -942,6 +943,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     claude: deps.claude ?? claudeFound,
     codex: deps.codexFound ?? codexFound,
     orcaClaude: () => ({ homes: orcaHomes.get().claude, answered: orcaHomes.answered() }),
+    // The observed source is built below, in this same synchronous start, and a pass runs only after it; its build reads
+    // this setup, so the type is written out. The ages are on the wall clock its rows' last activity is kept on.
+    codexTurns: (): Promise<number[]> => codexTurnAges(observed, wallClock()),
     claudePlugin: deps.claudePlugin ?? { folder: harnessPath('claude-marketplace', homedir()), files: carriedClaudePlugin },
     version: VERSION,
   }) : null
