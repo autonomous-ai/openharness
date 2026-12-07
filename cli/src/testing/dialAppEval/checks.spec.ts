@@ -389,7 +389,7 @@ describe('open', () => {
 
 describe('state', () => {
   const s = scenario([write, { kind: 'hook', session: 'a', event: 'turn-start', label: 'go' }])
-  const state = (want: 'working' | 'needs-you' | 'done' | 'idle', session = 'a'): Check =>
+  const state = (want: 'working' | 'needs-you' | 'done' | 'idle' | 'failed', session = 'a'): Check =>
     ({ id: 'st', kind: 'state', dim: 'D4', session, state: want, after: 'go' })
   const ring = list(100, 'claude', [A, B, C])
 
@@ -426,6 +426,15 @@ describe('state', () => {
     expect(done(3001)).toEqual({ shown: 1, latency: 0.5 })
     expect(done(5501)).toEqual({ shown: 1, latency: 0 })
     expect(scores(run(state('idle'), s, seen(s, [50, 500], { frames: ring })))).toEqual({ shown: 1 })
+  })
+
+  it('failed is the turn.error frame, timed as done; a turn that ends well is not failed', () => {
+    const failed = (frames: Seen['frames']): CheckResult[] => run(state('failed'), s, seen(s, [50, 500], { frames: [...ring, ...frames] }))
+    const results = failed([frame(800, { t: 'turn.started', agentId: id(A), text: '' }), frame(3_100, { t: 'turn.error', agentId: id(A), message: 'x' })])
+    expect(scores(results)).toEqual({ shown: 1, latency: 0.5 })
+    expect(ms(results, 'latency')).toBe(2_600)
+    expect(results[0]!.evidence).toEqual(['a working at 800', 'a failed at 3100', 'a shown failed at 3100'])
+    expect(scores(failed([frame(800, { t: 'turn.done', agentId: id(A) })])).shown).toBe(0)
   })
 
   it('a question\'s close puts the row back to working', () => {
@@ -1746,7 +1755,7 @@ describe('the Pro', () => {
   const sessions = [A, B, Y1, GHOST]
   const pro = (check: Check, s: Scenario, w: Seen): CheckResult[] => evaluate(check, s, w, 'a', 'darwin', 'pro')
   type Agent = ProScreen['apps'][number]['agents'][number]
-  const row = (s: SessionDef, state: Agent['state'] = 'idle'): Agent => ({ id: id(s), name: s.title, state })
+  const row = (s: SessionDef, state: Agent['state'] = 'idle', failed = false): Agent => ({ id: id(s), name: s.title, state, failed })
   const screen = (more: Partial<ProScreen> = {}): ProScreen =>
     ({ stack: [{ view: 'tabs' }], card: { up: false, rows: [] }, appShown: '', apps: [], hits: [], runs: [], ...more })
   const claudeApps = (count: number, ...agents: Agent[]): ProScreen['apps'] => [{ id: 'claude', count, agents }]
@@ -1826,6 +1835,20 @@ describe('the Pro', () => {
     expect(scores(results)).toEqual({ shown: 1, latency: 1 })
     expect(ms(results, 'latency')).toBe(500)
     expect(scores(pro({ ...state, state: 'working' }, s, seen(s, [100], { faces }))).shown).toBe(0)
+  })
+
+  it('failed is a listed row with its failed flag up, timed as done; the same row idle without the flag fails', () => {
+    const s = scenario([write], sessions)
+    const state: Check = { id: 'st', kind: 'state', dim: 'D4', session: 'a', state: 'failed', after: 'w' }
+    const idle = at(50, screen({ apps: claudeApps(2, row(A), row(B)) }))
+    const failed = at(2_700, screen({ apps: claudeApps(2, row(A, 'idle', true), row(B)) }))
+    const results = pro(state, s, seen(s, [100], { faces: [idle, failed] }))
+    expect(scores(results)).toEqual({ shown: 1, latency: 0.5 })
+    expect(ms(results, 'latency')).toBe(2_600)
+    expect(results[0]!.evidence).toEqual(['a idle at 50', 'a failed at 2700', 'a shown failed at 2700'])
+    expect(scores(pro(state, s, seen(s, [100], { faces: [idle] }))).shown).toBe(0)
+    // The flag is read for failed alone: the same row is idle to an idle check.
+    expect(scores(pro({ ...state, state: 'idle' }, s, seen(s, [100], { faces: [failed] }))).shown).toBe(1)
   })
 
   describe('recap', () => {

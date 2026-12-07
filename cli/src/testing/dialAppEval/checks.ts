@@ -826,12 +826,13 @@ function stateAfter(message: Record<string, unknown>, open: Set<string>): string
       return 'done'
     case 'turn.error':
       open.clear()
-      return 'error'
+      return 'failed'
   }
   return undefined
 }
 
-const STATE_MARKS = { working: THRESHOLDS.working, 'needs-you': THRESHOLDS.needsYou, done: THRESHOLDS.done } as const
+// A failed turn ends as a done one does, so it is timed as one.
+const STATE_MARKS = { working: THRESHOLDS.working, 'needs-you': THRESHOLDS.needsYou, done: THRESHOLDS.done, failed: THRESHOLDS.done } as const
 
 function stateParts(check: CheckOf<'state'>, world: World, w: Window | undefined): Part[] {
   const session = world.session(check.session)
@@ -873,15 +874,18 @@ function stateParts(check: CheckOf<'state'>, world: World, w: Window | undefined
 
 /**
  * The row's state as the Pro's model holds it on one of the session's pages, on the face on the glass as the window opens
- * or one in it, as the round's is read at some moment in the window. The Pro's `asking` is Needs you.
+ * or one in it, as the round's is read at some moment in the window. The Pro's `asking` is Needs you, and its failed
+ * flag is `failed`: a failed turn leaves the agent idle with the flag up, which its room draws (ph_room_scene).
  */
 function proStateParts(check: CheckOf<'state'>, world: World, w: Window | undefined): Part[] {
   const session = world.session(check.session)
   const id = agentIdOf(session)
   const pages = sessionPages(session)
   const want = check.state === 'needs-you' ? 'asking' : check.state
-  const stateOn = (f: Shown): string | undefined =>
-    f.screen.apps.filter((a) => pages.includes(a.id)).flatMap((a) => a.agents).find((a) => a.id === id)?.state
+  const stateOn = (f: Shown): string | undefined => {
+    const row = f.screen.apps.filter((a) => pages.includes(a.id)).flatMap((a) => a.agents).find((a) => a.id === id)
+    return row?.failed && want === 'failed' ? 'failed' : row?.state
+  }
   const judged = judgedFaces(world, w)
   const found = judged.find((f) => stateOn(f) === want)
   const shownAt = found && w ? Math.max(found.at, w.from) : undefined

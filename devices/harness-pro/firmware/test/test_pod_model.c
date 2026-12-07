@@ -39,14 +39,18 @@ static void pod_model_test_states(void) {
     CHECK(pod_model_find(&M, "zz") == NULL);
     CHECK(pod_model_state(&M, a, 0) == POD_IDLE);
 
-    const char *ls[][2] = {{"idle", "I"}, {"working", "W"}, {"question", "A"}, {"finished", "D"},
-                           {"failed", "I"}, {"paused", "I"}, {"offline", "I"}};
+    // Each status's state, and the failed flag after it: `failed` raises it (the Pro draws a failed turn from the flag),
+    // `finished` lowers it (a newer turn ended well), a new turn's `working` too, and the others leave it as it was.
+    const char *ls[][3] = {{"idle", "I", "0"}, {"working", "W", "0"}, {"question", "A", "0"}, {"finished", "D", "0"},
+                           {"failed", "I", "1"}, {"paused", "I", "1"}, {"offline", "I", "1"}, {"idle", "I", "1"},
+                           {"finished", "D", "0"}, {"failed", "I", "1"}, {"working", "W", "0"}};
     uint32_t t = 100;
     for (unsigned i = 0; i < sizeof ls / sizeof ls[0]; i++, t += 10) {
         pod_model_library_status(&M, "a1", ls[i][0], t);
         pod_state_t want = ls[i][1][0] == 'W' ? POD_WORKING : ls[i][1][0] == 'A' ? POD_ASKING
                          : ls[i][1][0] == 'D' ? POD_DONE : POD_IDLE;
         CHECK(pod_model_state(&M, a, t) == want);
+        CHECK(a->failed == (ls[i][2][0] == '1'));
     }
 
     pod_model_turn(&M, "a2", "started", NULL, 0, 1000);
@@ -128,6 +132,33 @@ static void pod_model_test_library_vs_turn_order(void) {
     CHECK(pod_model_state(&M, a, 300) == POD_DONE && a->activity[0] == 0);
     pod_model_turn(&M, "a1", "started", NULL, 0, 300);      // same ms: the later call wins
     CHECK(pod_model_state(&M, a, 300) == POD_WORKING);
+}
+
+// A turn that failed while the Pro missed its turn.error (unplugged, or not booted yet): the library's row is all that
+// says so. Its `failed` raises the flag the Pro draws a failed turn from, as a redraw; `finished` lowers it.
+static void pod_model_test_library_failed(void) {
+    fresh();
+    pod_model_library_begin(&M);
+    pod_model_library_row(&M, "n1", "New", "claude", "mac", "failed", 5, 1000);   // a new agent
+    pod_model_library_end(&M);
+    const pod_agent_t *n = pod_model_find(&M, "n1");
+    CHECK(n && n->state == POD_IDLE && n->failed);
+
+    // a1 was working when the Pro was unplugged; plugged in again, the row says its turn failed.
+    pod_model_turn(&M, "a1", "started", NULL, 0, 2000);
+    const pod_agent_t *a = pod_model_find(&M, "a1");
+    unsigned rev = M.revision;
+    pod_model_library_row(&M, "a1", "Alpha", "claude", "mac", "failed", 1, 3000);
+    CHECK(a->state == POD_IDLE && a->failed && M.revision != rev);
+    rev = M.revision;
+    pod_model_library_row(&M, "a1", "Alpha", "claude", "mac", "failed", 1, 4000);   // the same row again: no change
+    CHECK(a->failed && M.revision == rev);
+    pod_model_library_row(&M, "a1", "Alpha", "claude", "mac", "idle", 1, 5000);     // idle keeps it
+    CHECK(a->failed);
+    pod_model_library_row(&M, "a1", "Alpha", "claude", "mac", "finished", 1, 6000);
+    CHECK(a->state == POD_DONE && !a->failed);
+    pod_model_library_row(&M, "a1", "Alpha", "claude", "mac", "failed", 1, 5500);    // older than the agent's last event
+    CHECK(a->state == POD_DONE && !a->failed);
 }
 
 static const char *ids_a[] = {"a1", "a2"};
@@ -1591,6 +1622,7 @@ int main(void) {
     pod_model_test_states();
     pod_model_test_stale_busy();
     pod_model_test_library_vs_turn_order();
+    pod_model_test_library_failed();
     pod_model_test_tabs_with_ids();
     pod_model_test_no_agent_ids();
     pod_model_test_hides_agentless_tabs();
