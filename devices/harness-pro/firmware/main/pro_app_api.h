@@ -27,6 +27,9 @@
 // one forgets the last computer's apps.
 // A drop clears everything the daemon told us: pro_app must forget busy agents, abort a sweep and a recording.
 void pro_app_link(bool up, const char *machine);
+// The same computer back inside the screen's 15 s hold: what the link knew stays, but the library request the unplug
+// dropped is gone, so the next tick asks for the library again.
+void pro_app_relink(void);
 // What the first screen tells a person while no session is up: POD_HINT_NO_COMPUTER with no USB host on the cable for
 // 300 ms, POD_HINT_OPEN_APP once a host has gone 5 s with no welcome, else POD_HINT_NONE. Called only on a change.
 void pro_app_link_hint(pod_link_hint_t hint);

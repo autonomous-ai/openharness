@@ -341,6 +341,19 @@ void pro_app_link(bool up, const char *machine)
     leave();
 }
 
+// The unplug took the request in flight and pro_cable drops the page the daemon sends unasked, so a turn that ended
+// while unplugged would show only at the next sweep, up to POD_SWEEP_MS later. A half-walked sweep starts over: its
+// next page was never answered.
+void pro_app_relink(void)
+{
+    pro_app_lock();
+    s_lib_pending = false;
+    s_sweep_offset = 0;
+    pod_ui_sweep_abort(&s_pod);
+    s_pod.sweep.restart = true;
+    pro_app_unlock();
+}
+
 void pro_app_link_hint(pod_link_hint_t hint)
 {
     pro_app_lock();

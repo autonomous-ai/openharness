@@ -170,6 +170,14 @@ void max_feed_link(max_feed_t *f, bool up)
     f->sweep.restart = true;
 }
 
+// The same computer back inside the cable's hold: what the link knew stays, but the unplug dropped the pending request,
+// so a new sweep starts at once.
+void max_feed_relink(max_feed_t *f)
+{
+    f->sweep.active = f->sweep.ask = f->sweep.pending = false;
+    f->sweep.restart = true;
+}
+
 // Kept for the first screen while no session is up; the Max draws no hint in M1.
 void max_feed_link_hint(max_feed_t *f, pod_link_hint_t hint) { f->model->hint = hint; }
 

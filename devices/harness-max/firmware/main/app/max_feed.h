@@ -55,6 +55,7 @@ typedef struct {
 
 void max_feed_init(max_feed_t *f, pod_model_t *m);          // pod_model_reset
 void max_feed_link(max_feed_t *f, bool up);
+void max_feed_relink(max_feed_t *f);
 void max_feed_link_hint(max_feed_t *f, pod_link_hint_t hint);
 void max_feed_agents(max_feed_t *f, const pro_agent_row_t *rows, int n, bool machine_view, bool tab_open, uint32_t now_ms);
 void max_feed_apps(max_feed_t *f, const cable_app_t *rows, int n, const char *shown);

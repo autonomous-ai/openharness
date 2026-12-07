@@ -92,6 +92,13 @@ void pro_app_link(bool up, const char *machine)
     unlock_redraw(revision);
 }
 
+void pro_app_relink(void)
+{
+    lock();
+    max_feed_relink(&s_feed);
+    unlock();   // nothing drawn: only the library sweep starts over
+}
+
 void pro_app_link_hint(pod_link_hint_t hint)
 {
     lock();

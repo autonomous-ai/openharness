@@ -1598,6 +1598,41 @@ static void pro_app_test_link_drop(void) {
     CHECK(agent("c4") != NULL);
 }
 
+// The same computer back inside the 15 s hold (pro_cable's relink): the request the unplug dropped is gone, so the next
+// tick asks for the library once, whether a sweep was idle or half-walked, and the app ring stays as it was.
+static void pro_app_test_relink(void) {
+    setup();
+    library_pages();
+    static const cable_app_t rows[2] = {{"harness", "Harness", 3, 0, 1}, {"codex", "ChatGPT", 2, 0, 1}};
+    pro_app_apps_switch(true);
+    pro_app_apps(rows, 2, "codex");
+    now = 1000;
+    pro_app_tick();
+    pro_app_library(LP0, 6, 0, 6);                            // the one page: the sweep is over
+    CHECK(!pod_ui_sweeping(&U) && LIB.n == 1);
+    now = 3000;
+    pro_app_relink();
+    pro_app_tick();                                            // at once, not at 31 s
+    CHECK(pod_ui_sweeping(&U) && LIB.n == 2 && LIB.offset[1] == 0);
+    for (now = 3100; now < 3000 + 3000; now += 100) pro_app_tick();   // unanswered, it is not asked again before its 3 s
+    CHECK(LIB.n == 2);
+    pro_app_library(LP0, 6, 0, 6);
+    for (now = 6000; now < 3000 + POD_SWEEP_MS; now += 500) pro_app_tick();   // answered: quiet until the next sweep
+    CHECK(!pod_ui_sweeping(&U) && LIB.n == 2);
+    // Unplugged half way through a sweep: its next page is never answered, the walk starts again at 0 on the next tick.
+    pro_app_tick();
+    CHECK(pod_ui_sweeping(&U) && LIB.n == 3 && LIB.offset[2] == 0);
+    pro_app_library(LP0, 6, 0, 8);
+    CHECK(LIB.n == 4 && LIB.offset[3] == 6);
+    pro_app_relink();
+    pro_app_tick();
+    CHECK(pod_ui_sweeping(&U) && LIB.n == 5 && LIB.offset[4] == 0);
+    // The ring and the roster are as they were.
+    CHECK(U.model.app_count == 2 && !strcmp(U.model.app_shown, "codex") && U.model.apps_switch);
+    CHECK(agent("a1") != NULL && agent("a3") != NULL);
+    CHECK(LOCK_DEPTH == 0);
+}
+
 static void pro_app_test_sweep_retries(void) {
     setup();
     library_pages();
@@ -3038,7 +3073,7 @@ int main(int argc, char **argv) {
         {"follow_other_tab_agent_only_in_the_new_roster", follow_other_tab_agent_only_in_the_new_roster},
         {"follow_after_the_switch", follow_after_the_switch}, {"offline_member_through_the_glue", offline_member_through_the_glue},
         {"recap_drag_scrolls_the_host", recap_drag_scrolls_the_host}, {"pets_recap_and_agent_drag_scrolls_the_host", pets_recap_and_agent_drag_scrolls_the_host}, {"tab_drag_does_not_scroll_the_host", tab_drag_does_not_scroll_the_host},
-        {"pro_app_test_link_drop", pro_app_test_link_drop}, {"pro_app_test_step_after_done", pro_app_test_step_after_done},
+        {"pro_app_test_link_drop", pro_app_test_link_drop}, {"pro_app_test_relink", pro_app_test_relink}, {"pro_app_test_step_after_done", pro_app_test_step_after_done},
         {"pro_app_test_new_turn_only", pro_app_test_new_turn_only}, {"pro_app_test_verb_activity_cadence", pro_app_test_verb_activity_cadence},
         {"pro_app_test_turn_gates", pro_app_test_turn_gates}, {"pro_app_test_summary_and_question", pro_app_test_summary_and_question},
         {"pro_app_test_sweep_retries", pro_app_test_sweep_retries}, {"pro_app_test_voice_gate", pro_app_test_voice_gate},

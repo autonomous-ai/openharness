@@ -504,7 +504,7 @@ describe('the catalog', () => {
     // 500 ms after it and its look 2 s later, PR3's rest on a, its time past a turn's tab read and its rest after the
     // turn, PR4's rests after each swipe, PR6's turn, its rests after the stop and each front, and after each swipe,
     // PR7's turn, its wait past the library sent again and its rest after the look, PR8's the same, PR8b's turn, its time
-    // unplugged before and after the error, its wait past the Pro's own library sweep and its rest after the look;
+    // unplugged before and after the error, its wait past the library the Pro asks for again and its rest after the look;
     // VH1's rest on a, UH3's voice 200 ms after the prompt, OH1's rest on a and OH2's voice 200 ms after the focus;
     // IH1's voice 200 ms after the select, IH2's rests after the attach and each select, its two turns and the pause
     // between them, IH3's agents a second apart, IH4's turn (turned) and IH5's turn.
@@ -530,7 +530,7 @@ describe('the catalog', () => {
       'PR1 21000', 'PR1 2000', 'PR1b 2000', 'PR5 4000', 'PR5 2000', 'PR5b 4000', 'PR5b 2000', 'PR5c 2000', 'PR5c 500', 'PR5c 2000',
       'PR3 1000', 'PR3 31000', 'PR3 2000', 'PR4 4000', 'PR4 2000', 'PR6 2000', 'PR6 2000', 'PR6 3000', 'PR6 3000', 'PR6 1000', 'PR6 2000',
       'PR7 2000', 'PR7 3000', 'PR7 1000', 'PR8 2000', 'PR8 3000', 'PR8 1000',
-      'PR8b 2000', 'PR8b 1000', 'PR8b 2000', 'PR8b 31000', 'PR8b 1000',
+      'PR8b 2000', 'PR8b 1000', 'PR8b 2000', 'PR8b 5000', 'PR8b 1000',
       'CH3 1000', 'XH3 200',
       ...starts('VH1', 2), 'VH1 1000', ...starts('VH3', 3), ...starts('UH3', 2), 'UH3 200',
       'OH1 1000', 'OH2 200',
