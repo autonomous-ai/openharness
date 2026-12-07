@@ -1,6 +1,6 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { constants, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -1627,34 +1627,21 @@ ${agent('claude-opus-5-5')}
     expect(readFileSync(join(tmp, 'elsewhere'), 'utf8')).toBe('')
   })
 
-  it('refuses a second pass of a task in parts while one runs in the flow', async () => {
+  it('refuses a pass of a task in parts, in either mode, while another holds the flow', () => {
     v11Texts('v11')
-    // A FIFO the first pass's probe writes its pid to once the flow is the pass's; that probe alone then hangs.
-    const lifeline = join(tmp, 'lifeline')
-    const first = join(tmp, 'first')
-    execFileSync('mkfifo', [lifeline])
-    const reader = createReadStream(lifeline, 'utf8')
-    const up = new Promise<number>((resolve) => reader.on('data', (pid: string) => resolve(Number(pid))))
-    fakeClaude(agent('claude-opus-5-5'), JUDGE, { probe: String.raw`if (!fs.existsSync(${JSON.stringify(first)})) {
-  fs.writeFileSync(${JSON.stringify(first)}, '')
-  fs.writeSync(fs.openSync(${JSON.stringify(lifeline)}, 'w'), String(process.pid))
-  setTimeout(() => {}, 60_000)
-} else {
-${HOOKED_PROBE}
-}` })
-    const child = spawn(...runner(['--variant', 'v11', '--mode', 'self', '--cases', TASK, '--approve-harness']))
-    const exited = new Promise((resolve) => child.on('exit', resolve))
-    const probePid = await up
+    fakeClaude(LEADS, JUDGE, { probe: HOOKED_PROBE })
+    // Held as a pass holds it: macOS's O_EXLOCK, which Node has no name for, on the flow's folder.
+    const held = openSync(flow, 0x20)
     try {
-      const second = runEval(['--variant', 'v11', '--mode', 'lead', '--cases', TASK, '--approve-harness'])
+      for (const mode of ['self', 'lead']) {
+        const out = runEval(['--variant', 'v11', '--mode', mode, '--cases', TASK, '--approve-harness'])
 
-      expect(second.status).toBe(2)
-      expect(second.stderr).toContain('another pass runs in this flow')
-      expect(jsonl('workers', 'results.jsonl')).toEqual([])
+        expect(out.status, mode).toBe(2)
+        expect(out.stderr, mode).toContain('another pass runs in this flow')
+      }
+      expect([callsMade(), existsSync(join(flow, 'workers'))]).toEqual([[], false])
     } finally {
-      child.kill('SIGTERM')
-      await exited
-      try { process.kill(probePid, 'SIGKILL') } catch { /* gone with its runner, as it should be */ }
+      closeSync(held)
     }
   })
 
