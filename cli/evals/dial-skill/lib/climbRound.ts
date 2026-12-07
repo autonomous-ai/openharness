@@ -43,6 +43,7 @@ export interface ClimbDeps {
 /** `flow` is relative to `cliDir`, where the runner runs. */
 export interface ClimbRun { cliDir: string; flow: string; scenarios: Scenario[]; approve: boolean }
 
+/** Why the climb returned. `waiting`: nothing was recorded as a stop, so the next run goes on from here. */
 type Outcome = { at: string; why: string; waiting: boolean }
 
 interface Ctx {
