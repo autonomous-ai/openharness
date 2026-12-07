@@ -4116,10 +4116,6 @@ export class CableSession {
     const replay = { seen: new Set<string>() }
     this.notificationReplay = replay
     const link = this.link
-    // The round dial is rung a failed turn once, as turn.error, and its drawer goes with its RAM: one that failed while it
-    // was unplugged never showed on it. Its drawer carries them, `failed` on the row (ui_notif_replace, which neither
-    // rings nor wakes it). A Pro or Max is told nothing of it.
-    const failed = new Map((this.swarmMembers ? [] : this.host.failedRows?.() ?? []).map(({ agentId, text }) => [agentId, text] as const))
     const kept = items.filter((item) => dialKeepsId(item.agentId)).slice(0, 8)
     const rows = await Promise.all(kept.map(async (item) => {
       const who = this.whoIs(item.agentId)
@@ -4134,17 +4130,21 @@ export class CableSession {
         } catch { /* keep the supplied text if history cannot be read */ }
       }
       return { agentId: item.agentId, name: who.name, machine: who.machine, summary: noticeSummary(summary),
-        question: item.question, ...(!item.question && failed.has(item.agentId) ? { failed: true } : {}),
-        ...(notificationReadToken(item.readToken) ? { readToken: item.readToken } : {}) }
+        question: item.question, ...(notificationReadToken(item.readToken) ? { readToken: item.readToken } : {}) }
     }))
     if (this.notificationReplay !== replay) return
     this.notificationReplay = undefined
     if (this.link !== link || this.stopped) return
+    // The round dial is rung a failed turn once, as turn.error, and its drawer goes with its RAM: one that failed while it
+    // was unplugged never showed on it. Its drawer carries them, `failed` on the row (ui_notif_replace, which neither
+    // rings nor wakes it). A Pro or Max is told nothing of it. Read after the history: a turn that started or a tap while
+    // it was read ended the failure, and a drawer read before it brought the failure back after its turn.started.
+    const failed = new Map((this.swarmMembers ? [] : this.host.failedRows?.() ?? []).map(({ agentId, text }) => [agentId, text] as const))
     // Reading clears the notice, not the underlying question. Versioned clears
     // cannot eat a newer turn whose history happened to take longer to load.
     const unseen = (row: { agentId: string; question: boolean; readToken?: string }): boolean =>
       (row.question || !replay.seen.has(row.agentId)) && !replay.seen.has(`${row.agentId}\0${row.readToken}`)
-    const listed = rows.filter(unseen)
+    const listed = rows.filter(unseen).map((row) => !row.question && failed.has(row.agentId) ? { ...row, failed: true } : row)
     // A failed agent the window lists no row of gets one of its own; a row of the window's, a question too, stays its one.
     const named = new Set(kept.map((item) => item.agentId))
     const added = [...failed].filter(([agentId]) => !named.has(agentId) && dialKeepsId(agentId)).slice(0, 8)
