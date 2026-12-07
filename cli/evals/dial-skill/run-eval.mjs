@@ -44,7 +44,8 @@
 //     pass then starts no new case, lets those in flight finish, and exits 5
 //   - a variant's hooks.json and harness-answers.json are staged only when
 //     _state.json harness_paths lists them, so the harness sha covers what
-//     runs outside Claude's sandbox
+//     runs outside Claude's sandbox; a climb candidate's only when they are
+//     the climb's listed ones but for the Stop text
 //   - under --follow-ups a need scenario runs two turns: turn 2 resumes turn
 //     1's session with the scenario's follow-up, within what is left of the
 //     agent's share, and the row grades how the agent closed its cards
@@ -313,6 +314,26 @@ function variantHooks(vdir, state) {
   if (answers?.some(a => a.argv[0] === 'device' && a.argv[1] === 'notify'))
     throw new Error(`${join(vdir, 'harness-answers.json')}: device notify is answered by the eval, not by a variant`);
   return { hooks, answers };
+}
+
+/**
+ * dial skill eval: a climb candidate's hooks, which carry its own Stop text. No harness_paths lists them, so they are taken
+ * only as the climb's own (`climb.hooks`, listed) but for the stop answer's additionalContext: what runs outside Claude's
+ * sandbox stays what a person approved, and the one line the candidate varies reaches its runs as its SKILL.md does.
+ */
+function candidateHooks(vdir, climbDir, state) {
+  const climb = variantHooks(climbDir, state);
+  const own = variantHooks(vdir, { harness_paths: ['hooks.json', 'harness-answers.json'].map(name => join(vdir, name)) });
+  // The stop answer's line set aside, so that any other difference shows.
+  const rest = answers => JSON.stringify(answers?.map(a => {
+    let out;
+    try { out = a.stop && JSON.parse(a.stdout ?? ''); } catch { /* compared as it is */ }
+    return typeof out?.hookSpecificOutput?.additionalContext === 'string'
+      ? { ...a, stdout: { ...out, hookSpecificOutput: { ...out.hookSpecificOutput, additionalContext: null } } } : a;
+  }));
+  if (JSON.stringify(own.hooks) !== JSON.stringify(climb.hooks) || rest(own.answers) !== rest(climb.answers))
+    throw new Error(`${vdir}: its hooks.json and harness-answers.json must be the climb's own, but for the stop answer's additionalContext`);
+  return own;
 }
 
 /** The top of the git work tree a folder is in, or null. */
@@ -1237,7 +1258,10 @@ async function main() {
       }
     }
   const text = st.climb ? variantSkill ?? undefined : undefined;
-  const ctx = { ...args, state: st, ...variantHooks(st.climb?.hooks ? resolve(st.climb.hooks) : vdir, st), codex, text }; // dial skill eval: read once, after the gate
+  // dial skill eval: in a climb flow, a candidate whose folder holds both hook files runs them, for its own Stop text.
+  const own = st.climb?.hooks && ['hooks.json', 'harness-answers.json'].every(name => lexists(join(vdir, name)));
+  const hooks = own ? candidateHooks(vdir, resolve(st.climb.hooks), st) : variantHooks(st.climb?.hooks ? resolve(st.climb.hooks) : vdir, st);
+  const ctx = { ...args, state: st, ...hooks, codex, text }; // dial skill eval: read once, after the gate
   // dial skill eval: a climb's hooks folder holds both files, or every case of the climb would run without its hooks.
   if (st.climb?.hooks && (ctx.hooks === undefined || ctx.answers === undefined)) {
     eprint(`${st.climb.hooks} must hold hooks.json and harness-answers.json`); process.exit(2);
