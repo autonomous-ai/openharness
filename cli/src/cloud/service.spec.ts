@@ -9,6 +9,7 @@ import type { CloudCore } from '../core/api.js'
 import type { CloudHarness } from '../lib/cloudAgents.js'
 import type { Bridge } from './bridge.js'
 import { SAID_MAX, repositoryOf } from '../lib/cloudAgents.js'
+import { questionIn } from './fo.js'
 import { cloudCard, nameFor, startCloudService } from './service.js'
 import { CloudError, type CloudAdapter, type CloudUpdate } from './types.js'
 
@@ -605,6 +606,34 @@ describe('a key in a cloud agent\'s words', () => {
     devin.looks.push({ messages: [{ id: 'm2', text: 'Which key?', at: 'y' }], state: 'needs_input', question: { text: `Use ${KEY}?`, choices: ['yes', 'no'] } })
     await tick()
     expect(doors.ask.mock.calls.at(-1)![2]).toEqual({ text: 'Use [secret]?', choices: ['yes', 'no'] })
+    service.stop()
+  })
+
+  it('Fo\'s reply with a key across 500 asks no fragment', async () => {
+    const fo = maker({ id: 'fo', start: vi.fn(async () => ({ remote: { id: 'fo-1' }, links: [] })) })
+    const service = start({ fo })
+    await service.port.create({ engine: 'fo', prompt: 'book it' })
+    // The key starts at 490: the question read from the reply (fo.ts) and cut at 500 first, its first 10 characters would stay.
+    const reply = `${'a '.repeat(245)}${KEY} done?\n\n1) yes\n2) no`
+    fo.looks.push({ messages: [{ id: 'm1', text: reply, at: 'x' }], state: 'needs_input', question: questionIn(reply) })
+    await tick()
+    const asked = doors.ask.mock.calls.at(-1)![2] as { text: string; choices: string[] }
+    expect(leaks(asked.text)).toBe(false)
+    expect(asked.text).toBe(`${'a '.repeat(245)}[secret] done?`.slice(0, 500))
+    service.stop()
+  })
+
+  it('a maker\'s own question with a key across 500 is asked masked, then cut', async () => {
+    const devin = maker()
+    const service = start({ 'devin-cloud': devin })
+    await service.port.create({ engine: 'devin-cloud', prompt: 'fix it', repository: 'acme/api' })
+    // Devin's adapter asks its newest words whole (devin.ts): the cut is the service's, after the mask.
+    const words = `${'a '.repeat(245)}${KEY} done ${'b '.repeat(100)}`
+    devin.looks.push({ messages: [{ id: 'm1', text: words, at: 'x' }], state: 'needs_input', question: { text: words, choices: [] } })
+    await tick()
+    const asked = doors.ask.mock.calls.at(-1)![2] as { text: string; choices: string[] }
+    expect(leaks(asked.text)).toBe(false)
+    expect(asked.text).toBe(`${'a '.repeat(245)}[secret] done ${'b '.repeat(100)}`.slice(0, 500))
     service.stop()
   })
 
