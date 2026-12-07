@@ -25,6 +25,7 @@ export const STALL_ROUNDS = 2
 export const SCREEN_REPS = 1
 export const VAL_REPS = 4
 export const WAITING_FOR_AUDIT = 'round 0 is done; round 1 proposes once the judge audit stands'
+export const REFUSED = 'the runner refused a pass (exit 2); run the climb again once what it said is fixed'
 
 // The proposer's schema asks for exactly this many.
 const CANDIDATES = 4
@@ -250,6 +251,8 @@ async function passes(ctx: Ctx, variant: string, split: 'train' | 'val'): Promis
       await pause(ctx)
       continue
     }
+    // Recorded nowhere, so the next run tries the same pass again.
+    if (action === 'refused') return { at: deps.clock.now().toISOString(), why: REFUSED, waiting: true }
     if (action === 'retry-once' && !retried) {
       retried = true
       continue
