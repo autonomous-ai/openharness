@@ -9,9 +9,9 @@
  *   nothing; `--list` shows the agent's card and `--done <id>` or `--done all` takes it off the dial;
  * - a plain or proceeding card stays through a message from another session and through a background command's end, and
  *   goes at the person's next prompt, and a Harness agent's at its next turn, which cannot tell the three apart;
- * - the person's words spoken into the dial, once Claude Code's mod took them, take every card of that agent, the waiting
- *   one too; words nobody took take none, and `/clear` in a Harness pane takes what the session before it asked
- *   (Diego, 2026-11-30; docs/plans/2026-11-30-notice-reply-design.md);
+ * - the person's words spoken into the dial, once Claude Code's mod took them, count as their prompt: they take that
+ *   agent's plain card and leave its waiting one (Ken, 2026-12-07); words nobody took take none, and `/clear` in a Harness
+ *   pane takes what the session before it asked (Diego, 2026-11-30; docs/plans/2026-11-30-notice-reply-design.md);
  * - the turn that sent a notice ends silent, and its card stays;
  * - a Harness agent's notice is tied to the Harness agent, and a session nobody lists rings under its folder, and its
  *   card goes at a tap, which opens nothing;
@@ -674,7 +674,7 @@ describe('harness device notify', () => {
     client.close()
   })
 
-  it('two cards of one agent come back after a restart; the first shows its place, and --done brings the second up with no ring', async () => {
+  it('two cards of one agent come back after a restart; the newest shows its place, and --done of the first takes it away with no ring', async () => {
     const { d, desk } = await fresh()
     const dial = await plugged(desk)
     const engine = await startOutside(d, 'fix-login')
@@ -685,14 +685,13 @@ describe('harness device notify', () => {
     await engine.idle(d)
     const caller = { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: engine.sessionId }
     const cwd = join(d.projectsDir, 'fix-login')
-    const first = WAITING
     const second = 'Waiting · Rotate the staging keys too'
     const shown = await notify(d, caller, cwd, [LINE, '--waiting'])
     expect(shown).toMatchObject({ code: 0, out: SHOWN })
     const question = await dial.next((m) => m.t === 'question' && m.agentId === engine.id, 45_000, 'the notice')
     await inFile(d, question.id as string)
 
-    // A second waiting card of the same agent, behind the first, as the devices would have kept it: its keys, a new id.
+    // A second waiting card of the same agent, newer than the first, as the devices would have kept it: its keys, a new id.
     // The devices go at once, before anything of theirs can write the file again.
     const file = join(d.dataDir, 'dial-notices.json')
     const kept = JSON.parse(readFileSync(file, 'utf8')) as { v: number; cards: Array<Record<string, unknown>> }
@@ -703,13 +702,15 @@ describe('harness device notify', () => {
     for (const pid of devicesPids(d)) process.kill(pid, 'SIGKILL')
     await until('both cards restored', () => d.log().includes('[device] notices · restored 2 · aged out 0') || null, 60_000, 50)
     await dial.welcomeAfter(back, 60_000)
-    expect(await drawerRow(dial, engine.id, back)).toMatchObject({ agentId: engine.id, question: true, summary: `${first} (1/2)` })
+    // The newest card is its agent's face (docs/plans/2026-12-07-dial-notice-always-rings-design.md), held, as it rang before.
+    expect(await drawerRow(dial, engine.id, back)).toMatchObject({ agentId: engine.id, question: true, summary: `${second} (1/2)` })
 
-    // The agent closes the first: the second comes up as a row, its place gone, and nothing rings for it.
+    // The agent closes the first: the second stays its row, its place gone, and nothing rings for it.
     const since = dial.messages.length
     expect(await notify(d, caller, cwd, ['--done', idOf(shown.out)])).toMatchObject({ code: 0, out: '' })
-    await dial.next((m) => m.t === 'question.close' && m.agentId === engine.id && m.id === question.id, 45_000, 'the first closed', since)
-    expect(await drawerRow(dial, engine.id, since)).toMatchObject({ agentId: engine.id, question: true, summary: second })
+    const items = (m: DialMessage) => (m.items ?? []) as Array<Record<string, unknown>>
+    await dial.next((m) => m.t === 'notif.replace' && items(m).some((item) => item.agentId === engine.id && item.summary === second),
+      60_000, 'its place gone', since)
     expect(await opened(dial, engine.id)).toMatchObject({ ok: true, id: secondId, questions: [{ q: second }] })
     expect(rang(dial, engine.id, back)).toEqual([])
   })
@@ -766,9 +767,10 @@ describe('harness device notify', () => {
   const went = (d: IsolatedDaemon, reason: string): number =>
     d.log().split('\n').filter((line) => line.endsWith(`[device] notice · ${reason}`)).length
 
-  // Diego, 2026-11-30: words from the dial that reached an agent are the person's own, so they answer every card of it, its
-  // waiting ones too. It turns around rule 5 of 2026-11-27, by which only the agent closed those.
-  it('the dial\'s words, taken by its mod, take an outside Claude Code session\'s waiting and plain card, and --list prints nothing', async () => {
+  // Ken, 2026-12-07: words from the dial that reached an agent count as the person's prompt to it, so its plain card goes
+  // and its waiting one stays until the agent closes it (rule 5 of 2026-11-27; the close of every card of 2026-11-30 is
+  // undone).
+  it('the dial\'s words, taken by its mod, take an outside Claude Code session\'s plain card, and leave its waiting one on the dial and in --list', async () => {
     const { d, desk } = await freshHearing()
     const dial = await plugged(desk)
     const engine = await startOutside(d, 'fix-login')
@@ -784,7 +786,7 @@ describe('harness device notify', () => {
     const question = await dial.next((m) => m.t === 'question' && m.agentId === engine.id, 45_000, 'the notice')
     await inFile(d, question.id as string)
 
-    // An agent rings once a minute, so its plain card goes in as the devices would have kept it, behind the waiting one.
+    // An agent rings once a minute, so its plain card goes in as the devices would have kept it, newer than the waiting one.
     // The devices go at once, before anything of theirs can write the file again.
     const file = join(d.dataDir, 'dial-notices.json')
     const kept = JSON.parse(readFileSync(file, 'utf8')) as { v: number; cards: Array<Record<string, unknown>> }
@@ -795,7 +797,8 @@ describe('harness device notify', () => {
     const back = dial.messages.length
     for (const pid of devicesPids(d)) process.kill(pid, 'SIGKILL')
     await dial.welcomeAfter(back, 60_000)
-    expect(await drawerRow(dial, engine.id, back)).toMatchObject({ question: true, summary: `${WAITING} (1/2)` })
+    // The newest card, the plain one, is its agent's face.
+    expect(await drawerRow(dial, engine.id, back)).toMatchObject({ question: true, summary: `${plain} (1/2)` })
     await dial.next((m) => m.t === 'agent' && m.id === engine.id, 45_000, 'the agent listed again', back)
     const list = await notify(d, caller, cwd, ['--list'])
     expect(list.code).toBe(0)
@@ -809,17 +812,19 @@ describe('harness device notify', () => {
     expect(await spokenTo(dial, engine.id, 'spoken', [CLAUDE_PLUGIN_OFF]))
       .toMatchObject({ t: 'voice.transcript', agentId: engine.id, text: WORDS })
     expect(await words).toBe(WORDS)
-    await dial.next((m) => m.t === 'question.close' && m.agentId === engine.id && m.id === question.id, 45_000, 'the card closed', since)
-    await noRow(dial, engine.id)
-    expect(await notify(d, caller, cwd, ['--list'])).toMatchObject({ code: 0, out: '' })
-    await until('the file emptied', () => stored(d)?.length === 0 || null, 30_000, 50)
-    await until('both closes in the daemon\'s log', () => went(d, 'voice') === 2 || null, 30_000, 50)
-    // The plain card never comes up in the waiting one's place: nothing rings for it.
+    // The plain card, held since the restart, is the one the dial is told to close.
+    await dial.next((m) => m.t === 'question.close' && m.agentId === engine.id && m.id === `shown:${plainId}`, 45_000, 'the plain card closed', since)
+    await until('the plain card\'s close in the daemon\'s log', () => went(d, 'voice') === 1 || null, 30_000, 50)
+    expect(await opened(dial, engine.id)).toMatchObject({ ok: true, id: question.id })
+    expect(dial.messages.slice(since).filter((m) => m.t === 'question.close' && m.id === question.id)).toEqual([])
+    expect((await notify(d, caller, cwd, ['--list'])).out.split('\n').map((line) => line.replace(/ \d+[smh] /, ' ')))
+      .toEqual([`${idOf(shown.out)} waiting ${WAITING}`])
+    // The waiting card comes up in the plain one's place: nothing rings for it.
     expect(rang(dial, engine.id, back)).toEqual([])
     expect(d.log().split('\n').filter((line) => [WORDS, LINE, plain].some((said) => line.includes(said)))).toEqual([])
   })
 
-  it('the dial\'s words, refused, keep an outside Claude Code session\'s waiting card, and those its mod takes next take it', async () => {
+  it('the dial\'s words, refused or taken by its mod, keep an outside Claude Code session\'s waiting card, and --done takes it', async () => {
     const { d, desk } = await freshHearing()
     const dial = await plugged(desk)
     const engine = await startOutside(d, 'fix-login')
@@ -847,9 +852,9 @@ describe('harness device notify', () => {
     expect(await spokenTo(dial, engine.id, 'spoken', [CLAUDE_PLUGIN_OFF]))
       .toMatchObject({ t: 'voice.transcript', agentId: engine.id, text: WORDS })
     expect(await words).toBe(WORDS)
-    await dial.next((m) => m.t === 'question.close' && m.agentId === engine.id && m.id === question.id, 45_000, 'the card closed', since)
-    expect(await notify(d, caller, cwd, ['--list'])).toMatchObject({ code: 0, out: '' })
-    await until('its close in the daemon\'s log', () => went(d, 'voice') === 1 || null, 30_000, 50)
+    await stays(dial, question, since)
+    expect(went(d, 'voice')).toBe(0)
+    await listedThenDone(d, caller, cwd, dial, question, idOf(shown.out))
     expect(d.log()).not.toContain(WORDS)
   })
 

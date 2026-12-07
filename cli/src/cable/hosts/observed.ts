@@ -639,16 +639,26 @@ export class ObservedSource implements HostSource {
     return (typeof pins === 'function' ? pins(typer.pane) : pins) ? typer : undefined
   }
 
+  /** The sessions listed that that one's latest start replaced in their process (replaced): Claude Code's `/clear` or
+   *  `/resume` there. */
+  replacedBy(agentId: string): string[] {
+    const e = this.entries.get(agentId)
+    return e ? [...this.entries.values()].filter((old) => this.replaces(e, old)).map(({ agent }) => agent.sessionId!) : []
+  }
+
   /** Whether another session started or took a prompt in its process, or in [pane], since it last did: its own conversation
    *  is over there (`/clear`, `/resume`), though its session-end was lost or is still to come. An ended one counts until it is
    *  dropped. Any other hook of its own is no word of where it is: one of the turn before can come late. */
   private replaced(e: Entry, pane?: Pane): boolean {
-    for (const other of this.entries.values()) {
-      if (other === e || other.begun <= e.begun) continue
-      if (other.caller === (e.caller ?? e.pid)) return true
-      if (pane && other.panes.some(({ pane: { adapter, id } }) => adapter === pane.adapter && id === pane.id)) return true
-    }
+    for (const other of this.entries.values()) if (this.replaces(other, e, pane)) return true
     return false
+  }
+
+  /** Whether [other] started or took a prompt in [e]'s process, or in [pane], since [e] last did (replaced). */
+  private replaces(other: Entry, e: Entry, pane?: Pane): boolean {
+    if (other === e || other.begun <= e.begun) return false
+    return other.caller === (e.caller ?? e.pid)
+      || (pane !== undefined && other.panes.some(({ pane: { adapter, id } }) => adapter === pane.adapter && id === pane.id))
   }
 
   /**

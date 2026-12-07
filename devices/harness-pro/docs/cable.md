@@ -85,8 +85,8 @@ depending on the host, under the 16 its firmware reads.
 | `.kind` | `"card"`, `"wait"`, `"pane"` | | |
 | `.act` | `""`, `"v"`, `"vc"` | | `v`: Voice answers it; `c`: Clarify too (below). The dial ignores a letter it does not know. `""` on a wait, a pane question, a proceeding card, a card in a Harness pane, one with no session, and where no route takes words |
 | `.where` | string | 23 B | the app it is answered in; `""` on a proceeding card |
-| `.ring` | `true` or absent | | in one frame, each time the row became new after this dial's greeting. An `agents.list` counts as a greeting anew, but for one that comes while the dial's greeting is still being answered. A pane question first heard within 5 s of the first dial's attach (the daemon tells a dial that attaches what is still asked), and a wait that came with no such dial there, are not new. Not on a card shown while the person was with its agent, new as it is, until it is roused at its turn's end with the person gone (D1) |
-| `.take` | `true` or absent | | while it may take the screen: new as `.ring` says, a card shown while the person was with its agent too, and its agent not going on without the person. A waiting or plain card takes it whoever is with its agent (D1), a proceeding card never; a wait or a pane question only while the person is not with its agent. Once it left the list it has none until it is new again, its `take` said before or not. The dial opens an id once |
+| `.ring` | `true` or absent | | in one frame, each time the row became new after this dial's greeting. An `agents.list` counts as a greeting anew, but for one that comes while the dial's greeting is still being answered. A pane question first heard within 5 s of the first dial's attach (the daemon tells a dial that attaches what is still asked), and a wait that came with no such dial there, are not new. |
+| `.take` | `true` or absent | | while it may take the screen: new as `.ring` says, and its agent not going on without the person. A waiting or plain card takes it whoever is with its agent (D1), a proceeding card never; a wait or a pane question only while the person is not with its agent. Once it left the list it has none until it is new again, its `take` said before or not. The dial opens an id once |
 | `.once` | integer or absent | 0..999999999999 | a waiting or plain card a Harness pane holds, where only `--done` closes a waiting one today. 0: never new; else the stamp of its last newness (the daemon's monotonic ms of it, whole, + 1), on every frame of the row, so a lost `ring` loses nothing; the dial reads any other value as none. The dial counts it on its bell until a person saw its page, and again once the stamp differs from the one it kept then; it stays on the list. Absent on every other row. A dial that does not know it ignores it |
 
 Such a dial gets no `question` frame and no drawer row of a card or a wait, so its drawer keeps that agent's news. A pane
@@ -169,7 +169,7 @@ What the daemon does with it on:
 - **The quiet turn.** The turn those words start rings no dial, where they went to an agent at rest: 2 s after its last
   stop or change, its record idle. Sent while it works, its turn rings as any. A `harness device notify` in it, to its
   first Stop, is answered `not needed`: no card, no row, nothing of the limits. Its end is `turn.done` and a `silent` `summary`; failed,
-  `turn.done` and a `list` one, no `turn.error`. A wait in it has its row, without `ring` or `take`, and a dial that does
+  `turn.error`, as any failed turn. A wait in it has its row, without `ring` or `take`, and a dial that does
   not say `needs` is not asked. Its other cards do not ring by it, and it gets no second look.
 - **On doubt it rings.** Nothing is held for a start that is not surely Clarify's, and such a start is nobody being there.
   The quiet ends at any next start, once a prompt in it is over, as the session ends, after 10 minutes and at a restart.

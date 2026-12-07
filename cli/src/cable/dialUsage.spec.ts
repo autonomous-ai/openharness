@@ -757,6 +757,25 @@ describe('createDialUsage', () => {
     expect(prefixed('dial_wait_none')).toHaveLength(1 + 64)
   })
 
+  // A card found under another agent's id, as its agent left and its session came back (cable/notices.ts `moved`).
+  it('a wait moved to another agent is answered by a tap on that agent, no longer by one on its first', () => {
+    const { usage, prefixed } = rig()
+    usage.attached(true)
+    usage.waitOpened('k1', 'a', true)
+    usage.waitOpened('k2', 'a', true)
+    usage.waitMoved('k1', 'b')
+    usage.waitMoved('none open', 'b')
+    usage.tapped('a')
+    usage.waitEnded('k1', 'answered')
+    usage.waitEnded('k2', 'answered')
+    vi.advanceTimersByTime(10_000)
+    usage.waitOpened('k3', 'a', true)
+    usage.waitMoved('k3', 'b')
+    usage.tapped('b')
+    usage.waitEnded('k3', 'answered')
+    expect(prefixed('dial_wait_')).toEqual(['dial_wait_dial_under_30s', 'dial_wait_elsewhere_under_30s', 'dial_wait_dial_under_30s'])
+  })
+
   it('past 64 open waits the oldest is dropped, said once', () => {
     const { usage, prefixed, logs } = rig()
     usage.attached(true)
@@ -1570,76 +1589,6 @@ describe('the dial skill\'s use', () => {
     expect(count(RING_ANSWERED)).toBe(0)
   })
 
-  describe('held quiet', () => {
-    const PRESENT = 'dial_notice_present'
-    const ROUSED = 'dial_notice_present_roused'
-    /** A dial attached: what is added from here on. */
-    const attached = () => {
-      const r = rig()
-      r.usage.attached(true)
-      const from = r.added.length
-      return { ...r, since: () => r.added.slice(from) }
-    }
-
-    it('a quiet one counts as such alone, and opens no wait', () => {
-      const { usage, since } = attached()
-      usage.noticeShown(true)
-      expect(since()).toEqual([PRESENT])
-      vi.advanceTimersByTime(599_999)
-      usage.waitEnded('a', 'answered')
-      vi.advanceTimersByTime(10_000)
-      expect(since()).toEqual([PRESENT])
-    })
-
-    it('a quiet notice asked at its turn\'s end is counted as roused, and its wait answered from then', () => {
-      const { usage, since, count, prefixed } = attached()
-      usage.noticeShown(true)
-      usage.noticeRoused()
-      expect(since()).toEqual([PRESENT, ROUSED])
-      usage.waitOpened('a', 'a', true)
-      vi.advanceTimersByTime(599_999)
-      usage.waitEnded('a', 'answered')
-      vi.advanceTimersByTime(10_000)
-      expect(prefixed('dial_wait_')).toEqual(['dial_wait_elsewhere_2m_to_10m'])
-      expect(count(RING_ANSWERED)).toBe(1)
-      expect([count(PRESENT), count(ROUSED)]).toEqual([1, 1])
-    })
-
-    it('a rung notice counts neither', () => {
-      const { usage, since } = attached()
-      usage.noticeShown(false)
-      expect(since()).toEqual([])
-    })
-
-    it('a newer rung notice replaces a quiet one: one wait, its own', () => {
-      const { usage, count, prefixed } = attached()
-      usage.noticeShown(true)
-      usage.noticeShown(false)
-      usage.waitOpened('a', 'a', true)
-      usage.waitEnded('a', 'answered')
-      vi.advanceTimersByTime(10_000)
-      expect(prefixed('dial_notice_')).toEqual([PRESENT])
-      expect(prefixed('dial_wait_')).toEqual(['dial_wait_elsewhere_under_30s'])
-      expect(count(RING_ANSWERED)).toBe(1)
-    })
-
-    it('past 10 minutes a quiet notice is not answered', () => {
-      const { usage, since } = attached()
-      usage.noticeShown(true)
-      vi.advanceTimersByTime(600_000)
-      usage.waitEnded('a', 'answered')
-      vi.advanceTimersByTime(10_000)
-      expect(since()).toEqual([PRESENT])
-    })
-  })
-
-  it('a notice shown keeps nothing: each counts, however many are open and with no dial', () => {
-    const { usage, added } = rig()
-    for (let i = 0; i < 25; i++) usage.noticeShown(true)
-    expect(added).toEqual(Array.from({ length: 25 }, () => 'dial_notice_present'))
-    expect(vi.getTimerCount()).toBe(0)
-  })
-
   it('an unplug ends a notice\'s wait uncounted, and so does a stop', () => {
     const { usage, prefixed } = rig()
     usage.attached(true)
@@ -1748,16 +1697,14 @@ describe('a waiting card: what it became', () => {
     tapped: ['maybe', 'maybe'],
     sixth: ['maybe', 'none'],
     full: ['maybe', 'none'],
-    gone: ['maybe', 'none'],
-    detached: ['maybe', 'none'],
     expired: ['maybe', 'none'],
     cleared: ['maybe', 'none'],
     // Its own Voice, that reached.
     replied: ['answered_under_30s', 'answered_under_30s'],
-    // The person's words, which may answer another of its agent's asks.
-    spoken: ['maybe', 'maybe'],
-    said: ['maybe', 'maybe'],
-    // No waiting card has these; Clarify's is Claude Code's alone.
+    // No waiting card has these: its agent's leaving keeps it, and the dial's words mark it prompted (2026-12-07).
+    // Clarify's is Claude Code's alone.
+    gone: ['maybe', 'none'],
+    said: ['maybe', 'none'],
     prompted: ['maybe', 'none'],
     turned: ['maybe', 'none'],
     replaced: ['maybe', 'none'],
@@ -1772,11 +1719,9 @@ describe('a waiting card: what it became', () => {
     sixth: ['unknown', 'unknown'],
     full: ['unknown', 'unknown'],
     gone: ['unknown', 'unknown'],
-    detached: ['unknown', 'unknown'],
     expired: ['unknown', 'unknown'],
     cleared: ['unknown', 'unknown'],
     replied: ['answered_under_30s', 'answered_under_30s'],
-    spoken: ['unknown', 'unknown'],
     said: ['unknown', 'unknown'],
     prompted: ['unknown', 'unknown'],
     turned: ['unknown', 'unknown'],
@@ -1803,9 +1748,9 @@ describe('a waiting card: what it became', () => {
     })
 
     it.each(['claude', 'codex'] as const)('claude and codex: nothing without a prompt can be answered: %s', (agent) => {
-      const outcomes = (['done', 'prompted', 'sixth', 'full', 'replaced', 'tapped', 'gone', 'detached', 'expired'] as const)
+      const outcomes = (['done', 'prompted', 'sixth', 'full', 'replaced', 'tapped', 'gone', 'expired'] as const)
         .flatMap((end) => TIMES.map(([ms]) => waitingOutcome(agent, end, false, ms)))
-      expect(outcomes).toHaveLength(9 * TIMES.length)
+      expect(outcomes).toHaveLength(8 * TIMES.length)
       expect(outcomes.filter((outcome) => outcome.startsWith('answered_'))).toEqual([])
     })
 

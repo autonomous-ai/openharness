@@ -55,16 +55,15 @@ export interface DialUsage {
   hooked(agentId: string, agent: HookedAgent): void
   /** [notice]: the wait is a notice's, which words queued behind its agent's turn answer too. */
   waitOpened(key: string, agentId: string, notice?: boolean): void
+  /** That open wait is another agent's from now: a card found under another agent's id, as its agent left and its session
+   *  came back, is answered by a tap on that agent, or by words to it. */
+  waitMoved(key: string, agentId: string): void
   answeredOnDial(key: string): void
   tapped(agentId: string): void
   waitEnded(key: string, end: 'answered' | 'gone'): void
   /** Each notice the devices answer (cable/notices.ts `count`): `agent` is a notice naming no engine, counted `other`.
    *  One answered `not needed` is no use: the log's tally has it alone, as the backend's list of answers does not. */
   noticed(engine: 'claude' | 'codex' | 'agent', result: NoticeResult, kind: NoticeKind): void
-  /** A notice was shown now. [present]: held quiet, as the person was with that agent. */
-  noticeShown(present: boolean): void
-  /** A notice held quiet was asked at its turn's end, the person gone (cable/notices.ts `rouse`). */
-  noticeRoused(): void
   /** A waiting card was shown, and what one became (waitingOutcome). Neither asks for a dial attached: its agent may close
    *  it after an unplug. */
   waitingShown(agent: DialWaitingAgent): void
@@ -94,8 +93,6 @@ type VoiceOutcome = typeof DIAL_VOICE_OUTCOMES[number]
 /** What a waiting card became (docs/plans/2026-12-01-waiting-answered-counts-design.md, "Outcomes"; `clarified`, D3 of
  *  docs/plans/2026-12-02-notice-long-design.md). */
 export type WaitingOutcome = `answered_${DialWaitingTime}` | 'unprompted' | 'maybe' | 'none' | 'unknown' | 'clarified'
-/** The ends that are the person's own act, who may have answered another of that agent's asks. */
-const PERSONS: ReadonlySet<NoticeEnd> = new Set(['tapped', 'spoken', 'said'] as const)
 
 const DAY_MS = 86_400_000
 // The spec's measures: delivered is a turn within 10 s, the wrong-agent proxies are 30 s and 10 s.
@@ -138,17 +135,18 @@ export function waitingAgent({ host, keys, who }: Pick<NoticeCaller, 'host' | 'k
 }
 
 /** What a waiting card became, [ms] after it was shown. Where the devices hear the person's prompt, an agent's close with
- *  none is no answer, and a card gone with none was answered by nobody; a tap and the dial's plain words are the person's,
- *  who may have answered. In a Harness pane, or with no engine named, the close is the agent's word alone, and any other end
- *  cannot be told. A Voice on the card that reached its agent is its answer, whatever was heard. Clarify asks its agent the
- *  question again, which is no answer, whoever prompted it: of the kinds it can end, a name of its own. */
+ *  none is no answer, and a card gone with none was answered by nobody; a tap is the person's, who may have answered (the
+ *  dial's plain words close no waiting card: they mark it prompted, 2026-12-07). In a Harness pane, or with no engine
+ *  named, the close is the agent's word alone, and any other end cannot be told. A Voice on the card that reached its agent
+ *  is its answer, whatever was heard. Clarify asks its agent the question again, which is no answer, whoever prompted it:
+ *  of the kinds it can end, a name of its own. */
 export function waitingOutcome(agent: DialWaitingAgent, end: NoticeEnd, prompted: boolean, ms: number): WaitingOutcome {
   if (end === 'clarified' && (DIAL_WAITING_CLARIFIED as readonly string[]).includes(agent)) return 'clarified'
   const heard = (DIAL_WAITING_HEARD as readonly string[]).includes(agent)
   if (end === 'replied' || (end === 'done' && (prompted || !heard))) return `answered_${bucket(ms, WAITING_EDGES, DIAL_WAITING_TIMES)}`
   if (end === 'done') return 'unprompted'
   if (!heard) return 'unknown'
-  return prompted || PERSONS.has(end) ? 'maybe' : 'none'
+  return prompted || end === 'tapped' ? 'maybe' : 'none'
 }
 
 /** A clock set back gives a time below 0, which lands under the first edge. */
@@ -519,6 +517,11 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       waits.set(key, { agentId, at: now(), onDial: false, away: deps.away(agentId), notice })
     },
 
+    waitMoved(key, agentId) {
+      const wait = waits.get(key)
+      if (wait) wait.agentId = agentId
+    },
+
     answeredOnDial(key) {
       const wait = waits.get(key)
       if (wait) wait.onDial = true
@@ -561,14 +564,6 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       add(`dial_notice_${e}_installation_days`)
       add(`dial_notice_${result === 'no dial' ? 'no_dial' : result}`)
       add(`dial_notice_${kind}`)
-    },
-
-    noticeShown(present) {
-      if (present) add('dial_notice_present')
-    },
-
-    noticeRoused() {
-      add('dial_notice_present_roused')
     },
 
     waitingShown(agent) {

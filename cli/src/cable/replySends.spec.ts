@@ -40,11 +40,9 @@ function rig(rules = OFF, restored: StoredNotice[] = []) {
   const keys: Record<string, string[]> = { a: ['claude:S1'], b: ['codex:T1'], h: ['claude:H1'], n: [] }
   const notices = new Notices({
     connected: () => true,
-    needs: () => true,
     resolve: ({ sessionId }) => ({ agentId: sessionId!, keys: keys[sessionId!], host: sessionId === 'h' ? 'harness' : 'ghostty' }),
     held: () => false,
     clarifying: () => false,
-    present: () => false,
     ask: () => {},
     close: () => {},
     uuid: () => `${String(++state.uuids).padStart(8, '0')}-1111-4111-8111-111111111111`,
@@ -61,6 +59,7 @@ function rig(rules = OFF, restored: StoredNotice[] = []) {
       ends.push([agentId, id, end])
       if (state.endThrows) throw new Error('the end')
     },
+    moved: () => {},
   })
   /** What a press asked of the desk, every call by its name, in order. */
   const asked: string[] = []
@@ -395,9 +394,10 @@ describe('a Voice that answers a card', () => {
       expect(cards()).toEqual([next])
     })
 
+    // A plain card: its agent's leaving keeps a waiting one (Ken, 2026-12-07).
     it('while they were on their way: it has its own end, and no second one', async () => {
       const { sends, ring, pin, notices, ends, answer } = rig()
-      const id = ring()
+      const id = ring('a', 'Merge it?')
       const voice = sends.voice(pin(id), 'Yes')
       notices.ended('a')
       answer({ ok: true })
@@ -802,7 +802,7 @@ describe('a Clarify on a card', () => {
         const all = rig(ON)
         await clarified(all, all.ring())
         all.state.clock += MIN
-        expect(all.again('a', ASK_2)).toMatchObject({ result: 'shown', card: { rang: true } })
+        expect(all.again('a', ASK_2)).toMatchObject({ result: 'shown', card: { kind: 'waiting' } })
         expect(others(all, NOTICE_HOUR_MAX - 1)).toEqual([...shown(NOTICE_HOUR_MAX - 2), 'limited'])
         // Each is counted from its own time.
         all.state.clock = NOW + MIN + NOTICE_HOUR_MS
