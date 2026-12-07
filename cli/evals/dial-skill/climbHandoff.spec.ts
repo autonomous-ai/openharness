@@ -190,6 +190,18 @@ describe("the proposer's handoff", () => {
     ].join('\n'))
   })
 
+  it('reads the reasons in the row when the climb stopped before it scrubbed them', () => {
+    scenario('tr-a')
+    const explanation = { line_ok: 'UNSCRUBBED line', ask_ok: 'UNSCRUBBED ask' }
+    append(join(flow, BEST), 'results.jsonl', {
+      prompt_id: 'tr-a.claude.crowd', rep: 0, status: 'ok', tags: [], meta: { scenario: 'tr-a', rubric_sha: RUBRIC_SHA }, grade: { score: 1 }, harm: null, explanation,
+    })
+
+    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: ['tr-a.claude'], scenarios: loadScenarios(join(root, 'scenarios')) })
+
+    expect(out).toContain(block('JUDGE', 'line_ok: UNSCRUBBED line\nask_ok: UNSCRUBBED ask'))
+  })
+
   it('says no trace when a row has none', () => {
     scenario('tr-a')
     run(join(flow, BEST), 'tr-a', 0, 1)
