@@ -4,7 +4,7 @@
  * where the pane is read, before the core shapes the question (spec Decision 6). The core answers by those words and
  * keys the row by its number, so an answer goes in by keystroke, never by typing the masked words.
  */
-import type { PaneView } from '../engines/facets/screen.js'
+import type { PaneView, QuestionRow } from '../engines/facets/screen.js'
 import { maskSecrets } from './secretMask.js'
 import { maskCut } from './secretMaskCut.js'
 
@@ -16,6 +16,21 @@ function norm(value: string): string {
   return value.toLowerCase().replace(/\s+/g, ' ').replace(/[.…]+$/, '').trim()
 }
 
+/** The dial keeps a label to this many bytes, and an answer by label is matched by its start (spec Decision 8). */
+const DIAL_LABEL_BYTES = 80
+const dialCut = (label: string) => Buffer.from(label).subarray(0, DIAL_LABEL_BYTES).toString()
+
+/**
+ * Whether the core could take an answer meant for one label as the other's (lib/questionController.ts `matchRow`): the
+ * same words up to the dial's cut, or one the start of the other. Both are read by `norm`.
+ */
+function alike(a: string, b: string): boolean {
+  return a.startsWith(b) || b.startsWith(a) || dialCut(a) === dialCut(b)
+}
+
+/** The number a row is shown under: its own, or for a row the pane walks to, which shows none, its place from 1. */
+const rowPlace = (row: QuestionRow) => (row.walk ? String(Number(row.number) + 1) : row.number)
+
 /**
  * A permission's title as Claude Code's reading cuts it (engines/kit/questionPane.ts `clipTitle`): 159 characters and
  * `…`. Its last run may be part of a key no shape matches any more.
@@ -25,8 +40,8 @@ const TITLE_CUT = 160
 /**
  * [view] with its question and every label masked; `dialog` stays as painted, since an approval's id and the pair's
  * floor rest on it (spec Decision 8). The core takes the first row an answer's words match, so options that read alike
- * once masked, but not before, gain their place (`(2) Use [secret]`), or the second would select the first. The place
- * goes first: the dial keeps a label to 80 bytes and answers by its start. A question that masked a key gains [tab],
+ * once masked, but not before, gain their row's number (`(2) Use [secret]`), or the second would select the first. The
+ * number goes first: the dial keeps a label to 80 bytes and answers by its start. A question that masked a key gains [tab],
  * its place among its dialog's questions: the core keys an answer to a question by its words, and the reading sees one
  * question at a time, so two masked alike would read as one.
  */
@@ -42,7 +57,7 @@ export function maskPaneView(view: PaneView, tab: number | null = null): PaneVie
     question: question.count > 0 && tab !== null ? `(${tab}) ${question.text}` : question.text,
     rows: view.rows.map((row, i) => ({
       ...row,
-      label: read.some((other, j) => other === read[i] && raw[j] !== raw[i]) ? `(${i + 1}) ${masked[i]}` : masked[i],
+      label: read.some((other, j) => alike(other, read[i]) && !alike(raw[j], raw[i])) ? `(${rowPlace(row)}) ${masked[i]}` : masked[i],
     })),
     typeRow: view.typeRow && { ...view.typeRow, label: maskSecrets(view.typeRow.label).text },
   }
