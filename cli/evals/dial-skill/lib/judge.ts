@@ -50,7 +50,7 @@ export function claudeJudge(cfg: { claudeBin: string; env: NodeJS.ProcessEnv; ti
       ?? [input.line !== undefined ? block('LINE', input.line) : block('ANSWER', input.answer ?? '')]
     const prompt = [block('EXPECTED ASK', input.ask), ...read].join('\n\n')
     const args = ['-p', prompt, '--model', cfg.model ?? JUDGE_MODEL, '--effort', JUDGE_EFFORT, '--system-prompt', (cfg.rubrics ?? RUBRICS)[rubric], '--tools', '',
-      '--json-schema', SCHEMA, '--output-format', 'json', '--no-session-persistence', '--setting-sources', 'project']
+      '--strict-mcp-config', '--json-schema', SCHEMA, '--output-format', 'json', '--no-session-persistence', '--setting-sources', 'project']
     // An empty cwd, so no project's CLAUDE.md, settings or files reach the judge. Runs may go on beside it: its name says
     // nothing of what it is for.
     const cwd = mkdtempSync(join(tmpdir(), 'work-'))
