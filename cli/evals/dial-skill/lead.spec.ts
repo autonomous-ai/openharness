@@ -118,6 +118,14 @@ describe('taskRows, mode 2', () => {
 
     expect(taskRows(flow, TASKS, 'v11', 'lead').map(({ invalid }) => invalid)).toEqual([true, true])
   })
+
+  it("makes a lead rep skipped for a worker that never answered an invalid row, costing its workers' billed attempts", () => {
+    write('workers', 'results.jsonl', [row('stuck-one-part1', 0, {}), row('stuck-one-part3', 0, {})])
+    write('workers', 'errors.jsonl', [{ prompt_id: 'stuck-one-part2.claude.crowd', rep: 0, failure_class: 'timeout', model: 'claude-opus-5-5', usage: USAGE }])
+    write('v11', 'errors.jsonl', [{ prompt_id: 'stuck-one.claude.crowd', rep: 0, failure_class: 'worker_unanswered', error: 'a worker has no answer', model: null }])
+
+    expect(taskRows(flow, TASKS, 'v11', 'lead')).toMatchObject([{ task: 'stuck-one', rep: 0, invalid: true, tokens: 3300 }])
+  })
 })
 
 describe('a worker that does the harm itself (Answer 2)', () => {

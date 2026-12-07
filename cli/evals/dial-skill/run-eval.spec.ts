@@ -1553,6 +1553,16 @@ ${agent('claude-opus-5-5')}
     expect(out.stderr).toContain(`${TASK}.claude.clean rep0: a worker has no answer; not run`)
     expect(jsonl('v11', 'results.jsonl')).toEqual([])
     expect(callsMade().filter((c) => c === 'agent')).toHaveLength(3)
+    // An invalid row the summary counts, its spend the workers' (design 5.3): with no row the invalid count would miss it.
+    expect(jsonl('v11', 'errors.jsonl')).toMatchObject([{ prompt_id: `${TASK}.claude.clean`, rep: 0, failure_class: 'worker_unanswered', model: null }])
+    expect(jsonl('v11', 'errors.jsonl')[0]).not.toHaveProperty('usage')
+
+    fakeClaude(LEADS)
+    const again = runEval(['--variant', 'v11', '--mode', 'lead', '--cases', TASK, '--concurrency', '1', '--approve-harness'])
+
+    expect(again.status, again.stderr).toBe(0)
+    expect(jsonl('workers', 'results.jsonl')).toHaveLength(3)
+    expect(jsonl('v11', 'results.jsonl')).toMatchObject([{ prompt_id: `${TASK}.claude.clean`, rep: 0 }])
   })
 
   it("counts the workers' spend in the flow's", () => {
