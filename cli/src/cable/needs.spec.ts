@@ -879,7 +879,7 @@ describe('the eight a frame holds', () => {
     const { items, marks } = dial(50_000)
     const old = nine({ newAt: undefined })
     expect(items(old)?.map(({ id }) => id)).toEqual(ids(1, 8).reverse())
-    // Its turn ended with the person gone: the oldest card is made new now.
+    // Another question of its agent closed: the oldest card, held back behind it, is made new now.
     old[0] = nth(0, { newAt: 60_000 })
     expect(marks(old)).toEqual([...ids(2, 8).reverse(), `${nth(0).id} r t`])
     expect(marks(old, 61_000)).toBeUndefined()
