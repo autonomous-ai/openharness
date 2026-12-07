@@ -19509,8 +19509,8 @@ describe('Orca\'s ring follows Orca\'s tabs (docs/plans/2026-11-16-dial-orca-foc
     expect(await ring()).toEqual([agent(3), agent(2), agent(1)])
   })
 
-  it('the same members ask for nothing: a turn, a prompt, a state change', async () => {
-    const { port, fake } = await dialWith(2)
+  it('the same members ask for nothing within 30 s of the last read: a turn, a prompt, a state change', async () => {
+    const { port, fake } = await dialWith(2, { now: () => 0 })
     await land(fake, [H(1), H(2)])
     port.observed(hook(1, { event: 'turn-start' }))
     port.observed(hook(1, { event: 'needs-input' }))
@@ -20792,6 +20792,19 @@ describe('Orca\'s chats on the dial (docs/plans/2026-11-23-dial-orca-chats-desig
     dialFollows()
     port.observed(inChat(3, 'turn-start'))
     await eventually(() => expect(logs.filter((line) => line.startsWith('[device] prompt'))).toEqual(['[device] prompt · moved']))
+  })
+
+  // 2026-12-07: a prompt moves the dial only in the worktree on Orca's screen, a chat's as a terminal's.
+  it('a prompt in a listed chat of another worktree leaves the dial', async () => {
+    const { port, listener } = await scoped()
+    listener.orcaFront([], ON_WT8)
+    await settled()
+    port.observed(inChat(3))
+    await settled()
+    dialFollows()
+    port.observed(inChat(3, 'turn-start'))
+    await eventually(() => expect(logs.filter((line) => line.startsWith('[device] prompt'))).toEqual(['[device] prompt · skipped · not on screen']))
+    expect(calls('followLocal')).toEqual([])
   })
 
   describe('the first prompt of a chat Orca\'s list does not name yet', () => {
