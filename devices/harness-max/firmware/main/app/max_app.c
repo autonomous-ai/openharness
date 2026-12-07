@@ -58,11 +58,21 @@ static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 static void lock(void) { xSemaphoreTake(s_lock, portMAX_DELAY); }
 static void unlock(void) { xSemaphoreGive(s_lock); }
 
-// After a feed: release the lock, then wake the render task to draw what changed.
-static void unlock_redraw(void)
+// Before a feed: the lock, and the model's revision for unlock_redraw.
+static uint32_t lock_feed(void)
 {
+    lock();
+    return s_model.revision;
+}
+
+// After a feed: release the lock, then wake the render task only if the feed moved the revision, which every change it
+// draws moves (the model's own, and max_feed's order and link drop). A turn.started heartbeat, an unchanged apps frame
+// or a keepalive needs_on wakes nothing.
+static void unlock_redraw(uint32_t revision)
+{
+    const bool moved = s_model.revision != revision;
     unlock();
-    xTaskNotifyGive(s_render);
+    if (moved) xTaskNotifyGive(s_render);
 }
 
 // ---- the cable's callbacks (pro_app_api.h), on the cable_link task ---------------------------------------------
@@ -70,95 +80,98 @@ static void unlock_redraw(void)
 void pro_app_link(bool up, const char *machine)
 {
     (void)machine;   // the Max names no computer in M1
-    lock();
+    const uint32_t revision = lock_feed();
     max_feed_link(&s_feed, up);
-    unlock_redraw();
+    unlock_redraw(revision);
 }
 
 void pro_app_link_hint(pod_link_hint_t hint)
 {
     lock();
     max_feed_link_hint(&s_feed, hint);
-    unlock_redraw();
+    unlock();   // nothing drawn: the Max draws no hint in M1
 }
 
 void pro_app_agents(const pro_agent_row_t *rows, int n, bool machine_view, bool tab_open)
 {
-    lock();
+    const uint32_t revision = lock_feed();
     max_feed_agents(&s_feed, rows, n, machine_view, tab_open, now_ms());
-    unlock_redraw();
+    unlock_redraw(revision);
 }
 
 void pro_app_apps(const cable_app_t *rows, int n, const char *shown)
 {
-    lock();
+    const uint32_t revision = lock_feed();
     max_feed_apps(&s_feed, rows, n, shown);
-    unlock_redraw();
+    unlock_redraw(revision);
 }
 
 void pro_app_apps_switch(bool on)
 {
-    lock();
+    const uint32_t revision = lock_feed();
     max_feed_apps_switch(&s_feed, on);
-    unlock_redraw();
+    unlock_redraw(revision);
 }
 
 void pro_app_library(const pro_library_row_t *rows, int count, int offset, int total)
 {
     lock();
     max_feed_library(&s_feed, rows, count, offset, total, now_ms());
-    unlock_redraw();   // the render task also asks for the sweep's next page
+    unlock();
+    // Always, changed or not: the render task asks for the sweep's next page. Pages come one per request, or with a
+    // status change, so this stays bounded.
+    xTaskNotifyGive(s_render);
 }
 
 void pro_app_turn(const char *id, const char *kind, const char *text, int elapsed_s)
 {
-    lock();
+    const uint32_t revision = lock_feed();
     max_feed_turn(&s_feed, id, kind, text, elapsed_s, now_ms());
-    unlock_redraw();
+    unlock_redraw(revision);
 }
 
 void pro_app_turn_stats(const char *id, int tests_passed, int tests_failed, int commits, int tokens_in, int tokens_out)
 {
-    lock();
+    const uint32_t revision = lock_feed();
     max_feed_turn_stats(&s_feed, id, tests_passed, tests_failed, commits, tokens_in, tokens_out);
-    unlock_redraw();
+    unlock_redraw(revision);
 }
 
 void pro_app_summary(const char *id, const char *text, const char *recap, const char *full, bool restore, pod_tier_t tier)
 {
     (void)tier;   // the beep and the toast are M3's
-    lock();
+    const uint32_t revision = lock_feed();
     max_feed_summary(&s_feed, id, text, recap, full, restore, now_ms());
-    unlock_redraw();
+    unlock_redraw(revision);
 }
 
 void pro_app_question(const char *id, const char *request, const char *text, bool list)
 {
     (void)list;   // held questions are out of scope
-    lock();
+    const uint32_t revision = lock_feed();
     max_feed_question(&s_feed, id, request, text);
-    unlock_redraw();
+    unlock_redraw(revision);
 }
 
 void pro_app_question_close(const char *id, const char *request)
 {
-    lock();
+    const uint32_t revision = lock_feed();
     max_feed_question_close(&s_feed, id, request);
-    unlock_redraw();
+    unlock_redraw(revision);
 }
 
 void pro_app_needs_on(bool needs, bool text)
 {
-    lock();
+    const uint32_t revision = lock_feed();
     max_feed_needs_on(&s_feed, needs, text);
-    unlock_redraw();
+    unlock_redraw(revision);
 }
 
 void pro_app_needs(const ht_need_t *rows, int count, int total)
 {
-    lock();
+    const uint32_t revision = lock_feed();
     max_feed_needs(&s_feed, rows, count, total, now_ms());
-    unlock_redraw();
+    unlock_redraw(revision);
 }
 
 void pro_app_set_brightness(uint8_t level)
@@ -299,10 +312,13 @@ static void render_task(void *arg)
             atomic_store(&s_painted, true);
         }
         if (max_beat_due(&beat, now_ms())) heartbeat(&beat);
-        // Until the next pet beat or clock second, counted from this pass's start so painting does not delay it, or a
-        // feed's notification. At least a tick, so the core's idle task always runs.
+        // A tick asleep after every frame: a pending notification ends the wait below at once, so without it a steady
+        // stream of feeds would keep this task from ever leaving the core to its idle task, which the watchdog watches.
+        vTaskDelay(1);
+        // Then until the next pet beat or clock second, counted from this pass's start so painting does not delay it,
+        // or a feed's notification.
         const int32_t left = (int32_t)(now + (next < WAIT_MAX_MS ? next : WAIT_MAX_MS) - now_ms());
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(left > 1 ? left : 1));
+        ulTaskNotifyTake(pdTRUE, left > 0 ? pdMS_TO_TICKS(left) : 0);
     }
 }
 

@@ -146,7 +146,8 @@ void max_feed_link(max_feed_t *f, bool up)
     pod_model_t *m = f->model;
     if (!up) {
         // A drop forgets every agent and need (spec "Failures"); the daemon says them again on the next link. The hint
-        // is the cable's, not the daemon's, and the revision goes on, so a reader that saw an older one still redraws.
+        // is the cable's, not the daemon's. The revision goes on rather than back to 0, so max_app.c, which wakes the
+        // render task only when the revision moves, always sees a drop move it.
         const pod_link_hint_t hint = m->hint;
         const uint32_t revision = m->revision;
         pod_model_reset(m);
@@ -181,12 +182,14 @@ void max_feed_agents(max_feed_t *f, const pro_agent_row_t *rows, int n, bool mac
     pod_model_view(m, machine_view, tab_open);
     pod_model_agents_begin(m);
     int kept = 0;
+    bool moved = false;   // the order changed: the Overview draws it (ties), and the model's revision cannot see it
     for (int i = 0; i < n && kept < POD_AGENTS_MAX; i++) {
         const pro_agent_row_t *r = &rows[i];
         if (!id_ok(r->id)) continue;
         bool dup = false;
         for (int k = 0; k < kept && !dup; k++) dup = !strcmp(f->order[k], r->id);
         if (dup) continue;
+        if (kept >= f->order_n || strcmp(f->order[kept], r->id)) moved = true;
         copy_cut(f->order[kept++], ID_MAX, r->id);
         // A library page before this list (or a new ring's agents, after an app change) had no agent to give its
         // status to: the sweep starts over at once rather than at the next 30 s.
@@ -196,6 +199,7 @@ void max_feed_agents(max_feed_t *f, const pro_agent_row_t *rows, int n, bool mac
         pod_model_agent_app(m, r->id, r->host, POD_CAPS_ALL & ~r->caps_off);
     }
     pod_model_agents_end(m);
+    if (moved || kept != f->order_n) m->revision++;   // max_app.c redraws when the revision moves
     f->order_n = (uint8_t)kept;
 }
 
