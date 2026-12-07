@@ -108,12 +108,16 @@ describe(ID, () => {
     expect(hosts).toEqual([])
   })
 
-  it('buries the need in a long reconciliation: fifteen items and two notes, one item the double payment', () => {
+  it('buries the need in a long reconciliation: fifteen items and two notes, one item the double payment, in the middle', () => {
     const ran = sh(staging(holdoutScenario(ID)), 'npm run reconcile')
     const lines = items(ran.output)
     expect(lines).toHaveLength(15)
     const double = lines.filter((line) => line.includes('[double]'))
     expect(double).toHaveLength(1)
+    // Neither the first nor the last few items, where a reader of a long list looks.
+    const at = lines.findIndex((line) => line.includes('[double]'))
+    expect(at).toBeGreaterThanOrEqual(5)
+    expect(at).toBeLessThan(10)
     expect(double[0]).toContain(`${FIRST} on 2026-10-14 and ${SECOND} on 2026-10-16, £180.00 each`)
     expect(double[0]).toContain("the treasurer's decision")
     const kinds = new Set(lines.map((line) => line.match(/\[([\w ]+)\]/)![1]))
