@@ -159,7 +159,7 @@ cc "${cc_flags[@]}" -o "$out/test_pro_button" "$here/test_pro_button.c"
 cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_board_v3" "$here/test_board_v3.c" "$fw/main/board/board_pro.c"
 "$out/test_board_v3"
 # power_pro.c: the pins it touches (never GPIO1 as an output) and the chargers off through the real I2C adapter.
-cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_power_pins" "$here/test_power_pins.c" \
+cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -I"$fw/main/board" -o "$out/test_power_pins" "$here/test_power_pins.c" \
    "$fw/main/board/power_pro.c" "$fw/main/board/axp2101.c"
 "$out/test_power_pins"
 # c5_hold: the bootloader hook that holds the ESP32-C5 in reset, on recording pad stubs.

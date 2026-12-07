@@ -30,6 +30,7 @@
 #include "sys/last_words.h"
 #include "esp_task_wdt.h"
 #include "board/board.h"
+#include "board/power.h"
 #include "sys/config_store.h"
 #include "sys/fw_update.h"
 
@@ -211,6 +212,8 @@ const esp_app_desc_t *esp_app_get_description(void) { static const esp_app_desc_
 const board_t *board(void) { static const board_t b = { .name = "stub" }; return &b; }
 bool device_mac_str(char *o, size_t n) { snprintf(o, n, "aa"); return true; }
 void last_words_report(void) {}
+static int power_reports;
+void power_report(void) { power_reports++; }
 void last_words_phase(lw_task_t t, const char *p) { (void)t; (void)p; }
 void last_words_rx(uint32_t ms) { (void)ms; }
 esp_err_t esp_task_wdt_add(void *t) { (void)t; return ESP_OK; }
@@ -1121,6 +1124,17 @@ static void fw_confirms_on_welcome(void)
     CHECK(confirm_downs == 1);
     welcome();                          // a new session starts the clock again
     CHECK(confirms == 2);
+    end_session();
+}
+
+// The AXP2101's power line goes out on a new session, once someone is listening; a keepalive welcome does not ask again.
+static void power_reported_on_session_up(void)
+{
+    power_reports = 0;
+    welcome();
+    CHECK(power_reports == 1);
+    welcome();
+    CHECK(power_reports == 1);
     end_session();
 }
 
@@ -2578,6 +2592,7 @@ int main(void)
     fw_keeps_the_session_alive();
     fw_offer_gate();
     fw_confirms_on_welcome();
+    power_reported_on_session_up();
     session_down_aborts_then_new_offer_ok();
     send_shapes();
     app_pick_shapes();
