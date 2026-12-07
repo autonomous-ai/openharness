@@ -1,4 +1,4 @@
-# Partition table for the Harness Pro (16MB flash).
+# Partition table for the Harness Max (16MB flash).
 # Dual-OTA: two app slots + otadata, so firmware can be updated over the air.
 # nvs and otadata keep the offsets the board already carries, so a flash that writes only the
 # app slot leaves settings and the Wi-Fi station intact.

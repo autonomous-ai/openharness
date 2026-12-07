@@ -36,7 +36,7 @@ Only the PM builds and flashes. ESP-IDF 5.5.4:
 ```
 . ~/esp/esp-idf-5.5.4/export.sh
 idf.py -B build -DPROJECT_VER=0.0.99-dev build
-idf.py -B build -p <CH343 port> -b 115200 flash monitor
+idf.py -B build -p <CH343 port> flash monitor
 ```
 
 The USB-C is a CH343 on UART0; the console (boot log, panic, heartbeat) is there at 115200. The image must fit
@@ -51,17 +51,17 @@ board: board=harness-max board_hw=esp32-p4-nano-wifi6-db lcd=ota7290b/480x1920 t
 board: coprocessor held in reset (GPIO54 low)
 max: chip=esp32p4 rev=v<maj>.<min> cores=<n> flash=<MB>MB psram=<KB>KB psram_mode=<hex|octal|quad> psram_mhz=<n>
 display: 1920x480 glass up (panel 480x1920, turned by the PPA)
-touch: GT9271 @ 0x14
+touch: GT9271 @ 0x5D
 max: backlight 20
 max: backlight 128
 max: backlight 255
 max: touch x=<gx> y=<gy> panel=<px>,<py>
-max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=<0x14|0x5D|none>
+max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=<0x5D|0x14|none>
 ```
 
 - `turned by the CPU`: the PPA is not running and the CPU turns every strip.
-- `touch: GT9271 @ 0x5D`: the controller is at the other address.
-- `display: touch not found at 0x14 or 0x5D`: no touch; it is retried every 5 s and the screen still shows.
+- `touch: GT9271 @ 0x14`: the controller is at the other address.
+- `display: touch not found at 0x5D or 0x14`: no touch; it is retried every 5 s and the screen still shows.
 - A `touch` line comes with each touch-down. An `alive` line comes every 10 s.
 
 ## Upside down
@@ -83,8 +83,13 @@ over the CH343. `dependencies.lock` comes from this build.
 - Glass: `1920x480 glass up (panel 480x1920, turned by the PPA)` 2626 ms after boot, so the panel comes up through the
   display MCU at 0x45. Right way up (Diego looked): `MAX_TURN_FLIPPED` stays 0.
 - Screen: Diego saw the H tile and "Not connected".
-- Touch: the GT9271 answers at 0x5D, not 0x14. Taps land under the finger (Diego).
+- Touch: the GT9271 answers at 0x5D, not 0x14. Taps land under the finger (Diego). Six or more fingers read as a
+  lift: the GT911 driver drops reports over 5 points.
 - Backlight: `backlight 20`, `128`, `255` logged 1 s apart. Not yet checked by eye.
 - First heartbeat: `raster_max_us=10946 frame_max_us=18695`, one full Not connected frame, under 33 ms. Heap 447 KB
   (low 430), PSRAM 29794 KB free.
 - Heap and PSRAM lows after 10 minutes: not measured yet.
+
+Bench 1 is M0's only bench. The fixes after it (the I2C boot line, the CPU fallback path, the touch retry) have not
+run on the board yet. The board went to the hardware team, who will bring the P4's USB-Serial-JTAG (GPIO24/25) to a
+USB port; M1 (the cable to the daemon) waits for that board.

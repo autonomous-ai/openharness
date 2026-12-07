@@ -861,7 +861,7 @@ Each flash needs the PM's go.
    - The GPIO54 step: with a meter, measure the board's current with the hold, and without it (the PM's local,
      uncommitted build with the hold removed). A blank screen with PSRAM errors means v4's PSRAM pair is wrong; it is
      fixed in `sdkconfig.defaults` within M0.
-3. **Done-when 2 (panel).** `max_display: 1920x480 glass up (panel 480x1920, turned by the PPA)`. `CPU` means the
+3. **Done-when 2 (panel).** `display: 1920x480 glass up (panel 480x1920, turned by the PPA)`. `CPU` means the
    fallback runs: record it and its frame time. Diego sees, on black, the Harness tile (a dark rounded square with a
    thin grey border and a lavender "H") and `Not connected` in soft grey, centred as one row, the right way up and not mirrored. If it is upside down, commit `MAX_TURN_FLIPPED 1` (one
    line) and repeat from item 1.
