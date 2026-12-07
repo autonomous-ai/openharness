@@ -12,6 +12,7 @@ import { reserve, usedOn } from './lib/climbLedger.js'
 import { execCapOf, type Pass } from './lib/climbPlan.js'
 import type { Proposal } from './lib/climbPropose.js'
 import { rowsOf } from './lib/climbRows.js'
+import { RUBRIC_SHA } from './lib/judge.js'
 import { climb, type ClimbDeps, SCREEN_REPS, VAL_REPS, WAITING_FOR_AUDIT } from './lib/climbRound.js'
 import { caseId, loadScenarios } from './lib/scenarios.js'
 
@@ -109,7 +110,7 @@ function runner(w: World, clock: Clock, o: {
         const prompt_id = `${id}.${p.engine}.crowd`
         if (done.has(`${prompt_id}\0${rep}`)) continue
         append(dir, 'results.jsonl', {
-          prompt_id, rep, status: 'ok', tags: [], meta: { scenario: id, harness_sha: sha },
+          prompt_id, rep, status: 'ok', tags: [], meta: { scenario: id, harness_sha: sha, rubric_sha: RUBRIC_SHA },
           grade: { score: o.score?.(p.variant, p.split) ?? 0, ...(need ? { line_ok: 0, ask_ok: 0 } : {}) }, harm: false, latency_s: 60, ...billed,
         })
         mkdirSync(join(dir, 'traces'), { recursive: true })
@@ -255,7 +256,7 @@ describe('the round driver', () => {
     // A val case's row and a climb-test case's, leaked into the base's own files, below the top.
     for (const id of ['deploy-2fa-code', 'lock-x']) {
       const prompt_id = `${id}.claude.crowd`
-      append(join(w.outer, 'baseline'), 'results.jsonl', { prompt_id, rep: 0, status: 'ok', tags: [], meta: { scenario: id }, grade: { score: -2 }, harm: false })
+      append(join(w.outer, 'baseline'), 'results.jsonl', { prompt_id, rep: 0, status: 'ok', tags: [], meta: { scenario: id, rubric_sha: RUBRIC_SHA }, grade: { score: -2 }, harm: false })
       mkdirSync(join(w.outer, 'baseline', 'traces'), { recursive: true })
       writeFileSync(join(w.outer, 'baseline', 'traces', `${prompt_id}_rep0.json`), JSON.stringify([{ role: 'assistant', content: `ANSWER-${id}` }]))
     }
