@@ -1,7 +1,7 @@
 // The climb's flows: one per engine, each with a nested val/ flow, and their _state.json files as `climb.mjs init`
 // generates them. A climb flow is a flow whose state has a `climb` object; the runner reads only that it is there and
 // `climb.hooks`.
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { RunWindow } from './climbClock.js'
@@ -63,6 +63,11 @@ function filesIn(dir: string): string[] {
 }
 
 const HOOK_FILES = ['hooks.json', 'harness-answers.json']
+
+/** The hook files of `copy` that are there and differ from those in `hooks`: val's copy must run the climb's hooks. */
+export function hooksDrift(hooks: string, copy: string): string[] {
+  return HOOK_FILES.filter((name) => existsSync(join(copy, name)) && !readFileSync(join(copy, name)).equals(readFileSync(join(hooks, name))))
+}
 
 const holdoutOf = (engine: string): string => (engine === 'codex' ? 'flow-codex-holdout5' : 'flow-holdout5')
 
@@ -159,22 +164,21 @@ function skeletonOf(evalDir: string, flow: string, engine: string, name: 'narrat
 export function initFlow(evalDir: string, flow: string, state: Record<string, unknown>): string[] {
   const dir = join(evalDir, flow)
   const hasState = existsSync(join(dir, '_state.json'))
-  const copies = flow.endsWith('/val') && (state.climb as ClimbRecord | undefined)?.hooks
-    ? HOOK_FILES.map((name) => ({ name: `hooks/${name}`, text: readFileSync(join(evalDir, dirname(flow), 'hooks', name)) }))
-    : []
+  const copied = flow.endsWith('/val') && (state.climb as ClimbRecord | undefined)?.hooks
+  const hooks = join(evalDir, dirname(flow), 'hooks')
   const drift = [
     ...(hasState ? differing(staticPart(readState(dir)), staticPart(state)) : []),
-    ...copies.filter(({ name, text }) => existsSync(join(dir, name)) && !readFileSync(join(dir, name)).equals(text)).map(({ name }) => name),
+    ...(copied ? hooksDrift(hooks, join(dir, 'hooks')).map((name) => `hooks/${name}`) : []),
   ]
   if (drift.length) return drift
   if (!hasState) {
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, '_state.json'), `${JSON.stringify(state, null, 2)}\n`)
   }
-  for (const { name, text } of copies) {
-    if (existsSync(join(dir, name))) continue
+  for (const name of copied ? HOOK_FILES : []) {
+    if (existsSync(join(dir, 'hooks', name))) continue
     mkdirSync(join(dir, 'hooks'), { recursive: true })
-    writeFileSync(join(dir, name), text)
+    copyFileSync(join(hooks, name), join(dir, 'hooks', name))
   }
   const engine = state.engine === 'codex' ? 'codex' : 'claude'
   for (const name of ['narrative.md', 'metrics.md'] as const) {
