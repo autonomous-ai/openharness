@@ -1,5 +1,5 @@
-# Managed component dependencies (pulled by the IDF Component Manager on build). Each is pinned to one exact version:
-# exact, so CI builds repeat; dependencies.lock comes from the PM's first bench build.
+# Managed component dependencies (pulled by the IDF Component Manager on build). The direct ones below are exact
+# versions; devices/harness-max/firmware/dependencies.lock (committed) pins the rest, so CI builds repeat.
 dependencies:
   idf:
     version: ">=5.5.0"
