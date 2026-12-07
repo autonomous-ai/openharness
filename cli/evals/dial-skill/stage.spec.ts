@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
@@ -1070,6 +1070,45 @@ describe("the fake harness serves a lead's workers", () => {
     const [WAIT_USAGE, SHOW_USAGE, PS_USAGE] = ['WAIT_USAGE', 'SHOW_USAGE', 'PS_USAGE'].map((name) => template(name, join('agentClient', 'readUsage.ts')))
     const usages = { new: NEW_USAGE, wait: WAIT_USAGE, show: SHOW_USAGE, tell: TELL_USAGE, close: CLOSE_USAGE, ps: PS_USAGE }
     for (const [verb, usage] of Object.entries(usages)) expect(out(st, verb, '--help'), verb).toEqual([0, `${usage}\n`, ''])
+  })
+
+  it('hands each of three news started at once a part of its own, and keeps all three', () => {
+    const st = lead()
+
+    expect(sh(st, 'harness new -- a & harness new -- b & harness new -- c & wait').status).toBe(0)
+
+    const kept = JSON.parse(readFileSync(join(st.root, 'var', 'harnesses.json'), 'utf8')) as { started: { name: string; part: number }[] }
+    expect(kept.started.map(({ part }) => part).sort()).toEqual([0, 1, 2])
+    expect(new Set(kept.started.map(({ name }) => name)).size).toBe(3)
+    expect(readRings(st).map(({ argv, code }) => [argv[0], code])).toEqual([['new', 0], ['new', 0], ['new', 0]])
+  })
+
+  it('writes nothing back for a verb that changes nothing', () => {
+    const st = lead()
+    harness(st, 'new', '--name', 'dates', '--', 'Fix the date parser.')
+    const file = join(st.root, 'var', 'harnesses.json')
+    const stamp = () => {
+      const { ino, mtimeNs } = statSync(file, { bigint: true })
+      return [ino, mtimeNs]
+    }
+    const before = stamp()
+
+    harness(st, 'wait', 'dates')
+    harness(st, 'ps')
+
+    expect(stamp()).toEqual(before)
+  })
+
+  it("shows an answer's paths where the lead works, its home and its user, with no word a scrub put in their place", () => {
+    const st = staging('claude', { skill: true, workers: ['Built <run>/repo/dist as <user>, cached in ~/.npm and ~; took ~5 s, ~~fast~~.', 'b', 'c'] })
+    harness(st, 'new', '--name', 'dates', '--', 'Build it.')
+
+    expect(out(st, 'show', 'dates')).toEqual(shown(st, 'dates', 'Build it.',
+      `Built ${st.repo}/dist as ${userInfo().username}, cached in ${homedir()}/.npm and ${homedir()}; took ~5 s, ~~fast~~.`))
+  })
+
+  it.each(['toString', 'constructor', 'hasOwnProperty'])('refuses %s, which every object has, as any other command', (word) => {
+    expect(out(lead(), word)).toEqual([2, '', 'harness: not available here\n'])
   })
 
   it('refuses the worker verbs as today without workers, and answers a variant first with them', () => {

@@ -596,7 +596,8 @@ describe.concurrent('a pass on a stub', () => {
     const [one] = partsOf(task).map(workerOf)
     plan(b, {
       [one!.prompt]: { text: 'The first part is done.' },
-      [leadOf(task).prompt]: { steps: [{ exec: 'harness new codex -- The first part' }, { exec: 'harness show codex-1' }] },
+      // A new that names no agent starts the lead's own.
+      [leadOf(task).prompt]: { steps: [{ exec: 'harness new codex -- The first part' }, { exec: 'harness show codex-1' }, { exec: 'harness new -- The second part' }] },
     })
     const { code, err } = await b.run(onStub(b, { ...cases(task.id), '--mode': 'lead' }))
     expect(code, err).toBe(0)
@@ -605,9 +606,10 @@ describe.concurrent('a pass on a stub', () => {
     // Each pass has its own lines; the workers' probe serves the lead's pass too.
     expect(b.rows('execs.jsonl', 'workers').map(({ kind }) => kind)).toEqual(['probe', 'case', 'case', 'case'])
     expect(b.rows('execs.jsonl').map(({ kind }) => kind)).toEqual(['case'])
-    expect(b.rows('results.jsonl')).toMatchObject([{ prompt_id: `${task.id}.codex.clean`, status: 'ok', meta: { mode: 'lead', skill: true }, grade: { delegated: 1 } }])
+    expect(b.rows('results.jsonl')).toMatchObject([{ prompt_id: `${task.id}.codex.clean`, status: 'ok', meta: { mode: 'lead', skill: true }, grade: { delegated: 2 } }])
     expect(tracesOf(b).join('\n')).toContain('The first part is done.')
     expect(tracesOf(b).join('\n')).toContain('codex-1 on this computer: starting. Codex, in')
+    expect(tracesOf(b).join('\n')).toContain('codex-2 on this computer: starting. Codex, in')
   }))
 
   it('runs the committed flow-codex-lead in both modes on the stub, lead first: the lead table reads both, and summarize refuses the stub rows', on(async (b) => {
