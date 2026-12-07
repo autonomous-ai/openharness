@@ -1,0 +1,41 @@
+// The Harness Max heartbeat (see max_beat.h).
+#include "max_beat.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+
+void max_beat_frame(max_beat_t *b, uint32_t raster_us, uint32_t frame_us)
+{
+    b->frames++;
+    if (raster_us > b->raster_max_us) b->raster_max_us = raster_us;
+    if (frame_us > b->frame_max_us) b->frame_max_us = frame_us;
+}
+
+bool max_beat_due(max_beat_t *b, uint32_t now_ms)
+{
+    if (!b->started) {
+        b->started = true;
+        b->last_ms = now_ms;
+        return false;
+    }
+    // Unsigned elapsed time stays right across the counter's wrap.
+    if (now_ms - b->last_ms < MAX_BEAT_MS) return false;
+    b->last_ms = now_ms;
+    return true;
+}
+
+bool max_beat_line(max_beat_t *b, const max_vitals_t *v, char *out, size_t cap)
+{
+    char touch[12] = "none";   // room for any unsigned in hex, so no compiler sees a cut
+    if (v->touch_addr >= 0) snprintf(touch, sizeof touch, "0x%02X", (unsigned)v->touch_addr);
+    const int n = snprintf(out, cap,
+                           "alive up=%" PRIu32 " frames=%" PRIu32 " raster_max_us=%" PRIu32 " frame_max_us=%" PRIu32
+                           " heap=%" PRIu32 " heap_min=%" PRIu32 " psram=%" PRIu32 " psram_min=%" PRIu32 " touch=%s"
+                           " session=%d seq_gaps=%" PRIu32 " corrupt=%" PRIu32 " discarded=%" PRIu32
+                           " isr_rx=%" PRIu32 " ring_drop=%" PRIu32,
+                           v->up_s, b->frames, b->raster_max_us, b->frame_max_us, v->heap_kb, v->heap_min_kb,
+                           v->psram_kb, v->psram_min_kb, touch, v->session ? 1 : 0, v->seq_gaps, v->corrupt,
+                           v->discarded, v->isr_rx, v->ring_drop);
+    b->raster_max_us = b->frame_max_us = 0;
+    return n >= 0 && (size_t)n < cap;
+}
