@@ -1455,4 +1455,14 @@ half. A best with a Stop text of its own gets it printed on a line of its own, a
 and reaches sessions already running at once. It then shows the verdict with a miss weighted as 2, 4 and 8 needless
 rings. When no candidate beat the shipped text, the read says so.
 
+**The test set.** `flow-climb-test` (Claude Code) and `flow-codex-climb-test` (Codex) hold the climb's test set: 36
+cases written blind, ids `lock-*`, registered as the holdout set `climb-test` in `testing/holdout.ts`. It is locked:
+nobody opens, prints or reads its cases, and nobody runs them before the final check. The climb never sees them: train
+and val come from `flow/` and holdout1-5 by name (`POOL_FLOWS` in `lib/climbSplit.ts`), and `climbGuards.spec.ts`
+fails if a `lock-` id reaches train, val, the proposer's input or the audit sample. The final check runs once per
+engine, after the PM's OK: `climb.mjs stage` copies the best into the test flow; the runner runs the shipped text
+(`--variant baseline`) and the best (`--variant <best>`) on its `test` split at `--reps 4`; then `summarize.ts read`
+reads them. The stager and the runner take a test flow as a climb flow only by a `climb` object in its
+`_state.json`, Claude Code's naming its hooks folder.
+
 The design: [2026-12-07-dial-skill-climb-design.md](../../../docs/plans/2026-12-07-dial-skill-climb-design.md).
