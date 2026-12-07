@@ -1,5 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { collect, gapRun, readResults, runScenario, SETTLE_END_MS, SOURCES, uncaughtProbes, writeResults, type ScenarioRun } from './runner.js'
@@ -337,4 +337,15 @@ it("a sim fault's stderr is written with its machine paths replaced, as the repo
   // A tier B file has no sim faults, and is written with none.
   writeResults(dir, 'claude', { schema: 1, results: [], wrongSends: [], gaps: [] })
   expect('simFaults' in JSON.parse(readFileSync(join(dir, 'results-b-claude.json'), 'utf8'))).toBe(false)
+})
+
+it("a sim fault's stderr loses the account's own home too, which the tier A spec's HOME is not", () => {
+  dir = mkdtempSync(join(tmpdir(), 'dial-eval-results-'))
+  // A sanitizer's frame names the source the sim was built from: this checkout's, under the account's home.
+  const account = userInfo().homedir
+  expect(account).not.toBe(homedir())
+  const fault = { tier: 'a', platform: 'darwin', scenario: 'S1', device: 'pro', step: 'start',
+    stderr: `    #0 0x1 in ui_tabs_draw ${join(account, 'src', 'main', 'ui_tabs.c')}:88` } as const
+  writeResults(dir, 'spec', { schema: 1, results: [], wrongSends: [], gaps: [], simFaults: [fault] })
+  expect(readResults(dir).simFaults).toEqual([{ ...fault, stderr: '    #0 0x1 in ui_tabs_draw <path>' }])
 })
