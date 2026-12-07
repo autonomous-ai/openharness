@@ -106,13 +106,17 @@ static void test_begun(void)
     CHECK(max_talk_tick(&t, &OPEN, 2200) == MAX_TALK_DO_NOTHING);
     CHECK(t.phase == MAX_TALK_LISTENING && t.mic_ms == 2200);
 
-    // A mic that opened before max_talk_begun: the step already listens, and the begun leaves it so.
+    // A step before max_talk_begun may read the last talk's mic and speech (pro_rec_start clears them inside the
+    // begin): it judges nothing, and the first step after the begun does.
     memset(&t, 0, sizeof t);
+    const max_voice_t last = {.open = true, .heard = true};
     CHECK(max_talk_start(&t, &A, false, 3000) == MAX_TALK_DO_BEGIN);
-    CHECK(max_talk_tick(&t, &OPEN, 3010) == MAX_TALK_DO_NOTHING);
-    CHECK(t.phase == MAX_TALK_LISTENING && t.begin_pending);
+    CHECK(max_talk_tick(&t, &last, 3010) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_STARTING && t.begin_pending && !t.heard);
     max_talk_begun(&t, true, 3020);
-    CHECK(t.phase == MAX_TALK_LISTENING && !t.begin_pending && t.mic_ms == 3010);
+    CHECK(t.phase == MAX_TALK_STARTING && !t.begin_pending);
+    CHECK(max_talk_tick(&t, &OPEN, 3030) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_LISTENING && t.mic_ms == 3030 && !t.heard);
 
     // The link lost while the begin was in flight: its begun adds no reason to Not connected.
     memset(&t, 0, sizeof t);

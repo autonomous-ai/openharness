@@ -156,22 +156,27 @@ static void link_lost(void)
 }
 
 // ---- the harness ----------------------------------------------------------------------------------------------------
-static bool HOOK_ON;
+static void (*IN_BEGIN)(void);   // a render step at each of pro_voice_begin's steps
 static int STEPS_SEEN;
+
+static void step_10ms(void)
+{
+    now += 10;
+    step();
+}
 
 // A render step that must leave a begin in flight alone.
 static void step_starting(void)
 {
-    now += 10;
-    step();
+    step_10ms();
     CHECK(T.phase == MAX_TALK_STARTING && REC.cancels == 0);
 }
 
 void pro_voice_test_step(int n)
 {
-    if (!HOOK_ON) return;
+    if (!IN_BEGIN) return;
     STEPS_SEEN |= 1 << n;
-    step_starting();
+    IN_BEGIN();
 }
 
 // The render task's steps, every 100 ms, up to `until`.
@@ -197,7 +202,7 @@ static void fresh(void)
     pro_voice_link_lost();
     memset(&REC, 0, sizeof REC);
     memset(&T, 0, sizeof T);
-    HOOK_ON = false;
+    IN_BEGIN = NULL;
     AFTER_BEGIN = NULL;
     now = 1000;
 }
@@ -215,23 +220,22 @@ static void listen(void)
 
 // ---- the cases ------------------------------------------------------------------------------------------------------
 // 1. A render step at each of the begin's five steps and one between its return and max_talk_begun: Talk stays up,
-// nothing is ended as an orphan, and the step after the mic opened judges the voice the begin opened.
+// nothing is ended as an orphan, and the first step after the begun with the mic open judges the voice it opened.
 static void mic_opens_then_step(void)
 {
     REC.mic_tried = true;
-    now += 10;
-    step();
-    CHECK(T.phase == MAX_TALK_LISTENING && T.begin_pending && REC.cancels == 0);
+    step_starting();
+    CHECK(T.begin_pending);
 }
 
 static void step_mid_begin(void)
 {
     fresh();
-    HOOK_ON = true;
+    IN_BEGIN = step_starting;
     STEPS_SEEN = 0;
     AFTER_BEGIN = step_starting;
     CHECK(page_tap(&A1) == MAX_TALK_DO_BEGIN);
-    HOOK_ON = false;
+    IN_BEGIN = NULL;
     CHECK(STEPS_SEEN == 0x3e);   // steps 1..5
     CHECK(T.phase == MAX_TALK_STARTING && !T.begin_pending && pro_voice_open() && REC.starts == 1);
     CHECK(REC.cancels == 0 && REC.aborts == 0);
@@ -243,11 +247,14 @@ static void step_mid_begin(void)
     step();
     CHECK(T.phase == MAX_TALK_LISTENING && T.mic_ms == now && REC.cancels == 0);
 
-    // A mic that opened before max_talk_begun: the step between already listens, and the begun leaves it so.
+    // A mic that opened before max_talk_begun: the step between waits for the begun, and the next one listens.
     fresh();
     AFTER_BEGIN = mic_opens_then_step;
     CHECK(page_tap(&A1) == MAX_TALK_DO_BEGIN);
-    CHECK(T.phase == MAX_TALK_LISTENING && !T.begin_pending && REC.cancels == 0);
+    CHECK(T.phase == MAX_TALK_STARTING && !T.begin_pending && REC.cancels == 0);
+    now += 100;
+    step();
+    CHECK(T.phase == MAX_TALK_LISTENING && T.mic_ms == now);
 }
 
 // 2. The recorder refuses: back to the page with "Can't talk right now" and the voice closed, also when a step lands
@@ -433,6 +440,51 @@ static void orphan(void)
     CHECK(T.phase == MAX_TALK_IDLE && T.cancels == 0 && T.vfail == 0);
 }
 
+// A talk the person spoke in, sent and answered. The recorder keeps its "mic tried" and "heard" until the next
+// pro_rec_start clears them, and pro_voice_begin opens the next voice before that: the render steps inside the next
+// begin read the last talk's.
+static void spoken_and_answered(void)
+{
+    fresh();
+    listen();
+    REC.heard = true;
+    now += 100;
+    step();
+    CHECK(T.heard);
+    talk_tap(false);
+    result(true, "a1");
+    CHECK(T.phase == MAX_TALK_IDLE && !pro_voice_open() && REC.mic_tried && REC.heard);
+    now += 2000;
+}
+
+// 15. The next talk, in silence: the silence rule holds for it, counted from its own mic.
+static void next_talk_silent(void)
+{
+    spoken_and_answered();
+    sender_done();
+    IN_BEGIN = step_10ms;
+    CHECK(page_tap(&A1) == MAX_TALK_DO_BEGIN);
+    IN_BEGIN = NULL;
+    REC.mic_tried = true;   // the capture task opens the mic
+    const uint32_t mic = now + 100;   // the next step's
+    steps_to(mic + 9900);
+    CHECK(T.phase == MAX_TALK_LISTENING && T.silent == 0);
+    steps_to(mic + 10000);
+    CHECK(T.phase == MAX_TALK_IDLE && T.silent == 1 && REC.cancels == 1 && !pro_voice_open());
+}
+
+// 16. The next talk while the last clip's sender is still finishing: the recorder refuses it, and the page says why.
+static void next_talk_refused(void)
+{
+    spoken_and_answered();
+    CHECK(REC.active);
+    IN_BEGIN = step_10ms;
+    CHECK(page_tap(&A1) == MAX_TALK_DO_BEGIN);
+    IN_BEGIN = NULL;
+    CHECK(T.phase == MAX_TALK_IDLE && !pro_voice_open() && REC.starts == 1 && T.vfail == 1);
+    CHECK(notice_is("Can't talk right now"));
+}
+
 int main(void)
 {
     snprintf(A1.id, sizeof A1.id, "a1");
@@ -452,6 +504,8 @@ int main(void)
     link_lost_listening();
     close_then_late_result();
     orphan();
+    next_talk_silent();
+    next_talk_refused();
     printf("test_max_talk_voice: %d checks passed\n", checks);
     return 0;
 }
