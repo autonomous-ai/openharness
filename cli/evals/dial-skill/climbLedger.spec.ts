@@ -1,11 +1,11 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { holdRunLock, LEDGER_FILE, LOCK_FILE, reserve, settle, usedOn } from './lib/climbLedger.js'
+import { climbFiles, holdRunLock, reserve, settle, usedOn } from './lib/climbLedger.js'
 
 const DAY = '2026-12-07'
 
@@ -121,10 +121,27 @@ release()
     expect(readFileSync(file, 'utf8')).toBe(other)
   })
 
-  it('keeps the ledger and the lock beside the kit, out of git', () => {
-    const kit = import.meta.dirname
-    expect([LEDGER_FILE, LOCK_FILE]).toEqual([join(kit, 'climb-ledger.jsonl'), join(kit, 'climb.lock')])
-    const ignored = spawnSync('git', ['check-ignore', LEDGER_FILE, LOCK_FILE], { cwd: kit, encoding: 'utf8' })
-    expect(ignored.stdout.split('\n').filter(Boolean)).toEqual([LEDGER_FILE, LOCK_FILE])
+  it('keeps the ledger and the lock in one folder of git\'s own, which every checkout of the repo shares', () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'climb-repo-')))
+    dirs.push(dir)
+    const repo = join(dir, 'repo')
+    const git = (cwd: string, ...args: string[]) => {
+      const out = spawnSync('git', ['-c', 'user.name=climb', '-c', 'user.email=climb@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' })
+      expect(out.status, out.stderr).toBe(0)
+    }
+    mkdirSync(join(repo, 'kit'), { recursive: true })
+    git(repo, 'init', '-q')
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'start')
+    git(repo, 'worktree', 'add', '-q', join(dir, 'other'))
+    mkdirSync(join(dir, 'other', 'kit'))
+
+    const files = climbFiles(join(repo, 'kit'))
+
+    const shared = join(repo, '.git', 'dial-climb')
+    expect(files).toEqual({ ledger: join(shared, 'climb-ledger.jsonl'), lock: join(shared, 'climb.lock') })
+    expect(climbFiles(join(dir, 'other', 'kit'))).toEqual(files)
+    // The folder is there to write in, so the first climb or audit of a repo needs nothing made by hand.
+    reserve(files.ledger, { id: 'p1', day: DAY, who: 'audit', claude: 1, codex: 0 })
+    holdRunLock(files.lock)()
   })
 })
