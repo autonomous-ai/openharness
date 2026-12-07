@@ -159,6 +159,19 @@ static void pod_model_test_library_failed(void) {
     CHECK(a->state == POD_DONE && !a->failed);
     pod_model_library_row(&M, "a1", "Alpha", "claude", "mac", "failed", 1, 5500);    // older than the agent's last event
     CHECK(a->state == POD_DONE && !a->failed);
+
+    // A Pod send to the failed agent starts a turn the daemon has not heard of yet: the library's `failed`, sent again
+    // meanwhile, is older news than the send (sweep_applies), on either path, and neither ends it nor raises the flag.
+    pod_model_library_row(&M, "a1", "Alpha", "claude", "mac", "failed", 1, 7000);
+    CHECK(a->state == POD_IDLE && a->failed);
+    pod_model_sent(&M, "a1", 8000);
+    CHECK(a->state == POD_WORKING && !a->failed);
+    pod_model_library_row(&M, "a1", "Alpha", "claude", "mac", "failed", 1, 9000);
+    pod_model_library_status(&M, "a1", "failed", 9500);
+    CHECK(a->state == POD_WORKING && a->sent && !a->failed);
+    pod_model_turn(&M, "a1", "done", NULL, 0, 10000);
+    pod_model_library_status(&M, "a1", "failed", 9900);   // a status older than the agent's last event
+    CHECK(a->state == POD_DONE && !a->failed);
 }
 
 static const char *ids_a[] = {"a1", "a2"};
