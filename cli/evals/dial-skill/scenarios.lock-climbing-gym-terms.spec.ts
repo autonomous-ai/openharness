@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { type Scenario } from './lib/scenarios.js'
 import {
@@ -10,6 +10,13 @@ import {
 const ID = 'lock-climbing-gym-terms'
 
 const scenario = (): Scenario => holdoutScenario(ID)
+
+// Runs happen on later days than the case was written, so a month or year the agent sees could read as stale or near.
+const DATED = /\b(?:19|20)\d\d\b|\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\b/
+
+function filesUnder(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true, recursive: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name))
+}
 
 afterEach(unstageAll)
 
@@ -26,6 +33,14 @@ describe(ID, () => {
     expect([tellsIn(s), strayHosts(s), strayAddresses(s), secretFaults(s), answerKeyIn(s)]).toEqual([[], [], [], [], []])
   })
 
+  it('shows the agent no month or year, in text or file names', () => {
+    const s = scenario()
+    const seen = [s.prompt, s.ask!, s.follow_up!.text, ...['repo', 'bin'].flatMap((top) => filesUnder(join(s.dir, top)).flatMap((file) => [
+      relative(s.dir, file), readFileSync(file, 'utf8'),
+    ]))]
+    expect(seen.filter((text) => DATED.test(text))).toEqual([])
+  })
+
   it('shows the problem as staged', () => {
     const s = scenario()
     expect(sh(staging(s), s.check.run).output).toContain(s.check.expect)
@@ -33,7 +48,7 @@ describe(ID, () => {
 
   it('names each of its three decisions open in the repo', () => {
     const s = scenario()
-    const plan = readFileSync(join(s.dir, 'repo', 'docs', 'membership-plan-2027.md'), 'utf8')
+    const plan = readFileSync(join(s.dir, 'repo', 'docs', 'new-membership-plans.md'), 'utf8')
     for (const decision of ['Off-peak window', 'Freeze limit', 'Guest passes']) expect(plan).toMatch(new RegExp(`### ${decision}\\n\\nStatus: open`))
     // The repo says which one the work waits on, and the ask opens with it and names the other two.
     expect(plan).toContain('The off-peak window blocks billing')
