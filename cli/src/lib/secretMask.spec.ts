@@ -42,6 +42,8 @@ describe('maskSecrets', () => {
     ['a token after a long name and =', 'export OPENAI_ORGANIZATION_PROJECT_SERVICE_ACCOUNT_TOKEN=f0Q3kkEvhAGNupzktPXjTJpQWS2nq31BXCHw5RhI',
       'export OPENAI_ORGANIZATION_PROJECT_SERVICE_ACCOUNT_TOKEN=[secret]'],
     ['a padded token after =', `key=${TOKEN}== then`, 'key=[secret] then'],
+    // One case and digits: a letter beside a digit a third of the time, though its classes change no more than a name's.
+    ['a lowercase token', 'token c7vcklr8tni2zmgho8y72dmankk2uzrqc3691014', 'token [secret]'],
   ])('masks %s', (_name, text, masked) => {
     expect(maskSecrets(text)).toEqual({ text: masked, count: 1 })
   })
@@ -64,6 +66,9 @@ describe('maskSecrets', () => {
     ['a snake_case name', 'fix_dial_notify_secret_mask_v2_2026'],
     ['a kebab-case name', 'feat-4770-dial-notify-secret-mask-for-windows-2026'],
     ['an upper snake_case name', 'HARNESS_DEVICE_NOTIFY_SECRET_MASK_V2_2026'],
+    // Both score over 4.3 bits a character.
+    ['a dated plan name', 'docs/plans/2026-11-23-dial-wezterm-kitty-focus-follow-design.md'],
+    ['a model name', 'unsloth/models--unsloth--Qwen3-4B-Instruct-2507-GGUF'],
     ['an integrity string', '"integrity": "sha512-v2kDEa1m2Pq0vLMZ7xZ9cGJmXzS3hW0Hk5sJ3yQ+Kp4gN8yR7tB6aE2fU1oI9wQ0eLrTzXcVbNmA/sDfGhJkLq=="'],
   ])('leaves %s', (_name, text) => {
     expect(maskSecrets(text)).toEqual({ text, count: 0 })
