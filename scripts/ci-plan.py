@@ -39,10 +39,11 @@ EXTRA = {"website", "os", "provider", "firmware", "mobile", "daemons", "pty", "d
 # End to end on Windows and Linux, each selected by its own path list (below).
 E2E = {"windows-e2e", "linux-e2e", "dial-hosts", "device-app-e2e", "device-app-update", "device-app-desktop",
        "device-app-install"}
-SUITES = CORE | EXTRA | {"pro", "cross-read-scan"} | E2E
+SUITES = CORE | EXTRA | {"pro", "max", "cross-read-scan"} | E2E
 JOBS = {
     "cli": {"cli-typecheck", "cli-tests"},
     "pro": {"pro-firmware-build", "pro-golden"},
+    "max": {"max-host-checks", "max-firmware-build", "max-golden"},
     "desktop": {"desktop-tests"},
     # backend-integration: the Super Tab integration suite (backend/integration) in four shards (task #2459).
     "tui": {"tui-test"}, "backend": {"backend-desk", "backend-integration"}, "companions": {"companion-subsystems"},
@@ -102,8 +103,8 @@ ALSO.update({f"store/tools/{name}": "store" for name in (
 ALSO.update({path: "cross-read-scan" for path in ("scripts/ci-plan.py", "scripts/tests/test_ci_plan.py",
                                                   "scripts/record-ci-validation.py", "cli/e2e/harness/dialHosts.ts",
                                                   "cli/vitest.e2e.ci.config.ts")})
-# Narrower directories that add a suite on top of their component's (the ESP32-P4 build and golden screens).
-SUBCOMPONENTS = {"devices/harness-pro/": "pro"}
+# Narrower directories that add a suite on top of their component's (the ESP32-P4 builds and golden screens).
+SUBCOMPONENTS = {"devices/harness-pro/": "pro", "devices/harness-max/": "max"}
 
 # The end-to-end suites' own paths: what each one's jobs build, run or install. Narrow on purpose, and no PR_READS: each
 # costs many times a unit suite (windows-e2e about 43 runner-minutes, the Device suites about 200 together), so only a
@@ -341,6 +342,9 @@ DEPENDS = {
                 "desktop/lib/daemons/roster.g.dart", "mobile/lib/daemons/plates.g.dart", "mobile/lib/daemons/roster.g.dart"),
     "firmware": ("cli/scripts/", "cli/src/", "daemons/plates/tux.mjs", "daemons/review/traits.html",
                  "daemons/tools/illustrated/daemon_art.py", "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png"),
+    # Harness Max still builds Pro sources: a Pro change on main reruns a Max PR's Max jobs rather than reusing them.
+    # For reuse alone: a Pro-only PR selects no Max job (PR_READS has no "max"), and flows as on main.
+    "max": ("devices/harness-pro/",),
     # Its tools also import the web release scripts; its tests see only the sparse inputs.
     "desktop": ci.SOURCE_INPUTS["desktop"] + ("website/scripts/harness-web-assets.mjs", "website/scripts/precompress.mjs"),
     # Its release tests read both release workflows (test_release_workflow.py) and the signing action's inputs
