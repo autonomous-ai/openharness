@@ -70,8 +70,11 @@ static void contact_drop(pod_ui_t *u);
 static pod_out_t synced(pod_ui_t *u)
 {
     const uint8_t depth = u->nav.depth;
+    char agent[ID_MAX];
+    pod_copy_str(agent, sizeof agent, u->nav.stack[depth ? depth - 1 : 0].agent);
     pod_out_t o = pod_nav_sync(&u->nav, &u->model);
-    if (u->nav.depth != depth) glass_moved(u);   // a room or a tab that went: the stack gave way by itself
+    // A room or a tab that went, or an app's room moved to the agent at its place: the glass moved by itself.
+    if (u->nav.depth != depth || strcmp(u->nav.stack[u->nav.depth - 1].agent, agent)) glass_moved(u);
     apply_pending_focus(u);
     land(u);   // after the pending focus: a focus on one of the ring's agents opens that agent, not the ring's first
     return o;

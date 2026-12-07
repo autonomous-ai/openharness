@@ -3125,6 +3125,27 @@ static void clarify_button_or_gone_moves_nothing(void) {
     CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS);
 }
 
+// Since the Clarify's row went, the app's room under the closed card lost its agent and moved to the agent at its place
+// (pod_nav_sync): another screen by itself, at the same depth. Its answer moves nothing from it.
+static void clarify_room_moved_moves_nothing(void) {
+    in_codex_room();   // ChatGPT's room on a5
+    pod_ui_needs_on(&U, true, true, 0);
+    C1 = need_("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
+    feed(1, (ht_need_t[]){C1}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+    clarify_out(2000, REQ);
+    feed(0, NULL, 3000);   // the row goes: the card closes over a5's room
+    CHECK(!pod_ui_card_up(&U) && U.nav.card.clarify_shut && on_agent("a5"));
+    static const pod_roster_row_t rows[] = {{"a1", "Alpha", "claude", "mac", NULL, 0}, {"a2", "Beta", "codex", "mac", NULL, 0},
+                                            {"a3", "Gamma", "gemini", "box", NULL, 0}, {"a4", "Delta", "claude", "box", NULL, 0},
+                                            {"a6", "Thread two", "codex", "mac", "codex", 0}};
+    pod_ui_roster(&U, rows, 5);   // a5 leaves ChatGPT's ring: the room moves to a6, at its place
+    CHECK(on_agent("a6") && top()->tab == POD_TAB_APP);
+    pod_ui_clarify_result(&U, "c1", REQ, true, NULL, 4000);
+    CHECK(on_agent("a6") && !pod_ui_card_up(&U));
+}
+
 
 int main(void) {
     notify_while_looking();
@@ -3255,6 +3276,7 @@ int main(void) {
     clarify_after_drop_moves_nothing();
     contact_across_page_return();
     clarify_button_or_gone_moves_nothing();
+    clarify_room_moved_moves_nothing();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }

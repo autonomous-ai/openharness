@@ -1473,6 +1473,90 @@ static void nav_test_app_ring_goes_under_inbox(void) {
     pod_nav_sync(&N, &M);
     CHECK(N.depth == 1 && N.home_apps && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
 }
+// ---- the open agent leaves an app's room (Orca swaps a chat's id when Claude Code starts in it): the room slides to the
+// agent at the same place, clamped to its last, as the round dial does; only an empty room goes Home ----
+// ChatGPT's ring `ids`, its room open on `id` (opened on the first agent, then stepped).
+static void codex_room_on(const char *ids, const char *id) {
+    fresh_apps();
+    codex_ring(ids);
+    pod_nav_sync(&N, &M);
+    CHECK(pod_nav_open_app(&N, &M, "codex"));
+    while (strcmp(top()->agent, id)) act(POD_A_NEXT, 0, 0);
+}
+static void nav_test_app_room_slides_to_same_place(void) {
+    codex_room_on("x1 x2 x3", "x2");
+    act(POD_A_SCROLL, 5, 0);
+    codex_ring("x1 x3");
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);   // no agent.open: a rest on an Orca chat would activate its worktree
+    CHECK(N.depth == 3 && N.stack[1].view == POD_V_TAB && N.stack[1].tab == POD_TAB_APP);
+    CHECK(!strcmp(top()->agent, "x3") && top()->view == POD_V_AGENT && top()->tab == POD_TAB_APP && top()->scroll == 0);
+}
+static void nav_test_app_room_slides_clamped(void) {
+    fresh_apps();
+    codex_ring("x1 x2 x3");
+    pod_nav_sync(&N, &M);
+    CHECK(pod_nav_follow(&N, &M, "x3", 0) && top()->tab == POD_TAB_APP);   // the last, opened by the host's focus
+    codex_ring("x1 x2");
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);
+    CHECK(N.depth == 3 && !strcmp(top()->agent, "x2") && top()->view == POD_V_AGENT);
+}
+static void nav_test_app_room_id_swap(void) {
+    codex_room_on("x1", "x1");
+    codex_ring("y1");
+    pod_model_recap(&M, "y1", "Ready.", false);   // the new id opens as any agent does: on its recap
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);
+    CHECK(N.depth == 3 && !strcmp(top()->agent, "y1") && top()->view == POD_V_RECAP);
+}
+static void nav_test_app_room_empty_goes_home(void) {
+    codex_room_on("x1", "x1");
+    codex_ring("");
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);
+    CHECK(N.depth == 1 && N.home_apps && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
+}
+static void nav_test_app_room_talk_slides(void) {
+    codex_room_on("x1 x2 x3", "x2");
+    CHECK(act(POD_A_TALK, 0, 1).fx == POD_FX_VOICE_BEGIN);
+    codex_ring("x1 x3");
+    pod_out_t o = pod_nav_sync(&N, &M);
+    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "x2") && !N.sending);
+    CHECK(N.depth == 3 && !strcmp(top()->agent, "x3") && top()->view == POD_V_AGENT);
+}
+// The Inbox over the room: the frames above the room go with its agent, and the room is on the agent at its place. A room
+// opened from a Notices row keeps its place too.
+static void nav_test_app_room_slides_under_inbox(void) {
+    codex_room_on("x1 x2 x3", "x2");
+    act(POD_A_INBOX, 0, 0);
+    CHECK(N.depth == 4 && top()->view == POD_V_INBOX);
+    codex_ring("x1 x3");
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);
+    CHECK(N.depth == 3 && !strcmp(top()->agent, "x3") && top()->view == POD_V_AGENT && top()->tab == POD_TAB_APP);
+    codex_ring("x1 x2 x3");
+    pod_nav_sync(&N, &M);
+    pod_model_unread_append(&M, "x3", "x3", "", "done", 100);
+    act(POD_A_INBOX, 0, 0);
+    act(POD_A_OPEN_NOTIF, 0, 0);   // the stack is full: x3's room sits over the Inbox, over Home
+    CHECK(N.depth == 3 && N.stack[1].view == POD_V_INBOX && !strcmp(top()->agent, "x3") && top()->tab == POD_TAB_APP);
+    codex_ring("x1 x2");
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);
+    CHECK(N.depth == 3 && N.stack[1].view == POD_V_INBOX && !strcmp(top()->agent, "x2") && top()->tab == POD_TAB_APP);
+}
+// A swarm tab's room keeps today's rule: its agent gone, the room closes, even with others left in the tab.
+static void nav_test_tab_room_agent_gone_closes(void) {
+    fresh();
+    to_agent(0, 1);                               // a2 in Build
+    pod_model_agents_begin(&M);
+    pod_model_agent(&M, "a1", "Alpha", "claude", "mac");
+    pod_model_agent(&M, "a3", "Gamma", "gemini", "box");
+    pod_model_agent(&M, "a4", "Delta", "claude", "box");
+    pod_model_agents_end(&M);
+    static const char *x[] = {"a1", "a3"}, *y[] = {"a4"};
+    const char *const *ids[2] = {x, y};
+    uint8_t cnt[2] = {2, 1};
+    cable_swarm_t it[2] = {{"s1", "Build", 2, 2}, {"s2", "Docs", 1, 1}};
+    pod_model_swarms(&M, it, ids, cnt, 2, "s1", NULL, 0);
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);
+    CHECK(N.depth == 1 && top()->view == POD_V_TABS && top()->scroll == 0);
+}
 static void nav_test_app_room_survives_window_change(void) {
     ring();
     pod_nav_follow(&N, &M, "a5", 0);
@@ -1642,6 +1726,13 @@ int main(void) {
     nav_test_tab_room_up_from_apps();
     nav_test_follow_tab_room_from_apps();
     nav_test_app_ring_goes_under_inbox();
+    nav_test_app_room_slides_to_same_place();
+    nav_test_app_room_slides_clamped();
+    nav_test_app_room_id_swap();
+    nav_test_app_room_empty_goes_home();
+    nav_test_app_room_talk_slides();
+    nav_test_app_room_slides_under_inbox();
+    nav_test_tab_room_agent_gone_closes();
     nav_test_one_list_choice();
     nav_test_pick_shown_app_opens();
     nav_test_working_card_room();
