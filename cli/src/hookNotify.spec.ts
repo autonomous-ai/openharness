@@ -3824,6 +3824,8 @@ describe('hook notify: a session outside a pane', () => {
     /** Windows Terminal's WT_SESSION, a GUID it gives each tab. */
     const WT_SESSION = '7c1e9a42-5d3b-4f86-9a20-b4e6c8d1f305'
     const WINDOWS_TERMINAL = 'com.microsoft.WindowsTerminal'
+    /** An Orca chat's ORCA_AGENT_SESSION_ID, a UUID (cable/hosts/orcaChat.ts). */
+    const ORCA_CHAT = '3f2b8c1d-6e4a-4b7f-9c2d-1a5e8f0b7c64'
 
     it('WT_SESSION names Windows Terminal, its value is never sent, and no table is read', async () => {
       const log = runLog()
@@ -3844,6 +3846,9 @@ describe('hook notify: a session outside a pane', () => {
       ['WezTerm', { WEZTERM_PANE: '3' }, { WEZTERM_PANE: '3', __CFBundleIdentifier: APP_BUNDLES.wezterm }],
       ['Warp', { TERM_PROGRAM: 'WarpTerminal' }, { TERM_PROGRAM: 'WarpTerminal', __CFBundleIdentifier: APP_BUNDLES.warp }],
       ['Orca', { TERM_PROGRAM: 'Orca' }, { TERM_PROGRAM: 'Orca' }],
+      // A chat runs on no terminal, with Orca's own environment and no TERM_PROGRAM: an Orca started from a tab hands it
+      // that tab's WT_SESSION.
+      ['an Orca chat', { ORCA_AGENT_SESSION_ID: ORCA_CHAT }, { ORCA_AGENT_SESSION_ID: ORCA_CHAT }],
     ])('WT_SESSION beside %s: that app is named, never Windows Terminal', async (_case, app, named) => {
       expect(await hints({ windowsAncestors: underCode, env: { WT_SESSION, ...app } })).toEqual(named)
     })
