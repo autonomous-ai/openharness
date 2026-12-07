@@ -340,7 +340,7 @@ it("under the Pro's table: how many of its public checks are gaps, by reason, ea
   const gap = (platform: Platform, scenario: string, check: string, app: App, heldOut = false): CoverageGap =>
     ({ tier: 'a', platform, scenario, device: 'pro', app, heldOut, reason: 'the Pro has no open gesture yet', check })
   const r = proReport({ gaps: [gap('darwin', 'C4', 'open', 'claude'), gap('linux', 'C4', 'open', 'claude'),
-    gap('darwin', 'O7', 'open', 'orca'), gap('darwin', 'O20', 'open', 'orca'), gap('darwin', 'X9', 'open', 'codex', true),
+    gap('darwin', 'O7', 'open', 'orca'), gap('darwin', 'O20', 'open', 'orca'), gap('darwin', 'X9', 'open', 'chatgpt', true),
     { tier: 'a', platform: 'darwin', scenario: 'C1', device: 'pro', app: 'claude', heldOut: false, reason: 'the Pro has no carousel face', check: 'F1' }] })
   for (const text of [summary(r), markdown(r)]) {
     expect(text).toContain('Pro: 3 checks are gaps: the Pro has no open gesture yet (the Claude app 1, Orca 2)')
