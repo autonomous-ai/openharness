@@ -7,17 +7,19 @@ const MASK = '[secret]'
 
 // Known shapes, masked wherever they stand. A private key (PEM, or PGP's `PRIVATE KEY BLOCK`) runs to its END line, or
 // to the end of a text that cut it. A GitHub token is 36 characters after its prefix today, and GitHub says it may grow.
+// A prefixed key starts after any character but a letter or digit: `\b` wanted no `_` beside it, and missed
+// `KEY_AKIA…`. An AWS key is all capitals and digits, so it may follow a lowercase letter and is its own 20 characters.
 // A JWT starts only where a run starts: with `\b`, each `-eyJ` inside one long run started a scan to the run's end,
 // 6 s for 200 KB of `eyJ-` on a Mac.
 const SHAPES = new RegExp([
   /-----BEGIN[A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END[A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/,
-  /\bsk-[\w-]{20,}/,
-  /\bgh[opsur]_[A-Za-z0-9]{36,}/,
-  /\bgithub_pat_\w{22,}/,
-  /\bxox[a-z]-[A-Za-z0-9-]{10,}/,
-  /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/,
-  /\bglpat-[\w-]{20,}/,
-  /\bAIza[\w-]{35}/,
+  /(?<![A-Za-z0-9])sk-[\w-]{20,}/,
+  /(?<![A-Za-z0-9])gh[opsur]_[A-Za-z0-9]{36,}/,
+  /(?<![A-Za-z0-9])github_pat_\w{22,}/,
+  /(?<![A-Za-z0-9])xox[a-z]-[A-Za-z0-9-]{10,}/,
+  /(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])/,
+  /(?<![A-Za-z0-9])glpat-[\w-]{20,}/,
+  /(?<![A-Za-z0-9])AIza[\w-]{35}/,
   /(?<![\w-])eyJ[\w-]+\.eyJ[\w-]+\.[\w-]*/,
 ].map((shape) => shape.source).join('|'), 'g')
 
