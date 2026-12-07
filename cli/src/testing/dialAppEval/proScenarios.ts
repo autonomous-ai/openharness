@@ -1,12 +1,13 @@
 /**
  * The Pro's own regressions (docs/plans/2026-12-07-pro-app-eval-design.md; the plan's Task 14): what the Harness Pro got
- * wrong and the round never could, so each runs on the Pro alone, in tier A, through its firmware built for the host. A
- * function, as orcaScenarios is: it uses the catalog's builders.
+ * wrong and the round never could, so each runs on the Pro alone but PR5c, in tier A, through its firmware built for the
+ * host. A function, as orcaScenarios is: it uses the catalog's builders.
  *
  * PR1 and PR1b are #4770's (2f76307636): the Home that says what to do when Harness is gone, and the still Home once it is
  * linked. PR5, PR5b and PR5c are 18e2b7da5f's: a room follows the app the Mac brings to the front, and Home stays Home.
- * Over a recent touch the room should hold, as the round holds its agent: PR5c, which this firmware fails. PR5b goes Home
- * by tier A's `home` step: the daemon sends an app's first ring with a focus, which opens its room from Home.
+ * Over a recent touch the Pro should move to Orca's agent as the round does: PR5c, which runs on the round too, since a
+ * case that says "as the round" is checked on the round. PR5b goes Home by tier A's `home` step: the daemon sends an
+ * app's first ring with a focus, which opens its room from Home.
  *
  * PR2, Recent's swipe that stays in its app, is left to devices/harness-pro/firmware/test/test_pod_nav.c
  * `nav_test_recent_swipe_stays_in_app` (#4770): in the app-filtered view the daemon sends the Pro only the shown app's
@@ -104,14 +105,17 @@ export function proScenarios(): Scenario[] {
       probes: [{ id: 'focus', kind: 'focus', dim: 'P1', session: 'z', after: 'orca' }],
     }),
     scenario({
-      ...pro, id: 'PR5c', app: 'orca', title: "Orca comes to the front just after a swipe in the Claude app's room: the Pro does not follow it",
-      dims: ['D2'], sessions: pr5Sessions, world: { front: 'claude' },
-      // The person reads a's agent screen, then swipes to b. The front comes 500 ms after the swipe step, about 900 ms
-      // after the lift on the Pro, whose swipe ends with the round's 400 ms rest (SWIPE_REST_MS), and the look 2 s later:
-      // all within POD_FOLLOW_QUIET_MS (4 s) of the touch, so Orca's ring opens no room. The Pro should stay on b in the
-      // Claude app's room, as the round stays on its agent (the PM, 2026-12-07). Its firmware does not yet: the daemon
-      // sends it the shown app's ring alone, so b leaves it and it shows the Apps screen, which 18e2b7da5f keeps on
-      // purpose over a recent touch (pod_glue.c follows_front_app). Both checks score 0 on it: a hill to climb.
+      tiers: ['a'], id: 'PR5c', app: 'orca',
+      title: "Orca comes to the front just after a swipe in the Claude app's room: the dial moves to Orca's agent, as the round does",
+      dims: ['D2', 'P1'], sessions: pr5Sessions, world: { front: 'claude' },
+      // On both devices: the expectation is the round's, so the round's run checks it (the PM, 2026-12-07). The person
+      // reads a's agent screen, then swipes to b. The front comes 500 ms after the swipe step, about 900 ms after the lift
+      // on the Pro, whose swipe ends with the round's 400 ms rest (SWIPE_REST_MS), and the look 2 s later. As Orca's ring
+      // comes the round's face slides to o1 (its firmware adds the new agent before it removes the old), so the Pro should
+      // open Orca's room on o1, never the Apps screen. Within POD_FOLLOW_QUIET_MS (4 s) of the touch its firmware opens no
+      // room: b leaves the ring the daemon sends it, the shown app's alone, and it shows the Apps screen, which 18e2b7da5f
+      // keeps on purpose over a recent touch (pod_glue.c follows_front_app). The screen check is the Pro's: a gap on the
+      // round.
       steps: [
         ...pr5Opening,
         { kind: 'pick', page: 'claude' },
@@ -123,8 +127,8 @@ export function proScenarios(): Scenario[] {
         { label: 'landed', kind: 'look' },
       ],
       checks: [
-        { id: 'still', kind: 'still', dim: 'D2', ms: 2_500, after: 'orca' },
-        { id: 'room', kind: 'screen', dim: 'D2', tab: 'app', tabId: 'claude', at: 'landed' },
+        { id: 'focus', kind: 'focus', dim: 'D2', session: 'o1', after: 'orca' },
+        { id: 'room', kind: 'screen', dim: 'P1', tab: 'app', tabId: 'orca', agent: 'o1', at: 'landed' },
       ],
       probes: [{ id: 'focus', kind: 'focus', dim: 'D2', session: 'z', after: 'orca' }],
     }),
