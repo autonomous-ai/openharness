@@ -31,7 +31,8 @@ import { CloudError, type CloudAdapter, type CloudUpdate, type Remote } from './
 interface Entry {
   harness: CloudHarness
   remote: Remote
-  question: { requestId: string; text: string; choices: string[] } | null
+  /** Its open question as the dial shows it, masked, and the choices as the agent offered them, which an answer sends. */
+  question: { requestId: string; text: string; choices: string[]; offered: string[] } | null
   /** When it last changed: one unchanged for a day is no longer looked at. */
   changedAt: number
   failures: number
@@ -54,6 +55,13 @@ export function cloudCard(said: string): CloudCard | null {
   if (!summary) return null
   const { recap, body } = splitSummary(summary)
   return { recap, text: body }
+}
+
+/** A question's choices as the dial shows them: masked, and two that mask the same with their place first
+ *  (`(2) use [secret]`), so the label an answer comes back with still names one. */
+function shownChoices(choices: string[]): string[] {
+  const masked = choices.map((choice) => maskSecrets(choice).text)
+  return masked.map((choice, at) => (masked.indexOf(choice) === masked.lastIndexOf(choice) ? choice : `(${at + 1}) ${choice}`))
 }
 
 export interface CloudServiceOptions {
@@ -183,15 +191,16 @@ export function startCloudService(options: CloudServiceOptions) {
 
   const ask = (entry: Entry, asking: { text: string; choices: string[] } | null): void => {
     // The question goes to the dial and the phone. Masked here alone, whole, and only then cut: the adapters hand it
-    // uncut, as a key across a cut would leave a part no shape matches. Its choices stay as they are: the answer is
-    // sent as words.
-    const question = asking && { text: maskSecrets(asking.text).text.slice(0, QUESTION_MAX), choices: asking.choices }
+    // uncut, as a key across a cut would leave a part no shape matches. Its choices are shown masked and answered by
+    // their place (`answer`). Other choices that mask the same are a new question: an answer to the old one is refused,
+    // never sent as the choice now in its place.
+    const question = asking && { text: maskSecrets(asking.text).text.slice(0, QUESTION_MAX), choices: shownChoices(asking.choices), offered: asking.choices }
     const asked = entry.question
-    if (asked && question && asked.text === question.text && asked.choices.join('\n') === question.choices.join('\n')) return
+    if (asked && question && asked.text === question.text && asked.offered.join('\n') === question.offered.join('\n')) return
     if (asked) { options.core.unask(entry.harness.agentId, asked.requestId); entry.question = null }
     if (!question) return
     entry.question = { requestId: `cloud_q_${randomBytes(6).toString('hex')}`, ...question }
-    options.core.ask(entry.harness.agentId, entry.question.requestId, question)
+    options.core.ask(entry.harness.agentId, entry.question.requestId, { text: question.text, choices: question.choices })
   }
 
   /** What one look found, applied: new messages recorded, where it is now, and its question. */
@@ -356,13 +365,15 @@ export function startCloudService(options: CloudServiceOptions) {
     const entry = entries.get(agentId)
     const question = entry?.question
     if (!entry || !question || question.requestId !== requestId) return { ok: false, error: 'STALE_QUESTION', detail: 'That question was already answered.' }
-    const words = Object.values(answers).filter((value) => typeof value === 'string' && value.trim()).join('\n')
+    // A choice shown masked is sent as the agent offered it, found by its place; any other words are sent as written.
+    const words = Object.values(answers).filter((value) => typeof value === 'string' && value.trim())
+      .map((value) => question.offered[question.choices.indexOf(value)] ?? value).join('\n')
     // Taken at once, before anything waits: a second answer (the dial and the window both) finds it answered.
     entry.question = null
     options.core.unask(agentId, question.requestId)
     const result = await deliver(agentId, words)
     // Not taken: the question stands, asked again.
-    if (!result.ok && !entry.question && entry.harness.state === 'needs_input') ask(entry, { text: question.text, choices: question.choices })
+    if (!result.ok && !entry.question && entry.harness.state === 'needs_input') ask(entry, { text: question.text, choices: question.offered })
     return result
   }
 
