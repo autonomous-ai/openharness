@@ -62,7 +62,33 @@ function filesIn(dir: string): string[] {
     .flatMap((entry) => (entry.isDirectory() ? filesIn(join(dir, entry.name)) : [join(dir, entry.name)]))
 }
 
-const HOOK_FILES = ['hooks.json', 'harness-answers.json']
+export const HOOK_FILES = ['hooks.json', 'harness-answers.json']
+
+interface Answer { stdout?: string; stop?: true }
+
+function stopAnswerOf(file: string): { answers: Answer[]; stop: Answer } {
+  const answers = JSON.parse(readFileSync(file, 'utf8')) as Answer[]
+  const stop = answers.find((answer) => answer.stop === true)
+  if (stop?.stdout === undefined) throw new Error(`${file} has no stop answer`)
+  return { answers, stop }
+}
+
+/** The Stop text a Claude variant's runs get, its stop answer's additionalContext: its own harness-answers.json's, or the
+ *  climb's hooks'. */
+export function stopTextOf(variantDir: string, hooksDir: string): string {
+  const own = join(variantDir, 'harness-answers.json')
+  const { stop } = stopAnswerOf(existsSync(own) ? own : join(hooksDir, 'harness-answers.json'))
+  return JSON.parse(stop.stdout!).hookSpecificOutput.additionalContext
+}
+
+/** The climb's harness-answers.json with `text` as its stop answer's additionalContext. Written as the climb's is, so the
+ *  rest stays byte for byte. */
+export function stopAnswers(hooksDir: string, text: string): string {
+  const { answers, stop } = stopAnswerOf(join(hooksDir, 'harness-answers.json'))
+  const out = JSON.parse(stop.stdout!)
+  const stdout = `${JSON.stringify({ ...out, hookSpecificOutput: { ...out.hookSpecificOutput, additionalContext: text } })}\n`
+  return `${JSON.stringify(answers.map((answer) => (answer === stop ? { ...answer, stdout } : answer)), null, 2)}\n`
+}
 
 /** The hook files of `copy` that are there and differ from those in `hooks`: val's copy must run the climb's hooks. */
 export function hooksDrift(hooks: string, copy: string): string[] {

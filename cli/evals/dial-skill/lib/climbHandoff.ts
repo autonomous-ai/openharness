@@ -24,7 +24,8 @@ function ringLine(ring: Ring): string {
   return `RING: ${ring.line} (${state ? `--${state}` : 'no --waiting or --proceeding'}, ${suggest?.trim() ? 'with --suggest' : 'no --suggest'})`
 }
 
-export function handoffOf(o: { flowDir: string; best: string; bestText: string; trainIds: readonly string[]; scenarios: readonly Scenario[] }): string {
+/** `stopText`: a Claude best's, which a candidate may rewrite. */
+export function handoffOf(o: { flowDir: string; best: string; bestText: string; stopText?: string; trainIds: readonly string[]; scenarios: readonly Scenario[] }): string {
   const train = new Set(o.trainIds)
   const cases = new Map(o.trainIds.map((id) => {
     const s = o.scenarios.find((one) => caseId(one.id, agentOf(id) as AgentKind) === id)
@@ -80,5 +81,10 @@ export function handoffOf(o: { flowDir: string; best: string; bestText: string; 
       ].join('\n')
     })
 
-  return [block('CURRENT TEXT', o.bestText), ['COUNTS PER SHAPE:', ...counts].join('\n'), ...sections].join('\n\n')
+  return [
+    block('CURRENT TEXT', o.bestText),
+    ...(o.stopText === undefined ? [] : [block('CURRENT STOP TEXT', o.stopText)]),
+    ['COUNTS PER SHAPE:', ...counts].join('\n'),
+    ...sections,
+  ].join('\n\n')
 }

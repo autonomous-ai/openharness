@@ -6,12 +6,12 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writ
 import { homedir, hostname, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { type Clock, climbDay, inWindow, nextDayStart, nextWindowStart, resumeAfterLimit } from './climbClock.js'
-import { type ClimbRecord, climbSettings, readState, type Round, writeClimb } from './climbFlows.js'
+import { type ClimbRecord, climbSettings, HOOK_FILES, readState, type Round, stopAnswers, stopTextOf, writeClimb } from './climbFlows.js'
 import { handoffOf } from './climbHandoff.js'
 import { keepOf, screenTop, valStats, winnerOf } from './climbKeep.js'
 import { DAY_CAPS, reserve, settle, usedOn } from './climbLedger.js'
 import { chunkOf, type Engine, execCapOf, exitAction, type Pass, unitsOf } from './climbPlan.js'
-import { candidateFault, type Proposal } from './climbPropose.js'
+import { type Candidate, candidateFault, type Proposal, type Staged } from './climbPropose.js'
 import { caseMeans, execsIn, meanLatency, pendingOf, readRows, rowsOf, spentIn, unitsUsed } from './climbRows.js'
 import { rowFault, scrubFlow, supersedeFlow, type Who } from './flow-rows.js'
 import type { Usage } from './parse.js'
@@ -131,7 +131,10 @@ async function roundStep(ctx: Ctx, best: string, round: Round, seed: string): Pr
 
   for (const variant of [best, ...top]) {
     mkdirSync(join(ctx.val, variant), { recursive: true })
-    copyFileSync(join(ctx.outer, variant, 'SKILL.md'), join(ctx.val, variant, 'SKILL.md'))
+    // A Claude candidate's hooks carry its Stop text, which val must run with its SKILL.md.
+    for (const name of ['SKILL.md', ...HOOK_FILES.filter((file) => existsSync(join(ctx.outer, variant, file)))]) {
+      copyFileSync(join(ctx.outer, variant, name), join(ctx.val, variant, name))
+    }
   }
   for (const variant of top) {
     const out = await passes(ctx, variant, 'val')
@@ -176,8 +179,14 @@ async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outco
     await sleep(ctx, nextDayStart(now), "the day's units are used")
     return null
   }
-  const bestText = readFileSync(join(ctx.outer, best, 'SKILL.md'), 'utf8')
-  const input = handoffOf({ flowDir: ctx.outer, best, bestText, trainIds: ctx.trainIds, scenarios: ctx.run.scenarios })
+  // A Claude climb's Stop text is its hooks' stop answer; Codex's climb has no hooks, as `codex exec` runs no Stop hook.
+  const { hooks: hooksPath } = climbOf(ctx)
+  const hooks = hooksPath ? join(ctx.run.cliDir, hooksPath) : null
+  const staged = (dir: string): Staged => ({ text: readFileSync(join(dir, 'SKILL.md'), 'utf8'), ...(hooks && { stop: stopTextOf(dir, hooks) }) })
+  const bestStaged = staged(join(ctx.outer, best))
+  const input = handoffOf({
+    flowDir: ctx.outer, best, bestText: bestStaged.text, stopText: bestStaged.stop, trainIds: ctx.trainIds, scenarios: ctx.run.scenarios,
+  })
   const id = randomUUID()
   reserve(deps.ledgerFile, { id, day, who: `climb ${ctx.run.flow}`, claude: 1, codex: 0 })
   let proposal: Proposal
@@ -194,19 +203,27 @@ async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outco
     settle(deps.ledgerFile, { id, claude: 1, codex: 0 })
   }
   // A candidate kept nowhere, for what it held of this machine, has no text to compare.
-  const earlier = climbOf(ctx).rounds!.flatMap((r) => r.candidates).map((c) => join(ctx.outer, c.variant, 'SKILL.md'))
-    .filter((file) => existsSync(file)).map((file) => readFileSync(file, 'utf8'))
+  const earlier = climbOf(ctx).rounds!.flatMap((r) => r.candidates).map((c) => join(ctx.outer, c.variant))
+    .filter((dir) => existsSync(join(dir, 'SKILL.md'))).map(staged)
   const fresh = { train_mean: null, screened: false, val_mean: null, lo90: null, needless: null, harm: null, kept: false, why: null }
-  const candidates = proposal.candidates.map((cand, i) => {
+  const candidates = proposal.candidates.map(({ stop_text, ...plain }, i) => {
     const variant = `v${CANDIDATES * (round.round - 1) + i + 1}`
-    // Its text and hypothesis are committed, in its SKILL.md, the state and the narrative, so they are held to what a
-    // committed row may not hold of this machine; one that fails is kept nowhere but for its fault.
-    const leak = rowFault({ hypothesis: cand.hypothesis, text: cand.text }, machine(), ctx.engine)
+    const cand: Candidate = hooks ? { ...plain, stop_text } : plain
+    // Its text, hypothesis and Stop text are committed, in its folder, the state and the narrative, so they are held to
+    // what a committed row may not hold of this machine; one that fails is kept nowhere but for its fault.
+    const leak = rowFault({ hypothesis: cand.hypothesis, text: cand.text, stop_text: cand.stop_text }, machine(), ctx.engine)
     if (leak !== null) return { variant, hypothesis: '', fault: leak, ...fresh }
-    const fault = candidateFault(cand, bestText, earlier)
-    earlier.push(cand.text)
-    mkdirSync(join(ctx.outer, variant), { recursive: true })
-    writeFileSync(join(ctx.outer, variant, 'SKILL.md'), cand.text)
+    const fault = candidateFault(cand, bestStaged, earlier)
+    const stop = cand.stop_text ?? bestStaged.stop
+    earlier.push({ text: cand.text, stop })
+    const dir = join(ctx.outer, variant)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'SKILL.md'), cand.text)
+    // Its runs get the climb's own hooks, with its Stop text.
+    if (hooks) {
+      copyFileSync(join(hooks, 'hooks.json'), join(dir, 'hooks.json'))
+      writeFileSync(join(dir, 'harness-answers.json'), stopAnswers(hooks, stop!))
+    }
     return { variant, hypothesis: cand.hypothesis, fault, ...fresh }
   })
   setRound(ctx, { candidates, proposal: billed(round.proposal, proposal.model, proposal.usage) })
