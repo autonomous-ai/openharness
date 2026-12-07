@@ -36,6 +36,12 @@ const MIN_AUTH_TOKEN = 16
 // `/`, `?` or `#`.
 const URL_PASSWORD = /(:\/\/[^\s:/?#]*:)([^\s/?#]+)(?=@)/g
 
+// An AWS secret key: 40 characters of base64 standing alone, between spaces, quotes, `=` or `:`. `/` ends a run of the
+// token rule, which so masked a part of such a key (`[secret]/6pAH+c`, still a leak) or none. A run that starts with `/`
+// or holds `//` is a path or a URL, and some look random (a temporary folder, `/var/folders/7x/<22 characters>/T/`); a
+// relative path stays as a name does.
+const AWS_SECRET = /(?<![^\s"'`=:])[A-Za-z\d/+]{40}(?![^\s"'`=:])/g
+
 // Any other token: a run of 32 or more base64url-ish characters. `/` ends a run, so paths and URLs are split into
 // their short parts. `=` is only a token's padding: in `NAME=<token>` a long name read as one run with the token made it
 // look like a name (a 40-character token after `OPENAI_ORGANIZATION_PROJECT_SERVICE_ACCOUNT_TOKEN=` was left 4 times
@@ -101,6 +107,7 @@ export function maskSecrets(text: string): { text: string; count: number } {
       token.length >= MIN_AUTH_TOKEN && /[A-Z\d]/.test(token.slice(1)) ? scheme + mask() : match)
     // A password that holds a key a shape already masked is masked whole and counted once.
     .replace(URL_PASSWORD, (_match, user: string, password: string) => user + (password.includes(MASK) ? MASK : mask()))
+    .replace(AWS_SECRET, (key) => (!key.startsWith('/') && !key.includes('//') && looksRandom(key) ? mask() : key))
     .replace(TOKENS, (token) => (looksRandom(token) ? mask() : token))
   return { text: masked, count }
 }
