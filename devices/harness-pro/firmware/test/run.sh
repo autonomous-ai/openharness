@@ -140,11 +140,30 @@ cc "${cc_flags[@]}" -I"$fw/main/sys" -o "$out/test_crash_record" "$here/test_cra
 cc "${cc_flags[@]}" -I"$fw/main/sys" -o "$out/test_wdt_pc_hook" "$here/test_wdt_pc_hook.c" "$fw/bootloader_components/wdt_pc/wdt_pc.c"
 "$out/test_wdt_pc_hook"
 
+# Board V3. axp2101: the AXP2101's chargers switched off, on a fake register file.
+cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_axp2101" "$here/test_axp2101.c" "$fw/main/board/axp2101.c"
+"$out/test_axp2101"
+# pro_button_filter.h: the side button's active level, then the debounce.
+cc "${cc_flags[@]}" -o "$out/test_pro_button" "$here/test_pro_button.c"
+"$out/test_pro_button"
+# The V3 pin map and the board table.
+cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_board_v3" "$here/test_board_v3.c" "$fw/main/board/board_pro.c"
+"$out/test_board_v3"
+# power_pro.c: the pins it touches (never GPIO1 as an output) and the chargers off through the real I2C adapter.
+cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_power_pins" "$here/test_power_pins.c" \
+   "$fw/main/board/power_pro.c" "$fw/main/board/axp2101.c"
+"$out/test_power_pins"
+# c5_hold: the bootloader hook that holds the ESP32-C5 in reset, on recording pad stubs.
+cc "${cc_flags[@]}" -o "$out/test_c5_hold" "$here/test_c5_hold.c" "$fw/bootloader_components/c5_hold/c5_hold.c"
+"$out/test_c5_hold"
+
 # The app layer: pro_app.c, pod_glue.c and pro_touch.c with the cable, the recorder and the clock as host stubs,
 # replayed. It builds its own fonts and objects.
 python3 "$here/test_pro_app.py"
 
 python3 "$here/test_pro_hello.py"
+# The factory image: flash_args checks and the merge at 0x0, offline on synthetic parts.
+python3 -I "$here/test_factory_image.py"
 
 python3 "$here/test_logos.py"
 python3 "$here/test_app_icons.py"
