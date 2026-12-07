@@ -88,7 +88,7 @@ function append(dir: string, file: string, row: object) {
 
 /** What one call of the fake runner does: write its probe's row, failed when told, and rows for the first `cases` cases
  *  (all when absent), then exit, or throw as a killed runner would. */
-interface Step { exit?: number | null; cases?: number; kill?: boolean; probeFailure?: string }
+interface Step { exit?: number | string; cases?: number; kill?: boolean; probeFailure?: string }
 
 /** The fake runner: ok rows for each case-rep without one, with the planted score and cost, the flow's harness_sha and
  *  a minimal trace, and one probe a pass. */
@@ -96,7 +96,7 @@ function runner(w: World, clock: Clock, o: {
   score?: (variant: string, split: string) => number; tokens?: (variant: string) => number; steps?: Step[]; events?: string[]; retries?: number
 } = {}) {
   const calls: (Pass & { at: string })[] = []
-  const runPass = async (p: Pass): Promise<number | null> => {
+  const runPass = async (p: Pass): Promise<number | string> => {
     const step = o.steps?.[calls.length] ?? {}
     calls.push({ ...p, at: clock.now().toISOString() })
     o.events?.push(`${p.variant} ${p.split}`)
@@ -288,9 +288,13 @@ describe('the round driver', () => {
     const { clock } = clockAt(SATURDAY)
     const p = proposer()
 
-    const out = await climb(runOf(w), depsOf(w, clock, runner(w, clock), p))
+    const deps = depsOf(w, clock, runner(w, clock), p)
+
+    const out = await climb(runOf(w), deps)
 
     expect(out).toMatchObject({ why: 'two rounds with no new best', waiting: false })
+    // The reason is the caller's to print, once.
+    expect(deps.lines.filter((line) => line.includes(out.why))).toEqual([])
     expect(climbOf(w).stopped).toEqual({ at: out.at, why: out.why })
     expect(climbOf(w).rounds.map((round) => [round.best_before, round.best_after])).toEqual([['baseline', 'baseline'], ['baseline', 'baseline']])
     expect(p.inputs).toHaveLength(2)
@@ -431,8 +435,18 @@ describe('the round driver', () => {
 
     const out = await climb(runOf(w), depsOf(w, clock, r, proposer()))
 
-    expect(out.why).toBe('runner exit 0 and no new row')
+    expect(out.why).toBe('runner exit 0 and no new row for baseline on train')
     expect(r.calls).toHaveLength(1)
+  })
+
+  it('names the signal that ended the runner', async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+    const r = runner(w, clock, { steps: [{ exit: 'SIGTERM', cases: 0 }] })
+
+    const out = await climb(runOf(w), depsOf(w, clock, r, proposer()))
+
+    expect(out.why).toBe('runner ended by SIGTERM')
   })
 
   it('stops at the round spend cap', async () => {
