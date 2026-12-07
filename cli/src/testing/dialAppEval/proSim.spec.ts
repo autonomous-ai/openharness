@@ -34,6 +34,7 @@ function firmware(): string {
   write(join(fw, 'main', 'pod', 'pod.c'), 'int pod;\n')
   write(join(fw, 'scripts', 'gen_fonts.py'), 'print()\n')
   write(join(fw, 'fonts', 'LiberationSans-Regular.ttf'), 'font')
+  write(join(fw, 'fonts', 'Inter-SemiBold.ttf'), 'font')
   return fw
 }
 function idf(): string {
@@ -166,6 +167,13 @@ describe('buildProSim builds', () => {
     const second = await buildProSim(f.deps) as { bin: string }
     expect(second.bin).not.toBe(first.bin)
     expect(f.builds()).toBe(2)
+  })
+
+  it('gives a new folder when a font besides --font\'s changes: gen_fonts.py bakes every font its table names', async () => {
+    const f = fake()
+    const first = await buildProSim(f.deps) as { bin: string }
+    write(join(f.deps.env!.PRO_SIM_FIRMWARE!, 'fonts', 'Inter-SemiBold.ttf'), 'font 2')
+    expect((await buildProSim(f.deps) as { bin: string }).bin).not.toBe(first.bin)
   })
 
   it('gives a new folder when cJSON changes', async () => {
