@@ -1,7 +1,7 @@
 # Dark-mode tokens
 
 From: Saoirse Byrne (design)
-Date: 1 December 2026
+Date: Tuesday
 
 The dark theme's tokens are finished: tokens/dark.json overrides ink, paper, muted and rule. Accent and on-accent stay
 the same in both themes, so dark.json leaves them out.
