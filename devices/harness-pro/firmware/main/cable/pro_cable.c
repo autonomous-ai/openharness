@@ -93,8 +93,9 @@ static bool        s_resync_pending;
 static int64_t     s_lost_from = -1, s_lost_to;
 static unsigned    s_replugs;         // self re-plugs since the last session
 static bool        s_seq_on;          // the welcome carried a seq
-// A frame with no seq inside a numbered session: a daemon that never had its welcome, as the devices process restarted
-// pings before the next hello. Ended on the tick: link_down resets the decoder, which must not happen in its callback.
+// A frame with no seq inside a numbered session comes from a daemon that never sent this session's welcome: a restarted
+// devices process pings before the next hello. Ended on the tick: link_down resets the decoder, which must not happen in
+// its own callback.
 static bool        s_forgotten;
 // A list not heard whole is not installed: its missing row may be the open room's agent, and the room would close.
 static bool        s_agents_building; // between agents.begin and agents.end
