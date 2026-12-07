@@ -184,9 +184,10 @@ export class ProSimDial implements TierADial {
   /** A tap on the agent screen opens Talk and starts the recording, the PCM is what the microphone heard, and a tap on
    *  Talk sends it (pod_glue.c `talk_fire`, ph_talk.c). */
   async voice(pcm: Buffer[]): Promise<void> {
-    const screen = await this.screen('voice')
-    const view = screen.stack.at(-1)?.view
-    if (view !== 'agent' && view !== 'recap') throw await this.lost('voice: no agent screen to talk on', screen)
+    const view = (await this.screen('voice')).stack.at(-1)?.view
+    // With no agent screen on the glass (Home, where the round shows the agent) nothing talks: the words reach nobody and
+    // the voice check scores the Pro's loss, saying it sent no voice.begin (checks.ts voiceParts).
+    if (view !== 'agent' && view !== 'recap') return
     await this.contact(MIDDLE, 'voice')
     // The firmware refuses some talks itself (an app that takes no voice, a question to answer first) and says why on
     // the glass, which the faces hold: then there is no recording to feed.

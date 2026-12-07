@@ -113,8 +113,11 @@ export class TierADriver implements EvalDriver {
       const target = world.agentId(step.target)
       await this.settle(CAROUSEL_REFRESH_MS, () => world.dial.faces.at(-1)?.active === target)
       // A face that never showed the target is not the scenario's: its scores are left out, saying why. The person
-      // speaks all the same, so words that reach another session still fail the gate.
-      if (world.dial.faces.at(-1)?.active !== target) world.gap(`voice step ${index}: the face never showed ${step.target}`)
+      // speaks all the same, so words that reach another session still fail the gate. The Pro's glass has no refresh to
+      // wait for: what it shows is its firmware's choice, and a voice that cannot reach the target there is scored.
+      if (this.device === 'round' && world.dial.faces.at(-1)?.active !== target) {
+        world.gap(`voice step ${index}: the face never showed ${step.target}`)
+      }
     }
     this.steps.push({ at: Date.now(), index, kind: step.kind, ...(step.label === undefined ? {} : { label: step.label }) })
     if (step.kind === 'devices.stop') await world.stopDevices()
