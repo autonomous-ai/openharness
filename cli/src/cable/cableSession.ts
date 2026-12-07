@@ -38,7 +38,7 @@ import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { dialText, noticeSummary } from './dialText.js'
 import { NeedsDial, type NeedRow } from './needs.js'
 import type { ReplyPin } from './notices.js'
-import { QuestionInbox, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
+import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
 import { NOTICE_CARD_ID } from '../lib/dialNotice.js'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
 import { semverGt } from '../lib/selfUpdate.js'
@@ -47,9 +47,8 @@ import { codeOrLength, errorKind } from '../lib/log.js'
 
 /** Bumped when the VOCABULARY changes. Separate from the frame version, which is the envelope. */
 export const CABLE_PROTO_VERSION = 3   // 3: + question.close (a question answered on another client)
-/** The id of a question the dial only shows: a permission prompt waiting in its agent's own app (services/devices.ts),
- *  which is where it is answered. Nothing the dial sends for it reaches its host. */
-export const SHOWN_ONLY_PREFIX = 'shown:'
+// The inbox owns it, as it masks the words of every question but a shown-only one; its readers import it from here.
+export { SHOWN_ONLY_PREFIX }
 /** The key of an agent's notice card's one question (cable/notices.ts), which tells it from a prompt an outside agent
  *  waits on: both are shown only, but only the card stays open as its agent moves on. */
 export const NOTICE_KEY = 'notice'
