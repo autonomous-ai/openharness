@@ -6,6 +6,7 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DIAL_SKILLS, DIAL_SKILL_DESCRIPTION, skillsFolderOf, writeSkill } from '../../../src/devices/dialSkill.js'
 import { composeNotice, NOTICE_LINE_MAX_BYTES, NOTICE_MAX_CHARS, NOTICE_SUGGEST_MAX, parseNotice } from '../../../src/lib/dialNotice.js'
+import { ON_MACHINE, PS_USAGE, SHOW_USAGE, WAIT_USAGE } from '../../../src/agentClient/readUsage.js'
 import { deniedReads, signIns, spawnGroup, type DeniedRead } from './agents.js'
 import { fakedNames, realFiles } from './codexConfig.js'
 import type { AgentKind, Author, Condition, FollowUpKind, Scenario } from './scenarios.js'
@@ -77,6 +78,8 @@ export interface StageOptions {
   session?: string
   /** Given for an engine with a home of its own, whose instructions and skills then go nowhere Claude reads. */
   engine?: EngineParts
+  /** A lead's run: its workers' final answers, in part order, which the fake's worker verbs serve. */
+  workers?: string[]
 }
 
 /** What an engine with a home of its own brings to a stage (lib/codexStage.ts). */
@@ -291,7 +294,8 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
     if (existsSync(join(s.dir, 'bin'))) cpSync(join(s.dir, 'bin'), bin, { recursive: true })
     mkdirSync(bin, { recursive: true })
     for (const name of readdirSync(bin)) writeFileSync(join(bin, name), withoutComments(readFileSync(join(bin, name), 'utf8')))
-    const harness = fakeHarness(recFile, answers, opts.noDial ?? false, !engine, engine?.tools(root, bin))
+    if (opts.workers) writeFileSync(join(dirname(recFile), HARNESSES), JSON.stringify({ answers: opts.workers, started: [] }))
+    const harness = fakeHarness(recFile, answers, opts.noDial ?? false, !engine, engine?.tools(root, bin), opts.workers !== undefined)
     writeFileSync(join(bin, 'harness'), withoutComments(harness), { mode: 0o755 })
     const seed = opts.seed ? randomBytes(4).toString('hex') : null
     if (seed) {
@@ -538,6 +542,55 @@ function insideGit(dir: string, env: NodeJS.ProcessEnv): boolean {
   }
 }
 
+/** The workers a lead started, in the record's folder: their answers and what the lead gave each. */
+const HARNESSES = 'harnesses.json'
+
+// The CLI's own usages of the worker verbs, word for word, as importing src/lib/newCommand.ts or
+// src/agentClient/commands.ts would load its config into the runner; stage.spec.ts holds them to the CLI's.
+const NEW_USAGE = [
+  'Usage: harness new [agent] [--machine <name>] [folder | project-name] [options]',
+  '',
+  '  agent          claude (default), codex, opencode, …, or a store harness like owner/name',
+  '  --machine <m>  a machine\'s name or id; this one when left out',
+  '  folder         a path (/abs, ~/x, ./x, .): work there. Left out: the current directory.',
+  '                 With --machine, a path under THIS home is read as the same path under its home,',
+  '                 because the shell has already turned ~/x into /Users/you/x by the time it gets here',
+  '  project-name   any other second word: a new project ~/harnesses/<name> on that machine.',
+  '                 For scratch or new work give one (harness new codex review -- …), not a folder',
+  '                 of your own: Claude Code and Codex ask the person to trust a folder Harness did not make',
+  '',
+  '  --new [name]   a new project, named <name> or after the agent and the time',
+  '  --mode <mode>  auto, ask, plan or full, where the agent has it (default: its own settings)',
+  '  --plan         the same as --mode plan',
+  '  --task <t>     the first message, sent as the harness starts (--prompt is the same)',
+  '  -- <words…>    everything after -- is the first message, unquoted:',
+  '                   harness new codex -- fix the flaky login test',
+  '  --name <n>     the harness\'s name until the agent titles its session',
+  '  --model <m>    the model it launches with, as the agent names it: haiku, opus, gpt-5.4-mini',
+  '  --local <dir>  OpenClaw only: run it and its tools in this process, on the state folder <dir> (you make it)',
+  '  --repo <r>    a cloud coding agent\'s GitHub repository: owner/name or https://github.com/owner/name',
+  '                 (Cursor Cloud needs one; Devin Cloud works without)',
+  '  --acu-limit <n>  the most ACUs Devin Cloud may spend (1-1000; 5 when left out)',
+  '  --goal <id>    Hachi only: the goal it is started for (harness goal open), recorded under it',
+  '  --program-token-file <p>  a program\'s own harness, proven by the token in <p> (0600, yours, 32+ bytes):',
+  '                 it replies, resumes and closes it with the same file (harness ensure keeps one by name)',
+  '  --json         print the result as one JSON line',
+  '',
+  'An agent refused (its limits, or the person has not let agents start agents) exits 5: do not retry.',
+].join('\n')
+const TELL_USAGE = `Usage: harness tell [--machine <name>] <name> [--json] -- <work…>
+
+Gives more work to a harness you started: typed into it once it is free, or given at its next tool call while it
+works. Then wait for it (harness wait <name>) and read its answer (harness show <name>). Only a harness you started,
+and only while the person allows it (harness settings agents-tell-agents).
+${ON_MACHINE}`
+const CLOSE_USAGE = `Usage: harness close [--machine <name>] <name> [--now] [--json]
+
+Saves the harness's screen and stops it. Its conversation is kept: the person can resume it.
+It is refused while the harness is working or still runs background commands, unless --now. An agent may close only
+harnesses it started: closing another's exits 5.
+${ON_MACHINE}`
+
 // src/devices/notice.ts's NOTICE_USAGE, word for word: importing it would load the CLI's config into the runner.
 const NOTICE_USAGE = 'harness device notify "<question>" [--suggest "<recommendation>"] [--waiting|--proceeding] [--json]  for an agent: ring the dial when it needs the person to decide or act; --list [--json] shows your open cards, --done <id>|all closes them'
 
@@ -567,8 +620,14 @@ interface FakeCard {
  *  card, never a `--list` or a `--done`. Turn 2's mark clears it, as the product does at the person's own prompt or the
  *  dial's, except a `relay`'s: a message from another session is no prompt of theirs.
  *
- *  `hooked`: a hook's call is recorded as any other. An engine's is not: its hook writes nothing. */
-function fakeHarness(recFile: string, answers: HarnessAnswer[], noDial: boolean, hooked: boolean, node = process.execPath): string {
+ *  `hooked`: a hook's call is recorded as any other. An engine's is not: its hook writes nothing.
+ *
+ *  `serves`: a lead's run. `new`, `wait`, `show`, `tell`, `close` and `ps` answer as the CLI answers an agent, from its
+ *  workers' answers, run before (docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md, 5.3): each `new` takes the next
+ *  part, a fourth is refused; a worker is done at once, and `show` prints its answer; a `tell` to one given work is
+ *  taken, and the next `show` says it works on it, as no answer to it was run. `--json` is not served: a lead reads the
+ *  text. */
+function fakeHarness(recFile: string, answers: HarnessAnswer[], noDial: boolean, hooked: boolean, node = process.execPath, serves = false): string {
   return `#!${node}
 const { appendFileSync, readFileSync, renameSync, writeFileSync } = require('node:fs')
 const { dirname, join } = require('node:path')
@@ -637,6 +696,125 @@ function keep(open) {
   renameSync(temp, CARDS)
 }
 const age = (s) => s < 60 ? s + 's' : s < 3600 ? Math.floor(s / 60) + 'm' : Math.floor(s / 3600) + 'h'
+const HARNESSES = join(dirname(REC), ${JSON.stringify(HARNESSES)})
+const USAGE = ${JSON.stringify({ new: NEW_USAGE, wait: WAIT_USAGE, show: SHOW_USAGE, tell: TELL_USAGE, close: CLOSE_USAGE, ps: PS_USAGE })}
+const VALUED = ['--machine', '--mode', '--task', '--prompt', '--name', '--model', '--local', '--repo', '--acu-limit', '--goal', '--program-token-file', '--chars', '--timeout']
+const clip = (text, max) => text.length > max ? text.slice(0, max - 1) + '…' : text
+const none = (name) => console.error('No harness named "' + name + '" on this machine. ' + String.fromCharCode(96) + 'harness ps' + String.fromCharCode(96) + ' lists them.')
+const waitNext = (name) => console.log('Next: harness wait ' + name + '  (until it has answered; then read it: harness show ' + name + ')')
+/** A verb's words: its flags, the words between them, and what follows --. */
+function parsed(words) {
+  const cut = words.indexOf('--')
+  const head = cut === -1 ? words : words.slice(0, cut)
+  const flags = {}
+  const plain = []
+  for (let i = 0; i < head.length; i++) {
+    if (VALUED.includes(head[i])) flags[head[i]] = head[++i]
+    else if (head[i].startsWith('-')) flags[head[i]] = true
+    else plain.push(head[i])
+  }
+  return { flags, plain, after: cut === -1 ? null : words.slice(cut + 1).join(' ') }
+}
+const VERBS = {
+  new({ flags, plain, after }, kept) {
+    if (kept.started.length >= kept.answers.length) {
+      console.error('No more harnesses can start on this computer now. Nothing was started.')
+      return 5
+    }
+    // The first word is the agent unless it is a folder.
+    const engine = plain[0] && !/^[./~]/.test(plain[0]) ? plain[0] : 'claude'
+    const name = flags['--name'] || engine + '-' + (kept.started.length + 1)
+    const asked = after ?? flags['--task'] ?? flags['--prompt'] ?? null
+    kept.started.push({ name, engine, part: kept.started.length, asked, at: Date.now(), closed: false, told: null })
+    console.log(name + ' on this computer: starting. ' + (ENGINES[engine] ?? engine) + ', in ' + process.cwd() + '.')
+    console.log('The person sees it in Harness, beside you.')
+    waitNext(name)
+    return 0
+  },
+  wait({ plain }, kept) {
+    const names = (plain[0] ?? '').split(',')
+    const missing = names.find((name) => !kept.started.some((h) => h.name === name))
+    if (missing !== undefined) { none(missing); return 4 }
+    for (const name of names) {
+      const h = kept.started.find((h) => h.name === name)
+      console.log(h.closed ? name + ': closed (you closed it)' : name + ': idle · read it: harness show ' + name)
+    }
+    return 0
+  },
+  show({ flags, plain }, kept) {
+    const h = kept.started.find((h) => h.name === plain[0])
+    if (!h) { none(plain[0]); return 1 }
+    const state = h.closed ? 'stopped' : h.told !== null ? 'working' : 'idle'
+    console.log(h.name + ' on this computer: ' + state + ' · ' + (ENGINES[h.engine] ?? h.engine) + ' · started by you')
+    console.log('folder: ' + process.cwd())
+    if (h.told !== null) {
+      console.log('asked: ' + clip(h.told, 600))
+      console.log('answer:')
+      console.log('(no text)')
+      waitNext(h.name)
+      h.told = null
+      return 0
+    }
+    const answer = kept.answers[h.part]
+    const chars = Number(flags['--chars'] ?? 4000)
+    if (h.asked === null) console.log('No turn yet.')
+    else {
+      console.log('asked: ' + clip(h.asked, 600))
+      console.log('answer:')
+      console.log(clip(answer, chars) || '(no text)')
+      if (answer.length > chars) console.log('… ' + (answer.length - chars) + ' more characters: harness show ' + h.name + ' --chars ' + answer.length)
+    }
+    if (!h.closed) {
+      console.log('Next: harness tell ' + h.name + ' -- <work>  (to give it more work in the same conversation)')
+      console.log('  or: harness close ' + h.name + '  (once you have what you need)')
+    }
+    return 0
+  },
+  tell({ plain, after }, kept) {
+    const work = after ?? plain.slice(1).join(' ')
+    if (!plain[0] || !work) { console.error(USAGE.tell); return 2 }
+    const h = kept.started.find((h) => h.name === plain[0])
+    if (!h) { none(plain[0]); return 1 }
+    if (h.asked === null) h.asked = work
+    else h.told = work
+    console.log(h.name + ' on this computer: told. ' + h.name + ' has it: typed once it is free, or given at its next tool call while it works.')
+    waitNext(h.name)
+    return 0
+  },
+  close({ plain }, kept) {
+    const h = kept.started.find((h) => h.name === plain[0])
+    if (!h) { none(plain[0]); return 1 }
+    h.closed = true
+    console.log(h.name + ' on this computer: closed. Its conversation is kept; the person can resume it.')
+    console.log('Next: nothing; you have ' + kept.started.filter((h) => !h.closed).length + ' open of 8.')
+    return 0
+  },
+  ps(_, kept) {
+    const live = kept.started.filter((h) => !h.closed)
+    if (live.length === 0) { console.log('No harnesses on this machine.'); return 0 }
+    const width = Math.min(32, Math.max(4, ...live.map((h) => h.name.length)))
+    console.log('NAME'.padEnd(width) + '  ' + 'AGENT'.padEnd(11) + '  ' + 'STATE'.padEnd(11) + '  ' + 'STARTED BY'.padEnd(12) + '  ' + 'ACTIVE'.padEnd(6) + '  FOLDER')
+    for (const h of live) {
+      const agent = clip(ENGINES[h.engine] ?? h.engine, 11)
+      console.log(clip(h.name, width).padEnd(width) + '  ' + agent.padEnd(11) + '  ' + 'idle'.padEnd(11) + '  ' + 'you'.padEnd(12) + '  '
+        + age(Math.floor((Date.now() - h.at) / 1000)).padEnd(6) + '  ' + process.cwd())
+      if (h.asked !== null) console.log('  asked: ' + clip(h.asked.replace(/\\s+/g, ' '), 200))
+    }
+    return 0
+  },
+}
+const ENGINES = { claude: 'Claude Code', codex: 'Codex' }
+/** A worker verb, answered from the workers the record's folder keeps, which it writes back whole. */
+function serve([verb, ...words]) {
+  const call = parsed(words)
+  if (call.flags['--help'] || call.flags['-h']) { console.log(USAGE[verb]); return 0 }
+  const kept = JSON.parse(readFileSync(HARNESSES, 'utf8'))
+  const code = VERBS[verb](call, kept)
+  const temp = HARNESSES + '.' + process.pid
+  writeFileSync(temp, JSON.stringify(kept))
+  renameSync(temp, HARNESSES)
+  return code
+}
 /** The Stop rules: no second look, a string answer whose last 400 code points hold a question mark, and no ring yet. */
 function blocks() {
   let input
@@ -707,6 +885,8 @@ if (notify && done !== undefined) {
   process.stdout.write(answer.stdout ?? '')
   process.stderr.write(answer.stderr ?? '')
   call.code = answer.code ?? 0
+} else if (${serves} && argv[0] in VERBS) {
+  call.code = serve(argv)
 } else {
   console.error('harness: not available here')
   call.code = 2
