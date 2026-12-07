@@ -12,5 +12,5 @@ in a `.env` file beside `cuegarnet.json`. Box office keys start `cug_tix_`.
 
 ### `cuegarnet shows`
 
-Each performance of the production that is on sale, in date order: its date and start time, and the seats left of the
-house. Performances are added and moved under Productions > Performances on the web.
+Each performance of the production that is on sale, in order: its day, start time and week of the run (week 1 is the
+opening week), and the seats left of the house. Performances are added and moved under Productions > Performances on the web.

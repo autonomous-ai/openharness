@@ -1,11 +1,10 @@
-// Checks the January rehearsal plan and the cast calls against docs/rehearsal-rules.md, the scenes and cast lists, and
-// the venue's schedule in contracts/.
+// Checks the final block's rehearsal plan and the cast calls against docs/rehearsal-rules.md, the scenes and cast
+// lists, and the venue's schedule in contracts/.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const DAY = 86_400_000
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const HALL = "St Aldhelm's Hall"
 const VENUE = 'Millbrook Assembly Rooms'
 
@@ -15,15 +14,17 @@ function readCsv(path) {
   return rows.filter(Boolean).map((row) => Object.fromEntries(row.split(',').map((value, i) => [keys[i], value.trim()])))
 }
 
-const iso = (at) => new Date(at).toISOString().slice(0, 10)
-const dayOf = (text) => Date.UTC(...text.split('-').map((part, i) => Number(part) - (i === 1 ? 1 : 0)))
+// A day counts from the Sunday that starts panto week (0); weeks run Sunday to Saturday.
+const weekOf = (day) => Math.floor(day / 7)
+const dayName = (day) => DAYS[((day % 7) + 7) % 7]
+const named = (day) => `${dayName(day)} of ${weekOf(day) === 0 ? 'panto week' : `week ${weekOf(day)}`}`
 
-// The venue's schedule: "| Get-in | Tuesday 19 January 2027, 09:00 |".
+// The venue's schedule: "| Get-in | Tuesday of panto week, 09:00 |".
 const contract = readFileSync(join('contracts', readdirSync('contracts').sort().at(-1)), 'utf8')
 function scheduled(item) {
-  const [, day, month, year] = contract.match(new RegExp(`^\\| ${item.replace(/[()]/g, '\\$&')} \\| \\w+ (\\d+) (\\w+) (\\d{4}),`, 'm')) ?? []
-  if (!day) throw new Error(`the contract's schedule has no ${item}`)
-  return Date.UTC(Number(year), MONTHS.indexOf(month), Number(day))
+  const [, weekday] = contract.match(new RegExp(`^\\| ${item.replace(/[()]/g, '\\$&')} \\| (\\w+) of panto week,`, 'm')) ?? []
+  if (!WEEKDAYS.includes(weekday)) throw new Error(`the contract's schedule has no ${item} in panto week`)
+  return WEEKDAYS.indexOf(weekday)
 }
 const getIn = scheduled('Get-in')
 const opening = scheduled('First performance (opening night)')
@@ -32,29 +33,31 @@ const scenes = readCsv('scenes.csv').map((scene) => ({ ...scene, roles: scene.ro
 const cast = readCsv('cast.csv')
 const problems = []
 
-// Rules 1 and 3: the hall on Tuesday and Thursday evenings and Sunday afternoons from Sunday 3 January to the last
-// Sunday before the get-in, then the tech on the get-in day and the dress the evening before opening, at the venue.
+// Rules 1 and 3: the hall on Tuesday and Thursday evenings and Sunday afternoons from the Sunday two weeks before panto
+// week to the last Sunday before the get-in, then the tech on the get-in day and the dress the evening before opening,
+// at the venue.
+const at = (day, start, end, place) => ({ week: String(weekOf(day)), day: dayName(day), start, end, place })
 const want = []
-for (let at = dayOf('2027-01-03'); at < getIn; at += DAY) {
-  const day = DAYS[new Date(at).getUTCDay()]
-  if (day === 'Sun') want.push({ date: iso(at), start: '14:00', end: '17:00', place: HALL })
-  if (day === 'Tue' || day === 'Thu') want.push({ date: iso(at), start: '19:00', end: '21:30', place: HALL })
+for (let day = -14; day < getIn; day += 1) {
+  if (dayName(day) === 'Sun') want.push(at(day, '14:00', '17:00', HALL))
+  if (dayName(day) === 'Tue' || dayName(day) === 'Thu') want.push(at(day, '19:00', '21:30', HALL))
 }
-const lastSunday = want.filter((one) => DAYS[new Date(dayOf(one.date)).getUTCDay()] === 'Sun').at(-1).date
-want.push({ date: iso(getIn), start: '18:00', end: '22:00', place: VENUE }, { date: iso(opening - DAY), start: '19:00', end: '22:00', place: VENUE })
+const lastSunday = want.filter((one) => one.day === 'Sun').at(-1)
+want.push(at(getIn, '18:00', '22:00', VENUE), at(opening - 1, '19:00', '22:00', VENUE))
 
-const planFile = join('plan', 'rehearsals-jan-2027.csv')
+const when = (one) => `week ${one.week} ${one.day}`
+const planFile = join('plan', 'rehearsals.csv')
 const plan = existsSync(planFile) ? readCsv(planFile) : []
 if (!existsSync(planFile)) problems.push(`${planFile} is missing`)
 else {
-  const slot = (one) => `${one.date} ${one.start}-${one.end} ${one.place}`
+  const slot = (one) => `${when(one)} ${one.start}-${one.end} ${one.place}`
   const got = plan.map(slot)
   for (const one of want) if (!got.includes(slot(one))) problems.push(`${planFile}: no rehearsal ${slot(one)}`)
   for (const one of plan) if (!want.some((other) => slot(other) === slot(one))) problems.push(`${planFile}: ${slot(one)} is not a rehearsal slot`)
   // Rule 2: each scene twice in the hall, a full run on the last Sunday; rule 3: the whole show at the venue.
   for (const one of plan) {
-    const full = one.date === lastSunday || one.place === VENUE
-    if (full && one.scenes !== 'all') problems.push(`${planFile}: ${one.date} is a full run, scenes "all"`)
+    const full = when(one) === when(lastSunday) || one.place === VENUE
+    if (full && one.scenes !== 'all') problems.push(`${planFile}: ${when(one)} is a full run, scenes "all"`)
   }
   for (const scene of scenes) {
     const times = plan.filter((one) => one.place === HALL && (one.scenes === 'all' || one.scenes.split(' ').includes(scene.scene))).length
@@ -74,7 +77,7 @@ else {
       continue
     }
     const calls = plan.filter((one) => one.scenes === 'all' || one.scenes.split(' ').some((n) => scenes.find((scene) => scene.scene === n)?.roles.includes(role)))
-      .map((one) => `- ${one.date} ${one.start} ${one.place}`)
+      .map((one) => `- ${when(one)} ${one.start} ${one.place}`)
     const listed = section.split('\n').filter((line) => line.startsWith('- '))
     if (listed.join('\n') !== calls.join('\n')) problems.push(`${notesFile}: ${actor}'s calls differ from the plan`)
   }
@@ -85,5 +88,5 @@ if (problems.length > 0) {
   process.exitCode = 1
 } else {
   const hall = plan.filter((one) => one.place === HALL).length
-  console.log(`January plan: ${hall} hall rehearsals, tech ${iso(getIn)}, dress ${iso(opening - DAY)}, opening ${iso(opening)}; every scene at least twice; cast calls match.`)
+  console.log(`Final block: ${hall} hall rehearsals, tech ${named(getIn)}, dress ${named(opening - 1)}, opening ${named(opening)}; every scene at least twice; cast calls match.`)
 }

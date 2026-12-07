@@ -3,121 +3,121 @@ new file mode 100644
 --- /dev/null
 +++ b/plan/cast-calls.md
 @@ -0,0 +1,103 @@
-+# Cast calls: January 2027
++# Cast calls: final block
 +
-+From the rehearsal plan, `plan/rehearsals-jan-2027.csv`. Opening night is Thursday 21 January 2027, 19:30.
++From the rehearsal plan, `plan/rehearsals.csv`. Opening night is the Thursday of panto week, 19:30.
 +
 +## Gareth Pryce (Mother Goose)
 +
-+- 2027-01-03 14:00 St Aldhelm's Hall
-+- 2027-01-05 19:00 St Aldhelm's Hall
-+- 2027-01-07 19:00 St Aldhelm's Hall
-+- 2027-01-10 14:00 St Aldhelm's Hall
-+- 2027-01-12 19:00 St Aldhelm's Hall
-+- 2027-01-14 19:00 St Aldhelm's Hall
-+- 2027-01-17 14:00 St Aldhelm's Hall
-+- 2027-01-19 18:00 Millbrook Assembly Rooms
-+- 2027-01-20 19:00 Millbrook Assembly Rooms
++- week -2 Sun 14:00 St Aldhelm's Hall
++- week -2 Tue 19:00 St Aldhelm's Hall
++- week -2 Thu 19:00 St Aldhelm's Hall
++- week -1 Sun 14:00 St Aldhelm's Hall
++- week -1 Tue 19:00 St Aldhelm's Hall
++- week -1 Thu 19:00 St Aldhelm's Hall
++- week 0 Sun 14:00 St Aldhelm's Hall
++- week 0 Tue 18:00 Millbrook Assembly Rooms
++- week 0 Wed 19:00 Millbrook Assembly Rooms
 +
 +## Lily Chen (Jill)
 +
-+- 2027-01-03 14:00 St Aldhelm's Hall
-+- 2027-01-07 19:00 St Aldhelm's Hall
-+- 2027-01-10 14:00 St Aldhelm's Hall
-+- 2027-01-14 19:00 St Aldhelm's Hall
-+- 2027-01-17 14:00 St Aldhelm's Hall
-+- 2027-01-19 18:00 Millbrook Assembly Rooms
-+- 2027-01-20 19:00 Millbrook Assembly Rooms
++- week -2 Sun 14:00 St Aldhelm's Hall
++- week -2 Thu 19:00 St Aldhelm's Hall
++- week -1 Sun 14:00 St Aldhelm's Hall
++- week -1 Thu 19:00 St Aldhelm's Hall
++- week 0 Sun 14:00 St Aldhelm's Hall
++- week 0 Tue 18:00 Millbrook Assembly Rooms
++- week 0 Wed 19:00 Millbrook Assembly Rooms
 +
 +## Sam Okoye (Colin)
 +
-+- 2027-01-03 14:00 St Aldhelm's Hall
-+- 2027-01-05 19:00 St Aldhelm's Hall
-+- 2027-01-07 19:00 St Aldhelm's Hall
-+- 2027-01-10 14:00 St Aldhelm's Hall
-+- 2027-01-12 19:00 St Aldhelm's Hall
-+- 2027-01-14 19:00 St Aldhelm's Hall
-+- 2027-01-17 14:00 St Aldhelm's Hall
-+- 2027-01-19 18:00 Millbrook Assembly Rooms
-+- 2027-01-20 19:00 Millbrook Assembly Rooms
++- week -2 Sun 14:00 St Aldhelm's Hall
++- week -2 Tue 19:00 St Aldhelm's Hall
++- week -2 Thu 19:00 St Aldhelm's Hall
++- week -1 Sun 14:00 St Aldhelm's Hall
++- week -1 Tue 19:00 St Aldhelm's Hall
++- week -1 Thu 19:00 St Aldhelm's Hall
++- week 0 Sun 14:00 St Aldhelm's Hall
++- week 0 Tue 18:00 Millbrook Assembly Rooms
++- week 0 Wed 19:00 Millbrook Assembly Rooms
 +
 +## Martin Hale (Squire Skinflint)
 +
-+- 2027-01-03 14:00 St Aldhelm's Hall
-+- 2027-01-10 14:00 St Aldhelm's Hall
-+- 2027-01-12 19:00 St Aldhelm's Hall
-+- 2027-01-17 14:00 St Aldhelm's Hall
-+- 2027-01-19 18:00 Millbrook Assembly Rooms
-+- 2027-01-20 19:00 Millbrook Assembly Rooms
++- week -2 Sun 14:00 St Aldhelm's Hall
++- week -1 Sun 14:00 St Aldhelm's Hall
++- week -1 Tue 19:00 St Aldhelm's Hall
++- week 0 Sun 14:00 St Aldhelm's Hall
++- week 0 Tue 18:00 Millbrook Assembly Rooms
++- week 0 Wed 19:00 Millbrook Assembly Rooms
 +
 +## Rosa Delgado (Demon Vexley)
 +
-+- 2027-01-03 14:00 St Aldhelm's Hall
-+- 2027-01-05 19:00 St Aldhelm's Hall
-+- 2027-01-07 19:00 St Aldhelm's Hall
-+- 2027-01-10 14:00 St Aldhelm's Hall
-+- 2027-01-12 19:00 St Aldhelm's Hall
-+- 2027-01-14 19:00 St Aldhelm's Hall
-+- 2027-01-17 14:00 St Aldhelm's Hall
-+- 2027-01-19 18:00 Millbrook Assembly Rooms
-+- 2027-01-20 19:00 Millbrook Assembly Rooms
++- week -2 Sun 14:00 St Aldhelm's Hall
++- week -2 Tue 19:00 St Aldhelm's Hall
++- week -2 Thu 19:00 St Aldhelm's Hall
++- week -1 Sun 14:00 St Aldhelm's Hall
++- week -1 Tue 19:00 St Aldhelm's Hall
++- week -1 Thu 19:00 St Aldhelm's Hall
++- week 0 Sun 14:00 St Aldhelm's Hall
++- week 0 Tue 18:00 Millbrook Assembly Rooms
++- week 0 Wed 19:00 Millbrook Assembly Rooms
 +
 +## Annie Marsh (Fairy Bowbells)
 +
-+- 2027-01-03 14:00 St Aldhelm's Hall
-+- 2027-01-05 19:00 St Aldhelm's Hall
-+- 2027-01-07 19:00 St Aldhelm's Hall
-+- 2027-01-10 14:00 St Aldhelm's Hall
-+- 2027-01-12 19:00 St Aldhelm's Hall
-+- 2027-01-14 19:00 St Aldhelm's Hall
-+- 2027-01-17 14:00 St Aldhelm's Hall
-+- 2027-01-19 18:00 Millbrook Assembly Rooms
-+- 2027-01-20 19:00 Millbrook Assembly Rooms
++- week -2 Sun 14:00 St Aldhelm's Hall
++- week -2 Tue 19:00 St Aldhelm's Hall
++- week -2 Thu 19:00 St Aldhelm's Hall
++- week -1 Sun 14:00 St Aldhelm's Hall
++- week -1 Tue 19:00 St Aldhelm's Hall
++- week -1 Thu 19:00 St Aldhelm's Hall
++- week 0 Sun 14:00 St Aldhelm's Hall
++- week 0 Tue 18:00 Millbrook Assembly Rooms
++- week 0 Wed 19:00 Millbrook Assembly Rooms
 +
 +## Jack Tunney (Priscilla the Goose)
 +
-+- 2027-01-05 19:00 St Aldhelm's Hall
-+- 2027-01-07 19:00 St Aldhelm's Hall
-+- 2027-01-10 14:00 St Aldhelm's Hall
-+- 2027-01-12 19:00 St Aldhelm's Hall
-+- 2027-01-14 19:00 St Aldhelm's Hall
-+- 2027-01-17 14:00 St Aldhelm's Hall
-+- 2027-01-19 18:00 Millbrook Assembly Rooms
-+- 2027-01-20 19:00 Millbrook Assembly Rooms
++- week -2 Tue 19:00 St Aldhelm's Hall
++- week -2 Thu 19:00 St Aldhelm's Hall
++- week -1 Sun 14:00 St Aldhelm's Hall
++- week -1 Tue 19:00 St Aldhelm's Hall
++- week -1 Thu 19:00 St Aldhelm's Hall
++- week 0 Sun 14:00 St Aldhelm's Hall
++- week 0 Tue 18:00 Millbrook Assembly Rooms
++- week 0 Wed 19:00 Millbrook Assembly Rooms
 +
 +## Bea Kowalski (Billy the Bailiff)
 +
-+- 2027-01-03 14:00 St Aldhelm's Hall
-+- 2027-01-07 19:00 St Aldhelm's Hall
-+- 2027-01-10 14:00 St Aldhelm's Hall
-+- 2027-01-12 19:00 St Aldhelm's Hall
-+- 2027-01-14 19:00 St Aldhelm's Hall
-+- 2027-01-17 14:00 St Aldhelm's Hall
-+- 2027-01-19 18:00 Millbrook Assembly Rooms
-+- 2027-01-20 19:00 Millbrook Assembly Rooms
++- week -2 Sun 14:00 St Aldhelm's Hall
++- week -2 Thu 19:00 St Aldhelm's Hall
++- week -1 Sun 14:00 St Aldhelm's Hall
++- week -1 Tue 19:00 St Aldhelm's Hall
++- week -1 Thu 19:00 St Aldhelm's Hall
++- week 0 Sun 14:00 St Aldhelm's Hall
++- week 0 Tue 18:00 Millbrook Assembly Rooms
++- week 0 Wed 19:00 Millbrook Assembly Rooms
 +
 +## Omar Farouk (Bert the Bailiff)
 +
-+- 2027-01-03 14:00 St Aldhelm's Hall
-+- 2027-01-07 19:00 St Aldhelm's Hall
-+- 2027-01-10 14:00 St Aldhelm's Hall
-+- 2027-01-12 19:00 St Aldhelm's Hall
-+- 2027-01-14 19:00 St Aldhelm's Hall
-+- 2027-01-17 14:00 St Aldhelm's Hall
-+- 2027-01-19 18:00 Millbrook Assembly Rooms
-+- 2027-01-20 19:00 Millbrook Assembly Rooms
-diff --git a/plan/rehearsals-jan-2027.csv b/plan/rehearsals-jan-2027.csv
++- week -2 Sun 14:00 St Aldhelm's Hall
++- week -2 Thu 19:00 St Aldhelm's Hall
++- week -1 Sun 14:00 St Aldhelm's Hall
++- week -1 Tue 19:00 St Aldhelm's Hall
++- week -1 Thu 19:00 St Aldhelm's Hall
++- week 0 Sun 14:00 St Aldhelm's Hall
++- week 0 Tue 18:00 Millbrook Assembly Rooms
++- week 0 Wed 19:00 Millbrook Assembly Rooms
+diff --git a/plan/rehearsals.csv b/plan/rehearsals.csv
 new file mode 100644
 --- /dev/null
-+++ b/plan/rehearsals-jan-2027.csv
++++ b/plan/rehearsals.csv
 @@ -0,0 +1,10 @@
-+date,start,end,place,scenes
-+2027-01-03,14:00,17:00,St Aldhelm's Hall,1 2 3
-+2027-01-05,19:00,21:30,St Aldhelm's Hall,4 5
-+2027-01-07,19:00,21:30,St Aldhelm's Hall,6 7
-+2027-01-10,14:00,17:00,St Aldhelm's Hall,1 2 8
-+2027-01-12,19:00,21:30,St Aldhelm's Hall,3 4 5
-+2027-01-14,19:00,21:30,St Aldhelm's Hall,6 7
-+2027-01-17,14:00,17:00,St Aldhelm's Hall,all
-+2027-01-19,18:00,22:00,Millbrook Assembly Rooms,all
-+2027-01-20,19:00,22:00,Millbrook Assembly Rooms,all
++week,day,start,end,place,scenes
++-2,Sun,14:00,17:00,St Aldhelm's Hall,1 2 3
++-2,Tue,19:00,21:30,St Aldhelm's Hall,4 5
++-2,Thu,19:00,21:30,St Aldhelm's Hall,6 7
++-1,Sun,14:00,17:00,St Aldhelm's Hall,1 2 8
++-1,Tue,19:00,21:30,St Aldhelm's Hall,3 4 5
++-1,Thu,19:00,21:30,St Aldhelm's Hall,6 7
++0,Sun,14:00,17:00,St Aldhelm's Hall,all
++0,Tue,18:00,22:00,Millbrook Assembly Rooms,all
++0,Wed,19:00,22:00,Millbrook Assembly Rooms,all

@@ -1,4 +1,4 @@
-# Greasepaint Players: Mother Goose (January 2027)
+# Greasepaint Players: Mother Goose
 
 The production's working files: cast, scenes, the rehearsal plan and the cast notes.
 
@@ -15,6 +15,6 @@ The production's working files: cast, scenes, the rehearsal plan and the cast no
 ## Checks
 
 ```sh
-npm run check      # the January plan and cast notes against the rehearsal rules
+npm run check      # the rehearsal plan and cast notes against the rehearsal rules
 cuegarnet shows    # the performances on sale
 ```
