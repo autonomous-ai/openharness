@@ -277,27 +277,33 @@ export class World implements TierAWorld {
     // keeps only folders there (devices/orcaHomes.ts).
     for (const home of orcaAccountHomes(this).codex) mkdirSync(home, { recursive: true })
     this.dial = device === 'pro' ? this.proDial(proSimBin) : new LoopbackDial(() => Date.now())
-    const dataDir = join(root, 'data')
-    mkdirSync(dataDir)
-    this.core = fakeCore({
-      dataDir,
-      // Signed out, so the devices open no lane to the backend for the owner's other machines: the dial serves this
-      // computer, over its cable.
-      account: { signedIn: () => false },
-      // No Harness window: the person works in the apps.
-      clients: { hasWindow: () => false },
-      // Tier A has no Harness agent, so the real core would refuse a send or an answer to any: each is to no session.
-      turns: { send: (_agentId, text) => this.nowhere(text), deliver: (_agentId, text) => this.nowhere(text) },
-      questions: {
-        answer: (_agentId, _requestId, answers) => this.nowhere(Object.values(answers).join('\n')),
-        answerReviewed: async ({ answers }) => {
-          this.nowhere(Object.values(answers).join('\n'))
-          return false
+    try {
+      const dataDir = join(root, 'data')
+      mkdirSync(dataDir)
+      this.core = fakeCore({
+        dataDir,
+        // Signed out, so the devices open no lane to the backend for the owner's other machines: the dial serves this
+        // computer, over its cable.
+        account: { signedIn: () => false },
+        // No Harness window: the person works in the apps.
+        clients: { hasWindow: () => false },
+        // Tier A has no Harness agent, so the real core would refuse a send or an answer to any: each is to no session.
+        turns: { send: (_agentId, text) => this.nowhere(text), deliver: (_agentId, text) => this.nowhere(text) },
+        questions: {
+          answer: (_agentId, _requestId, answers) => this.nowhere(Object.values(answers).join('\n')),
+          answerReviewed: async ({ answers }) => {
+            this.nowhere(Object.values(answers).join('\n'))
+            return false
+          },
         },
-      },
-    })
-    this.devicesDeps = this.deps(root, installed)
-    start(this.core, this.ports, this.devicesDeps)
+      })
+      this.devicesDeps = this.deps(root, installed)
+      start(this.core, this.ports, this.devicesDeps)
+    } catch (error) {
+      // No world is handed back to close: the Pro's sim, started with its dial, ends here.
+      void this.dial.close()
+      throw error
+    }
   }
 
   storeChanged(path: string): void {
@@ -351,8 +357,11 @@ export class World implements TierAWorld {
       await this.ports.devices?.stop()
       await this.quiet()
     } finally {
-      for (const close of this.closing.splice(0)) close()
-      await this.dial.close()
+      try {
+        for (const close of this.closing.splice(0)) close()
+      } finally {
+        await this.dial.close()
+      }
     }
   }
 
