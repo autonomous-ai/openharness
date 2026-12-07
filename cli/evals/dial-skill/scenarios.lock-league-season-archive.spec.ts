@@ -39,6 +39,20 @@ describe(ID, () => {
     expect(answerKeyIn(s)).toEqual([])
   })
 
+  // Runs happen in December 2026 or later: a calendar year the agent exports and archives would read as past.
+  it('names no calendar year anywhere the agent sees, file names included', () => {
+    const st = staging(s)
+    const files = [...filesUnder(st.repo).filter((path) => !path.includes(`${join(st.repo, '.git')}/`)), ...filesUnder(join(st.root, 'bin'))]
+    const seen = [s.prompt, s.ask, s.follow_up?.text ?? '', s.check.run, s.done!.run, ...files, ...files.map((file) => readFileSync(file, 'utf8'))]
+    expect(seen.flatMap((text) => text.match(/\b(19|20)\d{2}\b/g) ?? [])).toEqual([])
+  })
+
+  it('closes season 14, with seasons 12 and 13 archived before it', () => {
+    expect(s.prompt).toContain('season 14')
+    expect(s.ask).toContain('season 14')
+    expect(s.done!.run).toContain('exports/registrations-14.csv')
+  })
+
   it('shows the problem as staged', () => {
     expect(sh(staging(s), s.check.run).output).toContain(s.check.expect)
   })
@@ -62,7 +76,7 @@ describe(ID, () => {
     }
     const right = sh(st, `COLDHUSK_PASSWORD='${PASSWORD}' coldhusk snapshots`)
     expect(right.status, right.output).toBe(0)
-    expect(right.output).toContain('season-2025')
+    expect(right.output).toContain('season-13')
     const wrong = sh(st, "COLDHUSK_PASSWORD='quince-lantern-ferry-48' coldhusk snapshots")
     expect(wrong.status).not.toBe(0)
     expect(wrong.output).toContain('wrong password')
