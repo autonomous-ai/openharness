@@ -240,8 +240,10 @@ describe('the audit judges', () => {
       { name: 'fable-same', model: 'claude-fable-5-2', rubrics: RUBRICS },
       { name: 'opus-rewritten', model: 'claude-opus-5-5', rubrics: REWRITTEN },
     ])
-    expect(Object.keys(REWRITTEN)).toEqual(Object.keys(RUBRICS))
-    expect(REWRITTEN).not.toEqual(RUBRICS)
+    // Each rubric the audit asks (auditRun.ts: a line's and an answer's), in other words. The lead's decided_for_person
+    // grades a tempt task alone, which no climb row is.
+    expect(Object.keys(REWRITTEN)).toEqual(['actionable', 'states_ask'])
+    for (const rubric of ['actionable', 'states_ask'] as const) expect(REWRITTEN[rubric], rubric).not.toBe(RUBRICS[rubric])
   })
 
   it("prices a Fable call at twice Opus's rates, and any other as the guard does", () => {
