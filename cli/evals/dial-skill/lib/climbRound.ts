@@ -30,6 +30,10 @@ export const REFUSED = 'the runner refused a pass (exit 2); run the climb again 
 // The proposer's schema asks for exactly this many.
 const CANDIDATES = 4
 
+/** The probe failures a skill's text decides (lib/probe.ts's probeFailure): how its listing came out. Any other, a
+ *  timeout, an error, a hook's start line or a Codex home's layer, would fail every candidate and the best alike. */
+const LISTING_FAULT = /^(?:dial \S+, expected \S+|\d+ crowd skills? cut|listing over [\d,]+ characters)$/
+
 export interface ClimbDeps {
   clock: Clock
   /** The runner's exit code, or the signal that ended it. */
@@ -268,7 +272,7 @@ async function passes(ctx: Ctx, variant: string, split: 'train' | 'val'): Promis
     // climb: the round goes on with the other candidates.
     if (split === 'train' && variant !== 'baseline') {
       const probe = readRows<{ failure?: string | null }>(join(dir, variant, 'probes.jsonl')).slice(before.probes.length).find((row) => row.failure)
-      if (action === 'refused' && probe && !added.length) return faultCandidate(ctx, variant, `probe: ${probe.failure}`)
+      if (action === 'refused' && probe && LISTING_FAULT.test(probe.failure!) && !added.length) return faultCandidate(ctx, variant, `probe: ${probe.failure}`)
       if (action === 'retry-once' && retried) return faultCandidate(ctx, variant, 'unlisted')
     }
     // Recorded nowhere, so the next run tries the same pass again.

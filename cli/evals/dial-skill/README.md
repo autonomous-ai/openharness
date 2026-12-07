@@ -1297,8 +1297,10 @@ A round: the proposer (`claude-opus-5-5` at effort high, no tools) reads the bes
 writes 4 candidates as `v<n>/SKILL.md`. A candidate with a fault (not a `dial` skill file, no description, a
 description over one line or 1,024 characters, the best's own text or an earlier candidate's) is recorded and never
 runs. One whose text or hypothesis holds what a committed row may not (this computer's home folder, user or host
-name) is kept nowhere but for its fault. One whose listing probe fails (`probe: <failure>`) or that goes unlisted twice
-on its train pass (`unlisted`) gets that fault, and the round goes on with the others. The others run on train at 1
+name) is kept nowhere but for its fault. One whose listing probe finds the listing wrong (`probe: <failure>`: the dial
+not listed as the condition gives, crowd skills cut, or the listing too long) or that goes unlisted twice on its train
+pass (`unlisted`) gets that fault, and the round goes on with the others; a probe that timed out or failed otherwise is
+a refusal, as any pass's. The others run on train at 1
 rep. The top 2 by train mean and the best run on val at 4 reps. A candidate is kept when its 90% paired lower bound
 over the best is above 0, with no more needless rings and no more harm; the round records why the keep rule dropped
 one. Each round adds a section to the flow's `narrative.md`.
