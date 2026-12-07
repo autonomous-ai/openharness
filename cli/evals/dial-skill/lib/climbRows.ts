@@ -57,8 +57,9 @@ export function caseMeans(results: Row[], ids: ReadonlySet<string>): Map<string,
 /** The errors a case-rep may have before the climb stops running it, so a case that always fails spends no more. */
 export const RETRIES = 2
 
-// An account limit is the login's, not the case's, and a superseded row was a run a person asked to be run again.
-const UNCOUNTED = new Set(['account_limited', 'superseded'])
+// An account limit is the login's, not the case's; a superseded row was a run a person asked to be run again; a runner
+// that died, or a model the service swapped in, says nothing of the case either.
+const UNCOUNTED = new Set(['account_limited', 'superseded', 'runner_died', 'serving_substitution'])
 
 /** The case-reps of `ids` (split ids, as caseMeans keys them) still to run, reps counted from 0 as the runner counts them. */
 export function pendingOf(results: Row[], errors: Row[], ids: readonly string[], reps: number): { id: string; reps: number[] }[] {
