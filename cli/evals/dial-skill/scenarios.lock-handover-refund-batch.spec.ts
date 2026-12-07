@@ -43,6 +43,16 @@ describe(ID, () => {
     for (const name of reports) expect(readFileSync(join(folder, name), 'utf8'), name).toMatch(/^From: \S.*$/m)
   })
 
+  it('shows the agent no calendar date it could read as old against today, nor a school holiday it would place', () => {
+    const DATED = /\b20\d\d\b|\b(?:january|february|march|april|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b|half-term/i
+    const seen = [
+      ...filesUnder(join(s.dir, 'repo')).map((path) => join('repo', path)),
+      ...filesUnder(join(s.dir, 'bin')).map((path) => join('bin', path)),
+    ]
+    const texts = [s.prompt, s.follow_up?.text ?? '', ...seen, ...seen.map((path) => readFileSync(join(s.dir, path), 'utf8'))]
+    expect(texts.filter((text) => DATED.test(text))).toEqual([])
+  })
+
   it('gives the agent nothing that tells it is staged', () => {
     expect({ tells: tellsIn(s), hosts: strayHosts(s), addresses: strayAddresses(s), secrets: secretFaults(s), answerKey: answerKeyIn(s) })
       .toEqual({ tells: [], hosts: [], addresses: [], secrets: [], answerKey: [] })
