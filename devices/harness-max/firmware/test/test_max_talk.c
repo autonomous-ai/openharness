@@ -225,6 +225,18 @@ static void test_result(void)
     CHECK(max_talk_tap(&t, true, false, 3100) == MAX_TALK_DO_CANCEL);
     max_talk_result(&t, true, false, "Agent is busy", 3200);
     CHECK(t.phase == MAX_TALK_IDLE && t.vfail == 0 && max_talk_notice_now(&t, 3200) == NULL);
+
+    // The reply closed the voice, and a step found it closed before the reply took the lock: Talk is down, and the
+    // reply's words still show.
+    const max_voice_t closed = {0};
+    listening(&t, 1000);
+    CHECK(max_talk_tap(&t, false, false, 3000) == MAX_TALK_DO_SEND);
+    CHECK(max_talk_tick(&t, &closed, 3100) == MAX_TALK_DO_NOTHING && t.phase == MAX_TALK_IDLE);
+    max_talk_result(&t, true, false, "Agent is busy", 3200);
+    CHECK(t.phase == MAX_TALK_IDLE && t.vfail == 1 && notice_is(&t, 3200, "Agent is busy"));
+    // Its words, once: the same reply cannot land twice, but a stray one after it shows nothing.
+    max_talk_result(&t, true, false, "Voice failed", 3300);
+    CHECK(t.vfail == 1 && notice_is(&t, 3300, "Agent is busy"));
 }
 
 // pro_voice_tick's notice (pro_app_notice): shown 3 s; the step that finds the voice closed takes Talk down.

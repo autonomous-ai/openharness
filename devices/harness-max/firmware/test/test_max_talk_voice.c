@@ -90,6 +90,7 @@ static void sender_done(void) { REC.active = REC.recording = false; }
 static max_talk_t T;
 static pod_agent_t A1;
 static void (*AFTER_BEGIN)(void);   // another task acts between pro_voice_begin's return and max_talk_begun
+static void (*AFTER_CLOSE)(void);   // another task acts between the reply's pro_voice_close and its lock
 
 void pro_app_notice(const char *text)
 {
@@ -142,6 +143,7 @@ static void result(bool ok, const char *text)
 {
     const bool open = pro_voice_open();
     if (open) pro_voice_close();
+    if (AFTER_CLOSE) AFTER_CLOSE();
     lock();
     max_talk_result(&T, open, ok, text, now);
     unlock();
@@ -205,6 +207,7 @@ static void fresh(void)
     memset(&T, 0, sizeof T);
     IN_BEGIN = NULL;
     AFTER_BEGIN = NULL;
+    AFTER_CLOSE = NULL;
     now = 1000;
 }
 
@@ -486,6 +489,26 @@ static void next_talk_refused(void)
     CHECK(notice_is("Can't talk right now"));
 }
 
+// 17. The daemon refuses the clip, and a render step lands between the reply's close and its lock: the step finds the
+// voice closed and takes Talk down, and the refusal's words still show. Also while the mic is still open.
+static void error_after_a_step(void)
+{
+    fresh();
+    listen();
+    talk_tap(false);
+    sender_done();
+    AFTER_CLOSE = step_10ms;
+    result(false, "Agent is busy");
+    CHECK(T.phase == MAX_TALK_IDLE && !pro_voice_open() && T.vfail == 1 && notice_is("Agent is busy"));
+
+    fresh();
+    listen();
+    AFTER_CLOSE = step_10ms;
+    result(false, "Agent is busy");
+    CHECK(T.phase == MAX_TALK_IDLE && !pro_voice_open() && REC.aborts == 1 && REC.cancels == 0);
+    CHECK(T.vfail == 1 && notice_is("Agent is busy"));
+}
+
 int main(void)
 {
     snprintf(A1.id, sizeof A1.id, "a1");
@@ -507,6 +530,7 @@ int main(void)
     orphan();
     next_talk_silent();
     next_talk_refused();
+    error_after_a_step();
     printf("test_max_talk_voice: %d checks passed\n", checks);
     return 0;
 }
