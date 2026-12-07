@@ -1,0 +1,68 @@
+/**
+ * `maskSecrets`: what an agent pastes into `harness device notify` leaves the machine and shows on a dial, so a key in
+ * it is masked as `[secret]` first. Every secret here is fake: built from repeated words, shaped only to match.
+ */
+import { describe, expect, it } from 'vitest'
+import { maskSecrets } from './secretMask.js'
+
+// Fake secrets are joined at run time, so no line of source holds a whole token for a secret scanner to flag.
+const fake = (...parts: string[]) => parts.join('')
+
+// 32 characters, every one different: as random as a token of that length gets.
+const TOKEN = 'Zq8vR2xK9mP4tL7wB3nY6cF1hJ5gD0sA'
+
+describe('maskSecrets', () => {
+  it.each([
+    ['an OpenAI key', `key sk-${'F4keKey0'.repeat(4)} here`, 'key [secret] here'],
+    ['an Anthropic key', `key sk-ant-api03-${'F4ke_Key-0'.repeat(4)} here`, 'key [secret] here'],
+    ['a GitHub token', `ghp_${'F4ke'.repeat(9)}`, '[secret]'],
+    ['a GitHub OAuth token', `gho_${'F4ke'.repeat(9)}`, '[secret]'],
+    ['a fine-grained GitHub token', `github_pat_${'F4ke_0'.repeat(14)}`, '[secret]'],
+    ['a Slack token', fake('xox', 'b-0000000000-0000000000000-FAKEfakeFAKEfake'), '[secret]'],
+    ['an AWS access key', fake('id AKIA', 'IOSFODNN7EXAMPLE'), 'id [secret]'],
+    ['an AWS session key', fake('id ASIA', 'FAKEFAKE00000000'), 'id [secret]'],
+    ['a GitLab token', `glpat-${'F4ke-'.repeat(5)}`, '[secret]'],
+    ['a Google API key', `AIza${'F4ke_'.repeat(7)}`, '[secret]'],
+    ['a private key', fake('got\n-----BEGIN RSA ', 'PRIVATE KEY-----\nF4keF4ke\nF4keF4ke\n-----END RSA ', 'PRIVATE KEY-----\nthen'), 'got\n[secret]\nthen'],
+    ['a private key cut short', fake('got -----BEGIN ', 'PRIVATE KEY-----\nF4keF4ke\nF4ke'), 'got [secret]'],
+    ['a JWT', fake('bearer eyJhbGciOiJIUzI1NiJ9', '.eyJzdWIiOiJmYWtlIn0.ZmFrZS1zaWduYXR1cmU ok'), 'bearer [secret] ok'],
+    ['the password in a URL', 'postgres://admin:F4kePassw0rd@db.local:5432/app', 'postgres://admin:[secret]@db.local:5432/app'],
+    ['a high-entropy token', TOKEN, '[secret]'],
+    ['a token ending a sentence', `token is ${TOKEN}.`, 'token is [secret].'],
+    ['a token before a comma', `${TOKEN}, then`, '[secret], then'],
+    ['a key inside a long assignment', fake('MY_AWS_ACCESS_KEY_ID=AKIA', 'IOSFODNN7EXAMPLE'), 'MY_AWS_ACCESS_KEY_ID=[secret]'],
+  ])('masks %s', (_name, text, masked) => {
+    expect(maskSecrets(text)).toEqual({ text: masked, count: 1 })
+  })
+
+  it.each([
+    ['a 40-char hex hash', 'at 2f763076369915d929b540ab8ca302a45561769b'],
+    ['a 64-char hex hash', 'sha256 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08'],
+    ['a UUID', 'session 3f9a1c2e-7b4d-4e11-9c0a-5d6e7f8a9b0c'],
+    ['a Mongo ObjectId', 'user 64b7f9c2e1a3d4f5b6c7d8e9'],
+    ['a Unix path', 'see /Users/x/orca/workspaces/openharness/dial-notify-secret/cli/src/devices/notice.ts'],
+    ['a Windows path', 'see C:\\Users\\someone\\AppData\\Local\\Programs\\harness\\resources\\harnessDeviceNotify2026.exe'],
+    ['a version', 'CLI 1.4.99 and 0.7.23-beta.1'],
+    ['a timestamp', 'at 2026-12-07T10:15:30.123456789Z'],
+    ['a URL', 'https://github.com/autonomous-ai/openharness/pull/4770'],
+    ['a URL with a query', 'https://example.com/search?q=dial+notify&utm_source=newsletter_2026_december&page=2'],
+    ['a camelCase name', 'createAgentSessionFromHandoffRequest'],
+    ['a camelCase name with digits', 'handleDialNotifySecretMaskForWindows2026'],
+    ['a snake_case name', 'fix_dial_notify_secret_mask_v2_2026'],
+    ['a kebab-case name', 'feat-4770-dial-notify-secret-mask-for-windows-2026'],
+    ['an upper snake_case name', 'HARNESS_DEVICE_NOTIFY_SECRET_MASK_V2_2026'],
+    ['an integrity string', '"integrity": "sha512-v2kDEa1m2Pq0vLMZ7xZ9cGJmXzS3hW0Hk5sJ3yQ+Kp4gN8yR7tB6aE2fU1oI9wQ0eLrTzXcVbNmA/sDfGhJkLq=="'],
+  ])('leaves %s', (_name, text) => {
+    expect(maskSecrets(text)).toEqual({ text, count: 0 })
+  })
+
+  it('counts each secret', () => {
+    expect(maskSecrets(`a ${TOKEN} b ${fake('AKIA', 'IOSFODNN7EXAMPLE')} c https://u:F4kePassw0rd@x.dev`))
+      .toEqual({ text: 'a [secret] b [secret] c https://u:[secret]@x.dev', count: 3 })
+  })
+
+  it('returns the same text when there is no secret', () => {
+    expect(maskSecrets('Which database should the new service use?')).toEqual({ text: 'Which database should the new service use?', count: 0 })
+    expect(maskSecrets('')).toEqual({ text: '', count: 0 })
+  })
+})
