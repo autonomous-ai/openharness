@@ -8,6 +8,7 @@ import { isLocalOnly, withoutUpdate } from './cardUpdate.js'
 import type { LiveEvent } from './normalize.js'
 import { BODY_MAX_CHARS, RECAP_MAX_CHARS, deriveTurnSummary } from './deviceRecap.js'
 import { directorySyncSupported } from './secureState.js'
+import { cableStepFor } from '../cable/cableHost.js'
 
 // A disk that fills mid-write: half the bytes land, then ENOSPC; and what the writer flushed, in order. Under both
 // module names, since the mirror and the state writer import it under different ones.
@@ -1293,5 +1294,62 @@ describe('the recap files are never written over or left half-written', () => {
     // Deleting a session that holds nothing saves the same maps, strictly.
     mirror.deleteHistory('none')
     expect(held()).toEqual(timed)
+  })
+})
+
+describe('tool steps hold no key', () => {
+  // Fake secrets are joined at run time, never whole on one line (push protection).
+  const fake = (...parts: string[]) => parts.join('')
+  const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+  const BEARER = 'Authorization: Bearer F4keT0kenF4keT0ken'
+  const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+
+  beforeEach(() => { dataDir = mkdtempSync(join(tmpdir(), 'adapter-commander-')) })
+  afterEach(() => { rmSync(dataDir, { recursive: true, force: true }) })
+
+  const run = (tool: string, input: unknown) => {
+    const frames: CommanderFrame[] = []
+    const mirror = new CommanderMirror({ send: f => frames.push(f), sendWeb: () => {}, hasDevice: () => true,
+      summarize: async () => null, dataDir })
+    mirror.ingest([{ type: 'turn_started', payload: { userMessage: 'go' } },
+      { type: 'tool_start', payload: { id: 't1', tool, input } }] as LiveEvent[], 's')
+    return { frames, mirror }
+  }
+  const toolFrame = (frames: CommanderFrame[]) => frames.find(f => f.payload.kind === 'tool')!
+
+  it('a Bash command with a Bearer token', () => {
+    const { payload } = toolFrame(run('Bash', { command: `curl -H "${BEARER}" https://api.example.dev` }).frames)
+    for (const field of [payload.recap, payload.detail] as string[]) {
+      expect(field).toContain('[secret]')
+      expect(leaks(field, 'F4keT0kenF4keT0ken')).toBe(false)
+    }
+  })
+
+  it('a key across the 60-character recap cut and the 200-character detail cut', () => {
+    // The key starts 7 characters before the cut: cut first, `sk-F4ke` would show and no shape would match it.
+    const assign = 'export OPENAI_API_KEY='
+    const keyAt = (start: number) => `${'w'.repeat(start - assign.length - 1)} ${assign}${KEY}`
+    // The recap cuts at 59 characters plus `…`; the detail at 199 after its `command: ` label.
+    for (const command of [keyAt(59 - 7), keyAt(199 - 7 - 'command: '.length)]) {
+      const frame = toolFrame(run('Bash', { command }).frames)
+      expect(leaks(frame.payload.recap as string, KEY)).toBe(false)
+      expect(leaks(frame.payload.detail as string, KEY)).toBe(false)
+      expect(leaks(cableStepFor(frame)!.step, KEY)).toBe(false)
+    }
+  })
+
+  it('a sub-agent\'s description with a key', () => {
+    const { frames } = run('Task', { description: `check ${KEY}` })
+    const rows = frames.filter(f => f.payload.kind === 'agents').pop()!.payload.agents as Array<{ text: string }>
+    expect(rows.map(r => r.text)).toEqual(['› check [secret]'])
+  })
+
+  it('a TodoWrite item with a key', () => {
+    const { frames, mirror } = run('TodoWrite', { todos: [{ content: `rotate ${KEY}`, status: 'pending' }] })
+    const todosOf = (f: CommanderFrame | undefined) => (f?.payload.todos as Array<{ c: string }> | undefined)?.[0]?.c
+    expect(todosOf(frames.find(f => f.payload.kind === 'processing' && f.payload.todos))).toBe('rotate [secret]')
+    frames.length = 0
+    mirror.heartbeat('s')
+    expect(todosOf(frames.find(f => f.payload.kind === 'processing' && f.payload.todos))).toBe('rotate [secret]')
   })
 })
