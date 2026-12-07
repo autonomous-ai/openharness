@@ -40,6 +40,17 @@ typedef struct {
     char quest[POD_AGENTS_MAX][ID_MAX];           // agents with an open question ("" a free slot)
     char quest_req[POD_AGENTS_MAX][64];           // its request id by quest's slot, for question.close ("" unknown)
     ht_need_t need_rows[HT_NEEDS_MAX];            // a needs frame's rows, cleaned: too big for the cable_link stack
+    // The library sweep (spec "State on connect"): pro_app.c's request state and pod_glue.c's walk in one.
+    struct {
+        bool restart;                             // a link-up: a sweep is due at once
+        bool active;                              // pages are being asked for in turn
+        bool ask;                                 // the next page is due at once (a sweep began or a page advanced)
+        bool pending;                             // a request is out, unanswered
+        int offset;                               // the offset asked for next
+        int last_next;                            // the offset after the last page taken: one that does not advance ends it
+        uint32_t started_ms, asked_ms, try_ms;    // the sweep's start, the last request, the last failed send
+        uint32_t request;                         // the latest player.library.get's id
+    } sweep;
 } max_feed_t;
 
 void max_feed_init(max_feed_t *f, pod_model_t *m);          // pod_model_reset
@@ -61,3 +72,14 @@ int max_feed_list(const max_feed_t *f, const pod_agent_t *out[], int max);
 int max_feed_pages(const max_feed_t *f);                    // ceil(list / 3); 0 for none
 bool max_feed_turn_page(max_feed_t *f, int delta);          // +1 next, -1 previous; false (no change) past either end
 void max_feed_screen(max_feed_t *f, max_screen_t *out);     // clamps f->page to the list first
+
+#define MAX_SWEEP_MS 30000u        // a sweep at link-up and every 30 s from its start; one running longer starts over (POD_SWEEP_MS)
+#define MAX_SWEEP_STALL_MS 3000u   // a request nobody answered is asked again (pro_app.c SWEEP_STALL_MS)
+#define MAX_SWEEP_RETRY_MS 1000u   // a request that could not go out is tried again (pro_app.c SWEEP_RETRY_MS)
+// True with the offset and a new request id (counting up from 1) when a player.library.get is due now.
+bool max_feed_library_due(max_feed_t *f, uint32_t now_ms, int *offset, uint32_t *request);
+void max_feed_library_sent(max_feed_t *f, bool sent, uint32_t now_ms);   // pro_cable_request_library's result
+// A page: each row's status to an agent the model already holds (pod_model_library_status; never _library_row, so a
+// row adds no agent); the sweep moves to offset + count, or ends when count <= 0, offset + count >= total, or the page
+// does not advance (pod_glue.c:882-902).
+void max_feed_library(max_feed_t *f, const pro_library_row_t *rows, int count, int offset, int total, uint32_t now_ms);

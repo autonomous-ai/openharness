@@ -156,12 +156,17 @@ void max_feed_link(max_feed_t *f, bool up)
         f->page = 0;
         memset(f->busy, 0, sizeof f->busy);
         memset(f->quest, 0, sizeof f->quest);
+        // The sweep is abandoned; the next link starts it again from offset 0.
+        f->sweep.active = f->sweep.ask = f->sweep.pending = false;
         return;
     }
     // Another computer on a live link: the last one's apps are not its, and an older daemon there sends none to replace
     // them. needs_on and apps_switch came with its welcome, before this call, so nothing else is reset here.
     if (m->linked) pod_model_apps(m, NULL, 0, "");
     pod_model_link(m, true);
+    // Every link-up looks the library up at once; another computer's abandons the last one's sweep.
+    f->sweep.active = f->sweep.ask = f->sweep.pending = false;
+    f->sweep.restart = true;
 }
 
 // Kept for the first screen while no session is up; the Max draws no hint in M1.
@@ -385,4 +390,60 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
         }
         if (s == MAX_STATE_NEEDS) out->asking_pages |= (uint16_t)(1u << (i / MAX_PER_PAGE));
     }
+}
+
+// ---- the library sweep (spec "State on connect"; pro_app.c R15, pod_glue.c pod_ui_sweep_*) ----------------
+
+// Every timer compares this difference, so it holds across the uint32 clock's wrap.
+static int32_t since(uint32_t now_ms, uint32_t then_ms) { return (int32_t)(now_ms - then_ms); }
+
+bool max_feed_library_due(max_feed_t *f, uint32_t now_ms, int *offset, uint32_t *request)
+{
+    if (!f->model->linked) return false;
+    // A new sweep at link-up, every MAX_SWEEP_MS from the last one's start, or over one that has run longer (pod_glue.c).
+    const int32_t run = since(now_ms, f->sweep.started_ms);
+    if (f->sweep.restart || (f->sweep.active ? run > (int32_t)MAX_SWEEP_MS : run >= (int32_t)MAX_SWEEP_MS)) {
+        f->sweep.restart = false;
+        f->sweep.active = f->sweep.ask = true;
+        f->sweep.offset = f->sweep.last_next = 0;
+        f->sweep.started_ms = now_ms;
+    }
+    if (!f->sweep.active) return false;
+    // The page is pinned by its id: one nobody answered is asked again after the stall, one that could not go out after
+    // the retry (pro_app.c).
+    if (!f->sweep.ask && !(f->sweep.pending ? since(now_ms, f->sweep.asked_ms) > (int32_t)MAX_SWEEP_STALL_MS
+                                            : since(now_ms, f->sweep.try_ms) >= (int32_t)MAX_SWEEP_RETRY_MS))
+        return false;
+    // Pending from now, before it is sent, so a fast reply is not undone by a late write (pro_app.c queue_library).
+    f->sweep.ask = false;
+    f->sweep.pending = true;
+    f->sweep.asked_ms = now_ms;
+    *offset = f->sweep.offset;
+    *request = ++f->sweep.request;
+    return true;
+}
+
+// The stall clock runs from the request, so a sent one changes nothing.
+void max_feed_library_sent(max_feed_t *f, bool sent, uint32_t now_ms)
+{
+    if (sent) return;
+    f->sweep.pending = false;
+    f->sweep.try_ms = now_ms;
+}
+
+void max_feed_library(max_feed_t *f, const pro_library_row_t *rows, int count, int offset, int total, uint32_t now_ms)
+{
+    if (!f->model->linked) return;   // a page after a drop: the sweep was abandoned with the link
+    f->sweep.pending = false;
+    // A status only: a library row never adds an agent, so the Overview stays the daemon's list.
+    for (int i = 0; i < count; i++) pod_model_library_status(f->model, rows[i].id, rows[i].status, now_ms);
+    if (!f->sweep.active) return;   // a page nobody here asked for: statuses only
+    // The daemon clamps an offset past the last full page, so the page's own offset + count is where it ended.
+    const int next = offset + count;
+    if (count <= 0 || next >= total || next <= f->sweep.last_next) {
+        f->sweep.active = false;
+        return;
+    }
+    f->sweep.last_next = f->sweep.offset = next;
+    f->sweep.ask = true;
 }
