@@ -72,22 +72,50 @@ describe('HarnessSource', () => {
   })
 
   it('forgets the state of an agent that left', () => {
-    const src = new HarnessSource(() => 1_000)
+    let now = 1_000
+    const src = new HarnessSource(() => now)
     src.update(ROWS, 'mine', new Map())
     src.noteCard('l2', 'done')
+    now += 30_001
     src.keepListed(ROWS.filter((r) => r.id !== 'l2'))
     src.keepListed(ROWS)
     expect(src.list().find((a) => a.id === 'l2')).toMatchObject({ state: 'idle', unseenDone: false })
   })
 
   it('keeps another machine\'s agent\'s state while the fleet lists it, and forgets it once it left', () => {
-    const src = new HarnessSource(() => 1_000)
+    let now = 1_000
+    const src = new HarnessSource(() => now)
     src.noteCard('r1', 'done')
     src.update(ROWS, 'mine', new Map())
+    now += 60_000
     src.keepListed(ROWS)
     expect(src.stateOf('r1')).toBe('done')
     expect(src.list().map((a) => a.id)).toEqual(['l1', 'l2'])
     src.keepListed(ROWS.filter((r) => r.id !== 'r1'))
     expect(src.stateOf('r1')).toBeUndefined()
+  })
+
+  it('keeps the state a card left for an agent no list holds yet, as another machine\'s list comes every few seconds', () => {
+    let now = 1_000
+    const src = new HarnessSource(() => now)
+    src.noteCard('new', 'done')
+    now += 20_000
+    src.keepListed(ROWS)
+    src.keepListed([...ROWS, { id: 'new' }])
+    expect(src.stateOf('new')).toBe('done')
+  })
+
+  it('forgets an agent no list holds once its last card is 30 s old', () => {
+    let now = 1_000
+    const src = new HarnessSource(() => now)
+    src.noteCard('new', 'processing')
+    now += 20_000
+    src.noteCard('new', 'processing')
+    now += 30_000
+    src.keepListed(ROWS)
+    expect(src.stateOf('new')).toBe('working')
+    now += 1
+    src.keepListed(ROWS)
+    expect(src.stateOf('new')).toBeUndefined()
   })
 })

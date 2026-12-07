@@ -4401,12 +4401,25 @@ describe('DaemonCableHost player library and member ids', () => {
   it('forgets the state of an agent the list no longer holds, with a window open too', async () => {
     AGENTS.length = 0
     AGENTS.push({ agentId: 'a1', registeredAt: 1, active: true, terminalAvailable: true, engine: 'claude' })
+    // Before the host: its harness source keeps the Date.now it is built with.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    onTestFinished(() => { vi.useRealTimers() })
     const host = new DaemonCableHost(wiring(), fleetOf([]))
     host.setSwarms({ active: 'w', swarms: [{ id: 'w', name: 'Work', agentIds: ['a1'], panes: 1 }], tiles: [] })
     host.harness.noteCard('a1', 'done')
     host.harness.noteCard('gone', 'done')
+    vi.setSystemTime(Date.now() + 30_001)
     await host.listAgentSnapshot()
     expect([host.harness.stateOf('a1'), host.harness.stateOf('gone')]).toEqual(['done', undefined])
+    AGENTS.length = 0
+  })
+  it('keeps a Done the list read before its agent came, as another machine\'s list is asked every 5 s', async () => {
+    AGENTS.length = 0
+    const host = new DaemonCableHost(wiring(), fleetOf([]))
+    host.harness.noteCard('new', 'done')
+    await host.listAgentSnapshot()
+    AGENTS.push({ agentId: 'new', registeredAt: 1, active: true, terminalAvailable: true, engine: 'claude' })
+    expect((await host.playerLibrary()).map((r) => [r.id, r.status])).toEqual([['new', 'finished']])
     AGENTS.length = 0
   })
 })
