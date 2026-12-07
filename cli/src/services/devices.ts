@@ -1490,8 +1490,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     refresh,
     displayName: (session) => core.agents.displayName(session),
     appFocus: () => focus.voice ?? undefined,
-    // The line is a terminal's command or an outside agent's prompt, either of which can hold a key: masked whole here,
-    // the one place the dial reads it from. `action` comes masked from the recaps.
+    // The line is the core's (Claude Code's spinner label, Codex's status label or a cloud agent's activity) or an outside
+    // agent's wait, which says what its prompt asks: either can hold a key, masked whole here, the one place the dial reads
+    // it from. `action` comes masked from the recaps.
     activityText: async (agentId) => {
       const line = outsideLine(agentId)
       const text = line === undefined ? await core.agents.activityText(agentId) : line
