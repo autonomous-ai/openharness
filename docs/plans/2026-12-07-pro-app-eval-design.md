@@ -356,8 +356,8 @@ in front.
 - **PR5b**, a guard that passes before and after the fix: from Home, reached by tier A's `home` step, Home stays.
 - **PR5c**, both devices: Orca comes to the front 500 ms after a swipe to b. The round's face slides to Orca's o1 (its
   firmware adds the new agent before it removes the old), so the expectation is the round's (PM, 2026-12-07): `focus`
-  on o1, and on the Pro `screen` Orca's room on o1 (a per-check gap on the round). The round scores it; the Pro shows
-  the Apps screen and fails on purpose, a hill-climb item.
+  on o1, and on the Pro `screen` Orca's room on o1 (a per-check gap on the round). The round scores it; on main before
+  the firmware fix (fix/pro-front-follow-touch) the Pro shows the Apps screen within 4 s of a touch and fails it.
 
 ### PR6: an agent leaves the ring and comes back
 

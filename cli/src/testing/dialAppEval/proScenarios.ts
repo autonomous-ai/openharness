@@ -112,10 +112,8 @@ export function proScenarios(): Scenario[] {
       // reads a's agent screen, then swipes to b. The front comes 500 ms after the swipe step, about 900 ms after the lift
       // on the Pro, whose swipe ends with the round's 400 ms rest (SWIPE_REST_MS), and the look 2 s later. As Orca's ring
       // comes the round's face slides to o1 (its firmware adds the new agent before it removes the old), so the Pro should
-      // open Orca's room on o1, never the Apps screen. Within POD_FOLLOW_QUIET_MS (4 s) of the touch its firmware opens no
-      // room: b leaves the ring the daemon sends it, the shown app's alone, and it shows the Apps screen, which 18e2b7da5f
-      // keeps on purpose over a recent touch (pod_glue.c follows_front_app). The screen check is the Pro's: a gap on the
-      // round.
+      // open Orca's room on o1, never the Apps screen, even within POD_FOLLOW_QUIET_MS (4 s) of the touch. The screen check
+      // is the Pro's: a gap on the round.
       steps: [
         ...pr5Opening,
         { kind: 'pick', page: 'claude' },
