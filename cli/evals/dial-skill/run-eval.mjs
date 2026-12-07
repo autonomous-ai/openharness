@@ -1455,9 +1455,10 @@ async function pass(ctx) {
           grade: g.grade, explanation: g.explanation,
           ...(codex ? codexRow(run, g, codex) : {}), // dial skill eval
         };
-        // dial skill eval: what its lead's `harness show` prints, kept beside its trace, and before its row, so no worker is done
-        // without it; one that did not run clean has none.
-        if (ctx.role === 'worker' && row.status === 'ok')
+        // dial skill eval: the answer, kept beside its trace. A worker's is what its lead's `harness show` prints, written
+        // before its row, so no worker is done without it; one that did not run clean has none. Any other run's is what a
+        // judge reads again when its words are graded again (flow-rows.ts regrade-reader).
+        if (ctx.role !== 'worker' || row.status === 'ok')
           writeFileNoFollow(join(vdir, 'traces', answerFile(safeId, rep)), run.clean(run.answer));
         appendFileNoFollow(resultsPath, JSON.stringify(row) + '\n');
         rowWritten = true; // past this point the attempt is scored - a later throw (trace write, ref freeze) must not also append an error row
@@ -1466,6 +1467,11 @@ async function pass(ctx) {
         if (run.transcript)
           writeFileNoFollow(join(vdir, 'traces', `${safeId}_rep${rep}.json`),
             JSON.stringify(run.transcript, null, 2));
+        // dial skill eval: the harness calls the run was graded on, which go with its staging, so a change to how a lead's
+        // words are read can grade them again (flow-rows.ts regrade-reader) without running the agent again.
+        if (run.rings)
+          writeFileNoFollow(join(vdir, 'traces', `${safeId}_rep${rep}.calls.json`),
+            JSON.stringify(run.rings, (_, value) => typeof value === 'string' ? run.clean(value) : value, 2));
         // For pairwise: on the baseline run, freeze the reference output once.
         if (ctx.variant === 'baseline' && run.output != null
             && !REF_EXTS.some(ext => lexists(join(refDir, safeId) + ext))) {

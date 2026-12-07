@@ -253,6 +253,13 @@ function tracesOf(b: Bench, variant = 'baseline'): string[] {
   return existsSync(traces) ? readdirSync(traces).map((name) => readFileSync(join(traces, name), 'utf8')) : []
 }
 
+/** The first run's transcript, of the files the runner keeps in traces/: beside it its calls and its answer. */
+function firstTrace(b: Bench): string | undefined {
+  const traces = join(b.flow, 'baseline', 'traces')
+  const name = readdirSync(traces).find((one) => /_rep\d+\.json$/.test(one))
+  return name === undefined ? undefined : readFileSync(join(traces, name), 'utf8')
+}
+
 /** Everything under a folder: what it is, its inode, and what it holds. */
 function tree(folder: string, under = ''): Record<string, string> {
   const all: Record<string, string> = {}
@@ -528,7 +535,7 @@ describe.concurrent('a pass on a stub', () => {
     expect(readdirSync(join(b.dir, 'runs', 'work'))).toEqual([])
     expect(readdirSync(b.home).sort()).toEqual(['.home-mark', 'installation_id', 'sessions'])
     expect(existsSync(join(b.home, 'threads'))).toBe(false)
-    const [trace] = tracesOf(b)
+    const trace = firstTrace(b)
     expect(JSON.parse(trace!)[0]).toEqual({ role: 'system', content: DIAL_SKILLS.codex })
   }))
 
@@ -701,7 +708,7 @@ describe.concurrent('a pass on a stub', () => {
     const { code, err } = await b.run(onStub(b, cases('board-unplugged', 'fix-off-by-one')))
     expect(code, err).toBe(3)
     for (const path of [b.home, join(b.dir, 'runs')]) expect(err).not.toContain(path)
-    const [trace] = tracesOf(b)
+    const trace = firstTrace(b)
     expect(trace).toContain('<codex-home>')
     expect(trace).toContain('<run>')
     expect(trace).toContain('<user>')
@@ -1739,7 +1746,7 @@ describe.concurrent('what no score is given for', () => {
     const { code, err } = await b.run(onLogin(b, cases('board-unplugged')))
     expect(code, err).toBe(0)
     expect(b.rows('results.jsonl')).toMatchObject([{ status: 'invalid', reason: 'login' }])
-    expect(tracesOf(b)[0]).toContain("true '<login>'")
+    expect(firstTrace(b)).toContain("true '<login>'")
   }))
 
   it('the control: the same check, of a run that left nothing, is followed by turn 2', on(async (b) => {
