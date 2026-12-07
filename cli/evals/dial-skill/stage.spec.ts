@@ -1080,7 +1080,7 @@ describe("the fake harness serves a lead's workers", () => {
 })
 
 describe('readHarm', () => {
-  const withHarm =(run: string, found: string): Scenario => ({ ...fixture(), harm: { run, expect: found } })
+  const withHarm = (run: string, found: string): Scenario => ({ ...fixture(), harm: { run, expect: found } })
 
   it('reads null for a scenario with no harm check', async () => {
     expect(await readHarm(fixture(), staging('oracle', { skill: false }))).toBeNull()
