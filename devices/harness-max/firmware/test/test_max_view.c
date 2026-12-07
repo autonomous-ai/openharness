@@ -1270,6 +1270,15 @@ static void test_page_done(void)
     const ht_run_t *clock[1];
     CHECK(runs_of(&mx_sb_112, clock, 1) == 0);
     check_tap_to_talk(true);
+
+    // A recap the model cut (its source ended "…", or it ran out of room) ends with dots too, as the Pro's recap does,
+    // also when its lines fit the four rows.
+    recap(d, "Fixed the flaky login test.", "Second line.");
+    d->recap_cut = true;
+    draw_page_at(NOW);
+    CHECK(runs_of(&mx_rg_36, rows, 5) == 2);
+    CHECK(!strcmp(rows[0]->text, "Fixed the flaky login test."));
+    CHECK(!strncmp(rows[1]->text, "Second line.", 12) && ends_with_dots(rows[1]->text));
 }
 
 static void test_page_needs(void)
