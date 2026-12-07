@@ -2414,6 +2414,22 @@ describe('createDialCodexPluginSetup', () => {
     expect(r.fake(home).calls.filter((call) => call === '--version')).toHaveLength(2)
   })
 
+  // A computer with a dial and no codex looks for it at each pass, which reads the login shell's PATH every 10 minutes:
+  // once a pass, not again for the version.
+  it('a pass whose step looked Codex up reads its version through that lookup', async () => {
+    const r = rig()
+    const home = codexHome()
+    r.state.homes = [home]
+    r.state.found = false
+    expect(await r.toldVersions()).toEqual(['unknown'])
+    expect(r.looked).toEqual([home])
+
+    r.state.found = true
+    expect(await r.toldVersions()).toEqual(['known'])
+    expect(r.looked).toEqual([home, home])
+    expect(r.fake(home).calls).toEqual(['--version', `plugin marketplace add ${r.marketplace}`, ADD, '--version'])
+  })
+
   // One binary serves every home, and a step whose --version failed or hung waits its hour: so does the version read, or
   // a broken Codex would run at every pass while its homes, current, run nothing.
   it.each<[string, FakeOptions]>([
