@@ -52,18 +52,20 @@ alert. Asks already ring with no presence rule (Task 3 pins that).
 
 | File | Tasks | What changes |
 |---|---|---|
-| `cli/src/cable/notices.ts` | 1, 2 | 1: presence, quiet, rouse out. 2: the newest card is the face; `rang`, `takeHour` out |
-| `cli/src/cable/notices.spec.ts` | 1, 2 | rig loses `present`; quiet and rouse cases go; second-card cases |
+| `cli/src/cable/notices.ts` | 1, 2, 5 | 1: presence, quiet, rouse out. 2: the newest card is the face; `rang`, `takeHour` out. 5: `spoken` out |
+| `cli/src/cable/notices.spec.ts` | 1, 2, 5 | rig loses `present`; quiet and rouse cases go; second-card cases; 5: the dial's words leave waiting cards |
 | `cli/src/cable/needs.ts`, `needs.spec.ts` | 1 | `NeedRow.quiet` and the card's quiet out |
 | `cli/src/lib/dialNotice.ts`, `dialNotice.spec.ts` | 2 | `NoticeLimits.take` loses `hour`; `takeHour` out |
-| `cli/src/services/devices.ts` | 1, 2, 3 | 1: rouse, `rousing`, `present`, suffix out. 2: `noticeShown`, `reaskNotice` simplified. 3: summary rule order |
-| `cli/src/services/devices.spec.ts` | 1, 2, 3 | red tests per case; quiet cases rewritten or removed |
-| `cli/src/cable/dialUsage.ts`, `dialUsage.spec.ts` | 1 | `noticeShown`, `noticeRoused` out |
+| `cli/src/services/devices.ts` | 1, 2, 3, 5 | 1: rouse, `rousing`, `present`, suffix out. 2: `noticeShown`, `reaskNotice` simplified. 3: summary rule order. 5: `spoke` is `prompted(caller, 'dial')` |
+| `cli/src/services/devices.spec.ts` | 1, 2, 3, 5 | red tests per case; quiet cases rewritten or removed |
+| `cli/src/cable/dialUsage.ts`, `dialUsage.spec.ts` | 1, 5 | `noticeShown`, `noticeRoused` out. 5: `spoken` out of `PERSONS` |
+| `cli/src/cable/cableSession.ts`, `cableSession.spec.ts` | 5 | the `spoke` comments |
+| `cli/e2e/deviceNotify.e2e.ts` | 5 | the dial's words leave the waiting card |
 | `cli/e2e/dialUsage.e2e.ts` | 1 | the person-there notices ring; counts without present and roused |
-| `cli/AGENTS.md` (devices row, line 81) | 1, 2 | the quiet-card sentence out; the face is the newest card |
-| `docs/product-measurement.md` (lines 155-159) | 1, 4 | 1: the two names end with this CLI. 4: no "held quiet" or "queued behind" card |
+| `cli/AGENTS.md` (devices row, line 81) | 1, 2, 5 | the quiet-card sentence out; the face is the newest card |
+| `docs/product-measurement.md` (lines 155-159) | 1, 4, 5 | 1: the two names end with this CLI. 4: no "held quiet" or "queued behind" card |
 | `devices/harness-pro/docs/cable.md` | 1, 3 | 1 (lines 88-89): `ring`/`take` lose the quiet-card clause. 3 (line 165): Clarify's failed end |
-| `docs/cli.md` (line 33, `harness device notify`) | 4 | no quiet card; the newest card is the face and rings |
+| `docs/cli.md` (line 33, `harness device notify`) | 4, 5 | no quiet card; the newest card is the face and rings |
 
 Tasks 1, 2 and 3 all touch `devices.ts` and `devices.spec.ts`, so they run one after another; only 2 depends on 1.
 Task 4 shares `product-measurement.md` with Task 1, so it runs after it.
@@ -364,6 +366,34 @@ only: no failing test, one commit.
 - [ ] **Step 2: Commit**
 
 `git commit -m "Docs: every notify card rings"` with the two files.
+
+---
+
+### Task 5: The dial's words count as a typed prompt
+
+**Effort:** high. **Depends on:** Task 3 (shares `devices.ts` and `devices.spec.ts`). Added after the plan's go (Ken,
+2026-12-07): the person's words from the dial no longer close every card of their agent.
+
+**Files:**
+- Modify: `cli/src/cable/notices.ts` (`Notices.spoken()` and the `spoken` end removed; the `prompted` comment names the
+  dial's words and the undone close of 2026-11-30), `cli/src/services/devices.ts` (the host's `spoke`: an outside
+  agent's `notices.prompted(caller, 'dial')`, found by its entry's keys; the notice block comment),
+  `cli/src/cable/dialUsage.ts` (`PERSONS` loses `spoken`), `cli/src/cable/cableSession.ts` (the `spoke` doc comment)
+- Modify docs: the spec's "Decided cases", `docs/cli.md` (the notify row), `cli/AGENTS.md` (the devices row),
+  `docs/product-measurement.md` (the waiting cards row)
+- Test: `cli/src/cable/notices.spec.ts`, `cli/src/services/devices.spec.ts`, `cli/src/cable/dialUsage.spec.ts`,
+  `cli/src/cable/cableSession.spec.ts` (comments), `cli/e2e/deviceNotify.e2e.ts`
+
+- [x] **Red:** in `notices.spec.ts`, `the dial's words close the other card of their agent by said, and leave its
+  waiting cards` (listed, shown, held again, prompted) and `every end there is is in the table of ends` (fails while
+  `spoken` is an end); in `devices.spec.ts`, through the host's `spoke`: the waiting card stays listed and not closed
+  on the dial, and its `--done` is answered on the dial; the proceeding card goes by voice; queued words leave it; the
+  waiting counts' `plain words of the dial` cases leave the waiting cards, prompted (`maybe` when the agent leaves).
+  `deviceNotify.e2e.ts`: words its mod took take the plain card and leave the waiting one on the dial and in `--list`.
+- [x] **Green:** as in Files. Words held behind a turn or steered into it start none, so the host's `spoke` is where
+  they count, as they arrive; the hook's `dial` start stays and finds nothing more to close. A Harness agent's are its
+  next turn start, as before. A Voice on one card (`replied`) is unchanged.
+- [x] **Docs:** one commit after the code.
 
 ---
 

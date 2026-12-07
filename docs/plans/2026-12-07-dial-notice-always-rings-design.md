@@ -47,6 +47,10 @@ on the dial still mutes it; that stays the firmware's job.
 - Firmware, outside this change: the published round dial 0.0.94 (`c8a0ae79df`, 2026-10-28) does not ring a question
   or a `turn.error` for the agent on its face; `3fbc722727` (#4654, 2026-11-27) made every alert ring and is not
   published yet. Its release is taken up apart.
+- The person's words from the dial count as a typed prompt (Ken, 2026-12-07): when they reach an agent, its plain or
+  proceeding card goes (end `said`) and its waiting cards stay, marked prompted, until the agent closes them with
+  `--done <id>`. This undoes the close of every card of that agent of 2026-11-30 (Diego); a Voice on one card still
+  takes that card alone.
 - Harness Pro, outside this change: `looking` (`devices/harness-pro/firmware/main/app/pod_glue.c:1049`, used at 1067)
   silences a `turn.error` and a question without `needs` while the awake glass shows that agent. It is its own task.
 
