@@ -76,6 +76,7 @@ static pthread_cond_t g_turn_moved = PTHREAD_COND_INITIALIZER;
 static bool g_hello_turn;   // the hello thread runs; the main thread waits until it blocks again
 static TaskFunction_t g_hello_fn;
 static void *g_hello_arg;
+static pthread_t g_hello_thread;
 
 static void wait_turn(bool hello)
 {
@@ -92,23 +93,26 @@ static void *hello_thread(void *unused)
     return NULL;
 }
 
-// Only pro_cable_start creates a task this way: the hello task. Its first turn is as soon as the clock runs.
+// Only pro_cable_start creates a task this way: the hello task. Its first turn is as soon as the clock runs. The
+// handoff knows that one task alone: a second would run outside the sim's time order, so it ends the run.
 BaseType_t xTaskCreate(TaskFunction_t fn, const char *name, uint32_t stack, void *arg, unsigned prio, TaskHandle_t *out)
 {
     (void)name; (void)stack; (void)prio;
+    if (g_hello_fn) fail("a second xTaskCreate");
     g_hello_fn = fn;
     g_hello_arg = arg;
-    pthread_t t;
-    if (pthread_create(&t, NULL, hello_thread, NULL)) return pdFALSE;
-    pthread_detach(t);
+    if (pthread_create(&g_hello_thread, NULL, hello_thread, NULL)) return pdFALSE;
+    pthread_detach(g_hello_thread);
     g_hello_at = g_now_ms;
     if (out) *out = &g_hello_task;
     return pdPASS;
 }
 
-// The hello task's sleep: its wake is recorded and the main thread runs until the clock reaches it.
+// The hello task's sleep: its wake is recorded and the main thread runs until the clock reaches it. Any other
+// thread's sleep would wait for a turn that never comes.
 void vTaskDelay(TickType_t ticks)
 {
+    if (!g_hello_fn || !pthread_equal(pthread_self(), g_hello_thread)) fail("vTaskDelay outside the hello task");
     pthread_mutex_lock(&g_turn_lock);
     g_hello_at = g_now_ms + (int64_t)ticks;
     g_hello_turn = false;
