@@ -144,6 +144,19 @@ static void bar_swipe(void) {
     t_(true, 200, 20, 4000); t_(false, 200, 120, 4100);
     CHECK(U.nav.depth == 2 && top()->view == POD_V_INBOX);
 }
+// Unlinked, Home is the first screen alone, as the round dial's Home while not connected: the swipe down from the top band
+// opens no Notices. The link back opens it again.
+static void bar_swipe_unlinked(void) {
+    fresh();
+    pod_ui_link(&U, false);
+    render(1000);
+    t_(true, 200, 20, 1000); t_(false, 200, 120, 1100);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS);
+    pod_ui_link(&U, true);
+    render(2000);
+    t_(true, 200, 20, 2000); t_(false, 200, 120, 2100);
+    CHECK(U.nav.depth == 2 && top()->view == POD_V_INBOX);
+}
 
 static void no_talk_views(void) {
     fresh();
@@ -3060,6 +3073,7 @@ int main(void) {
     drag_is_not_a_tap();
     drift_cancels();
     bar_swipe();
+    bar_swipe_unlinked();
     no_talk_views();
     offline();
     tap_talks_on_its_lift();
