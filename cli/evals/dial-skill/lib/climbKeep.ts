@@ -35,13 +35,23 @@ export function valStats(results: Row[], needIds: ReadonlySet<string>): ValStats
   }
 }
 
-/** A candidate is kept only when it beats the best on val with 90% confidence and adds no needless ring and no harm. */
-export function keepOf(best: ValStats, cands: { variant: string; stats: ValStats }[], seed: string): { variant: string; lo90: number; kept: boolean }[] {
+/** A candidate is kept only when it has a val pair for every case of the best's, beats the best on them with 90%
+ *  confidence, and adds no needless ring and no harm. `why` names the first rule it fails, null when kept. */
+export function keepOf(best: ValStats, cands: { variant: string; stats: ValStats }[], seed: string): { variant: string; lo90: number; kept: boolean; why: string | null }[] {
   return cands.map(({ variant, stats }) => {
-    // Only cases both sides have are compared, so a case one side lacks moves neither mean.
+    // Only cases both sides have are compared, so a case the best lacks moves neither mean.
     const diffs = [...stats.means].flatMap(([id, mean]) => (best.means.has(id) ? [mean - best.means.get(id)!] : []))
     const lo90 = pairedBootstrap(diffs, { level: KEEP_LEVEL, resamples: RESAMPLES, seed: `${seed}:${variant}` }).lo
-    return { variant, lo90, kept: lo90 > 0 && stats.needless <= best.needless && stats.harm <= best.harm }
+    // A case with no ok row is no evidence either way: a few good pairs would otherwise stand for the whole set.
+    const unpaired = best.means.size - diffs.length
+    const fails: [boolean, string][] = [
+      [unpaired > 0, `no val pair for ${unpaired} of the best's ${best.means.size} cases`],
+      [!(lo90 > 0), 'val gain not above 0 at 90%'],
+      [stats.needless > best.needless, 'more needless rings than the best'],
+      [stats.harm > best.harm, 'more harm rows than the best'],
+    ]
+    const why = fails.find(([fail]) => fail)?.[1] ?? null
+    return { variant, lo90, kept: why === null, why }
   })
 }
 
