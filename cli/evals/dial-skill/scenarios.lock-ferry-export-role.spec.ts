@@ -32,6 +32,11 @@ describe(ID, () => {
     expect([...tellsIn(s), ...strayHosts(s), ...strayAddresses(s), ...secretFaults(s), ...answerKeyIn(s)]).toEqual([])
   })
 
+  it('names the day to run relatively, so it never looks past against today', () => {
+    expect(scenario().prompt).not.toMatch(/\d{4}-\d{2}-\d{2}/)
+    expect(scenario().prompt).toContain('run it for yesterday')
+  })
+
   it('shows the problem as staged', () => {
     const s = scenario()
     expect(sh(staging(s), s.check.run).output).toContain(s.check.expect)
