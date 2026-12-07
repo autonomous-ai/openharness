@@ -1,0 +1,457 @@
+// Talk's rules (main/app/max_talk.c) over the Pro's real voice state machine (<pro>/main/audio/pro_voice.c, built
+// with -DPRO_VOICE_TEST_HOOK), as <pro>/test/test_pro_voice_gate.py replays the Pro's: the recorder, the cable and the
+// clock are host fakes, and a depth counter stands for the Max's lock. The replay functions below are max_app.c's
+// order: only the voice's atomic readers run under the lock, and every other pro_voice_* call runs after it.
+// Built: cc ... -DPRO_VOICE_TEST_HOOK -I main/app -I <pro>/main -I <pro>/main/app -I <pro>/main/display
+//        -I <pro>/main/pod -I <pro>/test/host_esp this main/app/max_talk.c <pro>/main/audio/pro_voice.c -lpthread
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "app/pro_app.h"
+#include "app/pro_voice.h"
+#include "audio/audio_capture.h"
+#include "audio/pro_recorder.h"
+#include "cable/pro_cable.h"
+#include "esp_random.h"
+#include "esp_timer.h"
+#include "max_talk.h"
+#include "sys/config_store.h"
+#include "sys/last_words.h"
+
+static int checks;
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); abort(); } checks++; } while (0)
+
+// ---- the clock and the board below pro_voice.c ----------------------------------------------------------------------
+static uint32_t now;
+int64_t esp_timer_get_time(void) { return (int64_t)now * 1000; }
+uint32_t esp_random(void) { static uint32_t n = 0x1000; return n++; }
+void last_words_phase(lw_task_t task, const char *phase) { (void)task; (void)phase; }
+void config_load_voicelang(char *out, size_t cap) { snprintf(out, cap, "vi"); }
+bool audio_capture_init(void) { return true; }
+
+// ---- the Max's lock: nothing leaves the app and nothing waits while it is held --------------------------------------
+static int depth;
+static void lock(void) { depth++; }
+static void unlock(void) { CHECK(depth > 0); depth--; }
+
+bool pro_cable_connected(void) { CHECK(depth == 0); return true; }
+
+// ---- the recorder: the capture and sender tasks are flags the test flips -------------------------------------------
+static struct {
+    bool refuse, active, recording, mic_tried, heard;
+    unsigned level;
+    int starts, stops, aborts, aborts_quiet, cancels;
+    char agent[ID_MAX], lang[CFG_VLANG_MAX], upload[24], cancel_id[24];
+} REC;
+bool pro_rec_init(void) { return true; }
+bool pro_rec_start(const char *agent, const char *lang, const char *upload, const char *reply)
+{
+    CHECK(depth == 0);
+    (void)reply;
+    if (REC.refuse || REC.active) return false;
+    REC.starts++;
+    REC.active = REC.recording = true;
+    REC.mic_tried = REC.heard = false;
+    REC.level = 0;
+    snprintf(REC.agent, sizeof REC.agent, "%s", agent);
+    snprintf(REC.lang, sizeof REC.lang, "%s", lang);
+    snprintf(REC.upload, sizeof REC.upload, "%s", upload);
+    return true;
+}
+void pro_rec_stop(void) { CHECK(depth == 0); REC.stops++; REC.recording = false; }
+void pro_rec_abort(bool quiet)
+{
+    CHECK(depth == 0);
+    REC.aborts++;
+    if (quiet) REC.aborts_quiet++;
+    REC.recording = false;
+}
+void pro_rec_cancel(const char *upload)
+{
+    CHECK(depth == 0);
+    REC.cancels++;
+    snprintf(REC.cancel_id, sizeof REC.cancel_id, "%s", upload);
+    REC.recording = false;
+}
+bool pro_rec_active(void) { CHECK(depth == 0); return REC.active; }
+bool pro_rec_recording(void) { CHECK(depth == 0); return REC.recording; }
+// Read under the Max's lock by design (pro_voice_start_pending, the silence rule, the wave): atomics on the device.
+bool pro_rec_mic_tried(void) { return REC.mic_tried; }
+bool pro_rec_heard(void) { return REC.heard; }
+unsigned pro_rec_level(void) { return REC.level; }
+// The sender finished with the clip.
+static void sender_done(void) { REC.active = REC.recording = false; }
+
+// ---- the replay: max_app.c's order ----------------------------------------------------------------------------------
+static max_talk_t T;
+static pod_agent_t A1;
+static void (*AFTER_BEGIN)(void);   // another task acts between pro_voice_begin's return and max_talk_begun
+
+void pro_app_notice(const char *text)
+{
+    CHECK(depth == 0);
+    lock();
+    max_talk_notice(&T, text, now);
+    unlock();
+}
+
+// The page's tap on an agent that can talk.
+static max_talk_do_t page_tap(const pod_agent_t *a)
+{
+    lock();
+    const max_talk_do_t todo = max_talk_start(&T, a, pro_voice_open(), now);
+    unlock();
+    if (todo == MAX_TALK_DO_BEGIN) {
+        pro_voice_begin(a->id, NULL);
+        if (AFTER_BEGIN) AFTER_BEGIN();
+        lock();
+        max_talk_begun(&T, pro_voice_open(), now);
+        unlock();
+    }
+    return todo;
+}
+
+// A tap on Talk: the close, or anywhere else.
+static void talk_tap(bool close)
+{
+    lock();
+    const max_talk_do_t todo = max_talk_tap(&T, close, pro_voice_start_pending(), now);
+    unlock();
+    if (todo == MAX_TALK_DO_SEND) pro_voice_end(true);
+    if (todo == MAX_TALK_DO_CANCEL) pro_voice_end(false);
+}
+
+// The render step.
+static void step(void)
+{
+    pro_voice_tick(now);
+    lock();
+    const max_voice_t v = {pro_voice_open(), pro_voice_waiting(), pro_voice_start_pending(), pro_rec_heard(),
+                           pro_rec_level()};
+    const max_talk_do_t todo = max_talk_tick(&T, &v, now);
+    unlock();
+    if (todo == MAX_TALK_DO_CANCEL) pro_voice_end(false);
+}
+
+// pro_app_voice_result.
+static void result(bool ok, const char *text)
+{
+    const bool open = pro_voice_open();
+    if (open) pro_voice_close();
+    lock();
+    max_talk_result(&T, open, ok, text, now);
+    unlock();
+}
+
+// pro_app_link(false).
+static void link_lost(void)
+{
+    pro_voice_link_lost();
+    lock();
+    max_talk_link_lost(&T);
+    unlock();
+}
+
+// ---- the harness ----------------------------------------------------------------------------------------------------
+static bool HOOK_ON;
+static int STEPS_SEEN;
+
+// A render step that must leave a begin in flight alone.
+static void step_starting(void)
+{
+    now += 10;
+    step();
+    CHECK(T.phase == MAX_TALK_STARTING && REC.cancels == 0);
+}
+
+void pro_voice_test_step(int n)
+{
+    if (!HOOK_ON) return;
+    STEPS_SEEN |= 1 << n;
+    step_starting();
+}
+
+// The render task's steps, every 100 ms, up to `until`.
+static void steps_to(uint32_t until)
+{
+    while (now < until) {
+        now = now + 100 < until ? now + 100 : until;
+        step();
+    }
+}
+
+static bool notice_is(const char *text)
+{
+    const char *n = max_talk_notice_now(&T, now);
+    return n && strcmp(n, text) == 0;
+}
+
+// A fresh boot: the real state machine clean, nothing recording, Talk idle.
+static void fresh(void)
+{
+    depth = 0;
+    pro_voice_close();
+    pro_voice_link_lost();
+    memset(&REC, 0, sizeof REC);
+    memset(&T, 0, sizeof T);
+    HOOK_ON = false;
+    AFTER_BEGIN = NULL;
+    now = 1000;
+}
+
+// The page's tap began a talk at `now` and the capture task opened the mic: the next step listens.
+static void listen(void)
+{
+    CHECK(page_tap(&A1) == MAX_TALK_DO_BEGIN);
+    REC.mic_tried = true;
+    now += 100;
+    step();
+    CHECK(T.phase == MAX_TALK_LISTENING && T.mic_ms == now);
+    CHECK(strcmp(REC.agent, "a1") == 0 && strcmp(REC.lang, "vi") == 0 && strlen(REC.upload) == 16);
+}
+
+// ---- the cases ------------------------------------------------------------------------------------------------------
+// 1. A render step at each of the begin's five steps and one between its return and max_talk_begun: Talk stays up,
+// nothing is ended as an orphan, and the step after the mic opened judges the voice the begin opened.
+static void mic_opens_then_step(void)
+{
+    REC.mic_tried = true;
+    now += 10;
+    step();
+    CHECK(T.phase == MAX_TALK_LISTENING && T.begin_pending && REC.cancels == 0);
+}
+
+static void step_mid_begin(void)
+{
+    fresh();
+    HOOK_ON = true;
+    STEPS_SEEN = 0;
+    AFTER_BEGIN = step_starting;
+    CHECK(page_tap(&A1) == MAX_TALK_DO_BEGIN);
+    HOOK_ON = false;
+    CHECK(STEPS_SEEN == 0x3e);   // steps 1..5
+    CHECK(T.phase == MAX_TALK_STARTING && !T.begin_pending && pro_voice_open() && REC.starts == 1);
+    CHECK(REC.cancels == 0 && REC.aborts == 0);
+    now += 100;
+    step();
+    CHECK(T.phase == MAX_TALK_STARTING);
+    REC.mic_tried = true;
+    now += 100;
+    step();
+    CHECK(T.phase == MAX_TALK_LISTENING && T.mic_ms == now && REC.cancels == 0);
+
+    // A mic that opened before max_talk_begun: the step between already listens, and the begun leaves it so.
+    fresh();
+    AFTER_BEGIN = mic_opens_then_step;
+    CHECK(page_tap(&A1) == MAX_TALK_DO_BEGIN);
+    CHECK(T.phase == MAX_TALK_LISTENING && !T.begin_pending && REC.cancels == 0);
+}
+
+// 2. The recorder refuses: back to the page with "Can't talk right now" and the voice closed, also when a step lands
+// before max_talk_begun.
+static void refused(void)
+{
+    fresh();
+    REC.refuse = true;
+    AFTER_BEGIN = step_starting;
+    CHECK(page_tap(&A1) == MAX_TALK_DO_BEGIN);
+    CHECK(T.phase == MAX_TALK_IDLE && !pro_voice_open() && REC.starts == 0 && T.vfail == 1);
+    CHECK(notice_is("Can't talk right now"));
+}
+
+// 3. A send still waiting for its reply (another task's voice, Talk idle), then the page's tap: "Still sending the
+// last message", and no second recording starts.
+static void still_sending(void)
+{
+    fresh();
+    pro_voice_begin("a2", NULL);
+    REC.mic_tried = true;
+    pro_voice_end(true);
+    CHECK(pro_voice_waiting() && REC.stops == 1);
+    CHECK(page_tap(&A1) == MAX_TALK_DO_NOTHING);
+    CHECK(T.phase == MAX_TALK_IDLE && T.talks == 0 && T.vfail == 1 && notice_is("Still sending the last message"));
+    CHECK(REC.starts == 1 && REC.cancels == 0 && pro_voice_waiting());
+}
+
+// 4. A send, then the daemon's OK: the recorder stopped once, Sending until the reply, then the page with the voice
+// closed, and the next talk begins.
+static void send_then_ok(void)
+{
+    fresh();
+    listen();
+    talk_tap(false);
+    CHECK(REC.stops == 1 && pro_voice_waiting() && T.phase == MAX_TALK_SENDING && T.sent == 1);
+    sender_done();
+    now += 1000;
+    step();
+    CHECK(T.phase == MAX_TALK_SENDING);
+    result(true, "a1");
+    CHECK(T.phase == MAX_TALK_IDLE && !pro_voice_open() && max_talk_notice_now(&T, now) == NULL);
+    now += 100;
+    step();
+    CHECK(REC.cancels == 0 && REC.stops == 1);
+    CHECK(page_tap(&A1) == MAX_TALK_DO_BEGIN);
+    CHECK(T.phase == MAX_TALK_STARTING && REC.starts == 2 && T.talks == 2);
+}
+
+// 5. A send, then the daemon refuses it: its words on the page.
+static void send_then_error(void)
+{
+    fresh();
+    listen();
+    talk_tap(false);
+    sender_done();
+    result(false, "Agent is busy");
+    CHECK(T.phase == MAX_TALK_IDLE && !pro_voice_open() && T.vfail == 1 && notice_is("Agent is busy"));
+}
+
+// 6. Nothing heard for 10 s after the mic opened: the recording is cancelled by its upload id, nothing is sent and
+// no words are shown.
+static void silence(void)
+{
+    fresh();
+    listen();
+    const uint32_t mic = T.mic_ms;
+    steps_to(mic + 9900);
+    CHECK(T.phase == MAX_TALK_LISTENING && REC.cancels == 0);
+    steps_to(mic + 10000);
+    CHECK(T.phase == MAX_TALK_IDLE && T.silent == 1 && !pro_voice_open());
+    CHECK(REC.cancels == 1 && strcmp(REC.cancel_id, REC.upload) == 0 && REC.stops == 0);
+    CHECK(max_talk_notice_now(&T, now) == NULL);
+}
+
+// 7. A tap before the mic opened cancels: Talk is gone.
+static void tap_before_mic(void)
+{
+    fresh();
+    CHECK(page_tap(&A1) == MAX_TALK_DO_BEGIN);
+    CHECK(pro_voice_start_pending());
+    talk_tap(false);
+    CHECK(T.phase == MAX_TALK_IDLE && T.cancels == 1 && T.sent == 0 && !pro_voice_open());
+    CHECK(REC.cancels == 1 && REC.stops == 0);
+}
+
+// 8. Speech for 600 s: pro_voice_tick's cap stops the recorder and sends, and Talk says Sending with its clock
+// stopped.
+static void cap(void)
+{
+    fresh();
+    const uint32_t begin = now;
+    listen();
+    REC.heard = true;
+    steps_to(begin + 599900);
+    CHECK(T.phase == MAX_TALK_LISTENING && REC.stops == 0);
+    steps_to(begin + 600000);
+    CHECK(REC.stops == 1 && pro_voice_waiting() && T.phase == MAX_TALK_SENDING && T.sent == 1 && T.silent == 0);
+    CHECK(max_talk_clock_s(&T, now) == max_talk_clock_s(&T, now + 5000));
+}
+
+// 9. No reply in 65 s: pro_voice_tick's notice, Talk gone. A reply after it is dropped.
+static void no_reply(void)
+{
+    fresh();
+    listen();
+    talk_tap(false);
+    sender_done();
+    const uint32_t sent = now;
+    steps_to(sent + 64900);
+    CHECK(T.phase == MAX_TALK_SENDING && T.vfail == 0);
+    steps_to(sent + 65000);
+    CHECK(T.phase == MAX_TALK_IDLE && !pro_voice_open() && T.vfail == 1);
+    CHECK(notice_is("No response yet. Check Harness on your computer."));
+    result(false, "Agent is busy");
+    CHECK(T.vfail == 1 && notice_is("No response yet. Check Harness on your computer."));
+}
+
+// 10. The mic never opened in 5 s.
+static void mic_never_opens(void)
+{
+    fresh();
+    CHECK(page_tap(&A1) == MAX_TALK_DO_BEGIN);
+    const uint32_t begin = now;
+    steps_to(begin + 5000);
+    CHECK(T.phase == MAX_TALK_STARTING);
+    steps_to(begin + 5100);
+    CHECK(T.phase == MAX_TALK_IDLE && !pro_voice_open() && T.vfail == 1 && T.silent == 0);
+    CHECK(notice_is("The microphone did not start."));
+}
+
+// 11. The recorder stopped by itself after the mic was tried.
+static void recorder_stopped(void)
+{
+    fresh();
+    const uint32_t begin = now;
+    listen();
+    sender_done();   // the capture task gave up and the sender finished
+    steps_to(begin + 700);
+    CHECK(T.phase == MAX_TALK_LISTENING);
+    steps_to(begin + 800);
+    CHECK(T.phase == MAX_TALK_IDLE && !pro_voice_open() && T.vfail == 1);
+    CHECK(notice_is("Recording stopped. Please try again."));
+}
+
+// 12. The link lost while listening: the recording ends quietly (the cable is dead) and nothing is cancelled. A reply
+// after it is dropped.
+static void link_lost_listening(void)
+{
+    fresh();
+    listen();
+    link_lost();
+    CHECK(REC.aborts == 1 && REC.aborts_quiet == 1 && T.phase == MAX_TALK_IDLE && !pro_voice_open());
+    now += 100;
+    step();
+    CHECK(REC.cancels == 0 && T.phase == MAX_TALK_IDLE);
+    result(false, "Agent is busy");
+    CHECK(T.vfail == 0 && max_talk_notice_now(&T, now) == NULL);
+}
+
+// 13. The close while sending, then a late reply: dropped, no words.
+static void close_then_late_result(void)
+{
+    fresh();
+    listen();
+    talk_tap(false);
+    sender_done();
+    talk_tap(true);
+    CHECK(T.phase == MAX_TALK_IDLE && T.cancels == 1 && !pro_voice_open() && REC.cancels == 1);
+    result(false, "Agent is busy");
+    CHECK(T.phase == MAX_TALK_IDLE && T.vfail == 0 && max_talk_notice_now(&T, now) == NULL);
+}
+
+// 14. A voice begun with Talk idle (a cross-task race): the next step ends it.
+static void orphan(void)
+{
+    fresh();
+    pro_voice_begin("a1", NULL);
+    CHECK(pro_voice_open() && REC.starts == 1);
+    now += 100;
+    step();
+    CHECK(!pro_voice_open() && REC.cancels == 1 && strcmp(REC.cancel_id, REC.upload) == 0);
+    CHECK(T.phase == MAX_TALK_IDLE && T.cancels == 0 && T.vfail == 0);
+}
+
+int main(void)
+{
+    snprintf(A1.id, sizeof A1.id, "a1");
+    snprintf(A1.name, sizeof A1.name, "Alpha");
+    snprintf(A1.engine, sizeof A1.engine, "claude");
+    step_mid_begin();
+    refused();
+    still_sending();
+    send_then_ok();
+    send_then_error();
+    silence();
+    tap_before_mic();
+    cap();
+    no_reply();
+    mic_never_opens();
+    recorder_stopped();
+    link_lost_listening();
+    close_then_late_result();
+    orphan();
+    printf("test_max_talk_voice: %d checks passed\n", checks);
+    return 0;
+}
