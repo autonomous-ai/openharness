@@ -90,6 +90,16 @@ describe('climb.mjs run', () => {
     expect(homeOnly.stderr).toContain('--codex-auth')
   })
 
+  it('refuses a climb flow with no val state yet, as a fresh clone has, naming init', () => {
+    const flow = climbFlow()
+    rmSync(join(flow, 'val', '_state.json'))
+
+    const out = run('--flow', flow)
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain('run climb.mjs init first')
+  })
+
   it('refuses a resume_hours under 1 before anything runs', () => {
     const flow = climbFlow({ resume_hours: 0 })
 
