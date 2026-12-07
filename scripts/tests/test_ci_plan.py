@@ -201,6 +201,38 @@ def max_build_reads(root):
     return read
 
 
+def pro_sim_reads(root):
+    """The files the Pro sim's build reads: test/pro_sim.sh, each file it names under $m (firmware/main), $here
+    (firmware/test) or $fw (firmware), globs expanded, one real file of each folder it names, each file a quoted
+    #include reaches through the source's own folder and those folders, and each file a Python input names by a quoted
+    name in a named file's folder (gen_fonts.py bakes more fonts than --font). cJSON comes from ESP-IDF, outside the
+    repo."""
+    fw = (root / "devices/harness-pro/firmware").resolve()
+    script = fw / "test/pro_sim.sh"
+    bases = {"m": fw / "main", "here": fw / "test", "fw": fw}
+    named = [script]
+    for base, path in re.findall(r'"?\$(m|here|fw)\b"?(?:/([\w./*-]+))?', script.read_text()):
+        named += sorted(bases[base].glob(path)) if "*" in path else [(bases[base] / path).resolve()]
+    folders = [path for path in dict.fromkeys(named) if path.is_dir()]
+    todo = [path for path in named if path.is_file()]
+    todo += [min(path for path in folder.iterdir() if path.is_file()) for folder in folders]
+    beside = {path.parent for path in todo}
+    read, seen = set(), set()
+    while todo:
+        source = todo.pop()
+        if source in seen:
+            continue
+        seen.add(source)
+        read.add(source.relative_to(root.resolve()).as_posix())
+        if source.suffix in (".c", ".h", ".inc"):
+            for name in re.findall(r'(?m)^\s*#\s*include\s+"([^"]+)"', source.read_text()):
+                todo += [(folder / name).resolve() for folder in (source.parent, *folders) if (folder / name).is_file()]
+        if source.suffix == ".py":
+            for name in re.findall(r"""['"]([\w.-]+\.\w+)['"]""", source.read_text()):
+                todo += [folder / name for folder in beside if (folder / name).is_file()]
+    return read
+
+
 class SelectionTests(unittest.TestCase):
     def test_backend_changes_run_the_integration_shards_and_nothing_else_does(self):
         # Task #2459: the Super Tab integration suite runs in PR CI for backend changes only.
@@ -1214,6 +1246,22 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue({"cli", "firmware", "pro"} <= planner.select([path])[0])
                 self.assertTrue(planner.reads("cli", path))
+
+    def test_every_file_the_pro_sim_build_reads_selects_cli(self):
+        # #4779 changed Pro firmware the sim compiles and broke its build: a Pro- or Max-only PR that changes any file the
+        # sim reads must run cli-tests, or the break reaches main unseen.
+        full_checkout(self, "devices/harness-pro/firmware")
+        read = pro_sim_reads(REPOSITORY)
+        for path in ("devices/harness-pro/firmware/test/pro_sim.sh", "devices/harness-pro/firmware/test/pro_sim.c",
+                     "devices/harness-pro/firmware/main/pod/pod_nav.c", "devices/harness-pro/firmware/main/sys/config_store.h",
+                     "devices/harness-pro/firmware/test/host_esp/esp_log.h",
+                     "devices/harness-pro/firmware/scripts/gen_fonts.py",
+                     "devices/harness-pro/firmware/fonts/LiberationSans-Regular.ttf",
+                     "devices/harness-pro/firmware/fonts/Inter-SemiBold.ttf"):
+            self.assertIn(path, read)
+        for path in sorted(read):
+            with self.subTest(path=path):
+                self.assertIn("cli", planner.select([path])[0])
 
     def test_the_store_example_images_select_the_desktop_suite(self):
         # store_discover_test.dart opens each Store example image from the repository; seven are in docs/images/ (SEC-1).
@@ -2647,6 +2695,7 @@ class FullCheckoutTests(unittest.TestCase):
     """The tests ci.yml's cross-read-scan job runs on a full checkout, with CROSS_READ_SCAN_REQUIRED=1."""
     NAMES = ("SelectionTests.test_every_desktop_file_the_phone_tests_read_selects_mobile",
              "SelectionTests.test_every_pro_file_the_max_builds_read_selects_max",
+             "SelectionTests.test_every_file_the_pro_sim_build_reads_selects_cli",
              "SelectionTests.test_the_dial_host_files_are_the_ones_cli_e2e_leaves_out",
              "SelectionTests.test_the_orca_e2e_files_are_every_linux_one_through_the_stand_in",
              "SelectionTests.test_the_hook_wait_e2e_file_and_what_it_covers_are_in_the_checkout",
