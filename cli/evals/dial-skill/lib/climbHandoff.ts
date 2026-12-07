@@ -3,9 +3,9 @@
  *  against the train ids before anything else of it is read. */
 import { join } from 'node:path'
 import { parseNotice } from '../../../src/lib/dialNotice.js'
-import { jsonOf, readRows, rowsOf } from './climbRows.js'
+import { CLIMB_RUBRIC_SHA, jsonOf, readRows, rowsOf } from './climbRows.js'
 import { answerIn, ringsIn } from './climbTrace.js'
-import { block, RUBRIC_SHA } from './judge.js'
+import { block } from './judge.js'
 import type { Turn } from './parse.js'
 import { agentOf, type AgentKind, caseId, type Scenario, SHAPES, shapeOf, splitIdOf } from './scenarios.js'
 import type { Ring } from './stage.js'
@@ -35,7 +35,7 @@ export function handoffOf(o: { flowDir: string; best: string; bestText: string; 
   const dir = join(o.flowDir, o.best)
   // A row judged under another rubric holds verdicts the current judge may not give, which the climb must not follow.
   const runs = rowsOf(o.flowDir, o.best).results
-    .filter((row) => train.has(splitIdOf(row.prompt_id)) && row.status === 'ok' && row.meta?.rubric_sha === RUBRIC_SHA)
+    .filter((row) => train.has(splitIdOf(row.prompt_id)) && row.status === 'ok' && row.meta?.rubric_sha === CLIMB_RUBRIC_SHA)
     .map((row) => ({ row, ...cases.get(splitIdOf(row.prompt_id))! }))
   const below = runs.filter(({ row, s }) => row.grade.score < topOf(s))
 

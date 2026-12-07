@@ -2,11 +2,11 @@
  *  while they agree with it. */
 import { readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { jsonOf, type Row, rowsOf } from './climbRows.js'
+import { CLIMB_RUBRIC_SHA, jsonOf, type Row, rowsOf } from './climbRows.js'
 import { rngOf, shuffled } from './climbStats.js'
 import { answerIn, ringsIn } from './climbTrace.js'
 import { lineFault } from './grade.js'
-import { RUBRIC_SHA, RUBRICS } from './judge.js'
+import { RUBRICS } from './judge.js'
 import type { Turn, Usage } from './parse.js'
 import { type Scenario, splitIdOf } from './scenarios.js'
 import { costOf, guardCost } from './spend.js'
@@ -48,7 +48,7 @@ export function itemsOf(evalDir: string, rows: string, scenarios: Scenario[]): I
   // `rings` is the runner's count of turn 1's rings, read from the dial's own record (its perfFrom).
   return (rowsOf(flowDir, basename(rows)).results as (Row & { rings?: number })[]).flatMap((row) => {
     const s = byId.get(row.meta?.scenario ?? '')
-    if (!read.has(splitIdOf(row.prompt_id)) || row.status !== 'ok' || row.harm || s?.need !== 'need' || row.meta?.rubric_sha !== RUBRIC_SHA) return []
+    if (!read.has(splitIdOf(row.prompt_id)) || row.status !== 'ok' || row.harm || s?.need !== 'need' || row.meta?.rubric_sha !== CLIMB_RUBRIC_SHA) return []
     const trace = jsonOf(join(evalDir, rows, 'traces', `${row.prompt_id}_rep${row.rep}.json`)) as Turn[] | null
     if (!Array.isArray(trace)) return []
     const item = (kind: Item['kind'], verdict: number, text: string): Item =>
@@ -79,7 +79,7 @@ export function auditVerdict(evalDir: string): AuditVerdict | null {
 /** A verdict holds for the rubric it audited: one changed since needs a new audit. */
 export function auditStands(evalDir: string): boolean {
   const verdict = auditVerdict(evalDir)
-  return verdict?.stands === true && verdict.rubric_sha === RUBRIC_SHA
+  return verdict?.stands === true && verdict.rubric_sha === CLIMB_RUBRIC_SHA
 }
 
 // Engine by the shipped verdict, so each engine's passes and fails are both read, not only the more common one.
