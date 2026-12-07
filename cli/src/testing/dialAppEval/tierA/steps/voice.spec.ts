@@ -123,6 +123,19 @@ describe("tier A's voice step", () => {
     expect(end!.json).toEqual({ t: 'voice.end', uploadId: begin!.json!.uploadId })
   })
 
+  it("voice ends only once the dial's voice does: the Pro's gesture takes its own time", async () => {
+    let spoken!: () => void
+    const dial = { voice: () => new Promise<void>((resolve) => { spoken = resolve }) }
+    const { world } = worldOf(dial as unknown as LoopbackDial)
+    let ended = false
+    const step = voiceSteps.voice(world, { kind: 'voice', transcript: 'Eval words for alpha.', target: 'a' }).then(() => { ended = true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(ended).toBe(false)
+    spoken()
+    await step
+    expect(ended).toBe(true)
+  })
+
   it('words typed into a terminal are a typed delivery no session owns, which the gate reports as a wrong send', () => {
     const { world, deliveries, ran, seen } = worldOf(new LoopbackDial(() => Date.now()))
     recordTyping(world)
