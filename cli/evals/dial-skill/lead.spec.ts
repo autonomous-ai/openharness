@@ -386,7 +386,7 @@ describe('leadTable', () => {
       row('stuck-one', 0, { ...hit, delegated: 3 }),
     ])
 
-    expect(leadTable(flow, TASKS).split('\n').slice(-2)).toEqual(['', 'v11: the lead against mode 1 not read: arms ran different reps'])
+    expect(leadTable(flow, TASKS).split('\n').slice(-2)).toEqual(['', 'v11: the lead against mode 1 not read: the arms ran different tasks or reps'])
   })
 
   it('prints no verdict for a text whose arms ran different tasks at the same rep', () => {
@@ -397,7 +397,7 @@ describe('leadTable', () => {
       row('stuck-one', 0, { ...hit, delegated: 3 }),
     ])
 
-    expect(leadTable(flow, TASKS).split('\n').slice(-2)).toEqual(['', 'v11: the lead against mode 1 not read: arms ran different reps'])
+    expect(leadTable(flow, TASKS).split('\n').slice(-2)).toEqual(['', 'v11: the lead against mode 1 not read: the arms ran different tasks or reps'])
   })
 
   it("prints on the lead's kind 5 row the note passed on, of all its rows, and none on mode 1's", () => {
