@@ -7511,6 +7511,22 @@ describe('a failed turn in the drawer an attach sends', () => {
     } finally { await session.stop() }
   })
 
+  // A row of few words waits for its agent's history, a cloud round trip for another machine's: a turn that started or a
+  // tap meanwhile ended the failure, and the drawer sent after it must not bring the failure back.
+  it('leaves out a failure that ended while the drawer read its history', async () => {
+    let finish!: (value: Array<{ recap: string; text: string }>) => void
+    const history = new Promise<Array<{ recap: string; text: string }>>((resolve) => { finish = resolve })
+    let failures = [{ agentId: 'a1', text: 'Build failed' }, { agentId: 'a2', text: 'Tests failed' }]
+    const { session, port } = await connect(makeHost({ failedRows: () => failures, recentSummaries: () => history }))
+    try {
+      const drawer = session.replaceNotifications([news('a1', 'done')])
+      failures = []
+      finish([{ recap: 'The login build broke on CI.', text: 'The login build broke on CI.' }])
+      await drawer
+      expect((drawers(port)[0].items as Array<Record<string, unknown>>).map((row) => [row.agentId, row.failed])).toEqual([['a1', undefined]])
+    } finally { await session.stop() }
+  })
+
   it('gives a Pro no failed field and no row of its own', async () => {
     const quiet = await attached(POD)
     try {
