@@ -630,7 +630,7 @@ static bool chunk(FILE *f, const char *type, const uint8_t *data, size_t n)
 
 static bool write_png(const char *path)
 {
-    enum { W = PRO_DISPLAY_PX, ROW = 1 + W * 3, STORED_MAX = 65535 };
+    enum { W = HT_WIDTH, ROW = 1 + W * 3, STORED_MAX = 65535 };
     static uint16_t px[W * W];
     ht_raster(&g_scene, (ht_rect_t){0, 0, W, W}, px);
     const size_t raw_n = (size_t)ROW * W, blocks = (raw_n + STORED_MAX - 1) / STORED_MAX;

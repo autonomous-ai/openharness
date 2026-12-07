@@ -17,7 +17,7 @@ fi
 python3 "$fw/scripts/gen_fonts.py" --font "$fw/fonts/LiberationSans-Regular.ttf" --out "$out/pro_fonts.c" >/dev/null
 m="$fw/main"
 cc -std=c11 -D_DEFAULT_SOURCE -w -O1 -g -pthread -fsanitize=address,undefined -fno-sanitize-recover=undefined \
-   -fno-omit-frame-pointer -DHT_FACE_PX=720 \
+   -fno-omit-frame-pointer \
    -I"$m/app" -I"$m" -I"$m/display" -I"$m/pod" -I"$m/cable" -I"$here/host_esp" -I"$cjson" \
    "$here/pro_sim.c" "$m"/pod/*.c "$m"/pod/home/*.c "$m/app/pod_glue.c" "$m/app/pro_app.c" "$m/app/pro_touch.c" \
    "$m/audio/pro_voice.c" "$m/cable/pro_cable.c" "$m/cable/cable_frame.c" "$m/cable/cable_json_guard.c" \
