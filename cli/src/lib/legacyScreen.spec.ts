@@ -74,3 +74,27 @@ describe('an opencode pane question with a key in it', () => {
     expect(sendText).not.toHaveBeenCalled()
   })
 })
+
+/**
+ * agy's questions of one call, one a screen, each headed `Question n/m: …` (lib/__fixtures__/question-agy.txt): two that
+ * differ only by a key mask to the same words, so each gains its place from that heading, as Codex's do. An engine whose
+ * reading shows no place for a question leaves it as it is.
+ */
+describe('two agy questions that mask to the same words', () => {
+  const agy = readFileSync(new URL('./__fixtures__/question-agy.txt', import.meta.url), 'utf8')
+  const asking = (heading: string) => {
+    const from = 'Question 1/1: Which colour do you prefer?'
+    expect(agy.split(from).length - 1).toBe(1)
+    return agy.replace(from, heading)
+  }
+  const readAgy = (pane: string) => legacyScreen('agy', pane).question
+
+  it('reads each with its place', () => {
+    expect(readAgy(asking(`Question 1/2: Which colour goes with ${KEY}?`))).toMatchObject({ question: '(1) Which colour goes with [secret]?' })
+    expect(readAgy(asking(`Question 2/2: Which colour goes with ${OTHER_KEY}?`))).toMatchObject({ question: '(2) Which colour goes with [secret]?' })
+  })
+
+  it('a lone question gains no place', () => {
+    expect(readAgy(asking(`Question 1/1: Which colour goes with ${KEY}?`))).toMatchObject({ question: 'Which colour goes with [secret]?' })
+  })
+})

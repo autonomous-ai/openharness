@@ -78,8 +78,11 @@ const alike: Record<string, { engine: Engine; capture: string; options: string[]
 }
 
 const session = () => ({ agentId: 'agent', sessionId: 'session', engine: 'claude', active: true }) as RegisteredSession
-/** A controller over a pane that shows [panes] in turn, the next once a step is applied. */
-function answering(engine: Engine, panes: string[]) {
+/**
+ * A controller over a pane that shows [panes] in turn, the next once a step is applied; [held] is the watcher's
+ * held id, as the core wires it (core/questions.ts).
+ */
+function answering(engine: Engine, panes: string[], held?: (sessionId: string, view: QuestionView) => string | undefined) {
   let pane = 0
   const current = { ...session(), engine }
   const apply = vi.fn(async () => { pane++; return true })
@@ -87,7 +90,7 @@ function answering(engine: Engine, panes: string[]) {
   const controller = new AskQuestionController({
     getSession: () => current, capture: async () => panes[pane] ?? '', sendKey, sendText, wait: async () => {},
     readQuestion: (_session, capture) => screenFor(engine).inspect(capture).question,
-    questionControlFor: () => ({ apply }),
+    questionControlFor: () => ({ apply }), heldRequestId: held,
   })
   return { controller, apply, sendKey, sendText, current }
 }
@@ -179,8 +182,9 @@ describe('two tabbed questions that mask to the same words', () => {
     '',
     `Use ${key} for this step?`,
     '',
-    '❯ 1. Yes',
-    '  2. No',
+    // Not an approval's rows: those never keep an id by their words, so they could not show two questions merging.
+    '❯ 1. Red',
+    '  2. Green',
     '  3. Type something.',
     '─'.repeat(60),
     '  4. Chat about this',
@@ -205,8 +209,8 @@ describe('two tabbed questions that mask to the same words', () => {
     await vi.advanceTimersByTimeAsync(1_500)
     expect(announced.map(({ shaped }) => shaped.q)).toEqual(['(1) Use [secret] for this step?'])
     expect(await controller.answer({ agentId: 'agent', requestId: announced[0].requestId,
-      answers: { [announced[0].shaped.key]: 'Yes' } })).toEqual({ ok: true })
-    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '1', label: 'Yes' }) }))
+      answers: { [announced[0].shaped.key]: 'Red' } })).toEqual({ ok: true })
+    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '1', label: 'Red' }) }))
 
     // The dialog moved on to the second tab: a question of its own, announced under an id of its own.
     pane = () => tabbed(2, OTHER_KEY)
@@ -215,9 +219,63 @@ describe('two tabbed questions that mask to the same words', () => {
     expect(announced.map(({ shaped }) => shaped.q)).toEqual(['(1) Use [secret] for this step?', '(2) Use [secret] for this step?'])
     expect(announced[1].requestId).not.toBe(announced[0].requestId)
     expect(await controller.answer({ agentId: 'agent', requestId: announced[1].requestId,
-      answers: { [announced[1].shaped.key]: 'No' } })).toEqual({ ok: true })
+      answers: { [announced[1].shaped.key]: 'Green' } })).toEqual({ ok: true })
     expect(apply).toHaveBeenCalledTimes(2)
-    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '2', label: 'No' }) }))
+    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '2', label: 'Green' }) }))
+    expect(sendText).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * Codex's questions of one call, one a screen under its `Question n/m` line (lib/__fixtures__/question-codex.txt). Two
+ * that differ only by a key mask to the same words, so each gains its place from that line, and a device answers each
+ * in its own.
+ */
+describe('two Codex questions that mask to the same words', () => {
+  const asking = (place: 1 | 2, key: string) => edit(fixture('question-codex'), [
+    ['Question 1/1 (1 unanswered)', `Question ${place}/2 (${3 - place} unanswered)`],
+    ['Which colour should the demo use?', `Which colour goes with ${key}?`],
+  ])
+  const first = asking(1, KEY), second = asking(2, OTHER_KEY)
+
+  it('reads each with its place', () => {
+    expect(read('codex', first).question).toBe('(1) Which colour goes with [secret]?')
+    expect(read('codex', second).question).toBe('(2) Which colour goes with [secret]?')
+  })
+
+  it('a question with no Question n/m line gains no place', () => {
+    const lone = edit(first, [['Question 1/2 (2 unanswered)', '']])
+    expect(read('codex', lone).question).toBe('Which colour goes with [secret]?')
+  })
+
+  it('are both announced and answered, each in its own place, and a late answer to the first is never typed into the second', async () => {
+    vi.useFakeTimers()
+    let watcher: QuestionWatcher | undefined
+    const { controller, apply, sendText, current } = answering('codex', [first, second], (s, v) => watcher?.heldRequestId(s, v))
+    const announced: Array<{ requestId: string; shaped: ShapedQuestion }> = []
+    let pane = first
+    watcher = new QuestionWatcher({ getSession: () => current, capture: async () => pane, hasDevice: () => true,
+      readQuestion: (_session, capture) => screenFor('codex').inspect(capture).question,
+      onQuestion: (_session, requestId, shaped) => { announced.push({ requestId, shaped: shaped[0] }) } })
+    watcher.start(current.sessionId)
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(await controller.answer({ agentId: 'agent', requestId: announced[0].requestId,
+      answers: { [announced[0].shaped.key]: 'Red' } })).toEqual({ ok: true })
+    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '1', label: 'Red' }) }))
+
+    pane = second
+    await vi.advanceTimersByTimeAsync(1_500)
+    watcher.stopAll()
+    expect(announced.map(({ shaped }) => shaped.q)).toEqual(['(1) Which colour goes with [secret]?', '(2) Which colour goes with [secret]?'])
+    expect(announced[1].requestId).not.toBe(announced[0].requestId)
+    // The first question's answer, sent again or late, finds the second on screen: nothing is typed.
+    expect(await controller.answer({ agentId: 'agent', requestId: announced[0].requestId,
+      answers: { [announced[0].shaped.key]: 'Red' } })).toMatchObject({ ok: false, error: 'STALE_QUESTION' })
+    expect(apply).toHaveBeenCalledOnce()
+    expect(await controller.answer({ agentId: 'agent', requestId: announced[1].requestId,
+      answers: { [announced[1].shaped.key]: 'Green' } })).toEqual({ ok: true })
+    expect(apply).toHaveBeenCalledTimes(2)
+    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '2', label: 'Green' }) }))
     expect(sendText).not.toHaveBeenCalled()
   })
 })
