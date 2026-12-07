@@ -32,10 +32,11 @@ bool max_beat_line(max_beat_t *b, const max_vitals_t *v, char *out, size_t cap)
                            "alive up=%" PRIu32 " frames=%" PRIu32 " raster_max_us=%" PRIu32 " frame_max_us=%" PRIu32
                            " heap=%" PRIu32 " heap_min=%" PRIu32 " psram=%" PRIu32 " psram_min=%" PRIu32 " touch=%s"
                            " session=%d seq_gaps=%" PRIu32 " corrupt=%" PRIu32 " discarded=%" PRIu32
-                           " isr_rx=%" PRIu32 " ring_drop=%" PRIu32,
+                           " isr_rx=%" PRIu32 " ring_drop=%" PRIu32 " talk=%" PRIu32 " sent=%" PRIu32
+                           " cancel=%" PRIu32 " silent=%" PRIu32 " vfail=%" PRIu32,
                            v->up_s, b->frames, b->raster_max_us, b->frame_max_us, v->heap_kb, v->heap_min_kb,
                            v->psram_kb, v->psram_min_kb, touch, v->session ? 1 : 0, v->seq_gaps, v->corrupt,
-                           v->discarded, v->isr_rx, v->ring_drop);
+                           v->discarded, v->isr_rx, v->ring_drop, v->talk, v->sent, v->cancel, v->silent, v->vfail);
     b->raster_max_us = b->frame_max_us = 0;
     return n >= 0 && (size_t)n < cap;
 }
