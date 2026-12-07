@@ -352,6 +352,17 @@ describe("the final check's stager", () => {
     expect(() => stageBest(cli, flow, test)).toThrow('(harness-answers.json)')
   })
 
+  // The committed test flows' states, copied: the stage writes into the temp folder, never the committed one.
+  it.each([['claude', 'flow-climb-test'], ['codex', 'flow-codex-climb-test']] as const)(
+    'stages a %s best into a copy of %s, a climb flow', (engine, name) => {
+      const flow = climbOf(engine)
+      mkdirSync(join(cli, name))
+      cpSync(join(HERE, name, '_state.json'), join(cli, name, '_state.json'))
+
+      expect(stageBest(cli, flow, name)).toMatchObject({ variant: 'v3', staged: true })
+      expect(filesIn(join(name, 'v3'))).toEqual(filesIn(join(flow, 'v3')))
+    })
+
   it('refuses a test flow that is no climb flow, or of the other engine, and stages nothing', () => {
     const flow = climbOf('claude')
 

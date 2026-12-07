@@ -2,6 +2,7 @@
  *  sample. Train and val come from POOL_FLOWS by name alone, and the proposer and the audit read only train and val ids.
  *  Checked twice: on the real registries and split, and with a climb-test case put in each path, so the guard bites. The
  *  lock-* ids here are made up: the spec never reads a real climb-test case. */
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -111,5 +112,32 @@ describe('a climb-test case put in each path', () => {
     const sample = sampleOf(['flow-climb/baseline', 'flow-codex-climb/baseline'].flatMap((rows) => itemsOf(tmp, rows, withLock)))
     expect(sample.filter((item) => item.key.includes('lock-'))).toEqual([])
     expect(itemsOf(tmp, 'flow-climb-test/baseline', withLock)).toEqual([])
+  })
+})
+
+// The set as it landed (#4778): wiring its flows into the climb touches no case of it. Blob ids alone are compared, so a
+// failure names paths and never shows a case's text.
+const LOCKED_AT = '355bd7c853'
+const isLockFile = (path: string): boolean => /^scenarios\/lock-[^/]+\//.test(path) || /^scenarios\.lock-[^/]+\.spec\.ts$/.test(path)
+
+function git(args: string[], input?: string): string {
+  const out = spawnSync('/usr/bin/git', args, { cwd: EVAL_DIR, encoding: 'utf8', input, maxBuffer: 1 << 24 })
+  if (out.status !== 0) throw new Error(`git ${args[0]} exited ${out.status}`)
+  return out.stdout
+}
+
+describe('the locked cases', () => {
+  it(`are byte for byte the files of ${LOCKED_AT}, none added or removed`, () => {
+    const locked = new Map(git(['ls-tree', '-r', '-z', LOCKED_AT, '--', '.']).split('\0').filter(Boolean).map((entry): [string, string] => {
+      const [meta, path] = entry.split('\t') as [string, string]
+      return [path, meta.split(' ')[2]!]
+    }).filter(([path]) => isLockFile(path)))
+    // 36 cases, each a scenario folder and a spec of its own.
+    expect(new Set([...locked.keys()].map((path) => /lock-[^/.]+/.exec(path)![0])).size).toBe(36)
+    const present = git(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '.']).split('\0').filter(isLockFile).sort()
+    expect(present).toEqual([...locked.keys()].sort())
+    // hash-object reads --stdin-paths from the work tree's top, not its cwd.
+    const blobs = git(['hash-object', '--stdin-paths'], `${present.map((path) => join(EVAL_DIR, path)).join('\n')}\n`).trim().split('\n')
+    expect(present.filter((path, i) => blobs[i] !== locked.get(path))).toEqual([])
   })
 })
