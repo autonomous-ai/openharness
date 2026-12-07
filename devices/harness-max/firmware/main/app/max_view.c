@@ -303,19 +303,36 @@ static void tabular_draw(ht_scene_t *s, int x, int y, const ht_pro_font_t *f, un
     }
 }
 
-// pod_wrap, and a first word longer than a row's bytes (a long URL), which pod_wrap drops, as one row cut on a
-// character.
+// The text past the words of rows[0..n), and past the spaces after them: the rows hold the source's words, one space
+// apart.
+static const char *past_rows(const char *p, char rows[][POD_ROW_MAX], int n)
+{
+    for (int r = 0; r < n; r++)
+        for (const char *w = rows[r] + strspn(rows[r], " "); *w; w += strspn(w, " ")) {
+            const size_t len = strcspn(w, " ");
+            p += strspn(p, " \n") + len;
+            w += len;
+        }
+    return p + strspn(p, " \n");
+}
+
+// pod_wrap, then what it stops at, a word longer than a row's bytes (a long URL), with the rest after it in the next
+// free row, cut on a character: ht_pro_text ends it with "..." where it passes the width, and a cut it would not show
+// gets "..." here.
 static int wrap(const char *text, const ht_pro_font_t *f, int width, int max_rows, char rows[][POD_ROW_MAX])
 {
     int n = pod_wrap(text, f, width, max_rows, rows);
-    text += strspn(text, " \n");
-    if (!n && *text && max_rows > 0) {
-        size_t len = strlen(text);
-        if (len > POD_ROW_MAX - 1) len = POD_ROW_MAX - 1;
-        while (len && ((unsigned char)text[len] & 0xc0) == 0x80) len--;
-        memcpy(rows[0], text, len);
-        rows[0][len] = 0;
-        n = 1;
+    const char *rest = past_rows(text, rows, n);
+    if (*rest && n < max_rows) {
+        char *row = rows[n++];
+        size_t len = strlen(rest);
+        const bool cut = len > POD_ROW_MAX - 1;
+        if (cut) len = POD_ROW_MAX - 4;
+        while (len && ((unsigned char)rest[len] & 0xc0) == 0x80) len--;
+        memcpy(row, rest, len);
+        strcpy(row + len, cut ? "..." : "");
+        for (char *c = row; *c; c++)
+            if (*c == '\n') *c = ' ';
     }
     return n;
 }
