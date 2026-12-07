@@ -1,7 +1,7 @@
 # Dial skill: a larger eval and an open-ended climb, per engine
 
 Status: Ken asked for it on 2026-12-07, with no token budget limit ("target tốt nhất"), and left every choice to
-harness-po. The PM (harness-pm) approved it on 2026-12-07, with its caps and the night window. Scope: `cli/evals/dial-skill/`. A text
+harness-po. The PM (harness-pm) approved it on 2026-12-07, with its caps and the run window (any hour since Ken's change on 2026-12-07). Scope: `cli/evals/dial-skill/`. A text
 that passes section 7 ships in `cli/src/devices/dialSkill.ts` in its own PR, after 2026-12-11.
 
 ## 1. Why
@@ -160,16 +160,17 @@ Ten rounds are under 6,000, the test about 300, and the audit about 300 judge ca
 
 These are subscription logins. The rows report $0, and the real limit is each plan's rolling usage windows. Those
 windows are shared with Ken's own work and with the sessions that run this work. So:
-- At most 600 Claude Code runs and 300 Codex runs per day, a day running from 07:00 to 07:00 Vietnam time, so a night
-  is one quota. The Claude Code count includes every judge call (Codex passes' too), the proposer and the audit.
-- Passes run between 18:00 and 07:00 Vietnam time on weekdays and at any hour at weekends, so the day's work keeps
-  its quota.
-- A pass stops at the first sign of a usage limit (the runner's `account_limited`, exit 3) and resumes from its rows
-  in the first window that opens at least 12 hours later, not at once.
+- At most 600 Claude Code runs and 300 Codex runs per day, a day running from 07:00 to 07:00 Vietnam time. The Claude
+  Code count includes every judge call (Codex passes' too), the proposer and the audit.
+- Passes run at any hour, weekdays included (Ken, 2026-12-07). The hours are a setting in the climb flow's
+  `_state.json` (`climb.window`: `any`, or `night` for 18:00 to 07:00 Vietnam time on weekdays and any hour at
+  weekends), not a code fork.
+- A pass stops at the first sign of a usage limit (the runner's `account_limited`, exit 3). It resumes from its rows
+  once the limit has reset, and at least 1 hour later (`climb.resume_hours`, at least 1). The runner does not say when
+  the limit resets, so the climb tries again after the wait; a pass limited again waits again.
+- One Claude Code pass and one Codex pass run at a time.
 
-At this pace a Claude Code round fits in a night, and a Codex round in about two. If Ken would rather give the climb
-a login of its own, the caps go and the climb runs at any hour. Ken chose his own logins on 2026-12-07 ("ok dùng login
-tao"), with these caps.
+Ken chose his own logins on 2026-12-07 ("ok dùng login tao"), with these caps.
 
 **Caps.** The PM sets a spend cap per round, as for the holdouts: $600 a round for Claude Code and $100 a round for
 Codex (the Codex cap counts the judge alone). The proposer's cost counts in the round's cap and in the day's count.
