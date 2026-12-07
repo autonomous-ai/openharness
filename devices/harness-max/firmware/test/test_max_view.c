@@ -336,16 +336,16 @@ static void check_hit(int c, const char *id)
     CHECK(!strcmp(h->agent, id));
 }
 
-// The pet's 2x square, its feet on y 196: at least the scene's own runs lie inside it.
+// The pet over the name: at least the scene's own runs lie in the cell above y 214 (how high it may rise is
+// test_tall_pets_clear_the_rail's).
 static void check_pet(int c, const char *engine, pod_scene_t scene)
 {
-    const int ink = pod_pet_ink_h(engine, scene, 112, 16);
-    CHECK(ink > 0);
-    const int bx = CELL_X[c] + 240 - 112, by = 196 - ink / 2 - 112;
+    CHECK(pod_pet_ink_h(engine, scene, 112, 16) > 0);
     unsigned inside = 0;
     for (int i = 0; i < s.count; i++) {
         const ht_rect_t b = ht_run_bounds(&s.runs[i]);
-        if (b.x >= bx && b.y >= by && b.x + b.w <= bx + 224 && b.y + b.h <= by + 224) inside++;
+        if (same_rect(b, CELL_X[c], 0, 480, 8)) continue;   // the rail
+        if (b.x >= CELL_X[c] && b.x + b.w <= CELL_X[c] + 480 && b.y + b.h <= 214) inside++;
     }
     CHECK(inside >= pod_pet_runs(engine, scene));
 }
@@ -446,6 +446,58 @@ static void test_overview_states(void)
     check_chip(0, DONE, 0x000000, "Done");
     check_chip(1, FAINT, 0x000000, "Resting");
     check_chip(2, FAIL, 0x000000, "Failed");
+}
+
+// v5 stands every pet on y 196 and puts the "?" at top 40: no pet or bubble pixel rises above y 40, so the 8 px rail
+// stays whole and black lies between it and the pet. Codex's HD pet (its ask and work scenes) is the tall one; every
+// engine and every scene a cell plays is checked, over two seconds of its loop.
+#define PET_TOP 40
+static void check_clear_of_the_rail(const unsigned *rails)
+{
+    for (uint32_t t = 0; t < 2000; t += 33) {
+        hits.n = 0;
+        max_view(&s, &sc, NOW + t, &hits);
+        ht_raster(&s, (ht_rect_t){0, 0, HT_WIDTH, PET_TOP}, px);   // the rows above y 40 only
+        for (int c = 0; c < 3; c++)
+            for (int y = 0; y < PET_TOP; y++)
+                for (int x = CELL_X[c]; x < CELL_X[c] + 480; x++)
+                    if (at(x, y) != ht_rgb(y < 8 ? rails[c] : 0x000000)) {
+                        fprintf(stderr, "%s in cell %d: ink at (%d, %d), %u ms on\n", m.agents[c].engine, c,
+                                x - CELL_X[c], y, t);
+                        CHECK(0);
+                    }
+    }
+}
+
+static void test_tall_pets_clear_the_rail(void)
+{
+    // v5's page one: Codex asking beside Claude, and Codex at work.
+    fresh();
+    agent(0, "rate-limiter", "codex", POD_ASKING);
+    agent(1, "fix-login", "claude", POD_ASKING);
+    agent(2, "auth-refactor", "codex", POD_WORKING);
+    const max_state_t page1[] = {MAX_STATE_NEEDS, MAX_STATE_NEEDS, MAX_STATE_WORKING};
+    overview_page(3, page1);
+    check_clear_of_the_rail((const unsigned[]){WAIT, WAIT, LAVENDER});
+
+    // Every engine with a pet, in each scene: ASK, WORK and RELAX, then WORK_ALT and REST.
+    static const char *const engines[] = {"claude", "codex", "muse", "fo"};
+    const max_state_t first[] = {MAX_STATE_NEEDS, MAX_STATE_WORKING, MAX_STATE_DONE},
+                      second[] = {MAX_STATE_WORKING, MAX_STATE_RESTING, MAX_STATE_RESTING};
+    for (unsigned e = 0; e < sizeof engines / sizeof engines[0]; e++) {
+        fresh();
+        agent(0, "q", engines[e], POD_ASKING);
+        agent(1, "w", engines[e], POD_WORKING);
+        agent(2, "d", engines[e], POD_DONE);
+        overview_page(3, first);
+        check_clear_of_the_rail((const unsigned[]){WAIT, LAVENDER, DONE});
+        fresh();
+        agent(0, "w", engines[e], POD_WORKING)->work_alt = true;
+        agent(1, "r", engines[e], POD_IDLE);
+        agent(2, "o", engines[e], POD_OFFLINE);
+        overview_page(3, second);
+        check_clear_of_the_rail((const unsigned[]){LAVENDER, FAINT, FAINT});
+    }
 }
 
 static void chip_is(int c, const char *want)
@@ -733,6 +785,7 @@ int main(void)
     test_overview_app_column();
     test_overview_cells();
     test_overview_states();
+    test_tall_pets_clear_the_rail();
     test_chip_texts();
     test_default_mark();
     test_page_dots();
