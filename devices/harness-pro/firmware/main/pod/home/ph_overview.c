@@ -110,7 +110,7 @@ bool ph_home_brand(const pod_nav_t *nav, const pod_model_t *m) { return home_at(
 bool ph_home_moves(const pod_nav_t *nav, const pod_model_t *m)
 {
     int t = home_at(nav, m), working = 0;
-    if (t == HOME_NONE) return true;   // the first screen's shimmer and bar
+    if (t == HOME_NONE) return !m->linked;   // the first screen's shimmer and bar, only while waiting for the computer
     if (t == POD_HOME_WORKING) return true;   // the pets
     if (t >= POD_HOME_APP0) {   // an app card: its row's numbers drive the pills, its ring agents the marks (an older daemon's row has no `working`)
         const int row = app_row(m, t);
@@ -226,16 +226,20 @@ static void on_baseline(ht_scene_t *s, int x, int base, const ht_pro_font_t *f, 
 
 // The first screen (mockup harness-pro-boot.html, option 5 "Shimmer"): the round dial's wordmark, larger, on its own navy ground, with a
 // light sweeping across the letters and a sliding pill in a short track. Shown for Home with no tabs (and no notices): before the first swarms
-// of a link, after a link drop, or a machine with none. No hits but the pill's two while it shows (pod_home_switch). It moves, so Home wakes on the 66 ms beat while it shows (ph_home_moves).
+// of a link, after a link drop, or a machine with none. No hits but the pill's two while it shows (pod_home_switch).
+// The light and the bar show only while unlinked: they read as "waiting for the computer", so a Pro linked with nothing to show draws the
+// letters still in the plain ink and no track (owner, 2026-12-07). Unlinked it moves, so Home wakes on the 66 ms beat (ph_home_moves).
+// Unlinked, the animation alone never says why nothing comes: pro_cable's hint (the round dial's wordmark line) is one muted line centred under
+// the track, "Check the USB cable." with no USB host, "Open Harness on your computer." once a host has gone 5 s with no welcome.
 // Geometry is the mockup's 720 px screen: word box top 300, 84 px, line-height 1 (baseline 373), letter-spacing -0.02em; track 260,430 200x6.
 enum { BR_BG = 0x0E1B2C, BR_INK = 0xF2F7FC, BR_LIGHT = 0x9CC6FF, BR_TRACK = 0x1B2A3D, BR_PILL = 0x5F8FD6,
        BR_BASE = 373, BR_SPACE_X100 = 168, BR_SHINE_MS = 2400, BR_SLIDE_MS = 1400,
-       BR_BAR_X = 260, BR_BAR_Y = 430, BR_BAR_W = 200, BR_BAR_H = 6, BR_PILL_W = 70 };
+       BR_BAR_X = 260, BR_BAR_Y = 430, BR_BAR_W = 200, BR_BAR_H = 6, BR_PILL_W = 70, BR_HINT_Y = 490 };
 
 // Each letter is its own text run in one solid colour, so a frame damages only the letters whose colour changed plus the pill's old and new
 // place. The band is the mockup's gradient: 3x the word wide, the highlight at its middle, easing back to the ink over a tenth of it each side
 // (0.3 word widths), its centre running linearly from -0.5 to 2.5 word widths every 2.4 s (left to right). The 100deg slant is dropped.
-static void wordmark(ht_scene_t *s, uint32_t now_ms)
+static void wordmark(ht_scene_t *s, bool moving, pod_link_hint_t hint, uint32_t now_ms)
 {
     static const char word[] = "Harness";
     const int n = (int)sizeof word - 1;
@@ -249,15 +253,21 @@ static void wordmark(ht_scene_t *s, uint32_t now_ms)
         memcpy(head, word, (size_t)i); head[i] = 0;
         const int x = x0 + ht_pro_width(&ph_bd_84, head) - (i * BR_SPACE_X100 + 50) / 100, mid = x - x0 + ht_pro_width(&ph_bd_84, one) / 2;
         int d = mid - centre; if (d < 0) d = -d;
-        const unsigned lit = d >= reach ? 0 : (unsigned)(100 - d * 100 / reach);
+        const unsigned lit = !moving || d >= reach ? 0 : (unsigned)(100 - d * 100 / reach);
         on_baseline(s, x, BR_BASE, &ph_bd_84, ph_mix(BR_LIGHT, BR_INK, lit), one);
     }
+    if (!moving) return;
     // The loading bar: a 70 px pill slides from -70 to 200 along the track (ease-in-out), clipped to it, every 1.4 s.
     ht_pro_rect_aa(s, BR_BAR_X, BR_BAR_Y, BR_BAR_W, BR_BAR_H, 3, C(BR_TRACK));
     const int t = (int)(now_ms % BR_SLIDE_MS * 1000 / BR_SLIDE_MS), e = t * t * (3000 - 2 * t) / 1000000;   // smoothstep, 0..1000
     const int px = -BR_PILL_W + (BR_BAR_W + BR_PILL_W) * e / 1000;
     const int a = px < 0 ? 0 : px, b = px + BR_PILL_W > BR_BAR_W ? BR_BAR_W : px + BR_PILL_W;
     if (b > a) ht_pro_rect_aa(s, BR_BAR_X + a, BR_BAR_Y, b - a, BR_BAR_H, b - a >= 6 ? 3 : (b - a) / 2, C(BR_PILL));
+    const char *line = hint == POD_HINT_NO_COMPUTER ? "Check the USB cable."
+                     : hint == POD_HINT_OPEN_APP ? "Open Harness on your computer." : NULL;
+    if (!line) return;
+    const int tw = ht_pro_width(&ph_rg_28, line);
+    ph_text(s, (POD_W - tw) / 2, BR_HINT_Y, tw + 2, &ph_rg_28, PH_MUTED, line);
 }
 
 static int st_of(const pod_model_t *m, const pod_agent_t *a)
@@ -582,7 +592,7 @@ static void home_page(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, 
 {
     ht_scene_t *s = f->scene;
     const int t = home_at(nav, m);
-    if (t == HOME_NONE) { wordmark(s, now_ms); return; }
+    if (t == HOME_NONE) { wordmark(s, !m->linked, m->hint, now_ms); return; }
     const int pw = CARD_W * PEEK_PCT / 100, ph = CARD_H * PEEK_PCT / 100, py = CARD_Y + CARD_H / 2 - ph / 2;
     const int lx = CARD_X + CARD_W / 2 - PEEK_DX - pw / 2, rx = CARD_X + CARD_W / 2 + PEEK_DX - pw / 2, pr = CARD_R * PEEK_PCT / 100;
     // The page t's neighbours are the adjacent entries of the page list.

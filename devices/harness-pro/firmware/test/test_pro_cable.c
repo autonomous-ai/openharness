@@ -141,6 +141,10 @@ void pro_app_apps_switch(bool on) { apps_switch_calls++; apps_switch_on = on; ap
 static int needs_on_calls, needs_on_at;
 static bool needs_on_needs, needs_on_text;
 void pro_app_needs_on(bool needs, bool text) { needs_on_calls++; needs_on_needs = needs; needs_on_text = text; needs_on_at = nev; }
+// The first screen's hint, outside evs[] as well: any reader tick may change it.
+static int hint_calls;
+static pod_link_hint_t hint_now;
+void pro_app_link_hint(pod_link_hint_t hint) { hint_calls++; hint_now = hint; }
 static ht_need_t rec_needs[HT_NEEDS_MAX];
 void pro_app_needs(const ht_need_t *rows, int count, int total)
 {
@@ -1695,6 +1699,89 @@ static void the_welcome_is_timed_from_the_host(void)
     end_session();
 }
 
+// The first screen's line while no session is up, as the round dial's wordmark hint: no USB host (gone 300 ms, the link's own
+// rule) is "Check the USB cable."; a host no welcome has answered for 5 s since it arrived or the last session ended is
+// "Open Harness on your computer."; else none. pro_app hears only a change: the tick runs on every read and the setter takes its lock.
+static void link_hint(void)
+{
+    if (pro_cable_connected()) end_session();
+    host_tick(false, 1000);
+    host_tick(false, 300);
+    CHECK(hint_now == POD_HINT_NO_COMPUTER);
+    int calls = hint_calls;
+    host_tick(false, 1000);
+    CHECK(hint_calls == calls);   // the same hint: not told again
+    host_tick(true, 1000);        // the host arrives
+    CHECK(hint_now == POD_HINT_NONE);
+    host_tick(true, 4999);
+    CHECK(hint_now == POD_HINT_NONE);
+    host_tick(true, 1);           // 5 s and no welcome
+    CHECK(hint_now == POD_HINT_OPEN_APP && hint_calls == calls + 2);
+    welcome();
+    host_tick(true, 10);
+    CHECK(hint_now == POD_HINT_NONE);
+    calls = hint_calls;
+    for (int i = 0; i < 4; i++) { feed("{\"t\":\"ping\"}"); host_tick(true, 5000); }
+    CHECK(pro_cable_connected() && hint_now == POD_HINT_NONE && hint_calls == calls);   // none for the whole session
+    // The silence ends the session with the host there: 5 s from the session's last tick, open the app again.
+    end_session();
+    CHECK(hint_now == POD_HINT_NONE);
+    host_tick(true, 4999);
+    CHECK(hint_now == POD_HINT_NONE);
+    host_tick(true, 1);
+    CHECK(hint_now == POD_HINT_OPEN_APP);
+    // Unplugged in a session: the line names the cable once the link drops; plugged back, none for 5 s, then open the app.
+    welcome();
+    host_tick(true, 10);
+    host_tick(false, 0);
+    CHECK(hint_now == POD_HINT_NONE);   // still in the session
+    host_tick(false, 300);
+    CHECK(!pro_cable_connected() && hint_now == POD_HINT_NO_COMPUTER);
+    host_tick(true, 1000);
+    CHECK(hint_now == POD_HINT_NONE);
+    host_tick(true, 4999);
+    CHECK(hint_now == POD_HINT_NONE);
+    host_tick(true, 1);
+    CHECK(hint_now == POD_HINT_OPEN_APP);
+    end_session();
+}
+
+// The Pro's own re-plug (replug_tick) and a misread of the bus take the host away for under 300 ms: the line on the glass stays
+// through it, as the link does, and never flashes "Check the USB cable.". The host back is the same host, not an arrival: its 5 s
+// for a welcome are long gone, so the line does not blank for another 5 s after every re-plug either.
+static void link_hint_rides_a_blip(void)
+{
+    if (pro_cable_connected()) end_session();
+    host_tick(false, 1000);
+    host_tick(false, 300);
+    host_tick(true, 1000);
+    host_tick(true, 5000);
+    CHECK(hint_now == POD_HINT_OPEN_APP);
+    const int calls = hint_calls;
+    host_tick(false, 100);   // off the bus: the re-plug's pull-up let go, the host not enumerating it yet
+    host_tick(false, 199);
+    CHECK(hint_now == POD_HINT_OPEN_APP && hint_calls == calls);
+    host_tick(true, 100);    // enumerated again
+    CHECK(hint_now == POD_HINT_OPEN_APP && hint_calls == calls);
+    // A blip inside a real arrival's 5 s does not restart them: the line comes 5 s after the arrival.
+    host_tick(false, 1000);
+    host_tick(false, 300);
+    host_tick(true, 1000);   // a real arrival
+    CHECK(hint_now == POD_HINT_NONE);
+    host_tick(true, 3000);
+    host_tick(false, 100);
+    host_tick(true, 100);
+    CHECK(hint_now == POD_HINT_NONE);
+    host_tick(true, 1800);   // 5 s after the arrival
+    CHECK(hint_now == POD_HINT_OPEN_APP);
+    host_tick(false, 100);   // a real unplug: the line names the cable once the host has been gone 300 ms
+    host_tick(false, 299);
+    CHECK(hint_now == POD_HINT_OPEN_APP);
+    host_tick(false, 1);
+    CHECK(hint_now == POD_HINT_NO_COMPUTER);
+    host_present = true;
+}
+
 // ---- the hello task: a host arriving is greeted at once ----
 #define HELLO_WELCOME "{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"player.library\"]}"
 #define HELLO_PING    "{\"t\":\"ping\"}"
@@ -2241,6 +2328,8 @@ int main(void)
     unplug_never_brings_confirmation_closer();
     arrivals_without_a_welcome_never_confirm();
     the_welcome_is_timed_from_the_host();
+    link_hint();
+    link_hint_rides_a_blip();
     hello_greets_on_arrival();
     a_welcome_ends_the_burst();
     hello_burst_never_confirms();

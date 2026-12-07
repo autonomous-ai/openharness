@@ -2133,6 +2133,19 @@ static void apps_reach_the_model(void) {
     CHECK(LOCK_DEPTH == 0);
 }
 
+// pro_cable's first-screen hint reaches the model under the one lock and redraws; the same hint again costs no redraw.
+static void link_hint_reaches_the_model(void) {
+    setup();
+    pro_app_link(false, NULL);
+    (void)pro_app_test_take_dirty();
+    pro_app_link_hint(POD_HINT_OPEN_APP);
+    CHECK(LOCK_DEPTH == 0 && U.model.hint == POD_HINT_OPEN_APP && pro_app_test_take_dirty());
+    pro_app_link_hint(POD_HINT_OPEN_APP);
+    CHECK(LOCK_DEPTH == 0 && !pro_app_test_take_dirty());
+    pro_app_link_hint(POD_HINT_NO_COMPUTER);
+    CHECK(LOCK_DEPTH == 0 && U.model.hint == POD_HINT_NO_COMPUTER && pro_app_test_take_dirty());
+}
+
 // A live link that moves to another computer (a welcome naming another machine: pro_app_link(true) while linked) forgets
 // the last one's apps, since an older daemon there sends none to replace them. That welcome's apps.switch, said first, stays.
 static void apps_forgotten_on_another_computer(void) {
@@ -3025,7 +3038,7 @@ int main(int argc, char **argv) {
         {"pro_app_test_voice_paths", pro_app_test_voice_paths}, {"pro_app_test_touch_rules", pro_app_test_touch_rules},
         {"pro_app_test_roster_and_swarms", pro_app_test_roster_and_swarms}, {"side_button", side_button}, {"side_button_console", side_button_console}, {"question_needs_the_link", question_needs_the_link},
         {"notify_banner_beep_and_expiry", notify_banner_beep_and_expiry}, {"notify_tap_opens_and_swipe_dismisses", notify_tap_opens_and_swipe_dismisses},
-        {"notify_never_over_talk", notify_never_over_talk}, {"notify_tiers", notify_tiers}, {"notify_question_and_error", notify_question_and_error}, {"notify_entries_expire", notify_entries_expire}, {"notify_question_entry_ends_with_question", notify_question_entry_ends_with_question}, {"notify_question_kept_under_held_row", notify_question_kept_under_held_row}, {"notify_question_resent_after_relink_is_quiet", notify_question_resent_after_relink_is_quiet}, {"notify_question_same_prompt_new_request_beeps", notify_question_same_prompt_new_request_beeps}, {"question_list_tier_is_quiet", question_list_tier_is_quiet}, {"agents_carry_app_and_view", agents_carry_app_and_view}, {"voice_needs_the_v_cap", voice_needs_the_v_cap}, {"see_it_notice_lasts_two_seconds", see_it_notice_lasts_two_seconds}, {"apps_reach_the_model", apps_reach_the_model}, {"apps_forgotten_on_another_computer", apps_forgotten_on_another_computer},
+        {"notify_never_over_talk", notify_never_over_talk}, {"notify_tiers", notify_tiers}, {"notify_question_and_error", notify_question_and_error}, {"notify_entries_expire", notify_entries_expire}, {"notify_question_entry_ends_with_question", notify_question_entry_ends_with_question}, {"notify_question_kept_under_held_row", notify_question_kept_under_held_row}, {"notify_question_resent_after_relink_is_quiet", notify_question_resent_after_relink_is_quiet}, {"notify_question_same_prompt_new_request_beeps", notify_question_same_prompt_new_request_beeps}, {"question_list_tier_is_quiet", question_list_tier_is_quiet}, {"agents_carry_app_and_view", agents_carry_app_and_view}, {"voice_needs_the_v_cap", voice_needs_the_v_cap}, {"see_it_notice_lasts_two_seconds", see_it_notice_lasts_two_seconds}, {"apps_reach_the_model", apps_reach_the_model}, {"link_hint_reaches_the_model", link_hint_reaches_the_model}, {"apps_forgotten_on_another_computer", apps_forgotten_on_another_computer},
         {"apps_click_through", apps_click_through}, {"apps_without_a_window", apps_without_a_window}, {"window_shut_lists_apps_at_once", window_shut_lists_apps_at_once}, {"no_other_app_no_pill", no_other_app_no_pill},
         {"no_voice_room_says_where", no_voice_room_says_where}, {"another_computer_ends_the_landing", another_computer_ends_the_landing},
         {"ring_after_the_wait_opens_nothing", ring_after_the_wait_opens_nothing},

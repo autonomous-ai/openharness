@@ -48,6 +48,9 @@ static const char *TAG = "pro_cable";
 // with no session for 30 s is stuck or has no daemon; the waits double to 10 min so the second case sees it rarely.
 #define REPLUG_ALONE_MS  30000
 #define REPLUG_MAX_MS    600000
+// A host with no welcome for this long has no daemon answering (a daemon greets within a hello or two): the first screen
+// asks for the app, as the round dial does.
+#define OPEN_APP_HINT_MS 5000
 #define NOTIF_ROWS       16   // notif.replace items kept (the daemon sends at most 8)
 
 // Everything below runs on the cable_link task (12 KB stack) unless the comment says otherwise. Parsing therefore
@@ -64,7 +67,10 @@ static int64_t     s_last_rx_us;
 static bool        s_shown;
 static int64_t     s_gone_since_us = -1;   // the first tick of the host's current absence; -1: the host is there
 static bool        s_host_seen;            // the host on the last tick
+static bool        s_host_away = true;     // the host gone by HOST_GONE_MS, or never seen: its next sighting is an arrival
 static int64_t     s_host_at_us = -1;      // the host's last arrival with no session; -1: none waits for a welcome
+static int64_t     s_alone_since_us;       // the host's last arrival or the session's last tick: the open-app hint's clock
+static pod_link_hint_t s_link_hint;        // the hint pro_app last heard
 static uint32_t    s_bad, s_unknown;
 static char        s_machine_name[CABLE_NAME_MAX];
 static char        s_machine_id[MACHINE_ID_MAX];
@@ -1252,15 +1258,32 @@ void pro_cable_tick(void *ctx)
     replug_tick(esp_timer_get_time());
     const int64_t now = esp_timer_get_time();
     const bool host = cable_link_host_present();
+    // Before the silence check, so a session that ends on this tick starts the count here. An arrival by the link's own rule:
+    // the host back from the self re-plug or a misread of the bus is the same host, and its 5 s do not start again.
+    if (atomic_load(&s_session) || (host && s_host_away)) s_alone_since_us = now;
     // The raw read: the 300 ms rule is for leaving, not arriving. Not under a session: that is a blip the link rode
     // through, and a session started later must not be timed from it.
     if (host && !s_host_seen && !atomic_load(&s_session)) s_host_at_us = now;
     s_host_seen = host;
     if (host) s_gone_since_us = -1;
     else if (s_gone_since_us < 0) s_gone_since_us = now;
-    if (s_gone_since_us >= 0 && now - s_gone_since_us >= (int64_t)HOST_GONE_MS * 1000) link_down("unplug");
+    const bool gone = s_gone_since_us >= 0 && now - s_gone_since_us >= (int64_t)HOST_GONE_MS * 1000;
+    s_host_away = !host && (s_host_away || gone);
+    if (gone) link_down("unplug");
     if ((atomic_load(&s_session) || s_shown) && now - s_last_rx_us > (int64_t)SILENCE_MS * 1000)
         session_down("silence");
+    // No host is the link's own rule (HOST_GONE_MS): the self re-plug and a misread of the bus take the host away for less,
+    // and the line on the glass stays through them rather than flash "Check the USB cable.".
+    const pod_link_hint_t hint = atomic_load(&s_session) ? POD_HINT_NONE
+                               : gone ? POD_HINT_NO_COMPUTER
+                               : !host ? s_link_hint
+                               : now - s_alone_since_us >= (int64_t)OPEN_APP_HINT_MS * 1000 ? POD_HINT_OPEN_APP
+                               : POD_HINT_NONE;
+    // Only on a change: this runs on every read and the setter takes pro_app's lock.
+    if (hint != s_link_hint) {
+        s_link_hint = hint;
+        pro_app_link_hint(hint);
+    }
 }
 
 static void hello_task(void *arg)
