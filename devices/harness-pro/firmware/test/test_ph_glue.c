@@ -2501,6 +2501,27 @@ static void dim_presses_nothing(void) {
     }
 }
 
+// A finger on the glass when the link goes: what it touched went to the first screen with the cards or the room, so its lift
+// opens nothing, as the round dial cancels input when it goes unconnected. Under the card the contact is the card's: its ✕ works.
+static void link_down_drops_the_contact(void) {
+    for (int notices = 0; notices < 2; notices++) {
+        fresh();
+        if (notices) act(POD_A_INBOX, 0);
+        render(1000);
+        const pod_hit_t *h = find(notices ? POD_A_FOLLOW : POD_A_ENTER_TAB);   // a4's row (it asks), or Build's card
+        CHECK(h);
+        const int x = h->x + h->w / 2, y = h->y + h->h / 2;
+        t_(true, x, y, 1000);
+        pod_ui_link(&U, false);
+        CHECK(t_(false, x, y, 1050).fx == POD_FX_NONE && U.nav.depth == 1 && top()->view == POD_V_TABS);
+    }
+    card_short();
+    t_(true, X_TAP, 3000);
+    pod_ui_link(&U, false);
+    t_(false, X_TAP, 3050);
+    CHECK(!pod_ui_card_up(&U) && U.nav.depth == 1);
+}
+
 // Review Focus 1: a frame under a drag.
 static void frame_mid_drag(void) {
     card_long();
@@ -3079,6 +3100,7 @@ int main(void) {
     reply_tap();
     clarify_tap();
     dim_presses_nothing();
+    link_down_drops_the_contact();
     frame_mid_drag();
     reached_follows();
     unheard_again();
