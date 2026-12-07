@@ -2879,7 +2879,8 @@ describe('agents outside a pane, from their hooks and the open sessions (cable/h
     seen.fleet!.events!({ machineId: 'm2', kind: 'question', agentId: 'b5', requestId: 'r1', questions: [] })
     seen.fleet!.events!({ machineId: 'm2', kind: 'question', agentId: 'b6', requestId: 'r2', questions: [] })
     seen.fleet!.events!({ machineId: 'm2', kind: 'questionClosed', agentId: 'b6', requestId: 'r2' })
-    // The session's tick reads the list before the next page: that read lowered a finished turn to idle (2026-12-07).
+    // 2026-12-07: the library page gave another machine's finished agent as idle, and the Pro lowered its Done to idle.
+    // The page is read after the list, as the session's tick reads them.
     await host().listAgentSnapshot()
     expect((await host().playerLibrary()).map((row) => row.status)).toEqual(['finished', 'failed', 'idle', 'working', 'question', 'working'])
   })
