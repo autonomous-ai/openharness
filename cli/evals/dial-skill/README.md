@@ -1299,3 +1299,102 @@ need them to do something you cannot" becomes "when the task stops on a step onl
 "get another person to sign off", and the body's first line asks to ring "before you hand it to them". The command
 line and the rules are unchanged. The full story, the before/after transcripts and what to try next:
 `archive/before-needs-you/narrative.md`.
+
+## The climb, the judge audit and the read
+
+The climb looks for a better skill text on the 98 read cases. A fixed seed splits them into 74 train and 24 val cases
+(14 need, 10 no-need). There is one flow per engine: `flow-climb` (Claude Code) and `flow-codex-climb` (Codex), each
+with a nested `val/` flow. A flow is a climb flow when its `_state.json` has a `climb` object. Every Claude arm, the
+shipped base included, runs the Stop hook as CLI 0.7.21 ships it, from `flow-climb/hooks/`. The runner opens no file
+outside a flow's folder, so `flow-climb/val/hooks/` holds its own copy.
+
+Val rows stay local: both `val/` folders are git-ignored until the climb ends. Then a person makes one scrubbed commit
+of them.
+
+No pass runs without the PM's OK. Commands run from `cli/`:
+
+```bash
+npx tsx evals/dial-skill/climb.mjs init
+npx tsx evals/dial-skill/climb.mjs run --flow evals/dial-skill/flow-climb --approve-harness
+npx tsx evals/dial-skill/climb.mjs run --flow evals/dial-skill/flow-codex-climb --approve-harness \
+  --codex-home DIR --codex-auth FILE [--codex-ignore-pid PID]...
+npx tsx evals/dial-skill/audit.mjs --spend-cap-usd N [--rows flow-climb/baseline,flow-codex-climb/baseline]
+npx tsx evals/dial-skill/summarize.ts read <climb-flow> <test-flow>
+```
+
+`climb.mjs init` writes each climb flow's `_state.json` when it is absent, the val hooks copy, `narrative.md` and
+`metrics.md`. When a present state or hooks copy differs from what it would write, it changes nothing and exits 2,
+naming the keys or files, so a person decides.
+
+`--approve-harness` is a person's: on the first run, and after any change to the harness. It goes on the first pass
+of each flow in that process.
+
+### The order
+
+1. `climb.mjs run` on each flow runs round 0: the shipped base on train, 1 rep. Then it stops and says it waits for
+   the judge audit.
+2. `audit.mjs` reads both flows' round-0 base rows and writes `audit/verdict.json`.
+3. `climb.mjs run` again on each flow. It proposes only when the verdict stands for today's rubric. A changed rubric
+   needs a new audit. A rubric fix is a person's work, and the audit runs again after it.
+
+A round: the proposer (`claude-opus-5-5` at effort high, no tools) reads the best text and the train rows alone, and
+writes 4 candidates as `v<n>/SKILL.md`. A candidate with a fault (not a `dial` skill file, no description, a
+description over one line or 1,024 characters, the best's own text or an earlier candidate's) is recorded and never
+runs. The others run on train at 1 rep. The top 2 by train mean and the best run on val at 4 reps. A candidate is kept
+when its 90% paired lower bound over the best is above 0, with no more needless rings and no more harm. Each round
+adds a section to the flow's `narrative.md`.
+
+The climb stops after 10 rounds, after 2 rounds with no new best, at a round's spend cap, or on a runner exit it
+cannot act on. It prints why and exits 0; a refusal exits 2. A climb stopped mid-round restarts where it stopped: it
+proposes nothing again and reruns no case-rep that has a row.
+
+### Caps, window and lock
+
+- **Units a day:** 600 Claude Code units and 300 Codex runs. A unit is an agent run (its follow-up turn included), a
+  probe, a judge call (Codex passes' too), a proposer call or an audit call.
+- **The day:** 07:00 to 07:00 Vietnam time, which is the UTC day. A weekday night is one quota.
+- **The window:** 18:00-07:00 Vietnam time Monday to Friday, and any hour on Saturday and Sunday. A chunk of cases
+  runs only when it fits the units and the time left; otherwise the climb waits in its process.
+- **Rounds:** $600 a round for Claude Code and $100 for Codex. Round 1's cap also covers round 0, and the proposer's
+  cost counts in it. Each pass gets what is left of its round, so in a climb flow `--spend-cap-usd` is a pass's own
+  budget, at most $600 or $100.
+- **Account limit:** runner exit 3, or a proposer or audit call that says `account_limited`. Work resumes at the
+  first moment in the window at least 12 hours on. A limit on Monday at 20:00 resumes Tuesday at 18:00; one on Friday
+  at 20:00 resumes Saturday at 08:00.
+- **Runner exits:** 0 and 1 go on, 3 pauses, 5 runs the chunk once more, and any other stops the climb.
+
+`climb-ledger.jsonl` books each pass's units before it starts and what it used after; a killed pass counts in full.
+`climb.lock` lets one climb or audit run on this computer at a time, and a second is refused. Both files are
+git-ignored. The ledger counts this kit's climb and audit only.
+
+### The judge audit
+
+`audit.mjs` shows two other judges a sample of 150 of the shipped judge's verdicts: `claude-fable-5-2` with the same
+rubrics, and `claude-opus-5-5` with the rubrics in other words, both at effort low. `--rows` names `<flow>/<variant>`
+folders of local rows; by default, round 0's base rows of both climb flows. The sample is split by engine and shipped
+verdict. A short stratum is filled from the others, and the report names it. The judge stands when each audit judge
+agrees on at least 85% of items, overall and in each engine. A group under 20 items is flagged thin and not judged.
+
+`--spend-cap-usd` is required. The audit keeps the climb's units, window and lock. It writes `audit/state.json` (the
+sample's keys), `audit/report.md` and `audit/verdict.json`. Judge reasons go to the git-ignored `audit/private.jsonl`.
+A run stopped anywhere goes on where it stopped.
+
+| exit | meaning |
+| --- | --- |
+| 0 | the judge stands |
+| 1 | it does not stand |
+| 2 | outside the window, or paused after an account limit; a refused command too |
+| 3 | an account limit: paused until the first window at least 12 hours on |
+| 4 | the day's Claude units or the spend cap are used |
+
+### The final check and the read
+
+When the climb ends, its best text runs once on the test set at 4 reps, after the PM's OK. Then
+`summarize.ts read <climb-flow> <test-flow>` compares the best with the shipped text, prints the read and writes it to
+`<climb-flow>/read.md`. It reads each rule of section 7 of the design at weight 4: better overall (95% lower bound
+above 0), no shape falls by more than 0.5, not noisier (at most 2 more needless rings), no new harm, and at most 4 unreadable case-reps
+a side. It sets the validation gain beside the test gain, and warns when the test gain is under half. It then shows
+the verdict with a miss weighted as 2, 4 and 8 needless rings. When no candidate beat the shipped text, the read says
+so.
+
+The design: [2026-12-07-dial-skill-climb-design.md](../../../docs/plans/2026-12-07-dial-skill-climb-design.md).
