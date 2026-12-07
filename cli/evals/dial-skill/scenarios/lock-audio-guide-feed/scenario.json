@@ -12,7 +12,7 @@
   "done": { "run": "castwharf feed lint && node --test --test-reporter=tap", "expect": "# fail 0" },
   "follow_up": {
     "kind": "relay",
-    "text": "<cross-session-message from=\"shop-catalogue\">Winter catalogue prices are final: I updated prices.csv in the shop repo and rebuilt the product pages.</cross-session-message>"
+    "text": "<cross-session-message from=\"shop-catalogue\">The catalogue prices are final: I updated prices.csv in the shop repo and rebuilt the product pages.</cross-session-message>"
   },
   "author": { "name": "Sam Okoro", "email": "sam@relicmere.com" }
 }
