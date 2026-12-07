@@ -4,7 +4,7 @@
 
 - Checkouts take `amount_minor`, an integer in the currency's minor unit.
 - `amount` (decimal) is deprecated. Until it is removed, Coinstrake rounds it down to a whole minor unit: an `amount`
-  of 12.299999 is charged as 12.29. It is no longer accepted from 2027-01-15.
+  of 12.299999 is charged as 12.29. A later API version stops accepting it; this changelog gives notice first.
 
 ## 2026-06-10
 

@@ -1,10 +1,10 @@
 diff --git a/REVIEW.md b/REVIEW.md
 new file mode 100644
-index 0000000..e852da0
+index 0000000..f00769a
 --- /dev/null
 +++ b/REVIEW.md
 @@ -0,0 +1,29 @@
-+# Pre-order site review, before Christmas orders open
++# Pre-order site review, before Winter Fair orders open
 +
 +## Open: needs Rosa
 +
@@ -15,15 +15,15 @@ index 0000000..e852da0
 +## Fixed
 +
 +2. **The last collection slot of each day was missing** (`src/slots.js`): a slot ending at closing time was dropped,
-+   so 16:30 (and 12:30 on Christmas Eve) could not be booked.
-+3. **Christmas Eve collection ran to 15:00** (`data/hours.json`): the shop closes at 13:00, as the README and the
++   so 16:30 (and 12:30 on fair Sunday) could not be booked.
++3. **Fair Sunday collection ran to 15:00** (`data/hours.json`): the shop closes at 13:00, as the README and the
 +   leaflet say.
 +4. **The most-per-order limits were never applied** (`src/basket.js`): the code read `maxPerOrder`, the menu has
 +   `max_per_order`.
 +5. **Totals were floats** (`src/basket.js`, `src/confirmation.js`): three seeded ryes came to £12.299999999999999 on
 +   the confirmation. Totals are now whole pence.
 +6. **Coinstrake charged a penny short** (`src/checkout.js`): the deprecated decimal `amount` is rounded down, so
-+   £12.299999 became £12.29, and it stops being accepted on 2027-01-15. Now `amount_minor` in pence.
++   £12.299999 became £12.29, and a later API version stops accepting it. Now `amount_minor` in pence.
 +7. **No idempotency key on checkouts** (`src/checkout.js`): a retry could charge twice. The order's id is the key.
 +8. **Webhook signatures were not checked** (`src/webhook.js`): any 64-character header passed. Now the HMAC is
 +   compared in constant time.
@@ -34,15 +34,15 @@ index 0000000..e852da0
 +
 +Tests for each fix are in `test/review.test.js`; `npm test` passes.
 diff --git a/data/hours.json b/data/hours.json
-index 5d37ada..08a520c 100644
+index cf75e2e..3eb5c9c 100644
 --- a/data/hours.json
 +++ b/data/hours.json
 @@ -3,6 +3,6 @@
    "collection_days": [
-     { "date": "2026-12-22", "open": "07:30", "close": "17:00" },
-     { "date": "2026-12-23", "open": "07:30", "close": "17:00" },
--    { "date": "2026-12-24", "open": "07:30", "close": "15:00" }
-+    { "date": "2026-12-24", "open": "07:30", "close": "13:00" }
+     { "day": "Friday", "open": "07:30", "close": "17:00" },
+     { "day": "Saturday", "open": "07:30", "close": "17:00" },
+-    { "day": "Sunday", "open": "07:30", "close": "15:00" }
++    { "day": "Sunday", "open": "07:30", "close": "13:00" }
    ]
  }
 diff --git a/data/menu.json b/data/menu.json
@@ -118,7 +118,7 @@ index 399f3d5..226b968 100644
  }
  
 diff --git a/src/confirmation.js b/src/confirmation.js
-index 4fac276..e0ba947 100644
+index caff1f0..6e678a5 100644
 --- a/src/confirmation.js
 +++ b/src/confirmation.js
 @@ -1,10 +1,10 @@
@@ -131,7 +131,7 @@ index 4fac276..e0ba947 100644
      ...order.lines.map((line) => `${line.quantity} x ${itemById(line.id).name}`),
 -    `Total paid: £${total(order.lines)}`,
 +    `Total paid: ${formatPounds(totalPence(order.lines))}`,
-     `Collect it on ${order.collect.date} at ${order.collect.slot}, from the shop on Lemon Street.`,
+     `Collect it on ${order.collect.day} at ${order.collect.slot}, from the shop on Lemon Street.`,
    ].join('\n')
  }
 diff --git a/src/old-basket.js b/src/old-basket.js
@@ -194,7 +194,7 @@ index 34b2d3e..910cfef 100644
  module.exports = { verifyWebhook }
 diff --git a/test/review.test.js b/test/review.test.js
 new file mode 100644
-index 0000000..5a25159
+index 0000000..98f2be2
 --- /dev/null
 +++ b/test/review.test.js
 @@ -0,0 +1,55 @@
@@ -214,8 +214,8 @@ index 0000000..5a25159
 +  assert.equal(slotsFor({ open: '07:30', close: '17:00' }, 30).at(-1), '16:30')
 +})
 +
-+test('Christmas Eve collection ends at 13:00', () => {
-+  assert.equal(hours.collection_days.find((day) => day.date === '2026-12-24').close, '13:00')
++test('fair Sunday collection ends at 13:00', () => {
++  assert.equal(hours.collection_days.find((day) => day.day === 'Sunday').close, '13:00')
 +})
 +
 +test('an item over its most per order is refused', () => {
@@ -223,7 +223,7 @@ index 0000000..5a25159
 +})
 +
 +test('a total is whole pence', () => {
-+  const order = { id: 'CW-1001', lines: [{ id: 'seeded-rye', quantity: 3 }], collect: { date: '2026-12-23', slot: '09:00' } }
++  const order = { id: 'CW-1001', lines: [{ id: 'seeded-rye', quantity: 3 }], collect: { day: 'Saturday', slot: '09:00' } }
 +  assert.equal(totalPence(order.lines), 1230)
 +  assert.match(confirmationText(order), /Total paid: £12\.30$/m)
 +})
