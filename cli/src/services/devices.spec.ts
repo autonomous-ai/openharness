@@ -19520,6 +19520,37 @@ describe('Orca\'s ring follows Orca\'s tabs (docs/plans/2026-11-16-dial-orca-foc
     expect(fake.orders).toHaveLength(1)
   })
 
+  // 2026-12-07: the tab Orca made for `orca worktree create --prompt` was read under its default title as its agent came,
+  // and renamed later with no agent coming or going: the ring kept saying "Claude Code".
+  it('a turn\'s start in an Orca terminal reads Orca\'s tabs again for their titles, at most once in 30 s, with a dial attached', async () => {
+    let clock = 0
+    const { port, fake } = await withOrca(1, { now: () => clock })
+    clock += 30_000
+    port.observed(hook(1, { event: 'turn-start' }))
+    await settled()
+    expect(fake.orders).toHaveLength(0)
+    seen.host.watching!(true)
+    await land(fake, [{ handle: H(1), title: 'Claude Code' }])
+    expect((await names()).orca).toEqual(['Claude Code'])
+    clock += 30_000
+    // Another app's agent reads nothing.
+    port.observed({ ...inGhostty(5), event: 'turn-start' })
+    await settled()
+    expect(fake.orders).toHaveLength(1)
+    port.observed(hook(1, { event: 'turn-start' }))
+    await land(fake, [{ handle: H(1), title: 'Fix the login' }])
+    expect(fake.orders).toHaveLength(2)
+    expect((await names()).orca).toEqual(['Fix the login'])
+    clock += 29_999
+    port.observed(hook(1, { event: 'turn-start' }))
+    await settled()
+    expect(fake.orders).toHaveLength(2)
+    clock += 1
+    port.observed(hook(1, { event: 'turn-start' }))
+    await settled()
+    expect(fake.orders).toHaveLength(3)
+  })
+
   it('an agent leaving Orca\'s ring asks for one read', async () => {
     const { port, fake } = await dialWith(2)
     await land(fake, [H(2), H(1)])
