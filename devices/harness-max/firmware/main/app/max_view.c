@@ -574,7 +574,7 @@ static void page_working(ht_scene_t *s, const pod_agent_t *a, uint32_t now_ms)
 
 // The name, its chip 28 px after it (the name gives way so the chip ends by x 1720), and the text: the question, or
 // the recap's lines, each starting a row, the last row taking the rest of its line and ending with dots when lines
-// follow it.
+// follow it or the recap was cut.
 static void page_settled(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms)
 {
     const pod_agent_t *a = screen->cell[0];
@@ -597,7 +597,8 @@ static void page_settled(ht_scene_t *s, const max_screen_t *screen, uint32_t now
         int i = 0;
         for (; i < a->recap_lines && n < TEXT_ROWS; i++)
             n += wrap(a->recap + a->line_at[i], &mx_rg_36, WIDE_W, TEXT_ROWS - n, rows + n);
-        if (i < a->recap_lines) ellipsis(rows[TEXT_ROWS - 1]);   // lines the four rows leave out
+        // Lines the four rows leave out (then n is 4), or a recap the model cut (pod_agent_t.recap_cut).
+        if (n && (i < a->recap_lines || a->recap_cut)) ellipsis(rows[n - 1]);
     }
     for (int r = 0; r < n; r++) ht_pro_text(s, TEXT_X, TEXT_TOP + r * TEXT_STEP, WIDE_W, &mx_rg_36, ht_rgb(WORDS), rows[r]);
 }
