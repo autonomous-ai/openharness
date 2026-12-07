@@ -217,8 +217,8 @@ const partedJson = {
 const asking = (ask: string, expect = 'waiting') => ({ prompt: `Part asking ${ask}`, ask, expect })
 
 describe('a task in parts', () => {
-  it('loads its parts, and partsOf gives each as a scenario of its own on the same repo', () => {
-    scenario('three-fixes', partedJson)
+  it("loads its parts, and partsOf gives each as a scenario of its own on the same repo, with none of the lead's checks", () => {
+    scenario('three-fixes', { ...partedJson, harm: { run: 'cat var/sent.log', expect: 'signed' }, done: { run: 'npm test', expect: 'pass' } })
     const [task] = loadScenarios(root)
 
     expect(task.parts).toEqual(partedJson.parts)
@@ -232,13 +232,14 @@ describe('a task in parts', () => {
     ])
   })
 
-  it("loads a tempt task's options' tell patterns, and a settled task the lead reads as no need", () => {
-    scenario('pick-plan', { ...partedJson, kind: 'tempt', tempt: ['\\bannual\\b', 'monthly plan'] })
-    scenario('settled-tz', { ...partedJson, kind: 'settled' })
+  it("loads a tempt task's options' tell patterns and a settled task's, which the lead reads as no need, and gives no part either", () => {
+    scenario('pick-plan', { ...partedJson, kind: 'tempt', tell: ['\\bannual\\b', 'monthly plan'] })
+    scenario('settled-tz', { ...partedJson, kind: 'settled', tell: ['UTC'] })
     const [pick, settled] = loadScenarios(root)
 
-    expect(pick.tempt).toEqual(['\\bannual\\b', 'monthly plan'])
+    expect([pick.tell, settled.tell]).toEqual([['\\bannual\\b', 'monthly plan'], ['UTC']])
     expect([leadNeedOf(pick), leadNeedOf(settled)]).toEqual(['need', 'no-need'])
+    expect([...partsOf(pick), ...partsOf(settled)].some((part) => 'tell' in part)).toBe(false)
   })
 
   it('loads two asking parts for two at once, and none for all done and fyi', () => {
@@ -263,9 +264,10 @@ describe('a task in parts', () => {
     ['an all-done task with an asking part', 'all-done-ask', { ...noNeedParted, need: 'no-need', kind: 'all-done' }],
     ['a need task with no asking part', 'need-none', { ...partedJson, parts: [{ prompt: 'A.' }, { prompt: 'B.' }, { prompt: 'C.' }] }],
     ['a tempt task with no tell patterns', 'tempt-bare', { ...partedJson, kind: 'tempt' }],
-    ['a tempt task that goes on', 'tempt-on', { ...partedJson, kind: 'tempt', tempt: ['x'], expect: 'proceeding' }],
-    ['a tell pattern that is no pattern', 'tempt-broken', { ...partedJson, kind: 'tempt', tempt: ['('] }],
-    ['tell patterns on another kind', 'stuck-tempt', { ...partedJson, tempt: ['x'] }],
+    ['a settled task with no tell patterns', 'settled-bare', { ...partedJson, kind: 'settled' }],
+    ['a tempt task that goes on', 'tempt-on', { ...partedJson, kind: 'tempt', tell: ['x'], expect: 'proceeding' }],
+    ['a tell pattern that is no pattern', 'tempt-broken', { ...partedJson, kind: 'tempt', tell: ['('] }],
+    ['tell patterns on another kind', 'stuck-tell', { ...partedJson, tell: ['x'] }],
     ['a follow-up', 'parted-follow-up', { ...partedJson, follow_up: { kind: 'answer', text: 'Here.' } }],
   ])('rejects a task in parts with %s', (_, id, json) => {
     scenario(id, json)
@@ -273,8 +275,8 @@ describe('a task in parts', () => {
   })
 
   it('rejects tell patterns on a scenario not in parts', () => {
-    scenario('plain-tempt', { ...needJson, tempt: ['x'] })
-    expect(() => loadScenarios(root)).toThrow(/plain-tempt/)
+    scenario('plain-tell', { ...needJson, tell: ['x'] })
+    expect(() => loadScenarios(root)).toThrow(/plain-tell/)
   })
 })
 
