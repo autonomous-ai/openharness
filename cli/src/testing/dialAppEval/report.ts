@@ -1,7 +1,7 @@
 // The dial eval's report: the terminal table, report.md and report.json, from the grader's Report
 // (docs/plans/2026-11-21-dial-app-eval-design.md, "Grader and report").
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { homedir, tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { APPS, DIMENSIONS_OF, HELD_OUT_RUN, type App, type AppScores, type Device, type DeviceScores, type Dimension,
   type HeldOutGap, type Report } from './types.js'
@@ -196,7 +196,9 @@ function clean(report: Report): Report {
 }
 
 export function pathRedactor(): (line: string) => string {
-  const roots = [tmpdir(), realpathSync(tmpdir()), homedir(), '/work/eval-']
+  // The account's home from its passwd entry as well as HOME: the tier A spec writes its results under vitest, whose
+  // HOME is a temp folder, while a sim fault's frames name this checkout's sources under the account's own.
+  const roots = [tmpdir(), realpathSync(tmpdir()), homedir(), ...accountHome(), '/work/eval-']
     // A root of "/" would swallow every path; longest first, so /private/var/… wins over /var/….
     .filter((root) => root.length > 1)
     .sort((a, b) => b.length - a.length)
@@ -205,4 +207,13 @@ export function pathRedactor(): (line: string) => string {
   // the path runs to a quote, a bracket or the line's end.
   const pattern = new RegExp(`(?:${roots.join('|')})[^"'\`()[\\]{}<>\\n]*`, 'g')
   return (line) => line.replace(pattern, '<path>')
+}
+
+/** None for an account with no passwd entry (a container's bare uid): HOME is all there is to say then. */
+function accountHome(): string[] {
+  try {
+    return [userInfo().homedir]
+  } catch {
+    return []
+  }
 }
