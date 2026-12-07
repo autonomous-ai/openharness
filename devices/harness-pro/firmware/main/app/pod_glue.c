@@ -81,11 +81,13 @@ pod_out_t pod_ui_link(pod_ui_t *u, bool up)
     if (up && !u->model.linked) u->sweep.restart = true;
     // The next link's ring is not this pick's, nor its agents this focus's.
     if (!up) { pod_ui_sweep_abort(u); u->landing[0] = u->landed[0] = u->pending_focus[0] = 0; }
-    if (!up && u->nav.depth > 1) {   // Home, as the round dial's view goes HOME while not connected
-        // From Talk its abort is moot: pro_app ended the recording without telling the dead cable.
-        (void)pod_nav_act(&u->nav, &u->model, POD_A_TABS, 0, u->model.clock_ms);
-        u->room_lost = true;
-        glass_moved(u);
+    if (!up && u->model.linked) {   // the glass goes to the first screen by itself, as the round dial's view goes HOME while not connected
+        if (u->nav.depth > 1) {   // any room closes for Home
+            // From Talk its abort is moot: pro_app ended the recording without telling the dead cable.
+            (void)pod_nav_act(&u->nav, &u->model, POD_A_TABS, 0, u->model.clock_ms);
+            u->room_lost = true;
+        }
+        glass_moved(u);   // a room or Home's cards: a Clarify's answer once the link is back moves nothing
     }
     if (up && !u->model.linked) {   // a real down -> up transition: the start runs again on this link on swarms this link brings
         u->started = u->room_lost;   // unless the drop closed a room: the person was somewhere, and the link back lands on Home
