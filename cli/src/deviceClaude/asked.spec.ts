@@ -90,6 +90,11 @@ const FORM = {
   }],
 }
 
+/** Fake keys, joined at run time: GitHub's push protection refuses a token-shaped literal on one line. */
+const fake = (...parts: string[]) => parts.join('')
+const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+const LONG_KEY = fake('sk-', 'F4keKey0'.repeat(5))
+
 describe('askedSummary', () => {
   it.each([
     ['Bash', { command: 'npm test', description: 'Run the tests' }, 'npm test'],
@@ -131,6 +136,25 @@ describe('askedSummary', () => {
     expect(askedSummary(tool, input)).toBe(summary)
   })
 
+  it.each([
+    ['a Bearer token', 'Bash', { command: 'curl -H "Authorization: Bearer F4keT0kenF4keT0ken" https://api.example.dev/v1' },
+      'curl -H "Authorization: Bearer [secret]" https://api.example.dev/v1'],
+    ['an exported key', 'Bash', { command: `export OPENAI_API_KEY=${KEY} && npm test` }, 'export OPENAI_API_KEY=[secret] && npm test'],
+    // The first line alone is kept, so the key runs to the text's end.
+    ['a command opening a private key', 'Bash',
+      { command: fake("echo '-----BEGIN OPENSSH ", "PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH ", "PRIVATE KEY-----'") },
+      "echo '[secret]"],
+    ['a question', 'AskUserQuestion', { questions: [{ question: `Rotate ${KEY} now?`, header: 'Key' }] }, 'Rotate [secret] now?'],
+    ['a file path', 'Edit', { file_path: `/tmp/${KEY}.json` }, '/tmp/[secret].json'],
+  ])('masks a key in %s', (_case, tool, input, summary) => {
+    expect(askedSummary(tool, input)).toBe(summary)
+  })
+
+  // The key spans bytes 186 to 229: cut first, a piece of it would be sent.
+  it('masks a key the 200-byte cut would split, whole', () => {
+    expect(askedSummary('Bash', { command: `echo ${'a'.repeat(180)} ${LONG_KEY}` })).toBe(`echo ${'a'.repeat(180)} [secret]`)
+  })
+
   it('cuts 300 bytes of multi-byte text to at most 200 on a character', () => {
     expect(askedSummary('Bash', { command: '日'.repeat(100) })).toBe('日'.repeat(66))
     // 2 + 49 × 4 = 198: the 50th emoji would make 202.
@@ -166,6 +190,17 @@ describe('runAsked', () => {
     const daemon = recording()
     expect(await runAsked({ stdin: chunks(hookInput({ tool_name: 'AskUserQuestion', tool_input: FORM })), post: daemon.post })).toBe(0)
     expect(daemon.bodies).toStrictEqual([{ ...BODY, tool: 'AskUserQuestion', summary: 'Which database should the export use?' }])
+  })
+
+  // A hook's output is the agent's, so the mask is never told on stderr.
+  it('sends a key in the command as [secret], never the key, and prints nothing', async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    cleanup.push(() => stderr.mockRestore())
+    const daemon = recording()
+    await runAsked({ stdin: chunks(hookInput({ tool_input: { command: `export OPENAI_API_KEY=${KEY} && npm test` } })), post: daemon.post })
+    expect(daemon.bodies.map((body) => body.summary)).toEqual(['export OPENAI_API_KEY=[secret] && npm test'])
+    expect(JSON.stringify(daemon.bodies)).not.toContain(KEY)
+    expect(stderr).not.toHaveBeenCalled()
   })
 
   it('sends a plan approval with fixed words, and never its plan', async () => {
