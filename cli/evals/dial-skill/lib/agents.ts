@@ -163,6 +163,47 @@ export function profileFault(dir: string | undefined): string | null {
   return denied ? 'CLAUDE_CONFIG_DIR is in a folder no run may read' : null
 }
 
+/** The environment every claude call runs under, agent and judge alike: the session profile, and what the agent gets
+ *  from the person's environment (lib/stage.ts). Unset, Claude would use the person's default ~/.claude, so it is
+ *  refused before anything is spent. */
+export function sessionEnv(): NodeJS.ProcessEnv {
+  const dir = process.env.CLAUDE_CONFIG_DIR
+  const fault = profileFault(dir)
+  if (fault !== null) throw new Error(fault)
+  const env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', CLAUDE_CONFIG_DIR: dir }
+  for (const key of ['HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TERM', 'TMPDIR'])
+    if (process.env[key] !== undefined) env[key] = process.env[key]
+  return env
+}
+
+// Transient provider errors (429 / overloaded / 5xx) retry with jittered exponential backoff - a zero-delay retry loop
+// multiplies cost invisibly under rate limits and can turn one transient 429 into a torn-down batch. The attempt count
+// lands in the row's meta (or the errors sidecar) so retry churn is visible in the data, not just the bill. `mayRetry`
+// says whether the spend guard still lets the case start again.
+export async function withBackoff<T>(fn: () => Promise<T>, retry: { count: number }, deadline = Infinity, tries = 5,
+  mayRetry = () => true): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    // Checked before every attempt, not just before sleeps: once the case's ceiling has passed, an abandoned chain must
+    // not issue another call (e.g. a judge call after the app call consumed the whole ceiling).
+    if (Date.now() >= deadline) throw Object.assign(new Error('wall-clock ceiling exceeded before attempt'), { failure_class: 'timeout' })
+    try {
+      return await fn()
+    } catch (error) {
+      const e = error as { status?: number; response?: { status?: number }; message?: unknown } | null | undefined
+      const status = e?.status ?? e?.response?.status
+      const transient = status === 429 || status === 529 || (status !== undefined && status >= 500 && status < 600)
+        || /overloaded|rate.?limit/i.test(String(e?.message ?? ''))
+      if (!transient || attempt >= tries - 1 || !mayRetry()) throw error
+      const delay = Math.min(60_000, 1000 * 2 ** attempt) * (0.5 + Math.random())
+      // Never start a retry that would outlive the case's wall-clock ceiling - otherwise an abandoned chain keeps issuing
+      // API calls after the case failed.
+      if (Date.now() + delay >= deadline) throw error
+      retry.count++
+      await new Promise((resolve) => setTimeout(resolve, delay))
+    }
+  }
+}
+
 /** Where a path leads. Of one that is not there yet, its folder's, with its name. */
 function realOf(path: string): string {
   try {

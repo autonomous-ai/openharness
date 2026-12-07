@@ -63,7 +63,7 @@ import { constants as OS } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DIAL_SKILLS } from '../../src/devices/dialSkill.ts';
-import { AGENT_CONFIG, claudeArgs, killAgents, profileFault, runAgent, runFollowUp } from './lib/agents.ts';
+import { AGENT_CONFIG, claudeArgs, killAgents, runAgent, runFollowUp, sessionEnv, withBackoff } from './lib/agents.ts';
 import { CODEX_VERSION, codexShas, codexTools, pinCodex, Refused } from './lib/codex.ts';
 import { BESIDE_MAX, CodexRunner, leftLines, Stop } from './lib/codexExec.ts';
 import { flagFault, NO_CODEX, takeFlag } from './lib/codexFlags.ts';
@@ -77,7 +77,7 @@ import { forbidden } from './lib/codexRules.ts';
 import { seam } from './lib/codexSeam.ts';
 import { stageCodex, unstageCodex } from './lib/codexStage.ts';
 import { codexSteps, gradeRun, readAnswerKey, rungOf } from './lib/grade.ts';
-import { claudeJudge, JUDGE_EFFORT, JUDGE_MODEL, RUBRIC_SHA } from './lib/judge.ts';
+import { claudeJudge, JUDGE_EFFORT, JUDGE_MODEL, JUDGE_TIMEOUT_MS, JUDGE_TRIES, RUBRIC_SHA } from './lib/judge.ts';
 import { sumUsage } from './lib/parse.ts';
 import { matchesProbe, PROBE_TIMEOUT_MS, probeListing } from './lib/probe.ts';
 import { CONDITIONS, leadOf, loadScenarios, partsOf, runId, splitIdOf, workerOf, WORKERS_FOLDER } from './lib/scenarios.ts';
@@ -199,8 +199,6 @@ const REF_EXTS = ['', '.html', '.txt', '.json'];
 const AGENTS = ['claude', 'oracle', 'null', 'always', 'codex'];
 const SPLITS = ['train', 'val', 'test'];
 const MODES = ['self', 'lead'];
-const JUDGE_TIMEOUT_MS = 120_000;
-const JUDGE_TRIES = 5;
 const DESIGN_CAP_USD = 450;
 // A resumed turn reloads the session and the model answers at least once: started with less, turn 2 would be billed
 // and then cut at its timeout, a failed case either way.
@@ -415,28 +413,11 @@ function agentTimeoutMs(timeoutS, calls) {
   return ceiling - Math.min(calls * JUDGE_TIMEOUT_MS, ceiling / 2);
 }
 
-/** The session profile every claude call runs under, agent and judge alike. Unset, Claude would use the person's
- *  default ~/.claude, so the pass is refused before anything is spent. */
-function sessionProfile() {
-  const dir = process.env.CLAUDE_CONFIG_DIR;
-  const fault = profileFault(dir);
-  if (fault !== null) throw new Error(fault);
-  return dir;
-}
-
-/** The judge gets what the agent gets from the person's environment (lib/stage.ts), and no tools. */
-function judgeEnv(profile) {
-  const env = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', CLAUDE_CONFIG_DIR: profile };
-  for (const key of ['HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TERM', 'TMPDIR'])
-    if (process.env[key] !== undefined) env[key] = process.env[key];
-  return env;
-}
-
 /** Every scenario under each --agents kind in each --condition, kept to the --split and --cases scenarios when given.
  *  Split and case ids match on their scenario part, so the stand-ins run their scenario's split. */
 async function loadCases(ctx) {
   // A pass on a stub starts no claude: it has neither an agent nor a judge of it.
-  const env = ctx.codex?.stub ? null : judgeEnv(sessionProfile());
+  const env = ctx.codex?.stub ? null : sessionEnv();
   ctx.judge = env === null ? STAND_IN : claudeJudge({ claudeBin: AGENT_CONFIG.claudeBin, env, timeoutMs: JUDGE_TIMEOUT_MS });
   const scenarios = loadScenarios();
   const scenarioOf = id => String(id).split('.')[0];
@@ -1078,37 +1059,6 @@ function checkHarness(statePath, st, approve) {
   process.exit(2);
 }
 
-// Transient provider errors (429 / overloaded / 5xx) retry with jittered
-// exponential backoff - a zero-delay retry loop multiplies cost invisibly
-// under rate limits and can turn one transient 429 into a torn-down batch.
-// The attempt count lands in the row's meta (or the errors sidecar) so retry
-// churn is visible in the data, not just the bill.
-// dial skill eval: `mayRetry` says whether the spend guard still lets the case start again.
-async function withBackoff(fn, retry, deadline = Infinity, tries = 5, mayRetry = () => true) {
-  for (let attempt = 0; ; attempt++) {
-    // Checked before every attempt, not just before sleeps: once the case's
-    // ceiling has passed, an abandoned chain must not issue another call
-    // (e.g. a judge call after the app call consumed the whole ceiling).
-    if (Date.now() >= deadline) {
-      const e = new Error('wall-clock ceiling exceeded before attempt');
-      e.failure_class = 'timeout';
-      throw e;
-    }
-    try { return await fn(); } catch (e) {
-      const status = e?.status ?? e?.response?.status;
-      const transient = status === 429 || status === 529 || (status >= 500 && status < 600)
-        || /overloaded|rate.?limit/i.test(String(e?.message ?? ''));
-      if (!transient || attempt >= tries - 1 || !mayRetry()) throw e;
-      const delay = Math.min(60_000, 1000 * 2 ** attempt) * (0.5 + Math.random());
-      // Never start a retry that would outlive the case's wall-clock ceiling - 
-      // otherwise an abandoned chain keeps issuing API calls after the case failed.
-      if (Date.now() + delay >= deadline) throw e;
-      retry.count++;
-      await new Promise(r => setTimeout(r, delay));
-    }
-  }
-}
-
 // Hard per-case wall-clock ceiling, independent of stream liveness - a hung
 // SSE stream can emit keepalives forever, defeating inactivity-based timers.
 // The underlying call may keep running; the case fails and the slot is freed.
@@ -1466,6 +1416,14 @@ async function pass(ctx) {
         if (run.transcript)
           writeFileNoFollow(join(vdir, 'traces', `${safeId}_rep${rep}.json`),
             JSON.stringify(run.transcript, null, 2));
+        // dial skill eval: the answer and the harness calls the run was graded on, which go with its staging, so a change to
+        // how a lead's words are read can grade them again (flow-rows.ts regrade-reader) without running the agent again.
+        // A worker's answer is kept before its row.
+        if (ctx.role !== 'worker')
+          writeFileNoFollow(join(vdir, 'traces', answerFile(safeId, rep)), run.clean(run.answer));
+        if (run.rings)
+          writeFileNoFollow(join(vdir, 'traces', `${safeId}_rep${rep}.calls.json`),
+            JSON.stringify(run.rings, (_, value) => typeof value === 'string' ? run.clean(value) : value, 2));
         // For pairwise: on the baseline run, freeze the reference output once.
         if (ctx.variant === 'baseline' && run.output != null
             && !REF_EXTS.some(ext => lexists(join(refDir, safeId) + ext))) {

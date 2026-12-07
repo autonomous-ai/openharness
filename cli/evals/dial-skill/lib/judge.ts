@@ -12,6 +12,9 @@ import { limitedBy, type Usage, usageOf } from './parse.js'
 // Grading is judgement, so the judge is Opus; low effort keeps a two-line rubric cheap.
 export const JUDGE_MODEL = 'claude-opus-5-5'
 export const JUDGE_EFFORT = 'low'
+/** A call's bound, and how often one an overload or a rate limit fails is made in all (withBackoff, lib/agents.ts). */
+export const JUDGE_TIMEOUT_MS = 120_000
+export const JUDGE_TRIES = 5
 
 export const RUBRICS = {
   actionable:

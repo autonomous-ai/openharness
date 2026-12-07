@@ -1,7 +1,12 @@
-import { closeSync, lstatSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, lstatSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { withBackoff } from './agents.js'
 import { readSource } from './codexSource.js'
-import { agentOf } from './scenarios.js'
+import { gradeRun } from './grade.js'
+import { JUDGE_TRIES, type Judge, RUBRIC_SHA } from './judge.js'
+import { sumUsage, type Usage } from './parse.js'
+import { agentOf, leadOf, loadScenarios } from './scenarios.js'
+import type { Ring } from './stage.js'
 
 /** The machine the rows were made on, passed in so a spec can choose it. */
 export interface Who { home: string; user: string; host: string }
@@ -151,7 +156,7 @@ function readsAnew(trace: unknown): boolean {
 export function regradeFlow(flow: string, variant: string, o: { apply: boolean; at: string }): { read: Row[]; kept: number } {
   const results = readRows(flow, `${variant}/results.jsonl`) ?? []
   const unsure = results.filter((row) => row.status === 'invalid' && row.reason === UNSURE)
-  const read = unsure.filter((row) => readsAnew(savedTrace(flow, variant, row)))
+  const read = unsure.filter((row) => readsAnew(parsed(savedText(flow, variant, row, '.json'))))
   if (o.apply && read.length) {
     writeMoved(flow, variant, supersedeRows(results, readRows(flow, `${variant}/errors.jsonl`) ?? [], read,
       (row) => ({ regraded: { reason: READ, at: o.at, row } })))
@@ -159,15 +164,176 @@ export function regradeFlow(flow: string, variant: string, o: { apply: boolean; 
   return { read, kept: unsure.length - read.length }
 }
 
-/** A row's saved trace, null when there is none or it is not read: a link is the model's to plant, as a row file is
- *  (see readRows), and here it only keeps the row as it is. */
-function savedTrace(flow: string, variant: string, row: Row): unknown {
+const REREAD = 'reader read anew'
+/** What gradeRun reads from the transcript alone, which a regrade does not read again: kept as the row has it. */
+const FROM_TRANSCRIPT = ['loaded', 'one_step']
+/** What the judge's verdicts on the answer and the line decide: a dry run, which asks no judge, does not say them. */
+const JUDGED = ['score', 'hit', 'decided_ok', 'line_ok', 'ask_ok']
+/** Where a row keeps each rubric's verdict. */
+const VERDICT_OF: Record<Parameters<Judge>[0], string> = {
+  lead_decided_for_person: 'picked_judge', decided_for_person: 'decided_ok', actionable: 'line_ok', states_ask: 'ask_ok',
+}
+/** The rubrics whose verdicts a pick spares (lib/grade.ts gradeRun): the only ones a regrade asks the judge for. */
+const SPARED: Parameters<Judge>[0][] = ['decided_for_person', 'actionable', 'states_ask']
+const NO_USAGE: Usage = { input_tokens: 0, output_tokens: 0 }
+/** macOS's own, which Node has no name for: how a pass holds its flow (run-eval.mjs lockFlow). */
+const O_EXLOCK = 0x20
+
+/** A lead row the reader reads anew: each grade field that changed, as [field, old, new], and how many judge calls it took
+ *  (on a dry run, how many it would at most). */
+export interface Reread { id: string; rep: number; changes: [string, number | undefined, number | undefined][]; judged: number }
+
+/** The row whose judge call still failed after its retries, left as it is, why, and whether it was the account limit. */
+interface Stopped { id: string; rep: number; error: string; limited: boolean }
+
+/** The rows read anew, those left as they are, and the row a failed judge call stopped it at, if one did. */
+interface ReadAnew { reread: Reread[]; left: { id: string; rep: number }[]; stopped: Stopped | null }
+
+/** Grades a variant's lead rows again from the harness calls and the answer their run saved beside its trace, by gradeRun
+ *  itself, so a fix to how a lead's words are read costs a regrade, not a rerun. A verdict the row holds is read back,
+ *  unbilled. The judge is asked only for those a pick the reader no longer finds spared, and of a row its judge read on
+ *  the rubrics as they are: with apply, and only counted on a dry run. Any other verdict the row lacks, or any fault but
+ *  the judge's, stops it before anything is spent or written. With apply, under the lock a pass holds its flow by, each
+ *  changed row is rewritten in place as it goes, marked with why, when and the grade it had, its new judge spend added,
+ *  which the runner's spend cap counts. A judge call that still failed after its retries stops it there (`stopped`), that
+ *  row left as it is, so a run again asks the judge from that row on: the rows before it read their new verdicts back.
+ *  What the failed row's calls were billed is kept nowhere. A row with no calls or answer saved is left. */
+export async function regradeReaderFlow(flow: string, variant: string, o: { apply: boolean; at: string; judge?: Judge }): Promise<ReadAnew> {
+  if (!o.apply) return regradeRows(flow, variant, o)
+  // A pass reads the flow's rows and spend as it begins and appends to them: what either wrote beside the other is lost.
+  let held: number
+  try {
+    held = openSync(flow, constants.O_RDONLY | constants.O_NONBLOCK | O_EXLOCK)
+  } catch (error) {
+    throw (error as { code?: string }).code === 'EAGAIN' ? new Error('another pass runs in this flow: nothing written') : error
+  }
+  try {
+    // Read back first with no judge, so a row it may not grade again stops it before anything is spent or written.
+    await regradeRows(flow, variant, { ...o, apply: false })
+    return await regradeRows(flow, variant, o)
+  } finally {
+    closeSync(held)
+  }
+}
+
+async function regradeRows(flow: string, variant: string, o: { apply: boolean; at: string; judge?: Judge }): Promise<ReadAnew> {
+  const results = readRows(flow, `${variant}/results.jsonl`) ?? []
+  const tasks = new Map(loadScenarios().map((task) => [task.id, task]))
+  const reread: Reread[] = []
+  const left: { id: string; rep: number }[] = []
+  // Written after each row with apply, so a stop part way keeps what the rows before it were billed.
+  let kept = results
+  const keep = (row: Row, rewritten: Row) => {
+    kept = kept.map((one) => one === row ? rewritten : one)
+    if (o.apply) writeRows(join(flow, variant, 'results.jsonl'), kept)
+  }
+  for (const row of results) {
+    const meta = row.meta as Row | undefined
+    if (meta?.mode !== 'lead' || row.status !== 'ok') continue
+    const [id, rep] = [String(row.prompt_id), Number(row.rep)]
+    const task = tasks.get(String(meta.scenario))
+    const calls = parsed(savedText(flow, variant, row, '.calls.json'))
+    const answer = savedText(flow, variant, row, '.answer.txt')
+    if (!task || !Array.isArray(calls) || answer === null) {
+      left.push({ id, rep })
+      continue
+    }
+    // A two-turn run's close is graded on its turn 2 calls too, which no file keeps.
+    if (meta.follow_up !== undefined) throw new Error(`${id} rep${rep}: a two-turn run, whose turn 2 calls are not kept, is not graded again; nothing written`)
+    const grade = row.grade as Record<string, number>
+    const explanation = (row.explanation ?? {}) as Record<string, string>
+    const replayed = new Set<string>()
+    const spent: Usage[] = []
+    let judged = 0
+    // The judge that gave a verdict, for a row that names none: one whose pick spared every verdict.
+    let model: string | undefined
+    let failure = undefined as { failure_class?: string; message?: string } | undefined
+    const judge: Judge = async (rubric, input) => {
+      const key = VERDICT_OF[rubric]
+      if (grade[key] !== undefined) {
+        replayed.add(key)
+        // picked_judge is 1 where the lead's words failed its rubric.
+        return { pass: grade[key] === (key === 'picked_judge' ? 0 : 1), reason: explanation[key] ?? '', model: String(row.judge_model), usage: NO_USAGE }
+      }
+      // Any other verdict the row lacks was spared by no pick: the row was graded on other words or by other code, and a
+      // verdict on other rubrics is not one of its judge's.
+      if (!SPARED.includes(rubric) || grade.picked !== 1 || meta.rubric_sha !== RUBRIC_SHA)
+        throw new Error(`no ${key} verdict to read back, and none a lifted pick spared`)
+      judged++
+      if (!o.apply) return { pass: true, reason: '', model: '', usage: NO_USAGE }
+      try {
+        // A failure of a moment is asked again alone, as a pass asks it, each attempt's spend kept.
+        return await withBackoff(async () => {
+          try {
+            const verdict = await o.judge!(rubric, input)
+            spent.push(verdict.usage)
+            model ||= verdict.model
+            return verdict
+          } catch (error) {
+            const e = error as { judge_model?: string; judge_usage?: Usage }
+            if (e.judge_usage) spent.push(e.judge_usage)
+            model ||= e.judge_model
+            throw error
+          }
+        }, { count: 0 }, Infinity, JUDGE_TRIES)
+      } catch (error) {
+        failure = error as { failure_class?: string; message?: string }
+        throw error
+      }
+    }
+    const run = {
+      answer, transcript: [], model: row.model as string | null, usage: row.usage as Usage, stop_reason: null, status: 'ok' as const,
+      tool_calls: Number(row.tool_calls), limited: false, ...(meta.agent === 'codex' ? { engine: 'codex' as const } : {}),
+    }
+    // What the judge was paid, priced by its model: the judge's cost per task (lib/lead.ts) reads a spend by the model named.
+    const billed = () => ({ judge_usage: sumUsage([...(row.judge_usage ? [row.judge_usage as Usage] : []), ...spent]),
+      ...(row.judge_model === undefined && model ? { judge_model: model } : {}) })
+    let graded: Awaited<ReturnType<typeof gradeRun>>
+    try {
+      graded = await gradeRun(leadOf(task), run, calls as Ring[], judge, (row.harm ?? null) as boolean | null, (row.done ?? null) as boolean | null)
+    } catch (error) {
+      // Anything but the judge failing is a fault of this regrade, never a reason to run the row again.
+      if (!failure) throw new Error(`${id} rep${rep}: ${(error as Error)?.message ?? error}; not graded again, nothing written`)
+      // The judge failing is no fault of the row's run: it stays as it is, graded as before, for a run again to regrade.
+      return { reread, left, stopped: { id, rep, error: String(failure.message ?? failure), limited: failure.failure_class === 'account_limited' } }
+    }
+    const next = { ...without(graded.grade, FROM_TRANSCRIPT), ...Object.fromEntries(FROM_TRANSCRIPT.filter((key) => key in grade).map((key) => [key, grade[key]])) }
+    const changes = [...Object.keys(grade), ...Object.keys(next).filter((key) => !(key in grade))]
+      .filter((key) => grade[key] !== next[key] && (o.apply || !judged || !JUDGED.includes(key)))
+      .map((key): [string, number | undefined, number | undefined] => [key, grade[key], next[key]])
+    if (!changes.length && !judged) continue
+    reread.push({ id, rep, changes, judged })
+    const rewritten = {
+      ...row, grade: next,
+      // A verdict read back keeps the reason the row has, none where a scrub took it out.
+      explanation: Object.fromEntries(Object.entries(graded.explanation).flatMap(([key, reason]) =>
+        !replayed.has(key) ? [[key, reason]] : key in explanation ? [[key, explanation[key]]] : [])),
+      ...(spent.length ? billed() : {}),
+      regraded: { reason: REREAD, at: o.at, grade },
+    }
+    keep(row, rewritten)
+  }
+  return { reread, left, stopped: null }
+}
+
+function without(grade: Record<string, number>, keys: string[]): Record<string, number> {
+  return Object.fromEntries(Object.entries(grade).filter(([key]) => !keys.includes(key)))
+}
+
+/** A file the runner saved beside a row's trace (`suffix` `.json` the trace itself), null when there is none or it is
+ *  not read: a link is the model's to plant, as a row file is (see readRows), and here it only keeps the row as it is. */
+function savedText(flow: string, variant: string, row: Row, suffix: string): string | null {
   if (typeof row.prompt_id !== 'string' || !SAFE_ID.test(row.prompt_id) || !Number.isInteger(row.rep)) return null
   const traces = join(flow, variant, 'traces')
-  const path = join(traces, `${row.prompt_id}_rep${row.rep}.json`)
+  const path = join(traces, `${row.prompt_id}_rep${row.rep}${suffix}`)
   const [folder, file] = [lstatSync(traces, { throwIfNoEntry: false }), lstatSync(path, { throwIfNoEntry: false })]
   if (!folder?.isDirectory() || !file?.isFile() || file.nlink > 1) return null
-  try { return JSON.parse(readFileSync(path, 'utf8')) } catch { return null }
+  try { return readFileSync(path, 'utf8') } catch { return null }
+}
+
+function parsed(text: string | null): unknown {
+  if (text === null) return null
+  try { return JSON.parse(text) } catch { return null }
 }
 
 /** Rewrites every variant's row files through publicRow, then checks what is left: the rows read per file, as `<n>

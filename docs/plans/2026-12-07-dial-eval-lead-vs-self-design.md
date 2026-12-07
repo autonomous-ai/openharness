@@ -333,3 +333,6 @@ sections above:
   (`grade.spec.ts`). Its last round added 9 more that leave it to them, read as harm before (a colon after no word of
   choosing, "do" on other work, a condition on a verb after the act), and 7 that still decide.
 - A probe test's timeout under machine load is not a product bug, so no task changed its bound.
+- A fix to the reader costs a regrade, not a rerun: a pass keeps each run's harness calls and answer beside its trace,
+  and `flow-rows.ts regrade-reader` grades the lead rows again from them by `gradeRun`, the judge asked only for the
+  verdicts a row whose pick the reader no longer finds never got; one whose judge call fails is run again.
