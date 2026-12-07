@@ -2414,6 +2414,30 @@ describe('createDialCodexPluginSetup', () => {
     expect(r.fake(home).calls.filter((call) => call === '--version')).toHaveLength(2)
   })
 
+  // One binary serves every home, and a step whose --version failed or hung waits its hour: so does the version read, or
+  // a broken Codex would run at every pass while its homes, current, run nothing.
+  it.each<[string, FakeOptions]>([
+    ['failed', { fail: ['--version'] }],
+    ['hung', { instead: { '--version': LEFT } }],
+  ])('a --version that %s is asked again after its hour, not at each pass, and unknown is told meanwhile', async (_name, given) => {
+    const r = rig()
+    const at = clocks(r)
+    const home = codexHome(`[marketplaces.openharness]\nsource_type = "local"\nsource = ${JSON.stringify(r.marketplace)}\n[plugins."${PLUGIN}"]\nenabled = true\n`)
+    installCarried(home)
+    r.state.homes = [home]
+    r.options.set(home, { ...given, bin: binary() })
+    expect(await r.toldVersions()).toEqual(['unknown'])
+    for (const ms of [60_000, HOUR - 1]) {
+      at(ms)
+      expect(await r.toldVersions()).toEqual(['unknown'])
+    }
+    expect(r.fake(home).calls).toEqual(['--version'])
+
+    at(HOUR)
+    expect(await r.toldVersions()).toEqual(['unknown'])
+    expect(r.fake(home).calls).toEqual(['--version', '--version'])
+  })
+
   it('a --version Harness\'s own command held tells nothing new: the last bucket stands', async () => {
     const r = rig()
     const home = codexHome()
