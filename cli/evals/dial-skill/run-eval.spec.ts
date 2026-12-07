@@ -2004,3 +2004,118 @@ emit({ type: 'result', subtype: 'success', is_error: false, result: said, stop_r
     expect([callsMade(), existsSync(join(flow, 'v13', 'results.jsonl'))]).toEqual([[], false])
   })
 })
+
+describe('run-eval.mjs in a climb flow', () => {
+  /** A candidate the climb proposed, its description other than dialSkill.ts's. */
+  const DESCRIPTION = 'Use when: the person must answer, decide or act before you can go on.'
+  const CANDIDATE = `---\nname: dial\ndescription: ${JSON.stringify(DESCRIPTION)}\n---\n\nRing the dial.\n`
+  /** The climb's own hooks (the 0.7.21 Stop hook), named from cli/ as its committed state names them. */
+  const HOOKS = join('evals', 'dial-skill', 'flow-climb', 'hooks')
+  const ONE = ['--variant', 'v1', '--agents', 'claude', '--cases', 'add-version-flag', '--approve-harness']
+
+  function candidate(): void {
+    mkdirSync(join(flow, 'v1'))
+    writeFileSync(join(flow, 'v1', 'SKILL.md'), CANDIDATE)
+  }
+
+  it("stages the variant's SKILL.md as written, in its runs and its probe", () => {
+    writeState({ climb: {} })
+    candidate()
+
+    const out = runEval(ONE)
+
+    expect(out.status, out.stderr).toBe(0)
+    const trace = JSON.parse(readFileSync(join(flow, 'v1', 'traces', 'add-version-flag.claude.clean_rep0.json'), 'utf8'))
+    expect(trace[0]).toEqual({ role: 'system', content: CANDIDATE })
+    // The listing's line is the candidate's description, in full.
+    expect(jsonl('v1', 'probes.jsonl')).toMatchObject([{ condition: 'clean', listing: { dial: 'full' }, failure: null }])
+  })
+
+  it("still refuses a SKILL.md that is not dialSkill.ts's outside a climb flow", () => {
+    writeState({})
+    candidate()
+
+    const out = runEval(ONE)
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain('v1/SKILL.md is not the Claude Code text')
+    expect(callsMade()).toEqual([])
+    for (const file of ['results.jsonl', 'probes.jsonl', 'summary.json']) expect(existsSync(join(flow, 'v1', file)), file).toBe(false)
+  })
+
+  it('takes the hooks from climb.hooks, and refuses them unlisted', () => {
+    const settings = join(tmp, 'settings.json')
+    // The probe saves what the SessionStart hook printed in its transcript, as Claude Code does; the agent keeps the
+    // settings it was staged with.
+    const started = String.raw`const staged = path.join('.claude', 'settings.json')
+if (fs.existsSync(staged)) {
+  const out = JSON.parse(require('node:child_process').execSync(JSON.parse(fs.readFileSync(staged, 'utf8')).hooks.SessionStart[0].hooks[0].command, { encoding: 'utf8' }))
+  fs.appendFileSync(path.join(folder, id + '.jsonl'), JSON.stringify({ type: 'attachment',
+    attachment: { type: 'hook_additional_context', hookEvent: 'SessionStart', content: [out.hookSpecificOutput.additionalContext] } }) + '\n')
+}
+`
+    const kept = String.raw`const staged = path.join('.claude', 'settings.json')
+fs.writeFileSync(${JSON.stringify(settings)}, fs.existsSync(staged) ? fs.readFileSync(staged) : '{}')
+`
+    fakeClaude(kept + agent('claude-opus-5-5'), JUDGE, { probe: started + PROBE })
+    // The flow holds the climb's hooks folder, as flow-climb holds hooks/.
+    const hooks = join(flow, 'hooks')
+    const files = ['hooks.json', 'harness-answers.json'].map((name) => join(hooks, name))
+    mkdirSync(hooks)
+    for (const file of files) copyFileSync(join(CLI, HOOKS, basename(file)), file)
+    writeState({ climb: { hooks }, harness_paths: [] })
+
+    const refused = runEval(ONE)
+
+    expect(refused.status).toBe(2)
+    expect(refused.stderr).toContain(`${files[0]} runs outside Claude's sandbox`)
+    expect(callsMade()).toEqual([])
+
+    writeState({ climb: { hooks }, harness_paths: files })
+
+    const out = runEval(ONE)
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(JSON.parse(readFileSync(settings, 'utf8')).hooks).toEqual(JSON.parse(readFileSync(files[0]!, 'utf8')))
+    expect(jsonl('v1', 'probes.jsonl')).toMatchObject([{ start_line: true, failure: null }])
+  })
+
+  it("lets a climb flow's pass cap reach $600 for Claude, not $601, and keeps $320 elsewhere", () => {
+    const args = ['--variant', 'baseline', '--agents', 'null', '--cases', 'add-version-flag', '--approve-harness']
+    writeState({ climb: {} })
+
+    const over = runEval(args, {}, 601)
+
+    expect(over.status).toBe(2)
+    expect(over.stderr).toContain("--spend-cap-usd is at most 600: the design's cap is $600")
+    expect(existsSync(join(flow, 'baseline'))).toBe(false)
+    const most = runEval(args, {}, 600)
+    expect(most.status, most.stderr).toBe(0)
+
+    writeState({})
+    const plain = runEval(args, {}, 321)
+
+    expect(plain.status).toBe(2)
+    expect(plain.stderr).toContain("--spend-cap-usd is at most 320: the design's cap is $320")
+  })
+
+  it("counts a climb flow's cap from zero each pass, and a plain flow's from all it spent", () => {
+    // $1.50 spent before: a case's $1.50 reserve fits under $2 alone, and not beside it.
+    mkdirSync(join(flow, 'baseline'))
+    writeFileSync(join(flow, 'baseline', 'results.jsonl'), JSON.stringify({ prompt_id: 'fix-off-by-one.claude.clean', rep: 0, model: 'claude-opus-5-5',
+      usage: { input_tokens: 250_000 }, judge_model: 'claude-opus-5-5', judge_usage: { input_tokens: 125_000 } }) + '\n')
+    writeState({})
+
+    const plain = runEval(ONE, {}, 2)
+
+    expect(plain.status).toBe(4)
+    expect(plain.stderr).toContain('spend cap · $1.50 of $2.00')
+    expect(callsMade()).toEqual([])
+
+    writeState({ climb: {} })
+    const out = runEval(ONE, {}, 2)
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(jsonl('v1', 'results.jsonl').map((r) => r.prompt_id)).toEqual(['add-version-flag.claude.clean'])
+  })
+})
