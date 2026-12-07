@@ -7031,6 +7031,22 @@ describe('hello capabilities', () => {
     } finally { await session.stop() }
   })
 
+  it('a library sweep that says question or finished is state, not news: it sends the page and nothing else', async () => {
+    const rows = library.slice(0, 2).map((row, i) => ({ ...row, status: i === 0 ? 'question' as const : 'finished' as const }))
+    const { session, port } = await connect(richHost({ playerLibrary: async () => rows }))
+    try {
+      port.say(PRO_HELLO)
+      for (let turn = 0; turn < 50 && !port.types().includes('player.library'); turn++) await settle()
+      expect(port.types()).toContain('player.library')
+      const before = port.sent.length
+      await session.syncPlayerLibrary(true)
+      await settle()
+      expect(port.sent.slice(before).map((m) => m.t)).toEqual(['player.library'])
+      expect((ofType(port, 'player.library').at(-1)!.rows as Array<{ status: string }>).map((r) => r.status))
+        .toEqual(['question', 'finished'])
+    } finally { await session.stop() }
+  })
+
   it('ignores a malformed library request, and the capability resets with the port', async () => {
     const { session, port } = await connect(richHost())
     try {
