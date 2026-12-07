@@ -623,7 +623,7 @@ describe('a switch activates its terminal\'s worktree first', () => {
       expect(await shown, end).toBe('ok')
       expect(lines, end).toEqual(['[device] orca activate · failed'])
     }
-    // An activate that worked and a switch that failed: the switch's outcome.
+    // An activate that worked and a switch that failed: the switch's outcome, and the switch's line alone.
     const { waiting, lines, adapter, settled } = activating()
     const shown = adapter.show(pane(HANDLE), 'a1')
     await settled()
@@ -631,6 +631,30 @@ describe('a switch activates its terminal\'s worktree first', () => {
     await vi.waitFor(() => expect(waiting).toHaveLength(2))
     waiting[1](1)
     expect(await shown).toBe('failed')
+    expect(lines).toEqual(['[device] orca switch · failed'])
+  })
+
+  // 2026-12-07, a Pro swipe between Orca tabs left no line: a switch Orca refused is told apart from one never asked.
+  it('a switch that fails, times out or throws says one line with no id; one that works says none', async () => {
+    for (const end of ['code 1', 'timeout', 'throw'] as const) {
+      const { calls, waiting, refusing, lines, adapter, settled } = activating()
+      const shown = adapter.show(pane(OTHER), 'a1')
+      await settled()
+      expect(calls, end).toEqual([switched(OTHER)])
+      if (end === 'throw') {
+        refusing[0]()
+        await expect(shown).rejects.toThrow('made up')
+      } else {
+        waiting[0](end === 'code 1' ? 1 : null)
+        expect(await shown, end).toBe('failed')
+      }
+      expect(lines, end).toEqual(['[device] orca switch · failed'])
+    }
+    const { waiting, lines, adapter, settled } = activating()
+    const shown = adapter.show(pane(OTHER), 'a1')
+    await settled()
+    waiting[0]()
+    expect(await shown).toBe('ok')
     expect(lines).toEqual([])
   })
 
