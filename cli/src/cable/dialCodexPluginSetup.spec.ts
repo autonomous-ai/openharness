@@ -1804,7 +1804,7 @@ describe('createDialCodexPluginSetup', () => {
     expect(r.state.recorded).toEqual({ [old]: '0.6.58' })
   })
 
-  it('wanted unknown: nothing', async () => {
+  it('wanted unknown: nothing but Codex\'s version', async () => {
     const r = rig()
     const home = codexHome()
     r.state.homes = [home]
