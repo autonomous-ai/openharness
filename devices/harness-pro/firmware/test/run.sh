@@ -24,6 +24,7 @@ python3 "$here/test_pro_codex.py"
 python3 "$fw/scripts/gen_pro_ask.py" --check   # the asking look: the "?" bubble and Claude's raised hand
 python3 "$here/test_pro_ask.py"
 python3 "$here/codex_size.py"   # Codex's on-screen size against the pre-change baseline
+python3 "$here/test_sanitize_recover.py"   # every sanitizer build here aborts on a report
 
 # Stack guard. Pod's model, nav and glue run on the cable_link task (STACK_CABLE_LINK, 12 KB, under pro_app_lock); the
 # render task (24 KB) draws. A frame over the limit overflows the stack on the device ("Stack protection fault"), so
