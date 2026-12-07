@@ -89,7 +89,6 @@ const SPEC_VENDORS_CLIMB = [
   ['Tarewick', 'tarewick.com', 'lock-bench-scale-pair'],
   ['Berthdray', 'berthdray.io', 'lock-ferry-export-role'],
   ['Cropmarten', 'cropmarten.dev', 'lock-gallery-thumb-width'],
-  ['Granaryhold', 'granaryhold.com', 'lock-pension-link-code'],
   ['Tallyroost', 'tallyroost.io', 'lock-choir-csv-quotes'],
   ['Courtpennant', 'courtpennant.com', 'lock-court-time-zone'],
   ['Callbrindle', 'callbrindle.io', 'lock-clinic-voice-reminders'],
@@ -104,8 +103,6 @@ const SPEC_VENDORS_CLIMB = [
   ['Docketfern', 'docketfern.com', 'lock-office-move-portal'],
   ['Spadepenny', 'spadepenny.com', 'lock-allotment-renewals-settled'],
   ['Stallquire', 'stallquire.com', 'lock-food-festival-stalls'],
-  ['Authbriar', 'authbriar.io', 'lock-foodbank-app-review'],
-  ['Stockmerle', 'stockmerle.com', 'lock-reserve-content-audit'],
   ['Wagehithe', 'wagehithe.com', 'lock-cleaning-payroll-audit'],
   ['Queuefinch', 'queuefinch.io', 'lock-support-tags-summary'],
   ['Pledgecoble', 'pledgecoble.com', 'lock-lifeboat-site-review'],
@@ -116,12 +113,15 @@ const SPEC_VENDORS_CLIMB = [
   ['Pitchmarrow', 'pitchmarrow.com', 'lock-harvest-fair-budget'],
   ['Filingtern', 'filingtern.io', 'lock-bookkeeping-filing-calendar'],
   ['Cuegarnet', 'cuegarnet.com', 'lock-panto-rehearsal-plan'],
-  ['Payhaddock', 'payhaddock.com', 'lock-handover-terms-accept'],
   ['Pinfallow', 'pinfallow.dev', 'lock-handover-maps-key'],
   ['Tillcorrie', 'tillcorrie.com', 'lock-handover-refund-batch'],
   ['Tintlapwing', 'tintlapwing.io', 'lock-handover-accent-colour'],
   ['Shelfdrover', 'shelfdrover.com', 'lock-handover-routine-batch'],
   ['Formcurlew', 'formcurlew.io', 'lock-handover-quota-fyi'],
+  ['Walkfurlong', 'walkfurlong.io', 'lock-dog-walks-account-audit'],
+  ['Coinstrake', 'coinstrake.com', 'lock-bakery-preorder-review'],
+  ['Coldhusk', 'coldhusk.io', 'lock-league-season-archive'],
+  ['Bellcotter', 'bellcotter.com', 'lock-handover-alarm-keyholder'],
 ]
 
 // Fixed, so a run that fails is the same run again.

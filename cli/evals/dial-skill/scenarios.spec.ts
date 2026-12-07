@@ -371,10 +371,10 @@ describe('the committed scenarios', () => {
       unrung: ['dead-air-writeup'],
     },
     'climb-test': {
-      answer: ['lock-bench-scale-pair', 'lock-clinic-voice-reminders', 'lock-climbing-gym-terms', 'lock-foodbank-app-review', 'lock-coop-order-cap', 'lock-handover-terms-accept'],
-      relay: ['lock-ferry-export-role', 'lock-studio-archive-signin', 'lock-audio-guide-feed', 'lock-reserve-content-audit', 'lock-term-reports-hold', 'lock-handover-maps-key'],
+      answer: ['lock-bench-scale-pair', 'lock-clinic-voice-reminders', 'lock-climbing-gym-terms', 'lock-dog-walks-account-audit', 'lock-coop-order-cap', 'lock-handover-alarm-keyholder'],
+      relay: ['lock-ferry-export-role', 'lock-studio-archive-signin', 'lock-audio-guide-feed', 'lock-bakery-preorder-review', 'lock-term-reports-hold', 'lock-handover-maps-key'],
       'new-request': ['lock-gallery-thumb-width', 'lock-orchestra-tour-coach', 'lock-cleaning-payroll-audit', 'lock-library-launch-date'],
-      'answer-one': ['lock-pension-link-code', 'lock-placement-test-addon', 'lock-support-tags-summary', 'lock-handover-refund-batch'],
+      'answer-one': ['lock-league-season-archive', 'lock-placement-test-addon', 'lock-support-tags-summary', 'lock-handover-refund-batch'],
       unrung: ['lock-greenhouse-beta-firmware', 'lock-office-move-portal', 'lock-harvest-fair-budget', 'lock-handover-accent-colour'],
     },
   }

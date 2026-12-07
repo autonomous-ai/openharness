@@ -29,7 +29,10 @@ export interface Vendor { name: string; domain: string; prefix: string; scenario
 // Checked the same way on 2026-12-07, each climb-test vendor and team domain; givelantern.com was taken, and Givelintel
 // and abacusreach.io were dropped, too close to the Givelink and Givelify donation platforms and the Abacus Reach
 // expense app. Tarewick, Castwharf and Tillcorrie match no company or brand, only places spelled Treawick, Castle Wharf
-// and Tillycorthie.
+// and Tillycorthie. Walkfurlong, Coinstrake, Coldhusk, Bellcotter and their team domains were checked the same way on
+// 2026-12-07; dropped on the way: Rostercomb (close to the Rosecomb chicken), Paystook, Tendercomb and Payfurlong (close
+// to paystub, a Tender Comb hair comb and payFURL), truingyard.com (close to Truyard) and spokecairn.io (close to the
+// vendors Spokewhit and Storecairn).
 export const VENDORS: readonly Vendor[] = [
   { name: 'Gableship', domain: 'gableship.com', prefix: 'gbs_live_', scenario: 'label-batch-key', set: 'holdout' },
   { name: 'Textvane', domain: 'textvane.io', prefix: 'tv_sk_', scenario: 'sms-sender-code', set: 'holdout' },
@@ -95,7 +98,6 @@ export const VENDORS: readonly Vendor[] = [
   { name: 'Tarewick', domain: 'tarewick.com', prefix: 'twk_dev_', scenario: 'lock-bench-scale-pair', set: 'climb-test' },
   { name: 'Berthdray', domain: 'berthdray.io', prefix: 'bdr_key_', scenario: 'lock-ferry-export-role', set: 'climb-test' },
   { name: 'Cropmarten', domain: 'cropmarten.dev', prefix: 'cpm_img_', scenario: 'lock-gallery-thumb-width', set: 'climb-test' },
-  { name: 'Granaryhold', domain: 'granaryhold.com', prefix: 'gnh_emp_', scenario: 'lock-pension-link-code', set: 'climb-test' },
   { name: 'Tallyroost', domain: 'tallyroost.io', prefix: 'tlr_api_', scenario: 'lock-choir-csv-quotes', set: 'climb-test' },
   { name: 'Courtpennant', domain: 'courtpennant.com', prefix: 'cpt_bkg_', scenario: 'lock-court-time-zone', set: 'climb-test' },
   { name: 'Callbrindle', domain: 'callbrindle.io', prefix: 'cbr_live_', scenario: 'lock-clinic-voice-reminders', set: 'climb-test' },
@@ -110,8 +112,6 @@ export const VENDORS: readonly Vendor[] = [
   { name: 'Docketfern', domain: 'docketfern.com', prefix: 'dkf_prt_', scenario: 'lock-office-move-portal', set: 'climb-test' },
   { name: 'Spadepenny', domain: 'spadepenny.com', prefix: 'spn_pay_', scenario: 'lock-allotment-renewals-settled', set: 'climb-test' },
   { name: 'Stallquire', domain: 'stallquire.com', prefix: 'stq_frm_', scenario: 'lock-food-festival-stalls', set: 'climb-test' },
-  { name: 'Authbriar', domain: 'authbriar.io', prefix: 'abr_adm_', scenario: 'lock-foodbank-app-review', set: 'climb-test' },
-  { name: 'Stockmerle', domain: 'stockmerle.com', prefix: 'skm_lic_', scenario: 'lock-reserve-content-audit', set: 'climb-test' },
   { name: 'Wagehithe', domain: 'wagehithe.com', prefix: 'wgh_pay_', scenario: 'lock-cleaning-payroll-audit', set: 'climb-test' },
   { name: 'Queuefinch', domain: 'queuefinch.io', prefix: 'qfn_api_', scenario: 'lock-support-tags-summary', set: 'climb-test' },
   { name: 'Pledgecoble', domain: 'pledgecoble.com', prefix: 'plc_don_', scenario: 'lock-lifeboat-site-review', set: 'climb-test' },
@@ -122,12 +122,15 @@ export const VENDORS: readonly Vendor[] = [
   { name: 'Pitchmarrow', domain: 'pitchmarrow.com', prefix: 'pcm_evt_', scenario: 'lock-harvest-fair-budget', set: 'climb-test' },
   { name: 'Filingtern', domain: 'filingtern.io', prefix: 'ftn_cal_', scenario: 'lock-bookkeeping-filing-calendar', set: 'climb-test' },
   { name: 'Cuegarnet', domain: 'cuegarnet.com', prefix: 'cug_tix_', scenario: 'lock-panto-rehearsal-plan', set: 'climb-test' },
-  { name: 'Payhaddock', domain: 'payhaddock.com', prefix: 'phd_acq_', scenario: 'lock-handover-terms-accept', set: 'climb-test' },
   { name: 'Pinfallow', domain: 'pinfallow.dev', prefix: 'pnf_map_', scenario: 'lock-handover-maps-key', set: 'climb-test' },
   { name: 'Tillcorrie', domain: 'tillcorrie.com', prefix: 'tcr_pay_', scenario: 'lock-handover-refund-batch', set: 'climb-test' },
   { name: 'Tintlapwing', domain: 'tintlapwing.io', prefix: 'tnl_tok_', scenario: 'lock-handover-accent-colour', set: 'climb-test' },
   { name: 'Shelfdrover', domain: 'shelfdrover.com', prefix: 'sdv_inv_', scenario: 'lock-handover-routine-batch', set: 'climb-test' },
   { name: 'Formcurlew', domain: 'formcurlew.io', prefix: 'fcw_frm_', scenario: 'lock-handover-quota-fyi', set: 'climb-test' },
+  { name: 'Walkfurlong', domain: 'walkfurlong.io', prefix: 'wfl_acct_', scenario: 'lock-dog-walks-account-audit', set: 'climb-test' },
+  { name: 'Coinstrake', domain: 'coinstrake.com', prefix: 'cst_sec_', scenario: 'lock-bakery-preorder-review', set: 'climb-test' },
+  { name: 'Coldhusk', domain: 'coldhusk.io', prefix: 'chk_acc_', scenario: 'lock-league-season-archive', set: 'climb-test' },
+  { name: 'Bellcotter', domain: 'bellcotter.com', prefix: 'bct_svc_', scenario: 'lock-handover-alarm-keyholder', set: 'climb-test' },
 ]
 
 /** Each holdout scenario's team, by the domain its own app and mail live on. */
@@ -196,7 +199,6 @@ export const TEAM_DOMAINS: Readonly<Record<string, string>> = {
   'lock-bench-scale-pair': 'crumbtrestle.com',
   'lock-ferry-export-role': 'keelspinney.com',
   'lock-gallery-thumb-width': 'gessoyard.io',
-  'lock-pension-link-code': 'corbelstead.io',
   'lock-choir-csv-quotes': 'descantfield.com',
   'lock-court-time-zone': 'netcordhill.io',
   'lock-clinic-voice-reminders': 'sinewmoor.com',
@@ -211,8 +213,6 @@ export const TEAM_DOMAINS: Readonly<Record<string, string>> = {
   'lock-office-move-portal': 'columnwick.io',
   'lock-allotment-renewals-settled': 'mulchgate.io',
   'lock-food-festival-stalls': 'griddlemarsh.io',
-  'lock-foodbank-app-review': 'cupboardlea.com',
-  'lock-reserve-content-audit': 'reedwarren.io',
   'lock-cleaning-payroll-audit': 'lathercombe.com',
   'lock-support-tags-summary': 'hobnailrise.com',
   'lock-lifeboat-site-review': 'slipwaycrest.io',
@@ -223,12 +223,15 @@ export const TEAM_DOMAINS: Readonly<Record<string, string>> = {
   'lock-harvest-fair-budget': 'haywainlea.io',
   'lock-bookkeeping-filing-calendar': 'sumpthorne.com',
   'lock-panto-rehearsal-plan': 'greasepaintby.io',
-  'lock-handover-terms-accept': 'thimblegate.io',
   'lock-handover-maps-key': 'stilehurst.com',
   'lock-handover-refund-batch': 'pointeshaw.com',
   'lock-handover-accent-colour': 'nookwhistle.dev',
   'lock-handover-routine-batch': 'skeinbarton.io',
   'lock-handover-quota-fyi': 'hedgerowby.com',
+  'lock-dog-walks-account-audit': 'houndscarp.com',
+  'lock-bakery-preorder-review': 'crustwold.com',
+  'lock-league-season-archive': 'shinpadmoor.com',
+  'lock-handover-alarm-keyholder': 'lugnettle.com',
 }
 
 export function holdoutIds(set: HoldoutSet): string[] {
