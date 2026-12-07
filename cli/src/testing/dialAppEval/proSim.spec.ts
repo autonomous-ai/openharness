@@ -49,7 +49,7 @@ type Call = [cmd: string, args: string[]]
 interface Fake { deps: Partial<ProSimDeps>; calls: Call[]; builds: () => number }
 /** compile: what the fake pro_sim.sh does with its out folder; the default writes the binary and exits 0. */
 function fake(over: { env?: NodeJS.ProcessEnv; pillow?: boolean; cc?: boolean; platform?: NodeJS.Platform; git?: number
-  compile?: (out: string) => Promise<number> } = {}): Fake {
+  compile?: (out: string) => Promise<number>; stderr?: string } = {}): Fake {
   const calls: Call[] = []
   const compile = over.compile ?? (async (out: string) => {
     write(join(out, 'pro_sim'), 'binary')
@@ -65,7 +65,7 @@ function fake(over: { env?: NodeJS.ProcessEnv; pillow?: boolean; cc?: boolean; p
       if (cmd === 'git') return over.git ? { code: over.git, stdout: '', stderr: 'not a git repository' }
         : { code: 0, stdout: `c0ffee-${basename(args[1])}\n`, stderr: '' }
       if (cmd === 'python3') return { code: over.pillow === false ? 1 : 0, stdout: '', stderr: '' }
-      if (cmd === 'env' && args[2] === SCRIPT) return { code: await compile(args[4]), stdout: '', stderr: '' }
+      if (cmd === 'env' && args[2] === SCRIPT) return { code: await compile(args[4]), stdout: '', stderr: over.stderr ?? '' }
       throw new Error(`unexpected command ${cmd} ${args.join(' ')}`)
     }),
   }
@@ -121,6 +121,22 @@ describe('buildProSim reasons, in order', () => {
     } })
     expect(await buildProSim(f.deps)).toMatchObject({ reason: 'compile failed', firmware: 'PRO_SIM_FIRMWARE' })
     expect(readdirSync(f.deps.cache!)).toEqual([])
+  })
+
+  it('keeps the end of a failed compile\'s stderr as its detail, at most 2 KB, with no home or temp folder in it', async () => {
+    const home = '/home/eval-user'
+    const stderr = `${'warning: noise\n'.repeat(400)}${home}/src/fw/main/app/pro_app.c:3:1: error: nope\n`
+      + `/usr/bin/ld: ${join(tmpdir(), 'cc1Xy.o')}: undefined reference\n`
+    const f = fake({ compile: async () => 1, stderr })
+    f.deps.home = home
+    const gap = await buildProSim(f.deps) as { reason: string; detail?: string }
+    expect(gap.reason).toBe('compile failed')
+    expect(gap.detail!.length).toBeLessThanOrEqual(2048)
+    expect(gap.detail).toMatch(/^warning: noise\n/)
+    expect(gap.detail!.endsWith('<path>/pro_app.c:3:1: error: nope\n/usr/bin/ld: <path>/cc1Xy.o: undefined reference'))
+      .toBe(true)
+    expect(gap.detail).not.toContain(home)
+    expect(gap.detail).not.toContain(tmpdir())
   })
 
   it('gives cache not private, building nothing, when another account could write to the cache folder', async () => {
