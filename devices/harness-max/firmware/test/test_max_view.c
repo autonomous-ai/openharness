@@ -531,6 +531,9 @@ static void test_chip_texts(void)
     overview_page(3, (const max_state_t[]){MAX_STATE_WORKING, MAX_STATE_WORKING, MAX_STATE_DONE});
     chip_is(0, "Editing " MID " 3:42");
     chip_is(1, "Working " MID " 3:42");   // before the first spinner word
+    pod_copy_str(w->verb, sizeof w->verb, "editing");
+    chip_is(0, "Editing " MID " 3:42");   // capitalised as the Pro draws it
+    pod_copy_str(w->verb, sizeof w->verb, "Editing");
     chip_is(2, "Done " MID " 2m ago");
     d->act_ms = NOW - 30000;
     chip_is(2, "Done");   // the age reads "now"
