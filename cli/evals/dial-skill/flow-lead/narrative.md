@@ -29,9 +29,9 @@ and its workers' are in `workers/`. summarize writes the tables below; the verdi
 ## Lead against mode 1
 
 <!-- lead -->
-| text | arm | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-
-| text | arm | kind | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task |
+| text | arm | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task | judge $/task |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+
+| text | arm | kind | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task | judge $/task |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 <!-- /lead -->
