@@ -29,7 +29,7 @@ import type { ForkResult } from '../core/api.js'
 import type { FleetRouting } from '../services/fleet.js'
 import { ServiceUnavailableError } from '../core/serviceHost.js'
 
-import { PLAYER_STATES, type PlayerSession } from './playerLibrary.js'
+import type { PlayerSession, PlayerStatus } from './playerLibrary.js'
 import type { ActivitySnapshot, AppSwarms, CableAgent, CableHost, CableMachine, CableMachineSource, CableSwarm, CableTile, ClarifyOutcome, DialAgent, DialStatus, FollowCause, OpenReason, RouteDecision, SendOutcome } from './cableSession.js'
 import type { WindowRoute } from './windowRoute.js'
 import type { SelectionCommand, SelectionResult } from './windowSelection.js'
@@ -52,7 +52,7 @@ import type { HostEntry, HostRegistry } from './hosts/registry.js'
 import { APP_LIMIT, AppRings, DialRing, pagesOf, type RingRank } from './hosts/select.js'
 import { FRONT_NONE } from './hosts/frontApp.js'
 import { deriveAnswerCard } from '../lib/deviceRecap.js'
-import { capsLetters, type AppList, type AppPick, type DialView, type HostAgent, type PaneSwitch, type SendKind, type SwitchCause, type ViewCause } from './hosts/types.js'
+import { capsLetters, type AppList, type AppPick, type DialView, type HostAgent, type HostAgentState, type PaneSwitch, type SendKind, type SwitchCause, type ViewCause } from './hosts/types.js'
 
 /** Which of an app's agents its ring lists while that app is shown and settled in front (Orca's worktree on screen),
  *  but for the Harness Pro that picked it (`pickedApp`). */
@@ -261,6 +261,11 @@ const has = (counts: ReadonlyMap<string, number>, app: string): boolean => (coun
  *  see services/fleetRouter.ts) rather than a machine the backend has heard of. */
 function isPlaceholder(id: string): boolean {
   return id.startsWith('cable:')
+}
+
+/** A Harness agent's state, in the library's words. */
+const LIBRARY_STATUS: Record<HostAgentState, PlayerStatus> = {
+  idle: 'idle', working: 'working', 'needs-you': 'question', done: 'finished', error: 'failed',
 }
 
 /** How long a keepalive may be answered from the last manifest read — see firmwareFor. */
@@ -1237,14 +1242,16 @@ export class DaemonCableHost implements CableHost {
   }
 
   /**
-   * Every agent the router knows, as the library pages it. The desktop's closed sessions and per-session
-   * status are not ported (cable.md, open point 1): each is `idle`. A local agent's age is its last activity, which
-   * the Pro's Recent list is ordered by; another machine's is unknown.
+   * Every agent the router knows, as the library pages it. The desktop's closed sessions are not ported (cable.md, open
+   * point 1). Each status is the one the agent's last device card left, the same the round dial shows: the page is sent
+   * again at each change and every 10 s, and an `idle` there undid the Done the Pro had just been shown (2026-12-07). An
+   * agent with no card (another machine's, or none since the devices started) is `idle`. A local agent's age is its last
+   * activity, which the Pro's Recent list is ordered by; another machine's is unknown.
    */
   async playerLibrary(): Promise<PlayerSession[]> {
     const [agents, times] = await Promise.all([this.listAgentsFlat(), this.viaFleet((r) => r.activityTimes())])
     return agents.map((a) => ({ id: a.id, name: a.name, engine: a.engine ?? '', machineId: a.machineId ?? '',
-      status: PLAYER_STATES[5], lastActivityAt: times?.get(a.id) ?? null }))
+      status: LIBRARY_STATUS[this.harness.stateOf(a.id) ?? 'idle'], lastActivityAt: times?.get(a.id) ?? null }))
   }
 
   /** A card arrived from a machine for an agent — see the router's noteAgent. */

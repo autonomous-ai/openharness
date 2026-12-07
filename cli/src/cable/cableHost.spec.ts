@@ -4373,7 +4373,7 @@ describe('DaemonCableHost player library and member ids', () => {
     host.setSwarms({ active: 'w', swarms: [{ id: 'w', name: 'Work', agentIds: ['b', 'a'], panes: 2 }], tiles: [] })
     expect(host.listSwarms().swarms).toEqual([{ id: 'w', name: 'Work', agents: 2, agentIds: ['b', 'a'], panes: 2 }])
   })
-  it('lists every agent the router knows, idle, aged by its last activity and never by its creation', async () => {
+  it('lists every agent the router knows, idle with no card, aged by its last activity and never by its creation', async () => {
     AGENTS.length = 0
     AGENTS.push({ agentId: 'a1', registeredAt: 1, active: true, terminalAvailable: true, engine: 'claude' },
       { agentId: 'a2', registeredAt: 2, active: true, terminalAvailable: true, engine: 'claude', lastHookAt: 5000 })
@@ -4381,6 +4381,21 @@ describe('DaemonCableHost player library and member ids', () => {
     const rows = await host.playerLibrary()
     expect(rows).toMatchObject([{ id: 'a1', machineId: 'mine', status: 'idle', lastActivityAt: null },
       { id: 'a2', machineId: 'mine', status: 'idle', lastActivityAt: 5000 }])
+    AGENTS.length = 0
+  })
+  it('gives each agent the state its last card left, so a library page never turns a finished turn back to idle', async () => {
+    AGENTS.length = 0
+    for (const [i, agentId] of ['a1', 'a2', 'a3', 'a4', 'a5'].entries()) {
+      AGENTS.push({ agentId, registeredAt: i, active: true, terminalAvailable: true, engine: 'claude' })
+    }
+    const host = new DaemonCableHost(wiring(), fleetOf([]))
+    host.harness.noteCard('a1', 'done')
+    host.harness.noteCard('a2', 'error')
+    host.harness.noteCard('a3', 'processing')
+    host.harness.noteCard('a4', 'question')
+    const rows = await host.playerLibrary()
+    expect(rows.map((r) => [r.id, r.status])).toEqual([['a1', 'finished'], ['a2', 'failed'], ['a3', 'working'],
+      ['a4', 'question'], ['a5', 'idle']])
     AGENTS.length = 0
   })
 })

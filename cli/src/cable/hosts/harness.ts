@@ -63,6 +63,11 @@ export class HarnessSource implements HostSource {
     this.noted.set(agentId, { ...noted, unseenDone: false })
   }
 
+  /** The state an agent's last card left, read from the cards alone: `list()`'s rows are only kept up with no window. */
+  stateOf(agentId: string): HostAgentState | undefined {
+    return this.noted.get(agentId)?.state
+  }
+
   list(): HostAgent[] {
     return this.rows.map((r) => {
       const noted = this.noted.get(r.id)
@@ -72,7 +77,7 @@ export class HarnessSource implements HostSource {
         ...(r.sessionId ? { sessionId: r.sessionId } : {}),
         host: 'harness',
         app: 'harness',
-        state: noted?.state ?? 'idle',
+        state: this.stateOf(r.id) ?? 'idle',
         lastActivityAt,
         unseenDone: noted?.unseenDone ?? false,
       }

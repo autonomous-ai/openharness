@@ -53,6 +53,13 @@ describe('HarnessSource', () => {
     expect(state('l2')).toMatchObject({ state: 'error' })
   })
 
+  it('stateOf gives the state its cards noted, whether or not the list was read; nothing for an agent with no card', () => {
+    const src = new HarnessSource(() => 1_000)
+    src.noteCard('l1', 'done')
+    src.noteCard('l2', 'question')
+    expect([src.stateOf('l1'), src.stateOf('l2'), src.stateOf('nobody')]).toEqual(['done', 'needs-you', undefined])
+  })
+
   it('markSeen clears a done agent\'s unseenDone, and leaves one with no card as it was', () => {
     const src = new HarnessSource(() => 1_000)
     src.update(ROWS, 'mine', new Map())
