@@ -1,0 +1,304 @@
+// The cable's callbacks into the Pod model, by the Pro's rules (PRO/main/app/pro_app.c and pod_glue.c; the R* ids are
+// the port inventory's, as there). The Max has no Pod nav or glue: it feeds pod_model_* directly, and the Overview
+// reads the model.
+#include "max_feed.h"
+
+#include <string.h>
+
+// recap_preview, activity_text and generic_label: copied from PRO/main/app/pro_app.c.
+// TODO(harness-max): share with pro_app.c once the Pro has shipped (PM, 2026-12-07)
+
+// activity_text's helper, copied with it.
+// Copy at most cap-1 bytes, never splitting a UTF-8 character.
+static void copy_cut(char *dst, size_t cap, const char *src)
+{
+    if (!cap) return;
+    size_t n = src ? strnlen(src, cap) : 0;
+    if (n >= cap) {
+        n = cap - 1;
+        while (n > 0 && ((unsigned char)src[n] & 0xC0) == 0x80) n--;
+    }
+    if (n) memcpy(dst, src, n);
+    dst[n] = 0;
+}
+
+// UH recap_preview: collapses whitespace, keeps whole UTF-8 characters, replaces invalid bytes with '?', rewrites a
+// trailing U+2026 to '+'. Used for the `action` sentence under the pet (R3).
+static void recap_preview(char *dst, size_t cap, const char *src)
+{
+    if (!cap) return;
+    size_t used = 0;
+    bool space = false;
+    const unsigned char *p = (const unsigned char *)(src ? src : "");
+    while (*p) {
+        if (*p == ' ' || (*p >= '\t' && *p <= '\r')) {
+            space = used > 0;
+            p++;
+            continue;
+        }
+        size_t n = *p < 0x80 ? 1 : *p >= 0xc2 && *p <= 0xdf ? 2 : *p >= 0xe0 && *p <= 0xef ? 3 : *p >= 0xf0 && *p <= 0xf4 ? 4 : 0;
+        for (size_t i = 1; i < n; i++) {
+            if ((p[i] & 0xc0) != 0x80) {
+                n = 0;
+                break;
+            }
+        }
+        size_t bytes = n ? n : 1;
+        if (used + space + bytes >= cap) break;   // keep whole UTF-8 characters, including at the buffer edge
+        if (space) dst[used++] = ' ';
+        if (n) memcpy(dst + used, p, n);
+        else dst[used] = '?';
+        used += bytes;
+        p += bytes;
+        space = false;
+    }
+    if (used >= 3 && !memcmp(dst + used - 3, "\xe2\x80\xa6", 3)) {
+        dst[used - 3] = '+';
+        used -= 2;
+    }
+    if (used > 1 && dst[used - 1] == '+' && dst[used - 2] != '+' && dst[used - 2] != ' ' && used + 1 < cap) {
+        dst[used - 1] = ' ';
+        dst[used++] = '+';
+    }
+    dst[used] = 0;
+}
+
+// UH activity_text: the engine's word without the spinner dots (R2).
+static void activity_text(char *dst, size_t cap, const char *src)
+{
+    while (src && (*src == ' ' || *src == '\t' || *src == '\r' || *src == '\n')) src++;
+    copy_cut(dst, cap, src);
+    size_t n = strlen(dst);
+    while (n && (dst[n - 1] == ' ' || dst[n - 1] == '\t' || dst[n - 1] == '\r' || dst[n - 1] == '\n')) dst[--n] = 0;
+    if (n >= 3 && (!memcmp(dst + n - 3, "...", 3) || !memcmp(dst + n - 3, "\xe2\x80\xa6", 3))) {
+        n -= 3;
+        dst[n] = 0;
+    }
+    while (n && dst[n - 1] == ' ') dst[--n] = 0;
+}
+
+static bool generic_label(const char *text)
+{
+    return !strcmp(text, "Processing") || !strcmp(text, "Summarizing...") || !strcmp(text, "Summarizing\xe2\x80\xa6");
+}
+
+// ---- the busy and question tables, keyed by agent id (pro_app.c) ------------------------------------------
+
+static bool held(const max_feed_t *f, const char *id) { return pod_model_find(f->model, id) != NULL; }
+
+static bool id_ok(const char *id) { return id && id[0] && strnlen(id, ID_MAX) < ID_MAX; }
+
+static int set_find(char (*set)[ID_MAX], const char *id)
+{
+    for (int i = 0; i < POD_AGENTS_MAX; i++)
+        if (set[i][0] && !strcmp(set[i], id)) return i;
+    return -1;
+}
+
+// Add `id`; a full table first drops the agents the model no longer holds. False when it is still full.
+static bool set_add(const max_feed_t *f, char (*set)[ID_MAX], const char *id)
+{
+    if (set_find(set, id) >= 0) return true;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < POD_AGENTS_MAX; i++) {
+            if (!set[i][0]) {
+                copy_cut(set[i], ID_MAX, id);
+                return true;
+            }
+        }
+        for (int i = 0; i < POD_AGENTS_MAX; i++)
+            if (!held(f, set[i])) set[i][0] = 0;
+    }
+    return false;
+}
+
+static void set_remove(char (*set)[ID_MAX], const char *id)
+{
+    const int i = set_find(set, id);
+    if (i >= 0) set[i][0] = 0;
+}
+
+// ---- states ---------------------------------------------------------------------------------------------
+
+max_state_t max_state_of(const pod_model_t *m, const pod_agent_t *a)
+{
+    switch (pod_model_eff(m, a)) {
+    case POD_ASKING: return MAX_STATE_NEEDS;
+    case POD_WORKING: return MAX_STATE_WORKING;
+    case POD_DONE: return MAX_STATE_DONE;
+    case POD_OFFLINE: return MAX_STATE_OFFLINE;
+    case POD_IDLE: break;
+    }
+    return a && a->failed ? MAX_STATE_FAILED : MAX_STATE_RESTING;
+}
+
+// ---- the link (pro_app.c pro_app_link) ------------------------------------------------------------------
+
+void max_feed_init(max_feed_t *f, pod_model_t *m)
+{
+    memset(f, 0, sizeof *f);
+    f->model = m;
+    pod_model_reset(m);
+}
+
+void max_feed_link(max_feed_t *f, bool up)
+{
+    pod_model_t *m = f->model;
+    if (!up) {
+        // A drop forgets every agent and need (spec "Failures"); the daemon says them again on the next link. The hint
+        // is the cable's, not the daemon's, and the revision goes on, so a reader that saw an older one still redraws.
+        const pod_link_hint_t hint = m->hint;
+        const uint32_t revision = m->revision;
+        pod_model_reset(m);
+        m->hint = hint;
+        m->revision = revision + 1;
+        f->order_n = 0;
+        f->page = 0;
+        memset(f->busy, 0, sizeof f->busy);
+        memset(f->quest, 0, sizeof f->quest);
+        return;
+    }
+    // Another computer on a live link: the last one's apps are not its, and an older daemon there sends none to replace
+    // them. needs_on and apps_switch came with its welcome, before this call, so nothing else is reset here.
+    if (m->linked) pod_model_apps(m, NULL, 0, "");
+    pod_model_link(m, true);
+}
+
+// Kept for the first screen while no session is up; the Max draws no hint in M1.
+void max_feed_link_hint(max_feed_t *f, pod_link_hint_t hint) { f->model->hint = hint; }
+
+// ---- the list (pro_app.c pro_app_agents, pod_glue.c pod_ui_roster) --------------------------------------
+
+void max_feed_agents(max_feed_t *f, const pro_agent_row_t *rows, int n, bool machine_view, bool tab_open, uint32_t now_ms)
+{
+    pod_model_t *m = f->model;
+    pod_model_clock(m, now_ms);
+    pod_model_view(m, machine_view, tab_open);
+    pod_model_agents_begin(m);
+    int kept = 0;
+    for (int i = 0; i < n && kept < POD_AGENTS_MAX; i++) {
+        const pro_agent_row_t *r = &rows[i];
+        if (!id_ok(r->id)) continue;
+        bool dup = false;
+        for (int k = 0; k < kept && !dup; k++) dup = !strcmp(f->order[k], r->id);
+        if (dup) continue;
+        copy_cut(f->order[kept++], ID_MAX, r->id);
+        pod_model_agent(m, r->id, r->name && r->name[0] ? r->name : r->id, r->engine ? r->engine : "",
+                        r->machine ? r->machine : "");
+        pod_model_agent_app(m, r->id, r->host, POD_CAPS_ALL & ~r->caps_off);
+    }
+    pod_model_agents_end(m);
+    f->order_n = (uint8_t)kept;
+}
+
+void max_feed_apps(max_feed_t *f, const cable_app_t *rows, int n, const char *shown)
+{
+    pod_model_apps(f->model, rows, n, shown);
+}
+
+void max_feed_apps_switch(max_feed_t *f, bool on) { pod_model_apps_switch(f->model, on); }
+
+// ---- turns (pro_app.c turn_locked, the Pro's R1-R4) -----------------------------------------------------
+
+// The footer word, if the text is one: its own field, keeping the model's clock (R2).
+static void feed_verb(max_feed_t *f, const char *id, const char *text, uint32_t now_ms)
+{
+    char word[PRO_VERB_BYTES];
+    if (!text || !text[0] || generic_label(text)) return;
+    activity_text(word, sizeof word, text);
+    const pod_agent_t *a = pod_model_find(f->model, id);
+    if (word[0]) pod_model_turn(f->model, id, "verb", word, a ? (int)a->elapsed_s : 0, now_ms);
+}
+
+void max_feed_turn(max_feed_t *f, const char *id, const char *kind, const char *text, int elapsed_s, uint32_t now_ms)
+{
+    if (!id_ok(id) || !kind || !held(f, id)) return;   // an agent the list does not hold: ignored
+    pod_model_t *m = f->model;
+    if (!strcmp(kind, "started")) {
+        if (!m->linked) return;
+        // R1: only a NEW turn starts the clock; a heartbeat refreshes the word it carries.
+        const bool new_turn = set_find(f->busy, id) < 0;
+        if (!set_add(f, f->busy, id)) return;
+        // With needs on, a turn.started forgets the question's request, as on the Pro.
+        if (m->needs_on) set_remove(f->quest, id);
+        if (new_turn) pod_model_turn(m, id, "started", "", 0, now_ms);
+        feed_verb(f, id, text, now_ms);
+    } else if (!strcmp(kind, "verb")) {
+        if (set_find(f->busy, id) >= 0) feed_verb(f, id, text, now_ms);   // a late read never revives an idle agent
+    } else if (!strcmp(kind, "activity")) {
+        if (set_find(f->busy, id) < 0) return;
+        const bool has_text = text && text[0];
+        const bool has_elapsed = elapsed_s >= 0 && elapsed_s <= 2592000;
+        if (!has_text && !has_elapsed) return;
+        char clean[PRO_ACTION_BYTES];
+        recap_preview(clean, sizeof clean, has_text ? text : "");
+        // The sentence only; an absent one blanks nothing and an absent elapsed keeps the model's (R3).
+        const pod_agent_t *a = pod_model_find(m, id);
+        pod_model_turn(m, id, "activity", clean, has_elapsed ? elapsed_s : (int)a->elapsed_s, now_ms);
+    } else if (!strcmp(kind, "step")) {
+        // R4: only into a live turn, by the model's own state; a step after turn.done must not revive the agent.
+        const pod_agent_t *a = pod_model_find(m, id);
+        if (text && text[0] && a->state == POD_WORKING) pod_model_turn(m, id, "step", text, (int)a->elapsed_s, now_ms);
+    } else if (!strcmp(kind, "done") || !strcmp(kind, "error")) {
+        set_remove(f->busy, id);
+        pod_model_turn(m, id, kind, "", 0, now_ms);
+    }
+}
+
+void max_feed_turn_stats(max_feed_t *f, const char *id, int passed, int failed, int commits, int tokens_in, int tokens_out)
+{
+    if (id_ok(id)) pod_model_turn_stats(f->model, id, passed, failed, commits, tokens_in, tokens_out);
+}
+
+// pro_app.c pro_app_summary. The tier is the Pro's beep and toast, which the Max has none of in M1.
+void max_feed_summary(max_feed_t *f, const char *id, const char *text, const char *recap, const char *full, bool restore, uint32_t now_ms)
+{
+    if (!id_ok(id) || !held(f, id)) return;
+    pod_model_t *m = f->model;
+    if (!restore) {   // R5: a live summary ends the turn
+        set_remove(f->busy, id);
+        pod_model_turn(m, id, "done", "", 0, now_ms);
+    }
+    const bool has_text = text && text[0] && strcmp(text, "done");
+    if ((recap && recap[0]) || has_text) pod_model_recap(m, id, recap && recap[0] ? recap : text, restore);
+    if (full && full[0]) pod_model_recap(m, id, full, restore);   // the long recap wins last (R6)
+}
+
+// ---- questions (pro_app.c pro_app_question, pro_app_question_close) -------------------------------------
+
+void max_feed_question(max_feed_t *f, const char *id, const char *request, const char *text)
+{
+    if (!id_ok(id) || !f->model->linked || !held(f, id) || !set_add(f, f->quest, id)) return;
+    char *req = f->quest_req[set_find(f->quest, id)];
+    req[0] = 0;   // one too long for a close to name is stored as unknown, never cut
+    if (request && strnlen(request, sizeof f->quest_req[0]) < sizeof f->quest_req[0]) strcpy(req, request);
+    // No words: the detail line stays empty (no "Needs your answer" on the Max).
+    pod_model_question(f->model, id, text ? text : "");
+}
+
+void max_feed_question_close(max_feed_t *f, const char *id, const char *request)
+{
+    if (!id_ok(id)) return;
+    // The daemon closes a card's or a wait's question of the same agent too: a close of another request leaves the stored
+    // one asking. One stored with no request known (or none stored, as after a link drop) is closed by any.
+    const int q = set_find(f->quest, id);
+    if (q < 0 || !f->quest_req[q][0] || (request && !strcmp(f->quest_req[q], request))) {
+        set_remove(f->quest, id);
+        pod_model_question_close(f->model, id);
+    }
+}
+
+// ---- Needs you (pro_app.c pro_app_needs_on, pro_app_needs) ----------------------------------------------
+
+void max_feed_needs_on(max_feed_t *f, bool needs, bool text) { pod_model_needs_on(f->model, needs, text); }
+
+// The rows, their lines cleaned as the Pro cleans them.
+void max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, uint32_t now_ms)
+{
+    if (count > HT_NEEDS_MAX) count = HT_NEEDS_MAX;
+    for (int i = 0; i < count; i++) {
+        f->need_rows[i] = rows[i];
+        recap_preview(f->need_rows[i].text, sizeof f->need_rows[i].text, rows[i].text);
+    }
+    (void)pod_model_needs(f->model, f->need_rows, count, total, now_ms);
+}

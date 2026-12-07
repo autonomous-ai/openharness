@@ -1,0 +1,57 @@
+// The Max's feed: the cable's callbacks (pro_app_api.h) into the Pod model, the list the Overview shows and each
+// agent's state there. Pure C11: no lock, no I/O, no ESP-IDF; every time is the caller's now_ms. max_app.c calls it
+// under its lock.
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "pod/pod_model.h"
+#include "pro_app_api.h"
+
+// The Overview's order by need (spec section 4): these values ARE the order.
+typedef enum { MAX_STATE_NEEDS, MAX_STATE_WORKING, MAX_STATE_FAILED, MAX_STATE_DONE, MAX_STATE_RESTING,
+               MAX_STATE_OFFLINE } max_state_t;
+// NEEDS: pod_model_eff == POD_ASKING; WORKING; FAILED: POD_IDLE with a->failed; DONE; RESTING: POD_IDLE; OFFLINE.
+max_state_t max_state_of(const pod_model_t *m, const pod_agent_t *a);
+
+#define MAX_PER_PAGE 3
+#define MAX_PAGES_MAX ((POD_AGENTS_MAX + MAX_PER_PAGE - 1) / MAX_PER_PAGE)   // 11
+#define MAX_DOTS_MAX 8
+typedef enum { MAX_SCREEN_UNLINKED, MAX_SCREEN_EMPTY, MAX_SCREEN_OVERVIEW } max_screen_kind_t;
+// What max_view draws: filled by max_feed_screen (M4), or by hand in the view tests.
+typedef struct {
+    max_screen_kind_t kind;
+    const pod_model_t *model;                     // for pod_model_asks and the agents' words
+    const char *app_id;                           // the app column's icon (max_app_icon); "" for the Harness tile
+    const char *app_name;                         // the shown row's name, or "Harness"
+    int agents;                                   // the list's length: "N agents"
+    max_state_t dot[MAX_DOTS_MAX]; int dots;      // the first 8 agents' states, in order
+    const pod_agent_t *cell[MAX_PER_PAGE]; max_state_t cell_state[MAX_PER_PAGE]; int cells;
+    int page, pages;                              // pages 1: no dots
+    uint16_t asking_pages;                        // bit p: page p holds an agent that needs you
+} max_screen_t;
+
+typedef struct {
+    pod_model_t *model;                           // the caller's (PSRAM on the device)
+    char order[POD_AGENTS_MAX][ID_MAX];           // the last agents.end's ids, in the daemon's order
+    uint8_t order_n;
+    int page;
+    char busy[POD_AGENTS_MAX][ID_MAX];            // agents in a live turn ("" a free slot): the Pro's s_busy
+    char quest[POD_AGENTS_MAX][ID_MAX];           // agents with an open question ("" a free slot)
+    char quest_req[POD_AGENTS_MAX][64];           // its request id by quest's slot, for question.close ("" unknown)
+    ht_need_t need_rows[HT_NEEDS_MAX];            // a needs frame's rows, cleaned: too big for the cable_link stack
+} max_feed_t;
+
+void max_feed_init(max_feed_t *f, pod_model_t *m);          // pod_model_reset
+void max_feed_link(max_feed_t *f, bool up);
+void max_feed_link_hint(max_feed_t *f, pod_link_hint_t hint);
+void max_feed_agents(max_feed_t *f, const pro_agent_row_t *rows, int n, bool machine_view, bool tab_open, uint32_t now_ms);
+void max_feed_apps(max_feed_t *f, const cable_app_t *rows, int n, const char *shown);
+void max_feed_apps_switch(max_feed_t *f, bool on);
+void max_feed_turn(max_feed_t *f, const char *id, const char *kind, const char *text, int elapsed_s, uint32_t now_ms);
+void max_feed_turn_stats(max_feed_t *f, const char *id, int passed, int failed, int commits, int tokens_in, int tokens_out);
+void max_feed_summary(max_feed_t *f, const char *id, const char *text, const char *recap, const char *full, bool restore, uint32_t now_ms);
+void max_feed_question(max_feed_t *f, const char *id, const char *request, const char *text);
+void max_feed_question_close(max_feed_t *f, const char *id, const char *request);
+void max_feed_needs_on(max_feed_t *f, bool needs, bool text);
+void max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, uint32_t now_ms);
