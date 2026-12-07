@@ -328,7 +328,9 @@ describe('the holdout flows', () => {
     const flow = stateOf('flow')
     const holdout = stateOf('flow-holdout')
     expect(keysOf(holdout)).toEqual(keysOf(flow))
-    expect(holdout.harness_paths).toEqual([...flow.harness_paths, ...shippedHooks('flow-holdout')])
+    // flow-holdout was made before flow/v11 and runs v9 and v10 alone, so it lists none of v11's files.
+    const beforeV11 = flow.harness_paths.filter((path: string) => !path.startsWith('evals/dial-skill/flow/v11/'))
+    expect(holdout.harness_paths).toEqual([...beforeV11, ...shippedHooks('flow-holdout')])
     for (const key of ['metrics', 'perf_fields', 'goal', 'reps', 'approve_each_round']) expect(holdout[key], key).toEqual(flow[key])
     expect(holdout.current_round).toBe(0)
     expect(holdout.best).toEqual({ round: null, val_score: null, test_score: null })

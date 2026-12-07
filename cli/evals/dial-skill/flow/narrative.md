@@ -38,6 +38,7 @@ estimates for real sessions. Comparisons between versions saw the same cue.
 | 7 | crowd | Closing cards, round 1: the spec's starting bullet | 2.38 [1.19, 3.58] | 2.23 [1.07, 3.39] | 2.50 [1.24, 3.76] | 100% | 100% | 88% | 92% | 0 (0%) | 100% | 52.7 | 11.4 | 0.62 | 302631 | $20.77 | $282.45 |
 | 9 | clean | The ask in a few sentences |  |  |  | n/a | n/a | n/a | n/a | 0 (n/a) | n/a | n/a | n/a | n/a | n/a | $0.00 | $282.45 |
 | 10 | clean | v10 |  |  |  | n/a | n/a | n/a | n/a | 0 (n/a) | n/a | n/a | n/a | n/a | n/a | $0.00 | $282.45 |
+| 11 | clean | v11 |  |  |  | n/a | n/a | n/a | n/a | 0 (n/a) | n/a | n/a | n/a | n/a | n/a | $0.00 | $282.45 |
 <!-- /status -->
 
 Held out: val and test pooled, as counts.
@@ -65,6 +66,7 @@ Held out: val and test pooled, as counts.
 | v7 | crowd | 32 of 32 | 1 of 18 | 29 of 32 | 30 of 32 | 0 of 8 | 8 of 8 | 0 of 33 | 35 of 50 | 0 of 50 | +1.08 [0.29, 1.87] | +0.00 [0.00, 0.00] | 1.000 |
 | v9 | clean | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | n/a | n/a | n/a |
 | v10 | clean | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | n/a | n/a | n/a |
+| v11 | clean | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | n/a | n/a | n/a |
 <!-- /held-out -->
 
 Closes: held-out follow-up runs, as counts, with the close gates in crowd (metrics.md).
