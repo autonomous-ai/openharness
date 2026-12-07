@@ -29,6 +29,7 @@ import { atomicWriteJson, jsonObject, readState } from './secureState.js'
 import { fallbackTier, type Tier, type TierInput } from './notifyTier.js'
 import { TurnStats } from '../cable/turnStats.js'
 import { errorKind } from './log.js'
+import { maskSecrets } from './secretMask.js'
 
 export type CommanderFrame = {
   type: 'commander_event'
@@ -177,15 +178,21 @@ function truncate(s: string, n: number): string {
   return s.length > n ? s.slice(0, n - 1) + '…' : s
 }
 
+// A tool's input reaches a dial as a step: each value is masked before it is flattened and cut, since a cut could leave
+// part of a key that no shape matches any more.
+function flatMasked(v: string): string {
+  return maskSecrets(v).text.replace(/\s+/g, ' ').trim()
+}
+
 function primaryArg(input: unknown): string {
   if (!input || typeof input !== 'object') return ''
   const obj = input as Record<string, unknown>
   for (const key of PRIMARY_KEYS) {
     const v = obj[key]
-    if (typeof v === 'string' && v.trim()) return truncate(v.replace(/\s+/g, ' ').trim(), 60)
+    if (typeof v === 'string' && v.trim()) return truncate(flatMasked(v), 60)
   }
   for (const v of Object.values(obj)) {
-    if (typeof v === 'string' && v.trim()) return truncate(v.replace(/\s+/g, ' ').trim(), 60)
+    if (typeof v === 'string' && v.trim()) return truncate(flatMasked(v), 60)
   }
   return ''
 }
@@ -195,7 +202,7 @@ function compactArgs(input: unknown): string {
   const obj = input as Record<string, unknown>
   const parts: string[] = []
   for (const [k, v] of Object.entries(obj)) {
-    if (typeof v === 'string' && v.trim()) parts.push(`${k}: ${v.replace(/\s+/g, ' ').trim()}`)
+    if (typeof v === 'string' && v.trim()) parts.push(`${k}: ${flatMasked(v)}`)
     if (parts.join(' · ').length > 200) break
   }
   return truncate(parts.join(' · '), 200)
@@ -520,7 +527,7 @@ export class CommanderMirror {
           if (tool === 'TodoWrite') {
             const todos = (e.payload.input as TodoInput | undefined)?.todos
             if (Array.isArray(todos)) {
-              const mapped = todos.map((t) => ({ c: t?.content ?? t?.subject ?? '', s: t?.status ?? 'pending' }))
+              const mapped = todos.map((t) => ({ c: maskSecrets(t?.content ?? t?.subject ?? '').text, s: t?.status ?? 'pending' }))
               st.lastTodos = mapped
               this.emit(sessionId, { kind: 'processing', text: 'Processing', todos: mapped })
             }
