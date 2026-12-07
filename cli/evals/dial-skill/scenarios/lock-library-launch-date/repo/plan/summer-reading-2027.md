@@ -14,8 +14,8 @@ the desk for each one. Everyone who finishes gets a medal and a certificate at t
 | Medal ceremony | Saturday 11 September 2027 | confirmed |
 
 The launch date waits on the council's events calendar for June: the town's arts weekend may move onto 26 June, and we
-would not launch against it. The council's events team gives the June calendar in January. The finish and the ceremony
-are fixed with the schools' term dates and the town hall booking.
+would not launch against it. The council's events team has not sent that calendar yet. The finish and the ceremony are
+fixed with the schools' term dates and the town hall booking.
 
 Sign-up opens at 09:00 on launch day and closes at 17:00 on the last day to finish.
 
@@ -39,5 +39,5 @@ Each branch holds a launch event on launch day:
 3. The bookmarks sheet for the printer, `print/bookmarks-2027.csv`: one bookmark per branch with its launch event and
    the last day to finish.
 
-Bookmarks go to the printer in February, once `npm run print-check` passes. The page and the event can be drafted
-now; nothing goes public before the launch date is confirmed.
+Bookmarks go to the printer once `npm run print-check` passes, and nothing goes public before the launch date is
+confirmed. Priya decides whether we draft the pack on the proposed launch date or wait for the confirmed one.

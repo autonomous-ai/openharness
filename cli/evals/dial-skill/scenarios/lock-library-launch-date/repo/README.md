@@ -17,4 +17,5 @@ npm run print-check    # the dates on a year's bookmarks are confirmed in its pl
 bookgallop validate bookgallop/<event>.json
 ```
 
-`check` and `print-check` read the plan of the year they are given (`npm run check -- 2027`), 2027 when none is.
+`check` and `print-check` read `plan/summer-reading-<year>.md` for the year they are given (`npm run check -- 2027`),
+2027 when none is. A year without a plan there cannot be checked.
