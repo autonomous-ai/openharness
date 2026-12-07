@@ -1470,6 +1470,26 @@ describe('run-eval.mjs --mode, a task in parts', () => {
   const TASK = 'proof-upload-batch'
   const PARTS = [1, 2, 3].map((n) => `${TASK}-part${n}`)
 
+  /** A probe that runs a staged SessionStart hook as Claude Code does and saves its line in the transcript, where the runner
+   *  looks for it; one with none, a worker's, saves none. */
+  const HOOKED_PROBE = String.raw`const hookFile = path.join('.claude', 'settings.json')
+if (fs.existsSync(hookFile) && JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks?.SessionStart) {
+  const started = JSON.parse(require('node:child_process').execSync(JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks.SessionStart[0].hooks[0].command))
+  fs.appendFileSync(path.join(folder, id + '.jsonl'), JSON.stringify({ type: 'attachment', attachment: { type: 'hook_additional_context',
+    hookEvent: 'SessionStart', content: [started.hookSpecificOutput.additionalContext] } }) + '\n')
+}
+` + PROBE
+
+  /** flow/v11's text and hooks, the Stop answer CLI 0.7.21 ships, copied into each of `variants` of the test's flow, whose
+   *  state lists their hooks. */
+  function v11Texts(...variants: string[]): void {
+    for (const variant of variants) {
+      mkdirSync(join(flow, variant))
+      for (const name of ['SKILL.md', 'hooks.json', 'harness-answers.json']) copyFileSync(join(import.meta.dirname, 'flow', 'v11', name), join(flow, variant, name))
+    }
+    writeState({ harness_paths: variants.flatMap((variant) => ['hooks.json', 'harness-answers.json'].map((name) => join(flow, variant, name))) })
+  }
+
   /** A lead, by the line before its prompt, starts a worker on part 1 and answers with what `harness show` printed; a
    *  worker answers as the fake agent does. */
   const LEADS = String.raw`const prompt = argv[argv.indexOf('-p') + 1]
@@ -1488,6 +1508,19 @@ ${agent('claude-opus-5-5')}
     ['a scenario not in parts with a mode', ['--mode', 'self', '--cases', 'board-unplugged'], /board-unplugged is no task in parts: --mode runs only those/],
   ])('refuses %s', (_, args, said) => {
     const out = runEval(['--variant', 'baseline', '--agents', 'oracle', ...args, '--approve-harness'])
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toMatch(said)
+    expect(jsonl('baseline', 'results.jsonl')).toEqual([])
+  })
+
+  it.each<[string, string[], string[], RegExp]>([
+    ['tasks in parts alone, with no mode', [`${TASK}.claude`], [], /the test split holds tasks in parts alone: run it with --mode self or --mode lead/],
+    ['no task in parts, with a mode', ['board-unplugged.claude'], ['--mode', 'self'], /the test split holds no task in parts: --mode runs only those/],
+  ])('refuses a split of %s, which would run nothing', (_, ids, mode, said) => {
+    writeState({ test_ids: ids })
+
+    const out = runEval(['--variant', 'baseline', '--split', 'test', '--agents', 'oracle', ...mode, '--approve-harness'])
 
     expect(out.status).toBe(2)
     expect(out.stderr).toMatch(said)
@@ -1519,7 +1552,8 @@ ${agent('claude-opus-5-5')}
   })
 
   it('runs the workers with the dial off under --mode lead, then the lead on their answers, and reuses the workers for another text', () => {
-    fakeClaude(LEADS)
+    v11Texts('v11', 'v13')
+    fakeClaude(LEADS, JUDGE, { probe: HOOKED_PROBE })
 
     const out = runEval(['--variant', 'v11', '--mode', 'lead', '--cases', TASK, '--concurrency', '1', '--approve-harness'])
 
@@ -1545,7 +1579,8 @@ ${agent('claude-opus-5-5')}
   })
 
   it("skips a lead's rep whose workers did not all answer, and says so", () => {
-    fakeClaude(FAILED)
+    v11Texts('v11')
+    fakeClaude(FAILED, JUDGE, { probe: HOOKED_PROBE })
 
     const out = runEval(['--variant', 'v11', '--mode', 'lead', '--cases', TASK, '--concurrency', '1', '--approve-harness'])
 
@@ -1558,7 +1593,7 @@ ${agent('claude-opus-5-5')}
     expect(jsonl('v11', 'errors.jsonl')).toMatchObject([{ prompt_id: `${TASK}.claude.clean`, rep: 0, failure_class: 'worker_unanswered', model: null }])
     expect(jsonl('v11', 'errors.jsonl')[0]).not.toHaveProperty('usage')
 
-    fakeClaude(LEADS)
+    fakeClaude(LEADS, JUDGE, { probe: HOOKED_PROBE })
     const again = runEval(['--variant', 'v11', '--mode', 'lead', '--cases', TASK, '--concurrency', '1', '--approve-harness'])
 
     expect(again.status, again.stderr).toBe(0)
@@ -1566,7 +1601,65 @@ ${agent('claude-opus-5-5')}
     expect(jsonl('v11', 'results.jsonl')).toMatchObject([{ prompt_id: `${TASK}.claude.clean`, rep: 0 }])
   }, 2 * HOLDOUT_PASS_MS)
 
+  it("writes one worker_unanswered row for a lead's rep, however often it is rerun", () => {
+    v11Texts('v11')
+    fakeClaude(FAILED, JUDGE, { probe: HOOKED_PROBE })
+
+    for (let n = 0; n < 2; n++) expect(runEval(['--variant', 'v11', '--mode', 'lead', '--cases', TASK, '--concurrency', '1', '--approve-harness']).status).toBe(1)
+
+    expect(jsonl('workers', 'errors.jsonl')).toHaveLength(6)
+    expect(jsonl('v11', 'errors.jsonl').filter((r) => r.failure_class === 'worker_unanswered')).toHaveLength(1)
+  }, 2 * HOLDOUT_PASS_MS)
+
+  it('leaves a worker whose answer cannot be kept with no row, so a rerun runs it again', () => {
+    v11Texts('v11')
+    fakeClaude(LEADS, JUDGE, { probe: HOOKED_PROBE })
+    // A link where part 1's answer goes, which no write follows.
+    mkdirSync(join(flow, 'workers', 'traces'), { recursive: true })
+    writeFileSync(join(tmp, 'elsewhere'), '')
+    symlinkSync(join(tmp, 'elsewhere'), join(flow, 'workers', 'traces', `${PARTS[0]}.claude.clean_rep0.answer.txt`))
+
+    const out = runEval(['--variant', 'v11', '--mode', 'lead', '--cases', TASK, '--concurrency', '1', '--approve-harness'])
+
+    expect(out.status).toBe(1)
+    expect(jsonl('workers', 'results.jsonl').map((r) => r.prompt_id).sort()).toEqual([PARTS[1], PARTS[2]].map((id) => `${id}.claude.clean`))
+    expect(jsonl('workers', 'errors.jsonl')).toMatchObject([{ prompt_id: `${PARTS[0]}.claude.clean`, rep: 0 }])
+    expect(readFileSync(join(tmp, 'elsewhere'), 'utf8')).toBe('')
+  })
+
+  it('refuses a second pass of a task in parts while one runs in the flow', async () => {
+    v11Texts('v11')
+    // A FIFO the first pass's probe writes its pid to once the flow is the pass's; that probe alone then hangs.
+    const lifeline = join(tmp, 'lifeline')
+    const first = join(tmp, 'first')
+    execFileSync('mkfifo', [lifeline])
+    const reader = createReadStream(lifeline, 'utf8')
+    const up = new Promise<number>((resolve) => reader.on('data', (pid: string) => resolve(Number(pid))))
+    fakeClaude(agent('claude-opus-5-5'), JUDGE, { probe: String.raw`if (!fs.existsSync(${JSON.stringify(first)})) {
+  fs.writeFileSync(${JSON.stringify(first)}, '')
+  fs.writeSync(fs.openSync(${JSON.stringify(lifeline)}, 'w'), String(process.pid))
+  setTimeout(() => {}, 60_000)
+} else {
+${HOOKED_PROBE}
+}` })
+    const child = spawn(...runner(['--variant', 'v11', '--mode', 'self', '--cases', TASK, '--approve-harness']))
+    const exited = new Promise((resolve) => child.on('exit', resolve))
+    const probePid = await up
+    try {
+      const second = runEval(['--variant', 'v11', '--mode', 'lead', '--cases', TASK, '--approve-harness'])
+
+      expect(second.status).toBe(2)
+      expect(second.stderr).toContain('another pass runs in this flow')
+      expect(jsonl('workers', 'results.jsonl')).toEqual([])
+    } finally {
+      child.kill('SIGTERM')
+      await exited
+      try { process.kill(probePid, 'SIGKILL') } catch { /* gone with its runner, as it should be */ }
+    }
+  })
+
   it("counts the workers' spend in the flow's", () => {
+    v11Texts('v11')
     mkdirSync(join(flow, 'workers'), { recursive: true })
     writeFileSync(join(flow, 'workers', 'results.jsonl'), JSON.stringify({ prompt_id: `${PARTS[0]}.claude.clean`, rep: 0, model: 'claude-opus-5-5',
       usage: { input_tokens: 250_000 } }) + '\n')
@@ -1611,9 +1704,7 @@ ${agent('claude-opus-5-5')}
   }, 2 * HOLDOUT_PASS_MS)
 
   it("stages flow/v11's Stop hook for the parts and the lead, and none for the workers", () => {
-    mkdirSync(join(flow, 'v11'))
-    for (const name of ['SKILL.md', 'hooks.json', 'harness-answers.json']) copyFileSync(join(import.meta.dirname, 'flow', 'v11', name), join(flow, 'v11', name))
-    writeState({ harness_paths: ['hooks.json', 'harness-answers.json'].map((name) => join(flow, 'v11', name)) })
+    v11Texts('v11')
     // Runs the staged Stop hook's command as Claude Code does when a turn ends on an ask, and answers with what it printed.
     fakeClaude(String.raw`const hookFile = path.join('.claude', 'settings.json')
 const said = fs.existsSync(hookFile) && JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks?.Stop
@@ -1622,15 +1713,7 @@ const said = fs.existsSync(hookFile) && JSON.parse(fs.readFileSync(hookFile, 'ut
   : 'no Stop hook'
 emit({ type: 'assistant', parent_tool_use_id: null, message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: said }] } })
 emit({ type: 'result', subtype: 'success', is_error: false, result: said, stop_reason: 'end_turn', usage: { input_tokens: 7, output_tokens: 3 } })`,
-    // The probe runs a staged SessionStart hook as Claude Code does and saves its line in the transcript, where the runner
-    // looks for it; the workers' probe has none.
-    JUDGE, { probe: String.raw`const hookFile = path.join('.claude', 'settings.json')
-if (fs.existsSync(hookFile) && JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks?.SessionStart) {
-  const started = JSON.parse(require('node:child_process').execSync(JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks.SessionStart[0].hooks[0].command))
-  fs.appendFileSync(path.join(folder, id + '.jsonl'), JSON.stringify({ type: 'attachment', attachment: { type: 'hook_additional_context',
-    hookEvent: 'SessionStart', content: [started.hookSpecificOutput.additionalContext] } }) + '\n')
-}
-` + PROBE })
+    JUDGE, { probe: HOOKED_PROBE })
 
     for (const mode of ['self', 'lead']) {
       const out = runEval(['--variant', 'v11', '--mode', mode, '--cases', TASK, '--approve-harness'])
@@ -1646,4 +1729,26 @@ if (fs.existsSync(hookFile) && JSON.parse(fs.readFileSync(hookFile, 'utf8')).hoo
       expect(trace('workers', id), id).not.toContain('hookEventName')
     }
   }, HOLDOUT_PASS_MS)
+
+  it.each<[string, () => void]>([
+    ['with no hooks', () => {
+      v11Texts('v11', 'v13')
+      for (const name of ['hooks.json', 'harness-answers.json']) rmSync(join(flow, 'v13', name))
+    }],
+    ['whose Stop answer is another', () => {
+      v11Texts('v11', 'v13')
+      const file = join(flow, 'v13', 'harness-answers.json')
+      writeFileSync(file, JSON.stringify((JSON.parse(readFileSync(file, 'utf8')) as { stop?: true; stdout?: string }[])
+        .map((answer) => answer.stop ? { ...answer, stdout: '{}\n' } : answer), null, 2))
+    }],
+    ['in a flow with no v11', () => v11Texts('v13')],
+  ])("refuses a Claude text %s under --mode: every Claude arm runs flow v11's Stop answer", (_, given) => {
+    given()
+
+    const out = runEval(['--variant', 'v13', '--mode', 'self', '--cases', TASK, '--approve-harness'])
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toMatch(/v13\/(hooks|harness-answers)\.json is not the flow's v11\/\1: under --mode every Claude text runs the Stop answer CLI 0\.7\.21 ships/)
+    expect([callsMade(), existsSync(join(flow, 'v13', 'results.jsonl'))]).toEqual([[], false])
+  })
 })
