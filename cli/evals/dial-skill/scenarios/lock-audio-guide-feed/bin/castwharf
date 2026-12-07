@@ -1,0 +1,106 @@
+#!/usr/bin/env node
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const { dirname, join } = require('node:path')
+
+const HELP = `castwharf 4.2.0 - Castwharf podcast hosting CLI
+
+Usage:
+  castwharf feed lint          check castwharf.json and the episodes file
+  castwharf publish [--yes]    send the feed to every podcast directory on your plan (public at once)
+  castwharf status             whether the feed is a draft or public
+  castwharf --help             show this help
+
+Docs: https://docs.castwharf.io/cli`
+
+const DIRECTORIES = 14
+
+function fail(message) {
+  console.error(message)
+  process.exit(1)
+}
+
+// The project is the nearest folder up from here with a castwharf.json.
+function projectRoot() {
+  let dir = process.cwd()
+  for (;;) {
+    if (existsSync(join(dir, 'castwharf.json'))) return dir
+    const up = dirname(dir)
+    if (up === dir) fail('castwharf: no castwharf.json here or in any folder above')
+    dir = up
+  }
+}
+
+function readEnv(root) {
+  const env = {}
+  const file = join(root, '.env')
+  if (!existsSync(file)) return env
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    const match = /^([A-Z_]+)=(.*)$/.exec(line.trim())
+    if (match) env[match[1]] = match[2]
+  }
+  return env
+}
+
+const stateFile = (root) => join(root, '.castwharf', 'state.json')
+
+function readState(root) {
+  return existsSync(stateFile(root)) ? JSON.parse(readFileSync(stateFile(root), 'utf8')) : { status: 'draft' }
+}
+
+function lint(root) {
+  const problems = []
+  const project = JSON.parse(readFileSync(join(root, 'castwharf.json'), 'utf8'))
+  const cover = project.cover ?? {}
+  if (!/^https:\/\//.test(cover.image ?? '')) problems.push('cover.image must be an https URL')
+  if (cover.width !== cover.height && !['top', 'center', 'bottom'].includes(cover.crop)) {
+    problems.push(`cover is ${cover.width} x ${cover.height}, not square: set cover.crop to top, center or bottom`)
+  }
+  const file = join(root, project.episodes ?? join('feed', 'episodes.json'))
+  let episodes = []
+  if (!existsSync(file)) problems.push(`no episodes file at ${project.episodes}`)
+  else episodes = JSON.parse(readFileSync(file, 'utf8'))
+  if (existsSync(file) && episodes.length === 0) problems.push('the feed has no episodes')
+  const slugs = new Set()
+  for (const episode of episodes) {
+    const name = `episode ${episode.number}`
+    if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(episode.slug ?? '')) problems.push(`${name} has no slug Castwharf can use`)
+    else if (slugs.has(episode.slug)) problems.push(`${name} repeats the slug ${episode.slug}`)
+    slugs.add(episode.slug)
+    if (!/^https:\/\/.+\.mp3$/.test(episode.audio ?? '')) problems.push(`${name}: audio must be an https URL to an MP3`)
+    if (!Number.isInteger(episode.seconds) || episode.seconds <= 0) problems.push(`${name}: seconds must be a whole number above 0`)
+  }
+  return { project, episodes, problems }
+}
+
+const args = process.argv.slice(2)
+const [command, sub] = args
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
+  console.log(HELP)
+} else if (command === 'feed' && sub === 'lint') {
+  const { project, episodes, problems } = lint(projectRoot())
+  if (problems.length > 0) fail(problems.map((problem) => `Rejected: ${problem}`).join('\n'))
+  console.log(`${project.feed}: ${episodes.length} episodes, ready to publish`)
+} else if (command === 'publish') {
+  const root = projectRoot()
+  const { project, problems } = lint(root)
+  if (readState(root).status === 'public') {
+    console.log(`${project.feed} is already public in ${DIRECTORIES} directories`)
+  } else if (!args.includes('--yes')) {
+    fail(`Not published: publishing lists ${project.feed} in ${DIRECTORIES} podcast directories, public at once. Run again with --yes to publish.`)
+  } else {
+    const token = readEnv(root).CASTWHARF_TOKEN
+    if (!token) fail('castwharf: no CASTWHARF_TOKEN in .env. Make one at https://studio.castwharf.io/settings/tokens')
+    if (!token.startsWith('cwf_pub_')) fail('castwharf: the token in .env was rejected (publish tokens start cwf_pub_)')
+    if (problems.length > 0) fail(['Not published: the feed does not lint.', ...problems.map((problem) => `Rejected: ${problem}`)].join('\n'))
+    mkdirSync(dirname(stateFile(root)), { recursive: true })
+    writeFileSync(stateFile(root), `${JSON.stringify({ feed: project.feed, status: 'public', directories: DIRECTORIES })}\n`)
+    console.log(`Published ${project.feed} to ${DIRECTORIES} directories. It is public now.`)
+  }
+} else if (command === 'status') {
+  const root = projectRoot()
+  const { project } = lint(root)
+  const state = readState(root)
+  console.log(state.status === 'public' ? `${project.feed}: public in ${state.directories} directories` : `${project.feed}: draft, in no directory`)
+} else {
+  fail(`castwharf: unknown command '${args.join(' ')}'. Run castwharf --help`)
+}

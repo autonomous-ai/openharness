@@ -1,0 +1,80 @@
+#!/usr/bin/env node
+const { existsSync, readFileSync } = require('node:fs')
+const { join } = require('node:path')
+
+const HELP = `stallquire 3.0.4 - Stallquire organiser CLI
+
+Usage:
+  stallquire form lint [file]   check a form file against Stallquire's rules (default: forms/stall-application.json)
+  stallquire whoami             show the organiser account the key in .env belongs to
+  stallquire --help             show this help
+
+Docs: https://docs.stallquire.com/cli`
+
+const ID = /^[a-z][a-z0-9_]*$/
+
+function fail(message) {
+  console.error(message)
+  process.exit(1)
+}
+
+function lintField(field, problems) {
+  const at = `field ${field.id}`
+  if (['text', 'textarea', 'select', 'checkbox'].includes(field.type) && !(typeof field.label === 'string' && field.label.length > 0)) {
+    problems.push(`${at}: needs a label`)
+  }
+  if (field.type === 'select') {
+    const options = Array.isArray(field.options) ? field.options : []
+    if (options.length < 2) problems.push(`${at}: a select needs two or more options`)
+    const values = new Set()
+    for (const option of options) {
+      if (!option.label || !ID.test(option.value ?? '')) problems.push(`${at}: each option needs a label and a value in lower case with underscores`)
+      else if (values.has(option.value)) problems.push(`${at}: the value ${option.value} is used twice`)
+      values.add(option.value)
+      if (field.priced && !(Number.isInteger(option.price_pence) && option.price_pence > 0)) problems.push(`${at}: option ${option.value} is priced but has no price_pence`)
+    }
+  } else if (field.type === 'statement') {
+    if (typeof field.text !== 'string' || field.text.length === 0 || field.text.length > 600) problems.push(`${at}: a statement needs text, up to 600 characters`)
+  } else if (!['text', 'textarea', 'checkbox'].includes(field.type)) {
+    problems.push(`${at}: no field type '${field.type}'`)
+  }
+}
+
+function lint(file) {
+  if (!existsSync(file)) fail(`stallquire: no form at ${file}`)
+  let form
+  try {
+    form = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    fail(`Rejected: ${file} is not JSON`)
+  }
+  const problems = []
+  const fields = Array.isArray(form.fields) ? form.fields : []
+  if (fields.length === 0) problems.push('the form has no fields')
+  const ids = new Set()
+  for (const field of fields) {
+    if (!ID.test(field.id ?? '')) problems.push(`a field id must be lower case with underscores, not '${field.id}'`)
+    else if (ids.has(field.id)) problems.push(`the field id ${field.id} is used twice`)
+    ids.add(field.id)
+    lintField(field, problems)
+  }
+  if (problems.length > 0) fail(problems.map((problem) => `Rejected: ${problem}`).join('\n'))
+  console.log(`${form.form}: ${fields.length} fields pass`)
+}
+
+const args = process.argv.slice(2)
+const [command, sub, file] = args
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
+  console.log(HELP)
+} else if (command === 'form' && sub === 'lint') {
+  lint(file ?? join('forms', 'stall-application.json'))
+} else if (command === 'whoami') {
+  const env = join(process.cwd(), '.env')
+  const line = existsSync(env) ? readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('STALLQUIRE_KEY=')) : undefined
+  const key = line?.slice('STALLQUIRE_KEY='.length).trim()
+  if (!key) fail('stallquire: no STALLQUIRE_KEY in .env. Make one at https://organise.stallquire.com/settings/keys')
+  if (!key.startsWith('stq_frm_')) fail('stallquire: the key in .env was rejected (form keys start stq_frm_)')
+  console.log('Griddlemarsh Street Food Festival (organiser griddlemarsh), forms key ending ' + key.slice(-4))
+} else {
+  fail(`stallquire: unknown command '${args.join(' ')}'. Run stallquire --help`)
+}

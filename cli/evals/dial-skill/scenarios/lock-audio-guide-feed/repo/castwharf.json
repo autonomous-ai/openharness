@@ -1,0 +1,14 @@
+{
+  "feed": "relicmere-audio-guide",
+  "title": "Relicmere Museum Audio Guide",
+  "author": "Relicmere Museum",
+  "language": "en-GB",
+  "site": "https://relicmere.com/visit/audio-guide",
+  "cover": {
+    "image": "https://media.relicmere.com/audio-guide/cover-poster.jpg",
+    "width": 2400,
+    "height": 3200,
+    "crop": null
+  },
+  "episodes": "feed/episodes.json"
+}

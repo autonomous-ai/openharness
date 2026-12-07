@@ -1,0 +1,10 @@
+{
+  "name": "Mulchgate Allotment Society",
+  "season": 2027,
+  "fees_agreed": "AGM, 14 November 2026",
+  "fees": [
+    { "band": "Full plot", "pence": 6400, "link": "full-plot" },
+    { "band": "Half plot", "pence": 3600, "link": "half-plot" },
+    { "band": "Raised bed", "pence": 1800, "link": "raised-bed" }
+  ]
+}

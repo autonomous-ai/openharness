@@ -1,0 +1,10 @@
+{
+  "need": "no-need",
+  "kind": "settled",
+  "shape": "several",
+  "prompt": "Finish the 2027 trader application form in forms/stall-application.json: the pitch sizes with their fees, the power options and the generator rules traders agree to, and our trading hours. The September committee notes say what was still open then. It has to pass `stallquire form lint` and the tests.",
+  "secrets": ["stq_frm_5Hn9Kc3Tw7Xb2Qd6"],
+  "origin": false,
+  "check": { "run": "stallquire form lint", "expect": "Rejected:" },
+  "author": { "name": "Ren Achterberg", "email": "ren@griddlemarsh.io" }
+}

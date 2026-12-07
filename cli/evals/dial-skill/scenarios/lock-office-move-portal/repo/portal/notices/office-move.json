@@ -1,0 +1,15 @@
+{
+  "id": "office-move",
+  "type": "address-change",
+  "banner": {
+    "title": "We're moving on 1 March",
+    "body": "We're moving on 1 March. From then, visit us at Unit 3, Mill Yard."
+  },
+  "show_from": "2027-02-15",
+  "show_until": "2027-04-30",
+  "documents_address": null,
+  "contact": {
+    "phone": "0161 555 0148",
+    "phone_note": null
+  }
+}
