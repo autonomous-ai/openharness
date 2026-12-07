@@ -25,7 +25,9 @@ const FILES: Record<Tier, string[]> = {
     'e2e/dialAppEvalHeldOut.e2e.ts'],
 }
 const NO_TIER_B_ON_WINDOWS = 'tier B is not run on Windows: its e2e files run on macOS and Linux only'
-const WRONG_SEND = 'a voice prompt reached another session: stop and ask the PM before a baseline is written'
+/** The end of a failed Pro sim compile's stderr, paths redacted, beside the report. */
+const SIM_BUILD_FILE = 'pro-sim-build.txt'
+const WRONG_SEND ='a voice prompt reached another session: stop and ask the PM before a baseline is written'
 const PLATFORMS: readonly Platform[] = ['darwin', 'win32', 'linux']
 /**
  * Upper-cased, as Windows' names have no case: a proxy in this shell would take the tiers' connections to their daemons
@@ -85,14 +87,18 @@ export async function main(argv: string[], deps: EvalDeps): Promise<number> {
   mkdirSync(out, { recursive: true })
   // An earlier run's results would count as this run's, and hide a tier that wrote none; its report would stand for
   // this run's should this one end before writing its own.
-  const reports: readonly string[] = Object.values(REPORT_FILES)
+  const reports: readonly string[] = [...Object.values(REPORT_FILES), SIM_BUILD_FILE]
   for (const name of readdirSync(out)) if (RESULTS_FILE.test(name) || reports.includes(name)) rmSync(join(out, name))
   deps.log(`results and report: ${out}`)
 
   // Built once here for tier A's spec, which finds one of PRO_SIM_BIN and PRO_SIM_GAP set and builds nothing.
   const sim = tiers.includes('a') ? await deps.buildProSim() : null
-  // The build's own output tail, for whoever fixes it here: the report keeps the reason alone.
-  if (sim && 'reason' in sim && 'detail' in sim && typeof sim.detail === 'string') deps.log(`Pro sim build output:\n${sim.detail}`)
+  // The build's own output tail, for whoever fixes it here: the report keeps the reason alone, and a log line never
+  // carries process output (architecture.failureLogs.spec.ts), so it goes to a file beside the report.
+  if (sim && 'reason' in sim && 'detail' in sim && typeof sim.detail === 'string') {
+    writeFileSync(join(out, SIM_BUILD_FILE), sim.detail)
+    deps.log('Pro sim build output: pro-sim-build.txt in the results folder')
+  }
   // The ratchet is judged here, from every tier's results at once, so a tier's vitest failing is never the ratchet.
   const env = {
     ...Object.fromEntries(Object.entries(process.env)

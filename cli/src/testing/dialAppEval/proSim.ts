@@ -59,7 +59,9 @@ export function proSimDeps(childProcess: Pick<typeof import('node:child_process'
       }
     }),
     run: (cmd, args, timeoutMs) => new Promise((done) => {
-      childProcess.execFile(cmd, args, { timeout: timeoutMs, killSignal: 'SIGKILL' }, (error, stdout, stderr) => {
+      // HOME is the account's: CI's `pip --user` puts Pillow under it, which vitest's HOME, a temp folder, would hide.
+      const env = { ...process.env, HOME: userInfo().homedir }
+      childProcess.execFile(cmd, args, { timeout: timeoutMs, killSignal: 'SIGKILL', env }, (error, stdout, stderr) => {
         // A command that could not start has a string code (ENOENT), and one killed at its bound none: 127, as a shell
         // gives a missing command, so either is a failure.
         done({ code: error ? (typeof error.code === 'number' ? error.code : 127) : 0, stdout, stderr })
