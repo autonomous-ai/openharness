@@ -146,6 +146,14 @@ PM constraints, and the file lists every task below follows:
     judged. After an account limit, the resume is the first moment inside the window at least 12 hours later (a
     Friday 20:00 limit resumes Saturday 08:00).
 
+12. **Run window changed (Ken via the PM, 2026-12-07, after the plan's go).** Passes run at any hour, weekdays
+    included. The window is a setting in the climb flow's `_state.json`: `climb.window` is `any` (the default `init`
+    writes) or `night` (18:00-07:00 Vietnam time on weekdays, any hour at weekends). After `account_limited`, the climb
+    and the audit resume after `climb.resume_hours` hours (default and minimum 1), not at the next window; a pass
+    limited again waits again, since the runner does not report when the limit resets. The daily caps, the 07:00-07:00
+    day, stop at the first limit, and one Claude and one Codex pass at a time all stay. This supersedes Decision 5 and
+    Decision 11's resume rule; it lands as a review-fix task in phase 4.
+
 ## File map
 
 | File | Responsibility | Task |
