@@ -7,12 +7,14 @@ import { candidateFault, propose, PROPOSER_EFFORT, PROPOSER_MODEL, PROPOSER_TIME
 let dir: string
 let out: string
 
-/** Stands in for `claude`: records its argv, cwd and the cwd's listing, then prints FAKE_REPLY to stdout. */
+/** Stands in for `claude`: records its argv, cwd and the cwd's listing, then prints FAKE_REPLY to stdout; with FAKE_HANG
+ *  it then never ends. */
 const FAKE = `#!${process.execPath}
 const fs = require('node:fs')
 fs.writeFileSync(process.env.FAKE_OUT, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), files: fs.readdirSync('.') }))
 process.stdout.write(process.env.FAKE_REPLY)
 process.exitCode = Number(process.env.FAKE_CODE ?? 0)
+if (process.env.FAKE_HANG) setInterval(() => {}, 60_000)
 `
 
 const usage = { input_tokens: 9000, output_tokens: 7000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
@@ -96,6 +98,12 @@ describe('propose', () => {
     const err = await proposeWith({ FAKE_REPLY: reply({ is_error: true, result: "You've hit your limit · resets 6pm" }), FAKE_CODE: '1' }).catch((e: unknown) => e)
     expect(err).toMatchObject({ failure_class: 'account_limited', usage })
     expect((err as Error).message).not.toMatch(/rate.?limit|overloaded/i)
+  })
+
+  it('names itself when it times out', async () => {
+    const err = await propose('HANDOFF', 'claude', { claudeBin: join(dir, 'claude'), env: { PATH: '/usr/bin:/bin', FAKE_OUT: out, FAKE_REPLY: '', FAKE_HANG: '1' }, timeoutMs: 300 })
+      .catch((e: unknown) => e)
+    expect(err).toMatchObject({ message: 'proposer timed out after 300 ms', failure_class: 'timeout' })
   })
 
   it('throws, carrying the spend, when the reply holds no four candidates', async () => {
