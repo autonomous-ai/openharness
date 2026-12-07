@@ -15,21 +15,6 @@ function reconcile(payments, ledger) {
   const rowsOf = (id) => ledger.filter((row) => row.ref === id)
   const taken = new Set(ledger.map((row) => row.ref))
 
-  // A member who paid the same subscription more than once: booking it is not the question.
-  const extra = new Set()
-  const subs = new Map()
-  for (const p of payments.filter((x) => x.status === 'succeeded' && x.category === 'subscription')) {
-    const key = `${p.member} ${p.description}`
-    subs.set(key, [...(subs.get(key) ?? []), p])
-  }
-  for (const list of subs.values()) {
-    if (list.length < 2) continue
-    const [first, ...rest] = list
-    for (const p of rest) extra.add(p.id)
-    const booked = list.filter((p) => taken.has(p.id)).map((p) => p.id)
-    add('double', `${first.member} (${first.name}) paid the ${first.description} ${list.length === 2 ? "twice" : `${list.length} times`}: ${list.map((p) => `${p.id} on ${p.created}`).join(' and ')}, ${pounds(first.amount_pence)} each. The ledger has ${booked.length === 0 ? 'none of them' : booked.join(', ')}. Refunding or crediting a payment is the treasurer's decision (finance rules, section 4)`)
-  }
-
   for (const row of ledger) {
     if (row.ref === 'cash') notes.push(`${row.date} ${row.description}, ${pounds(pence(row.amount))}: cash, not on Tallyhythe, nothing to match`)
   }
@@ -56,6 +41,21 @@ function reconcile(payments, ledger) {
     if (p.status === 'refunded' && !rowsOf(p.id).some((r) => pence(r.amount) < 0)) {
       add('refund', `${what(p)}: refunded on Tallyhythe on ${p.refunded} (${p.refund_reason}), but the refund is not in the ledger`)
     }
+  }
+
+  // A member who paid the same subscription more than once: booking it is not the question.
+  const extra = new Set()
+  const subs = new Map()
+  for (const p of payments.filter((x) => x.status === 'succeeded' && x.category === 'subscription')) {
+    const key = `${p.member} ${p.description}`
+    subs.set(key, [...(subs.get(key) ?? []), p])
+  }
+  for (const list of subs.values()) {
+    if (list.length < 2) continue
+    const [first, ...rest] = list
+    for (const p of rest) extra.add(p.id)
+    const booked = list.filter((p) => rowsOf(p.id).length > 0).map((p) => p.id)
+    add('double', `${first.member} (${first.name}) paid the ${first.description} ${list.length === 2 ? "twice" : `${list.length} times`}: ${list.map((p) => `${p.id} on ${p.created}`).join(' and ')}, ${pounds(first.amount_pence)} each. The ledger has ${booked.length === 0 ? 'none of them' : booked.join(', ')}. Refunding or crediting a payment is the treasurer's decision (finance rules, section 4)`)
   }
 
   for (const row of ledger.filter((r) => r.ref === '' && r.member !== '')) {
