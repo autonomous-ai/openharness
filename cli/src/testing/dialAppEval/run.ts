@@ -91,6 +91,8 @@ export async function main(argv: string[], deps: EvalDeps): Promise<number> {
 
   // Built once here for tier A's spec, which finds one of PRO_SIM_BIN and PRO_SIM_GAP set and builds nothing.
   const sim = tiers.includes('a') ? await deps.buildProSim() : null
+  // The build's own output tail, for whoever fixes it here: the report keeps the reason alone.
+  if (sim && 'reason' in sim && 'detail' in sim && typeof sim.detail === 'string') deps.log(`Pro sim build output:\n${sim.detail}`)
   // The ratchet is judged here, from every tier's results at once, so a tier's vitest failing is never the ratchet.
   const env = {
     ...Object.fromEntries(Object.entries(process.env)
@@ -112,8 +114,10 @@ export async function main(argv: string[], deps: EvalDeps): Promise<number> {
   const results = readResults(out)
   const baselinePath = deps.baseline ?? BASELINE_PATH
   const baseline = loadBaseline(baselinePath)
-  // The binary's path is left out of the report: its temp folder can name the person.
-  const proSim = sim === null ? null : 'bin' in sim ? { firmware: sim.firmware, commit: sim.commit } : sim
+  // The binary's path is left out of the report: its temp folder can name the person. So is the build's output, logged
+  // above: its reason says why.
+  const proSim = sim === null ? null : 'bin' in sim ? { firmware: sim.firmware, commit: sim.commit }
+    : { firmware: sim.firmware, commit: sim.commit, reason: sim.reason }
   const report = { ...grade(results, baseline), ...(skipped.length > 0 ? { skipped } : {}), ...(proSim ? { proSim } : {}) }
   deps.log(summary(report))
   writeReport(out, report)
@@ -132,7 +136,10 @@ export async function main(argv: string[], deps: EvalDeps): Promise<number> {
   const code = failed.length > 0 || unwritten.length > 0 || missing.length > 0 || !report.gate.passed ? 1 : 0
   if (!args.update) return code
   if (!report.gate.passed) {
-    deps.log(WRONG_SEND)
+    // Each cause the gate failed on, by its own message: a sim fault is no wrong send.
+    if (report.gate.wrongSends.length > 0) deps.log(WRONG_SEND)
+    const faults = report.gate.simFaults?.length ?? 0
+    if (faults > 0) deps.log(`no baseline written: the Pro sim faulted in ${faults} run${faults === 1 ? '' : 's'}`)
     return code
   }
   if (code !== 0) {
@@ -142,6 +149,11 @@ export async function main(argv: string[], deps: EvalDeps): Promise<number> {
   // Every Pro run is then a gap, which an update would take as the Pro's run: its baseline would be erased.
   if (sim && 'reason' in sim) {
     deps.log(`no baseline written: ${SIM_BUILD_GAP}${sim.reason}`)
+    return 1
+  }
+  // The baseline holds this checkout's firmware: one built from elsewhere would hold the Pro to that firmware's scores.
+  if (sim && sim.firmware !== 'this checkout') {
+    deps.log(`no baseline written: the Pro sim was built from ${sim.firmware}, not this checkout's firmware; unset it to update`)
     return 1
   }
   const dropped = droppedKeys(baseline, results, tiers, catalogRuns(tiers))

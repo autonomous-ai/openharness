@@ -10,8 +10,8 @@ import { CAROUSEL_TILES } from '../dialCarousel.js'
 import { flagOf, ORCA_PROGRAMS, programOf } from './argv.js'
 import { isTabLabel, sessionTab, TABS_STREAM } from './itermRecords.js'
 import { tabTitle } from './orcaListing.js'
-import { agentIdOf, EDITORS, engineOf, itermPlaceOf, orcaPaneHandle, orcaWorktreeId, PAGE, pageId, placeOf, sessionPages, SKIPPED_SCROLL,
-  THRESHOLDS, type App, type Check, type CheckResult, type Device, type LinkedApp, type Page, type Platform, type ProScreen, type Scenario,
+import { agentIdOf, DIMENSIONS_OF, EDITORS, engineOf, itermPlaceOf, orcaPaneHandle, orcaWorktreeId, PAGE, pageId, placeOf, sessionPages,
+  SKIPPED_SCROLL, THRESHOLDS, type App, type Check, type CheckResult, type Device, type LinkedApp, type Page, type Platform, type ProScreen, type Scenario,
   type Seen, type SessionDef, type SessionKey, type StepOf, type Tier, type Until, type WrongSend } from './types.js'
 
 /** A failing check's evidence stays readable in the report, however long the scenario ran. */
@@ -1077,6 +1077,8 @@ const PRO_SCREEN_CHECKS: ReadonlySet<Check['kind']> = new Set(['screen', 'text',
 export function deviceGap(check: Check, device: Device): string | undefined {
   if (device === 'pro' && check.kind === 'face') return 'the Pro has no carousel face'
   if (device === 'round' && PRO_SCREEN_CHECKS.has(check.kind)) return 'the round dial has no Pro screen'
+  // The round's tables have no P column: a P check there would be scored into none, and its points lost by no weight.
+  if (device === 'round' && !DIMENSIONS_OF.round.includes(check.dim)) return 'the round dial has no P dimension'
   return undefined
 }
 

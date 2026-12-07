@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { frontAppId, FRONT_NONE } from '../../cable/hosts/frontApp.js'
 import { observedAgentId } from '../../cable/hosts/observed.js'
 import { claudeSession, itermSession, orcaSession, vscode } from './catalog.js'
-import { APPS, DEVICES, DIMENSIONS, DIMENSIONS_OF, EDITORS, PAGE, WEIGHTS, agentIdOf, engineOf, frontName, hookHandle, itermPlaceOf,
+import { APPS, DEVICES, DIMENSIONS_OF, EDITORS, PAGE, WEIGHTS, agentIdOf, engineOf, frontName, hookHandle, itermPlaceOf,
   orcaAgentSessionId, orcaPaneHandle, orcaTerminalHandle, orcaWorktreeId, pageId, placeOf, resultKey, scenarioKey, sessionPages,
   type Platform } from './types.js'
 
@@ -143,7 +143,6 @@ it("the weights are the spec's, the Pro's P dimensions beside the D ones, and th
 it('the round is graded on the D dimensions alone; the Pro on those and P1, P2 and P3', () => {
   expect(DIMENSIONS_OF.round).toEqual(['D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8'])
   expect(DIMENSIONS_OF.pro).toEqual([...DIMENSIONS_OF.round, 'P1', 'P2', 'P3'])
-  expect(DIMENSIONS).toEqual(DIMENSIONS_OF.round)
   expect(DEVICES).toEqual(['round', 'pro'])
 })
 

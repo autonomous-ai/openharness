@@ -4,9 +4,10 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { evaluate } from './checks.js'
 import {
-  APPS, DIMENSIONS_OF, SIM_BUILD_GAP, WEIGHTS, resultKey, scenarioKey,
+  APPS, DIMENSIONS_OF, HELD_OUT_RUN, SIM_BUILD_GAP, WEIGHTS, resultKey, scenarioKey,
   type App, type AppScores, type Baseline, type CheckResult, type CoverageGap, type Device, type DeviceScores, type Dimension,
-  type Group, type Platform, type Report, type RunResults, type Scenario, type Seen, type SimFault, type Tier, type Verdict,
+  type Group, type HeldOutGap, type Platform, type Report, type RunResults, type Scenario, type Seen, type SimFault, type Tier,
+  type Verdict,
 } from './types.js'
 
 export const BASELINE_PATH = fileURLToPath(new URL('./baseline.json', import.meta.url))
@@ -102,8 +103,10 @@ function withPointsLost(main: readonly CheckResult[]): Array<CheckResult & { poi
   return main.map((r) => ({ ...r, pointsLost: 100 * (WEIGHTS[r.dim] / weight(r)) * (1 - r.score) / counts.get(of(r))! }))
 }
 
-/** The held-out gaps by reason, in its order, each with its tiers and platforms in theirs: no scenario's id. */
-function heldOutReasons(gaps: readonly CoverageGap[]): Report['heldOutGaps'] {
+/** The held-out runs left out, by reason, in its order, each with its tiers and platforms in theirs: no scenario's id. A
+ *  gap of one check leaves no run out, as in the tables' left out. */
+function heldOutReasons(heldOutGaps: readonly CoverageGap[]): HeldOutGap[] {
+  const gaps = heldOutGaps.filter((g) => g.check === undefined)
   const distinct = <T extends string>(values: T[]): T[] => [...new Set(values)].sort(byText)
   return distinct(gaps.map((g) => g.reason)).map((reason) => {
     const of = gaps.filter((g) => g.reason === reason)
@@ -126,8 +129,9 @@ function rankedGroups(failing: ReadonlyArray<CheckResult & { pointsLost: number 
   return [...groups.entries()].sort(([a, ga], [b, gb]) => gb.pointsLost - ga.pointsLost || byText(a, b)).map(([, g]) => g)
 }
 
-/** A held-out run's sim fault, with neither its scenario nor its step: whoever fixes the main set learns none of them. */
-const unnamed = (f: SimFault): SimFault => ({ ...f, scenario: 'held out', step: 'held out' })
+/** A held-out run's sim fault, with neither its scenario, its step nor its stderr, which can name either: whoever fixes
+ *  the main set learns none of them. */
+const unnamed = (f: SimFault): SimFault => ({ ...f, scenario: HELD_OUT_RUN, step: HELD_OUT_RUN, stderr: '' })
 
 export function grade(results: RunResults, baseline: Baseline | null): Report {
   const scored = scoredResults(results)
@@ -157,23 +161,30 @@ export function grade(results: RunResults, baseline: Baseline | null): Report {
 
   const after = new Map(scored.map((r) => [resultKey(r), r.score]))
   const before = baseline?.checks ?? {}
+  const runs = [...results.results, ...results.gaps]
   // A baseline entry of a subset this run did not drive is not a change.
-  const subsets = new Set([...results.results, ...results.gaps].map(subsetOf))
+  const subsets = new Set(runs.map(subsetOf))
+  // A run left out whole measured nothing, so its baseline entries are no change (as droppedKeys keeps them), and a
+  // subset with no other run is not graded at all, as the Pro's when its sim did not build.
+  const gapped = gapRuns(results.gaps)
+  const graded = new Set(runs.filter((r) => !gapped.has(runKey(r))).map(subsetOf))
+  const notGraded = [...subsets].filter((s) => !graded.has(s)).sort()
   // A key the run marks tier B timed is left out on both sides, so an old baseline's entry of one is no line either.
   const timedB = new Set(scored.filter(runnerTimed).map(resultKey))
   const keys = new Set([...after.keys(), ...Object.keys(before).filter((key) => subsets.has(subsetOfKey(key)))]
-    .filter((key) => !timedB.has(key)))
+    .filter((key) => !timedB.has(key) && !gapped.has(runOfKey(key))))
   const changed = [...keys].sort()
     .map((key) => ({ key, before: before[key] ?? null, after: after.get(key) ?? null }))
     .filter((c) => c.before !== c.after)
   const isHeldOut = heldOutKey(heldOutOf(results))
   const heldOutChanged = (device: Device): number => changed.filter((c) => isHeldOut(c.key) && deviceOfKey(c.key) === device).length
-  const ranPro = [...results.results, ...results.gaps].some((r) => deviceOf(r) === 'pro')
+  const ranPro = runs.some((r) => deviceOf(r) === 'pro')
+  const heldOutLeftOut = (device: Device): HeldOutGap[] => heldOutReasons(heldOutGaps.filter((g) => deviceOf(g) === device))
 
   return {
     schema: 1,
     ...tables('round'),
-    ...(ranPro ? { pro: { ...tables('pro'), heldOutChanged: heldOutChanged('pro') } } : {}),
+    ...(ranPro ? { pro: { ...tables('pro'), heldOutChanged: heldOutChanged('pro'), heldOutGaps: heldOutLeftOut('pro') } } : {}),
     gate: {
       passed: results.wrongSends.length === 0 && (results.simFaults ?? []).length === 0,
       wrongSends: results.wrongSends,
@@ -184,13 +195,14 @@ export function grade(results: RunResults, baseline: Baseline | null): Report {
     failing,
     groups: rankedGroups(failing),
     gaps: mainGaps,
-    heldOutGaps: heldOutReasons(heldOutGaps),
+    heldOutGaps: heldOutLeftOut('round'),
     delta: {
-      apps: Object.fromEntries([...subsetScores(results, [...subsets].sort())].map(([subset, now]) => [subset,
+      apps: Object.fromEntries([...subsetScores(results, [...graded].sort())].map(([subset, now]) => [subset,
         Object.fromEntries(APPS.map((app) => [app, { before: baseline?.apps[subset]?.[app] ?? null, after: now[app] }])) as
           Report['delta']['apps'][string]])),
       checks: changed.filter((c) => !isHeldOut(c.key)),
       heldOutChanged: heldOutChanged('round'),
+      ...(notGraded.length > 0 ? { notGraded } : {}),
     },
   }
 }
@@ -212,7 +224,8 @@ function gateFailure(results: RunResults): Verdict | null {
 
 /**
  * Why the Pro is not graded: every tier A run of it is a gap because its sim did not build on this host (no cc on
- * Windows, no IDF on a dev Mac), so the round is held alone (Review Focus 1). Undefined when the Pro ran, or had no run.
+ * Windows, no IDF on a dev Mac), so the round is held alone (docs/plans/2026-12-07-pro-app-eval-plan.md, Review Focus 1).
+ * Undefined when the Pro ran, or had no run.
  */
 function proNotBuilt(results: RunResults): string | undefined {
   const pro = <T extends Run>(rows: readonly T[]): T[] => rows.filter((r) => r.tier === 'a' && deviceOf(r) === 'pro')

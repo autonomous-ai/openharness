@@ -3,6 +3,7 @@
 // docs/plans/2026-11-22-dial-eval-orca-design.md, docs/plans/2026-11-22-dial-eval-iterm2-design.md).
 import { observedAgentId } from '../../cable/hosts/observed.js'
 import type { Nest } from '../../cable/hosts/types.js'
+import type { ProSimFirmware } from './proSim.js'
 
 export type App = 'claude' | 'chatgpt' | 'vscode' | 'cursor' | 'orca' | 'iterm'
 /** A page of the dial's Apps screen: an app's, or tmux's or herdr's, which count their agents across every terminal app
@@ -23,10 +24,11 @@ export type SessionKey = string
 export type Label = string
 
 export const DEVICES: readonly Device[] = ['round', 'pro']
-/** The round's dimensions. */
-export const DIMENSIONS: readonly Dimension[] = ['D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8']
-/** Each device's columns: no round check is a P check, so the round's scores stay exactly today's. */
-export const DIMENSIONS_OF: Readonly<Record<Device, readonly Dimension[]>> = { round: DIMENSIONS, pro: [...DIMENSIONS, 'P1', 'P2', 'P3'] }
+/** Each device's columns: no round check is a P check (deviceGap), so the round's scores stay exactly today's. */
+export const DIMENSIONS_OF: Readonly<Record<Device, readonly Dimension[]>> = {
+  round: ['D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8'],
+  pro: ['D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8', 'P1', 'P2', 'P3'],
+}
 /** The apps scored, in the order the grader and the report list them. */
 export const APPS: readonly App[] = ['claude', 'chatgpt', 'vscode', 'cursor', 'orca', 'iterm']
 export const EDITORS: readonly Editor[] = ['vscode', 'cursor']
@@ -370,6 +372,8 @@ export interface CoverageGap { tier: Tier; platform: Platform; scenario: string;
 export const SIM_BUILD_GAP = 'the Pro sim did not build: '
 /** The Pro sim died or gave no answer in time at a step: it fails the whole run, as a wrong-session send does. */
 export interface SimFault { tier: Tier; platform: Platform; scenario: string; device: 'pro'; step: string; stderr: string }
+/** The scenario and step of a held-out run's sim fault in the report, whose stderr is empty: it names nothing of the run. */
+export const HELD_OUT_RUN = 'held out'
 export interface RunResults { schema: 1; results: CheckResult[]; wrongSends: WrongSend[]; gaps: CoverageGap[]; simFaults?: SimFault[] }
 /**
  * checks: keyed by resultKey. apps: each subset's app scores, keyed `a` (tier A, every platform at once, as it runs them
@@ -393,26 +397,30 @@ export interface DeviceScores {
 export interface Report extends DeviceScores {
   schema: 1
   gate: { passed: boolean; wrongSends: WrongSend[]; simFaults?: SimFault[] }
-  pro?: DeviceScores & { heldOutChanged: number }
+  pro?: DeviceScores & { heldOutChanged: number; heldOutGaps: HeldOutGap[] }
   /** The firmware the Pro sim was built from, never its folder (a path under the home names the person); reason: why it
    *  was not built. */
-  proSim?: { firmware: 'this checkout' | 'PRO_SIM_FIRMWARE'; commit: string | null; reason?: string }
+  proSim?: { firmware: ProSimFirmware; commit: string | null; reason?: string }
   /** groups ranked, most points lost first. */
   failing: Array<CheckResult & { pointsLost: number }>; groups: Group[]
   /** The main set's: a held-out gap counts in its table's left out, and only its reason is given, in heldOutGaps. */
   gaps: CoverageGap[]
-  /** Each held-out gap's reason, with the tiers and platforms it left out and how many runs, by reason: no scenario is
-   *  named, so whoever fixes the main set learns none of them. */
-  heldOutGaps: Array<{ reason: string; tiers: Tier[]; platforms: Platform[]; runs: number }>
+  /** The round's held-out runs left out; the Pro's are in `pro`. */
+  heldOutGaps: HeldOutGap[]
   /** Each tier the eval command did not run, and why. */
   skipped?: Array<{ tier: Tier; reason: string }>
   /**
-   * apps: keyed by subset, as the baseline's, for each subset this run drove. checks: the main set's; the held-out ones
-   * that changed are only counted, so the report shows nothing of them to fix by.
+   * apps: keyed by subset, as the baseline's, for each subset this run drove and graded. checks: the main set's; the
+   * held-out ones that changed are only counted, so the report shows nothing of them to fix by. notGraded: each subset
+   * this run drove whose every run was left out whole, as the Pro's when its sim did not build.
    */
   delta: { apps: Record<string, Record<App, { before: number | null; after: number | null }>>;
-           checks: Array<{ key: string; before: number | null; after: number | null }>; heldOutChanged: number }
+           checks: Array<{ key: string; before: number | null; after: number | null }>; heldOutChanged: number
+           notGraded?: string[] }
 }
+/** The held-out runs left out for one reason, with their tiers and platforms and how many: no scenario is named, so
+ *  whoever fixes the main set learns none of them. */
+export interface HeldOutGap { reason: string; tiers: Tier[]; platforms: Platform[]; runs: number }
 export interface Verdict { ok: boolean; message: string }
 export interface EvalDriver {
   readonly tier: Tier

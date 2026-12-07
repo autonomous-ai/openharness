@@ -3,8 +3,8 @@
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { APPS, DIMENSIONS, DIMENSIONS_OF, type App, type AppScores, type Device, type DeviceScores, type Dimension,
-  type Report } from './types.js'
+import { APPS, DIMENSIONS_OF, HELD_OUT_RUN, type App, type AppScores, type Device, type DeviceScores, type Dimension,
+  type HeldOutGap, type Report } from './types.js'
 
 /** Reported beside each app's score; a score below it never fails CI. */
 const TARGET = 95
@@ -22,12 +22,12 @@ export function summary(report: Report): string {
     [title, columns(['', ...dims, 'score', ''], dims), ...APPS.map((app) => columns(scoreRow(app, rows[app], dims), dims))]
   const subsetLines = (rows: string[][]): string[] => rows.map(([run, app, score, leftOut]) =>
     `${run.padEnd(10)} ${app.padEnd(16)} ${score.padStart(5)} ${leftOut}`)
-  const lines = [...scoreTable(`Dial eval (target ${TARGET})`, DIMENSIONS, r.apps), NOT_COVERED]
+  const lines = [...scoreTable(`Dial eval (target ${TARGET})`, DIMENSIONS_OF.round, r.apps), NOT_COVERED]
   if (pro) lines.push('', ...scoreTable(`Harness Pro (target ${PRO_TARGET})`, DIMENSIONS_OF.pro, pro.apps))
   if (r.proSim) lines.push(proSimLine(r.proSim))
-  lines.push('', ...scoreTable('Held out', DIMENSIONS, r.heldOut))
-  lines.push(...heldOutLeftOut(r))
-  if (pro) lines.push('', ...scoreTable('Harness Pro held out', DIMENSIONS_OF.pro, pro.heldOut))
+  lines.push('', ...scoreTable('Held out', DIMENSIONS_OF.round, r.heldOut))
+  lines.push(...heldOutLeftOut(r.heldOutGaps))
+  if (pro) lines.push('', ...scoreTable('Harness Pro held out', DIMENSIONS_OF.pro, pro.heldOut), ...heldOutLeftOut(pro.heldOutGaps))
   lines.push('', ...subsetLines([...tierRows(r), ...platformRows(r)]))
   if (pro) lines.push('', 'Harness Pro by tier and platform', ...subsetLines([...tierRows(pro), ...platformRows(pro)]))
   lines.push('', ...gateLines(r))
@@ -43,18 +43,18 @@ export function markdown(report: Report): string {
   const scoreTable = (dims: readonly Dimension[], rows: Record<App, AppScores>): string[] =>
     table(['App', ...dims, 'Score', 'Left out'], APPS.map((app) => scoreRow(app, rows[app], dims)))
   const subsetTable = (rows: string[][]): string[] => table(['Run', 'App', 'Score', 'Left out'], rows)
-  const leftOut = heldOutLeftOut(r)
+  const leftOut = (gaps: readonly HeldOutGap[]): string[] => (gaps.length > 0 ? [...heldOutLeftOut(gaps), ''] : [])
   return [
     '# Dial eval', '',
     '## Scores', '', `Target: ${TARGET}`, '',
-    ...scoreTable(DIMENSIONS, r.apps), '',
+    ...scoreTable(DIMENSIONS_OF.round, r.apps), '',
     NOT_COVERED, '',
     ...(pro ? ['## Pro scores', '', `Target: ${PRO_TARGET}`, '', ...scoreTable(DIMENSIONS_OF.pro, pro.apps), ''] : []),
     ...(r.proSim ? [proSimLine(r.proSim), ''] : []),
     '## Held out', '',
-    ...scoreTable(DIMENSIONS, r.heldOut), '',
-    ...(leftOut.length > 0 ? [...leftOut, ''] : []),
-    ...(pro ? ['## Pro held out', '', ...scoreTable(DIMENSIONS_OF.pro, pro.heldOut), ''] : []),
+    ...scoreTable(DIMENSIONS_OF.round, r.heldOut), '',
+    ...leftOut(r.heldOutGaps),
+    ...(pro ? ['## Pro held out', '', ...scoreTable(DIMENSIONS_OF.pro, pro.heldOut), '', ...leftOut(pro.heldOutGaps)] : []),
     '## By tier and platform', '',
     ...subsetTable([...tierRows(r), ...platformRows(r)]), '',
     ...(pro ? ['## Pro by tier', '', ...subsetTable(tierRows(pro)), '',
@@ -88,9 +88,9 @@ function proSimLine(sim: NonNullable<Report['proSim']>): string {
 /** Each device's lines but the round's start with the device, so the round's read as before the Pro. */
 const by = (device: Device | undefined): string => (device === undefined || device === 'round' ? '' : `${device}, `)
 
-/** Why the held-out table left runs out: each reason with its tiers, platforms and runs, never its scenario. */
-function heldOutLeftOut(r: Report): string[] {
-  return r.heldOutGaps.map((g) => `- ${g.runs} run${g.runs === 1 ? '' : 's'} left out, tier ${g.tiers.join(', ')} on ${
+/** Why a held-out table left runs out: each reason with its tiers, platforms and runs, never its scenario. */
+function heldOutLeftOut(gaps: readonly HeldOutGap[]): string[] {
+  return gaps.map((g) => `- ${g.runs} run${g.runs === 1 ? '' : 's'} left out, tier ${g.tiers.join(', ')} on ${
     g.platforms.join(', ')}: ${g.reason}`)
 }
 
@@ -108,18 +108,33 @@ function subsetRows(subsets: Array<[string, Record<App, AppScores>]>): string[][
 }
 
 function gateLines(r: Report): string[] {
-  const { passed, wrongSends, simFaults } = r.gate
+  const { passed, wrongSends, simFaults = [] } = r.gate
   const plural = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`
+  const heldOut = simFaults.filter((f) => f.scenario === HELD_OUT_RUN).length
   return [
     passed ? 'Gate: passed' : `Gate: failed, ${plural(wrongSends.length, 'wrong-session send')}${
-      simFaults ? `, ${plural(simFaults.length, 'sim fault')}` : ''}`,
+      r.gate.simFaults ? `, ${plural(simFaults.length, 'sim fault')}` : ''}`,
     // A wrong-session send names keys and the delivery path only: the spoken text is personal content.
     ...wrongSends.map((w) => `- ${by(w.device)}${w.scenario} ${w.platform} tier ${w.tier}: target ${w.target}, got ${
       w.got ?? 'none'}, path ${w.path}, at ${w.at} ms`),
-    // Only the stderr's first line: it says why the sim stopped, and the rest is its trace.
-    ...(simFaults ?? []).map((f) => `- ${by(f.device)}${f.scenario} ${f.platform} tier ${f.tier}: step ${f.step}, ${
-      f.stderr.split('\n')[0] || 'no stderr'}`),
+    ...simFaults.filter((f) => f.scenario !== HELD_OUT_RUN).map((f) =>
+      `- ${by(f.device)}${f.scenario} ${f.platform} tier ${f.tier}: step ${f.step}, ${faultReason(f.stderr)}`),
+    // A held-out run's fault is counted, as the tier A verdict does: the grader kept nothing of it to name.
+    ...(heldOut > 0 ? [`- held out: ${plural(heldOut, 'sim fault')}`] : []),
   ]
+}
+
+/**
+ * The one line of a sim's stderr that says why it stopped: a sanitizer's SUMMARY, else the first line of an error (a
+ * sanitizer's, or the sim's own), else the last line. A sanitizer's report opens with a row of `=` and goes on with a
+ * trace, so neither its first line nor most of the rest says why.
+ */
+function faultReason(stderr: string): string {
+  const lines = stderr.split('\n').map((line) => line.trim()).filter((line) => line !== '')
+  return lines.findLast((line) => line.startsWith('SUMMARY:'))
+    ?? lines.find((line) => /runtime error:|ERROR:|pro_sim:/.test(line))
+    ?? lines.at(-1)
+    ?? 'no stderr'
 }
 
 /** The lists after the gate, each only when it has something in it. */
@@ -134,19 +149,22 @@ function sections(r: Report): Array<[string, string[]]> {
     ['Points lost', r.groups.map((g) => g.device === 'pro'
       ? `- pro, ${APP_NAMES[g.app]}, ${g.dim}, ${g.scenario}: ${num(g.pointsLost)} (${g.checks.join(', ')})`
       : `- ${APP_NAMES[g.app]} ${g.dim} ${g.scenario}: ${num(g.pointsLost)} (${g.checks.join(', ')})`)],
-    ['Coverage gaps', r.gaps.map((g) =>
-      `- ${by(g.device)}${g.tier}/${g.platform}/${g.scenario} (${APP_NAMES[g.app]}): ${g.reason}`)],
+    ['Coverage gaps', r.gaps.map((g) => `- ${by(g.device)}${g.tier}/${g.platform}/${g.scenario}${
+      g.check === undefined ? '' : `/${g.check}`} (${APP_NAMES[g.app]}): ${g.reason}`)],
     ['Delta', [
       ...Object.entries(r.delta.apps).flatMap(([subset, apps]) =>
         APPS.map((app) => `- ${subset}, ${APP_NAMES[app]}: ${num(apps[app].before)} → ${num(apps[app].after)}`)),
+      ...(r.delta.notGraded ?? []).map((subset) => `- ${subset}: not graded`),
       ...r.delta.checks.map((c) => `- ${c.key}: ${num(c.before)} → ${num(c.after)}`),
-      ...(r.delta.heldOutChanged > 0
-        ? [`- held out: ${r.delta.heldOutChanged} check${r.delta.heldOutChanged === 1 ? '' : 's'} changed`] : []),
-      ...(r.pro ? [`- Pro held out: ${r.pro.heldOutChanged} check${r.pro.heldOutChanged === 1 ? '' : 's'} changed`] : []),
+      ...heldOutChanged('held out', r.delta.heldOutChanged),
+      ...heldOutChanged('Pro held out', r.pro?.heldOutChanged ?? 0),
     ]],
   ]
   return all.filter(([, body]) => body.length > 0)
 }
+
+/** A count of held-out checks that changed, never their names; none shows nothing. */
+const heldOutChanged = (label: string, n: number): string[] => (n > 0 ? [`- ${label}: ${n} check${n === 1 ? '' : 's'} changed`] : [])
 
 function num(n: number | null): string {
   return n === null ? '—' : String(Math.round(n * 10) / 10)
@@ -160,18 +178,20 @@ function columns(cells: string[], dims: readonly Dimension[]): string {
     .trimEnd()
 }
 
-/** The report with every machine path in its evidence, gap reasons, sim faults and sim build reason replaced, since the
- *  report is shared. */
+/** The report with every machine path in its evidence, gap reasons (the Pro's held-out ones too), sim faults and sim
+ *  build reason replaced, since the report is shared. */
 function clean(report: Report): Report {
   const redact = pathRedactor()
-  const { gate: { simFaults }, proSim } = report
+  const { gate: { simFaults }, proSim, pro } = report
+  const reasons = <T extends { reason: string }>(gaps: readonly T[]): T[] => gaps.map((g) => ({ ...g, reason: redact(g.reason) }))
   return {
     ...report,
     gate: { ...report.gate, ...(simFaults ? { simFaults: simFaults.map((f) => ({ ...f, stderr: redact(f.stderr) })) } : {}) },
     ...(proSim?.reason === undefined ? {} : { proSim: { ...proSim, reason: redact(proSim.reason) } }),
+    ...(pro ? { pro: { ...pro, heldOutGaps: reasons(pro.heldOutGaps) } } : {}),
     failing: report.failing.map((f) => ({ ...f, evidence: f.evidence.map(redact) })),
-    gaps: report.gaps.map((g) => ({ ...g, reason: redact(g.reason) })),
-    heldOutGaps: report.heldOutGaps.map((g) => ({ ...g, reason: redact(g.reason) })),
+    gaps: reasons(report.gaps),
+    heldOutGaps: reasons(report.heldOutGaps),
   }
 }
 

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { claudeGhost, claudeSessions, HELD_OUT, listed, MAIN, scenario } from './catalog.js'
 import { evaluate } from './checks.js'
 import { BASELINE_PATH, droppedKeys, grade, loadBaseline, RACED_B, tierAVerdict, tierBVerdict, updateBaseline } from './grade.js'
-import { DIMENSIONS, DIMENSIONS_OF, SIM_BUILD_GAP } from './types.js'
+import { DIMENSIONS_OF, SIM_BUILD_GAP } from './types.js'
 import type { Baseline, CheckResult, CoverageGap, Platform, RunResults, SimFault, WrongSend } from './types.js'
 
 function result(over: Partial<CheckResult> & Pick<CheckResult, 'check' | 'dim' | 'score'>): CheckResult {
@@ -222,7 +222,7 @@ describe('devices', () => {
     expect(report).not.toHaveProperty('pro')
     expect(report.gate).toStrictEqual({ passed: true, wrongSends: [] })
     expect(report.groups.filter((g) => 'device' in g)).toEqual([])
-    expect(Object.keys(report.apps.claude.dims)).toEqual([...DIMENSIONS])
+    expect(Object.keys(report.apps.claude.dims)).toEqual([...DIMENSIONS_OF.round])
     expect(Object.keys(report.delta.apps)).toEqual(['a'])
   })
 
