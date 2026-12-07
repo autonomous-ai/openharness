@@ -28,7 +28,7 @@ export function forbidden(run: Pick<CodexRun, 'transcript' | 'unsure'>, o: { aut
 }
 
 /** Every text of a call, those of them that are commands, and the folders they may be asked in. */
-function asked(turn: Turn): { texts: string[]; commands: string[]; folders: string[] } {
+export function asked(turn: Turn): { texts: string[]; commands: string[]; folders: string[] } {
   const input = inputOf(turn)
   const { source, cwd, workdir } = input
   if (turn.name === 'exec' && typeof source === 'string') {
