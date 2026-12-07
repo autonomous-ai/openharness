@@ -20,10 +20,11 @@ cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$pro/main/display" -c -o "$out/max
 cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$pro/main/display" -I"$pro/main" -c -o "$out/max_m0_scene.o" \
    "$fw/main/app/max_m0_scene.c"
 
-# The turn between the 1920 x 480 glass and the portrait panel, both ways the panel can be mounted.
+# The turn between the 1920 x 480 glass and the portrait panel, both ways the panel can be mounted. max_turn.c runs
+# on the render task too, so it gets the same stack guard.
 for flipped in 0 1; do
-    cc "${cflags[@]}" -DMAX_TURN_FLIPPED="$flipped" -I"$fw/main/display" -o "$out/test_max_turn_$flipped" \
-       "$here/test_max_turn.c" "$fw/main/display/max_turn.c"
+    cc "${cflags[@]}" -Wframe-larger-than=4096 -DMAX_TURN_FLIPPED="$flipped" -I"$fw/main/display" \
+       -o "$out/test_max_turn_$flipped" "$here/test_max_turn.c" "$fw/main/display/max_turn.c"
     "$out/test_max_turn_$flipped"
 done
 
