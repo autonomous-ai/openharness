@@ -108,7 +108,9 @@ max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms
 
 void max_talk_result(max_talk_t *t, bool voice_was_open, bool ok, const char *text, uint32_t now_ms)
 {
-    if (!voice_was_open) return;   // nobody waits for it: the close, the 65 s notice or the link already ended it
+    // Nobody waits for it: the close, the 65 s notice or the link already ended it (Talk idle: also when the close ran
+    // between the cable task's pro_voice_open() and this).
+    if (!voice_was_open || t->phase == MAX_TALK_IDLE) return;
     t->phase = MAX_TALK_IDLE;      // begin_pending stays: a begin in flight clears its own
     if (ok) return;                // the turn that starts turns the page to Working
     show(t, text && text[0] ? text : "Voice failed", now_ms);
