@@ -107,7 +107,7 @@ it('counts the dial outside the team and the team apart, a dial clip and a rest 
   }
   const plugin = (sections: typeof section.outsideTeam) => sections.find(s => s.name === 'Codex plugin (computer-days)')?.rows
     .map(r => [r.name, r.computers.day])
-  const states = ['on trusted', 'too old', 'own marketplace', 'update waiting', 'not trusted', 'absent', 'failed']
+  const states = ['on trusted', 'too old', 'no codex', 'own marketplace', 'update waiting', 'not trusted', 'absent', 'failed']
   expect(plugin(section.outsideTeam)).toEqual([['codex: skill installed (computer-days)', 5], ...states.map(s => [s, 5])])
   expect(plugin(section.team)).toEqual([['codex: skill installed (computer-days)', '<5'], ...states.map(s => [s, '<5'])])
   const waiting = (sections: typeof section.outsideTeam, name: string) => sections.find(s => s.name === 'Waiting cards')?.rows

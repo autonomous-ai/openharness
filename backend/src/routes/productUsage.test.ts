@@ -507,12 +507,12 @@ it('takes the stops heard', async () => {
 // docs/plans/2026-12-07-codex-plugin-daemon-design.md, (ii) and (iii): written out from it, not from the contract's lists.
 it('takes the Codex plugin\'s states and why an ask got no nudge', async () => {
   const counters = Object.fromEntries([
-    ...['on_trusted', 'too_old', 'own_marketplace', 'update_waiting', 'not_trusted', 'absent', 'failed']
+    ...['on_trusted', 'too_old', 'no_codex', 'own_marketplace', 'update_waiting', 'not_trusted', 'absent', 'failed']
       .map((s) => `dial_codex_plugin_${s}_installation_days`),
     ...['claude', 'codex'].flatMap((e) => ['no_dial', 'rang', 'present', 'clarify', 'cooldown']
       .map((w) => `dial_stop_${e}_no_nudge_${w}`)),
   ].map((name) => [name, 1]))
-  expect(Object.keys(counters)).toHaveLength(17)
+  expect(Object.keys(counters)).toHaveLength(18)
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
 })

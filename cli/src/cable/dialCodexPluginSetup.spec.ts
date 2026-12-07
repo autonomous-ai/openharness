@@ -2142,7 +2142,7 @@ describe('createDialCodexPluginSetup', () => {
     ['no codex', (r) => {
       r.state.found = false
       return r.told()
-    }, ['failed']],
+    }, ['no_codex']],
     ['a full record', (r) => {
       r.state.recorded = Object.fromEntries(Array.from({ length: MAX_HOMES }, () => [codexHome(), VERSION]))
       return r.told()
@@ -2222,7 +2222,7 @@ describe('createDialCodexPluginSetup', () => {
   })
 
   it.each<[string, (r: ReturnType<typeof rig>) => void, DialCodexPluginState]>([
-    ['no codex', (r) => { r.state.found = false }, 'failed'],
+    ['no codex', (r) => { r.state.found = false }, 'no_codex'],
     ['a codex too old', (r) => { for (const home of r.state.homes) r.options.set(home, { version: '0.171.9' }) }, 'too_old'],
   ])('homes skipped after a stop tell that stop\'s state: %s', async (_name, stop, state) => {
     const r = rig()

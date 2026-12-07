@@ -133,12 +133,12 @@ describe('the dial usage vocabulary', () => {
   })
 
   // docs/plans/2026-12-07-codex-plugin-daemon-design.md, (ii): read against dial_skill_codex_installation_days.
-  it('names the Codex plugin\'s states: seven computer flags', () => {
-    const seven = ['on_trusted', 'too_old', 'own_marketplace', 'update_waiting', 'not_trusted', 'absent', 'failed']
+  it('names the Codex plugin\'s states: eight computer flags', () => {
+    const eight = ['on_trusted', 'too_old', 'no_codex', 'own_marketplace', 'update_waiting', 'not_trusted', 'absent', 'failed']
       .map((s) => `dial_codex_plugin_${s}_installation_days`)
-    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_codex_plugin_/.test(m)).sort()).toEqual([...seven].sort())
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_codex_plugin_/.test(m)).sort()).toEqual([...eight].sort())
     const usage = new Set<string>(DIAL_USAGE_METRICS), flags = new Set<string>(DIAL_FLAG_METRICS)
-    for (const name of seven) {
+    for (const name of eight) {
       expect(usage.has(name), name).toBe(true)
       expect(flags.has(name), name).toBe(true)
     }

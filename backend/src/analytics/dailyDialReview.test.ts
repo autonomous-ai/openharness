@@ -417,10 +417,10 @@ describe('dailyDialReview', () => {
   })
 
   it('names each Codex plugin state', () => {
-    const states = ['on_trusted', 'too_old', 'own_marketplace', 'update_waiting', 'not_trusted', 'absent', 'failed']
+    const states = ['on_trusted', 'too_old', 'no_codex', 'own_marketplace', 'update_waiting', 'not_trusted', 'absent', 'failed']
     const review = dailyDialReview(states.map(s => row(1, `dial_codex_plugin_${s}_installation_days`, 6)), [], now)
     expect(review.outsideTeam.find(s => s.name === PLUGIN)?.rows.map(r => r.name))
-      .toEqual(['on trusted', 'too old', 'own marketplace', 'update waiting', 'not trusted', 'absent', 'failed'])
+      .toEqual(['on trusted', 'too old', 'no codex', 'own marketplace', 'update waiting', 'not trusted', 'absent', 'failed'])
   })
 
   it('shows no Codex plugin rows with no state flag', () => {
