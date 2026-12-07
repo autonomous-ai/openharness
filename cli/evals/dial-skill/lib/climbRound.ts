@@ -10,7 +10,7 @@ import { type ClimbRecord, readState, type Round, writeClimb } from './climbFlow
 import { handoffOf } from './climbHandoff.js'
 import { keepOf, screenTop, valStats, winnerOf } from './climbKeep.js'
 import { DAY_CAPS, reserve, settle, type Units, usedOn } from './climbLedger.js'
-import { chunkOf, type CodexPassFlags, execCapOf, exitAction, type Pass, secondsPerCaseRep, unitsOf } from './climbPlan.js'
+import { chunkOf, type CodexPassFlags, execCapOf, exitAction, type Pass, unitsOf } from './climbPlan.js'
 import { candidateFault, type Proposal } from './climbPropose.js'
 import { caseMeans, execsIn, judgeCalls, meanLatency, pendingOf, type Row, rowsOf, spentIn } from './climbRows.js'
 import { scrubFlow, supersedeFlow } from './flow-rows.js'
@@ -219,7 +219,7 @@ async function passes(ctx: Ctx, variant: string, split: 'train' | 'val'): Promis
     // A chunk ends by the next 07:00, where the window ends too when it is the night's: a pass booked on one day spends
     // none of the next day's units.
     const secondsLeft = (nextDayStart(now).getTime() - now.getTime()) / 1000
-    const chunk = chunkOf(pending, { engine, needIds, left, secondsLeft, secondsPerCaseRep: secondsPerCaseRep(meanLatency(dir), engine) })
+    const chunk = chunkOf(pending, { engine, needIds, left, secondsLeft, latency: meanLatency(dir) })
     if (!chunk) {
       const first = unitsOf(engine, needIds, pending.slice(0, 1))
       const short = first.claude > left.claude || first.codex > left.codex
