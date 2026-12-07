@@ -50,6 +50,14 @@ export const DIAL_WAITING_CLARIFIED = ['claude'] as const
 export const DIAL_WAITING_TIMES = ['under_30s', '30s_to_2m', '2m_to_10m', '10m_to_1h', 'over_1h'] as const
 /** Counted by older CLIs alone: the backend's report route takes them; this CLI sends none, no review reads one. */
 export const DIAL_RETIRED_METRICS = ['dial_notice_answered_10m', 'dial_notice_present_answered_10m'] as const
+/** What a setup pass left a served Codex home's plugin in (docs/plans/2026-12-07-codex-plugin-daemon-design.md). */
+export const DIAL_CODEX_PLUGIN_STATES = ['on_trusted', 'too_old', 'own_marketplace', 'update_waiting', 'not_trusted',
+  'absent', 'failed'] as const
+/** Why an ask the devices answered no got no nudge: the first that held, in the answer's own order (services/devices.ts
+ *  nudged). */
+export const DIAL_NO_NUDGE_REASONS = ['no_dial', 'rang', 'present', 'clarify', 'cooldown'] as const
+export type DialCodexPluginState = typeof DIAL_CODEX_PLUGIN_STATES[number]
+export type DialNoNudge = typeof DIAL_NO_NUDGE_REASONS[number]
 
 export const DIAL_USAGE_FILE = 'dial-usage.json'
 export const DIAL_USAGE_FILE_VERSION = 1
@@ -119,6 +127,10 @@ export const DIAL_DEVICE_METRICS = [
   // those that end on a question, and those of them whose agent rang in that turn.
   ...DIAL_SKILL_ENGINES.flatMap(e => [`dial_stop_${e}_installation_days`, `dial_stop_${e}`, `dial_stop_${e}_ask`,
     `dial_stop_${e}_ask_rang`] as const),
+  // Why an ask got no nudge (docs/plans/2026-12-07-codex-plugin-daemon-design.md): with dial_nudge_<e>, dial_stop_<e>_ask.
+  ...DIAL_SKILL_ENGINES.flatMap(e => DIAL_NO_NUDGE_REASONS.map(w => `dial_stop_${e}_no_nudge_${w}` as const)),
+  // The state a setup pass left a served Codex home's plugin in (docs/plans/2026-12-07-codex-plugin-daemon-design.md).
+  ...DIAL_CODEX_PLUGIN_STATES.map(s => `dial_codex_plugin_${s}_installation_days` as const),
 ] as const
 
 /** In the file only, never sent: the gateway turns them into the used-day and unused-day waits as a day closes. */
