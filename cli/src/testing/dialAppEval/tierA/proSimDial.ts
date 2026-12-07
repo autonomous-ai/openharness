@@ -228,6 +228,10 @@ export class ProSimDial implements TierADial {
     this.losses.lose(t, count)
   }
 
+  unlost(): string[] {
+    return this.losses.unlost()
+  }
+
   /** The cable pulled: the host goes, then the port closes under the daemon, and discovery finds no Pro. */
   async unplug(): Promise<void> {
     this.plugged = false

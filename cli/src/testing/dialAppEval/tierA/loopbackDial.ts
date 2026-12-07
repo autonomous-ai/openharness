@@ -135,6 +135,10 @@ export class LoopbackDial implements TierADial {
     this.losses.lose(t, count)
   }
 
+  unlost(): string[] {
+    return this.losses.unlost()
+  }
+
   /** The cable pulled: the dial, powered by it, goes dark and forgets its tiles, its page and a pick not landed yet; the
    *  port closes under the daemon, and discovery finds no dial. */
   unplug(): void {

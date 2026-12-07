@@ -160,6 +160,10 @@ export class TierADriver implements EvalDriver {
       vi.unstubAllEnvs()
       world?.remove()
     }
+    // A loss that never happened tested nothing: the checks after it passed on a link that lost no frame, as when the
+    // daemon stops sending the frame the step names.
+    const unlost = world?.dial.unlost() ?? []
+    if (unlost.length > 0) throw new Error(unlost.map((t) => `a lose step's ${t} frame never came`).join('; '))
   }
 
   /**

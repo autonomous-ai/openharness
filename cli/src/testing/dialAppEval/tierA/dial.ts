@@ -27,6 +27,8 @@ export interface TierADial {
   home(): void | Promise<void>
   /** The next `count` frames of kind `t` the daemon writes never reach the dial, nor `frames`: it never heard them. */
   lose(t: string, count: number): void
+  /** The kinds a `lose` step named whose frames have not all come yet. */
+  unlost(): string[]
   unplug(): void | Promise<void>
   replug(): void | Promise<void>
   close(): Promise<void>
@@ -48,5 +50,9 @@ export class LostFrames {
     if (left === 0) return false
     this.left.set(message.t as string, left - 1)
     return true
+  }
+
+  unlost(): string[] {
+    return [...this.left].filter(([, left]) => left > 0).map(([t]) => t)
   }
 }
