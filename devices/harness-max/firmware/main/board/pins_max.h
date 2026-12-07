@@ -1,7 +1,8 @@
 // Pin map of the Harness Max bring-up board: a Waveshare ESP32-P4-NANO-WIFI6-DB (ESP32-P4 v3.2, 16 MB flash, a Wi-Fi
 // coprocessor over SDIO on GPIO14-19) with the Waveshare 8.8-DSI-TOUCH-A panel.
 //
-// bench-confirmed: none yet.
+// bench-confirmed (bench 1, 2026-12-07): the GPIO54 hold line reads back low (current not measured); touch at 0x5D;
+// the panel up through the display MCU at 0x45; I2C on GPIO7/8.
 // The numbers come from Waveshare's BSP (`waveshare/esp32_p4_platform` 2.0.1, `waveshare/esp_lcd_ota7290b` 2.0.0) and
 // the board's pages. GPIO54 is the coprocessor's C5_CHIP_PU on Waveshare's ESP32-P4-NANO-WIFI6-DB page, not measured.
 // Where the bench disagrees, the bench wins: change them here and say so in this comment, as pins_pro.h does for the

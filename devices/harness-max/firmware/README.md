@@ -71,17 +71,20 @@ together by 180 degrees.
 
 ## Bench
 
-The PM's bench on Diego's board fills these in.
+Bench 1, 2026-12-07, on Diego's board: image d88993a5b0, built by the PM with ESP-IDF 5.5.4 as 0.0.99-dev, flashed
+over the CH343. `dependencies.lock` comes from this build.
 
-- PSRAM size, mode and speed: not measured yet.
-- Touch address (0x14 or 0x5D): not measured yet.
-- Panel up through the display MCU at 0x45: not measured yet.
-- Orientation (`MAX_TURN_FLIPPED`): not measured yet.
-- Coprocessor, C5 or C6 (module marking): not measured yet.
-- GPIO54 hold (log line; current with and without, if metered): not measured yet.
-- App size and % of `ota_0`: not measured yet.
-- First full frame's `frame_max_us`: not measured yet.
+- Build: 0 warnings. `harness_max.bin` 0x76690 (94% of `ota_0` free); bootloader 0x54d0.
+- Chip: rev v3.2; flash 16 MB.
+- PSRAM: 32 MB, hex (AP 256 Mbit), 200 MHz; memory test OK.
+- Boot: no E or W lines, no panic, no reset in 35 s.
+- Coprocessor: `coprocessor held in reset (GPIO54 low)`. Current not measured yet. C5 or C6 (module marking): not
+  checked yet.
+- Glass: `1920x480 glass up (panel 480x1920, turned by the PPA)` 2626 ms after boot, so the panel comes up through the
+  display MCU at 0x45. Right way up (Diego looked): `MAX_TURN_FLIPPED` stays 0.
+- Screen: Diego saw the H tile and "Not connected".
+- Touch: the GT9271 answers at 0x5D, not 0x14. Taps land under the finger (Diego).
+- Backlight: `backlight 20`, `128`, `255` logged 1 s apart. Not yet checked by eye.
+- First heartbeat: `raster_max_us=10946 frame_max_us=18695`, one full Not connected frame, under 33 ms. Heap 447 KB
+  (low 430), PSRAM 29794 KB free.
 - Heap and PSRAM lows after 10 minutes: not measured yet.
-- `dependencies.lock`: not committed yet. The PM's first bench build writes it and it is committed with these answers.
-  Until then `main/idf_component.yml` pins `waveshare/esp_lcd_ota7290b` 2.0.0 and `espressif/esp_lcd_touch_gt911` 1.2.1
-  exactly.
