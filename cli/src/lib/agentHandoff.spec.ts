@@ -956,9 +956,16 @@ describe('prepareAgentHandoff: refusals and limits', () => {
       mkdirSync(cwd)
       return session({ agentId, sessionId: `s-${agentId}`, engine: 'opencode', transcriptPath: null, cwd })
     })
-    const d = depsFor(sessions, { readHistory: () => async () => { await gate; return events } })
+    // A change holds its agent's place once it reads its history. The folder checks before that are stats on the pool,
+    // which come back in no set order: a third call's check of a1 that came back before the first's took a1's place, the
+    // first was BUSY, and the third waited on the gate past its deadline (CI, 2026-12-07). The two go in flight first.
+    let reading = 0
+    let bothReading!: () => void
+    const twoInFlight = new Promise<void>((resolve) => { bothReading = resolve })
+    const d = depsFor(sessions, { readHistory: () => async () => { if (++reading === 2) bothReading(); await gate; return events } })
     const first = prepareAgentHandoff(d, request(cid(1), 'a1'))
     const second = prepareAgentHandoff(d, request(cid(2), 'a2'))
+    await twoInFlight
     await expect(prepareAgentHandoff(d, request(cid(3), 'a1'))).rejects.toMatchObject({ name: 'HandoffError', code: 'BUSY' })
     await expect(prepareAgentHandoff(d, request(cid(4), 'a3'))).rejects.toMatchObject({ name: 'HandoffError', code: 'BUSY' })
     release()

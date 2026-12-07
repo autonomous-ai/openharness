@@ -1252,6 +1252,27 @@ describe('cable session', () => {
       }
     })
 
+    // The image is read, or fetched, before it is offered. A session stopped or a port closed meanwhile offered it anyway,
+    // to no dial: it held the transfer and its 30 s stall timer, and wrote its log lines after the stop, into a folder a
+    // spec was removing (devices.spec.ts, ENOTEMPTY on CI, 2026-12-05).
+    it.each(['stopped', 'unplugged'] as const)('offers nothing, and holds no transfer, when the dial is %s while its image is read', async (how) => {
+      let land: ((found: { version: string; image: Buffer; sha256: string }) => void) | undefined
+      const lines: string[] = []
+      const { session, port } = await connect(makeHost({
+        firmwareFor: () => new Promise((resolve) => { land = resolve }), log: (line) => lines.push(line),
+      }))
+      port.say(hi)
+      await vi.waitFor(() => expect(land).toBeDefined())
+      if (how === 'stopped') await session.stop()
+      else await port.close('unplugged')
+      land!({ version: '9.9.9', image, sha256: 'x'.repeat(64) })
+      await settle()
+      expect(lines.filter((line) => line.includes('firmware 9.9.9'))).toEqual([])
+      expect(offers(port)).toBe(0)
+      expect((session as unknown as { transfer: unknown }).transfer).toBeNull()
+      await session.stop()
+    })
+
     it('logs "no image channel" once per device, not on every hello', async () => {
       const lines: string[] = []
       const { session, port } = await connect(makeHost({ firmwareFor: async () => null, log: (l: string) => lines.push(l) }))
