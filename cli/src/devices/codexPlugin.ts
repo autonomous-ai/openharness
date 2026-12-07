@@ -218,8 +218,8 @@ export function codexVersionBucket(answer: ClaudeAnswer | null): DialCodexVersio
   return versionAtLeast(said, AFTER_NEWEST) ? 'newer' : 'known'
 }
 
-/** The bucket of [run]'s Codex, from askVersion's kept answer: one `--version` a binary while it is unchanged; [run]
- *  null, no Codex found, is unknown. undefined: the ask was not started, as another command had Codex's turn or it could
+/** The bucket of [run]'s Codex, from askVersion's answer, kept as keptFor says: a failed or hung one only 15 s, so a
+ *  caller asking at each pass holds its own hour after one; [run] null, no Codex found, is unknown. undefined: the ask was not started, as another command had Codex's turn or it could
  *  not be recorded, which says nothing of Codex. */
 export async function codexVersionNow(run: CodexRun | null): Promise<DialCodexVersion | undefined> {
   if (!run) return codexVersionBucket(null)
