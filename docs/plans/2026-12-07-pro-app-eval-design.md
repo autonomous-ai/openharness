@@ -366,6 +366,16 @@ shows. The front app goes to Orca (A leaves the ring), then back to the Claude a
 - `recap` is its last answer;
 - `text` hides "z z z".
 
+### PR7: a Harness agent keeps Done after the library comes again
+
+From the Harness Max's review (PM, 2026-12-07). D4, both devices, scored under the Claude app. Tier A's core lists a
+Harness agent, h1 (`harness: true` sessions), and the `harness.turn` step hands the devices the core's cards for its
+turn. h1 ends a turn with a last answer; past the daemon's next tick, which sends the Pro's library with h1 `idle`:
+- `ended`: Done as the turn ends;
+- `done`: still Done at the look. The round passes (it is never sent the library); the Pro fails on purpose, since its
+  model takes the library's `idle` over Done. Its room is unchanged (an idle agent with a recap opens on it), and the
+  fix is the daemon's: the library's row should take HarnessSource's done.
+
 ## Run, cost and where
 
 - **Tier A.** Every public scenario, plus held-out ones by iteration, on both devices:
