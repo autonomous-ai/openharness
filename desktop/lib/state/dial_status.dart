@@ -207,6 +207,12 @@ class DialStatus {
   /// build says `hw: harness-pro` without a board.
   bool get isPro => board == 'pro' || hw == 'harness-pro';
 
+  /// Harness Max: the Pro's chip and firmware on an 8.8" bar.
+  bool get isMax => board == 'max';
+
+  /// The ESP32-P4 boards: none has the round dial's artwork rows, faces or scrolling.
+  bool get isP4 => isPro || isMax;
+
   /// The version on its way over the cable, or null. The one state that deserves its own word in the
   /// window, because it is the minute in which people unplug the thing.
   final String? updating;
