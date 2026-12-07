@@ -19,6 +19,8 @@
 
 static const char *TAG = "pro_display";
 
+// The Pro's own panel. Here, not in pro_display.h: Harness Max implements that header for a glass of another size.
+#define PRO_DISPLAY_PX 720
 _Static_assert(PRO_DISPLAY_PX == BSP_LCD_H_RES && PRO_DISPLAY_PX == BSP_LCD_V_RES, "square 720 glass");
 _Static_assert(HT_WIDTH == PRO_DISPLAY_PX && HT_HEIGHT == PRO_DISPLAY_PX, "the Pro's driver draws its square glass");
 
