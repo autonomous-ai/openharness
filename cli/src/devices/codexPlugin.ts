@@ -14,6 +14,7 @@ import { basename, dirname, join } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { parseVersion, versionAtLeast } from '../engines/kit/runtime.js'
 import { engineNearby, installedEngineBin } from '../lib/engineBin.js'
+import type { DialCodexVersion } from '../lib/dialUsageContract.js'
 import { heldAs, notOver } from '../lib/engineCommand.js'
 import { type ClaudeAnswer, type ClaudePluginFiles, type ClaudeRun, claudeRunner, engineLookup, failureReason, foundEnv, MARKETPLACE, pluginFilesOn, writeFolder } from './claudePlugin.js'
 import { filesContentHash, readConfigText, writePluginTrust } from './codexPluginTrust.js'
@@ -22,6 +23,13 @@ import { DIAL_PLUGIN_ID } from './dialSkill.js'
 /** The first Codex whose plugin hooks and trust records the spike measured (codex-cli 0.172.0, 2026-11-26). */
 export const MIN_CODEX = '0.172.0'
 const MIN = parseVersion(MIN_CODEX)!
+/** The newest Codex whose hook hash scheme was checked against Codex's source
+ *  (docs/plans/2026-12-07-codex-0174-hook-trust-design.md, its table): any patch of its minor is known. Raised after
+ *  checking a newer one. */
+export const NEWEST_VERIFIED_CODEX = '0.174.0'
+const NEWEST = parseVersion(NEWEST_VERIFIED_CODEX)!
+/** The first version past every patch of NEWEST_VERIFIED_CODEX's minor. */
+const AFTER_NEWEST: [number, number, number] = [NEWEST[0], NEWEST[1] + 1, 0]
 
 /** Which step failed: a fixed word the devices count, where Codex's own line could name a path. */
 export type CodexStep = 'unsupported' | 'launcher' | 'config' | 'folder' | 'marketplace' | 'install' | 'trust' | 'remove'
@@ -202,11 +210,30 @@ function askVersion(run: CodexRun): Promise<ClaudeAnswer> {
   return entry.answer
 }
 
+/** Each run's last `--version` answer that ran, for the setup's version flag; it leaves with the run. */
+const versionsRead = new WeakMap<ClaudeRun, ClaudeAnswer>()
+
+/** A `--version` [answer]'s bucket; null: no Codex found. One that failed, hung or names no version is unknown. */
+export function codexVersionBucket(answer: ClaudeAnswer | null): DialCodexVersion {
+  const said = answer?.code === 0 ? answer.stdout : null
+  if (!parseVersion(said)) return 'unknown'
+  if (!versionAtLeast(said, MIN)) return 'below_min'
+  return versionAtLeast(said, AFTER_NEWEST) ? 'newer' : 'known'
+}
+
+/** The bucket of the last `--version` a setup step asked through [run]; undefined when none ran. */
+export function codexVersionRead(run: ClaudeRun): DialCodexVersion | undefined {
+  const answer = versionsRead.get(run)
+  return answer && codexVersionBucket(answer)
+}
+
 /** [run] when its Codex is at least MIN_CODEX, asked with one `--version`: an older one is asked nothing more. A
  *  `--version` that fails or hangs is a broken install, not an older one, so it fails as the launcher, with why. */
 async function supportedRun(run: CodexRun | null): Promise<ClaudeRun | CodexFailure> {
   if (!run) return UNSUPPORTED
   const answer = await askVersion(run)
+  // One that was not started, as another command had Codex's turn or it could not be recorded, says nothing of Codex.
+  if (!answer.busy && answer.unrecorded === undefined) versionsRead.set(run, answer)
   if (answer.refused) return LAUNCHER
   if (answer.code !== 0) return failure(answer, 'launcher')
   return versionAtLeast(answer.stdout, MIN) ? run : UNSUPPORTED

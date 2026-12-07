@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client'
-import { DIAL_CODEX_PLUGIN_STATES, DIAL_FIRST_AGENT_BUCKETS, DIAL_NO_NUDGE_REASONS, DIAL_NOTICE_ENGINES, DIAL_NOTICE_KINDS, DIAL_NOTICE_RESULTS, DIAL_OPEN_FAILURES, DIAL_OTHER_APPS,
+import { DIAL_CODEX_PLUGIN_STATES, DIAL_CODEX_VERSIONS, DIAL_FIRST_AGENT_BUCKETS, DIAL_NO_NUDGE_REASONS, DIAL_NOTICE_ENGINES, DIAL_NOTICE_KINDS, DIAL_NOTICE_RESULTS, DIAL_OPEN_FAILURES, DIAL_OTHER_APPS,
   DIAL_RECOGNITION, DIAL_SKILL_ENGINES, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_USAGE_MARGIN_METRICS, DIAL_USAGE_METRICS, DIAL_VALUE_COUNTS, DIAL_VOICE_FAILURES, DIAL_VOICE_OUTCOMES,
   DIAL_WAIT_BUCKETS, DIAL_WAITING_AGENTS, DIAL_WAITING_CLARIFIED, DIAL_WAITING_HEARD, DIAL_WAITING_TIMES, type DialNoNudge, type DialValueCount,
   type DialWaitingTime } from '../types/dialUsage.js'
@@ -114,6 +114,9 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
     const used = 'dial_used_installation_days', usedOutside = 'dial_used_outside_app_installation_days'
     const pluginStates = DIAL_CODEX_PLUGIN_STATES.flatMap(s =>
       line(s.replaceAll('_', ' '), computerDays(`dial_codex_plugin_${s}_installation_days`)))
+    const codexVersions = DIAL_CODEX_VERSIONS.flatMap(v =>
+      line(v.replaceAll('_', ' '), computerDays(`dial_codex_version_${v}_installation_days`)))
+    const codexSkill = () => line('codex: skill installed (computer-days)', computerDays('dial_skill_codex_installation_days'))
     return [
       { name: 'Who uses a dial', rows: [
         ...line('Connected (computer-days)', computerDays('dial_connected_installation_days')),
@@ -165,8 +168,9 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
       // docs/plans/2026-12-07-codex-plugin-daemon-design.md: the skill's computers are the states' denominator, as the setup's
       // passes set that flag too (and each UTC midnight, with no pass: the limit says so); the engine's flag needs a Codex
       // agent on the dial that day, so the states could exceed it. With no state, no row.
-      { name: 'Codex plugin (computer-days)', rows: pluginStates.length
-        ? [...line('codex: skill installed (computer-days)', computerDays('dial_skill_codex_installation_days')), ...pluginStates] : [] },
+      { name: 'Codex plugin (computer-days)', rows: pluginStates.length ? [...codexSkill(), ...pluginStates] : [] },
+      // docs/plans/2026-12-07-codex-0174-hook-trust-design.md: the same denominator, read beside it, no ratio worked out.
+      { name: 'Codex version (computer-days)', rows: codexVersions.length ? [...codexSkill(), ...codexVersions] : [] },
       // docs/plans/2026-12-01-waiting-answered-counts-design.md, "Outcomes": only where the devices hear the person's
       // prompt is a card told prompted or not.
       { name: 'Waiting cards', rows: DIAL_WAITING_AGENTS.flatMap(a => {
@@ -292,6 +296,7 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
       'Waiting cards: shown counts on the day a card was shown, its outcome on the day it ended, so a rate divides by the ended, every outcome added, never by shown.',
       'Stops heard: no flag does not tell a Stop hook that is not trusted from a day with no turn, and stops that ask with no ring before them include those with the person at that agent and those with no dial attached.',
       "Codex plugin states: each setup pass sets the flag of the state it left each served Codex home in, so a computer counts in every state any of its homes was left in that day and the states can add up to more than the skill's computers. They can add up to fewer too: passes run only at the devices' start and while a dial is attached, the skill's flag is also set at each UTC midnight, and a pass sets none for a home whose files it could not read or that Harness's own codex command held.",
+      "Codex versions: below min, known and newer are against the oldest Codex the plugin is set up for and the newest whose hooks Harness checked, as the computer's CLI has them, so a CLI release can move a computer from one to another. A pass sets the flag of the version a codex step of its devices last read: a computer whose plugin needed no codex since the devices started sets none, and unknown is a codex not found or a --version that failed or hung.",
       "Asks with no nudge count each ask the devices answered no by the first reason that held, in the answer's order: with the yeses they add up to the stops that ask.",
       "Second looks count only yeses the devices gave a stop that ended on a question, and a notice rung while that stop was held, once a yes: a yes on a session's first stop, told done before its report came, can never count as rang.",
     ],

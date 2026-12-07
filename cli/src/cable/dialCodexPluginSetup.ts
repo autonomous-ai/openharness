@@ -32,11 +32,11 @@
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ClaudePluginFiles, ClaudePluginSource, ClaudeRun } from '../devices/claudePlugin.js'
-import { carriedCodexHash, CODEX_RETRY_MS, codexFailureWords, codexHomeState, codexMarketplace, codexRemove, codexSetUp, codexUpdate, installedRoot, type CodexFailure } from '../devices/codexPlugin.js'
+import { carriedCodexHash, CODEX_RETRY_MS, codexFailureWords, codexHomeState, codexMarketplace, codexRemove, codexSetUp, codexUpdate, codexVersionRead, installedRoot, type CodexFailure } from '../devices/codexPlugin.js'
 import type { TrustWrite } from '../devices/codexPluginTrust.js'
 import type { CodexRun } from '../devices/codexRunning.js'
 import { CODEX_NOT_SET_UP, listable, MAX_HOMES, SETUP_COUNTS } from '../devices/dialSkillFiles.js'
-import type { DialCodexPluginState } from '../lib/dialUsageContract.js'
+import type { DialCodexPluginState, DialCodexVersion } from '../lib/dialUsageContract.js'
 
 /** What a day's tally counts of the Codex plugin's setup: what Claude Code's counts, a folder left for Codex to ask
  *  about, and a home whose marketplace is the person's own. */
@@ -87,6 +87,8 @@ export interface DialCodexPluginSetupDeps {
   count(kind: CodexSetupCount, reason?: string): void
   /** A state a pass left a served home's plugin in, for that state's day flag: once a pass for each state, never a home. */
   pluginState(state: DialCodexPluginState): void
+  /** Codex's version as a step last read it, for its day flag: once a pass that reached a home, never a home. */
+  codexVersion(version: DialCodexVersion): void
 }
 
 /** One pass at a time; never rejects. [attached]: a dial attached this moment. */
@@ -175,6 +177,9 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
   /** The state each home's plugin was last left in (docs/plans/2026-12-07-codex-plugin-daemon-design.md, "Measure (ii)"):
    *  one a pass does not decide again tells it again. A home with none tells nothing; it leaves with the home's entry. */
   const states = new Map<string, DialCodexPluginState>()
+  /** Codex's version as a step of this process last read it, or found no `codex`: one binary serves every home, and a
+   *  home whose copy needs no `codex` runs none, so a pass that reads none tells this one again. */
+  let version: DialCodexVersion | undefined
 
   const wait = (home: string): void => {
     // Only hours not yet up are kept, so the map holds no more homes than can fail within one.
@@ -305,7 +310,13 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
   async function withCodex(home: string, lookup: (home: string) => Promise<ClaudeRun | null>, work: (run: ClaudeRun) => Promise<Looked>): Promise<Looked> {
     try {
       const run = await lookup(home)
-      return run ? await work(run) : 'stop'
+      if (!run) {
+        version = 'unknown'
+        return 'stop'
+      }
+      const next = await work(run)
+      version = codexVersionRead(run) ?? version
+      return next
     } catch {
       failed(home, 'error')
       return 'go'
@@ -575,6 +586,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
         tell(await holdNow)
         // Each pass tells again: a flag is a day's, and a home with nothing changed is looked at only once a process.
         for (const state of new Set(reached.flatMap((home) => states.get(home) ?? []))) deps.pluginState(state)
+        if (version && reached.length) deps.codexVersion(version)
       } catch {
         deps.count('failed', 'error')
       } finally {
