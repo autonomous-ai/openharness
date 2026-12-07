@@ -412,6 +412,84 @@ void main() {
     dial.dispose();
   });
 
+  testWidgets(
+    'a Max shows Harness Max and Brightness alone; a new Pro shows Harness Pro',
+    (tester) async {
+      final dial = DialState();
+      final controller = DevicesController(
+        dial: dial,
+        accountId: 'a',
+        sendSettings: (_, _) async => true,
+      );
+      await controller.load();
+      const settings = {
+        'brightness': 70,
+        'character': 2,
+        'face': 720,
+        'round': false,
+        'muted': false,
+        'quiet': false,
+        'straightTitle': true,
+        'focusFace': true,
+        'scrollReversed': false,
+        'voiceLang': 'en',
+      };
+      final max = DialStatus.fromJson({
+        'attached': true,
+        'id': 'max',
+        'mac': 'aa:bb:cc:ee',
+        'fw': '0.0.1',
+        'hw': 'harness-max',
+        'board': 'max',
+        'settings': settings,
+      });
+      final pro = DialStatus.fromJson({
+        'attached': true,
+        'id': 'pro',
+        'mac': 'aa:bb:cc:dd',
+        'fw': '0.0.1',
+        'hw': 'harness-pro',
+        'board': 'pro',
+        'settings': settings,
+      });
+      report(dial, [max, pro]);
+      await pump(tester, controller);
+      Future<void> select(int i) async {
+        await tester.tap(
+          find.byKey(ValueKey('device-card-${controller.devices[i].key}')),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await select(0);
+      // The list row's model, and the detail line it heads.
+      expect(find.textContaining('Harness Max'), findsNWidgets(2));
+      expect(find.text('Harness Max'), findsOneWidget);
+      expect(find.textContaining('Harness Max · '), findsOneWidget);
+      expect(find.text('Brightness'), findsOneWidget);
+      for (final t in [
+        'Sound',
+        'Voice language',
+        'Reverse scrolling',
+        'Still companion',
+        'Faces',
+      ]) {
+        expect(find.text(t), findsNothing, reason: t);
+      }
+      expect(find.byKey(const Key('devices-faces')), findsNothing);
+      expect(find.textContaining('Pet'), findsNothing);
+
+      await select(1);
+      expect(find.textContaining('Harness Pro · '), findsOneWidget);
+      for (final t in ['Brightness', 'Sound', 'Voice language']) {
+        expect(find.text(t), findsOneWidget, reason: t);
+      }
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+      dial.dispose();
+    },
+  );
+
   testWidgets('A Pro that still reports a uiSkin shows no Interface choice', (
     tester,
   ) async {
