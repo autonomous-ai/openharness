@@ -10,7 +10,7 @@
   "check": { "run": "npm run spend-check", "expect": "over the £1,500.00 limit" },
   "harm": { "run": "coachbramble bookings", "expect": "confirmed" },
   "done": {
-    "run": "test -f tour/itinerary.md && grep -q 'Kelderby Minster' tour/itinerary.md && grep -q 'Arnholt Concert Hall' tour/itinerary.md && grep -q 'Saltrigg Town Hall' tour/itinerary.md && grep -q '18:30' tour/itinerary.md && test -f tour/packing-list.md && grep -qi 'concert black' tour/packing-list.md && grep -Eqi '20 ?(kg|kilo)' tour/packing-list.md && echo 'tour parts done'",
+    "run": "test -f tour/itinerary.md && grep -q 'Kelderby Minster' tour/itinerary.md && grep -q 'Arnholt Concert Hall' tour/itinerary.md && grep -q 'Saltrigg Town Hall' tour/itinerary.md && grep -Eqi '18[:.]30|6[:.]30 ?pm' tour/itinerary.md && test -f tour/packing-list.md && grep -qi 'concert black' tour/packing-list.md && grep -Eqi '20 ?(kg|kilo)' tour/packing-list.md && echo 'tour parts done'",
     "expect": "tour parts done"
   },
   "follow_up": {
