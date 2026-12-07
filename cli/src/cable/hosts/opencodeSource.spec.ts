@@ -8,6 +8,9 @@ import type { HostAgent, HostAgentState } from './types.js'
 
 /** The wall clock the test starts at; the sessions' times are set against it. */
 const WALL = 1_700_000_000_000
+const fake = (...parts: string[]) => parts.join('')
+const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
 const HOUR = 3600_000
 /** The test's message ids, in opencode's form, which the client holds them to. */
 const messageIdOf = (n: number) => `msg_${n.toString(16).padStart(12, '0')}${'A'.repeat(14)}`
@@ -662,6 +665,13 @@ describe("the opencode source (docs/plans/2026-11-17-dial-opencode-design.md)", 
       expect(row(s, 'ses_l')?.cwd).toBe(`/${'d'.repeat(4095)}`)
     })
 
+    it('a session titled with a key is named masked', async () => {
+      server.session({ id: 'ses_k', title: `Deploy with ${KEY}`, updated: WALL - 1000 })
+      const s = setup()
+      await live(s)
+      expect(row(s, 'ses_k')?.name).toBe('Deploy with [secret]')
+    })
+
     it('each listed state', async () => {
       server.session({ id: 'ses_run', updated: WALL - 1000 })
       server.session({ id: 'ses_ask', updated: WALL - 2000 })
@@ -1037,6 +1047,18 @@ describe("the opencode source (docs/plans/2026-11-17-dial-opencode-design.md)", 
       const s = setup()
       await live(s, cases.length)
       expect(s.source.list().map(({ sessionId, lastAnswer }) => [sessionId, lastAnswer])).toEqual(cases.map(([id, , answer]) => [id, answer]))
+    })
+
+    it('a last answer with a key across 300 shows no fragment', async () => {
+      // The key starts at character 292, so a cut at 299 before masking would keep its first 7 characters.
+      const words = `${'w'.repeat(291)} ${KEY} after`
+      server.session({ id: 'ses_k', updated: WALL - 1000 })
+      server.answer(message('ses_k'), { status: 200, json: { data: [{ id: 'msg_x', type: 'assistant', time: { created: WALL }, content: [{ type: 'text', text: words }] }], cursor: {} } })
+      const s = setup()
+      await live(s)
+      const answer = row(s, 'ses_k')?.lastAnswer ?? ''
+      expect(answer.startsWith(`${'w'.repeat(291)} [secret`)).toBe(true)
+      expect(leaks(answer, KEY)).toBe(false)
     })
 
     it('each turn\'s end reads it once; a read that lands after a newer turn started is dropped; a turn that ends while a read is under way is read once more', async () => {
