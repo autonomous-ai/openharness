@@ -364,6 +364,45 @@ describe('Autonomous device turn.summary carries the complete answer', () => {
   })
 })
 
+describe('Autonomous device cards and permissions mask a key', () => {
+  // Joined at run time, never whole on one line (GitHub push protection).
+  const fake = (...parts: string[]) => parts.join('')
+  const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+  const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+
+  it('an agent.error text with a key is masked', () => {
+    const f = fixture()
+    f.service.commander({ type: 'commander_event', agentId: 'agent', payload: { kind: 'error', text: `401 for key ${KEY}` } })
+    const text = (f.events.find(e => e.kind === 'agent.error')!.payload as { text: string }).text
+    expect(text).toBe('401 for key [secret]')
+    expect(leaks(text, KEY)).toBe(false)
+  })
+
+  it('a turn.summary\'s full text at its 8192 B cap ending mid-key shows no fragment', () => {
+    // The stored copy as the recaps cut it: 8192 B, ending in `…` right after the key's first 7 characters.
+    const raw = `${'w '.repeat(4090)}w ${KEY.slice(0, 7)}…`
+    expect(Buffer.byteLength(raw)).toBe(8192)
+    const f = fixture(undefined, raw)
+    f.service.commander({ type: 'commander_event', agentId: 'agent', payload: { kind: 'summary', text: 'preview' } })
+    const fullText = (f.events.find(e => e.kind === 'turn.summary')!.payload as { fullText: string }).fullText
+    expect(leaks(fullText, KEY)).toBe(false)
+    expect(fullText.endsWith('w…')).toBe(true)
+  })
+
+  it('a permission prompt\'s dialog with a key is masked in question.open and status', async () => {
+    const f = fixture()
+    const permission = { dialog: `Run export OPENAI_API_KEY=${KEY} && printf hi?`, resolution: 'desktop' }
+    f.service.commander({ type: 'commander_question', agentId: 'agent', payload: { requestId: 'p1', questions: [], permission } })
+    const opened = (f.events.find(e => e.kind === 'question.open')!.payload as { permission: { dialog: string } }).permission.dialog
+    const status = await f.service.request('device', { type: 'status', requestId: randomUUID(), machineId: 'machine', agentId: 'agent' })
+    const held = (status.openQuestion as { permission: { dialog: string } }).permission.dialog
+    for (const dialog of [opened, held]) {
+      expect(dialog).toContain('[secret]')
+      expect(leaks(dialog, KEY)).toBe(false)
+    }
+  })
+})
+
 describe('Autonomous device agents.list carries the newest recap headline', () => {
   const build = (recent: (agentId: string, n: number) => unknown[]) => new AutonomousDeviceService({ machineId: 'machine',
     agents: () => [{ agentId: 'a', name: 'Alpha', engine: 'claude', state: 'idle' }, { agentId: 'b', name: 'Beta', engine: 'codex', state: 'running' }],

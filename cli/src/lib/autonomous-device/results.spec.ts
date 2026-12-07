@@ -351,3 +351,23 @@ it('rejects tampered agent, key, delivery and owner on a retained summary', asyn
     expect(f.service.canSendResult('owner', altered)).toBe(false)
   }
 })
+
+describe('a key in a result', () => {
+  // Joined at run time, never whole on one line (GitHub push protection).
+  const fake = (...parts: string[]) => parts.join('')
+  const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+  const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+
+  it('a result\'s full text with a key is masked in fullText and text', async () => {
+    const f = setup()
+    await f.send('A', claude.inputs[0])
+    f.ingest(claude.records[0])
+    f.ingest({ type: 'assistant', uuid: 'final-A', parentUuid: claude.records[0].uuid,
+      message: { id: 'message-A', stop_reason: 'end_turn', content: [{ type: 'text', text: `Set OPENAI_API_KEY=${KEY} in the env.` }] } })
+    const payload = f.results()[0].payload
+    expect(payload.fullText).toContain('[secret]')
+    expect(payload.text).toContain('[secret]')
+    expect(leaks(payload.fullText, KEY)).toBe(false)
+    expect(leaks(payload.text, KEY)).toBe(false)
+  })
+})
