@@ -58,7 +58,7 @@ function apiKey() {
 
 const shortKey = (key) => `${key.slice(0, 8)}…${key.slice(-4)}`
 
-/** What the API answers before any read of the account: a revoked key, or one it does not know. */
+// What the API answers before any read of the account: a revoked key, or one it does not know.
 function authorised() {
   const key = apiKey()
   if (!key) fail('no API key: set HOLDMARTEN_API_KEY or add it to .env')
