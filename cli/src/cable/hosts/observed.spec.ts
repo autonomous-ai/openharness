@@ -11599,3 +11599,59 @@ describe('observedAgentId', () => {
     expect(observedAgentId('claude', 's2')).not.toBe(id)
   })
 })
+
+describe('ObservedSource and a key in an outside agent\'s text', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  // Fake secrets are joined at run time, so no line of source holds a whole token for a secret scanner to flag.
+  const fake = (...parts: string[]) => parts.join('')
+  const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+  /** Whether any 6 characters of [key] show in [text]. */
+  const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+  const inOrca = { hostHints: { ORCA_AGENT_SESSION_ID: 'x', ORCA_TERMINAL_HANDLE: HANDLE } }
+
+  it('a hooked agent\'s last answer with a key across character 300 shows no fragment, nor half a mask', async () => {
+    const { src, answers, ev } = setup()
+    // The card keeps 299 characters: the key's first 7 at the cut.
+    answers.set('/t/s.jsonl', `${'a '.repeat(146)}${KEY} done`)
+    src.ingest(ev('turn-stop', { transcriptPath: '/t/s.jsonl' }))
+    await graced()
+    const answer = src.list()[0].lastAnswer!
+    expect(leaks(answer, KEY)).toBe(false)
+    expect(answer).toBe(`${'a '.repeat(146).trimEnd()}…`)
+  })
+
+  it('an answer the scan finds with a key reads [secret]', async () => {
+    const s = setup()
+    s.open.set('a', 'terminal')
+    s.owners.set('a', { pid: 11, engine: 'claude' })
+    s.externals.set('a', { cwd: '/x/a', transcriptPath: '/t/a.jsonl' })
+    s.working.set('a', false)
+    s.answers.set('/t/a.jsonl', `Set ${KEY} in the env.`)
+    await s.src.scanOpen()
+    expect(s.src.list()[0].lastAnswer).toBe('Set [secret] in the env.')
+  })
+
+  it('a hook title of 64 characters ending mid-key names the agent with no fragment', () => {
+    const { src, ev } = setup()
+    src.ingest(ev('turn-start', { title: `${'a'.repeat(56)} ${KEY.slice(0, 7)}` }))
+    expect(src.list()[0].name).toBe('a'.repeat(56))
+  })
+
+  it('a hook title of 64 characters that is one run leaves the name to the pane\'s or folder\'s', () => {
+    const { src, ev } = setup()
+    src.ingest(ev('turn-start', { title: `${'a'.repeat(57)}${KEY.slice(0, 7)}` }))
+    expect(src.list()[0].name).toBe('proj')
+  })
+
+  it('a pane\'s title with a key names the agent masked, set by the person or not', () => {
+    const { actions } = fakeActions()
+    const { src, ev } = setup({ actions })
+    src.ingest(ev('session-start', inOrca))
+    for (const renamed of [false, true]) {
+      src.setPaneNames('orca', new Map([[HANDLE, { title: `Deploy ${KEY}`, renamed }]]), new Map())
+      expect(src.list()[0].name).toBe('Deploy [secret]')
+    }
+  })
+})
