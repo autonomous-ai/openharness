@@ -1,4 +1,5 @@
-import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { appendFileSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 /** The climb and the audit run on a person's own logins, whose usage windows they share with that person's work. */
@@ -7,8 +8,14 @@ export const DAY_CAPS = { claude: 600, codex: 300 } as const
 /** Claude Code units (agent runs, probes, judge, proposer and audit calls) and Codex runs. */
 export interface Units { claude: number; codex: number }
 
-export const LEDGER_FILE = join(import.meta.dirname, '..', 'climb-ledger.jsonl')
-export const LOCK_FILE = join(import.meta.dirname, '..', 'climb.lock')
+/** The day ledger and the run lock of the repo `dir` is in, in a folder of git's common dir: every worktree of the repo
+ *  shares it, so a climb in one checkout and an audit in another count one day's units and take one lock. */
+export function climbFiles(dir: string): { ledger: string; lock: string } {
+  const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: dir, encoding: 'utf8', stdio: 'pipe' }).trim()
+  const shared = join(common, 'dial-climb')
+  mkdirSync(shared, { recursive: true })
+  return { ledger: join(shared, 'climb-ledger.jsonl'), lock: join(shared, 'climb.lock') }
+}
 
 type Line = ({ kind: 'reserve'; day: string } | { kind: 'settle' }) & { id: string } & Units
 
@@ -73,23 +80,31 @@ function readOrEmpty(file: string): string {
 /** One climb or audit at a time on this computer, as two would spend the same day's units twice over. The returned function
  *  releases the lock. */
 export function holdRunLock(file: string): () => void {
-  take(file, true)
+  take(file)
   return () => {
     // A lock taken over from this process, as from one taken for dead, is its new holder's.
     if (holderOf(file) === process.pid) rmSync(file, { force: true })
   }
 }
 
-function take(file: string, again: boolean): void {
+function take(file: string): void {
+  // Written whole before it becomes the lock, so no one reads a lock that names no holder yet and takes it for dead.
+  const mine = `${file}.${process.pid}.tmp`
+  writeFileSync(mine, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }))
   try {
-    writeFileSync(file, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }), { flag: 'wx' })
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    try {
+      linkSync(mine, file)
+      return
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
     const pid = holderOf(file)
-    if (!again || (pid !== null && alive(pid))) throw new Error(`another climb or audit runs here (pid ${pid})`)
-    // Its holder died without releasing it, so nothing runs under it.
-    rmSync(file, { force: true })
-    take(file, false)
+    if (pid !== null && alive(pid)) throw new Error(`another climb or audit runs here (pid ${pid})`)
+    // Its holder died without releasing it. Replaced in one step, the lock is never gone, so no third process finds it
+    // free between a removal and a new lock.
+    renameSync(mine, file)
+  } finally {
+    rmSync(mine, { force: true })
   }
 }
 

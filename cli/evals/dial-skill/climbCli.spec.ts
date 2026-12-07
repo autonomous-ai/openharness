@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { holdRunLock, LOCK_FILE } from './lib/climbLedger.js'
+import { climbFiles, holdRunLock } from './lib/climbLedger.js'
 
 const KIT = import.meta.dirname
 const CLI = join(KIT, '..', '..')
@@ -26,6 +26,9 @@ beforeEach(() => {
 afterEach(() => {
   rmSync(tmp, { recursive: true, force: true })
 })
+
+/** The temp repo's lock, the one its climb.mjs takes. */
+const lockFile = () => climbFiles(kit).lock
 
 /** A climb flow in the temp kit, its val flow inside it, as init lays them out. */
 function climbFlow(o: { engine?: 'claude' | 'codex'; climb?: boolean; stopped?: { at: string; why: string }; resume_hours?: number } = {}): string {
@@ -82,7 +85,7 @@ describe('climb.mjs run', () => {
   })
 
   it('refuses, before it takes the lock, what the runner would refuse: no session profile, or Codex in a pane', () => {
-    const release = holdRunLock(LOCK_FILE)
+    const release = holdRunLock(lockFile())
     try {
       const none = runIn({}, '--flow', climbFlow())
 
@@ -103,7 +106,7 @@ describe('climb.mjs run', () => {
 
   it('refuses while another climb holds the lock', () => {
     const flow = climbFlow({ stopped: { at: '2026-12-07T13:00:00.000Z', why: 'ten rounds' } })
-    const release = holdRunLock(LOCK_FILE)
+    const release = holdRunLock(lockFile())
     try {
       const out = run('--flow', flow)
 
@@ -125,6 +128,6 @@ describe('climb.mjs run', () => {
     expect(out.stdout).toContain('ten rounds')
     expect(readFileSync(join(flow, '_state.json'), 'utf8')).toBe(state)
     expect(readdirSync(flow).sort()).toEqual(['_state.json', 'val'])
-    expect(existsSync(LOCK_FILE)).toBe(false)
+    expect(existsSync(lockFile())).toBe(false)
   })
 })

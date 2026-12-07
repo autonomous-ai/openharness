@@ -20,7 +20,7 @@ import { AGENT_CONFIG, profileFault, sessionEnv } from './lib/agents.ts';
 import { auditStands } from './lib/audit.ts';
 import { realClock } from './lib/climbClock.ts';
 import { climbSettings, climbStates, initFlow, readState } from './lib/climbFlows.ts';
-import { holdRunLock, LEDGER_FILE, LOCK_FILE } from './lib/climbLedger.ts';
+import { climbFiles, holdRunLock } from './lib/climbLedger.ts';
 import { passArgs } from './lib/climbPlan.ts';
 import { propose } from './lib/climbPropose.ts';
 import { climb } from './lib/climbRound.ts';
@@ -106,10 +106,12 @@ async function run(args) {
   const fault = profileFault(process.env.CLAUDE_CONFIG_DIR);
   if (fault !== null) refuse(fault);
 
+  let files;
   let release;
   try {
+    files = climbFiles(evalDir);
     // One climb or audit at a time: they spend the same day's units.
-    release = holdRunLock(LOCK_FILE);
+    release = holdRunLock(files.lock);
   } catch (error) {
     refuse(error.message);
   }
@@ -120,7 +122,7 @@ async function run(args) {
       runPass: (pass) => runner(passArgs(pass, codex)),
       propose: (input) => propose(input, engine, { claudeBin: AGENT_CONFIG.claudeBin, env: sessionEnv() }),
       auditStands: () => auditStands(evalDir),
-      ledgerFile: LEDGER_FILE,
+      ledgerFile: files.ledger,
       log: (line) => console.log(line),
     });
     console.log(`${flow}: ${outcome.why}`);
