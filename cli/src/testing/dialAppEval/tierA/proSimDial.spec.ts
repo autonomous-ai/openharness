@@ -16,6 +16,8 @@ const BUILD_WITHIN_MS = 120_000
 const HELLO_WITHIN_MS = 5_000
 /** The room opens on a pick's ring within POD_LANDING_MS (pod_glue.h). */
 const LAND_WITHIN_MS = 5_000
+/** The bound openRoom is given for each of its waits: the apps frame, then the room. */
+const OPEN_WITHIN_MS = 10_000
 
 // As the daemon greets a Pro (cableSession.ts): the window's tab list, and the apps with Claude's shown, made up.
 const WELCOME = { t: 'welcome', proto: 3, app: 'Harness', machine: { id: 'eval-mac', name: 'Eval Mac' }, selected: 'eval-mac',
@@ -163,6 +165,32 @@ describe("tier A's Pro on the Pro sim", () => {
     const shows = (text: string) => dial.faces.filter((f) => f.screen?.runs.some((r) => r.text?.includes(text))).map((f) => f.at)
     expect(shows('Eval two')).not.toEqual([])
     expect(shows('Eval one')).not.toEqual([])
+  })
+
+  it("opens the room by the latest apps frame: an app counted only once its agents came is picked", async (ctx) => {
+    const dial = pro(ctx)
+    const end = await plugged(dial)
+    await run(dial, HELLO_WITHIN_MS, () => end.said('hello').length > 0)
+    await end.tell(WELCOME, SWARMS, { ...APPS, apps: APPS.apps.map((app) => ({ ...app, count: 0 })) })
+    await end.tell(APPS)
+    // No ring answers the pick here: the open fails, and the pick is what this case reads.
+    await dial.openRoom('claude', OPEN_WITHIN_MS).catch(() => {})
+    expect(end.said('app.pick')).toEqual([expect.objectContaining({ app: 'claude' })])
+  })
+
+  it('a start the devices send no apps frame fails, saying so', async (ctx) => {
+    const dial = pro(ctx)
+    const end = await plugged(dial)
+    await run(dial, HELLO_WITHIN_MS, () => end.said('hello').length > 0)
+    await end.tell(WELCOME, SWARMS)
+    await expect(dial.openRoom('claude', OPEN_WITHIN_MS)).rejects.toThrow(/no apps/)
+  })
+
+  it("a pick whose room never opens fails the start with what the Pro shows", async (ctx) => {
+    const dial = pro(ctx)
+    const end = await welcomed(dial)
+    await expect(dial.openRoom('claude', OPEN_WITHIN_MS)).rejects.toThrow(/claude.*did not open.*the Pro shows/)
+    expect(end.said('app.pick')).toEqual([expect.objectContaining({ app: 'claude' })])
   })
 
   it("swipes toward the agent, each swipe the Pro's agent.open of the agent it lands on, and the face shows it", async (ctx) => {
