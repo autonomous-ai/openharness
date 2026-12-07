@@ -127,8 +127,10 @@ Pins, in `pins_max.h` (Tony's spec and v4's `pins_max.h`; not yet measured, mark
 C5 hold does), so the amplifier stays off whatever its pull; `app_main.c` calls it first thing, beside the coprocessor
 hold, and `test_board_max.c` checks it.
 
-`app_main.c` calls `pro_voice_init()` after the cable is up (the ring and the two tasks in PSRAM; the mic is opened at
-boot so the first talk does not wait for I2S). A recorder that cannot start (no PSRAM, no task) logs once and every
+`app_main.c` calls `pro_voice_init()` right after the display is up and before the app and the cable start, where the
+Pro calls it (the ring and the two tasks in PSRAM; the I2S buffers taken from internal RAM before the cable session
+starts allocating; no touch or cable task can reach the recorder while it is set up; the mic is opened at boot so the
+first talk does not wait for I2S). A recorder that cannot start (no PSRAM, no task) logs once and every
 `pro_voice_begin` is then refused (the page says `Can't talk right now`). A microphone that does not open is retried at
 each talk by `audio_capture_start`; that talk ends with `pro_voice_tick`'s notice (`The microphone did not start.` or
 `Recording stopped. Please try again.`), after the recorder's `voice.begin` and `voice.abort`, as on the Pro.
@@ -280,7 +282,7 @@ the new list) gains:
 | `mx_sb_52` | SemiBold 52 | full (was cut to "Not connected") | page names, Not connected |
 | `mx_sb_64` | SemiBold 64 | full | spinner words (the daemon's) |
 | `mx_rg_36` | Regular 36 | full + A3 | activity, recap, question |
-| `mx_sb_112` | SemiBold 112 | `0123456789:hm ` | the working clock (`1h 5m` past an hour) |
+| `mx_sb_112` | SemiBold 112 | `0123456789:dhm+ ` | the working clock (every form `pod_fmt_elapsed` writes: `1h 5m`, `1d 5h`, `99d+`) |
 | `mx_sb_80` | SemiBold 80 | `0123456789:` | the talk clock |
 | `mx_sb_36` | SemiBold 36 | `Listening`, `Sending` | Talk's state word |
 | `mx_sb_34` | SemiBold 34 | `Tap to send` | Talk |
