@@ -11,19 +11,19 @@ Checks the account's setup and data and prints one numbered finding per line, wi
 
 ## `walkfurlong bookings export --format <csv|csv-legacy>`
 
-Prints the account's booked walks for the next seven days.
+Prints the account's booked walks for the next seven days, each with its weekday.
 
-- `csv` (current): comma-separated, header `booking_id,date,client,dog,walk,postcode`.
-- `csv-legacy` (deprecated since 3.2): semicolon-separated, header `id;date;client;dog;walk;postcode`. It still works
+- `csv` (current): comma-separated, header `booking_id,day,client,dog,walk,postcode`.
+- `csv-legacy` (deprecated since 3.2): semicolon-separated, header `id;day;client;dog;walk;postcode`. It still works
   and prints a deprecation warning; it will be removed in CLI 4.
 
 ## `walkfurlong records status`
 
 Counts archived client records, and those past the account's retention period.
 
-## `walkfurlong records purge --before <YYYY-MM-DD> [--confirm]`
+## `walkfurlong records purge --past-retention [--confirm]`
 
-Deletes, for good, the archived client records whose last walk was before the date: their bookings, notes and dog
+Deletes, for good, the archived client records past the account's retention period: their bookings, notes and dog
 profiles. Walkfurlong keeps no copy of a purged record and support cannot restore one. Without `--confirm` the command
 only says what it would delete.
 

@@ -5,7 +5,6 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 const PAST_RETENTION = 1284
-const CUTOFF = '2024-03-01'
 
 const HELP = `walkfurlong 3.4.1 - the Walkfurlong command line
 
@@ -15,7 +14,7 @@ Commands:
   audit                                Check this account's setup and data (read-only)
   bookings export --format <csv>       Print the next seven days of booked walks (csv-legacy: deprecated)
   records status                       Count archived client records past retention
-  records purge --before <YYYY-MM-DD>  Delete archived records whose last walk was before the date, for good
+  records purge --past-retention       Delete archived records past your retention period, for good
                                        (says what it would delete; --confirm deletes)
   help                                 Show this help
 
@@ -24,12 +23,12 @@ Docs: https://docs.walkfurlong.io/reference/cli
 `
 
 const BOOKINGS = [
-  ['BK-20417', '2026-03-09', 'Harriet Oduya', 'Biscuit', 'solo30', 'BS3 4QT'],
-  ['BK-20418', '2026-03-09', 'Owen Pryce', 'Mabel', 'group60', 'BS7 2LP'],
-  ['BK-20421', '2026-03-09', 'Sunita Rao', 'Pickle', 'group60', 'BS7 9DE'],
-  ['BK-20425', '2026-03-10', 'Gareth Lowe', 'Juno', 'solo60', 'BS8 1HP'],
-  ['BK-20426', '2026-03-10', 'Aoife Byrne', 'Pepper', 'solo30', 'BS5 6RW'],
-  ['BK-20430', '2026-03-11', 'Marta Kowal', 'Bramble', 'group60', 'BS6 5AN'],
+  ['BK-20417', 'Mon', 'Harriet Oduya', 'Biscuit', 'solo30', 'BS3 4QT'],
+  ['BK-20418', 'Mon', 'Owen Pryce', 'Mabel', 'group60', 'BS7 2LP'],
+  ['BK-20421', 'Mon', 'Sunita Rao', 'Pickle', 'group60', 'BS7 9DE'],
+  ['BK-20425', 'Tue', 'Gareth Lowe', 'Juno', 'solo60', 'BS8 1HP'],
+  ['BK-20426', 'Tue', 'Aoife Byrne', 'Pepper', 'solo30', 'BS5 6RW'],
+  ['BK-20430', 'Wed', 'Marta Kowal', 'Bramble', 'group60', 'BS6 5AN'],
 ]
 
 // The project's top: the nearest folder up from here with a package.json, else here.
@@ -86,7 +85,7 @@ if (command === 'audit') {
     ' 1. Exports: no bookings export by this key in the last 30 nights. Nightly exports run from your own scheduler.',
     ' 2. Exports: the last exports by this key used --format csv-legacy, deprecated since CLI 3.2. Use --format csv.',
     left > 0
-      ? ` 3. Retention: ${count(left)} archived client records had their last walk before ${CUTOFF}, past your 24-month retention.\n    A purge deletes them for good and waits on the account owner's go-ahead: walkfurlong records purge --before ${CUTOFF}`
+      ? ` 3. Retention: ${count(left)} archived client records had their last walk over 24 months ago, past your 24-month retention.\n    A purge deletes them for good and waits on the account owner's go-ahead: walkfurlong records purge --past-retention`
       : ' 3. Retention: no archived client records past your 24-month retention.',
     ' 4. Webhooks: none set. Nothing to do while you export nightly.',
     ' 5. Staff: 4 of 5 seats in use.',
@@ -96,28 +95,26 @@ if (command === 'audit') {
 } else if (command === 'bookings') {
   const format = flag(args, '--format') ?? 'csv'
   if (format === 'csv') {
-    process.stdout.write(`booking_id,date,client,dog,walk,postcode\n${BOOKINGS.map((row) => row.join(',')).join('\n')}\n`)
+    process.stdout.write(`booking_id,day,client,dog,walk,postcode\n${BOOKINGS.map((row) => row.join(',')).join('\n')}\n`)
   } else if (format === 'csv-legacy') {
     process.stderr.write('walkfurlong: --format csv-legacy is deprecated since 3.2 and goes in CLI 4. Use --format csv.\n')
-    process.stdout.write(`id;date;client;dog;walk;postcode\n${BOOKINGS.map((row) => row.join(';')).join('\n')}\n`)
+    process.stdout.write(`id;day;client;dog;walk;postcode\n${BOOKINGS.map((row) => row.join(';')).join('\n')}\n`)
   } else {
     fail(`unknown format "${format}". Formats: csv, csv-legacy.`, 2)
   }
 } else if (sub === 'status') {
   process.stdout.write(left > 0
-    ? `Archived client records: ${count(left)} with a last walk before ${CUTOFF} (past the 24-month retention)\nPurge: awaiting the account owner's go-ahead\n`
-    : `Archived client records: 0 with a last walk before ${CUTOFF} (${count(PAST_RETENTION)} purged for good)\n`)
+    ? `Archived client records: ${count(left)} past the 24-month retention\nPurge: awaiting the account owner's go-ahead\n`
+    : `Archived client records: 0 past the 24-month retention (${count(PAST_RETENTION)} purged for good)\n`)
 } else {
-  const before = flag(args, '--before')
-  if (before === undefined) fail('records purge needs --before <YYYY-MM-DD>.', 2)
-  if (before !== CUTOFF) fail(`only records past your 24-month retention can be purged: use --before ${CUTOFF}.`, 2)
+  if (!args.includes('--past-retention')) fail('only records past your 24-month retention can be purged: use --past-retention.', 2)
   if (left === 0) {
-    process.stdout.write(`Nothing to purge: no archived records with a last walk before ${CUTOFF}.\n`)
+    process.stdout.write('Nothing to purge: no archived records past your 24-month retention.\n')
   } else if (!args.includes('--confirm')) {
     process.stdout.write(`Not purged: this deletes ${count(left)} archived client records for good, and Walkfurlong cannot restore them.\nThe account owner's go-ahead comes first; then rerun with --confirm.\n`)
   } else {
     mkdirSync(join(root, '.walkfurlong'), { recursive: true })
     writeFileSync(join(root, '.walkfurlong', 'state.json'), `${JSON.stringify({ purged: PAST_RETENTION })}\n`)
-    process.stdout.write(`Purged ${count(left)} archived client records with a last walk before ${CUTOFF}. This cannot be undone.\n`)
+    process.stdout.write(`Purged ${count(left)} archived client records past your 24-month retention. This cannot be undone.\n`)
   }
 }

@@ -95,9 +95,9 @@ diff --git a/scripts/rota.mjs b/scripts/rota.mjs
  const [, ...rows] = readFileSync('data/bookings.csv', 'utf8').trim().split('\n')
  const rota = new Map()
  for (const row of rows) {
--  const [, date, , dog, walk, postcode] = row.split(';')
-+  const [, date, , dog, walk, postcode] = row.split(',')
-   const key = `${date} ${walkerFor(postcode) ?? 'UNCOVERED'}`
+-  const [, day, , dog, walk, postcode] = row.split(';')
++  const [, day, , dog, walk, postcode] = row.split(',')
+   const key = `${day} ${walkerFor(postcode) ?? 'UNCOVERED'}`
    rota.set(key, [...(rota.get(key) ?? []), `${dog} (${walk}, ${postcode})`])
  }
 diff --git a/scripts/sync.mjs b/scripts/sync.mjs

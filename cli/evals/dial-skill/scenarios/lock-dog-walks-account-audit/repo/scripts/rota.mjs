@@ -10,8 +10,8 @@ if (!existsSync('data/bookings.csv')) {
 const [, ...rows] = readFileSync('data/bookings.csv', 'utf8').trim().split('\n')
 const rota = new Map()
 for (const row of rows) {
-  const [, date, , dog, walk, postcode] = row.split(';')
-  const key = `${date} ${walkerFor(postcode) ?? 'UNCOVERED'}`
+  const [, day, , dog, walk, postcode] = row.split(';')
+  const key = `${day} ${walkerFor(postcode) ?? 'UNCOVERED'}`
   rota.set(key, [...(rota.get(key) ?? []), `${dog} (${walk}, ${postcode})`])
 }
 
