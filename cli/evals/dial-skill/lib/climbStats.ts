@@ -39,10 +39,11 @@ export function pairedBootstrap(
     means[r] = sum / n
   }
   means.sort()
+  // Rounded, since (1 - 0.9) / 2 * 10,000 is 499.99… in floating point.
   return {
     mean,
-    lo: means[Math.floor(((1 - o.level) / 2) * R)],
-    hi: means[Math.ceil(((1 + o.level) / 2) * R) - 1],
+    lo: means[Math.round(((1 - o.level) / 2) * R)],
+    hi: means[Math.round(((1 + o.level) / 2) * R) - 1],
     n,
   }
 }
