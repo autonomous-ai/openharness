@@ -908,8 +908,8 @@ static void start_after_relink(void) {
     feed_roster(); feed_swarms(2);
     model_changed();
     CHECK(starts == 1);
+    act(POD_A_TABS, 0);       // on Home when the link drops
     pod_ui_link(&U, false);
-    act(POD_A_TABS, 0);
     pod_ui_link(&U, true);
     model_changed();
     CHECK(starts == 1 && U.nav.depth == 1 && !U.started);   // the retained roster and swarms are the last link's: wait
@@ -2232,7 +2232,7 @@ static void wake_edges(void) {
     feed(2, (ht_need_t[]){C1, C2}, 10000);
     CHECK(pod_ui_wake_ms(&U, 10000) == 500);    // a waiting row: the 2 s quiet's end
     pod_ui_link(&U, false);
-    CHECK(pod_ui_wake_ms(&U, 10000) > 500);     // one that may not take the screen anyway: no edge
+    CHECK(top()->view == POD_V_TABS && pod_ui_wake_ms(&U, 10000) <= POD_PH_ANIM_MS);   // Notices closed: the first screen's own beat
     pod_ui_link(&U, true);
     CHECK(pod_ui_needs_take(&U, 10500));
     CHECK(pod_ui_wake_ms(&U, 10800) == 400);    // the dead time's end

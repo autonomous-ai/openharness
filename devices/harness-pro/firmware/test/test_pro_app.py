@@ -2426,7 +2426,7 @@ static void notify_never_over_talk(void) {
     CHECK(banner() == NULL);
     pro_app_link(true, "mac");
     render();
-    CHECK(banner() != NULL);
+    CHECK(banner() == NULL && top() == POD_V_TABS && U.model.unread_count == 1);   // the drop closed the room: Home has no toast, the entry waits in Notices
 }
 
 // A tap on the Notices row of an agent (the rows are told apart by the id their hit carries).
