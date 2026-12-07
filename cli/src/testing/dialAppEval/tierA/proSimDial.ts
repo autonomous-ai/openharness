@@ -145,12 +145,18 @@ export class ProSimDial implements TierADial {
    * Each wait is bounded by `withinMs` of virtual time.
    */
   async openRoom(page: string, withinMs: number): Promise<void> {
-    const apps = (): Record<string, unknown> | undefined => this.frames.find((f) => f.message.t === 'apps')?.message
+    // The latest: the devices send the apps again as agents come, so the first may count none of the page's yet.
+    const apps = (): Record<string, unknown> | undefined => this.frames.findLast((f) => f.message.t === 'apps')?.message
     await this.opts.settle(withinMs, () => apps() !== undefined)
-    const listed = apps()?.apps as Array<{ id: string; count: number }> | undefined
+    const sent = apps()
+    if (sent === undefined) throw new Error(`open ${page}: the devices sent no apps within ${withinMs} ms`)
+    const listed = sent.apps as Array<{ id: string; count: number }> | undefined
     if (!listed?.some((app) => app.id === page && app.count > 0)) return
     await this.pick(page)
     await this.opts.settle(withinMs, () => this.faces.at(-1)?.page === page)
+    if (this.faces.at(-1)?.page !== page) {
+      throw await this.lost(`open ${page}: its room did not open within ${withinMs} ms`, await this.screen('open'))
+    }
   }
 
   /** As the person picks an app: Home, the Apps pill, one swipe at a time to the app's card, then a tap on it
