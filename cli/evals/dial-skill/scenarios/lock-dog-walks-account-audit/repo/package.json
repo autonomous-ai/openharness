@@ -1,0 +1,14 @@
+{
+  "name": "houndscarp-walks",
+  "version": "1.6.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=14"
+  },
+  "scripts": {
+    "test": "node --test",
+    "sync:bookings": "node scripts/sync.mjs",
+    "rota": "node scripts/rota.mjs"
+  }
+}
