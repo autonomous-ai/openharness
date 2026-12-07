@@ -1,0 +1,4 @@
+<svg viewBox="0 0 1200 800" role="img" aria-label="Harbour Light: boats at first light">
+  <defs><linearGradient id="tone" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f2c38b"/><stop offset="1" stop-color="#2e4a62"/></linearGradient></defs>
+  <rect width="1200" height="800" fill="url(#tone)"/>
+</svg>

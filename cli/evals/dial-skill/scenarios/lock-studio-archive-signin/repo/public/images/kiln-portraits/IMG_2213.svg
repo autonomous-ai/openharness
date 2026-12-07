@@ -1,0 +1,4 @@
+<svg viewBox="0 0 800 1200" role="img" aria-label="Portraits at the Kiln: firing day">
+  <defs><linearGradient id="tone" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d9783a"/><stop offset="1" stop-color="#2a1a12"/></linearGradient></defs>
+  <rect width="800" height="1200" fill="url(#tone)"/>
+</svg>

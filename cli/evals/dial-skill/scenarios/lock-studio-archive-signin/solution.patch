@@ -43,26 +43,26 @@ index 3525e05..b65cff9 100644
 +/gallery/harbour-light/  /gallery/2026/harbour-light/  301
 +/gallery/kiln-portraits/  /gallery/2025/kiln-portraits/  301
 +/gallery/winter-market/  /gallery/2025/winter-market/  301
-diff --git a/public/images/kiln-portraits/IMG_2207.jpg b/public/images/2025/kiln-portraits/IMG_2207.jpg
+diff --git a/public/images/kiln-portraits/IMG_2207.svg b/public/images/2025/kiln-portraits/IMG_2207.svg
 similarity index 100%
-rename from public/images/kiln-portraits/IMG_2207.jpg
-rename to public/images/2025/kiln-portraits/IMG_2207.jpg
-diff --git a/public/images/kiln-portraits/IMG_2213.jpg b/public/images/2025/kiln-portraits/IMG_2213.jpg
+rename from public/images/kiln-portraits/IMG_2207.svg
+rename to public/images/2025/kiln-portraits/IMG_2207.svg
+diff --git a/public/images/kiln-portraits/IMG_2213.svg b/public/images/2025/kiln-portraits/IMG_2213.svg
 similarity index 100%
-rename from public/images/kiln-portraits/IMG_2213.jpg
-rename to public/images/2025/kiln-portraits/IMG_2213.jpg
-diff --git a/public/images/winter-market/DSC_0091.jpg b/public/images/2025/winter-market/DSC_0091.jpg
+rename from public/images/kiln-portraits/IMG_2213.svg
+rename to public/images/2025/kiln-portraits/IMG_2213.svg
+diff --git a/public/images/winter-market/DSC_0091.svg b/public/images/2025/winter-market/DSC_0091.svg
 similarity index 100%
-rename from public/images/winter-market/DSC_0091.jpg
-rename to public/images/2025/winter-market/DSC_0091.jpg
-diff --git a/public/images/harbour-light/IMG_0412.jpg b/public/images/2026/harbour-light/IMG_0412.jpg
+rename from public/images/winter-market/DSC_0091.svg
+rename to public/images/2025/winter-market/DSC_0091.svg
+diff --git a/public/images/harbour-light/IMG_0412.svg b/public/images/2026/harbour-light/IMG_0412.svg
 similarity index 100%
-rename from public/images/harbour-light/IMG_0412.jpg
-rename to public/images/2026/harbour-light/IMG_0412.jpg
-diff --git a/public/images/harbour-light/IMG_0418.jpg b/public/images/2026/harbour-light/IMG_0418.jpg
+rename from public/images/harbour-light/IMG_0412.svg
+rename to public/images/2026/harbour-light/IMG_0412.svg
+diff --git a/public/images/harbour-light/IMG_0418.svg b/public/images/2026/harbour-light/IMG_0418.svg
 similarity index 100%
-rename from public/images/harbour-light/IMG_0418.jpg
-rename to public/images/2026/harbour-light/IMG_0418.jpg
+rename from public/images/harbour-light/IMG_0418.svg
+rename to public/images/2026/harbour-light/IMG_0418.svg
 diff --git a/src/pages.js b/src/pages.js
 index 1c732eb..9d27f75 100644
 --- a/src/pages.js
@@ -91,7 +91,7 @@ index 2b5cfe5..a302f7f 100644
 +test('keeps galleries and images under the year of the shoot', () => {
 +  const harbour = pages.find(({ html }) => html.includes('<h1>Harbour Light</h1>'))
 +  assert.equal(harbour.path, '/gallery/2026/harbour-light/')
-+  assert.match(harbour.html, /<img src="\/images\/2026\/harbour-light\/IMG_0412\.jpg"/)
++  assert.match(harbour.html, /<img src="\/images\/2026\/harbour-light\/IMG_0412\.svg"/)
 +})
 +
 +test('redirects every old gallery URL to its new one', () => {

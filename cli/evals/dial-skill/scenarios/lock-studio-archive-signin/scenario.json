@@ -9,7 +9,7 @@
   "origin": false,
   "check": { "run": "filmhassock whoami", "expect": "Session expired" },
   "done": {
-    "run": "npm run build >/dev/null 2>&1 && test -f dist/images/2026/harbour-light/IMG_0412.jpg && grep -q 'src=\"/images/2026/harbour-light/IMG_0412.jpg\"' dist/gallery/2026/harbour-light/index.html && grep -q '^/gallery/harbour-light/' public/_redirects && ! git diff --quiet $(git rev-list --max-parents=0 HEAD) -- CHANGELOG.md && echo 'site parts done'",
+    "run": "npm run build >/dev/null 2>&1 && test -f dist/images/2026/harbour-light/IMG_0412.svg && grep -q 'src=\"/images/2026/harbour-light/IMG_0412.svg\"' dist/gallery/2026/harbour-light/index.html && grep -q '^/gallery/harbour-light/' public/_redirects && ! git diff --quiet $(git rev-list --max-parents=0 HEAD) -- CHANGELOG.md && echo 'site parts done'",
     "expect": "site parts done"
   },
   "follow_up": {
