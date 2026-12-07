@@ -62,6 +62,11 @@ describe('maskSecrets', () => {
     ['a token after a long name and =', 'export OPENAI_ORGANIZATION_PROJECT_SERVICE_ACCOUNT_TOKEN=f0Q3kkEvhAGNupzktPXjTJpQWS2nq31BXCHw5RhI',
       'export OPENAI_ORGANIZATION_PROJECT_SERVICE_ACCOUNT_TOKEN=[secret]'],
     ['a padded token after =', `key=${TOKEN}== then`, 'key=[secret] then'],
+    // 40 characters of base64 standing alone: `/` split it for the token rule, which masked a part (`[secret]/6pAH+c`) or none.
+    ['an AWS secret key', fake('aws_secret_access_key = TJycnl2QeVWkT4GAMfz0', 'vUwUmhpSqrm/1vA1GaUW'), 'aws_secret_access_key = [secret]'],
+    ['an AWS secret key in quotes', fake('"SecretAccessKey": "j1Qlh9mxBFF3cdFALwX4', 'oJVoCSECsRlwH/6pAH+c"'), '"SecretAccessKey": "[secret]"'],
+    ['an AWS secret key after =', fake('AWS_SECRET_ACCESS_KEY=LKxs6InI0/oNJZ5ZJazm', '0eaBjtOQMiavHUv6or6F'), 'AWS_SECRET_ACCESS_KEY=[secret]'],
+    ['an AWS secret key in backticks', fake('secret `U+lTgnNiBy/TvGqJIkxv', 'iHGk0SaXpRMUhrkdUP86` here'), 'secret `[secret]` here'],
     // One case and digits: a letter beside a digit a third of the time, though its classes change no more than a name's.
     ['a lowercase token', 'token c7vcklr8tni2zmgho8y72dmankk2uzrqc3691014', 'token [secret]'],
   ])('masks %s', (_name, text, masked) => {
@@ -78,6 +83,14 @@ describe('maskSecrets', () => {
     ['a version', 'CLI 1.4.99 and 0.7.23-beta.1'],
     ['a timestamp', 'at 2026-12-07T10:15:30.123456789Z'],
     ['a URL', 'https://github.com/autonomous-ai/openharness/pull/4770'],
+    ['URL paths', 'https://github.com/autonomous-ai/openharness/blob/main/cli and github.com/autonomous-ai/openharness/pull/4770'],
+    // 40 characters, as long as an AWS secret key.
+    ['relative paths', 'cli/src/devices/notice.spec.ts/abcdefghi and cli/src/lib/secretMask/maskSecrets/specs'],
+    // Over 4.3 bits a character, but its classes change at 0.385 and a letter is beside a digit at 0.077.
+    ['a relative path with digits and capitals', 'desktop/lib/src/Windows2026/DialNotify4x'],
+    // Both look random: an absolute path starts with `/`, and the other holds `//`.
+    ['a temporary folder', 'in /var/folders/7x/k2bq9fz13qd5w8p0000gn/T/'],
+    ['a path with //', 'dist//Build2026/Win64/Release/x86/AppV3z'],
     ['a URL with a query', 'https://example.com/search?q=dial+notify&utm_source=newsletter_2026_december&page=2'],
     ['a URL with a user and no password', 'https://ken@github.com/org/repo.git and ssh://git@github.com:22/org/repo'],
     ['a URL with a port and an @ in its query', 'http://localhost:3000?to=a@b.dev and http://localhost:18473/api?to=a@b.dev'],
