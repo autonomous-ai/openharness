@@ -39,6 +39,13 @@ describe('maskSecrets', () => {
     ['a private key cut short', fake('got -----BEGIN ', 'PRIVATE KEY-----\nF4keF4ke\nF4ke'), 'got [secret]'],
     ['a PGP private key', fake('got\n-----BEGIN PGP ', 'PRIVATE KEY BLOCK-----\nF4keF4ke\n-----END PGP ', 'PRIVATE KEY BLOCK-----\nthen'), 'got\n[secret]\nthen'],
     ['a JWT', fake('bearer eyJhbGciOiJIUzI1NiJ9', '.eyJzdWIiOiJmYWtlIn0.ZmFrZS1zaWduYXR1cmU ok'), 'bearer [secret] ok'],
+    // After an auth scheme a token is masked from 16 characters, half what the token rule takes; the scheme word stays.
+    ['a Bearer token', 'Authorization: Bearer F4keT0kenF4keT0ken', 'Authorization: Bearer [secret]'],
+    ['a Basic credential', `curl -H 'Authorization: Basic dXNlcjpGNGtlUGFzc3cwcmQ='`, `curl -H 'Authorization: Basic [secret]'`],
+    ['a token after Authorization: alone', 'Authorization: F4keT0kenF4keT0ken', 'Authorization: [secret]'],
+    ['a token after another scheme', 'Authorization: Token F4keT0kenF4keT0ken', 'Authorization: Token [secret]'],
+    ['a token after a scheme in any case', 'send BEARER F4keT0kenF4keT0ken.', 'send BEARER [secret].'],
+    ['a long Bearer token', `Bearer ${TOKEN}`, 'Bearer [secret]'],
     ['the password in a URL', 'postgres://admin:F4kePassw0rd@db.local:5432/app', 'postgres://admin:[secret]@db.local:5432/app'],
     ['the password in a URL with no user', 'redis://:F4kePassw0rd@localhost:6379', 'redis://:[secret]@localhost:6379'],
     // A URL's own parser ends the password at the last `@` before the host.
@@ -82,6 +89,8 @@ describe('maskSecrets', () => {
     // Both score over 4.3 bits a character.
     ['a dated plan name', 'docs/plans/2026-11-23-dial-wezterm-kitty-focus-follow-design.md'],
     ['a model name', 'unsloth/models--unsloth--Qwen3-4B-Instruct-2507-GGUF'],
+    // A short word, or a long one with no capital or digit after its first letter.
+    ['words after Bearer and Basic', 'Bearer of bad news, Basic internationalization, Authorization: required'],
     ['an integrity string', '"integrity": "sha512-v2kDEa1m2Pq0vLMZ7xZ9cGJmXzS3hW0Hk5sJ3yQ+Kp4gN8yR7tB6aE2fU1oI9wQ0eLrTzXcVbNmA/sDfGhJkLq=="'],
   ])('leaves %s', (_name, text) => {
     expect(maskSecrets(text)).toEqual({ text, count: 0 })
