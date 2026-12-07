@@ -1,0 +1,151 @@
+// The climb's flows: one per engine, each with a nested val/ flow, and their _state.json files as `climb.mjs init`
+// generates them. A climb flow is a flow whose state has a `climb` object; the runner reads only that it is there and
+// `climb.hooks`.
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join, relative, sep } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import { CLIMB_SEED, poolOf, splitOf } from './climbSplit.js'
+import type { Usage } from './parse.js'
+import { caseId, type Scenario } from './scenarios.js'
+import { writeSummaries } from './summarize.js'
+
+export const CLIMB_FLOWS = [{ flow: 'flow-climb', engine: 'claude' }, { flow: 'flow-codex-climb', engine: 'codex' }] as const
+
+export interface Round {
+  round: number
+  started_at: string
+  best_before: string
+  spend_start: { flow: number; val: number } // round 1's is taken before round 0's base pass
+  proposal: { model: string; usage: Usage; cost_usd: number } | null // its cost counts in spend_usd
+  candidates: {
+    variant: string; hypothesis: string; fault: string | null; train_mean: number | null; screened: boolean
+    val_mean: number | null; lo90: number | null; needless: number | null; harm: number | null; kept: boolean
+  }[]
+  best_val: { mean: number; needless: number; harm: number } | null
+  best_after: string | null
+  spend_usd: number
+  ended_at: string | null
+  narrated: boolean
+}
+
+export interface ClimbRecord {
+  hooks?: string
+  val?: string
+  seed?: string
+  best?: string
+  rounds?: Round[]
+  stopped?: { at: string; why: string } | null
+  paused_until?: string | null
+}
+
+// What the climb writes as it goes; the rest of a state is generated and must stay as init made it.
+const PROGRESS = ['best', 'rounds', 'stopped', 'paused_until']
+
+function filesIn(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true })
+    .flatMap((entry) => (entry.isDirectory() ? filesIn(join(dir, entry.name)) : [join(dir, entry.name)]))
+}
+
+const holdoutOf = (engine: string): string => (engine === 'codex' ? 'flow-codex-holdout5' : 'flow-holdout5')
+
+export function readState(flowDir: string): Record<string, any> {
+  return JSON.parse(readFileSync(join(flowDir, '_state.json'), 'utf8'))
+}
+
+export function climbStates(evalDir: string, scenarios: Scenario[]): Record<string, Record<string, unknown>> {
+  // harness_paths and the climb's folders are relative to cli/, where the runner runs, with / on every platform as the
+  // committed states have them.
+  const cliDir = join(evalDir, '..', '..')
+  const cliPath = (path: string): string => relative(cliDir, path).split(sep).join('/')
+  const scenarioFiles = (ids: string[]): string[] => ids.flatMap((id) => filesIn(join(evalDir, 'scenarios', id))).map(cliPath)
+  const { train, val } = splitOf(poolOf(evalDir), scenarios)
+  const states: Record<string, Record<string, unknown>> = {}
+  for (const { flow, engine } of CLIMB_FLOWS) {
+    const holdout = holdoutOf(engine)
+    const { harness_sha: _sha, ...base } = readState(join(evalDir, holdout))
+    // holdout5's own scenario files are replaced by the pool's, and its v10 hooks by the climb's own.
+    const own = new Set([
+      ...scenarioFiles((base.test_ids as string[]).map((id) => id.replace(/\.(claude|codex)$/, ''))),
+      ...(existsSync(join(evalDir, holdout, 'v10')) ? filesIn(join(evalDir, holdout, 'v10')).map(cliPath) : []),
+    ])
+    const hooks = engine === 'claude' ? cliPath(join(evalDir, flow, 'hooks')) : undefined
+    const hookFiles = hooks ? ['hooks.json', 'harness-answers.json'].map((name) => cliPath(join(evalDir, flow, 'hooks', name))) : []
+    const harnessPaths = [...new Set([
+      ...(base.harness_paths as string[]).filter((path) => !own.has(path)),
+      ...scenarioFiles([...train, ...val]),
+      ...hookFiles,
+    ])].sort()
+    const ids = (of: string[]): string[] => of.map((id) => caseId(id, engine))
+    const common = { ...base, train_ids: ids(train), val_ids: ids(val), test_ids: [], harness_paths: harnessPaths }
+    const hooksOf = hooks ? { hooks } : {}
+    states[flow] = {
+      ...common,
+      climb: { ...hooksOf, val: cliPath(join(evalDir, flow, 'val')), seed: CLIMB_SEED, best: 'baseline', rounds: [], stopped: null, paused_until: null },
+    }
+    states[`${flow}/val`] = { ...common, train_ids: [], climb: hooksOf }
+  }
+  return states
+}
+
+export function staticPart(state: Record<string, unknown>): Record<string, unknown> {
+  const { harness_sha: _sha, ...rest } = state
+  if (!rest.climb || typeof rest.climb !== 'object') return rest
+  return { ...rest, climb: Object.fromEntries(Object.entries(rest.climb).filter(([key]) => !PROGRESS.includes(key))) }
+}
+
+// The keys whose values differ, a climb key named within the climb, so a refusal says what to look at.
+function differing(a: Record<string, any>, b: Record<string, any>, prefix = ''): string[] {
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().flatMap((key) => {
+    if (isDeepStrictEqual(a[key], b[key])) return []
+    const nested = key === 'climb' && !prefix && a[key] && b[key] && typeof a[key] === 'object' && typeof b[key] === 'object'
+    return nested ? differing(a[key], b[key], 'climb.') : [`${prefix}${key}`]
+  })
+}
+
+// A person may approve the harness while the climb sleeps, writing harness_sha: the file is read again and only
+// `climb` replaced. The rename keeps a climb killed mid-write from leaving half a state.
+export function writeClimb(flowDir: string, climb: ClimbRecord): void {
+  const file = join(flowDir, '_state.json')
+  const temp = join(flowDir, `_state.json.${process.pid}.tmp`)
+  writeFileSync(temp, `${JSON.stringify({ ...readState(flowDir), climb }, null, 2)}\n`)
+  renameSync(temp, file)
+}
+
+const titleOf = (flow: string, engine: string): string =>
+  `${flow.endsWith('/val') ? 'Climb val' : 'Climb'}, ${engine === 'codex' ? 'Codex' : 'Claude Code'}`
+
+const INTRO = {
+  outer: "The climb's 74 train cases of the 98 read ones, in `crowd`: round 0 runs the shipped text, then each round\n"
+    + "runs its candidates. The proposer reads these rows alone; val's 24 cases are in `val/`, kept local until the climb\n"
+    + 'ends. `summarize.ts` writes the tables below from the rows.',
+  val: "The climb's 24 val cases (14 need, 10 no-need), in `crowd`, which the keep rule reads. Kept local until the climb\n"
+    + 'ends. `summarize.ts` writes the tables below from the rows.',
+}
+
+// holdout5's files carry the table markers summarize fills; the climb's take their body under a heading of their own.
+function skeletonOf(evalDir: string, flow: string, engine: string, name: 'narrative.md' | 'metrics.md'): string {
+  const text = readFileSync(join(evalDir, holdoutOf(engine), name), 'utf8')
+  const title = titleOf(flow, engine)
+  if (name === 'metrics.md') return `# ${title}: metrics${text.slice(text.indexOf('\n'))}`
+  const intro = flow.endsWith('/val') ? INTRO.val : INTRO.outer
+  return `# ${title}\n\n${intro}\n\n${text.slice(text.indexOf('## Status'))}`
+}
+
+/** `climb.mjs init` for one flow: writes its state when absent, or returns the keys in which the present one differs
+ *  from the generated one and touches nothing; then starts any missing narrative.md or metrics.md and summarizes. */
+export function initFlow(evalDir: string, flow: string, state: Record<string, unknown>): string[] {
+  const dir = join(evalDir, flow)
+  if (existsSync(join(dir, '_state.json'))) {
+    const keys = differing(staticPart(readState(dir)), staticPart(state))
+    if (keys.length) return keys
+  } else {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, '_state.json'), `${JSON.stringify(state, null, 2)}\n`)
+  }
+  const engine = state.engine === 'codex' ? 'codex' : 'claude'
+  for (const name of ['narrative.md', 'metrics.md'] as const) {
+    if (!existsSync(join(dir, name))) writeFileSync(join(dir, name), skeletonOf(evalDir, flow, engine, name))
+  }
+  writeSummaries(dir)
+  return []
+}
