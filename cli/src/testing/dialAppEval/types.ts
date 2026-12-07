@@ -330,7 +330,7 @@ export interface ProScreen {
   /** The app whose ring the daemon sends (`app_shown`), '' for none. */
   appShown: string
   /** The last `apps` frame's list, each app's agents as the model lists them for its room (pod_app_agents). failed: its
-   *  last turn failed (pod_agent_t failed), which its room draws while it is not busy (ph_room_scene). */
+   *  last turn failed (pod_agent_t failed), which the Pro draws while the agent is idle or Done (ph_room_scene). */
   apps: Array<{ id: string; count: number;
     agents: Array<{ id: string; name: string; state: 'idle' | 'working' | 'asking' | 'done' | 'offline'; failed: boolean }> }>
   /** The frame's hit list. action: the pod_action_t name, lower case, without POD_A_ (`pick_app`, `next`). */
