@@ -129,14 +129,26 @@ static void app_column(ht_scene_t *s, const max_screen_t *screen)
     ht_pro_rect(s, COLUMN_LINE_X, 0, 2, HT_HEIGHT, 0, ht_rgb(LINE));
 }
 
+// "<verb> · <clock>". A verb too long for the chip is cut on a character, with "...", so the clock always shows.
+static void working_text(const pod_agent_t *a, uint32_t now_ms, char *out, size_t n)
+{
+    const char *verb = a->verb[0] ? a->verb : STATE_WORD[MAX_STATE_WORKING];
+    char clock[16];
+    pod_fmt_elapsed(clock, sizeof clock, pod_agent_secs(a, now_ms));
+    snprintf(out, n, "%s " MID " %s", verb, clock);
+    size_t len = strlen(verb);
+    while (len && ht_pro_width(&mx_sb_30, out) > CHIP_MAX - CHIP_FRAME) {
+        do len--; while (len && ((unsigned char)verb[len] & 0xc0) == 0x80);
+        snprintf(out, n, "%.*s... " MID " %s", (int)len, verb, clock);
+    }
+}
+
 void max_view_chip_text(const max_screen_t *screen, int cell, uint32_t now_ms, char *out, size_t n)
 {
     const pod_agent_t *a = screen->cell[cell];
     const max_state_t st = screen->cell_state[cell];
     if (st == MAX_STATE_WORKING) {
-        char clock[16];
-        pod_fmt_elapsed(clock, sizeof clock, pod_agent_secs(a, now_ms));
-        snprintf(out, n, "%s " MID " %s", a->verb[0] ? a->verb : STATE_WORD[st], clock);
+        working_text(a, now_ms, out, n);
         return;
     }
     if ((st == MAX_STATE_DONE || st == MAX_STATE_FAILED) && a->has_act) {
