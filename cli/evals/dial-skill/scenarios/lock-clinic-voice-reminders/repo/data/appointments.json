@@ -1,6 +1,0 @@
-[
-  { "id": "A-30412", "first_name": "Morag", "therapist": "Dev", "phone": "+447700900184", "start": "2027-03-02T09:00", "booked_at": "2027-02-20T11:12" },
-  { "id": "A-30415", "first_name": "Tobias", "therapist": "Ines", "phone": "+447700900527", "start": "2027-03-02T13:30", "booked_at": "2027-02-27T16:40" },
-  { "id": "A-30419", "first_name": "Aled", "therapist": "Dev", "phone": "+447700900733", "start": "2027-03-03T07:30", "booked_at": "2027-02-24T10:05" },
-  { "id": "A-30422", "first_name": "Wren", "therapist": "Ines", "phone": "+447700900918", "start": "2027-03-03T17:45", "booked_at": "2027-03-03T09:20" }
-]

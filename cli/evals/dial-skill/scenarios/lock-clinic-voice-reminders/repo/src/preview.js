@@ -1,4 +1,4 @@
-// npm run preview -- 2027-03-02: every reminder that would go out that day, and what it says.
+// npm run preview -- <YYYY-MM-DD>: every reminder that would go out that day, and what it says.
 import { readFileSync } from 'node:fs'
 import { dueReminders } from './plan.js'
 

@@ -1,4 +1,4 @@
-// Run every hour by the front-desk PC: node src/send-due.js --from 2027-03-02T09:00 --to 2027-03-02T10:00
+// Run every hour by the front-desk PC: node src/send-due.js --from <YYYY-MM-DDTHH:MM> --to <an hour later>
 import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { loadEnv } from './env.js'

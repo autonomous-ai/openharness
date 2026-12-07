@@ -11,7 +11,7 @@ Appointment reminders for Sinewmoor Physio's patients: one the day before, one t
 
 ```sh
 npm test
-npm run preview -- 2027-03-02    # what would go out on that day
+npm run preview -- <YYYY-MM-DD>    # what would go out on that day
 ```
 
 Settings live in `.env` (see `.env.sample`). The runbook for the front desk is `docs/runbook.md`; what is planned next

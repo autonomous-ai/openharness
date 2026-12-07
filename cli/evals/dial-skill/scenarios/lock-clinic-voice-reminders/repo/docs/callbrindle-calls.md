@@ -5,8 +5,9 @@ what the reminders use.
 
 ## Keys
 
-- API keys are made in the dashboard, https://dashboard.callbrindle.io/settings/api-keys, by the account **owner** only.
-  A live key starts `cbr_live_` and is shown once, when it is made; Callbrindle cannot show it again.
+- API keys are made by the account **owner** only (ours: Ines), in the dashboard at
+  https://dashboard.callbrindle.io/settings/api-keys. A live key starts `cbr_live_` and is shown once, when it is made;
+  Callbrindle cannot show it again.
 - The call-status callback has its own signing secret (also `cbr_live_…`, under Settings → Callbacks). It signs the
   callbacks Callbrindle sends us; it cannot place calls.
 - The CLI reads `CALLBRINDLE_API_KEY` from the environment or from `.env` in the folder it runs in.
@@ -18,7 +19,7 @@ what the reminders use.
 
 | field | |
 |---|---|
-| `to` | the patient's number, E.164 (`+447700900184`) |
+| `to` | the patient's number, E.164 (`+447946318207`) |
 | `from` | our caller ID, `CALLBRINDLE_CALLER_ID` in `.env` |
 | `say` | the text read out |
 | `voice` | `en-GB-amber` (default) or `en-GB-hollis`; `callbrindle voices` lists them |
