@@ -6,7 +6,7 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { accessSync, constants, existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir, userInfo } from 'node:os'
 import { delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -27,6 +27,8 @@ export interface ProSimDeps {
   platform: NodeJS.Platform
   tmp: string
   env: NodeJS.ProcessEnv
+  /** The account's home, from its passwd entry: vitest's setup points HOME at a temp folder, so HOME cannot say. */
+  home: string
 }
 export type ProSimFirmware = 'this checkout' | 'PRO_SIM_FIRMWARE'
 export interface ProSimBuilt { bin: string; firmware: ProSimFirmware; commit: string | null }
@@ -53,6 +55,7 @@ export function proSimDeps(childProcess: Pick<typeof import('node:child_process'
     platform: process.platform,
     tmp: tmpdir(),
     env: process.env,
+    home: userInfo().homedir,
   }
 }
 
@@ -96,8 +99,9 @@ export async function buildProSim(given: Partial<ProSimDeps> = {}): Promise<ProS
   const gap = (reason: string): ProSimGap => ({ reason, firmware, commit })
   if (!(await deps.has('cc'))) return gap('no cc')
 
-  // pro_sim.sh's own default, read the same way: `${IDF_PATH:-$HOME/esp/esp-idf-5.5.4}`.
-  const idf = deps.env.IDF_PATH || join(deps.env.HOME ?? homedir(), 'esp', 'esp-idf-5.5.4')
+  // pro_sim.sh's default, `${IDF_PATH:-$HOME/esp/esp-idf-5.5.4}`, but from the account's home: under vitest HOME is a
+  // temp folder. pro_sim.sh gets IDF_PATH on its command line below, so its own default is never used.
+  const idf = deps.env.IDF_PATH || join(deps.home, 'esp', 'esp-idf-5.5.4')
   const cjson = join(idf, 'components', 'json', 'cJSON')
   const folder = existsSync(join(cjson, 'cJSON.c')) ? join(deps.tmp, `harness-pro-sim-${inputsHash(fw, cjson)}`) : null
   // The folder only ever appears by the rename below, so one there is a finished build.
