@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptyPorts, type CoreApi, type RemoteClient, type WifiPort } from '../core/api.js'
 import { AutonomousDeviceService } from '../lib/autonomous-device/service.js'
 import { createDeviceStore } from '../lib/autonomous-device/storeRuntime.js'
+import { deriveTurnSummary } from '../lib/deviceRecap.js'
 import type { LiveEvent } from '../lib/normalize.js'
 import { maskFullText } from '../lib/recapMask.js'
 import { fakeCore } from '../testing/fakeCore.js'
@@ -353,6 +354,20 @@ describe('the Wi-Fi device reads names and stored turns masked', () => {
     const [listed] = (await ask({ type: 'agents.list' })).agents
     expect(listed.name).toBe('Fix [secret]')
     expect(listed.recap).toBe('Set +')
+  })
+
+  it('a headline cut inside its only run, a key, lists no headline and reads back empty, never its marker alone', async () => {
+    const { core, hello, ask } = named()
+    // An answer that opens with one long run, a key in it: the writer cut the headline inside the key.
+    const [recap, text] = deriveTurnSummary(`https://example.com/${'a'.repeat(140)}?key=${SECRET} is the page.`)!.split('\n\n')
+    expect(recap.endsWith(`${SECRET.slice(0, 13)} +`)).toBe(true)
+    vi.mocked(core.turns.recent).mockResolvedValue([{ recap, text }] as never)
+    await hello()
+    const [listed] = (await ask({ type: 'agents.list' })).agents
+    expect(listed).not.toHaveProperty('recap')
+    const [turn] = (await ask({ type: 'recap', machineId: 'machine-1', agentId: 'agent', n: 1 })).turns
+    expect(turn.recap).toBe('')
+    expect(leaks(turn.text, SECRET)).toBe(false)
   })
 
   it('focus.changed names the agent masked', async () => {

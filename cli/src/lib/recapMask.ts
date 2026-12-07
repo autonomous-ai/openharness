@@ -44,8 +44,8 @@ export function maskRecapText(text: string): string {
 
 /**
  * A stored headline (`deriveTurnSummary`'s cut ends it in ` +`, which is no part of the run it cut). One that was one run
- * cut inside it (a long URL) keeps nothing, and comes back empty rather than as ` +` alone: its reader then makes one
- * from the body, as for any short headline (extendShortRecap).
+ * cut inside it (a long URL) keeps nothing, and comes back empty rather than as ` +` alone: a dial's read (FleetRouter)
+ * then makes one from the body, as for any short headline (extendShortRecap); the Wi-Fi device's list shows none.
  */
 export function maskRecapLine(recap: string): string {
   if (!recap.endsWith(LINE_MORE)) return maskSecrets(recap).text
