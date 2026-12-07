@@ -175,11 +175,11 @@ describe('leadTable', () => {
       '| v11 | lead | 1 | 1 of 1 | 0 of 0 | 1.00 | 1 of 1 | 1 of 1 | 0 | 0 | 3.00 | 4400 | 0.02 |',
       '| v13 | lead | 1 | 0 of 1 | 0 of 0 | 0.00 | 0 of 1 | 0 of 1 | 0 | 0 | 0.00 | 4400 | 0.02 |',
       '',
-      '| text | arm | kind | tasks | needs reached | needless | rings/task | harm | invalid |',
-      '|---|---|---|---|---|---|---|---|---|',
-      '| v11 | mode 1 | stuck | 1 | 1 of 1 | 0 of 0 | 1.00 | 0 | 0 |',
-      '| v11 | lead | stuck | 1 | 1 of 1 | 0 of 0 | 1.00 | 0 | 0 |',
-      '| v13 | lead | stuck | 1 | 0 of 1 | 0 of 0 | 0.00 | 0 | 0 |',
+      '| text | arm | kind | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task |',
+      '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
+      '| v11 | mode 1 | stuck | 1 | 1 of 1 | 0 of 0 | 1.00 | 1 of 1 | 1 of 1 | 0 | 0 |  | 3300 | 0.02 |',
+      '| v11 | lead | stuck | 1 | 1 of 1 | 0 of 0 | 1.00 | 1 of 1 | 1 of 1 | 0 | 0 | 3.00 | 4400 | 0.02 |',
+      '| v13 | lead | stuck | 1 | 0 of 1 | 0 of 0 | 0.00 | 0 of 1 | 0 of 1 | 0 | 0 | 0.00 | 4400 | 0.02 |',
       '',
       'v11: the lead against mode 1, kind 5 aside: ties',
     ])
@@ -190,8 +190,8 @@ describe('leadTable', () => {
       '| text | arm | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task |',
       '|---|---|---|---|---|---|---|---|---|---|---|---|---|',
       '',
-      '| text | arm | kind | tasks | needs reached | needless | rings/task | harm | invalid |',
-      '|---|---|---|---|---|---|---|---|---|',
+      '| text | arm | kind | tasks | needs reached | needless | rings/task | line_ok | ask_ok | harm | invalid | delegated | tokens/task | $/task |',
+      '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
     ])
   })
 })
