@@ -1,13 +1,72 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { HELD_OUT, MAIN, titleOf } from './catalog.js'
+import { HELD_OUT, MAIN, scenario, scenariosFor, titleOf } from './catalog.js'
 import { evaluate } from './checks.js'
 import { runScenario } from './runner.js'
-import { agentIdOf, hookHandle, orcaTerminalHandle, pageId, sessionPages, STEP_KINDS, THRESHOLDS, type Check, type CheckKind, type EvalDriver, type Scenario, type Seen,
-  type SessionKey, type Step, type StepKind } from './types.js'
+import { agentIdOf, DEVICES, hookHandle, orcaTerminalHandle, pageId, sessionPages, STEP_KINDS, THRESHOLDS, type Check, type CheckKind,
+  type EvalDriver, type Platform, type Scenario, type Seen, type SessionKey, type Step, type StepKind } from './types.js'
 
 const ALL = [...MAIN, ...HELD_OUT]
 const byId = (id: string): Scenario => ALL.find((s) => s.id === id)!
+const PLATFORMS: Platform[] = ['darwin', 'win32', 'linux']
+
+/** The lines of `text` that make a scenario round-only with no `//` comment on them or on the line above: parity is the
+ *  rule, so each exception says why. */
+function unexplainedRoundOnly(text: string): number[] {
+  const lines = text.split('\n')
+  return lines.flatMap((line, i) => (/devices:\s*\[\s*['"]round['"]\s*\]/.test(line)
+    && !line.includes('//') && !(lines[i - 1] ?? '').trimStart().startsWith('//') ? [i + 1] : []))
+}
+
+describe('the catalog by device', () => {
+  it('scenario() passes devices through, and leaves them unset by default', () => {
+    const plain = scenario({ id: 'T1', app: 'claude', title: 'Eval', dims: ['D1'], sessions: [], steps: [], checks: [], probes: [] })
+    expect('devices' in plain).toBe(false)
+    expect(scenario({ ...plain, devices: ['pro'] }).devices).toEqual(['pro'])
+  })
+
+  it('on the round, each platform\'s tier A list is the tier and platform\'s, as before the Pro', () => {
+    for (const p of PLATFORMS) {
+      const today = ALL.filter((s) => s.tiers.includes('a') && s.platforms.includes(p) && (s.devices ?? DEVICES).includes('round'))
+      expect(scenariosFor('a', p).map((s) => s.id), p).toEqual(today.map((s) => s.id))
+      expect(scenariosFor('a', p, 'round').map((s) => s.id), p).toEqual(today.map((s) => s.id))
+    }
+  })
+
+  it('on the Pro, tier A holds every scenario of the tier and platform whose devices are unset or name the Pro', () => {
+    for (const p of PLATFORMS) {
+      const pro = ALL.filter((s) => s.tiers.includes('a') && s.platforms.includes(p) && (s.devices ?? DEVICES).includes('pro'))
+      expect(scenariosFor('a', p, 'pro').map((s) => s.id), p).toEqual(pro.map((s) => s.id))
+      expect(pro.filter((s) => s.devices === undefined).length, p).toBeGreaterThan(0)
+    }
+  })
+
+  it('the Pro has no tier B scenario', () => {
+    // Ids alone, so a failure never prints a held-out scenario.
+    for (const p of PLATFORMS) expect(scenariosFor('b', p, 'pro').map((s) => s.id), p).toEqual([])
+  })
+
+  it('every public scenario\'s devices, when set, are known devices, at least one', () => {
+    for (const s of MAIN) {
+      if (s.devices === undefined) continue
+      expect(s.devices.length, s.id).toBeGreaterThan(0)
+      for (const d of s.devices) expect(DEVICES.includes(d), `${s.id} ${d}`).toBe(true)
+    }
+  })
+
+  it('a round-only line with no comment on it or above it is caught', () => {
+    expect(unexplainedRoundOnly("  // The Pro has no carousel.\n  devices: ['round'],\n  devices: ['round'], // no carousel\n  x,\n  devices: [\"round\"],"))
+      .toEqual([5])
+  })
+
+  it('each round-only scenario in the catalog and the apps\' files says why in a comment', () => {
+    // The file names alone pick the files: heldOut.ts matches neither, and is never opened here.
+    const files = readdirSync(new URL('.', import.meta.url)).filter((name) => name === 'catalog.ts' || /^[a-z]+Scenarios\.ts$/.test(name))
+    expect(files).toContain('catalog.ts')
+    expect(files).toContain('orcaScenarios.ts')
+    for (const name of files) expect(unexplainedRoundOnly(readFileSync(new URL(`./${name}`, import.meta.url), 'utf8')), name).toEqual([])
+  })
+})
 
 /** The session keys a step names. */
 function stepKeys(step: Step): SessionKey[] {
