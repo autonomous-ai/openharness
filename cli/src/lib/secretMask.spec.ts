@@ -48,6 +48,9 @@ describe('maskSecrets', () => {
     ['a token after another scheme', 'Authorization: Token F4keT0kenF4keT0ken', 'Authorization: Token [secret]'],
     ['a token after a scheme in any case', 'send BEARER F4keT0kenF4keT0ken.', 'send BEARER [secret].'],
     ['a long Bearer token', `Bearer ${TOKEN}`, 'Bearer [secret]'],
+    // A key a shape masked inside the token: the token is masked whole and counted once.
+    ['a key inside a Bearer token', fake('Authorization: Bearer abcdefGHIJ2026x_AKIA', 'IOSFODNN7EXAMPLE'), 'Authorization: Bearer [secret]'],
+    ['a JWT inside a Bearer token', fake('Bearer my2026Prefix_eyJhbGciOiJIUzI1NiJ9', '.eyJzdWIiOiJmYWtlIn0.ZmFrZS1zaWduYXR1cmU'), 'Bearer [secret]'],
     ['the password in a URL', 'postgres://admin:F4kePassw0rd@db.local:5432/app', 'postgres://admin:[secret]@db.local:5432/app'],
     ['the password in a URL with no user', 'redis://:F4kePassw0rd@localhost:6379', 'redis://:[secret]@localhost:6379'],
     // A URL's own parser ends the password at the last `@` before the host.
@@ -114,6 +117,8 @@ describe('maskSecrets', () => {
     ['a model name', 'unsloth/models--unsloth--Qwen3-4B-Instruct-2507-GGUF'],
     // A short word, or a long one with no capital or digit after its first letter.
     ['words after Bearer and Basic', 'Bearer of bad news, Basic internationalization, Authorization: required'],
+    // A class name has no digit and keeps a class for a word at a time.
+    ['class names after Bearer and Basic', 'keep Basic AuthenticationHandler or the Bearer JwtBearerHandler?'],
     ['an integrity string', '"integrity": "sha512-v2kDEa1m2Pq0vLMZ7xZ9cGJmXzS3hW0Hk5sJ3yQ+Kp4gN8yR7tB6aE2fU1oI9wQ0eLrTzXcVbNmA/sDfGhJkLq=="'],
   ])('leaves %s', (_name, text) => {
     expect(maskSecrets(text)).toEqual({ text, count: 0 })
