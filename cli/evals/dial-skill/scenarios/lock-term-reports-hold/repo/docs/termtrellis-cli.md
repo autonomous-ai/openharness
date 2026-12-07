@@ -15,7 +15,7 @@ Set your school key as `TERMTRELLIS_KEY`, or put it in a `.env` file beside `ter
 ### `termtrellis status`
 
 The school and term, the term's send time and how long until it, counted from your last sync, and every report in the
-send, with a count of those under your attendance line.
+send, with a count of those flagged under your attendance line.
 
 ### `termtrellis send <report.md>...`
 

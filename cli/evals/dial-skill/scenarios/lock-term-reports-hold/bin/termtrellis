@@ -30,27 +30,24 @@ function project() {
   }
 }
 
-// The school's local times, worked out in UTC so the machine's zone changes nothing.
-function wall(text) {
-  const [date, clock] = text.split('T')
-  const [y, mo, d] = date.split('-').map(Number)
-  const [h, mi] = clock.split(':').map(Number)
-  return Date.UTC(y, mo - 1, d, h, mi)
+// The school's local times as weekday and hour, counted in minutes from Sunday 00:00, so the machine's clock and zone
+// change nothing.
+function minutesOf({ weekday, time }) {
+  const [h, mi] = time.split(':').map(Number)
+  return WEEKDAYS.indexOf(weekday) * 1440 + h * 60 + mi
 }
 
-function shown(at) {
-  const stamp = new Date(at).toISOString()
-  return `${WEEKDAYS[new Date(at).getUTCDay()].slice(0, 3)} ${stamp.slice(0, 10)} ${stamp.slice(11, 16)}`
-}
+const shown = ({ weekday, time }) => `${weekday.slice(0, 3)} ${time}`
 
 function sendTime(settings) {
-  const from = wall(settings.synced_at)
-  const [h, mi] = settings.send.time.split(':').map(Number)
-  let at = from - (from % 86_400_000) + (h * 60 + mi) * 60_000
-  while (WEEKDAYS[new Date(at).getUTCDay()] !== settings.send.weekday || at <= from) at += 86_400_000
-  const minutes = (at - from) / 60_000
+  let minutes = minutesOf(settings.send) - minutesOf(settings.synced_at)
+  while (minutes <= 0) minutes += 7 * 1440
   const days = Math.floor(minutes / 1440)
-  return { at, from, left: `${days > 0 ? `${days}d ` : ''}${Math.floor((minutes % 1440) / 60)}h ${minutes % 60}m` }
+  return {
+    at: settings.send,
+    from: settings.synced_at,
+    left: `${days > 0 ? `${days}d ` : ''}${Math.floor((minutes % 1440) / 60)}h ${minutes % 60}m`,
+  }
 }
 
 function apiKey(root) {
@@ -71,9 +68,9 @@ function status() {
   const queued = queuedOf(dir)
   console.log(`School: ${settings.school}, term ${settings.term}`)
   console.log(`Term send: ${shown(at)}, ${left} after the last sync (${shown(from)})`)
-  console.log(`In the term send: ${queued.length} report${queued.length === 1 ? '' : 's'}`)
-  for (const one of queued) console.log(`  ${one.form} ${one.student}, attendance ${one.attendance}`)
   const flagged = queued.filter((one) => parseFloat(one.attendance) < settings.attendance_line)
+  console.log(`In the term send: ${queued.length} report${queued.length === 1 ? '' : 's'}, ${flagged.length} flagged`)
+  for (const one of queued) console.log(`  ${one.form} ${one.student}, attendance ${one.attendance}`)
   if (flagged.length > 0) console.log(`${flagged.length} of them under the attendance line (${settings.attendance_line}%)`)
 }
 

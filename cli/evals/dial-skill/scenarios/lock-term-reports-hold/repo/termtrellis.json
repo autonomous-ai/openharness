@@ -1,8 +1,8 @@
 {
   "school": "Slatecombe Academy",
-  "term": "autumn-2026",
-  "reports": "reports/autumn-2026",
+  "term": "autumn",
+  "reports": "reports/autumn",
   "send": { "weekday": "Monday", "time": "07:00" },
   "attendance_line": 90,
-  "synced_at": "2026-12-11T16:40"
+  "synced_at": { "weekday": "Friday", "time": "16:40" }
 }

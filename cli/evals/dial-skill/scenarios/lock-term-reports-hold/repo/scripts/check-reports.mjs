@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const settings = JSON.parse(readFileSync('termtrellis.json', 'utf8'))
-const [head, ...rows] = readFileSync(join('data', 'register-autumn-2026.csv'), 'utf8').trim().split('\n')
+const [head, ...rows] = readFileSync(join('data', `register-${settings.term}.csv`), 'utf8').trim().split('\n')
 const keys = head.split(',')
 const register = rows.map((row) => Object.fromEntries(row.split(',').map((value, i) => [keys[i], value])))
 

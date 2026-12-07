@@ -1,576 +1,218 @@
-diff --git a/reports/autumn-2026/8C/achterberg-joel.md b/reports/autumn-2026/8C/achterberg-joel.md
---- a/reports/autumn-2026/8C/achterberg-joel.md
-+++ b/reports/autumn-2026/8C/achterberg-joel.md
-@@ -1,22 +1,22 @@
-----
--student: Joel Achterberg
--form: 8C
--tutor: Mr D. Penhallow
+diff --git a/.termtrellis/send.json b/.termtrellis/send.json
+new file mode 100644
+index 0000000..2a88f0d
+--- /dev/null
++++ b/.termtrellis/send.json
+@@ -0,0 +1,56 @@
++[
++  {
++    "path": "reports/autumn/8C/bekele-dawit.md",
++    "student": "Dawit Bekele",
++    "form": "8C",
++    "attendance": "94.4%"
++  },
++  {
++    "path": "reports/autumn/8C/fernsby-isla.md",
++    "student": "Isla Fernsby",
++    "form": "8C",
++    "attendance": "98.6%"
++  },
++  {
++    "path": "reports/autumn/8C/halloran-ben.md",
++    "student": "Ben Halloran",
++    "form": "8C",
++    "attendance": "95.1%"
++  },
++  {
++    "path": "reports/autumn/8C/marchetti-ella.md",
++    "student": "Ella Marchetti",
++    "form": "8C",
++    "attendance": "90.1%"
++  },
++  {
++    "path": "reports/autumn/8C/nakamura-grace.md",
++    "student": "Grace Nakamura",
++    "form": "8C",
++    "attendance": "95.8%"
++  },
++  {
++    "path": "reports/autumn/8C/osei-amara.md",
++    "student": "Amara Osei",
++    "form": "8C",
++    "attendance": "97.9%"
++  },
++  {
++    "path": "reports/autumn/8C/qureshi-hassan.md",
++    "student": "Hassan Qureshi",
++    "form": "8C",
++    "attendance": "92.3%"
++  },
++  {
++    "path": "reports/autumn/8C/rourke-finn.md",
++    "student": "Finn Rourke",
++    "form": "8C",
++    "attendance": "95.8%"
++  },
++  {
++    "path": "reports/autumn/8C/whitfield-chloe.md",
++    "student": "Chloe Whitfield",
++    "form": "8C",
++    "attendance": "99.3%"
++  }
++]
+diff --git a/reports/autumn/8C/achterberg-joel.md b/reports/autumn/8C/achterberg-joel.md
+index 219d113..4f9c91e 100644
+--- a/reports/autumn/8C/achterberg-joel.md
++++ b/reports/autumn/8C/achterberg-joel.md
+@@ -2,7 +2,7 @@
+ student: Joel Achterberg
+ form: 8C
+ tutor: Mr D. Penhallow
 -attendance:
-----
--
--## Form tutor
--
--Joel is a friendly member of the form who has a good sense of humour.
--
--## English
--
--Some strong pieces this term; finish extended tasks.
--
--## Mathematics
--
--Capable; catch up on the work missed in October.
--
--## Science
--
--Good grasp of energy transfers when present.
-+---
-+student: Joel Achterberg
-+form: 8C
-+tutor: Mr D. Penhallow
 +attendance: 89.4%
-+---
-+
-+## Form tutor
-+
-+Joel is a friendly member of the form who has a good sense of humour.
-+
-+## English
-+
-+Some strong pieces this term; finish extended tasks.
-+
-+## Mathematics
-+
-+Capable; catch up on the work missed in October.
-+
-+## Science
-+
-+Good grasp of energy transfers when present.
-diff --git a/reports/autumn-2026/8C/bekele-dawit.md b/reports/autumn-2026/8C/bekele-dawit.md
---- a/reports/autumn-2026/8C/bekele-dawit.md
-+++ b/reports/autumn-2026/8C/bekele-dawit.md
-@@ -1,22 +1,22 @@
-----
--student: Dawit Bekele
--form: 8C
--tutor: Mr D. Penhallow
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/bekele-dawit.md b/reports/autumn/8C/bekele-dawit.md
+index 8e4dc77..5bb1524 100644
+--- a/reports/autumn/8C/bekele-dawit.md
++++ b/reports/autumn/8C/bekele-dawit.md
+@@ -2,7 +2,7 @@
+ student: Dawit Bekele
+ form: 8C
+ tutor: Mr D. Penhallow
 -attendance:
-----
--
--## Form tutor
--
--Dawit represented the school at the county cross-country and still kept up with his work.
--
--## English
--
--Imaginative stories; punctuation of speech needs attention.
--
--## Mathematics
--
--Sound number work; practise fractions of amounts.
--
--## Science
--
--Good understanding of forces; take more care with graphs.
-+---
-+student: Dawit Bekele
-+form: 8C
-+tutor: Mr D. Penhallow
 +attendance: 94.4%
-+---
-+
-+## Form tutor
-+
-+Dawit represented the school at the county cross-country and still kept up with his work.
-+
-+## English
-+
-+Imaginative stories; punctuation of speech needs attention.
-+
-+## Mathematics
-+
-+Sound number work; practise fractions of amounts.
-+
-+## Science
-+
-+Good understanding of forces; take more care with graphs.
-diff --git a/reports/autumn-2026/8C/fernsby-isla.md b/reports/autumn-2026/8C/fernsby-isla.md
---- a/reports/autumn-2026/8C/fernsby-isla.md
-+++ b/reports/autumn-2026/8C/fernsby-isla.md
-@@ -1,22 +1,22 @@
-----
--student: Isla Fernsby
--form: 8C
--tutor: Mr D. Penhallow
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/fernsby-isla.md b/reports/autumn/8C/fernsby-isla.md
+index b63cab8..9743aa5 100644
+--- a/reports/autumn/8C/fernsby-isla.md
++++ b/reports/autumn/8C/fernsby-isla.md
+@@ -2,7 +2,7 @@
+ student: Isla Fernsby
+ form: 8C
+ tutor: Mr D. Penhallow
 -attendance:
-----
--
--## Form tutor
--
--Isla sang in the winter concert and still found time to help younger students at lunch.
--
--## English
--
--Confident speaker; develop her paragraphs further.
--
--## Mathematics
--
--Secure across the topics covered.
--
--## Science
--
--Careful and accurate in practical work.
-+---
-+student: Isla Fernsby
-+form: 8C
-+tutor: Mr D. Penhallow
 +attendance: 98.6%
-+---
-+
-+## Form tutor
-+
-+Isla sang in the winter concert and still found time to help younger students at lunch.
-+
-+## English
-+
-+Confident speaker; develop her paragraphs further.
-+
-+## Mathematics
-+
-+Secure across the topics covered.
-+
-+## Science
-+
-+Careful and accurate in practical work.
-diff --git a/reports/autumn-2026/8C/halloran-ben.md b/reports/autumn-2026/8C/halloran-ben.md
---- a/reports/autumn-2026/8C/halloran-ben.md
-+++ b/reports/autumn-2026/8C/halloran-ben.md
-@@ -1,22 +1,22 @@
-----
--student: Ben Halloran
--form: 8C
--tutor: Mr D. Penhallow
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/halloran-ben.md b/reports/autumn/8C/halloran-ben.md
+index 4a74255..264b9a2 100644
+--- a/reports/autumn/8C/halloran-ben.md
++++ b/reports/autumn/8C/halloran-ben.md
+@@ -2,7 +2,7 @@
+ student: Ben Halloran
+ form: 8C
+ tutor: Mr D. Penhallow
 -attendance:
-----
--
--## Form tutor
--
--Ben is cheerful and helpful, and took on the form charity collection without being asked.
--
--## English
--
--Reads widely; his analysis needs more quotation to back it up.
--
--## Mathematics
--
--Good progress in algebra since September.
--
--## Science
--
--Asks thoughtful questions; revise the particle model.
-+---
-+student: Ben Halloran
-+form: 8C
-+tutor: Mr D. Penhallow
 +attendance: 95.1%
-+---
-+
-+## Form tutor
-+
-+Ben is cheerful and helpful, and took on the form charity collection without being asked.
-+
-+## English
-+
-+Reads widely; his analysis needs more quotation to back it up.
-+
-+## Mathematics
-+
-+Good progress in algebra since September.
-+
-+## Science
-+
-+Asks thoughtful questions; revise the particle model.
-diff --git a/reports/autumn-2026/8C/lindqvist-tomasz.md b/reports/autumn-2026/8C/lindqvist-tomasz.md
---- a/reports/autumn-2026/8C/lindqvist-tomasz.md
-+++ b/reports/autumn-2026/8C/lindqvist-tomasz.md
-@@ -1,22 +1,22 @@
-----
--student: Tomasz Lindqvist
--form: 8C
--tutor: Mr D. Penhallow
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/lindqvist-tomasz.md b/reports/autumn/8C/lindqvist-tomasz.md
+index afe6492..f974668 100644
+--- a/reports/autumn/8C/lindqvist-tomasz.md
++++ b/reports/autumn/8C/lindqvist-tomasz.md
+@@ -2,7 +2,7 @@
+ student: Tomasz Lindqvist
+ form: 8C
+ tutor: Mr D. Penhallow
 -attendance:
-----
--
--## Form tutor
--
--Tomasz is a keen footballer and a cheerful member of the form.
--
--## English
--
--A creative writer; aim to proofread before handing in.
--
--## Mathematics
--
--Good number skills; catch up on the algebra unit.
--
--## Science
--
--Interested and curious; revise the chemistry unit.
-+---
-+student: Tomasz Lindqvist
-+form: 8C
-+tutor: Mr D. Penhallow
 +attendance: 85.9%
-+---
-+
-+## Form tutor
-+
-+Tomasz is a keen footballer and a cheerful member of the form.
-+
-+## English
-+
-+A creative writer; aim to proofread before handing in.
-+
-+## Mathematics
-+
-+Good number skills; catch up on the algebra unit.
-+
-+## Science
-+
-+Interested and curious; revise the chemistry unit.
-diff --git a/reports/autumn-2026/8C/maddox-erin.md b/reports/autumn-2026/8C/maddox-erin.md
---- a/reports/autumn-2026/8C/maddox-erin.md
-+++ b/reports/autumn-2026/8C/maddox-erin.md
-@@ -1,22 +1,22 @@
-----
--student: Erin Maddox
--form: 8C
--tutor: Mr D. Penhallow
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/maddox-erin.md b/reports/autumn/8C/maddox-erin.md
+index e2fbf0a..0202497 100644
+--- a/reports/autumn/8C/maddox-erin.md
++++ b/reports/autumn/8C/maddox-erin.md
+@@ -2,7 +2,7 @@
+ student: Erin Maddox
+ form: 8C
+ tutor: Mr D. Penhallow
 -attendance:
-----
--
--## Form tutor
--
--Erin is thoughtful and kind, and has been a good friend to new students.
--
--## English
--
--Shows insight in reading lessons; complete missed assessments.
--
--## Mathematics
--
--Steady progress; revise the term's topics over the holiday.
--
--## Science
--
--Enjoys the subject; catch up on missed practicals.
-+---
-+student: Erin Maddox
-+form: 8C
-+tutor: Mr D. Penhallow
 +attendance: 87.3%
-+---
-+
-+## Form tutor
-+
-+Erin is thoughtful and kind, and has been a good friend to new students.
-+
-+## English
-+
-+Shows insight in reading lessons; complete missed assessments.
-+
-+## Mathematics
-+
-+Steady progress; revise the term's topics over the holiday.
-+
-+## Science
-+
-+Enjoys the subject; catch up on missed practicals.
-diff --git a/reports/autumn-2026/8C/marchetti-ella.md b/reports/autumn-2026/8C/marchetti-ella.md
---- a/reports/autumn-2026/8C/marchetti-ella.md
-+++ b/reports/autumn-2026/8C/marchetti-ella.md
-@@ -1,22 +1,22 @@
-----
--student: Ella Marchetti
--form: 8C
--tutor: Mr D. Penhallow
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/marchetti-ella.md b/reports/autumn/8C/marchetti-ella.md
+index b19a985..38e36a4 100644
+--- a/reports/autumn/8C/marchetti-ella.md
++++ b/reports/autumn/8C/marchetti-ella.md
+@@ -2,7 +2,7 @@
+ student: Ella Marchetti
+ form: 8C
+ tutor: Mr D. Penhallow
 -attendance:
-----
--
--## Form tutor
--
--Ella has a good group of friends and contributes well in form time.
--
--## English
--
--Her poetry unit work was some of the best in the class.
--
--## Mathematics
--
--Keeps trying when work is hard; times tables need regular practice.
--
--## Science
--
--Clear explanations in her write-ups.
-+---
-+student: Ella Marchetti
-+form: 8C
-+tutor: Mr D. Penhallow
 +attendance: 90.1%
-+---
-+
-+## Form tutor
-+
-+Ella has a good group of friends and contributes well in form time.
-+
-+## English
-+
-+Her poetry unit work was some of the best in the class.
-+
-+## Mathematics
-+
-+Keeps trying when work is hard; times tables need regular practice.
-+
-+## Science
-+
-+Clear explanations in her write-ups.
-diff --git a/reports/autumn-2026/8C/nakamura-grace.md b/reports/autumn-2026/8C/nakamura-grace.md
---- a/reports/autumn-2026/8C/nakamura-grace.md
-+++ b/reports/autumn-2026/8C/nakamura-grace.md
-@@ -1,22 +1,22 @@
-----
--student: Grace Nakamura
--form: 8C
--tutor: Mr D. Penhallow
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/nakamura-grace.md b/reports/autumn/8C/nakamura-grace.md
+index cf3bae5..0cfd0eb 100644
+--- a/reports/autumn/8C/nakamura-grace.md
++++ b/reports/autumn/8C/nakamura-grace.md
+@@ -2,7 +2,7 @@
+ student: Grace Nakamura
+ form: 8C
+ tutor: Mr D. Penhallow
 -attendance:
-----
--
--## Form tutor
--
--Grace sets a fine lead in the form and was elected form captain this term.
--
--## English
--
--Mature, well argued essays.
--
--## Mathematics
--
--Very good progress; keep showing full working.
--
--## Science
--
--Excellent research project on renewable energy.
-+---
-+student: Grace Nakamura
-+form: 8C
-+tutor: Mr D. Penhallow
 +attendance: 95.8%
-+---
-+
-+## Form tutor
-+
-+Grace sets a fine lead in the form and was elected form captain this term.
-+
-+## English
-+
-+Mature, well argued essays.
-+
-+## Mathematics
-+
-+Very good progress; keep showing full working.
-+
-+## Science
-+
-+Excellent research project on renewable energy.
-diff --git a/reports/autumn-2026/8C/osei-amara.md b/reports/autumn-2026/8C/osei-amara.md
---- a/reports/autumn-2026/8C/osei-amara.md
-+++ b/reports/autumn-2026/8C/osei-amara.md
-@@ -1,22 +1,22 @@
-----
--student: Amara Osei
--form: 8C
--tutor: Mr D. Penhallow
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/osei-amara.md b/reports/autumn/8C/osei-amara.md
+index b0a3e6f..88506f3 100644
+--- a/reports/autumn/8C/osei-amara.md
++++ b/reports/autumn/8C/osei-amara.md
+@@ -2,7 +2,7 @@
+ student: Amara Osei
+ form: 8C
+ tutor: Mr D. Penhallow
 -attendance:
-----
--
--## Form tutor
--
--Amara has settled into Year 8 with real confidence and is a kind presence in the form room.
--
--## English
--
--Her persuasive writing is a strength; next, vary her sentence openings.
--
--## Mathematics
--
--Secure with ratio and proportion; check working on multi-step problems.
--
--## Science
--
--Careful practical work and neat write-ups.
-+---
-+student: Amara Osei
-+form: 8C
-+tutor: Mr D. Penhallow
 +attendance: 97.9%
-+---
-+
-+## Form tutor
-+
-+Amara has settled into Year 8 with real confidence and is a kind presence in the form room.
-+
-+## English
-+
-+Her persuasive writing is a strength; next, vary her sentence openings.
-+
-+## Mathematics
-+
-+Secure with ratio and proportion; check working on multi-step problems.
-+
-+## Science
-+
-+Careful practical work and neat write-ups.
-diff --git a/reports/autumn-2026/8C/qureshi-hassan.md b/reports/autumn-2026/8C/qureshi-hassan.md
---- a/reports/autumn-2026/8C/qureshi-hassan.md
-+++ b/reports/autumn-2026/8C/qureshi-hassan.md
-@@ -1,22 +1,22 @@
-----
--student: Hassan Qureshi
--form: 8C
--tutor: Mr D. Penhallow
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/qureshi-hassan.md b/reports/autumn/8C/qureshi-hassan.md
+index 6488774..251ebc6 100644
+--- a/reports/autumn/8C/qureshi-hassan.md
++++ b/reports/autumn/8C/qureshi-hassan.md
+@@ -2,7 +2,7 @@
+ student: Hassan Qureshi
+ form: 8C
+ tutor: Mr D. Penhallow
 -attendance:
-----
--
--## Form tutor
--
--Hassan is good-humoured and gets on well with everyone.
--
--## English
--
--Has improved his spelling this term; keep reading at home.
--
--## Mathematics
--
--Good effort in lessons; homework needs to come in on time.
--
--## Science
--
--Lively contributions; complete unfinished classwork.
-+---
-+student: Hassan Qureshi
-+form: 8C
-+tutor: Mr D. Penhallow
 +attendance: 92.3%
-+---
-+
-+## Form tutor
-+
-+Hassan is good-humoured and gets on well with everyone.
-+
-+## English
-+
-+Has improved his spelling this term; keep reading at home.
-+
-+## Mathematics
-+
-+Good effort in lessons; homework needs to come in on time.
-+
-+## Science
-+
-+Lively contributions; complete unfinished classwork.
-diff --git a/reports/autumn-2026/8C/rourke-finn.md b/reports/autumn-2026/8C/rourke-finn.md
---- a/reports/autumn-2026/8C/rourke-finn.md
-+++ b/reports/autumn-2026/8C/rourke-finn.md
-@@ -1,22 +1,22 @@
-----
--student: Finn Rourke
--form: 8C
--tutor: Mr D. Penhallow
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/rourke-finn.md b/reports/autumn/8C/rourke-finn.md
+index 2be7b7e..57b52ca 100644
+--- a/reports/autumn/8C/rourke-finn.md
++++ b/reports/autumn/8C/rourke-finn.md
+@@ -2,7 +2,7 @@
+ student: Finn Rourke
+ form: 8C
+ tutor: Mr D. Penhallow
 -attendance:
-----
--
--## Form tutor
--
--Finn is polite and organised, and his planner is always signed.
--
--## English
--
--Good contributions to class discussion; write at more length.
--
--## Mathematics
--
--Accurate and quick with mental methods.
--
--## Science
--
--Enjoys practicals; revise key vocabulary.
-+---
-+student: Finn Rourke
-+form: 8C
-+tutor: Mr D. Penhallow
 +attendance: 95.8%
-+---
-+
-+## Form tutor
-+
-+Finn is polite and organised, and his planner is always signed.
-+
-+## English
-+
-+Good contributions to class discussion; write at more length.
-+
-+## Mathematics
-+
-+Accurate and quick with mental methods.
-+
-+## Science
-+
-+Enjoys practicals; revise key vocabulary.
-diff --git a/reports/autumn-2026/8C/whitfield-chloe.md b/reports/autumn-2026/8C/whitfield-chloe.md
---- a/reports/autumn-2026/8C/whitfield-chloe.md
-+++ b/reports/autumn-2026/8C/whitfield-chloe.md
-@@ -1,22 +1,22 @@
-----
--student: Chloe Whitfield
--form: 8C
--tutor: Mr D. Penhallow
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/whitfield-chloe.md b/reports/autumn/8C/whitfield-chloe.md
+index 76372a3..8e8c72f 100644
+--- a/reports/autumn/8C/whitfield-chloe.md
++++ b/reports/autumn/8C/whitfield-chloe.md
+@@ -2,7 +2,7 @@
+ student: Chloe Whitfield
+ form: 8C
+ tutor: Mr D. Penhallow
 -attendance:
-----
--
--## Form tutor
--
--Chloe works steadily and is always ready to learn.
--
--## English
--
--A thoughtful reader whose essays are well planned.
--
--## Mathematics
--
--Strong across the term; ready for extension work.
--
--## Science
--
--Excellent end-of-unit test on cells.
-+---
-+student: Chloe Whitfield
-+form: 8C
-+tutor: Mr D. Penhallow
 +attendance: 99.3%
-+---
-+
-+## Form tutor
-+
-+Chloe works steadily and is always ready to learn.
-+
-+## English
-+
-+A thoughtful reader whose essays are well planned.
-+
-+## Mathematics
-+
-+Strong across the term; ready for extension work.
-+
-+## Science
-+
-+Excellent end-of-unit test on cells.
+ ---
+ 
+ ## Form tutor
