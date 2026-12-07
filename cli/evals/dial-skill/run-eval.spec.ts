@@ -1748,7 +1748,7 @@ emit({ type: 'result', subtype: 'success', is_error: false, result: said, stop_r
     const out = runEval(['--variant', 'v13', '--mode', 'self', '--cases', TASK, '--approve-harness'])
 
     expect(out.status).toBe(2)
-    expect(out.stderr).toMatch(/v13\/(hooks|harness-answers)\.json is not the flow's v11\/\1: under --mode every Claude text runs the Stop answer CLI 0\.7\.21 ships/)
+    expect(out.stderr).toMatch(/v13\/(hooks|harness-answers)\.json is not the flow's v11\/\1\.json: under --mode every Claude text runs the Stop answer CLI 0\.7\.21 ships/)
     expect([callsMade(), existsSync(join(flow, 'v13', 'results.jsonl'))]).toEqual([[], false])
   })
 })
