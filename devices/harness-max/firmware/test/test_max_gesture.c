@@ -139,6 +139,46 @@ static void test_second_finger_and_failed_read(void)
     CHECK(lift(&e, &tx, &ty) == MAX_GESTURE_NEXT);
 }
 
+static void fail_reads(max_gesture_state_t *t, int n)
+{
+    for (int i = 0; i < n; i++) {
+        int tx = -1, ty = -1;
+        CHECK(max_gesture_feed(t, PRO_TOUCH_ERROR, 0, 0, &tx, &ty) == MAX_GESTURE_NONE);
+        CHECK(tx == -1 && ty == -1);
+    }
+}
+
+// A controller that fails MAX_FAILED_READS reads in a row is closed, and every sample is a failed read until it is read
+// again, up to 5 s later (max_display.c). A contact through such a run is cancelled, as a second finger cancels it: a
+// lift in that time opens nothing seconds late, and a finger still down at the reopen is ignored until it lifts. A
+// shorter run is a glitch, and the contact goes on.
+static void test_failed_reads_in_a_row_cancel(void)
+{
+    max_gesture_state_t t = {0};
+    int tx, ty;
+    down(&t, 1000, 240);
+    fail_reads(&t, MAX_FAILED_READS - 1);
+    CHECK(one(&t, 1000, 240) == MAX_GESTURE_NONE);   // a good read: the run starts over
+    fail_reads(&t, MAX_FAILED_READS - 1);
+    CHECK(lift(&t, &tx, &ty) == MAX_GESTURE_TAP);
+    CHECK(tx == 1000 && ty == 240);
+
+    // Lifted while the controller was closed: the first good read is no tap.
+    down(&t, 1000, 240);
+    fail_reads(&t, MAX_FAILED_READS + 500);
+    CHECK(lift(&t, &tx, &ty) == MAX_GESTURE_NONE);
+    CHECK(tx == -1 && ty == -1);
+
+    // Still down at the reopen: no new DOWN while it stays, no tap at its lift; the next contact taps.
+    down(&t, 1000, 240);
+    fail_reads(&t, MAX_FAILED_READS);
+    CHECK(one(&t, 1000, 240) == MAX_GESTURE_NONE);
+    CHECK(lift(&t, &tx, &ty) == MAX_GESTURE_NONE);
+    down(&t, 600, 300);
+    CHECK(lift(&t, &tx, &ty) == MAX_GESTURE_TAP);
+    CHECK(tx == 600 && ty == 300);
+}
+
 static void test_lift_with_nothing_down(void)
 {
     max_gesture_state_t t = {0};
@@ -156,6 +196,7 @@ int main(void)
     test_swipe_starts_on_the_cells();
     test_vertical_drag();
     test_second_finger_and_failed_read();
+    test_failed_reads_in_a_row_cancel();
     test_lift_with_nothing_down();
     printf("test_max_gesture: %d checks passed\n", checks);
     return 0;

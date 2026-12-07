@@ -18,6 +18,9 @@ typedef enum { MAX_GESTURE_NONE, MAX_GESTURE_DOWN, MAX_GESTURE_TAP, MAX_GESTURE_
 #define MAX_SWIPE_PX 80    // this far sideways, more than vertically, is a swipe
 #define MAX_CELLS_X0 272   // a swipe starts on the cells: x 272..1743
 #define MAX_CELLS_X1 1744
+// Failed reads in a row that cancel a contact: as many as close the controller (max_display.c TOUCH_ERRORS_MAX), which
+// then reads nothing for up to 5 s.
+#define MAX_FAILED_READS 8
 
 // One poll's sample ((x, y) on the glass for PRO_TOUCH_ONE). A contact's first sample: DOWN with *tx, *ty the touch-down
 // point, once per contact (none for a contact a BAD sample blocks), so the caller takes what is under the finger then and
