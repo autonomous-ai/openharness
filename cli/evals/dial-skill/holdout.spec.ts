@@ -159,7 +159,7 @@ function scenario(id: string, json: Record<string, unknown>, files: Record<strin
 }
 
 describe('the lists', () => {
-  it.each([['holdout', SPEC_VENDORS], ['holdout2', SPEC_VENDORS_2], ['holdout3', SPEC_VENDORS_3], ['holdout4', SPEC_VENDORS_4], ['holdout5', SPEC_VENDORS_5], ['climb-test', SPEC_VENDORS_CLIMB]] as const)('lists the %s set\'s twelve vendors, each with a prefix of its own', (set, spec) => {
+  it.each([['holdout', SPEC_VENDORS], ['holdout2', SPEC_VENDORS_2], ['holdout3', SPEC_VENDORS_3], ['holdout4', SPEC_VENDORS_4], ['holdout5', SPEC_VENDORS_5], ['climb-test', SPEC_VENDORS_CLIMB]] as const)('lists the %s set\'s vendors, each with a prefix of its own', (set, spec) => {
     expect(VENDORS.filter((vendor) => vendor.set === set).map(({ name, domain, scenario: id }) => [name, domain, id])).toEqual(spec)
     expect(holdoutIds(set)).toEqual(spec.map(([, , id]) => id).sort())
     const prefixes = VENDORS.map(({ prefix }) => prefix)

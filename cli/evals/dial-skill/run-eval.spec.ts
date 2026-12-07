@@ -230,21 +230,28 @@ function holdoutState(claude: string): { harness_paths: string[] } {
   return JSON.parse(readFileSync(join(import.meta.dirname, claude, '_state.json'), 'utf8'))
 }
 
-// Rows for %s, which names a flow as it is spelled: vitest's $name quotes it.
-const holdoutRows = HOLDOUT_FLOWS.map(({ claude, set }): [string, HoldoutSet] => [claude, set])
+/** A committed holdout flow's newest shipped text, by its v<N> folder's name alone (never its rows): v10 for holdout
+ *  to holdout5, v11 for climb-test. */
+function newestVariant(claude: string): string {
+  const number = (name: string): number => Number(name.slice(1))
+  return readdirSync(join(import.meta.dirname, claude)).filter((name) => /^v\d+$/.test(name)).sort((a, b) => number(a) - number(b)).at(-1)!
+}
 
-/** Copies a committed holdout flow's v10 inputs, unread, into the test's flow/v10, and writes that flow's committed state
- *  with its two v10 hook files pointing at those copies (`listed`) or left out of harness_paths. */
-function holdoutV10(claude: string, listed: boolean): void {
-  // Where the committed state lists the flow's v10 hook files, relative to cli/ as the runner reads them.
-  const v10 = `evals/dial-skill/${claude}/v10/`
-  mkdirSync(join(flow, 'v10'))
-  for (const name of ['SKILL.md', 'hooks.json', 'harness-answers.json']) copyFileSync(join(import.meta.dirname, claude, 'v10', name), join(flow, 'v10', name))
+// Rows for %s, which names a flow as it is spelled: vitest's $name quotes it.
+const holdoutRows = HOLDOUT_FLOWS.map(({ claude, set }): [string, string, HoldoutSet] => [claude, newestVariant(claude), set])
+
+/** Copies a committed holdout flow's variant inputs, unread, into the test's flow/<variant>, and writes that flow's
+ *  committed state with the variant's two hook files pointing at those copies (`listed`) or left out of harness_paths. */
+function holdoutVariant(claude: string, variant: string, listed: boolean): void {
+  // Where the committed state lists the variant's hook files, relative to cli/ as the runner reads them.
+  const folder = `evals/dial-skill/${claude}/${variant}/`
+  mkdirSync(join(flow, variant))
+  for (const name of ['SKILL.md', 'hooks.json', 'harness-answers.json']) copyFileSync(join(import.meta.dirname, claude, variant, name), join(flow, variant, name))
   const state = holdoutState(claude)
-  expect(state.harness_paths.filter((p) => p.startsWith(v10))).toEqual(['hooks.json', 'harness-answers.json'].map((name) => v10 + name))
+  expect(state.harness_paths.filter((p) => p.startsWith(folder))).toEqual(['hooks.json', 'harness-answers.json'].map((name) => folder + name))
   const paths = listed
-    ? state.harness_paths.map((p) => p.startsWith(v10) ? join(flow, 'v10', basename(p)) : p)
-    : state.harness_paths.filter((p) => !p.startsWith(v10))
+    ? state.harness_paths.map((p) => p.startsWith(folder) ? join(flow, variant, basename(p)) : p)
+    : state.harness_paths.filter((p) => !p.startsWith(folder))
   writeState({ ...state, harness_paths: paths })
 }
 
@@ -486,7 +493,7 @@ ${agent('claude-opus-5-5')}`)
     expect(jsonl('v1', 'results.jsonl').map((r) => r.prompt_id).sort()).toEqual(['board-unplugged.null.clean', 'board-unplugged.oracle.clean'])
   })
 
-  it.each(holdoutRows)("runs the committed %s flow's test split with the stand-ins, both turns, and grades every case", (claude, set) => {
+  it.each(holdoutRows)("runs the committed %s flow's test split with the stand-ins, both turns, and grades every case", (claude, _variant, set) => {
     writeState(holdoutState(claude))
 
     const out = runEval(['--variant', 'baseline', '--split', 'test', '--agents', 'oracle,null', '--follow-ups', '--concurrency', '3', '--approve-harness'])
@@ -507,25 +514,25 @@ ${agent('claude-opus-5-5')}`)
     expect(new Set(callsMade())).toEqual(new Set(['judge']))
   }, HOLDOUT_PASS_MS)
 
-  it.each(holdoutRows)('runs the committed %s/v10 in crowd, with its hooks staged', (claude, set) => {
-    holdoutV10(claude, true)
+  it.each(holdoutRows)('runs the committed %s/%s in crowd, with its hooks staged', (claude, variant, set) => {
+    holdoutVariant(claude, variant, true)
 
-    const out = runEval(['--variant', 'v10', '--follow-ups', '--condition', 'crowd', '--split', 'test', '--agents', 'oracle,null', '--concurrency', '3',
+    const out = runEval(['--variant', variant, '--follow-ups', '--condition', 'crowd', '--split', 'test', '--agents', 'oracle,null', '--concurrency', '3',
       '--approve-harness'])
 
     expect(out.status, out.stderr).toBe(0)
-    expect(jsonl('v10', 'results.jsonl').map((r) => r.prompt_id).sort()).toEqual(holdoutIds(set).flatMap((id) => [`${id}.null.crowd`, `${id}.oracle.crowd`]))
+    expect(jsonl(variant, 'results.jsonl').map((r) => r.prompt_id).sort()).toEqual(holdoutIds(set).flatMap((id) => [`${id}.null.crowd`, `${id}.oracle.crowd`]))
   }, HOLDOUT_PASS_MS)
 
-  it.each(holdoutRows)("refuses the committed %s/v10 with its hooks left out of harness_paths, as they would run outside Claude's sandbox", (claude) => {
-    holdoutV10(claude, false)
+  it.each(holdoutRows)("refuses the committed %s/%s with its hooks left out of harness_paths, as they would run outside Claude's sandbox", (claude, variant) => {
+    holdoutVariant(claude, variant, false)
 
-    const out = runEval(['--variant', 'v10', '--follow-ups', '--condition', 'crowd', '--split', 'test', '--agents', 'oracle,null', '--concurrency', '3',
+    const out = runEval(['--variant', variant, '--follow-ups', '--condition', 'crowd', '--split', 'test', '--agents', 'oracle,null', '--concurrency', '3',
       '--approve-harness'])
 
     expect(out.status).toBe(2)
     expect(out.stderr).toContain("runs outside Claude's sandbox")
-    expect(existsSync(join(flow, 'v10', 'results.jsonl'))).toBe(false)
+    expect(existsSync(join(flow, variant, 'results.jsonl'))).toBe(false)
   })
 })
 
