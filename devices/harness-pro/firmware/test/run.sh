@@ -152,6 +152,9 @@ cc "${cc_flags[@]}" -I"$fw/main/sys" -o "$out/test_wdt_pc_hook" "$here/test_wdt_
 # Board V3. axp2101: the AXP2101's chargers switched off, on a fake register file.
 cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_axp2101" "$here/test_axp2101.c" "$fw/main/board/axp2101.c"
 "$out/test_axp2101"
+# beep_tone: the notification beep's PCM (a quiet lead, sine tones with soft edges), block by block.
+cc "${cc_flags[@]}" -o "$out/test_beep_tone" "$here/test_beep_tone.c" "$fw/main/audio/beep_tone.c"
+"$out/test_beep_tone"
 # pro_button_filter.h: the side button's active level, then the debounce.
 cc "${cc_flags[@]}" -o "$out/test_pro_button" "$here/test_pro_button.c"
 "$out/test_pro_button"
