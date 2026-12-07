@@ -446,13 +446,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     payload: { ...status, ...(listenerOpen ? { notify: notifyMode.get() } : {}) } })
   // The agents whose last turn failed: in Needs you, the only finished turns the dial's list keeps (newsKept). In memory
   // alone, so a turn that failed before the devices restarted is not kept; the oldest goes first past FAILED_KEPT. Each
-  // with the words it failed in, for the round dial's drawer (failedRows), which leaves out one the person `opened`:
-  // turn.error tells the round dial once, and a failure while it was unplugged never showed on it.
+  // with the words it failed in, cut as a drawer row holds them, for the round dial's drawer (failedRows), which leaves
+  // out one the person `opened`: turn.error tells the round dial once, and a failure while it was unplugged never showed
+  // on it.
   const failedLast = new Map<string, { text: string; opened: boolean }>()
   const noteTurn = (agentId: string, failed: boolean, text: string): void => {
     failedLast.delete(agentId)
     if (!failed) return
-    failedLast.set(agentId, { text, opened: false })
+    failedLast.set(agentId, { text: noticeSummary(text), opened: false })
     if (failedLast.size > FAILED_KEPT) failedLast.delete(failedLast.keys().next().value!)
   }
   /** The person looked at the agent, in a window or by a tap on a dial, or it was deleted: its failure is told. Needs you
