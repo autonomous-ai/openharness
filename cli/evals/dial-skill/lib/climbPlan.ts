@@ -1,5 +1,6 @@
-// How the climb cuts a pass into chunks that fit the day's units and the night's time, the runner's arguments for a
+// How the climb cuts a pass into chunks that fit the day's units and the time left of it, the runner's arguments for a
 // chunk, and what the climb does with each way the runner exits.
+import { PROBE_TIMEOUT_MS } from './probe.js'
 
 type Engine = 'claude' | 'codex'
 type CaseReps = { id: string; reps: number[] }[]
@@ -39,16 +40,16 @@ export function unitsOf(engine: Engine, needIds: ReadonlySet<string>, caseReps: 
 }
 
 /** The longest prefix of `pending`, whole cases in order, that fits the units and the seconds left; null when not even
- *  the first case fits. */
+ *  the first case fits. `latency` is the flow's mean, null before any run has one. */
 export function chunkOf(
   pending: CaseReps,
-  o: { engine: Engine; needIds: ReadonlySet<string>; left: Units; secondsLeft: number; secondsPerCaseRep: number },
+  o: { engine: Engine; needIds: ReadonlySet<string>; left: Units; secondsLeft: number; latency: number | null },
 ): CaseReps | null {
   let n = 0
   while (n < pending.length) {
     const chunk = pending.slice(0, n + 1)
     const units = unitsOf(o.engine, o.needIds, chunk)
-    const seconds = chunk.reduce((sum, c) => sum + c.reps.length, 0) * o.secondsPerCaseRep
+    const seconds = chunkSeconds(chunk.reduce((sum, c) => sum + c.reps.length, 0), o.latency, o.engine)
     if (units.claude > o.left.claude || units.codex > o.left.codex || seconds > o.secondsLeft) break
     n++
   }
@@ -57,10 +58,16 @@ export function chunkOf(
 
 export const CONCURRENCY = { claude: 3, codex: 1 }
 export const TIMEOUT_S = 1500
+// A mean over a few quick rows would plan a chunk the slower cases do not fit.
+const LATENCY_FLOOR_S = 300
+// A row's latency is its agent's alone: a need case's two judge calls come after it.
+const JUDGE_MARGIN_S = 120
 
-/** A case-rep's share of the wall clock. Before any run has a latency, it is taken to last the whole timeout. */
-export function secondsPerCaseRep(meanLatency: number | null, engine: Engine): number {
-  return (meanLatency ?? TIMEOUT_S) / CONCURRENCY[engine]
+/** A chunk's wall clock: its probe, then its case-reps in waves of the engine's concurrency, each wave as long as one
+ *  case-rep and its judge. Before any run has a latency, a case-rep takes its whole timeout, which holds its judge. */
+function chunkSeconds(caseReps: number, latency: number | null, engine: Engine): number {
+  const wave = latency === null ? TIMEOUT_S : Math.max(latency, LATENCY_FLOOR_S) + JUDGE_MARGIN_S
+  return PROBE_TIMEOUT_MS / 1000 + Math.ceil(caseReps / CONCURRENCY[engine]) * wave
 }
 
 export function passArgs(p: Pass, codex: CodexPassFlags | null): string[] {

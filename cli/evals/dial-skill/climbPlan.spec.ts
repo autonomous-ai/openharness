@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { nextDayStart } from './lib/climbClock.js'
-import { chunkOf, execCapOf, exitAction, passArgs, secondsPerCaseRep, unitsOf, type CodexPassFlags, type Pass } from './lib/climbPlan.js'
+import { chunkOf, execCapOf, exitAction, passArgs, unitsOf, type CodexPassFlags, type Pass } from './lib/climbPlan.js'
 
 const CLI_DIR = join(import.meta.dirname, '..', '..')
 const NEED = new Set(['need-a.claude', 'need-b.claude', 'need-a.codex'])
@@ -36,7 +36,7 @@ describe('a chunk', () => {
     { id: 'need-b.claude', reps: [0, 1] },
     { id: 'no-need.claude', reps: [0] },
   ]
-  const roomy = { engine: 'claude' as const, needIds: NEED, secondsLeft: 1e9, secondsPerCaseRep: 60 }
+  const roomy = { engine: 'claude' as const, needIds: NEED, secondsLeft: 1e9, latency: 60 }
 
   it('cuts a chunk to the units left', () => {
     // The first case is 3 units and the probe 1; the second's two need case-reps are 6 more.
@@ -47,17 +47,12 @@ describe('a chunk', () => {
     expect(chunkOf([{ id: 'no-need.codex', reps: [0] }], { ...roomy, engine: 'codex', left: { claude: 600, codex: 1 } })).toBeNull()
   })
 
-  it('cuts a chunk to the time left, and gives none at 06:50 when a case-rep takes 15 minutes', () => {
-    const left = { claude: 600, codex: 300 }
-    expect(chunkOf(pending, { ...roomy, left, secondsLeft: 150 })).toEqual([pending[0]])
-    expect(chunkOf(pending, { ...roomy, left, secondsLeft: 180 })).toEqual([pending[0], pending[1]])
-
+  it('gives no chunk at 06:50 when a case-rep takes 15 minutes', () => {
     // Wednesday 06:50 Vietnam time: the day ends at 07:00.
     const now = new Date('2026-12-08T23:50:00Z')
     const secondsLeft = (nextDayStart(now).getTime() - now.getTime()) / 1000
     expect(secondsLeft).toBe(600)
-    expect(secondsPerCaseRep(2700, 'claude')).toBe(900)
-    expect(chunkOf(pending, { ...roomy, left, secondsLeft, secondsPerCaseRep: secondsPerCaseRep(2700, 'claude') })).toBeNull()
+    expect(chunkOf(pending, { ...roomy, left: { claude: 600, codex: 300 }, secondsLeft, latency: 900 })).toBeNull()
   })
 
   it('plans the probe, then case-reps in waves of the concurrency, each at least 300 s with the judge after', () => {
@@ -72,10 +67,6 @@ describe('a chunk', () => {
     expect(chunkOf(codex, { ...roomy, engine: 'codex', left, latency: null, secondsLeft: 120 + 2 * 1500 })).toEqual(codex)
   })
 
-  it('takes a case-rep as long as the timeout when no run has a latency yet', () => {
-    expect(secondsPerCaseRep(null, 'claude')).toBe(500)
-    expect(secondsPerCaseRep(null, 'codex')).toBe(1500)
-  })
 })
 
 describe('the runner\'s arguments', () => {
