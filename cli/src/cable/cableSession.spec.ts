@@ -7516,14 +7516,26 @@ describe('a failed turn in the drawer an attach sends', () => {
   it('leaves out a failure that ended while the drawer read its history', async () => {
     let finish!: (value: Array<{ recap: string; text: string }>) => void
     const history = new Promise<Array<{ recap: string; text: string }>>((resolve) => { finish = resolve })
+    let held = false
     let failures = [{ agentId: 'a1', text: 'Build failed' }, { agentId: 'a2', text: 'Tests failed' }]
-    const { session, port } = await connect(makeHost({ failedRows: () => failures, recentSummaries: () => history }))
+    const { session, port } = await attached(ROUND, { failedRows: () => failures, recentSummaries: async () => held ? history : [] })
     try {
+      held = true
       const drawer = session.replaceNotifications([news('a1', 'done')])
       failures = []
       finish([{ recap: 'The login build broke on CI.', text: 'The login build broke on CI.' }])
       await drawer
-      expect((drawers(port)[0].items as Array<Record<string, unknown>>).map((row) => [row.agentId, row.failed])).toEqual([['a1', undefined]])
+      expect((drawers(port).at(-1)!.items as Array<Record<string, unknown>>).map((row) => [row.agentId, row.failed])).toEqual([['a1', undefined]])
+    } finally { await session.stop() }
+  })
+
+  // A dial says what it is in its hello: a drawer sent before it, as a window's list changed while the dial booted, would
+  // have given a Pro the failed rows too.
+  it('gives a dial that has not said hello no failed row', async () => {
+    const { session, port } = await connect(makeHost({ failedRows: () => FAILED, listUnread: () => [news('a3', 'Shipped the release notes today.')] }))
+    try {
+      await session.replaceNotifications()
+      expect((drawers(port)[0].items as Array<Record<string, unknown>>).map((row) => [row.agentId, row.failed])).toEqual([['a3', undefined]])
     } finally { await session.stop() }
   })
 
