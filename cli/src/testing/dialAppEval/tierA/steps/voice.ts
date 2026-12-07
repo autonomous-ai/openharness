@@ -66,7 +66,7 @@ export const voiceSteps: { voice: StepHandler<'voice'> } = {
   voice: async (world, step) => {
     world.speech = step.transcript
     // Audio the gate hears: the transcriber answers what the step says, never this, but a clip under a second the
-    // gate does not hear is never sent to it.
-    world.dial.voice(heardClip())
+    // gate does not hear is never sent to it. The Pro's gesture sends its frames over time: the step ends with them.
+    await world.dial.voice(heardClip())
   },
 }
