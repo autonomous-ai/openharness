@@ -13,7 +13,7 @@ import { parse as parseToml } from 'smol-toml'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { hooks } from '../engines/codex/hookContract.js'
 import { reviewHash } from '../engines/kit/hookReview.js'
-import { filesContentHash, pluginContentHash, pluginTrustRecords, readConfigText, removePluginTrust, replaceConfigText, writePluginTrust } from './codexPluginTrust.js'
+import { filesContentHash, hooksOutsideHash, pluginContentHash, pluginTrustRecords, readConfigText, removePluginTrust, replaceConfigText, writePluginTrust } from './codexPluginTrust.js'
 
 // A copy of the module, so a test can watch, or break, the file calls a write makes.
 vi.mock('node:fs', async (original) => ({ ...await original<object>() }))
@@ -191,6 +191,34 @@ describe("the plugin's trust records", () => {
     expect(stop?.trustedHash).toBe(reviewHash(reviewed, 'Stop', undefined, { command, timeout: 5 }))
     expect(reviewHash(reviewed, 'Stop', '*', { command, timeout: 5 })).toBe(stop?.trustedHash)
     expect(new Set(records.map((record) => record.contentHash)).size).toBe(1)
+  })
+})
+
+describe('hooksOutsideHash', () => {
+  const healthy = '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"fixture stop","timeout":5}]}]}}\n'
+
+  it('is true for a hook with a field reviewHash leaves out, and false for one without, a file that does not parse, an empty one, one with no hooks and none', () => {
+    expect(hooksOutsideHash(tree())).toBe(true)
+    expect(hooksOutsideHash(handEdited(healthy))).toBe(false)
+    expect(hooksOutsideHash(handEdited(FIXTURE['hooks/codex.json'].slice(0, -3)))).toBe(false)
+    expect(hooksOutsideHash(handEdited(''))).toBe(false)
+    expect(hooksOutsideHash(handEdited('{}\n'))).toBe(false)
+    expect(hooksOutsideHash(handEdited(null))).toBe(false)
+  })
+
+  // What another folder holds says nothing of this copy, and is not read.
+  it.skipIf(onWindows)('reads no hooks file through a link: the file, its folder or the root', () => {
+    const outside = write(temp(), { 'codex.json': FIXTURE['hooks/codex.json'] })
+    const file = handEdited(null)
+    symlinkSync(join(outside, 'codex.json'), join(file, 'hooks', 'codex.json'))
+    expect(hooksOutsideHash(file)).toBe(false)
+    const folder = tree()
+    rmSync(join(folder, 'hooks'), { recursive: true })
+    symlinkSync(outside, join(folder, 'hooks'))
+    expect(hooksOutsideHash(folder)).toBe(false)
+    const root = join(temp(), 'root')
+    symlinkSync(tree(), root)
+    expect(hooksOutsideHash(root)).toBe(false)
   })
 })
 

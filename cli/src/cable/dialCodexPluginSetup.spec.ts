@@ -10,7 +10,7 @@ import { parse as parseToml } from 'smol-toml'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ClaudeAnswer, ClaudePluginFiles, ClaudeRun } from '../devices/claudePlugin.js'
 import * as codexPlugin from '../devices/codexPlugin.js'
-import { carriedCodexHash, type CodexRun, installedRoot, MIN_CODEX } from '../devices/codexPlugin.js'
+import { carriedCodexHash, type CodexRun, HASHES_ON_FAILURE_CODEX, installedRoot, MIN_CODEX } from '../devices/codexPlugin.js'
 import { readConfigText, writePluginTrust } from '../devices/codexPluginTrust.js'
 import { MAX_HOMES } from '../devices/dialSkillFiles.js'
 import type { DialCodexPluginState, DialCodexVersion } from '../lib/dialUsageContract.js'
@@ -1004,6 +1004,56 @@ describe('createDialCodexPluginSetup', () => {
       r.state.running = 'live'
       await later.pass()
       waited(r, home, codexJson, records)
+    })
+
+    it.each([
+      ['empty', ''],
+      ['with no hooks', '{}\n'],
+    ])('a live TUI, Codex 0.174.0, an installed codex.json %s: the hold stays', async (_, codexJson) => {
+      const r = rig()
+      const { home, records, later } = installedWith(r, codexJson, '0.174.0')
+      r.state.running = 'live'
+      await later.pass()
+      waited(r, home, codexJson, records)
+    })
+
+    // A pre-release of 0.173.0 may predate onFailure's hash; one past it does not.
+    it.each([HASHES_ON_FAILURE_CODEX, '0.173.1-alpha.1'])('a live TUI, the copy with onFailure, Codex %s: updated at once', async (version) => {
+      const r = rig()
+      const { home, later } = installedWith(r, hooks(true), version)
+      r.state.running = 'live'
+      await later.pass()
+      expect(readFileSync(join(installedRoot(home), 'hooks/codex.json'), 'utf8')).toBe(hooks(false))
+      expect(r.logs).toEqual([FAILING_APPLIED])
+    })
+
+    it.each<[string, FakeOptions]>([
+      ['that is a pre-release of 0.173.0', { version: '0.173.0-alpha.2' }],
+      ['naming no version', { version: 'dev' }],
+      ['whose --version fails', { fail: ['--version'] }],
+      ['whose --version another command held', { instead: { '--version': BUSY } }],
+      ['whose --version could not be recorded', { instead: { '--version': UNRECORDED } }],
+    ])('a live TUI, the copy with onFailure, a Codex %s: the hold stays', async (_, options) => {
+      const r = rig()
+      const { home, records, later } = installedWith(r, hooks(true), '0.174.0')
+      r.options.set(home, options)
+      r.state.running = 'live'
+      await later.pass()
+      waited(r, home, hooks(true), records)
+    })
+
+    // The hour after a failed --version is its binary's (codexVersionNow): a held swap does not ask it again sooner.
+    it('a live TUI, the copy with onFailure, a --version that fails: asked once in its hour, not at each pass', async () => {
+      const r = rig()
+      const at = clocks(r)
+      const { home, records, later } = installedWith(r, hooks(true), '0.174.0')
+      r.options.set(home, { fail: ['--version'], bin: binary() })
+      r.state.running = 'live'
+      await later.pass()
+      at(60_000)
+      await later.pass()
+      waited(r, home, hooks(true), records)
+      expect(r.fake(home).calls).toEqual(['--version'])
     })
   })
 
