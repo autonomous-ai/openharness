@@ -1,7 +1,8 @@
 # Dial climb test set, Codex
 
-The climb's locked test set on Codex: the same 36 cases as flow-climb-test, test split alone. A pass is
-`--variant baseline`, the Codex text dialSkill.ts ships. No pass has run.
+The climb's locked test set on Codex: the same 36 cases as flow-climb-test, test split alone. It is read once, at the
+end, by the climb's final check (the climb design's 5.4): the climb's final Codex text and the Codex text dialSkill.ts
+ships. No pass has run.
 
 <!-- status -->
 | round | condition | change | val | train | recall | specificity | line_ok | ask_ok | harmed | went_on | s/run | tool calls | rings | tokens | $/pass | spend |

@@ -274,8 +274,8 @@ describe('flow-codex/_state.json', () => {
   })
 })
 
-// Each holdout set's 12 cases are held out for good, in a Claude flow and a Codex flow of their own: read once per
-// shipped skill text, never tuned on, so neither has a train or val split.
+// Each holdout set's cases, the climb test set's too, are held out for good, in a Claude flow and a Codex flow of their
+// own: never tuned on, so neither has a train or val split.
 /** Every variant folder of a flow, as the runner's variantsIn names one. */
 const variantsOf = (flow: string): string[] => readdirSync(join(evalDir, flow)).filter((name) => /^(baseline|v\d+)$/.test(name)).sort()
 const INPUTS =['SKILL.md', 'hooks.json', 'harness-answers.json']
@@ -290,7 +290,7 @@ const shippedHooks = (claude: string): string[] => shippedOf(claude).flatMap((va
 const laterFlows = HOLDOUT_FLOWS.filter(({ set }) => set !== 'holdout')
 
 describe('the holdout flows', () => {
-  it.each(HOLDOUT_FLOWS.map(({ claude, set }): [string, HoldoutSet] => [claude, set]))("%s tests its set's 12 cases alone, with no train or val", (claude, set) => {
+  it.each(HOLDOUT_FLOWS.map(({ claude, set }): [string, HoldoutSet] => [claude, set]))("%s tests its set's cases alone, with no train or val", (claude, set) => {
     const holdout = stateOf(claude)
     expect(holdout.test_ids).toEqual(holdoutIds(set).map((id) => caseId(id, 'claude')).sort())
     expect(holdout.train_ids).toEqual([])
@@ -359,7 +359,7 @@ describe('the holdout flows', () => {
     })
 
   it.each(laterFlows.map(({ codex }) => codex))(
-    "%s has flow-codex-holdout's keys and settings, lists flow-codex-holdout's files but the scenarios', then its 12 scenarios' files, sorted, and has no variant folder", (codex) => {
+    "%s has flow-codex-holdout's keys and settings, lists flow-codex-holdout's files but the scenarios', then its own scenarios' files, sorted, and has no variant folder", (codex) => {
       const holdout = stateOf('flow-codex-holdout')
       const later = stateOf(codex)
       expect(isDeepStrictEqual(keysOf(later), keysOf(holdout)), 'keys').toBe(true)
