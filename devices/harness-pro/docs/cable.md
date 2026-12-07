@@ -99,10 +99,13 @@ as the one it shows when the ring it holds lists it, and the next list's focus k
 **`agent.open.reason: "swipe"`** (dial to daemon, optional): the person swiped sideways to this agent on its Agent or
 Recap screen; never with a row `id` (the Pro sends none). A frame with `swipe` and a row `id` is a tap on that row: the
 row wins. The daemon opens the agent and records the move, and counts no tap: no dial use beyond the move's, no wait
-answered on the dial, no `dial_open_*`, no unlisted card ended. The window's `dial_open` carries no reason for it. With
-no window open it starts no Desktop: swiping past an agent is only looking at it. It takes over a Desktop start a tap
-made, uncounted: the window that comes opens this computer's swiped agent. An older daemon reads it as a tap;
-`reason: "question"` keeps its meaning; any other value reads as a tap.
+answered on the dial, no `dial_open_*`, no unlisted card ended. An agent of another app it does not open: as on the
+round dial's `focus`, it is marked seen at once and its pane is shown in its app after a 400 ms rest on it, the app left
+where it is (on tmux's or herdr's page the rest brings it), also when the list the daemon sent last lacks it. The
+window's `dial_open` carries no reason for a swipe. With no window open it starts no Desktop: swiping past an agent is
+only looking at it. A swipe onto a Harness agent of this computer takes over a Desktop start a tap made, uncounted: the
+window that comes opens the swiped agent. An older daemon reads it as a tap; `reason: "question"` keeps its meaning; any
+other value reads as a tap.
 
 **`voice.begin.replyId`** (dial to daemon): the card this voice answers, 8 hex digits, with `agentId` and no other purpose
 of a voice. The daemon pins the card then: the words go, with its whole text quoted (else its line), to the session that rang alone, and the
