@@ -136,3 +136,27 @@ describe('claudeJudge', () => {
     expect(err).toMatchObject({ failure_class: 'timeout' })
   })
 })
+
+describe('claudeJudge with a given model and rubrics', () => {
+  const model = 'claude-fable-5-2'
+  const rubrics = { actionable: 'Rewritten actionable rubric.', states_ask: 'Rewritten states_ask rubric.' }
+  const judgeAs = (served: string) => claudeJudge({
+    claudeBin: join(dir, 'claude'),
+    env: { PATH: '/usr/bin:/bin', FAKE_OUT: out, FAKE_REPLY: reply({ structured_output: { pass: true, reason: 'x' }, modelUsage: { [served]: { inputTokens: 300 } } }) },
+    timeoutMs: 10_000,
+    model,
+    rubrics,
+  })
+
+  it('judges with a given model and rubrics, and refuses another served model', async () => {
+    const verdict = await judgeAs(model)('states_ask', { ask: 'a', answer: 'b' })
+    expect(verdict).toMatchObject({ pass: true, model })
+    const { argv } = recorded()
+    const flag = (name: string) => argv[argv.indexOf(name) + 1]
+    expect(flag('--model')).toBe(model)
+    expect(flag('--system-prompt')).toBe(rubrics.states_ask)
+
+    const err = await judgeAs(JUDGE_MODEL)('actionable', { ask: 'a', line: 'b' }).catch((e: unknown) => e)
+    expect(err).toMatchObject({ failure_class: 'serving_substitution', judge_model: JUDGE_MODEL })
+  })
+})
