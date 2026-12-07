@@ -1744,12 +1744,27 @@ describe('the Pro', () => {
     const s = scenario([write], sessions)
 
     it("reads the room's agents on the screen: the round's untimed parts but cap, and the Apps card's count", () => {
-      const results = pro(ring, s, seen(s, [100], { faces: [at(200, screen({ apps: claudeApps(2, row(A), row(B)) }))] }))
+      const frames = [frame(150, { t: 'apps', shown: 'claude', apps: [{ id: 'claude', count: 2 }] })]
+      const results = pro(ring, s, seen(s, [100], { frames, faces: [at(200, screen({ apps: claudeApps(2, row(A), row(B)) }))] }))
       expect(scores(results)).toEqual({ recall: 1, precision: 1, order: 1, names: 1, archived: 1, count: 1 })
       expect(results.every((r) => r.device === 'pro')).toBe(true)
       expect(results[0]!.evidence).toEqual(['screen at 200 on claude: 2 agents a b, count 2'])
-      const counted = pro(ring, s, seen(s, [100], { faces: [at(200, screen({ apps: claudeApps(3, row(A), row(B)) }))] }))
+      const counted = pro(ring, s, seen(s, [100], { frames, faces: [at(200, screen({ apps: claudeApps(3, row(A), row(B)) }))] }))
       expect(scores(counted)).toEqual({ recall: 1, precision: 1, order: 1, names: 1, archived: 1, count: 0 })
+    })
+
+    // The count on the Apps card is the app's whole count, as the daemon's apps frame says and the round dial prints it
+    // (ui_habitat.c "40 agents"), not the rows of a ring the daemon caps at 16 or narrows to Orca's worktree (the PM,
+    // 2026-12-07, from pro-ring-order's V2/O2/O3/O16).
+    it("count is the apps frame's count for the page, as the round prints it, whatever the ring's rows", () => {
+      const counted = (frameCount: number | null, cardCount: number) => scores(pro(ring, s, seen(s, [100], {
+        frames: frameCount === null ? [] : [frame(150, { t: 'apps', shown: 'claude', apps: [{ id: 'claude', count: frameCount }] })],
+        faces: [at(200, screen({ apps: claudeApps(cardCount, row(A), row(B)) }))],
+      }))).count
+      expect(counted(40, 40)).toBe(1)
+      expect(counted(40, 2)).toBe(0)
+      expect(counted(2, 40)).toBe(0)
+      expect(counted(null, 2)).toBe(0)
     })
 
     it('the frames are not read for the room: a ring sent but not on the screen fails', () => {
