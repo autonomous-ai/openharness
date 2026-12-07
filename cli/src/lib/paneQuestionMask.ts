@@ -6,6 +6,7 @@
  */
 import type { PaneView } from '../engines/facets/screen.js'
 import { maskSecrets } from './secretMask.js'
+import { maskCut } from './secretMaskCut.js'
 
 /**
  * How the core reads a label when it matches an answer to a row (lib/questionController.ts `norm`, `matchRow`). Kept
@@ -16,24 +17,32 @@ function norm(value: string): string {
 }
 
 /**
+ * A permission's title as Claude Code's reading cuts it (engines/kit/questionPane.ts `clipTitle`): 159 characters and
+ * `…`. Its last run may be part of a key no shape matches any more.
+ */
+const TITLE_CUT = 160
+
+/**
  * [view] with its question and every label masked; `dialog` stays as painted, since an approval's id and the pair's
  * floor rest on it (spec Decision 8). The core takes the first row an answer's words match, so options that read alike
- * once masked, but not before, gain their place (`Use [secret] (2)`), or the second would select the first. A question
- * that masked a key gains [tab], its place among its dialog's questions: the core keys an answer to a question by its
- * words, and the reading sees one question at a time, so two masked alike would read as one.
+ * once masked, but not before, gain their place (`(2) Use [secret]`), or the second would select the first. The place
+ * goes first: the dial keeps a label to 80 bytes and answers by its start. A question that masked a key gains [tab],
+ * its place among its dialog's questions: the core keys an answer to a question by its words, and the reading sees one
+ * question at a time, so two masked alike would read as one.
  */
 export function maskPaneView(view: PaneView, tab: number | null = null): PaneView {
   if (view?.kind !== 'question') return view
   const masked = view.rows.map((row) => maskSecrets(row.label).text)
   const read = masked.map(norm)
   const raw = view.rows.map((row) => norm(row.label))
-  const question = maskSecrets(view.question)
+  const cut = view.permission && view.question.length === TITLE_CUT && view.question.endsWith('\u2026')
+  const question = cut ? maskCut(view.question, { tail: true }) : maskSecrets(view.question)
   return {
     ...view,
-    question: question.count > 0 && tab !== null ? `${question.text} (${tab})` : question.text,
+    question: question.count > 0 && tab !== null ? `(${tab}) ${question.text}` : question.text,
     rows: view.rows.map((row, i) => ({
       ...row,
-      label: read.some((other, j) => other === read[i] && raw[j] !== raw[i]) ? `${masked[i]} (${i + 1})` : masked[i],
+      label: read.some((other, j) => other === read[i] && raw[j] !== raw[i]) ? `(${i + 1}) ${masked[i]}` : masked[i],
     })),
     typeRow: view.typeRow && { ...view.typeRow, label: maskSecrets(view.typeRow.label).text },
   }
