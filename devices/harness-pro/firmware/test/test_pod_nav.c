@@ -1521,6 +1521,25 @@ static void nav_test_app_room_talk_slides(void) {
     CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "x2") && !N.sending);
     CHECK(N.depth == 3 && !strcmp(top()->agent, "x3") && top()->view == POD_V_AGENT);
 }
+// The Inbox over the room: the frames above the room go with its agent, and the room is on the agent at its place. A room
+// opened from a Notices row keeps its place too.
+static void nav_test_app_room_slides_under_inbox(void) {
+    codex_room_on("x1 x2 x3", "x2");
+    act(POD_A_INBOX, 0, 0);
+    CHECK(N.depth == 4 && top()->view == POD_V_INBOX);
+    codex_ring("x1 x3");
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);
+    CHECK(N.depth == 3 && !strcmp(top()->agent, "x3") && top()->view == POD_V_AGENT && top()->tab == POD_TAB_APP);
+    codex_ring("x1 x2 x3");
+    pod_nav_sync(&N, &M);
+    pod_model_unread_append(&M, "x3", "x3", "", "done", 100);
+    act(POD_A_INBOX, 0, 0);
+    act(POD_A_OPEN_NOTIF, 0, 0);   // the stack is full: x3's room sits over the Inbox, over Home
+    CHECK(N.depth == 3 && N.stack[1].view == POD_V_INBOX && !strcmp(top()->agent, "x3") && top()->tab == POD_TAB_APP);
+    codex_ring("x1 x2");
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);
+    CHECK(N.depth == 3 && N.stack[1].view == POD_V_INBOX && !strcmp(top()->agent, "x2") && top()->tab == POD_TAB_APP);
+}
 // A swarm tab's room keeps today's rule: its agent gone, the room closes, even with others left in the tab.
 static void nav_test_tab_room_agent_gone_closes(void) {
     fresh();
@@ -1712,6 +1731,7 @@ int main(void) {
     nav_test_app_room_id_swap();
     nav_test_app_room_empty_goes_home();
     nav_test_app_room_talk_slides();
+    nav_test_app_room_slides_under_inbox();
     nav_test_tab_room_agent_gone_closes();
     nav_test_one_list_choice();
     nav_test_pick_shown_app_opens();
