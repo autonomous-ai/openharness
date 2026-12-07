@@ -211,8 +211,8 @@ Branch `feat/harness-max-m2`.
 - Modify: `MAX/main/app/max_fonts.h`.
 - Test: `MAX/test/test_max_fonts.py`.
 
-**Interfaces (produces):** `MAX_FACES`, in this order. Each face bakes `CONSOLE_EXTRA`; `mx_rg_30` and `mx_rg_36` also
-bake `A3`. `''` means full coverage.
+**Interfaces (produces):** `MAX_FACES`, in this order. Each face bakes `CONSOLE_EXTRA`; `mx_rg_30`, `mx_rg_36` and
+`mx_sb_32` also bake `A3`. `''` means full coverage.
 
 | Symbol | Font | Size | Cut | For |
 | --- | --- | --- | --- | --- |
