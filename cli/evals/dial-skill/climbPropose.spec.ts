@@ -119,6 +119,9 @@ describe('candidateFault', () => {
     expect(candidateFault({ ...ok, text: skill('x'.repeat(1025)) }, best, [])).toBe('description over 1024 characters')
     expect(candidateFault({ ...ok, text: skill('x'.repeat(1024)) }, best, [])).toBeNull()
     expect(candidateFault({ ...ok, text: skill('Ring the dial.\nOr not.') }, best, [])).toBe('description on more than one line')
+    // The probe reads the first; a loader may take the other.
+    expect(candidateFault({ ...ok, text: `---\nname: dial\ndescription: "Ring."\ndescription: "Stay quiet."\n---\nbody\n` }, best, [])).toBe('a second description line')
+    expect(candidateFault({ ...ok, text: skill('Ring.', 'description: what the body says.\n') }, best, [])).toBeNull()
     expect(candidateFault({ ...ok, text: best }, best, [])).toBe("the best's own text")
     expect(candidateFault(ok, best, [skill('other'), ok.text])).toBe('the same as an earlier candidate')
     expect(candidateFault({ ...ok, hypothesis: '' }, best, [])).toBe('hypothesis not one line')
