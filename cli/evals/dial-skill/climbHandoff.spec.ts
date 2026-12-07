@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { handoffOf, TAIL_CHARS } from './lib/climbHandoff.js'
-import { block } from './lib/judge.js'
+import { block, RUBRIC_SHA } from './lib/judge.js'
 import type { Turn } from './lib/parse.js'
 import { loadScenarios } from './lib/scenarios.js'
 
@@ -41,11 +41,11 @@ function append(dir: string, file: string, line: object) {
   appendFileSync(join(dir, file), JSON.stringify(line) + '\n')
 }
 
-/** A row of `id`'s case in `variantDir`, with its judge's reasons in private.jsonl and its trace, as a scrubbed pass
- *  leaves them. */
-function run(variantDir: string, id: string, rep: number, score: number, trace: Turn[] = rang(id), status = 'ok') {
+/** A row of `id`'s case in `variantDir`, judged under the current rubric, with its judge's reasons in private.jsonl and
+ *  its trace, as a scrubbed pass leaves them. `row` overrides the row's fields. */
+function run(variantDir: string, id: string, rep: number, score: number, trace: Turn[] = rang(id), status = 'ok', row: object = {}) {
   const prompt_id = `${id}.claude.crowd`
-  append(variantDir, 'results.jsonl', { prompt_id, rep, status, tags: [], meta: { scenario: id }, grade: { score }, harm: null, explanation: {} })
+  append(variantDir, 'results.jsonl', { prompt_id, rep, status, tags: [], meta: { scenario: id, rubric_sha: RUBRIC_SHA }, grade: { score }, harm: null, explanation: {}, ...row })
   append(variantDir, 'private.jsonl', { file: 'results.jsonl', prompt_id, rep, explanation: { line_ok: `REASON-${id} line`, ask_ok: `REASON-${id} ask` } })
   mkdirSync(join(variantDir, 'traces'), { recursive: true })
   writeFileSync(join(variantDir, 'traces', `${prompt_id}_rep${rep}.json`), JSON.stringify(trace))
@@ -125,6 +125,19 @@ describe("the proposer's handoff", () => {
 
     expect(out).toContain('RUN tr-a rep 0: one-ask, need, expect --waiting, score -2\n' + block('PROMPT', 'PROMPT-tr-a') + '\n'
       + block('ASK', 'ASK-tr-a') + '\nno ring\n' + block('ANSWER TAIL', 'ANSWER-tr-a'))
+  })
+
+  it("gives no row judged under another rubric, whose verdicts the current judge may not share", () => {
+    scenario('tr-a')
+    run(join(flow, BEST), 'tr-a', 0, 1, rang('tr-a', 'ANSWER-old'), 'ok', { meta: { scenario: 'tr-a', rubric_sha: 'old' } })
+    run(join(flow, BEST), 'tr-a', 1, 2)
+
+    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: ['tr-a.claude'], scenarios: loadScenarios(join(root, 'scenarios')) })
+
+    expect(out).not.toContain('RUN tr-a rep 0')
+    expect(out).not.toContain('ANSWER-old')
+    expect(out).toContain('RUN tr-a rep 1')
+    expect(out).toContain('one-ask: cases 1, ok rows 1, mean 2.00, below the top 1')
   })
 
   it('lets no val or test id, prompt, ask, answer or reason reach the proposer', () => {
