@@ -430,6 +430,29 @@ describe('which machine an agent is on', () => {
     named.noteAgent('other', 'r9')
     expect(named.describe('r9')).toEqual({ name: '', engine: '', machine: 'office-imac' })
   })
+
+  describe('a key in an agent\'s name', () => {
+    // Joined at run time: GitHub's push protection rejects a token-shaped literal.
+    const fake = (...parts: string[]) => parts.join('')
+    const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+    const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+
+    it('a Harness agent named with a key is listed and described masked', async () => {
+      const router = new FleetRouter(localOf({ displayName: () => `fix ${KEY} leak` }, [session('a1', 1, 'claude')]))
+      expect(router.describe('a1')).toEqual({ name: 'fix [secret] leak', engine: 'claude', machine: 'MacbookPro.local' })
+      const [listed] = await router.listAgentsFlat()
+      expect(listed.name).toBe('fix [secret] leak')
+      expect(leaks(JSON.stringify(listed), KEY)).toBe(false)
+    })
+
+    it('another computer\'s agent named with a key is listed and described masked', async () => {
+      const router = new FleetRouter(localOf(), fleetOf([REMOTE], { other: [{ id: 'r1', name: `fix ${KEY} leak`, engine: 'codex' }] }))
+      const listed = await settled(router)
+      expect(listed.map((a) => a.name)).toEqual(['fix [secret] leak'])
+      expect(router.describe('r1')).toMatchObject({ name: 'fix [secret] leak', engine: 'codex' })
+      expect(leaks(JSON.stringify(listed), KEY)).toBe(false)
+    })
+  })
 })
 
 describe('a turn, delivered and said so', () => {
