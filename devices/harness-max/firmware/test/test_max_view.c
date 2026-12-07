@@ -1399,6 +1399,22 @@ static void vietnamese(char *out, size_t cap, size_t min)
     CHECK(strlen(out) >= min);
 }
 
+// The clock as check_clock reads it, and the spinner word and activity ending left of its first run.
+static void check_words_clear_of_the_clock(const char *clock)
+{
+    const int clock_x = check_clock(clock);
+    int words = 0;
+    for (int i = 0; i < s.count; i++) {
+        const ht_run_t *r = &s.runs[i];
+        if (r->pro_font != &mx_sb_64 && r->pro_font != &mx_rg_36) continue;
+        if (r->x + r->w >= clock_x) fprintf(stderr, "\"%s\" ends at x %d, the clock %s starts at %d\n", r->text,
+                                            r->x + r->w, clock, clock_x);
+        CHECK(r->x + r->w < clock_x);
+        words++;
+    }
+    CHECK(words == 2);
+}
+
 // Review Focus 4: each text longer than its box stays inside it, cut with an ellipsis.
 static void test_page_long_texts(void)
 {
@@ -1488,7 +1504,11 @@ static void test_page_long_texts(void)
     }
     const ht_run_t *st[6];
     CHECK(runs_of(&mx_rg_30, st, 6) == 1);
-    check_clock("23h 59m");
+    check_words_clear_of_the_clock("23h 59m");
+    // From 10:00 the clock starts left of x 1420 too.
+    w->elapsed_s = 600;
+    draw_page_at(NOW);
+    check_words_clear_of_the_clock("10:00");
 }
 
 // Review Focus 5: the busiest pages keep within the scene's runs over four seconds of their loops.
