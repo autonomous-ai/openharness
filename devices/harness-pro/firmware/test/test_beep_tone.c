@@ -1,5 +1,6 @@
 // beep_tone.c: the notification beep's PCM, a quiet lead then three sine tones with soft edges. Host-only, pure.
 #include <assert.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,11 +19,14 @@ static int16_t whole[TOTAL];
 
 static size_t tone_start(int t) { return LEAD + (size_t)t * (TONE + GAP); }
 
-static int period_peak(const int16_t *s)
+// The tone as specified, in floating point and apart from beep_tone.c's table: a 2 kHz sine of peak BEEP_AMP under a
+// linear envelope that is 0 at the tone's first and last sample and full from RAMP samples in to RAMP before the end.
+static double spec_tone(size_t i)
 {
-    int peak = 0;
-    for (int i = 0; i < 8; i++) if (abs(s[i]) > peak) peak = abs(s[i]);
-    return peak;
+    const double pi = 3.14159265358979323846;
+    size_t edge = i < TONE - 1 - i ? i : TONE - 1 - i;
+    double env = edge < RAMP ? (double)edge / RAMP : 1.0;
+    return BEEP_AMP * env * sin(2 * pi * 2000 * (double)i / AUDIO_SAMPLE_RATE);
 }
 
 static void all_zero(size_t from, size_t n)
@@ -53,22 +57,13 @@ int main(void)
 
     for (int t = 0; t < 3; t++) {
         const int16_t *s = whole + tone_start(t);
-        for (size_t i = 0; i < TONE; i++) assert(abs(s[i]) <= BEEP_AMP);
-        assert(s[0] == 0);
-        // Soft start and end: the per-period peak only rises over the first 10 ms and only falls over the last.
-        for (size_t p = 8; p < RAMP; p += 8) assert(period_peak(s + p) >= period_peak(s + p - 8));
-        for (size_t p = TONE - RAMP + 8; p + 8 <= TONE; p += 8) assert(period_peak(s + p) <= period_peak(s + p - 8));
-        assert(abs(s[TONE - 1]) <= BEEP_AMP / 16);
-        // The middle reaches the full peak, and as a sine: a full-amplitude period holds more than two values.
-        const int16_t *mid = s + TONE / 2;
-        assert(period_peak(mid) >= BEEP_AMP - 3);
-        int distinct = 0;
-        for (int i = 0; i < 8; i++) {
-            int seen = 0;
-            for (int j = 0; j < i; j++) seen |= mid[j] == mid[i];
-            distinct += !seen;
+        // Silent at the first and last sample, never above the peak, and within 2 of the spec at every sample (the
+        // table's rounding and the integer division): a hard start or end, another pitch or a square wave fails.
+        assert(s[0] == 0 && s[TONE - 1] == 0);
+        for (size_t i = 0; i < TONE; i++) {
+            assert(abs(s[i]) <= BEEP_AMP);
+            assert(fabs(s[i] - spec_tone(i)) <= 2);
         }
-        assert(distinct > 2);
     }
 
     // play_beep renders 20 ms at a time: any block size gives the same beep.
