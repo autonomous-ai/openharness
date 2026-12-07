@@ -56,15 +56,17 @@ describe('AgentStreams', () => {
     vi.advanceTimersByTime(250)
     h.streams.ingest('agent', [toolEnd, { type: 'turn_ended', payload: {} }])
     expect(h.sent.map(s => [s.frame.kind, s.frame.payload])).toEqual([
+      // The tool ends the block written before it: the break between the two blocks goes first.
+      ['stream.text', { text: '\n\n' }],
       ['stream.tool', { phase: 'start', toolUseId: 't1', tool: 'Bash', input: '{"command":"ls -la"}' }],
       ['stream.text', { text: 'Hello ' }],
       ['stream.tool', { phase: 'end', toolUseId: 't1', tool: 'Bash', isError: false, durationSeconds: 2 }],
       // A mid-turn subscriber still gets the complete answer, including text written before it joined.
-      ['stream.final', { text: 'Before subscribing. Hello' }],
+      ['stream.final', { text: 'Before subscribing. \n\nHello' }],
     ])
     expect(JSON.stringify(h.sent)).not.toContain('secret listing')
     expect(h.sent.every(s => s.deviceId === 'dev' && s.frame.subscriptionId === subscriptionId)).toBe(true)
-    expect(h.sent.map(s => s.frame.seq)).toEqual([1, 2, 3, 4])
+    expect(h.sent.map(s => s.frame.seq)).toEqual([1, 2, 3, 4, 5])
   })
 
   it('flushes pending text before a tool card so the order on the device matches the turn', () => {
@@ -86,7 +88,7 @@ describe('AgentStreams', () => {
     const h = hub()
     h.streams.subscribe('dev', 'agent', 5, ALL)
     vi.advanceTimersByTime(4900)
-    h.streams.ingest('agent', [text('last words ')])
+    h.streams.ingest('agent', [started, text('last words ')])
     vi.advanceTimersByTime(100)
     expect(h.sent.map(s => [s.frame.kind, s.frame.payload])).toEqual([['stream.text', { text: 'last words ' }], ['stream.end', { reason: 'expired' }]])
     h.streams.ingest('agent', [toolStart, text('late'), { type: 'turn_ended', payload: {} }])
@@ -240,29 +242,107 @@ describe('AgentStreams', () => {
       expect(keptBytes(h.streams)).toBeLessThan(16384 + 2 * 32768 + 1024)
     })
 
-    it('a tool start sends the held last word before the tool card', () => {
+    it('a tool start sends the last word before the tool card, the block ended', () => {
       const h = hub()
       h.streams.subscribe('dev', 'agent', 60, ALL)
-      h.streams.ingest('agent', [started, text('Let me look.'), toolStart])
+      h.streams.ingest('agent', [started, text('Let me look'), toolStart])
       expect(h.sent.map(s => [s.frame.kind, s.frame.payload])).toEqual([
-        ['stream.text', { text: 'Let me look.' }],
+        ['stream.text', { text: 'Let me look\n\n' }],
         ['stream.tool', { phase: 'start', toolUseId: 't1', tool: 'Bash', input: '{"command":"ls -la"}' }],
       ])
     })
 
-    it('a key split across a tool start shows no fragment, and goes out masked once white space follows it', () => {
+    it('two tools in a row with no text between add one break', () => {
+      const h = hub()
+      h.streams.subscribe('dev', 'agent', 60, new Set(['text', 'final'] as const))
+      h.streams.ingest('agent', [started, text('Look.'), toolStart, toolEnd, toolStart, text('Done.'), ended()])
+      expect(h.texts().join('')).toBe('Look.\n\nDone.')
+      expect(h.sent.at(-1)!.frame.payload).toEqual({ text: 'Look.\n\nDone.' })
+    })
+  })
+
+  describe('a tool between two blocks of text', () => {
+    const AWS_ID = fake('AKIA', 'F4KEK3Y0EXAMPL3Z')
+    const OTHER_AWS_ID = fake('AKIA', '0THERK3Y0EXAMPL9')
+    const AWS_SECRET = fake('wJalrXUtnFEMI/K7MDENG/', 'bPxRfiCYF4KEK3Y9Ab')
+    /** Each device's text frames, and its final. */
+    const frames = (h: ReturnType<typeof hub>, deviceId: string) => {
+      const mine = h.sent.filter(s => s.deviceId === deviceId)
+      return {
+        texts: mine.filter(s => s.frame.kind === 'stream.text').map(s => (s.frame.payload as { text: string }).text),
+        final: (mine.find(s => s.frame.kind === 'stream.final')?.frame.payload as { text: string } | undefined)?.text,
+      }
+    }
+
+    it.each([
+      ['an AWS key id', `The id is ${AWS_ID}`, 'Next I will check.', 'The id is [secret]\n\nNext I will check.', AWS_ID],
+      ['an AWS secret and a full stop', `The secret is ${AWS_SECRET}.`, 'Now it runs.', 'The secret is [secret].\n\nNow it runs.', AWS_SECRET],
+    ])('%s ending the block before a tool is masked, live and in the final', (_name, before, after, said, key) => {
       const h = hub()
       h.streams.subscribe('dev', 'agent', 60, ALL)
-      h.streams.ingest('agent', [started, text(`Here: ${KEY.slice(0, 8)}`), toolStart, text(`${KEY.slice(8)} and more `)])
+      h.streams.ingest('agent', [started, text(before), toolStart, text(after)])
       vi.advanceTimersByTime(250)
       h.streams.ingest('agent', [ended()])
+      const { texts, final } = frames(h, 'dev')
+      expect(texts.some(t => leaks(t, key))).toBe(false)
+      expect(texts.join('')).toBe(said)
+      expect(final).toBe(said)
+    })
+
+    it('an AWS key ending the block before a tool and one starting the block after it never show, to either of two devices', () => {
+      const h = hub()
+      h.streams.subscribe('dev', 'agent', 60, ALL)
+      h.streams.subscribe('dev2', 'agent', 60, ALL)
+      h.streams.ingest('agent', [started, text(`First ${AWS_ID}`), toolStart, toolEnd, text(`${OTHER_AWS_ID} is the other one.`)])
+      vi.advanceTimersByTime(250)
+      h.streams.ingest('agent', [ended()])
+      for (const device of ['dev', 'dev2']) {
+        const { texts, final } = frames(h, device)
+        expect([...texts, final].some(t => leaks(t ?? '', AWS_ID) || leaks(t ?? '', OTHER_AWS_ID))).toBe(false)
+        expect(texts.join('')).toBe('First [secret]\n\n[secret] is the other one.')
+        expect(final).toBe('First [secret]\n\n[secret] is the other one.')
+      }
+    })
+
+    it.each([
+      ['a JWT\'s first part', 'Token: eyJhbGciOiJIUzI1NiJ9.', 'eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJl is it.'],
+      ['a short bearer token', 'Send Bearer abc123def456.', '7890XYZabcdef next.'],
+      ['a URL\'s user', 'Use postgres://admin:', 's3cr3tpass@db now.'],
+    ])('a block ending in %s before a tool sends nothing the final hides, and the stream goes on', (_name, before, after) => {
+      const h = hub()
+      h.streams.subscribe('dev', 'agent', 60, ALL)
+      h.streams.ingest('agent', [started, text(before), toolStart, text(after)])
+      vi.advanceTimersByTime(250)
+      h.streams.ingest('agent', [ended()])
+      const { texts, final } = frames(h, 'dev')
+      expect(texts.join('')).toBe(final)
+      expect(final!.endsWith(after)).toBe(true)
+    })
+  })
+
+  describe('a long block and an unseen turn start', () => {
+    it('one block past the window\'s cap still streams, and the text after a tool goes on', () => {
+      const h = hub()
+      h.streams.subscribe('dev', 'agent', 60, ALL)
+      // 40 KB in one delta, past the 32 KB a window takes, with a key every 41 characters.
+      const block = `word ${KEY} `.repeat(1000)
+      h.streams.ingest('agent', [started, text(block)])
+      vi.advanceTimersByTime(250)
+      h.streams.ingest('agent', [toolStart, text('Then more words.'), ended()])
       expect(h.texts().some(t => leaks(t, KEY))).toBe(false)
-      expect(h.sent.map(s => [s.frame.kind, s.frame.payload])).toEqual([
-        ['stream.text', { text: 'Here: ' }],
-        ['stream.tool', { phase: 'start', toolUseId: 't1', tool: 'Bash', input: '{"command":"ls -la"}' }],
-        ['stream.text', { text: '[secret] and more ' }],
-        ['stream.final', { text: 'Here: [secret] and more' }],
-      ])
+      expect(h.texts().join('')).toBe(`${'word [secret] '.repeat(1000)}\n\nThen more words.`)
+    })
+
+    it('a window started without turn_started sends nothing of its first word, and the final drops it', () => {
+      const h = hub()
+      h.streams.subscribe('dev', 'agent', 60, ALL)
+      // The service started mid-turn, mid-key: what came before is unknown.
+      h.streams.ingest('agent', [text(`${KEY.slice(7)} then go`)])
+      vi.advanceTimersByTime(250)
+      h.streams.ingest('agent', [text(' on.'), ended()])
+      expect(h.sent.some(s => leaks(JSON.stringify(s.frame.payload), KEY))).toBe(false)
+      expect(h.texts().join('')).toBe(' then go on.')
+      expect(h.sent.at(-1)!.frame.payload).toEqual({ text: 'then go on.' })
     })
   })
 
