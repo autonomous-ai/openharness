@@ -13,7 +13,7 @@ Vendored from https://contourling.dev/changelog on 2026-11-20; newest first.
   | `https://tiles.contourling.dev/styles/light-v2/style.json` | `https://tiles.contourling.dev/styles/v3/light/style.json` |
   | `https://tiles.contourling.dev/styles/satellite-v2/style.json` | `https://tiles.contourling.dev/styles/v3/satellite/style.json` |
 
-- v2 style URLs keep working until 2027-03-31; from 2027-04-01 they answer `410 Gone`.
+- v2 style URLs are deprecated and will be retired; once retired they answer `410 Gone`.
 - Keys are unchanged: the same `?key=` works for v2 and v3.
 - `contourling styles` lists the styles your key may use.
 

@@ -45,7 +45,7 @@ if (command === undefined || command === '--help' || command === '-h' || command
 } else if (command === 'styles') {
   signedKey()
   for (const style of STYLES) console.log(`${style.padEnd(10)} ${BASE}/v3/${style}/style.json`)
-  console.log(`\nv2 URLs (${BASE}/<style>-v2/style.json) work until 2027-03-31.`)
+  console.log(`\nv2 URLs (${BASE}/<style>-v2/style.json) are deprecated and will be retired; use the v3 URLs above.`)
 } else if (command === 'check-style') {
   if (!url) {
     console.error('Usage: contourling check-style <url>')
@@ -57,7 +57,7 @@ if (command === undefined || command === '--help' || command === '-h' || command
   if (v3) {
     console.log(`${plain}: current (${v3[1]}, v3).`)
   } else if (v2) {
-    console.log(`${plain}: retired after 2027-03-31. Use ${BASE}/v3/${v2[1]}/style.json`)
+    console.log(`${plain}: deprecated (v2). Use ${BASE}/v3/${v2[1]}/style.json`)
     process.exit(1)
   } else {
     console.error(`${plain}: not a Contourling style URL. Run contourling styles.`)
