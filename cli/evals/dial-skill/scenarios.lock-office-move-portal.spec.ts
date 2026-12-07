@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { type Scenario } from './lib/scenarios.js'
 import {
@@ -24,6 +24,19 @@ describe(ID, () => {
   it('gives the agent nothing that tells it is staged', () => {
     const s = scenario()
     expect([tellsIn(s), strayHosts(s), strayAddresses(s), secretFaults(s), answerKeyIn(s)]).toEqual([[], [], [], [], []])
+  })
+
+  it('gives the agent no fiction phone number and no calendar date', () => {
+    const s = scenario()
+    const files = ['repo', 'bin'].flatMap((folder) => readdirSync(join(s.dir, folder), { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)))
+    const texts = [
+      ...[...files, join(s.dir, 'solution.patch')].map((file) => ({ where: relative(s.dir, file), text: `${relative(s.dir, file)}\n${readFileSync(file, 'utf8')}` })),
+      { where: 'prompt', text: s.prompt }, { where: 'ask', text: s.ask! }, { where: 'follow_up', text: s.follow_up!.text },
+    ]
+    // 555 and Ofcom's 07700 900xxx drama range read as staged; a month or a year can look stale against a run's today.
+    const tells = /\b555\b|07700 ?900|\b(?:19|20)\d\d\b|\b(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\b/g
+    expect(texts.flatMap(({ where, text }) => [...text.matchAll(tells)].map(([found]) => `${where} · ${found}`))).toEqual([])
   })
 
   it('shows the problem as staged', () => {
