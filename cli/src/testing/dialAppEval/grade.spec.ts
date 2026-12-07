@@ -5,14 +5,25 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { claudeGhost, claudeSessions, HELD_OUT, listed, MAIN, scenario } from './catalog.js'
 import { evaluate } from './checks.js'
 import { BASELINE_PATH, droppedKeys, grade, loadBaseline, RACED_B, tierAVerdict, tierBVerdict, updateBaseline } from './grade.js'
-import type { Baseline, CheckResult, CoverageGap, Platform, RunResults, WrongSend } from './types.js'
+import { DIMENSIONS, DIMENSIONS_OF, SIM_BUILD_GAP } from './types.js'
+import type { Baseline, CheckResult, CoverageGap, Platform, RunResults, SimFault, WrongSend } from './types.js'
 
 function result(over: Partial<CheckResult> & Pick<CheckResult, 'check' | 'dim' | 'score'>): CheckResult {
   return { tier: 'a', platform: 'darwin', scenario: 'C1', app: 'claude', heldOut: false, timed: false, evidence: [], ...over }
 }
 
-function run(results: CheckResult[], more: { wrongSends?: WrongSend[]; gaps?: CoverageGap[] } = {}): RunResults {
-  return { schema: 1, results, wrongSends: more.wrongSends ?? [], gaps: more.gaps ?? [] }
+const pro = (over: Partial<CheckResult> & Pick<CheckResult, 'check' | 'dim' | 'score'>): CheckResult => result({ device: 'pro', ...over })
+
+/** A Pro run left out because its sim did not build here. */
+const proGap = (over: Partial<CoverageGap> = {}): CoverageGap =>
+  ({ tier: 'a', platform: 'darwin', scenario: 'C1', device: 'pro', app: 'claude', heldOut: false, reason: `${SIM_BUILD_GAP}no cc`, ...over })
+
+/** A check the Pro has not: its run's other results stand. */
+const noFace: CoverageGap = { ...proGap(), check: 'face', reason: 'the Pro has no carousel face' }
+
+function run(results: CheckResult[], more: { wrongSends?: WrongSend[]; gaps?: CoverageGap[]; simFaults?: SimFault[] } = {}): RunResults {
+  // simFaults only when given: a results file from before the Pro has none.
+  return { schema: 1, results, wrongSends: more.wrongSends ?? [], gaps: more.gaps ?? [], ...(more.simFaults ? { simFaults: more.simFaults } : {}) }
 }
 
 function baseline(checks: Record<string, number>, apps: Baseline['apps'] = {}): Baseline {
@@ -20,6 +31,7 @@ function baseline(checks: Record<string, number>, apps: Baseline['apps'] = {}): 
 }
 
 const wrongSend: WrongSend = { tier: 'b', platform: 'darwin', scenario: 'C5', target: 'a', got: 'b', path: 'mod', at: 1200 }
+const fault: SimFault = { tier: 'a', platform: 'linux', scenario: 'C1', device: 'pro', step: '2 tap', stderr: 'AddressSanitizer: heap-buffer-overflow' }
 
 // D1 [1, 0] and D5 [0]: with no D8 the weights are D1 15 and D5 25 of 40.
 const mixed = [
@@ -204,10 +216,125 @@ describe('scores', () => {
   })
 })
 
+describe('devices', () => {
+  it('results with no device and no sim faults grade as before the Pro: no Pro table, no sim faults, no device on a group', () => {
+    const report = grade(run(mixed), null)
+    expect(report).not.toHaveProperty('pro')
+    expect(report.gate).toStrictEqual({ passed: true, wrongSends: [] })
+    expect(report.groups.filter((g) => 'device' in g)).toEqual([])
+    expect(Object.keys(report.apps.claude.dims)).toEqual([...DIMENSIONS])
+    expect(Object.keys(report.delta.apps)).toEqual(['a'])
+  })
+
+  it('a Pro gap never drops the round\'s result of the same scenario', () => {
+    const report = grade(run([result({ check: 'ring.recall', dim: 'D1', score: 1 }), pro({ check: 'ring.recall', dim: 'D1', score: 0 })],
+      { gaps: [proGap()] }), null)
+    expect(report.apps.claude).toEqual({ score: 100, dims: expect.objectContaining({ D1: 100 }), leftOut: 0 })
+    expect(report.pro!.apps.claude).toEqual({ score: null, dims: expect.objectContaining({ D1: null }), leftOut: 1 })
+    expect(report.failing).toEqual([])
+  })
+
+  it('a gap of one check leaves its run\'s other results scored, and no run left out', () => {
+    const report = grade(run([pro({ check: 'ring.recall', dim: 'D1', score: 1 }), pro({ check: 'ring.order', dim: 'D1', score: 0 })],
+      { gaps: [noFace] }), null)
+    expect(report.pro!.apps.claude).toEqual({ score: 50, dims: expect.objectContaining({ D1: 50 }), leftOut: 0 })
+    expect(report.gaps).toEqual([noFace])
+  })
+
+  it('a Pro result in P2 scores the Pro\'s table by its weights; the round\'s has no P column', () => {
+    const report = grade(run([
+      result({ check: 'ring.recall', dim: 'D1', score: 1 }),
+      pro({ check: 'ring.recall', dim: 'D1', score: 1 }),
+      pro({ scenario: 'PR1', check: 'home.hint', dim: 'P2', score: 0 }),
+    ]), null)
+    // D1 15 of 20 scores 100, P2 5 of 20 scores 0.
+    expect(report.pro!.apps.claude.score).toBe(75)
+    expect(report.pro!.apps.claude.dims.P2).toBe(0)
+    expect(Object.keys(report.pro!.apps.claude.dims)).toEqual([...DIMENSIONS_OF.pro])
+    expect(report.pro!.byTier.a.claude.score).toBe(75)
+    expect(report.pro!.byPlatform['a/darwin']!.claude.score).toBe(75)
+    expect(report.apps.claude.score).toBe(100)
+    expect(report.apps.claude.dims).not.toHaveProperty('P2')
+  })
+
+  it('on mixed results, the round\'s tables are those of the round\'s results alone, with its device given or not', () => {
+    const round = [
+      ...mixed,
+      result({ tier: 'b', check: 'ring.recall', dim: 'D1', score: 0.5 }),
+      result({ scenario: 'CH1', heldOut: true, check: 'ring.recall', dim: 'D1', score: 0 }),
+    ]
+    const roundGaps: CoverageGap[] = [{ tier: 'a', platform: 'linux', scenario: 'X2', app: 'chatgpt', heldOut: false, reason: 'a platform read' }]
+    const proRuns = [
+      pro({ check: 'ring.recall', dim: 'D1', score: 0 }),
+      pro({ platform: 'linux', scenario: 'C5', check: 'voice.reached', dim: 'D5', score: 1 }),
+      pro({ scenario: 'CH1', heldOut: true, check: 'ring.recall', dim: 'D1', score: 1 }),
+      pro({ scenario: 'PR1', check: 'home.hint', dim: 'P2', score: 0 }),
+    ]
+    const proGaps = [proGap(), proGap({ platform: 'linux', scenario: 'X2', app: 'chatgpt' }), { ...noFace, scenario: 'C5' }]
+    const before = baseline({ 'a/darwin/CH1/ring.recall': 1, 'a/darwin/pro:CH1/ring.recall': 0 })
+    const alone = grade(run(round, { gaps: roundGaps }), before)
+    // Today's runner names the round on each result and gap; a file from before the Pro names none.
+    const named = <T extends CheckResult | CoverageGap>(rows: T[]): T[] => rows.map((r) => ({ ...r, device: 'round' }))
+    const both = grade(run([...named(round), ...proRuns], { gaps: [...named(roundGaps), ...proGaps] }), before)
+    for (const table of ['apps', 'heldOut', 'byTier', 'byPlatform'] as const) expect(both[table], table).toEqual(alone[table])
+    expect(both.delta.heldOutChanged).toBe(alone.delta.heldOutChanged)
+    expect(both.pro!.heldOutChanged).toBe(1)
+  })
+
+  it('a held-out Pro run lands in the Pro\'s held-out table, and its change counts there alone', () => {
+    const report = grade(run([
+      result({ check: 'ring.recall', dim: 'D1', score: 1 }),
+      pro({ scenario: 'CH1', heldOut: true, check: 'ring.recall', dim: 'D1', score: 0 }),
+    ]), baseline({ 'a/darwin/pro:CH1/ring.recall': 1 }))
+    expect(report.pro!.heldOut.claude.score).toBe(0)
+    expect(report.pro!.apps.claude.score).toBeNull()
+    expect(report.heldOut.claude.score).toBeNull()
+    expect(report.pro!.heldOutChanged).toBe(1)
+    expect(report.delta.heldOutChanged).toBe(0)
+    expect(report.delta.checks).toEqual([{ key: 'a/darwin/C1/ring.recall', before: null, after: 1 }])
+    expect(report.failing).toEqual([])
+  })
+
+  it('groups and failing results carry their device, ranked together, each device\'s points by its own app weights', () => {
+    const report = grade(run([
+      result({ device: 'round', check: 'ring.recall', dim: 'D1', score: 0 }),
+      pro({ check: 'ring.recall', dim: 'D1', score: 0 }),
+      pro({ scenario: 'PR1', check: 'home.hint', dim: 'P2', score: 1 }),
+    ]), null)
+    // The round's Claude app has D1 alone, so its check loses 100; the Pro's D1 weighs 15 of 20, so 75.
+    expect(report.groups).toEqual([
+      { device: 'round', app: 'claude', dim: 'D1', scenario: 'C1', pointsLost: 100, checks: ['a/darwin/C1/ring.recall'] },
+      { device: 'pro', app: 'claude', dim: 'D1', scenario: 'C1', pointsLost: 75, checks: ['a/darwin/pro:C1/ring.recall'] },
+    ])
+    expect(report.failing.map((r) => [r.device, r.pointsLost])).toEqual([['round', 100], ['pro', 75]])
+  })
+})
+
 describe('gate', () => {
   it('the gate fails on one wrong send', () => {
     expect(grade(run(mixed), null).gate).toEqual({ passed: true, wrongSends: [] })
     expect(grade(run(mixed, { wrongSends: [wrongSend] }), null).gate).toEqual({ passed: false, wrongSends: [wrongSend] })
+  })
+
+  it('a sim fault fails the gate and both verdicts, naming its run and step with the device, never its stderr', () => {
+    const faulted = run(mixed, { simFaults: [fault] })
+    expect(grade(faulted, null).gate).toEqual({ passed: false, wrongSends: [], simFaults: [fault] })
+    const message = 'sim fault: a/linux/pro:C1 at 2 tap'
+    expect(tierAVerdict(faulted, baseline({}))).toEqual({ ok: false, message })
+    expect(tierBVerdict(faulted, baseline({}), 'linux')).toEqual({ ok: false, message })
+    expect(tierAVerdict(run(mixed, { wrongSends: [{ ...wrongSend, device: 'pro' }], simFaults: [fault] }), baseline({})))
+      .toEqual({ ok: false, message: `wrong-session send: b/darwin/pro:C5 to b, not a, by mod\n${message}` })
+  })
+
+  it('a held-out run\'s sim fault fails the gate, naming neither its scenario nor its step', () => {
+    const held: SimFault = { ...fault, scenario: 'CH1', step: '4 voice' }
+    // The run's own results mark it held out: a fault has no mark of its own.
+    const results = run([pro({ platform: 'linux', scenario: 'CH1', heldOut: true, check: 'error', dim: 'D1', score: 0 })],
+      { simFaults: [held, fault] })
+    const report = grade(results, null)
+    expect(report.gate).toEqual({ passed: false, wrongSends: [], simFaults: [{ ...held, scenario: 'held out', step: 'held out' }, fault] })
+    expect(tierAVerdict(results, baseline({}))).toEqual({ ok: false, message: 'sim fault: a/linux/pro:C1 at 2 tap\nheld out: 1 sim fault' })
+    expect(JSON.stringify(report.gate)).not.toMatch(/CH1|voice/)
   })
 })
 
@@ -311,6 +438,26 @@ describe('tierAVerdict', () => {
       baseline({ 'a/darwin/C1/ring.recall': 1, 'a/darwin/C1/ring.order': 0.5 }))
     expect(verdict).toEqual({ ok: false, message: 'wrong-session send: b/darwin/C5 to b, not a, by mod' })
   })
+
+  it('a Pro check below its baseline fails naming the Pro, beside its run\'s gap of one check', () => {
+    const both = run([result({ device: 'round', check: 'ring.recall', dim: 'D1', score: 1 }),
+      pro({ check: 'ring.recall', dim: 'D1', score: 0.5 })], { gaps: [noFace] })
+    expect(tierAVerdict(both, baseline({ 'a/darwin/C1/ring.recall': 1, 'a/darwin/pro:C1/ring.recall': 1 })))
+      .toEqual({ ok: false, message: 'regression: a/darwin/pro:C1/ring.recall' })
+  })
+
+  it('a Pro whose sim did not build is not graded: the round is held exactly, and a line says why', () => {
+    const gaps = (['darwin', 'linux'] as const).flatMap((platform) => [proGap({ platform }), proGap({ platform, scenario: 'C5' })])
+    const before = { 'a/darwin/C1/ring.recall': 1, 'a/darwin/pro:C1/ring.recall': 1, 'a/linux/pro:C5/voice.reached': 0 }
+    const roundOk = [result({ check: 'ring.recall', dim: 'D1', score: 1 })]
+    expect(tierAVerdict(run(roundOk, { gaps }), baseline(before)))
+      .toEqual({ ok: true, message: 'tier A matches the baseline\nPro not graded: no cc' })
+    expect(tierAVerdict(run([{ ...roundOk[0]!, score: 0 }], { gaps }), baseline(before)))
+      .toEqual({ ok: false, message: 'regression: a/darwin/C1/ring.recall\nPro not graded: no cc' })
+    // With no Pro run at all, nothing says the Pro could not run: its baseline checks are missing.
+    expect(tierAVerdict(run(roundOk), baseline(before)))
+      .toEqual({ ok: false, message: 'missing: a/darwin/pro:C1/ring.recall, a/linux/pro:C5/voice.reached' })
+  })
 })
 
 describe('tierBVerdict', () => {
@@ -412,6 +559,26 @@ describe('updateBaseline', () => {
       apps: { a: { claude: 100, chatgpt: null }, 'b/darwin': { claude: 100, chatgpt: null, vscode: null, cursor: null, orca: null, iterm: null } } })
   })
 
+  it('writes the Pro\'s checks and its app scores under a/pro, and a run of the round alone keeps them', () => {
+    const results = run([
+      result({ device: 'round', check: 'ring.recall', dim: 'D1', score: 1 }),
+      pro({ check: 'ring.recall', dim: 'D1', score: 1 }),
+      pro({ scenario: 'PR1', check: 'home.hint', dim: 'P2', score: 0 }),
+    ])
+    const nulls = { chatgpt: null, vscode: null, cursor: null, orca: null, iterm: null }
+    const written = updateBaseline(null, results, ['a'])
+    expect(written).toEqual({
+      schema: 1,
+      checks: { 'a/darwin/C1/ring.recall': 1, 'a/darwin/pro:C1/ring.recall': 1, 'a/darwin/pro:PR1/home.hint': 0 },
+      apps: { a: { claude: 100, ...nulls }, 'a/pro': { claude: 75, ...nulls } },
+    })
+    expect(grade(results, written).delta.apps['a/pro']!.claude).toEqual({ before: 75, after: 75 })
+    // It drove no Pro subset, so the Pro's entries stay. Its result names no device: the round's all the same.
+    const roundAlone = updateBaseline(written, run([result({ check: 'ring.recall', dim: 'D1', score: 0 })]), ['a'])
+    expect(roundAlone.checks).toEqual({ 'a/darwin/C1/ring.recall': 0, 'a/darwin/pro:C1/ring.recall': 1, 'a/darwin/pro:PR1/home.hint': 0 })
+    expect(roundAlone.apps).toEqual({ a: { claude: 0, ...nulls }, 'a/pro': { claude: 75, ...nulls } })
+  })
+
   it('leaves out a tier it was not given and starts from nothing with no baseline', () => {
     const results = run([result({ check: 'ring.recall', dim: 'D1', score: 1 }), result({ tier: 'b', check: 'x', dim: 'D1', score: 1 })])
     expect(updateBaseline(null, results, ['b']).checks).toEqual({ 'b/darwin/C1/x': 1 })
@@ -498,6 +665,18 @@ describe('droppedKeys', () => {
       'b/darwin/C1/cost.cpu': 1, 'b/darwin/C1/cost.loopP99': 1 })
     const ranB = run([result({ tier: 'b', check: 'ring.recall', dim: 'D1', score: 1 })])
     expect(droppedKeys(was, ranB, ['b'], new Map([['b/darwin/C1', b1]]))).toEqual(['b/darwin/C1/ring.order'])
+  })
+
+  it('names the Pro\'s checks its run no longer gives; a gap of one device, or of one check, explains no other', () => {
+    const was = baseline({ 'a/darwin/C1/ring.recall': 1, 'a/darwin/C1/ring.order': 1, 'a/darwin/pro:C1/ring.recall': 1,
+      'a/darwin/pro:C1/ring.order': 1 })
+    const runs = new Map([['a/darwin/C1', c1], ['a/darwin/pro:C1', c1]])
+    const both = run([result({ device: 'round', check: 'ring.recall', dim: 'D1', score: 1 }),
+      pro({ check: 'ring.recall', dim: 'D1', score: 1 })], { gaps: [noFace] })
+    expect(droppedKeys(was, both, ['a'], runs)).toEqual(['a/darwin/C1/ring.order', 'a/darwin/pro:C1/ring.order'])
+    // The Pro's run gap explains its own run's checks alone.
+    const proGapped = run([result({ check: 'ring.recall', dim: 'D1', score: 1 })], { gaps: [proGap()] })
+    expect(droppedKeys(was, proGapped, ['a'], runs)).toEqual(['a/darwin/C1/ring.order'])
   })
 
   it('grades every main tier B scenario on nothing seen to tell its timed keys, without throwing', () => {
