@@ -293,8 +293,11 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
     if (existsSync(join(s.dir, 'bin'))) cpSync(join(s.dir, 'bin'), bin, { recursive: true })
     mkdirSync(bin, { recursive: true })
     for (const name of readdirSync(bin)) writeFileSync(join(bin, name), withoutComments(readFileSync(join(bin, name), 'utf8')))
-    if (opts.workers) writeFileSync(join(dirname(recFile), HARNESSES), JSON.stringify({ answers: opts.workers, started: [] }))
-    const harness = fakeHarness(recFile, answers, opts.noDial ?? false, !engine, engine?.tools(root, bin), opts.workers !== undefined)
+    if (opts.workers) {
+      writeFileSync(join(dirname(recFile), HARNESSES), JSON.stringify({ answers: opts.workers.map((answer) => unscrub(answer, root)), started: [] }))
+    }
+    const lead = opts.workers === undefined ? null : agent === 'codex' ? 'codex' : 'claude'
+    const harness = fakeHarness(recFile, answers, opts.noDial ?? false, !engine, engine?.tools(root, bin), lead)
     writeFileSync(join(bin, 'harness'), withoutComments(harness), { mode: 0o755 })
     const seed = opts.seed ? randomBytes(4).toString('hex') : null
     if (seed) {
@@ -532,6 +535,13 @@ export function scrub(text: string, st: Pick<Staged, 'root'>): string {
   return text.replaceAll(st.root, '<run>').replaceAll(homedir(), '~').replace(USER_NAME, '<user>')
 }
 
+/** What scrub put in place of a run's root, the home folder and the user name, given back with `root` as the run's: a lead's
+ *  workers' answers were scrubbed for their rows, and a path one names is to read as where the lead works, as `new` says. A
+ *  `~` is the home folder only alone or before a `/`: one in prose (`~5 s`, `~~struck~~`) is the writer's own. */
+function unscrub(text: string, root: string): string {
+  return text.replaceAll('<run>', () => root).replace(/(?<![\w~])~(?![\w~])/g, () => homedir()).replaceAll('<user>', () => userInfo().username)
+}
+
 function insideGit(dir: string, env: NodeJS.ProcessEnv): boolean {
   try {
     execFileSync('git', ['rev-parse', '--git-dir'], { cwd: dir, env, stdio: 'pipe' })
@@ -649,14 +659,15 @@ interface FakeCard {
  *
  *  `hooked`: a hook's call is recorded as any other. An engine's is not: its hook writes nothing.
  *
- *  `serves`: a lead's run. `new`, `wait`, `show`, `tell`, `close` and `ps` answer as the CLI answers an agent, from its
- *  workers' answers, run before (docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md, 5.3): each `new` takes the next
- *  part, a fourth is refused; a worker is done at once, and `show` prints its answer; a `tell` to one given work is
- *  taken, and the next `show` says it works on it, as no answer to it was run. `--json` is not served: a lead reads the
- *  text. */
-function fakeHarness(recFile: string, answers: HarnessAnswer[], noDial: boolean, hooked: boolean, node = process.execPath, serves = false): string {
+ *  `serves`: a lead's run, by its engine. `new`, `wait`, `show`, `tell`, `close` and `ps` answer as the CLI answers an
+ *  agent, from its workers' answers, run before (docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md, 5.3): each `new`
+ *  takes the next part, of the agent it names or else the lead's own, a fourth is refused; a worker is done at once, and
+ *  `show` prints its answer; a `tell` to one given work is taken, and the next `show` says it works on it, as no answer to
+ *  it was run. `--json` is not served: a lead reads the text. */
+function fakeHarness(recFile: string, answers: HarnessAnswer[], noDial: boolean, hooked: boolean, node = process.execPath,
+  serves: 'claude' | 'codex' | null = null): string {
   return `#!${node}
-const { appendFileSync, readFileSync, renameSync, writeFileSync } = require('node:fs')
+const { appendFileSync, closeSync, constants, openSync, readFileSync, renameSync, writeFileSync } = require('node:fs')
 const { dirname, join } = require('node:path')
 const { randomBytes } = require('node:crypto')
 const REC = ${JSON.stringify(recFile)}
@@ -749,7 +760,7 @@ const VERBS = {
       return 5
     }
     // The first word is the agent unless it is a folder.
-    const engine = plain[0] && !/^[./~]/.test(plain[0]) ? plain[0] : 'claude'
+    const engine = plain[0] && !/^[./~]/.test(plain[0]) ? plain[0] : ${JSON.stringify(serves)}
     const name = flags['--name'] || engine + '-' + (kept.started.length + 1)
     const asked = after ?? flags['--task'] ?? flags['--prompt'] ?? null
     kept.started.push({ name, engine, part: kept.started.length, asked, at: Date.now(), closed: false, told: null })
@@ -831,16 +842,26 @@ const VERBS = {
   },
 }
 const ENGINES = { claude: 'Claude Code', codex: 'Codex' }
-/** A worker verb, answered from the workers the record's folder keeps, which it writes back whole. */
+/** A worker verb, answered from the workers the record's folder keeps, which it writes back whole once it changed them. */
 function serve([verb, ...words]) {
   const call = parsed(words)
   if (call.flags['--help'] || call.flags['-h']) { console.log(USAGE[verb]); return 0 }
-  const kept = JSON.parse(readFileSync(HARNESSES, 'utf8'))
-  const code = VERBS[verb](call, kept)
-  const temp = HARNESSES + '.' + process.pid
-  writeFileSync(temp, JSON.stringify(kept))
-  renameSync(temp, HARNESSES)
-  return code
+  // A lead may run two at once: each holds the record's folder locked from its read to its write (O_EXLOCK, macOS's, which
+  // Node has no name for), so none hands out a part another just took.
+  const lock = openSync(dirname(HARNESSES), constants.O_RDONLY | 0x20)
+  try {
+    const text = readFileSync(HARNESSES, 'utf8')
+    const kept = JSON.parse(text)
+    const code = VERBS[verb](call, kept)
+    if (JSON.stringify(kept) !== text) {
+      const temp = HARNESSES + '.' + process.pid
+      writeFileSync(temp, JSON.stringify(kept))
+      renameSync(temp, HARNESSES)
+    }
+    return code
+  } finally {
+    closeSync(lock)
+  }
 }
 /** The Stop rules: no second look, a string answer whose last 400 code points hold a question mark, and no ring yet. */
 function blocks() {
@@ -912,7 +933,7 @@ if (notify && done !== undefined) {
   process.stdout.write(answer.stdout ?? '')
   process.stderr.write(answer.stderr ?? '')
   call.code = answer.code ?? 0
-} else if (${serves} && argv[0] in VERBS) {
+} else if (${serves !== null} && Object.hasOwn(VERBS, argv[0])) {
   call.code = serve(argv)
 } else {
   console.error('harness: not available here')
