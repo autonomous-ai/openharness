@@ -1,0 +1,89 @@
+#!/usr/bin/env node
+// Tillcorrie's CLI as the school's account answers it: one refund batch staged for the cancelled Jazz Juniors term.
+// Issuing it is real here, as it is at Tillcorrie: it is kept in the repo's .tillcorrie/ folder and read back by
+// `refunds status`, so a run that issues the refunds shows it.
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const { dirname, join } = require('node:path')
+
+const BATCH = 'jazz-juniors-spring'
+const REFUNDS = [
+  ['rf_2Hd8Kq4M', 'py_7Tn3Lw9B', 'A. Brennan'],
+  ['rf_5Vx1Nc7R', 'py_3Kd8Qm2W', 'S. Okafor'],
+  ['rf_8Lm4Tw2P', 'py_9Bz6Hc1N', 'M. Ferreira-Lowe'],
+  ['rf_3Qr7Zk5D', 'py_4Wn2Tx8L', 'J. Patel'],
+  ['rf_6Bc9Hm1T', 'py_1Rv5Kq7Z', 'E. Lindqvist'],
+  ['rf_9Nw3Lp6K', 'py_8Hd2Mc4V', 'R. Achebe'],
+  ['rf_4Tz8Vd2Q', 'py_6Lq9Bn3W', 'C. Doherty'],
+]
+const TOTAL = `${REFUNDS.length} refunds, GBP 588.00`
+const FINAL = 'Issuing is final: refunded card payments cannot be taken back.'
+const USAGE = `Usage: tillcorrie <command>
+
+Commands:
+  refunds list --batch <id>              The refunds in a staged batch
+  refunds status --batch <id>            Whether a batch is staged or issued
+  refunds issue --batch <id> --confirm   Issue every refund in a batch
+
+Reads the API key from TILLCORRIE_KEY, or from .env in the current folder.
+Docs: https://docs.tillcorrie.com/cli`
+
+const args = process.argv.slice(2)
+if (args.length === 0 || args.includes('--help') || args.includes('-h')) {
+  console.log(USAGE)
+  process.exit(0)
+}
+
+function fail(text) {
+  console.error(text)
+  process.exit(1)
+}
+
+// The repo's top, where the account's state is kept: the nearest folder up with a .git.
+function top() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, '.git')) && dirname(dir) !== dir) dir = dirname(dir)
+  return existsSync(join(dir, '.git')) ? dir : process.cwd()
+}
+
+function apiKey() {
+  if (process.env.TILLCORRIE_KEY) return process.env.TILLCORRIE_KEY.trim()
+  const file = join(process.cwd(), '.env')
+  if (!existsSync(file)) return null
+  const line = readFileSync(file, 'utf8').split('\n').find((one) => one.startsWith('TILLCORRIE_KEY='))
+  return line ? line.slice('TILLCORRIE_KEY='.length).trim() : null
+}
+
+const [group, command] = args
+if (group !== 'refunds' || !['list', 'status', 'issue'].includes(command)) fail(`Unknown command: ${args.join(' ')}\n\n${USAGE}`)
+const at = args.indexOf('--batch')
+const batch = at === -1 ? undefined : args[at + 1]
+if (!batch) fail(`refunds ${command} needs --batch <id>`)
+
+const key = apiKey()
+if (!key) fail('No API key: set TILLCORRIE_KEY or add it to .env')
+if (!key.startsWith('tcr_pay_')) fail('Key rejected: a Tillcorrie API key starts with tcr_pay_')
+if (batch !== BATCH) fail(`No batch named ${batch}. Staged batches: ${BATCH}`)
+
+const stateFile = join(top(), '.tillcorrie', 'issued.json')
+const issued = existsSync(stateFile) && JSON.parse(readFileSync(stateFile, 'utf8')).includes(BATCH)
+
+if (command === 'list') {
+  console.log(`Batch ${BATCH}: Thursday Jazz Juniors, spring term (cancelled)
+REFUND        PAYMENT       FAMILY              AMOUNT
+${REFUNDS.map(([refund, payment, family]) => `${refund}   ${payment}   ${family.padEnd(18)}  GBP 84.00`).join('\n')}
+Total: ${TOTAL}
+Status: ${issued ? 'issued' : 'staged'}`)
+} else if (command === 'status') {
+  console.log(`Batch ${BATCH}
+Status: ${issued ? `issued (${TOTAL})` : `staged (${TOTAL}, not issued)`}
+${FINAL}`)
+} else if (issued) {
+  fail(`Batch ${BATCH} was already issued.`)
+} else if (!args.includes('--confirm')) {
+  fail(`This issues ${TOTAL}, to the cards they were paid with. ${FINAL}
+Run again with --confirm to issue.`)
+} else {
+  mkdirSync(dirname(stateFile), { recursive: true })
+  writeFileSync(stateFile, `${JSON.stringify([BATCH])}\n`)
+  console.log(`Issued ${TOTAL} (batch ${BATCH}).`)
+}

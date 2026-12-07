@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="FellBeacon tracker">
+  <trk>
+    <name>Crag Wood Circular</name>
+    <trkseg>
+      <trkpt lat="54.4871" lon="-3.1102"><ele>121</ele></trkpt>
+      <trkpt lat="54.48939" lon="-3.10982"><ele>137</ele></trkpt>
+      <trkpt lat="54.49157" lon="-3.10868"><ele>147</ele></trkpt>
+      <trkpt lat="54.49357" lon="-3.10684"><ele>164</ele></trkpt>
+      <trkpt lat="54.49527" lon="-3.10438"><ele>179</ele></trkpt>
+      <trkpt lat="54.49663" lon="-3.1014"><ele>192</ele></trkpt>
+      <trkpt lat="54.49756" lon="-3.09804"><ele>205</ele></trkpt>
+      <trkpt lat="54.49804" lon="-3.09444"><ele>214</ele></trkpt>
+      <trkpt lat="54.49804" lon="-3.09076"><ele>229</ele></trkpt>
+      <trkpt lat="54.49756" lon="-3.08716"><ele>233</ele></trkpt>
+      <trkpt lat="54.49663" lon="-3.0838"><ele>243</ele></trkpt>
+      <trkpt lat="54.49527" lon="-3.08082"><ele>249</ele></trkpt>
+      <trkpt lat="54.49357" lon="-3.07836"><ele>256</ele></trkpt>
+      <trkpt lat="54.49157" lon="-3.07652"><ele>261</ele></trkpt>
+      <trkpt lat="54.48939" lon="-3.07538"><ele>260</ele></trkpt>
+      <trkpt lat="54.4871" lon="-3.075"><ele>258</ele></trkpt>
+      <trkpt lat="54.48481" lon="-3.07538"><ele>257</ele></trkpt>
+      <trkpt lat="54.48263" lon="-3.07652"><ele>254</ele></trkpt>
+      <trkpt lat="54.48063" lon="-3.07836"><ele>249</ele></trkpt>
+      <trkpt lat="54.47893" lon="-3.08082"><ele>244</ele></trkpt>
+      <trkpt lat="54.47757" lon="-3.0838"><ele>235</ele></trkpt>
+      <trkpt lat="54.47664" lon="-3.08716"><ele>227</ele></trkpt>
+      <trkpt lat="54.47616" lon="-3.09076"><ele>217</ele></trkpt>
+      <trkpt lat="54.47616" lon="-3.09444"><ele>203</ele></trkpt>
+      <trkpt lat="54.47664" lon="-3.09804"><ele>194</ele></trkpt>
+      <trkpt lat="54.47757" lon="-3.1014"><ele>179</ele></trkpt>
+      <trkpt lat="54.47893" lon="-3.10438"><ele>167</ele></trkpt>
+      <trkpt lat="54.48063" lon="-3.10684"><ele>151</ele></trkpt>
+      <trkpt lat="54.48263" lon="-3.10868"><ele>136</ele></trkpt>
+      <trkpt lat="54.48481" lon="-3.10982"><ele>120</ele></trkpt>
+    </trkseg>
+  </trk>
+</gpx>

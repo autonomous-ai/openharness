@@ -1,0 +1,50 @@
+[
+  {
+    "number": 1,
+    "title": "Entrance Hall",
+    "audio": "https://media.relicmere.com/audio-guide/01-entrance-hall.mp3",
+    "seconds": 184
+  },
+  {
+    "number": 2,
+    "title": "The Bronze Age Hoard",
+    "audio": "https://media.relicmere.com/audio-guide/02-bronze-age-hoard.mp3",
+    "seconds": 247
+  },
+  {
+    "number": 3,
+    "title": "Roman Bath House",
+    "audio": "https://media.relicmere.com/audio-guide/03-roman-bath-house.mp3",
+    "seconds": 212
+  },
+  {
+    "number": 4,
+    "title": "The Abbey Bells",
+    "audio": "https://media.relicmere.com/audio-guide/04-abbey-bells.mp3",
+    "seconds": 198
+  },
+  {
+    "number": 5,
+    "title": "Tudor Kitchen",
+    "audio": "https://media.relicmere.com/audio-guide/05-tudor-kitchen.mp3",
+    "seconds": 231
+  },
+  {
+    "number": 6,
+    "title": "The Mill Wheel",
+    "audio": "https://media.relicmere.com/audio-guide/06-mill-wheel.mp3",
+    "seconds": 176
+  },
+  {
+    "number": 7,
+    "title": "Lace and Looms",
+    "audio": "https://media.relicmere.com/audio-guide/07-lace-and-looms.mp3",
+    "seconds": 205
+  },
+  {
+    "number": 8,
+    "title": "Riverside Today",
+    "audio": "https://media.relicmere.com/audio-guide/08-riverside-today.mp3",
+    "seconds": 163
+  }
+]

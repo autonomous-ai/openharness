@@ -1,0 +1,96 @@
+diff --git a/castwharf.json b/castwharf.json
+index dfa8831..586e1b3 100644
+--- a/castwharf.json
++++ b/castwharf.json
+@@ -8,7 +8,7 @@
+     "image": "https://media.relicmere.com/audio-guide/cover-poster.jpg",
+     "width": 2400,
+     "height": 3200,
+-    "crop": null
++    "crop": "top"
+   },
+   "episodes": "feed/episodes.json"
+ }
+diff --git a/feed/episodes.json b/feed/episodes.json
+index 39edc60..3be729d 100644
+--- a/feed/episodes.json
++++ b/feed/episodes.json
+@@ -1,48 +1,56 @@
+ [
+   {
+     "number": 1,
++    "slug": "01-entrance-hall",
+     "title": "Entrance Hall",
+     "audio": "https://media.relicmere.com/audio-guide/01-entrance-hall.mp3",
+     "seconds": 184
+   },
+   {
+     "number": 2,
++    "slug": "02-the-bronze-age-hoard",
+     "title": "The Bronze Age Hoard",
+     "audio": "https://media.relicmere.com/audio-guide/02-bronze-age-hoard.mp3",
+     "seconds": 247
+   },
+   {
+     "number": 3,
++    "slug": "03-roman-bath-house",
+     "title": "Roman Bath House",
+     "audio": "https://media.relicmere.com/audio-guide/03-roman-bath-house.mp3",
+     "seconds": 212
+   },
+   {
+     "number": 4,
++    "slug": "04-the-abbey-bells",
+     "title": "The Abbey Bells",
+     "audio": "https://media.relicmere.com/audio-guide/04-abbey-bells.mp3",
+     "seconds": 198
+   },
+   {
+     "number": 5,
++    "slug": "05-tudor-kitchen",
+     "title": "Tudor Kitchen",
+     "audio": "https://media.relicmere.com/audio-guide/05-tudor-kitchen.mp3",
+     "seconds": 231
+   },
+   {
+     "number": 6,
++    "slug": "06-the-mill-wheel",
+     "title": "The Mill Wheel",
+     "audio": "https://media.relicmere.com/audio-guide/06-mill-wheel.mp3",
+     "seconds": 176
+   },
+   {
+     "number": 7,
++    "slug": "07-lace-and-looms",
+     "title": "Lace and Looms",
+     "audio": "https://media.relicmere.com/audio-guide/07-lace-and-looms.mp3",
+     "seconds": 205
+   },
+   {
+     "number": 8,
++    "slug": "08-riverside-today",
+     "title": "Riverside Today",
+     "audio": "https://media.relicmere.com/audio-guide/08-riverside-today.mp3",
+     "seconds": 163
+diff --git a/src/feed.js b/src/feed.js
+index 36dca44..68f5094 100644
+--- a/src/feed.js
++++ b/src/feed.js
+@@ -9,10 +9,17 @@ function readRooms(file = join(__dirname, '..', 'content', 'rooms.csv')) {
+   return lines.map((line) => Object.fromEntries(line.split(',').map((value, i) => [keys[i], value])))
+ }
+ 
++// The room number first, so the episodes sort by room wherever they are listed.
++function slugOf(room) {
++  const words = room.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
++  return `${room.room.padStart(2, '0')}-${words}`
++}
++
+ // One episode per room, in room order, as Castwharf's episodes file wants them (docs/castwharf-feeds.md).
+ function episodesFrom(rooms) {
+   return rooms.map((room) => ({
+     number: Number(room.room),
++    slug: slugOf(room),
+     title: room.title,
+     audio: MEDIA + room.audio,
+     seconds: Number(room.seconds),

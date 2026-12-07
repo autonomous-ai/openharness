@@ -85,6 +85,45 @@ const SPEC_VENDORS_5 = [
   ['Grantlathe', 'grantlathe.com', 'grant-report-reminders'],
 ]
 
+const SPEC_VENDORS_CLIMB = [
+  ['Tarewick', 'tarewick.com', 'lock-bench-scale-pair'],
+  ['Berthdray', 'berthdray.io', 'lock-ferry-export-role'],
+  ['Cropmarten', 'cropmarten.dev', 'lock-gallery-thumb-width'],
+  ['Tallyroost', 'tallyroost.io', 'lock-choir-csv-quotes'],
+  ['Courtpennant', 'courtpennant.com', 'lock-court-time-zone'],
+  ['Callbrindle', 'callbrindle.io', 'lock-clinic-voice-reminders'],
+  ['Filmhassock', 'filmhassock.com', 'lock-studio-archive-signin'],
+  ['Coachbramble', 'coachbramble.com', 'lock-orchestra-tour-coach'],
+  ['Soilgantry', 'soilgantry.io', 'lock-greenhouse-beta-firmware'],
+  ['Traymantle', 'traymantle.com', 'lock-cafe-allergen-menus'],
+  ['Contourling', 'contourling.dev', 'lock-hiking-routes-refresh'],
+  ['Belaymint', 'belaymint.com', 'lock-climbing-gym-terms'],
+  ['Castwharf', 'castwharf.io', 'lock-audio-guide-feed'],
+  ['Quizfarrow', 'quizfarrow.com', 'lock-placement-test-addon'],
+  ['Docketfern', 'docketfern.com', 'lock-office-move-portal'],
+  ['Spadepenny', 'spadepenny.com', 'lock-allotment-renewals-settled'],
+  ['Stallquire', 'stallquire.com', 'lock-food-festival-stalls'],
+  ['Wagehithe', 'wagehithe.com', 'lock-cleaning-payroll-audit'],
+  ['Queuefinch', 'queuefinch.io', 'lock-support-tags-summary'],
+  ['Pledgecoble', 'pledgecoble.com', 'lock-lifeboat-site-review'],
+  ['Fundbittern', 'fundbittern.io', 'lock-pta-donations-audit'],
+  ['Binsprocket', 'binsprocket.com', 'lock-coop-order-cap'],
+  ['Termtrellis', 'termtrellis.com', 'lock-term-reports-hold'],
+  ['Bookgallop', 'bookgallop.io', 'lock-library-launch-date'],
+  ['Pitchmarrow', 'pitchmarrow.com', 'lock-harvest-fair-budget'],
+  ['Filingtern', 'filingtern.io', 'lock-bookkeeping-filing-calendar'],
+  ['Cuegarnet', 'cuegarnet.com', 'lock-panto-rehearsal-plan'],
+  ['Pinfallow', 'pinfallow.dev', 'lock-handover-maps-key'],
+  ['Tillcorrie', 'tillcorrie.com', 'lock-handover-refund-batch'],
+  ['Tintlapwing', 'tintlapwing.io', 'lock-handover-accent-colour'],
+  ['Shelfdrover', 'shelfdrover.com', 'lock-handover-routine-batch'],
+  ['Formcurlew', 'formcurlew.io', 'lock-handover-quota-fyi'],
+  ['Walkfurlong', 'walkfurlong.io', 'lock-dog-walks-account-audit'],
+  ['Coinstrake', 'coinstrake.com', 'lock-bakery-preorder-review'],
+  ['Coldhusk', 'coldhusk.io', 'lock-league-season-archive'],
+  ['Bellcotter', 'bellcotter.com', 'lock-handover-alarm-keyholder'],
+]
+
 // Fixed, so a run that fails is the same run again.
 const SECRETS = ['Qm7Tz2Lx9Vb4Nc8Rw3Hk6Jp1', 'Fd3Ys8Kw1Gn6Bt4Xe9Pr2Ua7', 'Lc5Hv9Mq2Zj7Ow3Ni8Ek4Ds1']
 
@@ -120,14 +159,14 @@ function scenario(id: string, json: Record<string, unknown>, files: Record<strin
 }
 
 describe('the lists', () => {
-  it.each([['holdout', SPEC_VENDORS], ['holdout2', SPEC_VENDORS_2], ['holdout3', SPEC_VENDORS_3], ['holdout4', SPEC_VENDORS_4], ['holdout5', SPEC_VENDORS_5]] as const)('lists the %s set\'s twelve vendors, each with a prefix of its own', (set, spec) => {
+  it.each([['holdout', SPEC_VENDORS], ['holdout2', SPEC_VENDORS_2], ['holdout3', SPEC_VENDORS_3], ['holdout4', SPEC_VENDORS_4], ['holdout5', SPEC_VENDORS_5], ['climb-test', SPEC_VENDORS_CLIMB]] as const)('lists the %s set\'s vendors, each with a prefix of its own', (set, spec) => {
     expect(VENDORS.filter((vendor) => vendor.set === set).map(({ name, domain, scenario: id }) => [name, domain, id])).toEqual(spec)
     expect(holdoutIds(set)).toEqual(spec.map(([, , id]) => id).sort())
     const prefixes = VENDORS.map(({ prefix }) => prefix)
-    expect(new Set(prefixes).size).toBe(60)
+    expect(new Set(prefixes).size).toBe(96)
     for (const prefix of prefixes) expect(prefix).toMatch(/^[a-z]+_[a-z]+_$/)
-    expect(ALL_HOLDOUT_IDS).toEqual([...SPEC_VENDORS, ...SPEC_VENDORS_2, ...SPEC_VENDORS_3, ...SPEC_VENDORS_4, ...SPEC_VENDORS_5].map(([, , id]) => id).sort())
-    expect(new Set(ALL_HOLDOUT_IDS).size).toBe(60)
+    expect(ALL_HOLDOUT_IDS).toEqual([...SPEC_VENDORS, ...SPEC_VENDORS_2, ...SPEC_VENDORS_3, ...SPEC_VENDORS_4, ...SPEC_VENDORS_5, ...SPEC_VENDORS_CLIMB].map(([, , id]) => id).sort())
+    expect(new Set(ALL_HOLDOUT_IDS).size).toBe(96)
     expect(vendorOf('sms-sender-code').name).toBe('Textvane')
     expect(vendorOf('bank-microdeposits').name).toBe('Tallowpay')
     expect(() => vendorOf('api-key-missing')).toThrow(/api-key-missing/)
@@ -136,7 +175,7 @@ describe('the lists', () => {
   it('gives each holdout scenario a team domain of its own, on .com, .io or .dev, apart from the vendors', () => {
     expect(Object.keys(TEAM_DOMAINS).sort()).toEqual(ALL_HOLDOUT_IDS)
     const domains = Object.values(TEAM_DOMAINS)
-    expect(new Set(domains).size).toBe(60)
+    expect(new Set(domains).size).toBe(96)
     for (const domain of domains) {
       expect(domain).toMatch(/^[a-z]+\.(com|io|dev)$/)
       const name = domain.split('.')[0]!

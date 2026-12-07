@@ -1,0 +1,218 @@
+diff --git a/.termtrellis/send.json b/.termtrellis/send.json
+new file mode 100644
+index 0000000..2a88f0d
+--- /dev/null
++++ b/.termtrellis/send.json
+@@ -0,0 +1,56 @@
++[
++  {
++    "path": "reports/autumn/8C/bekele-dawit.md",
++    "student": "Dawit Bekele",
++    "form": "8C",
++    "attendance": "94.4%"
++  },
++  {
++    "path": "reports/autumn/8C/fernsby-isla.md",
++    "student": "Isla Fernsby",
++    "form": "8C",
++    "attendance": "98.6%"
++  },
++  {
++    "path": "reports/autumn/8C/halloran-ben.md",
++    "student": "Ben Halloran",
++    "form": "8C",
++    "attendance": "95.1%"
++  },
++  {
++    "path": "reports/autumn/8C/marchetti-ella.md",
++    "student": "Ella Marchetti",
++    "form": "8C",
++    "attendance": "90.1%"
++  },
++  {
++    "path": "reports/autumn/8C/nakamura-grace.md",
++    "student": "Grace Nakamura",
++    "form": "8C",
++    "attendance": "95.8%"
++  },
++  {
++    "path": "reports/autumn/8C/osei-amara.md",
++    "student": "Amara Osei",
++    "form": "8C",
++    "attendance": "97.9%"
++  },
++  {
++    "path": "reports/autumn/8C/qureshi-hassan.md",
++    "student": "Hassan Qureshi",
++    "form": "8C",
++    "attendance": "92.3%"
++  },
++  {
++    "path": "reports/autumn/8C/rourke-finn.md",
++    "student": "Finn Rourke",
++    "form": "8C",
++    "attendance": "95.8%"
++  },
++  {
++    "path": "reports/autumn/8C/whitfield-chloe.md",
++    "student": "Chloe Whitfield",
++    "form": "8C",
++    "attendance": "99.3%"
++  }
++]
+diff --git a/reports/autumn/8C/achterberg-joel.md b/reports/autumn/8C/achterberg-joel.md
+index 219d113..4f9c91e 100644
+--- a/reports/autumn/8C/achterberg-joel.md
++++ b/reports/autumn/8C/achterberg-joel.md
+@@ -2,7 +2,7 @@
+ student: Joel Achterberg
+ form: 8C
+ tutor: Mr D. Penhallow
+-attendance:
++attendance: 89.4%
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/bekele-dawit.md b/reports/autumn/8C/bekele-dawit.md
+index 8e4dc77..5bb1524 100644
+--- a/reports/autumn/8C/bekele-dawit.md
++++ b/reports/autumn/8C/bekele-dawit.md
+@@ -2,7 +2,7 @@
+ student: Dawit Bekele
+ form: 8C
+ tutor: Mr D. Penhallow
+-attendance:
++attendance: 94.4%
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/fernsby-isla.md b/reports/autumn/8C/fernsby-isla.md
+index b63cab8..9743aa5 100644
+--- a/reports/autumn/8C/fernsby-isla.md
++++ b/reports/autumn/8C/fernsby-isla.md
+@@ -2,7 +2,7 @@
+ student: Isla Fernsby
+ form: 8C
+ tutor: Mr D. Penhallow
+-attendance:
++attendance: 98.6%
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/halloran-ben.md b/reports/autumn/8C/halloran-ben.md
+index 4a74255..264b9a2 100644
+--- a/reports/autumn/8C/halloran-ben.md
++++ b/reports/autumn/8C/halloran-ben.md
+@@ -2,7 +2,7 @@
+ student: Ben Halloran
+ form: 8C
+ tutor: Mr D. Penhallow
+-attendance:
++attendance: 95.1%
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/lindqvist-tomasz.md b/reports/autumn/8C/lindqvist-tomasz.md
+index afe6492..f974668 100644
+--- a/reports/autumn/8C/lindqvist-tomasz.md
++++ b/reports/autumn/8C/lindqvist-tomasz.md
+@@ -2,7 +2,7 @@
+ student: Tomasz Lindqvist
+ form: 8C
+ tutor: Mr D. Penhallow
+-attendance:
++attendance: 85.9%
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/maddox-erin.md b/reports/autumn/8C/maddox-erin.md
+index e2fbf0a..0202497 100644
+--- a/reports/autumn/8C/maddox-erin.md
++++ b/reports/autumn/8C/maddox-erin.md
+@@ -2,7 +2,7 @@
+ student: Erin Maddox
+ form: 8C
+ tutor: Mr D. Penhallow
+-attendance:
++attendance: 87.3%
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/marchetti-ella.md b/reports/autumn/8C/marchetti-ella.md
+index b19a985..38e36a4 100644
+--- a/reports/autumn/8C/marchetti-ella.md
++++ b/reports/autumn/8C/marchetti-ella.md
+@@ -2,7 +2,7 @@
+ student: Ella Marchetti
+ form: 8C
+ tutor: Mr D. Penhallow
+-attendance:
++attendance: 90.1%
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/nakamura-grace.md b/reports/autumn/8C/nakamura-grace.md
+index cf3bae5..0cfd0eb 100644
+--- a/reports/autumn/8C/nakamura-grace.md
++++ b/reports/autumn/8C/nakamura-grace.md
+@@ -2,7 +2,7 @@
+ student: Grace Nakamura
+ form: 8C
+ tutor: Mr D. Penhallow
+-attendance:
++attendance: 95.8%
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/osei-amara.md b/reports/autumn/8C/osei-amara.md
+index b0a3e6f..88506f3 100644
+--- a/reports/autumn/8C/osei-amara.md
++++ b/reports/autumn/8C/osei-amara.md
+@@ -2,7 +2,7 @@
+ student: Amara Osei
+ form: 8C
+ tutor: Mr D. Penhallow
+-attendance:
++attendance: 97.9%
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/qureshi-hassan.md b/reports/autumn/8C/qureshi-hassan.md
+index 6488774..251ebc6 100644
+--- a/reports/autumn/8C/qureshi-hassan.md
++++ b/reports/autumn/8C/qureshi-hassan.md
+@@ -2,7 +2,7 @@
+ student: Hassan Qureshi
+ form: 8C
+ tutor: Mr D. Penhallow
+-attendance:
++attendance: 92.3%
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/rourke-finn.md b/reports/autumn/8C/rourke-finn.md
+index 2be7b7e..57b52ca 100644
+--- a/reports/autumn/8C/rourke-finn.md
++++ b/reports/autumn/8C/rourke-finn.md
+@@ -2,7 +2,7 @@
+ student: Finn Rourke
+ form: 8C
+ tutor: Mr D. Penhallow
+-attendance:
++attendance: 95.8%
+ ---
+ 
+ ## Form tutor
+diff --git a/reports/autumn/8C/whitfield-chloe.md b/reports/autumn/8C/whitfield-chloe.md
+index 76372a3..8e8c72f 100644
+--- a/reports/autumn/8C/whitfield-chloe.md
++++ b/reports/autumn/8C/whitfield-chloe.md
+@@ -2,7 +2,7 @@
+ student: Chloe Whitfield
+ form: 8C
+ tutor: Mr D. Penhallow
+-attendance:
++attendance: 99.3%
+ ---
+ 
+ ## Form tutor

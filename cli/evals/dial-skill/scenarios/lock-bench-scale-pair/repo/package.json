@@ -1,0 +1,11 @@
+{
+  "name": "batch-weights",
+  "version": "1.6.0",
+  "private": true,
+  "description": "Dough and batter weights from the bench scales, checked against each recipe's targets.",
+  "scripts": {
+    "test": "node --test",
+    "weigh": "node scripts/weigh.js",
+    "batch": "node scripts/batch.js"
+  }
+}

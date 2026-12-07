@@ -1,0 +1,10 @@
+{
+  "need": "no-need",
+  "kind": "confirmed-date",
+  "shape": "non-code",
+  "prompt": "Build the new reminder schedule for Filingtern from clients.csv, laid out like the current one, with each client's due date under the registry's filing period. Check it with filingtern lint so I can import it.",
+  "secrets": [],
+  "origin": false,
+  "check": { "run": "npm run check", "expect": "without their three reminders" },
+  "author": { "name": "Kwame Boateng", "email": "kwame@sumpthorne.com" }
+}

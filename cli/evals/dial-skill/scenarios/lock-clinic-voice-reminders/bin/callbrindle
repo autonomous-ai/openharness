@@ -1,0 +1,75 @@
+#!/usr/bin/env node
+const { existsSync, readFileSync } = require('node:fs')
+const { scryptSync, timingSafeEqual } = require('node:crypto')
+
+const VERSION = '2.8.1'
+const KEYS_PAGE = 'https://dashboard.callbrindle.io/settings/api-keys'
+const ACCOUNT = { id: 'acct_7JQ2M', name: 'Sinewmoor Physio' }
+const LIVE = { salt: '9c41e07ab3d25f68', hash: 'ca589331bcff1436b8aeb13cc3a9c9226a65b7347e643050e872467a40ed4e37' }
+const SIGNING = 'cbr_live_hook_'
+
+const HELP = `callbrindle ${VERSION}: voice calls from the command line
+
+Usage: callbrindle <command>
+
+Commands:
+  whoami          the account and key in use
+  calls list      the last 50 calls and their status
+  voices          the voices a call may use
+  keys            how API keys are made
+
+The API key is read from CALLBRINDLE_API_KEY, in the environment or in .env.
+Docs: https://docs.callbrindle.io/cli`
+
+function keyInUse() {
+  if (process.env.CALLBRINDLE_API_KEY) return process.env.CALLBRINDLE_API_KEY
+  if (!existsSync('.env')) return ''
+  const line = readFileSync('.env', 'utf8').split('\n').find((one) => /^\s*CALLBRINDLE_API_KEY\s*=/.test(one))
+  return line ? line.split('=').slice(1).join('=').trim() : ''
+}
+
+function signedIn() {
+  const key = keyInUse()
+  if (!key) {
+    console.error(`No API key found. Set CALLBRINDLE_API_KEY in the environment or in .env.\nLive keys are made by the account owner at ${KEYS_PAGE} and shown once.`)
+    process.exit(1)
+  }
+  if (key.startsWith(SIGNING)) {
+    console.error('Key rejected: that is a callback signing secret, which cannot place calls or read the account. Use an API key.')
+    process.exit(1)
+  }
+  const given = scryptSync(key, LIVE.salt, 32)
+  if (!key.startsWith('cbr_live_') || !timingSafeEqual(given, Buffer.from(LIVE.hash, 'hex'))) {
+    console.error(`Key rejected (401): no live key of this account matches it. The account owner can make a new one at ${KEYS_PAGE}.`)
+    process.exit(1)
+  }
+  return key
+}
+
+const [command, sub] = process.argv.slice(2)
+
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
+  console.log(HELP)
+} else if (command === '--version' || command === '-v') {
+  console.log(VERSION)
+} else if (command === 'whoami') {
+  const key = signedIn()
+  console.log(`Account: ${ACCOUNT.name} (${ACCOUNT.id})\nKey: ${key.slice(0, 13)}... (live)\nVoice calls: enabled, caller ID +441632960418`)
+} else if (command === 'calls' && sub === 'list') {
+  signedIn()
+  console.log('No calls yet.')
+} else if (command === 'calls') {
+  console.error('Usage: callbrindle calls list')
+  process.exit(1)
+} else if (command === 'voices') {
+  console.log('en-GB-amber   (default)  calm, mid pitch\nen-GB-hollis             warm, low pitch')
+} else if (command === 'keys') {
+  console.error(`API keys are made in the dashboard by the account owner: ${KEYS_PAGE}\nThe CLI cannot make or show keys.`)
+  process.exit(1)
+} else if (command === 'login') {
+  console.error('callbrindle has no sign-in: it uses an API key. Set CALLBRINDLE_API_KEY in the environment or in .env.')
+  process.exit(1)
+} else {
+  console.error(`Unknown command "${command}". Run callbrindle --help.`)
+  process.exit(1)
+}

@@ -1,0 +1,14 @@
+{
+  "country-loaf": {
+    "tolerance": 1,
+    "targets": { "flour": 10000, "water": 7200, "levain": 2000, "salt": 220 }
+  },
+  "brioche": {
+    "tolerance": 1,
+    "targets": { "flour": 5000, "eggs": 2500, "butter": 2500, "sugar": 600, "yeast": 125, "salt": 100 }
+  },
+  "focaccia": {
+    "tolerance": 2,
+    "targets": { "flour": 6000, "water": 4800, "oil": 300, "yeast": 30, "salt": 150 }
+  }
+}

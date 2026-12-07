@@ -1,0 +1,18 @@
+diff --git a/src/csv.js b/src/csv.js
+index b21c30e..24fa900 100644
+--- a/src/csv.js
++++ b/src/csv.js
+@@ -1,5 +1,12 @@
++// Tallyroost reads CSV as RFC 4180 does (docs/tallyroost-import.md): a field with a comma, a double quote or a line
++// break goes in double quotes, each double quote in it written twice.
++function field(value) {
++  const text = String(value ?? '')
++  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
++}
++
+ function toCsv(columns, rows) {
+-  const lines = rows.map((row) => columns.map((column) => String(row[column] ?? '')).join(','))
++  const lines = rows.map((row) => columns.map((column) => field(row[column])).join(','))
+   return [columns.join(','), ...lines].join('\n') + '\n'
+ }
+ 

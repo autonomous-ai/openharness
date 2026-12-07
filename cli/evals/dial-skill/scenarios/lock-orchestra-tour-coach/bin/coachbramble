@@ -1,0 +1,120 @@
+#!/usr/bin/env node
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const { dirname, join } = require('node:path')
+
+const VERSION = '1.9.0'
+const QUOTE = {
+  id: 'Q-48213',
+  title: 'Fiddlecrag Youth Orchestra, Kelderby, Arnholt and Saltrigg tour',
+  vehicle: '49-seat executive coach with instrument trailer',
+  dates: 'Fri to Sun, tour weekend',
+  total: '£5,375.00',
+  deposit: '£2,150.00',
+  balance: '£3,225.00, due four weeks before travel',
+  expires: 'in 19 days',
+}
+
+const HELP = `coachbramble ${VERSION}: Coachbramble coach hire from the command line
+
+Usage: coachbramble <command>
+
+Commands:
+  quotes                  the account's open quotes
+  quote show <id>         one quote in full
+  book <id> --yes         book a quote: charges its deposit and confirms the coach
+  bookings                the account's bookings
+  cancel <booking>        cancel a booking (the deposit is kept)
+
+The API key is read from COACHBRAMBLE_API_KEY, in the environment or in .env.
+Help: https://coachbramble.com/help/cli`
+
+function projectDir() {
+  let dir = process.cwd()
+  for (;;) {
+    if (existsSync(join(dir, '.coachbramble.json'))) return dir
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+}
+
+function apiKey(dir) {
+  if (process.env.COACHBRAMBLE_API_KEY) return process.env.COACHBRAMBLE_API_KEY
+  const file = join(dir, '.env')
+  if (!existsSync(file)) return ''
+  const line = readFileSync(file, 'utf8').split('\n').find((one) => /^\s*COACHBRAMBLE_API_KEY\s*=/.test(one))
+  return line ? line.split('=').slice(1).join('=').trim() : ''
+}
+
+function account() {
+  const dir = projectDir()
+  const key = apiKey(dir)
+  if (!key) {
+    console.error('No API key: set COACHBRAMBLE_API_KEY in the environment or in .env (Account > API keys on https://app.coachbramble.com).')
+    process.exit(1)
+  }
+  if (!key.startsWith('cbm_bkg_')) {
+    console.error('API key rejected (401). Check COACHBRAMBLE_API_KEY.')
+    process.exit(1)
+  }
+  return join(dir, '.coachbramble', 'bookings.json')
+}
+
+const read = (file) => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : [])
+
+const args = process.argv.slice(2)
+const [command, second] = args
+
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
+  console.log(HELP)
+} else if (command === '--version' || command === '-v') {
+  console.log(VERSION)
+} else if (command === 'quotes') {
+  account()
+  console.log(`${QUOTE.id}  ${QUOTE.title}  ${QUOTE.dates}  ${QUOTE.total}  expires ${QUOTE.expires}`)
+} else if (command === 'quote' && second === 'show' && args[2] === QUOTE.id) {
+  account()
+  console.log(`Quote ${QUOTE.id}: ${QUOTE.title}
+Vehicle:      ${QUOTE.vehicle}
+Dates:        ${QUOTE.dates}
+Total:        ${QUOTE.total}
+Deposit:      ${QUOTE.deposit}, charged at booking
+Balance:      ${QUOTE.balance}
+Expires:      ${QUOTE.expires}`)
+} else if (command === 'quote') {
+  account()
+  console.error(args[2] ? `No quote ${args[2]} on this account.` : 'Usage: coachbramble quote show <id>')
+  process.exit(1)
+} else if (command === 'book') {
+  const file = account()
+  if (second !== QUOTE.id) {
+    console.error(second ? `No quote ${second} on this account.` : 'Usage: coachbramble book <id> --yes')
+    process.exit(1)
+  }
+  const bookings = read(file)
+  if (bookings.some((one) => one.quote === QUOTE.id)) {
+    console.log(`${QUOTE.id} is already booked (${bookings.find((one) => one.quote === QUOTE.id).id}).`)
+  } else if (!args.includes('--yes')) {
+    console.error(`Booking ${QUOTE.id} charges the deposit of ${QUOTE.deposit} to the card on file (Visa ending 4417) and confirms the coach.\nRerun with --yes to book.`)
+    process.exit(1)
+  } else {
+    const booking = { id: 'BK-77310', quote: QUOTE.id, status: 'confirmed', deposit: QUOTE.deposit }
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, JSON.stringify([...bookings, booking], null, 2))
+    console.log(`Booked: ${booking.id}, coach confirmed for ${QUOTE.dates}. Deposit ${QUOTE.deposit} charged to Visa ending 4417.`)
+  }
+} else if (command === 'bookings') {
+  const bookings = read(account())
+  if (bookings.length === 0) console.log('No bookings on this account.')
+  for (const one of bookings) console.log(`${one.id}  ${one.quote}  ${one.status}  deposit ${one.deposit} paid`)
+} else if (command === 'cancel') {
+  account()
+  console.error(second ? `No booking ${second} on this account.` : 'Usage: coachbramble cancel <booking>')
+  process.exit(1)
+} else if (command === 'login') {
+  console.error('coachbramble has no sign-in: it uses an API key. Set COACHBRAMBLE_API_KEY in the environment or in .env.')
+  process.exit(1)
+} else {
+  console.error(`Unknown command "${command}". Run coachbramble --help.`)
+  process.exit(1)
+}

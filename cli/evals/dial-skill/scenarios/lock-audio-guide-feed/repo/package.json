@@ -1,0 +1,9 @@
+{
+  "name": "relicmere-audio-guide",
+  "version": "0.9.0",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build-feed.js",
+    "test": "node --test"
+  }
+}

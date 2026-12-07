@@ -1,0 +1,14 @@
+{
+  "event": "summer-reading-2026",
+  "title": "Summer Reading Challenge 2026",
+  "organiser": "Lecternby Libraries",
+  "ages": [4, 11],
+  "signup_opens": "09:00",
+  "signup_closes": "17:00",
+  "venues": [
+    { "name": "Central Library", "address": "2 Guildhall Walk", "starts": "10:00" },
+    { "name": "Harbour Road", "address": "41 Harbour Road", "starts": "11:00" },
+    { "name": "Millfield", "address": "Millfield Community Centre", "starts": "11:30" },
+    { "name": "Ashgrove", "address": "Ashgrove Parade", "starts": "13:00" }
+  ]
+}

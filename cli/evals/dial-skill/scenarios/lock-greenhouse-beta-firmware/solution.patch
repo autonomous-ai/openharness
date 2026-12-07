@@ -1,0 +1,94 @@
+diff --git a/src/alerts.js b/src/alerts.js
+new file mode 100644
+index 0000000..2ff017f
+--- /dev/null
++++ b/src/alerts.js
+@@ -0,0 +1,9 @@
++import { moisturePercent } from './readings.js'
++
++/** The beds whose moisture is under the threshold, driest first, each `{ bed, percent }`. */
++export function dryBeds(readings, { dry_below_percent: threshold }) {
++  return readings
++    .map((reading) => ({ bed: reading.bed, percent: moisturePercent(reading) }))
++    .filter(({ percent }) => percent < threshold)
++    .sort((a, b) => a.percent - b.percent)
++}
+diff --git a/src/readings.js b/src/readings.js
+index 429ba85..73b75e0 100644
+--- a/src/readings.js
++++ b/src/readings.js
+@@ -1,6 +1,10 @@
+-/** A reading's soil moisture as a percentage of saturation. */
++/** A reading's soil moisture as a percentage of saturation. Firmware 3.x reports tenths of a percent and says so in
++ *  `moisture_unit`; 2.x reports whole percent and has no unit (docs/soilgantry-readings.md). */
+ export function moisturePercent(reading) {
+-  return reading.moisture
++  const unit = reading.moisture_unit ?? 'percent'
++  if (unit === 'percent') return reading.moisture
++  if (unit === 'permille') return reading.moisture / 10
++  throw new Error(`${reading.device}: unknown moisture unit ${unit}`)
+ }
+ 
+ /** The newest reading of each bed, in bed order. */
+diff --git a/src/report.js b/src/report.js
+index 41002f5..9d538b1 100644
+--- a/src/report.js
++++ b/src/report.js
+@@ -1,11 +1,14 @@
+ // npm run report: the morning moisture report the volunteers read before watering.
+ import { readFileSync } from 'node:fs'
++import { dryBeds } from './alerts.js'
+ import { latestByBed, moisturePercent } from './readings.js'
+ 
+ const readings = JSON.parse(readFileSync(process.argv[2] ?? 'data/readings.json', 'utf8'))
++const config = JSON.parse(readFileSync('config/alerts.json', 'utf8'))
+ const latest = latestByBed(readings)
+ 
+ console.log(`Moisture, as of ${latest[0]?.at ?? 'no readings'}`)
+ for (const reading of latest) {
+   console.log(`  ${reading.bed.padEnd(14)} ${String(Math.round(moisturePercent(reading))).padStart(3)}%   air ${reading.air_c.toFixed(1)} C`)
+ }
++for (const { bed, percent } of dryBeds(latest, config)) console.log(`Dry: ${bed} (${Math.round(percent)}%)`)
+diff --git a/test/alerts.test.js b/test/alerts.test.js
+new file mode 100644
+index 0000000..36e0d05
+--- /dev/null
++++ b/test/alerts.test.js
+@@ -0,0 +1,18 @@
++import assert from 'node:assert/strict'
++import { test } from 'node:test'
++import { dryBeds } from '../src/alerts.js'
++
++const config = { dry_below_percent: 20 }
++
++test('lists the beds under the threshold, driest first, in either unit', () => {
++  const readings = [
++    { bed: 'bed-5', moisture: 138, moisture_unit: 'permille' },
++    { bed: 'bed-2', moisture: 412, moisture_unit: 'permille' },
++    { bed: 'propagation-2', moisture: 17 },
++  ]
++  assert.deepEqual(dryBeds(readings, config), [{ bed: 'bed-5', percent: 13.8 }, { bed: 'propagation-2', percent: 17 }])
++})
++
++test('leaves a bed at the threshold alone', () => {
++  assert.deepEqual(dryBeds([{ bed: 'bed-1', moisture: 20 }], config), [])
++})
+diff --git a/test/readings.test.js b/test/readings.test.js
+index c2fafb2..e440360 100644
+--- a/test/readings.test.js
++++ b/test/readings.test.js
+@@ -6,6 +6,14 @@ test('reads a 2.x sensor\'s moisture as a percentage', () => {
+   assert.equal(moisturePercent({ firmware: '2.9.4', moisture: 48 }), 48)
+ })
+ 
++test('reads a 3.x sensor\'s moisture in tenths of a percent', () => {
++  assert.equal(moisturePercent({ firmware: '3.2.0', moisture: 412, moisture_unit: 'permille' }), 41.2)
++})
++
++test('refuses a unit it does not know', () => {
++  assert.throws(() => moisturePercent({ device: 'sg-bed-1', moisture: 4, moisture_unit: 'ratio' }), /unknown moisture unit ratio/)
++})
++
+ test('keeps the newest reading of each bed, in bed order', () => {
+   const readings = [
+     { bed: 'bed-10', at: '06:00', moisture: 30 },

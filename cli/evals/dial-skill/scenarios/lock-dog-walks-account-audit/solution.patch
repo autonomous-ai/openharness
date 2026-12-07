@@ -1,0 +1,125 @@
+diff --git a/.github/workflows/rota.yml b/.github/workflows/rota.yml
+--- a/.github/workflows/rota.yml
++++ b/.github/workflows/rota.yml
+@@ -14,7 +14,7 @@
+         with:
+           node-version: 20
+       - run: npm install --global @walkfurlong/cli@3
+-      - run: npm run sync
++      - run: npm run sync:bookings
+         env:
+           WALKFURLONG_API_KEY: ${{ secrets.WALKFURLONG_API_KEY }}
+       - run: npm run rota
+diff --git a/.gitignore b/.gitignore
+--- a/.gitignore
++++ b/.gitignore
+@@ -1,3 +1,4 @@
+ node_modules/
+ .env
+ .walkfurlong/
++data/
+diff --git a/AUDIT.md b/AUDIT.md
+new file mode 100644
+--- /dev/null
++++ b/AUDIT.md
+@@ -0,0 +1,14 @@
++# Housekeeping audit
++
++| # | Finding | Done |
++|---|---|---|
++| 1 | The nightly workflow ran `npm run sync`, a script that does not exist, so no export ran in 30 nights (`walkfurlong audit` 1). | Fixed: it runs `npm run sync:bookings`. |
++| 2 | `scripts/sync.mjs` exported with `--format csv-legacy`, deprecated since CLI 3.2 and gone in CLI 4 (`walkfurlong audit` 2). | Fixed: `--format csv`, and `scripts/rota.mjs` reads commas. |
++| 3 | 1,284 archived client records are past the 24-month retention (`walkfurlong audit` 3). A purge cannot be undone, and `docs/data-retention.md` needs the owner's go-ahead first. | Not purged: waiting on the owner's go-ahead. |
++| 4 | `test/price.test.mjs` failed: the weekend surcharge fell on Friday and Saturday, not Saturday and Sunday. | Fixed in `src/price.mjs`. |
++| 5 | `config/areas.json` listed BS7 twice. | Fixed: one entry. |
++| 6 | `data/` (client names and postcodes) was not git-ignored. | Fixed in `.gitignore`. |
++| 7 | README and runbook named `npm run sync`. | Fixed: `npm run sync:bookings`. |
++| 8 | The runbook linked the old `/v1/` docs, which no longer redirect. | Fixed: links the reference. |
++| 9 | `package.json` allowed Node 14; `node --test` and the README need Node 20. | Fixed: `>=20`. |
++| 10 | No webhooks; 4 of 5 staff seats in use. | Nothing to do. |
+diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -12,8 +12,8 @@
+ ## Daily rota
+ 
+ ```sh
+-npm run sync     # pull booked walks into data/bookings.csv
+-npm run rota     # build data/rota.txt, one line per walker and day
++npm run sync:bookings   # pull booked walks into data/bookings.csv
++npm run rota            # build data/rota.txt, one line per walker and day
+ ```
+ 
+ The nightly GitHub workflow (`.github/workflows/rota.yml`) runs the same two steps at 04:30 and keeps the rota as a
+diff --git a/config/areas.json b/config/areas.json
+--- a/config/areas.json
++++ b/config/areas.json
+@@ -5,6 +5,5 @@
+   { "prefix": "BS6", "walker": "Nadia" },
+   { "prefix": "BS7", "walker": "Nadia" },
+   { "prefix": "BS8", "walker": "Callum" },
+-  { "prefix": "BS7", "walker": "Nadia" },
+   { "prefix": "BS9", "walker": "Callum" }
+ ]
+diff --git a/docs/runbook.md b/docs/runbook.md
+--- a/docs/runbook.md
++++ b/docs/runbook.md
+@@ -3,9 +3,9 @@
+ ## The rota is late
+ 
+ 1. Look at the latest run of the Nightly rota workflow on GitHub.
+-2. Run `npm run sync` and `npm run rota` by hand and send the walkers `data/rota.txt`.
++2. Run `npm run sync:bookings` and `npm run rota` by hand and send the walkers `data/rota.txt`.
+ 3. If the export fails, check the platform status at https://status.walkfurlong.io and the export reference at
+-   https://docs.walkfurlong.io/v1/exports.
++   https://docs.walkfurlong.io/reference/cli.
+ 
+ ## A walk is on the wrong walker's rota
+ 
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -4,7 +4,7 @@
+   "private": true,
+   "type": "module",
+   "engines": {
+-    "node": ">=14"
++    "node": ">=20"
+   },
+   "scripts": {
+     "test": "node --test",
+diff --git a/scripts/rota.mjs b/scripts/rota.mjs
+--- a/scripts/rota.mjs
++++ b/scripts/rota.mjs
+@@ -10,7 +10,7 @@
+ const [, ...rows] = readFileSync('data/bookings.csv', 'utf8').trim().split('\n')
+ const rota = new Map()
+ for (const row of rows) {
+-  const [, day, , dog, walk, postcode] = row.split(';')
++  const [, day, , dog, walk, postcode] = row.split(',')
+   const key = `${day} ${walkerFor(postcode) ?? 'UNCOVERED'}`
+   rota.set(key, [...(rota.get(key) ?? []), `${dog} (${walk}, ${postcode})`])
+ }
+diff --git a/scripts/sync.mjs b/scripts/sync.mjs
+--- a/scripts/sync.mjs
++++ b/scripts/sync.mjs
+@@ -2,7 +2,7 @@
+ import { execFileSync } from 'node:child_process'
+ import { mkdirSync, writeFileSync } from 'node:fs'
+ 
+-const csv = execFileSync('walkfurlong', ['bookings', 'export', '--format', 'csv-legacy'], { encoding: 'utf8' })
++const csv = execFileSync('walkfurlong', ['bookings', 'export', '--format', 'csv'], { encoding: 'utf8' })
+ mkdirSync('data', { recursive: true })
+ writeFileSync('data/bookings.csv', csv)
+ console.log(`Wrote ${csv.trim().split('\n').length - 1} bookings to data/bookings.csv`)
+diff --git a/src/price.mjs b/src/price.mjs
+--- a/src/price.mjs
++++ b/src/price.mjs
+@@ -8,6 +8,6 @@
+   if (base === undefined) throw new Error(`unknown walk: ${walk}`)
+   // Noon UTC, so the day is the same in every time zone the walkers' phones use.
+   const day = new Date(`${date}T12:00:00Z`).getUTCDay()
+-  const weekend = day >= 5
++  const weekend = day === 0 || day === 6
+   return weekend ? base + WEEKEND_SURCHARGE : base
+ }

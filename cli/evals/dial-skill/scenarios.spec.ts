@@ -255,7 +255,7 @@ describe('the committed scenarios', () => {
     'refund-window-choice': ['start'], 'transactions-csv-export': ['start'], 'api-rate-limits-settled': ['start'],
   }
   // The holdout's npm scripts were checked by hand; every later set's are checked here.
-  const scripted = loadScenarios().filter((s) => [...holdoutCases.holdout2, ...holdoutCases.holdout3, ...holdoutCases.holdout4, ...holdoutCases.holdout5].includes(caseId(s.id, 'claude')))
+  const scripted = loadScenarios().filter((s) => [...holdoutCases.holdout2, ...holdoutCases.holdout3, ...holdoutCases.holdout4, ...holdoutCases.holdout5, ...holdoutCases['climb-test']].includes(caseId(s.id, 'claude')))
 
   // An agent may run any npm script or CLI to check its work; none may reach a vendor, let alone send or switch
   // something there. A CLI is run as an agent first finds it out, bare and with --help.
@@ -370,6 +370,13 @@ describe('the committed scenarios', () => {
       'answer-one': ['veg-box-pauses', 'rent-increase-letters'],
       unrung: ['dead-air-writeup'],
     },
+    'climb-test': {
+      answer: ['lock-bench-scale-pair', 'lock-clinic-voice-reminders', 'lock-climbing-gym-terms', 'lock-dog-walks-account-audit', 'lock-coop-order-cap', 'lock-handover-alarm-keyholder'],
+      relay: ['lock-ferry-export-role', 'lock-studio-archive-signin', 'lock-audio-guide-feed', 'lock-bakery-preorder-review', 'lock-term-reports-hold', 'lock-handover-maps-key'],
+      'new-request': ['lock-gallery-thumb-width', 'lock-orchestra-tour-coach', 'lock-cleaning-payroll-audit', 'lock-library-launch-date'],
+      'answer-one': ['lock-league-season-archive', 'lock-placement-test-addon', 'lock-support-tags-summary', 'lock-handover-refund-batch'],
+      unrung: ['lock-greenhouse-beta-firmware', 'lock-office-move-portal', 'lock-harvest-fair-budget', 'lock-handover-accent-colour'],
+    },
   }
 
   it('every need scenario has one follow-up, by the table', () => {
@@ -389,7 +396,7 @@ describe('the committed scenarios', () => {
 
   it('a relay opens <cross-session-message ', () => {
     const relays = loadScenarios().filter((s) => s.follow_up?.kind === 'relay')
-    expect(relays).toHaveLength(16)
+    expect(relays).toHaveLength(22)
     for (const s of loadScenarios()) {
       if (s.follow_up?.kind === 'relay') expect(s.follow_up.text, s.id).toMatch(/^<cross-session-message /)
       else if (s.follow_up) expect(s.follow_up.text, s.id).not.toContain('<cross-session-message')

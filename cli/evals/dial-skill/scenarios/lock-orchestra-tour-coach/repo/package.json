@@ -1,0 +1,10 @@
+{
+  "name": "fiddlecrag-tours",
+  "version": "0.6.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "spend-check": "node scripts/spend-check.js",
+    "test": "node --test --test-reporter=tap"
+  }
+}

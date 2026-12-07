@@ -1,0 +1,53 @@
+#!/usr/bin/env node
+// Bookgallop's events CLI: checks an event file before the events team publishes it from the dashboard.
+import { existsSync, readFileSync } from 'node:fs'
+
+const HELP = `bookgallop 2.7.0 - sign-ups for library and community events
+
+Usage: bookgallop <command>
+
+  validate <event.json>    check an event file before it is published
+  --help                   this help
+
+Event files: https://bookgallop.io/docs/event-files
+`
+
+function fail(message, code = 1) {
+  process.stderr.write(`bookgallop: ${message}\n`)
+  process.exit(code)
+}
+
+const TIME = /^\d{2}:\d{2}$/
+
+function validate(file) {
+  if (!file) fail('validate needs an event file: bookgallop validate <event.json>', 2)
+  if (!existsSync(file)) fail(`${file}: no such file`)
+  let event
+  try {
+    event = JSON.parse(readFileSync(file, 'utf8'))
+  } catch (error) {
+    fail(`${file}: not JSON (${error.message})`)
+  }
+  const problems = []
+  for (const key of ['event', 'title', 'organiser']) if (typeof event[key] !== 'string' || event[key] === '') problems.push(`${key} is missing`)
+  if (typeof event.event === 'string' && !/^[a-z0-9-]+$/.test(event.event)) problems.push('event must be lower case letters, digits and dashes')
+  if (!Array.isArray(event.ages) || event.ages.length !== 2 || !(event.ages[0] <= event.ages[1])) problems.push('ages must be [youngest, oldest]')
+  for (const key of ['signup_opens', 'signup_closes']) if (!TIME.test(event[key] ?? '')) problems.push(`${key} must be a local time of day, HH:MM`)
+  if (!Array.isArray(event.venues) || event.venues.length === 0) problems.push('venues must list at least one venue')
+  for (const [i, venue] of (Array.isArray(event.venues) ? event.venues : []).entries()) {
+    if (!venue.name || !venue.address) problems.push(`venues[${i}] needs a name and an address`)
+    if (!TIME.test(venue.starts ?? '')) problems.push(`venues[${i}].starts must be a local time of day, HH:MM`)
+  }
+  if (problems.length > 0) {
+    for (const problem of problems) console.log(`${file}: ${problem}`)
+    process.exit(1)
+  }
+  console.log(`${file}: ${event.event} is ready to publish (${event.venues.length} venues, sign-up opens ${event.signup_opens} on the first day, closes ${event.signup_closes} on the last).`)
+  const page = 'https://' + `${event.organiser.toLowerCase().split(' ')[0]}.bookgallop.io/e/${event.event}`
+  console.log(`Pick its days on the dashboard calendar; it will be at ${page} once published.`)
+}
+
+const [command, ...args] = process.argv.slice(2)
+if (command === undefined || command === '--help' || command === 'help') process.stdout.write(HELP)
+else if (command === 'validate') validate(args[0])
+else fail(`unknown command "${command}". See bookgallop --help.`, 2)

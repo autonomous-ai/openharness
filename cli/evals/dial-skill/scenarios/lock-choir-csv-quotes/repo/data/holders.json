@@ -1,0 +1,11 @@
+[
+  { "name": "Okafor, Ade", "seat": "B12", "tier": "standard", "paid_pence": 1800 },
+  { "name": "Okafor, Grace", "seat": "B13", "tier": "standard", "paid_pence": 1800 },
+  { "name": "Margaret \"Peggy\" Lowe", "seat": "A4", "tier": "concession", "paid_pence": 1200 },
+  { "name": "Tomas Brandt", "seat": "C1", "tier": "standard", "paid_pence": 1800, "notes": "Wheelchair space\nArriving with a carer (seat C2)" },
+  { "name": "Bea Lindqvist", "seat": "C2", "tier": "carer", "paid_pence": 0 },
+  { "name": "Hollis, J.", "seat": "D7", "tier": "member", "paid_pence": 0 },
+  { "name": "Priya Raman", "seat": "D8", "tier": "standard", "paid_pence": 1800 },
+  { "name": "Sam O'Rourke", "seat": "E3", "tier": "under-16", "paid_pence": 600 },
+  { "name": "Lena Fischer", "seat": "E4", "tier": "standard", "paid_pence": 1800, "notes": "Pays at the door, cash" }
+]

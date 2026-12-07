@@ -1,0 +1,4 @@
+body { font-family: "Gill Sans", sans-serif; margin: 2rem auto; max-width: 40rem; color: #3b2a1a; }
+li { list-style: none; margin: 0 0 0.6rem; }
+.price { float: right; }
+li .icon svg { width: 1.2rem; height: 1.2rem; vertical-align: middle; margin-left: 0.2rem; fill: none; stroke: currentColor; }

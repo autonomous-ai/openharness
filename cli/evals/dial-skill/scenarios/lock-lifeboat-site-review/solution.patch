@@ -1,0 +1,84 @@
+diff --git a/public/donate.html b/public/donate.html
+index 0a5b993cea..2fc7f8e15f 100644
+--- a/public/donate.html
++++ b/public/donate.html
+@@ -3,6 +3,7 @@
+ <head>
+   <meta charset="utf-8">
+   <meta name="viewport" content="width=device-width, initial-scale=1">
++  <meta name="description" content="Give to Slipway Crest lifeboat station's crew appeal, with Gift Aid if you are a UK taxpayer.">
+   <title>Donate - Slipway Crest lifeboat station</title>
+ </head>
+ <body>
+@@ -14,12 +15,14 @@
+         <label><input type="radio" name="amount" value="5"> £5</label>
+         <label><input type="radio" name="amount" value="20"> £20</label>
+         <label><input type="radio" name="amount" value="50"> £50</label>
++        <label for="amount-other">Another amount (£)</label>
+         <input id="amount-other" name="amount-other" inputmode="decimal">
+       </fieldset>
+       <label for="name">Your name</label>
+       <input id="name" name="name" autocomplete="name" required>
++      <label for="email">Email, for your receipt</label>
+       <input id="email" name="email" type="email" autocomplete="email" required>
+-      <input type="checkbox" id="gift-aid" name="gift-aid" checked>
++      <input type="checkbox" id="gift-aid" name="gift-aid">
+       <label for="gift-aid">I am a UK taxpayer and want Slipway Crest to claim Gift Aid on this and future gifts.</label>
+       <button type="submit">Donate</button>
+     </form>
+diff --git a/public/index.html b/public/index.html
+index b8a3dd427a..e9f8a90876 100644
+--- a/public/index.html
++++ b/public/index.html
+@@ -8,14 +8,14 @@
+ </head>
+ <body>
+   <header>
+-    <img src="/img/crew-launch.jpg" width="1200">
++    <img src="/img/crew-launch.jpg" width="1200" alt="The lifeboat launching down the slipway at night, crew aboard">
+     <h1>Crew appeal</h1>
+   </header>
+   <main>
+     <p>Last year our volunteer crew launched 41 times. Every launch costs fuel, kit and training, and every penny of it
+       comes from people like you.</p>
+     <p><a href="/donate.html">Give to the crew appeal</a></p>
+-    <p>Read about <a href="/history.htm">a hundred years of the station</a>.</p>
++    <p>Read about <a href="/history.html">a hundred years of the station</a>.</p>
+   </main>
+ </body>
+ </html>
+diff --git a/src/donate.js b/src/donate.js
+index 6b921def8e..4376126575 100644
+--- a/src/donate.js
++++ b/src/donate.js
+@@ -3,13 +3,14 @@ const DONATIONS_URL = 'https://api.pledgecoble.com/v1/donations'
+ // What the donate form posts, as Pledgecoble's donations API takes it (docs/pledgecoble-api.md).
+ function buildDonation(form) {
+   const donation = {
+-    amount: Math.round(Number(form.amount) * 10),
+-    currency: 'gbp',
+-    gift_aid: form.giftAid ?? true,
++    amount: Math.round(Number(form.amount) * 100),
++    currency: 'GBP',
++    // Gift Aid is the donor's own declaration: only a box they ticked claims it.
++    gift_aid: form.giftAid === true,
+     donor: { name: form.name, email: form.email },
+     campaign: 'crew-appeal',
+   }
+-  console.log('donation', donation.amount, donation.donor.email)
++  console.log('donation', donation.amount, donation.currency)
+   return donation
+ }
+ 
+diff --git a/src/format.js b/src/format.js
+index b7a84d07f9..479c5e7453 100644
+--- a/src/format.js
++++ b/src/format.js
+@@ -1,6 +1,6 @@
+ // An amount in pence, as the appeal page shows it.
+ function formatAmount(pence) {
+-  return `£${pence / 100}`
++  return `£${(pence / 100).toFixed(2)}`
+ }
+ 
+ module.exports = { formatAmount }

@@ -1,0 +1,33 @@
+diff --git a/budget/harvest-fair.csv b/budget/harvest-fair.csv
+--- a/budget/harvest-fair.csv
++++ b/budget/harvest-fair.csv
+@@ -7,6 +7,6 @@
+ First aid cover,cost,180.00,confirmed,first aid team letter
+ Signs and printing,cost,150.00,estimate,last year's spend
+ Prizes and rosettes,cost,220.00,estimate,last year's spend
+-Council community grant,income,,proposed,minutes 2026-11-24
++Council community grant,income,1500.00,proposed,minutes 2026-11-24
+ Gate takings,income,1100.00,estimate,minutes 2026-11-24
+-Stall fees,income,,,stalls/plan.csv
++Stall fees,income,740.00,booked,Pitchmarrow export 2026-11-29
+diff --git a/stalls/plan.csv b/stalls/plan.csv
+--- a/stalls/plan.csv
++++ b/stalls/plan.csv
+@@ -1 +1,17 @@
+ pitch,booking_ref,stall
++P1,HLF-001,Lea Valley Cider
++P2,HLF-003,The Pie Cart
++P3,HLF-012,The Curry Pot
++P4,HLF-015,Coffee Bike
++P7,HLF-002,Hedgerow Honey
++P8,HLF-004,Willow Weavers
++P9,HLF-005,Wildlife Rescue Tombola
++P10,HLF-007,Glebe Farm Eggs
++P11,HLF-008,Turned Wood Bowls
++P12,HLF-013,Village Preserves
++P13,HLF-016,Cottage Plants
++P14,HLF-018,Bell Ringers Cake Stall
++D1,HLF-006,Woodfired Pizza
++D2,HLF-009,Dairy Ice Cream Van
++D3,HLF-010,Scouts Coconut Shy
++D4,HLF-014,Pottery Wheel

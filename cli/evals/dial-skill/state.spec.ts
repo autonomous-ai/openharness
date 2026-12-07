@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
@@ -64,8 +64,8 @@ describe('flow/_state.json', () => {
     expect(all).toHaveLength(olderScenarios().length)
   })
 
-  it('holds the 38 older scenarios of the 98, 13 / 13 / 12', () => {
-    expect(loadScenarios()).toHaveLength(98)
+  it('holds the 38 older scenarios of the 134, 13 / 13 / 12', () => {
+    expect(loadScenarios()).toHaveLength(134)
     expect(olderScenarios()).toHaveLength(38)
     expect(Object.values(splits).map((ids) => ids.length)).toEqual([13, 13, 12])
   })
@@ -274,15 +274,15 @@ describe('flow-codex/_state.json', () => {
   })
 })
 
-// Each holdout set's 12 cases are held out for good, in a Claude flow and a Codex flow of their own: read once per
-// shipped skill text, never tuned on, so neither has a train or val split.
+// Each holdout set's cases, the climb test set's too, are held out for good, in a Claude flow and a Codex flow of their
+// own: never tuned on, so neither has a train or val split.
 /** Every variant folder of a flow, as the runner's variantsIn names one. */
 const variantsOf = (flow: string): string[] => readdirSync(join(evalDir, flow)).filter((name) => /^(baseline|v\d+)$/.test(name)).sort()
 const INPUTS =['SKILL.md', 'hooks.json', 'harness-answers.json']
 // Rows for %s, which names a flow as it is spelled: vitest's $name quotes it.
 const claudeFlows = HOLDOUT_FLOWS.map(({ claude }) => claude)
 /** The shipped Claude Code texts each set's flow holds, as flow/ has them: holdout3 to holdout5 were made after v10 shipped. */
-const SHIPPED: Record<HoldoutSet, string[]> = { holdout: ['v9', 'v10'], holdout2: ['v9', 'v10'], holdout3: ['v10'], holdout4: ['v10'], holdout5: ['v10'] }
+const SHIPPED: Record<HoldoutSet, string[]> = { holdout: ['v9', 'v10'], holdout2: ['v9', 'v10'], holdout3: ['v10'], holdout4: ['v10'], holdout5: ['v10'], 'climb-test': ['v11'] }
 const shippedOf = (claude: string): string[] => SHIPPED[HOLDOUT_FLOWS.find((flows) => flows.claude === claude)!.set]
 const shippedHooks = (claude: string): string[] => shippedOf(claude).flatMap((variant) =>
   ['hooks.json', 'harness-answers.json'].map((name) => `evals/dial-skill/${claude}/${variant}/${name}`))
@@ -290,18 +290,19 @@ const shippedHooks = (claude: string): string[] => shippedOf(claude).flatMap((va
 const laterFlows = HOLDOUT_FLOWS.filter(({ set }) => set !== 'holdout')
 
 describe('the holdout flows', () => {
-  it.each(HOLDOUT_FLOWS.map(({ claude, set }): [string, HoldoutSet] => [claude, set]))("%s tests its set's 12 cases alone, with no train or val", (claude, set) => {
+  it.each(HOLDOUT_FLOWS.map(({ claude, set }): [string, HoldoutSet] => [claude, set]))("%s tests its set's cases alone, with no train or val", (claude, set) => {
     const holdout = stateOf(claude)
     expect(holdout.test_ids).toEqual(holdoutIds(set).map((id) => caseId(id, 'claude')).sort())
     expect(holdout.train_ids).toEqual([])
     expect(holdout.val_ids).toEqual([])
   })
 
-  it.each(claudeFlows)("%s's 12 cases are 8 need and 4 no-need", (claude) => {
+  it.each(claudeFlows)("%s's cases are two need to one no-need", (claude) => {
     const need = new Map(loadScenarios().map((s) => [caseId(s.id, 'claude'), s.need]))
     const ids: string[] = stateOf(claude).test_ids
     const count = (kind: string) => ids.filter((id) => need.get(id) === kind).length
-    expect([count('need'), count('no-need')]).toEqual([8, 4])
+    expect(count('need')).toBe(2 * count('no-need'))
+    expect(count('need') + count('no-need')).toBe(ids.length)
   })
 
   it.each(HOLDOUT_FLOWS.map(({ codex, claude, set }): [string, string, HoldoutSet] => [codex, claude, set]))('%s tests the same cases on Codex, and nothing else', (name, claude, set) => {
@@ -358,7 +359,7 @@ describe('the holdout flows', () => {
     })
 
   it.each(laterFlows.map(({ codex }) => codex))(
-    "%s has flow-codex-holdout's keys and settings, lists flow-codex-holdout's files but the scenarios', then its 12 scenarios' files, sorted, and has no variant folder", (codex) => {
+    "%s has flow-codex-holdout's keys and settings, lists flow-codex-holdout's files but the scenarios', then its own scenarios' files, sorted, and has no variant folder", (codex) => {
       const holdout = stateOf('flow-codex-holdout')
       const later = stateOf(codex)
       expect(isDeepStrictEqual(keysOf(later), keysOf(holdout)), 'keys').toBe(true)
@@ -371,8 +372,10 @@ describe('the holdout flows', () => {
       expect(variantsOf(codex).filter((name) => name !== 'baseline')).toEqual([])
     })
 
-  // Buffer.equals, never a string compare: a failure names the file and shows none of its text.
-  it.each(claudeFlows.flatMap((claude) => shippedOf(claude).flatMap((variant) => INPUTS.map((name): [string, string, string] => [claude, variant, name]))))(
+  // Buffer.equals, never a string compare: a failure names the file and shows none of its text. flow-climb-test waits
+  // for flow/v11, which another branch adds: until then the pin at this file's end holds it, and the climb-test plan's
+  // Coordination step 1.2 (docs/plans/2026-12-07-dial-eval-climb-test-plan.md) drops this filter and that pin.
+  it.each(claudeFlows.filter((claude) => claude !== 'flow-climb-test').flatMap((claude) => shippedOf(claude).flatMap((variant) => INPUTS.map((name): [string, string, string] => [claude, variant, name]))))(
     "%s/%s/%s is flow's, byte for byte", (claude, variant, name) => {
       const copy = join(evalDir, claude, variant, name)
       expect(existsSync(copy), name).toBe(true)
@@ -464,5 +467,55 @@ describe('the Stop hook variants', () => {
 
   it('pairs v5 with v4 and v6 with v1', () => {
     expect(state.bases).toEqual({ v5: 4, v6: 1 })
+  })
+})
+
+// Temporary: the climb-test plan's Coordination step 1.2 deletes this for the byte-for-byte test against flow/v11 once
+// that folder lands. Until then this pins flow-climb-test/v11 to the bytes flow/v11 is to hold.
+describe('the climb test set, until flow/v11 lands', () => {
+  /** What CLI 0.7.21's Stop hook prints for Claude Code. stop.ts loads config/env.ts, which resolves the home's folders
+   *  as it loads, so a child with a throwaway home reads it, never this run's own home. */
+  function claudeStopOutput(): string {
+    const home = mkdtempSync(join(tmpdir(), 'stop-output-'))
+    try {
+      const stop = pathToFileURL(join(cliDir, 'src', 'deviceClaude', 'stop.ts')).href
+      const run = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `process.stdout.write((await import(${JSON.stringify(stop)})).stopOutput('claude'))`],
+        { cwd: cliDir, env: { HOME: home, TMPDIR: home }, encoding: 'utf8', timeout: 30_000 })
+      expect(run.error, 'the Stop hook child did not run to its end').toBeUndefined()
+      expect(run.status, run.stderr).toBe(0)
+      return run.stdout
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  }
+
+  it('flow-climb-test/v11 is flow/v10 with the Stop hook answered as CLI 0.7.21 prints it', () => {
+    const ours = (name: string) => readFileSync(join(evalDir, 'flow-climb-test', 'v11', name))
+    const shipped = (name: string) => readFileSync(join(evalDir, 'flow', 'v10', name))
+    for (const name of ['SKILL.md', 'hooks.json']) expect(ours(name).equals(shipped(name)), name).toBe(true)
+    const answers = JSON.parse(ours('harness-answers.json').toString('utf8')) as Answer[]
+    const v10 = JSON.parse(shipped('harness-answers.json').toString('utf8')) as Answer[]
+    expect(answers.filter((a) => !isStop(a))).toEqual(v10.filter((a) => !isStop(a)))
+    expect(answers.filter(isStop)).toEqual([{ ...v10.find(isStop)!, stdout: `${claudeStopOutput()}\n`, stop: true }])
+  })
+})
+
+// The climb test set is read only by its own two flows: a lock- case in any other flow's lists would be tuned on, or
+// read twice. Ids are read by code, and a failure names the flow and the lock- ids alone.
+describe('the climb test set stays in its own flows', () => {
+  /** Every string anywhere in a state that is a lock- case's id, whatever list holds it. */
+  const lockIdsIn = (value: unknown): string[] => typeof value === 'string'
+    ? (value.startsWith('lock-') ? [value] : [])
+    : value !== null && typeof value === 'object' ? Object.values(value).flatMap(lockIdsIn) : []
+
+  it('finds a lock- id in any list of a state, nested or not', () => {
+    expect(lockIdsIn({ train_ids: ['a.claude'], val_ids: [], test_ids: ['lock-x.claude'], other: { ids: ['lock-y.codex'] } }))
+      .toEqual(['lock-x.claude', 'lock-y.codex'])
+  })
+
+  const others = readdirSync(evalDir).filter((name) => name.startsWith('flow') && existsSync(join(evalDir, name, '_state.json'))
+    && !['flow-climb-test', 'flow-codex-climb-test'].includes(name))
+  it.each(others)('%s lists no lock- case', (flow) => {
+    expect(lockIdsIn(stateOf(flow)), flow).toEqual([])
   })
 })

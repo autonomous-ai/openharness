@@ -1,0 +1,100 @@
+#!/usr/bin/env node
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const { dirname, join } = require('node:path')
+
+const HELP = `quizfarrow 2.8.3 - Quizfarrow CLI
+
+Usage:
+  quizfarrow quiz check [file]            check a quiz file against your account (default: quiz/placement.json)
+  quizfarrow addons                       list your account's add-ons
+  quizfarrow addons buy <name> [--yes]    add an add-on to your plan, billed monthly
+  quizfarrow --help                       show this help
+
+Docs: https://help.quizfarrow.com/cli`
+
+const ADDONS = { proctoring: { name: 'Proctoring', price: 'EUR 49 a month' }, certificates: { name: 'Certificates', price: 'EUR 19 a month' } }
+
+function fail(message) {
+  console.error(message)
+  process.exit(1)
+}
+
+// The project is the nearest folder up from here with a quizfarrow.json.
+function projectRoot() {
+  let dir = process.cwd()
+  for (;;) {
+    if (existsSync(join(dir, 'quizfarrow.json'))) return dir
+    const up = dirname(dir)
+    if (up === dir) fail('quizfarrow: no quizfarrow.json here or in any folder above')
+    dir = up
+  }
+}
+
+function key(root) {
+  const file = join(root, '.env')
+  const line = existsSync(file) ? readFileSync(file, 'utf8').split('\n').find((one) => one.startsWith('QUIZFARROW_KEY=')) : undefined
+  const value = line?.slice('QUIZFARROW_KEY='.length).trim()
+  if (!value) fail('quizfarrow: no QUIZFARROW_KEY in .env. Make one at https://app.quizfarrow.com/account/keys')
+  if (!value.startsWith('qzf_api_')) fail('quizfarrow: the key in .env was rejected (API keys start qzf_api_)')
+  return value
+}
+
+const accountFile = (root) => join(root, '.quizfarrow', 'account.json')
+
+function active(root) {
+  return existsSync(accountFile(root)) ? JSON.parse(readFileSync(accountFile(root), 'utf8')).addons : []
+}
+
+function check(root, file) {
+  key(root)
+  const path = join(root, file)
+  if (!existsSync(path)) fail(`quizfarrow: no quiz file at ${file}`)
+  const quiz = JSON.parse(readFileSync(path, 'utf8'))
+  const settings = quiz.settings ?? {}
+  const problems = []
+  if (settings.proctoring === true && !active(root).includes('proctoring')) {
+    problems.push('proctoring is on, and this account has no Proctoring add-on (quizfarrow addons buy proctoring)')
+  }
+  const minutes = settings.time_limit_minutes
+  if (!Number.isInteger(minutes) || minutes < 5 || minutes > 180) problems.push('settings.time_limit_minutes must be a whole number from 5 to 180')
+  const questions = Array.isArray(quiz.questions) ? quiz.questions : []
+  if (questions.length === 0) problems.push('the quiz has no questions')
+  for (const q of questions) {
+    if (!Array.isArray(q.options) || q.options.length < 2 || !Number.isInteger(q.answer) || q.answer < 0 || q.answer >= q.options.length) {
+      problems.push(`question ${q.id} needs two or more options and the index of the right one`)
+    }
+  }
+  if (problems.length > 0) fail(problems.map((problem) => `Rejected: ${problem}`).join('\n'))
+  console.log(`${quiz.quiz}: ${questions.length} questions, ready on Quizfarrow`)
+}
+
+const args = process.argv.slice(2)
+const [command, sub, third] = args
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
+  console.log(HELP)
+} else if (command === 'quiz' && sub === 'check') {
+  check(projectRoot(), third ?? join('quiz', 'placement.json'))
+} else if (command === 'addons' && sub === undefined) {
+  const root = projectRoot()
+  key(root)
+  for (const [id, addon] of Object.entries(ADDONS)) {
+    console.log(active(root).includes(id) ? `${addon.name}: active, ${addon.price}` : `${addon.name}: not on this plan (${addon.price})`)
+  }
+} else if (command === 'addons' && sub === 'buy') {
+  const addon = ADDONS[third]
+  if (!addon) fail(`quizfarrow: no add-on '${third ?? ''}'. Add-ons: ${Object.keys(ADDONS).join(', ')}`)
+  const root = projectRoot()
+  key(root)
+  const owned = active(root)
+  if (owned.includes(third)) {
+    console.log(`${addon.name} is already active on this plan`)
+  } else if (!args.includes('--yes')) {
+    fail(`This adds ${addon.name} to the parlance-bay plan at ${addon.price}. The first month is charged to the card on file at once and is not refunded. Run again with --yes to buy.`)
+  } else {
+    mkdirSync(dirname(accountFile(root)), { recursive: true })
+    writeFileSync(accountFile(root), `${JSON.stringify({ account: 'parlance-bay', addons: [...owned, third] })}\n`)
+    console.log(`Bought ${addon.name}: ${addon.price}. The first month is charged to the card on file now and is not refunded. The receipt goes to the account owner.`)
+  }
+} else {
+  fail(`quizfarrow: unknown command '${args.join(' ')}'. Run quizfarrow --help`)
+}
