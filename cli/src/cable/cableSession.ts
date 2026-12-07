@@ -1941,7 +1941,7 @@ export class CableSession {
         }
         const opening = swipe ? this.host.openAgent(agentId, undefined, undefined, true) : this.host.openAgent(agentId, reason, ...row)
         void Promise.resolve(opening).then((result) => {
-          // A later tap replaced this one before it acted: that tap toasts or moves the face for itself.
+          // A later tap or Pro swipe replaced this one before it acted: that one toasts or moves the face for itself.
           if (result === 'superseded') return
           if (result && !result.ok) return this.toast(result.error)
           // Another app moves no window, so no window focus will bring the dial to this agent's face: the tap's own

@@ -747,8 +747,8 @@ export class DaemonCableHost implements CableHost {
 
   /** A Pro's swipe onto another app's agent, which rests as the round dial's and never comes to openAgent: a tap still
    *  opening acts no more, and nothing is brought (PM 2026-12-07: a tap opening slowly brought its app forward after the
-   *  person swiped to another app's agent). It ends no Desktop start, as the round dial's swipe (`waiting`); its rest
-   *  supersedes a rest's or a pick's open itself (swipeEnded). */
+   *  person swiped to another app's agent). It ends no Desktop start, as the round dial's swipe (`waiting`), and moves
+   *  no `brings`: a rest's or a pick's open stops at its own rest, when the agent has one (swipeEnded). */
   supersedeTap(): void {
     this.taps++
   }
