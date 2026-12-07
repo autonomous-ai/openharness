@@ -13,7 +13,7 @@ import type { CoreApi, CorePorts, DevicesPort } from '../../../core/api.js'
 import type { DevicesDeps, startDevices } from '../../../services/devices.js'
 import { claudeSessions, orcaSession, scenario, threads, vscode } from '../catalog.js'
 import { buildProSim, proSimDeps, type ProSimBuilt, type ProSimGap } from '../proSim.js'
-import type { Platform, Scenario } from '../types.js'
+import type { Platform, Scenario, SessionDef } from '../types.js'
 import { installClock, settle } from './clock.js'
 import { machine } from './machine.js'
 import { ProSimDial } from './proSimDial.js'
@@ -125,6 +125,21 @@ describe("tier A's world", () => {
     const { world, core } = worldOn('darwin')
     core.turns.send(world.agentId('a'), 'Eval words for alpha.')
     expect(world.seen([]).deliveries).toEqual([{ at: 0, path: 'turns', target: null, text: 'Eval words for alpha.' }])
+  })
+
+  it("the core lists the scenario's Harness agents by their titles, oldest first, and no ghost or app session", () => {
+    const harness = (key: string, more: Partial<SessionDef> = {}): SessionDef => ({ key, app: 'claude', harness: true,
+      id: `00000000-0000-4000-8d00-${Buffer.from(key).toString('hex').padStart(12, '0')}`, title: `Eval ${key.toUpperCase()}`,
+      cwd: `/work/eval-${key}`, ageMs: 0, ...more })
+    const of = scenario({ id: 'W2', app: 'claude', title: 'Eval world', dims: ['D4'], steps: [], checks: [], probes: [],
+      sessions: [...claudeSessions(['a']), harness('h1'), harness('h2', { engine: 'codex' }), harness('z', { ghost: true })] })
+    const { world, core } = worldOn('linux', of)
+    const listed = core.agents.advertised()
+    expect(listed.map((s) => [s.agentId, s.engine, s.sessionId])).toEqual([
+      [world.agentId('h1'), 'claude', world.session('h1').id], [world.agentId('h2'), 'codex', world.session('h2').id],
+    ])
+    expect(listed[0]!.registeredAt).toBeLessThan(listed[1]!.registeredAt)
+    expect(listed.map((s) => core.agents.displayName(s))).toEqual(['Eval H1', 'Eval H2'])
   })
 })
 
