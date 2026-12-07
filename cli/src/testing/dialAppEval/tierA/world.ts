@@ -1,10 +1,11 @@
 /**
  * One tier A scenario's world: the real devices (services/devices.ts) started in this process for one platform, with
- * the Claude app's store and the ChatGPT app's Codex home as fixtures in a fresh temp folder, the loopback dial on the
- * real cable, and every command, raise and send the devices make recorded with its virtual time and answered as the
- * scenario says, beside each line they log and each they write to an editor window. Nothing it hands the devices starts
- * a process or reads this machine: the readers of the machine are the spec's mocks (dialAppEval.spec.ts), answering from
- * the model (machine.ts).
+ * the Claude app's store and the ChatGPT app's Codex home as fixtures in a fresh temp folder, the device's dial (the
+ * round's loopback dial, or the Harness Pro on its sim) on the real cable, and every command, raise and send the devices
+ * make recorded with its virtual time and answered as the scenario says, beside each line they log and each they write
+ * to an editor window. Nothing it hands the devices starts a process or reads this machine: the readers of the machine
+ * are the spec's mocks (dialAppEval.spec.ts), answering from the model (machine.ts), and the Pro's sim is its dial's own
+ * process (proSimDial.ts).
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -32,11 +33,13 @@ import { fakeCore } from '../../fakeCore.js'
 import { RECORDED_LINUX_APPS } from '../../recordedLinuxApps.js'
 import { ORCA_PROGRAMS, programOf } from '../argv.js'
 import { namedPanes } from '../itermRecords.js'
-import { agentIdOf, type App, type Delivery, type LinkedApp, type Platform, type Scenario, type Seen, type SessionDef, type SessionKey,
-  type StepKind, type StepOf } from '../types.js'
-import { quiet } from './clock.js'
+import { agentIdOf, type App, type Delivery, type Device, type LinkedApp, type Platform, type Scenario, type Seen, type SessionDef,
+  type SessionKey, type StepKind, type StepOf } from '../types.js'
+import { quiet, settle } from './clock.js'
+import type { TierADial } from './dial.js'
 import { LoopbackDial } from './loopbackDial.js'
 import { machine, type MachineModel } from './machine.js'
+import { ProSimDial } from './proSimDial.js'
 import { answerHerdr, HERDR, herdrClient } from './steps/herdr.js'
 import { answerOrca, orcaAccountHomes, watchChild } from './steps/orca.js'
 import { answerTmux, TMUX } from './steps/tmux.js'
@@ -45,7 +48,7 @@ import { createStoreWatch, onHost } from './storeWatch.js'
 
 export interface TierAWorld {
   readonly scenario: Scenario; readonly platform: Platform; readonly machine: MachineModel
-  readonly ports: CorePorts; readonly core: CoreApi; readonly dial: LoopbackDial
+  readonly ports: CorePorts; readonly core: CoreApi; readonly dial: TierADial
   /** What `deps.listen` was handed: the devices' own listener's handlers. */
   readonly listener: Readonly<Record<string, ListenerHandler | ListenerStreamHandler>>
   readonly claudeStore: ReturnType<typeof claudeAppFixture>; readonly codexHome: ReturnType<typeof codexAppFixture>
@@ -210,7 +213,7 @@ export class World implements TierAWorld {
   readonly machine = machine
   readonly ports: CorePorts = emptyPorts()
   readonly core: CoreApi
-  readonly dial: LoopbackDial
+  readonly dial: TierADial
   listener: Readonly<Record<string, ListenerHandler | ListenerStreamHandler>> = {}
   readonly claudeStore: ReturnType<typeof claudeAppFixture>
   readonly codexHome: ReturnType<typeof codexAppFixture>
@@ -235,7 +238,9 @@ export class World implements TierAWorld {
   /** What the devices are started with, each time they start. */
   private readonly devicesDeps: DevicesDeps
 
-  constructor(readonly scenario: Scenario, readonly platform: Platform, private readonly start: typeof startDevices) {
+  /** `proSimBin`: the built Pro sim (proSim.ts buildProSim), which a Pro world's dial runs. */
+  constructor(readonly scenario: Scenario, readonly platform: Platform, private readonly start: typeof startDevices,
+    device: Device = 'round', proSimBin?: string) {
     const root = this.root = mkdtempSync(join(tmpdir(), 'dial-eval-'))
     const installed = scenario.world?.chatgptInstalled !== false
     // The homes the devices find the apps' stores from, all in the temp folder: homedir() follows HOME (USERPROFILE on
@@ -271,7 +276,7 @@ export class World implements TierAWorld {
     // Orca's accounts' homes are there before any of their agents runs, as an account's is: the devices' read of them
     // keeps only folders there (devices/orcaHomes.ts).
     for (const home of orcaAccountHomes(this).codex) mkdirSync(home, { recursive: true })
-    this.dial = new LoopbackDial(() => Date.now())
+    this.dial = device === 'pro' ? this.proDial(proSimBin) : new LoopbackDial(() => Date.now())
     const dataDir = join(root, 'data')
     mkdirSync(dataDir)
     this.core = fakeCore({
@@ -329,40 +334,63 @@ export class World implements TierAWorld {
     return quiet(this.inFlight)
   }
 
-  /** The clock's `inFlight`. */
-  readonly inFlight = (): number => this.reads
+  /** The clock's `inFlight`: the store's reads, and the writes to the dial it has not answered yet. */
+  readonly inFlight = (): number => this.reads + this.dial.pending()
 
-  /** What the scenario saw, `at` from time 0, given the steps the driver ran. */
+  /** What the scenario saw, `at` from time 0, given the steps the driver ran; on the Pro, what it wrote too. */
   seen(steps: Seen['steps']): Seen {
     const from0 = <T extends { at: number }>(rows: readonly T[]): T[] => rows.map((row) => ({ ...row, at: row.at - this.origin }))
     return { frames: from0(this.dial.frames), faces: from0(this.dial.faces), commands: from0(this.commands),
-      deliveries: from0(this.deliveries), steps: from0(steps), streams: from0(this.streams), logs: from0(this.logs) }
+      deliveries: from0(this.deliveries), steps: from0(steps), streams: from0(this.streams), logs: from0(this.logs),
+      ...(this.dial instanceof ProSimDial ? { sent: from0(this.dial.sent) } : {}) }
   }
 
-  /** The devices stopped, on virtual time still, and whatever they were reading landed. */
+  /** The devices stopped, on virtual time still, and whatever they were reading landed; then the dial ends (the Pro's sim). */
   async close(): Promise<void> {
     try {
       await this.ports.devices?.stop()
       await this.quiet()
     } finally {
       for (const close of this.closing.splice(0)) close()
+      await this.dial.close()
     }
   }
 
   /**
-   * The devices process starting again while every session runs and the dial stays plugged in (devices.restart): stopped
-   * on virtual time, then started on the same root, deps and dial. Their listener closed with them, so none is open until
-   * the new devices open theirs.
+   * The devices process stopping while every session runs and the dial stays plugged in, as when the desktop app quits:
+   * stopped on virtual time, and the port closed under the dial, whose host stays there. Their listener closed with them,
+   * so none is open until the devices start again and open theirs.
    */
-  async restartDevices(): Promise<void> {
+  async stopDevices(): Promise<void> {
     await this.ports.devices?.stop()
     await this.quiet()
     this.listener = {}
+  }
+
+  /** The devices starting again on the same root, deps and dial. */
+  startDevices(): void {
     this.start(this.core, this.ports, this.devicesDeps)
+  }
+
+  /** The devices process starting again (devices.restart): stopped, then started. */
+  async restartDevices(): Promise<void> {
+    await this.stopDevices()
+    this.startDevices()
   }
 
   remove(): void {
     rmSync(this.root, { recursive: true, force: true })
+  }
+
+  /**
+   * The Harness Pro on its sim, its touches spread over the world's clock. A gesture that cannot reach its target saves
+   * the Pro's screen beside the eval's results, when the eval command gave a folder for them.
+   */
+  private proDial(bin: string | undefined): ProSimDial {
+    if (bin === undefined) throw new Error(`${this.scenario.id}: a Pro world needs the built Pro sim`)
+    const out = process.env.DIAL_EVAL_OUT
+    return new ProSimDial({ bin, now: () => Date.now(), settle: (ms, until) => settle(ms, until, this.inFlight),
+      ...(out ? { shots: join(out, 'pro-shots') } : {}) })
   }
 
   /** The ChatGPT app installed where this platform's devices look for it (services/devices.ts chatGptInstalled), with

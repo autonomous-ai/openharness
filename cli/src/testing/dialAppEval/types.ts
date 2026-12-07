@@ -155,7 +155,7 @@ export const STEP_KINDS = ['claude.write', 'codex.write', 'hook', 'front', 'thre
   'editor.window', 'editor.focus', 'editor.closeTerminal', 'editor.reload', 'editor.close', 'stroke',
   'orca.layout', 'orca.focus', 'orca.front', 'orca.plugin', 'orca.close',
   'iterm.tab', 'iterm.split', 'iterm.closeTab', 'iterm.select', 'iterm.relaunch', 'tmux.detach', 'tmux.attach', 'tmux.selectPane',
-  'herdr.focus', 'herdr.restart', 'devices.restart'] as const
+  'herdr.focus', 'herdr.restart', 'devices.restart', 'devices.stop', 'devices.start', 'look'] as const
 export type StepKind = (typeof STEP_KINDS)[number]
 // One member per kind, so StepOf<K> narrows.
 export type Step = { label?: Label } & (
@@ -218,6 +218,12 @@ export type Step = { label?: Label } & (
   | { kind: 'herdr.restart' }
   /** The devices stop and start again on the same root, sessions and dial. */
   | { kind: 'devices.restart' }
+  /** Tier A only: the devices stop, and the port closes while the dial stays plugged in, as when the desktop app quits. */
+  | { kind: 'devices.stop' }
+  /** Tier A only: the devices start again on the same root, sessions and dial, after a `devices.stop`. */
+  | { kind: 'devices.start' }
+  /** Tier A only: a moment the checks name by its label; nothing happens at it. */
+  | { kind: 'look' }
   /**
    * With `until`, the wait ends once it holds and `ms` is only its limit: one that reaches it is a failing result.
    * Without, `ms` is the person's own timing.
