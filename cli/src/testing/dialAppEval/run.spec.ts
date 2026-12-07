@@ -6,9 +6,11 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { main, parseArgs } from './run.js'
+import type { ProSimBuilt, ProSimGap } from './proSim.js'
+import { catalogRuns, main, parseArgs } from './run.js'
 import { writeResults } from './runner.js'
-import type { Baseline, CheckResult, Report, RunResults, Tier, WrongSend } from './types.js'
+import { SIM_BUILD_GAP, type Baseline, type CheckResult, type CoverageGap, type Report, type RunResults, type Tier,
+  type WrongSend } from './types.js'
 
 const TIER_A_FILES = ['src/testing/dialAppEval/dialAppEval.spec.ts']
 const TIER_B_FILES = ['--config', 'vitest.e2e.config.ts', 'e2e/dialAppEvalClaude.e2e.ts', 'e2e/dialAppEvalChatgpt.e2e.ts',
@@ -40,19 +42,27 @@ interface Call { cmd: string; args: string[]; out: string | undefined; env: Node
 type Source = Parameters<typeof writeResults>[1]
 const EMPTY: RunResults = { schema: 1, results: [], wrongSends: [], gaps: [] }
 
+const BUILT: ProSimBuilt = { bin: '/sim/harness-pro-sim-0123/pro_sim', firmware: 'this checkout', commit: 'abc1234' }
+
 /**
  * A fake exec: tier A's run writes `a` as the spec's file, tier B's `b` as the Claude file and an empty ChatGPT,
  * VS Code, Cursor, Orca, iTerm2 and held-out file (when `b` is given), save the sources `unwritten` names, and each exits with its code.
+ * The Pro sim's build gives `sim`, a built binary by default, and counts in `builds`.
  */
 function harness(written: { a?: RunResults; b?: RunResults },
-  opts: { platform?: NodeJS.Platform; codes?: Partial<Record<Tier, number>>; unwritten?: Source[] } = {}) {
+  opts: { platform?: NodeJS.Platform; codes?: Partial<Record<Tier, number>>; unwritten?: Source[]; sim?: ProSimBuilt | ProSimGap } = {}) {
   const calls: Call[] = []
   const lines: string[] = []
+  const builds = { count: 0 }
   const deps = {
     out,
     baseline: baselinePath,
     platform: opts.platform ?? 'darwin',
     log: (line: string) => { lines.push(line) },
+    async buildProSim(): Promise<ProSimBuilt | ProSimGap> {
+      builds.count++
+      return opts.sim ?? BUILT
+    },
     async exec(cmd: string, args: string[], env: NodeJS.ProcessEnv): Promise<number> {
       calls.push({ cmd, args, out: env.DIAL_EVAL_OUT, env })
       const tier: Tier = args.includes('vitest.e2e.config.ts') ? 'b' : 'a'
@@ -65,7 +75,7 @@ function harness(written: { a?: RunResults; b?: RunResults },
       return opts.codes?.[tier] ?? 0
     },
   }
-  return { deps, calls, lines, log: () => lines.join('\n') }
+  return { deps, calls, lines, builds, log: () => lines.join('\n') }
 }
 
 const report = (): Report => JSON.parse(readFileSync(join(out, 'report.json'), 'utf8')) as Report
@@ -307,4 +317,50 @@ it('tier B is not run on Windows, and the report says so and why', async () => {
   const only = harness({}, { platform: 'win32' })
   expect(await main(['--tier', 'b'], only.deps)).toBe(1)
   expect(only.calls).toEqual([])
+})
+
+it('tier A builds the Pro sim once and hands its binary to the spec, which then builds nothing', async () => {
+  vi.stubEnv('PRO_SIM_GAP', 'an earlier shell')
+  const h = harness({ a: results('a', 1), b: results('b', 1) })
+  expect(await main([], h.deps)).toBe(0)
+  expect(h.builds.count).toBe(1)
+  expect(h.calls[0]!.env.PRO_SIM_BIN).toBe(BUILT.bin)
+  expect(h.calls[0]!.env).not.toHaveProperty('PRO_SIM_GAP')
+  // The binary's path is left out: a temp folder can name the person.
+  expect(report().proSim).toEqual({ firmware: 'this checkout', commit: 'abc1234' })
+})
+
+it('a sim that did not build reaches the spec as PRO_SIM_GAP, and the report says why', async () => {
+  vi.stubEnv('PRO_SIM_BIN', '/an/earlier/pro_sim')
+  const h = harness({ a: results('a', 1) }, { sim: { reason: 'no cc', firmware: 'this checkout', commit: null } })
+  expect(await main(['--tier', 'a'], h.deps)).toBe(0)
+  expect(h.calls[0]!.env.PRO_SIM_GAP).toBe('no cc')
+  expect(h.calls[0]!.env).not.toHaveProperty('PRO_SIM_BIN')
+  expect(report().proSim).toEqual({ firmware: 'this checkout', commit: null, reason: 'no cc' })
+})
+
+it('tier B builds nothing', async () => {
+  const h = harness({ b: results('b', 1) })
+  expect(await main(['--tier', 'b'], h.deps)).toBe(0)
+  expect(h.builds.count).toBe(0)
+  expect(report().proSim).toBeUndefined()
+})
+
+it("the catalog's runs name the Pro's tier A runs pro:<id>, and tier B has none", () => {
+  const a = catalogRuns(['a'])
+  expect(a.has('a/darwin/C1')).toBe(true)
+  expect(a.has('a/darwin/pro:C1')).toBe(true)
+  expect([...catalogRuns(['b']).keys()].filter((key) => key.includes('pro:'))).toEqual([])
+})
+
+it('--update-baseline refuses when the Pro sim did not build, so the Pro keeps its baseline', async () => {
+  const before = { schema: 1, checks: { 'a/darwin/C1/ring.recall': 0.5, 'a/darwin/pro:C1/ring.recall': 1 },
+    apps: { a: { claude: 50, chatgpt: null }, 'a/pro': { claude: 100, chatgpt: null } } } as const
+  writeBaseline(before)
+  const proGap: CoverageGap = { tier: 'a', platform: 'darwin', scenario: 'C1', device: 'pro', app: 'claude', heldOut: false,
+    reason: `${SIM_BUILD_GAP}no cc` }
+  const h = harness({ a: { ...results('a', 1), gaps: [proGap] } }, { sim: { reason: 'no cc', firmware: 'this checkout', commit: null } })
+  expect(await main(['--tier', 'a', '--update-baseline'], h.deps)).toBe(1)
+  expect(readBaseline()).toEqual(before)
+  expect(h.log()).toContain('no baseline written: the Pro sim did not build: no cc')
 })
