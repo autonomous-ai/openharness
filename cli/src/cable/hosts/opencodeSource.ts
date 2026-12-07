@@ -17,12 +17,12 @@
  * answers name people's folders and sessions.
  */
 import { basename } from 'node:path'
-import { maskSecrets } from '../../lib/secretMask.js'
 import {
   OPENCODE_PERMISSION, OPENCODE_SESSION,
   type OpencodeAnswer, type OpencodeClient, type OpencodeEvent, type OpencodeFault, type OpencodePrompt,
 } from './opencodeClient.js'
 import { MAX_CWD, shown } from './herdrSource.js'
+import { cutAnswer } from './observed.js'
 import { MAX_TEXT } from './orca.js'
 import { LIVE_MS, RETRIES_S } from './socketAttempts.js'
 import type { Caps, HostAgent, HostAgentState, HostSource, SendResult } from './types.js'
@@ -34,8 +34,6 @@ export const LIST_LIMIT = 50
 export const RECENT_MS = 24 * 3600_000
 /** The least time between two lists' starts. */
 const LIST_EVERY_MS = 1000
-/** The dial's card is small; the observed source keeps as much. */
-const ANSWER_CHARS = 300
 /** The pending permissions kept a session. */
 const MAX_WAITS = 16
 /** Unlisted sessions whose turn asked for a list; unlisted sessions, and events of each session, heard while a list is
@@ -448,10 +446,7 @@ export class OpencodeSource implements HostSource {
     }
     const text = texts.join('\n\n').trim()
     if (!text) return undefined
-    // Masked before the cut: a key the cut ends inside matches no shape any more, and its first characters would show.
-    const chars = Array.from(maskSecrets(text).text)
-    // By code point: a cut through an emoji's surrogate pair leaves a broken character on the card.
-    return chars.length > ANSWER_CHARS ? `${chars.slice(0, ANSWER_CHARS - 1).join('')}…` : chars.join('')
+    return cutAnswer(text)
   }
 
   /** Sets the list from a run. A session listed again keeps its id. What the stream told meanwhile is newer than the

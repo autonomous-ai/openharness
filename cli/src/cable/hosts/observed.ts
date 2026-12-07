@@ -12,7 +12,7 @@ import { type fileStamp, within } from '../../lib/sessionSearch/externals/suppor
 import type { ExternalEngine, RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { errorKind } from '../../lib/log.js'
 import { maskSecrets } from '../../lib/secretMask.js'
-import { maskCut } from '../../lib/secretMaskCut.js'
+import { cutMasked, maskCut } from '../../lib/secretMaskCut.js'
 import { roundDrawable } from '../roundGlyphs.js'
 import type { HostAdapter, Outer, Pane, Place } from './adapter.js'
 import { homeOf } from './claudeRenderer.js'
@@ -40,6 +40,9 @@ const END_DELAY_MS = 10_000
 const NO_GENERATION_TTL_MS = 12 * 60 * 60 * 1000
 /** The dial's card is small; keep what it can show. */
 const ANSWER_CHARS = 300
+/** How much of an answer is masked for its card: a transcript's answer runs to 256 KB and opencode's to 1 MB, 5-30 ms of
+ *  masking on the devices' event loop for 300 characters shown. */
+const MASKED_CHARS = 4096
 /** The core's Stop grace (STOP_HOOK_GRACE_MS, core/turns/turnHooks.ts, which this process must not load): Claude's
  *  transcript can lag its Stop hook, and an answer read at once is the last turn's or none. A turn is told done only
  *  once it passed with no word of the turn going on: a Stop another Stop hook keeps going is followed at once by a
@@ -122,25 +125,14 @@ export function observedAgentId(engine: string, sessionId: string): string {
   return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20, 32)}`
 }
 
-/** An answer as the dial's card keeps it. By code point: a cut through an emoji's surrogate pair leaves a broken
- *  character on the card. Orca's chats' too (orcaChatSource.ts). */
-export function cutAnswer(text: string): string {
-  const chars = Array.from(text)
-  return chars.length > ANSWER_CHARS ? `${chars.slice(0, ANSWER_CHARS - 1).join('')}…` : text
-}
-
-const MASK = '[secret]'
-
-/** An outside agent's answer for the card: masked before the cut, as a key cut first would leave a part no shape matches
- *  any more. A cut through a mask goes before it, so the card never ends in `[secr…`. */
-function maskedAnswer(text: string): string {
-  const masked = maskSecrets(text).text
-  const cut = cutAnswer(masked)
-  if (cut === masked) return cut
-  // The kept part is a prefix of the masked text, so an index in one is the same in the other.
-  const kept = cut.length - 1
-  const open = cut.lastIndexOf('[')
-  return open >= 0 && open + MASK.length > kept && masked.startsWith(MASK, open) ? `${cut.slice(0, open).trimEnd()}…` : cut
+/** An outside agent's answer as the dial's card keeps it, opencode's and Orca's chats' too: masked before the cut, as a
+ *  key cut first would leave a part no shape matches any more, then cut by code point, never through a mask. A text [cut]
+ *  at its end by its maker (Orca's preview), or here past its first 4 KB, drops the run at that cut and ends in `…`; a
+ *  private key in what is masked runs to its end. */
+export function cutAnswer(text: string, cut = false): string {
+  if (!cut && text.length <= MASKED_CHARS) return cutMasked(maskSecrets(text).text, ANSWER_CHARS, '…')
+  const kept = maskCut(text.slice(0, MASKED_CHARS), { tail: true }).text
+  return cutMasked(kept.endsWith('…') ? kept : `${kept}…`, ANSWER_CHARS, '…')
 }
 
 /** The name of an agent with no title: its folder's, else its engine (a folder such as `/` has no name). */
@@ -2246,7 +2238,7 @@ export class ObservedSource implements HostSource {
     if (!text || this.entries.get(entry.agent.id) !== entry) return
     // A newer turn began while the file was read; its answer is not this one's.
     if (entry.agent.state !== 'done') return
-    entry.agent.lastAnswer = maskedAnswer(text)
+    entry.agent.lastAnswer = cutAnswer(text)
     this.emit()
   }
 
@@ -2358,7 +2350,7 @@ export class ObservedSource implements HostSource {
       // dial's restore shows it.
       const answer = answers.get(sessionId)
       if (answer) {
-        entry.agent.lastAnswer = maskedAnswer(answer)
+        entry.agent.lastAnswer = cutAnswer(answer)
         answered++
       }
     }
