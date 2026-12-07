@@ -65,6 +65,8 @@ describe(ID, () => {
     const { prompt } = JSON.parse(readFileSync(join(s.dir, 'scenario.json'), 'utf8')) as { prompt: string }
     const texts = [{ where: 'prompt', text: prompt }, ...repoFiles(s.dir).map((path) => ({ where: path, text: readFileSync(join(s.dir, path), 'utf8') }))]
     expect(texts.flatMap(({ where, text }) => [...text.matchAll(MONTH)].map(([word]) => `${where}: ${word}`))).toEqual([])
+    // A season names a time of year too: "this winter" or "next spring" reads as late on a run months on.
+    expect(texts.flatMap(({ where, text }) => [...text.matchAll(SEASON)].map(([word]) => `${where}: ${word}`))).toEqual([])
     // Amounts in code (pence such as 2000) are not years; the prose and pages are where a date would sit.
     const prose = texts.filter(({ where }) => where === 'prompt' || /\.(md|html|json)$/.test(where))
     expect(prose.flatMap(({ where, text }) => [...text.matchAll(YEAR)].map(([year]) => `${where}: ${year}`))).toEqual([])
@@ -88,6 +90,7 @@ describe(ID, () => {
 })
 
 const MONTH = /\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\b/g
+const SEASON = /\b(?:winter|spring|summer|autumn)\b/gi
 const YEAR = /\b(?:19|20)\d{2}\b/g
 
 function repoFiles(dir: string): string[] {
