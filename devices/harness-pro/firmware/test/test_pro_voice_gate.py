@@ -565,8 +565,25 @@ static void discard_mid_begin(void) {
     sender_done();
     CHECK(!pro_voice_open() && REC.starts == 1 && wire_is("begin"));
 }
+// After a clip that went and was answered, the recorder still says its microphone opened: a begin still being assembled
+// reads as pending at each of its steps, and after it returns until the new clip's microphone opens.
+static void pending_now(void) { CHECK(pro_voice_start_pending()); }
+static void pending_mid_begin(void) {
+    for (int step = 2; step <= 4; step++) {
+        situation(); to_agent(0);
+        press(); mic_opens(); tap(POD_A_TALK, 0); sender_done();
+        pro_app_voice_result(PRO_VOICE_OK, "a1");
+        CHECK(REC.mic_tried);
+        STEP_AT = step; STEP_DO = pending_now;
+        pro_voice_begin("a1", NULL);
+        STEP_AT = 0;
+        CHECK(pro_voice_open() && pro_voice_start_pending());
+        mic_opens();
+        CHECK(!pro_voice_start_pending());
+    }
+}
 
-// ---- a Needs you card's Reply: the row's act "v" says a voice takes it (#4725) ---------------------------------------
+// ---- a Needs you card's Reply: the row's act "v" says a voice takes it (#4725)---------------------------------------
 // Needs on, and c1 for `agent` (Reply alone), whose page took the screen over Home by itself; its dead time over.
 static void card_for(const char *agent) {
     pro_app_needs_on(true, true);
@@ -771,7 +788,7 @@ int main(int argc, char **argv) {
         {"begin_is_atomic_to_the_tick", begin_is_atomic_to_the_tick},
         {"link_lost_mid_start_leaves_no_stream", link_lost_mid_start_leaves_no_stream},
         {"link_drop_mid_start_no_pill", link_drop_mid_start_no_pill},
-        {"discard_mid_begin", discard_mid_begin},
+        {"discard_mid_begin", discard_mid_begin}, {"pending_mid_begin", pending_mid_begin},
         {"reply_gate", reply_gate}, {"reply_survives_tick", reply_survives_tick}, {"reply_link_drop", reply_link_drop},
         {"reply_needs_off", reply_needs_off},
         {"reply_reached", reply_reached}, {"reply_unheard", reply_unheard}, {"reply_error", reply_error},
