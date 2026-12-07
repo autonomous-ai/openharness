@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Golden hashes of Harness Max M1's screens on the 1920 x 480 glass: unlinked (Not connected), empty (No agents yet with
-# the Orca row) and the Overview's two pages (page1, page2) of six agents.
+# Golden hashes of Harness Max's screens on the 1920 x 480 glass: unlinked (Not connected), empty (No agents yet with
+# the Orca row), the Overview's two pages (page1, page2) of six agents, an agent's page working with three steps
+# (page-working), done (page-done) and asking (page-needs, Answer its question first.), and Talk 7 s in, listening
+# (talk-listening) and after the send tap (talk-sending).
 #   test/golden.sh --record   writes the baseline, test/golden.txt
 #   test/golden.sh --check    compares a fresh render with it: exit 0 match, 1 differs, 2 no baseline
-# Builds test/max_render.c with the Max's feed and view, and the Pro's compositor, Pod model and pets, into
+# Builds test/max_render.c with the Max's feed, Talk and view, and the Pro's compositor, Pod model and pets, into
 # test/out/golden/. The fonts are always baked from the Pro's bundled Liberation Sans and the Max's committed Inter
 # faces, so the render is the same on every machine.
 set -euo pipefail
@@ -27,13 +29,13 @@ python3 "$pro/scripts/gen_fonts.py" --font "$pro/fonts/LiberationSans-Regular.tt
 python3 "$pro/scripts/gen_fonts.py" --max --out "$out/max_fonts.c"
 cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -DHT_WIDTH=1920 -DHT_HEIGHT=480 -DPRO_STRIP_LINES=12 \
    -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" -o "$out/max_render" "$here/max_render.c" \
-   "$fw/main/app/max_feed.c" "$fw/main/app/max_view.c" "$fw/main/app/max_app_icons.c" "$out/max_fonts.c" \
-   "$out/pro_fonts.c" "$pro/main/display/terminal.c" "$pro/main/display/pro_canvas.c" "$pro/main/pod/pod_draw.c" \
-   "$pro/main/pod/pod_pet.c" "$pro/main/pod/pets.c" "$pro/main/pod/pets_ask.c" "$pro/main/pod/pets_codex.c" \
-   "$pro/main/pod/engine_logos.c" "$pro/main/pod/pod_shared.c" "$pro/main/pod/pod_time.c" \
-   "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
+   "$fw/main/app/max_feed.c" "$fw/main/app/max_talk.c" "$fw/main/app/max_view.c" "$fw/main/app/max_app_icons.c" \
+   "$out/max_fonts.c" "$out/pro_fonts.c" "$pro/main/display/terminal.c" "$pro/main/display/pro_canvas.c" \
+   "$pro/main/pod/pod_draw.c" "$pro/main/pod/pod_pet.c" "$pro/main/pod/pets.c" "$pro/main/pod/pets_ask.c" \
+   "$pro/main/pod/pets_codex.c" "$pro/main/pod/engine_logos.c" "$pro/main/pod/pod_shared.c" \
+   "$pro/main/pod/pod_time.c" "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
 
-for s in unlinked empty page1 page2; do
+for s in unlinked empty page1 page2 page-working page-done page-needs talk-listening talk-sending; do
     "$out/max_render" "$s" "$out/$s.ppm" >/dev/null
     echo "$(shasum -a 256 < "$out/$s.ppm" | cut -d' ' -f1)  $s"
 done | LC_ALL=C sort > "$out/now.txt"

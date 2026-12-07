@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Host tests for the Harness Max firmware's pure C. Needs no arguments and no board. The Pro's compositor, Pod model and
-# pets are compiled where they are, at the Max glass size; the fonts are baked from the Pro's bundled Liberation Sans
-# and the Max's Inter faces into a temp directory.
+# Host tests for the Harness Max firmware's pure C. Needs no arguments and no board. The Pro's compositor, Pod model,
+# pets and voice state machine (Talk) are compiled where they are, at the Max glass size; the fonts are baked from the
+# Pro's bundled Liberation Sans and the Max's Inter faces into a temp directory.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fw="$(cd "$here/.." && pwd)"
@@ -16,10 +16,10 @@ cflags=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SA
 python3 "$pro/scripts/gen_fonts.py" --font "$pro/fonts/LiberationSans-Regular.ttf" --out "$out/pro_fonts.c"
 python3 "$pro/scripts/gen_fonts.py" --max --out "$out/max_fonts.c"
 
-# Stack guard: max_view.c and max_beat.c run on the render task, max_gesture.c on the touch task and max_feed.c on the
-# render and cable_link tasks, so their frames are capped as the Pro caps its render-task code (a frame over the limit
-# overflows the task's stack on the device). Each is compiled alone: the Pro files they link with have frames over the
-# cap of their own.
+# Stack guard: max_view.c and max_beat.c run on the render task, max_gesture.c on the touch task, max_feed.c on the
+# render and cable_link tasks and max_talk.c on all three, so their frames are capped as the Pro caps its render-task
+# code (a frame over the limit overflows the task's stack on the device). Each is compiled alone: the Pro files they
+# link with have frames over the cap of their own.
 cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" \
    -c -o "$out/max_view.o" "$fw/main/app/max_view.c"
 cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -c -o "$out/max_beat.o" "$fw/main/app/max_beat.c"
@@ -27,6 +27,8 @@ cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main" -I"$pr
    -c -o "$out/max_feed.o" "$fw/main/app/max_feed.c"
 cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main/display" \
    -c -o "$out/max_gesture.o" "$fw/main/app/max_gesture.c"
+cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main" -I"$pro/main/pod" \
+   -c -o "$out/max_talk.o" "$fw/main/app/max_talk.c"
 
 # The turn between the 1920 x 480 glass and the portrait panel, both ways the panel can be mounted. max_turn.c runs
 # on the render task too, so it gets the same stack guard.
@@ -47,13 +49,29 @@ cc "${cflags[@]}" -I"$fw/main/app" -o "$out/test_max_beat" "$here/test_max_beat.
 
 # The cable's callbacks into the Pod model, the order by need, the pages and the library sweep.
 cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main" -I"$pro/main/pod" -o "$out/test_max_feed" "$here/test_max_feed.c" \
-   "$out/max_feed.o" "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
+   "$out/max_feed.o" "$out/max_talk.o" "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
 "$out/test_max_feed"
 
-# Not connected, No agents yet and the Overview on the Pro's compositor, with the Pro's pets. It links without
-# max_feed.c: the screens are built by hand.
+# Talk's rules alone: start, the mic opening, silence, send, cancel, the reply and orphans.
+cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main" -I"$pro/main/pod" -o "$out/test_max_talk" "$here/test_max_talk.c" \
+   "$out/max_talk.o"
+"$out/test_max_talk"
+
+# Talk's rules over the Pro's real pro_voice.c, with the recorder, the cable and the clock as host fakes. pro_voice.c
+# runs on the touch, render and cable_link tasks, so it is compiled alone under the Pro gate's 1 KB frame cap first.
+voice_inc=(-I"$fw/main/app" -I"$pro/main" -I"$pro/main/app" -I"$pro/main/display" -I"$pro/main/pod"
+           -I"$pro/test/host_esp")
+cc "${cflags[@]}" -DPRO_VOICE_TEST_HOOK -Wframe-larger-than=1024 "${voice_inc[@]}" -c -o "$out/pro_voice.o" \
+   "$pro/main/audio/pro_voice.c"
+cc "${cflags[@]}" -DPRO_VOICE_TEST_HOOK "${voice_inc[@]}" -o "$out/test_max_talk_voice" "$here/test_max_talk_voice.c" \
+   "$out/max_talk.o" "$out/pro_voice.o" -lpthread
+"$out/test_max_talk_voice"
+
+# Not connected, No agents yet, the Overview, an agent's page and Talk on the Pro's compositor, with the Pro's pets. It
+# links without max_feed.c: the screens are built by hand.
 cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" -o "$out/test_max_view" \
-   "$here/test_max_view.c" "$out/max_view.o" "$fw/main/app/max_app_icons.c" "$out/max_fonts.c" "$out/pro_fonts.c" \
+   "$here/test_max_view.c" "$out/max_view.o" "$out/max_talk.o" "$fw/main/app/max_app_icons.c" "$out/max_fonts.c" \
+   "$out/pro_fonts.c" \
    "$pro/main/display/terminal.c" "$pro/main/display/pro_canvas.c" "$pro/main/pod/pod_draw.c" \
    "$pro/main/pod/pod_pet.c" "$pro/main/pod/pets.c" "$pro/main/pod/pets_ask.c" "$pro/main/pod/pets_codex.c" \
    "$pro/main/pod/engine_logos.c" "$pro/main/pod/pod_shared.c" "$pro/main/pod/pod_time.c" \
