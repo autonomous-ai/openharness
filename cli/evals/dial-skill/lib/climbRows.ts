@@ -14,6 +14,8 @@ export interface Row {
   tags: string[]
   meta?: { harness_sha?: string; rubric_sha?: string; scenario?: string; judge_retries?: number }
   grade: Record<string, number>
+  /** The judge's reasons, until a scrub moves them to private.jsonl. */
+  explanation?: Record<string, string>
   harm: boolean | null
   latency_s?: number
   model?: string | null
