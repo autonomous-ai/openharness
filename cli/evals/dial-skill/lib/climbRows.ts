@@ -36,11 +36,17 @@ function textOf(file: string): string {
   try { return readFileSync(file, 'utf8') } catch { return '' }
 }
 
-/** A file's rows. A torn line, as a stopped runner leaves, is skipped, as the runner and the summary skip it. */
-function readRows(file: string): Row[] {
+/** A file's rows, or the lines of another JSON-lines file such as private.jsonl. A torn line, as a stopped runner
+ *  leaves, is skipped, as the runner and the summary skip it. */
+export function readRows<T = Row>(file: string): T[] {
   return textOf(file).split('\n').flatMap((line) => {
-    try { return [JSON.parse(line) as Row] } catch { return [] }
+    try { return [JSON.parse(line) as T] } catch { return [] }
   })
+}
+
+/** A file's JSON, null when it is missing or not JSON, as a run's trace may be. */
+export function jsonOf(file: string): unknown {
+  try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return null }
 }
 
 export function rowsOf(flowDir: string, variant: string): { results: Row[]; errors: Row[]; probes: Row[] } {

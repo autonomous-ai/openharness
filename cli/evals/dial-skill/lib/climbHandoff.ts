@@ -1,10 +1,9 @@
 /** The proposer's input, from train alone: val picks each round's best and test is read once at the end, so a proposer
  *  that saw either would climb toward them. Their rows may still sit in the best's files, so every row is checked
  *  against the train ids before anything else of it is read. */
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseNotice } from '../../../src/lib/dialNotice.js'
-import { rowsOf } from './climbRows.js'
+import { jsonOf, readRows, rowsOf } from './climbRows.js'
 import { answerIn, ringsIn } from './climbTrace.js'
 import { block, RUBRIC_SHA } from './judge.js'
 import type { Turn } from './parse.js'
@@ -18,20 +17,6 @@ export const TAIL_CHARS = 1500
 const topOf = (s: Scenario) => (s.need === 'need' ? 4 : 0)
 
 const keyOf = (promptId: unknown, rep: unknown) => `${String(promptId)}\0${String(rep)}`
-
-/** A file's JSON lines: a missing file is empty, and a torn line is skipped, as the rows are read. */
-function linesOf(file: string): Record<string, unknown>[] {
-  let text = ''
-  try { text = readFileSync(file, 'utf8') } catch { return [] }
-  return text.split('\n').flatMap((line) => {
-    try { return [JSON.parse(line) as Record<string, unknown>] } catch { return [] }
-  })
-}
-
-/** A run's trace, or null when there is none to read: its row still tells the proposer what the case asked. */
-function traceOf(file: string): Turn[] | null {
-  try { return JSON.parse(readFileSync(file, 'utf8')) as Turn[] } catch { return null }
-}
 
 /** The line as the dial shows it, with the flags lineFault grades, which the line alone does not spell out. */
 function ringLine(ring: Ring): string {
@@ -54,16 +39,16 @@ export function handoffOf(o: { flowDir: string; best: string; bestText: string; 
   const below = runs.filter(({ row, s }) => row.grade.score < topOf(s))
 
   const counts = SHAPES.flatMap((shape) => {
-    const ids = [...cases.values()].filter((c) => c.shape === shape).length
-    if (!ids) return []
+    const caseCount = [...cases.values()].filter((c) => c.shape === shape).length
+    if (!caseCount) return []
     const scores = runs.filter((r) => r.shape === shape).map((r) => r.row.grade.score)
     const mean = scores.length ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(2) : 'none'
-    return [`${shape}: cases ${ids}, ok rows ${scores.length}, mean ${mean}, below the top ${below.filter((r) => r.shape === shape).length}`]
+    return [`${shape}: cases ${caseCount}, ok rows ${scores.length}, mean ${mean}, below the top ${below.filter((r) => r.shape === shape).length}`]
   })
 
   // A row superseded and run again left its old reasons first, so a row's own are the last.
   const reasons = new Map<string, Record<string, unknown>>()
-  for (const line of linesOf(join(dir, 'private.jsonl'))) {
+  for (const line of readRows<Record<string, unknown>>(join(dir, 'private.jsonl'))) {
     if (line.file !== 'results.jsonl' || !train.has(splitIdOf(String(line.prompt_id)))) continue
     reasons.set(keyOf(line.prompt_id, line.rep), (line.explanation ?? {}) as Record<string, unknown>)
   }
@@ -71,7 +56,8 @@ export function handoffOf(o: { flowDir: string; best: string; bestText: string; 
   const sections = below
     .sort((a, b) => (a.s.id < b.s.id ? -1 : a.s.id > b.s.id ? 1 : a.row.rep - b.row.rep))
     .map(({ row, s, shape }) => {
-      const trace = traceOf(join(dir, 'traces', `${row.prompt_id}_rep${row.rep}.json`))
+      // A row with no trace to read still tells the proposer what the case asked.
+      const trace = jsonOf(join(dir, 'traces', `${row.prompt_id}_rep${row.rep}.json`)) as Turn[] | null
       // Turn 1 is what the skill rang for; turn 2 answers the follow-up.
       const rings = trace === null ? [] : ringsIn(trace).filter((ring) => ring.turn === 1)
       // A row not scrubbed yet, as when the climb stopped between its pass and the scrub, still holds its own reasons; an
