@@ -5073,7 +5073,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     host().swipeEnded(CODEX, 'rest')
     await swiped('failed')
     expect(orcaRuns).toEqual([switched])
-    expect(said()).toEqual(['[device] swipe · failed'])
+    expect(said()).toEqual(['[device] orca switch · failed', '[device] swipe · failed'])
     expect(seen.cable.calls).toHaveLength(sent)
   })
 
@@ -6720,7 +6720,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     host().swipeEnded(CODEX, 'rest')
     await swiped('failed')
     host().swipeEnded(CODEX, 'superseded')
-    expect(said()).toEqual(['[device] swipe · ok', '[device] swipe · failed', '[device] swipe · superseded'])
+    expect(said()).toEqual(['[device] swipe · ok', '[device] orca switch · failed', '[device] swipe · failed', '[device] swipe · superseded'])
     expect(logs.filter((line) => [HANDLE, 'orca-1', 'cx-1', CODEX].some((secret) => line.includes(secret)))).toEqual([])
   })
 
