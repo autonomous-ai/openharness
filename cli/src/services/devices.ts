@@ -2149,15 +2149,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
 
   // ── an agent's notice ──────────────────────────────────────────────────────────────────────────────
   //
-  // `harness device notify`: the agent's own one line for the person, a card every dial pins until that agent closes it,
-  // leaves or starts a new conversation in its pane, a newer card takes its place, or the card is 24 hours old. A Voice on
-  // it that reached takes it. A proceeding or plain one also goes at the person's next prompt to it, typed or any other
-  // words of the dial that reached it, or a Harness agent's next turn (`prompted`), and a Harness agent's each go with the
-  // last dial (cable/notices.ts). A tap that opens it in its app keeps
-  // it, so the dial's face of that agent still asks; a tap on a caller no list holds opens nothing and ends it. It takes its
-  // own path to the dials, never `tell` or `showWaits`: it is the agent asking for the person, so it rings with a window
-  // open on its tab too, which holds an outside agent's turns (heldOnTab), and `showWaits` closes any question `shown` does
-  // not hold (docs/plans/2026-11-16-dial-agent-notify-design.md, "Which agents it covers").
+  // `harness device notify`: the agent's own one line for the person, a card every dial pins until that agent closes it
+  // or starts a new conversation in its pane, a newer card takes its place, or the card is 24 hours old. A Voice on it
+  // that reached takes it. A proceeding or plain one also goes at the person's next prompt to it, typed or any other words
+  // of the dial that reached it, or a Harness agent's next turn (`prompted`), and as its agent leaves; a waiting one leaves
+  // the dial then, kept for the same session to come back to (Ken, 2026-12-07; cable/notices.ts). A tap that opens it in
+  // its app keeps it, so the dial's face of that agent still asks; a tap on a caller no list holds opens nothing and ends
+  // it. It takes its own path to the dials, never `tell` or `showWaits`: it is the agent asking for the person, so it rings
+  // with a window open on its tab too, which holds an outside agent's turns (heldOnTab), and `showWaits` closes any
+  // question `shown` does not hold (docs/plans/2026-11-16-dial-agent-notify-design.md, "Which agents it covers").
   /** Whose notice it is, read from what the devices hold, with no wait: the listener gives a connection 2 s. */
   const noticeCaller = ({ engine, sessionId, folder }: NoticeAsk): NoticeCaller => {
     const who = { name: folder ?? 'An agent', machine: core.machine.name() }
@@ -2173,11 +2173,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** The agent a session's notice and nudge are kept under, so its marks are cleared under the same id: a Harness agent or
    *  another source's row may hold the session under an id of its own. */
   const callerOf = (engine: NudgeAsk['engine'], sessionId: string): string => noticeCaller({ text: '', engine, sessionId }).agentId
-  /** A card's wait on the person: a waiting card's own, as up to five stay open at once. The other card keeps its
-   *  agent's key: a newer one replaces it (rule 2), and the count reads one wait for it, which a proceeding card answers
-   *  and a plain one keeps. */
+  /** A card's wait on the person: a waiting card's own, as up to five stay open at once, by its id alone, as its agent's
+   *  leaving keeps it and its wait, and the same session may take it up again under another agent's id (Ken, 2026-12-07).
+   *  The other card keeps its agent's key: a newer one replaces it (rule 2), and the count reads one wait for it, which a
+   *  proceeding card answers and a plain one keeps. */
   const noticeWait = (agentId: string, card: { id: string; kind: NoticeKind }): string =>
-    card.kind === 'waiting' ? `notice:${agentId}:${card.id}` : `notice:${agentId}`
+    card.kind === 'waiting' ? `notice:${card.id}` : `notice:${agentId}`
   /** Whether that agent is in Clarify's turn. By its id in the observed source, which is its caller's only while no Harness
    *  pane holds the session: one there rings. */
   const clarifying = (agentId: string): boolean => observed?.clarifyTurn(agentId) === true
@@ -2308,9 +2309,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     send: (agentId, text, what) => cableHost.sendTurn(agentId, text, what),
     clock: Date.now,
   })
-  /** That agent left: its cards go, and with them their waits on the person, with no answer (closed). Only its leaving,
-   *  never a turn's start, which cannot tell whether the person answered (2026-11-27: another agent's message started the
-   *  turn, and the card went unseen). The devices stopping empties the lists, and is no agent's leaving. */
+  /** That agent left: its plain or proceeding card goes, and with it its wait on the person, with no answer (closed). Its
+   *  waiting cards leave the dial and keep their waits, for its leaving answers none of its asks (Ken, 2026-12-07). Only
+   *  its leaving, never a turn's start, which cannot tell whether the person answered (2026-11-27: another agent's message
+   *  started the turn, and the card went unseen). The devices stopping empties the lists, and is no agent's leaving. */
   const endNotice = (agentId: string): void => {
     if (!stopped) part.call('notices', () => notices.ended(agentId))
   }
@@ -4037,7 +4039,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         const hooked = observedAgentId(event.engine, event.sessionId)
         if (!observed) {
           // Its agent is gone (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md, rule 5). With the source off
-          // no list holds this session: its card is kept under the session's id, and nothing else would end it.
+          // no list holds this session: its card is kept under the session's id, and nothing else would end its plain card.
+          // Its waiting cards wait for that session's own next notice, list or close (Ken, 2026-12-07).
           if (event.event === 'session-end') endNotice(hooked)
           return
         }

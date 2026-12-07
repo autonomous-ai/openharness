@@ -393,9 +393,10 @@ describe('a Voice that answers a card', () => {
       expect(cards()).toEqual([next])
     })
 
+    // A plain card: its agent's leaving keeps a waiting one (Ken, 2026-12-07).
     it('while they were on their way: it has its own end, and no second one', async () => {
       const { sends, ring, pin, notices, ends, answer } = rig()
-      const id = ring()
+      const id = ring('a', 'Merge it?')
       const voice = sends.voice(pin(id), 'Yes')
       notices.ended('a')
       answer({ ok: true })

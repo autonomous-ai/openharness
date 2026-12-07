@@ -158,7 +158,8 @@ interface Pending {
   /** Covered by a newer card of its agent, or come back as that one went: a drawer row whose question is held, never
    *  asked again, as it rang as it came. */
   silent?: true
-  /** Restored, and no row until its agent is listed: a card no list holds (`who`) never waits. */
+  /** Restored, or its agent left (Ken, 2026-12-07): on no dial until its agent is listed again. A restored card no list
+   *  holds (`who`) never waits. */
   unfound?: true
   /** Asked once, so it rang: sent again (another question of its agent closed, a dial attached), it is held, as the
    *  person was rung for it and may have answered it already. */
@@ -331,15 +332,15 @@ export class Notices {
    *  no list holds has no face on the dial to ask on, and with no session its next turn is never heard: the card goes, and
    *  the next comes up. Any other's tap keeps it. By its id, as callers with no session in one folder share an agent. */
   tapped(agentId: string, id?: string): void {
-    const card = id === undefined ? this.faces().get(agentId)?.card : this.cards.get(id)
+    const card = id === undefined ? this.faces().get(agentId)?.card : this.found(id)
     if (card?.who && card.agentId === agentId) this.drop([card], 'tapped')
   }
 
   /** A press that answers that card begins: a waiting or plain card of that agent, listed, that names the session it rang
    *  from, with no answer on its way, whose send tells whether the words reached it (P6). */
   pin(id: string, agentId: string): PinAnswer {
-    const card = this.cards.get(id)
-    if (!card || card.unfound || card.agentId !== agentId || card.kind === 'proceeding' || !this.heardHere(card)) {
+    const card = this.found(id)
+    if (!card || card.agentId !== agentId || card.kind === 'proceeding' || !this.heardHere(card)) {
       return { ok: false, why: 'gone' }
     }
     const { engine, session, line, full, at } = needCard(card)
@@ -370,9 +371,19 @@ export class Notices {
     return this.dropOne(id, 'clarified')
   }
 
-  /** Its agent left: its cards go. Nothing for an agent with none. */
+  /** Its agent left, by an exit or a crash, which answers none of its asks (Ken, 2026-12-07): its plain or proceeding card
+   *  goes, and its waiting cards leave the dial and wait for it as a restored card does (look), so that the same session
+   *  back, resumed or reopened, finds them, held, as they rang as they came. One it never finds goes at its 24 hours.
+   *  Nothing for an agent with none. */
   ended(agentId: string): void {
-    this.drop(this.of(agentId), 'gone')
+    const mine = this.of(agentId)
+    if (mine.length === 0) return
+    this.change(() => {
+      for (const card of mine) {
+        if (card.kind === 'waiting') card.unfound = true
+        else this.remove(card, 'gone')
+      }
+    })
   }
 
   /** Another question of that agent closed, which took the card's place on the dial or held it back: the card shown is
@@ -392,13 +403,14 @@ export class Notices {
     for (const agentId of this.faces().keys()) this.send(agentId)
   }
 
-  /** One kind of list as it is now: the core's Harness agents (`harness`), or the outside sources'. Each restored card of
-   *  that kind still waiting looks for its agent there: by its id; else by its session, for an agent that names one; else
-   *  by a pane, for one that names none, so a card never moves to another session in the same pane. Found, in a turn
-   *  or not, it is that agent's, under the agent's id, among its other cards and under the same caps: a turn is no
-   *  answer (2026-11-27). Its rows are shown by one drawer replace however many were found. A card found is not looked
-   *  for again. Among the core's agents, each card whose pane has a new conversation ends (newConversation), a restored
-   *  one before it shows. With none waiting, and no Harness card that names a session, the list is not read. */
+  /** One kind of list as it is now: the core's Harness agents (`harness`), or the outside sources'. Each card of that kind
+   *  still waiting for its agent, restored or of one that left, looks for it there: by its id; else by its session, for an
+   *  agent that names one; else by a pane, for one that names none, so a card never moves to another session in the same
+   *  pane. Found, in a turn or not, it is that agent's, under the agent's id, among its other cards and under the same
+   *  caps: a turn is no answer (2026-11-27). Its rows are shown by one drawer replace however many were found. A card
+   *  found is not looked for again. Among the core's agents, each card whose pane has a new conversation ends
+   *  (newConversation), a waiting one before it shows. With none waiting, and no Harness card that names a session, the
+   *  list is not read. */
   look(harness: boolean, listed: () => readonly ListedAgent[]): void {
     const cards = [...this.cards.values()].filter(({ host }) => (host === 'harness') === harness)
     const named = harness ? cards.filter(namesSession) : []
@@ -429,7 +441,7 @@ export class Notices {
     const faces = this.faces()
     return [...this.cards.values()].reverse().flatMap((card) => {
       const face = faces.get(card.agentId)
-      return face?.card === card && !card.unfound && !this.deps.held(card.agentId)
+      return face?.card === card && !this.deps.held(card.agentId)
         ? [{ agentId: card.agentId, machineId, question: true, text: placed(card.line, face.m) }]
         : []
     })
@@ -441,9 +453,9 @@ export class Notices {
     return [...this.cards.values()].filter((card) => !card.unfound && !this.deps.held(card.agentId)).map(needCard)
   }
 
-  /** The card of that id, a row or not. */
+  /** The card of that id, a row or not, while it is on the dials. */
   card(id: string): NeedCard | undefined {
-    const card = this.cards.get(id)
+    const card = this.found(id)
     return card && needCard(card)
   }
 
@@ -452,7 +464,7 @@ export class Notices {
     return { ...this.went }
   }
 
-  /** Whether that agent has a card still pending, asked or held back. */
+  /** Whether that agent has a card still pending, asked, held back or kept since it left. */
   pending(agentId: string): boolean {
     return [...this.cards.values()].some((card) => card.agentId === agentId)
   }
@@ -470,11 +482,17 @@ export class Notices {
     return this.faces().get(agentId)?.card.who
   }
 
-  /** A caller's cards, oldest first: its own, and its restored ones still waiting under the id a listing source gave it
-   *  before the restart, found by its keys as a look would find them (a list, a done or a notify may come first). */
+  /** A caller's cards, oldest first: its own, and those still waiting for it under another id, restored or of an agent
+   *  that left, found as a look would find them (a list, a done or a notify may come first): by its first key, its
+   *  session's, or its pane's for one that names none (noticeKeys), so that another session in the same pane takes none. */
   private mine({ agentId, keys }: Mine): Pending[] {
-    return [...this.cards.values()].filter((card) => card.agentId === agentId
-      || (card.unfound && card.keys.some((key) => keys.includes(key))))
+    return [...this.cards.values()].filter((card) => card.agentId === agentId || (card.unfound && card.keys.includes(keys[0])))
+  }
+
+  /** The card of that id while it is on the dials: one waiting for its agent is not, and nothing answers or taps it. */
+  private found(id: string): Pending | undefined {
+    const card = this.cards.get(id)
+    return card?.unfound ? undefined : card
   }
 
   /** That agent's cards, oldest first. */
@@ -499,10 +517,13 @@ export class Notices {
     return card.host !== 'harness'
   }
 
-  /** What each agent shows: its newest card, the last of its cards in their order. */
+  /** What each agent shows: its newest card, the last of its cards in their order. A card waiting for its agent is on no
+   *  dial. */
   private faces(): Map<string, Face> {
     const faces = new Map<string, Face>()
-    for (const card of this.cards.values()) faces.set(card.agentId, { card, m: (faces.get(card.agentId)?.m ?? 0) + 1 })
+    for (const card of this.cards.values()) {
+      if (!card.unfound) faces.set(card.agentId, { card, m: (faces.get(card.agentId)?.m ?? 0) + 1 })
+    }
     return faces
   }
 
@@ -513,8 +534,8 @@ export class Notices {
     for (const card of mine.filter(({ kind }) => kind !== 'waiting').slice(0, -1)) this.remove(card, 'replaced')
   }
 
-  /** Those cards go, and what their agents show is settled; nothing at all for none, as an agent's leaving or a close by
-   *  an id no card has names none. */
+  /** Those cards go, and what their agents show is settled; nothing at all for none, as a close by an id no card has
+   *  names none. */
   private drop(cards: readonly Pending[], end: NoticeEnd): void {
     if (cards.length > 0) this.change(() => { for (const card of cards) this.remove(card, end) })
   }
@@ -551,8 +572,7 @@ export class Notices {
 
   /** A change to the cards, then each agent's card shown settled, and one drawer replace for every one held by it. */
   private change(run: () => void): void {
-    // A card still waiting for its agent was on no dial.
-    const before = new Map([...this.faces()].map(([agentId, face]) => [agentId, face.card.unfound ? undefined : face]))
+    const before = this.faces()
     run()
     const after = this.faces()
     const held = [...new Set([...before.keys(), ...after.keys()])]
@@ -592,7 +612,7 @@ export class Notices {
 
   /** That agent's cards after a change: one shown before that a newer card took the dial from closes, still pending;
    *  every card not shown is silent; the card shown is sent when it is new there, or held again when its place changed.
-   *  Whether its drawer row changed with no question frame to carry it: one held, or its last card gone. */
+   *  Whether its drawer row changed with no question frame to carry it: one held, or its last card gone or off the dial. */
   private settle(agentId: string, was: Face | undefined, now: Face | undefined): boolean {
     if (was && was.card !== now?.card && was.card.agentId === agentId && this.cards.get(cardId(was.card.id)) === was.card) {
       this.deps.close(agentId, was.card.id)
@@ -613,7 +633,7 @@ export class Notices {
    *  second ring. Nothing for one waiting for its agent or covered by another question of it. Whether one was held. */
   private send(agentId: string, placeChanged = false): boolean {
     const face = this.faces().get(agentId)
-    if (!face || face.card.unfound || this.deps.held(agentId)) return false
+    if (!face || this.deps.held(agentId)) return false
     const { card, m } = face
     const questions = noticeQuestions(placed(card.line, m), card.host)
     if (placeChanged || card.asked || card.restored || card.silent) {

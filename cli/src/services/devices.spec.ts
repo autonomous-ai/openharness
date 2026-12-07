@@ -22712,7 +22712,8 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect(await waits(port)).toEqual({})
     })
 
-    it('its agent\'s close past 10 minutes, and its agent leaving, answer none', async () => {
+    // Its agent's leaving keeps its card and wait (Ken, 2026-12-07): the card a day old answers none.
+    it('its agent\'s close past 10 minutes, and its card a day after its agent left, answer none', async () => {
       vi.useFakeTimers()
       const { port, listener } = withNotices()
       port.observed(hook('session-start'))
@@ -22722,6 +22723,8 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       await vi.advanceTimersByTimeAsync(600_000)
       done(listener, 'sess-1', listed(listener, 'sess-1')[0])
       port.card({ type: 'agent_deleted', payload: { agentId: 'h1' } })
+      vi.setSystemTime(Date.now() + 86_400_000)
+      expect(listed(listener, 's-h1')).toEqual([])
       expect(await waits(port)).toEqual({ dial_wait_elsewhere_over_10m: 1, dial_wait_none: 1 })
     })
 
@@ -23037,6 +23040,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         })
       })
 
+      // Its outside row's leaving keeps the card (Ken, 2026-12-07), which a day on ends as the kind it was shown as.
       it('an outside agent\'s session bound to a Harness agent while its card is open: the card goes as it was shown', async () => {
         const listener = fakeListener()
         const rows: RegisteredSession[] = []
@@ -23050,6 +23054,8 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         port.observed(hook('turn-stop'))
         await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
         port.card({ type: 'commander_event', agentId: 'h9', payload: { kind: 'turn_started' } })
+        vi.setSystemTime(Date.now() + DAY)
+        expect(listener.noticeList({ engine: 'claude', sessionId: 'sess-1' })).toEqual({ cards: [] })
         expect(await waiting(port)).toEqual({ claude_shown: 1, claude_none: 1, claude_installation_days: 1 })
       })
 
