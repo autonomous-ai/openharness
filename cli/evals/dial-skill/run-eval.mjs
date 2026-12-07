@@ -1258,8 +1258,9 @@ async function main() {
       }
     }
   const text = st.climb ? variantSkill ?? undefined : undefined;
-  // dial skill eval: in a climb flow, a candidate whose folder holds both hook files runs them, for its own Stop text.
-  const own = st.climb?.hooks && ['hooks.json', 'harness-answers.json'].every(name => lexists(join(vdir, name)));
+  // dial skill eval: in a climb flow, a candidate whose folder holds hook files runs them, for its own Stop text. One file
+  // alone is refused there: the climb's would run while the candidate's answers name another Stop text.
+  const own = st.climb?.hooks && ['hooks.json', 'harness-answers.json'].some(name => lexists(join(vdir, name)));
   const hooks = own ? candidateHooks(vdir, resolve(st.climb.hooks), st) : variantHooks(st.climb?.hooks ? resolve(st.climb.hooks) : vdir, st);
   const ctx = { ...args, state: st, ...hooks, codex, text }; // dial skill eval: read once, after the gate
   // dial skill eval: a climb's hooks folder holds both files, or every case of the climb would run without its hooks.
