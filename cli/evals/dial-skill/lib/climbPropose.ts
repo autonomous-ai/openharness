@@ -45,9 +45,10 @@ export interface Proposal { candidates: Candidate[]; model: string; usage: Usage
 /** Every error it throws after the call carries `model` and `usage`: the call was billed, and the round's cap and the
  *  day ledger count it all the same. */
 export async function propose(input: string, engine: 'claude' | 'codex', cfg: { claudeBin: string; env: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<Proposal> {
-  // `--tools ''` gives the proposer no tool at all: the handoff holds agents' answers, which must never act.
+  // The handoff holds agents' answers, which must never act, so the proposer has no tool at all: `--tools ''` takes the
+  // built-in ones away, and `--strict-mcp-config`, given no config, loads no MCP server.
   const args = ['-p', input, '--model', PROPOSER_MODEL, '--effort', PROPOSER_EFFORT, '--system-prompt', proposerSystem(engine), '--tools', '',
-    '--json-schema', SCHEMA, '--output-format', 'json', '--no-session-persistence', '--setting-sources', 'project']
+    '--strict-mcp-config', '--json-schema', SCHEMA, '--output-format', 'json', '--no-session-persistence', '--setting-sources', 'project']
   // An empty cwd, as the judge's, so no project's CLAUDE.md, settings or files reach the proposer.
   const cwd = mkdtempSync(join(tmpdir(), 'work-'))
   let out: { code: number | null; stdout: string; stderr: string }
