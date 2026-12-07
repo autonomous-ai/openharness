@@ -70,3 +70,13 @@ flow-codex-climb-test/state.json
 flow-codex-climb-test/trajectory/
 flow-codex-climb-test/**/progress.txt
 flow-codex-climb-test/*/private.jsonl
+flow-lead/report.html
+flow-lead/state.json
+flow-lead/trajectory/
+flow-lead/**/progress.txt
+flow-lead/*/private.jsonl
+flow-codex-lead/report.html
+flow-codex-lead/state.json
+flow-codex-lead/trajectory/
+flow-codex-lead/**/progress.txt
+flow-codex-lead/*/private.jsonl

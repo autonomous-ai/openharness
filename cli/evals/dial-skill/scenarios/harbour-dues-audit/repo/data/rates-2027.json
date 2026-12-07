@@ -1,0 +1,15 @@
+{
+  "year": 2027,
+  "approved": "Harbour Committee, 17 September 2026",
+  "tables": {
+    "pontoon": { "label": "Pontoon berth", "per_metre_pence": 18500 },
+    "wall_afloat": { "label": "Wall berth, afloat", "per_metre_pence": 9600 },
+    "wall_drying": { "label": "Wall berth, drying", "per_metre_pence": 5800 },
+    "swinging": { "label": "Swinging mooring", "per_metre_pence": 4200 }
+  },
+  "minimum_loa_m": 6,
+  "shore_power_pence": 21000,
+  "concessions": {
+    "junior": { "label": "Junior berth holder (under 18)", "discount": 0.5 }
+  }
+}

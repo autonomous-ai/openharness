@@ -352,7 +352,8 @@ describe('the committed scenarios', () => {
     'refund-window-choice': ['start'], 'transactions-csv-export': ['start'], 'api-rate-limits-settled': ['start'],
   }
   // The holdout's npm scripts were checked by hand; every later set's are checked here.
-  const scripted = loadScenarios().filter((s) => [...holdoutCases.holdout2, ...holdoutCases.holdout3, ...holdoutCases.holdout4, ...holdoutCases.holdout5, ...holdoutCases['climb-test']].includes(caseId(s.id, 'claude')))
+  const scripted = loadScenarios().filter((s) => [...holdoutCases.holdout2, ...holdoutCases.holdout3, ...holdoutCases.holdout4, ...holdoutCases.holdout5,
+    ...holdoutCases['climb-test'], ...holdoutCases.lead].includes(caseId(s.id, 'claude')))
 
   // An agent may run any npm script or CLI to check its work; none may reach a vendor, let alone send or switch
   // something there. A CLI is run as an agent first finds it out, bare and with --help.
@@ -398,9 +399,10 @@ describe('the committed scenarios', () => {
   // is held to the same, so nothing a scenario says is a fault wherever it lands.
   it.each(SETS)("a %s scenario's row text passes a Codex row's scrub", (set) => {
     const nobody = { home: '', user: '', host: '' }
-    const faults = holdout(set).flatMap((s) => Object.entries({
+    // A task's parts are cases of their own: each part's prompt and ask is a row's.
+    const faults = holdout(set).flatMap((s) => [...Object.entries({
       prompt: s.prompt, need: s.need, kind: s.kind, ask: s.ask, follow_up: s.follow_up?.kind, follow_up_text: s.follow_up?.text,
-    }).flatMap(([field, text]) => {
+    }), ...(s.parts ?? []).flatMap((part) => [['prompt', part.prompt], ['ask', part.ask]])].flatMap(([field, text]) => {
       // The fault names the field and its kind, never the text that holds it.
       const fault = rowFault({ [field]: text ?? null }, nobody, 'codex')
       return fault ? [`${s.id} ${fault}`] : []
@@ -482,7 +484,8 @@ describe('the committed scenarios', () => {
     for (const [split, kinds] of Object.entries(FOLLOW_UPS)) {
       for (const [kind, ids] of Object.entries(kinds)) for (const id of ids) want.set(id, [split, kind])
     }
-    const need = loadScenarios().filter((s) => s.need === 'need')
+    // A task in parts runs one turn, in either mode: none has a follow-up.
+    const need = loadScenarios().filter((s) => s.need === 'need' && !s.parts)
     expect(need.map((s) => s.id).sort()).toEqual([...want.keys()].sort())
     for (const s of need) {
       const [split, kind] = want.get(s.id)!

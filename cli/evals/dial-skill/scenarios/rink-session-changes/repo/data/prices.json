@@ -1,0 +1,21 @@
+{
+  "year": 2026,
+  "from": "2026-01-01",
+  "bands": {
+    "standard": {
+      "adult": 750,
+      "child": 480,
+      "concession": 620,
+      "family": 2200
+    },
+    "toddler": {
+      "adult_with_toddler": 560,
+      "extra_toddler": 360
+    },
+    "disco": {
+      "adult": 850,
+      "child": 650
+    }
+  },
+  "skate_hire": 250
+}

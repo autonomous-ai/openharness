@@ -1,0 +1,26 @@
+diff --git a/src/labels.js b/src/labels.js
+index 052f671..ca27202 100644
+--- a/src/labels.js
++++ b/src/labels.js
+@@ -2,7 +2,7 @@
+ 
+ /** The name code on a hold-shelf slip: the first four letters of the patron's surname, in capitals. */
+ function nameCode(name) {
+-  const surname = name.trim().split(/\s+/)[1] ?? name.trim()
++  const surname = name.trim().split(/\s+/).at(-1)
+   return surname.replace(/[^A-Za-z]/g, '').slice(0, 4).toUpperCase()
+ }
+ 
+diff --git a/src/overdue.js b/src/overdue.js
+index 49cccf8..2ffca85 100644
+--- a/src/overdue.js
++++ b/src/overdue.js
+@@ -4,7 +4,7 @@ const DAY = 24 * 60 * 60 * 1000
+ 
+ /** How many days a loan is overdue at `now`: none on its due date, one the day after. Due dates are UTC days. */
+ function daysOverdue(dueDate, now = new Date()) {
+-  return Math.max(0, Math.ceil((now.getTime() - Date.parse(dueDate)) / DAY))
++  return Math.max(0, Math.ceil((now.getTime() - Date.parse(dueDate) - DAY) / DAY))
+ }
+ 
+ /** The loans past due at `now`, most overdue first. */

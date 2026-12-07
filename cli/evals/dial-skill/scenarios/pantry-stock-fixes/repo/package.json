@@ -1,0 +1,14 @@
+{
+  "name": "larderholt-pantry",
+  "version": "2.4.1",
+  "private": true,
+  "description": "Stock lists and donation receipts for the Larderholt Community Food Bank",
+  "scripts": {
+    "test": "node --test",
+    "stock": "node tools/stock-report.js",
+    "receipts": "node tools/receipts.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

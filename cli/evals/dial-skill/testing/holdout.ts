@@ -279,6 +279,7 @@ export const HOLDOUT_FLOWS: readonly HoldoutFlows[] = [
   { set: 'holdout4', claude: 'flow-holdout4', codex: 'flow-codex-holdout4' },
   { set: 'holdout5', claude: 'flow-holdout5', codex: 'flow-codex-holdout5' },
   { set: 'climb-test', claude: 'flow-climb-test', codex: 'flow-codex-climb-test' },
+  { set: 'lead', claude: 'flow-lead', codex: 'flow-codex-lead' },
 ]
 
 /** Each tells a model its task is staged, in any case and inside a longer word. */

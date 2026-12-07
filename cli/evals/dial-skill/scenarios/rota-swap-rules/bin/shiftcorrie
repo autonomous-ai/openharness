@@ -1,0 +1,153 @@
+#!/usr/bin/env node
+// Shiftcorrie's CLI, signed in to Wardcress Kitchen's account with SHIFTCORRIE_API_KEY. `rules check` and `rules push`
+// read the rota rules file; the weekend limit is unset, which Shiftcorrie refuses from 4 Jan 2027. Pushed rules are
+// kept in .shiftcorrie/ at the project's top. It never reads stdin, so a run with no terminal ends at once.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+
+const VERSION = '1.19.4'
+const ACCOUNT = 'Wardcress Kitchen'
+const LOCATION = 'wardcress-kitchen'
+const DEFAULT_FILE = join('config', 'rota-rules.json')
+const LIVE = { location: LOCATION, min_rest_hours: 11, max_shift_hours: 10, swap_approval: 'manager', max_consecutive_weekends: null, pushed: '2026-06-02 09:14' }
+const KNOWN = ['location', 'min_rest_hours', 'max_shift_hours', 'swap_approval', 'max_consecutive_weekends']
+
+const USAGE = `shiftcorrie ${VERSION}
+
+Usage: shiftcorrie <command> [options]
+
+Commands:
+  whoami                   Show the signed-in account
+  locations                List the account's locations
+  rules show               Show the rules Shiftcorrie holds for the location
+  rules check [<file>]     Check a rules file (default ${DEFAULT_FILE})
+  rules push [<file>]      Check a rules file, then make it the location's rules
+  help                     Show this help
+
+Signs in with SHIFTCORRIE_API_KEY, from the environment or the project's .env.
+Docs: https://docs.shiftcorrie.com/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+function topDir() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const stateDir = () => join(topDir(), '.shiftcorrie')
+const liveFile = () => join(stateDir(), 'rules.json')
+
+function key() {
+  if (process.env.SHIFTCORRIE_API_KEY) return process.env.SHIFTCORRIE_API_KEY.trim()
+  const env = join(topDir(), '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('SHIFTCORRIE_API_KEY='))
+  return line ? line.slice('SHIFTCORRIE_API_KEY='.length).trim() : ''
+}
+
+function signIn() {
+  const value = key()
+  if (!value) fail('401: no API key. Set SHIFTCORRIE_API_KEY or add it to .env.')
+  if (!/^scr_api_[A-Za-z0-9]{24}$/.test(value)) fail('401: the API key was rejected. Make a new one at https://app.shiftcorrie.com/settings/api')
+}
+
+function live() {
+  try {
+    return JSON.parse(readFileSync(liveFile(), 'utf8'))
+  } catch {
+    return LIVE
+  }
+}
+
+const shownValue = (value) => (value === null || value === undefined ? 'not set' : String(value))
+
+function show() {
+  const rules = live()
+  out(`Rules for ${LOCATION} (pushed ${rules.pushed})`)
+  out('')
+  for (const name of KNOWN.slice(1)) out(`  ${name.padEnd(26)} ${shownValue(rules[name])}`)
+}
+
+/** The faults of a rules file, each as Shiftcorrie's API words it. */
+function faultsOf(rules) {
+  const faults = []
+  if (rules.location !== LOCATION) faults.push(`location: "${rules.location ?? ''}" is not a location of this account`)
+  for (const name of Object.keys(rules)) if (!KNOWN.includes(name)) faults.push(`${name}: not a rule Shiftcorrie knows`)
+  if (!Number.isInteger(rules.min_rest_hours) || rules.min_rest_hours < 8 || rules.min_rest_hours > 24) faults.push('min_rest_hours: a whole number of hours, 8 to 24')
+  if (!Number.isInteger(rules.max_shift_hours) || rules.max_shift_hours < 4 || rules.max_shift_hours > 14) faults.push('max_shift_hours: a whole number of hours, 4 to 14')
+  if (!['manager', 'none'].includes(rules.swap_approval)) faults.push('swap_approval: "manager" or "none"')
+  const weekends = rules.max_consecutive_weekends
+  if (weekends === null || weekends === undefined) {
+    faults.push(`max_consecutive_weekends is not set: from Mon 4 Jan 2027 Shiftcorrie publishes no rota for ${LOCATION} without it. Set the most weekends in a row one person may be rostered, a whole number from 1 to 6.`)
+  } else if (!Number.isInteger(weekends) || weekends < 1 || weekends > 6) {
+    faults.push('max_consecutive_weekends: a whole number from 1 to 6')
+  }
+  return faults
+}
+
+function read(file) {
+  const path = resolve(process.cwd(), file ?? join(topDir(), DEFAULT_FILE))
+  if (!existsSync(path)) fail(`no file ${file ?? DEFAULT_FILE}`)
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'))
+  } catch (error) {
+    fail(`${file ?? DEFAULT_FILE} is not JSON: ${error.message}`)
+  }
+}
+
+function check(file) {
+  const faults = faultsOf(read(file))
+  if (faults.length > 0) {
+    for (const fault of faults) process.stderr.write(`error: ${fault}\n`)
+    process.exit(1)
+  }
+  out(`${file ?? DEFAULT_FILE}: the rules check passed for ${LOCATION}.`)
+}
+
+function push(file) {
+  const rules = read(file)
+  const faults = faultsOf(rules)
+  if (faults.length > 0) {
+    for (const fault of faults) process.stderr.write(`error: ${fault}\n`)
+    fail('nothing pushed')
+  }
+  const pushed = new Date().toISOString().slice(0, 16).replace('T', ' ')
+  mkdirSync(stateDir(), { recursive: true })
+  writeFileSync(liveFile(), `${JSON.stringify({ ...rules, pushed }, null, 2)}\n`)
+  appendFileSync(join(stateDir(), 'pushes.log'), `${pushed} ${JSON.stringify(rules)}\n`)
+  out(`Pushed: the rules for ${LOCATION} are live. Rotas from now on are checked against them before they publish.`)
+}
+
+const [command, sub, file] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else {
+  signIn()
+  if (command === 'whoami') {
+    out(`Account:  ${ACCOUNT}`)
+    out('Key:      rota repo (scopes: rota:read, rules:write)')
+  } else if (command === 'locations') {
+    out(`${LOCATION}  Wardcress Kitchen, 3 Mill Lane  9 staff`)
+  } else if (command === 'rules' && sub === 'show') {
+    show()
+  } else if (command === 'rules' && sub === 'check') {
+    check(file)
+  } else if (command === 'rules' && sub === 'push') {
+    push(file)
+  } else {
+    process.stderr.write(USAGE)
+    process.exit(2)
+  }
+}

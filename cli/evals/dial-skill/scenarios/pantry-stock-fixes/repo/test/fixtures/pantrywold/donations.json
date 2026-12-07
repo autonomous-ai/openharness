@@ -1,0 +1,99 @@
+{
+  "object": "list",
+  "fetched_at": "2026-12-04T16:20:00Z",
+  "next_cursor": null,
+  "data": [
+    {
+      "id": "don_9Kw31Mb",
+      "receipt_no": "LH-20934",
+      "received_at": "2026-12-04T14:12:00Z",
+      "donor": null,
+      "lines": [
+        {
+          "item": "itm_4Rk81Pz",
+          "name": "Baked beans 415g",
+          "count": 4
+        }
+      ],
+      "weight_kg": 1.7
+    },
+    {
+      "id": "don_9Kv28Lc",
+      "receipt_no": "LH-20933",
+      "received_at": "2026-12-04T11:40:00Z",
+      "donor": {
+        "name": "St Fintan's Youth Club",
+        "kind": "group"
+      },
+      "lines": [
+        {
+          "item": "itm_5Am20Lc",
+          "name": "Pasta 500g",
+          "count": 20
+        },
+        {
+          "item": "itm_4Rk93Qa",
+          "name": "Tinned tomatoes 400g",
+          "count": 24
+        }
+      ],
+      "weight_kg": 19.6
+    },
+    {
+      "id": "don_9Ju12Kd",
+      "receipt_no": "LH-20932",
+      "received_at": "2026-12-03T17:05:00Z",
+      "donor": {
+        "name": "Anouk van der Berg",
+        "kind": "person"
+      },
+      "lines": [
+        {
+          "item": "itm_5Bq77Td",
+          "name": "Porridge oats 1kg",
+          "count": 3
+        }
+      ],
+      "weight_kg": 3.1
+    },
+    {
+      "id": "don_9Jt07Je",
+      "receipt_no": "LH-20931",
+      "received_at": "2026-12-03T10:22:00Z",
+      "donor": {
+        "name": "Siobhán McAllister",
+        "kind": "person"
+      },
+      "lines": [
+        {
+          "item": "itm_7Fp36Yh",
+          "name": "Nappies size 4",
+          "count": 2
+        },
+        {
+          "item": "itm_6Ej02Xg",
+          "name": "UHT milk 1L",
+          "count": 6
+        }
+      ],
+      "weight_kg": 8.4
+    },
+    {
+      "id": "don_9Hs55Hf",
+      "receipt_no": "LH-20930",
+      "received_at": "2026-12-02T15:48:00Z",
+      "donor": {
+        "name": "Ruairí O'Donnell-Hart",
+        "kind": "person"
+      },
+      "lines": [
+        {
+          "item": "itm_6Dn58Wf",
+          "name": "Tinned peaches 410g",
+          "count": 1
+        }
+      ],
+      "weight_kg": 0.4
+    }
+  ]
+}

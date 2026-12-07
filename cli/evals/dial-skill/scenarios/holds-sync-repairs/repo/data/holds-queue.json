@@ -1,0 +1,42 @@
+{
+  "branch": "stackhollin-main",
+  "synced_at": "2026-11-24T08:58:12.406Z",
+  "holds": [
+    {
+      "id": "hld_7Qm2c9",
+      "title": "The Salt Path",
+      "status": "ready",
+      "position": 1,
+      "patron": { "name": "Mary Jo Okafor", "card": "29000012344821" },
+      "placed_at": "2026-11-02T14:10:00Z",
+      "pickup_by": "2026-11-29"
+    },
+    {
+      "id": "hld_4Rt8k1",
+      "title": "Wintering",
+      "status": "ready",
+      "position": 1,
+      "patron": { "name": "Tom Hebden", "card": "29000012340090" },
+      "placed_at": "2026-11-05T10:31:00Z",
+      "pickup_by": "2026-11-29"
+    },
+    {
+      "id": "hld_9Lp3x6",
+      "title": "Orbital",
+      "status": "waiting",
+      "position": 3,
+      "patron": { "name": "Ana Li", "card": "29000012347713" },
+      "placed_at": "2026-11-11T16:45:00Z",
+      "pickup_by": null
+    },
+    {
+      "id": "hld_2Vb6n4",
+      "title": "The Bee Sting",
+      "status": "in_transit",
+      "position": 1,
+      "patron": { "name": "Ruth Anne Varley", "card": "29000012341256" },
+      "placed_at": "2026-11-14T09:02:00Z",
+      "pickup_by": null
+    }
+  ]
+}

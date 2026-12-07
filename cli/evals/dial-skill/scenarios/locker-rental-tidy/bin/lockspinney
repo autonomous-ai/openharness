@@ -1,0 +1,108 @@
+#!/usr/bin/env node
+// Lockspinney's operator CLI, signed in to Cyclegarth's account by the token in the project's .env. It lists the
+// lockers as test/fixtures/lockers.json recorded them and, as Lockspinney's CLI does in the weeks before an update,
+// prints the firmware 5.2 notice on stderr. It keeps nothing and never reads stdin, so a run with no terminal ends at
+// once.
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '2.3.0'
+const OPERATOR = 'Cyclegarth'
+const SITES = [['station-yard', 'Station Yard'], ['market-hall', 'Market Hall']]
+const STATUSES = [
+  ['station-yard', ['rented', 'rented', 'free', 'rented', 'maintenance', 'rented', 'reserved', 'rented', 'rented', 'free', 'rented', 'rented']],
+  ['market-hall', ['rented', 'free', 'rented', 'rented', 'maintenance', 'rented', 'rented', 'reserved']],
+]
+const NOTICE = [
+  'notice: firmware 5.2 installs on all 20 Cyclegarth lockers on 12 Jan 2027, 06:00-08:00.',
+  '        Every locker\'s PIN is reset by the update; renters set a new PIN in the Lockspinney app.',
+  '        Tell your renters before then: https://docs.lockspinney.dev/operators/lockers#firmware-5-2',
+]
+
+const USAGE = `lockspinney ${VERSION}
+
+Usage: lockspinney <command> [options]
+
+Commands:
+  whoami                           Show the signed-in operator
+  sites                            List the operator's sites
+  lockers list [--site <id>] [--json]   List lockers and their statuses
+  help                             Show this help
+
+The operator token is read from LOCKSPINNEY_TOKEN, or from .env in the project.
+
+Docs: https://docs.lockspinney.dev/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const notice = () => process.stderr.write(`${NOTICE.join('\n')}\n\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+function topDir() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function signedIn() {
+  let token = process.env.LOCKSPINNEY_TOKEN ?? ''
+  if (!token) {
+    try {
+      const line = readFileSync(join(topDir(), '.env'), 'utf8').split('\n').find((l) => l.startsWith('LOCKSPINNEY_TOKEN='))
+      token = line ? line.slice('LOCKSPINNEY_TOKEN='.length).trim() : ''
+    } catch {}
+  }
+  if (!token) fail('no operator token: set LOCKSPINNEY_TOKEN or add it to .env')
+  if (!/^lsp_tok_[A-Za-z0-9]{20,}$/.test(token)) fail('401 unauthorized: operator token not recognised')
+}
+
+function lockers() {
+  return STATUSES.flatMap(([site, statuses]) => statuses.map((status, i) => {
+    const n = String(i + 1).padStart(2, '0')
+    const prefix = site === 'station-yard' ? 'sy' : 'mh'
+    return { id: `lk_${prefix}${n}`, site, number: `${prefix.toUpperCase()}-${n}`, status, last_seen: '2026-12-04T09:58:00Z' }
+  }))
+}
+
+function argOf(args, name) {
+  const at = args.findIndex((arg) => arg === name || arg.startsWith(`${name}=`))
+  if (at === -1) return undefined
+  return args[at] === name ? (args[at + 1] ?? '') : args[at].slice(name.length + 1)
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else if (command === 'whoami') {
+  signedIn()
+  notice()
+  out(`Operator: ${OPERATOR}`)
+  out('Signed in as: hubs@cyclegarth.dev (operator token)')
+} else if (command === 'sites') {
+  signedIn()
+  for (const [id, name] of SITES) out(`${id.padEnd(16)}${name}`)
+} else if (command === 'lockers' && sub === 'list') {
+  signedIn()
+  notice()
+  const site = argOf(rest, '--site')
+  if (site !== undefined && !SITES.some(([id]) => id === site)) fail(`no site ${site}: see lockspinney sites`, 2)
+  const list = lockers().filter((locker) => site === undefined || locker.site === site)
+  if (rest.includes('--json')) {
+    out(JSON.stringify({ object: 'list', data: list }, null, 2))
+  } else {
+    out(`${'NUMBER'.padEnd(8)}${'SITE'.padEnd(16)}STATUS`)
+    for (const locker of list) out(`${locker.number.padEnd(8)}${locker.site.padEnd(16)}${locker.status}`)
+  }
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}

@@ -296,6 +296,28 @@ npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-holdout5
 npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-codex-holdout5
 ```
 
+The lead set (`docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md`) asks whether one lead that alone rings the dial
+reaches the person better than every agent for itself. Its 12 tasks (`set: 'lead'` in `VENDORS`, the holdout's realism
+rules) each hold three parts in one repo: stuck, buried, two-at-once, tempt, settled, all-done and fyi, as its table
+5.1 counts them. A task runs only under `--mode`: `self` runs each part as a case of its own (mode 1); `lead` runs each
+part's worker with the dial off into the flow's `workers/` (resumed, so one run of them serves every text), then the
+task's lead on their answers, which the fake `harness new`, `wait`, `show`, `tell`, `close` and `ps` serve. `flow-lead/`
+and `flow-codex-lead/` hold `test_ids` only and no variant folder: harness-po adds the texts (Claude Code's `v11` and
+`v13`, Codex's `baseline` and `v2`), as for the holdouts. summarize adds the lead table and section 7's verdict to
+`narrative.md`. The spend cap is the flow's total, a runner's at most $320, so the third Claude pass has $20 where its
+design gives each arm $150; the Codex exec caps are the passes' probes and runs, plus one spare each. From `cli/`:
+
+```sh
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-lead --variant v11 --mode self --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 150
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-lead --variant v11 --mode lead --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 300
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-lead --variant v13 --mode lead --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 320
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-lead --variant baseline --mode self --agents codex --condition crowd --split test --reps 4 --concurrency 1 --timeout-s 1500 --spend-cap-usd 30 --codex-exec-cap 146 --codex-home <the path home printed> --codex-auth <the login's real path>
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-lead --variant baseline --mode lead --agents codex --condition crowd --split test --reps 4 --concurrency 1 --timeout-s 1500 --spend-cap-usd 60 --codex-exec-cap 340 --codex-home <the path home printed> --codex-auth <the login's real path>
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-lead --variant v2 --mode lead --agents codex --condition crowd --split test --reps 4 --concurrency 1 --timeout-s 1500 --spend-cap-usd 90 --codex-exec-cap 390 --codex-home <the path home printed> --codex-auth <the login's real path>
+npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-lead
+npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-codex-lead
+```
+
 Unit tests (no tokens, outside `npm test` and CI):
 
 ```sh

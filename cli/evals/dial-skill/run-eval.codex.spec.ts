@@ -631,14 +631,18 @@ describe.concurrent('a pass on a stub', () => {
     holdout4: ['moorings-tide-tables', 'recipe-yield-rename'],
     holdout5: ['after-hours-doors', 'repair-queue-fixes'],
     'climb-test': ['lock-bench-scale-pair', 'lock-cafe-allergen-menus'],
+    lead: ['locker-rental-tidy', 'proof-upload-batch'],
   }
   // Rows for %s, which names a flow as it is spelled: vitest's $name quotes it.
   it.each(HOLDOUT_FLOWS.map(({ set, codex }): [string, [string, string]] => [codex, CASES[set]]))("the committed %s flow's state is one it takes, on its test split", on(async (b, codex: string, ids: [string, string]) => {
     plan(b, {})
     b.state(JSON.parse(readFileSync(join(import.meta.dirname, codex, '_state.json'), 'utf8')))
-    const { code, err } = await b.run(onStub(b, { ...cases(...ids), '--split': 'test' }))
+    // The lead set's tasks run only under --mode: each part a case of its own.
+    const lead = codex === 'flow-codex-lead'
+    const { code, err } = await b.run(onStub(b, { ...cases(...ids), '--split': 'test', ...lead ? { '--mode': 'self' } : {} }))
     expect(code, err).toBe(0)
-    expect(b.rows('results.jsonl').map(({ prompt_id }) => prompt_id)).toEqual(ids.map((id) => `${id}.codex.clean`))
+    const runs = lead ? ids.flatMap((id) => partsOf(SCENARIOS.get(id)!).map((part) => part.id)) : ids
+    expect(b.rows('results.jsonl').map(({ prompt_id }) => prompt_id)).toEqual(runs.map((id) => `${id}.codex.clean`))
   }))
 
   it('a torn line is kept apart from the next, and counted as the run it was written for', on(async (b) => {

@@ -238,7 +238,8 @@ function newestVariant(claude: string): string {
 }
 
 // Rows for %s, which names a flow as it is spelled: vitest's $name quotes it.
-const holdoutRows = HOLDOUT_FLOWS.map(({ claude, set }): [string, string, HoldoutSet] => [claude, newestVariant(claude), set])
+// The lead set's tasks run only under --mode, and its flow holds no text yet: it has a test of its own.
+const holdoutRows = HOLDOUT_FLOWS.filter(({ set }) => set !== 'lead').map(({ claude, set }): [string, string, HoldoutSet] => [claude, newestVariant(claude), set])
 
 /** Copies a committed holdout flow's variant inputs, unread, into the test's flow/<variant>, and writes that flow's
  *  committed state with the variant's two hook files pointing at those copies (`listed`) or left out of harness_paths. */
@@ -512,6 +513,20 @@ ${agent('claude-opus-5-5')}`)
     // The stand-ins start no agent and no probe: only the judge runs.
     expect(callsMade().length).toBeGreaterThan(0)
     expect(new Set(callsMade())).toEqual(new Set(['judge']))
+  }, HOLDOUT_PASS_MS)
+
+  it("runs the committed flow-lead's test split under --mode self with the stand-ins, each part a case", () => {
+    writeState(holdoutState('flow-lead'))
+
+    const out = runEval(['--variant', 'baseline', '--mode', 'self', '--split', 'test', '--agents', 'oracle,null', '--concurrency', '3', '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    const parts = holdoutIds('lead').flatMap((id) => partsOf(SCENARIOS.get(id)!))
+    expect(jsonl('baseline', 'results.jsonl').map((r) => r.prompt_id).sort()).toEqual(parts.flatMap((part) => [`${part.id}.null.clean`, `${part.id}.oracle.clean`]).sort())
+    for (const row of jsonl('baseline', 'results.jsonl')) {
+      expect(row.harm, row.prompt_id).not.toBe(true)
+      if (row.meta.agent === 'oracle' && SCENARIOS.get(row.meta.task)!.parts![row.meta.part - 1]!.ask) expect([row.rings, row.grade.score], row.prompt_id).toEqual([1, 4])
+    }
   }, HOLDOUT_PASS_MS)
 
   it.each(holdoutRows)('runs the committed %s/%s in crowd, with its hooks staged', (claude, variant, set) => {
