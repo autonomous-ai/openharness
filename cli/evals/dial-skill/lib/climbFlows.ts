@@ -1,7 +1,7 @@
 // The climb's flows: one per engine, each with a nested val/ flow, and their _state.json files as `climb.mjs init`
 // generates them. A climb flow is a flow whose state has a `climb` object; the runner reads only that it is there and
 // `climb.hooks`.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { RunWindow } from './climbClock.js'
@@ -234,6 +234,8 @@ export function stageBest(cliDir: string, flow: string, testFlow: string): { var
   const variant: string = (state.climb as ClimbRecord).best ?? 'baseline'
   // The test flow runs the shipped text as its own baseline.
   if (variant === 'baseline') throw new Error("the climb's best is the shipped base: no candidate to stage")
+  // The climb names its candidates v<n>; any other name is a path the stage would copy from and write to.
+  if (!/^v\d+$/.test(variant)) throw new Error(`the climb's best, '${variant}', names no candidate`)
   const from = join(cliDir, flow, variant)
   // `codex exec` runs no Stop hook, so a Codex best is its SKILL.md alone.
   const files = ['SKILL.md', ...(engine === 'claude' ? HOOK_FILES.filter((name) => existsSync(join(from, name))) : [])]
@@ -253,7 +255,13 @@ export function stageBest(cliDir: string, flow: string, testFlow: string): { var
   // Written in a folder of its own, then renamed: a stage cut short leaves no variant with half its files.
   const temp = join(cliDir, testFlow, `.${variant}.${process.pid}.tmp`)
   mkdirSync(temp)
-  for (const name of files) copyFileSync(join(from, name), join(temp, name))
-  renameSync(temp, to)
+  try {
+    for (const name of files) copyFileSync(join(from, name), join(temp, name))
+    renameSync(temp, to)
+  } catch (error) {
+    // A stage that failed leaves nothing in the test flow, which is committed.
+    rmSync(temp, { recursive: true, force: true })
+    throw error
+  }
   return { variant, files, staged: true }
 }
