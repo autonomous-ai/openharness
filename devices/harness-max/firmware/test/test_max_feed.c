@@ -442,6 +442,20 @@ static void test_sweep_statuses(void)
     CHECK(s_feed.order_n == 3);
 }
 
+// The library knows only live turns: after turn.done its row reads idle, and the daemon pushes that page again each
+// second. A Done agent stays Done; a working one the page calls idle rests.
+static void test_sweep_keeps_done(void)
+{
+    lib_rows();
+    fresh();
+    max_feed_turn(&s_feed, "a", "started", "", 0, 2000);
+    max_feed_summary(&s_feed, "a", "Did it", "Line one", NULL, false, 3000);
+    max_feed_turn(&s_feed, "b", "started", "", 0, 3100);
+    page(0, 6, 4000);
+    CHECK(state("a") == MAX_STATE_DONE);
+    CHECK(state("b") == MAX_STATE_RESTING);
+}
+
 static void test_sweep_stall_and_retry(void)
 {
     lib_rows();
@@ -571,6 +585,7 @@ int main(void)
     test_screen_dots_cap();
     test_sweep_full();
     test_sweep_statuses();
+    test_sweep_keeps_done();
     test_sweep_stall_and_retry();
     test_sweep_no_advance();
     test_sweep_wrap();
