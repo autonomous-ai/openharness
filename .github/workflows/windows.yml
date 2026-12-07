@@ -424,7 +424,15 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\oc-proj" | Out-Null
-          & ./cli/scripts/windows-ci/opencode-supervise.ps1 -NodePath (Get-Command node -CommandType Application).Source `
+          $commands = @(Get-Command -Name node.exe -CommandType Application -TotalCount 1 -ErrorAction Stop)
+          if ($commands.Count -ne 1) { throw 'Expected one Node executable' }
+          $node = $commands[0].Path
+          if ($node -isnot [string] -or [string]::IsNullOrWhiteSpace($node) -or
+              -not [IO.Path]::IsPathFullyQualified($node) -or
+              -not [IO.File]::Exists($node)) {
+            throw 'Node executable resolution failed'
+          }
+          & ./cli/scripts/windows-ci/opencode-supervise.ps1 -NodePath $node `
             -HelperPath (Join-Path $env:GITHUB_WORKSPACE 'cli/scripts/windows-ci/opencode.mjs') -Folder "$env:RUNNER_TEMP\oc-proj"
           if ($LASTEXITCODE -ne 0) { Write-Host '::warning::OpenCode did not bind its session on this runner (the reason is in the log above)'; exit 1 }
       - name: OpenCode is refused on Windows on Arm before a pane opens (B4.12)
@@ -447,7 +455,14 @@ jobs:
         run: |
           # Bounded summaries of .harness\cli\data, .harness\pty\logs, .harness\logs and .local\share\opencode\log.
           # No raw log lines, file names, prompts or credentials are retained.
-          $node = (Get-Command node -CommandType Application).Source
+          $commands = @(Get-Command -Name node.exe -CommandType Application -TotalCount 1 -ErrorAction Stop)
+          if ($commands.Count -ne 1) { throw 'Expected one Node executable' }
+          $node = $commands[0].Path
+          if ($node -isnot [string] -or [string]::IsNullOrWhiteSpace($node) -or
+              -not [IO.Path]::IsPathFullyQualified($node) -or
+              -not [IO.File]::Exists($node)) {
+            throw 'Node executable resolution failed'
+          }
           & $node (Join-Path $env:GITHUB_WORKSPACE 'cli/scripts/windows-ci/opencode.mjs') logs "$env:RUNNER_TEMP\logs"
           if ($LASTEXITCODE -ne 0) { Write-Host '::warning::The diagnostic collector failed'; exit 1 }
       - name: Say the logs were not kept

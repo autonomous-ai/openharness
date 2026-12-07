@@ -645,3 +645,166 @@ exit $failed
     } finally { rmSync(scratch, { recursive: true, force: true }) }
   }, 120_000)
 })
+
+// Get-Command with Application can return every PATH installation; neither a [string] parameter nor & accepts that list.
+describe('workflow Node executable resolution', () => {
+  const steps = windowsYml.replace(/\r\n/g, '\n').split(/^      - /m)
+  const callers = ['opencode-bind', 'keep-logs'].map(id => {
+    const step = steps.find(text => text.includes(`        id: ${id}\n`)) ?? ''
+    const body = (step.split('        run: |\n')[1] ?? '').replace(/^          /gm, '')
+    return { id, body }
+  })
+
+  it('selects and validates one precedence-selected path before either invocation', () => {
+    for (const { id, body } of callers) {
+      expect(body, id).toContain('$commands = @(Get-Command -Name node.exe -CommandType Application -TotalCount 1 -ErrorAction Stop)')
+      expect(body, id).toContain("if ($commands.Count -ne 1) { throw 'Expected one Node executable' }")
+      expect(body, id).toContain('$node = $commands[0].Path')
+      for (const check of ['$node -isnot [string]', '[string]::IsNullOrWhiteSpace($node)', '[IO.Path]::IsPathFullyQualified($node)', '[IO.File]::Exists($node)']) {
+        expect(body, id).toContain(check)
+        expect(body.indexOf(check), id).toBeLessThan(body.indexOf('\n& '))
+      }
+      expect(body, id).toContain("throw 'Node executable resolution failed'")
+      expect(body, id).not.toMatch(/\.Source|\$env:PATH\s*=|node\s+-p|Out-String|\$commands\s*-join/i)
+    }
+    expect(callers[0].body).toContain('opencode-supervise.ps1 -NodePath $node')
+    expect(callers[1].body).toContain('& $node (Join-Path')
+  })
+
+  // Only PowerShell itself is started. Fake executables are looked up, never run; the invocation test uses .ps1 recorders.
+  async function runFixture(scratch: string, program: string) {
+    const output = join(scratch, 'output.txt')
+    const fd = openSync(output, 'w')
+    try {
+      const child = spawn(supervisorPowerShell!, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(program, 'utf16le').toString('base64')], {
+        cwd: scratch, stdio: ['ignore', fd, fd], windowsHide: true,
+        env: { ...process.env, RUNNER_TEMP: scratch, GITHUB_WORKSPACE: scratch },
+      })
+      const result = await new Promise<{ confirmed: boolean; code: number | null; error: string | null }>(resolve => {
+        let failure: string | null = null
+        let confirmation: ReturnType<typeof setTimeout> | undefined
+        const finish = (confirmed: boolean, code: number | null) => {
+          clearTimeout(deadline); clearTimeout(confirmation)
+          resolve({ confirmed, code, error: failure })
+        }
+        const deadline = setTimeout(() => {
+          failure = 'PowerShell fixture timed out'
+          // This exact child handle is the only kill target. Do not remove scratch until its exit is confirmed.
+          confirmation = setTimeout(() => finish(false, null), 5_000)
+          try { child.kill('SIGKILL') } catch { /* Still require the exit event. */ }
+        }, 20_000)
+        child.once('error', error => { failure = error.message })
+        child.once('exit', code => finish(true, code))
+        child.once('close', code => { if (!child.pid) finish(true, code) })
+      })
+      return { ...result, output: result.confirmed ? readFileSync(output, 'utf8') : '' }
+    } finally { closeSync(fd) }
+  }
+  const psString = (value: string) => `'${value.replace(/'/g, "''")}'`
+
+  it.runIf(process.platform === 'win32')('uses actual PATH precedence, including reversed spaces and Unicode paths, without launching Node', async () => {
+    const scratch = mkdtempSync(join(tmpdir(), 'node-resolution-path-'))
+    let confirmed = false
+    try {
+      const paths = [join(scratch, "first Nguyễn ' &", 'node.exe'), join(scratch, 'second space', 'node.exe')]
+      for (const file of paths) { mkdirSync(join(file, '..'), { recursive: true }); writeFileSync(file, '') }
+      const blocks = callers.map(({ id, body }) => {
+        const at = body.indexOf('\n& ')
+        expect(at, id).toBeGreaterThan(0)
+        return `[pscustomobject]@{ Id = ${psString(id)}; Code = ${psString(body.slice(0, at))} }`
+      }).join(',\n')
+      const result = await runFixture(scratch, `
+$ErrorActionPreference = 'Stop'
+$original = $env:PATH
+$rows = @()
+try {
+  foreach ($order in @(@(${paths.map(psString).join(',')}), @(${[...paths].reverse().map(psString).join(',')}))) {
+    $env:PATH = ($order | ForEach-Object { [IO.Path]::GetDirectoryName($_) }) -join ';'
+    foreach ($block in @(${blocks})) {
+      $rows += & {
+        . ([scriptblock]::Create($block.Code))
+        [pscustomobject]@{ Id = $block.Id; Path = $node; IsString = ($node -is [string]); Count = $commands.Count }
+      }
+    }
+  }
+} finally { $env:PATH = $original }
+'RESULT=' + (ConvertTo-Json -InputObject @($rows) -Compress)
+`)
+      confirmed = result.confirmed
+      expect(result.error, result.output).toBeNull()
+      expect(result.code, result.output).toBe(0)
+      const line = result.output.split(/\r?\n/).find(text => text.startsWith('RESULT='))
+      expect(line, result.output).toBeDefined()
+      expect(JSON.parse(line!.slice(7))).toEqual(paths.flatMap(Path => callers.map(({ id: Id }) => ({ Id, Path, IsString: true, Count: 1 }))))
+    } finally {
+      if (!confirmed) throw new Error(`PowerShell exit unconfirmed; scratch preserved at ${scratch}`)
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  }, 30_000)
+
+  it.skipIf(!supervisorPowerShell)('runs both actual callers with scalar paths and rejects bad discovery before helper invocation', async () => {
+    const scratch = mkdtempSync(join(tmpdir(), 'node-resolution-callers-'))
+    let confirmed = false
+    try {
+      const checks = join(scratch, 'cli', 'scripts', 'windows-ci')
+      mkdirSync(checks, { recursive: true })
+      const fakeNode = join(scratch, "node Nguyễn ' &.ps1")
+      writeFileSync(fakeNode, `param($HelperPath, $Mode, $Destination)
+$global:calls += [pscustomobject]@{ Path = $MyInvocation.MyCommand.Path; IsString = ($MyInvocation.MyCommand.Path -is [string]); Mode = $Mode }
+$global:LASTEXITCODE = 0`)
+      writeFileSync(join(checks, 'opencode-supervise.ps1'), `param($NodePath, $HelperPath, $Folder)
+$global:calls += [pscustomobject]@{ Path = $NodePath; IsString = ($NodePath -is [string]); Mode = 'bind' }
+$global:LASTEXITCODE = 0`)
+      const result = await runFixture(scratch, `
+$ErrorActionPreference = 'Stop'
+$valid = ${psString(fakeNode)}
+function Get-Command {
+  [CmdletBinding()]
+  param([string]$Name, [string]$CommandType, [int]$TotalCount)
+  if ($Name -ne 'node.exe' -or $CommandType -ne 'Application' -or $TotalCount -ne 1 -or $PSBoundParameters['ErrorAction'] -ne 'Stop') { throw 'Unexpected discovery contract' }
+  if ($script:mode -eq 'discovery-error') { Write-Error 'Fixture discovery failure' }
+  $script:found
+}
+$cases = @(
+  @{ Name = 'valid'; Found = @([pscustomobject]@{ Path = $valid }) },
+  @{ Name = 'missing'; Found = @() },
+  @{ Name = 'discovery-error'; Found = @() },
+  @{ Name = 'no-path'; Found = @([pscustomobject]@{ Source = $valid }) },
+  @{ Name = 'null'; Found = @([pscustomobject]@{ Path = $null }) },
+  @{ Name = 'blank'; Found = @([pscustomobject]@{ Path = '  ' }) },
+  @{ Name = 'non-string'; Found = @([pscustomobject]@{ Path = 123 }) },
+  @{ Name = 'array'; Found = @([pscustomobject]@{ Path = @($valid, $valid) }) },
+  @{ Name = 'relative'; Found = @([pscustomobject]@{ Path = 'node.exe' }) },
+  @{ Name = 'nonexistent'; Found = @([pscustomobject]@{ Path = (Join-Path $env:RUNNER_TEMP 'missing.exe') }) },
+  @{ Name = 'multiple'; Found = @([pscustomobject]@{ Path = $valid }, [pscustomobject]@{ Path = $valid }) }
+)
+$rows = foreach ($block in @(${callers.map(({ id, body }) => `[pscustomobject]@{ Id = ${psString(id)}; Code = ${psString(body)} }`).join(',\n')})) {
+  foreach ($case in $cases) {
+    $script:mode = $case.Name
+    $script:found = $case.Found
+    $global:calls = @()
+    $failed = $false
+    try { & ([scriptblock]::Create($block.Code)) } catch { $failed = $true }
+    [pscustomobject]@{ Id = $block.Id; Case = $case.Name; Failed = $failed; Calls = @($global:calls) }
+  }
+}
+'RESULT=' + (ConvertTo-Json -InputObject @($rows) -Compress -Depth 5)
+`)
+      confirmed = result.confirmed
+      expect(result.error, result.output).toBeNull()
+      expect(result.code, result.output).toBe(0)
+      const line = result.output.split(/\r?\n/).find(text => text.startsWith('RESULT='))
+      expect(line, result.output).toBeDefined()
+      const rows = JSON.parse(line!.slice(7))
+      expect(rows).toHaveLength(22)
+      for (const row of rows) {
+        expect(row.Failed, JSON.stringify(row)).toBe(row.Case !== 'valid')
+        expect(row.Calls, JSON.stringify(row)).toEqual(row.Case === 'valid'
+          ? [{ Path: fakeNode, IsString: true, Mode: row.Id === 'opencode-bind' ? 'bind' : 'logs' }] : [])
+      }
+    } finally {
+      if (!confirmed) throw new Error(`PowerShell exit unconfirmed; scratch preserved at ${scratch}`)
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  }, 30_000)
+})
