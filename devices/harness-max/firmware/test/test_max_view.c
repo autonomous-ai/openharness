@@ -1738,9 +1738,15 @@ static void test_talk_listening(void)
     CHECK(send != NULL && send->fg == ht_rgb(VOICE) && send->x + send->w <= 1770);
     check_talk_hits("auth-refactor");
     CHECK(next >= 1 && next <= 100);
-    // With no pet, the wave alone: 100 ms.
+    // With no pet, the wave alone: its next sample, 100 ms after the last.
     pod_copy_str(talk.engine, sizeof talk.engine, "cursor");
+    push(1, NOW);
+    CHECK(talk.wave_ms == NOW);
     CHECK(draw_page_at(NOW) == 100);
+    // Woken 60 ms after a sample (a pet's beat, a feed notice): the next is 40 ms away, not 100.
+    CHECK(draw_page_at(NOW + 60) == 40);
+    // Late past a sample's time: 1 ms, at least.
+    CHECK(draw_page_at(NOW + 340) == 1);
 }
 
 static void test_talk_sending(void)
