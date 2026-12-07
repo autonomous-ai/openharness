@@ -3363,7 +3363,7 @@ export class CableSession {
     // brings it back restores it. Diego 2026-12-07: a Pro on the Claude app's page, the front app went to Orca and back,
     // and "ga" showed "z z z". Against the whole ring, not a split's step 1, which leaves out agents the ring keeps.
     const inRing = new Set(full.map((a) => a.id))
-    for (const id of this.restored) if (!inRing.has(id)) this.restored.delete(id)
+    for (const id of this.restored.keys()) if (!inRing.has(id)) this.restored.delete(id)
     // A rename, or the shown agent leaving the ring, reaches the host with no move of the dial.
     this.reportShown()
 
@@ -3421,8 +3421,12 @@ export class CableSession {
    *
    * Cleared on attach, which is the one moment the dial genuinely has nothing: a replug, a reboot, an OTA. An agent the
    * ring leaves is dropped from it by that push (syncAgentsNow): a Pro forgets its recaps with its tile.
+   *
+   * Each names the walk that asked for its history (pushRestores), which sends it only while it is still that walk's.
    */
-  private readonly restored = new Set<string>()
+  private readonly restored = new Map<string, number>()
+  /** The last restore walk's number, as [restored] names it. */
+  private restoreWalks = 0
 
   /** A background restore already walking the list, so a second trigger joins it rather than racing it. */
   private restoring = false
@@ -3436,6 +3440,7 @@ export class CableSession {
     // desk: a click from a local agent to a remote one took 1.5 s, of which 0.7 s was this loop waiting
     // on the first `agent_recent` while the dial sat on the old tile.
     const rows: Array<{ id: string; past: Array<{ recap: string; text: string; fullText?: string }> }> = []
+    const walk = ++this.restoreWalks
     // The ring last sent, not a fresh read: the read runs the app filter, which can switch the shown app, and an agent
     // marked restored before the dial holds its tile would never get its recaps. One left out is restored by the push
     // that puts it in the ring.
@@ -3443,7 +3448,7 @@ export class CableSession {
       // Marked as it is ASKED FOR, not as it is sent: the answer is a cloud round trip, and a tick
       // arriving mid-loop would otherwise start a second walk over the same agents.
       if (this.restored.has(id)) continue
-      this.restored.add(id)
+      this.restored.set(id, walk)
       rows.push({ id, past: await this.host.recentSummaries(id) })
     }
     if (!rows.length) return
@@ -3452,6 +3457,10 @@ export class CableSession {
       // is not sent and not marked: the push that brings it back restores it.
       const held = new Set(this.lastRing.map((a) => a.id))
       for (const row of rows) {
+        // Unmarked since it was asked for: it left the ring (and may be back), or the dial greeted. The walk the push
+        // that brings it, or the greeting, starts restores it; sent here too, the Pro got its history twice when the
+        // front app went to another app and back while this read was out.
+        if (this.restored.get(row.id) !== walk) continue
         if (!held.has(row.id)) { this.restored.delete(row.id); continue }
         // Oldest first, so the newest ends up on top of the tile's stack.
         for (const s of [...row.past].reverse()) {
