@@ -10,9 +10,10 @@
 #define RAMP_SAMPLES MS(10)
 #define TONE_COUNT 3
 
-// One period of a 2 kHz sine at 16 kHz: 8 samples, peak BEEP_AMP (6000 * sin(k * 45 degrees)).
+// One period of a 2 kHz sine at 16 kHz: 8 samples, BEEP_AMP * sin(k * 45 degrees).
 _Static_assert(AUDIO_SAMPLE_RATE == 16000, "the sine table is one 2 kHz period at 16 kHz");
-static const int16_t k_sine[8] = {0, 4243, BEEP_AMP, 4243, 0, -4243, -BEEP_AMP, -4243};
+#define SIN45 ((BEEP_AMP * 7071 + 5000) / 10000)   // BEEP_AMP * sin(45 degrees), rounded
+static const int16_t k_sine[8] = {0, SIN45, BEEP_AMP, SIN45, 0, -SIN45, -BEEP_AMP, -SIN45};
 
 size_t beep_tone_samples(void)
 {
