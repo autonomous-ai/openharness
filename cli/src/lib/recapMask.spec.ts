@@ -34,6 +34,10 @@ describe('stored recap masks', () => {
     expect(maskRecapLine(`ok ${FRAGMENT} +`)).toBe('ok +')
   })
 
+  it('a stored headline that was one run cut keeps nothing, not its marker alone', () => {
+    expect(maskRecapLine(`${FRAGMENT} +`)).toBe('')
+  })
+
   // As the recap writer cut them (deviceRecap.ts `clip`): at a space when one falls past 60% of the budget, else inside
   // the run that crosses it.
   const headlineOf = (text: string) => deriveTurnSummary(text)!.split('\n\n')[0]

@@ -614,6 +614,16 @@ describe('a turn, delivered and said so', () => {
       expect(turn.recap).toBe(`${'word '.repeat(16).trimEnd()} +`)
       expect(leaks(turn.recap, KEY)).toBe(false)
     })
+
+    it('a restored headline cut inside its only run is made again from the body', async () => {
+      // An answer that opens with one long run (a URL): the writer cut the headline inside it, so its mask keeps none of
+      // it. The body, under its own cap here, still holds the run whole.
+      const [recap, text] = deriveTurnSummary(`https://example.com/${'a'.repeat(190)} is the page.`)!.split('\n\n')
+      expect(recap.endsWith('a +')).toBe(true)
+      const router = new FleetRouter(localOf({ recent: vi.fn(() => [{ recap, text }] as never) }, [session('a1', 1)]))
+      const [turn] = await router.recentSummaries('a1')
+      expect(turn.recap).toBe(recap)
+    })
   })
 })
 
