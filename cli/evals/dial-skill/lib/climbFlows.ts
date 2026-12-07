@@ -214,3 +214,46 @@ export function initFlow(evalDir: string, flow: string, state: Record<string, un
   writeSummaries(dir)
   return []
 }
+
+const ENGINE_NAMES = { claude: 'Claude Code', codex: 'Codex' }
+
+/** The final check's stager (`climb.mjs stage`): the climb's best goes into the test flow's folder of the same name, its
+ *  SKILL.md and, for Claude Code, the hooks that carry its Stop text with it. A folder already there with the same files
+ *  is left as it is; one whose files differ is refused, for a person to decide. `flow` and `testFlow` are relative to
+ *  `cliDir`. */
+export function stageBest(cliDir: string, flow: string, testFlow: string): { variant: string; files: string[]; staged: boolean } {
+  const state = readState(join(cliDir, flow))
+  // A val flow has a climb object too, but no best of its own.
+  if (!state.climb?.val) throw new Error(`${flow} is no climb flow: its _state.json has no climb.val`)
+  const test = readState(join(cliDir, testFlow))
+  // Only a climb flow's runner stages a variant's SKILL.md and hooks; any other runs the shipped text alone.
+  if (!test.climb || typeof test.climb !== 'object') throw new Error(`${testFlow} is no climb flow: its _state.json has no climb object`)
+  const engine = state.engine === 'codex' ? 'codex' : 'claude'
+  const testEngine = test.engine === 'codex' ? 'codex' : 'claude'
+  if (testEngine !== engine) throw new Error(`${testFlow} is a ${ENGINE_NAMES[testEngine]} flow, and the climb a ${ENGINE_NAMES[engine]} one`)
+  const variant: string = (state.climb as ClimbRecord).best ?? 'baseline'
+  // The test flow runs the shipped text as its own baseline.
+  if (variant === 'baseline') throw new Error("the climb's best is the shipped base: no candidate to stage")
+  const from = join(cliDir, flow, variant)
+  // `codex exec` runs no Stop hook, so a Codex best is its SKILL.md alone.
+  const files = ['SKILL.md', ...(engine === 'claude' ? HOOK_FILES.filter((name) => existsSync(join(from, name))) : [])]
+  const to = join(cliDir, testFlow, variant)
+  if (existsSync(to)) {
+    // The test's rows sit beside the staged files, so only what would be staged, or would run beside it, is compared.
+    const differ = ['SKILL.md', ...HOOK_FILES].filter((name) => {
+      const want = files.includes(name) ? readFileSync(join(from, name)) : null
+      const have = existsSync(join(to, name)) ? readFileSync(join(to, name)) : null
+      return want && have ? !want.equals(have) : want !== have
+    })
+    if (differ.length) {
+      throw new Error(`${join(testFlow, variant)} already holds other files than the climb's best (${differ.join(', ')}): a person decides`)
+    }
+    return { variant, files, staged: false }
+  }
+  // Written in a folder of its own, then renamed: a stage cut short leaves no variant with half its files.
+  const temp = join(cliDir, testFlow, `.${variant}.${process.pid}.tmp`)
+  mkdirSync(temp)
+  for (const name of files) copyFileSync(join(from, name), join(temp, name))
+  renameSync(temp, to)
+  return { variant, files, staged: true }
+}

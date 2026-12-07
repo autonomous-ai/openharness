@@ -235,7 +235,7 @@ describe('climb.mjs stage', () => {
   }
 
   it('requires --flow and --test-flow', () => {
-    const out = stage('--flow', climbFlow({ engine: 'codex' }))
+    const out = stage('--flow', climbFlow())
 
     expect(out.status).toBe(2)
     expect(out.stderr).toContain('--flow and --test-flow are required')

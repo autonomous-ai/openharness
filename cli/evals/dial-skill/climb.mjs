@@ -4,6 +4,7 @@
 //   cd cli && npx tsx evals/dial-skill/climb.mjs init
 //   cd cli && npx tsx evals/dial-skill/climb.mjs run --flow evals/dial-skill/flow-climb [--approve-harness]
 //     Codex adds --codex-home DIR --codex-auth FILE [--codex-ignore-pid PID]...
+//   cd cli && npx tsx evals/dial-skill/climb.mjs stage --flow evals/dial-skill/flow-climb --test-flow <test flow>
 //
 // init writes each climb flow's _state.json when absent, Claude's val flow's copy of the climb's hooks (the runner opens
 // no file outside a flow's folder), and each flow's narrative.md and metrics.md. A present state whose generated part
@@ -13,6 +14,10 @@
 // waits for the judge audit; it prints why and exits 0. A refusal exits 2. A signal ends the pass that runs, releases
 // the lock and exits 128 plus the signal's number. The flow's climb.window ('any', or 'night') says when passes run, and
 // climb.resume_hours (at least 1) how long it waits after an account limit.
+//
+// stage copies the climb's best into the test flow's folder of the same name, for the final check: its SKILL.md, and a
+// Claude best's hooks.json and harness-answers.json with it. A folder already there with the same files is left as it is;
+// a refusal exits 2.
 
 import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
@@ -21,7 +26,7 @@ import { parseArgs } from 'node:util';
 import { AGENT_CONFIG, profileFault, sessionEnv } from './lib/agents.ts';
 import { auditStands } from './lib/audit.ts';
 import { realClock } from './lib/climbClock.ts';
-import { climbSettings, climbStates, hooksDrift, initFlow, readState } from './lib/climbFlows.ts';
+import { climbSettings, climbStates, hooksDrift, initFlow, readState, stageBest } from './lib/climbFlows.ts';
 import { climbFiles, holdRunLock } from './lib/climbLedger.ts';
 import { passArgs } from './lib/climbPlan.ts';
 import { propose } from './lib/climbPropose.ts';
@@ -32,6 +37,7 @@ const USAGE = [
   'usage: cd cli && npx tsx evals/dial-skill/climb.mjs init',
   '       cd cli && npx tsx evals/dial-skill/climb.mjs run --flow <climb flow> [--approve-harness]',
   '              [--codex-home DIR --codex-auth FILE [--codex-ignore-pid PID]...]',
+  '       cd cli && npx tsx evals/dial-skill/climb.mjs stage --flow <climb flow> --test-flow <test flow>',
 ].join('\n');
 
 const evalDir = import.meta.dirname;
@@ -48,6 +54,7 @@ function refuse(message) {
 const [command, ...rest] = process.argv.slice(2);
 if (command === 'init' && !rest.length) init();
 else if (command === 'run') await run(rest);
+else if (command === 'stage') stage(rest);
 else refuse();
 
 function init() {
@@ -59,6 +66,27 @@ function init() {
     exit = 2;
   }
   process.exit(exit);
+}
+
+function stage(args) {
+  let values;
+  try {
+    ({ values } = parseArgs({ args, options: { flow: { type: 'string' }, 'test-flow': { type: 'string' } } }));
+  } catch (error) {
+    refuse(error.message);
+  }
+  if (!values.flow || !values['test-flow']) refuse('--flow and --test-flow are required');
+  // Named from cli/, as run takes its flow.
+  const fromCli = (path) => relative(cliDir, resolve(cliDir, path));
+  const testFlow = fromCli(values['test-flow']);
+  let staged;
+  try {
+    staged = stageBest(cliDir, fromCli(values.flow), testFlow);
+  } catch (error) {
+    refuse(error.message);
+  }
+  const folder = join(testFlow, staged.variant);
+  console.log(staged.staged ? `${folder}: staged ${staged.files.join(', ')}` : `${folder} already holds the climb's best`);
 }
 
 async function run(args) {
