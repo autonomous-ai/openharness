@@ -106,7 +106,7 @@ export function listedAgent(agentId: string, agent: KeyedAgent): ListedAgent {
 
 /** Why a card went. */
 export type NoticeEnd = 'done' | 'prompted' | 'said' | 'turned' | 'replied' | 'clarified' | 'sixth' | 'full'
-  | 'replaced' | 'tapped' | 'gone' | 'detached' | 'cleared' | 'expired'
+  | 'replaced' | 'tapped' | 'gone' | 'cleared' | 'expired'
 
 /** A notice's answer and, when shown, its card: `id` the agent closes it by. Every card shown rings as it comes. */
 export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind: NoticeKind } }
@@ -114,10 +114,9 @@ export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind
 /** Every close keeps its reason (Diego, 2026-11-30): what is logged and counted of it, in fixed words, never a line, an
  *  id or a session. */
 export type NoticeReason = 'done' | 'typed' | 'voice' | 'clarify' | 'turn' | 'gone' | 'expired' | 'dropped'
-// 'detached' is quoted: the Windows no-window scan reads an identifier key `detached` as a spawn option.
 export const NOTICE_REASON: Readonly<Record<NoticeEnd, NoticeReason>> = {
   done: 'done', prompted: 'typed', said: 'voice', replied: 'voice', clarified: 'clarify', turned: 'turn',
-  gone: 'gone', 'detached': 'gone', tapped: 'gone', cleared: 'gone', expired: 'expired', sixth: 'dropped', full: 'dropped',
+  gone: 'gone', tapped: 'gone', cleared: 'gone', expired: 'expired', sixth: 'dropped', full: 'dropped',
   replaced: 'dropped',
 }
 
@@ -422,13 +421,6 @@ export class Notices {
         this.fit(agent.agentId)
       }
     })
-  }
-
-  /** The last dial went. A Harness agent's next turn is told to the devices only while a dial listens
-   *  (services/recaps.ts), so its cards cannot wait for it through the unplug: they go now. Another agent's next turn is
-   *  heard without a dial, so its cards stay to be asked again. */
-  detached(): void {
-    this.drop([...this.cards.values()].filter(({ host }) => host === 'harness'), 'detached')
   }
 
   /** The card each agent shows as a row of its drawer, with its place, newest first: a drawer replaced whole must keep

@@ -3485,8 +3485,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (!on) part.call('dial', showWaits)
     // Its questions were in its RAM: each notice still pending is asked again, or held if restored, under its id,
     // whatever source is on.
-    // With the last gone, a Harness agent's next turn goes unheard, so its card ends now. Not by the devices' stop.
-    if (!stopped) part.call('notices', () => on ? notices.attached() : notices.detached())
+    // The last one going ends no card (Ken, 2026-12-07): the person's cards wait for the next dial. A Harness agent's
+    // turn during the unplug goes unheard (the core tells turns only while a dial listens), so a plain card it would have
+    // closed is held again with no ring.
+    if (on && !stopped) part.call('notices', () => notices.attached())
     // With no dial, WezTerm's and kitty's focus is read no more: the devices' stop detaches too.
     part.call('pane', on ? checkPaneFocus : dropPaneFocus)
     if (!observed || !herdr || !opencode || !claudeAppSource || !codexAppSource || !orcaChats) return Promise.resolve()
@@ -4174,7 +4176,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     stop: async () => {
       // A cable still waiting on the listener never starts, and a stroke's answer landing from here on sends nothing.
       stopped = true
-      // A stop is not an ending: from here neither the detach below nor a listing source's emptied list ends a card (its
+      // A stop is not an ending: from here a listing source's emptied list ends no card (its
       // end would be logged now and again in the next start), and the file takes what was waiting and nothing after.
       part.call('notices', () => noticeFile.close())
       // So too the counts: the stop's own detach and endings are not the person's.
