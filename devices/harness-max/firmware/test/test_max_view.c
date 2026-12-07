@@ -679,6 +679,33 @@ static void test_redraw_time(void)
     CHECK(next >= 1 && next < UINT32_MAX);
 }
 
+// A Done or Failed cell with no pet still redraws when its chip's age next steps ("Done" reads "Done · 1m ago" at 60 s).
+static void test_redraw_time_of_an_age(void)
+{
+    fresh();
+    pod_agent_t *d = agent(0, "d", "cursor", POD_DONE);
+    CHECK(pod_pet_ink_h("cursor", POD_SCENE_RELAX, 112, 16) == 0);
+    d->has_act = true;
+    d->act_ms = NOW - 59000;
+    overview_page(1, (const max_state_t[]){MAX_STATE_DONE});
+    CHECK(draw_overview() == 1000);
+    d->act_ms = NOW - 61500;   // "1m ago" until 2 m
+    CHECK(draw_overview() == 58500);
+    d->act_ms = NOW - 3599000;   // "59m ago" until 1 h
+    CHECK(draw_overview() == 1000);
+    d->act_ms = NOW - 3601000;   // "1h ago" until 2 h
+    CHECK(draw_overview() == 3599000);
+    d->has_act = false;   // no activity clock: the chip is still
+    CHECK(draw_overview() == UINT32_MAX);
+
+    pod_agent_t *f = agent(0, "f", "cursor", POD_IDLE);
+    f->failed = true;
+    f->has_act = true;
+    f->act_ms = NOW - 86405000;   // "1d ago" until 2 d
+    sc.cell_state[0] = MAX_STATE_FAILED;
+    CHECK(draw_overview() == 86395000);
+}
+
 // Review Focus 2: text longer than its box is cut with an ellipsis inside it, never past the cell.
 static void test_long_texts_stay_in_their_boxes(void)
 {
@@ -832,6 +859,7 @@ int main(void)
     test_one_agent();
     test_hits_after_reorder();
     test_redraw_time();
+    test_redraw_time_of_an_age();
     test_long_texts_stay_in_their_boxes();
     test_long_verb_keeps_the_clock();
     test_worst_page_fits_the_runs();
