@@ -443,6 +443,20 @@ describe('the round driver', () => {
     expect(out.why).toBe('runner exit 4')
   })
 
+  it("finds no fault in a candidate whose probe timed out or erred: the pass is refused, so a rerun tries it again", async () => {
+    for (const failure of ['timeout', 'error', 'start line not given']) {
+      const w = world()
+      const { clock } = clockAt(SATURDAY)
+      const r = runner(w, clock, { score: dry, steps: [{}, { cases: 0, exit: 2, probeFailure: failure }] })
+
+      const out = await climb(runOf(w), depsOf(w, clock, r, proposer()))
+
+      expect(out, failure).toMatchObject({ why: REFUSED, waiting: true })
+      expect(climbOf(w).rounds[0].candidates.map((c) => c.fault), failure).toEqual([null, null, null, null])
+      expect(climbOf(w).stopped).toBeNull()
+    }
+  })
+
   it('settles a pass at the units its rows say it used, each retry a run', async () => {
     const w = world()
     const { clock } = clockAt(SATURDAY)
