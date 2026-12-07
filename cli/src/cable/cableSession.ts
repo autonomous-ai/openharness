@@ -42,6 +42,7 @@ import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer, type AnswerRecei
 import { NOTICE_CARD_ID } from '../lib/dialNotice.js'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
 import { semverGt } from '../lib/selfUpdate.js'
+import { maskSecrets } from '../lib/secretMask.js'
 import { partitionTexts } from '../lib/questionController.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 
@@ -258,16 +259,17 @@ function dialJson(m: unknown): string {
   return json.includes('\\ud') ? json.replace(JSON_LONE_SURROGATE, (escape) => escape === '\\\\' ? escape : '?') : json
 }
 
-/** A text as the dial reads it from a frame: dialJson's own rewrite, so the two cannot disagree. */
+/** A text as the dial reads it now: a key masked as the inbox masks a pane question (questionInbox.ts), then
+ *  dialJson's own rewrite, so the two cannot disagree. */
 function dialReads(text: string): string {
-  return JSON.parse(dialJson(text)) as string
+  return JSON.parse(dialJson(maskSecrets(text).text)) as string
 }
 
-/** The dial's answers in the words they were asked with. The dial answers with the text it read, half an emoji '?'
- *  (dialJson), and '?yes' matched no row of the dialog, which typed it into its free-text row instead of choosing the
- *  option. Each key and chosen option is put back as asked; a value that reads as no option is words the person typed,
- *  kept as typed. Null when the dial's text reads as two of them: either could be what the person did not choose. Two in
- *  the same words are one: refused, a question that repeats an option went to the terminal for nothing. */
+/** The dial's answers in the words they were asked with. The dial answers with the text it read, a key '[secret]' and
+ *  half an emoji '?' (dialReads), and '?yes' matched no row of the dialog, which typed it into its free-text row instead
+ *  of choosing the option. Each key and chosen option is put back as asked; a value that reads as no option is words the
+ *  person typed, kept as typed. Null when the dial's text reads as two of them: either could be what the person did not
+ *  choose. Two in the same words are one: refused, a question that repeats an option went to the terminal for nothing. */
 function asAsked(raw: unknown, answers: Record<string, string>): Record<string, string> | null {
   const questions = Array.isArray(raw)
     ? raw.filter((q): q is { key: string; options?: unknown; multi?: unknown } => typeof q?.key === 'string') : []
