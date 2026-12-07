@@ -2,7 +2,7 @@
  *  day's units, the flow's window and the round's spend cap. Every step is read back from the state and the rows, so a
  *  climb stopped anywhere goes on where it stopped. */
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, hostname, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { type Clock, climbDay, inWindow, nextDayStart, nextWindowStart, resumeAfterLimit } from './climbClock.js'
@@ -13,7 +13,7 @@ import { DAY_CAPS, reserve, settle, usedOn } from './climbLedger.js'
 import { chunkOf, type Engine, execCapOf, exitAction, type Pass, unitsOf } from './climbPlan.js'
 import { candidateFault, type Proposal } from './climbPropose.js'
 import { caseMeans, execsIn, meanLatency, pendingOf, readRows, rowsOf, spentIn, unitsUsed } from './climbRows.js'
-import { scrubFlow, supersedeFlow } from './flow-rows.js'
+import { rowFault, scrubFlow, supersedeFlow, type Who } from './flow-rows.js'
 import type { Usage } from './parse.js'
 import { caseId, type Scenario, splitIdOf } from './scenarios.js'
 import { guardCost, JUDGE_RESERVE_USD, RUN_RESERVE_USD } from './spend.js'
@@ -188,14 +188,21 @@ async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outco
   } finally {
     settle(deps.ledgerFile, { id, claude: 1, codex: 0 })
   }
-  const earlier = climbOf(ctx).rounds!.flatMap((r) => r.candidates).map((c) => readFileSync(join(ctx.outer, c.variant, 'SKILL.md'), 'utf8'))
+  // A candidate kept nowhere, for what it held of this machine, has no text to compare.
+  const earlier = climbOf(ctx).rounds!.flatMap((r) => r.candidates).map((c) => join(ctx.outer, c.variant, 'SKILL.md'))
+    .filter((file) => existsSync(file)).map((file) => readFileSync(file, 'utf8'))
+  const fresh = { train_mean: null, screened: false, val_mean: null, lo90: null, needless: null, harm: null, kept: false, why: null }
   const candidates = proposal.candidates.map((cand, i) => {
     const variant = `v${CANDIDATES * (round.round - 1) + i + 1}`
+    // Its text and hypothesis are committed, in its SKILL.md, the state and the narrative, so they are held to what a
+    // committed row may not hold of this machine; one that fails is kept nowhere but for its fault.
+    const leak = rowFault({ hypothesis: cand.hypothesis, text: cand.text }, machine(), ctx.engine)
+    if (leak !== null) return { variant, hypothesis: '', fault: leak, ...fresh }
     const fault = candidateFault(cand, bestText, earlier)
     earlier.push(cand.text)
     mkdirSync(join(ctx.outer, variant), { recursive: true })
     writeFileSync(join(ctx.outer, variant, 'SKILL.md'), cand.text)
-    return { variant, hypothesis: cand.hypothesis, fault, train_mean: null, screened: false, val_mean: null, lo90: null, needless: null, harm: null, kept: false, why: null }
+    return { variant, hypothesis: cand.hypothesis, fault, ...fresh }
   })
   setRound(ctx, { candidates, proposal: billed(round.proposal, proposal.model, proposal.usage) })
   return null
@@ -284,11 +291,12 @@ function roundSpent(ctx: Ctx): number {
 
 // Judge reasons and error text go to the git-ignored private.jsonl, so the rows can be committed.
 function scrub(ctx: Ctx): void {
-  const who = { home: homedir(), user: userInfo().username, host: hostname() }
   for (const [dir, flow] of [[ctx.outer, ctx.run.flow], [ctx.val, ctx.valFlow]]) {
-    for (const fault of scrubFlow(dir, who).faults) ctx.deps.log(`${flow}: ${fault}`)
+    for (const fault of scrubFlow(dir, machine()).faults) ctx.deps.log(`${flow}: ${fault}`)
   }
 }
+
+const machine = (): Who => ({ home: homedir(), user: userInfo().username, host: hostname() })
 
 function startRound(ctx: Ctx, r: number, best: string): void {
   const round: Round = {
