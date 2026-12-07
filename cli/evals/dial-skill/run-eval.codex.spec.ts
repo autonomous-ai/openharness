@@ -1276,6 +1276,7 @@ describe.concurrent('what stops a pass', () => {
     expect(b.rows('results.jsonl').map(({ prompt_id, status }) => [prompt_id, status])).toEqual([['board-unplugged.codex.clean', 'ok']])
     expect(b.rows('errors.jsonl')).toEqual([{
       prompt_id: 'rate-limit-unknown.codex.clean', rep: 0, failure_class: 'codex_changed', error: 'codex changed', retries: 0, judge_retries: 0, model: MODEL, latency_s: S,
+      unstarted: true,
     }])
     expect([ranCases(b), b.rows('execs.jsonl').length]).toEqual([['board-unplugged'], 2])
   }))

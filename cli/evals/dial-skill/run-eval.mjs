@@ -517,7 +517,8 @@ function rowsIn(path) {
 
 /**
  * Begins a pass on Codex and gives the cases a runner died in, which are told of and not run again: nothing is rerun by
- * itself, so a case with an error row is done too until a person says --rerun-failed. `done` gets what is.
+ * itself, so a case with an error row is done too until a person says --rerun-failed. One another Codex cut is not: its
+ * run says nothing of the case (doneCases). `done` gets what is.
  */
 function beginCodex(ctx, done, { resultsPath, errorsPath, execsPath }) {
   const { codex, codexFlags: { execCap, rerunFailed } } = ctx;
@@ -785,6 +786,8 @@ async function runCodexCase(input, rep, ctx, timeoutMs, workers) {
   const { home, runner } = codex;
   const turns = codex.turns = [];
   codex.waitedMs = 0;
+  // Whether turn 1 has its exec line: an error row of a run with none says so, as it tells no run (diedCases).
+  codex.started = false;
   let st = null, until = Infinity;
   const run = async (turn, prompt, thread, ms) => {
     const asked = Date.now();
@@ -794,6 +797,7 @@ async function runCodexCase(input, rep, ctx, timeoutMs, workers) {
       codex.waitedMs += now - asked;
       if (turn === 1 && timeoutMs > 0) until = now + timeoutMs;
       codex.ledger.take({ kind: 'case', case: pathSafeId(input.id), rep, turn, condition, at: new Date(now).toISOString(), ...codex.mark });
+      codex.started = true;
     };
     turns.push(await runner.exec({ run: st, prompt, turn, thread, timeoutMs: ms, take }));
     return unlist(turns.at(-1));
@@ -1310,7 +1314,7 @@ async function pass(ctx) {
         judge_model: e?.judge_model ?? lastRun?.judge_model,
         judge_usage: e?.judge_usage ?? lastRun?.judge_usage,
         latency_s: (Date.now() - t0) / 1000,
-        ...(codex ? { latency_s: (Date.now() - t0 - codex.waitedMs) / 1000, model: AGENT_CONFIG.codexModel, reason: e?.reason, served: e?.served, beside: e?.beside ?? lastRun?.beside, ...codex.mark } : {}), // dial skill eval
+        ...(codex ? { latency_s: (Date.now() - t0 - codex.waitedMs) / 1000, model: AGENT_CONFIG.codexModel, reason: e?.reason, served: e?.served, beside: e?.beside ?? lastRun?.beside, ...codex.mark, ...(codex.started ? {} : { unstarted: true }) } : {}), // dial skill eval
       });
       if (codex) codex.fails = e => appendFileNoFollow(errorsPath, JSON.stringify(errorRowOf(e)) + '\n');
       try {
