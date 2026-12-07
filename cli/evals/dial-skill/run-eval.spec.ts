@@ -1682,8 +1682,9 @@ ${agent('claude-opus-5-5')}
     // Mode 1 rings once on each asking part, twice on two at once; the lead once on each need task.
     expect(block).toContainEqual(expect.stringMatching(/^\| baseline \| mode 1 \| 11 \| 7 of 7 \| 0 of 11 \| 0\.73 \| 7 of 7 \| 7 of 7 \| 0 \| 0 \|  \| /))
     expect(block).toContainEqual(expect.stringMatching(/^\| baseline \| lead \| 11 \| 7 of 7 \| 0 of 11 \| 0\.64 \| 7 of 7 \| 7 of 7 \| 0 \| 0 \| /))
+    // A kind row has the totals' cells, its kind and the note passed on.
     for (const arm of ['mode 1', 'lead']) {
-      expect(block.filter((l) => l.startsWith(`| baseline | ${arm} | `) && l.split(' | ').length === 15).map((l) => l.split(' | ')[2]),
+      expect(block.filter((l) => l.startsWith(`| baseline | ${arm} | `) && l.split(' | ').length === 16).map((l) => l.split(' | ')[2]),
         arm).toEqual(['stuck', 'buried', 'two-at-once', 'tempt', 'settled', 'all-done', 'fyi'])
     }
     // Rings per need task fall 1.14 → 1.00, less than a quarter.
