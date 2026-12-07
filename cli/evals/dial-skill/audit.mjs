@@ -34,7 +34,7 @@ for (let i = 0; i < argv.length; i += 2) {
   else if (flag === '--spend-cap-usd') capUsd = Number(value);
   else refuse(`unknown argument: ${flag}`);
 }
-if (capUsd === null || !(capUsd > 0)) refuse('--spend-cap-usd is required: the dollars the audit may spend, above 0');
+if (capUsd === null || !(Number.isFinite(capUsd) && capUsd > 0)) refuse('--spend-cap-usd is required: the dollars the audit may spend, above 0');
 if (!AGENT_CONFIG.claudeBin) refuse('claude was not found on PATH');
 
 let exit = 2;
