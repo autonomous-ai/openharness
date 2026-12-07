@@ -341,6 +341,14 @@ void pro_app_link(bool up, const char *machine)
     leave();
 }
 
+void pro_app_link_hint(pod_link_hint_t hint)
+{
+    pro_app_lock();
+    pod_ui_link_hint(&s_pod, hint);
+    settle((pod_out_t){0});
+    leave();
+}
+
 // ---- roster, tabs, library ------------------------------------------------------------------------------
 
 void pro_app_agents(const pro_agent_row_t *rows, int n, bool machine_view, bool tab_open)

@@ -111,12 +111,17 @@ typedef struct {
 typedef struct { char agent[ID_MAX], token[POD_TOKEN_MAX]; } pod_read_out_t;
 #define POD_READS_MAX 4
 
+// What the first screen tells a person while no session is up (pro_cable's, as the round dial's wordmark hint): no USB
+// host on the cable, or a host no daemon has answered for 5 s.
+typedef enum { POD_HINT_NONE, POD_HINT_NO_COMPUTER, POD_HINT_OPEN_APP } pod_link_hint_t;
+
 typedef struct {
     pod_agent_t agents[POD_AGENTS_MAX];
     uint8_t agent_count;
     pod_tab_t tabs[POD_TABS_MAX];
     uint8_t tab_count, selected;         // tabs holding no agent are left out; selected == tab_count: the window's tab is one of those
     bool linked;
+    pod_link_hint_t hint;                // the first screen draws it only while unlinked
     uint32_t revision;                   // bumped by every feed that changes something
     uint32_t clock_ms;                   // the newest now_ms seen (pod_model_clock); the stale rule reads it
     bool clock_set;

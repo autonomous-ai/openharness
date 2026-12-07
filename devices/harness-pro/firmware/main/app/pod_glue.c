@@ -89,6 +89,13 @@ pod_out_t pod_ui_link(pod_ui_t *u, bool up)
     return synced(u);
 }
 
+void pod_ui_link_hint(pod_ui_t *u, pod_link_hint_t hint)
+{
+    if (u->model.hint == hint) return;   // an unchanged hint costs no redraw
+    u->model.hint = hint;
+    u->dirty = true;
+}
+
 // The model's tabs hold roster indices, so they are rebuilt from the retained swarm frame.
 static void rebuild_tabs(pod_ui_t *u)
 {

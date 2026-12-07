@@ -115,6 +115,8 @@ void pod_ui_render(pod_ui_t *, ht_scene_t *scene, uint32_t now_ms);
 
 // ---- feeds. Each runs pod_nav_sync and returns its effect (usually none) for the caller to perform. ------
 pod_out_t pod_ui_link(pod_ui_t *, bool up);
+// The first screen's line (pro_app_link_hint): no nav sync, as nothing but that line changes.
+void pod_ui_link_hint(pod_ui_t *, pod_link_hint_t hint);
 pod_out_t pod_ui_roster(pod_ui_t *, const pod_roster_row_t *rows, int n);
 // `members` may be NULL (no agentIds); its i-th entry belongs to items[i].
 pod_out_t pod_ui_swarms(pod_ui_t *, const cable_swarm_t *items, int n, const cable_swarm_members_t *members,
