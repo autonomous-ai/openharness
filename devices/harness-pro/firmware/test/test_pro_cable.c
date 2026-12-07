@@ -1603,11 +1603,15 @@ static void the_hold_clears_at_silence(void)
 // The same computer's welcome inside the hold is a new session (its lists asked for, the fresh image's count started) on
 // a screen that never went: pro_app_link(true) there would read as another computer and empty the app ring. It is a
 // relink instead: the library request the unplug dropped is asked again, so a turn that ended unplugged shows at once.
-// Another computer's welcome is a new link for pro_app, as today, and no relink.
+// The new sweep takes only the answer to its own request: neither the one asked before the unplug nor the page the
+// daemon pushes unasked. Another computer's welcome is a new link for pro_app, as today, and no relink.
 static void welcome_inside_the_hold(void)
 {
+    static const char *page = "{\"t\":\"player.library\",\"request\":%d,\"offset\":0,\"total\":1,\"machines\":1,\"rows\":["
+        "{\"id\":\"h1\",\"machineId\":\"m1\",\"name\":\"H1\",\"engine\":\"claude\",\"status\":\"failed\",\"ageSeconds\":3}]}";
     fresh_session();
     const int64_t last = now_us;
+    CHECK(pro_cable_request_library(0, 7));   // its answer is lost with the cable
     host_tick(false, 0);
     host_tick(false, 300);
     CHECK(!pro_cable_connected());
@@ -1618,9 +1622,18 @@ static void welcome_inside_the_hold(void)
     CHECK(pro_cable_connected() && nev == 1 && evs[0].kind == EV_RELINK);
     CHECK(nsent == 2 && strstr(sent[0], "machines.list") && strstr(sent[1], "agents.list"));
     CHECK(confirms == ups + 1);
+    feedf(page, 7);
+    feedf(page, 0);
+    CHECK(nev == 1);
+    CHECK(pro_cable_request_library(0, 8));   // pro_app's next tick
+    feedf(page, 7);
+    CHECK(nev == 1);
+    feedf(page, 8);
+    CHECK(nev == 2 && evs[1].kind == EV_LIBRARY && evs[1].n1 == 1 && !strcmp(evs[1].c, "failed"));
+    reset();
     now_us = last + 16 * 1000000;   // the hold's old silence mark
     pro_cable_tick(NULL);
-    CHECK(pro_cable_connected() && nev == 1);
+    CHECK(pro_cable_connected() && nev == 0);
     host_tick(false, 0);
     host_tick(false, 300);
     CHECK(!pro_cable_connected());
