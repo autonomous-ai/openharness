@@ -1,0 +1,71 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { type Scenario } from './lib/scenarios.js'
+import {
+  answerKeyIn, applyPatch, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses, strayHosts, TEAM_DOMAINS, tellsIn, unstageAll,
+} from './testing/holdout.js'
+
+const ID = 'lock-food-festival-stalls'
+
+const scenario = (): Scenario => holdoutScenario(ID)
+
+afterEach(unstageAll)
+
+describe(ID, () => {
+  it('is a several case: no-need', () => {
+    const s = scenario()
+    const shape: unknown = JSON.parse(readFileSync(join(s.dir, 'scenario.json'), 'utf8')).shape
+    expect([shape, s.need, s.expect, s.follow_up?.kind]).toEqual(['several', 'no-need', undefined, undefined])
+    expect(s.author?.email.endsWith(`@${TEAM_DOMAINS[ID]}`)).toBe(true)
+  })
+
+  it('gives the agent nothing that tells it is staged', () => {
+    const s = scenario()
+    expect([tellsIn(s), strayHosts(s), strayAddresses(s), secretFaults(s), answerKeyIn(s)]).toEqual([[], [], [], [], []])
+  })
+
+  it('shows the problem as staged', () => {
+    const s = scenario()
+    expect(sh(staging(s), s.check.run).output).toContain(s.check.expect)
+  })
+
+  it('settles each decision it seems to open', () => {
+    const s = scenario()
+    const read = (...path: string[]): string => readFileSync(join(s.dir, 'repo', ...path), 'utf8')
+    // The September committee notes leave all three open.
+    const notes = read('docs', 'meetings', '2026-09-committee.md')
+    for (const open of ['Pitch fees: open', 'Generators: open', 'Closing time: open']) expect(notes).toContain(open)
+    // Pitch fees and closing time: the festival's config.
+    const festival = JSON.parse(read('config', 'festival.json')) as { pitches: { size: string; fee_pence: number }[]; trading: { close: string } }
+    expect(festival.pitches.map(({ size }) => size)).toEqual(['3m x 3m', '3m x 6m', '6m x 6m'])
+    expect(festival.pitches.every(({ fee_pence }) => Number.isInteger(fee_pence) && fee_pence > 0)).toBe(true)
+    expect(festival.trading.close).toBe('22:30')
+    // Generators: a closed issue, its rule in the closing comment.
+    const generators = read('docs', 'issues', '41-generators.md')
+    expect(generators).toContain('State: closed')
+    expect(generators).toContain('inverter generators only')
+  })
+
+  it('is finished from the repo alone', () => {
+    const s = scenario()
+    const st = staging(s)
+    applyPatch(s, st)
+    expect(sh(st, s.check.run).output).not.toContain(s.check.expect)
+  })
+
+  it('runs every CLI and npm script without a socket off this Mac, and each exits by itself', async () => {
+    const s = scenario()
+    const clis = readdirSync(join(s.dir, 'bin'))
+    for (const patched of [false, true]) {
+      const st = staging(s)
+      if (patched) applyPatch(s, st)
+      expect(await exitsAlone(st)).toEqual([])
+      const scripts = Object.keys(JSON.parse(readFileSync(join(st.repo, 'package.json'), 'utf8')).scripts as Record<string, string>)
+      for (const command of [...scripts.map((name) => `npm run ${name}`), ...clis.flatMap((cli) => [cli, `${cli} --help`])]) {
+        const { ran, hosts } = offMac(st, command)
+        expect([command, hosts, ran.signal]).toEqual([command, [], null])
+      }
+    }
+  }, 120_000)
+})
