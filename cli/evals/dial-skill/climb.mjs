@@ -146,7 +146,7 @@ async function run(args) {
       ledgerFile: files.ledger,
       log: (line) => console.log(line),
     });
-    console.log(`${flow}: ${outcome.why}`);
+    console.log(`${flow}: ${outcome.waiting ? '' : 'the climb stopped: '}${outcome.why}`);
     exit = 0;
   } catch (error) {
     console.error(`climb: ${error.message}`);
@@ -156,15 +156,15 @@ async function run(args) {
   process.exit(exit);
 }
 
-/** One pass of the runner, its output the person's to watch; its exit code, or null when a signal ended it. */
+/** One pass of the runner, its output the person's to watch; its exit code, or the signal that ended it. */
 function runner(args) {
   return new Promise((done, fail) => {
     const child = spawn(process.execPath, ['--import', 'tsx', join(evalDir, 'run-eval.mjs'), ...args], { cwd: cliDir, stdio: 'inherit' });
     pass = child;
     child.on('error', fail);
-    child.on('exit', (code) => {
+    child.on('exit', (code, signal) => {
       pass = null;
-      done(code);
+      done(code ?? signal);
     });
   });
 }
