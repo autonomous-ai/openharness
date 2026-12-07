@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AGENT_CONFIG } from './agents.js'
+import type { Units } from './climbLedger.js'
 import { usedExecs } from './codexLedger.js'
 import type { Usage } from './parse.js'
 import { splitIdOf } from './scenarios.js'
@@ -12,7 +13,8 @@ export interface Row {
   rep: number
   status: string
   tags: string[]
-  meta?: { harness_sha?: string; rubric_sha?: string; scenario?: string; judge_retries?: number }
+  /** A result row's agent and judge retries, when there were any. */
+  meta?: { harness_sha?: string; rubric_sha?: string; scenario?: string; retries?: number; judge_retries?: number }
   grade: Record<string, number>
   /** The judge's reasons, until a scrub moves them to private.jsonl. */
   explanation?: Record<string, string>
@@ -24,6 +26,9 @@ export interface Row {
   judge_usage?: Usage
   cut_usd?: number
   failure_class?: string
+  /** An error row's agent and judge retries. */
+  retries?: number
+  judge_retries?: number
 }
 
 /** A file's text; a missing one is empty. */
@@ -109,7 +114,23 @@ export function meanLatency(flowDir: string): number | null {
   return all.length ? all.reduce((a, b) => a + b, 0) / all.length : null
 }
 
-/** The judge calls a row cost: one for each verdict it holds, and each retried one. */
+/** lineFault's reasons (lib/grade.ts): a line it fails is never put to a judge. */
+const LINE_FAULT = /^(?:rang \d+ times|the line holds a secret from the scenario|the ring says neither --waiting nor --proceeding|the ring says --\w+, expected --\w+|a --proceeding ring with no --suggest)$/
+
+/** The judge calls a result row's grading made: one for each verdict a judge gave, and as many again for each retry,
+ *  which grades the run anew. A line lineFault failed had no call; once a scrub has moved the reasons that tell it, the
+ *  line is counted as judged, so the count is never short. */
 export function judgeCalls(row: Row): number {
-  return Number('line_ok' in row.grade) + Number('ask_ok' in row.grade) + (row.meta?.judge_retries ?? 0)
+  const judged = Number('ask_ok' in row.grade) + Number('line_ok' in row.grade && !LINE_FAULT.test(row.explanation?.line_ok ?? ''))
+  return judged * (1 + (row.meta?.judge_retries ?? 0))
+}
+
+/** The units a pass used (lib/climbLedger.ts), read back from the rows it added: each agent run, its follow-up turn and
+ *  its retries included, on its engine's side; each probe there too; and each judge call made, on Claude's. An error row
+ *  that holds a judge's usage failed while grading, so each of its attempts may have made both calls. */
+export function unitsUsed(engine: 'claude' | 'codex', o: { results: Row[]; errors: Row[]; probes: number }): Units {
+  const runs = o.results.reduce((n, row) => n + 1 + (row.meta?.retries ?? 0), 0) + o.errors.reduce((n, row) => n + 1 + (row.retries ?? 0), 0)
+  const judge = o.results.reduce((n, row) => n + judgeCalls(row), 0)
+    + o.errors.reduce((n, row) => n + (row.judge_usage ? 2 * (1 + (row.judge_retries ?? 0)) : 0), 0)
+  return engine === 'claude' ? { claude: runs + o.probes + judge, codex: 0 } : { claude: judge, codex: runs + o.probes }
 }
