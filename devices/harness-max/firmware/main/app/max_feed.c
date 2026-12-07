@@ -5,10 +5,10 @@
 
 #include <string.h>
 
-// recap_preview, activity_text and generic_label: copied from PRO/main/app/pro_app.c.
+// copy_cut, recap_preview, activity_text, generic_label, held, id_ok, set_find, set_add and set_remove: copied from
+// PRO/main/app/pro_app.c (held and set_add take the feed, where the Pro reads its own model).
 // TODO(harness-max): share with pro_app.c once the Pro has shipped (PM, 2026-12-07)
 
-// activity_text's helper, copied with it.
 // Copy at most cap-1 bytes, never splitting a UTF-8 character.
 static void copy_cut(char *dst, size_t cap, const char *src)
 {
