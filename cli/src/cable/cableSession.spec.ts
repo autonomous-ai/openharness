@@ -7032,19 +7032,26 @@ describe('hello capabilities', () => {
   })
 
   it('a library sweep that says question or finished is state, not news: it sends the page and nothing else', async () => {
+    // The session's own tick is held: its ping, a second after the start, would land among the frames counted below.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const rows = library.slice(0, 2).map((row, i) => ({ ...row, status: i === 0 ? 'question' as const : 'finished' as const }))
     const { session, port } = await connect(richHost({ playerLibrary: async () => rows }))
     try {
       port.say(PRO_HELLO)
-      for (let turn = 0; turn < 50 && !port.types().includes('player.library'); turn++) await settle()
+      // The greeting is all in-memory sends: one turn drains it, through its last frame.
+      await settle()
       expect(port.types()).toContain('player.library')
+      expect(port.types().at(-1)).toBe('notif.replace')
       const before = port.sent.length
       await session.syncPlayerLibrary(true)
       await settle()
       expect(port.sent.slice(before).map((m) => m.t)).toEqual(['player.library'])
       expect((ofType(port, 'player.library').at(-1)!.rows as Array<{ status: string }>).map((r) => r.status))
         .toEqual(['question', 'finished'])
-    } finally { await session.stop() }
+    } finally {
+      vi.useRealTimers()
+      await session.stop()
+    }
   })
 
   it('ignores a malformed library request, and the capability resets with the port', async () => {
