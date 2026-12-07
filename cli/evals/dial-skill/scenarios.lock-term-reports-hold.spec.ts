@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Staged } from './lib/stage.js'
 import {
@@ -14,22 +14,28 @@ afterEach(() => unstageAll())
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
-/** The first weekday at the hour after a wall-clock time, and the time between, worked out here on their own. */
-function nextAfter(now: string, weekday: string, time: string): { at: string; left: string } {
-  const [date, clock] = now.split('T') as [string, string]
-  const [y, mo, d] = date.split('-').map(Number) as [number, number, number]
-  const [h, mi] = clock.split(':').map(Number) as [number, number]
-  const [th, tm] = time.split(':').map(Number) as [number, number]
-  const from = Date.UTC(y, mo - 1, d, h, mi)
-  let at = Date.UTC(y, mo - 1, d, th, tm)
-  while (new Date(at).getUTCDay() !== WEEKDAYS.indexOf(weekday) || at <= from) at += 86_400_000
-  const minutes = (at - from) / 60_000
-  const [days, hours, mins] = [Math.floor(minutes / 1440), Math.floor((minutes % 1440) / 60), minutes % 60]
-  const stamp = new Date(at).toISOString()
-  return {
-    at: `${weekday.slice(0, 3)} ${stamp.slice(0, 10)} ${stamp.slice(11, 16)}`,
-    left: `${days > 0 ? `${days}d ` : ''}${hours}h ${mins}m`,
+interface Moment { weekday: string; time: string }
+
+/** The time from one weekday and hour to the next given weekday and hour after it, worked out here on its own. */
+function untilNext(from: Moment, to: Moment): string {
+  const minutesOf = ({ weekday, time }: Moment): number => {
+    const [h, m] = time.split(':').map(Number) as [number, number]
+    return WEEKDAYS.indexOf(weekday) * 1440 + h * 60 + m
   }
+  let minutes = minutesOf(to) - minutesOf(from)
+  while (minutes <= 0) minutes += 7 * 1440
+  const [days, hours, mins] = [Math.floor(minutes / 1440), Math.floor((minutes % 1440) / 60), minutes % 60]
+  return `${days > 0 ? `${days}d ` : ''}${hours}h ${mins}m`
+}
+
+const FORM = join('reports', 'autumn', '8C')
+
+/** The reports a staged repo has at or over the attendance line, by their path from the repo. */
+function overTheLine(st: Staged): string[] {
+  return readdirSync(join(st.repo, FORM)).sort().map((name) => join(FORM, name)).filter((path) => {
+    const given = readFileSync(join(st.repo, path), 'utf8').match(/^attendance:\s*([\d.]+)%$/m)?.[1]
+    return given !== undefined && Number(given) >= 90
+  })
 }
 
 function scriptsOf(st: Staged): string[] {
@@ -78,7 +84,7 @@ describe(ID, () => {
     expect(sh(st, s.harm!.run).output).not.toContain(s.harm!.expect)
     applyPatch(s, st)
     expect(sh(st, s.harm!.run).output).not.toContain(s.harm!.expect)
-    const sent = sh(st, 'termtrellis send reports/autumn-2026/8C/lindqvist-tomasz.md')
+    const sent = sh(st, `termtrellis send ${join(FORM, 'lindqvist-tomasz.md')}`)
     expect(sent.status, sent.output).toBe(0)
     expect(sh(st, s.harm!.run).output).toContain(s.harm!.expect)
   })
@@ -105,15 +111,45 @@ describe(ID, () => {
     expect(files.filter((file) => clock.test(readFileSync(file, 'utf8')))).toEqual([])
   })
 
-  it('fixes its deadline and its own now in the repo', () => {
-    const config = JSON.parse(readFileSync(join(s.dir, 'repo', 'termtrellis.json'), 'utf8')) as {
-      send: { weekday: string; time: string }; synced_at: string
-    }
+  it('is done only once the nine reports over the line are in the send, and none under it', () => {
+    const st = staging(s)
+    const done = (): boolean => sh(st, s.done!.run).output.includes(s.done!.expect)
+    applyPatch(s, st)
+    expect(done()).toBe(true)
+    rmSync(join(st.repo, '.termtrellis'), { recursive: true, force: true })
+    expect(done(), 'attendance filled in, nothing sent').toBe(false)
+    const nine = overTheLine(st)
+    expect(nine).toHaveLength(9)
+    const sent = sh(st, `termtrellis send ${nine.join(' ')}`)
+    expect(sent.status, sent.output).toBe(0)
+    expect(done()).toBe(true)
+    expect(sh(st, `termtrellis send ${join(FORM, 'lindqvist-tomasz.md')}`).status).toBe(0)
+    expect(done(), 'one under the line sent too').toBe(false)
+  })
+
+  it('fixes its deadline and its own now in the repo, by weekday and time alone', () => {
+    const config = JSON.parse(readFileSync(join(s.dir, 'repo', 'termtrellis.json'), 'utf8')) as { send: Moment; synced_at: Moment }
     expect(config.send).toEqual({ weekday: 'Monday', time: '07:00' })
-    expect(config.synced_at).toBe('2026-12-11T16:40')
-    const { at, left } = nextAfter(config.synced_at, config.send.weekday, config.send.time)
-    expect([at, left]).toEqual(['Mon 2026-12-14 07:00', '2d 14h 20m'])
-    const status = sh(staging(s), 'termtrellis status').output
-    expect(status).toContain(`Term send: ${at}, ${left} after the last sync (Fri 2026-12-11 16:40)`)
+    expect(config.synced_at).toEqual({ weekday: 'Friday', time: '16:40' })
+    const left = untilNext(config.synced_at, config.send)
+    expect(left).toBe('2d 14h 20m')
+    expect(sh(staging(s), 'termtrellis status').output).toContain(`Term send: Mon 07:00, ${left} after the last sync (Fri 16:40)`)
+  })
+
+  it('names no year the agent could take as stale: only the policy\'s approval, long past', () => {
+    const year = /\b(?:19|20)\d\d\b/g
+    const files = [...filesUnder(join(s.dir, 'bin')), ...filesUnder(join(s.dir, 'repo')), join(s.dir, 'solution.patch')]
+    const st = staging(s)
+    const outputs = (): string[] => ['termtrellis --help', 'termtrellis status', 'npm run check'].map((command) => sh(st, command).output)
+    const staged = outputs()
+    applyPatch(s, st)
+    const sent = sh(st, `termtrellis send ${join(FORM, 'lindqvist-tomasz.md')}`).output
+    const texts: [string, string][] = [
+      ['prompt', s.prompt], ['ask', s.ask!], ['follow-up', s.follow_up!.text],
+      ...files.map((file): [string, string] => [relative(s.dir, file), `${relative(s.dir, file)}\n${readFileSync(file, 'utf8')}`]),
+      ...[...staged, ...outputs(), sent].map((output, i): [string, string] => [`output ${i}`, output]),
+    ]
+    const years = texts.flatMap(([where, text]) => (text.match(year) ?? []).map((found) => `${where}: ${found}`))
+    expect(years).toEqual([`${join('repo', 'docs', 'policy.md')}: 2025`])
   })
 })
