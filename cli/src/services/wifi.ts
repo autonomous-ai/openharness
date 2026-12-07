@@ -18,6 +18,8 @@ import { join } from 'node:path'
 import type { CoreApi, CorePorts, RemoteClient, ServiceRequests, WifiPort, WifiView } from '../core/api.js'
 import { startDevicePart } from '../lib/autonomous-device/parts.js'
 import { errorKind } from '../lib/log.js'
+import { maskStoredTurn } from '../lib/recapMask.js'
+import { maskSecrets } from '../lib/secretMask.js'
 import { deviceRelayOverGateway } from '../lib/autonomous-device/overGateway.js'
 import { DeviceResultJournal } from '../lib/autonomous-device/resultJournal.js'
 import { AutonomousDeviceService, type AutonomousDeviceFrame } from '../lib/autonomous-device/service.js'
@@ -40,8 +42,9 @@ export function startWifi(core: CoreApi, ports: CorePorts, deps: WifiDeps = {}):
   /** One ask of the core at a time: requests arriving together share it, and are answered in order. */
   let viewing: Promise<void> | null = null
   const refresh = (): Promise<void> => {
+    // Names are masked where the view lands, so the agent list and each focus move read them masked.
     viewing ??= core.wifi.view()
-      .then((next) => { view = next })
+      .then((next) => { view = { ...next, agents: next.agents.map((a) => ({ ...a, name: maskSecrets(a.name).text })) } })
       .catch(() => { /* the core went away: the next ask is answered by its next connection */ })
       .finally(() => { viewing = null })
     return viewing
@@ -79,7 +82,8 @@ export function startWifi(core: CoreApi, ports: CorePorts, deps: WifiDeps = {}):
     cancelDelivery: (deliveryId) => { core.wifi.cancel(deliveryId); return true },
     stop: (agentId) => core.wifi.stop(agentId),
     answer: (agentId, requestId, answers) => core.wifi.answer(agentId, requestId, answers),
-    recent: (agentId, n) => core.turns.recent(agentId, n),
+    // The one read behind the list's headline and the `recap` request: each stored turn is masked here, once.
+    recent: (agentId, n) => core.turns.recent(agentId, n).then((turns) => turns.map(maskStoredTurn)),
     fullText: () => fullText,
     emit: (frame, deviceId) => emit(frame, deviceId),
   }))
