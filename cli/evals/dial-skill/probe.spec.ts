@@ -376,3 +376,12 @@ describe('matchesProbe', () => {
     expect(matchesProbe(undefined, probe)).toBe(false)
   })
 })
+
+describe('readListing in a climb flow', () => {
+  it("reads a staged candidate's description as full", () => {
+    const staged: StagedSkill[] = [{ name: 'dial', description: 'X' }]
+
+    expect(readListing(transcript({ content: lines('- dial: X'), isInitial: true }), staged)?.dial).toBe('full')
+    expect(readListing(transcript({ content: lines(`- dial: ${DIAL_SKILL_DESCRIPTION}`), isInitial: true }), staged)?.dial).toBe('cut')
+  })
+})
