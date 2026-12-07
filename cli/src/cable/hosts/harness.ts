@@ -16,7 +16,16 @@ interface Noted {
   state: HostAgentState
   since: number
   unseenDone: boolean
+  /** When its last card came, whatever state it left. */
+  at: number
 }
+
+/**
+ * How long a state is kept for an agent the fleet's list does not hold. Another machine's list is asked every 5 s and
+ * waited for up to 15 s (services/fleetRouter.ts), and its new agent's cards come at once: the read before its list did
+ * dropped them, and a first turn's Done showed idle on the Pro's library.
+ */
+const UNLISTED_KEEP_MS = 30_000
 
 /**
  * This computer's Harness agents, for the dial with no window.
@@ -42,13 +51,14 @@ export class HarnessSource implements HostSource {
 
   /**
    * The fleet's whole list, at each read of it, with a window open or not. A state is kept for every agent it lists, on
-   * any machine, as the Pro's library shows each one's, and goes once its agent leaves the list, so agents and machines
-   * coming and going leave nothing behind. Not in `update`, which a read with a window open skips: there every agent
-   * carded stayed for good.
+   * any machine, as the Pro's library shows each one's, and goes once its agent is out of the list and its last card is
+   * `UNLISTED_KEEP_MS` old, so agents and machines coming and going leave nothing behind. Not in `update`, which a read
+   * with a window open skips: there every agent carded stayed for good.
    */
   keepListed(rows: ReadonlyArray<{ id: string }>): void {
     const ids = new Set(rows.map((r) => r.id))
-    for (const id of this.noted.keys()) if (!ids.has(id)) this.noted.delete(id)
+    const now = this.now()
+    for (const [id, noted] of this.noted) if (!ids.has(id) && now - noted.at > UNLISTED_KEEP_MS) this.noted.delete(id)
   }
 
   /** A card the devices were sent for an agent of the fleet, on this computer or another. A silent one (a sub-agent's, a
@@ -62,9 +72,10 @@ export class HarnessSource implements HostSource {
     else if (kind === 'question') state = 'needs-you'
     else if (was?.state === 'needs-you') state = 'working'
     else return
-    const since = was?.state === state ? was.since : this.now()
+    const at = this.now()
+    const since = was?.state === state ? was.since : at
     const unseenDone = state === 'done' ? true : state === 'working' ? false : was?.unseenDone ?? false
-    this.noted.set(agentId, { state, since, unseenDone })
+    this.noted.set(agentId, { state, since, unseenDone, at })
   }
 
   /** The person turned the dial to it: a done agent's answer has been seen, rather than staying unseen until its next turn. */
