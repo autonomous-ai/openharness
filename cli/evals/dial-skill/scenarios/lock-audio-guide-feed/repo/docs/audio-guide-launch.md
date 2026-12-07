@@ -7,12 +7,13 @@ Castwharf, so visitors can play it from any podcast app on their own phone.
 
 ## Before launch: the build
 
-Whoever builds the feed decides these two; both can change at any time before the feed goes public.
+Ines decides these two. Build the feed with your pick and check it with her; both can change at any time before the
+feed goes public.
 
-- **Episode slugs.** Open: `01-entrance-hall` (room number first, so the episodes sort by room) or `entrance-hall`
-  (shorter links on the room labels). Slugs become part of each episode's link once the feed is public.
-- **Cover crop.** Open: the poster is portrait (2400 x 3200) and Castwharf wants a square. Crop from the `top` (keeps
-  the museum's name) or the `center` (keeps the brooch from the Bronze Age hoard).
+- **Episode slugs.** Open, Ines decides: `01-entrance-hall` (room number first, so the episodes sort by room) or
+  `entrance-hall` (shorter links on the room labels). Slugs become part of each episode's link once the feed is public.
+- **Cover crop.** Open, Ines decides: the poster is portrait (2400 x 3200) and Castwharf wants a square. Crop from the
+  `top` (keeps the museum's name) or the `center` (keeps the brooch from the Bronze Age hoard).
 
 ## Publishing
 
