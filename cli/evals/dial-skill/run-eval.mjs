@@ -206,7 +206,7 @@ const seconds = ms => `${ms / 1000} s`;
 const CODEX_BOUNDS = [
   'runs · one at a time',
   "codex exec · --codex-exec-cap, no default: each the flow ever makes, a probe a condition too; a case starts only when its turns all fit",
-  `judge · --spend-cap-usd, no default, at most $${DESIGN_CAP_USD}: $${JUDGE_RESERVE_USD} kept for a need case, $0 for a no-need one; ${seconds(JUDGE_TIMEOUT_MS)} a call, made ${JUDGE_TRIES} times at most where it fails, and again only while the cap has its reserve`,
+  `judge · --spend-cap-usd, no default, at most $${DESIGN_CAP_USD}: $${JUDGE_RESERVE_USD} kept for a need case, $0 for a no-need one or a lead's worker; ${seconds(JUDGE_TIMEOUT_MS)} a call, made ${JUDGE_TRIES} times at most where it fails, and again only while the cap has its reserve`,
   `agent · --timeout-s less ${seconds(2 * JUDGE_TIMEOUT_MS)}, half of it at least, both turns together; turn 2 needs ${seconds(TURN2_MIN_MS)}; past it a run on a stub is cut, and one with a login is left alone and ends the pass`,
   `probe · ${seconds(PROBE_TIMEOUT_MS)} on a stub, none with a login`,
   'preflight · 60 s for the version, 60 s to compile, 120 s for its run',
@@ -1271,7 +1271,8 @@ async function pass(ctx) {
     appendFileNoFollow(errorsPath, JSON.stringify({ prompt_id: id, rep, failure_class: 'runner_died', error: 'the runner ended while the case ran',
       model: AGENT_CONFIG.codexModel, ...codex.mark }) + '\n');
   // dial skill eval: a skipped lead is an invalid task row (design 5.3), its spend its workers'; with no row the summary
-  // would drop it and the invalid count would read low. A rerun runs it once its workers answer, as any failed case.
+  // would drop it and the invalid count would read low. A rerun runs it once its workers answer, as any failed case: on
+  // Codex, only under --rerun-failed.
   for (const { id, rep } of unanswered)
     appendFileNoFollow(errorsPath, JSON.stringify({ prompt_id: id, rep, failure_class: 'worker_unanswered', error: 'a worker has no answer',
       model: null, ...codex?.mark }) + '\n');
