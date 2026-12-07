@@ -385,8 +385,9 @@ describe("tier A's world on the Pro", () => {
     }
   })
 
-  it('sees what the Pro wrote to the daemon, from time 0; the round has no such record', async (ctx) => {
-    expect(worldOn('darwin').world.seen([])).not.toHaveProperty('sent')
+  it('sees what the dial wrote to the daemon, from time 0, the round as the Pro', async (ctx) => {
+    // The round's record too: a refused check reads that no voice.begin left either dial.
+    expect(worldOn('darwin').world.seen([]).sent).toEqual([])
     const world = proWorld(ctx)
     const dial = world.dial as ProSimDial
     await world.dial.replug()

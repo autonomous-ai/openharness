@@ -76,8 +76,9 @@ describe("Orca's scenarios", () => {
     }
   })
 
-  it("O22's words to a resting chat are refused with Orca's sentence, and O23's to a live Claude Code chat go by the mod", () => {
-    expect(byId('O22').checks).toEqual([{ id: 'refused', kind: 'refused', dim: 'D5', session: 'a', text: 'Type in Orca for chats.', after: 'voice' }])
+  it("O22's words to a resting chat are refused on the dial with both firmwares' words, and O23's to a live Claude Code chat go by the mod", () => {
+    // ui_habitat.c and pro_app.c `block_reason`: a row with no voice cap gets no voice.begin, only where to see it.
+    expect(byId('O22').checks).toEqual([{ id: 'refused', kind: 'refused', dim: 'D5', session: 'a', text: 'See it in Orca', after: 'voice' }])
     expect(byId('O23').checks.flatMap((c) => (c.kind === 'voice' ? [[c.session, c.path]] : []))).toEqual([['a', 'mod']])
     expect(byId('O23').title).toContain('until the owner tries it in Orca by hand')
   })

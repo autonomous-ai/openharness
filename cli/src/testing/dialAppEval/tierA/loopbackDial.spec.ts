@@ -96,6 +96,28 @@ describe("tier A's loopback dial", () => {
     ])
   })
 
+  it("words to an agent whose row takes no voice send nothing and the face says where to see it for 2 s, as ui_habitat.c's", async () => {
+    const dial = new LoopbackDial(() => Date.now())
+    const { tell, said } = await opened(dial)
+    await tell({ t: 'welcome', proto: 3 }, { t: 'apps', shown: 'orca' }, { t: 'agents.begin' },
+      { t: 'agent', id: 'eval-a', host: 'orca', caps: 'sf' }, { t: 'agent', id: 'eval-b', host: 'orca' }, { t: 'agents.end', total: 2 })
+    vi.advanceTimersByTime(CAROUSEL_REFRESH_MS)
+    dial.swipe('eval-a')
+    dial.voice([Buffer.alloc(320)])
+    expect(said('voice.begin')).toEqual([])
+    expect(dial.faces.at(-1)).toMatchObject({ active: 'eval-a', hint: 'See it in Orca' })
+    vi.advanceTimersByTime(1_999)
+    expect(dial.faces.at(-1)?.hint).toBe('See it in Orca')
+    vi.advanceTimersByTime(1)
+    expect(dial.faces.at(-1)?.hint).toBeUndefined()
+    // A row that names no caps takes them all (cable_client.c caps_of): its words go, and the dial keeps what it sent.
+    dial.swipe('eval-b')
+    dial.voice([Buffer.alloc(320)])
+    expect(said('voice.begin')).toEqual([expect.objectContaining({ agentId: 'eval-b' })])
+    expect(dial.sent.map((s) => s.message.t).filter((t) => t !== 'hello' && t !== 'machines.list' && t !== 'agents.list'))
+      .toEqual(['focus', 'focus', 'voice.begin', 'voice.end'])
+  })
+
   it("each face records the carousel's refused count, and a refusal alone makes a new face", async () => {
     const dial = new LoopbackDial(() => Date.now())
     const { tell } = await opened(dial)

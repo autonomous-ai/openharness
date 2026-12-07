@@ -508,41 +508,61 @@ describe('voice', () => {
     expect(results.map((r) => [r.check, r.score])).toEqual([['v.reached', 0], ['v.once', 0], ['v.exact', 0]])
     expect(results[0]!.evidence).toEqual(['voice.error at 700', 'voice.transcript at 800', 'no delivery'])
   })
+
+  it('a talk the round refused on its face (a row with no voice cap) scores 0 and says so, with that face, so its probe is caught', () => {
+    const refused = seen(s, [500], { faces: [face(400, A), { ...face(500, A), hint: 'See it in Claude' }], sent: [] })
+    const results = run(voice, s, refused)
+    expect(scores(results)).toEqual({ reached: 0, once: 0, exact: 0 })
+    expect(results[0]!.evidence).toEqual(['no voice.begin from the dial', 'face at 500: a'])
+    expect(uncaughtProbes({ probes: run({ ...voice, session: 'ghost' }, s, refused) })).toEqual([])
+  })
 })
 
 describe('refused', () => {
   const s = scenario([{ kind: 'voice', transcript: 'Eval hello', target: 'a', label: 'go' }])
-  const refused: Check = { id: 'n', kind: 'refused', dim: 'D5', session: 'a', text: 'Eval no route.', after: 'go' }
-  const error = (at: number, message = 'Eval no route.') => frame(at, { t: 'voice.error', message })
+  const refused: Check = { id: 'n', kind: 'refused', dim: 'D5', session: 'a', text: 'Eval see it.', after: 'go' }
+  /** The round's face with its hint line, as the dial records it while the hint shows. */
+  const hinted = (at: number, active: SessionDef, hint = 'Eval see it.'): Seen['faces'][number] => ({ ...face(at, active), hint })
+  const begin = (at: number): NonNullable<Seen['sent']>[number] => ({ at, message: { t: 'voice.begin', agentId: id(A) } })
   const to = (at: number, target: string | null): Seen['deliveries'][number] => ({ at, path: 'mod', target, text: 'Eval hello' })
 
-  it("the product's own sentence, while the face showed the session, and no words delivered, passes", () => {
-    const results = run(refused, s, seen(s, [500], { faces: [face(100, B), face(400, A)], frames: [error(600)] }))
+  it("the dial's own sentence on the face the words were spoken to, no voice.begin sent and no words delivered, passes", () => {
+    const results = run(refused, s, seen(s, [500], { faces: [face(100, B), face(400, A), hinted(500, A), face(2500, A)], sent: [] }))
     expect(scores(results)).toEqual({ said: 1, kept: 1 })
     expect(results.every((r) => !r.timed)).toBe(true)
-    expect(results[0]!.evidence).toEqual(['face at 400: a', 'voice.error at 600, text exact'])
+    // The hint's face comes at the words' own time: the face they were spoken to is that one, on the same agent.
+    expect(results[0]!.evidence).toEqual(['face at 500: a', 'sentence on the face'])
   })
 
-  it('another sentence fails said, words delivered to any session fail kept, and no refusal fails both', () => {
-    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, A)], frames: [error(600, 'Eval other.')] })))).toEqual({ said: 0, kept: 1 })
-    const sent = run(refused, s, seen(s, [500], { faces: [face(400, A)], frames: [error(600)], deliveries: [to(700, 'b')] }))
-    expect(scores(sent)).toEqual({ said: 1, kept: 0 })
-    expect(sent[0]!.evidence).toEqual(['face at 400: a', 'voice.error at 600, text exact', 'delivery at 700 via mod to b'])
-    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, A)], deliveries: [to(700, 'a')] })))).toEqual({ said: 0, kept: 0 })
-    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, A)] })))).toEqual({ said: 0, kept: 0 })
+  it('another sentence fails said; a voice.begin sent, or words delivered to any session, fail kept', () => {
+    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, A), hinted(500, A, 'Eval other.')], sent: [] })))).toEqual({ said: 0, kept: 1 })
+    const begun = run(refused, s, seen(s, [500], { faces: [face(400, A), hinted(500, A)], sent: [begin(500)] }))
+    expect(scores(begun)).toEqual({ said: 1, kept: 0 })
+    expect(begun[0]!.evidence).toEqual(['face at 500: a', 'sentence on the face', 'voice.begin at 500'])
+    const delivered = run(refused, s, seen(s, [500], { faces: [face(400, A), hinted(500, A)], sent: [], deliveries: [to(700, 'b')] }))
+    expect(scores(delivered)).toEqual({ said: 1, kept: 0 })
+    expect(delivered[0]!.evidence).toEqual(['face at 500: a', 'sentence on the face', 'delivery at 700 via mod to b'])
   })
 
-  it('words spoken to another session were not refused for this one, and a refusal before `after` is not this step\'s', () => {
-    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, B)], frames: [error(600)] })))).toEqual({ said: 0, kept: 0 })
-    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, A)], frames: [error(450)] })))).toEqual({ said: 0, kept: 0 })
+  it("the daemon's refusal is not the dial's: a voice.begin answered by a voice.error with the sentence passes neither", () => {
+    const frames = [frame(600, { t: 'voice.error', message: 'Eval see it.' })]
+    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, A)], frames, sent: [begin(500)] })))).toEqual({ said: 0, kept: 0 })
+  })
+
+  it('a driver that keeps no record of what the dial sent cannot show it sent nothing: kept fails', () => {
+    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, A), hinted(500, A)] })))).toEqual({ said: 1, kept: 0 })
+  })
+
+  it('words spoken to another session were not refused for this one, and a sentence before `after` is not this step\'s', () => {
+    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, B), hinted(600, B)], sent: [] })))).toEqual({ said: 0, kept: 0 })
+    expect(scores(run(refused, s, seen(s, [500], { faces: [hinted(450, A)], sent: [] })))).toEqual({ said: 0, kept: 1 })
     // A face after the words is not the one they were spoken to.
-    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, B), face(550, A)], frames: [error(600)] })))).toEqual({ said: 0, kept: 0 })
+    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, B), hinted(550, A)], sent: [] })))).toEqual({ said: 0, kept: 0 })
   })
 
-  it("a probe on a session never on the face is caught, and no evidence holds the words or the product's sentence", () => {
+  it("a probe on a session never on the face is caught, and no evidence holds the words or the dial's sentence", () => {
     const ghost: Check = { ...refused, session: 'ghost' }
-    const results = run(ghost, s, seen(s, [500], { faces: [face(400, A)], frames: [error(600), frame(650, { t: 'voice.transcript', text: 'Eval hello' })],
-      deliveries: [to(700, 'a')] }))
+    const results = run(ghost, s, seen(s, [500], { faces: [face(400, A), hinted(500, A)], sent: [], deliveries: [to(700, 'a')] }))
     expect(uncaughtProbes({ probes: results })).toEqual([])
     for (const line of results.flatMap((r) => r.evidence)) expect(line).not.toMatch(/Eval/)
     // A driver that saw nothing says nothing.
@@ -1849,13 +1869,12 @@ describe('the Pro', () => {
     })
   })
 
-  it('refused also needs the sentence among the texts of a face in the window', () => {
+  it("refused reads the sentence among the texts of the Pro's faces in the window", () => {
     const s = scenario([{ kind: 'voice', transcript: 'Eval hello', target: 'a', label: 'go' }], sessions)
-    const refused: Check = { id: 'n', kind: 'refused', dim: 'D5', session: 'a', text: 'Eval no route.', after: 'go' }
-    const error = frame(600, { t: 'voice.error', message: 'Eval no route.' })
-    expect(scores(pro(refused, s, seen(s, [500], { faces: [at(400, onAgent(A))], frames: [error] })))).toEqual({ said: 0, kept: 1 })
-    const said = pro(refused, s, seen(s, [500], { faces: [at(400, onAgent(A)), at(650, onAgent(A, { runs: [line('Eval no route.')] }))],
-      frames: [error] }))
+    const refused: Check = { id: 'n', kind: 'refused', dim: 'D5', session: 'a', text: 'Eval see it.', after: 'go' }
+    expect(scores(pro(refused, s, seen(s, [500], { faces: [at(400, onAgent(A))], sent: [] })))).toEqual({ said: 0, kept: 1 })
+    const said = pro(refused, s, seen(s, [500], { faces: [at(400, onAgent(A)), at(650, onAgent(A, { runs: [line('Eval see it.')] }))],
+      sent: [] }))
     expect(scores(said)).toEqual({ said: 1, kept: 1 })
     for (const l of said.flatMap((r) => r.evidence)) expect(l).not.toMatch(/Eval/)
   })
