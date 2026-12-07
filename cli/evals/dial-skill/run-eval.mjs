@@ -1238,6 +1238,10 @@ async function main() {
     }
   const text = st.climb ? variantSkill ?? undefined : undefined;
   const ctx = { ...args, state: st, ...variantHooks(st.climb?.hooks ? resolve(st.climb.hooks) : vdir, st), codex, text }; // dial skill eval: read once, after the gate
+  // dial skill eval: a climb's hooks folder holds both files, or every case of the climb would run without its hooks.
+  if (st.climb?.hooks && (ctx.hooks === undefined || ctx.answers === undefined)) {
+    eprint(`${st.climb.hooks} must hold hooks.json and harness-answers.json`); process.exit(2);
+  }
   if (staged !== null && variantSkill === null) writeFileNoFollow(join(vdir, 'SKILL.md'), staged);
   // dial skill eval: the cap is on the flow's total, so the guard starts from what every pass before this one spent. In a
   // climb flow the cap is this pass's, so the guard starts at zero.
