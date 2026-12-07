@@ -138,12 +138,14 @@ both ways inside them, so their order against everything else is fixed:
 Every answer is one line:
 
 ```
-{"tx": ["<base64>", …], "next": ms, "fault": null}
+{"tx": ["<base64>", …], "next": ms, "drawn": bool, "screen": {…}, "fault": null}
 ```
 
 - `tx`: what the Pro wrote with `cable_link_send` or `cable_link_send_nowait` since the last answer, in order. That
   includes its own hello, with the capabilities its source names.
 - `next`: its next due wake: the hello task, the link's idle tick or the render task.
+- `drawn`: whether the command drew a scene; `screen`, only when it did, is that screen as `{"screen": true}` answers
+  it. A face is recorded from the answer that drew it: asked for after, the screen would show what later commands did.
 
 **The hello task.** It runs on a thread of its own, captured by the `xTaskCreate` stub as `test_pro_cable.c` keeps it.
 - Its `ulTaskNotifyTake` returns at once after `pro_cable_start`.
@@ -169,10 +171,12 @@ fails the whole run, as a wrong-session send does:
 - a sanitizer abort, or any exit;
 - no answer within 5 s.
 
-The driver records it as a `simFault` with the step and the sim's stderr.
+The driver records it as a `simFault` with the scenario's step (`step 4 (swipe onA)`, or `after step 4 (swipe onA)`
+while it waits), the command the sim was answering, and the sim's stderr. The sim runs with `PATH` alone, so a host's
+sanitizer options never change what it reports.
 
-**Build.** `cli/src/testing/dialAppEval/proSim.ts` builds the binary into a temp folder, named by a hash of every file it
-compiles and the font. The tier A spec runs it in its own `vi.hoisted`, before `node:child_process` is mocked, so
+**Build.** `cli/src/testing/dialAppEval/proSim.ts` builds the binary into `cli/node_modules/.cache/harness-pro-sim/`, in
+a folder named by a hash of every file it compiles and the font. The tier A spec runs it in its own `vi.hoisted`, before `node:child_process` is mocked, so
 `cli/vitest.config.ts` is not touched and only the shard that runs the spec builds it (PM, 2026-12-07). `run.ts` runs
 it for the eval command. The binary's path reaches the spec in `PRO_SIM_BIN`.
 
@@ -207,7 +211,7 @@ that is not allowed: the spec fails when `CI` is set and the Pro runs are gapped
 
 **Dimensions.** `P1`, `P2` and `P3` are added to `Dimension`. `WEIGHTS` gets `P1: 10, P2: 5, P3: 5`, beside the D
 weights. No round check is a P check, so the round's scores on today's scenarios are exactly today's. The shared
-regressions (PR3, PR4, PR6) add round checks of their own, and the round's score moves only by them.
+regressions (PR3, PR4, PR6, and PR5c's focus) add round checks of their own, and the round's score moves only by them.
 
 **The report and the grade.**
 - Every table is per device: apps × dimensions, held-out, per tier, per platform, and the ranked groups (device × app ×
@@ -229,25 +233,28 @@ regressions (PR3, PR4, PR6) add round checks of their own, and the round's score
 - **Firmware updates.** `CABLE_FW_DISABLE` is set in `vi.hoisted` for the whole spec. The Pro's hello names its
   firmware, and a hello that names one has the daemon read the manifest over the network (`cableHost.ts` `firmwareFor`;
   `env` is read once at import). The round's hello names none, so it is not affected.
-- **Faces.** A face is recorded on each screen change:
+- **Faces.** A face is recorded from each answer that drew, with the screen it carries:
   - `page`: the app shown in the Pro's room, `recent`, `home` or `tabs`;
   - `active`: the top agent frame's agent, else null;
   - `refused`: always 0;
   - plus the screen.
-- **Start.** For the Pro, `start()` waits for the welcome and the first `apps`. When the scenario's page has agents, it
-  then picks the page with gestures (Home → Apps pill → swipe to the app's card → tap). The round's start is
-  unchanged.
+- **Start.** For the Pro, `start()` waits for the welcome and an `apps`, and reads the latest. When the scenario's page
+  has agents, it then picks the page with gestures (Home → Apps pill → swipe to the app's card → tap). It fails, as a
+  start with no welcome does, when no `apps` comes, and with the screen when the picked room does not open. The
+  round's start is unchanged.
 
 **Dial steps on the Pro.** Gestures on the glass, at coordinates read from the screen's hit list. The Pro has no list of
 rows to tap: a room is entered by a pick, which lands on the app's first agent, and moves by swipes. A gesture that
-cannot reach its target fails its step with the screen as evidence.
+cannot reach its target fails its step with the screen as evidence. A Needs you card up is set aside first (a swipe up
+from the bottom, once its 700 ms with no touch are past): on it a sideways swipe pages its rows and a tap is its own.
 
 | Step | On the Pro |
 |---|---|
 | `pick` page | Home → Apps pill → swipe to that app's card → tap it |
 | `swipe` session | on the agent screen of the room shown (after a `pick` when another is shown), swipe toward the session until it shows, at most the ring's length, then the round's rest time |
-| `tap` session | as `swipe`, then the agent screen's open control (the hit that sends `agent.open` as a tap) |
-| `voice` | on the session's agent screen, the talk control held for the audio, its PCM fed by `pcm` commands, released |
+| `tap` session | as `swipe`: the agent screen has no open control (a tap there talks), so the swipe that lands is the Pro's open |
+| `voice` | on the session's agent screen, a tap to talk, the PCM fed by `pcm` commands, a tap to send |
+| `home` | swipes up from the bottom until Home shows (Pro only) |
 | `unplug` | `host: false`, then the port closes |
 | `replug` | `host: true`, then the port opens |
 | `stroke` | a vertical drag on the agent screen, which the Pro sends as `scroll` |
@@ -285,7 +292,8 @@ so the Linux tier A run grades it on the platform it is given. A host part that 
 macOS reports it, say) is played by tier A's fakes, as the round's scenarios do. Any scenario that cannot run on Linux
 names the case and the reason in the plan, and the PR body repeats it.
 
-Tier A runs on the round dial too for PR3, PR4 and PR6. Tier B is the next item's.
+Tier A runs on the round dial too for PR3, PR4, PR5c and PR6. A case whose expectation is "as the round does" runs on
+the round in tier A, so the round's run proves it (PR5c, PM 2026-12-07). Tier B is the next item's.
 
 ### PR1: no daemon answering, and a linked empty Home
 
@@ -295,7 +303,8 @@ Home.
 2. Wait until 21 s have passed (the Pro learns the daemon is gone after 15 s of silence, then shows its hint 5 s later).
    Then `text` shows "Open Harness on your computer.". The not-linked Home keeps its shimmer and bar with the hint
    under them, by #4770's design (PM, 2026-12-07), so it is not checked for `steady`.
-3. `devices.start` → `screen` is Home with the agent back.
+3. `devices.start` → `screen` is the agent's room on `claude`, and `ring` has the agent back. The firmware reopens the
+   room after the restart (orchestrator decision, 2026-12-07), so bug 1's red-then-green check is the hint text.
 
 **PR1b.** The devices are up with no agent, the Pro welcomed. After 2 s, `steady` over 2 s.
 
@@ -312,10 +321,15 @@ next ×2 and prev ×2:
 The plan's first task finds the daemon world that makes the Pro hold both apps' agents and follow Y's. If no world the
 product makes does that, PR2 is reported as such and kept in the firmware's own tests alone.
 
+**Kept in `test_pod_nav.c`** (PM, 2026-12-07): in the app-filtered view the daemon sends the Pro only the shown app's
+ring and never follows an agent outside it, so a Recent of one app cannot tell the old firmware from the fixed one.
+
 ### PR3: a prompt Orca submits in a new session
 
-Orca, D2 + D1, both devices. Orca is in front with worktree w1 on screen, and the dial shows Orca agent A in w1. Orca
-starts B in a new worktree w2:
+Orca, D2 + D1, both devices. Orca is in front with worktree w1 on screen, and the dial shows Orca agent A in w1. Once A
+is listed the person picks Orca's page: a Pro's pick lists every worktree's agents (`cableSession.ts` `app.pick`), so B
+has a row to pull the Pro to. On the round, whose ring stays w1's, `still` is a guard. Orca starts B in a new worktree
+w2:
 1. B's start hook and its first prompt arrive before any layout read lists B's terminal, so B has no known pane.
 2. Then the layout lists it.
 3. Then Orca renames B's tab (`orca.layout` with `renamed`).
@@ -329,6 +343,9 @@ Checks: `still` on A throughout, and `ring` names B by its tab's title, never "C
 Orca, D3, both devices. Two Claude Codes in two tabs of one worktree, Orca in front. Swipe from one to the other and
 back. Each time, Orca is told that one's terminal: the switch commands with its handle. Graded on commands.
 
+Recorded as found: the Pro's `noRaise` scores 0, since the daemon opens a Pro's swipe as it opens a tap
+(`cableHost.ts`), raising the app.
+
 ### PR5: Orca brought to the front
 
 Orca and the Claude app, P1 + D2, Pro only. The Pro is on an agent screen in the Claude app's room, with the Claude app
@@ -336,9 +353,11 @@ in front.
 1. No touch for 4 s (the fix never follows within `POD_FOLLOW_QUIET_MS` of a touch).
 2. Orca settles in front → `screen` tab `app`, tabId `orca`, within the front settle plus 1 s.
 
-Guards that must pass before and after the fix:
-- from Home, Home stays;
-- within 4 s of a touch, the Pro stays put.
+- **PR5b**, a guard that passes before and after the fix: from Home, reached by tier A's `home` step, Home stays.
+- **PR5c**, both devices: Orca comes to the front 500 ms after a swipe to b. The round's face slides to Orca's o1 (its
+  firmware adds the new agent before it removes the old), so the expectation is the round's (PM, 2026-12-07): `focus`
+  on o1, and on the Pro `screen` Orca's room on o1 (a per-check gap on the round). The round scores it; the Pro shows
+  the Apps screen and fails on purpose, a hill-climb item.
 
 ### PR6: an agent leaves the ring and comes back
 
@@ -355,20 +374,17 @@ shows. The front app goes to Orca (A leaves the ring), then back to the Claude a
 
   The first plan task measures one scenario on the Pro. If the whole tier is projected past 2 minutes of added time,
   stop and ask the PM.
-- **CI.** The Linux `cli-tests` job (4 shards, 10-minute timeout) gets:
+- **CI.** The Linux `cli-tests` job (4 shards, 10-minute timeout) runs on ubuntu-24.04 with clang-18 as `cc`, the
+  compiler of the firmware's host checks, and gets:
   - the sparse IDF checkout for `components/json` and its cJSON submodule, as the firmware host job has it
     (`ci.yml` ~560-600);
   - `IDF_PATH` pointing at that checkout;
   - Pillow;
   - `PRO_FONT`.
 
-  `scripts/ci-plan.py` adds these paths to `DEPENDS` and `PR_READS` for the CLI unit tests, with the
-  `scripts/tests/test_ci_plan.py` cross-read test passing:
-  - `devices/harness-pro/firmware/main/`;
-  - `devices/harness-pro/firmware/scripts/gen_fonts.py`;
-  - `devices/harness-pro/firmware/fonts/`;
-  - `devices/harness-pro/firmware/test/host_esp/`;
-  - `devices/harness-pro/firmware/test/pro_sim*`.
+  `scripts/ci-plan.py` adds the whole `devices/harness-pro/firmware/` to `DEPENDS` and `PR_READS` for the CLI unit
+  tests, as `proSim.ts` hands that folder to `pro_sim.sh`, with the `scripts/tests/test_ci_plan.py` cross-read test
+  passing.
 - **Windows unit run.** The Pro runs are a gap with its reason (no `cc`), reported.
 - **Cost.** No model tokens: fake apps, a fake core, no real app. Nothing runs on Diego's Mac but this item's local
   checks, on a PM-granted turn.
@@ -391,7 +407,7 @@ shows. The front app goes to Orca (A leaves the ring), then back to the Claude a
   - the hello is sent;
   - `next`;
   - a pick through touches lands on the app's first agent;
-  - `screen`'s stack and runs;
+  - `screen`'s stack and runs, and an answer carries the screen exactly when it drew;
   - a sanitizer fault is reported as `fault`.
 - **`proSim.ts`.** Each build reason, the hash cache, `PRO_SIM_FIRMWARE`, and the out-folder check on `png`.
 - **`proSimDial.ts`.** Each dial step against the sim, red then green, as `loopbackDial.spec.ts` does.

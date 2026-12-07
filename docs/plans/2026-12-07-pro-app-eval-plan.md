@@ -11,7 +11,8 @@ baseline holds both devices.
 **Architecture:**
 - `devices/harness-pro/firmware/test/pro_sim.c` links the Pro's sources with stubs for the hardware, and speaks JSON
   lines on stdin and stdout.
-- `cli/src/testing/dialAppEval/proSim.ts` builds it into a temp folder named by a content hash. The tier A spec builds
+- `cli/src/testing/dialAppEval/proSim.ts` builds it into `cli/node_modules/.cache/harness-pro-sim/`, in a folder named
+  by a content hash (changed from a temp folder in review). The tier A spec builds
   it in its own `vi.hoisted`, and `run.ts` for the eval command; `cli/vitest.config.ts` is not touched.
 - `tierA/proSimDial.ts` is the Pro, beside today's `LoopbackDial`. Both have one `TierADial` shape, and the World picks
   one by device.
@@ -100,7 +101,7 @@ docs/plans/*holdout* or *heldout* file, and anything under cli/evals (there only
    Linux run fails on such a gap (tasks 4 and 13).
 2. **The sim hangs or dies mid-step** (a deadlock in the hello handoff, a sanitizer abort):
    - the step fails within the answer bound;
-   - the run records a `simFault` with the step and stderr;
+   - the run records a `simFault` with the scenario's step, the command the sim was answering, and stderr;
    - the pid is gone;
    - the next scenario starts clean (task 10).
 3. **Two builds of the same firmware at once** (two worktrees on one Mac, or the tier A spec and `proSimDial.spec.ts` in
@@ -159,8 +160,9 @@ The longest chain: 1 → 8 → 10 → 11 → 13 → 14 → 16 → 18 (eight task
   - `at`, `rx`, `host`, `touch`, `button` and `pcm`;
   - `screen` and `png`;
   - plus `{"probe": "asan"}`, which reads past a heap block, used by the sim's own test alone.
-- **Every answer** is `{"tx": [b64…], "next": ms, "drawn": bool, "fault": null}`. `drawn` is true when
-  `pro_app_take_scene` produced a scene since the last answer, so the dial reads `screen` only then.
+- **Every answer** is `{"tx": [b64…], "next": ms, "drawn": bool, "screen": {…}, "fault": null}`. `drawn` is true when
+  `pro_app_take_scene` produced a scene since the last answer, and only then does the answer carry `screen`, as the
+  `screen` command answers it (changed in review: a `screen` asked for after would show what later commands did).
 - **A sanitizer death** writes one last line, `{"tx": [], "next": null, "drawn": false, "fault": "sanitizer"}`, from
   `__sanitizer_set_death_callback`, then exits non-zero.
 - **`screen` answers** `{"stack": [{view, tab?, tabId?, agent?}], "card": {up, rows}, "appShown", "apps": [{id, count,
@@ -534,10 +536,11 @@ The longest chain: 1 → 8 → 10 → 11 → 13 → 14 → 16 → 18 (eight task
   - this checkout's `test/pro_sim.c`, `test/pro_sim.sh` and `test/host_esp/**`;
   - cJSON's `.c` and `.h`.
 
-  The folder is `<tmp>/harness-pro-sim-<first 16 hex>/pro_sim`. A folder already there runs nothing.
+  The folder is `cli/node_modules/.cache/harness-pro-sim/<first 16 hex>/pro_sim`. A folder already there runs nothing.
 - **Atomic builds.** Each build goes into `<folder>.<pid>-<random>`, then `rename`. Losing the rename to a build
   already there uses that one, and removes its own.
-- **`insideOut(outDir: string, path: string): boolean`:** the resolved path is under the resolved folder.
+- **No `insideOut`** (removed in review): the dial names each `png` itself, a counter under `shots`, so no other path
+  reaches the sim.
 
 - [ ] **Step 1: Write the failing tests,** with injected deps.
   - Each reason, in order. `win32` runs nothing.
@@ -545,8 +548,6 @@ The longest chain: 1 → 8 → 10 → 11 → 13 → 14 → 16 → 18 (eight task
   - One byte changed in a `main/` file gives a new folder.
   - `PRO_SIM_FIRMWARE` hashes that folder, and reports `PRO_SIM_FIRMWARE` with its commit.
   - Two builds started together both return the same `bin`, and no `.<pid>-` folder is left (Review Focus 3).
-  - `insideOut` is true inside. It is false for `..`, for another absolute path, and for a sibling sharing the prefix
-    (`/out-x` against `/out`).
   - `proSimDeps` on a fake module calls its `execFile` with the command and args, and no `shell` option.
 - [ ] **Step 2: Run** `cd cli && npx vitest run src/testing/dialAppEval/proSim.spec.ts`. It fails.
 - [ ] **Step 3: Implement.** The real `run` is `proSimDeps`'s, on `execFile`, with no shell.
@@ -629,8 +630,8 @@ export class ProSimDial implements TierADial {
 - Bytes the daemon writes to the port go to the sim at once as `rx`. `pending()` stays above 0 until each answer lands.
 - `tx` goes to the daemon's `onData`, decoded into `sent`.
 - `next` becomes a fake `setTimeout` that sends `{"at": next}`.
-- An answer that says `drawn` is followed by `screen`. A face is recorded only when the screen differs from the last
-  face's:
+- An answer that says `drawn` carries its `screen`. A face is recorded from it only when the screen differs from the
+  last face's:
   - `page`: the top frame's `tabId` for `app`, `recent`, `tabs` for a swarm tab, `home` at the root;
   - `tiles`: the shown app's agent ids;
   - `active`: the top `agent` or `recap` frame's agent, else null;
@@ -638,7 +639,9 @@ export class ProSimDial implements TierADial {
   - `screen`.
 
 **Faults.** An exit, a `fault` line, or no answer within `answerWithinMs` of real time each record a fault with the
-step and stderr. The call that met it throws, and every later call throws at once.
+step and stderr. The call that met it throws, and every later call throws at once. The step names the scenario's
+(`step 4 (swipe onA)`, which the driver sets, or `after …` while it waits), then the command the sim was answering. The
+sim runs with `PATH` alone, so a host's sanitizer options never change what it reports.
 
 **Gestures.** Each gesture is laid out on the hits of the last screen. Its points are sent at their own virtual times
 through `opts.settle`, as `pro_touch`'s own tests draw a tap and a swipe.
@@ -647,14 +650,19 @@ through `opts.settle`, as `pro_touch`'s own tests draw a tap and a swipe.
 - **`swipe(id)`:** pick first when the room shown is another app. Then swipe toward the row on the agent screen until
   the face's `active` is `id`, at most the ring's length. Then `settle(SWIPE_REST_MS)` (`cableSession.ts:177`), the
   round's rest time.
-- **`tap(id)`:** the swipe, then the agent screen's hit whose tap makes the glue send `agent.open` as a tap. Name it from
-  `pod_glue.c`.
+- **`tap(id)`:** the swipe. As built, the agent screen has no hit that sends `agent.open` as a tap (a tap there talks,
+  `pod_glue.c` `talk_target`), so the swipe that lands is the Pro's open.
 - **`stroke()`:** a vertical drag on the agent screen.
-- **`voice(pcm)`:** a touch held on `talk`, each chunk as `pcm`, then the release.
+- **`voice(pcm)`:** as built, a tap in the middle of the agent screen to talk, each chunk as `pcm`, a tap to send.
+- **`home()`:** swipes up from the bottom until Home shows (tier A's `home` step, Pro only).
+- **`openRoom(page)`:** the Pro's start: the latest `apps`, then the pick when the page has agents. No `apps`, or a
+  room that does not open, fails the start.
+- **A Needs you card up** is set aside before `swipe`, `tap`, `voice` and `stroke`: past its 700 ms with no touch, a
+  swipe up from the bottom. On it a sideways swipe pages its rows and a tap is its own.
 - **`unplug()`:** `host: false`, then the port closes. **`replug()`:** `host: true`; the next `discover` finds it.
 
 A gesture that cannot reach its target throws with the screen's stack and top texts. With `shots` set it also writes
-`png` to `<shots>/<n>.png`, after `insideOut`.
+`png` to `<shots>/<n>.png`.
 
 - [ ] **Step 1: Write the failing tests,** as `loopbackDial.spec.ts` does, with the spec as the daemon end.
   - **The build.** `buildProSim(proSimDeps(await vi.importActual('node:child_process')))` runs in `beforeAll`. With a
@@ -667,7 +675,7 @@ A gesture that cannot reach its target throws with the screen's stack and top te
   - **Steps:**
     - `swipe(b)` sends the Pro's `agent.open` b, and the face's `active` is b;
     - `swipe` to an id not in the ring throws, and `<shots>/1.png` exists;
-    - `tap(b)` sends `agent.open` as a tap;
+    - `tap(b)` opens b by the swipe and starts no recording;
     - `stroke()` sends `scroll` down, moves and up;
     - `voice` sends `voice.begin` with b, PCM frames and `voice.end`;
     - `unplug` calls `onClosed`, and `discover` is empty;
@@ -819,7 +827,8 @@ spec's own (task 13).
 - their red-then-green is a run, recorded in step 4.
 
 **What every scenario has:**
-- `devices: ['pro']`, `tiers: ['a']`;
+- `devices: ['pro']`, `tiers: ['a']`; PR5c's `devices` is unset (both), changed in review: its expectation is the
+  round's, so a run on the round proves it (PM, 2026-12-07). A case that says "as the round" runs on the round;
 - `platforms` unset: the catalog's default, darwin, win32 and linux (`catalog.ts` 13, `EVERY_PLATFORM`). Their apps,
   the Claude app and Orca, run on all three (`FRONT_NAMES`), as do the public Claude and Orca scenarios with no tmux;
 - the probes `catalog.spec.ts` asks of every scenario;
@@ -827,11 +836,11 @@ spec's own (task 13).
 
 | Id | App, dims | World and steps | Checks |
 |---|---|---|---|
-| PR1 | claude, P2 | `world: { front: 'other' }`, so no room lands and the Pro stays on Home. `claudeSessions(['a'])` and `claudeGhost`. Steps: `claude.write` a, `listed('claude', ['a'])`. The page was empty at start, so the Pro is on Home. Then: `devices.stop` (`stopped`); wait 21 000; `look` (`hint`); wait 2 000; `devices.start` (`back`); wait until `apps` counts claude 1. | `text` at `hint` shows `Open Harness on your computer.`; `screen` after `back` has `view: 'tabs'`; `ring` after `back`, page claude, expect `['a']`. No `steady`: the not-linked Home keeps its shimmer and bar, with the hint under them, by #4770's design (orchestrator, 2026-12-07). |
+| PR1 | claude, P2 | `world: { front: 'other' }`, so no room lands and the Pro stays on Home. `claudeSessions(['a'])` and `claudeGhost`. Steps: `claude.write` a, `listed('claude', ['a'])`. The page was empty at start, so the Pro is on Home. Then: `devices.stop` (`stopped`); wait 21 000; `look` (`hint`); wait 2 000; `devices.start` (`back`); wait until `apps` counts claude 1. | `text` at `hint` shows `Open Harness on your computer.`; `screen` after `back` has `view: 'tabs'`; `ring` after `back`, page claude, expect `['a']`. No `steady`: the not-linked Home keeps its shimmer and bar, with the hint under them, by #4770's design (orchestrator, 2026-12-07). As built, `screen` after `back` is `view: 'agent'`, `tabId: 'claude'`: the firmware reopens a's room after the restart (orchestrator decision), so bug 1's check is the hint. |
 | PR1b | claude, P2 | `world: { front: 'other' }`, no session. Wait 2 000; `look` (`quiet`). | `screen` at `quiet` has `view: 'tabs'`; `steady` at `quiet`, 2 000 ms. |
 | PR5 | orca, P1 + D2 | `claudeSessions(['a', 'b'])` and `orcaSession('o1')`, `world: { front: 'claude' }`. Steps: `claude.write` a and b, `orcaStarted(['o1'])`, `listed('claude', ['a', 'b'])`, `pick` claude (the page was empty at start, so the Pro is on Home until this pick opens a's agent screen). Then wait 4 000 with no touch; `front` orca (`orca`); wait `FRONT_SETTLE_MS` + 1 000 (`appFilter.ts:4`); `look` (`landed`). | `screen` at `landed` has `tab: 'app'`, `tabId: 'orca'` (P1); `focus` on `o1` after `orca` (D2). |
-| PR5b | orca, P1 | As PR5 with no `pick`: `look` (`home`), then the same `front`, wait and `look` (`landed`). | `screen` at `home` and at `landed` has `view: 'tabs'`. |
-| PR5c | orca, D2 | As PR5 up to the `pick`. Then `swipe` to b (`touched`), wait 500, `front` orca (`orca`), wait 2 000, `look` (`landed`): all within 4 s of the touch. | `still` after `orca`, 2 500 ms; `screen` at `landed` has `tabId: 'claude'`. |
+| PR5b | orca, P1 | As PR5 with no `pick`: `look` (`home`), then the same `front`, wait and `look` (`landed`). As built, the new `home` step takes the Pro Home first, as the ring's focus opens a's room; a guard that passes before and after the fix. | `screen` at `home` and at `landed` has `view: 'tabs'`. |
+| PR5c | orca, D2 + P1, both devices | As PR5 up to the `pick`. Then `swipe` to b (`touched`), wait 500, `front` orca (`orca`), wait 2 000, `look` (`landed`): all within 4 s of the touch. | Changed in review (PM): `focus` on `o1` after `orca` (D2), as the round's face slides to o1; `screen` at `landed` has `tab: 'app'`, `tabId: 'orca'`, `agent: 'o1'` (P1, a gap on the round). The round passes; the Pro shows the Apps screen and fails on purpose, a hill-climb item. |
 
 **What makes each run on Linux** (tier A injects the platform; on the Linux CI host each runs as darwin, win32 and
 linux):
@@ -857,7 +866,7 @@ linux):
 - [ ] **Step 4: Red on the parent refs.** Use two scratch worktrees, at `2f76307636^` and at `2f76307636` (which is
   `18e2b7da5f^`). Pass `PRO_SIM_FIRMWARE=<worktree>/devices/harness-pro/firmware` with the same `-t` run.
   - **At `2f76307636^`:** PR1's `text` and PR1b's `steady` score 0.
-  - **At `2f76307636`:** PR5's `screen` scores 0, and PR5b and PR5c pass.
+  - **At `2f76307636`:** PR5's `screen` scores 0, and PR5b passes. PR5c fails on the Pro on this head too (above).
   - Each on darwin, win32 and linux alike: the firmware is the same, and only the daemon's world changes.
 
   A scenario that passes on its red ref does not reproduce the bug: change the scenario, never the expectation. Remove
@@ -885,8 +894,8 @@ Follow the existing Orca scenarios' layout, rename and swipe steps (`orcaScenari
 
 | Id | App, dims | World and steps | Checks |
 |---|---|---|---|
-| PR3 | orca, D2 + D1 | `orcaSession('a')` in w1 and `orcaSession('b', { worktree: 'w2' })`, Orca in front, `orcaOpening(['w1'])`, `orca.front` w1, `a` started and listed, the dial on `a`. Then, as one block before any layout lists `b`: `hook` b start, then `hook` b turn-start. Then `orca.layout` `['w1', 'w2']`, then `orca.layout` with `renamed: { b: 'Eval Fix' }`, wait 31 000, `hook` b turn-start (`turn`), wait 2 000, `look` (`named`). | `still` on the whole run (D2); `ring` at `named`, page orca, expect `['a', 'b']`, with `names` graded on `Eval Fix` (D1). |
-| PR4 | orca, D3 | Two `orcaSession`s in two tabs of w1, Orca in front, both listed. `swipe` b (`b`), then `swipe` a (`back`). | `open` b after `b`; `open` a after `back`: the Orca switch with each one's handle. Recorded as it comes out (spec Q6). |
+| PR3 | orca, D2 + D1 | `orcaSession('a')` in w1 and `orcaSession('b', { worktree: 'w2' })`, Orca in front, `orcaOpening(['w1'])`, `orca.front` w1, `a` started and listed, the dial on `a`. As built, the person then picks Orca's page and waits for `a` listed again: a Pro's pick lists every worktree's agents (`cableSession.ts` `app.pick`), so `b` has a row to pull the Pro to; on the round, whose ring stays w1's, `still` is a guard. Then, as one block before any layout lists `b`: `hook` b start, then `hook` b turn-start. Then `orca.layout` `['w1', 'w2']`, then `orca.layout` with `renamed: { b: 'Eval Fix' }`, wait 31 000, `hook` b turn-start (`turn`), wait 2 000, `look` (`named`). | `still` on the whole run (D2); `ring` at `named`, page orca, expect `['a', 'b']`, with `names` graded on `Eval Fix` (D1). |
+| PR4 | orca, D3 | Two `orcaSession`s in two tabs of w1, Orca in front, both listed. `swipe` b (`b`), then `swipe` a (`back`). | `open` b after `b`; `open` a after `back`: the Orca switch with each one's handle. Recorded as it comes out (spec Q6): the Pro's `noRaise` scores 0, as the daemon opens a Pro's swipe as it opens a tap (`cableHost.ts`). |
 | PR6 | claude, D6 + P1 | `claudeSessions(['a', 'b'])` and `orcaSession('o1')`, `world: { front: 'claude' }`. `claude.write` a and b, `o1` started, `listed('claude', ['a', 'b'])`; `hook` a turn-start, then turn-stop with `lastAnswer: 'Eval answer for a.'`; wait 2 000; `front` orca; wait 3 000; `front` claude; wait 3 000; `swipe` b; `swipe` a (`back`); wait 2 000. | `recap` a after `back` is the last answer (D6); `text` after `back` hides `z z z` (P1, a per-check gap on the round). |
 
 **What makes each run on Linux** (each runs as darwin, win32 and linux on the Linux CI host, on both devices):
@@ -929,7 +938,8 @@ Follow the existing Orca scenarios' layout, rename and swipe steps (`orcaScenari
   - **The proof:** as task 14 steps 3 and 4. It passes on this head, and `opensIn` scores 0 with
     `PRO_SIM_FIRMWARE` at `2f76307636^`.
 - [ ] **Task 2 found none.** Add one comment in `proScenarios.ts`: PR2 is left to `test_pod_nav.c`
-  `nav_test_recent_swipe_stays_in_app`, with task 2's reason in a sentence. There is no test.
+  `nav_test_recent_swipe_stays_in_app`, with task 2's reason in a sentence. There is no test. This is the branch taken
+  (PM decision): the daemon sends the Pro only the shown app's ring and never follows an agent outside it.
 - [ ] **Commit.**
 
 ### Task 17: CI: `cli-tests` gets the IDF's cJSON and Pillow, and `ci-plan` reads the Pro firmware
@@ -961,6 +971,9 @@ tier A spec builds the Pro sim from them):
 
 The spec's `pro_sim*` is these two files: a path without a trailing `/` is a file there.
 
+As built: both lists take the whole `devices/harness-pro/firmware/`, since `proSim.ts` hands that folder to
+`pro_sim.sh`, and `cli-tests` runs on ubuntu-24.04 with clang-18 as `cc`, the compiler of the firmware's host checks.
+
 - [ ] **Step 1: Write the failing test.** A change to `devices/harness-pro/firmware/main/pod/pod_nav.c`, and one to
   `devices/harness-pro/firmware/test/pro_sim.c`, each select `cli-tests` as well as the firmware jobs.
 - [ ] **Step 2: Run** `python3 scripts/tests/test_ci_plan.py`. It fails.
@@ -979,7 +992,7 @@ The spec's `pro_sim*` is these two files: a path without a trailing `/` is a fil
   scenarios now pass.
 - [ ] **Step 2: Run the eval, on the PM's turn.** `cd cli && TMPDIR=/tmp npm run eval:dial-apps -- --tier a`. In the
   report:
-  - the round's main-set delta lists new keys only (PR3, PR4 and PR6's round checks);
+  - the round's main-set delta lists new keys only (PR3, PR4, PR5c and PR6's round checks);
   - `held out: 0 checks changed` for the round;
   - gate passed, with 0 wrong-session sends and 0 sim faults;
   - a Pro table per app.
@@ -1046,7 +1059,7 @@ fakes only:
 - a throwaway home and data folder per scenario (the tier A World's);
 - no daemon on 18473, no real app, no account, no network (`netGuard`).
 
-The sim writes only in its temp folder and in `DIAL_EVAL_OUT`.
+The sim writes only in its build folder (`cli/node_modules/.cache/harness-pro-sim/`) and in `DIAL_EVAL_OUT`.
 
 1. **Types and touched specs, on the final head.** `cd cli && npm run typecheck && npx vitest run src/testing/dialAppEval/
    --exclude src/testing/dialAppEval/dialAppEval.spec.ts`, then the tier A spec filtered:
@@ -1079,8 +1092,8 @@ The sim writes only in its temp folder and in `DIAL_EVAL_OUT`.
        `opensIn` score 0.
      - Then at `2f76307636`: they pass.
      - The report says `Pro sim: PRO_SIM_FIRMWARE, <commit>`.
-   - **Bug 5 (PR5).** At `2f76307636`, PR5's `screen` scores 0, and PR5b and PR5c pass. At `18e2b7da5f`, all three
-     pass.
+   - **Bug 5 (PR5).** At `2f76307636`, PR5's `screen` scores 0, and PR5b passes. At `18e2b7da5f`, both pass. PR5c is
+     the round's expectation: the round passes it, and the Pro fails it on purpose (task 14).
    - **Bug 3 (PR3, both devices) and bug 6 (PR6, the Pro).** Two cases:
      - **Unmerged:**
        - on this head, red;
@@ -1127,7 +1140,8 @@ The sim writes only in its temp folder and in `DIAL_EVAL_OUT`.
 1. **Where the sim is built:** in the tier A spec's own `vi.hoisted`, before `node:child_process` is mocked, cached by
    the sources' hash. `cli/vitest.config.ts` is not touched; only the shard that runs the spec builds (tasks 12, 13).
 2. **PR1:** `text` alone at the hint. `steady` is PR1b's alone (task 14).
-3. **PR3, PR4, PR6:** tier A only, on both devices. Tier B is the next item (task 15).
+3. **PR3, PR4, PR6:** tier A only, on both devices. Tier B is the next item (task 15). PR5c too, since review (PM): a
+   case that says "as the round" runs on the round.
 4. **Windows:** tier A stays skipped on a Windows host; `no cc` is unit-tested, and the PR body names the gap.
 5. **Time:** task 1 projects as drafted; task 13 measures the real added time against the same 2-minute limit.
 6. **Linux:** the regressions are graded on PR CI's Linux. "darwin only" was refused: every regression lists `linux`
