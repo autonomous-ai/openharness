@@ -181,9 +181,11 @@ pro_touch_sample_t pro_touch_poll(int *x, int *y)
     static unsigned errors;
     static bool reopened;   // closed for failed reads, and no read has worked since
     if (!s_touch) {
-        if (esp_timer_get_time() < s_touch_retry_at) return PRO_TOUCH_NONE;
+        // Closed for failed reads, it is still a failed read, not a lift: a finger resting on a cell is no tap.
+        const pro_touch_sample_t closed = reopened ? PRO_TOUCH_ERROR : PRO_TOUCH_NONE;
+        if (esp_timer_get_time() < s_touch_retry_at) return closed;
         s_touch_retry_at = esp_timer_get_time() + TOUCH_RETRY_US;
-        if (!touch_open()) return PRO_TOUCH_NONE;
+        if (!touch_open()) return closed;
         errors = 0;
     }
     if (esp_lcd_touch_read_data(s_touch) != ESP_OK) {
