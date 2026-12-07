@@ -1,0 +1,9 @@
+{
+  "name": "lugnettle-workshop",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "loans": "node scripts/loans.js",
+    "sign": "node scripts/sign.js"
+  }
+}

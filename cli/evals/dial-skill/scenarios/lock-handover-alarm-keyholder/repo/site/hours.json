@@ -1,0 +1,9 @@
+{
+  "season": "autumn",
+  "days": [
+    { "day": "Tue", "open": "17:00", "close": "20:00" },
+    { "day": "Thu", "open": "17:00", "close": "20:00" },
+    { "day": "Sat", "open": "10:00", "close": "16:00" }
+  ],
+  "note": "Last repairs taken 30 minutes before closing."
+}
