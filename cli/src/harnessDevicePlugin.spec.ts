@@ -513,21 +513,33 @@ describe('the harness-device plugin', () => {
     expect(manifest.description).not.toMatch(/allow|deny|approv|answers/i)
   })
 
-  it('hooks/codex.json holds the PermissionRequest and PreToolUse hooks, one SessionStart hook for startup, resume, clear and compact, and one Stop hook with no matcher, 5 s, onFailure continue, and no mod', () => {
+  it('hooks/codex.json holds the PermissionRequest and PreToolUse hooks, one SessionStart hook for startup, resume, clear and compact, and one Stop hook with no matcher, 5 s, and no mod', () => {
     expect(json(pluginRoot, 'hooks', 'codex.json')).not.toHaveProperty('modules')
     const hooks = codexHooks()
     expect(Object.keys(hooks)).toEqual(['PermissionRequest', 'PreToolUse', 'SessionStart', 'Stop'])
-    expect(hooks.Stop).toEqual([{ hooks: [{ type: 'command', command: expect.any(String), onFailure: 'continue', timeout: 5 }] }])
+    expect(hooks.Stop).toEqual([{ hooks: [{ type: 'command', command: expect.any(String), timeout: 5 }] }])
     expect(hooks.Stop[0].hooks[0].command.split('\n')[0]).toBe('echo `# <#` >/dev/null; exec "$PLUGIN_ROOT/hooks/codex-stop"')
     expect(hooks.PermissionRequest.map((block) => block.matcher)).toEqual(['*'])
     expect(hooks.PreToolUse.map((block) => block.matcher)).toEqual(['request_user_input'])
     const command = codexHook().command
     for (const event of ['PermissionRequest', 'PreToolUse']) {
-      expect(hooks[event][0].hooks, event).toEqual([{ type: 'command', command, onFailure: 'continue', timeout: 5 }])
+      expect(hooks[event][0].hooks, event).toEqual([{ type: 'command', command, timeout: 5 }])
     }
     expect(hooks.SessionStart.map((block) => block.matcher)).toEqual(['startup|resume|clear|compact'])
-    expect(hooks.SessionStart[0].hooks).toEqual([{ type: 'command', command: expect.any(String), onFailure: 'continue', timeout: 5 }])
+    expect(hooks.SessionStart[0].hooks).toEqual([{ type: 'command', command: expect.any(String), timeout: 5 }])
     expect(hooks.SessionStart[0].hooks[0].command.split('\n')[0]).toBe('echo `# <#` >/dev/null; exec "$PLUGIN_ROOT/hooks/codex-start"')
+  })
+
+  // Codex trusts a hook by a hash of its handler as written; Harness writes that trust with reviewHash, which hashes
+  // only these keys. Any other key makes the two differ, and Codex then runs none of the plugin's hooks.
+  it('every hook in hooks/codex.json has only keys reviewHash hashes', () => {
+    const hashed = ['type', 'command', 'timeout', 'async']
+    for (const [event, blocks] of Object.entries(codexHooks())) {
+      for (const hook of blocks.flatMap((block) => block.hooks)) {
+        const other = Object.keys(hook).filter((key) => !hashed.includes(key))
+        expect(other, `${event}: Codex hashes every key of a hook it reads (codex-rs/protocol/src/hooks.rs HookHandlerConfig::Command; on_failure, serialized as onFailure, from 0.173.0), and reviewHash does not`).toEqual([])
+      }
+    }
   })
 
   // Codex runs the command through a shell with PLUGIN_ROOT in its environment: the shell expands it, so no character
