@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { observedAgentId } from '../../cable/hosts/observed.js'
-import { condition, evaluate, graded, wrongSends } from './checks.js'
+import { condition, deviceGap, evaluate, graded, wrongSends } from './checks.js'
 import { TABS_STREAM } from './itermRecords.js'
 import { uncaughtProbes } from './runner.js'
-import { agentIdOf, orcaPaneHandle, orcaWorktreeId, THRESHOLDS, type Check, type CheckResult, type Delivery, type Platform,
-  type Scenario, type Seen, type SessionDef, type Step, type Tier, type Until } from './types.js'
+import { agentIdOf, CHECK_KINDS, orcaPaneHandle, orcaWorktreeId, THRESHOLDS, type Check, type CheckResult, type Delivery, type Platform,
+  type ProScreen, type Scenario, type Seen, type SessionDef, type Step, type Tier, type Until } from './types.js'
 
 const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const claude = (key: string, n: number): SessionDef =>
@@ -1717,5 +1717,210 @@ describe('iTerm2', () => {
     expect(lines).toContain('select at 810: other raise')
     expect(lines).toContain('command at 650: pane im')
     for (const line of lines) expect(line).not.toMatch(/ttys|\/dev\/|%[0-9]|:p[0-9]|eval-w|Eval|\/work\/|41000/)
+  })
+})
+
+describe('the Pro', () => {
+  // y1 is an agent of another app than a's and b's, as PR2's app Y.
+  const Y1 = thread('y1', 21)
+  const sessions = [A, B, Y1, GHOST]
+  const pro = (check: Check, s: Scenario, w: Seen): CheckResult[] => evaluate(check, s, w, 'a', 'darwin', 'pro')
+  type Agent = ProScreen['apps'][number]['agents'][number]
+  const row = (s: SessionDef, state: Agent['state'] = 'idle'): Agent => ({ id: id(s), name: s.title, state })
+  const screen = (more: Partial<ProScreen> = {}): ProScreen =>
+    ({ stack: [{ view: 'tabs' }], card: { up: false, rows: [] }, appShown: '', apps: [], hits: [], runs: [], ...more })
+  const claudeApps = (count: number, ...agents: Agent[]): ProScreen['apps'] => [{ id: 'claude', count, agents }]
+  /** A face as the Pro's dial records it: active is the top agent frame's agent. */
+  const at = (when: number, sc: ProScreen): Seen['faces'][number] => {
+    const top = sc.stack.at(-1)
+    return { at: when, page: 'claude', tiles: [], active: top?.view === 'agent' ? top.agent ?? null : null, refused: 0, screen: sc }
+  }
+  const line = (text: string, y = 0, colour = 0xffffff): ProScreen['runs'][number] => ({ kind: 1, x: 0, y, w: 100, h: 20, colour, text })
+  const onAgent = (s: SessionDef, more: Partial<ProScreen> = {}): ProScreen =>
+    screen({ stack: [{ view: 'tabs' }, { view: 'agent', tab: 'app', tabId: 'claude', agent: id(s) }], ...more })
+
+  describe('ring', () => {
+    const ring: Check = { id: 'r', kind: 'ring', dim: 'P1', page: 'claude', expect: ['a', 'b'], after: 'w' }
+    const s = scenario([write], sessions)
+
+    it("reads the room's agents on the screen: the round's untimed parts but cap, and the Apps card's count", () => {
+      const results = pro(ring, s, seen(s, [100], { faces: [at(200, screen({ apps: claudeApps(2, row(A), row(B)) }))] }))
+      expect(scores(results)).toEqual({ recall: 1, precision: 1, order: 1, names: 1, archived: 1, count: 1 })
+      expect(results.every((r) => r.device === 'pro')).toBe(true)
+      expect(results[0]!.evidence).toEqual(['screen at 200 on claude: 2 agents a b, count 2'])
+      const counted = pro(ring, s, seen(s, [100], { faces: [at(200, screen({ apps: claudeApps(3, row(A), row(B)) }))] }))
+      expect(scores(counted)).toEqual({ recall: 1, precision: 1, order: 1, names: 1, archived: 1, count: 0 })
+    })
+
+    it('the frames are not read for the room: a ring sent but not on the screen fails', () => {
+      const results = pro(ring, s, seen(s, [100], { frames: list(200, 'claude', [A, B]), faces: [at(200, screen())] }))
+      expect(scores(results)).toEqual({ recall: 0, precision: 0, order: 0, names: 0, archived: 0, count: 0 })
+      expect(results[0]!.evidence).toEqual(['screen at 200: no claude on the Apps list'])
+    })
+
+    it('change is the first face whose room is right, and apart reads the frames', () => {
+      const frames = [frame(150, { t: 'apps', shown: 'claude', apps: [{ id: 'claude', count: 2 }] })]
+      const faces = [at(300, screen({ apps: claudeApps(1, row(A)) })), at(900, screen({ apps: claudeApps(2, row(B), row(A)) }))]
+      const results = pro({ ...ring, timed: true, apart: [] }, s, seen(s, [100], { frames, faces }))
+      expect(scores(results)).toEqual({ recall: 1, precision: 1, order: 0, names: 1, archived: 1, count: 1, apart: 1, change: 1 })
+      expect(ms(results, 'change')).toBe(800)
+    })
+
+    it('a probe on a ghost fails, and nothing seen gives no evidence', () => {
+      expect(scores(pro({ ...ring, expect: ['ghost'] }, s, seen(s, [100], { faces: [at(200, screen({ apps: claudeApps(2, row(A), row(B)) }))] }))).recall)
+        .toBe(0)
+      for (const r of pro(ring, s, seen(s, [100]))) expect([r.score, r.evidence]).toEqual([0, []])
+    })
+
+    it('a ring wait on the Pro holds once the screen lists the ring', () => {
+      const until: Until = { kind: 'ring', page: 'claude', expect: ['a', 'b'] }
+      const listed = seen(s, [], { faces: [at(200, screen({ apps: claudeApps(2, row(A), row(B)) }))] })
+      expect(condition(until, s, listed, 'pro').holds).toBe(true)
+      expect(condition(until, s, seen(s, [], { faces: [at(200, screen({ apps: claudeApps(1, row(A)) }))] }), 'pro').holds).toBe(false)
+      // The frames alone are the round's, never the Pro's.
+      expect(condition(until, s, seen(s, [], { frames: list(200, 'claude', [A, B]) }), 'pro').holds).toBe(false)
+      expect(condition(until, s, seen(s, [], { frames: list(200, 'claude', [A, B]) })).holds).toBe(true)
+    })
+  })
+
+  it("state reads the row's state on the screen, asking as needs-you", () => {
+    const s = scenario([write], sessions)
+    const state: Check = { id: 'st', kind: 'state', dim: 'P3', session: 'a', state: 'needs-you', after: 'w' }
+    const faces = [at(50, screen({ apps: claudeApps(2, row(A), row(B)) })), at(600, screen({ apps: claudeApps(2, row(A, 'asking'), row(B)) }))]
+    const results = pro(state, s, seen(s, [100], { faces }))
+    expect(scores(results)).toEqual({ shown: 1, latency: 1 })
+    expect(ms(results, 'latency')).toBe(500)
+    expect(scores(pro({ ...state, state: 'working' }, s, seen(s, [100], { faces }))).shown).toBe(0)
+  })
+
+  describe('recap', () => {
+    const s = scenario([write, { kind: 'swipe', session: 'a', label: 'go' }], sessions)
+    const recap: Check = { id: 'c', kind: 'recap', dim: 'D6', session: 'a', text: 'Eval the last answer here', after: 'go' }
+    const shows = (agent: SessionDef, ...runs: ProScreen['runs']): ProScreen =>
+      screen({ stack: [{ view: 'tabs' }, { view: 'recap', tab: 'app', tabId: 'claude', agent: id(agent) }], runs })
+
+    it("a recap wrapped over two runs is the session's recap, its lines joined", () => {
+      const results = pro(recap, s, seen(s, [100, 500], { faces: [at(600, shows(A, line('Eval the last'), line('answer here', 20)))] }))
+      expect(scores(results)).toEqual({ exact: 1 })
+      for (const l of results.flatMap((r) => r.evidence)) expect(l).not.toMatch(/Eval/)
+    })
+
+    it("another session's recap, or other words, fail", () => {
+      expect(scores(pro(recap, s, seen(s, [100, 500], { faces: [at(600, shows(B, line('Eval the last answer here')))] }))).exact).toBe(0)
+      expect(scores(pro(recap, s, seen(s, [100, 500], { faces: [at(600, shows(A, line('Eval another answer')))] }))).exact).toBe(0)
+    })
+  })
+
+  it('refused also needs the sentence among the texts of a face in the window', () => {
+    const s = scenario([{ kind: 'voice', transcript: 'Eval hello', target: 'a', label: 'go' }], sessions)
+    const refused: Check = { id: 'n', kind: 'refused', dim: 'D5', session: 'a', text: 'Eval no route.', after: 'go' }
+    const error = frame(600, { t: 'voice.error', message: 'Eval no route.' })
+    expect(scores(pro(refused, s, seen(s, [500], { faces: [at(400, onAgent(A))], frames: [error] })))).toEqual({ said: 0, kept: 1 })
+    const said = pro(refused, s, seen(s, [500], { faces: [at(400, onAgent(A)), at(650, onAgent(A, { runs: [line('Eval no route.')] }))],
+      frames: [error] }))
+    expect(scores(said)).toEqual({ said: 1, kept: 1 })
+    for (const l of said.flatMap((r) => r.evidence)) expect(l).not.toMatch(/Eval/)
+  })
+
+  describe('screen', () => {
+    const s = scenario([write, { kind: 'wait', ms: 1000, label: 'landed' }], sessions)
+    const check: Check = { id: 'sc', kind: 'screen', dim: 'P1', view: 'agent', tab: 'app', tabId: 'claude', agent: 'a', at: 'landed' }
+
+    it("the top frame at the window's end matches each field given; ms is the first matching face's", () => {
+      const results = pro(check, s, seen(s, [100, 1000], { faces: [at(300, onAgent(A)), at(1500, screen())] }))
+      expect(results.map((r) => [r.check, r.score, r.timed, r.ms])).toEqual([['sc.screen', 1, false, 300]])
+      expect(results[0]!.evidence).toEqual(['top at 300: agent app claude a'])
+    })
+
+    it('Recent where the app was expected scores 0, and the evidence names session keys, never ids', () => {
+      const recent = screen({ stack: [{ view: 'tabs' }, { view: 'agent', tab: 'recent', agent: id(A) }] })
+      const results = pro(check, s, seen(s, [100, 1000], { faces: [at(300, recent)] }))
+      expect(scores(results)).toEqual({ screen: 0 })
+      expect(results[0]!.ms).toBeNull()
+      expect(results[0]!.evidence).toEqual(['top at 300: agent recent a'])
+      for (const l of results[0]!.evidence) expect(l).not.toContain(id(A))
+    })
+
+    it('a field not given is not graded, and nothing seen fails with no evidence', () => {
+      expect(scores(pro({ id: 'sc', kind: 'screen', dim: 'P2', view: 'tabs' }, s, seen(s, [100, 1000], { faces: [at(300, screen())] }))))
+        .toEqual({ screen: 1 })
+      expect(pro(check, s, seen(s, [100, 1000])).map((r) => [r.score, r.evidence])).toEqual([[0, []]])
+    })
+  })
+
+  it("text: shows must be among the face's texts and hides must not, its runs joined by one space", () => {
+    const s = scenario([write], sessions)
+    const text: Check = { id: 't', kind: 'text', dim: 'D6', shows: 'Eval answer', hides: 'z z z', after: 'w' }
+    expect(scores(pro(text, s, seen(s, [100], { faces: [at(200, onAgent(A, { runs: [line('Eval answer')] }))] })))).toEqual({ text: 1 })
+    const z = pro(text, s, seen(s, [100], { faces: [at(200, onAgent(A, { runs: [line('Eval answer'), line('z', 20), line('z', 40), line('z', 60)] }))] }))
+    expect(scores(z)).toEqual({ text: 0 })
+    expect(scores(pro(text, s, seen(s, [100], { faces: [at(200, onAgent(A))] })))).toEqual({ text: 0 })
+    // The screen's words are the session's: only whether they matched is printed.
+    expect(z[0]!.evidence).toEqual(['face at 200: shows found, hides present'])
+  })
+
+  describe('steady', () => {
+    const s = scenario([{ kind: 'wait', ms: 2000, label: 'hint' }], sessions)
+    const steady: Check = { id: 'sd', kind: 'steady', dim: 'P2', ms: 2000, at: 'hint' }
+    const still = screen({ runs: [line('Eval hint', 100)] })
+
+    it('a colour change 66 ms after its label scores 0, naming the time of the change', () => {
+      const changed = screen({ runs: [line('Eval hint', 100, 0x808080)] })
+      const results = pro(steady, s, seen(s, [2000], { faces: [at(1500, still), at(2066, changed)] }))
+      expect(scores(results)).toEqual({ steady: 0 })
+      expect(results[0]!.evidence).toEqual(['face at 1500', 'change at 2066'])
+    })
+
+    it('a new face with the same runs, or a change past its ms, is steady', () => {
+      const moved = screen({ stack: [{ view: 'tabs' }, { view: 'tab', tab: 'recent' }], runs: [line('Eval hint', 100)] })
+      const later = screen({ runs: [line('Eval hint', 120)] })
+      expect(scores(pro(steady, s, seen(s, [2000], { faces: [at(1500, still), at(2500, moved), at(4001, later)] })))).toEqual({ steady: 1 })
+      expect(scores(pro(steady, s, seen(s, [2000], { faces: [at(1500, still), at(4000, later)] })))).toEqual({ steady: 0 })
+      expect(pro(steady, s, seen(s, [2000])).map((r) => [r.score, r.evidence])).toEqual([[0, []]])
+    })
+  })
+
+  describe('opensIn', () => {
+    const s = scenario([write, { kind: 'swipe', session: 'y1', label: 'go' }], sessions)
+    const opensIn: Check = { id: 'in', kind: 'opensIn', dim: 'P1', page: 'chatgpt', after: 'go' }
+    const open = (when: number, agent: SessionDef): NonNullable<Seen['sent']>[number] =>
+      ({ at: when, message: { t: 'agent.open', agentId: id(agent), reason: 'swipe' } })
+
+    it("every agent.open from its after names an agent of that page's; one of another app's scores 0", () => {
+      expect(scores(pro(opensIn, s, seen(s, [100, 500], { sent: [open(400, A), open(600, Y1)] })))).toEqual({ opensIn: 1 })
+      const wrong = pro(opensIn, s, seen(s, [100, 500], { sent: [open(600, Y1), open(700, A)] }))
+      expect(scores(wrong)).toEqual({ opensIn: 0 })
+      expect(wrong[0]!.evidence).toEqual(['agent.open at 600: y1', 'agent.open at 700: a'])
+    })
+
+    it('none sent scores 0', () => {
+      expect(pro(opensIn, s, seen(s, [100, 500], { sent: [{ at: 600, message: { t: 'scroll' } }] })).map((r) => [r.score, r.evidence]))
+        .toEqual([[0, []]])
+    })
+  })
+
+  it('the four new checks are check kinds', () => {
+    expect(CHECK_KINDS).toEqual(expect.arrayContaining(['screen', 'text', 'steady', 'opensIn']))
+  })
+
+  it('deviceGap: no carousel face on the Pro, no Pro screen on the round, else none', () => {
+    const news: Check[] = [{ id: 'x', kind: 'screen', dim: 'P1', view: 'tabs' }, { id: 'x', kind: 'text', dim: 'P2', shows: 'Eval' },
+      { id: 'x', kind: 'steady', dim: 'P2', ms: 2000 }, { id: 'x', kind: 'opensIn', dim: 'P1', page: 'claude' }]
+    for (const check of news) {
+      expect(deviceGap(check, 'round')).toBe('the round dial has no Pro screen')
+      expect(deviceGap(check, 'pro')).toBeUndefined()
+    }
+    const face: Check = { id: 'f', kind: 'face', dim: 'D2' }
+    expect(deviceGap(face, 'pro')).toBe('the Pro has no carousel face')
+    expect(deviceGap(face, 'round')).toBeUndefined()
+    for (const device of ['round', 'pro'] as const) {
+      expect(deviceGap({ id: 'r', kind: 'ring', dim: 'D1', page: 'claude', expect: ['a'] }, device)).toBeUndefined()
+    }
+  })
+
+  it('a round result carries its device too', () => {
+    const s = scenario([write])
+    const ring: Check = { id: 'r', kind: 'ring', dim: 'D1', page: 'claude', expect: ['a', 'b', 'c'], after: 'w' }
+    expect(run(ring, s, seen(s, [100], { frames: list(200, 'claude', [A, B, C]) })).every((r) => r.device === 'round')).toBe(true)
   })
 })
