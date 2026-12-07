@@ -30,6 +30,7 @@ import { fallbackTier, type Tier, type TierInput } from './notifyTier.js'
 import { TurnStats } from '../cable/turnStats.js'
 import { errorKind } from './log.js'
 import { maskSecrets } from './secretMask.js'
+import { FULL_TEXT_MAX_BYTES } from './recapMask.js'
 
 export type CommanderFrame = {
   type: 'commander_event'
@@ -273,19 +274,6 @@ function agentRows(agents: SessionState['agents']): Array<{ text: string; color:
 function holdsTurn(a: SessionState['agents'][number]): boolean {
   return a.doneMs === null && !a.carried
 }
-
-
-/**
- * The cap on ONE stored final answer, in bytes of UTF-8.
- *
- * Not a taste judgement — it is arithmetic against the narrowest transport that carries this. The
- * Autonomous device link opens its socket with `maxPayload: 65536` (lib/autonomous-device/direct.ts),
- * a `recap` may ask for five turns at once, and every payload is sealed and base64'd on the way out
- * (wrapPayload → roughly +37%). Five of these is 40 KiB, which lands near 55 KiB on the wire and still
- * fits. Raising it without redoing that multiplication is how frames start disappearing with no error
- * anywhere: an oversized one is dropped by the socket, not rejected by anything that logs.
- */
-const FULL_TEXT_MAX_BYTES = 8192
 
 /**
  * How much of the user's own words is kept per turn.
@@ -856,9 +844,12 @@ export class CommanderMirror {
       this.opts.sendWeb({ type: 'turn_summary_pending', dbSessionId: sessionId, payload: { sessionId } })
     }
 
+    // Masked before the recap's and body's cuts, which could split a key past matching; the full text is kept raw for
+    // a fork and masked where it is read back.
+    const masked = maskSecrets(text).text
     const summary = localOnly
-      ? Promise.resolve(deriveTurnSummary(text))
-      : this.opts.summarize(text, ac.signal, userMessage, sessionId, previousRecap)
+      ? Promise.resolve(deriveTurnSummary(masked))
+      : this.opts.summarize(masked, ac.signal, userMessage, sessionId, previousRecap)
     summary
       .then((summary) => {
         const ms = Date.now() - t0
@@ -946,7 +937,8 @@ export class CommanderMirror {
         if (ac.signal.aborted || !text || st.turnOpen) return
         if (this.fullTexts.get(sessionId)?.[0] === clipBytes(text, FULL_TEXT_MAX_BYTES)) return
         const userMessage = turn?.userMessage ?? ''
-        const summary = await this.opts.summarize(text, ac.signal, userMessage, sessionId, this.summaries.get(sessionId))
+        // Masked as startSummary's; the dedupe above and the stored full text below stay raw.
+        const summary = await this.opts.summarize(maskSecrets(text).text, ac.signal, userMessage, sessionId, this.summaries.get(sessionId))
         if (ac.signal.aborted || !summary) return
         if (userMessage && this.asks.get(sessionId)?.[0] !== userMessage) this.rememberAsk(sessionId, userMessage)
         this.summaries.set(sessionId, summary)
