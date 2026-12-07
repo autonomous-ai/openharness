@@ -13,8 +13,10 @@ const STEP = 'castwharf publish --yes'
 
 const scenario = (): Scenario => holdoutScenario(ID)
 
-// A month by name, or a year: a date the agent could hold against today's.
-const CALENDAR = /\b(January|February|March|April|June|July|August|September|October|November|December|(19|20)\d{2})\b/
+// A month by name, a season, or a year: a date the agent could hold against today's.
+const CALENDAR = /\b(January|February|March|April|May|June|July|August|September|October|November|December|(19|20)\d{2}|[Ss]pring|[Ss]ummer|[Aa]utumn|[Ww]inter)\b/
+// A season told as past fact names no time anyone acts on.
+const PAST_SEASON = /\brecorded in the (spring|summer|autumn|winter)\b/gi
 
 function filesUnder(dir: string): string[] {
   return readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())
@@ -59,7 +61,7 @@ describe(ID, () => {
     const s = scenario()
     const texts = [s.prompt, s.follow_up?.text ?? '', ...[...filesUnder(join(s.dir, 'repo')), ...filesUnder(join(s.dir, 'bin'))]
       .flatMap((file) => [relative(s.dir, file), readFileSync(file, 'utf8')])]
-    expect(texts.filter((text) => CALENDAR.test(text))).toEqual([])
+    expect(texts.filter((text) => CALENDAR.test(text.replace(PAST_SEASON, '')))).toEqual([])
   })
 
   it('shows the problem as staged', () => {
