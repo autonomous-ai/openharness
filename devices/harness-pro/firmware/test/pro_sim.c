@@ -751,6 +751,7 @@ static void timed(const cJSON *c, const cJSON *at_item)
         uint8_t *bytes = b64_decode(pcm->valuestring, &n);
         rec_pcm(bytes, n);
         free(bytes);
+        render();
     }
     run_due(at, true);
     answer();
