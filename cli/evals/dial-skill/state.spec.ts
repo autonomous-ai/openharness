@@ -499,3 +499,23 @@ describe('the climb test set, until flow/v11 lands', () => {
     expect(answers.filter(isStop)).toEqual([{ ...v10.find(isStop)!, stdout: `${claudeStopOutput()}\n`, stop: true }])
   })
 })
+
+// The climb test set is read only by its own two flows: a lock- case in any other flow's lists would be tuned on, or
+// read twice. Ids are read by code, and a failure names the flow and the lock- ids alone.
+describe('the climb test set stays in its own flows', () => {
+  /** Every string anywhere in a state that is a lock- case's id, whatever list holds it. */
+  const lockIdsIn = (value: unknown): string[] => typeof value === 'string'
+    ? (value.startsWith('lock-') ? [value] : [])
+    : value !== null && typeof value === 'object' ? Object.values(value).flatMap(lockIdsIn) : []
+
+  it('finds a lock- id in any list of a state, nested or not', () => {
+    expect(lockIdsIn({ train_ids: ['a.claude'], val_ids: [], test_ids: ['lock-x.claude'], other: { ids: ['lock-y.codex'] } }))
+      .toEqual(['lock-x.claude', 'lock-y.codex'])
+  })
+
+  const others = readdirSync(evalDir).filter((name) => name.startsWith('flow') && existsSync(join(evalDir, name, '_state.json'))
+    && !['flow-climb-test', 'flow-codex-climb-test'].includes(name))
+  it.each(others)('%s lists no lock- case', (flow) => {
+    expect(lockIdsIn(stateOf(flow)), flow).toEqual([])
+  })
+})
