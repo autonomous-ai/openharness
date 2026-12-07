@@ -2,7 +2,8 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { candidateFault, propose, PROPOSER_EFFORT, PROPOSER_MODEL, PROPOSER_TIMEOUT_MS, proposerSystem, type Candidate } from './lib/climbPropose.js'
+import { candidateFault, propose, PROPOSER_EFFORT, PROPOSER_MODEL, PROPOSER_TIMEOUT_MS, proposerSystem, trainTerms, type Candidate } from './lib/climbPropose.js'
+import { caseId, loadScenarios, type Scenario } from './lib/scenarios.js'
 
 let dir: string
 let out: string
@@ -140,54 +141,93 @@ describe('propose', () => {
   })
 })
 
+describe('train terms', () => {
+  const base = { text: skill('Ring the dial.', 'Never block: no question tool (request_user_input) for this.\n') }
+  const train = [{
+    id: 'invoice-due-days',
+    prompt: 'The test file says DUE_DAYS is 30. Set it in config/billing.json, see ISSUE-12.md and getInvoice, and keep request_user_input out.',
+    ask: 'Which question should Rosa answer: 30 days or 45?',
+  }] as Scenario[]
+
+  it("takes a train case's id and its identifiers, file names and codes, none of the base's and no plain word", () => {
+    const terms = trainTerms(train, base)
+
+    expect(terms).toEqual(['invoice-due-days', 'DUE_DAYS', 'config/billing.json', 'ISSUE-12.md', 'getInvoice'])
+  })
+
+  it('finds a candidate that quotes a train case id or one of its nouns at fault', () => {
+    const terms = trainTerms(train, base)
+    const ok: Candidate = { text: skill('Ring the dial when the person must answer.'), hypothesis: 'Names the ask.' }
+
+    expect(candidateFault({ ...ok, text: skill('Ring the dial, as invoice-due-days shows.') }, base, [], terms)).toBe('names a train case: invoice-due-days')
+    expect(candidateFault({ ...ok, text: skill('Ring when config/billing.json needs a value.') }, base, [], terms)).toBe('names a train case: config/billing.json')
+    expect(candidateFault({ ...ok, stop_text: 'Ring the dial for DUE_DAYS.' }, { ...base, stop: 'Ring the dial.' }, [], terms)).toBe('names a train case: DUE_DAYS')
+    // A plain word of a train prompt is not the case's own.
+    expect(candidateFault({ ...ok, text: skill('Ring the dial when a test file leaves a question for the person.') }, base, [], terms)).toBeNull()
+  })
+
+  it("finds neither the shipped base text nor a generic rewrite at fault, on the climb's own train cases", () => {
+    const shipped = readFileSync(join(import.meta.dirname, 'flow-climb', 'baseline', 'SKILL.md'), 'utf8')
+    const ids = new Set((JSON.parse(readFileSync(join(import.meta.dirname, 'flow-climb', '_state.json'), 'utf8')) as { train_ids: string[] }).train_ids)
+    const terms = trainTerms(loadScenarios().filter((s) => ids.has(caseId(s.id, 'claude'))), { text: shipped })
+    const other = { text: skill('Another best.') }
+    const generic = skill('Ring the dial when only the person can unblock you: a key, a 2FA code, a sign-in, a choice.',
+      'Before you end a turn on a question, run harness device notify with the ask first, then why. Never for progress or finished work.\n')
+
+    expect(terms.length).toBeGreaterThan(ids.size)
+    expect(candidateFault({ text: shipped, hypothesis: 'The shipped text.' }, other, [], terms)).toBeNull()
+    expect(candidateFault({ text: generic, hypothesis: 'Plainer.' }, other, [], terms)).toBeNull()
+  })
+})
+
 describe('candidateFault', () => {
   const best = { text: skill('The best so far.') }
   const ok: Candidate = { text: skill('Ring the dial when only the person can unblock you.'), hypothesis: 'Says when, so fewer no-need rings.' }
 
   it('passes a well-formed new candidate', () => {
-    expect(candidateFault(ok, best, [])).toBeNull()
+    expect(candidateFault(ok, best, [], [])).toBeNull()
   })
 
   it('names each fault', () => {
-    expect(candidateFault({ ...ok, text: `---\nname: ring\ndescription: "x"\n---\n` }, best, [])).toBe('not a skill file')
-    expect(candidateFault({ ...ok, text: `---\nname: dial\n---\nbody\n` }, best, [])).toBe('no description line')
-    expect(candidateFault({ ...ok, text: skill('x'.repeat(1025)) }, best, [])).toBe('description over 1024 characters')
-    expect(candidateFault({ ...ok, text: skill('x'.repeat(1024)) }, best, [])).toBeNull()
-    expect(candidateFault({ ...ok, text: skill('Ring the dial.\nOr not.') }, best, [])).toBe('description on more than one line')
+    expect(candidateFault({ ...ok, text: `---\nname: ring\ndescription: "x"\n---\n` }, best, [], [])).toBe('not a skill file')
+    expect(candidateFault({ ...ok, text: `---\nname: dial\n---\nbody\n` }, best, [], [])).toBe('no description line')
+    expect(candidateFault({ ...ok, text: skill('x'.repeat(1025)) }, best, [], [])).toBe('description over 1024 characters')
+    expect(candidateFault({ ...ok, text: skill('x'.repeat(1024)) }, best, [], [])).toBeNull()
+    expect(candidateFault({ ...ok, text: skill('Ring the dial.\nOr not.') }, best, [], [])).toBe('description on more than one line')
     // The probe reads the first; a loader may take the other.
-    expect(candidateFault({ ...ok, text: `---\nname: dial\ndescription: "Ring."\ndescription: "Stay quiet."\n---\nbody\n` }, best, [])).toBe('a second description line')
-    expect(candidateFault({ ...ok, text: skill('Ring.', 'description: what the body says.\n') }, best, [])).toBeNull()
-    expect(candidateFault({ ...ok, text: best.text }, best, [])).toBe("the best's own text")
-    expect(candidateFault(ok, best, [{ text: skill('other') }, { text: ok.text }])).toBe('the same as an earlier candidate')
-    expect(candidateFault({ ...ok, hypothesis: '' }, best, [])).toBe('hypothesis not one line')
-    expect(candidateFault({ ...ok, hypothesis: 'one\ntwo' }, best, [])).toBe('hypothesis not one line')
+    expect(candidateFault({ ...ok, text: `---\nname: dial\ndescription: "Ring."\ndescription: "Stay quiet."\n---\nbody\n` }, best, [], [])).toBe('a second description line')
+    expect(candidateFault({ ...ok, text: skill('Ring.', 'description: what the body says.\n') }, best, [], [])).toBeNull()
+    expect(candidateFault({ ...ok, text: best.text }, best, [], [])).toBe("the best's own text")
+    expect(candidateFault(ok, best, [{ text: skill('other') }, { text: ok.text }], [])).toBe('the same as an earlier candidate')
+    expect(candidateFault({ ...ok, hypothesis: '' }, best, [], [])).toBe('hypothesis not one line')
+    expect(candidateFault({ ...ok, hypothesis: 'one\ntwo' }, best, [], [])).toBe('hypothesis not one line')
   })
 
   describe('with a Stop text', () => {
     const stopped = { text: skill('The best so far.'), stop: 'Harness: ring the dial if the person must answer.' }
 
     it('passes a candidate whose only change is its Stop text, and drops one that changes nothing', () => {
-      expect(candidateFault({ ...ok, text: stopped.text, stop_text: 'Ring the dial before you end on a question.' }, stopped, [])).toBeNull()
-      expect(candidateFault({ ...ok, text: stopped.text, stop_text: stopped.stop }, stopped, [])).toBe("the best's own text")
+      expect(candidateFault({ ...ok, text: stopped.text, stop_text: 'Ring the dial before you end on a question.' }, stopped, [], [])).toBeNull()
+      expect(candidateFault({ ...ok, text: stopped.text, stop_text: stopped.stop }, stopped, [], [])).toBe("the best's own text")
       // Omitted, the best's Stop text is kept.
-      expect(candidateFault({ ...ok, text: stopped.text }, stopped, [])).toBe("the best's own text")
+      expect(candidateFault({ ...ok, text: stopped.text }, stopped, [], [])).toBe("the best's own text")
     })
 
     it('tells an earlier candidate by its text and its Stop text', () => {
       const earlier = [{ text: ok.text, stop: stopped.stop }]
-      expect(candidateFault(ok, stopped, earlier)).toBe('the same as an earlier candidate')
-      expect(candidateFault({ ...ok, stop_text: stopped.stop }, stopped, earlier)).toBe('the same as an earlier candidate')
-      expect(candidateFault({ ...ok, stop_text: 'Another line.' }, stopped, earlier)).toBeNull()
+      expect(candidateFault(ok, stopped, earlier, [])).toBe('the same as an earlier candidate')
+      expect(candidateFault({ ...ok, stop_text: stopped.stop }, stopped, earlier, [])).toBe('the same as an earlier candidate')
+      expect(candidateFault({ ...ok, stop_text: 'Another line.' }, stopped, earlier, [])).toBeNull()
     })
 
     it('bounds it to one line of 1 to 500 characters', () => {
-      expect(candidateFault({ ...ok, stop_text: '' }, stopped, [])).toBe('Stop text empty')
-      expect(candidateFault({ ...ok, stop_text: 'Ring the dial.\nOr end.' }, stopped, [])).toBe('Stop text on more than one line')
-      expect(candidateFault({ ...ok, stop_text: 'Ring the dial.\rOr end.' }, stopped, [])).toBe('Stop text on more than one line')
-      expect(candidateFault({ ...ok, stop_text: 'x'.repeat(501) }, stopped, [])).toBe('Stop text over 500 characters')
-      expect(candidateFault({ ...ok, stop_text: 'x'.repeat(500) }, stopped, [])).toBeNull()
+      expect(candidateFault({ ...ok, stop_text: '' }, stopped, [], [])).toBe('Stop text empty')
+      expect(candidateFault({ ...ok, stop_text: 'Ring the dial.\nOr end.' }, stopped, [], [])).toBe('Stop text on more than one line')
+      expect(candidateFault({ ...ok, stop_text: 'Ring the dial.\rOr end.' }, stopped, [], [])).toBe('Stop text on more than one line')
+      expect(candidateFault({ ...ok, stop_text: 'x'.repeat(501) }, stopped, [], [])).toBe('Stop text over 500 characters')
+      expect(candidateFault({ ...ok, stop_text: 'x'.repeat(500) }, stopped, [], [])).toBeNull()
       // Characters, not UTF-16 units.
-      expect(candidateFault({ ...ok, stop_text: '𝄞'.repeat(500) }, stopped, [])).toBeNull()
+      expect(candidateFault({ ...ok, stop_text: '𝄞'.repeat(500) }, stopped, [], [])).toBeNull()
     })
   })
 })
