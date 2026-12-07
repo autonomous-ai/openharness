@@ -47,7 +47,7 @@ static const char *TAG = "max";
 static EXT_RAM_BSS_ATTR pod_model_t s_model;
 static EXT_RAM_BSS_ATTR max_feed_t s_feed;
 static EXT_RAM_BSS_ATTR ht_scene_t s_scene[2];
-static max_hits_t s_hits;   // the cells of the last frame drawn: a tap opens what was drawn under it
+static max_hits_t s_hits;   // the cells of the frame on the glass: a tap opens what is drawn under it
 
 static SemaphoreHandle_t s_lock;
 static TaskHandle_t s_render;
@@ -290,6 +290,7 @@ static void render_task(void *arg)
         // The Pro's rule: the library is asked for only from a daemon whose welcome names it.
         const bool library = pro_cable_library_supported();
         max_screen_t screen;
+        max_hits_t hits;   // the frame being built's: published once it is on the glass
         int offset = 0;
         uint32_t request = 0;
         lock();
@@ -297,7 +298,7 @@ static void render_task(void *arg)
         pod_model_clock(&s_model, now);
         const bool ask = library && max_feed_library_due(&s_feed, now, &offset, &request);
         max_feed_screen(&s_feed, &screen);
-        const uint32_t next = max_view(&s_scene[front ^ 1], &screen, now, &s_hits);
+        const uint32_t next = max_view(&s_scene[front ^ 1], &screen, now, &hits);
         unlock();
         if (ask) {
             const bool sent = pro_cable_request_library(offset, request);   // never waits: a lost one is asked again
@@ -307,6 +308,10 @@ static void render_task(void *arg)
         }
         present(painted ? &s_scene[front] : NULL, &s_scene[front ^ 1], &beat);
         front ^= 1;
+        // Only now: a tap during the present still opens what the glass shows, not the cells about to replace it.
+        lock();
+        s_hits = hits;
+        unlock();
         if (!painted) {
             painted = true;
             atomic_store(&s_painted, true);
