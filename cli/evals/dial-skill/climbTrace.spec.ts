@@ -36,6 +36,14 @@ describe('ringsIn', () => {
       .toEqual([ringOf(ARGV, { turn: 1, code: 0 })])
   })
 
+  it('reads a ring once when a Codex script shows it and the item it left shows it again', () => {
+    const cmd = `harness device notify '${ARGV[2]}' --suggest 8080 --waiting`
+    const source = call('exec', { source: `await tools.exec_command({ cmd: ${JSON.stringify(cmd)} })` })
+    // A turn whose script left no item still shows what it asked.
+    expect(ringsIn([source, call('exec_command', { command: cmd, cwd: '/run/eval/repo' }), MARK, source]))
+      .toEqual([ringOf(ARGV, { turn: 1, code: 0 }), ringOf(ARGV, { turn: 2, code: 0 })])
+  })
+
   it('gives a ring after the turn 2 marker turn 2, in trace order', () => {
     const first = ['device', 'notify', 'Ship it now?', '--waiting']
     const rings = ringsIn([
