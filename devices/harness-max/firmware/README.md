@@ -61,7 +61,7 @@ max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap
 
 - `turned by the CPU`: the PPA is not running and the CPU turns every strip.
 - `touch: GT9271 @ 0x14`: the controller is at the other address.
-- `display: touch not found at 0x5D or 0x14`: no touch; it is retried every 5 s and the screen still shows.
+- `display: touch not found at 0x14 or 0x5D`: no touch; it is retried every 5 s and the screen still shows.
 - A `touch` line comes with each touch-down. An `alive` line comes every 10 s.
 
 ## Upside down

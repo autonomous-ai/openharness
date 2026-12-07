@@ -83,6 +83,9 @@ The seam:
 - Any other place in the compositor that assumes a square glass (found by the planner with a search for
   `HT_WIDTH`/`HT_HEIGHT`/`HT_FACE_PX`/`PRO_DISPLAY_PX` uses) takes the axis it means.
 
+Review note: the review made `HT_WIDTH`/`HT_HEIGHT` the only way to set the glass (720 by default) and dropped
+`HT_FACE_PX`.
+
 The Pro's build sets nothing, so its sources, binary and goldens are unchanged: `pro-golden` and the Pro host tests pass
 with no golden change. A Pro host test (red first) compiles the compositor and `pro_frame.c` at 1920 x 480 against a
 fake panel and checks a whole-glass present covers every pixel once, in strips of at most `HT_WIDTH *

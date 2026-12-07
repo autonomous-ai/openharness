@@ -164,6 +164,8 @@ The reviewer reads these and no host test covers them (IDF-only code):
   - `terminal.h`: `HT_WIDTH` and `HT_HEIGHT` are each `#ifndef`-guarded, defaulting to `HT_FACE_PX` (720).
   - `pro_display.h`: includes `"terminal.h"`; `PRO_STRIP_LINES` is `#ifndef`-guarded, default 24;
     `#define PRO_STRIP_PX (HT_WIDTH * PRO_STRIP_LINES)`; `PRO_DISPLAY_PX` stays 720 (the Pro's driver only).
+  - Review note: the review made `HT_WIDTH`/`HT_HEIGHT` the only way to set the glass (720 by default) and dropped
+    `HT_FACE_PX`.
 
 - [ ] **Step 1: Generalise the test.** In `test_pro_frame.c`:
   - Replace `N` with `enum { W = HT_WIDTH, H = HT_HEIGHT };` everywhere: the arrays `[W * H]`, `y * W + x` indexing,
@@ -867,12 +869,12 @@ Each flash needs the PM's go.
    line) and repeat from item 1.
 4. **Done-when 3 (backlight).** Right after the screen appears: `max: backlight 20`, `max: backlight 128` and
    `max: backlight 255`, about a second apart. Diego sees dim, then medium, then full.
-5. **Done-when 4 (touch).** `touch: GT9271 @ 0x14`, or `@ 0x5D` (record which). Diego taps the centre and the four
+5. **Done-when 4 (touch).** `touch: GT9271 @ 0x5D` (bench 1; 0x5D is probed first, 0x14 is the fallback). Diego taps the centre and the four
    corners and drags once. Each touch-down logs `max: touch x=<gx> y=<gy> panel=<px>,<py>`; the corners read near
    `(0,0)`, `(1919,0)`, `(0,479)` and `(1919,479)`. A lavender dot sits under the finger, follows the drag, and stays
    after the lift. Two fingers move nothing.
 6. **Done-when 5 (heartbeat).** Every 10 s:
-   `max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=0x14`.
+   `max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=0x5D`.
    The first line carries the first full frame: its `frame_max_us` must be under 33000 (roadmap M0). Let it run 10
    minutes: `up=` passes 600 with no reset, and the lows hold steady.
 7. **Done-when 8 (README Bench).** The PM sends its answers, numbers and the `dependencies.lock` from item 1. In one
