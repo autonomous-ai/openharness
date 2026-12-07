@@ -233,8 +233,10 @@ that draw fixed words keep only their letters, as the Pro's `CONSOLE_CUT` does.
 1. Desktop's setup dialog starts from the device's own model (a Max stays Harness Max when set up).
 2. No "?" tile: the asking pet's own "?" bubble says it.
 3. "H": Bold 50 on the 120 px tile, Bold 44 on the 104 px tile.
-4. An agent that failed or went offline before the Max was plugged in reads Resting until its next turn, as on the
-   Pro (the library sends both as idle); Offline does not appear in M1.
+4. An agent that went offline before the Max was plugged in reads Resting until its next turn; Offline does not
+   appear in M1. One that failed reads Failed, as on the Pro and the round dial: the library sends `failed` for a turn
+   that ended in an error (#4787) and the shared model raises the failed flag on it (changed 2026-12-07, the PM's
+   decision).
 5. "N agents" counts the agents listed.
 6. An app with no icon: its name alone in the app column.
 7. An engine with no pet and no logo: the Pro's default mark.

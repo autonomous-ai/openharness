@@ -1006,9 +1006,9 @@ void max_feed_library(max_feed_t *f, const pro_library_row_t *rows, int count, i
   abandons the running sweep.
 - Link-down (`max_feed_link(false)`) abandons the sweep.
 - Every time comparison is wrap-safe (`(int32_t)(now - then)`).
-- A library row's `failed` or `offline` reads as Resting until the agent's next turn event, as on the Pro
-  (`pod_model_library_status` maps both to `POD_IDLE`; PM decision 4 on the plan). The feed keeps no library state for
-  it.
+- A library row's `offline` reads as Resting until the agent's next turn event; its `failed` reads as Failed, as on
+  the Pro and the round dial (`pod_model_library_status` raises the failed flag on `failed` and lowers it on
+  `finished`; PM decision 4 on the plan, changed 2026-12-07). The feed keeps no library state for it.
 
 - [ ] **Step 1: Write the test.** Use 14 library rows with `total` 14.
   - **A full sweep:**
@@ -1017,7 +1017,7 @@ void max_feed_library(max_feed_t *f, const pro_library_row_t *rows, int count, i
     - the page at 12 with 2 rows ends the sweep: nothing is due at t + 29999, and offset 0 is due at t + 30000.
   - **Statuses:**
     - a row `working` for a held agent makes it `MAX_STATE_WORKING`;
-    - a row `failed`, and a row `offline`, for a held resting agent leave it `MAX_STATE_RESTING`;
+    - a row `failed` for a held resting agent makes it `MAX_STATE_FAILED`; a row `offline` leaves it `MAX_STATE_RESTING`;
     - a row for an id the list does not hold leaves `agent_count` the same.
   - **Stall:**
     - with no reply, nothing is due at +3000 and the same offset is due at +3001, with a new id;
