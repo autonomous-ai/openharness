@@ -25,7 +25,7 @@ import { readCompanionIdentity, type CompanionIdentity } from './companionProtoc
 import { CABLE_MAX_PAYLOAD, CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DialLog } from './dialLog.js'
 import { VoiceSegments, realTimer } from './voiceSegments.js'
-import { FirmwareTransfer, otaKeyFor } from './fwPush.js'
+import { FirmwareTransfer, isP4Board, otaKeyFor } from './fwPush.js'
 import { PACK_VERSION } from './pets/pack.js'
 import { planPetSync } from './pets/sync.js'
 import { MAX_PACKS, type PetStore } from './pets/store.js'
@@ -166,10 +166,11 @@ const FIRST_QUIET_FW = '0.0.59'
  * retired firmware repo); 0.0.59, the first firmware in this repo (`80f4bc84c4`, 2026-09-14, ui_screens.c "muted: code
  * moved it, not a hand"), has it. Which version before it got the fix is in the retired repo, so every one counts as
  * echoing. The Harness Pro's own firmware (`d93bf11386`, 2026-10-11, pro_cable.c) has never sent `focus` at all, whatever
- * its `fw`. A greeting with no `fw` (`'?'`) comes from no shipped firmware, and none yet (null) sends no `focus`.
+ * its `fw`, and the Harness Max runs that same pro_cable.c. A greeting with no `fw` (`'?'`) comes from no shipped
+ * firmware, and none yet (null) sends no `focus`.
  */
 export function echoesCodeMoves(fw: string | null, board: string | undefined): boolean {
-  if (board === 'pro' || fw === null) return false
+  if (isP4Board(board) || fw === null) return false
   return semverGt(FIRST_QUIET_FW, fw)
 }
 /** How long the dial stays on an agent before its pane is switched to: a swipe through five tiles switches one pane, the
@@ -719,10 +720,10 @@ export interface DialStatus {
   /** Which of the two dials this is — `cst9217+axp2101`, `cst816s`, … — as the firmware detected itself
    *  at boot (device: board.h). Absent from a firmware that predates the field. Informational. */
   hw?: string
-  /** `hello.board`; "pro" is the square Harness Pro. Absent = a round dial. */
+  /** `hello.board`: `pro` or `max`, the ESP32-P4 boards; absent for a round dial. */
   board?: string
   updating?: string
-  /** Something the person has to do about this device, in words shown as they are (cableFleet.ts: a silent Harness Pro). */
+  /** Something the person has to do about this device, in words shown as they are (cableFleet.ts: a silent Harness Pro or Max). */
   problem?: string
   /**
    * Every device on this computer, when a fleet is reporting. Present only on the primary status, and
@@ -840,7 +841,7 @@ export class CableSession {
   private everGreeted = false
   /** The board this device says it is (`hello.hw`). Decides which firmware it may be offered. */
   private greetedHw: string | undefined
-  /** `hello.board` (absent on rounds and the old Player-1 Pro build). "pro" is the standalone Pod firmware. */
+  /** `hello.board`: `pro` or `max`, the ESP32-P4 boards; absent for a round dial (and the old Player-1 Pro build). */
   private greetedBoard: string | undefined
   private greetedOta: string | undefined
   /** What the device last SAID its settings are. Never what this computer last asked for. */
@@ -867,9 +868,9 @@ export class CableSession {
   // What the hello NAMED. Each switches on only its own fields; a hello that names none gets the frames it
   // always got. A positive string match, per session (see hello).
   /** `swarms: 'members-v1'`: `agentIds` and `members` on the swarms items, and the window's swarms while the view is an
-   *  app's ring (syncSwarmsNow). The Harness Pro alone says it: its `agent.open` is its move, and its ring goes whole. */
+   *  app's ring (syncSwarmsNow). The Harness Pro and Max alone say it: its `agent.open` is its move, and its ring goes whole. */
   private swarmMembers = false
-  /** A Harness Pro that picked an app, until it unplugs or another dial greets on its port: its lists ask for the picked
+  /** A Harness Pro or Max that picked an app, until it unplugs or another dial greets on its port: its lists ask for the picked
    *  app's whole ring. */
   private wholePick = false
   /** `recap: 'long-v1'`: `full` on a summary. */
@@ -909,7 +910,7 @@ export class CableSession {
   private playerLibraryKey = ''
   private playerLibraryAt = 0
   private swarmsTrimmedKey = ''
-  /** `hello.board === 'pro'`: every JSON frame to it carries a `seq` (a USB loss on its path is silent, and a hole in
+  /** `hello.board` is a P4 board: every JSON frame to it carries a `seq` (a USB loss on its path is silent, and a hole in
    *  the count is how it notices). Per session: each welcome restarts it at 0. A round dial's frames stay as they were. */
   private seqOn = false
   private seq = 0
@@ -1617,10 +1618,10 @@ export class CableSession {
         this.questionTier = str('questionTier') === 'v1'
         this.appCards = str('appCards') === 'v1'
         this.needs = str('needs') === NEEDS_V1 && this.host.needRows !== undefined
-        this.seqOn = str('board') === 'pro'
+        this.seqOn = isP4Board(str('board'))
         this.seq = 0
         const mac = str('mac') ?? ''
-        // Another dial on this port, or this one no longer a Pro: the pick was not its own.
+        // Another dial on this port, or this one no longer a Pro or Max: the pick was not its own.
         if (mac !== this.greetedMac || !this.swarmMembers) this.wholePick = false
         // Rule 1: every greeting is answered, but only an unfamiliar dial gets the full state.
         await this.send({
@@ -1640,7 +1641,7 @@ export class CableSession {
             'voice.draft',
             'agents.refresh',
             ...(this.playerCapable && this.host.playerLibrary ? ['player.library'] : []),
-            // Only a Pro numbers its frames and asks for `resync`; a round dial's feature list stays as it was.
+            // Only a P4 board numbers its frames and asks for `resync`; a round dial's feature list stays as it was.
             ...(this.seqOn ? ['resync'] : []),
             ...(this.host.form ? ['form'] : []),
             ...(this.host.selectPassage ? ['selection'] : []),
@@ -2461,7 +2462,7 @@ export class CableSession {
     // next hello (every fifteen seconds) asks again.
     if (!this.host.firmwareFor || this.transfer || this.petTransfer || !runningVersion) return
     // Which manifest entry this device's image comes from is decided from its own hello, never defaulted —
-    // see otaKeyFor. An unknown board, a Pro that does not say `ota: "v1"` and an old Player-1 Pro get none.
+    // see otaKeyFor. An unknown board, a Pro or Max that does not say `ota: "v1"` and an old Player-1 Pro get none.
     const key = otaKeyFor(this.greetedHw, this.greetedBoard, this.greetedOta)
     if (!key) {
       const who = this.greetedMac ?? 'unknown'
@@ -2502,7 +2503,7 @@ export class CableSession {
         await this.put(this.link, encodeCableFrame(CableType.Fw, slice))
       },
       (line) => this.log(line),
-      { offsets: this.greetedBoard === 'pro' && this.greetedOta === 'v1' },
+      { offsets: isP4Board(this.greetedBoard) && this.greetedOta === 'v1' },
     )
     this.armFwStall()
     await this.send({ t: 'fw.offer', version: candidate.version, size: candidate.image.length, sha256: candidate.sha256 })
@@ -3376,12 +3377,12 @@ export class CableSession {
     // Read before the ring takes this push's agents: whether the dial held none until this list.
     const heldNone = this.lastRing.length === 0
     this.lastRing = agents.map(({ id, name, host }) => ({ id, name, host }))
-    // An agent the ring left has lost its recaps on a Pro, which drops what its list no longer names, so the push that
-    // brings it back restores it. Diego 2026-12-07: a Pro on the Claude app's page, the front app went to Orca and back,
-    // and "ga" showed "z z z". Against the whole ring, not a split's step 1, which leaves out agents the ring keeps.
-    // A Pro only (members-v1): the round dial keeps each agent's recaps after its ring drops it (128 in ui_habitat.c's
-    // PANE_MEMORY_MAX), so restoring it again would put up to 48 summaries and 16 history reads ahead of the next
-    // focus on every app switch, the pattern that delayed one by 1.7 s ([restored]).
+    // An agent the ring left has lost its recaps on a Pro or a Max, which drops what its list no longer names, so the
+    // push that brings it back restores it. Diego 2026-12-07: a Pro on the Claude app's page, the front app went to
+    // Orca and back, and "ga" showed "z z z". Against the whole ring, not a split's step 1, which leaves out agents the
+    // ring keeps. A P4 board only (members-v1): the round dial keeps each agent's recaps after its ring drops it (128
+    // in ui_habitat.c's PANE_MEMORY_MAX), so restoring it again would put up to 48 summaries and 16 history reads ahead
+    // of the next focus on every app switch, the pattern that delayed one by 1.7 s ([restored]).
     if (this.swarmMembers) {
       const inRing = new Set(full.map((a) => a.id))
       for (const id of this.restored.keys()) if (!inRing.has(id)) this.restored.delete(id)
@@ -3431,8 +3432,8 @@ export class CableSession {
    * `restore: true` is the load-bearing part: history, not news. No beep, no notification, no busy state.
    * Without it, plugging the cable in announces every turn that finished while it was unplugged.
    *
-   * Sent once a tile: on attach, and when an agent joins the ring or, on a Pro, comes back to it. The list is re-sent
-   * whenever it changes; the history behind it is not, or every rename would replay a week of recaps.
+   * Sent once a tile: on attach, and when an agent joins the ring or, on a Pro or a Max, comes back to it. The list is
+   * re-sent whenever it changes; the history behind it is not, or every rename would replay a week of recaps.
    */
   /**
    * Agents whose history the dial has already been given.
@@ -3442,7 +3443,8 @@ export class CableSession {
    * link saturated, and the focus, written in 20 ms, reached the glass 1.7 s later.
    *
    * Cleared on attach, which is the one moment the dial genuinely has nothing: a replug, a reboot, an OTA. An agent the
-   * ring leaves is dropped from it by that push on a Pro (syncAgentsNow), which forgets its recaps with its tile.
+   * ring leaves is dropped from it by that push on a Pro or a Max (syncAgentsNow), which forgets its recaps with its
+   * tile.
    *
    * Each names the walk that asked for its history (pushRestores), which sends it only while it is still that walk's.
    */
@@ -3580,9 +3582,10 @@ export class CableSession {
    * The one rule for a question the dial does not hold. One it was never told is rung. One it was told
    * since it last lost everything (a drawer cut its row, its turn moved on) is never rung again: a ring at every change
    * of the window's list was a beep for nothing new (2026-11-18). It goes back as a silent `tier: 'list'` row of `words`
-   * to a dial that says questionTier, as the plain frame to a Pro (it mutes a question sent again by its id and words),
-   * and not at all to an older round dial, which would beep, nor for an id the dial cannot keep. A held one is never
-   * given to a Pro: it mutes a repeat only by a hash in its RAM, and the restart that held it may have cleared that too.
+   * to a dial that says questionTier, as the plain frame to a Pro or Max (pro_cable.c mutes a question sent again by its
+   * id and words), and not at all to an older round dial, which would beep, nor for an id the dial cannot keep. A held one
+   * is never given to a Pro or Max: it mutes a repeat only by a hash in its RAM, and the restart that held it may have
+   * cleared that too.
    * Each mark is set before its frame is written, so two paths cannot both send it. A card or a wait of a dial that says
    * `needs` is marked the same and written nowhere: it is one of its rows, and nothing rings it later.
    *
@@ -3615,7 +3618,7 @@ export class CableSession {
     return this.needs && id.startsWith(SHOWN_ONLY_PREFIX)
   }
 
-  /** Whether this dial keeps a question: its agent's drawer row (dialKeepsId), and on a Pro its id, which the Pro
+  /** Whether this dial keeps a question: its agent's drawer row (dialKeepsId), and on a Pro or Max its id, which it
    *  closes nothing by when its strlen is 0 or 64 bytes on (pro_cable.c handle_question_close): one rung with it rang
    *  until its agent's next turn. cJSON keeps a `\u0000`, so strlen stops there, and an id with one is not sent. */
   private dialKeeps(agentId: string, id: string): boolean {
@@ -3632,7 +3635,7 @@ export class CableSession {
   }
 
   /**
-   * A Pro saw a hole in `seq` (or a frame that failed its CRC): resend what a lost frame could have carried. The attach
+   * A Pro or Max saw a hole in `seq` (or a frame that failed its CRC): resend what a lost frame could have carried. The attach
    * push minus the history replay, its drawer carrying the open questions — a replayed `summary` is heavy, and a second
    * burst on a link that just dropped bytes is what the rate limit (once per 2 s, here and on the device) is there to
    * avoid. Then its Needs you rows whole: a list is said only when it changed, so a lost one would stay lost. A ring
@@ -4000,12 +4003,12 @@ export class CableSession {
   }
 
   /**
-   * The Pro's firmware drops an agent's question whenever that agent leaves the asking state (pod_model.c set_state): at
-   * a turn start, a turn's end or failure, and a live summary, which ends the turn there. A turn no longer closes a
-   * notice card (2026-11-27): the card stayed open, off the Pro. It goes back held, a drawer row, which the firmware's
-   * later sweeps keep; once a card, as those frames come again and again. Never a question frame, and nothing to a round
-   * dial: it keeps the card through them, and any question frame rings it. Never a prompt an outside agent waits on,
-   * shown only as well: it goes with its wait, and its row would stay after the agent moved on.
+   * The Pro's firmware, which the Max runs too, drops an agent's question whenever that agent leaves the asking state
+   * (pod_model.c set_state): at a turn start, a turn's end or failure, and a live summary, which ends the turn there. A
+   * turn no longer closes a notice card (2026-11-27): the card stayed open, off the Pro. It goes back held, a drawer
+   * row, which the firmware's later sweeps keep; once a card, as those frames come again and again. Never a question
+   * frame, and nothing to a round dial: it keeps the card through them, and any question frame rings it. Never a prompt
+   * an outside agent waits on, shown only as well: it goes with its wait, and its row would stay after the agent moved on.
    */
   private async reholdNotice(agentId: string): Promise<void> {
     const open = this.questionInbox.read(agentId)

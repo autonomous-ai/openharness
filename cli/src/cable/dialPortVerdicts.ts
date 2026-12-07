@@ -11,6 +11,7 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { atomicWriteFile, jsonObject, readState } from '../lib/secureState.js'
+import { isP4Board, type P4Board } from './fwPush.js'
 import type { DialPort } from './serial.js'
 
 /** A verdict about an attachment we can identify holds this long: the safety net for a board that
@@ -19,7 +20,7 @@ const KNOWN_FOR_MS = 6 * 60 * 60_000
 /** A verdict about a port with no attachment identity is only a pause, since nothing says when it changes. */
 const UNKNOWN_FOR_MS = 10 * 60_000
 
-/** `board`: what a dial's greeting named it (`hello.board`), "pro" for a Harness Pro; absent for a round dial. */
+/** `board`: what a dial's greeting named it (`hello.board`), "pro" or "max" for a Harness Pro or Max; absent for a round dial. */
 interface Verdict { session?: string; at: number; dial?: true; board?: string }
 
 const keyOf = (port: DialPort) => (port.serialNumber ?? port.path).toUpperCase()
@@ -72,10 +73,10 @@ export class DialVerdicts {
     this.save()
   }
 
-  /** Did this board greet as a Harness Pro? The one board the fleet may reset over the cable (cableFleet.ts). */
-  isPro(port: DialPort): boolean {
+  /** The board, when this board greeted as `pro` or `max`: the one kind the fleet may reset over its cable (cableFleet.ts). */
+  isP4(port: DialPort): P4Board | undefined {
     const known = this.foreign.get(keyOf(port))
-    return known?.dial === true && known.board === 'pro'
+    return known?.dial === true && isP4Board(known.board) ? known.board : undefined
   }
 
   markForeign(port: DialPort): void {

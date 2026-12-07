@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { resetBoard } from './boardReset.js'
 import { DialVerdicts } from './dialPortVerdicts.js'
+import type { P4Board } from './fwPush.js'
 import { findDialPorts, portInUse, SerialLink, serialPortName, watchDialArrivals, type DialPort } from './serial.js'
 import { isUsbConsoleUser } from './usbConsoleUser.js'
 import { errorKind } from '../lib/log.js'
@@ -14,8 +15,9 @@ type Surface = Pick<CableSession, keyof CableSession>
 type SessionConstructor = new (host: CableHost, log: DialLog, open: PortOpener) => Surface
 type Entry = { port: DialPort; session: Surface; attached: boolean; status: DialStatus; faults: number[] }
 type OpenPort = (path: string, onData: (chunk: Buffer) => void, onClosed: (why: string) => void) => Promise<CablePort>
-/** A known Harness Pro that has been silent since its port opened: being reset, reset and looked at again, or the person told. */
-type Unanswered = { port: DialPort; stage: 'resetting' | 'reset' | 'told' }
+/** A known Harness Pro or Max that has been silent since its port opened: being reset, reset and looked at again, or the
+ *  person told. `board` is what it last greeted as, for its row. */
+type Unanswered = { port: DialPort; stage: 'resetting' | 'reset' | 'told'; board: P4Board }
 export interface CableFleetOptions {
   discover?: () => Promise<DialPort[]>
   open?: OpenPort
@@ -53,19 +55,26 @@ const DROP_FORGIVEN_MS = 300_000
 const ARRIVAL_SETTLE_MS = 250
 /** Dials whose place is kept while they are away; past it the one away longest is forgotten. */
 const KEPT_FOCUS_MAX = 16
-/** Shown on a silent Harness Pro's row once a reset has not brought it back: short, the card gives it about two lines. */
+/** Shown on a silent Harness Pro's or Max's row once a reset has not brought it back: short, the card gives it about two lines. */
 const UNANSWERED_NOTICE = 'Not answering — unplug and replug'
-/** A Harness Pro's greeting as the daemon writes it into that device's dial log (cableSession.ts, dialLog.ts). */
-const PRO_GREETING = /\] dial \S+ (?:back )?on fw \S+ .*\bboard pro\b/
+/** A Harness Pro's or Max's greeting as the daemon writes it into that device's dial log (cableSession.ts, dialLog.ts). */
+const P4_GREETING = /\] dial \S+ (?:back )?on fw \S+ .*\bboard (pro|max)\b/g
 
 /** The folder of one device's dial logs, under the logs directory. */
 const logFolder = (id: string) => `usb-${id.replace(/[^a-zA-Z0-9_-]/g, '-')}`
 
-// ponytail: reads the whole of each kept day (at most 7 x 20 MB) once per board per process; a greeting index if that ever shows up.
-function greetedAsPro(folder: string): boolean {
+/** The board of the newest P4 greeting in a device's dial logs: a board reflashed between Pro and Max keeps its USB
+ *  serial, so its folder can hold both, and the last one it greeted as is what it is now. */
+// ponytail: reads each kept day (at most 7 x 20 MB), newest first, once per board per process; a greeting index if that ever shows up.
+function greetedAsP4(folder: string): P4Board | null {
   try {
-    return readdirSync(folder).filter(name => /^dial-\d{8}\.log$/.test(name)).some(name => PRO_GREETING.test(readFileSync(join(folder, name), 'utf8')))
-  } catch { return false }
+    const days = readdirSync(folder).filter(name => /^dial-\d{8}\.log$/.test(name)).sort().reverse()
+    for (const day of days) {
+      const newest = [...readFileSync(join(folder, day), 'utf8').matchAll(P4_GREETING)].at(-1)
+      if (newest) return newest[1] as P4Board
+    }
+  } catch { /* logs that cannot be read say nothing about the board */ }
+  return null
 }
 
 /**
@@ -116,10 +125,10 @@ export class CableFleet {
   /** Dials dropped for their faults, by id: when their port is looked at again, and the wait after that. */
   private readonly dropped = new Map<string, { until: number; backoffMs: number; at: number }>()
   private readonly reset: (path: string) => Promise<boolean>
-  /** Known Harness Pros silent since their port opened, by id, for as long as that USB attachment lasts. */
+  /** Known Harness Pros and Maxes silent since their port opened, by id, for as long as that USB attachment lasts. */
   private readonly unanswered = new Map<string, Unanswered>()
-  /** Whether a board's own dial logs show it greeting as a Harness Pro, read once per board. */
-  private readonly proInLogs = new Map<string, boolean>()
+  /** The P4 board a board's own dial logs show it last greeting as, if any, read once per board. */
+  private readonly p4InLogs = new Map<string, P4Board | null>()
   /** The agent each dial away was on, by id, handed to its next session so the dial comes back there (keepFocus). */
   private readonly keptFocus = new Map<string, string>()
   /** What the host's attach started for the first dial, which every dial attached beside it waits for too: two dials back
@@ -149,7 +158,7 @@ export class CableFleet {
   /** Is any connected dial showing one app's ring? */
   wantsApps(): boolean { return [...this.entries.values()].some(e => e.session.wantsApps) }
 
-  /** Does any connected Harness Pro ask for the whole ring of the app it picked? It asks from its pick while it says
+  /** Does any connected Harness Pro or Max ask for the whole ring of the app it picked? It asks from its pick while it says
    *  `appFilter`, until it unplugs or another dial greets on its port, and the host gives it only while that app is still
    *  the one picked (cableHost.ts `pickedApp`): after, the read is the shown app's ring, as the Pro's own is. */
   wantsWhole(): boolean { return [...this.entries.values()].some(e => e.session.wantsWhole) }
@@ -231,7 +240,7 @@ export class CableFleet {
       this.waitingForConsole = true
       await Promise.allSettled([...this.entries.values()].map(entry => entry.session.stop()))
       for (const [id, entry] of this.entries) this.keepFocus(id, entry.session)
-      // A silent Pro's notice is this account's to see, and its board no longer ours to reset.
+      // A silent Pro's or Max's notice is this account's to see, and its board no longer ours to reset.
       if (this.entries.size || this.unanswered.size) { this.entries.clear(); this.unanswered.clear(); this.publish() }
       return
     }
@@ -244,7 +253,7 @@ export class CableFleet {
       const serial = port.serialNumber?.toUpperCase()
       if (this.serials.size && (!serial || !this.serials.has(serial))) continue
       // Found not to be a dial already, and nobody seen working on it since: nothing to look at.
-      if (this.verdicts.isForeign(port) && !this.knownPro(port) && !(await this.workedOn(port))) continue
+      if (this.verdicts.isForeign(port) && !this.knownP4(port) && !(await this.workedOn(port))) continue
       present.set(serial || port.path, port)
     }
     let removed = false
@@ -255,7 +264,7 @@ export class CableFleet {
       this.keepFocus(id, entry.session)
       removed = true
     }
-    // A silent Pro is left alone for as long as its USB attachment lasts: unplugged, or plugged back in, it is
+    // A silent Pro or Max is left alone for as long as its USB attachment lasts: unplugged, or plugged back in, it is
     // a new attachment and looked at afresh.
     for (const [id, held] of this.unanswered) {
       const now = present.get(id)
@@ -320,7 +329,8 @@ export class CableFleet {
           if (key === 'onDialAttached') return attached
           if (key === 'onDialGone') return gone
           if (key === 'onForeignPort') return (path: string, why: string) => {
-            if (why === 'silent' && this.knownPro(port)) return this.silentPro(id, entry)
+            const board = why === 'silent' ? this.knownP4(port) : null
+            if (board) return this.silentP4(id, entry, board)
             this.verdicts.markForeign(port)
             this.host.log(`cable: ${serialPortName(path)} is not a Harness dial (${why}) — leaving it alone until it is unplugged or reset [usb ${id}]`)
             // Off this call stack: the session is in the middle of deciding this, and stop() waits on it.
@@ -361,7 +371,7 @@ export class CableFleet {
 
   /**
    * The fleet has ended a dial's session: unplugged, its USB passed to another account, dropped for its faults, or a
-   * silent Pro taken for a reset. Its next session is a new one, which would land the dial on the ring's first agent
+   * silent Pro or Max taken for a reset. Its next session is a new one, which would land the dial on the ring's first agent
    * (a dial swiped to b and replugged came back on a), so the agent it was on is kept for that session, as a port
    * reopened under one session keeps it. A board written off as not a dial has no place to keep.
    */
@@ -373,28 +383,31 @@ export class CableFleet {
   }
 
   /**
-   * Did this board greet as a Harness Pro? Its port record says so, or, for a Pro that last greeted a daemon older
-   * than the record's board (a user's Pro, 20-26 Oct), its own dial log does; that is then recorded. Nothing else is
-   * ever reset: every ESP32 shares one USB id, and its serial is only the chip's MAC.
+   * Did this board greet as a Harness Pro or Max, and which? Its port record says so, or, for a board that last greeted
+   * a daemon older than the record's board (a user's Pro, 20-26 Oct), its own dial log does; that is then recorded.
+   * Nothing else is ever reset: every ESP32 shares one USB id, and its serial is only the chip's MAC.
    */
-  private knownPro(port: DialPort): boolean {
-    if (this.verdicts.isPro(port)) return true
+  private knownP4(port: DialPort): P4Board | null {
+    const recorded = this.verdicts.isP4(port)
+    if (recorded) return recorded
     const id = port.serialNumber?.toUpperCase() || port.path
-    if (!this.proInLogs.has(id)) this.proInLogs.set(id, greetedAsPro(join(this.logs, logFolder(id))))
-    if (!this.proInLogs.get(id)) return false
-    this.verdicts.markDial(port, 'pro')
-    return true
+    if (!this.p4InLogs.has(id)) this.p4InLogs.set(id, greetedAsP4(join(this.logs, logFolder(id))))
+    const board = this.p4InLogs.get(id) ?? null
+    if (board) this.verdicts.markDial(port, board)
+    return board
   }
 
   /**
-   * A known Harness Pro silent since its port opened. Measured on a user's Pro started beside a booting Mac: nothing
-   * came out at all, a reopen did not help and a replug did. So it is reset over the cable once and looked at again
-   * by a fresh session; silent again, or where it cannot be reset, the person is asked to replug it, on its row, and
-   * the port is left alone until they do. Never written off as foreign: a 6 h verdict is what stranded that Pro.
+   * A known Harness Pro or Max silent since its port opened. Measured on a user's Pro started beside a booting Mac:
+   * nothing came out at all, a reopen did not help and a replug did. So it is reset over the cable once and looked at
+   * again by a fresh session; silent again, or where it cannot be reset, the person is asked to replug it, on its row,
+   * and the port is left alone until they do. Never written off as foreign: a 6 h verdict is what stranded that Pro.
+   * A Max is the Pro's chip and USB-Serial-JTAG, so it takes the same path.
    */
-  private silentPro(id: string, entry: Entry): void {
+  private silentP4(id: string, entry: Entry, board: P4Board): void {
     const again = this.unanswered.get(id)?.stage === 'reset'
-    const held: Unanswered = { port: entry.port, stage: again ? 'told' : 'resetting' }
+    const held: Unanswered = { port: entry.port, stage: again ? 'told' : 'resetting', board }
+    const name = board === 'max' ? 'Harness Max' : 'Harness Pro'
     this.unanswered.set(id, held)
     // Off this call stack, as onForeignPort's own stop: the session is in the middle of deciding this.
     // Given up when the port has gone, the daemon is stopping or USB has passed to another account in the meantime:
@@ -414,11 +427,11 @@ export class CableFleet {
       if (this.stopped || !this.canUseUsb(true)) return forget()
       // Only a USB serial says which board this is; a port without one is told, never reset.
       if (!again && entry.port.serialNumber && await this.reset(entry.port.path)) {
-        this.host.log(`cable: Harness Pro on ${serialPortName(entry.port.path)} is silent — reset it over the cable, looking again [usb ${id}]`)
+        this.host.log(`cable: ${name} on ${serialPortName(entry.port.path)} is silent — reset it over the cable, looking again [usb ${id}]`)
         if (this.unanswered.get(id) === held) held.stage = 'reset'
         return
       }
-      this.host.log(`cable: Harness Pro on ${serialPortName(entry.port.path)} is still silent${again ? ' after a reset' : ' and cannot be reset here'} — asking for a replug [usb ${id}]`)
+      this.host.log(`cable: ${name} on ${serialPortName(entry.port.path)} is still silent${again ? ' after a reset' : ' and cannot be reset here'} — asking for a replug [usb ${id}]`)
       if (this.unanswered.get(id) !== held) return
       held.stage = 'told'
       this.publish()
@@ -471,7 +484,7 @@ export class CableFleet {
    */
   devices(): DialStatus[] {
     const told = [...this.unanswered].filter(([, held]) => held.stage === 'told')
-      .map(([id]): DialStatus => ({ id, attached: false, board: 'pro', problem: UNANSWERED_NOTICE }))
+      .map(([id, held]): DialStatus => ({ id, attached: false, board: held.board, problem: UNANSWERED_NOTICE }))
     return [...[...this.entries.values()].map(e => e.status).filter(s => s.attached || s.settings || s.problem), ...told]
   }
 

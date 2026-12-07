@@ -1431,6 +1431,51 @@ describe('cable session', () => {
     await session.stop()
   })
 
+  it('max with ota v1 is offered the harness-max entry', async () => {
+    const image = Buffer.alloc(2048, 9)
+    const firmwareFor = vi.fn(async (_v: string, _key: string) => ({ version: '9.9.9', image, sha256: 'x'.repeat(64) }))
+    const { session, port } = await connect(makeHost({ firmwareFor }))
+    port.say({ t: 'hello', product: 'harness', fw: '0.0.1', proto: 2, mac: 'aa:bb', hw: 'harness-max', board: 'max', ota: 'v1' })
+    await settle()
+    expect(firmwareFor).toHaveBeenCalledWith('0.0.1', 'harness-max')
+    expect(port.types().filter((t) => t === 'fw.offer')).toHaveLength(1)
+    await session.stop()
+  })
+
+  it('a max without ota is offered nothing and says so once', async () => {
+    const lines: string[] = []
+    const firmwareFor = vi.fn(async () => null)
+    const { session, port } = await connect(makeHost({ firmwareFor, log: (l: string) => lines.push(l) }))
+    for (let i = 0; i < 2; i++) {
+      port.say({ t: 'hello', product: 'harness', fw: '0.0.1', proto: 2, mac: 'aa:bb', hw: 'harness-max', board: 'max' })
+      await settle()
+    }
+    expect(firmwareFor).not.toHaveBeenCalled()
+    expect(lines.filter((l) => l === 'cable: not offering firmware — board "max" has no image channel')).toHaveLength(1)
+    await session.stop()
+  })
+
+  it('a max ota v1 session rewinds on fw.progress with resend and prefixes offsets', async () => {
+    const image = Buffer.alloc(100_000, 9)
+    const { session, port } = await connect(makeHost({ firmwareFor: async () => ({ version: '9.9.9', image, sha256: 'x'.repeat(64) }) }))
+    port.say({ t: 'hello', product: 'harness', fw: '0.0.1', proto: 2, mac: 'aa:bb', hw: 'harness-max', board: 'max', ota: 'v1' })
+    await settle()
+    port.say({ t: 'fw.accept' })
+    await settle()
+    const xfer = (session as unknown as { transfer: { onResend: (n: number) => Promise<void> } }).transfer
+    const spy = vi.spyOn(xfer, 'onResend')
+    const before = port.frames.length
+    port.say({ t: 'fw.progress', written: 8188, resend: true })
+    await settle()
+    expect(spy).toHaveBeenCalledWith(8188)
+    // The first slice after the rewind leads with its offset, as the Pro's does, so the Max's flash writer can place it.
+    const slices: Buffer[] = []
+    const decoder = new CableDecoder()
+    for (const frame of port.frames.slice(before)) decoder.feed(Buffer.from(frame), (f) => { if (f.type === CableType.Fw) slices.push(Buffer.from(f.payload)) })
+    expect(slices[0].readUInt32LE(0)).toBe(8188)
+    await session.stop()
+  })
+
   it('hw harness-pro without board is not offered', async () => {
     const firmwareFor = vi.fn(async () => null)
     const { session, port } = await connect(makeHost({ firmwareFor }))
@@ -5916,6 +5961,8 @@ describe('spoken output search purpose', () => {
 describe('hello capabilities', () => {
   const PRO_HELLO = { t: 'hello', product: 'harness', mac: 'aa:bb', board: 'pro', swarms: 'members-v1',
     recap: 'long-v1', activity: 'steps-v1', player: 'library-v1' }
+  /** Harness Max runs the Pro's cable and says the Pro's hello, as board "max" and with no `ota`. */
+  const MAX_HELLO = { ...PRO_HELLO, board: 'max', hw: 'harness-max' }
   const answer = '## Kết quả\n\n' + Array.from({ length: 500 }, (_, i) => `**từ${i}**`).join(' ')
   const uuid = (n: number) => `${String(n).padStart(8, '0')}-aaaa-bbbb-cccc-${'d'.repeat(12)}`
   const library = Array.from({ length: 71 }, (_, i) => ({ id: `session-${i}`, machineId: `machine-${i % 4}`,
@@ -5942,15 +5989,15 @@ describe('hello capabilities', () => {
     })
   }
 
-  it('numbers every frame to a Pro with seq, restarting at each welcome; a round dial gets none', async () => {
+  it.each([['a Pro', PRO_HELLO], ['a Max', MAX_HELLO]])('numbers every frame to %s with seq, restarting at each welcome; a round dial gets none', async (_, hello) => {
     const { session, port } = await connect(richHost())
     try {
-      port.say({ ...PRO_HELLO })
+      port.say({ ...hello })
       await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
       await session.turnDone('a1')
       expect(port.sent[0].t).toBe('welcome')
       expect(port.seqs).toEqual(port.seqs.map((_, i) => i))   // 0 on the welcome, then 1, 2, ... with no hole
-      port.say({ ...PRO_HELLO })   // the keepalive hello: a new welcome, the count starts over
+      port.say({ ...hello })   // the keepalive hello: a new welcome, the count starts over
       await vi.waitFor(() => expect(port.sent.filter((m) => m.t === 'welcome')).toHaveLength(2))
       expect(port.seqs[port.sent.findLastIndex((m) => m.t === 'welcome')]).toBe(0)
       port.sent.length = 0
@@ -6497,10 +6544,10 @@ describe('hello capabilities', () => {
     } finally { await session.stop() }
   })
 
-  it('advertises resync in the welcome of a Pro only', async () => {
+  it.each([['a Pro', PRO_HELLO], ['a Max', MAX_HELLO]])('advertises resync in the welcome of %s only', async (_, hello) => {
     const { session, port } = await connect(richHost())
     try {
-      port.say({ ...PRO_HELLO })
+      port.say({ ...hello })
       await vi.waitFor(() => expect(ofType(port, 'welcome')).toHaveLength(1))
       expect(ofType(port, 'welcome')[0].features).toContain('resync')
       port.sent.length = 0
@@ -9787,6 +9834,7 @@ describe('which dial echoes a move code made', () => {
     ['0.0.59', undefined, false], ['0.0.94', undefined, false], ['0.1.0-dev', undefined, false], ['1.0.0', undefined, false],
     ['?', undefined, false], [null, undefined, false],
     ['0.0.1', 'pro', false], ['0.0.99-pod', 'pro', false], ['0.1.16', 'pro', false],
+    ['0.0.1', 'max', false], ['0.0.99-dev', 'max', false],
   ] as const)('fw %s, board %s: %s', (fw, board, echoes) => {
     expect(echoesCodeMoves(fw, board)).toBe(echoes)
   })

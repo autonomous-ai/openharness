@@ -1355,10 +1355,82 @@ describe('a Harness Pro that is silent from the moment its port opens', () => {
     try {
       s.fleet.start()
       await vi.waitFor(() => expect(Quiet.made).toHaveLength(1))
-      expect(new DialVerdicts(file).isPro(s.port)).toBe(true)
+      expect(new DialVerdicts(file).isP4(s.port)).toBe('pro')
       Quiet.made[0].silent()
       await vi.waitFor(() => expect(s.reset).toHaveBeenCalledTimes(1))
     } finally { await s.fleet.stop() }
+  })
+
+  /** Retries `check` every 10 ms until it passes, or throws its last failure after `timeout` ms. */
+  const eventually = async <T>(check: () => T | Promise<T>, timeout = 1_000): Promise<T> => {
+    const until = Date.now() + timeout
+    for (;;) {
+      try {
+        return await check()
+      } catch (error) {
+        if (Date.now() >= until) throw error
+      }
+      await new Promise(r => setTimeout(r, 10))
+    }
+  }
+  const greeting = (board: string) => `2026-12-07T09:49:09.860Z [daemon] dial E8:F6:0A:E7:63:7D on fw 0.0.1 proto 3 hw harness-${board} board ${board} caps swarms\n`
+
+  it('a silent Harness Max is reset over the cable once, watched again, then told, and its row says board max', async () => {
+    const s = setup()
+    s.verdicts.markDial(s.port, 'max')
+    try {
+      s.fleet.start()
+      await eventually(() => expect(Quiet.made).toHaveLength(1))
+      Quiet.made[0].silent()
+      await eventually(() => expect(s.reset).toHaveBeenCalledWith('/dev/pro'))
+      expect(s.f.host.log).toHaveBeenCalledWith(expect.stringContaining('cable: Harness Max on /dev/pro is silent — reset it over the cable'))
+      await eventually(async () => { await s.scan(); expect(Quiet.made).toHaveLength(2) })
+      expect(s.rows()).toEqual([])
+      Quiet.made[1].silent()
+      await eventually(() => expect(s.rows()).toEqual([{ id: PRO, attached: false, board: 'max', problem: NOTICE }]))
+      expect(s.f.host.log).toHaveBeenCalledWith(expect.stringContaining('cable: Harness Max on /dev/pro is still silent after a reset'))
+      expect(vi.mocked(s.f.host.log).mock.calls.some(([line]) => line.includes('Harness Pro'))).toBe(false)
+      for (let i = 0; i < 3; i++) await s.scan()
+      expect(s.reset).toHaveBeenCalledTimes(1)
+      expect(Quiet.made).toHaveLength(2)
+      expect(s.verdicts.isForeign(s.port)).toBe(false)
+    } finally { await s.fleet.stop() }
+  })
+
+  it('is known as a Max from its own dial log', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'fleet-verdicts-')), 'dial-ports.json')
+    const pinned = new DialVerdicts(file)
+    const s = setup({ verdicts: pinned })
+    pinned.markForeign(s.port)
+    const folder = join(s.f.logs, 'usb-E8-F6-0A-E7-63-7D')
+    mkdirSync(folder)
+    writeFileSync(join(folder, 'dial-20261207.log'), greeting('max'))
+    try {
+      s.fleet.start()
+      await eventually(() => expect(Quiet.made).toHaveLength(1))
+      expect(new DialVerdicts(file).isP4(s.port)).toBe('max')
+      Quiet.made[0].silent()
+      await eventually(() => expect(s.reset).toHaveBeenCalledTimes(1))
+    } finally { await s.fleet.stop() }
+  })
+
+  it('takes the board of its newest greeting when its logs hold both', async () => {
+    // A board reflashed between Pro and Max keeps its USB serial, so one folder holds both greetings.
+    for (const [older, newer] of [['pro', 'max'], ['max', 'pro']]) {
+      const s = setup()
+      s.reset.mockResolvedValue(false)
+      const folder = join(s.f.logs, 'usb-E8-F6-0A-E7-63-7D')
+      mkdirSync(folder)
+      writeFileSync(join(folder, 'dial-20261207.log'), greeting(older) + greeting(newer))
+      writeFileSync(join(folder, 'dial-20261206.log'), greeting(older))
+      try {
+        s.fleet.start()
+        await eventually(() => expect(Quiet.made).toHaveLength(1))
+        Quiet.made[0].silent()
+        await eventually(() => expect(s.rows()).toEqual([{ id: PRO, attached: false, board: newer, problem: NOTICE }]))
+        expect(s.verdicts.isP4(s.port)).toBe(newer)
+      } finally { await s.fleet.stop() }
+    }
   })
 })
 
