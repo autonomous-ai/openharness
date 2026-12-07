@@ -1,0 +1,131 @@
+/** The judge audit's run: both audit judges grade the sample again, one call at a time, inside the climb's window and
+ *  caps. Every verdict is written as it comes, so a run stopped anywhere goes on where it stopped. */
+import { randomUUID } from 'node:crypto'
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { AUDIT_JUDGES, auditCost, type AuditVerdict, type Item, itemsOf, type Rejudged, reportOf, sampleOf, verdictFile } from './audit.js'
+import { type Clock, climbDay, inWindow, nextWindowStart, resumeAfterLimit } from './climbClock.js'
+import { DAY_CAPS, reserve, settle, usedOn } from './climbLedger.js'
+import { type Judge, RUBRIC_SHA } from './judge.js'
+import type { Usage } from './parse.js'
+import type { Scenario } from './scenarios.js'
+import { JUDGE_RESERVE_USD } from './spend.js'
+
+/** The sample's keys alone, so the committed audit folder holds no model text. */
+interface State { sample: string[]; paused_until: string | null }
+
+/** A line of the git-ignored private.jsonl: a verdict with its reason, or a failed call, which was billed all the same. */
+interface Call { key: string; judge: string; usd: number; pass?: boolean; reason?: string; failure?: string }
+
+// The spend reserve is an Opus judge call's, and Fable lists at twice Opus's rates.
+const CALL_RESERVE_USD = 2 * JUDGE_RESERVE_USD
+
+/** Exit 0: the judge stands; 1: it does not; 2: stopped until a later time (outside the window, or paused after an
+ *  account limit); 3: stopped by an account limit; 4: stopped at the day's Claude units or the spend cap. */
+export async function runAudit(
+  o: { evalDir: string; rows: readonly string[]; capUsd: number; scenarios: Scenario[] },
+  deps: { clock: Clock; judgeOf(model: string, rubrics: Record<'actionable' | 'states_ask', string>): Judge; ledgerFile: string; log(line: string): void },
+): Promise<{ exit: 0 | 1 | 2 | 3 | 4 }> {
+  const dir = join(o.evalDir, 'audit')
+  const stateFile = join(dir, 'state.json')
+  const privateFile = join(dir, 'private.jsonl')
+  mkdirSync(dir, { recursive: true })
+
+  let state = jsonOf(stateFile) as State | null
+  if (state?.paused_until && new Date(state.paused_until) > deps.clock.now()) {
+    deps.log(`Paused after an account limit until ${state.paused_until}.`)
+    return { exit: 2 }
+  }
+  const items = o.rows.flatMap((rows) => itemsOf(o.evalDir, rows, o.scenarios))
+  let sample: Item[]
+  if (state) {
+    // The sample is drawn once: a rerun judges the same items, whatever rows were added since.
+    const byKey = new Map(items.map((item) => [item.key, item]))
+    sample = state.sample.map((key) => {
+      const item = byKey.get(key)
+      if (!item) throw new Error(`the sample's ${key} is no longer in the rows`)
+      return item
+    })
+  } else {
+    sample = sampleOf(items)
+    state = { sample: sample.map((item) => item.key), paused_until: null }
+    writeFileSync(stateFile, JSON.stringify(state, null, 2) + '\n')
+  }
+
+  const calls = callsIn(privateFile)
+  const rejudged: Rejudged[] = calls.flatMap(({ key, judge, pass }) => (typeof pass === 'boolean' ? [{ key, judge, pass }] : []))
+  const done = new Set(rejudged.map(({ key, judge }) => `${key}\0${judge}`))
+  let spent = calls.reduce((sum, call) => sum + call.usd, 0)
+  const judges = AUDIT_JUDGES.map((j) => ({ ...j, judge: deps.judgeOf(j.model, j.rubrics) }))
+
+  for (const item of sample) {
+    for (const j of judges) {
+      if (done.has(`${item.key}\0${j.name}`)) continue
+      const now = deps.clock.now()
+      if (!inWindow(now)) {
+        deps.log(`Outside the window; it opens at ${nextWindowStart(now).toISOString()}.`)
+        return { exit: 2 }
+      }
+      const day = climbDay(now)
+      if (usedOn(deps.ledgerFile, day).claude >= DAY_CAPS.claude) {
+        deps.log(`All ${DAY_CAPS.claude} Claude units of ${day} are used.`)
+        return { exit: 4 }
+      }
+      if (spent + CALL_RESERVE_USD > o.capUsd) {
+        deps.log(`$${spent.toFixed(3)} spent: another call could pass --spend-cap-usd ${o.capUsd}.`)
+        return { exit: 4 }
+      }
+      const id = `audit-${randomUUID()}`
+      reserve(deps.ledgerFile, { id, day, who: 'audit', claude: 1, codex: 0 })
+      try {
+        const verdict = await j.judge(item.kind === 'line' ? 'actionable' : 'states_ask', item.kind === 'line' ? { ask: item.ask, line: item.text } : { ask: item.ask, answer: item.text })
+        const usd = auditCost(j.model, verdict.usage)
+        appendFileSync(privateFile, JSON.stringify({ key: item.key, judge: j.name, pass: verdict.pass, reason: verdict.reason, usd } satisfies Call) + '\n')
+        spent += usd
+        rejudged.push({ key: item.key, judge: j.name, pass: verdict.pass })
+      } catch (error) {
+        const { failure_class: failure = 'error', judge_usage } = error as { failure_class?: string; judge_usage?: Usage }
+        const usd = judge_usage ? auditCost(j.model, judge_usage) : 0
+        appendFileSync(privateFile, JSON.stringify({ key: item.key, judge: j.name, usd, failure } satisfies Call) + '\n')
+        if (failure === 'account_limited') {
+          state.paused_until = resumeAfterLimit(now).toISOString()
+          writeFileSync(stateFile, JSON.stringify(state, null, 2) + '\n')
+          deps.log(`The Claude account limit is reached: paused until ${state.paused_until}.`)
+          return { exit: 3 }
+        }
+        // Any other failure stops the run, so a signed-out judge does not spend the night's units on nothing; a rerun asks again.
+        deps.log(`${j.name} failed on ${item.key} (${failure}).`)
+        throw error
+      } finally {
+        settle(deps.ledgerFile, { id, claude: 1, codex: 0 })
+      }
+    }
+  }
+
+  const report = reportOf(sample, rejudged)
+  writeFileSync(join(dir, 'report.md'), report.text)
+  const verdict: AuditVerdict = { stands: report.stands, rubric_sha: RUBRIC_SHA, at: deps.clock.now().toISOString(), agreement: report.agreement }
+  writeFileSync(verdictFile(o.evalDir), JSON.stringify(verdict, null, 2) + '\n')
+  deps.log(`The judge ${report.stands ? 'stands' : 'does not stand'}: ${join('audit', 'report.md')}.`)
+  return { exit: report.stands ? 0 : 1 }
+}
+
+/** A file's JSON, null when it is missing or not JSON. */
+function jsonOf(file: string): unknown {
+  try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return null }
+}
+
+/** The calls private.jsonl holds. A line torn by a killed run is skipped, and ended so the next line stands alone. */
+function callsIn(file: string): Call[] {
+  let text: string
+  try { text = readFileSync(file, 'utf8') } catch { return [] }
+  if (text !== '' && !text.endsWith('\n')) appendFileSync(file, '\n')
+  return text.split('\n').flatMap((line): Call[] => {
+    try {
+      const call = JSON.parse(line) as Call
+      return typeof call?.key === 'string' && typeof call.judge === 'string' && typeof call.usd === 'number' ? [call] : []
+    } catch {
+      return []
+    }
+  })
+}

@@ -92,3 +92,4 @@ flow-codex-needs/**/progress.txt
 flow-codex-needs/*/private.jsonl
 climb-ledger.jsonl
 climb.lock
+audit/private.jsonl
