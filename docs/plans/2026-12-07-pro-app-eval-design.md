@@ -263,7 +263,7 @@ from the bottom, once its 700 ms with no touch are past): on it a sideways swipe
 
 | Check | On the Pro |
 |---|---|
-| `ring` | the room's agents as the model lists them for that app, in order, by id and name, and that app's count on its Apps card |
+| `ring` | the room's agents as the model lists them for that app, in order, by id and name, and that app's count on its Apps card, which must be the app's whole count in the daemon's last `apps` frame, the number the round prints (not the ring's rows, capped at 16 or narrowed to Orca's worktree; the PM, 2026-12-07). A ring wait leaves the count out, as the round's has none |
 | `focus` | the face's `active` |
 | `still` | no change of `active` |
 | `open`, `voice`, `refused` | the recorded commands and deliveries, as for the round; a `refused` also needs the product's sentence among the screen's texts |

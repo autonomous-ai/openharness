@@ -218,7 +218,11 @@ function proRingParts(check: CheckOf<'ring'>, world: World, w: Window | undefine
     const { scored, wrong } = rowScores(check, world, w!.to, room.agents)
     evidence.push(...wrong)
     for (const [part, score] of scored) if (part !== 'cap') parts.push({ part, score, timed: false, evidence })
-    parts.push({ part: 'count', score: room.count === new Set(expected).size ? 1 : 0, timed: false, evidence })
+    // The card's count is the app's whole count, as the daemon's last apps frame gives it and the round dial prints it
+    // (ui_habitat.c "40 agents"): never the ring's rows, which the daemon caps at 16 or narrows to Orca's worktree.
+    const sent = pageCount(page, world, w!.to)
+    const countEvidence = sent === null ? [...evidence, 'no apps frame'] : [...evidence, `apps frame count ${sent}`]
+    parts.push({ part: 'count', score: sent !== null && room.count === sent ? 1 : 0, timed: false, evidence: countEvidence })
   }
   if (check.apart) parts.push(apartPart(check, page, world, w))
   if (check.timed) {
@@ -232,6 +236,14 @@ function proRingParts(check: CheckOf<'ring'>, world: World, w: Window | undefine
     parts.push({ part: 'change', score: graded(change, THRESHOLDS.ringChange), timed: true, ms: change, evidence: lines })
   }
   return parts
+}
+
+/** The page's count in the last `apps` frame the dial holds at `to`, or null with none or no row for the page. */
+function pageCount(page: string, world: World, to: number): number | null {
+  const frame = world.seen.frames.filter((f) => f.message.t === 'apps' && world.held(f.at, to)).at(-1)
+  const apps = frame && Array.isArray(frame.message.apps) ? frame.message.apps as Array<{ id?: unknown; count?: unknown }> : []
+  const count = apps.find((a) => a.id === page)?.count
+  return typeof count === 'number' ? count : null
 }
 
 /**
@@ -1108,7 +1120,9 @@ export function condition(until: Until, scenario: Scenario, seen: Seen, device: 
   const world = new World(scenario, seen)
   const check: CheckOf<'ring'> = { id: 'until', dim: scenario.dims[0]!, ...until }
   const all = { from: 0, to: Infinity }
-  const untimed = (device === 'pro' ? proRingParts(check, world, all) : ringParts(check, world, all)).filter((p) => !p.timed)
+  // The Pro's card count is not the listing a wait is for, as the round's ring has none: it is the check's alone.
+  const untimed = (device === 'pro' ? proRingParts(check, world, all) : ringParts(check, world, all))
+    .filter((p) => !p.timed && p.part !== 'count')
   return { holds: untimed.length > 0 && untimed.every((p) => p.score === 1), evidence: [...new Set(untimed.flatMap((p) => p.evidence))] }
 }
 
