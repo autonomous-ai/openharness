@@ -10400,6 +10400,18 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       await eventually(() => expect(tiers()).toEqual([['h1', 'alert'], ['h1', 'alert']]))
     })
 
+    // A failed turn of the agent itself rings whoever watches it; a sub-agent's is not its turn (Ken, 2026-12-07).
+    it('a failed turn rings with the person there and its tile on screen; a sub-agent\'s stays silent', async () => {
+      const { port } = devices({ core: bound(), decideTier: null, now: () => Date.now() })
+      port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'processing', text: 'Working' } })
+      port.desk(['h1'], true)
+      summary(port, 'h1', { recap: 'The build broke.', failed: true, subagent: true })
+      summary(port, 'h1', { recap: 'The build broke.', failed: true })
+      await eventually(() => expect(tiers()).toEqual([['h1', 'silent'], ['h1', 'alert']]))
+      expect(logs).toContain('[cable] notify · silent · rule:subagent · subagent · 0ms')
+      expect(logs.some((line) => line.includes('rule:failed'))).toBe(true)
+    })
+
     // A message sent while the agent worked starts its next turn the moment this one ends, while the summary still waits
     // behind the done, whose tokens are being read: the card is still there by the time the summary's turn comes.
     it('is silent when its next turn starts while it waits behind its turn\'s done', async () => {
@@ -11437,6 +11449,24 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         port.observed(asked())
         await eventually(() => expect(rang(dial)).toEqual([`${rows()[0].id} take`]))
       })
+    })
+
+    // Guards: an ask rings whoever is with its agent and whatever is on screen (Ken, 2026-12-07).
+    it('a pane question rings with its tile on screen and its turn just begun', () => {
+      const { port } = devices({ core: bound() })
+      port.card(processing())
+      port.desk(['h1'], true)
+      port.card(question())
+      expect(calls('question')).toEqual([['h1', 'r1', QUESTIONS]])
+      expect(calls('hold')).toEqual([])
+    })
+
+    it('an outside agent\'s permission ask rings with the person there', () => {
+      const { port } = devices()
+      there(port)
+      port.observed(asked())
+      expect(calls('question').map(([agentId, id]) => [agentId, id])).toEqual([[ID, expect.stringMatching(/^shown:/)]])
+      expect(calls('hold')).toEqual([])
     })
 
     it('a pane\'s question is a row with no button, and its frame and its ring are as before', async () => {
@@ -13783,7 +13813,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             })
           })
 
-          it.each(['full', 'you'])('that failed is a row in the drawer, and no ring (Notifications %s)', async (mode) => {
+          // Clarify's turn rings nothing but a failure: the person waits on its answer (Ken, 2026-12-07).
+          it.each(['full', 'you'])('that failed rings as an alert (Notifications %s)', async (mode) => {
             await onThree(async (all, dials) => {
               expect(all.listener.notify(mode)).toEqual({ mode })
               await clarified(all)
@@ -13792,25 +13823,33 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
               forget(dials)
               opens(hook('turn-error'))(all)
               await advance(2_000)
-              expect(seen.cable.calls.filter(([name]) => ENDED.includes(name as never))).toEqual([
-                ['turnDone', [ID]], ['summary', [ID, 'The turn failed', 'The turn failed', 'list', undefined, false]]])
-              for (const dial of dials) {
-                expect(framed(dial, 'turn.done')).toHaveLength(1)
-                expect(framed(dial, 'summary')).toEqual([expect.objectContaining({ agentId: ID, text: 'The turn failed', tier: 'list', quiet: true })])
-                expect(framed(dial, 'turn.error')).toEqual([])
-              }
+              expect(seen.cable.calls.filter(([name]) => ENDED.includes(name as never))).toEqual([['turnError', [ID, '']]])
+              for (const dial of dials) expect(framed(dial, 'turn.error')).toHaveLength(1)
               expect(logs.filter((line) => line.startsWith('[cable] notify') && !line.includes(' · day ')))
-                .toEqual(['[cable] notify · list · rule:clarify · turn.error · 0ms'])
+                .toEqual(['[cable] notify · alert · rule:failed · turn.error · 0ms'])
               // Needs you's list keeps it.
               expect(seen.host.newsKept!(ID)).toBe(true)
-              expect(calls('replaceNotifications')).toEqual([])
               // The next turn's failure rings.
               opens(hook('turn-start'))(all)
               opens(hook('turn-error'))(all)
               await advance(2_000)
-              expect(calls('turnError')).toEqual([[ID, '']])
-              for (const dial of dials) expect(framed(dial, 'turn.error')).toHaveLength(1)
+              expect(calls('turnError')).toEqual([[ID, ''], [ID, '']])
+              for (const dial of dials) expect(framed(dial, 'turn.error')).toHaveLength(2)
             }, { also: ENDED })
+          })
+
+          // Its failure told, the end read is Clarify's (clarifyEnd), so its failed summary comes in it.
+          it('a failed summary in it rings, not silent', async () => {
+            await onThree(async (all) => {
+              await clarified(all)
+              opens(hook('turn-error'))(all)
+              await advance(2_000)
+              seen.cable.calls.length = 0
+              logs.length = 0
+              all.port.card({ type: 'commander_event', agentId: ID, payload: { kind: 'summary', text: 'done', recap: 'The build broke.', failed: true } })
+              await eventually(() => expect(tiers()).toEqual([[ID, expect.not.stringMatching(/^silent$/)]]))
+              expect(logs.filter((line) => line.includes('rule:clarify'))).toEqual([])
+            })
           })
 
           it('that failed leaves the row of its agent\'s card over its own', async () => {
@@ -13824,7 +13863,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
               opens(hook('turn-error'))(all)
               await advance(0)
               expect(seen.cable.calls.map(([name]) => name).filter((name) => ['summary', 'turnError', 'replaceNotifications'].includes(name)))
-                .toEqual(['summary', 'replaceNotifications'])
+                .toEqual(['turnError', 'replaceNotifications'])
               expect(calls('replaceNotifications')).toEqual([[expect.arrayContaining([expect.objectContaining({ agentId: ID, text: SECOND })])]])
             })
           })
@@ -22246,15 +22285,26 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         dial_value_done_away_prompted_10m_installation_days: 1, dial_value_installation_days: 1 })
     })
 
-    it.each<['turn-stop' | 'turn-error', string]>([['turn-stop', 'silent'], ['turn-error', 'list']])(
-      'the end of Clarify\'s turn announces nothing: %s', async (event, tier) => {
-        const port = await announcedThenClarified(10 * 60_000)
-        port.observed(hook(event))
-        await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
-        expect(calls('summary').map(([, , , told]) => told)).toEqual(['alert', tier])
-        port.observed(hook('turn-start'))
-        expect(await values(port)).toEqual({})
-      })
+    it('the end of Clarify\'s turn announces nothing', async () => {
+      const port = await announcedThenClarified(10 * 60_000)
+      port.observed(hook('turn-stop'))
+      await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+      expect(calls('summary').map(([, , , told]) => told)).toEqual(['alert', 'silent'])
+      port.observed(hook('turn-start'))
+      expect(await values(port)).toEqual({})
+    })
+
+    // It rings (Ken, 2026-12-07), so the person's prompt after it follows a turn end the dial told them of.
+    it('a failure of Clarify\'s turn is announced', async () => {
+      const port = await announcedThenClarified(10 * 60_000)
+      port.observed(hook('turn-error'))
+      await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+      expect(calls('summary').map(([, , , told]) => told)).toEqual(['alert'])
+      expect(calls('turnError')).toEqual([[ID, '']])
+      port.observed(hook('turn-start'))
+      expect(await values(port)).toEqual({ dial_value_done_away_prompted_10m: 1,
+        dial_value_done_away_prompted_10m_installation_days: 1, dial_value_installation_days: 1 })
+    })
   })
 
   // Its words are the daemon's (Diego, 2026-12-01): it is nobody's answer.
