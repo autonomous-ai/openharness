@@ -296,6 +296,9 @@ const ECHO_KEPT = 8
 /** How Orca's plugin names a worktree that has an identity (docs/plans/2026-11-23-dial-orca-chats-design.md, decided 5):
  *  its key follows, which Orca's worktree list maps to the worktree's id (orcaChatSource.ts worktreeFor). */
 const ORCA_IDENTITY = 'identity:'
+/** A turn's start in an Orca terminal reads Orca's tabs again for their titles when the last read was asked at least
+ *  this long ago: a bound on Orca's CLI runs for a busy fleet. */
+const ORCA_TITLES_MS = 30_000
 
 // The agents outside a pane: how often their processes are checked, the turns no hook moves are looked at, and, while a dial
 // is attached, the open sessions are scanned (docs/specs/2026-11-13-device-without-the-app.md, "ObservedSource").
@@ -2623,6 +2626,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   let orcaRing: { members?: ReadonlySet<string>; again: boolean } = { again: false }
   /** A read runs: Orca's CLI is asked one at a time, across a detach too. */
   let ordering = false
+  /** When the latest read was asked, by the devices' clock: none yet is long ago. */
+  let orcaReadAt = -Infinity
   /** The agents on Orca's ring in its terminals: the merged list's, as the dials list them. Not its chats, the chat
    *  source's rows and the hooked copies with a chat's pane: a chat has no terminal, so it takes no tab's place, rank or
    *  name, asks no read of Orca's layouts as it comes and goes, and is no candidate for a terminal by elimination, where
@@ -2701,6 +2706,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // Marked once asked: an ask that throws leaves the next change free to ask again.
     const read = orcaReads.orcaTabs()
     ordering = true
+    orcaReadAt = monotonic()
     const ring = orcaRing
     return read.then((listed) => {
       if (ring !== orcaRing) return
@@ -2740,6 +2746,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       part.call('orca', () => readOrcaOrder(source))
     })
   }
+  /** A read now, or one more after the read under way lands: never two at once. */
+  const askOrcaOrder = (source: ObservedSource): Promise<void> | undefined => {
+    if (ordering) { orcaRing.again = true; return }
+    return readOrcaOrder(source)
+  }
   /** Asks for a read when Orca's ring has other members, or a member another Orca pane or tmux client, than at the last
    *  check: one the attach scan found learns its pane at its first hook, a session resumed in another Orca terminal keeps
    *  its id, and tmux's lookup of a client can land after the read its agent's start asked for, while an agent under tmux
@@ -2750,8 +2761,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const was = orcaRing.members
     orcaRing.members = members
     if (members.size === 0 || (was?.size === members.size && [...was].every((id) => members.has(id)))) return
-    if (ordering) { orcaRing.again = true; return }
-    return readOrcaOrder(source)
+    return askOrcaOrder(source)
+  }
+  /** A turn's start in an Orca terminal reads Orca's tabs again for their titles, by the clock at the start and never a
+   *  timer: the tab Orca made for `orca worktree create --prompt` was read under its default title as its agent came, and
+   *  renamed later with no agent coming or going, so the ring kept saying "Claude Code" (2026-12-07). */
+  const orcaTurnStarted = (source: ObservedSource, agentId: string): Promise<void> | undefined => {
+    if (!dialOn || monotonic() - orcaReadAt < ORCA_TITLES_MS || !orcaIds(source).includes(agentId)) return
+    return askOrcaOrder(source)
   }
   if (observed) observed.onChange(() => part.call('orca', () => orcaMembers(observed)))
 
@@ -4044,6 +4061,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
           prompted.delete(hooked)
           if (byPerson) prompted.set(hooked, monotonic())
           if (prompted.size > PROMPTED_MAX) prompted.delete(prompted.keys().next().value as string)
+          part.call('orca', () => orcaTurnStarted(observed, hooked))
           // Its voice delivered, and once a day where the dial found it: on no list, held, on the Other page or placed. Only
           // a dial on counts where, so with none the registry is not merged for it.
           count((usage) => {
