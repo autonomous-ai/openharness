@@ -510,11 +510,11 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     return 'go'
   }
 
-  /** Codex's version, looked up for [home]; undefined when it was not read: the lookup threw, the ask was not started,
-   *  or a `--version` failed or hung within the hour. */
-  async function readVersion(home: string, lookup: (home: string) => Promise<ClaudeRun | null>): Promise<DialCodexVersion | undefined> {
+  /** Codex's version, from [found], a lookup of it; undefined when it was not read: the lookup threw, the ask was not
+   *  started, or a `--version` failed or hung within the hour. */
+  async function readVersion(found: () => Promise<ClaudeRun | null>): Promise<DialCodexVersion | undefined> {
     if (deps.now() - versionFailedAt < CODEX_RETRY_MS) return undefined
-    const run = await lookup(home).catch(() => undefined)
+    const run = await found().catch(() => undefined)
     if (run === undefined) return undefined
     const read = await codexVersionNow(run)
     // No codex found is unknown too, and is looked for again at the next pass: a lookup runs nothing.
@@ -580,7 +580,9 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
       released = false
       // One answer a pass, so each home's lookup reads the login shell's PATH alike.
       let shell: boolean | undefined
-      const lookup = (home: string): Promise<ClaudeRun | null> => deps.codex(home, shell ??= shellNow(attached))
+      /** The pass's last lookup: one binary serves every home, so Codex's version is read through it. */
+      let found: Promise<ClaudeRun | null> | undefined
+      const lookup = (home: string): Promise<ClaudeRun | null> => found = deps.codex(home, shell ??= shellNow(attached))
       try {
         await undoStep(lookup)
         serve()
@@ -597,10 +599,10 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
         for (const state of new Set(reached.flatMap((home) => states.get(home) ?? []))) deps.pluginState(state)
         // Read each pass, as a home whose copy is current runs no step: one binary serves every home, and its answer is
         // kept until the binary changes, so this runs one `--version` a binary, and one an hour while it fails or hangs.
-        // A home whose marketplace is the person's own gets nothing, not even this.
+        // Through a step's lookup, else one more. A home whose marketplace is the person's own gets nothing, not even this.
         const asked = reached.find((home) => states.get(home) !== 'own_marketplace')
         if (asked !== undefined) {
-          version = await readVersion(asked, lookup) ?? version
+          version = await readVersion(() => found ?? lookup(asked)) ?? version
           if (version) deps.codexVersion(version)
         }
       } catch {

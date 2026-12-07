@@ -294,14 +294,15 @@ describe('createDialCodexPluginSetup', () => {
     r.state.homes = [a, b, a, link]
     for (const home of [a, b]) r.options.set(home, { bin: binary() })
     await r.setup.pass()
-    // Then the first again, for Codex's version: its binary's answer is kept.
-    expect(r.looked).toEqual([a, b, a])
+    // Codex's version through the pass's last lookup, whose binary's answer is kept.
+    expect(r.looked).toEqual([a, b])
     for (const home of [a, b]) expect(r.fake(home).calls).toEqual(['--version', `plugin marketplace add ${r.marketplace}`, ADD])
     expect(r.state.recorded).toEqual({ [a]: VERSION, [b]: VERSION })
     expect(r.counted).toEqual([['set up'], ['set up']])
 
+    // Then the first home's, for Codex's version alone.
     await r.setup.pass()
-    expect(r.looked).toEqual([a, b, a, a])
+    expect(r.looked).toEqual([a, b, a])
     for (const home of [a, b]) expect(r.fake(home).calls).toEqual(['--version', `plugin marketplace add ${r.marketplace}`, ADD])
   })
 
@@ -375,14 +376,14 @@ describe('createDialCodexPluginSetup', () => {
     const hashed = vi.spyOn(codexPlugin, 'carriedCodexHash')
     r.state.homes = [codexHome(), codexHome()]
     await r.setup.pass()
-    expect(r.looked).toHaveLength(3)
+    expect(r.looked).toHaveLength(2)
     r.wanted.mockClear()
     r.trust.mockClear()
 
     // Codex is looked up for its version alone.
     await r.setup.pass()
     await r.setup.pass()
-    expect(r.looked).toHaveLength(5)
+    expect(r.looked).toHaveLength(4)
     expect(r.wanted).not.toHaveBeenCalled()
     expect(r.trust).not.toHaveBeenCalled()
     // The carried copy's, once a process.
@@ -1224,8 +1225,7 @@ describe('createDialCodexPluginSetup', () => {
     r.state.homes = [a, current, b]
     r.options.set(a, { on: (call) => { if (call === ADD) r.state.wanted = undefined } })
     await r.setup.pass()
-    // The first pass's own, then its version's.
-    expect(r.looked).toEqual([current, current, a])
+    expect(r.looked).toEqual([current, a])
     expect(r.trust).not.toHaveBeenCalled()
     expect(contentHashes(current)).toEqual([])
   })
@@ -1550,8 +1550,8 @@ describe('createDialCodexPluginSetup', () => {
       r.state.now = HOUR
       await r.setup.pass()
       expect(r.fake(home).calls).not.toContain(REMOVE)
-      // Its setup's, then Codex's version at each pass.
-      expect(r.looked).toEqual([home, home, home])
+      // Its setup's, then Codex's version alone.
+      expect(r.looked).toEqual([home, home])
     }
   })
 
@@ -2020,8 +2020,8 @@ describe('createDialCodexPluginSetup', () => {
 
     await r.setup.pass()
     expect(r.state.recorded).toEqual({})
-    // Each pass's version is asked through the first home.
-    expect(r.looked).toEqual([current, older, current, current])
+    // A pass that looked Codex up for no step asks its version through the first home.
+    expect(r.looked).toEqual([current, older, current])
     expect(r.trust).not.toHaveBeenCalled()
     expect(r.counted).toEqual([['set up'], ['set up']])
   })
@@ -2077,12 +2077,12 @@ describe('createDialCodexPluginSetup', () => {
     r.state.homes = [own, failing]
     r.state.now = 120_000
     await r.setup.pass()
-    // Its setup's, then Codex's version at each pass that reached it.
-    expect(r.looked).toEqual([failing, failing, failing])
+    // Within its hour, for Codex's version alone.
+    expect(r.looked).toEqual([failing, failing])
 
     r.state.now = HOUR
     await r.setup.pass()
-    expect(r.looked).toEqual([failing, failing, failing, failing, failing])
+    expect(r.looked).toEqual([failing, failing, failing])
     expect(r.counted).toEqual([['skipped', 'own marketplace'], ['failed', 'install · exit 1'], ['failed', 'install · exit 1']])
   })
 
@@ -2118,15 +2118,14 @@ describe('createDialCodexPluginSetup', () => {
     await at(TEN_MINUTES)
     await at(2 * TEN_MINUTES - 2)
     await at(2 * TEN_MINUTES - 1)
-    // Twice a pass, its home's and its version's, with the pass's one answer.
-    expect(r.shells).toEqual([true, true, false, false, false, false, true, true, false, false, false, false, true, true])
+    expect(r.shells).toEqual([true, false, false, true, false, false, true])
   })
 
   it('a pass asks the login shell once for all its homes', async () => {
     const r = rig()
     r.state.homes = [codexHome(), codexHome()]
     await r.setup.pass(true)
-    expect(r.shells).toEqual([true, true, true])
+    expect(r.shells).toEqual([true, true])
   })
 
   it('two passes at once run one install', async () => {
@@ -2197,7 +2196,7 @@ describe('createDialCodexPluginSetup', () => {
     r.state.now = HOUR - 1
     await setup.pass()
     // Codex's version is asked through the first home, whose lookup throws again: it tells nothing.
-    expect(looked).toEqual([a, b, a, a])
+    expect(looked).toEqual([a, b, a])
   })
 
   it('a pass whose homes cannot be listed is failed · error, and does not reject', async () => {
@@ -2342,8 +2341,8 @@ describe('createDialCodexPluginSetup', () => {
     r.state.homes = [a, b]
     stop(r)
     expect(await r.told()).toEqual([state])
-    // b is not looked up: a's step, then Codex's version.
-    expect(r.looked).toEqual([a, a])
+    // b is not looked up, nor a again for Codex's version.
+    expect(r.looked).toEqual([a])
   })
 
   it('a home within its hour tells the state it failed in', async () => {

@@ -18981,10 +18981,9 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     // The start's lookup, the process's first: the login shell's PATH is read with it.
     expect(lookup.mock.calls).toEqual([[claudeHome(), true]])
     expect(await lookup.mock.results[0].value).toBeNull()
-    // Codex's after Claude Code's plugin, in the Codex home by its real path, with the login shell's PATH as well; then
-    // again for Codex's version, with the pass's same answer.
-    const codexHome = realpathSync(env.CODEX_HOME)
-    await eventually(() => expect(codexLookup.mock.calls).toEqual([[codexHome, true], [codexHome, true]]))
+    // Codex's after Claude Code's plugin, in the Codex home by its real path, with the login shell's PATH as well: once,
+    // Codex's version read through it.
+    await eventually(() => expect(codexLookup.mock.calls).toEqual([[realpathSync(env.CODEX_HOME), true]]))
     expect(await codexLookup.mock.results[0].value).toBeNull()
     await new Promise((resolve) => setImmediate(resolve))
     expect(readSetup(dataDir).plugin).toBeUndefined()

@@ -408,12 +408,11 @@ describe('createDialSetup', () => {
     await r.setup.scanned([ownerIn(scanned)])
 
     const served = [r.codexHome, adopted, scanned].map((home) => realpathSync(home))
-    // Each looked up by its real path once its skill is written and Claude Code's plugin is installed, and the first
-    // again at each pass, for Codex's version.
-    expect(r.codexLooked).toEqual([0, 1, 0, 2, 0].map((at) => [served[at], true, 2]))
-    // This fake names no binary whose answer is kept, so each version read asks.
+    // Each looked up by its real path once its skill is written and Claude Code's plugin is installed.
+    expect(r.codexLooked).toEqual(served.map((home) => [home, true, 2]))
+    // Each pass reads Codex's version through its last lookup, and this fake names no binary whose answer is kept.
     for (const [at, home] of served.entries()) {
-      expect(r.codexIn(home).calls).toEqual(['--version', add(r.dataDir), ...at === 0 ? ['--version', '--version'] : []])
+      expect(r.codexIn(home).calls).toEqual(['--version', add(r.dataDir), ...at === 0 ? [] : ['--version']])
     }
     expect(r.logs.filter((line) => line.startsWith('[device] codex plugin · codex'))).toEqual(served.map(() => '[device] codex plugin · codex · failed · marketplace · exit 1'))
     expect(r.logs.at(-1)).toMatch(/^\[device\] codex plugin · day \d{4}-\d\d-\d\d · codex set up 0 updated 0 failed 3 left removed 0 untrusted 0 skipped 0$/)
@@ -450,13 +449,11 @@ describe('createDialSetup', () => {
     r.clock.at = 120_000 + 600_000
     await r.setup.scanned([])
 
-    // Twice a pass, its home's and its version's, with the pass's one answer.
-    expect(r.codexShells).toEqual([true, true, false, false, true, true, true, true])
+    expect(r.codexShells).toEqual([true, false, true, true])
   })
 
   /** A rig whose Codex home was set up at this version from Harness's marketplace, its installed folder another than the
-   *  carried copy: a re-check looks Codex up there to bring it current, then once more for Codex's version, so the
-   *  lookups count the re-checks that ran, two each. */
+   *  carried copy: a re-check looks Codex up there to bring it current, so the lookups count the re-checks that ran. */
   function rechecking() {
     const r = rig()
     const root = installedRoot(r.codexHome)
@@ -478,12 +475,12 @@ describe('createDialSetup', () => {
     expect(codex.rechecked()).toBe(0)
     // It runs again once that command ends, with no moment of its own.
     ended()
-    await vi.waitFor(() => { expect(codex.rechecked()).toBe(2) }, { timeout: 5_000 })
+    await vi.waitFor(() => { expect(codex.rechecked()).toBe(1) }, { timeout: 5_000 })
 
     const claude = rechecking()
     recordRunning(claude.dataDir, { engine: 'claude', words: 'plugin list', inTime: true })
     await claude.setup.started()
-    expect(claude.rechecked()).toBe(2)
+    expect(claude.rechecked()).toBe(1)
   })
 
   it.skipIf(process.getuid?.() === 0)('Codex\'s re-check waits while the record cannot be read', async () => {
@@ -496,7 +493,7 @@ describe('createDialSetup', () => {
     expect(r.rechecked()).toBe(0)
     chmodSync(file, 0o600)
     await r.setup.scanned([])
-    expect(r.rechecked()).toBe(2)
+    expect(r.rechecked()).toBe(1)
     warn.mockRestore()
   })
 
