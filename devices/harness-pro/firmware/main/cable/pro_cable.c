@@ -221,10 +221,11 @@ static void handle_settings_set(const cJSON *p)
         const cJSON *v = cJSON_GetObjectItemCaseSensitive(p, flags[i]);
         if (cJSON_IsTrue(v)) error = "Not on this device.";
     }
-    const char *numbers[] = {"character", "face"};
-    for (unsigned i = 0; i < 2; i++) {
-        const cJSON *v = cJSON_GetObjectItemCaseSensitive(p, numbers[i]);
-        if (cJSON_IsNumber(v) && v->valuedouble != 0) error = "Not on this device.";
+    // The fixed numbers as msg_settings reports them: a set that repeats one is taken, one that differs is refused.
+    static const struct { const char *key; double held; } fixed[] = {{"character", 0}, {"face", HT_WIDTH}};
+    for (unsigned i = 0; i < sizeof fixed / sizeof fixed[0]; i++) {
+        const cJSON *v = cJSON_GetObjectItemCaseSensitive(p, fixed[i].key);
+        if (cJSON_IsNumber(v) && v->valuedouble != fixed[i].held) error = "Not on this device.";
     }
     const cJSON *bright = cJSON_GetObjectItemCaseSensitive(p, "brightness");
     const cJSON *muted = cJSON_GetObjectItemCaseSensitive(p, "muted");
