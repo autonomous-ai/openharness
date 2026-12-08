@@ -101,6 +101,8 @@ void audio_beep(void) { CHECK(LOCK_DEPTH == 0); BEEPS++; }
 bool pro_cable_send_notif_read(const char *a, const char *t) { CHECK(LOCK_DEPTH == 0); READS++; snprintf(READ_AGENT, sizeof READ_AGENT, "%s", a); snprintf(READ_TOKEN, sizeof READ_TOKEN, "%s", t); return true; }
 static bool WAS_UPDATED;   // fw_was_updated: this boot is the first of an update
 bool fw_was_updated(char *version, size_t cap) { if (WAS_UPDATED) snprintf(version, cap, "0.1.0"); return WAS_UPDATED; }
+static bool UNCONFIRMED;   // fw_update_unconfirmed: a fresh install, not confirmed yet
+bool fw_update_unconfirmed(void) { return UNCONFIRMED; }
 void ram_telemetry_periodic(const char *tag) { (void)tag; }
 void pro_frame_init(void) {}
 uint32_t pro_frame_present(const ht_scene_t *p, const ht_scene_t *n, uint32_t *px) { (void)p; (void)n; if (px) *px = 1; return 0; }
@@ -2738,6 +2740,21 @@ static void ota_notifications_quiet(void) {
     CHECK(BEEPS == 1 && U.ban_on);
 }
 
+// #4851: the first boot of a new image is silent until the image is confirmed (the first beep after one hung the chip);
+// the entry and the toast still come. Confirmed, or an ordinary boot, it beeps as before.
+static void notify_silent_until_confirmed(void) {
+    notif_room();
+    UNCONFIRMED = true;
+    pro_app_summary("a3", "t", "Shipped the thing.", NULL, false, POD_TIER_ALERT);
+    CHECK(BEEPS == 0 && U.model.unread_count == 1);
+    render();
+    CHECK(banner() && !strcmp(banner()->id, "a3"));
+    UNCONFIRMED = false;
+    notif_room();
+    pro_app_summary("a3", "t", "Shipped the thing.", NULL, false, POD_TIER_ALERT);
+    CHECK(BEEPS == 1 && U.model.unread_count == 1);
+}
+
 static void updated_notice(void) {
     setup();
     WAS_UPDATED = false;
@@ -3185,7 +3202,7 @@ int main(int argc, char **argv) {
         {"notify_replace_seen_and_read", notify_replace_seen_and_read},
         {"ota_screen_and_touch", ota_screen_and_touch}, {"voice_refused_while_updating", voice_refused_while_updating},
         {"update_gate", update_gate}, {"ota_failed_returns", ota_failed_returns}, {"ota_keeps_awake", ota_keeps_awake},
-        {"ota_notifications_quiet", ota_notifications_quiet}, {"updated_notice", updated_notice},
+        {"ota_notifications_quiet", ota_notifications_quiet}, {"notify_silent_until_confirmed", notify_silent_until_confirmed}, {"updated_notice", updated_notice},
         {"console_tap_talks_on_the_touch_path", console_tap_talks_on_the_touch_path}, {"console_cancel_keeps_the_recording", console_cancel_keeps_the_recording},
         {"console_tile_long_press_is_a_tap", console_tile_long_press_is_a_tap},
         {"rows_ring_beep_wake", rows_ring_beep_wake}, {"rows_resent_after_relink_are_quiet", rows_resent_after_relink_are_quiet}, {"take_wakes_asleep", take_wakes_asleep}, {"text_asks_sent", text_asks_sent},

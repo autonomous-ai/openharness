@@ -339,12 +339,29 @@ static void no_frame_rolls_back(void)
     reset(); img_state = ESP_OTA_IMG_VALID; fw_no_frame(); assert(c_rollback == 0);
 }
 
+// #4851: no beep on the first boot of a new image until it is confirmed. The state is read once (the first ask) and
+// the confirm clears it; an ordinary boot (an image already valid) is not unconfirmed.
+static void unconfirmed_until_confirmed(void)
+{
+    reset(); fw_confirm_test_reset(); img_state = ESP_OTA_IMG_VALID;
+    assert(!fw_update_unconfirmed());
+    reset(); fw_confirm_test_reset(); img_state = ESP_OTA_IMG_PENDING_VERIFY;
+    assert(fw_update_unconfirmed());
+    img_state = ESP_OTA_IMG_VALID;   // read once: a later flash state is not looked at again
+    assert(fw_update_unconfirmed());
+    img_state = ESP_OTA_IMG_PENDING_VERIFY; fw_mark_valid();
+    assert(c_cancel == 1 && !fw_update_unconfirmed());
+    // confirmed before anyone asked: never unconfirmed
+    reset(); fw_confirm_test_reset(); img_state = ESP_OTA_IMG_PENDING_VERIFY; fw_mark_valid();
+    assert(c_cancel == 1 && !fw_update_unconfirmed());
+}
+
 int main(void)
 {
     make_image();
     offer_validation(); busy_declined(); second_offer_declined(); slice_without_offer_is_ignored();
     slice_past_size_aborts(); stall_aborts_after_10s(); offsets_and_resend(); silence_asks_for_resend(); short_payload_ignored(); end_checks(); happy_path(); mark_valid_only_when_pending();
-    confirm_policy(); confirm_timing(); no_frame_rolls_back();
+    confirm_policy(); confirm_timing(); no_frame_rolls_back(); unconfirmed_until_confirmed();
     puts("test_fw_update: ok");
     return 0;
 }

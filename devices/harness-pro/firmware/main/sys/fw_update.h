@@ -39,6 +39,11 @@ void fw_no_frame(void);
 // running version into `version`, for the "Updated to X.Y.Z" notice.
 bool fw_was_updated(char *version, size_t cap);
 
+// True while this boot runs a fresh install that is not confirmed yet (PENDING_VERIFY): the running partition's state,
+// read once, cleared when fw_mark_valid confirms the image. Unlike fw_confirm_pending (true for the first minute of
+// every boot), an ordinary boot of an image already valid is never unconfirmed. The beep waits for it (#4851).
+bool fw_update_unconfirmed(void);
+
 // An image the daemon is offering. Accepting erases the slot and starts expecting slices; refusing leaves
 // the running image and any transfer in flight alone. `busy` is the caller's "do not start now" (a voice
 // recording is open). Refusals other than "a transfer is already in flight" tell the daemon with fw.error.
