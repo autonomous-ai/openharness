@@ -833,8 +833,6 @@ describe('a Clarify on a card', () => {
   })
 })
 
-// docs/plans/2026-12-02-notice-long-design.md, "The desk": a press quotes, through its pin, the whole text the person read
-// on the dial, and the line of a card that has none.
 // #4829: Claude Code with no route has Reply on its card, so that the press answers what its voice would, and sends nothing.
 describe('a press on a card no route reaches', () => {
   const PLUGIN_OFF = 'For voice, run: harness device claude enable'
@@ -873,6 +871,8 @@ describe('a press on a card no route reaches', () => {
   })
 })
 
+// docs/plans/2026-12-02-notice-long-design.md, "The desk": a press quotes, through its pin, the whole text the person read
+// on the dial, and the line of a card that has none.
 describe('the notice a press quotes', () => {
   const QUESTION = 'Merge the release branch now, or wait for the nightly tests to finish first? '.repeat(4)
   /** What the command sends for that question: the line, and the whole text it cut. */
