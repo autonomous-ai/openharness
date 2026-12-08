@@ -57,6 +57,22 @@ Done when:
 7. From roadmap section 6: Q1 "Answer in <app>" only (no Allow/Deny on the bar); Q4 keep the bell column; Q2 (questions
    held outside Harness) is out of scope.
 
+Part (b)'s plan questions (PM, 2026-12-08):
+
+8. **No age on the card.** `ht_need_t` has no age and the Pro's `pro_cable.c` drops the daemon's `ageS`; the card shows
+   the app's name alone (no Pro change).
+9. **Page dots by the bell:** at most 4, around the current page (the Overview can have up to 11 pages).
+10. **A Reply that does not reach the agent:** the card's line shows the daemon's words, or "Not sent. Try again." when
+    there are none; the Max's own 10 s of silence gives Again; a Talk notice (such as "Can't talk right now") shows in
+    that line for 3 s.
+11. **An Overview cell that needs you opens its card** (v5, approved by Diego); any other cell opens the agent's page as
+    in M2.
+12. **Question length as the Pro:** 959 bytes, 48 lines (not v5's 480 letters).
+13. **A finished turn gets no chime and no toast** (a summary alert); `max_app.c`'s comment that called them M3's is
+    rewritten.
+14. **The toast** shows for a ringing card that would take the screen but is held back by a finger, the 2 s after a
+    touch, or the open mic; a ring that may not take the screen gets the chime and the bell count only.
+
 ## Design
 
 ### Part (a): the Pro seam (`chore/4887-pro-card-seam`)
@@ -87,8 +103,8 @@ Done when:
   and the ring: coalesced to one chime per `POD_BEEP_COALESCE_MS`, off while muted or updating, as the Pro's
   `alert_locked`.
 - **Views (`app/max_view.{c,h}`), from the v5 frames at 1920 x 480:**
-  - card: pet (with the ? mark), name, app icon and "app · age" at the left (x 168..960); the question in the words
-    face at x 340, w 940, up to 5 lines then a fading scroll (up to 480 letters); Reply (440 x 120 at 1330, 144) and
+  - card: pet (with the ? mark), name, app icon and the app's name (decision 8) at the left (x 168..960); the question in the words
+    face at x 340, w 940, up to 5 lines then a fading scroll (up to 959 bytes and 48 lines, decision 12); Reply (440 x 120 at 1330, 144) and
     Clarify (440 x 120 at 1330, 288), Reply alone when the row has only voice; k/N at y 424 when the daemon's total is
     2 or more; ✕ 136 x 144 at the top right; the text area (960 x 300) opens the agent's app;
   - Answer in <app> + Tap to open (1330, 210 and 264) when the row has no buttons and names where; the whole card
