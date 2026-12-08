@@ -1290,11 +1290,11 @@ static void needs_face_checks(const char *dir) {
         assert(!memcmp(was,is,sizeof is));
         portrait(dir,busy ? "needs-face-asks-busy" : "needs-face-asks");
     }
-    // The oldest of its waits and pane questions, the last as the frame comes (newest first); a pane question's own words
-    // come first, as its screens are its own.
+    // The newest of its waits and pane questions, the first as the frame comes (newest first), as the Pro's face (Diego,
+    // 2026-12-08, #4841); a pane question's own words come first, as its screens are its own.
     reset(); two[0]=need("0000000b","a","The second?",false); two[1]=need("0000000a","a","The first?",false);
     two[0].kind=HT_NEED_PANE; two[1].kind=HT_NEED_WAIT; two[0].act=two[1].act=0;
-    ui_needs_replace(two,2,2); assert(!strcmp(question_prompt("a"),"The first?"));
+    ui_needs_replace(two,2,2); assert(!strcmp(question_prompt("a"),"The second?"));
     ui_needs_replace(two,1,1); scene_take(); assert(is_question("a") && !strcmp(question_prompt("a"),"The second?"));
     assert(drawn_anywhere("The second?"));
     own.question=true; COPY(own.summary,"The pane's question?"); ui_notif_replace(&own,1);

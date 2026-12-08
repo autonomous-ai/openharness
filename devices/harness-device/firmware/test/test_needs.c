@@ -642,8 +642,9 @@ static void bell_rows(void)
     ht_needs_replace(&n, rows, 4, 11, 23000);
     assert(ht_needs_bell(&n) == 11);
 }
-// Diego, 2026-12-03 (replaces D2): a card never shows on its agent's face, which keeps the agent's last recap. The face
-// waits with its oldest wait or pane question; the cards stay rows, on the bell and on their pages.
+// Diego, 2026-12-03 (replaces D2): a card never shows on its agent's face, which keeps the agent's last recap; the cards
+// stay rows, on the bell and on their pages. The face waits with its newest wait or pane question, as the Pro's does
+// (Diego, 2026-12-08, #4841).
 static void face(void)
 {
     ht_need_t rows[5] = {row("a", "x", false), row("b", "x", false), row("c", "y", false), row("d", "x", false),
@@ -654,13 +655,13 @@ static void face(void)
     ht_needs_forget(&n);
     ht_needs_replace(&n, rows, 1, 1, 10000);
     assert(!ht_needs_of(&n, "x") && ht_needs_bell(&n) == 1 && ht_needs_counts(&n, "x"));
-    // Its oldest row that is not a card, the last of them as the frame comes (newest first), an older card after it or not.
+    // Its newest row that is not a card, the first of them as the frame comes (newest first), a newer card before it or not.
     ht_needs_replace(&n, rows, 5, 5, 11000);
-    assert(ht_needs_of(&n, "x") == &n.row[4] && ht_needs_of(&n, "y") == &n.row[2]);
+    assert(ht_needs_of(&n, "x") == &n.row[1] && ht_needs_of(&n, "y") == &n.row[2]);
     assert(!ht_needs_of(&n, "z") && !ht_needs_of(&n, "") && !ht_needs_of(&n, NULL));
     ht_need_t wait_older[3] = {rows[4], rows[1], rows[0]};   // a pane question, an older wait, an older card still
     ht_needs_replace(&n, wait_older, 3, 3, 12000);
-    assert(ht_needs_of(&n, "x") == &n.row[1]);
+    assert(ht_needs_of(&n, "x") == &n.row[0]);
     // Cards alone, one ringing, one that proceeds, one opened and set aside: none, and each is still a row on the bell.
     rows[0].ring = true;
     ht_need_t cards[2] = {rows[0], rows[3]};
