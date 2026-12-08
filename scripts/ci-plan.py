@@ -299,13 +299,18 @@ LINUX_E2E_APP_EVAL_PATHS = ("cli/src/cable/hosts/", "cli/src/testing/dialAppEval
 # The dial's cards, their Needs you rows and their counts (#4845): the notices, kept and closed in
 # cli/src/cable/notices.ts, and the devices process that rings, counts and draws them decide what deviceNotify and
 # dialNeeds assert, and dialUsage's --list and --done output, the waiting cards it counts, the limit on a second notice
-# and the tiers of the turn ends it counts. A change to one runs them beside the PR's own files; its deletion too, as
-# the Orca paths' does.
+# and the tiers of the turn ends it counts. So do the line each of the three rings and its limits
+# (cli/src/lib/dialNotice.ts), the `notify` command's `shown <id>`, `--list` and `--done` that each reads
+# (cli/src/devices/notice.ts), and the cards kept through a restart (cli/src/cable/noticeFile.ts): each file restarts
+# with a card pending, dialUsage to count it no second time. A change to one runs them beside the PR's own files; its
+# deletion too, as the Orca paths' does.
 LINUX_E2E_DIAL_CARD_FILES = ("cli/e2e/deviceNotify.e2e.ts", "cli/e2e/dialNeeds.e2e.ts", "cli/e2e/dialUsage.e2e.ts")
-LINUX_E2E_DIAL_CARD_PATHS = ("cli/src/cable/notices.ts", "cli/src/services/devices.ts")
-# The rows of a dial that says `needs`, drawn by cli/src/cable/needs.ts: dialNeeds alone plugs one in.
+LINUX_E2E_DIAL_CARD_PATHS = ("cli/src/cable/notices.ts", "cli/src/services/devices.ts", "cli/src/lib/dialNotice.ts",
+                             "cli/src/devices/notice.ts", "cli/src/cable/noticeFile.ts")
+# The rows of a dial that says `needs`, drawn by cli/src/cable/needs.ts, and the words its Voice and Clarify send the
+# agent with the card quoted (cli/src/cable/noticeReply.ts): dialNeeds alone plugs one in and answers a card.
 LINUX_E2E_DIAL_NEEDS_FILES = ("cli/e2e/dialNeeds.e2e.ts",)
-LINUX_E2E_DIAL_NEEDS_PATHS = ("cli/src/cable/needs.ts",)
+LINUX_E2E_DIAL_NEEDS_PATHS = ("cli/src/cable/needs.ts", "cli/src/cable/noticeReply.ts")
 DIAL_HOST_FILES = ("cli/e2e/dialHost*.e2e.ts", "cli/e2e/deviceHerdr.e2e.ts")
 # dial-hosts: those files, the code they run and the job's own definition. The daemon runs every host adapter from its
 # bundle, and the adapters share their folder's code (observed.ts finds the hosts): the whole folder, and what it and the
