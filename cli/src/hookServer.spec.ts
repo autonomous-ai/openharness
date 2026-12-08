@@ -888,6 +888,34 @@ describe('process-owned hook server', () => {
       expect(onHookQuestion).toHaveBeenCalledExactlyOnceWith({ sessionId: 'real-session', questions: [] })
       expect(onPersonWait).toHaveBeenCalledTimes(4)
     })
+
+    // On a busy machine the daemon answers the wait after the hook's 500 ms, and the hook then posts the words anyway
+    // (hook/notify.mjs): they arrive while their own wait still asks who sent it. Taken first, its drop took them.
+    it('takes a question\'s words after its own call\'s wait still running', async () => {
+      const onHookQuestion = vi.fn()
+      const agent = bound()
+      let release!: () => void
+      const slow = new Promise<void>((resolve) => { release = resolve })
+      const asking = vi.fn()
+      const resolveHookAgent = vi.fn(async () => {
+        if (!asking.mock.calls.length) { asking(); await slow }
+        return agent()
+      })
+      const { base, headers } = await start({ onHookQuestion, resolveHookAgent })
+      const call = { ...headers, 'x-harness-hook-delivery-id': '1a8d4f62-7c3e-4b9a-9d21-5e6f7a8b9c0d' }
+      const wait = fetch(`${base}/api/hook/wait`, { method: 'POST', headers: call,
+        body: JSON.stringify({ engine: 'claude', sessionId: 'real-session', tmuxPane: '%1', callerPid: 123, hookEvent: 'PreToolUse', toolName: 'AskUserQuestion' }) })
+      await vi.waitFor(() => expect(asking).toHaveBeenCalled())
+      // The question's body read whole by the route, and a turn of the loop for all it does next, before the wait goes on.
+      const read = new Promise<void>((resolve) => server!.once('request', (req: import('http').IncomingMessage) => req.once('end', resolve)))
+      const question = ask(base, call, asked)
+      await read
+      await new Promise((resolve) => setImmediate(resolve))
+      release()
+      expect((await wait).status).toBe(200)
+      expect((await question).status).toBe(200)
+      expect(onHookQuestion.mock.calls).toEqual([[{ sessionId: 'real-session', questions: [] }], [{ sessionId: 'real-session', questions: asked.questions }]])
+    })
   })
 
   it('answers a proxied control-plane read whose handler throws, instead of hanging it', async () => {

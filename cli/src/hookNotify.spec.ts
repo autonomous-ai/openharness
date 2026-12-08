@@ -4480,21 +4480,47 @@ describe('hook notify: waits, turn ends and subagents from a pane', () => {
       expect(urls(requests)).toEqual(['/api/hook/wait', '/api/hook/wait'])
     })
 
-    // A daemon that did not take the wait is not asked again: one that never answers would hold the dialog twice as long.
-    it.each([403, 'never'] as const)('claude sends no question when the daemon answers the wait %s', async (answer) => {
-      const seen: string[] = []
+    /** A fake daemon that answers the wait [answer]: a status, after the hook gave up on it ('late', once the question
+     *  came), never, or by dropping the connection; and the question at once. */
+    async function daemon(answer: number | 'late' | 'never' | 'drop') {
+      const seen: Array<{ url: string; body: Record<string, unknown> }> = []
+      let wait: import('http').ServerResponse | undefined
       const server = createServer((req, res) => {
-        seen.push(req.url ?? '')
-        req.resume()
-        if (answer !== 'never') res.writeHead(answer).end('{}')
+        let raw = ''
+        req.setEncoding('utf8')
+        req.on('data', (chunk: string) => { raw += chunk })
+        req.on('end', () => {
+          seen.push({ url: req.url ?? '', body: JSON.parse(raw) as Record<string, unknown> })
+          if (req.url !== '/api/hook/wait') { res.end('{"ok":true}'); wait?.end('{"ok":true}'); return }
+          if (answer === 'drop') req.socket.destroy()
+          else if (typeof answer === 'number') res.writeHead(answer).end('{}')
+          else if (answer === 'late') wait = res
+        })
       })
       servers.push(server)
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
       const address = server.address()
       if (!address || typeof address === 'string') throw new Error('test server did not bind a TCP port')
-      const stdout = await runHook({ port: address.port, tmuxPane: '%4', input: asking([yes]) })
+      return { port: address.port, seen, server }
+    }
+
+    // The daemon took the wait and answers it after the hook's 500 ms (a busy machine: it reads the process table per
+    // hook). It has the wait and runs it, so it is told the words too: the hook gave up on the reply, not the daemon on
+    // the wait. A daemon that never answers costs the dialog one more 500 ms, no more.
+    it.each(['late', 'never'] as const)('claude sends the question when the daemon answers the wait %s', async (answer) => {
+      const { port, seen, server } = await daemon(answer)
+      const stdout = await runHook({ port, tmuxPane: '%4', input: asking([yes]) })
       server.closeAllConnections()
-      expect([stdout, seen]).toEqual(['', ['/api/hook/wait']])
+      expect([stdout, urls(seen)]).toEqual(['', ['/api/hook/wait', '/api/hook/question']])
+      expect(seen[1].body.questions).toEqual([{ question: 'Ship it?', options: ['Yes', 'No'] }])
+    })
+
+    // A daemon that refused the wait, or none that took it, is not asked again: the words would wait on nothing.
+    it.each([403, 429, 'drop'] as const)('claude sends no question when the daemon answers the wait %s', async (answer) => {
+      const { port, seen, server } = await daemon(answer)
+      const stdout = await runHook({ port, tmuxPane: '%4', input: asking([yes]) })
+      server.closeAllConnections()
+      expect([stdout, urls(seen)]).toEqual(['', ['/api/hook/wait']])
     })
   })
 
