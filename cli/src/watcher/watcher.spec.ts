@@ -1299,6 +1299,23 @@ describe('Watcher, waiting for its transcript', () => {
     await watcher.stop()
   })
 
+  // A wait started for a session gone would poll until its transcript came back. The second session's look, started
+  // stats later, settles after the first's.
+  it('a look that settles once its session left starts no wait', async () => {
+    const { dir, watcher, wait } = await fresh()
+    const left = join(dir, 'left.jsonl')
+    const kept = join(dir, 'kept.jsonl')
+    await writeFile(left, '')
+    await writeFile(kept, '')
+    watcher.start()
+    await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: left }, { validate: () => rm(left) })
+    await watcher.removeSession('s1')
+    await watcher.addSession({ sessionId: 's2', engine: 'codex', transcriptPath: kept }, { validate: () => rm(kept) })
+    await until('the kept transcript to be waited on', () => wait.mock.calls.some(([path]) => path === kept))
+    expect(wait.mock.calls.map(([path]) => path)).toEqual([kept])
+    await watcher.stop()
+  })
+
   it.each(['claude', 'codex'] as const)('%s: a transcript there at attach never waits', async (engine) => {
     const { dir, watcher, lines, wait } = await fresh()
     const transcriptPath = join(dir, 'session.jsonl')
