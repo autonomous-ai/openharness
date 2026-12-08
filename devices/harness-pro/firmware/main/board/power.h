@@ -15,3 +15,8 @@ bool power_init(void);
 // Logs the AXP2101 power line power_init() kept, once per boot: called at session up, because boot logs never reach
 // the dial log. Nothing kept, nothing logged.
 void power_report(void);
+#if PRO_BEEP_BENCH
+
+// The beep bench (#4851): reads the AXP2101's power line again now and logs it (power_init() must have added the PMIC).
+void power_report_now(void);
+#endif
