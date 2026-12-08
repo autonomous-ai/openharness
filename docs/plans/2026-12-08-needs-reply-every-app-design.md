@@ -50,11 +50,16 @@ agent's own entry on this computer's machine list, and its source's `takesCard`.
 - **Claude Code with no route** that `voiceRefusal` names (Harness's plugin off, or Claude Code not restarted): Reply
   shows, and pressing it answers with that existing sentence ("For voice, run: harness device claude enable" /
   "Restart Claude Code for voice."), the card kept. This is how the agent's own face already refuses voice.
+- **Claude Code in a pane that types, whose card's words no route reaches** (Diego via the PM, 2026-12-08): one only the
+  scan found with no hook and no mod (Ghostty through Harness Device, an Orca terminal, a VS Code or Cursor terminal), or a
+  pane whose adapter does not hold the words to its session, answers as in Terminal or iTerm2: Reply shows, its press waits
+  up to 5 s for the mod (and goes to it if it polls), else says the same sentence, the card kept. The words are never typed
+  into that pane without the hook's caller. Plain voice to the agent's face is typed into the pane as before.
 - **A card whose session is gone** (no longer listed, or ended) leaves Needs you: it is no longer offered as answerable.
   The notice stays in Notices. A card whose agent is listed again (the session back) returns to Needs you as it was.
-- **Still no button**, as today, each listed in the PR for Diego: herdr's and cmux's own rows, a Claude Code that only the
-  scan found with no hook and no mod, an engine whose hook was never heard, a Codex session its daemon serves with no
-  queue, an app that only holds words (`held`), a question with choices (rule 9). They keep `Answer in <app>`.
+- **Still no button**, as today, each listed in the PR for Diego: herdr's and cmux's own rows, an engine other than
+  Claude Code whose hook was never heard, a Codex session its daemon serves with no queue, an app that only holds words
+  (`held`), a question with choices (rule 9). They keep `Answer in <app>`.
   A Codex session on an Orca account's Codex home (an Orca terminal or chat) has its queue: Orca's own CLI names that home,
   now trusted for `codex queue` (Diego, 2026-12-08; replaces "Orca's Codex homes stay out" of the 2026-11-25 design).
 - **A Harness tab's card**: Reply, Clarify (Claude Code and Codex; its turn is not held quiet there, for either) and
@@ -94,7 +99,9 @@ route goes to the PM as a draft first (Diego approves copy).
   name `clarified` for Claude Code outside a pane alone (`DIAL_WAITING_CLARIFIED`): a Codex card Clarify ends is
   counted `none` or `maybe`, and a pane's `unknown`, until a new name is agreed for the report.
 - **Claude Code with `voiceRefusal`**: `takesCard` says yes for the button; the reply's route answers with that sentence
-  and keeps the card (no typing, no core call).
+  and keeps the card (no typing, no core call). `takesCard` says yes for every live Claude Code: where a pane types but
+  no route reaches (`reaches`), `voiceRefusal` still says nothing, as plain voice is typed there, and the card's send
+  (`observed.ts` `deliver`) waits for the mod as `routeSoon` does, then answers with the same sentence.
 - **A gone session**: the Needs you rows leave out a card whose agent has no entry on the machine list or whose session
   ended; the notice itself is untouched, so Notices still shows it and the card comes back if the agent is listed again.
   Its row is left out, not closed: no ring, no `notice.close`.

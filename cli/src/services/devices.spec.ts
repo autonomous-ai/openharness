@@ -8971,10 +8971,11 @@ describe('herdr\'s agents, over its socket (docs/specs/2026-11-16-device-herdr.m
   })
 
   // Its read of the pane names a session only where its Claude Code integration is in (`herdr integration install claude`):
-  // without it every Voice would be refused.
+  // without it no words are typed there, and its Voice waits for its mod, else says how to reach it, as a Claude Code's in a
+  // pane that does not type (#4829).
   it.each<[string, Record<string, unknown>, string]>([
     ['names its session', { agent_session: { kind: 'id', agent: 'claude', value: 'sess-1' } }, 'v'],
-    ['names none', {}, ''],
+    ['names none', {}, 'v'],
   ])('a card of an agent heard by its hooks has Voice by herdr\'s list of its pane: one that %s', async (_, over, act) => {
     const listener = fakeListener()
     const { live, port } = withHerdr({ listen: listener.listen })

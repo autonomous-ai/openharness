@@ -89,6 +89,8 @@ export const CLAUDE_PLUGIN_OFF = 'For voice, run: harness device claude enable'
 export const CLAUDE_RESTART = 'Restart Claude Code for voice.'
 /** How long a card's press waits for a mod that may still poll (routeSoon), as words wait for its next poll (inbox.ts). */
 const MOD_WAIT_MS = 5_000
+/** Harness's plugin in a Claude Code home's settings (claudePluginState). */
+type PluginState = 'on' | 'off' | 'unknown'
 
 /** What a turn's start was: a prompt a person typed, one another session sent or the engine submitted itself, the dial's
  *  own words, or its Clarify, which is not the person there and answers nothing (Diego, 2026-11-30): each start that takes a
@@ -259,7 +261,7 @@ export interface ObservedActions {
   /** dirname(CLAUDE_PROJECTS_DIR): the home of a session whose transcript path names none in Claude Code's own folders. */
   claudeHome: string
   /** devices/dialSkill.ts claudePluginState: read only at a voice start, never for caps. */
-  claudePluginState(settingsPath: string): 'on' | 'off' | 'unknown'
+  claudePluginState(settingsPath: string): PluginState
   /** The route (`codex`, `mod`, or the adapter that typed, said by its fixed id) or the refusal, the adapter that
    *  refused in its own sentence or did not send for a reason of the list, and a failed queue's reason and which
    *  `codex` ran. Fixed words or an adapter only: a string from a hook, a pane's id, a binary's path, cannot reach the
@@ -547,14 +549,16 @@ export class ObservedSource implements HostSource {
     }
   }
 
-  /** A live agent whose card's words reach its session (reaches), or a Claude Code no route reaches at all: its press is
-   *  answered with voiceRefusal's sentence and the card kept (replySends.ts), as its own face refuses voice, where a card
-   *  with no button said only "Answer in <app>" (#4829). Nothing is read: a card's row asks it each second. */
+  /** A live agent whose card's words reach its session (reaches), or a Claude Code they do not reach: its press waits for its
+   *  mod, else is answered with the sentence that says how to reach it, the card kept (replySends.ts, deliver), where a card
+   *  with no button said only "Answer in <app>" (#4829). Also in a pane that types, which takes no card's words without a
+   *  hook's caller (cardTyper): the same session in Terminal or iTerm2 had that button (Diego, 2026-12-08). Nothing is read:
+   *  a card's row asks it each second. */
   takesCard(agent: HostAgent): boolean {
     const e = this.entries.get(agent.id)
     const actions = this.deps.actions
     if (!e || !actions || !this.live(e)) return false
-    return this.reaches(e, actions) || (e.agent.engine === 'claude' && !this.routed(e, actions))
+    return e.agent.engine === 'claude' || this.reaches(e, actions)
   }
 
   /** Never where no route reaches: Clarify's words go, and its turn begins, only where they reach the session. */
@@ -615,14 +619,24 @@ export class ObservedSource implements HostSource {
     const e = this.entries.get(agent.id)
     const actions = this.deps.actions
     if (!e || !actions || !this.live(e) || this.routed(e, actions)) return undefined
+    return this.howToReach(e, actions)
+  }
+
+  /** voiceRefusal's sentence, whatever routes there are: an adapter's, else Claude Code's, from Harness's plugin's [state] in
+   *  the session's home, read here when not given. */
+  private howToReach(e: Entry, actions: ObservedActions, state?: PluginState): string | undefined {
     const place = this.placeOf(e)
     for (const adapter of actions.adapters) {
       const sentence = adapter.voiceRefusal?.(place)
       if (sentence) return sentence
     }
     if (e.agent.engine !== 'claude') return undefined
-    const settings = join(this.claudeHomeOf(e, actions), 'settings.json')
-    return actions.claudePluginState(settings) !== 'on' ? CLAUDE_PLUGIN_OFF : CLAUDE_RESTART
+    return (state ?? this.pluginState(e, actions)) !== 'on' ? CLAUDE_PLUGIN_OFF : CLAUDE_RESTART
+  }
+
+  /** Harness's plugin's state in the session's own home (claudeHomeOf), read now. */
+  private pluginState(e: Entry, actions: ObservedActions): PluginState {
+    return actions.claudePluginState(join(this.claudeHomeOf(e, actions), 'settings.json'))
   }
 
   /**
@@ -646,7 +660,7 @@ export class ObservedSource implements HostSource {
     const e = this.entries.get(agent.id)
     const actions = this.deps.actions
     if (!e || !actions || !this.live(e) || e.agent.engine !== 'claude' || this.routed(e, actions)) return false
-    return actions.claudePluginState(join(this.claudeHomeOf(e, actions), 'settings.json')) !== 'off'
+    return this.pluginState(e, actions) !== 'off'
   }
 
   /**
@@ -889,6 +903,16 @@ export class ObservedSource implements HostSource {
     // With no queue, a pane whose hook named its caller, which its adapter holds them to (cardTyper), takes a card's words
     // (#4829); else none does.
     if (what !== 'plain' && e.agent.engine === 'codex' && !typer) return notQueued()
+    // Nor are they typed for a Claude Code with no mod polling and no such pane: one the scan found in Ghostty, an Orca or a
+    // VS Code terminal, no hook of it heard, as nothing ties that pane to the conversation that rang. Its press is answered
+    // as in a pane that does not type (replySends.ts): its mod waited for up to 5 s (routeSoon), none while Harness's plugin
+    // is off in its home, then how to reach it, the card kept (Diego, 2026-12-08, #4829). Plain words are typed as before.
+    if (what !== 'plain' && e.agent.engine === 'claude' && !typer && !this.modReady(e, actions)) {
+      const state = this.pluginState(e, actions)
+      if (state !== 'off') await actions.modPolled(e.agent.sessionId!, MOD_WAIT_MS)
+      if (!this.live(e)) return noAnswer()
+      if (!this.modReady(e, actions)) return { ok: false, reason: this.howToReach(e, actions, state)! }
+    }
     if (this.modReady(e, actions)) {
       // A poll is held up to 25 s, and what it is given is submitted in the conversation its process is in by then.
       if (what !== 'plain' && this.replaced(e)) return noAnswer()
