@@ -351,7 +351,8 @@ it.each([false, true])('preserves the known legacy open turn through a held Stop
     t.hooks.onTurnStop({ sessionId: t.row.sessionId })
     await vi.waitFor(() => expect(normalizer.turnOpen).toBe(false), { timeout: 3_000 })
     appendFileSync(t.file, record('T2'))
-    await vi.waitFor(() => expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(true), { timeout: 3_000 })
+    await t.watcher.pollSession(t.row.sessionId)
+    expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(true)
   }
   expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(true)
   const sent = t.emit.mock.calls.length

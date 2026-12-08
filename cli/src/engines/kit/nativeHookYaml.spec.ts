@@ -2,9 +2,10 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Lexer, parseDocument } from 'yaml'
 import { HERMES_HOOK_SETTINGS } from '../hermes/contract.js'
 import { hashOf } from '../../lib/log.js'
-import { editPassthrough, installNativeYamlHooks, removeNativeYamlHooks } from './nativeHookYaml.js'
+import { editPassthrough, hooksKeyLines, installNativeYamlHooks, removeNativeYamlHooks } from './nativeHookYaml.js'
 
 // A home's preparation can be held before it starts, so the homes finish in the order a test chooses.
 const gate = vi.hoisted(() => ({
@@ -26,7 +27,16 @@ beforeEach(() => {
   mkdirSync(profile, { recursive: true })
   writeFileSync(join(home, 'config.yaml'), 'model: x\n'); writeFileSync(join(profile, 'config.yaml'), 'model: y\n')
 })
-afterEach(() => { gate.before = undefined; gate.after = undefined; vi.restoreAllMocks(); rmSync(root, { recursive: true, force: true }) })
+afterEach(() => { gate.before = undefined; gate.after = undefined; vi.useRealTimers(); vi.restoreAllMocks(); rmSync(root, { recursive: true, force: true }) })
+
+/** The code's clock is the test's: performance.now() reads the returned clock, and the preparation's deadline timer
+ *  waits for the test. On the real clock a loaded machine failed an install that had done nothing wrong (#4889). */
+function testClock(): { now: number } {
+  const clock = { now: 1_000 }
+  vi.spyOn(performance, 'now').mockImplementation(() => clock.now)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  return clock
+}
 
 /** The default home starts only once the profile is done, as it happened on a busy CI shard. */
 function profileFirst(): void {
@@ -46,8 +56,30 @@ describe('a large settings file', () => {
   })
 
   it('takes the hooks when it is as long as Hermes\'s own, which held every Hermes agent', async () => {
+    testClock()
     writeFileSync(join(home, 'config.yaml'), lines(6_000))
     expect(await installNativeYamlHooks(rule(), command)).toBe(true)
+    expect(readFileSync(join(home, 'config.yaml'), 'utf8')).toContain(`--hermes-home ${home}`)
+  })
+
+  // Its parses run without a pause, so a clock checked between them never cut one short: it only failed the install
+  // after the parse it meant to bound. A file of 12,000 keys took over 3 s on a near-idle Mac, and was held as
+  // unreadable (#4889).
+  it('takes the hooks when reading it takes 4 s of the clock', async () => {
+    const clock = testClock()
+    const text = lines(6_000)
+    const lex = Lexer.prototype.lex
+    let read = false
+    vi.spyOn(Lexer.prototype, 'lex').mockImplementation(function* (this: Lexer, ...args: Parameters<Lexer['lex']>) {
+      const first = !read && args[0] === text
+      yield* lex.apply(this, args)
+      if (first) { read = true; clock.now += 4_000 }
+    })
+    writeFileSync(join(home, 'config.yaml'), text)
+    const installed = await installNativeYamlHooks(rule(), command)
+    expect(vi.mocked(console.error).mock.calls).toEqual([])
+    expect(installed).toBe(true)
+    expect(read).toBe(true)
     expect(readFileSync(join(home, 'config.yaml'), 'utf8')).toContain(`--hermes-home ${home}`)
   })
 
@@ -75,6 +107,60 @@ describe('a large settings file', () => {
     writeFileSync(join(home, 'config.yaml'), huge)
     expect(await installNativeYamlHooks(rule(), command)).toBe(false)
     expect(readFileSync(join(home, 'config.yaml'), 'utf8')).toBe(huge)
+  })
+
+  // The lines of its `hooks` keys were counted again for each key: from the top of the file (a capped file of
+  // `hooks:` keys held the daemon's thread 20 s), then from the start of the key's own line (a flow mapping of them on
+  // one line read that line once per key) (#4889).
+  it('finds the line of each hooks key reading the file once', () => {
+    const text = Array.from({ length: 10 }, (_, line) => `${line ? ' ' : '{'}${Array(100).fill('hooks: 1').join(', ')}`).join(',\n') + '}\n'
+    const document = parseDocument(text, { uniqueKeys: false })
+    const indexOf = vi.spyOn(String.prototype, 'indexOf')
+    let found: Set<number>, read = 0
+    try {
+      found = hooksKeyLines(text, document)
+      indexOf.mock.calls.forEach(([search, from], call) => {
+        if (search !== '\n' || String(indexOf.mock.contexts[call]) !== text) return
+        const at = indexOf.mock.results[call]!.value as number
+        read += (at < 0 ? text.length : at + 1) - (from ?? 0)
+      })
+    } finally { indexOf.mockRestore() }
+    expect([...found]).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+    expect(read).toBeLessThanOrEqual(text.length)
+  })
+})
+
+describe('a duplicate key', () => {
+  const rule = () => ({ ...HERMES_HOOK_SETTINGS, home })
+  const command = (at: string) => `node /fixture/notify.mjs --port 4242 --data-dir /fixture/data --hermes-home ${at} --engine hermes`
+  beforeEach(() => { vi.spyOn(console, 'log').mockImplementation(() => {}); vi.spyOn(console, 'error').mockImplementation(() => {}) })
+
+  it.each([
+    ['at the top', 'model: a\nmodel: b\n'],
+    ['in a section', 'terminal:\n  backend: local\n  backend: docker\n'],
+    ['in a flow mapping', 'terminal: {backend: local, backend: docker}\n'],
+    ['in a mapping in a list', 'servers:\n  - name: a\n    name: b\n'],
+    ['as a mapping key', '? {a: 1, a: 2}\n: x\n'],
+  ])('%s holds the install, and leaves the file as it is', async (_, text) => {
+    writeFileSync(join(home, 'config.yaml'), text)
+    expect(await installNativeYamlHooks(rule(), command, home)).toBe(false)
+    expect(readFileSync(join(home, 'config.yaml'), 'utf8')).toBe(text)
+  })
+
+  it('in the section of the pane names leaves the list unedited', () => {
+    expect(editPassthrough('terminal:\n  client_env_passthrough: []\n  backend: local\n  backend: docker\n', HERMES_HOOK_SETTINGS.passthrough)).toBeNull()
+  })
+
+  it('that taking the hooks out would make holds the removal, and leaves the file as it is', async () => {
+    writeFileSync(join(home, 'config.yaml'), 'terminal:\n  backend: local\n')
+    expect(await installNativeYamlHooks(rule(), command, home)).toBe(true)
+    // A line after Harness's block, indented, is a key of the hooks mapping; without the block it is the terminal's second.
+    const text = `${readFileSync(join(home, 'config.yaml'), 'utf8')}  backend: docker\n`
+    writeFileSync(join(home, 'config.yaml'), text)
+    const outcomes = await removeNativeYamlHooks(rule(), [home])
+    expect(outcomes).toContainEqual(expect.objectContaining({ file: join(home, 'config.yaml'), removed: 0,
+      failedKind: 'the YAML configuration would not stay a complete mapping' }))
+    expect(readFileSync(join(home, 'config.yaml'), 'utf8')).toBe(text)
   })
 })
 
