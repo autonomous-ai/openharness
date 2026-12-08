@@ -120,6 +120,20 @@ describe('a climb flow\'s rows', () => {
     expect(pendingOf([], errors, ['a.claude'], 1)).toEqual([{ id: 'a.claude', reps: [0] }])
   })
 
+  // lib/codexExec.ts writes other_codex when another Codex ran beside the run or held its start; the runner marks an error
+  // row unstarted when turn 1 never had its exec line. Neither is the case failing, so neither spends its retries.
+  it('keeps running a case-rep another Codex cut, or that never started', () => {
+    const errors = [
+      ...Array.from({ length: 3 }, () => errorRow('a.codex.crowd', 0, 'other_codex')),
+      ...Array.from({ length: 3 }, () => ({ ...errorRow('b.codex.crowd', 0, 'timeout'), unstarted: true })),
+    ]
+
+    expect(pendingOf([], errors, ['a.codex', 'b.codex'], 1)).toEqual([
+      { id: 'a.codex', reps: [0] },
+      { id: 'b.codex', reps: [0] },
+    ])
+  })
+
   it('drops a case-rep after three models the service swapped in, so a swapped service stops spending', () => {
     const errors = [
       ...Array.from({ length: 3 }, () => errorRow('a.claude.crowd', 0, 'serving_substitution')),
@@ -210,6 +224,16 @@ describe('a climb flow\'s rows', () => {
     // Runs: 3 + 1 + 2 + 1. Judge calls: 2 + 0 + 4 + 0.
     expect(unitsUsed('claude', () => 2, { results, errors, probes: 1 })).toEqual({ claude: 7 + 6 + 1, codex: 0 })
     expect(unitsUsed('codex', () => 2, { results, errors, probes: 1 })).toEqual({ claude: 6, codex: 7 + 1 })
+  })
+
+  it('counts no run for an error row whose run never started', () => {
+    const errors = [
+      { ...errorRow('a.codex.crowd', 0, 'other_codex'), retries: 0, judge_retries: 0, unstarted: true },
+      // Cut by another Codex after it started: the run was made.
+      { ...errorRow('b.codex.crowd', 0, 'other_codex'), retries: 0, judge_retries: 0 },
+    ]
+
+    expect(unitsUsed('codex', () => 2, { results: [], errors, probes: 0 })).toEqual({ claude: 0, codex: 1 })
   })
 
   it("counts an error row's judge calls by its own case: three for a tempt asking part", () => {
