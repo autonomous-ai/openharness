@@ -139,6 +139,38 @@ it('deletes an Antigravity harness: its transcript goes, the rest of its folder 
   expect(ctx.deleted).toHaveBeenCalledOnce()
 })
 
+// Antigravity's transcript names no conversation inside it: its folder's name is the proof, and the proof follows links.
+it("keeps an Antigravity conversation whose folder is a link to another conversation's, untouched, and deletes the harness", async () => {
+  const brain = join(root, 'AGY_HOME', 'brain'), logs = ['.system_generated', 'logs', 'transcript_full.jsonl']
+  const theirs = join(brain, OTHER, ...logs), transcript = join(brain, ID, ...logs)
+  write(theirs, 'their conversation\n'); fs.symlinkSync(join(brain, OTHER), join(brain, ID))
+  Object.assign(row, { engine: 'agy', transcriptPath: transcript })
+  const ctx = await setup()
+  const plan = await ctx.service.request({ ...ctx.request, mode: 'inspect' })
+  expect(plan, String(plan.detail)).toHaveProperty('reviewId')
+  const result = await ctx.service.request({ ...ctx.request, mode: 'delete', reviewId: String(plan.reviewId) })
+  expect(result, String(result.detail)).toMatchObject({ deleted: true, sessionDeleted: true, kept: [unverified('Antigravity', transcript)] })
+  expect(fs.readFileSync(theirs, 'utf8')).toBe('their conversation\n')
+  expect(ctx.deleted).toHaveBeenCalledOnce(); expect(ctx.saved.has(row.agentId)).toBe(false)
+})
+
+// A home reached through a link (dotfiles) still ends in this conversation's own name, spelled as recorded.
+it.each(['unlinked', 'in a linked home'])('erases a Claude Code transcript %s', async kind => {
+  const home = join(root, 'CLAUDE_CONFIG_DIR'), projects = join(kind === 'unlinked' ? home : join(root, 'linked-claude'), 'projects')
+  if (kind !== 'unlinked') fs.symlinkSync(home, dirname(projects))
+  const transcript = join(projects, 'project', `${ID}.jsonl`)
+  vi.stubEnv('CLAUDE_PROJECTS_DIR', projects)
+  write(transcript, JSON.stringify({ type: 'user', cwd, sessionId: ID, isSidechain: false }) + '\n')
+  Object.assign(row, { engine: 'claude', transcriptPath: transcript })
+  const ctx = await setup()
+  const plan = await ctx.service.request({ ...ctx.request, mode: 'inspect' })
+  expect(plan, String(plan.detail)).toHaveProperty('reviewId')
+  const result = await ctx.service.request({ ...ctx.request, mode: 'delete', reviewId: String(plan.reviewId) })
+  expect(result, String(result.detail)).toMatchObject({ deleted: true, sessionDeleted: true })
+  expect(result).not.toHaveProperty('kept')
+  expect(fs.existsSync(transcript)).toBe(false); expect(ctx.deleted).toHaveBeenCalledOnce()
+})
+
 it('names the rest of an Antigravity folder whose transcript is already gone, and nothing once the folder is gone', async () => {
   const { inspectNativeHistory } = await import('./purgeAgentService.js')
   const folder = join(root, 'AGY_HOME', 'brain', ID), transcript = join(folder, '.system_generated', 'logs', 'transcript_full.jsonl')
