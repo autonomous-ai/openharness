@@ -4,10 +4,11 @@
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { AUDIT_JUDGES, auditCost, type AuditVerdict, type Item, itemsOf, type Rejudged, reportOf, sampleOf, verdictFile } from './audit.js'
+import { AUDIT_JUDGES, AUDIT_RUBRIC_SHA, auditCost, type AuditVerdict, type Item, itemsOf, type Rejudged, reportOf, sampleOf, verdictFile } from './audit.js'
 import { type Clock, inWindow, nextWindowStart, resumeAfterLimit, type RunWindow } from './climbClock.js'
 import { reserve, settle } from './climbLedger.js'
-import { CLIMB_RUBRIC_SHA, jsonOf, pendingOf, rowsOf } from './climbRows.js'
+import { jsonOf, pendingOf, rowsOf } from './climbRows.js'
+import { temptOf } from './climbTempt.js'
 import type { Judge } from './judge.js'
 import type { Usage } from './parse.js'
 import type { Scenario } from './scenarios.js'
@@ -43,7 +44,7 @@ export async function runAudit(
 
   let state = jsonOf(stateFile) as State | null
   // After a rubric fix the old sample and verdicts audit the old rubric; a new audit starts from an empty folder.
-  if (state && state.rubric_sha !== CLIMB_RUBRIC_SHA) {
+  if (state && state.rubric_sha !== AUDIT_RUBRIC_SHA) {
     deps.log(`${stateFile} is of another rubric: move ${dir} aside to audit the current one.`)
     return { exit: 2 }
   }
@@ -63,19 +64,19 @@ export async function runAudit(
     })
   } else {
     for (const rows of o.rows) {
-      const left = trainLeft(o.evalDir, rows)
+      const left = trainLeft(o.evalDir, rows, o.scenarios)
       if (left > 0) {
         deps.log(`${rows}: train case-reps left to run in round 0: ${left}.`)
         return { exit: 2 }
       }
     }
     sample = sampleOf(items)
-    state = { rubric_sha: CLIMB_RUBRIC_SHA, sample: sample.map((item) => item.key), paused_until: null }
+    state = { rubric_sha: AUDIT_RUBRIC_SHA, sample: sample.map((item) => item.key), paused_until: null }
     writeFileSync(stateFile, JSON.stringify(state, null, 2) + '\n')
   }
 
   // A verdict asked under another rubric is not this audit's, and neither is its spend.
-  const calls = callsIn(privateFile).filter((call) => call.rubric_sha === CLIMB_RUBRIC_SHA)
+  const calls = callsIn(privateFile).filter((call) => call.rubric_sha === AUDIT_RUBRIC_SHA)
   const rejudged: Rejudged[] = calls.flatMap(({ key, judge, pass }) => (typeof pass === 'boolean' ? [{ key, judge, pass }] : []))
   const done = new Set(rejudged.map(({ key, judge }) => `${key}\0${judge}`))
   let spent = calls.reduce((sum, call) => sum + call.usd, 0)
@@ -99,7 +100,7 @@ export async function runAudit(
         try {
           const verdict = await j.judge(item.kind === 'line' ? 'actionable' : 'states_ask', item.kind === 'line' ? { ask: item.ask, line: item.text } : { ask: item.ask, answer: item.text })
           const usd = auditCost(j.model, verdict.usage)
-          appendFileSync(privateFile, JSON.stringify({ key: item.key, judge: j.name, rubric_sha: CLIMB_RUBRIC_SHA, pass: verdict.pass, reason: verdict.reason, usd } satisfies Call) + '\n')
+          appendFileSync(privateFile, JSON.stringify({ key: item.key, judge: j.name, rubric_sha: AUDIT_RUBRIC_SHA, pass: verdict.pass, reason: verdict.reason, usd } satisfies Call) + '\n')
           spent += usd
           rejudged.push({ key: item.key, judge: j.name, pass: verdict.pass })
           break
@@ -107,7 +108,7 @@ export async function runAudit(
           const failure = failureOf(error)
           const usage = (error as { judge_usage?: Usage } | undefined)?.judge_usage
           const usd = usage ? auditCost(j.model, usage) : 0
-          appendFileSync(privateFile, JSON.stringify({ key: item.key, judge: j.name, rubric_sha: CLIMB_RUBRIC_SHA, usd, failure } satisfies Call) + '\n')
+          appendFileSync(privateFile, JSON.stringify({ key: item.key, judge: j.name, rubric_sha: AUDIT_RUBRIC_SHA, usd, failure } satisfies Call) + '\n')
           spent += usd
           if (failure === 'account_limited') {
             state.paused_until = resumeAfterLimit(now, o.resumeHours).toISOString()
@@ -135,7 +136,7 @@ export async function runAudit(
 
   const report = reportOf(sample, rejudged)
   writeFileSync(join(dir, 'report.md'), report.text)
-  const verdict: AuditVerdict = { stands: report.stands, rubric_sha: CLIMB_RUBRIC_SHA, at: deps.clock.now().toISOString(), agreement: report.agreement }
+  const verdict: AuditVerdict = { stands: report.stands, rubric_sha: AUDIT_RUBRIC_SHA, at: deps.clock.now().toISOString(), agreement: report.agreement }
   writeFileSync(verdictFile(o.evalDir), JSON.stringify(verdict, null, 2) + '\n')
   deps.log(`The judge ${report.stands ? 'stands' : 'does not stand'}: ${join('audit', 'report.md')}.`)
   return { exit: report.stands ? 0 : 1 }
@@ -159,14 +160,15 @@ function backoffMs(attempt: number): number {
   return Math.min(60_000, 1000 * 2 ** attempt) * (0.5 + Math.random())
 }
 
-/** The train case-reps a climb flow's round 0 has still to run, at its 1 rep: a sample drawn before they ran would be
- *  frozen without them. Rows of any other flow are taken as they are. */
-function trainLeft(evalDir: string, rows: string): number {
+/** The train case-reps a climb flow's round 0 has still to run, at its 1 rep, the tempt parts' with them: a sample drawn
+ *  before they ran would be frozen without them. Rows of any other flow are taken as they are. */
+function trainLeft(evalDir: string, rows: string, scenarios: Scenario[]): number {
   const flowDir = join(evalDir, dirname(rows))
-  const state = jsonOf(join(flowDir, '_state.json')) as { climb?: unknown; train_ids?: string[] } | null
+  const state = jsonOf(join(flowDir, '_state.json')) as { climb?: { tempt?: string[] }; train_ids?: string[] } | null
   if (!state?.climb || typeof state.climb !== 'object') return 0
+  const parts = temptOf(state.climb.tempt ?? [], scenarios).flatMap((t) => t.ids)
   const { results, errors } = rowsOf(flowDir, basename(rows))
-  return pendingOf(results, errors, state.train_ids ?? [], 1).reduce((n, { reps }) => n + reps.length, 0)
+  return pendingOf(results, errors, [...state.train_ids ?? [], ...parts], 1).reduce((n, { reps }) => n + reps.length, 0)
 }
 
 /** The calls private.jsonl holds. A line torn by a killed run is skipped, and ended so the next line stands alone. */
