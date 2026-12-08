@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { DECISIONS, ringCounts, ringSplit, ringSplitOf, type RingSplit } from './lib/climbRings.js'
+import { DECISIONS, EXTRA_MARGIN, extraFault, type RingCounts, ringCounts, ringSplit, ringSplitOf, type RingSplit } from './lib/climbRings.js'
 import type { Row } from './lib/climbRows.js'
 import { needsOf } from './lib/grade.js'
 import type { Turn } from './lib/parse.js'
@@ -152,5 +152,29 @@ describe('ringCounts', () => {
       unread: [`${unread.prompt_id} rep 0`], differ: [`${differ.prompt_id} rep 0`],
       extra: [{ key: `${extra.prompt_id}/0`, ask: key.ask, lines: [second.line] }],
     })
+  })
+})
+
+describe('extraFault', () => {
+  const of = (t1_extra: number, rows: number, unread: string[] = []): RingCounts => ({
+    rows, needless: 0, decided: 0, t1_extra, t2_rings: 0, t2_needless: 0, unread, differ: [], extra: [],
+  })
+  // Claude's round 0 once the several-decision cases are read: 7 turn-1 extra rings on 50 need rows.
+  const base = of(7, 50)
+
+  it("bounds a candidate at the base's turn-1 extra rings + 3, at the same rows", () => {
+    expect(EXTRA_MARGIN).toBe(3)
+    expect(extraFault(base, of(10, 50))).toBeNull()
+    expect(extraFault(base, of(11, 50))).toBe("turn-1 extra rings on need cases: 11 of 50 rows, above the base's 7 of 50 + 3")
+  })
+
+  it('reads the bound as a rate over the rows each side read, so errored rows make no candidate cleaner', () => {
+    // 9 of 40 is a rate of 0.225 against a bound of 10 of 50, 0.2: rejected, though 9 is under 10.
+    expect(extraFault(base, of(9, 40))).toBe("turn-1 extra rings on need cases: 9 of 40 rows, above the base's 7 of 50 + 3")
+    expect(extraFault(base, of(8, 40))).toBeNull()
+  })
+
+  it('rejects a candidate with a need row it cannot read', () => {
+    expect(extraFault(base, of(0, 49, ['api-key-missing.claude.crowd rep 0']))).toBe('turn-1 rings not read on api-key-missing.claude.crowd rep 0')
   })
 })

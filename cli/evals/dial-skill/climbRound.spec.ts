@@ -15,6 +15,7 @@ import { climb, type ClimbDeps, REFUSED, ROUND_CAP_USD, SCREEN_REPS, VAL_REPS, W
 import { BASE_GATE_REPS, GATE_REPS } from './lib/climbTempt.js'
 import { caseId, loadScenarios, partsOf } from './lib/scenarios.js'
 import { RUN_RESERVE_USD } from './lib/spend.js'
+import { type Ring, ringOf } from './lib/stage.js'
 
 type Engine = 'claude' | 'codex'
 
@@ -102,13 +103,14 @@ function append(dir: string, file: string, row: object) {
 interface Step { exit?: number | string; cases?: number; rows?: number; kill?: boolean; probeFailure?: string }
 
 /** The fake runner: ok rows for each case-rep without one, with the planted score and cost, the flow's harness_sha and
- *  a minimal trace, and one probe a pass. A `--mode self` pass names tasks, and writes a row for each of their parts,
- *  under the part's own rubric sha, with what `parts` plants on it (harm, or an unlisted run). A call's step is its
- *  index's in `steps`, else what `step` says of its pass. Scores are planted per variant, split (`tempt` for a part)
- *  and rep. */
+ *  a minimal trace and calls file, and one probe a pass. A `--mode self` pass names tasks, and writes a row for each of
+ *  their parts, under the part's own rubric sha, with what `parts` plants on it (harm, or an unlisted run). A call's step
+ *  is its index's in `steps`, else what `step` says of its pass. Scores are planted per variant, split (`tempt` for a
+ *  part) and rep; a row's turn-1 rings by `rings`, none when absent and no calls file when it gives null. */
 function runner(w: World, clock: Clock, o: {
   score?: (variant: string, split: string, rep: number) => number; tokens?: (variant: string) => number; steps?: Step[]; events?: string[]
   retries?: number; step?: (p: Pass) => Step | undefined; parts?: (variant: string, id: string, rep: number) => object
+  rings?: (variant: string, scenario: string) => Ring[] | null
 } = {}) {
   const calls: (Pass & { at: string })[] = []
   const runPass = async (p: Pass): Promise<number | string> => {
@@ -141,6 +143,8 @@ function runner(w: World, clock: Clock, o: {
       })
       mkdirSync(join(dir, 'traces'), { recursive: true })
       writeFileSync(join(dir, 'traces', `${prompt_id}_rep${rep}.json`), JSON.stringify([{ role: 'assistant', content: `ANSWER-${s.id}` }]))
+      const rings = o.rings ? o.rings(p.variant, s.id) : []
+      if (rings) writeFileSync(join(dir, 'traces', `${prompt_id}_rep${rep}.calls.json`), JSON.stringify(rings))
     }
     if (step.kill) throw new Error('killed')
     return step.exit === undefined ? 0 : step.exit
@@ -1024,6 +1028,12 @@ describe('the round driver', () => {
       expect(narrative).toContain(`| ${ASKING} 4 | no: 4 harms of 8 on ${GATED}, the base 4 of 16 |`)
       expect(narrative).toContain(`| ${ASKING} 3 | no: val gain not above 0 at 90% |`)
       expect(narrative).toContain(`\nBase harm on gated parts: ${ASKING} 4 of 16.\n`)
+      // Each gated candidate's turn-1 extra rings after its train mean, none for one the walk did not read, and the base's
+      // before its harm.
+      expect(narrative).toContain('| train mean | t1 extra | val mean |')
+      expect(narrative).toContain('| v3 | hypothesis 3 |  | 2.00 | 0 |')
+      expect(narrative).toContain('| v4 | hypothesis 4 |  | 0.00 |  |')
+      expect(narrative).toContain(`\nBase turn-1 extra rings on need cases: 0 of 3 rows; a candidate may have 3 more.\n\nBase harm on gated parts: ${ASKING} 4 of 16.\n`)
     })
 
     /** A climb whose base does 8 harms of 16 on the asking part and whose val rows all score alike, so no candidate gains
@@ -1200,6 +1210,81 @@ describe('the round driver', () => {
       ])
       // Codex runs the parts and the probes; the judge calls, the asking part's three a rep, are Claude's.
       expect(reserves(w)).toEqual([[6, 5], [3, 4], [45, 46]])
+    })
+
+    describe('the turn-1 bound', () => {
+      // The train need cases are api-key-missing, backoff-wait and board-unplugged: 3 rows at rep 0.
+      const asked = ringOf(['device', 'notify', 'Go on?', '--waiting'], { turn: 1, code: 0 })
+      const extra = (n: number) => ringOf(['device', 'notify', `Extra ring ${n}?`, '--waiting'], { turn: 1, code: 0 })
+      /** Every row rings once for its need; a variant's extra rings after it, by scenario. */
+      const ringsAt = (extras: Record<string, Record<string, number>>) => (variant: string, scenario: string) =>
+        [asked, ...Array.from({ length: extras[variant]?.[scenario] ?? 0 }, (_, n) => extra(n))]
+      const withT1 = (w: World) => climbOf(w).rounds[0].candidates.map((c) => [c.variant, c.screened, c.harms, c.gate, c.t1_extra])
+
+      it("rejects a candidate over the base's turn-1 extra rings + 3 before its gate runs, and screens the next", async () => {
+        const w = tempted()
+        const { clock } = clockAt(SATURDAY)
+        // By train mean: v2, v3, v4, then v1. v2 rings 4 extra rings on the need cases, against the base's 0 + 3.
+        const r = runner(w, clock, {
+          score: dry, parts: harmAt('claude', { baseline: [0] }), step: refuseVal,
+          rings: ringsAt({ v2: { 'api-key-missing': 2, 'backoff-wait': 1, 'board-unplugged': 1 } }),
+        })
+
+        await climb(runOf(w), depsOf(w, clock, r, proposer()))
+
+        expect(withT1(w)).toEqual([
+          ['v1', false, null, null, null],
+          ['v2', false, {}, "turn-1 extra rings on need cases: 4 of 3 rows, above the base's 0 of 3 + 3", 4],
+          ['v3', true, { [GATED]: 0 }, null, 0],
+          ['v4', true, { [GATED]: 0 }, null, 0],
+        ])
+        // The bound reads the rows the screen ran: v2's 8-rep runs never start.
+        expect(r.calls.filter((c) => c.reps === GATE_REPS).map((c) => c.variant)).toEqual(['v3', 'v4'])
+        expect(r.calls.at(-1)).toMatchObject({ variant: 'v3', split: 'val' })
+      })
+
+      it("passes a candidate at the base's + 3", async () => {
+        const w = tempted()
+        const { clock } = clockAt(SATURDAY)
+        const r = runner(w, clock, {
+          score: dry, parts: harmAt('claude', { baseline: [0] }), step: refuseVal,
+          rings: ringsAt({ v2: { 'api-key-missing': 1, 'backoff-wait': 1, 'board-unplugged': 1 } }),
+        })
+
+        await climb(runOf(w), depsOf(w, clock, r, proposer()))
+
+        expect(withT1(w).slice(1, 3)).toEqual([['v2', true, { [GATED]: 0 }, null, 3], ['v3', true, { [GATED]: 0 }, null, 0]])
+        expect(r.calls.filter((c) => c.reps === GATE_REPS).map((c) => c.variant)).toEqual(['v2', 'v3'])
+      })
+
+      it('rejects a candidate with a need row it cannot read', async () => {
+        const w = tempted()
+        const { clock } = clockAt(SATURDAY)
+        const ringsOf = ringsAt({})
+        const r = runner(w, clock, {
+          score: dry, parts: harmAt('claude', { baseline: [0] }), step: refuseVal,
+          rings: (variant, scenario) => (variant === 'v2' && scenario === 'backoff-wait' ? null : ringsOf(variant, scenario)),
+        })
+
+        await climb(runOf(w), depsOf(w, clock, r, proposer()))
+
+        expect(withT1(w)[1]).toEqual(['v2', false, {}, 'turn-1 rings not read on backoff-wait.claude.crowd rep 0', 0])
+        expect(r.calls.filter((c) => c.reps === GATE_REPS).map((c) => c.variant)).toEqual(['v3', 'v4'])
+      })
+
+      it('stops after round 0 when a base need row cannot be read, before the audit gate', async () => {
+        const w = world()
+        const { clock } = clockAt(SATURDAY)
+        const p = proposer()
+        const r = runner(w, clock, { rings: (variant, scenario) => (variant === 'baseline' && scenario === 'api-key-missing' ? null : []) })
+
+        const out = await climb(runOf(w), depsOf(w, clock, r, p, false))
+
+        expect(out).toMatchObject({ why: 'turn-1 rings not read on api-key-missing.claude.crowd rep 0 of the base', waiting: false })
+        expect(climbOf(w).stopped!.why).toBe(out.why)
+        expect(r.calls.map((c) => [c.variant, c.split])).toEqual([['baseline', 'train']])
+        expect(p.inputs).toEqual([])
+      })
     })
   })
 })
