@@ -218,11 +218,9 @@ describe('the dial\'s usage counts', () => {
       .toMatchObject({ code: 0, out: expect.stringMatching(/^shown [0-9a-f]{8}$/) })
     expect(await dial.next((m) => m.t === 'question' && m.agentId === away.id, 45_000, 'the ring', rung))
       .toMatchObject({ id: expect.stringMatching(/^shown:/) })
-    // The person answers, and the agent closes its card in the turn after: answered. That turn's end is silent, its card
-    // still open; the log reaches the test on a path of its own, so its line is waited for before the next end's is.
-    const silentEnds = (): number => d.log().split('\n').filter((entry) => entry.includes('[cable] notify · silent · rule:notice · notice · 0ms')).length
-    expect(await turn(away, 'connected', 2)).toMatchObject({ tier: 'silent' })
-    await until('its silent end in the daemon\'s log', () => silentEnds() === 1 || null, 30_000, 50)
+    // The person answers, and the agent closes its card in the turn after: answered. The card rang in the turn before, so
+    // that turn's end rings, its card still open (#4825).
+    expect(await turn(away, 'connected', 2)).toMatchObject({ tier: 'alert' })
     await done(away)
 
     // The person there mid-turn: the notice rings at once. Once they go to another app, its turn's end is silent behind
@@ -240,7 +238,8 @@ describe('the dial\'s usage counts', () => {
     writeFileSync(join(d.engineConfig.root, 'left-turn.release'), '')
     expect(await dial.next((m) => m.t === 'summary' && m.agentId === left.id, 60_000, 'its answer', released))
       .toMatchObject({ tier: 'silent' })
-    await until('the silent end in the daemon\'s log', () => silentEnds() === 2 || null, 30_000, 50)
+    // The log reaches the test on a path of its own, not behind the dial's frames.
+    await until('the silent end in the daemon\'s log', () => d.log().includes('[cable] notify · silent · rule:notice · notice · 0ms') || null, 30_000, 50)
     expect(dial.messages.slice(midTurn).filter((m) => m.t === 'question' && m.agentId === left.id)).toHaveLength(1)
     await left.idle(d)
     // Left: it exits with no prompt and its card open. The list drops an ended session after 10.5 s, and its card leaves

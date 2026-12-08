@@ -283,8 +283,8 @@ describe('harness device notify', () => {
   })
 
   // One ring a turn (docs/plans/2026-11-17-dial-one-ring-per-turn-design.md): the notice rang, so the turn's end only
-  // draws the tile, and the notice keeps its row. Any open card keeps its agent's turn ends silent, a plain one too
-  // (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md, rule 8).
+  // draws the tile, and the notice keeps its row, a plain one too. A card from an earlier turn silences no alert end
+  // (#4825).
   it('a turn that sent a notice ends silent, and its card stays', async () => {
     const { d, desk } = await fresh()
     const dial = await plugged(desk)
