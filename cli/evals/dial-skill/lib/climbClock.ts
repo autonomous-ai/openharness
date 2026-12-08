@@ -28,12 +28,7 @@ const isWeekend = (t: Date): boolean => {
   return day === 0 || day === 6
 }
 
-// A day runs from 07:00 to 07:00 Vietnam time, which is 00:00 to 00:00 UTC, so the day is the UTC date. A night's
-// work then falls in one day and spends one quota.
-export function climbDay(t: Date): string {
-  return t.toISOString().slice(0, 10)
-}
-
+// 07:00 Vietnam time is 00:00 UTC.
 export function nextDayStart(t: Date): Date {
   return new Date((Math.floor(t.getTime() / DAY_MS) + 1) * DAY_MS)
 }
@@ -51,6 +46,15 @@ export function nextWindowStart(t: Date, window: RunWindow): Date {
   if (inWindow(t, window)) return t
   // Outside the night window is a weekday between 07:00 and 18:00 Vietnam time, so it opens at 18:00 the same day.
   return new Date(nextDayStart(t).getTime() - DAY_MS + 11 * HOUR_MS)
+}
+
+/** When the window that holds `t` closes: the next weekday 07:00 Vietnam time for the night's, so a weekend night runs
+ *  on to Monday; null for `any`, which never closes. */
+export function windowEnd(t: Date, window: RunWindow): Date | null {
+  if (window === 'any') return null
+  let end = nextDayStart(t)
+  while (isWeekend(end)) end = new Date(end.getTime() + DAY_MS)
+  return end
 }
 
 /** The runner does not say when an account limit resets, so the climb tries again `hours` later, and a pass limited

@@ -1,5 +1,5 @@
-// How the climb cuts a pass into chunks that fit the day's units and the time left of it, the runner's arguments for a
-// chunk, and what the climb does with each way the runner exits.
+// How the climb cuts a pass into chunks that fit the time left of the window, the runner's arguments for a chunk, and
+// what the climb does with each way the runner exits.
 import type { Units } from './climbLedger.js'
 import { PROBE_TIMEOUT_MS } from './probe.js'
 
@@ -38,18 +38,17 @@ export function unitsOf(engine: Engine, needIds: ReadonlySet<string>, caseReps: 
   return units
 }
 
-/** The longest prefix of `pending`, whole cases in order, that fits the units and the seconds left; null when not even
- *  the first case fits. `latency` is the flow's mean, null before any run has one. */
+/** The longest prefix of `pending`, whole cases in order, that fits the seconds left; null when not even the first case
+ *  fits. `latency` is the flow's mean, null before any run has one. */
 export function chunkOf(
   pending: CaseReps,
-  o: { engine: Engine; needIds: ReadonlySet<string>; left: Units; secondsLeft: number; latency: number | null },
+  o: { engine: Engine; secondsLeft: number; latency: number | null },
 ): CaseReps | null {
   let n = 0
   while (n < pending.length) {
     const chunk = pending.slice(0, n + 1)
-    const units = unitsOf(o.engine, o.needIds, chunk)
     const seconds = chunkSeconds(chunk.reduce((sum, c) => sum + c.reps.length, 0), o.latency, o.engine)
-    if (units.claude > o.left.claude || units.codex > o.left.codex || seconds > o.secondsLeft) break
+    if (seconds > o.secondsLeft) break
     n++
   }
   return n ? pending.slice(0, n) : null

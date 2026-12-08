@@ -160,7 +160,7 @@ async function run(args) {
   let release;
   try {
     files = climbFiles(evalDir);
-    // One climb or audit at a time: they spend the same day's units.
+    // One climb or audit at a time: they draw on the same logins.
     release = holdRunLock(files.lock);
   } catch (error) {
     refuse(error.message);
