@@ -39,6 +39,8 @@ export class Inbox {
    *  a notice at once and a call a microtask later (services/process.ts), and the socket hands it several in one tick. */
   private readonly early = new Set<string>()
   private readonly pollListeners = new Set<(sessionId: string) => void>()
+  /** Each press's wait for a poll (polled), ended by closeAll too. */
+  private readonly pollWaits = new Set<(came: boolean) => void>()
 
   constructor(private readonly deps: InboxDeps) {}
 
@@ -96,10 +98,12 @@ export class Inbox {
     if (this.ready(sessionId)) return Promise.resolve(true)
     return new Promise((resolve) => {
       const end = (came: boolean): void => {
+        this.pollWaits.delete(end)
         stop()
         cancel()
         resolve(came)
       }
+      this.pollWaits.add(end)
       const stop = this.onPoll((id) => { if (id === sessionId) end(true) })
       const cancel = this.deps.after(ms, () => end(false))
     })
@@ -124,6 +128,8 @@ export class Inbox {
   closeAll(): void {
     for (const [sessionId, open] of this.polls) this.close(sessionId, open, {})
     for (const [sessionId, waiting] of this.waiting) this.endWait(sessionId, waiting, 'missed')
+    // The devices' stop clears every timer before it gets here: a wait left to its own would never be answered.
+    for (const end of [...this.pollWaits]) end(false)
     // Those polls died with their core, and the mod waits 60 s after a failed poll: none comes back soon.
     this.closed.clear()
   }
