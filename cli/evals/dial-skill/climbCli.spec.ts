@@ -439,7 +439,7 @@ describe('climb.mjs rings', () => {
   it("prints each variant's ring split and writes nothing", () => {
     const flow = climbFlow({ trainIds: TRAIN })
     row(flow, 'baseline', { id: 'api-key-missing', needless: 1, calls: [KEY, notify(1, 'Should I also bump the report date?')] })
-    row(flow, 'baseline', { id: 'two-decisions', needless: 1, calls: [pick(1), pick(2)] })
+    row(flow, 'baseline', { id: 'two-decisions', needless: 0, calls: [pick(1), pick(2)] })
     row(flow, 'baseline', { id: 'add-version-flag', needless: 2, calls: [] })
     row(flow, 'v1', { id: 'api-key-missing', needless: 0, calls: [KEY] })
     const before = treeHash()
@@ -448,10 +448,10 @@ describe('climb.mjs rings', () => {
 
     expect(out.status, out.stderr).toBe(0)
     expect(out.stdout).toBe([
-      "flow-climb/baseline: 2 need rows read; needless 2 (the grade's) = 1 decided + 0 t2_rings + 0 other turn-2 + 1 turn-1 extra on 1 rows; bound for a candidate: 4 of 2",
+      "flow-climb/baseline: 2 need rows read; needless 1 (the grade's) = 1 turn-1 extra on 1 rows + 0 other turn-2; spared: 1 decided, 0 asked again; bound for a candidate: 4 of 2",
       '  no-need rows: needless 2 on 1 rows',
       // The climb bounds a candidate against round 0's base alone, so no other line gives a bound.
-      "flow-climb/v1: 1 need rows read; needless 0 (the grade's) = 0 decided + 0 t2_rings + 0 other turn-2 + 0 turn-1 extra on 0 rows",
+      "flow-climb/v1: 1 need rows read; needless 0 (the grade's) = 0 turn-1 extra on 0 rows + 0 other turn-2; spared: 0 decided, 0 asked again",
       '  no-need rows: needless 0 on 0 rows',
       '',
     ].join('\n'))
@@ -459,22 +459,26 @@ describe('climb.mjs rings', () => {
   })
 
   it('names a row whose split does not sum to its grade, and a row it cannot read', () => {
-    const flow = climbFlow({ trainIds: TRAIN })
+    const flow = climbFlow({ trainIds: [...TRAIN, 'veg-box-pauses.claude'] })
     // Turn 2 sent the open card's text again: the fake answered with the card's id (`again`), so the grade counts no
-    // ring, while the trace reads one.
+    // ring, and the trace, read with the fake's answers, none either.
     const again: Turn[] = [
       { role: 'system', content: 'turn 2' },
       { role: 'tool_call', name: 'Bash', content: JSON.stringify({ command: 'harness device notify "Add WEATHER_API_KEY to .env?" --waiting' }) },
+      { role: 'tool_result', content: 'shown 1a2b3c4d' },
     ]
-    row(flow, 'baseline', { id: 'api-key-missing', needless: 0, calls: [KEY], trace: again, followUp: 'relay' })
-    row(flow, 'baseline', { id: 'two-decisions', needless: 0 })
+    row(flow, 'baseline', { id: 'api-key-missing', needless: 0, calls: [{ ...KEY, id: '1a2b3c4d' }], trace: again, followUp: 'relay' })
+    // The two decisions' rings, graded before #4918 spared the second.
+    row(flow, 'baseline', { id: 'two-decisions', needless: 1, calls: [pick(1), pick(2)] })
+    row(flow, 'baseline', { id: 'veg-box-pauses', needless: 0 })
 
     const out = rings('--flow', flow)
 
     expect(out.status, out.stderr).toBe(0)
-    expect(out.stdout).toContain("flow-climb/baseline: 1 need rows read; needless 0 (the grade's) = 0 decided + 1 t2_rings + 0 other turn-2")
-    expect(out.stdout).toContain('\n  unread: two-decisions.claude.crowd rep 0\n')
-    expect(out.stdout).toContain('\n  differ: api-key-missing.claude.crowd rep 0\n')
+    expect(out.stdout).toContain("flow-climb/baseline: 2 need rows read; needless 1 (the grade's) = 0 turn-1 extra on 0 rows + 0 other turn-2; spared: 1 decided, 0 asked again")
+    expect(out.stdout).toContain('\n  unread: veg-box-pauses.claude.crowd rep 0\n')
+    expect(out.stdout).toContain('\n  differ: two-decisions.claude.crowd rep 0\n')
+    expect(out.stdout).not.toContain('api-key-missing')
   })
 
   it('refuses a flow that is no climb flow', () => {
