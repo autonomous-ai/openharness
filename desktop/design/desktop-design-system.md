@@ -293,7 +293,7 @@ The gallery (`test/elements_gallery_test.dart`) draws these elements in light
 and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `browser-setup`,
-`browser-settings`, `browser-pane`, `hachi-tab`, `device-app` and `pane-area`. Words are left out of the
+`browser-settings`, `browser-pane`, `hachi-tab`, `device-app`, `pane-area` and `pane-marks`. Words are left out of the
 comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
 new or changed element updates this document and the gallery, with its
@@ -699,6 +699,13 @@ foreground ink at rest (`AppIcons.closeInk`), as the tab's ×, with no fill,
 border, or movement on hover or keyboard focus. Keep the controls on one
 line; the session title yields first, then the model truncates while the agent
 retains readable identity. Never shrink the close target.
+
+Agent Messages marks (`PaneMessageMarkView`; gallery `pane-marks`) follow the
+title and its activity mark, for about 5 seconds or until the pane is focused:
+`→ <names>` on a sender's pane, `← <sender>` on each recipient's, `⌨ <leader>`
+on a pane the tab's leader pressed keys in, and `→ rate limited` in the warning
+colour. A mark is a quieter line of the title's type at 70%, one line,
+truncated with an ellipsis, its full text on hover.
 
 Hovering within 44 points of the right or bottom edge reveals one 32-point
 target, inset 8 points and centered along that edge. Use the rounded
