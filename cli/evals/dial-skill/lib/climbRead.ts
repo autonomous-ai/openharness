@@ -97,6 +97,15 @@ export function verdictOf(base: Side, best: Side, ids: string[], shapes: Map<str
   return { better, shapes: shapeRules, noisier, harm, readable, ships }
 }
 
+/** The base's rows at the best's harness. The base runs on val only while it is the best, and the best's val rows run
+ *  again under each harness approved since (climbRound.ts): a gain across two harnesses is not the text's (section 7).
+ *  Rows of a best on more than one harness pair with none. */
+function atHarnessOf(base: Side, best: Side): Side {
+  const shas = new Set(best.results.map((row) => row.meta?.harness_sha))
+  const [sha] = shas
+  return { results: shas.size === 1 ? base.results.filter((row) => row.meta?.harness_sha === sha) : [], errors: base.errors }
+}
+
 const f = (x: number) => x.toFixed(2)
 const passes = (r: Rule) => (r.pass ? 'passes' : 'fails')
 const shipsOf = (v: Verdict) => (v.ships ? 'ships' : 'does not ship')
@@ -109,12 +118,12 @@ export function readOf(o: {
 }): { text: string; ships: boolean } {
   const at = (w: number) => verdictOf(o.test.base, o.test.best, o.testIds, o.shapes, w, SEED)
   const v = at(4)
-  const valDiffs = [...diffsOf(o.val.base, o.val.best, o.valIds, 4).values()]
-  const valGain = valDiffs.length ? mean(valDiffs) : 0
+  const valDiffs = [...diffsOf(atHarnessOf(o.val.base, o.val.best), o.val.best, o.valIds, 4).values()]
+  const valGain = valDiffs.length ? mean(valDiffs) : null
   const testGain = v.better.mean
   const lines = [
     // Validation is reused by every round, so it overfits; a test gain well under it says how much.
-    ...(testGain < valGain / 2 ? [`Warning: the test gain (${f(testGain)}) is under half the validation gain (${f(valGain)}).`] : []),
+    ...(valGain !== null && testGain < valGain / 2 ? [`Warning: the test gain (${f(testGain)}) is under half the validation gain (${f(valGain)}).`] : []),
     `${o.best} against the shipped text: ${shipsOf(v)}.`,
     // Apart from the skill's text: it ships in the CLI and reaches sessions already running at once.
     ...(o.stopText === undefined ? [] : [`${o.best}'s Stop text: ${JSON.stringify(o.stopText)}`]),
@@ -125,7 +134,9 @@ export function readOf(o: {
     `7.5 Readable: unreadable case-reps ${v.readable.base.length} and ${v.readable.best.length}, at most ${UNREADABLE_MAX} each: ${passes(v.readable)}`,
     ...(v.readable.base.length ? [`  shipped text: ${v.readable.base.join(', ')}`] : []),
     ...(v.readable.best.length ? [`  ${o.best}: ${v.readable.best.join(', ')}`] : []),
-    `Gain over the shipped text: validation ${f(valGain)}, test ${f(testGain)}.`,
+    valGain === null
+      ? `Gain over the shipped text: test ${f(testGain)}; validation not read: the shipped text has no val rows at ${o.best}'s harness.`
+      : `Gain over the shipped text: validation ${f(valGain)}, test ${f(testGain)}.`,
     '',
     '| weight | diff | 95% lower bound | verdict |',
     '|---|---|---|---|',
