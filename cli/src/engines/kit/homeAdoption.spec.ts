@@ -43,10 +43,13 @@ beforeEach(async () => {
   })
   vi.mocked(fs.closeSync).mockImplementation(fd => { actual.closeSync(fd); files.delete(fd) })
   root = actual.realpathSync(actual.mkdtempSync(join(tmpdir(), 'durable-home-adoption-')))
+  // On Windows a journal entry is trusted by where it is (secureState.ts `windowsStateRoots`): as in production, the
+  // journal is in the data folder.
+  vi.stubEnv('ADAPTER_DATA_DIR', root)
   file = join(root, 'data', 'engine-homes.json')
   adopter = createHomeAdopter(file)
 })
-afterEach(() => { vi.restoreAllMocks(); actual.rmSync(root, { recursive: true, force: true }) })
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); actual.rmSync(root, { recursive: true, force: true }) })
 
 describe('durable monotone home adoption', () => {
   it('does not reopen a Windows journal record for a flush after its staged bytes were synced', () => {
@@ -360,15 +363,51 @@ describe('the adoption journal on Windows', () => {
     isFile: () => kind === 'file', isDirectory: () => kind === 'dir', isSymbolicLink: () => kind === 'link',
   }) as unknown as fs.BigIntStats
 
+  // The check's own words, and no path (#4919).
+  const refused = /^Conversation identity is held: the saved engine-home adoption journal has an unsafe owner, type or write permission\.$/
+
   it('trusts a file and folder NTFS reports with no owner and every write bit, on Windows only', () => {
-    expect(() => inspectJournalEntry(ntfs('file'), false, 'win32')).not.toThrow()
-    expect(() => inspectJournalEntry(ntfs('dir'), true, 'win32')).not.toThrow()
-    expect(() => inspectJournalEntry(ntfs('file'), false, 'linux')).toThrow(/unsafe owner, type or write permission/)
+    const entry = join(root, '000.json')
+    actual.writeFileSync(entry, '{}')
+    expect(() => inspectJournalEntry(entry, ntfs('file'), false, 'win32')).not.toThrow()
+    expect(() => inspectJournalEntry(root, ntfs('dir'), true, 'win32')).not.toThrow()
+    expect(() => inspectJournalEntry(entry, ntfs('file'), false, 'linux')).toThrow(refused)
+  })
+
+  it('refuses on Windows a journal file or folder outside the profile and the data folder', () => {
+    // The profile and the data folder are named here, so the journal's folder is outside both on any host.
+    for (const name of ['HOME', 'USERPROFILE']) vi.stubEnv(name, join(root, 'home'))
+    vi.stubEnv('ADAPTER_DATA_DIR', join(root, 'data'))
+    const elsewhere = join(root, 'elsewhere'), entry = join(elsewhere, '000.json')
+    for (const folder of ['home', 'data', 'elsewhere']) actual.mkdirSync(join(root, folder))
+    actual.writeFileSync(entry, '{}')
+    expect(() => inspectJournalEntry(entry, ntfs('file'), false, 'win32')).toThrow(refused)
+    expect(() => inspectJournalEntry(elsewhere, ntfs('dir'), true, 'win32')).toThrow(refused)
   })
 
   it('still refuses a link or junction on Windows', () => {
-    expect(() => inspectJournalEntry(ntfs('link'), false, 'win32')).toThrow(/unsafe owner, type or write permission/)
-    expect(() => inspectJournalEntry(ntfs('link'), true, 'win32')).toThrow(/unsafe owner, type or write permission/)
+    const link = join(root, 'link')
+    expect(() => inspectJournalEntry(link, ntfs('link'), false, 'win32')).toThrow(refused)
+    expect(() => inspectJournalEntry(link, ntfs('link'), true, 'win32')).toThrow(refused)
+  })
+
+  it('checks each journal entry where it is, on Windows', async () => {
+    platform.windows = true
+    const secure = await vi.importActual<typeof import('../../lib/secureState.js')>('../../lib/secureState.js')
+    const fileCheck = vi.fn(secure.requireWindowsStateFile), folderCheck = vi.fn(secure.requireWindowsStateDirectory)
+    vi.doMock('../../lib/secureState.js', () => ({ ...secure, requireWindowsStateFile: fileCheck, requireWindowsStateDirectory: folderCheck }))
+    try {
+      vi.resetModules()
+      const journal = await import('./homeAdoption.js')
+      journal.createHomeAdopter(file).adopt({ claude: [], codex: ['C:\\new'] })
+      expect(journal.readAdoptedHomes(file).homes).toEqual({ claude: [], codex: ['C:\\new'] })
+      expect(fileCheck).toHaveBeenCalledWith(join(file + '.adoptions', '000.json'))
+      expect(fileCheck).toHaveBeenCalledWith(file + '.adopted')
+      expect(folderCheck).toHaveBeenCalledWith(file + '.adoptions')
+      expect(folderCheck).toHaveBeenCalledWith(join(file + '.adoptions', '.staging'))
+      fileCheck.mockImplementationOnce(() => { throw new Error('outside the roots') })
+      expect(() => journal.readAdoptedHomes(file)).toThrow(refused)
+    } finally { vi.doUnmock('../../lib/secureState.js') }
   })
 
   it('takes a Windows home on Windows and a POSIX home elsewhere', () => {
