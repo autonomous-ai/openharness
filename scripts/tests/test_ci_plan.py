@@ -2872,6 +2872,28 @@ class FullCheckoutTests(unittest.TestCase):
                 self.assertEqual((result.testsRun, len(result.failures), len(result.errors), len(result.skipped)),
                                  (1, 0, 0, 1))
 
+    def test_they_skip_in_every_sparse_checkout_of_the_jobs_that_run_scripts(self):
+        # #4903 added two files under cli/src to these checkouts: a test that named "cli/src" ran there and failed 372
+        # times. Each test must name a path none of these checkouts holds.
+        jobs = planner.ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())
+        module = sys.modules[__name__]
+        for job in ("plan", "process-checks", "required"):
+            block = re.search(r"(?m)^ +sparse-checkout: \|\n((?: {12}\S+\n)+)", jobs[job])
+            self.assertIsNotNone(block, job)
+            with tempfile.TemporaryDirectory() as sparse:
+                for pattern in block.group(1).split():
+                    path = pattern.strip("/")
+                    if (REPOSITORY / path).exists():
+                        (Path(sparse) / path).parent.mkdir(parents=True, exist_ok=True)
+                        (Path(sparse) / path).symlink_to(REPOSITORY / path)
+                with mock.patch.object(module, "REPOSITORY", Path(sparse), create=True), \
+                        mock.patch.dict(os.environ, {"CROSS_READ_SCAN_REQUIRED": ""}):
+                    for name in self.NAMES:
+                        with self.subTest(job=job, name=name):
+                            result = unittest.TestResult()
+                            unittest.defaultTestLoader.loadTestsFromName(name, module).run(result)
+                            self.assertEqual(len(result.skipped), 1, result.failures[:1])
+
 
 class ReusedGateTests(unittest.TestCase):
     def setUp(self):
