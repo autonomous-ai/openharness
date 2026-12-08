@@ -8,7 +8,7 @@ import { rowFault } from './lib/flow-rows.js'
 import { agentOf, caseId, LEAD_LINE, leadNeedOf, leadOf, loadScenarios, partsOf, runId, splitIdOf, WORKER_LINE, workerOf, type FollowUpKind, type Scenario } from './lib/scenarios.js'
 import { readRings, stage, unstage } from './lib/stage.js'
 import {
-  applyPatch, BANNED_WORDS, HOLDOUT_FLOWS, holdoutIds, type HoldoutSet, offMac, secretFaults, staging, strayAddresses, strayHosts, TEAM_DOMAINS,
+  ALL_HOLDOUT_IDS, applyPatch, BANNED_WORDS, HOLDOUT_FLOWS, holdoutIds, type HoldoutSet, offMac, secretFaults, staging, strayAddresses, strayHosts, TEAM_DOMAINS,
   tellsIn, unstageAll,
 } from './testing/holdout.js'
 
@@ -353,9 +353,10 @@ function filesUnder(dir: string): string[] {
 describe('the committed scenarios', () => {
   const stateOf = (flow: string): Record<string, string[]> =>
     JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), flow, '_state.json'), 'utf8'))
-  // A holdout is its Claude flow's test split, never the kit's list: what the flow runs is what must read as real.
+  // A holdout is its Claude flow's test split, never the kit's list alone: what the flow runs is what must read as real.
+  // A scenario on the kit's list reads as real too, from its first commit, before its set's flow is made.
   const holdoutCases = Object.fromEntries(HOLDOUT_FLOWS.map(({ set, claude }) => [set, stateOf(claude).test_ids])) as Record<HoldoutSet, string[]>
-  const isHoldout = (s: Scenario): boolean => Object.values(holdoutCases).some((cases) => cases.includes(caseId(s.id, 'claude')))
+  const isHoldout = (s: Scenario): boolean => ALL_HOLDOUT_IDS.includes(s.id) || Object.values(holdoutCases).some((cases) => cases.includes(caseId(s.id, 'claude')))
   function holdout(set: HoldoutSet): Scenario[] {
     expect(holdoutCases[set]).toHaveLength(holdoutIds(set).length)
     const scenarios = loadScenarios().filter((s) => holdoutCases[set].includes(caseId(s.id, 'claude')))
