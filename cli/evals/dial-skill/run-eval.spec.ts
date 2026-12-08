@@ -570,6 +570,18 @@ ${agent('claude-opus-5-5')}`)
     expect(existsSync(join(flow, 'v1'))).toBe(false)
   })
 
+  it('refuses a --skill-file past 64 KiB, unread, and makes no folder', () => {
+    const file = join(tmp, 'SKILL.md')
+    writeFileSync(file, givenText(JSON.stringify(GIVEN)) + 'x'.repeat(64 * 1024))
+
+    const out = runEval(['--variant', 'v1', '--agents', 'oracle,null', '--cases', 'board-unplugged', '--skill-file', file, '--approve-harness'])
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain('--skill-file: not read: over 65536 bytes')
+    expect(callsMade()).toEqual([])
+    expect(existsSync(join(flow, 'v1'))).toBe(false)
+  })
+
   it('refuses a --skill-file that is a link, and makes no folder', () => {
     writeFileSync(join(tmp, 'given.md'), givenText(JSON.stringify(GIVEN)))
     symlinkSync(join(tmp, 'given.md'), join(tmp, 'SKILL.md'))
