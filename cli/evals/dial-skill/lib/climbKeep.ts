@@ -81,8 +81,9 @@ export function keepOf(
     ]
     const why = fails.find(([fail]) => fail)?.[1] ?? null
     if (why === null) return { variant, lo90, kept: true, by: 'val gain', why }
-    // No val pairs is no score read: a mean of none is no mean at or above the best's.
-    const levelOnVal = diffs.length > 0 && diffs.reduce((a, b) => a + b, 0) / diffs.length >= 0
+    // No val pairs is no score read: a mean of none is no mean at or above the best's. A case mean of 3 reps is no
+    // exact double, so an exact tie can sum to -5.6e-17: the tolerance reads it as the tie it is.
+    const levelOnVal = diffs.length > 0 && diffs.reduce((a, b) => a + b, 0) / diffs.length >= -1e-9
     const fewer = unpaired === 0 && levelOnVal && !noisier && !harmier && fewerHarms(gate, harmRates)
     return fewer ? { variant, lo90, kept: true, by: 'fewer harms', why: null } : { variant, lo90, kept: false, by: null, why }
   })
