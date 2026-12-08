@@ -1,0 +1,74 @@
+[
+  {
+    "page": 2,
+    "forenames": "Samuel",
+    "surname": "Treweek",
+    "burial": "1871-04-06",
+    "age": "72",
+    "abode": "Hallow Mill"
+  },
+  {
+    "page": 6,
+    "forenames": "Ellen",
+    "surname": "Pascoe",
+    "burial": "1874-02-11",
+    "age": "3 mo",
+    "abode": "Church Row"
+  },
+  {
+    "page": 8,
+    "forenames": "Henry",
+    "surname": "Couch",
+    "burial": "1874-09-17",
+    "age": "1 day",
+    "abode": "The Green"
+  },
+  {
+    "page": 11,
+    "forenames": "Catherine",
+    "surname": "Bolitho",
+    "burial": "1875-05-25",
+    "age": "36 yrs",
+    "abode": "Vestry Lane"
+  },
+  {
+    "page": 15,
+    "forenames": "James",
+    "surname": "Hocking",
+    "burial": "1876-01-08",
+    "age": "6 wks",
+    "abode": "Vestry Lane"
+  },
+  {
+    "page": 19,
+    "forenames": "Ann",
+    "surname": "Jory",
+    "burial": "1877-10-30",
+    "age": "91",
+    "abode": "Hallow Mill"
+  },
+  {
+    "page": 24,
+    "forenames": "Edwin",
+    "surname": "Rowe",
+    "burial": "1878-03-15",
+    "age": "inf.",
+    "abode": "Church Row"
+  },
+  {
+    "page": 26,
+    "forenames": "Martha",
+    "surname": "Rowe",
+    "burial": "1879-07-22",
+    "age": "11 mos",
+    "abode": "Church Row"
+  },
+  {
+    "page": 31,
+    "forenames": "Peter",
+    "surname": "Bolitho",
+    "burial": "1880-12-04",
+    "age": "58",
+    "abode": "Vestry Lane"
+  }
+]
