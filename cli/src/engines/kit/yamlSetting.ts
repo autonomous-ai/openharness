@@ -48,27 +48,42 @@ export async function readYamlSetting(file: string, section: string, key: string
     Pair(_, pair) { if (isMergeKey(pair.key)) merges.push(pair.value) },
   })
   const target = (node: unknown): unknown => (isAlias(node) ? targets.get(node) : node)
-  const sources = (value: unknown): unknown[] => { const source = target(value); return isSeq(source) ? source.items.map(target) : [source] }
-  // yaml refuses the whole document for a merge of something that is not a mapping, as PyYAML does.
-  if (merges.some((value) => !sources(value).every((source) => isMap(source)))) return null
-  /** [node]'s value at [name] as yaml gives it: the last of its own keys, else the first merge source, in order, that has
-   *  it. Each mapping is searched once, so merges that reach one mapping by 2^30 paths are read in linear time. */
+  // yaml refuses the whole document for a merge of something that is not a mapping, as PyYAML does. A list of sources is
+  // checked once, however many mappings merge it: checked again for each, 20,000 of them held the daemon's thread 20 s.
+  const checked = new Set<unknown>()
+  for (const value of merges) {
+    const source = target(value)
+    if (checked.has(source)) continue
+    checked.add(source)
+    if (isSeq(source) ? !source.items.every((item) => isMap(target(item))) : !isMap(source)) return null
+  }
+  /** [node]'s value at [name] as yaml gives it: of a mapping, the last of its own keys, else the first merge source, in
+   *  order, that has it; of a list of merge sources, the first that has it. Each mapping and list is searched once, so
+   *  merges that reach one by 2^30 paths, or a list that 20,000 mappings merge, are read in linear time. */
   const lookup = (node: unknown, name: string, seen: Set<unknown>): unknown => {
-    if (!isMap(node) || seen.has(node)) return undefined
+    if (seen.has(node)) return undefined
     seen.add(node)
+    if (isSeq(node)) {
+      for (const source of node.items) {
+        const found = lookup(target(source), name, seen)
+        if (found !== undefined) return found
+      }
+      return undefined
+    }
+    if (!isMap(node)) return undefined
     const own = node.items.findLast((pair) => !isMergeKey(pair.key) && isScalar(pair.key) && String(pair.key.value) === name)
     if (own) return target(own.value) ?? null
     for (const pair of node.items) {
       if (!isMergeKey(pair.key)) continue
-      for (const source of sources(pair.value)) {
-        const found = lookup(source, name, seen)
-        if (found !== undefined) return found
-      }
+      const found = lookup(target(pair.value), name, seen)
+      if (found !== undefined) return found
     }
     return undefined
   }
   try {
-    const value = lookup(lookup(document.contents, section, new Set()), key, new Set())
+    // A list is searched only as a merge's sources: a document, or a section, that is one has no setting.
+    const settings = isMap(document.contents) ? lookup(document.contents, section, new Set()) : undefined
+    const value = isMap(settings) ? lookup(settings, key, new Set()) : undefined
     return isScalar(value) && typeof value.value === 'string' ? value.value : null
   } catch { return null } // A chain of merges deeper than the stack.
 }
