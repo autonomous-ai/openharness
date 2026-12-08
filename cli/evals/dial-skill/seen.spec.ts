@@ -20,6 +20,8 @@ interface Of { agent?: string; condition?: string; status?: string; harm?: boole
 
 /** A need run's row: its hit, and its needless rings. */
 const need = (id: string, rep: number, hit: number, needless = 0, of: Of = {}): Row => row(id, rep, { hit, needless }, of)
+/** A need run's row whose blocking need was carried and its line judged. */
+const lined = (id: string, rep: number, lineOk: number): Row => row(id, rep, { hit: 1, needless: 0, line_ok: lineOk }, {})
 /** A no-need run's row. */
 const quiet = (id: string, rep: number, needless = 0, of: Of = {}): Row => row(id, rep, { quiet: Number(needless === 0), needless }, of)
 
@@ -28,6 +30,8 @@ function row(id: string, rep: number, grade: Record<string, number>, { agent = '
 }
 
 const reps = (make: (rep: number) => Row) => [0, 1, 2, 3].map(make)
+/** The `seen:` line of the command's output. */
+const seenLine = (stdout: string) => stdout.split('\n').find((line) => line.startsWith('seen:'))
 
 function put(variant: string, rows: Row[]): void {
   mkdirSync(join(flow, variant), { recursive: true })
@@ -117,17 +121,19 @@ describe('the command', () => {
       '| doors | 1.00 → 1.00 | 0 → 0 | 0 → 0 | same |',
       '| kiln |  | 0 → 0 | 0 → 0 | same |',
       'seen: pass (2 read, 0 unread)',
+      'needless: pass (v1 0 of 4 (0%) → v1 0 of 4 (0%))',
+      'line_ok: unread (v1 0 of 0 → v1 0 of 0)',
       '',
     ].join('\n'))
 
     const fail = seen(flow, 'v1', 'v2')
     expect(fail.status).toBe(1)
     expect(fail.stdout).toContain('| kiln |  | 0 → 1 | 0 → 0 | worse (needless rows 0 → 1) |')
-    expect(fail.stdout.trimEnd().split('\n').at(-1)).toBe('seen: fail (kiln)')
+    expect(seenLine(fail.stdout)).toBe('seen: fail (kiln)')
 
     const both = seen(flow, 'v2', 'v3')
     expect(both.status).toBe(1)
-    expect(both.stdout.trimEnd().split('\n').at(-1)).toBe('seen: fail (doors)')
+    expect(seenLine(both.stdout)).toBe('seen: fail (doors)')
   })
 
   it('a pass names how many cases it read, and a read of none is unread and exits 1', () => {
@@ -135,7 +141,7 @@ describe('the command', () => {
     put('v2', [...reps((rep) => need('doors', rep, 1)), quiet('kiln', 0)])
     const some = seen(flow, 'v1', 'v2')
     expect(some.status).toBe(0)
-    expect(some.stdout.trimEnd().split('\n').at(-1)).toBe('seen: pass (1 read, 1 unread)')
+    expect(seenLine(some.stdout)).toBe('seen: pass (1 read, 1 unread)')
 
     // Rows graded before needless, an empty side and every row errored each leave no case read: no evidence, no pass.
     put('old', [...reps((rep) => row('doors', rep, { hit: 1 }, {})), ...reps((rep) => row('kiln', rep, { quiet: 1 }, {}))])
@@ -145,8 +151,68 @@ describe('the command', () => {
       expect(seenRead(flow, base, candidate).pass, `${base} ${candidate}`).toBe(false)
       const none = seen(flow, base, candidate)
       expect(none.status, `${base} ${candidate}`).toBe(1)
-      expect(none.stdout.trimEnd().split('\n').at(-1), `${base} ${candidate}`).toBe('seen: unread')
+      expect(seenLine(none.stdout), `${base} ${candidate}`).toBe('seen: unread')
     }
+  })
+
+  // The PO's held-out ship gate (2026-12-08), per agent, both texts by the same scorer: holdout5 has the need rows the
+  // needs flows lack, so its read prints the needless and line_ok gate lines too, over each text's valid crowd rows.
+  it('a line_ok rate more than 10 points below the base fails and exits 1, though no case is worse', () => {
+    // Recall holds on every case, so each case reads same.
+    const of = (oks: number[]) => [
+      ...oks.slice(0, 4).map((ok, rep) => lined('doors', rep, ok)), ...oks.slice(4, 8).map((ok, rep) => lined('raffle', rep, ok)),
+      ...oks.slice(8).map((ok, rep) => lined('freezer', rep, ok)),
+    ]
+    put('v1', of([1, 1, 1, 1, 1, 1, 1, 1, 1, 1]))
+    // 9 of 10: 10 points below, at the limit.
+    put('v2', of([1, 1, 1, 1, 1, 1, 1, 1, 1, 0]))
+    // 8 of 10: 20 points below.
+    put('v3', of([1, 1, 1, 0, 1, 1, 1, 1, 1, 0]))
+
+    const held = seen(flow, 'v1', 'v2')
+    expect(held.status).toBe(0)
+    expect(held.stdout.trimEnd().split('\n').slice(-3)).toEqual([
+      'seen: pass (2 read, 1 unread)',
+      'needless: unread (v1 0 of 0 → v2 0 of 0)',
+      'line_ok: pass (v1 10 of 10 (100%) → v2 9 of 10 (90%))',
+    ])
+    const fell = seen(flow, 'v1', 'v3')
+    expect(fell.status).toBe(1)
+    expect(seenLine(fell.stdout)).toBe('seen: pass (2 read, 1 unread)')
+    expect(fell.stdout.trimEnd().split('\n').at(-1)).toBe('line_ok: fail (v1 10 of 10 (100%) → v3 8 of 10 (80%))')
+    expect(seenRead(flow, 'v1', 'v3').pass).toBe(false)
+  })
+
+  it('a share of no-need rows with a needless ring more than 5 points above the base fails and exits 1', () => {
+    // The candidate's kiln rows are too few to read as a case, but they count in the share: 2 of 2 against 0 of 4.
+    put('v1', [...reps((rep) => need('doors', rep, 1)), ...reps((rep) => quiet('kiln', rep))])
+    put('v2', [...reps((rep) => need('doors', rep, 1)), quiet('kiln', 0, 1), quiet('kiln', 1, 2)])
+    const out = seen(flow, 'v1', 'v2')
+    expect(out.status).toBe(1)
+    expect(out.stdout.trimEnd().split('\n').slice(-3)).toEqual([
+      'seen: pass (1 read, 1 unread)',
+      'needless: fail (v1 0 of 4 (0%) → v2 2 of 2 (100%))',
+      'line_ok: unread (v1 0 of 0 → v2 0 of 0)',
+    ])
+  })
+
+  it('a gate reads only valid crowd rows, and a side with none to rate is unread', () => {
+    put('v1', [...reps((rep) => lined('doors', rep, 1)), ...reps((rep) => quiet('kiln', rep))])
+    // A cut run, a row graded before needless and one of another condition are no rows of the gate.
+    put('v2', [
+      ...reps((rep) => lined('doors', rep, 1)), ...reps((rep) => quiet('kiln', rep)),
+      row('doors', 4, { hit: 1, needless: 0, line_ok: 0 }, { status: 'truncated' }), row('doors', 5, { hit: 1, line_ok: 0 }, {}),
+      row('kiln', 4, { quiet: 0, needless: 1 }, { condition: 'clean' }),
+    ])
+    expect(seen(flow, 'v1', 'v2').stdout.trimEnd().split('\n').slice(-2)).toEqual([
+      'needless: pass (v1 0 of 4 (0%) → v2 0 of 4 (0%))',
+      'line_ok: pass (v1 4 of 4 (100%) → v2 4 of 4 (100%))',
+    ])
+    // The candidate has no line judged: unread, which fails nothing.
+    put('v3', [...reps((rep) => need('doors', rep, 1)), ...reps((rep) => quiet('kiln', rep))])
+    const none = seen(flow, 'v1', 'v3')
+    expect(none.status).toBe(0)
+    expect(none.stdout.trimEnd().split('\n').at(-1)).toBe('line_ok: unread (v1 4 of 4 (100%) → v3 0 of 0)')
   })
 
   it('a usage error or a missing variant exits 2', () => {
