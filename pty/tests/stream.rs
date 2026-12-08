@@ -3,7 +3,7 @@ mod common;
 use common::Connection;
 use common::{Conn, WAIT, call, connect, dial, hello, script, start};
 use harness_pty::protocol::{Kind, read_frame, write_frame};
-use std::io::{BufReader, Write};
+use std::io::{BufReader, Cursor, Read, Write};
 use std::time::{Duration, Instant};
 
 fn stream(disc: &serde_json::Value) -> Conn {
@@ -59,7 +59,7 @@ fn subscribe(s: &mut Conn, pane: &str) {
 
 /// Reads frames until `until` returns true for the text gathered so far, the stream ends, or a
 /// read times out. Returns (frames, text).
-fn read_until(s: &mut Conn, until: impl Fn(&str) -> bool) -> (Vec<(Kind, Vec<u8>)>, String) {
+fn read_until(s: &mut impl Read, until: impl Fn(&str) -> bool) -> (Vec<(Kind, Vec<u8>)>, String) {
     let mut frames = Vec::new();
     let mut text = String::new();
     let end = Instant::now() + WAIT;
@@ -91,13 +91,24 @@ fn json(payload: &[u8]) -> serde_json::Value {
 }
 
 /// The next frame that is not output.
-fn next_reply(s: &mut Conn) -> (Kind, serde_json::Value) {
+fn next_reply(s: &mut impl Read) -> (Kind, serde_json::Value) {
     loop {
         let (kind, payload) = read_frame(s).unwrap().expect("stream ended");
         if kind != Kind::Output {
             return (kind, json(&payload));
         }
     }
+}
+
+/// The ack for `kind` and the output text read until `until` holds for it.
+fn ack_and_output(
+    s: &mut impl Read,
+    kind: Kind,
+    until: impl Fn(&str) -> bool,
+) -> (serde_json::Value, String) {
+    let (_, v) = next_reply(s);
+    let (_, text) = read_until(s, until);
+    (v, text)
 }
 
 fn snapshot(s: &mut Conn, id: u64) -> serde_json::Value {
@@ -123,6 +134,21 @@ fn wait_capture(w: &mut Conn, r: &mut BufReader<Conn>, pane: &str, needle: &str)
         assert!(Instant::now() < end, "no {needle}: {v}");
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+#[test]
+fn output_that_comes_before_its_ack_is_kept() {
+    let mut bytes = Vec::new();
+    let mut output = 7u64.to_be_bytes().to_vec();
+    output.extend_from_slice(b"pasted-xyz\r\n");
+    write_frame(&mut bytes, Kind::Output, &output).unwrap();
+    let ack = serde_json::json!({"for": Kind::Paste as u8, "ok": true});
+    write_frame(&mut bytes, Kind::Ack, ack.to_string().as_bytes()).unwrap();
+    let (v, text) = ack_and_output(&mut Cursor::new(bytes), Kind::Paste, |t| {
+        t.contains("pasted-xyz")
+    });
+    assert_eq!(v, ack);
+    assert!(text.contains("pasted-xyz"), "{text:?}");
 }
 
 #[test]
