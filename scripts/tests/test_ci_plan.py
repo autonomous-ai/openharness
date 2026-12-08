@@ -954,7 +954,9 @@ class SelectionTests(unittest.TestCase):
     def test_the_dial_card_e2e_files_and_what_decides_them_are_in_the_checkout(self):
         full_checkout(self, "cli/e2e", "cli/src/cable", "cli/src/services", "cli/src/lib", "cli/src/devices")
         for path in (*planner.LINUX_E2E_DIAL_CARD_FILES, *planner.LINUX_E2E_DIAL_CARD_PATHS,
-                     *planner.LINUX_E2E_DIAL_NEEDS_FILES, *planner.LINUX_E2E_DIAL_NEEDS_PATHS):
+                     *planner.LINUX_E2E_DIAL_NEEDS_FILES, *planner.LINUX_E2E_DIAL_NEEDS_PATHS,
+                     *planner.LINUX_E2E_DIAL_USAGE_FILES, *planner.LINUX_E2E_DIAL_USAGE_PATHS,
+                     *planner.LINUX_E2E_DIAL_STOP_LOOK_FILES, *planner.LINUX_E2E_DIAL_STOP_LOOK_PATHS):
             with self.subTest(path=path):
                 self.assertTrue((REPOSITORY / path).is_file())
 
@@ -1634,12 +1636,16 @@ class GitPlanTests(unittest.TestCase):
         notices, needs, devices = "cli/src/cable/notices.ts", "cli/src/cable/needs.ts", "cli/src/services/devices.ts"
         limits, kept, voice = "cli/src/lib/dialNotice.ts", "cli/src/cable/noticeFile.ts", "cli/src/cable/noticeReply.ts"
         command, sends, rules = "cli/src/devices/notice.ts", "cli/src/cable/replySends.ts", "cli/src/cable/noticeRules.ts"
+        mode, listener = "cli/src/cable/notifyMode.ts", "cli/src/services/devicesListener.ts"
+        counts, counts_file = "cli/src/cable/dialUsage.ts", "cli/src/cable/dialUsageFile.ts"
         # A cable file no group covers.
         other = "cli/src/cable/dialText.ts"
         adapter = "cli/src/cable/hosts/orca.ts"
         notify, rows, usage = "cli/e2e/deviceNotify.e2e.ts", "cli/e2e/dialNeeds.e2e.ts", "cli/e2e/dialUsage.e2e.ts"
-        for path in (planner.LINUX_E2E_CANARY, notify, rows, usage, *planner.LINUX_E2E_ORCA_FILES, *APP_EVAL_FILES,
-                     notices, needs, devices, limits, kept, voice, command, sends, rules, other, adapter):
+        stop_look = "cli/e2e/deviceStopLook.e2e.ts"
+        for path in (planner.LINUX_E2E_CANARY, notify, rows, usage, stop_look, *planner.LINUX_E2E_ORCA_FILES,
+                     *APP_EVAL_FILES, notices, needs, devices, limits, kept, voice, command, sends, rules, mode, listener,
+                     counts, counts_file, other, adapter):
             self.write(path)
         self.hints({})
         self.base = self.commit()
@@ -1650,13 +1656,17 @@ class GitPlanTests(unittest.TestCase):
         # --done and waiting cards are what notices.ts keeps. The devices process runs the dial app eval's files too:
         # the app eval's test has it. The line and its limits, the command's output and the cards kept through a restart
         # are in all three; the words Voice and Clarify send the agent, the send that answers that card alone and whether
-        # Clarify is on, in dialNeeds alone.
+        # Clarify is on, in dialNeeds alone. The notify mode and the listener's `notify` command are in all three; the
+        # day's counts in dialUsage alone; the devices process decides the second look when a turn stops too. The
+        # listener serves the dial app eval's windows too: the app eval's test has it.
         cases = [(changed, deleted, files)
                  for path, files in ((notices, cli(notify, rows, usage)), (needs, cli(rows)),
-                                     (devices, cli(notify, rows, usage, *APP_EVAL_FILES)),
+                                     (devices, cli(notify, rows, usage, stop_look, *APP_EVAL_FILES)),
                                      (limits, cli(notify, rows, usage)), (kept, cli(notify, rows, usage)),
                                      (command, cli(notify, rows, usage)), (voice, cli(rows)), (sends, cli(rows)),
-                                     (rules, cli(rows)))
+                                     (rules, cli(rows)), (mode, cli(notify, rows, usage)),
+                                     (listener, cli(notify, rows, usage, *APP_EVAL_FILES)), (counts, cli(usage)),
+                                     (counts_file, cli(usage)))
                  for changed, deleted in (((path,), ()), ((), (path,)))]
         # Beside the PR's own files; deviceNotify, an Orca file too, once.
         cases += [((needs, "cli/e2e/a.e2e.ts"), (), cli(rows, "cli/e2e/a.e2e.ts")),
@@ -1681,7 +1691,7 @@ class GitPlanTests(unittest.TestCase):
         self.assertEqual(plan["e2e"]["linux_files"], [])
         # A head without one of them fails the plan, naming it: a PR that renames or deletes one updates the list.
         for changed, missing in ((devices, notify), (devices, rows), (devices, usage), (needs, rows), (limits, usage),
-                                 (voice, rows), (sends, rows)):
+                                 (voice, rows), (sends, rows), (counts, usage), (devices, stop_look)):
             with self.subTest(changed=changed, missing=missing):
                 self.git("checkout", "-q", "--detach", self.base)
                 self.write(changed, "changed")
@@ -1697,8 +1707,8 @@ class GitPlanTests(unittest.TestCase):
         # What the editors' files cover outside the hosts' folder: the devices process and the `vscode` stream its
         # listener serves the windows, the extension and its setup, Cursor's engine and discovery, and the harness's
         # editor windows and outside agents. The hook runs hookWait's file too: hookWait's test has it; the devices
-        # process runs the dial's cards' files too: their test has it.
-        editors = ("cli/src/services/devicesListener.ts", "cli/src/devices/listenerPath.ts",
+        # process and its listener run the dial's cards' files too: their test has them.
+        editors = ("cli/src/devices/listenerPath.ts",
                    "plugins/harness-device-vscode/src/extension.ts",
                    "cli/src/devices/vscodeExtension.ts", "cli/src/cable/vscodeExtensionSetup.ts",
                    "cli/src/engines/cursor/adapter.ts", "cli/src/core/engines/cursorDiscovery.ts")
