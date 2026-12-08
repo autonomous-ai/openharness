@@ -152,10 +152,11 @@ static bool names(const pod_model_t *m, int tab, const char *id)
 
 // A Harness agent (host "harness", or not said) that no tab names while the swarms frame left some tab's ids out: the
 // daemon trims a frame too large for the device by dropping ids (cableSession.ts swarmsMessage), so the agent may be a
-// member of a tab the Pro cannot see into. Only with the window open on a tab the Pro lists.
+// member of a tab the Pro cannot see into. Only with a window open; list_of opens it in the front tab only while the Pro
+// lists that tab, but a room already holding it keeps it when the window moves to a hidden one (follow_tab stays put).
 static bool unplaced(const pod_model_t *m, const pod_agent_t *a)
 {
-    if (!m->has_window || m->selected >= m->tab_count) return false;
+    if (!m->has_window) return false;
     if (a->host[0] && strcmp(a->host, POD_APP_HARNESS)) return false;
     bool trimmed = false;
     for (int t = 0; t < m->tab_count; t++) {
@@ -177,7 +178,7 @@ static int list_of(const pod_model_t *m, const char *id)
     const int cnt = pod_app_agents(m, m->app_shown, l, POD_AGENTS_MAX);
     for (int i = 0; i < cnt; i++) if (!strcmp(l[i]->id, id)) return POD_TAB_APP;
     const pod_agent_t *a = pod_model_find(m, id);
-    if (a && unplaced(m, a)) return m->selected;
+    if (a && m->selected < m->tab_count && unplaced(m, a)) return m->selected;
     return POD_TAB_RECENT;
 }
 static void set_tab(pod_frame_t *f, const pod_model_t *m, int tab)
