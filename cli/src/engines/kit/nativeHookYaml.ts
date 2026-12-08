@@ -1,15 +1,12 @@
 /** A managed YAML hook block and exact-command approvals, applied from eager engine declarations. */
-import { isMap, isScalar, isSeq, Lexer, parseDocument, visit, type Document } from 'yaml'
+import { isAlias, isMap, isPair, isScalar, isSeq, parseDocument, visit, type Document } from 'yaml'
 import { join } from 'node:path'
 import { errorKind, fileTag } from '../../lib/log.js'
 import { HookPreparationHeld, inspectHookFile, type HookFilePublication, runHookPreparation, type HookPreparationAttempt, type HookPreparationOptions } from './nativeHookFiles.js'
 import { isManagedHookCommand } from './notifyHooks.js'
 import { nativeHookHomes, type NativeHookHomes } from './nativeHookHomes.js'
 import { failure, type HookFileRemoval } from './hookRemovalOutcome.js'
-
-/** The most YAML tokens a settings file may have. Hermes's own config of 134 KB, 2,438 lines, was over the 4,096 this was, so its
- *  hooks never installed and every Hermes agent stayed held (DESKTOP-0TFH0OJ, 2026-11-05). The 1 MiB file limit bounds the parse too. */
-const MAX_YAML_TOKENS = 256 * 1024
+import { isMergeKey, withinYamlTokens } from './yamlSetting.js'
 
 export interface NativeYamlHooks {
   home: string
@@ -28,6 +25,12 @@ export interface NativeYamlHooks {
 }
 
 type Passthrough = NonNullable<NativeYamlHooks['passthrough']>
+
+/** Holds a [text] of more YAML tokens than the limit: the bound on every parse of it, on install and on removal. Removal
+ *  had only the 1 MiB file limit, and a file of 1.4M tokens held the daemon's thread 7 s (#4896). */
+function boundTokens(text: string): void {
+  if (!withinYamlTokens(text)) throw new HookPreparationHeld('the YAML configuration exceeds its structure limit')
+}
 
 /** The keys that repeat an earlier key of their own mapping, at any depth: what yaml's `uniqueKeys: true` reports, by
  *  its own rule (equal scalar values, else the same node), in one pass. Its check compares each key with every key
@@ -50,12 +53,25 @@ function duplicateKeys(document: Document): number {
 /** `["A", "B"]`: names as one flow list. */
 const flowList = (names: readonly string[]): string => `[${names.map((name) => JSON.stringify(name)).join(', ')}]`
 
+/** [node] as parsed, but [skip], each node with its anchor and tag and an alias as the name it refers to: each node read
+ *  once. Followed, as converting the document to JavaScript follows them, aliases grow exponentially in a crafted file,
+ *  and yaml refuses a document that uses one anchor 100 times: a config sharing its settings among 120 models got no
+ *  hooks (#4896). */
+function shape(node: unknown, skip: unknown): unknown {
+  if (isAlias(node)) return { alias: node.source }
+  if (isScalar(node)) return [node.anchor, node.tag, node.value]
+  if (isMap(node) || isSeq(node)) {
+    return [node.anchor, node.tag, node.items.filter((item) => item !== skip)
+      .map((item) => (isPair(item) ? [shape(item.key, skip), shape(item.value, skip)] : shape(item, skip)))]
+  }
+  return node ?? null
+}
+
 /** The document without [spec]'s list, to prove an edit changed nothing else. */
 function apartFrom(document: Document, spec: Passthrough): string {
-  const value = document.toJS() as Record<string, unknown> | null
-  const section = value?.[spec.section]
-  if (section && typeof section === 'object' && !Array.isArray(section)) delete (section as Record<string, unknown>)[spec.key]
-  return JSON.stringify(value)
+  const section = document.get(spec.section, true)
+  const pair = isMap(section) ? section.items.find((item) => isScalar(item.key) && item.key.value === spec.key) : undefined
+  return JSON.stringify(shape(document.contents, pair))
 }
 
 /**
@@ -69,7 +85,8 @@ export function editPassthrough(text: string, spec: Passthrough, remove = false)
   if (document.errors.length || duplicateKeys(document) || !isMap(document.contents)) return null
   const sectionPair = document.contents.items.find((pair) => isScalar(pair.key) && pair.key.value === spec.section)
   const section = sectionPair?.value
-  if (!isMap(section) || section.flow || !section.items.length) return null
+  // A section or a list another key refers to would change with it, and the comparison below reads an alias by its name.
+  if (!isMap(section) || section.flow || section.anchor || !section.items.length) return null
   const eol = text.includes('\r\n') ? '\r\n' : '\n'
   const lineStart = (offset: number): number => text.lastIndexOf('\n', offset - 1) + 1
   const pair = section.items.find((item) => isScalar(item.key) && item.key.value === spec.key)
@@ -77,6 +94,9 @@ export function editPassthrough(text: string, spec: Passthrough, remove = false)
   let expected: string[]
   if (!pair) {
     if (remove) return text
+    // Hermes reads the keys a section merges as its own, and a key of its own over them: a list written here would hide
+    // a merged one.
+    if (section.items.some((item) => isMergeKey(item.key))) return null
     const first = section.items[0]!.key
     if (!isScalar(first) || !first.range) return null
     const start = lineStart(first.range[0])
@@ -86,6 +106,10 @@ export function editPassthrough(text: string, spec: Passthrough, remove = false)
     next = `${text.slice(0, start)}${indent}${spec.key}: ${flowList(expected)}${eol}${text.slice(start)}`
   } else {
     const value = pair.value
+    // A list, or a name in it, another key refers to: an edit moves or drops its anchor, and that key would then name an
+    // earlier anchor of the same name, which the comparison below cannot tell from the one it named.
+    const anchored = (node: unknown) => (isScalar(node) || isSeq(node)) && !!node.anchor
+    if (anchored(value) || (isSeq(value) && value.items.some(anchored))) return null
     const empty = value === null || (isScalar(value) && (value.value === null || value.value === ''))
     if (!empty && !isSeq(value)) return null
     const items = isSeq(value) ? value.items : []
@@ -360,6 +384,7 @@ export async function removeNativeYamlHooks(rule: NativeYamlHooks, homes: readon
         if (observed.content !== null) {
           const crlf = observed.content.includes('\r\n') && !/(?:^|[^\r])\n/.test(observed.content)
           const text = crlf ? observed.content.replace(/\r\n/g, '\n') : observed.content
+          boundTokens(text)
           const original = parseDocument(text, { strict: true, uniqueKeys: false, prettyErrors: false })
           if (original.errors.length || (original.contents !== null && !isMap(original.contents))) {
             throw new HookPreparationHeld('the YAML configuration is not a complete mapping')
@@ -437,10 +462,7 @@ async function installIn(rule: NativeYamlHooks, cmd: string, home: string, optio
     // The token count bounds the work below; a clock would not. The parses run without a pause, so a deadline checked
     // between them never cut one short: it only failed a healthy install after the parse it meant to bound, on a
     // loaded machine (#4889).
-    let tokens = 0
-    for (const _token of new Lexer().lex(config)) {
-      if (++tokens > MAX_YAML_TOKENS) throw new HookPreparationHeld('the YAML configuration exceeds its structure limit')
-    }
+    boundTokens(config)
     // Parse before examining markers: marker-like text inside a quoted scalar
     // is somebody else's configuration. Duplicate managed mappings from older
     // installs are removable, but every remaining key must be unique.

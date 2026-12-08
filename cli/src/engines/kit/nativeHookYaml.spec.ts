@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Lexer, parseDocument } from 'yaml'
+import { Alias, Lexer, parseDocument } from 'yaml'
 import { HERMES_HOOK_SETTINGS } from '../hermes/contract.js'
 import { hashOf } from '../../lib/log.js'
 import { editPassthrough, hooksKeyLines, installNativeYamlHooks, removeNativeYamlHooks } from './nativeHookYaml.js'
@@ -109,6 +109,22 @@ describe('a large settings file', () => {
     expect(readFileSync(join(home, 'config.yaml'), 'utf8')).toBe(huge)
   })
 
+  // Removal had only the 1 MiB file limit: a file of 1.4M tokens held the daemon's thread 7 s, and with a clock that
+  // let it finish, it was edited (#4896).
+  it('refuses removal from one past the limit, and leaves it and the approvals as they are', async () => {
+    testClock()
+    expect(await installNativeYamlHooks(rule(), command, home)).toBe(true)
+    const installed = readFileSync(join(home, 'config.yaml'), 'utf8')
+    const room = 1024 * 1024 - Buffer.byteLength(installed) - 32
+    const text = `big: [${Array(Math.floor(room / 3)).fill('1').join(', ')}]\n${installed}`
+    writeFileSync(join(home, 'config.yaml'), text)
+    const approvals = readFileSync(join(home, HERMES_HOOK_SETTINGS.allowlist), 'utf8')
+    expect(await removeNativeYamlHooks(rule(), [home])).toEqual([{ file: join(home, 'config.yaml'), removed: 0,
+      failed: 'the YAML configuration exceeds its structure limit', failedKind: 'the YAML configuration exceeds its structure limit' }])
+    expect(readFileSync(join(home, 'config.yaml'), 'utf8')).toBe(text)
+    expect(readFileSync(join(home, HERMES_HOOK_SETTINGS.allowlist), 'utf8')).toBe(approvals)
+  })
+
   // The lines of its `hooks` keys were counted again for each key: from the top of the file (a capped file of
   // `hooks:` keys held the daemon's thread 20 s), then from the start of the key's own line (a flow mapping of them on
   // one line read that line once per key) (#4889).
@@ -127,6 +143,52 @@ describe('a large settings file', () => {
     } finally { indexOf.mockRestore() }
     expect([...found]).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
     expect(read).toBeLessThanOrEqual(text.length)
+  })
+})
+
+// yaml refuses to expand a document that uses one anchor 100 times, and the edit of the pane names expanded the whole
+// file to prove it changed nothing else: a config sharing its provider settings among 120 models got no hooks, and
+// kept them on uninstall (#4896).
+describe('one anchor used many times', () => {
+  const rule = () => ({ ...HERMES_HOOK_SETTINGS, home })
+  const command = (at: string) => `node /fixture/notify.mjs --port 4242 --data-dir /fixture/data --hermes-home ${at} --engine hermes`
+  const shared = 'x-defaults: &defaults\n  timeout: 30\n  retries: 2\nmodels:\n'
+    + Array.from({ length: 120 }, (_, at) => `  m${at}:\n    <<: *defaults\n    name: m${at}\n`).join('')
+    + 'terminal:\n  backend: local\n  client_env_passthrough: []\n'
+  beforeEach(() => { vi.spyOn(console, 'log').mockImplementation(() => {}); vi.spyOn(console, 'error').mockImplementation(() => {}) })
+
+  it('takes the hooks and the pane names, and uninstall gives the file back as it was', async () => {
+    writeFileSync(join(home, 'config.yaml'), shared)
+    expect(await installNativeYamlHooks(rule(), command, home)).toBe(true)
+    const installed = readFileSync(join(home, 'config.yaml'), 'utf8')
+    expect(installed).toContain(`--hermes-home ${home}`)
+    expect(installed).toContain('client_env_passthrough: ["HARNESS_PANE", "TMUX_PANE"]')
+    expect((await removeNativeYamlHooks(rule(), [home])).filter((outcome) => outcome.failed)).toEqual([])
+    expect(readFileSync(join(home, 'config.yaml'), 'utf8')).toBe(shared)
+  })
+
+  // 10^depth leaves, expanded. Read without following an alias, the edit is linear in the file.
+  it.each([9, 30])('edits a billion-laughs config of depth %i without following one alias', (depth) => {
+    const levels = ['a0: &a0 [lol, lol, lol, lol, lol, lol, lol, lol, lol, lol]']
+    for (let level = 1; level < depth; level++) levels.push(`a${level}: &a${level} [${Array(10).fill(`*a${level - 1}`).join(', ')}]`)
+    const resolve = vi.spyOn(Alias.prototype, 'resolve')
+    expect(editPassthrough(`${levels.join('\n')}\nterminal:\n  client_env_passthrough: []\n`, HERMES_HOOK_SETTINGS.passthrough))
+      .toContain('client_env_passthrough: ["HARNESS_PANE", "TMUX_PANE"]')
+    expect(resolve).not.toHaveBeenCalled()
+  })
+
+  // An edit there would change the key that refers to it too.
+  it('leaves a list, or a section, that another key refers to unedited', () => {
+    expect(editPassthrough('terminal:\n  client_env_passthrough: &names []\nother: *names\n', HERMES_HOOK_SETTINGS.passthrough)).toBeNull()
+    expect(editPassthrough('terminal: &terminal\n  client_env_passthrough: []\nother:\n  <<: *terminal\n', HERMES_HOOK_SETTINGS.passthrough)).toBeNull()
+  })
+
+  // The comparison reads an alias by its name: a name of the list taken out, or a flow list written again without its
+  // anchor, left the key that referred to it naming an earlier anchor of the same name, and the edit was taken.
+  it('leaves a list one of whose names another key refers to unedited', () => {
+    const spec = HERMES_HOOK_SETTINGS.passthrough
+    expect(editPassthrough('x: &h OTHER\nterminal:\n  client_env_passthrough:\n    - &h HARNESS_PANE\n    - GEM_HOME\ny: *h\n', spec, true)).toBeNull()
+    expect(editPassthrough('x: &h OTHER\nterminal:\n  client_env_passthrough: [&h GEM_HOME]\ny: *h\n', spec)).toBeNull()
   })
 })
 
@@ -250,6 +312,15 @@ describe('the pane names in Hermes\' terminal.client_env_passthrough', () => {
       .toBe(`model: x\nterminal:\n  client_env_passthrough: ${ours}\n  backend: local\n`)
   })
 
+  // Hermes reads the keys a section merges as its own, and a key of its own over them: one written in front of a merge
+  // hid the person's merged list from Hermes.
+  it('adds no list to a section that merges another, whose list it would hide', () => {
+    const merged = 'base: &base\n  client_env_passthrough: [GEM_HOME]\nterminal:\n  <<: *base\n  backend: local\n'
+    expect(editPassthrough(merged, spec)).toBeNull()
+    // A YAML 1.1 document reads `<<` as a merge already.
+    expect(editPassthrough(`%YAML 1.1\n---\n${merged}`, spec)).toBeNull()
+  })
+
   it('gives `key:` with nothing after it a list', () => {
     expect(editPassthrough('terminal:\n  client_env_passthrough:\n  backend: local\n', spec))
       .toBe(`terminal:\n  client_env_passthrough: ${ours}\n  backend: local\n`)
@@ -297,5 +368,31 @@ describe('the pane names in Hermes\' terminal.client_env_passthrough', () => {
     expect(await installNativeYamlHooks(rule, command, profile)).toBe(true)
     expect(lines[0]).toBe(`[hooks] ${hashOf(join(profile, 'config.yaml'))} (outside the home) has no terminal.client_env_passthrough list to add Harness's pane names to:`
       + ' sessions from a shared Hermes gateway (Hermes 0.22+) will not bind to their harness')
+  })
+})
+
+// The preparation's deadline bounds the disk, not the read: a config near the token limit takes 1.2 s to read on an
+// M-series Mac, and a machine four times slower or busier lost a healthy install to it (#4896).
+describe('a slow read of the settings', () => {
+  const rule = () => ({ ...HERMES_HOOK_SETTINGS, home })
+  const command = (at: string) => `node /fixture/notify.mjs --port 4242 --data-dir /fixture/data --hermes-home ${at} --engine hermes`
+  beforeEach(() => { vi.spyOn(console, 'log').mockImplementation(() => {}); vi.spyOn(console, 'error').mockImplementation(() => {}) })
+
+  it('takes the hooks when reading the config takes 6 s of the clock and the disk answers at once', async () => {
+    const clock = testClock()
+    const text = Array.from({ length: 6_000 }, (_, at) => `key_${at}: value # a note`).join('\n') + '\n'
+    const lex = Lexer.prototype.lex
+    let read = false
+    vi.spyOn(Lexer.prototype, 'lex').mockImplementation(function* (this: Lexer, ...args: Parameters<Lexer['lex']>) {
+      const first = !read && args[0] === text
+      yield* lex.apply(this, args)
+      if (first) { read = true; clock.now += 6_000 }
+    })
+    writeFileSync(join(home, 'config.yaml'), text)
+    const installed = await installNativeYamlHooks(rule(), command, home)
+    expect(vi.mocked(console.error).mock.calls).toEqual([])
+    expect(installed).toBe(true)
+    expect(read).toBe(true)
+    expect(readFileSync(join(home, 'config.yaml'), 'utf8')).toContain(`--hermes-home ${home}`)
   })
 })

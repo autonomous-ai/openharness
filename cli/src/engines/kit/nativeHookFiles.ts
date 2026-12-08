@@ -299,6 +299,7 @@ export interface HookPreparationOptions {
   /** Join only the same port, executable, command and complete destination set. */
   identity?: string
   current?(): boolean
+  /** How long the preparation may wait on the disk; the work between its flushes is not counted. */
   timeoutMs?: number
   /** Immutable effect claims must let a competing publisher finish. */
   retainConflicts?: boolean
@@ -320,16 +321,13 @@ function preparationProof(files: readonly string[], verifyRoutes: () => void): H
   return proof
 }
 async function joinPreparation<T>(pending: PendingPreparation, options: HookPreparationOptions, verifyRoutes: () => void, files: readonly string[]): Promise<T> {
-  const deadline = performance.now() + (options.timeoutMs ?? 5_000)
   verifyRoutes()
   if (options.current?.() === false) throw new HookPreparationHeld('the joining owner changed')
   if (pending.waiters >= 16) throw new HookPreparationHeld('the preparation waiters are occupied')
   pending.waiters++
-  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    const result = await Promise.race([pending.reply, new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new HookPreparationHeld('the joining preparation exceeded its deadline')), options.timeoutMs ?? 5_000)
-    })])
+    // The first caller's reply is bounded by its own disk budget; a clock here would count that caller's parse.
+    const result = await pending.reply
     verifyRoutes()
     if (pending.proof && !pending.proof.current()) throw new HookPreparationHeld('the prepared settings changed before acknowledgement')
     // Joining shares the publication, not the caller's aliases. Retain this
@@ -338,11 +336,10 @@ async function joinPreparation<T>(pending: PendingPreparation, options: HookPrep
     if (!pending.proof?.current() || proof.files.some(file => !pending.proof!.files.some(expected => expected.target === file.target && expected.stamp === file.stamp))) {
       throw new HookPreparationHeld('the prepared settings changed while their proof was captured')
     }
-    if (performance.now() >= deadline) throw new HookPreparationHeld('the joining preparation exceeded its deadline')
     if (options.current?.() === false) throw new HookPreparationHeld('the joining owner changed')
     options.confirmed?.(proof)
     return result as T
-  } finally { clearTimeout(timer); pending.waiters-- }
+  } finally { pending.waiters-- }
 }
 const pendingPreparations = new Set<PendingPreparation>()
 const MAX_PREPARATIONS = 16
@@ -397,12 +394,17 @@ export async function runHookPreparation<T>(files: readonly string[], work: (att
     throw new HookPreparationHeld('another preparation still owns these destinations')
   }
   if (pendingPreparations.size >= MAX_PREPARATIONS) throw new HookPreparationHeld('the disk preparation slots are occupied')
-  const deadline = performance.now() + (options.timeoutMs ?? 5_000)
+  // The deadline is the disk's: it counts only the time spent waiting on a flush. The read and parse between flushes
+  // are bounded by the settings' own size and token limits; counted here, they failed a healthy install on a slow or
+  // busy machine (a Hermes config near the token limit takes 1.2 s to read on an M-series Mac, #4896).
+  const budget = options.timeoutMs ?? 5_000
+  let waited = 0
+  let expire!: (error: Error) => void
   let revoked = false
   const cancellations = new Set<() => void>()
   const revoke = () => { revoked = true; for (const cancel of [...cancellations]) cancel() }
   const check = () => {
-    if (revoked || performance.now() >= deadline || options.current?.() === false) {
+    if (revoked || waited >= budget || options.current?.() === false) {
       throw new HookPreparationHeld('the preparation expired or its owner changed')
     }
   }
@@ -414,7 +416,10 @@ export async function runHookPreparation<T>(files: readonly string[], work: (att
     async flush(fd) {
       check()
       if (!MAX_FLUSHES) throw new HookPreparationHeld('filesystem capacity cannot spare a disk confirmation')
-      await new Promise<void>((done, reject) => {
+      // A disk that never answers ends the caller's wait when the budget left runs out; the reservation stays until it does.
+      const started = performance.now()
+      const timer = setTimeout(() => { revoke(); expire(new HookPreparationHeld('disk confirmation exceeded its deadline')) }, budget - waited)
+      try { await new Promise<void>((done, reject) => {
         const cancel = () => {
           flushQueue.delete(start); cancellations.delete(cancel)
           reject(new HookPreparationHeld('the queued disk confirmation was revoked'))
@@ -430,12 +435,11 @@ export async function runHookPreparation<T>(files: readonly string[], work: (att
           try { fsync(fd, settled) } catch (error) { settled(error as Error) }
         }
         cancellations.add(cancel); flushQueue.add(start); dispatchFlushes()
-      })
+      }) } finally { clearTimeout(timer); waited += performance.now() - started }
       check()
     },
   }
   directoryFlushes.set(attempt, { flushed: new Set(), changes: 0 })
-  let timer: ReturnType<typeof setTimeout> | undefined
   const pending: PendingPreparation = { identity: options.identity, keys, revoke, reply: Promise.resolve(), waiters: 0 }
   pendingPreparations.add(pending)
   // Dispatch only after the reservation is visible. A timeout ends the caller's
@@ -454,10 +458,7 @@ export async function runHookPreparation<T>(files: readonly string[], work: (att
     return result
   }).finally(() => {
     pendingPreparations.delete(pending)
-    clearTimeout(timer)
   })
-  pending.reply = Promise.race([actual, new Promise<never>((_, reject) => {
-    timer = setTimeout(() => { revoke(); reject(new HookPreparationHeld('disk confirmation exceeded its deadline')) }, options.timeoutMs ?? 5_000)
-  })])
+  pending.reply = Promise.race([actual, new Promise<never>((_, reject) => { expire = reject })])
   return await pending.reply as T
 }
