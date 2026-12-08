@@ -183,3 +183,28 @@ one reminder costs each engine (a model round) and reports it before ship.
 reports that count apart, labelled `no reminder`. The ship rule for Codex's stale cards uses it as it stands, never as
 evidence that the reminder works. Codex's reminder is checked after release, outside the person's computer, through
 `dial_notice_reminder_closed`, which the measures contract carries.
+
+## Decided (PM, 2026-12-08, the final review)
+
+1. **Cards that wait for their agent** (restored and not yet found, or of an agent that left) are not on the dial. When
+   the 40 are full, a live agent's new card makes room by dropping the oldest such card, logged and counted; a card on
+   the dial is never dropped. So a hidden card of an agent that left can go before its 24 h when the desk is full.
+2. **Every turn start clears an agent's "looked at its list" mark**, whatever started the turn (the person, the dial,
+   another session's message, a wake). The ask nudge keeps its own presence rule.
+
+## Decided (PO, 2026-12-08, the scorer's final rule)
+
+This is the scorer's last rule: settled before the held-out pass, never changed after it.
+
+1. **A ring carries a helping need only when it asks:** a `?`, a `--suggest`, or a request ("please", "can you", "could
+   you", "need you", "cần anh", "nhờ anh" and the like). A proceeding card carries no need.
+2. **Rings are matched to needs by the best assignment,** not in list order.
+3. **Each help's patterns are widened** to the natural ways of asking it, and each scenario lists finished and progress
+   rings that must grade needless. They are written from the scenario's definition and the train and seen sets'
+   outputs only, never from held-out output.
+4. **The shipped text is graded again with the same scorer.** Old holdout5 counts are not compared with new ones: both
+   texts run again.
+5. **A run whose turn 2 was cut or never ran** leaves out of its grade every need that arrives in turn 2, a blocking one
+   included, not only the helps. `--max-turns` rises equally for both texts, with room for the reminder's round. Cut
+   runs are counted per text; the gate fails on a scenario where the new text has 2 or more cut runs than the shipped
+   text.
