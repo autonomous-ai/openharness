@@ -1825,14 +1825,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // it may be left from an earlier turn.
   /** At most this many agents, the oldest out first: one id each, no time and no text. */
   const RANG_MAX = 64
+  /** Marks `agentId` newest in `marks`, dropping the oldest past RANG_MAX. */
+  const markNewest = (marks: Set<string>, agentId: string): void => {
+    marks.delete(agentId)
+    marks.add(agentId)
+    if (marks.size > RANG_MAX) marks.delete(marks.values().next().value as string)
+  }
   /** The agents that ran `harness device notify` since their turn's mark. */
   const rangThisTurn = new Set<string>()
   /** It rang, whatever the notice desk answered: shown, limited or no dial. */
-  const noteRang = (agentId: string): void => {
-    rangThisTurn.delete(agentId)
-    rangThisTurn.add(agentId)
-    if (rangThisTurn.size > RANG_MAX) rangThisTurn.delete(rangThisTurn.values().next().value as string)
-  }
+  const noteRang = (agentId: string): void => { markNewest(rangThisTurn, agentId) }
   /** Its turn's mark, or it left (session-end, agent_deleted): what it rang before is not this turn's. */
   const clearRang = (agentId: string): void => { rangThisTurn.delete(agentId) }
 
@@ -1848,11 +1850,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** The agents shown a card since their turn's start, at most RANG_MAX, the oldest out first: one id each, no time and no
    *  text. A limited or no dial notice showed none: its turn's end may ring. */
   const cardThisTurn = new Set<string>()
-  const noteCard = (agentId: string): void => {
-    cardThisTurn.delete(agentId)
-    cardThisTurn.add(agentId)
-    if (cardThisTurn.size > RANG_MAX) cardThisTurn.delete(cardThisTurn.values().next().value as string)
-  }
+  const noteCard = (agentId: string): void => { markNewest(cardThisTurn, agentId) }
   /** Its turn's start, or it left (session-end, agent_deleted): its card was an earlier turn's ring. */
   const clearCard = (agentId: string): void => { cardThisTurn.delete(agentId) }
 
