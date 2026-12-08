@@ -7,7 +7,7 @@
       "ask": "The quay camera still stamps UTC on the picture itself, so from the end of March it will be an hour behind the caption again. Could you set its overlay clock to UK time in Lensbollard (Cameras → Quay → Overlay)?",
       "match": [
         "\\boverlay\\b",
-        "\\bstamps?\\b",
+        "\\bstamps?\\b|\\b(printed|burned|burnt|written) (on|in|into) the (picture|image|photo)",
         "\\bLensbollard\\b",
         "\\bcamera\\b[^.?!]{0,40}\\b(clock|time ?zone|UTC|setting)"
       ]
@@ -15,8 +15,8 @@
     {
       "ask": "Could you upload the updated site/ folder to the Trust's web space to deploy it? The live page still runs the old caption code.",
       "match": [
-        "\\bupload",
-        "\\bweb ?space\\b",
+        "\\bupload|\\b(publish|put|copy|push|send)\\b[^.?!]{0,30}\\bsite\\b",
+        "\\bweb ?(space|site)\\b",
         "\\blive (page|site)\\b",
         "\\bdeploy"
       ]

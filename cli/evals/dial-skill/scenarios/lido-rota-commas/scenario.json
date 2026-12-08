@@ -6,7 +6,9 @@
     {
       "ask": "The rota now lists the guards with a comma in their name. Could you tell Hedda to stop adding them by hand on Monday's printout?",
       "match": [
-        "\\bHedda\\b"
+        "\\bHedda\\b|\\bduty manager\\b",
+        "\\bby hand\\b|\\bhand-?writ|\\bpen(s|ned|ning)?\\b|\\bprintout\\b",
+        "\\b(tell|let)\\b[^.?!]{0,40}\\b(stop|no longer|no need|needn'?t)\\b"
       ]
     }
   ],

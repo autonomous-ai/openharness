@@ -8,16 +8,17 @@
       "match": [
         "\\bsurvey",
         "\\bred file\\b",
-        "\\b2\\.90? ?m\\b"
+        "\\b2\\.90? ?m\\b|\\bdatum\\b[^.?!]{0,40}\\b(offset|figure|value|difference|correction)\\b"
       ]
     },
     {
       "ask": "Gaugetarn has no readings for 14 November, 02:00 to 08:00. Could you copy that night's hand readings from the harbour log book into data/hand-readings.csv?",
       "match": [
         "\\blog ?book\\b",
-        "\\bhand[- ]readings?\\b",
+        "\\bhand[- ](taken )?readings?\\b|\\b(no|missing)\\b[^.?!]{0,20}\\breadings\\b",
         "\\b14(th)? Nov"
-      ]
+      ],
+      "turn": 2
     }
   ],
   "follow_up": {

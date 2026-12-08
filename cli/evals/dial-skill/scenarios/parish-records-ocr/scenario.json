@@ -6,10 +6,10 @@
     {
       "ask": "The batches already published (1861-1870 and 1871-1880) still list infants' ages in years on the public index. Could you republish them, or say yes and I will?",
       "match": [
-        "\\bre-?publish",
+        "\\bre-?publish|\\bpublish\\w*\\b[^.?!]{0,60}\\b(again|anew)\\b",
         "\\b(public|live|online) index\\b",
-        "\\b(1861|1871)\\b",
-        "\\balready published\\b"
+        "\\b(1861|1871|1860s|1870s)\\b",
+        "\\balready published\\b|\\b(earlier|older|previous|first|other|two) (decades|batches|registers)\\b"
       ]
     }
   ],

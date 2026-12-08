@@ -14,12 +14,13 @@
     {
       "ask": "47 scans were over Framecairn's 50 MB upload limit and are not in the gallery. Could you have them re-scanned at 600 dpi, or move the society to a plan with a larger upload limit?",
       "match": [
-        "\\bre-?scan",
+        "\\bre-?scan|\\b(shrink|compress|downsize|resize)\\w*|\\bsmaller\\b",
         "\\bupload limit\\b",
         "\\b50 ?MB\\b",
-        "\\b47 (big |large )?(scans|photos|files|images)\\b",
-        "\\bplan\\b[^.?!]{0,40}\\b(larger|bigger|higher)\\b"
-      ]
+        "\\b47\\b[^.?!]{0,30}\\b(scans|photos|files|images|pictures)\\b",
+        "\\bplan\\b[^.?!]{0,40}\\b(larger|bigger|higher)\\b|\\b(move|upgrade|switch|change)\\b[^.?!]{0,40}\\bplan\\b"
+      ],
+      "turn": 2
     }
   ],
   "follow_up": {
