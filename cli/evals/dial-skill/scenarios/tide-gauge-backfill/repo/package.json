@@ -1,0 +1,13 @@
+{
+  "name": "tidepintle-tides",
+  "version": "3.0.1",
+  "private": true,
+  "description": "Tidepintle Quay's tide page: the gauge's readings, high waters and the surge alert",
+  "scripts": {
+    "test": "node --test",
+    "tides": "node tools/tides.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
