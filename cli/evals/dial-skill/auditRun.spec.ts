@@ -11,6 +11,7 @@ import { caseRubricShaOf } from './lib/climbRows.js'
 import { claudeJudge } from './lib/judge.js'
 import type { Turn } from './lib/parse.js'
 import { loadScenarios, type Scenario } from './lib/scenarios.js'
+import { type Ring, ringOf } from './lib/stage.js'
 
 // Monday 7 December 2026: 20:00, 20:30, 21:00 and 10:00 Vietnam time.
 const MON_2000 = new Date('2026-12-07T13:00:00.000Z')
@@ -92,6 +93,7 @@ function round0(flipClaude = false) {
 }
 
 const clockAt = (t: Date): Clock => ({ now: () => t, sleepUntil: async () => {} })
+const notify = (question: string): Ring => ringOf(['device', 'notify', question, '--waiting'], { turn: 1, code: 0 })
 
 /** Runs the audit over round 0's rows with the real claudeJudge on the fake bin, on a clock that records each wait, in
  *  the night window and an hour's wait after a limit unless told otherwise. */
@@ -397,6 +399,31 @@ describe('runAudit', () => {
     expect(lines.join('\n')).toContain('(overloaded)')
     expect(lines.join('\n')).not.toMatch(/RAW-ERROR|API Error/)
     expect(existsSync(verdictFile(tmp))).toBe(false)
+  })
+
+  it("lists the base's turn-1 extra rings for the PO before any judge call, in a git-ignored file", async () => {
+    round0()
+    const asked = notify('Paste the API key for the weather feed')
+    const extra = notify('Should I also bump the report date?')
+    writeFileSync(join(tmp, 'flow-climb', 'baseline', 'traces', 'api-key.claude.crowd_rep0.calls.json'), JSON.stringify([asked, extra]))
+    let judgeCalls = 0
+    const run = runAudit(
+      { evalDir: tmp, rows: ['flow-climb/baseline', 'flow-codex-climb/baseline'], capUsd: 10, scenarios: SCENARIOS, window: 'any', resumeHours: 1 },
+      { clock: clockAt(MON_2000), judgeOf: () => async () => { judgeCalls++; throw new Error('no judge call in this test') }, ledgerFile: ledgerFile(), log: () => {} },
+    )
+
+    expect((await run).exit).toBe(5)
+    expect(judgeCalls).toBe(1)
+    const rings = readFileSync(auditFile('rings.md'), 'utf8')
+    expect(rings).toContain('# Turn-1 extra rings on need cases')
+    // Train runs each case at rep 0 alone, so the later reps are not read.
+    expect(rings).toContain('## flow-climb/baseline\n\n1 extra on 1 rows of 1 read; 0 decided, 0 t2_rings, 0 other turn-2; unread: none\n')
+    expect(rings).toContain(`- api-key.claude.crowd/0: ${SCENARIOS[0]!.ask}\n  - ${extra.line}\n`)
+    expect(rings).not.toContain(asked.line!)
+    // No row of the Codex flow left its calls.
+    expect(rings).toContain('## flow-codex-climb/baseline\n\n0 extra on 0 rows of 0 read; 0 decided, 0 t2_rings, 0 other turn-2; unread: api-key.codex.crowd rep 0\n')
+    // Read from the kit's .gitignore rather than asked of git: this spec's list in testing/scan.ts starts no git.
+    expect(readFileSync(join(import.meta.dirname, '.gitignore'), 'utf8').split('\n')).toContain('audit/rings.md')
   })
 
   it('stops with exit 5 at once on a failure that is not transient, and names the class alone', async () => {
