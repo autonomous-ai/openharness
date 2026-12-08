@@ -4,7 +4,10 @@
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { AUDIT_JUDGES, AUDIT_RUBRIC_SHA, AUDIT_SEED, auditCost, type AuditVerdict, type Item, itemsOf, type Rejudged, reportOf, ringsList, sampleOf, verdictFile } from './audit.js'
+import {
+  AUDIT_JUDGES, AUDIT_RUBRIC_SHA, AUDIT_SEED, auditCost, auditDir, type AuditVerdict, type Engine, ENGINE_NAMES, engineOf, type Item, itemsOf, type Rejudged,
+  reportOf, ringsList, sampleOf, verdictFile,
+} from './audit.js'
 import { type Clock, inWindow, nextWindowStart, resumeAfterLimit, type RunWindow } from './climbClock.js'
 import { reserve, settle } from './climbLedger.js'
 import { jsonOf, pendingOf, rowsOf } from './climbRows.js'
@@ -25,17 +28,26 @@ interface Call { key: string; judge: string; rubric_sha: string; usd: number; pa
 const CALL_RESERVE_USD = 2 * JUDGE_RESERVE_USD
 const TRANSIENT = new Set(['rate_limited', 'overloaded', 'server_error'])
 
-/** Exit 0: the judge stands; 1: it does not; 2: not now (outside the window, paused after an account limit, a climb
- *  flow's round 0 still to run, or a state of another rubric); 3: stopped by an account limit; 4: stopped at the spend
- *  cap; 5: a judge call failed, at once, or after JUDGE_TRIES tries for a transient failure, as the runner's. `window`
- *  and `resumeHours` are the climb's (climbSettings). */
+/** One engine's audit, everything under its own folder (auditDir). Exit 0: the judge stands; 1: it does not; 2: not now
+ *  or refused (rows of the other engine, outside the window, paused after an account limit, a climb flow's round 0 still
+ *  to run, too few items, or a state of another rubric); 3: stopped by an account limit; 4: stopped at the spend cap; 5:
+ *  a judge call failed, at once, or after JUDGE_TRIES tries for a transient failure, as the runner's. `window` and
+ *  `resumeHours` are the engine's climb's (climbSettings). */
 export async function runAudit(
-  o: { evalDir: string; rows: readonly string[]; capUsd: number; scenarios: Scenario[]; window: RunWindow; resumeHours: number },
+  o: { evalDir: string; engine: Engine; rows: readonly string[]; capUsd: number; scenarios: Scenario[]; window: RunWindow; resumeHours: number },
   deps: { clock: Clock; judgeOf(model: string, rubrics: Record<'actionable' | 'states_ask', string>): Judge; ledgerFile: string; log(line: string): void },
 ): Promise<{ exit: 0 | 1 | 2 | 3 | 4 | 5 }> {
-  // First, so a judge that cannot be built (no CLAUDE_CONFIG_DIR) fails before the sample is drawn and frozen.
+  // Before anything is read or written: a verdict for one engine is never built on the other's lines.
+  for (const rows of o.rows) {
+    const engine = engineOf(jsonOf(join(o.evalDir, dirname(rows), '_state.json')) as { engine?: unknown } | null)
+    if (engine !== o.engine) {
+      deps.log(`${rows} holds ${ENGINE_NAMES[engine]}'s rows; this audit is ${ENGINE_NAMES[o.engine]}'s.`)
+      return { exit: 2 }
+    }
+  }
+  // Next, so a judge that cannot be built (no CLAUDE_CONFIG_DIR) fails before the sample is drawn and frozen.
   const judges = AUDIT_JUDGES.map((j) => ({ ...j, judge: deps.judgeOf(j.model, j.rubrics) }))
-  const dir = join(o.evalDir, 'audit')
+  const dir = auditDir(o.evalDir, o.engine)
   const stateFile = join(dir, 'state.json')
   const privateFile = join(dir, 'private.jsonl')
   mkdirSync(dir, { recursive: true })
@@ -72,7 +84,17 @@ export async function runAudit(
         return { exit: 2 }
       }
     }
-    sample = sampleOf(items, AUDIT_SEED, read.reduce((n, r) => n + r.otherRubric, 0))
+    try {
+      sample = sampleOf(items, o.engine, AUDIT_SEED, read.reduce((n, r) => n + r.otherRubric, 0))
+    } catch (error) {
+      // Too few items. A second rep of the base's need runs gives more; the audit does not run them itself, as a pass
+      // takes a person's OK, so it names them.
+      deps.log(`${(error as Error).message}.`)
+      for (const rows of o.rows) {
+        deps.log(`For more items, run rep 1 of the base's train need cases (the runner's --reps 2; README, "The judge audit"), then audit again: ${dirname(rows)} --variant ${basename(rows)} --cases ${needCases(o.evalDir, rows, o.scenarios).join(',')}`)
+      }
+      return { exit: 2 }
+    }
     state = { rubric_sha: AUDIT_RUBRIC_SHA, sample: sample.map((item) => item.key), paused_until: null }
     writeFileSync(stateFile, JSON.stringify(state, null, 2) + '\n')
   }
@@ -136,13 +158,13 @@ export async function runAudit(
     }
   }
 
-  const report = reportOf(sample, rejudged)
+  const report = reportOf(sample, rejudged, o.engine)
   writeFileSync(join(dir, 'report.md'), report.text)
   const verdict: AuditVerdict = {
-    stands: report.stands, rubric_sha: AUDIT_RUBRIC_SHA, at: deps.clock.now().toISOString(), rows: [...o.rows], held: report.held, agreement: report.agreement,
+    stands: report.stands, rubric_sha: AUDIT_RUBRIC_SHA, at: deps.clock.now().toISOString(), engine: o.engine, rows: [...o.rows], agreement: report.agreement,
   }
-  writeFileSync(verdictFile(o.evalDir), JSON.stringify(verdict, null, 2) + '\n')
-  deps.log(`The judge ${report.stands ? 'stands' : 'does not stand'}: ${join('audit', 'report.md')}.`)
+  writeFileSync(verdictFile(o.evalDir, o.engine), JSON.stringify(verdict, null, 2) + '\n')
+  deps.log(`The judge ${report.stands ? 'stands' : 'does not stand'} for ${ENGINE_NAMES[o.engine]}: ${join('audit', o.engine, 'report.md')}.`)
   return { exit: report.stands ? 0 : 1 }
 }
 
@@ -173,6 +195,15 @@ function trainLeft(evalDir: string, rows: string, scenarios: Scenario[]): number
   const parts = temptOf(state.climb.tempt ?? [], scenarios).flatMap((t) => t.ids)
   const { results, errors } = rowsOf(flowDir, basename(rows))
   return pendingOf(results, errors, [...state.train_ids ?? [], ...parts], 1).reduce((n, { reps }) => n + reps.length, 0)
+}
+
+/** The scenario ids of a flow's train need cases, as the runner's --cases takes them. A task in parts is left out: the
+ *  runner runs it only under --mode. */
+function needCases(evalDir: string, rows: string, scenarios: Scenario[]): string[] {
+  const state = jsonOf(join(evalDir, dirname(rows), '_state.json')) as { train_ids?: string[] } | null
+  const need = new Set(scenarios.filter((s) => s.need === 'need' && s.parts === undefined).map((s) => s.id))
+  // A train id is `<scenario>.<agent>`.
+  return (state?.train_ids ?? []).map((id) => id.slice(0, id.lastIndexOf('.'))).filter((id) => need.has(id))
 }
 
 /** The calls private.jsonl holds. A line torn by a killed run is skipped, and ended so the next line stands alone. */

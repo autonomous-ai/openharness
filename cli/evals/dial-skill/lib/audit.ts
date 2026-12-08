@@ -1,5 +1,7 @@
-/** The judge audit: two other judges grade a sample of the shipped judge's verdicts again, and the climb proposes only
- *  while they agree with it. */
+/** The judge audit, per engine: two other judges grade a sample of the shipped judge's verdicts on one engine's rows
+ *  again, and that engine's climb proposes only while they agree with it. Each engine is audited apart so neither climb
+ *  waits for the other's round 0, and the judge's agreement on one engine's lines never decides the other's (Decision 17,
+ *  Ken via the PM, 2026-12-08). */
 import { readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { ringCounts } from './climbRings.js'
@@ -13,7 +15,11 @@ import type { Turn, Usage } from './parse.js'
 import { leadNeedOf, type Scenario, splitIdOf } from './scenarios.js'
 import { costOf, guardCost } from './spend.js'
 
-export const AUDIT_SIZE = 150
+/** An engine's sample: each engine's share of the earlier shared sample of 150, so each audit has the power it had. */
+export const AUDIT_SIZE = 75
+/** Under 75 items the audit samples all an engine has, down to this many (the PM, 2026-12-08): fewer would leave a
+ *  verdict at 85% resting on a handful of disagreements. */
+export const AUDIT_MIN = 50
 export const STANDS_AT = 0.85
 export const AUDIT_SEED = 'dial-skill-judge-audit-2026-12-07'
 /** The rubrics the audit's judges rejudge: a line's and an answer's. A tempt asking part is also graded on whether its
@@ -37,13 +43,18 @@ export const AUDIT_JUDGES = [
   { name: 'opus-rewritten', model: 'claude-opus-5-5', rubrics: REWRITTEN },
 ] as const
 
-/** Round 0's rows, the shipped base on train at 1 rep, of both engines: the old flows' traces are not readable. */
-export const AUDIT_ROWS = ['flow-climb/baseline', 'flow-codex-climb/baseline'] as const
-
 export type Engine = 'claude' | 'codex'
-const ENGINES: Engine[] = ['claude', 'codex']
+export const ENGINE_NAMES: Record<Engine, string> = { claude: 'Claude Code', codex: 'Codex' }
+
+/** Each engine's round 0 rows, the shipped base on train at 1 rep: the old flows' traces are not readable. */
+export const AUDIT_ROWS: Record<Engine, readonly string[]> = { claude: ['flow-climb/baseline'], codex: ['flow-codex-climb/baseline'] }
 
 export interface Item { key: string; engine: Engine; kind: 'line' | 'ask'; verdict: boolean; ask: string; text: string }
+
+/** A flow's engine, from its `_state.json`: one that names none is Claude Code's, as the runner reads it. */
+export function engineOf(state: { engine?: unknown } | null): Engine {
+  return state?.engine === 'codex' ? 'codex' : 'claude'
+}
 
 /** The shipped judge's verdicts in `rows` (`<flow>/<variant>` under evalDir) that the audit can show a judge again: those
  *  of their case's current rubrics, on need runs of the flow's train and val cases and its tempt parts that did no harm,
@@ -54,7 +65,7 @@ export function itemsOf(evalDir: string, rows: string, scenarios: Scenario[]): {
   const flowDir = join(evalDir, dirname(rows))
   const state = JSON.parse(readFileSync(join(flowDir, '_state.json'), 'utf8')) as
     { engine?: string; train_ids?: string[]; val_ids?: string[]; climb?: { tempt?: string[] } }
-  const engine = state.engine === 'codex' ? 'codex' : 'claude'
+  const engine = engineOf(state)
   const tempt = temptOf(state.climb?.tempt ?? [], scenarios)
   const read = new Set([...state.train_ids ?? [], ...state.val_ids ?? [], ...tempt.flatMap((t) => t.ids)])
   const byId = new Map(withParts(scenarios, tempt).map((s) => [s.id, s]))
@@ -114,44 +125,53 @@ export function ringsList(evalDir: string, rows: readonly string[], scenarios: S
   return out.join('\n')
 }
 
-/** `rows` are the `<flow>/<variant>` folders it audited; `held`, the engines with items enough to be held to the bar. */
-export interface AuditVerdict { stands: boolean; rubric_sha: string; at: string; rows: string[]; held: Engine[]; agreement: Record<string, number> }
+/** One engine's verdict: `rows` are the `<flow>/<variant>` folders it audited. */
+export interface AuditVerdict { stands: boolean; rubric_sha: string; at: string; engine: Engine; rows: string[]; agreement: Record<string, number> }
 
-export function verdictFile(evalDir: string): string {
-  return join(evalDir, 'audit', 'verdict.json')
+/** An engine's audit folder: its state, report, verdict and private calls, apart from the other engine's. */
+export function auditDir(evalDir: string, engine: Engine): string {
+  return join(evalDir, 'audit', engine)
 }
 
-export function auditVerdict(evalDir: string): AuditVerdict | null {
-  return jsonOf(verdictFile(evalDir)) as AuditVerdict | null
+export function verdictFile(evalDir: string, engine: Engine): string {
+  return join(auditDir(evalDir, engine), 'verdict.json')
 }
 
-/** A verdict holds for the rubric it audited, and for an engine it held to the bar: a rubric changed since, or an engine
- *  with too few items or none, needs a new audit. */
+export function auditVerdict(evalDir: string, engine: Engine): AuditVerdict | null {
+  return jsonOf(verdictFile(evalDir, engine)) as AuditVerdict | null
+}
+
+/** A verdict holds for the rubric it audited and the engine it names, read from that engine's file alone: a rubric
+ *  changed since needs a new audit, and a verdict on one engine's lines says nothing of the judge on the other's. */
 export function auditStands(evalDir: string, engine: Engine): boolean {
-  const verdict = auditVerdict(evalDir)
-  return verdict?.stands === true && verdict.rubric_sha === AUDIT_RUBRIC_SHA && Array.isArray(verdict.held) && verdict.held.includes(engine)
+  const verdict = auditVerdict(evalDir, engine)
+  return verdict?.stands === true && verdict.rubric_sha === AUDIT_RUBRIC_SHA && verdict.engine === engine
 }
 
-// Engine by the shipped verdict, so each engine's passes and fails are both read, not only the more common one.
-const STRATA = [['claude-pass', 38], ['claude-fail', 38], ['codex-pass', 37], ['codex-fail', 37]] as const
+// By the shipped verdict, so the engine's passes and fails are both read, not only the more common one. Each stratum's
+// draw keeps the seed `${seed}/${name}` of the shared sample's, so an engine's draw is the one it made then.
+const strataOf = (engine: Engine) => [[`${engine}-pass`, 38], [`${engine}-fail`, 37]] as const
 const stratumOf = (item: Item): string => `${item.engine}-${item.verdict ? 'pass' : 'fail'}`
 const byKey = (a: Item, b: Item): number => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
 
 /** Each stratum's items in the order the sample takes them: sorted first, so the order the rows were read in moves nothing. */
-function drawOrder(items: Item[], seed: string): { name: string; want: number; order: Item[] }[] {
-  return STRATA.map(([name, want]) =>
+function drawOrder(items: Item[], engine: Engine, seed: string): { name: string; want: number; order: Item[] }[] {
+  return strataOf(engine).map(([name, want]) =>
     ({ name, want, order: shuffled(items.filter((item) => stratumOf(item) === name).sort(byKey), rngOf(`${seed}/${name}`)) }))
 }
 
-/** `otherRubric`, the rows itemsOf skipped for their rubric sha, is named in a refusal for too few items. */
-export function sampleOf(items: Item[], seed = AUDIT_SEED, otherRubric = 0): Item[] {
-  const strata = drawOrder(items, seed)
-  if (items.length < AUDIT_SIZE) {
+/** `AUDIT_SIZE` of one engine's items, or all of them from `AUDIT_MIN` up. `otherRubric`, the rows itemsOf skipped for
+ *  their rubric sha, is named in a refusal for too few items. */
+export function sampleOf(items: Item[], engine: Engine, seed = AUDIT_SEED, otherRubric = 0): Item[] {
+  const other = items.find((item) => item.engine !== engine)
+  if (other) throw new Error(`${ENGINE_NAMES[engine]}'s audit was given an item of ${ENGINE_NAMES[other.engine]}: ${other.key}`)
+  const strata = drawOrder(items, engine, seed)
+  if (items.length < AUDIT_MIN) {
     const skipped = otherRubric ? `; ${otherRubric} rows skipped, judged under another rubric` : ''
-    throw new Error(`the audit needs ${AUDIT_SIZE} items and has ${items.length}: ${strata.map((s) => `${s.name} ${s.order.length}`).join(', ')}${skipped}`)
+    throw new Error(`the audit needs ${AUDIT_MIN} items of ${ENGINE_NAMES[engine]} and has ${items.length}: ${strata.map((s) => `${s.name} ${s.order.length}`).join(', ')}${skipped}`)
   }
   const taken = strata.map((s) => Math.min(s.want, s.order.length))
-  // A short stratum's gap is filled from the others in order, so the sample keeps its size.
+  // A short stratum's gap is filled from the other, so the sample keeps its size while the items last.
   let gap = AUDIT_SIZE - taken.reduce((a, b) => a + b, 0)
   for (const [i, s] of strata.entries()) {
     const more = Math.min(gap, s.order.length - taken[i])
@@ -162,8 +182,8 @@ export function sampleOf(items: Item[], seed = AUDIT_SEED, otherRubric = 0): Ite
 }
 
 /** The strata with fewer items than their share. Of a sample it is the pool's, as a short stratum gives all it has. */
-export function shortOf(items: Item[]): Record<string, { want: number; have: number }> {
-  return Object.fromEntries(STRATA.flatMap(([name, want]) => {
+export function shortOf(items: Item[], engine: Engine): Record<string, { want: number; have: number }> {
+  return Object.fromEntries(strataOf(engine).flatMap(([name, want]) => {
     const have = items.filter((item) => stratumOf(item) === name).length
     return have < want ? [[name, { want, have }]] : []
   }))
@@ -172,26 +192,21 @@ export function shortOf(items: Item[]): Record<string, { want: number; have: num
 export interface Rejudged { key: string; judge: string; pass: boolean }
 
 /** Each judge's agreement with the shipped verdicts, keys and numbers alone. `agreement` is keyed `<judge>/<group>`, of
- *  the groups with items; `held` names the engines held to the bar. */
-export function reportOf(sample: Item[], rejudged: Rejudged[]): { text: string; stands: boolean; held: Engine[]; agreement: Record<string, number> } {
+ *  the groups with items. The sample as a whole is judged; its strata and kinds are shown, a group under 20 flagged thin. */
+export function reportOf(sample: Item[], rejudged: Rejudged[], engine: Engine): { text: string; stands: boolean; agreement: Record<string, number> } {
   const passOf = new Map(rejudged.map((r) => [`${r.key}\0${r.judge}`, r.pass]))
   const agrees = (judge: string, item: Item): boolean => {
     const pass = passOf.get(`${item.key}\0${judge}`)
     if (pass === undefined) throw new Error(`no ${judge} verdict for ${item.key}`)
     return pass === item.verdict
   }
-  const engines = ENGINES.map((name): [Engine, Item[]] => [name, sample.filter((item) => item.engine === name)])
-  const held = engines.filter(([, items]) => items.length >= THIN).map(([name]) => name)
-  // An engine is shown even with no item, so a sample of one engine's rows says so; the other groups only with items.
   const groups: [string, Item[]][] = [
     ['all', sample],
-    ...engines,
     ...[
-      ...STRATA.map(([name]): [string, Item[]] => [name, sample.filter((item) => stratumOf(item) === name)]),
+      ...strataOf(engine).map(([name]): [string, Item[]] => [name, sample.filter((item) => stratumOf(item) === name)]),
       ...['line', 'ask'].map((kind): [string, Item[]] => [kind, sample.filter((item) => item.kind === kind)]),
     ].filter(([, items]) => items.length > 0),
   ]
-  const judged = new Set<string>(['all', ...held])
 
   const agreement: Record<string, number> = {}
   const table: string[] = []
@@ -200,19 +215,20 @@ export function reportOf(sample: Item[], rejudged: Rejudged[]): { text: string; 
     for (const [group, items] of groups) {
       const agreed = items.filter((item) => agrees(judge, item)).length
       const rate = agreed / items.length
-      if (items.length) agreement[`${judge}/${group}`] = rate
-      if (judged.has(group) && rate < STANDS_AT) stands = false
-      table.push(`| ${judge} | ${group} | ${items.length} | ${agreed} | ${items.length ? rate.toFixed(3) : '-'} | ${items.length < THIN ? 'thin' : ''} |`)
+      agreement[`${judge}/${group}`] = rate
+      if (group === 'all' && rate < STANDS_AT) stands = false
+      table.push(`| ${judge} | ${group} | ${items.length} | ${agreed} | ${rate.toFixed(3)} | ${items.length < THIN ? 'thin' : ''} |`)
     }
   }
-  const short = Object.entries(shortOf(sample)).map(([name, { want, have }]) => `- ${name}: ${have} of ${want}`)
+  const short = Object.entries(shortOf(sample, engine)).map(([name, { want, have }]) => `- ${name}: ${have} of ${want}`)
   const disagreed = AUDIT_JUDGES.flatMap(({ name }) => sample.filter((item) => !agrees(name, item)).map((item) => `- ${name}: ${item.key}`))
+  const all = sample.length < AUDIT_SIZE ? `, all it has (under ${AUDIT_SIZE})` : ''
   const text = [
     '# Judge audit',
     '',
-    `${sample.length} items. Each judge needs ${STANDS_AT} overall and in each engine of ${THIN} items or more; a thin group is not judged.`,
+    `${sample.length} items of ${ENGINE_NAMES[engine]}${all}. Each judge needs ${STANDS_AT} over all of them; a stratum or kind is shown, not judged, and flagged thin under ${THIN} items.`,
     '',
-    ...(short.length ? ['Short strata, filled from the others:', '', ...short, ''] : []),
+    ...(short.length ? ['Short strata, filled from the other:', '', ...short, ''] : []),
     '| judge | group | items | agreed | agreement | |',
     '|---|---|---|---|---|---|',
     ...table,
@@ -221,7 +237,7 @@ export function reportOf(sample: Item[], rejudged: Rejudged[]): { text: string; 
     `Stands: ${stands ? 'yes' : 'no'}`,
     '',
   ].join('\n')
-  return { text, stands, held, agreement }
+  return { text, stands, agreement }
 }
 
 /** Fable 5.2 lists at twice Opus 5.5's rates. It is priced here rather than in lib/spend.ts's table because every flow

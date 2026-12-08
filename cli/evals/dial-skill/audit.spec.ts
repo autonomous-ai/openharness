@@ -291,7 +291,7 @@ describe('reportOf', () => {
 
     expect(report.stands).toBe(true)
     expect(report.text).toContain(`| ${fable} | claude-fail | 10 | 0 | 0.000 | thin |`)
-    expect(report.text).toContain(`| ${fable} | all | 75 | 65 | 0.867 | |`)
+    expect(report.text).toContain(`| ${fable} | all | 75 | 65 | 0.867 |  |`)
     expect(report.agreement[`${fable}/claude-fail`]).toBe(0)
     // A stratum of 20 or more is shown and not judged either: the sample as a whole is.
     const passes = new Set(sample.filter((item) => item.verdict).slice(0, 11).map((item) => item.key))
