@@ -1,5 +1,6 @@
-// The notice desk: an agent's lines to the dial, as cards every dial pins, up to five waiting cards an agent and one
-// other, the dial showing its newest. The devices process holds them; the core knows nothing of notices.
+// The notice desk: an agent's lines to the dial, as cards every dial pins, up to ten waiting and plain cards an agent
+// and one proceeding card, the dial showing its newest. The devices process holds them; the core knows nothing of
+// notices.
 
 import { truncateUtf8 } from '../lib/deviceRecentTrim.js'
 import {
@@ -59,9 +60,12 @@ export interface NoticesDeps {
   moved(agentId: string, card: { id: string; kind: NoticeKind }): void
 }
 
-export const NOTICES_PENDING_MAX = 20
-/** The asks an agent may hold open at once, none hiding another; a sixth drops the oldest. */
-export const NOTICE_WAITING_MAX = 5
+/** The cards pending at once, every agent's. One more is refused (`limited`): no card is dropped to make room, as an
+ *  open need dropped with no word is the design's anti-goal (docs/plans/2026-12-08-dial-needs-list-design.md). */
+export const NOTICES_PENDING_MAX = 40
+/** The waiting and plain cards an agent may hold open at once, none hiding another: one card for each need, a helping
+ *  one too. One more is refused (`limited`), so the agent closes one first; none is dropped. */
+export const NOTICE_OPEN_MAX = 10
 /** A card's keys find its agent again after a restart (its session, then its panes): a few short ones, so the file
  *  stays small. */
 export const NOTICE_KEYS_MAX = 4
@@ -108,8 +112,8 @@ export function listedAgent(agentId: string, agent: KeyedAgent): ListedAgent {
 }
 
 /** Why a card went. */
-export type NoticeEnd = 'done' | 'prompted' | 'said' | 'turned' | 'replied' | 'clarified' | 'sixth' | 'full'
-  | 'replaced' | 'tapped' | 'gone' | 'cleared' | 'expired'
+export type NoticeEnd = 'done' | 'prompted' | 'said' | 'turned' | 'replied' | 'clarified' | 'replaced' | 'tapped'
+  | 'gone' | 'cleared' | 'expired'
 
 /** A notice's answer and, when shown, its card: `id` the agent closes it by. Every card shown rings as it comes. */
 export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind: NoticeKind } }
@@ -119,8 +123,7 @@ export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind
 export type NoticeReason = 'done' | 'typed' | 'voice' | 'clarify' | 'turn' | 'gone' | 'expired' | 'dropped'
 export const NOTICE_REASON: Readonly<Record<NoticeEnd, NoticeReason>> = {
   done: 'done', prompted: 'typed', said: 'voice', replied: 'voice', clarified: 'clarify', turned: 'turn',
-  gone: 'gone', tapped: 'gone', cleared: 'gone', expired: 'expired', sixth: 'dropped', full: 'dropped',
-  replaced: 'dropped',
+  gone: 'gone', tapped: 'gone', cleared: 'gone', expired: 'expired', replaced: 'dropped',
 }
 
 const noCloses = (): Record<NoticeReason, number> =>
@@ -265,13 +268,16 @@ export class Notices {
     if (this.deps.clarifying(caller.agentId)) return answer('not needed')
     // Its restored cards still waiting under another id are its own from now.
     const mine = this.mine(caller)
+    const line = fitBytes(roundDrawable(ask.text))
+    const kind = noticeKind(line)
+    // Refused at a limit before the agent's minute is taken, with nothing dropped: an open need dropped with no word is
+    // the design's anti-goal, and `limited` tells the agent to close one first.
+    if (this.atLimit(kind, mine)) return answer('limited')
     // By the whole text: two long notices whose lines are the same 120 letters are two notices.
     if (!this.limits.take(caller.agentId, ask.full ?? ask.text)) return answer('limited')
     // Drawn again while its first characters name a pending card: its agent closes it by them.
     let uuid = this.deps.uuid()
     while (this.cards.has(uuid.slice(0, CARD_ID_CHARS))) uuid = this.deps.uuid()
-    const line = fitBytes(roundDrawable(ask.text))
-    const kind = noticeKind(line)
     const card: Pending = {
       agentId: caller.agentId, id: SHOWN_ONLY_PREFIX + uuid, line, kind, host: caller.host, who: caller.who,
       ...(ask.full !== undefined && { full: fitBytes(roundDrawable(ask.full), '', NOTICE_FULL_MAX_BYTES) }),
@@ -286,7 +292,6 @@ export class Notices {
       this.cards.set(cardId(card.id), card)
       this.deps.changed()
       this.fit(caller.agentId)
-      if (this.cards.size > NOTICES_PENDING_MAX) this.remove(this.cards.values().next().value!, 'full')
     })
     return answer('shown', { id: cardId(card.id), kind: card.kind })
   }
@@ -299,12 +304,13 @@ export class Notices {
     return going.length
   }
 
-  /** The person's own next prompt to that agent, typed or by the dial's words, never another session's message: its other
-   *  card was for the person, who has acted, so it goes, as before 2026-11-27. The dial's words that reached an agent
-   *  outside a pane are one as they arrive: their close of its every card, waiting ones too (Diego, 2026-11-30), was
-   *  undone (Ken, 2026-12-07). A Harness agent's next turn counts as one: its start cannot tell the two apart. Its waiting
-   *  cards stay until it closes them
-   *  (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md, rule 5), and keep that the person prompted: only those
+  /** The person's own next prompt to that agent, typed or by the dial's words, never another session's message: its
+   *  proceeding card said what it went on with, and the person has acted, so it goes, as before 2026-11-27. The dial's
+   *  words that reached an agent outside a pane are one as they arrive: their close of its every card, waiting ones too
+   *  (Diego, 2026-11-30), was undone (Ken, 2026-12-07). A Harness agent's next turn counts as one: its start cannot tell
+   *  the two apart. Its waiting and plain cards stay until it closes them, as a prompt does not tell which need it met
+   *  (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md, rule 5; a plain card since
+   *  docs/plans/2026-12-08-dial-needs-list-design.md), and its waiting ones keep that the person prompted: only those
    *  of the session prompted, as a card back from a restart can be taken over by a Harness agent, whose turn names none, or
    *  found by its pane, where another session runs now. A card with no key is its session's by its agent's id. [cardOut]:
    *  a card's words are on their way to that agent, and the start may be theirs: they close that card alone, so it closes
@@ -314,7 +320,7 @@ export class Notices {
     const heard = mine.filter(({ prompted, keys }) => prompted === false && (keys.length === 0 || keys[0] === caller.keys[0]))
     for (const card of heard) card.prompted = true
     if (heard.length > 0) this.deps.changed()
-    if (!cardOut) this.drop(mine.filter(({ kind }) => kind !== 'waiting'), PROMPT_END[by])
+    if (!cardOut) this.drop(mine.filter(({ kind }) => kind === 'proceeding'), PROMPT_END[by])
   }
 
   /** That agent's cards, oldest first, each with its own line. */
@@ -372,17 +378,17 @@ export class Notices {
     return this.dropOne(id, 'clarified')
   }
 
-  /** Its agent left, by an exit or a crash, which answers none of its asks (Ken, 2026-12-07): its plain or proceeding card
-   *  goes, and its waiting cards leave the dial and wait for it as a restored card does (look), so that the same session
-   *  back, resumed or reopened, finds them, held, as they rang as they came. One it never finds goes at its 24 hours.
-   *  Nothing for an agent with none. */
+  /** Its agent left, by an exit or a crash, which answers none of its asks (Ken, 2026-12-07): its proceeding card goes,
+   *  and its waiting and plain cards, needs still open, leave the dial and wait for it as a restored card does (look), so
+   *  that the same session back, resumed or reopened, finds them, held, as they rang as they came. One it never finds goes
+   *  at its 24 hours. Nothing for an agent with none. */
   ended(agentId: string): void {
     const mine = this.of(agentId)
     if (mine.length === 0) return
     this.change(() => {
       for (const card of mine) {
-        if (card.kind === 'waiting') card.unfound = true
-        else this.remove(card, 'gone')
+        if (card.kind === 'proceeding') this.remove(card, 'gone')
+        else card.unfound = true
       }
     })
   }
@@ -414,11 +420,12 @@ export class Notices {
   /** One kind of list as it is now: the core's Harness agents (`harness`), or the outside sources'. Each card of that kind
    *  still waiting for its agent, restored or of one that left, looks for it there: by its id; else by its session, for an
    *  agent that names one; else by a pane, for one that names none, so a card never moves to another session in the same
-   *  pane. Found, in a turn or not, it is that agent's, under the agent's id, among its other cards and under the same
-   *  caps: a turn is no answer (2026-11-27). Its rows are shown by one drawer replace however many were found. A card
-   *  found is not looked for again. Among the core's agents, each card whose pane has a new conversation ends
-   *  (newConversation), a waiting one before it shows. With none waiting, and no Harness card that names a session, the
-   *  list is not read. */
+   *  pane. Found, in a turn or not, it is that agent's, under the agent's id, among its other cards: a turn is no answer
+   *  (2026-11-27). Its waiting and plain cards are all kept, past ten too, as each is a need still open, and its next is
+   *  then refused until it is under ten (notify); its newest proceeding card alone is kept. Its rows are shown by one
+   *  drawer replace however many were found. A card found is not looked for again. Among the core's agents, each card
+   *  whose pane has a new conversation ends (newConversation), a waiting one before it shows. With none waiting, and no
+   *  Harness card that names a session, the list is not read. */
   look(harness: boolean, listed: () => readonly ListedAgent[]): void {
     const cards = [...this.cards.values()].filter(({ host }) => (host === 'harness') === harness)
     const named = harness ? cards.filter(namesSession) : []
@@ -539,11 +546,18 @@ export class Notices {
     return faces
   }
 
-  /** An agent's five newest waiting cards and its newest other card are kept. */
+  /** An agent's newest proceeding card is kept, the one that says what it goes on with now. Its waiting and plain cards
+   *  are never dropped here: a new one past a limit is refused instead (notify). */
   private fit(agentId: string): void {
-    const mine = this.of(agentId)
-    for (const card of mine.filter(({ kind }) => kind === 'waiting').slice(0, -NOTICE_WAITING_MAX)) this.remove(card, 'sixth')
-    for (const card of mine.filter(({ kind }) => kind !== 'waiting').slice(0, -1)) this.remove(card, 'replaced')
+    for (const card of this.of(agentId).filter(({ kind }) => kind === 'proceeding').slice(0, -1)) this.remove(card, 'replaced')
+  }
+
+  /** Whether a card of that kind would pass a limit: its agent's waiting and plain cards ([mine], as notify finds them,
+   *  those found by its keys too) at NOTICE_OPEN_MAX, or every agent's cards at NOTICES_PENDING_MAX. A proceeding card
+   *  that replaces its agent's own is no new card. */
+  private atLimit(kind: NoticeKind, mine: readonly Pending[]): boolean {
+    if (kind === 'proceeding') return !mine.some((card) => card.kind === 'proceeding') && this.cards.size >= NOTICES_PENDING_MAX
+    return mine.filter((card) => card.kind !== 'proceeding').length >= NOTICE_OPEN_MAX || this.cards.size >= NOTICES_PENDING_MAX
   }
 
   /** Those cards go, and what their agents show is settled; nothing at all for none, as a close by an id no card has
@@ -615,7 +629,7 @@ export class Notices {
 
   /** Every card 24 hours old by the wall clock goes; the next comes up as after any close. At the timer, and before a
    *  notify, a list or an attach: Node's timers do not run on in a sleep, so the timer can fire a day late. A scan of the
-   *  twenty at most. */
+   *  forty at most. */
   private expire(): void {
     const now = this.deps.clock()
     this.drop([...this.cards.values()].filter(({ at }) => now - at >= NOTICE_MAX_AGE_MS), 'expired')
