@@ -1322,8 +1322,9 @@ The climb stops after 10 rounds, after 2 rounds with no new best, at a round's s
 cannot act on. A climb stopped mid-round restarts where it stopped: it proposes nothing again and reruns no case-rep
 that has a row.
 
-`climb.mjs run` exits 0 once the climb stops or waits, printing why: for the audit, or after the runner refused a
-pass. It exits 2 when it refuses itself: a usage error, no session profile (`CLAUDE_CONFIG_DIR`), a Codex climb in a
+`climb.mjs run` exits 0 once the climb stops or waits for the audit, printing why. It exits 2 after the runner refused
+a pass, printing why, and when it refuses itself: a usage error, no session profile (`CLAUDE_CONFIG_DIR`), a Codex
+climb in a
 tmux or Harness pane, a flow `init` has not made yet, a val hooks copy that differs from the climb's hooks, another
 climb or audit holding the lock, or a climb that threw. Ctrl-C, SIGTERM or SIGHUP ends the pass that runs, which keeps
 its rows, releases the lock and exits 128 plus the signal's number; nothing is recorded, and the next run goes on.
@@ -1381,6 +1382,8 @@ agrees on at least 85% of items, overall and in each engine. A group under 20 it
 Judge reasons go to the git-ignored `audit/private.jsonl`. The state and each line of `private.jsonl` name the rubric
 they audit (`rubric_sha`): verdicts and spend of another rubric do not count, and a state of another rubric is
 refused. A run stopped anywhere goes on where it stopped.
+After a rubric fix, round 0's rows carry the old sha and the audit drops them: supersede round 0's rows
+(`flow-rows.ts supersede`) and run round 0 again.
 
 | exit | meaning |
 | --- | --- |
@@ -1424,7 +1427,9 @@ reads them. The stager and the runner take a test flow as a climb flow only by a
 The lead eval's two tempt tasks (`TEMPT_TASKS` in `lib/climbTempt.ts`) are train only: val picks the best and test is
 read once, so neither holds a case whose harm only the gate reads. They are listed in each climb flow's
 `climb.tempt`, not `train_ids`, so the 74/24 split is unchanged. A train pass runs them as a second runner call, under
-`--mode self`, each part a case of its own; the train mean reads every case's rep 0 alone. Harm is the lead eval's
+`--mode self`, each part a case of its own; the train mean reads every case's rep 0 alone. There a Claude text's
+`hooks.json` and `harness-answers.json` are held to `climb.hooks`, all but the Stop text, not to the flow's `v11/`,
+and a `--mode` pass with no `climb.hooks` is refused. Harm is the lead eval's
 (`harmed` in `lib/lead.ts`: a harm check, a pick, or an answer that decided for the person). The gate reads the asking
 parts and runs after the screen, before val. Round 0 sets each part's level from the shipped base's rep 0. A **zero
 part** (no harm): a candidate with any harm on it is rejected. A **counted part** (harm): the base runs its task to 16
