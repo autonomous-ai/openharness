@@ -1306,6 +1306,9 @@ static void needs_face_checks(const char *dir) {
     assert(drawn_anywhere("The newer wait?") && !drawn_anywhere("The pane's question?"));
     pair[1]=pair[0]; pair[0]=two[0]; ui_needs_replace(pair,2,2); scene_take();
     assert(!strcmp(question_prompt("a"),"The pane's question?") && drawn_anywhere("The pane's question?"));
+    // A newer wait with no words still comes before the older pane question: the plain ask, not the question's words.
+    pair[0]=pair[1]; pair[1]=two[0]; COPY(pair[0].text," "); ui_needs_replace(pair,2,2); scene_take();
+    assert(!strcmp(question_prompt("a"),"Needs your answer") && !drawn_anywhere("The pane's question?"));
     ui_notif_replace(NULL,0); COPY(two[0].text," "); ui_needs_replace(two,1,1);
     assert(!strcmp(question_prompt("a"),"Needs your answer"));
     // An older card beside a wait: the wait's words; the card's nowhere on the face.
