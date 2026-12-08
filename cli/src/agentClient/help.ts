@@ -5,11 +5,12 @@
 import { CLOSE_USAGE, EXIT, PS_USAGE, SHOW_USAGE, SPAWN_LIMITS, TELL_USAGE, WAIT_USAGE, WATCH_USAGE, WHOAMI_USAGE } from './commands.js'
 import { NEW_USAGE } from '../lib/newCommand.js'
 import { SEND_USAGE } from '../messages/command.js'
+import { KEYS_USAGE } from '../messages/keysCommand.js'
 import { outsideCaller } from './model.js'
 import { PERSON_SAID_YES } from '../lib/agentSettings.js'
 
 const synopsis = (usage: string): string => usage.split('\n')[0].replace(/^Usage: /, '')
-const sendLine = (): string => (SEND_USAGE.split('\n').find((l) => l.includes('harness send <name>[,<name>]')) ?? '').trim().split(/\s{2,}/)[0]
+const usageLine = (usage: string, holds: string): string => (usage.split('\n').find((l) => l.includes(holds)) ?? '').trim().split(/\s{2,}/)[0]
 
 export function agentsHelp(): string {
   return [
@@ -26,7 +27,8 @@ export function agentsHelp(): string {
     `        ${synopsis(WATCH_USAGE)}   a line each time it changes, for a program that follows it`,
     `        ${synopsis(CLOSE_USAGE)}`,
     `        ${synopsis(TELL_USAGE)}   more work for one you started, while the person allows it`,
-    `        ${sendLine()}`,
+    `        ${usageLine(SEND_USAGE, 'harness send <name>[,<name>]')}`,
+    `        ${usageLine(KEYS_USAGE, 'harness keys <teammate>')}`,
     '        harness browser --help   your browser, when your person has started it',
     '',
     'A whole job:',
@@ -46,7 +48,7 @@ export function agentsHelp(): string {
     '(Claude Code: AskUserQuestion; Codex: request_user_input) or in your reply, and only after their yes run',
     `harness settings <name> on ${PERSON_SAID_YES}. Never answer it for them.`,
     'Close what you started once you have its answer. Never close one you did not start.',
-    'When a harness needs the person, tell the person: only they answer it.',
+    'When a harness needs the person, tell the person: they answer it, or the tab\'s leader with harness keys.',
     'Never ask a harness to publish, deploy, delete or push.',
     '',
     'More: https://harness.autonomous.ai/agents',
