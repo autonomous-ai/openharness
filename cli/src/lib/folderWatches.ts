@@ -6,9 +6,11 @@
  * nothing: every remote viewer stream, every agent's URL and verdict, and the Store waited behind it (#4917).
  *
  * Here a folder is watched and closed on the worker, which says each change back, and chokidar hears it as from its
- * own watch: it reads the folder again, says the change raw, and tells the watch of the file the change names, in case
- * that one missed it. A file's watch stays on this thread, where closing one takes well under a millisecond (kqueue on
- * macOS), and still hears the file's own changes. The same on every platform, so there is one way.
+ * own watch: it reads the folder again, says the change raw, and tells the watch of the file or folder the change names,
+ * in case that one missed it. chokidar starts a folder's watch right after its first read; here the watch runs later, so
+ * the worker says when it does and chokidar reads the folder again then, or a file made between went unheard. A file's
+ * watch stays on this thread, where closing one takes well under a millisecond (kqueue on macOS), and still hears the
+ * file's own changes. The same on every platform, so there is one way.
  *
  * The worker never holds the process open. Its exit still waits for the worker, as Node joins every worker when the
  * process exits, and a worker's last act is to close the folder watches it still holds.
@@ -39,6 +41,7 @@ parentPort.on('message', ({ id, path, close }) => {
       fail(id, error)
     })
     watches.set(id, watcher)
+    parentPort.postMessage({ id, running: true })
   } catch (error) { fail(id, error) }
 })
 `
@@ -51,35 +54,40 @@ interface FolderWatch {
   failed: (error: unknown) => void
   /** Its raw event, which says a change as fs.watch names it. */
   raw: (event: string, name: string | null, details: { watchedPath: string }) => void
+  /** The listeners of the watcher's watches, by full path. */
+  named: Named
 }
 
-/** What the worker says of a folder watch: a change as fs.watch names it, or its failure. */
-interface Change { id: number; event: string; name: string | null; error?: { code?: string; message: string } }
+/** What the worker says of a folder watch: that it runs, a change as fs.watch names it, or its failure. */
+interface Said { id: number; running?: true; event: string; name: string | null; error?: { code?: string; message: string } }
 
 type Listener = (path: string) => unknown
+/** One watcher's listeners of each path it watches, file or folder, by full path: a folder's change that names one tells
+ *  it too. One watcher's only: chokidar holds one fs.watch of a path however many watchers ask and tells each listener
+ *  once, and here each watcher's folder has a watch of its own. */
+type Named = Map<string, Set<Listener>>
 
 let worker: Worker | null = null
 let nextId = 0
 /** The folder watches the worker holds, by id. */
 const held = new Map<number, FolderWatch>()
-/** The listeners of the file watches on this thread, by full path: a folder's change that names one tells it too. */
-const files = new Map<string, Set<Listener>>()
 let unavailableSaid = false
 
 function start(): Worker {
   // None of the process's own flags: a worker takes them by default, and one run with `--input-type=module` read its
   // CommonJS as a module and ended at once, every folder watch with it (found by this file's callers' specs).
   const started = new Worker(WORKER_SOURCE, { eval: true, execArgv: [] })
-  started.on('message', ({ id, event, name, error }: Change) => {
+  started.on('message', ({ id, running, event, name, error }: Said) => {
     const watch = held.get(id)
     if (!watch) return // Closed since.
     if (!error) {
-      // What chokidar's own folder watch does with a change.
+      // What chokidar's own folder watch does with a change; once it runs, a read for what changed since the first.
       watch.changed(watch.path)
+      if (running) return
       watch.raw(event, name, { watchedPath: watch.path })
       if (name && name !== watch.path) {
-        const file = join(watch.path, name)
-        for (const told of [...files.get(resolve(file)) ?? []]) told(file)
+        const named = join(watch.path, name)
+        for (const told of [...watch.named.get(resolve(named)) ?? []]) told(named)
       }
       return
     }
@@ -114,31 +122,32 @@ export function watchFoldersOffThread(watcher: FSWatcher): FSWatcher {
     unavailableSaid = true
     return watcher
   }
+  const named: Named = new Map()
   handler._watchWithNodeFs = (path, listener) => {
     // Polled (CHOKIDAR_USEPOLLING), a folder is read on a timer and never watched.
     if (handler.fsw.options.usePolling) return watch.call(handler, path, listener)
-    if (!isFolder(path)) return toldOfFolders(path, listener, watch.call(handler, path, listener))
+    if (!isFolder(path)) return toldByName(named, path, listener, watch.call(handler, path, listener))
     // What chokidar's own does first: the folder is one its parent holds.
     handler.fsw._getWatchedDir(dirname(path)).add(basename(path))
     const id = nextId++
     const raw = handler.fsw._emitRaw as FolderWatch['raw']
-    held.set(id, { path, changed: listener, failed: handler._boundHandleError, raw })
+    held.set(id, { path, changed: listener, failed: handler._boundHandleError, raw, named })
     const holder = worker ?? (worker = start())
     holder.postMessage({ id, path })
-    return () => { if (held.delete(id)) holder.postMessage({ close: id }) }
+    return toldByName(named, path, listener, () => { if (held.delete(id)) holder.postMessage({ close: id }) })
   }
   return watcher
 }
 
-/** A file's watch, which its folder's change that names it also tells, as chokidar's own folder watch does. */
-function toldOfFolders(path: string, listener: Listener, close: (() => void) | undefined): (() => void) | undefined {
+/** A watch, which its parent folder's change that names it also tells, as chokidar's own folder watch does. */
+function toldByName(named: Named, path: string, listener: Listener, close: (() => void) | undefined): (() => void) | undefined {
   if (!close) return close
   const full = resolve(path)
-  const listeners = files.get(full) ?? new Set()
-  files.set(full, listeners.add(listener))
+  const listeners = named.get(full) ?? new Set()
+  named.set(full, listeners.add(listener))
   return () => {
     listeners.delete(listener)
-    if (listeners.size === 0 && files.get(full) === listeners) files.delete(full)
+    if (listeners.size === 0 && named.get(full) === listeners) named.delete(full)
     close()
   }
 }
