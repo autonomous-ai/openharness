@@ -3753,6 +3753,48 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     expect(JSON.stringify(calls)).not.toContain('outside-2')
   })
 
+  // A Harness pane's card words go by the core's delivery, which answers whether they reached the pane
+  // (cable/paneDelivery.ts), never by the router, which answers nothing of the kind.
+  describe('paneSend', () => {
+    function setup(paneSend: CableHostWiring['paneSend']) {
+      const fleet = port()
+      const w = wiring({ fleet: () => fleet, paneSend })
+      const host = new DaemonCableHost(w)
+      const outside: HostAgent = { id: 'o1', engine: 'claude', sessionId: 's-o1', name: 'scratch', host: 'orca', app: 'orca',
+        state: 'idle', lastActivityAt: 0, unseenDone: false }
+      host.setRegistry(new HostRegistry([host.harness, { id: 'observed', list: () => [outside],
+        capabilities: () => ({ status: true, voice: true, focus: false, answer: false }),
+        send: async () => ({ ok: true }) }]))
+      return { host, fleet, w }
+    }
+
+    it('a Harness agent\'s words go to paneSend when it takes them, and the router never hears them', async () => {
+      const paneSend = vi.fn((_agentId: string, _text: string, _what: SendKind): Promise<SendOutcome> | undefined =>
+        Promise.resolve({ ok: true }))
+      const { host, fleet, w } = setup(paneSend)
+      expect(await host.sendTurn('r1', 'ship it', 'card')).toEqual({ ok: true })
+      expect(await host.sendTurn('r1', 'and test it')).toEqual({ ok: true })
+      expect(paneSend.mock.calls).toEqual([['r1', 'ship it', 'card'], ['r1', 'and test it', 'plain']])
+      expect(fleet.sendTurn).not.toHaveBeenCalled()
+      expect(w.sendTurn).not.toHaveBeenCalled()
+    })
+
+    it('paneSend that takes none leaves the words to the router', () => {
+      const paneSend = vi.fn((): Promise<SendOutcome> | undefined => undefined)
+      const { host, fleet } = setup(paneSend)
+      expect(host.sendTurn('r1', 'ship it')).toEqual({ ok: true })
+      expect(paneSend).toHaveBeenCalledWith('r1', 'ship it', 'plain')
+      expect(fleet.sendTurn).toHaveBeenCalledWith('r1', 'ship it')
+    })
+
+    it('an outside agent\'s words never ask paneSend', async () => {
+      const paneSend = vi.fn((): Promise<SendOutcome> | undefined => Promise.resolve({ ok: true }))
+      const { host } = setup(paneSend)
+      expect(await host.sendTurn('o1', 'ship it', 'card')).toEqual({ ok: true })
+      expect(paneSend).not.toHaveBeenCalled()
+    })
+  })
+
   it('says nothing of a fork that was refused before anyone was asked, and says a refused one that was', async () => {
     const fleet = port({ forkAgent: vi.fn(async () => ({ result: { ok: false as const, error: 'AGENT_NOT_FOUND' }, machineId: '', asked: false })) })
     const w = wiring({ fleet: () => fleet, opened: vi.fn() })
