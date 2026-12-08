@@ -40,5 +40,6 @@ uint16_t *pro_panel_strip(int which);   // 0 or 1
 // rectangle (x, y). Asynchronous: the buffer belongs to the
 // DMA until pro_panel_wait() returns. Waiting for the previous submit before the next one is the caller's job.
 void pro_panel_submit(int x, int y, int w, int h, const uint16_t *buf);
-// Block until the last submit has landed in the panel's framebuffer (250 ms; a timeout aborts to the reboot path).
+// Block until the last submit has landed in the panel's framebuffer. The timeout and what follows it are each panel's:
+// the Pro's 250 ms aborts to the reboot path; the Max's PPA wait falls back to the CPU (max_display.c).
 void pro_panel_wait(void);

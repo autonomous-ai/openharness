@@ -33,3 +33,5 @@ max_rect_t max_turn_rect(max_rect_t glass);
 // Turn w x h landscape pixels (rows packed at width w, the rectangle `glass`) into the panel rectangle
 // max_turn_rect(glass), rows packed at its width h. `src` and `dst` hold w * h pixels each and must not overlap.
 void max_turn_pixels(const uint16_t *src, int w, int h, uint16_t *dst);
+// False for a w x h glass strip the PPA's quarter turn may never finish on ESP-IDF 5.5.4: the CPU turns it instead.
+bool max_turn_ppa_safe(int w, int h);
