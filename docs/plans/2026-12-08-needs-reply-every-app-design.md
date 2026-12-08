@@ -11,7 +11,7 @@ Context: issue autonomous-ai/openharness#4829 and Diego's decision on it (2026-1
 
 Diego (2026-12-08): a Needs you card must be answerable with Reply (and Clarify for Claude Code) on the round dial and the
 Pro, whatever app the agent runs in. Today two cards of the same PM agent show no buttons: "Answer in Harness" (an agent in
-a Harness tab) and "Answer in Orca".
+a Harness tab) and "Answer in Orca". Later the same day: "Codex works like Claude Code", Reply and Clarify alike.
 
 ## What we found ("Answer in Orca")
 
@@ -31,25 +31,32 @@ agent's own entry on this computer's machine list, and its source's `takesCard`.
 
 - **A card of a live agent in any app** (Orca; iTerm2, Terminal, Ghostty and the other terminals Harness types into;
   VS Code and Cursor; the Claude and ChatGPT apps; herdr and tmux; a Harness tab) shows Reply on the round dial and on the
-  Pro, and Clarify beside it for Claude Code where its turn can be told (as today). The words reach the agent; the
+  Pro, and Clarify beside it for Claude Code and Codex where its turn can be told. The words reach the agent; the
   card goes when they reached it (rule 4 of the 2026-11-30 design), and stays when they did not, with the route's sentence.
 - **Another engine in a pane that types** (Cursor's agent, Gemini, OpenCode, ...): Reply types the words into its
   pane, as for Claude Code, when that engine's own hook has named its process (`caller`), so the pane is known to hold
   that conversation. An engine whose hook was never heard there gets no button: nothing tells which conversation the
-  pane holds. Clarify stays Claude Code's alone.
-- **Codex: its queue alone** (PM, 2026-12-08). Reply sends the words by `codex queue`, which names the thread, as today.
-  They are never typed into its pane, with no queue or after a queue that failed: Codex says nothing of `/new` until the
-  new thread's first turn, so the pane may hold another conversation by then.
+  pane holds. Clarify stays Claude Code's and Codex's.
+- **Codex works like Claude Code** (Diego, 2026-12-08; this replaces the PM's "its queue alone" of the same day). Reply
+  sends the words by `codex queue`, which names the thread, when there is one, as today. With no queue they are typed
+  into its pane under Claude Code's guards: a pane that types, an adapter that `pins`, and a hook that named the
+  session's `caller`. Never for a session a Codex daemon serves: the daemon runs its hooks with the first TUI's
+  environment, and its place is a Codex TUI found by its folder, whose pane may hold another thread. After a queue that was tried and failed, refused or timed out they are never typed: the
+  queue's own sentence answers ("Codex could not take it. Try again." / "Update ChatGPT, then try again.", "… did not
+  answer.", "… has not taken your last words yet."), and the card stays. Clarify as Claude Code's: outside Harness only
+  where its hooks and Harness's plugin (its Stop report) were heard, its turn held quiet as Claude Code's is.
+  **Risk:** Codex says nothing of `/new` until the new thread's first turn (its SessionStart), so words typed into its
+  pane, or delivered in a Harness tab, after the person started a new thread there reach that new thread.
 - **Claude Code with no route** that `voiceRefusal` names (Harness's plugin off, or Claude Code not restarted): Reply
   shows, and pressing it answers with that existing sentence ("For voice, run: harness device claude enable" /
   "Restart Claude Code for voice."), the card kept. This is how the agent's own face already refuses voice.
 - **A card whose session is gone** (no longer listed, or ended) leaves Needs you: it is no longer offered as answerable.
   The notice stays in Notices. A card whose agent is listed again (the session back) returns to Needs you as it was.
 - **Still no button**, as today, each listed in the PR for Diego: herdr's and cmux's own rows, a Claude Code that only the
-  scan found with no hook and no mod, an engine whose hook was never heard, a Codex with no queue (typed into its pane,
-  the words could reach the wrong conversation), an app that only holds words (`held`), a question with choices
-  (rule 9). They keep `Answer in <app>`.
-- **A Harness tab's card**: Reply, Clarify (Claude Code) and plain voice to that agent's face go through the core's
+  scan found with no hook and no mod, an engine whose hook was never heard, a Codex session its daemon serves with no
+  queue, an app that only holds words (`held`), a question with choices (rule 9). They keep `Answer in <app>`.
+- **A Harness tab's card**: Reply, Clarify (Claude Code and Codex; its turn is not held quiet there, for either) and
+  plain voice to that agent's face go through the core's
   `turns.deliver`. Delivered or started: reached, the card goes (rules 4 and 6 now hold in a Harness pane). Still queued
   after 20 s: taken back with `cancelDelivery`, and the dial says the existing "… is busy. Say it when it is done.".
   Already being taken: waited for, at most 65 s in all. Rejected: "Not sent. Try again."; no answer: "… did not answer.",
@@ -70,9 +77,20 @@ route goes to the PM as a draft first (Diego approves copy).
 - **Words to a Harness agent with an open card** go by `deliver` (a new delivery id per press), with the 20 s / 65 s
   rule above, the result mapped onto the reply's existing outcomes (reached, busy, refused, unknown). Every other dial
   voice keeps `turns.send`.
-- **`observed.ts` `cardTyper`** takes any engine whose hook named its `caller`, not Claude Code alone, but Codex, whose
-  card goes by its queue alone (no queue: no `takesCard`; a failed queue: refused, never typed); `takesClarify` is
-  unchanged (Claude Code alone).
+- **`observed.ts` `cardTyper`** takes any engine whose hook named its `caller`, not Claude Code alone, Codex too, but
+  never a session its Codex daemon serves (`servedBy`). A Codex card's words go by its queue when there is one, and a
+  queue that was tried is their only way: one that timed out may have queued them, and typed too they would run twice.
+- **Clarify for Codex.** `clarifies` (`noticeRules.ts`) names the engines whose card may have Clarify, Claude Code and
+  Codex, for `cardAct`, the desk's press and a Harness pane. Outside Harness `tellsTurn` takes Codex as Claude Code:
+  a hook heard and Harness's plugin heard, which for Codex is its Stop report (no mod). Its hooks tell a start
+  (UserPromptSubmit, which runs for a queued message too), a stop (Stop, which the plugin reports) and an abort
+  (Interrupt); its record is its rollout's tail. The queue route carries Clarify's mark as the mod's and a pane's do,
+  recorded before `codex queue` (an idle Codex may start the turn before it exits) and dropped if the queue then fails.
+  Known limits, each as loud as before or as Claude Code's: an errored Codex turn sends no Stop, so its quiet turn ends
+  when its record reads idle (at most 10 minutes); a message another client queues within 15 s of Clarify's, with
+  nothing heard between, is taken for its start, as a prompt the person types is for Claude Code (O27). The day counts
+  name `clarified` for Claude Code outside a pane alone (`DIAL_WAITING_CLARIFIED`): a Codex card Clarify ends is
+  counted `none` or `maybe`, and a pane's `unknown`, until a new name is agreed for the report.
 - **Claude Code with `voiceRefusal`**: `takesCard` says yes for the button; the reply's route answers with that sentence
   and keeps the card (no typing, no core call).
 - **A gone session**: the Needs you rows leave out a card whose agent has no entry on the machine list or whose session
@@ -84,8 +102,9 @@ door is the one Agent Messages and the agent browser already use, now open to th
 
 ## Testing
 
-- Unit, red then green: `cardAct` and `takesVoice` for a Harness agent; `cardTyper` for Cursor/Gemini with and
-  without a hook's caller, and never for Codex; the voiceRefusal reply; a gone session's card left out of the rows and back when listed; the
+- Unit, red then green: `cardAct` and `takesVoice` for a Harness agent; `cardTyper` for Cursor/Gemini and Codex with and
+  without a hook's caller, never for a Codex its daemon serves, and a Codex queue tried as its only way; Clarify for
+  Codex by its queue and typed, with and without its plugin heard, and in a Harness pane; the voiceRefusal reply; a gone session's card left out of the rows and back when listed; the
   Harness delivery path (delivered, started, queued 20 s → cancel → busy, taking → wait ≤ 65 s, rejected, unknown) with
   a fake core.
 - Pinning tests that a live hooked Claude Code card has Reply for each typing adapter (Orca, tabs, kitty, WezTerm,

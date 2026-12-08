@@ -9051,7 +9051,8 @@ describe('ObservedSource and a card\'s words typed into a terminal', () => {
     expect(calls).toHaveLength(1)
   })
 
-  // The hook's caller ties the pane to the conversation that rang, whatever the engine (#4829): Clarify stays Claude Code's.
+  // The hook's caller ties the pane to the conversation that rang, whatever the engine (#4829): Clarify stays Claude Code's
+  // and Codex's.
   it('are typed for another engine whose hook named its caller', async () => {
     const { calls, adapter } = typing()
     const { src, ev } = rung(adapter, [])
