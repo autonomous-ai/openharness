@@ -274,6 +274,7 @@ describe('createKeyPress', () => {
       // Enter went in and Esc did not: told "did not take Esc", the leader would press Enter again.
       ['KEY_NOT_TAKEN after one', said({ ok: false, code: 'KEY_NOT_TAKEN', pressed: 1, key: 'Escape' }), { error: 'UNCONFIRMED' }, MAYBE],
       ['KEY_NOT_TAKEN, the first may be in', said({ ok: false, code: 'KEY_NOT_TAKEN', pressed: 0, key: 'Enter', possibly: true }), { error: 'UNCONFIRMED' }, MAYBE],
+      ['KEY_NOT_TAKEN after two, the third may be in', said({ ok: false, code: 'KEY_NOT_TAKEN', pressed: 2, key: 'Escape', possibly: true }), { error: 'UNCONFIRMED' }, MAYBE],
       ['AGENT_CHANGED after one', said({ ok: false, code: 'AGENT_CHANGED', pressed: 1 }), { error: 'UNCONFIRMED' }, MAYBE],
       ['PANE_BUSY', said({ ok: false, code: 'PANE_BUSY', pressed: 0 }), { error: 'PANE_BUSY' }, 'api\'s pane is busy: try again'],
       ['AGENT_CHANGED', said({ ok: false, code: 'AGENT_CHANGED', pressed: 0 }), { error: 'CHANGED' }, 'api changed, ask again'],
@@ -327,6 +328,16 @@ describe('localDoor', () => {
     expect(request).toHaveBeenCalledWith('agent_keys', { agentId: 'api', keys: ['Escape'], engine: 'claude', deadlineMs: 50_000 },
       50_000 + KEYS_TIMES.door - 42_000)
     expect(close).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads the socket\'s own refusals, before any door, as nothing pressed', async () => {
+    const cases: Array<[string, KeyPressResult]> = [['UNSUPPORTED', { error: 'TOO_OLD' }], ['OWNER_REQUIRED', { error: 'KEY_NOT_TAKEN' }],
+      ['GUEST_NOT_ALLOWED', { error: 'KEY_NOT_TAKEN' }]]
+    for (const [code, result] of cases) {
+      const open = vi.fn(async (): Promise<Daemon> => ({ machineId: 'm1', close: vi.fn(), request: async () => ({ requestId: 'r1', error: code }) }))
+      const { press } = setup({ door: localDoor(where, open) })
+      expect(await press(request()), code).toEqual(result)
+    }
   })
 
   it('answers what kept the door from answering as the door answers, and closes the line', async () => {

@@ -133,7 +133,9 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest) =
     const known = deps.recorded(request.id)
     if (known) return Promise.resolve(known)
     const before = pressing.get(request.id) ?? refused.get(request.id)
-    if (before) return before.sender === senderOf(request) ? Promise.resolve(before.result) : Promise.reject(new MessageError('REFUSED', ID_TAKEN))
+    if (before) {
+      return before.sender === senderOf(request) ? Promise.resolve(before.result) : Promise.reject(new MessageError('REFUSED', ID_TAKEN))
+    }
     const result = press(request).finally(() => pressing.delete(request.id))
     pressing.set(request.id, { sender: senderOf(request), result })
     return result
