@@ -1,9 +1,11 @@
 // A Needs you card's words to a Harness pane, and plain words to a Harness agent with a card on the dials, by the core's
 // delivery (docs/plans/2026-12-08-needs-reply-every-app-design.md, "A Harness tab's card"). `turns.send` answers
 // nothing, so a Harness pane's card could not close on "reached" (docs/plans/2026-11-30-notice-reply-design.md, "A
-// Harness pane"); a delivery is told back under an id of the devices' own. A delivery waits behind a running turn, or
-// for a person's draft to leave the pane's box (#4843), so one still waiting at 20 s is taken back and the dial says the
-// agent is busy; one the pane is already taking is waited for, 65 s from the press at most.
+// Harness pane"); a delivery is told back under an id of the devices' own. An engine that takes typing mid-turn (Claude
+// Code, Codex) takes one typed into a running turn as that turn's follow-up (#4836, #4850): reached at once. A delivery
+// waits for a person's draft to leave the pane's box (#4843), and behind a running turn of an engine typed into between
+// turns only, so one still waiting at 20 s is taken back and the dial says the agent is busy; one the pane is already
+// taking is waited for, 65 s from the press at most.
 
 import type { AgentView, CoreApi, TurnDelivery } from '../core/api.js'
 import type { SendOutcome } from './cableSession.js'

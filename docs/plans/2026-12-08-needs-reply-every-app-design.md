@@ -66,8 +66,11 @@ agent's own entry on this computer's machine list, and its source's `takesCard`.
   voice alike, as before (the PM's decision A, 2026-12-08: tier A's O10). A home not Orca's is still queued under first.
 - **A Harness tab's card**: Reply, Clarify (Claude Code and Codex; its turn is not held quiet there, for either) and
   plain voice to that agent's face go through the core's
-  `turns.deliver`. Delivered or started: reached, the card goes (rules 4 and 6 now hold in a Harness pane). Still queued
-  after 20 s: taken back with `cancelDelivery`, and the dial says the existing "… is busy. Say it when it is done.".
+  `turns.deliver`. Delivered or started: reached, the card goes (rules 4 and 6 now hold in a Harness pane). A working
+  Claude Code or Codex takes the words as its running turn's follow-up (`typed_mid_turn`, #4836 and #4850): reached too.
+  Still queued after 20 s, held by the person's draft in the pane's box (#4843) or behind the turn of an engine typed
+  into between turns only: taken back with `cancelDelivery`, and the dial says the existing "… is busy. Say it when it
+  is done.".
   Already being taken: waited for, at most 65 s in all. Rejected: "Not sent. Try again."; no answer: "… did not answer.",
   the card stays. The `once` rule (C7: only `--done` closed a pane's waiting card) goes, since a pane's card now closes
   as any other.

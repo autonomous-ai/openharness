@@ -25,8 +25,9 @@
  *   `needs.text` ask is answered the whole text, Voice quotes it whole, and a dial that never asks is sent none of it;
  * - every app's card has Reply (docs/plans/2026-12-08-needs-reply-every-app-design.md, #4829): a Harness pane's card
  *   offers Voice and Clarify, and the words spoken into it reach the pane by the core's delivery with the card quoted, the
- *   row gone before the transcript; pressed while that agent works, the delivery is taken back after 20 s, the dial says
- *   it is busy and the card stays;
+ *   row gone before the transcript; pressed while that agent works, the words go in at once as its turn's follow-up and
+ *   the card closes the same; held by a draft the person left in the pane's box, the delivery is taken back after 20 s,
+ *   the dial says it is busy, and the draft and the card stay;
  * - a card whose session ended leaves the rows with no close and comes back, with no ring, once the same session is
  *   listed again;
  * - Claude Code with Harness's plugin off offers Voice on its card, which answers how to turn the plugin on and keeps it.
@@ -776,7 +777,7 @@ describe('the Needs you rows of a round dial', () => {
    *  dial, and how its shell calls the daemon. Its daemon is freshHearing's, signed in as ME: it serves under the account's
    *  machine id, and a window that selects the computer's own is relayed to the backend and never connects. */
   const inHarness = async (d: IsolatedDaemon, dial: FakeDial, folder: string):
-    Promise<{ agentId: string; sessionId: string; window: LocalClient; caller: Record<string, string>; cwd: string }> => {
+    Promise<{ agentId: string; sessionId: string; tmuxPane: string; window: LocalClient; caller: Record<string, string>; cwd: string }> => {
     const window = await LocalClient.connect(d, { machineId: ME.machineId })
     windows.push(window)
     const cwd = join(d.projectsDir, folder)
@@ -791,7 +792,7 @@ describe('the Needs you rows of a round dial', () => {
     }, SEEN_MS, 500)
     await listed(dial, agentId)
     const sessionId = String(bound.sessionId)
-    return { agentId, sessionId, window, caller: { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: sessionId }, cwd }
+    return { agentId, sessionId, tmuxPane: String(bound.tmuxPane), window, caller: { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: sessionId }, cwd }
   }
   /** Lines of the daemon's log that say a card went, for any reason (notices.ts). */
   const closes = (d: IsolatedDaemon): string[] => d.log().split('\n').filter((line) => /\[device\] notice · \S+$/.test(line))
@@ -833,16 +834,52 @@ describe('the Needs you rows of a round dial', () => {
     logHolds(d, id)
   })
 
-  // A delivery waits for a running turn: still queued at 20 s it is taken back, as the person most likely moved on
-  // (PANE_QUEUED_MS), and the dial says the sentence it already says of a busy agent.
-  it('a Harness pane at work: Voice on its card is taken back after 20 s, the dial says it is busy, and the card stays', async () => {
+  // A working Claude Code takes a delivery typed into its turn as that turn's follow-up (#4836, #4850, typed_mid_turn):
+  // the words reach it at once, well before the 20 s take-back (PANE_QUEUED_MS), and the card goes as at its prompt.
+  it('a Harness pane at work: Voice on its card goes into the running turn at once, the words land in the pane once, and the card closes', async () => {
     const { d, desk } = await freshHearing()
     const dial = await plugged(desk)
     const { agentId, sessionId, window, caller, cwd } = await inHarness(d, dial, 'in-harness')
-    // A turn held open until its next prompt, which the core holds back while it runs.
+    // A turn held open until its next prompt.
     const started = dial.messages.length
     window.send('message', { agentId, content: '!hold' })
     await dial.next((m) => m.t === 'turn.started' && m.agentId === agentId, SEEN_MS, 'its turn started', started)
+
+    const id = await rung(d, caller, cwd)
+    await row(dial, (each) => each.id === id && each.act === 'vc', 'Voice on the row')
+    const pressed = dial.messages.length
+    const pressedAt = Date.now()
+    const heard = await reply(dial, agentId, id, 'reply-1')
+    expect(heard).toMatchObject({ t: 'voice.transcript', agentId, text: WORDS })
+    expect(Date.now() - pressedAt).toBeLessThan(PANE_QUEUED_MS)
+    const taken = await until('the words in the pane', () => prompts(d, sessionId).find((prompt) => prompt.includes(WORDS)), 30_000, 100)
+    expect(taken.startsWith(WORDS)).toBe(true)
+    expect(taken).toContain(`My reply to your dial notice ${id}, asked `)
+    // Reached, so the card went before the dial heard the words were sent.
+    const before = needsFrames(dial, pressed).filter((frame) => dial.messages.indexOf(frame) < dial.messages.indexOf(heard))
+    expect(before.at(-1)).toMatchObject({ total: 0, items: [] })
+    expect(await open(d, caller, cwd)).toEqual([])
+    await closed(d, 'voice')
+    await until('"[device] pane words · reached" in the daemon\'s log', () => d.log().includes('[device] pane words · reached'), 30_000, 50)
+
+    // Typed once: no Enter or paste again, and the dial was told nothing else.
+    expect(prompts(d, sessionId).filter((prompt) => prompt.includes(WORDS))).toHaveLength(1)
+    expect(d.log()).not.toContain('[device] pane words · busy')
+    expect(await listAgain(dial)).toEqual([])
+    expect(said(dial, id, 'ring')).toHaveLength(1)
+    logHolds(d, id)
+  })
+
+  // A person's draft in the pane's box holds a delivery, which would be typed into it and sent with it (#4843): still
+  // held at 20 s it is taken back, as the person most likely moved on (PANE_QUEUED_MS), and the dial says the sentence
+  // it already says of a busy agent.
+  it('a Harness pane whose box holds the person\'s draft: Voice on its card is taken back after 20 s, the dial says it is busy, and the draft and the card stay', async () => {
+    const { d, desk } = await freshHearing()
+    const dial = await plugged(desk)
+    const { agentId, sessionId, tmuxPane, caller, cwd } = await inHarness(d, dial, 'in-harness')
+    const draft = 'a draft the person is still writing'
+    await d.tmux.run('send-keys', '-t', tmuxPane, '-l', draft)
+    await until('the draft to be drawn', async () => (await d.capture(tmuxPane)).includes(draft) || null, 15_000, 250)
 
     const id = await rung(d, caller, cwd)
     const card = await row(dial, (each) => each.id === id && each.act === 'vc', 'Voice on the row')
@@ -853,8 +890,12 @@ describe('the Needs you rows of a round dial', () => {
     expect(Date.now() - pressedAt).toBeGreaterThanOrEqual(PANE_QUEUED_MS)
     await until('"[device] pane words · busy" in the daemon\'s log', () => d.log().includes('[device] pane words · busy'), 30_000, 50)
 
-    // Nothing reached the pane, and the card is there as it was, for the person to say it again.
+    // Nothing reached the pane, the draft is as the person typed it, and the card is there as it was, for the person to
+    // say it again.
     expect(prompts(d, sessionId).filter((prompt) => prompt.includes(WORDS))).toEqual([])
+    const pane = await d.capture(tmuxPane)
+    expect(pane.split('\n').filter((line) => line.includes(draft))).toHaveLength(1)
+    expect(pane).not.toContain(WORDS)
     expect(await open(d, caller, cwd)).toEqual([id])
     expect(await listAgain(dial)).toMatchObject([{ id, agentId, kind: 'card', act: 'vc' }])
     expect(closes(d)).toEqual([])
