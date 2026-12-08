@@ -904,7 +904,8 @@ static void test_settings(void)
     CHECK(!cfg_muted);
     reset();
     feed("{\"t\":\"settings.set\",\"face\":3}");
-    CHECK(strstr(sent[0], "\"ok\":false") && strstr(sent[0], "\"face\":0"));
+    // face is the glass, in pixels across (the Pro's 720), and no host may set it
+    CHECK(strstr(sent[0], "\"ok\":false") && strstr(sent[0], "\"face\":720"));
     reset();
     feed("{\"t\":\"settings.set\",\"muted\":true,\"quiet\":false,\"round\":false,\"character\":0}");
     CHECK(strstr(sent[0], "\"ok\":true") && cfg_muted);
