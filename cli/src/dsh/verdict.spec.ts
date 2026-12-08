@@ -367,8 +367,8 @@ describe('DshVerdictWatcher, on Windows', () => {
 
 /** With chokidar as it is, in a process of its own: five agents' verdicts are watched, then `heard` renames one into
  *  place and says whether it was heard, and `unwatched` ends that agent's watch at once while the others stay. Counts the
- *  folders and files that reach fs.watch on this thread, and times the unwatch's call and the longest gap of a 10 ms
- *  ticker around it. */
+ *  folders and files that reach fs.watch on this thread, times the unwatch's call and the longest gap of a 10 ms ticker
+ *  around it, and says each line that told of a failed watch. */
 const VERDICTS = `
   const { default: fs } = await import('node:fs'), { syncBuiltinESMExports } = await import('node:module'), { join } = await import('node:path')
   const { default: chokidar } = await import('chokidar'), [root, kind] = args
@@ -376,19 +376,28 @@ const VERDICTS = `
   fs.watch = (path, ...rest) => { opened[fs.statSync(path, { throwIfNoEntry: false })?.isDirectory() ? 'folders' : 'files']++; return watch(path, ...rest) }
   syncBuiltinESMExports()
   const wait = (ms) => new Promise((done) => setTimeout(done, ms))
-  const until = async (done) => { for (const end = Date.now() + 40_000; !done() && Date.now() < end;) await wait(20); return done() }
+  const until = async (done, ms = 40_000) => { for (const end = Date.now() + ms; !done() && Date.now() < end;) await wait(20); return done() }
   const ready = [], made = chokidar.watch
   chokidar.watch = (...given) => { const watcher = made(...given); ready.push(new Promise((done) => watcher.once('ready', done))); return watcher }
   const { DshVerdictWatcher } = await src('dsh/verdict.ts')
-  const heard = []
-  const verdicts = new DshVerdictWatcher({ onChange: (agentId, verdict) => heard.push({ agentId, verdict }) })
+  // What says a watch failed: the verdict's own line, and the folder watches' worker's.
+  const heard = [], failed = []
+  console.log = (text) => { if (String(text).startsWith('[watch]')) failed.push(text) }
+  const verdicts = new DshVerdictWatcher({ onChange: (agentId, verdict) => heard.push({ agentId, verdict }),
+    log: (text) => { if (text.includes('watch error')) failed.push(text) } })
   for (const agent of ['a', 'b', 'c', 'd', 'e']) verdicts.watch(agent, join(root, agent, '.harness', 'verdict.json'))
   await Promise.all(ready)
   if (kind === 'heard') {
+    // Renamed again each second until heard: FSEvents drops a change made while it starts its stream again for a new
+    // folder. Until one is heard chokidar holds no watch of the file itself, so only the folder's watch can hear one.
     const file = join(root, 'a', '.harness', 'verdict.json')
-    fs.writeFileSync(file + '.tmp', JSON.stringify({ spec: 1, ready: true, summary: 'renamed' }))
-    fs.renameSync(file + '.tmp', file)
-    say({ ...opened, heard: await until(() => heard.some(({ agentId, verdict }) => agentId === 'a' && verdict?.summary === 'renamed')) })
+    let renamed = false
+    for (let i = 0; i < 40 && !renamed; i++) {
+      fs.writeFileSync(file + '.tmp', JSON.stringify({ spec: 1, ready: true, summary: 'renamed' }))
+      fs.renameSync(file + '.tmp', file)
+      renamed = await until(() => heard.some(({ agentId, verdict }) => agentId === 'a' && verdict?.summary === 'renamed'), 1_000)
+    }
+    say({ ...opened, heard: renamed, failed })
   } else {
     let last = performance.now(), gapMs = 0, ticks = 0
     const ticker = setInterval(() => { const now = performance.now(); gapMs = Math.max(gapMs, now - last); last = now; ticks++ }, 10)
@@ -399,7 +408,7 @@ const VERDICTS = `
     const after = ticks
     await until(() => ticks >= after + 3)
     clearInterval(ticker)
-    say({ ...opened, unwatchMs, gapMs })
+    say({ ...opened, unwatchMs, gapMs, failed })
   }`
 
 describe('verdict watches with chokidar as they are', () => {
@@ -411,12 +420,12 @@ describe('verdict watches with chokidar as they are', () => {
   // every stream and update in it waiting (#4917): no folder is watched on its thread, and an unwatch holds it for nothing.
   it('hand no folder to fs.watch on this thread, and one ends without holding the loop', () => {
     const run = inChild(VERDICTS, [root, 'unwatched'], 55_000)
-    expect(run).toMatchObject({ ended: true, said: { folders: 0 } })
+    expect(run).toMatchObject({ ended: true, said: { folders: 0, failed: [] } })
     expect(run.said.unwatchMs).toBeLessThan(250)
     expect(run.said.gapMs).toBeLessThan(1_000)
   }, 60_000)
 
   it('hear a verdict renamed into place', () => {
-    expect(inChild(VERDICTS, [root, 'heard'], 55_000)).toMatchObject({ ended: true, said: { folders: 0, heard: true } })
+    expect(inChild(VERDICTS, [root, 'heard'], 55_000)).toMatchObject({ ended: true, said: { folders: 0, heard: true, failed: [] } })
   }, 60_000)
 })

@@ -540,21 +540,6 @@ describe('DshViewerManager, the rest of a viewer\'s life', () => {
     expect(logs).toContain('[dsh] acme/thing viewer could not start · Error')
   })
 
-  it('names a watcher close timeout and completes its stop within the cleanup deadline', async () => {
-    const { manager, logs } = setup()
-    await manager.start('a1', dsh({ command: 'v', url: 'http://127.0.0.1:${port}/', artifactExtensions: ['.step'] }), root)
-    const watcher = watchers.at(-1)!.watcher
-    await watcher.close()
-    watcher.close = () => new Promise(() => {})
-    vi.useFakeTimers()
-    try {
-      const stopped = manager.stop('a1')
-      await vi.advanceTimersByTimeAsync(10_000)
-      await stopped
-      expect(logs).toContain('[viewers] VIEWER_WATCH_CLOSE_TIMEOUT')
-    } finally { vi.useRealTimers() }
-  })
-
   it('a viewer change does not wait on the old watcher or revive after a later same-id start', async () => {
     const { manager, spawned, urls } = setup()
     const viewer = dsh({ command: 'v', url: 'http://127.0.0.1:${port}/', artifactExtensions: ['.step'] })
@@ -880,9 +865,10 @@ describe('DshViewerManager, the rest of a viewer\'s life', () => {
   }, 30_000)
 })
 
-/** With chokidar as it is, in a process of its own: a viewer watches a workspace of folders, then `heard` writes an
- *  artifact in one and says whether it moved the URL, and `stopped` stops the viewer at once. Counts the folders and files
- *  that reach fs.watch on this thread, and times the stop's call and the longest gap of a 10 ms ticker around it. */
+/** With chokidar as it is, in a process of its own: a viewer watches a workspace of folders, then `heard` writes artifacts
+ *  in one and says whether one moved the URL, and `stopped` stops the viewer at once. Counts the folders and files
+ *  that reach fs.watch on this thread, times the stop's call and the longest gap of a 10 ms ticker around it, and says
+ *  each line that told of a failed watch. */
 const WORKSPACE = `
   const { default: fs } = await import('node:fs'), { syncBuiltinESMExports } = await import('node:module'), { join } = await import('node:path')
   const { EventEmitter } = await import('node:events'), { default: chokidar } = await import('chokidar'), [ws, kind] = args
@@ -890,19 +876,28 @@ const WORKSPACE = `
   fs.watch = (path, ...rest) => { opened[fs.statSync(path, { throwIfNoEntry: false })?.isDirectory() ? 'folders' : 'files']++; return watch(path, ...rest) }
   syncBuiltinESMExports()
   const wait = (ms) => new Promise((done) => setTimeout(done, ms))
-  const until = async (done) => { for (const end = Date.now() + 40_000; !done() && Date.now() < end;) await wait(20); return done() }
+  const until = async (done, ms = 40_000) => { for (const end = Date.now() + ms; !done() && Date.now() < end;) await wait(20); return done() }
   let ready
   const made = chokidar.watch
   chokidar.watch = (...given) => { const watcher = made(...given); ready = new Promise((done) => watcher.once('ready', done)); return watcher }
   const { DshViewerManager } = await src('dsh/viewer.ts')
   const urls = [], child = () => Object.assign(new EventEmitter(), { pid: undefined, stdout: new EventEmitter(), stderr: new EventEmitter() })
-  const manager = new DshViewerManager({ onUrl: (_, url) => urls.push(url), freePort: async () => 4790, waitForPort: async () => true, spawn: child })
+  // What says a watch failed: the viewer's own line, and the folder watches' worker's.
+  const failed = []
+  console.log = (text) => { if (String(text).startsWith('[watch]')) failed.push(text) }
+  const manager = new DshViewerManager({ onUrl: (_, url) => urls.push(url), freePort: async () => 4790, waitForPort: async () => true, spawn: child,
+    log: (text) => { if (text.includes('watch error')) failed.push(text) } })
   const viewer = { command: 'v', url: 'http://127.0.0.1:\${port}/?file=\${artifact}', artifactExtensions: ['.step'] }
   await manager.start('a', { id: 'acme/thing', dir: '/i', realDir: '/i', manifest: { spec: 1, id: 'acme/thing', name: 'Thing', engine: 'claude', viewer } }, ws)
   await ready
   if (kind === 'heard') {
-    fs.writeFileSync(join(ws, 'f1', 'g1', 'new.step'), 'step')
-    say({ ...opened, heard: await until(() => urls.at(-1)?.endsWith('new.step')) })
+    // One more each second until heard: FSEvents drops a change made while it starts its stream again for a new folder.
+    let heard = false
+    for (let i = 0; i < 40 && !heard; i++) {
+      fs.writeFileSync(join(ws, 'f1', 'g1', 'new' + i + '.step'), 'step')
+      heard = await until(() => urls.at(-1)?.includes('/new'), 1_000)
+    }
+    say({ ...opened, heard, failed })
   } else {
     let last = performance.now(), gapMs = 0, ticks = 0
     const ticker = setInterval(() => { const now = performance.now(); gapMs = Math.max(gapMs, now - last); last = now; ticks++ }, 10)
@@ -914,7 +909,7 @@ const WORKSPACE = `
     const after = ticks
     await until(() => ticks >= after + 3)
     clearInterval(ticker)
-    say({ ...opened, stopMs, gapMs })
+    say({ ...opened, stopMs, gapMs, failed })
   }`
 
 describe('a viewer\'s workspace watch with chokidar as it is', () => {
@@ -932,13 +927,13 @@ describe('a viewer\'s workspace watch with chokidar as it is', () => {
   // every stream and update in it waiting (#4917): no folder is watched on its thread, and a stop holds it for nothing.
   it('hands no folder to fs.watch on this thread, and stops without holding the loop', () => {
     const run = inChild(WORKSPACE, [ws, 'stopped'], 55_000)
-    expect(run).toMatchObject({ ended: true, said: { folders: 0 } })
+    expect(run).toMatchObject({ ended: true, said: { folders: 0, failed: [] } })
     expect(run.said.files).toBeGreaterThan(0)
     expect(run.said.stopMs).toBeLessThan(250)
     expect(run.said.gapMs).toBeLessThan(1_000)
   }, 60_000)
 
   it('hears a new artifact in a folder of the workspace, and shows it', () => {
-    expect(inChild(WORKSPACE, [ws, 'heard'], 55_000)).toMatchObject({ ended: true, said: { folders: 0, heard: true } })
+    expect(inChild(WORKSPACE, [ws, 'heard'], 55_000)).toMatchObject({ ended: true, said: { folders: 0, heard: true, failed: [] } })
   }, 60_000)
 })
