@@ -5,9 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { climbFiles, holdRunLock, reserve, settle, usedOn } from './lib/climbLedger.js'
-
-const DAY = '2026-12-07'
+import { climbFiles, holdRunLock, reserve, settle } from './lib/climbLedger.js'
 
 const dirs: string[] = []
 /** What a test started as a process of its own. It ends with the test, however that comes. */
@@ -26,49 +24,31 @@ function tempFile(name: string): { dir: string; file: string } {
 
 const lockOf = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as { pid: number; at: string }
 
-describe('the day ledger', () => {
-  it('counts a reservation with no settle, so a killed pass still counts', () => {
-    const { file } = tempFile('climb-ledger.jsonl')
-    expect(usedOn(file, DAY)).toEqual({ claude: 0, codex: 0 })
-    reserve(file, { id: 'p1', day: DAY, who: 'climb flow-climb', claude: 9, codex: 0 })
-    reserve(file, { id: 'p2', day: DAY, who: 'climb flow-codex-climb', claude: 6, codex: 6 })
-    expect(usedOn(file, DAY)).toEqual({ claude: 15, codex: 6 })
-  })
+const linesOf = (file: string) => readFileSync(file, 'utf8').split('\n')
 
-  it('counts a settled pass as what it used', () => {
+describe('the ledger', () => {
+  it("records a pass's reservation and its settle, each a whole line", () => {
     const { file } = tempFile('climb-ledger.jsonl')
-    reserve(file, { id: 'p1', day: DAY, who: 'climb flow-climb', claude: 9, codex: 0 })
+    reserve(file, { id: 'p1', who: 'climb flow-climb', claude: 9, codex: 0 })
     settle(file, { id: 'p1', claude: 4, codex: 0 })
-    expect(usedOn(file, DAY)).toEqual({ claude: 4, codex: 0 })
-    const lines = readFileSync(file, 'utf8').split('\n')
+    const lines = linesOf(file)
     expect(lines.pop()).toBe('')
     const read = lines.map((line) => JSON.parse(line) as Record<string, unknown>)
     expect(read).toEqual([
-      { kind: 'reserve', at: expect.any(String), id: 'p1', day: DAY, who: 'climb flow-climb', claude: 9, codex: 0 },
+      { kind: 'reserve', at: expect.any(String), id: 'p1', who: 'climb flow-climb', claude: 9, codex: 0 },
       { kind: 'settle', at: expect.any(String), id: 'p1', claude: 4, codex: 0 },
     ])
     for (const { at } of read) expect(new Date(at as string).toISOString()).toBe(at)
   })
 
-  it('counts only the given day', () => {
+  it('starts a line of its own after a torn last line', () => {
     const { file } = tempFile('climb-ledger.jsonl')
-    reserve(file, { id: 'p1', day: DAY, who: 'climb flow-climb', claude: 9, codex: 0 })
-    reserve(file, { id: 'p2', day: '2026-12-08', who: 'climb flow-codex-climb', claude: 5, codex: 2 })
-    // A settle carries no day: a pass that ran past 07:00 still counts on the day it was reserved.
-    settle(file, { id: 'p1', claude: 4, codex: 0 })
-    expect(usedOn(file, DAY)).toEqual({ claude: 4, codex: 0 })
-    expect(usedOn(file, '2026-12-08')).toEqual({ claude: 5, codex: 2 })
-    expect(usedOn(file, '2026-12-06')).toEqual({ claude: 0, codex: 0 })
-  })
-
-  it('skips a torn last line', () => {
-    const { file } = tempFile('climb-ledger.jsonl')
-    reserve(file, { id: 'p1', day: DAY, who: 'climb flow-climb', claude: 9, codex: 1 })
-    appendFileSync(file, '{"kind":"reserve","at":"2026-12-07T12:00:00.000Z","id":"p2","day":"2026-12-07","who":"cl')
-    expect(usedOn(file, DAY)).toEqual({ claude: 9, codex: 1 })
-    // The next line starts a line of its own, so it is not lost to the torn one.
-    reserve(file, { id: 'p3', day: DAY, who: 'audit', claude: 3, codex: 0 })
-    expect(usedOn(file, DAY)).toEqual({ claude: 12, codex: 1 })
+    reserve(file, { id: 'p1', who: 'climb flow-climb', claude: 9, codex: 1 })
+    appendFileSync(file, '{"kind":"reserve","at":"2026-12-07T12:00:00.000Z","id":"p2","who":"cl')
+    reserve(file, { id: 'p3', who: 'audit', claude: 3, codex: 0 })
+    const lines = linesOf(file)
+    expect(lines).toHaveLength(4)
+    expect(JSON.parse(lines[2])).toMatchObject({ kind: 'reserve', id: 'p3', who: 'audit', claude: 3 })
   })
 })
 
@@ -141,7 +121,7 @@ release()
     expect(files).toEqual({ ledger: join(shared, 'climb-ledger.jsonl'), lock: join(shared, 'climb.lock') })
     expect(climbFiles(join(dir, 'other', 'kit'))).toEqual(files)
     // The folder is there to write in, so the first climb or audit of a repo needs nothing made by hand.
-    reserve(files.ledger, { id: 'p1', day: DAY, who: 'audit', claude: 1, codex: 0 })
+    reserve(files.ledger, { id: 'p1', who: 'audit', claude: 1, codex: 0 })
     holdRunLock(files.lock)()
   })
 })

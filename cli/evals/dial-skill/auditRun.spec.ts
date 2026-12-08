@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AUDIT_JUDGES, auditStands, verdictFile } from './lib/audit.js'
 import { runAudit } from './lib/auditRun.js'
 import type { Clock, RunWindow } from './lib/climbClock.js'
-import { reserve, usedOn } from './lib/climbLedger.js'
 import { CLIMB_RUBRIC_SHA } from './lib/climbRows.js'
 import { claudeJudge } from './lib/judge.js'
 import type { Turn } from './lib/parse.js'
@@ -122,6 +121,21 @@ const callsMade = (): string[] => (existsSync(calls) ? readFileSync(calls, 'utf8
 const auditFile = (name: string) => join(tmp, 'audit', name)
 const privateLines = () => readFileSync(auditFile('private.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
 const NO_TEXT = /ref-|REASON-TEXT|Paste|wait for it/
+const ledgerFile = () => join(tmp, 'ledger.jsonl')
+/** The audit's calls the ledger booked, each checked to be one Claude unit reserved and settled. */
+function booked(): number {
+  const lines = existsSync(ledgerFile()) ? readFileSync(ledgerFile(), 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []
+  const settled = new Set(lines.filter((line) => line.kind === 'settle').map((line) => line.id))
+  const reserved = lines.filter((line) => line.kind === 'reserve' && line.who === 'audit')
+  for (const line of reserved) {
+    expect(line).toMatchObject({ claude: 1, codex: 0 })
+    expect(settled.has(line.id)).toBe(true)
+  }
+  return reserved.length
+}
+/** A ledger line as a climb pass leaves it, booked to the day the audit runs on. */
+const usedToday = (claude: number) =>
+  writeFileSync(ledgerFile(), JSON.stringify({ kind: 'reserve', at: MON_2000.toISOString(), id: 'climb-pass', day: DAY, who: 'climb flow-climb', claude, codex: 0 }) + '\n')
 
 describe('runAudit', () => {
   it("rejudges round 0's sample with both judges and writes a report and a verdict that stands", async () => {
@@ -135,8 +149,8 @@ describe('runAudit', () => {
     const made = callsMade()
     expect(made).toHaveLength(FULL)
     expect(made.filter((call) => call.startsWith('claude-fable-5-2 '))).toHaveLength(150)
-    // Every call is one Claude unit of the day.
-    expect(usedOn(join(tmp, 'ledger.jsonl'), DAY).claude).toBe(FULL)
+    // Every call is one Claude unit, booked and settled.
+    expect(booked()).toBe(FULL)
 
     const verdictText = readFileSync(verdictFile(tmp), 'utf8')
     const verdict = JSON.parse(verdictText)
@@ -205,15 +219,14 @@ describe('runAudit', () => {
     expect(verdicts).toHaveLength(made.length)
     for (const verdict of verdicts) expect(verdict.rubric_sha).toBe(CLIMB_RUBRIC_SHA)
 
-    // The same verdicts under an earlier rubric, each billed past the cap, and one unit of the day left.
+    // The same verdicts under an earlier rubric, each billed past the cap.
     writeFileSync(auditFile('private.jsonl'), verdicts.map((verdict) => JSON.stringify({ ...verdict, rubric_sha: 'earlier', usd: 100 }) + '\n').join(''))
-    reserve(join(tmp, 'ledger.jsonl'), { id: 'climb-pass', day: DAY, who: 'climb flow-climb', claude: 599 - made.length, codex: 0 })
 
-    const rerun = await audit()
+    const rerun = await audit({ capUsd: 0.5 })
 
-    // The sample's first call is asked again: no verdict of the earlier rubric counts as done, and none of its spend.
+    // The same calls are asked again: no verdict of the earlier rubric counts as done, and none of its spend.
     expect(rerun.exit).toBe(4)
-    expect(callsMade()).toEqual([...made, made[0]])
+    expect(callsMade()).toEqual([...made, ...made])
   })
 
   it('refuses a state of another rubric, naming the folder to move aside', async () => {
@@ -232,11 +245,10 @@ describe('runAudit', () => {
   it("draws the sample only once round 0 has run a climb flow's train case-reps", async () => {
     round0()
     const trainOf = (ids: string[]) => writeFileSync(join(tmp, 'flow-climb', '_state.json'), JSON.stringify({ train_ids: ids, climb: {} }))
-    // The day's units are used, so a run that draws its sample stops before its first call.
-    reserve(join(tmp, 'ledger.jsonl'), { id: 'climb-pass', day: DAY, who: 'climb flow-climb', claude: 600, codex: 0 })
     trainOf(['api-key.claude', 'other.claude', 'third.claude'])
 
-    const early = await audit()
+    // A cap that covers no call, so a run that draws its sample stops before its first call.
+    const early = await audit({ capUsd: 0.06 })
 
     expect(early.exit).toBe(2)
     expect(early.lines.join('\n')).toContain('flow-climb/baseline: train case-reps left to run in round 0: 2')
@@ -244,7 +256,7 @@ describe('runAudit', () => {
 
     trainOf(['api-key.claude'])
 
-    const ready = await audit()
+    const ready = await audit({ capUsd: 0.06 })
 
     expect(ready.exit).toBe(4)
     expect(existsSync(auditFile('state.json'))).toBe(true)
@@ -263,7 +275,7 @@ describe('runAudit', () => {
     expect(existsSync(auditFile('state.json'))).toBe(false)
   })
 
-  it('stops outside the night window, at the day cap and at the spend cap', async () => {
+  it('stops outside the night window and at the spend cap', async () => {
     round0()
 
     const outside = await audit({ at: MON_1000 })
@@ -275,14 +287,18 @@ describe('runAudit', () => {
     const broke = await audit({ capUsd: 0.06 })
     expect(broke.exit).toBe(4)
     expect(callsMade()).toHaveLength(0)
-
-    // 599 of the day's 600 units are gone: one call, then a stop.
-    reserve(join(tmp, 'ledger.jsonl'), { id: 'climb-pass', day: DAY, who: 'climb flow-climb', claude: 599, codex: 0 })
-    const full = await audit()
-    expect(full.exit).toBe(4)
-    expect(callsMade()).toHaveLength(1)
-    expect(usedOn(join(tmp, 'ledger.jsonl'), DAY).claude).toBe(600)
   })
+
+  it('runs every call though the ledger shows 10,000 Claude units used today: there is no daily cap', async () => {
+    round0()
+    usedToday(10_000)
+
+    const { exit } = await audit()
+
+    expect(exit).toBe(0)
+    expect(callsMade()).toHaveLength(FULL)
+    expect(booked()).toBe(FULL)
+  }, SLOW)
 
   it('stops at an account limit with exit 3, and refuses to run for resume_hours after', async () => {
     round0()
@@ -291,7 +307,7 @@ describe('runAudit', () => {
 
     expect(limited.exit).toBe(3)
     expect(callsMade()).toHaveLength(1)
-    expect(usedOn(join(tmp, 'ledger.jsonl'), DAY).claude).toBe(1)
+    expect(booked()).toBe(1)
     expect(JSON.parse(readFileSync(auditFile('state.json'), 'utf8')).paused_until).toBe(MON_2100)
 
     const early = await audit({ at: MON_2030 })
@@ -306,19 +322,18 @@ describe('runAudit', () => {
     expect(JSON.parse(readFileSync(auditFile('state.json'), 'utf8')).paused_until).toBe('2026-12-07T17:00:00.000Z')
   })
 
-  it('asks an overloaded judge again after a backoff, each call a unit of the day', async () => {
+  it('asks an overloaded judge again after a backoff, each call a unit booked', async () => {
     round0()
-    // Ten units left today: two overloaded calls, then eight verdicts.
-    reserve(join(tmp, 'ledger.jsonl'), { id: 'climb-pass', day: DAY, who: 'climb flow-climb', claude: 590, codex: 0 })
 
     const { exit, lines, slept } = await audit({ env: { FAKE_OVERLOADED: '2' } })
 
-    expect(exit).toBe(4)
+    // Two overloaded calls, then every verdict.
+    expect(exit).toBe(0)
     const made = callsMade()
-    expect(made).toHaveLength(10)
+    expect(made).toHaveLength(FULL + 2)
     // The first item's first judge, asked three times.
     expect(made.slice(0, 3)).toEqual([made[0], made[0], made[0]])
-    expect(usedOn(join(tmp, 'ledger.jsonl'), DAY).claude).toBe(600)
+    expect(booked()).toBe(FULL + 2)
     // About 1 s, then about 2 s, each with its jitter.
     const waits = slept.map((at) => at.getTime() - MON_2000.getTime())
     expect(waits).toHaveLength(2)
@@ -328,7 +343,7 @@ describe('runAudit', () => {
     expect(waits[1]).toBeLessThanOrEqual(3000)
     expect(privateLines().flatMap((line) => (line.failure ? [line.failure] : []))).toEqual(['overloaded', 'overloaded'])
     for (const line of lines) expect(line).not.toMatch(/RAW-ERROR|API Error/)
-  })
+  }, SLOW)
 
   it('stops with exit 5 when a judge is still overloaded after five calls, and names the class alone', async () => {
     round0()
@@ -338,7 +353,7 @@ describe('runAudit', () => {
     expect(exit).toBe(5)
     expect(callsMade()).toHaveLength(5)
     expect(slept).toHaveLength(4)
-    expect(usedOn(join(tmp, 'ledger.jsonl'), DAY).claude).toBe(5)
+    expect(booked()).toBe(5)
     expect(lines.join('\n')).toContain('(overloaded)')
     expect(lines.join('\n')).not.toMatch(/RAW-ERROR|API Error/)
     expect(existsSync(verdictFile(tmp))).toBe(false)
@@ -352,7 +367,7 @@ describe('runAudit', () => {
     expect(exit).toBe(5)
     expect(callsMade()).toHaveLength(1)
     expect(slept).toHaveLength(0)
-    expect(usedOn(join(tmp, 'ledger.jsonl'), DAY).claude).toBe(1)
+    expect(booked()).toBe(1)
     expect(lines.join('\n')).toContain('(error)')
     expect(lines.join('\n')).not.toMatch(/RAW-ERROR|signed in/)
   })

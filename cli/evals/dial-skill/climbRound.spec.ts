@@ -7,7 +7,6 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Clock } from './lib/climbClock.js'
 import { type ClimbRecord, initFlow, readState } from './lib/climbFlows.js'
-import { reserve, usedOn } from './lib/climbLedger.js'
 import { execCapOf, type Pass } from './lib/climbPlan.js'
 import type { Candidate, Proposal } from './lib/climbPropose.js'
 import { CLIMB_RUBRIC_SHA, numberOf, rowsOf } from './lib/climbRows.js'
@@ -31,7 +30,7 @@ const FRIDAY_20 = '2026-12-11T13:00:00.000Z' // Friday 20:00
 const TUESDAY_10 = '2026-12-08T03:00:00.000Z' // Tuesday 10:00
 const TUESDAY_11 = '2026-12-08T04:00:00.000Z'
 const TUESDAY_12 = '2026-12-08T05:00:00.000Z'
-const TUESDAY_02 = '2026-12-07T19:00:00.000Z' // Tuesday 02:00, in Monday's quota
+const TUESDAY_02 = '2026-12-07T19:00:00.000Z' // Tuesday 02:00
 const TUESDAY_07 = '2026-12-08T00:00:00.000Z'
 const TUESDAY_18 = '2026-12-08T11:00:00.000Z'
 
@@ -167,6 +166,12 @@ const DRY: Record<string, number> = {
 const dry = (variant: string, split: string) => DRY[`${variant} ${split}`] ?? 0
 
 const ledgerLines = (w: World) => readFileSync(w.ledger, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { kind: string; id: string })
+/** The Claude units of each reservation the ledger has no settle for, as a killed pass leaves it. */
+const unsettled = (w: World) => {
+  const lines = ledgerLines(w) as { kind: string; id: string; claude: number }[]
+  const settled = new Set(lines.filter((line) => line.kind === 'settle').map((line) => line.id))
+  return lines.filter((line) => line.kind === 'reserve' && !settled.has(line.id)).map((line) => line.claude)
+}
 
 describe('the round driver', () => {
   it('dry run: one round proposes 4, screens on train, validates 2 beside the best and keeps the better', async () => {
@@ -533,34 +538,57 @@ describe('the round driver', () => {
     expect(r.calls.map((c) => c.at)).toEqual([TUESDAY_10])
   })
 
-  it('waits for the night window on a weekday at 10:00, and for 07:00 Vietnam time once the day cap is used', async () => {
-    const day = world('claude', { window: 'night' })
+  it('waits for the night window on a weekday at 10:00', async () => {
+    const w = world('claude', { window: 'night' })
     const { clock, sleeps } = clockAt(TUESDAY_10)
-    const r = runner(day, clock, { steps: [{ exit: 2 }] })
-    await climb(runOf(day), depsOf(day, clock, r, proposer()))
+    const r = runner(w, clock, { steps: [{ exit: 2 }] })
+    await climb(runOf(w), depsOf(w, clock, r, proposer()))
     expect(sleeps).toEqual([TUESDAY_18])
     expect(r.calls.map((c) => c.at)).toEqual([TUESDAY_18])
-
-    const night = world('claude', { window: 'night' })
-    reserve(night.ledger, { id: 'used', day: '2026-12-07', who: 'climb flow-climb', claude: 600, codex: 0 })
-    const late = clockAt(TUESDAY_02)
-    const r2 = runner(night, late.clock, { steps: [{ exit: 2 }] })
-    await climb(runOf(night), depsOf(night, late.clock, r2, proposer()))
-    expect(late.sleeps).toEqual([TUESDAY_07, TUESDAY_18])
-    expect(r2.calls.map((c) => c.at)).toEqual([TUESDAY_18])
   })
 
-  it('ends a chunk by 07:00, where the day starts again, though the weekend window runs on', async () => {
+  it("runs its pass at once though the ledger shows 10,000 Claude units used today, and books the pass's units", async () => {
+    const w = world('claude', { window: 'night' })
+    // There is no daily cap: what the ledger holds is a record, and the climb does not wait on it.
+    appendFileSync(w.ledger, `${JSON.stringify({ kind: 'reserve', at: TUESDAY_02, id: 'used', day: '2026-12-07', who: 'climb flow-climb', claude: 10_000, codex: 0 })}\n`)
+    const { clock, sleeps } = clockAt(TUESDAY_02)
+    const r = runner(w, clock, { steps: [{ exit: 2 }] })
+    await climb(runOf(w), depsOf(w, clock, r, proposer()))
+    expect(sleeps).toEqual([])
+    expect(r.calls.map((c) => c.at)).toEqual([TUESDAY_02])
+    const pass = ledgerLines(w).filter((line) => line.id !== 'used')
+    expect(pass.map((line) => line.kind)).toEqual(['reserve', 'settle'])
+    expect(pass[1].id).toBe(pass[0].id)
+  })
+
+  it('runs past 07:00 when the window is any', async () => {
     const w = world()
-    // Saturday 06:59 Vietnam time: no case-rep ends in the minute left of Friday's day.
+    // Saturday 06:59 Vietnam time.
     const { clock, sleeps } = clockAt('2026-12-11T23:59:00.000Z')
     const r = runner(w, clock, { steps: [{ exit: 2 }] })
 
     await climb(runOf(w), depsOf(w, clock, r, proposer()))
 
-    expect(sleeps).toEqual(['2026-12-12T00:00:00.000Z'])
-    expect(r.calls.map((c) => c.at)).toEqual(['2026-12-12T00:00:00.000Z'])
-    expect(ledgerLines(w).find((line) => line.kind === 'reserve')).toMatchObject({ day: '2026-12-12' })
+    expect(sleeps).toEqual([])
+    expect(r.calls.map((c) => c.at)).toEqual(['2026-12-11T23:59:00.000Z'])
+  })
+
+  it("ends a chunk by the night window's end, which a weekend night runs past 07:00 to Monday", async () => {
+    // Tuesday 06:59 Vietnam time: no case-rep ends in the minute left of the night.
+    const weekday = world('claude', { window: 'night' })
+    const late = clockAt('2026-12-07T23:59:00.000Z')
+    const r = runner(weekday, late.clock, { steps: [{ exit: 2 }] })
+    await climb(runOf(weekday), depsOf(weekday, late.clock, r, proposer()))
+    expect(late.sleeps).toEqual([TUESDAY_07, TUESDAY_18])
+    expect(r.calls.map((c) => c.at)).toEqual([TUESDAY_18])
+
+    // Saturday 06:59 Vietnam time: the weekend window runs on.
+    const weekend = world('claude', { window: 'night' })
+    const saturday = clockAt('2026-12-11T23:59:00.000Z')
+    const r2 = runner(weekend, saturday.clock, { steps: [{ exit: 2 }] })
+    await climb(runOf(weekend), depsOf(weekend, saturday.clock, r2, proposer()))
+    expect(saturday.sleeps).toEqual([])
+    expect(r2.calls.map((c) => c.at)).toEqual(['2026-12-11T23:59:00.000Z'])
   })
 
   it('gives --approve-harness to no pass that starts after the climb first waited', async () => {
@@ -597,9 +625,8 @@ describe('the round driver', () => {
     const killed = runner(w, clock, { steps: [{}, {}, { cases: 1, kill: true }] })
     await expect(climb(runOf(w), depsOf(w, clock, killed, p))).rejects.toThrow('killed')
     expect(killed.calls.map((c) => c.variant)).toEqual(['baseline', 'v1', 'v2'])
-    // 11 units a pass (3 need case-reps of 3, a no-need one, a probe) and the proposer's 1: the killed pass counts its
-    // reservation in full.
-    expect(usedOn(w.ledger, '2026-12-12')).toEqual({ claude: 11 + 1 + 11 + 11, codex: 0 })
+    // 11 units a pass (3 need case-reps of 3, a no-need one, a probe): the killed pass's reservation stays unsettled.
+    expect(unsettled(w)).toEqual([11])
 
     const again = runner(w, clock, { steps: [{ exit: 2 }] })
     await climb(runOf(w), depsOf(w, clock, again, p))
@@ -633,7 +660,7 @@ describe('the round driver', () => {
     await expect(climb(runOf(w), depsOf(w, clock, runner(w, clock), proposer({ fail: () => new Error('killed') })))).rejects.toThrow('killed')
 
     expect(proposerLines(w).settled).toEqual([])
-    expect(usedOn(w.ledger, '2026-12-12')).toEqual({ claude: 11 + 1, codex: 0 })
+    expect(unsettled(w)).toEqual([1])
   })
 
   it('counts the reservation of a proposer call that never returns', async () => {
@@ -647,7 +674,7 @@ describe('the round driver', () => {
     await calling
 
     expect(proposerLines(w).settled).toEqual([])
-    expect(usedOn(w.ledger, '2026-12-12')).toEqual({ claude: 11 + 1, codex: 0 })
+    expect(unsettled(w)).toEqual([1])
   })
 
   it("reruns the best's val rows recorded under another harness", async () => {
