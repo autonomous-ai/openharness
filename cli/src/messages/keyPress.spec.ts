@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { AgentClientError, type Daemon, type Where } from '../agentClient/daemon.js'
 import type { Directory, DirectoryTab, Member } from './directory.js'
 import { KEYS_TIMES, keysLogLine, type KeyPressRequest, type KeyPressResult, type KeysEntry } from './keys.js'
-import { createKeyPress, localDoor, type KeyPressDeps } from './keyPress.js'
+import { createKeyPress, localDoor, REFUSALS_KEPT, type KeyPressDeps } from './keyPress.js'
 
 /* The teammate's computer: it checks the tab's leader from its own directory, then presses the keys through its own
  * local API (docs/plans/2026-12-08-leader-sends-keys-design.md, "Who may send", "The leader check"). */
@@ -204,6 +204,56 @@ describe('createKeyPress', () => {
     expect(failed.deps.door).not.toHaveBeenCalled()
     expect(failed.deps.refresh).not.toHaveBeenCalled()
     expect(failed.logs).toEqual([])
+  })
+
+  it('refuses a command under the id of another sender\'s that is being pressed', async () => {
+    let open!: () => void
+    const door = vi.fn(() => new Promise<Record<string, unknown>>((resolve) => { open = () => resolve({ ok: true }) }))
+    const { press } = setup({ door, directory: directoryOf({ ...app, leader: lead }) })
+    const first = press(request())
+    await vi.waitFor(() => expect(door).toHaveBeenCalledTimes(1))
+    // Answered as the same command, it would tell another sender what became of this one.
+    const other = press(request({ from: fromPhone })).catch((error: unknown) => error)
+    open()
+    expect(await first).toEqual({ state: 'sent' })
+    expect(await other).toMatchObject({ code: 'REFUSED' })
+    expect(door).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers a refusal judged before its tab was known again, for a command that arrives late', async () => {
+    let on = false
+    const { press, deps, set, logs } = setup({ on: () => on, directory: null })
+    // Off, then the tabs unreadable, then a teammate not in the tab: none of them in the history.
+    expect(await press(request())).toEqual({ error: 'TEAMMATE_OFF' })
+    on = true
+    expect(await press(request({ id: 'm0abc124' }))).toEqual({ error: 'DIRECTORY_UNAVAILABLE' })
+    set(directoryOf({ ...app, panes: [lead, phone] }))
+    expect(await press(request({ id: 'm0abc125' }))).toEqual({ error: 'NOT_IN_TAB' })
+    expect(await press(request({ id: 'm0abc126', to: { ...phone, name: 'phone' } }))).toEqual({ error: 'NOT_YOURS' })
+    // Each arrives again once its cause is gone: the first answer stands, nothing is pressed, nothing logged again.
+    set(directoryOf(app))
+    const logged = logs.length
+    expect(await press(request())).toEqual({ error: 'TEAMMATE_OFF' })
+    expect(await press(request({ id: 'm0abc124' }))).toEqual({ error: 'DIRECTORY_UNAVAILABLE' })
+    expect(await press(request({ id: 'm0abc125' }))).toEqual({ error: 'NOT_IN_TAB' })
+    expect(await press(request({ id: 'm0abc126', to: { ...phone, name: 'phone' } }))).toEqual({ error: 'NOT_YOURS' })
+    expect(deps.door).not.toHaveBeenCalled()
+    expect(logs).toHaveLength(logged)
+    // Another sender's command under one of those ids is told nothing of it.
+    await expect(press(request({ id: 'm0abc124', from: fromPhone }))).rejects.toMatchObject({ code: 'REFUSED' })
+    // A new command presses.
+    expect(await press(request({ id: 'm0abc127' }))).toEqual({ state: 'sent' })
+  })
+
+  it('keeps the last refusals judged before a tab was known, no more', async () => {
+    const { press, deps, set } = setup({ directory: null })
+    const id = (n: number) => `m${String(n).padStart(7, '0')}`
+    for (let n = 0; n <= REFUSALS_KEPT; n++) expect(await press(request({ id: id(n) }))).toEqual({ error: 'DIRECTORY_UNAVAILABLE' })
+    set(directoryOf(app))
+    // The oldest is judged again; the last ones are still answered as before.
+    expect(await press(request({ id: id(0) }))).toEqual({ state: 'sent' })
+    expect(await press(request({ id: id(REFUSALS_KEPT) }))).toEqual({ error: 'DIRECTORY_UNAVAILABLE' })
+    expect(deps.door).toHaveBeenCalledTimes(1)
   })
 
   it('keeps nothing in flight once a command settles: what it became is the history\'s', async () => {
