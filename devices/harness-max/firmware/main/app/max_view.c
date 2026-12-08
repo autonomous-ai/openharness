@@ -191,6 +191,51 @@
 #define OPEN_H 300
 #define OPEN_ALL_W 1450
 #define OPEN_ALL_H 330
+// The bell column, while a card waits (v5's overview and empty-agents frames).
+#define BELL_DISC_X 1776   // the 112 px disc: a 2 px rim round the card
+#define BELL_DISC_Y 128
+#define BELL_DISC 112
+#define BELL_X 1806        // v5's 52 px bell, centred on the disc
+#define BELL_Y 158
+#define BELL_STEPS 8       // chords a curve of the bell
+#define BADGE_X 1852       // the count's 48 px disc, over the bell's top right
+#define BADGE_Y 112
+#define BADGE 48
+#define BELL_DOT_Y 352     // the page dots under the bell
+#define BELL_DOTS 4        // decision 9: at most four, around the page shown
+#define BELL_HIT_H 320
+
+// The toast (v5's toast frame), over the Overview, No agents yet, an agent's page and Talk.
+#define TOAST_X 960
+#define TOAST_Y 332
+#define TOAST_W 760
+#define TOAST_H 124
+#define TOAST_R 28
+#define TOAST_EDGE 3
+#define TOAST_PET_X 974    // the pet's 96 px black box
+#define TOAST_PET_Y 346
+#define TOAST_PET_BOX 96
+#define TOAST_PET_R 24
+#define TOAST_FEET 438
+#define TOAST_PET_ROOM 88  // the pet, its "?" too, rises no higher than y 350
+#define TOAST_TEXT_X 1090
+#define TOAST_NAME_Y 348
+#define TOAST_NAME_W 380
+#define TOAST_LINE_Y 400
+#define TOAST_LINE_W 610
+#define TOAST_CHIP_X 1478  // v5's smaller chip: 46 px, a 12 px disc, 16 px padding inside its 2 px border
+#define TOAST_CHIP_Y 350
+#define TOAST_CHIP_H 46
+#define TOAST_CHIP_DISC 12
+#define TOAST_CHIP_DISC_DX 18
+#define TOAST_CHIP_TEXT_DX 42
+#define TOAST_CHIP_FRAME 60
+
+// Reply's Talk: the card's question quoted under the name (v5's talking frame).
+#define QUOTE_X 420
+#define QUOTE_Y 100
+#define QUOTE_W 1300
+
 // needs.c's ht_needs_scroll_end and this view agree on the letter: every Max build sets these (test/run.sh, golden.sh,
 // main/CMakeLists.txt), five lines of 48 px, four under a line.
 _Static_assert(HT_NEEDS_PITCH == 48 && HT_NEEDS_WINDOW == 240 && HT_NEEDS_WINDOW_LINE == 192,
@@ -233,10 +278,12 @@ static void harness_tile(ht_scene_t *s, int x, int y, int S, const ht_pro_font_t
 // The canvas has no lines, and pod_tri_inner refuses coordinates past 1023 px (pod_draw.c:647), which the Pro's 720 px
 // glass never reaches and the Max's next column does. So a stroke is an alpha image, baked on its first frame: each
 // pixel's coverage is its distance to the nearest segment across a one-pixel ramp centred on the edge (as pod_arc's),
-// which makes the ends and the joins round. The images are static (15,276 bytes for the two chevrons and Talk's ✕),
-// drawn by the render task alone and never changed once baked, so an image run's pixels hold still for the damage pass.
+// which makes the ends and the joins round. The images are static (20,676 bytes for the two chevrons, Talk's ✕ and the
+// bell), drawn by the render task alone and never changed once baked, so an image run's pixels hold still for the
+// damage pass. Segments and widths are in sixteenths of a px: the bell's curves fall between pixels.
+#define P(v) ((v) * 16)
 typedef struct {
-    int16_t seg[2][4];        // x0 y0 x1 y1 of each segment, on the glass
+    const int16_t (*seg)[4];  // x0 y0 x1 y1 of each segment, on the glass
     uint8_t segs, width;
     unsigned colour;
     int16_t x0, y0, w, h;     // the image's box: the segments' box grown by half the width and the ramp, rounded up
@@ -250,26 +297,38 @@ typedef struct {
 #define BACK_CHEVRON_H 72
 static uint16_t back_px[BACK_CHEVRON_W * BACK_CHEVRON_H];
 static uint8_t back_alpha[BACK_CHEVRON_W * BACK_CHEVRON_H];
-static stroke_t back_chevron = {{{94, 158, 64, 190}, {64, 190, 94, 222}}, 2, 7, INK,
+static const int16_t back_seg[][4] = {{P(94), P(158), P(64), P(190)}, {P(64), P(190), P(94), P(222)}};
+static stroke_t back_chevron = {back_seg, 2, P(7), INK,
                                 60, 154, BACK_CHEVRON_W, BACK_CHEVRON_H, back_px, back_alpha, false};
 // The next column's chevron: 6 px rest strokes through (1822, 346), (1844, 370), (1822, 394).
 #define NEXT_CHEVRON_W 30
 #define NEXT_CHEVRON_H 56
 static uint16_t next_px[NEXT_CHEVRON_W * NEXT_CHEVRON_H];
 static uint8_t next_alpha[NEXT_CHEVRON_W * NEXT_CHEVRON_H];
-static stroke_t next_chevron = {{{1822, 346, 1844, 370}, {1844, 370, 1822, 394}}, 2, 6, REST,
+static const int16_t next_seg[][4] = {{P(1822), P(346), P(1844), P(370)}, {P(1844), P(370), P(1822), P(394)}};
+static stroke_t next_chevron = {next_seg, 2, P(6), REST,
                                 1818, 342, NEXT_CHEVRON_W, NEXT_CHEVRON_H, next_px, next_alpha, false};
 // Talk's ✕: 4 px ink strokes (1838, 62)-(1858, 82) and (1858, 62)-(1838, 82), crossing on the disc's centre.
 #define CLOSE_CROSS 26
 static uint16_t cross_px[CLOSE_CROSS * CLOSE_CROSS];
 static uint8_t cross_alpha[CLOSE_CROSS * CLOSE_CROSS];
-static stroke_t close_cross = {{{1838, 62, 1858, 82}, {1858, 62, 1838, 82}}, 2, 4, INK,
+static const int16_t cross_seg[][4] = {{P(1838), P(62), P(1858), P(82)}, {P(1858), P(62), P(1838), P(82)}};
+static stroke_t close_cross = {cross_seg, 2, P(4), INK,
                                1835, 59, CLOSE_CROSS, CLOSE_CROSS, cross_px, cross_alpha, false};
+// The bell: v5's outline in 3.5 px ink, its curves BELL_STEPS chords each (bell_path), in a box from (1812, 162).
+#define BELL_W 40
+#define BELL_H 45
+#define BELL_SEGS (3 * BELL_STEPS + 5)   // two cubics and the clapper's half circle; two sides, the lip and its ends
+static int16_t bell_seg[BELL_SEGS][4];
+static uint16_t bell_px[BELL_W * BELL_H];
+static uint8_t bell_alpha[BELL_W * BELL_H];
+static stroke_t bell = {(const int16_t (*)[4])bell_seg, 0, 56 /* 3.5 px */, INK,
+                        1812, 162, BELL_W, BELL_H, bell_px, bell_alpha, false};
 
-// The distance, in sixteenths of a px, from (px, py) (sixteenths) to segment g (whole px).
+// The distance, in sixteenths of a px, from (px, py) to segment g, all in sixteenths.
 static unsigned segment_distance(const int16_t g[4], int px, int py)
 {
-    const int64_t ax = g[0] * 16, ay = g[1] * 16, dx = (g[2] - g[0]) * 16, dy = (g[3] - g[1]) * 16;
+    const int64_t ax = g[0], ay = g[1], dx = g[2] - g[0], dy = g[3] - g[1];
     const int64_t vx = px - ax, vy = py - ay, along = vx * dx + vy * dy, len2 = dx * dx + dy * dy;
     int64_t d2;
     if (along <= 0) {
@@ -281,6 +340,54 @@ static unsigned segment_distance(const int16_t g[4], int px, int py)
         d2 = cross * cross / len2;
     }
     return ht_pro_isqrt((unsigned)d2);   // within a stroke's box, d2 is below 2^23
+}
+
+// A chord of the bell, from (x0, y0) to (x1, y1) in sixteenths of a px of v5's viewBox.
+static void bell_line(int x0, int y0, int x1, int y1)
+{
+    int16_t *g = bell_seg[bell.segs++];
+    g[0] = (int16_t)(P(BELL_X) + x0);
+    g[1] = (int16_t)(P(BELL_Y) + y0);
+    g[2] = (int16_t)(P(BELL_X) + x1);
+    g[3] = (int16_t)(P(BELL_Y) + y1);
+}
+
+// The cubic from p[0] by p[1] and p[2] to p[3] (viewBox px), in BELL_STEPS chords.
+static void bell_cubic(const int p[4][2])
+{
+    int x = P(p[0][0]), y = P(p[0][1]);
+    for (int i = 1; i <= BELL_STEPS; i++) {
+        const int a = BELL_STEPS - i, n3 = BELL_STEPS * BELL_STEPS * BELL_STEPS;
+        int c[2];
+        for (int k = 0; k < 2; k++)
+            c[k] = (P(a * a * a * p[0][k] + 3 * a * a * i * p[1][k] + 3 * a * i * i * p[2][k] + i * i * i * p[3][k]) +
+                    n3 / 2) / n3;
+        bell_line(x, y, c[0], c[1]);
+        x = c[0];
+        y = c[1];
+    }
+}
+
+// v5's BELL: "M26 7c-8 0-13 6-13 14v9l-4 6h34l-4-6v-9c0-8-5-14-13-14z", then the clapper "M21 41a5 5 0 0 0 10 0", the
+// half circle under (26, 41).
+static void bell_path(void)
+{
+    static const int left[4][2] = {{26, 7}, {18, 7}, {13, 13}, {13, 21}},
+                     right[4][2] = {{39, 21}, {39, 13}, {34, 7}, {26, 7}};
+    // cos and sin x 1000 at 22.5 degree steps from 0 to 180: the clapper from (31, 41) round its foot to (21, 41).
+    static const int cs[BELL_STEPS + 1][2] = {{1000, 0},   {924, 383},  {707, 707},  {383, 924}, {0, 1000},
+                                              {-383, 924}, {-707, 707}, {-924, 383}, {-1000, 0}};
+    bell.segs = 0;
+    bell_cubic(left);
+    bell_line(P(13), P(21), P(13), P(30));
+    bell_line(P(13), P(30), P(9), P(36));
+    bell_line(P(9), P(36), P(43), P(36));
+    bell_line(P(43), P(36), P(39), P(30));
+    bell_line(P(39), P(30), P(39), P(21));
+    bell_cubic(right);
+    for (int i = 0; i < BELL_STEPS; i++)
+        bell_line(P(26) + P(5) * cs[i][0] / 1000, P(41) + P(5) * cs[i][1] / 1000, P(26) + P(5) * cs[i + 1][0] / 1000,
+                  P(41) + P(5) * cs[i + 1][1] / 1000);
 }
 
 static void stroke(ht_scene_t *s, stroke_t *k)
@@ -295,7 +402,7 @@ static void stroke(ht_scene_t *s, stroke_t *k)
                     const unsigned di = segment_distance(k->seg[i], px, py);
                     if (di < d) d = di;
                 }
-                const int cover = k->width * 8 + 8 - (int)d;   // sixteenths: full inside the edge's ramp
+                const int cover = k->width / 2 + 8 - (int)d;   // sixteenths: full inside the edge's ramp
                 k->px[y * k->w + x] = ink;
                 k->alpha[y * k->w + x] = (uint8_t)(cover <= 0 ? 0 : cover >= 16 ? 255 : cover * 255 / 16);
             }
@@ -580,7 +687,10 @@ static uint32_t draw_cell(ht_scene_t *s, const max_screen_t *screen, int i, uint
     chip_at(s, cx - chip_width(text) / 2, CHIP_Y, text, st);
     if (st == MAX_STATE_WORKING) next = min_u32(next, pod_agent_timer_ms(a, now_ms));
     next = min_u32(next, age_next_ms(a, st, now_ms));
-    add_hit(hits, MAX_HIT_CELL, x, 0, CELL, HT_HEIGHT, a->id);
+    // Decision 11: a cell that needs you opens its card's row, drawn now; any other its agent's page.
+    const ht_need_t *need = screen->cell_need[i];
+    if (need) add_hit(hits, MAX_HIT_NEED_CELL, x, 0, CELL, HT_HEIGHT, need->id);
+    else add_hit(hits, MAX_HIT_CELL, x, 0, CELL, HT_HEIGHT, a->id);
     return next;
 }
 
@@ -732,6 +842,14 @@ static uint32_t talk(ht_scene_t *s, const max_talk_t *t, uint32_t now_ms, max_hi
     uint32_t next = pet_at(s, t->engine, sending ? POD_SCENE_SEND : POD_SCENE_LISTEN, TALK_PET_X, TALK_FEET,
                            PAGE_PET_SIDE, PAGE_PET_ROOM, now_ms);
     ht_pro_text(s, TALK_NAME_X, TALK_NAME_Y, TALK_NAME_W, &mx_sb_44, ht_rgb(INK), t->name);
+    if (t->reply[0]) {
+        // A card's Reply: its question quoted on one line, ht_pro_text cutting it with an ellipsis.
+        char quote[sizeof t->quote + 4] = "\xe2\x86\xb3 ";
+        pod_copy_str(quote + 4, sizeof quote - 4, t->quote);
+        for (char *c = quote; *c; c++)
+            if (*c == '\n') *c = ' ';
+        ht_pro_text(s, QUOTE_X, QUOTE_Y, QUOTE_W, &mx_rg_30, ht_rgb(REST), quote);
+    }
 
     // The Pro's one-pixel stroke run cannot draw v5's 2 px border, so it is two rects, as the chip's.
     ht_pro_rect_aa(s, BOX_X, BOX_Y, BOX_W, BOX_H, BOX_R, ht_rgb(TALK_BOX_BORDER));
@@ -764,23 +882,52 @@ static uint32_t talk(ht_scene_t *s, const max_talk_t *t, uint32_t now_ms, max_hi
     return next ? next : 1;
 }
 
-// The right column: its line, and with two or more pages a dot per page, a page that needs you ringed in wait.
+// Page p's dot with its top at y, ringed in wait when the page holds an agent that needs you.
+static void page_dot(ht_scene_t *s, const max_screen_t *screen, int p, int y)
+{
+    if (screen->asking_pages & (1u << p)) {
+        ht_pro_rect_aa(s, PAGE_DOT_X - (RING - PAGE_DOT) / 2, y - (RING - PAGE_DOT) / 2, RING, RING, RING / 2,
+                       ht_rgb(WAIT));
+        ht_pro_rect_aa(s, PAGE_DOT_X - (RING_GAP - PAGE_DOT) / 2, y - (RING_GAP - PAGE_DOT) / 2, RING_GAP, RING_GAP,
+                       RING_GAP / 2, ht_rgb(GROUND));
+    }
+    ht_pro_rect_aa(s, PAGE_DOT_X, y, PAGE_DOT, PAGE_DOT, PAGE_DOT / 2, ht_rgb(p == screen->page ? INK : OTHER_PAGE));
+}
+
+// The right column: its line, and with two or more pages a dot per page.
 static void page_dots(ht_scene_t *s, const max_screen_t *screen)
 {
     ht_pro_rect(s, RIGHT_LINE_X, 0, 2, HT_HEIGHT, 0, ht_rgb(LINE));
     if (screen->pages < 2) return;
     const int pages = screen->pages < MAX_PAGES_MAX ? screen->pages : MAX_PAGES_MAX;
     const int top = HT_HEIGHT / 2 - (PAGE_DOT_STEP * (pages - 1) + PAGE_DOT) / 2;
-    for (int p = 0; p < pages; p++) {
-        const int y = top + p * PAGE_DOT_STEP;
-        if (screen->asking_pages & (1u << p)) {
-            ht_pro_rect_aa(s, PAGE_DOT_X - (RING - PAGE_DOT) / 2, y - (RING - PAGE_DOT) / 2, RING, RING, RING / 2,
-                           ht_rgb(WAIT));
-            ht_pro_rect_aa(s, PAGE_DOT_X - (RING_GAP - PAGE_DOT) / 2, y - (RING_GAP - PAGE_DOT) / 2, RING_GAP, RING_GAP,
-                           RING_GAP / 2, ht_rgb(GROUND));
-        }
-        ht_pro_rect_aa(s, PAGE_DOT_X, y, PAGE_DOT, PAGE_DOT, PAGE_DOT / 2, ht_rgb(p == screen->page ? INK : OTHER_PAGE));
+    for (int p = 0; p < pages; p++) page_dot(s, screen, p, top + p * PAGE_DOT_STEP);
+}
+
+// The bell column, in the right column's place while a card waits: its line, the bell on its disc, the badge with the
+// count, the page dots under it (decision 9: at most four, the page shown and its neighbours) and the bell's hit.
+static void bell_column(ht_scene_t *s, const max_screen_t *screen, max_hits_t *hits)
+{
+    ht_pro_rect(s, RIGHT_LINE_X, 0, 2, HT_HEIGHT, 0, ht_rgb(LINE));
+    // The Pro's one-pixel stroke run cannot draw v5's 2 px rim, so it is two rects.
+    ht_pro_rect_aa(s, BELL_DISC_X, BELL_DISC_Y, BELL_DISC, BELL_DISC, BELL_DISC / 2, ht_rgb(RIM));
+    ht_pro_rect_aa(s, BELL_DISC_X + 2, BELL_DISC_Y + 2, BELL_DISC - 4, BELL_DISC - 4, BELL_DISC / 2 - 2, ht_rgb(CARD));
+    if (!bell.baked) bell_path();
+    stroke(s, &bell);
+    ht_pro_rect_aa(s, BADGE_X, BADGE_Y, BADGE, BADGE, BADGE / 2, ht_rgb(WAIT));
+    char count[12];
+    snprintf(count, sizeof count, "%d", screen->waiting);
+    centred(s, BADGE_X, BADGE, BADGE_Y + (BADGE - mx_bd_28.height) / 2, &mx_bd_28, GROUND, count);
+
+    const int pages = screen->pages < MAX_PAGES_MAX ? screen->pages : MAX_PAGES_MAX;
+    if (pages >= 2) {
+        int first = screen->page - 1;
+        if (first > pages - BELL_DOTS) first = pages - BELL_DOTS;
+        if (first < 0) first = 0;
+        for (int p = first; p < pages && p < first + BELL_DOTS; p++)
+            page_dot(s, screen, p, BELL_DOT_Y + (p - first) * PAGE_DOT_STEP);
     }
+    add_hit(hits, MAX_HIT_BELL, RIGHT_LINE_X + 2, 0, HT_WIDTH - RIGHT_LINE_X - 2, BELL_HIT_H, "");
 }
 
 // The app column's count and dots, the cells, the right column. Returns the ms until a cell next changes.
@@ -801,8 +948,44 @@ static uint32_t overview(ht_scene_t *s, const max_screen_t *screen, uint32_t now
                            ht_rgb(SEPARATOR));
         next = min_u32(next, draw_cell(s, screen, i, now_ms, hits));
     }
-    page_dots(s, screen);
+    if (screen->waiting > 0) bell_column(s, screen, hits);
+    else page_dots(s, screen);
     return next ? next : 1;
+}
+
+// The toast over the screen drawn: its box, the row's pet asking in its black box, the name, the "Needs you" chip and
+// the question's first line. Returns the ms until the pet's next beat.
+static uint32_t toast(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms)
+{
+    const ht_need_t *row = screen->toast;
+    ht_pro_rect_aa(s, TOAST_X, TOAST_Y, TOAST_W, TOAST_H, TOAST_R, ht_rgb(WAIT));
+    ht_pro_rect_aa(s, TOAST_X + TOAST_EDGE, TOAST_Y + TOAST_EDGE, TOAST_W - 2 * TOAST_EDGE, TOAST_H - 2 * TOAST_EDGE,
+                   TOAST_R - TOAST_EDGE, ht_rgb(CARD));
+    ht_pro_rect_aa(s, TOAST_PET_X, TOAST_PET_Y, TOAST_PET_BOX, TOAST_PET_BOX, TOAST_PET_R, ht_rgb(GROUND));
+    const char *who, *engine;
+    pod_model_need_who(screen->model, row, &who, &engine);
+    const uint32_t next = pet_at(s, engine, POD_SCENE_ASK, TOAST_PET_X + TOAST_PET_BOX / 2, TOAST_FEET,
+                                 TOAST_PET_BOX / 2, TOAST_PET_ROOM, now_ms);
+    ht_pro_text(s, TOAST_TEXT_X, TOAST_NAME_Y, TOAST_NAME_W, &mx_sb_34, ht_rgb(INK), who);
+
+    // M1's chip at v5's toast size.
+    const char *word = STATE_WORD[MAX_STATE_NEEDS];
+    const int tw = ht_pro_width(&mx_sb_26, word), cw = TOAST_CHIP_FRAME + tw;
+    const uint16_t ink = ht_rgb(WAIT), fill = ht_rgb(NEEDS_FILL);
+    ht_pro_rect_aa(s, TOAST_CHIP_X, TOAST_CHIP_Y, cw, TOAST_CHIP_H, TOAST_CHIP_H / 2, ht_pro_over(ink, fill, 0x55));
+    ht_pro_rect_aa(s, TOAST_CHIP_X + 2, TOAST_CHIP_Y + 2, cw - 4, TOAST_CHIP_H - 4, TOAST_CHIP_H / 2 - 2, fill);
+    ht_pro_rect_aa(s, TOAST_CHIP_X + TOAST_CHIP_DISC_DX, TOAST_CHIP_Y + (TOAST_CHIP_H - TOAST_CHIP_DISC) / 2,
+                   TOAST_CHIP_DISC, TOAST_CHIP_DISC, TOAST_CHIP_DISC / 2, ink);
+    ht_pro_text(s, TOAST_CHIP_X + TOAST_CHIP_TEXT_DX, TOAST_CHIP_Y + (TOAST_CHIP_H - mx_sb_26.height) / 2, tw, &mx_sb_26,
+                ink, word);
+
+    // The question's first line, with the dots when more follows; ht_pro_text cuts a longer one.
+    char line[sizeof row->text + 4];
+    const size_t len = strcspn(row->text, "\n");
+    memcpy(line, row->text, len);
+    strcpy(line + len, row->text[len + strspn(row->text + len, " \n")] ? "..." : "");
+    ht_pro_text(s, TOAST_TEXT_X, TOAST_LINE_Y, TOAST_LINE_W, &mx_rg_30, ht_rgb(DIM), line);
+    return next;
 }
 
 // ---- the Needs you card -------------------------------------------------------------------------------------------
@@ -958,6 +1141,11 @@ uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, ma
         hits->band_x0 = MAX_BAND_CELLS_X0;
         hits->band_x1 = MAX_BAND_CELLS_X1;
     }
+    // The toast lies over the screen, so its hit comes first; over Talk it has none: a tap there sends.
+    const bool toasting = screen->toast && screen->kind != MAX_SCREEN_UNLINKED && screen->kind != MAX_SCREEN_CARD;
+    if (toasting && screen->kind != MAX_SCREEN_TALK)
+        add_hit(hits, MAX_HIT_TOAST, TOAST_X, TOAST_Y, TOAST_W, TOAST_H, screen->toast->id);
+    uint32_t next = UINT32_MAX;   // nothing on Not connected or No agents yet moves
     switch (screen->kind) {
     case MAX_SCREEN_UNLINKED:
         unlinked(s);
@@ -966,19 +1154,25 @@ uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, ma
         app_column(s, screen);
         const int tw = ht_pro_width(&mx_sb_48, NO_AGENTS), span = RIGHT_LINE_X - COLUMN_LINE_X;
         ht_pro_text(s, COLUMN_LINE_X + (span - tw) / 2, EMPTY_Y, tw, &mx_sb_48, ht_rgb(DIM), NO_AGENTS);
+        if (screen->waiting > 0) bell_column(s, screen, hits);
         break;
     }
     case MAX_SCREEN_OVERVIEW:
         app_column(s, screen);
-        return overview(s, screen, now_ms, hits);
+        next = overview(s, screen, now_ms, hits);
+        break;
     case MAX_SCREEN_AGENT:
-        return agent_page(s, screen, now_ms, hits);
+        next = agent_page(s, screen, now_ms, hits);
+        break;
     case MAX_SCREEN_TALK:
-        return talk(s, screen->talk, now_ms, hits);
+        next = talk(s, screen->talk, now_ms, hits);
+        break;
     case MAX_SCREEN_CARD:
-        return card(s, screen, now_ms, hits);
+        next = card(s, screen, now_ms, hits);
+        break;
     }
-    return UINT32_MAX;   // nothing on Not connected or No agents yet moves
+    if (toasting) next = min_u32(next, toast(s, screen, now_ms));
+    return next ? next : 1;
 }
 
 const max_hit_t *max_view_hit(const max_hits_t *hits, int x, int y)
