@@ -15,6 +15,9 @@ static const char *TAG = "power";
 
 static bool s_done, s_chg_off, s_reported;
 static char s_power[128];   // the AXP2101 power line, kept for power_report()
+#if PRO_BEEP_BENCH
+static i2c_master_dev_handle_t s_axp;   // kept for the bench's power_report_now()
+#endif
 
 void power_hold_init(void)
 {
@@ -67,6 +70,9 @@ bool power_init(void)
         ESP_LOGW(TAG, "AXP2101 add failed");
         return false;
     }
+#if PRO_BEEP_BENCH
+    s_axp = dev;
+#endif
     const axp_bus_t axp = {.read = axp_read, .write = axp_write, .ctx = dev};
     char line[96];
     const axp_result_t r = axp2101_chargers_off(&axp, line, sizeof(line));
@@ -87,3 +93,17 @@ void power_report(void)
     s_reported = true;
     ESP_LOGI(TAG, "%s", s_power);
 }
+#if PRO_BEEP_BENCH
+
+void power_report_now(void)
+{
+    if (!s_axp) {
+        ESP_LOGW(TAG, "bench: no AXP2101");
+        return;
+    }
+    const axp_bus_t axp = {.read = axp_read, .write = axp_write, .ctx = s_axp};
+    char line[sizeof s_power];
+    axp2101_power_status(&axp, line, sizeof line);
+    ESP_LOGI(TAG, "bench: %s", line);
+}
+#endif

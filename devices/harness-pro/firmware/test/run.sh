@@ -72,6 +72,11 @@ cc "${cflags[@]}" -o "$out/test_needs" "$here/test_needs.c" "${objs[@]}"
 "$out/test_needs"
 cc "${cflags[@]}" -o "$out/test_ph_need" "$here/test_ph_need.c" "${objs[@]}"
 "$out/test_ph_need"
+# pro_bench: the beep bench build's screen (-DPRO_BEEP_BENCH=1, #4851), its two buttons and the loop's states. Its tap
+# runs on the touch task under pro_app's lock, so its frames are capped as pro_app.c's are.
+cc "${cflags[@]}" -Wframe-larger-than=1024 -c -o "$out/pro_bench.o" "$fw/main/app/pro_bench.c"
+cc "${cflags[@]}" -o "$out/test_pro_bench" "$here/test_pro_bench.c" "$out/pro_bench.o" "${objs[@]}"
+"$out/test_pro_bench"
 
 # Pets Home paints the whole canvas PH_HOME_BG (#151413); pod_render is the entry the golden uses.
 cc "${cflags[@]}" -o "$out/pod_render" "$here/pod_render.c" "${objs[@]}"

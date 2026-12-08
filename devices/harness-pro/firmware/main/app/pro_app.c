@@ -13,6 +13,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#if PRO_BEEP_BENCH
+#include "app/pro_bench.h"
+#endif
 #include "app/pro_touch.h"
 #include "app/pro_voice.h"
 #include "audio/audio_capture.h"
@@ -101,6 +104,9 @@ static atomic_bool s_asleep, s_force_frame;
 static atomic_bool s_updating, s_painted;   // a firmware image is being written (mirrors pod_ui_updating, readable without the lock); the first frame is out
 static char s_ota_from[24], s_ota_to[24];   // the update screen's versions, set at its begin
 static char s_updated[24];                  // "Updated to X": set by pro_app_note_update, shown (3 s) once the cable is up
+#if PRO_BEEP_BENCH
+static pro_bench_t s_bench;   // under the lock: the bench screen in place of Pod's (#4851)
+#endif
 static atomic_uint s_last_activity;
 
 static uint32_t ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
@@ -883,6 +889,9 @@ static void flush_scroll(void)
 
 static void cancel_locked(void)
 {
+#if PRO_BEEP_BENCH
+    (void)pro_bench_touch(&s_bench, false, -1, -1);   // a release off the glass: the cancelled press acts on nothing
+#endif
     pod_ui_scroll_sink(&s_pod, scroll_emit, NULL, false);
     settle(pod_ui_touch_cancel(&s_pod));   // a cancelled drag ends with a zero UP (P4); an open recording stays (the next tap sends it)
 }
@@ -898,6 +907,15 @@ bool pro_app_touch(bool down, int x, int y)
         flush_scroll();
         return false;
     }
+#if PRO_BEEP_BENCH
+    if (!pod_ui_updating(&s_pod)) {   // the bench has the glass; over an update Pod's screen and its rules stay
+        const pro_bench_action_t act = pro_bench_touch(&s_bench, down, x, y);
+        if (act != PRO_BENCH_KEEP) change();
+        leave();
+        pro_bench_apply(act);   // no lock held: it starts or wakes the bench task
+        return true;
+    }
+#endif
     pod_ui_scroll_sink(&s_pod, scroll_emit, NULL, false);   // before every contact (P5); no reversed setting on the Pro
     bool redraw = false;
     const pod_out_t fx = pod_ui_touch(&s_pod, down, x, y, ms(), &redraw);
@@ -1055,7 +1073,12 @@ bool pro_app_take_scene(ht_scene_t *scene)
         s_dirty = false;
         ht_scene_clear(scene, ht_rgb(HT_THEME_CANVAS));
         s_pod.frame.mic_level = (int)pro_rec_level();   // the Pets voice wave
+#if PRO_BEEP_BENCH
+        if (!pod_ui_updating(&s_pod)) pro_bench_draw(&s_bench, scene);   // Pod's model runs on, unseen
+        else pod_ui_render(&s_pod, scene, ms());                         // the update screen stays Pod's
+#else
         pod_ui_render(&s_pod, scene, ms());
+#endif
         fresh = true;
     }
     pro_app_unlock();
@@ -1165,6 +1188,9 @@ void pro_app_start(void)
     assert(ok == pdPASS);
     (void)ok;
     ESP_LOGI(TAG, "app up: Pod, render stack %d B", STACK_RENDER);
+#if PRO_BEEP_BENCH
+    ESP_LOGW(TAG, "beep bench build (#4851): the bench screen replaces Pod");
+#endif
 }
 
 // ---- firmware update (sys/fw_update.c calls these, from the cable task) -----------------------------------------

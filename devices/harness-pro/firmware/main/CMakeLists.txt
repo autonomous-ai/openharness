@@ -98,6 +98,16 @@ idf_component_register(
 # analysis that errors on safe same-size copies. Keep it as a warning, not error.
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-format-truncation)
 
+# The beep bench (#4851), never a product image: `idf.py -DPRO_BEEP_BENCH=1 build` puts a Play/Stop screen in place of
+# Pod that loops the notification beep step by step (app/pro_bench.c). Off, the build is the product's, source for
+# source: every bench line in an existing file sits under `#if PRO_BEEP_BENCH`.
+option(PRO_BEEP_BENCH "Build the Pro beep bench (#4851)" OFF)
+if(PRO_BEEP_BENCH)
+    target_sources(${COMPONENT_LIB} PRIVATE "app/pro_bench.c")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE PRO_BEEP_BENCH=1)
+    message(STATUS "Pro beep bench build (#4851): not a product image")
+endif()
+
 # Text atlases are baked at build time (never committed). The font is chosen HERE, once, exactly as scripts/gen_fonts.py
 # would (-DPRO_FONT=/path/font.ttf, else macOS Helvetica when present, else the bundled Liberation Sans), then named in
 # the configure output, passed to the generator explicitly and listed as a dependency: the build never re-decides.

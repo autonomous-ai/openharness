@@ -17,6 +17,13 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#if PRO_BEEP_BENCH
+#include <stdio.h>
+#include <unistd.h>
+
+#include "driver/gpio.h"
+#include "sys/last_words.h"
+#endif
 
 static const char *TAG = "audio_cap";
 
@@ -172,11 +179,21 @@ void audio_beep_init(void)
         .ctrl_if = s_spk_ctrl,
         .gpio_if = s_gpio_if,
         .codec_mode = ESP_CODEC_DEV_WORK_MODE_DAC,
+#if PRO_BEEP_BENCH
+        .pa_pin = -1,   // the bench drives the NS4150B enable itself (audio_bench_beep)
+#else
         .pa_pin = BSP_PA_IO,   // NS4150B amplifier enable; the codec toggles it on open/close
+#endif
         .use_mclk = true,
     };
     s_es8311 = es8311_codec_new(&es_cfg);
     if (!s_es8311) { speaker_init_failed("codec allocation"); return; }
+#if PRO_BEEP_BENCH
+    // The amplifier enable is the bench's now: level first, so the pin never turns the amp on as it becomes an output.
+    gpio_set_level(BSP_PA_IO, 0);
+    const gpio_config_t pa = {.pin_bit_mask = 1ULL << BSP_PA_IO, .mode = GPIO_MODE_OUTPUT};
+    if (gpio_config(&pa) != ESP_OK) { speaker_init_failed("amplifier pin"); return; }
+#endif
     esp_codec_dev_cfg_t dev_cfg = { .dev_type = ESP_CODEC_DEV_TYPE_OUT, .codec_if = s_es8311, .data_if = s_data_if };
     s_spk = esp_codec_dev_new(&dev_cfg);
     if (!s_spk) { speaker_init_failed("device allocation"); return; }
@@ -190,6 +207,9 @@ void audio_beep_init(void)
 
 void audio_beep(void)
 {
+#if PRO_BEEP_BENCH
+    return;   // the bench's loop is the only beep: the product's beep task never plays beside it
+#endif
     // At most one chime a second (the round's rule): two turns ending together ring once.
     static atomic_uint_least32_t last;
     const uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
@@ -197,6 +217,55 @@ void audio_beep(void)
     if (!s_beep_task || s_open || (was && now - was < 1000) || !atomic_compare_exchange_strong(&last, &was, now ? now : 1)) return;
     xTaskNotifyGive(s_beep_task);
 }
+#if PRO_BEEP_BENCH
+
+// The beep bench (#4851): play_beep's steps one at a time, in the order the codec driver keeps with its PA pin (open,
+// amplifier on, writes, amplifier off, close). Each step's line is on the console and its crumb in RTC memory (which
+// survives the LP watchdog; at most 11 characters, so short names) before the step runs: the last one named hung.
+// Out of the codec, BENCH_IDLE: a reset after it (between beeps) is no step's.
+#define BENCH_IDLE "bn.idle"
+static void bench_step(const char *line, const char *crumb)
+{
+    ESP_LOGI(TAG, "%s", line);
+    fflush(stdout);
+    fsync(fileno(stdout));
+    last_words_phase(LW_VOICE, crumb);
+}
+
+bool audio_bench_beep(void)
+{
+    if (!s_spk) { ESP_LOGW(TAG, "bench: no speaker"); return false; }
+    if (s_open) { ESP_LOGW(TAG, "bench: a recording is open, beep skipped"); return false; }
+    esp_codec_dev_sample_info_t fs = { .sample_rate = AUDIO_SAMPLE_RATE, .channel = 1, .bits_per_sample = 16 };
+    bench_step("bench: i2s init", "bn.i2s");
+    if (esp_codec_dev_open(s_spk, &fs) != ESP_OK) {
+        ESP_LOGW(TAG, "spk open failed");
+        last_words_phase(LW_VOICE, BENCH_IDLE);
+        return false;
+    }
+    esp_codec_dev_set_out_vol(s_spk, BEEP_VOLUME);
+    bench_step("bench: pa on", "bn.pa_on");
+    gpio_set_level(BSP_PA_IO, 1);
+    bench_step("bench: write start", "bn.write");
+    bool ok = true;
+    const size_t total = beep_tone_samples();
+    for (size_t offset = 0; offset < total;) {
+        if (s_open) break;   // a recording started: stop within one 20 ms write
+        size_t count = total - offset;
+        if (count > TONE_BLOCK_SAMPLES) count = TONE_BLOCK_SAMPLES;
+        beep_tone_render(s_tone, offset, count);
+        if (esp_codec_dev_write(s_spk, s_tone, (int)(count * sizeof s_tone[0])) != ESP_CODEC_DEV_OK) { ESP_LOGW(TAG, "spk write failed"); ok = false; break; }
+        offset += count;
+    }
+    bench_step("bench: write done", "bn.wrote");
+    bench_step("bench: pa off", "bn.pa_off");
+    gpio_set_level(BSP_PA_IO, 0);
+    bench_step("bench: i2s close", "bn.close");   // the ES8311 suspend over I2C and the I2S stop: a step that can hang
+    esp_codec_dev_close(s_spk);
+    last_words_phase(LW_VOICE, BENCH_IDLE);
+    return ok;
+}
+#endif
 
 bool audio_capture_start(void)
 {
