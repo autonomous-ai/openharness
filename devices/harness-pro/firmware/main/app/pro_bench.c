@@ -94,6 +94,9 @@ void pro_bench_draw(const pro_bench_t *b, ht_scene_t *scene)
 static const char *TAG = "bench";
 
 #define BENCH_GAP_MS 1000   // between two beeps
+// The beep task's path (codec open, writes, close) plus a flushed log line and a crumb per step and the AXP2101 report,
+// with room to spare: a stack overflow resets the board and would pass for the hang this bench is after.
+#define STACK_BENCH (STACK_BEEP + 2048)
 
 static atomic_bool s_run;
 static TaskHandle_t s_task;   // created by the first Play; pro_bench_apply's only caller is the touch task
@@ -114,7 +117,7 @@ static void bench_task(void *arg)
             if (!fw_update_active()) audio_bench_beep();
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(BENCH_GAP_MS));   // a Stop wakes it at once
         }
-        ESP_LOGI(TAG, "bench: stopped");
+        ESP_LOGI(TAG, "bench: stopped, stack %u B free", (unsigned)uxTaskGetStackHighWaterMark(NULL));
         power_report_now();
     }
 }
@@ -123,8 +126,7 @@ void pro_bench_apply(pro_bench_action_t action)
 {
     if (action == PRO_BENCH_KEEP) return;
     atomic_store(&s_run, action == PRO_BENCH_START);
-    // The beep task's stack: this task runs the same path plus a log line.
-    if (!s_task && xTaskCreate(bench_task, "bench", STACK_BEEP, NULL, 5, &s_task) != pdPASS) {
+    if (!s_task && xTaskCreate(bench_task, "bench", STACK_BENCH, NULL, 5, &s_task) != pdPASS) {
         s_task = NULL;
         ESP_LOGE(TAG, "bench: task allocation failed");
         return;
