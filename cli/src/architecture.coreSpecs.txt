@@ -15,6 +15,7 @@ architecture.spec.ts
 authCommand.spec.ts
 backendSocket.agentBrowser.spec.ts
 backendSocket.agentHandoff.spec.ts
+backendSocket.agentKeys.spec.ts
 backendSocket.cappedHistory.spec.ts
 backendSocket.devices.spec.ts
 backendSocket.dialWatch.spec.ts
@@ -440,6 +441,7 @@ homeMove/rewriteInside.spec.ts
 homeMove/start.spec.ts
 hookAdmission.golden.spec.ts
 hookCaller.windows.real.spec.ts
+hookNotify.question.spec.ts
 hookNotify.spec.ts
 hookServer.hermes.spec.ts
 hookServer.spec.ts
@@ -913,6 +915,8 @@ localWsServer.spec.ts
 loginForceRace.spec.ts
 masterProcess.spec.ts
 messages/inbox.spec.ts
+messages/keySend.spec.ts
+messages/keys.spec.ts
 messages/rpc.spec.ts
 messages/service.sharedTabs.spec.ts
 messages/service.spec.ts
