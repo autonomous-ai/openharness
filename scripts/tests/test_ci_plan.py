@@ -832,9 +832,9 @@ class SelectionTests(unittest.TestCase):
 
     def test_some_files_never_run_on_linux(self):
         # windows-e2e runs the dial and the apps' sessions on it on Windows, diskfull and the dial app eval's iTerm2 file
-        # are macOS only, and the agent browser's Podman file runs by hand.
+        # are macOS only, the agent browser's Podman file runs by hand, and Codex hook trust runs in its own workflow.
         for path in ("cli/e2e/dialWindows.e2e.ts", "cli/e2e/dialWindowsAppSessions.e2e.ts", "cli/e2e/diskfull.e2e.ts",
-                     "cli/e2e/agentBrowserPodman.e2e.ts", ITERM_EVAL_FILE):
+                     "cli/e2e/agentBrowserPodman.e2e.ts", "cli/e2e/codexHookTrust.e2e.ts", ITERM_EVAL_FILE):
             with self.subTest(path=path):
                 self.assertIn(path, planner.LINUX_E2E_NEVER)
                 self.assertFalse(planner.linux_e2e_file(path))
