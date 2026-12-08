@@ -327,17 +327,21 @@ harness keys <teammate> <key> [<key>...]
 - **Which computers.** This one and the person's own other computers, by `harness send`'s path (the paired E2EE
   relay). A computer shared with this one (a guest) and a tab another account owns are refused. In the person's own
   tab shared with another account, keys pass only between the person's own harnesses: another account's harness is
-  never a teammate for keys (`FOREIGN_TAB`), and a leader of another account never counts as the leader
-  (`NOT_LEADER`). An older teammate computer answers `<teammate>'s Harness is too old for keys`.
+  never a teammate for keys (`FOREIGN_TAB`: `<teammate> is on another account's computer, not yours`), and a leader
+  of another account never counts as the leader (`NOT_LEADER`). An older teammate computer answers
+  `<teammate>'s Harness is too old for keys`.
+- **Busy or unconfirmed.** `UNCONFIRMED`: the relay dropped after the request left, so the keys may have
+  gone in; read the teammate with `harness show` before pressing again. `PANE_BUSY` (counted as `busy`): the pane is
+  held by another write, or the request waited past its deadline; nothing was pressed.
 - **The core's door.** The receiving computer's Agent Messages presses the keys through `agent_keys`, a door the core
   offers every owner client of its local API (core/input.ts): up to 16 `LEGACY_KEYS` keys in one pane, one request at
   a time per pane, under the pane's write lock and the control lease, so a command never interleaves with the person's
   typing. It is an exception to the core audit's rule 5, for input (docs/design/2026-11-12-core-audit.md section 5).
   A command that arrives twice is pressed once.
 - **What the person sees.** Each command is an entry of its own kind in the tab's history (within its 2,000):
-  time, from → to, `keys: Enter` or `keys: 2 Enter`, and `sent` or the refusal's word, in Show Agent Messages. The
-  teammate's pane header shows `⌨ <leader>` for about 5 seconds, from the same `messages_changed` frame as
-  `← <sender>`.
+  time, from → to, `keys: Enter` or `keys: 2 Enter`, and a short state, with a refusal's reason on a line under it,
+  in Show Agent Messages. The teammate's pane header shows `⌨ <leader>` for about 5 seconds, from the same
+  `messages_changed` frame as `← <sender>`; an older Desktop shows `← <leader>` there, as if a message.
 - **Limits.** 60 keys a minute per sender, then `60 keys a minute: try again in <n> s`.
 - **Logs and measures.** A log line per command with the tab, the count of keys and their kinds, and the result; no
   content, no ids of people. The sending computer counts each command once, through Agent Messages' core link
