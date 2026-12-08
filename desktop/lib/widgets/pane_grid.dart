@@ -328,7 +328,6 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
   late String _activeId;
   late int _focusRequest;
   Size? _viewportSize;
-  bool _focusRevealPending = false;
 
   /// The most columns the host draws at this window's width, read at build.
   int? _maxColumns;
@@ -403,7 +402,6 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
     }
     if (_focusRequest != app.paneFocusRequest) {
       _focusRequest = app.paneFocusRequest;
-      _focusRevealPending = true;
       _revealFocusedPane();
     }
     setState(() {});
@@ -578,10 +576,9 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         final app = widget.notifier;
         final viewportChanged = _viewportSize != constraints.biggest;
         _viewportSize = constraints.biggest;
-        if (_focusRevealPending && viewportChanged) {
-          _revealFocusedPane(correctingLayout: true);
-        }
-        _focusRevealPending = false;
+        // A shorter window must not leave the focused pane under the footer:
+        // its strip starts where this viewport ends (#4811).
+        if (viewportChanged) _revealFocusedPane(correctingLayout: true);
         final visible = [
           for (final pane in app.panes)
             if (_shownZoom == null || pane.id == _shownZoom) pane,
@@ -632,80 +629,85 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         return Focus(
           focusNode: _idleFocus,
           includeSemantics: false,
-          child: Scrollbar(
-            key: const ValueKey('swarm-horizontal-scrollbar'),
-            controller: _horizontalScroll,
-            thumbVisibility: drawn.width > constraints.maxWidth,
-            scrollbarOrientation: ScrollbarOrientation.bottom,
-            notificationPredicate: (notification) =>
-                notification.depth == 1 &&
-                notification.metrics.axis == Axis.horizontal,
-            // Keep the horizontal thumb at the viewport's bottom even when the
-            // workspace also scrolls vertically. Terminals retain their bars.
-            child: SingleChildScrollView(
-              controller: _scroll,
+          child: _areaScrollbar(
+            axis: Axis.vertical,
+            controller: _scroll,
+            overflows: drawn.height > constraints.maxHeight,
+            depth: 0,
+            child: _areaScrollbar(
+              axis: Axis.horizontal,
+              controller: _horizontalScroll,
+              overflows: drawn.width > constraints.maxWidth,
+              depth: 1,
+              // Both bars stay at the viewport's edges whatever the other
+              // axis' offset; the behavior's own would scroll away with the
+              // area. Terminals retain their bars.
               child: ScrollConfiguration(
                 behavior: scrollBehavior.copyWith(scrollbars: false),
                 child: SingleChildScrollView(
-                  controller: _horizontalScroll,
-                  scrollDirection: Axis.horizontal,
-                  child: ScrollConfiguration(
-                    behavior: scrollBehavior,
-                    child: SizedBox(
-                      width: drawn.width,
-                      height: drawn.height,
-                      child: Stack(
-                        children: [
-                          if (visible.isEmpty)
-                            Positioned.fill(
-                              child: widget.empty ?? _EmptyGrid(notifier: app),
-                            ),
-                          for (final pane in app.allPanes)
-                            if (rectangles.containsKey(pane.id) ||
-                                pane.lastViewSize != null)
-                              Positioned.fromRect(
-                                key: ValueKey(pane.id),
-                                rect:
-                                    rectangles[pane.id] ??
-                                    Offset.zero & pane.lastViewSize!,
-                                child: _PaneLayer(
-                                  key: _inputLayers.putIfAbsent(
-                                    pane.id,
-                                    () => GlobalKey<_PaneLayerState>(),
-                                  ),
-                                  session: pane.session,
-                                  visible: rectangles.containsKey(pane.id),
-                                  presentation: _presentation(
-                                    pane,
-                                    rectangles.containsKey(pane.id),
-                                  ),
-                                  child: _PaneCell(
-                                    key: pane.cellKey,
-                                    notifier: app,
-                                    pane: pane,
-                                    dragging: widget.dragging,
+                  controller: _scroll,
+                  child: SingleChildScrollView(
+                    controller: _horizontalScroll,
+                    scrollDirection: Axis.horizontal,
+                    child: ScrollConfiguration(
+                      behavior: scrollBehavior,
+                      child: SizedBox(
+                        width: drawn.width,
+                        height: drawn.height,
+                        child: Stack(
+                          children: [
+                            if (visible.isEmpty)
+                              Positioned.fill(
+                                child:
+                                    widget.empty ?? _EmptyGrid(notifier: app),
+                              ),
+                            for (final pane in app.allPanes)
+                              if (rectangles.containsKey(pane.id) ||
+                                  pane.lastViewSize != null)
+                                Positioned.fromRect(
+                                  key: ValueKey(pane.id),
+                                  rect:
+                                      rectangles[pane.id] ??
+                                      Offset.zero & pane.lastViewSize!,
+                                  child: _PaneLayer(
+                                    key: _inputLayers.putIfAbsent(
+                                      pane.id,
+                                      () => GlobalKey<_PaneLayerState>(),
+                                    ),
+                                    session: pane.session,
                                     visible: rectangles.containsKey(pane.id),
-                                    swarmMode: true,
-                                    onOpenModels: widget.onOpenModels,
-                                    onSplitPane: widget.onSplitPane,
-                                    solo: widget.soloFocused,
-                                    companionViewer: widget.companionViewer,
-                                    companionConversation:
-                                        widget.companionConversation,
-                                    devicesViewer: widget.devicesViewer,
-                                    devicesConversation:
-                                        widget.devicesConversation,
+                                    presentation: _presentation(
+                                      pane,
+                                      rectangles.containsKey(pane.id),
+                                    ),
+                                    child: _PaneCell(
+                                      key: pane.cellKey,
+                                      notifier: app,
+                                      pane: pane,
+                                      dragging: widget.dragging,
+                                      visible: rectangles.containsKey(pane.id),
+                                      swarmMode: true,
+                                      onOpenModels: widget.onOpenModels,
+                                      onSplitPane: widget.onSplitPane,
+                                      solo: widget.soloFocused,
+                                      companionViewer: widget.companionViewer,
+                                      companionConversation:
+                                          widget.companionConversation,
+                                      devicesViewer: widget.devicesViewer,
+                                      devicesConversation:
+                                          widget.devicesConversation,
+                                    ),
                                   ),
                                 ),
-                              ),
-                          // Dividers resize the recorded layout, so none
-                          // while a narrower drawing stands in for it.
-                          if (_shownZoom == null &&
-                              pinned == null &&
-                              identical(drawn, layout) &&
-                              layout.arrangement?.dividers.isNotEmpty == true)
-                            Positioned.fill(child: _resizeLayer(layout)),
-                        ],
+                            // Dividers resize the recorded layout, so none
+                            // while a narrower drawing stands in for it.
+                            if (_shownZoom == null &&
+                                pinned == null &&
+                                identical(drawn, layout) &&
+                                layout.arrangement?.dividers.isNotEmpty == true)
+                              Positioned.fill(child: _resizeLayer(layout)),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -717,6 +719,27 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
       },
     );
   }
+
+  /// The pane area's scrollbar along [axis], drawn while the area overflows
+  /// the viewport that way. [depth] counts the scroll views between this bar
+  /// and the one [controller] drives.
+  Widget _areaScrollbar({
+    required Axis axis,
+    required ScrollController controller,
+    required bool overflows,
+    required int depth,
+    required Widget child,
+  }) => Scrollbar(
+    key: ValueKey('swarm-${axis.name}-scrollbar'),
+    controller: controller,
+    thumbVisibility: overflows,
+    scrollbarOrientation: axis == Axis.horizontal
+        ? ScrollbarOrientation.bottom
+        : ScrollbarOrientation.right,
+    notificationPredicate: (notification) =>
+        notification.depth == depth && notification.metrics.axis == axis,
+    child: child,
+  );
 
   Widget _resizeLayer(_SwarmGeometry layout) {
     final app = widget.notifier;
