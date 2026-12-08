@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { LONG_ANSWERS, MESSAGES_REQUESTS } from '../core/api.js'
+import { createServiceLinks } from '../core/serviceLinks.js'
 import { terminalLogicalKey } from '../lib/terminalBackendCoordinator.js'
 import {
   checkKeys, KEY_NAMES, KEYS_TIMES, KeyRate, keysLabel, keysLogLine, keysMessage, keysRefusal, parseKeyPress, parseKeysEntry,
@@ -77,6 +79,20 @@ describe('KEYS_TIMES', () => {
     // The leader's computer leaves the names and the tabs some of its own time, and the command line waits past it.
     expect(KEYS_TIMES.send).toBeGreaterThan(KEYS_TIMES.ask)
     expect(KEYS_TIMES.wait).toBeGreaterThan(KEYS_TIMES.send)
+  })
+
+  it('the leader\'s computer answers before its daemon stops waiting for Agent Messages', () => {
+    // The daemon routes `harness keys` to Agent Messages as every `agent_messages` request, with the waits core/main.ts
+    // gives its service links. Past that wait the command line hears SERVICE_UNAVAILABLE, which says retry, while the
+    // keys may still be pressed.
+    const token = 'a'.repeat(48)
+    const waits: number[] = []
+    const links = createServiceLinks({ token, owned: { messages: [...MESSAGES_REQUESTS] }, waits: LONG_ANSWERS, answer: () => ({}),
+      setTimer: (_run, ms) => { waits.push(ms); return 0 }, clearTimer: () => {}, log: () => {} })
+    links.accept('messages', token, { sendFrame: () => true }, () => {})
+    links.route('agent_messages', { action: 'keys' }, { local: true, owner: true }, () => {})
+    expect(waits).toHaveLength(1)
+    expect(KEYS_TIMES.send).toBeLessThan(waits[0]!)
   })
 })
 
