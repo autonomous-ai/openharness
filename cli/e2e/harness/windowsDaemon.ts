@@ -29,6 +29,7 @@ import { join, win32 } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { NOTIFY_MODE_FILE } from '../../src/cable/notifyMode.js'
 import { daemonEnvironment } from '../../src/testing/daemonEnvironment.js'
 import { artifactLog } from './artifacts.js'
 import { CLI_ROOT, listeningPort, until } from './daemon.js'
@@ -180,6 +181,9 @@ export async function startWindowsDaemon(options: WindowsDaemonOptions | RealDia
     pty: join(harnessDir, 'pty'),
   }
   for (const dir of [...Object.values(dirs), ...(own ? [] : Object.values(sealed))]) mkdirSync(dir, { recursive: true })
+  // Notifications on All in a throwaway root: the tests were written for it, and Needs you, the default since #4906, is
+  // set by the tests that want it. An `own` folder keeps the account's setting.
+  if (!own) writeFileSync(join(dirs.data, NOTIFY_MODE_FILE), '{"mode":"full"}\n')
   const endpoint = `\\\\.\\pipe\\harness-e2e-${randomBytes(8).toString('hex')}`
   const missing = join(root, 'missing')
   // The account's own ChatGPT is a Store package, which a sealed daemon would ask Windows for: a folder of the root stands

@@ -1,6 +1,7 @@
 // The Notifications setting: whether an ordinary finished turn still beeps the dial and takes a row of its list (All)
 // or draws its agent's tile alone (Needs you). It is this computer's, not the dial's, so it lives in the daemon's data
-// folder and outlives the devices' process, which restarts often. One writer: the devices' process.
+// folder and outlives the devices' process, which restarts often. One writer: the devices' process. The default, with
+// no file or a bad one, is Needs you; a saved choice, All included, is kept.
 import { closeSync, openSync, readSync } from 'node:fs'
 import { atomicWriteFile } from '../lib/secureState.js'
 
@@ -20,15 +21,15 @@ const readMode = (file: string): NotifyMode => {
       // One byte past the limit tells a file at the limit from a longer one.
       const buffer = Buffer.alloc(MAX_BYTES + 1)
       const length = readSync(fd, buffer, 0, buffer.length, 0)
-      if (length > MAX_BYTES) return 'full'
+      if (length > MAX_BYTES) return 'you'
       const mode = (JSON.parse(buffer.toString('utf8', 0, length)) as { mode?: unknown } | null)?.mode
-      return isNotifyMode(mode) ? mode : 'full'
+      return isNotifyMode(mode) ? mode : 'you'
     } finally {
       closeSync(fd)
     }
   } catch {
-    // Missing or unreadable reads as the default, and the next change writes a good file.
-    return 'full'
+    // Missing or unreadable reads as the default, Needs you, and the next change writes a good file.
+    return 'you'
   }
 }
 

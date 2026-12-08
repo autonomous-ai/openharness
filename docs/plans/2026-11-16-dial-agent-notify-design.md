@@ -165,6 +165,8 @@ needs no such wait.
   `rule:turn` becomes `list`, logged as `rule:needs-you`; nothing else is lowered. Since 2026-11-23 an ordinary
   finished turn becomes `silent` instead, its tile alone, and the dial's list keeps a window's finished turn only when
   that agent's last turn failed (`cableHost.listUnread`, `newsKept`).
+- The default, with no file or a bad one (unreadable, over 1 KiB, not JSON, no known mode), is Needs you since #4906
+  (All before it); a saved choice, All included, is kept (`cable/notifyMode.ts`).
 - The menu-bar app reads and writes it through `harness hardware watch --json`, as its Sound item does (#4360): out,
   `"notify":"full"|"you"` on the watch line; in, exactly `{"notify":"full"}` or `{"notify":"you"}` on the watch's
   stdin; latest wins, one change in flight, 12 s bound, one stderr line on an error.
