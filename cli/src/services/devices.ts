@@ -2420,7 +2420,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       })
     },
     // Its wait outlives its agent's leaving (noticeWait), and a tap or words to the agent it was found under answer it.
-    // Only a waiting card's wait is its own: another card's is its new agent's key, already that agent's.
+    // Only a waiting or plain card's wait is its own: a proceeding card's is its new agent's key, already that agent's.
     moved: (agentId, card) => count((usage) => usage.waitMoved(noticeWait(agentId, card), agentId)),
   })
   /** What is sent for a card, from any dial (cable/replySends.ts; Diego, 2026-11-30). */
