@@ -460,6 +460,20 @@ describe('the session input controller\'s dependencies', () => {
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 hi'])
   })
 
+  // #4836: `harness send` to a Claude Code at work was refused here as `team_waiting_idle`, and waited for its next
+  // tool call or the turn's end. Claude Code and Codex take typing while a turn runs, as a person's.
+  it('writes a team turn into a working Claude Code or Codex with an empty composer at once', async () => {
+    const run = deps()
+    const wired = sessionInputDeps(run.deps, () => lock(run.calls))
+    run.setPane(['✻ Pondering… (12s · esc to interrupt)', '', '────────────', '❯ ', '────────────',
+      '  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt', ''].join('\n'))
+    expect(await wired.beforeTeamWrite!(agents.get('a1')!, 'team:service:messages:d1')).toBeNull()
+    expect(await wired.injectTeam!('a1', 'from a teammate', 'team:service:messages:d1')).toBe(ok)
+    run.setPane('◦ Working (5s • esc to interrupt)\n\n\u001b[1m›\u001b[0m \u001b[2mAsk Codex to do anything\u001b[0m\n\n  100% context left')
+    expect(await wired.injectTeam!('cx', 'from a teammate', 'team:service:messages:d2')).toBe(ok)
+    expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from a teammate', 'submit cx from a teammate'])
+  })
+
   it('holds team and device writes when an otherwise readable screen has no worker evidence', async () => {
     const run = deps({ readScreen: async () => null })
     const wired = sessionInputDeps(run.deps, () => lock(run.calls))
