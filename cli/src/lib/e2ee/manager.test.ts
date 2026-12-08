@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -8,6 +8,20 @@ import { join } from 'path'
 // noble plus core.js — and reaches config/env.js by no path, which is the only thing the deferral
 // above exists to keep out until ADAPTER_DATA_DIR is set.
 import { PW_SCRYPT_TEST_TIMEOUT_MS } from './passwordPake.js'
+
+// Every scrypt `stretchPassword` runs, the manager's (store.ts) and the joiner's, passes through here,
+// so a case that runs its own is caught by the guard below.
+const scrypts = vi.hoisted(() => ({ realScrypts: 0 }))
+vi.mock('./passwordPake.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./passwordPake.js')>()
+  return {
+    ...real,
+    stretchPassword: async (password: string, machineId: string): Promise<Uint8Array> => {
+      scrypts.realScrypts++
+      return real.stretchPassword(password, machineId)
+    },
+  }
+})
 
 // The manager transitively imports config/env (validated at load) + writes the paired store to disk,
 // so point ADAPTER_DATA_DIR at a temp dir BEFORE importing it (dynamic import in beforeAll).
@@ -33,7 +47,13 @@ beforeAll(async () => {
 // Fresh persisted store (identity + paired.json) per test — the store is disk-backed and shared by
 // every manager instance, so without this pairs accumulate across tests.
 beforeEach(() => {
+  scrypts.realScrypts = 0
   try { rmSync(join(process.env.ADAPTER_DATA_DIR as string, 'e2e'), { recursive: true, force: true }) } catch { /* none */ }
+})
+
+// A real scrypt takes seconds under load (N=2^17, ~128 MB): one inside a case put it past its budget.
+afterEach(() => {
+  expect(scrypts.realScrypts, 'A password case ran its own scrypt (seconds under load). Stretch each password once, in a beforeAll.').toBe(0)
 })
 
 /** A minimal web peer that runs the CPace responder + session handshake against the manager. */
