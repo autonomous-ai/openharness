@@ -206,7 +206,7 @@ async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outco
   const bestStaged = staged(join(ctx.outer, best))
   const trainIds = [...ctx.trainIds, ...temptIds(ctx)]
   const input = handoffOf({
-    flowDir: ctx.outer, best, bestText: bestStaged.text, stopText: bestStaged.stop, trainIds, scenarios: ctx.scenarios,
+    flowDir: ctx.outer, best, bestText: bestStaged.text, stopText: bestStaged.stop, trainIds, valIds: ctx.valIds, scenarios: ctx.scenarios,
   })
   const id = randomUUID()
   reserve(deps.ledgerFile, { id, who: `climb ${ctx.run.flow}`, claude: 1, codex: 0 })
