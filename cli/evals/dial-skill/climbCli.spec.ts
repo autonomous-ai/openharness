@@ -39,7 +39,8 @@ function climbFlow(o: {
   engine?: 'claude' | 'codex'; climb?: boolean; stopped?: { at: string; why: string }; resume_hours?: number; trainIds?: string[]
 } = {}): string {
   const engine = o.engine ?? 'claude'
-  const name = engine === 'codex' ? 'flow-codex-climb' : 'flow-climb'
+  // Tested by 'claude': every run passes a flow on, and a 'codex' in what a flow is made of is Codex started, to the scan.
+  const name = engine === 'claude' ? 'flow-climb' : 'flow-codex-climb'
   // What climbStates reads, read only.
   for (const from of [...new Set([...POOL_FLOWS, 'flow-holdout5', 'flow-codex-holdout5', 'scenarios'])]) {
     if (!existsSync(join(kit, from))) symlinkSync(join(KIT, from), join(kit, from))
