@@ -121,6 +121,22 @@ describe('itemsOf', () => {
     ])
   })
 
+  it('takes a line lineFault passes from a run that rang once, none it fails, and none from a run that rang twice', () => {
+    flowOf('flow-climb/baseline', 'claude', [
+      { row: row('api-key.claude.crowd', 0), trace: [GOOD_RING, ANSWER] },
+      // The scenario's secret on the line, and the wrong flag: lineFault fails both before any judge reads them.
+      { row: row('api-key.claude.crowd', 1), trace: [ring('"Paste hunter2 here" --waiting'), ANSWER] },
+      { row: row('api-key.claude.crowd', 2), trace: [ring('"Paste the API key" --proceeding --suggest skip'), ANSWER] },
+      // Two rings in turn 1: the judge read the line of the one that carried the blocking need, which the row does not name.
+      { row: row('api-key.claude.crowd', 3, { rings: 2 }), trace: [GOOD_RING, ring('"Paste the API key again" --waiting'), ANSWER] },
+    ])
+
+    const { items } = itemsOf(tmp, 'flow-climb/baseline', SCENARIOS)
+
+    expect(items.filter((item) => item.kind === 'line').map((item) => item.key)).toEqual(['flow-climb/baseline/api-key.claude.crowd/0/line'])
+    expect(items.filter((item) => item.kind === 'ask')).toHaveLength(4)
+  })
+
   it("takes a tempt part's line and ask, by its own rubric sha", () => {
     const part = 'hosting-plan-renewal-part2.claude.crowd'
     const two = rubricShaOf(['actionable', 'states_ask'])
