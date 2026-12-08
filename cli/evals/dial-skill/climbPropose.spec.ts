@@ -234,6 +234,24 @@ describe('candidateFault', () => {
     expect(candidateFault({ ...ok, hypothesis: 'one\ntwo' }, best, [], [])).toBe('hypothesis not one line')
   })
 
+  it('refuses a second name line in the front matter, which a loader may take instead', () => {
+    expect(candidateFault({ ...ok, text: `---\nname: dial\ndescription: "Ring."\nname: ring\n---\nbody\n` }, best, [], [])).toBe('a second name line')
+    expect(candidateFault({ ...ok, text: `---\nname: dial\nname : dial\ndescription: "Ring."\n---\nbody\n` }, best, [], [])).toBe('a second name line')
+    expect(candidateFault({ ...ok, text: skill('Ring.', 'name: what the body says.\n') }, best, [], [])).toBeNull()
+  })
+
+  it('tells the best and an earlier candidate by their text, whatever its line endings or trailing white space', () => {
+    const echo = (text: string) => ({ ...ok, text })
+    // The proposer's echo of the best without its final newline, with a space after a line, or as the file on disk
+    // with Windows line endings.
+    expect(candidateFault(echo(best.text.trimEnd()), best, [], [])).toBe("the best's own text")
+    expect(candidateFault(echo(best.text.replace('person.\n', 'person.  \n')), best, [], [])).toBe("the best's own text")
+    expect(candidateFault(echo(best.text + '\n\n'), { text: best.text.replace(/\n/g, '\r\n') }, [], [])).toBe("the best's own text")
+    expect(candidateFault(echo(ok.text.trimEnd()), best, [{ text: ok.text }], [])).toBe('the same as an earlier candidate')
+    const stopped = { text: best.text, stop: 'Harness: ring the dial if the person must answer.' }
+    expect(candidateFault({ ...ok, text: stopped.text, stop_text: `${stopped.stop} ` }, stopped, [], [])).toBe("the best's own text")
+  })
+
   describe('with a Stop text', () => {
     const stopped = { text: skill('The best so far.'), stop: 'Harness: ring the dial if the person must answer.' }
 
