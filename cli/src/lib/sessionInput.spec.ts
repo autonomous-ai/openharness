@@ -3210,6 +3210,26 @@ describe('a delivery never typed into a person\'s draft', () => {
     t.controller.forget('s1')
   })
 
+  // `harness reply`'s deadline takes its words back, and the orchestrator its message: one waiting for a draft to leave the
+  // box was written nowhere, and was refused as one being written, then typed up to three minutes after its caller had
+  // been told it was not.
+  it('takes back a delivery waiting for an empty box, typed nowhere, and the next write goes', async () => {
+    let cancelled: boolean | undefined
+    const t = setup('claude', (run) => {
+      if (run.sleeps.length !== 2) return
+      cancelled = t.controller.cancelDelivery('orchestrator-1')
+      t.controller.submit('s1', 'from the app')
+    })
+    t.controller.setTurnOpen('s1', true)
+    t.controller.submit('s1', 'from outside', 'orchestrator-1')
+    await vi.waitFor(() => expect(t.order).toEqual(['write from the app']))
+    expect(cancelled).toBe(true)
+    expect(t.events('orchestrator-1')).toEqual(['queued', 'rejected cancelled'])
+    expect(t.run.sleeps).toEqual([1_000, 1_000])
+    expect(t.onError).not.toHaveBeenCalled()
+    t.controller.forget('s1')
+  })
+
   it('types a delivery into an empty box at once', async () => {
     const t = setup('claude')
     t.run.draft = false
