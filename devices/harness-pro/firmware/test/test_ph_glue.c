@@ -834,6 +834,21 @@ static void recap_drag_under_changes(void)
         t_(false, 360, 200, 1300);
         CHECK(top()->scroll == 0 && sc_events == 0 && !strcmp(top()->agent, "a3") && top()->view == POD_V_RECAP);
     }
+    // ... and the contact stays a drag: a finger that left the slop up the bubble and then went sideways steps no pane, as with the same text
+    for (int k = 0; k < 2; k++) {
+        long_a3();
+        t_(true, 360, 300, 1200);
+        t_(true, 360, 305, 1220);   // within the slop
+        if (k) {
+            pod_ui_recap(&U, "a3", long_text("Fixed the build and pushed the branch. "), false);
+            render(1230);
+        }
+        t_(true, 360, 230, 1240);   // up the bubble, past the slop
+        t_(true, 180, 250, 1260);   // then sideways, wide of the DOWN
+        t_(false, 180, 250, 1280);
+        CHECK(U.nav.depth == 3 && !strcmp(top()->agent, "a3") && top()->view == POD_V_RECAP && sc_events == 0);
+        CHECK(top()->scroll == (k ? 0 : 50));
+    }
     // The frame moved to another agent's long recap under the finger (pod_nav_sync seats an app's room on the agent now at its place):
     // the rest of the contact scrolls neither text, even from row 1.
     long_a3();
