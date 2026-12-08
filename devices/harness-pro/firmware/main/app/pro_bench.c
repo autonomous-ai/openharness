@@ -61,20 +61,21 @@ static void centred(ht_scene_t *scene, int y, const ht_pro_font_t *font, uint16_
     ht_pro_text(scene, (HT_WIDTH - w) / 2, y, w, font, ink, text);
 }
 
+// Pets faces, which carry every letter: ht_pro_32/42/56 bake only Pod's few big marks (scripts/gen_fonts.py SPARSE).
 static void button(ht_scene_t *scene, pro_bench_button_t which, unsigned rgb, const char *label)
 {
     const ht_rect_t r = pro_bench_button_rect(which);
     ht_pro_rect_aa(scene, r.x, r.y, r.w, r.h, BUTTON_RADIUS, ht_rgb(rgb));
-    const int w = ht_pro_width(&ht_pro_56, label);
-    ht_pro_text(scene, r.x + (r.w - w) / 2, r.y + (r.h - ht_pro_56.height) / 2, w, &ht_pro_56, ht_rgb(0xffffff), label);
+    const int w = ht_pro_width(&ph_sb_48, label);
+    ht_pro_text(scene, r.x + (r.w - w) / 2, r.y + (r.h - ph_sb_48.height) / 2, w, &ph_sb_48, ht_rgb(0xffffff), label);
 }
 
 void pro_bench_draw(const pro_bench_t *b, ht_scene_t *scene)
 {
-    centred(scene, TITLE_Y, &ht_pro_42, ht_rgb(0xffffff), "Beep bench");
+    centred(scene, TITLE_Y, &ph_sb_34, ht_rgb(0xffffff), "Beep bench");
     button(scene, PRO_BENCH_PLAY, b->running ? 0x1b5e20 : 0x2e7d32, "Play");
     button(scene, PRO_BENCH_STOP, 0xc62828, "Stop");
-    centred(scene, STATUS_Y, &ht_pro_32, ht_rgb(0xbbbbbb), b->running ? PRO_BENCH_RUNNING_TEXT : PRO_BENCH_STOPPED_TEXT);
+    centred(scene, STATUS_Y, &ph_rg_28, ht_rgb(0xbbbbbb), b->running ? PRO_BENCH_RUNNING_TEXT : PRO_BENCH_STOPPED_TEXT);
 }
 
 #ifdef ESP_PLATFORM
