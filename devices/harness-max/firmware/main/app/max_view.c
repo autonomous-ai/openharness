@@ -780,6 +780,8 @@ uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, ma
         return agent_page(s, screen, now_ms, hits);
     case MAX_SCREEN_TALK:
         return talk(s, screen->talk, now_ms, hits);
+    case MAX_SCREEN_CARD:   // drawn from Task 10 (M3's card view); nothing yet
+        break;
     }
     return UINT32_MAX;   // nothing on Not connected or No agents yet moves
 }

@@ -19,7 +19,7 @@ typedef enum { MAX_TALK_IDLE, MAX_TALK_STARTING, MAX_TALK_LISTENING, MAX_TALK_SE
 // What max_app.c does next, with no lock held.
 typedef enum {
     MAX_TALK_DO_NOTHING,
-    MAX_TALK_DO_BEGIN,    // pro_voice_begin(t->agent, NULL), then max_talk_begun(t, pro_voice_open(), now)
+    MAX_TALK_DO_BEGIN,    // pro_voice_begin(t->agent, t->reply[0] ? t->reply : NULL), then max_feed_talk_begun
     MAX_TALK_DO_SEND,     // pro_voice_end(true)
     MAX_TALK_DO_CANCEL,   // pro_voice_end(false)
 } max_talk_do_t;
@@ -33,6 +33,8 @@ typedef struct {
     bool voice_gone;                               // a step took Talk down for its voice closed: the reply that closed
                                                    // it may still be on its way, and shows
     char agent[ID_MAX], name[CABLE_NAME_MAX], engine[12];   // copied at the start: Talk draws after its agent leaves
+    char reply[16];                                // the card row a Reply answers ("" for Talk): pro_voice_begin's replyId
+    char quote[240];                               // that row's text when the Reply began: the quoted line
     uint32_t mic_ms;                               // LISTENING began (the mic opened)
     uint32_t clock_s;                              // the clock, frozen at the send
     uint8_t wave[MAX_TALK_WAVE]; int wave_head; uint32_t wave_ms;
@@ -42,6 +44,10 @@ typedef struct {
 
 // The page's tap on an agent that can talk. `voice_open`: pro_voice_open() before the tap.
 max_talk_do_t max_talk_start(max_talk_t *t, const pod_agent_t *a, bool voice_open, uint32_t now_ms);
+// A card's Reply: max_talk_start's rules, with agent, name and engine as pod_model_need_who gives them (the agent may
+// not be listed), and reply and quote set. max_talk_start clears both.
+max_talk_do_t max_talk_reply(max_talk_t *t, const char *agent, const char *name, const char *engine, const char *row,
+                             const char *quote, bool voice_open, uint32_t now_ms);
 // pro_voice_begin returned; `voice_open`: pro_voice_open() after it (false: the start was refused).
 void max_talk_begun(max_talk_t *t, bool voice_open, uint32_t now_ms);
 // A tap on Talk: `on_close` the close, else anywhere. `start_pending`: pro_voice_start_pending().

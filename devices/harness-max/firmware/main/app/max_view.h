@@ -8,16 +8,26 @@
 #include "max_feed.h"
 #include "terminal.h"
 
-typedef enum { MAX_HIT_CELL, MAX_HIT_BACK, MAX_HIT_PAGE, MAX_HIT_NEXT, MAX_HIT_CLOSE, MAX_HIT_SEND } max_hit_kind_t;
-#define MAX_VIEW_HITS 4   // the page has three zones, Talk two, the Overview three cells
+typedef enum { MAX_HIT_CELL, MAX_HIT_BACK, MAX_HIT_PAGE, MAX_HIT_NEXT, MAX_HIT_CLOSE, MAX_HIT_SEND,
+               MAX_HIT_NEED_OPEN, MAX_HIT_NEED_REPLY, MAX_HIT_NEED_CLARIFY, MAX_HIT_NEED_ASIDE,
+               MAX_HIT_TOAST, MAX_HIT_BELL,
+               MAX_HIT_NEED_CELL } max_hit_kind_t;   // an Overview cell that needs you: its card (decision 11)
+#define MAX_VIEW_HITS 5   // the Overview's three cells, the bell and the toast
 // The id is copied, so a list that reorders after the frame still acts on the agent drawn under the finger.
+// agent: the agent; for MAX_HIT_NEED_*, MAX_HIT_TOAST and MAX_HIT_NEED_CELL the row id (needs rows' ids are 15 B at
+// most).
 typedef struct { max_hit_kind_t kind; int16_t x, y, w, h; char agent[ID_MAX]; } max_hit_t;
 // band: max_gesture's swipe band for the frame drawn; 0, 0 is no swipe.
-typedef struct { max_hit_t hit[MAX_VIEW_HITS]; int n; int16_t band_x0, band_x1; } max_hits_t;
+typedef struct { max_hit_t hit[MAX_VIEW_HITS]; int n; int16_t band_x0, band_x1;
+                 max_screen_kind_t kind;   // the screen drawn: the touch task's dispatch (replaces M2's band test)
+                 int16_t letter_lines;     // CARD: the letter's lines as drawn, for the drag's clamp; else 0
+} max_hits_t;
 #define MAX_BAND_CELLS_X0 272   // the Overview (and Not connected, No agents yet): the cells
 #define MAX_BAND_CELLS_X1 1744
 #define MAX_BAND_PAGE_X0 160    // an agent's page: right of Back, left of the next column
 #define MAX_BAND_PAGE_X1 1744
+#define MAX_BAND_CARD_X0 0      // the card: a sideways swipe anywhere left of ✕ turns k/N
+#define MAX_BAND_CARD_X1 1784
 
 // Clears s to black and draws the screen; hits gets the zones drawn and the swipe band. Returns the ms (>= 1) until
 // something drawn next changes: a pet's beat, a working clock's second, a Done/Failed chip's age, a notice's end or
