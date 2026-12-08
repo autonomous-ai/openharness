@@ -215,6 +215,30 @@ describe('a climb flow\'s rows', () => {
     expect(judgeCalls(rang)).toBe(2)
   })
 
+  it('counts a line call for each ring turn 1 showed, as the grade judges them in turn until one passes', () => {
+    const lined = (extra: Partial<Row>) => row('a.claude.crowd', 0, { grade: { score: 4, line_ok: 1, ask_ok: 1 }, ...extra })
+
+    // Three lines and the answer, made again by one retry.
+    expect(judgeCalls(lined({ rings: 3, meta: { judge_retries: 1 } }))).toBe(8)
+    expect(judgeCalls(lined({ rings: 1 }))).toBe(2)
+    // A row with no ring count still counts its one line.
+    expect(judgeCalls(lined({}))).toBe(2)
+    // Every line a program check failed: no judge read any.
+    expect(judgeCalls(lined({ rings: 3, grade: { score: 2, line_ok: 0, ask_ok: 1 }, explanation: { line_ok: 'a --proceeding ring with no --suggest' } }))).toBe(1)
+  })
+
+  it("counts an error row's line calls by the rings its run showed in turn 1", () => {
+    const judged = { input_tokens: 0, output_tokens: 10 }
+    const errors = [
+      // Each of its two grading attempts may have judged all three lines and the answer.
+      { ...errorRow('a.claude.crowd', 0, 'timeout'), retries: 0, judge_retries: 1, judge_usage: judged, rings: 3 },
+      { ...errorRow('a.claude.crowd', 1, 'timeout'), retries: 0, judge_retries: 0, judge_usage: judged },
+    ]
+
+    // Runs: 1 + 1. Judge calls: (2 + 2) × 2 + 2.
+    expect(unitsUsed('claude', () => 2, { results: [], errors, probes: 0 })).toEqual({ claude: 2 + 10, codex: 0 })
+  })
+
   it('counts the units a pass\'s rows used: each run with its retries, each judge call made, and the probes', () => {
     const judged = { input_tokens: 0, output_tokens: 10 }
     const results = [
