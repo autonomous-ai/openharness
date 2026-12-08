@@ -57,7 +57,8 @@ describe('keysRefusal', () => {
       ['OFFLINE', {}, 'api\'s computer is offline'],
       ['UNCONFIRMED', {}, 'api\'s computer did not answer: read it with harness show before pressing again'],
       ['NOT_RUNNING', {}, 'api is not running'],
-      ['KEY_NOT_TAKEN', { key: 'Up' }, 'api\'s terminal did not take Up'],
+      // One copy, here or on another computer: a key named after others went in would invite pressing them again.
+      ['KEY_NOT_TAKEN', { key: 'Up' }, 'api\'s terminal did not take the keys'],
       ['KEY_NOT_TAKEN', {}, 'api\'s terminal did not take the keys'],
       ['PANE_BUSY', {}, 'api\'s pane is busy: try again'],
       ['TEAMMATE_OFF', {}, 'Agent Messages are off on api\'s computer'],

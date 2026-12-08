@@ -61,12 +61,16 @@ describe('createKeySend', () => {
     expect(t.log.mock.calls).toEqual([[keysLogLine('sent', 'app', ['2', 'Enter'], 'ok')]])
   })
 
-  it('says what this computer\'s pane refused, naming the key', async () => {
+  it('says what this computer\'s pane refused, as another computer\'s refusal reads', async () => {
     const t = setup()
-    t.pressHere.mockResolvedValueOnce({ error: 'KEY_NOT_TAKEN', key: 'Enter' })
-    await expect(t.send({ pane: '%1', to: 'api', keys: ['2', 'Enter'] })).rejects.toMatchObject({ code: 'KEY_NOT_TAKEN', message: 'api\'s terminal did not take Enter' })
+    t.pressHere.mockResolvedValueOnce({ error: 'KEY_NOT_TAKEN' })
+    await expect(t.send({ pane: '%1', to: 'api', keys: ['2', 'Enter'] })).rejects.toMatchObject({ code: 'KEY_NOT_TAKEN', message: 'api\'s terminal did not take the keys' })
     expect(t.record).not.toHaveBeenCalled()
     expect(t.count.mock.calls).toEqual([['agent_keys_refused_not_taken']])
+    // A pane held by another write: nothing pressed, counted as its own reason.
+    t.pressHere.mockResolvedValueOnce({ error: 'PANE_BUSY' })
+    await expect(t.send({ pane: '%1', to: 'api', keys: ['Enter'] })).rejects.toMatchObject({ code: 'PANE_BUSY', message: 'api\'s pane is busy: try again' })
+    expect(t.count.mock.calls.at(-1)).toEqual(['agent_keys_refused_busy'])
   })
 
   it('asks another of the person\'s machines with press', async () => {
@@ -247,7 +251,7 @@ describe('metricOf', () => {
       USAGE: 'usage', BAD_KEY: 'bad_key', ONE_DIGIT: 'digits', TOO_MANY_KEYS: 'too_many', RATE_LIMITED: 'rate',
       NOT_LEADER: 'not_leader', NOT_IN_TAB: 'not_in_tab', NOT_YOURS: 'not_yours', FOREIGN_TAB: 'not_yours', TOO_OLD: 'too_old',
       CHANGED: 'changed', OFFLINE: 'offline', UNCONFIRMED: 'unconfirmed', NOT_RUNNING: 'not_running', KEY_NOT_TAKEN: 'not_taken',
-      PANE_BUSY: 'not_taken', TEAMMATE_OFF: 'off', DIRECTORY_UNAVAILABLE: 'other',
+      PANE_BUSY: 'busy', TEAMMATE_OFF: 'off', DIRECTORY_UNAVAILABLE: 'other',
     }
     const all = { ...reasons, NOT_A_HARNESS: 'other', MESSAGES_OFF: 'off', AMBIGUOUS_RECIPIENT: 'other', MESSAGES_UNAVAILABLE: 'other' }
     for (const [code, reason] of Object.entries(all)) {

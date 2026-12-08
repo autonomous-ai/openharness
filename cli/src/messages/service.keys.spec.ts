@@ -283,11 +283,17 @@ describe('harness keys, on the teammate\'s computer', () => {
     } })
     expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['2', 'Enter'] })).toMatchObject({ state: 'sent' })
     expect(m2.pressKeys.mock.calls).toEqual([['phone', ['2', 'Enter']]])
-    // The door's line went quiet after the request may have reached it: the keys may be in.
-    m2.pressKeys.mockResolvedValueOnce({ error: 'TIMEOUT' })
-    expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Enter'] })).toEqual({ error: 'UNCONFIRMED',
+    // Enter went in, Esc did not: the leader is not told to press them again.
+    m2.pressKeys.mockResolvedValueOnce({ ok: false, code: 'KEY_NOT_TAKEN', pressed: 1, key: 'Escape' })
+    expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Enter', 'Esc'] })).toEqual({ error: 'UNCONFIRMED',
       detail: 'phone\'s computer did not answer: read it with harness show before pressing again' })
-    expect(m1.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_refused_unconfirmed']])
+    // The door's line went quiet after the request may have reached it: the keys may be in.
+    m2.pressKeys.mockResolvedValueOnce({ ok: false, code: 'TIMEOUT', pressed: 0, possibly: true })
+    expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Enter'] })).toMatchObject({ error: 'UNCONFIRMED' })
+    // A pane held by another write: nothing pressed, and the leader may try again.
+    m2.pressKeys.mockResolvedValueOnce({ ok: false, code: 'PANE_BUSY', pressed: 0 })
+    expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Enter'] })).toEqual({ error: 'PANE_BUSY', detail: 'phone\'s pane is busy: try again' })
+    expect(m1.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_refused_unconfirmed'], ['agent_keys_refused_unconfirmed'], ['agent_keys_refused_busy']])
     expect(m2.count).not.toHaveBeenCalled()
   })
 })

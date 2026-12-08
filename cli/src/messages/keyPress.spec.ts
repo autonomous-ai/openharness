@@ -202,23 +202,25 @@ describe('createKeyPress', () => {
 
   it('maps the door\'s answers', async () => {
     const said = (answer: Record<string, unknown>) => async (): Promise<Record<string, unknown>> => answer
+    const NOT_TAKEN = 'api\'s terminal did not take the keys'
+    const MAYBE = 'api\'s computer did not answer: read it with harness show before pressing again'
     const cases: Array<[string, KeyPressDeps['door'], KeyPressResult, string | undefined]> = [
-      ['ok', said({ requestId: 'r1', ok: true }), { state: 'sent' }, undefined],
-      ['UNSUPPORTED', said({ error: 'UNSUPPORTED' }), { error: 'TOO_OLD' }, 'api\'s Harness is too old for keys'],
-      ['AGENT_NOT_FOUND', said({ error: 'AGENT_NOT_FOUND' }), { error: 'NOT_RUNNING' }, 'api is not running'],
-      ['KEY_NOT_TAKEN', said({ error: 'KEY_NOT_TAKEN', key: 'Escape', pressed: 1 }), { error: 'KEY_NOT_TAKEN', key: 'Esc' },
-        'api\'s terminal did not take Esc'],
-      ['KEY_NOT_TAKEN, no key of the command', said({ error: 'KEY_NOT_TAKEN', key: 'x', pressed: 0 }), { error: 'KEY_NOT_TAKEN' },
-        'api\'s terminal did not take the keys'],
-      ['PANE_BUSY', said({ error: 'PANE_BUSY' }), { error: 'PANE_BUSY' }, 'api\'s pane is busy: try again'],
-      ['INVALID_REQUEST', said({ error: 'INVALID_REQUEST' }), { error: 'KEY_NOT_TAKEN' }, 'api\'s terminal did not take the keys'],
-      ['DAEMON_UNREACHABLE', said({ error: 'DAEMON_UNREACHABLE' }), { error: 'KEY_NOT_TAKEN' }, 'api\'s terminal did not take the keys'],
+      ['ok', said({ requestId: 'r1', ok: true, pressed: 2 }), { state: 'sent' }, undefined],
+      // Nothing went in: one copy, here or on another computer, and no key named.
+      ['KEY_NOT_TAKEN, none pressed', said({ ok: false, code: 'KEY_NOT_TAKEN', pressed: 0, key: 'Enter' }), { error: 'KEY_NOT_TAKEN' }, NOT_TAKEN],
+      // Enter went in and Esc did not: told "did not take Esc", the leader would press Enter again.
+      ['KEY_NOT_TAKEN after one', said({ ok: false, code: 'KEY_NOT_TAKEN', pressed: 1, key: 'Escape' }), { error: 'UNCONFIRMED' }, MAYBE],
+      ['KEY_NOT_TAKEN, the first may be in', said({ ok: false, code: 'KEY_NOT_TAKEN', pressed: 0, key: 'Enter', possibly: true }), { error: 'UNCONFIRMED' }, MAYBE],
+      ['AGENT_CHANGED after one', said({ ok: false, code: 'AGENT_CHANGED', pressed: 1 }), { error: 'UNCONFIRMED' }, MAYBE],
+      ['PANE_BUSY', said({ ok: false, code: 'PANE_BUSY', pressed: 0 }), { error: 'PANE_BUSY' }, 'api\'s pane is busy: try again'],
+      ['AGENT_CHANGED', said({ ok: false, code: 'AGENT_CHANGED', pressed: 0 }), { error: 'CHANGED' }, 'api changed, ask again'],
+      ['AGENT_NOT_FOUND', said({ ok: false, code: 'AGENT_NOT_FOUND', pressed: 0 }), { error: 'NOT_RUNNING' }, 'api is not running'],
+      ['UNSUPPORTED', said({ ok: false, code: 'UNSUPPORTED', pressed: 0 }), { error: 'TOO_OLD' }, 'api\'s Harness is too old for keys'],
+      ['INVALID_REQUEST', said({ ok: false, code: 'INVALID_REQUEST', pressed: 0 }), { error: 'KEY_NOT_TAKEN' }, NOT_TAKEN],
+      ['DAEMON_UNREACHABLE', said({ ok: false, code: 'DAEMON_UNREACHABLE', pressed: 0 }), { error: 'KEY_NOT_TAKEN' }, NOT_TAKEN],
       // The door may have pressed them before the line went quiet: pressed again, they could answer the next dialog.
-      ['TIMEOUT', said({ error: 'TIMEOUT' }), { error: 'UNCONFIRMED' },
-        'api\'s computer did not answer: read it with harness show before pressing again'],
-      ['DISCONNECTED', said({ error: 'DISCONNECTED' }), { error: 'UNCONFIRMED' },
-        'api\'s computer did not answer: read it with harness show before pressing again'],
-      ['a throw', async () => { throw new Error('boom') }, { error: 'KEY_NOT_TAKEN' }, 'api\'s terminal did not take the keys'],
+      ['TIMEOUT', said({ ok: false, code: 'TIMEOUT', pressed: 0, possibly: true }), { error: 'UNCONFIRMED' }, MAYBE],
+      ['a throw', async () => { throw new Error('boom') }, { error: 'KEY_NOT_TAKEN' }, NOT_TAKEN],
     ]
     for (const [name, door, result, reason] of cases) {
       const { press, records } = setup({ door })
@@ -255,13 +257,23 @@ describe('localDoor', () => {
     expect(close).toHaveBeenCalledTimes(1)
   })
 
-  it('answers what kept the door from answering, and closes the line', async () => {
+  it('answers what kept the door from answering as the door answers, and closes the line', async () => {
     const down = vi.fn(async (): Promise<Daemon> => { throw new AgentClientError('DAEMON_UNREACHABLE', 'Harness is not running.') })
-    expect(await localDoor(where, down)('api', ['Escape'])).toEqual({ error: 'DAEMON_UNREACHABLE' })
-    const close = vi.fn()
-    const slow = vi.fn(async (): Promise<Daemon> => ({ machineId: 'm1', close,
-      request: async () => { throw new AgentClientError('TIMEOUT', 'Harness did not answer agent_keys in time. Try again.') } }))
-    expect(await localDoor(where, slow)('api', ['Enter'])).toEqual({ error: 'TIMEOUT' })
-    expect(close).toHaveBeenCalledTimes(1)
+    expect(await localDoor(where, down)('api', ['Escape'])).toEqual({ ok: false, code: 'DAEMON_UNREACHABLE', pressed: 0 })
+    // The line went quiet or closed after the request left: the door may have pressed.
+    for (const code of ['TIMEOUT', 'DISCONNECTED']) {
+      const close = vi.fn()
+      const lost = vi.fn(async (): Promise<Daemon> => ({ machineId: 'm1', close,
+        request: async () => { throw new AgentClientError(code, 'Harness did not answer agent_keys in time. Try again.') } }))
+      expect(await localDoor(where, lost)('api', ['Enter']), code).toEqual({ ok: false, code, pressed: 0, possibly: true })
+      expect(close).toHaveBeenCalledTimes(1)
+    }
+    // The daemon's own refusal, before any door: a daemon without one, or a caller that is not its owner.
+    const refused = vi.fn(async (): Promise<Daemon> => ({ machineId: 'm1', close: vi.fn(), request: async () => ({ requestId: 'r1', error: 'UNSUPPORTED' }) }))
+    expect(await localDoor(where, refused)('api', ['Enter'])).toEqual({ ok: false, code: 'UNSUPPORTED', pressed: 0 })
+    // The door's own answer, as it gave it.
+    const busy = { requestId: 'r1', ok: false, code: 'PANE_BUSY', pressed: 0 }
+    const held = vi.fn(async (): Promise<Daemon> => ({ machineId: 'm1', close: vi.fn(), request: async () => busy }))
+    expect(await localDoor(where, held)('api', ['Enter'])).toEqual(busy)
   })
 })
