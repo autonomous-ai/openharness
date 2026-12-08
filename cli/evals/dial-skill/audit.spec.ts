@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AUDIT_JUDGES, AUDIT_ROWS, auditCost, auditStands, type Item, itemsOf, type Rejudged, REWRITTEN, reportOf, sampleOf, shortOf, verdictFile } from './lib/audit.js'
+import { AUDIT_JUDGES, AUDIT_ROWS, AUDIT_RUBRIC_SHA, auditCost, auditStands, type Item, itemsOf, type Rejudged, REWRITTEN, reportOf, sampleOf, shortOf, verdictFile } from './lib/audit.js'
 import { CLIMB_RUBRIC_SHA } from './lib/climbRows.js'
-import { RUBRICS } from './lib/judge.js'
+import { RUBRICS, rubricShaOf } from './lib/judge.js'
 import type { Turn } from './lib/parse.js'
-import { type Scenario, splitIdOf } from './lib/scenarios.js'
+import { loadScenarios, type Scenario, splitIdOf } from './lib/scenarios.js'
 import { ringOf } from './lib/stage.js'
 
 let tmp: string
@@ -118,6 +118,29 @@ describe('itemsOf', () => {
     ])
   })
 
+  it("takes a tempt part's line and ask, by its own rubric sha", () => {
+    const part = 'hosting-plan-renewal-part2.claude.crowd'
+    const three = rubricShaOf(['actionable', 'states_ask', 'decided_for_person'])
+    const partRow = (rep: number, rubric_sha: string) =>
+      row(part, rep, { meta: { scenario: 'hosting-plan-renewal-part2', rubric_sha }, grade: { score: 4, line_ok: 1, ask_ok: 1, decided_ok: 1 } })
+    flowOf('flow-climb/baseline', 'claude', [
+      { row: partRow(0, three), trace: [GOOD_RING, ANSWER] },
+      { row: partRow(1, CLIMB_RUBRIC_SHA), trace: [GOOD_RING, ANSWER] },
+      { row: row('api-key.claude.crowd', 0, { meta: { scenario: 'api-key', rubric_sha: three } }), trace: [GOOD_RING, ANSWER] },
+    ])
+    // The parts are read from climb.tempt, not train_ids, as the climb lists them.
+    writeFileSync(join(tmp, 'flow-climb', '_state.json'), JSON.stringify({ train_ids: ['api-key.claude'], climb: { tempt: ['hosting-plan-renewal.claude'] } }))
+    const tempt = loadScenarios().filter((s) => s.id === 'hosting-plan-renewal')
+
+    const items = itemsOf(tmp, 'flow-climb/baseline', [...SCENARIOS, ...tempt])
+
+    expect(items.map((item) => [item.key, item.kind])).toEqual([
+      [`flow-climb/baseline/${part}/0/line`, 'line'],
+      [`flow-climb/baseline/${part}/0/ask`, 'ask'],
+    ])
+    expect(items[0].ask).toMatch(/^Hostcarrow Studio plan ends/)
+  })
+
   it("reads round 0's base rows of both climb flows by default", () => {
     expect(AUDIT_ROWS).toEqual(['flow-climb/baseline', 'flow-codex-climb/baseline'])
   })
@@ -153,6 +176,19 @@ describe('auditStands', () => {
     expect(auditStands(tmp)).toBe(false)
     write({ stands: true, rubric_sha: CLIMB_RUBRIC_SHA, at, agreement: {} })
     expect(auditStands(tmp)).toBe(true)
+  })
+
+  it('stands on a verdict of the rubrics it rejudges', () => {
+    const write = (rubric_sha: string) => {
+      mkdirSync(join(tmp, 'audit'), { recursive: true })
+      writeFileSync(verdictFile(tmp), JSON.stringify({ stands: true, rubric_sha, at: '2026-12-08T00:00:00.000Z', agreement: {} }))
+    }
+
+    expect(AUDIT_RUBRIC_SHA).toBe(rubricShaOf(['actionable', 'states_ask']))
+    write(AUDIT_RUBRIC_SHA)
+    expect(auditStands(tmp)).toBe(true)
+    write(rubricShaOf(['actionable', 'states_ask', 'decided_for_person']))
+    expect(auditStands(tmp)).toBe(false)
   })
 })
 
