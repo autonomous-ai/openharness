@@ -405,6 +405,8 @@ export interface KeyRequestDeps {
   resolve(agentId: string): RegisteredSession | undefined
   /** Whether a caller holds the pane (`SessionInputController.controlHeld`): a question being answered, the model picker. */
   held(agentId: string): boolean
+  /** The gate a move holds the agent's input in while it changes host (`lib/hostMove/gate.ts`), the one `acquireControl` asks. */
+  moveGate: Pick<MoveGate, 'holding' | 'touch'>
   /** One key by its tmux name, under the pane's control lease (`terminals/control.ts` `keyTerminalAction`). */
   key(agentId: string, key: string): Promise<TerminalActionResult>
   /** The pane alone until [write] ends (`deviceInput.ts` `exclusiveWrite`), or null when it was not free by [until]. */
@@ -441,7 +443,7 @@ const refused = (code: KeyCode): KeyAnswer => ({ ok: false, code, pressed: 0 })
  * the pane while a request presses (`createInput` `acquireTerminalControl`). A request waits for its pane until its
  * sender's deadline (`deadlineMs`, epoch ms) or KEYS_WAIT_MS, whichever is sooner, then is refused, nothing pressed.
  */
-export function createKeyRequest({ resolve, held, key, alone }: KeyRequestDeps) {
+export function createKeyRequest({ resolve, held, moveGate, key, alone }: KeyRequestDeps) {
   /** How many requests wait for each pane, the one pressing included. The entry goes once the last of them is answered. */
   const waiting = new Map<string, number>()
   const pressAll = async (agentId: string, keys: string[], engine: string | undefined): Promise<[KeyAnswer, string?]> => {
@@ -450,6 +452,14 @@ export function createKeyRequest({ resolve, held, key, alone }: KeyRequestDeps) 
     if (!session || (engine !== undefined && session.engine !== engine)) return [refused('AGENT_CHANGED')]
     if (held(agentId)) return [refused('PANE_BUSY'), '· control held']
     for (const [pressed, name] of keys.entries()) {
+      // Not while the agent changes host: the key would land in the pane being replaced. Asked before each key, as a move
+      // may begin between two; counted as in use, as `acquireControl` counts it, which gives back a move not yet stopping
+      // the engine. Before the first key it is a busy pane, asked again; after one, the rest are keys not taken.
+      if (moveGate.holding(agentId)) {
+        moveGate.touch(agentId)
+        if (pressed === 0) return [refused('PANE_BUSY'), '· moving']
+        return [{ ok: false, code: 'KEY_NOT_TAKEN', pressed, key: name }, `after ${pressed} · moving`]
+      }
       let why: string, possibly: boolean
       try {
         const result = await key(agentId, name)
