@@ -220,7 +220,7 @@ export class NeedsDial {
     return this.texts.get(id)
   }
 
-  /** The whole list as this dial shows it, the eight newest and those that ring, newest first: the bell opens the first
+  /** The whole list as this dial shows it, the eight it holds (`hold`), newest first: the bell opens the first
    *  (Diego, 2026-12-03); nothing when only ages changed, unless [always]. [rows] come oldest first, as `rows()` gives
    *  them. A row just made new counts as of now, or it would leave again with the frame after its ring. The fields'
    *  bounds keep eight rows within the 7,936 bytes a frame has for them, so none is left out for its bytes. [who] answers
@@ -229,8 +229,7 @@ export class NeedsDial {
     always = false): { t: 'needs'; total: number; items: object[] } | undefined {
     const kept = rows.filter(({ id, agentId, text }) => keeps(id, ID_MAX) && keeps(agentId, AGENT_MAX) && text)
     const newest = ({ at, newAt }: NeedRow): number => newAt === undefined ? at : Math.max(at, clock - (now - newAt))
-    const held = new Set([...kept]
-      .sort((a, b) => Number(this.rings(a)) - Number(this.rings(b)) || newest(a) - newest(b)).slice(-NEEDS_ROWS))
+    const held = this.hold(kept, newest)
     const shown = kept.filter((row) => held.has(row)).reverse()
     const items = shown.map((row) => {
       const { name, machine } = who(row.agentId)
@@ -252,6 +251,26 @@ export class NeedsDial {
     this.leave(new Set(shown.map(({ id }) => id)))
     for (const row of shown) this.tell(row)
     return { t: 'needs', total, items }
+  }
+
+  /** The NEEDS_ROWS rows a frame holds: those that ring, then each agent's newest, then the newest left. One agent's ten
+   *  cards would otherwise hide another agent's only one (#4830). */
+  private hold(rows: readonly NeedRow[], newest: (row: NeedRow) => number): Set<NeedRow> {
+    // Rows come oldest first: reversed before a stable sort, of two as new the later one is held first, as before.
+    const byNewest = [...rows].reverse().sort((a, b) => newest(b) - newest(a))
+    const held = new Set(byNewest.filter((row) => this.rings(row)).slice(0, NEEDS_ROWS))
+    const agents = new Set([...held].map(({ agentId }) => agentId))
+    for (const row of byNewest) {
+      if (held.size >= NEEDS_ROWS) break
+      if (agents.has(row.agentId)) continue
+      agents.add(row.agentId)
+      held.add(row)
+    }
+    for (const row of byNewest) {
+      if (held.size >= NEEDS_ROWS) break
+      held.add(row)
+    }
+    return held
   }
 
   /** Whether it became new once this dial's greeting was answered: one that rang with no such dial attached never takes a
