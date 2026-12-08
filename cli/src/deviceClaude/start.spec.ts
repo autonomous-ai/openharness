@@ -169,13 +169,13 @@ describe('runStart', () => {
 
 // The eval runs the variant against a fake harness, so its answer must be this command's output byte for byte.
 describe('the eval', () => {
-  const V4 = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'evals', 'dial-skill', 'flow', 'v4')
+  const V14 = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'evals', 'dial-skill', 'flow', 'v14')
 
-  it('the eval\'s round 2 variant answers exactly what this command prints', () => {
-    const answers = JSON.parse(readFileSync(join(V4, 'harness-answers.json'), 'utf8')) as { argv: string[], stdout?: string, stderr?: string, code?: number }[]
+  it('the eval\'s shipped variant, v14, answers exactly what this command prints', () => {
+    const answers = JSON.parse(readFileSync(join(V14, 'harness-answers.json'), 'utf8')) as { argv: string[], stdout?: string, stderr?: string, code?: number }[]
     expect(answers.filter((answer) => answer.argv.join(' ') === 'device claude start'))
       .toEqual([{ argv: ['device', 'claude', 'start'], stdout: `${startOutput()}\n` }])
-    const hooks = JSON.parse(readFileSync(join(V4, 'hooks.json'), 'utf8')) as Record<string, { matcher: string, hooks: { command: string }[] }[]>
+    const hooks = JSON.parse(readFileSync(join(V14, 'hooks.json'), 'utf8')) as Record<string, { matcher: string, hooks: { command: string }[] }[]>
     expect(hooks.SessionStart).toHaveLength(1)
     expect(hooks.SessionStart[0].matcher).toBe('startup|resume|clear|compact')
     expect(hooks.SessionStart[0].hooks.map((hook) => hook.command)).toEqual(['harness device claude start'])

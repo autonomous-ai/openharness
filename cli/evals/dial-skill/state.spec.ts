@@ -64,8 +64,8 @@ describe('flow/_state.json', () => {
     expect(all).toHaveLength(olderScenarios().length)
   })
 
-  it('holds the 38 older scenarios of the 149, 13 / 13 / 12', () => {
-    expect(loadScenarios()).toHaveLength(149)
+  it('holds the 38 older scenarios of the 158, 13 / 13 / 12', () => {
+    expect(loadScenarios()).toHaveLength(158)
     expect(olderScenarios()).toHaveLength(38)
     expect(Object.values(splits).map((ids) => ids.length)).toEqual([13, 13, 12])
   })
@@ -151,10 +151,9 @@ describe('flow/_state.json', () => {
       .toEqual(['SKILL.before.md', 'SKILL.md', 'change.md', 'harness-answers.json', 'hooks.json', 'table.md'])
   })
 
-  // v10 is the text that ships to Claude Code, v9's with the line opening with the ask, and v9's inputs: its eval pass
-  // measures it.
-  it('flow/v10 is Claude Code\'s shipped text with v9\'s inputs', () => {
-    expect(read('v10', 'SKILL.md')).toBe(DIAL_SKILLS.claude)
+  // v10 is the text that shipped to Claude Code until v14, v9's with the line opening with the ask, and v9's inputs: its
+  // eval pass measures it. v11 holds its text, and v14 the text that replaced it.
+  it('flow/v10 is the text Claude Code shipped before v14, with v9\'s inputs', () => {
     for (const name of ['hooks.json', 'harness-answers.json']) {
       expect(read('v10', name), name).toBe(read('v9', name))
       expect(state.harness_paths).toContain(`evals/dial-skill/flow/v10/${name}`)
@@ -192,6 +191,11 @@ const keysOf = (state: Record<string, unknown>): string[] => Object.keys(state).
 const holdoutFlowNames = HOLDOUT_FLOWS.flatMap(({ claude, codex }) => [claude, codex])
 const libFiles = () => filesUnder(join(evalDir, 'lib')).map((path) => relative(cliDir, path))
 const codexFiles = () => libFiles().filter((path) => /^evals\/dial-skill\/lib\/codex[^/]*\.ts$/.test(path)).sort()
+// The needs set's newest text runs the Stop answer that reminds of open cards, which the fake prints in the CLI's words
+// (src/lib/dialReminder.ts): its two flows' harness covers that file too, listed after dialNotice.ts.
+const REMINDER = 'src/lib/dialReminder.ts'
+const remindsIn = (flow: string): boolean => HOLDOUT_FLOWS.some(({ set, claude, codex }) => set === 'needs' && [claude, codex].includes(flow))
+const withReminder = (paths: string[]): string[] => paths.flatMap((path) => path === 'src/lib/dialNotice.ts' ? [path, REMINDER] : [path])
 
 describe('flow-codex/_state.json', () => {
   it("puts every Codex case in exactly one split, the same as flow's, and no Claude case", () => {
@@ -220,6 +224,7 @@ describe('flow-codex/_state.json', () => {
     const required = [
       ...ownScenarioFiles(flow), ...filesUnder(join(evalDir, 'crowd')), ...runnerImports(join(evalDir, 'run-eval.mjs')),
       join(evalDir, 'build-report-lite.mjs'), join(cliDir, 'src', 'lib', 'dialNotice.ts'),
+      ...(remindsIn(flow) ? [join(cliDir, REMINDER)] : []),
     ].map((path) => relative(cliDir, path))
     // The list of these is the one that is there.
     expect(codexFiles().length).toBeGreaterThan(0)
@@ -282,8 +287,9 @@ const INPUTS =['SKILL.md', 'hooks.json', 'harness-answers.json']
 // Rows for %s, which names a flow as it is spelled: vitest's $name quotes it.
 const claudeFlows = HOLDOUT_FLOWS.map(({ claude }) => claude)
 /** The shipped Claude Code texts each set's flow holds, as flow/ has them: holdout3 to holdout5 were made after v10 shipped. */
-// The lead set's reads v11 alone, with the Stop answer CLI 0.7.21 ships, which every Claude arm of it runs.
-const SHIPPED: Record<HoldoutSet, string[]> = { holdout: ['v9', 'v10'], holdout2: ['v9', 'v10'], holdout3: ['v10'], holdout4: ['v10'], holdout5: ['v10'], 'climb-test': ['v11'], lead: ['v11'] }
+// The lead set's reads v11 alone, with the Stop answer CLI 0.7.21 ships, which every Claude arm of it runs. The needs
+// set's reads v11 against v14, the text that rings every need.
+const SHIPPED: Record<HoldoutSet, string[]> = { holdout: ['v9', 'v10'], holdout2: ['v9', 'v10'], holdout3: ['v10'], holdout4: ['v10'], holdout5: ['v10'], 'climb-test': ['v11'], lead: ['v11'], needs: ['v11', 'v14'] }
 const shippedOf = (claude: string): string[] => SHIPPED[HOLDOUT_FLOWS.find((flows) => flows.claude === claude)!.set]
 const shippedHooks = (claude: string): string[] => shippedOf(claude).flatMap((variant) =>
   ['hooks.json', 'harness-answers.json'].map((name) => `evals/dial-skill/${claude}/${variant}/${name}`))
@@ -298,7 +304,8 @@ describe('the holdout flows', () => {
     expect(holdout.val_ids).toEqual([])
   })
 
-  it.each(claudeFlows)("%s's cases are two need to one no-need", (claude) => {
+  // The needs set's cases are its helping, stale-card and wakes ones, all no-need: it is read by its own counts.
+  it.each(claudeFlows.filter((claude) => claude !== 'flow-needs'))("%s's cases are two need to one no-need", (claude) => {
     const need = new Map(loadScenarios().map((s) => [caseId(s.id, 'claude'), s.need]))
     const ids: string[] = stateOf(claude).test_ids
     const count = (kind: string) => ids.filter((id) => need.get(id) === kind).length
@@ -328,8 +335,8 @@ describe('the holdout flows', () => {
     const flow = stateOf('flow')
     const holdout = stateOf('flow-holdout')
     expect(keysOf(holdout)).toEqual(keysOf(flow))
-    // flow-holdout was made before flow/v11 and runs v9 and v10 alone, so it lists none of v11's files.
-    const beforeV11 = flow.harness_paths.filter((path: string) => !path.startsWith('evals/dial-skill/flow/v11/'))
+    // flow-holdout was made before flow/v11 and runs v9 and v10 alone, so it lists none of v11's or v14's files.
+    const beforeV11 = flow.harness_paths.filter((path: string) => !/^evals\/dial-skill\/flow\/v1[14]\//.test(path))
     expect(holdout.harness_paths).toEqual([...beforeV11, ...shippedHooks('flow-holdout')])
     for (const key of ['metrics', 'perf_fields', 'goal', 'reps', 'approve_each_round']) expect(holdout[key], key).toEqual(flow[key])
     expect(holdout.current_round).toBe(0)
@@ -368,7 +375,8 @@ describe('the holdout flows', () => {
       expect(isDeepStrictEqual(keysOf(later), keysOf(holdout)), 'keys').toBe(true)
       for (const key of ['engine', 'reps', 'metrics', 'perf_fields']) expect(isDeepStrictEqual(later[key], holdout[key]), key).toBe(true)
       // Each flow hashes the scenarios its own runs stage: none of the holdout's, all of its own.
-      const codexBase = (holdout.harness_paths as string[]).filter((path) => !path.startsWith('evals/dial-skill/scenarios/'))
+      const listed = (holdout.harness_paths as string[]).filter((path) => !path.startsWith('evals/dial-skill/scenarios/'))
+      const codexBase = remindsIn(codex) ? withReminder(listed) : listed
       const own = ownScenarioFiles(codex).map((path) => relative(cliDir, path)).sort()
       expect(isDeepStrictEqual(later.harness_paths, [...codexBase, ...own]), 'harness_paths').toBe(true)
       // Its pass is --variant baseline, the Codex text dialSkill.ts ships: no folder but the one that pass writes.
@@ -493,10 +501,14 @@ describe('the climb test set stays in its own flows', () => {
   })
 })
 
-// v11 is v10's text and hooks with the Stop answer CLI 0.7.21 ships to Claude Code. stop.ts is read as text, not
-// imported: importing it would load the daemon's session code into the kit. A change to the reason or to the Claude
-// shape turns this red.
-describe('flow/v11, the shipped Claude Code text', () => {
+// stop.ts and start.ts are read as text, not imported: importing them would load the daemon's session code and the CLI's
+// config into the kit. A change to a line or to the Claude shape turns these red.
+const sourceOf = (name: string): string => readFileSync(join(cliDir, 'src', 'deviceClaude', name), 'utf8')
+const answersOf = (dir: string) => JSON.parse(readFileSync(join(dir, 'harness-answers.json'), 'utf8')) as Answer[]
+const STOP_REASON = sourceOf('stop.ts').match(/^export const DIAL_STOP_REASON = '(.+)'$/m)?.[1]
+
+// v11 is v10's text and hooks with the Stop answer CLI 0.7.21 ships to Claude Code: the shipped text until v14.
+describe('flow/v11, the Claude Code text before v14', () => {
   const v11Dir = join(evalDir, 'flow', 'v11')
   const v10Dir = join(evalDir, 'flow', 'v10')
 
@@ -505,17 +517,10 @@ describe('flow/v11, the shipped Claude Code text', () => {
     for (const name of ['SKILL.md', 'hooks.json']) {
       expect(readFileSync(join(v11Dir, name)).equals(readFileSync(join(v10Dir, name))), name).toBe(true)
     }
-    expect(readFileSync(join(v11Dir, 'SKILL.md'), 'utf8') === DIAL_SKILLS.claude, 'SKILL.md is the shipped text').toBe(true)
-    const stop = readFileSync(join(cliDir, 'src', 'deviceClaude', 'stop.ts'), 'utf8')
-    const reason = stop.match(/^export const DIAL_STOP_REASON = '(.+)'$/m)?.[1]
-    expect(reason, 'DIAL_STOP_REASON').toBeDefined()
-    expect(stop).toMatch(
-      /engine === 'claude'\s*\?\s*JSON\.stringify\(\{ hookSpecificOutput: \{ hookEventName: 'Stop', additionalContext: DIAL_STOP_REASON \} \}\)/,
-    )
-    const answersOf = (dir: string) => JSON.parse(readFileSync(join(dir, 'harness-answers.json'), 'utf8')) as Answer[]
+    expect(STOP_REASON, 'DIAL_STOP_REASON').toBeDefined()
     const v10 = answersOf(v10Dir)
     expect(v10.filter(isStop)).toHaveLength(1)
-    const stdout = JSON.stringify({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: reason } }) + '\n'
+    const stdout = JSON.stringify({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: STOP_REASON } }) + '\n'
     const expected = v10.map((answer) => (isStop(answer) ? { ...answer, stdout } : answer))
     expect(isDeepStrictEqual(answersOf(v11Dir), expected), 'harness-answers.json').toBe(true)
   })
@@ -523,6 +528,38 @@ describe('flow/v11, the shipped Claude Code text', () => {
   it("is in flow's harness paths", () => {
     for (const name of ['hooks.json', 'harness-answers.json']) {
       expect(state.harness_paths.includes(`evals/dial-skill/flow/v11/${name}`), name).toBe(true)
+    }
+  })
+})
+
+// v14 is the text that rings every need (docs/plans/2026-12-08-dial-needs-list-design.md), with v11's hooks and the
+// answers CLI ships: the SessionStart line with "or give", and the Stop answer whose reason the fake prints on an ask and
+// beside the reminder of the open cards, in stopOutput's Claude Code form.
+describe('flow/v14, the shipped Claude Code text', () => {
+  const v14Dir = join(evalDir, 'flow', 'v14')
+
+  it('holds the shipped Claude Code text, the SessionStart line and the Stop answer CLI ships, with the reminder', () => {
+    expect(readdirSync(v14Dir).sort()).toEqual(['SKILL.md', 'change.md', 'harness-answers.json', 'hooks.json', 'table.md'])
+    expect(readFileSync(join(v14Dir, 'SKILL.md'), 'utf8') === DIAL_SKILLS.claude, 'SKILL.md is the shipped text').toBe(true)
+    expect(readFileSync(join(v14Dir, 'hooks.json')).equals(readFileSync(join(evalDir, 'flow', 'v11', 'hooks.json'))), 'hooks.json').toBe(true)
+    const start = sourceOf('start.ts')
+    const line = start.match(/^export const DIAL_START_LINE = '(.+)'$/m)?.[1]
+    expect(line, 'DIAL_START_LINE').toBeDefined()
+    expect(start).toMatch(/return JSON\.stringify\(\{ hookSpecificOutput: \{ hookEventName: 'SessionStart', additionalContext: DIAL_START_LINE \} \}\)/)
+    expect(STOP_REASON, 'DIAL_STOP_REASON').toBeDefined()
+    expect(sourceOf('stop.ts')).toMatch(
+      /engine === 'claude'\s*\?\s*JSON\.stringify\(\{ hookSpecificOutput: \{ hookEventName: 'Stop', additionalContext: line \} \}\)/,
+    )
+    const expected = [
+      { argv: ['device', 'claude', 'start'], stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: line } }) + '\n' },
+      { argv: ['device', 'claude', 'stop'], stop: true, remind: true, reason: STOP_REASON },
+    ]
+    expect(isDeepStrictEqual(answersOf(v14Dir), expected), 'harness-answers.json').toBe(true)
+  })
+
+  it("is in flow's harness paths", () => {
+    for (const name of ['hooks.json', 'harness-answers.json']) {
+      expect(state.harness_paths.includes(`evals/dial-skill/flow/v14/${name}`), name).toBe(true)
     }
   })
 })

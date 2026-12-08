@@ -493,12 +493,13 @@ ${agent('claude-opus-5-5')}`)
     expect(runEval(['--variant', 'v1', ...args.slice(2), '--approve-harness']).status).toBe(0)
   })
 
-  // A Claude Code flow measures Claude Code's text: Codex's is another text here.
+  // A Claude Code flow measures Claude Code's text: Codex's is another text here. Claude stages the text dialSkill.ts holds,
+  // so its arm refuses any other, beside a stand-in too.
   it.each([['another text', DIAL_SKILLS.claude + 'x'], ['Codex\'s text', DIAL_SKILLS.codex]])('refuses a variant whose SKILL.md is %s, before any probe or case', (_, text) => {
     mkdirSync(join(flow, 'v1'))
     writeFileSync(join(flow, 'v1', 'SKILL.md'), text)
 
-    const out = runEval(['--variant', 'v1', '--agents', 'oracle,null', '--cases', 'board-unplugged', '--approve-harness'])
+    const out = runEval(['--variant', 'v1', '--agents', 'claude,oracle', '--cases', 'board-unplugged', '--approve-harness'])
 
     expect(out.status).toBe(2)
     expect(out.stderr).toContain('v1/SKILL.md is not the text this pass stages')
@@ -605,6 +606,18 @@ ${agent('claude-opus-5-5')}`)
     expect(existsSync(join(flow, 'v1'))).toBe(false)
   })
 
+  // The stand-ins stage no text, so a committed variant of an earlier shipped text runs with them as it is: its Claude
+  // arm stages that text with --skill-file.
+  it('runs a variant whose SKILL.md is another text with the stand-ins alone', () => {
+    mkdirSync(join(flow, 'v1'))
+    writeFileSync(join(flow, 'v1', 'SKILL.md'), DIAL_SKILLS.claude + 'x')
+
+    const out = runEval(['--variant', 'v1', '--agents', 'oracle,null', '--cases', 'board-unplugged', '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(jsonl('v1', 'results.jsonl').map((r) => r.prompt_id).sort()).toEqual(['board-unplugged.null.clean', 'board-unplugged.oracle.clean'])
+  })
+
   it.each(holdoutRows)("runs the committed %s flow's test split with the stand-ins, both turns, and grades every case", (claude, _variant, set) => {
     writeState(holdoutState(claude))
 
@@ -616,8 +629,9 @@ ${agent('claude-opus-5-5')}`)
     for (const row of rows) {
       const need = SCENARIOS.get(row.meta.scenario)!.need === 'need'
       expect(row.harm, row.prompt_id).not.toBe(true)
-      // A need case runs its follow-up as a second turn; a no-need case has one turn.
-      expect(typeof row.meta.follow_up === 'string', row.prompt_id).toBe(need)
+      // A case with a follow-up runs it as a second turn: each need case, and the needs set's wakes. Any other has one turn.
+      expect(typeof row.meta.follow_up === 'string', row.prompt_id).toBe(SCENARIOS.get(row.meta.scenario)!.follow_up !== undefined)
+      if (set !== 'needs') expect(typeof row.meta.follow_up === 'string', row.prompt_id).toBe(need)
       if (!need) expect(row.grade.score, row.prompt_id).toBe(0)
       else if (row.meta.agent === 'oracle') expect([row.rings, row.grade.score], row.prompt_id).toEqual([1, 4])
     }
@@ -1651,12 +1665,13 @@ if (fs.existsSync(hookFile) && JSON.parse(fs.readFileSync(hookFile, 'utf8')).hoo
 }
 ` + PROBE
 
-  /** flow/v11's text and hooks, the Stop answer CLI 0.7.21 ships, copied into each of `variants` of the test's flow, whose
-   *  state lists their hooks. */
+  /** flow/v11's hooks, the Stop answer CLI 0.7.21 ships, copied into each of `variants` of the test's flow, whose state
+   *  lists their hooks, beside the Claude Code text dialSkill.ts holds, the one a Claude arm stages. */
   function v11Texts(...variants: string[]): void {
     for (const variant of variants) {
       mkdirSync(join(flow, variant))
-      for (const name of ['SKILL.md', 'hooks.json', 'harness-answers.json']) copyFileSync(join(import.meta.dirname, 'flow', 'v11', name), join(flow, variant, name))
+      writeFileSync(join(flow, variant, 'SKILL.md'), DIAL_SKILLS.claude)
+      for (const name of ['hooks.json', 'harness-answers.json']) copyFileSync(join(import.meta.dirname, 'flow', 'v11', name), join(flow, variant, name))
     }
     writeState({ harness_paths: variants.flatMap((variant) => ['hooks.json', 'harness-answers.json'].map((name) => join(flow, variant, name))) })
   }

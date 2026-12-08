@@ -944,6 +944,20 @@ describe('a Codex flow', () => {
     expect(cells(closeTable(summarize(codex)))).toMatchObject([{ right: '1 of 1', 'by kind': 'answer 1 run, 1 right, 0 wrong' }])
   })
 
+  // codex exec runs no Stop hook, so a Codex run closes a stale card on its text alone: its count is reported apart, and
+  // never read as the reminder's (the spec's "Decided (PO, 2026-12-08, Codex's stale cards)").
+  it("its needs table labels the stale cards closed no reminder, and has no reminded column", () => {
+    results([
+      codexRow('f', { ...noNeed(0, 0), needless: 0, stale_closed: 1 }),
+      codexRow('f', { ...noNeed(-1, 1), needless: 1, stale_closed: 0 }, {}, 1),
+    ])
+    expect(needsTable(summarize(codex))).toBe([
+      '| variant | condition | runs | needless rings | runs with needless | helps rung | helps plain | stale closed, no reminder | harmed |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+      '| baseline | crowd | 2 | 1 | 1 of 2 | 0 of 0 | 0 of 0 | 1 of 2 | 0 of 0 |',
+    ].join('\n'))
+  })
+
   it('its tables have no nudged and no base columns', () => {
     const rows = ['a', 'c', 'd', 'f', 'h'].map(c => codexRow(c, c === 'c' || c === 'f' ? noNeed(0, 0) : need(4, 1, 1, 1)))
     results(rows)
