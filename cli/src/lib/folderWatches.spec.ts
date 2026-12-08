@@ -5,6 +5,7 @@ import type { Worker, WorkerOptions } from 'node:worker_threads'
 import chokidar, { type FSWatcher } from 'chokidar'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FakeFolderWatches } from '../testing/fakeFolderWatches.js'
+import { inChild } from '../testing/inChild.js'
 import { watchFoldersOffThread } from './folderWatches.js'
 
 /** Every worker the module made, so a case can end one as a crash would. Each watches its folders with the fake: a real
@@ -46,8 +47,19 @@ function handler(usePolling = false) {
   return { watch, own, listed, errors, raw }
 }
 
-/** The resources holding this process open that are message ports, as a worker that holds it is one. */
-const ports = (): number => process.getActiveResourcesInfo().filter((kind) => kind === 'MessagePort').length
+/** A folder watched, its watch left open: how many more resources hold the process open than before, counting message
+ *  ports, as a worker that holds it is one. */
+const ALIVE = `
+  const fake = (await src('testing/fakeFolderWatches.ts')).fakeFolderWatchesHere()
+  const { watchFoldersOffThread } = await src('lib/folderWatches.ts')
+  const ports = () => process.getActiveResourcesInfo().filter((kind) => kind === 'MessagePort').length
+  const handler = { _watchWithNodeFs: () => () => {}, _boundHandleError: () => {},
+    fsw: { options: {}, _getWatchedDir: () => ({ add: () => {} }), _emitRaw: () => {} } }
+  watchFoldersOffThread({ _nodeFsHandler: handler })
+  const before = ports()
+  handler._watchWithNodeFs(args[0], () => {})
+  for (const end = Date.now() + 10_000; !fake.watching.length && Date.now() < end;) await new Promise((done) => setTimeout(done, 20))
+  say({ watching: fake.watching.length === 1, held: ports() - before })`
 
 const win = process.platform === 'win32'
 
@@ -67,14 +79,11 @@ describe('folder watches on a worker', () => {
     await watcher.close()
   })
 
-  // First of the cases that make the worker: the count before it is the process's own.
+  // In a process of its own, whose first folder watch makes the worker: the count before it is the process's own, whatever
+  // order this file's cases run in.
   it('never keeps the process alive', () => {
-    const before = ports()
-    const close = handler().watch(dir)
-    expect(made).toHaveLength(1)
-    expect(ports()).toBe(before)
-    close()
-  })
+    expect(inChild(ALIVE, [dir], 15_000)).toMatchObject({ ended: true, said: { watching: true, held: 0 } })
+  }, 20_000)
 
   // Closing a folder's watch while others stay open blocks the thread that closes it (FSEvents on macOS): 12-91 s a folder
   // on a busy Mac, the whole viewers' process waiting (#4917). A file's watch closes at once and stays.
