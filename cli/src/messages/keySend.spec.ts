@@ -151,7 +151,7 @@ describe('createKeySend', () => {
   it('refuses a teammate not the person\'s own', async () => {
     for (const [way, refusal] of [
       ['shared', { code: 'NOT_YOURS', message: 'api is on a computer shared with you, not yours' }],
-      ['foreign', { code: 'FOREIGN_TAB', message: 'api is in another account\'s tab, not yours' }],
+      ['foreign', { code: 'FOREIGN_TAB', message: 'api is on another account\'s computer, not yours' }],
     ] as const) {
       const t = setup({ way: () => way })
       await expect(t.send({ pane: '%1', to: 'api', keys: ['Enter'] })).rejects.toMatchObject(refusal)
@@ -168,8 +168,10 @@ describe('createKeySend', () => {
     const t = setup({ mates: async () => [api, bob, web], tabOf: (_me, mate) => (mate.agentId === 'web' ? null : shared) })
     await expect(t.send({ pane: '%1', to: 'api', keys: ['Enter'] })).resolves.toEqual({ id: 'm0000001', state: 'sent' })
     expect(t.pressHere).toHaveBeenCalledTimes(1)
-    await expect(t.send({ pane: '%1', to: 'bob', keys: ['Enter'] })).rejects.toMatchObject({ code: 'FOREIGN_TAB', message: 'bob is in another account\'s tab, not yours' })
-    await expect(t.send({ pane: '%1', to: 'web', keys: ['Enter'] })).rejects.toMatchObject({ code: 'FOREIGN_TAB', message: 'web is in another account\'s tab, not yours' })
+    // Another account's harness in the person's own tab: its computer is that account's.
+    await expect(t.send({ pane: '%1', to: 'bob', keys: ['Enter'] })).rejects.toMatchObject({ code: 'FOREIGN_TAB', message: 'bob is on another account\'s computer, not yours' })
+    // The person's own harness, listed with the leader only in another account's tab.
+    await expect(t.send({ pane: '%1', to: 'web', keys: ['Enter'] })).rejects.toMatchObject({ code: 'THEIR_TAB', message: 'web is in another account\'s tab, not yours' })
     expect(t.pressHere).toHaveBeenCalledTimes(1)
     expect(t.ask).not.toHaveBeenCalled()
     expect(t.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_refused_not_yours'], ['agent_keys_refused_not_yours']])
@@ -275,8 +277,8 @@ describe('metricOf', () => {
   it('every code counts a measure the contract names', () => {
     const reasons: Record<KeysCode, string> = {
       USAGE: 'usage', BAD_KEY: 'bad_key', ONE_DIGIT: 'digits', TOO_MANY_KEYS: 'too_many', RATE_LIMITED: 'rate',
-      NOT_LEADER: 'not_leader', NOT_IN_TAB: 'not_in_tab', NOT_YOURS: 'not_yours', FOREIGN_TAB: 'not_yours', TOO_OLD: 'too_old',
-      CHANGED: 'changed', OFFLINE: 'offline', UNCONFIRMED: 'unconfirmed', NOT_RUNNING: 'not_running', KEY_NOT_TAKEN: 'not_taken',
+      NOT_LEADER: 'not_leader', NOT_IN_TAB: 'not_in_tab', NOT_YOURS: 'not_yours', FOREIGN_TAB: 'not_yours', THEIR_TAB: 'not_yours',
+      TOO_OLD: 'too_old', CHANGED: 'changed', OFFLINE: 'offline', UNCONFIRMED: 'unconfirmed', NOT_RUNNING: 'not_running', KEY_NOT_TAKEN: 'not_taken',
       PANE_BUSY: 'busy', TEAMMATE_OFF: 'off', DIRECTORY_UNAVAILABLE: 'other',
     }
     const all = { ...reasons, NOT_A_HARNESS: 'other', MESSAGES_OFF: 'off', AMBIGUOUS_RECIPIENT: 'other', MESSAGES_UNAVAILABLE: 'other' }

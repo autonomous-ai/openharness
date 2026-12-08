@@ -240,7 +240,7 @@ describe('harness keys, on the leader\'s computer', () => {
     t.tick(FRESH_MS)
     expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] })).toMatchObject({ state: 'sent' })
     expect(t.pressKeys.mock.calls).toEqual([['api', ['Enter'], by()]])
-    expect(await t.ask({ action: 'keys', pane: '%1', to: 'bob', keys: ['Enter'] })).toEqual({ error: 'FOREIGN_TAB', detail: 'bob is in another account\'s tab, not yours' })
+    expect(await t.ask({ action: 'keys', pane: '%1', to: 'bob', keys: ['Enter'] })).toEqual({ error: 'FOREIGN_TAB', detail: 'bob is on another account\'s computer, not yours' })
     expect(t.rpcCalls.filter(([, p]) => p.action === 'press')).toEqual([])
     expect(t.pressKeys).toHaveBeenCalledTimes(1)
     expect(t.count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_refused_not_yours']])
