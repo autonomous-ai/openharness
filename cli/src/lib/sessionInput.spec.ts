@@ -5,7 +5,7 @@ import { AsyncResource, createHook, executionAsyncId } from 'node:async_hooks'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionInputController } from './sessionInput.js'
+import { SessionInputController, type SessionInputDeps } from './sessionInput.js'
 import { readOpenclawScreen } from '../engines/openclaw/contract.js'
 import { MoveGate } from './hostMove/gate.js'
 import type { RegisteredSession } from './registry.js'
@@ -3134,7 +3134,8 @@ describe('a delivery never typed into a person\'s draft', () => {
     screen: string
   }
 
-  function setup(engine: 'claude' | 'cursor' | 'commandcode', slept: (run: Run) => void = () => {}) {
+  function setup(engine: 'claude' | 'cursor' | 'commandcode', slept: (run: Run) => void = () => {},
+    extra: Pick<SessionInputDeps, 'readLastPrompt' | 'moveGate' | 'capture'> = {}) {
     const run: Run = { clock: 0, draft: true, sleeps: [], screen: '→ \nAuto' }
     const onDelivery = vi.fn(), onError = vi.fn(), order: string[] = []
     // The core's write (core/input.ts): a delivery is refused, nothing written, while the box holds a draft.
@@ -3153,6 +3154,7 @@ describe('a delivery never typed into a person\'s draft', () => {
       capture: async () => run.screen,
       now: () => run.clock,
       sleep: async (ms) => { run.sleeps.push(ms); run.clock += ms; slept(run) },
+      ...extra,
     })
     const events = (deliveryId: string) => onDelivery.mock.calls.map(([event]) => event)
       .filter(event => event.deliveryId === deliveryId).map(event => event.reason ? `${event.state} ${event.reason}` : event.state)
@@ -3329,14 +3331,110 @@ describe('a delivery never typed into a person\'s draft', () => {
     t.controller.forget('s1')
   })
 
-  // After a restart no prompt is known, so nothing on the `→` row can be told from a draft.
-  it('Cursor: a person\'s message presses no Ctrl+U while no last prompt is known', async () => {
+  // #4857: after a restart no prompt was known, so the echo Cursor still showed was never cleared: the next message from
+  // the app was typed onto it, and a delivery read it as a draft and was refused three minutes later. The prompt it echoes
+  // is the transcript's last, read once.
+  it('Cursor, after a restart: a person\'s message clears the echo of the transcript\'s last prompt, then is typed', async () => {
     vi.useFakeTimers()
-    const t = setup('cursor')
+    const read = vi.fn(async () => 'hello')
+    const t = setup('cursor', undefined, { readLastPrompt: read })
     t.run.screen = '→ hello\nAuto'
     t.controller.submit('s1', 'from the app')
     await vi.advanceTimersByTimeAsync(1_000)
+    expect(t.order).toEqual(['key C-u', 'write from the app'])
+    expect(read).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: 's1' }))
+    t.controller.forget('s1')
+  })
+
+  it('Cursor, after a restart: a delivery clears the echo of the transcript\'s last prompt, then is typed', async () => {
+    vi.useFakeTimers()
+    const t = setup('cursor', undefined, { readLastPrompt: async () => 'hello' })
+    t.run.screen = '→ hello\nAuto'
+    t.controller.submit('s1', 'from outside', 'orchestrator-1')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(t.order).toEqual(['key C-u', 'write from outside'])
+    expect(t.events('orchestrator-1')).toEqual(['queued', 'delivered'])
+    expect(t.run.sleeps).toEqual([])
+    t.controller.forget('s1')
+  })
+
+  it('Cursor, after a restart: presses no Ctrl+U over a draft other than the last prompt, read once', async () => {
+    vi.useFakeTimers()
+    const read = vi.fn(async () => 'hello')
+    const t = setup('cursor', undefined, { readLastPrompt: read })
+    t.run.screen = '→ my own words\nAuto'
+    t.controller.submit('s1', 'from outside', 'orchestrator-1')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(t.events('orchestrator-1')).toEqual(['queued', 'rejected draft_open'])
+    t.controller.submit('s1', 'from the app')
+    await vi.advanceTimersByTimeAsync(1_000)
     expect(t.order).toEqual(['write from the app'])
+    expect(t.sendKey).not.toHaveBeenCalled()
+    expect(read).toHaveBeenCalledOnce()
+    t.controller.forget('s1')
+  })
+
+  // Nothing read, nothing on the `→` row can be told from a draft.
+  it.each([['finds none', async () => null], ['fails', async () => { throw new Error('reader down') }]])(
+    'Cursor, after a restart: presses no Ctrl+U when the transcript read %s', async (_how, read) => {
+      vi.useFakeTimers()
+      const t = setup('cursor', undefined, { readLastPrompt: read })
+      t.run.screen = '→ hello\nAuto'
+      t.controller.submit('s1', 'from the app')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(t.order).toEqual(['write from the app'])
+      t.controller.forget('s1')
+    })
+
+  // A turn that starts while the transcript is read has the newer prompt: the read's older one is not kept over it.
+  it('Cursor, after a restart: keeps the prompt of a turn that started during the read', async () => {
+    vi.useFakeTimers()
+    let answer!: (prompt: string) => void
+    const t = setup('cursor', undefined, { readLastPrompt: () => new Promise<string>((resolve) => { answer = resolve }) })
+    t.run.screen = '→ my own words\nAuto'
+    t.controller.submit('s1', 'from the app')
+    await vi.advanceTimersByTimeAsync(0)
+    t.controller.onTurnStarted('s1', 'hello')
+    answer('older')
+    await vi.advanceTimersByTimeAsync(1_000)
+    t.controller.onTurnEnded('s1')
+    t.run.screen = '→ hello\nAuto'
+    t.controller.submit('s1', 'next from the app')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(t.order.slice(-2)).toEqual(['key C-u', 'write next from the app'])
+    t.controller.forget('s1')
+  })
+
+  // The read may take seconds (core/engines/readers.ts), and the screen's capture a moment: what the write checked before
+  // them may no longer hold after them. The write still ends as it does without them.
+  it.each([
+    ['a person\'s message', 'is closed', 'the read', undefined],
+    ['a delivery', 'is closed', 'the read', 'orchestrator-1'],
+    ['a person\'s message', 'is refused by a host move', 'the read', undefined],
+    ['a delivery', 'is refused by a host move', 'the read', 'orchestrator-1'],
+    ['a person\'s message', 'is closed', 'the capture', undefined],
+    ['a delivery', 'is closed', 'the capture', 'orchestrator-1'],
+    ['a person\'s message', 'is refused by a host move', 'the capture', undefined],
+    ['a delivery', 'is refused by a host move', 'the capture', 'orchestrator-1'],
+  ])('Cursor, after a restart: %s presses no Ctrl+U when the agent %s during %s', async (_what, how, during, deliveryId) => {
+    vi.useFakeTimers()
+    let answer!: () => void, moved = false
+    const pending = <T>(value: () => T) => new Promise<T>((resolve) => { answer = () => resolve(value()) })
+    const t = setup('cursor', undefined, {
+      readLastPrompt: during === 'the read' ? () => pending(() => 'hello') : async () => 'hello',
+      ...(during === 'the capture' ? { capture: () => pending(() => t.run.screen) } : {}),
+      moveGate: new MoveGate(() => moved),
+    })
+    t.run.screen = '→ hello\nAuto'
+    t.controller.submit('s1', 'from the app', deliveryId)
+    await vi.advanceTimersByTimeAsync(0)
+    if (how === 'is closed') t.controller.forget('s1')
+    else moved = true
+    answer()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(t.sendKey).not.toHaveBeenCalled()
+    expect(t.order).toEqual([])
+    if (deliveryId) expect(t.events(deliveryId)).toEqual(['queued', how === 'is closed' ? 'rejected agent_gone' : 'rejected held'])
     t.controller.forget('s1')
   })
 

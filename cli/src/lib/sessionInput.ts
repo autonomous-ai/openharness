@@ -181,7 +181,8 @@ interface InputState {
   awaitingContent: string | null
   /** When the message awaiting confirmation was pasted. */
   pastedAt: number
-  /** The prompt of the turn that started last, which Cursor leaves on its "→" line ([cursorComposerEchoes]). */
+  /** The prompt of the turn that started last, which Cursor leaves on its "→" line ([cursorComposerEchoes]): null until a
+   *  turn starts or the transcript is read for it ([clearLastPromptEcho]), empty when that read found none. */
   lastPrompt: string | null
   /** The agent's first task is the controller's, from when it is expected until a turn takes it ([firstTaskEnded]): it
    *  is never given up here ([firstTaskWaiting]). */
@@ -254,6 +255,8 @@ export interface SessionInputDeps {
   injectCommand?: (terminalTarget: string, line: string) => Promise<boolean | TerminalActionResult>
   sendKey: (terminalTarget: string, key: string) => Promise<boolean | TerminalActionResult>
   capture?: (terminalTarget: string) => Promise<string | null>
+  /** The user's prompt of [session]'s last turn, from its transcript (core/transcripts/lastTurn.ts): null when none is read. */
+  readLastPrompt?: (session: RegisteredSession) => Promise<string | null>
   onError: (sessionId: string, message: string) => void
   /**
    * A message was accepted by the pane. Not every engine needs this — most announce the turn
@@ -1130,11 +1133,21 @@ export class SessionInputController {
 
   /** Cursor leaves the previous prompt on its "→" line after the turn, and a message typed onto it went as one run-on
    *  prompt with it (the adapter logged a turn starting with the previous message's text). Only that echo is cleared:
-   *  never a person's draft, which a blind C-u wiped with it (#4843, #4850). With no prompt known, after a restart,
-   *  nothing on the line can be told from a draft, so nothing is cleared. */
-  private async clearLastPromptEcho(session: RegisteredSession, state: InputState): Promise<void> {
-    const capture = state.lastPrompt === null ? null : await this.deps.capture?.(session.agentId)
-    if (capture && cursorComposerEchoes(capture, state.lastPrompt ?? '')) await this.deps.sendKey(session.agentId, 'C-u')
+   *  never a person's draft, which a blind C-u wiped with it (#4843, #4850). After a restart no turn has started here, and
+   *  the echo left on the line was typed onto, or held a delivery as a draft until it was refused (#4857): the prompt is
+   *  the transcript's last, read once. With none read, nothing on the line can be told from a draft, so nothing is cleared.
+   *  [current]: whether the write still stands, as its caller checks it after this. */
+  private async clearLastPromptEcho(session: RegisteredSession, state: InputState, current: () => boolean): Promise<void> {
+    if (state.lastPrompt === null && this.deps.readLastPrompt) {
+      const read = await this.deps.readLastPrompt(session).catch(() => null)
+      // A turn that started during the read has the newer prompt.
+      if (state.lastPrompt === null) state.lastPrompt = read ?? ''
+    }
+    const capture = state.lastPrompt && current() ? await this.deps.capture?.(session.agentId) : null
+    // The read can take seconds (core/engines/readers.ts), the capture a moment: no key goes to an agent closed or refused
+    // by a move meanwhile.
+    if (!capture || !current() || this.deps.moveGate?.refused(session.agentId)) return
+    if (cursorComposerEchoes(capture, state.lastPrompt ?? '')) await this.deps.sendKey(session.agentId, 'C-u')
   }
 
   /** Preserve the established injection path for every caller that opts out of receipts. */
@@ -1159,7 +1172,7 @@ export class SessionInputController {
     if (session.engine === 'cursor') {
       // A person's message from the app is never held for a draft, but clears only the last prompt's echo, as a delivery
       // does: a blind C-u wiped a draft typed in the terminal (#4850). With a draft there, the message is typed after it.
-      await this.clearLastPromptEcho(session, state)
+      await this.clearLastPromptEcho(session, state, current)
       if (!current()) { gone(); return }
     }
     const waitingForEngine = this.engineReady(sessionId, session, false)
@@ -1286,7 +1299,7 @@ export class SessionInputController {
       if (session.engine === 'cursor' && !deliveryId.startsWith('team:')) {
         if (this.deps.moveGate?.refused(session.agentId)) { this.finishDelivery(sessionId, state, 'rejected', 'held'); receipt?.('held'); return }
         // A delivery waits for an empty box, so the last prompt's echo alone is cleared (#4843).
-        await this.clearLastPromptEcho(session, state)
+        await this.clearLastPromptEcho(session, state, () => !state.cancelled && this.states.get(sessionId) === state)
       }
       if (state.cancelled || this.states.get(sessionId) !== state) return
       // Typed into a turn already running, an engine that takes typing mid-turn holds it as that turn's follow-up (#4836).
