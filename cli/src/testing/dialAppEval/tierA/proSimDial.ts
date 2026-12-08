@@ -54,9 +54,10 @@ const DRAG: readonly Point[] = [[true, 360, 300], [true, 360, 340], [true, 360, 
 /** The middle of the glass: on the agent screen a tap there talks, and on Talk it sends. */
 const MIDDLE: readonly Point[] = [[true, 360, 360], [false, 360, 360]]
 /** The agent screen's header, the top band (y < POD_BAR_H 72, pod_glue.h): a tap there opens the agent's app (#4844).
- *  Mid-width, above another agent's notice toast (ph_toast.c, from y 24: a tap on it opens Notices) and the recap's
- *  bubble (ph_recap.c, from y 40 at the highest): no hit of the agent screen covers it. */
-export const HEADER_TAP = [360, 12] as const
+ *  Left of the Needs you band (ph_chrome.c ph_band, x 235..485 from the top edge: a tap on it reopens the card, #4816),
+ *  above another agent's notice toast (ph_toast.c, from y 24: a tap on it opens Notices) and the recap's bubble
+ *  (ph_recap.c, from y 40 at the highest): no hit of the agent screen covers it. */
+export const HEADER_TAP = [120, 12] as const
 const HEADER: readonly Point[] = [[true, ...HEADER_TAP], [false, ...HEADER_TAP]]
 const tapOn = (hit: ProScreen['hits'][number]): readonly Point[] => {
   const x = hit.x + Math.floor(hit.w / 2), y = hit.y + Math.floor(hit.h / 2)
