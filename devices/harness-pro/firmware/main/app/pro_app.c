@@ -779,7 +779,8 @@ static const char *block_reason(const char *agent_id, bool *see_it, bool reply)
         if (!reply && !strcmp(pa->engine, "terminal")) why = "Choose an agent pane.";
         else if (mach && !strcmp(mach->state, "offline")) why = "This computer is offline.";
         else if (mach && !strcmp(mach->state, "needs-link")) why = "Link this computer in Harness.";
-        // With needs on, who asks is the model's (a row, or a pane question's words; a library status alone is not asking).
+        // With needs on, who asks is the model's (a wait or pane row, or a pane question's words; a card or a library
+        // status alone is not asking, as on the round dial).
         else if (!reply && (s_pod.model.needs_on ? pod_model_asks(&s_pod.model, pa) != NULL : set_find(s_quest, agent_id) >= 0))
             why = "Answer its question first.";
     }

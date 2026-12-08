@@ -234,6 +234,15 @@ static void test_needs_row(void)
     CHECK(state("b") == MAX_STATE_NEEDS);
     CHECK(!strcmp(pod_model_asks(&s_model, agent("b")), "Allow this?"));
     CHECK(state("a") == MAX_STATE_RESTING);
+    // A card is not asking, as on the Pro and the round dial (Diego, 2026-12-08): its agent keeps its own state.
+    ht_need_t card = {.kind = HT_NEED_CARD, .act = HT_NEED_VOICE};
+    strcpy(card.id, "n2");
+    strcpy(card.agent, "a");
+    strcpy(card.text, "Merge the branch?");
+    const ht_need_t both[] = {card, row};
+    max_feed_needs(&s_feed, both, 2, 2, 2100);
+    CHECK(state("a") == MAX_STATE_RESTING && !pod_model_asks(&s_model, agent("a")));
+    CHECK(state("b") == MAX_STATE_NEEDS);
 }
 
 // Nothing the Max is fed sets Offline in M1 (PM decision 4): set by hand, it still reads Offline.
@@ -889,7 +898,7 @@ static void test_why_not_talk(void)
     CHECK(screen().why == why("term"));
     max_feed_back(&s_feed);
 
-    // Needs on: who asks is the model's. A row asks; a question with no words, open but asking nothing, does not.
+    // Needs on: who asks is the model's. A wait row asks; a question with no words, open but asking nothing, does not.
     max_feed_question(&s_feed, "blank", "r3", "");
     max_feed_needs_on(&s_feed, true, false);
     ht_need_t row = {.kind = HT_NEED_WAIT};

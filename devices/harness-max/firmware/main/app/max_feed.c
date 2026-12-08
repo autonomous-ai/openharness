@@ -523,7 +523,8 @@ const char *max_feed_why_not_talk(const max_feed_t *f, const pod_agent_t *a)
     // Its app takes no voice: where to go comes before every other reason, since nothing here can make it talk.
     if (!(a->caps & POD_CAP_V)) return pod_host_see_it(a->host);
     if (!strcmp(a->engine, "terminal")) return "Choose an agent pane.";
-    // With needs on, who asks is the model's (a row, or a pane question's words); else an open question.
+    // With needs on, who asks is the model's (a wait or pane row, or a pane question's words; a card is not asking);
+    // else an open question.
     if (m->needs_on ? pod_model_asks(m, a) != NULL : set_find(f->quest, a->id) >= 0) return "Answer its question first.";
     return NULL;
 }

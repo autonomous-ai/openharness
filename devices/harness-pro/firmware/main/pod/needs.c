@@ -145,9 +145,10 @@ bool ht_needs_dead(const ht_needs_t *n, uint32_t touch_began, uint32_t now)
 }
 const ht_need_t *ht_needs_of(const ht_needs_t *n, const char *agent)
 {
-    // From the start: the frame comes newest first.
+    // From the start: the frame comes newest first. A card, proceeding or not, is skipped, so the agent's face keeps its
+    // last recap; only a card proceeds, so every row left waits on the person.
     for (int i = 0; agent && i < n->count; i++)
-        if (!ht_need_proceeds(&n->row[i]) && !strcmp(n->row[i].agent, agent)) return &n->row[i];
+        if (n->row[i].kind != HT_NEED_CARD && !strcmp(n->row[i].agent, agent)) return &n->row[i];
     return NULL;
 }
 bool ht_needs_send(ht_needs_t *n, const char *id, uint8_t kind, const char *request, uint32_t now)

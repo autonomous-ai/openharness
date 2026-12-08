@@ -1769,7 +1769,8 @@ int main(void) {
             ph_notice_line_t line[8];
             CHECK(ph_notices_top(&M, 1, line) == 1 && !strcmp(line[0].name, "ghost") && line[0].engine && !strcmp(line[0].engine, "codex"));
         }
-        {   // face_from_row: the bubble holds the newest row's line; a proceeding card asks nothing (A2); Q1's stored words
+        {   // face_from_row: the bubble holds the newest wait or pane row's line, never a card's (it is in Notices and on its
+            // own page, as on the round dial: Diego, 2026-12-08); a proceeding card asks nothing (A2); Q1's stored words
             const ht_need_t two[] = {
                 need_row("r5", "a1", "alpha", "claude", "Merge the branch?", HT_NEED_CARD, HT_NEED_VOICE),
                 need_row("r6", "a1", "alpha", "claude", "Older ask?", HT_NEED_WAIT, 0),
@@ -1779,7 +1780,7 @@ int main(void) {
             OPEN("a1", POD_V_AGENT);
             fresh(); ph_view_agent(&F, &N, &M, now);
             BAND(band, 0, 720);
-            CHECK(ph_room_scene(&M, pod_model_find(&M, "a1")) == POD_SCENE_ASK && strstr(band, "Merge the branch?") && !strstr(band, "Older ask?"));
+            CHECK(ph_room_scene(&M, pod_model_find(&M, "a1")) == POD_SCENE_ASK && strstr(band, "Older ask?") && !strstr(band, "Merge the branch?"));
             OPEN("a2", POD_V_AGENT);
             fresh(); ph_view_agent(&F, &N, &M, now);
             BAND(band, 0, 720);
