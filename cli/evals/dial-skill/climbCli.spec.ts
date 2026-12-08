@@ -5,8 +5,10 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { AUDIT_RUBRIC_SHA } from './lib/audit.js'
 import { climbStates } from './lib/climbFlows.js'
 import { climbFiles, holdRunLock } from './lib/climbLedger.js'
+import { WAITING_FOR_AUDIT } from './lib/climbRound.js'
 import { POOL_FLOWS } from './lib/climbSplit.js'
 import { loadScenarios } from './lib/scenarios.js'
 
@@ -219,6 +221,22 @@ describe('climb.mjs run', () => {
     expect(out.stdout).toContain('the runner refused a pass (exit 2)')
     expect(JSON.parse(readFileSync(join(flow, '_state.json'), 'utf8')).climb.stopped).toBeNull()
     expect(existsSync(lockFile())).toBe(false)
+  })
+
+  it("goes on past the audit once its verdict holds for the flow's engine", () => {
+    const flow = climbFlow()
+    // A round with no candidates yet past round 0: the next step is the audit's, then the proposer's.
+    const state = JSON.parse(readFileSync(join(flow, '_state.json'), 'utf8'))
+    const round = { round: 2, best_before: 'baseline', candidates: [], ended_at: null, narrated: false }
+    writeFileSync(join(flow, '_state.json'), JSON.stringify({ ...state, climb: { ...state.climb, rounds: [round] } }))
+    mkdirSync(join(kit, 'audit'))
+    writeFileSync(join(kit, 'audit', 'verdict.json'), JSON.stringify({ stands: true, rubric_sha: AUDIT_RUBRIC_SHA, held: ['claude'] }))
+
+    const out = run('--flow', flow)
+
+    expect(out.stdout).not.toContain(WAITING_FOR_AUDIT)
+    // The proposer reads the best's text first; the temp kit has none, so it ends there, before any model call.
+    expect(out.stderr).toContain(join('baseline', 'SKILL.md'))
   })
 
   it('refuses while another climb holds the lock', () => {
