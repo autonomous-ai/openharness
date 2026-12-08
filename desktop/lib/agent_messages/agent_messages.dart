@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show IconData;
 
+import '../shared/theme/app_icons.dart';
 import 'tab_settings.dart';
 
 /// Agent Messages (docs/design/2026-10-10-agent-messages.md) as this window
@@ -252,27 +254,28 @@ typedef AgentMessageLog = ({
 typedef AgentMessagesRemoteTab = ({String tabId, List<String> machineIds});
 
 /// The short note a message leaves in a pane's header: `→ api` on the
-/// sender's, `← lead` on each recipient's, `⌨ lead` on a pane the tab's
-/// leader pressed keys in ([keysGlyph]).
+/// sender's, `← lead` on each recipient's, a keyboard and `lead` on a pane
+/// the tab's leader pressed keys in.
 @immutable
 class PaneMessageMark {
   const PaneMessageMark({
     required this.label,
+    this.icon,
     this.tooltip,
     this.warning = false,
   });
 
   final String label;
+
+  /// Drawn before [label]. An icon, not a character: Windows' header fonts
+  /// have no ⌨, so it would fall back to a colour emoji.
+  final IconData? icon;
   final String? tooltip;
 
   /// The rate limit stopped this pane's harness: the one time Agent Messages
   /// asks for the person's attention.
   final bool warning;
 }
-
-/// The key command's mark: ⌨ as text (U+FE0E), since Windows' fonts may draw
-/// the bare character as a colour emoji. macOS draws it as text either way.
-const keysGlyph = '\u2328\uFE0E';
 
 typedef AgentMessageTabsRead = Future<Map<String, dynamic>?> Function();
 typedef AgentMessagesRequest = Future<Map<String, dynamic>> Function(
@@ -569,7 +572,8 @@ class AgentMessagesController extends ChangeNotifier {
       _mark(
         status.key,
         PaneMessageMark(
-          label: '$keysGlyph $leader',
+          label: leader,
+          icon: AppIcons.keyboard,
           tooltip: 'Keys from $leader: ${keys.join(' ')}',
         ),
       );
