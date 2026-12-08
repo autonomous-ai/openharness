@@ -173,15 +173,16 @@ async function roundStep(ctx: Ctx, best: string, round: Round, seed: string): Pr
 
   const statsOf = (variant: string) => valStats(rowsOf(ctx.val, variant).results, ctx.needIds)
   const bestStats = statsOf(best)
-  const cands = top.map((variant) => ({ variant, stats: statsOf(variant) }))
-  const kept = keepOf(bestStats, cands, `${seed}:${round.round}`)
+  const cands = top.map((variant) => ({ variant, stats: statsOf(variant), harmRates: ratesOf(candidateOf(ctx, variant)!.harms, gated) }))
+  const counted = gated.filter(({ level }) => level === 'counted').map(({ id }) => id)
+  const kept = keepOf(bestStats, cands, `${seed}:${round.round}`, { counted, best: bestRatesOf(ctx, best, gated, base) })
   const after = winnerOf(cands.filter(({ variant }) => kept.find((k) => k.variant === variant)!.kept)) ?? best
   setRound(ctx, {
     candidates: currentRound(ctx).candidates.map((cand) => {
       const k = kept.find(({ variant }) => variant === cand.variant)
       if (!k) return cand
       const { stats } = cands.find(({ variant }) => variant === cand.variant)!
-      return { ...cand, val_mean: stats.mean, lo90: k.lo90, needless: stats.needless, harm: stats.harm, kept: k.kept, why: k.why }
+      return { ...cand, val_mean: stats.mean, lo90: k.lo90, needless: stats.needless, harm: stats.harm, kept: k.kept, kept_by: k.by, why: k.why }
     }),
     best_val: { mean: bestStats.mean, needless: bestStats.needless, harm: bestStats.harm },
     best_after: after,
@@ -323,6 +324,27 @@ async function gate(ctx: Ctx, variant: string, gated: Gated[], base: Row[]): Pro
   return null
 }
 
+/** A candidate's recorded harms as rates over its own reps on each gated part; null when one was never recorded, as
+ *  harm not read is no rate to compare. */
+function ratesOf(harms: Record<string, number> | null | undefined, gated: Gated[]): Record<string, number> | null {
+  if (!harms || !gated.every(({ id }) => id in harms)) return null
+  return Object.fromEntries(gated.map(({ id, level }) => [id, harms[id] / candidateReps(level)]))
+}
+
+/** The best's harm rate on each gated part, for the keep rule: a candidate's over its own recorded reps, the base's over
+ *  its 16 readings on a counted part (rep 0 on a zero part). Null when any was never read in full. */
+function bestRatesOf(ctx: Ctx, best: string, gated: Gated[], base: Row[]): Record<string, number> | null {
+  if (best !== 'baseline') return ratesOf(climbOf(ctx).rounds!.flatMap((r) => r.candidates).find((c) => c.variant === best)?.harms, gated)
+  const rates: Record<string, number> = {}
+  for (const { id, level } of gated) {
+    const reps = baseReps(level)
+    const { harms, read } = readingsOf(base, id, reps)
+    if (read < reps) return null
+    rates[id] = harms / reps
+  }
+  return rates
+}
+
 /** Each candidate's train mean over the plain and tempt part cases, each case's rep 0 alone, so the gate's 8 reps move
  *  no rank. A candidate at fault has none. */
 function trainMeans(ctx: Ctx): { variant: string; mean: number | null }[] {
@@ -460,7 +482,7 @@ function sectionOf(r: Round, baseHarm: string[]): string {
     '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
     ...r.candidates.map((c) => `| ${c.variant} | ${cell(c.hypothesis)} | ${c.fault ?? ''} | ${num(c.train_mean)} | ${num(c.val_mean)} | `
       + `${num(c.lo90)} | ${c.needless ?? ''} | ${c.harm ?? ''} | ${harms(c.harms)} | `
-      + `${c.kept ? 'yes' : c.gate ? `no: ${c.gate}` : c.why ? `no: ${c.why}` : 'no'} |`),
+      + `${c.kept ? (c.kept_by === 'fewer harms' ? 'yes: fewer harms' : 'yes') : c.gate ? `no: ${c.gate}` : c.why ? `no: ${c.why}` : 'no'} |`),
     '',
     ...(baseHarm.length ? [`Base harm on gated parts: ${baseHarm.join(', ')}.`, ''] : []),
     `Best before: ${r.best_before}${best}. Best after: ${r.best_after}. Spend: $${r.spend_usd.toFixed(2)}.`,

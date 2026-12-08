@@ -23,6 +23,7 @@ export interface Round {
     variant: string; hypothesis: string; fault: string | null; train_mean: number | null; screened: boolean
     val_mean: number | null; lo90: number | null; needless: number | null; harm: number | null; kept: boolean
     why: string | null // the keep rule's reason for not keeping a validated candidate
+    kept_by?: 'val gain' | 'fewer harms' | null // the way the keep rule kept it; absent in a round recorded before the second way
     // Absent in a round recorded before the gate, which reads as not gated.
     harms?: Record<string, number> | null // gated part case id → harms read; null until the gate has read the candidate
     gate?: string | null // gateFault's message
