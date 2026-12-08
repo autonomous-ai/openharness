@@ -1299,6 +1299,13 @@ static void needs_face_checks(const char *dir) {
     assert(drawn_anywhere("The second?"));
     own.question=true; COPY(own.summary,"The pane's question?"); ui_notif_replace(&own,1);
     assert(!strcmp(question_prompt("a"),"The pane's question?"));
+    // A wait newer than that pane question is what the agent waits on now: its words, as the Pro's face shows the newest
+    // row; with the pane question the newer, the question's own words again.
+    ht_need_t pair[2]={need("0000000c","a","The newer wait?",false),two[0]}; pair[0].kind=HT_NEED_WAIT; pair[0].act=0;
+    ui_needs_replace(pair,2,2); scene_take(); assert(!strcmp(question_prompt("a"),"The newer wait?"));
+    assert(drawn_anywhere("The newer wait?") && !drawn_anywhere("The pane's question?"));
+    pair[1]=pair[0]; pair[0]=two[0]; ui_needs_replace(pair,2,2); scene_take();
+    assert(!strcmp(question_prompt("a"),"The pane's question?") && drawn_anywhere("The pane's question?"));
     ui_notif_replace(NULL,0); COPY(two[0].text," "); ui_needs_replace(two,1,1);
     assert(!strcmp(question_prompt("a"),"Needs your answer"));
     // An older card beside a wait: the wait's words; the card's nowhere on the face.
