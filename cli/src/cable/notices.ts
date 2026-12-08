@@ -115,8 +115,10 @@ export function listedAgent(agentId: string, agent: KeyedAgent): ListedAgent {
 export type NoticeEnd = 'done' | 'prompted' | 'said' | 'turned' | 'replied' | 'clarified' | 'replaced' | 'tapped'
   | 'gone' | 'cleared' | 'expired'
 
-/** A notice's answer and, when shown, its card: `id` the agent closes it by. Every card shown rings as it comes. */
-export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind: NoticeKind } }
+/** A notice's answer and, when shown, its card: `id` the agent closes it by. A card shown rings as it comes unless the
+ *  limits made it quiet. `same`: an open card of the caller had the same line and whole text, and is the card answered,
+ *  with nothing new shown, rung or counted (docs/plans/2026-12-08-dial-needs-list-design.md). */
+export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind: NoticeKind }; same?: true }
 
 /** Every close keeps its reason (Diego, 2026-11-30): what is logged and counted of it, in fixed words, never a line, an
  *  id or a session. */
@@ -167,6 +169,9 @@ interface Pending {
   /** Restored, or its agent left (Ken, 2026-12-07): on no dial until its agent is listed again. A restored card no list
    *  holds (`who`) never waits. */
   unfound?: true
+  /** Shown past the limits (NoticeLimits): a drawer row whose question is held, never asked, and never new, also when
+   *  it is sent again (reask, attached), so a burst of cards sounds once. */
+  quiet?: true
   /** Asked once, so it rang: sent again (another question of its agent closed, a dial attached), it is held, as the
    *  person was rung for it and may have answered it already. */
   asked?: true
@@ -224,7 +229,8 @@ type Mine = Pick<NoticeCaller, 'agentId' | 'keys'>
  *  newest card takes that place, asked under its own id, and the older ones wait behind it, held, as each rang as it came;
  *  the one shown says how many there are. One that says `needs` shows every card (Diego, 2026-11-30), each by a need of
  *  its own: new (`newAt`) or not. Every card rings, whoever is with its agent
- *  (docs/plans/2026-12-07-dial-notice-always-rings-design.md). */
+ *  (docs/plans/2026-12-07-dial-notice-always-rings-design.md), but one the limits made quiet: they gate the sound, never
+ *  the card (docs/plans/2026-12-08-dial-needs-list-design.md). */
 export class Notices {
   // Every card, oldest first, by its id: a Map keeps insertion order, and it holds NOTICES_PENDING_MAX at most, so a
   // scan of it is bounded.
@@ -269,26 +275,33 @@ export class Notices {
     // Its restored cards still waiting under another id are its own from now.
     const mine = this.mine(caller)
     const line = fitBytes(roundDrawable(ask.text))
+    const full = ask.full === undefined ? undefined : fitBytes(roundDrawable(ask.full), '', NOTICE_FULL_MAX_BYTES)
     const kind = noticeKind(line)
-    // Refused at a limit before the agent's minute is taken, with nothing dropped: an open need dropped with no word is
-    // the design's anti-goal, and `limited` tells the agent to close one first.
+    // The same need rung again is the card already open for it: its id is answered, and nothing is shown, rung or
+    // counted, so an agent that rings each need it still has at every turn end makes no second card (PO and PM,
+    // 2026-12-08). Before the limits, so the card is found at them too.
+    const same = mine.find((card) => card.line === line && card.full === full)
+    if (same) {
+      if (mine.some((card) => card.unfound || card.agentId !== caller.agentId)) this.change(() => this.adopt(mine, caller.agentId))
+      return { result: 'shown', card: { id: cardId(same.id), kind: same.kind }, same: true }
+    }
+    // Refused at a limit, with nothing dropped: an open need dropped with no word is the design's anti-goal, and
+    // `limited` tells the agent to close one first.
     if (this.atLimit(kind, mine)) return answer('limited')
-    // By the whole text: two long notices whose lines are the same 120 letters are two notices.
-    if (!this.limits.take(caller.agentId, ask.full ?? ask.text)) return answer('limited')
+    // The limits gate the sound alone: a card past them is shown quiet, so a burst of cards sounds once and no need is
+    // lost to it. By the whole text: two long notices whose lines are the same 120 letters are two notices.
+    const sounds = this.limits.take(caller.agentId, ask.full ?? ask.text)
     // Drawn again while its first characters name a pending card: its agent closes it by them.
     let uuid = this.deps.uuid()
     while (this.cards.has(uuid.slice(0, CARD_ID_CHARS))) uuid = this.deps.uuid()
     const card: Pending = {
       agentId: caller.agentId, id: SHOWN_ONLY_PREFIX + uuid, line, kind, host: caller.host, who: caller.who,
-      ...(ask.full !== undefined && { full: fitBytes(roundDrawable(ask.full), '', NOTICE_FULL_MAX_BYTES) }),
-      keys: caller.keys, at: this.deps.clock(), ...(kind === 'waiting' && { prompted: false }),
+      ...(full !== undefined && { full }), keys: caller.keys, at: this.deps.clock(), ...(kind === 'waiting' && { prompted: false }),
+      ...(!sounds && { quiet: true as const }),
     }
     this.renew(card)
     this.change(() => {
-      for (const found of mine) {
-        delete found.unfound
-        if (found.agentId !== caller.agentId) this.move(found, caller.agentId)
-      }
+      this.adopt(mine, caller.agentId)
       this.cards.set(cardId(card.id), card)
       this.deps.changed()
       this.fit(caller.agentId)
@@ -508,6 +521,14 @@ export class Notices {
     return card?.unfound ? undefined : card
   }
 
+  /** A caller's cards, as mine() found them, are on its dial from now, under its id. */
+  private adopt(mine: readonly Pending[], agentId: string): void {
+    for (const found of mine) {
+      delete found.unfound
+      if (found.agentId !== agentId) this.move(found, agentId)
+    }
+  }
+
   /** That card, found under that agent's id, is that agent's from now, in its file and in its wait on the person. */
   private move(card: Pending, agentId: string): void {
     card.agentId = agentId
@@ -520,10 +541,10 @@ export class Notices {
     return [...this.cards.values()].filter((card) => card.agentId === agentId)
   }
 
-  /** Whether that card may be new: not one that rang before a restart, or is behind another question of its agent, whose
-   *  close makes it so (reask). */
+  /** Whether that card may be new: not one that rang before a restart, or the limits made quiet, or is behind another
+   *  question of its agent, whose close makes it so (reask). */
   private renews(card: Pending): boolean {
-    return !card.restored && !this.deps.held(card.agentId)
+    return !card.restored && !card.quiet && !this.deps.held(card.agentId)
   }
 
   /** That card is new from now, if it may be; else it is not new until it may be (reask). */
@@ -649,15 +670,15 @@ export class Notices {
     return now.m !== was.m && this.send(agentId, true)
   }
 
-  /** The card that agent shows, with its place, to every dial: a live one asked, once; one asked already, a restored or
-   *  covered one held, as is one whose place alone changed, whose new line the drawer's replace carries with no
+  /** The card that agent shows, with its place, to every dial: a live one asked, once; one asked already, a restored,
+   *  quiet or covered one held, as is one whose place alone changed, whose new line the drawer's replace carries with no
    *  second ring. Nothing for one waiting for its agent or covered by another question of it. Whether one was held. */
   private send(agentId: string, placeChanged = false): boolean {
     const face = this.faces().get(agentId)
     if (!face || this.deps.held(agentId)) return false
     const { card, m } = face
     const questions = noticeQuestions(placed(card.line, m), card.host)
-    if (placeChanged || card.asked || card.restored || card.silent) {
+    if (placeChanged || card.asked || card.restored || card.quiet || card.silent) {
       this.deps.hold(agentId, card.id, questions)
       return true
     }
