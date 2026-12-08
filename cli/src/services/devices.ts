@@ -93,6 +93,7 @@ import { noticeSummary } from '../cable/dialText.js'
 import { Needs, type NeedRow } from '../cable/needs.js'
 import { paneAgent, PaneDelivery } from '../cable/paneDelivery.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
+import { NoticeReminder, type RemindNo } from '../cable/noticeReminder.js'
 import { clarifies, NOTICE_RULES } from '../cable/noticeRules.js'
 import { listedAgent, noticeAnswered, noticeKeys, Notices, NOTICES_PENDING_MAX, type NoticeCaller, type NoticeOutcome } from '../cable/notices.js'
 import { ReplySends } from '../cable/replySends.js'
@@ -119,6 +120,7 @@ import { WindowVisit } from '../cable/windowVisit.js'
 import { MachineListCache } from '../device/machineList.js'
 import { trustedCodexHomes } from '../lib/codexProfiles.js'
 import type { NoticeAsk, NoticeCard, NoticeKind, NoticeResult } from '../lib/dialNotice.js'
+import type { ReminderCard } from '../lib/dialReminder.js'
 import { DIAL_USAGE_FILE, type DialNoNudge } from '../lib/dialUsageContract.js'
 import { claudeProjectsRoots, codexHomeRoots, movedEngineHomes } from '../lib/engineHomes.js'
 import { harnessDevicesRequest } from '../lib/harnessDevices.js'
@@ -135,7 +137,7 @@ import { createTally, createTierDecider, type Tier, type TierDecision, type Tier
 import { tmuxFinder } from '../lib/binaryFinder.js'
 import { VERSION } from '../version.js'
 import { createPartGuard } from './devicesGuard.js'
-import { attachHandler, dialStream, frontHandler, noticeDoneHandler, noticeHandler, noticeListHandler, notifyHandler, nudgeHandler, orcaFrontHandler, tabHandler, tabsStream, threadHandler, type DevicesListener, type ListenerHandler, type ListenerStreamHandler, type NoticeWho, type NudgeAsk } from './devicesListener.js'
+import { attachHandler, dialStream, frontHandler, noticeDoneHandler, noticeHandler, noticeListHandler, notifyHandler, nudgeHandler, orcaFrontHandler, tabHandler, tabsStream, threadHandler, type DevicesListener, type ListenerHandler, type ListenerStreamHandler, type NoticeWho, type NudgeAnswer, type NudgeAsk } from './devicesListener.js'
 import { FLEET_FALLBACKS, FLEET_UNAVAILABLE, startFleet, type Fleet } from './fleet.js'
 import { TURN_UNANSWERED } from './fleetRouter.js'
 
@@ -1868,8 +1870,31 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const rangThisTurn = new Set<string>()
   /** It rang, whatever the notice desk answered: shown, limited or no dial. */
   const noteRang = (agentId: string): void => { markNewest(rangThisTurn, agentId) }
-  /** Its turn's mark, or it left (session-end, agent_deleted): what it rang before is not this turn's. */
-  const clearRang = (agentId: string): void => { rangThisTurn.delete(agentId) }
+  /** Its turn's mark, or it left (session-end, agent_deleted): what it rang or closed before is not this turn's. A Harness
+   *  agent's continuation after its reminder is no new turn for the reminder (remindedHarness). */
+  const clearRang = (agentId: string): void => {
+    rangThisTurn.delete(agentId)
+    if (!remindedHarness.delete(agentId)) reminder.turnMarked(agentId)
+  }
+
+  // ── the reminder of its open cards at a stop (docs/plans/2026-12-08-dial-needs-list-design.md, section 2) ─────────────
+  //
+  // The agent keeps its list of needs: at a stop where it neither rang nor closed a card since its turn's mark, it is
+  // reminded of its open waiting and plain cards, at most once in 30 minutes (cable/noticeReminder.ts), so no model reads
+  // its words. In memory: a restart forgets it, so at worst one reminder more.
+  const reminder = new NoticeReminder({
+    now: monotonic,
+    counted: (what) => count((usage) => {
+      if (what === 'reminded') usage.noticeReminded()
+      else if (what === 'closed') usage.noticeReminderClosed()
+      else usage.noticeReminderRang()
+    }),
+  })
+  /** The Harness agents reminded at their last stop, at most RANG_MAX, the oldest out. Claude Code's reader ends a Harness
+   *  agent's turn before its Stop hook runs, so the continuation a reminder sends it on starts with a first card, a turn
+   *  mark (dispatch), yet it is the turn after the reminder, whose closes and rings are what the reminder is counted by.
+   *  Its next stop's report ends it, as a Codex continuation goes on in the turn its stop left open, with no mark. */
+  const remindedHarness = new Set<string>()
 
   // ── whether an agent's card rang in this turn (docs/plans/2026-11-17-dial-one-ring-per-turn-design.md) ───────────────
   //
@@ -2239,14 +2264,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // ── an agent's notice ──────────────────────────────────────────────────────────────────────────────
   //
   // `harness device notify`: the agent's own one line for the person, a card every dial pins until that agent closes it
-  // or starts a new conversation in its pane, or Claude Code's in its process, a newer card takes its place, or the card
-  // is 24 hours old. A Voice on it that reached takes it. A proceeding or plain one also goes at the person's next prompt
-  // to it, typed or any other words of the dial that reached it, or a Harness agent's next turn (`prompted`), and as its
-  // agent leaves; a waiting one leaves the dial then, kept for the same session to come back to (Ken, 2026-12-07;
-  // cable/notices.ts). A tap that opens it in its app keeps it, so the dial's face of that agent still asks; a tap on a
-  // caller no list holds opens nothing and ends it. It takes its own path to the dials, never `tell` or `showWaits`: it is
-  // the agent asking for the person, so it rings with a window open on its tab too, which holds an outside agent's turns
-  // (heldOnTab), and `showWaits` closes any question `shown` does not hold
+  // or starts a new conversation in its pane, or Claude Code's in its process, or the card is 24 hours old. A Voice on it
+  // that reached takes it. A proceeding one also goes at a newer one of its agent, at the person's next prompt to it,
+  // typed or any other words of the dial that reached it, or a Harness agent's next turn (`prompted`), and as its agent
+  // leaves; a waiting or plain one leaves the dial then, kept for the same session to come back to (Ken, 2026-12-07;
+  // docs/plans/2026-12-08-dial-needs-list-design.md; cable/notices.ts). A tap that opens it in its app keeps it, so the
+  // dial's face of that agent still asks; a tap on a caller no list holds opens nothing and ends it. It takes its own path
+  // to the dials, never `tell` or `showWaits`: it is the agent asking for the person, so it rings with a window open on its
+  // tab too, which holds an outside agent's turns (heldOnTab), and `showWaits` closes any question `shown` does not hold
   // (docs/plans/2026-11-16-dial-agent-notify-design.md, "Which agents it covers").
   /** Whose notice it is, read from what the devices hold, with no wait: the listener gives a connection 2 s. */
   const noticeCaller = ({ engine, sessionId, folder }: NoticeAsk): NoticeCaller => {
@@ -2263,12 +2288,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** The agent a session's notice and nudge are kept under, so its marks are cleared under the same id: a Harness agent or
    *  another source's row may hold the session under an id of its own. */
   const callerOf = (engine: NudgeAsk['engine'], sessionId: string): string => noticeCaller({ text: '', engine, sessionId }).agentId
-  /** A card's wait on the person: a waiting card's own, as up to five stay open at once, by its id alone, as its agent's
-   *  leaving keeps it and its wait, and the same session may take it up again under another agent's id (Ken, 2026-12-07).
-   *  The other card keeps its agent's key: a newer one replaces it (rule 2), and the count reads one wait for it, which a
-   *  proceeding card answers and a plain one keeps. */
+  /** A card's wait on the person. A waiting or plain card's is its own, by its id alone, as up to ten stay open at once,
+   *  its agent's leaving keeps it and its wait, and the same session may take it up again under another agent's id (Ken,
+   *  2026-12-07; a plain card since docs/plans/2026-12-08-dial-needs-list-design.md). A proceeding card opens none
+   *  (noticeShown): its key is its agent's, which no wait holds. */
   const noticeWait = (agentId: string, card: { id: string; kind: NoticeKind }): string =>
-    card.kind === 'waiting' ? `notice:${card.id}` : `notice:${agentId}`
+    card.kind === 'proceeding' ? `notice:${agentId}` : `notice:${card.id}`
   /** Whether that agent is in Clarify's turn. By its id in the observed source, which is its caller's only while no Harness
    *  pane holds the session: one there rings. */
   const clarifying = (agentId: string): boolean => observed?.clarifyTurn(agentId) === true
@@ -2368,8 +2393,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     hold: (agentId, id, questions) => inOrder(agentId, () => { void cable.hold(agentId, id, questions) }),
     after: timerIn('notices'),
     // Its wait ends as it goes, answered by an end that says the person answered it (noticeAnswered): its agent closed it,
-    // the dial's words reached that agent, or the person's own prompt, or a Harness agent's next turn, closed an other
-    // card. A card replaced leaves its wait to the card that took its key (noticeShown).
+    // or a Voice on it reached that agent. A proceeding card, the one a prompt or a newer card ends, opened none.
     closed: (agentId, card, end) => {
       // A waiting card's outcome, worked out as it goes: one held for the first view is counted later. A card an older CLI
       // showed kept no `prompted`, and its showing was never counted.
@@ -2378,7 +2402,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         const outcome = waitingOutcome(agent, end, card.prompted, wallClock() - card.at)
         countWaiting((usage) => usage.waitingEnded(agent, outcome))
       }
-      if (end === 'replaced') return
       const key = noticeWait(agentId, card)
       const answered = noticeAnswered(end)
       count((usage) => {
@@ -2429,27 +2452,28 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     send: (agentId, text, what) => cableHost.sendTurn(agentId, text, what),
     clock: Date.now,
   })
-  /** That agent left: its plain or proceeding card goes, and with it its wait on the person, with no answer (closed). Its
-   *  waiting cards leave the dial and keep their waits, for its leaving answers none of its asks (Ken, 2026-12-07). Only
-   *  its leaving, never a turn's start, which cannot tell whether the person answered (2026-11-27: another agent's message
-   *  started the turn, and the card went unseen). The devices stopping empties the lists, and is no agent's leaving. */
+  /** That agent left: its proceeding card goes, which opened no wait. Its waiting and plain cards leave the dial and keep
+   *  their waits, for its leaving answers none of its asks (Ken, 2026-12-07; a plain card since
+   *  docs/plans/2026-12-08-dial-needs-list-design.md). Only its leaving, never a turn's start, which cannot tell whether
+   *  the person answered (2026-11-27: another agent's message started the turn, and the card went unseen). The devices
+   *  stopping empties the lists, and is no agent's leaving. */
   const endNotice = (agentId: string): void => {
     if (!stopped) part.call('notices', () => notices.ended(agentId))
   }
-  /** A card shown rings, so it is a wait on the person, unless its agent says it proceeds (Decision 8). A proceeding card
-   *  that takes the place of the agent's other card answers that one's wait: the person most likely acted. */
-  const noticeShown = (ask: NoticeAsk, card: NonNullable<NoticeOutcome['card']>): void => count((usage) => {
-    const caller = noticeCaller(ask)
+  /** A new card shown rings, so it is a wait on the person of its own, unless its agent says it proceeds (Decision 8). A
+   *  proceeding card ends no other card's wait: it no longer takes a plain card's place
+   *  (docs/plans/2026-12-08-dial-needs-list-design.md). [open]: the caller's waiting and plain cards with it, for the day's
+   *  peak. */
+  const noticeShown = (caller: NoticeCaller, card: NonNullable<NoticeOutcome['card']>, open: number): void => count((usage) => {
     const { agentId, host } = caller
-    const key = noticeWait(agentId, card)
     if (card.kind === 'waiting') countWaiting((counts) => counts.waitingShown(waitingAgent(caller)))
-    // A ring after a yes, once a yes (Part 5's counts): an outside agent's while the hold its yes started lasts; a Harness
-    // agent's while its continuation runs, till that one's done, as the devices hold no stop of its: its reader continues
-    // the turn (rangInContinuation).
-    const rang = host === 'harness' ? rangInContinuation(agentId) : observed?.rangInHold(agentId)
+    // A ring after a yes, once a yes (Part 5's counts): an outside agent's while the hold its yes started lasts, never one a
+    // reminder alone started, whose ring the reminder counts; a Harness agent's while its continuation runs, till that
+    // one's done, as the devices hold no stop of its: its reader continues the turn (rangInContinuation).
+    const rang = host === 'harness' ? rangInContinuation(agentId) : nudgeOf(agentId) && observed?.rangInHold(agentId)
     if (rang) usage.nudgeRang(rang)
-    if (card.kind === 'proceeding') usage.waitEnded(key, 'answered')
-    else usage.waitOpened(key, agentId, true)
+    usage.noticeOpen(agentId, open)
+    if (card.kind !== 'proceeding') usage.waitOpened(noticeWait(agentId, card), agentId, true)
   })
   /** A tap that names its row answers what that one waits on, from the dial: a card's wait ends by it, as the shown one's
    *  does by a tap that names none; a prompt's and a pane question's end as they are answered where they are asked. A card
@@ -2483,7 +2507,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  agent's id, or one no card has, closes nothing. */
   const noticeDone = (who: NoticeWho, id: string): number => {
     let closed = 0
-    part.call('notices', () => { closed = notices.done(noticeCaller({ text: '', ...who }), id) })
+    part.call('notices', () => {
+      const caller = noticeCaller({ text: '', ...who })
+      closed = notices.done(caller, id)
+      // A close is a look at its list, as a ring is (docs/plans/2026-12-08-dial-needs-list-design.md, Decided 6).
+      reminder.closed(caller.agentId, closed)
+    })
     return closed
   }
   /** Another question of that agent closed: its notice, covered or held back by it, is asked again, and its rows are back. */
@@ -2503,18 +2532,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const nudgeTally = createEngineTally('[device] nudge', ['claude', 'codex'], ['yes', 'no ask', 'no dial', 'notice', 'present', 'nudged'], log)
   /** The tally's word for each reason a no held: Clarify's turn and the once rule read as nudged, as they did. */
   const NUDGE_WORDS = { no_dial: 'no dial', rang: 'notice', present: 'present', clarify: 'nudged', cooldown: 'nudged' } as const satisfies Record<DialNoNudge, string>
-  /** Whether the agent that stopped gets a second look. A no lets the observed source tell its stop; a yes holds its
-   *  turn's end while the agent goes on. Each report is counted, an ask with whether its agent rang as the answer reads
-   *  it (docs/plans/2026-12-01-dial-stop-counts-design.md): the count changes no answer. */
-  const nudged = ({ engine, sessionId, ask }: NudgeAsk): boolean => {
-    const stopped = observedAgentId(engine, sessionId)
-    if (!ask) {
-      nudgeTally(engine, 'no ask')
-      count((usage) => usage.stopHeard(engine, false, false))
-      observed?.stopReported(stopped, false)
-      return false
-    }
-    const agentId = callerOf(engine, sessionId)
+  /** Whether that agent's ask gets a second look. Each ask is counted with whether its agent rang as the answer reads it
+   *  (docs/plans/2026-12-01-dial-stop-counts-design.md): the count changes no answer. */
+  const askedYes = (engine: NudgeAsk['engine'], agentId: string): boolean => {
     const rang = rangThisTurn.has(agentId)
     // The first reason that held, read once in the answer's own order: it is both the answer and the no's count, so the
     // count changes no answer.
@@ -2529,8 +2549,44 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       noteNudged(agentId, engine)
       count((usage) => usage.nudgeYes(engine))
     }
-    observed?.stopReported(stopped, why === null)
     return why === null
+  }
+  const remindTally = createEngineTally('[device] remind', ['claude', 'codex'], ['yes', 'no dial', 'none open', 'looked', 'again', 'clarify', 'recent'], log)
+  const REMIND_WORDS = { no_dial: 'no dial', none_open: 'none open', looked: 'looked', again: 'again', clarify: 'clarify', recent: 'recent' } as const satisfies Record<RemindNo, string>
+  /** The caller's open cards to remind it of at this stop, or none (cable/noticeReminder.ts): at every report, an ask or
+   *  not, the person there or not, as its list must be right either way. Found as its notice finds them, its restored ones
+   *  included, so it names its own alone. */
+  const remindAtStop = (engine: NudgeAsk['engine'], caller: NoticeCaller, again: boolean): ReminderCard[] | undefined => {
+    const { agentId } = caller
+    // Whatever this stop gets, what follows it is not the turn after an earlier reminder.
+    remindedHarness.delete(agentId)
+    const answer = reminder.stopped(agentId, {
+      attached: cable.isConnected, again, clarify: observed?.clarifyLook(agentId) === true, cards: notices.list(caller),
+    })
+    if ('why' in answer) {
+      remindTally(engine, REMIND_WORDS[answer.why])
+      return undefined
+    }
+    remindTally(engine, 'yes')
+    if (caller.host === 'harness') {
+      remindedHarness.add(agentId)
+      if (remindedHarness.size > RANG_MAX) remindedHarness.delete(remindedHarness.values().next().value as string)
+    }
+    return answer.cards
+  }
+  /** Whether the agent that stopped gets a second look, and the open cards it is reminded of. A no to both lets the
+   *  observed source tell its stop; a yes or a reminder holds its turn's end while the agent goes on, as either sends it
+   *  back to work. A report that does not ask is counted as one. */
+  const nudged = ({ engine, sessionId, ask, again }: NudgeAsk): NudgeAnswer => {
+    const caller = noticeCaller({ text: '', engine, sessionId })
+    const yes = ask && askedYes(engine, caller.agentId)
+    if (!ask) {
+      nudgeTally(engine, 'no ask')
+      count((usage) => usage.stopHeard(engine, false, false))
+    }
+    const cards = remindAtStop(engine, caller, again)
+    observed?.stopReported(observedAgentId(engine, sessionId), yes || cards !== undefined)
+    return cards ? { nudge: yes, cards } : { nudge: yes }
   }
   /** The outside sources' lists as they are now: a restored notice waiting for one of their agents finds it. */
   const lookOutside = (entries: HostEntry[]): void => part.call('notices', () =>
@@ -3744,23 +3800,27 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     notice: noticeHandler((ask) => {
       let answer: { result: NoticeResult; id?: string } = { result: 'no dial' }
       part.call('notices', () => {
-        // Only a session's notice: none other is ever nudged. Nor one of Clarify's turn: with a dial or with none it rings
-        // nowhere, and is asked again in its app.
-        const { agentId } = noticeCaller(ask)
-        if (ask.engine && ask.sessionId && !clarifying(agentId)) noteRang(agentId)
-        const { result, card } = notices.notify(ask)
+        // Only a session's notice: none other is ever nudged or reminded. Nor one of Clarify's turn: with a dial or with
+        // none it rings nowhere, and is asked again in its app.
+        const caller = noticeCaller(ask)
+        const stops = Boolean(ask.engine && ask.sessionId) && !clarifying(caller.agentId)
+        if (stops) noteRang(caller.agentId)
+        const { result, card, same } = notices.notify(ask)
         answer = card ? { result, id: card.id } : { result }
-        if (card) {
-          noteCard(agentId)
-          noticeShown(ask, card)
+        // The same need rung again is its open card: a look at its list, and nothing new shown or counted, nor this turn's
+        // card, as it may be an earlier turn's, which silences no alert end of this one (#4825).
+        if (stops) reminder.rang(caller.agentId, card !== undefined && !same)
+        if (card && !same) {
+          noteCard(caller.agentId)
+          noticeShown(caller, card, notices.list(caller).filter(({ kind }) => kind !== 'proceeding').length)
         }
       })
       return answer
     }),
     nudge: nudgeHandler((ask) => {
-      let yes = false
-      part.call('notices', () => { yes = nudged(ask) })
-      return yes
+      let answer: NudgeAnswer = { nudge: false }
+      part.call('notices', () => { answer = nudged(ask) })
+      return answer
     }),
     ...vscode.handlers,
   }, log)

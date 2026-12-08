@@ -4,7 +4,8 @@
  * tab (`tab`), the thread the ChatGPT app shows (`thread`), the Notifications setting (`notify`) and whether Harness
  * Device wrote a person's words to a tab (`wrote`), the harness-device mod the session the Claude app shows (`attach`),
  * `harness device notify` an agent's one line for the dial (`notice`), its open cards (`noticeList`) and the close of
- * one or all of them (`noticeDone`), and an agent's Stop hook whether its answer asks the person something (`nudge`);
+ * one or all of them (`noticeDone`), and an agent's Stop hook whether its answer asks the person something (`nudge`),
+ * answered with whether it gets a second look and the open cards to remind it of;
  * later device routes register a handler of their own beside these, each with its own body and rate limit.
  *
  * Who may connect is the core's own answer (lib/localSocket.ts): a 0600 socket in a folder that is this account's
@@ -49,6 +50,7 @@ import {
   NOTICE_CARD_ID, NOTICE_FULL_MAX_BYTES, NOTICE_FULL_MAX_CHARS, NOTICE_SESSION, noticeFolder, noticeKind, noticeLine, type NoticeAsk,
   type NoticeCard, type NoticeResult,
 } from '../lib/dialNotice.js'
+import type { ReminderCard } from '../lib/dialReminder.js'
 
 /** Connections at once. Each type's rate across them is what this many could send at its rate on one, so a sender that
  *  opens one per message is held to that too. */
@@ -583,22 +585,28 @@ export function noticeHandler(notify: (ask: NoticeAsk) => { result: NoticeResult
 
 /** One a second on a connection: each Stop hook opens its own and sends once. */
 export const NUDGE_PER_SECOND = 1
-/** The longest nudge, with a 128-character session id, is under 200 bytes. */
+/** The longest nudge, with a 128-character session id, is 203 bytes. */
 export const NUDGE_MAX_BYTES = 256
 
-export interface NudgeAsk { engine: 'claude' | 'codex'; sessionId: string; ask: boolean }
+/** [again]: the stop is the second look (`stop_hook_active`). */
+export interface NudgeAsk { engine: 'claude' | 'codex'; sessionId: string; ask: boolean; again: boolean }
 
-/** A Stop hook's report, from `harness device claude stop` or `codex stop`: handed on as three typed fields, answered
- *  `{ nudge }`, whether the agent gets a second look. It keeps nothing and logs nothing: the id names a person's session. */
-export function nudgeHandler(nudge: (ask: NudgeAsk) => boolean): ListenerHandler {
+/** Whether the agent gets a second look, and, when it is reminded, its open cards (docs/plans/2026-12-08-dial-needs-list-design.md). */
+export interface NudgeAnswer { nudge: boolean; cards?: ReminderCard[] }
+
+/** A Stop hook's report, from `harness device claude stop` or `codex stop`: handed on as four typed fields, answered
+ *  `{ nudge }`, or `{ nudge, cards }` when the agent is reminded of its open cards. It keeps nothing and logs nothing: the
+ *  id names a person's session. A hook older than the reminder sends no `again`: its stop reads as a first look, as every
+ *  stop of it did. */
+export function nudgeHandler(nudge: (ask: NudgeAsk) => NudgeAnswer): ListenerHandler {
   return {
     maxBytes: NUDGE_MAX_BYTES,
     perSecond: NUDGE_PER_SECOND,
-    handle: ({ engine, sessionId, ask }) => {
+    handle: ({ engine, sessionId, ask, again = false }) => {
       if (!NOTICE_ENGINES.has(engine)) return REFUSED
       if (typeof sessionId !== 'string' || !NOTICE_SESSION.test(sessionId)) return REFUSED
-      if (typeof ask !== 'boolean') return REFUSED
-      return { nudge: nudge({ engine: engine as NudgeAsk['engine'], sessionId, ask }) }
+      if (typeof ask !== 'boolean' || typeof again !== 'boolean') return REFUSED
+      return nudge({ engine: engine as NudgeAsk['engine'], sessionId, ask, again })
     },
   }
 }
