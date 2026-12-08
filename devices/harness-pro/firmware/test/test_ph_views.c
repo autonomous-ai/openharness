@@ -92,24 +92,28 @@ static void check_pill(bool apps)
     CHECK(pill_hit(POD_A_HOME_TABS, 180) && pill_hit(POD_A_HOME_APPS, 360));
     CHECK(ph_runs(&F) <= HT_RUNS);
 }
+// No pill: no runs, labels or hits of it (level 1's Harness card has a POD_A_HOME_TABS hit of its own, over the card).
 static void check_no_pill(void)
 {
     CHECK(aa_at(234, 640, 252, 46, 23, PH_BORDER) == 0 && !text_run("Tabs") && !text_run("Apps"));
-    CHECK(hits_of(POD_A_HOME_TABS) == 0 && hits_of(POD_A_HOME_APPS) == 0 && ph_runs(&F) <= HT_RUNS);
+    CHECK(hits_of(POD_A_HOME_APPS) == 0 && ph_runs(&F) <= HT_RUNS);
+    for (int i = 0; i < F.hit_count; i++) CHECK(F.hits[i].y != 624);
 }
 
-// App cards: the main card's gradient carries exactly top -> bottom (RGB565).
-static bool card_grad(uint16_t top, uint16_t bottom)
+// A gradient run at (x, y, w, h) carries exactly top -> bottom (RGB565).
+static bool grad_at(int x, int y, int w, int h, uint16_t top, uint16_t bottom)
 {
     for (int i = 0; i < S.count; i++) {
         const ht_run_t *r = &S.runs[i];
-        if (r->pro_kind != POD_GRAD || r->x != 90 || r->y != 56 || r->w != 540 || r->pro_height != 560) continue;
+        if (r->pro_kind != POD_GRAD || r->x != x || r->y != y || r->w != w || r->pro_height != h) continue;
         uint16_t g[2];
         memcpy(g, r->text, sizeof g);
         return g[0] == top && g[1] == bottom;
     }
     return false;
 }
+// App cards: the main card's gradient.
+static bool card_grad(uint16_t top, uint16_t bottom) { return grad_at(90, 56, 540, 560, top, bottom); }
 // Image runs whose top sits in y0..y1 (the marks band) and the 12 px state dots there.
 static int images_in(int y0, int y1) { int n = 0; for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == K_IMAGE && S.runs[i].y >= y0 && S.runs[i].y <= y1; return n; }
 static int dots_in(int y0, int y1) { int n = 0; for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == K_RECT_AA && S.runs[i].w == 12 && S.runs[i].pro_height == 12 && S.runs[i].y >= y0 && S.runs[i].y <= y1; return n; }
@@ -1421,7 +1425,7 @@ int main(void) {
         CHECK(!text_run("Working") && text_run("Solo") && hits_of(POD_A_FOLLOW) == 0);
     }
 
-    // ---- Home's Tabs | Apps pill: drawn under every Home page while another app has agents, its filled cell on the list Home shows ----
+    // ---- Home's two levels (#4813): level 1 the Harness card then the other apps, no pill; level 2 Harness's tabs with the Tabs | Apps pill ----
     {
         static pod_model_t M;
         static pod_nav_t N;
@@ -1433,9 +1437,9 @@ int main(void) {
         pod_model_agents_end(&M);
         cable_swarm_t sw[2];
         memset(sw, 0, sizeof sw);
-        static const char *const l0[] = {"p1", "p2"}, *const l1[] = {"p3"};
+        static const char *const l0[] = {"p1", "p2"}, *const l1[] = {"p3", "p1"};   // p1 in both tabs
         const char *const *ls[2] = {l0, l1};
-        uint8_t cn[2] = {2, 1};
+        uint8_t cn[2] = {2, 2};
         for (int i = 0; i < 2; i++) { snprintf(sw[i].id, SWARM_ID_MAX, "s%d", i); snprintf(sw[i].name, CABLE_NAME_MAX, "Tab%d", i); sw[i].panes = sw[i].agents = cn[i]; }
         pod_model_swarms(&M, sw, ls, cn, 2, "s0", NULL, 0);
         pod_model_link(&M, true);
@@ -1443,36 +1447,48 @@ int main(void) {
         pod_model_apps_switch(&M, true);
         static const pod_app_t harness_only[1] = {{"harness", "Harness", 4, 1, 1}};
         static const pod_app_t apps[3] = {{"harness", "Harness", 4, 1, 1}, {"codex", "ChatGPT", 2, 0, 1}, {"vscode", "VS Code", 3, 1, 0}};
-        pod_nav_init(&N);
+        pod_model_apps(&M, apps, 3, "harness");
         // The same model with apps.switch off: what Home draws without the pill.
         int base, base_hits;
 #define BASE() do { pod_model_apps_switch(&M, false); fresh(); ph_view_home(&F, &N, &M, now); base = S.count; base_hits = F.hit_count; pod_model_apps_switch(&M, true); } while (0)
 
-        // only Harness has agents: no other app, no pill
-        pod_model_apps(&M, harness_only, 1, "harness");
-        BASE();
+        // level 1: the Harness card; every tab agent once; the Pro's dark; no icon, marks, "All done" or pill
+        pod_nav_init(&N); pod_nav_sync(&N, &M);
+        CHECK(N.stack[0].scroll == POD_HOME_HARNESS);
         fresh(); ph_view_home(&F, &N, &M, now);
-        CHECK(S.count == base && F.hit_count == base_hits);
+        CHECK(card_grad(ht_rgb(PH_RAISED), ht_rgb(PH_GROUND)) && app_name() && !strcmp(app_name()->text, "Harness"));
+        CHECK(text_run("3") && text_run("agents") && !text_prefix("\xe2\x9c\x93") && images_in(0, 720) == 0 && dots_in(480, 600) == 0);
+        const pod_hit_t *h = nth_hit(POD_A_HOME_TABS, 0);
+        CHECK(hits_of(POD_A_HOME_TABS) == 1 && h->x == 90 && h->y == 56 && h->w == 540 && h->h == 560 && h->arg == 0 && !strcmp(h->id, "harness"));
+        check_no_pill();
+        CHECK(text_run("ChatGPT") && text_run("ChatGPT")->pro_font == &ph_sb_34 && text_run("ChatGPT")->x >= 628);   // ChatGPT peeks right
+        CHECK(!ph_home_moves(&N, &M));
+        // p1 works and p3 asks: once each, p1 in both tabs
+        pod_model_turn(&M, "p1", "started", NULL, 0, now); pod_model_question(&M, "p3", "ok?");
+        N.stack[0].scroll = POD_HOME_HARNESS;
+        fresh(); ph_view_home(&F, &N, &M, now);
+        CHECK(text_run("3") && text_run("1 working") && text_run("1 asking") && ph_home_moves(&N, &M));
+        CHECK(ph_runs(&F) + 2 <= HT_RUNS && F.hit_count <= 32);   // the Working card left, ChatGPT right, the glue's notice pill on top
+        // the Working card: the Harness card peeks right, its gradient and name
+        N.stack[0].scroll = POD_HOME_WORKING;
+        fresh(); ph_view_home(&F, &N, &M, now);
+        CHECK(text_run("Harness") && text_run("Harness")->pro_font == &ph_sb_34 && text_run("Harness")->x >= 628);
+        // ChatGPT's card: the Harness card's gradient peeks left (its name is off the glass); no pill
+        N.stack[0].scroll = POD_HOME_APP0;
+        fresh(); ph_view_home(&F, &N, &M, now);
+        CHECK(grad_at(-372, 96, 464, 481, ht_rgb(ph_mix(PH_RAISED, PH_HOME_BG, 45)), ht_rgb(ph_mix(PH_GROUND, PH_HOME_BG, 45))));
+        CHECK(pick_hit(1, "codex") && F.hit_count == 1);
         check_no_pill();
 
-        // another app, on tab 0: the pill, Tabs filled
-        pod_model_apps(&M, apps, 3, "harness");
+        // level 2, on the selected tab: the pill, Tabs filled
+        pod_nav_act(&N, &M, POD_A_HOME_TABS, 0, now);
+        CHECK(N.home_tabs && N.stack[0].scroll == 0);
         BASE();
         fresh(); ph_view_home(&F, &N, &M, now);
         CHECK(S.count == base + 5 && F.hit_count == base_hits + 2 && text_run("Tab0"));
         check_pill(false);
 
-        // Apps chosen: the filled cell moves under "Apps"
-        pod_nav_act(&N, &M, POD_A_HOME_APPS, 0, now);
-        CHECK(N.home_apps);
-        fresh(); ph_view_home(&F, &N, &M, now);
-        check_pill(true);
-        pod_nav_act(&N, &M, POD_A_HOME_TABS, 0, now);
-        CHECK(!N.home_apps);
-
         // the Notices card (p3 asks) and the Working card (p1 works) carry it too
-        pod_model_turn(&M, "p1", "started", NULL, 0, now);
-        pod_model_question(&M, "p3", "ok?");
         const int pages[2] = {POD_HOME_NOTICES, POD_HOME_WORKING};
         for (int k = 0; k < 2; k++) {
             N.stack[0].scroll = pages[k];
@@ -1486,19 +1502,36 @@ int main(void) {
         pod_model_turn(&M, "p3", "done", NULL, 0, now);
         pod_model_turn(&M, "p1", "done", NULL, 0, now);
 
-        // over the wordmark: nobody works or asks and the window's one tab holds no agent (no tab kept, still a window)
+        // over the wordmark on level 2: nobody works or asks and the window's one tab holds no agent (no tab kept, still a window)
         cable_swarm_t empty[1];
         memset(empty, 0, sizeof empty);
         snprintf(empty[0].id, SWARM_ID_MAX, "e");
         uint8_t zero[1] = {0};
         pod_model_swarms(&M, empty, NULL, zero, 1, "e", NULL, 0);
         pod_model_apps(&M, apps + 1, 1, "harness");   // codex alone
-        CHECK(M.tab_count == 0 && M.has_window && pod_home_switch(&M));
+        CHECK(M.tab_count == 0 && M.has_window && pod_home_switch(&M) && N.home_tabs);
         N.stack[0].scroll = 0;
         BASE();
         fresh(); ph_view_home(&F, &N, &M, now);
         CHECK(S.background == ht_rgb(0x0E1B2C) && S.count == base + 5 && F.hit_count == base_hits + 2);
         check_pill(false);
+
+        // Apps: back to level 1, on the Harness card, which shows also with 0 agents
+        pod_nav_act(&N, &M, POD_A_HOME_APPS, 0, now);
+        CHECK(!N.home_tabs && N.stack[0].scroll == POD_HOME_HARNESS);
+        fresh(); ph_view_home(&F, &N, &M, now);
+        h = nth_hit(POD_A_HOME_TABS, 0);
+        CHECK(text_run("0") && text_run("agents") && hits_of(POD_A_HOME_TABS) == 1 && !strcmp(h->id, "harness"));
+        check_no_pill();
+
+        // only Harness has agents: no other app, no pill
+        pod_model_swarms(&M, sw, ls, cn, 2, "s0", NULL, 0);
+        pod_model_apps(&M, harness_only, 1, "harness");
+        pod_nav_sync(&N, &M);
+        BASE();
+        fresh(); ph_view_home(&F, &N, &M, now);
+        CHECK(S.count == base && F.hit_count == base_hits);
+        check_no_pill();
 
         // no window: Home lists the apps itself, no pill
         pod_model_apps(&M, apps, 3, "harness");
@@ -1536,8 +1569,9 @@ int main(void) {
         static const pod_app_t apps[3] = {{"harness", "Harness", 4, 1, 1}, {"codex", "ChatGPT", 2, 0, 1}, {"vscode", "VS Code", 3, 1, 1}};
         pod_model_apps(&M, apps, 3, "codex");
         pod_nav_init(&N);
-        pod_nav_act(&N, &M, POD_A_HOME_APPS, 0, now);
-        CHECK(N.home_apps && N.stack[0].scroll == POD_HOME_APP0);
+        pod_nav_sync(&N, &M);
+        N.stack[0].scroll = POD_HOME_APP0;
+        CHECK(!N.home_tabs && pod_home_apps(&N, &M));
         const pod_app_style_t *cx = pod_app_style("codex");
         CHECK(cx && cx->icon72);
 
@@ -1559,12 +1593,12 @@ int main(void) {
         CHECK(nm && !strcmp(nm->text, "ChatGPT") && nm->x + nm->w <= 498);
         CHECK(text_run("2") && text_run("agents") && text_run("1 working") && no_text_has("asking") && !text_prefix("\xe2\x9c\x93"));
         CHECK(images_in(480, 600) == 2 && dots_in(480, 600) == 2);   // a5 (working) and a6 (done)
-        CHECK(pick_hit(1, "codex") && F.hit_count == 3);   // the pick and the pill's two
+        CHECK(pick_hit(1, "codex") && F.hit_count == 1);   // the pick: level 1 has no pill
         CHECK(ph_home_moves(&N, &M));
-        // its neighbours: the Working card left, vscode's gradient and name right (ph_sb_34), no icon outside the main card
+        // its neighbours: the Harness card left, vscode's gradient and name right (ph_sb_34), no icon outside the main card
         CHECK(text_run("VS Code") && text_run("VS Code")->pro_font == &ph_sb_34 && text_run("VS Code")->x >= 628);
         for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == K_IMAGE) CHECK(S.runs[i].x >= 90 && S.runs[i].x < 630);
-        CHECK(!text_run("Harness"));   // the pill shows: Harness is the Tabs list, not a card
+        CHECK(!text_run("Harness"));   // the Harness card peeks left; its name is off the glass
         CHECK(ph_runs(&F) <= HT_RUNS);
 
         // the vscode card (not the app shown): its numbers, no "All done", no marks
@@ -1609,8 +1643,8 @@ int main(void) {
         nm = app_name();
         CHECK(nm && !strcmp(nm->text, "\xe1\xbb\xa8ng d\xe1\xbb\xa5ng") && nm->pro_font == &ph_sb_34 && nm->x + nm->w <= 498);
 
-        // budget, worst case: the codex card with its icon and seven agents (4 marks and "+3"), the Notices card left, vscode right,
-        // the pill, and the glue's 2-run notice pill on top
+        // budget, worst case: the codex card with its icon and seven agents (4 marks and "+3"), the Harness card left, vscode right,
+        // and the glue's 2-run notice pill on top
         for (int i = 6; i < 11; i++) pod_model_agent_app(&M, aid[i], "codex", POD_CAPS_ALL);
         pod_model_turn(&M, "a5", "done", NULL, 0, now);
         pod_model_question(&M, "a7", "ok?");   // a notice: the Notices card, and nobody works (no Working card)
@@ -1620,7 +1654,8 @@ int main(void) {
         N.stack[0].scroll = POD_HOME_APP0;
         fresh(); ph_view_home(&F, &N, &M, now);
         CHECK(text_run("+3") && text_run("7") && text_run("1 working") && text_run("1 asking") && text_run("VS Code"));
-        CHECK(aa_at(-372, 96, 464, 481, 41, ph_mix(PH_LETTER, PH_HOME_BG, 45)) == 1);   // the Notices letter peeks left (its name is off the glass)
+        CHECK(aa_at(-372, 96, 464, 481, 41, ph_mix(PH_LETTER, PH_HOME_BG, 45)) == 0);   // the Notices letter is two pages left
+        CHECK(grad_at(-372, 96, 464, 481, ht_rgb(ph_mix(PH_RAISED, PH_HOME_BG, 45)), ht_rgb(ph_mix(PH_GROUND, PH_HOME_BG, 45))));   // the Harness card peeks left
         CHECK(images_in(480, 600) == 4 && dots_in(480, 600) == 4 && pick_hit(1, "codex"));
         CHECK(ph_runs(&F) + 2 <= HT_RUNS && F.hit_count <= 32);
         printf("runs home-app-worst %d\n", ph_runs(&F));
@@ -1640,7 +1675,7 @@ int main(void) {
             pod_model_apps(&M, many, 16, "codex");
             pod_nav_sync(&N, &M);
             N.stack[0].scroll = POD_HOME_APP0 + 15;
-            CHECK(pod_tabs_pages_of(&N, &M) == 17);
+            CHECK(pod_tabs_pages_of(&N, &M) == 18);   // Notices, the Harness card and sixteen app cards
             fresh(); ph_view_home(&F, &N, &M, now);
             CHECK(text_run("App 15") && text_run("+3") && pick_hit(15, "codex"));
             CHECK(ph_runs(&F) + 2 <= HT_RUNS && F.hit_count <= 32);
