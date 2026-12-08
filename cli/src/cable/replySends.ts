@@ -3,7 +3,7 @@
 import type { ClarifyOutcome, SendOutcome } from './cableSession.js'
 import type { SendKind } from './hosts/types.js'
 import { clarifyText, replyText } from './noticeReply.js'
-import type { NoticeRules } from './noticeRules.js'
+import { clarifies, type NoticeRules } from './noticeRules.js'
 import type { Notices, ReplyPin } from './notices.js'
 
 export interface ReplySendsDeps {
@@ -57,8 +57,8 @@ export class ReplySends {
     const card = notices.card(id)
     const pinned = card && notices.pin(id, card.agentId)
     return this.claimed(id, async () => {
-      // Claude Code's alone: Diego said yes to no other.
-      if (!pinned?.ok || pinned.pin.engine !== 'claude') return refused('Answered elsewhere.')
+      // Claude Code's and Codex's alone (clarifies).
+      if (!pinned?.ok || !clarifies(pinned.pin.engine)) return refused('Answered elsewhere.')
       const { pin } = pinned
       const outcome = await this.route(pin, clarifyText(pin, this.deps.clock()), 'clarify')
       if (!outcome.ok) return outcome

@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto'
 import { NOTICE_FULL_MAX_BYTES } from '../lib/dialNotice.js'
 import { dialText, noticeSummary } from './dialText.js'
-import type { NoticeRules } from './noticeRules.js'
+import { clarifies, type NoticeRules } from './noticeRules.js'
 import type { NeedCard } from './notices.js'
 import { roundDrawable } from './roundGlyphs.js'
 
@@ -57,11 +57,11 @@ const PANE_SETTLE_MS = 5_000
 
 /** A card's buttons: none for one that proceeds (P3), for a caller with no session (P5), and where no route takes words
  *  (P20). A Harness pane's card has them too: its words go by the core's delivery, which tells whether they reached it
- *  (#4829). Clarify is Claude Code's alone: Diego said yes to no other (2026-11-30). And only where its turn could be told:
- *  elsewhere nothing of it could be held back, and it might ring (C6). */
+ *  (#4829). Clarify is Claude Code's and Codex's (clarifies), and only where its turn could be told: elsewhere nothing of it
+ *  could be held back, and it might ring (C6). */
 export function cardAct(card: NeedCard, deps: Pick<NeedsDeps, 'voice' | 'clarify' | 'rules'>): NeedRow['act'] {
   if (card.kind === 'proceeding' || card.session === undefined || !deps.voice(card.agentId)) return ''
-  return deps.rules.clarify && card.engine === 'claude' && deps.clarify(card.agentId) ? 'vc' : 'v'
+  return deps.rules.clarify && clarifies(card.engine) && deps.clarify(card.agentId) ? 'vc' : 'v'
 }
 
 /** What each agent's source said of its route, kept ROUTE_KEEP_MS. */

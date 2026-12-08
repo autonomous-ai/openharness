@@ -93,7 +93,7 @@ import { noticeSummary } from '../cable/dialText.js'
 import { Needs, type NeedRow } from '../cable/needs.js'
 import { paneAgent, PaneDelivery } from '../cable/paneDelivery.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
-import { NOTICE_RULES } from '../cable/noticeRules.js'
+import { clarifies, NOTICE_RULES } from '../cable/noticeRules.js'
 import { listedAgent, noticeAnswered, noticeKeys, Notices, NOTICES_PENDING_MAX, type NoticeCaller, type NoticeOutcome } from '../cable/notices.js'
 import { ReplySends } from '../cable/replySends.js'
 import { NOTIFY_MODE_FILE, NotifyModeStore, type NotifyMode } from '../cable/notifyMode.js'
@@ -2290,7 +2290,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     present: (agentId) => presentIn(rowEntries.get(agentId), agentId),
     // A Harness pane takes a card's words by the core's delivery, which tells whether they reached it (#4829).
     voice: (agentId) => paneAgent(core.agents, agentId) !== undefined || cableHost.takesVoice(rowEntries.get(agentId)),
-    clarify: (agentId) => paneAgent(core.agents, agentId)?.engine === 'claude' || cableHost.takesClarify(rowEntries.get(agentId)),
+    clarify: (agentId) => clarifies(paneAgent(core.agents, agentId)?.engine) || cableHost.takesClarify(rowEntries.get(agentId)),
     place: (agentId, host) => {
       const entry = rowEntries.get(agentId)
       return entry ? agentPlaceName(entry.agent) : hostDisplayName(host)
@@ -2401,8 +2401,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const { agent } = outside(agentId)!
       return { session: listedAgent(agentId, agent).session, live: !agent.ended, name: agent.name }
     },
-    // A Harness pane tells Clarify's turn as any of its turns: Claude Code's alone (Diego said yes to no other).
-    takesClarify: (agentId) => paneAgent(core.agents, agentId)?.engine === 'claude' || cableHost.takesClarify(outside(agentId)),
+    // A Harness pane tells Clarify's turn as any of its turns, Claude Code's and Codex's alike (clarifies): neither's is held
+    // quiet there, and it rings as any (`clarifying`; PM, 2026-12-08).
+    takesClarify: (agentId) => clarifies(paneAgent(core.agents, agentId)?.engine) || cableHost.takesClarify(outside(agentId)),
     // Asked at a press alone, as at a voice's start: it may read the session's settings, which no row reads each second.
     refusal: (agentId) => {
       const on = outside(agentId)
