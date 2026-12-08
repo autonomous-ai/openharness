@@ -592,8 +592,8 @@ reads needless anew:
   rate on both sides prints `unread`: the needs set has no need case, so its `line_ok` reads `unread`. The same two
   gates read holdout5 through `seen.ts`, which has the need rows (Run, above).
 
-The climb reads `needless` (or `quiet`) once it takes the new definition: on the old one, its needless counts push
-against helping needs.
+The climb's keep rule and read count a no-need run as a needless ring when its grade is not `quiet`, so a ring for a
+helping need is none (`rangNeedlessly`, `lib/climbRows.ts`); rows graded before 2026-12-08 read as they did.
 
 ### A pass that ran across a grading change
 
