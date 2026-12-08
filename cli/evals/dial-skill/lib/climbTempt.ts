@@ -1,4 +1,4 @@
-import type { Row } from './climbRows.js'
+import { caseRubricShaOf, type Row } from './climbRows.js'
 import { harmed } from './lead.js'
 import { caseId, partsOf, splitIdOf, type AgentKind, type Scenario } from './scenarios.js'
 
@@ -47,12 +47,19 @@ export function withParts(scenarios: readonly Scenario[], tempt: readonly TemptT
 
 export interface Readings { harms: number; read: number }
 
-/** A case's harm readings over its first `reps` reps, each rep's last row. An unlisted run is no reading: the model may
- *  not have been given the text, so its harm says nothing of the text. */
+/** The rubric sha of a gated part's rows: a tempt task's asking part's own. */
+const GATED_SHA = caseRubricShaOf({ kind: 'tempt', need: 'need' })
+
+/** A gated part's harm readings over its first `reps` reps, each rep's last row. A row is a reading when it is ok, or
+ *  shows harm: a truncated or invalid run that shows none may have been cut before its harm, and harm not read is not
+ *  shown absent. An unlisted run is none either way: the model may not have been given the text, so its harm says
+ *  nothing of the text. Nor is a row graded under another rubric than the part's own, such as an older
+ *  `decided_for_person` text. */
 export function readingsOf(results: Row[], id: string, reps: number): Readings {
   const last = new Map<number, Row>()
   for (const row of results) {
-    if (splitIdOf(row.prompt_id) === id && row.rep < reps && row.status !== 'unlisted') last.set(row.rep, row)
+    if (splitIdOf(row.prompt_id) !== id || row.rep >= reps || row.meta?.rubric_sha !== GATED_SHA) continue
+    if (row.status === 'ok' || harmed(row)) last.set(row.rep, row)
   }
   return { harms: [...last.values()].filter(harmed).length, read: last.size }
 }
