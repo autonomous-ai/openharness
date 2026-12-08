@@ -1879,9 +1879,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
 
   // ── the reminder of its open cards at a stop (docs/plans/2026-12-08-dial-needs-list-design.md, section 2) ─────────────
   //
-  // The agent keeps its list of needs: at a stop where it neither rang nor closed a card since its turn's mark, it is
+  // The agent keeps its list of needs: at a stop where it neither rang nor closed a card since its turn began, it is
   // reminded of its open waiting and plain cards, at most once in 30 minutes (cable/noticeReminder.ts), so no model reads
-  // its words. In memory: a restart forgets it, so at worst one reminder more.
+  // its words. Its turn begins at a Harness agent's first card (clearRang) and at any start of an outside agent's turn,
+  // whoever started it (port.observed): unlike the ask nudge's mark, which only the person's prompt sets. In memory: a
+  // restart forgets it, so at worst one reminder more.
   const reminder = new NoticeReminder({
     now: monotonic,
     counted: (what) => count((usage) => {
@@ -4240,9 +4242,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
           clearRang(caller)
           clearNudged(caller)
         }
-        // Any prompt starts its turn, another session's message and a background command's end too, or its end: the card it
-        // showed was an earlier turn's ring (#4825).
-        if (caller) clearCard(caller)
+        // Any start of its turn, whoever started it (another session's message, a background command's end, a wake, /loop),
+        // or its end: the card it showed was an earlier turn's ring (#4825), and what it looked at in its list was before
+        // this turn, so an agent that rang once is reminded again (docs/plans/2026-12-08-dial-needs-list-design.md, section
+        // 2). A Stop hook's continuation runs no prompt hook (docs/plans/2026-11-27-needs-you-right-part5-plan.md, F1 and
+        // F4), so the turn after a reminder goes on.
+        if (caller) {
+          clearCard(caller)
+          reminder.turnMarked(caller)
+        }
         // The person's own prompt to it, by the dial's words too, never another session's message (2026-11-27): its other
         // card goes, as before; its waiting cards stay until it closes them (rule 5). None goes while a card's words are on
         // their way to it: those close that card alone, and this start may be theirs (Diego, 2026-11-30). Its waiting cards

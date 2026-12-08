@@ -11094,7 +11094,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       port.observed(hook('turn-start', { relayed: true }))
       await vi.advanceTimersByTimeAsync(0)
       expect(calls('turnStarted').filter(([agentId]) => agentId === ID)).toHaveLength(2)
-      expect(nudge(listener, 'sess-1', true)).toEqual({ nudge: false })
+      // A new turn for the reminder, which any start marks: its card, open, is listed beside the no.
+      expect(nudge(listener, 'sess-1', true)).toEqual({ nudge: false, cards: [{ id: expect.any(String), head: LINE }] })
       expect(logs).toContain('[device] nudge · claude · notice')
     })
 
@@ -25058,7 +25059,8 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
           port.observed(hook('turn-stop'))
           await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
           port.observed(hook('turn-start', { relayed: true }))
-          stop(listener, 'sess-1', true, false)
+          // Its card, still open, is what the reminder beside the no lists: any start is a new turn for the reminder.
+          expect(nudge(listener, 'sess-1', true)).toMatchObject({ nudge: false, cards: [{ head: LINE }] })
         }, claude(1, 1, 1, { rang: 1 })],
         // Its card, still open, is what the reminder beside the yes lists.
         ['the person\'s prompt came after it', (port, listener) => {
