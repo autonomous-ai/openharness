@@ -13,8 +13,9 @@ export const EVAL_EPOCH = Date.UTC(2026, 10, 21, 9)
 export const MAX_ADVANCES = 100_000
 /** A world still busy after this long of real time is stuck, not slow: a read of a temp file takes milliseconds. */
 const QUIET_WITHIN_MS = 10_000
-/** A real read under way that the count of calls below does not see, a file handle no counted `open` gave and the
- *  callback API: the libuv requests each holds while it runs. A handle's close is named `CloseReq` there. */
+/** A real read under way that the count of calls below does not see, a file handle no counted `open` gave, a `for await`
+ *  over a folder `opendir` gave and the callback API: the libuv requests each holds while it runs. A handle's close is
+ *  named `CloseReq` there. */
 const PENDING_IO: ReadonlySet<string> = new Set(['FSReqCallback', 'FSReqPromise', 'CloseReq'])
 
 const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
@@ -48,7 +49,7 @@ function inCallOrder<V>(result: Promise<V>): Promise<V> {
   return held
 }
 
-/** `member`'s calls that return a promise, counted from the call to the release, and a file handle `open` gives too. */
+/** `member`'s calls that return a promise, counted from the call to the release, and those of what `open` and `opendir` give. */
 function counted(member: (...args: unknown[]) => unknown, self?: object): (...args: unknown[]) => unknown {
   return (...args: unknown[]): unknown => {
     const result: unknown = member.apply(self, args)
@@ -61,7 +62,7 @@ function counted(member: (...args: unknown[]) => unknown, self?: object): (...ar
   }
 }
 
-/** What `open` gives: its read, stat and close are reads of the file system as the module's own calls are. */
+/** What `open` and `opendir` give: their read and close are reads of the file system as the module's own calls are. */
 const isFileHandle = (value: unknown): value is object =>
   typeof value === 'object' && value !== null && typeof (value as { close?: unknown }).close === 'function'
 
