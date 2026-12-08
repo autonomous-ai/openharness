@@ -10712,6 +10712,69 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         await eventually(() => expect(tiers()).toEqual([['h1', 'silent'], ['h1', 'silent']]))
         expect(noticeRule()).toEqual(Array(2).fill('[cable] notify · silent · rule:notice · notice · 0ms'))
       })
+
+      // One ring a turn: a notice that showed no card rang nothing in its turn.
+      it.each(['limited', 'no dial'])('a notice %s in this turn shows no card, and its alert turn end rings', async (result) => {
+        const { port, listener } = await earlierCard()
+        starts(port)
+        const cable = seen.cable as unknown as { connected: boolean }
+        cable.connected = result !== 'no dial'
+        expect(listener.notice({ text: 'Waiting · Approve the deploy', engine: 'claude', sessionId: 's-h1' })).toEqual({ result })
+        cable.connected = true
+        summary(port, 'h1', { tier: 'alert' })
+        await eventually(() => expect(tiers()).toEqual([['h1', 'silent'], ['h1', 'alert']]))
+      })
+
+      // Claude Code starts a turn of an outside agent itself, at a background command's end or another session's message,
+      // which no prompt of the person's or the dial's marks (#4825).
+      describe('and an outside agent\'s turn it starts itself', () => {
+        /** sess-1's Stop, past the grace in which its turn could go on. */
+        const stop = async (port: DevicesPort) => {
+          port.observed(hook('turn-stop'))
+          await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+        }
+        /** The person prompts sess-1, whose turn rings a waiting card and ends silent under rule:notice. */
+        const prompted = async () => {
+          vi.useFakeTimers()
+          readers.answer.mockResolvedValue('Built.')
+          const made = devices({ decideTier: null, now: () => Date.now() })
+          made.port.observed(hook('turn-start'))
+          expect(made.listener.notice({ text: ASK, engine: 'claude', sessionId: 'sess-1' })).toEqual(SHOWN)
+          await stop(made.port)
+          await eventually(() => expect(tiers()).toEqual([[ID, 'silent']]))
+          return made
+        }
+
+        it('rings at its alert end, and the card stays listed', async () => {
+          const { port, listener } = await prompted()
+          port.observed(hook('turn-start', { relayed: true }))
+          await stop(port)
+          await eventually(() => expect(tiers()).toEqual([[ID, 'silent'], [ID, 'alert']]))
+          await eventually(() => expect(calls('replaceNotifications').at(-1)).toEqual([[{ agentId: ID, machineId: 'machine-1', question: true, text: ASK }]]))
+          expect(noticeRule()).toEqual(['[cable] notify · silent · rule:notice · notice · 0ms'])
+          expect(calls('questionClose')).toEqual([])
+          expect(listener.noticeList({ engine: 'claude', sessionId: 'sess-1' })).toMatchObject({ cards: [{ line: ASK }] })
+        })
+
+        // Part 5's mark is the person's prompt's, unchanged: the card rung in their turn still counts as its ring.
+        it('gets no second look at its stop', async () => {
+          const { port, listener } = await prompted()
+          port.observed(hook('turn-start', { relayed: true }))
+          port.observed(hook('turn-stop'))
+          expect(listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: true })).toEqual({ nudge: false })
+          expect(logs).toContain('[device] nudge · claude · notice')
+        })
+
+        it('a new card it rings keeps its alert end silent: one ring a turn', async () => {
+          const { port, listener } = await prompted()
+          await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
+          port.observed(hook('turn-start', { relayed: true }))
+          expect(listener.notice({ text: 'Waiting · Approve the deploy', engine: 'claude', sessionId: 'sess-1' })).toEqual(SHOWN)
+          await stop(port)
+          await eventually(() => expect(tiers()).toEqual([[ID, 'silent'], [ID, 'silent']]))
+          expect(noticeRule()).toEqual(Array(2).fill('[cable] notify · silent · rule:notice · notice · 0ms'))
+        })
+      })
     })
   })
 
