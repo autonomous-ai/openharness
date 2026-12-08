@@ -163,8 +163,8 @@ bool ht_needs_dead(const ht_needs_t *n, uint32_t touch_began, uint32_t now)
 }
 const ht_need_t *ht_needs_of(const ht_needs_t *n, const char *agent)
 {
-    // From the end: the frame comes newest first.
-    for (int i = n->count - 1; agent && i >= 0; i--)
+    // From the start: the frame comes newest first; the face shows the newest, as the Pro's (Diego, 2026-12-08).
+    for (int i = 0; agent && i < n->count; i++)
         if (n->row[i].kind != HT_NEED_CARD && !strcmp(n->row[i].agent, agent)) return &n->row[i];
     return NULL;
 }

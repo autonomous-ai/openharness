@@ -1034,15 +1034,18 @@ static int working(void)
         n += s.agents[i].busy;
     return n;
 }
-// The open question's prompt for this agent, as its notice carries it, else the words of the row it waits with; NULL when
-// it has neither. A pane question has both, and the notice is what its own screens answer. A card is never one: it stays
-// behind the bell, and the face keeps the agent's last recap (Diego, 2026-12-03).
+// What this agent waits on now, NULL when nothing: its newest wait or pane question, as the Pro's face (Diego,
+// 2026-12-08). A pane question has a notice too, and its words are the notice's, which its own screens answer; a notice
+// question with no row (a cloud agent's, or one from a daemon without needs rows) asks as well. A wait that is the newest
+// is newer than any pane question, so its words come before the notice's. A card is never one: it stays behind the bell,
+// and the face keeps the agent's last recap (Diego, 2026-12-03).
 static const char *question_prompt(const char *id)
 {
+    const ht_need_t *row = ht_needs_of(&needs, id);
+    if (row && row->kind == HT_NEED_WAIT) return row->text[0] ? row->text : "Needs your answer";
     for (int i = 0; i < s.notice_count; i++)
         if (s.notice[i].question && !strcmp(id, s.notice[i].agent_id))
             return s.notice[i].summary[0] ? s.notice[i].summary : "Needs your answer";
-    const ht_need_t *row = ht_needs_of(&needs, id);
     if (row) return row->text[0] ? row->text : "Needs your answer";
     return NULL;
 }
@@ -2950,6 +2953,21 @@ static void open_question(void)
     if (!queue(a)) { s.q.loading=false; COPY(s.q.error,"Could not load. Open the alert again."); }
     view(QUESTION);
 }
+// Opens what the face of the active agent `id` asks: its newest row, as question_prompt reads it (#4841). A wait is
+// answered from its Needs you page, which goes back to the face, not to the screen that led here; a pane question, or
+// a notice question with no row, has its own screens.
+static void open_asked(const char *id)
+{
+    const ht_need_t *row = ht_needs_of(&needs, id);
+    if (!row || row->kind != HT_NEED_WAIT) {
+        open_question();
+        return;
+    }
+    view(HOME);
+    needs_enter(row->id, false, ms());
+    // It comes on the host's reply, not under the finger that asked: no touch for a moment (P2), as needs_return.
+    if (s.view == NEEDS) needs.by_itself = true;
+}
 // A tap on the page of that row opens its agent, the row named: the card stays, behind the bell (P1). A pane question of
 // an agent on the roster has its own screens (P19), and they read the agent on the face.
 static void needs_tap(const char *id)
@@ -4663,7 +4681,7 @@ void ui_focus_project(const char *id)
     // A requested remote open lands only after the host has supplied that agent.
     if (opened && s.view == INBOX) view(HOME);
     else if (requested && s.view == MESSAGE && !visit.pending) {
-        if (visit.available && !strcmp(visit.agent,id) && is_question(id)) open_question();
+        if (visit.available && !strcmp(visit.agent,id) && is_question(id)) open_asked(id);
         else view(AGENT);
     }
     if (visit.available && !visit.pending && strcmp(visit.agent, id)) ht_visit_close(&visit);
@@ -5636,7 +5654,7 @@ void ui_visit_state(const cJSON *p)
             int i = find(agent->valuestring);
             if (i >= 0) {
                 input_cancel(); s.active = i;
-                if (inspect && visit.available && is_question(agent->valuestring)) open_question();
+                if (inspect && visit.available && is_question(agent->valuestring)) open_asked(agent->valuestring);
                 else view(HOME);
             } else {
                 COPY(s.pending_focus, agent->valuestring);

@@ -18,6 +18,7 @@ def function(name):
 
 code = r'''
 #include "terminal.h"
+#include "needs.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -77,6 +78,10 @@ static void change(void) {}
 static void input_cancel(void) { s.pressed=-1; }
 static void view(view_t v) { input_cancel(); s.view=v; s.offset=0; }
 static void voice_close(void) { s.voice_open=s.voice_waiting=false; }
+// open_asked reads the agent's newest Needs you row. None is filed here, so a focus opens the question screen;
+// test_touch_ui runs a wait's row through the real needs_enter.
+static ht_needs_t needs;
+static void needs_enter(const char *id,bool by_itself,uint32_t at) { (void)id;(void)by_itself;(void)at;assert(!"no needs row"); }
 static void display_lock(void) {}
 static void display_unlock(void) {}
 static int wakes;
@@ -117,7 +122,7 @@ for name in ['focus_face_for','focus_chord','focus_put','focus_span','focus_take
 code += 'static void dispatch(action_t a);\n'
 for name in ['notice_sync_view','copy','control','text','center','heading','question_view','question_rows',
              'question_text','render_question','render_choices','render_answer_review',
-             'open_question','question_answer','question_move','send_answer',
+             'open_question','open_asked','question_answer','question_move','send_answer',
              'question_load','notice_question_read','ui_question_show','ui_question_state','ui_answer_receipt','ui_question_close','ui_focus_project','ui_voice_question']:
     code += function(name)
 actions = source.split('    case A_QUESTION_CHOICES:\n',1)[1].split('    case A_INBOX:',1)[0]
@@ -361,7 +366,7 @@ with tempfile.TemporaryDirectory(prefix='harness-question-ui-') as tmp:
     out=Path(tmp);(out/'question_ui.c').write_text(code)
     subprocess.run(['cc','-std=c11', '-D_POSIX_C_SOURCE=200809L','-Wall','-Wextra','-Werror','-O1','-g',
         '-fsanitize='+os.environ.get('SANITIZERS','undefined,bounds'),'-I',str(native),
-        str(out/'question_ui.c'),str(native/'terminal.c'),str(native/'fonts.c'),str(native/'focus_faces.c'),str(native/'lvgl_fonts.c'),'-o',str(out/'test')],check=True)
+        str(out/'question_ui.c'),str(native/'terminal.c'),str(native/'needs.c'),str(native/'fonts.c'),str(native/'focus_faces.c'),str(native/'lvgl_fonts.c'),'-o',str(out/'test')],check=True)
     args=[str(out/'test')]
     if os.environ.get('HABITAT_PREVIEW_DIR'):
         dest=Path(os.environ['HABITAT_PREVIEW_DIR']);dest.mkdir(parents=True,exist_ok=True);args.append(str(dest))

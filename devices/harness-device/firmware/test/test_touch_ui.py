@@ -296,7 +296,7 @@ code += function('settings_item') + function('settings_count') + function('hit_c
 code += function('find')
 code += 'static void notice_expire(uint32_t now);\n'
 code += 'static void dispatch(action_t a);\n'
-for name in ['copy', 'recap_preview', 'notice_paged', 'notice_page', 'notice_pages', 'notice_row', 'notice_turn', 'notice_unread', 'needs_bell', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'habitat_scene_receipt', 'habitat_scene_presented', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'needs_texts_ask', 'needs_texts_sync', 'view', 'needs_closed', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'face_id', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_face', 'needs_clarify', 'needs_clarified', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'focus_bell', 'render_updated', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
+for name in ['copy', 'recap_preview', 'notice_paged', 'notice_page', 'notice_pages', 'notice_row', 'notice_turn', 'notice_unread', 'needs_bell', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'habitat_scene_receipt', 'habitat_scene_presented', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'needs_texts_ask', 'needs_texts_sync', 'view', 'needs_closed', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'face_id', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_face', 'needs_clarify', 'needs_clarified', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'open_asked', 'focus_bell', 'render_updated', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
     code += function(name)
 code += function('render_settings') + function('ui_visit_state')
 code += function('ui_project_known') + function('ui_focus_project') + function('ui_apply_pending_focus')
@@ -1290,15 +1290,25 @@ static void needs_face_checks(const char *dir) {
         assert(!memcmp(was,is,sizeof is));
         portrait(dir,busy ? "needs-face-asks-busy" : "needs-face-asks");
     }
-    // The oldest of its waits and pane questions, the last as the frame comes (newest first); a pane question's own words
-    // come first, as its screens are its own.
+    // The newest of its waits and pane questions, the first as the frame comes (newest first), as the Pro's face (Diego,
+    // 2026-12-08, #4841); a pane question's own words come first, as its screens are its own.
     reset(); two[0]=need("0000000b","a","The second?",false); two[1]=need("0000000a","a","The first?",false);
     two[0].kind=HT_NEED_PANE; two[1].kind=HT_NEED_WAIT; two[0].act=two[1].act=0;
-    ui_needs_replace(two,2,2); assert(!strcmp(question_prompt("a"),"The first?"));
+    ui_needs_replace(two,2,2); assert(!strcmp(question_prompt("a"),"The second?"));
     ui_needs_replace(two,1,1); scene_take(); assert(is_question("a") && !strcmp(question_prompt("a"),"The second?"));
     assert(drawn_anywhere("The second?"));
     own.question=true; COPY(own.summary,"The pane's question?"); ui_notif_replace(&own,1);
     assert(!strcmp(question_prompt("a"),"The pane's question?"));
+    // A wait newer than that pane question is what the agent waits on now: its words, as the Pro's face shows the newest
+    // row; with the pane question the newer, the question's own words again.
+    ht_need_t pair[2]={need("0000000c","a","The newer wait?",false),two[0]}; pair[0].kind=HT_NEED_WAIT; pair[0].act=0;
+    ui_needs_replace(pair,2,2); scene_take(); assert(!strcmp(question_prompt("a"),"The newer wait?"));
+    assert(drawn_anywhere("The newer wait?") && !drawn_anywhere("The pane's question?"));
+    pair[1]=pair[0]; pair[0]=two[0]; ui_needs_replace(pair,2,2); scene_take();
+    assert(!strcmp(question_prompt("a"),"The pane's question?") && drawn_anywhere("The pane's question?"));
+    // A newer wait with no words still comes before the older pane question: the plain ask, not the question's words.
+    pair[0]=pair[1]; pair[1]=two[0]; COPY(pair[0].text," "); ui_needs_replace(pair,2,2); scene_take();
+    assert(!strcmp(question_prompt("a"),"Needs your answer") && !drawn_anywhere("The pane's question?"));
     ui_notif_replace(NULL,0); COPY(two[0].text," "); ui_needs_replace(two,1,1);
     assert(!strcmp(question_prompt("a"),"Needs your answer"));
     // An older card beside a wait: the wait's words; the card's nowhere on the face.
@@ -1322,6 +1332,45 @@ static void needs_face_checks(const char *dir) {
     assert(s.view==HOME && !desktop_opens && !starts && !question_sends && !notice_reads_sent);
     reset();
     puts("needs: the bell, the face, its words, the mood and the wake PASS");
+}
+// Agent "a" comes to the face by a visit's reply (how 0), or by the focus its "Waiting for that pane..." waited for.
+static void asked_arrives(int how) {
+    if(how==0) {
+        assert(ht_visit_open(&visit,"visit-newest","a",fake_ms,visit_emit,NULL));
+        char request[32]; snprintf(request,sizeof request,"visit-%lu",(unsigned long)visit.request);
+        cJSON fields[]={
+            {.string="requestId",.type=JSTRING,.valuestring=request},
+            {.string="visitId",.type=JSTRING,.valuestring=visit.id},
+            {.string="agentId",.type=JSTRING,.valuestring="a"},
+            {.string="ok",.type=JTRUE},{.string="active",.type=JTRUE}};
+        for(int i=0;i<4;i++)fields[i].next=&fields[i+1];
+        cJSON reply={.child=fields}; ui_visit_state(&reply);
+    } else {
+        visit.available=true; COPY(visit.agent,"a"); COPY(s.pending_focus,"a");
+        COPY(s.title,"On your desktop"); COPY(s.message,"Waiting for that pane..."); view(MESSAGE);
+        ui_focus_project("a");
+    }
+}
+// A visit of the agent, or the focus it waited for, opens what its face asks: the newest row's screen (#4841). A wait
+// newer than its pane question opens the wait's page, back to the face; a newer pane question, or a notice question with
+// no row, the question's own screens.
+static void needs_newest_open_checks(void) {
+    for(int newest=0;newest<3;newest++) for(int how=0;how<2;how++) {
+        reset(); s.active=1;
+        ht_need_t wait=need("0000000c","a","The newer wait?",false),pane=need("0000000b","a","The second?",false);
+        wait.kind=HT_NEED_WAIT; pane.kind=HT_NEED_PANE; wait.act=pane.act=0;
+        ht_need_t rows[2]={newest==0 ? wait : pane,newest==0 ? pane : wait};
+        cable_notif_t own={.agent_id="a",.name="Build",.summary="The pane's question?",.question=true};
+        ui_notif_replace(&own,1); ui_needs_replace(rows,newest==2 ? 0 : 2,newest==2 ? 0 : 2);
+        asked_arrives(how);
+        assert(s.active==0 && visit.available);
+        if(newest==0) {
+            assert(s.view==NEEDS && !strcmp(ht_needs_page(&needs)->id,"0000000c") && !asked_agent[0]);
+            assert(s.needs_from==HOME);   // not the visit's waiting words
+        } else assert(s.view==QUESTION && !strcmp(asked_agent,"a"));
+    }
+    reset();
+    puts("needs: a visit or a focus opens the newest row's screen, a wait's page or the question's PASS");
 }
 // Finger down the face, with the scroll refused: the pull that opens the bell's list by itself.
 static void pull(uint32_t t) {
@@ -3526,6 +3575,15 @@ static void needs_clarify_checks(const char *dir) {
     ui_needs_replace(&lost,1,1); scene_take(); needs_finger(false,300,386,11075); assert(!queued && !needs.sending[0]);
     needs_up("aB",false); needs_speaks=true; needs_finger(true,300,386,11000); needs_rows("B",11030); scene_take();
     needs_finger(false,300,386,11075); assert(!queued && needs_page_is("b"));
+    // A wait's page that a visit or a focus opens comes on the host's reply, not under the finger that asked (#4841): for
+    // 0.7 s it takes no touch either.
+    for(int how=0;how<2;how++) {
+        reset(); fake_ms=10000; s.active=1;
+        ht_need_t wait=needs_card(); COPY(wait.id,"0000000c"); COPY(wait.agent,"a"); wait.kind=HT_NEED_WAIT;
+        ui_needs_replace(&wait,1,1); asked_arrives(how); scene_take(); needs_speaks=true; queued=0;
+        needs_touch(10000+HT_NEEDS_DEAD_MS-1,300,386); assert(!queued && needs_page_is("0000000c"));
+        needs_touch(10000+HT_NEEDS_DEAD_MS,300,386); assert(queued==1 && clarifying("0000000c"));
+    }
 
     // The words reached: the list without the row comes first, then the result. The card's agent's face at once, whatever
     // other rows wait: they stay behind the bell (Diego, 2026-12-03). An agent off the roster has no face: the page of the
@@ -4606,6 +4664,7 @@ int main(int argc, char **argv) {
     bell_checks(argc>1 ? argv[1] : NULL);
     needs_none_checks();
     needs_face_checks(argc>1 ? argv[1] : NULL);
+    needs_newest_open_checks();
     needs_door_checks();
     needs_page_checks(argc>1 ? argv[1] : NULL);
     needs_timing();
