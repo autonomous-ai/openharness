@@ -3020,6 +3020,22 @@ describe('a delivery sent while the agent works', () => {
     t.controller.forget('s1')
   })
 
+  it('settles a person\'s message typed just before it, awaiting its turn, as taken', async () => {
+    vi.useFakeTimers()
+    const said: string[] = []
+    const t = setup('claude')
+    t.controller.submit('s1', 'from the person', undefined, outcome => said.push(outcome))
+    await vi.advanceTimersByTimeAsync(1)
+    // Typed before the person's turn is seen to start: the pane took the person's message, its composer empty again.
+    t.controller.submit('s1', 'from a builder', 'team:service:messages:A')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(t.inject.mock.calls.map(([, text]) => text)).toEqual(['from the person', 'from a builder'])
+    t.controller.onTurnStarted('s1', 'from the person')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(said).toEqual(['taken'])
+    t.controller.forget('s1')
+  })
+
   it('awaits its own turn when the running turn ends before it is typed', async () => {
     vi.useFakeTimers()
     let valid!: (ok: boolean) => void
