@@ -436,7 +436,8 @@ async function installIn(rule: NativeYamlHooks, cmd: string, home: string, optio
     const config = observed.content ?? ''
 
     // The token count bounds the work below; a clock would not. The parses run without a pause, so a deadline checked
-    // between them never cut one short: it only failed an install that had finished, on a loaded machine (#4889).
+    // between them never cut one short: it only failed a healthy install after the parse it meant to bound, on a
+    // loaded machine (#4889).
     let tokens = 0
     for (const _token of new Lexer().lex(config)) {
       if (++tokens > MAX_YAML_TOKENS) throw new HookPreparationHeld('the YAML configuration exceeds its structure limit')

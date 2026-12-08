@@ -62,8 +62,9 @@ describe('a large settings file', () => {
     expect(readFileSync(join(home, 'config.yaml'), 'utf8')).toContain(`--hermes-home ${home}`)
   })
 
-  // Its parses run without a pause, so a clock checked between them never cut one short: it only failed an install
-  // that had finished. A file of 12,000 keys took over 3 s on a near-idle Mac, and was held as unreadable (#4889).
+  // Its parses run without a pause, so a clock checked between them never cut one short: it only failed the install
+  // after the parse it meant to bound. A file of 12,000 keys took over 3 s on a near-idle Mac, and was held as
+  // unreadable (#4889).
   it('takes the hooks when reading it takes 4 s of the clock', async () => {
     const clock = testClock()
     const text = lines(6_000)
