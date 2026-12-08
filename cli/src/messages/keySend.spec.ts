@@ -5,12 +5,13 @@ import type { Directory, DirectoryTab, Member } from './directory.js'
 import { KeyRate, keysLogLine, type KeyPressRequest, type KeyPressResult, type KeysCode } from './keys.js'
 import { createKeySend, metricOf, type KeySendDeps, type Mate } from './keySend.js'
 import { MessageError } from './model.js'
-import { RefusedError } from './rpc.js'
+import { NotSentError, RefusedError } from './rpc.js'
 
 /* The leader's computer for `harness keys` (docs/plans/2026-12-08-leader-sends-keys-design.md): it checks a command
  * whole, names the teammate as `harness send` does, and hands it to the teammate's computer, here or over the relay. */
 
 const LIST = 'Enter, Esc, Up, Down, Left, Right, Tab, 0-9, C-c'
+const UNCONFIRMED_TEXT = 'phone\'s computer did not answer: read it with harness show before pressing again'
 const T0 = 1_000_000
 
 const lead: Member = { machineId: 'm1', agentId: 'lead' }
@@ -196,17 +197,21 @@ describe('createKeySend', () => {
       [() => Promise.reject(new RefusedError('KEY_NOT_TAKEN', 'pixel\'s terminal did not take Esc')), 'KEY_NOT_TAKEN', 'phone\'s terminal did not take the keys', 'not_taken'],
       [() => Promise.reject(new RefusedError('UNKNOWN_ACTION', 'Unknown Agent Messages request.')), 'TOO_OLD', 'phone\'s Harness is too old for keys', 'too_old'],
       [() => Promise.reject(new RefusedError('UNSUPPORTED', 'UNSUPPORTED')), 'TOO_OLD', 'phone\'s Harness is too old for keys', 'too_old'],
-      [() => Promise.reject(new MessageError('NO_PEER_LINK', 'That machine is not paired with this one.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
-      [() => Promise.reject(new MessageError('MACHINE_UNAVAILABLE', 'That machine is unavailable.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
-      [() => Promise.reject(new MessageError('NOT_PAIRED', 'That machine is unavailable.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
-      [() => Promise.reject(new MessageError('DAEMON_UNREACHABLE', 'Harness is not running.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
-      [() => Promise.reject(new MessageError('DISCONNECTED', 'The daemon connection closed.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
-      [() => Promise.reject(new RefusedError('MESSAGES_UNAVAILABLE', 'Agent Messages are unavailable right now.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
-      [() => Promise.reject(new Error('socket hang up')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
-      [() => Promise.reject(new MessageError('UNCONFIRMED', 'The daemon did not answer in time.')), 'UNCONFIRMED',
-        'phone\'s computer did not answer: read it with harness show before pressing again', 'unconfirmed'],
+      // Only a request that never left this computer proves no key was pressed.
+      [() => Promise.reject(new NotSentError('NO_PEER_LINK', 'That machine is not paired with this one.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
+      [() => Promise.reject(new NotSentError('MACHINE_UNAVAILABLE', 'That machine is unavailable.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
+      [() => Promise.reject(new NotSentError('NOT_PAIRED', 'That machine is unavailable.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
+      [() => Promise.reject(new NotSentError('DAEMON_UNREACHABLE', 'Harness is not running.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
+      [() => Promise.reject(new NotSentError('DISCONNECTED', 'The daemon connection closed.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
+      // The line closed after the request left, or the other computer failed on its own: the keys may be in.
+      [() => Promise.reject(new MessageError('DISCONNECTED', 'The daemon connection closed.')), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
+      [() => Promise.reject(new MessageError('DAEMON_UNREACHABLE', 'Harness is not running.')), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
+      [() => Promise.reject(new RefusedError('MESSAGES_UNAVAILABLE', 'Agent Messages are unavailable right now.')), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
+      [() => Promise.reject(new RefusedError('INTERNAL', 'INTERNAL')), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
+      [() => Promise.reject(new Error('socket hang up')), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
+      [() => Promise.reject(new MessageError('UNCONFIRMED', 'The daemon did not answer in time.')), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
       // An answer that is not `sent` says nothing of the keys: they may have gone in.
-      [() => Promise.resolve({ ok: true }), 'UNCONFIRMED', 'phone\'s computer did not answer: read it with harness show before pressing again', 'unconfirmed'],
+      [() => Promise.resolve({ ok: true }), 'UNCONFIRMED', UNCONFIRMED_TEXT, 'unconfirmed'],
     ]
     for (const [answer, code, text, reason] of cases) {
       const t = setup({ ask: vi.fn(answer) })

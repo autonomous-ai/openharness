@@ -8,7 +8,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { listenLocalSocket, localSocketPath, pipeProofOf } from '../lib/localSocket.js'
 import { NOT_RUNNING, SANDBOXED } from '../lib/unreachable.js'
 import { newPipePath, PIPE_PROOF_HEADER } from '../lib/windows/pipeAuth.js'
-import { createMessagesRpc, messagesRpc, RefusedError } from './rpc.js'
+import { createMessagesRpc, messagesRpc, NotSentError, RefusedError } from './rpc.js'
 
 type Behave = (ws: WebSocket, frame: { type: string; payload: Record<string, unknown> }) => void
 
@@ -106,6 +106,29 @@ describe('one Agent Messages request through the daemon', () => {
     await expect(messagesRpc(target({ signal: aborted.signal }), {})).rejects.toMatchObject({ code: 'CANCELLED' })
     await expect(messagesRpc({ port: 1, machineId: 'm', dataDir: join(dir, 'none') }, {}, 2_000)).rejects.toMatchObject({ code: 'DAEMON_UNREACHABLE' })
     await expect(messagesRpc({ port: 1, machineId: 'm' }, {}, 2_000)).rejects.toMatchObject({ code: 'DAEMON_UNREACHABLE' })
+  })
+
+  it('tells a request that never left this computer from one whose line failed after it went', async () => {
+    const unsent = (promise: Promise<unknown>) => promise.then(() => null, (error: unknown) => [(error as { code?: string }).code, error instanceof NotSentError])
+    // The machine could not be asked: nothing it would have done was done.
+    behave = (ws) => ws.send(JSON.stringify({ type: 'machine_select_error', payload: { error: 'NOT_PAIRED' } }))
+    expect(await unsent(messagesRpc(target(), {}))).toEqual(['NOT_PAIRED', true])
+    behave = (ws) => ws.close(4404)
+    expect(await unsent(messagesRpc(target(), {}))).toEqual(['NO_PEER_LINK', true])
+    behave = (ws) => ws.close(1000)
+    expect(await unsent(messagesRpc(target(), {}))).toEqual(['DISCONNECTED', true])
+    behave = () => {}
+    expect(await unsent(messagesRpc(target(), {}, 50))).toEqual(['UNCONFIRMED', true])
+    expect(await unsent(messagesRpc({ port: 1, machineId: 'm', dataDir: join(dir, 'none') }, {}, 2_000))).toEqual(['DAEMON_UNREACHABLE', true])
+    // The request went: what it asked may be done.
+    const sent = (after: (ws: WebSocket) => void): Behave => (ws, frame) => {
+      if (frame.type === 'machine_select') ws.send(JSON.stringify({ type: 'connected', payload: {} }))
+      else after(ws)
+    }
+    behave = sent((ws) => ws.close(1000))
+    expect(await unsent(messagesRpc(target(), {}))).toEqual(['DISCONNECTED', false])
+    behave = sent(() => {})
+    expect(await unsent(messagesRpc(target(), {}, 200))).toEqual(['UNCONFIRMED', false])
   })
 
   // Root opens a socket whatever its mode, so the refusal cannot be made there.
