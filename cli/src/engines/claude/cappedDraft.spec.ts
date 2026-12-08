@@ -190,6 +190,11 @@ describe('a capped Claude Code 2.1.339 prompt box after `/rename`', () => {
 
   it('a dialog under the renamed capped rule still holds the Enter', () => {
     for (const capture of renamed) {
+      // Its rows right under the rule, indented one column or at the edge, are not a draft's.
+      for (const row of [' Do you want to proceed?', 'Do you want to proceed?']) {
+        expect(composerState(lastDraftRow(capture, row))).toBe('absent')
+        expect(screen.inspect(lastDraftRow(capture, row)).messageHold).not.toBeNull()
+      }
       const ruled = withFooter(capture, `${RULE}\n Do you want to proceed?\n ❯ 1. Yes\n   2. No`)
       expect(composerState(ruled)).toBe('absent')
       expect(screen.inspect(ruled).messageHold).not.toBeNull()
