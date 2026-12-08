@@ -231,12 +231,15 @@ const CLAUDE_FOOTER = /^\s+(?:\? for sh|[⏵⏸]+\s|paste again|.*\(shift\+tab t
  */
 export function claudeWindowsComposer(lines: string[]): number {
   if (process.platform !== 'win32') return -1
-  const visible = lines.map(stripAnsi)
-  const bottom = visible.findLastIndex((line) => COMPOSER_RULE.test(line))
-  const below = visible.slice(bottom + 1)
-  if (bottom < 2 || below.some((line) => line.trim() && !/^\s/.test(line)) || !below.some((line) => CLAUDE_FOOTER.test(line))) return -1
-  const top = visible.slice(0, bottom).findLastIndex((line) => COMPOSER_RULE.test(line))
-  return top >= 0 && top + 1 < bottom && /^>(?:[\u00a0 ]|$)/.test(visible[top + 1]) ? top + 1 : -1
+  // Rows are cleaned from the bottom up, only as far as the box: every screen read calls this several times, the dialog
+  // readers' among them (#4820), and cleaning every row of each made a reading slower.
+  const ruled = (line: string) => COMPOSER_RULE.test(stripAnsi(line))
+  const bottom = lines.findLastIndex(ruled)
+  if (bottom < 2) return -1
+  const below = lines.slice(bottom + 1).map(stripAnsi)
+  if (below.some((line) => line.trim() && !/^\s/.test(line)) || !below.some((line) => CLAUDE_FOOTER.test(line))) return -1
+  const top = lines.findLastIndex((line, index) => index < bottom && ruled(line))
+  return top >= 0 && top + 1 < bottom && /^>(?:[\u00a0 ]|$)/.test(stripAnsi(lines[top + 1])) ? top + 1 : -1
 }
 
 /** Claude Code's prompt box's top rule over a draft it caps (`─── ↑ 12 more ───`, 2.1.339, #4815), read untrimmed: only
@@ -300,21 +303,16 @@ function currentPaneUi(rawLines: string[], promptIndex: number): string {
 
 export function paneModal(engine: AgentEngine, capture: string, readTakeover: Takeover = () => null): PaneTakeover | 'permission' | 'menu' | null {
   const rawLines = capture.split('\n')
-  const prompt = latestPromptLine(rawLines, promptMarker(engine))
-  const currentUi = currentPaneUi(rawLines, engine === 'claude' ? claudeDialogStart(rawLines, prompt) : prompt)
+  // Claude Code's from its prompt box's bottom rule; with no box, a dialog is drawn in its place, read from the latest
+  // prompt line, the person's last message.
+  const box = engine === 'claude' ? claudeBoxBottom(rawLines) : -1
+  const currentUi = currentPaneUi(rawLines, box >= 0 ? box : latestPromptLine(rawLines, promptMarker(engine)))
   const takeover = readTakeover(capture, currentUi)
   if (takeover) return takeover
   // Below the prompt line: that line is the composer, or the echo of the last message, and either can
-  // hold anything a person typed. Claude Code's starts at its box's bottom rule, which holds nothing typed.
+  // hold anything a person typed. Claude Code's box's bottom rule holds nothing typed.
   if (PERMISSION_UI.test(currentUi.slice(currentUi.indexOf('\n') + 1))) return 'permission'
   return DIALOG_UI.test(currentUi.replace(/Starting MCP servers?/gi, '')) ? 'menu' : null
-}
-
-/** The line Claude Code's dialogs are read from: its prompt box's bottom rule. With no box, a dialog is drawn in its place:
- *  read from [prompt], the person's last message, or the capped rule. */
-function claudeDialogStart(rawLines: string[], prompt: number): number {
-  const bottom = claudeBoxBottom(rawLines)
-  return bottom >= 0 ? bottom : Math.max(prompt, claudeCappedRule(rawLines))
 }
 
 /**
