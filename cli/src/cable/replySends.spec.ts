@@ -542,7 +542,7 @@ describe('a Clarify on a card', () => {
     })
 
     it.each<[string, string, string]>([
-      ['a proceeding', 'a', PROCEEDING], ['a Codex', 'b', ASK], ['a Harness pane\'s', 'h', ASK], ['a sessionless', 'n', ASK],
+      ['a proceeding', 'a', PROCEEDING], ['a Codex', 'b', ASK], ['a sessionless', 'n', ASK],
     ])('%s card has none: nothing is sent, and the card stays', async (_, agentId, line) => {
       const { sends, ring, steps, sent, ends, cards } = rig(ON)
       const id = ring(agentId, line)
@@ -550,6 +550,22 @@ describe('a Clarify on a card', () => {
       expect(steps).toEqual(['used', 'claim', 'release'])
       expect([sent, ends]).toEqual([[], []])
       expect(cards(agentId)).toEqual([id])
+    })
+
+    // A Harness pane's words now go by the core's delivery, which tells whether they reached it (#4829): its card's Clarify
+    // and Voice go on to the route as an outside one's do.
+    it('a Harness pane\'s card has both: its Clarify and its Voice go to the route, and each takes its card', async () => {
+      const { sends, ring, pin, sent, ends, cards, routed } = rig(ON)
+      routed(() => ({ ok: true }))
+      const first = ring('h')
+      expect(await sends.clarify(first)).toStrictEqual({ ok: true, agentId: 'h' })
+      const second = ring('h', ASK_2)
+      expect(await sends.voice(pin(second, 'h'), 'Yes')).toStrictEqual({ ok: true })
+      expect(sent.map(([agentId, , what]) => [agentId, what])).toEqual([['h', 'clarify'], ['h', 'card']])
+      expect(sent[0][1]).toContain(CLARIFY)
+      expect(sent[1][1]).toContain('Yes')
+      expect(ends).toEqual([['h', first, 'clarified'], ['h', second, 'replied']])
+      expect(cards('h')).toEqual([])
     })
 
     it('a card that went, or never was, has none', async () => {

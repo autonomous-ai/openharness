@@ -1979,16 +1979,13 @@ describe('a card is pinned and claimed for a reply', () => {
     expect(rig.notices.pin(cid(1), agentId)).toEqual(GONE)
   })
 
-  // P6: its send answers ok whatever came of the words, so a card pinned there would go on a guess. The dial draws it no
-  // button, and one that presses all the same is refused here.
-  it.each([['waiting', W(1)], ['plain', VPN]])('no pin of a Harness pane\'s %s card, an outside one\'s as before', (_, line) => {
+  // A Harness pane's words now go by the core's delivery, which tells whether they reached it (#4829), so its card is
+  // pinned as an outside one is.
+  it.each([['waiting', W(1)], ['plain', VPN]])('pins a Harness pane\'s %s card that names its session, as an outside one', (_, line) => {
     const rig = rigged({ hosts: { h: 'harness' }, keys: { ...KEYS, h: ['claude:H1', '%1'] } })
     say(rig, line, 'h')
-    say(rig, line)
-    expect(rig.notices.card(cid(1))!.session).toBe('claude:H1')
-    expect(rig.notices.pin(cid(1), 'h')).toEqual(GONE)
-    expect(rig.notices.pin(cid(2), 'a')).toStrictEqual(
-      { ok: true, pin: { id: cid(2), agentId: 'a', engine: 'claude', session: 'claude:S1', line, at: NOW + MIN } })
+    expect(rig.notices.pin(cid(1), 'h')).toStrictEqual(
+      { ok: true, pin: { id: cid(1), agentId: 'h', engine: 'claude', session: 'claude:H1', line, at: NOW } })
   })
 
   it('no pin of a restored card until its agent is listed, then under that agent\'s id', () => {
