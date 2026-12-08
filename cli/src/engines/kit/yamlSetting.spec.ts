@@ -8,7 +8,7 @@ import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { Alias, isMap, parseDocument } from 'yaml'
+import { Alias, isMap, Lexer, parseDocument } from 'yaml'
 import { readYamlSetting } from './yamlSetting.js'
 
 vi.mock('node:fs/promises', async original => {
@@ -98,6 +98,17 @@ it('reads nothing from a file past the YAML token limit, and does not parse it',
   vi.mocked(parseDocument).mockClear()
   expect(await read(text)).toBeNull()
   expect(parseDocument).not.toHaveBeenCalled()
+})
+
+// The hooks' own reads drop a leading byte order mark before counting: read with it, a TUI home at the limit read as
+// not set, and its hooks, which their removal found within the limit, came out (#4896).
+it('counts a file\'s tokens without its byte order mark, as the hooks\' own reads do', async () => {
+  const limit = 256 * 1024
+  const tokens = (text: string) => { let count = 0; for (const _token of new Lexer().lex(text)) count++; return count }
+  let text = `display:\n  interface: tui\nbig: [${Array(Math.floor((limit - 32) / 4)).fill('1').join(', ')}]\n`
+  while (tokens(text) < limit) text += '\n'
+  expect(tokens(text)).toBe(limit)
+  expect(await read(`\ufeff${text}`)).toBe('tui')
 })
 
 it('reads nothing from a file that grew past its limit while it was read', async () => {
