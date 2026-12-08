@@ -1225,9 +1225,12 @@ class _RenderStickyTile extends RenderProxyBox {
   set scroll(ScrollController? value) {
     if (identical(value, _scroll)) return;
     if (attached) _scroll?.removeListener(markNeedsPaint);
-    if ((value != null) != isRepaintBoundary) markNeedsCompositingBitsUpdate();
+    final wasBoundary = isRepaintBoundary;
     _scroll = value;
     if (attached) _scroll?.addListener(markNeedsPaint);
+    // Marked after the change, as the framework expects: a tile that stops
+    // being a layer then updates its parent's compositing too.
+    if (isRepaintBoundary != wasBoundary) markNeedsCompositingBitsUpdate();
     markNeedsLayout();
   }
 
