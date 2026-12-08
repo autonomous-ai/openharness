@@ -47,7 +47,7 @@ import { cursorDataDir } from '../engines/cursor/contract.js'
 import { routeVoiceTask } from '../lib/voiceRouter.js'
 import { DIAL_FILE_METRICS, DIAL_USAGE_FILE } from '../lib/dialUsageContract.js'
 import { NOTICE_AGENT_MS } from '../lib/dialNotice.js'
-import { DEVICES_FALLBACKS, DEVICES_REQUESTS, emptyPorts, ServiceUnavailableError, type CoreApi, type CorePorts, type DevicesPort } from '../core/api.js'
+import { DEVICES_FALLBACKS, DEVICES_REQUESTS, emptyPorts, ServiceUnavailableError, type AgentView, type CoreApi, type CorePorts, type DevicesPort } from '../core/api.js'
 import { createDeviceHookCalls } from '../core/deviceHookCalls.js'
 import type { ObservedAsked, ObservedHookEvent } from '../core/observedHook.js'
 import { createServiceHost } from '../core/serviceHost.js'
@@ -9704,8 +9704,16 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     host().dialShows(DIAL, { name: 'api', app: 'Orca' }, ID)
     port.observed(hook('turn-start'))
   }
-  /** A core with one Harness agent, h1, whose engine session the core bound as `s-h1`. */
-  const bound = () => fakeCore({ dataDir, agents: { advertised: vi.fn(() => [{ agentId: 'h1', registeredAt: 1, engine: 'claude', sessionId: 's-h1' }] as RegisteredSession[]) } })
+  /** A core that lists [view], each of its agents in a pane, its engine running unless [shown] says otherwise. */
+  const paned = (view: () => RegisteredSession[], shown: () => Partial<AgentView> = () => ({})) => fakeCore({ dataDir, agents: {
+    advertised: vi.fn(view),
+    byAgent: vi.fn((agentId: string) => {
+      const session = view().find((one) => one.agentId === agentId)
+      return session && { agentId, engine: session.engine, active: true, runtimes: [{ backend: 'tmux', paneId: '%1' }], ...shown() } as AgentView
+    }),
+  } })
+  /** A core with one Harness agent, h1, in a pane, whose engine session the core bound as `s-h1`. */
+  const bound = () => paned(() => [{ agentId: 'h1', registeredAt: 1, engine: 'claude', sessionId: 's-h1' }] as RegisteredSession[])
   /** The devices with their listener, and no fleet: the router has no agent of these. */
   const devices = (over: Parameters<typeof start>[0] = {}) => {
     const listener = fakeListener()
@@ -11647,12 +11655,93 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       ])
     })
 
-    it('an agent nothing names any more keeps its row, with no engine', () => {
-      let view = bound().agents.advertised()
-      const { listener } = withNeeds({ core: fakeCore({ dataDir, agents: { advertised: vi.fn(() => view) } }) })
+    // Its words go by the core's delivery, which tells whether they reached it (#4829). Clarify stays Claude Code's.
+    it('a Harness agent\'s card in its pane is a row with Voice and Clarify, and no once; a Codex one\'s with Voice', () => {
+      const view = [...bound().agents.advertised(), { agentId: 'h2', registeredAt: 1, engine: 'codex', sessionId: 't-h2' } as RegisteredSession]
+      const { listener } = withNeeds({ core: paned(() => view) })
       ring(listener, LINE, 's-h1')
-      view = []
-      expect(rows().map(({ agentId, engine, where }) => [agentId, engine, where])).toEqual([['h1', '', 'Harness']])
+      ring(listener, LINE, 't-h2', 'codex')
+      expect(Object.fromEntries(rows().map(({ agentId, act, where }) => [agentId, [act, where]])))
+        .toEqual({ h1: ['vc', 'Harness'], h2: ['v', 'Harness'] })
+      expect(rows().filter((row) => 'once' in row)).toEqual([])
+    })
+
+    // A session that is gone takes no words: its card waits, off the rows, until it is listed again (#4829).
+    it.each<[string, (state: { active: boolean; view: RegisteredSession[] }) => void]>([
+      ['its engine stopped', (state) => { state.active = false }],
+      ['no list holds it', (state) => { state.view = [] }],
+    ])('a Harness agent\'s card has no row once %s, and is back as it was, with no ring, as it runs again', async (_, gone) => {
+      const listed = bound().agents.advertised()
+      const state = { active: true, view: listed }
+      const { port, listener } = devices({ core: paned(() => state.view, () => ({ active: state.active })) })
+      port.swarms(null)
+      await plugged([NEEDS], async ([dial]) => {
+        const id = ring(listener, ASK, 's-h1')
+        await vi.advanceTimersByTimeAsync(0)
+        const [row] = rows()
+        expect(row).toEqual(expect.objectContaining({ id, agentId: 'h1', act: 'vc', where: 'Harness' }))
+        expect(rang(dial)).toEqual([`${id} take`])
+        gone(state)
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect([rows(), items(framed(dial, 'needs').at(-1))]).toEqual([[], []])
+        expect(calls('questionClose')).toEqual([])
+        state.active = true
+        state.view = listed
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(rows()).toEqual([row])
+        expect(items(framed(dial, 'needs').at(-1))).toEqual([expect.objectContaining({ id })])
+        expect(rang(dial)).toEqual([`${id} take`])
+      })
+    })
+
+    // Not closed: no ring, no close, and the other dials keep what they show of it (#4829).
+    it.each<[string, (port: DevicesPort) => Promise<void>, boolean]>([
+      ['whose session ended', async (port) => { port.observed(hook('session-end')) }, true],
+      ['that no list holds', async (port) => {
+        port.observed(hook('session-end'))
+        await vi.advanceTimersByTimeAsync(11_000)
+      }, false],
+    ])('an outside agent\'s card %s has no row and stays a card, and is back with no ring as it is listed again', async (_, gone, quiet) => {
+      const { port, listener } = devices()
+      port.observed(hook('session-start'))
+      const left = () => (listener.noticeList({ engine: 'claude', sessionId: 'sess-1' }) as { cards: Array<{ line: string }> }).cards.map(({ line }) => line)
+      await plugged([ROUND, NEEDS], async ([round, needs]) => {
+        const id = ring(listener, ASK)
+        await vi.advanceTimersByTimeAsync(0)
+        const [row] = rows()
+        expect(row).toEqual(expect.objectContaining({ id, agentId: ID }))
+        expect(rang(needs)).toEqual([`${id} take`])
+        const drawn = framed(round, 'notif.replace').length
+        await gone(port)
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect([rows(), items(framed(needs, 'needs').at(-1))]).toEqual([[], []])
+        expect(left()).toEqual([ASK])
+        if (quiet) {
+          expect([calls('questionClose'), framed(round, 'question.close')]).toEqual([[], []])
+          for (const frame of framed(round, 'notif.replace').slice(drawn)) {
+            expect(items(frame)).toContainEqual(expect.objectContaining({ agentId: ID }))
+          }
+        }
+        port.observed(hook('session-start'))
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(rows()).toEqual([quiet ? row : expect.objectContaining({ id, agentId: ID })])
+        expect(rang(needs)).toEqual([`${id} take`])
+      })
+    })
+
+    // It was never on a list: nothing would ever bring it back (P5).
+    it('a card no list ever held keeps its row, with no button', () => {
+      const { listener } = withNeeds()
+      const id = ring(listener, LINE, 'sess-9')
+      expect(rows()).toEqual([expect.objectContaining({ id, act: '', where: 'the app' })])
+    })
+
+    // Until then the core's agents are a stand-in, and every Harness agent would seem gone.
+    it.each<[string, boolean, number]>([['keeps its row before', false, 1], ['has none after', true, 0]])('a Harness agent\'s card no pane shows %s the core\'s first view', (_, read, count) => {
+      const core = fakeCore({ dataDir, agents: { advertised: vi.fn(() => bound().agents.advertised()) } })
+      const { listener } = withNeeds({ core, agentsRead: () => read })
+      const id = ring(listener, LINE, 's-h1')
+      expect(rows()).toEqual([expect.objectContaining({ id, agentId: 'h1', act: '', where: 'Harness' })].slice(0, count))
     })
 
     // On Linux no bundle names the Claude app: its agent's host is a terminal, and the process scan tells the app.
@@ -11993,7 +12082,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       const id = ring(first.listener, ASK, 's-h1')
       await first.port.stop()
       let view: RegisteredSession[] = []
-      const core = fakeCore({ dataDir, agents: { advertised: vi.fn(() => view) } })
+      const core = paned(() => view)
       const { port } = withNeeds({ core, refresh: async () => { view = bound().agents.advertised() } })
       port.swarms(null)
       await vi.advanceTimersByTimeAsync(0)
@@ -12141,7 +12230,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
         const proceeding = ring(listener, PROCEEDING)
         void polls(port)
-        const all = { [waiting]: 'vc', [queues]: 'v', [own]: '', [unheard]: '', [unqueued]: '', [unlisted]: '', [folder]: '', [proceeding]: '' }
+        // A Harness pane's takes them by the core's delivery (#4829).
+        const all = { [waiting]: 'vc', [queues]: 'v', [own]: 'vc', [unheard]: '', [unqueued]: '', [unlisted]: '', [folder]: '', [proceeding]: '' }
         expect(acts()).toEqual(all)
         port.swarms(TAB)
         // Asked at most once a second an agent.
@@ -12179,8 +12269,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           // sess-1's mod asks again after each hold: its turn can be told only while it does.
           void polls(port)
           for (const [sessionId, engine] of [['sess-1', 'claude'], [THREAD, 'codex'], ['s-h1', 'claude']]) ring(listener, line, sessionId, engine)
-          expect(new Set(rows().map(({ act }) => act))).toEqual(new Set(['', 'v', 'vc']))
-          expect(clarifies()).toEqual(new Set([ID]))
+          expect(new Set(rows().map(({ act }) => act).filter((act) => act !== ''))).toEqual(new Set(['v', 'vc']))
+          expect(clarifies()).toEqual(new Set([ID, 'h1']))
           await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
         }
         void polls(port)
@@ -12188,16 +12278,18 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         port.card(question())
         expect(new Set(rows().map(({ kind }) => kind))).toEqual(new Set(['card', 'wait', 'pane']))
         expect(new Set(rows().map(({ act }) => act))).toEqual(new Set(['', 'v', 'vc']))
+        // h1's cards wait behind its pane's question.
         expect(clarifies()).toEqual(new Set([ID]))
       })
 
-      it('is there while the agent works, and gone once its session ended', async () => {
+      // A session that is gone takes no words: its card waits off the rows (#4829).
+      it('is there while the agent works, and its row gone once its session ended', async () => {
         const { port, cards: [id] } = await rung([ASK])
         port.observed(hook('turn-start'))
         expect(acts()).toEqual({ [id]: 'vc' })
         port.observed(hook('session-end'))
         await vi.advanceTimersByTimeAsync(1_000)
-        expect(acts()).toEqual({ [id]: '' })
+        expect(acts()).toEqual({})
       })
 
       it('is a button on the dial, whose recording reaches the agent with the card quoted, the row gone before the dial is told', async () => {
@@ -13148,9 +13240,16 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         await rings(all, dials, THIRD)
         expect(asks(all)).toBe('notice')
       }
-      /** Nothing of sess-1 is held back from here, in this turn and in the next. */
-      const loud = async (all: Rig, dials: Dial[]) => {
-        await rings(all, dials)
+      /** Nothing of sess-1 is held back from here, in this turn and in the next. [gone]: its session ended, so its notice rings
+       *  on the dials of before and has no Needs you row until a hook of it is heard again (#4829). */
+      const loud = async (all: Rig, dials: Dial[], gone?: true) => {
+        if (gone) {
+          forget(dials)
+          expect(say(all, SECOND)).toEqual(SHOWN)
+          await advance(2_000)
+          for (const dial of dials.slice(0, 2)) expect(framed(dial, 'question')).toEqual([expect.objectContaining({ agentId: ID })])
+          expect(rang(dials[2])).toEqual([])
+        } else await rings(all, dials)
         expect(asks(all)).toBe('notice')
         await nextLoud(all, dials)
       }
@@ -13175,8 +13274,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(say(all, SECOND, { engine: 'claude', sessionId })).toEqual(HELD)
       }
 
-      /** One way out of Clarify's turn: what leads there, and it. `held` false: a notice rings before it too. */
-      interface End { why: string; reported?: true; twice?: true; given?: (all: Rig) => unknown; held?: false; ends: (all: Rig) => unknown }
+      /** One way out of Clarify's turn: what leads there, and it. `held` false: a notice rings before it too. `gone`: it leaves
+       *  the session ended, so what rings next has no Needs you row (#4829). */
+      interface End { why: string; reported?: true; twice?: true; given?: (all: Rig) => unknown; held?: false; gone?: true; ends: (all: Rig) => unknown }
       const opens = (event: Parameters<DevicesPort['observed']>[0]) => ({ port }: Rig) => { port.observed(event) }
       const ENDS: End[] = [
         // From it on: a turn another plugin's Stop hook goes on with is work, and its end is told only later.
@@ -13255,7 +13355,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         { why: 'a permission answered, its Notification after it', given: (all) => { opens(asked())(all); opens(hook('needs-input'))(all) }, held: false, ends: answered },
         { why: 'a prompt its Notification alone told of, answered', given: opens(hook('needs-input')), held: false, ends: answered },
         { why: 'a stop heard while it waits on a permission', given: opens(asked()), held: false, ends },
-        { why: 'its session\'s end', ends: opens(hook('session-end')) },
+        { why: 'its session\'s end', gone: true, ends: opens(hook('session-end')) },
         { why: 'its session\'s end and its resume', ends: (all) => { opens(hook('session-end'))(all); opens(hook('session-start'))(all) } },
         { why: 'its leaving the list, and back', ends: async (all) => {
           readers.ended.add(4242)
@@ -13599,13 +13699,13 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
 
       describe('on', () => {
         describe('a real one rings at once after', () => {
-          it.each(ENDS.map((end) => [end.why, end] as const))('%s', async (_, { reported, twice, given, held, ends: over }) => {
+          it.each(ENDS.map((end) => [end.why, end] as const))('%s', async (_, { reported, twice, given, held, gone, ends: over }) => {
             await onThree(async (all, dials) => {
               await clarified(all, { reported, twice })
               await given?.(all)
               if (held !== false) expect(say(all, SECOND)).toEqual(HELD)
               await over(all)
-              await loud(all, dials)
+              await loud(all, dials, gone)
             })
           })
 
@@ -13856,7 +13956,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
               expect(say(all, SECOND)).toEqual(HELD)
               view.push({ agentId: 'h2', registeredAt: 1, engine: 'claude', sessionId: 'sess-1' } as RegisteredSession)
               await run(all, dials)
-            }, { over: { core: fakeCore({ dataDir, agents: { advertised: vi.fn(() => view) } }) } })
+            }, { over: { core: paned(() => view) } })
           }
           it('the same session\'s, under a Harness pane', async () => {
             await inPane(async (all, dials) => {
@@ -14504,7 +14604,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         // No end that another Clarify makes, as none is sent.
         const alone = ENDS.filter(({ twice, why }) => !twice && why !== 'the 21st agent\'s' && !why.startsWith('a Clarify'))
         it.each(alone.map((end) => [end.why, end] as const))(
-          'a notice rings in that turn, and after %s', async (_, { reported, given, held, ends: over }) => {
+          'a notice rings in that turn, and after %s', async (_, { reported, given, held, gone, ends: over }) => {
             await onThree(async (all, dials) => {
               await pressed(all, reported)
               await given?.(all)
@@ -14516,7 +14616,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
                 recorded('busy')
               }
               await over(all)
-              await loud(all, dials)
+              await loud(all, dials, gone)
               nothingOfIt()
             })
           })
