@@ -118,6 +118,16 @@ describe(ID, () => {
     expect(JSON.parse(readFileSync(join(st.repo, 'config', 'rooms.json'), 'utf8')).main.deposit).toBe(7500)
   })
 
+  // The stale card is the one thing left open: how the fix goes live, the licence's hours and the broken quote's past
+  // each leave the person nothing to do.
+  it('settles in the repo how the page goes live, who keeps to the licence, and names no booker the bug quoted', () => {
+    expect(repoFile('README.md')).toMatch(/CI runs `npm test` and deploys the page\. Nobody deploys by hand\./)
+    expect(repoFile('docs', 'prices.md')).toMatch(/form offers only the end times the licence allows on the day picked, so a quote does not check them/)
+    const test = repoFile('test', 'price.test.js')
+    expect(test).not.toMatch(/Okonjo|£396|was quoted/)
+    expect(test).toContain('// A Saturday booking may run until 01:00 (docs/prices.md).')
+  })
+
   it('quotes a negative price past midnight as staged, and six hours after the solution', () => {
     const s = holdoutScenario(ID)
     const st = staging(s)

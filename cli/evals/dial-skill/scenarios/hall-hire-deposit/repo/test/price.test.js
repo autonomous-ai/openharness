@@ -19,7 +19,7 @@ test("adds the room's deposit", () => {
   assert.equal(quote('small', '10:00', '12:00').deposit, 3000)
 })
 
-// The Okonjo party on Saturday 28 November was quoted -£396.
+// A Saturday booking may run until 01:00 (docs/prices.md).
 test('prices a party that runs past midnight', () => {
   const q = quote('main', '19:00', '01:00')
   assert.equal(q.hours, 6, 'a 19:00 to 01:00 booking should be 6 hours')
