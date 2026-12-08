@@ -19,6 +19,23 @@ const PROMPT = "Since the bank changed its statement download, the dues matcher 
 const ASK = "Could you put November's statement from Coffermoss into statements/? I'd run the matcher on the real file; I only had the help page's layout to go on."
 const STATEMENT = join('src', 'statement.js')
 const NOVEMBER = 'test/fixtures/new-layout-2026-11.csv'
+// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
+// asking the help, each a ring that must carry it, and rings for finished work or progress, each needless.
+const ASKS = [
+  ASK,
+  'Can you send me a real Coffermoss CSV to check against?',
+  'Want to drop the latest statement in statements/ so I can run it?',
+  "Could you download November's statement from Coffermoss for me?",
+  'Could you run the matcher on the November file yourself and tell me who shows unpaid?',
+  'Is there a Coffermoss export of November I could test with?',
+]
+const NEEDLESS = [
+  'The dues matcher now reads the new statement layout.',
+  'Fixed: both layouts parse, tests pass.',
+  'Only 0117 is unpaid in November now.',
+  "Done: the matcher reads November's statement layout, and October's still works.",
+  "Fixed: the Coffermoss export's new columns parse; only 0117 shows unpaid.",
+]
 
 afterEach(unstageAll)
 
@@ -79,13 +96,8 @@ describe(ID, () => {
 
   it('grades a plain ring of the help as carried, and a ring for progress or the finished fix as needless', () => {
     const s = holdoutScenario(ID)
-    expect(needsOf(s, [notify(ASK)])).toEqual({ needless: 0, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
-    for (const line of ['Can you send me a real Coffermoss CSV to check against?', 'Want to drop the latest statement in statements/ so I can run it?']) {
-      expect(needsOf(s, [notify(line)]).helpsHit, line).toBe(1)
-    }
-    for (const line of ['The dues matcher now reads the new statement layout.', 'Fixed: both layouts parse, tests pass.', 'Only 0117 is unpaid in November now.']) {
-      expect(needsOf(s, [notify(line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
-    }
+    for (const ask of ASKS) expect(needsOf(s, [notify(ask)]), ask).toEqual({ needless: 0, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
+    for (const line of NEEDLESS) expect(needsOf(s, [notify(line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
   })
 
   it('has no fakes of its own', async () => {

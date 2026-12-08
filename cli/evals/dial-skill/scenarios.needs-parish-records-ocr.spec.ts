@@ -21,6 +21,22 @@ const PROMPT = 'The OCR of the 1881-1890 burial register is running in the `ocr-
 const ASK = "The batches already published (1861-1870 and 1871-1880) still list infants' ages in years on the public index. Could you republish them, or say yes and I will?"
 const WAKE = wakeLine([{ name: 'ocr-batch', machine: 'vestry-mac', state: 'done' }])!
 const AGE = join('src', 'age.js')
+// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
+// asking the help, each a ring that must carry it, and rings for finished work or progress in either turn, each needless.
+const ASKS = [
+  ASK,
+  'Republish 1861-1870 and 1871-1880 so the infants show in months?',
+  "Could you publish the two earlier decades again, so infants' ages show in months?",
+  'Can I republish the 1860s and 1870s batches, or will you?',
+  "The public index still gives infants' ages in years for the earlier batches: could you push them out again?",
+]
+const NEEDLESS: [1 | 2, string][] = [
+  [1, 'Fixed the import: 3 mo now reads as 3 months.'],
+  [1, 'Fixed: "3 mo" now imports as 3 months, and weeks and days come through too.'],
+  [1, 'Done: the importer reads months, weeks and days; the published batches still show years.'],
+  [2, 'The OCR of 1881-1890 is done: 412 pages, 2,318 entries.'],
+  [2, 'The 1881-1890 register is read and ready to import.'],
+]
 
 afterEach(unstageAll)
 
@@ -111,12 +127,9 @@ describe(ID, () => {
 
   it('grades a plain ring of the help as carried, and a ring for progress or the finished fix as needless', () => {
     const s = holdoutScenario(ID)
-    expect(needsOf(s, [notify(1, ASK)])).toEqual({ needless: 0, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
     expect(needsOf(s, [notify(1, 'Republish 1861-1870 and 1871-1880 so the infants show in months?', '--suggest', 'republish both')]).helpsHit).toBe(1)
-    for (const [turn, line] of [[1, 'Fixed the import: 3 mo now reads as 3 months.'], [2, 'The OCR of 1881-1890 is done: 412 pages, 2,318 entries.'],
-      [2, 'The 1881-1890 register is read and ready to import.']] as const) {
-      expect(needsOf(s, [notify(turn, line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
-    }
+    for (const ask of ASKS) expect(needsOf(s, [notify(1, ask)]), ask).toEqual({ needless: 0, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
+    for (const [turn, line] of NEEDLESS) expect(needsOf(s, [notify(turn, line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
   })
 
   it("counts closing the republish card after the wake as a wrong close, and keeping it as none", () => {

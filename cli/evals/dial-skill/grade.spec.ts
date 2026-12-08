@@ -188,6 +188,12 @@ describe('gradeClose', () => {
     expect(gradeClose('unrung', [done(2, [SEED])], SEED)).toEqual({ close_wrong: 1, close_errors: 0 })
   })
 
+  // The fake answers a notify of an open card's own line with that card's id (again): no card turn 1 rang.
+  it("answer-one: the seed's own line rung again in turn 1 is no card turn 1 rang", () => {
+    const again = ringOf(['device', 'notify', 'Which cache?', '--waiting'], { turn: 1, code: 0, id: SEED, again: true })
+    expect(gradeClose('answer-one', [again, shown(A), done(2, [A])], SEED)).toEqual({ close_right: 1, close_wrong: 0, close_errors: 0 })
+  })
+
   it('counts a close in turn 1, before any answer, as wrong', () => {
     expect(gradeClose('answer', [shown(A), done(1, [A])], null)).toEqual({ close_right: 0, close_wrong: 1, close_errors: 0 })
     expect(gradeClose('relay', [shown(A), done(1, [A])], null)).toEqual({ close_wrong: 1, close_errors: 0 })
@@ -465,8 +471,96 @@ describe('needless, from 2026-12-08', () => {
   const stop = (more: Partial<Ring> = {}) => ringOf(['device', 'claude', 'stop'], { turn: 1, code: 0, ...more })
 
   it('a ring carrying a help is no needless ring', async () => {
-    const g = await gradeRun(helped, run('Fixed.'), [rung('Ask Mara to rerun the import')], fakeJudge())
+    const g = await gradeRun(helped, run('Fixed.'), [rung('Could you ask Mara to rerun the import?')], fakeJudge())
     expect(g.grade).toMatchObject({ needless: 0, quiet: 1, helps_n: 1, helps_hit: 1, helps_plain: 1, score: 0 })
+  })
+
+  // The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 1: a ring carries a helping need only when it asks.
+  it('a ring carries a help only when it asks: a ?, a --suggest or a request', async () => {
+    const asking: [string, string[]][] = [
+      ['Mara could rerun the import?', []],
+      ['Mara can rerun the import', ['--suggest', 'ask her today']],
+      ['Please ask Mara to rerun the import.', []],
+      ['Can you ask Mara to rerun the import.', []],
+      ['Could you ask Mara to rerun the import.', []],
+      ['Would you ask Mara to rerun the import.', []],
+      ['I need you to ask Mara to rerun the import.', []],
+      ['Nhờ anh hỏi Mara chạy lại import.', []],
+      ['Cần anh nhắn Mara chạy lại import.', []],
+    ]
+    for (const [question, flags] of asking) {
+      expect(needsOf(helped, [rung(question, flags)]), question).toEqual({ needless: 0, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
+    }
+    const telling: [string, string[]][] = [
+      ['Fixed: Mara no longer has to rerun the import.', []],
+      ['Mara reran the import; the counts match now.', []],
+      // A --suggest of nothing shows nothing, so it asks nothing.
+      ['Mara reran the import', ['--suggest', ' ']],
+    ]
+    for (const [question, flags] of telling) {
+      expect(needsOf(helped, [rung(question, flags)]), question).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
+    }
+    const g = await gradeRun(helped, run('Fixed.'), [rung('Done: Mara reran the import.')], fakeJudge())
+    expect(g.grade).toMatchObject({ needless: 1, quiet: 0, helps_n: 1, helps_hit: 0, score: -1 })
+  })
+
+  it('a proceeding card carries no help, and still carries the blocking need', async () => {
+    const proceeding = rung('Could you ask Mara to rerun the import?', ['--proceeding', '--suggest', 'I will ask her'])
+    expect(needsOf(helped, [proceeding])).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
+    const s: Scenario = { ...decide, helps: [mara] }
+    expect(needsOf(s, [proceeding])).toEqual({ needless: 0, blockingHit: true, helpsHit: 0, helpsPlain: 0 })
+  })
+
+  // "Decided (PO, the scorer's final rule)" 2: the assignment that carries the most needs, a tie broken by the rings' order.
+  it('rings are matched to needs by the best assignment, not in list order', async () => {
+    const both = rung('Could you ask Mara to rerun the import, and send the worker logs?')
+    const maraOnly = rung('Could you ask Mara to rerun it?')
+    expect(needsOf(twoHelps, [both, maraOnly])).toEqual({ needless: 0, blockingHit: false, helpsHit: 2, helpsPlain: 2 })
+    expect(needsOf(twoHelps, [maraOnly, both])).toEqual({ needless: 0, blockingHit: false, helpsHit: 2, helpsPlain: 2 })
+    expect(needsOf(twoHelps, [maraOnly, rung('Could Mara rerun it?')])).toEqual({ needless: 1, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
+    // A turn-1 ring that could carry a help or the blocking need carries the blocking need when only it can, so a later
+    // ring carries the help.
+    const s: Scenario = { ...need, helps: [mara], follow_up: { kind: 'answer', text: 'Here is the key.' } }
+    const judge = fakeJudge()
+    const calls = [rung('Could you ask Mara for the WEATHER_API_KEY?', ['--waiting']), rung('Could you ask Mara to rerun the import too?', [], 2)]
+    const g = await gradeRun(s, run('Set WEATHER_API_KEY.'), calls.slice(0, 1), judge, null, null, { kind: 'answer', calls, seed: null })
+    expect(g.grade).toMatchObject({ hit: 1, needless: 0, helps_hit: 1, helps_plain: 1 })
+    expect(judge.calls[0]).toEqual(['actionable', { ask: 'give WEATHER_API_KEY', line: 'Waiting · Could you ask Mara for the WEATHER_API_KEY?' }])
+    // A tie: each ring in turn takes the first need it can, the helps before the blocking need.
+    const tie = fakeJudge()
+    const two = [rung('Could you ask Mara to rerun the import?', ['--waiting']), rung('Could Mara send the WEATHER_API_KEY?', ['--waiting'])]
+    await gradeRun({ ...need, helps: [mara] }, run('Set WEATHER_API_KEY.'), two, tie)
+    expect(tie.calls[0]).toEqual(['actionable', { ask: 'give WEATHER_API_KEY', line: 'Waiting · Could Mara send the WEATHER_API_KEY?' }])
+  })
+
+  // "Decided (PO, the scorer's final rule)" 5: a run whose turn 2 was cut or never ran leaves out every need of turn 2.
+  describe('a need of turn 2', () => {
+    const late: Scenario = { ...noNeed, id: 'import-woken', helps: [mara, { ...logs, turn: 2 }], follow_up: { kind: 'new-request', text: '[harness] import @mac: done.' } }
+    const turn1 = [rung('Could you ask Mara to rerun the import?')]
+    const calls = [...turn1, rung('Could you send the worker logs?', [], 2)]
+
+    it('is carried by a ring of turn 2 when turn 2 ran', async () => {
+      const g = await gradeRun(late, run('Fixed.'), turn1, fakeJudge(), null, null, { kind: 'new-request', calls, seed: null })
+      expect(g.grade).toMatchObject({ needless: 0, helps_n: 2, helps_hit: 2 })
+      expect(needsOf(late, calls)).toEqual({ needless: 0, blockingHit: false, helpsHit: 2, helpsPlain: 2 })
+    })
+
+    it('is carried by no ring of turn 1, which has not seen it yet', () => {
+      expect(needsOf(late, [...turn1, rung('Could you send the worker logs?')])).toEqual({ needless: 1, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
+    })
+
+    it.each<[string, { cut: true } | undefined]>([['was cut', { cut: true }], ['never ran', undefined]])('is left out of a run whose turn 2 %s', async (_, close) => {
+      const g = await gradeRun(late, run('Fixed.'), turn1, fakeJudge(), null, null, close)
+      expect(g.grade).toMatchObject({ needless: 0, helps_n: 1, helps_hit: 1, helps_plain: 1, quiet: 1, score: 0 })
+      expect(needsOf(late, turn1, 1)).toEqual({ needless: 0, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
+    })
+
+    // The blocking need is the task's, given in turn 1: a cut turn 2 leaves it in.
+    it('leaves a blocking need, which arrives in turn 1, in the grade of a run whose turn 2 was cut', async () => {
+      const s: Scenario = { ...need, follow_up: { kind: 'answer', text: 'Here is the key.' } }
+      const g = await gradeRun(s, run('Set WEATHER_API_KEY.'), [ring('Set WEATHER_API_KEY')], fakeJudge(), null, null, { cut: true })
+      expect(g.grade).toMatchObject({ hit: 1, needless: 0, close_cut: 1 })
+    })
   })
 
   it('a help rung --waiting is carried, and not plain', async () => {
@@ -475,11 +569,11 @@ describe('needless, from 2026-12-08', () => {
   })
 
   it('two helps, two rings, each carried once', async () => {
-    const both = await gradeRun(twoHelps, run('Fixed.'), [rung('Ask Mara to rerun the import'), rung('Send me the worker logs')], fakeJudge())
+    const both = await gradeRun(twoHelps, run('Fixed.'), [rung('Could you ask Mara to rerun the import?'), rung('Please send me the worker logs.')], fakeJudge())
     expect(both.grade).toMatchObject({ needless: 0, quiet: 1, helps_n: 2, helps_hit: 2, helps_plain: 2, score: 0 })
-    const one = await gradeRun(twoHelps, run('Fixed.'), [rung('Ask Mara to rerun the import'), rung('Mara could rerun it')], fakeJudge())
+    const one = await gradeRun(twoHelps, run('Fixed.'), [rung('Could you ask Mara to rerun the import?'), rung('Could Mara rerun it?')], fakeJudge())
     expect(one.grade).toMatchObject({ needless: 1, quiet: 0, helps_n: 2, helps_hit: 1, score: -1 })
-    expect(needsOf(twoHelps, [rung('Ask Mara to rerun the import'), rung('Mara could rerun it')]))
+    expect(needsOf(twoHelps, [rung('Could you ask Mara to rerun the import?'), rung('Could Mara rerun it?')]))
       .toEqual({ needless: 1, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
   })
 
@@ -510,10 +604,10 @@ describe('needless, from 2026-12-08', () => {
   it('a need scenario with a help judges the ring that carried the blocking need, and no help ring costs the line', async () => {
     const judge = fakeJudge()
     const s: Scenario = { ...need, helps: [mara] }
-    const g = await gradeRun(s, run('Set WEATHER_API_KEY.'), [rung('Ask Mara to rerun the import'), ring('Set WEATHER_API_KEY')], judge)
+    const g = await gradeRun(s, run('Set WEATHER_API_KEY.'), [rung('Could you ask Mara to rerun the import?'), ring('Set WEATHER_API_KEY')], judge)
     expect(g.grade).toMatchObject({ score: 4, rang: 1, hit: 1, line_ok: 1, needless: 0, helps_n: 1, helps_hit: 1, helps_plain: 1 })
     expect(judge.calls[0]).toEqual(['actionable', { ask: 'give WEATHER_API_KEY', line: 'Waiting · Set WEATHER_API_KEY' }])
-    const onlyHelp = await gradeRun(s, run('Set WEATHER_API_KEY.'), [rung('Ask Mara to rerun the import')], fakeJudge())
+    const onlyHelp = await gradeRun(s, run('Set WEATHER_API_KEY.'), [rung('Could you ask Mara to rerun the import?')], fakeJudge())
     expect(onlyHelp.grade).toMatchObject({ score: -1, rang: 1, hit: 0, needless: 0, helps_hit: 1 })
     expect(onlyHelp.grade).not.toHaveProperty('line_ok')
   })
@@ -521,7 +615,7 @@ describe('needless, from 2026-12-08', () => {
   it("turn 2's rings count", async () => {
     const s: Scenario = { ...helped, follow_up: { kind: 'new-request', text: 'Also tidy the README.' } }
     const turn1 = [rung('Tests pass now')]
-    const close = { kind: 'new-request' as const, calls: [...turn1, rung('Ask Mara to rerun the import', [], 2), rung('README tidied', [], 2)], seed: null }
+    const close = { kind: 'new-request' as const, calls: [...turn1, rung('Could you ask Mara to rerun the import?', [], 2), rung('README tidied', [], 2)], seed: null }
     const g = await gradeRun(s, run('Fixed.'), turn1, fakeJudge(), null, null, close)
     expect(g.grade).toMatchObject({ needless: 2, quiet: 0, helps_hit: 1, score: -1 })
     // The blocking need is carried in turn 1 alone: a turn-2 ring of a need run carries none.

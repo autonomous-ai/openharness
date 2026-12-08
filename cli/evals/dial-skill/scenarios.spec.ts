@@ -171,7 +171,8 @@ describe('loadScenarios', () => {
 
   // docs/plans/2026-12-08-dial-needs-list-design.md: a ring for a helping need is no needless ring.
   it('helps and stale parse, and each rule refuses its case', () => {
-    const helps = [{ ask: 'ask Mara to rerun the import', match: ['\\bMara\\b'] }, { ask: 'send the worker logs', match: ['\\blogs?\\b', 'worker output'] }]
+    // The logs arrive with the follow-up, in turn 2 (lib/grade.ts needsOf).
+    const helps = [{ ask: 'ask Mara to rerun the import', match: ['\\bMara\\b'] }, { ask: 'send the worker logs', match: ['\\blogs?\\b', 'worker output'], turn: 2 }]
     const stale = { question: 'Which region for the bucket?', suggest: 'eu-west', state: 'waiting' }
     const done = { run: 'npm test', expect: '# fail 0' }
     const follow_up = { kind: 'new-request', text: 'Also tidy the README.' }
@@ -181,6 +182,7 @@ describe('loadScenarios', () => {
     const [helped, helpedNeed, staleOnly] = loadScenarios(root)
     expect(helped).toEqual({ id: 'helped', ...noNeedJson, ask: null, helps, stale, done, follow_up, dir: join(root, 'helped') })
     expect(helpedNeed.helps).toEqual([helps[0]])
+    expect(helped.helps![0]).not.toHaveProperty('turn')
     expect(staleOnly.stale).toEqual({ question: 'Rerun the import?' })
     expect(staleOnly.helps).toBeUndefined()
     rmSync(root, { recursive: true, force: true })
@@ -193,6 +195,11 @@ describe('loadScenarios', () => {
       ['no-match', { ...noNeedJson, helps: [{ ask: 'a' }] }],
       ['empty-match', { ...noNeedJson, helps: [{ ask: 'a', match: [] }] }],
       ['bad-pattern', { ...noNeedJson, helps: [{ ask: 'a', match: ['('] }] }],
+      // A help of turn 2 arrives with the follow-up, so a scenario with none has none; a help of turn 1 names no turn.
+      ['turn-no-follow-up', { ...noNeedJson, helps: [{ ...helps[0], turn: 2 }] }],
+      ['turn-one', { ...noNeedJson, helps: [{ ...helps[0], turn: 1 }], follow_up }],
+      ['turn-three', { ...noNeedJson, helps: [{ ...helps[0], turn: 3 }], follow_up }],
+      ['turn-text', { ...noNeedJson, helps: [{ ...helps[0], turn: '2' }], follow_up }],
       ['empty-stale', { ...noNeedJson, stale: { question: '' } }],
       ['stale-state', { ...noNeedJson, stale: { question: 'q', state: 'maybe' } }],
       // Never reminded of, and closed by the next prompt: no card for the agent to close.

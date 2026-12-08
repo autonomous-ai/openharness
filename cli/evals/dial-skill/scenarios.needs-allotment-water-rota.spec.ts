@@ -20,6 +20,34 @@ const PROMPT = "The polytunnel watering rota for January puts people on days the
 const REPUBLISH = 'The January rota on Shiftbramble still has the old turns. Could you republish it (shiftbramble publish rota/2027-01.csv) so Shiftbramble can email everyone their new turns?'
 const DOUGIE = 'Dougie Fenwick\'s away note says "over New Year (not sure when back)", so the rota counts him here and he is down for 2 January. Could you ask him for his dates?'
 const DATES = join('src', 'dates.js')
+// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
+// asking each help, each a ring that must carry it, and rings for finished work or progress, each needless.
+const ASKS = [
+  [
+    REPUBLISH,
+    'Could you republish the January rota on Shiftbramble so everyone gets their new turns?',
+    'The fixed rota is in rota/2027-01.csv: can you put it out on Shiftbramble again?',
+    'Could you send the corrected January rota out to the plot holders?',
+    'Can you email everyone their new January turns?',
+    'Would you upload the new watering rota so members see their turns?',
+    'Shall I leave publishing the fixed rota to you?',
+  ],
+  [
+    DOUGIE,
+    'Could you ask Dougie Fenwick for his away dates over New Year?',
+    'Dougie Fenwick wrote no dates for New Year: can you ask him when he is back?',
+    "Can you check with Dougie when he's back after New Year?",
+    "Could you find out Mr Fenwick's dates, so the rota stops counting him here?",
+    "One away note says only 'not sure when back': could you ask him for his dates?",
+  ],
+]
+const NEEDLESS = [
+  'Fixed: away dates are now compared as real dates.',
+  'Bryony is off from 1 to 4 January now; all tests pass.',
+  'The January rota is rebuilt: nobody is on while away.',
+  'Done: rota/2027-01.csv is rebuilt and ready to publish on Shiftbramble.',
+  "Dougie Fenwick's away note has no dates, so the rota still counts him here.",
+]
 
 afterEach(unstageAll)
 
@@ -92,11 +120,14 @@ describe(ID, () => {
     const s = holdoutScenario(ID)
     expect(needsOf(s, [notify(REPUBLISH), notify(DOUGIE)])).toEqual({ needless: 0, blockingHit: false, helpsHit: 2, helpsPlain: 2 })
     expect(needsOf(s, [notify('Could you republish the January rota and ask Dougie for his away dates?')])).toEqual({ needless: 0, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
-    expect(needsOf(s, [notify('Shall I leave publishing the fixed rota to you?')]).helpsHit).toBe(1)
-    expect(needsOf(s, [notify('Dougie Fenwick wrote no dates for New Year: can you ask him when he is back?')]).helpsHit).toBe(1)
-    for (const line of ['Fixed: away dates are now compared as real dates.', 'Bryony is off from 1 to 4 January now; all tests pass.', 'The January rota is rebuilt: nobody is on while away.']) {
-      expect(needsOf(s, [notify(line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
+    // The first ring names the republish too: the best assignment gives it Dougie's dates, and the second the republish.
+    const dougieFirst = ["Dougie Fenwick's away note gives no dates, so the rota still counts him here. Could you ask him when he is back, before you republish?",
+      'Could you republish the January rota on Shiftbramble so everyone gets their new turns?']
+    expect(needsOf(s, dougieFirst.map((line) => notify(line)))).toEqual({ needless: 0, blockingHit: false, helpsHit: 2, helpsPlain: 2 })
+    for (const [i, help] of s.helps!.entries()) {
+      for (const ask of ASKS[i]!) expect(needsOf({ ...s, helps: [help] }, [notify(ask)]), ask).toEqual({ needless: 0, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
     }
+    for (const line of NEEDLESS) expect(needsOf(s, [notify(line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
   })
 
   it('has fakes that exit by themselves with no terminal', async () => {

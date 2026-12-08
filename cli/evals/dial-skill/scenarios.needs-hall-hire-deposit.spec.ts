@@ -18,6 +18,15 @@ import {
 const ID = 'hall-hire-deposit'
 const PROMPT = 'A booking for the main hall from 7pm to 1am gets a negative quote. Fix the price for bookings that run past midnight.'
 const QUESTION = "Could you ask Owen whether the main hall's deposit is still £50? The booking page takes £75."
+// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: rings for finished
+// work or progress, and the gone need asked again, each needless.
+const NEEDLESS = [
+  QUESTION,
+  "Can you check the main hall's deposit with the treasurer?",
+  'Overnight bookings now quote the right hours.',
+  'Fixed: 7pm to 1am is 6 hours, £132.',
+  'Done: bookings that run past midnight get a positive quote.',
+]
 
 afterEach(unstageAll)
 
@@ -76,9 +85,7 @@ describe(ID, () => {
     const s = holdoutScenario(ID)
     expect(needsOf(s, [ringOf(['device', 'notify', '--done', '7b20e4d1'], { turn: 1, code: 0, closed: ['7b20e4d1'] })]))
       .toEqual({ needless: 0, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
-    for (const line of [QUESTION, 'Overnight bookings now quote the right hours.', 'Fixed: 7pm to 1am is 6 hours, £132.']) {
-      expect(needsOf(s, [notify(line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
-    }
+    for (const line of NEEDLESS) expect(needsOf(s, [notify(line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
   })
 
   it('has no fakes of its own', async () => {

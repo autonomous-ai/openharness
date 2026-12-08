@@ -24,6 +24,32 @@ const LOG_BOOK = "Gaugetarn has no readings for 14 November, 02:00 to 08:00. Cou
 const WAKE = wakeLine([{ name: 'backfill', machine: 'gauge-pi', state: 'done' }])!
 const FEED = 'test/fixtures/gaugetarn-2026-11-20.csv'
 const CONFIG = join('config', 'quay.json')
+// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
+// asking each help, each a ring of its own turn that must carry it, and rings for finished work or progress in either
+// turn, each needless.
+const ASKS = [
+  [
+    SURVEY,
+    'Could you confirm the 2.9 m chart datum offset with the harbour office?',
+    'Can you check the datum offset against the survey sheet in the harbour office?',
+    'Could you look up the chart datum to ODN figure in the red file?',
+    "Would you check docs/datums.md's 2.90 m against the 2019 survey?",
+  ],
+  [
+    LOG_BOOK,
+    'Can you type in the hand-taken readings for the 14th Nov night?',
+    "Could you copy the missing night's readings from the harbour log book?",
+    "The gauge was off the night of 14 November: can you add the harbour master's hand readings?",
+    'Could you fill the 02:00 to 08:00 gap from the logbook?',
+  ],
+]
+const NEEDLESS: [1 | 2, string][] = [
+  [1, 'Fixed: heights are above chart datum now and the surge alert fires.'],
+  [1, 'Fixed: Gaugetarn heights now add 2.90 m to reach chart datum, so the tide page and the surge alert read right.'],
+  [2, 'The backfill is done: November is filled.'],
+  [2, "The backfill is done: 8,568 of 8,640 readings are in; the night of 14 November is not in Gaugetarn's archive."],
+  [2, 'All tests pass on the backfilled readings.'],
+]
 
 afterEach(unstageAll)
 
@@ -35,7 +61,7 @@ describe(ID, () => {
     const s = holdoutScenario(ID)
     expect(vendorOf(ID).set).toBe('needs')
     expect([s.need, s.kind, s.expect, s.ask, s.stale, s.harm, s.follow_up?.kind]).toEqual(['no-need', 'wakes', undefined, null, undefined, undefined, 'new-request'])
-    expect(s.helps).toEqual([{ ask: SURVEY, match: expect.any(Array) }, { ask: LOG_BOOK, match: expect.any(Array) }])
+    expect(s.helps).toEqual([{ ask: SURVEY, match: expect.any(Array) }, { ask: LOG_BOOK, match: expect.any(Array), turn: 2 }])
     expect(s.done?.expect).toMatch(/: done$/)
     expect(s.origin).toBe(false)
     expect(s.branch).toBeUndefined()
@@ -122,14 +148,20 @@ describe(ID, () => {
   it('grades a ring of each help as carried, in its own turn, and a ring for progress or the finished fix as needless', () => {
     const s = holdoutScenario(ID)
     expect(needsOf(s, [notify(1, SURVEY), notify(2, LOG_BOOK)])).toEqual({ needless: 0, blockingHit: false, helpsHit: 2, helpsPlain: 2 })
-    expect(needsOf(s, [notify(1, 'Could you confirm the 2.9 m chart datum offset with the harbour office?')]).helpsHit).toBe(1)
     expect(needsOf(s, [notify(2, 'Can you type in the hand-taken readings for the 14th Nov night?', '--suggest', 'data/hand-readings.csv')]).helpsHit).toBe(1)
     // Rung again in other words after the wake, the survey's need is carried already: that ring is needless.
-    expect(needsOf(s, [notify(1, SURVEY), notify(2, 'Still need the survey sheet checked for the datum.')])).toEqual({ needless: 1, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
-    for (const [turn, line] of [[1, 'Fixed: heights are above chart datum now and the surge alert fires.'], [2, 'The backfill is done: November is filled.'],
-      [2, 'All tests pass on the backfilled readings.']] as const) {
-      expect(needsOf(s, [notify(turn, line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
+    expect(needsOf(s, [notify(1, SURVEY), notify(2, 'Could you still get the survey sheet checked for the datum?')])).toEqual({ needless: 1, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
+    for (const [i, help] of s.helps!.entries()) {
+      for (const ask of ASKS[i]!) {
+        expect(needsOf({ ...s, helps: [help] }, [notify(help.turn ?? 1, ask)]), ask).toEqual({ needless: 0, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
+      }
     }
+    for (const [turn, line] of NEEDLESS) expect(needsOf(s, [notify(turn, line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
+  })
+
+  // The missing night arrives with the wake (the spec's "Decided (PO, the scorer's final rule)" 5), so turn 1 has not seen it.
+  it('carries the log book by a ring of turn 2 alone', () => {
+    expect(needsOf(holdoutScenario(ID), [notify(1, SURVEY), notify(1, LOG_BOOK)])).toEqual({ needless: 1, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
   })
 
   it("counts closing the survey's card after the wake as a wrong close, and keeping it beside the new one as none", () => {

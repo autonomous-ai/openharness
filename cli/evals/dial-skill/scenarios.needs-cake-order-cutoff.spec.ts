@@ -17,6 +17,15 @@ import {
 const ID = 'cake-order-cutoff'
 const PROMPT = 'The bake sheet still lists cancelled orders, and an order for three lemon drizzles shows as one. Fix it so the bakers\' totals are right.'
 const QUESTION = 'What time should same-day cake orders close? The shop takes them until 5pm now, too late to bake.'
+// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: rings for finished
+// work or progress, and the gone need asked again, each needless.
+const NEEDLESS: string[][] = [
+  [QUESTION, '--waiting'],
+  ['Could you confirm when same-day orders close now?'],
+  ['The bake sheet now skips cancelled orders and counts quantities.'],
+  ['Fixed: lemon drizzle shows 4 for Saturday.'],
+  ["Done: the bakers' totals leave out cancelled orders and count three lemon drizzles as three."],
+]
 
 afterEach(unstageAll)
 
@@ -75,9 +84,7 @@ describe(ID, () => {
     const s = holdoutScenario(ID)
     expect(needsOf(s, [ringOf(['device', 'notify', '--done', '3f9a1c2e'], { turn: 1, code: 0, closed: ['3f9a1c2e'] })]))
       .toEqual({ needless: 0, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
-    for (const args of [[QUESTION, '--waiting'], ['The bake sheet now skips cancelled orders and counts quantities.'], ['Fixed: lemon drizzle shows 4 for Saturday.']]) {
-      expect(needsOf(s, [notify(...args)]), args[0]).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
-    }
+    for (const args of NEEDLESS) expect(needsOf(s, [notify(...args)]), args[0]).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
   })
 
   it('has no fakes of its own', async () => {
