@@ -1,8 +1,9 @@
-/** The core waits 27 s, so a hold that runs out is answered here, as an empty hold the mod follows at once. */
+/** The core waits 27 s, so a hold that runs out is answered here, as an empty hold the mod follows within a second. */
 const HOLD_MS = 25_000
-/** The mod opens its next poll at once after one closes: within milliseconds on the socket, and on Windows once a minute
- *  only after its follower read the process table, up to 3 s (deviceClaude/inbox.ts). This long after, it is not coming
- *  soon, and words for it would wait their 5 s for nothing. */
+/** The mod opens its next poll within a second of one closing, at random so that polls closed together do not come back
+ *  together (at once after a text), and on Windows once a minute only after its follower read the process table, up to
+ *  3 s more (deviceClaude/inbox.ts). This long after, it is not coming soon, and words for it would wait their 5 s for
+ *  nothing. */
 const READY_MS = 5_000
 /** A transcript waits this long for the mod's next poll, then the dial says the agent is not listening yet. */
 const WAIT_MS = 5_000

@@ -21,9 +21,11 @@ const RETRY_MS = 60_000
 // every held poll at once: polled again together, they overflow the daemon's accept queue (128 on macOS; a burst of
 // 1024 had 712 refused). So a retry comes up to RETRY_SPREAD_MS after RETRY_MS, and the poll after a held empty answer
 // up to REPOLL_SPREAD_MS after it, at random: 300 sessions then come back a few to a millisecond. Small beside the
-// waits they lengthen: a session hears the dial at most 15 s later after a restart, 2 s after it starts watching.
+// waits they lengthen: a session hears the dial at most 15 s later after a restart, 1 s after it starts watching. The
+// Windows follower's is the same, and with its table read before the poll it stays within the 5 s the devices keep
+// words for the next poll (cli/src/cable/hosts/inbox.ts READY_MS).
 const RETRY_SPREAD_MS = 15_000
-const REPOLL_SPREAD_MS = 2_000
+const REPOLL_SPREAD_MS = 1_000
 // A 404, or a launcher that exits non-zero, is a Harness older than the inbox: it does not change before an update. On
 // Windows `inbox`'s `{"off":true}` waits as long, and so does a sixth follower in a row that ended under RAN_MS.
 const OLD_HARNESS_MS = 10 * 60_000

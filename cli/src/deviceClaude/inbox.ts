@@ -9,15 +9,15 @@
  * crash is 1. Nothing goes to stderr, and no token, pipe name or text is in an error or a log line.
  *
  * It ends itself. When the mod leaves its loop, or Claude Code ends, Windows kills nothing: Claude Code closes its end of
- * the stdout pipe, and this process's next write fails with EPIPE (the VM notes, Task 15). That write comes within 2 s
- * of the held poll's answer (at most 30 s), or after the wait of 60 to 75 s, or never once another process holds the
- * pipe, and meanwhile this process holds the session's poll in the core. Its parent tells nothing either: `harness.exe`
- * starts `node.exe` with no job object and waits on it. So it watches its caller, the process above `harness.exe`: the
- * caller's pid and `harness.exe`'s every second, and the caller's start marker in the process table every minute, as Windows gives a
- * dead process's pid to the next one. Within 2 s of either ending, or at the minute's read once the caller's pid went to
- * another process, it ends, in a held poll or a wait, and writes nothing more. A table it cannot read never ends it: at
- * the start it then watches `harness.exe` alone, and later it keeps the caller it found. A newer poll for the session
- * ends an orphan's hold in the core (core/deviceHookCalls.ts).
+ * the stdout pipe, and this process's next write fails with EPIPE (the VM notes, Task 15). That write comes within a
+ * second of the held poll's answer (at most 30 s), or after the wait of 60 to 75 s, or never once another process holds
+ * the pipe, and meanwhile this process holds the session's poll in the core. Its parent tells nothing either:
+ * `harness.exe` starts `node.exe` with no job object and waits on it. So it watches its caller, the process above
+ * `harness.exe`: the caller's pid and `harness.exe`'s every second, and the caller's start marker in the process table
+ * every minute, as Windows gives a dead process's pid to the next one. Within 2 s of either ending, or at the minute's
+ * read once the caller's pid went to another process, it ends, in a held poll or a wait, and writes nothing more. A
+ * table it cannot read never ends it: at the start it then watches `harness.exe` alone, and later it keeps the caller
+ * it found. A newer poll for the session ends an orphan's hold in the core (core/deviceHookCalls.ts).
  * Only the `harness` command's own process runs this, a client of the daemon's existing route, nothing in the core:
  * harness.exe starts it from inbox.mjs, the release's file of its own (inboxEntry.ts), or from cli.js (entry.ts) for an
  * install without that file and a harness.exe from before it.
@@ -42,8 +42,10 @@ const RETRY_MS = 60_000
  *  every held poll at once: polled again together, they overflow the daemon's accept queue (a burst of 1024 had 712
  *  refused on macOS). So a retry comes up to this much after RETRY_MS, at random, as the Mac mod's RETRY_SPREAD_MS. */
 const RETRY_SPREAD_MS = 15_000
-/** The poll after a held empty answer comes up to this long after it, at random, as the Mac mod's REPOLL_SPREAD_MS. */
-const REPOLL_SPREAD_MS = 2_000
+/** The poll after a held empty answer comes up to this long after it, at random, as the Mac mod's REPOLL_SPREAD_MS.
+ *  With the table read before it (WINDOWS_PS_TIMEOUT_MS, 3 s) it leaves a second of the 5 s the devices keep words for
+ *  the next poll (cable/hosts/inbox.ts READY_MS, WAIT_MS): at 2 s, words said as a hold ended could be refused. */
+const REPOLL_SPREAD_MS = 1_000
 /** A 200 with no text sooner than this was not held, and polling again at once would spin, as the Mac mod's HELD_MS. */
 const HELD_MS = 1_000
 /** How often the caller's pid and the parent's are checked: the follower ends within two of these of either going. */
