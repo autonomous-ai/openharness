@@ -100,15 +100,42 @@ fn next_reply(s: &mut impl Read) -> (Kind, serde_json::Value) {
     }
 }
 
-/// The ack for `kind` and the output text read until `until` holds for it.
+/// The ack for `kind` and the output text read until `until` holds for it. The host writes input
+/// to the pane before it queues the ack, so the output it causes can come first: one loop reads
+/// both, in either order.
 fn ack_and_output(
     s: &mut impl Read,
     kind: Kind,
     until: impl Fn(&str) -> bool,
 ) -> (serde_json::Value, String) {
-    let (_, v) = next_reply(s);
-    let (_, text) = read_until(s, until);
-    (v, text)
+    let mut ack: Option<serde_json::Value> = None;
+    let mut text = String::new();
+    let end = Instant::now() + WAIT;
+    loop {
+        if let Some(v) = &ack
+            && until(&text)
+        {
+            return (v.clone(), text);
+        }
+        assert!(
+            Instant::now() < end,
+            "no ack or output in time: {ack:?} {text:?}"
+        );
+        let (k, payload) = match read_frame(s) {
+            Ok(Some(frame)) => frame,
+            other => panic!("stream ended: {other:?} {ack:?} {text:?}"),
+        };
+        if k == Kind::Output {
+            text.push_str(&String::from_utf8_lossy(&payload[8..]));
+            continue;
+        }
+        let v = json(&payload);
+        assert!(
+            ack.is_none() && k == Kind::Ack && v["for"] == kind as u8,
+            "not the ack for {kind:?}: {k:?} {v} {text:?}"
+        );
+        ack = Some(v);
+    }
 }
 
 fn snapshot(s: &mut Conn, id: u64) -> serde_json::Value {
@@ -435,25 +462,11 @@ fn subscribing_resizes_and_input_and_paste_reach_the_pane() {
     );
     read_until(&mut s, |t| t.contains("ready"));
     write_frame(&mut s, Kind::Input, b"abc\r").unwrap();
-    let (k, v) = next_reply(&mut s);
-    assert_eq!(
-        (k, v),
-        (
-            Kind::Ack,
-            serde_json::json!({"for": Kind::Input as u8, "ok": true})
-        )
-    );
-    read_until(&mut s, |t| t.contains("got-abc"));
+    let (v, _) = ack_and_output(&mut s, Kind::Input, |t| t.contains("got-abc"));
+    assert_eq!(v, serde_json::json!({"for": Kind::Input as u8, "ok": true}));
     write_frame(&mut s, Kind::Paste, b"xyz\n").unwrap();
-    let (k, v) = next_reply(&mut s);
-    assert_eq!(
-        (k, v),
-        (
-            Kind::Ack,
-            serde_json::json!({"for": Kind::Paste as u8, "ok": true})
-        )
-    );
-    let (_, text) = read_until(&mut s, |t| t.contains("pasted-xyz"));
+    let (v, text) = ack_and_output(&mut s, Kind::Paste, |t| t.contains("pasted-xyz"));
+    assert_eq!(v, serde_json::json!({"for": Kind::Paste as u8, "ok": true}));
     assert!(text.contains("pasted-xyz"), "{text}");
     let snap = snapshot(&mut s, 3);
     assert_eq!(
