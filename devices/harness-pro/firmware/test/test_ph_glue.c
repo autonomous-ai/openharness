@@ -3848,6 +3848,40 @@ static void band_everyday(void) {
     render(8000);
     CHECK(!find(POD_A_NEED_BAND) && tap_(BAND_TAP, 8100).fx == POD_FX_NONE && !pod_ui_card_up(&U));
 }
+// #4844's header follows the room's name, PH_NAME_CY_BAND - PH_NAME_CY lower while the band shows: a tap on the moved
+// name opens the agent's app instead of talking, and the band's own tap is the card's alone. The tap does what its DOWN
+// saw, whatever the glass draws by its lift.
+static void band_moves_the_header(void) {
+    const int head_end = POD_BAR_H + PH_NAME_CY_BAND - PH_NAME_CY;
+    band_room();
+    CHECK(opens(tap_(MID_X, PH_NAME_CY_BAND, 2000), "a1") && !pod_ui_card_up(&U) && top()->view == POD_V_AGENT);
+    pod_out_t o = tap_(BAND_TAP, 2200);
+    CHECK(o.fx != POD_FX_AGENT_OPEN && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
+    band_room();
+    o = tap_(MID_X, 75, 2000);   // on the moved name, below the top band of 72 px
+    CHECK(opens(o, "a1") && !pod_ui_talking(&U) && top()->view == POD_V_AGENT && !pod_ui_card_up(&U));
+    band_room();
+    CHECK(opens(tap_(MID_X, head_end - 1, 2000), "a1"));   // the header's last row
+    band_room();
+    CHECK(tap_(MID_X, head_end, 2000).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK);   // under it: talk
+    // the band goes under the finger: the header's tap still opens, never talks
+    band_room();
+    t_(true, MID_X, 80, 2000);
+    feed(0, NULL, 2020);
+    render(2020);
+    CHECK(!find(POD_A_NEED_BAND));
+    o = t_(false, MID_X, 80, 2050);
+    CHECK(opens(o, "a1") && !pod_ui_talking(&U) && top()->view == POD_V_AGENT);
+    // the band comes under the finger: a tap below the header it saw still talks
+    needs_fresh();
+    to_agent(0, 0);
+    render(1000);
+    CHECK(!find(POD_A_NEED_BAND));
+    t_(true, MID_X, 80, 2000);
+    feed(1, (ht_need_t[]){C2}, 2020);
+    render(2020);
+    CHECK(find(POD_A_NEED_BAND) && t_(false, MID_X, 80, 2050).fx == POD_FX_VOICE_BEGIN);
+}
 
 
 int main(void) {
@@ -4007,6 +4041,7 @@ int main(void) {
     band_under_toast();
     band_rows_change_under_finger();
     band_everyday();
+    band_moves_the_header();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }
