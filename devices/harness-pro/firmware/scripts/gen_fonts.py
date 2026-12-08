@@ -65,7 +65,8 @@ MAX_FACES = [('mx_sb_52', 'Inter-SemiBold.ttf', 52, '', CONSOLE_EXTRA),       # 
              ('mx_sb_46', 'Inter-SemiBold.ttf', 46, '', CONSOLE_EXTRA),       # app names
              ('mx_sb_44', 'Inter-SemiBold.ttf', 44, '', CONSOLE_EXTRA),       # agent names
              ('mx_sb_30', 'Inter-SemiBold.ttf', 30, '', CONSOLE_EXTRA),       # chips (the spinner word is the daemon's)
-             ('mx_rg_30', 'Inter-Regular.ttf', 30, '', CONSOLE_EXTRA + A3),   # counts, details
+             # counts, details, Reply's quoted line (its ↳)
+             ('mx_rg_30', 'Inter-Regular.ttf', 30, '', CONSOLE_EXTRA + A3 + [0x21b3]),
              ('mx_bd_50', 'Inter-Bold.ttf', 50, 'H', CONSOLE_EXTRA),          # the 120 px Harness tile
              ('mx_bd_44', 'Inter-Bold.ttf', 44, 'H', CONSOLE_EXTRA),          # the 104 px Harness tile (app column)
              ('mx_sb_64', 'Inter-SemiBold.ttf', 64, '', CONSOLE_EXTRA),       # spinner words (the daemon's)
@@ -73,9 +74,12 @@ MAX_FACES = [('mx_sb_52', 'Inter-SemiBold.ttf', 52, '', CONSOLE_EXTRA),       # 
              ('mx_sb_112', 'Inter-SemiBold.ttf', 112, '0123456789:dhm+ ', CONSOLE_EXTRA),  # the working clock
              ('mx_sb_80', 'Inter-SemiBold.ttf', 80, '0123456789:', CONSOLE_EXTRA),        # the talk clock
              ('mx_sb_36', 'Inter-SemiBold.ttf', 36, 'Listening Sending', CONSOLE_EXTRA),  # Talk's state word
-             ('mx_sb_34', 'Inter-SemiBold.ttf', 34, 'Tap to send', CONSOLE_EXTRA),        # Talk
+             # Talk, the card's buttons, Answer in <app>, the toast's name
+             ('mx_sb_34', 'Inter-SemiBold.ttf', 34, '', CONSOLE_EXTRA),
              ('mx_sb_32', 'Inter-SemiBold.ttf', 32, '', CONSOLE_EXTRA + A3),  # the hint row (the daemon's words)
-             ('mx_sb_28', 'Inter-SemiBold.ttf', 28, '', CONSOLE_EXTRA)]       # the next agent's name
+             ('mx_sb_28', 'Inter-SemiBold.ttf', 28, '', CONSOLE_EXTRA),       # the next agent's name
+             ('mx_sb_26', 'Inter-SemiBold.ttf', 26, 'Needs you', CONSOLE_EXTRA),          # the toast's chip
+             ('mx_bd_28', 'Inter-Bold.ttf', 28, '0123456789', CONSOLE_EXTRA)]             # the bell's count
 
 
 def has_glyph(f, cp):
