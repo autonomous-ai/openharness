@@ -123,7 +123,7 @@ fn ack_and_output(
         );
         let (k, payload) = match read_frame(s) {
             Ok(Some(frame)) => frame,
-            other => panic!("stream ended: {other:?} {ack:?} {text:?}"),
+            other => panic!("stream ended or read failed: {other:?} {ack:?} {text:?}"),
         };
         if k == Kind::Output {
             text.push_str(&String::from_utf8_lossy(&payload[8..]));
