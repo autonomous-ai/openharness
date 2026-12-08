@@ -1916,9 +1916,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   /** One card for the dial, in its four calls. A remote machine's and this computer's are the same calls,
    *  so a new kind of card lands on both the day it lands on either. [notice]: its agent held a card as the card came
-   *  (toDial). [clarified]: it ends Clarify's turn, which rings nothing but a failure (Diego, 2026-12-01; Ken, 2026-12-07):
-   *  its agent was asked to ask again in its own app. */
-  const dispatch = (event: DialEvent, notice: boolean, clarified: boolean): void | Promise<void> => {
+   *  (toDial), rung in this turn or left from an earlier one. [clarified]: it ends Clarify's turn, which rings nothing
+   *  but a failure (Diego, 2026-12-01; Ken, 2026-12-07): its agent was asked to ask again in its own app. */
+  const dispatch = (event: DialEvent, notice: 'this turn' | 'earlier' | null, clarified: boolean): void | Promise<void> => {
     if (event.kind !== 'processing') latestUpdate.delete(event.agentId)
     // A turn starting or ending says whether its agent's last one failed; a sub-agent's or a restored card is not its turn.
     if (event.kind !== 'done' && !event.subagent) {
@@ -1968,9 +1968,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (!cable.isConnected) { ended.delete(agentId); void cable.summary(agentId, recap, event.text, 'silent', event.fullText, false); return }
       const turn = ended.get(agentId) // a sub-agent's summary leaves the main turn's numbers alone
       ended.delete(agentId)
-      // Its agent holds a card: the dial keeps one drawer row an agent, so a summary that rang or listed would replace the
-      // card's line. A failed turn still rings (docs/plans/2026-11-17-dial-one-ring-per-turn-design.md).
-      if (event.failed !== true && notice) { noted('silent', 'notice'); void cable.summary(agentId, recap, event.text, 'silent', event.fullText, false); return }
+      // Its agent rang a card in this turn: one ring a turn, and the dial keeps one drawer row an agent, so a summary that
+      // rang or listed would replace the card's line. A failed turn still rings
+      // (docs/plans/2026-11-17-dial-one-ring-per-turn-design.md).
+      if (event.failed !== true && notice === 'this turn') { noted('silent', 'notice'); void cable.summary(agentId, recap, event.text, 'silent', event.fullText, false); return }
       if (clarified && event.failed !== true) { noted('silent', 'clarify'); void cable.summary(agentId, recap, event.text, 'silent', event.fullText, false); return }
       // The person watched an outside agent end: its tile alone, in Needs you too. A Harness agent's keeps `onScreen`.
       const row = outside(agentId)
@@ -1979,14 +1980,19 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const needsYou = notifyMode.get() === 'you'
       // Needs you: an ordinary finished turn draws its tile alone, with no drawer row, however its tier was decided.
       const tileOnly = needsYou && event.failed !== true
+      // A card from an earlier turn no longer silences an alert turn end (#4825): it rings, and cardBack puts the card's
+      // row back, as after a failed turn. A listed or silent one would only replace the card's row: silent, rule:notice.
+      const earlier = event.failed !== true && notice === 'earlier'
       // Decided once already, by the recaps (services/recaps.ts) or another machine, for the phone as well: the dial
       // follows it and nobody is asked again, but Needs you is this computer's, so an ordinary turn is lowered here. A
       // card without one (a cloud agent's, a recaps from before) is decided here.
       if (event.tier) {
-        const lowered = tileOnly && event.tier !== 'silent'
-        if (lowered) tally('silent', 'rule:needs-you', 'needs-you', 0)
+        const held = earlier && event.tier !== 'alert'
+        const lowered = !held && tileOnly && event.tier !== 'silent'
+        if (held) noted('silent', 'notice')
+        else if (lowered) tally('silent', 'rule:needs-you', 'needs-you', 0)
         else tally(event.tier, 'recaps', 'decided upstream', 0)
-        const tier = lowered ? 'silent' : event.tier
+        const tier = held || lowered ? 'silent' : event.tier
         announced(agentId, tier)
         void cable.summary(agentId, recap, event.text, tier, event.fullText, false).then(() => cardBack(agentId, tier))
         return
@@ -1995,7 +2001,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return tierOf({ engine: who?.engine ?? '', recap, durationS: turn?.durationS ?? null,
         stats: turn?.stats ?? {}, subagent: false, onScreen: false, failed: event.failed === true, needsYou })
         .then((d) => d.tier, (): Tier => (tileOnly ? 'silent' : 'list'))
-        .then((tier) => {
+        .then((decided) => {
+          // A silent decision was tallied by its own rule.
+          const held = earlier && decided === 'list'
+          if (held) noted('silent', 'notice')
+          const tier = held ? 'silent' : decided
           announced(agentId, tier)
           void cable.summary(agentId, recap, event.text, tier, event.fullText, false).then(() => cardBack(agentId, tier))
         })
@@ -2064,10 +2074,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // The last streamed text goes out before the turn's end, in the same per-agent order.
     if (event.kind !== 'processing') endReplies(event.agentId, true)
     // Read as the card comes, not as its turn in the queue does: a summary can wait up to 2 s behind its turn's done
-    // (TOKENS_WAIT_MS), and the agent may close its card meanwhile. The card may be from an earlier turn: a turn start no
-    // longer closes a waiting card, so each turn end stays silent until its agent closes it or it goes at 24 hours
-    // (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md, rule 8).
-    const notice = event.kind === 'summary' && notices.pending(event.agentId)
+    // (TOKENS_WAIT_MS), and the agent may close its card meanwhile, or its next turn start clear what it rang. The card
+    // may be from an earlier turn, as a turn start no longer closes a waiting card: only one rung in this turn silences
+    // its end (one ring a turn, docs/plans/2026-11-17-dial-one-ring-per-turn-design.md), never every later one (#4825).
+    const notice = event.kind !== 'summary' || !notices.pending(event.agentId) ? null
+      : rangThisTurn.has(event.agentId) ? 'this turn' : 'earlier'
     // So is the end it may announce: a turn started while the card waits is the agent's next, and spends it.
     if (event.kind === 'summary' || event.kind === 'error') count((usage) => usage.turnEnded(event.agentId))
     // And whether it ends Clarify's turn: the one after it, or before it, may have a card in the queue too.
