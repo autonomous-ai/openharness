@@ -9,6 +9,10 @@ const SOCKET = '/tmp/harnessd/daemon.sock'
 const DEVICES = '/tmp/harnessd/devices.sock'
 const SESSION = 'session-1'
 const MINUTE = 60_000
+// How much later than its wait the mod polls, at random, so polls refused or answered together do not come back
+// together: after a refusal up to 15 s past the minute, after a hold up to 2 s.
+const RETRY_SPREAD = 15_000
+const REPOLL_SPREAD = 2_000
 
 type Answer = { status: number; text?: string } | 'reject' | ((clock: Clock) => Promise<{ status: number; text?: string }>)
 type Clock = MockClock
@@ -37,6 +41,8 @@ type World = {
   envAsked: string[]
   /** In order, each timer of the mod's that fired and each poll it sent. */
   steps: ('timer' | 'poll')[]
+  /** Each wait the mod set on its clock, in ms, in the order it set them. */
+  waits: number[]
   /** Whether Claude Code's user settings enable the plugin: `disable` uninstalls it, which drops the entry. */
   enabled: boolean
   /** The path of each file the mod read. */
@@ -66,8 +72,11 @@ function world(
   },
 ): World {
   const steps: World['steps'] = []
+  const waits: World['waits'] = []
   // Before the clock's own hook, so above it: it hears each of the mod's waits fire, just before the mod's function runs.
-  on('clock.after', { ms: [0, MINUTE, 10 * MINUTE] }, async (_, e, next) => {
+  // Every wait, the random ones too: a hook with no matcher would be the clock's own twin, which the engine refuses.
+  on('clock.after', { ms: /^/ }, async (_, e, next) => {
+    waits.push(e.ms)
     const fired = await next(e)
     steps.push('timer')
     return fired
@@ -75,7 +84,7 @@ function world(
   const clock = mock.clock(on, { now: 1_000_000 })
   const w: World = {
     clock, runs: [], inits: [], polls: [], attaches: [], devices, devicesRefuse: false, submitted: [], envAsked: [], steps,
-    enabled: true, reads: [], readMs: 0, spawns: 0, envSet: [], beneath: 0,
+    waits, enabled: true, reads: [], readMs: 0, spawns: 0, envSet: [], beneath: 0,
   }
   on('env.set', (_, e) => {
     w.envSet.push([e.name, e.value])
@@ -170,47 +179,64 @@ test('every poll is sent from a timer of its own, after a text and after a hold 
   const text = { status: 200, text: JSON.stringify({ text: 'run the tests' }) }
   const w = world(on, { answers: [text, held(25_000), text, held(25_000)] })
   await start($, w)
-  await w.clock.advance(25_000)
-  await w.clock.advance(25_000)
+  await w.clock.advance(25_000 + REPOLL_SPREAD)
+  await w.clock.advance(25_000 + REPOLL_SPREAD)
   expect(w.polls).toHaveLength(5)
   expect(w.steps.join(' ')).toBe('timer timer poll timer poll timer poll timer poll timer poll')
 })
 
-test('an empty 200 after a hold polls again at once and submits nothing', async ($, on) => {
-  const w = world(on, { answers: [held(25_000), held(25_000)] })
+// A dial that starts watching answers every held poll at once: polled again at once, they would all come back in one
+// moment.
+test('an empty 200 after a hold polls again within 2 s, at a moment of its own, and submits nothing', async ($, on) => {
+  const w = world(on, { answers: [held(25_000)] })
   await start($, w)
   expect(w.polls).toHaveLength(1)
-  await w.clock.advance(25_000)
-  expect(w.polls).toHaveLength(2)
+  for (let hold = 0; hold < 20; hold++) await w.clock.advance(25_000 + REPOLL_SPREAD)
+  expect(w.polls.length).toBeGreaterThan(20)
   expect(w.submitted).toHaveLength(0)
+  // The first two are the link's and the first poll's, at once.
+  const repolls = w.waits.slice(2)
+  for (const wait of repolls) {
+    expect(wait).toBeGreaterThanOrEqual(0)
+    expect(wait).toBeLessThanOrEqual(REPOLL_SPREAD)
+  }
+  expect(new Set(repolls).size).toBeGreaterThan(1)
 })
 
-test('an empty 200 that came back at once waits 60 s', async ($, on) => {
+test('an empty 200 that came back at once waits 60 s, and up to 15 s more', async ($, on) => {
   const w = world(on, { answers: [{ status: 200, text: '{}' }] })
   await start($, w)
   expect(w.polls).toHaveLength(1)
   await w.clock.advance(MINUTE - 1)
   expect(w.polls).toHaveLength(1)
-  await w.clock.advance(1)
+  await w.clock.advance(1 + RETRY_SPREAD)
   expect(w.polls).toHaveLength(2)
 })
 
-test('no daemon: the fetch rejects, and the next try is 60 s later, not before', async ($, on) => {
+// A daemon restart refuses every session's poll at once: asked again together, they would all come back in one moment.
+test('no daemon: the fetch rejects, and the next try is 60 s later and up to 15 s more, at a moment of its own', async ($, on) => {
   const w = world(on, { answers: ['reject'] })
   await start($, w)
   expect(w.polls).toHaveLength(1)
   await w.clock.advance(MINUTE - 1)
   expect(w.polls).toHaveLength(1)
-  await w.clock.advance(1)
+  await w.clock.advance(1 + RETRY_SPREAD)
   expect(w.polls).toHaveLength(2)
+  for (let retry = 0; retry < 20; retry++) await w.clock.advance(MINUTE + RETRY_SPREAD)
+  const retries = w.waits.slice(2)
+  for (const wait of retries) {
+    expect(wait).toBeGreaterThanOrEqual(MINUTE)
+    expect(wait).toBeLessThanOrEqual(MINUTE + RETRY_SPREAD)
+  }
+  expect(new Set(retries).size).toBeGreaterThan(1)
 })
 
-test('a 503 waits 60 s', async ($, on) => {
+test('a 503 waits 60 s, and up to 15 s more', async ($, on) => {
   const w = world(on, { answers: [{ status: 503 }] })
   await start($, w)
   await w.clock.advance(MINUTE - 1)
   expect(w.polls).toHaveLength(1)
-  await w.clock.advance(1)
+  await w.clock.advance(1 + RETRY_SPREAD)
   expect(w.polls).toHaveLength(2)
 })
 
@@ -334,8 +360,8 @@ test('enabled again: the next link polls and submits again', async ($, on) => {
 test('each poll costs one read, of ~/.claude/settings.json', async ($, on) => {
   const w = world(on, { answers: [held(25_000)] })
   await start($, w)
-  await w.clock.advance(25_000)
-  await w.clock.advance(25_000)
+  await w.clock.advance(25_000 + REPOLL_SPREAD)
+  await w.clock.advance(25_000 + REPOLL_SPREAD)
   expect(w.polls).toHaveLength(3)
   expect(w.reads).toEqual([`${HOME}/.claude/settings.json`, `${HOME}/.claude/settings.json`])
 })
@@ -546,7 +572,7 @@ for (const [how, run] of Object.entries(failed)) {
     expect(w.attaches).toHaveLength(0)
     await w.clock.advance(MINUTE - 5_000 - 1)
     expect(w.polls).toHaveLength(1)
-    await w.clock.advance(1)
+    await w.clock.advance(1 + RETRY_SPREAD)
     expect(w.polls).toHaveLength(2)
     expect(w.attaches).toHaveLength(0)
   })
@@ -718,8 +744,8 @@ test("the polls go on the core's socket alone and the attach on the devices' alo
   const w = world(on, { answers: [held(25_000)] })
   await start($, w)
   await attach($)
-  await w.clock.advance(25_000)
-  await w.clock.advance(25_000)
+  await w.clock.advance(25_000 + REPOLL_SPREAD)
+  await w.clock.advance(25_000 + REPOLL_SPREAD)
   expect(w.polls).toHaveLength(3)
   for (const poll of w.polls) expect(poll).toMatchObject({ url: 'http://harness/api/hook/inbox', init: { socketPath: SOCKET } })
   expect(w.attaches).toEqual([ATTACH])
@@ -739,7 +765,7 @@ for (const platform of ['macos', 'linux'] as const) {
     const w = world(on, { answers: [held(25_000)], platform })
     await start($, w)
     await attach($)
-    await w.clock.advance(25_000)
+    await w.clock.advance(25_000 + REPOLL_SPREAD)
     expect(w.runs).toEqual([[LOCAL, ...LINK]])
     expect(w.polls).toHaveLength(2)
     expect(w.attaches).toEqual([ATTACH])
@@ -755,6 +781,83 @@ for (const platform of ['macos', 'linux'] as const) {
     expect(w.beneath).toBe(1)
     expect(w.runs).toEqual([[LOCAL, ...LINK]])
     expect(w.envSet).toEqual([])
+  })
+}
+
+// Many sessions' mods poll one daemon, whose accept queue holds 128 connections on macOS (SOMAXCONN): a burst of 1024
+// polls had 712 refused (#4833). Two moments line them up: a restart refuses every held poll at once, and a dial that
+// starts watching answers every held poll `{}` at once. Each session start here is one session's mod: its own link, on
+// a socket path of its own, and its own chain of polls; nothing of one chain is read by another.
+const CROWD = 300
+const BACKLOG = 128
+
+type Crowd = {
+  clock: Clock
+  /** When each session's poll was last let in, by the socket path its link printed. */
+  accepted: Map<string, number>
+  /** Lets every held poll go: closed by a restart, or answered `{}` by a dial that starts watching. */
+  release(how: 'restart' | 'watching'): void
+}
+
+/** A daemon that holds each poll it lets in, and refuses one past BACKLOG arriving in the same millisecond. */
+function crowd(on: On): Crowd {
+  const clock = mock.clock(on, { now: 1_000_000 })
+  on('session.info', () => ({ value: { transcriptPath: '', platform: 'macos' } }))
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? HOME : undefined }))
+  on('fs.read', () => ({ value: JSON.stringify({ enabledPlugins: { 'harness-device@openharness': true } }) }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: SESSION }))
+  let linked = 0
+  on('process.run', () => {
+    const stdout = JSON.stringify({ socketPath: `${SOCKET}.${linked++}` })
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  const arrivals = new Map<number, number>()
+  let holds: ((how: 'restart' | 'watching') => void)[] = []
+  const accepted = new Map<string, number>()
+  on('http.fetch', async (_, e) => {
+    const now = clock.now()
+    const arrived = (arrivals.get(now) ?? 0) + 1
+    arrivals.set(now, arrived)
+    if (arrived > BACKLOG) return { deny: 'connect ECONNREFUSED' }
+    accepted.set(String(e.init?.socketPath), now)
+    const how = await new Promise<'restart' | 'watching'>((resolve) => holds.push(resolve))
+    if (how === 'restart') return { deny: 'socket hang up' }
+    return { value: { status: 200, ok: true, headers: {}, text: '{}' } }
+  })
+  return {
+    clock,
+    accepted,
+    release(how) {
+      const held = holds
+      holds = []
+      for (const letGo of held) letGo(how)
+    },
+  }
+}
+
+/** CROWD sessions started a millisecond apart, each with its poll let in and held past HELD_MS. */
+async function crowdHeld($: Engine, c: Crowd) {
+  for (let session = 0; session < CROWD; session++) {
+    await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+    await c.clock.advance(1)
+  }
+  await c.clock.advance(1_000)
+  expect(c.accepted.size).toBe(CROWD)
+}
+
+/** The sessions whose poll was let in at [since] or later. */
+const servedSince = (c: Crowd, since: number) => [...c.accepted.values()].filter((at) => at >= since).length
+
+for (const how of ['restart', 'watching'] as const) {
+  const moment = how === 'restart' ? 'a daemon restart refuses' : 'a dial that starts watching answers'
+  test(`${moment} ${CROWD} held polls at once: every session is polling again within 90 s`, { timeoutMs: 30_000 }, async ($, on) => {
+    const c = crowd(on)
+    await crowdHeld($, c)
+    const at = c.clock.now()
+    c.release(how)
+    await c.clock.advance(90_000)
+    expect(servedSince(c, at)).toBe(CROWD)
   })
 }
 

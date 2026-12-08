@@ -149,7 +149,7 @@ function processes(...tables: Array<() => Row[] | null>) {
 /**
  * The follower started, with its lines and waits recorded; the write of line [stopAt] fails, as one to a closed stdout
  * does. Its clock moves a second at each read unless a test gives one: every poll was held, as a daemon with a dial
- * holds it.
+ * holds it. Its random source gives 0 unless a test gives one: each wait is the shortest it may be.
  */
 function start(dir: string, options: Partial<InboxDeps> & { id?: string; stopAt?: number } = {}) {
   const lines: string[] = []
@@ -164,7 +164,7 @@ function start(dir: string, options: Partial<InboxDeps> & { id?: string; stopAt?
     },
     wait: async (ms) => { waits.push(ms) },
     pid: NODE, ppid: HARNESS, liveness: processes(() => table()).liveness,
-    now: stepping(1_000),
+    now: stepping(1_000), random: () => 0,
     ...deps,
   }).then((code) => {
     ended.done = true
@@ -199,7 +199,8 @@ describe('the inbox follower on Windows', () => {
     // The text whole, as one line: its newline is escaped.
     expect(lines).toEqual(['{"text":"hi & 100% \\"x\\"\\nnext"}', '{}', OFF])
     expect(JSON.parse(lines[0]!)).toEqual({ text })
-    expect(waits).toEqual([])
+    // The held {} polls again after a wait of up to 2 s at random, here none.
+    expect(waits).toEqual([0])
     const poll = { method: 'POST', url: '/api/hook/inbox', body: JSON.stringify({ sessionId: SESSION }) }
     expect(seen).toEqual([poll, poll, poll])
   })
@@ -289,7 +290,7 @@ describe('the inbox follower on Windows', () => {
       { status: 200, body: null },
       { status: 200, body: { text: longest } },
     ])
-    expect(await follow(dir)).toEqual({ code: 0, lines: ['{}', '{}', '{}', '{}', JSON.stringify({ text: longest }), OFF], waits: [] })
+    expect(await follow(dir)).toEqual({ code: 0, lines: ['{}', '{}', '{}', '{}', JSON.stringify({ text: longest }), OFF], waits: [0, 0, 0, 0] })
   })
 
   // Review Focus 6: `harness.exe` starts this `node.exe` with no job object, and Windows kills no child.
@@ -399,7 +400,7 @@ describe('the inbox follower on Windows, once its caller is gone', () => {
     await vi.advanceTimersByTimeAsync(180_000)
     expect(follower.ended.done).toBe(false)
     first.answer({ status: 200, body: { text: 'hi' } })
-    expect(await follower.run).toEqual({ code: 0, lines: ['{"text":"hi"}', '{}', OFF], waits: [] })
+    expect(await follower.run).toEqual({ code: 0, lines: ['{"text":"hi"}', '{}', OFF], waits: [0] })
     expect(counts.rows).toBe(4)
   })
 
@@ -425,6 +426,63 @@ describe('the inbox follower on Windows, once its caller is gone', () => {
   })
 })
 
+/** A random source in [0, 1) that gives the same values each run (mulberry32). */
+function seeded(seed: number): () => number {
+  let state = seed
+  return () => {
+    state = (state + 0x6d2b79f5) | 0
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state)
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296
+  }
+}
+
+/** The most of [waits] that end in one millisecond, each counted from one moment. */
+const peak = (waits: number[]): number => {
+  const counts = new Map<number, number>()
+  for (const wait of waits) counts.set(Math.floor(wait), (counts.get(Math.floor(wait)) ?? 0) + 1)
+  return Math.max(...counts.values())
+}
+
+/**
+ * Many sessions' followers poll one daemon, whose accept queue holds 128 connections on macOS (SOMAXCONN): a burst of
+ * 1024 polls had 712 refused (#4833). Two moments line them up: a restart refuses every poll at once, and a dial that
+ * starts watching answers every held poll `{}` at once. Each follower here meets that moment alone and its next wait is
+ * kept: all of them counted from the one moment, none may come back with more than 128 others in one millisecond, and
+ * each must be polling again within 90 s.
+ */
+describe('the inbox followers of many sessions', () => {
+  const CROWD = 300
+  const BACKLOG = 128
+
+  it('refused at once by a restart, they poll again 60 to 75 s later, at most 128 in any millisecond', async () => {
+    const { dir } = await windowsDaemon([])
+    rmSync(daemonRecordPath(dir, PORT))
+    const random = seeded(4833)
+    const waits: number[] = []
+    for (let session = 0; session < CROWD; session++) waits.push(...(await follow(dir, { stopAt: 1, random })).waits)
+    expect(waits).toHaveLength(CROWD)
+    for (const wait of waits) {
+      expect(wait).toBeGreaterThanOrEqual(60_000)
+      expect(wait).toBeLessThan(75_000)
+    }
+    expect(peak(waits)).toBeLessThanOrEqual(BACKLOG)
+  })
+
+  it('answered {} at once by a dial that starts watching, they poll again within 2 s, at most 128 in any millisecond', async () => {
+    const { dir } = await windowsDaemon(Array.from({ length: CROWD }, () => ({ status: 200, body: {} })))
+    const random = seeded(4833)
+    const waits: number[] = []
+    for (let session = 0; session < CROWD; session++) waits.push(...(await follow(dir, { stopAt: 1, random })).waits)
+    expect(waits).toHaveLength(CROWD)
+    for (const wait of waits) {
+      expect(wait).toBeGreaterThanOrEqual(0)
+      expect(wait).toBeLessThan(2_000)
+    }
+    expect(peak(waits)).toBeLessThanOrEqual(BACKLOG)
+  })
+})
+
 describe('the inbox follower\'s caller watch', () => {
   it('counts a pid it may not signal as running: a live session\'s follower is never ended', () => {
     const denied = Object.assign(new Error('kill EPERM'), { code: 'EPERM' })
@@ -444,7 +502,7 @@ describe('the inbox follower on macOS', () => {
     const served = await listenLocalSocket(inboxHandler([{ status: 200, body: { text: 'hi' } }, { status: 200, body: {} }], seen), unixSocketPath(dir, PORT, 'darwin')!)
     cleanup.push(served.close)
     const { counts, proof } = tableProof()
-    expect(await follow(dir, { platform: 'darwin', proof })).toEqual({ code: 0, lines: ['{"text":"hi"}', '{}', OFF], waits: [] })
+    expect(await follow(dir, { platform: 'darwin', proof })).toEqual({ code: 0, lines: ['{"text":"hi"}', '{}', OFF], waits: [0] })
     expect(seen).toHaveLength(3)
     expect(counts.rows).toBe(0)
   })
