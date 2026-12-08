@@ -1418,6 +1418,12 @@ describe('needless on a need case: decisions and asking again', () => {
   it('a finished or progress ring is needless though decisions are left: only a ring that asks takes one', () => {
     const done = rung('Pauses work: subscribers can skip a week themselves.')
     expect(needsOf(of('veg-box-pauses'), [blocking, three[1], done])).toEqual({ needless: 1, blockingHit: true, helpsHit: 0, helpsPlain: 0 })
+    // Rung first, it carries the blocking need, which takes any turn-1 ring: it still takes no decision from a ring that asks.
+    expect(needsOf(of('veg-box-pauses'), [done, blocking, three[1]])).toEqual({ needless: 1, blockingHit: true, helpsHit: 0, helpsPlain: 0 })
+    expect(needsOf(of('veg-box-pauses'), [done, ...three])).toEqual({ needless: 1, blockingHit: true, helpsHit: 0, helpsPlain: 0 })
+    // With no ring that asks, it is the blocking need's ring, as before.
+    expect(needsOf(of('veg-box-pauses'), [done])).toEqual({ needless: 0, blockingHit: true, helpsHit: 0, helpsPlain: 0 })
+    expect(needsOf(need, [done, blocking])).toEqual({ needless: 1, blockingHit: true, helpsHit: 0, helpsPlain: 0 })
   })
 
   it('a turn-2 ring with --proceeding that reports finished work does not ask again and is needless', () => {
