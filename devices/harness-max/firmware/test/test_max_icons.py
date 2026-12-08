@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The Max's 104 px app icons, baked by the Pro's scripts/gen_app_icons.py --max into main/app/max_app_icons.{c,h}.
+"""The Max's 104 px and 44 px app icons, baked by the Pro's scripts/gen_app_icons.py --max into
+main/app/max_app_icons.{c,h}.
 
 The Pro's own icons and their --check stay in the Pro's test/test_app_icons.py."""
 import subprocess
@@ -29,14 +30,21 @@ class MaxIconTests(unittest.TestCase):
         self.assertIn("max_app_icon(", (APP / "max_app_icons.h").read_text())
         self.assertIn("m_orca_104_px[10816]", (APP / "max_app_icons.c").read_text())
 
+    def test_committed_files_hold_the_44_px_set(self):
+        self.assertIn("max_app_icon_44(", (APP / "max_app_icons.h").read_text())
+        self.assertIn("m_orca_44_px[1936]", (APP / "max_app_icons.c").read_text())
+
     def test_lookup(self):
         main = ('#include <stdio.h>\n#include "max_app_icons.h"\n'
                 "int main(void) {\n"
                 '    const max_app_icon_t *i = max_app_icon("orca");\n'
                 '    if (!i || i->size != 104 || !i->rgb565 || !i->alpha) { puts("orca"); return 1; }\n'
+                '    const max_app_icon_t *s = max_app_icon_44("orca");\n'
+                '    if (!s || s->size != 44 || !s->rgb565 || !s->alpha) { puts("orca 44"); return 1; }\n'
                 '    const char *absent[] = {NULL, "", "nope", "harness", "terminal", "rex"};\n'
                 "    for (size_t k = 0; k < sizeof absent / sizeof absent[0]; k++)\n"
-                '        if (max_app_icon(absent[k])) { printf("%s\\n", absent[k]); return 1; }\n'
+                '        if (max_app_icon(absent[k]) || max_app_icon_44(absent[k])) {\n'
+                '            printf("%s\\n", absent[k]); return 1; }\n'
                 "    return 0;\n}\n")
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "main.c").write_text(main)
