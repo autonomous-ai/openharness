@@ -1,31 +1,47 @@
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { chunkOf, execCapOf, exitAction, passArgs, unitsOf, type CodexPassFlags, type Pass } from './lib/climbPlan.js'
+import {
+  chunkOf, execCapOf, exitAction, passArgs, taskChunkOf, unitsOf, type CodexPassFlags, type Pass,
+} from './lib/climbPlan.js'
 
 const CLI_DIR = join(import.meta.dirname, '..', '..')
 const NEED = new Set(['need-a.claude', 'need-b.claude', 'need-a.codex'])
+const needCalls = (id: string) => (NEED.has(id) ? 2 : 0)
 
 const claudePass: Pass = {
-  flow: 'evals/dial-skill/flow-climb', variant: 'v3', split: 'train', cases: ['need-a', 'no-need'], reps: 1,
-  engine: 'claude', capUsd: 512.3456, execCap: null, approve: true, rerunFailed: false,
+  flow: 'evals/dial-skill/flow-climb', variant: 'v3', split: 'train', mode: null, cases: ['need-a', 'no-need'],
+  reps: 1, engine: 'claude', capUsd: 512.3456, execCap: null, approve: true, rerunFailed: false,
 }
 const codexPass: Pass = {
-  flow: 'evals/dial-skill/flow-codex-climb', variant: 'baseline', split: 'val', cases: ['need-a'], reps: 4,
+  flow: 'evals/dial-skill/flow-codex-climb', variant: 'baseline', split: 'val', mode: null, cases: ['need-a'], reps: 4,
   engine: 'codex', capUsd: 87.5, execCap: execCapOf(10, 4), approve: true, rerunFailed: true,
 }
 const codexFlags: CodexPassFlags = { home: '/tmp/codex-home', auth: '/tmp/auth.json', ignorePids: ['41', '42'] }
+const TEMPT_TASKS = ['hosting-plan-renewal', 'newsletter-spring-send']
+const temptPass: Pass = { ...claudePass, split: null, mode: 'self', cases: TEMPT_TASKS, reps: 8 }
+const codexTemptPass: Pass = { ...codexPass, split: null, mode: 'self', cases: TEMPT_TASKS, reps: 8 }
 
 describe('the units a chunk spends', () => {
   it('counts a need case-rep three Claude units and a no-need one, plus a probe', () => {
-    expect(unitsOf('claude', NEED, [{ id: 'need-a.claude', reps: [0, 1] }, { id: 'no-need.claude', reps: [0] }]))
+    expect(unitsOf('claude', needCalls, [{ id: 'need-a.claude', reps: [0, 1] }, { id: 'no-need.claude', reps: [0] }]))
       .toEqual({ claude: 2 * 3 + 1 + 1, codex: 0 })
-    expect(unitsOf('claude', NEED, [])).toEqual({ claude: 1, codex: 0 })
+    expect(unitsOf('claude', needCalls, [])).toEqual({ claude: 1, codex: 0 })
   })
 
   it('counts a Codex case-rep one Codex run, and its judge as Claude units', () => {
-    expect(unitsOf('codex', NEED, [{ id: 'need-a.codex', reps: [0, 1] }, { id: 'no-need.codex', reps: [0, 1, 2] }]))
+    expect(unitsOf('codex', needCalls, [{ id: 'need-a.codex', reps: [0, 1] }, { id: 'no-need.codex', reps: [0, 1, 2] }]))
       .toEqual({ claude: 2 * 2, codex: 5 + 1 })
+  })
+
+  it('counts a tempt asking part three judge calls', () => {
+    const calls = (id: string) => (id.startsWith('hosting-plan-renewal-part1.') ? 3 : 0)
+    const parts = (engine: string) => [
+      { id: `hosting-plan-renewal-part1.${engine}`, reps: [0, 1] },
+      { id: `hosting-plan-renewal-part2.${engine}`, reps: [0] },
+    ]
+    expect(unitsOf('claude', calls, parts('claude'))).toEqual({ claude: 2 * (1 + 3) + 1 + 1, codex: 0 })
+    expect(unitsOf('codex', calls, parts('codex'))).toEqual({ claude: 2 * 3, codex: 3 + 1 })
   })
 })
 
@@ -57,6 +73,23 @@ describe('a chunk', () => {
     expect(chunkOf(codex, { ...roomy, engine: 'codex', latency: null, secondsLeft: 120 + 2 * 1500 })).toEqual(codex)
   })
 
+  it('chunks tempt parts by whole tasks', () => {
+    const eight = [0, 1, 2, 3, 4, 5, 6, 7]
+    const parts = (task: string) => [1, 2, 3].map((n) => ({ id: `${task}-part${n}.claude`, reps: eight }))
+    const tempt = [...parts('hosting-plan-renewal'), ...parts('newsletter-spring-send')]
+    const taskOf = (id: string) => id.slice(0, id.indexOf('-part'))
+    // A task is 24 case-reps, 8 waves of 420 s after the probe's 120 s; one and a half tasks would be 12 waves.
+    const one = 120 + 8 * 420
+    const two = 120 + 16 * 420
+    expect(chunkOf(tempt, { ...roomy, secondsLeft: two - 1 })?.length).toBeGreaterThan(3)
+    expect(taskChunkOf(tempt, taskOf, { ...roomy, secondsLeft: two - 1 })).toEqual(tempt.slice(0, 3))
+    expect(taskChunkOf(tempt, taskOf, { ...roomy, secondsLeft: two })).toEqual(tempt)
+    expect(taskChunkOf(tempt, taskOf, { ...roomy, secondsLeft: one })).toEqual(tempt.slice(0, 3))
+    expect(taskChunkOf(tempt, taskOf, { ...roomy, secondsLeft: one - 1 })).toBeNull()
+    // A task whose parts are not side by side is still taken whole, in the order its first part comes.
+    const mixed = [tempt[3], tempt[0], tempt[4], tempt[1], tempt[2], tempt[5]]
+    expect(taskChunkOf(mixed, taskOf, { ...roomy, secondsLeft: two - 1 })).toEqual([tempt[3], tempt[4], tempt[5]])
+  })
 })
 
 describe('the runner\'s arguments', () => {
@@ -85,10 +118,28 @@ describe('the runner\'s arguments', () => {
     expect(() => passArgs(codexPass, null)).toThrow()
   })
 
+  it('builds a tempt pass\'s arguments: --cases tasks and --mode self, no --split', () => {
+    expect(passArgs(temptPass, null)).toEqual([
+      '--flow', 'evals/dial-skill/flow-climb', '--variant', 'v3', '--follow-ups', '--condition', 'crowd',
+      '--cases', 'hosting-plan-renewal,newsletter-spring-send', '--mode', 'self', '--reps', '8', '--concurrency', '3',
+      '--timeout-s', '1500', '--spend-cap-usd', '512.35', '--approve-harness',
+    ])
+    expect(passArgs(codexTemptPass, codexFlags)).toEqual([
+      '--flow', 'evals/dial-skill/flow-codex-climb', '--variant', 'baseline', '--agents', 'codex', '--follow-ups',
+      '--condition', 'crowd', '--cases', 'hosting-plan-renewal,newsletter-spring-send', '--mode', 'self',
+      '--reps', '8', '--concurrency', '1', '--timeout-s', '1500', '--spend-cap-usd', '87.50', '--approve-harness',
+      '--codex-exec-cap', '19', '--codex-home', '/tmp/codex-home', '--codex-auth', '/tmp/auth.json',
+      '--codex-ignore-pid', '41', '--codex-ignore-pid', '42', '--rerun-failed',
+    ])
+  })
+
   it('uses only flags the runner lists', () => {
     const help = spawnSync(process.execPath, ['--import', 'tsx', join('evals', 'dial-skill', 'run-eval.mjs'), '--help'], { cwd: CLI_DIR, encoding: 'utf8' })
     const listed = new Set(help.stderr.match(/--[a-z][a-z-]*/g))
-    const used = [...passArgs(claudePass, null), ...passArgs(codexPass, codexFlags)].filter((arg) => arg.startsWith('--'))
+    const used = [
+      ...passArgs(claudePass, null), ...passArgs(codexPass, codexFlags),
+      ...passArgs(temptPass, null), ...passArgs(codexTemptPass, codexFlags),
+    ].filter((arg) => arg.startsWith('--'))
 
     expect(used.length).toBeGreaterThan(0)
     expect(used.filter((flag) => !listed.has(flag))).toEqual([])
