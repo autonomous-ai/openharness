@@ -31,8 +31,7 @@ const { createHomeAdopter } = await import('../../engines/kit/homeAdoption.js')
 const { DeviceResultJournal } = await import('../autonomous-device/resultJournal.js')
 
 const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
-// On a real Windows (the VM) the flush is EPERM whatever the fixture does, and two of these writers still check POSIX
-// modes and paths after it (see the cases below).
+// On a real Windows the flush is EPERM whatever the fixture does.
 const REAL_WINDOWS = process.platform === 'win32'
 let root = ''
 beforeEach(() => {
@@ -87,15 +86,14 @@ describe('directory flushes on Windows', () => {
     expect(await asWindows(() => journal.load())).toEqual({ results: [1] })
   })
 
-  // On a real Windows the journal's POSIX owner and mode checks refuse it first (homeAdoption.ts `inspect`).
-  it.skipIf(REAL_WINDOWS)('an engine home adoption is published without one', async () => {
-    const adopter = createHomeAdopter(join(root, 'data', 'engine-homes.json'))
-    expect(await asWindows(() => adopter.adopt({ claude: [], codex: ['/new'] }))).toEqual({ claude: [], codex: ['/new'] })
+  it('an engine home adoption is published without one', async () => {
+    // A home absolute on the host: on Windows a POSIX one ('/new') is not a home (homeAdoption.ts `homeIsAbsolute`).
+    const adopter = createHomeAdopter(join(root, 'data', 'engine-homes.json')), home = join(root, 'new')
+    expect(await asWindows(() => adopter.adopt({ claude: [], codex: [home] }))).toEqual({ claude: [], codex: [home] })
     expect(windows.directoryFlushes).toBe(0)
   })
 
-  // On a real Windows its route walk looks for a `/` root first (nativeHookFiles.ts `directoryPath`).
-  it.skipIf(REAL_WINDOWS)('a grid launch configuration is published (hook preparation\'s directory confirmations) without one', async () => {
+  it('a grid launch configuration is published (hook preparation\'s directory confirmations) without one', async () => {
     // The data folder is read as the module loads (config/env.ts).
     vi.stubEnv('HOME', root)
     vi.stubEnv('USERPROFILE', root)
