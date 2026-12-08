@@ -916,20 +916,25 @@ describe('the Needs you rows of a round dial', () => {
     const left = dial.messages.length
     engine.type('!exit')
     await until('its SessionEnd hook to run', () => engine.ran(d, 'SessionEnd'), 30_000, 100)
-    await rowGone(dial, id, left)
+    const gone = dial.messages.indexOf(await rowGone(dial, id, left))
     // Still its agent's: its --list holds it, and nothing said it went.
     expect(await open(d, caller, cwd)).toEqual([id])
     expect(closes(d)).toEqual([])
 
-    // The same session resumed in a new process, as `claude --resume` does: listed again, its card is a row again.
+    // The same session resumed in a new process, as `claude --resume` does: listed again, its card is a row again. The rows
+    // are told as the session comes back, but the ring is read once a second: a resume within that second sends no agent
+    // frame, as the ring never showed it ended (Linux CI resumed 0.6 s after the end, 2026-12-08).
     const back = await Outside.start(d, 'fix-login', { TERM_PROGRAM: 'ghostty' }, undefined, { resume: engine.sessionId })
     outside.push(back)
     expect(back.sessionId).toBe(engine.sessionId)
-    await listed(dial, back.id, left)
-    expect(await row(dial, (each) => each.id === id, 'the row back', left))
+    expect(await row(dial, (each) => each.id === id, 'the row back', gone))
       .toMatchObject({ agentId: engine.id, name: 'fix-login', text: WAITING, kind: 'card' })
-    // The list asked for now is the barrier: every frame of its return is in by then. It rang once, before it left.
+    // The list asked for now is the barrier: every frame of its return is in by then, and it lists the agent live, its Voice
+    // back (an ended one is `s` alone). It rang once, before it left.
+    const asked = dial.messages.length
     expect(await listAgain(dial)).toMatchObject([{ id, agentId: engine.id, text: WAITING }])
+    expect(dial.messages.slice(asked).filter((m) => m.t === 'agent' && m.id === back.id).at(-1))
+      .toMatchObject({ caps: expect.stringContaining('v') })
     for (const what of ['ring', 'take'] as const) expect(said(dial, id, what, left)).toEqual([])
     expect(said(dial, id, 'ring')).toHaveLength(1)
     expect(await open(d, caller, cwd)).toEqual([id])
