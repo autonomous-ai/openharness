@@ -18,7 +18,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { basename, join } from 'node:path'
-import { beforeAll, describe, it } from 'vitest'
+import { describe, it } from 'vitest'
 import { startStub, type CodexStub, type Step, type StubRequest } from '../evals/dial-skill/lib/codexStub.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 import { Desk } from './harness/desk.js'
@@ -57,7 +57,8 @@ function script(body: StubRequest): Step {
 const versionOf = (install: string): string => execFileSync(join(install, 'bin', 'codex'), ['--version'], { encoding: 'utf8' }).trim()
 const q = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`
 
-/** Whether the container reaches the network: a connect to a public address must fail within 5 s. */
+/** Whether the container reaches the network: a connect to a public address must fail within 5 s. Checked in each case,
+ *  never in a hook: a hook that throws leaves its cases skipped, and the summary would not say why. */
 function networkCheck(): Promise<string> {
   return new Promise((resolve, reject) => {
     const socket = connect({ host: '1.1.1.1', port: 443 })
@@ -320,17 +321,12 @@ describe('Codex hook trust on a real Codex', () => {
     return
   }
 
-  let network = ''
-  beforeAll(async () => {
-    network = await networkCheck()
-  }, 10_000)
-
   for (const install of installs) {
     it(`${basename(install)}: ${versionOf(install)}`, async () => {
       const c = new Case(install)
       let failure: Error | null = null
       try {
-        c.evidence(`network check: no connection (${network})`)
+        c.evidence(`network check: no connection (${await networkCheck()})`)
         c.evidence(`bundle: ${execFileSync(process.execPath, [join(BUNDLE!, 'cli.js'), '--version'], { encoding: 'utf8' }).trim()}`)
         const { work, env } = await c.setUp()
         await c.turn(work, env)
