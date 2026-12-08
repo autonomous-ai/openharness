@@ -9458,6 +9458,18 @@ describe('the Notifications setting (docs/plans/2026-11-16-dial-agent-notify-des
     expect(await requests.harness_devices_list({}, { local: true, owner: true })).not.toHaveProperty('status.notify')
   })
 
+  // A fresh install (#4906): no file is Needs you, said on the first status and followed by a turn's end, and the default
+  // is not written, so it stays a default.
+  it('with no saved mode, the first status says Needs you and an ordinary finished turn draws its tile alone', async () => {
+    rmSync(join(dataDir, 'dial-notify.json'))
+    const { core, port } = await listening({ decideTier: null })
+    seen.dial.onDialStatus({ attached: true, id: 'usb-1' })
+    expect(statuses(core)).toEqual([{ type: 'dial_status', payload: { attached: true, id: 'usb-1', notify: 'you' } }])
+    summary(port, 'a1', { recap: 'The requested build is ready.' })
+    await eventually(() => expect(calls('summary')).toEqual([['a1', 'The requested build is ready.', 'done', 'silent', undefined, false]]))
+    expect(existsSync(join(dataDir, 'dial-notify.json'))).toBe(false)
+  })
+
   it('the listener\'s notify stores the mode, says the status again and answers it', async () => {
     const { core, listener } = await listening()
     seen.dial.onDialStatus({ attached: true, id: 'usb-1' })
