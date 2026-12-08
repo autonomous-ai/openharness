@@ -1373,6 +1373,18 @@ describe('the value from the dial', () => {
     expect(count('dial_value_ring_away_answered_2m_installation_days')).toBe(1)
   })
 
+  // A card the limits made quiet was shown and never rang: its answer is a wait as any card's, and no ring answered.
+  it('a quiet card\'s wait answered is no ring answered, away or not', () => {
+    const { usage, prefixed, away } = rig()
+    usage.attached(true)
+    away.add('a')
+    usage.waitOpened('notice:1', 'a', true, true)
+    usage.waitEnded('notice:1', 'answered')
+    vi.advanceTimersByTime(10_000)
+    expect(prefixed('dial_value_')).toEqual([])
+    expect(prefixed('dial_wait_')).toEqual(['dial_wait_elsewhere_under_30s'])
+  })
+
   it('with no dial attached nothing rings and nothing is announced', () => {
     const { usage, prefixed, away } = rig()
     away.add('a')

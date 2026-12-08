@@ -23061,6 +23061,20 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect(await waits(port)).toEqual({ dial_wait_elsewhere_2m_to_10m: 1, dial_value_ring_answered_10m: 1 })
     })
 
+    // A card the limits made quiet never rang: its close answers its wait as any card's, and is no ring answered.
+    it('a quiet card\'s close within 10 minutes answers its wait, and is no ring answered', async () => {
+      vi.useFakeTimers()
+      const { port, listener } = withNotices()
+      port.observed(hook('session-start'))
+      await attach(port)
+      outsideNotice(listener, 'Waiting · Connect the VPN')
+      // Within the agent's minute: shown, quiet.
+      outsideNotice(listener, 'Waiting · Sign in to the registry')
+      await vi.advanceTimersByTimeAsync(599_000)
+      for (const id of listed(listener, 'sess-1')) done(listener, 'sess-1', id)
+      expect(await waits(port)).toEqual({ dial_wait_elsewhere_2m_to_10m: 2, dial_value_ring_answered_10m: 1 })
+    })
+
     it('the person\'s typed prompt closes a proceeding card by typed', () => {
       const { port, listener } = withNotices()
       port.observed(hook('session-start'))

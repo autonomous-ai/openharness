@@ -173,7 +173,7 @@ describe('Notices', () => {
     const { notices, state, calls, counted } = desk()
     notices.notify(notice(VPN))
     state.at = 30_000
-    expect(notices.notify(notice('Another line'))).toEqual({ result: 'shown', card: { id: cid(2), kind: 'plain' } })
+    expect(notices.notify(notice('Another line'))).toEqual({ result: 'shown', card: { id: cid(2), kind: 'plain', quiet: true } })
     expect(calls.map((c) => [c[0], c[2]])).toEqual([['ask', qid(1)], ['close', qid(1)], ['hold', qid(2)]])
     expect(notices.needCards().map(({ id, newAt }) => [id, newAt])).toEqual([[cid(1), 0], [cid(2), undefined]])
     expect(counted).toEqual([['claude', 'shown', 'plain'], ['claude', 'shown', 'plain']])
@@ -842,7 +842,7 @@ describe('several cards an agent', () => {
       rig.notices.ended(`o${n}`)
     }
     clear(rig)
-    expect(say(rig, W(2))).toEqual({ result: 'shown', card: { id: cid(21), kind: 'waiting' } })
+    expect(say(rig, W(2))).toEqual({ result: 'shown', card: { id: cid(21), kind: 'waiting', quiet: true } })
     expect(rig.calls).toEqual([['close', 'a', qid(1)], ['hold', 'a', qid(21), card(`${W(2)} (1/2)`)]])
     expect(rig.notices.card(cid(21))).toMatchObject({ newAt: undefined })
     expect(lines(rig)).toEqual([W(1), W(2)])
@@ -1915,7 +1915,7 @@ describe('a card\'s own need, for a dial that says needs', () => {
     const rig = desk()
     say(rig, W(1))
     expect(hourLeft(rig)).toBe(19)
-    expect(say(rig, W(2))).toEqual({ result: 'shown', card: { id: cid(22), kind: 'waiting' } })
+    expect(say(rig, W(2))).toEqual({ result: 'shown', card: { id: cid(22), kind: 'waiting', quiet: true } })
     expect(news(rig)).toEqual([[cid(1), 0], [cid(22), undefined]])
   })
 
@@ -2367,7 +2367,7 @@ describe('a notice in Clarify\'s turn', () => {
     for (let n = 0; n < 20; n++) expect(notices.notify(notice(VPN, `b${n}`)).result).toBe('shown')
     expect(asks()).toHaveLength(20)
     // The twenty-first is quiet.
-    expect(notices.notify(notice(VPN, 'b20')).card).toEqual({ id: cid(21), kind: 'plain' })
+    expect(notices.notify(notice(VPN, 'b20')).card).toEqual({ id: cid(21), kind: 'plain', quiet: true })
     expect(asks()).toHaveLength(20)
     expect(notices.card(cid(21))).toMatchObject({ newAt: undefined })
   })
@@ -2508,13 +2508,14 @@ describe('the limits gate the sound, and the same text is the open card', () => 
     rig.state.at = 2 * MIN
     rig.notices.done(by('a'), cid(1))
     rig.calls.length = 0
-    expect(rig.notices.notify(notice(W(1), 'a'))).toEqual({ result: 'shown', card: { id: cid(2), kind: 'waiting' } })
+    // Quiet, and it says so: its wait is no ring answered.
+    expect(rig.notices.notify(notice(W(1), 'a'))).toStrictEqual({ result: 'shown', card: { id: cid(2), kind: 'waiting', quiet: true } })
     expect(rig.calls).toEqual([['hold', 'a', qid(2), card(W(1))]])
     expect(news(rig)).toEqual([[cid(2), undefined]])
     rig.state.at = 10 * MIN
     rig.notices.done(by('a'), cid(2))
     rig.calls.length = 0
-    expect(rig.notices.notify(notice(W(1), 'a')).card).toEqual({ id: cid(3), kind: 'waiting' })
+    expect(rig.notices.notify(notice(W(1), 'a')).card).toStrictEqual({ id: cid(3), kind: 'waiting' })
     expect(rig.calls).toEqual([['ask', 'a', qid(3), card(W(1))]])
     expect(news(rig)).toEqual([[cid(3), 10 * MIN]])
   })
