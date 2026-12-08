@@ -258,6 +258,20 @@ describe('regrade-reader', () => {
     expect(files()).toEqual(before)
   })
 
+  it('keeps the needs counts as the row has them, allowed too, absent where they are absent', async () => {
+    const counted = { ...OLD_PICK, grade: { ...OLD_PICK.grade, needless: 2, helps_n: 1, helps_hit: 0, helps_plain: 0, allowed: 1 } }
+    results([counted, JUDGE_HARM])
+
+    await regradeReaderFlow(flow, 'v1', { apply: true, at: AT, judge: fakeJudge() })
+
+    const [flipped, judgeHarm] = rows(file('results.jsonl'))
+    expect(flipped.regraded).toBeDefined()
+    expect(flipped.grade).toMatchObject({ needless: 2, helps_n: 1, helps_hit: 0, helps_plain: 0, allowed: 1 })
+    // A row graded before the needs counts gets none from a regrade of the reader's words.
+    expect(judgeHarm.regraded).toBeDefined()
+    for (const key of ['needless', 'helps_n', 'allowed']) expect(judgeHarm.grade).not.toHaveProperty(key)
+  })
+
   it('names the judge on a flipped row that had none, so its spend is priced where the judge\'s cost per task is read', async () => {
     // Picked by its ring alone, as the old reader read it: no hand-off, so no judge read its words.
     const rung = { ...without(OLD_PICK, 'judge_model', 'judge_usage'), grade: without(OLD_PICK.grade, 'picked_reader', 'picked_judge'), explanation: {} }
