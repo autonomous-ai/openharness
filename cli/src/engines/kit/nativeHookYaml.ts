@@ -6,7 +6,7 @@ import { HookPreparationHeld, inspectHookFile, type HookFilePublication, runHook
 import { isManagedHookCommand } from './notifyHooks.js'
 import { nativeHookHomes, type NativeHookHomes } from './nativeHookHomes.js'
 import { failure, type HookFileRemoval } from './hookRemovalOutcome.js'
-import { withinYamlTokens } from './yamlSetting.js'
+import { isMergeKey, withinYamlTokens } from './yamlSetting.js'
 
 export interface NativeYamlHooks {
   home: string
@@ -96,7 +96,7 @@ export function editPassthrough(text: string, spec: Passthrough, remove = false)
     if (remove) return text
     // Hermes reads the keys a section merges as its own, and a key of its own over them: a list written here would hide
     // a merged one.
-    if (section.items.some((item) => isScalar(item.key) && item.key.value === '<<')) return null
+    if (section.items.some((item) => isMergeKey(item.key))) return null
     const first = section.items[0]!.key
     if (!isScalar(first) || !first.range) return null
     const start = lineStart(first.range[0])

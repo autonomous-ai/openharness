@@ -101,8 +101,8 @@ export async function readYamlSetting(file: string, section: string, key: string
   } catch { return null } // A chain of merges deeper than the stack.
 }
 
-/** A plain `<<` key, which yaml reads as a merge with `merge: true`. */
-function isMergeKey(key: unknown): boolean {
+/** A plain `<<` key: a merge to PyYAML, and to yaml with `merge: true` or in a YAML 1.1 document. */
+export function isMergeKey(key: unknown): boolean {
   if (!isScalar(key)) return false
   return typeof key.value === 'symbol' ? key.value.description === '<<' : key.value === '<<' && (!key.type || key.type === Scalar.PLAIN)
 }
