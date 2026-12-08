@@ -322,7 +322,9 @@ it('retains an unreadable competing directory even after the parent was found', 
   }) as typeof fs.opendirSync)
   expect(() => bindings.savedTranscriptEvidence('codex', A, path)).toThrow('could not be read completely')
 })
-it('does not infer an empty directory from an iterator acquired during an ancestor round trip', () => {
+// Windows does not rename a folder while a directory under it is open (EPERM, Dell run, #4919): the round trip cannot
+// be staged there, and cannot happen to a listing either.
+it.skipIf(process.platform === 'win32')('does not infer an empty directory from an iterator acquired during an ancestor round trip', () => {
   const path = child(), sessions = join(home, 'sessions'), elsewhere = join(root, 'empty')
   fs.mkdirSync(elsewhere)
   // Every look makes its own round trip, so the route never holds still.
