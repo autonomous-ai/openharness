@@ -379,7 +379,9 @@ async function collect(response: Record<string, unknown> = {}, credential?: stri
     if (req.method !== 'POST') { res.writeHead(405).end(); return }
     if (credential && req.headers['x-harness-hook-token'] !== credential) { req.resume(); res.writeHead(401).end(); return }
     let raw = ''
-    req.on('data', (chunk) => { raw += chunk.toString() })
+    // Decoded as a stream: a body of a few chunks (AskUserQuestion's) splits a character between two.
+    req.setEncoding('utf8')
+    req.on('data', (chunk: string) => { raw += chunk })
     req.on('end', () => {
       requests.push({ url: req.url ?? '', body: JSON.parse(raw) as Record<string, unknown> })
       firedAts.push(req.headers['x-harness-hook-fired-at'] as string | undefined)
@@ -4399,6 +4401,101 @@ describe('hook notify: waits, turn ends and subagents from a pane', () => {
     expect(requests.map((request) => [request.url, request.body.sessionId, request.body.toolName])).toEqual([
       ['/api/hook/wait', 'sess-1', 'AskUserQuestion'], ['/api/hook/wait', 'sess-1', 'AskUserQuestion'],
     ])
+  })
+
+  describe('AskUserQuestion\'s questions', () => {
+    const fake = (...parts: string[]) => parts.join('')
+    const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+    /** Whether any 6 characters of [key] are in [text]. */
+    const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+    /** Claude Code's PreToolUse for AskUserQuestion, with its input as Claude Code gives it. */
+    const asking = (questions: unknown, fields: Record<string, unknown> = {}) => ({
+      hook_event_name: 'PreToolUse', session_id: 'sess-1', tool_name: 'AskUserQuestion', tool_input: { questions }, ...fields,
+    })
+    const described = (labels: unknown[]) => labels.map((label) => ({ label, description: 'what-it-does' }))
+    const one = (question: unknown, labels: unknown[]) => ({ question, header: 'Pick', multiSelect: false, options: described(labels) })
+
+    it('claude AskUserQuestion\'s PreToolUse posts its questions, masked, after the wait', async () => {
+      const { port, requests } = await collect()
+      const stdout = await runHook({ port, tmuxPane: '%4', input: asking([
+        { question: 'Which region should the deploy use?', header: 'Region', multiSelect: false, options: described(['us-east-1', `Use ${KEY}`]) },
+        { question: 'Which checks?', header: 'Checks', multiSelect: true, options: described(['Unit', 'End to end']) },
+      ]) })
+      // Claude Code reads any stdout of a PreToolUse as a decision.
+      expect(stdout).toBe('')
+      expect(urls(requests)).toEqual(['/api/hook/wait', '/api/hook/question'])
+      expect(requests[1].body).toEqual({
+        engine: 'claude', sessionId: 'sess-1', tmuxPane: '%4', runtimeHints: [{ backend: 'tmux', paneId: '%4' }], callerPid: expect.any(Number),
+        questions: [
+          { question: 'Which region should the deploy use?', options: ['us-east-1', 'Use [secret]'] },
+          { question: 'Which checks?', options: ['Unit', 'End to end'] },
+        ],
+      })
+      expect(requests[0].body).not.toHaveProperty('questions')
+      expect(leaks(JSON.stringify(requests), KEY)).toBe(false)
+      expect(JSON.stringify(requests)).not.toMatch(/what-it-does|Region|Checks|multiSelect/)
+    })
+
+    it('folds white space and sends nothing with a control character', async () => {
+      const { port, requests } = await collect()
+      await runHook({ port, tmuxPane: '%4', input: asking([one('Which\nregion\tshould  it use? ', [' us-east-1\n(Virginia)', 'No'])]) })
+      await runHook({ port, tmuxPane: '%4', input: asking([one('Which region\u001b[31m?', ['us-east-1', 'No'])]) })
+      await runHook({ port, tmuxPane: '%4', input: asking([one('Which region?', ['us-east-1\u007f', 'No'])]) })
+      expect(urls(requests)).toEqual(['/api/hook/wait', '/api/hook/question', '/api/hook/wait', '/api/hook/wait'])
+      expect(requests[1].body.questions).toEqual([{ question: 'Which region should it use?', options: ['us-east-1 (Virginia)', 'No'] }])
+    })
+
+    it('takes each bound exactly', async () => {
+      const { port, requests } = await collect()
+      const question = '😀'.repeat(1000) // 2,000 UTF-16 units
+      const label = '😀'.repeat(100) // 200
+      await runHook({ port, tmuxPane: '%4', input: asking(Array.from({ length: 4 }, () => one(question, Array.from({ length: 8 }, () => label)))) })
+      expect(urls(requests)).toEqual(['/api/hook/wait', '/api/hook/question'])
+      expect(requests[1].body.questions).toEqual(Array.from({ length: 4 }, () => ({ question, options: Array.from({ length: 8 }, () => label) })))
+    })
+
+    const yes = one('Ship it?', ['Yes', 'No'])
+    it.each([
+      ['five questions', asking([yes, yes, yes, yes, yes])],
+      ['nine options', asking([one('Ship it?', Array.from({ length: 9 }, (_, i) => `Option ${i + 1}`))])],
+      ['a question of 2,001 units', asking([one(`${'😀'.repeat(1000)}a`, ['Yes'])])],
+      ['a label of 201 units', asking([one('Ship it?', [`${'😀'.repeat(100)}a`])])],
+      // `://u:p@h` masks as `://u:[secret]@h`, 7 units longer.
+      ['a label its mask makes 201 units', asking([one('Ship it?', ['Use ://u:p@h '.padEnd(194, 'x')])])],
+      ['a label not a string', asking([one('Ship it?', [7])])],
+      ['no questions', asking([])],
+      ['questions not a list', asking('Ship it?')],
+      // A lone surrogate is 6 bytes in JSON: 14,400 of them pass the route's 48 KiB.
+      ['a body past the route\'s limit', asking(Array.from({ length: 4 }, () => one('\ud800'.repeat(2000), Array.from({ length: 8 }, () => '\ud800'.repeat(200)))))],
+    ])('sends only the wait when AskUserQuestion\'s input passes a bound: %s', async (_name, input) => {
+      const { port, requests } = await collect()
+      await runHook({ port, tmuxPane: '%4', input })
+      expect(urls(requests)).toEqual(['/api/hook/wait'])
+    })
+
+    it('codex request_user_input and claude AskUserQuestion\'s PermissionRequest send no question', async () => {
+      const { port, requests } = await collect()
+      await runHook({ port, engine: 'codex', tmuxPane: '%4', input: { ...asking([{ id: 'q1', header: 'Ship', question: 'Ship it?', options: described(['Yes', 'No']) }]), tool_name: 'request_user_input' } })
+      await runHook({ port, tmuxPane: '%4', input: asking([yes], { hook_event_name: 'PermissionRequest' }) })
+      expect(urls(requests)).toEqual(['/api/hook/wait', '/api/hook/wait'])
+    })
+
+    // A daemon that did not take the wait is not asked again: one that never answers would hold the dialog twice as long.
+    it.each([403, 'never'] as const)('claude sends no question when the daemon answers the wait %s', async (answer) => {
+      const seen: string[] = []
+      const server = createServer((req, res) => {
+        seen.push(req.url ?? '')
+        req.resume()
+        if (answer !== 'never') res.writeHead(answer).end('{}')
+      })
+      servers.push(server)
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('test server did not bind a TCP port')
+      const stdout = await runHook({ port: address.port, tmuxPane: '%4', input: asking([yes]) })
+      server.closeAllConnections()
+      expect([stdout, seen]).toEqual(['', ['/api/hook/wait']])
+    })
   })
 
   it('codex Stop in a pane posts turn-stop; codex Interrupt posts turn-stop with status interrupted', async () => {
