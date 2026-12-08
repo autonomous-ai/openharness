@@ -11,9 +11,9 @@
 // differs, or a hooks copy that differs, is left as it is: init exits 2 naming the keys or files, so a person decides.
 //
 // run drives the flow's rounds (lib/climbRound.ts) through the runner, one chunk at a time, until the climb stops or
-// waits for the judge audit; it prints why and exits 0. A refusal exits 2. A signal ends the pass that runs, releases
-// the lock and exits 128 plus the signal's number. The flow's climb.window ('any', or 'night') says when passes run, and
-// climb.resume_hours (at least 1) how long it waits after an account limit.
+// waits for the judge audit; it prints why and exits 0. A refusal, its own or the runner's, exits 2. A signal ends the
+// pass that runs, releases the lock and exits 128 plus the signal's number. The flow's climb.window ('any', or 'night')
+// says when passes run, and climb.resume_hours (at least 1) how long it waits after an account limit.
 //
 // stage copies the climb's best into the test flow's folder of the same name, for the final check: its SKILL.md, and a
 // Claude best's hooks.json and harness-answers.json with it. A folder already there with the same files is left as it is;
@@ -30,7 +30,7 @@ import { climbSettings, climbStates, hooksDrift, initFlow, readState, stageBest 
 import { climbFiles, holdRunLock } from './lib/climbLedger.ts';
 import { passArgs } from './lib/climbPlan.ts';
 import { propose } from './lib/climbPropose.ts';
-import { climb } from './lib/climbRound.ts';
+import { climb, REFUSED } from './lib/climbRound.ts';
 import { loadScenarios } from './lib/scenarios.ts';
 
 const USAGE = [
@@ -182,7 +182,8 @@ async function run(args) {
       log: (line) => console.log(line),
     });
     console.log(`${flow}: ${outcome.waiting ? '' : 'the climb stopped: '}${outcome.why}`);
-    exit = 0;
+    // The runner's refusal waits on a person, as one of climb.mjs's own does.
+    exit = outcome.why === REFUSED ? 2 : 0;
   } catch (error) {
     console.error(`climb: ${error.message}`);
   } finally {
