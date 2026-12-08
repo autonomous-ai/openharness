@@ -2910,7 +2910,10 @@ describe('delivery correlation', () => {
 
 // #4836: builders' `harness send` messages sat `[inject] queued` for many minutes while the agent worked, though Claude Code
 // and Codex take typing mid-turn as a person's message does. A delivery to them goes at once; the holds that stay are a
-// delivery's paste under way, a control held, a cancel pressing, and a dialog on the pane.
+// delivery's paste under way, a control held, a cancel pressing, and a dialog on the pane. One typed into a running turn is
+// written, and its own turn is never seen (Codex steers the running turn with it): `unknown`, never `started`, which says
+// the turn running is its own. Said `started`, a quiet line (an agent browser's ready, Hachi's wake) made that turn, the
+// person's, end with no recap and no notification (core/deliveries.ts `quietStarted`).
 describe('a delivery sent while the agent works', () => {
   afterEach(() => vi.useRealTimers())
 
@@ -2938,7 +2941,7 @@ describe('a delivery sent while the agent works', () => {
       t.controller.submit('s1', 'from a builder', 'team:service:messages:A')
       await vi.advanceTimersByTimeAsync(1)
       expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from a builder')
-      expect(t.events('team:service:messages:A')).toEqual(['queued', 'delivered', 'started'])
+      expect(t.events('team:service:messages:A')).toEqual(['queued', 'delivered', 'unknown typed_mid_turn'])
       expect(log.mock.calls.some(([line]) => String(line).includes(' queued · '))).toBe(false)
       // Nothing awaits it: no Enter is pressed again while the turn runs, nor once it ends, and the turn's end
       // settles nothing more.
@@ -2946,7 +2949,7 @@ describe('a delivery sent while the agent works', () => {
       t.controller.onTurnEnded('s1')
       await vi.advanceTimersByTimeAsync(30_000)
       expect(t.sendKey).not.toHaveBeenCalled()
-      expect(t.events('team:service:messages:A')).toEqual(['queued', 'delivered', 'started'])
+      expect(t.events('team:service:messages:A')).toEqual(['queued', 'delivered', 'unknown typed_mid_turn'])
       t.controller.forget('s1')
     } finally { log.mockRestore() }
   })
@@ -2969,8 +2972,8 @@ describe('a delivery sent while the agent works', () => {
     written[1]()
     await vi.advanceTimersByTimeAsync(1)
     expect(order).toEqual(['start one', 'end one', 'start two', 'end two'])
-    expect(t.events('team:service:messages:1')).toEqual(['queued', 'delivered', 'started'])
-    expect(t.events('team:service:messages:2')).toEqual(['queued', 'delivered', 'started'])
+    expect(t.events('team:service:messages:1')).toEqual(['queued', 'delivered', 'unknown typed_mid_turn'])
+    expect(t.events('team:service:messages:2')).toEqual(['queued', 'delivered', 'unknown typed_mid_turn'])
     t.controller.forget('s1')
   })
 
@@ -2995,7 +2998,7 @@ describe('a delivery sent while the agent works', () => {
     await vi.advanceTimersByTimeAsync(1)
     expect(t.inject.mock.calls.map(([, text]) => text)).toEqual(['person', 'one', 'two'])
     expect(t.events('team:service:messages:1')).toEqual(['queued', 'delivered', 'started'])
-    expect(t.events('team:service:messages:2')).toEqual(['queued', 'delivered', 'started'])
+    expect(t.events('team:service:messages:2')).toEqual(['queued', 'delivered', 'unknown typed_mid_turn'])
     t.controller.forget('s1')
   })
 
@@ -3057,7 +3060,7 @@ describe('a delivery sent while the agent works', () => {
     release!()
     await vi.advanceTimersByTimeAsync(1)
     expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from a builder')
-    expect(t.events('team:service:messages:A')).toEqual(['queued', 'delivered', 'started'])
+    expect(t.events('team:service:messages:A')).toEqual(['queued', 'delivered', 'unknown typed_mid_turn'])
     t.controller.forget('s1')
   })
 
@@ -3397,8 +3400,9 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     controller.submit('s1', 'lamp followup', 'delivery-followup')
     controller.onTurnStarted('s1', 'a different local turn')
     resolve(true)
-    // Typed into that running turn, Claude Code holds it as the turn's follow-up.
-    await vi.waitFor(() => expect(onDelivery.mock.calls.map(([event]) => event.state)).toEqual(['queued', 'delivered', 'started']))
+    // Typed into that running turn, Claude Code holds it as the turn's follow-up: written, its own turn never seen.
+    await vi.waitFor(() => expect(onDelivery.mock.calls.map(([event]) => event.state)).toEqual(['queued', 'delivered', 'unknown']))
+    expect(onDelivery).toHaveBeenLastCalledWith({ sessionId: 's1', deliveryId: 'delivery-followup', state: 'unknown', reason: 'typed_mid_turn' })
     controller.forget('s1')
   })
 })
