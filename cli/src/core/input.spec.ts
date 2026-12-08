@@ -637,6 +637,72 @@ describe('the device input\'s dependencies', () => {
   })
 })
 
+// #4843: the lamp's message to a working Claude Code or Codex went its own way (`AutonomousDeviceInput`), with no look for a
+// draft, and was typed into the person's half-written prompt and sent with it.
+describe('the lamp\'s message to a working agent', () => {
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
+  const claudeAtWork = (draft: string) => ['✻ Pondering… (12s · esc to interrupt)', '', '────────────', `❯ ${draft}`, '────────────',
+    '  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt', ''].join('\n')
+
+  function lamp(pane: string) {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const run = deps()
+    run.setPane(pane)
+    const { deviceInput } = createInput(run.deps)
+    deviceInput.onTurnStarted('a1', 'existing task')
+    const typed = () => run.calls.filter((call) => call.startsWith('submit') || call.startsWith('key'))
+    const rejected = (deliveryId: string) => run.device.delivery.mock.calls.some(([event]) => event.deliveryId === deliveryId && event.state === 'rejected')
+    return { run, deviceInput, typed, rejected }
+  }
+
+  it('waits for a person\'s draft to leave the box, pasting nothing, then pastes it at the next look', async () => {
+    const { run, deviceInput, typed, rejected } = lamp(claudeAtWork('half a thought'))
+    deviceInput.submit('a1', 'from the lamp', 'lamp-1')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(typed()).toEqual([])
+    expect(rejected('lamp-1')).toBe(false)
+    expect(run.device.inputStatus).toHaveBeenCalledWith({ sessionId: 'a1', deliveryId: 'lamp-1', mode: 'daemon_queue', phase: 'waiting_for_user' })
+    run.setPane(claudeAtWork(''))
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(typed()).toEqual(['submit a1 from the lamp'])
+    deviceInput.forget('a1')
+  })
+
+  it('gives the message up as draft_open when the draft stays three minutes, typing nothing', async () => {
+    const { run, deviceInput, typed } = lamp(claudeAtWork('half a thought'))
+    deviceInput.submit('a1', 'from the lamp', 'lamp-1')
+    await vi.advanceTimersByTimeAsync(182_000)
+    expect(run.device.delivery).toHaveBeenCalledWith({ sessionId: 'a1', deliveryId: 'lamp-1', state: 'rejected', reason: 'draft_open' })
+    expect(typed()).toEqual([])
+    deviceInput.forget('a1')
+  })
+
+  it('pastes into an empty box and presses Enter again while its own text stays there', async () => {
+    const { run, deviceInput, typed } = lamp(claudeAtWork(''))
+    vi.mocked(run.deps.terminal.submitTerminalAction).mockImplementation(async (id: string, text: string) => {
+      run.calls.push(`submit ${id} ${text}`)
+      run.setPane(claudeAtWork(text))
+      return ok
+    })
+    deviceInput.submit('a1', 'from the lamp', 'lamp-1')
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(typed()).toEqual(['submit a1 from the lamp', 'key a1 Enter'])
+    deviceInput.forget('a1')
+  })
+
+  it('still waits, unrejected, while a dialog is open', async () => {
+    const { run, deviceInput, typed, rejected } = lamp(CLAUDE_PERMISSION)
+    deviceInput.submit('a1', 'from the lamp', 'lamp-1')
+    await vi.advanceTimersByTimeAsync(200_000)
+    expect(typed()).toEqual([])
+    expect(rejected('lamp-1')).toBe(false)
+    expect(run.device.inputStatus).toHaveBeenCalledWith({ sessionId: 'a1', deliveryId: 'lamp-1', mode: 'daemon_queue', phase: 'waiting_for_user' })
+    deviceInput.forget('a1')
+  })
+})
+
 describe('createInput', () => {
   afterEach(() => vi.restoreAllMocks())
 
