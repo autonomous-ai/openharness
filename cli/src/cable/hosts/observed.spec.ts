@@ -4210,6 +4210,52 @@ describe('ObservedSource and codex queue', () => {
     })
   })
 
+  // Orca types into its own terminals, as before Orca's homes were trusted: an Orca account's Codex home is queued under
+  // only where no pane types the session, an Orca chat or a session its Codex daemon serves (the PM's decision A,
+  // 2026-12-08, #4829: tier A's O10 types a Codex at rest in an Orca pane). Every other home is still queued under first.
+  describe('an Orca account\'s Codex home', () => {
+    const ORCA_HOME = '/orca/accounts/a/codex'
+    const atOrcaHome = (session: Partial<ObservedHookEvent>) =>
+      ({ ...session, transcriptPath: `${ORCA_HOME}/sessions/2026/11/15/rollout-2026-11-15T16-07-59-${THREAD}.jsonl` })
+    // As devices.ts lists them: its own home, and Orca's marked.
+    const homes = (): readonly (TrustedCodexHome & { orca?: boolean })[] =>
+      [...trusted('/home/u/.codex'), ...trusted(ORCA_HOME).map((home) => ({ ...home, orca: true }))]
+    /** An Orca chat: Orca's session id, and no terminal of Orca's. */
+    const inChat = { ...cx, hostHints: { ORCA_AGENT_SESSION_ID: 'x' } }
+    const under = (session: Partial<ObservedHookEvent>) => {
+      const { actions } = fakeActions({ codexHomes: homes })
+      const t = setup({ actions })
+      t.src.ingest(t.ev('session-start', session))
+      return { ...t, actions }
+    }
+
+    it.each(['plain', 'card', 'clarify'] as const)('in an Orca terminal that types it, %s words are typed there and never queued', async (what) => {
+      const { src, actions } = under(atOrcaHome(inOrca))
+      expect(src.capabilities(src.list()[0]).voice).toBe(true)
+      expect(src.takesCard(src.list()[0])).toBe(true)
+      expect(await src.send(src.list()[0], 'next', what)).toEqual({ ok: true })
+      expect(actions.orcaSend.mock.calls).toEqual([[HANDLE, 'next']])
+      expect(actions.codexQueue.send).not.toHaveBeenCalled()
+      expect(counted(actions.count)).toEqual(['orca'])
+    })
+
+    it.each(['plain', 'card'] as const)('in an Orca chat, which no pane types, %s words go by its queue under that home', async (what) => {
+      const { src, actions } = under(atOrcaHome(inChat))
+      expect(src.capabilities(src.list()[0]).voice).toBe(true)
+      expect(src.takesCard(src.list()[0])).toBe(true)
+      expect(await src.send(src.list()[0], 'next', what)).toEqual({ ok: true })
+      expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, ORCA_HOME]])
+      expect(actions.orcaSend).not.toHaveBeenCalled()
+    })
+
+    it.each(['plain', 'card'] as const)('a home not Orca\'s is queued under first in an Orca terminal, as before (%s)', async (what) => {
+      const { src, actions } = under(inOrca)
+      expect(await src.send(src.list()[0], 'next', what)).toEqual({ ok: true })
+      expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, '/home/u/.codex']])
+      expect(actions.orcaSend).not.toHaveBeenCalled()
+    })
+  })
+
   it('a text over MAX_TEXT characters is refused before the queue', async () => {
     const { src, actions } = given(cx)
     expect(await src.send(src.list()[0], 'a'.repeat(MAX_TEXT + 1))).toEqual({ ok: false, reason: 'Too long. Say it shorter.' })
@@ -8526,6 +8572,27 @@ describe('ObservedSource and a Codex session its own server runs', () => {
         .toEqual(answer ? { ok: false, reason: 'Codex could not take it. Try again.' } : { ok: true })
     }
     expect(typed).toEqual([[{ adapter: 'term', id: '/dev/ttys031' }, 'next', 'codex', expect.any(Function), THREAD]])
+  })
+
+  // An Orca account's home is queued under only where no pane types the session (the PM's decision A, 2026-12-08, #4829):
+  // a pane its client's tab gives is a place to show, never one its words are typed into.
+  it('a session its daemon serves on an Orca account\'s Codex home goes by that home\'s queue, never typed at its client\'s tab', async () => {
+    const typed: unknown[] = []
+    const term: HostAdapter = { id: 'term', tap: 'instead', canFocus: () => true, focus: async () => true, pins: true,
+      paneOf: ({ tty }) => (tty ? { adapter: 'term', id: tty } : undefined),
+      type: async (...call) => {
+        typed.push(call)
+        return true
+      } }
+    const { actions } = fakeActions({ codexHomes: () => trusted('/home/u/.codex').map((home) => ({ ...home, orca: true })) })
+    const t = served({}, { actions: { ...actions, adapters: [term] } })
+    t.src.ingest(t.codex('session-start'))
+    await t.asks[0].answer([{ client: CLIENT }])
+    expect(t.src.paneOf(t.agent().id, 'term')).toBe(CLIENT.tty)
+    expect(t.src.takesCard(t.agent())).toBe(true)
+    for (const what of ['plain', 'card'] as const) expect(await t.src.send(t.agent(), 'next', what), what).toEqual({ ok: true })
+    expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, '/home/u/.codex'], [THREAD, 'next', false, '/home/u/.codex']])
+    expect(typed).toEqual([])
   })
 
   it('a caller that is no server is placed by its hints once the lookup says so, and is not asked again', async () => {
