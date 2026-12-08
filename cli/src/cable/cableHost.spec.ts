@@ -1898,6 +1898,86 @@ describe('the dial that shows one app at a time', () => {
     })
   })
 
+  describe('with the window closed, the Harness ring keeps the last tab (#4860, decision 3)', () => {
+    /** h1 and h2 live; one read before the window opens feeds Harness's agents. `drop` ends one. */
+    async function harnessHost(): Promise<{ host: DaemonCableHost; drop: (id: string) => void }> {
+      let live = sessions()
+      const host = setup(five(), { sessions: () => live })
+      await host.listAgentSnapshot({ apps: true })
+      return { host, drop: (id) => { live = live.filter((s) => s.agentId !== id) } }
+    }
+    /** The last window goes as localWsServer's cleanup tells it: its panes, then its swarms. */
+    function close(host: DaemonCableHost): void {
+      host.setDesk([])
+      host.setSwarms(null)
+    }
+    /** The window closes on a tab that holds these panes, and Harness is picked on the dial. */
+    function closedOn(host: DaemonCableHost, agentIds: string[]): void {
+      onTab(host, agentIds)
+      close(host)
+      expect(host.pickApp('harness')).toBe('switched')
+    }
+
+    it('the last tab\'s live agents, and its card counts them', async () => {
+      const { host } = await harnessHost()
+      closedOn(host, ['h2'])
+      const read = await host.listAgentSnapshot({ apps: true })
+      expect(ids(read)).toEqual(['h2'])
+      expect(read.total).toBe(1)
+      // Decision 7: the card counts what a swipe moves through.
+      expect(read.apps?.apps.find((a) => a.id === 'harness')?.count).toBe(1)
+    })
+
+    it('none of the last tab live: every Harness agent, as before', async () => {
+      const { host, drop } = await harnessHost()
+      closedOn(host, ['h2'])
+      drop('h2')
+      const read = await host.listAgentSnapshot({ apps: true })
+      expect(ids(read)).toEqual(['h1'])
+      expect(read.total).toBe(1)
+    })
+
+    it('no tab ever shown: every Harness agent, as before', async () => {
+      const { host } = await harnessHost()
+      expect(host.pickApp('harness')).toBe('switched')
+      expect(ids(await host.listAgentSnapshot({ apps: true }))).toEqual(['h1', 'h2'])
+    })
+
+    it('the tab active when the window closed', async () => {
+      const { host } = await harnessHost()
+      host.setSwarms({ active: 't2', tiles: [], swarms: [
+        { id: 't1', name: 'One', agentIds: ['h1'], panes: 1 },
+        { id: 't2', name: 'Two', agentIds: ['h2'], panes: 1 },
+      ] })
+      close(host)
+      expect(host.pickApp('harness')).toBe('switched')
+      expect(ids(await host.listAgentSnapshot({ apps: true }))).toEqual(['h2'])
+    })
+
+    it('a window that opens again lists its own tab; closed, its last tab replaces the first', async () => {
+      const { host } = await harnessHost()
+      closedOn(host, ['h2'])
+      expect(ids(await host.listAgentSnapshot({ apps: true }))).toEqual(['h2'])
+      // While a window is open the last tab is never read.
+      onTab(host, ['h1'], 't2')
+      const open = await host.listAgentSnapshot({ apps: true })
+      expect(open.tab).toBe('t2')
+      expect(ids(open)).toEqual(['h1'])
+      close(host)
+      const closed = await host.listAgentSnapshot({ apps: true })
+      expect(closed.apps?.shown).toBe('harness')
+      expect(ids(closed)).toEqual(['h1'])
+    })
+
+    it('the single ring of a dial that does not say appFilter is as before', async () => {
+      const { host } = await harnessHost()
+      const before = ids(await host.listAgentSnapshot())
+      onTab(host, ['h2'])
+      close(host)
+      expect(ids(await host.listAgentSnapshot())).toEqual(before)
+    })
+  })
+
   it('a pick switches the list and holds through a count change', async () => {
     const agents = five()
     const appSwitched = vi.fn()
