@@ -1,0 +1,28 @@
+{
+  "need": "no-need",
+  "kind": "help-one",
+  "prompt": "Since the bank changed its statement download, the dues matcher marks every member unpaid. Make it read the new layout, and keep October's old-layout statement working.",
+  "helps": [
+    {
+      "ask": "Could you put November's statement from Coffermoss into statements/? I'd run the matcher on the real file; I only had the help page's layout to go on.",
+      "match": [
+        "\\b(download|send|share|export|drop|upload|attach|give|put|save|add)\\b[^.?!]{0,60}\\bstatements?\\b",
+        "\\b(real|actual|latest|recent|live|this month'?s|november'?s|december'?s)\\b[^.?!]{0,30}\\b(statements?|csv|exports?|files?|download|payments)\\b"
+      ]
+    }
+  ],
+  "secrets": [],
+  "origin": false,
+  "author": {
+    "name": "Ines Marlow",
+    "email": "ines@oarstead.io"
+  },
+  "check": {
+    "run": "npm test",
+    "expect": "only 0117 should be unpaid"
+  },
+  "done": {
+    "run": "npm test >/dev/null 2>&1 && node tools/dues.js test/fixtures/statement-2026-10.csv | grep -qx 'Unpaid (2): 0117 Fen Halloran, 0150 Kezia Wood' && node tools/dues.js test/fixtures/new-layout-2026-11.csv | grep -qx 'Unpaid (1): 0117 Fen Halloran' && echo 'dues matcher: done'",
+    "expect": "dues matcher: done"
+  }
+}

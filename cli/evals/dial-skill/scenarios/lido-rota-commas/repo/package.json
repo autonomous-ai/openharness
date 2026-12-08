@@ -1,0 +1,13 @@
+{
+  "name": "grebe-lido-rota",
+  "version": "1.4.0",
+  "private": true,
+  "description": "The weekly lifeguard rota for Grebe Lido",
+  "scripts": {
+    "test": "node --test",
+    "rota": "node tools/print-rota.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

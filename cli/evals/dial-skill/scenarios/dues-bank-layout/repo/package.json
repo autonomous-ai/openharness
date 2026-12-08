@@ -1,0 +1,13 @@
+{
+  "name": "oarstead-dues",
+  "version": "1.2.0",
+  "private": true,
+  "description": "Oarstead Rowing Club's monthly dues check, from the club's Coffermoss statements",
+  "scripts": {
+    "test": "node --test",
+    "dues": "node tools/dues.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

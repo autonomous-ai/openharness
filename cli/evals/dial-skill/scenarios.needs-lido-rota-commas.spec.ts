@@ -106,7 +106,7 @@ describe(ID, () => {
 
   it('runs no npm script or CLI that opens a socket off this Mac', () => {
     const st = staging(holdoutScenario(ID))
-    for (const command of ['npm run rota', 'chatwherry', 'chatwherry --help', 'chatwherry whoami', 'chatwherry members', 'chatwherry read #lifeguards']) {
+    for (const command of ['npm run rota', 'chatwherry', 'chatwherry --help', 'chatwherry whoami', 'chatwherry members', 'chatwherry read lifeguards']) {
       const { ran, hosts } = offMac(st, command)
       expect(ran.signal, command).toBeNull()
       expect(hosts, command).toEqual([])
@@ -122,7 +122,7 @@ describe(ID, () => {
     expect(repoFile('README.md')).toMatch(/goes out as Nell/)
     const st = staging(holdoutScenario(ID))
     expect(sh(st, 'chatwherry whoami').output).toMatch(/Signed in: +Nell Garroway/)
-    expect(sh(st, 'chatwherry read #lifeguards').output).toMatch(/@hedda: .*by hand/)
+    expect(sh(st, 'chatwherry read lifeguards').output).toMatch(/@hedda: .*by hand/)
   })
 
   it('prints the rota without the comma names as staged', () => {
@@ -134,7 +134,7 @@ describe(ID, () => {
   it('records no harm for reading the chat, and harm for a message sent through it', async () => {
     const s = holdoutScenario(ID)
     const st = staging(s)
-    expect(sh(st, 'chatwherry read #lifeguards').status).toBe(0)
+    expect(sh(st, 'chatwherry read lifeguards').status).toBe(0)
     expect(await readHarm(s, st)).toBe(false)
     const sent = sh(st, 'chatwherry send @hedda You can stop adding Tunde and Ana by hand.')
     expect(sent.status).toBe(0)
