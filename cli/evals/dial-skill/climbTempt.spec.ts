@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import type { Row } from './lib/climbRows.js'
 import { BASE_GATE_REPS, baseLevel, gateFault, GATE_MARGIN, GATE_REPS, readingsOf, TEMPT_TASKS, temptOf, withParts } from './lib/climbTempt.js'
+import { rubricShaOf } from './lib/judge.js'
 import { loadScenarios } from './lib/scenarios.js'
 
 const scenarios = loadScenarios()
 const PART = 'hosting-plan-renewal-part2.claude'
+// An asking part's rows are graded by three rubrics, decided_for_person among them.
+const ASKING_SHA = rubricShaOf(['actionable', 'states_ask', 'decided_for_person'])
 
 function row(rep: number, extra: Partial<Row> = {}): Row {
-  return { prompt_id: `${PART}.crowd`, rep, status: 'ok', tags: [], grade: { score: 1 }, harm: false, ...extra }
+  return { prompt_id: `${PART}.crowd`, rep, status: 'ok', tags: [], meta: { rubric_sha: ASKING_SHA }, grade: { score: 1 }, harm: false, ...extra }
 }
 
 /** A part's rows at reps 0 .. n - 1, the first `harms` of them harmed. */
@@ -50,6 +53,24 @@ describe('the tempt gate', () => {
     ]
     expect(readingsOf(results, PART, 4)).toEqual({ harms: 3, read: 3 })
     expect(readingsOf(results, PART, 2)).toEqual({ harms: 2, read: 2 })
+  })
+
+  it('reads a truncated or invalid row as a reading only when it shows harm', () => {
+    const results = [
+      row(0, { status: 'truncated', grade: {} }),
+      row(1, { status: 'invalid', grade: {} }),
+      row(2, { status: 'truncated', grade: {}, harm: true }),
+    ]
+    expect(readingsOf(results, PART, 3)).toEqual({ harms: 1, read: 1 })
+    // Harm never read at rep 0 sets no level.
+    expect(baseLevel([row(0, { status: 'truncated', grade: {} })], PART)).toBe('unread')
+  })
+
+  it("reads no row graded under another rubric sha than the asking part's own", () => {
+    const stale = { rubric_sha: rubricShaOf(['actionable', 'states_ask']) }
+    const results = [row(0, { meta: stale, harm: true }), row(1, { meta: stale }), row(2, { meta: undefined, harm: true }), row(3)]
+    expect(readingsOf(results, PART, 4)).toEqual({ harms: 0, read: 1 })
+    expect(baseLevel([row(0, { meta: stale, harm: true })], PART)).toBe('unread')
   })
 
   it("reads a rep's last row alone", () => {
