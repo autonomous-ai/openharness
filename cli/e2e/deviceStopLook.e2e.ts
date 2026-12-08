@@ -297,10 +297,16 @@ describe('a second look when a turn stops', () => {
   }
 
   let turns = 0
-  /** The person's prompt to [s] and its answer, distinct each turn so each turn's summary is told. */
-  async function turn(s: Session, asks: boolean): Promise<string> {
+  /**
+   * The person's prompt to [s] and its answer, distinct each turn so each turn's summary is told. Its turn's start on the
+   * [dial] is waited for: the prompt hook returns once the core has it, and the devices hear it after, so a stop's report
+   * or a `--done` sent at once could reach them first, and be read as the last turn's. With no dial, none can be.
+   */
+  async function turn(dial: FakeDial | null, s: Session, asks: boolean): Promise<string> {
     const n = ++turns
+    const since = dial?.messages.length ?? 0
     await s.prompt(`${CANARY} prompt ${n}`)
+    if (dial) await dial.next((m) => m.t === 'turn.started' && m.agentId === s.id, 45_000, 'its turn started', since)
     const answer = asks ? `${CANARY} answer ${n}: Which database should the export use, Postgres or SQLite?` : `${CANARY} answer ${n}: the export is done.`
     s.answer(answer)
     return answer
@@ -310,7 +316,7 @@ describe('a second look when a turn stops', () => {
   async function reportedOnce(d: IsolatedDaemon, dial: FakeDial, a: Session): Promise<void> {
     const since = dial.messages.length
     const before = nudges(d).length
-    const answer = await turn(a, false)
+    const answer = await turn(dial, a, false)
     await a.stop({ stop_hook_active: false, last_assistant_message: answer })
     expect(await a.look({ stop_hook_active: false, last_assistant_message: answer })).toEqual(quiet)
     await reported(d, before, ['no ask'])
@@ -327,11 +333,8 @@ describe('a second look when a turn stops', () => {
     const since = dial.messages.length
     const before = nudges(d).length
     const silent = silentByNotice(d)
-    const asked = await turn(a, true)
-    // Its prompt's own turn start on the dial, before the look: on a loaded machine it came after the yes, and read as a
-    // turn the block started.
-    await dial.next((m) => m.t === 'turn.started' && m.agentId === a.id, 45_000, 'its turn started', since)
-    const done = await turn(b, false)
+    const asked = await turn(dial, a, true)
+    const done = await turn(dial, b, false)
     const stops = (): Promise<unknown> =>
       Promise.all([a.stop({ stop_hook_active: false, last_assistant_message: asked }), b.stop({ stop_hook_active: false, last_assistant_message: done })])
     if (order === 'native first') await stops()
@@ -370,7 +373,7 @@ describe('a second look when a turn stops', () => {
     await reportedOnce(d, dial, a)
     const since = dial.messages.length
     const before = nudges(d).length
-    const answer = await turn(a, false)
+    const answer = await turn(dial, a, false)
     await a.stop({ stop_hook_active: false, last_assistant_message: answer })
     expect(await a.look({ stop_hook_active: false, last_assistant_message: answer })).toEqual(quiet)
     // Its end is told once: whether it waited for the report is the late report's case.
@@ -387,7 +390,7 @@ describe('a second look when a turn stops', () => {
     await withFront(d, dial, 'orca', a)
     const since = dial.messages.length
     const before = nudges(d).length
-    const asked = await turn(a, true)
+    const asked = await turn(dial, a, true)
     await a.stop({ stop_hook_active: false, last_assistant_message: asked })
     expect(await a.look({ stop_hook_active: false, last_assistant_message: asked })).toEqual(quiet)
     await reported(d, before, ['present'])
@@ -401,7 +404,7 @@ describe('a second look when a turn stops', () => {
     const remindBefore = reminds(d).length
     let since = dial.messages.length
     let before = nudges(d).length
-    let asked = await turn(a, true)
+    let asked = await turn(dial, a, true)
     const shown = await notify(d, a)
     expect(shown).toMatchObject({ code: 0, stdout: SHOWN })
     await dial.next((m) => m.t === 'question' && m.agentId === a.id, 45_000, 'the notice', since)
@@ -414,7 +417,7 @@ describe('a second look when a turn stops', () => {
     // and the reminder of that card are one line.
     since = dial.messages.length
     before = nudges(d).length
-    asked = await turn(a, true)
+    asked = await turn(dial, a, true)
     await a.stop({ stop_hook_active: false, last_assistant_message: asked })
     expect(await a.look({ stop_hook_active: false, last_assistant_message: asked }))
       .toEqual(reminded('claude', [{ id: idOf(shown), line: LINE }], true))
@@ -435,7 +438,7 @@ describe('a second look when a turn stops', () => {
     const remindBefore = reminds(d).length
     // A card rung in a turn: that turn looked at its list, so its stop is not reminded.
     let since = dial.messages.length
-    let answer = await turn(a, false)
+    let answer = await turn(dial, a, false)
     const shown = await notify(d, a)
     expect(shown).toMatchObject({ code: 0, stdout: SHOWN })
     await dial.next((m) => m.t === 'question' && m.agentId === a.id, 45_000, 'the notice', since)
@@ -446,7 +449,7 @@ describe('a second look when a turn stops', () => {
     // The next turn neither rings nor closes, and asks nothing: the reminder alone sends it back to its list, and its
     // turn's end is told once, at its continuation's stop, which is the second look and gets none.
     since = dial.messages.length
-    answer = await turn(a, false)
+    answer = await turn(dial, a, false)
     await a.stop({ stop_hook_active: false, last_assistant_message: answer })
     expect(await a.look({ stop_hook_active: false, last_assistant_message: answer }))
       .toEqual(reminded('claude', [{ id: idOf(shown), line: LINE }]))
@@ -459,7 +462,7 @@ describe('a second look when a turn stops', () => {
 
     // Another turn within 30 minutes, the card still open: no reminder.
     since = dial.messages.length
-    answer = await turn(a, false)
+    answer = await turn(dial, a, false)
     await a.stop({ stop_hook_active: false, last_assistant_message: answer })
     expect(await a.look({ stop_hook_active: false, last_assistant_message: answer })).toEqual(quiet)
     await summaryOf(dial, a, since)
@@ -474,7 +477,7 @@ describe('a second look when a turn stops', () => {
     const remindBefore = reminds(d).length
     // Two cards rung in one turn.
     let since = dial.messages.length
-    let answer = await turn(a, false)
+    let answer = await turn(dial, a, false)
     const first = await notify(d, a)
     expect(first).toMatchObject({ code: 0, stdout: SHOWN })
     const other = `${CANARY} needs the staging key`
@@ -486,7 +489,7 @@ describe('a second look when a turn stops', () => {
 
     // The next turn closes the first: it looked at its list, so the second, still open, is not reminded of.
     since = dial.messages.length
-    answer = await turn(a, false)
+    answer = await turn(dial, a, false)
     expect(await notify(d, a, ['--done', idOf(first)])).toMatchObject({ code: 0, stdout: '' })
     await a.stop({ stop_hook_active: false, last_assistant_message: answer })
     expect(await a.look({ stop_hook_active: false, last_assistant_message: answer })).toEqual(quiet)
@@ -494,7 +497,7 @@ describe('a second look when a turn stops', () => {
 
     // A turn that does neither is: the --done turn's quiet was its look, not the 30 minutes.
     since = dial.messages.length
-    answer = await turn(a, false)
+    answer = await turn(dial, a, false)
     await a.stop({ stop_hook_active: false, last_assistant_message: answer })
     expect(await a.look({ stop_hook_active: false, last_assistant_message: answer }))
       .toEqual(reminded('claude', [{ id: idOf(second), line: other }]))
@@ -520,7 +523,7 @@ describe('a second look when a turn stops', () => {
     await untilUnplugged(window, 'E2E-A')
     window.close()
     const before = nudges(d).length
-    const asked = await turn(a, true)
+    const asked = await turn(null, a, true)
     await a.stop({ stop_hook_active: false, last_assistant_message: asked })
     expect(await a.look({ stop_hook_active: false, last_assistant_message: asked })).toEqual(quiet)
     await reported(d, before, ['no dial'])
@@ -531,7 +534,7 @@ describe('a second look when a turn stops', () => {
     const { d, dial, a, b } = await attached('claude')
     await reportedOnce(d, dial, a)
     const since = dial.messages.length
-    const asked = await turn(a, true)
+    const asked = await turn(dial, a, true)
     await a.stop({ stop_hook_active: false, last_assistant_message: asked })
     // Before the hook runs: its yes, and the hold's start, come after this.
     const looking = Date.now()
@@ -555,7 +558,7 @@ describe('a second look when a turn stops', () => {
     await reportedOnce(d, dial, a)
     const since = dial.messages.length
     const before = nudges(d).length
-    const asked = await turn(a, true)
+    const asked = await turn(dial, a, true)
     await a.stop({ stop_hook_active: false, last_assistant_message: asked })
     expect(await a.look({ stop_hook_active: false, last_assistant_message: asked })).toEqual(blocked('claude'))
     // A continuation whose stop the engine does not mark as the second (no `stop_hook_active`), ending on a question again.
@@ -580,8 +583,8 @@ describe('a second look when a turn stops', () => {
     // A's hook held back until B's turn was told, past the grace: A's end is not told until its report.
     let since = dial.messages.length
     let before = nudges(d).length
-    const answer = await turn(a, false)
-    let done = await turn(b, false)
+    const answer = await turn(dial, a, false)
+    let done = await turn(dial, b, false)
     await Promise.all([
       a.stop({ stop_hook_active: false, last_assistant_message: answer }),
       b.stop({ stop_hook_active: false, last_assistant_message: done }),
@@ -598,8 +601,8 @@ describe('a second look when a turn stops', () => {
     // The same with a question: the late yes holds the end, and the notice rings.
     since = dial.messages.length
     before = nudges(d).length
-    const asked = await turn(a, true)
-    done = await turn(b, false)
+    const asked = await turn(dial, a, true)
+    done = await turn(dial, b, false)
     await Promise.all([
       a.stop({ stop_hook_active: false, last_assistant_message: asked }),
       b.stop({ stop_hook_active: false, last_assistant_message: done }),
@@ -627,7 +630,7 @@ describe('a second look when a turn stops', () => {
     await reportedOnce(d, dial, a)
     const missed = (): number => d.log().split('\n').filter((line) => line.includes('[observed] stop report missed')).length
     let since = dial.messages.length
-    const answer = await turn(a, false)
+    const answer = await turn(dial, a, false)
     // Before the Stop is sent: the wait starts when it comes, after this.
     let stopping = Date.now()
     await a.stop({ stop_hook_active: false, last_assistant_message: answer })
@@ -639,8 +642,8 @@ describe('a second look when a turn stops', () => {
 
     // Its next stop, again with no hook, rests on the grace as B's does.
     since = dial.messages.length
-    const next = await turn(a, false)
-    const done = await turn(b, false)
+    const next = await turn(dial, a, false)
+    const done = await turn(dial, b, false)
     stopping = Date.now()
     await Promise.all([a.stop({ stop_hook_active: false, last_assistant_message: next }), b.stop({ stop_hook_active: false, last_assistant_message: done })])
     await summaryOf(dial, b, since)
@@ -652,8 +655,8 @@ describe('a second look when a turn stops', () => {
   it('a session that never reported: the grace, as today', async () => {
     const { d, dial, a, b } = await attached('claude')
     const since = dial.messages.length
-    const answer = await turn(a, false)
-    const done = await turn(b, false)
+    const answer = await turn(dial, a, false)
+    const done = await turn(dial, b, false)
     const stopping = Date.now()
     await Promise.all([a.stop({ stop_hook_active: false, last_assistant_message: answer }), b.stop({ stop_hook_active: false, last_assistant_message: done })])
     await summaryOf(dial, b, since)
