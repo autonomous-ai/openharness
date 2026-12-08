@@ -1,6 +1,6 @@
 // Talk's rules (main/app/max_talk.c), alone: the start and a refused one, the mic opening, the silence rule before and
 // after speech, send and cancel, the reply, orphans, a lost link, the wave, the clock and the notice, also across the
-// millisecond counter's wrap. test_max_talk_voice.c runs the same rules over the Pro's real pro_voice.c.
+// millisecond counter's wrap, and a card's Reply. test_max_talk_voice.c runs the same rules over the Pro's real pro_voice.c.
 // Built alone: cc ... -I main/app -I <pro>/main -I <pro>/main/pod main/app/max_talk.c <pro>/main/pod/pod_model.c
 //              <pro>/main/pod/needs.c this.
 #include <stdint.h>
@@ -353,6 +353,35 @@ static void test_notice_cut(void)
     CHECK(strlen(n) == 126 && memcmp(n, viet, 126) == 0);
 }
 
+// A card's Reply: Talk's start, for an agent named by the card's row (it may not be listed), with the row and its text
+// kept for pro_voice_begin's replyId and the quoted line. The page's Talk clears both.
+static void test_reply_start(void)
+{
+    max_talk_t t = {0};
+    max_talk_notice(&t, "Voice failed", 900);   // the last talk's notice: a Reply clears it too
+    CHECK(max_talk_reply(&t, "a2", "Beta", "codex", "c1", "Ship it?", false, 1000) == MAX_TALK_DO_BEGIN);
+    CHECK(t.phase == MAX_TALK_STARTING && t.begin_pending && t.talks == 1);
+    CHECK(strcmp(t.agent, "a2") == 0 && strcmp(t.name, "Beta") == 0 && strcmp(t.engine, "codex") == 0);
+    CHECK(strcmp(t.reply, "c1") == 0 && strcmp(t.quote, "Ship it?") == 0);
+    CHECK(max_talk_notice_now(&t, 1000) == NULL);
+
+    // Talk up: nothing, and the Reply under way keeps its row.
+    CHECK(max_talk_reply(&t, "a3", "Gamma", "claude", "c2", "Merge?", false, 1100) == MAX_TALK_DO_NOTHING);
+    CHECK(strcmp(t.reply, "c1") == 0 && strcmp(t.agent, "a2") == 0 && t.talks == 1);
+
+    // The last talk's clip still out: no Talk, the notice, and no row taken.
+    max_talk_t u = {0};
+    CHECK(max_talk_reply(&u, "a2", "Beta", "codex", "c1", "Ship it?", true, 1000) == MAX_TALK_DO_NOTHING);
+    CHECK(u.phase == MAX_TALK_IDLE && !u.begin_pending && u.talks == 0 && u.vfail == 1 && !u.reply[0] && !u.quote[0]);
+    CHECK(notice_is(&u, 1000, "Still sending the last message"));
+
+    // The page's Talk after it is no Reply.
+    max_talk_begun(&t, true, 1200);
+    CHECK(max_talk_tap(&t, true, false, 1300) == MAX_TALK_DO_CANCEL);
+    CHECK(max_talk_start(&t, &A, false, 2000) == MAX_TALK_DO_BEGIN);
+    CHECK(!t.reply[0] && !t.quote[0] && strcmp(t.agent, "a1") == 0);
+}
+
 int main(void)
 {
     snprintf(A.id, sizeof A.id, "a1");
@@ -373,6 +402,7 @@ int main(void)
     test_clock();
     test_wrap();
     test_notice_cut();
+    test_reply_start();
     printf("test_max_talk: %d checks passed\n", checks);
     return 0;
 }
