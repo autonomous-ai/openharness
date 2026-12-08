@@ -10765,7 +10765,10 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       // A notice is limited only at NOTICE_OPEN_MAX open cards (docs/plans/2026-12-08-dial-needs-list-design.md): a turn
       // before this one leaves them open, and ends silent under rule:notice.
       it('a notice limited in this turn shows no card, and its alert turn end rings', async () => {
+        vi.useFakeTimers()
         const { port, listener } = await earlierCard()
+        // Past NOTICE_AGENT_MS, so this turn's first card sounds and silences its end (a quiet one would not).
+        await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
         starts(port)
         for (let n = 2; n <= NOTICE_OPEN_MAX; n++) expect(listener.notice({ text: `Waiting · Question ${n}`, engine: 'claude', sessionId: 's-h1' })).toEqual(SHOWN)
         turn(port, 'done')
