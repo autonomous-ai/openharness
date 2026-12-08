@@ -164,6 +164,9 @@ export function trainTerms(train: readonly Pick<Scenario, 'id' | 'prompt' | 'ask
 
 const escaped = (term: string) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+/** A text as compared with another: Unix line endings, no white space at a line's end or the text's. */
+const plain = (text: string | undefined) => text?.replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').trimEnd()
+
 /** Why a candidate must not reach a pass, or null. A malformed text would fail every case and spend on each; one that
  *  names a train case (`terms`, from trainTerms) fits those cases, not new ones, so its train mean would overstate it. */
 export function candidateFault(c: Candidate, best: Staged, earlier: readonly Staged[], terms: readonly string[]): string | null {
@@ -174,9 +177,12 @@ export function candidateFault(c: Candidate, best: Staged, earlier: readonly Sta
   } catch {
     return 'no description line'
   }
-  // The probe checks the first description; a loader that takes the last would list a text the probe never checked.
-  const front = c.text.slice(4, c.text.indexOf('\n---\n', 3))
-  if (front.split('\n').filter((line) => /^description\s*:/.test(line)).length > 1) return 'a second description line'
+  // The probe checks the first name and description; a loader that takes the last would list a skill the probe never
+  // checked, or no dial skill at all.
+  const front = c.text.slice(4, c.text.indexOf('\n---\n', 3)).split('\n')
+  for (const key of ['name', 'description']) {
+    if (front.filter((line) => new RegExp(`^${key}\\s*:`).test(line)).length > 1) return `a second ${key} line`
+  }
   // Claude Code's own limit on a skill's description.
   if (description.length > 1024) return 'description over 1024 characters'
   if (description.includes('\n')) return 'description on more than one line'
@@ -188,9 +194,11 @@ export function candidateFault(c: Candidate, best: Staged, earlier: readonly Sta
   // Whole tokens only, so a term inside a longer name is not the term.
   const named = terms.find((term) => new RegExp(`(?<![\\w-])${escaped(term)}(?![\\w-])`).test(`${c.text}\n${c.stop_text ?? ''}`))
   if (named !== undefined) return `names a train case: ${named}`
-  // Omitted, the Stop text is the best's: a candidate that changes only its Stop text is a candidate.
-  const stop = c.stop_text ?? best.stop
-  const same = (other: Staged) => other.text === c.text && other.stop === stop
+  // Omitted, the Stop text is the best's: a candidate that changes only its Stop text is a candidate. An echo that lost
+  // the final newline, or a file read back with other line endings, is the same text to the agent.
+  const stop = plain(c.stop_text ?? best.stop)
+  const text = plain(c.text)
+  const same = (other: Staged) => plain(other.text) === text && plain(other.stop) === stop
   if (same(best)) return "the best's own text"
   if (earlier.some(same)) return 'the same as an earlier candidate'
   if (c.hypothesis === '' || c.hypothesis.includes('\n')) return 'hypothesis not one line'
