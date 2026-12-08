@@ -30,8 +30,11 @@ function ringLine(ring: Ring): string {
   return `RING: ${ring.line} (${state ? `--${state}` : 'no --waiting or --proceeding'}, ${suggest?.trim() ? 'with --suggest' : 'no --suggest'})`
 }
 
-/** `stopText`: a Claude best's, which a candidate may rewrite. */
-export function handoffOf(o: { flowDir: string; best: string; bestText: string; stopText?: string; trainIds: readonly string[]; scenarios: readonly Scenario[] }): string {
+/** `stopText`: a Claude best's, which a candidate may rewrite. `valIds`: the val flow's, which `trainIds` must not hold. */
+export function handoffOf(o: { flowDir: string; best: string; bestText: string; stopText?: string; trainIds: readonly string[]; valIds: readonly string[]; scenarios: readonly Scenario[] }): string {
+  // The train ids come from a state file a local edit can change; the rows checked against them must stay train's.
+  const held = o.trainIds.find((id) => id.startsWith('lock-') || o.valIds.includes(id))
+  if (held !== undefined) throw new Error(`train ids hold ${held}, a val or climb-test case`)
   const train = new Set(o.trainIds)
   const cases = new Map(o.trainIds.map((id) => {
     const s = o.scenarios.find((one) => caseId(one.id, agentOf(id) as AgentKind) === id)
