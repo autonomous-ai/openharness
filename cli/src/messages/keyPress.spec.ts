@@ -1,0 +1,267 @@
+import { describe, expect, it, vi } from 'vitest'
+import { AgentClientError, type Daemon, type Where } from '../agentClient/daemon.js'
+import type { Directory, DirectoryTab, Member } from './directory.js'
+import { keysLogLine, type KeyPressRequest, type KeyPressResult, type KeysEntry } from './keys.js'
+import { createKeyPress, localDoor, type KeyPressDeps } from './keyPress.js'
+
+/* The teammate's computer: it checks the tab's leader from its own directory, then presses the keys through its own
+ * local API (docs/plans/2026-12-08-leader-sends-keys-design.md, "Who may send", "The leader check"). */
+
+const lead: Member = { machineId: 'm1', agentId: 'lead' }
+const api: Member = { machineId: 'm1', agentId: 'api' }
+const phone: Member = { machineId: 'm2', agentId: 'phone' }
+const bob: Member = { machineId: 'mB', agentId: 'bob', accountId: 'u-bob' }
+const THEIRS = 'f'.repeat(24)
+const OURS = 'e'.repeat(24)
+
+/** Tab `app`, led by `lead@m1` by the tab setting; and a tab another account owns that lists `lead` and `api` as
+ *  sharedTabsFor lists this account's harnesses there: under its account, with no leader. */
+const app: DirectoryTab = { id: 'app', name: 'app', named: true, panes: [lead, api, phone], leader: lead }
+const theirs: DirectoryTab = { id: THEIRS, sharedTabId: THEIRS, name: 'theirs', named: true,
+  panes: [{ ...lead, accountId: 'u-me' }, { ...api, accountId: 'u-me' }] }
+const directoryOf = (...tabs: DirectoryTab[]): Directory => ({ revision: 1, machines: new Map([['m1', 'studio'], ['m2', 'phone']]), tabs })
+
+const fromLead = { ...lead, name: 'lead', engine: 'claude', machine: 'studio' }
+const fromPhone = { ...phone, name: 'phone', engine: 'codex', machine: 'phone' }
+const toApi = { ...api, name: 'api' }
+const request = (over: Partial<KeyPressRequest> = {}): KeyPressRequest =>
+  ({ id: 'm0abc123', from: fromLead, to: toApi, keys: ['2', 'Enter'], engine: 'claude', ...over })
+
+function setup(over: Partial<KeyPressDeps> & { directory?: Directory | null } = {}) {
+  const { directory: given, ...deps } = over
+  let directory = given === undefined ? directoryOf(app, theirs) : given
+  const records: Array<{ entry: KeysEntry; result: KeyPressResult; reason?: string }> = []
+  const logs: string[] = []
+  const all: KeyPressDeps = {
+    self: () => 'm1',
+    on: () => true,
+    refresh: vi.fn(async () => directory),
+    ownMachine: (machineId) => machineId === 'm1' || machineId === 'm2',
+    live: (agentId) => (agentId === 'api' ? { engine: 'claude' } : null),
+    door: vi.fn(async (): Promise<Record<string, unknown>> => ({ ok: true })),
+    recorded: (id) => records.find((r) => r.entry.id === id)?.result ?? null,
+    record: (entry, result, reason) => { records.push({ entry, result, ...(reason !== undefined ? { reason } : {}) }) },
+    log: (line) => { logs.push(line) },
+    now: () => 1_000,
+    ...deps,
+  }
+  return { press: createKeyPress(all), deps: all, records, logs, set: (next: Directory | null) => { directory = next } }
+}
+
+describe('createKeyPress', () => {
+  it('presses for the tab\'s leader into a teammate in the tab, and records sent', async () => {
+    const { press, deps, records } = setup()
+    expect(await press(request())).toEqual({ state: 'sent' })
+    expect(deps.door).toHaveBeenCalledWith('api', ['2', 'Enter'])
+    expect(records).toEqual([{ entry: { id: 'm0abc123', tabId: 'app', from: fromLead, to: toApi, keys: ['2', 'Enter'], at: 1_000 },
+      result: { state: 'sent' } }])
+    // The door takes the terminal's names: Esc is tmux's Escape.
+    expect(await press(request({ id: 'm0abc124', keys: ['Esc', 'C-c'] }))).toEqual({ state: 'sent' })
+    expect(deps.door).toHaveBeenLastCalledWith('api', ['Escape', 'C-c'])
+  })
+
+  it('takes no account from the sender\'s word', async () => {
+    const { press, records } = setup()
+    const from = { ...fromLead, accountId: 'u-bob', account: 'Bob' }
+    expect(await press(request({ from }))).toEqual({ state: 'sent' })
+    expect(records[0]!.entry.from).toEqual(fromLead)
+  })
+
+  it('refuses a sender that is not the tab\'s leader', async () => {
+    const { press, deps, records } = setup()
+    expect(await press(request({ from: fromPhone }))).toEqual({ error: 'NOT_LEADER' })
+    expect(deps.door).not.toHaveBeenCalled()
+    expect(records).toEqual([{ entry: expect.objectContaining({ tabId: 'app', from: fromPhone }), result: { error: 'NOT_LEADER' },
+      reason: 'not the tab\'s leader' }])
+  })
+
+  it('refuses when only a tab another account shares lists both', async () => {
+    const without = { ...app, panes: [lead, phone] }
+    for (const other of [theirs, { ...theirs, panes: [lead, api], leader: lead }]) {
+      const { press, deps, records } = setup({ directory: directoryOf(without, other) })
+      expect(await press(request())).toEqual({ error: 'NOT_IN_TAB' })
+      expect(deps.door).not.toHaveBeenCalled()
+      expect(records).toEqual([])
+    }
+  })
+
+  it('in the person\'s own tab shared with another account, presses only between the person\'s own harnesses', async () => {
+    const shared: DirectoryTab = { ...app, sharedTabId: OURS, panes: [...app.panes, bob] }
+    const ours = setup({ directory: directoryOf(shared) })
+    expect(await ours.press(request())).toEqual({ state: 'sent' })
+    expect(ours.records[0]!.entry.tabId).toBe('app')
+
+    // A leader of another account, which the tab setting may name in a shared tab, never counts.
+    const led = setup({ directory: directoryOf({ ...shared, leader: { machineId: 'mB', agentId: 'bob' } }) })
+    expect(await led.press(request())).toEqual({ error: 'NOT_LEADER' })
+    expect(led.deps.door).not.toHaveBeenCalled()
+
+    const fromBob = setup({ directory: directoryOf({ ...shared, leader: { machineId: 'mB', agentId: 'bob' } }) })
+    expect(await fromBob.press(request({ from: { ...bob, name: 'bob', engine: 'claude', machine: 'bob-mac' } }))).toEqual({ error: 'NOT_YOURS' })
+    expect(fromBob.deps.door).not.toHaveBeenCalled()
+    expect(fromBob.records).toEqual([])
+
+    // A pane listed under an account is never the person's own teammate, whatever machine it says it is on.
+    const listed = setup({ directory: directoryOf({ ...shared, panes: [lead, { ...api, accountId: 'u-bob' }, phone, bob] }) })
+    expect(await listed.press(request())).toEqual({ error: 'NOT_IN_TAB' })
+    expect(listed.deps.door).not.toHaveBeenCalled()
+  })
+
+  it('refuses a leader on a machine not this account\'s, and a teammate on another machine', async () => {
+    const { press, deps, records } = setup({ directory: directoryOf({ ...app, panes: [{ machineId: 'mX', agentId: 'lead' }, api], leader: { machineId: 'mX', agentId: 'lead' } }) })
+    expect(await press(request({ from: { ...fromLead, machineId: 'mX' } }))).toEqual({ error: 'NOT_YOURS' })
+    expect(await press(request({ id: 'm0abc124', to: { ...phone, name: 'phone' } }))).toEqual({ error: 'NOT_YOURS' })
+    expect(deps.door).not.toHaveBeenCalled()
+    expect(records).toEqual([])
+  })
+
+  it('judges the sender\'s machine by the directory it has just read', async () => {
+    // A machine paired a moment ago: the directory read before the leader check knows it.
+    let read = false
+    const { press } = setup({
+      ownMachine: (machineId) => machineId === 'm1' || (read && machineId === 'm2'),
+      refresh: async () => { read = true; return directoryOf({ ...app, leader: phone }) },
+    })
+    expect(await press(request({ from: fromPhone }))).toEqual({ state: 'sent' })
+  })
+
+  it('refuses with Agent Messages off here, or the tabs unreadable', async () => {
+    const off = setup({ on: () => false })
+    expect(await off.press(request())).toEqual({ error: 'TEAMMATE_OFF' })
+    expect(off.deps.refresh).not.toHaveBeenCalled()
+    const unread = setup({ directory: null })
+    expect(await unread.press(request())).toEqual({ error: 'DIRECTORY_UNAVAILABLE' })
+    for (const s of [off, unread]) {
+      expect(s.deps.door).not.toHaveBeenCalled()
+      expect(s.records).toEqual([])
+    }
+  })
+
+  it('refuses a teammate not running, or now another engine than the one named', async () => {
+    const gone = setup({ live: () => null })
+    expect(await gone.press(request())).toEqual({ error: 'NOT_RUNNING' })
+    expect(gone.records[0]).toMatchObject({ result: { error: 'NOT_RUNNING' }, reason: 'api is not running' })
+    const changed = setup({ live: () => ({ engine: 'codex' }) })
+    expect(await changed.press(request({ engine: 'claude' }))).toEqual({ error: 'CHANGED' })
+    expect(changed.records[0]).toMatchObject({ result: { error: 'CHANGED' }, reason: 'api changed, ask again' })
+    for (const s of [gone, changed]) expect(s.deps.door).not.toHaveBeenCalled()
+  })
+
+  it('presses for the same agent id running the same engine', async () => {
+    const { press, deps } = setup({ live: () => ({ engine: 'claude' }) })
+    expect(await press(request({ engine: 'claude' }))).toEqual({ state: 'sent' })
+    const { engine: _engine, ...unnamed } = request({ id: 'm0abc124' })
+    expect(await press(unnamed)).toEqual({ state: 'sent' })
+    expect(deps.door).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads the directory fresh before judging the leader', async () => {
+    const { press, deps, set } = setup()
+    expect(await press(request())).toEqual({ state: 'sent' })
+    // The leader changed in the tab setting a moment ago.
+    set(directoryOf({ ...app, leader: api }, theirs))
+    expect(await press(request({ id: 'm0abc124' }))).toEqual({ error: 'NOT_LEADER' })
+    expect(deps.door).toHaveBeenCalledTimes(1)
+
+    let release!: (directory: Directory) => void
+    const refresh = vi.fn(() => new Promise<Directory | null>((resolve) => { release = resolve }))
+    const waiting = setup({ refresh })
+    const pressing = waiting.press(request())
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalled())
+    expect(waiting.deps.door).not.toHaveBeenCalled()
+    release(directoryOf(app))
+    expect(await pressing).toEqual({ state: 'sent' })
+    expect(waiting.deps.door).toHaveBeenCalledTimes(1)
+  })
+
+  it('presses once for a command that arrives twice', async () => {
+    let open!: () => void
+    const door = vi.fn(() => new Promise<Record<string, unknown>>((resolve) => { open = () => resolve({ ok: true }) }))
+    const { press, records } = setup({ door })
+    const first = press(request()), second = press(request())
+    await vi.waitFor(() => expect(door).toHaveBeenCalledTimes(1))
+    open()
+    expect(await Promise.all([first, second])).toEqual([{ state: 'sent' }, { state: 'sent' }])
+    expect(await press(request())).toEqual({ state: 'sent' })
+    expect(door).toHaveBeenCalledTimes(1)
+    expect(records).toHaveLength(1)
+
+    const failed = setup({ recorded: () => ({ error: 'NOT_LEADER' }) })
+    expect(await failed.press(request())).toEqual({ error: 'NOT_LEADER' })
+    expect(failed.deps.door).not.toHaveBeenCalled()
+    expect(failed.deps.refresh).not.toHaveBeenCalled()
+    expect(failed.logs).toEqual([])
+  })
+
+  it('keeps nothing in flight once a command settles: what it became is the history\'s', async () => {
+    const { press, deps } = setup({ recorded: () => null })
+    await press(request())
+    await press(request())
+    expect(deps.door).toHaveBeenCalledTimes(2)
+  })
+
+  it('maps the door\'s answers', async () => {
+    const said = (answer: Record<string, unknown>) => async (): Promise<Record<string, unknown>> => answer
+    const cases: Array<[string, KeyPressDeps['door'], KeyPressResult, string | undefined]> = [
+      ['ok', said({ requestId: 'r1', ok: true }), { state: 'sent' }, undefined],
+      ['UNSUPPORTED', said({ error: 'UNSUPPORTED' }), { error: 'TOO_OLD' }, 'api\'s Harness is too old for keys'],
+      ['AGENT_NOT_FOUND', said({ error: 'AGENT_NOT_FOUND' }), { error: 'NOT_RUNNING' }, 'api is not running'],
+      ['KEY_NOT_TAKEN', said({ error: 'KEY_NOT_TAKEN', key: 'Escape', pressed: 1 }), { error: 'KEY_NOT_TAKEN', key: 'Esc' },
+        'api\'s terminal did not take Esc'],
+      ['KEY_NOT_TAKEN, no key of the command', said({ error: 'KEY_NOT_TAKEN', key: 'x', pressed: 0 }), { error: 'KEY_NOT_TAKEN' },
+        'api\'s terminal did not take the keys'],
+      ['PANE_BUSY', said({ error: 'PANE_BUSY' }), { error: 'PANE_BUSY' }, 'api\'s pane is busy: try again'],
+      ['INVALID_REQUEST', said({ error: 'INVALID_REQUEST' }), { error: 'KEY_NOT_TAKEN' }, 'api\'s terminal did not take the keys'],
+      ['DAEMON_UNREACHABLE', said({ error: 'DAEMON_UNREACHABLE' }), { error: 'KEY_NOT_TAKEN' }, 'api\'s terminal did not take the keys'],
+      // The door may have pressed them before the line went quiet: pressed again, they could answer the next dialog.
+      ['TIMEOUT', said({ error: 'TIMEOUT' }), { error: 'UNCONFIRMED' },
+        'api\'s computer did not answer: read it with harness show before pressing again'],
+      ['DISCONNECTED', said({ error: 'DISCONNECTED' }), { error: 'UNCONFIRMED' },
+        'api\'s computer did not answer: read it with harness show before pressing again'],
+      ['a throw', async () => { throw new Error('boom') }, { error: 'KEY_NOT_TAKEN' }, 'api\'s terminal did not take the keys'],
+    ]
+    for (const [name, door, result, reason] of cases) {
+      const { press, records } = setup({ door })
+      expect(await press(request({ keys: ['Enter', 'Esc'] })), name).toEqual(result)
+      expect(records, name).toEqual([{ entry: expect.objectContaining({ tabId: 'app' }), result, ...(reason ? { reason } : {}) }])
+    }
+  })
+
+  it('logs one line per command, with no name or id', async () => {
+    const { press, logs } = setup()
+    await press(request())
+    await press(request({ id: 'm0abc124', from: fromPhone }))
+    await press(request({ id: 'm0abc125', to: { ...phone, name: 'phone' } }))
+    await press(request())
+    expect(logs).toEqual([
+      keysLogLine('pressed', 'app', ['2', 'Enter'], 'ok'),
+      keysLogLine('pressed', 'app', ['2', 'Enter'], 'NOT_LEADER'),
+      keysLogLine('pressed', '-', ['2', 'Enter'], 'NOT_YOURS'),
+    ])
+    for (const line of logs) expect(line).not.toMatch(/lead|api|phone|studio|m1|m2|m0abc/)
+  })
+})
+
+describe('localDoor', () => {
+  const where: Where = { port: 7400, dataDir: '/data', machineId: 'm1' }
+
+  it('localDoor asks agent_keys as the owner\'s tool', async () => {
+    const request = vi.fn(async (): Promise<Record<string, unknown>> => ({ requestId: 'r1', ok: true }))
+    const close = vi.fn()
+    const open = vi.fn(async (): Promise<Daemon> => ({ machineId: 'm1', request, close }))
+    expect(await localDoor(where, open)('api', ['Escape'])).toEqual({ requestId: 'r1', ok: true })
+    expect(open).toHaveBeenCalledWith(where)
+    expect(request).toHaveBeenCalledWith('agent_keys', { agentId: 'api', keys: ['Escape'] }, 10_000)
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers what kept the door from answering, and closes the line', async () => {
+    const down = vi.fn(async (): Promise<Daemon> => { throw new AgentClientError('DAEMON_UNREACHABLE', 'Harness is not running.') })
+    expect(await localDoor(where, down)('api', ['Escape'])).toEqual({ error: 'DAEMON_UNREACHABLE' })
+    const close = vi.fn()
+    const slow = vi.fn(async (): Promise<Daemon> => ({ machineId: 'm1', close,
+      request: async () => { throw new AgentClientError('TIMEOUT', 'Harness did not answer agent_keys in time. Try again.') } }))
+    expect(await localDoor(where, slow)('api', ['Enter'])).toEqual({ error: 'TIMEOUT' })
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+})
