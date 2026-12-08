@@ -163,6 +163,40 @@ void main() {
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  // Scrolling is a hot path: a tall pane follows the offset at paint, as its
+  // own layer, so the canvas under it is not painted again on every frame.
+  testWidgets('scrolling past a tall pane repaints only that pane', (
+    tester,
+  ) async {
+    final area = await _show(
+      tester,
+      _layouts.firstWhere((l) => l.name == 'mainAndGrid 8'),
+      _Reached.mount,
+      height: _heights['short']!,
+      footer: 37.5,
+      focus: 1,
+    );
+    final canvas = tester.renderObject(
+      find
+          .descendant(
+            of: find.byWidgetPredicate(
+              (w) =>
+                  w is SingleChildScrollView &&
+                  w.scrollDirection == Axis.horizontal,
+            ),
+            matching: find.byType(Stack),
+          )
+          .first,
+    );
+    final scroll = area.scroll;
+    scroll.jumpTo(scroll.position.maxScrollExtent / 2);
+    expect(canvas.debugNeedsPaint, isFalse);
+    await tester.pump();
+    final left = area.frameOf(0)!;
+    expect(left.top, closeTo(area.grid.top, _eps));
+    await area.close();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   // The daemon keeps a terminal at 12 rows or more: a tile at its floor must
   // show all 12, or the last one (an agent's status line) is cut in the tile.
   // The renderer's row is a whole number of device pixels: at 150% and 175%
