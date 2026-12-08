@@ -1916,11 +1916,11 @@ export class CableSession {
         const row: [rowId?: string] = id && Buffer.byteLength(id) <= ROW_ID_MAX ? [id] : []
         // A swipe that names a row is a tap on that row: the row is what the person touched.
         const swipe = str('reason') === 'swipe' && !row.length
-        // The Pro says agent.open for a swipe, where the round dial says focus; it names it with reason "swipe", and an
-        // older Pro's open with no reason is still read as its move (and a tap). 2026-11-30: a failed open left the record
-        // on the agent before, and the next list moved the Pro back after 4 s. A follow still under way is older than the
-        // swipe and ends here: the Pro drops its focus, so the record it wrote would do the same. One with a row id is a tap
-        // on a Needs you card, which leaves the Pro where it was.
+        // The Pro says agent.open for a swipe, where the round dial says focus; it names it with reason "swipe", and its open
+        // with no reason, an older Pro's swipe or (#4844) a tap on its agent screen's header, is read as its move and a tap.
+        // 2026-11-30: a failed open left the record on the agent before, and the next list moved the Pro back after 4 s. A
+        // follow still under way is older than the swipe and ends here: the Pro drops its focus, so the record it wrote would
+        // do the same. One with a row id is a tap on a Needs you card, which leaves the Pro where it was.
         // A swipe onto an agent of another app is the round dial's focus: seen at once, and at the rest its pane shown inside
         // the app, which stays where it is (on tmux's or herdr's page the rest brings it, spec §4). Opened as a tap, a Pro
         // swipe between Orca tabs raised Orca (Diego's Pro eval PR4, 2026-12-07). So is one onto an agent the ring last sent
