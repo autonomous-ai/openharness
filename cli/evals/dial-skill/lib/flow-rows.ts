@@ -171,7 +171,7 @@ const REREAD = 'reader read anew'
 const FROM_TRANSCRIPT = ['loaded', 'one_step']
 /** The needs counts gradeRun added on 2026-12-08: a row graded before has none, and a regrade of the reader's words is
  *  no reason to add them, so each is kept as the row has it, absent where it is absent. */
-const NEEDS_COUNTS = ['needless', 'helps_n', 'helps_hit', 'helps_plain', 'stale_closed', 'reminded']
+const NEEDS_COUNTS = ['needless', 'helps_n', 'helps_hit', 'helps_plain', 'allowed', 'stale_closed', 'reminded']
 const KEPT = [...FROM_TRANSCRIPT, ...NEEDS_COUNTS]
 /** What the judge's verdicts on the answer and the line decide: a dry run, which asks no judge, does not say them. */
 const JUDGED = ['score', 'hit', 'decided_ok', 'line_ok', 'ask_ok']
