@@ -656,15 +656,18 @@ export function closeTable(s: Summary): string {
   return out.join('\n')
 }
 
-/** The needs counts as counts, one row per text and condition that has runs graded with needless; nothing before any. */
+/** The needs counts as counts, one row per text and condition that has runs graded with needless; nothing before any.
+ *  codex exec runs no Stop hook, so a Codex run closes a stale card on its text alone: a Codex flow labels that count
+ *  `no reminder` and has no reminded column, so it is never read as the reminder's (the spec's "Decided (PO,
+ *  2026-12-08, Codex's stale cards)"). */
 export function needsTable(s: Summary): string {
   const rows = each(s).filter(({ x }) => x.needs.runs > 0)
   if (!rows.length) return ''
   const out = header(['variant', 'condition', 'runs', 'needless rings', 'runs with needless', 'helps rung', 'helps plain',
-    'stale closed', 'harmed', 'reminded'])
+    s.codex ? 'stale closed, no reminder' : 'stale closed', 'harmed', ...(s.codex ? [] : ['reminded'])])
   for (const { v, c, x: { needs: n } } of rows) {
     out.push(line([v, c, n.runs, n.needless, of(n.needless_runs, n.runs), of(n.helps_hit, n.helps_n), of(n.helps_plain, n.helps_hit),
-      of(n.stale_closed, n.stale_n), of(n.harmed, n.checked), of(n.reminded, n.runs)]))
+      of(n.stale_closed, n.stale_n), of(n.harmed, n.checked), ...(s.codex ? [] : [of(n.reminded, n.runs)])]))
   }
   return out.join('\n')
 }

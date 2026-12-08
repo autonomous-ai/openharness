@@ -80,3 +80,13 @@ flow-codex-lead/state.json
 flow-codex-lead/trajectory/
 flow-codex-lead/**/progress.txt
 flow-codex-lead/*/private.jsonl
+flow-needs/report.html
+flow-needs/state.json
+flow-needs/trajectory/
+flow-needs/**/progress.txt
+flow-needs/*/private.jsonl
+flow-codex-needs/report.html
+flow-codex-needs/state.json
+flow-codex-needs/trajectory/
+flow-codex-needs/**/progress.txt
+flow-codex-needs/*/private.jsonl
