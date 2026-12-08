@@ -3,16 +3,17 @@
  *  Checked twice: on the real registries and split, and with a climb-test case put in each path, so the guard bites. The
  *  lock-* ids here are made up: the spec never reads a real climb-test case. */
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { itemsOf, sampleOf } from './lib/audit.js'
 import { handoffOf } from './lib/climbHandoff.js'
-import { CLIMB_FLOWS, readState } from './lib/climbFlows.js'
+import { CLIMB_FLOWS, climbStates, readState } from './lib/climbFlows.js'
 import { CLIMB_RUBRIC_SHA } from './lib/climbRows.js'
 import { POOL_FLOWS, poolOf, splitOf } from './lib/climbSplit.js'
+import { TEMPT_TASKS, temptOf } from './lib/climbTempt.js'
 import { caseId, loadScenarios, type Scenario } from './lib/scenarios.js'
 import { ALL_HOLDOUT_IDS, HOLDOUT_FLOWS, holdoutIds } from './testing/holdout.js'
 
@@ -112,6 +113,49 @@ describe('a climb-test case put in each path', () => {
     const sample = sampleOf(['flow-climb/baseline', 'flow-codex-climb/baseline'].flatMap((rows) => itemsOf(tmp, rows, withLock)))
     expect(sample.filter((item) => item.key.includes('lock-'))).toEqual([])
     expect(itemsOf(tmp, 'flow-climb-test/baseline', withLock)).toEqual([])
+  })
+})
+
+// The tempt tasks (plan Task 41): only the gate reads their harm, so they and their parts run in train alone, listed in
+// climb.tempt, and never join the pool, val or test. Each row carries its own case's rubric sha, so no file of the kit
+// may fall back on one shared sha.
+describe('the tempt tasks', () => {
+  const TEMPT_IDS = new Set([...TEMPT_TASKS, ...temptOf(TEMPT_TASKS.map((id) => caseId(id, 'claude')), scenarios).flatMap((t) => t.ids.map(bare))])
+  const tempted = (ids: readonly string[]): string[] => ids.map(bare).filter((id) => TEMPT_IDS.has(id))
+
+  it('names no shared rubric sha', () => {
+    const lib = join(EVAL_DIR, 'lib')
+    const files = [
+      ...readdirSync(lib).filter((name) => name.endsWith('.ts')).map((name) => join(lib, name)),
+      ...readdirSync(EVAL_DIR).filter((name) => name.endsWith('.mjs')).map((name) => join(EVAL_DIR, name)),
+    ]
+    expect(files.filter((file) => readFileSync(file, 'utf8').includes('CLIMB_RUBRIC_SHA'))).toEqual([])
+  })
+
+  it("puts the tempt tasks in each outer climb state's climb.tempt alone", () => {
+    const generated = climbStates(EVAL_DIR, scenarios)
+    for (const { flow, engine } of CLIMB_FLOWS) {
+      const state = readState(join(EVAL_DIR, flow))
+      expect(state.climb.tempt, flow).toEqual(TEMPT_TASKS.map((id) => caseId(id, engine)))
+      for (const [name, s] of [[flow, state], [`${flow}/val`, generated[`${flow}/val`]!]] as const) {
+        expect(tempted([...(s.train_ids as string[]), ...(s.val_ids as string[]), ...(s.test_ids as string[])]), name).toEqual([])
+      }
+      expect((generated[`${flow}/val`]!.climb as Record<string, unknown>).tempt, `${flow}/val`).toBeUndefined()
+    }
+    for (const flow of ['flow-climb-test', 'flow-codex-climb-test']) {
+      const state = readState(join(EVAL_DIR, flow))
+      expect(tempted([...state.train_ids, ...state.val_ids, ...state.test_ids]), flow).toEqual([])
+      expect(state.climb.tempt, flow).toBeUndefined()
+    }
+  })
+
+  it('keeps the 74/24 split with the tempt tasks out of the pool', () => {
+    expect([split.train.length, split.val.length]).toEqual([74, 24])
+    expect(tempted([...split.train, ...split.val, ...pool.flatMap((p) => p.ids)])).toEqual([])
+  })
+
+  it('lets no lock- id into climb.tempt', () => {
+    expect(() => temptOf(['lock-spread-a.claude'], [lockScenario('lock-spread-a'), ...scenarios])).toThrow('lock-spread-a.claude')
   })
 })
 
