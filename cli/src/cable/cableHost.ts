@@ -105,6 +105,9 @@ export interface CableHostWiring {
   watching?: (on: boolean) => void | Promise<void>
   /** Deliver text into an agent. The SAME path the web and the WiFi device use — see cli.ts. */
   sendTurn: (agentId: string, text: string) => void
+  /** Words to a Harness agent by the core's delivery, which says whether they reached its pane (cable/paneDelivery.ts);
+   *  undefined when it takes none, and the router sends them. Absent, the router sends every one. */
+  paneSend?: (agentId: string, text: string, what: SendKind) => Promise<SendOutcome> | undefined
   stopTurn: (agentId: string) => void
   answer: (agentId: string, requestId: string, answers: Record<string, string>) => void
   answerReviewed?: (answer: ReviewedAnswer) => Promise<boolean>
@@ -866,7 +869,8 @@ export class DaemonCableHost implements CableHost {
 
   /** Whether a card's words would reach that agent, [on] the caller's merge of the list; none when no list holds it. Asked
    *  of its own entry, as `sendTurn` sends, on the dial's ring or not: with a window open on its tab an outside agent is on
-   *  none, and its card still has Voice. No Harness agent's do: nothing says whether its words reached its pane (P6). */
+   *  none, and its card still has Voice. An outside agent's alone: a Harness agent's card words go by the core's delivery,
+   *  which the devices ask of the agent itself (cable/paneDelivery.ts `paneAgent`). */
   takesVoice(on: HostEntry | undefined): boolean {
     return on !== undefined && this.staysOutside(on) && on.source.takesCard?.(on.agent) === true
   }
@@ -1412,11 +1416,13 @@ export class DaemonCableHost implements CableHost {
 
   /**
    * Deliver a turn, and SAY whether it could be — through the router, on the agent's own machine, with
-   * the refusal for a machine whose last request did not come back. See the router's sendTurn. [what] the words are goes
-   * with them to another app's source alone.
+   * the refusal for a machine whose last request did not come back. See the router's sendTurn. A Harness agent's words go
+   * first to `paneSend`, the core's delivery, when it takes them. [what] the words are goes with them to another app's
+   * source and to `paneSend`, never to the router.
    */
   sendTurn(agentId: string, text: string, what?: SendKind): SendOutcome | Promise<SendOutcome> {
-    // A Promise only when another app's source delivers the words, which it answers once they are typed or refused.
+    // A Promise only when another app's source or the pane's delivery takes the words, which answer once they are typed,
+    // reached or refused.
     // Whatever the view when they are delivered: words spoken on an app's ring still reach their agent after Harness
     // settles in front, as a tap (focus) and a swipe (swipeEnded) do.
     const on = this.outsideEntry(agentId)
@@ -1427,6 +1433,10 @@ export class DaemonCableHost implements CableHost {
         .finally(answered)
     }
     if (this.outside(agentId)) return { ok: false, machine: this.wiring.machineName(), reason: 'it runs outside Harness' }
+    // The router's send answers nothing of the pane, so a card could not close on "reached" (#4829). Words that go by the
+    // delivery leave the router's lastRouted untold, as an outside agent's do.
+    const pane = this.wiring.paneSend?.(agentId, text, what ?? 'plain')
+    if (pane) return pane
     return this.viaFleet((r) => r.sendTurn(agentId, text))
   }
 
