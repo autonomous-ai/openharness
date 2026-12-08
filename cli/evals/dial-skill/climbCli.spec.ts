@@ -187,6 +187,19 @@ describe('climb.mjs run', () => {
     }
   })
 
+  it("exits 2 when the runner refuses a pass, saying so, records no stop and releases the lock", () => {
+    // The runner, standing in, refuses as it does a harness change no one approved.
+    writeFileSync(join(kit, 'run-eval.mjs'), 'process.exit(2)\n')
+    const flow = climbFlow({ trainIds: ['add-version-flag.claude'] })
+
+    const out = run('--flow', flow)
+
+    expect(out.status, out.stderr).toBe(2)
+    expect(out.stdout).toContain('the runner refused a pass (exit 2)')
+    expect(JSON.parse(readFileSync(join(flow, '_state.json'), 'utf8')).climb.stopped).toBeNull()
+    expect(existsSync(lockFile())).toBe(false)
+  })
+
   it('refuses while another climb holds the lock', () => {
     const flow = climbFlow()
     const release = holdRunLock(lockFile())
