@@ -38,6 +38,8 @@ let server: Server, base: string, seen: Array<{ path: string; headers: IncomingH
 let overview: { status: number; body: unknown }
 /** The relay's signed-in `/models` — what a person's act reads, held as long as a test says. */
 let modelsDelayMs: number
+/** The grid overview read, held as long as a test says. */
+let overviewDelayMs: number
 let root: string, gridHome: string, previousData: string, grid: FakeGrid, service: GridModelsService, clock: number
 let socket: BackendSocket, frames: Array<{ type: string; payload: Record<string, unknown> }>
 /** Every read the daemon has sent the fake relay and not yet seen end, so the cleanup can wait them out. */
@@ -96,6 +98,7 @@ beforeEach(async () => {
   const clientId = randomUUID()
   overview = { status: 200, body: { nodes: [{ name: 'mac', engine: 'llama.cpp', models: ['small-q4'], online: true }], models: [{ id: 'Small-Q4' }] } }
   modelsDelayMs = 0
+  overviewDelayMs = 0
   server = createServer((req, res) => {
     // Quiet-machine QA found local discovery probing this port. Identify the test client, so
     // unrelated probes cannot pollute its log while every path that it requests remains visible.
@@ -110,7 +113,7 @@ beforeEach(async () => {
     const timer = setTimeout(() => {
       res.writeHead(found.status, { 'content-type': 'application/json' })
       res.end(JSON.stringify(found.body))
-    }, models ? modelsDelayMs : 0)
+    }, models ? modelsDelayMs : found === overview ? overviewDelayMs : 0)
     res.on('close', () => clearTimeout(timer))
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -211,6 +214,7 @@ describe('grid_models_list', () => {
     await ask('grid_models_list')
     clock += 20_000
     overview = { status: 200, body: { nodes: [{ name: 'mac', engine: 'llama.cpp', models: ['small-q4', 'big-q8'] }], models: [] } }
+    overviewDelayMs = 400
 
     const reply = await ask('grid_models_list')
     // Answered at once from the picture; the read it started lands behind it and is pushed.
