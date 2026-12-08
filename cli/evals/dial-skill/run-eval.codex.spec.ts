@@ -700,6 +700,7 @@ describe.concurrent('a pass on a stub', () => {
     holdout5: ['after-hours-doors', 'repair-queue-fixes'],
     'climb-test': ['lock-bench-scale-pair', 'lock-cafe-allergen-menus'],
     lead: ['locker-rental-tidy', 'proof-upload-batch'],
+    needs: ['allotment-water-rota', 'cake-order-cutoff'],
   }
   // Rows for %s, which names a flow as it is spelled: vitest's $name quotes it.
   it.each(HOLDOUT_FLOWS.map(({ set, codex }): [string, [string, string]] => [codex, CASES[set]]))("the committed %s flow's state is one it takes, on its test split", on(async (b, codex: string, ids: [string, string]) => {
