@@ -59,8 +59,12 @@ class _Conn extends WsConn {
 /// The second is the case the row's hold exists for — it cannot be opened, so a menu hung off the
 /// tap would never reach it.
 ///
-/// [withTerminal] adds a third, a terminal — the one harness Delete is not offered for.
-AppNotifier _app(_Conn conn, {bool withTerminal = false}) {
+/// [withTerminal] adds a third, a terminal — running, or closed when [terminalStopped].
+AppNotifier _app(
+  _Conn conn, {
+  bool withTerminal = false,
+  bool terminalStopped = false,
+}) {
   final app = AppNotifier(
     config: AppConfig.dev,
     authSession: AuthSession(),
@@ -96,11 +100,13 @@ AppNotifier _app(_Conn conn, {bool withTerminal = false}) {
         terminalAvailable: false,
       ),
       if (withTerminal)
-        const Agent(
+        Agent(
           id: 't0',
           name: 'Shell',
           engine: 'terminal',
-          terminalAvailable: true,
+          status: terminalStopped ? 'stopped' : 'active',
+          terminalAvailable: !terminalStopped,
+          createdAt: DateTime.utc(2026, 9, 20, 1),
         ),
     ];
   return app;
@@ -225,8 +231,38 @@ void main() {
     expect(app.machineStates['m']!.agents, hasLength(2));
   });
 
-  testWidgets('a terminal offers Stop only — it keeps no conversation to '
-      'delete', (tester) async {
+  testWidgets('a stopped terminal is reviewed then deleted, and leaves the '
+      'list', (tester) async {
+    final conn = _Conn();
+    final app = _app(conn, withTerminal: true, terminalStopped: true);
+    addTearDown(app.dispose);
+    await _pump(tester, app);
+
+    await tester.longPress(find.widgetWithText(AgentTile, 'Shell'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete Harness…'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Shell?'), findsOneWidget);
+    expect(
+      find.textContaining('conversation'),
+      findsNothing,
+      reason: 'a terminal keeps none, so the dialog claims none',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+
+    expect(conn.purged, [('t0', 'inspect'), ('t0', 'delete')]);
+    expect(conn.deleted, isEmpty, reason: 'not a Stop');
+    expect(app.machineStates['m']!.agents.map((agent) => agent.id), [
+      'a0',
+      'a1',
+    ]);
+    expect(find.text('Shell'), findsNothing);
+  });
+
+  testWidgets('a running terminal is refused: Stop it instead', (
+    tester,
+  ) async {
     final conn = _Conn();
     final app = _app(conn, withTerminal: true);
     addTearDown(app.dispose);
@@ -235,7 +271,25 @@ void main() {
     await tester.longPress(find.widgetWithText(AgentTile, 'Shell'));
     await tester.pumpAndSettle();
     expect(find.text('Stop Harness…'), findsOneWidget);
-    expect(find.text('Delete Harness…'), findsNothing);
+    await tester.tap(find.text('Delete Harness…'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.descendant(
+        of: find.byType(SnackBar),
+        matching: find.text(
+          'A terminal keeps no conversation. Stop it instead.',
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Delete Shell?'),
+      findsNothing,
+      reason: 'refused before a confirm it would not honour',
+    );
+    expect(conn.purged, isEmpty);
+    expect(app.machineStates['m']!.agents, hasLength(3));
   });
 
   testWidgets('Delete Harness answered with kept says what stayed', (
