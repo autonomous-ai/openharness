@@ -80,7 +80,7 @@ export function writeReport(dir: string, report: Report): { json: string; md: st
 /**
  * The Pro's public checks left out, one line a reason with each app's count, a check counted once over platforms: a left-out
  * check raises the score it would have lowered, so the table says how many and why (the PM, 2026-12-07, on the open checks
- * a tap leaves out until the Pro has an open gesture). Held-out checks are never counted here.
+ * a tap left out until the Pro had its header tap, #4844). Held-out checks are never counted here.
  */
 function proCheckGaps(gaps: readonly CoverageGap[]): string[] {
   const byReason = new Map<string, Map<App, Set<string>>>()

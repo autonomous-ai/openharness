@@ -335,7 +335,8 @@ it('a coverage gap of one check names that check', () => {
 })
 
 // A check left out raises the Pro's score as if it passed less often: the table says how many, and why, so a higher score
-// is not read as nearly done (the PM, 2026-12-07, on the open checks a tap leaves out until the Pro has an open gesture).
+// is not read as nearly done (the PM, 2026-12-07, on the open checks a tap left out until the Pro had its header tap, #4844;
+// that reason is kept below as an example of one).
 it("under the Pro's table: how many of its public checks are gaps, by reason, each app's count, a check counted once over platforms", () => {
   const gap = (platform: Platform, scenario: string, check: string, app: App, heldOut = false): CoverageGap =>
     ({ tier: 'a', platform, scenario, device: 'pro', app, heldOut, reason: 'the Pro has no open gesture yet', check })
