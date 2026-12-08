@@ -319,7 +319,7 @@ static bool swipes(const pod_ui_t *u)
     return f && (f->view == POD_V_AGENT || f->view == POD_V_RECAP || f->view == POD_V_TALK ||
                  f->view == POD_V_TABS || f->view == POD_V_INBOX);   // Home pages, the Inbox goes back
 }
-// Tap to talk: only on the agent's own screens (Agent, Recap). Not in the top band, not on the back crumb or the
+// Tap to talk: only on the agent's own screens (Agent, Recap). Not in the top band or the header, not on the back crumb or the
 // Notices hit, not on an agent that asks (voice stays refused there, so the tap does not arm and no notice fires).
 // Returns the agent id the tap would talk to, or NULL.
 // An agent with a question to answer here, which talking must not go around.
@@ -328,25 +328,36 @@ static bool asks_here(const pod_model_t *m, const pod_agent_t *a)
     return pod_model_eff(m, a) == POD_ASKING;
 }
 
+// The header's top (#4844, POD_BAR_H tall): it follows the room's name, which the Needs you band on the glass moves down
+// from PH_NAME_CY to PH_NAME_CY_BAND.
+static int head_y(const pod_ui_t *u)
+{
+    for (int i = 0; i < u->frame.hit_count; i++)
+        if (u->frame.hits[i].action == POD_A_NEED_BAND) return PH_NAME_CY_BAND - PH_NAME_CY;
+    return 0;
+}
+
 static const char *talk_target(const pod_ui_t *u)
 {
     const pod_frame_t *f = top(u);
     if (!f || u->ban_touch) return NULL;
-    if (u->start_y < POD_BAR_H) return NULL;   // nothing in the top band talks
+    if (u->start_y < head_y(u) + POD_BAR_H) return NULL;   // nothing in the top band or the header talks
     if (u->hit_valid && (u->hit.action == POD_A_BACK || u->hit.action == POD_A_INBOX)) return NULL;
     const char *id = (f->view == POD_V_AGENT || f->view == POD_V_RECAP) && f->agent[0] ? f->agent : NULL;
     if (!id) return NULL;
     const pod_agent_t *a = pod_model_find(&u->model, id);
     return a && !asks_here(&u->model, a) ? id : NULL;
 }
-// Tap on the header (#4844): the top band of the agent's own screens opens its app or terminal on the Mac, as the round
-// dial's tap does; a tap below talks. Only a contact the bar holds (never Talk or hands free), on no hit: a back crumb, a
-// bell or the toast keep their tap. An agent that asks here or whose machine is offline opens all the same, as on the round.
-// Returns the agent id, or NULL.
+// Tap on the header (#4844): the top band of the agent's own screens (head_y on, POD_BAR_H tall) opens its app or
+// terminal on the Mac, as the round dial's tap does; a tap below talks. Never hands free, on no hit: a back crumb, a
+// bell, the toast or the Needs you band keep their tap. An agent that asks here or whose machine is offline opens all the
+// same, as on the round. Returns the agent id, or NULL.
 static const char *head_target(const pod_ui_t *u)
 {
     const pod_frame_t *f = top(u);
-    if (!f || !u->bar || u->hit_valid || (f->view != POD_V_AGENT && f->view != POD_V_RECAP) || !f->agent[0]) return NULL;
+    const int y0 = head_y(u);
+    if (!f || u->hands_free || u->hit_valid || u->start_y < y0 || u->start_y >= y0 + POD_BAR_H) return NULL;
+    if ((f->view != POD_V_AGENT && f->view != POD_V_RECAP) || !f->agent[0]) return NULL;
     return pod_model_find(&u->model, f->agent) ? f->agent : NULL;
 }
 static bool wide(int dx, int dy) { return iabs(dx) * 2 > iabs(dy) * 3; }
@@ -685,9 +696,11 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             u->band_touch = true;
             u->bar = u->sw_ok = false;
         }
-        // A header tap is armed the same way (its lift opens instead of talking): talk_target never takes the band.
-        const char *target = talk_target(u);
-        if (!target) target = head_target(u);
+        // A header tap is armed the same way (its lift opens instead of talking): talk_target never takes the band. Which
+        // of the two is decided here: the band may come or go, and the header with it, before the lift.
+        const char *target = talk_target(u), *head = target ? NULL : head_target(u);
+        u->talk_head = head != NULL;
+        if (head) target = head;
         if (target) {   // the tap belongs to this screen and this agent: if either changes before its lift, it does not act
             u->talk_armed = true;
             u->talk_depth = u->nav.depth;
@@ -816,7 +829,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         return pod_nav_act(&u->nav, &u->model, dx < 0 ? POD_A_NEXT : POD_A_PREV, 0, now_ms);
     }
     if (was && talk && !u->dragging) {   // a tap on the agent's own screen: talk to it, or open its app from the header
-        if (u->start_y < POD_BAR_H) return head_open(u);
+        if (u->talk_head) return head_open(u);
         *changed = true;
         return talk_fire(u, now_ms);
     }
