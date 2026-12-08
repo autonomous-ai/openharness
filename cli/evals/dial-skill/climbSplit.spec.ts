@@ -12,9 +12,9 @@ const scenarios = loadScenarios()
 const byId = new Map(scenarios.map((s) => [s.id, s]))
 const pool = poolOf(EVAL_DIR)
 const split = splitOf(pool, scenarios)
-/** The holdout sets the climb pools: the lead set's tasks in parts are no read case, and the climb-test set is read only
- *  at the final check. */
-const READ_SETS = HOLDOUT_FLOWS.filter(({ set }) => set !== 'lead' && set !== 'climb-test')
+/** The holdout sets the climb pools: the lead set's tasks in parts are no read case, the climb-test set is read only at
+ *  the final check, and the needs set came after the pool was drawn, as any later set does. */
+const READ_SETS = HOLDOUT_FLOWS.filter(({ set }) => set !== 'lead' && set !== 'climb-test' && set !== 'needs')
 
 const dirs: string[] = []
 
@@ -73,7 +73,7 @@ describe('the climb split', () => {
     expect(splitOf(pool, scenarios, 'another-seed').val).not.toEqual(split.val)
   })
 
-  it("pools exactly flow and the Claude holdout flows of read cases, not the lead set's or the climb-test set's", () => {
+  it("pools exactly flow and the Claude holdout flows of read cases, not the lead set's, the climb-test set's or the needs set's", () => {
     expect(POOL_FLOWS).toEqual(['flow', ...READ_SETS.map((f) => f.claude)])
     expect(pool.map((p) => p.group)).toEqual([...POOL_FLOWS])
   })
