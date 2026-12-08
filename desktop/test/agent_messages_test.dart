@@ -284,7 +284,11 @@ void main() {
         expect(messages.trafficFor('tab'), 1);
         expect(messages.markFor('studio', 'lead'), isNull);
         final mark = messages.markFor('laptop', 'api')!;
-        expect(mark.label, '⌨\u{FE0E} Lead', reason: 'text, never emoji');
+        expect(
+          mark.label,
+          'Lead',
+          reason: 'the keyboard is an icon, never text',
+        );
         expect(mark.tooltip, 'Keys from Lead: 2 Enter');
         expect(mark.warning, isFalse);
         async.elapse(const Duration(seconds: 4));
@@ -632,7 +636,7 @@ void main() {
       ]);
       expect(messages.trafficFor('tab'), 1);
       expect(messages.markFor('studio', 'lead'), isNull);
-      expect(messages.markFor('laptop', 'api')?.label, '⌨\u{FE0E} Lead');
+      expect(messages.markFor('laptop', 'api')?.label, 'Lead');
       expect(
         messages.markFor('laptop', 'api')?.tooltip,
         'Keys from Lead: 2 Enter',
@@ -676,7 +680,7 @@ void main() {
       await messages.pollRemote([
         (tabId: 'tab', machineIds: ['laptop']),
       ]);
-      expect(messages.markFor('laptop', 'api')?.label, '⌨\u{FE0E} Lead');
+      expect(messages.markFor('laptop', 'api')?.label, 'Lead');
       // A third word on the same command marks it no second time.
       messages.seen('laptop', 'api');
       await messages.pollRemote([

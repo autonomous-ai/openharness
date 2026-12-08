@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/agent_messages/pane_message_mark.dart';
+import 'package:harness/shared/theme/app_icons.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/widgets/terminal_panel.dart';
 import 'package:xterm/xterm.dart';
@@ -158,15 +159,33 @@ void main() {
       final teammateHeader = find.byKey(const ValueKey('a1'));
       final label = find.descendant(
         of: teammateHeader,
-        matching: find.text('⌨\u{FE0E} Agent 0'),
+        matching: find.text('Agent 0'),
       );
       expect(label, findsOneWidget);
+      // The keyboard is the bundled icon, drawn the same on every platform:
+      // a text ⌨ falls back to Windows' colour emoji font.
+      final keyboard = find.descendant(
+        of: teammateHeader,
+        matching: find.byIcon(AppIcons.keyboard),
+      );
+      expect(keyboard, findsOneWidget);
+      expect(find.textContaining('\u2328'), findsNothing);
+      expect(
+        tester.widget<Icon>(keyboard).color,
+        tester.widget<Text>(label).style?.color,
+        reason: 'in the mark\'s ink',
+      );
+      expect(
+        tester.getRect(keyboard).right,
+        lessThan(tester.getRect(label).left),
+        reason: 'before the leader\'s name',
+      );
       final title = find.descendant(
         of: teammateHeader,
         matching: find.byKey(const ValueKey('terminal-pane-title')),
       );
       expect(
-        tester.getRect(label).left,
+        tester.getRect(keyboard).left,
         greaterThan(tester.getRect(title).right),
         reason: 'after the title and its activity mark',
       );
@@ -175,10 +194,7 @@ void main() {
       final semantics = tester.ensureSemantics();
       expect(
         tester.getSemantics(label),
-        isSemantics(
-          label: '⌨\u{FE0E} Agent 0',
-          tooltip: 'Keys from Agent 0: 2 Enter',
-        ),
+        isSemantics(label: 'Agent 0', tooltip: 'Keys from Agent 0: 2 Enter'),
       );
       semantics.dispose();
 
@@ -208,7 +224,7 @@ void main() {
       // Untouched, the next one is gone after five seconds.
       await app.handleEventForTest('m', keys('m0000102'));
       await tester.pump();
-      expect(find.text('⌨\u{FE0E} Agent 0'), findsOneWidget);
+      expect(label, findsOneWidget);
       await tester.pump(const Duration(seconds: 4));
       expect(mark, findsOneWidget);
       await tester.pump(const Duration(seconds: 1, milliseconds: 100));
