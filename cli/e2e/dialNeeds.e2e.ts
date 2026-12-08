@@ -773,10 +773,11 @@ describe('the Needs you rows of a round dial', () => {
   // Every app's card has Reply (docs/plans/2026-12-08-needs-reply-every-app-design.md, #4829).
 
   /** A Claude Code agent in a Harness pane, made as the desktop makes one, bound to its conversation and listed on the
-   *  dial, and how its shell calls the daemon. */
+   *  dial, and how its shell calls the daemon. Its daemon is freshHearing's, signed in as ME: it serves under the account's
+   *  machine id, and a window that selects the computer's own is relayed to the backend and never connects. */
   const inHarness = async (d: IsolatedDaemon, dial: FakeDial, folder: string):
     Promise<{ agentId: string; sessionId: string; window: LocalClient; caller: Record<string, string>; cwd: string }> => {
-    const window = await LocalClient.connect(d)
+    const window = await LocalClient.connect(d, { machineId: ME.machineId })
     windows.push(window)
     const cwd = join(d.projectsDir, folder)
     mkdirSync(cwd, { recursive: true })
