@@ -328,8 +328,8 @@ static bool asks_here(const pod_model_t *m, const pod_agent_t *a)
     return pod_model_eff(m, a) == POD_ASKING;
 }
 
-// The header's top (#4844, POD_BAR_H tall): it follows the room's name, which the Needs you band on the glass moves down
-// from PH_NAME_CY to PH_NAME_CY_BAND.
+// How far the header's bottom (#4844, POD_BAR_H without the band) moves down: it follows the room's name, which the Needs
+// you band on the glass moves from PH_NAME_CY to PH_NAME_CY_BAND. The header still starts at y 0.
 static int head_y(const pod_ui_t *u)
 {
     for (int i = 0; i < u->frame.hit_count; i++)
@@ -348,15 +348,14 @@ static const char *talk_target(const pod_ui_t *u)
     const pod_agent_t *a = pod_model_find(&u->model, id);
     return a && !asks_here(&u->model, a) ? id : NULL;
 }
-// Tap on the header (#4844): the top band of the agent's own screens (head_y on, POD_BAR_H tall) opens its app or
-// terminal on the Mac, as the round dial's tap does; a tap below talks. Never hands free, on no hit: a back crumb, a
-// bell, the toast or the Needs you band keep their tap. An agent that asks here or whose machine is offline opens all the
+// Tap on the header (#4844): the top of the agent's own screens (y 0 to head_y + POD_BAR_H) opens its app or terminal
+// on the Mac, as the round dial's tap does; a tap below talks. Never hands free, on no hit: a back crumb, a bell, the
+// toast or the Needs you band (inside the header's reach, its rectangle wins) keep their tap. An agent that asks here or whose machine is offline opens all the
 // same, as on the round. Returns the agent id, or NULL.
 static const char *head_target(const pod_ui_t *u)
 {
     const pod_frame_t *f = top(u);
-    const int y0 = head_y(u);
-    if (!f || u->hands_free || u->hit_valid || u->start_y < y0 || u->start_y >= y0 + POD_BAR_H) return NULL;
+    if (!f || u->hands_free || u->hit_valid || u->start_y >= head_y(u) + POD_BAR_H) return NULL;
     if ((f->view != POD_V_AGENT && f->view != POD_V_RECAP) || !f->agent[0]) return NULL;
     return pod_model_find(&u->model, f->agent) ? f->agent : NULL;
 }
