@@ -219,6 +219,24 @@ Claude Code's plugins on Windows (Claude Code 2.1.328 and 2.1.329, VM, 2026-11-2
   (`hookFileVersion` in `cli/src/engines/kit/nativeHookFiles.ts`).
 - **A rename over a read-only file fails with `EPERM`.** A file we write read-only stops every later refresh unless it is made
   writable first.
+- **A file's mode and owner say nothing.** Node reports every file `0o100666` (`0o100444` read-only), every folder
+  `0o40666`, uid 0, and has no `process.getuid`, so a POSIX check refuses every file: the purge kept every Claude Code
+  transcript of a data folder holding the legacy catalog, and 61 to 69 of the purge specs failed on the Dell
+  (2026-12-08, #4919). Windows trusts a state file or folder by where it is (`requireWindowsStateFile`,
+  `requireWindowsStateDirectory` in `cli/src/lib/secureState.ts`), the platform decided by `hostPlatform()`. Tests: the
+  "on Windows" cases of `engines/kit/homeCatalog.spec.ts`, `engines/kit/homeAdoption.spec.ts`,
+  `lib/handoffFiles.spec.ts`, `lib/handoffPublication.spec.ts`, `lib/publishedGridConfig.spec.ts` and
+  `lib/sessionCheckpoint.spec.ts`.
+- **An fsync through a read-only handle fails with `EPERM`,** and opening a file for writing changes its ctime. So a
+  file is not flushed again on Windows, as a folder already is not (`directorySyncSupported`,
+  `cli/src/lib/handoffPublication.ts`): every second handoff in a project was held (#4919). Flush a file through the
+  handle that wrote it. Test: the "on Windows" case of `cli/src/core/handoffPublication.spec.ts`.
+- **Git prints a worktree's path with forward slashes** (`C:/…/tree`, where `realpath` names `C:\…\tree`). Compare a
+  path git prints to a real path with `sameWindowsPath` (`cli/src/lib/windows/guestShare.ts`), never as text: a fresh
+  worktree read as unregistered, so its cleanup was never offered (`cli/src/lib/worktreeDeletion.ts`, #4919). Test:
+  the "on Windows" cases of `cli/src/lib/worktreeDeletion.spec.ts`.
+- **A spec's temp folder cannot be removed while a SQLite handle in it is open.** Close the cached readers first
+  (`closeSqliteHandles`, `cli/src/lib/sqliteBuiltin.ts`).
 - **There is no `ps`.** Read the process table through `lib/windows/processTable.ts`. A check that treats a failed `ps` as "gone"
   quietly does nothing on Windows: viewers piled up for that reason (`dsh/viewerLedger.ts`).
 - **There is no `lsof`.** A process's open files and folder come from `harness-pty files --json`
