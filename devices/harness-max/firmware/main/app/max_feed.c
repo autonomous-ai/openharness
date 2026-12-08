@@ -134,12 +134,14 @@ static void close_page(max_feed_t *f)
 static int32_t since(uint32_t now_ms, uint32_t then_ms) { return (int32_t)(now_ms - then_ms); }
 
 // What pod_card.c says, applied as pod_glue.c's card_apply: a contact under way reaches nothing, and a redraw the
-// revision would not show moves it (max_app.c wakes the render task on the revision). A card on the glass ends the
-// toast: what it announced is there, and it must not come back when the card closes.
+// revision would not show moves it (max_app.c wakes the render task on the revision). A face is the agent whose page
+// the card closed over (pod_glue.c's pod_nav_follow); one the list does not hold, or under Talk, shows nothing new. A
+// card on the glass ends the toast: what it announced is there, and it must not come back when the card closes.
 static void card_apply(max_feed_t *f, const pod_card_res_t *r)
 {
     if (r->drop) f->dropped = true;
     if (r->redraw) f->model->revision++;
+    if (r->face[0]) max_feed_open(f, r->face);
     if (f->card.up && !f->card.replying) f->toast[0] = 0;
 }
 
@@ -493,6 +495,71 @@ bool max_feed_cell_open(max_feed_t *f, const char *row, uint32_t now_ms)
     const bool opened = pod_card_open(f->model, &f->card, row, now_ms, &r);
     card_apply(f, &r);
     return opened;
+}
+
+// pod_glue.c card_lift's act at a tap's lift. Refused, with nothing done: a Reply (max_feed_reply's, Task 9); a lift in
+// the dead time of a card that came by itself (pod_card_act's ✕ does not check it, pod_card_aside does); and a hit drawn
+// for a row that is no longer the page (Review Focus 3; pod_card_act would still close on a stale ✕). TALK is the
+// Reply's whole scene, with no row.
+bool max_feed_card_act(max_feed_t *f, pod_action_t action, const char *row, uint32_t now_ms, pod_out_t *out)
+{
+    memset(out, 0, sizeof *out);
+    if (action == POD_A_NEED_REPLY || ht_needs_dead(&f->model->needs, now_ms, now_ms)) return false;
+    if (action != POD_A_TALK && !pod_card_hit_page(f->model, row)) return false;
+    pod_card_res_t r;
+    if (!pod_card_act(f->model, &f->card, action, row, now_ms, &r)) return false;
+    card_apply(f, &r);
+    *out = r.out;   // max_app.c performs AGENT_OPEN and CLARIFY after its unlock
+    return true;
+}
+
+// k/N: the next or the previous page. Only on the card itself: no page turns under a Reply (pod_glue.c sw_ok), and a
+// closed card has none to turn.
+bool max_feed_card_turn(max_feed_t *f, int delta, uint32_t now_ms)
+{
+    if (!f->card.up || f->card.replying) return false;
+    pod_card_res_t r;
+    if (!pod_card_turn(f->model, &f->card, delta, now_ms, &r)) return false;
+    card_apply(f, &r);
+    return true;
+}
+
+// pod_glue.c card_drag: the letter follows the finger from where the drag began, held to its end in the window the
+// card's line leaves. The touch task wakes the render task itself, so the revision stays.
+bool max_feed_card_drag(max_feed_t *f, const char *row, bool first, int travel, int lines)
+{
+    ht_needs_t *n = &f->model->needs;
+    const ht_need_t *page = pod_card_hit_page(f->model, row);
+    if (!page) return false;   // another page is up now: the rest of the drag scrolls nothing
+    if (first) f->drag_from = (int16_t)page->scroll;
+    const int window = strcmp(n->line_id, page->id) ? HT_NEEDS_WINDOW : HT_NEEDS_WINDOW_LINE;
+    ht_needs_scroll(n, f->drag_from, travel, lines, window);
+    return true;
+}
+
+// The Clarify's press is marked before it goes out (pro_app.c: mark, unlock, send), since its answer may land first.
+bool max_feed_clarify(max_feed_t *f, const char *row, const char *agent, const char *request, uint32_t now_ms)
+{
+    pod_card_res_t r;
+    const bool sent = pod_card_clarify(f->model, &f->card, row, agent, request, now_ms, &r);
+    card_apply(f, &r);
+    return sent;
+}
+
+void max_feed_clarify_unsent(max_feed_t *f, const char *row, const char *request)
+{
+    pod_card_res_t r;
+    pod_card_clarify_unsent(f->model, &f->card, row, request, &r);
+    card_apply(f, &r);
+}
+
+// clarify.result: ok shows the agent's page under the closed card (res.face); not ok, the words on the card's line.
+void max_feed_clarify_result(max_feed_t *f, const char *id, const char *request, bool ok, const char *message,
+                             uint32_t now_ms)
+{
+    pod_card_res_t r;
+    pod_card_clarify_result(f->model, &f->card, id, request, ok, message, now_ms, &r);
+    card_apply(f, &r);
 }
 
 // ---- the Overview list, its pages and the screen (spec section 4) ---------------------------------------
