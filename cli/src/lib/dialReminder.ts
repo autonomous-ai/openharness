@@ -11,8 +11,14 @@ export const REMIND_CLOSE = '. Close each whose need is gone (`harness device no
 
 export interface ReminderCard { id: string; head: string }
 
-/** A card's head in the reminder: its line as one line, at most [REMIND_HEAD_MAX] code points. */
-export const reminderHead = (line: string): string => noticeLine(line, REMIND_HEAD_MAX)
+// With the u flag, \p{Cs} matches only a surrogate outside a pair. JSON escapes such a letter as \udXXX, 6 bytes, so
+// ten heads of them would overflow the Stop hook's answer (ASK_ANSWER_MAX) and the stop would lose its ask line;
+// U+FFFD is 3. (String.prototype.toWellFormed is ES2024, past this package's ES2023 lib.)
+const LONE_SURROGATE = /\p{Cs}/gu
+
+/** A card's head in the reminder: its line as one line, at most [REMIND_HEAD_MAX] code points, each lone surrogate
+ *  U+FFFD. */
+export const reminderHead = (line: string): string => noticeLine(line.replace(LONE_SURROGATE, '�'), REMIND_HEAD_MAX)
 
 export const reminderLine = (cards: readonly ReminderCard[]): string =>
   REMIND_OPEN + cards.map(c => `${c.id} ${c.head}`).join(REMIND_JOIN) + REMIND_CLOSE
