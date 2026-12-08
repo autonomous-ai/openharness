@@ -1253,8 +1253,9 @@ async function main() {
   mkdirNoFollow(join(vdir, 'traces'));
   checkHarness(statePath, st, args.approveHarness);
   // dial skill eval: every Claude arm of a task in parts runs the Stop answer CLI 0.7.21 ships (design 5.3), so a text's hooks
-  // are the flow's v11's, byte for byte. A stand-in runs no hook.
-  if (args.mode && !codex && args.agents.includes('claude'))
+  // are the flow's v11's, byte for byte. A stand-in runs no hook. A climb flow's v11 is a candidate, and its hooks are held
+  // to the climb's own below, which are flow/v11's.
+  if (args.mode && !codex && !st.climb && args.agents.includes('claude'))
     for (const file of ['hooks.json', 'harness-answers.json']) {
       const [given, shipped] = [join(vdir, file), join(args.flow, 'v11', file)].map(bytesIfPresent);
       if (given === null || shipped === null || !given.equals(shipped)) {
