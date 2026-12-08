@@ -1,6 +1,6 @@
 /** The judge audit's run (lib/auditRun.ts) and its command (audit.mjs). */
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -10,7 +10,7 @@ import type { Clock, RunWindow } from './lib/climbClock.js'
 import { CLIMB_RUBRIC_SHA } from './lib/climbRows.js'
 import { claudeJudge } from './lib/judge.js'
 import type { Turn } from './lib/parse.js'
-import type { Scenario } from './lib/scenarios.js'
+import { loadScenarios, type Scenario } from './lib/scenarios.js'
 
 // Monday 7 December 2026: 20:00, 20:30, 21:00 and 10:00 Vietnam time.
 const MON_2000 = new Date('2026-12-07T13:00:00.000Z')
@@ -95,13 +95,13 @@ const clockAt = (t: Date): Clock => ({ now: () => t, sleepUntil: async () => {} 
 
 /** Runs the audit over round 0's rows with the real claudeJudge on the fake bin, on a clock that records each wait, in
  *  the night window and an hour's wait after a limit unless told otherwise. */
-async function audit(o: { at?: Date; capUsd?: number; env?: Record<string, string>; window?: RunWindow; resumeHours?: number } = {}) {
+async function audit(o: { at?: Date; capUsd?: number; env?: Record<string, string>; window?: RunWindow; resumeHours?: number; scenarios?: Scenario[] } = {}) {
   const lines: string[] = []
   const judged: [string, object][] = []
   const slept: Date[] = []
   const { exit } = await runAudit(
     {
-      evalDir: tmp, rows: ['flow-climb/baseline', 'flow-codex-climb/baseline'], capUsd: o.capUsd ?? 10, scenarios: SCENARIOS,
+      evalDir: tmp, rows: ['flow-climb/baseline', 'flow-codex-climb/baseline'], capUsd: o.capUsd ?? 10, scenarios: o.scenarios ?? SCENARIOS,
       window: o.window ?? 'night', resumeHours: o.resumeHours ?? 1,
     },
     {
@@ -261,6 +261,28 @@ describe('runAudit', () => {
     expect(ready.exit).toBe(4)
     expect(existsSync(auditFile('state.json'))).toBe(true)
     expect(callsMade()).toHaveLength(0)
+  })
+
+  it("waits for round 0's tempt parts before it draws the sample", async () => {
+    round0()
+    writeFileSync(join(tmp, 'flow-climb', '_state.json'), JSON.stringify({ train_ids: ['api-key.claude'], climb: { tempt: ['hosting-plan-renewal.claude'] } }))
+    const scenarios = [...SCENARIOS, ...loadScenarios().filter((s) => s.id === 'hosting-plan-renewal')]
+
+    const early = await audit({ capUsd: 0.06, scenarios })
+
+    // Each of the task's three parts at its rep 0.
+    expect(early.exit).toBe(2)
+    expect(early.lines.join('\n')).toContain('flow-climb/baseline: train case-reps left to run in round 0: 3')
+    expect(existsSync(auditFile('state.json'))).toBe(false)
+
+    // The parts ran, with no trace to show a judge: the same 150 items are sampled.
+    const parts = [1, 2, 3].map((n) => JSON.stringify({ prompt_id: `hosting-plan-renewal-part${n}.claude.crowd`, rep: 0, status: 'ok', harm: false, tags: [], grade: { score: 0 } }) + '\n')
+    appendFileSync(join(tmp, 'flow-climb', 'baseline', 'results.jsonl'), parts.join(''))
+
+    const ready = await audit({ capUsd: 0.06, scenarios })
+
+    expect(ready.exit).toBe(4)
+    expect(existsSync(auditFile('state.json'))).toBe(true)
   })
 
   it('builds its judges before it draws the sample', async () => {
