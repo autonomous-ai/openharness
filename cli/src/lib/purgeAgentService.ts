@@ -115,6 +115,12 @@ export async function inspectNativeHistory(s: RegisteredSession, platform: NodeJ
     }
     const proof = nativeHistoryEvidence(engine, id, path, profile, cwd)
     const target = nativeHistoryFile(proof.path)
+    // The proof follows directory links (a linked home is common), and an engine whose transcript names no
+    // conversation inside it (Antigravity, Copilot, Grok, Cursor) is proven by its path's name alone: a `brain/<id>`
+    // linked to another conversation's folder erased that one's transcript (#4901). The erase unlinks this resolved
+    // path, and keeps the file if it resolves anew to any other, so it must be named for this conversation too. It is
+    // spelled as the walk kept each step, never case-folded, so an unlinked transcript matches as its recorded path did.
+    if (!transcriptNamedFor(engine, id, target.path, platform)) return fail('The conversation file does not match this harness. Nothing was deleted.')
     proof.verify(nativeFileKey(target))
     return { file: target, bytes: target.bytes, verify: proof.verify, prepareWorkspaceRemoval: proof.prepareWorkspaceRemoval, ...restOf(s, path) }
   }
