@@ -228,7 +228,7 @@ function runHook(opts: RunHookOpts): Promise<string> {
       if (opts.windowsProcessTable) {
         // The same three processes as the `ps` below, as the host lists them, with one it could not open.
         const table = { rows: [
-          { pid: 4, parentPid: 0, executable: 'System', startMarker: '', args: 'System', nativeArgv: ['System'] },
+          { pid: 4, parentPid: 0, executable: 'System', startMarker: '', args: 'System' },
           { pid: 7000, parentPid: 1, executable: 'pwsh.exe', startMarker: 'w:133000000000000000', args: 'pwsh.exe', nativeArgv: ['pwsh.exe'] },
           { pid: 7001, parentPid: 7000, executable, startMarker: 'w:133000000000000001', args: processArgs, nativeArgv: processArgs.split(' ') },
           { pid: process.pid, parentPid: 7001, executable: 'node.exe', startMarker: 'w:133000000000000002', args: 'hook-parent', nativeArgv: ['hook-parent'] },
@@ -316,8 +316,7 @@ fs.readFileSync = (path, ...args) => {
         ? { pid: pidAt(index), parentPid: pidAt(index + 1), executable: row.executable,
             startMarker: row.startMarker ?? `w:${133000000000000100n - BigInt(index)}`, args: row.argv.join(' '), nativeArgv: row.argv,
             ...(row.imagePath ? { imagePath: row.imagePath } : {}) }
-        : { pid: pidAt(index), parentPid: pidAt(index + 1), executable: 'elevated.exe', startMarker: '', args: 'elevated.exe',
-            nativeArgv: ['elevated.exe'] }) })
+        : { pid: pidAt(index), parentPid: pidAt(index + 1), executable: 'elevated.exe', startMarker: '', args: 'elevated.exe' }) })
     }
     if (opts.procReadLog) {
       const fixtureDir = mkdtempSync(join(tmpdir(), 'adapter-hook-proc-'))

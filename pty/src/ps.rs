@@ -14,6 +14,10 @@
 //! an empty marker; the daemon drops such rows, since they can never be an identity. One process
 //! never fails the scan.
 //!
+//! A command line that cannot be read, or reads empty (a process the loader has not set up yet),
+//! gives the row no `nativeArgv`, and `args` the exe name for display: the row keeps its marker
+//! and stays in the table, but its image name never poses as its argv.
+//!
 //! `ps --json --ancestors <pid>` lists one process and its parents alone, from the same snapshot,
 //! and opens only those: a hook's climb past the shells that run it (cli/hook/notify.mjs
 //! `hookCallerPid`) pays for its own chain, not for every process on the machine.
@@ -51,13 +55,80 @@ pub struct ProcessRowJson {
     pub executable: String,
     /// `w:<creation FILETIME as a decimal u64>`, or empty when the process could not be read.
     pub start_marker: String,
-    /// The raw command line; the exe name when it could not be read.
+    /// The raw command line; the exe name, for display only, when it could not be read or was empty.
     pub args: String,
-    /// `args` split by `CommandLineToArgvW`; `[executable]` when the command line could not be read.
-    pub native_argv: Vec<String>,
+    /// `args` split by `CommandLineToArgvW`; left out when the command line could not be read or
+    /// was empty, so the image name never poses as the process's real argv.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub native_argv: Option<Vec<String>>,
     /// The full image path, when it could be read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_path: Option<String>,
+}
+
+/// What the scan read of a process it opened and identified.
+pub struct Opened {
+    /// The creation `FILETIME`: the row's marker, `w:<created>`.
+    pub created: u64,
+    pub image_path: Option<String>,
+    /// The command line's UTF-16 units; `None` when it could not be read.
+    pub command_line: Option<Vec<u16>>,
+}
+
+/// The listed process's row. [opened] is `None` for a process the scan could not identify (pid 0,
+/// one it may not open, a reused pid, one with no creation time). [split] is `CommandLineToArgvW`
+/// on Windows, called only for a non-empty line.
+pub fn process_row(
+    pid: u32,
+    parent_pid: u32,
+    executable: String,
+    opened: Option<Opened>,
+    split: impl FnOnce(&[u16]) -> Vec<String>,
+) -> ProcessRowJson {
+    let (start_marker, image_path, line) = match opened {
+        Some(o) => (
+            format!("w:{}", o.created),
+            o.image_path,
+            o.command_line.filter(|l| !l.is_empty()),
+        ),
+        None => (String::new(), None, None),
+    };
+    let (args, native_argv) = match line {
+        Some(line) => (String::from_utf16_lossy(&line), Some(split(&line))),
+        None => (executable.clone(), None),
+    };
+    ProcessRowJson {
+        pid,
+        parent_pid,
+        executable,
+        start_marker,
+        args,
+        native_argv,
+        image_path,
+    }
+}
+
+/// `ping` running in [dir] for 30 s, past its start: its first byte written means its loader has
+/// set its command line and folder, so a scan reads them (an event, not a sleep).
+#[cfg(all(test, windows))]
+pub(crate) fn started_ping(
+    exe: impl AsRef<std::ffi::OsStr>,
+    dir: &std::path::Path,
+) -> std::process::Child {
+    use std::io::Read;
+    let mut child = std::process::Command::new(exe)
+        .args(["-n", "30", "127.0.0.1"])
+        .current_dir(dir)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_exact(&mut [0u8; 1])
+        .unwrap();
+    child
 }
 
 #[cfg(windows)]
@@ -93,7 +164,7 @@ mod windows {
     };
     use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
 
-    use super::{MAX_ANCESTORS, ProcessRowJson, chain};
+    use super::{MAX_ANCESTORS, Opened, ProcessRowJson, chain, process_row};
 
     /// Every process on the machine now.
     pub fn snapshot() -> io::Result<Vec<ProcessRowJson>> {
@@ -157,42 +228,34 @@ mod windows {
         /// The listed process's row, or `None` when it has exited: an exited process stays in the
         /// Toolhelp list while anything holds a handle to it, and must not look alive.
         fn row(&mut self, pid: u32, parent_pid: u32, executable: String) -> Option<ProcessRowJson> {
-            let mut row = ProcessRowJson {
-                pid,
-                parent_pid,
-                args: executable.clone(),
-                native_argv: vec![executable.clone()],
-                executable,
-                start_marker: String::new(),
-                image_path: None,
+            let opened = 'read: {
+                // Pid 0 is the idle process, which has nothing to open.
+                if pid == 0 {
+                    break 'read None;
+                }
+                let Some((process, synchronize)) = open(pid) else {
+                    break 'read None;
+                };
+                let h = process.as_raw_handle() as HANDLE;
+                if exited(h, synchronize) {
+                    return None;
+                }
+                // The pid may have been reused since the snapshot (its process exited and another
+                // started): that one's parent is not the listed parent. Its marker would pair the
+                // listed name with the newcomer's start, so the row is left unidentifiable.
+                if parent(h) != Some(parent_pid) {
+                    break 'read None;
+                }
+                let Some(created) = creation_time(h) else {
+                    break 'read None;
+                };
+                Some(Opened {
+                    created,
+                    image_path: self.image_path(h),
+                    command_line: self.command_line(h),
+                })
             };
-            // Pid 0 is the idle process, which has nothing to open.
-            if pid == 0 {
-                return Some(row);
-            }
-            let Some((process, synchronize)) = open(pid) else {
-                return Some(row);
-            };
-            let h = process.as_raw_handle() as HANDLE;
-            if exited(h, synchronize) {
-                return None;
-            }
-            // The pid may have been reused since the snapshot (its process exited and another
-            // started): that one's parent is not the listed parent. Its marker would pair the
-            // listed name with the newcomer's start, so the row is left unidentifiable.
-            if parent(h) != Some(parent_pid) {
-                return Some(row);
-            }
-            let Some(created) = creation_time(h) else {
-                return Some(row);
-            };
-            row.start_marker = format!("w:{created}");
-            row.image_path = self.image_path(h);
-            if let Some(line) = self.command_line(h).filter(|l| !l.is_empty()) {
-                row.native_argv = split(&line);
-                row.args = String::from_utf16_lossy(&line);
-            }
-            Some(row)
+            Some(process_row(pid, parent_pid, executable, opened, split))
         }
 
         fn image_path(&mut self, h: HANDLE) -> Option<String> {
@@ -314,7 +377,7 @@ mod windows {
     }
 
     /// `CommandLineToArgvW` of a non-empty command line (an empty one would give this process's
-    /// own path).
+    /// own path, so `process_row` never passes one).
     fn split(line: &[u16]) -> Vec<String> {
         let mut z = line.to_vec();
         z.push(0);
@@ -354,7 +417,10 @@ mod windows {
                 me.args
             );
             assert_eq!(
-                me.native_argv.first().map(|s| s.ends_with(".exe")),
+                me.native_argv
+                    .as_deref()
+                    .and_then(<[String]>::first)
+                    .map(|s| s.ends_with(".exe")),
                 Some(true)
             );
             assert!(
@@ -371,11 +437,7 @@ mod windows {
 
         #[test]
         fn a_child_is_listed_under_this_process_with_its_command_line() {
-            let mut child = std::process::Command::new("ping.exe")
-                .args(["-n", "30", "127.0.0.1"])
-                .stdout(std::process::Stdio::null())
-                .spawn()
-                .unwrap();
+            let mut child = crate::ps::started_ping("ping.exe", &std::env::current_dir().unwrap());
             let first = snapshot().unwrap();
             let c = row(&first, child.id()).expect("child row").clone();
             assert_eq!(c.parent_pid, std::process::id());
@@ -383,8 +445,9 @@ mod windows {
             assert!(c.start_marker.starts_with("w:"), "{c:?}");
             assert!(c.start_marker[2..].parse::<u64>().unwrap() > 0);
             assert!(c.args.ends_with("-n 30 127.0.0.1"), "{}", c.args);
-            assert!(c.native_argv[0].to_lowercase().ends_with("ping.exe"));
-            assert_eq!(c.native_argv[1..], ["-n", "30", "127.0.0.1"]);
+            let argv = c.native_argv.as_deref().expect("argv");
+            assert!(argv[0].to_lowercase().ends_with("ping.exe"));
+            assert_eq!(argv[1..], ["-n", "30", "127.0.0.1"]);
             assert!(
                 c.image_path
                     .as_deref()
@@ -438,22 +501,18 @@ mod windows {
             let idle = row(&rows, 0).expect("idle row");
             assert_eq!(idle.start_marker, "");
             assert_eq!(idle.args, idle.executable);
-            assert_eq!(idle.native_argv, vec![idle.executable.clone()]);
+            assert_eq!(idle.native_argv, None);
             let system = row(&rows, 4).expect("System row");
             assert_eq!(system.executable, "System");
-            // Serialized in the daemon's field names; no image path key when there is none.
+            // Serialized in the daemon's field names; no argv or image path key when there is none.
             let json = serde_json::to_value(idle).unwrap();
-            assert!(json.get("parentPid").is_some() && json.get("nativeArgv").is_some());
+            assert!(json.get("parentPid").is_some() && json.get("nativeArgv").is_none());
             assert!(json.get("startMarker").is_some() && json.get("imagePath").is_none());
         }
 
         #[test]
         fn ancestors_are_a_process_and_its_parents_nearest_first() {
-            let mut child = std::process::Command::new("ping.exe")
-                .args(["-n", "30", "127.0.0.1"])
-                .stdout(std::process::Stdio::null())
-                .spawn()
-                .unwrap();
+            let mut child = crate::ps::started_ping("ping.exe", &std::env::current_dir().unwrap());
             let rows = ancestors(child.id()).unwrap();
             assert!(rows.len() >= 2 && rows.len() <= 9, "{rows:?}");
             assert_eq!(rows[1].pid, std::process::id());
@@ -519,5 +578,88 @@ mod tests {
         assert_eq!(chain(&HashMap::from([(1, 2), (2, 1)]), 1, 9), [1, 2]);
         // The idle process is its own parent.
         assert_eq!(chain(&HashMap::from([(0, 0)]), 0, 9), [0]);
+    }
+
+    const PING: &str = r"C:\Windows\System32\PING.EXE";
+
+    /// A `PING.EXE` the scan opened, with [command_line].
+    fn opened_ping(command_line: Option<Vec<u16>>) -> Option<Opened> {
+        Some(Opened {
+            created: 133_000_000_000_000_000,
+            image_path: Some(PING.to_owned()),
+            command_line,
+        })
+    }
+
+    /// `CommandLineToArgvW("")` gives this process's own path: an empty line is never split.
+    fn never_split(line: &[u16]) -> Vec<String> {
+        panic!("split {:?}", String::from_utf16_lossy(line))
+    }
+
+    #[test]
+    fn a_row_whose_command_line_is_unread_or_empty_keeps_its_marker_and_has_no_argv() {
+        // A process the loader has not set up yet has an empty command line.
+        for command_line in [None, Some(vec![])] {
+            let row = process_row(
+                4242,
+                7,
+                "PING.EXE".to_owned(),
+                opened_ping(command_line),
+                never_split,
+            );
+            assert_eq!(
+                row,
+                ProcessRowJson {
+                    pid: 4242,
+                    parent_pid: 7,
+                    executable: "PING.EXE".to_owned(),
+                    start_marker: "w:133000000000000000".to_owned(),
+                    args: "PING.EXE".to_owned(),
+                    native_argv: None,
+                    image_path: Some(PING.to_owned()),
+                }
+            );
+            let json = serde_json::to_value(&row).unwrap();
+            assert!(json.get("startMarker").is_some(), "{json}");
+            assert!(json.get("nativeArgv").is_none(), "{json}");
+        }
+    }
+
+    #[test]
+    fn a_row_the_scan_could_not_identify_has_no_marker_and_no_argv() {
+        let row = process_row(4242, 7, "PING.EXE".to_owned(), None, never_split);
+        assert_eq!(row.start_marker, "");
+        assert_eq!(row.args, "PING.EXE");
+        assert_eq!(row.native_argv, None);
+        assert_eq!(row.image_path, None);
+        let json = serde_json::to_value(&row).unwrap();
+        assert!(json.get("nativeArgv").is_none(), "{json}");
+        assert!(json.get("imagePath").is_none(), "{json}");
+    }
+
+    #[test]
+    fn a_row_with_its_command_line_has_it_split() {
+        let line = "ping.exe -n 30 127.0.0.1";
+        let row = process_row(
+            4242,
+            7,
+            "PING.EXE".to_owned(),
+            opened_ping(Some(line.encode_utf16().collect())),
+            |units: &[u16]| {
+                String::from_utf16_lossy(units)
+                    .split(' ')
+                    .map(str::to_owned)
+                    .collect()
+            },
+        );
+        assert_eq!(row.args, line);
+        assert_eq!(
+            row.native_argv,
+            Some(
+                ["ping.exe", "-n", "30", "127.0.0.1"]
+                    .map(str::to_owned)
+                    .to_vec()
+            )
+        );
     }
 }

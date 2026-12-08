@@ -36,8 +36,11 @@ export function judgeDaemonProcess(rows: readonly ProcessRow[], pid: number, cla
   // By time first: a master that started after the claim was given the pid since, whatever its argv shows.
   const started = startMarkerMs(row.startMarker)
   if (claim.role === 'master' && started !== null && started > claim.claimedAtMs + CLAIM_SLACK_MS) return { verdict: 'not' }
-  // The kernel's argv only: split from `args`, an agent's prompt text could pose as a `__run` token. The host gives
-  // every row one (pty/src/ps.rs): `[executable]` when the command line could not be read, which shows nothing.
+  // The kernel's argv only: split from `args`, an agent's prompt text could pose as a `__run` token. The host leaves
+  // `nativeArgv` out when it could not read the command line (pty/src/ps.rs); a host built before that sends
+  // `[executable]`, which shows nothing either. The pty host updates on its own schedule (ptyUpdate.ts), so a newer CLI
+  // reads an older host's table: without the second check that row would read as "not the daemon" and `startIfDown`
+  // could start a second one, so it reads as unknown.
   if (!row.startMarker || !row.nativeArgv) return { verdict: 'unknown' }
   if (row.nativeArgv.length === 1 && row.nativeArgv[0] === row.executable) return { verdict: 'unknown' }
   if (!runsAs(row.nativeArgv, claim.role)) return { verdict: 'not' }
