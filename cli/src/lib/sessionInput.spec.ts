@@ -3152,7 +3152,7 @@ describe('a delivery never typed into a person\'s draft', () => {
     screen: string
   }
 
-  function setup(engine: 'claude' | 'cursor', slept: (run: Run) => void = () => {}) {
+  function setup(engine: 'claude' | 'cursor' | 'commandcode', slept: (run: Run) => void = () => {}) {
     const run: Run = { clock: 0, draft: true, sleeps: [], screen: '→ \nAuto' }
     const onDelivery = vi.fn(), onError = vi.fn(), order: string[] = []
     // The core's write (core/input.ts): a delivery is refused, nothing written, while the box holds a draft.
@@ -3227,6 +3227,27 @@ describe('a delivery never typed into a person\'s draft', () => {
     expect(t.events('orchestrator-1')).toEqual(['queued', 'rejected cancelled'])
     expect(t.run.sleeps).toEqual([1_000, 1_000])
     expect(t.onError).not.toHaveBeenCalled()
+    t.controller.forget('s1')
+  })
+
+  // An engine that takes no typing mid-turn is typed into between turns. The person sending their draft from the terminal
+  // empties the box and starts a turn: a delivery held for that draft was typed into the turn at its next read.
+  it('lets the turn the person\'s draft starts run, on an engine that takes no typing mid-turn, and is typed after it', async () => {
+    const t = setup('commandcode', (run) => {
+      if (run.sleeps.length !== 2) return
+      run.draft = false
+      t.controller.onTurnStarted('s1', 'my own words')
+    })
+    t.controller.submit('s1', 'from outside', 'orchestrator-1')
+    await vi.waitFor(() => {
+      expect(t.run.sleeps).toHaveLength(2)
+      expect(t.controller.waitsForPane('s1')).toBe(false)
+    })
+    expect(t.order).toEqual([])
+    expect(t.events('orchestrator-1')).toEqual(['queued'])
+    t.controller.onTurnEnded('s1')
+    await vi.waitFor(() => expect(t.order).toEqual(['write from outside']))
+    expect(t.events('orchestrator-1')).toEqual(['queued', 'delivered'])
     t.controller.forget('s1')
   })
 
