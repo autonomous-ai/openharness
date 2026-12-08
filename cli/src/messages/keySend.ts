@@ -13,7 +13,7 @@ import {
   checkKeys, keysLogLine, keysRefusal, type KeyPressRequest, type KeyPressResult, type KeyRate, type KeysCode, type KeysEntry,
 } from './keys.js'
 import { MessageError } from './model.js'
-import { RefusedError } from './rpc.js'
+import { NotSentError, RefusedError } from './rpc.js'
 
 /** A teammate as `harness send` names it; `known` when its engine is this computer's word or its machine's. */
 export interface Mate { member: Member; name: string; engine: string; known: boolean }
@@ -70,14 +70,15 @@ export function metricOf(code: KeysCode | string): ProductUsageMetric {
 
 /**
  * What another machine's answer means for the sender. Its refusal comes in its own code; a machine with no `press`
- * (UNKNOWN_ACTION), or a daemon with no Agent Messages for it (UNSUPPORTED), is too old; a timeout may have come after
- * the keys went in (UNCONFIRMED); any other is a machine that could not be asked.
+ * (UNKNOWN_ACTION), or a daemon with no Agent Messages for it (UNSUPPORTED), is too old. Only a request that never left
+ * this computer is offline: after it left, a line that closed or went quiet, or a fault of the other computer's own,
+ * may have come after the keys went in (UNCONFIRMED).
  */
 function relayCode(error: unknown): KeysCode {
+  if (error instanceof NotSentError) return 'OFFLINE'
   const code = error instanceof MessageError ? error.code : ''
   if (error instanceof RefusedError && isKeysCode(code)) return code
-  if (code === 'UNKNOWN_ACTION' || code === 'UNSUPPORTED') return 'TOO_OLD'
-  return code === 'UNCONFIRMED' ? 'UNCONFIRMED' : 'OFFLINE'
+  return code === 'UNKNOWN_ACTION' || code === 'UNSUPPORTED' ? 'TOO_OLD' : 'UNCONFIRMED'
 }
 
 const refusal = (code: KeysCode, said: { name?: string; key?: string; retryIn?: number } = {}): MessageError =>

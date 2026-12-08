@@ -18,6 +18,10 @@ import { MessageError } from './model.js'
  *  a machine away. */
 export class RefusedError extends MessageError {}
 
+/** The request never left this computer: the machine could not be asked (no daemon here, not paired, away), so nothing
+ *  it asked was done. Told apart from a line that failed after the request went, whose work may be done (keySend.ts). */
+export class NotSentError extends MessageError {}
+
 export interface RpcTarget { port: number; machineId: string; dataDir?: string; signal?: AbortSignal }
 export type Rpc = (target: RpcTarget, payload: Record<string, unknown>, timeoutMs?: number) => Promise<Record<string, unknown>>
 
@@ -36,6 +40,8 @@ export function createMessagesRpc(options: LocalDaemonOptions = {}): Rpc {
     }
     const requestId = randomBytes(16).toString('hex')
     let finished = false, selected = false
+    // Sent once the machine is selected: a failure before that is a request that never left.
+    const failed = (code: string, text: string): MessageError => (selected ? new MessageError(code, text) : new NotSentError(code, text))
     const finish = (error: Error | null, value?: Record<string, unknown>): void => {
       if (finished) return
       finished = true
@@ -44,13 +50,13 @@ export function createMessagesRpc(options: LocalDaemonOptions = {}): Rpc {
       if (ws) { if (ws.readyState === WebSocket.CONNECTING) ws.terminate(); else ws.close() }
       if (error) reject(error); else resolve(value!)
     }
-    const timer = setTimeout(() => finish(new MessageError('UNCONFIRMED', 'The daemon did not answer in time.')), timeoutMs)
-    const abort = () => finish(new MessageError('CANCELLED', 'Cancelled.'))
-    const unreachable = (error?: unknown) => new MessageError('DAEMON_UNREACHABLE', target.dataDir ? unreachableText({ error, pid: pidIn(target.dataDir) }) : NOT_RUNNING)
+    const timer = setTimeout(() => finish(failed('UNCONFIRMED', 'The daemon did not answer in time.')), timeoutMs)
+    const abort = () => finish(failed('CANCELLED', 'Cancelled.'))
+    const unreachable = (error?: unknown) => failed('DAEMON_UNREACHABLE', target.dataDir ? unreachableText({ error, pid: pidIn(target.dataDir) }) : NOT_RUNNING)
     const attach = (socket: WebSocket): void => {
       socket.on('error', (error) => finish(unreachable(error)))
-      socket.on('close', (code) => finish(code === 1009 ? new MessageError('REQUEST_TOO_LARGE', refusedLineText(undefined))
-        : new MessageError(code === 4404 ? 'NO_PEER_LINK' : 'DISCONNECTED', code === 4404
+      socket.on('close', (code) => finish(code === 1009 ? failed('REQUEST_TOO_LARGE', refusedLineText(undefined))
+        : failed(code === 4404 ? 'NO_PEER_LINK' : 'DISCONNECTED', code === 4404
           ? 'That machine is not paired with this one.' : 'The daemon connection closed.')))
       socket.on('open', () => socket.send(JSON.stringify({ type: 'machine_select', payload: { machineId: target.machineId, localProtocolVersion: 1 } })))
       socket.on('message', (raw, binary) => {
@@ -58,8 +64,8 @@ export function createMessagesRpc(options: LocalDaemonOptions = {}): Rpc {
         try {
           const frame = JSON.parse(raw.toString())
           // The daemon refused the message as too large and closes the line, with its numbers.
-          if (frame.type === 'frame_too_large') { finish(new MessageError('REQUEST_TOO_LARGE', refusedLineText(frame.payload))); return }
-          if (frame.type === 'machine_select_error') { finish(new MessageError(String(frame.payload?.error ?? 'MACHINE_UNAVAILABLE'), 'That machine is unavailable.')); return }
+          if (frame.type === 'frame_too_large') { finish(failed('REQUEST_TOO_LARGE', refusedLineText(frame.payload))); return }
+          if (frame.type === 'machine_select_error') { finish(failed(String(frame.payload?.error ?? 'MACHINE_UNAVAILABLE'), 'That machine is unavailable.')); return }
           if (frame.type === 'connected' && !selected) {
             selected = true
             socket.send(JSON.stringify({ type: 'agent_messages', payload: { ...payload, requestId } }))
@@ -68,7 +74,7 @@ export function createMessagesRpc(options: LocalDaemonOptions = {}): Rpc {
             if (frame.payload.error) finish(new RefusedError(String(frame.payload.error), String(frame.payload.detail ?? frame.payload.error)))
             else finish(null, frame.payload)
           }
-        } catch { finish(new MessageError('INVALID_RESPONSE', 'The daemon answered something that is not a message reply.')) }
+        } catch { finish(failed('INVALID_RESPONSE', 'The daemon answered something that is not a message reply.')) }
       })
     }
     if (ws) attach(ws)
