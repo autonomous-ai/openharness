@@ -271,6 +271,257 @@ static void card_glass_moved(void) {
     CHECK(!C.clarify_shut);
 }
 
+#define REQ "c-0000000100000001"
+#define REQ2 "c-0000000100000002"
+
+static bool act(pod_action_t a, const char *hit_id, uint32_t t) { return pod_card_act(&M, &C, a, hit_id, t, &R); }
+static bool out_is(pod_effect_t fx, const char *agent, const char *row) {
+    return R.out.fx == fx && !strcmp(R.out.agent, agent) && !strcmp(R.out.row, row);
+}
+// c1's page up, taken at 1000.
+static void card_short(void) {
+    needs_fresh();
+    feed(1, (ht_need_t[]){C1}, 1000);
+    CHECK(take(1000));
+}
+// c1's page up, c3's next.
+static void card_two(void) {
+    needs_fresh();
+    feed(2, (ht_need_t[]){C1, C3}, 1000);
+    CHECK(take(1000));
+}
+static void reply_up(void) { CHECK(act(POD_A_NEED_REPLY, "c1", 2050) && R.out.fx == POD_FX_VOICE_BEGIN && C.replying); }
+// c1's Clarify pressed at t, and its press out (what the owner does with the effect).
+static void clarify_out(uint32_t t, const char *request) {
+    CHECK(act(POD_A_NEED_CLARIFY, "c1", t) && R.out.fx == POD_FX_CLARIFY);
+    CHECK(pod_card_clarify(&M, &C, "c1", "a2", request, t + 60, &R));
+}
+
+// A hit drawn before or after the Reply's scene does nothing.
+static void card_act_scene(void) {
+    card_short();
+    CHECK(!act(POD_A_TALK, "", 2000) && R.out.fx == POD_FX_NONE && !C.replying);
+    reply_up();
+    CHECK(!act(POD_A_NEED_ASIDE, "c1", 2100) && C.up && C.replying && R.out.fx == POD_FX_NONE && !R.redraw);
+}
+
+static void card_act_reply(void) {
+    card_short();
+    CHECK(act(POD_A_NEED_REPLY, "c1", 2050) && out_is(POD_FX_VOICE_BEGIN, "a2", "c1"));
+    CHECK(C.replying && !C.reply_sending && C.reply_ms == 2050 && !strcmp(C.reply_row, "c1") &&
+          !strcmp(C.reply_agent, "a2") && !strcmp(C.reply_name, "Beta") && !strcmp(C.reply_engine, "codex"));
+    CHECK(!strcmp(M.needs.sending, "c1") && M.needs.sending_kind == HT_NEED_VOICE && !R.redraw && C.up);
+    // The next tap ends it and sends; once.
+    CHECK(act(POD_A_TALK, "", 3050) && out_is(POD_FX_VOICE_END, "a2", "") && C.reply_sending && C.reply_ms == 3050);
+    CHECK(act(POD_A_TALK, "", 3200) && R.out.fx == POD_FX_NONE && C.replying && C.reply_sending && C.reply_ms == 3050);
+}
+
+// A button dimmed since the draw (the link down, a send out, another page) presses nothing.
+static void card_act_dimmed(void) {
+    card_short();
+    M.linked = false;
+    CHECK(act(POD_A_NEED_REPLY, "c1", 2000) && R.out.fx == POD_FX_NONE && !C.replying && !M.needs.sending[0]);
+    card_short();
+    CHECK(ht_needs_send(&M.needs, "c1", HT_NEED_CLARIFY, "c-1", 1500));
+    CHECK(act(POD_A_NEED_REPLY, "c1", 2000) && R.out.fx == POD_FX_NONE && !C.replying);
+    CHECK(act(POD_A_NEED_CLARIFY, "c1", 2100) && R.out.fx == POD_FX_NONE && !C.replying);
+    card_two();
+    CHECK(act(POD_A_NEED_REPLY, "c3", 2000) && R.out.fx == POD_FX_NONE && !C.replying && !M.needs.sending[0]);
+}
+
+static void card_act_clarify(void) {
+    card_short();
+    CHECK(act(POD_A_NEED_CLARIFY, "c1", 2000) && out_is(POD_FX_CLARIFY, "a2", "c1"));
+    CHECK(C.up && !M.needs.sending[0] && !C.replying);
+    // A row with no Clarify.
+    needs_fresh();
+    feed(1, (ht_need_t[]){C3}, 1000);
+    CHECK(take(1000));
+    CHECK(act(POD_A_NEED_CLARIFY, "c3", 2000) && R.out.fx == POD_FX_NONE);
+}
+
+static void card_act_open(void) {
+    // A pane question of an agent the model holds: the card closes over its screen.
+    needs_fresh();
+    ht_need_t p = need_("p1", "a3", HT_NEED_PANE, 0, true);
+    feed(1, &p, 1000);
+    CHECK(take(1000));
+    CHECK(act(POD_A_NEED_OPEN, "p1", 2000) && !C.up && !strcmp(R.face, "a3") && out_is(POD_FX_AGENT_OPEN, "a3", ""));
+    CHECK(R.drop && R.redraw);
+    // An agent it does not hold: a card's tap, and the page stays.
+    needs_fresh();
+    p = need_("p2", "zz", HT_NEED_PANE, 0, true);
+    feed(1, &p, 1000);
+    CHECK(take(1000));
+    CHECK(act(POD_A_NEED_OPEN, "p2", 2000) && out_is(POD_FX_AGENT_OPEN, "zz", "p2") && !R.face[0] && C.up);
+    // A card's row: its row id tells the daemon the tap moves no focus.
+    card_short();
+    CHECK(act(POD_A_NEED_OPEN, "c1", 2000) && out_is(POD_FX_AGENT_OPEN, "a2", "c1") && !R.face[0] && C.up);
+    CHECK(act(POD_A_NEED_OPEN, "c3", 2100) && R.out.fx == POD_FX_NONE && C.up);   // another page's hit
+}
+
+static void card_act_aside(void) {
+    card_short();
+    CHECK(act(POD_A_NEED_ASIDE, "c1", 2000) && !C.up && R.drop && R.redraw && R.out.fx == POD_FX_NONE);
+}
+
+static void card_reply_reached(void) {
+    // Held: its agent's screen, and the card closes over it.
+    card_short();
+    reply_up();
+    CHECK(act(POD_A_TALK, "", 3000) && R.out.fx == POD_FX_VOICE_END && C.replying);
+    CHECK(pod_card_reply_reached(&M, &C, "a2", 4000, &R));
+    CHECK(!C.replying && !C.up && !strcmp(R.face, "a2") && !M.needs.sending[0] && R.drop && R.redraw);
+    CHECK(!pod_card_reply_reached(&M, &C, "a2", 5000, &R) && !R.face[0]);   // no Reply out: not the card's
+    // Not held, another page there: that page, come by itself; also when the row went meanwhile.
+    ht_need_t z = need_("z1", "zz", HT_NEED_CARD, HT_NEED_VOICE, true);
+    for (int gone = 0; gone < 2; gone++) {
+        needs_fresh();
+        feed(2, (ht_need_t[]){z, C3}, 1000);
+        CHECK(take(1000) && !strcmp(page_id(), "z1"));
+        CHECK(act(POD_A_NEED_REPLY, "z1", 2000) && R.out.fx == POD_FX_VOICE_BEGIN);
+        if (gone) feed(1, (ht_need_t[]){C3}, 2500);
+        CHECK(pod_card_reply_reached(&M, &C, "zz", 3000, &R));
+        CHECK(!C.replying && C.up && !strcmp(page_id(), "c3") && !R.face[0] && R.drop && R.redraw);
+        CHECK(M.needs.by_itself && M.needs.opened_ms == 3000 && M.needs.row[M.needs.index].state == HT_NEED_OPENED);
+    }
+    // None: what is under it.
+    needs_fresh();
+    feed(1, &z, 1000);
+    CHECK(take(1000));
+    CHECK(act(POD_A_NEED_REPLY, "z1", 2000) && R.out.fx == POD_FX_VOICE_BEGIN);
+    CHECK(pod_card_reply_reached(&M, &C, "zz", 3000, &R));
+    CHECK(!C.replying && !C.up && !R.face[0] && R.redraw);
+}
+
+static void card_reply_over(void) {
+    // The daemon's exact words: the page, with Again.
+    card_two();
+    reply_up();
+    pod_card_reply_over(&M, &C, "Didn't catch that", 2500, &R);
+    CHECK(!C.replying && C.up && !strcmp(page_id(), "c1") && !M.needs.sending[0] && R.drop && R.redraw);
+    CHECK(!strcmp(M.needs.again, "c1") && M.needs.by_itself);
+    // Any other words, its period too: the page, and no Again.
+    card_short();
+    reply_up();
+    pod_card_reply_over(&M, &C, "Didn't catch that.", 2500, &R);
+    CHECK(!C.replying && C.up && !strcmp(page_id(), "c1") && !M.needs.again[0]);
+    // A cancel: the page, its buttons on again.
+    card_short();
+    reply_up();
+    pod_card_reply_over(&M, &C, NULL, 2500, &R);
+    CHECK(!C.replying && C.up && !strcmp(page_id(), "c1") && !M.needs.sending[0] && !M.needs.again[0]);
+    pod_card_reply_over(&M, &C, NULL, 3000, &R);   // none out: nothing
+    CHECK(C.up && !strcmp(page_id(), "c1") && !R.drop && !R.redraw);
+    // The row went under the Reply: the scene stays until it ends, then the card closes.
+    card_short();
+    reply_up();
+    feed(0, NULL, 2500);
+    CHECK(C.up && C.replying);
+    CHECK(act(POD_A_TALK, "", 3000) && R.out.fx == POD_FX_VOICE_END);
+    feed(0, NULL, 3500);
+    CHECK(C.up && C.replying && C.reply_sending);
+    pod_card_reply_over(&M, &C, "Voice failed", 3600, &R);
+    CHECK(!C.up && !C.replying && R.drop && R.redraw);
+    // Another row in its place: the end is what is under it, as that row was on nobody's glass.
+    card_short();
+    reply_up();
+    feed(1, (ht_need_t[]){C3}, 2500);
+    CHECK(C.up && C.replying);
+    pod_card_reply_over(&M, &C, NULL, 2600, &R);
+    CHECK(!C.up);
+}
+
+static void card_clarify(void) {
+    card_short();
+    clarify_out(2000, REQ);
+    CHECK(!strcmp(M.needs.sending, "c1") && M.needs.sending_kind == HT_NEED_CLARIFY && !strcmp(M.needs.request, REQ));
+    CHECK(!strcmp(C.clarify_request, REQ) && !strcmp(C.clarify_agent, "a2") && C.clarify_ms == 2060 && !C.clarify_shut);
+    CHECK(R.redraw);
+    CHECK(!pod_card_clarify(&M, &C, "c1", "a2", REQ2, 2200, &R) && !strcmp(C.clarify_request, REQ));   // one at a time
+    // The page is not that row any more.
+    card_two();
+    CHECK(act(POD_A_NEED_CLARIFY, "c1", 2000) && R.out.fx == POD_FX_CLARIFY);
+    CHECK(pod_card_turn(&M, &C, 1, 3000, &R) && !strcmp(page_id(), "c3"));
+    CHECK(!pod_card_clarify(&M, &C, "c1", "a2", REQ, 3100, &R) && !R.redraw);
+    CHECK(!M.needs.sending[0] && !C.clarify_request[0]);
+}
+
+static void card_clarify_unsent(void) {
+    card_short();
+    clarify_out(2000, REQ);
+    pod_card_clarify_unsent(&M, &C, "c1", REQ2, &R);   // another press: nothing
+    CHECK(!strcmp(C.clarify_request, REQ) && !strcmp(M.needs.sending, "c1") && !R.redraw);
+    pod_card_clarify_unsent(&M, &C, "c1", REQ, &R);
+    CHECK(!C.clarify_request[0] && !M.needs.sending[0] && !M.needs.line_id[0] && R.redraw);
+}
+
+static void card_clarify_result(void) {
+    // The row goes, the screen closes with it, and the answer comes 5 s later: its agent's screen.
+    card_short();
+    clarify_out(2000, REQ);
+    feed(0, NULL, 3000);
+    CHECK(!C.up && C.clarify_shut);
+    pod_card_clarify_result(&M, &C, "c1", REQ, true, NULL, 2060 + 5000, &R);
+    CHECK(!strcmp(R.face, "a2") && !C.up && !C.clarify_request[0]);
+    // Its page still up, its row still there: the same.
+    card_short();
+    clarify_out(2000, REQ);
+    pod_card_clarify_result(&M, &C, "c1", REQ, true, NULL, 4000, &R);
+    CHECK(!strcmp(R.face, "a2") && !C.up && !M.needs.sending[0] && R.drop && R.redraw);
+    // A touch since the row went: nothing moves.
+    card_short();
+    clarify_out(2000, REQ);
+    feed(0, NULL, 3000);
+    C.clarify_shut = false;
+    pod_card_clarify_result(&M, &C, "c1", REQ, true, NULL, 5000, &R);
+    CHECK(!R.face[0] && !C.up);
+    // Within its 80 s: its agent's; past them: nothing.
+    for (int late = 0; late < 2; late++) {
+        card_short();
+        clarify_out(2000, REQ);
+        feed(0, NULL, 3000);
+        pod_card_clarify_result(&M, &C, "c1", REQ, true, NULL, 2060 + (late ? 80001 : 79999), &R);
+        CHECK(late ? !R.face[0] : !strcmp(R.face, "a2"));
+    }
+    // Another page on the glass: nothing.
+    card_two();
+    clarify_out(2000, REQ);
+    CHECK(pod_card_turn(&M, &C, 1, 3000, &R));
+    feed(1, (ht_need_t[]){C3}, 4000);
+    pod_card_clarify_result(&M, &C, "c1", REQ, true, NULL, 5000, &R);
+    CHECK(C.up && !strcmp(page_id(), "c3") && !R.face[0]);
+    // Not its request: nothing, and its send goes on.
+    card_short();
+    clarify_out(2000, REQ);
+    pod_card_clarify_result(&M, &C, "c1", REQ2, true, NULL, 3000, &R);
+    CHECK(C.up && !R.face[0] && !strcmp(M.needs.sending, "c1") && !strcmp(C.clarify_request, REQ));
+    // An agent the model does not hold has no screen: its page does not stay as if nothing went; the next page, else
+    // what is under it.
+    ht_need_t z = need_("z1", "zz", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
+    for (int next = 0; next < 2; next++) {
+        needs_fresh();
+        feed(next ? 2 : 1, (ht_need_t[]){z, C3}, 1000);
+        CHECK(take(1000));
+        CHECK(act(POD_A_NEED_CLARIFY, "z1", 2000) && R.out.fx == POD_FX_CLARIFY);
+        CHECK(pod_card_clarify(&M, &C, "z1", "zz", REQ, 2060, &R));
+        pod_card_clarify_result(&M, &C, "z1", REQ, true, NULL, 3000, &R);
+        CHECK(C.up == !!next && !M.needs.sending[0] && !R.face[0] && R.redraw);
+        if (next) CHECK(!strcmp(page_id(), "c3") && M.needs.by_itself && M.needs.opened_ms == 3000);
+    }
+    // Not sent: the page stays with the agent's words, else ours.
+    card_two();
+    clarify_out(2000, REQ);
+    pod_card_clarify_result(&M, &C, "c1", REQ, false, "Codex is busy.", 3000, &R);
+    CHECK(C.up && !strcmp(page_id(), "c1") && !M.needs.sending[0] && !R.face[0] && R.redraw);
+    CHECK(!strcmp(M.needs.line_id, "c1") && !strcmp(M.needs.line, "Codex is busy."));
+    clarify_out(4000, REQ2);   // the next press: gone
+    CHECK(!M.needs.line_id[0]);
+    pod_card_clarify_result(&M, &C, "c1", REQ2, false, NULL, 5000, &R);   // no words of its own
+    CHECK(!strcmp(M.needs.line_id, "c1") && !strcmp(M.needs.line, "Not sent. Try again."));
+    CHECK(pod_card_turn(&M, &C, 1, 6000, &R) && !strcmp(page_id(), "c3") && !M.needs.line_id[0]);   // a turn: gone
+}
+
 int main(void) {
     card_guard();
     card_take();
@@ -286,6 +537,17 @@ int main(void) {
     card_turn();
     card_hit_page();
     card_glass_moved();
+    card_act_scene();
+    card_act_reply();
+    card_act_dimmed();
+    card_act_clarify();
+    card_act_open();
+    card_act_aside();
+    card_reply_reached();
+    card_reply_over();
+    card_clarify();
+    card_clarify_unsent();
+    card_clarify_result();
     printf("Pod card: PASS (%d checks)\n", checks);
     return 0;
 }
