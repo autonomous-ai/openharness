@@ -1406,8 +1406,9 @@ that has a row.
 a pass, printing why, and when it refuses itself: a usage error, no session profile (`CLAUDE_CONFIG_DIR`), a Codex
 climb in a
 tmux or Harness pane, a flow `init` has not made yet, a val hooks copy that differs from the climb's hooks, another
-climb or audit holding the lock, or a climb that threw. Ctrl-C, SIGTERM or SIGHUP ends the pass that runs, which keeps
-its rows, releases the lock and exits 128 plus the signal's number; nothing is recorded, and the next run goes on.
+climb or audit of its engine holding the lock, or a climb that threw. Ctrl-C, SIGTERM or SIGHUP ends the pass that
+runs, which keeps its rows, releases the lock and exits 128 plus the signal's number; nothing is recorded, and the next
+run goes on.
 
 **Clearing a stop.** A stop is written as `climb.stopped` in the flow's `_state.json`. `climb.mjs run` prints it and
 runs nothing until a person sets `climb.stopped` to `null`; the next run goes on where it stopped. Ten rounds and two
@@ -1442,11 +1443,15 @@ rounds with no new best end the climb and are not cleared.
   recorded, so the next run tries the pass again; 3 pauses; 5 runs the chunk once more; any other stops the climb.
 
 `climb-ledger.jsonl` books each pass's units before it starts and what it used after, retries and judge calls
-included, as a record that caps nothing; a killed pass leaves its reservation with no settle. `climb.lock` lets one climb or audit run at a time, and a second is refused.
-Both live in `dial-climb/` in the repo's git folder (`git rev-parse --git-common-dir`), which every worktree of the
-repo shares: a climb in one checkout and an audit in another book to one ledger and take one lock. A ledger from
-before, beside the kit, is not read: append its lines to the shared one before the first run. The ledger counts this
-kit's climb and audit only.
+included, as a record that caps nothing; a killed pass leaves its reservation with no settle. Each engine has its own
+run lock, `climb-claude.lock` and `climb-codex.lock`: a second climb or audit of an engine is refused, and the other
+engine's runs beside it, so one engine goes on while the other sleeps through a limit. Both append to the one ledger,
+each line whole. `climb.lock`, the one lock of both engines before, refuses both while it is there, its holder alive
+or not: remove it once no climb or audit started before the lock per engine runs.
+All live in `dial-climb/` in the repo's git folder (`git rev-parse --git-common-dir`), which every worktree of the
+repo shares: a climb in one checkout and an audit in another book to one ledger, and those of one engine take one
+lock. A ledger from before, beside the kit, is not read: append its lines to the shared one before the first run. The
+ledger counts this kit's climb and audit only.
 
 ### The judge audit
 
@@ -1478,7 +1483,7 @@ npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-climb -
 Rep 0 has its rows, so only rep 1 runs. Its spend is in the climb flow, so it counts in round 1's cap, as round 0's
 does.
 
-`--spend-cap-usd` is required. The audit books to the climb's ledger, takes its lock and keeps its engine's climb
+`--spend-cap-usd` is required. The audit books to the ledger, takes its engine's lock and keeps its engine's climb
 flow's `climb.window` and `climb.resume_hours`. Everything it writes is under `audit/<engine>/`: `state.json` (the
 sample's keys), `report.md` and `verdict.json`. One engine's audit leaves the other's folder as it is. Judge reasons go
 to the git-ignored `audit/<engine>/private.jsonl`. The state and each line of `private.jsonl` name the rubric they

@@ -10,7 +10,7 @@
 
 import { join } from 'node:path';
 import { AGENT_CONFIG, sessionEnv } from './lib/agents.ts';
-import { AUDIT_ROWS } from './lib/audit.ts';
+import { AUDIT_ROWS, ENGINE_NAMES } from './lib/audit.ts';
 import { runAudit } from './lib/auditRun.ts';
 import { realClock } from './lib/climbClock.ts';
 import { CLIMB_FLOWS, climbSettings, readState } from './lib/climbFlows.ts';
@@ -51,9 +51,9 @@ try {
 
 let exit = 2;
 try {
-  const files = climbFiles(import.meta.dirname);
-  // One climb or audit at a time: they draw on the same logins.
-  const release = holdRunLock(files.lock);
+  const files = climbFiles(import.meta.dirname, engine);
+  // One climb or audit of this engine at a time; the other engine's runs beside it (Decision 17).
+  const release = holdRunLock(files.lock, ENGINE_NAMES[engine]);
   try {
     ({ exit } = await runAudit({ evalDir: import.meta.dirname, engine, rows: rows ?? [...AUDIT_ROWS[engine]], capUsd, scenarios: loadScenarios(), ...settings }, {
       clock: realClock,
