@@ -576,6 +576,9 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         final app = widget.notifier;
         final viewportChanged = _viewportSize != constraints.biggest;
         _viewportSize = constraints.biggest;
+        // Before the reveal: a resize can cross the host's column line.
+        _maxColumns = WorkspaceChrome.of(context)
+            .maxPaneColumnsAt(MediaQuery.sizeOf(context).width);
         // A shorter window must not leave the focused pane under the footer:
         // its strip starts where this viewport ends (#4811).
         if (viewportChanged) _revealFocusedPane(correctingLayout: true);
@@ -601,8 +604,6 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
           );
         }
         if (layout.columns != null) app.gridColumns = layout.columns;
-        _maxColumns = WorkspaceChrome.of(context)
-            .maxPaneColumnsAt(MediaQuery.sizeOf(context).width);
         final drawn = layout.within(
           _maxColumns,
           viewport: constraints.biggest,
