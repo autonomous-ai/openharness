@@ -3587,6 +3587,119 @@ static void link_down_ends_toast_and_notice(void) {
     CHECK(pod_model_unread_find(&U.model, "a1"));
 }
 
+// ---- #4866: a contact is the screen's it began on. A model feed (not the contact) replaced that screen while the finger was still
+// inside the tap slop: the rest of the contact does nothing on the screen that came up; a new contact there does what it always does.
+static const pod_roster_row_t NO_A1[] = {{"a2", "Beta", "codex", "mac", NULL, 0}, {"a3", "Gamma", "gemini", "box", NULL, 0},
+                                         {"a4", "Delta", "claude", "box", NULL, 0}};
+static const pod_roster_row_t NO_A3[] = {{"a1", "Alpha", "claude", "mac", NULL, 0}, {"a2", "Beta", "codex", "mac", NULL, 0},
+                                         {"a4", "Delta", "claude", "box", NULL, 0}};
+// a1's room, a finger down at (x, y) that stays inside the slop; then a1 leaves the roster and the stack gives way to Home.
+static void home_under_finger(int x, int y, uint32_t t) {
+    fresh();
+    to_agent(0, 0);
+    render(t);
+    t_(true, x, y, t);
+    t_(true, x - 4, y + 4, t + 20);
+    pod_ui_roster(&U, NO_A1, 3);
+    render(t + 30);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS && top()->scroll == 0);
+}
+// a3's Recap opened from Notices (Home, Notices, Recap), a finger down at (x, y) inside the slop; then a3 leaves the roster and
+// Notices is on top again.
+static void notices_under_finger(int x, int y, uint32_t t) {
+    fresh();
+    pod_model_unread_add(&U.model, "a3", "Gamma", "It works.", 20, 21);
+    act(POD_A_INBOX, 0);
+    render(t);
+    const pod_hit_t *h = find(POD_A_OPEN_NOTIF);
+    CHECK(h && tap_(h->x + h->w / 2, h->y + h->h / 2, t).fx == POD_FX_AGENT_OPEN);
+    render(t + 100);
+    CHECK(U.nav.depth == 3 && top()->view == POD_V_RECAP && !strcmp(top()->agent, "a3"));
+    t_(true, x, y, t + 200);
+    t_(true, x - 4, y - 4, t + 220);
+    pod_ui_roster(&U, NO_A3, 3);
+    render(t + 230);
+    CHECK(U.nav.depth == 2 && top()->view == POD_V_INBOX);
+}
+
+static void carried_contact_on_home(void) {
+    // A quick sideways finish pages nothing.
+    home_under_finger(460, 400, 1000);
+    CHECK(t_(false, 300, 400, 1100).fx == POD_FX_NONE);
+    CHECK(U.nav.depth == 1 && top()->scroll == 0 && U.nav.work_page == 0);
+    // ... nor the other way
+    home_under_finger(300, 400, 1000);
+    CHECK(t_(false, 460, 400, 1100).fx == POD_FX_NONE);
+    CHECK(U.nav.depth == 1 && top()->scroll == 0);
+    // A tap opens nothing and talks to nobody.
+    home_under_finger(MID_X, MID_Y, 1000);
+    CHECK(t_(false, MID_X, MID_Y, 1100).fx == POD_FX_NONE);
+    CHECK(U.nav.depth == 1 && top()->scroll == 0 && !pod_ui_talking(&U) && !U.hands_free);
+    // A swipe down that began in the room's top band does not open Notices over Home.
+    home_under_finger(200, 20, 1000);
+    t_(true, 200, 70, 1050);
+    CHECK(t_(false, 200, 120, 1100).fx == POD_FX_NONE);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS);
+    // A new contact on Home pages it.
+    home_under_finger(460, 400, 1000);
+    t_(false, 300, 400, 1100);
+    swipe(460, 400, 300, 400, 1400);
+    CHECK(U.nav.depth == 1 && top()->scroll == 1);
+}
+
+static void carried_contact_on_notices(void) {
+    // A quick sideways finish does not take Notices back.
+    notices_under_finger(460, 400, 1000);
+    CHECK(t_(false, 300, 400, 1300).fx == POD_FX_NONE);
+    CHECK(U.nav.depth == 2 && top()->view == POD_V_INBOX);
+    // A tap opens nothing and talks to nobody.
+    notices_under_finger(MID_X, MID_Y, 1000);
+    CHECK(t_(false, MID_X, MID_Y, 1300).fx == POD_FX_NONE);
+    CHECK(U.nav.depth == 2 && top()->view == POD_V_INBOX && !pod_ui_talking(&U));
+    // A swipe up that began in the Recap's bottom zone does not take Notices back either.
+    notices_under_finger(360, 660, 1000);
+    t_(true, 360, 600, 1250);
+    CHECK(t_(false, 360, 540, 1300).fx == POD_FX_NONE);
+    CHECK(U.nav.depth == 2 && top()->view == POD_V_INBOX && sc_events == 0);
+    // A new contact on Notices: a sideways swipe goes back.
+    notices_under_finger(460, 400, 1000);
+    t_(false, 460, 400, 1300);
+    swipe(460, 400, 300, 400, 1600);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS);
+}
+
+// The same agent's Agent <-> Recap flip is the same screen: the contact goes on as before (#4847's recap drag relies on it).
+static void flip_keeps_the_contact(void) {
+    fresh();
+    to_agent(0, 0);   // a1 works: Agent
+    render(1000);
+    t_(true, 460, 400, 1000);
+    t_(true, 456, 404, 1020);
+    pod_ui_turn(&U, "a1", "done", NULL, 0, 1030);
+    pod_ui_recap(&U, "a1", "Done. Tests pass.", false);
+    CHECK(U.nav.depth == 3 && top()->view == POD_V_RECAP && !strcmp(top()->agent, "a1") && !U.cancelled);
+    t_(false, 300, 400, 1100);
+    CHECK(U.nav.depth == 3 && !strcmp(top()->agent, "a2"));   // NEXT, as before
+}
+
+// A Needs you card that comes up over the screen under the finger: the rest of the contact does nothing on the card. No feed raises one
+// under a finger today (the take waits for the lift), so the card comes up here as a Notices row's tap raises it.
+static void card_under_finger(void) {
+    needs_fresh();
+    to_agent(0, 0);
+    feed(2, (ht_need_t[]){C1, C3}, 1000);
+    render(1000);
+    t_(true, 600, 300, 2000);
+    t_(true, 596, 304, 2020);
+    CHECK(ht_needs_open(&U.model.needs, "c1", false, 2030));
+    U.nav.card.up = true;
+    render(2040);
+    t_(false, 200, 310, 2080);   // a quick sideways finish turns no page
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && on_agent("a1"));
+    swipe(600, 300, 200, 310, 3000);   // a new contact on the card does
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
+}
+
 
 int main(void) {
     notify_while_looking();
@@ -3730,6 +3843,10 @@ int main(void) {
     clarify_button_or_gone_moves_nothing();
     clarify_room_moved_moves_nothing();
     link_down_ends_toast_and_notice();
+    flip_keeps_the_contact();
+    carried_contact_on_home();
+    carried_contact_on_notices();
+    card_under_finger();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }
