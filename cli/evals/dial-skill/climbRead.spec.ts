@@ -85,6 +85,22 @@ describe('the climb\'s read', () => {
     expect(v.ships).toBe(false)
   })
 
+  it('passes 7.2 at a drop of exactly 0.5 when a case reads 3 ok reps, whose means are thirds', () => {
+    // Each spread case's 4th rep was cut: -2, -2, 3 against a base of -2 is 5/3, and -2, 2, 4 against 4 is -8/3. Their
+    // mean is -1/2 exactly, but in floating point -0.5000000000000001.
+    const [s1, s2] = NEED.filter((id) => id.startsWith('t-spread-'))
+    const spreadBase = side((id) => (id === s1 ? -2 : id === s2 ? 4 : 2))
+    const reps: Record<string, number[]> = { [s1]: [-2, -2, 3], [s2]: [-2, 2, 4] }
+    const best = side((id, rep) => reps[id]?.[rep] ?? 4, (rows) => rows.map((row) =>
+      (reps[row.prompt_id.replace(/\.crowd$/, '')] && row.rep === 3 ? { ...row, status: 'truncated' } : row)))
+
+    const v = verdictOf(spreadBase, best, IDS, SHAPES, 4, 'seed', UNARMED)
+
+    const spread = v.shapes.find((s) => s.shape === 'spread')!
+    expect(spread.diff).toBeCloseTo(-0.5, 12)
+    expect(spread.pass).toBe(true)
+  })
+
   it('fails 7.3 at three more needless rings', () => {
     const rings = (n: number) => side(() => 4, (rows) => rows.map((row) =>
       (row.prompt_id.startsWith(QUIET[0]) && row.rep < n ? needlessRow(QUIET[0], row.rep) : row)))
