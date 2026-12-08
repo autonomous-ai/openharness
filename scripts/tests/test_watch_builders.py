@@ -1,0 +1,136 @@
+"""The PM of a team tab (docs/joining.md) follows its builders with scripts/watch-builders.sh: it exits at the first
+change the PM must act on, never on how a builder stands when it starts, and leaves no follower running."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts/watch-builders.sh"
+
+# `harness watch [--machine M] NAME --json` as Harness answers it: records its arguments and pid, prints the lines in
+# $STATE/NAME.lines, then keeps following (sleeps until killed) when $STATE/NAME.hang exists, else ends.
+FAKE_HARNESS = """#!/bin/sh
+echo "$*" >> "$STATE/calls"
+name=$2; [ "$2" = --machine ] && name=$4
+echo $$ >> "$STATE/pids"
+cat "$STATE/$name.lines" 2>/dev/null
+[ -e "$STATE/$name.hang" ] && exec sleep 60
+exit 0
+"""
+
+
+def line(event, **words):
+    fields = ",".join(f'"{key}":"{value}"' for key, value in words.items())
+    return '{"event":"%s"%s}' % (event, "," + fields if fields else "")
+
+
+class WatchBuildersTests(unittest.TestCase):
+    def fake_harness(self, state, follows, ends):
+        """The environment the watcher runs in, with the fake harness first on PATH and its own temporary folder;
+        [follows] maps a builder's name to its watch lines, [ends] names the builders whose watch ends after them (the
+        rest keep following)."""
+        bin_dir = state / "bin"
+        bin_dir.mkdir()
+        (state / "tmp").mkdir()
+        (bin_dir / "harness").write_text(FAKE_HARNESS)
+        (bin_dir / "harness").chmod(0o755)
+        for name, lines in (follows or {}).items():
+            (state / f"{name}.lines").write_text("".join(f"{text}\n" for text in lines))
+            if name not in ends:
+                (state / f"{name}.hang").touch()
+        return {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "STATE": str(state),
+                "TMPDIR": str(state / "tmp")}
+
+    def followed(self, state):
+        """Each `harness watch` the watcher started: its arguments and its pid."""
+        calls = (state / "calls").read_text().splitlines() if (state / "calls").exists() else []
+        pids = [int(pid) for pid in (state / "pids").read_text().split()] if (state / "pids").exists() else []
+        return calls, pids
+
+    def watch(self, *builders, follows=None, ends=()):
+        """Runs the watcher on [builders] to its end (fake_harness says what [follows] and [ends] are)."""
+        with tempfile.TemporaryDirectory() as state:
+            state = Path(state).resolve()
+            env = self.fake_harness(state, follows, ends)
+            done = subprocess.run(["bash", str(SCRIPT), *builders], cwd=state, env=env, stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, timeout=30)
+            self.assertEqual(list((state / "tmp").iterdir()), [], "the watcher left its fifo")
+            return done, *self.followed(state)
+
+    def assertEnded(self, pids):
+        # The followers are killed as the watcher exits; the system reaps them a moment later.
+        deadline = time.monotonic() + 5
+        for pid in pids:
+            while True:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                self.assertLess(time.monotonic(), deadline, f"follower {pid} still runs")
+                time.sleep(0.05)
+
+    def test_how_a_builder_stands_at_the_start_never_fires_and_its_next_needs_person_does(self):
+        done, _, pids = self.watch("ann", follows={"ann": [
+            line("needs_person", question="first"), line("working"), line("needs_person", question="second")]})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout, "ann\t" + line("needs_person", question="second") + "\n")
+        self.assertEnded(pids)
+
+    def test_a_builders_words_that_quote_an_event_do_not_fire(self):
+        quoted = '{"event":"working","ask":"say {\\"event\\":\\"held\\"}"}'
+        done, _, pids = self.watch("ann", follows={"ann": [line("idle"), quoted, line("held", namedState="limit")]})
+        self.assertEqual(done.stdout, "ann\t" + line("held", namedState="limit") + "\n")
+        self.assertEnded(pids)
+
+    def test_the_builder_that_changes_fires_and_every_follower_ends(self):
+        done, calls, pids = self.watch("ann", "bob", follows={
+            "ann": [line("working")], "bob": [line("working"), line("done"), line("failed")]})
+        self.assertEqual(done.stdout, "bob\t" + line("failed") + "\n")
+        self.assertEqual(sorted(calls), ["watch ann --json", "watch bob --json"])
+        self.assertEqual(len(pids), 2)
+        self.assertEnded(pids)
+
+    def test_a_builder_on_another_machine_is_watched_there_and_named_as_given(self):
+        done, calls, pids = self.watch("bob@office", follows={"bob": [line("idle"), line("stopped")]})
+        self.assertEqual(calls, ["watch --machine office bob --json"])
+        self.assertEqual(done.stdout, "bob@office\t" + line("stopped") + "\n")
+        self.assertEnded(pids)
+
+    def test_a_watch_that_ends_says_so(self):
+        done, _, _ = self.watch("ann", follows={"ann": [line("idle"), line("done")]}, ends={"ann"})
+        self.assertEqual(done.stdout, 'ann\t{"event":"watch_ended"}\n')
+
+    def test_a_watcher_stopped_while_it_waits_leaves_no_follower(self):
+        # The PM stops the watcher and starts another each time a builder becomes busy or free (docs/joining.md).
+        with tempfile.TemporaryDirectory() as state:
+            state = Path(state).resolve()
+            env = self.fake_harness(state, {"ann": [line("working")], "bob": [line("idle")]}, ())
+            watcher = subprocess.Popen(["bash", str(SCRIPT), "ann", "bob"], cwd=state, env=env, text=True,
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                deadline = time.monotonic() + 10
+                while len(self.followed(state)[1]) < 2:
+                    self.assertLess(time.monotonic(), deadline, "the followers never started")
+                    time.sleep(0.05)
+                watcher.terminate()
+                out, _ = watcher.communicate(timeout=10)
+            finally:
+                if watcher.poll() is None:
+                    watcher.kill()
+                    watcher.communicate()
+            self.assertEqual(out, "")
+            self.assertEqual(list((state / "tmp").iterdir()), [], "the watcher left its fifo")
+            self.assertEnded(self.followed(state)[1])
+
+    def test_no_builder_is_a_usage_error(self):
+        done, calls, _ = self.watch()
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("usage:", done.stderr)
+        self.assertEqual(calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

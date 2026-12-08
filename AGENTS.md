@@ -5,6 +5,8 @@ under their own logins. What we build and what we don't: [docs/product.md](docs/
 
 Each component has its own AGENTS.md (`cli/`, `desktop/`, `backend/`, `mobile/`, `device-app/`): read it before changing that component.
 
+A PM or builder in a Harness team tab reads [docs/joining.md](docs/joining.md) first.
+
 # Scope
 
 - Build only what your task asks. An idea beyond it goes to the maintainers as a proposal.
