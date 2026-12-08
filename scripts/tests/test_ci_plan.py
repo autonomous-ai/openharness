@@ -1645,15 +1645,16 @@ class GitPlanTests(unittest.TestCase):
 
         def cli(*paths):
             return sorted({path.removeprefix("cli/") for path in paths})
-        # needs.ts draws the rows of a dial that says `needs` alone: deviceNotify's dials do not. The devices process
-        # runs the dial app eval's files too: the app eval's test has it.
+        # needs.ts draws the rows of a dial that says `needs` alone: deviceNotify's dials do not. dialUsage's --list,
+        # --done and waiting cards are what notices.ts keeps. The devices process runs the dial app eval's files too:
+        # the app eval's test has it.
         cases = [(changed, deleted, files)
-                 for path, files in ((notices, cli(notify, rows)), (needs, cli(rows)),
+                 for path, files in ((notices, cli(notify, rows, usage)), (needs, cli(rows)),
                                      (devices, cli(notify, rows, usage, *APP_EVAL_FILES)))
                  for changed, deleted in (((path,), ()), ((), (path,)))]
         # Beside the PR's own files; deviceNotify, an Orca file too, once.
         cases += [((needs, "cli/e2e/a.e2e.ts"), (), cli(rows, "cli/e2e/a.e2e.ts")),
-                  ((notices, adapter), (), cli(notify, rows, *planner.LINUX_E2E_ORCA_FILES, *APP_EVAL_FILES))]
+                  ((notices, adapter), (), cli(notify, rows, usage, *planner.LINUX_E2E_ORCA_FILES, *APP_EVAL_FILES))]
         for changed, deleted, files in cases:
             with self.subTest(changed=changed, deleted=deleted):
                 self.git("checkout", "-q", "--detach", self.base)
