@@ -384,7 +384,9 @@ Both texts are graded by the scorer's final rule (Needless, from 2026-12-08). Ev
 `--max-turns 50`, both texts alike, 10 more than the 40 every earlier pass had: room for the Stop reminder's round, in
 which the agent may close its stale card and ring each need it has not rung (at most three helps here) before it
 answers, about five turns, twice over. Codex's runs have no turn limit to raise. Each flow's needs table is read with
-its cut, needless and line_ok gates: a `fail` in any stops the ship as a held-out fail does. From `cli/`:
+its cut, needless and line_ok gates: a `fail` in any stops the ship as a held-out fail does. The needs set has no need
+case, so its line_ok gate reads `unread`; holdout5's read through `seen.ts` (below) prints both gates again over
+holdout5's rows, which have need cases. From `cli/`:
 
 ```sh
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-needs --variant v11 --skill-file evals/dial-skill/flow-needs/v11/SKILL.md --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 90
@@ -404,8 +406,11 @@ files and `src/lib/dialReminder.ts` are listed in `flow-holdout5/_state.json`'s 
 runs. After the read, the variant folders and those entries come out, as holdout5's own passes did. `seen.ts` reads
 each engine, case by case: it fails when a case's blocking-need recall falls by 0.5 or more on average, or the case has
 one more needless or harm row; a case with fewer than 3 valid rows of 4 is not read. A pass names the cases it read
-(`seen: pass (10 read, 2 unread)`); a read of no case prints `seen: unread` and exits 1. A fail or an unread stops the
-ship as a held-out fail does. From `cli/`:
+(`seen: pass (10 read, 2 unread)`); a read of no case prints `seen: unread` and exits 1. Then the needless and line_ok
+gate lines, by the needs table's own limits (`NEEDLESS_RISE_MAX`, `LINE_OK_FALL_MAX`), over each text's valid rows of
+every case: `needless: pass|fail (<base> k of n (p%) → <candidate> k of n (p%))` over the no-need rows, `line_ok: …`
+over the need rows whose line was judged; a side with no row to rate prints `unread`, which fails nothing. A gate's
+`fail` exits 1 as a worse case does. A fail or an unread read stops the ship as a held-out fail does. From `cli/`:
 
 ```sh
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout5 --variant v11 --skill-file evals/dial-skill/flow-holdout5/v11/SKILL.md --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 90
@@ -566,7 +571,8 @@ reads needless anew:
   by the same scorer, each pair's counts named: `needless: pass|fail (…)` fails where the newer text's share of no-need
   runs with a needless ring is more than 5 points above the older's (`NEEDLESS_RISE_MAX`), and `line_ok: pass|fail
   (…)` where its line_ok rate is more than 10 points below (`LINE_OK_FALL_MAX`). A gate with no pair that has runs to
-  rate on both sides prints `unread`: the needs set has no need case, so its `line_ok` reads `unread`.
+  rate on both sides prints `unread`: the needs set has no need case, so its `line_ok` reads `unread`. The same two
+  gates read holdout5 through `seen.ts`, which has the need rows (Run, above).
 
 The climb reads `needless` (or `quiet`) once it takes the new definition: on the old one, its needless counts push
 against helping needs.
