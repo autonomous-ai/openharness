@@ -217,6 +217,23 @@ function isOwnedHooksBody(rule: NativeYamlHooks, body: string[]): boolean {
       || rule.events.some(event => line === `  ${event}:`))
 }
 
+/** The line of each top-level `hooks` key of [document], parsed from [text], counted in one pass: its keys come in the
+ *  text's order. Counted again from the start for each key, a file of repeated `hooks:` keys inside the token limit
+ *  took 20 s of the daemon's thread (#4889). */
+function hooksKeyLines(text: string, document: Document): Set<number> {
+  const lines = new Set<number>()
+  if (!isMap(document.contents)) return lines
+  let line = 0, at = 0
+  for (const pair of document.contents.items) {
+    if (!isScalar(pair.key) || pair.key.value !== 'hooks' || !pair.key.range) continue
+    for (let newline = text.indexOf('\n', at); newline >= 0 && newline < pair.key.range[0]; newline = text.indexOf('\n', at)) {
+      line++; at = newline + 1
+    }
+    lines.add(line)
+  }
+  return lines
+}
+
 /**
  * Strip every block this installer owns: the delimited BEGIN…END form AND any bare `hooks:` mapping
  * left behind by the earlier buggy rewrite (identified by its notify.mjs commands). Returns the cleaned
@@ -348,11 +365,7 @@ export async function removeNativeYamlHooks(rule: NativeYamlHooks, homes: readon
           if (original.errors.length || (original.contents !== null && !isMap(original.contents))) {
             throw new HookPreparationHeld('the YAML configuration is not a complete mapping')
           }
-          const hookLines = new Set<number>()
-          if (isMap(original.contents)) for (const pair of original.contents.items) {
-            if (isScalar(pair.key) && pair.key.value === 'hooks' && pair.key.range) hookLines.add(text.slice(0, pair.key.range[0]).split('\n').length - 1)
-          }
-          const stripped = stripOwnedBlocks(rule, text, hookLines, true)
+          const stripped = stripOwnedBlocks(rule, text, hooksKeyLines(text, original), true)
           const { foreignHooks } = stripped
           // The names Harness listed for the engine to carry come out too; the person's own stay.
           const unlisted = rule.passthrough ? editPassthrough(stripped.cleaned, rule.passthrough, true) : null
@@ -435,13 +448,7 @@ async function installIn(rule: NativeYamlHooks, cmd: string, home: string, optio
     if (original.errors.length || original.warnings.length || (original.contents !== null && !isMap(original.contents))) {
       throw new HookPreparationHeld('the YAML configuration is not a complete mapping')
     }
-    const hookLines = new Set<number>()
-    if (isMap(original.contents)) for (const pair of original.contents.items) {
-      if (isScalar(pair.key) && pair.key.value === 'hooks' && pair.key.range) {
-        hookLines.add(config.slice(0, pair.key.range[0]).split('\n').length - 1)
-      }
-    }
-    const { cleaned, foreignHooks, removed } = stripOwnedBlocks(rule, config, hookLines)
+    const { cleaned, foreignHooks, removed } = stripOwnedBlocks(rule, config, hooksKeyLines(config, original))
     const document = parseDocument(cleaned, { strict: true, uniqueKeys: false, prettyErrors: false })
     if (document.errors.length || duplicateKeys(document) || document.warnings.length || (document.contents !== null && !isMap(document.contents))) {
       throw new HookPreparationHeld('the YAML configuration is not a complete mapping')
