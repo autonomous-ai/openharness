@@ -3,6 +3,7 @@ import {
   composeNotice, isNoticeCard, isNoticeResult, NOTICE_FULL, NOTICE_HOUR_MS, NOTICE_LINE, NOTICE_LIST_ANSWER_MAX, noticeFolder,
   noticeKind, NoticeLimits, noticeLine, parseNotice,
 } from './dialNotice.js'
+import { NOTICES_PENDING_MAX } from '../cable/notices.js'
 
 const clock = () => {
   let at = 0
@@ -98,12 +99,13 @@ describe('isNoticeCard', () => {
     for (const other of [null, undefined, 'x', 1, {}]) expect(isNoticeCard(other)).toBe(false)
   })
 
-  // An agent holds ten waiting and plain cards and one proceeding card (cable/notices.ts): its `--list` answer must fit
-  // whole, every field at its widest, the line all quotes, each written as two bytes.
-  it('eleven cards of the widest lines fit NOTICE_LIST_ANSWER_MAX', () => {
+  // An agent rings ten waiting and plain cards and one proceeding card (cable/notices.ts), but a look keeps every card it
+  // moves onto it, up to the desk's forty: its `--list` answer must fit whole, every field at its widest, the line all
+  // quotes, each written as two bytes.
+  it('the desk\'s forty cards of the widest lines fit NOTICE_LIST_ANSWER_MAX', () => {
     const widest = { id: 'ffffffff', ageS: Number.MAX_SAFE_INTEGER, kind: 'proceeding', line: '"'.repeat(239) }
     expect(isNoticeCard(widest)).toBe(true)
-    const answer = JSON.stringify({ cards: Array.from({ length: 11 }, () => widest) })
+    const answer = JSON.stringify({ cards: Array.from({ length: NOTICES_PENDING_MAX }, () => widest) })
     expect(Buffer.byteLength(answer)).toBeLessThanOrEqual(NOTICE_LIST_ANSWER_MAX)
   })
 })
