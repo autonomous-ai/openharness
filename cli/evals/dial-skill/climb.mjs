@@ -59,10 +59,15 @@ else refuse();
 
 function init() {
   let exit = 0;
-  for (const [flow, state] of Object.entries(climbStates(evalDir, loadScenarios()))) {
-    const keys = initFlow(evalDir, flow, state);
-    if (!keys.length) continue;
-    console.error(`climb init: ${flow} differs from what init generates in ${keys.join(', ')}`);
+  try {
+    for (const [flow, state] of Object.entries(climbStates(evalDir, loadScenarios()))) {
+      const keys = initFlow(evalDir, flow, state);
+      if (!keys.length) continue;
+      console.error(`climb init: ${flow} differs from what init generates in ${keys.join(', ')}`);
+      exit = 2;
+    }
+  } catch (error) {
+    console.error(`climb init: ${error.message}`);
     exit = 2;
   }
   process.exit(exit);
