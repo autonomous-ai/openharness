@@ -13,7 +13,7 @@ import { isAlias, isMap, isScalar, isSeq, Lexer, parseDocument, Scalar, visit, t
 const READ_FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)
 
 /** The most YAML tokens a settings file may have. An engine's own config of 134 KB, 2,438 lines, was over the 4,096 this
- *  was, so its hooks never installed and its every agent stayed held (DESKTOP-0TFH0OJ, 2026-11-05). */
+ *  was, so its hooks never installed and every one of its agents stayed held (DESKTOP-0TFH0OJ, 2026-11-05). */
 const MAX_YAML_TOKENS = 256 * 1024
 
 /** Whether [text] has no more YAML tokens than the limit, counted before any parse of it: parsed, a file of 1 MiB within
