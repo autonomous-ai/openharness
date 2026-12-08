@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -17,14 +17,38 @@ vi.mock('node:fs', async real => {
 })
 let root: string
 let publish: typeof import('./publishedGridConfig.js').publishGridConfigDir
+let privateDirectory: typeof import('./publishedGridConfig.js').privateDirectory
 beforeEach(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'published-grid-')))
   vi.stubEnv('HOME', root); vi.stubEnv('ADAPTER_DATA_DIR', root)
   fault.fail = false; fault.current = true; fault.onSync = undefined
-  vi.resetModules(); publish = (await import('./publishedGridConfig.js')).publishGridConfigDir
+  vi.resetModules(); ({ publishGridConfigDir: publish, privateDirectory } = await import('./publishedGridConfig.js'))
 })
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); rmSync(root, { recursive: true, force: true }) })
 const files = [{ name: 'models.json', content: '{"model":"fixture"}\n' }]
+const notPrivate = /^Hook preparation is waiting: the generated configuration directory is not private$/
+
+// NTFS reports no POSIX mode (every directory reads 0o777, #4919), so on Windows the folder is trusted by where it is.
+it('takes on Windows a configuration folder in the data folder whatever its mode', () => {
+  const folder = join(root, 'grid-launch-config')
+  mkdirSync(folder); chmodSync(folder, 0o755)
+  expect(() => privateDirectory(folder, false, 'win32')).not.toThrow()
+  expect(() => privateDirectory(folder, false, 'linux')).toThrow(notPrivate)
+  expect(() => privateDirectory(join(root, 'created'), true, 'win32')).not.toThrow()
+  expect(lstatSync(join(root, 'created')).isDirectory()).toBe(true)
+})
+
+it('refuses on Windows a configuration folder outside the profile and the data folder, or a link', () => {
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), 'published-grid-outside-')))
+  try {
+    const inside = join(root, 'inside'), linked = join(root, 'linked'), leaves = join(root, 'leaves')
+    mkdirSync(inside); symlinkSync(inside, linked); symlinkSync(outside, leaves); mkdirSync(join(outside, 'config'))
+    for (const folder of [outside, linked, join(leaves, 'config')]) {
+      // The check's own words: the location rule's message names the path and the profile, which a hold never does.
+      expect(() => privateDirectory(folder, false, 'win32')).toThrow(notPrivate)
+    }
+  } finally { rmSync(outside, { recursive: true, force: true }) }
+})
 
 it('publishes complete immutable versions and preserves a live version across an unavailable replacement', async () => {
   const before = await publish('fixture-agent', files)
