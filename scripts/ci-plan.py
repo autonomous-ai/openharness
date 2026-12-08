@@ -304,9 +304,10 @@ LINUX_E2E_DIAL_CARD_PATHS = ("cli/src/cable/notices.ts", "cli/src/services/devic
 # The rows of a dial that says `needs`, drawn by cli/src/cable/needs.ts: dialNeeds alone plugs one in.
 LINUX_E2E_DIAL_NEEDS_FILES = ("cli/e2e/dialNeeds.e2e.ts",)
 LINUX_E2E_DIAL_NEEDS_PATHS = ("cli/src/cable/needs.ts",)
-# The dial's usage counts: the devices process decides the tiers and rules of the turn ends dialUsage asserts (#4845).
+# The dial's usage counts (#4845): the devices process decides the tiers and rules of the turn ends dialUsage asserts,
+# and the notices decide its --list and --done output, the waiting cards it counts and the limit on a second notice.
 LINUX_E2E_DIAL_USAGE_FILES = ("cli/e2e/dialUsage.e2e.ts",)
-LINUX_E2E_DIAL_USAGE_PATHS = ("cli/src/services/devices.ts",)
+LINUX_E2E_DIAL_USAGE_PATHS = ("cli/src/cable/notices.ts", "cli/src/services/devices.ts")
 DIAL_HOST_FILES = ("cli/e2e/dialHost*.e2e.ts", "cli/e2e/deviceHerdr.e2e.ts")
 # dial-hosts: those files, the code they run and the job's own definition. The daemon runs every host adapter from its
 # bundle, and the adapters share their folder's code (observed.ts finds the hosts): the whole folder, and what it and the
