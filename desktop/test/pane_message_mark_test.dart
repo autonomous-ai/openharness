@@ -175,6 +175,8 @@ void main() {
       addTearDown(mouse.removePointer);
       await mouse.addPointer(location: Offset.zero);
       await mouse.moveTo(tester.getCenter(label));
+      // The theme's tooltips wait half a second.
+      await tester.pump(const Duration(milliseconds: 600));
       await tester.pumpAndSettle();
       expect(find.text('Keys from Agent 0: 2 Enter'), findsOneWidget);
       await mouse.moveTo(Offset.zero);

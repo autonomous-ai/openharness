@@ -113,7 +113,16 @@ class AgentMessageStatus {
   }
 }
 
-/// One message in a tab's log, as a daemon's `history` answers it.
+/// The keys of a key command (`harness keys`), as a frame or a log row
+/// carries them: 1 to 16 key names. Null when [value] is not such a list.
+List<String>? agentMessageKeys(Object? value) {
+  if (value is! List || value.isEmpty || value.length > 16) return null;
+  if (value.any((key) => key is! String || key.isEmpty)) return null;
+  return List.unmodifiable(value.cast<String>());
+}
+
+/// One message in a tab's log, as a daemon's `history` answers it, or a key
+/// command: the tab's leader pressed [keys] in a teammate's pane.
 @immutable
 class AgentMessage {
   const AgentMessage({
@@ -124,6 +133,7 @@ class AgentMessage {
     required this.text,
     required this.at,
     this.statuses = const [],
+    this.keys = const [],
   });
 
   final String id, tabId, text;
@@ -131,6 +141,11 @@ class AgentMessage {
   final List<AgentMessageParty> to;
   final DateTime at;
   final List<AgentMessageStatus> statuses;
+
+  /// The keys a key command pressed; empty for a message.
+  final List<String> keys;
+
+  bool get isKeys => keys.isNotEmpty;
 
   /// What the log shows of the text: its first non-empty line.
   String get firstLine =>
@@ -165,12 +180,19 @@ class AgentMessage {
       text: text,
       at: at,
       statuses: best.values.toList(growable: false),
+      keys: keys,
     );
   }
 
   static AgentMessage? fromJson(Object? json) {
     if (json is! Map) return null;
-    final id = json['id'], tabId = json['tabId'], text = json['text'];
+    // A key command's row has keys and no text: key names are not content,
+    // so the log shows them as its line.
+    final rawKeys = json['keys'];
+    final keys = rawKeys == null ? null : agentMessageKeys(rawKeys);
+    if (rawKeys != null && keys == null) return null;
+    final id = json['id'], tabId = json['tabId'];
+    final text = keys == null ? json['text'] : 'keys: ${keys.join(' ')}';
     final at = json['at'];
     final from = AgentMessageParty.fromJson(json['from']);
     final to = [
@@ -193,6 +215,7 @@ class AgentMessage {
             in json['statuses'] is List ? json['statuses'] as List : const [])
           ?AgentMessageStatus.fromJson(row),
       ],
+      keys: keys ?? const [],
     );
   }
 }
@@ -212,7 +235,8 @@ typedef AgentMessageLog = ({
 typedef AgentMessagesRemoteTab = ({String tabId, List<String> machineIds});
 
 /// The short note a message leaves in a pane's header: `→ api` on the
-/// sender's, `← lead` on each recipient's.
+/// sender's, `← lead` on each recipient's, `⌨ lead` on a pane the tab's
+/// leader pressed keys in.
 @immutable
 class PaneMessageMark {
   const PaneMessageMark({
@@ -379,12 +403,20 @@ class AgentMessagesController extends ChangeNotifier {
     // Each status change says the message again; it marks its panes once.
     if (id is String && _remember(id)) {
       final from = AgentMessageParty.fromJson(payload['from']);
-      final to = [
-        for (final row
-            in payload['to'] is List ? payload['to'] as List : const [])
-          ?AgentMessageParty.fromJson(row),
-      ];
-      if (from != null) _markPanes(from, to);
+      final rows = payload['to'] is List ? payload['to'] as List : const [];
+      final rawKeys = payload['keys'];
+      if (from != null && rawKeys != null) {
+        // A key frame whose keys do not read marks nothing, never a message.
+        if (agentMessageKeys(rawKeys) case final keys?) {
+          _markKeys(from, [
+            for (final row in rows) ?AgentMessageStatus.fromJson(row),
+          ], keys);
+        }
+      } else if (from != null) {
+        _markPanes(from, [
+          for (final row in rows) ?AgentMessageParty.fromJson(row),
+        ]);
+      }
     }
     _notify();
   }
@@ -438,7 +470,11 @@ class AgentMessagesController extends ChangeNotifier {
           if (!_remember(message.id)) continue;
           if (now().difference(message.at) >= remoteRecency) continue;
           moved = true;
-          _markPanes(message.from, message.to);
+          if (message.isKeys) {
+            _markKeys(message.from, message.statuses, message.keys);
+          } else {
+            _markPanes(message.from, message.to);
+          }
         }
         if (moved) {
           _countTraffic(tabId);
@@ -478,6 +514,26 @@ class AgentMessagesController extends ChangeNotifier {
         PaneMessageMark(
           label: '← $sender',
           tooltip: 'Agent message from $sender',
+        ),
+      );
+    }
+  }
+
+  /// A key command marks only the panes its keys went into: the leader's own
+  /// pane sent no message, and a refused command pressed nothing.
+  void _markKeys(
+    AgentMessageParty from,
+    Iterable<AgentMessageStatus> statuses,
+    List<String> keys,
+  ) {
+    final leader = _name(from);
+    for (final status in statuses) {
+      if (status.state != AgentMessageState.delivered) continue;
+      _mark(
+        status.key,
+        PaneMessageMark(
+          label: '⌨ $leader',
+          tooltip: 'Keys from $leader: ${keys.join(' ')}',
         ),
       );
     }
