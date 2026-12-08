@@ -284,6 +284,9 @@ on a question or a permission is the person's to answer. The machine it runs on 
 in once its composer is free, never over a draft, with `tell`'s limits. Then `harness wait` and `harness show`, as
 after a start: `wait` does not return on the answer to the work before. An agent uses `harness tell` instead, for a
 harness it started.
+A program that owns the harness (`--program-token-file`) needs no switch: a harness that works or waits for the
+person is refused at once (exit 5, `NOT_IDLE`), and one that has taken no words since it started (still on its first
+task) is waited for until its screen is free or `--timeout` passes, then exit 5 (`ENGINE_NOT_READY`), nothing typed.
 
 `harness route [--machine <name>] [--send] [--json] -- <words>` is the person's ⌘B for such a program (a lamp that
 heard a request): which of a machine's harnesses in a pane the words belong to, or new work. It reads that machine's
