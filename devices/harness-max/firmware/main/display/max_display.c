@@ -2,20 +2,27 @@
 // one framebuffer (PSRAM, scanned by the panel all the time) is 480 x 1920 portrait. pro_frame.c rasterises each strip
 // into one of two internal buffers. The PPA turns the strip straight into its place in the framebuffer, and the CPU
 // rasterises the next strip meanwhile. When the PPA cannot be set up, or refuses a turn, the CPU turns the strip
-// (max_turn_pixels), esp_lcd_panel_draw_bitmap copies it in, and that goes on for every later strip. Touch points are
-// turned back the other way.
+// (max_turn_pixels), esp_lcd_panel_draw_bitmap copies it in, and that goes on for every later strip. A queued turn
+// that has not landed in max_land's 250 ms gets a further 750 ms grace: landed late, it is on the glass; never landed,
+// the CPU turns that same strip again (its buffer is intact: pro_frame.c rasterises into the other one meanwhile).
+// Either way the CPU turns every later strip; a slow PPA never resets the board. Touch points are turned back the other
+// way.
 //
 // Cache: the framebuffer has two writers, and they never overlap. Before a PPA turn starts, its driver drops the
 // framebuffer's cache lines for the panel rows the turn writes, without writing them back. The CPU's copy (a memcpy:
 // max_panel.c turns the panel's 2D-DMA copies off) writes its rows back before draw_bitmap returns. pro_frame.c waits
 // for each strip to land before it submits the next, so one turn is in flight at a time, the CPU never writes while a
-// turn is landing, and no line the PPA drops holds pixels not yet written back.
+// turn is landing, and no line the PPA drops holds pixels not yet written back. A lost turn breaks that: should it land
+// after all, it writes what its buffer then holds over that block once, wrong until the block is painted again. The PPA
+// never turns again, so it ends there.
 #include "max_display.h"
 #include "pro_display.h"
 
 #include <assert.h>
+#include <inttypes.h>
 #include <stdlib.h>
 
+#include "max_land.h"
 #include "max_panel.h"
 #include "max_touch.h"
 #include "max_turn.h"
@@ -38,7 +45,7 @@ _Static_assert(MAX_GLASS_W == MAX_LCD_V_RES && MAX_GLASS_H == MAX_LCD_H_RES, "th
 
 #define CACHE_LINE 64
 #define FB_BYTES ((size_t)MAX_LCD_H_RES * MAX_LCD_V_RES * sizeof(uint16_t))
-#define LANDED_MS 250
+#define COPIED_MS 250
 #define TOUCH_RETRY_US 5000000
 #define TOUCH_REOPEN_US 100000
 // After this many failed reads in a row the controller is closed and reopened: a wedged one does not recover by itself.
@@ -52,6 +59,8 @@ static bool                   s_ppa;       // false once the PPA is unavailable 
 static SemaphoreHandle_t      s_turned;    // given when a PPA turn has landed
 static SemaphoreHandle_t      s_copied;    // given when draw_bitmap has copied the CPU's turn in
 static SemaphoreHandle_t      s_pending;   // the in-flight strip's semaphore, NULL when none is in flight
+static max_rect_t             s_flight;    // the in-flight PPA turn's glass rectangle and strip, for a lost turn
+static const uint16_t        *s_flight_buf;
 
 static esp_lcd_panel_io_handle_t s_touch_io;
 static esp_lcd_touch_handle_t    s_touch;
@@ -132,26 +141,10 @@ void pro_display_init(void)
 
 uint16_t *pro_panel_strip(int which) { return s_strip[which & 1]; }
 
-void pro_panel_submit(int x, int y, int w, int h, const uint16_t *buf)
+// The CPU turns the strip at `glass` and draw_bitmap copies it in; s_copied is given before this returns.
+static void cpu_turn(max_rect_t glass, const uint16_t *buf)
 {
-    assert(s_fb && w > 0 && h > 0 && x >= 0 && y >= 0 && x + w <= HT_WIDTH && y + h <= HT_HEIGHT);
-    assert((buf == s_strip[0] || buf == s_strip[1]) && w * h <= PRO_STRIP_PX);
-    assert(!s_pending);   // one strip in flight: the cache rules above depend on it
-    const max_rect_t r = max_turn_rect((max_rect_t){x, y, w, h});
-
-    if (s_ppa) {
-        // Drop a stale give before the turn is queued: its own give can come before max_turn_ppa_into returns.
-        xSemaphoreTake(s_turned, 0);
-        const esp_err_t err =
-            max_turn_ppa_into(buf, w, h, s_fb, MAX_LCD_H_RES, MAX_LCD_V_RES, FB_BYTES, r.x, r.y, s_turned);
-        if (err == ESP_OK) {
-            s_pending = s_turned;
-            return;
-        }
-        s_ppa = false;   // nothing was queued: this strip and every later one go through the CPU
-        ESP_LOGE(TAG, "PPA turn failed (%s): the CPU turns from now on", esp_err_to_name(err));
-    }
-
+    const max_rect_t r = max_turn_rect(glass);
     if (!s_band) {
         // PSRAM: the fallback is rare, and internal RAM is kept for the strips. Only the CPU touches the band.
         s_band = heap_caps_aligned_alloc(CACHE_LINE, PRO_STRIP_PX * sizeof *s_band, MALLOC_CAP_SPIRAM);
@@ -160,17 +153,65 @@ void pro_panel_submit(int x, int y, int w, int h, const uint16_t *buf)
             abort();
         }
     }
-    max_turn_pixels(buf, w, h, s_band);
+    max_turn_pixels(buf, glass.w, glass.h, s_band);
     xSemaphoreTake(s_copied, 0);   // drop a stale give
     ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(s_panel, r.x, r.y, r.x + r.w, r.y + r.h, s_band));
     s_pending = s_copied;
 }
 
+void pro_panel_submit(int x, int y, int w, int h, const uint16_t *buf)
+{
+    assert(s_fb && w > 0 && h > 0 && x >= 0 && y >= 0 && x + w <= HT_WIDTH && y + h <= HT_HEIGHT);
+    assert((buf == s_strip[0] || buf == s_strip[1]) && w * h <= PRO_STRIP_PX);
+    assert(!s_pending);   // one strip in flight: the cache rules above depend on it
+    const max_rect_t glass = {x, y, w, h};
+
+    if (s_ppa) {
+        const max_rect_t r = max_turn_rect(glass);
+        // Drop a stale give before the turn is queued: its own give can come before max_turn_ppa_into returns.
+        xSemaphoreTake(s_turned, 0);
+        const esp_err_t err =
+            max_turn_ppa_into(buf, w, h, s_fb, MAX_LCD_H_RES, MAX_LCD_V_RES, FB_BYTES, r.x, r.y, s_turned);
+        if (err == ESP_OK) {
+            s_pending = s_turned;
+            s_flight = glass;
+            s_flight_buf = buf;
+            return;
+        }
+        s_ppa = false;   // nothing was queued: this strip and every later one go through the CPU
+        ESP_LOGE(TAG, "PPA turn failed (%s): the CPU turns from now on", esp_err_to_name(err));
+    }
+    cpu_turn(glass, buf);
+}
+
+static bool turn_taken(void *ctx, uint32_t ms)
+{
+    (void)ctx;
+    return xSemaphoreTake(s_turned, pdMS_TO_TICKS(ms)) == pdTRUE;
+}
+
 void pro_panel_wait(void)
 {
     if (!s_pending) return;
-    if (xSemaphoreTake(s_pending, pdMS_TO_TICKS(LANDED_MS)) != pdTRUE) {
-        ESP_LOGE(TAG, "turn timeout (%s)", s_pending == s_turned ? "PPA" : "CPU");
+    if (s_pending == s_turned) {
+        s_pending = NULL;
+        uint32_t waited_ms;
+        const max_land_t land = max_land_wait(turn_taken, NULL, &waited_ms);
+        if (land == MAX_LAND_LANDED) return;
+        s_ppa = false;
+        const max_rect_t g = s_flight;
+        if (land == MAX_LAND_LATE) {
+            ESP_LOGE(TAG, "PPA turn %dx%d at %d,%d landed after %" PRIu32 " ms: the CPU turns from now on", g.w, g.h,
+                     g.x, g.y, waited_ms);
+            return;
+        }
+        ESP_LOGE(TAG, "PPA turn %dx%d at %d,%d not landed in %" PRIu32 " ms: the CPU turns from now on", g.w, g.h,
+                 g.x, g.y, waited_ms);
+        cpu_turn(g, s_flight_buf);   // the strip's buffer is intact: pro_frame.c has not submitted it again
+    }
+    // draw_bitmap gives s_copied before it returns, so a miss here is a broken panel driver.
+    if (xSemaphoreTake(s_copied, pdMS_TO_TICKS(COPIED_MS)) != pdTRUE) {
+        ESP_LOGE(TAG, "turn timeout (CPU)");
         abort();
     }
     s_pending = NULL;
@@ -234,3 +275,5 @@ void pro_display_set_brightness(uint8_t level) { max_backlight_set(level < 20 ? 
 void pro_display_power(bool on) { max_backlight_enable(on); }
 
 int max_display_touch_addr(void) { return s_touch_addr; }
+
+bool max_display_ppa(void) { return s_ppa; }
