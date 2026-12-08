@@ -94,6 +94,9 @@ export function editPassthrough(text: string, spec: Passthrough, remove = false)
   let expected: string[]
   if (!pair) {
     if (remove) return text
+    // Hermes reads the keys a section merges as its own, and a key of its own over them: a list written here would hide
+    // a merged one.
+    if (section.items.some((item) => isScalar(item.key) && item.key.value === '<<')) return null
     const first = section.items[0]!.key
     if (!isScalar(first) || !first.range) return null
     const start = lineStart(first.range[0])
