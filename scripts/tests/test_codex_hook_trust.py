@@ -44,6 +44,14 @@ def ref_script():
     return textwrap.dedent(run_blocks(block)[0])
 
 
+def runner_shell():
+    """The shell GitHub runs the workflow's scripts with. With none named it is `bash -e`, without pipefail, so a
+    pipeline takes its last command's exit; a workflow whose `defaults` name bash gets pipefail as well."""
+    if re.search(r"(?m)^defaults:\n  run:\n    shell: bash$", WORKFLOW.read_text()):
+        return ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c"]
+    return ["bash", "-e", "-c"]
+
+
 class ResultTests(unittest.TestCase):
     def result(self, cases, message=""):
         folder = tempfile.TemporaryDirectory()
@@ -169,6 +177,23 @@ class WorkflowTests(unittest.TestCase):
                      "retention-days: 14\n"):
             self.assertIn(text, uploads[0])
 
+    def test_a_run_with_no_verdict_fails_its_result_step(self):
+        # A skipped case leaves vitest, and so the check's step, green: the result step alone turns it red, and only if
+        # its script's exit survives the pipe into the summary.
+        script = run_blocks(step(workflow_jobs()["trust"], "Each Codex version's result"))[0]
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "codex-hook-trust"
+            out.mkdir()
+            (out / "result.json").write_text(json.dumps({
+                "numTotalTests": 1, "numPassedTests": 0,
+                "testResults": [{"assertionResults": [case("latest: codex-cli 0.174.0", "skipped")]}]}))
+            summary = Path(folder) / "summary.md"
+            run = subprocess.run([*runner_shell(), script], cwd=ROOT, capture_output=True, text=True,
+                                 env={**os.environ, "RUNNER_TEMP": folder, "GITHUB_STEP_SUMMARY": str(summary),
+                                      "REF": "v0.7.27_cli"})
+            self.assertNotEqual(run.returncode, 0, run.stdout)
+            self.assertIn("| latest: codex-cli 0.174.0 | skipped |", summary.read_text())
+
     def pick(self, env, tags=()):
         """Runs the ref step's script as the runner does, with a `git` that lists these tags; returns its output file."""
         with tempfile.TemporaryDirectory() as folder:
@@ -181,7 +206,7 @@ class WorkflowTests(unittest.TestCase):
             output = Path(folder) / "output"
             output.touch()
             out = subprocess.run(
-                ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", ref_script()],
+                [*runner_shell(), ref_script()],
                 capture_output=True, text=True,
                 env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(output),
                      "GITHUB_REF_NAME": "main", "GITHUB_SHA": "0123456789abcdef0123456789abcdef01234567", **env})
