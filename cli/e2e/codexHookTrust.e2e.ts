@@ -335,8 +335,14 @@ describe('Codex hook trust on a real Codex', () => {
         failure = error as Error
       }
       c.evidence(failure ? `verdict: failed: ${failure.message}` : 'verdict: passed')
-      // A failed clean-up fails the case too, but never hides its reasons.
-      try { await c.close() } catch (error) { failure ??= error as Error }
+      // A failed clean-up fails the case too, but never hides its reasons; the evidence, whose verdict is already
+      // written, says so.
+      try {
+        await c.close()
+      } catch (error) {
+        c.evidence(`clean-up failed: ${(error as Error).message}`)
+        failure ??= error as Error
+      }
       if (failure) throw failure
     }, 10 * MIN)
   }
