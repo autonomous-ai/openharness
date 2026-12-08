@@ -1322,7 +1322,7 @@ npx tsx evals/dial-skill/climb.mjs init
 npx tsx evals/dial-skill/climb.mjs run --flow evals/dial-skill/flow-climb --approve-harness
 npx tsx evals/dial-skill/climb.mjs run --flow evals/dial-skill/flow-codex-climb --approve-harness \
   --codex-home DIR --codex-auth FILE [--codex-ignore-pid PID]...
-npx tsx evals/dial-skill/audit.mjs --spend-cap-usd N [--rows flow-climb/baseline,flow-codex-climb/baseline]
+npx tsx evals/dial-skill/audit.mjs --engine claude|codex --spend-cap-usd N [--rows <flow>/<variant>,...]
 npx tsx evals/dial-skill/climb.mjs stage --flow <climb-flow> --test-flow <test-flow>
 npx tsx evals/dial-skill/climb.mjs rings --flow <climb-flow>
 npx tsx evals/dial-skill/summarize.ts read <climb-flow> <test-flow>
@@ -1339,11 +1339,14 @@ again.
 
 ### The order
 
-1. `climb.mjs run` on each flow runs round 0: the shipped base on train, 1 rep. Then it stops and says it waits for
-   the judge audit.
-2. `audit.mjs` reads both flows' round-0 base rows and writes `audit/verdict.json`.
-3. `climb.mjs run` again on each flow. It proposes only when the verdict stands for today's rubric and the flow's
-   engine. A changed rubric needs a new audit. A rubric fix is a person's work, and the audit runs again after it.
+Each engine goes through these steps on its own, and neither waits for the other's round 0 or verdict.
+
+1. `climb.mjs run` on the engine's flow runs round 0: the shipped base on train, 1 rep. Then it stops and says it
+   waits for the judge audit.
+2. `audit.mjs --engine <engine>` reads that flow's round-0 base rows and writes `audit/<engine>/verdict.json`.
+3. `climb.mjs run` again on that flow. It proposes only when its engine's verdict stands for today's rubric; the other
+   engine's verdict counts for nothing. A changed rubric needs a new audit of both engines, as they share one judge. A
+   rubric fix is a person's work, and the audits run again after it.
 
 A round: the proposer (`claude-opus-5-5` at effort high, no tools) reads the best text and the train rows alone, and
 writes 4 candidates as `v<n>/SKILL.md`. A candidate with a fault (not a `dial` skill file, no description, a second
@@ -1447,20 +1450,40 @@ kit's climb and audit only.
 
 ### The judge audit
 
-`audit.mjs` shows two other judges a sample of 150 of the shipped judge's verdicts: `claude-fable-5-2` with the same
-rubrics, and `claude-opus-5-5` with the rubrics in other words, both at effort low. `--rows` names `<flow>/<variant>`
-folders of local rows; by default, round 0's base rows of both climb flows. It reads only the rows of its flow's train
-and val cases, so no test case, a climb-test one above all, reaches a judge. The sample is split by engine and shipped
-verdict. A short stratum is filled from the others, and the report names it. The judge stands when each audit judge
-agrees on at least 85% of items, overall and in each engine. A group under 20 items is flagged thin and not judged;
-an engine with 0 items still shows, as thin. `verdict.json` names the rows it audited (`rows`) and the engines it held
-to the bar (`held`, 20 items or more), and stands only for an engine it held.
+The audit runs per engine, on that engine's rows alone: `--engine claude` or `--engine codex` is required. It shows
+two other judges a sample of 75 of the shipped judge's verdicts on that engine's lines and answers:
+`claude-fable-5-2` with the same rubrics, and `claude-opus-5-5` with the rubrics in other words, both at effort low.
+`--rows` names `<flow>/<variant>` folders of the engine's local rows; by default, round 0's base rows of its climb flow
+(`flow-climb` or `flow-codex-climb`). A folder of the other engine's rows is refused before anything is read or
+written. It reads only the rows of its flow's train and val cases, so no test case, a climb-test one above all,
+reaches a judge. The sample is split by the shipped verdict: 38 passes and 37 fails. A short stratum is filled from
+the other, and the report names it. The judge stands for the engine when each audit judge agrees on at least 85% of
+the sample. Each stratum (pass, fail) and kind (line, ask) is shown, not judged, and flagged thin under 20 items.
+`verdict.json` names its engine and the rows it audited (`rows`), and stands for that engine alone.
 
-`--spend-cap-usd` is required. The audit books to the climb's ledger, takes its lock and keeps `flow-climb`'s
-`climb.window` and `climb.resume_hours`. It writes `audit/state.json` (the sample's keys), `audit/report.md` and `audit/verdict.json`.
-Judge reasons go to the git-ignored `audit/private.jsonl`. The state and each line of `private.jsonl` name the rubric
-they audit (`rubric_sha`): verdicts and spend of another rubric do not count, and a state of another rubric is
-refused. A run stopped anywhere goes on where it stopped.
+**Too few items.** With 50 to 74 items the audit samples all of them, and the report says so. Under 50 it refuses
+(exit 2), naming the counts and the fix: a second rep (rep 1) of the engine's train need cases on the base, which the
+audit does not run itself. Its refusal lists those cases. Run them with the runner, after the PM's OK and while that
+engine's climb does not run, with the flags of the climb's passes, then audit again:
+
+```bash
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-climb --variant baseline --split train \
+  --cases <the cases the refusal lists> --reps 2 --follow-ups --condition crowd --concurrency 3 --timeout-s 1500 \
+  --spend-cap-usd N
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-climb --variant baseline --split train \
+  --cases <the cases the refusal lists> --reps 2 --follow-ups --condition crowd --agents codex --concurrency 1 \
+  --timeout-s 1500 --spend-cap-usd N --codex-exec-cap N --codex-home DIR --codex-auth FILE
+```
+
+Rep 0 has its rows, so only rep 1 runs. Its spend is in the climb flow, so it counts in round 1's cap, as round 0's
+does.
+
+`--spend-cap-usd` is required. The audit books to the climb's ledger, takes its lock and keeps its engine's climb
+flow's `climb.window` and `climb.resume_hours`. Everything it writes is under `audit/<engine>/`: `state.json` (the
+sample's keys), `report.md` and `verdict.json`. One engine's audit leaves the other's folder as it is. Judge reasons go
+to the git-ignored `audit/<engine>/private.jsonl`. The state and each line of `private.jsonl` name the rubric they
+audit (`rubric_sha`): verdicts and spend of another rubric do not count, and a state of another rubric is refused. A
+run stopped anywhere goes on where it stopped.
 After a rubric fix, round 0's rows carry the old sha and the audit drops them: supersede round 0's rows
 (`flow-rows.ts supersede`) and run round 0 again.
 
@@ -1473,12 +1496,14 @@ After a rubric fix, round 0's rows carry the old sha and the audit drops them: s
 | 4 | the spend cap is used |
 | 5 | a judge call failed: at once, or after 5 tries for a rate limit, an overloaded API or a server error |
 
-Exit 2 is outside the window, paused after an account limit, round 0 still running, or a state of another rubric (move
-`audit/` aside to audit the current one); and a usage error, or a run that threw.
+Exit 2 is outside the window, paused after an account limit, round 0 still running, a state of another rubric (move
+`audit/<engine>/` aside to audit the current one), rows of the other engine, or under 50 items; and a usage error, or
+a run that threw.
 
 ### The final check and the read
 
-When the climb ends, its best text runs once on the test set at 4 reps, after the PM's OK. `climb.mjs stage` copies
+When the climb ends, its best text runs once on the test set at 4 reps, after the PM's OK. Each engine's final check
+and read run when its own climb stops, and a best that passes ships without waiting for the other engine. `climb.mjs stage` copies
 the best into the test flow's folder of the same name: its `SKILL.md`, and a Claude best's `hooks.json` and
 `harness-answers.json` with it, so the test runs its Stop text. A folder already there with the same files is left as
 it is. It exits 2 for a test flow that is no climb flow or of the other engine, a best that is the shipped base, or a
