@@ -354,10 +354,11 @@ describe('summarize.ts read', () => {
 
   const STOPPED = { at: '2026-12-10T00:00:00.000Z', why: 'no candidate kept for 2 rounds' }
 
-  /** A final audit's verdict as audit.mjs --final writes it: each judge's agreement on the fail stratum, and `all`
-   *  over every item. */
+  /** A final audit's verdict as audit.mjs --final writes it for the climb `flows` writes: each judge's agreement on the
+   *  fail stratum, and `all` over every item. */
   const finalVerdictOf = (fable: number, opus: number, all = 0.9) => ({
     stands: all >= 0.85, rubric_sha: AUDIT_RUBRIC_SHA, at: '2026-12-10T01:00:00.000Z', engine: 'claude', rows: ['flow-climb/baseline', 'flow-climb/v2'],
+    stopped_at: STOPPED.at, best: 'v2',
     agreement: { 'fable-same/all': all, 'opus-rewritten/all': all, 'fable-same/claude-fail': fable, 'opus-rewritten/claude-fail': opus },
     counts: { all: 75, 'claude-pass': 38, 'claude-fail': 37 },
   })
@@ -491,6 +492,24 @@ describe('summarize.ts read', () => {
     writeFileSync(join(climb, '_state.json'), JSON.stringify({ ...state, engine: 'codex' }))
     finalAudit({ ...v, engine: 'codex' }, 'codex')
     refused(climb, test, 'the final judge audit has no fail stratum to read 7.6 from.')
+  })
+
+  it('summarize.ts read refuses a final audit of another stop or best of the climb', () => {
+    const { climb, test } = flows('v2')
+    const v = finalVerdictOf(0.9, 0.9)
+    const { stopped_at: _at, best: _best, ...unnamed } = v
+    const now = `${STOPPED.at}, best v2: move audit/claude/final aside and run audit.mjs --engine claude --final again.`
+    const cases: [object, string][] = [
+      // The climb resumed and stopped again after the audit.
+      [{ ...v, stopped_at: '2026-12-09T00:00:00.000Z' }, `the final judge audit is of the climb stopped at 2026-12-09T00:00:00.000Z, best v2; it stopped at ${now}`],
+      [{ ...v, best: 'v3' }, `the final judge audit is of the climb stopped at ${STOPPED.at}, best v3; it stopped at ${now}`],
+      // A verdict that names no stop is tied to none.
+      [unnamed, `the final judge audit is of the climb stopped at an unnamed time, best unnamed; it stopped at ${now}`],
+    ]
+    for (const [verdict, message] of cases) {
+      finalAudit(verdict)
+      refused(climb, test, message)
+    }
   })
 
   it('summarize.ts read holds back a best that wins mainly through line_ok when both judges fall under 0.7', () => {

@@ -131,11 +131,12 @@ const auditFile = (name: string, engine: 'claude' | 'codex' = 'claude') => join(
 const privateLines = () => readFileSync(auditFile('private.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
 const NO_TEXT = /ref-|REASON-TEXT|Paste|wait for it/
 const ledgerFile = () => join(tmp, 'ledger.jsonl')
-/** The audit's calls the ledger booked, each checked to be one Claude unit reserved and settled. */
-function booked(): number {
+/** The calls an audit booked in the ledger as `who`, Claude's first audit's unless told, each checked to be one Claude
+ *  unit reserved and settled. */
+function booked(who = 'audit claude'): number {
   const lines = existsSync(ledgerFile()) ? readFileSync(ledgerFile(), 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []
   const settled = new Set(lines.filter((line) => line.kind === 'settle').map((line) => line.id))
-  const reserved = lines.filter((line) => line.kind === 'reserve' && line.who === 'audit')
+  const reserved = lines.filter((line) => line.kind === 'reserve' && line.who === who)
   for (const line of reserved) {
     expect(line).toMatchObject({ claude: 1, codex: 0 })
     expect(settled.has(line.id)).toBe(true)
@@ -254,6 +255,10 @@ describe('runAudit', () => {
     // Claude's 38 rows.
     expect(refused.exit).toBe(2)
     expect(refused.lines.join('\n')).toContain('has 0: claude-pass 0, claude-fail 0; 38 rows skipped, judged under another rubric')
+    // A second rep would be judged under the old rubric too: the fix is round 0 again, as the README says.
+    expect(refused.lines.slice(1)).toEqual([
+      'flow-climb/baseline: 38 rows were judged under another rubric: supersede them (flow-rows.ts supersede) and run round 0 again (README, "The judge audit"), then audit again.',
+    ])
     expect(callsMade()).toHaveLength(0)
     expect(existsSync(auditFile('state.json'))).toBe(false)
   })
@@ -553,7 +558,12 @@ describe('runAudit --final', () => {
     expect(verdict).toMatchObject({
       stands: true, rubric_sha: AUDIT_RUBRIC_SHA, engine: 'claude',
       rows: ['flow-climb/baseline', 'flow-climb/v1', 'flow-climb/v2', 'flow-climb/v3', 'flow-climb/v4'],
+      stopped_at: MON_2000.toISOString(), best: 'v2',
     })
+    // The sample and the verdict name the stop they audit, so neither is read for another.
+    expect(state).toMatchObject({ stopped_at: MON_2000.toISOString(), best: 'v2' })
+    // Booked apart from the first audit's calls.
+    expect(booked('audit claude final')).toBe(FULL)
     expect(verdict.counts).toMatchObject({ all: 75, 'claude-pass': 38, 'claude-fail': 37 })
     expect(readFileSync(auditFile(join('final', 'report.md')), 'utf8')).toMatch(/^# Final judge audit\n\n75 items of Claude Code from every variant of the climb's rows\. /)
     expect(lines).toContain(`The final audit of Claude Code: stands: ${join('audit', 'claude', 'final', 'report.md')}.`)
@@ -565,6 +575,32 @@ describe('runAudit --final', () => {
     expect(ignored).toContain('audit/*/final/private.jsonl')
     expect(ignored).toContain('audit/*/final/rings.md')
   }, SLOW)
+
+  it('refuses a final state drawn for another stop of the climb, and judges nothing', async () => {
+    climbRows()
+    // A cap that stops the run after the sample is drawn.
+    expect((await audit({ final: true, capUsd: 0.5 })).exit).toBe(4)
+    const before = callsMade().length
+    const flowState = join(tmp, 'flow-climb', '_state.json')
+    const drawn = JSON.parse(readFileSync(flowState, 'utf8'))
+
+    // The climb resumed and stopped again, or stopped with another best.
+    for (const [climb, now] of [
+      [{ ...drawn.climb, stopped: { at: MON_2100, why: 'no candidate kept in 2 rounds' } }, `${MON_2100}, best v2`],
+      [{ ...drawn.climb, best: 'v3' }, `${MON_2000.toISOString()}, best v3`],
+    ] as const) {
+      writeFileSync(flowState, JSON.stringify({ ...drawn, climb }))
+
+      const refused = await audit({ final: true })
+
+      expect(refused.exit).toBe(2)
+      expect(refused.lines).toEqual([
+        `${auditFile(join('final', 'state.json'))} was drawn for the climb stopped at ${MON_2000.toISOString()}, best v2; it stopped at ${now}: move ${auditFile('final')} aside to audit this stop.`,
+      ])
+    }
+    expect(callsMade()).toHaveLength(before)
+    expect(existsSync(finalVerdictFile(tmp, 'claude'))).toBe(false)
+  })
 
   it('refuses a final audit before the climb stops', async () => {
     climbRows({ stopped: false })
