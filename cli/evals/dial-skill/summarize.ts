@@ -2,8 +2,8 @@
 // in narrative.md and the aggregate table in metrics.md, and prints the headline. A lead flow gets, beside each
 // variant's table.md, only the lead block of narrative.md: the status, held-out, close and aggregate tables are skipped
 // there, as over a text's rows they would blend the two arms.
-// npx tsx evals/dial-skill/summarize.ts read <climb-flow> <test-flow>: the climb's best against the shipped text on
-// the test set, beside validation; prints the read and writes it to <climb-flow>/read.md.
+// npx tsx evals/dial-skill/summarize.ts read <climb-flow> <test-flow>: once the climb stopped, the climb's best against
+// the shipped text on the test set, beside validation; prints the read and writes it to <climb-flow>/read.md.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { writeSummaries } from './lib/summarize.js'
@@ -18,6 +18,11 @@ if (process.argv[2] === 'read') {
   const climb = stateOf(climbFlow)
   if (!climb.climb || typeof climb.climb !== 'object') {
     console.error(`${climbFlow} is not a climb flow: its _state.json has no climb.`)
+    process.exit(2)
+  }
+  // The test set is read once, for the final text only (design 5.1): a best read before the climb stopped may not be it.
+  if (!climb.climb.stopped) {
+    console.error(`${climbFlow}: the climb has not stopped; the test set is read only after it stops.`)
     process.exit(2)
   }
   const best: string = climb.climb.best
