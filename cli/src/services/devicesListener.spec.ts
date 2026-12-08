@@ -14,7 +14,7 @@ import { newPipeNonce, PIPE_AUTH_HEADER, PIPE_PROOF_HEADER, pipeAuthValue, pipeP
 import {
   ATTACH_MAX_BYTES, ATTACH_PER_SECOND, attachHandler, DIAL_MAX_BYTES, DIAL_NAME_MAX, DIAL_PER_SECOND, dialStream, FRONT_MAX_BYTES, FRONT_PER_SECOND,
   frontHandler, LISTENER_DROPPED_PER_SECOND, LISTENER_MAX_CONNECTIONS, NOTICE_CARDS_MAX_BYTES, NOTICE_CARDS_PER_SECOND, NOTICE_MAX_BYTES,
-  NOTICE_PER_SECOND, noticeDoneHandler, noticeHandler, noticeListHandler, NOTIFY_MAX_BYTES, NUDGE_MAX_BYTES, NUDGE_PER_SECOND, nudgeHandler, type NudgeAsk,
+  NOTICE_PER_SECOND, noticeDoneHandler, noticeHandler, noticeListHandler, NOTIFY_MAX_BYTES, NUDGE_MAX_BYTES, NUDGE_PER_SECOND, nudgeHandler, type NudgeAnswer, type NudgeAsk,
   NOTIFY_PER_SECOND, notifyHandler, openDevicesListener, ORCA_FRONT_MAX_BYTES, ORCA_FRONT_MAX_TERMINALS, ORCA_FRONT_MAX_WORKSPACE, ORCA_FRONT_PER_SECOND, orcaFrontHandler,
   REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, tabHandler, THREAD_MAX_BYTES, THREAD_PER_SECOND, threadHandler,
   TABS_MAX_BYTES, TABS_PER_SECOND, tabsStream, WRITES_PENDING, WROTE_MAX_BYTES, WROTE_PER_SECOND,
@@ -2796,7 +2796,7 @@ describe('nudge', () => {
   const nudge = (fields: Record<string, unknown>): Record<string, unknown> => ({ type: 'nudge', ...fields })
 
   it('nudge refuses a message the hook did not send', () => {
-    const decide = vi.fn(() => true)
+    const decide = vi.fn((): NudgeAnswer => ({ nudge: true }))
     const handler = nudgeHandler(decide)
     const bad: Record<string, unknown>[] = [
       { sessionId: 's-1', ask: true }, { engine: 'cursor', sessionId: 's-1', ask: true }, { engine: 7, sessionId: 's-1', ask: true },
@@ -2804,39 +2804,59 @@ describe('nudge', () => {
       { engine: 'claude', sessionId: 'a'.repeat(129), ask: true }, { engine: 'claude', sessionId: '', ask: true },
       { engine: 'claude', sessionId: 's-1' }, { engine: 'claude', sessionId: 's-1', ask: 'true' },
       { engine: 'claude', sessionId: 's-1', ask: 1 }, { engine: 'claude', sessionId: 's-1', ask: null },
+      { engine: 'claude', sessionId: 's-1', ask: false, again: 'true' }, { engine: 'claude', sessionId: 's-1', ask: false, again: 1 },
+      { engine: 'claude', sessionId: 's-1', ask: false, again: null },
     ]
     for (const fields of bad) expect(handler.handle(nudge(fields), gone), JSON.stringify(fields)).toBe(REFUSED)
     expect(decide).not.toHaveBeenCalled()
   })
 
-  it('nudge hands on the three fields and answers what the devices say', () => {
+  it('nudge hands on the four fields and answers what the devices say', () => {
     const asks: NudgeAsk[] = []
-    let answer = true
+    let answer: NudgeAnswer = { nudge: true }
     const handler = nudgeHandler((ask) => { asks.push(ask); return answer })
-    expect(handler.handle(nudge({ engine: 'codex', sessionId: 's-1', ask: true, extra: 1 }), gone)).toStrictEqual({ nudge: true })
-    answer = false
-    expect(handler.handle(nudge({ engine: 'codex', sessionId: 's-1', ask: false }), gone)).toStrictEqual({ nudge: false })
+    expect(handler.handle(nudge({ engine: 'codex', sessionId: 's-1', ask: true, again: false, extra: 1 }), gone)).toStrictEqual({ nudge: true })
+    answer = { nudge: false }
+    expect(handler.handle(nudge({ engine: 'codex', sessionId: 's-1', ask: false, again: true }), gone)).toStrictEqual({ nudge: false })
     expect(asks).toStrictEqual([
-      { engine: 'codex', sessionId: 's-1', ask: true },
-      { engine: 'codex', sessionId: 's-1', ask: false },
+      { engine: 'codex', sessionId: 's-1', ask: true, again: false },
+      { engine: 'codex', sessionId: 's-1', ask: false, again: true },
+    ])
+  })
+
+  // A hook older than the reminder sends no `again`: its stop is read as a first look, as every stop of it was.
+  it('nudge takes again, reads it as false when absent, refuses a non-boolean, and answers cards when given', () => {
+    const asks: NudgeAsk[] = []
+    const cards = [{ id: 'a1b2c3d4', head: 'Waiting · Approve the deploy?' }, { id: '0f0f0f0f', head: 'Run the iOS smoke test' }]
+    let answer: NudgeAnswer = { nudge: false, cards }
+    const handler = nudgeHandler((ask) => { asks.push(ask); return answer })
+    expect(handler.handle(nudge({ engine: 'claude', sessionId: 's-1', ask: false }), gone)).toStrictEqual({ nudge: false, cards })
+    answer = { nudge: true, cards }
+    expect(handler.handle(nudge({ engine: 'claude', sessionId: 's-1', ask: true, again: false }), gone)).toStrictEqual({ nudge: true, cards })
+    expect(handler.handle(nudge({ engine: 'claude', sessionId: 's-1', ask: false, again: 'yes' }), gone)).toBe(REFUSED)
+    expect(asks).toStrictEqual([
+      { engine: 'claude', sessionId: 's-1', ask: false, again: false },
+      { engine: 'claude', sessionId: 's-1', ask: true, again: false },
     ])
   })
 
   it('the nudge handler is its two limits and handle; the longest nudge fits', () => {
-    const handler = nudgeHandler(() => false)
+    const handler = nudgeHandler(() => ({ nudge: false }))
     expect(Object.keys(handler).sort()).toEqual(['handle', 'maxBytes', 'perSecond'])
     expect(handler).toMatchObject({ maxBytes: NUDGE_MAX_BYTES, perSecond: NUDGE_PER_SECOND })
     expect([NUDGE_MAX_BYTES, NUDGE_PER_SECOND]).toEqual([256, 1])
-    const longest = nudge({ engine: 'claude', sessionId: 'a'.repeat(128), ask: false })
+    const longest = nudge({ engine: 'claude', sessionId: 'a'.repeat(128), ask: false, again: false })
     expect(handler.handle(longest, gone)).toStrictEqual({ nudge: false })
     expect(Buffer.byteLength(JSON.stringify(longest))).toBeLessThanOrEqual(NUDGE_MAX_BYTES)
   })
 
   describe.skipIf(process.platform === 'win32')('on a real listener', () => {
-    it('askDevices with a nudge gets the answer', async () => {
+    it('askDevices with a nudge gets the answer, its cards too', async () => {
       const dir = shortDir()
-      await open({ nudge: nudgeHandler(() => true) }, { path: devicesListenerPath(dir)! })
-      expect(await askDevices(dir, { type: 'nudge', engine: 'claude', sessionId: 's-1', ask: true })).toStrictEqual({ nudge: true })
+      const cards = [{ id: 'a1b2c3d4', head: 'Run the iOS smoke test' }]
+      await open({ nudge: nudgeHandler(({ again }) => again ? { nudge: false } : { nudge: true, cards }) }, { path: devicesListenerPath(dir)! })
+      expect(await askDevices(dir, { type: 'nudge', engine: 'claude', sessionId: 's-1', ask: true, again: false })).toStrictEqual({ nudge: true, cards })
+      expect(await askDevices(dir, { type: 'nudge', engine: 'claude', sessionId: 's-1', ask: false, again: true })).toStrictEqual({ nudge: false })
     })
   })
 })
