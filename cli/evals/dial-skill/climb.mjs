@@ -190,7 +190,7 @@ async function run(args) {
       clock: realClock,
       runPass: (pass) => runner(passArgs(pass, codex)),
       propose: (input) => propose(input, engine, { claudeBin: AGENT_CONFIG.claudeBin, env: sessionEnv() }),
-      auditStands: () => auditStands(evalDir),
+      auditStands: () => auditStands(evalDir, engine),
       ledgerFile: files.ledger,
       log: (line) => console.log(line),
     });
