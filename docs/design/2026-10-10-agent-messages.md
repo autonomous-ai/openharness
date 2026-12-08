@@ -4,7 +4,7 @@ October 10, 2026.
 
 Harnesses in the same tab can message each other with one command, `harness send`. Harness delivers each
 message safely, says who sent it, and shows the traffic. Nothing else is built in: no roles, no inbox, no
-question ledger, no keys. Agents choose their own conventions on top.
+question ledger. The one addition is a tab leader's keys (below). Agents choose their own conventions on top.
 
 ## Why
 
@@ -302,6 +302,46 @@ leaves its tab for a moment, loses nothing.
 Per sender: 30 messages in 10 minutes, then `RATE_LIMITED` and an alert to the person. Per message: 16,000
 characters, eight recipients. Per daemon: the last 2,000 messages of history per tab and 500 deliveries
 waiting. Every limit refuses explicitly; nothing is silently dropped.
+
+### Keys from the leader
+
+December 8, 2026 ([design](../plans/2026-12-08-leader-sends-keys-design.md), #4886). The tab's leader unsticks a
+teammate with the keys the person would press: a held message's Enter, a popup's Esc, a dialog's option, a turn's
+Ctrl-C.
+
+```
+harness keys <teammate> <key> [<key>...]
+```
+
+- **Keys.** `Enter`, `Esc`, `Up`, `Down`, `Left`, `Right`, `Tab`, `0`-`9`, `C-c`, read in any case (`enter`, `ESC`).
+  At most 16 in one command and one digit (a digit picks an option; two would type a code), pressed in order. No key
+  types a letter, a word or a paste: `harness send` carries words. Anything else is refused before any key is pressed,
+  and a command is checked whole before its first key. It prints `sent`, or the refusal in one line.
+- **No question.** It runs without a permission question, as `harness send` does.
+- **Who may.** Only the tab's leader, to a member of the same tab. The computer that holds the teammate's pane
+  checks it, from its own directory: the sender's pane is the tab's leader, and the named teammate is still the same
+  harness there (the same agent id running the same engine), else `<teammate> changed, ask again`. Any dialog may be
+  answered, a permission dialog included: the code limits the keys, never the dialog, and reads no screen first. When
+  the leader should answer one is guidance (docs/joining.md). "Only the leader" guards against mistakes, not a
+  hostile agent: every agent on the computer runs as the person.
+- **Which computers.** This one and the person's own other computers, by `harness send`'s path (the paired E2EE
+  relay). A computer shared with this one (a guest) and a tab another account owns are refused. In the person's own
+  tab shared with another account, keys pass only between the person's own harnesses: another account's harness is
+  never a teammate for keys (`FOREIGN_TAB`), and a leader of another account never counts as the leader
+  (`NOT_LEADER`). An older teammate computer answers `<teammate>'s Harness is too old for keys`.
+- **The core's door.** The receiving computer's Agent Messages presses the keys through `agent_keys`, a door the core
+  offers every owner client of its local API (core/input.ts): up to 16 `LEGACY_KEYS` keys in one pane, one request at
+  a time per pane, under the pane's write lock and the control lease, so a command never interleaves with the person's
+  typing. It is an exception to the core audit's rule 5, for input (docs/design/2026-11-12-core-audit.md section 5).
+  A command that arrives twice is pressed once.
+- **What the person sees.** Each command is an entry of its own kind in the tab's history (within its 2,000):
+  time, from → to, `keys: Enter` or `keys: 2 Enter`, and `sent` or the refusal's word, in Show Agent Messages. The
+  teammate's pane header shows `⌨ <leader>` for about 5 seconds, from the same `messages_changed` frame as
+  `← <sender>`.
+- **Limits.** 60 keys a minute per sender, then `60 keys a minute: try again in <n> s`.
+- **Logs and measures.** A log line per command with the tab, the count of keys and their kinds, and the result; no
+  content, no ids of people. The sending computer counts each command once, through Agent Messages' core link
+  (`count`): `agent_keys_sent` and `agent_keys_refused_<reason>`; the receiving computer counts nothing.
 
 ## What goes
 
