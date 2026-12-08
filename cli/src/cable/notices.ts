@@ -60,8 +60,9 @@ export interface NoticesDeps {
   moved(agentId: string, card: { id: string; kind: NoticeKind }): void
 }
 
-/** The cards pending at once, every agent's. One more is refused (`limited`): no card is dropped to make room, as an
- *  open need dropped with no word is the design's anti-goal (docs/plans/2026-12-08-dial-needs-list-design.md). */
+/** The cards pending at once, every agent's. One more takes the place of the oldest card that waits for its agent, on no
+ *  dial, else is refused (`limited`): no card on the dial is dropped to make room, as an open need dropped with no word is
+ *  the design's anti-goal (docs/plans/2026-12-08-dial-needs-list-design.md). */
 export const NOTICES_PENDING_MAX = 40
 /** The waiting and plain cards an agent may hold open at once, none hiding another: one card for each need, a helping
  *  one too. One more is refused (`limited`), so the agent closes one first; none is dropped. */
@@ -111,9 +112,9 @@ export function listedAgent(agentId: string, agent: KeyedAgent): ListedAgent {
   return { agentId, session: sessionKey(agent), panes: agent.paneKeys ?? [] }
 }
 
-/** Why a card went. */
+/** Why a card went. `crowded`: it waited for its agent, and a new card took its place at the forty (notify). */
 export type NoticeEnd = 'done' | 'prompted' | 'said' | 'turned' | 'replied' | 'clarified' | 'replaced' | 'tapped'
-  | 'gone' | 'cleared' | 'expired'
+  | 'gone' | 'cleared' | 'expired' | 'crowded'
 
 /** A notice's answer and, when shown, its card: `id` the agent closes it by. A card shown rings as it comes unless the
  *  limits made it `quiet`, so its answer is no ring answered (dialUsage.ts). `same`: an open card of the caller had the
@@ -126,7 +127,7 @@ export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind
 export type NoticeReason = 'done' | 'typed' | 'voice' | 'clarify' | 'turn' | 'gone' | 'expired' | 'dropped'
 export const NOTICE_REASON: Readonly<Record<NoticeEnd, NoticeReason>> = {
   done: 'done', prompted: 'typed', said: 'voice', replied: 'voice', clarified: 'clarify', turned: 'turn',
-  gone: 'gone', tapped: 'gone', cleared: 'gone', expired: 'expired', replaced: 'dropped',
+  gone: 'gone', tapped: 'gone', cleared: 'gone', expired: 'expired', replaced: 'dropped', crowded: 'dropped',
 }
 
 const noCloses = (): Record<NoticeReason, number> =>
@@ -293,9 +294,12 @@ export class Notices {
       }
       return { result: 'shown', card: { id: cardId(same.id), kind: same.kind }, same: true }
     }
-    // Refused at a limit, with nothing dropped: an open need dropped with no word is the design's anti-goal, and
+    // Refused at its agent's ten, with nothing dropped: an open need dropped with no word is the design's anti-goal, and
     // `limited` tells the agent to close one first.
     if (this.atLimit(kind, mine)) return answer('limited')
+    // At the forty, it takes the place of a card no dial shows, else it is refused as at the ten.
+    const crowded = this.room(kind, mine)
+    if (!crowded) return answer('limited')
     // The limits gate the sound alone: a card past them is shown quiet, so a burst of cards sounds once and no need is
     // lost to it. By the whole text: two long notices whose lines are the same 120 letters are two notices.
     const sounds = this.limits.take(caller.agentId, ask.full ?? ask.text)
@@ -309,6 +313,11 @@ export class Notices {
     }
     this.renew(card)
     this.change(() => {
+      for (const out of crowded) {
+        // Apart from the close's own `dropped`, which a proceeding card replaced is too: this says the forty were full.
+        this.deps.log('[device] notices · full · dropped a card waiting for its agent')
+        this.remove(out, 'crowded')
+      }
       this.adopt(mine, caller.agentId)
       this.cards.set(cardId(card.id), card)
       this.deps.changed()
@@ -402,7 +411,7 @@ export class Notices {
   /** Its agent left, by an exit or a crash, which answers none of its asks (Ken, 2026-12-07): its proceeding card goes,
    *  and its waiting and plain cards, needs still open, leave the dial and wait for it as a restored card does (look), so
    *  that the same session back, resumed or reopened, finds them, held, as they rang as they came. One it never finds goes
-   *  at its 24 hours. Nothing for an agent with none. */
+   *  at its 24 hours, or before, for a new card at the forty (notify). Nothing for an agent with none. */
   ended(agentId: string): void {
     const mine = this.of(agentId)
     if (mine.length === 0) return
@@ -584,12 +593,21 @@ export class Notices {
     for (const card of proceeding) if (card !== kept) this.remove(card, 'replaced')
   }
 
-  /** Whether a card of that kind would pass a limit: its agent's waiting and plain cards ([mine], as notify finds them,
-   *  those found by its keys too) at NOTICE_OPEN_MAX, or every agent's cards at NOTICES_PENDING_MAX. A proceeding card
-   *  that replaces its agent's own is no new card. */
+  /** Whether a card of that kind would pass its agent's limit: its waiting and plain cards ([mine], as notify finds them,
+   *  those found by its keys too) at NOTICE_OPEN_MAX. */
   private atLimit(kind: NoticeKind, mine: readonly Pending[]): boolean {
-    if (kind === 'proceeding') return !mine.some((card) => card.kind === 'proceeding') && this.cards.size >= NOTICES_PENDING_MAX
-    return mine.filter((card) => card.kind !== 'proceeding').length >= NOTICE_OPEN_MAX || this.cards.size >= NOTICES_PENDING_MAX
+    return kind !== 'proceeding' && mine.filter((card) => card.kind !== 'proceeding').length >= NOTICE_OPEN_MAX
+  }
+
+  /** The card a new card of that kind takes the place of: none below NOTICES_PENDING_MAX, or for a proceeding card that
+   *  replaces its agent's own, which is no new card. At it, the oldest card that waits for its agent: a card of an agent
+   *  that left lives 24 hours, so such cards could fill the forty and refuse every live agent's card for a day, while the
+   *  person sees none of them to clear (the design's final review, 2026-12-08). Never the caller's own ([mine]), which
+   *  its notify finds, nor a card on the dial. Undefined when none can go: the card is refused. */
+  private room(kind: NoticeKind, mine: readonly Pending[]): Pending[] | undefined {
+    if (this.cards.size < NOTICES_PENDING_MAX || (kind === 'proceeding' && mine.some((card) => card.kind === 'proceeding'))) return []
+    const hidden = [...this.cards.values()].find((card) => card.unfound && !mine.includes(card))
+    return hidden && [hidden]
   }
 
   /** Those cards go, and what their agents show is settled; nothing at all for none, as a close by an id no card has

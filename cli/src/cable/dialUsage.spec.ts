@@ -1809,6 +1809,8 @@ describe('a waiting card: what it became', () => {
     tapped: ['maybe', 'maybe'],
     expired: ['maybe', 'none'],
     cleared: ['maybe', 'none'],
+    // Its agent left, and a new card took its place at the desk's forty: nobody answered it, as at its 24 hours.
+    crowded: ['maybe', 'none'],
     // Its own Voice, that reached.
     replied: ['answered_under_30s', 'answered_under_30s'],
     // No waiting card has these: its agent's leaving keeps it, and the dial's words mark it prompted (2026-12-07).
@@ -1829,6 +1831,7 @@ describe('a waiting card: what it became', () => {
     gone: ['unknown', 'unknown'],
     expired: ['unknown', 'unknown'],
     cleared: ['unknown', 'unknown'],
+    crowded: ['unknown', 'unknown'],
     replied: ['answered_under_30s', 'answered_under_30s'],
     said: ['unknown', 'unknown'],
     prompted: ['unknown', 'unknown'],
