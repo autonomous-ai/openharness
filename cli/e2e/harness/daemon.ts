@@ -27,6 +27,7 @@ import { artifactLog, artifactsEnabled } from './artifacts.js'
 import { daemonEnvironment } from '../../src/testing/daemonEnvironment.js'
 import { writeExecutable } from '../../src/testing/executableFixture.js'
 import { GH_FORBIDDEN_STUB } from '../../src/testing/ghStub.js'
+import { NOTIFY_MODE_FILE } from '../../src/cable/notifyMode.js'
 import { hooks as claudeHooks } from '../../src/engines/claude/hookContract.js'
 import { hooks as codexHooks } from '../../src/engines/codex/hookContract.js'
 import { readAdoptedHomes } from '../../src/engines/kit/homeAdoption.js'
@@ -405,6 +406,9 @@ export class IsolatedDaemon {
     // isolatedTmux made. Those two stay 0775 under that umask, and rightly: the daemon checks neither, as a person's home
     // and temporary folder are seldom 0700, and both are inside the root, which mkdtemp made 0700.
     for (const dir of Object.values(dirs)) await mkdir(dir, { recursive: true, mode: 0o700 })
+    // Notifications on All in a data folder this makes: the tests were written for it, and Needs you, the default since
+    // #4906, is set by the tests that want it. A test's own data folder is left as it is.
+    if (options.dataDir === undefined) await writeFile(join(dirs.data, NOTIFY_MODE_FILE), '{"mode":"full"}\n')
     // A tile's login zsh gets back the PATH it was handed. macOS's /etc/zprofile runs path_helper, which puts
     // /etc/paths (/usr/local/bin first) and /etc/paths.d ahead of it, so `claude` or `codex` typed into a tile was the
     // developer's real engine, under their login (audit of 2026-11-15; seven cases of enginehomes.e2e.ts on a

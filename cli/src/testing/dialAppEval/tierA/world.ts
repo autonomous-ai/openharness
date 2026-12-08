@@ -21,6 +21,7 @@ import type { HerdrClient } from '../../../cable/hosts/herdrClient.js'
 import { createLinuxRaise, type LinuxRaise } from '../../../cable/hosts/linuxRaise.js'
 import type { OpencodeClient } from '../../../cable/hosts/opencodeClient.js'
 import type { OrcaChild, OrcaReadDeps } from '../../../cable/hosts/orca.js'
+import { NOTIFY_MODE_FILE } from '../../../cable/notifyMode.js'
 import { env } from '../../../config/env.js'
 import { emptyPorts, type AgentView, type CoreApi, type CorePorts } from '../../../core/api.js'
 import { createOrcaHomesCache, readOrcaHomes } from '../../../devices/orcaHomes.js'
@@ -280,6 +281,8 @@ export class World implements TierAWorld {
     try {
       const dataDir = join(root, 'data')
       mkdirSync(dataDir)
+      // Notifications on All, as tier A was measured and its baseline kept, though Needs you is the default since #4906.
+      writeFileSync(join(dataDir, NOTIFY_MODE_FILE), '{"mode":"full"}\n')
       // The scenario's Harness agents, in its order, the first the oldest: the core's registry, which lists every one. A
       // ghost is never started, so never listed.
       const harness = scenario.sessions.filter((s) => s.harness && !s.ghost)

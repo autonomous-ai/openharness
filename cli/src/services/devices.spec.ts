@@ -752,6 +752,8 @@ let dataDir: string
 let logs: string[]
 beforeEach(() => {
   dataDir = mkdtempSync(join(tmpdir(), 'devices-'))
+  // Needs you is the default (#4906); these tests were written for All, and the Needs you ones set 'you' themselves.
+  writeFileSync(join(dataDir, 'dial-notify.json'), '{"mode":"full"}\n')
   logs = []
   orcaRuns.length = 0
   codexRuns.length = 0
@@ -9456,6 +9458,18 @@ describe('the Notifications setting (docs/plans/2026-11-16-dial-agent-notify-des
     expect(await requests.harness_devices_list({}, { local: true, owner: true })).not.toHaveProperty('status.notify')
   })
 
+  // A fresh install (#4906): no file is Needs you, said on the first status and followed by a turn's end, and the default
+  // is not written, so it stays a default.
+  it('with no saved mode, the first status says Needs you and an ordinary finished turn draws its tile alone', async () => {
+    rmSync(join(dataDir, 'dial-notify.json'))
+    const { core, port } = await listening({ decideTier: null })
+    seen.dial.onDialStatus({ attached: true, id: 'usb-1' })
+    expect(statuses(core)).toEqual([{ type: 'dial_status', payload: { attached: true, id: 'usb-1', notify: 'you' } }])
+    summary(port, 'a1', { recap: 'The requested build is ready.' })
+    await eventually(() => expect(calls('summary')).toEqual([['a1', 'The requested build is ready.', 'done', 'silent', undefined, false]]))
+    expect(existsSync(join(dataDir, 'dial-notify.json'))).toBe(false)
+  })
+
   it('the listener\'s notify stores the mode, says the status again and answers it', async () => {
     const { core, listener } = await listening()
     seen.dial.onDialStatus({ attached: true, id: 'usb-1' })
@@ -9503,15 +9517,17 @@ describe('the Notifications setting (docs/plans/2026-11-16-dial-agent-notify-des
   })
 
   it('a mode that cannot be saved answers WRITE_FAILED and changes nothing', async () => {
+    // A folder where the file goes reads as the default, Needs you, so the change that fails is to All.
+    rmSync(join(dataDir, 'dial-notify.json'))
     mkdirSync(join(dataDir, 'dial-notify.json'))
     const listener = fakeListener()
     const { core, port } = start({ decideTier: null, listen: listener.listen })
-    expect(listener.notify('you')).toEqual({ error: 'WRITE_FAILED' })
+    expect(listener.notify('full')).toEqual({ error: 'WRITE_FAILED' })
     expect(logs).toContain('[device] notifications · not saved · EISDIR')
     expect(statuses(core)).toEqual([])
     expect(calls('replaceNotifications')).toEqual([])
     summary(port, 'a1', { recap: 'The requested build is ready.' })
-    await eventually(() => expect(calls('summary')).toEqual([['a1', 'The requested build is ready.', 'done', 'alert', undefined, false]]))
+    await eventually(() => expect(calls('summary')).toEqual([['a1', 'The requested build is ready.', 'done', 'silent', undefined, false]]))
   })
 
   it('Needs you: a finished turn decided here draws its tile alone', async () => {
@@ -9709,7 +9725,7 @@ describe('the Notifications setting (docs/plans/2026-11-16-dial-agent-notify-des
     const listener = fakeListener()
     start({ listen: listener.listen, faults: ['dial'] })
     expect(listener.notify('you')).toEqual({ error: 'FAILED' })
-    expect(existsSync(join(dataDir, 'dial-notify.json'))).toBe(false)
+    expect(readFileSync(join(dataDir, 'dial-notify.json'), 'utf8')).toBe('{"mode":"full"}\n')
   })
 })
 
