@@ -5,7 +5,6 @@ import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DIAL_SKILLS, DIAL_SKILL_DESCRIPTION, skillsFolderOf, writeSkill } from '../../../src/devices/dialSkill.js'
-import type { DialEngine } from '../../../src/devices/dialSkillFiles.js'
 import { composeNotice, NOTICE_LINE_MAX_BYTES, NOTICE_MAX_CHARS, NOTICE_SUGGEST_MAX, parseNotice } from '../../../src/lib/dialNotice.js'
 import { deniedReads, signIns, spawnGroup, type DeniedRead } from './agents.js'
 import { fakedNames, realFiles } from './codexConfig.js'
@@ -365,7 +364,7 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
 
 /** Writes the dial skill into `home` with Harness's own writer, so the eval stages its folder and permissions as Harness
  *  installs them, then `dial`'s text over Harness's when one is given. Gives the text staged. */
-export function writeDial(home: string, engine: DialEngine, dial: DialText | undefined): DialText {
+export function writeDial(home: string, engine: keyof typeof DIAL_SKILLS, dial: DialText | undefined): DialText {
   const folder = skillsFolderOf(home, true)
   const result = folder ? writeSkill(folder, engine) : 'no skills folder'
   if (result !== 'written') throw new Error(`dial skill not staged: ${result}`)
