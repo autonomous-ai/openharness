@@ -3339,6 +3339,19 @@ describe('a delivery never typed into a person\'s draft', () => {
     expect(t.order).toEqual(['write from the app'])
     t.controller.forget('s1')
   })
+
+  // The clear of the echo once its turn starts read the row as holding the prompt anywhere in it, so words the person had
+  // typed onto the echo, or a draft of theirs with the prompt inside, went with it.
+  it.each([['words added to the echo', 'hello, and one more thing'], ['a draft with the prompt inside', 'say hello again']])(
+    'Cursor: a turn\'s start presses no Ctrl+U over %s', async (_what, draft) => {
+      vi.useFakeTimers()
+      const t = setup('cursor')
+      t.run.screen = `⠰ Working\n\n→ ${draft}\nAuto`
+      t.controller.onTurnStarted('s1', 'hello')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(t.order).toEqual([])
+      t.controller.forget('s1')
+    })
 })
 
 describe('optional lamp delivery preserves legacy behavior', () => {
