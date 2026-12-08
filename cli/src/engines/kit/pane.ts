@@ -310,22 +310,27 @@ export function paneModal(engine: AgentEngine, capture: string, readTakeover: Ta
   return DIALOG_UI.test(currentUi.replace(/Starting MCP servers?/gi, '')) ? 'menu' : null
 }
 
-/**
- * The line Claude Code's dialogs are read from: its prompt box's bottom rule, with only the footer and what it draws under
- * the box below it (#4815's ruled dialog under a capped box). Read from the `❯` row down, a draft's own rows said "Do you
- * want to proceed?" and held every message to that agent as a permission prompt; on Windows, where the box's marker is
- * `>`, no prompt row was found and a question anywhere in the conversation held them (#4820). The box is the latest `❯`
- * at the edge under a rule, the `>` box on Windows, or the capped top rule over a tall draft, which shows no `❯` row.
- * With no box, a dialog is drawn in its place: read from [prompt], the person's last message, or the capped rule, as
- * before. Only rows that hold a `❯` are cleaned: cleaning each made a reading slower (claudeCappedRule).
- */
+/** The line Claude Code's dialogs are read from: its prompt box's bottom rule. With no box, a dialog is drawn in its place:
+ *  read from [prompt], the person's last message, or the capped rule. */
 function claudeDialogStart(rawLines: string[], prompt: number): number {
-  const capped = claudeCappedRule(rawLines)
+  const bottom = claudeBoxBottom(rawLines)
+  return bottom >= 0 ? bottom : Math.max(prompt, claudeCappedRule(rawLines))
+}
+
+/**
+ * The line of Claude Code's prompt box's bottom rule, or -1 with no box on screen: its dialogs are read below it, where
+ * only the footer and what it draws under the box are (#4815's ruled dialog under a capped box). Read from the `❯` row
+ * down, a draft's own rows said "Do you want to proceed?" and held every message to that agent as a permission prompt;
+ * on Windows, where the box's marker is `>`, no prompt row was found and a question anywhere in the conversation held
+ * them (#4820). The box is the latest `❯` at the edge under a rule, the `>` box on Windows, or the capped top rule over a
+ * tall draft, which shows no `❯` row. Only rows that hold a `❯` are cleaned: cleaning each made a reading slower
+ * (claudeCappedRule).
+ */
+export function claudeBoxBottom(rawLines: string[]): number {
   const boxed = rawLines.findLastIndex((line, index) => index > 0 && line.includes('❯')
     && /^❯(?:\s|$)/.test(stripAnsi(line)) && COMPOSER_RULE.test(stripAnsi(rawLines[index - 1])))
-  const top = Math.max(boxed, claudeWindowsComposer(rawLines), capped)
-  const bottom = top < 0 ? -1 : rawLines.findIndex((line, index) => index > top && COMPOSER_RULE.test(stripAnsi(line)))
-  return bottom >= 0 ? bottom : Math.max(prompt, capped)
+  const top = Math.max(boxed, claudeWindowsComposer(rawLines), claudeCappedRule(rawLines))
+  return top < 0 ? -1 : rawLines.findIndex((line, index) => index > top && COMPOSER_RULE.test(stripAnsi(line)))
 }
 
 const DIALOG_UI = /Select Model(?: and Effort)?|Select Reasoning Level|Advanced Reasoning|(?<!between )Available models|Models matching|Edit Parameters|Type to filter.*Tab to edit|Esc to go back|Press enter to confirm|Do you want to proceed|Allow this action|permission required|Starting MCP servers?/i
