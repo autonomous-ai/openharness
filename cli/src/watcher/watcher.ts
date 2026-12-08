@@ -11,6 +11,7 @@ import { openTranscript, TranscriptRefused, transcriptStat } from '../engines/ki
 import type { AgentEngine } from '../engines/types.js'
 import { errorKind } from '../lib/log.js'
 import { guardTranscripts, pathToWatch } from '../lib/pathToWatch.js'
+import { transcriptWaits } from '../lib/transcriptWaits.js'
 
 export interface WatchedSession {
   sessionId: string
@@ -145,7 +146,9 @@ export class Watcher extends EventEmitter {
       .on('change', (filePath: string) => { this.noteChange(tailed(filePath)); this.schedule(tailed(filePath)) })
       .on('unlink', (filePath: string) => {
         const state = this.files.get(tailed(filePath))
-        if (state) state.pending = true // keep registration; a rotate/recreate may follow
+        if (!state) return
+        state.pending = true // keep registration; a rotate/recreate may follow
+        this.waitFor(state)
       })
       .on('error', (err: unknown) => console.error('[watcher] error:', errorKind(err)))
     if (this.watched.size) this.watcher.add([...this.watched.keys()])
@@ -163,7 +166,8 @@ export class Watcher extends EventEmitter {
     let cursorLines: string[] = []
     let size = 0
     let refused = false
-    try { size = (await transcriptStat(session.transcriptPath)).size } catch (err) { refused = err instanceof TranscriptRefused }
+    let present = false
+    try { size = (await transcriptStat(session.transcriptPath)).size; present = true } catch (err) { refused = err instanceof TranscriptRefused }
     if (!opts.fromStart && !refused) {
       // A file that shrank since is a rewrite; its tail starts at the new end, as without an offset.
       offset = opts.fromOffset !== undefined && opts.fromOffset <= size ? opts.fromOffset : size
@@ -192,7 +196,7 @@ export class Watcher extends EventEmitter {
     // By a short name on Windows, the folder chokidar watches for a transcript not there yet would abort the core at
     // its first change. One that cannot be watched is still read by the reconciliation's pollAll.
     const watchedAs = pathToWatch(session.transcriptPath)
-    this.files.set(session.transcriptPath, {
+    const state: FileState = {
       ...session,
       stamp: opts.stamp,
       deliveryAllowed: opts.deliveryAllowed,
@@ -212,11 +216,14 @@ export class Watcher extends EventEmitter {
       cursorLines,
       watchedAs,
       unwatched: false,
-    })
+    }
+    this.files.set(session.transcriptPath, state)
     this.bySession.set(session.sessionId, session.transcriptPath)
     if (watchedAs !== undefined) {
       this.watched.set(watchedAs, session.transcriptPath)
-      this.watcher?.add(watchedAs)
+      // One not there yet is waited for, not handed to chokidar, which would watch its folder (lib/transcriptWaits.ts).
+      if (present) this.watcher?.add(watchedAs)
+      else this.waitFor(state)
     }
     if (opts.fromStart || offset < size) this.schedule(session.transcriptPath)
   }
@@ -310,15 +317,17 @@ export class Watcher extends EventEmitter {
     // Nothing is left to drain: a drain waiting for a hold here is done.
     state?.settleUnheld?.()
     this.files.delete(filePath)
+    transcriptWaits.cancel(filePath)
     if (state?.watchedAs === undefined) return
     this.watched.delete(state.watchedAs)
     await this.watcher?.unwatch(state.watchedAs)
   }
 
   async stop(): Promise<void> {
-    for (const state of this.files.values()) {
+    for (const [filePath, state] of this.files) {
       if (state.debounce) clearTimeout(state.debounce)
       state.settleUnheld?.()
+      transcriptWaits.cancel(filePath)
     }
     this.files.clear()
     this.bySession.clear()
@@ -501,6 +510,18 @@ export class Watcher extends EventEmitter {
     if (state.watchedAs === undefined) return
     void this.watcher?.unwatch(state.watchedAs)
     this.watcher?.add(state.watchedAs)
+  }
+
+  /** Waits for a tailed transcript not there (yet, or since a delete) to be a file, then watches it as one and reads it.
+   *  Past the waiter's bound it is not waited for: the reconciliation's pollAll still reads it. */
+  private waitFor(state: FileState): void {
+    if (state.watchedAs === undefined) return
+    const filePath = state.transcriptPath
+    transcriptWaits.wait(filePath, () => {
+      if (this.files.get(filePath) !== state) return
+      this.rewatch(state)
+      this.schedule(filePath)
+    })
   }
 
   private flushHistory(state: FileState, lines: LineEvent[]): void {

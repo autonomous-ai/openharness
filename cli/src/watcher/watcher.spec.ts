@@ -2,7 +2,7 @@ import { chmodSync, realpathSync, statSync } from 'fs'
 import { appendFile, mkdir, mkdtemp, open, rm, symlink, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { openTranscript, TranscriptRefused } from '../engines/kit/transcriptOpen.js'
 import { stampOf } from '../engines/worker/liveFiles.js'
 import type { PathToWatchDeps } from '../lib/pathToWatch.js'
@@ -1050,6 +1050,10 @@ describe('Watcher, reading a backlog', () => {
     const watcher = new Watcher()
     const lines: string[] = []
     const watches = () => added.filter((path) => path === transcriptPath).length
+    // Only reads' watches are counted: the wait the delete starts watches it too once it is a file, when its check comes
+    // after these reads on a slow machine. Its own watch is pinned in 'Watcher, waiting for its transcript'.
+    const wait = vi.spyOn(transcriptWaits, 'wait').mockReturnValue(true)
+    onTestFinished(() => wait.mockRestore())
     watcher.on('line', (event: LineEvent) => lines.push(event.text))
     watcher.start()
     await watcher.addSession(session)
