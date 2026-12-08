@@ -322,8 +322,12 @@ export function locateQuestionPane(capture: string): FoundDialog | null {
     if (row.number === '1') { start = i; break }
   }
   const enterSubmits = /enter to submit answer/i.test(lines[footer])
-  if (rows.length && start < 0 && enterSubmits) {
-    return { view: { kind: 'question', partial: true, enterSubmits, question: '', rows, multi: checkbox, typeRow: null }, at: footer }
+  // Row 1 out of the pane: the dialog is open, but its question is gone. Codex's request_user_input keeps its footer while a
+  // short pane cuts its top; Claude Code's fullscreen renderer keeps no history, so a dialog taller than its pane loses its
+  // question and row 1 (2.1.327-2.1.337, #4872). Any other footer counts only at the pane's bottom: an answered dialog whose
+  // top left the history stays in the scrollback over the prompt box that came back, and read as open it held that pane.
+  if (rows.length && start < 0 && (enterSubmits || footerAtBottom(lines, footer))) {
+    return { view: { kind: 'question', partial: true, ...(enterSubmits ? { enterSubmits } : {}), question: '', rows, multi: checkbox, typeRow: null }, at: footer }
   }
   if (start < 0 || rows.length === 0) return null
 
@@ -357,6 +361,15 @@ export function locateQuestionPane(capture: string): FoundDialog | null {
     },
     at: footer,
   }
+}
+
+/** A key hint on a row of its own: the rest of a footer the pane wrapped (`Esc to cancel` under `… ctrl+g to edit in Vim ·`
+ *  at 60 columns, Claude Code 2.1.337). */
+const HINT_ROW_RE = /^\s*(?:(?:esc|enter|tab|shift\+tab)\b|ctrl\+\S)/i
+
+/** Whether nothing but blank rows and the footer's own wrapped hints sits under the footer at `footer`. */
+function footerAtBottom(lines: string[], footer: number): boolean {
+  return lines.slice(footer + 1).every((line) => !line.trim() || HINT_ROW_RE.test(line))
 }
 
 /**
