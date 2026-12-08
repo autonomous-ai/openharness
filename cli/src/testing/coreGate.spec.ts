@@ -59,6 +59,20 @@ describe('braceGlob', () => {
     expect(matchesGlob('src/lib/b.ts', globs[0]!)).toBe(true)
     expect(matchesGlob('src/lib/ab.ts', globs[0]!)).toBe(false)
   })
+
+  // picomatch (vitest's globs) and Node's glob throw on a pattern over 64 KiB. The spec set's one brace was 30 KB
+  // (2026-12-09), and it grows with the core.
+  it('splits paths a glob of at most 64 KiB cannot hold', () => {
+    const paths = Array.from({ length: 3000 }, (_, i) => `lib/some/folder/file${i}.spec.ts`)
+    const globs = braceGlob(paths)
+    expect(globs.length).toBeGreaterThan(1)
+    const held = globs.map((glob) => (glob.startsWith('src/{') ? glob.slice(5, -1).split(',') : [glob.slice(4)]))
+    expect(held.flat()).toEqual(paths)
+    globs.forEach((glob, i) => {
+      expect(glob.length).toBeLessThanOrEqual(64 * 1024)
+      expect(matchesGlob(`src/${held[i]!.at(-1)}`, glob)).toBe(true)
+    })
+  })
 })
 
 describe('coreThresholds', () => {
