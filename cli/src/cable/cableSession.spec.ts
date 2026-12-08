@@ -9453,6 +9453,21 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
       await vi.waitFor(() => expect(openEnded).toHaveBeenCalledTimes(3))
       expect(tapped.mock.calls.at(-1)).toEqual(['g1', '0a1b2c3d'])
     })
+
+    it("a Pro's pick of Orca lists the worktree on screen once Orca settles, as the round's (#4862)", async () => {
+      const { host, port, front, pushed, lists } = await plain([agent('o1', 'orca'), agent('o2', 'orca'), agent('o3', 'orca'), agent('g1', 'ghostty')])
+      host.setScope('orca', { inScope: (id) => id !== 'o2' })
+      const mark = port.sent.length
+      // Not `pick`: Orca's pick reports no bring.
+      port.say({ t: 'app.pick', app: 'orca' })
+      front('orca')
+      await pushed()
+      expect(lists(mark).at(-1)).toEqual({ o1: 'orca', o3: 'orca' })
+      // Another worktree on screen: the next push lists it, no pick needed.
+      host.setScope('orca', { inScope: (id) => id !== 'o1' })
+      await pushed()
+      expect(lists(mark).at(-1)).toEqual({ o2: 'orca', o3: 'orca' })
+    })
   })
 
   describe("over the observed source and the person's tmux", () => {
