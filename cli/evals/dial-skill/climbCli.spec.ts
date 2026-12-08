@@ -219,6 +219,18 @@ describe('climb.mjs run', () => {
   })
 })
 
+describe('climb.mjs init', () => {
+  it('says why it cannot generate the states, in one line, and exits 2', () => {
+    // The temp kit has no holdout5 flow to start the states from.
+    const out = spawnSync(process.execPath, ['--import', 'tsx', join(kit, 'climb.mjs'), 'init'], {
+      cwd: cliDir, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: tmp, TMPDIR: tmpdir() },
+    })
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toMatch(/^climb init: .*flow-holdout5.*\n$/)
+  })
+})
+
 describe('climb.mjs stage', () => {
   function stage(...args: string[]) {
     return spawnSync(process.execPath, ['--import', 'tsx', join(kit, 'climb.mjs'), 'stage', ...args], {
