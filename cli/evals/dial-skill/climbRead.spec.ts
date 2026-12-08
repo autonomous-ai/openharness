@@ -141,6 +141,22 @@ describe('the climb\'s read', () => {
     expect(half.ships).toBe(true)
   })
 
+  it("reads the val gain only over the shipped text's val rows at the best's harness, and says when it has none", () => {
+    const at = (harness_sha: string, score: number) => side(() => score, (rows) => rows.filter((row) => row.tags[0] === 'need').map((row) => ({ ...row, meta: { harness_sha } })))
+    const test = { base: side(() => 2), best: side(() => 3) }
+    const read = (val: { base: Side; best: Side }) => readOf({ test, val, testIds: NEED, valIds: NEED, shapes: SHAPES, best: 'v3' }).text
+
+    // The shipped text's rows of an older harness sit beside a rerun at the best's: only the rerun's are paired.
+    const both = read({ base: { results: [...at('old', -2).results, ...at('new', 2).results], errors: [] }, best: at('new', 4) })
+    expect(both).toContain('Gain over the shipped text: validation 2.00, test 1.00.')
+
+    // Once the best left the shipped text, its val rows may be of a harness approved since, the shipped text's not.
+    const apart = read({ base: at('old', 2), best: at('new', 4) })
+    expect(apart).not.toContain('Warning')
+    expect(apart.split('\n')[0]).toBe('v3 against the shipped text: ships.')
+    expect(apart).toContain("Gain over the shipped text: test 1.00; validation not read: the shipped text has no val rows at v3's harness.")
+  })
+
   it('weights a miss as 2, 4 and 8', () => {
     // Base silent (a miss, no line, no ask); best rang with its line and its ask.
     const silent = (id: string, rep: number) => needRow(id, rep, -2)
