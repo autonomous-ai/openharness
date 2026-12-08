@@ -53,6 +53,12 @@ const UP_FROM_BOTTOM: readonly Point[] = [[true, 360, 690], [true, 360, 640], [t
 const DRAG: readonly Point[] = [[true, 360, 300], [true, 360, 340], [true, 360, 380], [true, 360, 420], [false, 360, 420]]
 /** The middle of the glass: on the agent screen a tap there talks, and on Talk it sends. */
 const MIDDLE: readonly Point[] = [[true, 360, 360], [false, 360, 360]]
+/** The agent screen's header, the top band (y < POD_BAR_H 72, pod_glue.h): a tap there opens the agent's app (#4844).
+ *  The band's middle, on the agent's name (ph_chrome.c `ph_title`, centred on x 360 at y 46) and above the recap's
+ *  bubble, whose drag hit starts at y 40 at the highest (ph_recap.c MARGIN_MIN): the agent screen draws no hit there.
+ *  Only a notice's toast (ph_toast.c, y 24 to 142) covers it while it shows, and then the tap is the toast's. */
+export const HEADER_TAP = [360, 36] as const
+const HEADER: readonly Point[] = [[true, ...HEADER_TAP], [false, ...HEADER_TAP]]
 const tapOn = (hit: ProScreen['hits'][number]): readonly Point[] => {
   const x = hit.x + Math.floor(hit.w / 2), y = hit.y + Math.floor(hit.h / 2)
   return [[true, x, y], [false, x, y]]
@@ -197,13 +203,14 @@ export class ProSimDial implements TierADial {
   }
 
   /**
-   * The Pro has no gesture that opens the shown agent's app: a tap on its agent screen talks (pod_glue.c `talk_target`),
-   * the room draws no hit that sends `agent.open` as a tap, and since #4786 a swipe onto another app's agent is a rest,
-   * its pane shown and its app not raised (cableSession.ts). So a tap is the swipe that lands on the agent, and its open
-   * checks are a gap (checks.ts `deviceGap`); on the agent already shown it sends nothing.
+   * The swipe that lands on the agent, then a tap on its screen's header, which sends `agent.open` with no reason, as the
+   * round's tap does (#4844): a tap below the header talks (pod_glue.c `talk_target`), and since #4786 the swipe's own
+   * open is a rest, its pane shown and its app not raised (cableSession.ts). On the agent already shown, the header tap
+   * alone.
    */
   async tap(agentId: string): Promise<void> {
     await this.reach(agentId, 'tap')
+    await this.contact(HEADER, 'tap')
   }
 
   async stroke(): Promise<void> {

@@ -1108,12 +1108,6 @@ const PRO_SCREEN_CHECKS: ReadonlySet<Check['kind']> = new Set(['screen', 'text',
 /** Why the device cannot be graded on the check, a gap of that check alone; undefined when it can. */
 export function deviceGap(check: Check, device: Device, scenario: Scenario): string | undefined {
   if (device === 'pro' && check.kind === 'face') return 'the Pro has no carousel face'
-  // A tap on the Pro's agent screen talks, and a swipe onto another app's agent is a rest that raises no app (#4786):
-  // nothing on the Pro opens the agent's app as the round's tap does, until Diego picks a gesture (PM 2026-12-07).
-  if (device === 'pro' && check.kind === 'open' && check.after !== undefined
-    && scenario.steps.find((s) => s.label === check.after)?.kind === 'tap') {
-    return 'the Pro has no open gesture yet'
-  }
   if (device === 'round' && PRO_SCREEN_CHECKS.has(check.kind)) return 'the round dial has no Pro screen'
   // The round's frames carry no seq and it never asks for a resync (#4798 is the Pro's): a summary lost on its link stays
   // lost until the daemon next pushes one, so its recap after a loss is recorded, not graded wrong. Only a lost summary:
