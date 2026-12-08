@@ -158,7 +158,7 @@ void main() {
       final teammateHeader = find.byKey(const ValueKey('a1'));
       final label = find.descendant(
         of: teammateHeader,
-        matching: find.text('⌨ Agent 0'),
+        matching: find.text('⌨\u{FE0E} Agent 0'),
       );
       expect(label, findsOneWidget);
       final title = find.descendant(
@@ -170,6 +170,17 @@ void main() {
         greaterThan(tester.getRect(title).right),
         reason: 'after the title and its activity mark',
       );
+
+      // A screen reader hears the mark and its tooltip.
+      final semantics = tester.ensureSemantics();
+      expect(
+        tester.getSemantics(label),
+        isSemantics(
+          label: '⌨\u{FE0E} Agent 0',
+          tooltip: 'Keys from Agent 0: 2 Enter',
+        ),
+      );
+      semantics.dispose();
 
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       addTearDown(mouse.removePointer);
@@ -197,7 +208,7 @@ void main() {
       // Untouched, the next one is gone after five seconds.
       await app.handleEventForTest('m', keys('m0000102'));
       await tester.pump();
-      expect(find.text('⌨ Agent 0'), findsOneWidget);
+      expect(find.text('⌨\u{FE0E} Agent 0'), findsOneWidget);
       await tester.pump(const Duration(seconds: 4));
       expect(mark, findsOneWidget);
       await tester.pump(const Duration(seconds: 1, milliseconds: 100));
