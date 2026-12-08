@@ -539,7 +539,7 @@ describe('a tap on Linux on an app\'s row with no process', () => {
       expect(r.opener.can('a1', chat)).toBe(true)
       expect(await r.opener.open('a1', chat)).toBe(true)
       expect(activated).toEqual([run('/fake/bin/orca-ide', 'worktree', 'activate', '--worktree', `id:${WORKTREE}`, '--json')])
-      expect(r.targets).toEqual([{ pids: [], classes: ['Orca', 'orca'] }])
+      expect(r.targets).toEqual([{ pids: [], classes: ['orca'] }])
       expect([...r.logs, ...logs]).toEqual([])
     })
   })
