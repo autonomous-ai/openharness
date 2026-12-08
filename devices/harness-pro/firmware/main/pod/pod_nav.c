@@ -361,6 +361,7 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
     case POD_A_NEED_CLARIFY:
     case POD_A_NEED_OPEN:
     case POD_A_RECAP_TEXT:
+    case POD_A_NEED_BAND:
         break;
     }
     return out_none();

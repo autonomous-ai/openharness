@@ -69,7 +69,7 @@ void ph_talk_scene(pod_out_frame_t *f, const char *engine, const char *name, boo
     ht_scene_t *s = f->scene;
     s->background = C(PH_ROOM_BG);
     if (!name || !*name) return;
-    ph_title(s, name);
+    ph_title(s, name, PH_NAME_CY);   // Talk shows no band: the name stays at the top
     if (!pod_pet_for(engine)) {   // no pet: the effect alone
         if (sending) fx_send(s, now_ms); else fx_listen(s, now_ms);
         if (!sending) pod_hit_add(f, 0, 0, POD_W, POD_W, POD_A_TALK, 0);
