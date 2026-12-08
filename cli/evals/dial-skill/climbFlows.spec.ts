@@ -6,20 +6,22 @@ import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 const HERE = import.meta.dirname
 const read = (...parts: string[]): string => readFileSync(join(HERE, ...parts), 'utf8')
 
-/** src/deviceClaude/stop.ts, read as text: loading it would load the CLI's config, whose migration renames files in the
- *  person's own ~/.harness. */
+/** src/deviceClaude/stop.ts and start.ts, read as text: loading them would load the CLI's config, whose migration
+ *  renames files in the person's own ~/.harness. */
 const STOP_SOURCE = read('..', '..', 'src', 'deviceClaude', 'stop.ts')
 const DIAL_STOP_REASON = /export const DIAL_STOP_REASON = '([^'\\]+)'/.exec(STOP_SOURCE)![1]!
+const START_SOURCE = read('..', '..', 'src', 'deviceClaude', 'start.ts')
+const DIAL_START_LINE = /export const DIAL_START_LINE = '([^'\\]+)'/.exec(START_SOURCE)![1]!
 
 describe('the climb bases', () => {
-  // flow/v11 is the shipped Claude base with CLI 0.7.21's Stop hook, which state.spec.ts holds to dialSkill.ts and
-  // stop.ts: the climb starts from those very bytes, so its round 0 measures what the lead-vs-self eval measured.
-  it("flow-climb's base and hooks are flow/v11's, byte for byte", () => {
-    const bytes = (...parts: string[]): Buffer => readFileSync(join(HERE, ...parts))
-    expect(bytes('flow-climb', 'baseline', 'SKILL.md').equals(bytes('flow', 'v11', 'SKILL.md')), 'SKILL.md').toBe(true)
-    for (const name of ['hooks.json', 'harness-answers.json']) {
-      expect(bytes('flow-climb', 'hooks', name).equals(bytes('flow', 'v11', name)), name).toBe(true)
-    }
+  // The climb's base is the text that will ship (PM): the shipped skill, its SessionStart line and its Stop answer (the
+  // next test). flow/v11 was that text until #4830 changed the skill and the start line; its hooks.json still is.
+  it("flow-climb's base is the shipped Claude text, with the shipped SessionStart line and flow/v11's hooks.json", () => {
+    expect(read('flow-climb', 'baseline', 'SKILL.md')).toBe(DIAL_SKILLS.claude)
+    const answers = JSON.parse(read('flow-climb', 'hooks', 'harness-answers.json')) as { argv: string[]; stdout: string }[]
+    const start = answers.find((answer) => answer.argv.join(' ') === 'device claude start')
+    expect(start?.stdout).toBe(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: DIAL_START_LINE } })}\n`)
+    expect(read('flow-climb', 'hooks', 'hooks.json')).toBe(read('flow', 'v11', 'hooks.json'))
   })
 
   it("a candidate's Stop answer is the base's but for its Stop text, and the base's Stop text is stopOutput('claude')'s", () => {
