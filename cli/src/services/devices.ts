@@ -1496,8 +1496,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // A Harness pane's card words, and plain words to a Harness agent with a card on the dials, by the core's delivery, which
   // tells whether they reached it as `turns.send` does not (cable/paneDelivery.ts, #4829). Stopped with the devices.
   const paneDelivery = new PaneDelivery({ turns: core.turns, uuid: randomUUID, after: timerIn('dial'), log })
-  /** The Harness agents whose plain words from the dial the core said reached them, until the cable session says it spoke. */
-  const paneSpoken = new Set<string>()
   /** The name a pane's sentences give its agent: the one the dial lists it by (services/fleetRouter.ts `localAgents`). */
   const paneName = (own: AgentView): string => maskSecrets(core.agents.displayName(own)).text
   const cableHost = new DaemonCableHost({
@@ -1560,14 +1558,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // each to it, the fleet's way too (cableHost.ts `outside`).
     sendTurn: (agentId, text) => core.turns.send(agentId, text),
     // A card's words to a Harness agent in its pane, and plain words to one with a card on the dials, by the core's
-    // delivery: it says whether they reached the pane, so a card goes on "reached" alone (#4829). Every other voice keeps
+    // delivery: it says whether they reached the pane, so a card goes on "reached" alone (#4829). Plain words that reached it
+    // are the person's prompt to it, as an outside agent's are at `spoke`, told here as the delivery says so: a `turn.send`
+    // frame is told no `spoke`, so nothing kept for a later one could be taken for other words. Every other voice keeps
     // `sendTurn`, which answers ok whatever came of the words.
     paneSend: (agentId, text, what) => {
       const own = paneAgent(core.agents, agentId)
       if (!own || (what === 'plain' && notices.shown(agentId) === undefined)) return undefined
       const sent = paneDelivery.send(agentId, text, paneName(own))
       return what === 'plain' ? sent.then((outcome) => {
-        if (outcome.ok) paneSpoken.add(agentId)
+        if (outcome.ok) part.call('notices', () => notices.prompted({ agentId, keys: noticeKeys(own) }, 'dial'))
         return outcome
       }) : sent
     },
@@ -1733,16 +1733,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     voiceEnded: (end) => count((usage) => usage.voiceEnded(end)),
     // The dial's words that reached an agent outside a pane are the person's prompt to it as they arrive (Ken, 2026-12-07):
     // words held behind its turn or steered into it start none for its hook to tell. Found by its session's keys, as its
-    // notice found it. A Harness agent's only when they went by the core's delivery, which told that they reached it
-    // (#4829): `turns.send` answers ok whatever came of the words, and its turn's start is the prompt, so words sent that way
-    // close nothing, not even a card it took over, back from a restart, that its session rang outside the pane
+    // notice found it. Never a Harness agent's here: its words that went by the core's delivery were told as they reached it
+    // (paneSend, #4829), and `turns.send` answers ok whatever came of the words, and its turn's start is the prompt, so words
+    // sent that way close nothing, not even a card it took over, back from a restart, that its session rang outside the pane
     // (cable/notices.ts `notify`).
     spoke: (agentId) => part.call('notices', () => {
-      const own = core.agents.advertised().find((session) => session.agentId === agentId)
-      if (own) {
-        if (paneSpoken.delete(agentId)) notices.prompted({ agentId, keys: noticeKeys(own) }, 'dial')
-        return
-      }
+      if (core.agents.advertised().some((own) => own.agentId === agentId)) return
       const entry = outsideEntries().find(({ agent }) => agent.id === agentId)
       notices.prompted({ agentId, keys: entry ? noticeKeys(entry.agent) : [] }, 'dial')
     }),
