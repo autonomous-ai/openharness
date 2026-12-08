@@ -95,9 +95,10 @@ export function parseNotice(words: readonly string[]): NoticeWords {
 
 /** A card's id, as `--done` names it. */
 export const NOTICE_CARD_ID = /^[0-9a-f]{8}$/
-/** The bytes of a `noticeList` answer: an agent's 11 cards (ten waiting and plain, one proceeding) of 239-byte lines,
- *  JSON-escaped, are about 6 KB. */
-export const NOTICE_LIST_ANSWER_MAX = 8192
+/** The bytes of a `noticeList` answer: an agent rings eleven cards (ten waiting and plain, one proceeding), but a look
+ *  can move a session's cards onto it, up to the devices' forty (cable/notices.ts NOTICES_PENDING_MAX), and forty of
+ *  239-byte lines, JSON-escaped, are about 22 KB. */
+export const NOTICE_LIST_ANSWER_MAX = 24 * 1024
 
 export interface NoticeCard { id: string; ageS: number; kind: NoticeKind; line: string }
 
