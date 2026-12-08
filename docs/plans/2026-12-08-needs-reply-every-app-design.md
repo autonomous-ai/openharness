@@ -55,6 +55,8 @@ agent's own entry on this computer's machine list, and its source's `takesCard`.
 - **Still no button**, as today, each listed in the PR for Diego: herdr's and cmux's own rows, a Claude Code that only the
   scan found with no hook and no mod, an engine whose hook was never heard, a Codex session its daemon serves with no
   queue, an app that only holds words (`held`), a question with choices (rule 9). They keep `Answer in <app>`.
+  A Codex session on an Orca account's Codex home (an Orca terminal or chat) has its queue: Orca's own CLI names that home,
+  now trusted for `codex queue` (Diego, 2026-12-08; replaces "Orca's Codex homes stay out" of the 2026-11-25 design).
 - **A Harness tab's card**: Reply, Clarify (Claude Code and Codex; its turn is not held quiet there, for either) and
   plain voice to that agent's face go through the core's
   `turns.deliver`. Delivered or started: reached, the card goes (rules 4 and 6 now hold in a Harness pane). Still queued
