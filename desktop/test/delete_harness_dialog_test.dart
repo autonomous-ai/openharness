@@ -100,18 +100,20 @@ void main() {
     required bool stopped,
   }) async {
     final connection = PurgeConnection();
-    final app = createApp(connectionForTest: (_) => connection, connected: true);
-    addTearDown(app.dispose);
-    app.stateOf('m')!.agents.add(
-      Agent(
-        id: 't0',
-        name: 'Old shell',
-        engine: 'terminal',
-        createdAt: DateTime.utc(2026, 9, 20),
-        status: stopped ? 'stopped' : 'active',
-        terminalAvailable: !stopped,
-      ),
+    final app = createApp(
+      connectionForTest: (_) => connection,
+      connected: true,
     );
+    addTearDown(app.dispose);
+    final terminal = Agent(
+      id: 't0',
+      name: 'Old shell',
+      engine: 'terminal',
+      createdAt: DateTime.utc(2026, 9, 20),
+      status: stopped ? 'stopped' : 'active',
+      terminalAvailable: !stopped,
+    );
+    app.stateOf('m')!.agents.add(terminal);
     await mount(tester, app);
     await chord(tester, LogicalKeyboardKey.keyP);
     await tester.enterText(
@@ -130,6 +132,14 @@ void main() {
     final (app, connection) = await openTerminalRow(tester, stopped: true);
 
     expect(find.text('Delete Harness'), findsOneWidget);
+    // It has no conversation, and it is already stopped.
+    expect(
+      find.text(
+        'Delete this terminal? It cannot be opened again. Project files are kept.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('conversation'), findsNothing);
     await tester.tap(find.byKey(const Key('agent-delete-confirm')));
     await tester.pumpAndSettle();
 
