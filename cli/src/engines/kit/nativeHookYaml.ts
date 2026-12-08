@@ -220,7 +220,7 @@ function isOwnedHooksBody(rule: NativeYamlHooks, body: string[]): boolean {
 /** The line of each top-level `hooks` key of [document], parsed from [text], counted in one pass: its keys come in the
  *  text's order. Counted again from the start for each key, a file of repeated `hooks:` keys inside the token limit
  *  took 20 s of the daemon's thread (#4889). */
-function hooksKeyLines(text: string, document: Document): Set<number> {
+export function hooksKeyLines(text: string, document: Document): Set<number> {
   const lines = new Set<number>()
   if (!isMap(document.contents)) return lines
   let line = 0, at = 0

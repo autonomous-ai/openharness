@@ -2,10 +2,10 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Lexer } from 'yaml'
+import { Lexer, parseDocument } from 'yaml'
 import { HERMES_HOOK_SETTINGS } from '../hermes/contract.js'
 import { hashOf } from '../../lib/log.js'
-import { editPassthrough, installNativeYamlHooks, removeNativeYamlHooks } from './nativeHookYaml.js'
+import { editPassthrough, hooksKeyLines, installNativeYamlHooks, removeNativeYamlHooks } from './nativeHookYaml.js'
 
 // A home's preparation can be held before it starts, so the homes finish in the order a test chooses.
 const gate = vi.hoisted(() => ({
@@ -107,6 +107,26 @@ describe('a large settings file', () => {
     writeFileSync(join(home, 'config.yaml'), huge)
     expect(await installNativeYamlHooks(rule(), command)).toBe(false)
     expect(readFileSync(join(home, 'config.yaml'), 'utf8')).toBe(huge)
+  })
+
+  // The lines of its `hooks` keys were counted again for each key: from the top of the file (a capped file of
+  // `hooks:` keys held the daemon's thread 20 s), then from the start of the key's own line (a flow mapping of them on
+  // one line read that line once per key) (#4889).
+  it('finds the line of each hooks key reading the file once', () => {
+    const text = Array.from({ length: 10 }, (_, line) => `${line ? ' ' : '{'}${Array(100).fill('hooks: 1').join(', ')}`).join(',\n') + '}\n'
+    const document = parseDocument(text, { uniqueKeys: false })
+    const indexOf = vi.spyOn(String.prototype, 'indexOf')
+    let found: Set<number>, read = 0
+    try {
+      found = hooksKeyLines(text, document)
+      indexOf.mock.calls.forEach(([search, from], call) => {
+        if (search !== '\n' || String(indexOf.mock.contexts[call]) !== text) return
+        const at = indexOf.mock.results[call]!.value as number
+        read += (at < 0 ? text.length : at + 1) - (from ?? 0)
+      })
+    } finally { indexOf.mockRestore() }
+    expect([...found]).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+    expect(read).toBeLessThanOrEqual(text.length)
   })
 })
 
