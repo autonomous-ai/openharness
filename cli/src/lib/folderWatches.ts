@@ -5,15 +5,16 @@
  * busy Mac that took 12-91 s a folder and 170 s for a workspace of 44 folders, while the DSH viewers' process answered
  * nothing: every remote viewer stream, every agent's URL and verdict, and the Store waited behind it (#4917).
  *
- * Here a folder is watched and closed on the worker, which says each change back, and chokidar reads the folder again as
- * its own watch has it do. A file's watch stays on this thread, where closing one takes well under a millisecond (kqueue
- * on macOS), and still hears the file's own changes. The same on every platform, so there is one way.
+ * Here a folder is watched and closed on the worker, which says each change back, and chokidar hears it as from its
+ * own watch: it reads the folder again, says the change raw, and tells the watch of the file the change names, in case
+ * that one missed it. A file's watch stays on this thread, where closing one takes well under a millisecond (kqueue on
+ * macOS), and still hears the file's own changes. The same on every platform, so there is one way.
  *
  * The worker never holds the process open. Its exit still waits for the worker, as Node joins every worker when the
  * process exits, and a worker's last act is to close the folder watches it still holds.
  */
 import { statSync } from 'node:fs'
-import { basename, dirname } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import type { FSWatcher } from 'chokidar'
 
@@ -31,7 +32,7 @@ const fail = (id, error) => parentPort.postMessage({ id, error: { code: error.co
 parentPort.on('message', ({ id, path, close }) => {
   if (close !== undefined) { watches.get(close)?.close(); watches.delete(close); return }
   try {
-    const watcher = watch(path, () => parentPort.postMessage({ id }))
+    const watcher = watch(path, (event, name) => parentPort.postMessage({ id, event, name }))
     watcher.on('error', (error) => {
       watches.delete(id)
       if (process.platform === 'win32' && error.code === 'EPERM') { try { closeSync(openSync(path, 'r')) } catch { return } }
@@ -48,23 +49,38 @@ interface FolderWatch {
   changed: (path: string) => unknown
   /** The error handler of the chokidar watcher the folder is in. */
   failed: (error: unknown) => void
+  /** Its raw event, which says a change as fs.watch names it. */
+  raw: (event: string, name: string | null, details: { watchedPath: string }) => void
 }
+
+/** What the worker says of a folder watch: a change as fs.watch names it, or its failure. */
+interface Change { id: number; event: string; name: string | null; error?: { code?: string; message: string } }
+
+type Listener = (path: string) => unknown
 
 let worker: Worker | null = null
 let nextId = 0
 /** The folder watches the worker holds, by id. */
 const held = new Map<number, FolderWatch>()
+/** The listeners of the file watches on this thread, by full path: a folder's change that names one tells it too. */
+const files = new Map<string, Set<Listener>>()
 let unavailableSaid = false
 
 function start(): Worker {
   // None of the process's own flags: a worker takes them by default, and one run with `--input-type=module` read its
   // CommonJS as a module and ended at once, every folder watch with it (found by this file's callers' specs).
   const started = new Worker(WORKER_SOURCE, { eval: true, execArgv: [] })
-  started.on('message', ({ id, error }: { id: number; error?: { code?: string; message: string } }) => {
+  started.on('message', ({ id, event, name, error }: Change) => {
     const watch = held.get(id)
     if (!watch) return // Closed since.
     if (!error) {
+      // What chokidar's own folder watch does with a change.
       watch.changed(watch.path)
+      watch.raw(event, name, { watchedPath: watch.path })
+      if (name && name !== watch.path) {
+        const file = join(watch.path, name)
+        for (const told of [...files.get(resolve(file)) ?? []]) told(file)
+      }
       return
     }
     held.delete(id)
@@ -100,16 +116,31 @@ export function watchFoldersOffThread(watcher: FSWatcher): FSWatcher {
   }
   handler._watchWithNodeFs = (path, listener) => {
     // Polled (CHOKIDAR_USEPOLLING), a folder is read on a timer and never watched.
-    if (handler.fsw.options.usePolling || !isFolder(path)) return watch.call(handler, path, listener)
+    if (handler.fsw.options.usePolling) return watch.call(handler, path, listener)
+    if (!isFolder(path)) return toldOfFolders(path, listener, watch.call(handler, path, listener))
     // What chokidar's own does first: the folder is one its parent holds.
     handler.fsw._getWatchedDir(dirname(path)).add(basename(path))
     const id = nextId++
-    held.set(id, { path, changed: listener, failed: handler._boundHandleError })
+    const raw = handler.fsw._emitRaw as FolderWatch['raw']
+    held.set(id, { path, changed: listener, failed: handler._boundHandleError, raw })
     const holder = worker ?? (worker = start())
     holder.postMessage({ id, path })
     return () => { if (held.delete(id)) holder.postMessage({ close: id }) }
   }
   return watcher
+}
+
+/** A file's watch, which its folder's change that names it also tells, as chokidar's own folder watch does. */
+function toldOfFolders(path: string, listener: Listener, close: (() => void) | undefined): (() => void) | undefined {
+  if (!close) return close
+  const full = resolve(path)
+  const listeners = files.get(full) ?? new Set()
+  files.set(full, listeners.add(listener))
+  return () => {
+    listeners.delete(listener)
+    if (listeners.size === 0 && files.get(full) === listeners) files.delete(full)
+    close()
+  }
 }
 
 function isFolder(path: string): boolean {
