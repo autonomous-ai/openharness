@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHomeAdopter, homeIsAbsolute, homeIsNetworkOrDevice, inspectJournalEntry, networkHomeSentence, readAdoptedHomes } from './homeAdoption.js'
 import { NATIVE_EVIDENCE_MS } from './nativeEvidence.js'
+import { windowsStateRoots } from '../../lib/secureState.js'
 
 const clock = vi.hoisted(() => ({ now: 0, remaining: Infinity }))
 const platform = vi.hoisted(() => ({ windows: false }))
@@ -21,7 +22,8 @@ vi.mock('node:fs', async original => {
   return { ...actual, openSync: vi.fn(actual.openSync), closeSync: vi.fn(actual.closeSync),
     fsyncSync: vi.fn(actual.fsyncSync), linkSync: vi.fn(actual.linkSync),
     readSync: vi.fn(actual.readSync), writeFileSync: vi.fn(actual.writeFileSync), opendirSync: vi.fn(actual.opendirSync), lstatSync: vi.fn(actual.lstatSync),
-    unlinkSync: vi.fn(actual.unlinkSync) }
+    unlinkSync: vi.fn(actual.unlinkSync),
+    realpathSync: Object.assign(vi.fn(actual.realpathSync), { native: vi.fn(actual.realpathSync.native) }) }
 })
 let actual: typeof fs, root = '', file = ''
 let adopter: ReturnType<typeof createHomeAdopter>
@@ -37,6 +39,7 @@ beforeEach(async () => {
   for (const name of ['openSync', 'closeSync', 'fsyncSync', 'linkSync', 'readSync', 'writeFileSync', 'opendirSync', 'lstatSync', 'unlinkSync'] as const) {
     vi.mocked(fs[name]).mockReset().mockImplementation(actual[name] as never)
   }
+  vi.mocked(fs.realpathSync.native).mockClear()
   files.clear()
   vi.mocked(fs.openSync).mockImplementation((...args) => {
     const fd = actual.openSync(...args); files.set(fd, String(args[0])); return fd
@@ -408,6 +411,21 @@ describe('the adoption journal on Windows', () => {
       fileCheck.mockImplementationOnce(() => { throw new Error('outside the roots') })
       expect(() => journal.readAdoptedHomes(file)).toThrow(refused)
     } finally { vi.doUnmock('../../lib/secureState.js') }
+  })
+
+  // Each Windows entry check resolved the profile and the data folder again: 24 of a 3-record read's 36 realpaths on the
+  // Dell (2026-12-09). A read resolves them once, for all its checks; the next read resolves them again.
+  it('resolves the Windows state roots once per journal read', () => {
+    platform.windows = true
+    for (const home of ['C:\\one', 'C:\\two', 'C:\\three']) adopter.adopt(add(home))
+    expect(actual.existsSync(record(2))).toBe(true)
+    const roots = windowsStateRoots(), resolutions = () => vi.mocked(fs.realpathSync.native).mock.calls
+      .filter(([path]) => roots.includes(String(path))).length
+    vi.mocked(fs.realpathSync.native).mockClear()
+    expect(readAdoptedHomes(file).homes).toEqual(add('C:\\one', 'C:\\two', 'C:\\three'))
+    expect(resolutions()).toBe(roots.length)
+    expect(readAdoptedHomes(file).homes).toEqual(add('C:\\one', 'C:\\two', 'C:\\three'))
+    expect(resolutions()).toBe(roots.length * 2)
   })
 
   it('takes a Windows home on Windows and a POSIX home elsewhere', () => {
