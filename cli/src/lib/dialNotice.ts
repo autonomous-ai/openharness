@@ -95,8 +95,10 @@ export function parseNotice(words: readonly string[]): NoticeWords {
 
 /** A card's id, as `--done` names it. */
 export const NOTICE_CARD_ID = /^[0-9a-f]{8}$/
-/** The bytes of a `noticeList` answer: 6 cards of 239-byte lines, JSON-escaped. */
-export const NOTICE_LIST_ANSWER_MAX = 8192
+/** The bytes of a `noticeList` answer: an agent rings eleven cards (ten waiting and plain, one proceeding), but a look
+ *  can move a session's cards onto it, up to the devices' forty (cable/notices.ts NOTICES_PENDING_MAX), and forty of
+ *  239-byte lines, JSON-escaped, are about 22 KB. */
+export const NOTICE_LIST_ANSWER_MAX = 24 * 1024
 
 export interface NoticeCard { id: string; ageS: number; kind: NoticeKind; line: string }
 
@@ -148,14 +150,17 @@ export const NOTICE_HOUR_MAX = 20
 
 interface Counted { agent: string; line: string; at: number }
 
+/** Whether a card sounds, never whether it shows (docs/plans/2026-12-08-dial-needs-list-design.md): an agent's cards
+ *  within its minute, its same line within 10 minutes and a twenty-first in the hour are shown quiet, so a burst sounds
+ *  once and no need is lost to it. */
 export class NoticeLimits {
-  // What was counted in the last hour, the longest any check reads it, oldest first: never more than NOTICE_HOUR_MAX, as a
-  // twenty-first is refused. Every card rings as it comes, so every card is one of them.
+  // What sounded in the last hour, the longest any check reads it, oldest first: never more than NOTICE_HOUR_MAX, as a
+  // twenty-first is quiet, and a quiet card is not counted.
   private counted: Counted[] = []
 
   constructor(private readonly now: () => number) {}
 
-  /** True when [agent]'s [line] may show now; it is then counted. A refusal counts nothing. */
+  /** True when [agent]'s [line] may sound now; it is then counted. A quiet one counts nothing. */
   take(agent: string, line: string): boolean {
     const at = this.now()
     this.counted = this.counted.filter((c) => at - c.at < NOTICE_HOUR_MS)

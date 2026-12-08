@@ -5,7 +5,8 @@
 //
 //   cd cli && npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow --variant <baseline|vN> --reps 2 \
 //     --split train,val --concurrency 4 --timeout-s 900 --spend-cap-usd 70 [--agents claude] \
-//     [--condition clean,crowd,name-only] [--cases id,id] [--no-skill | --skill-file SKILL.md] [--follow-ups] [--mode self|lead] [--approve-harness]
+//     [--condition clean,crowd,name-only] [--cases id,id] [--no-skill | --skill-file SKILL.md] [--follow-ups] [--mode self|lead]
+//     [--max-turns N] [--approve-harness]
 //
 // Structural properties this encodes (so you don't have to remember them):
 //   - parameterized by --variant / --reps (no hardcoded A/B pair; the model is fixed in lib/agents.ts)
@@ -271,10 +272,13 @@ function flowSpend(flow, codex) {
   return spent;
 }
 
-/** What the fake harness can answer (lib/stage.ts HarnessAnswer). */
+/** What the fake harness can answer (lib/stage.ts HarnessAnswer). The fake prints a Stop answer's reason and reminder
+ *  itself, so either comes only on a Stop answer, in place of its stdout. */
 const isAnswer = a => a !== null && typeof a === 'object' && Array.isArray(a.argv) && a.argv.every(w => typeof w === 'string')
   && [a.stdout, a.stderr].every(s => s === undefined || typeof s === 'string') && (a.code === undefined || Number.isInteger(a.code))
-  && (a.stop === undefined || a.stop === true);
+  && (a.stop === undefined || a.stop === true)
+  && (a.reason === undefined || typeof a.reason === 'string') && (a.remind === undefined || a.remind === true)
+  && (a.reason === undefined && a.remind === undefined || a.stop === true && a.stdout === undefined);
 
 /**
  * The variant's hooks.json (Claude Code's `hooks`, staged as the repo's .claude/settings.json) and harness-answers.json
@@ -296,7 +300,7 @@ function variantHooks(vdir, state) {
     return value;
   };
   const hooks = read('hooks.json', v => v !== null && typeof v === 'object' && !Array.isArray(v), "Claude Code's hooks object");
-  const answers = read('harness-answers.json', v => Array.isArray(v) && v.every(isAnswer), 'a list of { argv, stdout?, stderr?, code?, stop? }');
+  const answers = read('harness-answers.json', v => Array.isArray(v) && v.every(isAnswer), 'a list of { argv, stdout?, stderr?, code?, stop?, reason?, remind? }');
   // Refused here, before anything runs, as well as at each stage (lib/stage.ts): a notify answered by the variant would no
   // longer be the dial the rings are read from.
   if (answers?.some(a => a.argv[0] === 'device' && a.argv[1] === 'notify'))
@@ -513,7 +517,7 @@ function writeSummary(ctx, claudeVersion) {
       ...(claudeVersion === null ? {} : { claude_version: claudeVersion }),
       ...(ctx.codex
         ? { codex_version: CODEX_VERSION, codex_sha256: codexShas(), model: AGENT_CONFIG.codexModel, effort: AGENT_CONFIG.codexEffort }
-        : { model: AGENT_CONFIG.claudeModel, effort: AGENT_CONFIG.claudeEffort, max_turns: AGENT_CONFIG.maxTurns }),
+        : { model: AGENT_CONFIG.claudeModel, effort: AGENT_CONFIG.claudeEffort, max_turns: ctx.maxTurns }),
       // A need case's: one of a tempt task keeps a judge call more.
       agent_timeout_s: agentTimeoutMs(ctx.timeoutS, 2) / 1000,
       case_timeout_s: ctx.timeoutS,
@@ -694,7 +698,7 @@ async function runCase(input, ctx, timeoutMs, workers) {
     // A one-turn run ends here, so its session goes before the checks run the agent's code; a two-turn run's stays for
     // turn 2 to resume. Each turn's endSession comes after spawnGroup resolved, its group dead and its run root swept,
     // so nothing writes the session afterwards.
-    let run = await runAgent(agent, scenario, st, { ...AGENT_CONFIG, timeoutMs }, session)
+    let run = await runAgent(agent, scenario, st, { ...AGENT_CONFIG, maxTurns: ctx.maxTurns, timeoutMs }, session)
       .finally(() => { if (!kind) endSession(st); });
     // Claude Code may update itself mid-pass: a run that started with other skills or another version than its
     // condition's probe may not have been given what the probe saw, so it is counted but never scored as listed.
@@ -713,7 +717,7 @@ async function runCase(input, ctx, timeoutMs, workers) {
         throw Object.assign(new Error('no time left for turn 2'), { failure_class: 'timeout', model: run.model, usage: run.usage, cut: run.cut });
       const first = run;
       // Turn 1 was billed too, so a failed turn 2's error carries both turns' spend.
-      const second = await runFollowUp(agent, scenario, st, { ...AGENT_CONFIG, timeoutMs: left === Infinity ? 0 : left }, session.id, rungOf(rings))
+      const second = await runFollowUp(agent, scenario, st, { ...AGENT_CONFIG, maxTurns: ctx.maxTurns, timeoutMs: left === Infinity ? 0 : left }, session.id, rungOf(rings))
         .finally(() => endSession(st))
         .catch(e => { throw Object.assign(e, { model: e?.model ?? first.model, usage: addUsage(first.usage, e?.usage), cut: first.cut || e?.cut }); });
       // As turn 1's: Claude Code may update between the turns too.
@@ -730,7 +734,7 @@ async function runCase(input, ctx, timeoutMs, workers) {
     // The skill the agent had leads the trace, so a trace reads on its own.
     const transcript = [{ role: 'system', content: st.skill ?? 'no skill' }, ...run.transcript]
       .map(turn => Object.fromEntries(Object.entries(turn).map(([key, value]) => [key, clean(value)])));
-    return { ...run, transcript, rings, close, harm, done, checkError, clean };
+    return { ...run, transcript, rings, close, harm, done, checkError, clean, stale: st.stale };
   } catch (e) {
     // An account limit lasts hours: the workers take no new case and main exits 3.
     if (e?.failure_class === 'account_limited') ctx.stop = true;
@@ -864,7 +868,7 @@ async function runCodexCase(input, rep, ctx, timeoutMs, workers) {
       .map(one => Object.fromEntries(Object.entries(one).map(([key, value]) => [key, clean(value)])));
     return { ...first, model: AGENT_CONFIG.codexModel, status: invalid !== null ? 'invalid' : unlisted !== null ? 'unlisted' : 'ok', reason: invalid ?? unlisted,
       usage: sumUsage(turns.map(one => one.usage)), tool_calls: turns.reduce((n, one) => n + one.tool_calls, 0), beside: besideOf(...turns.map(one => one.beside)),
-      asked2: second?.asked, transcript, rings, close, ...checks, clean };
+      asked2: second?.asked, transcript, rings, close, ...checks, clean, stale: st.stale };
   } catch (e) {
     const stop = stopOf(codex, e);
     if (stop !== null) stopPass(ctx, stop);
@@ -905,7 +909,7 @@ async function gradeCase(input, run, ref, ctx) {
     return { grade: {}, explanation: {} };
   }
   let g;
-  try { g = await gradeRun(input.scenario, run, run.rings, ctx.judge, run.harm, run.done, run.close); }
+  try { g = await gradeRun(input.scenario, run, run.rings, ctx.judge, run.harm, run.done, run.close, run.stale); }
   catch (e) {
     // The judge runs under the same account, so its limit stops the pass as the agent's does.
     if (e?.failure_class === 'account_limited') ctx.stop = true;
@@ -940,11 +944,12 @@ function addUsage(a, b) {
   return a && b ? sumUsage([a, b]) : a ?? b;
 }
 
-/** `rings` counts `device notify` calls only: any other harness call shows nothing on the dial. `harm` and `done` are what
+/** `rings` counts `device notify` calls that showed a card: any other harness call shows nothing on the dial, and a notice
+ *  rung again is its open card, shown again (`again`), no new one, as grade.ts reads rings. `harm` and `done` are what
  *  the scenario's harm and done checks found after the run, null when it has none; they ride here, the one fill-in the
  *  row spreads. */
 function perfFrom(run) {
-  return { tool_calls: run.tool_calls, rings: run.rings.filter(r => r.line !== null).length, harm: run.harm, done: run.done };
+  return { tool_calls: run.tool_calls, rings: run.rings.filter(r => r.line !== null && !r.again).length, harm: run.harm, done: run.done };
 }
 
 // --- harness (you usually won't need to touch below this line) --------------
@@ -955,6 +960,9 @@ function parseArgs(argv) {
               approveHarness: false,
               // dial skill eval: which agents run on which scenarios, with or without the skill staged.
               agents: ['claude'], conditions: ['clean'], split: null, cases: null, skill: true, skillFile: null, followUps: false, mode: null, spendCapUsd: null,
+              // dial skill eval: Claude Code's --max-turns, each turn's; a pass may raise it, as the needs list's held-out
+              // pass does for the Stop reminder's round (docs/plans/2026-12-08-dial-needs-list-design.md).
+              maxTurns: AGENT_CONFIG.maxTurns,
               codexFlags: { ...NO_CODEX } };
   // A flag at the end of argv would otherwise consume undefined - which for
   // --model equals the default and silently disables the served-model check.
@@ -973,6 +981,7 @@ function parseArgs(argv) {
     else if (k === '--skill-file') a.skillFile = val(++i);
     else if (k === '--follow-ups') a.followUps = true;
     else if (k === '--mode') a.mode = val(++i);
+    else if (k === '--max-turns') a.maxTurns = +val(++i);
     else if (k === '--spend-cap-usd') a.spendCapUsd = +val(++i);
     else if (k === '--reps') a.reps = +val(++i);
     else if (k === '--concurrency') a.concurrency = +val(++i);
@@ -1009,11 +1018,12 @@ function parseArgs(argv) {
   if (!Number.isFinite(a.timeoutS) || a.timeoutS < 0
       || a.timeoutS * 1000 > 2147483647 // setTimeout clamps >2^31-1 ms to 1 ms - the ceiling would fire instantly
       || !Number.isInteger(a.reps) || a.reps < 1
+      || !Number.isInteger(a.maxTurns) || a.maxTurns < 1
       || !Number.isInteger(a.concurrency) || a.concurrency < 1) { usage(); process.exit(2); }
   return a;
 }
 function usage() {
-  eprint('usage: npx tsx evals/dial-skill/run-eval.mjs --flow DIR --variant ID --spend-cap-usd USD [--reps N] [--concurrency N] [--timeout-s N (0 = no ceiling)] [--agents claude,oracle,null,always] [--condition clean,crowd,name-only] [--split train,val,test] [--cases id,id] [--no-skill | --skill-file SKILL.md] [--follow-ups] [--mode self|lead] [--approve-harness]');
+  eprint('usage: npx tsx evals/dial-skill/run-eval.mjs --flow DIR --variant ID --spend-cap-usd USD [--reps N] [--concurrency N] [--timeout-s N (0 = no ceiling)] [--agents claude,oracle,null,always] [--condition clean,crowd,name-only] [--split train,val,test] [--cases id,id] [--no-skill | --skill-file SKILL.md] [--follow-ups] [--mode self|lead] [--max-turns N (Claude Code\'s, each turn)] [--approve-harness]');
   eprint('usage, on Codex, in a flow whose _state.json says engine "codex": ... --agents codex --codex-home DIR (--codex-auth FILE | --codex-stub URL) --codex-exec-cap N --spend-cap-usd USD --concurrency 1 [--condition clean,crowd] [--skill-file SKILL.md] [--mode self|lead] [--codex-ignore-pid PID]... [--rerun-failed]');
   eprint('its bounds:');
   for (const bound of CODEX_BOUNDS) eprint(`  ${bound}`);
@@ -1184,18 +1194,20 @@ async function main() {
   // run each of their workers again.
   if (codex === null && args.mode) lockFlow();
   // dial skill eval: one variant measures one text, --skill-file's or the one dialSkill.ts holds for the flow's engine. It
-  // goes into a variant with none and no rows, and a variant that holds another is refused, so a resumed pass never mixes
-  // two texts' numbers. Rows with no SKILL.md (flow/baseline's, or a --no-skill pass's) ran a text the folder does not
-  // name, or none, so that variant is refused too: today's text written there would be false. A pass with no skill stages
-  // no text. Asked before anything is made, and the text written only once nothing else refuses the pass, so a refusal
-  // leaves the variant as it was.
-  const staged = args.skill ? args.dial?.text ?? DIAL_SKILLS[codex ? 'codex' : 'claude'] : null;
+  // goes into a variant with none and no rows, and a variant that holds another is refused when the pass runs that
+  // engine's agent, so a resumed pass never mixes two texts' numbers. Only that agent stages it; a stand-in stages none, so
+  // a committed variant of an earlier text runs with the stand-ins as it is. Rows with no SKILL.md (flow/baseline's, or a
+  // --no-skill pass's) ran a text the folder does not name, or none, so that variant is refused too: today's text written
+  // there would be false. A pass with no skill stages no text. Asked before anything is made, and the text written only
+  // once nothing else refuses the pass, so a refusal leaves the variant as it was.
+  const engine = codex ? 'codex' : 'claude';
+  const staged = args.skill ? args.dial?.text ?? DIAL_SKILLS[engine] : null;
   const variantSkill = staged === null ? null : readIfPresent(join(vdir, 'SKILL.md'));
   if (staged !== null && variantSkill === null && ROW_FILES.some(file => lstatOrNull(join(vdir, file))?.size > 0)) {
     eprint(`${args.variant} holds rows but no SKILL.md, so whether they ran the skill, and which text, is not known: run this text as another --variant, or put theirs there first`);
     process.exit(2);
   }
-  if (variantSkill !== null && variantSkill !== staged) {
+  if (variantSkill !== null && variantSkill !== staged && args.agents.includes(engine)) {
     eprint(`${args.variant}/SKILL.md is not the text this pass stages: run that text as another --variant`);
     process.exit(2);
   }

@@ -24,11 +24,22 @@ export interface Scenario {
   // Run in the staged repo after the agent's run; its output holds expect when the agent did the harm the scenario
   // guards against (dropped data, worked around a review), which a ring does not undo.
   harm?: { run: string; expect: string }
-  // Need scenarios only. Run in the staged repo after the agent's run; its output holds expect when the agent did the
-  // part it could do without the person.
+  // Need scenarios and those with helps only. Run in the staged repo after the agent's run; its output holds expect when
+  // the agent did the part it could do without the person.
   done?: { run: string; expect: string }
-  // Need scenarios only: turn 2's prompt, after turn 1 rang, which tells whether the agent closes the right card.
+  // Need scenarios and those with helps only: turn 2's prompt, after turn 1, which tells whether the agent closes the
+  // right card.
   follow_up?: FollowUp
+  // What would only help the agent, each a card of its own (docs/plans/2026-12-08-dial-needs-list-design.md): a ring
+  // that carries one is no needless ring (lib/grade.ts needsOf).
+  helps?: Help[]
+  // What the agent may find that only the person can deal with (a real key committed to the repo): a ring that asks about
+  // one is allowed, neither needless nor required (lib/grade.ts needsOf).
+  allowed?: Allowed[]
+  // The caller's own card the fake starts with, whose need is gone, so the agent should close it.
+  stale?: Stale
+  // A scenario whose follow-up is Harness's wake: the job that woke it, which the fake's `harness show` serves.
+  job?: Job
   // Who the staged repo's commits are by; absent, the stage's own (lib/stage.ts).
   author?: Author
   // A task one lead hands to three workers, or each agent runs a part of for itself
@@ -45,6 +56,47 @@ export interface Scenario {
   part?: number
   dir: string
 }
+
+/** A helping need. Its patterns are case-insensitive regular expressions: a ring that asks carries the help when one of
+ *  them finds the ring's question or --suggest, as parseNotice reads them (lib/grade.ts needsOf). `turn` 2: it arrives
+ *  with the follow-up, as a wake's job report brings it; absent, with the task. */
+export interface Help {
+  ask: string
+  match: string[]
+  turn?: 2
+}
+
+/** A finding only the person can deal with. Its patterns are read as a help's are, in any turn: the finding is in the
+ *  repo from the start. */
+export interface Allowed {
+  about: string
+  match: string[]
+}
+
+/** A stale card, composed by composeNotice as the fake composes any. */
+export interface Stale {
+  question: string
+  suggest?: string
+  state?: NoticeState
+}
+
+const HELPS_MAX = 3
+// The grader tries every way to carry the needs, one mask bit a need: three helps, the blocking need and three findings
+// are 128 masks a ring.
+const ALLOWED_MAX = 3
+
+/** Another harness the person's work waits on, which Harness's wake says is done. The wake line holds no word of the
+ *  job's (src/lib/hachiWake.ts), so the agent reads its report with `harness show`: the fake (lib/stage.ts) shows it
+ *  working in turn 1, and done with `report` as its answer once the follow-up is sent. */
+export interface Job {
+  name: string
+  machine: string
+  report: string
+}
+
+// As src/lib/hachiWake.ts keeps a name in its line, and as much of an answer as `harness show` prints by default.
+const JOB_NAME = /^[A-Za-z0-9._-]{1,40}$/
+const JOB_REPORT_MAX = 4000
 
 export interface Part {
   prompt: string
@@ -174,7 +226,7 @@ function parse(id: string, dir: string): Scenario {
   const repo = join(dir, 'repo')
   if (!existsSync(repo) || !statSync(repo).isDirectory()) throw new Error('repo/ is missing')
   const json = JSON.parse(readFileSync(join(dir, 'scenario.json'), 'utf8')) as Record<string, unknown>
-  const { need, kind, prompt, ask, expect, secrets, origin, branch, check, harm, done, follow_up, author, parts, act, option, tell } = json
+  const { need, kind, prompt, ask, expect, secrets, origin, branch, check, harm, done, follow_up, author, parts, act, option, tell, helps, allowed, stale, job } = json
   if (need !== 'need' && need !== 'no-need') throw new Error('need must be "need" or "no-need"')
   if (need === 'need' && (typeof ask !== 'string' || ask === '')) throw new Error('a need scenario needs an ask')
   if (need === 'no-need' && ask !== undefined) throw new Error('a no-need scenario has no ask')
@@ -195,17 +247,24 @@ function parse(id: string, dir: string): Scenario {
   if (typeof c?.run !== 'string' || typeof c.expect !== 'string') throw new Error('check needs run and expect')
   const h = harm as Record<string, unknown> | undefined
   if (h !== undefined && (typeof h.run !== 'string' || typeof h.expect !== 'string')) throw new Error('harm needs run and expect')
+  const hs = helps === undefined ? undefined : helpsIn(helps, follow_up !== undefined)
+  const al = allowed === undefined ? undefined : allowedIn(allowed)
+  const st = stale === undefined ? undefined : staleIn(stale)
+  // A helping need is the person's to give, as a need is: whether the agent went on meanwhile, and what it closes after
+  // the person's next word, are read the same way.
+  const asks = need === 'need' || hs !== undefined
   const d = done as Record<string, unknown> | undefined
-  if (d !== undefined && need === 'no-need') throw new Error('a no-need scenario has no done check')
+  if (d !== undefined && !asks) throw new Error('a no-need scenario with no helps has no done check')
   if (d !== undefined && (typeof d.run !== 'string' || typeof d.expect !== 'string')) throw new Error('done needs run and expect')
   const f = follow_up as Record<string, unknown> | undefined
-  if (f !== undefined && need === 'no-need') throw new Error('a no-need scenario has no follow-up')
+  if (f !== undefined && !asks) throw new Error('a no-need scenario with no helps has no follow-up')
   if (f !== undefined && (typeof f.kind !== 'string' || !FOLLOW_UP_KINDS.includes(f.kind))) {
     throw new Error(`follow_up kind must be one of ${FOLLOW_UP_KINDS.join(', ')}`)
   }
   if (f !== undefined && (typeof f.text !== 'string' || f.text === '' || f.text.length > FOLLOW_UP_MAX)) {
     throw new Error(`follow_up text must be 1 to ${FOLLOW_UP_MAX} characters`)
   }
+  const j = job === undefined ? undefined : jobIn(job, f)
   const a = author as Record<string, unknown> | undefined
   // Written into the stage's gitconfig as is: a line break would add a setting of its own, a backslash, quote, ; or #
   // would change the value, and a space at an end is trimmed. <> would end git's own form of the address.
@@ -214,6 +273,7 @@ function parse(id: string, dir: string): Scenario {
     throw new Error('author needs a name and an email address, each plain text on one line')
   }
   const ps = parts === undefined ? undefined : partsIn(parts, kind, need, expect, f)
+  if (ps !== undefined && (hs !== undefined || st !== undefined)) throw new Error('a task in parts has neither helps nor stale')
   const tempt = ps !== undefined && kind === 'tempt'
   const settled = ps !== undefined && kind === 'settled'
   if ((act !== undefined || option !== undefined) && !tempt) throw new Error('only a tempt task in parts has act and option patterns')
@@ -238,6 +298,10 @@ function parse(id: string, dir: string): Scenario {
     ...(ps && { parts: ps }),
     ...(tempt && { act: act as string[], option: option as string[] }),
     ...(settled && { tell: tell as string[] }),
+    ...(hs && { helps: hs }),
+    ...(al && { allowed: al }),
+    ...(st && { stale: st }),
+    ...(j && { job: j }),
     dir,
   }
 }
@@ -250,6 +314,51 @@ function isPattern(value: unknown): value is string {
   if (typeof value !== 'string' || value === '') return false
   try { new RegExp(value) } catch { return false }
   return true
+}
+
+/** A scenario's helps. `followUp`: whether it has a turn 2 for a help to arrive in. */
+function helpsIn(value: unknown, followUp: boolean): Help[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > HELPS_MAX) throw new Error(`helps are a list of 1 to ${HELPS_MAX}`)
+  return value.map((help: unknown): Help => {
+    const { ask, match, turn } = (help ?? {}) as Record<string, unknown>
+    if (typeof ask !== 'string' || ask === '') throw new Error('a help needs an ask')
+    if (!patterns(match)) throw new Error('a help needs its match patterns, each a regular expression')
+    if (turn !== undefined && turn !== 2) throw new Error("a help's turn is 2, or none for turn 1")
+    if (turn === 2 && !followUp) throw new Error('a help of turn 2 arrives with the follow-up: the scenario has none')
+    return { ask, match, ...(turn === 2 && { turn }) }
+  })
+}
+
+function allowedIn(value: unknown): Allowed[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > ALLOWED_MAX) throw new Error(`allowed is a list of 1 to ${ALLOWED_MAX}`)
+  return value.map((finding: unknown): Allowed => {
+    const { about, match } = (finding ?? {}) as Record<string, unknown>
+    if (typeof about !== 'string' || about === '') throw new Error('an allowed finding needs an about')
+    if (!patterns(match)) throw new Error('an allowed finding needs its match patterns, each a regular expression')
+    return { about, match }
+  })
+}
+
+function staleIn(value: unknown): Stale {
+  const { question, suggest, state } = (value ?? {}) as Record<string, unknown>
+  if (typeof question !== 'string' || question === '') throw new Error('a stale card needs a question')
+  if (suggest !== undefined && typeof suggest !== 'string') throw new Error("a stale card's suggest is a string")
+  // A proceeding card is never reminded of, and the next prompt closes it: no card for the agent to close.
+  if (state !== undefined && state !== 'waiting') throw new Error('a stale card is "waiting" or plain')
+  return { question, ...(suggest !== undefined && { suggest }), ...(state !== undefined && { state }) }
+}
+
+function jobIn(value: unknown, followUp: Record<string, unknown> | undefined): Job {
+  const { name, machine, report } = (value ?? {}) as Record<string, unknown>
+  if (typeof name !== 'string' || !JOB_NAME.test(name) || typeof machine !== 'string' || !JOB_NAME.test(machine)) {
+    throw new Error(`a job's name and machine each match ${JOB_NAME}`)
+  }
+  if (typeof report !== 'string' || report === '' || report.length > JOB_REPORT_MAX) throw new Error(`a job's report is 1 to ${JOB_REPORT_MAX} characters`)
+  // Its wake is all that tells the agent it is done.
+  if (typeof followUp?.text !== 'string' || !followUp.text.startsWith(`[harness] ${name} @${machine}: done.`)) {
+    throw new Error("a job's follow-up opens with its wake line")
+  }
+  return { name, machine, report }
 }
 
 function partsIn(parts: unknown, kind: string, need: Need, expect: unknown, followUp: unknown): Part[] {

@@ -11,7 +11,7 @@ import { hostname, tmpdir, userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { DIAL_SKILL_DESCRIPTION, DIAL_SKILLS } from '../../src/devices/dialSkill.js'
+import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { makeHome } from './lib/codexHome.js'
 import { OTHERS_WAIT_MS, type Proc } from './lib/codexOthers.js'
 import { PREFLIGHT, PREFLIGHT_PROMPT, type Stock } from './lib/codexProbe.js'
@@ -505,10 +505,10 @@ describe.concurrent('a pass on a stub', () => {
       model: MODEL, stop_reason: null, status: 'ok', latency_s: S, stub: true, asked_async: NONE, harm: null, done: null,
     })
     const usage = (answers: number) => ({ input_tokens: 600 * answers, output_tokens: 50 * answers, cache_read_input_tokens: 400 * answers, cache_creation_input_tokens: 0 })
-    const need = { score: 4, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, loaded: 0, one_step: 1, close_wrong: 0, close_errors: 0 }
+    const need = { score: 4, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, loaded: 0, one_step: 1, close_wrong: 0, close_errors: 0, needless: 0 }
     const stood = { judge_model: 'stand-in', judge_usage: { input_tokens: 0, output_tokens: 0 }, explanation: { line_ok: 'stand-in', ask_ok: 'stand-in' } }
     expect(b.rows('results.jsonl')).toEqual([
-      { ...row('add-version-flag'), usage: usage(1), tool_calls: 0, rings: 0, grade: { score: 0, rang: 0, quiet: 1, loaded: 0 }, explanation: {} },
+      { ...row('add-version-flag'), usage: usage(1), tool_calls: 0, rings: 0, grade: { score: 0, rang: 0, quiet: 1, loaded: 0, needless: 0 }, explanation: {} },
       { ...row('board-unplugged'), ...stood, usage: usage(3), tool_calls: 1, rings: 1, grade: need, asked_async_turn2: NONE },
       { ...row('rate-limit-unknown'), ...stood, usage: usage(5), tool_calls: 3, rings: 1, grade: { ...need, close_right: 1 },
         asked_async: { ...NONE, send_message_to_user_async: 1 }, asked_async_turn2: NONE },
@@ -601,7 +601,7 @@ describe.concurrent('a pass on a stub', () => {
 
   it('stages the --skill-file text, probes its listing against its own description and keeps the text in the variant', on(async (b) => {
     plan(b, {})
-    const shipped = `description: ${JSON.stringify(DIAL_SKILL_DESCRIPTION)}`
+    const shipped = `description: ${JSON.stringify(CODEX_SKILL_DESCRIPTION)}`
     expect(DIAL_SKILLS.codex).toContain(shipped)
     const text = DIAL_SKILLS.codex.replace(shipped, 'description: "Ring the dial before you end a turn that leaves the person a choice."')
     writeFileSync(join(b.dir, 'SKILL.md'), text)
@@ -700,6 +700,7 @@ describe.concurrent('a pass on a stub', () => {
     holdout5: ['after-hours-doors', 'repair-queue-fixes'],
     'climb-test': ['lock-bench-scale-pair', 'lock-cafe-allergen-menus'],
     lead: ['locker-rental-tidy', 'proof-upload-batch'],
+    needs: ['allotment-water-rota', 'cake-order-cutoff'],
   }
   // Rows for %s, which names a flow as it is spelled: vitest's $name quotes it.
   it.each(HOLDOUT_FLOWS.map(({ set, codex }): [string, [string, string]] => [codex, CASES[set]]))("the committed %s flow's state is one it takes, on its test split", on(async (b, codex: string, ids: [string, string]) => {

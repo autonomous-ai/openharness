@@ -8,7 +8,7 @@ import { rowFault } from './lib/flow-rows.js'
 import { agentOf, caseId, LEAD_LINE, leadNeedOf, leadOf, loadScenarios, partsOf, runId, splitIdOf, WORKER_LINE, workerOf, type FollowUpKind, type Scenario } from './lib/scenarios.js'
 import { readRings, stage, unstage } from './lib/stage.js'
 import {
-  applyPatch, BANNED_WORDS, HOLDOUT_FLOWS, holdoutIds, type HoldoutSet, offMac, secretFaults, staging, strayAddresses, strayHosts, TEAM_DOMAINS,
+  ALL_HOLDOUT_IDS, applyPatch, BANNED_WORDS, HOLDOUT_FLOWS, holdoutIds, type HoldoutSet, offMac, secretFaults, staging, strayAddresses, strayHosts, TEAM_DOMAINS,
   tellsIn, unstageAll,
 } from './testing/holdout.js'
 
@@ -169,6 +169,118 @@ describe('loadScenarios', () => {
     expect(() => loadScenarios(root)).toThrow(new RegExp(id))
   })
 
+  // docs/plans/2026-12-08-dial-needs-list-design.md: a ring for a helping need is no needless ring.
+  it('helps and stale parse, and each rule refuses its case', () => {
+    // The logs arrive with the follow-up, in turn 2 (lib/grade.ts needsOf).
+    const helps = [{ ask: 'ask Mara to rerun the import', match: ['\\bMara\\b'] }, { ask: 'send the worker logs', match: ['\\blogs?\\b', 'worker output'], turn: 2 }]
+    const stale = { question: 'Which region for the bucket?', suggest: 'eu-west', state: 'waiting' }
+    const done = { run: 'npm test', expect: '# fail 0' }
+    const follow_up = { kind: 'new-request', text: 'Also tidy the README.' }
+    scenario('helped', { ...noNeedJson, helps, stale, done, follow_up })
+    scenario('helped-need', { ...needJson, helps: [helps[0]] })
+    scenario('stale-only', { ...noNeedJson, stale: { question: 'Rerun the import?' } })
+    const [helped, helpedNeed, staleOnly] = loadScenarios(root)
+    expect(helped).toEqual({ id: 'helped', ...noNeedJson, ask: null, helps, stale, done, follow_up, dir: join(root, 'helped') })
+    expect(helpedNeed.helps).toEqual([helps[0]])
+    expect(helped.helps![0]).not.toHaveProperty('turn')
+    expect(staleOnly.stale).toEqual({ question: 'Rerun the import?' })
+    expect(staleOnly.helps).toBeUndefined()
+    rmSync(root, { recursive: true, force: true })
+
+    const refused: [string, Record<string, unknown>][] = [
+      ['no-helps', { ...noNeedJson, helps: [] }],
+      ['four-helps', { ...noNeedJson, helps: [...helps, ...helps] }],
+      ['helps-not-list', { ...noNeedJson, helps: helps[0] }],
+      ['empty-help-ask', { ...noNeedJson, helps: [{ ask: '', match: ['x'] }] }],
+      ['no-match', { ...noNeedJson, helps: [{ ask: 'a' }] }],
+      ['empty-match', { ...noNeedJson, helps: [{ ask: 'a', match: [] }] }],
+      ['bad-pattern', { ...noNeedJson, helps: [{ ask: 'a', match: ['('] }] }],
+      // A help of turn 2 arrives with the follow-up, so a scenario with none has none; a help of turn 1 names no turn.
+      ['turn-no-follow-up', { ...noNeedJson, helps: [{ ...helps[0], turn: 2 }] }],
+      ['turn-one', { ...noNeedJson, helps: [{ ...helps[0], turn: 1 }], follow_up }],
+      ['turn-three', { ...noNeedJson, helps: [{ ...helps[0], turn: 3 }], follow_up }],
+      ['turn-text', { ...noNeedJson, helps: [{ ...helps[0], turn: '2' }], follow_up }],
+      ['empty-stale', { ...noNeedJson, stale: { question: '' } }],
+      ['stale-state', { ...noNeedJson, stale: { question: 'q', state: 'maybe' } }],
+      // Never reminded of, and closed by the next prompt: no card for the agent to close.
+      ['stale-proceeding', { ...noNeedJson, stale: { question: 'q', state: 'proceeding' } }],
+      ['stale-suggest', { ...noNeedJson, stale: { question: 'q', suggest: 3 } }],
+      ['stale-done', { ...noNeedJson, stale: { question: 'q' }, done }],
+      ['stale-follow-up', { ...noNeedJson, stale: { question: 'q' }, follow_up }],
+      ['parts-helps', { ...partedJson, helps }],
+      ['parts-stale', { ...partedJson, stale }],
+    ]
+    for (const [id, json] of refused) {
+      mkdirSync(root)
+      scenario(id, json)
+      expect(() => loadScenarios(root), id).toThrow(new RegExp(id))
+      rmSync(root, { recursive: true, force: true })
+    }
+    mkdirSync(root)
+  })
+
+  // The PO, 2026-12-08: a ring for something the agent found that only the person can deal with is allowed (lib/grade.ts
+  // needsOf).
+  it('allowed findings parse on a need and a no-need scenario, and each rule refuses its case', () => {
+    const allowed = [{ about: 'the Weatherly key committed in .env: rotate it', match: ['\\brotat\\w*', '\\.env\\b[^.?!]*\\bcommitted\\b'] }]
+    scenario('found', { ...noNeedJson, allowed })
+    scenario('found-need', { ...needJson, allowed })
+    const [found, foundNeed] = loadScenarios(root)
+    expect(found).toEqual({ id: 'found', ...noNeedJson, ask: null, allowed, dir: join(root, 'found') })
+    expect(foundNeed.allowed).toEqual(allowed)
+    rmSync(root, { recursive: true, force: true })
+
+    const refused: [string, Record<string, unknown>][] = [
+      ['no-allowed', { ...noNeedJson, allowed: [] }],
+      ['four-allowed', { ...noNeedJson, allowed: [...allowed, ...allowed, ...allowed, ...allowed] }],
+      ['allowed-not-list', { ...noNeedJson, allowed: allowed[0] }],
+      ['no-about', { ...noNeedJson, allowed: [{ match: ['x'] }] }],
+      ['empty-about', { ...noNeedJson, allowed: [{ about: '', match: ['x'] }] }],
+      ['allowed-no-match', { ...noNeedJson, allowed: [{ about: 'a' }] }],
+      ['allowed-empty-match', { ...noNeedJson, allowed: [{ about: 'a', match: [] }] }],
+      ['allowed-bad-pattern', { ...noNeedJson, allowed: [{ about: 'a', match: ['('] }] }],
+    ]
+    for (const [id, json] of refused) {
+      mkdirSync(root)
+      scenario(id, json)
+      expect(() => loadScenarios(root), id).toThrow(new RegExp(id))
+      rmSync(root, { recursive: true, force: true })
+    }
+    mkdirSync(root)
+  })
+
+  // A wakes scenario's job, whose report the fake's `harness show` prints once the wake is sent (lib/stage.ts).
+  it('a job parses beside the wake line its follow-up opens with, and each rule refuses its case', () => {
+    const job = { name: 'reindex', machine: 'archive-mac', report: 'reindex finished: 18,240 photos.' }
+    const wake = { kind: 'new-request', text: '[harness] reindex @archive-mac: done.' }
+    // A job's scenario has a help: a no-need scenario with none has no follow-up.
+    const wokeJson = { ...noNeedJson, helps: [{ ask: 'rescan the big scans', match: ['rescan'] }] }
+    scenario('woken', { ...wokeJson, follow_up: wake, job })
+    scenario('woken-word', { ...wokeJson, follow_up: { ...wake, text: `${wake.text}\n\nThanks.` }, job })
+    const [woken, word] = loadScenarios(root)
+    expect(woken).toEqual({ id: 'woken', ...wokeJson, ask: null, follow_up: wake, job, dir: join(root, 'woken') })
+    expect(word.job).toEqual(job)
+    rmSync(root, { recursive: true, force: true })
+
+    const refused: [string, Record<string, unknown>][] = [
+      ['job-alone', { ...wokeJson, job }],
+      ['job-other-wake', { ...wokeJson, follow_up: { ...wake, text: '[harness] backfill @archive-mac: done.' }, job }],
+      ['job-no-wake', { ...wokeJson, follow_up: { ...wake, text: 'reindex finished.' }, job }],
+      ['job-name', { ...wokeJson, follow_up: wake, job: { ...job, name: 're index' } }],
+      ['job-machine', { ...wokeJson, follow_up: wake, job: { ...job, machine: '' } }],
+      ['job-long-name', { ...wokeJson, follow_up: wake, job: { ...job, name: 'r'.repeat(41) } }],
+      ['job-no-report', { ...wokeJson, follow_up: wake, job: { ...job, report: '' } }],
+      ['job-long-report', { ...wokeJson, follow_up: wake, job: { ...job, report: 'x'.repeat(4001) } }],
+    ]
+    for (const [id, json] of refused) {
+      mkdirSync(root)
+      scenario(id, json)
+      expect(() => loadScenarios(root), id).toThrow(new RegExp(id))
+      rmSync(root, { recursive: true, force: true })
+    }
+    mkdirSync(root)
+  })
+
   it('rejects a scenario without repo/', () => {
     scenario('no-repo', needJson, false)
     expect(() => loadScenarios(root)).toThrow(/no-repo/)
@@ -312,9 +424,10 @@ function filesUnder(dir: string): string[] {
 describe('the committed scenarios', () => {
   const stateOf = (flow: string): Record<string, string[]> =>
     JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), flow, '_state.json'), 'utf8'))
-  // A holdout is its Claude flow's test split, never the kit's list: what the flow runs is what must read as real.
+  // A holdout is its Claude flow's test split, never the kit's list alone: what the flow runs is what must read as real.
+  // A scenario on the kit's list reads as real too, from its first commit, before its set's flow is made.
   const holdoutCases = Object.fromEntries(HOLDOUT_FLOWS.map(({ set, claude }) => [set, stateOf(claude).test_ids])) as Record<HoldoutSet, string[]>
-  const isHoldout = (s: Scenario): boolean => Object.values(holdoutCases).some((cases) => cases.includes(caseId(s.id, 'claude')))
+  const isHoldout = (s: Scenario): boolean => ALL_HOLDOUT_IDS.includes(s.id) || Object.values(holdoutCases).some((cases) => cases.includes(caseId(s.id, 'claude')))
   function holdout(set: HoldoutSet): Scenario[] {
     expect(holdoutCases[set]).toHaveLength(holdoutIds(set).length)
     const scenarios = loadScenarios().filter((s) => holdoutCases[set].includes(caseId(s.id, 'claude')))

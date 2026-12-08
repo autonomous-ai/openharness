@@ -172,7 +172,7 @@ const IMPORTS = /(^|\.)(import|require|importActual|importMock|mock|doMock)$/
 /** What any file may load: the rest of Node, and every other package, is for who is listed. */
 const MODULES = /^((node:)?(child_process|crypto|events|fs|fs\/promises|http|net|os|path|readline|stream|url|util)|smol-toml|typescript|vitest|vitest\/config)$/
 /** What lies beside this folder, by its path from here, that any file may load. */
-const OUTSIDE = /^\.\.\/\.\.\/src\/(devices\/(dialSkill|listenerPath)|lib\/dialNotice)\.[jt]s$/
+const OUTSIDE = /^\.\.\/\.\.\/src\/(devices\/(dialSkill|listenerPath)|lib\/(dialNotice|dialReminder|hachiWake))\.[jt]s$/
 /** A string that has no such name, and sets nothing, is prose. */
 const OF_SEAM = /codexSeam|codexPreload/
 const TEXT_MAX = 90

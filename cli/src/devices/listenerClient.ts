@@ -88,7 +88,8 @@ export async function tellDevices(
   } catch { return false } finally { bound.clear() }
 }
 
-export const ASK_ANSWER_MAX = 1024
+/** The Stop hook's answer is the largest: a yes and a reminder's 10 cards, each head up to 80 letters of 4 bytes. */
+export const ASK_ANSWER_MAX = 4096
 
 /** One message the listener answers with a JSON object: that object. The status of any answer but a 200, its body
  *  unread: a caller tells the listener's own rate (429) from a refusal. Null, never a throw, for no listener, one not

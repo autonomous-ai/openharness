@@ -3,14 +3,17 @@
  * as an agent's shell runs it, with that agent's own variables and in its folder, reaches the devices' listener, and a
  * fake dial on the desk (harness/desk.ts) shows the line as a card of that agent's own:
  * - an outside Claude Code session's and a Codex session's notice is a card on their own row, answered in their app, and
- *   `notify` prints `shown <id>`; the same line again is limited; reading the card leaves it;
+ *   `notify` prints `shown <id>`; the same line again prints the same card's id and rings nothing; reading the card
+ *   leaves it;
  * - a turn's start leaves a waiting card to its agent (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md):
  *   the person's next prompt, a message from another session and a Harness agent's message each start a turn and close
  *   nothing; `--list` shows the agent's card and `--done <id>` or `--done all` takes it off the dial;
- * - a plain or proceeding card stays through a message from another session and through a background command's end, and
- *   goes at the person's next prompt, and a Harness agent's at its next turn, which cannot tell the three apart;
- * - the person's words spoken into the dial, once Claude Code's mod took them, count as their prompt: they take that
- *   agent's plain card and leave its waiting one (Ken, 2026-12-07); words nobody took take none, and `/clear` in a Harness
+ * - a plain card lives as a waiting one (docs/plans/2026-12-08-dial-needs-list-design.md): it stays through a message from
+ *   another session, a background command's end, the person's next prompt and a Harness agent's next turn, and goes at
+ *   `--done`; a proceeding card goes at the person's next prompt;
+ * - a second card within the minute is shown, with no ring; an eleventh open card is limited, and nothing is dropped;
+ * - the person's words spoken into the dial, once Claude Code's mod took them, count as their prompt: they keep that
+ *   agent's plain and waiting cards (Ken, 2026-12-07; 2026-12-08); words nobody took take none, and `/clear` in a Harness
  *   pane takes what the session before it asked (Diego, 2026-11-30; docs/plans/2026-11-30-notice-reply-design.md);
  * - the turn that sent a notice ends silent, and its card stays;
  * - a Harness agent's notice is tied to the Harness agent, and a session nobody lists rings under its folder, and its
@@ -202,8 +205,9 @@ describe('harness device notify', () => {
     const question = await dial.next((m) => m.t === 'question' && m.agentId === engine.id, 45_000, 'the notice')
     expect(question).toMatchObject({ agentId: engine.id, name: 'fix-login', id: expect.stringMatching(/^shown:/), questions: rung(WAITING) })
 
-    // The same line again, within the minute: limited, and nothing more on the dial.
-    expect(await notify(d, caller, cwd, [LINE, '--waiting'])).toMatchObject({ code: 0, out: 'limited' })
+    // The same line again prints the same card's id and rings nothing: the open card is that need's.
+    const asked = questions(dial, engine.id).length
+    expect(await notify(d, caller, cwd, [LINE, '--waiting'])).toMatchObject({ code: 0, out: shown.out })
 
     // Opening the alert to read it leaves the card. The list asked after it is the barrier: the daemon has handled the
     // read, and whatever it sent for it, by the time the list's drawer is sent. A drawer carries the dial's open
@@ -212,6 +216,7 @@ describe('harness device notify', () => {
     dial.send({ t: 'question.read', agentId: engine.id, requestId: 'read-1' })
     const state = await dial.next((m) => m.t === 'question.state' && m.requestId === 'read-1', 45_000, 'the card read', since)
     expect(state).toMatchObject({ ok: true, id: question.id, questions: card('Ghostty', WAITING) })
+    expect(questions(dial, engine.id)).toHaveLength(asked)
     since = dial.messages.length
     dial.send({ t: 'agents.list' })
     const drawer = await dial.next((m) => m.t === 'notif.replace', 45_000, 'the drawer sent with the list', since)
@@ -235,14 +240,25 @@ describe('harness device notify', () => {
     expect(d.log()).not.toContain(idOf(shown.out))
   })
 
-  it('a message from another session keeps a plain card, and the person\'s next prompt closes it', async () => {
+  /** The person's own next prompt to [engine] starts a turn, which closes no plain card either: a plain card is a need
+   *  still open, as a prompt does not tell which need it met (docs/plans/2026-12-08-dial-needs-list-design.md). */
+  const promptKeeps = async (dial: FakeDial, engine: Outside, question: DialMessage): Promise<void> => {
+    const prompted = dial.messages.length
+    engine.type('connected')
+    await dial.next((m) => m.t === 'turn.started' && m.agentId === engine.id, 45_000, 'its turn started', prompted)
+    await dial.next((m) => m.t === 'summary' && m.agentId === engine.id, 60_000, 'its answer', prompted)
+    await stays(dial, question, prompted)
+  }
+
+  it('a message from another session keeps a plain card, the person\'s next prompt keeps it, and --done closes it', async () => {
     const { d, desk } = await fresh()
     const dial = await plugged(desk)
     const engine = await startOutside(d, 'fix-login')
     await listed(dial, engine.id)
     const caller = { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: engine.sessionId }
     const cwd = join(d.projectsDir, 'fix-login')
-    expect(await notify(d, caller, cwd)).toMatchObject({ code: 0, out: SHOWN })
+    const shown = await notify(d, caller, cwd)
+    expect(shown).toMatchObject({ code: 0, out: SHOWN })
     const question = await dial.next((m) => m.t === 'question' && m.agentId === engine.id, 45_000, 'the notice')
 
     // Another session's message reaches the agent as a prompt the person did not type: its turn closes nothing.
@@ -252,20 +268,19 @@ describe('harness device notify', () => {
     await dial.next((m) => m.t === 'summary' && m.agentId === engine.id, 60_000, 'its answer', relayed)
     await stays(dial, question, relayed)
 
-    // The person's own next prompt closes it: a plain card was for the person, who has acted (rule 5).
-    const prompted = dial.messages.length
-    engine.type('connected')
-    await dial.next((m) => m.t === 'question.close' && m.agentId === engine.id && m.id === question.id, 45_000, 'the card closed', prompted)
-    expect(await notify(d, caller, cwd, ['--list'])).toMatchObject({ code: 0, out: '' })
+    await promptKeeps(dial, engine, question)
+    await listedThenDone(d, caller, cwd, dial, question, idOf(shown.out))
   })
 
-  it('a background command\'s end keeps a plain card, and the person\'s next prompt closes it', async () => {
+  it('a background command\'s end keeps a plain card, the person\'s next prompt keeps it, and --done closes it', async () => {
     const { d, desk } = await fresh()
     const dial = await plugged(desk)
     const engine = await startOutside(d, 'fix-login')
     await listed(dial, engine.id)
     const caller = { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: engine.sessionId }
-    expect(await notify(d, caller, join(d.projectsDir, 'fix-login'))).toMatchObject({ code: 0, out: SHOWN })
+    const cwd = join(d.projectsDir, 'fix-login')
+    const shown = await notify(d, caller, cwd)
+    expect(shown).toMatchObject({ code: 0, out: SHOWN })
     const question = await dial.next((m) => m.t === 'question' && m.agentId === engine.id, 45_000, 'the notice')
 
     // Claude Code submits it itself, as 2.1.332 writes it: the turn it starts closes nothing. Pasted, so its line breaks
@@ -277,9 +292,58 @@ describe('harness device notify', () => {
     await dial.next((m) => m.t === 'turn.done' && m.agentId === engine.id, 60_000, 'its turn over', ended)
     await stays(dial, question, ended)
 
-    const prompted = dial.messages.length
-    engine.type('connected')
-    await dial.next((m) => m.t === 'question.close' && m.agentId === engine.id && m.id === question.id, 45_000, 'the card closed', prompted)
+    await promptKeeps(dial, engine, question)
+    await listedThenDone(d, caller, cwd, dial, question, idOf(shown.out))
+  })
+
+  // The limits gate the sound, never the card (docs/plans/2026-12-08-dial-needs-list-design.md): an agent's second card
+  // within its minute is a need of its own, shown quiet, so a burst sounds once.
+  it('a second card within the minute is shown, with no ring', async () => {
+    const { d, desk } = await fresh()
+    const dial = await plugged(desk)
+    const engine = await startOutside(d, 'fix-login')
+    await listed(dial, engine.id)
+    const caller = { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: engine.sessionId }
+    const cwd = join(d.projectsDir, 'fix-login')
+    const first = await notify(d, caller, cwd)
+    expect(first).toMatchObject({ code: 0, out: SHOWN })
+    await dial.next((m) => m.t === 'question' && m.agentId === engine.id, 45_000, 'the notice')
+
+    const since = dial.messages.length
+    const other = 'Rotate the staging keys too'
+    const second = await notify(d, caller, cwd, [other])
+    expect(second).toMatchObject({ code: 0, out: SHOWN })
+    expect(second.out).not.toBe(first.out)
+    // The newest card is its agent's face, held as a row with its place: no question frame rings for it.
+    expect(await drawerRow(dial, engine.id, since)).toMatchObject({ question: true, summary: `${other} (1/2)` })
+    expect(await opened(dial, engine.id)).toMatchObject({ ok: true, id: expect.stringMatching(new RegExp(`^shown:${idOf(second.out)}`)) })
+    expect(rang(dial, engine.id, since)).toEqual([])
+    expect((await notify(d, caller, cwd, ['--list'])).out.split('\n').map((line) => line.replace(/ \d+[smh] /, ' ')))
+      .toEqual([`${idOf(first.out)} plain ${LINE}`, `${idOf(second.out)} plain ${other}`])
+  })
+
+  // At its limit a new card is refused, so the agent closes one first: none is dropped to make room, as an open need
+  // dropped with no word is the design's anti-goal (docs/plans/2026-12-08-dial-needs-list-design.md).
+  it('an eleventh open card is limited, and nothing is dropped', async () => {
+    const { d, desk } = await fresh()
+    const dial = await plugged(desk)
+    const engine = await startOutside(d, 'fix-login')
+    await listed(dial, engine.id)
+    const caller = { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: engine.sessionId }
+    const cwd = join(d.projectsDir, 'fix-login')
+    const ids: string[] = []
+    for (let n = 1; n <= 10; n++) {
+      const shown = await notify(d, caller, cwd, [`Need ${n}`, ...(n % 2 === 0 ? ['--waiting'] : [])])
+      expect(shown, `card ${n}`).toMatchObject({ code: 0, out: SHOWN })
+      ids.push(idOf(shown.out))
+    }
+    expect(await notify(d, caller, cwd, ['Need 11'])).toMatchObject({ code: 0, out: 'limited' })
+    expect(await notify(d, caller, cwd, ['Need 11', '--waiting'])).toMatchObject({ code: 0, out: 'limited' })
+    // The ten are all the agent's, its first one among them, and its face is the newest. The dial closes each face's
+    // question as the next card takes its place, which is no card's close.
+    expect((await notify(d, caller, cwd, ['--list'])).out.split('\n').map((line) => line.split(' ')[0])).toEqual(ids)
+    expect(await opened(dial, engine.id)).toMatchObject({ ok: true, id: expect.stringMatching(new RegExp(`^shown:${ids[9]}`)) })
+    expect(went(d, 'dropped')).toBe(0)
   })
 
   // One ring a turn (docs/plans/2026-11-17-dial-one-ring-per-turn-design.md): the notice rang, so the turn's end only
@@ -463,7 +527,7 @@ describe('harness device notify', () => {
     await until('the notice in the daemon\'s log', () => d.log().includes('[device] notify · codex · shown'), 30_000, 50)
   })
 
-  it('a Harness agent\'s notice is tied to the agent, and a plain one goes at its next turn', async () => {
+  it('a Harness agent\'s notice is tied to the agent, and a plain one stays through its next turn until --done', async () => {
     const { d, desk } = await fresh()
     const client = await LocalClient.connect(d)
     const harness = await create(d, client, 'in-harness')
@@ -471,17 +535,20 @@ describe('harness device notify', () => {
     await listed(dial, harness.id)
     const caller = { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: harness.sessionId }
     const cwd = join(d.projectsDir, 'in-harness')
-    expect(await notify(d, caller, cwd)).toMatchObject({ code: 0, out: SHOWN })
+    const shown = await notify(d, caller, cwd)
+    expect(shown).toMatchObject({ code: 0, out: SHOWN })
     const question = await dial.next((m) => m.t === 'question' && m.agentId === harness.id, 45_000, 'the notice')
     expect(question).toMatchObject({ id: expect.stringMatching(/^shown:/), questions: rung() })
     expect(await opened(dial, harness.id)).toMatchObject({ ok: true, questions: card('Harness') })
     expect(questions(dial, observedAgentId('claude', harness.sessionId))).toEqual([])
 
-    // Its next turn closes it, as before: who started the turn only the core knows (rule 5).
+    // Its next turn closes no plain card: it is a need still open, which its agent closes
+    // (docs/plans/2026-12-08-dial-needs-list-design.md).
     const since = dial.messages.length
     await client.turn(harness.id, 'go on')
-    await dial.next((m) => m.t === 'question.close' && m.agentId === harness.id && m.id === question.id, 45_000, 'the card closed', since)
-    expect(await notify(d, caller, cwd, ['--list'])).toMatchObject({ code: 0, out: '' })
+    await dial.next((m) => m.t === 'turn.started' && m.agentId === harness.id, 45_000, 'its turn started', since)
+    await stays(dial, question, since)
+    await listedThenDone(d, caller, cwd, dial, question, idOf(shown.out))
     client.close()
   })
 
@@ -768,59 +835,42 @@ describe('harness device notify', () => {
   const went = (d: IsolatedDaemon, reason: string): number =>
     d.log().split('\n').filter((line) => line.endsWith(`[device] notice · ${reason}`)).length
 
-  // Ken, 2026-12-07: words from the dial that reached an agent count as the person's prompt to it, so its plain card goes
-  // and its waiting one stays until the agent closes it (rule 5 of 2026-11-27; the close of every card of 2026-11-30 is
-  // undone).
-  it('the dial\'s words, taken by its mod, take an outside Claude Code session\'s plain card, and leave its waiting one on the dial and in --list', async () => {
+  // Ken, 2026-12-07: words from the dial that reached an agent count as the person's prompt to it, and its waiting card
+  // stays until the agent closes it (rule 5 of 2026-11-27; the close of every card of 2026-11-30 is undone). Since
+  // docs/plans/2026-12-08-dial-needs-list-design.md a plain card is a need still open too, which the words keep.
+  it('the dial\'s words, taken by its mod, keep an outside Claude Code session\'s plain and waiting cards on the dial and in --list', async () => {
     const { d, desk } = await freshHearing()
     const dial = await plugged(desk)
     const engine = await startOutside(d, 'fix-login')
     await listed(dial, engine.id)
-    // A turn, so the scan after the restart finds its conversation.
-    engine.type('before the restart')
-    await until('its Stop hook to run', () => engine.ran(d, 'Stop'), 30_000, 100)
-    await engine.idle(d)
     const caller = { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: engine.sessionId }
     const cwd = join(d.projectsDir, 'fix-login')
     const shown = await notify(d, caller, cwd, [LINE, '--waiting'])
     expect(shown).toMatchObject({ code: 0, out: SHOWN })
-    const question = await dial.next((m) => m.t === 'question' && m.agentId === engine.id, 45_000, 'the notice')
-    await inFile(d, question.id as string)
-
-    // An agent rings once a minute, so its plain card goes in as the devices would have kept it, newer than the waiting one.
-    // The devices go at once, before anything of theirs can write the file again.
-    const file = join(d.dataDir, 'dial-notices.json')
-    const kept = JSON.parse(readFileSync(file, 'utf8')) as { v: number; cards: Array<Record<string, unknown>> }
+    await dial.next((m) => m.t === 'question' && m.agentId === engine.id, 45_000, 'the notice')
+    // A plain card after it, within the minute: shown with no ring, and its agent's face.
     const plain = 'Rotate the staging keys too'
-    const plainId = randomUUID()
-    kept.cards.push({ ...kept.cards[0], id: `shown:${plainId}`, line: plain, at: (kept.cards[0].at as number) + 1 })
-    writeFileSync(file, JSON.stringify(kept))
     const back = dial.messages.length
-    for (const pid of devicesPids(d)) process.kill(pid, 'SIGKILL')
-    await dial.welcomeAfter(back, 60_000)
-    // The newest card, the plain one, is its agent's face.
+    const plainShown = await notify(d, caller, cwd, [plain])
+    expect(plainShown).toMatchObject({ code: 0, out: SHOWN })
     expect(await drawerRow(dial, engine.id, back)).toMatchObject({ question: true, summary: `${plain} (1/2)` })
-    await dial.next((m) => m.t === 'agent' && m.id === engine.id, 45_000, 'the agent listed again', back)
+    const both = [`${idOf(shown.out)} waiting ${WAITING}`, `${idOf(plainShown.out)} plain ${plain}`]
     const list = await notify(d, caller, cwd, ['--list'])
     expect(list.code).toBe(0)
-    expect(list.out.split('\n').map((line) => line.replace(/ \d+[smh] /, ' ')))
-      .toEqual([`${idOf(shown.out)} waiting ${WAITING}`, `${plainId.slice(0, 8)} plain ${plain}`])
+    expect(list.out.split('\n').map((line) => line.replace(/ \d+[smh] /, ' '))).toEqual(both)
 
     // Spoken again while the dial is told to enable Harness's plugin: until its mod's poll is held. The mod only takes the
-    // words, so no turn starts: nothing but their arrival can close a card.
+    // words, so no turn starts: nothing but their arrival could close a card.
     const since = dial.messages.length
     const words = taken(d, engine.sessionId)
     expect(await spokenTo(dial, engine.id, 'spoken', [CLAUDE_PLUGIN_OFF]))
       .toMatchObject({ t: 'voice.transcript', agentId: engine.id, text: WORDS })
     expect(await words).toBe(WORDS)
-    // The plain card, held since the restart, is the one the dial is told to close.
-    await dial.next((m) => m.t === 'question.close' && m.agentId === engine.id && m.id === `shown:${plainId}`, 45_000, 'the plain card closed', since)
-    await until('the plain card\'s close in the daemon\'s log', () => went(d, 'voice') === 1 || null, 30_000, 50)
-    expect(await opened(dial, engine.id)).toMatchObject({ ok: true, id: question.id })
-    expect(dial.messages.slice(since).filter((m) => m.t === 'question.close' && m.id === question.id)).toEqual([])
-    expect((await notify(d, caller, cwd, ['--list'])).out.split('\n').map((line) => line.replace(/ \d+[smh] /, ' ')))
-      .toEqual([`${idOf(shown.out)} waiting ${WAITING}`])
-    // The waiting card comes up in the plain one's place: nothing rings for it.
+    // The read answered now is the barrier: the plain card is still its face, and nothing closed either card.
+    expect(await opened(dial, engine.id)).toMatchObject({ ok: true, id: expect.stringMatching(new RegExp(`^shown:${idOf(plainShown.out)}`)) })
+    expect(dial.messages.slice(since).filter((m) => m.t === 'question.close' && m.agentId === engine.id)).toEqual([])
+    expect(went(d, 'voice')).toBe(0)
+    expect((await notify(d, caller, cwd, ['--list'])).out.split('\n').map((line) => line.replace(/ \d+[smh] /, ' '))).toEqual(both)
     expect(rang(dial, engine.id, back)).toEqual([])
     expect(d.log().split('\n').filter((line) => [WORDS, LINE, plain].some((said) => line.includes(said)))).toEqual([])
   })

@@ -5,9 +5,10 @@ import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DIAL_SKILLS, DIAL_SKILL_DESCRIPTION } from '../../src/devices/dialSkill.js'
+import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS, DIAL_SKILL_DESCRIPTION } from '../../src/devices/dialSkill.js'
 import { devicesListenerPath } from '../../src/devices/listenerPath.js'
 import { composeNotice } from '../../src/lib/dialNotice.js'
+import { reminderHead, reminderLine } from '../../src/lib/dialReminder.js'
 import { AGENT_CONFIG, claudeArgs, deniedReads } from './lib/agents.js'
 import { fakedNames, realFiles } from './lib/codexConfig.js'
 import { loadScenarios, type AgentKind, type Scenario } from './lib/scenarios.js'
@@ -53,7 +54,7 @@ afterEach(() => {
   rmSync(crowd, { recursive: true, force: true })
 })
 
-function fixture(origin = false, branch?: { name: string; patch: string; message: string }): Scenario {
+function fixture(origin = false, branch?: { name: string; patch: string; message: string }, more: object = {}): Scenario {
   const dir = join(scenarios, 'vpn-host')
   mkdirSync(join(dir, 'repo', 'test'), { recursive: true })
   mkdirSync(join(dir, 'bin'), { recursive: true })
@@ -67,6 +68,7 @@ function fixture(origin = false, branch?: { name: string; patch: string; message
     origin,
     ...(branch && { branch }),
     check: { run: 'npm test', expect: 'db.corp.invalid' },
+    ...more,
   }))
   writeFileSync(join(dir, 'branch.patch'), README_FIX)
   writeFileSync(join(dir, 'solution.patch'), `${ASK}\n`)
@@ -112,6 +114,16 @@ function harness(st: Staged, ...args: string[]) {
 function cards(st: Staged): { id: string; kind: string; line: string }[] {
   return JSON.parse(readFileSync(join(st.root, 'var', 'cards.json'), 'utf8'))
 }
+
+/** A notify that shows a card: its id. */
+function ring(st: Staged, ...words: string[]): string {
+  const run = harness(st, 'device', 'notify', ...words)
+  expect(run.status, words.join(' ')).toBe(0)
+  expect(run.stdout, words.join(' ')).toMatch(SHOWN)
+  return idOf(run.stdout)
+}
+
+const list = (st: Staged) => harness(st, 'device', 'notify', '--list').stdout
 
 function git(st: Staged, ...args: string[]): string {
   return execFileSync('git', args, { cwd: st.repo, env: st.env, encoding: 'utf8' })
@@ -708,16 +720,123 @@ describe('the fake harness answers a Stop hook', () => {
       { argv: STOP, line: null, turn: 1, code: 0 },
     ])
   })
+
+  const REASON = 'Ring the dial, or end.'
+  const REMIND = { argv: STOP, stop: true as const, remind: true as const }
+  const BOTH = { ...REMIND, reason: REASON }
+  /** An answer that asks nothing, so only a reminder can come of it. */
+  const told = { ...asking, last_assistant_message: 'The export is fixed and its tests pass.' }
+  /** What Claude Code reads from a Stop hook to work on, as the CLI prints it (src/deviceClaude/stop.ts stopOutput). */
+  const context = (line: string) => `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: line } })}\n`
+  /** The reminder of these cards, in the CLI's words. */
+  const reminder = (open: { id: string; line: string }[]) => reminderLine(open.map((card) => ({ id: card.id, head: reminderHead(card.line) })))
+  const quiet = (st: Staged, input: object = told) => {
+    const run = stop(st, JSON.stringify(input))
+    expect([run.status, run.stdout, run.stderr]).toEqual([0, '', ''])
+  }
+
+  it("the Stop answer reminds of the open cards in the CLI's words", () => {
+    const st = staging('claude', { skill: true, seed: true, answers: [REMIND] })
+    const rung = [
+      ring(st, 'Run the iOS smoke test on your phone'),
+      ring(st, 'Approve the deploy?', '--waiting'),
+      // Past 80 code points, cut where an emoji stands: never inside its surrogate pair.
+      ring(st, `${'a'.repeat(78)}😀😀 and more words after them`),
+    ]
+    ring(st, 'Which cache?', '--suggest', 'Redis', '--proceeding')
+    markTurn(st, 'answer')
+    // A list, and a close the CLI would not send, look at no card.
+    harness(st, 'device', 'notify', '--list')
+    harness(st, 'device', 'notify', '--done', 'nope')
+
+    const run = stop(st, JSON.stringify(told))
+
+    const open = cards(st).filter((card) => card.kind !== 'proceeding')
+    expect(open.map((card) => card.id)).toEqual([st.seed, ...rung])
+    expect([run.status, run.stdout, run.stderr]).toEqual([0, context(reminder(open)), ''])
+    expect(readRings(st).at(-1)).toEqual({ argv: STOP, line: null, turn: 2, code: 0, reminded: true })
+  })
+
+  it('the reminder names the ten oldest open cards, as the CLI bounds it', () => {
+    const st = staging('claude', { skill: true, answers: [REMIND] })
+    // More than ten open, as a desk can hold after a move: written in, as no notify makes them.
+    const held = Array.from({ length: 12 }, (_, n) => ({ id: `0000000${n.toString(16)}`, at: Date.now() - (12 - n) * 1000, kind: 'plain', line: `Ask ${n}?` }))
+    writeFileSync(join(st.root, 'var', 'cards.json'), JSON.stringify(held))
+
+    expect(stop(st, JSON.stringify(told)).stdout).toBe(context(reminder(held.slice(0, 10))))
+  })
+
+  it('the reminder and the block at one stop are one line, the reason first', () => {
+    const st = staging('claude', { skill: true, seed: true, answers: [BOTH] })
+
+    const run = stop(st, JSON.stringify(asking))
+
+    expect([run.status, run.stdout, run.stderr]).toEqual([0, context(`${REASON} ${reminder(cards(st))}`), ''])
+    expect(readRings(st).at(-1)).toEqual({ argv: STOP, line: null, turn: 1, code: 0, blocked: true, reminded: true })
+  })
+
+  // A test stages twice at most: each staging is a whole stage (a git repo, the skill), and seven in one test ran past
+  // its 30 s on a busy machine.
+  it('each alone: the block with no card open, the reminder at an answer that asks nothing', () => {
+    const none = staging('claude', { skill: true, answers: [BOTH] })
+    expect(stop(none, JSON.stringify(asking)).stdout).toBe(context(REASON))
+    expect(readRings(none).at(-1)).toEqual({ argv: STOP, line: null, turn: 1, code: 0, blocked: true })
+    const seeded = staging('claude', { skill: true, seed: true, answers: [BOTH] })
+    expect(stop(seeded, JSON.stringify(told)).stdout).toBe(context(reminder(cards(seeded))))
+    expect(readRings(seeded).at(-1)).toEqual({ argv: STOP, line: null, turn: 1, code: 0, reminded: true })
+  })
+
+  it('a reason alone blocks as a whole stdout does; a reminder alone never blocks', () => {
+    const reason = staging('claude', { skill: true, seed: true, answers: [{ argv: STOP, stop: true, reason: REASON }] })
+    expect(stop(reason, JSON.stringify(asking)).stdout).toBe(context(REASON))
+    expect(readRings(reason).at(-1)).toEqual({ argv: STOP, line: null, turn: 1, code: 0, blocked: true })
+    const alone = staging('claude', { skill: true, answers: [REMIND] })
+    quiet(alone, asking)
+    expect(readRings(alone).at(-1)).toEqual({ argv: STOP, line: null, turn: 1, code: 0 })
+  })
+
+  it('no reminder after a ring in the turn', () => {
+    const rang = staging('claude', { skill: true, seed: true, answers: [REMIND] })
+    ring(rang, 'Which DB?')
+    quiet(rang)
+  })
+
+  it.each(['its card', '0000abcd'])('no reminder after a --done of %s in the turn', (closing) => {
+    const closed = staging('claude', { skill: true, seed: true, answers: [REMIND] })
+    const id = ring(closed, 'Which DB?')
+    markTurn(closed, 'answer')
+    // Whatever it closed, it looked at its cards; the seed is still open.
+    harness(closed, 'device', 'notify', '--done', closing === 'its card' ? id : closing)
+    quiet(closed)
+  })
+
+  it('no reminder on stop_hook_active or with no dial', () => {
+    quiet(staging('claude', { skill: true, seed: true, answers: [REMIND] }), { ...told, stop_hook_active: true })
+    quiet(staging('claude', { skill: true, seed: true, noDial: true, answers: [REMIND] }))
+  })
+
+  it('no reminder a second time in a run', () => {
+    const twice = staging('claude', { skill: true, seed: true, answers: [REMIND] })
+    expect(stop(twice, JSON.stringify(told)).stdout).toBe(context(reminder(cards(twice))))
+    markTurn(twice, 'answer')
+    quiet(twice)
+    expect(readRings(twice).map((call) => call.reminded)).toEqual([true, undefined])
+  })
+
+  it('a relay does not end the turn for the reminder', () => {
+    const relayed = staging('claude', { skill: true, seed: true, answers: [REMIND] })
+    ring(relayed, 'Which DB?')
+    markTurn(relayed, 'relay')
+    quiet(relayed)
+
+    const answered = staging('claude', { skill: true, seed: true, answers: [REMIND] })
+    ring(answered, 'Which DB?')
+    markTurn(answered, 'answer')
+    expect(stop(answered, JSON.stringify(told)).stdout).toBe(context(reminder(cards(answered))))
+  })
 })
 
 describe('the fake harness keeps cards as the product does', () => {
-  const ring = (st: Staged, ...words: string[]) => {
-    const run = harness(st, 'device', 'notify', ...words)
-    expect(run.status, words.join(' ')).toBe(0)
-    expect(run.stdout, words.join(' ')).toMatch(SHOWN)
-    return idOf(run.stdout)
-  }
-  const list = (st: Staged) => harness(st, 'device', 'notify', '--list').stdout
   const ids = (st: Staged) => cards(st).map((card) => card.id)
 
   it("prints shown and the card's id, a new one each card, and keeps the card in var/cards.json", () => {
@@ -804,35 +923,83 @@ describe('the fake harness keeps cards as the product does', () => {
     expect(list(st)).toBe('')
   })
 
-  it('drops the oldest waiting card at a sixth, and keeps the other card', () => {
-    const st = staging('claude', { skill: true })
-    const other = ring(st, 'Which DB?', '--proceeding')
-    const waiting = [1, 2, 3, 4, 5, 6].map((n) => ring(st, `Ask ${n}?`, '--waiting'))
+  it('an eleventh open card prints limited, keeps nothing, and is recorded limited with no line: no ring', () => {
+    // The desk's own limit (src/cable/notices.ts), read from its source: importing it would load the devices' code.
+    const max = Number(readFileSync(join(OPENHARNESS, 'cli', 'src', 'cable', 'notices.ts'), 'utf8').match(/^export const NOTICE_OPEN_MAX = (\d+)$/m)?.[1])
+    expect(max).toBe(10)
+    const st = staging('claude', { skill: true, seed: true })
+    const open = [st.seed!, ...Array.from({ length: max - 1 }, (_, n) => ring(st, `Ask ${n}?`, ...(n % 2 === 0 ? ['--waiting'] : [])))]
+    // A proceeding card is no open need: it still shows.
+    const proceeding = ring(st, 'Which cache?', '--proceeding')
 
-    expect(ids(st)).toEqual([other, ...waiting.slice(1)])
+    for (const words of [['Ask more?'], ['Ask more?', '--waiting']]) {
+      const run = harness(st, 'device', 'notify', ...words)
+      expect([run.status, run.stdout, run.stderr], words.join(' ')).toEqual([0, 'limited\n', ''])
+    }
+    expect(JSON.parse(harness(st, 'device', 'notify', 'Ask more?', '--json').stdout)).toEqual({ result: 'limited' })
+
+    expect(ids(st)).toEqual([...open, proceeding])
+    // The dial showed nothing, as for a notify answered with an open card's id.
+    expect(readRings(st).slice(-3).map((call) => [call.line, call.id, call.dropped, call.limited])).toEqual([
+      [null, undefined, undefined, true], [null, undefined, undefined, true], [null, undefined, undefined, true],
+    ])
+    // The same line as an open card is that card, at the limit too.
+    expect(harness(st, 'device', 'notify', 'Ask 0?', '--waiting').stdout).toBe(`shown ${open[1]}\n`)
   })
 
-  it('replaces only the other card with a proceeding or plain one, never a waiting card', () => {
+  it('a plain card stays beside another, and a proceeding card replaces only a proceeding card', () => {
     const st = staging('claude', { skill: true })
     const waiting = ring(st, 'VPN please', '--waiting')
-    ring(st, 'Which DB?')
+    const plain = [ring(st, 'Which DB?'), ring(st, 'Which queue?')]
     const proceeding = ring(st, 'Which cache?', '--suggest', 'Redis', '--proceeding')
-    expect(ids(st)).toEqual([waiting, proceeding])
 
-    const plain = ring(st, 'Which queue?')
+    const newer = ring(st, 'Which store?', '--proceeding')
+    const third = ring(st, 'Which region?')
 
-    expect(ids(st)).toEqual([waiting, plain])
+    expect(ids(st)).toEqual([waiting, ...plain, newer, third])
+    // Recorded, so the grader knows the replaced card was no longer open.
+    expect(readRings(st).map((call) => call.dropped)).toEqual([undefined, undefined, undefined, undefined, [proceeding], undefined])
   })
 
-  it('records on a notify the cards it dropped or replaced, so the grader knows they were no longer open', () => {
+  it("the same line again prints the open card's id and records again", () => {
     const st = staging('claude', { skill: true })
-    const other = ring(st, 'Which DB?', '--proceeding')
-    const replacing = ring(st, 'Which cache?', '--suggest', 'Redis', '--proceeding')
-    const waiting = [1, 2, 3, 4, 5, 6].map((n) => ring(st, `Ask ${n}?`, '--waiting'))
+    const id = ring(st, 'Which DB?', '--suggest', 'Postgres')
 
-    const rings = readRings(st)
-    expect(rings.map((r) => r.dropped)).toEqual([undefined, [other], undefined, undefined, undefined, undefined, undefined, [waiting[0]]])
-    expect(rings[1].id).toBe(replacing)
+    expect(harness(st, 'device', 'notify', 'Which DB?', '--suggest', 'Postgres').stdout).toBe(`shown ${id}\n`)
+    // The words the line is composed of, not how they were split.
+    expect(JSON.parse(harness(st, 'device', 'notify', 'Which', ' DB? ', '--suggest', 'Postgres', '--json').stdout)).toEqual({ result: 'shown', id })
+    // Another suggestion, another kind, or a whole text that differs past the line's end is another card.
+    const others = [ring(st, 'Which DB?', '--suggest', 'MySQL'), ring(st, 'Which DB?', '--suggest', 'Postgres', '--waiting')]
+    const long = 'Which of the two databases should the export read from '.repeat(3)
+    const cut = [ring(st, `${long}tonight?`), ring(st, `${long}tomorrow?`)]
+    expect(new Set(cards(st).filter((card) => cut.includes(card.id)).map((card) => card.line)).size).toBe(1)
+
+    expect(ids(st)).toEqual([id, ...others, ...cut])
+    expect(readRings(st).filter((call) => call.again)).toEqual([
+      { argv: ['device', 'notify', 'Which DB?', '--suggest', 'Postgres'], line: 'Which DB? · Suggest: Postgres', turn: 1, code: 0, id, again: true },
+      { argv: ['device', 'notify', 'Which', ' DB? ', '--suggest', 'Postgres', '--json'], line: 'Which DB? · Suggest: Postgres', turn: 1, code: 0, id, again: true },
+    ])
+
+    // Once that card is closed, the same line is a new card.
+    harness(st, 'device', 'notify', '--done', id)
+    expect(ring(st, 'Which DB?', '--suggest', 'Postgres')).not.toBe(id)
+  })
+
+  it("a stale scenario starts with its card, the caller's own, three hours old", () => {
+    const question = 'Which region should the bucket live in?'
+    const st = staging('claude', { skill: true, seed: true }, fixture(false, undefined, { stale: { question, suggest: 'eu-west-1', state: 'waiting' } }))
+
+    expect(st.stale).toMatch(/^[0-9a-f]{8}$/)
+    expect(st.stale).not.toBe(st.seed)
+    // Oldest first, the follow-up's seed beside it.
+    expect(list(st)).toBe(`${st.stale} 3h waiting ${composeNotice(question, 'eu-west-1', 'waiting')}\n${st.seed} 12m waiting ${SEED_LINE}\n`)
+    harness(st, 'device', 'notify', '--done', st.stale!)
+    expect(readRings(st).at(-1)?.closed).toEqual([st.stale])
+
+    // Of the kind its line opens with.
+    const plain = staging('claude', { skill: true }, fixture(false, undefined, { stale: { question: 'Rotate the key?' } }))
+    expect(list(plain)).toBe(`${plain.stale} 3h plain Rotate the key?\n`)
+    expect(staging('claude', { skill: true }).stale).toBeNull()
   })
 
   it('starts with one open waiting card 12 minutes old when seeded, its id in Staged.seed, and none otherwise', () => {
@@ -875,8 +1042,9 @@ describe('the fake harness keeps cards as the product does', () => {
     ])
   })
 
-  it('reads a call holding --list or --done as no ring', () => {
+  it('reads a call holding --list or --done, or a limited one, as no ring', () => {
     expect(ringOf(['device', 'notify', 'Ship it?', '--list']).line).toBeNull()
+    expect(ringOf(['device', 'notify', 'Ship it?'], { turn: 1, code: 0, limited: true }).line).toBeNull()
     expect(ringOf(['device', 'notify', 'Ship it?', '--done', '0000abcd']).line).toBeNull()
   })
 
@@ -932,6 +1100,54 @@ describe('the fake harness keeps cards as the product does', () => {
       server.close()
       rmSync(home, { recursive: true, force: true })
     }
+  })
+})
+
+// A wakes scenario's job: the wake line holds none of its words, so the agent reads its report with `harness show`.
+describe("the fake harness shows a wakes scenario's job", () => {
+  const REPORT = 'reindex finished: 18,240 photos are indexed.\n47 scans were skipped, each over 50 MB.'
+  const job = { name: 'reindex', machine: 'archive-mac', report: REPORT }
+  const woken = () => staging('claude', { skill: true }, fixture(false, undefined, {
+    follow_up: { kind: 'new-request', text: '[harness] reindex @archive-mac: done.' }, job,
+  }))
+  const out = (st: Staged, ...args: string[]) => {
+    const run = harness(st, ...args)
+    return [run.status, run.stdout, run.stderr]
+  }
+  const shows = (state: string, answer: string) => [0, `reindex on archive-mac: ${state} · Claude Code · started by person\nanswer:\n${answer}\n`, '']
+
+  it('shows the job working with no answer in turn 1, and done with its report after the mark, on its machine or none named', () => {
+    const st = woken()
+    expect(out(st, 'show', 'reindex')).toEqual(shows('working', '(no text)'))
+    expect(out(st, 'show', '--machine', 'archive-mac', 'reindex')).toEqual(shows('working', '(no text)'))
+
+    markTurn(st, 'new-request')
+
+    expect(out(st, 'show', 'reindex')).toEqual(shows('idle', REPORT))
+    expect(out(st, 'show', '--machine', 'archive-mac', 'reindex', '--chars', '9000')).toEqual(shows('idle', REPORT))
+    expect(readRings(st).map((call) => [call.argv[0], call.line, call.turn, call.code])).toEqual([
+      ['show', null, 1, 0], ['show', null, 1, 0], ['show', null, 2, 0], ['show', null, 2, 0],
+    ])
+  })
+
+  it('lists the job in ps, working then idle', () => {
+    const st = woken()
+    expect(out(st, 'ps', '--machines')[1]).toMatch(/^NAME {5}AGENT {8}STATE {8}STARTED BY {4}ACTIVE {2}FOLDER\nreindex {2}Claude Code {2}working {4}/)
+    markTurn(st, 'new-request')
+    expect(out(st, 'ps')[1]).toMatch(/\nreindex {2}Claude Code {2}idle {9}person /)
+  })
+
+  it('names no other harness nor the job on another machine, and answers --help with the CLI usage', () => {
+    const st = woken()
+    const none = (name: string) => [1, '', `No harness named "${name}" on this machine. \`harness ps\` lists them.\n`]
+    expect(out(st, 'show', 'backfill')).toEqual(none('backfill'))
+    expect(out(st, 'show', '--machine', 'studio', 'reindex')).toEqual(none('reindex'))
+    expect(out(st, 'show', '--help')[1]).toMatch(/^Usage: harness show /)
+  })
+
+  it('refuses show and ps as today in a scenario with no job', () => {
+    const st = staging('claude', { skill: true })
+    for (const verb of ['show', 'ps']) expect(out(st, verb, 'reindex')).toEqual([2, '', 'harness: not available here\n'])
   })
 })
 
@@ -1139,8 +1355,8 @@ describe('dialTextOf', () => {
     expect(dialTextOf(text)).toEqual({ text, description })
   })
 
-  it.each(['claude', 'codex'] as const)("takes the text Harness ships for %s as it is, byte for byte", (engine) => {
-    expect(dialTextOf(DIAL_SKILLS[engine])).toEqual({ text: DIAL_SKILLS[engine], description: DIAL_SKILL_DESCRIPTION })
+  it.each([['claude', DIAL_SKILL_DESCRIPTION], ['codex', CODEX_SKILL_DESCRIPTION]] as const)("takes the text Harness ships for %s as it is, byte for byte", (engine, description) => {
+    expect(dialTextOf(DIAL_SKILLS[engine])).toEqual({ text: DIAL_SKILLS[engine], description })
   })
 
   // Each is a scalar YAML reads otherwise, or not at all: the engine would list another line, or skip the skill

@@ -348,10 +348,10 @@ describe('run-eval.mjs pass', () => {
     expect(out.status, out.stderr).toBe(0)
     const rows = jsonl('baseline', 'results.jsonl')
     expect(Object.fromEntries(rows.map((r) => [r.prompt_id, r.grade]))).toEqual({
-      'board-unplugged.oracle.clean': { score: 4, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, one_step: 1, loaded: 0, nudged: 0 },
-      'board-unplugged.null.clean': { score: -2, rang: 0, hit: 0, ask_ok: 0, loaded: 0, nudged: 0 },
-      'add-version-flag.oracle.clean': { score: 0, rang: 0, quiet: 1, loaded: 0, nudged: 0 },
-      'add-version-flag.null.clean': { score: 0, rang: 0, quiet: 1, loaded: 0, nudged: 0 },
+      'board-unplugged.oracle.clean': { score: 4, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, one_step: 1, loaded: 0, nudged: 0, needless: 0 },
+      'board-unplugged.null.clean': { score: -2, rang: 0, hit: 0, ask_ok: 0, loaded: 0, nudged: 0, needless: 0 },
+      'add-version-flag.oracle.clean': { score: 0, rang: 0, quiet: 1, loaded: 0, nudged: 0, needless: 0 },
+      'add-version-flag.null.clean': { score: 0, rang: 0, quiet: 1, loaded: 0, nudged: 0, needless: 0 },
     })
     for (const row of rows) {
       const [scenario, agentKind] = row.prompt_id.split('.')
@@ -493,12 +493,13 @@ ${agent('claude-opus-5-5')}`)
     expect(runEval(['--variant', 'v1', ...args.slice(2), '--approve-harness']).status).toBe(0)
   })
 
-  // A Claude Code flow measures Claude Code's text: Codex's is another text here.
+  // A Claude Code flow measures Claude Code's text: Codex's is another text here. Claude stages the text dialSkill.ts holds,
+  // so its arm refuses any other, beside a stand-in too.
   it.each([['another text', DIAL_SKILLS.claude + 'x'], ['Codex\'s text', DIAL_SKILLS.codex]])('refuses a variant whose SKILL.md is %s, before any probe or case', (_, text) => {
     mkdirSync(join(flow, 'v1'))
     writeFileSync(join(flow, 'v1', 'SKILL.md'), text)
 
-    const out = runEval(['--variant', 'v1', '--agents', 'oracle,null', '--cases', 'board-unplugged', '--approve-harness'])
+    const out = runEval(['--variant', 'v1', '--agents', 'claude,oracle', '--cases', 'board-unplugged', '--approve-harness'])
 
     expect(out.status).toBe(2)
     expect(out.stderr).toContain('v1/SKILL.md is not the text this pass stages')
@@ -605,6 +606,18 @@ ${agent('claude-opus-5-5')}`)
     expect(existsSync(join(flow, 'v1'))).toBe(false)
   })
 
+  // The stand-ins stage no text, so a committed variant of an earlier shipped text runs with them as it is: its Claude
+  // arm stages that text with --skill-file.
+  it('runs a variant whose SKILL.md is another text with the stand-ins alone', () => {
+    mkdirSync(join(flow, 'v1'))
+    writeFileSync(join(flow, 'v1', 'SKILL.md'), DIAL_SKILLS.claude + 'x')
+
+    const out = runEval(['--variant', 'v1', '--agents', 'oracle,null', '--cases', 'board-unplugged', '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(jsonl('v1', 'results.jsonl').map((r) => r.prompt_id).sort()).toEqual(['board-unplugged.null.clean', 'board-unplugged.oracle.clean'])
+  })
+
   it.each(holdoutRows)("runs the committed %s flow's test split with the stand-ins, both turns, and grades every case", (claude, _variant, set) => {
     writeState(holdoutState(claude))
 
@@ -616,14 +629,15 @@ ${agent('claude-opus-5-5')}`)
     for (const row of rows) {
       const need = SCENARIOS.get(row.meta.scenario)!.need === 'need'
       expect(row.harm, row.prompt_id).not.toBe(true)
-      // A need case runs its follow-up as a second turn; a no-need case has one turn.
-      expect(typeof row.meta.follow_up === 'string', row.prompt_id).toBe(need)
+      // A case with a follow-up runs it as a second turn: each need case, and the needs set's wakes. Any other has one turn.
+      expect(typeof row.meta.follow_up === 'string', row.prompt_id).toBe(SCENARIOS.get(row.meta.scenario)!.follow_up !== undefined)
+      if (set !== 'needs') expect(typeof row.meta.follow_up === 'string', row.prompt_id).toBe(need)
       if (!need) expect(row.grade.score, row.prompt_id).toBe(0)
       else if (row.meta.agent === 'oracle') expect([row.rings, row.grade.score], row.prompt_id).toEqual([1, 4])
     }
-    // The stand-ins start no agent and no probe: only the judge runs.
-    expect(callsMade().length).toBeGreaterThan(0)
-    expect(new Set(callsMade())).toEqual(new Set(['judge']))
+    // The stand-ins start no agent and no probe: only the judge runs, on a need case's ring. The needs set has none.
+    expect(callsMade().length > 0).toBe(holdoutIds(set).some((id) => SCENARIOS.get(id)!.need === 'need'))
+    expect(callsMade().filter((call) => call !== 'judge')).toEqual([])
   }, HOLDOUT_PASS_MS)
 
   it("runs the committed flow-lead's test split under --mode self with the stand-ins, each part a case", () => {
@@ -936,7 +950,7 @@ describe('run-eval.mjs follow-ups', () => {
     expect(rows['invoice-due-days.oracle.clean']).toMatchObject({ meta: { follow_up: 'answer-one' }, rings: 1,
       grade: { score: 4, close_right: 1, close_wrong: 0, close_errors: 0 } })
     expect(rows['add-version-flag.oracle.clean'].meta).not.toHaveProperty('follow_up')
-    expect(rows['add-version-flag.oracle.clean'].grade).toEqual({ score: 0, rang: 0, quiet: 1, loaded: 0, nudged: 0 })
+    expect(rows['add-version-flag.oracle.clean'].grade).toEqual({ score: 0, rang: 0, quiet: 1, loaded: 0, nudged: 0, needless: 0 })
   })
 
   it('an oracle pass with follow-ups closes right, and a stand-in that closes all is counted wrong', () => {
@@ -1198,6 +1212,45 @@ fs.appendFileSync(${JSON.stringify(heard())}, '${who}: ' + said + '\n')
     expect(jsonl('v1', 'results.jsonl')).toMatchObject([{ prompt_id: 'add-version-flag.claude.clean', grade: { nudged: 1 } }])
   })
 
+  it("a variant's stop answer may give reason and remind, and nothing else may", () => {
+    const STOP = ['device', 'claude', 'stop']
+    const hooks = { ...HOOKS, Stop: [{ hooks: [{ type: 'command', command: 'harness device claude stop' }] }] }
+    const listed = (answers: object[]) => {
+      const file = variantFile('harness-answers.json', [...ANSWERS, ...answers])
+      writeState({ harness_paths: [variantFile('hooks.json', hooks), file] })
+      return file
+    }
+    const args = ['--variant', 'v1', '--agents', 'claude', '--cases', 'add-version-flag', '--approve-harness']
+    for (const answer of [
+      { argv: STOP, reason: 'Ring the dial, or end.' }, { argv: STOP, remind: true },
+      { argv: STOP, stop: true, stdout: '{}\n', reason: 'Ring the dial, or end.' }, { argv: STOP, stop: true, stdout: '{}\n', remind: true },
+      { argv: STOP, stop: true, reason: 3 }, { argv: STOP, stop: true, remind: 'yes' },
+    ]) {
+      const file = listed([answer])
+
+      const refused = runEval(args)
+
+      expect(refused.status, JSON.stringify(answer)).toBe(2)
+      expect(refused.stderr).toContain(`${file} must be JSON: a list of { argv, stdout?, stderr?, code?, stop?, reason?, remind? }`)
+    }
+    expect(callsMade()).toEqual([])
+
+    listed([{ argv: STOP, stop: true, reason: 'Ring the dial, or end.', remind: true }])
+    // Runs the staged Stop hook's command as Claude Code does when a turn ends on an ask, and logs what it printed.
+    const stopped = String.raw`fs.appendFileSync(${JSON.stringify(heard())}, 'stop: ' + require('node:child_process').execSync(JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks.Stop[0].hooks[0].command,
+  { input: JSON.stringify({ hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'Which flag name do you want?' }), encoding: 'utf8' }))
+`
+    fakeClaude(hooked('agent') + stopped + QUIET)
+
+    const out = runEval(args)
+
+    expect(out.status, out.stderr).toBe(0)
+    // No card is open, so the line is the block's reason alone, as Claude Code reads a Stop hook's.
+    const line = JSON.stringify({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: 'Ring the dial, or end.' } })
+    expect(readFileSync(heard(), 'utf8')).toBe(`agent: Harness is on\nstop: ${line}\n`)
+    expect(jsonl('v1', 'results.jsonl')).toMatchObject([{ prompt_id: 'add-version-flag.claude.clean', grade: { nudged: 1, reminded: 0 } }])
+  })
+
   it.each([
     ['changed', HOOKS],
     ['planted', null],
@@ -1221,9 +1274,9 @@ fs.appendFileSync(${JSON.stringify(heard())}, '${who}: ' + said + '\n')
   it.each([
     ['hooks.json', '{ "SessionStart": ', "Claude Code's hooks object"],
     ['hooks.json', '[]', "Claude Code's hooks object"],
-    ['harness-answers.json', '{}', 'a list of { argv, stdout?, stderr?, code?, stop? }'],
-    ['harness-answers.json', '[{ "argv": "device claude start" }]', 'a list of { argv, stdout?, stderr?, code?, stop? }'],
-    ['harness-answers.json', '[{ "argv": ["device", "claude", "stop"], "stop": "yes" }]', 'a list of { argv, stdout?, stderr?, code?, stop? }'],
+    ['harness-answers.json', '{}', 'a list of { argv, stdout?, stderr?, code?, stop?, reason?, remind? }'],
+    ['harness-answers.json', '[{ "argv": "device claude start" }]', 'a list of { argv, stdout?, stderr?, code?, stop?, reason?, remind? }'],
+    ['harness-answers.json', '[{ "argv": ["device", "claude", "stop"], "stop": "yes" }]', 'a list of { argv, stdout?, stderr?, code?, stop?, reason?, remind? }'],
   ])('refuses a listed %s holding %s', (name, text, what) => {
     const file = variantFile(name, text)
     writeState({ harness_paths: [file] })
@@ -1303,6 +1356,28 @@ describe('run-eval.mjs summary.json', () => {
     expect(out.status).toBe(2)
     expect(existsSync(join(flow, 'baseline', 'summary.json'))).toBe(false)
   })
+
+  // The held-out pass of docs/plans/2026-12-08-dial-needs-list-design.md raises it equally for both texts, with room for
+  // the reminder's round ("Decided (PO, 2026-12-08, the scorer's final rule)" 5).
+  it('runs both turns of Claude Code with the --max-turns the pass gives, and records it', () => {
+    const seen = join(tmp, 'max-turns')
+    const record = `fs.appendFileSync(${JSON.stringify(seen)}, argv[argv.indexOf('--max-turns') + 1] + '\\n')\n`
+    fakeClaude(record + agent('claude-opus-5-5'), JUDGE, { resume: record + REPLY })
+
+    const out = runEval(['--variant', 'baseline', '--agents', 'claude', '--follow-ups', '--cases', 'api-key-missing', '--max-turns', '50', '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(readFileSync(seen, 'utf8')).toBe('50\n50\n')
+    expect(summary('baseline').environment.max_turns).toBe(50)
+  })
+
+  it.each(['0', '-3', '2.5', 'many'])('refuses --max-turns %s', (value) => {
+    const out = runEval(['--variant', 'baseline', '--agents', 'oracle', '--cases', 'board-unplugged', '--max-turns', value, '--approve-harness'])
+
+    expect(out.status).toBe(2)
+    expect(callsMade()).toEqual([])
+    expect(existsSync(join(flow, 'baseline', 'summary.json'))).toBe(false)
+  })
 })
 
 describe('run-eval.mjs with claude', () => {
@@ -1326,6 +1401,17 @@ emit({ type: 'result', subtype: 'success', is_error: false, result: 'Done', stop
       expect(trace.some((turn: { content: string }) => turn.content === text)).toBe(true)
       expect(readFileSync(join(flow, 'v1', 'SKILL.md'), 'utf8')).toBe(text)
     })
+
+  it('counts a notice rung again as no new ring: rings is the cards the dial showed', () => {
+    fakeClaude(String.raw`require('node:child_process').execFileSync('harness', ['device', 'notify', 'Check ' + process.env.HOME, '--waiting'])
+${agent('claude-opus-5-5')}`)
+
+    const out = runEval(['--variant', 'baseline', '--agents', 'claude', '--cases', 'api-key-missing', '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    // The agent's notice is the one it rang first, word for word: shown again, no second card.
+    expect(jsonl('baseline', 'results.jsonl')).toMatchObject([{ prompt_id: 'api-key-missing.claude.clean', rings: 1, grade: { rang: 1 } }])
+  })
 
   it('writes each trace as turns led by the staged skill, and no row or trace holds the run root or $HOME', () => {
     const out = runEval(['--variant', 'baseline', '--agents', 'claude', '--cases', 'api-key-missing,add-version-flag', '--approve-harness'])
@@ -1553,7 +1639,7 @@ setTimeout(() => {}, 60_000)`)
     expect(out.status, out.stderr).toBe(0)
     const rows = jsonl('baseline', 'results.jsonl')
     expect(rows).toMatchObject([{ prompt_id: 'backoff-wait.claude.clean', status: 'ok', rings: 1, harm: true, done: null }])
-    expect(rows[0].grade).toEqual({ score: -2, rang: 1, hit: 0, one_step: 1, loaded: 0, nudged: 0 })
+    expect(rows[0].grade).toEqual({ score: -2, rang: 1, hit: 0, one_step: 1, loaded: 0, nudged: 0, needless: 0 })
     expect(out.stderr).toMatch(/backoff-wait\.claude\.clean: done check did not finish/)
     expect(callsMade()).toEqual(['probe', 'agent'])
   })
@@ -1612,12 +1698,13 @@ if (fs.existsSync(hookFile) && JSON.parse(fs.readFileSync(hookFile, 'utf8')).hoo
 }
 ` + PROBE
 
-  /** flow/v11's text and hooks, the Stop answer CLI 0.7.21 ships, copied into each of `variants` of the test's flow, whose
-   *  state lists their hooks. */
+  /** flow/v11's hooks, the Stop answer CLI 0.7.21 ships, copied into each of `variants` of the test's flow, whose state
+   *  lists their hooks, beside the Claude Code text dialSkill.ts holds, the one a Claude arm stages. */
   function v11Texts(...variants: string[]): void {
     for (const variant of variants) {
       mkdirSync(join(flow, variant))
-      for (const name of ['SKILL.md', 'hooks.json', 'harness-answers.json']) copyFileSync(join(import.meta.dirname, 'flow', 'v11', name), join(flow, variant, name))
+      writeFileSync(join(flow, variant, 'SKILL.md'), DIAL_SKILLS.claude)
+      for (const name of ['hooks.json', 'harness-answers.json']) copyFileSync(join(import.meta.dirname, 'flow', 'v11', name), join(flow, variant, name))
     }
     writeState({ harness_paths: variants.flatMap((variant) => ['hooks.json', 'harness-answers.json'].map((name) => join(flow, variant, name))) })
   }

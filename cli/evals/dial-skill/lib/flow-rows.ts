@@ -169,6 +169,10 @@ export function regradeFlow(flow: string, variant: string, o: { apply: boolean; 
 const REREAD = 'reader read anew'
 /** What gradeRun reads from the transcript alone, which a regrade does not read again: kept as the row has it. */
 const FROM_TRANSCRIPT = ['loaded', 'one_step']
+/** The needs counts gradeRun added on 2026-12-08: a row graded before has none, and a regrade of the reader's words is
+ *  no reason to add them, so each is kept as the row has it, absent where it is absent. */
+const NEEDS_COUNTS = ['needless', 'helps_n', 'helps_hit', 'helps_plain', 'allowed', 'stale_closed', 'reminded']
+const KEPT = [...FROM_TRANSCRIPT, ...NEEDS_COUNTS]
 /** What the judge's verdicts on the answer and the line decide: a dry run, which asks no judge, does not say them. */
 const JUDGED = ['score', 'hit', 'decided_ok', 'line_ok', 'ask_ok']
 /** Where a row keeps each rubric's verdict. */
@@ -299,7 +303,7 @@ async function regradeRows(flow: string, variant: string, o: { apply: boolean; a
       // The judge failing is no fault of the row's run: it stays as it is, graded as before, for a run again to regrade.
       return { reread, left, stopped: { id, rep, error: String(failure.message ?? failure), limited: failure.failure_class === 'account_limited' } }
     }
-    const next = { ...without(graded.grade, FROM_TRANSCRIPT), ...Object.fromEntries(FROM_TRANSCRIPT.filter((key) => key in grade).map((key) => [key, grade[key]])) }
+    const next = { ...without(graded.grade, KEPT), ...Object.fromEntries(KEPT.filter((key) => key in grade).map((key) => [key, grade[key]])) }
     const changes = [...Object.keys(grade), ...Object.keys(next).filter((key) => !(key in grade))]
       .filter((key) => grade[key] !== next[key] && (o.apply || !judged || !JUDGED.includes(key)))
       .map((key): [string, number | undefined, number | undefined] => [key, grade[key], next[key]])

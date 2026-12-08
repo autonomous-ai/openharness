@@ -9,6 +9,7 @@ import { ensureDaemonToken, PIPE_AUTH_HEADER, PIPE_PROOF_HEADER, pipeProofValue 
 import { LISTENER_MAX_CONNECTIONS } from '../services/devicesListener.js'
 import { devicesListenerPath } from './listenerPath.js'
 import { createDevicesProof, DEVICES_TOKEN_FILE, devicesRecordPath, writeDevicesRecord } from './listenerPipe.js'
+import { REMIND_CARDS_MAX, REMIND_HEAD_MAX } from '../lib/dialReminder.js'
 import { ASK_ANSWER_MAX, askDevices, streamDevices, tellDevices } from './listenerClient.js'
 
 const FRONT = { type: 'front', app: 'ghostty' }
@@ -268,11 +269,11 @@ describe.skipIf(process.platform === 'win32')('askDevices, on a socket', () => {
     expect(heard).toHaveLength(6)
   })
 
-  it('null for a body that is not a JSON object, or is over 1024 bytes', async () => {
+  it('null for a body that is not a JSON object, or is over ASK_ANSWER_MAX bytes', async () => {
     const dir = dataDir()
     let body = ''
     await listener(dir, res => json(body)(res))
-    const big = JSON.stringify({ result: 'x'.repeat(2048) })
+    const big = JSON.stringify({ result: 'x'.repeat(ASK_ANSWER_MAX + 1 - '{"result":""}'.length) })
     for (body of ['[]', '"x"', '{not json', 'null', big]) expect(await askDevices(dir, NOTICE)).toBeNull()
     // At the bound, an object is still read.
     body = JSON.stringify({ result: 'x'.repeat(ASK_ANSWER_MAX - '{"result":""}'.length) })
@@ -280,7 +281,19 @@ describe.skipIf(process.platform === 'win32')('askDevices, on a socket', () => {
     expect(await askDevices(dir, NOTICE)).toEqual(JSON.parse(body))
   })
 
-  it('maxBytes lets a larger answer through, and the default still refuses past 1024', async () => {
+  // The Stop hook's answer is the largest this default takes: a yes and the most cards a reminder lists, each head at
+  // its longest in letters that take four bytes each.
+  it('ten cards of eighty four-byte letters fit ASK_ANSWER_MAX', async () => {
+    const dir = dataDir()
+    const cards = Array.from({ length: REMIND_CARDS_MAX }, (_, i) => ({ id: `0000000${i.toString(16)}`, head: '𝄞'.repeat(REMIND_HEAD_MAX) }))
+    const body = JSON.stringify({ nudge: true, cards })
+    expect(Buffer.byteLength(body)).toBeGreaterThan(REMIND_CARDS_MAX * REMIND_HEAD_MAX * 4)
+    expect(Buffer.byteLength(body)).toBeLessThanOrEqual(ASK_ANSWER_MAX)
+    await listener(dir, res => json(body)(res))
+    expect(await askDevices(dir, NOTICE)).toEqual({ nudge: true, cards })
+  })
+
+  it('maxBytes lets a larger answer through, and the default still refuses past ASK_ANSWER_MAX', async () => {
     const dir = dataDir()
     let body = ''
     await listener(dir, res => json(body)(res))
@@ -379,7 +392,7 @@ describe('askDevices says why it answers null', () => {
       const dir = dataDir()
       let body = ''
       await listener(dir, res => json(body)(res))
-      body = 'x'.repeat(2048)
+      body = 'x'.repeat(ASK_ANSWER_MAX + 1)
       expect(await asked(dir)).toEqual({ answer: null, reasons: ['too big'] })
       body = '{not json'
       expect(await asked(dir)).toEqual({ answer: null, reasons: ['not json'] })

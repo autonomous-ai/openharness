@@ -33,7 +33,7 @@ import { ensureDaemonToken } from '../lib/windows/pipeAuth.js'
 import { harnessPath } from '../config/harnessHome.js'
 import { DEVICE_USAGE, runDeviceCommand, takesConnect, type DeviceDeps } from './command.js'
 import { startOutput } from './start.js'
-import { NUDGE_ANSWER_MS, stopOutput } from './stop.js'
+import { DIAL_STOP_REASON, NUDGE_ANSWER_MS, stopOutput } from './stop.js'
 import type { ClaudePluginFiles, ClaudeRun } from '../devices/claudePlugin.js'
 import { carriedCodexHash, codexMarketplace, codexPluginState, installedRoot } from '../devices/codexPlugin.js'
 import { VSCODE_EXTENSION_ID, type VscodeEditor, type VscodeExtensionDeps } from '../devices/vscodeExtension.js'
@@ -641,7 +641,7 @@ describe('harness device claude start', () => {
   it('prints the line with Harness\'s skill in the session\'s home and the plugin on, and exits 0', async () => {
     skillIn(claudeHome)
     expect(await device(['claude', 'start'], { stdin: chunks(JSON.stringify(START_INPUT)), claude: noClaude }))
-      .toEqual({ code: 0, out: [startOutput()], err: [] })
+      .toEqual({ code: 0, out: [startOutput('claude')], err: [] })
   })
 
   it.each<[string, (dataDir: string, codexHome: string) => AsyncIterable<string> | void]>([
@@ -686,8 +686,8 @@ describe('harness device claude stop', () => {
     skillIn(claudeHome)
     const ask = nudges()
     expect(await device(['claude', 'stop'], { stdin: chunks(JSON.stringify(STOP_INPUT)), env: TUI, ask, claude: noClaude }))
-      .toEqual({ code: 0, out: [stopOutput('claude')], err: [] })
-    expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'claude', sessionId: 's-1', ask: true }]])
+      .toEqual({ code: 0, out: [stopOutput('claude', DIAL_STOP_REASON)], err: [] })
+    expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'claude', sessionId: 's-1', ask: true, again: false }]])
   })
 
   // Only an `sdk-` entry point says headless: a Claude Code that sets none still has the person at it.
@@ -695,8 +695,8 @@ describe('harness device claude stop', () => {
     skillIn(claudeHome)
     const ask = nudges()
     expect(await device(['claude', 'stop'], { stdin: chunks(JSON.stringify(STOP_INPUT)), env: {}, ask, claude: noClaude }))
-      .toEqual({ code: 0, out: [stopOutput('claude')], err: [] })
-    expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'claude', sessionId: 's-1', ask: true }]])
+      .toEqual({ code: 0, out: [stopOutput('claude', DIAL_STOP_REASON)], err: [] })
+    expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'claude', sessionId: 's-1', ask: true, again: false }]])
   })
 
   // The turn's end waits on this answer: the devices get NUDGE_ANSWER_MS, not askDevices' own 2 s.
@@ -707,9 +707,9 @@ describe('harness device claude stop', () => {
     asked.mockClear()
     asked.mockResolvedValueOnce({ nudge: true })
     expect(await device(['claude', 'stop'], { dataDir, stdin: chunks(JSON.stringify(STOP_INPUT)), env: TUI, claude: noClaude }))
-      .toEqual({ code: 0, out: [stopOutput('claude')], err: [] })
+      .toEqual({ code: 0, out: [stopOutput('claude', DIAL_STOP_REASON)], err: [] })
     expect(asked.mock.calls)
-      .toStrictEqual([[dataDir, { type: 'nudge', engine: 'claude', sessionId: 's-1', ask: true }, { timeoutMs: NUDGE_ANSWER_MS }]])
+      .toStrictEqual([[dataDir, { type: 'nudge', engine: 'claude', sessionId: 's-1', ask: true, again: false }, { timeoutMs: NUDGE_ANSWER_MS }]])
   })
 
   it.each<[string, (dataDir: string) => { env?: NodeJS.ProcessEnv; answer?: Record<string, unknown> } | void, number]>([
@@ -1569,7 +1569,7 @@ describe('harness device codex', () => {
 
   it('codex start prints the line with Harness\'s skill in the Codex home and the plugin on there, and exits 0', async () => {
     expect(await device(['codex', 'start'], { codexHome: codexHomeOn(), stdin: chunks(JSON.stringify(CODEX_START_INPUT)), codex: noCodex }))
-      .toEqual({ code: 0, out: [startOutput()], err: [] })
+      .toEqual({ code: 0, out: [startOutput('codex')], err: [] })
   })
 
   it.each<[string, (dataDir: string, codexHome: string) => AsyncIterable<string> | void]>([
@@ -1608,8 +1608,8 @@ describe('harness device codex', () => {
     const ask = nudges()
     const codexHome = codexHomeOn()
     expect(await device(['codex', 'stop'], { codexHome, stdin: codexStopInput(codexHome, 'tui'), ask, codex: noCodex }))
-      .toEqual({ code: 0, out: [stopOutput('codex')], err: [] })
-    expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'codex', sessionId: '019abc00-0000-7000-8000-000000000001', ask: true }]])
+      .toEqual({ code: 0, out: [stopOutput('codex', DIAL_STOP_REASON)], err: [] })
+    expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'codex', sessionId: '019abc00-0000-7000-8000-000000000001', ask: true, again: false }]])
   })
 
   it.each<[string, (dataDir: string, codexHome: string) => { head?: 'exec'; answer?: Record<string, unknown> } | void, number]>([

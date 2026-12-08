@@ -1,0 +1,13 @@
+{
+  "name": "icingholt-orders",
+  "version": "1.3.0",
+  "private": true,
+  "description": "The bake sheet for Icing Holt's cake orders",
+  "scripts": {
+    "test": "node --test",
+    "bake-sheet": "node tools/bake-sheet.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
