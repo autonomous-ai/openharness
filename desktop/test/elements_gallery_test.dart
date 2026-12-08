@@ -185,8 +185,9 @@ Future<AgentMessagesController> _show(
     '4:manual',
     PaneArrangement(PanePreset.quad.tilesFor(4)),
   );
-  // A message from lead to api, then the leader's keys in web's pane, each
-  // as its daemon's frame tells it. The marks last longer than the test.
+  // A message from lead to api, the leader's keys in web's pane, and ops
+  // stopped by the rate limit, each as its daemon's frame tells it. The marks
+  // last longer than the test.
   final paneMarks = AgentMessagesController(
     read: () async => null,
     request: (_, _) async => const {},
@@ -210,6 +211,9 @@ Future<AgentMessagesController> _show(
         {'machineId': 'm', 'agentId': 'web', 'state': 'delivered'},
       ],
       'keys': ['2', 'Enter'],
+    })
+    ..handleEvent({
+      'limited': {'machineId': 'm', 'agentId': 'ops'},
     });
   tester.view.devicePixelRatio = 1;
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
@@ -342,7 +346,8 @@ class _Gallery extends StatelessWidget {
   /// both ways.
   final AppNotifier paneApp;
 
-  /// lead's message to api and its keys in web's pane, marking all three.
+  /// lead's message to api, its keys in web's pane and ops' rate limit,
+  /// marking all four.
   final AgentMessagesController paneMarks;
 
   /// Each section's boundary is keyed this prefix and its id, the name of its images.
@@ -537,9 +542,10 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'pane-marks',
-            'Pane marks: a message out, a message in, the leader\'s keys',
+            'Pane marks: a message out, a message in, the leader\'s keys, '
+                'the rate limit',
             [
-              for (final agent in ['lead', 'api', 'web'])
+              for (final agent in ['lead', 'api', 'web', 'ops'])
                 SizedBox(
                   width: 300,
                   height: 28,

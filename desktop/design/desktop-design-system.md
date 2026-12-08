@@ -703,9 +703,10 @@ retains readable identity. Never shrink the close target.
 Agent Messages marks (`PaneMessageMarkView`; gallery `pane-marks`) follow the
 title and its activity mark, for about 5 seconds or until the pane is focused:
 `→ <names>` on a sender's pane, `← <sender>` on each recipient's, `⌨ <leader>`
-on a pane the tab's leader pressed keys in, and `→ rate limited` in the warning
-colour. A mark is a quieter line of the title's type at 70%, one line,
-truncated with an ellipsis, its full text on hover.
+on a pane the tab's leader pressed keys in (⌨ drawn as text, never a colour
+emoji), and `→ rate limited` in the warning colour. A mark is a quieter line of
+the title's type at 70%, one line, truncated with an ellipsis, its full text on
+hover.
 
 Hovering within 44 points of the right or bottom edge reveals one 32-point
 target, inset 8 points and centered along that edge. Use the rounded
@@ -729,6 +730,17 @@ another where the pane has a picker) and a named state the daemon says only the
 person can fix (`Agent.namedState`, triangle mark, the daemon's sentence as it
 is, such as `OpenClaw Gateway is not running. Start it with openclaw gateway.`).
 A note is gone the moment the daemon stops sending it.
+
+**Show Agent Messages rows** (`AgentMessagesView`) — one row per message,
+newest last: the time (`14:02` today, `Oct 9 14:02` before) in an 88-point
+column of tabular figures; then `<sender> → <recipients>` in the control's
+medium type with the state at the row's end in metadata type; then the text's
+first line in muted 13-point body. The state is one word (`queued`,
+`delivered`, `failed`), or each recipient's when they differ. A failed state is
+in the error colour, and its reason has a line of its own below the first line,
+up to two lines in the error colour, `<name>: <reason>` for several recipients.
+A key command reads `keys: 2 Enter` as its line and `sent` or `not sent` as its
+state, its refusal on the reason line.
 
 **Focused workspace footer** — `Harnesses N`, `Machines N`, `Models N`, then subscription
 icons with remaining percentages at the left; focused machine, project, branch and PR at the right.
