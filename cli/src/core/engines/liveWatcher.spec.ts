@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { inChild } from '../../testing/inChild.js'
+import { isTranscriptFile, transcriptWaits } from '../../lib/transcriptWaits.js'
 import type { Watcher } from '../../watcher/watcher.js'
 import type { LiveSessionDeps } from './liveSessions.js'
 import { createLiveWatcher } from './liveWatcher.js'
@@ -17,6 +18,12 @@ const toWatch = vi.hoisted(() => ({ long: {} as Record<string, string | undefine
 vi.mock('../../lib/pathToWatch.js', () => ({
   guardTranscripts: (watcher: unknown) => watcher,
   pathToWatch: (path: string) => path in toWatch.long ? toWatch.long[path] : path,
+}))
+/** The transcripts that are regular files now; any other path is waited for. */
+const files = vi.hoisted(() => new Set<string>())
+vi.mock('../../lib/transcriptWaits.js', () => ({
+  transcriptWaits: { wait: vi.fn(() => true), cancel: vi.fn() },
+  isTranscriptFile: vi.fn(async (path: string) => files.has(path)),
 }))
 
 function setup() {
@@ -44,8 +51,14 @@ function setup() {
 
 afterEach(() => {
   toWatch.long = {}
+  files.clear()
   vi.clearAllMocks()
 })
+
+/** The `onPresent` the live watcher gave its last wait for `path`. */
+const onPresent = (path: string): (() => void) => vi.mocked(transcriptWaits.wait).mock.calls.findLast(([given]) => given === path)![1]
+/** Lets every check in flight settle: a stat answers in a microtask here. */
+const settled = (): Promise<void> => new Promise(done => setImmediate(done))
 
 describe('live file signals', () => {
   it('tracks paths before and after starting, forwards file signals and closes both watchers', async () => {
@@ -148,6 +161,134 @@ describe('live file signals', () => {
     // A change chokidar told before its unwatch took names no transcript followed.
     p.events.get('change')!('/hxdialtest/after')
     expect(p.remote.changed).toHaveBeenLastCalledWith('/hxdialtest/after')
+    await p.watcher.stop()
+  })
+})
+
+/** Closing a folder watch blocks the loop 0.5-6 s on macOS (#4890): a transcript not a regular file is waited for. */
+describe('waiting for a followed transcript', () => {
+  const wait = vi.mocked(transcriptWaits.wait), cancel = vi.mocked(transcriptWaits.cancel)
+
+  it('a followed transcript there now is watched and never waits', async () => {
+    const p = setup()
+    files.add('/before'); files.add('/there')
+    p.deps.watch('/before')
+    p.watcher.start()
+    p.deps.watch('/there')
+    expect(p.signals.add.mock.calls).toEqual([['/there']])
+    await vi.waitFor(() => expect(p.signals.add.mock.calls).toHaveLength(3))
+    expect(p.signals.add.mock.calls).toEqual(expect.arrayContaining([['/before'], ['/there'], ['/there']]))
+    expect(wait).not.toHaveBeenCalled()
+    await p.watcher.stop()
+  })
+
+  it('a followed transcript not there yet is waited for, and once it is, watched as a file and read', async () => {
+    const p = setup()
+    p.watcher.start()
+    p.deps.watch('/later')
+    await vi.waitFor(() => expect(wait).toHaveBeenCalledExactlyOnceWith('/later', expect.any(Function)))
+    p.signals.add.mockClear()
+    onPresent('/later')()
+    expect(p.signals.unwatch).toHaveBeenCalledExactlyOnceWith('/later')
+    expect(p.signals.add).toHaveBeenCalledExactlyOnceWith('/later')
+    expect(p.remote.changed).toHaveBeenCalledExactlyOnceWith('/later')
+    await p.watcher.stop()
+  })
+
+  it('a deleted transcript is waited for', async () => {
+    const p = setup()
+    files.add('/after')
+    p.watcher.start()
+    p.deps.watch('/after')
+    await settled()
+    expect(wait).not.toHaveBeenCalled()
+    p.events.get('unlink')!('/after')
+    expect(p.remote.changed).toHaveBeenCalledExactlyOnceWith('/after')
+    expect(wait).toHaveBeenCalledExactlyOnceWith('/after', expect.any(Function))
+    expect(p.remote.changed.mock.invocationCallOrder[0]).toBeLessThan(wait.mock.invocationCallOrder[0]!)
+    await p.watcher.stop()
+  })
+
+  it('an unlink of a path no longer followed starts no wait', async () => {
+    const p = setup()
+    files.add('/x')
+    p.watcher.start()
+    p.deps.watch('/x'); p.deps.unwatch('/x')
+    await settled()
+    p.events.get('unlink')!('/x')
+    expect(p.remote.changed).toHaveBeenCalledExactlyOnceWith('/x')
+    expect(wait).not.toHaveBeenCalled()
+    await p.watcher.stop()
+  })
+
+  it('unwatch and stop end the waits', async () => {
+    const p = setup()
+    p.watcher.start()
+    p.deps.watch('/later')
+    p.deps.unwatch('/later')
+    expect(cancel.mock.calls).toEqual([['/later']])
+    p.deps.watch('/a'); p.deps.watch('/b')
+    cancel.mockClear()
+    await p.watcher.stop()
+    expect(cancel.mock.calls).toEqual([['/a'], ['/b']])
+  })
+
+  it('a check that settles after its unwatch, or after stop, does nothing', async () => {
+    const p = setup()
+    files.add('/there')
+    p.watcher.start()
+    p.deps.watch('/later'); p.deps.unwatch('/later')
+    p.deps.watch('/missing'); p.deps.watch('/there')
+    const stopped = p.watcher.stop()
+    p.signals.add.mockClear()
+    await settled()
+    await stopped
+    expect(isTranscriptFile).toHaveBeenCalledTimes(3)
+    expect(wait).not.toHaveBeenCalled()
+    expect(p.signals.add).not.toHaveBeenCalled()
+  })
+
+  it('start waits again for what is still missing', async () => {
+    const p = setup()
+    p.watcher.start()
+    p.deps.watch('/later')
+    await vi.waitFor(() => expect(wait).toHaveBeenCalledOnce())
+    await p.watcher.stop()
+    expect(cancel).toHaveBeenCalledWith('/later')
+    p.watcher.start()
+    await vi.waitFor(() => expect(wait).toHaveBeenCalledTimes(2))
+    expect(wait).toHaveBeenLastCalledWith('/later', expect.any(Function))
+    await p.watcher.stop()
+  })
+
+  it('onPresent for a path no longer followed does nothing', async () => {
+    const p = setup()
+    p.watcher.start()
+    p.deps.watch('/later')
+    await vi.waitFor(() => expect(wait).toHaveBeenCalledOnce())
+    p.deps.unwatch('/later')
+    p.signals.add.mockClear(); p.signals.unwatch.mockClear()
+    onPresent('/later')()
+    expect(p.signals.add).not.toHaveBeenCalled()
+    expect(p.signals.unwatch).not.toHaveBeenCalled()
+    expect(p.remote.changed).not.toHaveBeenCalled()
+    await p.watcher.stop()
+  })
+
+  it('on Windows waits by the path given and watches the file again by its long name', async () => {
+    const p = setup()
+    toWatch.long = { '/HXDIAL~1/later': '/hxdialtest/later', '/unreadable': undefined }
+    p.watcher.start()
+    p.deps.watch('/HXDIAL~1/later'); p.deps.watch('/unreadable')
+    await vi.waitFor(() => expect(wait).toHaveBeenCalledExactlyOnceWith('/HXDIAL~1/later', expect.any(Function)))
+    expect(isTranscriptFile).not.toHaveBeenCalledWith('/unreadable')
+    p.signals.add.mockClear()
+    onPresent('/HXDIAL~1/later')()
+    expect(p.signals.unwatch).toHaveBeenCalledExactlyOnceWith('/hxdialtest/later')
+    expect(p.signals.add).toHaveBeenCalledExactlyOnceWith('/hxdialtest/later')
+    expect(p.remote.changed).toHaveBeenCalledExactlyOnceWith('/HXDIAL~1/later')
+    p.events.get('unlink')!('/hxdialtest/later')
+    expect(wait).toHaveBeenLastCalledWith('/HXDIAL~1/later', expect.any(Function))
     await p.watcher.stop()
   })
 })
