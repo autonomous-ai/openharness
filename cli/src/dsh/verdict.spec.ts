@@ -420,7 +420,8 @@ const VERDICTS = `
 
 describe('verdict watches with chokidar as they are', () => {
   let root = ''
-  beforeEach(() => { root = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-verdict-watch-'))) })
+  // By its long name on Windows, as pathToWatch gives chokidar a verdict's folder: the fake is told a folder by that name.
+  beforeEach(() => { root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-verdict-watch-'))) })
   afterEach(() => rmSync(root, { recursive: true, force: true }))
 
   // Closing a folder's watch while others stay open held the viewers' process 12-91 s a folder on a busy Mac (FSEvents),

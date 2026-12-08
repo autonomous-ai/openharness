@@ -921,7 +921,8 @@ const WORKSPACE = `
 describe('a viewer\'s workspace watch with chokidar as it is', () => {
   let ws = ''
   beforeEach(() => {
-    ws = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-viewer-watch-')))
+    // By its long name on Windows, as pathToWatch gives chokidar the workspace: the fake is told a folder by that name.
+    ws = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-viewer-watch-')))
     for (let i = 0; i < 4; i++) {
       mkdirSync(join(ws, `f${i % 2}`, `g${i}`), { recursive: true })
       writeFileSync(join(ws, `f${i % 2}`, `g${i}`, 'notes.txt'), 'x')
