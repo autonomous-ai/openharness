@@ -9,9 +9,10 @@ import { paneModal, screen } from './screen.js'
 /**
  * A dialog taller than its pane loses its top in Claude Code's fullscreen renderer, which keeps no history (#4872); a
  * Codex dialog cut the same way is read the same way. 8 rows cuts every dialog these captures hold (Desktop's floor is
- * 12). Each real Codex capture here is read as a pane 8 rows tall shows it (testing/shortPane.ts): the reading is the one at the capture's full height, or, where the rows cut held what
- * named it, still one that types nothing into a dialog. Captures from lib/__fixtures__ (the permission prompt and the
- * question) and engines/codex/__fixtures__ (the screens before the composer).
+ * 12). Each real Codex capture here is read as a pane 8 rows tall shows it (testing/shortPane.ts): the reading is the
+ * one at the capture's full height, or, where the rows cut held what named it, still one that types nothing into a
+ * dialog. Captures from lib/__fixtures__ (the permission prompt and the question) and engines/codex/__fixtures__ (the
+ * screens before the composer).
  */
 const lib = (name: string) => readFileSync(new URL(`../../lib/__fixtures__/${name}`, import.meta.url), 'utf8')
 const own = (name: string) => readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), 'utf8')
