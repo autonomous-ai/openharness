@@ -136,7 +136,9 @@ export async function runAudit(
 
   const report = reportOf(sample, rejudged)
   writeFileSync(join(dir, 'report.md'), report.text)
-  const verdict: AuditVerdict = { stands: report.stands, rubric_sha: AUDIT_RUBRIC_SHA, at: deps.clock.now().toISOString(), agreement: report.agreement }
+  const verdict: AuditVerdict = {
+    stands: report.stands, rubric_sha: AUDIT_RUBRIC_SHA, at: deps.clock.now().toISOString(), rows: [...o.rows], held: report.held, agreement: report.agreement,
+  }
   writeFileSync(verdictFile(o.evalDir), JSON.stringify(verdict, null, 2) + '\n')
   deps.log(`The judge ${report.stands ? 'stands' : 'does not stand'}: ${join('audit', 'report.md')}.`)
   return { exit: report.stands ? 0 : 1 }
