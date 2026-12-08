@@ -151,6 +151,7 @@ export class Watcher extends EventEmitter {
         this.waitFor(state)
       })
       .on('error', (err: unknown) => console.error('[watcher] error:', errorKind(err)))
+    // One not there is refused by the guard; its wait runs from its add.
     if (this.watched.size) this.watcher.add([...this.watched.keys()])
   }
 
@@ -193,8 +194,8 @@ export class Watcher extends EventEmitter {
     // Two rounds of "the CLI accepted it but the adapter never saw the line" were spent guessing whether
     // this registration had happened at all. Say it once per file, with the offset it starts from.
     console.log(`[watcher] tail ${session.engine} ${session.sessionId.slice(0, 8)} @${offset}`)
-    // By a short name on Windows, the folder chokidar watches for a transcript not there yet would abort the core at
-    // its first change. One that cannot be watched is still read by the reconciliation's pollAll.
+    // On Windows chokidar is given its long name: a folder watched by a short one would abort the core at its first
+    // change (lib/pathToWatch.ts). One that cannot be watched is still read by the reconciliation's pollAll.
     const watchedAs = pathToWatch(session.transcriptPath)
     const state: FileState = {
       ...session,
@@ -221,7 +222,8 @@ export class Watcher extends EventEmitter {
     this.bySession.set(session.sessionId, session.transcriptPath)
     if (watchedAs !== undefined) {
       this.watched.set(watchedAs, session.transcriptPath)
-      // One not there yet is waited for, not handed to chokidar, which would watch its folder (lib/transcriptWaits.ts).
+      // One not there yet is waited for (lib/transcriptWaits.ts): chokidar, handed only regular files, would not tell
+      // when it appears.
       if (present) this.watcher?.add(watchedAs)
       else this.waitFor(state)
     }

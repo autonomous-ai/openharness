@@ -8,9 +8,9 @@ import type { OtherStreams } from './otherStreams.js'
 /** The core watches file names and asks workers to read. Only legacy engines use the local tailer. The other engines'
  *  transcripts are their worker's to tail: a drain of one of their sessions asks it to read (core/engines/otherStreams.ts). */
 export function createLiveWatcher(local: Watcher, deps: Omit<LiveSessionDeps, 'watch' | 'unwatch'>, others: Pick<OtherStreams, 'drain' | 'drainAll'>) {
-  /** Each followed transcript by the path chokidar was given, which names its changes: on Windows its long name, as by a
-   *  short one the folder chokidar watches for a transcript not there yet would abort the core at its first change
-   *  (lib/pathToWatch.ts). One that cannot be watched is read by the reconciliation alone. */
+  /** Each followed transcript by the path chokidar was given, which names its changes: on Windows its long name, as a
+   *  folder watched by a short one would abort the core at its first change (lib/pathToWatch.ts). One that cannot be
+   *  watched is read by the reconciliation alone. */
   const paths = new Map<string, string>()
   const followed = (watchedAs: string): string => paths.get(watchedAs) ?? watchedAs
   const followUps = new Map<string, ReturnType<typeof setTimeout>>()
@@ -38,8 +38,8 @@ export function createLiveWatcher(local: Watcher, deps: Omit<LiveSessionDeps, 'w
     }
     if (found) live.changed(path)
   }
-  /** Chokidar watches the folder of a transcript that is not a regular file, and closing that watch blocks the loop
-   *  0.5-6 s on macOS (#4890): such a transcript is waited for instead. A check that settles once the path is no longer
+  /** Chokidar is handed only regular files (lib/pathToWatch.ts), as closing a folder watch blocks the loop 0.5-6 s on
+   *  macOS (#4890): a transcript that is not one is waited for instead. A check that settles once the path is no longer
    *  followed, or the watcher stopped, does nothing. One found a file is added again: it may have appeared after
    *  chokidar's own look, and chokidar ignores an add of a file it watches. */
   const check = (watchedAs: string, path: string): void => {

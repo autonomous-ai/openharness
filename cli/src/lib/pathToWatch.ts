@@ -3,8 +3,8 @@
  * Windows for the changed entry's long path (GetLongPathNameW), then asserts that it starts with the folder as given
  * (libuv src/win/fs-event.c, uv__relative_path): a folder given with an 8.3 short name anywhere in it, as TEMP often
  * is (C:\Users\HXDIAL~1\AppData\Local\Temp), aborts the process at its first change. Every service runs in the core's
- * process there, so the abort ends every session. A watch of a file is never checked so, but chokidar watches the
- * nearest folder of a file not there yet: every path a watch is given comes through here.
+ * process there, so the abort ends every session. A watch of a file is never checked so, and the transcript watchers
+ * hand fs.watch only regular files (guardTranscripts), but every path a watch is given still comes through here.
  */
 import { realpathSync, statSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
@@ -54,10 +54,11 @@ export function pathToWatch(path: string, deps: PathToWatchDeps = thisComputer):
   }
 }
 
-/** The same watcher, watching no transcript that is not a regular file: asked at the one place chokidar starts a watch.
- *  Folders pass: it watches the folder of a transcript not there yet. A transcript it did not watch is watched once it is
- *  unwatched and added. The member is chokidar's private one: this file's spec fails when an upgrade loses it, and a line
- *  says so where one did. */
+/** The same watcher, handing fs.watch nothing but regular files: asked at the one place chokidar starts a watch. A folder
+ *  is refused, the one chokidar watches for a transcript not there yet included: closing a folder watch (FSEvents on
+ *  macOS) blocks the loop 0.5-6 s (#4890), so a transcript missing or deleted is waited for by lib/transcriptWaits.ts. A
+ *  transcript it did not watch is watched once it is unwatched and added. The member is chokidar's private one: this
+ *  file's spec fails when an upgrade loses it, and a line says so where one did. */
 export function guardTranscripts(watcher: FSWatcher): FSWatcher {
   const handler = watcher._nodeFsHandler
   const watch = handler?._watchWithNodeFs
@@ -71,9 +72,8 @@ export function guardTranscripts(watcher: FSWatcher): FSWatcher {
 
 function watchable(path: string): boolean {
   try {
-    const at = statSync(path)
-    return at.isFile() || at.isDirectory()
+    return statSync(path).isFile()
   } catch {
-    return true // Not there, or not to be looked up: chokidar answers it as it does any path.
+    return false // Not there, or not to be looked up: waited for, not watched.
   }
 }
