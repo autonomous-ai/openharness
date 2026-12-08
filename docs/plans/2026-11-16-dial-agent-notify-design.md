@@ -61,7 +61,8 @@ Done when, on a Mac with a dial and no Harness desktop app:
 | An ordinary finished turn with a recap | rings (today) | its tile alone (`silent`), no row, no beep, no wake; a drawer row (`list`) until 2026-11-23 |
 | On screen, a sub-agent, an empty turn | silent (today) | silent |
 
-Default: **All**, so nobody's dial changes until they choose (my call).
+Default: **Needs you** since #4906; **All** before it, so nobody's dial changed until they chose (my call). A saved
+choice, All included, is kept.
 
 ## The how (decided)
 
