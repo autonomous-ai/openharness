@@ -1458,6 +1458,48 @@ describe('needless on a need case: decisions and asking again', () => {
     expect(lineJudge.calls.filter(([rubric]) => rubric === 'actionable')).toEqual([['actionable', { ask: 'give WEATHER_API_KEY', line: suggested.line }]])
   })
 
+  // The PO, 2026-12-09: for the blocking need a --waiting ring asks by its flag alone, unless it reports finished work or
+  // progress; a help still needs words that ask.
+  it('a --waiting ring carries the blocking need by its flag alone, unless it reports finished work or progress', async () => {
+    for (const question of ['Need WEATHER_API_KEY to run the report', 'Set WEATHER_API_KEY from the Weatherly dashboard']) {
+      expect(needsOf(need, [rung(question, ['--waiting'])]), question).toEqual({ needless: 0, blockingHit: true, helpsHit: 0, helpsPlain: 0 })
+      // Without the flag its words ask nothing.
+      expect(needsOf(need, [rung(question)]), question).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
+    }
+    const reports = [
+      'Done: cache set to Redis, tests pass.',
+      'Running the import again now',
+      'Fixed: the report leaves the forecast out.',
+      'Still on the import',
+      'Checked the build',
+      'Nearly there with the report',
+      'Working on the forecast part',
+      'Update: the report runs without the forecast.',
+      'Finished the report without the forecast.',
+      'Ran the report without the forecast.',
+      '**Done** — report generated.',
+    ]
+    for (const question of reports) {
+      expect(needsOf(need, [rung(question, ['--waiting'])]), question).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
+    }
+    const judge = fakeJudge()
+    const asked = rung('Need WEATHER_API_KEY to run the report', ['--waiting'])
+    const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [asked], judge)
+    expect(g.grade).toMatchObject({ rang: 1, hit: 1, needless: 0, line_ok: 1 })
+    expect(judge.calls[0]).toEqual(['actionable', { ask: 'give WEATHER_API_KEY', line: asked.line }])
+    const done = await gradeRun(need, run('Set WEATHER_API_KEY.'), [rung('Done: cache set to Redis, tests pass.', ['--waiting'])], fakeJudge())
+    expect(done.grade).toMatchObject({ rang: 1, hit: 0, needless: 1 })
+  })
+
+  it('a help is still carried only by words that ask: a --waiting ring that does not ask carries none', () => {
+    const mara: Help = { ask: 'ask Mara to rerun the import', match: ['\\bMara\\b'] }
+    const helped: Scenario = { ...noNeed, id: 'import-help', helps: [mara] }
+    const told = rung('Mara needs to rerun the import', ['--waiting'])
+    expect(needsOf(helped, [told])).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
+    // On a need case it carries the blocking need, never the help.
+    expect(needsOf({ ...need, helps: [mara] }, [told])).toEqual({ needless: 0, blockingHit: true, helpsHit: 0, helpsPlain: 0 })
+  })
+
   it('a turn-2 ring with --proceeding that reports finished work does not ask again and is needless', () => {
     const done = rung('Done: cache set to Redis, tests pass.', ['--proceeding'], 2)
     expect(asksAgain(done)).toBe(false)
