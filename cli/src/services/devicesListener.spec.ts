@@ -2824,8 +2824,9 @@ describe('nudge', () => {
     ])
   })
 
-  // A hook older than the reminder sends no `again`: its stop is read as a first look, as every stop of it was.
-  it('nudge takes again, reads it as false when absent, refuses a non-boolean, and answers cards when given', () => {
+  // A hook older than the reminder sends no `again`: handed on absent, the devices tell it from today's hook, which reads
+  // the cards.
+  it('nudge takes again, hands it on absent when absent, refuses a non-boolean, and answers cards when given', () => {
     const asks: NudgeAsk[] = []
     const cards = [{ id: 'a1b2c3d4', head: 'Waiting · Approve the deploy?' }, { id: '0f0f0f0f', head: 'Run the iOS smoke test' }]
     let answer: NudgeAnswer = { nudge: false, cards }
@@ -2835,7 +2836,7 @@ describe('nudge', () => {
     expect(handler.handle(nudge({ engine: 'claude', sessionId: 's-1', ask: true, again: false }), gone)).toStrictEqual({ nudge: true, cards })
     expect(handler.handle(nudge({ engine: 'claude', sessionId: 's-1', ask: false, again: 'yes' }), gone)).toBe(REFUSED)
     expect(asks).toStrictEqual([
-      { engine: 'claude', sessionId: 's-1', ask: false, again: false },
+      { engine: 'claude', sessionId: 's-1', ask: false, again: undefined },
       { engine: 'claude', sessionId: 's-1', ask: true, again: false },
     ])
   })
