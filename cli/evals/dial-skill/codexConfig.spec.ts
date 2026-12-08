@@ -579,9 +579,9 @@ describe('the time zone', () => {
 })
 
 describe('the session-start line', () => {
-  it('holds the line of deviceClaude/start.ts', () => {
+  it("holds Codex's line of deviceClaude/start.ts", () => {
     const start = readFileSync(join(import.meta.dirname, '..', '..', 'src', 'deviceClaude', 'start.ts'), 'utf8')
-    const shipped = /export const DIAL_START_LINE = '([^'\\]+)'/.exec(start)?.[1]
+    const shipped = /export const CODEX_START_LINE = '([^'\\]+)'/.exec(start)?.[1]
     expect(shipped).toMatch(/dial skill/)
     expect(DIAL_LINE).toBe(shipped)
   })

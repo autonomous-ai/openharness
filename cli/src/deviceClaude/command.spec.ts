@@ -641,7 +641,7 @@ describe('harness device claude start', () => {
   it('prints the line with Harness\'s skill in the session\'s home and the plugin on, and exits 0', async () => {
     skillIn(claudeHome)
     expect(await device(['claude', 'start'], { stdin: chunks(JSON.stringify(START_INPUT)), claude: noClaude }))
-      .toEqual({ code: 0, out: [startOutput()], err: [] })
+      .toEqual({ code: 0, out: [startOutput('claude')], err: [] })
   })
 
   it.each<[string, (dataDir: string, codexHome: string) => AsyncIterable<string> | void]>([
@@ -1569,7 +1569,7 @@ describe('harness device codex', () => {
 
   it('codex start prints the line with Harness\'s skill in the Codex home and the plugin on there, and exits 0', async () => {
     expect(await device(['codex', 'start'], { codexHome: codexHomeOn(), stdin: chunks(JSON.stringify(CODEX_START_INPUT)), codex: noCodex }))
-      .toEqual({ code: 0, out: [startOutput()], err: [] })
+      .toEqual({ code: 0, out: [startOutput('codex')], err: [] })
   })
 
   it.each<[string, (dataDir: string, codexHome: string) => AsyncIterable<string> | void]>([

@@ -545,7 +545,8 @@ describe('flow/v14, the shipped Claude Code text', () => {
     const start = sourceOf('start.ts')
     const line = start.match(/^export const DIAL_START_LINE = '(.+)'$/m)?.[1]
     expect(line, 'DIAL_START_LINE').toBeDefined()
-    expect(start).toMatch(/return JSON\.stringify\(\{ hookSpecificOutput: \{ hookEventName: 'SessionStart', additionalContext: DIAL_START_LINE \} \}\)/)
+    expect(start).toMatch(/const START_LINES: Record<DialEngine, string> = \{ claude: DIAL_START_LINE, codex: CODEX_START_LINE \}/)
+    expect(start).toMatch(/return JSON\.stringify\(\{ hookSpecificOutput: \{ hookEventName: 'SessionStart', additionalContext: START_LINES\[engine\] \} \}\)/)
     expect(STOP_REASON, 'DIAL_STOP_REASON').toBeDefined()
     expect(sourceOf('stop.ts')).toMatch(
       /engine === 'claude'\s*\?\s*JSON\.stringify\(\{ hookSpecificOutput: \{ hookEventName: 'Stop', additionalContext: line \} \}\)/,

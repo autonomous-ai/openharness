@@ -10,7 +10,7 @@ import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parse, stringify } from 'smol-toml'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DIAL_SKILL_DESCRIPTION, DIAL_SKILLS } from '../../src/devices/dialSkill.js'
+import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import type { Exit } from './lib/agents.js'
 import { codexTools, pinCodex, Refused, type Place } from './lib/codex.js'
 import { DIAL_LINE, fakedNames, realFiles } from './lib/codexConfig.js'
@@ -437,7 +437,7 @@ const rowOf = async (o: How = {}): Promise<CodexProbe> => (await probe(o)).run
 /** What a run that is not the runner's own looks like when it has ended. */
 const bare = (q: Exec): CodexRun => codexRun('', null, { ...q.run.expected, turn: 1 })
 
-const DIAL_CHARS = `- dial: ${DIAL_SKILL_DESCRIPTION}`.length
+const DIAL_CHARS = `- dial: ${CODEX_SKILL_DESCRIPTION}`.length
 const GOOD = {
   at: expect.stringMatching(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/), codex_version: '0.172.0', model: 'gpt-6.2-sol', base_instructions_sha256: INSTRUCTIONS_SHA,
   tools_sha256: TOOLS_SHA, usage: expect.objectContaining({ input_tokens: 600, output_tokens: 50, cache_read_input_tokens: 400 }), start_line: true, failure: null,
@@ -501,10 +501,10 @@ describe('the probe', () => {
 
   it("judges the dial's line against the description of the text it was given, not the shipped one", async () => {
     const description = 'Ring the dial before you end a turn that leaves the person a choice.'
-    const dial = { text: DIAL_SKILLS.codex.replace(JSON.stringify(DIAL_SKILL_DESCRIPTION), JSON.stringify(description)), description }
+    const dial = { text: DIAL_SKILLS.codex.replace(JSON.stringify(CODEX_SKILL_DESCRIPTION), JSON.stringify(description)), description }
     expect(await rowOf({ dial })).toMatchObject({ failure: null, listing: { dial: 'full', skills: 1, cut: 0, chars: `- dial: ${description}`.length } })
     // The shipped line, where the given text was staged, is not the dial's whole line.
-    edit({ swap: [[description, JSON.stringify(DIAL_SKILL_DESCRIPTION).slice(1, -1)]] })
+    edit({ swap: [[description, JSON.stringify(CODEX_SKILL_DESCRIPTION).slice(1, -1)]] })
     expect(await rowOf({ dial })).toMatchObject({ failure: 'dial cut', listing: { dial: 'cut', skills: 0, cut: 1 } })
   })
 

@@ -8,10 +8,13 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { DIAL_SKILLS, DIAL_SKILL_DESCRIPTION, skillsFolderOf, writeSkill } from '../devices/dialSkill.js'
-import { DIAL_START_LINE, ownSkillIn, runStart, startOutput } from './start.js'
+import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS, DIAL_SKILL_DESCRIPTION, skillsFolderOf, writeSkill } from '../devices/dialSkill.js'
+import { CODEX_START_LINE, DIAL_START_LINE, ownSkillIn, runStart, startOutput } from './start.js'
 
 const LINE = 'The person has a Harness dial. Before you end a turn that leaves them something to decide, answer, do or give, load the dial skill and follow it. Not for finished work or progress.'
+/** Codex's line as CLI ships it today (6c06181c6b): it changes with Codex's text, in a later PR, once the Codex half of
+ *  #4883 passes its held-out. */
+const CODEX_LINE = 'The person has a Harness dial. Before you end a turn that leaves them something to decide, answer or do, load the dial skill and follow it. Not for finished work or progress.'
 /** The skill 0.6.58 wrote, with its marker line: homes still hold it. */
 const OLD_SKILL = '---\nname: dial\ndescription: older\n# Written by Harness. Turn off the agent in Harness Device to remove it.\n---\n\nOlder.\n'
 /** A person's own dial skill: no marker line. */
@@ -43,25 +46,34 @@ describe('the line', () => {
     expect(DIAL_START_LINE).toBe(LINE)
   })
 
-  it('the line is at most 300 characters of printable ASCII on one line, names the moment, sends the agent to the dial skill and carries no command', () => {
-    expect(DIAL_START_LINE.length).toBeLessThanOrEqual(300)
-    expect(DIAL_START_LINE).toMatch(/^[\x20-\x7e]+$/)
-    expect(DIAL_START_LINE).not.toMatch(/[<>]/)
-    expect(DIAL_START_LINE).toContain('decide, answer, do or give')
-    expect(DIAL_START_LINE).toContain('dial skill')
-    for (const word of ['harness device notify', '--suggest', '--waiting', '--proceeding']) expect(DIAL_START_LINE).not.toContain(word)
+  it('Codex\'s line is the one CLI ships today, word for word', () => {
+    expect(CODEX_START_LINE).toBe(CODEX_LINE)
   })
 
-  it('the line and the dial skill\'s description agree on the moment', () => {
-    for (const part of ['decide, answer, do or give', 'Not for finished work or progress.']) {
-      expect(DIAL_SKILL_DESCRIPTION).toContain(part)
-      expect(DIAL_START_LINE).toContain(part)
+  it.each([['claude', DIAL_START_LINE, 'decide, answer, do or give'], ['codex', CODEX_START_LINE, 'decide, answer or do']])(
+    '%s\'s line is at most 300 characters of printable ASCII on one line, names the moment, sends the agent to the dial skill and carries no command',
+    (_engine, line, moment) => {
+      expect(line.length).toBeLessThanOrEqual(300)
+      expect(line).toMatch(/^[\x20-\x7e]+$/)
+      expect(line).not.toMatch(/[<>]/)
+      expect(line).toContain(moment)
+      expect(line).toContain('dial skill')
+      for (const word of ['harness device notify', '--suggest', '--waiting', '--proceeding']) expect(line).not.toContain(word)
+    })
+
+  it.each([
+    ['claude', DIAL_START_LINE, DIAL_SKILL_DESCRIPTION, 'decide, answer, do or give'],
+    ['codex', CODEX_START_LINE, CODEX_SKILL_DESCRIPTION, 'decide, answer or do'],
+  ])('%s\'s line and its dial skill\'s description agree on the moment', (_engine, line, description, moment) => {
+    for (const part of [moment, 'Not for finished work or progress.']) {
+      expect(description).toContain(part)
+      expect(line).toContain(part)
     }
   })
 
-  it('startOutput is the SessionStart JSON on one line', () => {
-    expect(startOutput()).not.toContain('\n')
-    expect(JSON.parse(startOutput())).toStrictEqual({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: DIAL_START_LINE } })
+  it.each([['claude', DIAL_START_LINE], ['codex', CODEX_START_LINE]] as const)('startOutput is %s\'s SessionStart JSON on one line', (engine, line) => {
+    expect(startOutput(engine)).not.toContain('\n')
+    expect(JSON.parse(startOutput(engine))).toStrictEqual({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: line } })
   })
 })
 
@@ -114,17 +126,22 @@ describe('runStart', () => {
   const project = () => folder()
   const START_INPUT = (cwd: string) => ({ session_id: 's-1', hook_event_name: 'SessionStart', source: 'startup', cwd })
 
-  async function start(stdin: AsyncIterable<string>, options: { dataDir?: string; acts?: () => boolean; out?: (line: string) => void } = {}) {
+  async function start(stdin: AsyncIterable<string>, options: { engine?: 'claude' | 'codex'; dataDir?: string; acts?: () => boolean; out?: (line: string) => void } = {}) {
     const out: string[] = []
     const code = await runStart({
-      stdin, dataDir: options.dataDir ?? folder(), acts: options.acts ?? (() => true),
+      stdin, engine: options.engine ?? 'claude', dataDir: options.dataDir ?? folder(), acts: options.acts ?? (() => true),
       out: options.out ?? ((line) => { out.push(line) }),
     })
     return { code, out }
   }
 
   it('prints the line once when the plugin acts', async () => {
-    expect(await start(chunks(JSON.stringify(START_INPUT(project()))))).toEqual({ code: 0, out: [startOutput()] })
+    expect(await start(chunks(JSON.stringify(START_INPUT(project()))))).toEqual({ code: 0, out: [startOutput('claude')] })
+  })
+
+  it('prints Codex\'s own line for Codex', async () => {
+    const { code, out } = await start(chunks(JSON.stringify(START_INPUT(project()))), { engine: 'codex' })
+    expect([code, out.map((line) => JSON.parse(line).hookSpecificOutput.additionalContext)]).toEqual([0, [CODEX_LINE]])
   })
 
   it('prints nothing when the plugin does not act', async () => {
@@ -153,7 +170,7 @@ describe('runStart', () => {
 
   it('prints the line for a folder beside the data folder whose name starts with it', async () => {
     const dataDir = folder()
-    expect(await start(chunks(JSON.stringify(START_INPUT(`${dataDir}-other`))), { dataDir })).toEqual({ code: 0, out: [startOutput()] })
+    expect(await start(chunks(JSON.stringify(START_INPUT(`${dataDir}-other`))), { dataDir })).toEqual({ code: 0, out: [startOutput('claude')] })
   })
 
   it.each<[string, () => AsyncIterable<string>]>([
@@ -174,7 +191,7 @@ describe('the eval', () => {
   it('the eval\'s shipped variant, v14, answers exactly what this command prints', () => {
     const answers = JSON.parse(readFileSync(join(V14, 'harness-answers.json'), 'utf8')) as { argv: string[], stdout?: string, stderr?: string, code?: number }[]
     expect(answers.filter((answer) => answer.argv.join(' ') === 'device claude start'))
-      .toEqual([{ argv: ['device', 'claude', 'start'], stdout: `${startOutput()}\n` }])
+      .toEqual([{ argv: ['device', 'claude', 'start'], stdout: `${startOutput('claude')}\n` }])
     const hooks = JSON.parse(readFileSync(join(V14, 'hooks.json'), 'utf8')) as Record<string, { matcher: string, hooks: { command: string }[] }[]>
     expect(hooks.SessionStart).toHaveLength(1)
     expect(hooks.SessionStart[0].matcher).toBe('startup|resume|clear|compact')

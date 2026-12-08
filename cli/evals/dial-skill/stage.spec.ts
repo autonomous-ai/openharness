@@ -5,7 +5,7 @@ import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DIAL_SKILLS, DIAL_SKILL_DESCRIPTION } from '../../src/devices/dialSkill.js'
+import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS, DIAL_SKILL_DESCRIPTION } from '../../src/devices/dialSkill.js'
 import { devicesListenerPath } from '../../src/devices/listenerPath.js'
 import { composeNotice } from '../../src/lib/dialNotice.js'
 import { reminderHead, reminderLine } from '../../src/lib/dialReminder.js'
@@ -1355,8 +1355,8 @@ describe('dialTextOf', () => {
     expect(dialTextOf(text)).toEqual({ text, description })
   })
 
-  it.each(['claude', 'codex'] as const)("takes the text Harness ships for %s as it is, byte for byte", (engine) => {
-    expect(dialTextOf(DIAL_SKILLS[engine])).toEqual({ text: DIAL_SKILLS[engine], description: DIAL_SKILL_DESCRIPTION })
+  it.each([['claude', DIAL_SKILL_DESCRIPTION], ['codex', CODEX_SKILL_DESCRIPTION]] as const)("takes the text Harness ships for %s as it is, byte for byte", (engine, description) => {
+    expect(dialTextOf(DIAL_SKILLS[engine])).toEqual({ text: DIAL_SKILLS[engine], description })
   })
 
   // Each is a scalar YAML reads otherwise, or not at all: the engine would list another line, or skip the skill

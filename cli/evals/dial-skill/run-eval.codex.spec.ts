@@ -11,7 +11,7 @@ import { hostname, tmpdir, userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { DIAL_SKILL_DESCRIPTION, DIAL_SKILLS } from '../../src/devices/dialSkill.js'
+import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { makeHome } from './lib/codexHome.js'
 import { OTHERS_WAIT_MS, type Proc } from './lib/codexOthers.js'
 import { PREFLIGHT, PREFLIGHT_PROMPT, type Stock } from './lib/codexProbe.js'
@@ -601,7 +601,7 @@ describe.concurrent('a pass on a stub', () => {
 
   it('stages the --skill-file text, probes its listing against its own description and keeps the text in the variant', on(async (b) => {
     plan(b, {})
-    const shipped = `description: ${JSON.stringify(DIAL_SKILL_DESCRIPTION)}`
+    const shipped = `description: ${JSON.stringify(CODEX_SKILL_DESCRIPTION)}`
     expect(DIAL_SKILLS.codex).toContain(shipped)
     const text = DIAL_SKILLS.codex.replace(shipped, 'description: "Ring the dial before you end a turn that leaves the person a choice."')
     writeFileSync(join(b.dir, 'SKILL.md'), text)
