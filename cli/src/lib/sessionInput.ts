@@ -1123,6 +1123,15 @@ export class SessionInputController {
     this.states.delete(sessionId)
   }
 
+  /** Cursor leaves the previous prompt on its "→" line after the turn, and a message typed onto it went as one run-on
+   *  prompt with it (the adapter logged a turn starting with the previous message's text). Only that echo is cleared:
+   *  never a person's draft, which a blind C-u wiped with it (#4843, #4850). With no prompt known, after a restart,
+   *  nothing on the line can be told from a draft, so nothing is cleared. */
+  private async clearLastPromptEcho(session: RegisteredSession, state: InputState): Promise<void> {
+    const capture = state.lastPrompt === null ? null : await this.deps.capture?.(session.agentId)
+    if (capture && cursorComposerEchoes(capture, state.lastPrompt ?? '')) await this.deps.sendKey(session.agentId, 'C-u')
+  }
+
   /** Preserve the established injection path for every caller that opts out of receipts. */
   private async injectLegacy(sessionId: string, session: RegisteredSession, content: string, receipt?: MessageReceipt, firstPaste?: number): Promise<void> {
     const state = this.state(sessionId)
@@ -1143,21 +1152,9 @@ export class SessionInputController {
     }
     if (this.refuseHeldMessage(sessionId, undefined, receipt)) return
     if (session.engine === 'cursor') {
-      // Cursor leaves the previous prompt sitting in its composer after the turn completes — the text is
-      // still on the "→" line long after the answer and its recap have arrived. sendToTmux() types into
-      // whatever is already there, so the next message is APPENDED to the last one and the pair is
-      // submitted as a single run-on prompt:
-      //   "…đầu tư dài hạn" + "Có nên mua thêm eth không…"
-      // The agent then answers a question nobody asked, and the device shows a recap for it.
-      //
-      // The adapter already NOTICED this — onTurnStarted logs "observed a different terminal prompt while
-      // awaiting submit" when the fingerprint of the started turn does not match what we sent — but it
-      // only warned and carried on. Clear the line first so the composer is ours alone.
-      //
-      // C-u (kill-to-start-of-line) is a no-op on an empty composer, so this costs nothing in the normal
-      // case. It does discard a draft a human was typing in the terminal — but pasting into that draft
-      // would corrupt it into a run-on prompt anyway, which is worse and harder to notice.
-      await this.deps.sendKey(session.agentId, 'C-u')
+      // A person's message from the app is never held for a draft, but clears only the last prompt's echo, as a delivery
+      // does: a blind C-u wiped a draft typed in the terminal (#4850). With a draft there, the message is typed after it.
+      await this.clearLastPromptEcho(session, state)
       if (!current()) { gone(); return }
     }
     const waitingForEngine = this.engineReady(sessionId, session, false)
@@ -1283,11 +1280,8 @@ export class SessionInputController {
       }
       if (session.engine === 'cursor' && !deliveryId.startsWith('team:')) {
         if (this.deps.moveGate?.refused(session.agentId)) { this.finishDelivery(sessionId, state, 'rejected', 'held'); receipt?.('held'); return }
-        // Cursor leaves the previous prompt on its "→" line after the turn, and a message typed onto it went as one run-on
-        // prompt with it. A delivery waits for an empty box, so that echo alone is cleared: never a person's draft, which a
-        // blind C-u wiped with it (#4843).
-        const capture = state.lastPrompt === null ? null : await this.deps.capture?.(session.agentId)
-        if (capture && cursorComposerEchoes(capture, state.lastPrompt ?? '')) await this.deps.sendKey(session.agentId, 'C-u')
+        // A delivery waits for an empty box, so the last prompt's echo alone is cleared (#4843).
+        await this.clearLastPromptEcho(session, state)
       }
       if (state.cancelled || this.states.get(sessionId) !== state) return
       // Typed into a turn already running, an engine that takes typing mid-turn holds it as that turn's follow-up (#4836).
