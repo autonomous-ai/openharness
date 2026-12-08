@@ -751,6 +751,133 @@ class LocalRunTests(GitFixture, unittest.TestCase):
                          {"cli-core": dict(command="npm run test:core", cwd="cli", platform="macos")})
 
 
+BASELINE = "cli/coverage-baseline.core.json"
+GAP = dict(statements=2, branches=2, functions=1, lines=2)
+
+
+def baseline(entries):
+    """A baseline file as the repository keeps it: one entry a line, keys sorted."""
+    return "{\n" + ",\n".join(f"  {json.dumps(key)}: {json.dumps(gap)}" for key, gap in sorted(entries.items())) + "\n}\n"
+
+
+# The baseline holds uncovered counts and only shrinks: --run compares HEAD's with the base's before any check runs.
+class BaselineGrowthTests(GitFixture, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.write("cli/fake.py", FAKE)
+        self.write(BASELINE, baseline({"lib/a.ts": GAP, "lib/c.ts": GAP}))
+        self.base = self.commit()
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        self.marker = Path(outside.name) / "marker"
+        self.table = {"cli-core": dict(fake(f'mark "{self.marker}"'), paths=(BASELINE,))}
+
+    def run_with(self, entries=None, text=None, base=None):
+        self.write(BASELINE, text if text is not None else baseline(entries))
+        self.commit()
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(checks.CHECKS, self.table, clear=True):
+            code = checks.run(self.root, base or self.base, out, err)
+        return code, out.getvalue(), err.getvalue()
+
+    def assertRefused(self, result, items):
+        self.assertEqual(result, (1, "", f"Local checks not run: {BASELINE} grew against {self.base}: {items};"
+                                         " the baseline only shrinks.\n"))
+        self.assertFalse(self.marker.exists())
+
+    def test_the_script_names_the_baseline_cli_core_maps(self):
+        self.assertEqual(checks.BASELINE, BASELINE)
+        self.assertEqual(checks.required_checks([BASELINE]), ["cli-core"])
+
+    def test_a_new_key_is_refused_and_nothing_runs(self):
+        self.assertRefused(self.run_with({"lib/a.ts": GAP, "lib/b.ts": GAP, "lib/c.ts": GAP}), "lib/b.ts is new")
+
+    def test_a_renamed_key_is_a_new_key(self):
+        self.assertRefused(self.run_with({"lib/c.ts": GAP, "lib/z.ts": GAP}), "lib/z.ts is new")
+
+    def test_a_raised_count_is_refused_even_when_another_is_lowered(self):
+        self.assertRefused(self.run_with({"lib/a.ts": dict(GAP, statements=1, lines=3), "lib/c.ts": GAP}),
+                           "lib/a.ts lines 2 → 3")
+
+    def test_every_growth_is_named(self):
+        self.assertRefused(self.run_with({"lib/a.ts": dict(GAP, branches=3, functions=4), "lib/b.ts": GAP,
+                                          "lib/c.ts": GAP}),
+                           "lib/a.ts branches 2 → 3, lib/a.ts functions 1 → 4, lib/b.ts is new")
+
+    def test_a_deleted_key_and_a_lowered_count_run_the_check(self):
+        code, out, err = self.run_with({"lib/a.ts": dict(GAP, lines=0)})
+        self.assertEqual(code, 0, err)
+        self.assertTrue(self.marker.exists())
+        self.assertEqual(len(checks.FENCE.findall(out)), 1)
+
+    def test_a_base_without_the_file_notes_it_and_runs(self):
+        self.git("rm", "-q", BASELINE)
+        self.base = self.commit()
+        code, out, err = self.run_with({"lib/a.ts": GAP})
+        self.assertEqual(code, 0, err)
+        self.assertTrue(err.startswith(f"{BASELINE} is new against {self.base}.\n"))
+        self.assertTrue(self.marker.exists())
+
+    def test_head_without_the_file_has_nothing_to_compare(self):
+        self.git("rm", "-q", BASELINE)
+        self.commit()
+        self.assertEqual(checks.baseline_growth(self.root, self.base), [])
+
+    def test_the_growth_is_measured_from_where_the_branch_left_the_base(self):
+        # The base lowers an entry after the branch left it: the branch did not raise it, so nothing grew.
+        self.git("checkout", "-qb", "base")
+        self.write(BASELINE, baseline({"lib/a.ts": dict(GAP, lines=1), "lib/c.ts": GAP}))
+        self.commit()
+        self.git("checkout", "-q", "-")
+        self.write("cli/other.txt")
+        self.commit()
+        self.assertEqual(checks.baseline_growth(self.root, "base"), [])
+
+    def test_a_base_git_cannot_reach_is_refused_with_the_fetch_sentence(self):
+        code, out, err = self.run_with({"lib/a.ts": GAP, "lib/b.ts": GAP}, base="no-such-ref")
+        self.assertEqual((code, out, err), (1, "", "Local checks not run: git cannot compare the base with HEAD;"
+                                                   " fetch it or pass --base REF.\n"))
+        self.assertFalse(self.marker.exists())
+        for base in ("no-such-ref", "--output=leak"):
+            with self.subTest(base=base), self.assertRaisesRegex(ValueError, "^git cannot compare the base with HEAD;"
+                                                                              " fetch it or pass --base REF$"):
+                checks.baseline_growth(self.root, base)
+        self.assertEqual(list(self.root.glob("leak*")), [])
+
+    def test_a_file_that_is_not_an_object_of_counts_is_refused_with_a_sentence(self):
+        bad = ("not json", "[]", '{"lib/a.ts": []}', '{"lib/a.ts": {"statements": 2, "branches": 2, "functions": 1}}',
+               '{"lib/a.ts": {"statements": 2, "branches": 2, "functions": 1, "lines": 2, "extra": 0}}',
+               '{"lib/a.ts": {"statements": -1, "branches": 2, "functions": 1, "lines": 2}}',
+               '{"lib/a.ts": {"statements": 1.5, "branches": 2, "functions": 1, "lines": 2}}',
+               '{"lib/a.ts": {"statements": true, "branches": 2, "functions": 1, "lines": 2}}', "[" * 100000)
+        for text in bad:
+            with self.subTest(text=text[:40]):
+                self.git("reset", "-q", "--hard", self.base)
+                code, out, err = self.run_with(text=text)
+                self.assertEqual((code, out, err), (1, "", f"Local checks not run: {BASELINE} at HEAD is not"
+                                                           " an object of uncovered counts.\n"))
+                self.assertFalse(self.marker.exists())
+        # The base's file is read the same way.
+        self.git("reset", "-q", "--hard", self.base)
+        self.write(BASELINE, "not json")
+        broken = self.commit()
+        self.assertEqual(self.run_with({"lib/a.ts": GAP}, base=broken),
+                         (1, "", f"Local checks not run: {BASELINE} at {broken} is not an object of uncovered"
+                                 " counts.\n"))
+        with self.assertRaisesRegex(ValueError, f"^{re.escape(BASELINE)} at {broken} is not an object of"
+                                                " uncovered counts$"):
+            checks.baseline_growth(self.root, broken)
+
+    def test_the_command_line_refuses_a_broken_file_without_a_traceback(self):
+        self.write(BASELINE, "not json")
+        self.commit()
+        result = subprocess.run([sys.executable, SCRIPTS / "local-checks.py", "--run", "--base", self.base],
+                                cwd=self.root, text=True, capture_output=True, timeout=60)
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (1, "", f"Local checks not run: {BASELINE} at HEAD is not an object of uncovered"
+                                 " counts.\n"))
+
+
 class PullRequestTemplateTests(unittest.TestCase):
     # A body opened from the template and given --run's output must hold one fence: two are refused.
     def test_the_template_names_run_and_carries_no_fence_of_its_own(self):
