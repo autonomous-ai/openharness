@@ -1834,6 +1834,63 @@ static void nav_test_back_tab_agent_over_app_ring(void) {
     open_notice("a7");
     CHECK(!strcmp(top()->agent, "a7") && top()->tab == 1 && !strcmp(top()->tab_id, "s2"));
 }
+// ---- the daemon left some tab's ids out (a swarms frame past the ids' bound): the front tab's room (decision 8) ----
+// Build a1 a2 a3 selected (its ids, or its tiles and no ids, as `tiles` says), Docs `agents` 2 with no ids, a5 from the
+// library: no tab names a5, and Docs may be where it lives.
+static void ids_left_out(const cable_tile_t *tiles, int tile_count) {
+    fresh();
+    static const char *x[] = {"a1", "a2", "a3"};
+    const char *const *ids[2] = {tiles ? NULL : x, NULL};
+    uint8_t cnt[2] = {tiles ? 0 : 3, 0};
+    cable_swarm_t it[2] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 2, 2}};
+    pod_model_swarms(&M, it, ids, cnt, 2, "s1", tiles, tile_count);
+    pod_model_library_row(&M, "a5", "Echo", "claude", "mac", "finished", 5, 30);
+    pod_nav_sync(&N, &M);
+}
+static void opens_in_build(void) {
+    open_notice("a5");
+    CHECK(!strcmp(top()->agent, "a5") && top()->tab == 0 && !strcmp(top()->tab_id, "s1"));
+    const uint8_t depth = N.depth;
+    pod_nav_sync(&N, &M);
+    CHECK(N.depth == depth && !strcmp(top()->agent, "a5") && !strcmp(top()->tab_id, "s1"));
+    for (int i = 0; i < 5; i++) {
+        act(POD_A_NEXT, 0, 0);
+        CHECK(top()->tab == 0 && !strcmp(top()->tab_id, "s1") && strcmp(top()->agent, "a4"));
+    }
+}
+static void nav_test_front_tab_when_ids_left_out(void) {
+    ids_left_out(NULL, 0);
+    CHECK(M.tab_count == 2 && M.tabs[0].members_known && !M.tabs[1].members_known);
+    opens_in_build();
+    // Today's rules kept. Every tab's ids known: a9, no tab's, opens on Recent.
+    fresh();
+    pod_model_library_row(&M, "a9", "India", "claude", "mac", "finished", 5, 30);
+    pod_nav_sync(&N, &M);
+    open_notice("a9");
+    CHECK(!strcmp(top()->agent, "a9") && top()->tab == POD_TAB_RECENT);
+    // An agent of another app: Recent, as today.
+    ids_left_out(NULL, 0);
+    pod_model_agent_app(&M, "a5", "orca", POD_CAPS_ALL);
+    open_notice("a5");
+    CHECK(!strcmp(top()->agent, "a5") && top()->tab == POD_TAB_RECENT);
+    // The window's tab hidden (selected == tab_count): Recent.
+    fresh();
+    static const char *x[] = {"a1", "a2", "a3"};
+    const char *const *ids[3] = {x, NULL, NULL};
+    uint8_t cnt[3] = {3, 0, 0};
+    cable_swarm_t it[3] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 2, 2}, {"s3", "Shell", 0, 1}};
+    pod_model_swarms(&M, it, ids, cnt, 3, "s3", NULL, 0);
+    pod_model_library_row(&M, "a5", "Echo", "claude", "mac", "finished", 5, 30);
+    pod_nav_sync(&N, &M);
+    CHECK(M.tab_count == 2 && M.selected == M.tab_count);
+    open_notice("a5");
+    CHECK(!strcmp(top()->agent, "a5") && top()->tab == POD_TAB_RECENT);
+    // Task 6's last frame that fits (`member ids dropped`): no tab has ids, the selected tab keeps its tiles.
+    static const cable_tile_t three[3] = {{0, 0, 300, 1000, "a1"}, {300, 0, 600, 1000, "a2"}, {600, 0, 1000, 1000, "a3"}};
+    ids_left_out(three, 3);
+    CHECK(M.tabs[0].has_rects && !M.tabs[1].members_known);
+    opens_in_build();
+}
 // A pick of the app already shown opens its first agent's room at once; the pick still goes to the Mac.
 static void nav_test_pick_shown_app_opens(void) {
     ring();
@@ -1979,6 +2036,7 @@ int main(void) {
     nav_test_held_agent_placed_or_moved();
     nav_test_selected_tab_member_with_no_tile();
     nav_test_back_tab_agent_over_app_ring();
+    nav_test_front_tab_when_ids_left_out();
     nav_test_pick_shown_app_opens();
     nav_test_working_card_room();
     nav_test_home_lands_on_room_tab();
