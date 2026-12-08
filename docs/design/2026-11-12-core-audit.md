@@ -310,7 +310,8 @@ An exception, for input (the repo owner, 2026-12-08, option (a2)). The core offe
 the owner alone (a process on this computer, or the owner's paired app, sealed over the relay). A request has the pane
 alone (`core/deviceInput.ts` `exclusiveWrite`): it waits for every write in the pane to end (a Device's, a message's
 paste and its Enter, a retry's keys, another request's), and every write that comes while it presses waits for it. It is
-refused (`PANE_BUSY`, nothing pressed) while a caller holds the pane (a question being answered, the model picker), and
+refused (`PANE_BUSY`, nothing pressed) while a caller holds the pane (a question being answered, the model picker) or the
+agent changes host (a move begun between two keys ends the request as a key not taken), and
 no caller takes the pane while it presses. It waits until its sender's deadline or 8 s, whichever is sooner, then is
 refused, nothing pressed. Desktop's raw terminal stream (a person typing in the pane) takes no lock, so a leader's Enter
 can submit a person's half-typed draft in that pane: no screen is read before a key (decided, PM, 2026-12-08). Why: a
