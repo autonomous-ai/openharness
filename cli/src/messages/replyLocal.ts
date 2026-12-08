@@ -7,9 +7,9 @@
  * A program is not an agent: `outsideCaller` (agentClient/model.ts) does not recognise it, and Harness reads it as the
  * person, as `harness reply` to a cloud harness already does. So this is the person's own reach, with three bounds of
  * its own: the person's switch (`programs-reply`, off by default; `agents-tell-agents` is about agents), only an idle
- * harness (one that waits on a question or a permission is the person's alone to answer), and the mailbox (mailbox.ts),
- * which types the words once the composer is free and never over a person's draft. The bounds are `tell`'s: its
- * length, its rate and its queue.
+ * harness (one that waits on a question or a permission is the person's to answer, or the tab's leader's with
+ * `harness keys`), and the mailbox (mailbox.ts), which types the words once the composer is free and never over a
+ * person's draft. The bounds are `tell`'s: its length, its rate and its queue.
  *
  * Its messages are kept under the pseudo-tab `replied`, as `tell`'s are under `told`: no tab carries them.
  */
@@ -40,11 +40,11 @@ export function replyRefusal(check: ReplyCheck): ReplyRefusal | null {
   if (!check.on) return { code: 'REPLY_OFF', message: REPLY_OFF_TEXT }
   if (!check.live) return { code: 'NOT_RUNNING', message: 'That harness is no longer running: it was closed or stopped. Start a new harness with the whole task.' }
   // Working, it would get the words at its next tool call, inside work the person did not ask to change; unknown, it may
-  // be waiting on a question or a permission, which only the person answers.
+  // be waiting on a question or a permission, which the person answers, or the tab's leader with harness keys.
   if (check.activity !== 'idle') {
     return { code: 'NOT_IDLE', message: check.activity === 'working'
       ? 'That harness is working. Wait for it to finish (harness wait), then reply.'
-      : 'That harness is not idle: it may be waiting for the person (a question or a permission). Only they answer that.' }
+      : "That harness is not idle: it may be waiting for an answer (a question or a permission): the person gives it, or the tab's leader with harness keys." }
   }
   return null
 }

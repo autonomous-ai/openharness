@@ -867,7 +867,7 @@ async function psMachines(s: Setup, all: boolean, json: boolean): Promise<number
  *  [sentence]: what a held one tells the person. */
 function showNext(env: NodeJS.ProcessEnv, state: State, yours: boolean, at: string, canTell: boolean, background: number | null, sentence?: string): NextStep[] {
   if (state === 'held') return [{ tell: `tell the person: ${sentence}` }]
-  if (state === 'needs-input') return [{ tell: 'tell the person; only they answer it (a question or a permission).' }]
+  if (state === 'needs-input') return [{ tell: "tell the person; they answer it (a question or a permission), or the tab's leader with harness keys." }]
   if (state === 'working' || state === 'unknown' || state === 'starting' || state === 'installing') return [{ run: step(env, 'wait', at), when: 'until it stops working' }]
   // It keeps what it learned: more work for it costs less than a new harness told everything again.
   const tell: NextStep[] = canTell ? [{ run: tellStep(env, at), when: 'to give it more work in the same conversation' }] : []
@@ -1222,7 +1222,7 @@ async function replyInPane(s: Setup, o: Opened, t: Target, text: string, at: str
   }
   // An idle screen before its first task is taken is not idle: words typed now would go before that task.
   if (listedStateOf(t.frame) === 'starting') throw new AgentClientError('NOT_IDLE', `${name} is starting: wait for it, then reply.`)
-  if (state !== 'idle') throw new AgentClientError('NOT_IDLE', state === 'working' ? `${name} is working. Wait for it to finish (${step(s.env, 'wait', at)}), then reply.` : `${name} is not idle: it may be waiting for the person (a question or a permission). Only they answer that.`)
+  if (state !== 'idle') throw new AgentClientError('NOT_IDLE', state === 'working' ? `${name} is working. Wait for it to finish (${step(s.env, 'wait', at)}), then reply.` : `${name} is not idle: it may be waiting for an answer (a question or a permission): the person gives it, or the tab's leader with harness keys.`)
   let reply: Record<string, unknown>
   try { reply = await s.record({ port: o.where.port, dataDir: o.where.dataDir, machineId: t.machineId }, { action: 'reply_local', machine: o.machine, agentId: t.frame.id, text }, 20_000) } catch (error) {
     if (error instanceof MessageError) throw new AgentClientError(error.code, error.message)
@@ -1440,7 +1440,7 @@ function pushedBy(s: Setup) {
 function waitNext(state: string, run: { read: string; again: string; list: string }, sentence?: string): NextStep[] {
   switch (state) {
     case 'idle': return [{ run: run.read, when: 'to read its answer' }]
-    case 'needs-input': return [{ tell: 'tell the person; only they answer it (a question or a permission).' }]
+    case 'needs-input': return [{ tell: "tell the person; they answer it (a question or a permission), or the tab's leader with harness keys." }]
     case 'held': return [{ tell: `tell the person: ${sentence}` }]
     case 'timeout': case 'installing': case 'starting': return [{ run: run.again, when: 'to keep waiting' }]
     case 'stopped': return [{ run: run.read, when: 'its answer is kept' }]
@@ -1655,7 +1655,7 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         if (r.state === 'closed') { s.out(`${r.name}: closed (you closed it)`); continue }
         const read = step(s.env, 'show', onAway(addressOf({ machineId: '', agentId: r.id, name: r.name, engine: '' }), away))
         const next = r.state === 'idle' ? `read it: ${read}`
-          : r.state === 'needs-input' ? 'it waits for the person (a question or a permission); only the person answers it'
+          : r.state === 'needs-input' ? "it waits for an answer (a question or a permission): the person gives it, or the tab's leader with harness keys"
           : r.state === 'held' ? `${r.namedState} Only the person can fix this.`
           : r.state === 'timeout' && r.backgroundCommands ? `${backgroundSaid(r.backgroundCommands)}; wait again or read it: ${read}`
           // Recovering by itself (a live view rebuilding): what it says replaces "still working".
