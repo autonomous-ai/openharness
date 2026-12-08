@@ -451,9 +451,8 @@ export function createKeyRequest({ resolve, key, locked }: KeyRequestDeps) {
       console.log(`[keys] ${named ? sid(agentId) : '-'} ${Array.isArray(keys) ? keys.length : 0} keys · ${outcome}${why ? ` ${why}` : ''}`)
       answer(result)
     }
-    // Every name one `LEGACY_KEYS` maps to a string: what every object inherits (`toString`) is found in it too, as a function.
     if (!named || !Array.isArray(keys) || keys.length < 1 || keys.length > KEYS_PER_REQUEST
-      || !keys.every((name) => typeof name === 'string' && typeof terminalLogicalKey(name) === 'string')) {
+      || !keys.every((name) => typeof name === 'string' && terminalLogicalKey(name) !== null)) {
       finish({ error: 'INVALID_REQUEST' })
       return
     }
