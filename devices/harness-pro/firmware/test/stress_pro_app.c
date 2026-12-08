@@ -174,8 +174,8 @@ static void send_agents(int a)
     pro_app_agents(&r, 1, false, true);
 }
 
-// The welcome's apps.switch and the daemon's app list: Home has the Tabs | Apps pill, so random taps choose Apps and pick
-// cards while the other feeds run.
+// The welcome's apps.switch and the daemon's app list: Home lists the Harness card and the app cards, so random taps open
+// the tabs, choose Apps and pick cards while the other feeds run.
 static void send_apps(void)
 {
     static const cable_app_t apps[3] = {{"harness", "Harness", 3, 0, 1}, {"codex", "ChatGPT", 2, 0, 1}, {"vscode", "VS Code", 1, 0, 0}};

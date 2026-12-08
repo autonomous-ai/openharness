@@ -2275,13 +2275,13 @@ static bool text_in(const char *t, uint32_t rgb) {
     return false;
 }
 static int frame_tab(void) { return U.nav.stack[U.nav.depth - 1].tab; }
-// setup() with apps.switch and the app list, Harness shown; Apps chosen on the pill, then ChatGPT's card picked.
+// setup() with apps.switch and the app list, Harness shown; a swipe from the Harness card to ChatGPT's card, then picked.
 static void pick_codex(void) {
     setup();
     pro_app_apps_switch(true);
     pro_app_apps(APP_ROWS, 3, "harness");
     render();
-    tap(POD_A_HOME_APPS, 0);
+    swipe_next();
     tap(POD_A_PICK_APP, 1);
     CHECK(R.picks == 1 && !strcmp(R.pick_app, "codex") && U.nav.depth == 1 && !strcmp(U.landing, "codex"));
 }
@@ -2291,9 +2291,10 @@ static void apps_click_through(void) {
     pro_app_apps_switch(true);
     pro_app_apps(APP_ROWS, 3, "harness");
     render();
-    CHECK(hit(POD_A_HOME_TABS, 0) && hit(POD_A_HOME_APPS, 0) && text_in("Tabs", PH_INK) && text_in("Apps", PH_MUTED));
-    tap(POD_A_HOME_APPS, 0);
-    CHECK(U.nav.home_apps && U.nav.stack[0].scroll == POD_HOME_APP0 && hit(POD_A_PICK_APP, 1) && text_in("Apps", PH_INK));
+    // level 1: the Harness card, no pill
+    CHECK(hit(POD_A_HOME_TABS, 0) && !strcmp(hit(POD_A_HOME_TABS, 0)->id, "harness") && !hit(POD_A_HOME_APPS, 0) && !text_in("Tabs", PH_INK));
+    swipe_next();
+    CHECK(U.nav.depth == 1 && !U.nav.home_tabs && U.nav.stack[0].scroll == POD_HOME_APP0 && hit(POD_A_PICK_APP, 1));
     swipe_next();
     CHECK(U.nav.depth == 1 && !strcmp(U.nav.home_app, "vscode") && hit(POD_A_PICK_APP, 2));
     swipe_prev();
@@ -2310,10 +2311,16 @@ static void apps_click_through(void) {
     swipe_next();
     CHECK(!strcmp(cur(), "a5") && R.picks == 0);
     drag(360, 700, 360, 560, 8);   // up from the bottom edge: Home, on the app's card
-    CHECK(U.nav.depth == 1 && U.nav.home_apps && U.nav.stack[0].scroll == POD_HOME_APP0 && !strcmp(U.nav.home_app, "codex") && R.picks == 0);
+    CHECK(U.nav.depth == 1 && !U.nav.home_tabs && U.nav.stack[0].scroll == POD_HOME_APP0 && !strcmp(U.nav.home_app, "codex") && R.picks == 0);
     U.model.selected = 1;   // the window's tab is Frontend (a swarms feed saying so would follow it into the tab)
-    tap(POD_A_HOME_TABS, 0);
-    CHECK(!U.nav.home_apps && U.nav.stack[0].scroll == 1 && R.picks == 0);   // the selected tab
+    swipe_prev();
+    CHECK(U.nav.stack[0].scroll == POD_HOME_HARNESS);
+    tap(POD_A_HOME_TABS, 0);   // the Harness card: level 2, on the selected tab
+    CHECK(U.nav.home_tabs && U.nav.stack[0].scroll == 1 && R.picks == 0);
+    render();
+    CHECK(hit(POD_A_HOME_APPS, 0) && text_in("Tabs", PH_INK) && text_in("Apps", PH_MUTED));
+    tap(POD_A_HOME_APPS, 0);
+    CHECK(!U.nav.home_tabs && U.nav.stack[0].scroll == POD_HOME_HARNESS && R.picks == 0);
     // The agents first (Harness still shown), the apps frame second: the room opens on the apps frame.
     pick_codex();
     feed_agents(true, false, true);
@@ -2349,7 +2356,7 @@ static void window_shut_lists_apps_at_once(void) {
     feed_agents(false, false, true);
     pro_app_apps_switch(true);
     pro_app_apps(APP_ROWS, 3, "harness");
-    CHECK(U.model.has_window && U.nav.depth == 1 && U.nav.stack[0].scroll == 0);
+    CHECK(U.model.has_window && U.nav.depth == 1 && U.nav.stack[0].scroll == POD_HOME_HARNESS);   // level 1 with the window
     feed_agents(false, false, false);
     CHECK(!U.model.has_window && U.nav.depth == 1 && U.nav.stack[0].scroll == POD_HOME_APP0 && !strcmp(U.nav.home_app, "harness"));
     CHECK(LOCK_DEPTH == 0);
