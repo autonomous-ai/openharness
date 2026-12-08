@@ -832,6 +832,31 @@ static void scroll_reset(void)
     ht_needs_scroll_reset(&n);
     assert(scroll_of("a") == 0 && scroll_of("b") == 0);
 }
+// What the Pro's band counts: every row held that waits on the person and is not on the glass, and the first of them.
+static void waiting(void)
+{
+    int f = 7;
+    start("");
+    assert(ht_needs_waiting(&n, &f) == 0 && f == -1);
+    assert(ht_needs_waiting(&n, NULL) == 0);
+    start("abc");
+    assert(ht_needs_waiting(&n, &f) == 3 && f == 0);
+    start("pab");   // a row that proceeds is not counted, even first
+    assert(ht_needs_waiting(&n, &f) == 2 && f == 1);
+    start("pq");
+    assert(ht_needs_waiting(&n, &f) == 0 && f == -1);
+    start("aBc");   // ahead counts as behind does
+    assert(ht_needs_waiting(&n, &f) == 3 && f == 0);
+    start("abc");
+    assert(ht_needs_open(&n, "a", false, 11000));   // on the glass: not counted
+    assert(ht_needs_waiting(&n, &f) == 2 && f == 1);
+    ht_needs_aside(&n);                             // set aside: counted again
+    assert(ht_needs_waiting(&n, &f) == 3 && f == 0);
+    start("wab");
+    assert(ht_needs_waiting(&n, &f) == 3 && f == 0);
+    start("abcdefgh");
+    assert(ht_needs_waiting(&n, &f) == 8 && f == 0);
+}
 // Whatever comes in whatever order: an id opens by itself at most once while its row stays, the page is one of the rows,
 // no row is there twice, and nothing is kept of a row that is gone. No list puts a page on the glass but in the place of
 // one that went: one that may take the screen, or any after a Clarify. After a Voice it names one, and changes none.
@@ -922,6 +947,7 @@ int main(void)
     scroll_by_id();
     scroll_clamp();
     scroll_reset();
+    waiting();
     anything();
     printf("needs: PASS (states by id, the guards, 2 s and 0.7 s, pages, one send at a time, 80 s, two whole texts, "
            "scroll by id in 372 and 326 px); row=%zu state=%zu texts=%zu bytes\n",
