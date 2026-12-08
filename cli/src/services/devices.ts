@@ -1981,7 +1981,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // Needs you: an ordinary finished turn draws its tile alone, with no drawer row, however its tier was decided.
       const tileOnly = needsYou && event.failed !== true
       // A card from an earlier turn no longer silences an alert turn end (#4825): it rings, and cardBack puts the card's
-      // row back, as after a failed turn. A listed or silent one would only replace the card's row: silent, rule:notice.
+      // row back, as after a failed turn. A listed one would only take the card's row: it goes silent, under rule:notice.
       const earlier = event.failed !== true && notice === 'earlier'
       // Decided once already, by the recaps (services/recaps.ts) or another machine, for the phone as well: the dial
       // follows it and nobody is asked again, but Needs you is this computer's, so an ordinary turn is lowered here. A
@@ -2019,8 +2019,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       void cable.turnError(event.agentId, event.text).then(() => cardBack(event.agentId, 'alert'))
     }
   }
-  /** A failed turn rings whatever card its agent holds (rule 8), and its recap or error took that agent's drawer row: the
-   *  dial keeps one an agent. The card stays on the dial, so its row goes back over it, after the frame that took it. */
+  /** A failed turn rings whatever card its agent holds (rule 8), and an alert end whatever card an earlier turn left
+   *  (#4825): its recap or error took that agent's drawer row, as the dial keeps one an agent. The card stays on the dial,
+   *  so its row goes back over it, after the frame that took it. */
   const cardBack = (agentId: string, tier: Tier): void => part.call('notices', () => {
     if (tier !== 'silent' && notices.pending(agentId)) redrawNotices([agentId])
   })

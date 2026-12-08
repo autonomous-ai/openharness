@@ -9911,9 +9911,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(logs.filter((line) => line.includes('rule:notice'))).toEqual([])
     })
 
-    // Rule 8 (the PM, 2026-11-27): any open card keeps its agent's turn ends silent, a proceeding or plain one too, so a
-    // recap never takes the card's drawer row. A failed turn rings whatever card it holds, and the card's row goes back
-    // over the error's.
+    // Rule 8 (the PM, 2026-11-27), since #4825 for the card's own turn alone: an open card rung in the turn keeps its end
+    // silent, a proceeding or plain one too, so a recap never takes the card's drawer row. A failed turn rings whatever
+    // card it holds, and the card's row goes back over the error's.
     it.each([['proceeding', 'Proceeding · Ship it · Doing: the tests'], ['plain', LINE]])(
       'an agent whose only open card is %s gets a silent ordinary turn end; a failed turn rings, then its card\'s row comes back', async (_, text) => {
         const { port, listener } = devices({ core: bound(), decideTier: null })
