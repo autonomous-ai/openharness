@@ -1333,6 +1333,9 @@ export class SessionInputController {
         this.deps.onSubmitted?.(sessionId, content)
         return
       }
+      // A person's message typed before it, into an engine that takes typing mid-turn, was taken as the message before this
+      // one, as [injectLegacy] settles it: the turn that starts next is read against this one's text.
+      this.settle(state, 'taken')
       state.awaitingFingerprint = fingerprint(content)
       state.deliveryFingerprint = state.awaitingFingerprint
       state.awaitingContent = content
