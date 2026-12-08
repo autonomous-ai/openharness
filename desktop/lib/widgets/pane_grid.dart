@@ -473,7 +473,11 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
     }
   }
 
-  void _revealFocusedPane({bool correctingLayout = false}) {
+  /// [sideways] false leaves the horizontal offset where it is.
+  void _revealFocusedPane({
+    bool correctingLayout = false,
+    bool sideways = true,
+  }) {
     final viewport = _viewportSize;
     if (viewport == null || !_scroll.hasClients) return;
     final app = widget.notifier;
@@ -529,6 +533,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
       viewport.height,
       geometry.height,
     );
+    if (!sideways) return;
     reveal(
       _horizontalScroll,
       wide ? rect.left : rect.right - viewport.width,
@@ -672,6 +677,8 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         // or closed must not leave the focused pane under the footer: its
         // strip starts where this viewport ends (#4811, #4864). A tab shown
         // again keeps its own offset (_onAppChanged) unless its panes moved.
+        // Only a resize scrolls sideways too: a pane opened beside the
+        // focused one (a viewer left of its terminal) stays in sight.
         final before = _drawn[app.activeSwarmId];
         _drawn[app.activeSwarmId] = rectangles;
         final rearranged =
@@ -679,7 +686,10 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         _sizedByHand = false;
         if (viewportChanged || rearranged) {
           if (_scroll.hasClients) {
-            _revealFocusedPane(correctingLayout: true);
+            _revealFocusedPane(
+              correctingLayout: true,
+              sideways: viewportChanged,
+            );
           } else {
             _revealOnAttach = true;
           }
