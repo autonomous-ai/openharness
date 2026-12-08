@@ -8,7 +8,7 @@ describe('harness keys arguments', () => {
   it('parses a teammate and its keys', () => {
     expect(parseKeysArgs(['api', '2', 'Enter'])).toEqual({ name: 'api', keys: ['2', 'Enter'], json: false })
     expect(parseKeysArgs(['--json', 'api', 'Esc'])).toEqual({ name: 'api', keys: ['Esc'], json: true })
-    // As typed: the daemon reads any case, and judges every key, so every refusal is counted there.
+    // As typed: the daemon reads any case, and judges every key, so a refused key is counted there.
     expect(parseKeysArgs(['api', 'enter'])).toEqual({ name: 'api', keys: ['enter'], json: false })
     for (const argv of [[], ['api'], ['--help'], ['-h'], ['api', '--nope', 'Enter']]) {
       expect(() => parseKeysArgs(argv)).toThrow(new MessageError('USAGE', KEYS_USAGE))

@@ -11,7 +11,7 @@ import { NotSentError, RefusedError } from './rpc.js'
  * whole, names the teammate as `harness send` does, and hands it to the teammate's computer, here or over the relay. */
 
 const LIST = 'Enter, Esc, Up, Down, Left, Right, Tab, 0-9, C-c'
-const UNCONFIRMED_TEXT = 'phone\'s computer did not answer: read it with harness show before pressing again'
+const UNCONFIRMED_TEXT = 'phone may have taken the keys: read it with harness show before pressing again'
 const T0 = 1_000_000
 
 const lead: Member = { machineId: 'm1', agentId: 'lead' }

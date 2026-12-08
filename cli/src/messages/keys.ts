@@ -73,7 +73,7 @@ export function keysRefusal(code: KeysCode, said: { name?: string; key?: string;
     case 'CHANGED': return `${name} changed, ask again`
     case 'OFFLINE': return `${name}'s computer is offline`
     // The keys may have gone in before the answer was lost: pressing again could answer the next dialog too.
-    case 'UNCONFIRMED': return `${name}'s computer did not answer: read it with harness show before pressing again`
+    case 'UNCONFIRMED': return `${name} may have taken the keys: read it with harness show before pressing again`
     case 'NOT_RUNNING': return `${name} is not running`
     // Never a key's name: one named after others went in would invite pressing those again.
     case 'KEY_NOT_TAKEN': return `${name}'s terminal did not take the keys`

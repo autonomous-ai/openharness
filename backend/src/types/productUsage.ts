@@ -239,8 +239,9 @@ export const PRODUCT_USAGE_AGENT_BROWSER_METRICS = ['agent_browser_enabled', 'ag
   ...AGENT_BROWSER_CLOSE_REASONS.map(reason => `agent_browser_stream_closed_${reason}` as const), 'agent_browser_opened',
   'agent_browser_started', 'agent_browser_stopped', 'agent_browser_command_ok', 'agent_browser_command_failed',
   'agent_browser_notice_failed'] as const
-/** `harness keys`' commands (docs/plans/2026-12-08-leader-sends-keys-design.md, section 6): one counter per command on the
- * sending computer, sent or refused by reason. Never a key, a name, a tab or an id. */
+/** `harness keys`' commands (docs/plans/2026-12-08-leader-sends-keys-design.md, section 6): one counter per command that
+ * reaches the sending computer's Agent Messages, sent or refused by reason (a command line with no teammate or key is
+ * refused before it). Never a key, a name, a tab or an id. */
 export const AGENT_KEYS_REFUSALS = ['usage', 'bad_key', 'digits', 'too_many', 'rate', 'not_leader', 'not_in_tab',
   'not_yours', 'too_old', 'changed', 'offline', 'unconfirmed', 'not_running', 'not_taken', 'busy', 'off', 'other'] as const
 export const PRODUCT_USAGE_AGENT_KEYS_METRICS = ['agent_keys_sent',

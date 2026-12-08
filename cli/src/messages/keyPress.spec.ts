@@ -266,7 +266,7 @@ describe('createKeyPress', () => {
   it('maps the door\'s answers', async () => {
     const said = (answer: Record<string, unknown>) => async (): Promise<Record<string, unknown>> => answer
     const NOT_TAKEN = 'api\'s terminal did not take the keys'
-    const MAYBE = 'api\'s computer did not answer: read it with harness show before pressing again'
+    const MAYBE = 'api may have taken the keys: read it with harness show before pressing again'
     const cases: Array<[string, KeyPressDeps['door'], KeyPressResult, string | undefined]> = [
       ['ok', said({ requestId: 'r1', ok: true, pressed: 2 }), { state: 'sent' }, undefined],
       // Nothing went in: one copy, here or on another computer, and no key named.

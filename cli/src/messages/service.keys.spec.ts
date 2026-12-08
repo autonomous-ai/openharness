@@ -312,7 +312,7 @@ describe('harness keys, on the teammate\'s computer', () => {
     // Enter went in, Esc did not: the leader is not told to press them again.
     m2.pressKeys.mockResolvedValueOnce({ ok: false, code: 'KEY_NOT_TAKEN', pressed: 1, key: 'Escape' })
     expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Enter', 'Esc'] })).toEqual({ error: 'UNCONFIRMED',
-      detail: 'phone\'s computer did not answer: read it with harness show before pressing again' })
+      detail: 'phone may have taken the keys: read it with harness show before pressing again' })
     // The door's line went quiet after the request may have reached it: the keys may be in.
     m2.pressKeys.mockResolvedValueOnce({ ok: false, code: 'TIMEOUT', pressed: 0, possibly: true })
     expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Enter'] })).toMatchObject({ error: 'UNCONFIRMED' })

@@ -17,8 +17,9 @@ Use --json for structured output.`
 
 export interface KeysArgs { name: string; keys: string[]; json: boolean }
 
-/** The keys pass through as typed: the daemon checks them (messages/keys.ts `checkKeys`), so every refusal is counted
- *  on the sending computer, the one place a command is counted. */
+/** The keys pass through as typed: the daemon judges them (messages/keys.ts `checkKeys`), so a refused key is counted on
+ *  the sending computer, the one place a command is counted. A line with no teammate or no key is no command: refused
+ *  here, with the usage, and counted nowhere. */
 export function parseKeysArgs(argv: readonly string[]): KeysArgs {
   let json = false
   const words: string[] = []

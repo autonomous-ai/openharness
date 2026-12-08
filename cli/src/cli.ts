@@ -217,7 +217,7 @@ Machine:
                                every harness, live or stopped (--limit=N, --json)
   harness send <name> "text"   from an agent's pane: message a teammate in this tab (Agent Messages,
                                Settings ▸ Experimental); \`harness send\` alone lists who is here
-  harness keys <name> <key>... from the tab leader's pane: press Enter, Esc, an arrow, Tab, a digit or C-c
+  harness keys <name> <key>... as the tab's leader: press Enter, Esc, an arrow, Tab, a digit or C-c
                                in a teammate's pane; \`harness keys --help\` lists them
   harness whoami               who you are to Harness: which agent, which machine, whether you may start harnesses
   harness ps [--all]           the harnesses here: state, who started each, what each is about

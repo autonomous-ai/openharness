@@ -3,8 +3,8 @@
  * whole, names the teammate as `harness send` does, keeps the sender to 60 keys a minute, and hands the command to the
  * teammate's computer, this one or another of the person's own over the paired relay. The teammate's computer judges
  * the leader (keyPress.ts); this one refuses early what it can tell itself, so a command is never pressed in part and
- * a key outside the list never leaves it. Every command, sent or refused, is counted and logged once here: the
- * receiving computer counts nothing.
+ * a key outside the list never leaves it. Every command that reaches it, sent or refused, is counted and logged once
+ * here: the receiving computer counts nothing, and the command line refuses a line with no teammate or key before it.
  */
 import type { AGENT_KEYS_REFUSALS, ProductUsageMetric } from '../lib/productUsageContract.js'
 import type { RegisteredSession } from '../lib/registry.js'

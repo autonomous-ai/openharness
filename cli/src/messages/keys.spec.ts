@@ -56,7 +56,7 @@ describe('keysRefusal', () => {
       ['TOO_OLD', {}, 'api\'s Harness is too old for keys'],
       ['CHANGED', {}, 'api changed, ask again'],
       ['OFFLINE', {}, 'api\'s computer is offline'],
-      ['UNCONFIRMED', {}, 'api\'s computer did not answer: read it with harness show before pressing again'],
+      ['UNCONFIRMED', {}, 'api may have taken the keys: read it with harness show before pressing again'],
       ['NOT_RUNNING', {}, 'api is not running'],
       // One copy, here or on another computer: a key named after others went in would invite pressing them again.
       ['KEY_NOT_TAKEN', { key: 'Up' }, 'api\'s terminal did not take the keys'],

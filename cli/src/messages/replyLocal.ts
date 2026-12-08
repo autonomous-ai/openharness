@@ -40,11 +40,11 @@ export function replyRefusal(check: ReplyCheck): ReplyRefusal | null {
   if (!check.on) return { code: 'REPLY_OFF', message: REPLY_OFF_TEXT }
   if (!check.live) return { code: 'NOT_RUNNING', message: 'That harness is no longer running: it was closed or stopped. Start a new harness with the whole task.' }
   // Working, it would get the words at its next tool call, inside work the person did not ask to change; unknown, it may
-  // be waiting on a question or a permission, which the person answers, or the tab's leader with harness keys.
+  // be waiting on a question or a permission, which the person answers, or in a team tab its leader with harness keys.
   if (check.activity !== 'idle') {
     return { code: 'NOT_IDLE', message: check.activity === 'working'
       ? 'That harness is working. Wait for it to finish (harness wait), then reply.'
-      : "That harness is not idle: it may be waiting for an answer (a question or a permission): the person gives it, or the tab's leader with harness keys." }
+      : "That harness is not idle: it may be waiting on a question or a permission, which the person answers, or in a team tab its leader with harness keys." }
   }
   return null
 }
