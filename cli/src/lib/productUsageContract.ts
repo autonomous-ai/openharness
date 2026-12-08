@@ -242,7 +242,7 @@ export const PRODUCT_USAGE_AGENT_BROWSER_METRICS = ['agent_browser_enabled', 'ag
 /** `harness keys`' commands (docs/plans/2026-12-08-leader-sends-keys-design.md, section 6): one counter per command on the
  * sending computer, sent or refused by reason. Never a key, a name, a tab or an id. */
 export const AGENT_KEYS_REFUSALS = ['usage', 'bad_key', 'digits', 'too_many', 'rate', 'not_leader', 'not_in_tab',
-  'not_yours', 'too_old', 'changed', 'offline', 'unconfirmed', 'not_running', 'not_taken', 'off', 'other'] as const
+  'not_yours', 'too_old', 'changed', 'offline', 'unconfirmed', 'not_running', 'not_taken', 'busy', 'off', 'other'] as const
 export const PRODUCT_USAGE_AGENT_KEYS_METRICS = ['agent_keys_sent',
   ...AGENT_KEYS_REFUSALS.map(reason => `agent_keys_refused_${reason}` as const)] as const
 /** Hachi's counters (docs/design/2026-11-12-hachi.md, Measures), named here before the App and the daemon send them.

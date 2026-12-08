@@ -57,7 +57,7 @@ const REASONS: Record<KeysCode, typeof AGENT_KEYS_REFUSALS[number]> = {
   USAGE: 'usage', BAD_KEY: 'bad_key', ONE_DIGIT: 'digits', TOO_MANY_KEYS: 'too_many', RATE_LIMITED: 'rate',
   NOT_LEADER: 'not_leader', NOT_IN_TAB: 'not_in_tab', NOT_YOURS: 'not_yours', FOREIGN_TAB: 'not_yours', TOO_OLD: 'too_old',
   CHANGED: 'changed', OFFLINE: 'offline', UNCONFIRMED: 'unconfirmed', NOT_RUNNING: 'not_running', KEY_NOT_TAKEN: 'not_taken',
-  PANE_BUSY: 'not_taken', TEAMMATE_OFF: 'off', DIRECTORY_UNAVAILABLE: 'other',
+  PANE_BUSY: 'busy', TEAMMATE_OFF: 'off', DIRECTORY_UNAVAILABLE: 'other',
 }
 const isKeysCode = (code: string): code is KeysCode => Object.hasOwn(REASONS, code)
 
@@ -125,7 +125,7 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
     }
     if (way === 'here') {
       const result = await deps.pressHere(request)
-      if ('error' in result) throw refusal(result.error, { name: mate.name, key: result.key })
+      if ('error' in result) throw refusal(result.error, { name: mate.name })
       return request.id
     }
     const entry: KeysEntry = { id: request.id, tabId: tab.id, from: request.from, to: request.to, keys: checked.keys, at }

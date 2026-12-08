@@ -66,7 +66,8 @@ export function keysRefusal(code: KeysCode, said: { name?: string; key?: string;
     // The keys may have gone in before the answer was lost: pressing again could answer the next dialog too.
     case 'UNCONFIRMED': return `${name}'s computer did not answer: read it with harness show before pressing again`
     case 'NOT_RUNNING': return `${name} is not running`
-    case 'KEY_NOT_TAKEN': return `${name}'s terminal did not take ${said.key ?? 'the keys'}`
+    // Never a key's name: one named after others went in would invite pressing those again.
+    case 'KEY_NOT_TAKEN': return `${name}'s terminal did not take the keys`
     case 'PANE_BUSY': return `${name}'s pane is busy: try again`
     case 'TEAMMATE_OFF': return `Agent Messages are off on ${name}'s computer`
     case 'DIRECTORY_UNAVAILABLE': return 'Harness could not read who is in which tab. Try again in a moment.'
@@ -121,7 +122,7 @@ export class KeyRate {
 /** A command as the sending computer hands it to the teammate's: `engine` is the teammate's engine as the sender knew
  *  it, so the receiver can tell the pane now holds another harness ("changed, ask again"). */
 export interface KeyPressRequest { id: string; from: Sender; to: Recipient; keys: KeyName[]; engine?: string }
-export type KeyPressResult = { state: 'sent' } | { error: KeysCode; key?: string }
+export type KeyPressResult = { state: 'sent' } | { error: KeysCode }
 
 /** A press request as another machine handed it over, checked field by field; null when it is not one. Its sender and
  *  recipient are checked by the very rules a message's are (`parseMessage`), so the two never drift apart. */

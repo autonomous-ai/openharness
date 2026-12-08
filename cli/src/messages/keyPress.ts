@@ -7,8 +7,7 @@
  */
 import { AgentClientError, type Daemon, openDaemon, type Where } from '../agentClient/daemon.js'
 import type { Directory, DirectoryTab } from './directory.js'
-import { KEY_NAMES, keysLogLine, keysRefusal, terminalKey, type KeyPressRequest, type KeyPressResult, type KeysCode,
-  type KeysEntry } from './keys.js'
+import { keysLogLine, keysRefusal, terminalKey, type KeyPressRequest, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
 
 /** How long the core's door is given: it may wait for a Device write on the pane and for up to 8 commands before this
  *  one, and the sender's relay ask waits 15 s, so this side answers before the sender gives up on it. */
@@ -39,21 +38,19 @@ const same = (a: { machineId: string; agentId: string }, b: { machineId: string;
 const listsOwn = (tab: DirectoryTab, member: { machineId: string; agentId: string }): boolean =>
   tab.panes.some((pane) => same(pane, member) && !pane.accountId)
 
-/** The door's answer as the sender reads it. A key the terminal refused is named as the leader typed it (`Esc`). */
+/**
+ * The door's answer (core/input.ts `agent_keys`: `{ ok: true }`, or `{ ok: false, code, pressed, possibly? }`) as the
+ * sender reads it. A key that went in, or may have (`possibly`), makes any failure unconfirmed: told the keys were not
+ * taken, the leader would press them again, and they could answer the dialog that came next.
+ */
 function doorResult(answer: Record<string, unknown>): KeyPressResult {
   if (answer.ok === true) return { state: 'sent' }
-  switch (answer.error) {
+  if ((typeof answer.pressed === 'number' && answer.pressed > 0) || answer.possibly === true) return { error: 'UNCONFIRMED' }
+  switch (answer.code) {
     case 'UNSUPPORTED': return { error: 'TOO_OLD' }
     case 'AGENT_NOT_FOUND': return { error: 'NOT_RUNNING' }
+    case 'AGENT_CHANGED': return { error: 'CHANGED' }
     case 'PANE_BUSY': return { error: 'PANE_BUSY' }
-    case 'KEY_NOT_TAKEN': {
-      const key = KEY_NAMES.find((k) => terminalKey(k) === answer.key)
-      return key ? { error: 'KEY_NOT_TAKEN', key } : { error: 'KEY_NOT_TAKEN' }
-    }
-    // The line went quiet or closed after the request may have reached the door: the keys may be in. Told "did not
-    // take", the leader would press them again, and they could answer the dialog that came next.
-    case 'TIMEOUT':
-    case 'DISCONNECTED': return { error: 'UNCONFIRMED' }
     default: return { error: 'KEY_NOT_TAKEN' }
   }
 }
@@ -77,7 +74,7 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest) =
       if (tabId) {
         const entry: KeysEntry = { id, tabId, from, to, keys, at }
         if ('state' in result) deps.record(entry, result)
-        else deps.record(entry, result, keysRefusal(result.error, { name: to.name, key: result.key }))
+        else deps.record(entry, result, keysRefusal(result.error, { name: to.name }))
       }
       return result
     }
@@ -120,17 +117,20 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest) =
   }
 }
 
-/** This computer's key door, through its local API as its owner's tool, as any other client reaches it. What kept the
- *  door from answering comes back as its code, so the command says what became of it. */
+/** This computer's key door, through its local API as its owner's tool, as any other client reaches it. Answered as the
+ *  door answers (`doorResult`): what kept the request from the door, the daemon's own refusal included, pressed nothing;
+ *  a line that went quiet or closed after the request left may have come after a key went in. */
 export function localDoor(where: Where, open: typeof openDaemon = openDaemon): (agentId: string, keys: string[]) => Promise<Record<string, unknown>> {
   return async (agentId, keys) => {
     let daemon: Daemon | null = null
     try {
       daemon = await open(where)
-      return await daemon.request('agent_keys', { agentId, keys }, DOOR_MS)
+      const answer = await daemon.request('agent_keys', { agentId, keys }, DOOR_MS)
+      return answer.ok === undefined && typeof answer.error === 'string' ? { ok: false, code: answer.error, pressed: 0 } : answer
     } catch (error) {
-      if (error instanceof AgentClientError) return { error: error.code }
-      throw error
+      if (!(error instanceof AgentClientError)) throw error
+      const lost = error.code === 'TIMEOUT' || error.code === 'DISCONNECTED'
+      return { ok: false, code: error.code, pressed: 0, ...(lost ? { possibly: true } : {}) }
     } finally {
       daemon?.close()
     }
