@@ -47,9 +47,12 @@ Python 3 (scripts and their `unittest` tests).
    fails as `no approval dialog`, which names the test, not the trust (Task 3).
 2. **A run with no verdict** (the image build failed on an npm outage, the container crashed, no case collected, a
    case skipped): red, and the summary says why, never green (Task 4, `test_no_result_file_fails`,
-   `test_a_skipped_case_fails`, `test_no_case_fails`).
+   `test_a_skipped_case_fails`, `test_no_case_fails`, and `test_a_run_with_no_verdict_fails_its_result_step`: the
+   workflow names `bash` as its shell, as GitHub's unnamed default `bash -e` has no pipefail and the result step's exit
+   would be lost in its pipe to `tee`).
 3. **The container reaches the network** (`run.sh` edited, an engine that ignores `--network none`): the cases fail at
-   their network check before any Codex runs (Task 3, its `beforeAll`).
+   their network check before any Codex runs (Task 3, each case's first step; not a `beforeAll`, whose failure vitest
+   reports as skipped cases with no reason in its JSON).
 4. **A run that never built the CLI** (failed at checkout or before): CI health says the CLI is not recorded, never a
    ref it did not test, and never the raw expression of a skipped step's name (Task 2,
    `test_a_run_that_never_built_the_cli_names_none`).
@@ -245,29 +248,34 @@ variables, `claudeVersion`, the firmware copy, and whole rollout lines in eviden
   `/work/cli/node_modules` (a mounted checkout cannot hold the image's Linux packages, and a Mac's would not run here),
   and from `/work/cli` runs
   `npx vitest run --config vitest.e2e.config.ts e2e/codexHookTrust.e2e.ts --reporter=default --reporter=json --outputFile.json=/out/result.json`.
-- [ ] **Step 2: `run.sh`.** `set -eu`; check the four arguments (engine `docker` or `podman`, existing folders) or
-  print usage and exit 2. Name the image and container `codex-hook-trust-$$`. Build with `--no-cache` (so `@latest` is
-  read each run) from a temporary context holding the Containerfile and the checkout's `cli/package.json` and
-  `cli/package-lock.json` (small: Podman on a Mac sends the whole context into its machine). Run with
+- [ ] **Step 2: `run.sh`.** `set -eu`; check the four arguments (engine `docker` or `podman`, the checkout and bundle
+  folders exist) or print usage and exit 2; the out folder is made when missing. Name the image and container
+  `codex-hook-trust-$$`. Build with `--no-cache` (so `@latest` is read each run) from a temporary context holding the
+  Containerfile and the checkout's `cli/package.json` and `cli/package-lock.json` (small: Podman on a Mac sends the
+  whole context into its machine). Run with
   `--network none`, `-v <checkout>:/repo:ro`, `-v <bundle>:/bundle:ro`; keep its status; copy `/out/.` into the out
   folder with `<engine> cp` (no bind mount to write through, so no uid mismatch on either engine); a `trap` removes the
   container, the image and the context, each by its exact name. Comments say why each choice. Check:
   `shellcheck cli/e2e/codexHookTrust/run.sh` clean.
 - [ ] **Step 3: The e2e file, set-up per case.** Header comment: what it proves and why (#4782: Codex 0.173 hashed
   `onFailure` and refused every hook for six days, unseen by the fake engines), how it runs (`run.sh`, the workflow),
-  and that the nightly and PR CI leave it out. `beforeAll` of the configured cases: a TCP connect to `1.1.1.1:443` must
-  fail within 5 s, else throw `the container reaches the network; run it through run.sh (--network none)`; the evidence
-  names the error code. Each case, in its own `CODEX_TRUST_OUT/<install>/`:
+  and that the nightly and PR CI leave it out. Each case, in its own `CODEX_TRUST_OUT/<install>/`:
+  - first, a TCP connect to `1.1.1.1:443` must fail within 5 s, else the case fails with `the container reaches the
+    network; run it through run.sh (--network none)`; the evidence names the error code. In the case, not a
+    `beforeAll`: vitest reports a failed hook's cases as skipped, and its JSON keeps no reason;
   - the stub: `startStub({ startup: 'as-server', script })`; `script` answers `{ text: 'Stub answer' }` once a
-    `*_call_output` follows the last message of the person's, else `{ exec: 'touch hook-trust-probe' }` (Codex's
-    `exec_command`, as the dial-skill eval drives it);
+    `*_call_output` follows the last message of the person's, else `{ call: 'exec_command', args: { cmd: 'touch
+    hook-trust-probe', sandbox_permissions: 'require_escalated', … } }`: the command asked to run outside Codex's
+    sandbox, which under `on-request` Codex asks the person about;
   - `IsolatedDaemon.create({ scriptPath: join(CODEX_TRUST_BUNDLE, 'cli.js'), env: { CABLE_DISABLE: 'false' } })`; its
     `bin/codex` replaced by `#!/bin/sh` `exec <install>/bin/codex "$@"`;
   - before the daemon starts, `CODEX_HOME/config.toml` as the rig wrote it (stub provider and `chatgpt_base_url`,
     `model = "stub-model"`, update check, analytics, web search and the rig's features off, `plugins = true`, the work
-    folder trusted) but with `approval_policy = "untrusted"` (Codex asks before `touch`, so the plugin's
-    `PermissionRequest` hook runs) and `sandbox_mode = "danger-full-access"` (Codex's sandbox may not start in an
-    unprivileged container; the container is the sandbox); `auth.json` `{ auth_mode: 'apikey', OPENAI_API_KEY: 'sk-dummy-not-a-key' }`;
+    folder trusted, Codex's own app-server daemon on, `daemon_auto_start`) but with `approval_policy = "on-request"`
+    and `sandbox_mode = "workspace-write"`: Codex asks before the escalated `touch`, so the plugin's
+    `PermissionRequest` hook runs, and once approved the command runs outside the sandbox, which so never needs to
+    start in an unprivileged container. Not `untrusted`: current Codex refuses every command on it, `codex plugin
+    marketplace add` too ("no longer supported"); `auth.json` `{ auth_mode: 'apikey', OPENAI_API_KEY: 'sk-dummy-not-a-key' }`;
   - the fake dial: `dials.json`, `HARNESSD_TEST_DIAL_PORT`, `new Desk(file)`, `d.start()`, `desk.plug('E2E-A', 'e2:e0:00:00:00:0a')`,
     wait for `agents.end` (45 s);
   - `$HOME/.local/bin/harness`: `exec <node> <bundle>/cli.js "$@"`, as the installer writes the launcher the plugin's
@@ -294,11 +302,13 @@ variables, `claudeVersion`, the firmware copy, and whole rollout lines in eviden
   - **Stop**: a line matching `/\[device\] nudge · codex · /` after the prompt (60 s), else `no Stop at the devices`;
   - watch 20 s more for a review dialog; then `Hook failed` when the hook-failure pattern is in the pane or in a rollout
     line (counts only in evidence).
-  Evidence lines (ISO time, as the rig's): network check, the bundle's `--version`, the plugin's line, the TUI's
-  version, each dialog with its pane file, each hook's line or `none within N s`, failure counts, the verdict. On every
-  exit: `daemon.log` written, the tmux server killed, the desk, daemon and stub closed. Reasons are collected and the
-  case throws once at the end; only a step the rest cannot run without (daemon, plugin, TUI, the first request) throws
-  at once. Case timeout 10 min.
+  Evidence lines (ISO time, as the rig's): network check, the bundle's `--version` (a bundle built from source reports
+  its package's version, 0.0.1: the summary's `CLI under test` names the ref), the plugin's line, the TUI's version,
+  each dialog with its pane file, each hook's line or `none within N s`, failure counts, the verdict, written before
+  clean-up. On every exit: `daemon.log` written, the tmux server killed, Codex's own app-server daemon (it outlives the
+  TUI) ended by its path under the case's own Codex home, the desk, daemon and stub closed; a failed clean-up adds a
+  `clean-up failed` line and fails the case. Reasons are collected and the case throws once at the end; only a step
+  the rest cannot run without (daemon, plugin, TUI, the first request) throws at once. Case timeout 10 min.
 - [ ] **Step 5: Unconfigured run.** `cd cli && npx vitest run --config vitest.e2e.config.ts e2e/codexHookTrust.e2e.ts`
   with none of the three variables. Expected: 1 skipped, exit 0.
 - [ ] **Step 6: Red, then green, with Podman.** Verification V1's commands on the implementer's worktree, but the
@@ -379,6 +389,9 @@ def test_plan_lints_the_workflow(self):
     `scripts/codex-hook-trust-result.py "$RUNNER_TEMP/codex-hook-trust/result.json"` into `tee -a "$GITHUB_STEP_SUMMARY"`;
     the `actions/upload-artifact@v4` step has `if: ${{ !cancelled() }}`, path `${{ runner.temp }}/codex-hook-trust/`,
     `retention-days: 14`.
+  - `test_a_run_with_no_verdict_fails_its_result_step`: the result step's script, run with the shell GitHub would use
+    for this workflow (`bash -e` unless its `defaults` name `bash`), on a skipped case: non-zero, and the row in the
+    summary.
 
 - [ ] **Step 2: Run them to see them fail.** `python3 -m unittest discover -s scripts/tests -p 'test_codex_hook_trust.py'`
   Expected: FAIL (no workflow file, no result script).
@@ -394,9 +407,10 @@ def test_plan_lints_the_workflow(self):
   `workflow_dispatch` with `cli_ref` (string, default `''`, description: the tag, branch or commit to build the CLI and
   its plugin from; empty: this run's own); `permissions: contents: read`; `concurrency: group: codex-hook-trust,
   cancel-in-progress: false` (one at a time); `env: CLI_NODE_VERSION: 24.22.2` (the runtime the CLI ships on, as in
-  `cli-e2e.yml`). One job `trust`, `name: Codex hook trust`, `ubuntu-24.04`, `timeout-minutes: 40`. A named step has
-  `name:` as its first key (the tests' `step()` finds it so); no `${{ }}` inside a `run:` block, every value through
-  `env`:
+  `cli-e2e.yml`); `defaults: run: shell: bash` (named, bash runs with pipefail; GitHub's unnamed default, `bash -e`,
+  gives a pipeline its last command's exit). One job `trust`, `name: Codex hook trust`, `ubuntu-24.04`,
+  `timeout-minutes: 40`. A named step has `name:` as its first key (the tests' `step()` finds it so); no `${{ }}`
+  inside a `run:` block, every value through `env`:
   1. `actions/checkout@v7` (`persist-credentials: false`; the repository is public, and nothing here pushes).
   2. `Pick the CLI under test` (`id: ref`, env `EVENT`, `CLI_REF`): `schedule`: the highest tag of
      `git ls-remote --tags --refs origin 'v*_cli'` that matches `^v[0-9]+\.[0-9]+\.[0-9]+_cli$`, by `sort -V`;
@@ -411,7 +425,7 @@ def test_plan_lints_the_workflow(self):
      `BUNDLE_OUT_DIR="$RUNNER_TEMP/bundle" node build-bundle.mjs`.
   6. `Real Codex against the plugin, with no network` (`timeout-minutes: 25`): the `run.sh docker` line above.
   7. `Each Codex version's result` (`if: ${{ !cancelled() }}`, env `REF`): the result script `--cli "$REF"` piped to
-     `tee -a "$GITHUB_STEP_SUMMARY"` (the default shell's `pipefail` keeps its exit).
+     `tee -a "$GITHUB_STEP_SUMMARY"` (pipefail, from the named shell, keeps its exit).
   8. `actions/upload-artifact@v4`, `if: ${{ !cancelled() }}`, name `codex-hook-trust`, path
      `${{ runner.temp }}/codex-hook-trust/`, `if-no-files-found: ignore`, `retention-days: 14` (two weekly runs).
 - [ ] **Step 6: actionlint's list.** Add `.github/workflows/codex-hook-trust.yml` to the `plan` job's list in `ci.yml`.
