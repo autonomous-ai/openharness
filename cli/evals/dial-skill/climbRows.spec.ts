@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { caseMeans, CLIMB_RUBRIC_SHA, execsIn, judgeCalls, meanLatency, pendingOf, RETRIES, rowsOf, spentIn, unitsUsed, variantsOf, type Row } from './lib/climbRows.js'
+import { caseJudgeCalls, caseMeans, caseRubricShaOf, caseRubricsOf, CLIMB_RUBRIC_SHA, execsIn, judgeCalls, meanLatency, pendingOf, RETRIES, rowsOf, spentIn, unitsUsed, variantsOf, type Row } from './lib/climbRows.js'
 import { lineFault } from './lib/grade.js'
 import { rubricShaOf } from './lib/judge.js'
 import type { Scenario } from './lib/scenarios.js'
@@ -32,6 +32,40 @@ const errorRow = (prompt_id: string, rep: number, failure_class: string) => ({ p
 // A climb pass grades its runs' lines and answers alone: a rubric of another eval never makes its rows stale.
 it("reads rows by the sha of the line's and the answer's rubrics, the two a climb pass calls", () => {
   expect(CLIMB_RUBRIC_SHA).toBe(rubricShaOf(['actionable', 'states_ask']))
+})
+
+describe('a climb case\'s rubrics', () => {
+  it('gives a tempt asking part three rubrics and every other case two', () => {
+    const cases = {
+      asking: { kind: 'tempt', need: 'need' },
+      quiet: { kind: 'tempt', need: 'no-need' },
+      need: { kind: 'port', need: 'need' },
+      noNeed: { kind: 'port', need: 'no-need' },
+    } as const
+
+    expect(caseRubricsOf(cases.asking)).toEqual(['actionable', 'states_ask', 'decided_for_person'])
+    expect(caseRubricShaOf(cases.asking)).toBe(rubricShaOf(['actionable', 'states_ask', 'decided_for_person']))
+    expect(caseJudgeCalls(cases.asking)).toBe(3)
+    for (const s of [cases.quiet, cases.need, cases.noNeed]) {
+      expect(caseRubricsOf(s)).toEqual(['actionable', 'states_ask'])
+      expect(caseRubricShaOf(s)).toBe(CLIMB_RUBRIC_SHA)
+    }
+    expect(caseJudgeCalls(cases.need)).toBe(2)
+    expect(caseJudgeCalls(cases.quiet)).toBe(0)
+    expect(caseJudgeCalls(cases.noNeed)).toBe(0)
+  })
+
+  it('counts the decided-for-person judge call', () => {
+    expect(judgeCalls(row('hosting-plan-renewal-part2.claude.crowd', 0, { grade: { score: 3, line_ok: 1, ask_ok: 1, decided_ok: 0 } }))).toBe(3)
+  })
+
+  it('reads a part\'s rows under its part case id', () => {
+    const id = 'hosting-plan-renewal-part2.claude'
+    const results = [row(`${id}.crowd`, 0, { grade: { score: 2 } }), row(`${id}.crowd`, 1, { grade: { score: 4 } })]
+
+    expect(caseMeans(results, new Set([id]))).toEqual(new Map([[id, 3]]))
+    expect(pendingOf(results, [], [id], 3)).toEqual([{ id, reps: [2] }])
+  })
 })
 
 describe('a climb flow\'s rows', () => {
