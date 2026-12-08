@@ -107,15 +107,16 @@ describe('folder watches on a worker', () => {
     const told: string[] = []
     const watching = handler()
     const closeX = watching.watch(x, (path) => { told.push(path) }), closeY = watching.watch(y, (path) => { told.push(path) })
-    await vi.waitFor(() => expect(fake.watching).toEqual(expect.arrayContaining([x, y])))
+    // Once each as its watch runs, which chokidar reads the folder again for.
+    await vi.waitFor(() => expect(told).toEqual([x, y]))
     fake.change(x, 'a.txt')
-    await vi.waitFor(() => expect(told).toEqual([x]))
+    await vi.waitFor(() => expect(told).toEqual([x, y, x]))
     // Said by the worker before the close reaches it, read here after: what the worker says comes in order, so once y's
     // change is told, x's has been read, and dropped.
     fake.change(x, 'b.txt')
     closeX()
     fake.change(y, 'c.txt')
-    await vi.waitFor(() => expect(told).toEqual([x, y]))
+    await vi.waitFor(() => expect(told).toEqual([x, y, x, y]))
     closeY()
   })
 
@@ -142,6 +143,48 @@ describe('folder watches on a worker', () => {
       await vi.waitFor(() => expect(watching.raw).toHaveLength(4))
       expect(fileTold).toEqual([file])
     } finally { closeDir() }
+  })
+
+  // chokidar's own does the same for a folder: its watch is told, and reads the folder again.
+  it('tells the watch of a folder its parent\'s change names', async () => {
+    const sub = join(dir, 'sub')
+    mkdirSync(sub)
+    const watching = handler(), subTold: string[] = []
+    const closers = [watching.watch(sub, (path) => { subTold.push(path) }), watching.watch(dir)]
+    try {
+      await vi.waitFor(() => expect(fake.watching).toEqual(expect.arrayContaining([dir, sub])))
+      fake.change(dir, 'sub')
+      await vi.waitFor(() => expect(watching.raw).toHaveLength(1))
+      // Once as its own watch runs, once for its parent's change.
+      expect(subTold).toEqual([sub, sub])
+    } finally { for (const close of closers) close() }
+  })
+
+  // chokidar holds one fs.watch of a folder however many of its watchers ask, and tells each of them once.
+  it('tells the watch of a file once for its folder\'s change, however many watchers hold the folder', async () => {
+    const file = join(dir, 'a.txt')
+    writeFileSync(file, 'a')
+    const one = handler(), two = handler(), told: string[][] = [[], []]
+    const closers = [one.watch(file, (path) => { told[0].push(path) }), two.watch(file, (path) => { told[1].push(path) }),
+      one.watch(dir), two.watch(dir)]
+    try {
+      await vi.waitFor(() => expect(fake.watching.filter((path) => path === dir)).toHaveLength(2))
+      fake.change(dir, 'a.txt')
+      await vi.waitFor(() => expect([one.raw, two.raw]).toEqual([[expect.anything()], [expect.anything()]]))
+      expect(told).toEqual([[file], [file]])
+    } finally { for (const close of closers) close() }
+  })
+
+  // chokidar reads a folder, then watches it: here the watch starts on the worker later, the first folder's after the
+  // worker itself, and a file made between, as a verdict written right after its watch starts, was heard by nothing.
+  it('has chokidar read a folder again once its watch runs, so a file made since its first read is heard', async () => {
+    const watcher = watchFoldersOffThread(chokidar.watch(dir, { ignoreInitial: true, depth: 0, persistent: true }))
+    const added: string[] = [], made = join(dir, 'made.txt')
+    // At once on ready, before the worker can say its watch runs: the fake never tells of it, so only a read finds it.
+    watcher.on('add', (path: string) => { added.push(path) }).on('ready', () => writeFileSync(made, 'm'))
+    try {
+      await vi.waitFor(() => expect(added).toEqual([made]), { timeout: 10_000 })
+    } finally { await watcher.close() }
   })
 
   it('leaves a polled folder to chokidar, which stats it on a timer and never watches it', () => {
