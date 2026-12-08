@@ -3216,7 +3216,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   }
   backend.onCancelOrchestratorMessage = id => input.cancelDelivery(id)
   backend.inputAckProvider = deliveries.acknowledged
-  backend.keysProvider = createKeyRequest({ resolve: (id) => registry.byAgent(id), key: (id, k) => terminalControl.keyTerminalAction(id, k), locked: (id, write) => deviceInput.legacyWrite(id, write) })
+  backend.keysProvider = createKeyRequest({ resolve: (id) => registry.byAgent(id), held: (id) => input.controlHeld(id),
+    key: (id, k) => terminalControl.keyTerminalAction(id, k), alone: (id, until, write) => deviceInput.exclusiveWrite(id, until, write) })
   deliveries.ready() // The input is wired: what was delivered meanwhile (Agent Messages' queue resuming) is written now.
 
   // Keep the log file under its cap. This daemon writes it through an inherited stdout fd, so a size

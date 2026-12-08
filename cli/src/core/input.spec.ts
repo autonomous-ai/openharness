@@ -1069,7 +1069,7 @@ describe('keys a client presses (agent_keys)', () => {
     expect(await now.ask({ agentId: 'h1', keys: ['Enter'], engine: 'codex' })).toEqual({ ok: false, code: 'AGENT_CHANGED', pressed: 0 })
     expect(now.lockedFor).toEqual([])
     expect(await now.ask({ agentId: 'h1', keys: ['Enter'], engine: 'claude' })).toEqual({ ok: true, pressed: 1 })
-    let engine = 'claude'
+    let engine: RegisteredSession['engine'] = 'claude'
     const first = gate()
     const t = door({ resolve: (id) => ({ ...pane, agentId: id, engine }), taken: async (_id, key) => { if (key === 'Down') await first.shut; return ok } })
     const one = t.ask({ agentId: 'h1', keys: ['Down'] })

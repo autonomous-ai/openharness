@@ -53,6 +53,8 @@ interface Writer {
   held: boolean
   legacy: number
   waiters: Array<() => void>
+  /** Writes that take the pane alone (`exclusiveWrite`), first come first: the first starts once no write is in the pane. */
+  alone: Array<() => void>
 }
 export interface DeviceInputDeps {
   getSession: (id: string) => RegisteredSession | undefined
@@ -107,10 +109,10 @@ export class AutonomousDeviceInput {
   }
   private writer(id: string): Writer {
     let writer = this.writers.get(id)
-    if (!writer) { writer = { held: false, legacy: 0, waiters: [] }; this.writers.set(id, writer) }
+    if (!writer) { writer = { held: false, legacy: 0, waiters: [], alone: [] }; this.writers.set(id, writer) }
     return writer
   }
-  /** Legacy writes run unchanged unless a Device write currently owns this same pane.
+  /** Legacy writes run unchanged unless a Device write, or a write that takes the pane alone, currently owns this same pane.
    * This also covers a local validation that began before Device acquired the existing control lock.
    */
   legacyWrite<T>(id: string, operation: () => Promise<T>): Promise<T> {
@@ -118,10 +120,50 @@ export class AutonomousDeviceInput {
     const run = async () => {
       writer.legacy++
       try { return await operation() }
-      finally { writer.legacy-- }
+      finally { writer.legacy--; this.nextAlone(writer) }
     }
     if (!writer.held) return run()
     return new Promise<T>((resolve, reject) => writer.waiters.push(() => { void run().then(resolve, reject) }))
+  }
+
+  /**
+   * The pane alone, for a client's keys (`agent_keys`, core/input.ts): once no Device write holds it and every other write
+   * in it has ended, it is held as a Device write holds it, so a write that comes meanwhile (a Device's, a message's, its
+   * retry's) waits for [operation] to end. Legacy writes alone ran side by side, and a key landed between a message's paste
+   * and its Enter (#4886). First come, first served. One still waiting at [until] (epoch ms) runs nothing and comes back
+   * null: whoever asked has given up by then, and what it would write would land on whatever the pane shows later.
+   */
+  exclusiveWrite<T>(id: string, until: number, operation: () => Promise<T>): Promise<T | null> {
+    const writer = this.writer(id)
+    return new Promise<T | null>((resolve, reject) => {
+      const start = (): void => {
+        clearTimeout(timer)
+        // Woken by a write's end before its own timer ran: past [until] all the same.
+        if (Date.now() >= until) { resolve(null); this.nextAlone(writer); return }
+        writer.held = true
+        operation().then(resolve, reject).finally(() => {
+          writer.held = false
+          for (const resume of writer.waiters.splice(0)) resume()
+          this.nextAlone(writer)
+        })
+      }
+      const timer = setTimeout(() => {
+        writer.alone.splice(writer.alone.indexOf(start), 1)
+        resolve(null)
+      }, until - Date.now())
+      writer.alone.push(start)
+      this.nextAlone(writer)
+    })
+  }
+
+  /** Whether a write holds this pane alone: a Device write, or a client's keys (`exclusiveWrite`). */
+  paneHeld(id: string): boolean {
+    return this.writers.get(id)?.held === true
+  }
+
+  /** The first write waiting for the pane alone starts once no write is in it. */
+  private nextAlone(writer: Writer): void {
+    if (!writer.held && !writer.legacy) writer.alone.shift()?.()
   }
   private delivery(id: string, item: Input, state: SessionInputDelivery['state'], reason?: string): void {
     this.deps.onDelivery({ sessionId: id, deliveryId: item.deliveryId, state, ...(reason ? { reason } : {}) })
@@ -179,6 +221,8 @@ export class AutonomousDeviceInput {
       // Register delayed legacy writes before another Device write can acquire the pane.
       for (const resume of writer.waiters.splice(0)) resume()
       release()
+      // Only once the Device's control is let go too: a client's keys are refused while a caller holds one.
+      this.nextAlone(writer)
     }
     const item = state.queue.shift()!
     state.active = item
