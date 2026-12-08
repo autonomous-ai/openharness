@@ -46,3 +46,10 @@ void max_turn_pixels(const uint16_t *src, int w, int h, uint16_t *dst)
             for (int r = 0; r < h; r++) row[h - 1 - r] = col[r * w];
     }
 }
+
+bool max_turn_ppa_safe(int w, int h)
+{
+    (void)w;
+    (void)h;
+    return true;
+}
