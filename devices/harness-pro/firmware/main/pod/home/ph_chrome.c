@@ -95,8 +95,8 @@ int ph_band_count(const pod_nav_t *nav, const pod_model_t *m, int *first)
     if (!m->needs_on || nav->card.up) return 0;
     const pod_frame_t *top = nav->depth ? &nav->stack[nav->depth - 1] : NULL;
     const bool home = !top || top->view == POD_V_TABS || top->view == POD_V_TAB;
-    // ph_view_agent draws the recap for an agent that opens on it until the nav flips the frame: no band there, as on Recap.
-    const bool room = top && top->view == POD_V_AGENT && !pod_model_opens_on_recap(m, pod_view_agent_of(nav, m));
+    // The agent's own screens: the room and its recap (#4933), so also an AGENT frame that draws the recap before the nav flips it.
+    const bool room = top && (top->view == POD_V_AGENT || top->view == POD_V_RECAP);
     return home || room ? ht_needs_waiting(&m->needs, first) : 0;
 }
 

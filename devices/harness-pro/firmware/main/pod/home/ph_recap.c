@@ -2,7 +2,7 @@
 // recap is in a speech bubble (x 60, 600 wide, only as tall as its text: 28 px above and below, 34 at the sides, rows 46 px apart, at most 8)
 // wrapped to fit. Under it a tail (a 36 px square turned 45 degrees, 20 px inside the bubble, centred at x 126), then the "who" row: the agent's
 // pet (RELAX, REST when failed) in a 150 px box at x 16, its name (bold) to the right, centred on the pet. The whole group is centred vertically
-// (at least 40 px clear).
+// (at least 40 px clear). The Needs you band (ph_band) hangs over it as on the room (#4933): the group's top stays PH_BAND_H + 40 down then.
 // 8 rows or fewer: no hit, no scroll of its own; a vertical drag scrolls the host's terminal pane (pod_glue's scroll sink). Longer (#4814): up to
 // 16 rows are kept, row 16 lighter and ending with an ellipsis when the text goes on; the bubble shows a window of 8 at the frame's scroll (px),
 // fades the edges that have more beyond (the Needs you letter's), and adds one drag-only POD_A_RECAP_TEXT hit carrying the scroll end, its id
@@ -153,10 +153,12 @@ void ph_view_recap(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
     if (off > end) off = end;
     if (off < 0) off = 0;
 
-    // The group: bubble (28 + rows * 46 + 28), the tail's 16 px, 2 px, the who row (122); centred, 40 px clear at least.
-    const int bh = 2 * PAD_Y + vis * PITCH, gh = bh + ROW_GAP + ROW_H;
+    // The group: bubble (28 + rows * 46 + 28), the tail's 16 px, 2 px, the who row (122); centred, 40 px clear at least, and as clear of
+    // the Needs you band while it shows (#4933): only a group of 8 rows (564 px) reaches that high, and it still ends 72 px above the bottom.
+    const int bh = 2 * PAD_Y + vis * PITCH, gh = bh + ROW_GAP + ROW_H,
+              top_min = MARGIN_MIN + (ph_band_count(nav, m, NULL) > 0 ? PH_BAND_H : 0);
     int by = (720 - gh) / 2;
-    if (by < MARGIN_MIN) by = MARGIN_MIN;
+    if (by < top_min) by = top_min;
     const int bb = by + bh, row_top = bb + ROW_GAP, wtop = by + PAD_Y, wbot = wtop + vis * PITCH;
     const bool scrolls = rows > ROWS_VIS;
 
