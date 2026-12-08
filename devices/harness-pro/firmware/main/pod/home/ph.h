@@ -161,7 +161,7 @@ int ph_toast(pod_out_frame_t *, const pod_model_t *, const pod_unread_t *u, uint
 // ---- Bubbles (ph_bubble.c): the speech, thought and "you" bubbles of the pet's room (mockup .sp .th .yo, .td, .bell) ----
 typedef enum { PH_SPEECH, PH_SPEECH_BAD, PH_THOUGHT, PH_YOU } ph_bubble_kind_t;
 // A bubble with its top-left at (x, y), w wide. SPEECH fill #F7F2EA / ink #1B1918 / muted #7B746C; SPEECH_BAD #F3D9DA / #9B5A5F;
-// THOUGHT fill #2C2826 with a 2 px #47413C edge, ink #EFE7DE, muted #ADA6AD; YOU #C6AAEF / #1D1426. Corner radius 30 (THOUGHT 40),
+// THOUGHT fill #2C2826 with a 2 px #6A625B edge (3.5:1 on the room's black, #4900), ink #EFE7DE, muted #ADA6AD; YOU #C6AAEF / #1D1426. Corner radius 30 (THOUGHT 40),
 // padding 22 px above and below, 28 px left and right; rows are f->height apart.
 // Tail: a 36 px square turned 45 degrees (the part that shows is one anti-aliased triangle, ~42 px wide, 22 px proud).
 //   tail_dir 0: points DOWN from the bottom edge, its middle at x = tail_x (absolute screen x).
