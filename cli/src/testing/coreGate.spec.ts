@@ -73,6 +73,18 @@ describe('braceGlob', () => {
       expect(matchesGlob(`src/${held[i]!.at(-1)}`, glob)).toBe(true)
     })
   })
+
+  // vitest's coverage finds the untested files of coverage.include with tinyglobby, which adds `/**` to a glob that
+  // does not end in `*`: a brace of 64 KiB less 2 throws there.
+  it('leaves room for the /** vitest\'s coverage adds', () => {
+    const twoPaths = (glob: number) => ['lib/a.ts', `lib/${'x'.repeat(glob - 'src/{lib/a.ts,lib/.ts}'.length)}.ts`]
+    const longest = braceGlob(twoPaths(64 * 1024 - 3))
+    expect(longest).toHaveLength(1)
+    expect(longest[0]).toHaveLength(64 * 1024 - 3)
+    expect(() => matchesGlob('src/lib/a.ts', `${longest[0]}/**`)).not.toThrow()
+    const over = twoPaths(64 * 1024 - 2)
+    expect(braceGlob(over)).toEqual(over.map((path) => `src/${path}`))
+  })
 })
 
 describe('coreThresholds', () => {
