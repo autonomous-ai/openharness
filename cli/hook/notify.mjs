@@ -468,7 +468,6 @@ function post(port, path, body, onResponse, facts = {}) {
           'X-Harness-Hook-Fired-At': String(FIRED_AT),
           'X-Harness-Hook-Delivery-Id': DELIVERY_ID,
         },
-        timeout: Math.max(1, Math.min(500, remainingBudget())),
       },
       (res) => {
         // Before the body is read: an answer on the pipe without the daemon's proof is whatever took its name, not the
@@ -495,11 +494,20 @@ function post(port, path, body, onResponse, facts = {}) {
       if (!socket.connecting) connected = true
       else socket.once('connect', () => { connected = true })
     })
-    req.on('error', () => resolve(false))
-    req.on('timeout', () => {
+    const giveUp = () => {
       req.destroy()
       resolve(connected ? 'late' : false)
+    }
+    // A loaded machine can stall the hook right after req.end for longer than the answer's bound, and a request cut
+    // before it is written never reaches a daemon that is up. So until it is written only the hook's budget bounds it.
+    const writing = setTimeout(giveUp, Math.max(1, remainingBudget()))
+    req.on('finish', () => {
+      clearTimeout(writing)
+      // Written: a daemon slow to answer must still not hold the engine.
+      req.setTimeout(Math.max(1, Math.min(500, remainingBudget())))
     })
+    req.on('error', () => { clearTimeout(writing); resolve(false) })
+    req.on('timeout', giveUp)
     req.write(payload)
     req.end()
   })
@@ -508,8 +516,10 @@ function post(port, path, body, onResponse, facts = {}) {
 /**
  * post() for a session outside a pane, which only the devices hear of (core/observedHook.ts): written, never waited on.
  * The engine waits for this hook, and nothing in the daemon's answer changes what the hook does. So it resolves once
- * the request is handed to the socket ('finish'), which the exit in main()'s finally then cannot cut, or after 150 ms,
- * so a daemon that takes the request and never answers cannot hold the engine.
+ * the request is handed to the socket ('finish'), which the exit in main()'s finally then cannot cut, never on the
+ * answer, so a daemon that takes the request and never answers cannot hold the engine. Only a daemon that accepts no
+ * connection holds it, at most the hook's budget: a shorter timer would let a loaded machine, which can stall the hook
+ * past it right after req.end, end the hook before the request is written.
  */
 function postObserved(port, body) {
   return new Promise((resolve) => {
@@ -522,9 +532,10 @@ function postObserved(port, body) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), ...route.headers },
     })
-    setTimeout(resolve, 150)
-    req.on('finish', resolve)
-    req.on('error', resolve)
+    const writing = setTimeout(() => { req.destroy(); resolve() }, Math.max(1, remainingBudget()))
+    const done = () => { clearTimeout(writing); resolve() }
+    req.on('finish', done)
+    req.on('error', done)
     req.end(payload)
   })
 }
