@@ -1251,6 +1251,294 @@ static void test_card_waiting_count(void)
     CHECK(sc.kind == MAX_SCREEN_UNLINKED && s_model.needs.count == 1 && sc.waiting == 0);
 }
 
+// ---- M3: the toast, the bell, the chime and a needing cell's card (decisions 6, 11 and 14) ----------------------
+
+#define TOAST_MS 5000u   // POD_TOAST_MS (pod/pod_view.h), which this build's include paths cannot reach
+
+static ht_need_t rung(ht_need_t r)
+{
+    r.ring = true;
+    return r;
+}
+static const char *toast_id(void)
+{
+    const max_screen_t sc = screen();
+    return sc.toast ? sc.toast->id : "";
+}
+
+// A ring that may take the glass, held back by a finger: the toast shows until the quiet after the lift ends and the
+// card takes the glass.
+static void test_toast_under_finger(void)
+{
+    needs_fresh();
+    max_feed_touch(&s_feed, true, 1000);
+    CHECK(feed(1, (ht_need_t[]){rung(C1)}, 1100));
+    max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_OVERVIEW && sc.toast && !strcmp(sc.toast->id, "c1"));
+    CHECK(!tick(1100) && !strcmp(toast_id(), "c1"));
+    max_feed_touch(&s_feed, false, 3000);
+    CHECK(!tick(4999) && !strcmp(toast_id(), "c1"));
+    CHECK(tick(5000));
+    sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_CARD && !sc.toast && !strcmp(page_id(), "c1"));
+}
+
+// Review Focus 1: the toast goes in the frame the card takes the glass, and once its card was shown it never draws again.
+static void test_toast_until_take(void)
+{
+    needs_fresh();
+    const uint32_t t = 1000;
+    max_feed_touch(&s_feed, true, t);
+    max_feed_touch(&s_feed, false, t);
+    CHECK(feed(1, (ht_need_t[]){rung(C1)}, t + 1500));
+    CHECK(!strcmp(toast_id(), "c1") && screen().kind == MAX_SCREEN_OVERVIEW);
+    CHECK(!tick(t + 1999) && !strcmp(toast_id(), "c1"));
+    CHECK(tick(t + 2000));
+    max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_CARD && !sc.toast);
+    pod_card_res_t res;
+    CHECK(pod_card_aside(s_feed.model, &s_feed.card, t + 2700, &res));   // set aside inside the toast's 5 s
+    sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_OVERVIEW && !sc.toast);
+}
+
+// The open mic holds the card back: the toast shows over Talk for its 5 s, and the feed's edge wakes the glass at its end.
+static void test_toast_while_talking(void)
+{
+    needs_fresh();
+    listening("a1", 1000);
+    CHECK(feed(1, (ht_need_t[]){rung(C1)}, 1100));
+    max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_TALK && sc.toast && !strcmp(sc.toast->id, "c1"));
+    const uint32_t end = s_feed.toast_ms + TOAST_MS;
+    CHECK(max_feed_edge(&s_feed, 1100) <= end - 1100);
+    CHECK(max_feed_edge(&s_feed, end - 1) == 1);
+    CHECK(!tick(end - 1) && !strcmp(toast_id(), "c1"));
+    const uint32_t rev = s_model.revision;
+    CHECK(tick(end) && s_model.revision != rev);
+    sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_TALK && !sc.toast);
+    CHECK(max_feed_edge(&s_feed, end) == UINT32_MAX);
+}
+
+// Nothing in the way: the card takes the glass with no toast.
+static void test_no_toast_when_idle(void)
+{
+    needs_fresh();
+    CHECK(feed(1, (ht_need_t[]){rung(C1)}, 1000));
+    CHECK(!screen().toast);
+    CHECK(tick(1000));
+    const max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_CARD && !sc.toast);
+}
+
+// no_toast_over_card: a ring while the card is up adds nothing to it, and nothing once it closes.
+static void test_no_toast_over_card(void)
+{
+    needs_fresh();
+    feed(1, (ht_need_t[]){C1}, 1000);
+    CHECK(tick(1000) && card_up());
+    max_feed_touch(&s_feed, true, 2000);
+    CHECK(feed(2, (ht_need_t[]){C1, rung(C3)}, 2100));
+    max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_CARD && !sc.toast && !s_feed.toast[0]);
+    max_feed_touch(&s_feed, false, 2200);
+    pod_card_res_t res;
+    CHECK(pod_card_aside(s_feed.model, &s_feed.card, 2300, &res));
+    sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_OVERVIEW && !sc.toast);
+}
+
+// A ring that may not take the glass gets the chime and the bell's count only.
+static void test_no_toast_without_take(void)
+{
+    needs_fresh();
+    max_feed_touch(&s_feed, true, 1000);
+    CHECK(feed(1, (ht_need_t[]){rung(C2)}, 1100));
+    const max_screen_t sc = screen();
+    CHECK(!sc.toast && sc.waiting == 1);
+}
+
+// Review Focus 1: a toast whose row went draws nothing, and its tap opens nothing.
+static void test_toast_row_gone(void)
+{
+    needs_fresh();
+    max_feed_touch(&s_feed, true, 1000);
+    CHECK(feed(1, (ht_need_t[]){rung(C1)}, 1100) && !strcmp(toast_id(), "c1"));
+    feed(1, (ht_need_t[]){C3}, 1200);
+    CHECK(!screen().toast);
+    const uint32_t rev = s_model.revision;
+    CHECK(!max_feed_toast_open(&s_feed, "c1", 1300));
+    CHECK(s_model.revision == rev && !s_feed.card.up && screen().kind == MAX_SCREEN_OVERVIEW);
+}
+
+// A tap on the toast opens its card, by the person.
+static void test_toast_open(void)
+{
+    needs_fresh();
+    max_feed_touch(&s_feed, true, 1000);
+    CHECK(feed(1, (ht_need_t[]){rung(C1)}, 1100) && !strcmp(toast_id(), "c1"));
+    CHECK(max_feed_toast_open(&s_feed, "c1", 1200));
+    const max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_CARD && !sc.toast && !s_feed.toast[0] && !strcmp(page_id(), "c1"));
+    CHECK(s_model.needs.row[0].state == HT_NEED_OPENED && !s_model.needs.by_itself);
+}
+
+// Decision 6: the bell opens the newest waiting card; one set aside waits again, and the bell opens it again.
+static void test_bell_opens_the_newest(void)
+{
+    needs_fresh();
+    feed(3, (ht_need_t[]){C1, C2, C3}, 1000);
+    CHECK(screen().waiting == 3);
+    const uint32_t t = 2000;
+    CHECK(max_feed_bell(&s_feed, t));
+    CHECK(card_up() && !strcmp(page_id(), "c1") && !s_model.needs.by_itself);
+    pod_card_res_t res;
+    CHECK(pod_card_aside(s_feed.model, &s_feed.card, t + 700, &res));
+    const max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_OVERVIEW && sc.waiting == 3);
+    CHECK(max_feed_bell(&s_feed, t + 800) && card_up() && !strcmp(page_id(), "c1"));
+}
+
+static void test_bell_none(void)
+{
+    needs_fresh();
+    const uint32_t rev = s_model.revision;
+    CHECK(!max_feed_bell(&s_feed, 1000));
+    CHECK(screen().kind == MAX_SCREEN_OVERVIEW && s_model.revision == rev);
+    // A row that proceeds waits on nobody: no card for the bell either.
+    feed(1, (ht_need_t[]){need_("p1", "a1", HT_NEED_CARD, 0, false)}, 1100);
+    CHECK(!max_feed_bell(&s_feed, 1200) && !card_up());
+}
+
+// rows_ring_beep_wake: one chime per POD_BEEP_COALESCE_MS; muted rings count toward it; updating and no ring do not.
+static void test_chime(void)
+{
+    needs_fresh();
+    const bool rang = feed(1, (ht_need_t[]){rung(C1)}, 0);
+    CHECK(rang && max_feed_chime(&s_feed, rang, false, false, 0));
+    CHECK(!max_feed_chime(&s_feed, true, false, false, 10000));
+    CHECK(max_feed_chime(&s_feed, true, false, false, 31000));
+    CHECK(!max_feed_chime(&s_feed, true, true, false, 62000));    // muted: silent, and counted
+    CHECK(!max_feed_chime(&s_feed, true, false, false, 70000));   // coalesced from 62 s
+    CHECK(!max_feed_chime(&s_feed, true, false, true, 100000));   // updating: nothing recorded
+    CHECK(!max_feed_chime(&s_feed, false, false, false, 100000)); // no ring: nothing recorded
+    CHECK(max_feed_chime(&s_feed, true, false, false, 100000));
+}
+
+// Review Focus 4: needs off ends the toast and the bell's count, and a ring then rings nothing; neither the toast nor a
+// chime comes back with the rows. A link drop ends the toast too.
+static void test_needs_off_no_toast_no_bell_no_chime(void)
+{
+    needs_fresh();
+    max_feed_touch(&s_feed, true, 1000);
+    CHECK(feed(1, (ht_need_t[]){rung(C1)}, 1100) && !strcmp(toast_id(), "c1"));
+    max_feed_needs_on(&s_feed, false, false);
+    max_screen_t sc = screen();
+    CHECK(!sc.toast && sc.waiting == 0);
+    const bool rang = feed(1, (ht_need_t[]){rung(C1)}, 1200);
+    CHECK(!rang && !max_feed_chime(&s_feed, rang, false, false, 1200));
+    max_feed_needs_on(&s_feed, true, true);
+    feed(1, (ht_need_t[]){C1}, 1300);   // the rows again, with no ring
+    CHECK(!screen().toast);
+    // The link drops under the toast; the resync's rows come back with none.
+    needs_fresh();
+    max_feed_touch(&s_feed, true, 1000);
+    CHECK(feed(1, (ht_need_t[]){rung(C1)}, 1100) && !strcmp(toast_id(), "c1"));
+    max_feed_link(&s_feed, false);
+    max_feed_needs_on(&s_feed, true, true);
+    max_feed_link(&s_feed, true);
+    listed(s_a1_a4, 4, 1200);
+    feed(1, (ht_need_t[]){C1}, 1300);
+    CHECK(!screen().toast);
+}
+
+// Decision 11's rows: a2 asks through a wait row w1 and has a newer card c1; a3 asks by its stored question alone; a4
+// by its stored question with the card c3; a1 works, with a card c4 of its own.
+static ht_need_t W1, C4;
+static void cells_fresh(void)
+{
+    needs_fresh();
+    W1 = need_("w1", "a2", HT_NEED_WAIT, 0, false);
+    strcpy(W1.where, "Cursor");
+    C4 = need_("c4", "a1", HT_NEED_CARD, HT_NEED_VOICE, false);
+    max_feed_turn(&s_feed, "a1", "started", "", 0, 1000);
+    max_feed_question(&s_feed, "a3", "r3", "Which one?");
+    max_feed_question(&s_feed, "a4", "r4", "Merge?");
+    feed(4, (ht_need_t[]){C1, W1, C3, C4}, 1000);
+}
+
+static const char *cell_need_id(const max_screen_t *sc, int k)
+{
+    return sc->cell_need[k] ? sc->cell_need[k]->id : "";
+}
+
+// Decision 11: a cell that needs you opens the row its detail shows, else its agent's newest row that waits on the person.
+static void test_cell_need_row(void)
+{
+    cells_fresh();
+    max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_OVERVIEW && sc.cells == 3);
+    CHECK(sc.cell[0] == agent("a2") && sc.cell[1] == agent("a3") && sc.cell[2] == agent("a4"));
+    CHECK(sc.cell_state[0] == MAX_STATE_NEEDS && sc.cell_state[1] == MAX_STATE_NEEDS && sc.cell_state[2] == MAX_STATE_NEEDS);
+    CHECK(!strcmp(cell_need_id(&sc, 0), "w1"));
+    CHECK(!sc.cell_need[1]);
+    CHECK(!strcmp(cell_need_id(&sc, 2), "c3"));
+    for (int k = 0; k < 3; k++) CHECK(sc.cell_need[k] == max_feed_cell_need(&s_model, sc.cell[k]));
+    // a1 works: its cell opens its page, whatever rows it has.
+    CHECK(max_feed_turn_page(&s_feed, +1));
+    sc = screen();
+    CHECK(sc.cells == 1 && sc.cell[0] == agent("a1") && sc.cell_state[0] == MAX_STATE_WORKING && !sc.cell_need[0]);
+    CHECK(max_feed_cell_need(&s_model, agent("a1")) != NULL);
+    max_feed_turn_page(&s_feed, -1);
+    // Only a card of a4's that proceeds: nothing waits on the person, so its cell opens its page.
+    feed(3, (ht_need_t[]){C1, W1, need_("p4", "a4", HT_NEED_CARD, 0, false)}, 1100);
+    sc = screen();
+    CHECK(sc.cell[2] == agent("a4") && sc.cell_state[2] == MAX_STATE_NEEDS && !sc.cell_need[2]);
+    CHECK(!max_feed_cell_need(&s_model, agent("a4")));
+    // On a2's page no cell opens a card.
+    CHECK(max_feed_open(&s_feed, "a2"));
+    sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_AGENT);
+    for (int k = 0; k < MAX_PER_PAGE; k++) CHECK(!sc.cell_need[k]);
+    max_feed_back(&s_feed);
+    // Needs off: every cell is M2's.
+    max_feed_needs_on(&s_feed, false, false);
+    sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_OVERVIEW && sc.cell_state[0] == MAX_STATE_NEEDS);
+    for (int k = 0; k < MAX_PER_PAGE; k++) CHECK(!sc.cell_need[k]);
+    CHECK(!max_feed_cell_need(&s_model, agent("a4")) && !max_feed_cell_need(&s_model, NULL));
+}
+
+// Decision 11: the cell's tap opens its card by the person, with no dead time and nothing sent; ✕ is the Overview again.
+static void test_cell_open(void)
+{
+    cells_fresh();
+    const uint32_t t = 2000;
+    CHECK(max_feed_cell_open(&s_feed, "w1", t));
+    CHECK(card_up() && !strcmp(page_id(), "w1") && s_model.needs.row[1].state == HT_NEED_OPENED);
+    max_feed_touch(&s_feed, true, t + 1);
+    CHECK(!s_feed.dropped);
+    max_feed_touch(&s_feed, false, t + 2);
+    pod_card_res_t res;
+    CHECK(pod_card_aside(s_feed.model, &s_feed.card, t + 3, &res));
+    CHECK(screen().kind == MAX_SCREEN_OVERVIEW);
+}
+
+// Review Focus 3: a cell's row that went, or now proceeds, by the lift opens nothing and changes nothing.
+static void test_cell_open_row_gone(void)
+{
+    cells_fresh();
+    feed(1, (ht_need_t[]){C3}, 1500);
+    uint32_t rev = s_model.revision;
+    CHECK(!max_feed_cell_open(&s_feed, "w1", 1600));
+    CHECK(!s_feed.card.up && screen().kind == MAX_SCREEN_OVERVIEW && s_model.revision == rev);
+    feed(2, (ht_need_t[]){C3, need_("p4", "a4", HT_NEED_CARD, 0, false)}, 1700);
+    rev = s_model.revision;
+    CHECK(!max_feed_cell_open(&s_feed, "p4", 1800));
+    CHECK(!s_feed.card.up && screen().kind == MAX_SCREEN_OVERVIEW && s_model.revision == rev);
+}
+
 int main(void)
 {
     test_agents();
@@ -1309,6 +1597,21 @@ int main(void)
     test_card_page_closes_by_itself();
     test_card_down_clears_clarify_shut();
     test_card_waiting_count();
+    test_toast_under_finger();
+    test_toast_until_take();
+    test_toast_while_talking();
+    test_no_toast_when_idle();
+    test_no_toast_over_card();
+    test_no_toast_without_take();
+    test_toast_row_gone();
+    test_toast_open();
+    test_bell_opens_the_newest();
+    test_bell_none();
+    test_chime();
+    test_needs_off_no_toast_no_bell_no_chime();
+    test_cell_need_row();
+    test_cell_open();
+    test_cell_open_row_gone();
     printf("test_max_feed: %d checks passed\n", checks);
     return 0;
 }
