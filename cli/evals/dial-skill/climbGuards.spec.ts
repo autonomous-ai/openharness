@@ -113,9 +113,9 @@ describe('a climb-test case put in each path', () => {
     rowsAt('flow-codex-climb/baseline', splitState('codex'), Array.from({ length: 10 }, () => 'lock-spread-a.codex'), 0)
     rowsAt('flow-climb-test/baseline', { train_ids: [], val_ids: [], test_ids: ['lock-spread-a.claude'] }, ['lock-spread-a.claude'], 1)
 
-    const sample = sampleOf(['flow-climb/baseline', 'flow-codex-climb/baseline'].flatMap((rows) => itemsOf(tmp, rows, withLock)))
+    const sample = sampleOf(['flow-climb/baseline', 'flow-codex-climb/baseline'].flatMap((rows) => itemsOf(tmp, rows, withLock).items))
     expect(sample.filter((item) => item.key.includes('lock-'))).toEqual([])
-    expect(itemsOf(tmp, 'flow-climb-test/baseline', withLock)).toEqual([])
+    expect(itemsOf(tmp, 'flow-climb-test/baseline', withLock).items).toEqual([])
   })
 })
 
