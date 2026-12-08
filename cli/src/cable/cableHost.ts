@@ -644,6 +644,11 @@ export class DaemonCableHost implements CableHost {
   /** The window's swarms, or null once it has gone — see setSwarms. */
   private swarms: AppSwarms | null = null
 
+  /** The tab the last window showed as it closed, which the Harness ring lists while no window is open (#4860, decision
+   *  3), in a ring of its own as a scope's: the Harness ring's 16 places may not hold every member. Replaced at the next
+   *  window's close; in memory only, as `swarms`. */
+  private lastTab: { ids: ReadonlySet<string>; ring: DialRing } | null = null
+
   /**
    * The window described its swarms (or, with null, went away).
    *
@@ -652,8 +657,12 @@ export class DaemonCableHost implements CableHost {
    */
   setSwarms(swarms: AppSwarms | null): void {
     const opened = this.swarms === null && swarms !== null
+    const closing = this.swarms
     this.swarms = swarms
     if (swarms === null) {
+      // A null with no window before it (a reconnect, a second close) keeps the tab the last window closed on.
+      const tab = closing?.swarms.find((s) => s.id === closing.active)
+      if (tab) this.lastTab = { ids: new Set(tab.agentIds), ring: new DialRing() }
       // A closed window has no view, and the next one starts from the rule, not from a pick made on this one.
       this.view = undefined
       this.pickedOver = undefined
@@ -1179,25 +1188,33 @@ export class DaemonCableHost implements CableHost {
     return this.registry?.entries().map((e) => e.agent) ?? []
   }
 
-  /** The shown app's ring, or its scope's while that app is settled in front: a scope is what that app has on screen,
-   *  which means nothing while the person looks at another app. Every dial reads the same one: the Pro's whole ring of the
-   *  app it picked (2026-11-30) listed Orca's other worktrees beside the round's (O19, #4862). */
+  /** The shown app's ring, or `narrowed`'s: its scope's while that app is settled in front (a scope is what that app has
+   *  on screen, which means nothing while the person looks at another app), or Harness's last tab with no window. Every
+   *  dial reads the same one: the Pro's whole ring of the app it picked (2026-11-30) listed Orca's other worktrees beside
+   *  the round's (O19, #4862). */
   private appRing(agents: HostAgent[], app: string): { rows: HostAgent[]; total: number } {
-    const scoped = this.narrowed(app)
+    const scoped = this.narrowed(app, agents)
     if (!scoped) return this.rings.ring(app)
     return scoped.ring.select(agents.filter((a) => pagesOf(a).includes(app) && scoped.scope.inScope(a.id)), this.ranks.get(app))
   }
 
   /** The scope an app's ring and its card read now, or undefined for the app's whole page: Orca's worktree on screen
-   *  while Orca is settled in front. One rule for both, so the card counts what a swipe moves through. */
-  private narrowed(app: string): { scope: RingScope; ring: DialRing } | undefined {
+   *  while Orca is settled in front, and, with no window, Harness's last tab while any of its agents is live (none live
+   *  lists every Harness agent, as before a window ever opened). One rule for both, so the card counts what a swipe
+   *  moves through (decision 7). */
+  private narrowed(app: string, agents: readonly HostAgent[]): { scope: RingScope; ring: DialRing } | undefined {
+    const last = this.lastTab
+    if (app === 'harness' && this.swarms === null && last
+      && agents.some((a) => last.ids.has(a.id) && pagesOf(a).includes(app))) {
+      return { scope: { inScope: (id) => last.ids.has(id) }, ring: last.ring }
+    }
     return this.filter.settledApp() === app ? this.scopes.get(app) : undefined
   }
 
   /** An app's card: its row's counts, or, while `narrowed` applies, those of the agents on its page the scope holds. */
   private appRow(row: { id: string; count: number; waiting: number; working: number }, agents: readonly HostAgent[]): AppEntry {
     const name = appDisplayName(row.id)
-    const scoped = this.narrowed(row.id)
+    const scoped = this.narrowed(row.id, agents)
     if (!scoped) return { id: row.id, name, count: row.count, waiting: row.waiting, working: row.working }
     const held = agents.filter((a) => pagesOf(a).includes(row.id) && scoped.scope.inScope(a.id))
     return {
