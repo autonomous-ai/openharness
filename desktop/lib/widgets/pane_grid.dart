@@ -10,7 +10,10 @@ import 'dart:typed_data';
 
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart'
+    show BoxHitTestResult, PipelineOwner, RenderProxyBox;
 import 'package:xterm/xterm.dart';
 
 import 'window_chrome.dart';
@@ -349,6 +352,14 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
   /// The most columns the host draws at this window's width, read at build.
   int? _maxColumns;
 
+  /// The panes each open tab was last drawn with, by id: a tab whose panes
+  /// moved while hidden shows its focused pane when shown again.
+  final Map<String, Map<int, Rect>> _drawn = {};
+
+  /// A divider moved the panes since the last build: the area stays where it
+  /// is under the person's pointer.
+  bool _sizedByHand = false;
+
   /// The view drawn alone: the real zoom, or [soloPaneId] when solo.
   int? get _shownZoom => widget.soloFocused
       ? soloPaneId(widget.notifier)
@@ -381,6 +392,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
       oldWidget.notifier.removeListener(_onAppChanged);
       widget.notifier.addListener(_onAppChanged);
       _offsets.clear();
+      _drawn.clear();
       _activeId = widget.notifier.activeSwarmId;
       _focusRequest = widget.notifier.paneFocusRequest;
       _resizeRequest = widget.notifier.paneResizeRequest;
@@ -426,6 +438,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
       }
       final open = app.swarms.map((s) => s.id).toSet();
       _offsets.removeWhere((id, _) => !open.contains(id));
+      _drawn.removeWhere((id, _) => !open.contains(id));
     }
     if (_focusRequest != app.paneFocusRequest) {
       _focusRequest = app.paneFocusRequest;
@@ -460,7 +473,11 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
     }
   }
 
-  void _revealFocusedPane({bool correctingLayout = false}) {
+  /// [sideways] false leaves the horizontal offset where it is.
+  void _revealFocusedPane({
+    bool correctingLayout = false,
+    bool sideways = true,
+  }) {
     final viewport = _viewportSize;
     if (viewport == null || !_scroll.hasClients) return;
     final app = widget.notifier;
@@ -473,28 +490,27 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
       count: panes.length,
       viewport: viewport,
       preset: app.presetFor(panes.length),
-      minimum: _MinTile.of(),
+      minimum: _MinTile.of(context),
       sizes: app.activeSwarm.paneSizes,
-    ).within(_maxColumns, viewport: viewport, minimum: _MinTile.of());
+    ).within(_maxColumns, viewport: viewport, minimum: _MinTile.of(context));
     final rect = geometry.rectangles[index];
+    // Scrolls the least that puts the offset between [low] and [high], the
+    // offsets at which the pane shows best.
     void reveal(
       ScrollController scroll,
-      double start,
-      double end,
+      double low,
+      double high,
       double viewportExtent,
       double canvasExtent,
     ) {
       if (!scroll.hasClients) return;
       final current = scroll.offset;
-      final offset = start < current || end - start > viewportExtent
-          ? start
-          : end > current + viewportExtent
-          ? end - viewportExtent
-          : current;
-      final target = offset.clamp(
-        0.0,
-        (canvasExtent - viewportExtent).clamp(0.0, double.infinity),
-      );
+      final target = current
+          .clamp(low, high)
+          .clamp(
+            0.0,
+            (canvasExtent - viewportExtent).clamp(0.0, double.infinity),
+          );
       if (target != current) {
         if (correctingLayout) {
           // Correct before the scroll view lays out, without notifying during
@@ -506,11 +522,22 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
       }
     }
 
-    reveal(_scroll, rect.top, rect.bottom, viewport.height, geometry.height);
+    // A pane taller than the area is drawn as tall as the area and whole at
+    // every offset across it (_StickyTile); a wider one shows its start.
+    final tall = rect.height > viewport.height;
+    final wide = rect.width > viewport.width;
+    reveal(
+      _scroll,
+      tall ? rect.top : rect.bottom - viewport.height,
+      tall ? rect.bottom - viewport.height : rect.top,
+      viewport.height,
+      geometry.height,
+    );
+    if (!sideways) return;
     reveal(
       _horizontalScroll,
+      wide ? rect.left : rect.right - viewport.width,
       rect.left,
-      rect.right,
       viewport.width,
       geometry.width,
     );
@@ -591,7 +618,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
     count: count,
     viewport: viewport,
     preset: widget.notifier.presetFor(count),
-    minimum: _MinTile.of(),
+    minimum: _MinTile.of(context),
     sizes: widget.notifier.activeSwarm.paneSizes,
   );
 
@@ -606,15 +633,6 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         // Before the reveal: a resize can cross the host's column line.
         _maxColumns = WorkspaceChrome.of(context)
             .maxPaneColumnsAt(MediaQuery.sizeOf(context).width);
-        // A shorter window must not leave the focused pane under the footer:
-        // its strip starts where this viewport ends (#4811).
-        if (viewportChanged) {
-          if (_scroll.hasClients) {
-            _revealFocusedPane(correctingLayout: true);
-          } else {
-            _revealOnAttach = true;
-          }
-        }
         final visible = [
           for (final pane in app.panes)
             if (_shownZoom == null || pane.id == _shownZoom) pane,
@@ -630,7 +648,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         if (desk != null) {
           app.activeSwarm.arranged = desk.arrangement;
           app.activeSwarm.arrangedKey = desk.key;
-          final minimum = _MinTile.of();
+          final minimum = _MinTile.of(context);
           app.activeSwarm.arrangedMinimum = Size(
             (minimum.width + kPaneGap) / (desk.width + kPaneGap),
             (minimum.height + kPaneGap) / (desk.height + kPaneGap),
@@ -640,7 +658,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         final drawn = layout.within(
           _maxColumns,
           viewport: constraints.biggest,
-          minimum: _MinTile.of(),
+          minimum: _MinTile.of(context),
         );
         // A tile that asks for its own width (a Finder showing only its
         // files) takes it; its divider is not dragged while it does.
@@ -649,12 +667,33 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
           [for (final pane in visible) pane.fixedWidth],
           Size(drawn.width, drawn.height),
           gap: kPaneGap,
-          minOther: _MinTile.of().width,
+          minOther: _MinTile.of(context).width,
         );
         final tiles = pinned ?? drawn.rectangles;
         final rectangles = {
           for (var i = 0; i < visible.length; i++) visible[i].id: tiles[i],
         };
+        // A shorter window, a zoom on or off, a layout picked, a pane opened
+        // or closed must not leave the focused pane under the footer: its
+        // strip starts where this viewport ends (#4811, #4864). A tab shown
+        // again keeps its own offset (_onAppChanged) unless its panes moved.
+        // Only a resize scrolls sideways too: a pane opened beside the
+        // focused one (a viewer left of its terminal) stays in sight.
+        final before = _drawn[app.activeSwarmId];
+        _drawn[app.activeSwarmId] = rectangles;
+        final rearranged =
+            before != null && !_sizedByHand && !mapEquals(before, rectangles);
+        _sizedByHand = false;
+        if (viewportChanged || rearranged) {
+          if (_scroll.hasClients) {
+            _revealFocusedPane(
+              correctingLayout: true,
+              sideways: viewportChanged,
+            );
+          } else {
+            _revealOnAttach = true;
+          }
+        }
         final retainedIds = app.allPanes.map((pane) => pane.id).toSet();
         _inputLayers.removeWhere((id, _) => !retainedIds.contains(id));
         final scrollBehavior = ScrollConfiguration.of(context);
@@ -696,40 +735,55 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
                                     widget.empty ?? _EmptyGrid(notifier: app),
                               ),
                             for (final pane in app.allPanes)
-                              if (rectangles.containsKey(pane.id) ||
-                                  pane.lastViewSize != null)
+                              if (rectangles[pane.id] ??
+                                      (pane.lastViewSize == null
+                                          ? null
+                                          : Offset.zero & pane.lastViewSize!)
+                                  case final rect?)
                                 Positioned.fromRect(
                                   key: ValueKey(pane.id),
-                                  rect:
-                                      rectangles[pane.id] ??
-                                      Offset.zero & pane.lastViewSize!,
-                                  child: _PaneLayer(
-                                    key: _inputLayers.putIfAbsent(
-                                      pane.id,
-                                      () => GlobalKey<_PaneLayerState>(),
-                                    ),
-                                    session: pane.session,
-                                    visible: rectangles.containsKey(pane.id),
-                                    presentation: _presentation(
-                                      pane,
-                                      rectangles.containsKey(pane.id),
-                                    ),
-                                    child: _PaneCell(
-                                      key: pane.cellKey,
-                                      notifier: app,
-                                      pane: pane,
-                                      dragging: widget.dragging,
+                                  rect: rect,
+                                  // Every tile, so none is remounted when it
+                                  // grows taller than the area. A hidden one
+                                  // keeps its last size and stays put.
+                                  child: _StickyTile(
+                                    scroll:
+                                        rectangles.containsKey(pane.id) &&
+                                            rect.height > constraints.maxHeight
+                                        ? _scroll
+                                        : null,
+                                    top: rect.top,
+                                    extent: constraints.maxHeight,
+                                    child: _PaneLayer(
+                                      key: _inputLayers.putIfAbsent(
+                                        pane.id,
+                                        () => GlobalKey<_PaneLayerState>(),
+                                      ),
+                                      session: pane.session,
                                       visible: rectangles.containsKey(pane.id),
-                                      swarmMode: true,
-                                      onOpenModels: widget.onOpenModels,
-                                      onSplitPane: widget.onSplitPane,
-                                      solo: widget.soloFocused,
-                                      companionViewer: widget.companionViewer,
-                                      companionConversation:
-                                          widget.companionConversation,
-                                      devicesViewer: widget.devicesViewer,
-                                      devicesConversation:
-                                          widget.devicesConversation,
+                                      presentation: _presentation(
+                                        pane,
+                                        rectangles.containsKey(pane.id),
+                                      ),
+                                      child: _PaneCell(
+                                        key: pane.cellKey,
+                                        notifier: app,
+                                        pane: pane,
+                                        dragging: widget.dragging,
+                                        visible: rectangles.containsKey(
+                                          pane.id,
+                                        ),
+                                        swarmMode: true,
+                                        onOpenModels: widget.onOpenModels,
+                                        onSplitPane: widget.onSplitPane,
+                                        solo: widget.soloFocused,
+                                        companionViewer: widget.companionViewer,
+                                        companionConversation:
+                                            widget.companionConversation,
+                                        devicesViewer: widget.devicesViewer,
+                                        devicesConversation:
+                                            widget.devicesConversation,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -787,7 +841,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         .firstOrNull;
     final extent = Size(layout.width + kPaneGap, layout.height + kPaneGap);
     final reach = math.max(kPaneGap, _kDividerReach);
-    final floor = _MinTile.of();
+    final floor = _MinTile.of(context);
     final minimum = Size(
       (floor.width + kPaneGap) / extent.width,
       (floor.height + kPaneGap) / extent.height,
@@ -878,12 +932,18 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
                   focusNode: identical(divider, preferred)
                       ? _resizeFocus
                       : null,
-                  onChanged: (next, persist) => app.resizePanes(
-                    swarmId,
-                    layout.key!,
-                    next,
-                    persist: persist,
-                  ),
+                  onChanged: (next, persist) {
+                    final request = app.paneLayoutRequest;
+                    app.resizePanes(
+                      swarmId,
+                      layout.key!,
+                      next,
+                      persist: persist,
+                    );
+                    // Only a resize that moved panes rebuilds, and that
+                    // build clears the mark.
+                    if (app.paneLayoutRequest != request) _sizedByHand = true;
+                  },
                   onLeave: () {
                     final id = app.focusedPaneId;
                     if (id != null) app.focusPane(id, reveal: true);
@@ -1030,7 +1090,7 @@ class _PresetCells extends StatelessWidget {
     TerminalFontScope.watch(context);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final minimum = _MinTile.of();
+        final minimum = _MinTile.of(context);
         final geometry = _SwarmGeometry(
           count: cells.length,
           viewport: constraints.biggest,
@@ -1129,6 +1189,136 @@ class _PaneLayerState extends State<_PaneLayer> {
   );
 }
 
+/// A tile on the scrolling canvas (#4864). One taller than the area ([scroll]
+/// set) is drawn [extent] tall and kept in view while the canvas scrolls
+/// across it: its top follows the offset between its own top and bottom, so
+/// its header and its last rows are on screen together wherever the area is
+/// scrolled. Showing its end instead would hide its header.
+///
+/// Placed at paint, from the offset as it is then: a scroll repaints only this
+/// tile, never relays out the grid, and an offset the scroll view corrects in
+/// its own layout is still the one drawn.
+class _StickyTile extends SingleChildRenderObjectWidget {
+  const _StickyTile({
+    required this.scroll,
+    required this.top,
+    required this.extent,
+    required super.child,
+  });
+
+  /// The area's vertical scroll; null for a tile no taller than the area.
+  final ScrollController? scroll;
+
+  /// The tile's top on the canvas.
+  final double top;
+
+  /// The area's height.
+  final double extent;
+
+  @override
+  _RenderStickyTile createRenderObject(BuildContext context) =>
+      _RenderStickyTile(scroll, top, extent);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderStickyTile tile) {
+    tile
+      ..scroll = scroll
+      ..top = top
+      ..extent = extent;
+  }
+}
+
+class _RenderStickyTile extends RenderProxyBox {
+  _RenderStickyTile(this._scroll, this._top, this._extent);
+
+  ScrollController? _scroll;
+  set scroll(ScrollController? value) {
+    if (identical(value, _scroll)) return;
+    if (attached) _scroll?.removeListener(markNeedsPaint);
+    final wasBoundary = isRepaintBoundary;
+    _scroll = value;
+    if (attached) _scroll?.addListener(markNeedsPaint);
+    // Marked after the change, as the framework expects: a tile that stops
+    // being a layer then updates its parent's compositing too.
+    if (isRepaintBoundary != wasBoundary) markNeedsCompositingBitsUpdate();
+    markNeedsLayout();
+  }
+
+  /// Its own layer while it follows the scroll, so a scroll repaints it and
+  /// not the canvas under it.
+  @override
+  bool get isRepaintBoundary => _scroll != null;
+
+  double _top;
+  set top(double value) {
+    if (value == _top) return;
+    _top = value;
+    markNeedsPaint();
+  }
+
+  double _extent;
+  set extent(double value) {
+    if (value == _extent) return;
+    _extent = value;
+    markNeedsLayout();
+  }
+
+  /// How far down its own box the tile is drawn now.
+  double get _shift {
+    final scroll = _scroll;
+    if (scroll == null || !scroll.hasClients || !hasSize) return 0;
+    return scroll.offset.clamp(_top, _top + size.height - _extent) - _top;
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _scroll?.addListener(markNeedsPaint);
+  }
+
+  @override
+  void detach() {
+    _scroll?.removeListener(markNeedsPaint);
+    super.detach();
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => constraints.biggest;
+
+  @override
+  void performLayout() {
+    size = constraints.biggest;
+    child?.layout(
+      BoxConstraints.tightFor(
+        width: size.width,
+        height: _scroll == null ? size.height : math.min(size.height, _extent),
+      ),
+    );
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final child = this.child;
+    if (child != null) context.paintChild(child, offset.translate(0, _shift));
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    final child = this.child;
+    if (child == null) return false;
+    return result.addWithPaintOffset(
+      offset: Offset(0, _shift),
+      position: position,
+      hitTest: (result, transformed) =>
+          child.hitTest(result, position: transformed),
+    );
+  }
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) =>
+      transform.translateByDouble(0, _shift, 0, 1);
+}
+
 /// Five or more tiles: a grid, sized by what a terminal actually needs.
 ///
 /// The column count is NOT ceil(sqrt(n)). A terminal is unusable below 40
@@ -1160,7 +1350,7 @@ class _Lattice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     TerminalFontScope.watch(context);
-    final minTile = _MinTile.of();
+    final minTile = _MinTile.of(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         final n = cells.length;
@@ -1268,16 +1458,22 @@ class _Axis extends StatelessWidget {
 /// grid wider than the space it has, clipped, with nothing on screen saying
 /// why. So the divider stops where the terminal does.
 ///
-/// The font is one process-wide setting, so one measurement serves every tile.
+/// The font is one process-wide setting, so one measurement serves every tile
+/// on a screen of one pixel ratio.
 class _MinTile {
-  static TerminalStyle? _forStyle;
+  static (TerminalStyle, double, PaneStyle)? _key;
   static Size _cached = Size.zero;
 
-  static Size of() {
+  /// The floor where [context] is drawn: its screen's pixel ratio sets the
+  /// height of a row.
+  static Size of(BuildContext context) {
     final style = terminalFontStore.value;
-    if (identical(style, _forStyle)) return _cached;
-    // The renderer measures its cell by laying out ten 'm' and dividing; do the
-    // same here rather than inventing a second idea of how wide a column is.
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    final panes = appearancePrefsStore.value.panes.style;
+    if ((style, ratio, panes) == _key) return _cached;
+    // The renderer measures its cell by laying out ten 'm' and dividing, and
+    // lays each row on whole device pixels; do the same here rather than
+    // inventing a second idea of how big a cell is.
     final painter = TextPainter(
       text: TextSpan(
         text: 'mmmmmmmmmm',
@@ -1286,17 +1482,36 @@ class _MinTile {
       textDirection: TextDirection.ltr,
     )..layout();
     final cellW = painter.width / 10;
-    final cellH = painter.height;
+    final cellH = wholeDevicePixels(painter.height, ratio);
     painter.dispose();
-    _forStyle = style;
-    // 46 is the pane header, which is chrome the terminal never gets.
-    _cached = Size(40 * cellW + 16, 46 + 12 * cellH + 8);
+    _key = (style, ratio, panes);
+    // The cells plus the pane's own chrome, which the terminal never gets:
+    // its header, rule and padding (a Swarm tile's header is compact) and the
+    // rim its frame draws.
+    final chrome = terminalChrome(compact: true);
+    final rim = _paneRim(
+      terminalPaneBorder(),
+      compact: panes == PaneStyle.compact,
+    ).dimensions;
+    // A tile comes back from the layout's fractions a few binary digits off,
+    // and the renderer counts whole cells: a hair short of 12 rows is 11. So
+    // the floor holds a millionth of a point more, never seen.
+    const slack = 1e-6;
+    _cached = Size(
+      40 * cellW + chrome.width + rim.horizontal + slack,
+      12 * cellH + chrome.height + rim.vertical + slack,
+    );
     return _cached;
   }
 }
 
 /// Pane gaps share the outer workspace inset in both directions.
 double get kPaneGap => kPaneInset;
+
+/// A pane's rim: all round, or in the Compact style, where panes touch, only
+/// on its right and bottom, so two neighbours share one line.
+Border _paneRim(BorderSide side, {required bool compact}) =>
+    compact ? Border(right: side, bottom: side) : Border.fromBorderSide(side);
 
 /// A divider's reach when panes touch: the Compact style has no gap to grab.
 const double _kDividerReach = 8;
@@ -1565,9 +1780,8 @@ class _PaneCell extends StatelessWidget {
   }) {
     final compact = prefs.panes.style == PaneStyle.compact;
     final rim = terminalPaneBorder(focused: focused, remote: remote);
-    // Touching panes share one line: each draws only its right and bottom, so
-    // two neighbours make one line rather than two. A border that isn't the
-    // same on every side can't carry a radius, and has none to carry here.
+    // A border that isn't the same on every side can't carry a radius, and
+    // the Compact one has none to carry.
     final radius = compact ? null : BorderRadius.circular(_paneRadius);
     return Builder(
       builder: (context) => Container(
@@ -1595,9 +1809,7 @@ class _PaneCell extends StatelessWidget {
           // among cards: a ring around all of it says nothing.
           border: pane.isDevices
               ? const Border.fromBorderSide(BorderSide.none)
-              : compact
-              ? Border(right: rim, bottom: rim)
-              : Border.fromBorderSide(rim),
+              : _paneRim(rim, compact: compact),
         ),
         // A neutral gray veil lifts inactive backgrounds and softens their text
         // without changing terminal colors. Paint attention above the veil so
