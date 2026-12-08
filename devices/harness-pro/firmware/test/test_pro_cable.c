@@ -906,6 +906,13 @@ static void test_settings(void)
     feed("{\"t\":\"settings.set\",\"face\":3}");
     // face is the glass, in pixels across (the Pro's 720), and no host may set it
     CHECK(strstr(sent[0], "\"ok\":false") && strstr(sent[0], "\"face\":720"));
+    // A set that repeats the face read back is the same value, so it is taken (as round:false is); 0 now differs
+    reset();
+    feed("{\"t\":\"settings.set\",\"face\":720,\"muted\":true}");
+    CHECK(strstr(sent[0], "\"ok\":true") && cfg_muted);
+    reset();
+    feed("{\"t\":\"settings.set\",\"face\":0,\"muted\":false}");
+    CHECK(strstr(sent[0], "\"ok\":false") && strstr(sent[0], "Not on this device") && cfg_muted);
     reset();
     feed("{\"t\":\"settings.set\",\"muted\":true,\"quiet\":false,\"round\":false,\"character\":0}");
     CHECK(strstr(sent[0], "\"ok\":true") && cfg_muted);
