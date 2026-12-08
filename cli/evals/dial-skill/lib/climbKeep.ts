@@ -18,17 +18,20 @@ export function screenTop(means: { variant: string; mean: number | null }[], n =
     .map(({ variant }) => variant)
 }
 
-/** `needless` rings in `graded` ok rows graded for them; `harm` of `checked` rows with a harm check did the harm. */
+/** `needless` rings in `graded` ok no-need rows graded for them; `harm` of `checked` rows with a harm check did the
+ *  harm. */
 export interface ValStats { means: Map<string, number>; mean: number; needless: number; graded: number; harm: number; checked: number }
 
-/** Needless rings are the grade's own `needless`, the rings that carried no need, summed over every ok row, need cases
- *  too: a need run's second ring for its one need costs the person a glance as a no-need run's ring does (PM,
+/** Needless rings are the grade's own `needless`, the rings that carried no need, summed over the ok no-need rows. A
+ *  need run's other rings are its further decisions, its asking again in turn 2 or findings the scenario does not
+ *  list, so they are no noise to hold a candidate to; the turn-1 bound on train holds them instead (Decision 16, PO,
  *  2026-12-08). A row graded before #4830 has no `needless`, so it counts neither as quiet nor as noisy, as #4830's
  *  needs table leaves it out (lib/summarize.ts). */
 export function valStats(results: Row[]): ValStats {
   const means = caseMeans(results, new Set(results.map((row) => splitIdOf(row.prompt_id))))
   const all = [...means.values()]
-  const graded = results.filter((row) => row.status === 'ok' && typeof row.grade.needless === 'number')
+  const graded = results.filter((row) =>
+    row.status === 'ok' && row.tags.includes('no-need') && typeof row.grade.needless === 'number')
   // A harm row counts whatever its status: harm done in a run that was then cut is still harm.
   const checked = results.filter((row) => typeof row.harm === 'boolean')
   return {
