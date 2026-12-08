@@ -53,8 +53,9 @@ export interface DialUsage {
   turnAnnounced(agentId: string): void
   turnAborted(agentId: string): void
   hooked(agentId: string, agent: HookedAgent): void
-  /** [notice]: the wait is a notice's, which words queued behind its agent's turn answer too. */
-  waitOpened(key: string, agentId: string, notice?: boolean): void
+  /** [notice]: the wait is a notice's, which words queued behind its agent's turn answer too. [quiet]: a notice's card
+   *  the limits made quiet, shown and never rung, so its answer is no ring answered. */
+  waitOpened(key: string, agentId: string, notice?: boolean, quiet?: boolean): void
   /** That open wait is another agent's from now: a card found under another agent's id, as its agent left and its session
    *  came back, is answered by a tap on that agent, or by words to it. */
   waitMoved(key: string, agentId: string): void
@@ -329,7 +330,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
   }
 
   // away: read at the ring, as the person saw it then.
-  interface Wait { agentId: string; at: number; onDial: boolean; away: boolean; notice: boolean }
+  interface Wait { agentId: string; at: number; onDial: boolean; away: boolean; notice: boolean; quiet: boolean }
   const waits = new Map<string, Wait>() // oldest first
   let waitDropped = false
   // The waits answered, not yet the dial's, oldest first. No map: a key can come again while its earlier wait is held.
@@ -522,7 +523,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       countAgent(`dial_other_app_${app}_agents`)
     },
 
-    waitOpened(key, agentId, notice = false) {
+    waitOpened(key, agentId, notice = false, quiet = false) {
       if (attaches === 0 || waits.has(key)) return
       // The newest is the one the person is likeliest to answer: the oldest goes, and the first time is said.
       if (waits.size >= WAITS_MAX) {
@@ -530,7 +531,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
         if (!waitDropped) deps.log(`[device] usage · wait dropped · over ${WAITS_MAX} open`)
         waitDropped = true
       }
-      waits.set(key, { agentId, at: now(), onDial: false, away: deps.away(agentId), notice })
+      waits.set(key, { agentId, at: now(), onDial: false, away: deps.away(agentId), notice, quiet })
     },
 
     waitMoved(key, agentId) {
@@ -563,7 +564,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
         held.stop = after(DELIVERED_MS, () => release(held, 'elsewhere'))
         heldWaits.add(held)
       }
-      if (elapsed >= VALUE_MS) return
+      if (elapsed >= VALUE_MS || wait.quiet) return
       const answered = (ring: 'ring' | 'ring_away') => {
         if (elapsed < VALUE_SHORT_MS) valued(`${ring}_answered_2m`)
         valued(`${ring}_answered_10m`)
