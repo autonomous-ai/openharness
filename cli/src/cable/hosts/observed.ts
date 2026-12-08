@@ -648,13 +648,15 @@ export class ObservedSource implements HostSource {
   }
 
   /** The pane a card's words are typed into: where plain words go, if its adapter holds them to the session (`pins`) and a
-   *  hook of that session named its caller, whatever its engine but Codex (#4829). No terminal says which conversation it
-   *  holds: the hook's caller ties the pane to the one that rang, and for a session the scan found nothing tells that it
-   *  has any. Never Codex's (PM, 2026-12-08): it says no word of `/new` until the new thread's first turn (its
-   *  SessionStart), so its pane may hold another thread by then; its queue, which names the thread, alone takes them. */
+   *  hook of that session named its caller, whatever its engine, Codex as Claude Code (Diego, 2026-12-08, #4829). No
+   *  terminal says which conversation it holds: the hook's caller ties the pane to the one that rang, and for a session the
+   *  scan found nothing tells that it has any. Never a session its Codex daemon serves: that caller is the daemon, run with
+   *  the first TUI's environment, and its place a Codex TUI found by its folder (codexServed.ts), whose pane may hold
+   *  another thread. Limit: Codex says no word of `/new` until the new thread's first turn (its SessionStart), so a pane
+   *  where the person began one since the card rang takes the words as that thread's first. */
   private cardTyper(e: Entry): Located | undefined {
     const typer = this.first(e, words)
-    if (!typer || e.agent.engine === 'codex' || e.caller === undefined) return undefined
+    if (!typer || e.caller === undefined || this.servedBy(e)) return undefined
     const { pins } = typer.adapter
     return (typeof pins === 'function' ? pins(typer.pane) : pins) ? typer : undefined
   }
@@ -795,8 +797,9 @@ export class ObservedSource implements HostSource {
    * (docs/plans/2026-11-18-dial-chatgpt-pick-and-voice-design.md, cause 2). Words its mod did not ask for in 5 s, for a
    * session with no such pane, are told `<name> is not listening yet. Try again in a moment.`
    *
-   * A card's words, which are not plain, go only where their own conversation is known: to Codex by its queue alone, which
-   * names the thread, to Claude Code by its mod, or, for Claude Code and another engine, typed where cardTyper says.
+   * A card's words, which are not plain, go only where their own conversation is known: to Codex by its queue, which names
+   * the thread, to Claude Code by its mod, or, for any engine, typed where cardTyper says. A Codex queue that was tried is
+   * their only way: one that timed out may have queued them, and typed too they would run twice.
    * [lost] is told of a refusal whose words may have reached it.
    *
    * Clarify's words go in any state, as a card's do (Diego, 2026-12-03), and take what tells their start from any other with
@@ -847,10 +850,13 @@ export class ObservedSource implements HostSource {
         actions.count(`codex-failed (${queued.reason} · ${queued.ran})`)
         if (!typer) return notQueued()
       }
+      // A card's words go by a queue that was tried and by nothing else: what failed says nothing of where they went, and
+      // the person is told the queue's own sentence (Diego, 2026-12-08, #4829). Plain words go on to a pane, as before.
+      if (what !== 'plain') return notQueued()
     }
-    // Only its queue names the thread a card's words are for: Codex sends no word of `/new` until the new thread's first
-    // turn (its SessionStart), so a terminal may hold another conversation than the one that rang (PM, 2026-12-08).
-    if (what !== 'plain' && e.agent.engine === 'codex') return notQueued()
+    // With no queue, a pane whose hook named its caller, which its adapter holds them to (cardTyper), takes a card's words
+    // (#4829); else none does.
+    if (what !== 'plain' && e.agent.engine === 'codex' && !typer) return notQueued()
     if (this.modReady(e, actions)) {
       // A poll is held up to 25 s, and what it is given is submitted in the conversation its process is in by then.
       if (what !== 'plain' && this.replaced(e)) return noAnswer()
