@@ -2,7 +2,7 @@ import { execFileSync, spawn, spawnSync } from 'child_process'
 import { createHash, randomBytes } from 'crypto'
 import { createServer, type IncomingHttpHeaders } from 'http'
 import { connect as netConnect, createServer as createNetServer } from 'net'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'fs'
 import { homedir, tmpdir } from 'os'
 import { dirname, join, win32 } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
@@ -422,6 +422,27 @@ http.ClientRequest.prototype.end = function (...args) {
 };\n`)
   return { NODE_OPTIONS: `--import ${pathToFileURL(preload).href}` }
 }
+
+describe('runHook', () => {
+  // macOS checks each new executable on its first run (executableFixture.ts), queued machine-wide: with a tmux, ps and
+  // harness-pty written for each run, "holds sixteen" and "registers offline only a pane" ran past 30 s under 12
+  // parallel copies of this file (#4910).
+  it('writes no executable of its own: every run uses the shims written once for the file', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adapter-hook-shared-shims-'))
+    tmpDirs.push(dataDir)
+    const runs: Array<Partial<RunHookOpts>> = [
+      { processEngine: 'claude', tmuxDelaySeconds: 0.01 },
+      { processEngine: 'hermes', hermesSource: 'cli' },
+      { processEngine: 'codex', windowsProcessTable: true },
+      { windowsAncestors: [{ executable: 'claude.exe', argv: ['claude.exe'] }] },
+    ]
+    for (const opts of runs) await runHook({ port: 9, tmuxPane: '%7', dataDir, ...opts })
+    const executables = tmpDirs.flatMap((dir) => (readdirSync(dir, { recursive: true }) as string[])
+      .filter((name) => { const stat = lstatSync(join(dir, name)); return stat.isFile() && (stat.mode & 0o111) !== 0 })
+      .map((name) => name.split('/').pop()))
+    expect(executables).toEqual([])
+  })
+})
 
 describe('hook notify terminal scope', () => {
   it.each(['claude', 'codex'] as const)('ignores a stale %s memory response and only reports ordinary session registration', async engine => {
