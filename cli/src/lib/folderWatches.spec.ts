@@ -1,23 +1,29 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Worker } from 'node:worker_threads'
+import type { Worker, WorkerOptions } from 'node:worker_threads'
 import chokidar, { type FSWatcher } from 'chokidar'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { FakeFolderWatches } from '../testing/fakeFolderWatches.js'
 import { watchFoldersOffThread } from './folderWatches.js'
 
-/** Every worker the module made, so a case can end one as a crash would. */
+/** Every worker the module made, so a case can end one as a crash would. Each watches its folders with the fake: a real
+ *  folder's change comes when FSEvents hands it over, on a busy Mac seconds late or never. */
 const made = vi.hoisted(() => [] as Worker[])
 vi.mock('node:worker_threads', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:worker_threads')>()
+  const { FAKE_FS_WATCH } = await import('../testing/fakeFolderWatches.js')
   class Kept extends actual.Worker {
-    constructor(...args: ConstructorParameters<typeof actual.Worker>) {
-      super(...args)
+    constructor(source: string | URL, options?: WorkerOptions) {
+      super(FAKE_FS_WATCH + String(source), options)
       made.push(this)
     }
   }
   return { ...actual, Worker: Kept, default: { ...actual, Worker: Kept } }
 })
+
+const fake = new FakeFolderWatches()
+afterAll(() => fake.close())
 
 /** chokidar's handler as the hook meets it: the paths its own watch is asked for, what a folder's parent lists, and the
  *  errors it is told. */
@@ -31,7 +37,8 @@ function handler(usePolling = false) {
     },
   } as unknown as FSWatcher
   watchFoldersOffThread(watcher)
-  const watch = (path: string): (() => void) => watcher._nodeFsHandler._watchWithNodeFs(path, () => {}) ?? (() => {})
+  const watch = (path: string, listener: (path: string) => void = () => {}): (() => void) =>
+    watcher._nodeFsHandler._watchWithNodeFs(path, listener) ?? (() => {})
   return { watch, own, listed, errors }
 }
 
@@ -66,7 +73,7 @@ describe('folder watches on a worker', () => {
 
   // Closing a folder's watch while others stay open blocks the thread that closes it (FSEvents on macOS): 12-91 s a folder
   // on a busy Mac, the whole viewers' process waiting (#4917). A file's watch closes at once and stays.
-  it('watches a folder on the worker, listed in its parent as chokidar lists it; a file and a path not there with chokidar', () => {
+  it('watches a folder on the worker, listed in its parent as chokidar lists it; a file and a path not there with chokidar', async () => {
     const file = join(dir, 'a.txt'), missing = join(dir, 'missing')
     writeFileSync(file, 'a')
     const watching = handler()
@@ -76,7 +83,26 @@ describe('folder watches on a worker', () => {
     watching.watch(file)
     watching.watch(missing)
     expect(watching.own).toEqual([file, missing])
+    await vi.waitFor(() => expect(fake.watching).toContain(dir))
     close()
+    await vi.waitFor(() => expect(fake.closed).toContain(dir))
+  })
+
+  it('tells chokidar of a change in a folder by the folder\'s path, and of none in flight when the folder closes', async () => {
+    const [x, y] = ['x', 'y'].map((name) => { mkdirSync(join(dir, name)); return join(dir, name) })
+    const told: string[] = []
+    const watching = handler()
+    const closeX = watching.watch(x, (path) => { told.push(path) }), closeY = watching.watch(y, (path) => { told.push(path) })
+    await vi.waitFor(() => expect(fake.watching).toEqual(expect.arrayContaining([x, y])))
+    fake.change(x, 'a.txt')
+    await vi.waitFor(() => expect(told).toEqual([x]))
+    // Said by the worker before the close reaches it, read here after: what the worker says comes in order, so once y's
+    // change is told, x's has been read, and dropped.
+    fake.change(x, 'b.txt')
+    closeX()
+    fake.change(y, 'c.txt')
+    await vi.waitFor(() => expect(told).toEqual([x, y]))
+    closeY()
   })
 
   it('leaves a polled folder to chokidar, which stats it on a timer and never watches it', () => {

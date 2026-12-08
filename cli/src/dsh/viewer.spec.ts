@@ -865,16 +865,19 @@ describe('DshViewerManager, the rest of a viewer\'s life', () => {
   }, 30_000)
 })
 
-/** With chokidar as it is, in a process of its own: a viewer watches a workspace of folders, then `heard` writes artifacts
- *  in one and says whether one moved the URL, and `stopped` stops the viewer at once. Counts the folders and files
- *  that reach fs.watch on this thread, times the stop's call and the longest gap of a 10 ms ticker around it, and says
- *  each line that told of a failed watch. */
+/** With chokidar as it is, in a process of its own, and the folder watch worker's fs.watch the fake of
+ *  testing/fakeFolderWatches.ts: a real folder's change comes when FSEvents hands it over, on a busy Mac seconds late or
+ *  never. A viewer watches a workspace of seven folders, then `heard` writes an artifact in one and tells its watch,
+ *  `stopped` stops the viewer at once, and `died` ends the worker. Counts the folders and files that reach fs.watch on
+ *  this thread, times the stop's call and the longest gap of a 10 ms ticker around it, and says each line that told of a
+ *  failed watch. */
 const WORKSPACE = `
   const { default: fs } = await import('node:fs'), { syncBuiltinESMExports } = await import('node:module'), { join } = await import('node:path')
   const { EventEmitter } = await import('node:events'), { default: chokidar } = await import('chokidar'), [ws, kind] = args
   const opened = { folders: 0, files: 0 }, watch = fs.watch
   fs.watch = (path, ...rest) => { opened[fs.statSync(path, { throwIfNoEntry: false })?.isDirectory() ? 'folders' : 'files']++; return watch(path, ...rest) }
   syncBuiltinESMExports()
+  const fake = (await src('testing/fakeFolderWatches.ts')).fakeFolderWatchesHere()
   const wait = (ms) => new Promise((done) => setTimeout(done, ms))
   const until = async (done, ms = 40_000) => { for (const end = Date.now() + ms; !done() && Date.now() < end;) await wait(20); return done() }
   let ready
@@ -890,15 +893,13 @@ const WORKSPACE = `
   const viewer = { command: 'v', url: 'http://127.0.0.1:\${port}/?file=\${artifact}', artifactExtensions: ['.step'] }
   await manager.start('a', { id: 'acme/thing', dir: '/i', realDir: '/i', manifest: { spec: 1, id: 'acme/thing', name: 'Thing', engine: 'claude', viewer } }, ws)
   await ready
+  await until(() => fake.watching.length === 7, 10_000)
   if (kind === 'heard') {
-    // One more each second until heard: FSEvents drops a change made while it starts its stream again for a new folder.
-    let heard = false
-    for (let i = 0; i < 40 && !heard; i++) {
-      fs.writeFileSync(join(ws, 'f1', 'g1', 'new' + i + '.step'), 'step')
-      heard = await until(() => urls.at(-1)?.includes('/new'), 1_000)
-    }
-    say({ ...opened, heard, failed })
-  } else {
+    const folder = join(ws, 'f1', 'g1')
+    fs.writeFileSync(join(folder, 'new.step'), 'step')
+    fake.change(folder, 'new.step')
+    say({ ...opened, heard: await until(() => urls.at(-1)?.includes('/new.step'), 10_000), failed })
+  } else if (kind === 'stopped') {
     let last = performance.now(), gapMs = 0, ticks = 0
     const ticker = setInterval(() => { const now = performance.now(); gapMs = Math.max(gapMs, now - last); last = now; ticks++ }, 10)
     await until(() => ticks >= 3)
@@ -909,7 +910,12 @@ const WORKSPACE = `
     const after = ticks
     await until(() => ticks >= after + 3)
     clearInterval(ticker)
-    say({ ...opened, stopMs, gapMs, failed })
+    await until(() => fake.closed.length === 7)
+    say({ ...opened, stopMs, gapMs, watched: fake.watching.length, closed: fake.closed.length, failed })
+  } else {
+    fake.exit(1)
+    await until(() => failed.length === 2)
+    say({ ...opened, failed })
   }`
 
 describe('a viewer\'s workspace watch with chokidar as it is', () => {
@@ -925,9 +931,9 @@ describe('a viewer\'s workspace watch with chokidar as it is', () => {
 
   // Closing a folder's watch while others stay open held the viewers' process 12-91 s a folder on a busy Mac (FSEvents),
   // every stream and update in it waiting (#4917): no folder is watched on its thread, and a stop holds it for nothing.
-  it('hands no folder to fs.watch on this thread, and stops without holding the loop', () => {
+  it('hands no folder to fs.watch on this thread but to the worker, and stops without holding the loop', () => {
     const run = inChild(WORKSPACE, [ws, 'stopped'], 55_000)
-    expect(run).toMatchObject({ ended: true, said: { folders: 0, failed: [] } })
+    expect(run).toMatchObject({ ended: true, said: { folders: 0, watched: 7, closed: 7, failed: [] } })
     expect(run.said.files).toBeGreaterThan(0)
     expect(run.said.stopMs).toBeLessThan(250)
     expect(run.said.gapMs).toBeLessThan(1_000)
@@ -935,5 +941,11 @@ describe('a viewer\'s workspace watch with chokidar as it is', () => {
 
   it('hears a new artifact in a folder of the workspace, and shows it', () => {
     expect(inChild(WORKSPACE, [ws, 'heard'], 55_000)).toMatchObject({ ended: true, said: { folders: 0, heard: true, failed: [] } })
+  }, 60_000)
+
+  it('logs a worker that ended, and the watch it stopped', () => {
+    expect(inChild(WORKSPACE, [ws, 'died'], 55_000)).toMatchObject({ ended: true, said: { folders: 0, failed: [
+      '[watch] FOLDER_WATCH_WORKER_EXITED · code 1 · 7 folder watches stopped', '[dsh] artifact watch error · FOLDER_WATCH_WORKER_EXITED',
+    ] } })
   }, 60_000)
 })
