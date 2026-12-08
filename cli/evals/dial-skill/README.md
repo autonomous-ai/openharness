@@ -1389,14 +1389,14 @@ rounds with no new best end the climb and are not cleared.
 
 ### Caps, window and lock
 
-- **Units a day:** 600 Claude Code units and 300 Codex runs. A unit is an agent run (its follow-up turn included), a
-  probe, a judge call (Codex passes' too), a proposer call or an audit call.
-- **The day:** 07:00 to 07:00 Vietnam time, which is the UTC day. A weekday night is one quota.
+- **No daily cap:** the ledger records units, a Claude Code unit being an agent run (its follow-up turn included), a
+  probe, a judge call (Codex passes' too), a proposer call or an audit call, and a Codex unit a Codex run.
 - **The window:** `climb.window` in the climb flow's `_state.json`. `any`, which `init` writes, runs at any hour;
   `night` runs 18:00-07:00 Vietnam time Monday to Friday, and any hour on Saturday and Sunday. A chunk of cases runs
-  only when it fits the units left and the time left before 07:00, when the day's units start again; otherwise the
-  climb waits in its process. A chunk's time is its probe and its case-reps in waves of the engine's concurrency, each
-  the flow's mean latency (at least 300 s) and 120 s of judge; before any run has a latency, the whole timeout.
+  only when it fits the time left of the window (`night` ends at 07:00 on a weekday, Monday 07:00 at weekends; `any`
+  never ends); otherwise the climb waits in its process for the window to open again. A chunk's time is its probe and
+  its case-reps in waves of the engine's concurrency, each the flow's mean latency (at least 300 s) and 120 s of judge;
+  before any run has a latency, the whole timeout.
 - **Rounds:** $600 a round for Claude Code and $100 for Codex. Round 1's cap also covers round 0, and the proposer's
   cost counts in it. Each pass gets what is left of its round, so in a climb flow `--spend-cap-usd` is a pass's own
   budget, at most $600 or $100.
@@ -1407,9 +1407,9 @@ rounds with no new best end the climb and are not cleared.
   recorded, so the next run tries the pass again; 3 pauses; 5 runs the chunk once more; any other stops the climb.
 
 `climb-ledger.jsonl` books each pass's units before it starts and what it used after, retries and judge calls
-included; a killed pass counts in full. `climb.lock` lets one climb or audit run at a time, and a second is refused.
+included, as a record that caps nothing; a killed pass leaves its reservation with no settle. `climb.lock` lets one climb or audit run at a time, and a second is refused.
 Both live in `dial-climb/` in the repo's git folder (`git rev-parse --git-common-dir`), which every worktree of the
-repo shares: a climb in one checkout and an audit in another count one day's units and take one lock. A ledger from
+repo shares: a climb in one checkout and an audit in another book to one ledger and take one lock. A ledger from
 before, beside the kit, is not read: append its lines to the shared one before the first run. The ledger counts this
 kit's climb and audit only.
 
@@ -1422,8 +1422,8 @@ and val cases, so no test case, a climb-test one above all, reaches a judge. The
 verdict. A short stratum is filled from the others, and the report names it. The judge stands when each audit judge
 agrees on at least 85% of items, overall and in each engine. A group under 20 items is flagged thin and not judged.
 
-`--spend-cap-usd` is required. The audit keeps the climb's units and lock, and `flow-climb`'s `climb.window` and
-`climb.resume_hours`. It writes `audit/state.json` (the sample's keys), `audit/report.md` and `audit/verdict.json`.
+`--spend-cap-usd` is required. The audit books to the climb's ledger, takes its lock and keeps `flow-climb`'s
+`climb.window` and `climb.resume_hours`. It writes `audit/state.json` (the sample's keys), `audit/report.md` and `audit/verdict.json`.
 Judge reasons go to the git-ignored `audit/private.jsonl`. The state and each line of `private.jsonl` name the rubric
 they audit (`rubric_sha`): verdicts and spend of another rubric do not count, and a state of another rubric is
 refused. A run stopped anywhere goes on where it stopped.
@@ -1434,7 +1434,7 @@ refused. A run stopped anywhere goes on where it stopped.
 | 1 | it does not stand |
 | 2 | not now, or refused (below) |
 | 3 | an account limit: paused for `climb.resume_hours` |
-| 4 | the day's Claude units or the spend cap are used |
+| 4 | the spend cap is used |
 | 5 | a judge call failed: at once, or after 5 tries for a rate limit, an overloaded API or a server error |
 
 Exit 2 is outside the window, paused after an account limit, round 0 still running, or a state of another rubric (move
