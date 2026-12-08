@@ -1380,6 +1380,17 @@ emit({ type: 'result', subtype: 'success', is_error: false, result: 'Done', stop
       expect(readFileSync(join(flow, 'v1', 'SKILL.md'), 'utf8')).toBe(text)
     })
 
+  it('counts a notice rung again as no new ring: rings is the cards the dial showed', () => {
+    fakeClaude(String.raw`require('node:child_process').execFileSync('harness', ['device', 'notify', 'Check ' + process.env.HOME, '--waiting'])
+${agent('claude-opus-5-5')}`)
+
+    const out = runEval(['--variant', 'baseline', '--agents', 'claude', '--cases', 'api-key-missing', '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    // The agent's notice is the one it rang first, word for word: shown again, no second card.
+    expect(jsonl('baseline', 'results.jsonl')).toMatchObject([{ prompt_id: 'api-key-missing.claude.clean', rings: 1, grade: { rang: 1 } }])
+  })
+
   it('writes each trace as turns led by the staged skill, and no row or trace holds the run root or $HOME', () => {
     const out = runEval(['--variant', 'baseline', '--agents', 'claude', '--cases', 'api-key-missing,add-version-flag', '--approve-harness'])
 

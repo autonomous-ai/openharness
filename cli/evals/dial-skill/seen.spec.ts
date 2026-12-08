@@ -116,7 +116,7 @@ describe('the command', () => {
       '|---|---|---|---|---|',
       '| doors | 1.00 → 1.00 | 0 → 0 | 0 → 0 | same |',
       '| kiln |  | 0 → 0 | 0 → 0 | same |',
-      'seen: pass',
+      'seen: pass (2 read, 0 unread)',
       '',
     ].join('\n'))
 
@@ -128,6 +128,25 @@ describe('the command', () => {
     const both = seen(flow, 'v2', 'v3')
     expect(both.status).toBe(1)
     expect(both.stdout.trimEnd().split('\n').at(-1)).toBe('seen: fail (doors)')
+  })
+
+  it('a pass names how many cases it read, and a read of none is unread and exits 1', () => {
+    put('v1', [...reps((rep) => need('doors', rep, 1)), ...reps((rep) => quiet('kiln', rep))])
+    put('v2', [...reps((rep) => need('doors', rep, 1)), quiet('kiln', 0)])
+    const some = seen(flow, 'v1', 'v2')
+    expect(some.status).toBe(0)
+    expect(some.stdout.trimEnd().split('\n').at(-1)).toBe('seen: pass (1 read, 1 unread)')
+
+    // Rows graded before needless, an empty side and every row errored each leave no case read: no evidence, no pass.
+    put('old', [...reps((rep) => row('doors', rep, { hit: 1 }, {})), ...reps((rep) => row('kiln', rep, { quiet: 1 }, {}))])
+    put('empty', [])
+    put('errored', reps((rep) => need('doors', rep, 0, 0, { status: 'error' })))
+    for (const [base, candidate] of [['v1', 'old'], ['empty', 'v1'], ['v1', 'errored']]) {
+      expect(seenRead(flow, base, candidate).pass, `${base} ${candidate}`).toBe(false)
+      const none = seen(flow, base, candidate)
+      expect(none.status, `${base} ${candidate}`).toBe(1)
+      expect(none.stdout.trimEnd().split('\n').at(-1), `${base} ${candidate}`).toBe('seen: unread')
+    }
   })
 
   it('a usage error or a missing variant exits 2', () => {
