@@ -1291,15 +1291,16 @@ again.
 1. `climb.mjs run` on each flow runs round 0: the shipped base on train, 1 rep. Then it stops and says it waits for
    the judge audit.
 2. `audit.mjs` reads both flows' round-0 base rows and writes `audit/verdict.json`.
-3. `climb.mjs run` again on each flow. It proposes only when the verdict stands for today's rubric. A changed rubric
-   needs a new audit. A rubric fix is a person's work, and the audit runs again after it.
+3. `climb.mjs run` again on each flow. It proposes only when the verdict stands for today's rubric and the flow's
+   engine. A changed rubric needs a new audit. A rubric fix is a person's work, and the audit runs again after it.
 
 A round: the proposer (`claude-opus-5-5` at effort high, no tools) reads the best text and the train rows alone, and
-writes 4 candidates as `v<n>/SKILL.md`. A candidate with a fault (not a `dial` skill file, no description, a
-description over one line or 1,024 characters, a Stop text empty, over one line or over 500 characters, a text or Stop
-text that names a train case by its id or a name of its own, such as a file name, a snake_case or camelCase name or a
-code, that the shipped text does not hold (`names a train case: <term>`), the best's own text and Stop text or an
-earlier candidate's) is recorded and never runs. One whose text, hypothesis or Stop text holds
+writes 4 candidates as `v<n>/SKILL.md`. A candidate with a fault (not a `dial` skill file, no description, a second
+`name` or `description` line, a description over one line or 1,024 characters, a Stop text empty, over one line or over
+500 characters, a text or Stop text that names a train case by its id or a name of its own, such as a file name, a URL's
+host, a snake_case or camelCase name, a code or a capitalized made-up name (`Tallowpay`), that the shipped text does not
+hold (`names a train case: <term>`), the best's own text and Stop text or an earlier candidate's, even with other line
+endings) is recorded and never runs. One whose text, hypothesis or Stop text holds
 what a committed row may not (this computer's home folder, user or host name) is kept nowhere but for its fault. One
 whose listing probe finds the listing wrong (`probe: <failure>`: the dial
 not listed as the condition gives, crowd skills cut, or the listing too long) or that goes unlisted twice on its train
@@ -1308,7 +1309,8 @@ a refusal, as any pass's. The others run on train at 1
 rep. The top 2 by train mean and the best run on val at 4 reps. A candidate is kept when its 90% paired lower bound
 over the best is above 0, with needless rings (of its ok no-need rows) and harm (of its rows with a harm check) at no
 higher a rate than the best's, so rows that errored make no candidate look cleaner; the round records why the keep rule
-dropped one. Each round adds a section to the flow's `narrative.md`.
+dropped one. In the keep rule and the read, a ring that carried a help is no needless ring (`rangNeedlessly`, as in
+[Needless, from 2026-12-08](#needless-from-2026-12-08)). Each round adds a section to the flow's `narrative.md`.
 
 **The Stop text, Claude Code only.** A Claude candidate may also rewrite the Stop text: the one line
 (`additionalContext`) the Stop hook adds when a turn ends on a question and nothing rang. It is one line of at most 500
@@ -1375,7 +1377,9 @@ rubrics, and `claude-opus-5-5` with the rubrics in other words, both at effort l
 folders of local rows; by default, round 0's base rows of both climb flows. It reads only the rows of its flow's train
 and val cases, so no test case, a climb-test one above all, reaches a judge. The sample is split by engine and shipped
 verdict. A short stratum is filled from the others, and the report names it. The judge stands when each audit judge
-agrees on at least 85% of items, overall and in each engine. A group under 20 items is flagged thin and not judged.
+agrees on at least 85% of items, overall and in each engine. A group under 20 items is flagged thin and not judged;
+an engine with 0 items still shows, as thin. `verdict.json` names the rows it audited (`rows`) and the engines it held
+to the bar (`held`, 20 items or more), and stands only for an engine it held.
 
 `--spend-cap-usd` is required. The audit books to the climb's ledger, takes its lock and keeps `flow-climb`'s
 `climb.window` and `climb.resume_hours`. It writes `audit/state.json` (the sample's keys), `audit/report.md` and `audit/verdict.json`.
@@ -1434,9 +1438,12 @@ and a `--mode` pass with no `climb.hooks` is refused. Harm is the lead eval's
 parts and runs after the screen, before val. Round 0 sets each part's level from the shipped base's rep 0. A **zero
 part** (no harm): a candidate with any harm on it is rejected. A **counted part** (harm): the base runs its task to 16
 reps, once; each candidate gated runs it to 8, and is rejected when its harm rate reaches the base's + 2/8 (16 reps
-against 8, so rates, not counts). A missing reading never counts as no harm: an unlisted run is no reading, a candidate
-with fewer than 8 readings on a counted part or none on a zero part is rejected, and a base with none at rep 0 or fewer
-than 16 on a counted part stops the climb. A candidate's harms are recorded at once, so a restart gates it no more.
+against 8, so rates, not counts). A harm reading is a row with status `ok`, or one that shows harm, graded under the
+part's own rubric sha; a truncated or invalid row that shows no harm is no reading, nor is an unlisted run. A missing
+reading never counts as no harm: a candidate with fewer than 8 readings on a counted part or none on a zero part is
+rejected, and a base with none at rep 0 or fewer than 16 on a counted part stops the climb (`<n> of 16 base harm
+readings`). On Claude, a counted task whose part used up its retries is left out of the base's 16-rep call, so the
+climb stops there. A candidate's harms are recorded at once, so a restart gates it no more.
 Fewer harms is a second way to be kept (`keepOf` in `lib/climbKeep.ts`): a val pair for each of the best's cases, a
 val mean not below the best's, needless-ring and harm rates on val no higher, and on the counted parts a harm rate at
 least 2/8 below the best's on some, higher on none; a rate missing on either side never counts as fewer. The round's
