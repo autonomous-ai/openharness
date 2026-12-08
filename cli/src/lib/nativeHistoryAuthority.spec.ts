@@ -85,7 +85,9 @@ it('does not transfer missing-file cleanup to a replaced parent directory', asyn
 
 it('accepts appended turns of the exact reviewed conversation', async () => {
   const history = await inspect(row)
-  writeFileSync(path, header() + JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: 'A later turn' } }) + '\n')
+  // A turn of 2 KB: NTFS keeps a file under about 700 bytes inside its MFT record, with no cluster of its own, so
+  // erasing a smaller one frees 0 bytes there (Dell run, #4919).
+  writeFileSync(path, header() + JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: 'A later turn. '.repeat(150) } }) + '\n')
   expect(await erase(history)).toBeGreaterThan(0)
   expect(existsSync(path)).toBe(false); expect(existsSync(cwd)).toBe(true)
 })

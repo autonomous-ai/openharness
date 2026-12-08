@@ -47,6 +47,9 @@ async function setup(over: Partial<PurgeDeps> = {}, rows = [row]) {
 }
 
 it('cannot lend the reviewed inode to a pathname redirected only during realpath', async () => {
+  // A turn of 2 KB: NTFS keeps a file under about 700 bytes inside its MFT record, with no cluster of its own, so
+  // erasing a smaller one frees 0 bytes there (Dell run, #4919).
+  write(path, codex() + JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: 'A later turn. '.repeat(150) } }) + '\n')
   const { inspectNativeHistory, eraseNativeHistory } = await import('./purgeAgentService.js')
   const history = await inspectNativeHistory(row), other = join(root, 'unreviewed', basename(path))
   write(other, codex())
