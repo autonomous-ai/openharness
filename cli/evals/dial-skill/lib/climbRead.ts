@@ -13,6 +13,9 @@ export const WEIGHTS = [2, 4, 8]
 /** Rule 7.6 is armed when both audit judges agree with the shipped judge's fails under this (Decision 18). */
 export const LINE_GATE_AT = 0.7
 
+// Far over the float error of a mean of thirds, far under any gain the read can tell apart.
+const EPSILON = 1e-9
+
 // The verdict's own seed, so a read is the same each time it is made.
 const SEED = 'dial-skill-read'
 
@@ -115,7 +118,9 @@ export function verdictOf(base: Side, best: Side, ids: string[], shapes: Map<str
   const gain = better.mean
   const lineDiff = lineGain(base, best, ids)
   const armed = failed.fable < LINE_GATE_AT && failed.opus < LINE_GATE_AT
-  const mainly = gain > 0 && 2 * lineDiff > gain
+  // With a tolerance: a case read over 3 ok reps has a mean in thirds, and an exact half (G 1/12, L 1/24) can come out
+  // of floating point as a hair over it (2L - G = 1.4e-17).
+  const mainly = gain > EPSILON && 2 * lineDiff - gain > EPSILON
   const line = { gain, line: lineDiff, armed, mainly, pass: !(armed && mainly) }
 
   const ships = better.pass && shapeRules.every((s) => s.pass) && noisier.pass && harm.pass && readable.pass && line.pass
