@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { AUDIT_JUDGES, AUDIT_RUBRIC_SHA, AUDIT_SEED, auditCost, type AuditVerdict, type Item, itemsOf, type Rejudged, reportOf, sampleOf, verdictFile } from './audit.js'
+import { AUDIT_JUDGES, AUDIT_RUBRIC_SHA, AUDIT_SEED, auditCost, type AuditVerdict, type Item, itemsOf, type Rejudged, reportOf, ringsList, sampleOf, verdictFile } from './audit.js'
 import { type Clock, inWindow, nextWindowStart, resumeAfterLimit, type RunWindow } from './climbClock.js'
 import { reserve, settle } from './climbLedger.js'
 import { jsonOf, pendingOf, rowsOf } from './climbRows.js'
@@ -52,6 +52,9 @@ export async function runAudit(
   }
   const read = o.rows.map((rows) => itemsOf(o.evalDir, rows, o.scenarios))
   const items = read.flatMap((r) => r.items)
+  // Before the sample's checks and any judge call, so a run that stops early still lists them. Git-ignored: it holds the
+  // agents' lines, and the committed audit folder holds none.
+  writeFileSync(join(dir, 'rings.md'), ringsList(o.evalDir, o.rows, o.scenarios))
   let sample: Item[]
   if (state) {
     // The sample is drawn once: a rerun judges the same items, whatever rows were added since.
