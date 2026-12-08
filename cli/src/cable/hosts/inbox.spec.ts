@@ -333,5 +333,19 @@ describe('Inbox', () => {
       expect(waited.value).toBe(false)
       expect(t.pending()).toBe(1)
     })
+
+    // The devices' stop clears every timer before it closes the inbox (devices.ts stop): a wait left to its timer would
+    // never be answered, and its press would hold its card's claim. The core gone, no poll comes back soon either.
+    it('closeAll answers false, and leaves no timer nor listener', async () => {
+      const t = setup()
+      const waited = track(t.inbox.polled('s1', 5_000))
+      t.inbox.closeAll()
+      await settle()
+      expect(waited.value).toBe(false)
+      expect(t.pending()).toBe(0)
+      void t.inbox.poll('p1', 's1')
+      await settle()
+      expect(waited.value).toBe(false)
+    })
   })
 })
