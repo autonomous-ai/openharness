@@ -247,6 +247,27 @@ describe('the climb\'s read', () => {
     expect(v.ships).toBe(true)
   })
 
+  it('passes 7.6 at exactly half when a case reads 3 ok reps, whose means are thirds', () => {
+    const [x] = NEED
+    // x's 4th rep was cut, so its mean is over 3: 2, 3, 3 against the base's 2 is a gain of 2/3, with a line gain of
+    // 1/3. Over the 8 pairs, G 1/12 and L 1/24 exactly, but in floating point 2L - G is 1.4e-17.
+    const flat = { line: 0, ask: 0 }
+    const best: Side = {
+      results: gradedSide(() => flat).results.map((row) => {
+        if (!row.prompt_id.startsWith(x)) return row
+        if (row.rep === 3) return { ...row, status: 'truncated' }
+        return row.rep === 0 ? row : gradedRow(x, row.rep, row.rep === 1 ? { line: 0, ask: 1 } : { line: 1, ask: 0 })
+      }),
+      errors: [],
+    }
+
+    const v = verdictOf(gradedSide(() => flat), best, IDS, SHAPES, 4, 'seed', failed(0.6, 0.65))
+
+    expect(v.line.gain).toBeCloseTo(1 / 12, 12)
+    expect(v.line.line).toBeCloseTo(1 / 24, 12)
+    expect(v.line).toMatchObject({ armed: true, mainly: false, pass: true })
+  })
+
   it('never reads a gain of 0 as mainly line points', () => {
     // A line point traded for an ask point: G 0, L 0.75.
     const traded = verdictOf(gradedSide(() => ({ line: 0, ask: 1 })), gradedSide(() => ({ line: 1, ask: 0 })), IDS, SHAPES, 4, 'seed', failed(0.6, 0.65))
