@@ -120,8 +120,9 @@ bool audio_capture_init(void)
     return true;
 }
 
-// v4's volume. With hw_gain below, a volume means the loudness it means on the vendor's demos for this board.
-#define MAX_BEEP_VOLUME 100
+// With hw_gain below, a volume means the loudness it means on the vendor's demos for this board. 60, not v4's 100:
+// the Pro V3 lost power at 100 and the Max is not yet tried on the bench; tune it after listening on the board.
+#define MAX_BEEP_VOLUME 60
 static int16_t s_block[MAX_BEEP_BLOCK];   // the chime task's block, off its stack
 
 // The amplifier is ours, not the codec driver's, as the Pro's since #4851 (its first beep after a new image once hung
