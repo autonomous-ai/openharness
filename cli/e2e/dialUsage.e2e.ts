@@ -267,21 +267,28 @@ describe('the dial\'s usage counts', () => {
       if (answer === null) throw new Error('the devices listener gave no answer to the nudge report')
       return answer
     }
-    /** The person types [text] to it, and its Stop hook runs a [stops]th time: its stop, which waits for its report. */
+    /** The person types [text] to it, and its Stop hook runs a [stops]th time: its stop, which waits for its report. Its
+     *  turn's start on the dial is waited for: the prompt hook's run says the core has it, and the devices hear it after,
+     *  so a report sent at once could reach them first, and be read as the last turn's. */
     const stopped = async (text: string, stops: number): Promise<void> => {
+      const started = dial.messages.length
       look.type(text)
+      await dial.next((m) => m.t === 'turn.started' && m.agentId === look.id, 45_000, 'its turn started', started)
       await until('its Stop hook', () => look.ran(d, 'Stop', stops) || null, 60_000, 100)
     }
     await withFront('kitty', look)
     await turn(look, 'first', 1)
     expect(await report(false)).toEqual({ nudge: false })
+    const held = dial.messages.length
     await stopped('second', 2)
     expect(await report(true)).toEqual({ nudge: true })
     const lookLine = 'PRIVATE_LOOK_CANARY needs a key'
     const lookShown = await notify(caller(look), join(d.projectsDir, look.folder), [lookLine, '--waiting'])
     expect(lookShown).toMatchObject({ code: 0, out: expect.stringMatching(/^shown [0-9a-f]{8}$/) })
-    // The person's answer: the hold ends. Its card still open, that turn's stop is reminded of it, as it neither rang nor
+    // The hold ends as the continuation goes quiet, and the turn is told: a prompt while it holds starts no turn the dial
+    // is told of. Then the person's answer. Its card still open, that turn's stop is reminded of it, as it neither rang nor
     // closed one in the turn, and its end is told once the reminder's hold goes quiet. The agent closes its card after.
+    await dial.next((m) => m.t === 'summary' && m.agentId === look.id, 60_000, 'the held turn\'s end', held)
     const answered = dial.messages.length
     await stopped('connected', 3)
     expect(await report(false)).toEqual({ nudge: false, cards: [{ id: lookShown.out.slice('shown '.length), head: `Waiting · ${lookLine}` }] })
