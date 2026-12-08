@@ -36,7 +36,8 @@ beforeEach(async () => {
 })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true }) })
 
-it('verifies an owned exact binding and follows a canonical alias', () => {
+// Windows refuses every link or junction on a native path (kit/nativePaths.ts `walkWindows`); this case needs one.
+it.skipIf(process.platform === 'win32')('verifies an owned exact binding and follows a canonical alias', () => {
   const alias = join(home, 'sessions', 'alias.jsonl'); fs.symlinkSync(file, alias)
   for (const path of [file, alias]) {
     const result = bindings.savedTranscriptEvidence('codex', A, path)
@@ -88,7 +89,8 @@ it('requires an owned announced parent and retains its ownership until publicati
   expect(() => result.verify()).toThrow('changed')
   expect(() => bindings.transcriptEvidence('codex', path, undefined, true)).toThrow('owner')
 })
-it('does not authorize a dangling leaf alias through its original parent', () => {
+// Windows refuses every link or junction on a native path (kit/nativePaths.ts `walkWindows`); this case needs one.
+it.skipIf(process.platform === 'win32')('does not authorize a dangling leaf alias through its original parent', () => {
   const path = join(dirname(file), 'announced.jsonl')
   fs.symlinkSync(join(root, 'outside-absent.jsonl'), path)
   expect(() => bindings.transcriptEvidence('codex', path, undefined, true)).toThrow('absent leaf')
@@ -122,7 +124,8 @@ it('proves a gone transcript absent from a folder inside a root', () => {
   expect(bindings.transcriptEvidence('claude', G, undefined, 'gone'))
     .toMatchObject({ valid: true, absent: { path: G, anchor: `${info.dev}:${info.ino}` } })
 })
-it.each(['folder', 'file'])('never takes a dangling %s link for absence', kind => {
+// Windows refuses every link or junction on a native path (kit/nativePaths.ts `walkWindows`); this case needs one.
+it.skipIf(process.platform === 'win32').each(['folder', 'file'])('never takes a dangling %s link for absence', kind => {
   const G = gone(); fs.mkdirSync(dirname(dirname(G)), { recursive: true })
   if (kind === 'file') fs.mkdirSync(dirname(G))
   fs.symlinkSync(join(root, 'outside-absent'), kind === 'file' ? G : dirname(G))
@@ -173,7 +176,8 @@ it.each([
   expect(() => parentOnly.verify()).toThrow('changed')
   expect(bindings.transcriptEvidence(engine, path).valid).toBe(true)
 })
-it('does not let an unwritten locator borrow a dangling directory or leaf alias', () => {
+// Windows refuses every link or junction on a native path (kit/nativePaths.ts `walkWindows`); this case needs one.
+it.skipIf(process.platform === 'win32')('does not let an unwritten locator borrow a dangling directory or leaf alias', () => {
   const base = join(root, 'commandcode', 'projects')
   fs.mkdirSync(base, { recursive: true })
   for (const [path, link] of [[join(base, 'project', 'session.jsonl'), join(base, 'project')],
@@ -283,14 +287,16 @@ it('candidate-only binding stays strict on every later verification', () => {
   expect(() => held.verify()).toThrow()
   expect(fs.opendirSync).not.toHaveBeenCalled()
 })
-it.each(['file', 'directory'])('does not repair through an outside %s alias', kind => {
+// Windows refuses every link or junction on a native path (kit/nativePaths.ts `walkWindows`); this case needs one.
+it.skipIf(process.platform === 'win32').each(['file', 'directory'])('does not repair through an outside %s alias', kind => {
   const path = child(), outside = join(root, 'outside')
   fs.mkdirSync(outside); fs.renameSync(file, join(outside, `rollout-${A}.jsonl`))
   if (kind === 'file') fs.symlinkSync(join(outside, `rollout-${A}.jsonl`), file)
   else fs.symlinkSync(outside, join(home, 'sessions', 'linked'))
   expect(() => bindings.savedTranscriptEvidence('codex', A, path)).toThrow('escaped')
 })
-it('holds an escaped directory before reading even its empty candidate pool', () => {
+// Windows refuses every link or junction on a native path (kit/nativePaths.ts `walkWindows`); this case needs one.
+it.skipIf(process.platform === 'win32')('holds an escaped directory before reading even its empty candidate pool', () => {
   const path = child(), outside = join(root, 'empty-outside')
   fs.mkdirSync(outside); fs.symlinkSync(outside, join(home, 'sessions', 'linked'))
   expect(() => bindings.savedTranscriptEvidence('codex', A, path)).toThrow('directory escaped')

@@ -155,7 +155,9 @@ it("keeps an Antigravity conversation whose folder is a link to another conversa
 })
 
 // A home reached through a link (dotfiles) still ends in this conversation's own name, spelled as recorded.
-it.each(['unlinked', 'in a linked home'])('erases a Claude Code transcript %s', async kind => {
+it.for(['unlinked', 'in a linked home'])('erases a Claude Code transcript %s', async (kind, { skip }) => {
+  // Windows refuses every link or junction on a native path (engines/kit/nativePaths.ts `walkWindows`).
+  skip(kind !== 'unlinked' && process.platform === 'win32', 'Windows does not follow a linked home')
   const home = join(root, 'CLAUDE_CONFIG_DIR'), projects = join(kind === 'unlinked' ? home : join(root, 'linked-claude'), 'projects')
   if (kind !== 'unlinked') fs.symlinkSync(home, dirname(projects))
   const transcript = join(projects, 'project', `${ID}.jsonl`)
@@ -204,7 +206,8 @@ it('a read failure at the erase keeps the transcript untouched and deletes the h
   expect(ctx.stop).toHaveBeenCalledOnce()
 })
 
-it('keeps both files when the reviewed alias moves between final acquisition and logical verification', async () => {
+// Windows refuses every link or junction on a native path (engines/kit/nativePaths.ts `walkWindows`); this case needs one.
+it.skipIf(process.platform === 'win32')('keeps both files when the reviewed alias moves between final acquisition and logical verification', async () => {
   const { inspectNativeHistory, eraseNativeHistory } = await import('./purgeAgentService.js')
   const sessions = dirname(path), a = join(sessions, 'A'), c = join(sessions, 'C'), alias = join(sessions, 'selected')
   const original = join(a, basename(path)), replacement = codex(OTHER)
@@ -354,7 +357,8 @@ it('does not earn Pi absent-workspace authority before removal has completed', a
   expect(fs.existsSync(path)).toBe(true)
 })
 
-it.each(['recreated root', 'changed ancestor', 'changed alias', 'changed header'])('rejects Pi removal authority with a %s', async change => {
+// Windows refuses every link or junction on a native path (engines/kit/nativePaths.ts `walkWindows`); this case needs one.
+it.skipIf(process.platform === 'win32').each(['recreated root', 'changed ancestor', 'changed alias', 'changed header'])('rejects Pi removal authority with a %s', async change => {
   const { nativeHistoryEvidence } = await import('./nativeHistoryEvidence.js')
   const tree = join(root, 'workspace-parent', 'tree'), workspace = join(tree, 'nested'), alias = join(root, 'workspace-alias')
   fs.mkdirSync(workspace, { recursive: true }); fs.symlinkSync(workspace, alias)
