@@ -1,7 +1,8 @@
 // The climb's flows: one per engine, each with a nested val/ flow, and their _state.json files as `climb.mjs init`
 // generates them. A climb flow is a flow whose state has a `climb` object; the runner reads only that it is there and
 // `climb.hooks`.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { RunWindow } from './climbClock.js'
@@ -63,9 +64,15 @@ export function climbSettings(c: ClimbRecord): { window: RunWindow; resumeHours:
   return { window, resumeHours }
 }
 
-function filesIn(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true })
-    .flatMap((entry) => (entry.isDirectory() ? filesIn(join(dir, entry.name)) : [join(dir, entry.name)]))
+/** The files git tracks under `evalDir`, by their path in it with /. A file git ignores is none of a case's: a
+ *  .DS_Store Finder left in a scenario folder made init report drift on a Mac. One listing for every folder, as
+ *  climbStates asks for some 400. */
+function trackedIn(evalDir: string): (dir: string) => string[] {
+  const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: evalDir, encoding: 'utf8', stdio: 'pipe', timeout: 10_000 }).split('\0').filter(Boolean)
+  return (dir) => {
+    const prefix = `${relative(evalDir, dir).split(sep).join('/')}/`
+    return tracked.filter((path) => path.startsWith(prefix)).map((path) => join(evalDir, path))
+  }
 }
 
 export const HOOK_FILES = ['hooks.json', 'harness-answers.json']
@@ -112,6 +119,7 @@ export function climbStates(evalDir: string, scenarios: Scenario[]): Record<stri
   // committed states have them.
   const cliDir = join(evalDir, '..', '..')
   const cliPath = (path: string): string => relative(cliDir, path).split(sep).join('/')
+  const filesIn = trackedIn(evalDir)
   const scenarioFiles = (ids: string[]): string[] => ids.flatMap((id) => filesIn(join(evalDir, 'scenarios', id))).map(cliPath)
   const { train, val } = splitOf(poolOf(evalDir), scenarios)
   const states: Record<string, Record<string, unknown>> = {}
