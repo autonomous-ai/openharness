@@ -455,7 +455,7 @@ PR_READS = {
         "fonts/LiberationSans-Regular.ttf", "main/app/pod_glue.h", "main/app/pro_app.h", "main/app/pro_voice.h",
         "main/audio/audio_capture.h", "main/audio/pro_recorder.c", "main/audio/pro_recorder.h",
         "main/audio/pro_voice.c", "main/audio/voice_buffer.c", "main/audio/voice_buffer.h", "main/board/board.h",
-        "main/cable/cable_features.c", "main/cable/cable_features.h", "main/cable/cable_frame.c",
+        "main/board/power.h", "main/cable/cable_features.c", "main/cable/cable_features.h", "main/cable/cable_frame.c",
         "main/cable/cable_frame.h", "main/cable/cable_json_guard.c", "main/cable/cable_json_guard.h",
         "main/cable/cable_link.c", "main/cable/cable_link.h", "main/cable/cable_machines.c",
         "main/cable/cable_machines.h", "main/cable/cable_scroll.c", "main/cable/cable_scroll.h",
