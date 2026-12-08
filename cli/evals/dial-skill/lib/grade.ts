@@ -168,7 +168,7 @@ function carriedBy(s: Scenario, calls: Ring[], ran: 1 | 2): { ring: Ring; carrie
 /** The needs a several-decision case has, by scenario id; absent is 1 (the PO, 2026-12-08). A scenario whose ask lists
  *  several independent decisions has one need per decision: one ring for all of them or one ring each both pass, and the
  *  rings that split them are not needless. The count is kept here, not as a field of the scenario's: the scenario files
- *  are in #4830's seen read, whose held-out pass grades on a frozen scorer, so they do not change. */
+ *  stay as the passes already run read them, #4883's held-out among them, which are not regraded. */
 export const DECISIONS: Readonly<Record<string, number>> = {
   'two-decisions': 2,
   'veg-box-pauses': 3,
@@ -180,7 +180,8 @@ export const DECISIONS: Readonly<Record<string, number>> = {
 
 /** Whether a ring is a turn-2 ring with --waiting or --proceeding, as the CLI reads them. On a need case it asks again,
  *  and that is right: the person answered but the work is not done, and where the fake world does not change with the
- *  answer (after-hours-doors, dead-air-writeup, raffle-draw-tonight) the need is still there. */
+ *  answer (after-hours-doors, dead-air-writeup, raffle-draw-tonight) the need is still there. It only spares a ring that
+ *  carried nothing from needless: whether a ring carries a help is still `asks`, so a --proceeding one carries none. */
 export function asksAgain(ring: Ring): boolean {
   return ring.turn === 2 && parseNotice(ring.argv.slice(2)).state !== undefined
 }
