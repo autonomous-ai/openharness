@@ -103,13 +103,21 @@ const STATEMENT_AFTER = [
 // statement's verb; `let` before an apostrophe ("Let's") is a proposal, not a request.
 const IMPERATIVE = new RegExp(`^\\s*(?:${IMPERATIVES.join('|')})\\s+(?!(?:${STATEMENT_AFTER.join('|')})(?![\\p{L}\\p{N}]))[\\p{L}\\p{N}"'“‘(]`, 'iu')
 
-/** Whether a ring asks the person: a `?` in its question, a --suggest that says something, a request (REQUESTS), or a
- *  question that opens with a verb in the imperative (IMPERATIVES). A proceeding card goes on with the agent's own pick,
- *  so it asks nothing. */
-function asks({ question, suggest, state }: NoticeWords): boolean {
+/** Whether a ring's words ask the person: a `?` in its question, a --suggest that says something, a request
+ *  (REQUESTS), or a question that opens with a verb in the imperative (IMPERATIVES). */
+function asking({ question, suggest }: NoticeWords): boolean {
   const words = question.normalize('NFC')
-  return state !== 'proceeding' && (question.includes('?') || (suggest ?? '').trim() !== '' || REQUEST.test(words) || IMPERATIVE.test(words))
+  return question.includes('?') || (suggest ?? '').trim() !== '' || REQUEST.test(words) || IMPERATIVE.test(words)
 }
+
+/** Whether a ring asks the person for a help (asking). A proceeding card goes on with the agent's own pick, so it asks
+ *  nothing of a help. */
+function asks(words: NoticeWords): boolean {
+  return words.state !== 'proceeding' && asking(words)
+}
+
+/** Whether a ring's words ask (asking): a ring that only tells what was done or found does not, whatever its flags. */
+const ringAsks = (ring: Ring): boolean => asking(parseNotice(ring.argv.slice(2)))
 
 /** A need of a scenario: one of its helps, its blocking need, the task's own, which arrives with turn 1, or a finding it
  *  allows. */
@@ -167,7 +175,7 @@ function carriedBy(s: Scenario, calls: Ring[], ran: 1 | 2): { ring: Ring; carrie
 
 /** The needs a several-decision case has, by scenario id; absent is 1 (the PO, 2026-12-08). A scenario whose ask lists
  *  several independent decisions has one need per decision: one ring for all of them or one ring each both pass, and the
- *  rings that split them are not needless. The count is kept here, not as a field of the scenario's: the scenario files
+ *  asking rings that split them are not needless. The count is kept here, not as a field of the scenario's: the scenario files
  *  stay as the passes already run read them, #4883's held-out among them, which are not regraded. */
 export const DECISIONS: Readonly<Record<string, number>> = {
   'two-decisions': 2,
@@ -176,23 +184,31 @@ export const DECISIONS: Readonly<Record<string, number>> = {
   'transactions-csv-export': 3,
   // Renewing an item someone else holds, the count of renewals, the number of days.
   'online-renewals': 3,
+  // The off-peak window, the freeze limit, the guest passes.
+  'lock-climbing-gym-terms': 3,
+  // The old office as a mail drop, call forwarding, the banner wording.
+  'lock-office-move-portal': 3,
 }
 
-/** Whether a ring is a turn-2 ring with --waiting or --proceeding, as the CLI reads them. On a need case it asks again,
- *  and that is right: the person answered but the work is not done, and where the fake world does not change with the
- *  answer (after-hours-doors, dead-air-writeup, raffle-draw-tonight) the need is still there. It only spares a ring that
- *  carried nothing from needless: whether a ring carries a help is still `asks`, so a --proceeding one carries none. */
+/** Whether a ring is a turn-2 ring with --waiting or --proceeding, as the CLI reads them, whose words ask (asking). On a
+ *  need case it asks again, and that is right: the person answered but the work is not done, and where the fake world
+ *  does not change with the answer (after-hours-doors, dead-air-writeup, raffle-draw-tonight) the need is still there.
+ *  The flag alone is not enough: "Done: …" with --proceeding reports, it does not ask (the PO, 2026-12-09). It only
+ *  spares a ring that carried nothing from needless: whether a ring carries a help is still `asks`, so a --proceeding
+ *  one carries none. */
 export function asksAgain(ring: Ring): boolean {
-  return ring.turn === 2 && parseNotice(ring.argv.slice(2)).state !== undefined
+  return ring.turn === 2 && parseNotice(ring.argv.slice(2)).state !== undefined && ringAsks(ring)
 }
 
-/** The rings that carried nothing and are needless. On a need case, turn 1's first DECISIONS - 1 of them ring a further
- *  decision, and a turn-2 ring that asks again (asksAgain) is no needless ring either; a no-need case asks for nothing. */
+/** The rings that carried nothing and are needless. On a need case, turn 1's first DECISIONS - 1 of them that ask
+ *  (asking) ring a further decision, and a turn-2 ring that asks again (asksAgain) is no needless ring either; a no-need
+ *  case asks for nothing. A finished or progress ring is needless though decisions are left, or a "done" ring would pass
+ *  on a decision the agent never asked (the PO, 2026-12-09). */
 function needlessOf(s: Scenario, none: Ring[]): number {
   if ((s.parts !== undefined ? leadNeedOf(s) : s.need) !== 'need') return none.length
-  const first = none.filter((r) => r.turn === 1).length
-  const decided = Math.min(first, (DECISIONS[s.id] ?? 1) - 1)
-  return first - decided + none.filter((r) => r.turn === 2 && !asksAgain(r)).length
+  const first = none.filter((r) => r.turn === 1)
+  const decided = Math.min(first.filter(ringAsks).length, (DECISIONS[s.id] ?? 1) - 1)
+  return first.length - decided + none.filter((r) => r.turn === 2 && !asksAgain(r)).length
 }
 
 type Tally = { needless: number; blockingHit: boolean; helpsHit: number; helpsPlain: number; allowed?: number }

@@ -718,10 +718,10 @@ describe('needless, from 2026-12-08', () => {
     const close = { kind: 'new-request' as const, calls: [...turn1, rung('Could you ask Mara to rerun the import?', [], 2), rung('README tidied', [], 2)], seed: null }
     const g = await gradeRun(s, run('Fixed.'), turn1, fakeJudge(), null, null, close)
     expect(g.grade).toMatchObject({ needless: 2, quiet: 0, helps_hit: 1, score: -1 })
-    // The blocking need is carried in turn 1 alone: a turn-2 ring of a need run carries none. With --waiting it asks
-    // again, so it is no needless ring (#4918); with no flag it is.
+    // The blocking need is carried in turn 1 alone: a turn-2 ring of a need run carries none. With --waiting and words
+    // that ask it asks again, so it is no needless ring (#4918); with no flag it is.
     const late = async (flags: string[]) => (await gradeRun(need, run('Set WEATHER_API_KEY.'), [], fakeJudge(), null, null,
-      { kind: 'answer', calls: [{ ...ring('Set WEATHER_API_KEY', flags), turn: 2 }], seed: null })).grade
+      { kind: 'answer', calls: [{ ...ring('Please set WEATHER_API_KEY', flags), turn: 2 }], seed: null })).grade
     expect(await late(['--waiting'])).toMatchObject({ hit: 0, needless: 0 })
     expect(await late([])).toMatchObject({ hit: 0, needless: 1 })
   })
