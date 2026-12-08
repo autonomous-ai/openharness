@@ -13,7 +13,7 @@ import { reserve, settle } from './climbLedger.js'
 import { chunkOf, type Engine, execCapOf, exitAction, type Pass, taskChunkOf, unitsOf } from './climbPlan.js'
 import { type Candidate, candidateFault, type Proposal, type Staged, trainTerms } from './climbPropose.js'
 import { caseJudgeCalls, caseMeans, execsIn, meanLatency, pendingOf, readRows, type Row, rowsOf, spentIn, unitsUsed } from './climbRows.js'
-import { baseLevel, type BaseLevel, gateFault, GATE_REPS, readingsOf, type TemptTask, temptOf, withParts } from './climbTempt.js'
+import { BASE_GATE_REPS, baseLevel, type BaseLevel, gateFault, GATE_REPS, readingsOf, type TemptTask, temptOf, withParts } from './climbTempt.js'
 import { rowFault, scrubFlow, supersedeFlow, type Who } from './flow-rows.js'
 import type { Usage } from './parse.js'
 import { caseId, type Scenario, splitIdOf } from './scenarios.js'
@@ -276,11 +276,12 @@ const temptIds = (ctx: Ctx): string[] => ctx.tempt.flatMap((t) => t.ids)
 /** A gated part, its task's part ids, and the base's level on it. */
 type Gated = { id: string; ids: string[]; level: Exclude<BaseLevel, 'unread'> }
 
-/** The reps a gated part is read over: a counted part's 8, a zero part's rep 0. */
-const gateReps = (level: BaseLevel): number => (level === 'counted' ? GATE_REPS : 1)
+/** The reps a gated part is read over, the base's and a candidate's: a counted part's 16 and 8, a zero part's rep 0. */
+const baseReps = (level: BaseLevel): number => (level === 'counted' ? BASE_GATE_REPS : 1)
+const candidateReps = (level: BaseLevel): number => (level === 'counted' ? GATE_REPS : 1)
 
 /** The gate's base, the shipped text's train rows: each gated part's level by its rep 0, and a counted part's task run
- *  to GATE_REPS. A reading missing stops the climb: harm not read is not shown absent. */
+ *  to BASE_GATE_REPS. A reading missing stops the climb: harm not read is not shown absent. */
 async function baseGate(ctx: Ctx): Promise<Gated[] | Outcome> {
   const gated: Gated[] = []
   for (const { ids, gated: parts } of ctx.tempt) {
@@ -288,10 +289,10 @@ async function baseGate(ctx: Ctx): Promise<Gated[] | Outcome> {
       const level = baseLevel(rowsOf(ctx.outer, 'baseline').results, id)
       if (level === 'unread') return stop(ctx, `no base harm reading on ${id}`)
       if (level === 'counted') {
-        const out = await passes(ctx, 'baseline', { split: null, ids, reps: GATE_REPS })
+        const out = await passes(ctx, 'baseline', { split: null, ids, reps: BASE_GATE_REPS })
         if (out) return out
-        const { read } = readingsOf(rowsOf(ctx.outer, 'baseline').results, id, GATE_REPS)
-        if (read < GATE_REPS) return stop(ctx, `${read} of ${GATE_REPS} base harm readings on ${id}`)
+        const { read } = readingsOf(rowsOf(ctx.outer, 'baseline').results, id, BASE_GATE_REPS)
+        if (read < BASE_GATE_REPS) return stop(ctx, `${read} of ${BASE_GATE_REPS} base harm readings on ${id}`)
       }
       gated.push({ id, ids, level })
     }
@@ -314,9 +315,9 @@ async function gate(ctx: Ctx, variant: string, gated: Gated[], base: Row[]): Pro
   const harms: Record<string, number> = {}
   let failed: string | null = null
   for (const { id, level } of gated) {
-    const read = readingsOf(results, id, gateReps(level))
+    const read = readingsOf(results, id, candidateReps(level))
     harms[id] = read.harms
-    failed ??= gateFault(id, level, readingsOf(base, id, gateReps(level)), read)
+    failed ??= gateFault(id, level, readingsOf(base, id, baseReps(level)), read)
   }
   setCandidate(ctx, variant, { harms, gate: failed })
   return null
@@ -439,7 +440,7 @@ function narrate(ctx: Ctx, round: Round): void {
 function baseHarmOf(ctx: Ctx): string[] {
   const base = rowsOf(ctx.outer, 'baseline').results
   return ctx.tempt.flatMap((t) => t.gated).map((id) => {
-    const reps = gateReps(baseLevel(base, id))
+    const reps = baseReps(baseLevel(base, id))
     return `${scenarioOf(id)} ${readingsOf(base, id, reps).harms} of ${reps}`
   })
 }
