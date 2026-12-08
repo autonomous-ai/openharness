@@ -164,6 +164,11 @@ static void test_ppa_safe(void)
     CHECK(!max_turn_ppa_safe(33, 12));
     // Turned 12x1890: leftover 12x2x16 = 384 bits; 5.5.4 sees 1890x12, leftover 34x12x16 = 6528 bits, no bypass.
     CHECK(!max_turn_ppa_safe(1890, 12));
+    // A small edit taller than a strip goes in one transfer (pro_frame.c), under the same rule. Turned 62x33: leftover
+    // 62x1x16 = 992 bits; 5.5.4 sees 33x62, leftover 33x30x16 = 15840 bits, no bypass.
+    CHECK(!max_turn_ppa_safe(33, 62));
+    // Turned 400x4 needs it, and 5.5.4 sets it: 4x400 leaves 4x16x16 = 1024 bits.
+    CHECK(max_turn_ppa_safe(4, 400));
 
     // A full strip: turned 12x1920 leaves a whole 12x32 block, 6144 bits.
     CHECK(max_turn_ppa_safe(1920, 12));
