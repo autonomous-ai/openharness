@@ -1142,11 +1142,12 @@ export class SessionInputController {
       const read = await this.deps.readLastPrompt(session).catch(() => null)
       // A turn that started during the read has the newer prompt.
       if (state.lastPrompt === null) state.lastPrompt = read ?? ''
-      // The read can take seconds (core/engines/readers.ts): no key goes to an agent closed or refused by a move meanwhile.
-      if (!current() || this.deps.moveGate?.refused(session.agentId)) return
     }
-    const capture = state.lastPrompt ? await this.deps.capture?.(session.agentId) : null
-    if (capture && cursorComposerEchoes(capture, state.lastPrompt ?? '')) await this.deps.sendKey(session.agentId, 'C-u')
+    const capture = state.lastPrompt && current() ? await this.deps.capture?.(session.agentId) : null
+    // The read can take seconds (core/engines/readers.ts), the capture a moment: no key goes to an agent closed or refused
+    // by a move meanwhile.
+    if (!capture || !current() || this.deps.moveGate?.refused(session.agentId)) return
+    if (cursorComposerEchoes(capture, state.lastPrompt ?? '')) await this.deps.sendKey(session.agentId, 'C-u')
   }
 
   /** Preserve the established injection path for every caller that opts out of receipts. */
