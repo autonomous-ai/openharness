@@ -365,7 +365,7 @@ void main() {
   );
 
   testWidgets(
-    'a workspace opened in a short window shows its focused pane above the footer',
+    'a workspace opened in a short window shows its focused pane above the footer on its first frame',
     (tester) async {
       final app = createApp();
       app.machineStates['m']!.nodeOnline = true;
@@ -378,16 +378,20 @@ void main() {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1400, 470);
       addTearDown(tester.view.reset);
+      // Read as the first frame was painted, before any later callback can
+      // scroll: the window never shows the pane under the footer, even once.
+      late final Rect pane;
+      late final Rect grid;
+      tester.binding.addPostFrameCallback((_) {
+        pane = tester.getRect(find.byKey(ValueKey('pane-frame:${focused.id}')));
+        grid = tester.getRect(find.byType(PaneGrid));
+      });
       await tester.pumpWidget(
         MaterialApp(home: PaneGrid(notifier: app, swarmMode: true)),
       );
-      await tester.pump();
 
       expect(verticalScroll(tester).position.maxScrollExtent, greaterThan(0));
-      expect(
-        tester.getRect(find.byKey(ValueKey('pane-frame:${focused.id}'))).bottom,
-        lessThanOrEqualTo(tester.getRect(find.byType(PaneGrid)).bottom),
-      );
+      expect(pane.bottom, lessThanOrEqualTo(grid.bottom));
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
       app.dispose();
