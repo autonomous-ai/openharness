@@ -252,6 +252,8 @@ const readers = vi.hoisted(() => ({
   /** When a transcript last grew, by its path. */
   grew: new Map<string, number>(),
   scans: 0,
+  /** While set, the open scan's look at the processes waits for it: a scan that lands late. */
+  ownersHeld: undefined as Promise<void> | undefined,
   answer: vi.fn(async (..._args: unknown[]): Promise<string | undefined> => undefined),
   apps: vi.fn(async (_pids: readonly number[], _rows?: readonly unknown[]) => new Map<number, string>()),
   record: vi.fn(async (..._args: unknown[]): Promise<{ name?: string; hostSession?: string }> => ({})),
@@ -284,6 +286,7 @@ vi.mock('../lib/sessionSearch/external.js', async (real) => ({
     constructor(options: Record<string, unknown>) { readers.open = options }
     async owners() {
       readers.scans++
+      await readers.ownersHeld
       return new Map([...readers.known.keys()].flatMap((id) => readers.owners.has(id) ? [[id, { record: id, ...readers.owners.get(id)! }] as const] : []))
     }
     async busy(owner: { record: string }) { return readers.working.get(owner.record) !== false }
@@ -770,6 +773,7 @@ beforeEach(() => {
   readers.open = readers.external = null
   readers.known.clear(); readers.owners.clear(); readers.rows.clear(); readers.working.clear(); readers.grew.clear(); readers.ended.clear()
   readers.scans = 0
+  readers.ownersHeld = undefined
   vi.clearAllMocks()
   readers.answer.mockResolvedValue(undefined)
   readers.record.mockResolvedValue({})
@@ -4406,6 +4410,56 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
         expect((await host().listAgentSnapshot({ apps: true })).apps?.apps?.map(({ id, count }) => `${id} ${count}`)).toEqual(['iterm 1', 'herdr 1'])
         // Each pane is asked once: the changes since asked again for none.
         expect(asked).toEqual(['w1:p2'])
+      })
+
+      /** The scan's agent at herdr's one row with no session, the scan's look at the processes answered [scanMs] on and
+       *  herdr's shell of that pane [shellMs] on, the dial attached: the attach's end, and what the list holds then. */
+      const lateScan = (scanMs: number, shellMs: number) => {
+        const after = (ms: number) => new Promise<void>((done) => { setTimeout(done, ms) })
+        readers.ownersHeld = after(scanMs)
+        const shell = after(shellMs)
+        readers.processes.mockResolvedValue([...inHerdr, ...clientInIterm('herdr', 1)])
+        found('sess-1', 4242)
+        const herdr = herdrRows([['w1:p2']], new Map([['w1:p2', 4000]]))
+        const client: HerdrClient = { ...herdr.client, request: async (method, params) => {
+          if (method === 'pane.process_info') await shell
+          return herdr.client.request(method, params)
+        } }
+        const { port } = startHere({ herdr: client, orca: onMac(herdrRun), claudeAppStore: emptyClaudeStore })
+        const from = Date.now()
+        const attached = Promise.resolve(seen.host.watching!(true))
+          .then(async () => ({ ms: Date.now() - from, agents: (await listed()).map(({ id }) => id) }))
+        port.swarms(null)
+        return { herdr, attached }
+      }
+
+      // The greeting's list waits for the attach's first scan and the herdr shells it asks (cableSession.ts): pushed
+      // before them, herdr's row with no session was an agent of its own, which the dial's focus landed on and lost as
+      // it folded into the scan's copy (#4923).
+      it('an attach ends once its scan and the herdr shells that scan asks have landed, so the greeting\'s list holds the scan\'s copy alone', async () => {
+        vi.useFakeTimers()
+        // The scan lands first, the shell it asks after it: the attach waits for both.
+        const { herdr, attached } = lateScan(50, 100)
+        await herdr.live()
+        await vi.advanceTimersByTimeAsync(100)
+        expect(await attached).toEqual({ ms: 100, agents: [ID] })
+      })
+
+      // The greeting waits 500 ms at most (cableSession.ts ATTACH_READS_MS, its own spec): a slower scan holds back no
+      // source's rows, so the list that goes at the bound holds herdr's, and the attach ends as the scan lands.
+      it('a scan slower than the greeting waits holds back no source: herdr\'s row is listed meanwhile, and the attach ends as the scan lands', async () => {
+        vi.useFakeTimers()
+        const { herdr, attached } = lateScan(800, 800)
+        let ended = false
+        void attached.then(() => { ended = true })
+        await herdr.live()
+        await vi.advanceTimersByTimeAsync(500)
+        expect(ended).toBe(false)
+        const meanwhile = (await listed()).map(({ id }) => id)
+        expect(meanwhile).toHaveLength(1)
+        expect(meanwhile).not.toContain(ID)
+        await vi.advanceTimersByTimeAsync(300)
+        expect(await attached).toEqual({ ms: 800, agents: [ID] })
       })
 
       // Failures are seen: by kind alone, and nothing changes, so the two rows stay as they were.
@@ -17230,6 +17284,20 @@ describe('cmux\'s agents, from cmux\'s own stores (docs/plans/2026-11-17-dial-cm
     port.swarms(null)
     await vi.advanceTimersByTimeAsync(100)
     expect(await attached).toEqual({ ms: 100, agents: [{ id: expect.any(String), name: 'api', caps: 'svf' }] })
+  })
+
+  // The open scan too: pushed before it, cmux's row was an agent of its own, which the dial's focus landed on and lost as
+  // it folded into the scan's copy (#4923).
+  it('an attach ends once its scan has landed, so the greeting\'s list holds the scan\'s copy of the session cmux lists alone', async () => {
+    const { fake, port } = withCmux({ claudeAppStore: emptyClaudeStore })
+    fake.records = [record({ surface: s, workspace: w, sessionId: 'sess-1' })]
+    scanned()
+    readers.ownersHeld = new Promise<void>((done) => { setTimeout(done, 100) })
+    const from = Date.now()
+    const attached = Promise.resolve(seen.host.watching!(true)).then(async () => ({ ms: Date.now() - from, agents: await listed() }))
+    port.swarms(null)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(await attached).toEqual({ ms: 100, agents: [{ id: ID, name: 'api', caps: expect.any(String) }] })
   })
 
   it('a failed start reads each store\'s agent alone, so one bad store hides only its own agent', async () => {
