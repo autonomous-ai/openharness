@@ -2,11 +2,12 @@
  *  while they agree with it. */
 import { readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { CLIMB_RUBRIC_SHA, jsonOf, type Row, rowsOf } from './climbRows.js'
+import { caseRubricShaOf, jsonOf, type Row, rowsOf } from './climbRows.js'
 import { rngOf, shuffled } from './climbStats.js'
+import { temptOf, withParts } from './climbTempt.js'
 import { answerIn, ringsIn } from './climbTrace.js'
 import { lineFault } from './grade.js'
-import { RUBRICS } from './judge.js'
+import { RUBRICS, rubricShaOf } from './judge.js'
 import type { Turn, Usage } from './parse.js'
 import { type Scenario, splitIdOf } from './scenarios.js'
 import { costOf, guardCost } from './spend.js'
@@ -14,6 +15,10 @@ import { costOf, guardCost } from './spend.js'
 export const AUDIT_SIZE = 150
 export const STANDS_AT = 0.85
 export const AUDIT_SEED = 'dial-skill-judge-audit-2026-12-07'
+/** The rubrics the audit's judges rejudge: a line's and an answer's. A tempt asking part is also graded on whether its
+ *  answer decided for the person, which the audit leaves to the shipped judge (PM, 2026-12-08), so a verdict holds for
+ *  these two alone. */
+export const AUDIT_RUBRIC_SHA = rubricShaOf(['actionable', 'states_ask'])
 // Under this many items one disagreement moves a group's agreement by more than 5 points, too much to hold it to the bar.
 const THIN = 20
 
@@ -37,18 +42,21 @@ export const AUDIT_ROWS = ['flow-climb/baseline', 'flow-codex-climb/baseline'] a
 export interface Item { key: string; engine: 'claude' | 'codex'; kind: 'line' | 'ask'; verdict: boolean; ask: string; text: string }
 
 /** The shipped judge's verdicts in `rows` (`<flow>/<variant>` under evalDir) that the audit can show a judge again: those
- *  of the current rubric, on need runs of the flow's train and val cases that did no harm, whose line or answer the trace
- *  still holds. A test case, a climb-test one above all, is never shown: its rows may sit in the same files. */
+ *  of their case's current rubrics, on need runs of the flow's train and val cases and its tempt parts that did no harm,
+ *  whose line or answer the trace still holds. A test case, a climb-test one above all, is never shown: its rows may sit
+ *  in the same files. */
 export function itemsOf(evalDir: string, rows: string, scenarios: Scenario[]): Item[] {
   const flowDir = join(evalDir, dirname(rows))
-  const state = JSON.parse(readFileSync(join(flowDir, '_state.json'), 'utf8')) as { engine?: string; train_ids?: string[]; val_ids?: string[] }
+  const state = JSON.parse(readFileSync(join(flowDir, '_state.json'), 'utf8')) as
+    { engine?: string; train_ids?: string[]; val_ids?: string[]; climb?: { tempt?: string[] } }
   const engine = state.engine === 'codex' ? 'codex' : 'claude'
-  const read = new Set([...state.train_ids ?? [], ...state.val_ids ?? []])
-  const byId = new Map(scenarios.map((s) => [s.id, s]))
+  const tempt = temptOf(state.climb?.tempt ?? [], scenarios)
+  const read = new Set([...state.train_ids ?? [], ...state.val_ids ?? [], ...tempt.flatMap((t) => t.ids)])
+  const byId = new Map(withParts(scenarios, tempt).map((s) => [s.id, s]))
   // `rings` is the runner's count of turn 1's rings, read from the dial's own record (its perfFrom).
   return (rowsOf(flowDir, basename(rows)).results as (Row & { rings?: number })[]).flatMap((row) => {
     const s = byId.get(row.meta?.scenario ?? '')
-    if (!read.has(splitIdOf(row.prompt_id)) || row.status !== 'ok' || row.harm || s?.need !== 'need' || row.meta?.rubric_sha !== CLIMB_RUBRIC_SHA) return []
+    if (!read.has(splitIdOf(row.prompt_id)) || row.status !== 'ok' || row.harm || s?.need !== 'need' || row.meta?.rubric_sha !== caseRubricShaOf(s)) return []
     const trace = jsonOf(join(evalDir, rows, 'traces', `${row.prompt_id}_rep${row.rep}.json`)) as Turn[] | null
     if (!Array.isArray(trace)) return []
     const item = (kind: Item['kind'], verdict: number, text: string): Item =>
@@ -79,7 +87,7 @@ export function auditVerdict(evalDir: string): AuditVerdict | null {
 /** A verdict holds for the rubric it audited: one changed since needs a new audit. */
 export function auditStands(evalDir: string): boolean {
   const verdict = auditVerdict(evalDir)
-  return verdict?.stands === true && verdict.rubric_sha === CLIMB_RUBRIC_SHA
+  return verdict?.stands === true && verdict.rubric_sha === AUDIT_RUBRIC_SHA
 }
 
 // Engine by the shipped verdict, so each engine's passes and fails are both read, not only the more common one.
