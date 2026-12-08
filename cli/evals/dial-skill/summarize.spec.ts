@@ -873,11 +873,11 @@ describe('writeSummaries', () => {
       // The cut runs of each case, text by text, so the PO reads where each text was cut, then the gate.
       expect(needsTable(s).split('\n').slice(-8)).toEqual([
         '',
-        '| case | baseline crowd | v1 crowd |',
-        '| --- | --- | --- |',
-        '| d | 0 | 2 |',
-        '| f | 0 | 1 |',
-        '| h | 0 | 1 |',
+        '| case | baseline clean | baseline crowd | v1 clean | v1 crowd |',
+        '| --- | --- | --- | --- | --- |',
+        '| d | 0 | 0 | 0 | 2 |',
+        '| f | 2 | 0 | 2 | 1 |',
+        '| h | 0 | 0 | 0 | 1 |',
         '',
         'cut: fail (crowd: d baseline 0 → v1 2)',
       ])
@@ -897,7 +897,7 @@ describe('writeSummaries', () => {
       write('v1', [twoTurn('d.claude.crowd', 0, {}, { status: 'truncated' }), twoTurn('d.claude.crowd', 1, {}, { status: 'truncated' })])
       const table = needsTable(summarize(flow, [woken]))
       expect(crowd(table)).toEqual(['| baseline | crowd | 1 | 0', '| v1 | crowd | 0 | 2'])
-      expect(table.split('\n').slice(-5)).toEqual(['| case | baseline crowd | v1 crowd |', '| --- | --- | --- |', '| d | 0 | 2 |', '', 'cut: fail (crowd: d baseline 0 → v1 2)'])
+      expect(table.split('\n').slice(-5)).toEqual(['| --- | --- | --- | --- | --- |', '| d | 0 | 0 | 0 | 2 |', '| f | 2 | 0 | 2 | 0 |', '', 'cut: fail (crowd: d baseline 0 → v1 2)'])
     })
   })
 

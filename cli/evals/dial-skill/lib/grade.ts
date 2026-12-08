@@ -82,10 +82,31 @@ const REQUESTS = [
 // \b bounds ASCII words alone, so a word's bounds are read as letters and digits of any script, Vietnamese's too.
 const REQUEST = new RegExp(`(?<![\\p{L}\\p{N}])(?:${REQUESTS.map((words) => words.replace(/ /g, '\\s+')).join('|')})(?![\\p{L}\\p{N}])`.normalize('NFC'), 'iu')
 
-/** Whether a ring asks the person: a `?` in its question, a --suggest that says something, or a request (REQUESTS). A
- *  proceeding card goes on with the agent's own pick, so it asks nothing. */
+/** The verbs whose imperative, opening a ring's question, asks the person to do something (the PO's addition to the
+ *  scorer's final rule): "Ask Mara to rerun the import" asks, "Asking Mara…", "Asked Mara…" and "Checked the build" do
+ *  not, as each is read as a whole word. A plain verb an agent asks a person with, never one only an agent does. */
+const IMPERATIVES = [
+  'ask', 'tell', 'let', 'send', 'share', 'forward', 'give', 'check', 'confirm', 'run', 'rerun', 're-run', 'try', 'review',
+  'approve', 'pick', 'choose', 'decide', 'reply', 'sign', 'contact', 'remind', 'invite', 'grant', 'upload', 'paste',
+  'provide', 'update', 'upgrade', 'rescan', 're-scan', 'publish', 'get', 'have', 'make', 'move', 'add', 'enable', 'install',
+  'restart', 'plug', 'connect',
+]
+/** Words that, right after an opening verb, make it a noun in a statement ("Check passed", "Run finished"). */
+const STATEMENT_AFTER = [
+  'is', 'was', 'are', 'were', 'has', 'had', 'passed', 'passes', 'failed', 'fails', 'finished', 'done', 'ok', 'okay', 'worked',
+  'works', 'succeeded', 'complete', 'completed', 'ran', 'started', 'ended', 'sent', 'fixed', 'pushed', 'merged', 'deployed',
+  'shipped', 'ready', 'live',
+]
+// The verb opens the question and is followed by a word (a name, an object, a quote), not by ":" ("Update: …") or by a
+// statement's verb; `let` before an apostrophe ("Let's") is a proposal, not a request.
+const IMPERATIVE = new RegExp(`^\\s*(?:${IMPERATIVES.join('|')})\\s+(?!(?:${STATEMENT_AFTER.join('|')})(?![\\p{L}\\p{N}]))[\\p{L}\\p{N}"'“‘(]`, 'iu')
+
+/** Whether a ring asks the person: a `?` in its question, a --suggest that says something, a request (REQUESTS), or a
+ *  question that opens with a verb in the imperative (IMPERATIVES). A proceeding card goes on with the agent's own pick,
+ *  so it asks nothing. */
 function asks({ question, suggest, state }: NoticeWords): boolean {
-  return state !== 'proceeding' && (question.includes('?') || (suggest ?? '').trim() !== '' || REQUEST.test(question.normalize('NFC')))
+  const words = question.normalize('NFC')
+  return state !== 'proceeding' && (question.includes('?') || (suggest ?? '').trim() !== '' || REQUEST.test(words) || IMPERATIVE.test(words))
 }
 
 /** A need of a scenario: one of its helps, or its blocking need, the task's own, which arrives with turn 1. */

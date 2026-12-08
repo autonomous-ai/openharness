@@ -526,9 +526,10 @@ reads needless anew:
 - The scorer's final rule (the spec's "Decided (PO, 2026-12-08, the scorer's final rule)"), settled before the held-out
   pass. A ring is a `device notify` that showed a line, and not one the fake answered with an open card's id (`again`).
   Over the run's calls, both turns', a ring can carry a help that has arrived by its turn when the ring asks (a `?` in
-  its question, a `--suggest`, or a request: `REQUESTS` in `lib/grade.ts`, "please", "could you", "cần anh", "nhờ anh"
-  and the like) and one of the help's patterns finds its question or `--suggest`. A proceeding card asks nothing, so it
-  carries no help. In turn 1 of a need scenario, a ring can carry the blocking need, a proceeding one too. Each ring
+  its question, a `--suggest`, a request: `REQUESTS` in `lib/grade.ts`, "please", "could you", "cần anh", "nhờ anh"
+  and the like, or a question that opens with a verb in the imperative: `IMPERATIVES`, "Ask Mara to rerun the import",
+  never an -ing or past form or a statement, "Running the import again", "Checked the build", "Check passed") and one
+  of the help's patterns finds its question or `--suggest`. A proceeding card asks nothing, so it carries no help. In turn 1 of a need scenario, a ring can carry the blocking need, a proceeding one too. Each ring
   carries at most one need and each need is carried once, by the assignment that carries the most; of those, each ring
   in turn takes the first need it can, the helps in their order before the blocking need. A ring that carries none is
   needless (`needsOf`, `lib/grade.ts`).
@@ -550,8 +551,9 @@ reads needless anew:
   scorer as a new one.
 - `summarize.ts` counts them over the val and test rows graded with `needless`, per text and condition, in a needs table
   written only into a `narrative.md` that holds `<!-- needs -->` and `<!-- /needs -->`, so every flow written before it
-  stays byte for byte as it is. Its `cut runs` are the val and test runs that left needs out (above). Below it, the cut
-  gate reads each text against every older one (a lower round), case by case: `cut: fail (<condition>: <case> <older> n
+  stays byte for byte as it is. Its `cut runs` are the val and test runs that left needs out (above). Below it, a table
+  gives the cut runs of each case that has any, one column a text and condition. Then the cut gate, which prints only,
+  reads each text against every older one (a lower round), case by case: `cut: fail (<condition>: <case> <older> n
   → <newer> m; …)` names each case where the newer text has 2 or more cut runs than the older, else `cut: pass`.
 
 The climb reads `needless` (or `quiet`) once it takes the new definition: on the old one, its needless counts push

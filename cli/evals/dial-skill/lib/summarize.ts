@@ -711,8 +711,14 @@ export function needsTable(s: Summary): string {
     out.push(line([v, c, n.runs, n.cut, n.needless, of(n.needless_runs, n.runs), of(n.helps_hit, n.helps_n), of(n.helps_plain, n.helps_hit),
       of(n.stale_closed, n.stale_n), of(n.harmed, n.checked), ...(s.codex ? [] : [of(n.reminded, n.runs)])]))
   }
+  // The cut runs of each case that has any, one column a text and condition, so the PO reads where each text was cut.
+  // A blank line before each: a line right after a table's last row would be read as one more row of it.
+  const cases = [...new Set(rows.flatMap(({ x }) => Object.keys(x.needs.cut_cases)))].sort()
+  if (cases.length) {
+    out.push('', ...header(['case', ...rows.map(({ v, c }) => `${v} ${c}`)]))
+    for (const k of cases) out.push(line([k, ...rows.map(({ x }) => x.needs.cut_cases[k] ?? 0)]))
+  }
   const fails = cutFails(rows)
-  // A blank line first: a line right after a table's last row would be read as one more row of it.
   if (fails !== null) out.push('', fails.length ? `cut: fail (${fails.join('; ')})` : 'cut: pass')
   return out.join('\n')
 }
