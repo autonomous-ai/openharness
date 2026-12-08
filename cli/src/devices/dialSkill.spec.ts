@@ -19,6 +19,9 @@ const OLD_MARKER = '# Written by Harness. Turn off the agent in Harness Device t
 const uid = process.getuid!()
 const CLAUDE_SKILL = DIAL_SKILLS.claude
 const CODEX_SKILL = DIAL_SKILLS.codex
+const DESCRIPTION = 'Before you end a turn that leaves the person something to decide, answer, do or give, ring their Harness dial: harness device notify "[the ask, a few sentences]" --suggest "[your pick]" --waiting (or --proceeding when you go on with your pick; no flag for a need that only helps). Not for finished work or progress.'
+const CLAUDE_ASK = '<the ask: what you need and why, a few sentences>'
+const CODEX_ASK = '<the ask first, then why, a few sentences>'
 
 /** A step run just before the named file call, given its arguments: another remover taking the file first, a write or a
  *  removal that fails, a count of the folders a check looks at, or a record of what was opened. */
@@ -80,7 +83,7 @@ describe('the dial skill', () => {
   })
 
   it('the skill is its text, byte for byte', () => {
-    expect(DIAL_SKILL_DESCRIPTION).toBe('Before you end a turn that leaves the person something to decide, answer or do, ring their Harness dial: harness device notify "[the ask, a few sentences]" --suggest "[your pick]" --waiting (or --proceeding when you go on with your pick). Not for finished work or progress.')
+    expect(DIAL_SKILL_DESCRIPTION).toBe(DESCRIPTION)
     expect(CLAUDE_SKILL).toBe(`---
 name: dial
 description: ${JSON.stringify(DIAL_SKILL_DESCRIPTION)}
@@ -89,7 +92,7 @@ ${MARKER}
 
 The person has a Harness dial on their desk. It tells them an agent needs them, so they never have to ask.
 
-Before you end a turn that leaves the person something to decide, answer or do, run once:
+Before you end a turn that leaves the person something to decide, answer, do or give, run it once for each need:
 
     harness device notify "<the ask: what you need and why, a few sentences>" --suggest "<your recommendation, a few words>" --waiting
 
@@ -102,29 +105,31 @@ working.
 - \`--waiting\`: when the person's own instructions say this must wait for them; when you cannot go on without them (a
   key, a code, a VPN, a sign-in); or when the step cannot be taken back or others see it (deleting data, a deploy, a
   push others build on, spending money, a message to someone else). Work on the other parts meanwhile.
-- Never for finished work, for progress, or to offer more work: only when the person must decide, answer or act for
-  the task to go on.
-- One notice per ask, never twice. Several at once: one notice for the most important, the rest in your answer.
+- A need that would only help, not block (a test they could run, a yes that saves a retry, a word to a teammate):
+  ring it too, with neither \`--waiting\` nor \`--proceeding\`.
+- Never for finished work or for progress: only for what the person could decide, answer, do or give that would
+  unblock the work or make it better.
+- One card for each need, never two for one.
 - Never put a secret, a token or a file's content in the line: anyone near the desk can read it.
 - Every dial shows the line's first hundred letters first, and the bell's list shows only those. Open with the ask
   itself, named exactly (which key and where to get it, which code, which approval, which choice), then why. Never
   open with what you did or found.
-- In your answer, write the whole ask: the question, your recommendation, whether you are proceeding or waiting, and
-  what you did meanwhile. The person answers there. The command prints \`shown\`, \`no dial\` or \`limited\`: whichever it
-  prints, your answer carries the ask.
-- When the person's answer to an ask you rang reaches you, close that card: \`harness device notify --done <id>\` (its
-  id was printed when you rang; \`--list\` shows your open cards). A message from another agent or session is not their
-  answer.
+- In your answer, write each ask: the question, your recommendation, whether you are proceeding or waiting, and what
+  you did meanwhile. The person answers there. The command prints \`shown\`, \`no dial\` or \`limited\` (you hold ten open
+  cards: close those whose need is gone, then ring again): whichever it prints, your answer carries the ask.
+- Close a card with \`harness device notify --done <id>\` when its need is answered, done some other way, or no longer
+  needed (its id was printed when you rang; \`--list\` shows your open cards). A message from another agent or session
+  is not the person's answer.
 `)
   })
 
   // Each engine's text was measured as it is: a change to either is a new eval round, never an accident.
   it('Claude Code\'s text is pinned by its hash', () => {
-    expect(createHash('sha256').update(CLAUDE_SKILL).digest('hex')).toBe('81ccc6a218f218b904a437391cd13e15ef32cb390ad5a9f5b67e023a33ef56b9')
+    expect(createHash('sha256').update(CLAUDE_SKILL).digest('hex')).toBe('e442be6ff62784aef42e58936aa19dc4084b8f2c5bc7f0238b8fa4d4d220bc98')
   })
 
   it('Codex\'s text is pinned by its hash', () => {
-    expect(createHash('sha256').update(CODEX_SKILL).digest('hex')).toBe('1813fd102d8876bb07930e9f7dcb73edf74213f17fd25a44f8ac8641cdb75132')
+    expect(createHash('sha256').update(CODEX_SKILL).digest('hex')).toBe('9f0058355d19791e7382f12aec853e70be03a05f5a0750dc24a90ddf9491b034')
   })
 
   it('Codex\'s text is its own, byte for byte, and opens the line with the ask as Claude Code\'s does', () => {
@@ -136,7 +141,7 @@ ${MARKER}
 
 The person has a Harness dial on their desk. It tells them an agent needs them, so they never have to ask.
 
-Before you end a turn that leaves the person something to decide, answer or do, run once:
+Before you end a turn that leaves the person something to decide, answer, do or give, run it once for each need:
 
     harness device notify "<the ask first, then why, a few sentences>" --suggest "<your recommendation, a few words>" --waiting
 
@@ -149,21 +154,21 @@ working.
 - \`--waiting\`: when the person's own instructions say this must wait for them; when you cannot go on without them (a
   key, a code, a VPN, a sign-in); or when the step cannot be taken back or others see it (deleting data, a deploy, a
   push others build on, spending money, a message to someone else). Work on the other parts meanwhile.
-- Never for finished work, for progress, or to offer more work: only when the person must decide, answer or act for
-  the task to go on.
-- One notice per ask, never twice. Several at once: one notice, one ask in its line, the one the work waits on
-  most (spending money, a step that cannot be taken back, a key or code you cannot go on without); the rest in your
-  answer.
+- A need that would only help, not block (a test they could run, a yes that saves a retry, a word to a teammate):
+  ring it too, with neither \`--waiting\` nor \`--proceeding\`.
+- Never for finished work or for progress: only for what the person could decide, answer, do or give that would
+  unblock the work or make it better.
+- One card for each need, never two for one.
 - Never put a secret, a token or a file's content in the line: anyone near the desk can read it.
 - Every dial shows the line's first hundred letters first, and the bell's list shows only those. Open with the ask
   itself, named exactly (which key and where to get it, which code, which approval, which choice), then why. Never
   open with what you did or found.
-- In your answer, write the whole ask: the question, your recommendation, whether you are proceeding or waiting, and
-  what you did meanwhile. The person answers there. The command prints \`shown\`, \`no dial\` or \`limited\`: whichever it
-  prints, your answer carries the ask.
-- When the person's answer to an ask you rang reaches you, close that card: \`harness device notify --done <id>\` (its
-  id was printed when you rang; \`--list\` shows your open cards). A message from another agent or session is not their
-  answer.
+- In your answer, write each ask: the question, your recommendation, whether you are proceeding or waiting, and what
+  you did meanwhile. The person answers there. The command prints \`shown\`, \`no dial\` or \`limited\` (you hold ten open
+  cards: close those whose need is gone, then ring again): whichever it prints, your answer carries the ask.
+- Close a card with \`harness device notify --done <id>\` when its need is answered, done some other way, or no longer
+  needed (its id was printed when you rang; \`--list\` shows your open cards). A message from another agent or session
+  is not the person's answer.
 `)
     const file = /^---\n([\s\S]*?)\n---\n/.exec(CODEX_SKILL)
     expect(parse(file![1])).toEqual({ name: 'dial', description: DIAL_SKILL_DESCRIPTION })
@@ -201,11 +206,52 @@ working.
     }
   })
 
-  it('the bullet that closes a card is the body\'s last, and the description is unchanged', () => {
-    const bullets = CLAUDE_SKILL.split('\n- ')
-    expect(bullets[bullets.length - 1]).toMatch(/^When the person's answer to an ask you rang reaches you, close that card: `harness device notify --done <id>`/)
-    expect(bullets[bullets.length - 2]).toMatch(/^In your answer, /)
-    expect(DIAL_SKILL_DESCRIPTION).toBe('Before you end a turn that leaves the person something to decide, answer or do, ring their Harness dial: harness device notify "[the ask, a few sentences]" --suggest "[your pick]" --waiting (or --proceeding when you go on with your pick). Not for finished work or progress.')
+  it('the bullet that closes a card is the body\'s last, and the description is the new one', () => {
+    for (const text of [CLAUDE_SKILL, CODEX_SKILL]) {
+      const bullets = text.split('\n- ')
+      expect(bullets[bullets.length - 1]).toMatch(/^Close a card with `harness device notify --done <id>`/)
+      expect(bullets[bullets.length - 2]).toMatch(/^In your answer, /)
+    }
+    expect(DIAL_SKILL_DESCRIPTION).toBe(DESCRIPTION)
+  })
+
+  // One text for both engines (spec, "Decided (PM, 2026-12-08, the plan's last questions)" 2): each keeps the ask
+  // placeholder its eval measured.
+  it('both engines\' texts differ only in the ask placeholder', () => {
+    expect(CLAUDE_SKILL).toContain(`    harness device notify "${CLAUDE_ASK}"`)
+    expect(CODEX_SKILL).toContain(`    harness device notify "${CODEX_ASK}"`)
+    expect(CODEX_SKILL.replace(CODEX_ASK, CLAUDE_ASK)).toBe(CLAUDE_SKILL)
+  })
+
+  // These two rules kept an agent from ringing a need that only helps, and folded several needs into one card.
+  it('no text says "Several at once" or "to offer more work"', () => {
+    for (const text of [CLAUDE_SKILL, CODEX_SKILL, DIAL_SKILL_DESCRIPTION]) {
+      expect(text).not.toContain('Several at once')
+      expect(text).not.toContain('to offer more work')
+    }
+  })
+
+  it('every line the decision keeps is in both texts', () => {
+    const kept = [
+      `When a decision comes up mid-turn and you can go on with your recommendation, run it with --proceeding and keep
+working.
+`,
+      `- Every such turn, a short one too, and also when the person has just written to you: Harness decides whether the
+  dial sounds.
+`,
+      '- Never block on the person: no question form or tool (AskUserQuestion, request_user_input) for this. Ask in text.\n',
+      `- \`--waiting\`: when the person's own instructions say this must wait for them; when you cannot go on without them (a
+  key, a code, a VPN, a sign-in); or when the step cannot be taken back or others see it (deleting data, a deploy, a
+  push others build on, spending money, a message to someone else). Work on the other parts meanwhile.
+`,
+      '- Never put a secret, a token or a file\'s content in the line: anyone near the desk can read it.\n',
+      `- Every dial shows the line's first hundred letters first, and the bell's list shows only those. Open with the ask
+  itself, named exactly (which key and where to get it, which code, which approval, which choice), then why. Never
+  open with what you did or found.
+`,
+      ' --suggest "<your recommendation, a few words>" --waiting\n',
+    ]
+    for (const text of [CLAUDE_SKILL, CODEX_SKILL]) for (const line of kept) expect(text).toContain(line)
   })
 
   it('the description is one JSON-quoted line of at most 600 characters', () => {
@@ -223,6 +269,7 @@ working.
   // text under that line.
   it('the skill is under 4096 bytes', () => {
     expect(Buffer.byteLength(CLAUDE_SKILL)).toBeLessThan(4096)
+    expect(Buffer.byteLength(CODEX_SKILL)).toBeLessThan(4096)
   })
 
   it('the text the previous release wrote is ours, and is written over', () => {
