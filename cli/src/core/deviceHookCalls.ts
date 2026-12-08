@@ -27,10 +27,10 @@ const MAX_SESSION_ID = 128
  */
 const MAX_TEXT = 20_000
 /**
- * One poll per session, so this bounds the sessions whose mod is held at once. 64 left the dial deaf past the 64th:
- * the field saw ~87 sessions polling at once (#4826). Tech limits design for 10x today's (870); 1024 is the next power
- * of two. A poll is one local request, one map entry and one 25 s timer, so the load follows the real sessions, each
- * polling again every 25 s, not this bound, which only caps the map.
+ * One poll per session, so this bounds the sessions whose mod is held at once. The field saw ~87 polling at once
+ * (#4826); tech limits design for 10x (870), and 1024 is the next power of two. A poll costs the core one local
+ * request, one map entry and one timer, so the load follows the real sessions, each polling again every 25 s, not this
+ * bound, which only caps the map.
  */
 const MAX_POLLS = 1024
 /**

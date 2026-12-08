@@ -28,7 +28,7 @@ type Waiting = { text: string; resolve: (delivery: Delivery) => void; cancel: ()
  * a poll takes it or its 5 s pass: nothing is queued for later.
  */
 export class Inbox {
-  /** Each session's open poll. The core admits at most 64, which bounds them here. */
+  /** Each session's open poll. The core's MAX_POLLS (core/deviceHookCalls.ts) bounds them here. */
   private readonly polls = new Map<string, Poll>()
   /** Each session's one transcript waiting for its next poll. */
   private readonly waiting = new Map<string, Waiting>()
