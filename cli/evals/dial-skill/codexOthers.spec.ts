@@ -485,16 +485,19 @@ describe('readTable', () => {
     expect(own!.command).not.toContain(process.env.PATH)
   })
 
-  it('reads no environment: the columns it asks for, no e or E option, an environment of its own', () => {
+  it("reads the environment of a Codex alone: the columns it asks for, an environment of its own", () => {
     listing(said(OTHERS + OWN), said(COMMANDS))
     readTable()
     expect(ps.asked.map(({ args }) => args)).toEqual([
       ['-ww', '-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'lstart=', '-o', 'comm='],
-      // A command line may hold another program's secrets: only a Codex is asked for its own.
+      // Its path holds a space, as a title does.
+      ['-ww', '-p', `12345,${process.pid}`, '-o', 'pid=', '-o', 'ucomm='],
+      // A command line, or an environment, may hold another program's secrets: only a Codex is asked for its own.
       ['-ww', '-p', `640,12345,${process.pid}`, '-o', 'pid=', '-o', 'args='],
+      ['-ww', '-E', '-p', `640,12345,${process.pid}`, '-o', 'pid=', '-o', 'args='],
     ])
     for (const { args, options } of ps.asked) {
-      expect(args.filter((arg, i) => /^-?[a-z]*e[a-z]*$/i.test(arg) && args[i - 1] !== '-o')).toEqual([])
+      expect(args.filter((arg, i) => /^-?[a-z]*e[a-z]*$/i.test(arg) && args[i - 1] !== '-o')).toEqual(args.includes('-E') ? ['-E'] : [])
       // A start must read the same in a later pass, in any zone or language; and nothing of the runner's reaches ps.
       expect(options).toMatchObject({ env: { LC_ALL: 'C', TZ: 'UTC' } })
       expect(Object.keys(options.env as object)).toHaveLength(2)
@@ -504,7 +507,7 @@ describe('readTable', () => {
   it('bounds each ps, with room for a list past the 1 MiB Node takes', () => {
     listing(said(OTHERS + OWN), said(COMMANDS))
     readTable()
-    expect(ps.asked).toHaveLength(2)
+    expect(ps.asked).toHaveLength(4)
     for (const { options } of ps.asked) {
       expect(options.timeout).toBe(10_000)
       expect(options.maxBuffer).toBeGreaterThanOrEqual(16 << 20)
@@ -572,8 +575,10 @@ describe('readTable', () => {
     const table = readTable()
     const codex = table.find(({ pid }) => pid === 701)!
     expect([table.find(({ pid }) => pid === 700)?.orca, codex.orca, ofOrca(table, codex, [])]).toEqual([is, undefined, is === true])
-    // It is read from the one list, and what Orca was started with is asked for by nobody.
-    expect(ps.asked.map(({ args }) => args)).toEqual([expect.arrayContaining(['-A']), ['-ww', '-p', `701,${process.pid}`, '-o', 'pid=', '-o', 'args=']])
+    // It is read from the one list, and what Orca was started with, or has for its environment, is asked for by nobody.
+    expect(ps.asked.map(({ args }) => args)).toEqual([
+      expect.arrayContaining(['-A']), ['-ww', '-p', `701,${process.pid}`, '-o', 'pid=', '-o', 'args='], ['-ww', '-E', '-p', `701,${process.pid}`, '-o', 'pid=', '-o', 'args='],
+    ])
     expect(table.filter(({ command }) => command !== '')).toEqual([codex])
   })
 
@@ -693,14 +698,17 @@ describe('readTable: what is a Codex, and its home', () => {
     expect(JSON.stringify(readTable())).not.toContain('SECRET')
   })
 
-  it('reads a home from the real environment of this process, where it is taken for a Codex', () => {
+  it('a Codex whose environment the real ps does not print, as once a process titled itself, has no home and blocks', () => {
+    process.title = 'codex app-server'
     ps.says = (args, real) => {
       const { status, stdout } = real()
       return { status, stdout: args.includes('-A') ? stdout.replace(/(:\d\d \d{4} +).*/, '$1/opt/x/codex') : stdout }
     }
     const [own] = readTable()
-    // Its CODEX_HOME or its HOME's .codex: what this process was given is nothing a test here reads.
-    expect(own!.home).toMatch(/^\/./)
+    expect(own).toMatchObject({ name: 'codex', command: expect.stringMatching(/^codex app-server/) })
+    expect(own!.home).toBeUndefined()
+    expect(ps.asked.map(({ args }) => args).at(-1)).toContain('-E')
+    expect(blocking([own!], [], null, { homes: [], out: () => {}, told: new Set() })).toEqual([own])
   })
 })
 
@@ -762,7 +770,7 @@ function wait(listed: (ms: number) => Proc[], ignored: Ignored[] = [], waitMs: n
     looks.push(ms)
     return listed(ms)
   }
-  return { done: waitForOthers(ignored, (line) => lines.push(line), clock, { stub: null, table, waitMs }), lines, looks }
+  return { done: waitForOthers(ignored, (line) => lines.push(line), null, clock, { stub: null, table, waitMs }), lines, looks }
 }
 
 describe('waitForOthers', () => {
