@@ -2346,7 +2346,8 @@ function askedQuestions(toolInput) {
       || !Array.isArray(options) || options.length < 1 || options.length > QUESTION_BOUNDS.options
       || !options.every((option) => typeof option?.label === 'string' && option.label.length <= QUESTION_BOUNDS.label)) return null
     const texts = [entry.question, ...options.map((option) => option.label)].map(foldText)
-    if (texts.some((text) => !text || /[\u0000-\u001f\u007f]/.test(text))) return null
+    // C1 too, as the route refuses (src/hookServer.ts NOT_TEXT): U+009B is a terminal's CSI, U+0085 a break no fold takes.
+    if (texts.some((text) => !text || /[\u0000-\u001f\u007f-\u009f]/.test(text))) return null
     const [question, ...labels] = texts
     const maskedQuestion = maskSecrets(question).text
     const masked = labels.map((label) => maskSecrets(label).text)

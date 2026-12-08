@@ -289,9 +289,15 @@ export const HOOK_QUESTION_BOUNDS = { questions: 4, options: 8, question: 2000, 
 /** A question post's fields: the wait's own that say who sent it, and the questions. No tool input, no prompt. */
 const HOOK_QUESTION_FIELDS = new Set(['engine', 'sessionId', 'tmuxPane', 'runtimeHints', 'callerPid', 'questions'])
 
-/** One line of 1 to [max] UTF-16 units: the hook folds white space, so a control character is never its text. */
+/** A control character, C1 too, or half of a surrogate pair: no screen shows one, a terminal acts on U+009B as CSI, and
+ *  the dial's JSON parser refuses a whole frame for a lone surrogate. */
+const NOT_TEXT = /[\u0000-\u001f\u007f-\u009f]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
+
+/** One line of 1 to [max] UTF-16 units, as the hook makes it: white space folded (hook/notify.mjs `foldText`), so no
+ *  other line break, and nothing NOT_TEXT holds. */
 function lineOfText(value: unknown, max: number): value is string {
-  return typeof value === 'string' && value.length >= 1 && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value)
+  return typeof value === 'string' && value.length >= 1 && value.length <= max
+    && value === value.replace(/\s+/g, ' ').trim() && !NOT_TEXT.test(value)
 }
 
 /**

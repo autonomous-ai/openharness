@@ -70,9 +70,10 @@ after the branch is rebased onto a main that has #4872.
 
 - Hook question shape, exactly: `{ engine: 'claude', sessionId, tmuxPane?, runtimeHints, callerPid?, questions }`
   (the wait's mutation fields plus `questions`), `questions` 1-4 entries, each exactly `{ question, options }`,
-  `question` 1-2,000 UTF-16 units, `options` 1-8 strings of 1-200 UTF-16 units, no C0 control or DEL in any string
-  (`/[\u0000-\u001f\u007f]/`). Body limit of its own: `48 * 1024` bytes (4 x (2,000 + 8 x 200) units at 3 bytes each
-  is 43,200, plus the mutation fields). Every other input refused 400; a session not bound 403; no token 401.
+  `question` 1-2,000 UTF-16 units, `options` 1-8 strings of 1-200 UTF-16 units, each one line as the hook folds it,
+  with no control character (C0, DEL or C1, `/[\u0000-\u001f\u007f-\u009f]/`) or lone surrogate (final review). Body
+  limit of its own: `48 * 1024` bytes (4 x (2,000 + 8 x 200) units at 3 bytes each is 43,200, plus the mutation
+  fields). Every other input refused 400; a session not bound 403; no token 401.
 - These five numbers live in one exported constant, `HOOK_QUESTION_BOUNDS` in `cli/src/hookServer.ts`
   (`{ questions: 4, options: 8, question: 2000, label: 200, bodyBytes: 49152 }`), which `notify.mjs`'s copy equals.
 - `/api/hook/wait` takes what it took: `HOOK_BODY_FIELDS`, `FOLLOW_UP_TAKES.wait` and the lock test at
