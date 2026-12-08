@@ -68,14 +68,14 @@ export async function inspectNativeHistory(s: RegisteredSession, platform: NodeJ
       || name.endsWith('-' + id + '.jsonl') || name.endsWith('_' + id + '.jsonl'))) {
       return fail('The conversation file does not match this harness. Nothing was deleted.')
     }
-    // An interrupted deletion can leave checkpoints after the native file has gone.
+    // An interrupted deletion can leave checkpoints after the native file has gone, and the transcript's folder can
+    // be gone too (#4901): absence is proven from the nearest folder that exists.
     // Review the remaining files again, but never delete a newly recreated native file.
     const missing = () => {
-      const proof = transcriptEvidence(engine, path, profile, true)
-      if (!proof.valid || proof.files.file(path, true)) return nativeUnavailable('the reviewed missing conversation is no longer confirmed absent')
-      const parent = proof.files.locate(dirname(path))!
+      const proof = transcriptEvidence(engine, path, profile, 'gone')
+      if (!proof.valid || !proof.absent) return nativeUnavailable('the reviewed missing conversation is no longer confirmed absent')
       proof.verify()
-      return { path: join(parent.path, name), key: nativeFileKey(parent.info) }
+      return proof.absent
     }
     // existsSync cannot distinguish an absent file from unavailable ancestry. The native proof must, and it refuses a
     // Windows path that is not on a drive without looking it up.
@@ -83,7 +83,7 @@ export async function inspectNativeHistory(s: RegisteredSession, platform: NodeJ
       const before = missing()
       return { missingFile: before.path, bytes: 0, verify: () => {
         const after = missing()
-        if (after.path !== before.path || after.key !== before.key) nativeUnavailable('the missing conversation parent changed since review')
+        if (after.path !== before.path || after.anchor !== before.anchor) nativeUnavailable('the missing conversation parent changed since review')
       } }
     }
     const proof = nativeHistoryEvidence(engine, id, path, profile, cwd)
