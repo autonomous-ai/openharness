@@ -56,10 +56,10 @@ def load(folder, n):
     return [Image.open(HD / folder / f'{i:02d}.png').convert('RGBA') for i in range(n)]
 
 
-def prep(im):
-    """Over the room ground; alpha 255 where the source's is >= ALPHA_CUT, else 0."""
+def prep(im, ground=BG):
+    """Over `ground` (the room ground); alpha 255 where the source's is >= ALPHA_CUT, else 0."""
     a = im.getchannel('A').point(lambda v: 255 if v >= ALPHA_CUT else 0)
-    out = Image.alpha_composite(Image.new('RGBA', im.size, BG + (255,)), im)
+    out = Image.alpha_composite(Image.new('RGBA', im.size, ground + (255,)), im)
     out.putalpha(a)
     return out
 
