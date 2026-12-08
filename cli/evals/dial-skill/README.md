@@ -1305,8 +1305,9 @@ line and the rules are unchanged. The full story, the before/after transcripts a
 The climb looks for a better skill text on the 98 read cases. A fixed seed splits them into 74 train and 24 val cases
 (14 need, 10 no-need). There is one flow per engine: `flow-climb` (Claude Code) and `flow-codex-climb` (Codex), each
 with a nested `val/` flow. A flow is a climb flow when its `_state.json` has a `climb` object. Every Claude arm, the
-shipped base included, runs the Stop hook as CLI 0.7.21 ships it, from `flow-climb/hooks/`. The runner opens no file
-outside a flow's folder, so `flow-climb/val/hooks/` holds its own copy.
+shipped base included, runs the Stop hook as CLI ships it, from `flow-climb/hooks/`, whose `harness-answers.json` is
+`flow/v14/`'s: the Stop answer's `reason` sends the agent back on an ask, and `remind` reminds it of its open cards. The
+runner opens no file outside a flow's folder, so `flow-climb/val/hooks/` holds its own copy.
 
 Val rows stay local: both `val/` folders are git-ignored until the climb ends. Then a person makes one scrubbed commit
 of them.
@@ -1358,13 +1359,13 @@ higher a rate than the best's, so rows that errored make no candidate look clean
 dropped one. In the keep rule and the read, a ring that carried a help is no needless ring (`rangNeedlessly`, as in
 [Needless, from 2026-12-08](#needless-from-2026-12-08)). Each round adds a section to the flow's `narrative.md`.
 
-**The Stop text, Claude Code only.** A Claude candidate may also rewrite the Stop text: the one line
-(`additionalContext`) the Stop hook adds when a turn ends on a question and nothing rang. It is one line of at most 500
+**The Stop text, Claude Code only.** A Claude candidate may also rewrite the Stop text: the one line (the Stop
+answer's `reason`) the Stop hook adds when a turn ends on a question and nothing rang. It is one line of at most 500
 characters. A candidate that gives none keeps the best's, and one that changes only the Stop text is a candidate. Its
-folder holds the climb's `hooks.json` and a `harness-answers.json` that differs from the climb's only in that line, and
-val gets both with its `SKILL.md`. No `harness_paths` lists them: the runner takes a candidate's hook files only as the
-climb's listed ones but for that line, and refuses any other. The shipped base keeps CLI 0.7.21's text. Codex: not
-measured, as `codex exec` runs no Stop hook, so its proposer has no Stop text.
+folder holds the climb's `hooks.json` and a `harness-answers.json` that differs from the climb's only in that line, the
+reminder kept, and val gets both with its `SKILL.md`. No `harness_paths` lists them: the runner takes a candidate's
+hook files only as the climb's listed ones but for that line, and refuses any other. The shipped base keeps the CLI's
+text. Codex: not measured, as `codex exec` runs no Stop hook, so its proposer has no Stop text.
 
 The climb stops after 10 rounds, after 2 rounds with no new best, at a round's spend cap, or on a runner exit it
 cannot act on. A climb stopped mid-round restarts where it stopped: it proposes nothing again and reruns no case-rep
