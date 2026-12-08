@@ -312,6 +312,12 @@ describe('the pane names in Hermes\' terminal.client_env_passthrough', () => {
       .toBe(`model: x\nterminal:\n  client_env_passthrough: ${ours}\n  backend: local\n`)
   })
 
+  // Hermes reads the keys a section merges as its own, and a key of its own over them: one written in front of a merge
+  // hid the person's merged list from Hermes.
+  it('adds no list to a section that merges another, whose list it would hide', () => {
+    expect(editPassthrough('base: &base\n  client_env_passthrough: [GEM_HOME]\nterminal:\n  <<: *base\n  backend: local\n', spec)).toBeNull()
+  })
+
   it('gives `key:` with nothing after it a list', () => {
     expect(editPassthrough('terminal:\n  client_env_passthrough:\n  backend: local\n', spec))
       .toBe(`terminal:\n  client_env_passthrough: ${ours}\n  backend: local\n`)
