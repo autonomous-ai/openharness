@@ -2,12 +2,12 @@ import { execFileSync, spawn, spawnSync } from 'child_process'
 import { createHash, randomBytes } from 'crypto'
 import { createServer, type IncomingHttpHeaders } from 'http'
 import { connect as netConnect, createServer as createNetServer } from 'net'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'fs'
 import { homedir, tmpdir } from 'os'
 import { dirname, join, win32 } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import { runInNewContext } from 'vm'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { APP_BUNDLES } from './cable/hosts/hostDetect.js'
 import { observedTitle } from './cable/hosts/observedTitle.js'
 import { MAX_HINTS, MAX_TITLE, parseObservedHook } from './core/observedHook.js'
@@ -156,6 +156,66 @@ interface RunHookOpts {
   stderr?: string[]
 }
 
+/**
+ * The tools the hook runs, as fakes with fixed content, each in a folder of its own; a run says what they answer through
+ * the environment they inherit (HOOK_TEST_*). macOS checks each new executable on its first run (executableFixture.ts):
+ * written anew for each run, "holds sixteen" and "registers offline only a pane" ran past 30 s under 12 parallel copies
+ * of this file (#4910). So each is written once for the file.
+ */
+const SHIMS = {
+  // Logs each call to HOOK_TEST_TMUX_LOG when set; without HOOK_TEST_TMUX_REPLY it fails, as a tmux with no server.
+  tmux: ['tmux', `#!/bin/sh
+[ -z "$HOOK_TEST_TMUX_LOG" ] || echo "$*" >> "$HOOK_TEST_TMUX_LOG"
+[ -n "$HOOK_TEST_TMUX_REPLY" ] || exit 1
+[ -z "$HOOK_TEST_TMUX_DELAY" ] || sleep "$HOOK_TEST_TMUX_DELAY"
+printf '%s\\n' "$HOOK_TEST_TMUX_REPLY"
+`],
+  // In macOS's legacy mode `ps -e` lists every process's environment; this one answers nothing in it instead.
+  ps: ['ps', '#!/bin/sh\n[ -n "$HOOK_TEST_PS_ROWS" ] || exit 1\n[ "$COMMAND_MODE" = legacy ] && exit 1\nprintf \'%s\\n\' "$HOOK_TEST_PS_ROWS"\n'],
+  sqlite3: ['sqlite3', '#!/bin/sh\n[ -z "$HOOK_TEST_SQLITE_DELAY" ] || sleep "$HOOK_TEST_SQLITE_DELAY"\nprintf \'%s\\n\' "$HOOK_TEST_SQLITE_ROWS"\n'],
+  /** The pty host's `ps --json` and `ps --json --ancestors <pid>`, from ptyAnswers' folder. */
+  pty: ['harness-pty', `#!/bin/sh
+[ -z "$HOOK_TEST_PTY_LOG" ] || echo "$*" >> "$HOOK_TEST_PTY_LOG"
+if [ "$*" = "ps --json" ]; then cat "$HOOK_TEST_PTY_DIR/table.json"; exit 0; fi
+[ "$1 $2 $3" = "ps --json --ancestors" ] && [ $# = 4 ] || exit 2
+cat "$HOOK_TEST_PTY_DIR/chain-$4.json" 2>/dev/null || echo '{"rows":[]}'
+`],
+  ptyFails: ['harness-pty', '#!/bin/sh\nexit 1\n'],
+  /** A host that takes no --ancestors (0.6.22): the whole table for any `ps --json`. */
+  ptyWholeTable: ['harness-pty', '#!/bin/sh\n[ "$1 $2" = "ps --json" ] || exit 2\ncat "$HOOK_TEST_PTY_DIR/table.json"\n'],
+  ptyRefusesAncestors: ['harness-pty', '#!/bin/sh\n[ "$*" = "ps --json" ] || exit 2\ncat "$HOOK_TEST_PTY_DIR/table.json"\n'],
+} as const
+let shimsDir: string | undefined
+
+/** The path of the shim [kind], written on its first use. */
+function shim(kind: keyof typeof SHIMS): string {
+  shimsDir ??= mkdtempSync(join(tmpdir(), 'adapter-hook-shims-'))
+  const [name, content] = SHIMS[kind]
+  const path = join(shimsDir, kind, name)
+  if (!existsSync(path)) {
+    mkdirSync(dirname(path))
+    writeExecutable(path, content)
+  }
+  return path
+}
+
+afterAll(() => { if (shimsDir) rmSync(shimsDir, { recursive: true, force: true }) })
+
+/** A folder of what the pty host shims answer (HOOK_TEST_PTY_DIR): `ps --json` lists [table], and
+ *  `ps --json --ancestors <pid>` lists that pid's row and its parents', nearest first, at most 9 (pty/src/ps.rs). */
+function ptyAnswers(table: { rows: Array<{ pid: number; parentPid: number }> }): string {
+  const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-pty-'))
+  tmpDirs.push(dir)
+  writeFileSync(join(dir, 'table.json'), `${JSON.stringify(table)}\n`)
+  const byPid = new Map(table.rows.map((row) => [row.pid, row]))
+  for (const { pid } of table.rows) {
+    const rows: typeof table.rows = []
+    for (let row = byPid.get(pid); row && rows.length < 9 && !rows.includes(row); row = byPid.get(row.parentPid)) rows.push(row)
+    writeFileSync(join(dir, `chain-${pid}.json`), `${JSON.stringify({ rows })}\n`)
+  }
+  return dir
+}
+
 function runHook(opts: RunHookOpts): Promise<string> {
   return new Promise((resolve, reject) => {
     const env = { ...process.env }
@@ -192,39 +252,26 @@ function runHook(opts: RunHookOpts): Promise<string> {
     tmpDirs.push(env.TMUX_TMPDIR)
     delete env.MACHINE_ID
     if (opts.launcherId !== null) env.MACHINE_ID = opts.launcherId ?? '11111111-2222-4333-8444-555555555555'
-    /** A `harness-pty` in [binDir] whose `ps --json` lists [table], as the hook's helper on Windows, and whose
-     *  `ps --json --ancestors <pid>` lists that pid's row and its parents', nearest first, at most 9 (pty/src/ps.rs). */
-    const fakePtyHost = (binDir: string, table: { rows: Array<{ pid: number; parentPid: number }> }) => {
-      const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'"
-      const runLog = opts.psRunLog ? `echo "$*" >> ${quote(opts.psRunLog)}\n` : ''
-      const byPid = new Map(table.rows.map((row) => [row.pid, row]))
-      const chain = (pid: number) => {
-        const rows: typeof table.rows = []
-        for (let row = byPid.get(pid); row && rows.length < 9 && !rows.includes(row); row = byPid.get(row.parentPid)) rows.push(row)
-        return rows
-      }
-      const chains = table.rows.map((row) => `${row.pid}) printf '%s\\n' ${quote(JSON.stringify({ rows: chain(row.pid) }))} ;;\n`).join('')
-      writeExecutable(join(binDir, 'harness-pty'), `#!/bin/sh\n${runLog}if [ "$*" = "ps --json" ]; then printf '%s\\n' ${quote(JSON.stringify(table))}; exit 0; fi
-[ "$1 $2 $3" = "ps --json --ancestors" ] && [ $# = 4 ] || exit 2\ncase "$4" in\n${chains}*) echo '{"rows":[]}' ;;\nesac\n`)
-      env.HARNESS_PTY_BIN = join(binDir, 'harness-pty')
+    /** The shared `harness-pty` (SHIMS) answering for [table], as the hook's helper on Windows. */
+    const fakePtyHost = (table: { rows: Array<{ pid: number; parentPid: number }> }) => {
+      env.HARNESS_PTY_BIN = shim('pty')
+      env.HOOK_TEST_PTY_DIR = ptyAnswers(table)
+      if (opts.psRunLog) env.HOOK_TEST_PTY_LOG = opts.psRunLog
     }
     if (opts.processEngine || opts.paneOwner !== undefined || opts.paneSession !== undefined) {
-      const binDir = mkdtempSync(join(tmpdir(), 'adapter-hook-bin-'))
-      tmpDirs.push(binDir)
-      const shellQuote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'"
       // The pane as tmux describes it: its root process, and the session and tag that say whose agent it
       // is (a Harness session, untagged, unless the test says otherwise).
-      const paneFacts = `${opts.paneSession ?? 'harness-claude-1790000000000'}|${opts.paneOwner ?? ''}`
-      const tmuxDelay = opts.tmuxDelaySeconds ? `sleep ${opts.tmuxDelaySeconds}\n` : ''
-      writeExecutable(join(binDir, 'tmux'), `#!/bin/sh\n${tmuxDelay}printf '%s\\n' ${shellQuote(`7000|${paneFacts}`)}\n`)
-      env.PATH = `${binDir}:${env.PATH ?? ''}`
+      env.HOOK_TEST_TMUX_REPLY = `7000|${opts.paneSession ?? 'harness-claude-1790000000000'}|${opts.paneOwner ?? ''}`
+      if (opts.tmuxDelaySeconds) env.HOOK_TEST_TMUX_DELAY = String(opts.tmuxDelaySeconds)
+      env.PATH = `${dirname(shim('tmux'))}:${env.PATH ?? ''}`
     }
     if (opts.processEngine) {
       const binDir = mkdtempSync(join(tmpdir(), 'adapter-hook-bin-'))
       tmpDirs.push(binDir)
       const executable = opts.processExecutable ?? (opts.processEngine === 'cursor' ? 'agent' : opts.processEngine)
       const processArgs = opts.processArgs ?? executable
-      const shellQuote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'"
+      // Without HOOK_TEST_PS_ROWS the shared `ps` fails, as `ps` does on Windows.
+      const tools = [dirname(shim('ps'))]
       if (opts.windowsProcessTable) {
         // The same three processes as the `ps` below, as the host lists them, with one it could not open.
         const table = { rows: [
@@ -233,13 +280,15 @@ function runHook(opts: RunHookOpts): Promise<string> {
           { pid: 7001, parentPid: 7000, executable, startMarker: 'w:133000000000000001', args: processArgs, nativeArgv: processArgs.split(' ') },
           { pid: process.pid, parentPid: 7001, executable: 'node.exe', startMarker: 'w:133000000000000002', args: 'hook-parent', nativeArgv: ['hook-parent'] },
         ] }
-        fakePtyHost(binDir, table)
-        writeFileSync(join(binDir, 'ps'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+        fakePtyHost(table)
       } else {
-        // Hermes 0.22+: the hook comes from the shared gateway the pane's Hermes started, not from that Hermes.
-        const gateway = opts.viaHermesGateway ? ` '7002 7001 python3 Mon Aug 10 10:00:02 2026 python3 -m hermes_cli.main gateway run --quiet --idle-exit'` : ''
-        // In macOS's legacy mode `ps -e` lists every process's environment; this one answers nothing in it instead.
-        writeExecutable(join(binDir, 'ps'), `#!/bin/sh\n[ "$COMMAND_MODE" = legacy ] && exit 1\nprintf '%s\\n' '7000 1 zsh Mon Aug 10 10:00:00 2026 -zsh' ${shellQuote(`7001 7000 ${executable} Mon Aug 10 10:00:01 2026 ${processArgs}`)}${gateway} '${process.pid} ${opts.viaHermesGateway ? 7002 : 7001} node Mon Aug 10 10:00:02 2026 hook-parent'\n`)
+        env.HOOK_TEST_PS_ROWS = [
+          '7000 1 zsh Mon Aug 10 10:00:00 2026 -zsh',
+          `7001 7000 ${executable} Mon Aug 10 10:00:01 2026 ${processArgs}`,
+          // Hermes 0.22+: the hook comes from the shared gateway the pane's Hermes started, not from that Hermes.
+          ...opts.viaHermesGateway ? ['7002 7001 python3 Mon Aug 10 10:00:02 2026 python3 -m hermes_cli.main gateway run --quiet --idle-exit'] : [],
+          `${process.pid} ${opts.viaHermesGateway ? 7002 : 7001} node Mon Aug 10 10:00:02 2026 hook-parent`,
+        ].join('\n')
       }
       const nativeFixture = join(binDir, 'native-process.mjs')
       writeFileSync(nativeFixture, `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
@@ -283,10 +332,11 @@ fs.readFileSync = (path, ...args) => {
         const rows = opts.hermesSource === null ? '[]'
           : JSON.stringify([typeof opts.hermesSource === 'object' ? opts.hermesSource : { source: opts.hermesSource }])
         const stepScale = Number(env.HARNESS_HOOK_DEADLINE_MS) / 4500
-        const delay = opts.hermesDelaySeconds ? `sleep ${opts.hermesDelaySeconds * stepScale}\n` : ''
-        writeExecutable(join(binDir, 'sqlite3'), `#!/bin/sh\n${delay}printf '%s\\n' '${rows}'\n`)
+        env.HOOK_TEST_SQLITE_ROWS = rows
+        if (opts.hermesDelaySeconds) env.HOOK_TEST_SQLITE_DELAY = String(opts.hermesDelaySeconds * stepScale)
+        tools.push(dirname(shim('sqlite3')))
       }
-      env.PATH = `${binDir}:${env.PATH ?? ''}`
+      env.PATH = `${binDir}:${tools.join(':')}:${env.PATH ?? ''}`
     }
     if (opts.procAncestors) {
       const fixtureDir = mkdtempSync(join(tmpdir(), 'adapter-hook-proc-'))
@@ -308,11 +358,9 @@ fs.readFileSync = (path, ...args) => {
       env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ''} --import ${fixture}`.trim()
     }
     if (opts.windowsAncestors) {
-      const binDir = mkdtempSync(join(tmpdir(), 'adapter-hook-bin-'))
-      tmpDirs.push(binDir)
       // The hook is this process's child; past the last row, the next pid is in no row.
       const pidAt = (index: number) => index === 0 ? process.pid : 9000 + index
-      fakePtyHost(binDir, { rows: opts.windowsAncestors.map((row, index) => row
+      fakePtyHost({ rows: opts.windowsAncestors.map((row, index) => row
         ? { pid: pidAt(index), parentPid: pidAt(index + 1), executable: row.executable,
             startMarker: row.startMarker ?? `w:${133000000000000100n - BigInt(index)}`, args: row.argv.join(' '), nativeArgv: row.argv,
             ...(row.imagePath ? { imagePath: row.imagePath } : {}) }
@@ -424,6 +472,29 @@ http.ClientRequest.prototype.end = function (...args) {
 };\n`)
   return { NODE_OPTIONS: `--import ${pathToFileURL(preload).href}` }
 }
+
+describe('runHook', () => {
+  // macOS checks each new executable on its first run, queued machine-wide (SHIMS, #4910).
+  it('writes no executable once the shims are written: the same runs again add none', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adapter-hook-shared-shims-'))
+    tmpDirs.push(dataDir)
+    const runs: Array<Partial<RunHookOpts>> = [
+      { processEngine: 'claude', tmuxDelaySeconds: 0.01 },
+      { processEngine: 'hermes', hermesSource: 'cli' },
+      { processEngine: 'codex', windowsProcessTable: true },
+      { windowsAncestors: [{ executable: 'claude.exe', argv: ['claude.exe'] }] },
+    ]
+    const round = async () => { for (const opts of runs) await runHook({ port: 9, tmuxPane: '%7', dataDir, ...opts }) }
+    await round()
+    // What the second round adds to this worker's temporary folder, wherever in it a run wrote.
+    const before = new Set(readdirSync(tmpdir()))
+    await round()
+    const added = readdirSync(tmpdir()).filter((entry) => !before.has(entry)).map((entry) => join(tmpdir(), entry))
+      .flatMap((path) => lstatSync(path).isDirectory() ? (readdirSync(path, { recursive: true }) as string[]).map((name) => join(path, name)) : [path])
+    const executables = added.filter((path) => { const stat = lstatSync(path); return stat.isFile() && (stat.mode & 0o111) !== 0 })
+    expect(executables.map((path) => path.split('/').pop())).toEqual([])
+  })
+})
 
 describe('hook notify terminal scope', () => {
   it.each(['claude', 'codex'] as const)('ignores a stale %s memory response and only reports ordinary session registration', async engine => {
@@ -1612,17 +1683,15 @@ syncBuiltinESMExports();\n`)
     const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-end-unknown-'))
     tmpDirs.push(dir)
     const dataDir = join(dir, 'data')
-    const binDir = join(dir, 'bin')
     mkdirSync(dataDir, { recursive: true })
-    mkdirSync(binDir, { recursive: true })
     writeFileSync(join(dataDir, 'registry.json'), JSON.stringify([{ sessionId: 'maybe-alive' }]))
-    writeFileSync(join(binDir, 'tmux'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
 
     await runHook({
       port: 9,
       tmuxPane: '%13',
       dataDir,
-      env: { PATH: `${binDir}:${process.env.PATH ?? ''}` },
+      // The shared tmux, given no answer: it fails.
+      env: { PATH: `${dirname(shim('tmux'))}:${process.env.PATH ?? ''}` },
       input: { hook_event_name: 'SessionEnd', session_id: 'maybe-alive', reason: 'logout' },
     })
 
@@ -3667,17 +3736,14 @@ describe('hook notify: a session outside a pane', () => {
 
   it('paneless never calls fallbackRegister or routeToPaneOwner', async () => {
     const dir = folder('adapter-hook-observed-')
-    // A tmux that leaves a mark when asked: the pane's routing and the offline fallback both ask it about the pane.
-    const bin = join(dir, 'bin')
-    mkdirSync(bin)
+    // The shared tmux leaves a mark when asked: the pane's routing and the offline fallback both ask it about the pane.
     const mark = join(dir, 'tmux-asked')
-    writeFileSync(join(bin, 'tmux'), `#!/bin/sh\ntouch '${mark}'\n`, { mode: 0o755 })
     const claudeProjectsDir = join(dir, 'claude-projects')
     mkdirSync(join(claudeProjectsDir, 'demo'), { recursive: true })
     const transcriptPath = join(claudeProjectsDir, 'demo', 'session-offline.jsonl')
     writeFileSync(transcriptPath, '{}\n')
     const input = { hook_event_name: 'SessionStart', session_id: 'session-offline', transcript_path: transcriptPath, cwd: '/tmp/demo', source: 'startup' }
-    const env = { PATH: `${bin}:${process.env.PATH ?? ''}` }
+    const env = { PATH: `${dirname(shim('tmux'))}:${process.env.PATH ?? ''}`, HOOK_TEST_TMUX_LOG: mark }
     const live = await collect()
     await runHook({ port: live.port, dataDir: join(dir, 'live'), claudeProjectsDir, env, input })
     await received(live.requests)
@@ -3706,12 +3772,6 @@ describe('hook notify: a session outside a pane', () => {
     const runLog = () => join(folder('adapter-hook-editor-'), 'ps-runs')
     /** How many times the fake `harness-pty` ran. */
     const runs = (log: string) => existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).length : 0
-    /** A `harness-pty` that fails. */
-    const failingHelper = () => {
-      const file = join(folder('adapter-hook-editor-'), 'harness-pty')
-      writeExecutable(file, '#!/bin/sh\nexit 1\n')
-      return file
-    }
     /** The body a paneless Claude Code Stop posts on Windows. */
     const body = async (opts: Partial<RunHookOpts>) => {
       const requests = await onWindows({ engine: 'claude', ...opts, env: { ...noHints, ...opts.env } }, false)
@@ -3759,7 +3819,7 @@ describe('hook notify: a session outside a pane', () => {
     })
 
     it('from the panel, a helper that fails names no editor', async () => {
-      expect(await hints({ env: { ...panel, VSCODE_PID: '9001', HARNESS_PTY_BIN: failingHelper() } })).toEqual(panel)
+      expect(await hints({ env: { ...panel, VSCODE_PID: '9001', HARNESS_PTY_BIN: shim('ptyFails') } })).toEqual(panel)
     })
 
     it('Codex in the panel: one read of its own chain names the caller and the editor', async () => {
@@ -3772,14 +3832,13 @@ describe('hook notify: a session outside a pane', () => {
     })
 
     it('Codex in the panel, with a host that takes no --ancestors and lists the whole table (0.6.22): the same caller and editor', async () => {
-      const helper = join(folder('adapter-hook-editor-'), 'harness-pty')
       // The hook's PowerShell under codex.exe (9001), under VS Code (9002), each started after its parent.
       const row = (pid: number, parentPid: number, nativeArgv: string[], started: number) =>
         ({ pid, parentPid, executable: nativeArgv[0], startMarker: `w:${started}`, args: nativeArgv.join(' '), nativeArgv })
       const table = { rows: [{ pid: 4, parentPid: 0, executable: 'System', startMarker: '', args: 'System', nativeArgv: ['System'] },
         row(process.pid, 9001, powershell.argv, 3), row(9001, 9002, ['codex.exe'], 2), row(9002, 9003, ['Code.exe'], 1)] }
-      writeExecutable(helper, `#!/bin/sh\n[ "$1 $2" = "ps --json" ] || exit 2\nprintf '%s\\n' '${JSON.stringify(table)}'\n`)
-      const requests = await onWindows({ env: { ...noHints, VSCODE_PID: '9002', HARNESS_PTY_BIN: helper } }, false)
+      const requests = await onWindows({ env: { ...noHints, VSCODE_PID: '9002',
+        HARNESS_PTY_BIN: shim('ptyWholeTable'), HOOK_TEST_PTY_DIR: ptyAnswers(table) } }, false)
       expect(requests).toEqual([{ url: '/api/hook/observed', body: expect.objectContaining({
         engine: 'codex', callerPid: 9001, hostHints: { __CFBundleIdentifier: VSCODE } }) }])
     })
@@ -4000,7 +4059,7 @@ describe('hook notify: a session outside a pane', () => {
       it('keeps no failure', async () => {
         const dataDir = data(), log = runLog()
         expect(await named({ dataDir, psRunLog: log, env: { VSCODE_PID: '9007' } })).toBeUndefined()
-        expect(await named({ dataDir, windowsAncestors: undefined, env: { HARNESS_PTY_BIN: failingHelper() } })).toBeUndefined()
+        expect(await named({ dataDir, windowsAncestors: undefined, env: { HARNESS_PTY_BIN: shim('ptyFails') } })).toBeUndefined()
         expect(existsSync(kept(dataDir))).toBe(false)
         expect(await named({ dataDir, psRunLog: log })).toBe(VSCODE)
         expect(runs(log)).toBe(2)
@@ -4232,17 +4291,16 @@ describe('hook notify: the caller a hook names', () => {
       { pid: process.pid, parentPid: 9001, executable: shell[0], startMarker: 'w:2', args: shell.join(' '), nativeArgv: shell },
       { pid: 9001, parentPid: 9002, executable: 'codex.exe', startMarker: 'w:1', args: 'codex.exe', nativeArgv: ['codex.exe'] },
     ]
-    writeExecutable(join(pty, '1.2.3', 'harness-pty.exe'), `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify({ rows })}'\n`)
-    expect(await onWindows({ cwd: project, env: { HOME: home, HARNESS_PTY_BIN: '', ADAPTER_RUNTIME_DIR: 'rt' } })).toEqual([
+    // A link to the shared shim: the file at this path is the one the hook runs, without a new one for macOS to check.
+    symlinkSync(shim('ptyWholeTable'), join(pty, '1.2.3', 'harness-pty.exe'))
+    expect(await onWindows({ cwd: project,
+      env: { HOME: home, HARNESS_PTY_BIN: '', ADAPTER_RUNTIME_DIR: 'rt', HOOK_TEST_PTY_DIR: ptyAnswers({ rows }) } })).toEqual([
       { url: '/api/hook/turn-stop', body: expect.objectContaining({ callerPid: 9001 }) },
     ])
   })
 
   it('on Windows a helper that fails names the hook\'s parent', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-caller-'))
-    tmpDirs.push(dir)
-    writeExecutable(join(dir, 'harness-pty'), '#!/bin/sh\nexit 1\n')
-    expect(await onWindows({ env: { HARNESS_PTY_BIN: join(dir, 'harness-pty') } })).toEqual([
+    expect(await onWindows({ env: { HARNESS_PTY_BIN: shim('ptyFails') } })).toEqual([
       { url: '/api/hook/turn-stop', body: expect.objectContaining({ callerPid: pidAt(0) }) },
     ])
   })
@@ -4268,16 +4326,13 @@ describe('hook notify: the caller a hook names', () => {
   })
 
   it('on Windows a helper that refuses --ancestors (exit 2) names the hook\'s parent', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-caller-'))
-    tmpDirs.push(dir)
     // Its whole table would take the climb past the shell: the hook reads its chain alone.
     const shell = ['powershell.exe', '-NoProfile', '-Command', '& x']
     const table = { rows: [
       { pid: process.pid, parentPid: 9001, executable: shell[0], startMarker: 'w:1', args: shell.join(' '), nativeArgv: shell },
       { pid: 9001, parentPid: 9002, executable: 'codex.exe', startMarker: 'w:2', args: 'codex.exe', nativeArgv: ['codex.exe'] },
     ] }
-    writeExecutable(join(dir, 'harness-pty'), `#!/bin/sh\n[ "$*" = "ps --json" ] || exit 2\nprintf '%s\\n' '${JSON.stringify(table)}'\n`)
-    expect(await onWindows({ env: { HARNESS_PTY_BIN: join(dir, 'harness-pty') } })).toEqual([
+    expect(await onWindows({ env: { HARNESS_PTY_BIN: shim('ptyRefusesAncestors'), HOOK_TEST_PTY_DIR: ptyAnswers(table) } })).toEqual([
       { url: '/api/hook/turn-stop', body: expect.objectContaining({ callerPid: pidAt(0) }) },
     ])
   })
