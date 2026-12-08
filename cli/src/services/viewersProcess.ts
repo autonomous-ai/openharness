@@ -237,5 +237,6 @@ export function runViewersService(options: ViewersServiceOptions): ServiceProces
       viewers.closed()
     },
   })
-  return { stop }
+  // Its folder watches' worker would hold the process's exit for minutes (services/process.ts `exitsByKill`).
+  return { stop, exitsByKill: true }
 }

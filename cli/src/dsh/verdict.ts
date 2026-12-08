@@ -12,6 +12,7 @@
 import chokidar, { type FSWatcher } from 'chokidar'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
+import { watchFoldersOffThread } from '../lib/folderWatches.js'
 import { errorKind } from '../lib/log.js'
 import { pathToWatch } from '../lib/pathToWatch.js'
 import { viewerTarget } from '../lib/viewerWire.js'
@@ -158,7 +159,8 @@ export class DshVerdictWatcher {
     const watchedAs = pathToWatch(dir)
     if (watchedAs === undefined) return
     const name = basename(file)
-    const watcher = chokidar.watch(watchedAs, { ignoreInitial: true, depth: 0, persistent: true })
+    // Its folder on a worker: closing one here held the viewers' whole process 12-91 s on a busy Mac (#4917).
+    const watcher = watchFoldersOffThread(chokidar.watch(watchedAs, { ignoreInitial: true, depth: 0, persistent: true }))
     const entry: Watched = { file, watcher, cancel: null, last: null }
     const schedule = (): void => {
       entry.cancel?.()
