@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "max_feed.h"
+#include "pod/pod_view.h"   // POD_TOAST_MS
 
 static int checks;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); abort(); } checks++; } while (0)
@@ -1253,8 +1254,6 @@ static void test_card_waiting_count(void)
 
 // ---- M3: the toast, the bell, the chime and a needing cell's card (decisions 6, 11 and 14) ----------------------
 
-#define TOAST_MS 5000u   // POD_TOAST_MS (pod/pod_view.h), which this build's include paths cannot reach
-
 static ht_need_t rung(ht_need_t r)
 {
     r.ring = true;
@@ -1310,7 +1309,7 @@ static void test_toast_while_talking(void)
     CHECK(feed(1, (ht_need_t[]){rung(C1)}, 1100));
     max_screen_t sc = screen();
     CHECK(sc.kind == MAX_SCREEN_TALK && sc.toast && !strcmp(sc.toast->id, "c1"));
-    const uint32_t end = s_feed.toast_ms + TOAST_MS;
+    const uint32_t end = s_feed.toast_ms + POD_TOAST_MS;
     CHECK(max_feed_edge(&s_feed, 1100) <= end - 1100);
     CHECK(max_feed_edge(&s_feed, end - 1) == 1);
     CHECK(!tick(end - 1) && !strcmp(toast_id(), "c1"));
