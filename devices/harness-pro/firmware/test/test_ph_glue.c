@@ -1665,6 +1665,19 @@ static void header_tap_opens_its_app(void) {
     t_(true, MID_X, 20, 2000);
     t_(true, MID_X + 40, 20, 2020);
     CHECK(t_(false, MID_X, 20, 2050).fx == POD_FX_NONE && top()->view == POD_V_AGENT);
+    // the tap belongs to the screen and agent of its DOWN: another agent, or Home, under the finger opens nothing
+    fresh();
+    to_agent(0, 0);
+    render(1000);
+    t_(true, MID_X, 20, 1000);
+    pod_nav_act(&U.nav, &U.model, POD_A_NEXT, 0, 1010);   // a pane swipe's effect, a notification or a host focus
+    CHECK(!strcmp(top()->agent, "a2") && t_(false, MID_X, 20, 1050).fx == POD_FX_NONE);
+    fresh();
+    to_agent(0, 0);
+    render(1000);
+    t_(true, MID_X, 20, 1000);
+    act(POD_A_BACK, 0);
+    CHECK(t_(false, MID_X, 20, 1050).fx == POD_FX_NONE);
     // a recap
     fresh();
     to_agent(0, 2);
