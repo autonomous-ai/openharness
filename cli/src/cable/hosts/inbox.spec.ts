@@ -295,4 +295,43 @@ describe('Inbox', () => {
     await settle()
     expect(next.value).toBeUndefined()
   })
+
+  // A press on a card of a session whose mod has not asked yet, as right after the devices started, waits for its poll
+  // (observed.ts routeSoon).
+  describe('polled', () => {
+    it('answers true as that session\'s poll is held, not another\'s, and leaves no timer of its own', async () => {
+      const t = setup()
+      const waited = track(t.inbox.polled('s1', 5_000))
+      void t.inbox.poll('p1', 's2')
+      t.advance(4_999)
+      await settle()
+      expect(waited.value).toBeUndefined()
+      void t.inbox.poll('p2', 's1')
+      await settle()
+      expect(waited.value).toBe(true)
+      // The two polls' holds alone.
+      expect(t.pending()).toBe(2)
+    })
+
+    it('answers true at once while the session is ready', async () => {
+      const t = setup()
+      polledOnce(t, 's1')
+      const waited = track(t.inbox.polled('s1', 5_000))
+      await settle()
+      expect(waited.value).toBe(true)
+      expect(t.pending()).toBe(0)
+    })
+
+    it('answers false once its time passed with no poll, and a later poll changes nothing', async () => {
+      const t = setup()
+      const waited = track(t.inbox.polled('s1', 5_000))
+      t.advance(5_000)
+      await settle()
+      expect(waited.value).toBe(false)
+      void t.inbox.poll('p1', 's1')
+      await settle()
+      expect(waited.value).toBe(false)
+      expect(t.pending()).toBe(1)
+    })
+  })
 })

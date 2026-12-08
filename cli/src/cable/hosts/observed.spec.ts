@@ -2359,6 +2359,8 @@ function fakeActions(over: Partial<Fakes> = {}, platform: NodeJS.Platform = 'dar
   const fakes = {
     modReady: vi.fn((sessionId: string) => ready.has(sessionId)),
     toMod: vi.fn(async (_sessionId: string, _text: string): Promise<Delivery> => 'taken'),
+    // No mod polls in the time given.
+    modPolled: vi.fn(async (_sessionId: string, _ms: number) => false),
     orcaSend: vi.fn(async (_handle: string, _text: string): Promise<TypeResult> => true),
     orcaSwitch: vi.fn(async (_handle: string): Promise<PaneSwitch> => 'ok'),
     // herdr takes every prompt.
@@ -3374,6 +3376,63 @@ describe('ObservedSource actions', () => {
       expect(src.takesClarify(agent)).toBe(false)
       expect(src.voiceRefusal(agent)).toBe(CLAUDE_PLUGIN_OFF)
       expect(src.capabilities(agent).voice).toBe(true)
+    })
+
+    // Its mod may still poll: the first poll after the devices started, or the session's own first. A press waits for it, up
+    // to 5 s, as words its mod does not take wait (docs/plans/2026-11-30-notice-reply-design.md, "Routes"): in the e2e a
+    // press 135 ms after the restart's list was told the enable sentence (#4829).
+    it('a card\'s press waits up to 5 s for the mod of a Claude Code no route reaches yet, while Harness\'s plugin may be on in its home', async () => {
+      for (const state of ['on', 'unknown'] as const) {
+        const { actions, plugin } = fakeActions()
+        plugin.set(SETTINGS, state)
+        const { src, ev } = setup({ actions, claudeRoots })
+        src.ingest(ev('session-start', { transcriptPath: IN_HOME }))
+        actions.modPolled.mockResolvedValueOnce(true)
+        await expect(src.routeSoon(src.list()[0]), state).resolves.toBe(true)
+        expect(actions.modPolled.mock.calls, state).toEqual([['s1', 5_000]])
+        expect(actions.claudePluginState.mock.calls, state).toEqual([[SETTINGS]])
+      }
+    })
+
+    it('an Orca chat\'s, whose app gives the sentence, waits the same', () => {
+      const { actions } = fakeActions()
+      const chats = createOrcaChatAdapter({ run: async () => ({ code: 0, stdout: '' }), onPath: () => null, exists: () => false,
+        platform: 'darwin', worktreeOf: () => undefined, log: () => {} })
+      const { src, ev } = setup({ actions: { ...actions, adapters: [...actions.adapters, chats] } })
+      src.ingest(ev('session-start', { hostHints: { ORCA_AGENT_SESSION_ID: '6f1d2c3b-4a5e-4f60-8172-93a4b5c6d7e8' } }))
+      const [agent] = src.list()
+      expect(src.voiceRefusal(agent)).toBe('Type in Orca for chats.')
+      expect(src.routeSoon(agent)).toBeInstanceOf(Promise)
+      expect(actions.modPolled.mock.calls).toEqual([['s1', 5_000]])
+    })
+
+    // The mod asks the same entry before it polls (deviceClaude/plugin.ts claudePluginOn): with it off none will, whether or
+    // not a hook of the session was heard, and the press is told at once how to turn it on.
+    it('no wait with Harness\'s plugin off in its home', () => {
+      const { actions, plugin } = fakeActions()
+      plugin.set(SETTINGS, 'off')
+      const { src, ev } = setup({ actions, claudeRoots })
+      src.ingest(ev('session-start', { transcriptPath: IN_HOME }))
+      expect(src.routeSoon(src.list()[0])).toBeUndefined()
+      expect(actions.modPolled).not.toHaveBeenCalled()
+    })
+
+    // Codex's queue is known at once (queueHome): no route of it comes later. An Orca chat's Claude Code runs the mod too, so
+    // its app's sentence ("Type in Orca for chats.") waits for it as the enable sentence does.
+    it('no wait, and no settings read, for an agent a route reaches, an ended one or a Codex one', () => {
+      const { actions, ready } = fakeActions()
+      const { src, ev } = setup({ actions })
+      const agent = (sessionId: string) => src.list().find((a) => a.sessionId === sessionId)!
+      src.ingest(ev('session-start', { sessionId: 'mod', callerPid: 101 }))
+      ready.add('mod')
+      src.ingest(ev('session-start', { sessionId: 'pane', callerPid: 102, ...withHandle }))
+      src.ingest(ev('session-start', { sessionId: 'ended', callerPid: 103 }))
+      src.ingest(ev('session-end', { sessionId: 'ended', callerPid: 103 }))
+      src.ingest(ev('session-start', { sessionId: 'cx', callerPid: 104, engine: 'codex' }))
+      for (const sessionId of ['mod', 'pane', 'ended', 'cx']) expect(src.routeSoon(agent(sessionId)), sessionId).toBeUndefined()
+      expect(src.routeSoon({ ...agent('mod'), id: 'nobody' })).toBeUndefined()
+      expect(actions.modPolled).not.toHaveBeenCalled()
+      expect(actions.claudePluginState).not.toHaveBeenCalled()
     })
 
     // A card's row asks it every second for as long as the card stands.

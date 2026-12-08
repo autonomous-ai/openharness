@@ -12309,6 +12309,67 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(acts()).toEqual({})
       })
 
+      // A Claude Code no route reaches has Voice on its card, which tells how to reach it (#4829). Right after the devices
+      // started its mod has not polled yet: in the e2e a press 135 ms after the restart's list was told to enable the plugin.
+      // The press waits for that poll up to 5 s, as words its mod does not take wait (docs/plans/2026-11-30-notice-reply-design.md,
+      // "Routes"), and only then says the sentence.
+      describe('before the mod of a Claude Code no route reaches yet polls', () => {
+        /** sess-1 in Ghostty, as in the e2e: no pane takes its words, only its mod. */
+        const inGhostty = () => hook('session-start', { hostHints: { TERM_PROGRAM: 'ghostty' } })
+        /** Settings of the home sess-1's transcript is in. */
+        const settings = () => join(dirname(env.CLAUDE_PROJECTS_DIR), 'settings.json')
+        const pluginOff = () => {
+          mkdirSync(dirname(settings()), { recursive: true })
+          onTestFinished(() => rmSync(settings(), { force: true }))
+          writeFileSync(settings(), '{"enabledPlugins":{"harness-device@openharness":false}}')
+        }
+        /** Whether [answer] has answered by now. */
+        const answered = (answer: Promise<unknown>) => {
+          const state = { done: false }
+          void answer.then(() => { state.done = true })
+          return state
+        }
+
+        it('waits for its poll, then the words go to it and the card closes', async () => {
+          const { port, listener } = withNeeds()
+          port.observed(inGhostty())
+          const id = ring(listener, ASK)
+          expect(acts()[id]).toBe('v')
+          const answer = speak(id)
+          await vi.advanceTimersByTimeAsync(4_000)
+          const poll = polls(port)
+          expect(await answer).toEqual({ ok: true })
+          expect(await poll).toEqual({ text: reply(id, ASK) })
+          expect(left(listener)).toEqual([])
+        })
+
+        it('with no poll in 5 s, says how to reach it then, and keeps the card', async () => {
+          const { port, listener } = withNeeds()
+          port.observed(inGhostty())
+          const id = ring(listener, ASK)
+          const answer = speak(id)
+          const state = answered(answer)
+          await vi.advanceTimersByTimeAsync(4_999)
+          expect(state.done).toBe(false)
+          await vi.advanceTimersByTimeAsync(1)
+          expect(await answer).toEqual({ ok: false, message: CLAUDE_PLUGIN_OFF })
+          expect(left(listener)).toEqual([ASK])
+        })
+
+        // The mod asks the same entry before it polls (deviceClaude/plugin.ts claudePluginOn): none will.
+        it('with Harness\'s plugin off in its home, says so at once', async () => {
+          pluginOff()
+          const { port, listener } = withNeeds()
+          port.observed(inGhostty())
+          const id = ring(listener, ASK)
+          const state = answered(speak(id))
+          await vi.advanceTimersByTimeAsync(0)
+          expect(state.done).toBe(true)
+          expect(await speak(id)).toEqual({ ok: false, message: CLAUDE_PLUGIN_OFF })
+          expect(left(listener)).toEqual([ASK])
+        })
+      })
+
       it('is a button on the dial, whose recording reaches the agent with the card quoted, the row gone before the dial is told', async () => {
         const { port, listener } = devices({ transcribe: async () => WORDS })
         port.swarms(null)
