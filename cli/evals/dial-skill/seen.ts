@@ -1,8 +1,8 @@
 // npx tsx evals/dial-skill/seen.ts <flow> <base> <candidate>: holdout5's regression read of a new text against its base,
-// case by case in crowd (lib/seen.ts). It runs nothing. Exit 0 on a pass, 1 on a fail or a read of no case, 2 on a usage
-// error or a missing variant.
+// case by case in crowd, and the ship gate's needless and line_ok lines (lib/seen.ts). It runs nothing. Exit 0 on a
+// pass, 1 on a fail (a worse case or a failed gate) or a read of no case, 2 on a usage error or a missing variant.
 import { realpathSync } from 'node:fs'
-import { seenRead, seenTable } from './lib/seen.js'
+import { seenRead, seenTable, type SeenRead } from './lib/seen.js'
 
 const USAGE = 'usage: npx tsx evals/dial-skill/seen.ts <flow> <base> <candidate>'
 
@@ -15,7 +15,7 @@ export function main(args: string[], out: Say, err: Say): number {
     return 2
   }
   const [flow, base, candidate] = args
-  let read: ReturnType<typeof seenRead>
+  let read: SeenRead
   try {
     read = seenRead(flow, base, candidate)
   } catch (error) {

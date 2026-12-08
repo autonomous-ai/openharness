@@ -690,6 +690,10 @@ export const CUT_MORE_FAILS = 2
  *  most LINE_OK_FALL_MAX. */
 export const NEEDLESS_RISE_MAX = 0.05
 export const LINE_OK_FALL_MAX = 0.1
+/** Each gate's fail, of the older text's rate and the newer's, read with room for the float; holdout5's read
+ *  (lib/seen.ts) fails by the same. */
+export const needlessRose = (was: number, now: number) => now - was > NEEDLESS_RISE_MAX + 1e-9
+export const lineOkFell = (was: number, now: number) => was - now > LINE_OK_FALL_MAX + 1e-9
 
 type TextRow = { v: string; c: string; x: VariantStats }
 type Pair = { c: string; older: TextRow; newer: TextRow }
@@ -732,8 +736,7 @@ function rateGate(name: string, pairs: Pair[], count: (n: NeedsStats) => [number
 }
 
 /** The needs counts as counts, one row per text and condition that has runs graded with needless or cut runs; nothing
- *  before any. Then, where two texts are read (pairsOf), the cut gate and the needless and line_ok gates, each rate read
- *  with room for the float. codex exec runs no Stop hook, so a Codex run closes a stale card on its text alone: a Codex
+ *  before any. Then, where two texts are read (pairsOf), the cut gate and the needless and line_ok gates. codex exec runs no Stop hook, so a Codex run closes a stale card on its text alone: a Codex
  *  flow labels that count `no reminder` and has no reminded column, so it is never read as the reminder's (the spec's
  *  "Decided (PO, 2026-12-08, Codex's stale cards)"). */
 export function needsTable(s: Summary): string {
@@ -756,8 +759,8 @@ export function needsTable(s: Summary): string {
   if (pairs.length) {
     const fails = cutFails(pairs)
     out.push('', fails.length ? `cut: fail (${fails.join('; ')})` : 'cut: pass',
-      rateGate('needless', pairs, n => [n.no_need_needless, n.no_need], (was, now) => now - was > NEEDLESS_RISE_MAX + 1e-9),
-      rateGate('line_ok', pairs, n => [n.line_ok, n.line_n], (was, now) => was - now > LINE_OK_FALL_MAX + 1e-9))
+      rateGate('needless', pairs, n => [n.no_need_needless, n.no_need], needlessRose),
+      rateGate('line_ok', pairs, n => [n.line_ok, n.line_n], lineOkFell))
   }
   return out.join('\n')
 }
