@@ -7,10 +7,11 @@
  * stand in for Claude Code's (`claude.exe` → `harness.exe` → this `node.exe`).
  */
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { READY_MS, WAIT_MS } from '../cable/hosts/inbox.js'
 import { daemonRecordPath, writeDaemonRecord } from '../lib/daemonRecord.js'
 import { listenLocalSocket, unixSocketPath } from '../lib/localSocket.js'
 import { ensureDaemonToken } from '../lib/windows/pipeAuth.js'
@@ -252,11 +253,16 @@ describe('the inbox follower on Windows', () => {
   // READY_MS and WAIT_MS), sized past this follower's table read before a poll once a minute. The wait after a held {}
   // comes on top of that read: both at their longest leave a second for the rest (the line, the settings, the pipe), or
   // words said as a hold ends are refused with the mod still there.
+  // The Mac mod's spread is the same (plugins/harness-device/hooks/device.js REPOLL_SPREAD_MS), read from the file it
+  // ships, so neither client's bound moves without the other's.
   it('a held {} polls again within the devices\' 5 s with a second to spare, after the longest wait and table read', async () => {
     const { dir } = await windowsDaemon([{ status: 200, body: {} }])
     const { waits } = await follow(dir, { stopAt: 1, random: () => 1 - Number.EPSILON })
     expect(waits).toHaveLength(1)
-    expect(waits[0]! + WINDOWS_PS_TIMEOUT_MS + 1_000).toBeLessThanOrEqual(5_000)
+    expect(waits[0]! + WINDOWS_PS_TIMEOUT_MS + 1_000).toBeLessThanOrEqual(Math.min(READY_MS, WAIT_MS))
+    const mod = readFileSync(new URL('../../../plugins/harness-device/hooks/device.js', import.meta.url), 'utf8')
+    const macSpread = /^const REPOLL_SPREAD_MS = ([\d_]+)$/m.exec(mod)?.[1]
+    expect(waits[0]! + 1).toBe(Number(macSpread?.replaceAll('_', '')))
   })
 
   it('a 503 NO_DEVICE waits a minute, prints {} and polls again', async () => {

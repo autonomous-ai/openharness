@@ -4,9 +4,9 @@ const HOLD_MS = 25_000
  *  together (at once after a text), and on Windows once a minute only after its follower read the process table, up to
  *  3 s more (deviceClaude/inbox.ts). This long after, it is not coming soon, and words for it would wait their 5 s for
  *  nothing. */
-const READY_MS = 5_000
+export const READY_MS = 5_000
 /** A transcript waits this long for the mod's next poll, then the dial says the agent is not listening yet. */
-const WAIT_MS = 5_000
+export const WAIT_MS = 5_000
 /** Sessions whose last poll closed recently; past this many the oldest goes. */
 const MAX_CLOSED = 256
 /** The gone ids kept for a poll still to come; past this many the oldest goes. */
