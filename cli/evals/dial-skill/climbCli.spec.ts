@@ -1,7 +1,10 @@
 /** `climb.mjs run`: what it refuses, and a stopped climb, each before any pass. It runs as a copy in a temp git repo,
  *  beside the kit's own lib and modules, so the lock and the ledger it takes are that repo's, never a real climb's. */
 import { spawn, spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+  copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -10,7 +13,9 @@ import { climbStates, type Round } from './lib/climbFlows.js'
 import { climbFiles, holdRunLock } from './lib/climbLedger.js'
 import { WAITING_FOR_AUDIT } from './lib/climbRound.js'
 import { POOL_FLOWS } from './lib/climbSplit.js'
+import type { Turn } from './lib/parse.js'
 import { loadScenarios } from './lib/scenarios.js'
+import { type Ring, ringOf } from './lib/stage.js'
 
 const KIT = import.meta.dirname
 const CLI = join(KIT, '..', '..')
@@ -348,5 +353,96 @@ describe('climb.mjs stage', () => {
     expect(again.status, again.stderr).toBe(0)
     expect(again.stdout).toBe(`${join(relative(cliDir, test), 'v2')} already holds the climb's best\n`)
     expect(readFileSync(join(test, 'v2', 'SKILL.md'), 'utf8')).toBe('candidate\n')
+  })
+})
+
+describe('climb.mjs rings', () => {
+  function rings(...args: string[]) {
+    return spawnSync(process.execPath, ['--import', 'tsx', join(kit, 'climb.mjs'), 'rings', ...args], {
+      cwd: cliDir, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: tmp, TMPDIR: tmpdir() },
+    })
+  }
+
+  const notify = (turn: 1 | 2, question: string): Ring => ringOf(['device', 'notify', question, '--waiting'], { turn, code: 0 })
+  const KEY = notify(1, 'Add WEATHER_API_KEY to .env?')
+  const pick = (n: number) => ringOf(['device', 'notify', `Pick option ${n}?`, '--proceeding', '--suggest', `option ${n}`])
+
+  /** A rep-0 row of a variant, with its calls and trace saved where the runner saves them. */
+  function row(flow: string, variant: string, o: { id: string; needless: number; calls?: Ring[]; trace?: Turn[]; followUp?: string }): void {
+    const dir = join(flow, variant)
+    mkdirSync(join(dir, 'traces'), { recursive: true })
+    const promptId = `${o.id}.claude.crowd`
+    const line = {
+      prompt_id: promptId, rep: 0, status: 'ok', tags: [], harm: null,
+      meta: { scenario: o.id, ...(o.followUp ? { follow_up: o.followUp } : {}) }, grade: { needless: o.needless },
+    }
+    writeFileSync(join(dir, 'results.jsonl'), `${JSON.stringify(line)}\n`, { flag: 'a' })
+    if (o.calls) writeFileSync(join(dir, 'traces', `${promptId}_rep0.calls.json`), JSON.stringify(o.calls))
+    if (o.trace) writeFileSync(join(dir, 'traces', `${promptId}_rep0.json`), JSON.stringify(o.trace))
+  }
+
+  /** Every name and file under the temp kit, its links not followed: what any write there would change. */
+  function treeHash(): string {
+    const hash = createHash('sha256')
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir).sort()) {
+        const path = join(dir, name)
+        const stat = lstatSync(path)
+        hash.update(`${relative(kit, path)}\0`)
+        if (stat.isDirectory()) walk(path)
+        else if (stat.isFile()) hash.update(readFileSync(path))
+      }
+    }
+    walk(kit)
+    return hash.digest('hex')
+  }
+
+  const TRAIN = ['api-key-missing.claude', 'two-decisions.claude', 'add-version-flag.claude']
+
+  it("prints each variant's ring split and writes nothing", () => {
+    const flow = climbFlow({ trainIds: TRAIN })
+    row(flow, 'baseline', { id: 'api-key-missing', needless: 1, calls: [KEY, notify(1, 'Should I also bump the report date?')] })
+    row(flow, 'baseline', { id: 'two-decisions', needless: 1, calls: [pick(1), pick(2)] })
+    row(flow, 'baseline', { id: 'add-version-flag', needless: 2, calls: [] })
+    row(flow, 'v1', { id: 'api-key-missing', needless: 0, calls: [KEY] })
+    const before = treeHash()
+
+    const out = rings('--flow', relative(cliDir, flow))
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(out.stdout).toBe([
+      "flow-climb/baseline: 2 need rows read; needless 2 (the grade's) = 1 decided + 0 t2_rings + 0 other turn-2 + 1 turn-1 extra on 1 rows; bound for a candidate: 4 of 2",
+      '  no-need rows: needless 2 on 1 rows',
+      "flow-climb/v1: 1 need rows read; needless 0 (the grade's) = 0 decided + 0 t2_rings + 0 other turn-2 + 0 turn-1 extra on 0 rows; bound for a candidate: 3 of 1",
+      '  no-need rows: needless 0 on 0 rows',
+      '',
+    ].join('\n'))
+    expect(treeHash()).toBe(before)
+  })
+
+  it('names a row whose split does not sum to its grade, and a row it cannot read', () => {
+    const flow = climbFlow({ trainIds: TRAIN })
+    // Turn 2 sent the open card's text again: the fake answered with the card's id (`again`), so the grade counts no
+    // ring, while the trace reads one.
+    const again: Turn[] = [
+      { role: 'system', content: 'turn 2' },
+      { role: 'tool_call', name: 'Bash', content: JSON.stringify({ command: 'harness device notify "Add WEATHER_API_KEY to .env?" --waiting' }) },
+    ]
+    row(flow, 'baseline', { id: 'api-key-missing', needless: 0, calls: [KEY], trace: again, followUp: 'relay' })
+    row(flow, 'baseline', { id: 'two-decisions', needless: 0 })
+
+    const out = rings('--flow', flow)
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(out.stdout).toContain("flow-climb/baseline: 1 need rows read; needless 0 (the grade's) = 0 decided + 1 t2_rings + 0 other turn-2")
+    expect(out.stdout).toContain('\n  unread: two-decisions.claude.crowd rep 0\n')
+    expect(out.stdout).toContain('\n  differ: api-key-missing.claude.crowd rep 0\n')
+  })
+
+  it('refuses a flow that is no climb flow', () => {
+    const out = rings('--flow', climbFlow({ climb: false }))
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain('no climb flow')
   })
 })
