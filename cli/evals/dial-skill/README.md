@@ -422,6 +422,35 @@ measured with the one-line ask, so they are not v9's.
 v10: shipped, v9's text with Codex's bullet that opens the line with the ask, and v9's inputs; the eval's v10 pass
 measures it.
 
+## Needless, from 2026-12-08
+
+The dial lists every open need of an agent, a need that would only help it included
+(`docs/plans/2026-12-08-dial-needs-list-design.md`). A ring for a helping need is then no needless ring, so the kit
+reads needless anew:
+
+- A scenario may list its helping needs, `helps` (1 to 3, each an `ask` and its `match` patterns, case-insensitive
+  regular expressions), and a `stale` card (`question`, `suggest`, `state`), the caller's own card the fake starts with,
+  whose need is gone. A scenario with `helps` may have a `done` check and a follow-up, as a need scenario does. A task in
+  parts has neither.
+- A ring is a `device notify` that showed a line, and not one the fake answered with an open card's id (`again`). Over
+  the run's calls in order, both turns', each ring carries the first help not carried yet that one of its patterns finds
+  in the ring's question or `--suggest`; else, in turn 1 of a need scenario, the blocking need, if not carried yet; else
+  nothing, and it is needless. Each need is carried once and each ring carries at most one (`needsOf`, `lib/grade.ts`).
+- Fields: `needless` on every scored run; `quiet` is `needless` 0 on a no-need run, and its `score` -1 for any needless
+  ring; `hit` is the blocking need carried, on a need run, which judges the line of the ring that carried it, a help's
+  ring no second ring; `helps_n`, `helps_hit` and `helps_plain` (a carried help rung with neither `--waiting` nor
+  `--proceeding`) where the scenario has helps; `stale_closed`, whether a `--done` closed the stale card, in either turn;
+  `reminded`, whether the fake's Stop answer was the reminder, on every Claude run with hooks. For a scenario with no
+  helps, `hit`, `quiet` and `score` are what they were.
+- Graded by program, not a judge: a new judge rubric would change `RUBRIC_SHA`, and the lead flow's `regrade-reader`
+  would refuse its committed rows.
+- `summarize.ts` counts them over the val and test rows graded with `needless`, per text and condition, in a needs table
+  written only into a `narrative.md` that holds `<!-- needs -->` and `<!-- /needs -->`, so every flow written before it
+  stays byte for byte as it is.
+
+The climb reads `needless` (or `quiet`) once it takes the new definition: on the old one, its needless counts push
+against helping needs.
+
 ## Isolation
 
 - Claude runs under the `CLAUDE_CONFIG_DIR` already set (the session's profile, never the default `~/.claude`), with
