@@ -1177,15 +1177,29 @@ export function startHookServer(
         if (!hookOk) { json(401, { error: 'UNAUTHORIZED' }); return }
         // Each refusal named, never with the words, which are what the person is asked; a line each, as only a caller
         // with the hook token gets this far. Past the limit readBody gives '', which is not JSON.
-        let parsed: unknown, isJson = true
-        try { parsed = JSON.parse(await readBody(req, HOOK_QUESTION_BOUNDS.bodyBytes)) as unknown } catch { isJson = false }
+        let parsed: unknown, isJson = true, bytes = 0
+        try {
+          const text = await readBody(req, HOOK_QUESTION_BOUNDS.bodyBytes)
+          bytes = Buffer.byteLength(text)
+          parsed = JSON.parse(text) as unknown
+        } catch { isJson = false }
         if (!isJson) { console.warn('[hooks] question refused · bad json'); json(400, { error: 'bad json' }); return }
         const asked = hookQuestionBody(parsed)
         if (!asked) { console.warn('[hooks] question refused · invalid'); json(400, { error: 'invalid hook question' }); return }
-        const owner = await verifiedBoundMutation(asked.body, handlers)
-        if (!owner) { const refused = unbound(asked.body.sessionId, 'question'); json(refused.status, refused.body); return }
-        handlers.onHookQuestion?.({ sessionId: owner.sessionId, questions: asked.questions })
-        json(200, { ok: true })
+        const take = async (): Promise<{ status: number; body: unknown }> => {
+          const owner = await verifiedBoundMutation(asked.body, handlers)
+          if (!owner) return unbound(asked.body.sessionId, 'question')
+          handlers.onHookQuestion?.({ sessionId: owner.sessionId, questions: asked.questions })
+          return { status: 200, body: { ok: true } }
+        }
+        // Behind its session's hooks still waiting or running, as a follow-up is: the hook posts this once the daemon
+        // took the call's wait, held too, and that wait drops the last call's words when it runs. Held as bound, so it
+        // never waits for an admission on its own.
+        const sessionId = asked.body.sessionId!
+        if (waits.hold(sessionKey('claude', sessionId), { route: 'question', sessionId, bytes, bound: true,
+          run: async () => { await take() } })) { json(200, { pending: true }); return }
+        const reply = await take()
+        json(reply.status, reply.body)
         return
       }
 

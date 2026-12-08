@@ -32,7 +32,7 @@ export interface AdmissionTicket {
 /** [bound]: its session was bound when it arrived. It waits only for its session's hooks still waiting or running, which
  *  it would overtake, never for an admission: a bound session's prompt can be re-admitted for reasons that have nothing
  *  to do with binding. */
-export interface WaitingHook { route: WaitingRoute; sessionId: string; bytes: number; bound: boolean; run: () => Promise<void> }
+export interface WaitingHook { route: WaitingRoute | 'question'; sessionId: string; bytes: number; bound: boolean; run: () => Promise<void> }
 type UnheldReason = 'session_full' | 'core_full' | 'timed_out'
 
 export function createSessionHookWait(bounds: Partial<SessionHookWaitBounds> = {}) {

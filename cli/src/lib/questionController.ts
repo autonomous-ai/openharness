@@ -755,8 +755,9 @@ export class QuestionWatcher {
   /**
    * The questions a Claude Code AskUserQuestion hook sent (hookServer.ts `/api/hook/question`), masked and bounded
    * there. They replace the session's earlier ones, so a newer dialog never takes the words of one answered at once in
-   * the terminal; a newer call's wait notes none first, for its own may never come. Kept for a session not watched yet too: the hook can come before its turn is seen to start. Never
-   * announced on their own: only a cut dialog on screen whose rows match one is (tick).
+   * the terminal; a newer call's wait notes none first, for its own may never come. Kept for a session not watched yet
+   * too: the hook can come before its turn is seen to start. Never announced on their own: only a cut dialog on screen
+   * whose rows match one is (tick).
    */
   noteHookQuestions(sessionId: string, questions: readonly HookQuestion[]): void {
     // Deleted first, so the map's order is the age of each session's latest note.

@@ -35,7 +35,9 @@ after the branch is rebased onto a main that has #4872.
   block; `cli/src/hookNotify.question.spec.ts` runs that block against `lib/secretMask.ts` and `lib/paneQuestionMask.ts`
   (the pattern of `REGISTRY_ENGINES`, `ENGINE_NAMES` and `homePath`, hookNotify.spec.ts:1690-1711, 2574-2585).
 - **Route name** `/api/hook/question`, not in `FOLLOW_UP_ROUTES`: it is never held behind a session's admission; a
-  question for a session not bound yet is refused 403 and nothing is announced (today's behavior).
+  question for a session not bound yet is refused 403 and nothing is announced (today's behavior). It is held behind
+  its session's hooks still waiting or running, its own wait among them, so the wait's drop never runs after it (fix
+  review).
 - **Where the list lives:** in `QuestionWatcher`, beside the other per-session maps it already clears in `stop()` (turn
   end, an agent gone, a cancel). Session end clears it from `core/main.ts`. At most 64 sessions, oldest dropped.
 - **Request id:** `questionRequestId(sessionId, joined)` of the joined view (the hook's words, the screen's arity), the
