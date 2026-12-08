@@ -3,7 +3,8 @@
  * daemons: two machines of one account linked over the fake relay (harness/fleet.ts), Agent Messages on, one tab whose
  * leader the tab setting names. The leader on A presses keys in a builder's pane on B, through B's own Agent Messages,
  * which checks the leader from its own directory, then B's key door (`agent_keys`). The fake engines draw the dialogs the
- * CLIs draw and take digits, Esc and Ctrl-C as they do (harness/fakeEngine.mjs). Refused commands press nothing.
+ * CLIs draw and take digits, Esc and Ctrl-C as they do (harness/fakeEngine.mjs). Refused commands press nothing: none
+ * reaches the builder's key door, and its composer stays empty.
  */
 import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
@@ -136,15 +137,26 @@ describe('harness keys across two of the person\'s computers, end to end', () =>
   })
 
   it('refusals press nothing', async () => {
-    const screen = () => fleet.b.daemon.capture(builder.tmuxPane)
-    const refused = async (from: Record<string, any>, args: string[], line: string | RegExp) => {
-      const before = await screen()
+    // The row a digit or a word would change: the builder's composer, empty while it waits. The rest of the screen is
+    // the builder's to redraw.
+    const composer = async () => (await fleet.b.daemon.capture(builder.tmuxPane)).split('\n').find((line) => line.includes('❯')) ?? ''
+    // Its dim example, after a no-break space as Claude Code draws it.
+    const empty = /❯\sTry "/
+    await until('the builder\'s composer to be empty', async () => empty.test(await composer()) || null, 15_000, 250)
+    const commands = async () => (await history(onB)).filter((m) => m.keys)
+    /** [judged]: the code the builder's computer refused it with, before its key door; none, refused on the leader's. */
+    const refused = async (from: Record<string, any>, args: string[], line: string | RegExp, judged?: string) => {
+      const known = new Set((await commands()).map((m) => m.id))
       const answer = await keys(from, 'builder', ...args)
       expect(answer.code, JSON.stringify(answer)).toBe(1)
       expect(answer.err.trim()).toMatch(line)
-      expect(await screen()).toBe(before)
+      // Recorded on the builder's computer before it answered: what it judged, and nothing more.
+      const arrived = (await commands()).filter((m) => !known.has(m.id))
+      expect(arrived).toEqual(judged ? [expect.objectContaining({ keys: args,
+        statuses: [expect.objectContaining({ agentId: builder.id, state: 'failed', code: judged })] })] : [])
+      expect(await composer()).toMatch(empty)
     }
-    await refused(other, ['1'], /^not the tab's leader$/)
+    await refused(other, ['1'], /^not the tab's leader$/, 'NOT_LEADER')
     await refused(lead, ['1', '2'], /^one digit per command$/)
     await refused(lead, ['Space'], /^Space is not a key harness keys sends: Enter, Esc, Up, Down, Left, Right, Tab, 0-9, C-c$/)
     // 60 keys a minute: three commands of 16 go in, the fourth is refused.
