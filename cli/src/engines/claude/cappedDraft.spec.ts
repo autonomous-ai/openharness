@@ -107,7 +107,10 @@ describe('a Claude Code 2.1.339 prompt box capped over a tall draft', () => {
     for (const capture of capped) {
       expect(composerState(lastDraftRow(capture, ' Do you want to proceed?'))).toBe('absent')
       expect(composerState(lastDraftRow(capture, 'Do you want to proceed?'))).toBe('absent')
-      expect(composerState(withFooter(capture, `${RULE}\n Do you want to proceed?\n ❯ 1. Yes\n   2. No`))).toBe('absent')
+      const ruled = withFooter(capture, `${RULE}\n Do you want to proceed?\n ❯ 1. Yes\n   2. No`)
+      expect(composerState(ruled)).toBe('absent')
+      // Read from the capped top rule down, the dialog under the box still holds the Enter.
+      expect(screen.inspect(ruled).messageHold).not.toBeNull()
     }
   })
 })
