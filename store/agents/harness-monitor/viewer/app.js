@@ -1,4 +1,4 @@
-import { ACTIVITY, SPINNER, COLUMNS, PRESETS, isLive, visibleRows, number, memory, bytes, age, formatValue, sumReading, storageTotal } from './table.js'
+import { ACTIVITY, SPINNER, COLUMNS, PRESETS, isLive, visibleRows, number, memory, bytes, age, formatValue, sumReading, storageTotal, deletedMessage } from './table.js'
 import { hostHidden, liveConnection, observedAt } from './live.js'
 const el = id => document.getElementById(id)
 const dom = {
@@ -414,10 +414,7 @@ dom.stopConfirm.onclick = async () => {
       const stopped = state.rows.find(r => r.id === review.id)
       if (stopped) Object.assign(stopped, { state: 'stopped', activity: 'stopped', live: false, canStop: false, ...(result.worktreeDeleted ? { workspaceBytes: null } : {}) })
     }
-    message(!deleting ? 'Stopped ' + review.name + '. History and files kept.'
-      : result.sessionDeleted && result.worktreeDeleted ? 'Session and worktree data deleted. Main project and branch kept.'
-      : result.worktreeDeleted ? 'Worktree data deleted. Conversation, main project and branch kept.'
-      : 'Session data deleted. Project and worktree files kept.')
+    message(!deleting ? 'Stopped ' + review.name + '. History and files kept.' : deletedMessage(result))
     state.review = null; dom.stopDialog.close()
     if (dom.inspector.open && state.inspecting === review.id) dom.inspector.close()
     dom.grid.focus({ preventScroll: true })
