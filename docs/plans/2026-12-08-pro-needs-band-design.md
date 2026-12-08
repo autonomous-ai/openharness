@@ -34,6 +34,9 @@ Done when:
 4. **Order:** the code starts after #4847 (recap 2x) and #4844 (Builder 5: a tap on the agent's header opens its app)
    are on `main`; the branch rebases onto them first. #4844's header hit follows the name when the band moves it.
 5. **Copy:** only `Needs you · N`, from the mockup. Any other new text goes to the PM first.
+6. **Header with the band (PM, during phase 3):** while the band shows, #4844's header covers y 0..91 (its 72 px
+   height plus the 20 px the name moves), and inside the band's rectangle the band wins. A tap at y 0..19 beside the
+   band still opens the agent's app, as it does without the band.
 
 ## Design
 
