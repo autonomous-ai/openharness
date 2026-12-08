@@ -42,7 +42,9 @@ after the branch is rebased onto a main that has #4872.
   end, an agent gone, a cancel). Session end clears it from `core/main.ts`. At most 64 sessions, oldest dropped.
 - **Request id:** `questionRequestId(sessionId, joined)` of the joined view (the hook's words, the screen's arity), the
   same function on every poll and when an answer is keyed; the joined view carries no `dialog`, so a repaint of the
-  visible rows never moves it.
+  visible rows never moves it. A whole Claude Code dialog joins too when its question line ends the hook's question and
+  every option is on screen: whole, the reader has only a wrapped question's last line, so a pane growing or shrinking
+  past the dialog made it a new question under a new id, and an answer to the first was refused (fix review).
 
 ## Readings of the spec to confirm (open questions; the plan is written with these answers)
 

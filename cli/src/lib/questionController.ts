@@ -86,14 +86,27 @@ function startOf(shown: string, label: string): boolean {
 }
 
 /**
+ * Whether [shown], a whole dialog's question line, ends [question]: the reader takes the line right over row 1, the last
+ * of a question that wraps, and marks a run the pane broke with `…` (lib/paneQuestionMask.ts `maskBroken`).
+ */
+function endOf(shown: string, question: string): boolean {
+  const line = fold(shown).replace(/^…/, '').replace(/…$/, '').trim()
+  return line !== '' && (shown.endsWith('…') ? fold(question).includes(line) : fold(question).endsWith(line))
+}
+
+/**
  * A cut Claude Code dialog (a `partial` view) made whole from the hook question whose options its rows show, by number:
  * the hook's question and every option, so the dial and the apps show it and answer it with key n as a whole dialog,
  * also for an option scrolled off. A dialog taller than its pane loses its title off the top, and Claude Code's
  * fullscreen renderer keeps no history to read it from (#4874). Null, and nothing announced, unless every row on screen
  * fits exactly one question's words.
+ *
+ * A whole dialog is joined too when its question line ends the hook's question and every option is on screen: whole,
+ * the reader has only a wrapped question's last line, and a pane that grows or shrinks past the dialog would otherwise
+ * make it another question, announced again under a new id, with an answer to the first refused.
  */
 export function joinHookQuestion(view: QuestionView, hooks: readonly HookQuestion[]): QuestionView | null {
-  if (!view.partial || view.permission) return null
+  if (view.permission) return null
   const numbers = view.rows.map((row) => row.number)
   if (new Set(numbers).size !== numbers.length) return null
   const options = view.rows.filter((row) => !TYPE_ROW.test(row.label) && !CHAT_ROW.test(row.label))
@@ -113,6 +126,7 @@ function joinOne(view: QuestionView, options: QuestionRow[], typeRow: QuestionRo
   const k = hook.options.length
   // Claude Code numbers its own rows right after the options: a row at another number is not this question's dialog.
   if (typeRow.number !== String(k + 1)) return null
+  if (!view.partial && (options.length !== k || !endOf(view.question, hook.question))) return null
   for (const row of view.rows) {
     if (TYPE_ROW.test(row.label)) { if (row.number !== String(k + 1)) return null; continue }
     if (CHAT_ROW.test(row.label)) { if (row.number !== String(k + 2)) return null; continue }
@@ -401,9 +415,9 @@ export class AskQuestionController {
       try { view = await this.deps.readQuestion(current, capture ?? '') }
       catch { return failed('The question could not be read.') }
       if (generation !== questionCaptureGeneration(this.deps.getSession(terminalTarget))) return STALE_CHANGED
-      // A cut Claude Code dialog is answered as the whole one the watcher announced from its hook question: the same
-      // join, so the same id, and key n for option n, also for one scrolled off. Unjoined, it stays cut (below).
-      if (engine === 'claude' && view?.kind === 'question' && view.partial) {
+      // A Claude Code dialog is answered as the one the watcher announced from its hook question: the same join, so the
+      // same id, and key n for option n, also for one scrolled off. Unjoined, a cut one stays cut (below).
+      if (engine === 'claude' && view?.kind === 'question') {
         view = joinHookQuestion(view, this.deps.hookQuestions?.(current.sessionId) ?? []) ?? view
       }
       if (!view) {
@@ -920,8 +934,10 @@ export class QuestionWatcher {
       return
     }
     // A Claude Code dialog taller than its pane has lost its question off the top (#4874): its AskUserQuestion hook's
-    // question, when the rows in view match it, is that dialog whole, and it goes on as a whole one.
-    const joined = view?.kind === 'question' && view.partial && (session?.engine ?? 'claude') === 'claude' ? this.joinCut(sessionId, view) : null
+    // question, when the rows in view match it, is that dialog whole, and it goes on as a whole one. A whole dialog
+    // that is the hook's question takes its words too, so the pane growing or shrinking leaves it the same question.
+    const onScreen = view
+    const joined = view?.kind === 'question' && (session?.engine ?? 'claude') === 'claude' ? this.joinCut(sessionId, view) : null
     if (joined) view = joined
     else if (view?.kind === 'question' && view.partial) {
       // Scrolled so its top is out of the pane: still open, so the client showing it keeps showing it —
@@ -938,8 +954,9 @@ export class QuestionWatcher {
     this.misses.delete(sessionId)   // a dialog on screen ends any run of misses
     const fingerprint = fingerprintOf(view)
     // Already on the pane before this turn started → it belongs to whatever came
-    // before, and has been answered. Say nothing until it changes or leaves.
-    if (this.preTurn.get(sessionId) === fingerprint) return
+    // before, and has been answered. Say nothing until it changes or leaves. Read
+    // as the screen has it, as the turn's start read it.
+    if (onScreen?.kind === 'question' && this.preTurn.get(sessionId) === fingerprintOf(onScreen)) return
     this.preTurn.delete(sessionId)
     // This turn's dialog is on screen: its close is told as a question's (onQuestionGone), not as clear.
     this.told.delete(sessionId)
@@ -960,7 +977,7 @@ export class QuestionWatcher {
     // and AskQuestionController recomputes it off the live pane before typing: a different id there
     // (and none the watcher holds for it) means a different dialog, and the answer is refused
     // (STALE_QUESTION) instead of keyed into it.
-    if (joined) console.log(`[question] ${sid(sessionId)} cut dialog announced from its hook question`)
+    if (joined && onScreen?.kind === 'question' && onScreen.partial) console.log(`[question] ${sid(sessionId)} cut dialog announced from its hook question`)
     this.announce(sessionId, questionRequestId(sessionId, view), view)
   }
 
@@ -971,7 +988,7 @@ export class QuestionWatcher {
   private joinCut(sessionId: string, view: QuestionView): QuestionView | null {
     const hooks = this.hooks.get(sessionId)
     const joined = joinHookQuestion(view, hooks ?? [])
-    if (joined) return joined
+    if (joined || !view.partial) return joined
     const why = hooks?.length ? 'no hook question matches' : 'no hook question'
     const said = `${why}|${fingerprintOf(view)}`
     if (this.unjoined.get(sessionId) !== said) {

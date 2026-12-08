@@ -439,8 +439,8 @@ describe('joinHookQuestion', () => {
     expect(joinHookQuestion(all, HOOK)).toMatchObject({ multi: true, rows: [{ checked: true }, { checked: false }, { checked: true }, { checked: false }] })
   })
 
-  it('joins nothing for a whole view, a permission prompt, or no hook question', () => {
-    expect(joinHookQuestion({ ...WHOLE, partial: undefined }, HOOK)).toBeNull()
+  it('joins nothing for a whole view of other words, a permission prompt, or no hook question', () => {
+    expect(joinHookQuestion({ ...WHOLE, question: 'Which zone should the deploy use?' }, HOOK)).toBeNull()
     expect(joinHookQuestion({ ...CUT, permission: true }, HOOK)).toBeNull()
     expect(joinHookQuestion(CUT, [])).toBeNull()
   })
