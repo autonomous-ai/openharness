@@ -1120,6 +1120,17 @@ int main(void) {
             ph_view_agent(&F, &RN, &R, r0);
             CHECK(text_run("nopet") && text_run("z z z") && text_run(">_"));
             CHECK(S.background == ht_rgb(BLACK) && floor_runs() == 0);
+            {   // the ">_" box is filled with the black ground (the stroke run keeps its fill in text)
+                int boxes = 0;
+                for (int i = 0; i < S.count; i++) {
+                    if (S.runs[i].pro_kind != K_RECT_STROKE) continue;
+                    uint16_t fill;
+                    memcpy(&fill, S.runs[i].text, sizeof fill);
+                    CHECK(fill == ht_rgb(BLACK));
+                    boxes++;
+                }
+                CHECK(boxes == 1);
+            }
             CHECK(ph_runs(&F) <= HT_RUNS);
 
             // the idle agent of a room rests: the REST scene
