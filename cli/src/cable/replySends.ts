@@ -15,6 +15,9 @@ export interface ReplySendsDeps {
   listed(agentId: string): { session?: string; live: boolean; name: string } | undefined
   /** Whether a Clarify's turn can be told for that agent now. */
   takesClarify(agentId: string): boolean
+  /** The sentence the agent's source answers its voice with (`voiceRefusal`), or none. Claude Code with no route has Reply
+   *  on its card so that the press says what to do, as its voice would (#4829). */
+  refusal(agentId: string): string | undefined
   /** The agent's own route, never the window's selection. */
   send(agentId: string, text: string, what: SendKind): SendOutcome | Promise<SendOutcome>
   clock(): number                  // wall-clock ms
@@ -80,6 +83,9 @@ export class ReplySends {
   private async route(pin: ReplyPin, text: string, what: SendKind): Promise<SendOutcome> {
     const agent = this.deps.listed(pin.agentId)
     if (!agent?.live || agent.session !== pin.session) return refused('Not sent. Its session changed.')
+    // A route that would not take the words is told before Clarify's turn, whose refusal would hide what to do.
+    const sentence = this.deps.refusal(pin.agentId)
+    if (sentence) return refused(sentence)
     if (what === 'clarify' && !this.deps.takesClarify(pin.agentId)) return refused(NOT_SENT)
     return this.deps.send(pin.agentId, text, what)
   }
