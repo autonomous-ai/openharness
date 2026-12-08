@@ -318,6 +318,49 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
+  testWidgets(
+    'a tab shown again after the window got shorter keeps its focused pane above the footer',
+    (tester) async {
+      final app = createApp();
+      app.machineStates['m']!.nodeOnline = true;
+      for (var i = 0; i < 4; i++) {
+        app.adoptSessionForTest(terminal('a$i', []));
+      }
+      app.setPreset(4, PanePreset.quad);
+      final focused = app.panes.last;
+      app.focusPane(focused.id);
+      final quad = app.activeSwarmId;
+      app.newSwarm();
+      app.adoptSessionForTest(terminal('a4', []));
+      final other = app.activeSwarmId;
+      app.selectSwarm(quad);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1400, 832);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(home: PaneGrid(notifier: app, swarmMode: true)),
+      );
+      await tester.pump();
+      app.selectSwarm(other);
+      await tester.pump();
+
+      tester.view.physicalSize = const Size(1400, 470);
+      await tester.pump();
+      app.selectSwarm(quad);
+      await tester.pump();
+
+      expect(verticalScroll(tester).position.maxScrollExtent, greaterThan(0));
+      expect(
+        tester.getRect(find.byKey(ValueKey('pane-frame:${focused.id}'))).bottom,
+        lessThanOrEqualTo(tester.getRect(find.byType(PaneGrid)).bottom),
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
   for (final zoomed in [false, true]) {
     testWidgets(
       '${zoomed ? 'a zoomed pane' : 'one pane'} fills a shorter window with no scrollbar',
