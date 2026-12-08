@@ -4413,8 +4413,8 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       })
 
       /** The scan's agent at herdr's one row with no session, the scan's look at the processes answered [scanMs] on and
-       *  herdr's shell of that pane [shellMs] on, the dial attached: the attach's end, and what the list holds then. */
-      const lateScan = (scanMs: number, shellMs: number) => {
+       *  herdr's shell of that pane [shellMs] on: the devices, no dial attached yet. */
+      const heldScan = (scanMs: number, shellMs: number) => {
         const after = (ms: number) => new Promise<void>((done) => { setTimeout(done, ms) })
         readers.ownersHeld = after(scanMs)
         const shell = after(shellMs)
@@ -4426,6 +4426,11 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
           return herdr.client.request(method, params)
         } }
         const { port } = startHere({ herdr: client, orca: onMac(herdrRun), claudeAppStore: emptyClaudeStore })
+        return { herdr, port }
+      }
+      /** The same, the dial attached: the attach's end, and what the list holds then. */
+      const lateScan = (scanMs: number, shellMs: number) => {
+        const { herdr, port } = heldScan(scanMs, shellMs)
         const from = Date.now()
         const attached = Promise.resolve(seen.host.watching!(true))
           .then(async () => ({ ms: Date.now() - from, agents: (await listed()).map(({ id }) => id) }))
@@ -4460,6 +4465,48 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
         expect(meanwhile).not.toContain(ID)
         await vi.advanceTimersByTimeAsync(300)
         expect(await attached).toEqual({ ms: 800, agents: [ID] })
+      })
+
+      // The bound itself, through the dial's own cable session on these devices: the attach's scan slower than the 500 ms
+      // its greeting waits, the first list goes at the bound all the same, with herdr's row, and the late reads are said.
+      it('a scan slower than the greeting waits: the dial\'s first list goes at 500 ms with herdr\'s row, and the late reads are said', async () => {
+        vi.useFakeTimers()
+        const { herdr, port } = heldScan(800, 800)
+        port.swarms(null)
+        let say = (_message: Record<string, unknown>): void => {}
+        const heard: Array<Record<string, unknown>> = []
+        const dialLog = new DialLog(join(dataDir, 'dial'))
+        const session = new CableSession(host(), dialLog, async (onData) => {
+          const decoder = new CableDecoder()
+          say = (message) => onData(Buffer.from(encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify(message), 'utf8'))))
+          return {
+            path: '/dev/dial',
+            isOpen: true,
+            write: async (bytes) => decoder.feed(Buffer.from(bytes), ({ type, payload }) => {
+              if (type === CableType.Json) heard.push(JSON.parse(Buffer.from(payload).toString('utf8')) as Record<string, unknown>)
+            }),
+            close: async () => {},
+          }
+        })
+        const late = () => logs.filter((line) => line.includes('attach reads'))
+        try {
+          session.start()
+          await vi.advanceTimersByTimeAsync(0)
+          say({ t: 'hello', product: 'harness', mac: 'aa:bb', proto: 3 })
+          await herdr.live()
+          await vi.advanceTimersByTimeAsync(499)
+          expect(heard.map(({ t }) => t)).not.toContain('agents.begin')
+          expect(late()).toEqual([])
+          await vi.advanceTimersByTimeAsync(1)
+          expect(heard.map(({ t }) => t)).toContain('agents.end')
+          const first = heard.filter(({ t }) => t === 'agent').map(({ id }) => id)
+          expect(first).toHaveLength(1)
+          expect(first).not.toContain(ID)
+          expect(late()).toEqual(['[cable] cable: attach reads · late · pushed without them'])
+        } finally {
+          await session.stop()
+          await dialLog.flush()
+        }
       })
 
       // Failures are seen: by kind alone, and nothing changes, so the two rows stay as they were.
