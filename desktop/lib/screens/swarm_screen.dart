@@ -3162,7 +3162,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
 
   /// Delete Harness: the focused pane's harness, or the row selected in Open
   /// Harness, running or stopped. Stop keeps a conversation to reopen; this
-  /// is how one leaves the list.
+  /// is how one leaves the list. A running terminal has no conversation for
+  /// Delete to add to Stop; a stopped one has only its record, which Delete
+  /// takes out of the list.
   Future<void> _deleteHarness(String machineId, String agentId) =>
       _dialog(() async {
         final machine = app.stateOf(machineId);
@@ -3170,7 +3172,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
             .where((agent) => agent.id == agentId)
             .firstOrNull;
         if (agent == null || machine!.machine.isShared) return;
-        if (isTerminalEngine(agent.engine)) {
+        if (isTerminalEngine(agent.engine) && !agent.isStopped) {
           _showPaneActionHint(
             'A terminal keeps no conversation. Stop it instead.',
           );
