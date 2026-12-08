@@ -469,6 +469,15 @@ static void card_drag(pod_ui_t *u, int y, bool *changed)
     *changed = true;
 }
 
+// The glass still shows the text the contact began on: the last frame drawn holds a bubble hit of the same wrap (ph_recap.c names it in the
+// hit's id). A new text of the agent, or another agent's recap seated in the frame, is a new wrap.
+static bool recap_same_text(const pod_ui_t *u)
+{
+    for (int i = 0; i < u->frame.hit_count; i++)
+        if (u->frame.hits[i].action == POD_A_RECAP_TEXT) return !strcmp(u->frame.hits[i].id, u->hit.id);
+    return false;
+}
+
 // A vertical drag that began on a long recap's bubble scrolls its text 1:1 within 0 .. the hit's end; no host pane hears it, even at an
 // end. True when the contact is such a drag (the caller does nothing more with the move).
 static bool recap_drag(pod_ui_t *u, int y, uint32_t now_ms, bool *changed)
@@ -476,12 +485,15 @@ static bool recap_drag(pod_ui_t *u, int y, uint32_t now_ms, bool *changed)
     if (u->hit.action != POD_A_RECAP_TEXT || u->sw_on || u->bar || u->edge || u->hands_free) return false;
     const pod_frame_t *f = top(u);
     if (!f || (f->view != POD_V_RECAP && f->view != POD_V_AGENT)) return true;   // the nav moved under the finger: scroll nothing there
+    // A new text (A2: the view starts it at row 1) or another agent's under the finger, even before the slop: the rest of this contact
+    // moves nothing (Q2)
+    if (!recap_same_text(u)) return true;
     if (!u->dragging && iabs(y - u->start_y) <= POD_TAP_SLOP) return true;
     if (!u->dragging) {
         u->dragging = true;
         u->recap_from = u->recap_at = f->scroll;
     }
-    if (f->scroll != u->recap_at) return true;   // the view started a new text at row 1 (A2): the rest of this contact moves nothing
+    if (f->scroll != u->recap_at) return true;   // the place moved by another hand (the nav's Agent -> Recap flip): the rest moves nothing
     int want = u->recap_from + (u->start_y - y);
     if (want < 0) want = 0;
     if (want > u->hit.arg) want = u->hit.arg;

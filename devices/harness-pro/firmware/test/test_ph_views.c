@@ -1009,21 +1009,28 @@ int main(void) {
                     CHECK(!text_prefix("Row17") && count_kind(POD_FADE) == 1 && fade_run(true) && ph_runs(&F) <= HT_RUNS);
                 }
 
-                // A2: the same text keeps its place; a new text of the same agent starts at row 1
+                // A2: the same text keeps its place; a new text of the same agent starts at row 1. The hit's id names the text's wrap:
+                // the same while the text stays, another for a new text or another agent's (the glue's drag stops on it)
+                char wrap[ID_MAX];
                 recap_rows(lr, sizeof lr, 12);
                 pod_model_recap(&R, "b", lr, false);
                 RECAP_AT(0);
+                snprintf(wrap, sizeof wrap, "%s", nth_hit(POD_A_RECAP_TEXT, 0)->id);
                 RECAP_AT(100);
                 CHECK(RN.stack[2].scroll == 100 && recap_texts(t, 24) >= 1 && !strcmp(t[0]->text, "Row03-of-the-long-recap"));
+                CHECK(wrap[0] && !strcmp(nth_hit(POD_A_RECAP_TEXT, 0)->id, wrap));
                 recap_rows(lr, sizeof lr, 14);
                 pod_model_recap(&R, "b", lr, false);
                 fresh(); ph_view_recap(&F, &RN, &R, r0);
                 CHECK(RN.stack[2].scroll == 0 && recap_texts(t, 24) == 8 && !strcmp(t[0]->text, "Row01-of-the-long-recap"));
+                CHECK(strcmp(nth_hit(POD_A_RECAP_TEXT, 0)->id, wrap));
+                snprintf(wrap, sizeof wrap, "%s", nth_hit(POD_A_RECAP_TEXT, 0)->id);
                 // another agent's recap, its frame preset: its first render keeps the offset
                 pod_model_recap(&R, "d", lr, false);
                 ROOM("d", POD_V_RECAP);
                 RECAP_AT(100);
                 CHECK(RN.stack[2].scroll == 100 && recap_texts(t, 24) >= 1 && !strcmp(t[0]->text, "Row03-of-the-long-recap"));
+                CHECK(strcmp(nth_hit(POD_A_RECAP_TEXT, 0)->id, wrap));
                 pod_model_recap(&R, "d", NULL, false);
 
                 // the Agent frame of an idle agent with a long recap (a render before the nav's flip): the same rows and hit

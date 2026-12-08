@@ -5,7 +5,8 @@
 // (at least 40 px clear).
 // 8 rows or fewer: no hit, no scroll of its own; a vertical drag scrolls the host's terminal pane (pod_glue's scroll sink). Longer (#4814): up to
 // 16 rows are kept, row 16 lighter and ending with an ellipsis when the text goes on; the bubble shows a window of 8 at the frame's scroll (px),
-// fades the edges that have more beyond (the Needs you letter's), and adds one drag-only POD_A_RECAP_TEXT hit carrying the scroll end.
+// fades the edges that have more beyond (the Needs you letter's), and adds one drag-only POD_A_RECAP_TEXT hit carrying the scroll end, its id
+// naming the wrap of the text drawn.
 #include <stdio.h>
 #include <string.h>
 
@@ -94,6 +95,7 @@ static EXT_RAM_BSS_ATTR char s_text[POD_RECAP_BYTES + 8], s_new[POD_RECAP_BYTES 
 static EXT_RAM_BSS_ATTR uint16_t s_start[ROWS_MAX];
 static EXT_RAM_BSS_ATTR uint8_t s_len[ROWS_MAX];
 static int s_rows = -1;
+static unsigned s_wraps;   // counts the wraps: the bubble's hit names the one it was drawn for, so the glue tells a new text from it
 
 // A row that does not end the text, cut short with an ellipsis so it still fits TEXT_W.
 static void ellipsise(char *row, size_t cap)
@@ -134,6 +136,7 @@ void ph_view_recap(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
         memcpy(s_text, s_new, sizeof s_text);
         snprintf(s_agent, sizeof s_agent, "%s", a->id);
         s_rows = wrap_story(s_text, ROWS_MAX, s_start, s_len);
+        s_wraps++;
     }
     const int rows = s_rows, kept = rows > ROWS_KEEP ? ROWS_KEEP : rows, vis = rows > ROWS_VIS ? ROWS_VIS : rows, end = (kept - vis) * PITCH;
     int off = nav->stack[nav->depth - 1].scroll;   // px; 0 for a text of 8 rows or fewer (end 0)
@@ -171,7 +174,9 @@ void ph_view_recap(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
         if (off > 1) pod_fade(s, BX + PAD_X, wtop, TEXT_W, FADE, true, C(fill));
         if (end - off > 1) pod_fade(s, BX + PAD_X, wbot - FADE, TEXT_W, FADE, false, C(fill));
         tri(s, TAIL_CX - TAIL_HALF, bb - 1, TAIL_CX + TAIL_HALF, bb - 1, TAIL_CX, bb + TAIL_DROP, fill);
-        pod_hit_add(f, BX, by, BW, bh, POD_A_RECAP_TEXT, end);   // drag only: the glue scrolls the frame with it
+        char wrap[12];
+        snprintf(wrap, sizeof wrap, "%u", s_wraps);
+        pod_hit_add_id(f, BX, by, BW, bh, POD_A_RECAP_TEXT, end, wrap);   // drag only: the glue scrolls the frame with it while the wrap stays
     }
 
     const pod_scene_t scene = failed ? POD_SCENE_REST : POD_SCENE_RELAX;
