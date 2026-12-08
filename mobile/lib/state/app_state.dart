@@ -119,6 +119,21 @@ class AgentChangeResult {
   const AgentChangeResult({this.error, this.agentId, this.notice});
 }
 
+/// What became of a Delete Harness ([AppNotifier.purgeAgent]) — the desktop's `PurgeOutcome`.
+///
+/// `error` is a sentence to show as it is, and then `kept` is empty. Without it the harness is
+/// deleted, and `kept` holds the machine's sentences for what it kept instead of erasing.
+typedef PurgeOutcome = ({String? error, List<String> kept});
+
+/// The machine's `kept[].reason` sentences, at most three: anything else in the reply (not a list,
+/// an entry with no reason) is no reason, so the phone never shows a raw map.
+List<String> _keptReasons(Object? kept) => [
+  if (kept is List)
+    for (final entry in kept)
+      if (entry case {'reason': final String reason} when reason.isNotEmpty)
+        reason,
+].take(3).toList();
+
 /// What became of a Fork ([AppNotifier.forkAgent]) — the desktop's `ForkAgentResult`.
 ///
 /// [error] is a sentence to show as it is. Without it [agentId] is the fork to open now, and
@@ -8043,7 +8058,7 @@ class AppNotifier extends ChangeNotifier {
 
   /// Deletes on their way, by machine and agent — what a second press joins rather than reviewing
   /// the same harness twice.
-  final Map<(String, String), Future<String?>> _agentPurges = {};
+  final Map<(String, String), Future<PurgeOutcome>> _agentPurges = {};
 
   /// Whether a Delete of this agent is on its way: the menu's row says so, as Restart does.
   bool agentPurging(String machineId, String agentId) =>
@@ -8056,11 +8071,13 @@ class AppNotifier extends ChangeNotifier {
   /// The machine's reviewed deletion (`agent_purge`): `inspect` first, then `delete` under that
   /// review's id, both naming the harness exactly — id, conversation and when it was registered —
   /// so a delete meant for one that has since been replaced under the same id is refused rather
-  /// than taking the replacement. Null on success, or the sentence to show.
+  /// than taking the replacement. [PurgeOutcome.error] is the sentence to show when it failed;
+  /// after a confirmed delete, [PurgeOutcome.kept] says what the machine could not prove safe to
+  /// erase and kept (its `kept[].reason`), at most three.
   ///
   /// ⚠️ **A lost reply is not a failed delete.** The second step may have run; the answer says to
   /// check rather than inviting another press that would only find nothing to delete.
-  Future<String?> purgeAgent(String machineId, String agentId) {
+  Future<PurgeOutcome> purgeAgent(String machineId, String agentId) {
     final key = (machineId, agentId);
     if (_agentPurges[key] case final pending?) return pending;
     final request = _purgeAgent(machineId, agentId).whenComplete(() {
@@ -8072,19 +8089,20 @@ class AppNotifier extends ChangeNotifier {
     return request;
   }
 
-  Future<String?> _purgeAgent(String machineId, String agentId) async {
+  Future<PurgeOutcome> _purgeAgent(String machineId, String agentId) async {
+    PurgeOutcome failed(String error) => (error: error, kept: const []);
     final machine = machineStates[machineId];
     final agent = machine?.agents
         .where((agent) => agent.id == agentId)
         .firstOrNull;
     final createdAt = agent?.createdAt;
     if (machine == null || agent == null || createdAt == null) {
-      return 'This harness is no longer listed. Refresh and try again.';
+      return failed('This harness is no longer listed. Refresh and try again.');
     }
     // The desktop's rule: a terminal keeps no conversation, so there is nothing to delete past
     // what Stop already does.
     if (agent.engine == 'terminal') {
-      return 'A terminal keeps no conversation. Stop it instead.';
+      return failed('A terminal keeps no conversation. Stop it instead.');
     }
     final revision = _authRevision;
     final sessionId = agent.sessionId;
@@ -8098,6 +8116,7 @@ class AppNotifier extends ChangeNotifier {
     const unconfirmed =
         'Could not confirm the deletion. Refresh harnesses to check.';
     var deleting = false;
+    Object? kept;
     try {
       final review = await _conn(machineId).request(
         'agent_purge',
@@ -8105,14 +8124,14 @@ class AppNotifier extends ChangeNotifier {
         timeout: const Duration(seconds: 30),
       );
       if (review['error'] != null) {
-        return refused(review['error'], review['detail']);
+        return failed(refused(review['error'], review['detail']));
       }
       final reviewId = review['reviewId'];
       if (reviewId is! String) {
-        return 'Could not review this harness for deletion.';
+        return failed('Could not review this harness for deletion.');
       }
       if (!_machineWorkCurrent(machine, revision)) {
-        return 'The machine changed before the delete. Try again.';
+        return failed('The machine changed before the delete. Try again.');
       }
       deleting = true;
       final result = await _conn(machineId).request(
@@ -8121,26 +8140,30 @@ class AppNotifier extends ChangeNotifier {
         timeout: const Duration(seconds: 60),
       );
       if (result['error'] != null) {
-        return refused(result['error'], result['detail']);
+        return failed(refused(result['error'], result['detail']));
       }
-      if (result['deleted'] != true) return unconfirmed;
+      if (result['deleted'] != true) return failed(unconfirmed);
+      kept = result['kept'];
     } on WsRequestFailure catch (failure) {
-      return refused(failure.code, failure.detail);
+      return failed(refused(failure.code, failure.detail));
     } on WsRequestTimeout {
-      return deleting
-          ? unconfirmed
-          : 'Could not review this harness for deletion. Try again.';
+      return failed(
+        deleting
+            ? unconfirmed
+            : 'Could not review this harness for deletion. Try again.',
+      );
     } catch (_) {
-      return deleting
-          ? unconfirmed
-          : 'Could not delete the harness. Try again.';
+      return failed(
+        deleting ? unconfirmed : 'Could not delete the harness. Try again.',
+      );
     }
-    if (_disposed || !_machineWorkCurrent(machine, revision)) return null;
+    final outcome = (error: null, kept: _keptReasons(kept));
+    if (_disposed || !_machineWorkCurrent(machine, revision)) return outcome;
     await _removeAgent(machine, agentId);
     // Gone from the machine, so gone from the desk — as Stop does ([deleteAgent]).
     _desk.drop((machineId: machineId, agentId: agentId));
     notifyListeners();
-    return null;
+    return outcome;
   }
 
   /// Takes a harness off this phone's lists while its computer does not answer, so `agent_delete`
@@ -9008,8 +9031,9 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// The last step of Change agent, once the new agent is on screen: the old conversation deleted
-  /// ([purgeAgent]), so the switch is a move, not a copy. Null when it went; otherwise what to say —
-  /// both are kept, and the conversation is never lost to a failed delete.
+  /// ([purgeAgent]), so the switch is a move, not a copy. Null when it all went; otherwise what to
+  /// say — a failed delete keeps both, and the conversation is never lost to it; a delete whose
+  /// machine kept part of the old conversation says what it kept.
   ///
   /// ⚠️ **After the new agent opens, never before.** Deleted first, the old harness left the list
   /// while its page was still up, and the phone jumped to another harness mid-switch (Pixel 8 Pro,
@@ -9018,15 +9042,14 @@ class AppNotifier extends ChangeNotifier {
     String machineId,
     String agentId,
   ) async {
-    final refused = await purgeAgent(machineId, agentId);
+    final (:error, :kept) = await purgeAgent(machineId, agentId);
     appLog.info(
       'agents',
       'change agent ${_shortId(agentId)}: old conversation '
-          '${refused == null ? 'deleted' : 'kept'}',
+          '${error == null && kept.isEmpty ? 'deleted' : 'kept'}',
     );
-    return refused == null
-        ? null
-        : 'Switched. The old conversation was kept: $refused';
+    if (error != null) return 'Switched. The old conversation was kept: $error';
+    return kept.isEmpty ? null : 'Switched. ${kept.join(' ')}';
   }
 
   /// Has the machine write [change]'s conversation as the other engine's own session

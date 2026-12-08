@@ -65,6 +65,8 @@ Future<void> confirmDeleteAgent(
 /// the desktop's `confirmDeleteHarness`, in its words. Stop keeps the conversation to reopen; this
 /// is how a harness leaves for good. Opened from the same places as Stop, beside it.
 ///
+/// A conversation its machine cannot prove safe to erase is kept there, and the notice says so.
+///
 /// Like Stop, nothing here takes anything off the screen: [AppNotifier.purgeAgent] drops the agent
 /// and detaches its pane, and the page showing it leaves on its own.
 Future<void> confirmPurgeAgent(
@@ -92,7 +94,10 @@ Future<void> confirmPurgeAgent(
   );
   if (!confirmed || !context.mounted) return;
   final messenger = ScaffoldMessenger.maybeOf(context);
-  final error = await notifier.purgeAgent(machineId, agentId);
-  if (error == null) return;
-  messenger?.showSnackBar(SnackBar(content: Text(error)));
+  final (:error, :kept) = await notifier.purgeAgent(machineId, agentId);
+  // What the machine could not prove safe to erase stays on it: said, so "deleted" never claims
+  // more than went.
+  final notice = error ?? (kept.isEmpty ? null : 'Deleted. ${kept.join(' ')}');
+  if (notice == null) return;
+  messenger?.showSnackBar(SnackBar(content: Text(notice)));
 }
