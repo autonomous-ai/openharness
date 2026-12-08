@@ -855,6 +855,23 @@ describe('process-owned hook server', () => {
       await refusedAs(refused, 'invalid hook body')
       expect(onPersonWait).not.toHaveBeenCalled()
     })
+
+    // A newer AskUserQuestion whose own words never come (past a bound, a post that failed) must not be joined with the
+    // words of the one before it, which its dialog may repeat by number (`Yes`, `No`).
+    it('drops the last question\'s words at the wait of a newer AskUserQuestion', async () => {
+      const onHookQuestion = vi.fn(), onPersonWait = vi.fn()
+      const { base, headers } = await start({ onHookQuestion, onPersonWait, resolveHookAgent: bound() })
+      const wait = (extra: Record<string, unknown>) => fetch(`${base}/api/hook/wait`, { method: 'POST', headers,
+        body: JSON.stringify({ engine: 'claude', sessionId: 'real-session', tmuxPane: '%1', callerPid: 123, ...extra }) })
+      // Claude Code's PermissionRequest of the same dialog comes after its question post, and keeps the words; so does a
+      // wait on anything else.
+      for (const extra of [{ hookEvent: 'PermissionRequest', toolName: 'AskUserQuestion' }, { hookEvent: 'PreToolUse', toolName: 'Bash' },
+        { hookEvent: 'Elicitation' }]) expect((await wait(extra)).status).toBe(200)
+      expect(onHookQuestion).not.toHaveBeenCalled()
+      expect((await wait({ hookEvent: 'PreToolUse', toolName: 'AskUserQuestion' })).status).toBe(200)
+      expect(onHookQuestion).toHaveBeenCalledExactlyOnceWith({ sessionId: 'real-session', questions: [] })
+      expect(onPersonWait).toHaveBeenCalledTimes(4)
+    })
   })
 
   it('answers a proxied control-plane read whose handler throws, instead of hanging it', async () => {

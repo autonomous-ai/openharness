@@ -545,6 +545,18 @@ describe('a cut Claude Code dialog and its hook question', () => {
     expect(onQuestion).toHaveBeenCalledExactlyOnceWith('s1', ID, ASKED, { permission: false, dialog: REGION })
   })
 
+  // A newer AskUserQuestion's wait comes with none (hookServer.ts): its words did not come, and the cut dialog is not
+  // announced rather than announced with the words of the one before it.
+  it('a newer hook with no questions leaves none of the older one', async () => {
+    const log = quiet()
+    const { w, onQuestion } = watching([CUT])
+    w.noteHookQuestions('s1', HOOK)
+    w.noteHookQuestions('s1', [])
+    await tick(w)
+    expect(onQuestion).not.toHaveBeenCalled()
+    expect(lines(log)).toEqual(['[question] s1 cut dialog not announced · no hook question'])
+  })
+
   it('keeps at most 64 sessions\' hook questions, dropping the oldest', () => {
     const { w } = watching([])
     for (let i = 0; i < 64; i++) w.noteHookQuestions(`s${i}`, HOOK)
