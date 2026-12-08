@@ -128,12 +128,28 @@ static void close_page(max_feed_t *f)
     f->frozen_n = 0;
 }
 
+// Every timer compares this difference, so it holds across the uint32 clock's wrap.
+static int32_t since(uint32_t now_ms, uint32_t then_ms) { return (int32_t)(now_ms - then_ms); }
+
+// POD_TOAST_MS (pod/pod_view.h): that header reaches the Pro's display tree, which the feed's host build does not.
+#define TOAST_MS 5000u
+
 // What pod_card.c says, applied as pod_glue.c's card_apply: a contact under way reaches nothing, and a redraw the
-// revision would not show moves it (max_app.c wakes the render task on the revision).
+// revision would not show moves it (max_app.c wakes the render task on the revision). A card on the glass ends the
+// toast: what it announced is there, and it must not come back when the card closes.
 static void card_apply(max_feed_t *f, const pod_card_res_t *r)
 {
     if (r->drop) f->dropped = true;
     if (r->redraw) f->model->revision++;
+    if (f->card.up && !f->card.replying) f->toast[0] = 0;
+}
+
+// The row the model holds by that id, or NULL.
+static const ht_need_t *need_held(const ht_needs_t *n, const char *id)
+{
+    for (int i = 0; id && i < n->count; i++)
+        if (!strcmp(n->row[i].id, id)) return &n->row[i];
+    return NULL;
 }
 
 // What holds a row back from the glass (pod_glue.c needs_guard). The Max refuses every update in M3, and its voice is
@@ -160,6 +176,7 @@ void max_feed_link(max_feed_t *f, bool up)
         pod_card_res_t r;
         pod_card_link_down(m, &f->card, m->clock_ms, &r);
         card_apply(f, &r);
+        f->toast[0] = 0;   // the resync's rows come back quiet: nothing announces them again
         // A drop forgets every agent and need (spec "Failures"); the daemon says them again on the next link. The hint
         // is the cable's, not the daemon's. The revision goes on rather than back to 0, so max_app.c, which wakes the
         // render task only when the revision moves, always sees a drop move it.
@@ -343,9 +360,11 @@ void max_feed_needs_on(max_feed_t *f, bool needs, bool text)
     pod_card_res_t r;
     pod_card_needs_on(f->model, &f->card, needs, text, f->model->clock_ms, &r);
     card_apply(f, &r);
+    if (!needs) f->toast[0] = 0;   // its rows went, and the ones needs on brings back come quiet
 }
 
-// The rows, their lines cleaned as the Pro cleans them.
+// The rows, their lines cleaned as the Pro cleans them. A ring that may take the glass but is held back by a finger,
+// the quiet after a touch or the voice shows the toast (decision 14) while the card is not on the glass.
 bool max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, uint32_t now_ms)
 {
     if (count > HT_NEEDS_MAX) count = HT_NEEDS_MAX;
@@ -356,6 +375,19 @@ bool max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, 
     pod_card_res_t r;
     const bool rings = pod_card_needs(f->model, &f->card, f->need_rows, count, total, now_ms, &r);
     card_apply(f, &r);
+    const ht_needs_guard_t g = card_guard(f, now_ms);
+    const bool held_back = g.finger || g.voice || since(now_ms, g.last_touch) < (int32_t)HT_NEEDS_QUIET_MS;
+    if (rings && held_back && (!f->card.up || f->card.replying)) {
+        const ht_needs_t *n = &f->model->needs;
+        for (int i = 0; i < n->count; i++) {
+            // AHEAD: a take whose page has not been on the glass; one already seen stays where it is, ring or not.
+            if (n->row[i].ring && n->row[i].state == HT_NEED_AHEAD) {
+                pod_copy_str(f->toast, sizeof f->toast, n->row[i].id);
+                f->toast_ms = now_ms;
+                break;
+            }
+        }
+    }
     return rings;
 }
 
@@ -379,15 +411,18 @@ void max_feed_touch(max_feed_t *f, bool down, uint32_t now_ms)
 }
 
 // pod_glue.c pod_ui_clock_tick's Clarify end, then pro_app.c's take after every lock.
+// The toast's 5 s end here too: max_feed_edge wakes the render task for it.
 bool max_feed_card_tick(max_feed_t *f, uint32_t now_ms)
 {
     const bool unanswered = ht_needs_tick(&f->model->needs, now_ms);   // its row says so
-    if (unanswered) f->model->revision++;
+    const bool toast_over = f->toast[0] && since(now_ms, f->toast_ms) >= (int32_t)TOAST_MS;
+    if (toast_over) f->toast[0] = 0;
+    if (unanswered || toast_over) f->model->revision++;
     const ht_needs_guard_t guard = card_guard(f, now_ms);
     pod_card_res_t r;
     const bool took = pod_card_take(f->model, &f->card, &guard, now_ms, &r);
     card_apply(f, &r);
-    return unanswered || took;
+    return unanswered || toast_over || took;
 }
 
 int max_feed_text_asks(max_feed_t *f, uint32_t now_ms, char out[2][16])
@@ -398,7 +433,67 @@ int max_feed_text_asks(max_feed_t *f, uint32_t now_ms, char out[2][16])
 uint32_t max_feed_edge(const max_feed_t *f, uint32_t now_ms)
 {
     const ht_needs_guard_t guard = card_guard(f, now_ms);
-    return pod_card_edge(f->model, &f->card, &guard, now_ms, UINT32_MAX);
+    uint32_t edge = UINT32_MAX;
+    if (f->toast[0]) {
+        const int32_t left = (int32_t)TOAST_MS - since(now_ms, f->toast_ms);
+        edge = left < 1 ? 1 : (uint32_t)left;
+    }
+    return pod_card_edge(f->model, &f->card, &guard, now_ms, edge);
+}
+
+// pro_app.c alert_locked: none while updating, and one per POD_BEEP_COALESCE_MS, a muted ring counting as one.
+bool max_feed_chime(max_feed_t *f, bool rang, bool muted, bool updating, uint32_t now_ms)
+{
+    if (!rang || updating) return false;
+    if (f->chimed && since(now_ms, f->chime_ms) < (int32_t)POD_BEEP_COALESCE_MS) return false;
+    f->chimed = true;
+    f->chime_ms = now_ms;
+    return !muted;
+}
+
+// Decision 6: the newest row that waits on the person and is not on the glass, opened by the person (no dead time).
+bool max_feed_bell(max_feed_t *f, uint32_t now_ms)
+{
+    int first;
+    if (!ht_needs_waiting(&f->model->needs, &first)) return false;
+    pod_card_res_t r;
+    const bool opened = pod_card_open(f->model, &f->card, f->model->needs.row[first].id, now_ms, &r);
+    card_apply(f, &r);
+    return opened;
+}
+
+// The toast's tap, by the person; a row that went since it was drawn opens nothing and changes nothing.
+bool max_feed_toast_open(max_feed_t *f, const char *row, uint32_t now_ms)
+{
+    pod_card_res_t r;
+    if (!pod_card_open(f->model, &f->card, row, now_ms, &r)) return false;
+    card_apply(f, &r);
+    f->toast[0] = 0;
+    return true;
+}
+
+// Decision 11: the row the agent's detail line shows, else its newest row that waits on the person (a card; the frame
+// comes newest first).
+const ht_need_t *max_feed_cell_need(const pod_model_t *m, const pod_agent_t *a)
+{
+    if (!m->needs_on || !a) return NULL;
+    const ht_need_t *r = ht_needs_of(&m->needs, a->id);
+    if (r) return r;
+    for (int i = 0; i < m->needs.count; i++)
+        if (!strcmp(m->needs.row[i].agent, a->id) && !ht_need_proceeds(&m->needs.row[i])) return &m->needs.row[i];
+    return NULL;
+}
+
+// The cell's tap opens the card as the bell does: by the person, nothing sent (the card's own taps open the app). A row
+// that went or now proceeds by the lift opens nothing and changes nothing.
+bool max_feed_cell_open(max_feed_t *f, const char *row, uint32_t now_ms)
+{
+    const ht_need_t *n = need_held(&f->model->needs, row);
+    if (!n || ht_need_proceeds(n)) return false;
+    pod_card_res_t r;
+    const bool opened = pod_card_open(f->model, &f->card, row, now_ms, &r);
+    card_apply(f, &r);
+    return opened;
 }
 
 // ---- the Overview list, its pages and the screen (spec section 4) ---------------------------------------
@@ -501,6 +596,12 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
         }
     }
     out->page = clamp_page(f, out->pages);
+    // The toast over every linked screen but the card, while its row is held and its page has not been on the glass
+    // (the tick ends its 5 s).
+    if (m->linked && f->toast[0] && m->needs_on) {
+        const ht_need_t *t = need_held(&m->needs, f->toast);
+        if (t && t->state != HT_NEED_OPENED) out->toast = t;
+    }
     // Talk draws from its own copy of the agent, so it stays up when the agent leaves the list until the talk ends.
     if (m->linked && f->talk.phase != MAX_TALK_IDLE) {
         out->kind = MAX_SCREEN_TALK;
@@ -509,6 +610,7 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
     // The card covers what M2 derives below until it closes; under a Reply the glass is Talk's.
     if (m->linked && f->card.up && !f->card.replying) {
         out->kind = MAX_SCREEN_CARD;
+        out->toast = NULL;
         return;
     }
     if (m->linked && f->page_open) {
@@ -533,6 +635,8 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
         const max_state_t s = max_state_of(m, list[i]);
         if (i < MAX_DOTS_MAX) out->dot[out->dots++] = s;
         if (i / MAX_PER_PAGE == out->page) {
+            // Decision 11: a cell that needs you opens its card's row, decided here so the tap acts on what was drawn.
+            if (m->linked && s == MAX_STATE_NEEDS) out->cell_need[out->cells] = max_feed_cell_need(m, list[i]);
             out->cell[out->cells] = list[i];
             out->cell_state[out->cells++] = s;
         }
@@ -609,9 +713,6 @@ const char *max_feed_why_not_talk(const max_feed_t *f, const pod_agent_t *a)
 }
 
 // ---- the library sweep (spec "State on connect"; pro_app.c R15, pod_glue.c pod_ui_sweep_*) ----------------
-
-// Every timer compares this difference, so it holds across the uint32 clock's wrap.
-static int32_t since(uint32_t now_ms, uint32_t then_ms) { return (int32_t)(now_ms - then_ms); }
 
 bool max_feed_library_due(max_feed_t *f, uint32_t now_ms, int *offset, uint32_t *request)
 {
