@@ -40,7 +40,7 @@ export function judgeDaemonProcess(rows: readonly ProcessRow[], pid: number, cla
   // `nativeArgv` out when it could not read the command line (pty/src/ps.rs); a host built before that sends
   // `[executable]`, which shows nothing either. The pty host updates on its own schedule (ptyUpdate.ts), so a newer CLI
   // reads an older host's table: without the second check that row would read as "not the daemon" and `startIfDown`
-  // could start a second one. The check goes once no supported host predates the fix.
+  // could start a second one, so it reads as unknown.
   if (!row.startMarker || !row.nativeArgv) return { verdict: 'unknown' }
   if (row.nativeArgv.length === 1 && row.nativeArgv[0] === row.executable) return { verdict: 'unknown' }
   if (!runsAs(row.nativeArgv, claim.role)) return { verdict: 'not' }
