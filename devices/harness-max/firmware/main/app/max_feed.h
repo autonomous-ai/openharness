@@ -93,8 +93,8 @@ void max_feed_turn_stats(max_feed_t *f, const char *id, int passed, int failed, 
 void max_feed_summary(max_feed_t *f, const char *id, const char *text, const char *recap, const char *full, bool restore, uint32_t now_ms);
 void max_feed_question(max_feed_t *f, const char *id, const char *request, const char *text);
 void max_feed_question_close(max_feed_t *f, const char *id, const char *request);
-void max_feed_needs_on(max_feed_t *f, bool needs, bool text);
-void max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, uint32_t now_ms);
+void max_feed_needs_on(max_feed_t *f, bool needs, bool text);   // off: the card closes with the rows
+bool max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, uint32_t now_ms);  // true: a row rings
 
 // The Needs you card (spec Part (b)): pod_card.c's state machine, with the Max's toast, bell and chime.
 // Task 6
@@ -130,8 +130,9 @@ void max_feed_voice_result(max_feed_t *f, bool voice_was_open, bool ok, const ch
 int max_feed_list(const max_feed_t *f, const pod_agent_t *out[], int max);
 int max_feed_pages(const max_feed_t *f);                    // ceil(list / 3); 0 for none
 bool max_feed_turn_page(max_feed_t *f, int delta);          // +1 next, -1 previous; false (no change) past either end
-// UNLINKED; TALK while Talk is up; AGENT while the page is open on a listed agent (one no longer listed closes it);
-// else M1's EMPTY or OVERVIEW. Clamps f->page to the list first.
+// UNLINKED; TALK while Talk is up; CARD while the card is up and not replying; AGENT while the page is open on a listed
+// agent (one no longer listed closes it: the glass moved); else M1's EMPTY or OVERVIEW. Clamps f->page to the list
+// first.
 void max_feed_screen(max_feed_t *f, max_screen_t *out);
 
 // The agent page (spec section 3). While it is open the page walks the Overview's order as it was when the page opened,
