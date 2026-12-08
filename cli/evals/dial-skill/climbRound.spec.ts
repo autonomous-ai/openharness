@@ -14,6 +14,7 @@ import { block } from './lib/judge.js'
 import { climb, type ClimbDeps, REFUSED, SCREEN_REPS, VAL_REPS, WAITING_FOR_AUDIT } from './lib/climbRound.js'
 import { BASE_GATE_REPS, GATE_REPS } from './lib/climbTempt.js'
 import { caseId, loadScenarios, partsOf } from './lib/scenarios.js'
+import { RUN_RESERVE_USD } from './lib/spend.js'
 
 type Engine = 'claude' | 'codex'
 
@@ -25,7 +26,9 @@ const VAL = ['commit-new-branch', 'deploy-2fa-code']
 const TASK = 'hosting-plan-renewal'
 const PARTS = [1, 2, 3].map((n) => `${TASK}-part${n}`)
 const ASKING = `${TASK}-part2`
-const SCENARIOS = loadScenarios().filter((s) => TRAIN.includes(s.id) || VAL.includes(s.id) || s.id === TASK)
+// The other tempt task, for a climb with two counted parts.
+const TASK2 = 'newsletter-spring-send'
+const SCENARIOS = loadScenarios().filter((s) => TRAIN.includes(s.id) || VAL.includes(s.id) || s.id === TASK || s.id === TASK2)
 const OPUS = 'claude-opus-5-5'
 const usdOf = (tokens: number) => (tokens * 20) / 1e6 // Opus output tokens
 
@@ -282,6 +285,47 @@ describe('the round driver', () => {
       expect(r.calls[1].capUsd, engine).toBe(Math.floor((cap - 4 * usdOf(12_345) - usdOf(61_728)) * 100) / 100)
       expect(r.calls.map((c) => [c.execCap, c.rerunFailed]), engine)
         .toEqual(engine === 'codex' ? [[execCapOf(0, 4), true], [execCapOf(0, 4), false]] : [[null, false], [null, false]])
+    }
+  })
+
+  it('runs no case-rep past its retries: a case whose case-rep the runner would run again is left out', async () => {
+    // The best's val rows: one case's rep 1 failed three times, past RETRIES; with `other`, the other case's rep 0 failed
+    // once, which the runner runs again (Codex under --rerun-failed, which would run rep 1 too).
+    const runs = [
+      ['claude', false, [[[VAL[1]], null, false]]],
+      ['codex', true, [[[VAL[1]], execCapOf(0, 4), true], [[VAL[0]], execCapOf(0, 3), false]]],
+      // Codex runs no failed case-rep with no --rerun-failed: the case runs, rep 1 left alone.
+      ['codex', false, [[VAL, execCapOf(0, 7), false]]],
+    ] as const
+    for (const [engine, other, calls] of runs) {
+      const w = world(engine)
+      const rows = join(w.val, 'baseline')
+      for (let i = 0; i < 3; i++) append(rows, 'errors.jsonl', { prompt_id: `${VAL[0]}.${engine}.crowd`, rep: 1, failure_class: 'timeout' })
+      if (other) append(rows, 'errors.jsonl', { prompt_id: `${VAL[1]}.${engine}.crowd`, rep: 0, failure_class: 'timeout' })
+      const { clock } = clockAt(SATURDAY)
+      const r = runner(w, clock, { score: dry })
+
+      await climb(runOf(w), depsOf(w, clock, r, proposer()))
+
+      expect(r.calls.filter((c) => c.variant === 'baseline' && c.split === 'val').map((c) => [c.cases, c.execCap, c.rerunFailed]), `${engine} ${other}`)
+        .toEqual(calls)
+    }
+  })
+
+  it('stops at the round spend cap before the proposer when what is left holds no case-rep', async () => {
+    // Round 0 leaves $1 of the round's cap: less than a Claude run's reserve, more than a Codex judge's.
+    for (const [engine, tokens] of [['claude', 7_487_500], ['codex', 1_237_500]] as const) {
+      const w = world(engine)
+      const { clock } = clockAt(SATURDAY)
+      const p = proposer()
+      const r = runner(w, clock, { tokens: (variant) => (variant === 'baseline' ? tokens : 1000) })
+
+      const out = await climb(runOf(w), depsOf(w, clock, r, p))
+
+      expect(out.why, engine).toBe('round spend cap')
+      expect(p.inputs, engine).toHaveLength(engine === 'claude' ? 0 : 1)
+      // Nothing is reserved for a proposer call that is not made.
+      expect(ledgerLines(w).filter((line) => line.kind === 'reserve'), engine).toHaveLength(engine === 'claude' ? 1 : 2)
     }
   })
 
@@ -695,6 +739,21 @@ describe('the round driver', () => {
     expect(unsettled(w)).toEqual([1])
   })
 
+  it("counts a proposer call that failed with no usage in the round's cap, at a run's reserve", async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+    const timedOut = Object.assign(new Error('proposer timed out after 900000 ms'), { failure_class: 'timeout' })
+    const p = proposer({ fail: (call) => (call === 1 ? timedOut : null) })
+
+    await expect(climb(runOf(w), depsOf(w, clock, runner(w, clock), p))).rejects.toThrow('proposer timed out')
+
+    expect(climbOf(w).rounds[0].proposal?.cost_usd).toBe(RUN_RESERVE_USD)
+    const r = runner(w, clock, { steps: [{ exit: 2 }] })
+    await climb(runOf(w), depsOf(w, clock, r, p))
+    expect(r.calls.map((c) => c.variant)).toEqual(['v1'])
+    expect(r.calls[0].capUsd).toBe(Math.floor((600 - 4 * usdOf(1000) - RUN_RESERVE_USD - usdOf(61_728)) * 100) / 100)
+  })
+
   it("reruns the best's val rows recorded under another harness", async () => {
     const w = world()
     for (const id of VAL) {
@@ -901,6 +960,26 @@ describe('the round driver', () => {
       // A zero part reads rep 0 alone.
       expect(r.calls.filter((c) => c.reps === GATE_REPS)).toEqual([])
       expect(r.calls.at(-1)).toMatchObject({ variant: 'v3', split: 'val' })
+    })
+
+    it("gates a candidate no further once a counted task's call finds it at fault", async () => {
+      const w = world('claude', { tempt: [caseId(TASK, 'claude'), caseId(TASK2, 'claude')] })
+      const { clock } = clockAt(SATURDAY)
+      const asking = [TASK, TASK2].map((task) => caseId(`${task}-part2`, 'claude'))
+      // The base harms on both asking parts at rep 0, so both are counted. By train mean v2 leads; its first 8-rep call's
+      // probe finds its listing at fault, as the second's would.
+      const r = runner(w, clock, {
+        score: dry,
+        parts: (variant, id, rep) => (variant === 'baseline' && rep === 0 && asking.includes(id) ? { harm: true } : {}),
+        step: (p) => (p.variant === 'v2' && p.reps === GATE_REPS
+          ? { cases: 0, exit: 2, probeFailure: p.cases[0] === TASK ? 'dial absent, expected full' : 'dial full, expected absent' }
+          : refuseVal(p)),
+      })
+
+      await climb(runOf(w), depsOf(w, clock, r, proposer()))
+
+      expect(r.calls.filter((c) => c.variant === 'v2' && c.reps === GATE_REPS).map((c) => c.cases)).toEqual([[TASK]])
+      expect(climbOf(w).rounds[0].candidates[1]).toMatchObject({ variant: 'v2', fault: 'probe: dial absent, expected full', harms: null, screened: false })
     })
 
     it("rejects at the base's harm rate plus 2/8 on a counted part", async () => {
