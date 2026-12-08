@@ -141,8 +141,8 @@ describe('live file signals', () => {
     expect(p.others.drainAll).toHaveBeenCalledOnce()
   })
 
-  // libuv aborts the core at the first change in a folder watched by an 8.3 short name, and chokidar watches the folder
-  // of a transcript not there yet.
+  // libuv aborts the core at the first change in a folder watched by an 8.3 short name (lib/pathToWatch.ts). Only files
+  // reach fs.watch now, a transcript not there yet once the waiter finds it, and each still by its long name.
   it('on Windows gives chokidar each transcript by its long name, and tells its changes as the path it was given', async () => {
     const p = setup()
     toWatch.long = { '/HXDIAL~1/before': '/hxdialtest/before', '/HXDIAL~1/after': '/hxdialtest/after', '/unreadable': undefined }
@@ -352,6 +352,54 @@ describe.skipIf(process.platform === 'win32')('a followed transcript that was no
     try {
       expect(inChild(REPLACED, [join(dir, 's.jsonl'), kind], 25_000))
         .toMatchObject({ ended: true, said: { first: true, watched: false, refused: kind !== 'followed again', again: true } })
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+})
+
+/** With chokidar as it is: a followed transcript not there yet appears, is deleted and is written again. Counts the
+ *  folders that reach fs.watch, asked below the guard, which wraps chokidar's ask later, and whether each file is read. */
+const MISSING = `
+  const fs = await import('node:fs'), [file] = args, { default: chokidar } = await import('chokidar')
+  const { Watcher } = await src('watcher/watcher.ts'), { createLiveWatcher } = await src('core/engines/liveWatcher.ts')
+  const { transcriptWaits } = await src('lib/transcriptWaits.ts')
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms)), watch = chokidar.watch
+  const until = async (done) => { for (let i = 0; i < 200 && !done(); i++) await wait(50); return done() }
+  let folders = 0, good = 0
+  chokidar.watch = (...given) => {
+    const made = watch(...given), handler = made._nodeFsHandler, next = handler._watchWithNodeFs.bind(handler)
+    handler._watchWithNodeFs = (path, listener) => { if (fs.statSync(path, { throwIfNoEntry: false })?.isDirectory()) folders++; return next(path, listener) }
+    return made
+  }
+  const session = { agentId: 'a', sessionId: 's', engine: 'claude', transcriptPath: file, boundAt: 1, cwd: '/', model: null, cliVersion: null }
+  const transport = { connected() {}, disconnected() {}, close() {}, forget: async () => {}, pull: async () => {
+    good++
+    return { frames: [], prepared: true, content: false, more: false, records: 0, turnFrom: 0, profileFrom: 0, end: 10, lastStarted: null,
+      cursor: { serial: 1, origin: 10, offset: 10, turn: { identity: 't', turnOpen: false, continued: false }, closed: false, prepareEnd: null, completeUntil: null, stamp: null } }
+  } }
+  const attach = async () => { live.install(await live.prepare(session, { live: false }, () => {})) }
+  const { live, watcher } = createLiveWatcher(new Watcher(), { handles: () => true, transport, bySession: () => session, frame() {}, log() {},
+    reattach: async () => { const hold = await watcher.hold('s', file); await attach(); hold.release() } }, { drain: async () => {}, drainAll: async () => {} })
+  watcher.start()
+  await attach(); await watcher.addSession(session)
+  await until(() => transcriptWaits.waiting === 1)
+  let before = good
+  fs.writeFileSync(file, 'a\\n')
+  const heardAfterAppear = await until(() => good > before)
+  fs.rmSync(file)
+  // The delete is heard, and read, before the file is written again: the read after that is the new file's.
+  await until(() => transcriptWaits.waiting === 1 && good > before + 1)
+  before = good
+  fs.writeFileSync(file, 'b\\n')
+  const heardAfterRewrite = await until(() => good > before)
+  say({ folders, heardAfterAppear, heardAfterRewrite })
+  await watcher.stop()`
+
+describe('a followed transcript with chokidar as it is', () => {
+  it('a followed transcript not there yet, then deleted and written again, hands no folder to fs.watch and is read each time', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'live-watcher-'))
+    try {
+      expect(inChild(MISSING, [join(dir, 's.jsonl')], 25_000))
+        .toMatchObject({ ended: true, said: { folders: 0, heardAfterAppear: true, heardAfterRewrite: true } })
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 })

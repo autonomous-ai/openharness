@@ -14,10 +14,17 @@ import { Watcher, type HistoryEvent, type LineEvent, type RewrittenEvent } from 
 
 /** Each path chokidar is given to watch, its own walk up to a missing file's folder too. */
 const added = vi.hoisted(() => [] as string[])
+/** Each folder that reaches fs.watch: asked below the guard (lib/pathToWatch.ts), which wraps chokidar's ask later. */
+const folders = vi.hoisted(() => [] as string[])
 vi.mock('chokidar', async (importOriginal) => {
   const actual = await importOriginal<typeof import('chokidar')>()
   const watch = ((...args: Parameters<typeof actual.watch>) => {
     const watcher = actual.watch(...args)
+    const handler = watcher._nodeFsHandler, next = handler._watchWithNodeFs.bind(handler)
+    handler._watchWithNodeFs = (path, listener) => {
+      if (statSync(path, { throwIfNoEntry: false })?.isDirectory()) folders.push(path)
+      return next(path, listener)
+    }
     const add = watcher.add.bind(watcher)
     watcher.add = (paths, ...rest) => {
       added.push(...[paths].flat())
@@ -48,6 +55,7 @@ const until = async (what: string, test: () => boolean, ms = 10_000): Promise<vo
 afterEach(async () => {
   toWatch.deps = undefined
   added.length = 0
+  folders.length = 0
   await Promise.all(cleanup.splice(0).map((path) => rm(path, { recursive: true, force: true })))
 })
 
@@ -1128,9 +1136,9 @@ describe('Watcher, reading a backlog', () => {
 })
 
 describe('Watcher, on Windows', () => {
-  // libuv aborts the core at the first change in a folder watched by an 8.3 short name (lib/pathToWatch.ts), and
-  // chokidar watches the folder of a transcript not there yet. A short name is another name of the same folder, as a
-  // link is here.
+  // libuv aborts the core at the first change in a folder watched by an 8.3 short name (lib/pathToWatch.ts). Only files
+  // reach fs.watch now, a transcript not there yet once the waiter finds it, and each still by its long name. A short
+  // name is another name of the same folder, as a link is here.
   it('watches a transcript by its long name, and tails it as the path it was given', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'machine-watcher-'))
     cleanup.push(dir)
@@ -1145,9 +1153,9 @@ describe('Watcher, on Windows', () => {
     watcher.start()
     await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: join(short, 'session.jsonl') })
 
-    // Written until heard, not at once: chokidar watches the folder of a file not there yet a moment after the add, with
-    // no read of it first, so a file made before that is told only at the folder's next change. The tail starts at the
-    // file's first byte, so every line written is told once, whichever change is heard first.
+    // Written until heard, not at once: a file not there yet is watched once the waiter (lib/transcriptWaits.ts) finds
+    // it, at a check of its own. The tail starts at the file's first byte, so every line written is told once, whichever
+    // read comes first.
     const written: string[] = []
     const write = async (): Promise<void> => {
       written.push(`{"n":${written.length + 1}}`)
@@ -1224,6 +1232,45 @@ describe('Watcher, waiting for its transcript', () => {
   })
 
   // Claude Code's path is unchanged (PM 2026-12-08).
+  // Attached before the start, which hands chokidar every followed path, this one too.
+  it('a transcript not there at attach hands no folder to fs.watch, and its lines are delivered', async () => {
+    const { dir, watcher, lines } = await fresh()
+    const transcriptPath = join(dir, 'later.jsonl')
+    await watcher.addSession({ sessionId: 's1', engine: 'commandcode', transcriptPath })
+    watcher.start()
+    await writeFile(transcriptPath, '{"n":1}\n')
+    await until('the first line', () => lines.length === 1)
+    await appendFile(transcriptPath, '{"n":2}\n')
+    await until('the second line', () => lines.length === 2)
+    expect(lines).toEqual(['{"n":1}', '{"n":2}'])
+    expect(folders).toEqual([])
+    await watcher.stop()
+  })
+
+  // Written again sooner than the first check (250 ms): that check ends the wait, the file is watched anew, and what it
+  // holds is read once, as history or as lines, as the shrink rule decides.
+  it('a transcript deleted and written again hands no folder to fs.watch, and its new lines are delivered', async () => {
+    const { dir, watcher, lines, history, wait } = await fresh()
+    const transcriptPath = join(dir, 'session.jsonl')
+    await writeFile(transcriptPath, '')
+    await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath })
+    watcher.start()
+    await appendFile(transcriptPath, '{"n":1,"before":"the delete"}\n')
+    await until('the line before the delete', () => lines.length === 1)
+
+    await rm(transcriptPath)
+    await until('the delete to be waited on', () => wait.mock.calls.some(([path]) => path === transcriptPath))
+    await writeFile(transcriptPath, '{"n":2}\n')
+    await until('the rewritten line', () => [...lines, ...history].includes('{"n":2}'))
+    await appendFile(transcriptPath, '{"n":3}\n')
+    await until('the line after the rewrite', () => lines.includes('{"n":3}'))
+    await watcher.pollAll()
+    expect([...lines, ...history].filter((text) => text === '{"n":2}')).toHaveLength(1)
+    expect(lines.filter((text) => text === '{"n":3}')).toHaveLength(1)
+    expect(folders).toEqual([])
+    await watcher.stop()
+  })
+
   it.each(['claude', 'codex'] as const)('%s: a transcript there at attach never waits', async (engine) => {
     const { dir, watcher, lines, wait } = await fresh()
     const transcriptPath = join(dir, 'session.jsonl')
