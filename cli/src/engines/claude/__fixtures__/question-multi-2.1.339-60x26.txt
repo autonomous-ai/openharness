@@ -1,0 +1,26 @@
+  Which caches should the session store try?
+  [38;5;153m❯[39m [38;5;246m1.[39m [ ] [38;5;153mRedis[39m               
+           [38;5;246mKeep Redis as the cache and add a write-through
+[39m           [38;5;246mlayer in the binder. It is already deployed 
+[39m           [38;5;246mand monitored, so nothing new runs, but every 
+[39m           [38;5;246mwriter needs the new client and a retry on 
+[39m           [38;5;246mtimeouts.[39m                                        
+    [38;5;246m2.[39m [ ] Postgres
+           [38;5;246mMove the cache into Postgres with an unlogged 
+[39m           [38;5;246mtable. One store fewer to run and back up; 
+[39m           [38;5;246mreads get slower under load and the table needs
+[39m           [38;5;246ma nightly vacuum to keep its size down.
+[39m    [38;5;246m3.[39m [ ] In-process
+           [38;5;246mUse an in-process LRU in each daemon and drop 
+[39m           [38;5;246mthe shared cache. Fastest reads and no network 
+[39m           [38;5;246mhop; entries go stale across machines until 
+[39m           [38;5;246mtheir TTL ends, which the relay must tolerate.
+[39m    [38;5;246m4.[39m [ ] Measure first
+           [38;5;246mLeave the cache as it is and measure first. 
+[39m           [38;5;246mCosts nothing now; we add a counter for misses 
+[39m           [38;5;246mand decide next week with numbers, at the price
+[39m           [38;5;246mof one more week of slow cold starts.[39m          
+    [38;5;246m5. [39m[ ] [38;5;246mType something else[39m                              
+       [1mSubmit
+[0m[38;5;220m ↑ 3 more lines [39m                                            
+  [38;5;246m↑/↓ to navigate · Space to toggle · Esc to cancel[39m       

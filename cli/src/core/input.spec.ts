@@ -2,7 +2,7 @@ import { readInlineScreen } from '../testing/inlineScreen.js'
 import { shortPane } from '../testing/shortPane.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { sourceFiles } from '../testing/sourceFiles.js'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AutonomousDeviceInput } from './deviceInput.js'
@@ -567,6 +567,32 @@ describe('the session input controller\'s dependencies', () => {
     }
     expect(Object.values(full).flat()).not.toContain('typed')
     expect(short).toEqual(full)
+  })
+
+  // The same through real captures of Claude Code 2.1.327, 2.1.337 and 2.1.339, each at the height it was taken: a dialog
+  // whose question line is cut, and the shortest pane that shows it (engines/claude/__fixtures__/README.md). Each holds
+  // every route for the question, a command too: the fullscreen dialog draws over the person's echoed `❯` line, so no
+  // text in a box holds it first, as at full height in lib/__fixtures__/question-single.txt.
+  it('holds every route\'s message from a real Claude Code dialog, cut or whole, for the question', async () => {
+    const run = deps()
+    const session = sessionInputDeps(run.deps, () => lock(run.calls))
+    const device = deviceInputDeps(run.deps, () => ({ acquireControl: () => null, submit: () => {}, cancelDelivery: () => false }))
+    const outcome = (result: boolean | TerminalActionResult) => typeof result === 'boolean' ? (result ? 'typed' : 'refused')
+      : result.state === 'succeeded' ? 'typed' : result.reason
+    const routes = async (pane: string) => {
+      run.setPane(pane)
+      return [outcome(await session.inject('a1', 'from the app')), outcome(await session.inject('a1', 'from the orchestrator', true)),
+        outcome(await device.inject('a1', 'from the lamp')), outcome(await session.injectTeam!('a1', 'from a teammate', 'd1')),
+        outcome(await session.injectCommand!('a1', '/session'))]
+    }
+    const held = ['question_open', 'question_open', 'question_open', 'team_waiting_user', 'question_open']
+    const folder = new URL('../engines/claude/__fixtures__/', import.meta.url)
+    const names = readdirSync(folder).filter((name) => name.startsWith('question-'))
+    expect(names.length).toBeGreaterThan(30)
+    const read: Record<string, string[]> = {}
+    for (const name of names) read[name] = await routes(readFileSync(new URL(name, folder), 'utf8'))
+    expect(read).toEqual(Object.fromEntries(names.map((name) => [name, held])))
+    expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual([])
   })
 
   // Claude Code caps a long draft's box to the rows it has (#4815): in a pane 8 rows tall, the capped top rule, the
