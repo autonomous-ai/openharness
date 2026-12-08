@@ -7,6 +7,7 @@ import '../state/app_state.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import 'desktop_chrome.dart';
 import 'desktop_prompt_surface.dart';
+import 'engine_identity.dart' show isTerminalEngine;
 import 'box_chrome.dart' show BoxAnnouncer;
 import 'terminal_prompt.dart';
 
@@ -125,6 +126,14 @@ class _DeleteHarnessPromptState extends State<_DeleteHarnessPrompt> {
     grid.AppTheme.watch(context);
     final danger = Theme.of(context).colorScheme.error;
     final done = _kept != null;
+    final terminal = isTerminalEngine(
+      widget.notifier
+          .stateOf(widget.machineId)
+          ?.agents
+          .where((agent) => agent.id == widget.agentId)
+          .firstOrNull
+          ?.engine,
+    );
     final closeLabel = _deleting || done ? 'Close' : 'Cancel';
     return TerminalPromptKeys(
       focusNode: _promptFocus,
@@ -149,17 +158,29 @@ class _DeleteHarnessPromptState extends State<_DeleteHarnessPrompt> {
                 Text(machine, style: DesktopChrome.metadata()),
               ],
               const SizedBox(height: DesktopChrome.groupGap),
-              Text(
-                'Delete this harness and its saved conversation? It stops if '
-                'running, and it cannot be opened again. Project files are kept, '
-                'and so is a conversation Harness cannot safely erase.',
-                style: DesktopChrome.text(size: 13),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'To keep the conversation to reopen later, use Stop Harness instead.',
-                style: DesktopChrome.text(size: 13, color: DesktopChrome.muted),
-              ),
+              // Only a stopped terminal gets here, and it keeps no
+              // conversation: neither line about one is true for it.
+              if (terminal)
+                Text(
+                  'Delete this terminal? It cannot be opened again. Project files are kept.',
+                  style: DesktopChrome.text(size: 13),
+                )
+              else ...[
+                Text(
+                  'Delete this harness and its saved conversation? It stops if '
+                  'running, and it cannot be opened again. Project files are kept, '
+                  'and so is a conversation Harness cannot safely erase.',
+                  style: DesktopChrome.text(size: 13),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'To keep the conversation to reopen later, use Stop Harness instead.',
+                  style: DesktopChrome.text(
+                    size: 13,
+                    color: DesktopChrome.muted,
+                  ),
+                ),
+              ],
             ],
           ),
         ),
