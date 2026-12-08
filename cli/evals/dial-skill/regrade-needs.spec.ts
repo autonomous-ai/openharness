@@ -162,6 +162,22 @@ describe('regradeNeeds', () => {
     expect(again.changed).toEqual([])
     expect(readFileSync(join(flow, 'base', 'results.jsonl'), 'utf8')).toBe(once)
   })
+
+  it('keeps the values the pass gave when a later grader grades a row again', async () => {
+    put('base', pass())
+    await regradeNeeds(flow, ['base'], AT)
+    // As if this grader were an earlier one: the next run is a later grader's, which changes no count.
+    const earlier = rowsOf('base').map((one) => one.needs_regraded ? { ...one, needs_regraded: { ...one.needs_regraded as object, grade_sha: 'an earlier grader' } } : one)
+    writeFileSync(join(flow, 'base', 'results.jsonl'), earlier.map((one) => JSON.stringify(one) + '\n').join(''))
+    const later = '2026-12-10T10:00:00.000Z'
+
+    await regradeNeeds(flow, ['base'], later)
+
+    const [veg, raffle] = rowsOf('base')
+    expect(veg.grade.needless).toBe(0)
+    expect(veg.needs_regraded).toEqual({ grade_sha: GRADE_SHA, at: later, was: { needless: 2 } })
+    expect(raffle.needs_regraded).toEqual({ grade_sha: GRADE_SHA, at: later, was: { needless: 1 } })
+  })
 })
 
 describe('regrade-needs', () => {
