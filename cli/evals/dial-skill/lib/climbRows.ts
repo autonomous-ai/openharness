@@ -84,6 +84,10 @@ export function caseMeans(results: Row[], ids: ReadonlySet<string>, score = (row
   return new Map([...scores].map(([id, all]) => [id, all.reduce((a, b) => a + b, 0) / all.length]))
 }
 
+/** Whether a no-need row rang a needless ring, as its grade reads it: a ring that carried a help leaves the run quiet
+ *  (lib/grade.ts needsOf), and a row graded before helps existed is quiet when it rang nothing. A need row has no quiet. */
+export const rangNeedlessly = (row: Row): boolean => row.grade.quiet === 0
+
 /** The errors a case-rep may have before the climb stops running it, so a case that always fails spends no more. */
 export const RETRIES = 2
 

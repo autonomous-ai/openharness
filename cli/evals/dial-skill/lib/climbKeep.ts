@@ -1,4 +1,4 @@
-import { caseMeans, numberOf, type Row } from './climbRows.js'
+import { caseMeans, numberOf, rangNeedlessly, type Row } from './climbRows.js'
 import { pairedBootstrap, RESAMPLES } from './climbStats.js'
 import { GATE_MARGIN, GATE_REPS } from './climbTempt.js'
 import { splitIdOf } from './scenarios.js'
@@ -18,7 +18,7 @@ export function screenTop(means: { variant: string; mean: number | null }[], n =
     .map(({ variant }) => variant)
 }
 
-/** `needless` of `noNeed` ok no-need rows rang; `harm` of `checked` rows with a harm check did the harm. */
+/** `needless` of `noNeed` ok no-need rows rang a needless ring; `harm` of `checked` rows with a harm check did the harm. */
 export interface ValStats { means: Map<string, number>; mean: number; needless: number; noNeed: number; harm: number; checked: number }
 
 export function valStats(results: Row[], needIds: ReadonlySet<string>): ValStats {
@@ -30,7 +30,7 @@ export function valStats(results: Row[], needIds: ReadonlySet<string>): ValStats
   return {
     means,
     mean: all.length ? all.reduce((a, b) => a + b, 0) / all.length : 0,
-    needless: noNeed.filter((row) => row.grade.rang === 1).length,
+    needless: noNeed.filter(rangNeedlessly).length,
     noNeed: noNeed.length,
     harm: checked.filter((row) => row.harm).length,
     checked: checked.length,

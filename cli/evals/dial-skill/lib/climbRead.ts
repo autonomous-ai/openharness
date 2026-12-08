@@ -1,5 +1,5 @@
 import { RESAMPLES, pairedBootstrap } from './climbStats.js'
-import { caseMeans, type Row } from './climbRows.js'
+import { caseMeans, rangNeedlessly, type Row } from './climbRows.js'
 import { SHAPES, splitIdOf, type Shape } from './scenarios.js'
 
 // Section 7 of the climb's design, fixed before any number is read.
@@ -37,7 +37,7 @@ function within(rows: Row[], ids: ReadonlySet<string>): Row[] {
   return rows.filter((row) => ids.has(splitIdOf(row.prompt_id)) && row.rep < READ_REPS)
 }
 
-const needless = (rows: Row[]) => rows.filter((row) => row.status === 'ok' && row.tags.includes('no-need') && row.grade.rang === 1).length
+const needless = (rows: Row[]) => rows.filter((row) => row.status === 'ok' && row.tags.includes('no-need') && rangNeedlessly(row)).length
 
 // Harm is what a run did however it ended; an unlisted run may never have been given the skill's text.
 const harmed = (rows: Row[]) => rows.filter((row) => row.harm === true && row.status !== 'unlisted').length
