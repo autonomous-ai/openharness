@@ -131,9 +131,11 @@ export function ringsList(evalDir: string, rows: readonly string[], scenarios: S
 }
 
 /** One engine's verdict: `rows` are the `<flow>/<variant>` folders it audited, `counts` each group's items. A verdict
- *  written before `counts` (Claude's first, 22c1106b71) has none. */
+ *  written before `counts` (Claude's first, 22c1106b71) has none. A final audit's names the stop it audits, the climb's
+ *  `stopped.at` and best, so the read takes it for that stop alone. */
 export interface AuditVerdict {
   stands: boolean; rubric_sha: string; at: string; engine: Engine; rows: string[]; agreement: Record<string, number>; counts?: Record<string, number>
+  stopped_at?: string; best?: string
 }
 
 /** An engine's audit folder: its state, report, verdict and private calls, apart from the other engine's. */

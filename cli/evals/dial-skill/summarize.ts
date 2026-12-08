@@ -44,6 +44,11 @@ if (process.argv[2] === 'read') {
     const verdict = audit.finalVerdict(dirname(resolve(climbFlow)), engine)
       ?? refuse(`no final judge audit of ${audit.ENGINE_NAMES[engine]}; run audit.mjs --engine ${engine} --final first.`)
     if (verdict.rubric_sha !== audit.AUDIT_RUBRIC_SHA || verdict.engine !== engine) refuse('the final judge audit is of another rubric or engine; run it again.')
+    // A climb resumed after its final audit has rows and maybe a best that audit never read.
+    const stopped: string = climb.climb.stopped.at
+    if (verdict.stopped_at !== stopped || verdict.best !== best) {
+      refuse(`the final judge audit is of the climb stopped at ${verdict.stopped_at ?? 'an unnamed time'}, best ${verdict.best ?? 'unnamed'}; it stopped at ${stopped}, best ${best}: move audit/${engine}/final aside and run audit.mjs --engine ${engine} --final again.`)
+    }
     const group = (name: string) => {
       const [fable, opus, items]: unknown[] = [verdict.agreement?.[`fable-same/${name}`], verdict.agreement?.[`opus-rewritten/${name}`], verdict.counts?.[name]]
       return typeof fable === 'number' && typeof opus === 'number' && typeof items === 'number' ? { fable, opus, items } : null

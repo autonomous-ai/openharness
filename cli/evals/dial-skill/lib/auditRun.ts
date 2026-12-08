@@ -18,8 +18,9 @@ import type { Usage } from './parse.js'
 import type { Scenario } from './scenarios.js'
 import { JUDGE_RESERVE_USD } from './spend.js'
 
-/** The sample's keys alone, so the committed audit folder holds no model text, and the rubric it audits. */
-interface State { rubric_sha: string; sample: string[]; paused_until: string | null }
+/** The sample's keys alone, so the committed audit folder holds no model text, and the rubric it audits. A final audit's
+ *  also names the stop it audits: the climb's stop time and best when the sample was drawn. */
+interface State { rubric_sha: string; sample: string[]; paused_until: string | null; stopped_at?: string; best?: string }
 
 /** A line of the git-ignored private.jsonl: a verdict with its reason, or a failed call, which was billed all the same.
  *  Each names the rubric it was asked under. */
@@ -38,13 +39,16 @@ const TRANSIENT = new Set(['rate_limited', 'overloaded', 'server_error'])
  *  `final` is the audit after the engine's climb has stopped (Decision 18): it reads every variant's rows of the climb
  *  flow in place of `rows`, needs a full fail stratum, and keeps everything under finalDir, so the first audit's files and
  *  the verdict a climb proposes under stay as they are. It refuses (2) a climb not stopped, or one whose best is the
- *  shipped text, as nothing then ships. */
+ *  shipped text, as nothing then ships. Its state and verdict name the stop they audit (the climb's `stopped.at` and
+ *  best), and it refuses (2) a state drawn for another stop. */
 export async function runAudit(
   o: { evalDir: string; engine: Engine; rows: readonly string[]; capUsd: number; scenarios: Scenario[]; window: RunWindow; resumeHours: number; final?: boolean },
   deps: { clock: Clock; judgeOf(model: string, rubrics: Record<'actionable' | 'states_ask', string>): Judge; ledgerFile: string; log(line: string): void },
 ): Promise<{ exit: 0 | 1 | 2 | 3 | 4 | 5 }> {
   // The engine's climb flow, whose every variant a final audit reads.
   const flow = dirname(AUDIT_ROWS[o.engine][0])
+  // The stop a final audit audits; none for the first.
+  let stop: { stopped_at: string; best: string } | undefined
   // Before anything is read or written: a verdict for one engine is never built on the other's lines.
   for (const folder of o.final ? AUDIT_ROWS[o.engine] : o.rows) {
     const engine = engineOf(jsonOf(join(o.evalDir, dirname(folder), '_state.json')) as { engine?: unknown } | null)
@@ -61,10 +65,12 @@ export async function runAudit(
       return { exit: 2 }
     }
     // An absent best is the base's, as the stager reads it.
-    if ((climb.best ?? 'baseline') === 'baseline') {
+    const best = climb.best ?? 'baseline'
+    if (best === 'baseline') {
       deps.log(`${flow}: the best is the shipped text; nothing ships, so there is no final audit.`)
       return { exit: 2 }
     }
+    stop = { stopped_at: climb.stopped.at, best }
   }
   const rows = o.final ? finalRowsOf(o.evalDir, flow) : o.rows
   // Next, so a judge that cannot be built (no CLAUDE_CONFIG_DIR) fails before the sample is drawn and frozen.
@@ -78,6 +84,11 @@ export async function runAudit(
   // After a rubric fix the old sample and verdicts audit the old rubric; a new audit starts from an empty folder.
   if (state && state.rubric_sha !== AUDIT_RUBRIC_SHA) {
     deps.log(`${stateFile} is of another rubric: move ${dir} aside to audit the current one.`)
+    return { exit: 2 }
+  }
+  // A climb resumed after its sample was drawn has rows and a best the sample was drawn without.
+  if (state && stop && (state.stopped_at !== stop.stopped_at || state.best !== stop.best)) {
+    deps.log(`${stateFile} was drawn for the climb stopped at ${stopOf(state)}; it stopped at ${stopOf(stop)}: move ${dir} aside to audit this stop.`)
     return { exit: 2 }
   }
   if (state?.paused_until && new Date(state.paused_until) > deps.clock.now()) {
@@ -116,6 +127,13 @@ export async function runAudit(
         deps.log(`The climb has stopped, so no more items come: the builder decides with the PO what ${ENGINE_NAMES[o.engine]}'s final audit judges.`)
         return { exit: 2 }
       }
+      // Rows judged under another rubric give no item at any rep: round 0 runs again under the current one.
+      if (read.some((r) => r.otherRubric > 0)) {
+        rows.forEach((folder, i) => {
+          if (read[i]!.otherRubric > 0) deps.log(`${folder}: ${read[i]!.otherRubric} rows were judged under another rubric: supersede them (flow-rows.ts supersede) and run round 0 again (README, "The judge audit"), then audit again.`)
+        })
+        return { exit: 2 }
+      }
       // Too few items. A second rep of the base's need runs gives more; the audit does not run them itself, as a pass
       // takes a person's OK, so it names them.
       for (const folder of rows) {
@@ -123,7 +141,7 @@ export async function runAudit(
       }
       return { exit: 2 }
     }
-    state = { rubric_sha: AUDIT_RUBRIC_SHA, sample: sample.map((item) => item.key), paused_until: null }
+    state = { rubric_sha: AUDIT_RUBRIC_SHA, sample: sample.map((item) => item.key), paused_until: null, ...stop }
     writeFileSync(stateFile, JSON.stringify(state, null, 2) + '\n')
   }
 
@@ -148,7 +166,7 @@ export async function runAudit(
           return { exit: 4 }
         }
         const id = `audit-${randomUUID()}`
-        reserve(deps.ledgerFile, { id, who: 'audit', claude: 1, codex: 0 })
+        reserve(deps.ledgerFile, { id, who: `audit ${o.engine}${o.final ? ' final' : ''}`, claude: 1, codex: 0 })
         try {
           const verdict = await j.judge(item.kind === 'line' ? 'actionable' : 'states_ask', item.kind === 'line' ? { ask: item.ask, line: item.text } : { ask: item.ask, answer: item.text })
           const usd = auditCost(j.model, verdict.usage)
@@ -190,7 +208,7 @@ export async function runAudit(
   writeFileSync(join(dir, 'report.md'), report.text)
   const verdict: AuditVerdict = {
     stands: report.stands, rubric_sha: AUDIT_RUBRIC_SHA, at: deps.clock.now().toISOString(), engine: o.engine, rows: [...rows], agreement: report.agreement,
-    counts: report.counts,
+    counts: report.counts, ...stop,
   }
   writeFileSync(o.final ? finalVerdictFile(o.evalDir, o.engine) : verdictFile(o.evalDir, o.engine), JSON.stringify(verdict, null, 2) + '\n')
   const stands = report.stands ? 'stands' : 'does not stand'
@@ -198,6 +216,11 @@ export async function runAudit(
     ? `The final audit of ${ENGINE_NAMES[o.engine]}: ${stands}: ${join('audit', o.engine, 'final', 'report.md')}.`
     : `The judge ${stands} for ${ENGINE_NAMES[o.engine]}: ${join('audit', o.engine, 'report.md')}.`)
   return { exit: report.stands ? 0 : 1 }
+}
+
+/** A stop as a refusal names it; a state drawn before stops were named has none. */
+function stopOf(s: { stopped_at?: string; best?: string }): string {
+  return `${s.stopped_at ?? 'an unnamed time'}, best ${s.best ?? 'unnamed'}`
 }
 
 /** A failed call's class, never its message, which may carry Claude Code's stderr. The transient classes are those the
