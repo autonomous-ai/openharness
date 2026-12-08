@@ -49,9 +49,9 @@ const listsOwn = (tab: DirectoryTab, member: { machineId: string; agentId: strin
   tab.panes.some((pane) => same(pane, member) && !pane.accountId)
 
 /**
- * The door's answer (core/input.ts `agent_keys`: `{ ok: true }`, or `{ ok: false, code, pressed, possibly? }`) as the
- * sender reads it. A key that went in, or may have (`possibly`), makes any failure unconfirmed: told the keys were not
- * taken, the leader would press them again, and they could answer the dialog that came next.
+ * The door's answer (core/input.ts `agent_keys`: `{ ok: true, pressed }`, or `{ ok: false, code, pressed, key?,
+ * possibly? }`) as the sender reads it. A key that went in, or may have (`possibly`), makes any failure unconfirmed:
+ * told the keys were not taken, the leader would press them again, and they could answer the dialog that came next.
  */
 function doorResult(answer: Record<string, unknown>): KeyPressResult {
   if (answer.ok === true) return { state: 'sent' }

@@ -22,7 +22,7 @@ describe('harness help agents', () => {
   it('lists harness keys, and says the tab\'s leader may answer with it', () => {
     const lines = agentsHelp().split('\n')
     expect(lines).toContain('        harness keys <teammate> <key> [<key>...]')
-    expect(lines).toContain('When a harness needs the person, tell the person: they answer it, or the tab\'s leader with harness keys.')
+    expect(lines).toContain('When a harness needs the person, tell the person, or answer it with harness keys if you lead its tab.')
     expect(agentsHelp()).not.toContain('only they answer it')
   })
   it('uses placeholders, never a real name', () => {

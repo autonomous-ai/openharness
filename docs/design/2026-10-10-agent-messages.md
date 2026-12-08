@@ -4,7 +4,7 @@ October 10, 2026.
 
 Harnesses in the same tab can message each other with one command, `harness send`. Harness delivers each
 message safely, says who sent it, and shows the traffic. Nothing else is built in: no roles, no inbox, no
-question ledger. The one addition is a tab leader's keys (below). Agents choose their own conventions on top.
+question ledger. The one addition is keys from the tab's leader (below). Agents choose their own conventions on top.
 
 ## Why
 
@@ -325,26 +325,35 @@ harness keys <teammate> <key> [<key>...]
   the leader should answer one is guidance (docs/joining.md). "Only the leader" guards against mistakes, not a
   hostile agent: every agent on the computer runs as the person.
 - **Which computers.** This one and the person's own other computers, by `harness send`'s path (the paired E2EE
-  relay). A computer shared with this one (a guest) and a tab another account owns are refused. In the person's own
-  tab shared with another account, keys pass only between the person's own harnesses: another account's harness is
+  relay). A computer shared with this one (a guest, `NOT_YOURS`: `<teammate> is on a computer shared with you, not
+  yours`) and a tab another account owns (`THEIR_TAB`: `<teammate> is in another account's tab, not yours`) are
+  refused. In the person's own tab shared with another account, keys pass only between the person's own harnesses: another account's harness is
   never a teammate for keys (`FOREIGN_TAB`: `<teammate> is on another account's computer, not yours`), and a leader
   of another account never counts as the leader (`NOT_LEADER`). An older teammate computer answers
   `<teammate>'s Harness is too old for keys`.
-- **Busy or unconfirmed.** `UNCONFIRMED`: the relay dropped after the request left, so the keys may have
-  gone in; read the teammate with `harness show` before pressing again. `PANE_BUSY` (counted as `busy`): the pane is
-  held by another write, or the request waited past its deadline; nothing was pressed.
+- **Busy, offline or unconfirmed.** `OFFLINE` (`<teammate>'s computer is offline`) only when the request never
+  left the leader's computer. `UNCONFIRMED` (`<teammate> may have taken the keys: read it with harness show before
+  pressing again`) whenever the keys may have gone in: some were pressed before one was not taken, or the answer was
+  lost after the request left (a line that closed or went quiet, a fault of the teammate's computer). `PANE_BUSY`
+  (`<teammate>'s pane is busy: try again`, counted as `busy`): a question's answer or the model picker holds the pane,
+  eight commands already wait for it, or it was not free in time; nothing was pressed. Each side has its deadline:
+  the teammate's computer reaches its key door within 10 s of the command's arrival or presses nothing, the door
+  waits for the pane 8 s at most, the leader's computer answers within 28 s (inside the daemon's 30 s wait for Agent
+  Messages) and the command line waits 40 s.
 - **The core's door.** The receiving computer's Agent Messages presses the keys through `agent_keys`, a door the core
-  offers every owner client of its local API (core/input.ts): up to 16 `LEGACY_KEYS` keys in one pane, one request at
-  a time per pane, under the pane's write lock and the control lease, so a command never interleaves with the person's
-  typing. It is an exception to the core audit's rule 5, for input (docs/design/2026-11-12-core-audit.md section 5).
+  offers every owner client of its local API (core/input.ts): up to 16 `LEGACY_KEYS` keys in one pane, under the
+  control lease, with the pane alone: after every other write in it, before any that comes while they press, so a
+  command never lands between a message's paste and its Enter. Desktop's raw terminal stream takes no lock, so an
+  Enter can submit a person's half-typed draft in that pane: no screen is read before a key. It is an exception to the core audit's rule 5, for input (docs/design/2026-11-12-core-audit.md section 5).
   A command that arrives twice is pressed once.
 - **What the person sees.** Each command is an entry of its own kind in the tab's history (within its 2,000):
   time, from → to, `keys: Enter` or `keys: 2 Enter`, and a short state, with a refusal's reason on a line under it,
   in Show Agent Messages. The teammate's pane header shows `⌨ <leader>` for about 5 seconds, from the same
   `messages_changed` frame as `← <sender>`; an older Desktop shows `← <leader>` there, as if a message.
 - **Limits.** 60 keys a minute per sender, then `60 keys a minute: try again in <n> s`.
-- **Logs and measures.** A log line per command with the tab, the count of keys and their kinds, and the result; no
-  content, no ids of people. The sending computer counts each command once, through Agent Messages' core link
+- **Logs and measures.** One log line per command on the sending computer, and one on the teammate's when it is
+  another, with the tab, the count of keys and their kinds (a digit as `digit`), and the result; no content, no ids of
+  people or harnesses. The sending computer counts each command once, through Agent Messages' core link
   (`count`): `agent_keys_sent` and `agent_keys_refused_<reason>`; the receiving computer counts nothing.
 
 ## What goes
