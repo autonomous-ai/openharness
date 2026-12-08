@@ -326,6 +326,7 @@ void fw_update_tick(uint32_t now_ms) { (void)now_ms; }
 void fw_confirm_session_up(uint32_t uptime_ms) { (void)uptime_ms; }
 void fw_confirm_session_down(void) {}
 bool fw_was_updated(char *version, size_t cap) { (void)version; (void)cap; return false; }
+bool fw_update_unconfirmed(void) { return false; }
 void last_words_report(void) {}
 void last_words_phase(lw_task_t task, const char *phase) { (void)task; (void)phase; }
 void last_words_rx(uint32_t ms) { (void)ms; }
