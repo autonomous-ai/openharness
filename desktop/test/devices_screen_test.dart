@@ -249,6 +249,43 @@ void main() {
     }
   }
 
+  testWidgets('the facts line leaves out a display size the firmware did '
+      'not report', (tester) async {
+    final dial = DialState();
+    final controller = DevicesController(
+      dial: dial,
+      accountId: 'facts',
+      sendSettings: (_, _) async => true,
+    );
+    await controller.load();
+    final round = deviceStatus('round');
+    // Pro firmware before #4849 reports face 0.
+    final pro = DialStatus.fromJson({
+      'attached': true,
+      'id': 'pro',
+      'mac': '00:11:22:33:44:66',
+      'fw': '0.1.21',
+      'hw': 'harness-pro',
+      'settings': {...round.settings!.toJson(), 'face': 0, 'round': false},
+    });
+    report(dial, [round, pro]);
+    await pump(tester, controller);
+    Future<void> select(String id) async {
+      final device = controller.devices.firstWhere((d) => d.status.id == id);
+      await tester.tap(find.byKey(ValueKey('device-card-${device.key}')));
+      await tester.pumpAndSettle();
+    }
+
+    await select('pro');
+    expect(find.text('Firmware 0.1.21'), findsOneWidget);
+    expect(find.textContaining('px display'), findsNothing);
+    await select('round');
+    expect(find.text('Firmware 0.0.101 · 466 px display'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+    dial.dispose();
+  });
+
   testWidgets(
     'unreachable computers have no cards or errors and return with saved names',
     (tester) async {
