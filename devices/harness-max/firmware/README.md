@@ -99,7 +99,9 @@ max: backlight <level>
 ## Log lines
 
 ```
-max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=<0x5D|0x14|none> session=<0|1> seq_gaps=<n> corrupt=<n> discarded=<n> isr_rx=<n> ring_drop=<n> talk=<n> sent=<n> cancel=<n> silent=<n> vfail=<n>
+max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=<0x5D|0x14|none> session=<0|1> seq_gaps=<n> corrupt=<n> discarded=<n> isr_rx=<n> ring_drop=<n> talk=<n> sent=<n> cancel=<n> silent=<n> vfail=<n> ppa=<0|1>
+display: PPA turn <w>x<h> at <x>,<y> landed after <ms> ms: the CPU turns from now on
+display: PPA turn <w>x<h> at <x>,<y> not landed in <ms> ms: the CPU turns from now on
 max: open sent
 max: open not sent (link busy)
 max: swipe sent
@@ -116,6 +118,10 @@ max: update offer refused (no update screen until M5)
   and `ring_drop` are the cable's counts. The frame maxima restart with each line.
 - The five talk numbers count from boot: `talk` talks started, `sent`, `cancel` (✕, or a tap before the mic opened),
   `silent` (closed by the 10 s rule) and `vfail` (a refused start, a voice error or a notice from the voice).
+- `ppa` is 1 while the PPA turns the strips and 0 once the CPU does: no PPA at boot, or a turn refused, late or lost.
+- `PPA turn ... landed after` and `not landed in` are errors: a strip's turn did not land in 250 ms. Late (within a
+  further 750 ms), it is on the glass; not landed, the CPU turns that strip again. Either way the CPU turns every later
+  strip and the board does not reboot. The size and place are the strip's on the glass.
 - `open sent` or `open not sent (link busy)` follows a tap on an agent's cell. `swipe sent` or `swipe not sent (link
   busy)` follows a move to the next or previous agent. No agent id is logged.
 - `stack` comes once, after the first talk begins: the bytes the touch and render tasks' stacks have never used, to
