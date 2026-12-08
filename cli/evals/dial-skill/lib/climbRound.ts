@@ -419,7 +419,7 @@ async function passes(ctx: Ctx, variant: string, { split, ids, reps }: Call): Pr
     const results = after.results.slice(before.results.length)
     const errors = after.errors.slice(before.errors.length)
     const added = [...results, ...errors]
-    settle(deps.ledgerFile, { id, ...unitsUsed(engine, { results, errors, probes: after.probes.length - before.probes.length }) })
+    settle(deps.ledgerFile, { id, ...unitsUsed(engine, ctx.judgeCallsOf, { results, errors, probes: after.probes.length - before.probes.length }) })
     scrub(ctx)
     const action = exitAction(code)
     if (action === 'pause') {
