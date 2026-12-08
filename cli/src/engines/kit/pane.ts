@@ -239,6 +239,15 @@ export function claudeWindowsComposer(lines: string[]): number {
   return top >= 0 && top + 1 < bottom && /^>(?:[\u00a0 ]|$)/.test(visible[top + 1]) ? top + 1 : -1
 }
 
+/** Claude Code's prompt box's top rule over a draft it caps (`─── ↑ 12 more ───`, 2.1.339, #4815), read untrimmed: only
+ *  Claude Code's own rule is drawn at the edge, a row the person typed is indented. */
+const CLAUDE_CAPPED_RULE = /^─{3,} ↑ \d+ more ─+$/
+/** The line of Claude Code's capped top rule, or -1: where its prompt box starts when the box shows no `❯` row. Read on
+ *  every screen, so a row is cleaned only when it holds the `↑`: cleaning each made a reading a quarter slower. */
+export function claudeCappedRule(lines: string[]): number {
+  return lines.findLastIndex((line) => line.includes('↑') && CLAUDE_CAPPED_RULE.test(stripAnsi(line).replace(/\u00a0/g, ' ').trimEnd()))
+}
+
 export function inspectPane(engine: AgentEngine, capture: string, takeover: Takeover = () => null, planPattern = /\bplan mode on\b/i): PaneInspection {
   if (engine === 'opencode') return inspectGutterBoxPane(capture, true)
   if (engine === 'copilot') return inspectGutterBoxPane(capture, false)
@@ -291,7 +300,10 @@ function currentPaneUi(rawLines: string[], promptIndex: number): string {
 
 export function paneModal(engine: AgentEngine, capture: string, readTakeover: Takeover = () => null): PaneTakeover | 'permission' | 'menu' | null {
   const rawLines = capture.split('\n')
-  const currentUi = currentPaneUi(rawLines, latestPromptLine(rawLines, promptMarker(engine)))
+  // Claude Code's box capped over a tall draft shows no `❯` row: read from the person's last message, the reply above the
+  // box held the Enter as a dialog's (#4815).
+  const prompt = latestPromptLine(rawLines, promptMarker(engine))
+  const currentUi = currentPaneUi(rawLines, engine === 'claude' ? Math.max(prompt, claudeCappedRule(rawLines)) : prompt)
   const takeover = readTakeover(capture, currentUi)
   if (takeover) return takeover
   // Below the prompt line: that line is the composer, or the echo of the last message, and either can
