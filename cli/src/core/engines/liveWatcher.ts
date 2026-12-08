@@ -1,5 +1,6 @@
 import chokidar, { type FSWatcher } from 'chokidar'
 import { guardTranscripts, pathToWatch } from '../../lib/pathToWatch.js'
+import { isTranscriptFile, transcriptWaits } from '../../lib/transcriptWaits.js'
 import type { Watcher } from '../../watcher/watcher.js'
 import { createLiveSessions, type LiveSessionDeps } from './liveSessions.js'
 import type { OtherStreams } from './otherStreams.js'
@@ -25,12 +26,37 @@ export function createLiveWatcher(local: Watcher, deps: Omit<LiveSessionDeps, 'w
       live.changed(path)
     }, 60))
   }
+  /** A transcript waited for is a regular file now: chokidar, which dropped it as missing or deleted, watches it anew,
+   *  and the change it missed meanwhile is read. */
+  const present = (path: string): void => {
+    let found = false
+    for (const [watchedAs, given] of paths) {
+      if (given !== path) continue
+      found = true
+      void signals?.unwatch(watchedAs)
+      signals?.add(watchedAs)
+    }
+    if (found) live.changed(path)
+  }
+  /** Chokidar watches the folder of a transcript that is not a regular file, and closing that watch blocks the loop
+   *  0.5-6 s on macOS (#4890): such a transcript is waited for instead. A check that settles once the path is no longer
+   *  followed, or the watcher stopped, does nothing. One found a file is added again: it may have appeared after
+   *  chokidar's own look, and chokidar ignores an add of a file it watches. */
+  const check = (watchedAs: string, path: string): void => {
+    void isTranscriptFile(path).then(file => {
+      if (paths.get(watchedAs) !== path || !signals) return
+      if (file) signals.add(watchedAs)
+      else transcriptWaits.wait(path, () => present(path))
+    })
+  }
   const live = createLiveSessions({ ...deps,
     watch(path) {
       const watchedAs = pathToWatch(path)
       if (watchedAs === undefined) return
       paths.set(watchedAs, path)
-      signals?.add(watchedAs)
+      if (!signals) return // start() watches and checks it.
+      signals.add(watchedAs)
+      check(watchedAs, path)
     },
     unwatch(path) {
       for (const [watchedAs, given] of paths) {
@@ -38,21 +64,31 @@ export function createLiveWatcher(local: Watcher, deps: Omit<LiveSessionDeps, 'w
         paths.delete(watchedAs)
         void signals?.unwatch(watchedAs)
       }
+      transcriptWaits.cancel(path)
     },
   })
   const watcher: Pick<Watcher, 'on' | 'start' | 'stop' | 'addSession' | 'removeSession' | 'hold' | 'tails' | 'setTail' | 'pollSession' | 'pollAll'> = {
     on: local.on.bind(local),
     start() {
       local.start()
-      signals ??= guardTranscripts(chokidar.watch([...paths.keys()], { ignoreInitial: true }))
+      if (signals) return
+      signals = guardTranscripts(chokidar.watch([...paths.keys()], { ignoreInitial: true }))
         .on('add', path => live.changed(followed(path))).on('change', path => change(followed(path)))
-        .on('unlink', path => live.changed(followed(path)))
+        .on('unlink', path => {
+          const given = followed(path)
+          live.changed(given)
+          if (paths.has(path)) transcriptWaits.wait(given, () => present(given))
+        })
+      for (const [watchedAs, path] of paths) check(watchedAs, path)
     },
     async stop() {
       for (const timer of followUps.values()) clearTimeout(timer)
       followUps.clear()
-      await Promise.all([local.stop(), live.stop(), signals?.close()])
+      for (const path of paths.values()) transcriptWaits.cancel(path)
+      // Cleared before the close is awaited, so a check that settles meanwhile starts no wait.
+      const closing = signals
       signals = null
+      await Promise.all([local.stop(), live.stop(), closing?.close()])
     },
     async addSession(session, options) {
       if (!deps.handles(session.engine)) return local.addSession(session, options)

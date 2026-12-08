@@ -195,17 +195,22 @@ describe('waiting for a followed transcript', () => {
     await p.watcher.stop()
   })
 
-  it('a deleted transcript is waited for', async () => {
+  it('a deleted transcript is waited for, and once written again, watched as a file and read', async () => {
     const p = setup()
-    files.add('/after')
+    files.add('/after'); files.add('/other')
     p.watcher.start()
-    p.deps.watch('/after')
+    p.deps.watch('/other'); p.deps.watch('/after')
     await settled()
     expect(wait).not.toHaveBeenCalled()
     p.events.get('unlink')!('/after')
     expect(p.remote.changed).toHaveBeenCalledExactlyOnceWith('/after')
     expect(wait).toHaveBeenCalledExactlyOnceWith('/after', expect.any(Function))
     expect(p.remote.changed.mock.invocationCallOrder[0]).toBeLessThan(wait.mock.invocationCallOrder[0]!)
+    p.signals.add.mockClear(); p.remote.changed.mockClear()
+    onPresent('/after')()
+    expect(p.signals.unwatch).toHaveBeenCalledExactlyOnceWith('/after')
+    expect(p.signals.add).toHaveBeenCalledExactlyOnceWith('/after')
+    expect(p.remote.changed).toHaveBeenCalledExactlyOnceWith('/after')
     await p.watcher.stop()
   })
 
