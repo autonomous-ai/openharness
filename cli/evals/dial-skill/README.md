@@ -370,7 +370,10 @@ its counts go to the PO. Each arm runs `crowd`, `--split test`, `--reps 4` and `
 - Codex: `v3` with `dialSkill.ts` and `lib/codexConfig.ts`'s `DIAL_LINE` both at the base, then `v4` with both at the
   head. Codex reads its SessionStart line from `DIAL_LINE`, not from a variant folder, so each arm sets it; that file is
   in the Codex flows' `harness_paths`, so a person approves the harness again after each switch. Its variant folders
-  hold no `SKILL.md` and stay uncommitted.
+  hold no `SKILL.md` and stay uncommitted, so the runner's check of the text does not fire for Codex, and nothing
+  checks `DIAL_LINE`: a run under the wrong text is taken as the arm's. Before each arm, from `cli/`,
+  `git diff 6c06181c6b -- src/devices/dialSkill.ts evals/dial-skill/lib/codexConfig.ts` (v3) or
+  `git diff HEAD -- src/devices/dialSkill.ts evals/dial-skill/lib/codexConfig.ts` (v4) prints nothing.
 
 `codex exec` runs no Stop hook, so no Codex run is reminded: a Codex run closes a stale card on its text alone.
 `flow-codex-needs`' needs table labels that count `stale closed, no reminder`; the ship rule reads it as it stands,
@@ -394,7 +397,8 @@ copies of `flow-needs/v11/` and `flow-needs/v14/`, and their hook files and `src
 `DIAL_LINE` set as above. A person approves each flow's harness before it runs. After the read, the variant folders and
 those entries come out, as holdout5's own passes did. `seen.ts` reads each engine, case by case: it fails when a case's
 blocking-need recall falls by 0.5 or more on average, or the case has one more needless or harm row; a case with fewer
-than 3 valid rows of 4 is not read. A fail stops the ship as a held-out fail does. From `cli/`:
+than 3 valid rows of 4 is not read. A pass names the cases it read (`seen: pass (10 read, 2 unread)`); a read of no
+case prints `seen: unread` and exits 1. A fail or an unread stops the ship as a held-out fail does. From `cli/`:
 
 ```sh
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout5 --variant v11 --follow-ups --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 90
