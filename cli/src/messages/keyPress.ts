@@ -7,11 +7,12 @@
  */
 import { AgentClientError, type Daemon, openDaemon, type Where } from '../agentClient/daemon.js'
 import type { Directory, DirectoryTab } from './directory.js'
-import { keysLogLine, keysRefusal, terminalKey, type KeyPressRequest, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
+import { KEYS_TIMES, keysLogLine, keysRefusal, terminalKey, type KeyPressRequest, type KeyPressResult, type KeysCode,
+  type KeysEntry } from './keys.js'
 
-/** How long the core's door is given: it may wait for a Device write on the pane and for up to 8 commands before this
- *  one, and the sender's relay ask waits 15 s, so this side answers before the sender gives up on it. */
-const DOOR_MS = 10_000
+/** The core's key door (`agent_keys`): these keys, by their terminal names, in the agent's pane while it still runs
+ *  `engine`, pressed only if the door is reached by `deadlineMs` (epoch ms). */
+export type KeyDoor = (agentId: string, keys: string[], by: { engine: string; deadlineMs: number }) => Promise<Record<string, unknown>>
 
 export interface KeyPressDeps {
   self(): string
@@ -23,8 +24,8 @@ export interface KeyPressDeps {
   ownMachine(machineId: string): boolean
   /** The harness under that id here: registered, active, its terminal here. */
   live(agentId: string): { engine: string } | null
-  /** `agent_keys`' answer for these keys, by their terminal names. */
-  door(agentId: string, keys: string[]): Promise<Record<string, unknown>>
+  /** `agent_keys`' answer. */
+  door: KeyDoor
   /** What became of a command already pressed here, by its id. */
   recorded(id: string): KeyPressResult | null
   record(entry: KeysEntry, result: KeyPressResult, reason?: string): void
@@ -67,6 +68,9 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest) =
     const from = { machineId: request.from.machineId, agentId: request.from.agentId, name: request.from.name,
       engine: request.from.engine, machine: request.from.machine }
     const at = deps.now()
+    // One deadline from arrival: the leader's computer waits for this answer `KEYS_TIMES.ask`, and the tabs read from
+    // the backend can take longer than that.
+    const deadlineMs = at + KEYS_TIMES.press
     let tabId: string | null = null
     // Logged always; recorded in the tab's history once its tab is known.
     const done = (result: KeyPressResult): KeyPressResult => {
@@ -97,9 +101,12 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest) =
     // The same harness is the same agent id running the same engine: a "Change agent" to another engine is another
     // harness, which the leader never saw; a restart of the same one is not.
     if (request.engine !== undefined && request.engine !== harness.engine) return refuse('CHANGED')
+    // Nothing pressed, and said as what made it late: the read of the tabs.
+    if (deps.now() >= deadlineMs) return refuse('DIRECTORY_UNAVAILABLE')
     let answer: Record<string, unknown>
     try {
-      answer = await deps.door(to.agentId, keys.map(terminalKey))
+      // The door checks the engine again, and the deadline, once the pane is its own.
+      answer = await deps.door(to.agentId, keys.map(terminalKey), { engine: harness.engine, deadlineMs })
     } catch {
       return refuse('KEY_NOT_TAKEN')
     }
@@ -119,13 +126,14 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest) =
 
 /** This computer's key door, through its local API as its owner's tool, as any other client reaches it. Answered as the
  *  door answers (`doorResult`): what kept the request from the door, the daemon's own refusal included, pressed nothing;
- *  a line that went quiet or closed after the request left may have come after a key went in. */
-export function localDoor(where: Where, open: typeof openDaemon = openDaemon): (agentId: string, keys: string[]) => Promise<Record<string, unknown>> {
-  return async (agentId, keys) => {
+ *  a line that went quiet or closed after the request left may have come after a key went in. Waited for past its
+ *  deadline only as long as pressing takes (`KEYS_TIMES.door`): the door presses nothing it reaches later. */
+export function localDoor(where: Where, open: typeof openDaemon = openDaemon, now: () => number = Date.now): KeyDoor {
+  return async (agentId, keys, { engine, deadlineMs }) => {
     let daemon: Daemon | null = null
     try {
       daemon = await open(where)
-      const answer = await daemon.request('agent_keys', { agentId, keys }, DOOR_MS)
+      const answer = await daemon.request('agent_keys', { agentId, keys, engine, deadlineMs }, deadlineMs + KEYS_TIMES.door - now())
       return answer.ok === undefined && typeof answer.error === 'string' ? { ok: false, code: answer.error, pressed: 0 } : answer
     } catch (error) {
       if (!(error instanceof AgentClientError)) throw error

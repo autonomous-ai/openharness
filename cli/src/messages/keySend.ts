@@ -10,7 +10,7 @@ import type { AGENT_KEYS_REFUSALS, ProductUsageMetric } from '../lib/productUsag
 import type { RegisteredSession } from '../lib/registry.js'
 import type { Directory, DirectoryTab, Member } from './directory.js'
 import {
-  checkKeys, keysLogLine, keysRefusal, type KeyPressRequest, type KeyPressResult, type KeyRate, type KeysCode, type KeysEntry,
+  checkKeys, KEYS_TIMES, keysLogLine, keysRefusal, type KeyPressRequest, type KeyPressResult, type KeyRate, type KeysCode, type KeysEntry,
 } from './keys.js'
 import { MessageError } from './model.js'
 import { NotSentError, RefusedError } from './rpc.js'
@@ -39,8 +39,8 @@ export interface KeySendDeps {
   way(member: Member): 'here' | 'relay' | 'shared' | 'foreign'
   /** This computer's own receiving side (keyPress.ts), which records the command as any receiving computer does. */
   pressHere(request: KeyPressRequest): Promise<KeyPressResult>
-  /** An `agent_messages` request to another of the person's machines over the paired relay (rpc.ts), 15 s. */
-  ask(machineId: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>
+  /** An `agent_messages` request to another of the person's machines over the paired relay (rpc.ts). */
+  ask(machineId: string, payload: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>>
   rate: KeyRate
   record(entry: KeysEntry, result: KeyPressResult, reason?: string): void
   count(metric: ProductUsageMetric): void
@@ -88,6 +88,7 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
   /** The command, refused in the order the sender can act on: its own pane and setting, the keys, then the teammate.
    *  `seen.tab` is the tab once one is known, for the log. */
   async function keys(payload: Record<string, unknown>, checked: ReturnType<typeof checkKeys>, seen: { tab: string }): Promise<string> {
+    const started = deps.now()
     const pane = typeof payload.pane === 'string' ? payload.pane : ''
     const session = pane ? deps.sender(pane) : null
     if (!session) throw new MessageError('NOT_A_HARNESS', 'This pane is not a harness Harness knows. Run harness keys from an agent\'s pane.')
@@ -113,6 +114,9 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
     if (!tab) throw refusal('FOREIGN_TAB', { name: mate.name })
     seen.tab = tab.id
     const at = deps.now()
+    // The tabs and the names read: the teammate's computer is asked only while its whole time is left of this command's,
+    // so the command line never gives up while a press may still happen. Nothing is sent, and nothing taken of the rate.
+    if (at - started > KEYS_TIMES.send - KEYS_TIMES.ask) throw refusal('DIRECTORY_UNAVAILABLE')
     const retryIn = deps.rate.wait(session.agentId, checked.keys.length, at)
     if (retryIn > 0) throw refusal('RATE_LIMITED', { retryIn })
     deps.rate.take(session.agentId, checked.keys.length, at)
@@ -129,7 +133,7 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
       return request.id
     }
     const entry: KeysEntry = { id: request.id, tabId: tab.id, from: request.from, to: request.to, keys: checked.keys, at }
-    const result = await deps.ask(mate.member.machineId, { action: 'press', ...request }).then(
+    const result = await deps.ask(mate.member.machineId, { action: 'press', ...request }, KEYS_TIMES.ask).then(
       // An answer that is not `sent` says nothing of the keys: they may have gone in.
       (answer): KeyPressResult => (answer.state === 'sent' ? { state: 'sent' } : { error: 'UNCONFIRMED' }),
       (error: unknown): KeyPressResult => ({ error: relayCode(error) }))

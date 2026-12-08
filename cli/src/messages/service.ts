@@ -44,7 +44,7 @@ import { type DirectoryTab, MessageDirectory, type Member } from './directory.js
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
 import { type DeliveryStatus, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, note, parseMessage, type Recipient, rendered, type TabNote, type Teammate } from './model.js'
-import { createKeyPress, localDoor } from './keyPress.js'
+import { createKeyPress, type KeyDoor, localDoor } from './keyPress.js'
 import { createKeySend } from './keySend.js'
 import { KeyRate, keysMessage, keysRefusal, parseKeyPress, type KeyPressRequest, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
 import { TOLD_TAB, tellRefusal, toldText } from './tell.js'
@@ -97,7 +97,7 @@ export interface MessagesOptions {
   tasks?: TaskReader
   /** This computer's key door: `agent_keys` through its own local API as its owner's tool (keyPress.ts `localDoor`), the
    *  door every client presses keys by; a test's own. */
-  pressKeys?: (agentId: string, keys: string[]) => Promise<Record<string, unknown>>
+  pressKeys?: KeyDoor
 
   now?: () => number
 }
@@ -1227,7 +1227,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       return session?.active && core.agents.terminalAvailable(agentId) ? { engine: session.engine } : null
     },
     // The machine id read at each press: it is the sign-in's, which can change while this service runs.
-    door: options.pressKeys ?? ((agentId, keys) => localDoor(at(self()))(agentId, keys)),
+    door: options.pressKeys ?? ((agentId, keys, by) => localDoor(at(self()))(agentId, keys, by)),
     recorded: keysResult,
     record: recordKeys,
     log: (line) => console.log(line),
@@ -1265,7 +1265,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // A machine neither this one nor the account's is one shared with this account: its owner's, never the person's.
     way: (member) => (foreign(member) ? 'foreign' : member.machineId === self() ? 'here' : ownMachine(member.machineId) ? 'relay' : 'shared'),
     pressHere: pressKeys,
-    ask: (machineId, payload) => rpc(at(machineId), payload, 15_000),
+    ask: (machineId, payload, timeoutMs) => rpc(at(machineId), payload, timeoutMs),
     rate: new KeyRate(),
     record: recordKeys,
     count: (metric) => core.count?.(metric),

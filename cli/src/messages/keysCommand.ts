@@ -4,7 +4,7 @@
  * says who is sending, and the daemon that made it judges the command.
  */
 import { paneCommand, type PaneCommandDeps } from './command.js'
-import { KEYS_LIMITS, KEYS_LIST } from './keys.js'
+import { KEYS_LIMITS, KEYS_LIST, KEYS_TIMES } from './keys.js'
 import { MessageError } from './model.js'
 
 export const KEYS_USAGE = `harness keys — press keys in a teammate's pane, as the tab's leader
@@ -38,6 +38,7 @@ export function keysCommand(argv: readonly string[], deps: PaneCommandDeps = {})
     parse: parseKeysArgs,
     payload: (args, pane) => ({ action: 'keys', pane, to: args.name, keys: args.keys }),
     print: () => 'sent',
-    timeoutMs: 30_000,
+    // Past the daemon's own time for a command: never the generic timeout while a press may still happen.
+    timeoutMs: KEYS_TIMES.wait,
   })
 }

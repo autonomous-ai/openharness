@@ -17,6 +17,12 @@ export const KEYS_LIST = 'Enter, Esc, Up, Down, Left, Right, Tab, 0-9, C-c'
  *  sender (the spec's "Limits"). */
 export const KEYS_LIMITS = { perCommand: 16, digits: 1, perMinute: 60, windowMs: 60_000 } as const
 
+/** How long each side of a command may take, from when the command reached it, so no side gives up while a press may
+ *  still happen: the teammate's computer reaches its key door by `press`, which then answers within `door`; the
+ *  leader's computer asks it, waiting `ask` (both of those, and the relay there and back), only while `ask` is left of
+ *  its own `send`; the command line waits `wait`, past `send`. */
+export const KEYS_TIMES = { press: 10_000, door: 5_000, ask: 20_000, send: 35_000, wait: 40_000 } as const
+
 export type KeysCode = 'USAGE' | 'BAD_KEY' | 'ONE_DIGIT' | 'TOO_MANY_KEYS' | 'RATE_LIMITED' | 'NOT_LEADER'
   | 'NOT_IN_TAB' | 'NOT_YOURS' | 'FOREIGN_TAB' | 'TOO_OLD' | 'CHANGED' | 'OFFLINE' | 'UNCONFIRMED'
   | 'NOT_RUNNING' | 'KEY_NOT_TAKEN' | 'PANE_BUSY' | 'TEAMMATE_OFF' | 'DIRECTORY_UNAVAILABLE'
