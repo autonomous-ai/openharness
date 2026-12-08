@@ -495,6 +495,10 @@ export class AutonomousDeviceService {
   delivery(event: AutonomousDeviceDelivery): void {
     const entry = this.deliveries.get(event.deliveryId)
     if (!entry || entry.receipt.agentId !== event.sessionId) return
+    // Typed into a running turn that holds it as its follow-up (lib/sessionInput.ts TYPED_MID_TURN, #4836): said delivered
+    // just before, with no turn of its own to come. It stays delivered: the lamp has no `taken`, and `started` would tie it
+    // to the turn running, usually the person's, and to that turn's end.
+    if (event.state === 'unknown' && event.reason === 'typed_mid_turn') return
     this.update(entry, event.state, event.reason)
   }
   revoke(deviceId: string): void {

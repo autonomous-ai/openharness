@@ -156,6 +156,15 @@ describe('the session input controller\'s dependencies', () => {
     await vi.waitFor(() => expect(taken).toHaveBeenCalledTimes(3))
   })
 
+  it('reads the prompt of a session\'s last turn from its transcript, when it was given the reader, and none otherwise', async () => {
+    const lastTurn = vi.fn(async (sessionId: string) => sessionId === 's1' ? { userMessage: 'hello', assistantText: 'hi' } : null)
+    const wired = sessionInputDeps(deps({ lastTurn }).deps, () => lock([]))
+    expect(await wired.readLastPrompt!(agents.get('a1')!)).toBe('hello')
+    expect(lastTurn).toHaveBeenCalledExactlyOnceWith('s1')
+    expect(await wired.readLastPrompt!(agents.get('cx')!)).toBeNull()
+    expect('readLastPrompt' in sessionInputDeps(deps().deps, () => lock([]))).toBe(false)
+  })
+
   it('hands the controller the move gate when it was given one, and none otherwise', () => {
     const { deps: given } = deps()
     expect('moveGate' in sessionInputDeps(given, () => lock([]))).toBe(false)

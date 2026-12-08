@@ -1463,6 +1463,12 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   backend.sessionsProvider = history.sessionsList
   // An agent whose turns keep ending at once has its automatic writes held a while (core/turns/shortTurnGuard.ts).
   const shortTurns = createShortTurnGuard({ now: Date.now, log: (line) => console.warn(line) })
+  // The turn's last text, for its recap, whatever the engine (core/transcripts/lastTurn.ts).
+  const readLastTurn = createLastTurnReader({
+    readerFor: engineReaders.forEngine,
+    bySession: (sessionId) => registry.bySession(sessionId),
+    storeOf,
+  })
   // Everything the core writes into a pane, and the device's pane lock (core/input.ts).
   const inputs = createInput({
     shortTurns,
@@ -1495,6 +1501,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     moveGate,
     // Its waitingFor changed: every window gets the agent's frame again.
     sync: (id) => { const session = registry.resolve(id); if (session) syncSession(session) },
+    // Cursor's box still echoes the last prompt after a restart, which only the transcript tells from a draft.
+    lastTurn: readLastTurn,
     // A first task typed stays on its row until a turn takes it (core/input.ts). Typed again as the binding pass types it,
     // once the pass's registry transaction commits (core/agents/bind.ts `takeFirstTask`).
     firstTask: {
@@ -1565,12 +1573,6 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const questionWatcher = asking.questionWatcher
 
 
-  // The turn's last text, for its recap, whatever the engine (core/transcripts/lastTurn.ts).
-  const readLastTurn = createLastTurnReader({
-    readerFor: engineReaders.forEngine,
-    bySession: (sessionId) => registry.bySession(sessionId),
-    storeOf,
-  })
   // Recaps: turn cards, notifications, cut by the recaps (services/recaps.ts) from the lifecycle the core tells (core/turns/recaps.ts).
   const recaps = createRecaps({
     port: () => ports.recaps, turnActivity, clients: backend, deviceIsWatching, cableWatchingLocal, sessionTurnOpen,

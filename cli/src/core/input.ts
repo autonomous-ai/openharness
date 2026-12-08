@@ -14,7 +14,7 @@ import type { WifiFeed } from './wifi.js'
 import { deviceErrorText } from './cardText.js'
 import { adaptSlashCommand } from '../lib/goalCommand.js'
 import { errorKind, sid } from '../lib/log.js'
-import type { LiveEvent } from '../engines/kit/events.js'
+import type { LastTurnText, LiveEvent } from '../engines/kit/events.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { MoveGate } from '../lib/hostMove/gate.js'
 import { BOX_NOT_EMPTY, OPENCLAW_NOT_READY, SessionInputController, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps } from '../lib/sessionInput.js'
@@ -70,6 +70,9 @@ export interface InputDeps {
   engineStarting?: (engine: string) => Promise<boolean> | null
   /** An agent's frame changed outside the registry (its `waitingFor`): pushed to every window again. */
   sync?: (id: string) => void
+  /** A session's last turn from its transcript (core/transcripts/lastTurn.ts): its prompt is what Cursor's box still echoes
+   *  after a restart (lib/sessionInput.ts `clearLastPromptEcho`). */
+  lastTurn?: (sessionId: string) => Promise<LastTurnText | null>
   /** An agent's first task on its row (lib/registry.ts): moved back from typed to waiting untyped before its OpenClaw box
    *  is cleared (`untypeFirstTask`), true once saved; typed again when that clear did not empty the box (`takeFirstTask`),
    *  the task once saved; and let go once a turn took it (`firstTaskTaken`), true once saved. */
@@ -206,7 +209,7 @@ export function sessionInputDeps(
   deps: InputDeps,
   deviceInput: () => Pick<AutonomousDeviceInput, 'legacyWrite'>,
 ): SessionInputDeps {
-  const { resolve, terminal, deliveries, device, clients, agentIdFor, openTurn, emit, firstTask } = deps
+  const { resolve, terminal, deliveries, device, clients, agentIdFor, openTurn, emit, firstTask, lastTurn } = deps
   const { captureTerminal, validateTerminal, keyTerminalAction } = terminal
   const writeMessage = messageWriter(deps)
   const holdDelivery = deliveryHold(deps.submission)
@@ -222,6 +225,7 @@ export function sessionInputDeps(
           (error: unknown) => console.error(`[agent] ${sid(id)} first task typed kept · ${errorKind(error)}`))
       },
     } : {}),
+    ...(lastTurn ? { readLastPrompt: async (session: RegisteredSession) => (await lastTurn(session.sessionId))?.userMessage ?? null } : {}),
     readScreen: deps.readScreen,
     submission: deps.submission,
     getSession: (id) => resolve(id),
