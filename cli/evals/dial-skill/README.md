@@ -365,13 +365,12 @@ read by its needs table (Needless, from 2026-12-08), not by `score`. `flow-needs
 Its held-out pass is run by a builder who did not write the texts, in a throwaway home, never the person's agents, and
 its counts go to the PO. Each arm runs `crowd`, `--split test`, `--reps 4` and `--follow-ups`:
 
-- Claude Code: `v11` with `cli/src/devices/dialSkill.ts` set to the base's file (the runner refuses `v11` while it holds
-  v14's text), then `v14` with the file as checked in.
+- Claude Code: `v11` with `--skill-file` its own `SKILL.md`, the base's text, then `v14` as checked in.
 - Codex: `v3` with `dialSkill.ts` and `lib/codexConfig.ts`'s `DIAL_LINE` both at the base, then `v4` with both at the
   head. Codex reads its SessionStart line from `DIAL_LINE`, not from a variant folder, so each arm sets it; that file is
   in the Codex flows' `harness_paths`, so a person approves the harness again after each switch. Its variant folders
-  hold no `SKILL.md` and stay uncommitted, so the runner's check of the text does not fire for Codex, and nothing
-  checks `DIAL_LINE`: a run under the wrong text is taken as the arm's. Before each arm, from `cli/`,
+  stay uncommitted: the runner writes the text it stages into each at its first pass and refuses a resumed one under
+  another, but nothing checks `DIAL_LINE`: a run under the wrong line is taken as the arm's. Before each arm, from `cli/`,
   `git diff 6c06181c6b -- src/devices/dialSkill.ts evals/dial-skill/lib/codexConfig.ts` (v3) or
   `git diff HEAD -- src/devices/dialSkill.ts evals/dial-skill/lib/codexConfig.ts` (v4) prints nothing.
 
@@ -388,7 +387,7 @@ answers, about five turns, twice over. Codex's runs have no turn limit to raise.
 its cut gate: a `cut: fail` stops the ship as a held-out fail does. From `cli/`:
 
 ```sh
-npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-needs --variant v11 --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 90
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-needs --variant v11 --skill-file evals/dial-skill/flow-needs/v11/SKILL.md --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 90
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-needs --variant v14 --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 180
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-needs --variant v3 --agents codex --condition crowd --split test --reps 4 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 16 --codex-exec-cap 62 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-needs --variant v4 --agents codex --condition crowd --split test --reps 4 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 32 --codex-exec-cap 62 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
@@ -409,7 +408,7 @@ one more needless or harm row; a case with fewer than 3 valid rows of 4 is not r
 ship as a held-out fail does. From `cli/`:
 
 ```sh
-npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout5 --variant v11 --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 90
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout5 --variant v11 --skill-file evals/dial-skill/flow-holdout5/v11/SKILL.md --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 90
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout5 --variant v14 --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 180
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-holdout5 --variant v3 --agents codex --condition crowd --split test --reps 4 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 16 --codex-exec-cap 82 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-holdout5 --variant v4 --agents codex --condition crowd --split test --reps 4 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 32 --codex-exec-cap 82 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]

@@ -742,8 +742,8 @@ Each has a `done` check.
 - Consumes: `DIAL_SKILLS.claude` and `DIAL_START_LINE` (Task 3), stop.ts (Task 7), `remind` and `reason` (Task 10),
   the 12 scenarios (11a to 11d), `seen.ts`'s command (Task 16).
 - Produces the pass's arms:
-  - Claude Code: `v11` (the shipped text and Stop answer, run with `cli/src/devices/dialSkill.ts` set to the base's
-    text) against `v14`.
+  - Claude Code: `v11` (the shipped text and Stop answer, run with `--skill-file` its own `SKILL.md`, #4865) against
+    `v14`.
   - Codex: `v3` (the shipped text and line, with `dialSkill.ts` and `lib/codexConfig.ts`'s `DIAL_LINE` at the base)
     against `v4` (the new text and line, both at the head). Codex reads its SessionStart line from `DIAL_LINE`, not
     from a variant folder, so each arm sets it. `lib/codexConfig.ts` is in the Codex flows' `harness_paths`, so a person
