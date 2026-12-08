@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/state/pane_arrangement.dart';
 import 'package:harness/state/pane_preset.dart';
+import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_font_store.dart';
 import 'package:harness/widgets/pane_grid.dart';
 import 'package:harness/widgets/terminal_panel.dart';
@@ -252,6 +253,113 @@ void main() {
       app.dispose();
     },
   );
+
+  // The pane area ends at the top of the footer's strip (#4811): a focused
+  // pane stays above it when the window gets shorter, and the area's own
+  // scrollbar shows the rows below.
+  ScrollController verticalScroll(WidgetTester tester) => tester
+      .widgetList<SingleChildScrollView>(find.byType(SingleChildScrollView))
+      .firstWhere((view) => view.scrollDirection == Axis.vertical)
+      .controller!;
+  bool verticalThumbShown(WidgetTester tester) {
+    final controller = verticalScroll(tester);
+    return tester
+        .widgetList<RawScrollbar>(
+          find.byWidgetPredicate((w) => w is RawScrollbar),
+        )
+        .any(
+          (bar) =>
+              identical(bar.controller, controller) &&
+              bar.thumbVisibility == true,
+        );
+  }
+
+  Finder panel(TerminalPane pane) => find.descendant(
+    of: find.byKey(ValueKey('pane-frame:${pane.id}')),
+    matching: find.byType(TerminalPanel),
+  );
+
+  testWidgets(
+    'a shorter window keeps the focused pane above the footer and shows the vertical scrollbar',
+    (tester) async {
+      final app = createApp();
+      app.machineStates['m']!.nodeOnline = true;
+      for (var i = 0; i < 4; i++) {
+        app.adoptSessionForTest(terminal('a$i', []));
+      }
+      app.setPreset(4, PanePreset.quad);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1400, 832);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(home: PaneGrid(notifier: app, swarmMode: true)),
+      );
+      await tester.pump();
+      final focused = app.panes.last;
+      await tester.tap(panel(focused));
+      // Past the double-click window the click leaves open.
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(app.focusedPaneId, focused.id);
+      expect(verticalThumbShown(tester), isFalse);
+
+      tester.view.physicalSize = const Size(1400, 470);
+      await tester.pump();
+      final grid = tester.getRect(find.byType(PaneGrid));
+      final frame = tester.getRect(
+        find.byKey(ValueKey('pane-frame:${focused.id}')),
+      );
+      expect(verticalScroll(tester).position.maxScrollExtent, greaterThan(0));
+      expect(frame.bottom, lessThanOrEqualTo(grid.bottom));
+      expect(verticalThumbShown(tester), isTrue);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  for (final zoomed in [false, true]) {
+    testWidgets(
+      '${zoomed ? 'a zoomed pane' : 'one pane'} fills a shorter window with no scrollbar',
+      (tester) async {
+        final app = createApp();
+        app.machineStates['m']!.nodeOnline = true;
+        for (var i = 0; i < (zoomed ? 4 : 1); i++) {
+          app.adoptSessionForTest(terminal('a$i', []));
+        }
+        if (zoomed) app.setPreset(4, PanePreset.quad);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1400, 832);
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          MaterialApp(home: PaneGrid(notifier: app, swarmMode: true)),
+        );
+        await tester.pump();
+        final pane = app.panes.last;
+        await tester.tap(panel(pane));
+        await tester.pump(const Duration(milliseconds: 300));
+        if (zoomed) {
+          app.toggleZoomPane();
+          await tester.pump();
+        }
+        for (final height in [832.0, 470.0]) {
+          tester.view.physicalSize = Size(1400, height);
+          await tester.pump();
+          expect(
+            tester.getRect(find.byKey(ValueKey('pane-frame:${pane.id}'))),
+            tester.getRect(find.byType(PaneGrid)),
+            reason: 'height $height',
+          );
+          expect(verticalScroll(tester).position.maxScrollExtent, 0);
+          expect(verticalThumbShown(tester), isFalse);
+        }
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+        app.dispose();
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+  }
 
   testWidgets(
     'automatic split follows a tall viewport and a resize keeps hidden geometry',
