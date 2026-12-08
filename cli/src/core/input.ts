@@ -168,7 +168,8 @@ function commandHold(_session: RegisteredSession, screen: ScreenReading | null, 
 /**
  * What holds a delivery that is not Agent Messages' (the orchestrator's, the Device's, a reply's, an agent browser's notice)
  * from the pane as read: what holds an OpenClaw's message, then text in the box, a person's draft the delivery would be
- * typed into and sent with (#4843), or a pane not read, which may hold one. It waits for an empty box (lib/sessionInput.ts).
+ * typed into and sent with (#4843), or a pane not read, which may hold one. It waits for an empty box (lib/sessionInput.ts;
+ * the Device's, core/deviceInput.ts).
  * A dialog says so itself, as for any message (`messageHold`): its rows read as text in the box.
  */
 function deliveryHold(session: RegisteredSession, screen: ScreenReading | null, capture: string | null): string | null {
@@ -267,11 +268,12 @@ export function deviceInputDeps(
 ): DeviceInputDeps {
   const { resolve, byAgent, terminal, device } = deps
   const { captureTerminal, validateTerminal, keyTerminalAction } = terminal
+  const writeMessage = messageWriter(deps)
   return {
     getSession: id => resolve(id),
     validateRuntime: validateTerminal,
-    // The Device holds the pane's write lock itself while it writes.
-    inject: messageWriter(deps),
+    // The Device holds the pane's write lock itself while it writes, and types only into an empty box, as a delivery does.
+    inject: (id, text) => writeMessage(id, text, deliveryHold),
     sendKey: keyTerminalAction,
     capture: captureTerminal,
     submission: deps.submission,

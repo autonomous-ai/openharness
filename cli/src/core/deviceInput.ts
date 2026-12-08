@@ -10,7 +10,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { RegisteredSession } from '../lib/registry.js'
-import type { SessionInputDelivery } from '../lib/sessionInput.js'
+import { BOX_NOT_EMPTY, PANE_WAIT_MAX_MS, type SessionInputDelivery } from '../lib/sessionInput.js'
 import type { LiveEvent } from '../engines/kit/events.js'
 import { isMessageHold } from '../lib/messageHolds.js'
 import { enterWithheldReason, type TerminalActionResult } from '../lib/terminalTypes.js'
@@ -36,6 +36,8 @@ interface Input {
   retry: boolean
   retries: number
   observes: number
+  /** When its write was first held for a person's draft in the box ([BOX_NOT_EMPTY]), which it waits out up to PANE_WAIT_MAX_MS. */
+  draftSince?: number
 }
 interface State {
   busy: boolean
@@ -55,6 +57,8 @@ interface Writer {
 export interface DeviceInputDeps {
   getSession: (id: string) => RegisteredSession | undefined
   validateRuntime: (session: RegisteredSession) => Promise<boolean>
+  /** Typed only into an empty box: a person's draft holds it, nothing written ([BOX_NOT_EMPTY]). Its Enter retry
+   *  (`sendKey`) is not held, as its own text in the box reads as a draft. */
   inject: (id: string, text: string) => Promise<boolean | TerminalActionResult>
   sendKey: (id: string, key: string) => Promise<boolean | TerminalActionResult>
   capture: (id: string) => Promise<string | null>
@@ -82,6 +86,8 @@ function busyMode(policy: SubmissionPolicy | undefined, session: RegisteredSessi
   return version && (Number(version[1]) > major || (Number(version[1]) === major && Number(version[2]) >= minor)) ? 'steering' : busy.mode
 }
 const executed = (result: boolean | TerminalActionResult) => result === true || (typeof result !== 'boolean' && result.dispatch === 'executed')
+const draftHeld = (result: boolean | TerminalActionResult) => typeof result !== 'boolean' && result.state === 'failed'
+  && result.dispatch === 'not_started' && result.reason === BOX_NOT_EMPTY
 const rejected = (result: boolean | TerminalActionResult) => result === false || (typeof result !== 'boolean' && (result.dispatch === 'not_started' || result.dispatch === 'rejected'))
 
 /** A separate route, used exclusively by Autonomous Device turn.send. */
@@ -196,14 +202,7 @@ export class AutonomousDeviceInput {
       const blocked = this.deps.isAwaitingUser ? await this.deps.isAwaitingUser(session) : state.userAction
       if (this.states.get(id) !== state || item.cancelled) { this.finishWrite(id, state, item); return }
       state.userAction = blocked
-      if (blocked) {
-        state.queue.unshift(item)
-        this.status(id, item, 'waiting_for_user', 'daemon_queue')
-        // Do not immediately pump the item returned to the queue.
-        state.active = undefined; state.writing = false; state.release?.(); state.release = undefined
-        this.later(id, state)
-        return
-      }
+      if (blocked) { this.waitForUser(id, state, item); return }
       item.mode = !state.busy ? 'direct' : busyMode(this.deps.submission.policy(session.engine), session)
       this.deps.onDispatch?.(id, item.deliveryId, item.content)
       item.dispatched = true
@@ -211,6 +210,15 @@ export class AutonomousDeviceInput {
       const result = await this.deps.inject(session.agentId, item.content)
       if (this.states.get(id) !== state) return
       if (item.started) { this.finishWrite(id, state, item); return }
+      // A person's draft was in the box, nothing written (#4843): it waits for the box to empty as for a dialog to close,
+      // up to the wait a delivery is given for one (lib/sessionInput.ts), then it is given up.
+      if (draftHeld(result)) {
+        state.pending = state.pending.filter(next => next !== item)
+        item.dispatched = false
+        item.draftSince ??= Date.now()
+        if (Date.now() - item.draftSince < PANE_WAIT_MAX_MS) { this.waitForUser(id, state, item); return }
+        this.delivery(id, item, 'rejected', 'draft_open'); this.finishWrite(id, state, item); return
+      }
       if (enterWithheldReason(result)) {
         // Typed, its Enter not pressed: something opened before it, and the Enter is never pressed later.
         state.pending = state.pending.filter(next => next !== item)
@@ -237,6 +245,14 @@ export class AutonomousDeviceInput {
     } finally {
       if (this.states.get(id) !== state) { state.writing = false; state.release?.(); state.release = undefined }
     }
+  }
+  /** Back to the queue's head, nothing written, until the person is done with the pane: looked at again `later`. */
+  private waitForUser(id: string, state: State, item: Input): void {
+    state.queue.unshift(item)
+    this.status(id, item, 'waiting_for_user', 'daemon_queue')
+    // Do not immediately pump the item returned to the queue.
+    state.active = undefined; state.writing = false; state.release?.(); state.release = undefined
+    this.later(id, state)
   }
   private async verify(id: string, state: State, item: Input, allowRetry = true): Promise<void> {
     try {

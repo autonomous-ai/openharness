@@ -67,8 +67,8 @@ const OPENCLAW_SUBMIT_VERIFY_MS = 10_000
 // and sends nothing until its pane can. Two Enters on a pane that could not send gave a first task up with a log line
 // only (reproduced on a cold Gateway, 2026-11-19): a message waits for such a pane, untyped, up to this long, and once
 // typed, its windows on one are not counted, up to this long from the paste. A delivery waits as long for a person's draft
-// to leave its box ([BOX_NOT_EMPTY]).
-const PANE_WAIT_MAX_MS = 180_000
+// to leave its box ([BOX_NOT_EMPTY]), the Device's too (core/deviceInput.ts).
+export const PANE_WAIT_MAX_MS = 180_000
 /** How often a message waiting for its pane reads it again: one capture a second, typed within a second of the `/session`
  *  that lets an OpenClaw pane send, or of the person sending or clearing their draft. */
 const PANE_RETRY_MS = 1_000
