@@ -52,7 +52,7 @@ import type { HostEntry, HostRegistry } from './hosts/registry.js'
 import { APP_LIMIT, AppRings, DialRing, pagesOf, type RingRank } from './hosts/select.js'
 import { FRONT_NONE } from './hosts/frontApp.js'
 import { deriveAnswerCard } from '../lib/deviceRecap.js'
-import { capsLetters, type AppList, type AppPick, type DialView, type HostAgent, type HostAgentState, type PaneSwitch, type SendKind, type SwitchCause, type ViewCause } from './hosts/types.js'
+import { capsLetters, type AppEntry, type AppList, type AppPick, type DialView, type HostAgent, type HostAgentState, type PaneSwitch, type SendKind, type SwitchCause, type ViewCause } from './hosts/types.js'
 
 /** Which of an app's agents its ring lists while that app is shown and settled in front (Orca's worktree on screen), on
  *  every dial that says `appFilter`: the Pro reads the scope as the round does (O19, #4862). */
@@ -1183,9 +1183,30 @@ export class DaemonCableHost implements CableHost {
    *  which means nothing while the person looks at another app. Every dial reads the same one: the Pro's whole ring of the
    *  app it picked (2026-11-30) listed Orca's other worktrees beside the round's (O19, #4862). */
   private appRing(agents: HostAgent[], app: string): { rows: HostAgent[]; total: number } {
-    const scoped = this.filter.settledApp() === app ? this.scopes.get(app) : undefined
+    const scoped = this.narrowed(app)
     if (!scoped) return this.rings.ring(app)
     return scoped.ring.select(agents.filter((a) => pagesOf(a).includes(app) && scoped.scope.inScope(a.id)), this.ranks.get(app))
+  }
+
+  /** The scope an app's ring and its card read now, or undefined for the app's whole page: Orca's worktree on screen
+   *  while Orca is settled in front. One rule for both, so the card counts what a swipe moves through. */
+  private narrowed(app: string): { scope: RingScope; ring: DialRing } | undefined {
+    return this.filter.settledApp() === app ? this.scopes.get(app) : undefined
+  }
+
+  /** An app's card: its row's counts, or, while `narrowed` applies, those of the agents on its page the scope holds. */
+  private appRow(row: { id: string; count: number; waiting: number; working: number }, agents: readonly HostAgent[]): AppEntry {
+    const name = appDisplayName(row.id)
+    const scoped = this.narrowed(row.id)
+    if (!scoped) return { id: row.id, name, count: row.count, waiting: row.waiting, working: row.working }
+    const held = agents.filter((a) => pagesOf(a).includes(row.id) && scoped.scope.inScope(a.id))
+    return {
+      id: row.id,
+      name,
+      count: held.length,
+      waiting: held.filter((a) => a.state === 'needs-you').length,
+      working: held.filter((a) => a.state === 'working').length,
+    }
   }
 
   /** The apps of the machine list, in the order they appeared, and the one shown over these agents. */
@@ -1199,7 +1220,7 @@ export class DaemonCableHost implements CableHost {
     const rows = at < APP_LIMIT ? all.slice(0, APP_LIMIT) : [...all.slice(0, APP_LIMIT - 1), all[at]]
     return {
       shown,
-      apps: rows.map((a) => ({ id: a.id, name: appDisplayName(a.id), count: a.count, waiting: a.waiting, working: a.working })),
+      apps: rows.map((a) => this.appRow(a, agents)),
     }
   }
 
@@ -1209,7 +1230,7 @@ export class DaemonCableHost implements CableHost {
   private tabApps(agents: HostAgent[]): AppList {
     this.rings.update(agents, this.ranks)
     const rows = this.rings.apps().filter((a) => a.id !== 'harness').slice(0, APP_LIMIT)
-    return { shown: 'harness', apps: rows.map((a) => ({ id: a.id, name: appDisplayName(a.id), count: a.count, waiting: a.waiting, working: a.working })) }
+    return { shown: 'harness', apps: rows.map((a) => this.appRow(a, agents)) }
   }
 
   /** How many agents the account has across every machine — the overview's number, sent beside the
