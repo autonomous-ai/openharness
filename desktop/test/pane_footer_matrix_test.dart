@@ -197,6 +197,43 @@ void main() {
     await area.close();
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  // A hidden view keeps its last size (_PaneLayer): a tab's pane hidden while
+  // the window gets shorter is not drawn to the shorter area, nor moved by
+  // the shown tab's scroll.
+  testWidgets('a hidden tab keeps its pane at its size as the window shrinks', (
+    tester,
+  ) async {
+    final app = createApp();
+    app.machineStates['m']!.nodeOnline = true;
+    app.adoptSessionForTest(terminal('hidden', []));
+    final pane = app.panes.single;
+    final hidden = app.activeSwarmId;
+    app.newSwarm();
+    app.adoptSessionForTest(terminal('shown', []));
+    final shown = app.activeSwarmId;
+    app.selectSwarm(hidden);
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = Size(_width * 2, _heights['tall']! * 2);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(home: PaneGrid(notifier: app, swarmMode: true)),
+    );
+    await tester.pump();
+    final size = pane.lastViewSize!;
+    app.selectSwarm(shown);
+    await tester.pump();
+    tester.view.physicalSize = Size(_width * 2, _heights['short']! * 2);
+    await tester.pump();
+    expect(
+      tester.getSize(
+        find.byKey(ValueKey('pane-frame:${pane.id}'), skipOffstage: false),
+      ),
+      size,
+    );
+    await tester.pumpWidget(const SizedBox());
+    app.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   // The daemon keeps a terminal at 12 rows or more: a tile at its floor must
   // show all 12, or the last one (an agent's status line) is cut in the tile.
   // The renderer's row is a whole number of device pixels: at 150% and 175%
