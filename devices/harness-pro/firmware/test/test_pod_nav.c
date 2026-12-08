@@ -1891,6 +1891,36 @@ static void nav_test_front_tab_when_ids_left_out(void) {
     CHECK(M.tabs[0].has_rects && !M.tabs[1].members_known);
     opens_in_build();
 }
+// The window moves to Docs while the room holds a5, which the trimmed frame still leaves out of every tab: the front
+// tab is its room (decision 4), so it stays open in Docs' room, as Recent kept it before; swipes go through Docs. With
+// the person busy (Talk: the glue does not follow the tab), the room it opened in keeps it and the talk goes on.
+static void window_on_docs(void) {
+    static const char *y[] = {"a4"};
+    const char *const *ids[2] = {NULL, y};
+    uint8_t cnt[2] = {0, 1};
+    cable_swarm_t it[2] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 2, 2}};
+    pod_model_swarms(&M, it, ids, cnt, 2, "s2", NULL, 0);   // Docs' ids alone: Build is left out now
+}
+static void nav_test_unplaced_agent_when_the_window_moves(void) {
+    ids_left_out(NULL, 0);
+    open_notice("a5");
+    CHECK(!strcmp(top()->agent, "a5") && !strcmp(top()->tab_id, "s1"));
+    window_on_docs();
+    CHECK(M.selected == 1 && !M.tabs[0].members_known);
+    CHECK(pod_nav_follow_tab(&N, &M) && !strcmp(top()->agent, "a5") && !strcmp(top()->tab_id, "s2"));
+    pod_nav_sync(&N, &M);
+    CHECK(N.depth == 3 && !strcmp(top()->agent, "a5") && !strcmp(top()->tab_id, "s2"));
+    act(POD_A_NEXT, 0, 0);
+    CHECK(!strcmp(top()->agent, "a4") && !strcmp(top()->tab_id, "s2"));
+    // Busy: no follow, the sync alone.
+    ids_left_out(NULL, 0);
+    open_notice("a5");
+    CHECK(act(POD_A_TALK, 0, 100).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK);
+    const uint8_t depth = N.depth;
+    window_on_docs();
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);
+    CHECK(N.depth == depth && top()->view == POD_V_TALK && !strcmp(top()->agent, "a5") && !strcmp(top()->tab_id, "s1"));
+}
 // A pick of the app already shown opens its first agent's room at once; the pick still goes to the Mac.
 static void nav_test_pick_shown_app_opens(void) {
     ring();
@@ -2037,6 +2067,7 @@ int main(void) {
     nav_test_selected_tab_member_with_no_tile();
     nav_test_back_tab_agent_over_app_ring();
     nav_test_front_tab_when_ids_left_out();
+    nav_test_unplaced_agent_when_the_window_moves();
     nav_test_pick_shown_app_opens();
     nav_test_working_card_room();
     nav_test_home_lands_on_room_tab();
