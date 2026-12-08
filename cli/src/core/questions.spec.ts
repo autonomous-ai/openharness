@@ -1,5 +1,6 @@
 import { parseEngineQuestionPane } from '../engines/screens.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { QuestionView } from '../lib/questionController.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { createQuestionResponse, createQuestions, type QuestionDeps } from './questions.js'
 
@@ -30,6 +31,13 @@ function setup(over: Partial<QuestionDeps> = {}) {
   }
   return { deps, asking: createQuestions(deps) }
 }
+
+const REGION = 'Which region should the deploy use?'
+const HOOK = [{ question: REGION, options: ['us-east-1', 'eu-west-1', 'ap-south-1', 'sa-east-1'] }]
+const option = (number: string, label: string) => ({ number, label, checked: false })
+// Rows 1-2 and the question scrolled off; Claude Code's own rows at the bottom.
+const CUT: QuestionView = { kind: 'question', partial: true, question: '', multi: false, typeRow: null,
+  rows: [option('3', 'ap-south-1'), option('4', 'sa-east-1'), option('5', 'Type something.'), option('6', 'Chat about this')] }
 
 /** What a controller was constructed with. */
 const given = (controller: object) => (controller as unknown as { deps: Record<string, (...args: unknown[]) => unknown> }).deps
@@ -220,6 +228,25 @@ describe('questions', () => {
     const held = vi.spyOn(asking.questionWatcher, 'heldRequestId').mockReturnValue('r1')
     expect(given(asking.questions).heldRequestId('s1', view)).toBe('r1')
     expect(held).toHaveBeenCalledWith('s1', view)
+  })
+
+  // A Claude Code dialog taller than its pane has lost its question off the top (#4874): the words its
+  // AskUserQuestion hook sent make it whole.
+  it('puts a cut Claude Code dialog in front of every client with its hook question\'s words', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { deps, asking } = setup({ readQuestion: async () => CUT })
+    asking.questionWatcher.noteHookQuestions('s1', HOOK)
+    await (asking.questionWatcher as unknown as { tick: (id: string) => Promise<void> }).tick('s1')
+    for (const send of [deps.clients.sendCommander, deps.clients.sendLocal, deps.clients.sendRemote]) {
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'commander_question', agentId: 'a1',
+        payload: expect.objectContaining({ questions: [{ key: REGION, q: REGION, options: HOOK[0].options, multi: false, canText: true }] }) }))
+    }
+  })
+
+  it('answers from the hook questions the watcher keeps', () => {
+    const { asking } = setup()
+    asking.questionWatcher.noteHookQuestions('s1', HOOK)
+    expect(given(asking.questions).hookQuestions('s1')).toEqual(HOOK)
   })
 
   it('hands a dial or window that attaches no question of an agent that is gone, and forgets it', () => {
