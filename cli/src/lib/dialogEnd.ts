@@ -21,8 +21,9 @@
  *  request_user_input says `enter to submit answer`. Hermes' batch panel says `Enter to lock, Tab next
  *  question…` — one question alone still gets that panel, and its footer was read as "no dialog" until
  *  `lock` was accepted here. Claude Code 2.1.339's multi-select says no Enter at all, `↑/↓ to navigate · Space to
- *  toggle · Esc to cancel` (engines/claude/__fixtures__/question-multi-2.1.339-60x26.txt, #4872). */
-export const QUESTION_FOOTER_RE = /enter to (select|confirm|submit|lock)|enter\s+(submit|confirm|toggle)|space to toggle/i
+ *  toggle · Esc to cancel` (engines/claude/__fixtures__/question-multi-2.1.339-60x26.txt, #4872): only as a hint of its
+ *  own, after a `·` or starting the line, since a list of steps says `Press Space to toggle the light`. */
+export const QUESTION_FOOTER_RE = /enter to (select|confirm|submit|lock)|enter\s+(submit|confirm|toggle)|(?:^|·)\s*space to toggle\b/i
 
 /** The key hints a permission dialog prints under its rows: claude `Esc to cancel · Tab to amend`,
  *  Command Code `↑/↓ navigate · enter select · ctrl+e explain`. Proximity to the rows is what makes this
