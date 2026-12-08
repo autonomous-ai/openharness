@@ -170,6 +170,11 @@ function differing(a: Record<string, any>, b: Record<string, any>, prefix = ''):
   })
 }
 
+/** The keys in which a present state's generated part differs from what init generates. */
+export function stateDrift(present: Record<string, unknown>, generated: Record<string, unknown>): string[] {
+  return differing(staticPart(present), staticPart(generated))
+}
+
 // A person may approve the harness while the climb sleeps, writing harness_sha: the file is read again and only
 // `climb` replaced. The rename keeps a climb killed mid-write from leaving half a state; the temp file is made new, so
 // nothing already at its name, a link included, is written through.
@@ -209,7 +214,7 @@ export function initFlow(evalDir: string, flow: string, state: Record<string, un
   const copied = flow.endsWith('/val') && (state.climb as ClimbRecord | undefined)?.hooks
   const hooks = join(evalDir, dirname(flow), 'hooks')
   const drift = [
-    ...(hasState ? differing(staticPart(readState(dir)), staticPart(state)) : []),
+    ...(hasState ? stateDrift(readState(dir), state) : []),
     ...(copied ? hooksDrift(hooks, join(dir, 'hooks')).map((name) => `hooks/${name}`) : []),
   ]
   if (drift.length) return drift

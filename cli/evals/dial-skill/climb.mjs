@@ -21,12 +21,12 @@
 
 import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { AGENT_CONFIG, profileFault, sessionEnv } from './lib/agents.ts';
 import { auditStands } from './lib/audit.ts';
 import { realClock } from './lib/climbClock.ts';
-import { climbSettings, climbStates, hooksDrift, initFlow, readState, stageBest } from './lib/climbFlows.ts';
+import { climbSettings, climbStates, hooksDrift, initFlow, readState, stageBest, stateDrift } from './lib/climbFlows.ts';
 import { climbFiles, holdRunLock } from './lib/climbLedger.ts';
 import { passArgs } from './lib/climbPlan.ts';
 import { propose } from './lib/climbPropose.ts';
@@ -138,6 +138,19 @@ async function run(args) {
   if (drift.length) {
     const copies = drift.map((name) => join(val.climb.hooks, name)).join(', ');
     refuse(`${copies} differs from the climb's ${state.climb.hooks}: a person decides which is right`);
+  }
+  // val is local, so git shows no change to it; yet the round takes its val_ids from it and the runner hashes its
+  // harness_paths.
+  let generated;
+  try {
+    generated = climbStates(evalDir, loadScenarios())[relative(evalDir, join(cliDir, state.climb.val)).split(sep).join('/')];
+  } catch (error) {
+    refuse(error.message);
+  }
+  if (!generated) refuse(`${state.climb.val} is no val flow climb.mjs init generates`);
+  const keys = stateDrift(val, generated);
+  if (keys.length) {
+    refuse(`${join(state.climb.val, '_state.json')} differs from what climb.mjs init generates in ${keys.join(', ')}: a person decides which is right`);
   }
   // A stopped climb runs nothing, so it takes no lock: its reason is printed while another climb runs too.
   if (state.climb.stopped) {
