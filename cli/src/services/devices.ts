@@ -2578,7 +2578,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   /** Whether the agent that stopped gets a second look, and the open cards it is reminded of. A no to both lets the
    *  observed source tell its stop; a yes or a reminder holds its turn's end while the agent goes on, as either sends it
-   *  back to work. A report that does not ask is counted as one. */
+   *  back to work. A report that does not ask is counted as one. A hook older than the reminder sends no `again` and reads
+   *  no cards: it is reminded of none, so nothing of a reminder it would not print is counted, kept or held for. */
   const nudged = ({ engine, sessionId, ask, again }: NudgeAsk): NudgeAnswer => {
     const caller = noticeCaller({ text: '', engine, sessionId })
     const yes = ask && askedYes(engine, caller.agentId)
@@ -2586,7 +2587,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       nudgeTally(engine, 'no ask')
       count((usage) => usage.stopHeard(engine, false, false))
     }
-    const cards = remindAtStop(engine, caller, again)
+    const cards = again === undefined ? undefined : remindAtStop(engine, caller, again)
     observed?.stopReported(observedAgentId(engine, sessionId), yes || cards !== undefined)
     return cards ? { nudge: yes, cards } : { nudge: yes }
   }
