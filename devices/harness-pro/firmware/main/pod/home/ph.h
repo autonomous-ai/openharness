@@ -77,9 +77,12 @@ void ph_card_art(ht_scene_t *, int cx, int cy, int side, const pod_model_t *, co
 // Agent and Recap draw the pet's room (ph_room, below): no bar, the agent's name, its pet and its bubble.
 void ph_view_agent(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // Recap (mockup "the pet signs it", group centred): a finished or failed agent's recap on a navy ground, no title: a speech bubble (x 60, 600 wide, only as
-// tall as its text: 28 px above and below, 34 at the sides, at most 8 ph_rg_36 rows 46 px apart; failed: pink), the last visible row lighter and cut with an
-// ellipsis when longer. A tail under its bottom left, then the who row: the pet (RELAX, REST when failed) in a 150 px box at x 16 and the agent's name
-// (ph_sb_34) beside it, centred on the pet. The group is centred vertically (40 px clear at least). No hit, no scroll: a vertical drag scrolls the host's pane.
+// tall as its text: 28 px above and below, 34 at the sides, at most 8 ph_rg_36 rows 46 px apart; failed: pink). A tail under its bottom left, then the who
+// row: the pet (RELAX, REST when failed) in a 150 px box at x 16 and the agent's name (ph_sb_34) beside it, centred on the pet. The group is centred
+// vertically (40 px clear at least). 8 rows or fewer: no hit, no scroll, a vertical drag scrolls the host's pane. Longer: up to 16 rows (row 16 lighter and
+// cut with an ellipsis when the text goes on) in a window of 8 at the top frame's scroll (px), fades at the edges with more beyond, and one drag-only
+// POD_A_RECAP_TEXT hit over the bubble, arg the scroll end, id the wrap of the text drawn (a new text, or another agent's, is a new wrap).
+// A new text of the same agent sets the frame's scroll back to 0.
 void ph_view_recap(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // Talk, in the room: only the pet and the agent's name (centred on top). Listening = the LISTEN scene at 2x, sending = the SEND scene at 2x. No bubbles, dots or wave;
 // one full-screen POD_A_TALK hit while listening.

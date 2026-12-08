@@ -296,11 +296,12 @@ static bool scrolls(const pod_ui_t *u)
 {
     const pod_frame_t *f = top(u);
     if (!f) return false;
-    // Home pages sideways; the Inbox scrolls by rows; on a room or a recap a drag scrolls the host's pane
+    // Home pages sideways; the Inbox scrolls by rows; on a room or a recap a drag scrolls the host's pane, except one that began on a long
+    // recap's bubble, which scrolls the bubble (recap_drag)
     return f->view == POD_V_INBOX || f->view == POD_V_AGENT || f->view == POD_V_RECAP;
 }
 // Whether a vertical drag on this screen also goes to the host (the scroll sink): Agent and Recap scroll the agent's pane.
-// The top band and the bottom zone keep their swipes (u->bar, u->edge).
+// The top band and the bottom zone keep their swipes (u->bar, u->edge); a long recap's bubble is the device's own scroll (recap_drag).
 static bool host_scrolls(const pod_ui_t *u)
 {
     const pod_frame_t *f = top(u);
@@ -468,6 +469,43 @@ static void card_drag(pod_ui_t *u, int y, bool *changed)
     *changed = true;
 }
 
+// The glass still shows the text the contact began on: the last frame drawn holds a bubble hit of the same wrap (ph_recap.c names it in the
+// hit's id). A new text of the agent, or another agent's recap seated in the frame, is a new wrap.
+static bool recap_same_text(const pod_ui_t *u)
+{
+    for (int i = 0; i < u->frame.hit_count; i++)
+        if (u->frame.hits[i].action == POD_A_RECAP_TEXT) return !strcmp(u->frame.hits[i].id, u->hit.id);
+    return false;
+}
+
+// A vertical drag that began on a long recap's bubble scrolls its text 1:1 within 0 .. the hit's end; no host pane hears it, even at an
+// end. True when the contact is such a drag (the caller does nothing more with the move).
+static bool recap_drag(pod_ui_t *u, int y, uint32_t now_ms, bool *changed)
+{
+    if (u->hit.action != POD_A_RECAP_TEXT || u->sw_on || u->bar || u->edge || u->hands_free) return false;
+    const pod_frame_t *f = top(u);
+    if (!f || (f->view != POD_V_RECAP && f->view != POD_V_AGENT)) return true;   // the nav moved under the finger: scroll nothing there
+    if (!u->dragging && iabs(y - u->start_y) <= POD_TAP_SLOP) return true;
+    if (!u->dragging) {   // from the place drawn: the view clamps the frame's scroll to 0 .. the end. A drag from here on, whatever it moves: no swipe
+        u->dragging = true;
+        u->recap_at = f->scroll;
+        u->recap_from = f->scroll < 0 ? 0 : f->scroll > u->hit.arg ? u->hit.arg : f->scroll;
+    }
+    // A new text (A2: the view starts it at row 1) or another agent's under the finger, even one that came before the slop: the rest of
+    // this contact moves nothing (Q2)
+    if (!recap_same_text(u)) return true;
+    if (f->scroll != u->recap_at) return true;   // the place moved by another hand (the nav's Agent -> Recap flip): the rest moves nothing
+    int want = u->recap_from + (u->start_y - y);
+    if (want < 0) want = 0;
+    if (want > u->hit.arg) want = u->hit.arg;
+    if (want != f->scroll) {
+        pod_nav_act(&u->nav, &u->model, POD_A_SCROLL, want - f->scroll, now_ms);
+        u->recap_at = want;
+        *changed = true;
+    }
+    return true;
+}
+
 static pod_out_t card_lift(pod_ui_t *u, bool was, int x, int y, uint32_t now_ms, bool *changed)
 {
     pod_out_t none;
@@ -626,6 +664,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             card_drag(u, y, changed);
             return none;
         }
+        if (recap_drag(u, y, now_ms, changed)) return none;
         if (scrolls(u) && !u->sw_on && !u->bar && !u->edge && (u->dragging || iabs(y - u->start_y) > POD_TAP_SLOP)) {
             // The first step carries the travel since the DOWN; each later one the travel since the last.
             int dy = y - u->anchor_y;

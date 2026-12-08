@@ -1,9 +1,12 @@
 // Pets Recap (mockup "the pet signs it", group centred): a finished (or failed) agent goes straight to its recap on a navy ground, no title. The
 // recap is in a speech bubble (x 60, 600 wide, only as tall as its text: 28 px above and below, 34 at the sides, rows 46 px apart, at most 8)
-// wrapped to fit, the last visible row lighter and ending with an ellipsis when the text is longer. Under it a tail (a 36 px square turned 45
-// degrees, 20 px inside the bubble, centred at x 126), then the "who" row: the agent's pet (RELAX, REST when failed) in a 150 px box at x 16,
-// its name (bold) to the right, centred on the pet. The whole group is centred vertically (at least 40 px clear).
-// No hit, no scroll of its own: a vertical drag scrolls the host's terminal pane (pod_glue's scroll sink).
+// wrapped to fit. Under it a tail (a 36 px square turned 45 degrees, 20 px inside the bubble, centred at x 126), then the "who" row: the agent's
+// pet (RELAX, REST when failed) in a 150 px box at x 16, its name (bold) to the right, centred on the pet. The whole group is centred vertically
+// (at least 40 px clear).
+// 8 rows or fewer: no hit, no scroll of its own; a vertical drag scrolls the host's terminal pane (pod_glue's scroll sink). Longer (#4814): up to
+// 16 rows are kept, row 16 lighter and ending with an ellipsis when the text goes on; the bubble shows a window of 8 at the frame's scroll (px),
+// fades the edges that have more beyond (the Needs you letter's), and adds one drag-only POD_A_RECAP_TEXT hit carrying the scroll end, its id
+// naming the wrap of the text drawn.
 #include <stdio.h>
 #include <string.h>
 
@@ -15,7 +18,9 @@
 #include "pro_canvas.h"
 
 #define C(rgb) ht_rgb(rgb)
-enum { BG = PH_ROOM_BG, BX = 60, BW = 600, RAD = 34, PAD_X = 34, PAD_Y = 28, TEXT_W = BW - 2 * PAD_X, PITCH = 46, ROWS_VIS = 8, ROWS_MAX = 12,
+enum { BG = PH_ROOM_BG, BX = 60, BW = 600, RAD = 34, PAD_X = 34, PAD_Y = 28, TEXT_W = BW - 2 * PAD_X, PITCH = 46, ROWS_VIS = 8, ROWS_KEEP = 16,
+       ROWS_MAX = ROWS_KEEP + 1,            // one past the last kept row tells whether the text is longer
+       FADE = 28, SHOW = 4, BEYOND = PITCH - PAD_Y,   // as ph_need_letter: a row shows once SHOW px of it are in the window
        TAIL_CX = BX + 48 + 18, TAIL_OVER = 20, TAIL_HALF = 24, TAIL_DROP = 23,   // the diamond's half-diagonal 25.5, 2 px inside the edge
        ROW_GAP = 18,                        // bubble bottom to the who row: the 16 px the tail's box pokes + 2
        ROW_H = 122, PET_X = 16, PET_SIDE = 150, PET_UP = 10, NAME_X = 160, NAME_MAX_X = 660, MARGIN_MIN = 40 };
@@ -84,12 +89,14 @@ static int wrap_story(const char *t, int limit, uint16_t start[ROWS_MAX], uint8_
     return n;
 }
 
-// The Story's wrapped rows; the render task is the only user. The buffers live in PSRAM. s_text is also the cache key: the same text is not
-// wrapped again (a pet's frames redraw the screen many times a second).
-static EXT_RAM_BSS_ATTR char s_text[POD_RECAP_BYTES + 8], s_new[POD_RECAP_BYTES + 8];
+// The Story's wrapped rows; the render task is the only user. The buffers live in PSRAM. s_agent and s_text are the cache key: the same text is
+// not wrapped again (a pet's frames redraw the screen many times a second).
+static EXT_RAM_BSS_ATTR char s_text[POD_RECAP_BYTES + 8], s_new[POD_RECAP_BYTES + 8], s_agent[ID_MAX];
 static EXT_RAM_BSS_ATTR uint16_t s_start[ROWS_MAX];
 static EXT_RAM_BSS_ATTR uint8_t s_len[ROWS_MAX];
 static int s_rows = -1;
+static unsigned s_wraps;   // counts the wraps: the bubble's hit names the one it was drawn for, so the glue tells a new text from it
+static uint32_t s_key;     // a hash of s_text, kept in each RECAP frame it is drawn in (pod_frame_t.recap_key)
 
 // A row that does not end the text, cut short with an ellipsis so it still fits TEXT_W.
 static void ellipsise(char *row, size_t cap)
@@ -122,28 +129,64 @@ void ph_view_recap(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
     const unsigned fill = failed ? 0xF3D9DA : PH_LETTER, ink = failed ? 0x9B5A5F : PH_LETTER_INK, fade = failed ? 0xC9A0A4 : PH_LETTER_MORE;   // the Notices letter's paper
 
     story_text(s_new, sizeof s_new, a, u);
-    if (s_rows < 0 || strcmp(s_new, s_text)) {   // wrap only when the text changed
+    if (s_rows < 0 || strcmp(s_agent, a->id) || strcmp(s_new, s_text)) {   // wrap only when the agent or its text changed
         memcpy(s_text, s_new, sizeof s_text);
-        s_rows = wrap_story(s_text, ROWS_VIS + 1, s_start, s_len);   // one past the last visible row tells whether the text is longer
+        snprintf(s_agent, sizeof s_agent, "%s", a->id);
+        s_rows = wrap_story(s_text, ROWS_MAX, s_start, s_len);
+        s_wraps++;
+        s_key = 2166136261u;   // FNV-1a
+        for (const char *c = s_text; *c; c++) s_key = (s_key ^ (unsigned char)*c) * 16777619u;
+        if (!s_key) s_key = 1;   // 0 is a frame not drawn yet
     }
-    const int rows = s_rows, vis = rows > ROWS_VIS ? ROWS_VIS : rows;
+    // A frame shows another text than it last drew: row 1 again (decision A2), also for a frame that lay under other screens meanwhile (PM
+    // 2026-12-08). The key is the frame's, not this cache's, since another agent's Recap may have been drawn since. pro_app's short-then-full
+    // pair for one summary changes the text in between under one lock, never drawn: the same summary again keeps the place. A frame's first
+    // draw keeps the place it opened with. The nav is the glue's, and pod_ui_render draws under the same lock as pod_nav_flip_recaps changes
+    // it, so the view may write these two fields.
+    pod_frame_t *fr = &((pod_nav_t *)nav)->stack[nav->depth - 1];
+    if (fr->recap_key != s_key) {
+        if (fr->recap_key) fr->scroll = 0;
+        fr->recap_key = s_key;
+    }
+    const int rows = s_rows, kept = rows > ROWS_KEEP ? ROWS_KEEP : rows, vis = rows > ROWS_VIS ? ROWS_VIS : rows, end = (kept - vis) * PITCH;
+    int off = nav->stack[nav->depth - 1].scroll;   // px; 0 for a text of 8 rows or fewer (end 0)
+    if (off > end) off = end;
+    if (off < 0) off = 0;
 
     // The group: bubble (28 + rows * 46 + 28), the tail's 16 px, 2 px, the who row (122); centred, 40 px clear at least.
     const int bh = 2 * PAD_Y + vis * PITCH, gh = bh + ROW_GAP + ROW_H;
     int by = (720 - gh) / 2;
     if (by < MARGIN_MIN) by = MARGIN_MIN;
-    const int bb = by + bh, row_top = bb + ROW_GAP;
+    const int bb = by + bh, row_top = bb + ROW_GAP, wtop = by + PAD_Y, wbot = wtop + vis * PITCH;
+    const bool scrolls = rows > ROWS_VIS;
 
-    tri(s, TAIL_CX - TAIL_HALF, bb - 1, TAIL_CX + TAIL_HALF, bb - 1, TAIL_CX, bb + TAIL_DROP, fill);   // the lower half of the turned square
+    if (!scrolls) tri(s, TAIL_CX - TAIL_HALF, bb - 1, TAIL_CX + TAIL_HALF, bb - 1, TAIL_CX, bb + TAIL_DROP, fill);   // the lower half of the turned square
     ht_pro_rect_aa(s, BX, by, BW, bh, RAD, C(fill));
     const int lead = (PITCH - FONT->height) / 2;
-    for (int i = 0; i < vis; i++) {
+    for (int i = off / PITCH; i < kept; i++) {
+        const int y = wtop + i * PITCH - off;
+        if (y + PITCH - wtop < SHOW) continue;
+        if (wbot - y < SHOW) break;
         char row[HT_TEXT_BYTES];
         memcpy(row, s_text + s_start[i], s_len[i]);
         row[s_len[i]] = 0;
-        const bool last = i == ROWS_VIS - 1 && rows > ROWS_VIS;
+        const bool last = i == ROWS_KEEP - 1 && rows > ROWS_KEEP;
         if (last) ellipsise(row, sizeof row);
-        ht_pro_text(s, BX + PAD_X, by + PAD_Y + i * PITCH + lead, TEXT_W, FONT, C(last ? fade : ink), row);
+        ht_pro_text(s, BX + PAD_X, y + lead, TEXT_W, FONT, C(last ? fade : ink), row);
+    }
+    if (scrolls) {
+        // The scene has no clip: what of a row falls past the window is painted over, inside the corners' straight part. The tail comes after,
+        // so the ground under the bubble never hides it.
+        ht_pro_rect(s, BX + PAD_X, by - BEYOND, TEXT_W, BEYOND, 0, s->background);
+        ht_pro_rect(s, BX + PAD_X, by, TEXT_W, PAD_Y, 0, C(fill));
+        ht_pro_rect(s, BX + PAD_X, wbot, TEXT_W, PAD_Y, 0, C(fill));
+        ht_pro_rect(s, BX + PAD_X, bb, TEXT_W, BEYOND, 0, s->background);
+        if (off > 1) pod_fade(s, BX + PAD_X, wtop, TEXT_W, FADE, true, C(fill));
+        if (end - off > 1) pod_fade(s, BX + PAD_X, wbot - FADE, TEXT_W, FADE, false, C(fill));
+        tri(s, TAIL_CX - TAIL_HALF, bb - 1, TAIL_CX + TAIL_HALF, bb - 1, TAIL_CX, bb + TAIL_DROP, fill);
+        char wrap[12];
+        snprintf(wrap, sizeof wrap, "%u", s_wraps);
+        pod_hit_add_id(f, BX, by, BW, bh, POD_A_RECAP_TEXT, end, wrap);   // drag only: the glue scrolls the frame with it while the wrap stays
     }
 
     const pod_scene_t scene = failed ? POD_SCENE_REST : POD_SCENE_RELAX;
