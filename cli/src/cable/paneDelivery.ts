@@ -1,9 +1,9 @@
 // A Needs you card's words to a Harness pane, and plain words to a Harness agent with a card on the dials, by the core's
 // delivery (docs/plans/2026-12-08-needs-reply-every-app-design.md, "A Harness tab's card"). `turns.send` answers
 // nothing, so a Harness pane's card could not close on "reached" (docs/plans/2026-11-30-notice-reply-design.md, "A
-// Harness pane"); a delivery is told back under an id of the devices' own. A delivery waits behind a running turn, so
-// one still queued at 20 s is taken back and the dial says the agent is busy; one the pane is already taking is waited
-// for, 65 s from the press at most.
+// Harness pane"); a delivery is told back under an id of the devices' own. A delivery waits behind a running turn, or
+// for a person's draft to leave the pane's box (#4843), so one still waiting at 20 s is taken back and the dial says the
+// agent is busy; one the pane is already taking is waited for, 65 s from the press at most.
 
 import type { AgentView, CoreApi, TurnDelivery } from '../core/api.js'
 import type { SendOutcome } from './cableSession.js'
@@ -12,6 +12,15 @@ import type { SendOutcome } from './cableSession.js'
 export const PANE_QUEUED_MS = 20_000
 /** Being written, waited for this long from the press and no longer. */
 export const PANE_WAIT_MS = 65_000
+/** Taken back and still not heard of: asked again this often, until it is heard of or the wait ends. A delivery a draft
+ *  holds is read again by the core each second, and a take-back that lands during a read is refused with nothing said
+ *  (lib/sessionInput.ts `cancelDelivery`); asked once, it was typed once the draft left, after the dial said its agent did
+ *  not answer and kept the card, and a press again sent the words twice. One being written refuses each ask, harmlessly. */
+const PANE_TAKE_BACK_MS = 1_000
+/** `unknown` for words typed into a running turn of an engine that takes typing mid-turn: that turn's follow-up, taken
+ *  (lib/sessionInput.ts `TYPED_MID_TURN`, #4850). Its value here: that module is the core's input, which this process
+ *  never loads. */
+const TYPED_MID_TURN = 'typed_mid_turn'
 
 export interface PaneDeliveryDeps {
   turns: Pick<CoreApi['turns'], 'deliver' | 'cancelDelivery' | 'onDelivery'>
@@ -35,6 +44,7 @@ interface Press {
   answer(outcome: SendOutcome): void
   /** Its own cancel was asked: only then is a `rejected` `cancelled` the agent being busy. */
   takenBack: boolean
+  /** Its take-back's timer, then its wait's: each one's cancel. */
   timers: Array<() => void>
 }
 
@@ -64,13 +74,7 @@ export class PaneDelivery {
     return new Promise((resolve) => {
       const press: Press = { name, answer: resolve, takenBack: false, timers: [] }
       press.timers = [
-        this.deps.after(PANE_QUEUED_MS, () => {
-          // Marked first: a core in this process says `rejected` `cancelled` before its cancel returns. Its return is not
-          // read, as it is false from the devices' own process; a delivery the pane already takes is never taken back,
-          // and is then heard `delivered`.
-          press.takenBack = true
-          this.deps.turns.cancelDelivery(id)
-        }),
+        this.deps.after(PANE_QUEUED_MS, () => this.takeBack(id, press)),
         this.deps.after(PANE_WAIT_MS, () => this.end(id, press, 'unknown')),
       ]
       // Known before it is delivered: a core in this process may say what became of it before `deliver` returns.
@@ -91,10 +95,21 @@ export class PaneDelivery {
     for (const [id, press] of this.presses) this.end(id, press, 'unknown')
   }
 
+  /** Asks the core to take [press] back, and again each PANE_TAKE_BACK_MS while nothing is heard of it. */
+  private takeBack(id: string, press: Press): void {
+    // Marked first: a core in this process says `rejected` `cancelled` before its cancel returns. Its return is not read,
+    // as it is false from the devices' own process; a delivery the pane already takes is never taken back, and is then
+    // heard `delivered`.
+    press.takenBack = true
+    this.deps.turns.cancelDelivery(id)
+    if (this.presses.get(id) === press) press.timers[0] = this.deps.after(PANE_TAKE_BACK_MS, () => this.takeBack(id, press))
+  }
+
   private heard(event: TurnDelivery): void {
     const press = this.presses.get(event.deliveryId)
     if (!press || event.state === 'queued') return
-    if (event.state === 'delivered' || event.state === 'started') this.end(event.deliveryId, press, 'reached')
+    if (event.state === 'delivered' || event.state === 'started'
+      || (event.state === 'unknown' && event.reason === TYPED_MID_TURN)) this.end(event.deliveryId, press, 'reached')
     else if (event.state === 'rejected') this.end(event.deliveryId, press, press.takenBack && event.reason === 'cancelled' ? 'busy' : 'refused')
     else this.end(event.deliveryId, press, 'unknown')
   }
