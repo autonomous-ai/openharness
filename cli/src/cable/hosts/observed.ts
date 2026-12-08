@@ -542,18 +542,27 @@ export class ObservedSource implements HostSource {
     }
   }
 
+  /** A live agent whose card's words reach its session (reaches), or a Claude Code no route reaches at all: its press is
+   *  answered with voiceRefusal's sentence and the card kept (replySends.ts), as its own face refuses voice, where a card
+   *  with no button said only "Answer in <app>" (#4829). Nothing is read: a card's row asks it each second. */
   takesCard(agent: HostAgent): boolean {
     const e = this.entries.get(agent.id)
     const actions = this.deps.actions
     if (!e || !actions || !this.live(e)) return false
-    if (e.agent.engine === 'codex') return this.queueHome(e, actions) !== undefined
-    return this.modReady(e, actions) || this.cardTyper(e) !== undefined
+    return this.reaches(e, actions) || (e.agent.engine === 'claude' && !this.routed(e, actions))
   }
 
+  /** Never where no route reaches: Clarify's words go, and its turn begins, only where they reach the session. */
   takesClarify(agent: HostAgent): boolean {
     const e = this.entries.get(agent.id)
     const actions = this.deps.actions
-    return e !== undefined && actions !== undefined && this.tellsTurn(e, actions) && this.takesCard(agent)
+    return e !== undefined && actions !== undefined && this.tellsTurn(e, actions) && this.live(e) && this.reaches(e, actions)
+  }
+
+  /** Whether a card's words reach the session that rang: Codex's queue, which names its thread, Claude Code's mod, or a
+   *  pane cardTyper holds them to. */
+  private reaches(e: Entry, actions: ObservedActions): boolean {
+    return this.queueHome(e, actions) !== undefined || this.modReady(e, actions) || this.cardTyper(e) !== undefined
   }
 
   /** Whether its hooks tell Clarify's turn: Claude Code's alone (Diego said yes to no other), with a hook heard and Harness's
@@ -638,12 +647,14 @@ export class ObservedSource implements HostSource {
     return e.panes.find(({ adapter, pane }) => can(adapter, pane))
   }
 
-  /** The pane a card's words are typed into: where plain words go, if its adapter holds them to the session (`pins`) and the
-   *  session is Claude Code's with a hook heard. No terminal says which conversation it holds: the hooks do, and for one the
-   *  scan found nothing tells that it has any. */
+  /** The pane a card's words are typed into: where plain words go, if its adapter holds them to the session (`pins`) and a
+   *  hook of that session named its caller, whatever its engine (#4829). No terminal says which conversation it holds: the
+   *  hook's caller ties the pane to the one that rang, and for a session the scan found nothing tells that it has any.
+   *  Never a session its Codex daemon serves: that caller is the daemon, run with the first TUI's environment, and its
+   *  place a Codex TUI found by its folder (codexServed.ts), whose pane may hold another thread. */
   private cardTyper(e: Entry): Located | undefined {
     const typer = this.first(e, words)
-    if (!typer || e.agent.engine !== 'claude' || e.caller === undefined) return undefined
+    if (!typer || e.caller === undefined || this.servedBy(e)) return undefined
     const { pins } = typer.adapter
     return (typeof pins === 'function' ? pins(typer.pane) : pins) ? typer : undefined
   }
@@ -784,8 +795,8 @@ export class ObservedSource implements HostSource {
    * (docs/plans/2026-11-18-dial-chatgpt-pick-and-voice-design.md, cause 2). Words its mod did not ask for in 5 s, for a
    * session with no such pane, are told `<name> is not listening yet. Try again in a moment.`
    *
-   * A card's words, which are not plain, go only where their own conversation is known: to Codex by its queue alone, which
-   * names the thread, and to Claude Code by its mod, or typed where cardTyper says.
+   * A card's words, which are not plain, go only where their own conversation is known: to Codex by its queue, which names
+   * the thread, to Claude Code by its mod, or, for any engine, typed where cardTyper says.
    * [lost] is told of a refusal whose words may have reached it.
    *
    * Clarify's words go in any state, as a card's do (Diego, 2026-12-03), and take what tells their start from any other with
@@ -837,9 +848,11 @@ export class ObservedSource implements HostSource {
         if (!typer) return notQueued()
       }
     }
-    // Only its queue names the thread a card's words are for: Codex sends no word of `/new` until the new thread's first
-    // turn (its SessionStart), so a terminal may hold another conversation than the one that rang.
-    if (what !== 'plain' && e.agent.engine === 'codex') return notQueued()
+    // Its queue names the thread a card's words are for, so it goes first. A pane whose hook named its caller, which its
+    // adapter holds them to (cardTyper), takes them after a queue that failed or with none (#4829); else none does.
+    // Limit: Codex sends no word of `/new` until the new thread's first turn (its SessionStart), so a pane where the person
+    // began one since the card rang takes these as that thread's first words.
+    if (what !== 'plain' && e.agent.engine === 'codex' && !typer) return notQueued()
     if (this.modReady(e, actions)) {
       // A poll is held up to 25 s, and what it is given is submitted in the conversation its process is in by then.
       if (what !== 'plain' && this.replaced(e)) return noAnswer()
