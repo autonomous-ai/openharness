@@ -1773,6 +1773,237 @@ static void test_link_down_ends_the_clarify(void)
     CHECK(sc.kind == MAX_SCREEN_OVERVIEW && !s_feed.page_open && !s_feed.card.up && !s_model.needs.line_id[0]);
 }
 
+// ---- M3: Reply through Talk (decision 10; test_pod_card.c's and pro_app.c's Reply cases through the feed) ---------
+
+#define T_REPLY (T_TAKE + 700u)   // c1's Reply, pressed as the dead time of its card ends
+static const max_voice_t V_OPEN = {.open = true};   // the mic tried: listening
+static const max_voice_t V_CLOSED = {0};
+
+static bool notice_is(uint32_t t, const char *text)
+{
+    const char *n = max_talk_notice_now(&s_feed.talk, t);
+    return text ? n && !strcmp(n, text) : !n;
+}
+
+// c1's Reply under way: pressed at T_REPLY, its begin returned with the voice open, the mic open at T_REPLY + 20.
+static void reply_listening(void)
+{
+    card_short();
+    CHECK(max_feed_reply(&s_feed, "c1", false, T_REPLY) == MAX_TALK_DO_BEGIN);
+    max_feed_talk_begun(&s_feed, true, T_REPLY + 10);
+    CHECK(max_feed_talk_tick(&s_feed, &V_OPEN, T_REPLY + 20) == MAX_TALK_DO_NOTHING);
+    CHECK(s_feed.talk.phase == MAX_TALK_LISTENING && s_feed.card.replying && screen().kind == MAX_SCREEN_TALK);
+}
+
+// ... and sent at T_REPLY + 1000.
+static void reply_sent(void)
+{
+    reply_listening();
+    CHECK(max_feed_talk_tap(&s_feed, false, false, T_REPLY + 1000) == MAX_TALK_DO_SEND);
+    CHECK(s_feed.card.replying && s_feed.card.reply_sending && screen().kind == MAX_SCREEN_TALK);
+}
+
+// The Reply is over and the card is back on c1, reading Again or Reply, with `line` on its line ("" none).
+static void card_back(bool again, const char *line)
+{
+    CHECK(screen().kind == MAX_SCREEN_CARD && !strcmp(page_id(), "c1"));
+    CHECK(!s_feed.card.replying && !s_feed.card.reply_sending && s_feed.talk.phase == MAX_TALK_IDLE);
+    CHECK(!s_model.needs.sending[0]);   // the buttons are on again
+    CHECK(again == !strcmp(s_model.needs.again, "c1"));
+    CHECK(line[0] ? !strcmp(s_model.needs.line_id, "c1") && !strcmp(s_model.needs.line, line) : !s_model.needs.line_id[0]);
+}
+
+// Review Focus 2: a result that arrives after the Reply's end opens nothing and moves nothing.
+static void late_result_moves_nothing(uint32_t t)
+{
+    const max_screen_kind_t kind = screen().kind;
+    const uint32_t rev = s_model.revision;
+    const bool up = s_feed.card.up, page_open = s_feed.page_open;
+    const int index = s_model.needs.index;
+    max_feed_voice_result(&s_feed, true, true, "a2", t);
+    CHECK(screen().kind == kind && s_model.revision == rev && s_feed.card.up == up && s_feed.page_open == page_open);
+    CHECK(s_model.needs.index == index && !s_feed.card.replying && s_feed.talk.phase == MAX_TALK_IDLE);
+}
+
+// reply_tap: Reply opens Talk with the card quoted, for the agent the card names; the card stays up under it, replying.
+// Not in the dead time of a card that came by itself, not for a row that is no longer the page, not from a closed card.
+static void test_reply_up(void)
+{
+    card_short();
+    CHECK(max_feed_reply(&s_feed, "c1", false, T_REPLY - 1) == MAX_TALK_DO_NOTHING);
+    CHECK(!s_feed.card.replying && !s_model.needs.sending[0] && card_up());
+    CHECK(max_feed_reply(&s_feed, "c1", false, T_REPLY) == MAX_TALK_DO_BEGIN);
+    const max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_TALK && sc.talk == &s_feed.talk);
+    CHECK(!strcmp(s_feed.talk.reply, "c1") && !strcmp(s_feed.talk.quote, "Ship it?"));
+    CHECK(!strcmp(s_feed.talk.agent, "a2") && !strcmp(s_feed.talk.name, "Beta") && !strcmp(s_feed.talk.engine, "codex"));
+    CHECK(s_feed.talk.phase == MAX_TALK_STARTING && s_feed.talk.begin_pending);
+    CHECK(s_feed.card.up && s_feed.card.replying && !strcmp(s_model.needs.sending, "c1"));
+    CHECK(max_feed_reply(&s_feed, "c1", false, T_REPLY + 5) == MAX_TALK_DO_NOTHING && s_feed.talk.talks == 1);
+
+    card_two();
+    CHECK(max_feed_reply(&s_feed, "c3", false, T_REPLY) == MAX_TALK_DO_NOTHING);
+    CHECK(!s_feed.card.replying && !s_model.needs.sending[0] && s_feed.talk.phase == MAX_TALK_IDLE);
+
+    card_short();
+    CHECK(act(POD_A_NEED_ASIDE, "c1", T_REPLY));
+    CHECK(max_feed_reply(&s_feed, "c1", false, T_REPLY + 100) == MAX_TALK_DO_NOTHING);
+    CHECK(!s_feed.card.replying && !s_model.needs.sending[0] && s_feed.talk.phase == MAX_TALK_IDLE);
+}
+
+// A card's row says a voice takes it (#4725): the page's gate (an open question here) does not stop its Reply.
+static void test_reply_skips_the_talk_gate(void)
+{
+    needs_fresh();
+    max_feed_question(&s_feed, "a2", "r2", "Which one?");
+    feed(1, (ht_need_t[]){C1}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up());
+    CHECK(!strcmp(max_feed_why_not_talk(&s_feed, agent("a2")), "Answer its question first."));
+    CHECK(max_feed_reply(&s_feed, "c1", false, T_REPLY) == MAX_TALK_DO_BEGIN && s_feed.card.replying);
+}
+
+// Review Focus 2: every end of a Reply brings the card back, or closes it, exactly once (the table in the plan's
+// Task 9, row by row), and a result after it moves nothing.
+static void test_reply_every_end(void)
+{
+    // The last talk's clip still out: no Talk; its notice takes the place of the line the press cleared (decision 10).
+    card_short();
+    strcpy(s_model.needs.line_id, "c1");
+    strcpy(s_model.needs.line, "Not sent. Try again.");
+    CHECK(max_feed_reply(&s_feed, "c1", true, T_REPLY) == MAX_TALK_DO_NOTHING);
+    card_back(false, "");
+    CHECK(notice_is(T_REPLY, "Still sending the last message") && s_feed.talk.talks == 0);
+    late_result_moves_nothing(T_REPLY + 100);
+
+    // The begin was refused: Talk's notice on the card's line.
+    card_short();
+    CHECK(max_feed_reply(&s_feed, "c1", false, T_REPLY) == MAX_TALK_DO_BEGIN);
+    max_feed_talk_begun(&s_feed, false, T_REPLY + 10);
+    card_back(false, "");
+    CHECK(notice_is(T_REPLY + 10, "Can't talk right now"));
+    late_result_moves_nothing(T_REPLY + 100);
+
+    // ✕: the card is back with Reply, no notice.
+    reply_listening();
+    CHECK(max_feed_talk_tap(&s_feed, true, false, T_REPLY + 1000) == MAX_TALK_DO_CANCEL);
+    card_back(false, "");
+    CHECK(notice_is(T_REPLY + 1000, NULL));
+    late_result_moves_nothing(T_REPLY + 1100);
+
+    // Sent: Talk sends and the card's Reply with it; a tap while it sends does nothing, ✕ takes it back.
+    reply_sent();
+    CHECK(max_feed_talk_tap(&s_feed, false, false, T_REPLY + 1100) == MAX_TALK_DO_NOTHING && s_feed.card.reply_sending);
+    CHECK(max_feed_talk_tap(&s_feed, true, false, T_REPLY + 1200) == MAX_TALK_DO_CANCEL);
+    card_back(false, "");
+    late_result_moves_nothing(T_REPLY + 1300);
+
+    // 10 s of silence: Again (decision 10), and no notice.
+    reply_listening();
+    CHECK(max_feed_talk_tick(&s_feed, &V_OPEN, T_REPLY + 20 + MAX_TALK_SILENCE_MS - 1) == MAX_TALK_DO_NOTHING);
+    CHECK(s_feed.card.replying && screen().kind == MAX_SCREEN_TALK);
+    CHECK(max_feed_talk_tick(&s_feed, &V_OPEN, T_REPLY + 20 + MAX_TALK_SILENCE_MS) == MAX_TALK_DO_CANCEL);
+    card_back(true, "");
+    CHECK(notice_is(T_REPLY + 20 + MAX_TALK_SILENCE_MS, NULL));
+    late_result_moves_nothing(T_REPLY + 20 + MAX_TALK_SILENCE_MS + 100);
+
+    // The voice closed under it: Reply. Not while its begin is still on its way, which owns the voice it opens.
+    card_short();
+    CHECK(max_feed_reply(&s_feed, "c1", false, T_REPLY) == MAX_TALK_DO_BEGIN);
+    CHECK(max_feed_talk_tick(&s_feed, &V_CLOSED, T_REPLY + 5) == MAX_TALK_DO_NOTHING);
+    CHECK(s_feed.card.replying && screen().kind == MAX_SCREEN_TALK);
+    max_feed_talk_begun(&s_feed, true, T_REPLY + 10);
+    CHECK(max_feed_talk_tick(&s_feed, &V_CLOSED, T_REPLY + 500) == MAX_TALK_DO_NOTHING);
+    card_back(false, "");
+    late_result_moves_nothing(T_REPLY + 600);
+
+    // The words reached a2: its page, the card closed over it.
+    reply_sent();
+    max_feed_voice_result(&s_feed, true, true, "a2", T_REPLY + 2000);
+    CHECK(agent_page("a2") && !s_feed.card.replying && s_feed.talk.phase == MAX_TALK_IDLE);
+    late_result_moves_nothing(T_REPLY + 2100);
+
+    // An error: the daemon's words on the card's line, else ours; no Talk notice over them.
+    static const char *const errors[] = {"Session ended", "", NULL};
+    for (int i = 0; i < 3; i++) {
+        reply_sent();
+        max_feed_voice_result(&s_feed, true, false, errors[i], T_REPLY + 2000);
+        card_back(false, errors[i] && errors[i][0] ? errors[i] : "Not sent. Try again.");
+        CHECK(notice_is(T_REPLY + 2000, NULL));
+        late_result_moves_nothing(T_REPLY + 2100);
+    }
+
+    // The link went: Not connected, the Reply over with the card.
+    reply_listening();
+    max_feed_link(&s_feed, false);
+    CHECK(screen().kind == MAX_SCREEN_UNLINKED && !s_feed.card.up && !s_feed.card.replying);
+    late_result_moves_nothing(T_REPLY + 1000);
+}
+
+// reached_follows: the words reached the agent: its page, Talk down first. An agent the list does not hold has no page:
+// the card closes to what was under it.
+static void test_reply_reached(void)
+{
+    reply_sent();
+    max_feed_voice_result(&s_feed, true, true, "a2", T_REPLY + 2000);
+    CHECK(agent_page("a2") && !strcmp(s_feed.page_agent, "a2") && notice_is(T_REPLY + 2000, NULL));
+
+    needs_fresh();
+    CHECK(max_feed_open(&s_feed, "a3"));
+    feed(1, (ht_need_t[]){need_("z1", "zz", HT_NEED_CARD, HT_NEED_VOICE, true)}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up());
+    CHECK(max_feed_reply(&s_feed, "z1", false, T_REPLY) == MAX_TALK_DO_BEGIN && !strcmp(s_feed.talk.agent, "zz"));
+    max_feed_talk_begun(&s_feed, true, T_REPLY + 10);
+    max_feed_talk_tick(&s_feed, &V_OPEN, T_REPLY + 20);
+    CHECK(max_feed_talk_tap(&s_feed, false, false, T_REPLY + 1000) == MAX_TALK_DO_SEND);
+    max_feed_voice_result(&s_feed, true, true, "zz", T_REPLY + 2000);
+    CHECK(agent_page("a3") && !s_feed.card.replying);
+}
+
+// unheard_again: the daemon heard nothing: Again on the card, and no Talk notice over it.
+static void test_reply_unheard_again(void)
+{
+    reply_sent();
+    max_feed_voice_result(&s_feed, true, false, "Didn't catch that", T_REPLY + 2000);
+    card_back(true, "");
+    CHECK(notice_is(T_REPLY + 2000, NULL));
+}
+
+// row_gone_under_reply: the row leaves while its Reply records; Talk stays until it ends, then what was under the card.
+static void test_row_gone_under_reply(void)
+{
+    reply_listening();
+    feed(0, NULL, T_REPLY + 500);
+    CHECK(screen().kind == MAX_SCREEN_TALK && s_feed.card.replying && s_feed.talk.phase == MAX_TALK_LISTENING);
+    CHECK(max_feed_talk_tap(&s_feed, true, false, T_REPLY + 600) == MAX_TALK_DO_CANCEL);
+    CHECK(!s_feed.card.up && !s_feed.card.replying && screen().kind == MAX_SCREEN_OVERVIEW);
+}
+
+// link_down_ends_the_reply (Review Focus 4): the drop ends the Reply with the card; its result after the link is back
+// moves nothing.
+static void test_link_down_ends_the_reply(void)
+{
+    reply_sent();
+    max_feed_link(&s_feed, false);
+    CHECK(screen().kind == MAX_SCREEN_UNLINKED && !s_feed.card.up && !s_feed.card.replying);
+    CHECK(!s_feed.card.reply_sending && s_feed.talk.phase == MAX_TALK_IDLE && !s_model.needs.sending[0]);
+    max_feed_needs_on(&s_feed, true, true);
+    max_feed_link(&s_feed, true);
+    listed(s_a1_a4, 4, T_REPLY + 1500);
+    feed(1, (ht_need_t[]){C2}, T_REPLY + 1500);
+    max_feed_voice_result(&s_feed, true, true, "a2", T_REPLY + 2000);
+    const max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_OVERVIEW && !s_feed.page_open && !s_feed.card.up && !s_feed.card.replying);
+}
+
+// Decision 14: the open mic of a Reply holds a ringing card back too, so its toast shows over Talk.
+static void test_toast_during_reply(void)
+{
+    reply_listening();
+    CHECK(feed(2, (ht_need_t[]){C1, rung(C3)}, T_REPLY + 500));
+    const max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_TALK && sc.toast && !strcmp(sc.toast->id, "c3") && s_feed.card.replying);
+}
+
 int main(void)
 {
     test_agents();
@@ -1861,6 +2092,14 @@ int main(void)
     test_clarify_fast_answer();
     test_clarify_after_glass_moved();
     test_link_down_ends_the_clarify();
+    test_reply_up();
+    test_reply_skips_the_talk_gate();
+    test_reply_every_end();
+    test_reply_reached();
+    test_reply_unheard_again();
+    test_row_gone_under_reply();
+    test_link_down_ends_the_reply();
+    test_toast_during_reply();
     printf("test_max_feed: %d checks passed\n", checks);
     return 0;
 }
