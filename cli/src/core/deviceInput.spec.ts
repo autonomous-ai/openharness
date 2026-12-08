@@ -411,6 +411,59 @@ it('says why a write the pane refused was not typed, when a dialog opened after 
   device.forget('agent')
 })
 
+// #4843: the lamp's message to a working Claude Code or Codex was typed into the composer as it stood, a person's draft
+// included, and the two were sent together. Its write is held, nothing written (core/input.ts), and it waits here.
+describe('a person\'s draft in the box', () => {
+  const draftHold: TerminalActionResult = { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
+  const executedWrite: TerminalActionResult = { state: 'succeeded', dispatch: 'executed' }
+
+  function drafted() {
+    let draft = true
+    const inject = vi.fn(async (_target: string, _text: string) => draft ? draftHold : executedWrite)
+    const sendKey = vi.fn(async () => true)
+    const onDelivery = vi.fn(), statuses: unknown[] = []
+    const device = makeDevice({ inject, sendKey, onDelivery, isAwaitingUser: async () => false,
+      onInputStatus: event => statuses.push(event), capture: async () => '› ' })
+    device.onTurnStarted('agent', 'existing task')
+    return { device, inject, sendKey, onDelivery, statuses, clear: () => { draft = false } }
+  }
+
+  it('pastes nothing while the draft stays, then pastes at the next look once it is gone', async () => {
+    vi.useFakeTimers()
+    const d = drafted()
+    d.device.submit('agent', 'A', 'A')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(d.statuses).toContainEqual({ sessionId: 'agent', deliveryId: 'A', mode: 'daemon_queue', phase: 'waiting_for_user' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(d.onDelivery).not.toHaveBeenCalledWith(expect.objectContaining({ deliveryId: 'A', state: 'rejected' }))
+    expect(d.onDelivery).not.toHaveBeenCalledWith(expect.objectContaining({ deliveryId: 'A', state: 'delivered' }))
+    expect(d.sendKey).not.toHaveBeenCalled()
+    d.clear()
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(d.onDelivery).toHaveBeenCalledWith(expect.objectContaining({ deliveryId: 'A', state: 'delivered' }))
+    expect(d.inject).toHaveBeenLastCalledWith('agent', 'A')
+    d.device.forget('agent')
+  })
+
+  it('gives the message up as draft_open once the draft stays three minutes, and the next one goes', async () => {
+    vi.useFakeTimers()
+    const d = drafted()
+    d.device.submit('agent', 'A', 'A')
+    d.device.submit('agent', 'B', 'B')
+    await vi.advanceTimersByTimeAsync(179_000)
+    expect(d.onDelivery).not.toHaveBeenCalledWith(expect.objectContaining({ state: 'rejected' }))
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(d.onDelivery).toHaveBeenCalledWith({ sessionId: 'agent', deliveryId: 'A', state: 'rejected', reason: 'draft_open' })
+    expect(d.inject).toHaveBeenLastCalledWith('agent', 'B')
+    expect(d.sendKey).not.toHaveBeenCalled()
+    d.clear()
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(d.onDelivery).toHaveBeenCalledWith(expect.objectContaining({ deliveryId: 'B', state: 'delivered' }))
+    expect(d.onDelivery).not.toHaveBeenCalledWith(expect.objectContaining({ deliveryId: 'A', state: 'delivered' }))
+    d.device.forget('agent')
+  })
+})
+
 // "Later" on a fake clock: past every retry the device could schedule (VERIFY_MS, 1.5 s) several times over,
 // at no cost in real time. It waited 2 s of real time, which with the wait before it took the case past
 // vitest's 5 s in a full run under load.

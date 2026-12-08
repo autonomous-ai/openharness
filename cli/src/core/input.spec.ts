@@ -474,6 +474,95 @@ describe('the session input controller\'s dependencies', () => {
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from a teammate', 'submit cx from a teammate'])
   })
 
+  // #4843: after #4836 a delivery (the orchestrator's, a reply's, an agent browser's notice) to a working Claude Code or
+  // Codex was typed into the composer as it stood, a person's draft included, and the two were sent together.
+  it('types a delivery only into an empty box, read in the pane\'s lock, and a person\'s message as before', async () => {
+    const draftHold = { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
+    const claudeAtWork = (draft: string) => ['✻ Pondering… (12s · esc to interrupt)', '', '────────────', `❯ ${draft}`, '────────────',
+      '  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt', ''].join('\n')
+    const codexAtWork = (draft: string) => `◦ Working (5s • esc to interrupt)\n\n\u001b[1m›\u001b[0m ${draft}\n\n  100% context left`
+    const run = deps()
+    const wired = sessionInputDeps(run.deps, () => lock(run.calls))
+    run.setPane(claudeAtWork('half a thought'))
+    expect(await wired.inject('a1', 'from the orchestrator', true)).toEqual(draftHold)
+    run.setPane(codexAtWork('half a thought'))
+    expect(await wired.inject('cx', 'from the orchestrator', true)).toEqual(draftHold)
+    // A pane not read may hold one.
+    expect(await sessionInputDeps(deps({ readScreen: async () => null }).deps, () => lock([])).inject('a1', 'hi', true)).toEqual(draftHold)
+    run.setPane(null)
+    expect(await wired.inject('cc', 'hi', true)).toEqual(draftHold)
+    expect(run.calls).toEqual(['lock a1', 'lock cx', 'lock cc'])
+    // An OpenClaw that cannot send says so first, as for any message.
+    run.setPane(readFileSync(new URL('../engines/openclaw/__fixtures__/screen-history-failed.txt', import.meta.url), 'utf8'))
+    expect(await wired.inject('oc', 'hi', true)).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'openclaw_not_ready' })
+    run.setPane(claudeAtWork(''))
+    expect(await wired.inject('a1', 'from the orchestrator', true)).toBe(ok)
+    run.setPane(claudeAtWork('my own words'))
+    expect(await wired.inject('a1', 'from the app')).toBe(ok)
+    expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the orchestrator', 'submit a1 from the app'])
+  })
+
+  // A draft its prompt row does not show: one whose first row is empty, and a long one Claude Code caps under `↑ N more`
+  // or lets outgrow the pane, its `❯` row gone. Each read as an empty box, and a delivery was typed into it.
+  it('holds a delivery over a draft its prompt row does not show, the Device\'s too', async () => {
+    const draftHold = { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
+    const rule = '─'.repeat(40)
+    const claude = (...box: string[]) => ['✻ Pondering… (12s · esc to interrupt)', '', ...box, rule,
+      '  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt', ''].join('\n')
+    const drafts: Array<[string, string]> = [
+      ['a1', claude(rule, '❯ ', '  my second line')],
+      ['a1', claude(`─── ↑ 12 more ${'─'.repeat(20)}`, '  line 13 of my draft', '  line 14')],
+      // Taller than the pane: the draft's rows fill it down to the box's bottom rule.
+      ['a1', ['  line 40 of my draft', '  line 41', rule, '  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt', ''].join('\n')],
+      ['cx', '◦ Working (5s • esc to interrupt)\n\n\u001b[1m›\u001b[0m \n  my second line\n\n  100% context left'],
+    ]
+    const run = deps()
+    const session = sessionInputDeps(run.deps, () => lock(run.calls))
+    const device = deviceInputDeps(run.deps, () => ({ acquireControl: () => null, submit: () => {}, cancelDelivery: () => false }))
+    for (const [id, pane] of drafts) {
+      run.setPane(pane)
+      expect(await session.inject(id, 'from the orchestrator', true)).toEqual(draftHold)
+      expect(await device.inject(id, 'from the lamp')).toEqual(draftHold)
+    }
+    // A dialog's rows read as text in the box: it says so itself, never a draft.
+    run.setPane(CLAUDE_PERMISSION)
+    expect(await session.inject('a1', 'from the orchestrator', true)).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'permission_open' })
+    expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual([])
+  })
+
+  // Claude Code says `Starting MCP servers` under its empty box as it starts, which is no draft: a message is typed then
+  // (messageHold.ts). Read as one, a delivery to an agent just launched waited for it, and was given up as `draft_open`.
+  it('types a delivery into an empty box while Claude Code starts its MCP servers, the Device\'s too', async () => {
+    const rule = '─'.repeat(40)
+    const run = deps()
+    run.setPane(['', rule, '❯ ', rule, '  ? for shortcuts', '  Starting MCP servers (1/3)…', ''].join('\n'))
+    expect(await sessionInputDeps(run.deps, () => lock(run.calls)).inject('a1', 'from the orchestrator', true)).toBe(ok)
+    const device = deviceInputDeps(run.deps, () => ({ acquireControl: () => null, submit: () => {}, cancelDelivery: () => false }))
+    expect(await device.inject('a1', 'from the lamp')).toBe(ok)
+    expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the orchestrator', 'submit a1 from the lamp'])
+  })
+
+  it('holds an orchestrator\'s delivery over a draft until the box is empty, then types it at once', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const run = deps()
+      const { input, submitAgent } = createInput(run.deps)
+      const typed = () => run.calls.filter((call) => call.startsWith('submit') || call.startsWith('key'))
+      run.setPane('✻ Pondering… (12s · esc to interrupt)\n\n────────────\n❯ half a thought\n────────────\n  ? for shortcuts')
+      input.setTurnOpen('a1', true)
+      submitAgent('a1', 'from the orchestrator', 'orchestrator-1')
+      await vi.advanceTimersByTimeAsync(5_500)
+      expect(typed()).toEqual([])
+      expect(run.deps.deliveries.settled).not.toHaveBeenCalledWith(expect.objectContaining({ state: 'rejected' }))
+      run.setPane('✻ Pondering… (18s · esc to interrupt)\n\n────────────\n❯ \n────────────\n  ? for shortcuts')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(typed()).toEqual(['submit a1 from the orchestrator'])
+      input.forget('a1')
+    } finally { vi.useRealTimers() }
+  })
+
   it('holds team and device writes when an otherwise readable screen has no worker evidence', async () => {
     const run = deps({ readScreen: async () => null })
     const wired = sessionInputDeps(run.deps, () => lock(run.calls))
@@ -585,6 +674,72 @@ describe('the device input\'s dependencies', () => {
       none.onInputStatus(status)
       none.onForget!('a1')
     }).not.toThrow()
+  })
+})
+
+// #4843: the lamp's message to a working Claude Code or Codex went its own way (`AutonomousDeviceInput`), with no look for a
+// draft, and was typed into the person's half-written prompt and sent with it.
+describe('the lamp\'s message to a working agent', () => {
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
+  const claudeAtWork = (draft: string) => ['✻ Pondering… (12s · esc to interrupt)', '', '────────────', `❯ ${draft}`, '────────────',
+    '  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt', ''].join('\n')
+
+  function lamp(pane: string) {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const run = deps()
+    run.setPane(pane)
+    const { deviceInput } = createInput(run.deps)
+    deviceInput.onTurnStarted('a1', 'existing task')
+    const typed = () => run.calls.filter((call) => call.startsWith('submit') || call.startsWith('key'))
+    const rejected = (deliveryId: string) => run.device.delivery.mock.calls.some(([event]) => event.deliveryId === deliveryId && event.state === 'rejected')
+    return { run, deviceInput, typed, rejected }
+  }
+
+  it('waits for a person\'s draft to leave the box, pasting nothing, then pastes it at the next look', async () => {
+    const { run, deviceInput, typed, rejected } = lamp(claudeAtWork('half a thought'))
+    deviceInput.submit('a1', 'from the lamp', 'lamp-1')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(typed()).toEqual([])
+    expect(rejected('lamp-1')).toBe(false)
+    expect(run.device.inputStatus).toHaveBeenCalledWith({ sessionId: 'a1', deliveryId: 'lamp-1', mode: 'daemon_queue', phase: 'waiting_for_user' })
+    run.setPane(claudeAtWork(''))
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(typed()).toEqual(['submit a1 from the lamp'])
+    deviceInput.forget('a1')
+  })
+
+  it('gives the message up as draft_open when the draft stays three minutes, typing nothing', async () => {
+    const { run, deviceInput, typed } = lamp(claudeAtWork('half a thought'))
+    deviceInput.submit('a1', 'from the lamp', 'lamp-1')
+    await vi.advanceTimersByTimeAsync(182_000)
+    expect(run.device.delivery).toHaveBeenCalledWith({ sessionId: 'a1', deliveryId: 'lamp-1', state: 'rejected', reason: 'draft_open' })
+    expect(typed()).toEqual([])
+    deviceInput.forget('a1')
+  })
+
+  it('pastes into an empty box and presses Enter again while its own text stays there', async () => {
+    const { run, deviceInput, typed } = lamp(claudeAtWork(''))
+    vi.mocked(run.deps.terminal.submitTerminalAction).mockImplementation(async (id: string, text: string) => {
+      run.calls.push(`submit ${id} ${text}`)
+      run.setPane(claudeAtWork(text))
+      return ok
+    })
+    deviceInput.submit('a1', 'from the lamp', 'lamp-1')
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(typed()).toEqual(['submit a1 from the lamp', 'key a1 Enter'])
+    deviceInput.forget('a1')
+  })
+
+  it('still waits, unrejected, while a dialog is open', async () => {
+    const { run, deviceInput, typed, rejected } = lamp(CLAUDE_PERMISSION)
+    deviceInput.submit('a1', 'from the lamp', 'lamp-1')
+    await vi.advanceTimersByTimeAsync(200_000)
+    expect(typed()).toEqual([])
+    expect(rejected('lamp-1')).toBe(false)
+    expect(run.device.inputStatus).toHaveBeenCalledWith({ sessionId: 'a1', deliveryId: 'lamp-1', mode: 'daemon_queue', phase: 'waiting_for_user' })
+    deviceInput.forget('a1')
   })
 })
 

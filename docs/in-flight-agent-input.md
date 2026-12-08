@@ -5,8 +5,12 @@ Claude/Codex wait for the previous task to finish. The Device-only input adapter
 (runtime validation, paste, Enter, and acceptance verification), not a lock over model
 reasoning or tool execution. Device messages preserve FIFO order. Agent Messages' and the orchestrator's deliveries go
 into Claude/Codex at once too, through the shared SessionInputController (#4836): one typed into a running turn is
-settled `unknown` (`typed_mid_turn`), its own turn never seen. CLI wiring excludes simultaneous terminal writes only
-while Device owns the same pane. The Claude/Codex normalizers are unchanged.
+settled `unknown` (`typed_mid_turn`), its own turn never seen. No delivery is typed into a person's draft (#4843): with
+text in the box, or a pane not read, a delivery and a Device message wait, nothing written, read again every second
+(the Device's every 1.5 s), and are refused `draft_open` after three minutes. On an engine typed into between turns
+only, a turn the person starts meanwhile goes first. A person's own message is typed into the box as it stands. CLI
+wiring excludes simultaneous terminal writes only while Device owns the same pane. The Claude/Codex normalizers are
+unchanged.
 
 ## Engine behavior
 
