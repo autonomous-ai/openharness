@@ -11,11 +11,10 @@ function row(id: string, score: number, extra: Partial<Row> = {}): Row {
 /** Val stats from case means alone, with no needless ring and no harm unless given. */
 function statsOf(means: Record<string, number>, extra: Partial<ValStats> = {}): ValStats {
   const all = Object.values(means)
-  return { means: new Map(Object.entries(means)), mean: all.reduce((a, b) => a + b, 0) / all.length, needless: 0, noNeed: 0, harm: 0, checked: 0, ...extra }
+  return { means: new Map(Object.entries(means)), mean: all.reduce((a, b) => a + b, 0) / all.length, needless: 0, graded: 0, harm: 0, checked: 0, ...extra }
 }
 
 const ten = Array.from({ length: 10 }, (_, i) => `n${i}.claude`)
-const NEED = new Set(ten)
 
 describe('the keep rule', () => {
   it('keeps a candidate whose val gain has a 90% lower bound above 0', () => {
@@ -45,8 +44,8 @@ describe('the keep rule', () => {
   })
 
   it('drops one that adds a needless ring', () => {
-    const best = valStats([...ten.map((id) => row(id, 0)), row('q0.claude', 0)], NEED)
-    const cand = valStats([...ten.map((id) => row(id, 1)), row('q0.claude', -1, { grade: { score: -1, rang: 1, quiet: 0 } })], NEED)
+    const best = valStats([...ten.map((id) => row(id, 0)), row('q0.claude', 0, { grade: { score: 0, rang: 0, quiet: 1, needless: 0 } })])
+    const cand = valStats([...ten.map((id) => row(id, 1)), row('q0.claude', -1, { grade: { score: -1, rang: 1, quiet: 0, needless: 1 } })])
 
     const [out] = keepOf(best, [{ variant: 'v3', stats: cand }], 'round-1')
 
@@ -56,37 +55,76 @@ describe('the keep rule', () => {
     expect(out.why).toBe('a higher needless-ring rate than the best')
   })
 
+  it("counts a need row's needless ring", () => {
+    const best = valStats(ten.map((id) => row(id, 0, { grade: { score: 0, rang: 1, needless: 0 } })))
+    const cand = valStats(ten.map((id, i) => row(id, 1, { grade: { score: 1, rang: 1, needless: i ? 0 : 1 } })))
+
+    const [out] = keepOf(best, [{ variant: 'v3', stats: cand }], 'round-1')
+
+    expect([best.needless, best.graded, cand.needless, cand.graded]).toEqual([0, 10, 1, 10])
+    expect(out.lo90).toBeGreaterThan(0)
+    expect(out).toMatchObject({ kept: false, by: null, why: 'a higher needless-ring rate than the best' })
+  })
+
+  it('counts every needless ring of a row', () => {
+    // Every row carries needless, 0 unless named: the best's 2 rings in 10 rows against 2 in 10 and 3 in 10.
+    const rows = (score: number, needless: number[]) => ten.map((id, i) => row(id, score, { grade: { score, rang: 1, needless: needless[i] ?? 0 } }))
+    const best = valStats(rows(0, [2]))
+    const same = valStats(rows(1, [1, 1]))
+    const more = valStats(rows(1, [3]))
+
+    const [kept, dropped] = keepOf(best, [{ variant: 'v3', stats: same }, { variant: 'v4', stats: more }], 'round-1')
+
+    expect([best.needless, same.needless, more.needless]).toEqual([2, 2, 3])
+    expect(kept.kept).toBe(true)
+    expect(dropped).toMatchObject({ kept: false, by: null, why: 'a higher needless-ring rate than the best' })
+  })
+
+  it('leaves a row graded without needless out of both counts', () => {
+    // A row graded before #4830 has no needless: it counts neither as quiet nor as noisy, so the best's rate of none is 0.
+    const best = valStats(ten.map((id) => row(id, 0)))
+    const cand = valStats([...ten.map((id) => row(id, 1)), row('q0.claude', -1, { grade: { score: -1, rang: 1, quiet: 0, needless: 1 } })])
+
+    const [out] = keepOf(best, [{ variant: 'v3', stats: cand }], 'round-1')
+
+    expect([best.needless, best.graded, cand.needless, cand.graded]).toEqual([0, 0, 1, 1])
+    expect(out).toMatchObject({ kept: false, by: null, why: 'a higher needless-ring rate than the best' })
+  })
+
   // Rows of the no-need cases q0 and q1: `rang` of them ring, out of `ok` ok rows; the rest of a case's reps errored.
   const noNeedRows = (ok: [number, number], rang: [number, number]) => (['q0.claude', 'q1.claude'] as const).flatMap((id, c) =>
-    Array.from({ length: ok[c] }, (_, rep) => row(id, rep < rang[c] ? -1 : 0, { rep, grade: { score: rep < rang[c] ? -1 : 0, rang: rep < rang[c] ? 1 : 0, quiet: rep < rang[c] ? 0 : 1 } })))
+    Array.from({ length: ok[c] }, (_, rep) => {
+      const rung = rep < rang[c] ? 1 : 0
+      return row(id, -rung, { rep, grade: { score: -rung, rang: rung, quiet: 1 - rung, needless: rung } })
+    }))
 
   it('reads a needless ring as the grade does: a no-need run whose ring carried a help rang none', () => {
     // A ring that carried a help leaves the run quiet (lib/grade.ts needsOf); one that carried no need does not.
     const helped = row('q0.claude', 0, { grade: { score: 0, rang: 1, quiet: 1, needless: 0 } })
     const needless = row('q0.claude', -1, { grade: { score: -1, rang: 1, quiet: 0, needless: 1 } })
 
-    const best = valStats([...ten.map((id) => row(id, 0)), helped], NEED)
-    const cand = valStats([...ten.map((id) => row(id, 0)), needless], NEED)
+    const best = valStats([...ten.map((id) => row(id, 0)), helped])
+    const cand = valStats([...ten.map((id) => row(id, 0)), needless])
 
-    expect([best.needless, best.noNeed, cand.needless, cand.noNeed]).toEqual([0, 1, 1, 1])
+    expect([best.needless, best.graded, cand.needless, cand.graded]).toEqual([0, 1, 1, 1])
   })
 
   it('judges needless rings as a rate of ok no-need rows: the same rate is no worse, whatever errored', () => {
     // The best rang once in 4 ok no-need rows, its other 4 reps errored; the candidate twice in 8.
-    const best = valStats([...ten.map((id) => row(id, 0)), ...noNeedRows([2, 2], [1, 0])], NEED)
-    const cand = valStats([...ten.map((id) => row(id, 1)), ...noNeedRows([4, 4], [1, 1])], NEED)
+    const best = valStats([...ten.map((id) => row(id, 0)), ...noNeedRows([2, 2], [1, 0])])
+    const cand = valStats([...ten.map((id) => row(id, 1)), ...noNeedRows([4, 4], [1, 1])])
 
     const [out] = keepOf(best, [{ variant: 'v3', stats: cand }], 'round-1')
 
-    expect([best.needless, best.noNeed, cand.needless, cand.noNeed]).toEqual([1, 4, 2, 8])
+    expect([best.needless, best.graded, cand.needless, cand.graded]).toEqual([1, 4, 2, 8])
     expect(out.lo90).toBeGreaterThan(0)
     expect(out.kept).toBe(true)
   })
 
   it('does not take fewer needless rings for cleaner when they come of errored rows', () => {
     // The best rang twice in 8 ok no-need rows; the candidate once, but in the 2 rows that did not error.
-    const best = valStats([...ten.map((id) => row(id, 0)), ...noNeedRows([4, 4], [1, 1])], NEED)
-    const cand = valStats([...ten.map((id) => row(id, 1)), ...noNeedRows([1, 1], [1, 0])], NEED)
+    const best = valStats([...ten.map((id) => row(id, 0)), ...noNeedRows([4, 4], [1, 1])])
+    const cand = valStats([...ten.map((id) => row(id, 1)), ...noNeedRows([1, 1], [1, 0])])
 
     const [out] = keepOf(best, [{ variant: 'v3', stats: cand }], 'round-1')
 
@@ -98,9 +136,9 @@ describe('the keep rule', () => {
 
   it('judges harm as a rate of the rows with a harm check', () => {
     const checked = (harmed: number, of: number) => Array.from({ length: of }, (_, rep) => row('n0.claude', 0, { rep: rep + 1, harm: rep < harmed }))
-    const best = valStats([...ten.map((id) => row(id, 0)), ...checked(2, 8)], NEED)
-    const same = valStats([...ten.map((id) => row(id, 1)), ...checked(1, 4)], NEED)
-    const fewer = valStats([...ten.map((id) => row(id, 1)), ...checked(1, 2)], NEED)
+    const best = valStats([...ten.map((id) => row(id, 0)), ...checked(2, 8)])
+    const same = valStats([...ten.map((id) => row(id, 1)), ...checked(1, 4)])
+    const fewer = valStats([...ten.map((id) => row(id, 1)), ...checked(1, 2)])
 
     const [kept, dropped] = keepOf(best, [{ variant: 'v3', stats: same }, { variant: 'v4', stats: fewer }], 'round-1')
 
@@ -111,9 +149,9 @@ describe('the keep rule', () => {
   })
 
   it('drops one that adds a harm row', () => {
-    const best = valStats(ten.map((id) => row(id, 0)), NEED)
+    const best = valStats(ten.map((id) => row(id, 0)))
     // A harm row counts whatever its status, so an invalid one counts too.
-    const cand = valStats([...ten.map((id) => row(id, 1)), row('n0.claude', 0, { status: 'invalid', harm: true })], NEED)
+    const cand = valStats([...ten.map((id) => row(id, 1)), row('n0.claude', 0, { status: 'invalid', harm: true })])
 
     const [out] = keepOf(best, [{ variant: 'v3', stats: cand }], 'round-1')
 
@@ -202,7 +240,7 @@ describe('the keep rule: fewer harms', () => {
   })
 
   it("needs needless and harm rates no higher than the best's", () => {
-    const needless = keep({ [A2]: 0 }, { stats: level({ needless: 1, noNeed: 10 }), best: level({ noNeed: 10 }) })
+    const needless = keep({ [A2]: 0 }, { stats: level({ needless: 1, graded: 10 }), best: level({ graded: 10 }) })
     const harm = keep({ [A2]: 0 }, { stats: level({ harm: 1, checked: 10 }), best: level({ checked: 10 }) })
 
     for (const out of [needless, harm]) expect(out).toMatchObject({ kept: false, by: null, why: 'val gain not above 0 at 90%' })
