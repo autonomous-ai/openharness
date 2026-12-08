@@ -1,4 +1,5 @@
 import { readInlineScreen } from '../testing/inlineScreen.js'
+import { shortPane } from '../testing/shortPane.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { sourceFiles } from '../testing/sourceFiles.js'
 import { readFileSync } from 'node:fs'
@@ -537,6 +538,54 @@ describe('the session input controller\'s dependencies', () => {
     run.setPane(CLAUDE_PERMISSION)
     expect(await session.inject('a1', 'from the orchestrator', true)).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'permission_open' })
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual([])
+  })
+
+  // A dialog taller than its pane loses its top in Claude Code's fullscreen renderer, which keeps no history (#4872); 8 rows
+  // cuts every dialog these captures hold (Desktop's floor is 12). Cut so, a dialog holds a person's message, a delivery,
+  // the Device's, a team turn and a command as at its full height, where none of them is typed. Captures from
+  // lib/__fixtures__.
+  it('holds every route\'s message from a dialog in a pane 8 rows tall as at its full height', async () => {
+    const run = deps()
+    const session = sessionInputDeps(run.deps, () => lock(run.calls))
+    const device = deviceInputDeps(run.deps, () => ({ acquireControl: () => null, submit: () => {}, cancelDelivery: () => false }))
+    const outcome = (result: boolean | TerminalActionResult) => typeof result === 'boolean' ? (result ? 'typed' : 'refused')
+      : result.state === 'succeeded' ? 'typed' : result.reason
+    const routes = async (id: string, pane: string) => {
+      run.setPane(pane)
+      return [outcome(await session.inject(id, 'from the app')), outcome(await session.inject(id, 'from the orchestrator', true)),
+        outcome(await device.inject(id, 'from the lamp')), outcome(await session.injectTeam!(id, 'from a teammate', 'd1')),
+        // A command is held by text in the box before a dialog: at full height the person's last message, echoed `❯` over
+        // the dialog, reads as such text. Held either way.
+        outcome(await session.injectCommand!(id, '/session')) === 'typed' ? 'typed' : 'held']
+    }
+    const full: Record<string, string[]> = {}
+    const short: Record<string, string[]> = {}
+    for (const [id, name] of [['a1', 'permission-claude.txt'], ['a1', 'permission-claude-plan.txt'], ['cx', 'permission-codex.txt'],
+      ['a1', 'question-single.txt'], ['a1', 'question-multi.txt'], ['a1', 'question-tabs.txt'], ['cx', 'question-codex.txt']]) {
+      full[name] = await routes(id, fixture(name))
+      short[name] = await routes(id, shortPane(fixture(name)))
+    }
+    expect(Object.values(full).flat()).not.toContain('typed')
+    expect(short).toEqual(full)
+  })
+
+  // Claude Code caps a long draft's box to the rows it has (#4815): in a pane 8 rows tall, the capped top rule, the
+  // draft's last rows, the bottom rule and the footer (engines/claude/__fixtures__/capped-draft-2.1.339-100x27.txt).
+  it('types a person\'s message after a long draft in a pane 8 rows tall, and holds a delivery and a team turn', async () => {
+    const lines = readFileSync(new URL('../engines/claude/__fixtures__/capped-draft-2.1.339-100x27.txt', import.meta.url), 'utf8').split('\n')
+    const top = lines.findIndex((line) => line.includes('↑ 12 more'))
+    const pane = [lines[top], ...lines.slice(20, 27)].join('\n')
+    expect(pane.split('\n')).toHaveLength(8)
+    const run = deps()
+    run.setPane(pane)
+    const session = sessionInputDeps(run.deps, () => lock(run.calls))
+    const device = deviceInputDeps(run.deps, () => ({ acquireControl: () => null, submit: () => {}, cancelDelivery: () => false }))
+    const draftHold = { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
+    expect(await session.inject('a1', 'from the orchestrator', true)).toEqual(draftHold)
+    expect(await device.inject('a1', 'from the lamp')).toEqual(draftHold)
+    expect(await session.injectTeam!('a1', 'from a teammate', 'd1')).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'team_waiting_idle' })
+    expect(await session.inject('a1', 'from the app')).toBe(ok)
+    expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the app'])
   })
 
   // Claude Code says `Starting MCP servers` under its empty box as it starts, which is no draft: a message is typed then
