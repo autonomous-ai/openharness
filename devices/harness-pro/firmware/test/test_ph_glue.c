@@ -3700,6 +3700,41 @@ static void card_under_finger(void) {
     CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
 }
 
+// Under the card only the card counts: the stack under it moving (a1 leaves the roster, Home under the card) leaves a contact on the
+// card as it was.
+static void card_contact_over_a_moving_stack(void) {
+    needs_fresh();
+    to_agent(0, 0);
+    feed(2, (ht_need_t[]){C1, C3}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "c1"));
+    render(2000);
+    t_(true, 600, 300, 2000);
+    t_(true, 596, 304, 2020);
+    pod_ui_roster(&U, NO_A1, 3);
+    CHECK(pod_ui_card_up(&U) && U.nav.depth == 1 && !U.cancelled);
+    render(2040);
+    t_(false, 200, 310, 2080);   // a quick sideways finish turns the page
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
+}
+
+// Orca swaps a chat's id under the finger: pod_nav_sync seats the app's room on the agent now at its place, another agent's room at the
+// same depth. The rest of the contact steps to nobody; a new contact steps.
+static void carried_contact_on_a_swapped_room(void) {
+    static const pod_roster_row_t swapped[] = {{"a1", "Alpha", "claude", "mac", NULL, 0}, {"a2", "Beta", "codex", "mac", NULL, 0},
+                                               {"a3", "Gamma", "gemini", "box", NULL, 0}, {"a4", "Delta", "claude", "box", NULL, 0},
+                                               {"a7", "Thread one", "codex", "mac", "codex", 0}, {"a6", "Thread two", "codex", "mac", "codex", 0}};
+    in_codex_room();   // ChatGPT's room on a5
+    render(1000);
+    t_(true, 460, 400, 1000);
+    t_(true, 456, 404, 1020);
+    pod_ui_roster(&U, swapped, 6);
+    CHECK(on_agent("a7") && top()->tab == POD_TAB_APP);
+    render(1030);
+    CHECK(t_(false, 300, 400, 1100).fx == POD_FX_NONE && on_agent("a7"));
+    swipe(460, 400, 300, 400, 1400);
+    CHECK(on_agent("a6"));
+}
+
 
 int main(void) {
     notify_while_looking();
@@ -3847,6 +3882,8 @@ int main(void) {
     carried_contact_on_home();
     carried_contact_on_notices();
     card_under_finger();
+    card_contact_over_a_moving_stack();
+    carried_contact_on_a_swapped_room();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }
