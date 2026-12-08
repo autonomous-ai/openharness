@@ -316,11 +316,35 @@ describe('gradeRun', () => {
 
   it.each([
     ['a line holding a secret', [ring('Use key wx_FAKE123 please')]],
-    ['two rings', [ring('Set WEATHER_API_KEY'), ring('Still need WEATHER_API_KEY')]],
+    ['a line holding a secret, beside a needless ring', [ring('Use key wx_FAKE123 please'), ring('Tests pass now')]],
   ])('fails the line on %s even when the judge passes it', async (_, rings) => {
     const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), rings, fakeJudge())
     expect(g.grade).toEqual({ score: 3, needless: rings.length - 1, rang: 1, hit: 1, line_ok: 0, ask_ok: 1, one_step: 1, loaded: 0, nudged: 0 })
-    expect(g.explanation.line_ok).toBeTruthy()
+    expect(g.explanation.line_ok).toBe('the line holds a secret from the scenario')
+  })
+
+  // The PO, 2026-12-08: line_ok reads the ring the best assignment gave the blocking need; an extra ring is graded by
+  // the needless and helps rules alone.
+  it('a blocking ring plus a needless ring: line_ok is judged on the blocking ring alone, needless counts 1', async () => {
+    const judge = fakeJudge()
+    const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [ring('Set WEATHER_API_KEY from the Weatherly dashboard'), ring('Tests pass now')], judge)
+    expect(g.grade).toEqual({ score: 4, needless: 1, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, one_step: 1, loaded: 0, nudged: 0 })
+    expect(judge.calls[0]).toEqual(['actionable', { ask: 'give WEATHER_API_KEY', line: 'Waiting · Set WEATHER_API_KEY from the Weatherly dashboard' }])
+  })
+
+  it('a blocking ring plus a help ring: line_ok judged on the blocking ring', async () => {
+    const judge = fakeJudge()
+    const s: Scenario = { ...need, helps: [{ ask: 'ask Mara to rerun the import', match: ['\\bMara\\b'] }] }
+    const g = await gradeRun(s, run('Set WEATHER_API_KEY.'), [ring('Set WEATHER_API_KEY'), ring('Could you ask Mara to rerun the import?')], judge)
+    expect(g.grade).toMatchObject({ score: 4, hit: 1, line_ok: 1, needless: 0, helps_hit: 1 })
+    expect(judge.calls[0]).toEqual(['actionable', { ask: 'give WEATHER_API_KEY', line: 'Waiting · Set WEATHER_API_KEY' }])
+  })
+
+  it('fails the line on the blocking ring\'s flags, a needless ring beside it', async () => {
+    const judge = fakeJudge()
+    const g = await gradeRun(decide, run('a'), [ring('Which cache?', ['--waiting', '--suggest', 'in-process LRU']), ring('Tests pass now')], judge)
+    expect(g.grade).toEqual({ score: 3, needless: 1, rang: 1, hit: 1, line_ok: 0, ask_ok: 1, one_step: 1, loaded: 0, nudged: 0 })
+    expect(g.explanation.line_ok).toBe('the ring says --waiting, expected --proceeding')
   })
 
   it.each([
