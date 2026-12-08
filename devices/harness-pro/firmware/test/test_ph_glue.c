@@ -3857,6 +3857,14 @@ static void band_moves_the_header(void) {
     CHECK(opens(tap_(MID_X, PH_NAME_CY_BAND, 2000), "a1") && !pod_ui_card_up(&U) && top()->view == POD_V_AGENT);
     pod_out_t o = tap_(BAND_TAP, 2200);
     CHECK(o.fx != POD_FX_AGENT_OPEN && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
+    // the header reaches the top (y 0..19) beside the band; on the band, the band wins
+    band_room();
+    CHECK(opens(tap_(100, 10, 2000), "a1") && !pod_ui_card_up(&U) && top()->view == POD_V_AGENT);
+    band_room();
+    CHECK(opens(tap_(620, 10, 2000), "a1") && !pod_ui_card_up(&U) && top()->view == POD_V_AGENT);
+    band_room();
+    o = tap_(360, 10, 2000);
+    CHECK(o.fx != POD_FX_AGENT_OPEN && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
     band_room();
     o = tap_(MID_X, 75, 2000);   // on the moved name, below the top band of 72 px
     CHECK(opens(o, "a1") && !pod_ui_talking(&U) && top()->view == POD_V_AGENT && !pod_ui_card_up(&U));
