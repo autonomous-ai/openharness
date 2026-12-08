@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { climbDay, inWindow, nextDayStart, nextWindowStart, resumeAfterLimit } from './lib/climbClock.js'
+import { inWindow, nextDayStart, nextWindowStart, resumeAfterLimit, windowEnd } from './lib/climbClock.js'
 
 const at = (iso: string): Date => new Date(iso)
 
@@ -26,6 +26,16 @@ describe('the night window', () => {
   it('gives back a time inside the window as its start', () => {
     expect(nextWindowStart(at('2026-12-07T12:00:00Z'), 'night')).toEqual(at('2026-12-07T12:00:00Z'))
   })
+
+  it('ends at the next weekday 07:00 Vietnam time, so a weekend night runs on to Monday', () => {
+    // Monday 20:00 and Tuesday 02:00 end at Tuesday 07:00.
+    expect(windowEnd(at('2026-12-07T13:00:00Z'), 'night')).toEqual(at('2026-12-08T00:00:00Z'))
+    expect(windowEnd(at('2026-12-07T19:00:00Z'), 'night')).toEqual(at('2026-12-08T00:00:00Z'))
+    // Friday 20:00, Saturday 06:59 and Sunday 10:00 end at Monday 07:00.
+    expect(windowEnd(at('2026-12-11T13:00:00Z'), 'night')).toEqual(at('2026-12-14T00:00:00Z'))
+    expect(windowEnd(at('2026-12-11T23:59:00Z'), 'night')).toEqual(at('2026-12-14T00:00:00Z'))
+    expect(windowEnd(at('2026-12-13T03:00:00Z'), 'night')).toEqual(at('2026-12-14T00:00:00Z'))
+  })
 })
 
 describe('the window any', () => {
@@ -33,16 +43,13 @@ describe('the window any', () => {
     expect(inWindow(at('2026-12-07T03:00:00Z'), 'any')).toBe(true)
     expect(nextWindowStart(at('2026-12-07T03:00:00Z'), 'any')).toEqual(at('2026-12-07T03:00:00Z'))
   })
+
+  it('never ends', () => {
+    expect(windowEnd(at('2026-12-07T23:59:00Z'), 'any')).toBeNull()
+  })
 })
 
-describe('climb days', () => {
-  it('a day runs 07:00 to 07:00 Vietnam time, so a night is one day', () => {
-    expect(climbDay(at('2026-12-07T11:00:00Z'))).toBe('2026-12-07')
-    expect(climbDay(at('2026-12-07T17:30:00Z'))).toBe('2026-12-07')
-    expect(climbDay(at('2026-12-07T23:59:00Z'))).toBe('2026-12-07')
-    expect(climbDay(at('2026-12-08T00:00:00Z'))).toBe('2026-12-08')
-  })
-
+describe('days', () => {
   it('starts the next day at the first 07:00 Vietnam time strictly after', () => {
     expect(nextDayStart(at('2026-12-07T10:00:00Z'))).toEqual(at('2026-12-08T00:00:00Z'))
     expect(nextDayStart(at('2026-12-08T00:00:00Z'))).toEqual(at('2026-12-09T00:00:00Z'))
