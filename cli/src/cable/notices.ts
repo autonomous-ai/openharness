@@ -338,10 +338,11 @@ export class Notices {
   }
 
   /** A press that answers that card begins: a waiting or plain card of that agent, listed, that names the session it rang
-   *  from, with no answer on its way, whose send tells whether the words reached it (P6). */
+   *  from, with no answer on its way. A Harness pane's too: its words go by the core's delivery, which tells whether they
+   *  reached it (#4829). */
   pin(id: string, agentId: string): PinAnswer {
     const card = this.found(id)
-    if (!card || card.agentId !== agentId || card.kind === 'proceeding' || !this.heardHere(card)) {
+    if (!card || card.agentId !== agentId || card.kind === 'proceeding') {
       return { ok: false, why: 'gone' }
     }
     const { engine, session, line, full, at } = needCard(card)
@@ -521,12 +522,6 @@ export class Notices {
   /** That card is new from now, if it may be; else it is not new until it may be (reask). */
   private renew(card: Pending): void {
     card.newAt = this.renews(card) ? this.deps.now() : undefined
-  }
-
-  /** Whether an answered send tells that the words reached that card's agent: never a Harness pane's, whose send answers
-   *  ok whatever came of it and whose turn's start says nothing of who wrote it. */
-  private heardHere(card: Pending): boolean {
-    return card.host !== 'harness'
   }
 
   /** What each agent shows: its newest card, the last of its cards in their order. A card waiting for its agent is on no
