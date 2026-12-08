@@ -57,8 +57,12 @@ The core stays small and secure, in the code and at run time: read
 - `input.ts`, `questions.ts`: messages into a pane, and the keys a client presses (`agent_keys`, `createKeyRequest`);
   an agent's question and its answer. Core matches an answer to the
   question on screen and holds the lease; Claude Code's and Codex's keys for each approved step come from their engine
-  worker through a revocable grant (`engines/questionControls.ts`).
-  `deviceInput.ts`: the pane writer lock every write takes, and a device's queued turns behind it.
+  worker through a revocable grant (`engines/questionControls.ts`). A client's keys have the pane alone: after every
+  other write in it, before any that comes while they press, refused while a caller holds the pane (a question's answer,
+  the model picker), and waiting until their sender's deadline or 8 s at most. Desktop's raw terminal stream takes no
+  lock, so a leader's Enter can submit a person's half-typed draft in that pane (no screen is read before a key).
+  `deviceInput.ts`: the pane writer lock every write takes, the pane alone for a client's keys (`exclusiveWrite`), and a
+  device's queued turns behind it.
   `cardText.ts`: an engine's error, rewritten for a device's card.
 - `deliveries.ts`: delivered turns, the Wi-Fi device's, Agent Messages' and the orchestrator's: text written into an
   agent under a delivery id of its maker's, and what became of it, told back to that maker in its process.
