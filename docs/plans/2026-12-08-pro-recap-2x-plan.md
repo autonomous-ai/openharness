@@ -115,11 +115,10 @@ on the toast over the bubble stays the toast's (the last hit added wins in `pod_
   `pod_hit_add_id(f, 60, by, 600, bh, POD_A_RECAP_TEXT, end, wrap)` with `end = (min(rows, 16) - 8) * 46` and `wrap` the
   number of the view's wrap the text came from (final review: the glue tells a new text by it); none for 8 rows or
   fewer. The view reads `nav->stack[nav->depth - 1].scroll` as px and clamps it to `0 .. end` for drawing.
-- A2: the wrap cache key becomes the agent id plus the story text (new `static char s_agent[ID_MAX]`). When the same
-  agent's text changes, the view sets the top frame's `scroll` to 0 (a cast of `nav`; one comment says why: the nav is
-  the glue's, drawn under the same lock as `pod_nav_flip_recaps` in `pod_ui_render`). No reset on the first render
-  (`s_rows < 0`) or when the agent differs.
-- PM 2026-12-08: the A2 reset is per frame: `pod_frame_t.recap_key` holds a hash of the text the view last drew in that frame (0: not drawn yet, no reset), so a frame under Notices and another agent's Recap still starts at row 1 on Back after its agent's new text (`test_ph_glue` `recap_hidden_new_text`).
+- A2: the wrap cache key becomes the agent id plus the story text (new `static char s_agent[ID_MAX]`). When the text
+  drawn in the top frame changes, the view sets that frame's `scroll` to 0 (a cast of `nav`; one comment says why: the
+  nav is the glue's, drawn under the same lock as `pod_nav_flip_recaps` in `pod_ui_render`).
+- PM 2026-12-08: the A2 reset is per frame, not per wrap cache (this replaced a reset only when the cache's agent was the same): `pod_frame_t.recap_key` holds a hash of the text the view last drew in that frame (0: not drawn yet, no reset), so a frame under Notices and another agent's Recap still starts at row 1 on Back after its agent's new text (`test_ph_glue` `recap_hidden_new_text`).
 
 Drawing, rows > 8 (constants as `ph_need_text.c`: `FADE` 28, `SHOW` 4, `BEYOND = PITCH - PAD_Y`): bubble at `by`
 computed as today with 8 rows (`by` 78, `bh` 424); window `wtop = by + PAD_Y`, `wbot = wtop + 8 * PITCH`; for each kept
