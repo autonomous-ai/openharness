@@ -46,3 +46,30 @@ uint32_t pod_card_edge(const pod_model_t *, const pod_card_t *, const ht_needs_g
 bool pod_card_turn(pod_model_t *, pod_card_t *, int delta, uint32_t now_ms, pod_card_res_t *); // false: past an end
 // The page the contact's hit was drawn for.
 const ht_need_t *pod_card_hit_page(const pod_model_t *, const char *hit_id); // NULL: another page is up now
+
+// The card's own action at a lift (after the owner's geometry: the hit under the finger, no drag). False: a hit drawn
+// before or after the Reply's scene (POD_A_TALK while none records, or another action while one does), nothing done.
+// True: the glass may change. NEED_ASIDE closes. NEED_OPEN: a pane row of an agent the model holds closes, res->face
+// names it (the owner opens its screen with its effect) and res->out is AGENT_OPEN(agent, "") for when that open
+// emits none; any other page: res->out = AGENT_OPEN(page agent, row id). NEED_REPLY: VOICE_BEGIN(agent, row) and
+// the Reply records. NEED_CLARIFY: CLARIFY(agent, row); pod_card_clarify starts the send. TALK: VOICE_END(reply
+// agent, ""), once.
+bool pod_card_act(pod_model_t *, pod_card_t *, pod_action_t, const char *hit_id, uint32_t now_ms, pod_card_res_t *);
+// The Reply's words reached `agent_id`: the screen closes and res->face names the agent when the owner holds it, else
+// the next page comes by itself, else what is under it shows. False: no Reply was out.
+bool pod_card_reply_reached(pod_model_t *, pod_card_t *, const char *agent_id, uint32_t now_ms, pod_card_res_t *);
+// The Reply ended without reaching: `error` NULL (cancelled or refused), "Didn't catch that" (exactly: its Reply reads
+// Again until the page turns) or other words. Back on the page while its row is there, else what is under it; its
+// buttons on.
+void pod_card_reply_over(pod_model_t *, pod_card_t *, const char *error, uint32_t now_ms, pod_card_res_t *);
+// The Clarify's press, before it goes out (its answer may land before the send returns): the row's send starts, and the
+// card keeps its agent and request for the answer. False: the page is not that row any more, or a send is out.
+bool pod_card_clarify(pod_model_t *, pod_card_t *, const char *row, const char *agent, const char *request,
+                      uint32_t now_ms, pod_card_res_t *);
+// That press did not go out: its send ends with no line, its buttons on again.
+void pod_card_clarify_unsent(pod_model_t *, pod_card_t *, const char *row, const char *request, pod_card_res_t *);
+// clarify.result: ok, within 80 s, for this request, with the page still that row's or closed by the list that took it
+// and no touch since: the agent's screen. Not ok: the daemon's words (else "Not sent. Try again.") above the letter.
+void pod_card_clarify_result(pod_model_t *, pod_card_t *, const char *id, const char *request, bool ok,
+                             const char *message, uint32_t now_ms, pod_card_res_t *);
+// reply_reached and clarify_result: res->face is the agent whose screen to show (the Pro: pod_nav_follow, no effect).

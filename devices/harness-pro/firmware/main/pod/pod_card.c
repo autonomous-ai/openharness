@@ -68,6 +68,29 @@ void pod_card_close(pod_model_t *m, pod_card_t *c, uint32_t now_ms, pod_card_res
     card_close(m, c, now_ms, res);
 }
 
+// The page again, in the place of what covered it or of the row before. It came by itself, so it takes no touch for a
+// moment: what was there had taps of its own, and a finger already down was for that.
+static void page_return(pod_model_t *m, pod_card_t *c, uint32_t now_ms, pod_card_res_t *res)
+{
+    ht_needs_t *n = &m->needs;
+    res->drop = true;
+    ht_needs_open(n, ht_needs_page(n)->id, false, now_ms);
+    n->by_itself = true;
+    c->up = true;
+    c->clarify_shut = false;
+    texts_sync(m, c, now_ms);
+    res->redraw = true;
+}
+
+// The words reached that agent: its screen, which the card closes over. False: the owner does not hold it.
+static bool card_face(pod_model_t *m, pod_card_t *c, const char *agent, uint32_t now_ms, pod_card_res_t *res)
+{
+    if (!pod_model_find(m, agent)) return false;
+    card_close(m, c, now_ms, res);
+    pod_copy_str(res->face, sizeof res->face, agent);
+    return true;
+}
+
 bool pod_card_open(pod_model_t *m, pod_card_t *c, const char *id, uint32_t now_ms, pod_card_res_t *res)
 {
     res_clear(res);
@@ -190,4 +213,151 @@ const ht_need_t *pod_card_hit_page(const pod_model_t *m, const char *hit_id)
 {
     const ht_need_t *page = ht_needs_page(&m->needs);
     return page && !strcmp(hit_id, page->id) ? page : NULL;
+}
+
+static pod_out_t out_of(pod_effect_t fx, const char *agent, const char *row)
+{
+    pod_out_t o;
+    memset(&o, 0, sizeof o);
+    o.fx = fx;
+    pod_copy_str(o.agent, sizeof o.agent, agent);
+    pod_copy_str(o.row, sizeof o.row, row);
+    return o;
+}
+
+bool pod_card_act(pod_model_t *m, pod_card_t *c, pod_action_t action, const char *hit_id, uint32_t now_ms,
+                  pod_card_res_t *res)
+{
+    res_clear(res);
+    ht_needs_t *n = &m->needs;
+    if (c->replying != (action == POD_A_TALK)) return false;   // a frame drawn before or after the Reply's scene
+    const ht_need_t *page = pod_card_hit_page(m, hit_id);
+    switch (action) {
+    case POD_A_TALK:   // the Reply's recording: this tap ends it and sends
+        if (c->reply_sending) return true;
+        c->reply_sending = true;
+        c->reply_ms = now_ms;
+        res->out = out_of(POD_FX_VOICE_END, c->reply_agent, "");
+        return true;
+    case POD_A_NEED_ASIDE:
+        card_close(m, c, now_ms, res);
+        return true;
+    case POD_A_NEED_OPEN: {
+        if (!page) return true;
+        // A pane question of an agent the owner holds opens its screen, as its Notices row's tap did before (Q4); any
+        // other page stays, and its row id tells the daemon the tap moves no focus.
+        const pod_agent_t *a = page->kind == HT_NEED_PANE ? pod_model_find(m, page->agent) : NULL;
+        if (!a) {
+            res->out = out_of(POD_FX_AGENT_OPEN, page->agent, page->id);
+            return true;
+        }
+        card_close(m, c, now_ms, res);
+        pod_copy_str(res->face, sizeof res->face, a->id);
+        res->out = out_of(POD_FX_AGENT_OPEN, a->id, "");   // over its own screen: nothing moves, the open still goes
+        return true;
+    }
+    case POD_A_NEED_REPLY: {   // dimmed (a send out, the link down) since the draw: nothing
+        if (!page || !m->linked || !ht_needs_send(n, page->id, HT_NEED_VOICE, "", now_ms)) return true;
+        c->replying = true;
+        c->reply_sending = false;
+        c->reply_ms = now_ms;
+        const char *who, *engine;
+        pod_model_need_who(m, page, &who, &engine);   // the scene names whom Notices and the page name
+        pod_copy_str(c->reply_row, sizeof c->reply_row, page->id);
+        pod_copy_str(c->reply_agent, sizeof c->reply_agent, page->agent);
+        pod_copy_str(c->reply_name, sizeof c->reply_name, who);
+        pod_copy_str(c->reply_engine, sizeof c->reply_engine, engine);
+        res->out = out_of(POD_FX_VOICE_BEGIN, page->agent, page->id);
+        return true;
+    }
+    case POD_A_NEED_CLARIFY:   // the send itself starts once the press went out (pod_card_clarify)
+        if (!page || !m->linked || n->sending[0] || !(page->act & HT_NEED_CLARIFY)) return true;
+        res->out = out_of(POD_FX_CLARIFY, page->agent, page->id);
+        return true;
+    default:
+        return true;
+    }
+}
+
+bool pod_card_reply_reached(pod_model_t *m, pod_card_t *c, const char *agent_id, uint32_t now_ms, pod_card_res_t *res)
+{
+    res_clear(res);
+    ht_needs_t *n = &m->needs;
+    if (!c->replying) return false;
+    c->replying = c->reply_sending = false;
+    ht_needs_result(n, c->reply_row, "", true, "");
+    if (card_face(m, c, agent_id, now_ms, res)) return true;
+    // No face to show: the page its row handed on to, else the next one that waits on the person. Its own page, or one
+    // that waits on nobody, does not come back as if nothing had been sent.
+    const ht_need_t *page = ht_needs_page(n);
+    if (page && (!strcmp(page->id, c->reply_row) || ht_need_proceeds(page)) && !ht_needs_next(n)) page = NULL;
+    if (page) page_return(m, c, now_ms, res);
+    else card_close(m, c, now_ms, res);
+    return true;
+}
+
+void pod_card_reply_over(pod_model_t *m, pod_card_t *c, const char *error, uint32_t now_ms, pod_card_res_t *res)
+{
+    res_clear(res);
+    ht_needs_t *n = &m->needs;
+    if (!c->replying) return;
+    c->replying = c->reply_sending = false;
+    ht_needs_result(n, c->reply_row, "", false, "");   // however it ended, the buttons are on again
+    // No page turns under a Reply: the page is its row's for as long as the row is there.
+    const ht_need_t *page = ht_needs_page(n);
+    if (!page || strcmp(page->id, c->reply_row)) {
+        card_close(m, c, now_ms, res);
+        return;
+    }
+    page_return(m, c, now_ms, res);
+    if (error && !strcmp(error, "Didn't catch that")) memcpy(n->again, c->reply_row, sizeof n->again);   // the daemon's exact words
+}
+
+bool pod_card_clarify(pod_model_t *m, pod_card_t *c, const char *row, const char *agent, const char *request,
+                      uint32_t now_ms, pod_card_res_t *res)
+{
+    res_clear(res);
+    const ht_need_t *page = ht_needs_page(&m->needs);
+    if (!page || strcmp(page->id, row) || !ht_needs_send(&m->needs, row, HT_NEED_CLARIFY, request, now_ms)) return false;
+    // The daemon takes the row out of its list before it answers: the answer is matched to these.
+    pod_copy_str(c->clarify_request, sizeof c->clarify_request, request);
+    pod_copy_str(c->clarify_agent, sizeof c->clarify_agent, agent);
+    c->clarify_ms = now_ms;
+    c->clarify_shut = false;
+    res->redraw = true;
+    return true;
+}
+
+void pod_card_clarify_unsent(pod_model_t *m, pod_card_t *c, const char *row, const char *request, pod_card_res_t *res)
+{
+    res_clear(res);
+    if (strcmp(c->clarify_request, request)) return;   // answered already, or another press
+    c->clarify_request[0] = 0;
+    // Ended as one that went: nothing went, so there is nothing to retry and no line to say so.
+    if (ht_needs_result(&m->needs, row, request, true, NULL)) res->redraw = true;
+}
+
+void pod_card_clarify_result(pod_model_t *m, pod_card_t *c, const char *id, const char *request, bool ok,
+                             const char *message, uint32_t now_ms, pod_card_res_t *res)
+{
+    res_clear(res);
+    ht_needs_t *n = &m->needs;
+    // Whose answer it is the rows may not know by now: the list that took the row ended its send. Where neither its page
+    // nor what that list put in its place is on the glass, the person went on already.
+    const ht_need_t *page = ht_needs_page(n);
+    bool mine = request && *request && !strcmp(c->clarify_request, request);
+    const bool here = c->clarify_shut || (c->up && page && !strcmp(page->id, n->sending));
+    if (mine) c->clarify_request[0] = 0;
+    mine = mine && now_ms - c->clarify_ms < HT_NEEDS_CLARIFY_MS;
+    const bool face = mine && ok && here && pod_model_find(m, c->clarify_agent);
+    if (ht_needs_result(n, id, request, ok, message)) {
+        res->redraw = true;
+        // It reached, with no face to show: its page does not stay as if nothing had been sent.
+        page = ht_needs_page(n);
+        if (ok && !face && c->up && page && !strcmp(page->id, id)) {
+            if (ht_needs_next(n)) page_return(m, c, now_ms, res);
+            else card_close(m, c, now_ms, res);
+        }
+    }
+    if (face) card_face(m, c, c->clarify_agent, now_ms, res);
 }
