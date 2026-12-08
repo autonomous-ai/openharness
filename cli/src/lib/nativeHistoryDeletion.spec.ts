@@ -299,7 +299,9 @@ function piWorktree(kind: string) {
   return tree
 }
 
-it.each(['root', 'nested', 'alias'])('deletes real Pi history with its reviewed %s worktree workspace', async kind => {
+it.for(['root', 'nested', 'alias'])('deletes real Pi history with its reviewed %s worktree workspace', async (kind, { skip }) => {
+  // Windows refuses every link or junction on a native path (engines/kit/nativePaths.ts `walkWindows`).
+  skip(kind === 'alias' && process.platform === 'win32', 'Windows does not follow a linked workspace')
   const tree = piWorktree(kind)
   const ctx = await setup(), plan = await ctx.service.request({ ...ctx.request, mode: 'inspect', includeWorktree: true })
   expect(plan).toMatchObject({ choices: { sessionData: { available: true }, worktreeData: { available: true, path: tree } } })
