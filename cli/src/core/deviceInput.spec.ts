@@ -394,6 +394,70 @@ it('excludes legacy writes only during Device ownership of the same pane', async
   controller.forget('agent')
 })
 
+// A client's keys (`agent_keys`, core/input.ts) take the pane alone. Under the lock every write takes, they ran beside the
+// core's own writes: a key landed between a message's paste and its Enter, or between a retry's keys (#4886).
+describe('the pane alone (exclusiveWrite)', () => {
+  const gate = () => {
+    let open!: () => void
+    const shut = new Promise<void>(resolve => { open = resolve })
+    return { shut, open: () => open() }
+  }
+
+  it('waits for the writes in the pane, then holds every later write and a Device write until it ends, never another pane', async () => {
+    vi.useFakeTimers()
+    const writes: string[] = []
+    const message = gate(), keys = gate()
+    const device = makeDevice({ inject: async (_id, text) => { writes.push(`device ${text}`); return true } })
+    const pasted = device.legacyWrite('agent', async () => { writes.push('paste'); await message.shut; writes.push('Enter') })
+    const alone = device.exclusiveWrite('agent', Date.now() + 8_000, async () => {
+      writes.push('key Down'); await keys.shut; writes.push('key Enter'); return 'pressed'
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(writes).toEqual(['paste'])
+    expect(device.paneHeld('agent')).toBe(false)
+    message.open()
+    await pasted
+    expect(writes).toEqual(['paste', 'Enter', 'key Down'])
+    expect(device.paneHeld('agent')).toBe(true)
+    const retry = device.legacyWrite('agent', async () => { writes.push('retry') })
+    device.submit('agent', 'from the lamp', 'lamp-1')
+    await device.legacyWrite('other', async () => { writes.push('other pane') })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(writes).toEqual(['paste', 'Enter', 'key Down', 'other pane'])
+    keys.open()
+    expect(await alone).toBe('pressed')
+    await retry
+    await vi.advanceTimersByTimeAsync(200)
+    expect(writes).toEqual(['paste', 'Enter', 'key Down', 'other pane', 'key Enter', 'retry', 'device from the lamp'])
+    device.forget('agent')
+  })
+
+  it('runs nothing and comes back null once it waited past its deadline, and the next one waiting goes', async () => {
+    vi.useFakeTimers()
+    const device = makeDevice({})
+    const writing = gate(), ran: string[] = []
+    const held = device.legacyWrite('agent', () => writing.shut)
+    const late = device.exclusiveWrite('agent', Date.now() + 1_000, async () => { ran.push('late') })
+    const next = device.exclusiveWrite('agent', Date.now() + 8_000, async () => { ran.push('next'); return 'next' })
+    let answered: unknown = 'waiting'
+    void late.then(value => { answered = value })
+    await vi.advanceTimersByTimeAsync(999)
+    expect(answered).toBe('waiting')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(answered).toBeNull()
+    writing.open()
+    await held
+    expect(await next).toBe('next')
+    // A deadline already past when the pane is free runs nothing either.
+    expect(await device.exclusiveWrite('agent', Date.now() - 1, async () => { ran.push('past') })).toBeNull()
+    expect(ran).toEqual(['next'])
+    // One that throws lets the pane go all the same.
+    await expect(device.exclusiveWrite('agent', Date.now() + 1_000, async () => { throw new Error('pane gone') })).rejects.toThrow('pane gone')
+    expect(device.paneHeld('agent')).toBe(false)
+    expect(await device.exclusiveWrite('agent', Date.now() + 1_000, async () => 'free')).toBe('free')
+  })
+})
+
 it('says why a write the pane refused was not typed, when a dialog opened after the look for one', async () => {
   // The look before the write found the composer; the engine opened a permission prompt in between, and the
   // write refused it unwritten (core/input.ts, messageHold.ts). The refusal carries that reason, not a paste

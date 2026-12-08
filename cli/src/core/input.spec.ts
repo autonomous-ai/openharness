@@ -4,7 +4,7 @@ import { sourceFiles } from '../testing/sourceFiles.js'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AutonomousDeviceInput } from './deviceInput.js'
+import { AutonomousDeviceInput, type DeviceInputDeps } from './deviceInput.js'
 import { deviceErrorText } from './cardText.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { SessionInputDelivery } from '../lib/sessionInput.js'
@@ -985,23 +985,33 @@ describe('keys a client presses (agent_keys)', () => {
 
   const pane = { agentId: 'h1', engine: 'claude' } as RegisteredSession
   const here = (id: string) => id === 'h1' || id === 'h2' ? { ...pane, agentId: id } : undefined
+  const busy = { ok: false, code: 'PANE_BUSY', pressed: 0 }
+  /** The device's pane lock, the one every write into a pane takes, with nothing else of a device. */
+  const paneLock = (over: Partial<DeviceInputDeps> = {}) => new AutonomousDeviceInput({
+    getSession: () => pane, validateRuntime: async () => true, inject: async () => true, sendKey: async () => true,
+    capture: async () => '› ', submission: inlineSubmission, acquireControl: () => () => {}, legacySubmit: vi.fn(),
+    legacyCancel: () => false, onDelivery: vi.fn(), onInputStatus: vi.fn(), ...over,
+  })
 
-  /** The door over fakes: each key the terminal is asked for is written down as `<agent> <key>` as it is asked, and taken
-   *  unless `taken` says otherwise; the lock runs each write at once, as the device's lock does while no Device write holds
-   *  the pane, and remembers whose pane it was. */
+  /** The door over fakes and the device's own pane lock: each key the terminal is asked for is written down as
+   *  `<agent> <key>` as it is asked, and taken unless `taken` says otherwise; no caller holds a pane unless `held` says so. */
   function door(over: {
     resolve?: KeyRequestDeps['resolve']
+    held?: KeyRequestDeps['held']
     taken?: (agentId: string, key: string) => TerminalActionResult | Promise<TerminalActionResult>
-    locked?: KeyRequestDeps['locked']
+    lock?: AutonomousDeviceInput
+    writes?: string[]
   } = {}) {
-    const writes: string[] = [], lockedFor: string[] = []
+    const writes = over.writes ?? [], lockedFor: string[] = []
+    const lock = over.lock ?? paneLock()
     const press = createKeyRequest({
       resolve: over.resolve ?? here,
+      held: over.held ?? (() => false),
       key: async (agentId, key) => {
         writes.push(`${agentId} ${key}`)
         return await over.taken?.(agentId, key) ?? ok
       },
-      locked: over.locked ?? (<T,>(agentId: string, write: () => Promise<T>) => { lockedFor.push(agentId); return write() }),
+      alone: (agentId, until, write) => { lockedFor.push(agentId); return lock.exclusiveWrite(agentId, until, write) },
     })
     const ask = (payload: Record<string, unknown>) => new Promise<Record<string, unknown>>((answer) => press(payload, answer))
     return { press, ask, writes, lockedFor }
@@ -1012,13 +1022,13 @@ describe('keys a client presses (agent_keys)', () => {
     return { shut, open: () => open() }
   }
 
-  it('presses each key in order under one write lock, and answers ok', async () => {
+  it('presses each key in order with the pane alone, and answers ok with how many', async () => {
     const { ask, writes, lockedFor } = door()
-    expect(await ask({ agentId: 'h1', keys: ['Down', 'Enter'] })).toEqual({ ok: true })
+    expect(await ask({ agentId: 'h1', keys: ['Down', 'Enter'] })).toEqual({ ok: true, pressed: 2 })
     expect(writes).toEqual(['h1 Down', 'h1 Enter'])
     expect(lockedFor).toEqual(['h1'])
-    expect(await ask({ agentId: 'h1', keys: ['Escape', 'C-c', '2'] })).toEqual({ ok: true })
-    expect(await ask({ agentId: 'h1', keys: Array(16).fill('Tab') })).toEqual({ ok: true })
+    expect(await ask({ agentId: 'h1', keys: ['Escape', 'C-c', '2'] })).toEqual({ ok: true, pressed: 3 })
+    expect(await ask({ agentId: 'h1', keys: Array(16).fill('Tab') })).toEqual({ ok: true, pressed: 16 })
     expect(writes).toHaveLength(2 + 3 + 16)
   })
 
@@ -1032,52 +1042,76 @@ describe('keys a client presses (agent_keys)', () => {
     ['one key, not a list', { agentId: 'h1', keys: 'Enter' }],
     ['a path for an agent', { agentId: '../x', keys: ['Enter'] }],
     ['no agent', { keys: ['Enter'] }],
+    ['an engine that is no name', { agentId: 'h1', keys: ['Enter'], engine: 7 }],
+    ['a deadline that is no time', { agentId: 'h1', keys: ['Enter'], deadlineMs: '1765200000000' }],
+    ['a deadline that is no number', { agentId: 'h1', keys: ['Enter'], deadlineMs: Number.NaN }],
   ])('refuses %s as INVALID_REQUEST, before any key', async (_case, payload) => {
     const { ask, writes, lockedFor } = door()
-    expect(await ask(payload)).toEqual({ error: 'INVALID_REQUEST' })
+    expect(await ask(payload)).toEqual({ ok: false, code: 'INVALID_REQUEST', pressed: 0 })
     expect(writes).toEqual([])
     expect(lockedFor).toEqual([])
   })
 
-  it('answers AGENT_NOT_FOUND for an agent not here, and for one gone by its turn, pressing nothing', async () => {
+  it('answers AGENT_NOT_FOUND for an agent not here, and AGENT_CHANGED for one gone by its turn, pressing nothing', async () => {
     const absent = door()
-    expect(await absent.ask({ agentId: 'h9', keys: ['Enter'] })).toEqual({ error: 'AGENT_NOT_FOUND' })
+    expect(await absent.ask({ agentId: 'h9', keys: ['Enter'] })).toEqual({ ok: false, code: 'AGENT_NOT_FOUND', pressed: 0 })
     expect(absent.lockedFor).toEqual([])
     const gone = door({ resolve: vi.fn().mockReturnValueOnce(pane).mockReturnValue(undefined) })
-    expect(await gone.ask({ agentId: 'h1', keys: ['Enter'] })).toEqual({ error: 'AGENT_NOT_FOUND' })
+    expect(await gone.ask({ agentId: 'h1', keys: ['Enter'] })).toEqual({ ok: false, code: 'AGENT_CHANGED', pressed: 0 })
     expect(gone.lockedFor).toEqual(['h1'])
     expect(gone.writes).toEqual([])
   })
 
-  it('stops at the first key the terminal does not take, and says which and how many went in before it', async () => {
+  // The same harness is the same agent id running the same engine (the plan's decision 2): a "Change agent" to another
+  // engine while a request waited is another harness, which its sender never saw.
+  it('presses only in the harness its sender named: another engine, as it comes or by its turn, is AGENT_CHANGED', async () => {
+    const now = door()
+    expect(await now.ask({ agentId: 'h1', keys: ['Enter'], engine: 'codex' })).toEqual({ ok: false, code: 'AGENT_CHANGED', pressed: 0 })
+    expect(now.lockedFor).toEqual([])
+    expect(await now.ask({ agentId: 'h1', keys: ['Enter'], engine: 'claude' })).toEqual({ ok: true, pressed: 1 })
+    let engine = 'claude'
+    const first = gate()
+    const t = door({ resolve: (id) => ({ ...pane, agentId: id, engine }), taken: async (_id, key) => { if (key === 'Down') await first.shut; return ok } })
+    const one = t.ask({ agentId: 'h1', keys: ['Down'] })
+    const two = t.ask({ agentId: 'h1', keys: ['Enter'], engine: 'claude' })
+    engine = 'codex'
+    first.open()
+    expect(await one).toEqual({ ok: true, pressed: 1 })
+    expect(await two).toEqual({ ok: false, code: 'AGENT_CHANGED', pressed: 0 })
+    expect(t.writes).toEqual(['h1 Down'])
+  })
+
+  it('stops at the first key the terminal does not take, and says which, how many went in before it, and whether it may have', async () => {
     const refused = door({ taken: (_id, key) => key === 'Up' ? { state: 'failed', dispatch: 'not_started', reason: 'terminal lease refused' } : ok })
-    expect(await refused.ask({ agentId: 'h1', keys: ['Enter', 'Up', 'Enter'] })).toEqual({ error: 'KEY_NOT_TAKEN', key: 'Up', pressed: 1 })
+    expect(await refused.ask({ agentId: 'h1', keys: ['Enter', 'Up', 'Enter'] })).toEqual({ ok: false, code: 'KEY_NOT_TAKEN', key: 'Up', pressed: 1 })
     expect(refused.writes).toEqual(['h1 Enter', 'h1 Up'])
-    // A key that may or may not have gone in is not taken either: nothing after it is pressed on a guess.
+    // A key that may have gone in says so: nothing after it is pressed on a guess, and its client never presses it again as
+    // one the terminal surely did not take.
     const unsure = door({ taken: () => ({ state: 'unknown', dispatch: 'possibly_executed', reason: 'timed out' }) })
-    expect(await unsure.ask({ agentId: 'h1', keys: ['Escape', 'Enter'] })).toEqual({ error: 'KEY_NOT_TAKEN', key: 'Escape', pressed: 0 })
+    expect(await unsure.ask({ agentId: 'h1', keys: ['Escape', 'Enter'] }))
+      .toEqual({ ok: false, code: 'KEY_NOT_TAKEN', key: 'Escape', pressed: 0, possibly: true })
     expect(unsure.writes).toEqual(['h1 Escape'])
   })
 
-  it('takes a key whose press threw as not taken, and the pane takes the next request', async () => {
+  it('takes a key whose press threw as one that may have gone in, and the pane takes the next request', async () => {
     const { ask, writes } = door({ taken: (_id, key) => { if (key === 'Tab') throw new Error('pane gone'); return ok } })
-    expect(await ask({ agentId: 'h1', keys: ['Tab', 'Enter'] })).toEqual({ error: 'KEY_NOT_TAKEN', key: 'Tab', pressed: 0 })
-    expect(await ask({ agentId: 'h1', keys: ['Enter'] })).toEqual({ ok: true })
+    expect(await ask({ agentId: 'h1', keys: ['Tab', 'Enter'] })).toEqual({ ok: false, code: 'KEY_NOT_TAKEN', key: 'Tab', pressed: 0, possibly: true })
+    expect(await ask({ agentId: 'h1', keys: ['Enter'] })).toEqual({ ok: true, pressed: 1 })
     expect(writes).toEqual(['h1 Tab', 'h1 Enter'])
   })
 
   it('presses one request at a time in a pane, never holding another pane\'s', async () => {
-    // The device's lock runs ordinary writers at once, so on its own it would let a second request's keys land between
-    // the first's (the Swarm's door found it so, 4a9f32e1f2): the door keeps its own turn per pane.
+    // The pane is the request's alone while it presses: a second request's keys never land between the first's (the
+    // Swarm's door found they did, 4a9f32e1f2).
     const first = gate()
     const { ask, writes } = door({ taken: async (id, key) => { if (id === 'h1' && key === 'Down') await first.shut; return ok } })
     const one = ask({ agentId: 'h1', keys: ['Down', 'Enter'] })
     const two = ask({ agentId: 'h1', keys: ['Up'] })
-    expect(await ask({ agentId: 'h2', keys: ['Escape'] })).toEqual({ ok: true })
+    expect(await ask({ agentId: 'h2', keys: ['Escape'] })).toEqual({ ok: true, pressed: 1 })
     expect(writes).toEqual(['h1 Down', 'h2 Escape'])
     first.open()
-    expect(await one).toEqual({ ok: true })
-    expect(await two).toEqual({ ok: true })
+    expect(await one).toEqual({ ok: true, pressed: 2 })
+    expect(await two).toEqual({ ok: true, pressed: 1 })
     expect(writes).toEqual(['h1 Down', 'h2 Escape', 'h1 Enter', 'h1 Up'])
   })
 
@@ -1087,38 +1121,144 @@ describe('keys a client presses (agent_keys)', () => {
     const eight = Array.from({ length: 8 }, () => ask({ agentId: 'h1', keys: ['Enter'] }))
     const answers: Array<Record<string, unknown>> = []
     press({ agentId: 'h1', keys: ['Enter'] }, (answer) => answers.push(answer))
-    expect(answers).toEqual([{ error: 'PANE_BUSY' }])
-    expect(await ask({ agentId: 'h2', keys: ['Enter'] })).toEqual({ ok: true })
+    expect(answers).toEqual([busy])
+    expect(await ask({ agentId: 'h2', keys: ['Enter'] })).toEqual({ ok: true, pressed: 1 })
     held.open()
-    expect(await Promise.all(eight)).toEqual(Array(8).fill({ ok: true }))
-    expect(await ask({ agentId: 'h1', keys: ['Enter'] })).toEqual({ ok: true })
+    expect(await Promise.all(eight)).toEqual(Array(8).fill({ ok: true, pressed: 1 }))
+    expect(await ask({ agentId: 'h1', keys: ['Enter'] })).toEqual({ ok: true, pressed: 1 })
   })
 
   it('waits for a Device write on the pane to end, then presses, never between its writes', async () => {
     vi.useFakeTimers()
-    const typing = gate()
-    const t = door({ locked: (id, write) => device.legacyWrite(id, write) })
-    const device = new AutonomousDeviceInput({
-      getSession: () => pane, validateRuntime: async () => true,
-      inject: async (id, text) => { t.writes.push(`${id} device: ${text}`); await typing.shut; t.writes.push(`${id} device: typed`); return true },
-      sendKey: async () => true, capture: async () => '› ', submission: inlineSubmission,
-      acquireControl: () => () => {}, legacySubmit: vi.fn(), legacyCancel: () => false, onDelivery: vi.fn(), onInputStatus: vi.fn(),
+    const typing = gate(), writes: string[] = []
+    const device = paneLock({
+      inject: async (id, text) => { writes.push(`${id} device: ${text}`); await typing.shut; writes.push(`${id} device: typed`); return true },
     })
+    const t = door({ lock: device, writes })
     device.submit('h1', 'from the lamp', 'lamp-1')
     await vi.advanceTimersByTimeAsync(0)
     const keys = t.ask({ agentId: 'h1', keys: ['Down', 'Enter'] })
     await vi.advanceTimersByTimeAsync(0)
-    expect(t.writes).toEqual(['h1 device: from the lamp'])
+    expect(writes).toEqual(['h1 device: from the lamp'])
     typing.open()
     await vi.advanceTimersByTimeAsync(0)
-    expect(await keys).toEqual({ ok: true })
-    expect(t.writes).toEqual(['h1 device: from the lamp', 'h1 device: typed', 'h1 Down', 'h1 Enter'])
+    expect(await keys).toEqual({ ok: true, pressed: 2 })
+    expect(writes).toEqual(['h1 device: from the lamp', 'h1 device: typed', 'h1 Down', 'h1 Enter'])
     device.forget('h1')
   })
 
+  // #4886's review: the keys took the lock every write takes, which runs the core's own writes at once, so a message's paste
+  // and its Enter, a retry's keys, or a question's answer under its own lease could come between them.
+  it('waits for a write in the pane, a message\'s paste and its Enter, and holds every write that comes while it presses', async () => {
+    const writes: string[] = []
+    const message = gate(), keys = gate()
+    const lock = paneLock()
+    const t = door({ lock, writes, taken: async (_id, key) => { if (key === 'Down') await keys.shut; return ok } })
+    const pasted = lock.legacyWrite('h1', async () => { writes.push('h1 message: paste'); await message.shut; writes.push('h1 message: Enter') })
+    const pressed = t.ask({ agentId: 'h1', keys: ['C-c', 'Down', 'Enter'] })
+    await Promise.resolve()
+    expect(writes).toEqual(['h1 message: paste'])
+    message.open()
+    await pasted
+    await vi.waitFor(() => expect(writes).toEqual(['h1 message: paste', 'h1 message: Enter', 'h1 C-c', 'h1 Down']))
+    const retry = lock.legacyWrite('h1', async () => { writes.push('h1 retry: Enter') })
+    keys.open()
+    expect(await pressed).toEqual({ ok: true, pressed: 3 })
+    await retry
+    expect(writes).toEqual(['h1 message: paste', 'h1 message: Enter', 'h1 C-c', 'h1 Down', 'h1 Enter', 'h1 retry: Enter'])
+  })
+
+  it('answers PANE_BUSY while a caller holds the pane (a question being answered, a picker), pressing nothing', async () => {
+    let holding = true
+    const t = door({ held: () => holding })
+    expect(await t.ask({ agentId: 'h1', keys: ['Down', 'Enter'] })).toEqual(busy)
+    expect(t.writes).toEqual([])
+    holding = false
+    expect(await t.ask({ agentId: 'h1', keys: ['Down', 'Enter'] })).toEqual({ ok: true, pressed: 2 })
+  })
+
+  it('as the core wires it: a message goes whole before the keys, a held control refuses them, and none is taken while they press', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const run = deps()
+    const typing = gate()
+    vi.mocked(run.deps.terminal.submitTerminalAction).mockImplementation(async (id: string, text: string) => {
+      run.calls.push(`paste ${id} ${text}`); await typing.shut; run.calls.push(`Enter ${id}`); return ok
+    })
+    const inputs = createInput(run.deps)
+    const press = createKeyRequest({
+      resolve: (id) => agents.get(id), held: (id) => inputs.input.controlHeld(id),
+      key: (id, key) => run.deps.terminal.keyTerminalAction(id, key),
+      alone: (id, until, write) => inputs.deviceInput.exclusiveWrite(id, until, write),
+    })
+    const ask = (payload: Record<string, unknown>) => new Promise<Record<string, unknown>>((answer) => press(payload, answer))
+    const typed = () => run.calls.filter((call) => /^(paste|Enter|key)/.test(call))
+    inputs.submitAgent('a1', 'hello')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(typed()).toEqual(['paste a1 hello'])
+    const keys = ask({ agentId: 'a1', keys: ['Down', 'Enter'] })
+    await vi.advanceTimersByTimeAsync(0)
+    typing.open()
+    expect(await keys).toEqual({ ok: true, pressed: 2 })
+    expect(typed()).toEqual(['paste a1 hello', 'Enter a1', 'key a1 Down', 'key a1 Enter'])
+    // A question being answered holds its pane and pins its lease: the keys are refused, and its lease left alone.
+    const release = inputs.acquireTerminalControl('cx', { forAnswer: true })!
+    expect(await ask({ agentId: 'cx', keys: ['Escape'] })).toEqual(busy)
+    release()
+    // While the keys press, no question or picker takes the pane: its keys would land between them, on its pinned lease.
+    const pressing = gate()
+    vi.mocked(run.deps.terminal.keyTerminalAction).mockImplementationOnce(async (id: string, key: string) => {
+      run.calls.push(`key ${id} ${key}`); await pressing.shut; return ok
+    })
+    const escape = ask({ agentId: 'cx', keys: ['Escape', 'Enter'] })
+    await vi.advanceTimersByTimeAsync(0)
+    vi.mocked(run.deps.terminal.pinTerminalControl).mockClear()
+    expect(inputs.acquireTerminalControl('cx', { forAnswer: true })).toBeNull()
+    expect(run.deps.terminal.pinTerminalControl).not.toHaveBeenCalled()
+    pressing.open()
+    expect(await escape).toEqual({ ok: true, pressed: 2 })
+    const after = inputs.acquireTerminalControl('cx', { forAnswer: true })
+    expect(after).not.toBeNull()
+    after!()
+  })
+
+  // A request pressed long after its sender gave up lands on whatever the pane shows by then (#4886's review): a Device
+  // write can hold the pane for good, and nothing bounded the wait.
+  it('waits for its pane 8 s at most, or to its sender\'s deadline when sooner, then answers PANE_BUSY and never presses', async () => {
+    vi.useFakeTimers()
+    const lock = paneLock(), stuck = gate()
+    const writing = lock.legacyWrite('h1', () => stuck.shut)
+    const t = door({ lock })
+    const answers: Array<[string, Record<string, unknown>]> = []
+    t.press({ agentId: 'h1', keys: ['Enter'] }, (answer) => answers.push(['none given', answer]))
+    t.press({ agentId: 'h1', keys: ['Enter'], deadlineMs: Date.now() + 2_000 }, (answer) => answers.push(['sooner', answer]))
+    t.press({ agentId: 'h1', keys: ['Enter'], deadlineMs: Date.now() + 60_000 }, (answer) => answers.push(['later', answer]))
+    await vi.advanceTimersByTimeAsync(1_999)
+    expect(answers).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(answers).toEqual([['sooner', busy]])
+    await vi.advanceTimersByTimeAsync(5_999)
+    expect(answers).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(answers).toEqual([['sooner', busy], ['none given', busy], ['later', busy]])
+    stuck.open()
+    await writing
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(t.writes).toEqual([])
+    // A deadline already past is refused, though the pane is free; then the pane takes the next request.
+    expect(await t.ask({ agentId: 'h1', keys: ['Enter'], deadlineMs: Date.now() - 1 })).toEqual(busy)
+    expect(t.writes).toEqual([])
+    expect(await t.ask({ agentId: 'h1', keys: ['Enter'] })).toEqual({ ok: true, pressed: 1 })
+  })
+
   it('logs a line a request: the agent\'s short id, how many keys and what came of them, never a key', async () => {
+    vi.useFakeTimers()
+    let holding = false
+    const lock = paneLock()
     const { ask } = door({
+      lock,
       resolve: () => pane,
+      held: () => holding,
       taken: (_id, key) => {
         if (key === 'Up') return { state: 'unknown', dispatch: 'possibly_executed', reason: 'timed out' }
         if (key === 'Tab') throw new TypeError('pane gone')
@@ -1130,12 +1270,23 @@ describe('keys a client presses (agent_keys)', () => {
     await ask({ agentId: '0123456789abcdef', keys: ['Tab'] })
     await ask({ agentId: '../x', keys: ['Enter'] })
     await ask({ agentId: 'h1', keys: 'Enter' })
+    await ask({ agentId: 'h1', keys: ['Enter'], engine: 'codex' })
+    holding = true
+    await ask({ agentId: 'h1', keys: ['Enter'] })
+    holding = false
+    void lock.legacyWrite('h1', () => new Promise(() => {}))
+    const waited = ask({ agentId: 'h1', keys: ['Enter'] })
+    await vi.advanceTimersByTimeAsync(8_000)
+    await waited
     expect(vi.mocked(console.log).mock.calls.map(([line]) => line)).toEqual([
       '[keys] 01234567 2 keys · ok',
       '[keys] 01234567 3 keys · KEY_NOT_TAKEN after 1 · possibly_executed',
       '[keys] 01234567 1 keys · KEY_NOT_TAKEN after 0 · TypeError',
       '[keys] - 1 keys · INVALID_REQUEST',
       '[keys] h1 0 keys · INVALID_REQUEST',
+      '[keys] h1 1 keys · AGENT_CHANGED',
+      '[keys] h1 1 keys · PANE_BUSY · control held',
+      '[keys] h1 1 keys · PANE_BUSY · not free in time',
     ])
   })
 })
