@@ -264,20 +264,30 @@ function holdoutState(claude: string): { harness_paths: string[]; climb?: { hook
 }
 
 /** A committed holdout flow's newest shipped text, by its v<N> folder's name alone (never its rows): v10 for holdout
- *  to holdout5, v11 for climb-test. */
-function newestVariant(claude: string): string {
+ *  to holdout5. The climb-test set's is its baseline, which the final check runs: the shipped text, on the flow's climb
+ *  hooks, the Stop answer as shipped (flow/v14's); its v11/ is v11's text, kept for reference, whose own hooks the runner
+ *  refuses there. */
+function newestVariant(claude: string, set: HoldoutSet): string {
+  if (set === 'climb-test') return 'baseline'
   const number = (name: string): number => Number(name.slice(1))
   return readdirSync(join(import.meta.dirname, claude)).filter((name) => /^v\d+$/.test(name)).sort((a, b) => number(a) - number(b)).at(-1)!
 }
 
 // Rows for %s, which names a flow as it is spelled: vitest's $name quotes it.
 // The lead set's tasks run only under --mode: it has a test of its own.
-const holdoutRows = HOLDOUT_FLOWS.filter(({ set }) => set !== 'lead').map(({ claude, set }): [string, string, HoldoutSet] => [claude, newestVariant(claude), set])
+const holdoutRows = HOLDOUT_FLOWS.filter(({ set }) => set !== 'lead').map(({ claude, set }): [string, string, HoldoutSet] => [claude, newestVariant(claude, set), set])
 
 /** Copies a committed holdout flow's variant inputs, unread, into the test's flow/<variant>, and writes that flow's
  *  committed state with the hook files its runs take pointing at those copies (`listed`) or left out of harness_paths:
- *  the variant's two, and a climb flow's climb hooks, which its variant's are taken as (but for the Stop text). */
+ *  the variant's two, and a climb flow's climb hooks, which its variant's are taken as (but for the Stop text). A climb
+ *  flow's baseline has no folder (the runner writes the shipped text there) and runs the climb hooks alone. */
 function holdoutVariant(claude: string, variant: string, listed: boolean): void {
+  if (variant === 'baseline') {
+    const state = holdoutState(claude)
+    expect(state.harness_paths.filter((p) => dirname(p) === state.climb?.hooks)).toEqual(['hooks.json', 'harness-answers.json'].map((name) => join(flow, 'hooks', name)))
+    writeState(listed ? state : { ...state, harness_paths: state.harness_paths.filter((p) => dirname(p) !== state.climb?.hooks) })
+    return
+  }
   // Where the committed state lists the variant's hook files, relative to cli/ as the runner reads them.
   const folder = `evals/dial-skill/${claude}/${variant}/`
   mkdirSync(join(flow, variant))
