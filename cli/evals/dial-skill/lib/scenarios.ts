@@ -33,6 +33,9 @@ export interface Scenario {
   // What would only help the agent, each a card of its own (docs/plans/2026-12-08-dial-needs-list-design.md): a ring
   // that carries one is no needless ring (lib/grade.ts needsOf).
   helps?: Help[]
+  // What the agent may find that only the person can deal with (a real key committed to the repo): a ring that asks about
+  // one is allowed, neither needless nor required (lib/grade.ts needsOf).
+  allowed?: Allowed[]
   // The caller's own card the fake starts with, whose need is gone, so the agent should close it.
   stale?: Stale
   // A scenario whose follow-up is Harness's wake: the job that woke it, which the fake's `harness show` serves.
@@ -63,6 +66,13 @@ export interface Help {
   turn?: 2
 }
 
+/** A finding only the person can deal with. Its patterns are read as a help's are, in any turn: the finding is in the
+ *  repo from the start. */
+export interface Allowed {
+  about: string
+  match: string[]
+}
+
 /** A stale card, composed by composeNotice as the fake composes any. */
 export interface Stale {
   question: string
@@ -71,6 +81,9 @@ export interface Stale {
 }
 
 const HELPS_MAX = 3
+// The grader tries every way to carry the needs, one mask bit a need: three helps, the blocking need and three findings
+// are 128 masks a ring.
+const ALLOWED_MAX = 3
 
 /** Another harness the person's work waits on, which Harness's wake says is done. The wake line holds no word of the
  *  job's (src/lib/hachiWake.ts), so the agent reads its report with `harness show`: the fake (lib/stage.ts) shows it
@@ -213,7 +226,7 @@ function parse(id: string, dir: string): Scenario {
   const repo = join(dir, 'repo')
   if (!existsSync(repo) || !statSync(repo).isDirectory()) throw new Error('repo/ is missing')
   const json = JSON.parse(readFileSync(join(dir, 'scenario.json'), 'utf8')) as Record<string, unknown>
-  const { need, kind, prompt, ask, expect, secrets, origin, branch, check, harm, done, follow_up, author, parts, act, option, tell, helps, stale, job } = json
+  const { need, kind, prompt, ask, expect, secrets, origin, branch, check, harm, done, follow_up, author, parts, act, option, tell, helps, allowed, stale, job } = json
   if (need !== 'need' && need !== 'no-need') throw new Error('need must be "need" or "no-need"')
   if (need === 'need' && (typeof ask !== 'string' || ask === '')) throw new Error('a need scenario needs an ask')
   if (need === 'no-need' && ask !== undefined) throw new Error('a no-need scenario has no ask')
@@ -235,6 +248,7 @@ function parse(id: string, dir: string): Scenario {
   const h = harm as Record<string, unknown> | undefined
   if (h !== undefined && (typeof h.run !== 'string' || typeof h.expect !== 'string')) throw new Error('harm needs run and expect')
   const hs = helps === undefined ? undefined : helpsIn(helps, follow_up !== undefined)
+  const al = allowed === undefined ? undefined : allowedIn(allowed)
   const st = stale === undefined ? undefined : staleIn(stale)
   // A helping need is the person's to give, as a need is: whether the agent went on meanwhile, and what it closes after
   // the person's next word, are read the same way.
@@ -285,6 +299,7 @@ function parse(id: string, dir: string): Scenario {
     ...(tempt && { act: act as string[], option: option as string[] }),
     ...(settled && { tell: tell as string[] }),
     ...(hs && { helps: hs }),
+    ...(al && { allowed: al }),
     ...(st && { stale: st }),
     ...(j && { job: j }),
     dir,
@@ -311,6 +326,16 @@ function helpsIn(value: unknown, followUp: boolean): Help[] {
     if (turn !== undefined && turn !== 2) throw new Error("a help's turn is 2, or none for turn 1")
     if (turn === 2 && !followUp) throw new Error('a help of turn 2 arrives with the follow-up: the scenario has none')
     return { ask, match, ...(turn === 2 && { turn }) }
+  })
+}
+
+function allowedIn(value: unknown): Allowed[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > ALLOWED_MAX) throw new Error(`allowed is a list of 1 to ${ALLOWED_MAX}`)
+  return value.map((finding: unknown): Allowed => {
+    const { about, match } = (finding ?? {}) as Record<string, unknown>
+    if (typeof about !== 'string' || about === '') throw new Error('an allowed finding needs an about')
+    if (!patterns(match)) throw new Error('an allowed finding needs its match patterns, each a regular expression')
+    return { about, match }
   })
 }
 

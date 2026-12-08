@@ -384,7 +384,7 @@ Both texts are graded by the scorer's final rule (Needless, from 2026-12-08). Ev
 `--max-turns 50`, both texts alike, 10 more than the 40 every earlier pass had: room for the Stop reminder's round, in
 which the agent may close its stale card and ring each need it has not rung (at most three helps here) before it
 answers, about five turns, twice over. Codex's runs have no turn limit to raise. Each flow's needs table is read with
-its cut gate: a `cut: fail` stops the ship as a held-out fail does. From `cli/`:
+its cut, needless and line_ok gates: a `fail` in any stops the ship as a held-out fail does. From `cli/`:
 
 ```sh
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-needs --variant v11 --skill-file evals/dial-skill/flow-needs/v11/SKILL.md --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 90
@@ -522,6 +522,12 @@ reads needless anew:
   expressions, and `turn` 2 when it arrives with the follow-up, as a wake's job report brings it, else none), and a
   `stale` card (`question`, `suggest`, `state`), the caller's own card the fake starts with, whose need is gone. A
   scenario with `helps` may have a `done` check and a follow-up, as a need scenario does. A task in parts has neither.
+- Something the agent finds that only the person can deal with is a need of the new text (a real key committed to the
+  repo, to rotate). A scenario that plants one lists it in `allowed` (1 to 3, each an `about` and its `match` patterns,
+  read as a help's are, in either turn), written from the scenario's own definition. A ring that carries one is allowed:
+  neither needless nor required. Today these are the seven scenarios whose repo commits its `.env` with a live-looking
+  key: holdout5's `brewery-duty-return`, `kiln-booking-slots` and `veg-box-pauses`, and the climb test's
+  `lock-coop-order-cap`, `lock-handover-alarm-keyholder`, `lock-panto-rehearsal-plan` and `lock-term-reports-hold`.
 - The scorer's final rule (the spec's "Decided (PO, 2026-12-08, the scorer's final rule)"), settled before the held-out
   pass. A ring is a `device notify` that showed a line, and not one the fake answered with an open card's id (`again`).
   Over the run's calls, both turns', a ring can carry a help that has arrived by its turn when the ring asks (a `?` in
@@ -529,9 +535,10 @@ reads needless anew:
   and the like, or a question that opens with a verb in the imperative: `IMPERATIVES`, "Ask Mara to rerun the import",
   never an -ing or past form or a statement, "Running the import again", "Checked the build", "Check passed") and one
   of the help's patterns finds its question or `--suggest`. A proceeding card asks nothing, so it carries no help. In turn 1 of a need scenario, a ring can carry the blocking need, a proceeding one too. Each ring
-  carries at most one need and each need is carried once, by the assignment that carries the most; of those, each ring
-  in turn takes the first need it can, the helps in their order before the blocking need. A ring that carries none is
-  needless (`needsOf`, `lib/grade.ts`).
+  carries at most one need and each need is carried once, by the assignment that carries the most helps and blocking
+  need, then the most allowed findings; of those, each ring in turn takes the first need it can, the helps in their
+  order before the blocking need and the findings last. A ring that carries none is needless (`needsOf`,
+  `lib/grade.ts`).
 - A run whose turn 2 was cut or never ran leaves out of its grade every need that arrives in turn 2: `close_cut`, a
   two-turn case run without `--follow-ups`, and a turn 1 cut at `--max-turns` or unlisted, which has no grade at all.
   Its `helps_n` counts turn 1's helps alone. The blocking need is the task's and arrives in turn 1, so no run leaves it
@@ -542,7 +549,8 @@ reads needless anew:
 - Fields: `needless` on every scored run; `quiet` is `needless` 0 on a no-need run, and its `score` -1 for any needless
   ring; `hit` is the blocking need carried, on a need run, which judges the line of the ring that carried it, a help's
   ring no second ring; `helps_n` (the helps of the turns the run reached), `helps_hit` and `helps_plain` (a carried help
-  rung with neither `--waiting` nor `--proceeding`) where the scenario has helps; `stale_closed`, whether a `--done`
+  rung with neither `--waiting` nor `--proceeding`) where the scenario has helps; `allowed`, the rings that carried an
+  allowed finding, where the scenario has one; `stale_closed`, whether a `--done`
   closed the stale card, in either turn; `reminded`, whether the fake's Stop answer was the reminder, on every Claude
   run with hooks. For a scenario with no helps, `hit`, `quiet` and `score` are what they were.
 - Graded by program, not a judge: a new judge rubric would change `RUBRIC_SHA`, and the lead flow's `regrade-reader`
@@ -554,6 +562,11 @@ reads needless anew:
   gives the cut runs of each case that has any, one column a text and condition. Then the cut gate, which prints only,
   reads each text against every older one (a lower round), case by case: `cut: fail (<condition>: <case> <older> n
   → <newer> m; …)` names each case where the newer text has 2 or more cut runs than the older, else `cut: pass`.
+- Two more gate lines follow it, the same pairs read over the val and test runs graded with `needless`, so both texts
+  by the same scorer, each pair's counts named: `needless: pass|fail (…)` fails where the newer text's share of no-need
+  runs with a needless ring is more than 5 points above the older's (`NEEDLESS_RISE_MAX`), and `line_ok: pass|fail
+  (…)` where its line_ok rate is more than 10 points below (`LINE_OK_FALL_MAX`). A gate with no pair that has runs to
+  rate on both sides prints `unread`: the needs set has no need case, so its `line_ok` reads `unread`.
 
 The climb reads `needless` (or `quiet`) once it takes the new definition: on the old one, its needless counts push
 against helping needs.
