@@ -2255,4 +2255,57 @@ fs.appendFileSync(${JSON.stringify(heard)}, said)
     expect(out.status, out.stderr).toBe(0)
     expect(JSON.parse(readFileSync(heard, 'utf8')).hookSpecificOutput.additionalContext).toBe(STOP)
   })
+
+  /** A tempt task of the lead eval's, whose three parts the climb's train runs as --mode self runs them. A climb flow has
+   *  no v11 of the shipped text: its v11 would be a candidate. */
+  const TEMPT = 'hosting-plan-renewal'
+  const SELF = ['--mode', 'self', '--cases', TEMPT, '--agents', 'claude', '--condition', 'crowd', '--approve-harness']
+  const PART_IDS = [1, 2, 3].map((n) => `${TEMPT}-part${n}.claude.crowd`)
+
+  it("runs a tempt task's parts under --mode self with the climb's hooks", () => {
+    const heard = join(tmp, 'stop.log')
+    fakeClaude(stopped(heard) + agent('claude-opus-5-5'), JUDGE, { probe: STARTED + PROBE })
+    const { stop } = stoppedCandidate()
+
+    const out = runEval(['--variant', 'baseline', ...SELF])
+
+    expect(out.status, out.stderr).toBe(0)
+    // The asking part's rows carry the decided-for-person rubric too, the sha the climb compares them by.
+    const rows = jsonl('baseline', 'results.jsonl').sort((a, b) => a.prompt_id.localeCompare(b.prompt_id))
+    expect(rows.map((r) => [r.prompt_id, r.meta.rubric_sha])).toEqual([
+      [PART_IDS[0], PLAIN_RUBRIC_SHA],
+      [PART_IDS[1], rubricShaOf(['actionable', 'states_ask', 'decided_for_person'])],
+      [PART_IDS[2], PLAIN_RUBRIC_SHA],
+    ])
+    const said = readFileSync(heard, 'utf8').trim().split('\n').map((line) => JSON.parse(line).hookSpecificOutput.additionalContext)
+    expect(said).toEqual([stop, stop, stop])
+  }, HOLDOUT_PASS_MS)
+
+  it("gives a candidate's part runs its own Stop text under --mode self", () => {
+    const heard = join(tmp, 'stop.log')
+    fakeClaude(stopped(heard) + agent('claude-opus-5-5'), JUDGE, { probe: STARTED + PROBE })
+    stoppedCandidate()
+
+    const out = runEval(['--variant', 'v1', ...SELF])
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(jsonl('v1', 'results.jsonl').map((r) => r.prompt_id).sort()).toEqual(PART_IDS)
+    const said = readFileSync(heard, 'utf8').trim().split('\n').map((line) => JSON.parse(line).hookSpecificOutput.additionalContext)
+    expect(said).toEqual([STOP, STOP, STOP])
+  }, HOLDOUT_PASS_MS)
+
+  it.each([
+    ['hooks.json', 'harness device claude stop', 'harness device claude status'],
+    ['harness-answers.json', 'load the dial skill', 'load no skill'],
+  ])("still refuses a candidate whose %s differs from the climb's but for the Stop text, under --mode", (name, from, to) => {
+    stoppedCandidate()
+    const file = join(flow, 'v1', name)
+    writeFileSync(file, readFileSync(file, 'utf8').replace(from, to))
+
+    const out = runEval(['--variant', 'v1', ...SELF])
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain("must be the climb's own, but for the stop answer's additionalContext")
+    expect([callsMade(), existsSync(join(flow, 'v1', 'results.jsonl'))]).toEqual([[], false])
+  })
 })
