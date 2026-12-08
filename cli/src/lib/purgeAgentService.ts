@@ -7,6 +7,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path'
 import { env } from '../config/env.js'
 import { hermesDbPath } from '../engines/hermes/contract.js'
 import { OPENCLAW_STORE_KEPT } from '../engines/openclaw/contract.js'
+import { engineName } from './agentNames.js'
 import { AgentCreationReceiptError } from './agentCreationReceipt.js'
 import type { RegisteredSession } from './registry.js'
 import { engineKeepsTranscriptFile, transcriptEvidence } from '../engines/transcriptBindings.js'
@@ -42,6 +43,17 @@ type History = { file?: File; missingFile?: string; database?: string; databaseF
   kept?: { what: 'engine-store'; reason: string } }
 const lit = (value: string) => "'" + value.replace(/'/g, "''") + "'"
 
+type KeptKind = 'refs' | 'dependents' | 'no-file'
+/** The engine's conversation Harness cannot safely erase is kept untouched, and the delete still takes the harness out
+ *  of Harness, saying what stayed and where to delete it (Ken, 2026-12-08, #4901: refusing left 8 harnesses that could
+ *  never be deleted). */
+function keptReason(s: Pick<RegisteredSession, 'engine'>, kind: KeptKind): NonNullable<History['kept']> {
+  const engine = engineName(s.engine)
+  const why = { refs: `other ${engine} data refers to it`, dependents: `other ${engine} conversations depend on it`,
+    'no-file': 'Harness does not know its file' }[kind]
+  return { what: 'engine-store', reason: `${engine}'s conversation is kept: ${why}. Delete it in ${engine}.` }
+}
+
 function file(path: string): File {
   const info = lstatSync(path, { bigint: true })
   if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1n
@@ -61,7 +73,7 @@ export async function inspectNativeHistory(s: RegisteredSession, platform: NodeJ
   if (!s.sessionId || s.engine === 'terminal') return { bytes: 0 }
   if (engineKeepsTranscriptFile(s.engine)) {
     const path = s.transcriptPath
-    if (!path) return nativeUnavailable('the conversation file could not be verified for deletion')
+    if (!path) return { bytes: 0, kept: keptReason(s, 'no-file') }
     const engine = s.engine, profile = s.codexHome ?? undefined, cwd = s.cwd
     const name = basename(path), id = s.sessionId
     if (!(basename(dirname(path)) === id || name === id + '.jsonl' || name === id + '.json'
@@ -132,18 +144,18 @@ export async function inspectNativeHistory(s: RegisteredSession, platform: NodeJ
   const { builtinSqlite } = await import('./sqliteBuiltin.js')
   if (!builtinSqlite()) await exec('sqlite3', ['--version'], { timeout: 2500, maxBuffer: 4096 })
   const allowedTables = new Set([sessionTable, ...children.map(([table]) => table)])
+  // A trigger or a table Harness does not know would change or lose data beyond the conversation: none of the store
+  // is touched.
   if ((await query("SELECT name, tbl_name FROM sqlite_master WHERE type='trigger'")).some(t => allowedTables.has(String(t.tbl_name)))) {
-    return fail('This engine uses history triggers that Harness cannot safely verify. Use the engine to delete its conversation.')
+    return { bytes: 0, kept: keptReason(s, 'refs') }
   }
   for (const table of await query("SELECT name FROM sqlite_master WHERE type='table'")) {
     const name = String(table.name)
     if (allowedTables.has(name)) continue
     const references = await query(`PRAGMA foreign_key_list("${name.replace(/"/g, '""')}")`)
-    if (references.some(r => allowedTables.has(String(r.table)))) {
-      return fail('Other engine data references this conversation store. Use the engine to delete its conversation.')
-    }
+    if (references.some(r => allowedTables.has(String(r.table)))) return { bytes: 0, kept: keptReason(s, 'refs') }
   }
-  // A native session can parent other conversations. Refuse rather than cascade into them.
+  // A native session can parent other conversations. Keep it rather than cascade into them.
   const columns = await query(`PRAGMA table_info(${sessionTable})`)
   const schemaVersion = Number((await query('PRAGMA schema_version'))[0]?.schema_version)
   if (!Number.isInteger(schemaVersion)) return fail('The engine history schema could not be verified.')
@@ -151,9 +163,7 @@ export async function inspectNativeHistory(s: RegisteredSession, platform: NodeJ
   // OpenCode 2's fork_session_id too: a fork may still read its source's history up to its fork_boundary.
   for (const parent of ['parent_id', 'parent_session_id', 'fork_session_id']) if (columns.some(c => c.name === parent)) {
     const predicate = `${parent} = ${id} AND id <> ${id}`
-    if ((await query(`SELECT id FROM ${sessionTable} WHERE ${predicate} LIMIT 1`)).length) {
-      return fail('Other conversations depend on this session. Delete those through the engine before deleting this harness.')
-    }
+    if ((await query(`SELECT id FROM ${sessionTable} WHERE ${predicate} LIMIT 1`)).length) return { bytes: 0, kept: keptReason(s, 'dependents') }
     guards.push(`INSERT INTO purge_guard SELECT 0 FROM ${sessionTable} WHERE ${predicate};`)
   }
   // Prepare every required table before asking to stop anything. Unknown schemas fail closed.
