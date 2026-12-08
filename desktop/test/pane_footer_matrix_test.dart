@@ -289,6 +289,39 @@ void main() {
     app.dispose();
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  // A tab's panes can move while another tab is shown (a larger font here, a
+  // pane closed from a phone): shown again, its focused pane is in view.
+  testWidgets('a tab whose panes moved while hidden shows its focused pane', (
+    tester,
+  ) async {
+    final font = terminalFontStore.value;
+    addTearDown(() => terminalFontStore.value = font);
+    final area = await _show(
+      tester,
+      _layouts.firstWhere((l) => l.name == 'mainAndGrid 8'),
+      _Reached.newTab,
+      height: _heights['short']!,
+      footer: 37.5,
+      focus: 7,
+    );
+    expect(area.problems(), isEmpty);
+    final app = area.app;
+    final tab = app.activeSwarmId;
+    app.selectSwarm(app.swarms.firstWhere((s) => s.id != tab).id);
+    await tester.pump();
+    terminalFontStore.value = TerminalStyle(
+      fontSize: font.fontSize + 4,
+      fontFamily: font.fontFamily,
+      fontFamilyFallback: font.fontFamilyFallback,
+      symbolFontFamily: font.symbolFontFamily,
+    );
+    await tester.pump();
+    app.selectSwarm(tab);
+    await tester.pump();
+    expect(area.problems(), isEmpty);
+    await area.close();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   // The daemon keeps a terminal at 12 rows or more: a tile at its floor must
   // show all 12, or the last one (an agent's status line) is cut in the tile.
   // The renderer's row is a whole number of device pixels: at 150% and 175%
