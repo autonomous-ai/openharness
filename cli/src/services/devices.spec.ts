@@ -24436,6 +24436,23 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         expect(await reminders(port)).toMatchObject({ dial_notice_reminded: 1, dial_notice_reminder_closed: 1, dial_notice_reminder_rang: 1 })
       })
 
+      // A reminder the engine never took (its hook past its 300 ms, or killed) starts no continuation: a first card 10 s on
+      // is the person's next turn, as a yes's continuation lapses then (CONTINUE_QUIET_MS).
+      it('a Harness agent\'s first card 10 s after its reminder starts a new turn, whose close is no reminder\'s', async () => {
+        const { port, listener } = withNotices()
+        const card = (kind: 'processing' | 'done') => port.card({ type: 'commander_event', agentId: 'h1', payload: { kind, text: kind } })
+        card('processing')
+        const id = ringed(listener, HELP, 's-h1')
+        card('done')
+        card('processing')
+        card('done')
+        expect(remind(listener, 's-h1')).toMatchObject({ cards: [{ id }] })
+        await vi.advanceTimersByTimeAsync(CONTINUE_QUIET_MS)
+        card('processing')
+        done(listener, 's-h1', id)
+        expect(await reminders(port)).toEqual({ dial_notice_reminded: 1, dial_notice_open_max_1: 1 })
+      })
+
       // The Harness agents whose continuation is the turn after their reminder are 64 at most, the oldest out.
       it('a Harness agent reminded before 64 others: its next first card is a turn mark again', async () => {
         const sessions = Array.from({ length: 65 }, (_, n) => ({ agentId: `h${n}`, registeredAt: 1, engine: 'claude', sessionId: `s-h${n}` }))
