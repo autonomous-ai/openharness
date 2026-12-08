@@ -1318,7 +1318,8 @@ class SelectionTests(unittest.TestCase):
     def test_every_declared_input_exists(self):
         # A declaration of a removed file selects a suite for a look-alike someone adds later, and hides nothing it reads.
         root = REPOSITORY
-        full_checkout(self, "cli/src")
+        # cli/src/core, not cli/src: the sparse checkouts hold the core's two lists in cli/src.
+        full_checkout(self, "cli/src/core")
         for suite, entries in [*planner.DEPENDS.items(), *planner.PR_READS.items()]:
             # A shared input (the sparse checkout's optional .gitmodules) reruns everything whether it exists or not.
             for entry in (entry for entry in entries if not planner.shared_input(entry)):
@@ -2800,7 +2801,7 @@ class CrossReadTests(unittest.TestCase):
     def test_every_cross_read_in_this_repository_is_declared(self):
         # The merge helper runs this scan too, on its own full checkout, before accepting reuse.
         repository = REPOSITORY
-        full_checkout(self, "cli/src", "desktop/lib", "mobile/lib", "backend/src")
+        full_checkout(self, "cli/src/core", "desktop/lib", "mobile/lib", "backend/src")
         for suite in sorted(planner.SUITES):
             with self.subTest(suite=suite):
                 self.assertEqual(planner.undeclared_reads(repository, suite), [])
