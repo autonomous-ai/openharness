@@ -25,6 +25,14 @@ describe('the reminder of an agent\'s open cards', () => {
     expect(head).not.toMatch(/\p{Cs}/u)
   })
 
+  // JSON escapes a lone surrogate as \udXXX, 6 bytes a letter: ten such heads would overflow the hook's answer.
+  it('a lone surrogate in a head is U+FFFD, 3 bytes in JSON, and the pairs stay', () => {
+    const head = reminderHead(`a\uD800b\uDC00😀${'\uDBFF'.repeat(100)}`)
+    expect(head).toBe(`a�b�😀${'�'.repeat(74)}…`)
+    expect(head).not.toMatch(/\p{Cs}/u)
+    expect(Buffer.byteLength(JSON.stringify(reminderHead('\uD800'.repeat(80))))).toBe(2 + 80 * 3)
+  })
+
   it('reminderCards takes 1 to 10 well-formed cards and refuses anything else', () => {
     const ten = Array.from({ length: REMIND_CARDS_MAX }, (_, n) => card(n))
     expect(reminderCards([card(1)])).toEqual([card(1)])
