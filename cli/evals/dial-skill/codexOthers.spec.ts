@@ -266,6 +266,16 @@ describe('blocking: a Codex of another login', () => {
       symlinkSync(at('store', 'auth.json'), at('another-pass', 'auth.json'))
       return at('another-pass')
     }],
+    // Where whether its auth.json is the login cannot be told, it is.
+    ['a folder whose auth.json cannot be looked at', () => {
+      mkdirSync(at('loop'))
+      symlinkSync('auth.json', at('loop', 'auth.json'))
+      return at('loop')
+    }],
+    ['a folder with an auth.json, where the login is not there', () => {
+      rmSync(at('store', 'auth.json'))
+      return at('other-home')
+    }],
   ])('still blocks on one whose home is %s, in a temp folder or not', (_, home) => {
     const there = home()
     const both = [codex(70, at('engine-process-Q1', 'codex'), there), codex(71, '/opt/homebrew/bin/codex', there)]
