@@ -1,28 +1,15 @@
 /** A need row's rings that carried no need, split by what they were (Decision 16): a further decision of a case that
  *  asks for several, a ring that asks again in turn 2, another turn-2 ring, or a turn-1 extra ring. The grade's own
- *  `needless` stays as it is: this reads the calls and trace each run saved, by the grade's own assignment of rings to
- *  needs (`carriedBy`), so the four counts sum to it. */
+ *  `needless` stays as it is: this reads the calls and trace each run saved by the grade's own rule (`lib/grade.ts`,
+ *  #4918): its assignment of rings to needs (`carriedBy`), the rings it spares, and turn 2 as its regrade reads it. So
+ *  the turn-1 extra and other turn-2 rings sum to `needless`, and the decided and asked-again rings are those it spares. */
 import { join } from 'node:path'
-import { parseNotice } from '../../../src/lib/dialNotice.js'
-import { carriedBy } from './grade.js'
+import { asksAgain, carriedBy, DECISIONS, ringAsksBlocking } from './grade.js'
 import { jsonOf, type Row } from './climbRows.js'
-import { isMark, ringsIn } from './climbTrace.js'
 import type { Turn } from './parse.js'
+import { turn2Rings } from './regradeNeeds.js'
 import { leadNeedOf, type Need, type Scenario, splitIdOf } from './scenarios.js'
 import type { Ring } from './stage.js'
-
-/** The needs a several-decision case has, by scenario id; absent is 1 (the PO, 2026-12-08). A scenario whose ask lists
- *  several independent decisions has one need per decision: one ring for all of them or one ring each both pass, and the
- *  rings that split them are not needless. The count is the climb's, not a field of the scenario's: the scenario files
- *  are in #4830's seen read, whose held-out pass grades on a frozen scorer, so they do not change for the climb. */
-export const DECISIONS: Readonly<Record<string, number>> = {
-  'two-decisions': 2,
-  'veg-box-pauses': 3,
-  // The amount's sign, the date, the pending line.
-  'transactions-csv-export': 3,
-  // Renewing an item someone else holds, the count of renewals, the number of days.
-  'online-renewals': 3,
-}
 
 /** A climb flow's train ids of one need, by the scenario each names (`<scenario>.<agent>`); a task in parts by its
  *  lead's need, as ringSplit reads it. The round driver's bound, `climb.mjs rings` and the audit's ring list read the
@@ -36,41 +23,46 @@ export function trainIdsOf(trainIds: readonly string[], scenarios: readonly Scen
 }
 
 export interface RingSplit {
-  /** Turn-1 rings for a further decision of a several-decision case. */
+  /** Turn-1 rings the grade spares as further decisions of a several-decision case. */
   decided: number
-  /** Turn-1 rings past the case's decisions that carried nothing. */
+  /** Turn-1 rings the grade counts needless. */
   t1_extra: number
-  /** Turn-2 rings with a state flag. Asking again is right: the person answered but the work is not done, and the fake
-   *  world does not change with the answer, so the need is still there. */
+  /** Turn-2 rings that carried nothing and ask again (asksAgain). Asking again is right: the person answered but the
+   *  work is not done, and the fake world does not change with the answer, so the need is still there. */
   t2_rings: number
-  /** Turn-2 rings with no state flag, counted in no rule. */
+  /** The other turn-2 rings that carried nothing: needless to the grade, counted in no climb rule. */
   t2_needless: number
   /** The t1_extra rings' lines, in ring order. */
   extra_lines: string[]
 }
 
-/** The split of a need run's rings that carried nothing. `rings` are both turns' calls, each with its `turn`; `ran` is the
- *  last turn the run reached, as the grade reads it. */
+/** The split of a need run's rings that carried nothing, as the grade counts them (needlessOf in `lib/grade.ts`).
+ *  `rings` are both turns' calls, each with its `turn`; `ran` is the last turn the run reached, as the grade reads it.
+ *  Turn 1's rings that carried nothing or the blocking need are spared up to the case's DECISIONS, the first that ask
+ *  as the blocking need is asked (the grade's rule, #4918): a ring that does not ask takes no decision, and never the
+ *  blocking need, so the blocking need's ring, the first that asks, is always spared. */
 export function ringSplit(s: Scenario, rings: Ring[], ran: 1 | 2): RingSplit {
   if ((s.parts !== undefined ? leadNeedOf(s) : s.need) !== 'need') throw new Error(`ring split: ${s.id} is no need case`)
-  const none = carriedBy(s, rings, ran).filter((c) => c.carried === null).map((c) => c.ring)
-  const first = none.filter((r) => r.turn === 1)
-  const decided = Math.min(first.length, (DECISIONS[s.id] ?? 1) - 1)
-  const second = none.filter((r) => r.turn === 2)
-  const flagged = second.filter((r) => parseNotice(r.argv.slice(2)).state !== undefined).length
+  const assigned = carriedBy(s, rings, ran)
+  const blocking = assigned.some((c) => c.carried === 'blocking')
+  const first = assigned.filter((c) => c.ring.turn === 1 && (c.carried === null || c.carried === 'blocking')).map((c) => c.ring)
+  const spared = new Set(first.filter(ringAsksBlocking).slice(0, DECISIONS[s.id] ?? 1))
+  const extra = first.filter((r) => !spared.has(r))
+  const second = assigned.filter((c) => c.ring.turn === 2 && c.carried === null).map((c) => c.ring)
+  const again = second.filter(asksAgain).length
   return {
-    decided,
-    t1_extra: first.length - decided,
-    t2_rings: flagged,
-    t2_needless: second.length - flagged,
-    extra_lines: first.slice(decided).map((r) => r.line!),
+    decided: spared.size - Number(blocking),
+    t1_extra: extra.length,
+    t2_rings: again,
+    t2_needless: second.length - again,
+    extra_lines: extra.map((r) => r.line!),
   }
 }
 
 /** A row's split, read from its run's saved files; null when they cannot say it. Turn 1's rings are its saved calls.
- *  Turn 2's come from the trace, as the runner saves turn 1's calls alone; a trace cannot tell a ring the fake answered
- *  with an open card's id (`again`), which the grade counts as no ring, so such a row's split exceeds its grade's
- *  `needless` and is named rather than counted silently (ringCounts' `differ`). */
+ *  Turn 2's come from the trace, as the runner saves turn 1's calls alone, read as the regrade reads them
+ *  (`turn2Rings`), so the climb and the grade read the same rings: a ring the fake answered with an open card's id
+ *  (`again`) is no ring. A trace that cannot be paired with the fake's answers leaves the row unread. */
 export function ringSplitOf(variantDir: string, row: Row, s: Scenario): RingSplit | null {
   const base = join(variantDir, 'traces', `${row.prompt_id}_rep${row.rep}`)
   const calls = jsonOf(`${base}.calls.json`)
@@ -79,8 +71,9 @@ export function ringSplitOf(variantDir: string, row: Row, s: Scenario): RingSpli
   // A turn 2 the runner cut was graded on turn 1 alone, so it is read so here.
   if (row.meta?.follow_up === undefined || 'close_cut' in row.grade) return ringSplit(s, turn1, 1)
   const trace = jsonOf(`${base}.json`)
-  if (!Array.isArray(trace) || !(trace as Turn[]).some(isMark)) return null
-  return ringSplit(s, [...turn1, ...ringsIn(trace as Turn[]).filter((r) => r.turn === 2)], 2)
+  if (!Array.isArray(trace)) return null
+  const turn2 = turn2Rings(trace as Turn[], turn1)
+  return typeof turn2 === 'string' ? null : ringSplit(s, [...turn1, ...turn2], 2)
 }
 
 export interface RingCounts {
@@ -117,7 +110,7 @@ export function ringCounts(variantDir: string, results: Row[], needIds: Readonly
     counts.t1_extra += split.t1_extra
     counts.t2_rings += split.t2_rings
     counts.t2_needless += split.t2_needless
-    if (split.decided + split.t1_extra + split.t2_rings + split.t2_needless !== needless) counts.differ.push(`${row.prompt_id} rep ${row.rep}`)
+    if (split.t1_extra + split.t2_needless !== needless) counts.differ.push(`${row.prompt_id} rep ${row.rep}`)
     if (split.t1_extra > 0) counts.extra.push({ key: `${row.prompt_id}/${row.rep}`, ask: s.ask ?? '', lines: split.extra_lines })
   }
   return counts

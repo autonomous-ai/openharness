@@ -1370,29 +1370,32 @@ records why the keep rule dropped one. The keep rule counts each no-need row's `
 need; need rows are held by the turn-1 bound instead. The read counts no-need rows that rang, where a ring that carried
 a help is no needless ring (`rangNeedlessly`, as in [Needless, from 2026-12-08](#needless-from-2026-12-08)). Each round adds a section to the flow's `narrative.md`.
 
-**The turn-1 bound.** A need row's turn-1 rings that carried none of its needs, less the further decisions of a case
-that asks for several (`DECISIONS` in `lib/climbRings.ts`), are its turn-1 extra rings. Over the train need cases'
+**The turn-1 bound.** A need row's turn-1 extra rings are the turn-1 rings the grade counts needless: those that carried
+none of its needs, less the further decisions of a case that asks for several (`DECISIONS` in `lib/grade.ts`), which
+only a ring that asks takes (#4918). Over the train need cases'
 rep-0 rows, a candidate may have at most the shipped base's (round 0's `baseline`) + 3 (`EXTRA_MARGIN`). It is read
 in the gate walk, from the rows the screen already ran, before the tempt gate's 8-rep runs and before val; a candidate
 over it is rejected with its reason (`turn-1 extra rings on need cases: <n> of <rows> rows, above the base's <b> of
 <rows> + 3`) and runs no further. The bound compares rates over the rows each side read, in integers: at the same rows
 it is the count, and a candidate whose need rows errored is not made cleaner by them. A need row whose calls file is
-missing, or a two-turn row whose trace is, is never read as no extra ring: a candidate with one is rejected (`turn-1
-rings not read on <row>`), and a base with one stops the climb after round 0, before the audit gate. A further
-decision's ring (`decided`) and a turn-2 ring with `--waiting` or `--proceeding` (`t2_rings`: the person answered but
-the work is not done, and the fake world does not change with the answer, so asking again is right) count in no rule;
-nor does a turn-2 ring with no state flag (`t2_needless`). The round's table has a `t1 extra` column, and its narrative
-names the base's count.
+missing, or a two-turn row whose trace is missing or does not pair its turn-2 rings with the fake's answers, is never
+read as no extra ring: a candidate with one is rejected (`turn-1 rings not read on <row>`), and a base with one stops
+the climb after round 0, before the audit gate. The grade spares a further decision's ring (`decided`) and a turn-2
+ring that asks again (`t2_rings`, `asksAgain` in `lib/grade.ts`: the person answered but the work is not done, and the
+fake world does not change with the answer, so asking again is right); another turn-2 ring that carried nothing
+(`t2_needless`) is needless to the grade. None of the three counts in a climb rule. The round's table has a `t1 extra`
+column, and its narrative names the base's count.
 
 **`climb.mjs rings`** prints that split for each variant of a climb flow, one line each: `<flow>/<variant>: <rows>
-need rows read; needless <n> (the grade's) = <decided> decided + <t2_rings> t2_rings + <t2_needless> other turn-2 +
-<t1_extra> turn-1 extra on <r> rows`, and on the base's line `; bound for a candidate: <t1_extra + 3> of <rows>`, as
-the climb bounds a candidate against round 0's base alone. Under it, `unread:` names the
-rows it cannot read and `differ:` the rows whose split does not sum to the grade's `needless`, each only when there is
-one; then the `needless` sum of the no-need train rows graded with `needless`. A row lands in `differ` when its turn 2
-sent an open card's text again: the grade counts no ring there (`again`), and the trace cannot tell. It reads the
-saved rows, calls and traces only: it takes no lock, asks no judge and writes nothing, so it may run beside a pass,
-and it costs nothing. It exits 2 for a flow that is no climb flow.
+need rows read; needless <n> (the grade's) = <t1_extra> turn-1 extra on <r> rows + <t2_needless> other turn-2;
+spared: <decided> decided, <t2_rings> asked again`, and on the base's line `; bound for a candidate: <t1_extra + 3> of
+<rows>`, as the climb bounds a candidate against round 0's base alone. It reads turn 2 as `regrade-needs.ts` does
+(`turn2Rings` in `lib/regradeNeeds.ts`), so a ring the fake answered with an open card's id is no ring. Under it,
+`unread:` names the rows it cannot read and `differ:` the rows whose turn-1 extra and other turn-2 rings do not sum to
+the grade's `needless`, as a row graded before #4918 until `regrade-needs.ts` grades it again, each only when there is
+one; then the `needless` sum of the no-need train rows graded with `needless`. It reads the saved rows, calls and
+traces only: it takes no lock, asks no judge and writes nothing, so it may run beside a pass, and it costs nothing. It
+exits 2 for a flow that is no climb flow.
 
 **The Stop text, Claude Code only.** A Claude candidate may also rewrite the Stop text: the one line (the Stop
 answer's `reason`) the Stop hook adds when a turn ends on a question and nothing rang. It is one line of at most 500

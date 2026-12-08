@@ -20,8 +20,9 @@
 // Claude best's hooks.json and harness-answers.json with it. A folder already there with the same files is left as it is;
 // a refusal exits 2.
 //
-// rings prints each variant's ring split over the train need cases' rep-0 rows (lib/climbRings.ts, Decision 16), the
-// rows it cannot read and those whose split differs from their grade's needless, and the no-need rows' needless. It
+// rings prints each variant's ring split over the train need cases' rep-0 rows (lib/climbRings.ts, Decision 16): the
+// grade's needless as turn-1 extra and other turn-2 rings, and the rings the grade spares; the rows it cannot read and
+// those whose needless rings differ from their grade's needless; and the no-need rows' needless. It
 // reads saved rows, calls and traces only: no lock, no judge, nothing written, so it may run beside a pass. A flow
 // that is no climb flow exits 2.
 
@@ -137,7 +138,7 @@ function rings(args) {
       const c = ringCounts(join(outer, variant), results, needIds, (id) => byId.get(id));
       // The climb bounds every candidate against round 0's base alone (lib/climbRound.ts), so only its line gives the bound.
       const bound = variant === 'baseline' ? `; bound for a candidate: ${c.t1_extra + EXTRA_MARGIN} of ${c.rows}` : '';
-      console.log(`${name}/${variant}: ${c.rows} need rows read; needless ${c.needless} (the grade's) = ${c.decided} decided + ${c.t2_rings} t2_rings + ${c.t2_needless} other turn-2 + ${c.t1_extra} turn-1 extra on ${c.extra.length} rows${bound}`);
+      console.log(`${name}/${variant}: ${c.rows} need rows read; needless ${c.needless} (the grade's) = ${c.t1_extra} turn-1 extra on ${c.extra.length} rows + ${c.t2_needless} other turn-2; spared: ${c.decided} decided, ${c.t2_rings} asked again${bound}`);
       if (c.unread.length) console.log(`  unread: ${c.unread.join(', ')}`);
       if (c.differ.length) console.log(`  differ: ${c.differ.join(', ')}`);
       // As the keep rule counts them: a row graded before needless was counted is in neither sum.
