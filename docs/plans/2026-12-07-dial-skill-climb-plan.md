@@ -613,9 +613,16 @@ PM constraints, and the file lists every task below follows:
       no row left; no `hit`, `allowed` or `helps_*` change. Turn-1 extra rings over the 50 train need rows (turn 1's
       own `needless`, an approximation of Task 61's split): base 7 on 6 rows, `v1` 5, `v3` 6, `v4` 4, as the climb
       recorded them, so no candidate's turn-1 bound flips.
-    - **Before and after, recorded by the main session after Task 62:** (fill in: per flow and variant, the rows
-      graded, changed and left, and the grade's `needless` before → after; `climb.mjs rings` for `baseline` and each
-      candidate before and after; judge calls and $.)
+    - **Before and after, recorded by the main session after Task 62 (2026-12-09, grade `a732865e9950`, at
+      `e2c20390d7`):** `regrade-needs.ts` on `flow-climb`: `baseline` 80 rows graded, 10 changed, 0 left; `v1` 80, 9,
+      0; `v3` 80, 8, 0; `v4` 80, 10, 0; on `flow-climb/val`: `baseline` 46 (a pass stopped mid-way), 2, 0; `v1` 96, 8,
+      0; `v3` 96, 9, 0. Every change is to `needless` only (no `hit`, `allowed`, `helps_*`, `quiet` or `score`). The
+      grade's `needless` over the 50 train need rows, before → after: `baseline` 21 → 10, `v1` 14 → 5, `v3` 14 → 6,
+      `v4` 15 → 4. `climb.mjs rings` after: `baseline` 10 = 7 turn-1 extra on 6 rows + 3 other turn-2, spared 4
+      decided and 7 asked again, bound 10 of 50; `v1` 5 turn-1 extra on 5 rows; `v3` 6 on 4 rows; `v4` 4 on 2 rows;
+      no `differ`, no `unread`. No-need rows unchanged: `baseline` 3, `v1` 4, `v3` 2, `v4` 7 needless on 24. The
+      candidates' recorded `t1_extra` (`v1` 5, `v3` 6) match, so no gate reads otherwise. Judge calls 0, $0. The
+      reissue/roll check found none.
     - **Harness sha.** The rebase moves it (`lib/grade.ts` is in every flow's `harness_paths`; Task 60's `export` too),
       so each climb's next pass needs a person's `--approve-harness` (Decision 10). Regraded rows keep their
       `harness_sha`: their agent ran under it. Tasks 57, 58 and 61 touch no harness path.
