@@ -161,7 +161,7 @@ const CLASSES: [string, string[]][] = [
   ['claude', [RECORDED_LINUX_APPS.claude.startupWmClass, RECORDED_LINUX_APPS.claude.startupWmClass.toLowerCase()]],
   ['codex', [RECORDED_LINUX_APPS.chatgpt.windowClasses.x11, RECORDED_LINUX_APPS.chatgpt.windowClasses.wayland]],
   // Orca's X11 class and Wayland app id, which GNOME's screen reader carries too: a raise by class may reach its window.
-  ['orca', ['Orca', 'orca']],
+  ['orca', [RECORDED_LINUX_APPS.orca.windowClasses.x11, RECORDED_LINUX_APPS.orca.windowClasses.wayland]],
   ['wezterm', ['org.wezfurlong.wezterm']],
   ['kitty', ['kitty']],
   ['ghostty', ['com.mitchellh.ghostty']],
