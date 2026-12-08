@@ -332,11 +332,15 @@ LINUX_E2E_DIAL_USAGE_PATHS = ("cli/src/cable/dialUsage.ts", "cli/src/cable/dialU
 LINUX_E2E_DIAL_STOP_LOOK_FILES = ("cli/e2e/deviceStopLook.e2e.ts",)
 LINUX_E2E_DIAL_STOP_LOOK_PATHS = ("cli/src/services/devices.ts", "cli/src/services/devicesListener.ts",
                                   "cli/src/deviceClaude/stop.ts", "cli/src/cable/hosts/observed.ts")
-# The Notifications setting from the menu-bar app: hardwareWatch sends `harness hardware watch` a mode, which reaches
-# the devices through the listener's notify (cli/src/services/devicesListener.ts), asserts the exact dial-notify.json
-# the setting writes (cli/src/cable/notifyMode.ts) and that a finished turn then ends silent, then alert again.
+# The Notifications setting from the menu-bar app: hardwareWatch sends `harness hardware watch`
+# (cli/src/devices/client.ts, which reads the mode line and prints the setting back) a mode, which reaches the devices
+# through the listener's notify (cli/src/services/devicesListener.ts). It asserts the exact dial-notify.json the setting
+# writes (cli/src/cable/notifyMode.ts), and that a finished turn ends silent under Needs you and alert under All
+# again, as the devices process (cli/src/services/devices.ts) keeps the setting, says it to the watch and lowers a
+# turn's end by it.
 LINUX_E2E_HARDWARE_WATCH_FILES = ("cli/e2e/hardwareWatch.e2e.ts",)
-LINUX_E2E_HARDWARE_WATCH_PATHS = ("cli/src/cable/notifyMode.ts", "cli/src/services/devicesListener.ts")
+LINUX_E2E_HARDWARE_WATCH_PATHS = ("cli/src/cable/notifyMode.ts", "cli/src/services/devicesListener.ts",
+                                  "cli/src/services/devices.ts", "cli/src/devices/client.ts")
 DIAL_HOST_FILES = ("cli/e2e/dialHost*.e2e.ts", "cli/e2e/deviceHerdr.e2e.ts")
 # dial-hosts: those files, the code they run and the job's own definition. The daemon runs every host adapter from its
 # bundle, and the adapters share their folder's code (observed.ts finds the hosts): the whole folder, and what it and the
