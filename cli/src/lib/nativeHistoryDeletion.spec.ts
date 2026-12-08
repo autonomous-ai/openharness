@@ -211,13 +211,11 @@ it.each(['shared conversation', 'saved binding'])('keeps history when %s changes
   const plan = await ctx.service.request({ ...ctx.request, mode: 'inspect', includeWorktree: true })
   const result = await ctx.service.request({ ...ctx.request, mode: 'delete', reviewId: String(plan.reviewId),
     choices: { sessionData: true, worktreeData: true }, path: tree.path })
-  if (change === 'shared conversation') {
-    expect(result, String(result.detail)).toMatchObject({ error: 'DELETE_REFUSED', worktreeDeleted: true, sessionDeleted: false })
-    expect(result.detail).toContain('worktree was deleted'); expect(ctx.deleted).not.toHaveBeenCalled()
-  } else {
-    expect(result, String(result.detail)).toMatchObject({ deleted: true, worktreeDeleted: true, sessionDeleted: true, kept: [unverified('Codex', path)] })
-    expect(ctx.deleted).toHaveBeenCalledOnce()
-  }
+  // A harness that took the conversation meanwhile keeps it, and its key's records stay with it (#4901).
+  const shared = change === 'shared conversation'
+  expect(result, String(result.detail)).toMatchObject({ deleted: true, worktreeDeleted: true, sessionDeleted: true,
+    kept: [shared ? { what: 'engine-store', reason: "Codex's conversation is kept: another harness uses it." } : unverified('Codex', path)] })
+  expect(ctx.deleted).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: row.agentId }), shared ? [] : [ID])
   expect(fs.readFileSync(path, 'utf8')).toBe(codex()); expect(removeTree).toHaveBeenCalledOnce()
 })
 

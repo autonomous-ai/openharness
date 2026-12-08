@@ -306,15 +306,11 @@ it('rejects an absent, expired, rotated or replaced review before stopping', asy
   expect(stop).not.toHaveBeenCalled()
   expect(existsSync(session.transcriptPath!)).toBe(true)
 })
-it('keeps history if stopping fails, another harness uses it, or the file was replaced', async () => {
+it('keeps history if stopping fails, or the file was replaced', async () => {
   const plan = await review()
   stop.mockRejectedValueOnce(new Error('process still alive'))
   expect(await remove(plan.reviewId)).toHaveProperty('error')
   expect(existsSync(session.transcriptPath!)).toBe(true)
-  const other = { ...session, agentId: 'other-agent' }
-  stopped.save(other)
-  expect(await review()).toMatchObject({ error: 'DELETE_REFUSED', detail: expect.stringContaining('Another harness') })
-  stopped.remove(other.agentId)
   expect(deleted).not.toHaveBeenCalled()
   // A file replaced after the review is kept untouched, and the harness still leaves Harness (Ken, 2026-12-08, #4901).
   const changed = await review()
@@ -326,6 +322,29 @@ it('keeps history if stopping fails, another harness uses it, or the file was re
   expect(readFileSync(session.transcriptPath!, 'utf8')).toBe('different file')
   expect(readFileSync(session.transcriptPath! + '.old', 'utf8')).toBe(reviewed)
   expect(deleted).toHaveBeenCalledOnce(); expect(stopped.get(session.agentId)).toBeNull()
+})
+const SHARED = { what: 'engine-store', reason: "Codex's conversation is kept: another harness uses it." }
+// Two harnesses on one conversation (a resume in another pane): the delete takes this one out of Harness and leaves
+// the conversation, and the recaps, saved names and search entries under its key, to the other (#4901).
+it("two harnesses on one conversation: deleting one keeps it and the other's records", async () => {
+  stopped.save({ ...session, agentId: 'other-agent' })
+  const result = await deleteOnce()
+  expect(result, String(result.detail)).toMatchObject({ deleted: true, sessionDeleted: true, kept: [SHARED] })
+  expect(readFileSync(session.transcriptPath!, 'utf8')).toContain('selected-session')
+  expect(deleted).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: session.agentId }), [])
+  expect(stopped.get(session.agentId)).toBeNull(); expect(stopped.get('other-agent')).not.toBeNull()
+})
+it.each([
+  ['its own', { sessionId: 'earlier-session' }, true, ['selected-session']],
+  ['one it moved off', { sessionId: 'other-session', earlierSessionIds: ['selected-session'] }, false, ['earlier-session']],
+])('a conversation another harness has as %s is not forgotten here', async (_, other, erased, forgotten) => {
+  stopped.save({ ...session, agentId: 'other-agent', ...other })
+  session.earlierSessionIds = ['earlier-session']
+  const result = await deleteOnce()
+  expect(result, String(result.detail)).toMatchObject({ deleted: true, sessionDeleted: true })
+  expect(result.kept).toEqual(erased ? undefined : [SHARED])
+  expect(existsSync(session.transcriptPath!)).toBe(!erased)
+  expect(deleted).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: session.agentId }), forgotten)
 })
 describe("keeps a symlinked, hard-linked or foreign-named transcript untouched, and still refuses the monitor's harness", () => {
   it.each(['symlinked', 'hard-linked', 'foreign-named'])('a %s transcript is kept, and the harness deleted', async kind => {
@@ -396,7 +415,8 @@ describe('a harness still starting', () => {
     expect(await remove(plan.reviewId)).toMatchObject({ deleted: true, sessionDeleted: true })
     expect(stop).toHaveBeenCalledOnce()
     expect(eraseRecords).toHaveBeenCalledOnce()
-    expect(deleted).toHaveBeenCalledOnce()
+    // No conversation yet: no key to forget.
+    expect(deleted).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: session.agentId }), [])
     expect(stopped.get(session.agentId)).toBeNull()
   })
 
