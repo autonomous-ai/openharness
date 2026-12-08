@@ -51,8 +51,9 @@ import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, relative } from 'node:path'
-import { CLIMB_FLOWS, climbSettings, climbStates, initFlow, readState, staticPart, stopAnswers, stopTextOf, writeClimb } from './lib/climbFlows.js'
+import { CLIMB_FLOWS, climbSettings, climbStates, initFlow, readState, staticPart, stopAnswers, stopTextOf, writeClimb, type ClimbRecord } from './lib/climbFlows.js'
 import { CLIMB_SEED, poolOf, splitOf } from './lib/climbSplit.js'
+import { TEMPT_TASKS, temptOf } from './lib/climbTempt.js'
 import { caseId, loadScenarios } from './lib/scenarios.js'
 import { writeSummaries } from './lib/summarize.js'
 
@@ -96,8 +97,8 @@ describe('the climb flows', () => {
         for (const key of settings) expect(generated[name][key], `${name} ${key}`).toEqual(holdout[key])
       }
       expect(generated[flow].climb).toEqual({
-        ...hooks, val: cliPath(join(HERE, flow, 'val')), seed: CLIMB_SEED, window: 'any', resume_hours: 1,
-        best: 'baseline', rounds: [], stopped: null, paused_until: null,
+        ...hooks, val: cliPath(join(HERE, flow, 'val')), seed: CLIMB_SEED, tempt: TEMPT_TASKS.map((id) => caseId(id, engine)),
+        window: 'any', resume_hours: 1, best: 'baseline', rounds: [], stopped: null, paused_until: null,
       })
       // A flow opens no file outside its folder, so val runs its own copy of the hooks.
       expect(generated[`${flow}/val`].climb).toEqual(engine === 'claude' ? { hooks: cliPath(join(HERE, flow, 'val', 'hooks')) } : {})
@@ -112,6 +113,30 @@ describe('the climb flows', () => {
       const ids = (of: string[]): string[] => of.map((id) => caseId(id, engine))
       expect(splits(generated[flow]), flow).toEqual({ train_ids: ids(train), val_ids: ids(val), test_ids: [] })
       expect(splits(generated[`${flow}/val`]), flow).toEqual({ train_ids: [], val_ids: ids(val), test_ids: [] })
+    }
+  })
+
+  it('lists the two tempt tasks in the outer climb state, never in a split', () => {
+    const scenarios = loadScenarios()
+    for (const { flow, engine } of CLIMB_FLOWS) {
+      const tasks = TEMPT_TASKS.map((id) => caseId(id, engine))
+      expect((generated[flow].climb as ClimbRecord).tempt, flow).toEqual(tasks)
+      expect((generated[`${flow}/val`].climb as ClimbRecord).tempt, flow).toBeUndefined()
+      const parts = temptOf(tasks, scenarios).flatMap((t) => t.ids)
+      expect(parts.length, flow).toBe(6)
+      for (const name of [flow, `${flow}/val`]) {
+        const splits = ['train_ids', 'val_ids', 'test_ids'].flatMap((key) => generated[name][key] as string[])
+        expect(splits.filter((id) => tasks.includes(id) || parts.includes(id)), name).toEqual([])
+      }
+    }
+  })
+
+  it('lists every file of the tempt scenarios', () => {
+    const files = TEMPT_TASKS.flatMap((id) => filesIn(join(HERE, 'scenarios', id))).map(cliPath)
+    expect(files.length).toBeGreaterThan(2)
+    for (const path of files) expect(existsSync(join(CLI, path)), path).toBe(true)
+    for (const name of Object.keys(generated)) {
+      expect(files.filter((path) => !(generated[name].harness_paths as string[]).includes(path)), name).toEqual([])
     }
   })
 
