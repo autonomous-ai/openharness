@@ -306,7 +306,10 @@ class _SwarmCanvas extends StatefulWidget {
 
 class _SwarmCanvasState extends State<_SwarmCanvas> {
   final _scroll = ScrollController(keepScrollOffset: false);
-  final _horizontalScroll = ScrollController(keepScrollOffset: false);
+  late final _horizontalScroll = ScrollController(
+    keepScrollOffset: false,
+    onAttach: _onAreaAttached,
+  );
 
   /// Each hidden tab's scroll offsets and the viewport it was left at.
   final _offsets = <String, ({Offset offset, Size? viewport})>{};
@@ -330,6 +333,18 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
   late String _activeId;
   late int _focusRequest;
   Size? _viewportSize;
+
+  /// Set by the first layout, which reads the viewport before either scroll
+  /// view exists: the reveal waits for the inner one to attach (#4811).
+  bool _revealOnAttach = false;
+
+  /// Inside the first layout, before the scroll views lay out, so the first
+  /// frame is already painted with the focused pane in view.
+  void _onAreaAttached(ScrollPosition _) {
+    if (!_revealOnAttach) return;
+    _revealOnAttach = false;
+    _revealFocusedPane(correctingLayout: true);
+  }
 
   /// The most columns the host draws at this window's width, read at build.
   int? _maxColumns;
@@ -597,10 +612,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
           if (_scroll.hasClients) {
             _revealFocusedPane(correctingLayout: true);
           } else {
-            // The first frame: the scroll views attach during its layout.
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) _revealFocusedPane();
-            });
+            _revealOnAttach = true;
           }
         }
         final visible = [
