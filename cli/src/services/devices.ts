@@ -3091,6 +3091,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  asked once while listed, at most HERDR_SHELLS_MAX at a time. By the source's row, not its pane: a herdr that starts
    *  again numbers its panes afresh, and its source lists each as a new row (herdrSource.ts). */
   const herdrShells = new Map<string, number | undefined>()
+  /** The asks of herdrShells not answered yet: an attach waits for those its first scan starts (dialAttached). */
+  const herdrAsking = new Set<Promise<void>>()
+  /** Ends once no shell is being asked, one an answer starts included: each ask ends within herdr's own timeout. */
+  const herdrAsked = async (): Promise<void> => {
+    while (herdrAsking.size > 0) await Promise.allSettled([...herdrAsking])
+  }
   const placeInHerdr = (source: ObservedSource, listing: HerdrSource): void => {
     const rows = listing.list()
     // Each observed change lands here, herdr running or not: with no row and no place to drop, there is nothing to tell.
@@ -3127,12 +3133,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (waiting) {
       for (const { row, pane } of bare.filter((at) => !herdrShells.has(at.row)).slice(0, HERDR_SHELLS_MAX - herdrShells.size)) {
         herdrShells.set(row, undefined)
-        void herdrShellOf(herdrClient, pane).then((answer) => {
+        const asked = herdrShellOf(herdrClient, pane).then((answer) => {
           // Its kind only: a pane or a process would say where someone works.
           if (!answer.ok) return log(`[device] herdr shell · not read · ${answer.fault}`)
           herdrShells.set(row, answer.shell)
           part.call('herdr', () => placeInHerdr(source, listing))
         })
+        herdrAsking.add(asked)
+        const done = () => { herdrAsking.delete(asked) }
+        asked.then(done, done)
       }
     }
     source.setPaneNames('herdr', new Map(), placed)
@@ -3660,9 +3669,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     return Promise.resolve(work).catch(() => {})
   }
   /** Its promise ends once the sources it started (herdr's, Herdr Core's, cmux's, opencode's, the Claude app's and the
-   *  ChatGPT app's) have read once: the dial's greeting waits for it (cableSession.ts), as those sources hold no rows until
-   *  then. A source not started, or stopped, ends at once. Orca's chats are not waited on: their read runs `orca`, which
-   *  may take ORCA_CHAT_TIMEOUT_MS, and its rows come to the dials with the change it tells. */
+   *  ChatGPT app's) have read once, and its first open scan has landed with the herdr shells that scan asks: the dial's
+   *  greeting waits for it (cableSession.ts), as those sources hold no rows until then, and a row of herdr's, Herdr Core's
+   *  or cmux's that the scan's copy folds is listed as an agent of its own until then (#4923). A source not started, or
+   *  stopped, ends at once. Orca's chats are not waited on: their read runs `orca`, which may take ORCA_CHAT_TIMEOUT_MS,
+   *  and its rows come to the dials with the change it tells. */
   const dialAttached = (on: boolean): Promise<void> => {
     dialOn = on
     needs.attached(on)
@@ -3730,7 +3741,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return reads
     }
     // Agents already running when the dial came are listed now, idle until their next hook event.
-    part.call('observed', () => scanOpen(observed))
+    const scanned = partEnd('observed', () => scanOpen(observed))
     part.call('orca', () => orcaMembers(observed))
     part.call('rex', () => rexMembers(observed))
     // A dial plugged in while Orca is already in front: a front told again starts no settle, so none would come until the
@@ -3748,7 +3759,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // A person can take minutes to come to an agent that waits on them.
       every(REMIND_MS, remind),
     ]
-    return reads
+    // After both herdr's list and the scan: each place of herdr's that starts asks is made by then (placeInHerdr).
+    return Promise.all([reads, scanned]).then(herdrAsked)
   }
 
   // ── the mod's polls ────────────────────────────────────────────────────────────────────────────────
