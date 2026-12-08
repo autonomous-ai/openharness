@@ -218,17 +218,16 @@ function isOwnedHooksBody(rule: NativeYamlHooks, body: string[]): boolean {
 }
 
 /** The line of each top-level `hooks` key of [document], parsed from [text], counted in one pass: its keys come in the
- *  text's order. Counted again from the start for each key, a file of repeated `hooks:` keys inside the token limit
- *  took 20 s of the daemon's thread (#4889). */
+ *  text's order, and each line end is searched for once. Counted again from the start for each key, a file of repeated
+ *  `hooks:` keys inside the token limit took 20 s of the daemon's thread; from the start of the key's own line, a flow
+ *  mapping of them read that line once per key (#4889). */
 export function hooksKeyLines(text: string, document: Document): Set<number> {
   const lines = new Set<number>()
   if (!isMap(document.contents)) return lines
-  let line = 0, at = 0
+  let line = 0, newline = text.indexOf('\n')
   for (const pair of document.contents.items) {
     if (!isScalar(pair.key) || pair.key.value !== 'hooks' || !pair.key.range) continue
-    for (let newline = text.indexOf('\n', at); newline >= 0 && newline < pair.key.range[0]; newline = text.indexOf('\n', at)) {
-      line++; at = newline + 1
-    }
+    for (; newline >= 0 && newline < pair.key.range[0]; newline = text.indexOf('\n', newline + 1)) line++
     lines.add(line)
   }
   return lines
