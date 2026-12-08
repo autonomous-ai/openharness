@@ -2965,6 +2965,8 @@ static void open_asked(const char *id)
     }
     view(HOME);
     needs_enter(row->id, false, ms());
+    // It comes on the host's reply, not under the finger that asked: no touch for a moment (P2), as needs_return.
+    if (s.view == NEEDS) needs.by_itself = true;
 }
 // A tap on the page of that row opens its agent, the row named: the card stays, behind the bell (P1). A pane question of
 // an agent on the roster has its own screens (P19), and they read the agent on the face.
