@@ -242,7 +242,8 @@ static bool open_agent(const char *id)
 
 // The Needs you rows (a welcome with needs and needsText, then a needs frame), newest first: the mockup's three cards,
 // billing-migrate (Claude: Reply and Clarify), api-client (Codex: Reply alone) and deploy-web (a permission: Answer in Orca),
-// agents the Pro does not hold; then fw's card (its asking face), cli's pane question and ota's proceeding card (A2).
+// agents the Pro does not hold; then fw's wait (its asking face: a card never asks, as on the round dial), cli's pane
+// question and ota's proceeding card (A2).
 static ht_need_t need_row(const char *id, const char *agent, const char *name, const char *engine, uint8_t act, uint8_t kind,
                           const char *where, const char *text)
 {
@@ -279,7 +280,7 @@ static void needs_fixture(void)
                  "Tests pass on macOS and Linux, but the Windows job times out in the PTY suite at the same spec as yesterday. "
                  "Mark it flaky and merge, or look into it first?"),
         need_row("n3", "dw", "deploy-web", "claude", 0, HT_NEED_CARD, "Orca", "Claude needs your permission to use Bash: npm publish --tag next"),
-        need_row("n4", "fw", "firmware-pro", "claude", vc, HT_NEED_CARD, "Orca",
+        need_row("n4", "fw", "firmware-pro", "claude", 0, HT_NEED_WAIT, "Orca",
                  "Flash the new touch driver to the Pro on the desk now, or wait until the build on CI is green?"),
         need_row("n5", "cli", "harness-cli", "codex", 0, HT_NEED_PANE, "", "Run the migration on the dev database now?"),
         need_row("n6", "ota", "dial-ota", "claude", 0, HT_NEED_CARD, "", "Going on with the OTA build; nothing to answer until it is done."),
