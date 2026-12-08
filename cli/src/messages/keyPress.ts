@@ -7,12 +7,21 @@
  */
 import { AgentClientError, type Daemon, openDaemon, type Where } from '../agentClient/daemon.js'
 import type { Directory, DirectoryTab } from './directory.js'
+import { MessageError } from './model.js'
 import { KEYS_TIMES, keysLogLine, keysRefusal, terminalKey, type KeyPressRequest, type KeyPressResult, type KeysCode,
   type KeysEntry } from './keys.js'
 
 /** The core's key door (`agent_keys`): these keys, by their terminal names, in the agent's pane while it still runs
  *  `engine`, pressed only if the door is reached by `deadlineMs` (epoch ms). */
 export type KeyDoor = (agentId: string, keys: string[], by: { engine: string; deadlineMs: number }) => Promise<Record<string, unknown>>
+
+/** How many refusals judged before a command's tab is known (so never in the history) are kept, for the same command
+ *  arriving again: a relay's late copy comes within seconds, so the last ones are enough. */
+export const REFUSALS_KEPT = 200
+
+/** Said for a command under an id this computer keeps for another: answered as the same command, it would tell another
+ *  sender what became of that one. */
+export const ID_TAKEN = 'that message id is another message\'s'
 
 export interface KeyPressDeps {
   self(): string
@@ -57,9 +66,12 @@ function doorResult(answer: Record<string, unknown>): KeyPressResult {
 }
 
 export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest) => Promise<KeyPressResult> {
-  /** Commands being judged or pressed, by id: one that arrives again meanwhile (a relay ask retried after a lost answer)
-   *  waits for the first. Each leaves as it settles; what it became is then the history's (`recorded`). */
-  const pressing = new Map<string, Promise<KeyPressResult>>()
+  /** Commands being judged or pressed, by id, with their sender: the same command arriving again meanwhile (a relay ask
+   *  retried after a lost answer) waits for the first. Each leaves as it settles; what it became is then the history's
+   *  (`recorded`), or for one refused before its tab was known, `refused`'s, the last REFUSALS_KEPT of them. */
+  const pressing = new Map<string, { sender: string; result: Promise<KeyPressResult> }>()
+  const refused = new Map<string, { sender: string; result: KeyPressResult }>()
+  const senderOf = (request: KeyPressRequest): string => `${request.from.machineId}/${request.from.agentId}`
 
   async function press(request: KeyPressRequest): Promise<KeyPressResult> {
     const { id, to, keys } = request
@@ -79,6 +91,9 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest) =
         const entry: KeysEntry = { id, tabId, from, to, keys, at }
         if ('state' in result) deps.record(entry, result)
         else deps.record(entry, result, keysRefusal(result.error, { name: to.name }))
+      } else {
+        refused.set(id, { sender: senderOf(request), result })
+        if (refused.size > REFUSALS_KEPT) refused.delete(refused.keys().next().value!)
       }
       return result
     }
@@ -116,11 +131,11 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest) =
   return (request) => {
     const known = deps.recorded(request.id)
     if (known) return Promise.resolve(known)
-    const going = pressing.get(request.id)
-    if (going) return going
-    const pressed = press(request).finally(() => pressing.delete(request.id))
-    pressing.set(request.id, pressed)
-    return pressed
+    const before = pressing.get(request.id) ?? refused.get(request.id)
+    if (before) return before.sender === senderOf(request) ? Promise.resolve(before.result) : Promise.reject(new MessageError('REFUSED', ID_TAKEN))
+    const result = press(request).finally(() => pressing.delete(request.id))
+    pressing.set(request.id, { sender: senderOf(request), result })
+    return result
   }
 }
 

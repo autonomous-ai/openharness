@@ -44,7 +44,7 @@ import { type DirectoryTab, MessageDirectory, type Member } from './directory.js
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
 import { type DeliveryStatus, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, note, parseMessage, type Recipient, rendered, type TabNote, type Teammate } from './model.js'
-import { createKeyPress, type KeyDoor, localDoor } from './keyPress.js'
+import { createKeyPress, ID_TAKEN, type KeyDoor, localDoor } from './keyPress.js'
 import { createKeySend } from './keySend.js'
 import { KeyRate, keysMessage, keysRefusal, parseKeyPress, type KeyPressRequest, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
 import { TOLD_TAB, tellRefusal, toldText } from './tell.js'
@@ -1242,7 +1242,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   function pressKeys(request: KeyPressRequest): Promise<KeyPressResult> {
     const known = store.entry(request.id)?.message
     if (known && !(known.keys && key(known.from) === key(request.from))) {
-      return Promise.reject(new MessageError('REFUSED', 'that message id is another message\'s'))
+      return Promise.reject(new MessageError('REFUSED', ID_TAKEN))
     }
     return keyPress(request)
   }
