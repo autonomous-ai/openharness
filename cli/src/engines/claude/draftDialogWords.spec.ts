@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { stripVTControlCharacters } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
+import { composerState } from './composer.js'
 import { paneModal } from './screen.js'
 
 /**
@@ -28,6 +29,28 @@ const lastDraftRow = (capture: string, row: string) => {
   return lines.join('\n')
 }
 
+const promptRow = (lines: string[]) => lines.findIndex(line => /^❯\s/.test(stripVTControlCharacters(line)))
+
+/** [capture] with the draft's rows under its `❯` row replaced by [rows]. */
+const draftRows = (capture: string, rows: string[]) => {
+  const lines = capture.split('\n')
+  lines.splice(promptRow(lines) + 1, rows.length, ...rows)
+  return lines.join('\n')
+}
+
+/** [capture] with its `❯` drawn `>`, as Claude Code draws it in the Harness terminal on Windows (kit/pane.ts
+ *  `claudeWindowsComposer`), and [rows] of a conversation in the blank rows under Claude Code's header, over the box. */
+const windowsBox = (capture: string, rows: string[]) => {
+  const lines = capture.split('\n')
+  const prompt = promptRow(lines)
+  lines[prompt] = lines[prompt].replace('❯', '>')
+  lines.splice(5, rows.length, ...rows)
+  return lines.join('\n')
+}
+
+const TRUST = ['  Quick safety check: Is this a project you created or one you trust?', '  Yes, I trust this folder']
+const MCP = ['  New MCP server found in this project: argent', '  Continue without using this MCP server']
+
 describe("a dialog's words in a draft in Claude Code's prompt box", () => {
   it('the capture holds them from the draft\'s second row, inside the box', () => {
     const lines = stripVTControlCharacters(multiline).split('\n')
@@ -52,6 +75,23 @@ describe("a dialog's words in a draft in Claude Code's prompt box", () => {
         expect(paneModal(lastDraftRow(capture, '  then it asks Do you want to proceed? before each step'))).toBeNull()
       }
     }
+  })
+
+  // The trust and MCP dialogs are read apart (screen.ts `takeover`), from the `❯` row down: a draft quoting either held
+  // every message to that agent as `trust_open`.
+  it('reads no trust or MCP dialog in a draft quoting one', () => {
+    for (const name of ['darwin', 'win32'] as const) {
+      on(name)
+      for (const rows of [TRUST, MCP]) expect(paneModal(draftRows(multiline, rows))).toBeNull()
+    }
+  })
+
+  // With no `❯` row, the trust dialog was looked for on the whole screen.
+  it('on Windows, reads no trust dialog quoted in the conversation over the `>` box', () => {
+    on('win32')
+    const quoted = windowsBox(multiline, ['⏺ The first screen asked:', TRUST[0], '  ❯ No, exit', TRUST[1]])
+    expect(composerState(quoted)).toBe('ready')
+    expect(paneModal(quoted)).toBeNull()
   })
 })
 
