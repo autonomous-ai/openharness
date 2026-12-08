@@ -1,0 +1,309 @@
+// The pane area under the native footer, over every layout (#4864): no pane is
+// taller than the area, the focused pane shows its header and its bottom, and
+// whatever lies below the area is reached by a scrollbar that is shown.
+//
+// A table: add a layout to [_layouts], a way of reaching it to [_Reached], a
+// window to [_heights] or a footer to [_footers].
+import 'dart:ui' show Rect;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/state/app_state.dart';
+import 'package:harness/state/pane_arrangement.dart';
+import 'package:harness/state/pane_preset.dart';
+import 'package:harness/widgets/pane_grid.dart';
+
+import 'swarm_screen_test.dart' show terminal;
+import 'swarm_state_test.dart' show createApp;
+
+/// The #4864 screenshot's window: 1883 x 1059 pt, the native toolbar 37.6 pt
+/// above the area, the area's own 9.5 inset at its top and sides, the footer
+/// strip below it.
+const _width = 1883.0;
+const _toolbar = 37.6;
+const _inset = 9.5;
+const _heights = {'tall': 1300.0, 'screenshot': 1059.0, 'short': 640.0};
+
+/// max(28, the bar's cell) + 9.5: the default bar font, and a larger one.
+const _footers = {'footer 37.5': 37.5, 'footer 49': 49.0};
+
+class _Layout {
+  const _Layout(this.name, this.count, this.arrange, {this.focus});
+  final String name;
+  final int count;
+  final void Function(AppNotifier app) arrange;
+
+  /// Pane indexes focused in turn; the first and the last when null.
+  final List<int>? focus;
+
+  List<int> get focused => focus ?? {0, count - 1}.toList();
+}
+
+void _byHand(AppNotifier app, int count, List<Rect> tiles) =>
+    app.activeSwarm.savePaneSizes('$count:manual', PaneArrangement(tiles));
+
+final _layouts = <_Layout>[
+  _Layout('1 pane', 1, (_) {}),
+  _Layout('2 stacked', 2, (a) => a.setPreset(2, PanePreset.rows)),
+  _Layout('2 side by side', 2, (a) => a.setPreset(2, PanePreset.columns)),
+  _Layout('2x2', 4, (a) => a.setPreset(4, PanePreset.quad)),
+  _Layout('2x3', 6, (a) => a.setPreset(6, PanePreset.balanced2)),
+  _Layout('3x2', 6, (a) => a.setPreset(6, PanePreset.balanced3)),
+  _Layout('3x3', 9, (a) => a.setPreset(9, PanePreset.balanced3)),
+  _Layout(
+    'mainAndGrid 8',
+    8,
+    (a) => a.setPreset(8, PanePreset.mainAndGrid),
+    focus: [0, 1, 7],
+  ),
+  _Layout(
+    'grid + wide pane below',
+    7,
+    (a) => a.setPreset(7, PanePreset.balanced2),
+  ),
+  _Layout(
+    'wide pane on top + grid',
+    7,
+    (a) => a.setPreset(7, PanePreset.mainOverGrid),
+  ),
+  _Layout('zoomed', 4, (a) {
+    a.setPreset(4, PanePreset.quad);
+    a.toggleZoomPane();
+  }, focus: [3]),
+  _Layout(
+    'hand-sized heights',
+    4,
+    (a) => _byHand(a, 4, const [
+      Rect.fromLTRB(0, 0, 1, .1),
+      Rect.fromLTRB(0, .1, 1, .3),
+      Rect.fromLTRB(0, .3, 1, .6),
+      Rect.fromLTRB(0, .6, 1, 1),
+    ]),
+  ),
+  _Layout(
+    'hand-sized widths',
+    3,
+    (a) => _byHand(a, 3, const [
+      Rect.fromLTRB(0, 0, .1, 1),
+      Rect.fromLTRB(.1, 0, .4, 1),
+      Rect.fromLTRB(.4, 0, 1, 1),
+    ]),
+  ),
+  _Layout(
+    'hand-sized tall + grid',
+    8,
+    (a) => _byHand(a, 8, PanePreset.mainAndGrid.tilesFor(8)),
+    focus: [0, 1, 7],
+  ),
+  _Layout('pinned-width tall + grid', 8, (a) {
+    a.setPreset(8, PanePreset.mainAndGrid);
+    a.panes.first.fixedWidth = 420;
+  }, focus: [0, 7]),
+];
+
+/// How the person arrives at the layout.
+enum _Reached { mount, windowResize, newTab, tabShownAgain }
+
+const _eps = .01;
+
+void main() {
+  for (final layout in _layouts) {
+    for (final reached in _Reached.values) {
+      testWidgets('${layout.name}, reached by ${reached.name}', (tester) async {
+        final broken = <String>[];
+        for (final MapEntry(key: window, value: height) in _heights.entries) {
+          for (final MapEntry(key: bar, value: footer) in _footers.entries) {
+            for (final focus in layout.focused) {
+              final area = await _show(
+                tester,
+                layout,
+                reached,
+                height: height,
+                footer: footer,
+                focus: focus,
+              );
+              for (final problem in area.problems()) {
+                broken.add('$window, $bar, focus $focus: $problem');
+              }
+              await area.close();
+            }
+          }
+        }
+        expect(broken, isEmpty, reason: broken.join('\n'));
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+    }
+  }
+
+  testWidgets('mainAndGrid scrolled to the end keeps the left pane whole', (
+    tester,
+  ) async {
+    for (final MapEntry(key: window, value: height) in _heights.entries) {
+      final area = await _show(
+        tester,
+        _layouts.firstWhere((l) => l.name == 'mainAndGrid 8'),
+        _Reached.mount,
+        height: height,
+        footer: 37.5,
+        focus: 7,
+      );
+      final scroll = area.scroll;
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pump();
+      final left = area.frameOf(0)!;
+      expect(
+        left.top >= area.grid.top - _eps &&
+            left.bottom <= area.grid.bottom + _eps,
+        isTrue,
+        reason:
+            '$window: left pane $left, area ${area.grid}, '
+            'offset ${scroll.offset} of ${scroll.position.maxScrollExtent}',
+      );
+      await area.close();
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+}
+
+/// One drawn pane area and what the rule reads from it.
+class _Area {
+  _Area(this.tester, this.app, this.focusedId);
+  final WidgetTester tester;
+  final AppNotifier app;
+  final int focusedId;
+
+  Rect get grid => tester.getRect(find.byType(PaneGrid));
+
+  ScrollController get scroll => tester
+      .widgetList<SingleChildScrollView>(find.byType(SingleChildScrollView))
+      .firstWhere((view) => view.scrollDirection == Axis.vertical)
+      .controller!;
+
+  bool get thumbShown => tester
+      .widgetList<RawScrollbar>(
+        find.byWidgetPredicate((w) => w is RawScrollbar),
+      )
+      .any(
+        (bar) =>
+            identical(bar.controller, scroll) && bar.thumbVisibility == true,
+      );
+
+  /// The pane's frame as drawn, or null when it is not drawn.
+  Rect? frameOf(int index) {
+    final pane = app.panes[index];
+    if (app.zoomedPaneId != null && pane.id != app.zoomedPaneId) return null;
+    final frame = find.byKey(ValueKey('pane-frame:${pane.id}'));
+    return frame.evaluate().isEmpty ? null : tester.getRect(frame);
+  }
+
+  List<String> problems() {
+    final area = grid;
+    final problems = <String>[];
+    final below = <int>[];
+    Rect? focused;
+    for (var i = 0; i < app.panes.length; i++) {
+      final frame = frameOf(i);
+      if (frame == null) continue;
+      if (app.panes[i].id == focusedId) focused = frame;
+      // (a) No pane is taller than the area.
+      if (frame.height > area.height + _eps) {
+        problems.add(
+          'pane $i is ${frame.height.toStringAsFixed(1)} tall in a '
+          '${area.height.toStringAsFixed(1)} area',
+        );
+      }
+      if (frame.bottom > area.bottom + _eps) below.add(i);
+    }
+    // (b) The focused pane shows its header and its bottom.
+    if (focused == null) {
+      problems.add('the focused pane is not drawn');
+    } else if (focused.top < area.top - _eps ||
+        focused.bottom > area.bottom + _eps) {
+      problems.add(
+        'the focused pane spans ${focused.top.toStringAsFixed(1)}..'
+        '${focused.bottom.toStringAsFixed(1)} in an area '
+        '${area.top.toStringAsFixed(1)}..${area.bottom.toStringAsFixed(1)}',
+      );
+    }
+    // (c) A pane below the area is reached by a scrollbar that is shown.
+    if (below.isNotEmpty &&
+        (scroll.position.maxScrollExtent <= 0 || !thumbShown)) {
+      problems.add('panes $below are below the area with no scrollbar shown');
+    }
+    return problems;
+  }
+
+  Future<void> close() async {
+    await tester.pumpWidget(const SizedBox());
+    tester.view.reset();
+    app.dispose();
+  }
+}
+
+Future<_Area> _show(
+  WidgetTester tester,
+  _Layout layout,
+  _Reached reached, {
+  required double height,
+  required double footer,
+  required int focus,
+}) async {
+  final app = createApp();
+  app.machineStates['m']!.nodeOnline = true;
+  String? other;
+  if (reached == _Reached.newTab || reached == _Reached.tabShownAgain) {
+    app.adoptSessionForTest(terminal('other', []));
+    other = app.activeSwarmId;
+    app.newSwarm();
+  }
+  for (var i = 0; i < layout.count; i++) {
+    app.adoptSessionForTest(terminal('a$i', []));
+  }
+  final tab = app.activeSwarmId;
+  app.focusPane(app.panes[focus].id);
+  layout.arrange(app);
+  final focusedId = app.panes[focus].id;
+
+  final host = MaterialApp(
+    home: Column(
+      children: [
+        const SizedBox(height: _toolbar),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(_inset, _inset, _inset, 0),
+            child: PaneGrid(notifier: app, swarmMode: true),
+          ),
+        ),
+        SizedBox(height: footer),
+      ],
+    ),
+  );
+
+  tester.view.devicePixelRatio = 2;
+  void window(double h) => tester.view.physicalSize = Size(_width * 2, h * 2);
+  switch (reached) {
+    case _Reached.mount:
+      window(height);
+      await tester.pumpWidget(host);
+    case _Reached.windowResize:
+      window(1500);
+      await tester.pumpWidget(host);
+      await tester.pump();
+      window(height);
+    case _Reached.newTab:
+      app.selectSwarm(other!);
+      window(height);
+      await tester.pumpWidget(host);
+      await tester.pump();
+      app.selectSwarm(tab);
+    case _Reached.tabShownAgain:
+      window(1500);
+      await tester.pumpWidget(host);
+      await tester.pump();
+      app.selectSwarm(other!);
+      await tester.pump();
+      window(height);
+      await tester.pump();
+      app.selectSwarm(tab);
+  }
+  await tester.pump();
+  return _Area(tester, app, focusedId);
+}
