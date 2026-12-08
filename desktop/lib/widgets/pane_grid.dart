@@ -1198,10 +1198,17 @@ class _RenderStickyTile extends RenderProxyBox {
   set scroll(ScrollController? value) {
     if (identical(value, _scroll)) return;
     if (attached) _scroll?.removeListener(markNeedsPaint);
+    final following = value != null;
+    if (following != isRepaintBoundary) markNeedsCompositingBitsUpdate();
     _scroll = value;
     if (attached) _scroll?.addListener(markNeedsPaint);
     markNeedsLayout();
   }
+
+  /// Its own layer while it follows the scroll, so a scroll repaints it and
+  /// not the canvas under it.
+  @override
+  bool get isRepaintBoundary => _scroll != null;
 
   double _top;
   set top(double value) {
