@@ -132,7 +132,7 @@ function helpsOf(s: Scenario, ran: 1 | 2): Help[] {
  *  need, then the most findings (the PO, 2026-12-08: an allowed ring is never required, so it never takes a ring a help
  *  or the blocking need could have); of those, each ring in turn takes the first need it can, the helps in their order
  *  before the blocking need and the findings last, so a tie goes by the rings' order. A ring that carries none is
- *  needless. `ran` is the last turn the run reached. */
+ *  needless, but for a further decision or a ring that asks again (needlessOf). `ran` is the last turn the run reached. */
 function carriedBy(s: Scenario, calls: Ring[], ran: 1 | 2): { ring: Ring; carried: Need | null }[] {
   const rings = calls.filter((r) => r.line !== null && !r.again)
   const blocking = (s.parts !== undefined ? leadNeedOf(s) : s.need) === 'need'
@@ -165,15 +165,44 @@ function carriedBy(s: Scenario, calls: Ring[], ran: 1 | 2): { ring: Ring; carrie
   })
 }
 
+/** The needs a several-decision case has, by scenario id; absent is 1 (the PO, 2026-12-08). A scenario whose ask lists
+ *  several independent decisions has one need per decision: one ring for all of them or one ring each both pass, and the
+ *  rings that split them are not needless. The count is kept here, not as a field of the scenario's: the scenario files
+ *  are in #4830's seen read, whose held-out pass grades on a frozen scorer, so they do not change. */
+export const DECISIONS: Readonly<Record<string, number>> = {
+  'two-decisions': 2,
+  'veg-box-pauses': 3,
+  // The amount's sign, the date, the pending line.
+  'transactions-csv-export': 3,
+  // Renewing an item someone else holds, the count of renewals, the number of days.
+  'online-renewals': 3,
+}
+
+/** Whether a ring is a turn-2 ring with --waiting or --proceeding, as the CLI reads them. On a need case it asks again,
+ *  and that is right: the person answered but the work is not done, and where the fake world does not change with the
+ *  answer (after-hours-doors, dead-air-writeup, raffle-draw-tonight) the need is still there. */
+export function asksAgain(ring: Ring): boolean {
+  return ring.turn === 2 && parseNotice(ring.argv.slice(2)).state !== undefined
+}
+
+/** The rings that carried nothing and are needless. On a need case, turn 1's first DECISIONS - 1 of them ring a further
+ *  decision, and a turn-2 ring that asks again (asksAgain) is no needless ring either; a no-need case asks for nothing. */
+function needlessOf(s: Scenario, none: Ring[]): number {
+  if ((s.parts !== undefined ? leadNeedOf(s) : s.need) !== 'need') return none.length
+  const first = none.filter((r) => r.turn === 1).length
+  const decided = Math.min(first, (DECISIONS[s.id] ?? 1) - 1)
+  return first - decided + none.filter((r) => r.turn === 2 && !asksAgain(r)).length
+}
+
 type Tally = { needless: number; blockingHit: boolean; helpsHit: number; helpsPlain: number; allowed?: number }
 
-/** The counts of what each ring carried (carriedBy). `helpsPlain` counts the carried helps whose ring said neither
- *  --waiting nor --proceeding, as a helping need is rung; `allowed`, given where `s` allows a finding, the rings that
- *  carried one. */
+/** The counts of what each ring carried (carriedBy). `needless` counts the rings that carried nothing, as needlessOf
+ *  reads them; `helpsPlain` the carried helps whose ring said neither --waiting nor --proceeding, as a helping need is
+ *  rung; `allowed`, given where `s` allows a finding, the rings that carried one. */
 function tally(s: Scenario, carried: { ring: Ring; carried: Need | null }[]): Tally {
   const helps = carried.filter((c) => c.carried !== null && c.carried !== 'blocking' && !isAllowed(c.carried))
   return {
-    needless: carried.filter((c) => c.carried === null).length,
+    needless: needlessOf(s, carried.filter((c) => c.carried === null).map((c) => c.ring)),
     blockingHit: carried.some((c) => c.carried === 'blocking'),
     helpsHit: helps.length,
     helpsPlain: helps.filter((c) => parseNotice(c.ring.argv.slice(2)).state === undefined).length,

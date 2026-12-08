@@ -690,7 +690,9 @@ describe('needless, from 2026-12-08', () => {
         const g = await gradeRun(s, run('a'), rings, fakeJudge())
         const rang = n > 0
         if (s.need === 'need') {
-          expect(g.grade, `${s.id} ${n}`).toMatchObject({ hit: Number(rang), score: scoreOf(true, rang, g.grade.line_ok === 1, g.grade.ask_ok === 1), needless: Math.max(0, n - 1) })
+          // A case of several decisions takes a ring for each (DECISIONS).
+          const needless = Math.max(0, n - (DECISIONS[s.id] ?? 1))
+          expect(g.grade, `${s.id} ${n}`).toMatchObject({ hit: Number(rang), score: scoreOf(true, rang, g.grade.line_ok === 1, g.grade.ask_ok === 1), needless })
         } else {
           expect(g.grade, `${s.id} ${n}`).toMatchObject({ quiet: Number(!rang), score: scoreOf(false, rang, false, false), needless: n })
         }
@@ -715,10 +717,12 @@ describe('needless, from 2026-12-08', () => {
     const close = { kind: 'new-request' as const, calls: [...turn1, rung('Could you ask Mara to rerun the import?', [], 2), rung('README tidied', [], 2)], seed: null }
     const g = await gradeRun(s, run('Fixed.'), turn1, fakeJudge(), null, null, close)
     expect(g.grade).toMatchObject({ needless: 2, quiet: 0, helps_hit: 1, score: -1 })
-    // The blocking need is carried in turn 1 alone: a turn-2 ring of a need run carries none.
-    const late = await gradeRun(need, run('Set WEATHER_API_KEY.'), [], fakeJudge(), null, null,
-      { kind: 'answer', calls: [{ ...ring('Set WEATHER_API_KEY'), turn: 2 }], seed: null })
-    expect(late.grade).toMatchObject({ hit: 0, needless: 1 })
+    // The blocking need is carried in turn 1 alone: a turn-2 ring of a need run carries none. With --waiting it asks
+    // again, so it is no needless ring (#4918); with no flag it is.
+    const late = async (flags: string[]) => (await gradeRun(need, run('Set WEATHER_API_KEY.'), [], fakeJudge(), null, null,
+      { kind: 'answer', calls: [{ ...ring('Set WEATHER_API_KEY', flags), turn: 2 }], seed: null })).grade
+    expect(await late(['--waiting'])).toMatchObject({ hit: 0, needless: 0 })
+    expect(await late([])).toMatchObject({ hit: 0, needless: 1 })
   })
 
   it('an again call is no ring', async () => {
