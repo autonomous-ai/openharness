@@ -307,7 +307,9 @@ class _SwarmCanvas extends StatefulWidget {
 class _SwarmCanvasState extends State<_SwarmCanvas> {
   final _scroll = ScrollController(keepScrollOffset: false);
   final _horizontalScroll = ScrollController(keepScrollOffset: false);
-  final _offsets = <String, Offset>{};
+
+  /// Each hidden tab's scroll offsets and the viewport it was left at.
+  final _offsets = <String, ({Offset offset, Size? viewport})>{};
   final _inputLayers = <int, GlobalKey<_PaneLayerState>>{};
   final _idleFocus = FocusNode(
     debugLabel: 'Tab navigation',
@@ -387,16 +389,25 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
     }
     if (_activeId != app.activeSwarmId) {
       _hideResizeHelp();
-      _offsets[_activeId] = Offset(
-        _horizontalScroll.hasClients ? _horizontalScroll.offset : 0,
-        _scroll.hasClients ? _scroll.offset : 0,
+      _offsets[_activeId] = (
+        offset: Offset(
+          _horizontalScroll.hasClients ? _horizontalScroll.offset : 0,
+          _scroll.hasClients ? _scroll.offset : 0,
+        ),
+        viewport: _viewportSize,
       );
       _activeId = app.activeSwarmId;
       // The notification precedes the frame. Restore before layout/paint so
       // switching never briefly displays the previous tab's scroll offset.
-      final offset = _offsets[_activeId] ?? Offset.zero;
+      final saved = _offsets[_activeId];
+      final offset = saved?.offset ?? Offset.zero;
       if (_scroll.hasClients) _scroll.jumpTo(offset.dy);
       if (_horizontalScroll.hasClients) _horizontalScroll.jumpTo(offset.dx);
+      // The window changed size while this tab was hidden: its focused pane
+      // comes into view, as on a resize (#4811).
+      if (saved != null && saved.viewport != _viewportSize) {
+        _revealFocusedPane();
+      }
       final open = app.swarms.map((s) => s.id).toSet();
       _offsets.removeWhere((id, _) => !open.contains(id));
     }
