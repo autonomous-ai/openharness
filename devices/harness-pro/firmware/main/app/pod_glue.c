@@ -319,15 +319,6 @@ static bool swipes(const pod_ui_t *u)
     return f && (f->view == POD_V_AGENT || f->view == POD_V_RECAP || f->view == POD_V_TALK ||
                  f->view == POD_V_TABS || f->view == POD_V_INBOX);   // Home pages, the Inbox goes back
 }
-// Tap to talk: only on the agent's own screens (Agent, Recap). Not in the top band or the header, not on the back crumb or the
-// Notices hit, not on an agent that asks (voice stays refused there, so the tap does not arm and no notice fires).
-// Returns the agent id the tap would talk to, or NULL.
-// An agent with a question to answer here, which talking must not go around.
-static bool asks_here(const pod_model_t *m, const pod_agent_t *a)
-{
-    return pod_model_eff(m, a) == POD_ASKING;
-}
-
 // How far the header's bottom (#4844, POD_BAR_H without the band) moves down: it follows the room's name, which the Needs
 // you band on the glass moves from PH_NAME_CY to PH_NAME_CY_BAND. The header still starts at y 0.
 static int head_y(const pod_ui_t *u)
@@ -335,6 +326,14 @@ static int head_y(const pod_ui_t *u)
     for (int i = 0; i < u->frame.hit_count; i++)
         if (u->frame.hits[i].action == POD_A_NEED_BAND) return PH_NAME_CY_BAND - PH_NAME_CY;
     return 0;
+}
+// Tap to talk: only on the agent's own screens (Agent, Recap). Not in the top band or the header, not on the back crumb or the
+// Notices hit, not on an agent that asks (voice stays refused there, so the tap does not arm and no notice fires).
+// Returns the agent id the tap would talk to, or NULL.
+// An agent with a question to answer here, which talking must not go around.
+static bool asks_here(const pod_model_t *m, const pod_agent_t *a)
+{
+    return pod_model_eff(m, a) == POD_ASKING;
 }
 
 static const char *talk_target(const pod_ui_t *u)
@@ -350,8 +349,8 @@ static const char *talk_target(const pod_ui_t *u)
 }
 // Tap on the header (#4844): the top of the agent's own screens (y 0 to head_y + POD_BAR_H) opens its app or terminal
 // on the Mac, as the round dial's tap does; a tap below talks. Never hands free, on no hit: a back crumb, a bell, the
-// toast or the Needs you band (inside the header's reach, its rectangle wins) keep their tap. An agent that asks here or whose machine is offline opens all the
-// same, as on the round. Returns the agent id, or NULL.
+// toast or the Needs you band (inside the header's reach, its rectangle wins) keep their tap. An agent that asks here
+// or whose machine is offline opens all the same, as on the round. Returns the agent id, or NULL.
 static const char *head_target(const pod_ui_t *u)
 {
     const pod_frame_t *f = top(u);
