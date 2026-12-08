@@ -14,10 +14,11 @@ import { IsolatedDaemon } from './harness/daemon.js'
 let daemon: IsolatedDaemon | undefined
 let umask: number | undefined
 afterEach(async () => {
-  await daemon?.close()
-  daemon = undefined
+  // Before the close: a close that throws must not leave the rest of this worker under umask 0002.
   if (umask !== undefined) process.umask(umask)
   umask = undefined
+  await daemon?.close()
+  daemon = undefined
 })
 
 it('starts a daemon with private state folders and a working registry under umask 0002', async () => {
