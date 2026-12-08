@@ -1662,9 +1662,9 @@ class GitPlanTests(unittest.TestCase):
         # Clarify is on, in dialNeeds alone. The Notifications setting and the listener's `notify` command are in all
         # three; the dial's usage counts in dialUsage alone; the devices process decides the second look when a turn
         # stops too. The listener serves the dial app eval's windows too: the app eval's test has it. hardwareWatch writes
-        # the Notifications setting through the listener; the Stop look's report reaches the devices through the
-        # listener, deviceStopLook prints what stop.ts prints and times its holds by observed.ts, which runs the dial app
-        # eval's files too, as the hosts' folder.
+        # the Notifications setting through the listener; deviceStopLook runs stop.ts as its Stop hook, whose report
+        # reaches the devices through the listener, and observed.ts holds that stop and a yes's continuation, and runs
+        # the dial app eval's files too, as the hosts' folder.
         cases = [(changed, deleted, files)
                  for path, files in ((notices, cli(notify, rows, usage)), (needs, cli(rows)),
                                      (devices, cli(notify, rows, usage, stop_look, *APP_EVAL_FILES)),

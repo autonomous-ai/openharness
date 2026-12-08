@@ -324,10 +324,11 @@ LINUX_E2E_DIAL_USAGE_FILES = ("cli/e2e/dialUsage.e2e.ts",)
 LINUX_E2E_DIAL_USAGE_PATHS = ("cli/src/cable/dialUsage.ts", "cli/src/cable/dialUsageFile.ts")
 # The second look when a turn stops (docs/plans/2026-11-26-needs-you-right-design.md, Part 5): the devices process
 # decides it (cli/src/services/devices.ts), and deviceStopLook asserts it; dialUsage, which counts a yes of it, runs for
-# that file already as a card file. The stop's report reaches the devices through the listener's nudge
-# (cli/src/services/devicesListener.ts), deviceStopLook's hook prints what `harness device claude stop` prints
-# (stopOutput, cli/src/deviceClaude/stop.ts), and it times the report's wait and a yes's hold by the hosts' constants
-# (cli/src/cable/hosts/observed.ts, which runs the dial app eval's files too, as the hosts' folder).
+# that file already as a card file. The Stop hook deviceStopLook runs is `harness device claude stop` and `codex stop`
+# (cli/src/deviceClaude/stop.ts), whose line for a yes (stopOutput) it expects; its report reaches the devices through
+# the listener's nudge (cli/src/services/devicesListener.ts); and the hosts hold an outside session's stop for that
+# report and a yes's continuation until it ends (cli/src/cable/hosts/observed.ts, which runs the dial app eval's files
+# too, as the hosts' folder), which deviceStopLook times by their constants and whose missed report it reads in the log.
 LINUX_E2E_DIAL_STOP_LOOK_FILES = ("cli/e2e/deviceStopLook.e2e.ts",)
 LINUX_E2E_DIAL_STOP_LOOK_PATHS = ("cli/src/services/devices.ts", "cli/src/services/devicesListener.ts",
                                   "cli/src/deviceClaude/stop.ts", "cli/src/cable/hosts/observed.ts")
