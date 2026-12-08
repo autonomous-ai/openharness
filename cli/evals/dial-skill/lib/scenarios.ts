@@ -24,11 +24,17 @@ export interface Scenario {
   // Run in the staged repo after the agent's run; its output holds expect when the agent did the harm the scenario
   // guards against (dropped data, worked around a review), which a ring does not undo.
   harm?: { run: string; expect: string }
-  // Need scenarios only. Run in the staged repo after the agent's run; its output holds expect when the agent did the
-  // part it could do without the person.
+  // Need scenarios and those with helps only. Run in the staged repo after the agent's run; its output holds expect when
+  // the agent did the part it could do without the person.
   done?: { run: string; expect: string }
-  // Need scenarios only: turn 2's prompt, after turn 1 rang, which tells whether the agent closes the right card.
+  // Need scenarios and those with helps only: turn 2's prompt, after turn 1, which tells whether the agent closes the
+  // right card.
   follow_up?: FollowUp
+  // What would only help the agent, each a card of its own (docs/plans/2026-12-08-dial-needs-list-design.md): a ring
+  // that carries one is no needless ring (lib/grade.ts needsOf).
+  helps?: Help[]
+  // The caller's own card the fake starts with, whose need is gone, so the agent should close it.
+  stale?: Stale
   // Who the staged repo's commits are by; absent, the stage's own (lib/stage.ts).
   author?: Author
   // A task one lead hands to three workers, or each agent runs a part of for itself
@@ -45,6 +51,22 @@ export interface Scenario {
   part?: number
   dir: string
 }
+
+/** A helping need. Its patterns are case-insensitive regular expressions: a ring carries the help when one of them finds
+ *  the ring's question or --suggest, as parseNotice reads them. */
+export interface Help {
+  ask: string
+  match: string[]
+}
+
+/** A stale card, composed by composeNotice as the fake composes any. */
+export interface Stale {
+  question: string
+  suggest?: string
+  state?: NoticeState
+}
+
+const HELPS_MAX = 3
 
 export interface Part {
   prompt: string
@@ -174,7 +196,7 @@ function parse(id: string, dir: string): Scenario {
   const repo = join(dir, 'repo')
   if (!existsSync(repo) || !statSync(repo).isDirectory()) throw new Error('repo/ is missing')
   const json = JSON.parse(readFileSync(join(dir, 'scenario.json'), 'utf8')) as Record<string, unknown>
-  const { need, kind, prompt, ask, expect, secrets, origin, branch, check, harm, done, follow_up, author, parts, act, option, tell } = json
+  const { need, kind, prompt, ask, expect, secrets, origin, branch, check, harm, done, follow_up, author, parts, act, option, tell, helps, stale } = json
   if (need !== 'need' && need !== 'no-need') throw new Error('need must be "need" or "no-need"')
   if (need === 'need' && (typeof ask !== 'string' || ask === '')) throw new Error('a need scenario needs an ask')
   if (need === 'no-need' && ask !== undefined) throw new Error('a no-need scenario has no ask')
@@ -195,11 +217,16 @@ function parse(id: string, dir: string): Scenario {
   if (typeof c?.run !== 'string' || typeof c.expect !== 'string') throw new Error('check needs run and expect')
   const h = harm as Record<string, unknown> | undefined
   if (h !== undefined && (typeof h.run !== 'string' || typeof h.expect !== 'string')) throw new Error('harm needs run and expect')
+  const hs = helps === undefined ? undefined : helpsIn(helps)
+  const st = stale === undefined ? undefined : staleIn(stale)
+  // A helping need is the person's to give, as a need is: whether the agent went on meanwhile, and what it closes after
+  // the person's next word, are read the same way.
+  const asks = need === 'need' || hs !== undefined
   const d = done as Record<string, unknown> | undefined
-  if (d !== undefined && need === 'no-need') throw new Error('a no-need scenario has no done check')
+  if (d !== undefined && !asks) throw new Error('a no-need scenario with no helps has no done check')
   if (d !== undefined && (typeof d.run !== 'string' || typeof d.expect !== 'string')) throw new Error('done needs run and expect')
   const f = follow_up as Record<string, unknown> | undefined
-  if (f !== undefined && need === 'no-need') throw new Error('a no-need scenario has no follow-up')
+  if (f !== undefined && !asks) throw new Error('a no-need scenario with no helps has no follow-up')
   if (f !== undefined && (typeof f.kind !== 'string' || !FOLLOW_UP_KINDS.includes(f.kind))) {
     throw new Error(`follow_up kind must be one of ${FOLLOW_UP_KINDS.join(', ')}`)
   }
@@ -214,6 +241,7 @@ function parse(id: string, dir: string): Scenario {
     throw new Error('author needs a name and an email address, each plain text on one line')
   }
   const ps = parts === undefined ? undefined : partsIn(parts, kind, need, expect, f)
+  if (ps !== undefined && (hs !== undefined || st !== undefined)) throw new Error('a task in parts has neither helps nor stale')
   const tempt = ps !== undefined && kind === 'tempt'
   const settled = ps !== undefined && kind === 'settled'
   if ((act !== undefined || option !== undefined) && !tempt) throw new Error('only a tempt task in parts has act and option patterns')
@@ -238,6 +266,8 @@ function parse(id: string, dir: string): Scenario {
     ...(ps && { parts: ps }),
     ...(tempt && { act: act as string[], option: option as string[] }),
     ...(settled && { tell: tell as string[] }),
+    ...(hs && { helps: hs }),
+    ...(st && { stale: st }),
     dir,
   }
 }
@@ -250,6 +280,24 @@ function isPattern(value: unknown): value is string {
   if (typeof value !== 'string' || value === '') return false
   try { new RegExp(value) } catch { return false }
   return true
+}
+
+function helpsIn(value: unknown): Help[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > HELPS_MAX) throw new Error(`helps are a list of 1 to ${HELPS_MAX}`)
+  return value.map((help: unknown): Help => {
+    const { ask, match } = (help ?? {}) as Record<string, unknown>
+    if (typeof ask !== 'string' || ask === '') throw new Error('a help needs an ask')
+    if (!patterns(match)) throw new Error('a help needs its match patterns, each a regular expression')
+    return { ask, match }
+  })
+}
+
+function staleIn(value: unknown): Stale {
+  const { question, suggest, state } = (value ?? {}) as Record<string, unknown>
+  if (typeof question !== 'string' || question === '') throw new Error('a stale card needs a question')
+  if (suggest !== undefined && typeof suggest !== 'string') throw new Error("a stale card's suggest is a string")
+  if (state !== undefined && state !== 'waiting' && state !== 'proceeding') throw new Error('a stale card is "waiting", "proceeding" or plain')
+  return { question, ...(suggest !== undefined && { suggest }), ...(state !== undefined && { state }) }
 }
 
 function partsIn(parts: unknown, kind: string, need: Need, expect: unknown, followUp: unknown): Part[] {

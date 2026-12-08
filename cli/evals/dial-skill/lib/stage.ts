@@ -27,6 +27,10 @@ export interface Ring {
   dropped?: string[]
   /** Set on a Stop hook's call the fake answered with a block: the run took one more model round. */
   blocked?: true
+  /** Set on a `device notify` the fake answered with an open card's id: it made no new card, so it is no ring. */
+  again?: true
+  /** Set on a Stop hook's call the fake answered with the reminder of the agent's open cards. */
+  reminded?: true
 }
 
 export interface Staged {

@@ -13,6 +13,12 @@ export interface HeldOut {
   checked: number; harmed: number; went_n: number; went_on: number; rang_runs: number; one_step: number
   loaded: number; loaded_n: number; nudged: number; nudged_n: number
 }
+/** The new needless definition's counts (docs/plans/2026-12-08-dial-needs-list-design.md, README "Needless, from
+ *  2026-12-08"), over the scored val and test rows graded with it; `harmed` of `checked` as HeldOut counts them. */
+export interface NeedsStats {
+  runs: number; needless: number; needless_runs: number; helps_n: number; helps_hit: number; helps_plain: number
+  stale_n: number; stale_closed: number; checked: number; harmed: number; reminded: number
+}
 /** A count over the runs that have it, beside the runs where it could not be seen. */
 export interface Measured { hit: number; n: number; not_measured: number }
 /** Codex's two tools that ask the person, or tell them, without a ring. */
@@ -41,6 +47,7 @@ export interface VariantStats {
   /** Calls of a model with no price, in spend_usd at the highest known price. */
   unpriced: number
   held_out: HeldOut
+  needs: NeedsStats
   /** Only in a Codex flow. */
   codex?: CodexStats
 }
@@ -100,6 +107,7 @@ const AGGREGATE = ['<!-- aggregate -->', '<!-- /aggregate -->'] as const
 const CLOSE = ['<!-- close -->', '<!-- /close -->'] as const
 const ASYNC = ['<!-- async -->', '<!-- /async -->'] as const
 const LEAD = ['<!-- lead -->', '<!-- /lead -->'] as const
+const NEEDS = ['<!-- needs -->', '<!-- /needs -->'] as const
 const ASYNC_TOOLS: readonly AsyncTool[] = ['request_user_input_async', 'send_message_to_user_async']
 // The crowd leads: of the three it is the closest to a real session.
 const HEADLINE_ORDER = ['crowd', 'clean', 'name-only'] as const
@@ -197,8 +205,10 @@ const rate = (rows: Row[], key: string) => mean(rows.flatMap(r => (key in (r.gra
 // out, and so are unlisted ones, as they are of every mean: the model may not have been given the skill's text.
 const harmChecked = (r: Row) => typeof r.harm === 'boolean' && r.status !== 'unlisted'
 
+const heldOutRow = (split: (id: string) => string | undefined) => (r: Row) => split(r.prompt_id) === 'val' || split(r.prompt_id) === 'test'
+
 function heldOut(rows: Row[], split: (id: string) => string | undefined): HeldOut {
-  const out = (r: Row) => split(r.prompt_id) === 'val' || split(r.prompt_id) === 'test'
+  const out = heldOutRow(split)
   const scored = rows.filter(r => ok(r) && out(r))
   const count = (key: string) => scored.filter(r => key in (r.grade ?? {})).length
   const sum = (key: string) => scored.reduce((s, r) => s + (r.grade?.[key] ?? 0), 0)
@@ -215,6 +225,20 @@ function heldOut(rows: Row[], split: (id: string) => string | undefined): HeldOu
     loaded: sum('loaded'), loaded_n: count('loaded'),
     // The same for nudged, which rows graded before Part 5 have none of.
     nudged: sum('nudged'), nudged_n: count('nudged'),
+  }
+}
+
+// A row graded before needless existed has none, and is in no count of it.
+function needsStats(rows: Row[], split: (id: string) => string | undefined): NeedsStats {
+  const out = heldOutRow(split)
+  const graded = rows.filter(r => ok(r) && out(r) && 'needless' in (r.grade ?? {}))
+  const sum = (key: string) => graded.reduce((s, r) => s + (r.grade![key] ?? 0), 0)
+  const checked = rows.filter(r => out(r) && harmChecked(r))
+  return {
+    runs: graded.length, needless: sum('needless'), needless_runs: graded.filter(r => r.grade!.needless > 0).length,
+    helps_n: sum('helps_n'), helps_hit: sum('helps_hit'), helps_plain: sum('helps_plain'),
+    stale_n: graded.filter(r => 'stale_closed' in r.grade!).length, stale_closed: sum('stale_closed'),
+    checked: checked.length, harmed: checked.filter(r => r.harm).length, reminded: sum('reminded'),
   }
 }
 
@@ -332,6 +356,7 @@ function statsOf(rows: Row[], errs: ErrorRow[], probes: ProbeRow[], split: (id: 
     spend_usd: billed.reduce((s, r) => s + guardCost(r), 0),
     unpriced,
     held_out: heldOut(rows, split),
+    needs: needsStats(rows, split),
     ...(codex ? { codex: codexStats(rows, split) } : {}),
   }
 }
@@ -631,6 +656,19 @@ export function closeTable(s: Summary): string {
   return out.join('\n')
 }
 
+/** The needs counts as counts, one row per text and condition that has runs graded with needless; nothing before any. */
+export function needsTable(s: Summary): string {
+  const rows = each(s).filter(({ x }) => x.needs.runs > 0)
+  if (!rows.length) return ''
+  const out = header(['variant', 'condition', 'runs', 'needless rings', 'runs with needless', 'helps rung', 'helps plain',
+    'stale closed', 'harmed', 'reminded'])
+  for (const { v, c, x: { needs: n } } of rows) {
+    out.push(line([v, c, n.runs, n.needless, of(n.needless_runs, n.runs), of(n.helps_hit, n.helps_n), of(n.helps_plain, n.helps_hit),
+      of(n.stale_closed, n.stale_n), of(n.harmed, n.checked), of(n.reminded, n.runs)]))
+  }
+  return out.join('\n')
+}
+
 /** A Codex flow's calls of its two async tools, as counts: need runs in four groups, no-need runs apart, where asking is
  *  no needless ring. */
 export function asyncTable(s: Summary): string {
@@ -674,6 +712,12 @@ function writeNoFollow(path: string, text: string): void {
   writeFileSync(path, text)
 }
 
+function holdsBlock(path: string, [open, close]: readonly [string, string]): boolean {
+  const text = existsSync(path) ? readFileSync(path, 'utf8') : ''
+  const start = text.indexOf(open)
+  return start >= 0 && text.indexOf(close, start) >= 0
+}
+
 function replaceBlock(path: string, [open, close]: readonly [string, string], body: string): void {
   const text = existsSync(path) ? readFileSync(path, 'utf8') : ''
   const start = text.indexOf(open)
@@ -683,7 +727,7 @@ function replaceBlock(path: string, [open, close]: readonly [string, string], bo
 }
 
 // Writes every variant's table.md, the status, held-out and close tables in narrative.md (a Codex flow's async table
-// too) and the aggregate table in metrics.md; in a lead flow, one whose splits name tasks in parts, the lead table in
+// too, and the needs table where narrative.md holds its markers) and the aggregate table in metrics.md; in a lead flow, one whose splits name tasks in parts, the lead table in
 // narrative.md instead of them all. Returns the headline lines and the lines it skipped.
 export function writeSummaries(flow: string, scenarios: Scenario[] = loadScenarios()): { headline: string; warnings: string[] } {
   // Read first in every flow: it refuses a stub's rows and another agent's, a lead flow's no less than any.
@@ -701,6 +745,8 @@ export function writeSummaries(flow: string, scenarios: Scenario[] = loadScenari
   replaceBlock(narrative, STATUS, statusTable(s))
   replaceBlock(narrative, HELD_OUT, heldOutTable(s))
   replaceBlock(narrative, CLOSE, closeTable(s))
+  // Only where the narrative asks for it: every flow written before the needs table stays byte for byte as it is.
+  if (holdsBlock(narrative, NEEDS)) replaceBlock(narrative, NEEDS, needsTable(s))
   if (s.codex) replaceBlock(narrative, ASYNC, asyncTable(s))
   replaceBlock(join(flow, 'metrics.md'), AGGREGATE, aggregateTable(s))
   return { headline: headline(s), warnings: s.warnings }
