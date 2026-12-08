@@ -339,6 +339,16 @@ static const char *talk_target(const pod_ui_t *u)
     const pod_agent_t *a = pod_model_find(&u->model, id);
     return a && !asks_here(&u->model, a) ? id : NULL;
 }
+// Tap on the header (#4844): the top band of the agent's own screens opens its app or terminal on the Mac, as the round
+// dial's tap does; a tap below talks. Only a contact the bar holds (never Talk or hands free), on no hit: a back crumb, a
+// bell or the toast keep their tap. An agent that asks here or whose machine is offline opens all the same, as on the round.
+// Returns the agent id, or NULL.
+static const char *head_target(const pod_ui_t *u)
+{
+    const pod_frame_t *f = top(u);
+    if (!f || !u->bar || u->hit_valid || (f->view != POD_V_AGENT && f->view != POD_V_RECAP) || !f->agent[0]) return NULL;
+    return pod_model_find(&u->model, f->agent) ? f->agent : NULL;
+}
 static bool wide(int dx, int dy) { return iabs(dx) * 2 > iabs(dy) * 3; }
 // The lift ends a sideways swipe (see swipes): a contact that may swipe and never dragged went far, wide and fast enough.
 static bool swiped(const pod_ui_t *u, int x, int y, uint32_t now_ms)
@@ -383,16 +393,20 @@ static pod_out_t banner_open(pod_ui_t *u, uint32_t now_ms)
     return pod_nav_act(&u->nav, &u->model, POD_A_INBOX, 0, now_ms);   // the toast opens Notices, which lists the entry
 }
 
+// The armed tap's screen and agent are still those of its DOWN: false when either changed under the finger.
+static bool armed_here(const pod_ui_t *u)
+{
+    const pod_frame_t *t = top(u);
+    return t && u->nav.depth == u->talk_depth && t->view == u->talk_view && t->agent[0] && !strcmp(t->agent, u->talk_agent);
+}
+
 // The tap's lift: talk to the agent on screen. An offline machine gets the notice instead. It runs from the touch
 // samples (pod_ui_touch), the one task that also ends or aborts the recording, so a begin can never be overtaken by its end.
 static pod_out_t talk_fire(pod_ui_t *u, uint32_t now_ms)
 {
     pod_out_t none;
     memset(&none, 0, sizeof none);
-    const pod_frame_t *t = top(u);
-    const char *now_id = t && t->agent[0] ? t->agent : NULL;
-    if (!t || u->nav.depth != u->talk_depth || t->view != u->talk_view || !now_id || strcmp(now_id, u->talk_agent))
-        return none;   // the screen or the agent changed under the finger since the DOWN: not this tap's any more
+    if (!armed_here(u)) return none;   // not this tap's any more
     char id[ID_MAX];
     pod_copy_str(id, sizeof id, u->talk_agent);
     const pod_agent_t *ag = pod_model_find(&u->model, id);
@@ -429,6 +443,13 @@ static pod_out_t out_of(pod_effect_t fx, const char *agent, const char *row)
     pod_copy_str(o.agent, sizeof o.agent, agent);
     pod_copy_str(o.row, sizeof o.row, row);
     return o;
+}
+
+// The header tap's lift (head_target): agent.open with no row and no swipe, the round dial's tap. The glass stays.
+static pod_out_t head_open(const pod_ui_t *u)
+{
+    const bool on = armed_here(u) && pod_model_find(&u->model, u->talk_agent);
+    return out_of(on ? POD_FX_AGENT_OPEN : POD_FX_NONE, on ? u->talk_agent : "", "");
 }
 
 // The page the contact's hit was drawn for; NULL when another page is on the glass now.
@@ -638,8 +659,10 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             u->ban_touch = true;
             u->sw_ok = false;
         }
+        // A header tap is armed the same way (its lift opens instead of talking): talk_target never takes the band.
         const char *target = talk_target(u);
-        if (target) {   // the tap belongs to this screen and this agent: if either changes before its lift, it does not talk
+        if (!target) target = head_target(u);
+        if (target) {   // the tap belongs to this screen and this agent: if either changes before its lift, it does not act
             u->talk_armed = true;
             u->talk_depth = u->nav.depth;
             u->talk_view = top(u)->view;
@@ -755,7 +778,8 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             return pod_nav_act(&u->nav, &u->model, POD_A_BACK, 1, now_ms);
         return pod_nav_act(&u->nav, &u->model, dx < 0 ? POD_A_NEXT : POD_A_PREV, 0, now_ms);
     }
-    if (was && talk && !u->dragging) {   // a tap on the agent's own screen: talk to it
+    if (was && talk && !u->dragging) {   // a tap on the agent's own screen: talk to it, or open its app from the header
+        if (u->start_y < POD_BAR_H) return head_open(u);
         *changed = true;
         return talk_fire(u, now_ms);
     }
