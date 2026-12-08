@@ -85,6 +85,7 @@ one reminder costs each engine (a model round) and reports it before ship.
   fit). All cards: `NOTICES_PENDING_MAX` 20 → 40. The builder checks the dial's and Pro's row limits before raising.
 - **At a limit, the new card is refused.** `notify` prints `limited` and nothing is stored or dropped, so the agent knows
   to close one first. Cards are never dropped oldest-first, which today loses an open need with no word. No "+N".
+  For cards waiting for their agent, "Decided (PM, 2026-12-08, the final review)" point 1 overrides this.
 - **Limits gate the sound, never the card.** `NoticeLimits` (lib/dialNotice.ts) has a per-agent 60 s rule and 20 an hour.
   It now decides only whether a shown card sounds. Several cards from one agent within 60 s are all shown, and the burst
   sounds once. That is still Ken's "a notify has sound", without five rings in five seconds.
