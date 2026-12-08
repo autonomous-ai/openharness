@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -213,12 +213,14 @@ describe('summarize.ts read', () => {
   const rowsAt = (score: number, ids: string[]) =>
     ids.flatMap((id) => REPS.map((rep) => (id.startsWith('add-') ? quietRow(id, rep) : needRow(id, rep, score))))
 
-  function flows(best: string, hooks?: string) {
+  const STOPPED = { at: '2026-12-10T00:00:00.000Z', why: 'no candidate kept for 2 rounds' }
+
+  function flows(best: string, hooks?: string, stopped: object | null = STOPPED) {
     const climb = join(root, 'flow-climb')
     const test = join(root, 'flow-climb-test')
     mkdirSync(climb)
     mkdirSync(test)
-    writeFileSync(join(climb, '_state.json'), JSON.stringify({ val_ids: valIds, climb: { best, ...(hooks && { hooks }) } }))
+    writeFileSync(join(climb, '_state.json'), JSON.stringify({ val_ids: valIds, climb: { best, stopped, ...(hooks && { hooks }) } }))
     writeFileSync(join(test, '_state.json'), JSON.stringify({ test_ids: testIds, climb: {} }))
     write(join(climb, 'val', 'baseline'), rowsAt(2, valIds))
     write(join(climb, 'val', 'v2'), rowsAt(4, valIds))
@@ -262,6 +264,22 @@ describe('summarize.ts read', () => {
 
     expect(out.status, out.stderr).toBe(0)
     expect(out.stdout.split('\n')[2]).toBe(`v2's Stop text: ${JSON.stringify(stopText)}`)
+  })
+
+  it('summarize.ts read refuses a climb that has not stopped, and reads nothing', () => {
+    // The test set is read once, after the climb stopped (design 5.1).
+    for (const best of ['v2', 'baseline']) {
+      rmSync(root, { recursive: true, force: true })
+      mkdirSync(root)
+      const { climb, test } = flows(best, undefined, null)
+
+      const out = run(climb, test)
+
+      expect(out.status).toBe(2)
+      expect(out.stderr).toContain(`${climb}: the climb has not stopped; the test set is read only after it stops.`)
+      expect(out.stdout).toBe('')
+      expect(existsSync(join(climb, 'read.md'))).toBe(false)
+    }
   })
 
   it('summarize.ts read says when no candidate beat the shipped text', () => {
