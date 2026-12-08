@@ -59,15 +59,18 @@ const isStoredNotice = (card: unknown): card is StoredNotice => {
     && (prompted === undefined || typeof prompted === 'boolean')
 }
 
-/** The cards as the desk keeps them: one proceeding card an agent at most, no two of one id. Its waiting and plain cards
- *  are not held to the desk's ten here: a look can move more onto one agent, and the desk keeps every one (notices.ts
- *  look), so a file with them must read back whole, never be dropped. At most NOTICES_PENDING_MAX cards (read checks
- *  that first), so each count's scan is bounded. */
-const fitsDesk = (cards: readonly StoredNotice[]): boolean => {
-  const proceeding = (agentId: string) =>
-    cards.filter((card) => card.agentId === agentId && noticeKind(card.line) === 'proceeding').length
-  return cards.every(({ agentId, line }) => noticeKind(line) !== 'proceeding' || proceeding(agentId) <= 1)
-    && new Set(cards.map(({ id }) => cardId(id))).size === cards.length
+/** No two cards of one id: each is closed by its id. */
+const distinct = (cards: readonly StoredNotice[]): boolean => new Set(cards.map(({ id }) => cardId(id))).size === cards.length
+
+/** The cards as the desk keeps them: an agent's newest proceeding card alone, its last in the file, which is oldest
+ *  first (notices.ts fit). A file with more, as a build before 2026-12-08 could write after the same text took restored
+ *  cards, loses only the older ones, never every agent's cards. Its waiting and plain cards are not held to the desk's
+ *  ten here: a look can move more onto one agent, and the desk keeps every one (notices.ts look), so they all read
+ *  back. */
+const fitted = (cards: readonly StoredNotice[]): StoredNotice[] => {
+  const newest = new Map<string, StoredNotice>()
+  for (const card of cards) if (noticeKind(card.line) === 'proceeding') newest.set(card.agentId, card)
+  return cards.filter((card) => noticeKind(card.line) !== 'proceeding' || newest.get(card.agentId) === card)
 }
 
 /** A card of its known fields only: what another build added is not carried. */
@@ -105,8 +108,8 @@ const read = (file: string): StoredNotice[] | Dropped => {
   if (!Array.isArray(cards) || cards.length > NOTICES_PENDING_MAX || !cards.every(isStoredNotice)) return 'shape'
   // An older CLI (a rollback), which keeps fewer cards (five waiting and one other an agent, twenty in all, 96 KiB),
   // drops a file with more once, as `shape` or `long`: cards lost, never wrong.
-  if (!fitsDesk(cards)) return 'shape'
-  return cards.map(known)
+  if (!distinct(cards)) return 'shape'
+  return fitted(cards).map(known)
 }
 
 const textOf = (cards: readonly StoredNotice[]): string => `${JSON.stringify({ v: 1, cards })}\n`

@@ -282,7 +282,14 @@ export class Notices {
     // 2026-12-08). Before the limits, so the card is found at them too.
     const same = mine.find((card) => card.line === line && card.full === full)
     if (same) {
-      if (mine.some((card) => card.unfound || card.agentId !== caller.agentId)) this.change(() => this.adopt(mine, caller.agentId))
+      // Cards found under another id may hold a proceeding card beside its own: it keeps one, the one said again when
+      // it proceeds, whose id it is answered.
+      if (mine.some((card) => card.unfound || card.agentId !== caller.agentId)) {
+        this.change(() => {
+          this.adopt(mine, caller.agentId)
+          this.fit(caller.agentId, same)
+        })
+      }
       return { result: 'shown', card: { id: cardId(same.id), kind: same.kind }, same: true }
     }
     // Refused at a limit, with nothing dropped: an open need dropped with no word is the design's anti-goal, and
@@ -562,10 +569,13 @@ export class Notices {
     return faces
   }
 
-  /** An agent's newest proceeding card is kept, the one that says what it goes on with now. Its waiting and plain cards
-   *  are never dropped here: a new one past a limit is refused instead (notify). */
-  private fit(agentId: string): void {
-    for (const card of this.of(agentId).filter(({ kind }) => kind === 'proceeding').slice(0, -1)) this.remove(card, 'replaced')
+  /** An agent's newest proceeding card is kept, the one that says what it goes on with now: [said] when its agent just
+   *  said that one again (notify), else its last. Its waiting and plain cards are never dropped here: a new one past a
+   *  limit is refused instead (notify). */
+  private fit(agentId: string, said?: Pending): void {
+    const proceeding = this.of(agentId).filter(({ kind }) => kind === 'proceeding')
+    const kept = said?.kind === 'proceeding' ? said : proceeding.at(-1)
+    for (const card of proceeding) if (card !== kept) this.remove(card, 'replaced')
   }
 
   /** Whether a card of that kind would pass a limit: its agent's waiting and plain cards ([mine], as notify finds them,
