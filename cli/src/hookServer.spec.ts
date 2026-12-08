@@ -5,7 +5,7 @@ import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from 'v
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { startHookServer, type HookServerHandlers, chooseHookAgent, clientEnvPane, hookFacts, hookFiredAt, knownTranscriptFor } from './hookServer.js'
+import { startHookServer, type HookServerHandlers, chooseHookAgent, clientEnvPane, HOOK_QUESTION_BOUNDS, hookFacts, hookFiredAt, knownTranscriptFor } from './hookServer.js'
 import { registry, type RegisteredSession } from './lib/registry.js'
 import { env } from './config/env.js'
 import { readHookCredential } from './lib/hookAuth.js'
@@ -56,6 +56,14 @@ async function start(overrides: Partial<HookServerHandlers> = {}) {
     base: `http://127.0.0.1:${started.port}`,
     headers: { 'content-type': 'application/json', 'x-harness-hook-token': credential },
   }
+}
+
+/** The session bound to the pane its hook ran in: the process the hook resolves to is its agent's. */
+function bound() {
+  const agent = { engine: 'claude', sessionId: 'real-session', agentId: 'agent-1', runtimes: [], processIdentity: null } as unknown as RegisteredSession
+  vi.spyOn(registry, 'bySession').mockReturnValue(agent)
+  vi.spyOn(registry, 'byAgent').mockReturnValue(agent)
+  return vi.fn(async () => agent)
 }
 
 describe('process-owned hook server', () => {
@@ -603,13 +611,6 @@ describe('process-owned hook server', () => {
     const hook = (base: string, headers: Record<string, string>, path: string, extra: Record<string, unknown> = {}) =>
       fetch(`${base}${path}`, { method: 'POST', headers,
         body: JSON.stringify({ engine: 'claude', sessionId: 'real-session', tmuxPane: '%1', callerPid: 123, ...extra }) })
-    /** The session bound to the pane its hook ran in: the process the hook resolves to is its agent's. */
-    const bound = () => {
-      const agent = { engine: 'claude', sessionId: 'real-session', agentId: 'agent-1', runtimes: [], processIdentity: null } as unknown as RegisteredSession
-      vi.spyOn(registry, 'bySession').mockReturnValue(agent)
-      vi.spyOn(registry, 'byAgent').mockReturnValue(agent)
-      return vi.fn(async () => agent)
-    }
 
     it('hands a wait on with when its engine ran it', async () => {
       const onPersonWait = vi.fn()
@@ -710,6 +711,149 @@ describe('process-owned hook server', () => {
         expect(refused.status).toBe(400)
         expect(await refused.json()).toEqual({ error: 'bad json' })
       }
+    })
+  })
+
+  // A cut Claude Code dialog's words, from its AskUserQuestion hook (#4874): the core's one opening for what a person is
+  // asked, so one typed shape for a bound Claude Code session, every field bounded, and every other input refused.
+  describe('the question route', () => {
+    const asked = { engine: 'claude', sessionId: 'real-session', tmuxPane: '%1', callerPid: 123,
+      questions: [{ question: 'Which region?', options: ['us-east-1', 'eu-west-1'] }] }
+    const ask = (base: string, headers: Record<string, string>, body: unknown) =>
+      fetch(`${base}/api/hook/question`, { method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body) })
+    const refusedAs = async (response: Response, error: string) => {
+      expect(response.status).toBe(400)
+      expect(await response.json()).toEqual({ error })
+    }
+
+    it('hands a bound Claude Code session\'s questions on', async () => {
+      const onHookQuestion = vi.fn()
+      const { base, headers } = await start({ onHookQuestion, resolveHookAgent: bound() })
+      const taken = await ask(base, headers, asked)
+      expect(taken.status).toBe(200)
+      expect(await taken.json()).toEqual({ ok: true })
+      expect(onHookQuestion).toHaveBeenCalledOnce()
+      expect(onHookQuestion).toHaveBeenCalledWith({ sessionId: 'real-session', questions: asked.questions })
+      // From a Harness pty host pane, named by its hint alone, as most agents run.
+      const { tmuxPane: _pane, ...paneless } = asked
+      const hinted = await ask(base, headers, { ...paneless, runtimeHints: [{ backend: 'ptyhost', instance: 'p1', paneId: '%3' }] })
+      expect(hinted.status).toBe(200)
+      expect(onHookQuestion).toHaveBeenCalledTimes(2)
+    })
+
+    it('refuses every other shape, before it asks who sent it, and says so without the words', async () => {
+      const onHookQuestion = vi.fn()
+      const resolveHookAgent = bound()
+      const { base, headers } = await start({ onHookQuestion, resolveHookAgent })
+      const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const [first] = asked.questions
+      const shapes = [
+        null, [], 'Which region?', [asked],
+        // A wait's other fields: a tool's input, a prompt, the hook's own names.
+        { ...asked, input: {} }, { ...asked, prompt: 'x' }, { ...asked, toolName: 'AskUserQuestion' }, { ...asked, hookEvent: 'PreToolUse' },
+        { ...asked, transcriptPath: '/tmp/t.jsonl' },
+        // Claude Code only, for a session it names.
+        { ...asked, engine: 'codex' }, { ...asked, engine: undefined }, { ...asked, sessionId: undefined }, { ...asked, sessionId: '' },
+        { ...asked, sessionId: 7 }, { ...asked, sessionId: 's'.repeat(201) },
+        // The fields that say who sent it, held to the wait's own rules.
+        { ...asked, tmuxPane: '%'.repeat(33) }, { ...asked, callerPid: -1 }, { ...asked, runtimeHints: [{ backend: 'tmux', paneId: 'one' }] },
+        // The questions: 1 to 4, each exactly a question and its option labels, each a line of text.
+        { ...asked, questions: undefined }, { ...asked, questions: 'Which region?' }, { ...asked, questions: [] },
+        { ...asked, questions: first }, { ...asked, questions: [null] }, { ...asked, questions: [[first.question, first.options]] },
+        { ...asked, questions: [{ ...first, header: 'Region' }] }, { ...asked, questions: [{ ...first, multiSelect: false }] },
+        { ...asked, questions: [{ options: first.options }] }, { ...asked, questions: [{ question: first.question }] },
+        { ...asked, questions: [{ question: '', options: ['a'] }] }, { ...asked, questions: [{ question: 7, options: ['a'] }] },
+        { ...asked, questions: [{ question: 'Q', options: [] }] }, { ...asked, questions: [{ question: 'Q', options: 'a' }] },
+        { ...asked, questions: [{ question: 'Q', options: [''] }] }, { ...asked, questions: [{ question: 'Q', options: [null] }] },
+        { ...asked, questions: [{ question: 'Q', options: [{ label: 'a', description: 'b' }] }] },
+        { ...asked, questions: [{ question: 'Q\nnext', options: ['a'] }] }, { ...asked, questions: [{ question: 'Q\u001b[2J', options: ['a'] }] },
+        { ...asked, questions: [{ question: 'Q', options: ['a\u007f'] }] }, { ...asked, questions: [{ question: 'Q', options: ['a\tb'] }] },
+      ].map((shape) => JSON.stringify(shape))
+      // JSON.parse makes `__proto__` a field of its own, which is no field of the shape.
+      shapes.push(
+        '{"engine":"claude","sessionId":"real-session","tmuxPane":"%1","questions":[{"question":"Q","options":["a"]}],"__proto__":{}}',
+        '{"engine":"claude","sessionId":"real-session","tmuxPane":"%1","questions":[{"question":"Q","options":["a"],"__proto__":{}}]}',
+      )
+      for (const body of shapes) await refusedAs(await ask(base, headers, body), 'invalid hook question')
+      expect(onHookQuestion).not.toHaveBeenCalled()
+      expect(resolveHookAgent).not.toHaveBeenCalled()
+      expect(said.mock.calls).toEqual(shapes.map(() => ['[hooks] question refused · invalid']))
+    })
+
+    it('takes each bound exactly, and refuses one unit more', async () => {
+      expect(HOOK_QUESTION_BOUNDS).toEqual({ questions: 4, options: 8, question: 2000, label: 200, bodyBytes: 49152 })
+      const onHookQuestion = vi.fn()
+      const { base, headers } = await start({ onHookQuestion, resolveHookAgent: bound() })
+      // In UTF-16 units, as a JavaScript string counts them: an emoji is two.
+      const question = '😀'.repeat(1000), label = '😀'.repeat(100)
+      const most = Array.from({ length: 4 }, () => ({ question, options: Array.from({ length: 8 }, () => label) }))
+      for (const questions of [most, [{ question: 'Q', options: ['a'] }]]) {
+        expect((await ask(base, headers, { ...asked, questions })).status).toBe(200)
+        expect(onHookQuestion).toHaveBeenLastCalledWith({ sessionId: 'real-session', questions })
+      }
+      for (const questions of [
+        [...most, most[0]],
+        [{ question, options: [...most[0].options, label] }],
+        [{ question: `${question}x`, options: ['a'] }],
+        [{ question: 'Q', options: [`${label}x`] }],
+      ]) await refusedAs(await ask(base, headers, { ...asked, questions }), 'invalid hook question')
+      expect(onHookQuestion).toHaveBeenCalledTimes(2)
+    })
+
+    it('refuses a body past its own limit, and one that is not JSON', async () => {
+      const onHookQuestion = vi.fn()
+      const resolveHookAgent = bound()
+      const { base, headers } = await start({ onHookQuestion, resolveHookAgent })
+      const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      // A good question padded with JSON's own white space: the limit is the body's bytes, whatever it holds.
+      const text = JSON.stringify(asked)
+      const padded = (bytes: number) => `${text.slice(0, -1)}${' '.repeat(bytes - Buffer.byteLength(text))}}`
+      expect((await ask(base, headers, padded(49_152))).status).toBe(200)
+      for (const body of [padded(49_153), '{', '']) await refusedAs(await ask(base, headers, body), 'bad json')
+      expect(onHookQuestion).toHaveBeenCalledOnce()
+      expect(resolveHookAgent).toHaveBeenCalledOnce()
+      expect(said.mock.calls).toEqual([0, 1, 2].map(() => ['[hooks] question refused · bad json']))
+    })
+
+    it('refuses a question for a session its sender is not bound to, and without the hook token', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      try {
+        const onHookQuestion = vi.fn()
+        // The hook's process is the agent of real-session; other-session is bound to another agent.
+        const sender = { engine: 'claude', sessionId: 'real-session', agentId: 'agent-1', runtimes: [], processIdentity: null } as unknown as RegisteredSession
+        const other = { ...sender, sessionId: 'other-session', agentId: 'agent-2' } as RegisteredSession
+        vi.spyOn(registry, 'bySession').mockImplementation((id) => id === 'other-session' ? other : undefined)
+        const { base, headers } = await start({ onHookQuestion, resolveHookAgent: vi.fn(async () => sender) })
+        const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const forged = async (sessionId: string) => {
+          const refused = await ask(base, headers, { ...asked, sessionId })
+          expect(refused.status).toBe(403)
+          expect(await refused.json()).toEqual({ error: 'UNBOUND_HOOK' })
+        }
+        await forged('forged-session')
+        await forged('other-session')
+        vi.setSystemTime(Date.now() + 60_001)
+        await forged('other-session')
+        for (const token of [undefined, 'not-the-token']) {
+          const refused = await ask(base, { 'content-type': 'application/json', ...(token ? { 'x-harness-hook-token': token } : {}) }, asked)
+          expect(refused.status).toBe(401)
+          expect(await refused.json()).toEqual({ error: 'UNAUTHORIZED' })
+        }
+        expect(onHookQuestion).not.toHaveBeenCalled()
+        // Said once a minute, as every unbound hook is; a caller without the token, which any local process can be, never.
+        expect(said.mock.calls).toEqual([['[hooks] forged-s question refused · unbound'], ['[hooks] other-se question refused · unbound']])
+      } finally { vi.useRealTimers() }
+    })
+
+    // The wait stays what it was: a question's words come only through this route.
+    it('leaves the wait refusing a question', async () => {
+      const onPersonWait = vi.fn()
+      const { base, headers } = await start({ onPersonWait, resolveHookAgent: bound() })
+      const { questions } = asked
+      const refused = await fetch(`${base}/api/hook/wait`, { method: 'POST', headers,
+        body: JSON.stringify({ engine: 'claude', sessionId: 'real-session', tmuxPane: '%1', hookEvent: 'PreToolUse', questions }) })
+      await refusedAs(refused, 'invalid hook body')
+      expect(onPersonWait).not.toHaveBeenCalled()
     })
   })
 
