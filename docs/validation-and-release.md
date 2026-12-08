@@ -25,7 +25,10 @@ The rules AGENTS.md carried until 2026-11-11; the sections below have the detail
   `test:harnessd`, `test:resume`, `test:orchestrator`, `test:sharing`, `test:remote-viewers`, `test:portability`,
   `test:local-models`), serial and PTY specs, and Desktop tests on macOS for macOS code. Run them with
   `python3 scripts/local-checks.py --run` from a clean tree at the final commit: it runs the ones your paths need and
-  prints their receipts; paste its output into the PR body.
+  prints their receipts; paste its output into the PR body. `test:core` (`cli-core`, macOS only) covers every file the
+  core loads (`cli/src/architecture.coreFiles.txt`) and runs the specs in `cli/src/architecture.coreSpecs.txt`
+  (regenerate: `npx tsx scripts/gen-core-specs.ts` in `cli/`); each file is at 100% or at most at its uncovered counts
+  in `cli/coverage-baseline.core.json`, which only shrinks.
 - Heavy workflows (OS images, VM tests, the full CLI end to end) run only by hand, once, when the change needs them; report the
   run link. The account runs at most 20 jobs at once, 5 on macOS: never several heavy workflows together.
 - Merge by hand with `make merge-pr ARGS="N --reviewed-head SHA --reviewed-base SHA --merge"`. No `--queue`, no
@@ -222,7 +225,7 @@ the planner, refuses a receipt whose members differ from the head's merges.
 
 | Check | Where it runs now | When you must run it yourself |
 | --- | --- | --- |
-| CLI per-file coverage gates (`test:core`, `test:harnessd`, `test:resume`, `test:orchestrator`, `test:sharing`, `test:remote-viewers`, `test:portability`, `test:local-models`) | nowhere automatically | when you change files those gates cover (`src/core/`, `src/services/`, `src/harnessd/` and each gate's area) |
+| CLI per-file coverage gates (`test:core`, `test:harnessd`, `test:resume`, `test:orchestrator`, `test:sharing`, `test:remote-viewers`, `test:portability`, `test:local-models`) | nowhere automatically | when you change files those gates cover (`src/core/`, `src/services/`, `src/harnessd/` and each gate's area; for `test:core`, every file in `src/architecture.coreFiles.txt`, that list, and the specs in `src/architecture.coreSpecs.txt`) |
 | CLI serial, PTY and login-shell specs; macOS process images | CLI release builds and verifies process images only | when you change `src/cable/` serial code, shell startup or process images; run the specs on macOS |
 | The full CLI end-to-end suite (`cli/e2e`; PR CI runs a PR's own e2e files, `linux-e2e`, and the dial hosts, `dial-hosts`) | nightly and **Actions → CLI end to end → Run workflow** | for user-facing CLI flows beyond the e2e files the PR changes; start one run on the branch |
 | Codex hook trust: real Codex from npm (0.172.0 and the latest) against the Harness Codex plugin as Harness installs it, in a container with no network (`cli/e2e/codexHookTrust.e2e.ts`) | weekly on the newest CLI release (Mondays 03:41 UTC), and **Actions → Codex hook trust → Run workflow** | when you change the plugin's Codex hooks (`plugins/harness-device/hooks/codex*`) or how Harness installs or trusts them (`cli/src/devices/codexPlugin.ts`, `codexPluginTrust.ts`, `cli/src/cable/dialCodexPluginSetup.ts`), and after a Codex release: one run on the branch (`cli_ref` empty tests the branch; a tag tests that release). On a Mac with Podman: `BUNDLE_OUT_DIR=<bundle> node build-bundle.mjs` in `cli/`, then `bash cli/e2e/codexHookTrust/run.sh podman <checkout> <bundle> <out>`. Its summary names each Codex version's result |
@@ -599,7 +602,7 @@ short:
 
 | CI scope | Input boundary |
 | --- | --- |
-| `process` | `.github/`, `scripts/`, `desktop/scripts/`, the CLI's and the backend's release commands, `device-app/src-tauri/tauri.conf.json`, root Git configuration files and `Makefile` |
+| `process` | `.github/`, `scripts/`, `cli/src/architecture.coreFiles.txt`, `cli/src/architecture.coreSpecs.txt`, `desktop/scripts/`, the CLI's and the backend's release commands, `device-app/src-tauri/tauri.conf.json`, root Git configuration files and `Makefile` |
 | `desktop` | `.github/`, `scripts/`, `desktop/`, `cli/`, `tests/`, `daemons/`, `store/`, `docs/images/`, `mobile/pubspec.lock`, the backend's Hub contracts and the phone's P2P/E2EE sources Desktop's tests compare with, `device-app/src-tauri/tauri.conf.json`, root Git configuration files and `Makefile` |
 
 The root Git files are `.gitattributes`, `.gitignore` and `.gitmodules`. Directory

@@ -22,7 +22,9 @@ The core stays small and secure, in the code and at run time: read
    subprocess or calls the network must be bounded in time and memory: the October 3 crash was an
    attach that read an 803 MB transcript whole.
 5. **100% coverage, per file** (`npm run test:core`), and an end-to-end test (`../../e2e/`) for any
-   behaviour a person can see. The end-to-end suite has found every race fixed here so far: run it.
+   behaviour a person can see. `test:core` holds every file the core loads (`../architecture.coreFiles.txt`)
+   too: at 100%, or at most at its uncovered counts in `../../coverage-baseline.core.json`, which only shrinks
+   ([rules](../../AGENTS.md#rules)). The end-to-end suite has found every race fixed here so far: run it.
 6. **Evidence must be newer than the state it contradicts.** A scan, probe or read that began before
    a change must not be used to undo that change (see `terminalAgentReconciler.ts` `probedAs`,
    `routeTouched`, and `transcripts/relaunch.ts`). Most of the races found end to end were this.

@@ -137,6 +137,12 @@ sessions to the owner's other machines, the Share relay for a harness shared wit
    (`npm run test:harnessd`). PR CI does not run these gates: run them locally when you change those
    files and record the result in the PR. Write the test that fails without your change. The one
    file outside it is `src/core/main.ts`, the wiring, which the end-to-end suite runs.
+   `test:core` also covers every other file the core loads (`src/architecture.coreFiles.txt`) and runs the
+   specs in `src/architecture.coreSpecs.txt` (regenerate: `npx tsx scripts/gen-core-specs.ts`). Each such
+   file is at 100% or at most at its uncovered counts (lines, branches, functions, statements) in
+   `coverage-baseline.core.json`. The baseline only shrinks: lower a count as coverage improves, delete an
+   entry at 0 uncovered, never add a key or raise a count. `test:core` runs on macOS; PR CI and each
+   platform's `.real` specs guard Windows and Linux.
 5. **End to end for every user-facing flow** (`npm run test:e2e`, `e2e/`): the real daemon, a private
    tmux server and fake Claude Code and Codex engines (`e2e/harness/fakeEngine.mjs`). Prefer extending
    the fake engine faithfully over loosening a test.
@@ -164,7 +170,7 @@ sessions to the owner's other machines, the Share relay for a harness shared wit
 ```bash
 npm run typecheck        # tsc
 npm test                 # the unit suite
-npm run test:core        # src/core and src/services at 100%
+npm run test:core        # src/core, src/services and every file the core loads
 npm run test:harnessd    # src/harnessd at 100%
 npm run test:e2e         # the real daemon, end to end
 ```
