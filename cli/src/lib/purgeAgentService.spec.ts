@@ -1,5 +1,5 @@
 import { removeRegistryAgent } from '../testing/registryFixtures.js'
-import { existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
@@ -24,6 +24,7 @@ let eraseRecords = vi.fn<(session: RegisteredSession) => Promise<void>>()
 let eraseFirst = vi.fn<(session: RegisteredSession) => Promise<void>>()
 /** Workspaces as the purge finds them at each call: up, on this module's functions, unless a test takes them down. */
 let workspaces: PurgeDeps['worktrees']
+let restarting = false
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'harness-purge-'))
   const codexHome = join(root, 'profile'), cwd = join(root, 'project')
@@ -46,10 +47,10 @@ beforeEach(async () => {
     stopped.save(registry.byAgent(id)!)
     ;(await removeRegistryAgent(registry, id))
   })
-  deleted = vi.fn(); eraseRecords = vi.fn(async () => {}); eraseFirst = vi.fn(async () => {}); now = 1000
+  deleted = vi.fn(); eraseRecords = vi.fn(async () => {}); eraseFirst = vi.fn(async () => {}); now = 1000; restarting = false
   workspaces = () => worktrees.worktreeAnswers(worktrees)
   service = new PurgeAgentService({ live: id => registry.byAgent(id), sessions: () => [...registry.list(), ...stopped.list()],
-    worktrees: () => workspaces(), stopped, checkpoints, stop, restarting: () => false, deleted, eraseRecords, eraseFirst, now: () => now })
+    worktrees: () => workspaces(), stopped, checkpoints, stop, restarting: () => restarting, deleted, eraseRecords, eraseFirst, now: () => now })
   target = { agentId: session.agentId, sessionId: session.sessionId, createdAt: session.registeredAt }
 })
 afterEach(async () => { for (const row of registry.list()) (await removeRegistryAgent(registry, row.agentId)); rmSync(root, { recursive: true, force: true }); vi.restoreAllMocks() })
@@ -57,6 +58,8 @@ const review = () => service.request({ ...target, mode: 'inspect' })
 const remove = (reviewId: unknown) => service.request({ ...target, mode: 'delete', reviewId: String(reviewId) })
 const deleteOnce = async () => service.request({ ...target, mode: 'delete', reviewId: String((await review()).reviewId),
   choices: { sessionData: true, worktreeData: false } })
+/** What a delete answers when the engine's part could not be proven again: kept, named by the record's path (#4901). */
+const unverified = (at: string) => ({ what: 'engine-store', reason: `Codex's conversation is kept: Harness could not verify ${at}.` })
 
 it('says where a harness works is unknown while workspaces do not answer, and asks git nothing itself', async () => {
   workspaces = () => WORKSPACES_OFF
@@ -130,14 +133,15 @@ describe('selected session and worktree cleanup', () => {
       expect(existsSync(session.transcriptPath!)).toBe(true)
     }
   })
-  it('can clean a worktree while unavailable conversation data is kept', async () => {
+  // A conversation Harness cannot verify is kept, never offered for erasure; the rest of the session data still is.
+  it('can clean a worktree while unverified conversation data is kept', async () => {
     const tree = treeReview()
     vi.spyOn(worktrees, 'inspectWorktree').mockResolvedValue(tree)
     vi.spyOn(worktrees, 'removeReviewedWorktree').mockResolvedValue()
     const originalPath = session.transcriptPath!
     session.transcriptPath = join(root, 'unverified-history')
     const plan = await service.request({ ...target, mode: 'inspect', includeWorktree: true })
-    expect(plan).toMatchObject({ choices: { sessionData: { available: false }, worktreeData: { available: true } } })
+    expect(plan).toMatchObject({ choices: { sessionData: { available: true, paths: [] }, worktreeData: { available: true } } })
     expect(await service.request({ ...target, mode: 'delete', reviewId: String(plan.reviewId), choices: choices(false, true), path: tree.path })).toMatchObject({ deleted: true, historyKept: true })
     expect(existsSync(originalPath)).toBe(true)
   })
@@ -163,24 +167,21 @@ describe('selected session and worktree cleanup', () => {
       workspaces = () => worktrees.worktreeAnswers(worktrees); inspect.mockResolvedValue(tree)
     }
   })
-  it('holds remaining history after worktree deletion and retries only that remaining stage', async () => {
+  it('keeps a transcript replaced during the worktree removal untouched, and still deletes the harness', async () => {
     const tree = treeReview()
     vi.spyOn(worktrees, 'inspectWorktree').mockResolvedValue(tree)
+    const reviewed = readFileSync(session.transcriptPath!, 'utf8')
     const eraseTree = vi.spyOn(worktrees, 'removeReviewedWorktree').mockImplementation(async () => {
       renameSync(session.transcriptPath!, session.transcriptPath! + '.old')
       writeFileSync(session.transcriptPath!, 'replacement must stay')
     })
     const plan = await service.request({ ...target, mode: 'inspect', includeWorktree: true })
-    const request = { ...target, mode: 'delete' as const, reviewId: String(plan.reviewId), choices: choices(true, true), path: tree.path }
-    const result = await service.request(request)
-    expect(result).toMatchObject({ error: 'IDENTITY_UNAVAILABLE', retryable: true, worktreeDeleted: true })
-    expect(result.detail).toContain('worktree was deleted')
-    expect(existsSync(session.transcriptPath!)).toBe(true)
-    expect(await service.request(request)).toMatchObject({ error: 'IDENTITY_UNAVAILABLE', retryable: true, worktreeDeleted: true })
-    rmSync(session.transcriptPath!); renameSync(session.transcriptPath! + '.old', session.transcriptPath!)
-    expect(await service.request(request)).toMatchObject({ deleted: true, sessionDeleted: true, worktreeDeleted: true })
-    expect(stop).toHaveBeenCalledOnce()
-    expect(eraseTree).toHaveBeenCalledOnce()
+    const result = await service.request({ ...target, mode: 'delete', reviewId: String(plan.reviewId), choices: choices(true, true), path: tree.path })
+    expect(result, String(result.detail)).toMatchObject({ deleted: true, sessionDeleted: true, worktreeDeleted: true, kept: [unverified(session.transcriptPath!)] })
+    expect(readFileSync(session.transcriptPath!, 'utf8')).toBe('replacement must stay')
+    expect(readFileSync(session.transcriptPath! + '.old', 'utf8')).toBe(reviewed)
+    expect(stop).toHaveBeenCalledOnce(); expect(eraseTree).toHaveBeenCalledOnce(); expect(deleted).toHaveBeenCalledOnce()
+    expect(stopped.get(session.agentId)).toBeNull()
   })
 })
 
@@ -314,25 +315,71 @@ it('keeps history if stopping fails, another harness uses it, or the file was re
   stopped.save(other)
   expect(await review()).toMatchObject({ error: 'DELETE_REFUSED', detail: expect.stringContaining('Another harness') })
   stopped.remove(other.agentId)
+  expect(deleted).not.toHaveBeenCalled()
+  // A file replaced after the review is kept untouched, and the harness still leaves Harness (Ken, 2026-12-08, #4901).
   const changed = await review()
+  const reviewed = readFileSync(session.transcriptPath!, 'utf8')
   renameSync(session.transcriptPath!, session.transcriptPath! + '.old')
   writeFileSync(session.transcriptPath!, 'different file')
-  expect(await remove(changed.reviewId)).toMatchObject({ error: 'IDENTITY_UNAVAILABLE', retryable: true, stopped: false })
-  expect(existsSync(session.transcriptPath!)).toBe(true)
-  expect(deleted).not.toHaveBeenCalled()
+  const result = await remove(changed.reviewId)
+  expect(result, String(result.detail)).toMatchObject({ deleted: true, sessionDeleted: true, kept: [unverified(session.transcriptPath!)] })
+  expect(readFileSync(session.transcriptPath!, 'utf8')).toBe('different file')
+  expect(readFileSync(session.transcriptPath! + '.old', 'utf8')).toBe(reviewed)
+  expect(deleted).toHaveBeenCalledOnce(); expect(stopped.get(session.agentId)).toBeNull()
 })
-it('refuses symlinks, hard links, foreign conversation names and monitor deletion', async () => {
-  const original = session.transcriptPath!
-  renameSync(original, original + '.old'); symlinkSync(original + '.old', original)
-  expect(await review()).toHaveProperty('error')
-  rmSync(original); linkSync(original + '.old', original)
-  expect(await review()).toHaveProperty('error')
-  rmSync(original); renameSync(original + '.old', original)
-  session.transcriptPath = join(session.codexHome!, 'sessions', 'other.jsonl')
-  expect(await review()).toHaveProperty('error')
-  session.transcriptPath = original; session.dsh = 'autonomous/harness-monitor'
-  expect(await review()).toHaveProperty('error')
-  expect(stop).not.toHaveBeenCalled()
+describe("keeps a symlinked, hard-linked or foreign-named transcript untouched, and still refuses the monitor's harness", () => {
+  it.each(['symlinked', 'hard-linked', 'foreign-named'])('a %s transcript is kept, and the harness deleted', async kind => {
+    const original = session.transcriptPath!, other = join(session.codexHome!, 'sessions', 'other.jsonl')
+    if (kind !== 'foreign-named') renameSync(original, original + '.old')
+    if (kind === 'symlinked') symlinkSync(original + '.old', original)
+    if (kind === 'hard-linked') linkSync(original + '.old', original)
+    if (kind === 'foreign-named') session.transcriptPath = other
+    const files = [original, other, ...(kind === 'foreign-named' ? [] : [original + '.old'])]
+    const before = files.map(at => readFileSync(at, 'utf8'))
+    const result = await deleteOnce()
+    expect(result, String(result.detail)).toMatchObject({ deleted: true, sessionDeleted: true, kept: [unverified(session.transcriptPath!)] })
+    expect(files.map(at => readFileSync(at, 'utf8'))).toEqual(before)
+    expect(deleted).toHaveBeenCalledOnce(); expect(stopped.get(session.agentId)).toBeNull()
+  })
+  it("the monitor's harness is refused before it is stopped", async () => {
+    session.dsh = 'autonomous/harness-monitor'
+    expect(await review()).toMatchObject({ error: 'DELETE_REFUSED' })
+    expect(stop).not.toHaveBeenCalled(); expect(existsSync(session.transcriptPath!)).toBe(true)
+  })
+})
+// Ken's refusals (2026-12-08): nothing deleted, the transcript and the harness's record where they were.
+it.each(['still running', 'restarting', 'being resumed', 'being deleted', "the monitor's"])('refuses, with nothing deleted, a harness %s', async kind => {
+  const plan = await review()
+  expect(plan, String(plan.detail)).toHaveProperty('reviewId')
+  const original = stop.getMockImplementation()!
+  let release = () => {}, first: Promise<Record<string, unknown>> | undefined, reservation: string | null = null
+  if (kind === 'still running') stop.mockImplementationOnce(async () => {})
+  if (kind === 'restarting') restarting = true
+  if (kind === 'being resumed') reservation = stopped.beginResume(session.agentId)
+  if (kind === "the monitor's") session.dsh = 'autonomous/harness-monitor'
+  if (kind === 'being deleted') {
+    const held = new Promise<void>(resolve => { release = resolve })
+    stop.mockImplementationOnce(async (id, options) => { await held; return original(id, options) })
+    first = remove(plan.reviewId)
+    await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce())
+  }
+  const refused = await remove(plan.reviewId)
+  expect(refused).toMatchObject({ error: kind === 'being deleted' ? 'DELETE_IN_PROGRESS' : 'DELETE_REFUSED' })
+  expect(readFileSync(session.transcriptPath!, 'utf8')).toContain('selected-session')
+  expect(registry.byAgent(session.agentId) ?? stopped.get(session.agentId)).toBeTruthy()
+  expect(eraseFirst).not.toHaveBeenCalled(); expect(eraseRecords).not.toHaveBeenCalled(); expect(deleted).not.toHaveBeenCalled()
+  if (reservation) stopped.finishResume(session.agentId, reservation)
+  release()
+  if (first) expect(await first).toMatchObject({ deleted: true })
+})
+it('logs a kept conversation by its engine and its failure\'s kind, never its path', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const plan = await review()
+  writeFileSync(session.transcriptPath!, 'different file')
+  expect(await remove(plan.reviewId)).toMatchObject({ deleted: true, kept: [unverified(session.transcriptPath!)] })
+  const lines = warn.mock.calls.map(args => args.map(String).join(' '))
+  expect(lines.filter(line => line.startsWith('[purge] codex conversation kept · '))).toHaveLength(1)
+  expect(lines.filter(line => line.includes(root) || line.includes('selected-session'))).toEqual([])
 })
 // A lamp's run teardown deletes its harness while an OpenClaw --local run still reads "starting local runtime": the
 // launch is stopped, as a close stops it, and erased; refused only while it cannot be stopped yet, and said so.
@@ -436,6 +483,24 @@ describe('shared native databases', () => {
       expect(await inspectNativeHistory(session)).toEqual({ bytes: 0, kept: { what: 'engine-store',
         reason: "Hermes's conversation is kept: other Hermes data refers to it. Delete it in Hermes." } })
       expect(db.prepare('SELECT id FROM sessions').all()).toHaveLength(2)
+    } finally { db.close() }
+  })
+
+  // A dependency made after the review fails the erase's guard, which rolls back the whole transaction: the store is
+  // kept as it is, and the harness still leaves Harness (Ken, 2026-12-08, #4901).
+  it('a store changed between review and delete keeps every row', async () => {
+    const db = dbFixture()
+    try {
+      const plan = await review()
+      expect(plan, String(plan.detail)).toHaveProperty('reviewId')
+      db.exec("INSERT INTO sessions VALUES ('child', 'selected-session')")
+      const rows = () => [db.prepare('SELECT * FROM sessions').all(), db.prepare('SELECT * FROM messages').all()]
+      const before = rows()
+      const result = await remove(plan.reviewId)
+      expect(result, String(result.detail)).toMatchObject({ deleted: true, sessionDeleted: true, sharedStore: false,
+        kept: [{ what: 'engine-store', reason: "Hermes's conversation is kept: Harness could not verify it. Delete it in Hermes." }] })
+      expect(rows()).toEqual(before)
+      expect(deleted).toHaveBeenCalledOnce(); expect(stopped.get(session.agentId)).toBeNull()
     } finally { db.close() }
   })
 

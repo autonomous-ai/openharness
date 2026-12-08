@@ -90,7 +90,9 @@ it('accepts appended turns of the exact reviewed conversation', async () => {
   expect(existsSync(path)).toBe(false); expect(existsSync(cwd)).toBe(true)
 })
 
-it.each(['before Stop', 'during Stop', 'during Stop before worktree deletion'])('keeps the review on unavailable evidence %s, then permits the same reviewed retry', async moment => {
+// A passing failure (the home catalog rewritten mid-delete) keeps the transcript for good, not for a retry: the delete
+// takes the harness out of Harness all the same (Ken, 2026-12-08, #4901).
+it.each(['before Stop', 'during Stop', 'during Stop before worktree deletion'])('keeps the transcript on unavailable evidence %s and still deletes the harness', async moment => {
   const { PurgeAgentService } = await import('./purgeAgentService.js')
   const worktreeData = moment.endsWith('worktree deletion')
   const worktrees = await import('./worktreeDeletion.js')
@@ -109,15 +111,11 @@ it.each(['before Stop', 'during Stop', 'during Stop before worktree deletion'])(
   const plan = await service.request({ ...request, mode: 'inspect', includeWorktree: worktreeData })
   expect(plan.reviewId).toEqual(expect.any(String))
   if (moment === 'before Stop') writeFileSync(catalog, '{')
-  const remove = () => service.request({ ...request, mode: 'delete', reviewId: String(plan.reviewId),
+  const result = await service.request({ ...request, mode: 'delete', reviewId: String(plan.reviewId),
     choices: { sessionData: true, worktreeData }, ...(worktreeData ? { path: tree.path } : {}) })
-  expect(await remove()).toMatchObject({ error: 'IDENTITY_UNAVAILABLE', retryable: true, stopped: moment.startsWith('during Stop') })
-  expect(stop).toHaveBeenCalledTimes(moment.startsWith('during Stop') ? 1 : 0)
-  expect(removeTree).not.toHaveBeenCalled()
-  expect(removed).not.toHaveBeenCalled(); expect(deleted).not.toHaveBeenCalled()
-  expect(existsSync(path)).toBe(true)
-  writeFileSync(catalog, JSON.stringify({ claude: [], codex: [home] }))
-  expect(await remove()).toMatchObject({ deleted: true, sessionDeleted: true })
+  expect(result, String(result.detail)).toMatchObject({ deleted: true, sessionDeleted: true, worktreeDeleted: worktreeData,
+    kept: [{ what: 'engine-store', reason: `Codex's conversation is kept: Harness could not verify ${path}.` }] })
+  expect(readFileSync(path, 'utf8')).toBe(header())
   expect(stop).toHaveBeenCalledOnce(); expect(deleted).toHaveBeenCalledOnce(); expect(removed).toHaveBeenCalledOnce()
   expect(removeTree).toHaveBeenCalledTimes(worktreeData ? 1 : 0)
 })
