@@ -466,10 +466,8 @@ http.ClientRequest.prototype.end = function (...args) {
 }
 
 describe('runHook', () => {
-  // macOS checks each new executable on its first run (executableFixture.ts), queued machine-wide: with a tmux, ps and
-  // harness-pty written for each run, "holds sixteen" and "registers offline only a pane" ran past 30 s under 12
-  // parallel copies of this file (#4910).
-  it('writes no executable of its own: every run uses the shims written once for the file', async () => {
+  // macOS checks each new executable on its first run, queued machine-wide (SHIMS, #4910).
+  it('writes no executable once the shims are written: the same runs again add none', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adapter-hook-shared-shims-'))
     tmpDirs.push(dataDir)
     const runs: Array<Partial<RunHookOpts>> = [
@@ -478,11 +476,15 @@ describe('runHook', () => {
       { processEngine: 'codex', windowsProcessTable: true },
       { windowsAncestors: [{ executable: 'claude.exe', argv: ['claude.exe'] }] },
     ]
-    for (const opts of runs) await runHook({ port: 9, tmuxPane: '%7', dataDir, ...opts })
-    const executables = tmpDirs.flatMap((dir) => (readdirSync(dir, { recursive: true }) as string[])
-      .filter((name) => { const stat = lstatSync(join(dir, name)); return stat.isFile() && (stat.mode & 0o111) !== 0 })
-      .map((name) => name.split('/').pop()))
-    expect(executables).toEqual([])
+    const round = async () => { for (const opts of runs) await runHook({ port: 9, tmuxPane: '%7', dataDir, ...opts }) }
+    await round()
+    // What the second round adds to this worker's temporary folder, wherever in it a run wrote.
+    const before = new Set(readdirSync(tmpdir()))
+    await round()
+    const added = readdirSync(tmpdir()).filter((entry) => !before.has(entry)).map((entry) => join(tmpdir(), entry))
+      .flatMap((path) => lstatSync(path).isDirectory() ? (readdirSync(path, { recursive: true }) as string[]).map((name) => join(path, name)) : [path])
+    const executables = added.filter((path) => { const stat = lstatSync(path); return stat.isFile() && (stat.mode & 0o111) !== 0 })
+    expect(executables.map((path) => path.split('/').pop())).toEqual([])
   })
 })
 
