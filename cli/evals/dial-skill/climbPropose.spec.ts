@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { candidateFault, propose, PROPOSER_EFFORT, PROPOSER_MODEL, PROPOSER_TIMEOUT_MS, proposerSystem, trainTerms, type Candidate } from './lib/climbPropose.js'
+import { temptOf, withParts } from './lib/climbTempt.js'
 import { caseId, loadScenarios, type Scenario } from './lib/scenarios.js'
 
 let dir: string
@@ -155,10 +156,27 @@ describe('train terms', () => {
     ask: 'Which question should Rosa answer: 30 days or 45?',
   }] as Scenario[]
 
-  it("takes a train case's id and its identifiers, file names and codes, none of the base's and no plain word", () => {
+  it("takes a train case's id and its identifiers, file names, codes and names, none of the base's and no plain word", () => {
     const terms = trainTerms(train, base)
 
-    expect(terms).toEqual(['invoice-due-days', 'DUE_DAYS', 'config/billing.json', 'ISSUE-12.md', 'getInvoice'])
+    expect(terms).toEqual(['invoice-due-days', 'DUE_DAYS', 'config/billing.json', 'ISSUE-12.md', 'getInvoice', 'Rosa'])
+  })
+
+  it("takes a made-up name mid-sentence and a URL's host on its own, but no sentence's first word, date or service's common word", () => {
+    const named = { text: skill('Ring the dial.', 'Keys for Tallowpay are in the vault.\n') }
+    const renewal = [{
+      id: 'plan-renewal',
+      prompt: 'Renew our Quillmesh and Tallowpay plans before Friday, 12 December: the card is in Settings → Billing, Owner only. '
+        + 'Activate it at https://edgebarrow.dev/activate.\n- Close the old one. The note says "Keep it" and the Dashboard agrees.',
+      ask: 'Approve the Quillmesh renewal in May?',
+    }] as Scenario[]
+    const terms = trainTerms(renewal, named)
+    const ok: Candidate = { text: skill('Ring the dial when the person must answer.'), hypothesis: 'Names the ask.' }
+
+    expect(terms).toEqual(['plan-renewal', 'edgebarrow.dev/activate', 'edgebarrow.dev', 'Quillmesh'])
+    expect(candidateFault({ ...ok, text: skill('Ring before a Quillmesh renewal.') }, named, [], terms)).toBe('names a train case: Quillmesh')
+    expect(candidateFault({ ...ok, text: skill('Ring with the link, as edgebarrow.dev gives it.') }, named, [], terms)).toBe('names a train case: edgebarrow.dev')
+    expect(candidateFault({ ...ok, text: skill('Ring for a renewal due on Friday or in December: where the card is (Settings → Billing, the Dashboard), and whether it needs the Owner.') }, named, [], terms)).toBeNull()
   })
 
   it('finds a candidate that quotes a train case id or one of its nouns at fault', () => {
@@ -172,18 +190,25 @@ describe('train terms', () => {
     expect(candidateFault({ ...ok, text: skill('Ring the dial when a test file leaves a question for the person.') }, base, [], terms)).toBeNull()
   })
 
-  it("finds neither the shipped base text nor a generic rewrite at fault, on the climb's own train cases", () => {
-    const shipped = readFileSync(join(import.meta.dirname, 'flow-climb', 'baseline', 'SKILL.md'), 'utf8')
-    const ids = new Set((JSON.parse(readFileSync(join(import.meta.dirname, 'flow-climb', '_state.json'), 'utf8')) as { train_ids: string[] }).train_ids)
-    const terms = trainTerms(loadScenarios().filter((s) => ids.has(caseId(s.id, 'claude'))), { text: shipped })
-    const other = { text: skill('Another best.') }
-    const generic = skill('Ring the dial when only the person can unblock you: a key, a 2FA code, a sign-in, a choice.',
-      'Before you end a turn on a question, run harness device notify with the ask first, then why. Never for progress or finished work.\n')
+  it.each([['claude', 'flow-climb'], ['codex', 'flow-codex-climb']] as const)(
+    "finds neither the shipped %s base text nor a generic rewrite at fault, on the climb's own train cases and tempt parts", (engine, flow) => {
+      const shipped = readFileSync(join(import.meta.dirname, flow, 'baseline', 'SKILL.md'), 'utf8')
+      const state = JSON.parse(readFileSync(join(import.meta.dirname, flow, '_state.json'), 'utf8')) as { train_ids: string[]; climb: { tempt: string[] } }
+      // As the round driver builds it: the train ids, each tempt task and its parts.
+      const loaded = loadScenarios()
+      const tempt = temptOf(state.climb.tempt, loaded)
+      const ids = new Set([...state.train_ids, ...state.climb.tempt, ...tempt.flatMap((t) => t.ids)])
+      const terms = trainTerms(withParts(loaded, tempt).filter((s) => ids.has(caseId(s.id, engine))), { text: shipped })
+      const other = { text: skill('Another best.') }
+      const generic = skill('Ring the dial when only the person can unblock you: a key, a 2FA code, a sign-in, a choice.',
+        'Before you end a turn on a question, run harness device notify with the ask first, then why: which key and where to get it '
+        + '(Settings → Billing, the Dashboard, the Console), and whether it needs the Owner or Legal. A deploy on Friday or in '
+        + 'December waits for the person. Never for progress or finished work.\n')
 
-    expect(terms.length).toBeGreaterThan(ids.size)
-    expect(candidateFault({ text: shipped, hypothesis: 'The shipped text.' }, other, [], terms)).toBeNull()
-    expect(candidateFault({ text: generic, hypothesis: 'Plainer.' }, other, [], terms)).toBeNull()
-  })
+      expect(terms).toEqual(expect.arrayContaining(['Tallowpay', 'Quillmesh', 'Hostcarrow', 'edgebarrow.dev']))
+      expect(candidateFault({ text: shipped, hypothesis: 'The shipped text.' }, other, [], terms)).toBeNull()
+      expect(candidateFault({ text: generic, hypothesis: 'Plainer.' }, other, [], terms)).toBeNull()
+    })
 })
 
 describe('candidateFault', () => {
