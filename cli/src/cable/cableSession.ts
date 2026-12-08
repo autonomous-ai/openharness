@@ -3788,8 +3788,9 @@ export class CableSession {
       : [...swarms.slice(0, SWARMS_MAX - 1), selectedRow]
     // Fewer tabs only once nothing smaller per tab fits. Names go first: ids are what the device lists,
     // names only cover the ones it cannot find elsewhere. The tiles go before the other tabs' ids (decision 11,
-    // #4860): without its tab's ids the Pro opens a back tab's agent on Recent, while a selected tab with ids and
-    // no tiles only draws its grid from the count, as for a window that predates tiles.
+    // #4860): without its tab's ids the Pro cannot place a back tab's agent (it opens in the front tab, on older
+    // firmware Recent), while a selected tab with ids and no tiles only draws its grid from the count, as for a window
+    // that predates tiles.
     const labels = ['', 'member names', 'tiles', 'ids of the other tabs', 'member ids']
     for (let n = capped.length; n >= 1; n--) {
       const others = capped.filter((s) => s !== selectedRow).slice(0, selectedRow ? n - 1 : n)
