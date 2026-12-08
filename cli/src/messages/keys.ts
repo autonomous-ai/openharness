@@ -24,7 +24,7 @@ export const KEYS_LIMITS = { perCommand: 16, digits: 1, perMinute: 60, windowMs:
 export const KEYS_TIMES = { press: 10_000, door: 5_000, ask: 20_000, send: 35_000, wait: 40_000 } as const
 
 export type KeysCode = 'USAGE' | 'BAD_KEY' | 'ONE_DIGIT' | 'TOO_MANY_KEYS' | 'RATE_LIMITED' | 'NOT_LEADER'
-  | 'NOT_IN_TAB' | 'NOT_YOURS' | 'FOREIGN_TAB' | 'TOO_OLD' | 'CHANGED' | 'OFFLINE' | 'UNCONFIRMED'
+  | 'NOT_IN_TAB' | 'NOT_YOURS' | 'FOREIGN_TAB' | 'THEIR_TAB' | 'TOO_OLD' | 'CHANGED' | 'OFFLINE' | 'UNCONFIRMED'
   | 'NOT_RUNNING' | 'KEY_NOT_TAKEN' | 'PANE_BUSY' | 'TEAMMATE_OFF' | 'DIRECTORY_UNAVAILABLE'
 
 /** Key names read in any case (`enter`, `ESC`, `c-C`), named as listed (PM, 2026-12-08). */
@@ -65,7 +65,10 @@ export function keysRefusal(code: KeysCode, said: { name?: string; key?: string;
     case 'NOT_LEADER': return 'not the tab\'s leader'
     case 'NOT_IN_TAB': return `${name} is not in this tab`
     case 'NOT_YOURS': return `${name} is on a computer shared with you, not yours`
-    case 'FOREIGN_TAB': return `${name} is in another account's tab, not yours`
+    // Another account's harness, in a tab of the person's own that account shares.
+    case 'FOREIGN_TAB': return `${name} is on another account's computer, not yours`
+    // The person's own harness, listed with the leader only in a tab another account owns.
+    case 'THEIR_TAB': return `${name} is in another account's tab, not yours`
     case 'TOO_OLD': return `${name}'s Harness is too old for keys`
     case 'CHANGED': return `${name} changed, ask again`
     case 'OFFLINE': return `${name}'s computer is offline`

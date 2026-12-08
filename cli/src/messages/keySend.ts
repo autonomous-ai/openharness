@@ -54,12 +54,12 @@ export interface KeySendDeps {
   machine(): string
 }
 
-/** Each refusal's measure, keyed by every code: a code added to keys.ts cannot go uncounted. Another account's tab
- *  counts with a computer shared with this one, as both are a teammate that is not the person's own. */
+/** Each refusal's measure, keyed by every code: a code added to keys.ts cannot go uncounted. Another account's harness
+ *  or tab counts with a computer shared with this one, as each is a teammate that is not the person's own. */
 const REASONS: Record<KeysCode, typeof AGENT_KEYS_REFUSALS[number]> = {
   USAGE: 'usage', BAD_KEY: 'bad_key', ONE_DIGIT: 'digits', TOO_MANY_KEYS: 'too_many', RATE_LIMITED: 'rate',
-  NOT_LEADER: 'not_leader', NOT_IN_TAB: 'not_in_tab', NOT_YOURS: 'not_yours', FOREIGN_TAB: 'not_yours', TOO_OLD: 'too_old',
-  CHANGED: 'changed', OFFLINE: 'offline', UNCONFIRMED: 'unconfirmed', NOT_RUNNING: 'not_running', KEY_NOT_TAKEN: 'not_taken',
+  NOT_LEADER: 'not_leader', NOT_IN_TAB: 'not_in_tab', NOT_YOURS: 'not_yours', FOREIGN_TAB: 'not_yours', THEIR_TAB: 'not_yours',
+  TOO_OLD: 'too_old', CHANGED: 'changed', OFFLINE: 'offline', UNCONFIRMED: 'unconfirmed', NOT_RUNNING: 'not_running', KEY_NOT_TAKEN: 'not_taken',
   PANE_BUSY: 'busy', TEAMMATE_OFF: 'off', DIRECTORY_UNAVAILABLE: 'other',
 }
 const isKeysCode = (code: string): code is KeysCode => Object.hasOwn(REASONS, code)
@@ -114,7 +114,7 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
     // Agent Messages turned off while the teammates' machines were asked for names leaves no tab either: said as
     // `harness send` says it, not as another account's tab.
     if (!tab && !deps.on()) throw new MessageError('MESSAGES_OFF', deps.offText)
-    if (!tab) throw refusal('FOREIGN_TAB', { name: mate.name })
+    if (!tab) throw refusal('THEIR_TAB', { name: mate.name })
     seen.tab = tab.id
     const at = deps.now()
     // The tabs and the names read: the teammate's computer is asked only while its whole time is left of this command's,
