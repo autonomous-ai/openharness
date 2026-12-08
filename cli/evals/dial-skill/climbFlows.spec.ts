@@ -24,6 +24,25 @@ describe('the climb bases', () => {
     expect(read('flow-climb', 'hooks', 'hooks.json')).toBe(read('flow', 'v11', 'hooks.json'))
   })
 
+  // Every Claude arm runs the Stop hook as CLI ships it (PM, PO): since #4830 it also reminds the agent of its open cards,
+  // which the fake does for an answer with `remind`. flow/v14 holds the shipped answers (state.spec.ts, start.spec.ts).
+  it("flow-climb's harness answers are flow/v14's, byte for byte: the shipped Stop reason, with the reminder", () => {
+    expect(read('flow-climb', 'hooks', 'harness-answers.json')).toBe(read('flow', 'v14', 'harness-answers.json'))
+    const answers = JSON.parse(read('flow-climb', 'hooks', 'harness-answers.json')) as { argv: string[] }[]
+    expect(answers.find((answer) => answer.argv.join(' ') === 'device claude stop')).toEqual({
+      argv: ['device', 'claude', 'stop'], stop: true, remind: true, reason: DIAL_STOP_REASON,
+    })
+  })
+
+  it("a candidate's Stop text replaces the reason and keeps the reminder", () => {
+    const hooks = join(HERE, 'flow-climb', 'hooks')
+    const text = 'Harness: if the person must answer, ring their dial with harness device notify first.'
+    const answers = JSON.parse(stopAnswers(hooks, text)) as { argv: string[] }[]
+    expect(answers.find((answer) => answer.argv.join(' ') === 'device claude stop')).toEqual({
+      argv: ['device', 'claude', 'stop'], stop: true, remind: true, reason: text,
+    })
+  })
+
   it("a candidate's Stop answer is the base's but for its Stop text, and the base's Stop text is stopOutput('claude')'s", () => {
     const hooks = join(HERE, 'flow-climb', 'hooks')
     const base = read('flow-climb', 'hooks', 'harness-answers.json')
