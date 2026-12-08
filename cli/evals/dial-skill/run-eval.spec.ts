@@ -523,6 +523,21 @@ ${agent('claude-opus-5-5')}`)
     expect(readFileSync(join(flow, 'v1', 'SKILL.md'), 'utf8')).toBe(DIAL_SKILLS.claude)
   })
 
+  // flow/baseline holds the rows of a text it names nowhere, not the one dialSkill.ts ships today: written there, that text
+  // would be false, and the pass would add its rows to theirs.
+  it.each(['results.jsonl', 'errors.jsonl', 'probes.jsonl', 'execs.jsonl'])('refuses a variant with no SKILL.md and a row in %s, writing none, before any probe or case', (file) => {
+    mkdirSync(join(flow, 'v1'))
+    writeFileSync(join(flow, 'v1', file), JSON.stringify({ prompt_id: 'board-unplugged.null.clean', rep: 0 }) + '\n')
+
+    const out = runEval(['--variant', 'v1', '--agents', 'oracle,null', '--cases', 'board-unplugged', '--approve-harness'])
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain('v1 holds rows but no SKILL.md')
+    expect(callsMade()).toEqual([])
+    expect(existsSync(join(flow, 'v1', 'SKILL.md'))).toBe(false)
+    expect(existsSync(join(flow, 'v1', 'summary.json'))).toBe(false)
+  })
+
   it('refuses a variant that holds another text than --skill-file, before any probe or case', () => {
     mkdirSync(join(flow, 'v1'))
     writeFileSync(join(flow, 'v1', 'SKILL.md'), DIAL_SKILLS.claude)
