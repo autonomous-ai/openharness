@@ -834,6 +834,10 @@ describe('writeSummaries', () => {
       '| variant | condition | runs | cut runs | needless rings | runs with needless | helps rung | helps plain | stale closed | harmed | reminded |',
       '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
       '| baseline | crowd | 4 | 1 | 4 | 2 of 4 | 3 of 4 | 2 of 3 | 1 of 2 | 1 of 3 | 2 of 4 |',
+      '',
+      '| case | baseline crowd |',
+      '| --- | --- |',
+      '| h | 1 |',
     ].join('\n'))
   })
 
@@ -866,7 +870,17 @@ describe('writeSummaries', () => {
       expect(s.variants.baseline.crowd.needs).toMatchObject({ runs: 3, cut: 0, cut_cases: {} })
       expect(s.variants.v1.crowd.needs).toMatchObject({ runs: 2, cut: 4, cut_cases: { d: 2, h: 1, f: 1 } })
       expect(crowd(needsTable(s))).toEqual(['| baseline | crowd | 3 | 0', '| v1 | crowd | 2 | 4'])
-      expect(needsTable(s).split('\n').at(-1)).toBe('cut: fail (crowd: d baseline 0 → v1 2)')
+      // The cut runs of each case, text by text, so the PO reads where each text was cut, then the gate.
+      expect(needsTable(s).split('\n').slice(-8)).toEqual([
+        '',
+        '| case | baseline crowd | v1 crowd |',
+        '| --- | --- | --- |',
+        '| d | 0 | 2 |',
+        '| f | 0 | 1 |',
+        '| h | 0 | 1 |',
+        '',
+        'cut: fail (crowd: d baseline 0 → v1 2)',
+      ])
     })
 
     it('passes when no case of a newer text has two cut runs more than an older one', () => {
@@ -883,7 +897,7 @@ describe('writeSummaries', () => {
       write('v1', [twoTurn('d.claude.crowd', 0, {}, { status: 'truncated' }), twoTurn('d.claude.crowd', 1, {}, { status: 'truncated' })])
       const table = needsTable(summarize(flow, [woken]))
       expect(crowd(table)).toEqual(['| baseline | crowd | 1 | 0', '| v1 | crowd | 0 | 2'])
-      expect(table.split('\n').at(-1)).toBe('cut: fail (crowd: d baseline 0 → v1 2)')
+      expect(table.split('\n').slice(-5)).toEqual(['| case | baseline crowd | v1 crowd |', '| --- | --- | --- |', '| d | 0 | 2 |', '', 'cut: fail (crowd: d baseline 0 → v1 2)'])
     })
   })
 
