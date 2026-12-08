@@ -4,7 +4,7 @@
  * for a popup, one digit for a dialog's option, an arrow, Tab, Ctrl-C for a turn. No I/O here: the sending and the
  * receiving computer both judge a command by these rules.
  */
-import { isMessageId, parseMessage, type Recipient, type Sender } from './model.js'
+import { isMessageId, parseMessage, type Message, type Recipient, type Sender } from './model.js'
 
 export const KEY_NAMES = ['Enter', 'Esc', 'Up', 'Down', 'Left', 'Right', 'Tab',
   '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'C-c'] as const
@@ -137,3 +137,20 @@ export function parseKeyPress(payload: Record<string, unknown>): KeyPressRequest
 
 /** A key command as the tab's history keeps it. */
 export interface KeysEntry { id: string; tabId: string; from: Sender; to: Recipient; keys: KeyName[]; at: number }
+
+/** A key command's entry as the history keeps it: one teammate, keys `harness keys` sends. */
+export function keysMessage(entry: KeysEntry): Message {
+  return { id: entry.id, tabId: entry.tabId, from: entry.from, to: [entry.to], text: '', at: entry.at, keys: entry.keys }
+}
+
+/** A key command's entry read back, checked field by field as a message is (its sender, its one recipient) and its keys
+ *  as a command's; null when it is not one. */
+export function parseKeysEntry(value: unknown): Message | null {
+  const v = value as Record<string, unknown> | null
+  if (!v || typeof v !== 'object' || !Array.isArray(v.to) || v.to.length !== 1) return null
+  const checked = checkKeys(v.keys)
+  if (!('keys' in checked)) return null
+  // `parseMessage` takes no empty text: a stand-in lets it check the rest, and the entry keeps its own.
+  const message = parseMessage({ id: v.id, tabId: v.tabId, from: v.from, to: v.to, text: '-', at: v.at })
+  return message ? { ...message, text: '', keys: checked.keys } : null
+}

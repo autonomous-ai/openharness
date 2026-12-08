@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { keysMessage, LIMITS, type Message } from './model.js'
+import { keysMessage } from './keys.js'
+import { LIMITS, type Message } from './model.js'
 import { MessageStore } from './store.js'
 
 // Pass-through, noting each open, write and rename by path, until a test fills the disk: a write then stops part way,

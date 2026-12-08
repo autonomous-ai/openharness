@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { terminalLogicalKey } from '../lib/terminalBackendCoordinator.js'
 import {
-  checkKeys, KEY_NAMES, KeyRate, keysLabel, keysLogLine, keysRefusal, parseKeyPress, terminalKey, type KeysCode,
+  checkKeys, KEY_NAMES, KeyRate, keysLabel, keysLogLine, keysMessage, keysRefusal, parseKeyPress, parseKeysEntry, terminalKey,
+  type KeysCode,
 } from './keys.js'
+import { parseMessage } from './model.js'
 
 /* The keys `harness keys` sends, its limits and its words (docs/plans/2026-12-08-leader-sends-keys-design.md). */
 
@@ -119,5 +121,30 @@ describe('parseKeyPress', () => {
     expect(parseKeyPress({ ...good, keys: ['Space'] })).toBeNull()
     expect(parseKeyPress({ ...good, engine: 'e'.repeat(41) })).toBeNull()
     expect(parseKeyPress({ ...good, to: [good.to] })).toBeNull()
+  })
+})
+
+describe('a key command\'s entry in the tab\'s history (docs/plans/2026-12-08-leader-sends-keys-design.md)', () => {
+  const lead = { machineId: 'm1', agentId: 'lead', name: 'lead', engine: 'claude', machine: 'studio' }
+  const api = { machineId: 'm1', agentId: 'api', name: 'api' }
+  const entry = { id: 'm0000001', tabId: 'app', from: lead, to: [api], keys: ['2', 'Enter'], at: 5, text: '' }
+
+  it('reads a key command\'s entry', () => {
+    expect(parseKeysEntry(entry)).toEqual({ id: 'm0000001', tabId: 'app', from: lead, to: [api], text: '', at: 5, keys: ['2', 'Enter'] })
+    // One teammate a command, and only keys harness keys sends, as many as it sends.
+    expect(parseKeysEntry({ ...entry, to: [api, { ...api, agentId: 'web', name: 'web' }] })).toBeNull()
+    expect(parseKeysEntry({ ...entry, keys: undefined })).toBeNull()
+    expect(parseKeysEntry({ ...entry, keys: Array(17).fill('Down') })).toBeNull()
+    expect(parseKeysEntry({ ...entry, keys: ['Space'] })).toBeNull()
+    expect(parseKeysEntry({ ...entry, from: { ...lead, engine: undefined } })).toBeNull()
+    expect(parseKeysEntry(null)).toBeNull()
+    // Never a message to deliver.
+    expect(parseMessage(entry)).toBeNull()
+  })
+
+  it('is written as it is read back', () => {
+    const written = keysMessage({ id: 'm0000001', tabId: 'app', from: lead, to: api, keys: ['2', 'Enter'], at: 5 })
+    expect(written).toEqual({ id: 'm0000001', tabId: 'app', from: lead, to: [api], text: '', at: 5, keys: ['2', 'Enter'] })
+    expect(parseKeysEntry(JSON.parse(JSON.stringify(written)))).toEqual(written)
   })
 })

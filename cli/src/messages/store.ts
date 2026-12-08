@@ -11,7 +11,8 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync } from 'node
 import { join } from 'node:path'
 import { atomicWriteFile } from '../lib/secureState.js'
 import { inboxPaneKey } from './inbox.js'
-import { LIMITS, parseKeysEntry, parseMessage, type DeliveryState, type DeliveryStatus, type Message } from './model.js'
+import { parseKeysEntry } from './keys.js'
+import { LIMITS, parseMessage, type DeliveryState, type DeliveryStatus, type Message } from './model.js'
 
 /** A delivery this machine makes to one of its own agents. */
 export interface LocalDelivery {
