@@ -16,6 +16,8 @@ import type { ForkResult, SendResult } from '../core/api.js'
 import type { FleetRouting, ForkOutcome, SelectResult } from './fleet.js'
 import { extendShortRecap } from '../lib/deviceRecap.js'
 import { errorKind, sid } from '../lib/log.js'
+import { maskStoredTurn } from '../lib/recapMask.js'
+import { maskSecrets } from '../lib/secretMask.js'
 import { transcriptActivityAt } from '../lib/transcriptActivity.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { RouterContinuity } from '../lib/voiceRouter.js'
@@ -195,7 +197,8 @@ export class FleetRouter implements FleetRouting {
     const machine = this.local.machineName()
     return sessions.map((s) => ({
       id: s.agentId,
-      name: this.local.displayName(s),
+      // Masked here, the one place every dial and the Pro's library read a name of this computer's agents from.
+      name: maskSecrets(this.local.displayName(s)).text,
       engine: s.engine ?? '',
       machineId,
       machine,
@@ -464,7 +467,10 @@ export class FleetRouter implements FleetRouting {
       void fleet.listAgents(m.id)
         .then((agents) => {
           if (this.remoteAgents.get(m.id) !== asking) return
-          this.remoteAgents.set(m.id, { agents, at: Date.now(), asked: Date.now() })
+          // Another computer's names arrive raw (it may run an older Harness): masked as they are taken, so the ring,
+          // `describe` and every later read of this list see the masked name.
+          const masked = agents.map((a) => ({ ...a, name: maskSecrets(a.name).text }))
+          this.remoteAgents.set(m.id, { agents: masked, at: Date.now(), asked: Date.now() })
           // One line per TRANSITION, not per round: this runs every few seconds forever, and a healthy
           // machine that logs each time buries everything else in the file.
           if (asking.agents.length !== agents.length) {
@@ -591,8 +597,11 @@ export class FleetRouter implements FleetRouting {
     const raw = this.isLocalAgent(agentId)
       ? await this.local.recent(agentId, 3)
       : await this.fleet!.recentSummaries(this.machineOf(agentId), agentId)
+    // Stored as the agent wrote them, this computer's or another's: masked here, the one read behind a dial's restore,
+    // long text, drawer and voice route, so none of them masks again.
     return raw
-      .map((r) => ({ recap: extendShortRecap(r?.recap ?? '', r?.text ?? ''), text: r?.text ?? '', ask: r?.ask ?? '', ...(r?.fullText ? { fullText: r.fullText } : {}) }))
+      .map((stored) => maskStoredTurn<RecentTurn>(stored ?? {}))
+      .map((r) => ({ recap: extendShortRecap(r.recap ?? '', r.text ?? ''), text: r.text ?? '', ask: r.ask ?? '', ...(r.fullText ? { fullText: r.fullText } : {}) }))
       .filter((s) => s.recap || s.text || s.ask)
   }
 

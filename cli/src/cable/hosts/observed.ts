@@ -11,6 +11,8 @@ import type { OpenSessions, SessionOwner, SessionRows } from '../../lib/sessionS
 import { type fileStamp, within } from '../../lib/sessionSearch/externals/support.js'
 import type { ExternalEngine, RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { errorKind } from '../../lib/log.js'
+import { maskSecrets } from '../../lib/secretMask.js'
+import { cutMasked, maskCut } from '../../lib/secretMaskCut.js'
 import { roundDrawable } from '../roundGlyphs.js'
 import type { HostAdapter, Outer, Pane, Place } from './adapter.js'
 import { homeOf } from './claudeRenderer.js'
@@ -20,6 +22,7 @@ import type { Served, ServedAsk, ServedClient } from './codexServed.js'
 import { agentPlaceName, APP_BUNDLES, detectApp, detectHost, EXTENSION_TAB, inOrca, otherProduct, ownHints, UNKNOWN_APP } from './hostDetect.js'
 import type { Delivery } from './inbox.js'
 import { answerEngine, type AnswerEngine } from './lastAnswer.js'
+import { MAX_TITLE } from './observedTitle.js'
 import { bundleOf, type OpenTarget } from './open.js'
 import { MAX_TEXT } from './orca.js'
 import { FRESH_WITHIN_MS, type Nested, type NestedLookup, type NestedPlace, type OuterLookup } from './outer.js'
@@ -37,6 +40,9 @@ const END_DELAY_MS = 10_000
 const NO_GENERATION_TTL_MS = 12 * 60 * 60 * 1000
 /** The dial's card is small; keep what it can show. */
 const ANSWER_CHARS = 300
+/** How much of an answer is masked for its card: a transcript's answer runs to 256 KB and opencode's to 1 MB, 5-30 ms of
+ *  masking on the devices' event loop for 300 characters shown. */
+const MASKED_CHARS = 4096
 /** The core's Stop grace (STOP_HOOK_GRACE_MS, core/turns/turnHooks.ts, which this process must not load): Claude's
  *  transcript can lag its Stop hook, and an answer read at once is the last turn's or none. A turn is told done only
  *  once it passed with no word of the turn going on: a Stop another Stop hook keeps going is followed at once by a
@@ -119,11 +125,14 @@ export function observedAgentId(engine: string, sessionId: string): string {
   return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20, 32)}`
 }
 
-/** An answer as the dial's card keeps it. By code point: a cut through an emoji's surrogate pair leaves a broken
- *  character on the card. Orca's chats' too (orcaChatSource.ts). */
-export function cutAnswer(text: string): string {
-  const chars = Array.from(text)
-  return chars.length > ANSWER_CHARS ? `${chars.slice(0, ANSWER_CHARS - 1).join('')}…` : text
+/** An outside agent's answer as the dial's card keeps it, opencode's and Orca's chats' too: masked before the cut, as a
+ *  key cut first would leave a part no shape matches any more, then cut by code point, never through a mask. A text [cut]
+ *  at its end by its maker (Orca's preview), or here past its first 4 KB, drops the run at that cut and ends in `…`; a
+ *  private key in what is masked runs to its end. */
+export function cutAnswer(text: string, cut = false): string {
+  if (!cut && text.length <= MASKED_CHARS) return cutMasked(maskSecrets(text).text, ANSWER_CHARS, '…')
+  const kept = maskCut(text.slice(0, MASKED_CHARS), { tail: true }).text
+  return cutMasked(kept.endsWith('…') ? kept : `${kept}…`, ANSWER_CHARS, '…')
 }
 
 /** The name of an agent with no title: its folder's, else its engine (a folder such as `/` has no name). */
@@ -1682,7 +1691,9 @@ export class ObservedSource implements HostSource {
   /** A pane name the person set wins; else the name they gave the session; else its pane's name, else its folder's. */
   private nameOf(e: Entry): string {
     const pane = this.paneName(e)
-    return pane?.renamed ? pane.title : e.title ?? pane?.title ?? folderName(e.agent.cwd, e.agent.engine)
+    // A pane's name is its app's whole text, uncut: masked whole.
+    if (pane?.renamed) return maskSecrets(pane.title).text
+    return e.title ?? (pane ? maskSecrets(pane.title).text : folderName(e.agent.cwd, e.agent.engine))
   }
 
   /** The name of its pane in the first adapter that names one, the pane a rest and a tap show there (placeIn). */
@@ -1793,7 +1804,9 @@ export class ObservedSource implements HostSource {
     }
     this.locate(entry)
     if (e.event === 'session-start' || e.event === 'turn-start') {
-      if (e.title !== undefined) entry.title = e.title
+      // The hook cut it to MAX_TITLE and masks nothing (it ships alone), so a title that long may end in part of a key.
+      // One that is all such a part leaves the name to the pane or the folder.
+      if (e.title !== undefined) entry.title = maskCut(e.title, { tail: e.title.length >= MAX_TITLE }).text || undefined
       else if (e.engine === 'claude') entry.title = undefined
     }
     a.name = this.nameOf(entry)

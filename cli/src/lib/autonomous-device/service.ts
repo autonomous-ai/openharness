@@ -7,6 +7,8 @@ import { DEVICE_STORE_CAPABILITIES, DeviceStoreError } from './storeContract.js'
 import { DEVICE_ADDON_CAPABILITIES, DeviceAddonError, DeviceAddons } from './addons.js'
 import { createHash, randomUUID } from 'node:crypto'
 import type { LiveEvent } from '../normalize.js'
+import { maskSecrets } from '../secretMask.js'
+import { maskFullText } from '../recapMask.js'
 import { AgentStreams, STREAM_KINDS, STREAM_TTL_DEFAULT_SEC, STREAM_TTL_MAX_SEC, StreamRequestError, type StreamKind } from './stream.js'
 
 export type AutonomousDeviceFrame = Record<string, unknown> & { type: string }
@@ -83,6 +85,25 @@ function canonical(value: unknown): string {
 class RequestError extends Error { constructor(readonly code: string, message: string) { super(message) } }
 function fail(code: string, message: string): never { throw new RequestError(code, message) }
 function object(value: unknown): value is Record<string, unknown> { return !!value && typeof value === 'object' && !Array.isArray(value) }
+/**
+ * A permission prompt as the device is shown it, masked whole. The pane breaks a long command at its edge, so a key may
+ * run over two lines, each part too short for a shape: two lines that meet with no space between (a non-space ends the
+ * one, the other goes on after its indent) are read as one run when that hides more than the break it takes out. Every
+ * other line stays as the pane painted it.
+ */
+function maskDialog(dialog: string): string {
+  const [first, ...rest] = dialog.split('\n')
+  const lines = [first]
+  for (const line of rest) {
+    const before = lines[lines.length - 1]
+    const apart = `${before}\n${line}`
+    const joined = before + line.trimStart()
+    if (/\S$/.test(before) && /^\s*\S/.test(line)
+      && maskSecrets(joined).text.length < maskSecrets(apart).text.length - (apart.length - joined.length)) lines[lines.length - 1] = joined
+    else lines.push(line)
+  }
+  return maskSecrets(lines.join('\n')).text
+}
 
 /** Pure local-agent facade. Transport authenticates identity; this layer never guesses a target. */
 export class AutonomousDeviceService {
@@ -178,15 +199,18 @@ export class AutonomousDeviceService {
       this.evidenceUnknown(agentId, evidence.inputs); return
     }
     this.prune()
+    // Refused on its own size first, so a text too long to send is never masked.
     if (entries.length > 64 || this.results.size >= 512 || Buffer.byteLength(evidence.fullText) > 128 * 1024) {
       this.evidenceUnknown(agentId, evidence.inputs); return
     }
+    // Masked whole before the 200-character cut, which could otherwise leave part of a key no shape matches.
+    const fullText = maskSecrets(evidence.fullText).text
     const payload = DeviceResultPayloadSchema.parse({ serverInstanceId: this.serverInstanceId, resultId: randomUUID(),
       correlation: { scope: entries.length === 1 ? 'input' : 'group',
         inputs: entries.map(e => ({ deliveryId: e!.receipt.deliveryId, idempotencyKey: e!.receipt.idempotencyKey })),
         ...(evidence.engineTurnId ? { engineTurnId: evidence.engineTurnId } : {}) },
-      outcome: evidence.outcome, fullText: evidence.fullText, kind: 'summary',
-      text: evidence.fullText.replace(/\s+/g, ' ').trim().slice(0, AGENT_RECAP_MAX_CHARS),
+      outcome: evidence.outcome, fullText, kind: 'summary',
+      text: fullText.replace(/\s+/g, ' ').trim().slice(0, AGENT_RECAP_MAX_CHARS),
       ...(entries.length === 1 ? { idempotencyKey: first.receipt.idempotencyKey, turnId: first.receipt.turnId } : {}) })
     if (Buffer.byteLength(JSON.stringify(payload)) > 32 * 1024) { this.evidenceUnknown(agentId, evidence.inputs); return }
     this.results.set(evidenceId, { deviceId: first.deviceId, evidenceId, agentId, at: this.now(), payload })
@@ -392,7 +416,11 @@ export class AutonomousDeviceService {
     }
   }
   private key(deviceId: string, key: string): string { return `${deviceId}:${key}` }
-  /** The newest `recap` turn's headline for an agent, or undefined when no turn has been summarised. */
+  /**
+   * The newest `recap` turn's headline for an agent, or undefined when no turn has been summarised. `recent` reads the
+   * stored turns already masked (services/wifi.ts), so it is not masked again: the cut here can split a `[secret]`,
+   * never a key.
+   */
   private async latestRecap(agentId: string): Promise<string | undefined> {
     const first = (await this.options.recent(agentId, 1))[0]
     const recap = object(first) && typeof first.recap === 'string' ? first.recap.replace(/\s+/g, ' ').trim() : ''
@@ -543,8 +571,9 @@ export class AutonomousDeviceService {
     const agentId = typeof frame.agentId === 'string' ? frame.agentId : undefined
     const p = object(frame.payload) ? frame.payload : {}
     if (frame.type === 'commander_question' && agentId && typeof p.requestId === 'string') {
+      // The prompt is masked here, where it leaves for the device: the screen reading keeps it raw, as its approval rests on it.
       const permission = object(p.permission) && typeof p.permission.dialog === 'string' && p.permission.resolution === 'desktop'
-        ? { dialog: p.permission.dialog, resolution: 'desktop' as const } : undefined
+        ? { dialog: maskDialog(p.permission.dialog), resolution: 'desktop' as const } : undefined
       const metadata = permission ? { permission } : {}
       this.questions.set(agentId, { requestId: p.requestId, questions: p.questions, ...metadata })
       const candidates = [...this.entries.values()].filter(e => e.receipt.agentId === agentId && e.consumed
@@ -564,7 +593,11 @@ export class AutonomousDeviceService {
       if (p.kind === 'summary' && ([...this.entries.values()].some(e => e.evidenceManaged && e.receipt.agentId === agentId)
         || [...this.results.values()].some(r => r.agentId === agentId))) return
       const full = p.kind === 'summary' ? this.options.fullText?.(agentId) : undefined
-      this.event(p.kind === 'summary' ? 'turn.summary' : p.kind === 'tool' ? 'turn.tool' : 'agent.error', agentId, full ? { ...p, fullText: full } : p)
+      // The full text is the stored copy, cut at its cap where it was made: maskFullText drops a key split by that cut.
+      // A tool card comes masked from the recaps.
+      const card = full ? { ...p, fullText: maskFullText(full) }
+        : p.kind === 'error' && typeof p.text === 'string' ? { ...p, text: maskSecrets(p.text).text } : p
+      this.event(p.kind === 'summary' ? 'turn.summary' : p.kind === 'tool' ? 'turn.tool' : 'agent.error', agentId, card)
     }
   }
   get capabilities(): string[] { return [...AUTONOMOUS_DEVICE_CAPABILITIES, 'input.status.v1', ...(this.options.store ? DEVICE_STORE_CAPABILITIES : []), ...DEVICE_ADDON_CAPABILITIES] }

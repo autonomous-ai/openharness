@@ -3,12 +3,53 @@ import type { EngineScreen, PaneTakeover, PaneView } from '../facets/screen.js'
 import { inspectPane, paneModal as readModal, stripAnsi } from '../kit/pane.js'
 import { locateQuestionPane } from '../kit/questionPane.js'
 import { assembleScreen } from '../kit/screen.js'
+import { earlierDialogEnd } from '../../lib/dialogEnd.js'
+import { maskPaneView } from '../../lib/paneQuestionMask.js'
+import { SgrCarry } from '../../lib/sgrCarry.js'
 import { CLAUDE_RULE, composerState } from './composer.js'
 
 export function questionPane(capture: string): PaneView {
   const found = locateQuestionPane(capture)
   if (!found || composerState(capture.split('\n').slice(found.at + 1).join('\n')) !== 'absent') return null
-  return found.view
+  return maskPaneView(found.view, capture, questionTab(capture, found.at))
+}
+
+/** The tab bar over a dialog of several questions, one tab each (`☐` open, `☒` answered), then Submit:
+ *  `←  ☒ Deploy  ☐ Rotate  ✔ Submit  →` (lib/__fixtures__/question-tabs.txt). */
+const TAB_BAR = /^←\s.*\s→$/
+/** How far above the line its dialog is anchored on a tab bar can be: the dialog's rows (40 lines) and its question
+ *  (12), as kit/questionPane.ts reads them. */
+const TAB_BAR_REACH = 52
+
+/**
+ * The place, from 1, of the question on screen among its dialog's questions: null when its tab bar holds fewer than
+ * two, or paints none as the current one. Claude Code paints the current tab on a background, as it paints a lone
+ * question's (`ESC[48;5;153m ☐ Drink ESC[49m`, lib/__fixtures__/question-single.txt); the glyphs cannot tell it, since a
+ * person may go back to an answered tab. A capture's SGR is a diff (lib/sgrCarry.ts), so the rows above the bar are
+ * read for the state it starts in.
+ */
+function questionTab(capture: string, at: number): number | null {
+  const rows = capture.split('\n')
+  const plain = (row: string) => stripAnsi(row).replace(/\u00a0/g, ' ')
+  let bar = -1
+  for (let i = at; i >= 0 && at - i <= TAB_BAR_REACH; i--) {
+    if (TAB_BAR.test(plain(rows[i]).trim())) { bar = i; break }
+  }
+  if (bar < 0 || (plain(rows[bar]).match(/[☐☒]/g)?.length ?? 0) < 2) return null
+  // A bar above an earlier dialog's end is that dialog's, left in the scrollback. Looked for only once a bar is found:
+  // read for every dialog, it doubled the time a question takes to read.
+  if (earlierDialogEnd(rows.slice(0, at + 1).map(plain), at, at - bar) > bar) return null
+  const sgr = new SgrCarry()
+  for (const row of rows.slice(0, bar)) sgr.feed(row)
+  // The bar's runs of text between its SGR, each painted one way: the first tab in a filled run is the current one.
+  let place = 0
+  for (const [, code, text] of rows[bar].matchAll(/(\u001b\[[0-9;:]*m)|([^\u001b]+|\u001b)/g)) {
+    if (code) { sgr.feed(code); continue }
+    const tabs = text.match(/[☐☒]/g)?.length ?? 0
+    if (tabs > 0 && sgr.filled) return place + 1
+    place += tabs
+  }
+  return null
 }
 export const inspectRuntimePane = (capture: string) => inspectPane('claude', capture, takeover)
 export const paneModal = (capture: string) => readModal('claude', capture, takeover)

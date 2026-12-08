@@ -3473,6 +3473,16 @@ describe('cableEventFor', () => {
     expect(cableEventFor({ ...base, payload: { ...base.payload, tier: 'loud' } })).not.toHaveProperty('tier')
     expect(cableEventFor({ ...base, payload: { kind: 'done', text: 'done', tier: 'alert' } })).not.toHaveProperty('tier')
   })
+
+  // An engine's error text is its own words, raw: the in-app card keeps them, the dial gets them masked. The other kinds
+  // come masked from the recaps, so they pass as sent.
+  it('an error card\'s text with a key reaches the dial masked', () => {
+    const fake = (...parts: string[]) => parts.join('')
+    const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+    const card = (kind: string) => ({ type: 'commander_event', agentId: 'a1', payload: { kind, text: `401 for ${KEY}` } })
+    expect(cableEventFor(card('error'))?.text).toBe('401 for [secret]')
+    expect(cableEventFor(card('summary'))?.text).toBe(`401 for ${KEY}`)
+  })
 })
 
 

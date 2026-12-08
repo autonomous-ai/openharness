@@ -32,7 +32,9 @@ import { HostRegistry } from './hosts/registry.js'
 import type { PtyProcess } from './hosts/scannedApp.js'
 import { createTmuxAdapter, createTmuxOuter, OUTER_EVERY_MS } from './hosts/tmux.js'
 import type { AppEntry, AppList, AppPick, HostAgent, HostSource, Nest } from './hosts/types.js'
+import { deriveLongRecap } from '../lib/deviceRecap.js'
 import type { UnreadNotification } from '../lib/notificationRead.js'
+import { FULL_TEXT_MAX_BYTES, maskFullText, maskRecapText } from '../lib/recapMask.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { ringOn } from '../testing/dialRing.js'
 
@@ -7014,6 +7016,65 @@ describe('hello capabilities', () => {
       expect(restores.find((m) => m.recap === 'old')).not.toHaveProperty('full')
       for (const f of port.frames) expect(f.length).toBeLessThanOrEqual(CABLE_MAX_FRAME)
     } finally { await session.stop() }
+  })
+
+  describe('a key in the long text', () => {
+    // Joined at run time: GitHub's push protection rejects a token-shaped literal.
+    const fake = (...parts: string[]) => parts.join('')
+    const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+    const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+    // As the recaps process stores a full text: cut at its byte cap with `…`. The blank lines between fold to one space
+    // in the long text, so its end shows there.
+    const atCap = (before: string, end: string) => {
+      const text = before + '\n'.repeat(FULL_TEXT_MAX_BYTES - Buffer.byteLength(before + end)) + end
+      expect(Buffer.byteLength(text)).toBe(FULL_TEXT_MAX_BYTES)
+      return text
+    }
+    const fullOf = (port: LoopbackPort) => (ofType(port, 'summary').at(-1) as { full?: string }).full
+
+    it('a card\'s full text at its 8192 B cap ending mid-key: the long text holds no fragment', async () => {
+      const { session, port } = await connect(richHost())
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await session.summary('a1', 'r', 'b', 'alert', atCap(`Use ${KEY} for staging.`, `${KEY.slice(0, 7)}…`))
+        expect(fullOf(port)).toBe('Use [secret] for staging.…')
+        expect(leaks(fullOf(port)!, KEY)).toBe(false)
+      } finally { await session.stop() }
+    })
+
+    it('a summary with a key still gets its long text from the stored turn', async () => {
+      const text = `Set ${KEY} in the env.`
+      // The host reads its stored turn back masked (FleetRouter.recentSummaries).
+      const stored = { recap: 'r', text: maskRecapText(text), fullText: maskFullText(`Set ${KEY} in the env, then restart.`) }
+      const { session, port } = await connect(richHost({ recentSummaries: async () => [stored] }))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await session.summary('a1', 'r', text)
+        expect(fullOf(port)).toBe('Set [secret] in the env, then restart.')
+      } finally { await session.stop() }
+    })
+
+    it('a restored long text is masked once', async () => {
+      // Its first pass drops the cut ` a`, which leaves the text still at its cap: a second pass would drop `line` too.
+      const raw = atCap('The answer.', 'Its last line a…')
+      const once = deriveLongRecap(maskFullText(raw))
+      expect(once).toBe('The answer. Its last line…')
+      expect(deriveLongRecap(maskFullText(maskFullText(raw)))).not.toBe(once)
+      const stored = { recap: 'r', text: 'b', fullText: maskFullText(raw) }
+      const { session, port } = await connect(richHost({ recentSummaries: async () => [stored] }))
+      try {
+        port.say(PRO_HELLO)
+        await vi.waitFor(() => expect(ofType(port, 'summary').some((m) => m.restore)).toBe(true))
+        expect(ofType(port, 'summary').find((m) => m.restore)).toMatchObject({ full: once })
+        await session.summary('a1', 'r', 'b')
+        expect(fullOf(port)).toBe(once)
+        // The core attaches the stored copy as it was written.
+        await session.summary('a1', 'r', 'b', 'alert', raw)
+        expect(fullOf(port)).toBe(once)
+      } finally { await session.stop() }
+    })
   })
 
   it('pro hello gets members', async () => {

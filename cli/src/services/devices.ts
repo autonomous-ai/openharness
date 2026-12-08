@@ -1499,19 +1499,24 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     refresh,
     displayName: (session) => core.agents.displayName(session),
     appFocus: () => focus.voice ?? undefined,
+    // The line is the core's (Claude Code's spinner label, Codex's status label or a cloud agent's activity) or an outside
+    // agent's wait, which says what its prompt asks: either can hold a key, masked whole here, the one place the dial reads
+    // it from. `action` comes masked from the recaps.
     activityText: async (agentId) => {
       const line = outsideLine(agentId)
-      return line === undefined ? core.agents.activityText(agentId) : line
+      const text = line === undefined ? await core.agents.activityText(agentId) : line
+      return text && maskSecrets(text).text
     },
     // The footer and its timer from the core; the agent's own latest sentence from the cards already seen here.
     activitySnapshot: async (agentId) => {
       const line = outsideLine(agentId)
-      if (line !== undefined) return line ? { text: line } : null
+      if (line !== undefined) return line ? { text: maskSecrets(line).text } : null
       const reading = core.agents.activitySnapshot
         ? await core.agents.activitySnapshot(agentId)
         : await core.agents.activityText(agentId).then((text) => text ? { text } : null)
+      const masked = reading && { ...reading, text: maskSecrets(reading.text).text }
       const action = latestUpdate.get(agentId)
-      return reading && action ? { ...reading, action } : reading
+      return masked && action ? { ...masked, action } : masked
     },
     machineName: () => core.machine.name(),
     machineId: () => core.machine.id(),

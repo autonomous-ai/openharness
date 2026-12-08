@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { ObservedAsked, ObservedHookEvent } from '../../core/observedHook.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
+import { maskSecrets } from '../../lib/secretMask.js'
 import { STOP_HOOK_GRACE_MS } from '../../core/turns/turnHooks.js'
 import type { TrustedCodexHome } from '../../lib/codexProfiles.js'
 import type { ProcessRow } from '../../lib/processTable.js'
@@ -107,6 +108,12 @@ function setup(over: Partial<ObservedDeps> = {}) {
 
 /** Past the wait before a turn's answer is read. */
 const graced = (): Promise<unknown> => vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+
+// The real masker, watched: how much of an answer it is given is the answer's cost on the devices' event loop.
+vi.mock('../../lib/secretMask.js', async (real: () => Promise<typeof import('../../lib/secretMask.js')>) => {
+  const actual = await real()
+  return { ...actual, maskSecrets: vi.fn(actual.maskSecrets) }
+})
 
 /** Every answer a read was given has reached the source. */
 const flushed = (): Promise<void> => new Promise((resolve) => { setImmediate(resolve) })
@@ -11597,5 +11604,77 @@ describe('observedAgentId', () => {
     expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
     expect(observedAgentId('codex', 's1')).not.toBe(id)
     expect(observedAgentId('claude', 's2')).not.toBe(id)
+  })
+})
+
+describe('ObservedSource and a key in an outside agent\'s text', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  // Fake secrets are joined at run time, so no line of source holds a whole token for a secret scanner to flag.
+  const fake = (...parts: string[]) => parts.join('')
+  const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+  /** Whether any 6 characters of [key] show in [text]. */
+  const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+  const inOrca = { hostHints: { ORCA_AGENT_SESSION_ID: 'x', ORCA_TERMINAL_HANDLE: HANDLE } }
+
+  it('a hooked agent\'s last answer with a key across character 300 shows no fragment, nor half a mask', async () => {
+    const { src, answers, ev } = setup()
+    // The card keeps 299 characters: the key's first 7 at the cut.
+    answers.set('/t/s.jsonl', `${'a '.repeat(146)}${KEY} done`)
+    src.ingest(ev('turn-stop', { transcriptPath: '/t/s.jsonl' }))
+    await graced()
+    const answer = src.list()[0].lastAnswer!
+    expect(leaks(answer, KEY)).toBe(false)
+    expect(answer).toBe(`${'a '.repeat(146).trimEnd()}…`)
+  })
+
+  it('cutAnswer masks an answer and never ends in part of a mask', () => {
+    expect(cutAnswer(`${'a'.repeat(295)} ${KEY} b`)).toBe(`${'a'.repeat(295)}…`)
+  })
+
+  it('a 1 MB answer is masked in its first 4 KB only', async () => {
+    const { src, answers, ev } = setup()
+    answers.set('/t/s.jsonl', `Set ${KEY} first. ${'word '.repeat(200_000)}`)
+    vi.mocked(maskSecrets).mockClear()
+    src.ingest(ev('turn-stop', { transcriptPath: '/t/s.jsonl' }))
+    await graced()
+    expect(src.list()[0].lastAnswer!.startsWith('Set [secret] first. word')).toBe(true)
+    const given = vi.mocked(maskSecrets).mock.calls.map(([text]) => text.length)
+    expect(given.length).toBeGreaterThan(0)
+    expect(Math.max(...given)).toBeLessThanOrEqual(4096)
+  })
+
+  it('an answer the scan finds with a key reads [secret]', async () => {
+    const s = setup()
+    s.open.set('a', 'terminal')
+    s.owners.set('a', { pid: 11, engine: 'claude' })
+    s.externals.set('a', { cwd: '/x/a', transcriptPath: '/t/a.jsonl' })
+    s.working.set('a', false)
+    s.answers.set('/t/a.jsonl', `Set ${KEY} in the env.`)
+    await s.src.scanOpen()
+    expect(s.src.list()[0].lastAnswer).toBe('Set [secret] in the env.')
+  })
+
+  it('a hook title of 64 characters ending mid-key names the agent with no fragment', () => {
+    const { src, ev } = setup()
+    src.ingest(ev('turn-start', { title: `${'a'.repeat(56)} ${KEY.slice(0, 7)}` }))
+    expect(src.list()[0].name).toBe('a'.repeat(56))
+  })
+
+  it('a hook title of 64 characters that is one run leaves the name to the pane\'s or folder\'s', () => {
+    const { src, ev } = setup()
+    src.ingest(ev('turn-start', { title: `${'a'.repeat(57)}${KEY.slice(0, 7)}` }))
+    expect(src.list()[0].name).toBe('proj')
+  })
+
+  it('a pane\'s title with a key names the agent masked, set by the person or not', () => {
+    const { actions } = fakeActions()
+    const { src, ev } = setup({ actions })
+    src.ingest(ev('session-start', inOrca))
+    for (const renamed of [false, true]) {
+      src.setPaneNames('orca', new Map([[HANDLE, { title: `Deploy ${KEY}`, renamed }]]), new Map())
+      expect(src.list()[0].name).toBe('Deploy [secret]')
+    }
   })
 })

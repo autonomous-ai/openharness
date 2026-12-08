@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeHerdr, RECORDED, type FakeHerdr, type FakeHerdrRequest } from '../../testing/fakeHerdr.js'
 import { createHerdrAdapter } from './herdr.js'
 import { createHerdrClient, type HerdrPrompt, type HerdrSubscriber } from './herdrClient.js'
-import { HerdrSource, type HerdrSourceDeps } from './herdrSource.js'
+import { HerdrSource, shown, type HerdrSourceDeps } from './herdrSource.js'
 import { MAX_TEXT } from './orca.js'
 import type { HostAgent } from './types.js'
 
@@ -1776,5 +1776,20 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
       expect(line).toMatch(LOG_LINE)
       expect(line).not.toMatch(/w1|secret|words/)
     }
+  })
+})
+
+describe('shown', () => {
+  const fake = (...parts: string[]) => parts.join('')
+  const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+  const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+
+  it('masks a key before its 64-character cut', () => {
+    // The key starts at character 58, so a cut at 64 before masking would keep its first 7 characters.
+    const name = shown(`${'n'.repeat(56)} ${KEY}`)
+    expect(leaks(name, KEY)).toBe(false)
+    // Cut before the mask the 64 cut goes through.
+    expect(name).toBe('n'.repeat(56))
+    expect(shown(`fix ${KEY}`)).toBe('fix [secret]')
   })
 })

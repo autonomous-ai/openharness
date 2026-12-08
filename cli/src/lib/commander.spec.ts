@@ -8,6 +8,7 @@ import { isLocalOnly, withoutUpdate } from './cardUpdate.js'
 import type { LiveEvent } from './normalize.js'
 import { BODY_MAX_CHARS, RECAP_MAX_CHARS, deriveTurnSummary } from './deviceRecap.js'
 import { directorySyncSupported } from './secureState.js'
+import { cableStepFor } from '../cable/cableHost.js'
 
 // A disk that fills mid-write: half the bytes land, then ENOSPC; and what the writer flushed, in order. Under both
 // module names, since the mirror and the state writer import it under different ones.
@@ -53,7 +54,8 @@ describe('CommanderMirror recap events', () => {
     mirror.heartbeat('s')
     expect(frames.some(f => f.payload.kind === 'processing' && f.payload.update === mirror.latestUpdate('s'))).toBe(true)
     mirror.ingest([{ type: 'text_delta', payload: { content: 'The build is ready.' } }] as LiveEvent[], 's')
-    expect(mirror.latestUpdate('s')).toBe('The build is ready.')
+    // `ready.` may still be growing (into a key, say): it waits for white space, a tool or the turn's end.
+    expect(mirror.latestUpdate('s')).toBe('The build is')
     mirror.ingest([{ type: 'turn_started', payload: {} }] as LiveEvent[], 's')
     expect(mirror.latestUpdate('s')).toBe('')
   })
@@ -67,7 +69,8 @@ describe('CommanderMirror recap events', () => {
     expect(replies()).toHaveLength(0)
     mirror.ingest([{ type: 'text_delta', payload: { content: 'Looking at ' } }] as LiveEvent[], 's')
     mirror.ingest([{ type: 'text_delta', payload: { content: 'the spec.' } }] as LiveEvent[], 's')
-    expect(replies().map(f => f.payload.update)).toEqual(['Looking at', 'Looking at the spec.'])
+    // `spec.` may still be growing: it waits for the white space after it
+    expect(replies().map(f => f.payload.update)).toEqual(['Looking at', 'Looking at the'])
     expect(replies().every(f => isLocalOnly(f))).toBe(true)
     // an empty delta changes nothing, and so says nothing
     mirror.ingest([{ type: 'text_delta', payload: { content: '' } }] as LiveEvent[], 's')
@@ -88,6 +91,8 @@ describe('CommanderMirror recap events', () => {
     const replies = () => frames.filter(f => f.payload.kind === 'reply_text').map(f => f.payload.update as string)
     const long = 'xin chào đẹp '.repeat(40) + 'END'   // multi-byte, ~500 bytes
     for (let i = 0; i < long.length; i += 7) mirror.ingest([{ type: 'text_delta', payload: { content: long.slice(i, i + 7) } }] as LiveEvent[], 's')
+    // the white space after `END` shows it whole
+    mirror.ingest([{ type: 'text_delta', payload: { content: ' ' } }] as LiveEvent[], 's')
     const last = replies().at(-1) as string
     expect(Buffer.byteLength(last, 'utf8')).toBeLessThanOrEqual(188)
     expect(last.startsWith('\u2026')).toBe(true)
@@ -96,7 +101,7 @@ describe('CommanderMirror recap events', () => {
     expect(long.endsWith(last.slice(1))).toBe(true)
     expect(mirror.latestUpdate('s').endsWith('\u2026')).toBe(true)   // heads unchanged for other consumers
     // a short paragraph is whole; a new paragraph replaces it
-    mirror.ingest([{ type: 'text_delta', payload: { content: '\n\nShort one.' } }] as LiveEvent[], 's')
+    mirror.ingest([{ type: 'text_delta', payload: { content: '\n\nShort one. ' } }] as LiveEvent[], 's')
     expect(replies().at(-1)).toBe('Short one.')
   })
 
@@ -339,7 +344,7 @@ describe('CommanderMirror recap events', () => {
     for (const sessionId of ['specialist', 'director']) {
       mirror.ingest([
         { type: 'turn_started', payload: { userMessage: 'go' } },
-        { type: 'text_delta', payload: { content: 'answered.' } },
+        { type: 'text_delta', payload: { content: 'All answered.' } },
         { type: 'turn_ended', payload: {} },
       ] as LiveEvent[], sessionId)
     }
@@ -1293,5 +1298,251 @@ describe('the recap files are never written over or left half-written', () => {
     // Deleting a session that holds nothing saves the same maps, strictly.
     mirror.deleteHistory('none')
     expect(held()).toEqual(timed)
+  })
+})
+
+describe('tool steps hold no key', () => {
+  // Fake secrets are joined at run time, never whole on one line (push protection).
+  const fake = (...parts: string[]) => parts.join('')
+  const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+  const BEARER = 'Authorization: Bearer F4keT0kenF4keT0ken'
+  const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+
+  beforeEach(() => { dataDir = mkdtempSync(join(tmpdir(), 'adapter-commander-')) })
+  afterEach(() => { rmSync(dataDir, { recursive: true, force: true }) })
+
+  const run = (tool: string, input: unknown) => {
+    const frames: CommanderFrame[] = []
+    const mirror = new CommanderMirror({ send: f => frames.push(f), sendWeb: () => {}, hasDevice: () => true,
+      summarize: async () => null, dataDir })
+    mirror.ingest([{ type: 'turn_started', payload: { userMessage: 'go' } },
+      { type: 'tool_start', payload: { id: 't1', tool, input } }] as LiveEvent[], 's')
+    return { frames, mirror }
+  }
+  const toolFrame = (frames: CommanderFrame[]) => frames.find(f => f.payload.kind === 'tool')!
+
+  it('a Bash command with a Bearer token', () => {
+    const { payload } = toolFrame(run('Bash', { command: `curl -H "${BEARER}" https://api.example.dev` }).frames)
+    for (const field of [payload.recap, payload.detail] as string[]) {
+      expect(field).toContain('[secret]')
+      expect(leaks(field, 'F4keT0kenF4keT0ken')).toBe(false)
+    }
+  })
+
+  it('a key across the 60-character recap cut and the 200-character detail cut', () => {
+    // The key starts 7 characters before the cut: cut first, `sk-F4ke` would show and no shape would match it.
+    const assign = 'export OPENAI_API_KEY='
+    const keyAt = (start: number) => `${'w'.repeat(start - assign.length - 1)} ${assign}${KEY}`
+    // The recap cuts at 59 characters plus `…`; the detail at 199 after its `command: ` label.
+    for (const command of [keyAt(59 - 7), keyAt(199 - 7 - 'command: '.length)]) {
+      const frame = toolFrame(run('Bash', { command }).frames)
+      expect(leaks(frame.payload.recap as string, KEY)).toBe(false)
+      expect(leaks(frame.payload.detail as string, KEY)).toBe(false)
+      expect(leaks(cableStepFor(frame)!.step, KEY)).toBe(false)
+    }
+  })
+
+  it('a sub-agent\'s description with a key', () => {
+    const { frames } = run('Task', { description: `check ${KEY}` })
+    const rows = frames.filter(f => f.payload.kind === 'agents').pop()!.payload.agents as Array<{ text: string }>
+    expect(rows.map(r => r.text)).toEqual(['› check [secret]'])
+  })
+
+  it('a TodoWrite item with a key', () => {
+    const { frames, mirror } = run('TodoWrite', { todos: [{ content: `rotate ${KEY}`, status: 'pending' }] })
+    const todosOf = (f: CommanderFrame | undefined) => (f?.payload.todos as Array<{ c: string }> | undefined)?.[0]?.c
+    expect(todosOf(frames.find(f => f.payload.kind === 'processing' && f.payload.todos))).toBe('rotate [secret]')
+    frames.length = 0
+    mirror.heartbeat('s')
+    expect(todosOf(frames.find(f => f.payload.kind === 'processing' && f.payload.todos))).toBe('rotate [secret]')
+  })
+
+  it('a TodoWrite item whose words are not text', () => {
+    const { frames } = run('TodoWrite', { todos: [{ content: 42, status: 'pending' }, { subject: { a: 1 } }, { content: `rotate ${KEY}`, status: 'done' }] })
+    expect(frames.find(f => f.payload.kind === 'processing' && f.payload.todos)!.payload.todos)
+      .toEqual([{ c: '', s: 'pending' }, { c: '', s: 'pending' }, { c: 'rotate [secret]', s: 'done' }])
+  })
+})
+
+describe('recaps hold no key', () => {
+  // Fake secrets are joined at run time, never whole on one line (push protection).
+  const fake = (...parts: string[]) => parts.join('')
+  const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+  const leaks = (text: string) => Array.from({ length: KEY.length - 5 }, (_, i) => KEY.slice(i, i + 6)).some((part) => text.includes(part))
+  // One unbroken run after the first word, so both cuts land where they fall rather than at a space: the headline's
+  // (180) inside the first key and the body's (250) inside the second. Masked first, both keys fit whole.
+  const ANSWER = `Done: ${'w'.repeat(150)}=${KEY}=${'v'.repeat(46)}=${KEY} is set.`
+
+  let dir = ''
+  beforeEach(() => { vi.useFakeTimers(); dir = mkdtempSync(join(tmpdir(), 'adapter-commander-mask-')) })
+  afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true, force: true }) })
+
+  const build = (extra: Partial<CommanderMirrorOpts> = {}) => {
+    const cards: CommanderFrame[] = []
+    const web: Array<{ type: string; payload?: unknown }> = []
+    const summarize = vi.fn(async (text: string) => deriveTurnSummary(text))
+    const mirror = new CommanderMirror({ send: f => cards.push(f), sendWeb: f => web.push(f as { type: string; payload?: unknown }),
+      hasDevice: () => true, summarize, summarizeIsLocal: true, dataDir: dir, ...extra })
+    const summaries = () => cards.filter(f => f.payload.kind === 'summary').map(f => f.payload as { text: string; recap: string })
+    return { mirror, summarize, web, summaries }
+  }
+  const turn = async (mirror: CommanderMirror) => {
+    mirror.ingest([{ type: 'turn_started', payload: { userMessage: 'set the key' } },
+      { type: 'text_delta', payload: { content: ANSWER } },
+      { type: 'turn_ended', payload: {} }] as LiveEvent[], 's')
+    await vi.runAllTimersAsync()
+  }
+  const masked = (text: string) => {
+    expect(text).toContain('[secret]')
+    expect(leaks(text)).toBe(false)
+  }
+
+  it('a turn whose answer holds a key across the 180 and 250 cuts', async () => {
+    const { mirror, web, summaries } = build()
+    await turn(mirror)
+    const [card] = summaries()
+    masked(card.text)
+    masked(card.recap)
+    const sent = web.filter(f => f.type === 'turn_summary').map(f => (f.payload as { summary: string }).summary)
+    expect(sent).toHaveLength(1)
+    masked(sent[0])
+    const [stored] = mirror.recent('s', 1)
+    masked(stored.recap!)
+    masked(stored.text)
+  })
+
+  it('the stored full text stays as written', async () => {
+    const { mirror } = build()
+    await turn(mirror)
+    expect(mirror.snapshot('s')!.fullTexts[0]).toContain(KEY)
+  })
+
+  it('the injected summarize is handed the masked text', async () => {
+    const { mirror, summarize } = build()
+    await turn(mirror)
+    expect(summarize).toHaveBeenCalledTimes(1)
+    masked(summarize.mock.calls[0][0])
+  })
+
+  describe('a key ending one block of text, and the next block after it', () => {
+    // An AWS key is its own 20 capitals and digits: glued to the next block's `Next`, no shape matches it.
+    const AWS = fake('AKIA', 'F4KEKEY0F4KEKEY0')
+    const shown = (card: { text: string; recap: string }) => {
+      for (const field of [card.text, card.recap]) {
+        expect(field).toContain('[secret]')
+        expect(field).not.toContain(AWS.slice(4))
+      }
+    }
+
+    it('across a tool', async () => {
+      const { mirror, summaries } = build()
+      mirror.ingest([{ type: 'turn_started', payload: { userMessage: 'set the key' } },
+        { type: 'text_delta', payload: { content: `I set the access key to ${AWS}` } },
+        { type: 'tool_start', payload: { id: 't1', tool: 'Bash', input: { command: 'true' } } },
+        { type: 'text_delta', payload: { content: 'Next I will rotate it.' } },
+        { type: 'turn_ended', payload: {} }] as LiveEvent[], 's')
+      await vi.runAllTimersAsync()
+      shown(summaries()[0])
+    })
+
+    it('across a turn end held for a sub-agent', async () => {
+      const { mirror, summaries } = build()
+      mirror.ingest([{ type: 'turn_started', payload: { userMessage: 'set the key' } },
+        { type: 'tool_start', payload: { id: 'a1', tool: 'Agent', input: { description: 'check' } } },
+        { type: 'text_delta', payload: { content: `I set the access key to ${AWS}` } },
+        { type: 'turn_ended', payload: {} },
+        { type: 'subagent_finished', payload: { id: 'a1', status: 'completed' } },
+        { type: 'text_delta', payload: { content: 'Next I will rotate it.' } }] as LiveEvent[], 's')
+      mirror.noteEngineStopped('s')
+      await vi.runAllTimersAsync()
+      shown(summaries()[0])
+    })
+  })
+
+  it('catch-up recaps the masked text and still skips the turn it holds', async () => {
+    const { mirror, summarize, summaries } = build({ readLastTurn: async () => ({ userMessage: 'set the key', assistantText: ANSWER }) })
+    mirror.catchUp('s')
+    await vi.runAllTimersAsync()
+    expect(summarize).toHaveBeenCalledTimes(1)
+    masked(summarize.mock.calls[0][0])
+    masked(summaries()[0].recap)
+    masked(summaries()[0].text)
+    expect(mirror.snapshot('s')!.fullTexts[0]).toContain(KEY)
+    mirror.catchUp('s')
+    await vi.runAllTimersAsync()
+    expect(summarize).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('the live reply holds no key', () => {
+  // Fake secrets are joined at run time, never whole on one line (push protection).
+  const fake = (...parts: string[]) => parts.join('')
+  const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+  const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+
+  beforeEach(() => { vi.useFakeTimers(); dataDir = mkdtempSync(join(tmpdir(), 'adapter-commander-')) })
+  afterEach(() => { vi.useRealTimers(); rmSync(dataDir, { recursive: true, force: true }) })
+
+  const build = () => {
+    const frames: CommanderFrame[] = []
+    const mirror = new CommanderMirror({ send: f => frames.push(f), sendWeb: () => {}, hasDevice: () => true,
+      summarize: async () => null, dataDir })
+    const updates = () => frames.map(f => f.payload.update).filter((u): u is string => typeof u === 'string')
+    return { frames, mirror, updates }
+  }
+  const delta = (mirror: CommanderMirror, content: string) => {
+    mirror.ingest([{ type: 'text_delta', payload: { content } }] as LiveEvent[], 's')
+    mirror.heartbeat('s')
+  }
+
+  it('a reply streaming a key in two deltas shows no fragment in any reply_text or processing update', () => {
+    const { frames, mirror, updates } = build()
+    mirror.ingest([{ type: 'turn_started', payload: { userMessage: 'go' } }] as LiveEvent[], 's')
+    delta(mirror, `the key ${KEY.slice(0, 7)}`)
+    delta(mirror, `${KEY.slice(7)} works `)
+    expect(frames.some(f => f.payload.kind === 'reply_text')).toBe(true)
+    expect(updates().filter(u => leaks(u, KEY))).toEqual([])
+    expect(updates().some(u => u.includes('[secret]'))).toBe(true)
+  })
+
+  it('a playerUpdate whose 4096 head cut splits a key shows no fragment', () => {
+    const { mirror, updates } = build()
+    mirror.ingest([{ type: 'turn_started', payload: { userMessage: 'go' } }] as LiveEvent[], 's')
+    // The rolling 4096-character tail keeps all of the key but its first 7 characters, `sk-F4ke`.
+    delta(mirror, KEY + ` ${'more words '.repeat(400)}`.slice(0, 4096 - (KEY.length - 7)))
+    expect(updates().filter(u => leaks(u, KEY))).toEqual([])
+    expect(mirror.latestUpdate('s').startsWith('more words')).toBe(true)
+  })
+
+  it('once the turn ends the last word shows', async () => {
+    const { mirror } = build()
+    mirror.ingest([{ type: 'turn_started', payload: { userMessage: 'go' } }] as LiveEvent[], 's')
+    delta(mirror, 'All done')
+    // The last word may still be arriving, so it waits for white space or the turn's end.
+    expect(mirror.latestUpdate('s')).toBe('All')
+    mirror.ingest([{ type: 'turn_ended', payload: {} }] as LiveEvent[], 's')
+    await vi.runAllTimersAsync()
+    expect(mirror.latestUpdate('s')).toBe('All done')
+  })
+
+  it('a turn end held for a sub-agent shows the last word on the heartbeat', () => {
+    const { frames, mirror } = build()
+    mirror.ingest([{ type: 'turn_started', payload: { userMessage: 'go' } },
+      { type: 'tool_start', payload: { id: 'a1', tool: 'Agent', input: { description: 'long job' } } },
+      { type: 'text_delta', payload: { content: 'Launched the long job' } },
+      { type: 'turn_ended', payload: {} }] as LiveEvent[], 's')
+    frames.length = 0
+    mirror.heartbeat('s')
+    expect(frames.find(f => f.payload.kind === 'processing')!.payload.update).toBe('Launched the long job')
+  })
+
+  it('a tool\'s start shows the last word', () => {
+    const { frames, mirror } = build()
+    mirror.ingest([{ type: 'turn_started', payload: { userMessage: 'go' } },
+      { type: 'text_delta', payload: { content: 'Checking the build' } },
+      { type: 'tool_start', payload: { id: 't1', tool: 'Bash', input: { command: 'make' } } }] as LiveEvent[], 's')
+    frames.length = 0
+    mirror.heartbeat('s')
+    expect(frames.find(f => f.payload.kind === 'processing')!.payload.update).toBe('Checking the build')
   })
 })

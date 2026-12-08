@@ -364,6 +364,63 @@ describe('Autonomous device turn.summary carries the complete answer', () => {
   })
 })
 
+describe('Autonomous device cards and permissions mask a key', () => {
+  // Joined at run time, never whole on one line (GitHub push protection).
+  const fake = (...parts: string[]) => parts.join('')
+  const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+  const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+
+  it('an agent.error text with a key is masked', () => {
+    const f = fixture()
+    f.service.commander({ type: 'commander_event', agentId: 'agent', payload: { kind: 'error', text: `401 for key ${KEY}` } })
+    const text = (f.events.find(e => e.kind === 'agent.error')!.payload as { text: string }).text
+    expect(text).toBe('401 for key [secret]')
+    expect(leaks(text, KEY)).toBe(false)
+  })
+
+  it('a turn.summary\'s full text at its 8192 B cap ending mid-key shows no fragment', () => {
+    // The stored copy as the recaps cut it: 8192 B, ending in `…` right after the key's first 7 characters.
+    const raw = `${'w '.repeat(4090)}w ${KEY.slice(0, 7)}…`
+    expect(Buffer.byteLength(raw)).toBe(8192)
+    const f = fixture(undefined, raw)
+    f.service.commander({ type: 'commander_event', agentId: 'agent', payload: { kind: 'summary', text: 'preview' } })
+    const fullText = (f.events.find(e => e.kind === 'turn.summary')!.payload as { fullText: string }).fullText
+    expect(leaks(fullText, KEY)).toBe(false)
+    expect(fullText.endsWith('w…')).toBe(true)
+  })
+
+  it('a permission prompt\'s dialog with a key is masked in question.open and status', async () => {
+    const f = fixture()
+    const permission = { dialog: `Run export OPENAI_API_KEY=${KEY} && printf hi?`, resolution: 'desktop' }
+    f.service.commander({ type: 'commander_question', agentId: 'agent', payload: { requestId: 'p1', questions: [], permission } })
+    const opened = (f.events.find(e => e.kind === 'question.open')!.payload as { permission: { dialog: string } }).permission.dialog
+    const status = await f.service.request('device', { type: 'status', requestId: randomUUID(), machineId: 'machine', agentId: 'agent' })
+    const held = (status.openQuestion as { permission: { dialog: string } }).permission.dialog
+    for (const dialog of [opened, held]) {
+      expect(dialog).toContain('[secret]')
+      expect(leaks(dialog, KEY)).toBe(false)
+    }
+  })
+
+  // The pane broke the command at its edge, mid-key: each part alone is too short for a shape.
+  const LONG = fake('sk-proj-', 'Ab3dEf6hIj9lMn2pQr5tUv8x'.repeat(4))
+  it.each([
+    ['a bearer token', fake('abcdef12', '34567890ABCDEFGHijkl'), '   curl -H \'Authorization: Bearer abcdef12\n   34567890ABCDEFGHijkl\' https://api.example.com'],
+    ['an API key', LONG, `   curl -H 'x-api-key: ${LONG.slice(0, 12)}\n   ${LONG.slice(12)}' https://api.example.com`],
+  ])('a permission prompt\'s dialog with %s the pane broke over two lines shows no part of it, its other lines as they were', async (_name, key, command) => {
+    const f = fixture()
+    const dialog = ` Bash command\n\n${command}\n   Fetch the price\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No`
+    f.service.commander({ type: 'commander_question', agentId: 'agent', payload: { requestId: 'p1', questions: [], permission: { dialog, resolution: 'desktop' } } })
+    const opened = (f.events.find(e => e.kind === 'question.open')!.payload as { permission: { dialog: string } }).permission.dialog
+    const status = await f.service.request('device', { type: 'status', requestId: randomUUID(), machineId: 'machine', agentId: 'agent' })
+    const held = (status.openQuestion as { permission: { dialog: string } }).permission.dialog
+    for (const shown of [opened, held]) {
+      expect(leaks(shown, key)).toBe(false)
+      expect(shown).toMatch(/^ Bash command\n\n {3}curl -H '[^\n]*\[secret\]' https:\/\/api\.example\.com\n {3}Fetch the price\n\n Do you want to proceed\?\n ❯ 1\. Yes\n {3}2\. No$/)
+    }
+  })
+})
+
 describe('Autonomous device agents.list carries the newest recap headline', () => {
   const build = (recent: (agentId: string, n: number) => unknown[]) => new AutonomousDeviceService({ machineId: 'machine',
     agents: () => [{ agentId: 'a', name: 'Alpha', engine: 'claude', state: 'idle' }, { agentId: 'b', name: 'Beta', engine: 'codex', state: 'running' }],

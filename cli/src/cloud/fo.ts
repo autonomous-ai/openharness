@@ -52,7 +52,8 @@ export function questionIn(text: string): { text: string; choices: string[] } | 
   const choices = text.split('\n').map((line) => /^\s*(?:\d+[.)]|[-•])\s+(.{1,60})\s*$/.exec(line)?.[1]?.trim()).filter((choice): choice is string => !!choice).slice(0, 6)
   if (choices.length < 2) return null
   const asking = paragraphs.find((paragraph) => /\?\s*$/.test(paragraph.trim()))
-  return { text: (asking ?? paragraphs[0]).trim().slice(0, 500), choices }
+  // Uncut: the service masks a question whole, then cuts it (cloud/service.ts `ask`).
+  return { text: (asking ?? paragraphs[0]).trim(), choices }
 }
 
 /** A refusal Fo asks to be retried: its conversation is still finishing the run that just replied (2026-10-11:

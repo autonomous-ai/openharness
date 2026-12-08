@@ -1,4 +1,10 @@
 import { randomUUID } from 'node:crypto'
+import { maskSecrets } from '../lib/secretMask.js'
+import { maskCut } from '../lib/secretMaskCut.js'
+
+/** The window cuts its excerpt to this many code points at its end alone
+ * (`desktop/lib/widgets/terminal_panel.dart`, `runes.take(120)`), so a cut one may end in part of a key. */
+const WINDOW_EXCERPT_CHARS = 120
 
 export interface SelectionFocus { connId: string; machineId: string; agentId: string }
 export interface SelectionCommand {
@@ -131,8 +137,12 @@ export class WindowSelection {
       return
     }
     if (p.op === 'pin') p.selection.pinned = true
+    // The excerpt is read aloud and shown on the dial; the pin's text is typed into another agent, so it stays raw.
+    const shown = [...excerpt].length >= WINDOW_EXCERPT_CHARS
+      ? maskCut(excerpt, { tail: true }).text || '…'
+      : maskSecrets(excerpt).text
     const result: SelectionResult = { ok: true, selectionId: p.selection.id, revision: p.revision,
-      excerpt, rows: rows as number, extending, ...(p.op === 'pin' ? { text: text as string } : {}),
+      excerpt: shown, rows: rows as number, extending, ...(p.op === 'pin' ? { text: text as string } : {}),
       ...(searching ? { query: query as string, match: match as number, matches: matches as number } : {}) }
     p.selection.last = result
     this.finish(result)

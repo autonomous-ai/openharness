@@ -1974,6 +1974,18 @@ describe('what the windows say, reaching the dial', () => {
     expect(await wired()).toEqual({ text: 'Core', since: 5 })
   })
 
+  it('the terminal activity line with a key is masked', async () => {
+    // Joined at run time: GitHub's push protection rejects a token-shaped literal.
+    const fake = (...parts: string[]) => parts.join('')
+    const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+    const { core } = start()
+    vi.mocked(core.agents.activityText).mockResolvedValue(`export TOKEN=${KEY}`)
+    expect(await seen.host.activityText!('a1')).toBe('export TOKEN=[secret]')
+    expect(await seen.host.activitySnapshot!('a1')).toEqual({ text: 'export TOKEN=[secret]' })
+    ;(core.agents as { activitySnapshot?: unknown }).activitySnapshot = vi.fn(async () => ({ text: `curl -u ${KEY}`, since: 5 }))
+    expect(await seen.host.activitySnapshot!('a1')).toEqual({ text: 'curl -u [secret]', since: 5 })
+  })
+
   it('says, with frame logging on, whether each card was teed to the dial', () => {
     const was = env.LOG_FRAMES
     ;(env as { LOG_FRAMES: boolean }).LOG_FRAMES = true
@@ -2638,6 +2650,17 @@ describe('agents outside a pane, from their hooks and the open sessions (cable/h
     // Nothing to answer with.
     expect(await machineList(port)).toMatchObject({ agents: [{ id: ID, caps: 'sv' }] })
     expect(core.agents.activityText).not.toHaveBeenCalled()
+  })
+
+  it('an outside agent\'s activity line with a key is masked', async () => {
+    // Joined at run time: GitHub's push protection rejects a token-shaped literal.
+    const fake = (...parts: string[]) => parts.join('')
+    const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+    const { port } = start({ faults: ['fleet'] })
+    port.observed(hook('turn-start'))
+    port.observed(asked({ summary: `export TOKEN=${KEY}` }))
+    expect(await host().activityText(ID)).toBe('export TOKEN=[secret] · answer in Orca')
+    expect(await host().activitySnapshot(ID)).toEqual({ text: 'export TOKEN=[secret] · answer in Orca' })
   })
 
   // The round dial draws an activity line on the working face: the prompt is also the question its asking face draws, for

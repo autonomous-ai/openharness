@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { FleetError, type FleetMachine, type MachineFleet } from '../cable/machineFleet.js'
 import type { ReviewedAnswer } from '../cable/questionInbox.js'
+import { deriveTurnSummary } from '../lib/deviceRecap.js'
+import { FULL_TEXT_MAX_BYTES, maskFullText } from '../lib/recapMask.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { transcriptActivityAt } from '../lib/transcriptActivity.js'
 import { FleetRouter, type FleetLocal } from './fleetRouter.js'
@@ -430,6 +432,29 @@ describe('which machine an agent is on', () => {
     named.noteAgent('other', 'r9')
     expect(named.describe('r9')).toEqual({ name: '', engine: '', machine: 'office-imac' })
   })
+
+  describe('a key in an agent\'s name', () => {
+    // Joined at run time: GitHub's push protection rejects a token-shaped literal.
+    const fake = (...parts: string[]) => parts.join('')
+    const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+    const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+
+    it('a Harness agent named with a key is listed and described masked', async () => {
+      const router = new FleetRouter(localOf({ displayName: () => `fix ${KEY} leak` }, [session('a1', 1, 'claude')]))
+      expect(router.describe('a1')).toEqual({ name: 'fix [secret] leak', engine: 'claude', machine: 'MacbookPro.local' })
+      const [listed] = await router.listAgentsFlat()
+      expect(listed.name).toBe('fix [secret] leak')
+      expect(leaks(JSON.stringify(listed), KEY)).toBe(false)
+    })
+
+    it('another computer\'s agent named with a key is listed and described masked', async () => {
+      const router = new FleetRouter(localOf(), fleetOf([REMOTE], { other: [{ id: 'r1', name: `fix ${KEY} leak`, engine: 'codex' }] }))
+      const listed = await settled(router)
+      expect(listed.map((a) => a.name)).toEqual(['fix [secret] leak'])
+      expect(router.describe('r1')).toMatchObject({ name: 'fix [secret] leak', engine: 'codex' })
+      expect(leaks(JSON.stringify(listed), KEY)).toBe(false)
+    })
+  })
 })
 
 describe('a turn, delivered and said so', () => {
@@ -550,6 +575,55 @@ describe('a turn, delivered and said so', () => {
     expect(await router.listModels('r1')).toEqual(['m1'])
     expect(await router.listModels('a1')).toEqual(['opus'])
     expect(await new FleetRouter(localOf()).listModels('a1')).toEqual([])
+  })
+
+  describe('a key in a stored turn', () => {
+    // Joined at run time: GitHub's push protection rejects a token-shaped literal.
+    const fake = (...parts: string[]) => parts.join('')
+    const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+    const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+    // As the recaps process stores it: cut at its byte cap with `…`, here inside the key, which keeps its first 7.
+    const atCap = (before: string) => {
+      const end = `${KEY.slice(0, 7)}…`
+      return before + '\n'.repeat(FULL_TEXT_MAX_BYTES - Buffer.byteLength(before + end)) + end
+    }
+
+    it('a stored turn read back is masked', async () => {
+      const router = new FleetRouter(localOf({ recent: vi.fn(() => [{ recap: `Set ${KEY} now`, text: `Set ${KEY} now`, fullText: `Set ${KEY} now.` }] as never) }, [session('a1', 1)]))
+      expect(await router.recentSummaries('a1')).toEqual([{ recap: 'Set [secret] now', text: 'Set [secret] now', ask: '', fullText: 'Set [secret] now.' }])
+    })
+
+    it('another computer\'s recent turn whose full text ends mid-key at 8192 B shows no fragment', async () => {
+      const raw = atCap('The key is below.')
+      expect(Buffer.byteLength(raw)).toBe(FULL_TEXT_MAX_BYTES)
+      const fleet = fleetOf([REMOTE], { other: [{ id: 'r1', name: 'api' }] })
+      fleet.recentSummaries = vi.fn(async () => [{ recap: 'Done.', text: 'Done.', ask: '', fullText: raw }])
+      const router = new FleetRouter(localOf(), fleet)
+      await settled(router)
+      const [turn] = await router.recentSummaries('r1')
+      expect(leaks(turn.fullText!, KEY)).toBe(false)
+      expect(turn.fullText).toBe(maskFullText(raw))
+    })
+
+    it('a restored recap whose 180 cut split a key shows no fragment', async () => {
+      // The headline's last space is at 80, under 60% of 180, so the writer cut inside the key's run.
+      const recap = deriveTurnSummary(`${'word '.repeat(16)}${'x'.repeat(90)}=${KEY} end`)!.split('\n\n')[0]
+      expect(recap).toContain(`=${KEY.slice(0, 7)} +`)
+      const router = new FleetRouter(localOf({ recent: vi.fn(() => [{ recap, text: '' }] as never) }, [session('a1', 1)]))
+      const [turn] = await router.recentSummaries('a1')
+      expect(turn.recap).toBe(`${'word '.repeat(16).trimEnd()} +`)
+      expect(leaks(turn.recap, KEY)).toBe(false)
+    })
+
+    it('a restored headline cut inside its only run is made again from the body', async () => {
+      // An answer that opens with one long run (a URL): the writer cut the headline inside it, so its mask keeps none of
+      // it. The body, under its own cap here, still holds the run whole.
+      const [recap, text] = deriveTurnSummary(`https://example.com/${'a'.repeat(190)} is the page.`)!.split('\n\n')
+      expect(recap.endsWith('a +')).toBe(true)
+      const router = new FleetRouter(localOf({ recent: vi.fn(() => [{ recap, text }] as never) }, [session('a1', 1)]))
+      const [turn] = await router.recentSummaries('a1')
+      expect(turn.recap).toBe(recap)
+    })
   })
 })
 

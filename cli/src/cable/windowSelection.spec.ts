@@ -159,3 +159,45 @@ describe('spoken output search cursor', () => {
     expect(f.frames.at(-1)?.payload.op).toBe('cancel')
   })
 })
+
+describe('window excerpt secrets', () => {
+  // Fake secrets are joined at run time, so no line of source holds a whole token for a secret scanner to flag.
+  const KEY = ['sk-', 'F4keKey0'.repeat(4)].join('')
+  async function excerptOf(excerpt: string) {
+    const f = fixture(), p = f.cursor.command({ op: 'begin', agentId: 'agent-a' })
+    f.answer({ excerpt })
+    const result = await p
+    if (!result.ok) throw new Error('begin failed')
+    f.cursor.cancel()
+    return result.excerpt
+  }
+  it('an excerpt the window cut at 120 through a key shows no fragment', async () => {
+    const words = 'word '.repeat(22)
+    expect(await excerptOf((words + KEY).slice(0, 120))).toBe(words.trimEnd())
+  })
+  it('a cut excerpt keeps its first word', async () => {
+    const excerpt = ('ployment ' + 'of the plain words '.repeat(7)).slice(0, 120)
+    expect((await excerptOf(excerpt)).startsWith('ployment of')).toBe(true)
+  })
+  it('a cut excerpt that is one run through a key shows …', async () => {
+    expect(await excerptOf(('/' + 'dir/'.repeat(25) + KEY).slice(0, 120))).toBe('…')
+  })
+  it('a shorter excerpt with a whole key reads [secret]', async () => {
+    expect(await excerptOf(`use ${KEY} now`)).toBe('use [secret] now')
+  })
+  it('a search with no match keeps its empty excerpt', async () => {
+    const f = fixture(), begin = f.cursor.command({ op: 'begin', agentId: 'agent-a', selectionId: 'pick' })
+    f.answer(); await begin
+    const p = f.cursor.command({ op: 'search', agentId: 'agent-a', selectionId: 'pick', revision: 1, query: 'absent' })
+    f.answer({ rows: 0, excerpt: '', match: 0, matches: 0 })
+    expect(await p).toMatchObject({ ok: true, excerpt: '' })
+    f.cursor.cancel()
+  })
+  it("a pinned passage's text stays as selected", async () => {
+    const f = fixture(), begin = f.cursor.command({ op: 'begin', agentId: 'agent-a', selectionId: 'pick' })
+    f.answer(); await begin
+    const pin = f.cursor.command({ op: 'pin', agentId: 'agent-a', selectionId: 'pick', revision: 1 })
+    f.answer({ excerpt: `use ${KEY}`, text: `use ${KEY}` })
+    expect(await pin).toMatchObject({ ok: true, excerpt: 'use [secret]', text: `use ${KEY}` })
+  })
+})

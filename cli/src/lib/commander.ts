@@ -29,6 +29,9 @@ import { atomicWriteJson, jsonObject, readState } from './secureState.js'
 import { fallbackTier, type Tier, type TierInput } from './notifyTier.js'
 import { TurnStats } from '../cable/turnStats.js'
 import { errorKind } from './log.js'
+import { maskSecrets } from './secretMask.js'
+import { maskCut } from './secretMaskCut.js'
+import { FULL_TEXT_MAX_BYTES } from './recapMask.js'
 
 export type CommanderFrame = {
   type: 'commander_event'
@@ -117,7 +120,11 @@ interface SessionState {
   lastAssistantText: string
   /** The assistant's prose since its last tool call, for the Pro's action line (see latestUpdate). */
   playerUpdate: string
+  /** `playerUpdate` lost its head to the 4096 cap: its first run may be the end of a key (see replyLine). */
+  playerUpdateCut: boolean
   playerTextContinues: boolean
+  /** The reply line last read and what it was read from: a delta reads it twice and its card once more. */
+  replyRead: { from: string; cut: boolean; tail: boolean; text: string } | null
   /** The user's prompt for the current turn (from turn_started) — fed to the recap so it leads with
    *  the direct answer to what was asked. */
   lastUserMessage: string
@@ -177,15 +184,26 @@ function truncate(s: string, n: number): string {
   return s.length > n ? s.slice(0, n - 1) + '…' : s
 }
 
+/** The most of a tool input's value that is masked: its step shows 200 characters of it at most. */
+const STEP_MASK_MAX = 1024
+
+// A tool's input reaches a dial as a step: each value is masked before it is flattened and cut, since a cut could leave
+// part of a key that no shape matches any more. Only its first KB is masked, the run at that cut dropped: a whole file's
+// content masked on each tool start cost the hot path for 200 characters.
+function flatMasked(v: string): string {
+  const cut = v.length > STEP_MASK_MAX
+  return maskCut(cut ? v.slice(0, STEP_MASK_MAX) : v, { tail: cut }).text.replace(/\s+/g, ' ').trim()
+}
+
 function primaryArg(input: unknown): string {
   if (!input || typeof input !== 'object') return ''
   const obj = input as Record<string, unknown>
   for (const key of PRIMARY_KEYS) {
     const v = obj[key]
-    if (typeof v === 'string' && v.trim()) return truncate(v.replace(/\s+/g, ' ').trim(), 60)
+    if (typeof v === 'string' && v.trim()) return truncate(flatMasked(v), 60)
   }
   for (const v of Object.values(obj)) {
-    if (typeof v === 'string' && v.trim()) return truncate(v.replace(/\s+/g, ' ').trim(), 60)
+    if (typeof v === 'string' && v.trim()) return truncate(flatMasked(v), 60)
   }
   return ''
 }
@@ -195,7 +213,7 @@ function compactArgs(input: unknown): string {
   const obj = input as Record<string, unknown>
   const parts: string[] = []
   for (const [k, v] of Object.entries(obj)) {
-    if (typeof v === 'string' && v.trim()) parts.push(`${k}: ${v.replace(/\s+/g, ' ').trim()}`)
+    if (typeof v === 'string' && v.trim()) parts.push(`${k}: ${flatMasked(v)}`)
     if (parts.join(' · ').length > 200) break
   }
   return truncate(parts.join(' · '), 200)
@@ -266,19 +284,6 @@ function agentRows(agents: SessionState['agents']): Array<{ text: string; color:
 function holdsTurn(a: SessionState['agents'][number]): boolean {
   return a.doneMs === null && !a.carried
 }
-
-
-/**
- * The cap on ONE stored final answer, in bytes of UTF-8.
- *
- * Not a taste judgement — it is arithmetic against the narrowest transport that carries this. The
- * Autonomous device link opens its socket with `maxPayload: 65536` (lib/autonomous-device/direct.ts),
- * a `recap` may ask for five turns at once, and every payload is sealed and base64'd on the way out
- * (wrapPayload → roughly +37%). Five of these is 40 KiB, which lands near 55 KiB on the wire and still
- * fits. Raising it without redoing that multiplication is how frames start disappearing with no error
- * anywhere: an oversized one is dropped by the socket, not rejected by anything that logs.
- */
-const FULL_TEXT_MAX_BYTES = 8192
 
 /**
  * How much of the user's own words is kept per turn.
@@ -373,7 +378,7 @@ export class CommanderMirror {
   private stateFor(sessionId: string): SessionState {
     let st = this.states.get(sessionId)
     if (!st) {
-      st = { lastAssistantText: '', playerUpdate: '', playerTextContinues: false, lastUserMessage: '', turnOpen: false, everOpened: false, summarizing: false, lastTool: null, lastTodos: null, commands: new Map(), startedAt: null, agents: [], endPending: false, abandoned: false, endSettle: null, endDeadline: null, abort: null, quiet: false, asksBefore: undefined }
+      st = { lastAssistantText: '', playerUpdate: '', playerUpdateCut: false, playerTextContinues: false, replyRead: null, lastUserMessage: '', turnOpen: false, everOpened: false, summarizing: false, lastTool: null, lastTodos: null, commands: new Map(), startedAt: null, agents: [], endPending: false, abandoned: false, endSettle: null, endDeadline: null, abort: null, quiet: false, asksBefore: undefined }
       this.states.set(sessionId, st)
     }
     return st
@@ -389,12 +394,11 @@ export class CommanderMirror {
     // from it). Streaming cards (processing/tool/todos/done) reach only the ACTIVELY-rendered machine — a
     // background machine gets just its summary, not the live stream. Single-machine firmware defaults active to
     // hasDevice, so attached == active and everything streams exactly like before.
+    const terminal = payload.kind === 'summary'
+    if (!terminal && !this.streams()) return
     // The latest paragraph rides on the processing card; only a Pro asks for it (cableSession `activity: steps-v1`).
     const update = payload.kind === 'processing' ? this.latestUpdate(sessionId) : payload.kind === 'reply_text' ? this.replyTail(sessionId) : ''
     if (update) payload = { ...payload, update }
-    const terminal = payload.kind === 'summary'
-    const active = this.opts.active ? this.opts.active() : this.opts.hasDevice()
-    if (!terminal && !active && !this.opts.recapForce) return
     // Agent name on the summary's outer frame → background-machine device notif line 2 (see nameFor).
     const name = terminal && this.opts.nameFor ? this.opts.nameFor(sessionId) : undefined
     // A sub-agent's turn end is not announced: the flag rides the terminal cards only, so the live stream
@@ -402,6 +406,12 @@ export class CommanderMirror {
     const ending = payload.kind === 'summary' || payload.kind === 'done' || payload.kind === 'error'
     const subagent = ending && ((this.opts.isSubagent?.(sessionId) ?? false) || (this.states.get(sessionId)?.abandoned ?? false))
     this.opts.send({ type: 'commander_event', agentId: this.opts.agentIdFor?.(sessionId) ?? sessionId, dbSessionId: sessionId, ...(name ? { name } : {}), payload: subagent ? { ...payload, subagent: true } : payload })
+  }
+
+  /** Whether a live card (any but the turn's `summary`) reaches a device now: one is attached and rendering this
+   *  machine (`active`, which defaults to attached), or the test override sends it anyway. */
+  private streams(): boolean {
+    return !!this.opts.recapForce || (this.opts.hasDevice() && (this.opts.active ? this.opts.active() : true))
   }
 
   /** Recap diagnostics stay in the adapter log; the web only gets summary pending/done state. Lengths and ids
@@ -432,6 +442,7 @@ export class CommanderMirror {
           st.summarizing = false
           st.lastAssistantText = ''
           st.playerUpdate = ''
+          st.playerUpdateCut = false
           st.playerTextContinues = false
           st.lastUserMessage = e.payload.userMessage || ''
           // RECORDED HERE, WHEN IT IS ASKED — not when the answer is summarised.
@@ -475,17 +486,28 @@ export class CommanderMirror {
           break
 
         case 'text_delta': {
-          const shown = this.replyTail(sessionId)
-          if (!st.playerTextContinues) st.playerUpdate = ''
+          // The reply line is masked whole, so it is read only when its card can go: a turn no device shows paid for it on
+          // every delta, 10,000 of them in about a second.
+          const live = !options?.replay && st.turnOpen && this.streams()
+          const shown = live ? this.replyTail(sessionId) : ''
+          if (!st.playerTextContinues) {
+            st.playerUpdate = ''
+            st.playerUpdateCut = false
+            // A new block after a tool or a turn's end: joined with nothing between, a key that ended the last block
+            // glued to this one's first word and no shape matched it.
+            if (st.lastAssistantText) st.lastAssistantText += '\n\n'
+          }
           st.playerTextContinues = true
-          st.playerUpdate = (st.playerUpdate + e.payload.content).slice(-4096)
+          const reply = st.playerUpdate + e.payload.content
+          st.playerUpdateCut ||= reply.length > 4096
+          st.playerUpdate = reply.slice(-4096)
           st.lastAssistantText += e.payload.content
           // The wrap-up text landed while the turn-end was held: this IS what the hold was waiting for,
           // so drop to a short debounce (more blocks of the same message may still follow).
           if (st.endSettle) this.armSettle(sessionId, st, SUBAGENT_TEXT_SETTLE_MS)
           // The Pro's working screen shows the reply as it streams: a local-only card, sent when the paragraph
           // changed (the device path throttles it), instead of waiting for the next 5 s heartbeat.
-          if (!options?.replay && st.turnOpen && this.replyTail(sessionId) !== shown) this.emit(sessionId, { kind: 'reply_text' })
+          if (live && this.replyTail(sessionId) !== shown) this.emit(sessionId, { kind: 'reply_text' })
           break
         }
 
@@ -520,7 +542,11 @@ export class CommanderMirror {
           if (tool === 'TodoWrite') {
             const todos = (e.payload.input as TodoInput | undefined)?.todos
             if (Array.isArray(todos)) {
-              const mapped = todos.map((t) => ({ c: t?.content ?? t?.subject ?? '', s: t?.status ?? 'pending' }))
+              const mapped = todos.map((t) => {
+                // An engine's input, not checked: an item's words that are not text show as none.
+                const c: unknown = t?.content ?? t?.subject
+                return { c: typeof c === 'string' ? maskSecrets(c).text : '', s: t?.status ?? 'pending' }
+              })
               st.lastTodos = mapped
               this.emit(sessionId, { kind: 'processing', text: 'Processing', todos: mapped })
             }
@@ -529,6 +555,9 @@ export class CommanderMirror {
         }
 
         case 'turn_ended':
+          // The reply's last word is whole, so it shows (replyLine), also while the end is held; a wrap-up after it is
+          // a new block.
+          st.playerTextContinues = false
           if (options?.replay) this.notifications.cancelled(sessionId)
           // A held end is stamped when the hold lets it go: that is when the person's answer is in.
           else if (!e.payload.aborted && !st.agents.some(holdsTurn)) this.notifications.ended(sessionId)
@@ -849,9 +878,12 @@ export class CommanderMirror {
       this.opts.sendWeb({ type: 'turn_summary_pending', dbSessionId: sessionId, payload: { sessionId } })
     }
 
+    // Masked before the recap's and body's cuts, which could split a key past matching; the full text is kept raw for
+    // a fork and masked where it is read back.
+    const masked = maskSecrets(text).text
     const summary = localOnly
-      ? Promise.resolve(deriveTurnSummary(text))
-      : this.opts.summarize(text, ac.signal, userMessage, sessionId, previousRecap)
+      ? Promise.resolve(deriveTurnSummary(masked))
+      : this.opts.summarize(masked, ac.signal, userMessage, sessionId, previousRecap)
     summary
       .then((summary) => {
         const ms = Date.now() - t0
@@ -939,7 +971,8 @@ export class CommanderMirror {
         if (ac.signal.aborted || !text || st.turnOpen) return
         if (this.fullTexts.get(sessionId)?.[0] === clipBytes(text, FULL_TEXT_MAX_BYTES)) return
         const userMessage = turn?.userMessage ?? ''
-        const summary = await this.opts.summarize(text, ac.signal, userMessage, sessionId, this.summaries.get(sessionId))
+        // Masked as startSummary's; the dedupe above and the stored full text below stay raw.
+        const summary = await this.opts.summarize(maskSecrets(text).text, ac.signal, userMessage, sessionId, this.summaries.get(sessionId))
         if (ac.signal.aborted || !summary) return
         if (userMessage && this.asks.get(sessionId)?.[0] !== userMessage) this.rememberAsk(sessionId, userMessage)
         this.summaries.set(sessionId, summary)
@@ -1007,9 +1040,26 @@ export class CommanderMirror {
 
   /** Latest assistant-authored paragraph, independent of tool execution and busy state. */
   latestUpdate(sessionId: string): string {
-    const text = this.states.get(sessionId)?.playerUpdate.trim() ?? ''
-    const paragraph = text.split(/\n\s*\n/).filter(Boolean).at(-1) ?? ''
-    return clipBytes(paragraph.replace(/[\r\n\t]+/g, ' '), 188)
+    return clipBytes(this.replyLine(sessionId), 188)
+  }
+
+  /**
+   * The reply's last paragraph on one line, masked before either 188-byte cut. A key may be split where the 4096 cap
+   * dropped the head, or still be arriving at the end while the text streams: the run at that cut is dropped
+   * (maskCut), so the last word shows once white space follows it, a tool starts or the turn ends.
+   */
+  private replyLine(sessionId: string): string {
+    const st = this.states.get(sessionId)
+    if (!st) return ''
+    const tail = st.turnOpen && st.playerTextContinues && !/\s/.test(st.playerUpdate.slice(-1))
+    const read = st.replyRead
+    if (read && read.from === st.playerUpdate && read.cut === st.playerUpdateCut && read.tail === tail) return read.text
+    const paragraphs = st.playerUpdate.split(/\n\s*\n/)
+    const last = paragraphs.findLastIndex((p) => /\S/.test(p))
+    const head = st.playerUpdateCut && last === 0
+    const text = last < 0 ? '' : maskCut(paragraphs[last], { head, tail }).text.replace(/[\r\n\t]+/g, ' ').trim()
+    st.replyRead = { from: st.playerUpdate, cut: st.playerUpdateCut, tail, text }
+    return text
   }
 
   /**
@@ -1018,8 +1068,7 @@ export class CommanderMirror {
    * including the leading "\u2026" that marks the cut, cut on a codepoint boundary.
    */
   private replyTail(sessionId: string): string {
-    const text = this.states.get(sessionId)?.playerUpdate.trim() ?? ''
-    const paragraph = (text.split(/\n\s*\n/).filter(Boolean).at(-1) ?? '').replace(/[\r\n\t]+/g, ' ')
+    const paragraph = this.replyLine(sessionId)
     const bytes = Buffer.from(paragraph, 'utf8')
     if (bytes.length <= 188) return paragraph
     let start = bytes.length - (188 - 3)
