@@ -55,6 +55,8 @@ beforeEach(async () => {
 afterEach(async () => { for (const row of registry.list()) (await removeRegistryAgent(registry, row.agentId)); rmSync(root, { recursive: true, force: true }); vi.restoreAllMocks() })
 const review = () => service.request({ ...target, mode: 'inspect' })
 const remove = (reviewId: unknown) => service.request({ ...target, mode: 'delete', reviewId: String(reviewId) })
+const deleteOnce = async () => service.request({ ...target, mode: 'delete', reviewId: String((await review()).reviewId),
+  choices: { sessionData: true, worktreeData: false } })
 
 it('says where a harness works is unknown while workspaces do not answer, and asks git nothing itself', async () => {
   workspaces = () => WORKSPACES_OFF
@@ -201,8 +203,6 @@ it('previews without stopping, then deletes only reviewed history and checkpoint
 })
 describe('every record of a harness', () => {
   const KEPT = { what: 'engine-store', reason: "OpenClaw's store is kept: delete its session with OpenClaw." }
-  const deleteOnce = async () => service.request({ ...target, mode: 'delete', reviewId: String((await review()).reviewId),
-    choices: { sessionData: true, worktreeData: false } })
 
   it('an OpenClaw harness is deleted: what Harness keeps goes, its store is kept and said', async () => {
     Object.assign(session, { engine: 'openclaw', sessionId: 'agent:main:harness-1', transcriptPath: null, codexHome: null })
@@ -212,6 +212,17 @@ describe('every record of a harness', () => {
     expect(eraseRecords).toHaveBeenCalledWith(expect.objectContaining({ agentId: session.agentId }))
     expect(deleted).toHaveBeenCalledOnce()
     expect(eraseRecords.mock.invocationCallOrder[0]).toBeLessThan(deleted.mock.invocationCallOrder[0]!)
+    expect(stopped.get(session.agentId)).toBeNull()
+  })
+
+  // A file engine whose record names no transcript (a Pi harness, #4901): Harness cannot tell which file is its
+  // conversation, so nothing of the engine is erased, and the harness still leaves Harness.
+  it('a Pi record with no transcript path: deleted, kept names Pi', async () => {
+    Object.assign(session, { engine: 'pi', transcriptPath: null, codexHome: null })
+    const kept = { what: 'engine-store', reason: "Pi's conversation is kept: Harness does not know its file. Delete it in Pi." }
+    expect(await inspectNativeHistory(session)).toEqual({ bytes: 0, kept })
+    expect(await deleteOnce()).toMatchObject({ deleted: true, sessionDeleted: true, kept: [kept] })
+    expect(eraseRecords).toHaveBeenCalledOnce(); expect(deleted).toHaveBeenCalledOnce()
     expect(stopped.get(session.agentId)).toBeNull()
   })
 
@@ -409,19 +420,21 @@ describe('shared native databases', () => {
       expect(existsSync(join(session.hermesHome!, 'state.db'))).toBe(true)
     } finally { db.close() }
   })
-  it('refuses dependent conversations, new dependencies and changed schemas without partial deletion', async () => {
+  it('keeps a conversation others depend on or refer to, and refuses a new dependency or changed schema at the erase without partial deletion', async () => {
     const db = dbFixture()
     try {
       const history = await inspectNativeHistory(session)
       db.exec("INSERT INTO sessions VALUES ('child', 'selected-session')")
       await expect(eraseNativeHistory(history)).rejects.toThrow()
-      await expect(inspectNativeHistory(session)).rejects.toThrow('depend')
+      expect(await inspectNativeHistory(session)).toEqual({ bytes: 0, kept: { what: 'engine-store',
+        reason: "Hermes's conversation is kept: other Hermes conversations depend on it. Delete it in Hermes." } })
       expect(db.prepare('SELECT id FROM messages').all()).toHaveLength(2)
       db.exec("DELETE FROM sessions WHERE id='child'")
       const next = await inspectNativeHistory(session)
       db.exec('CREATE TABLE added(id TEXT REFERENCES sessions(id) ON DELETE CASCADE)')
       await expect(eraseNativeHistory(next)).rejects.toThrow()
-      await expect(inspectNativeHistory(session)).rejects.toThrow('Other engine data')
+      expect(await inspectNativeHistory(session)).toEqual({ bytes: 0, kept: { what: 'engine-store',
+        reason: "Hermes's conversation is kept: other Hermes data refers to it. Delete it in Hermes." } })
       expect(db.prepare('SELECT id FROM sessions').all()).toHaveLength(2)
     } finally { db.close() }
   })
@@ -470,15 +483,39 @@ describe('shared native databases', () => {
     } finally { restore() }
   })
 
-  it('keeps an OpenCode 2 conversation another was forked from, and still refuses a table it does not know', async () => {
+  const REFS = { what: 'engine-store', reason: "OpenCode's conversation is kept: other OpenCode data refers to it. Delete it in OpenCode." }
+  const DEPENDENTS = { what: 'engine-store', reason: "OpenCode's conversation is kept: other OpenCode conversations depend on it. Delete it in OpenCode." }
+  it('keeps an OpenCode 2 conversation another was forked from, or a table it does not know refers to', async () => {
     const { db, restore } = opencode2Fixture()
     try {
       db.exec("INSERT INTO session_v2 VALUES ('fork', 'p', NULL, 'selected-session')")
-      await expect(inspectNativeHistory(session)).rejects.toThrow('depend')
+      expect(await inspectNativeHistory(session)).toEqual({ bytes: 0, kept: DEPENDENTS })
       db.exec("DELETE FROM session_v2 WHERE id = 'fork'")
       db.exec('CREATE TABLE added(session_id TEXT REFERENCES session_v2(id) ON DELETE CASCADE)')
-      await expect(inspectNativeHistory(session)).rejects.toThrow('Other engine data')
+      expect(await inspectNativeHistory(session)).toEqual({ bytes: 0, kept: REFS })
       for (const table of opencode2Tables) expect(db.prepare(`SELECT 1 FROM ${table}`).all(), table).toHaveLength(2)
     } finally { restore() }
+  })
+
+  // A store with data Harness does not know referring to the session (#4901: 7 OpenCode harnesses refused): the
+  // harness is still deleted from Harness, and not one row of the engine's store changes.
+  describe('an OpenCode store Harness cannot safely erase from: the harness is deleted, no row changes, kept names OpenCode', () => {
+    const rows = (db: { prepare(sql: string): { all(): unknown[] } }) =>
+      Object.fromEntries(['project', 'blob', ...opencode2Tables].map(table => [table, db.prepare(`SELECT * FROM ${table}`).all()]))
+    it.each([
+      ['other data refers to it', 'CREATE TABLE added(session_id TEXT REFERENCES session_v2(id) ON DELETE CASCADE)', REFS],
+      ['a trigger on its tables', 'CREATE TRIGGER t AFTER DELETE ON session_message BEGIN SELECT 1; END', REFS],
+      ['a session that depends on it', "INSERT INTO session_v2 VALUES ('fork', 'p', NULL, 'selected-session')", DEPENDENTS],
+    ])('%s', async (_, sql, kept) => {
+      const { db, restore } = opencode2Fixture()
+      try {
+        db.exec(sql)
+        const before = rows(db)
+        expect(await deleteOnce()).toMatchObject({ deleted: true, sessionDeleted: true, kept: [kept] })
+        expect(rows(db)).toEqual(before)
+        expect(eraseRecords).toHaveBeenCalledOnce(); expect(deleted).toHaveBeenCalledOnce()
+        expect(stopped.get(session.agentId)).toBeNull()
+      } finally { restore() }
+    })
   })
 })
