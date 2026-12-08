@@ -47,6 +47,8 @@ export interface Row {
   /** An error row's agent and judge retries. */
   retries?: number
   judge_retries?: number
+  /** A Codex error row's run never had its exec line: no agent ran. */
+  unstarted?: boolean
 }
 
 /** A file's text; a missing one is empty. */
@@ -92,9 +94,10 @@ export const rangNeedlessly = (row: Row): boolean => row.grade.quiet === 0
 export const RETRIES = 2
 
 // An account limit is the login's, not the case's; a superseded row was a run a person asked to be run again; a runner
-// that died says nothing of the case either. A model the service swapped in counts: while it lasts every case-rep fails
-// so, and uncounted they would all run again until the round's cap.
-const UNCOUNTED = new Set(['account_limited', 'superseded', 'runner_died'])
+// that died, or another Codex that ran beside the run or held its start (lib/codexExec.ts), says nothing of the case
+// either, nor does a row whose run never started. A model the service swapped in counts: while it lasts every case-rep
+// fails so, and uncounted they would all run again until the round's cap.
+const UNCOUNTED = new Set(['account_limited', 'superseded', 'runner_died', 'other_codex'])
 
 /** The case-reps of `ids` (split ids, as caseMeans keys them) still to run, reps counted from 0 as the runner counts them. */
 export function pendingOf(results: Row[], errors: Row[], ids: readonly string[], reps: number): { id: string; reps: number[] }[] {
@@ -102,7 +105,7 @@ export function pendingOf(results: Row[], errors: Row[], ids: readonly string[],
   const done = new Set(results.map((row) => key(splitIdOf(row.prompt_id), row.rep)))
   const failed = new Map<string, number>()
   for (const row of errors) {
-    if (UNCOUNTED.has(row.failure_class ?? '')) continue
+    if (row.unstarted || UNCOUNTED.has(row.failure_class ?? '')) continue
     const k = key(splitIdOf(row.prompt_id), row.rep)
     failed.set(k, (failed.get(k) ?? 0) + 1)
   }
@@ -159,11 +162,12 @@ export function judgeCalls(row: Row): number {
 }
 
 /** The units a pass used (lib/climbLedger.ts), read back from the rows it added: each agent run, its follow-up turn and
- *  its retries included, on its engine's side; each probe there too; and each judge call made, on Claude's. An error row
+ *  its retries included, on its engine's side, and none for an error row whose run never started; each probe there too; and each judge call made, on Claude's. An error row
  *  that holds a judge's usage failed while grading, so each of its attempts may have made every call its case makes
  *  (`judgeCallsOf`, by split id, as unitsOf reserves them). */
 export function unitsUsed(engine: 'claude' | 'codex', judgeCallsOf: (id: string) => number, o: { results: Row[]; errors: Row[]; probes: number }): Units {
-  const runs = o.results.reduce((n, row) => n + 1 + (row.meta?.retries ?? 0), 0) + o.errors.reduce((n, row) => n + 1 + (row.retries ?? 0), 0)
+  const runs = o.results.reduce((n, row) => n + 1 + (row.meta?.retries ?? 0), 0)
+    + o.errors.reduce((n, row) => n + (row.unstarted ? 0 : 1 + (row.retries ?? 0)), 0)
   const judge = o.results.reduce((n, row) => n + judgeCalls(row), 0)
     + o.errors.reduce((n, row) => n + (row.judge_usage ? judgeCallsOf(splitIdOf(row.prompt_id)) * (1 + (row.judge_retries ?? 0)) : 0), 0)
   return engine === 'claude' ? { claude: runs + o.probes + judge, codex: 0 } : { claude: judge, codex: runs + o.probes }
