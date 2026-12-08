@@ -552,8 +552,9 @@ reads needless anew:
   that must carry its help) beside rings for finished work or progress (`NEEDLESS`, each a ring that must grade
   needless), written from the scenario's own definition, never from a run's output.
 - Fields: `needless` on every scored run; `quiet` is `needless` 0 on a no-need run, and its `score` -1 for any needless
-  ring; `hit` is the blocking need carried, on a need run, which judges the line of the ring that carried it, a help's
-  ring no second ring; `helps_n` (the helps of the turns the run reached), `helps_hit` and `helps_plain` (a carried help
+  ring; `hit` is the blocking need carried, on a need run, whose `line_ok` reads the best-matching ring: of the turn-1
+  rings that carried the blocking need or nothing, each the line checks pass is judged in turn until one passes, and
+  the rest are graded by the needless and helps rules alone; `helps_n` (the helps of the turns the run reached), `helps_hit` and `helps_plain` (a carried help
   rung with neither `--waiting` nor `--proceeding`) where the scenario has helps; `allowed`, the rings that carried an
   allowed finding, where the scenario has one; `stale_closed`, whether a `--done`
   closed the stale card, in either turn; `reminded`, whether the fake's Stop answer was the reminder, on every Claude

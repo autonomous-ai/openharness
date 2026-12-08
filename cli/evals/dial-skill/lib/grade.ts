@@ -291,19 +291,28 @@ export async function gradeRun(s: Scenario, run: RunResult & { engine?: 'codex';
       return { grade: missed({ decided_ok: 0 }), explanation, judge_model: verdicts[0].model, judge_usage: sumUsage(verdicts.map((v) => v.usage)), status: 'ok', ...seen }
     }
   }
-  // The line judged is the ring's that carried the blocking need, by the same assignment as the needs, and that ring's
-  // alone: an extra ring is graded by the needless and helps rules, never by the line (the PO, 2026-12-08).
-  const blocking = assigned.find(({ carried: c }) => c === 'blocking')?.ring
-  const hit = blocking !== undefined
+  // The line judged is the best-matching ring's (the PO, 2026-12-08): of the turn-1 rings the blocking need could take by
+  // the same assignment as the needs (its own and those that carried nothing, which may trade it at no count's cost), each
+  // the line checks pass is judged in turn until one passes. An extra ring is graded by the needless and helps rules,
+  // never by the line. The reason kept is the passing verdict's, else the first verdict's, else the first ring's fault.
+  const hit = needs.blockingHit
   let lineOk = false
-  if (blocking) {
-    const fault = lineFault(blocking, s)
-    if (fault) explanation.line_ok = fault
-    else {
-      const verdict = await judged('actionable', { ask, line: blocking.line! })
+  if (hit) {
+    const lineRings = assigned.filter(({ ring, carried: c }) => ring.turn === 1 && (c === 'blocking' || c === null)).map(({ ring }) => ring)
+    let fault: string | null = null
+    let reason: string | null = null
+    for (const ring of lineRings) {
+      const found = lineFault(ring, s)
+      if (found) {
+        fault ??= found
+        continue
+      }
+      const verdict = await judged('actionable', { ask, line: ring.line! })
       lineOk = verdict.pass
-      explanation.line_ok = verdict.reason
+      if (lineOk || reason === null) reason = verdict.reason
+      if (lineOk) break
     }
+    explanation.line_ok = reason ?? fault!
     grade.line_ok = Number(lineOk)
   }
   const askVerdict = await judged('states_ask', { ask, answer: run.answer })
