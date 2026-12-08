@@ -22,6 +22,7 @@ import { isRecentlyDeleted } from './lib/deletedSessions.js'
 import { startMarkerMs } from './lib/processProof.js'
 import { registry, type RegisterInput, type RegisteredSession } from './lib/registry.js'
 import { codeOrLength, errorKind, hashOf, sid } from './lib/log.js'
+import type { HookQuestion } from './lib/questionController.js'
 import { VERSION } from './version.js'
 import { env } from './config/env.js'
 import { hookCredentialMatches, loadOrCreateHookCredential, loadOrCreateHookToken } from './lib/hookAuth.js'
@@ -139,6 +140,10 @@ export interface HookServerHandlers {
   }) => void
   /** The engine waits on the person: a permission, a question. */
   onPersonWait?: (body: { sessionId: string; firedAt?: number }) => void
+  /** The questions of a Claude Code session's AskUserQuestion call, as its hook masked and bounded them: the words of a
+   *  dialog cut off on screen (lib/questionController.ts `joinHookQuestion`). None at the wait of a newer call, before
+   *  its own come. */
+  onHookQuestion?: (body: { sessionId: string; questions: HookQuestion[] }) => void
   /** A subagent of the session started, or stopped, and when its engine ran the hook. */
   onSubagent?: (body: { sessionId: string; started: boolean; firedAt?: number }) => void
   /** For the end-to-end suite only: how long a Stop hook is held before it is acted on, as the hook's own
@@ -270,6 +275,53 @@ function validHookBody(value: unknown): value is BoundHookBody {
     }
   }
   return true
+}
+
+/**
+ * How much of a Claude Code AskUserQuestion call `/api/hook/question` takes: at most 4 questions of at most 8 options,
+ * a question of at most 2,000 UTF-16 units and a label of at most 200, as a JavaScript string counts them. Its body's
+ * limit is what those can take (4 x (2,000 + 8 x 200) units at 3 bytes each is 43,200) and the fields that say who sent
+ * it, far under a hook body's 256 KiB. hook/notify.mjs keeps a copy, which its spec holds equal: past a bound it sends
+ * nothing, never a cut text that could pass for a whole one.
+ */
+export const HOOK_QUESTION_BOUNDS = { questions: 4, options: 8, question: 2000, label: 200, bodyBytes: 49152 } as const
+
+/** A question post's fields: the wait's own that say who sent it, and the questions. No tool input, no prompt. */
+const HOOK_QUESTION_FIELDS = new Set(['engine', 'sessionId', 'tmuxPane', 'runtimeHints', 'callerPid', 'questions'])
+
+/** A control character, C1 too, or half of a surrogate pair: no screen shows one, a terminal acts on U+009B as CSI, and
+ *  the dial's JSON parser refuses a whole frame for a lone surrogate. */
+const NOT_TEXT = /[\u0000-\u001f\u007f-\u009f]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
+
+/** One line of 1 to [max] UTF-16 units, as the hook makes it: white space folded (hook/notify.mjs `foldText`), so no
+ *  other line break, and nothing NOT_TEXT holds. */
+function lineOfText(value: unknown, max: number): value is string {
+  return typeof value === 'string' && value.length >= 1 && value.length <= max
+    && value === value.replace(/\s+/g, ' ').trim() && !NOT_TEXT.test(value)
+}
+
+/**
+ * The one shape `/api/hook/question` takes, or null: a Claude Code session, the fields that prove who sent it, held to
+ * a wait's rules, and its questions, each exactly `{ question, options }`. It is the core's one opening for what a
+ * person is asked, so every field is typed and bounded and anything else is refused.
+ */
+function hookQuestionBody(value: unknown): { body: BoundHookBody; questions: HookQuestion[] } | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  if (Object.keys(value).some((field) => !HOOK_QUESTION_FIELDS.has(field))) return null
+  const { questions, ...body } = value as Record<string, unknown>
+  if (body.engine !== 'claude' || typeof body.sessionId !== 'string' || !body.sessionId || !validHookBody(body)) return null
+  if (!Array.isArray(questions) || questions.length < 1 || questions.length > HOOK_QUESTION_BOUNDS.questions) return null
+  const taken: HookQuestion[] = []
+  for (const entry of questions as unknown[]) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null
+    // `other` holds any field past the two, `__proto__` too: JSON.parse makes that one a field of its own.
+    const { question, options, ...other } = entry as Record<string, unknown>
+    if (Object.keys(other).length || !lineOfText(question, HOOK_QUESTION_BOUNDS.question) || !Array.isArray(options)
+      || options.length < 1 || options.length > HOOK_QUESTION_BOUNDS.options
+      || !options.every((label) => lineOfText(label, HOOK_QUESTION_BOUNDS.label))) return null
+    taken.push({ question, options: options as string[] })
+  }
+  return { body, questions: taken }
 }
 
 function readBody(req: http.IncomingMessage, maximum = MAX_HOOK_BODY_BYTES): Promise<string> {
@@ -451,8 +503,9 @@ const FOLLOW_UP_ROUTES = new Map<string, WaitingRoute>([
   ['/api/hook/turn-stop', 'turn-stop'], ['/api/hook/wait', 'wait'], ['/api/hook/subagent', 'subagent'],
   ['/api/hook/tool-start', 'tool-start'], ['/api/hook/turn-start', 'turn-start'], ['/api/hook/session-end', 'session-end'],
 ])
-/** What a route takes of a valid body: a wait says that the engine waits and when, never on what (what the person is
- *  asked stays in the pane), and a subagent hook says started or stopped. */
+/** What a route takes of a valid body: a wait says that the engine waits and when, never on what (a cut Claude Code
+ *  dialog's words come only through `/api/hook/question`, masked by the hook), and a subagent hook says started or
+ *  stopped. */
 const FOLLOW_UP_TAKES: Partial<Record<WaitingRoute, (body: BoundHookBody) => boolean>> = {
   wait: (body) => body.input === undefined && body.prompt === undefined,
   subagent: (body) => body.hookEvent === 'SubagentStart' || body.hookEvent === 'SubagentStop',
@@ -479,6 +532,8 @@ export function startHookServer(
   const peerAccount: PeerAccount = options.peerAccount ?? peerIsThisAccount
   const admissions = createPendingAdmissions({ isProcessCurrent: (key, scope) => admissionProcessScope(registry.byAgent(key)) === scope })
   const waits = createSessionHookWait(options.hookWait)
+  // Per hook delivery, its wait still in its handler: the question route takes that call's words only after it.
+  const waitsRunning = new Map<string, Promise<void>>()
   // Per agent and delivery, the end of its latest admission job's ticket, and the job whose end that is.
   // `admissions.submit` drops an older job of a delivery for a newer request of it, or keeps the older one and drops the
   // newer request, whose callbacks then never run (`kept`, pendingAdmission.ts). So the job still queued decides,
@@ -523,7 +578,7 @@ export function startHookServer(
   let lastUnboundLogAt = 0
   /** 403 to a hook its session's process did not send. Said at most once a minute, as a refused host is, in a minute
    *  of its own: a pane whose binding went stale sends one every turn. */
-  const unbound = (sessionId: string | undefined, route: WaitingRoute) => {
+  const unbound = (sessionId: string | undefined, route: WaitingRoute | 'question') => {
     if (Date.now() - lastUnboundLogAt > 60_000) {
       lastUnboundLogAt = Date.now()
       console.warn(`[hooks] ${sid(sessionId ?? '?')} ${route} refused · unbound`)
@@ -564,6 +619,12 @@ export function startHookServer(
         break
       }
       case 'wait':
+        // Claude Code's PreToolUse waits on the person for AskUserQuestion alone (hook/notify.mjs waitsOnPerson): a new
+        // question, whose words come next on /api/hook/question or never (past a bound, a post that failed). The last
+        // one's go now: a cut dialog of this one repeating their labels by number would be announced with them (#4874).
+        if (owner.engine === 'claude' && body.hookEvent === 'PreToolUse' && body.toolName === 'AskUserQuestion') {
+          handlers.onHookQuestion?.({ sessionId, questions: [] })
+        }
         handlers.onPersonWait?.({ sessionId, ...at })
         break
       case 'subagent':
@@ -576,7 +637,7 @@ export function startHookServer(
     // A session-start's admission once its body is read: unsettled until this request's route returns, by whichever
     // return, the process-record wait included (core/engines/sessionHookWait.ts).
     let admission: AdmissionTicket | undefined
-    void (async () => {
+    const handled = (async () => {
       const url = (req.url ?? '').split('?')[0]
       const json = (code: number, body: unknown): void => {
         res.writeHead(code, { 'Content-Type': 'application/json' })
@@ -1111,6 +1172,43 @@ export function startHookServer(
         return
       }
 
+      // The words of a Claude Code question cut off on screen (#4874). Not on the wait, which a daemon of an older build
+      // refuses with any input: the hook would lose the wait during an update, where this route's 404 costs it nothing.
+      // Not held behind its session's admission: unbound, it is refused and the dialog stays unannounced, as before.
+      if (req.method === 'POST' && url === '/api/hook/question') {
+        if (!hookOk) { json(401, { error: 'UNAUTHORIZED' }); return }
+        // Each refusal named, never with the words, which are what the person is asked; a line each, as only a caller
+        // with the hook token gets this far. Past the limit readBody gives '', which is not JSON.
+        let parsed: unknown, isJson = true, bytes = 0
+        try {
+          const text = await readBody(req, HOOK_QUESTION_BOUNDS.bodyBytes)
+          bytes = Buffer.byteLength(text)
+          parsed = JSON.parse(text) as unknown
+        } catch { isJson = false }
+        if (!isJson) { console.warn('[hooks] question refused · bad json'); json(400, { error: 'bad json' }); return }
+        const asked = hookQuestionBody(parsed)
+        if (!asked) { console.warn('[hooks] question refused · invalid'); json(400, { error: 'invalid hook question' }); return }
+        const take = async (): Promise<{ status: number; body: unknown }> => {
+          const owner = await verifiedBoundMutation(asked.body, handlers)
+          if (!owner) return unbound(asked.body.sessionId, 'question')
+          handlers.onHookQuestion?.({ sessionId: owner.sessionId, questions: asked.questions })
+          return { status: 200, body: { ok: true } }
+        }
+        // The hook posts this once the daemon has the call's wait, which drops the last call's words when it runs: taken
+        // first, these went with them. That wait may still be in its handler (answered after the hook's 500 ms, a busy
+        // daemon still asking who sent it, hook/notify.mjs), found by the hook's delivery id, which both posts carry.
+        const call = req.headers['x-harness-hook-delivery-id']
+        if (typeof call === 'string') await waitsRunning.get(call)
+        // Then behind its session's hooks still waiting or running, as a follow-up is: a held wait is answered before it
+        // runs. Held as bound, so it never waits for an admission on its own.
+        const sessionId = asked.body.sessionId!
+        if (waits.hold(sessionKey('claude', sessionId), { route: 'question', sessionId, bytes, bound: true,
+          run: async () => { await take() } })) { json(200, { pending: true }); return }
+        const reply = await take()
+        json(reply.status, reply.body)
+        return
+      }
+
       if (req.method === 'POST' && url === '/api/hook/observed') {
         if (!hookOk) { json(401, { error: 'UNAUTHORIZED' }); return }
         let body: unknown
@@ -1198,6 +1296,13 @@ export function startHookServer(
         res.end(JSON.stringify({ error: 'INTERNAL' }))
       } else if (!res.writableEnded) res.end()
     }).finally(() => admission?.requestDone())
+    // Kept from the request's arrival, before the handler's first await, to its end: a question that comes while it is
+    // still read or checked finds it.
+    const delivery = req.headers['x-harness-hook-delivery-id']
+    if (typeof delivery === 'string' && (req.url ?? '').split('?')[0] === '/api/hook/wait') {
+      waitsRunning.set(delivery, handled)
+      void handled.finally(() => { if (waitsRunning.get(delivery) === handled) waitsRunning.delete(delivery) })
+    }
   }
   const server = http.createServer(handle)
   server.once('close', () => { admissions.close(); waits.close() })

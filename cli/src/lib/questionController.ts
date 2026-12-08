@@ -6,8 +6,8 @@ import type { ShapedQuestion, QuestionRow, QuestionView, ReviewView, PaneView } 
 export type { ShapedQuestion, QuestionRow, QuestionView, ReviewView, PaneView, FoundDialog } from '../engines/facets/screen.js'
 import { contract as amp } from '../engines/amp/contract.js'
 import { contract as kilo } from '../engines/kilo/contract.js'
-import { isApprovalDialog, offersApproval, walkKeys } from '../engines/kit/questionPane.js'
-import { errorKind } from './log.js'
+import { CHAT_ROW, isApprovalDialog, offersApproval, TYPE_ROW, walkKeys } from '../engines/kit/questionPane.js'
+import { errorKind, sid } from './log.js'
 function multiSubmitKey(engine: AgentEngine): string { return engine === 'devin' ? 'Enter' : 'Tab' }
 const STEP_MS = 350          // let the TUI repaint between keystrokes
 const TEXT_MS = 250
@@ -68,6 +68,82 @@ export function matchRow(rows: QuestionRow[], answer: string): QuestionRow | nul
   return rows.find((r) => norm(r.label) === a)
     ?? (a.length >= 3 ? rows.find((r) => norm(r.label).startsWith(a)) ?? rows.find((r) => a.startsWith(norm(r.label)) && norm(r.label).length >= 3) : undefined)
     ?? null
+}
+
+/** One question of a Claude Code AskUserQuestion call, as its PreToolUse hook sent it: masked and bounded there. */
+export interface HookQuestion { question: string; options: string[] }
+
+const fold = (text: string) => text.replace(/\s+/g, ' ').trim()
+
+/**
+ * Whether [shown], a label on screen, is [label] or its start: a label that wraps shows its first line only, and one the
+ * reader cut at the pane's edge ends in `…` (lib/paneQuestionMask.ts `maskBroken`). No lowercasing: the hook masks with
+ * the screen's rules, so a masking that differs is a different label, and nothing is joined.
+ */
+function startOf(shown: string, label: string): boolean {
+  const start = fold(shown).replace(/…$/, '').trimEnd()
+  return start !== '' && fold(label).startsWith(start)
+}
+
+/**
+ * Whether [shown], a whole dialog's question line, ends [question]: the reader takes the line right over row 1, the last
+ * of a question that wraps, and marks a run the pane broke with `…` (lib/paneQuestionMask.ts `maskBroken`).
+ */
+function endOf(shown: string, question: string): boolean {
+  const line = fold(shown).replace(/^…/, '').replace(/…$/, '').trim()
+  return line !== '' && (shown.endsWith('…') ? fold(question).includes(line) : fold(question).endsWith(line))
+}
+
+/**
+ * A cut Claude Code dialog (a `partial` view) made whole from the hook question whose options its rows show, by number:
+ * the hook's question and every option, so the dial and the apps show it and answer it with key n as a whole dialog,
+ * also for an option scrolled off. A dialog taller than its pane loses its title off the top, and Claude Code's
+ * fullscreen renderer keeps no history to read it from (#4874). Null, and nothing announced, unless every row on screen
+ * fits exactly one question's words.
+ *
+ * A whole dialog is joined too when its question line ends the hook's question and every option is on screen: whole,
+ * the reader has only a wrapped question's last line, and a pane that grows or shrinks past the dialog would otherwise
+ * make it another question, announced again under a new id, with an answer to the first refused.
+ */
+export function joinHookQuestion(view: QuestionView, hooks: readonly HookQuestion[]): QuestionView | null {
+  if (view.permission) return null
+  const numbers = view.rows.map((row) => row.number)
+  if (new Set(numbers).size !== numbers.length) return null
+  const options = view.rows.filter((row) => !TYPE_ROW.test(row.label) && !CHAT_ROW.test(row.label))
+  // Claude Code ends every AskUserQuestion dialog with its own `Type something.` row. A cut permission prompt has none,
+  // and its `1. Yes` / `2. No` may repeat the labels of a question answered earlier in the turn: joined, `1` would
+  // approve a command under that question's words.
+  const typeRow = view.typeRow ?? view.rows.find((row) => TYPE_ROW.test(row.label))
+  if (options.length < 2 || !typeRow) return null
+  const matches = hooks.flatMap((hook) => joinOne(view, options, typeRow, hook) ?? [])
+  // Two questions of one call that the rows fit alike (two Yes/No questions) but whose words differ: the tab bar that
+  // says which one is on screen is cut off, so neither is announced. The same question twice is one.
+  if (!matches.length || matches.some((match) => JSON.stringify(match) !== JSON.stringify(matches[0]))) return null
+  return matches[0]
+}
+
+function joinOne(view: QuestionView, options: QuestionRow[], typeRow: QuestionRow, hook: HookQuestion): QuestionView | null {
+  const k = hook.options.length
+  // Claude Code numbers its own rows right after the options: a row at another number is not this question's dialog.
+  if (typeRow.number !== String(k + 1)) return null
+  if (!view.partial && (options.length !== k || !endOf(view.question, hook.question))) return null
+  for (const row of view.rows) {
+    if (TYPE_ROW.test(row.label)) { if (row.number !== String(k + 1)) return null; continue }
+    if (CHAT_ROW.test(row.label)) { if (row.number !== String(k + 2)) return null; continue }
+    const n = /^[1-9]\d*$/.test(row.number) ? Number(row.number) : 0
+    if (n < 1 || n > k || !startOf(row.label, hook.options[n - 1])) return null
+  }
+  // A row scrolled off shows no checked state, and an answer toggles rows by their state: a multi-select dialog joins
+  // only with every option on screen, so a guessed state never toggles the wrong way.
+  if (view.multi && options.length !== k) return null
+  return {
+    kind: 'question',
+    ...(view.enterSubmits ? { enterSubmits: true } : {}),
+    question: hook.question,
+    rows: hook.options.map((label, i) => ({ number: String(i + 1), label, checked: options.find((row) => row.number === String(i + 1))?.checked ?? false })),
+    multi: view.multi,
+    typeRow,
+  }
 }
 
 /**
@@ -178,6 +254,8 @@ export interface AskQuestionDeps {
   acquireControl?: (sessionId: string, opts?: { forAnswer?: boolean }) => (() => void) | null
   /** The id the watcher still holds for this session's question when `view` is that question (QuestionWatcher.heldRequestId). */
   heldRequestId?: (sessionId: string, view: QuestionView) => string | undefined
+  /** The questions of this session's latest AskUserQuestion hook the watcher keeps (QuestionWatcher.hookQuestions). */
+  hookQuestions?: (sessionId: string) => readonly HookQuestion[] | undefined
   /** Injected for tests. */
   wait?: (ms: number) => Promise<void>
 }
@@ -337,6 +415,11 @@ export class AskQuestionController {
       try { view = await this.deps.readQuestion(current, capture ?? '') }
       catch { return failed('The question could not be read.') }
       if (generation !== questionCaptureGeneration(this.deps.getSession(terminalTarget))) return STALE_CHANGED
+      // A Claude Code dialog is answered as the one the watcher announced from its hook question: the same join, so the
+      // same id, and key n for option n, also for one scrolled off. Unjoined, a cut one stays cut (below).
+      if (engine === 'claude' && view?.kind === 'question') {
+        view = joinHookQuestion(view, this.deps.hookQuestions?.(current.sessionId) ?? []) ?? view
+      }
       if (!view) {
         // Nothing on screen: either the dialog was already gone, or the last keystroke submitted it.
         return answered > 0 && reviewedComplete() ? { ok: true } : STALE_GONE
@@ -534,6 +617,9 @@ const PROMPT_BASELINE_MS = 120_000
 // live question off the dial's screen — the exact failure this feature exists to prevent, inverted.
 // Two ticks costs 1.5s of delay on a real close and makes a flicker unable to cause one.
 const GONE_TICKS = 2
+// The sessions whose hook questions are kept. A hook can come for a session the watcher never stops (its turn never
+// seen to start or end), so the oldest goes past this.
+const HOOK_SESSIONS_MAX = 64
 
 // Amp and codex are here for their PERMISSION prompt, not a question tool — neither has one. That prompt
 // is drawn only in the pane and recorded nowhere, so polling the pane is the only way it is ever seen.
@@ -573,6 +659,10 @@ export class QuestionWatcher {
   private readonly preTurn = new Map<string, string>()
   /** sessionId → the pane as the daemon read it right before typing a prompt: its dialog, if any, and when. */
   private readonly beforePrompt = new Map<string, { fingerprint: string | null; at: number }>()
+  /** sessionId → the questions of its latest AskUserQuestion hook, oldest note first (noteHookQuestions). */
+  private readonly hooks = new Map<string, readonly HookQuestion[]>()
+  /** sessionId → the cut dialog last left unannounced, and why: said once, not at every poll. */
+  private readonly unjoined = new Map<string, string>()
 
 
   constructor(private readonly deps: QuestionWatcherDeps) {}
@@ -677,6 +767,30 @@ export class QuestionWatcher {
   }
 
   /**
+   * The questions a Claude Code AskUserQuestion hook sent (hookServer.ts `/api/hook/question`), masked and bounded
+   * there. They replace the session's earlier ones, so a newer dialog never takes the words of one answered at once in
+   * the terminal; a newer call's wait notes none first, for its own may never come. Kept for a session not watched yet
+   * too: the hook can come before its turn is seen to start. Never announced on their own: only a cut dialog on screen
+   * whose rows match one is (tick).
+   */
+  noteHookQuestions(sessionId: string, questions: readonly HookQuestion[]): void {
+    // Deleted first, so the map's order is the age of each session's latest note.
+    this.hooks.delete(sessionId)
+    this.hooks.set(sessionId, questions)
+    if (this.hooks.size > HOOK_SESSIONS_MAX) this.hooks.delete(this.hooks.keys().next().value as string)
+  }
+
+  /** The session's hook questions, while its turn lasts: what the answer drive joins a cut dialog with. */
+  hookQuestions(sessionId: string): readonly HookQuestion[] | undefined {
+    return this.hooks.get(sessionId)
+  }
+
+  /** The session ended: its hook questions go with it. */
+  forgetHookQuestions(sessionId: string): void {
+    this.hooks.delete(sessionId)
+  }
+
+  /**
    * Stop polling — and CLOSE any question still outstanding on this session.
    *
    * ⚠️ THIS IS THE COMMON CASE, NOT THE EDGE ONE, and leaving it out made the whole close mechanism look
@@ -694,6 +808,8 @@ export class QuestionWatcher {
     this.preTurn.delete(sessionId)
     this.blocked.delete(sessionId)
     this.told.delete(sessionId)
+    // The turn's AskUserQuestions are over with it: a dialog of a later turn must not take their words.
+    this.hooks.delete(sessionId)
     this.watching.delete(sessionId)
     if (!this.watching.size && this.timer) { clearInterval(this.timer); this.timer = undefined }
     const requestId = this.lastId.get(sessionId)
@@ -712,7 +828,9 @@ export class QuestionWatcher {
     this.beforePrompt.clear()
     this.blocked.clear()
     this.told.clear()
+    this.hooks.clear()
     this.last.clear()
+    this.unjoined.clear()
     this.lastId.clear()
     this.lastWords.clear()
     this.misses.clear()
@@ -725,6 +843,7 @@ export class QuestionWatcher {
    */
   reset(): void {
     this.last.clear()
+    this.unjoined.clear()
     this.misses.clear()
   }
 
@@ -740,6 +859,7 @@ export class QuestionWatcher {
 
   private forget(sessionId: string): void {
     this.last.delete(sessionId)
+    this.unjoined.delete(sessionId)
     this.lastId.delete(sessionId)
     this.lastWords.delete(sessionId)
     this.misses.delete(sessionId)
@@ -760,6 +880,7 @@ export class QuestionWatcher {
    */
   private noteGone(sessionId: string): void {
     this.last.delete(sessionId)   // unchanged: a dialog that comes back announces fresh
+    this.unjoined.delete(sessionId)
     const requestId = this.lastId.get(sessionId)
     if (!requestId && !this.told.has(sessionId)) return
     const misses = (this.misses.get(sessionId) ?? 0) + 1
@@ -812,7 +933,13 @@ export class QuestionWatcher {
       this.misses.delete(sessionId)
       return
     }
-    if (view?.kind === 'question' && view.partial) {
+    // A Claude Code dialog taller than its pane has lost its question off the top (#4874): its AskUserQuestion hook's
+    // question, when the rows in view match it, is that dialog whole, and it goes on as a whole one. A whole dialog
+    // that is the hook's question takes its words too, so the pane growing or shrinking leaves it the same question.
+    const onScreen = view
+    const joined = view?.kind === 'question' && (session?.engine ?? 'claude') === 'claude' ? this.joinCut(sessionId, view) : null
+    if (joined) view = joined
+    else if (view?.kind === 'question' && view.partial) {
       // Scrolled so its top is out of the pane: still open, so the client showing it keeps showing it —
       // but there is no question text to announce, and the rows in view are whichever the scroll left.
       this.misses.delete(sessionId)
@@ -827,8 +954,9 @@ export class QuestionWatcher {
     this.misses.delete(sessionId)   // a dialog on screen ends any run of misses
     const fingerprint = fingerprintOf(view)
     // Already on the pane before this turn started → it belongs to whatever came
-    // before, and has been answered. Say nothing until it changes or leaves.
-    if (this.preTurn.get(sessionId) === fingerprint) return
+    // before, and has been answered. Say nothing until it changes or leaves. Read
+    // as the screen has it, as the turn's start read it.
+    if (onScreen?.kind === 'question' && this.preTurn.get(sessionId) === fingerprintOf(onScreen)) return
     this.preTurn.delete(sessionId)
     // This turn's dialog is on screen: its close is told as a question's (onQuestionGone), not as clear.
     this.told.delete(sessionId)
@@ -849,7 +977,25 @@ export class QuestionWatcher {
     // and AskQuestionController recomputes it off the live pane before typing: a different id there
     // (and none the watcher holds for it) means a different dialog, and the answer is refused
     // (STALE_QUESTION) instead of keyed into it.
+    if (joined && onScreen?.kind === 'question' && onScreen.partial) console.log(`[question] ${sid(sessionId)} cut dialog announced from its hook question`)
     this.announce(sessionId, questionRequestId(sessionId, view), view)
+  }
+
+  /**
+   * A cut Claude Code dialog made whole from this session's hook questions (joinHookQuestion), or null. Null is said
+   * once per cut dialog and reason, in fixed words: a cut dialog nobody is shown is otherwise silent in the log.
+   */
+  private joinCut(sessionId: string, view: QuestionView): QuestionView | null {
+    const hooks = this.hooks.get(sessionId)
+    const joined = joinHookQuestion(view, hooks ?? [])
+    if (joined || !view.partial) return joined
+    const why = hooks?.length ? 'no hook question matches' : 'no hook question'
+    const said = `${why}|${fingerprintOf(view)}`
+    if (this.unjoined.get(sessionId) !== said) {
+      this.unjoined.set(sessionId, said)
+      console.log(`[question] ${sid(sessionId)} cut dialog not announced · ${why}`)
+    }
+    return null
   }
 
   private announce(sessionId: string, requestId: string, view: QuestionView): void {

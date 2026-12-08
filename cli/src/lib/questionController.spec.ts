@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { screenFor } from '../engines/screens.js'
-import type { PaneView } from '../engines/facets/screen.js'
+import type { PaneView, QuestionView } from '../engines/facets/screen.js'
 import type { RegisteredSession } from './registry.js'
-import { AskQuestionController, QuestionWatcher, partitionLabels, partitionTexts } from './questionController.js'
+import { AskQuestionController, QuestionWatcher, joinHookQuestion, partitionLabels, partitionTexts, questionRequestId, type AskQuestionDeps } from './questionController.js'
 
 const capture = readFileSync(new URL('./__fixtures__/permission-claude.txt', import.meta.url), 'utf8')
 const view = screenFor('claude').inspect(capture).question
@@ -357,5 +357,317 @@ describe('the log of an answer that was not keyed', () => {
     expect(lines[0]).toContain('[question] agent ')
     expect(lines[0]).toMatch(/\d+ chars/)
     expect(lines[0]).not.toContain('SECRET')
+  })
+})
+
+const REGION = 'Which region should the deploy use?'
+const HOOK = [{ question: REGION, options: ['us-east-1', 'eu-west-1', 'ap-south-1', 'sa-east-1'] }]
+const option = (number: string, label: string, checked = false) => ({ number, label, checked })
+// Rows 1-2 and the question scrolled off; Claude Code's own rows at the bottom, kept in the rows here (the Claude reader
+// keeps its Type something row apart and drops Chat about this: both are joined alike, below).
+const CUT: QuestionView = { kind: 'question', partial: true, question: '', multi: false, typeRow: null,
+  rows: [option('3', 'ap-south-1'), option('4', 'sa-east-1'), option('5', 'Type something.'), option('6', 'Chat about this')] }
+const WHOLE: QuestionView = { kind: 'question', question: REGION, multi: false, typeRow: option('5', 'Type something.'),
+  rows: [option('1', 'us-east-1'), option('2', 'eu-west-1'), option('3', 'ap-south-1'), option('4', 'sa-east-1')] }
+
+describe('joinHookQuestion', () => {
+  const row = option
+
+  it('joins a cut dialog to the hook question whose options its rows show, by number', () => {
+    expect(joinHookQuestion(CUT, HOOK)).toEqual(WHOLE)
+    // The reader may keep its type row apart, as a whole view does: the same join.
+    expect(joinHookQuestion({ ...CUT, rows: CUT.rows.filter((r) => r.number !== '5'), typeRow: row('5', 'Type something.') }, HOOK)).toEqual(WHOLE)
+  })
+
+  // Real captures of Claude Code 2.1.327-2.1.339 in a pane that cuts the question (engines/claude/__fixtures__/README.md).
+  it('joins the cut view the Claude reader makes of a real dialog, and not one with its Type something row off screen', () => {
+    const cache = (options: number) => [{ question: 'Which cache should the session store use?', options: ['Redis', 'Postgres', 'In-process', 'Measure first'].slice(0, options) }]
+    const cut = (name: string) => screenFor('claude').inspect(readFileSync(new URL(`../engines/claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')).question as QuestionView
+    for (const [name, typeRow] of [['question-4opt-2.1.337-60x20', 'Type something.'], ['question-4opt-2.1.339-60x20', 'Type something else']] as const) {
+      expect(cut(name)).toMatchObject({ partial: true, rows: [{ number: '2' }, { number: '3' }, { number: '4' }] })
+      expect(joinHookQuestion(cut(name), cache(4))).toEqual({ kind: 'question', question: cache(4)[0].question, multi: false,
+        rows: cache(4)[0].options.map((label, i) => option(String(i + 1), label)), typeRow: option('5', typeRow) })
+    }
+    // Two questions of one call: the cut one's rows fit only its own.
+    expect(joinHookQuestion(cut('question-tabs-2.1.339-60x20'), [{ question: 'Which queue?', options: ['NATS', 'Kafka', 'SQS', 'Redis streams'] }, ...cache(4)])?.question)
+      .toBe(cache(4)[0].question)
+    // A pane that cuts the dialog's bottom too: no Type something row on screen, so nothing tells it from a permission prompt.
+    expect(cut('question-2opt-2.1.339-60x12')).toMatchObject({ partial: true, typeRow: null })
+    expect(joinHookQuestion(cut('question-2opt-2.1.339-60x12'), cache(2))).toBeNull()
+  })
+
+  it('matches a label the screen shows the start of, whitespace folded, and the reader\'s cut mark dropped', () => {
+    const hook = [{ question: REGION, options: ['us-east-1', 'eu-west-1', 'Use the staging environment variables', 'sa-east-1'] }]
+    for (const shown of ['Use the staging environment', 'Use  the   staging', 'Use the staging…']) {
+      expect(joinHookQuestion({ ...CUT, rows: [row('3', shown), ...CUT.rows.slice(1)] }, hook)?.rows[2].label).toBe(hook[0].options[2])
+    }
+  })
+
+  it('joins nothing when a row is not the hook\'s option of its number', () => {
+    for (const rows of [
+      [row('3', 'eu-west-1'), row('4', 'sa-east-1')],                             // another label at 3
+      [row('4', 'sa-east-1')],                                                     // fewer than two option rows
+      [row('3', 'ap-south-1'), row('4', 'sa-east-1'), row('5', 'me-central-1')],   // a row past the hook's 4
+      [row('3', '(3) ap-south-1'), row('4', 'sa-east-1')],                         // masks that differ: the screen's prefix
+      [row('3', 'ap-south-1x'), row('4', 'sa-east-1')],                            // longer than the hook's label
+      [row('3', 'ap-south-1'), row('3', 'ap-south-1'), row('4', 'sa-east-1')],     // a number twice
+      [row('3', '…'), row('4', 'sa-east-1')],                                      // only the cut mark
+    ]) expect(joinHookQuestion({ ...CUT, rows: [...rows, row(String(Number(rows.at(-1)!.number) + 1), 'Type something.')] }, HOOK)).toBeNull()
+  })
+
+  it('never joins a cut dialog with no Type something row, or with Claude Code\'s own rows at other numbers', () => {
+    const yesNo = [{ question: 'Ship it?', options: ['Yes', 'No'] }]
+    expect(joinHookQuestion({ ...CUT, rows: [row('1', 'Yes'), row('2', 'No')] }, yesNo)).toBeNull()   // a cut permission prompt
+    expect(joinHookQuestion({ ...CUT, rows: [...CUT.rows.slice(0, 2), row('6', 'Type something.')] }, HOOK)).toBeNull()
+    expect(joinHookQuestion({ ...CUT, rows: [...CUT.rows.slice(0, 3), row('7', 'Chat about this')] }, HOOK)).toBeNull()
+    expect(joinHookQuestion({ ...CUT, rows: CUT.rows.slice(0, 2), typeRow: row('6', 'Type something.') }, HOOK)).toBeNull()
+  })
+
+  it('joins nothing when two hook questions match with other words, and one when they are the same', () => {
+    const twice = [{ question: REGION, options: HOOK[0].options }, { question: 'And the backup region?', options: HOOK[0].options }]
+    expect(joinHookQuestion(CUT, twice)).toBeNull()
+    expect(joinHookQuestion(CUT, [HOOK[0], HOOK[0]])).toEqual(WHOLE)
+    // The other question of the call does not match: the one that does is joined.
+    expect(joinHookQuestion(CUT, [{ question: 'Size?', options: ['S', 'M'] }, HOOK[0]])).toEqual(WHOLE)
+  })
+
+  it('joins a multi-select cut dialog only with every option row on screen, keeping each row\'s checked state', () => {
+    const multi = { ...CUT, multi: true }
+    expect(joinHookQuestion(multi, HOOK)).toBeNull()
+    const all = { ...multi, rows: [row('1', 'us-east-1', true), row('2', 'eu-west-1'), row('3', 'ap-south-1', true), row('4', 'sa-east-1'),
+      row('5', 'Type something'), row('6', 'Chat about this')] }
+    expect(joinHookQuestion(all, HOOK)).toMatchObject({ multi: true, rows: [{ checked: true }, { checked: false }, { checked: true }, { checked: false }] })
+  })
+
+  it('joins nothing for a whole view of other words, a permission prompt, or no hook question', () => {
+    expect(joinHookQuestion({ ...WHOLE, question: 'Which zone should the deploy use?' }, HOOK)).toBeNull()
+    expect(joinHookQuestion({ ...CUT, permission: true }, HOOK)).toBeNull()
+    expect(joinHookQuestion(CUT, [])).toBeNull()
+  })
+})
+
+describe('a cut Claude Code dialog and its hook question', () => {
+  const session = (engine: RegisteredSession['engine'] = 'claude') => ({ agentId: 'a1', sessionId: 's1', engine, active: true }) as RegisteredSession
+  const tick = (w: QuestionWatcher) => (w as unknown as { tick: (id: string) => Promise<void> }).tick('s1')
+  // A watcher whose reads find `views` in turn, then the last one again.
+  const watching = (views: PaneView[], engine: RegisteredSession['engine'] = 'claude') => {
+    const readQuestion = vi.fn(async (): Promise<PaneView> => views.at(-1)!)
+    for (const view of views) readQuestion.mockResolvedValueOnce(view)
+    const onQuestion = vi.fn()
+    const w = new QuestionWatcher({ getSession: () => session(engine), capture: async () => 'pane', hasDevice: () => true, readQuestion, onQuestion })
+    return { w, onQuestion }
+  }
+  // A controller whose reads find `views` in turn, then no dialog: the answer went in.
+  const answering = (views: PaneView[], hookQuestions: AskQuestionDeps['hookQuestions'], engine: RegisteredSession['engine'] = 'claude') => {
+    const apply = vi.fn(async (_step: unknown) => true)
+    const readQuestion = vi.fn(async (): Promise<PaneView> => null)
+    for (const view of views) readQuestion.mockResolvedValueOnce(view)
+    const controller = new AskQuestionController({ getSession: () => session(engine), capture: async () => 'pane', readQuestion,
+      sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true), acquireControl: () => vi.fn(), wait: async () => {},
+      questionControlFor: () => ({ apply }), hookQuestions })
+    return { controller, apply }
+  }
+  const quiet = () => { vi.spyOn(console, 'warn').mockImplementation(() => {}); return vi.spyOn(console, 'log').mockImplementation(() => {}) }
+  const lines = (log: ReturnType<typeof quiet>) => log.mock.calls.map(([line]) => String(line))
+  const ID = questionRequestId('s1', joinHookQuestion(CUT, HOOK)!)
+  const ASKED = [{ key: REGION, q: REGION, options: HOOK[0].options, multi: false, canText: true }]
+  // The person scrolled: row 2 is in view now, the rows' numbers unchanged.
+  const SCROLLED: QuestionView = { ...CUT, rows: [option('2', 'eu-west-1'), ...CUT.rows] }
+
+  it('announces a cut Claude Code dialog whole, with its hook question\'s words, once', async () => {
+    const log = quiet()
+    const { w, onQuestion } = watching([CUT])
+    w.noteHookQuestions('s1', HOOK)
+    await tick(w); await tick(w)
+    expect(onQuestion).toHaveBeenCalledExactlyOnceWith('s1', ID, ASKED, { permission: false, dialog: REGION })
+    expect(lines(log)).toEqual(['[question] s1 cut dialog announced from its hook question'])
+  })
+
+  it('a cut dialog that scrolls keeps its id and is not announced again', async () => {
+    quiet()
+    const { w, onQuestion } = watching([CUT, SCROLLED])
+    w.noteHookQuestions('s1', HOOK)
+    await tick(w); await tick(w)
+    expect(onQuestion).toHaveBeenCalledOnce()
+    // A device that joins is told it again, under the same id.
+    w.reset(); await tick(w)
+    expect(onQuestion).toHaveBeenCalledTimes(2)
+    expect(onQuestion.mock.calls[1][1]).toBe(ID)
+    // An answer to the id announced on the first rows is keyed into the scrolled ones.
+    const { controller, apply } = answering([SCROLLED], () => HOOK)
+    expect(await controller.answer({ requestId: ID, sessionId: 's1', answers: { [REGION]: 'us-east-1' } })).toEqual({ ok: true })
+    expect(apply).toHaveBeenCalledExactlyOnceWith({ kind: 'select', row: option('1', 'us-east-1'), enterSubmits: undefined })
+  })
+
+  it('announces nothing for a cut dialog with no hook question, or none that matches, and says so once', async () => {
+    const log = quiet()
+    const { w, onQuestion } = watching([CUT])
+    await tick(w); await tick(w)
+    w.noteHookQuestions('s1', [{ question: 'Which size?', options: ['small', 'medium', 'large'] }])
+    await tick(w); await tick(w)
+    expect(onQuestion).not.toHaveBeenCalled()
+    expect(lines(log)).toEqual([
+      '[question] s1 cut dialog not announced · no hook question',
+      '[question] s1 cut dialog not announced · no hook question matches',
+    ])
+  })
+
+  it('never joins another engine\'s cut dialog', async () => {
+    const log = quiet()
+    const { w, onQuestion } = watching([CUT], 'codex')
+    w.noteHookQuestions('s1', HOOK)
+    await tick(w)
+    expect(onQuestion).not.toHaveBeenCalled()
+    expect(log).not.toHaveBeenCalled()
+    const { controller, apply } = answering([CUT], () => HOOK, 'codex')
+    expect(await controller.answer({ requestId: ID, sessionId: 's1', answers: { [REGION]: 'us-east-1' } }))
+      .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'The question is scrolled out of view.' })
+    expect(apply).not.toHaveBeenCalled()
+  })
+
+  it('announces a whole dialog from the screen, not from its hook question', async () => {
+    const { w, onQuestion } = watching([WHOLE])
+    w.noteHookQuestions('s1', [{ question: 'Other words?', options: HOOK[0].options }])
+    await tick(w)
+    expect(onQuestion).toHaveBeenCalledExactlyOnceWith('s1', questionRequestId('s1', WHOLE), ASKED, { permission: false, dialog: REGION })
+  })
+
+  it('drops the hook questions at the turn\'s end, on forget and on stopAll', async () => {
+    quiet()
+    for (const drop of ['stop', 'forget', 'stopAll'] as const) {
+      const { w, onQuestion } = watching([CUT])
+      w.noteHookQuestions('s1', HOOK)
+      if (drop === 'stop') w.stop('s1')   // turn_ended
+      if (drop === 'forget') w.forgetHookQuestions('s1')
+      if (drop === 'stopAll') w.stopAll()
+      expect(w.hookQuestions('s1')).toBeUndefined()
+      await tick(w)
+      expect(onQuestion).not.toHaveBeenCalled()
+    }
+    // A device that joins ends nothing: the question is still asked.
+    const { w } = watching([CUT])
+    w.noteHookQuestions('s1', HOOK)
+    w.reset()
+    expect(w.hookQuestions('s1')).toEqual(HOOK)
+  })
+
+  it('a newer hook question replaces the older one', async () => {
+    quiet()
+    const { w, onQuestion } = watching([CUT])
+    // An earlier AskUserQuestion of the turn, answered at once in the terminal, with the same options.
+    w.noteHookQuestions('s1', [{ question: 'An earlier question?', options: HOOK[0].options }])
+    w.noteHookQuestions('s1', HOOK)
+    expect(w.hookQuestions('s1')).toEqual(HOOK)
+    await tick(w)
+    expect(onQuestion).toHaveBeenCalledExactlyOnceWith('s1', ID, ASKED, { permission: false, dialog: REGION })
+  })
+
+  // A newer AskUserQuestion's wait comes with none (hookServer.ts): its words did not come, and the cut dialog is not
+  // announced rather than announced with the words of the one before it.
+  it('a newer hook with no questions leaves none of the older one', async () => {
+    const log = quiet()
+    const { w, onQuestion } = watching([CUT])
+    w.noteHookQuestions('s1', HOOK)
+    w.noteHookQuestions('s1', [])
+    await tick(w)
+    expect(onQuestion).not.toHaveBeenCalled()
+    expect(lines(log)).toEqual(['[question] s1 cut dialog not announced · no hook question'])
+  })
+
+  it('keeps at most 64 sessions\' hook questions, dropping the oldest', () => {
+    const { w } = watching([])
+    for (let i = 0; i < 64; i++) w.noteHookQuestions(`s${i}`, HOOK)
+    w.noteHookQuestions('s0', HOOK)   // noted again: the newest now
+    w.noteHookQuestions('s64', HOOK)
+    expect(w.hookQuestions('s1')).toBeUndefined()
+    for (const id of ['s0', 's2', 's63', 's64']) expect(w.hookQuestions(id)).toEqual(HOOK)
+  })
+
+  it('keys an option scrolled off screen by its number', async () => {
+    quiet()
+    const hookQuestions = vi.fn(() => HOOK)
+    const picked = answering([CUT], hookQuestions)
+    expect(await picked.controller.answer({ requestId: ID, sessionId: 's1', answers: { [REGION]: 'us-east-1' } })).toEqual({ ok: true })
+    expect(picked.apply).toHaveBeenCalledExactlyOnceWith({ kind: 'select', row: option('1', 'us-east-1'), enterSubmits: undefined })
+    expect(hookQuestions).toHaveBeenCalledWith('s1')
+    // The form reviewed on a device: the question as announced, every option the hook's.
+    const reviewed = answering([CUT], () => HOOK)
+    expect(await reviewed.controller.answer({ requestId: ID, sessionId: 's1', answers: { [REGION]: 'us-east-1' },
+      expectedQuestions: ASKED, selectedLabels: { [REGION]: ['us-east-1'] } })).toEqual({ ok: true })
+    expect(reviewed.apply).toHaveBeenCalledExactlyOnceWith({ kind: 'select', row: option('1', 'us-east-1'), enterSubmits: undefined })
+    // Words that name no option go to Claude Code's own Type something row.
+    const typed = answering([CUT], () => HOOK)
+    expect(await typed.controller.answer({ requestId: ID, sessionId: 's1', answers: { [REGION]: 'me-central-1' } })).toEqual({ ok: true })
+    expect(typed.apply).toHaveBeenCalledExactlyOnceWith({ kind: 'text', row: option('5', 'Type something.'), text: 'me-central-1' })
+  })
+
+  it('refuses an answer once the turn\'s end dropped the hook question', async () => {
+    quiet()
+    const { w } = watching([CUT])
+    w.noteHookQuestions('s1', HOOK)
+    w.stop('s1')
+    const { controller, apply } = answering([CUT], (id) => w.hookQuestions(id))
+    expect(await controller.answer({ requestId: ID, sessionId: 's1', answers: { [REGION]: 'us-east-1' } }))
+      .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'The question is scrolled out of view.' })
+    expect(apply).not.toHaveBeenCalled()
+  })
+
+  it('answers the first question of a cut call and leaves the next cut one for its own announce', async () => {
+    quiet()
+    const SIZE = { question: 'Which size?', options: ['small', 'medium', 'large'] }
+    const CALL = [HOOK[0], SIZE]
+    const NEXT: QuestionView = { ...CUT, rows: [option('2', 'medium'), option('3', 'large'), option('4', 'Type something.'), option('5', 'Chat about this')] }
+    const { controller, apply } = answering([CUT, NEXT], () => CALL)
+    expect(await controller.answer({ requestId: ID, sessionId: 's1', answers: { [REGION]: 'sa-east-1' } })).toEqual({ ok: true })
+    expect(apply).toHaveBeenCalledExactlyOnceWith({ kind: 'select', row: option('4', 'sa-east-1'), enterSubmits: undefined })
+    const { w, onQuestion } = watching([CUT, NEXT])
+    w.noteHookQuestions('s1', CALL)
+    await tick(w); await tick(w)
+    expect(onQuestion.mock.calls.map(([, , [asked]]) => asked.q)).toEqual([REGION, SIZE.question])
+  })
+
+  // A pane that grows or shrinks past the dialog's height while it is asked: whole, the reader takes the question's last
+  // line only, so a question that wraps reads other words than its hook's. Real captures of Claude Code 2.1.337, the
+  // question made to wrap at 60 columns.
+  describe('going between cut and whole', () => {
+    const fixture = (name: string) => readFileSync(new URL(`../engines/claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
+    const LONG = 'Which cache should the session store use for the binder and the relay, now and next week?'
+    const CACHE = [{ question: LONG, options: ['Redis', 'Postgres', 'In-process', 'Measure first'] }]
+    const read = (capture: string) => screenFor('claude').inspect(capture).question as QuestionView
+    const cut = read(fixture('question-4opt-2.1.337-60x20'))
+    const whole = read(fixture('question-4opt-2.1.337-60x27')
+      .replace('Which cache should the session store use?', 'Which cache should the session store use for the binder\nand the relay, now and next week?'))
+    const id = questionRequestId('s1', joinHookQuestion(cut, CACHE)!)
+    const asked = [{ key: LONG, q: LONG, options: CACHE[0].options, multi: false, canText: true }]
+
+    it('is one question under one id, in its hook\'s words, whichever way the pane goes', async () => {
+      quiet()
+      expect(whole).toMatchObject({ question: 'and the relay, now and next week?' })
+      for (const views of [[cut, whole, cut], [whole, cut, whole]]) {
+        const { w, onQuestion } = watching(views)
+        w.noteHookQuestions('s1', CACHE)
+        await tick(w); await tick(w); await tick(w)
+        expect(onQuestion).toHaveBeenCalledExactlyOnceWith('s1', id, asked, { permission: false, dialog: LONG })
+      }
+    })
+
+    it('takes the answer to the cut dialog\'s id once the dialog is whole, and the other way', async () => {
+      quiet()
+      for (const view of [whole, cut]) {
+        const { controller, apply } = answering([view], () => CACHE)
+        expect(await controller.answer({ requestId: id, sessionId: 's1', answers: { [LONG]: 'Postgres' },
+          expectedQuestions: asked, selectedLabels: { [LONG]: ['Postgres'] } })).toEqual({ ok: true })
+        expect(apply).toHaveBeenCalledExactlyOnceWith({ kind: 'select', row: option('2', 'Postgres'), enterSubmits: undefined })
+      }
+    })
+
+    it('reads a whole dialog from the screen when its question line ends no hook question, or an option is not on screen', async () => {
+      expect(joinHookQuestion(whole, [{ ...CACHE[0], question: 'Which cache should the session store use?' }])).toBeNull()
+      expect(joinHookQuestion({ ...whole, rows: whole.rows.slice(1) }, CACHE)).toBeNull()
+      const { w, onQuestion } = watching([whole])
+      w.noteHookQuestions('s1', [{ ...CACHE[0], question: 'Which cache should the session store use?' }])
+      await tick(w)
+      expect(onQuestion.mock.calls[0][2][0].q).toBe('and the relay, now and next week?')
+    })
   })
 })

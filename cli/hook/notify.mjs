@@ -2233,6 +2233,147 @@ const ENGINE_NAMES = {
   copilot: 'Copilot', openclaw: 'OpenClaw', terminal: 'Terminal',
 }
 
+// ---- AskUserQuestion's questions, as the daemon is told them (src/hookNotify.question.spec.ts) ----
+// The words of a Claude Code question its pane shows cut off (#4874). The hook cannot import the daemon's mask, and a
+// second shipped file would break every older installer's update, so this block keeps a copy, which that spec runs on
+// its own (Buffer its one global) and holds to the daemon's code.
+
+// How much /api/hook/question takes: src/hookServer.ts HOOK_QUESTION_BOUNDS, which that spec keeps this equal to.
+const QUESTION_BOUNDS = { questions: 4, options: 8, question: 2000, label: 200, bodyBytes: 49152 }
+
+// A copy of src/lib/secretMask.ts, every constant and regex as there: its comments give each rule's reason.
+const MASK = '[secret]'
+
+const SHAPES = new RegExp([
+  /-----BEGIN[A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END[A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/,
+  /(?<![A-Za-z0-9])sk-[\w-]{20,}/,
+  /(?<![A-Za-z0-9])gh[opsur]_[A-Za-z0-9]{36,}/,
+  /(?<![A-Za-z0-9])github_pat_\w{22,}/,
+  /(?<![A-Za-z0-9])xox[a-z]-[A-Za-z0-9-]{10,}/,
+  /(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])/,
+  /(?<![A-Za-z0-9])glpat-[\w-]{20,}/,
+  /(?<![A-Za-z0-9])AIza[\w-]{35}/,
+  /(?<![A-Za-z0-9])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{24,}/,
+  /(?<![A-Za-z\d-])eyJ(?:[A-Za-z\d-]|_(?!eyJ))+\.eyJ[\w-]+\.[\w-]*/,
+].map((shape) => shape.source).join('|'), 'g')
+
+const AUTH_TOKEN = /(\b(?:bearer|basic)\s+|\bauthorization:\s*(?:[a-z]+\s+)?)((?:[\w~+/-]|\[secret\])+(?:\.(?:[\w~+/-]|\[secret\])+)*={0,2})/gi
+const MIN_AUTH_TOKEN = 16
+
+const URL_PASSWORD = /(:\/\/[^\s:/?#]*:)([^\s/?#]+)(?=@)/g
+
+const AWS_SECRET = /(?<![^\s"'`=:])[A-Za-z\d/+]{40}(?=[.,;)]*(?![^\s"'`=:]))/g
+
+const TOKENS = /sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}|[\w+-]{32,}={0,2}/g
+const INTEGRITY = /^sha(?:256|384|512)-/
+
+const MIN_ENTROPY = 4.3
+const MIN_CLASS_CHANGES = 0.4
+const MIN_LETTER_DIGIT = 0.2
+
+function entropy(token) {
+  const counts = new Map()
+  for (const c of token) counts.set(c, (counts.get(c) ?? 0) + 1)
+  let bits = 0
+  for (const n of counts.values()) bits -= (n / token.length) * Math.log2(n / token.length)
+  return bits
+}
+
+const DIGIT = 2
+const OTHER = 3
+const charClass = (c) => (/[a-z]/.test(c) ? 0 : /[A-Z]/.test(c) ? 1 : /\d/.test(c) ? DIGIT : OTHER)
+
+function changes(token) {
+  let classes = 0
+  let letterDigit = 0
+  for (let i = 1; i < token.length; i++) {
+    const [a, b] = [charClass(token[i - 1]), charClass(token[i])]
+    if (a === b) continue
+    classes++
+    if (a !== OTHER && b !== OTHER && (a === DIGIT || b === DIGIT)) letterDigit++
+  }
+  return { classes: classes / (token.length - 1), letterDigit: letterDigit / (token.length - 1) }
+}
+
+function looksRandom(token) {
+  if (INTEGRITY.test(token) || !/[A-Za-z]/.test(token) || !/\d/.test(token) || entropy(token) < MIN_ENTROPY) return false
+  const { classes, letterDigit } = changes(token)
+  return classes >= MIN_CLASS_CHANGES || letterDigit >= MIN_LETTER_DIGIT
+}
+
+function looksLikeAuthToken(token) {
+  if (token.length < MIN_AUTH_TOKEN || !/[A-Z\d]/.test(token.slice(1))) return false
+  return /\d/.test(token) || changes(token).classes >= MIN_CLASS_CHANGES
+}
+
+function maskSecrets(text) {
+  let count = 0
+  const mask = () => {
+    count++
+    return MASK
+  }
+  const masked = text
+    .replace(SHAPES, mask)
+    .replace(AUTH_TOKEN, (match, scheme, token) =>
+      token.includes(MASK) ? scheme + MASK : looksLikeAuthToken(token) ? scheme + mask() : match)
+    .replace(URL_PASSWORD, (_match, user, password) => user + (password.includes(MASK) ? MASK : mask()))
+    .replace(AWS_SECRET, (key) => (!key.startsWith('/') && !key.includes('//') && looksRandom(key) ? mask() : key))
+    .replace(TOKENS, (token) => (looksRandom(token) ? mask() : token))
+  return { text: masked, count }
+}
+
+// A copy of src/lib/paneQuestionMask.ts's norm, DIAL_LABEL_BYTES, dialCut and alike: how the daemon reads a label, and
+// when it could take an answer meant for one label as another's.
+function norm(value) {
+  return value.toLowerCase().replace(/\s+/g, ' ').replace(/[.…]+$/, '').trim()
+}
+
+const DIAL_LABEL_BYTES = 80
+const dialCut = (label) => Buffer.from(label).subarray(0, DIAL_LABEL_BYTES).toString()
+
+function alike(a, b) {
+  return a.startsWith(b) || b.startsWith(a) || dialCut(a) === dialCut(b)
+}
+
+/** [text] on one line, as the daemon's join folds the screen's: Claude Code wraps a long question or label. */
+const foldText = (text) => text.replace(/\s+/g, ' ').trim()
+
+/**
+ * The questions of an AskUserQuestion call ([toolInput], Claude Code's own) in the one shape /api/hook/question takes
+ * (src/hookServer.ts hookQuestionBody): each question and its options' labels, with no header, multiSelect or
+ * description, shaped as src/lib/paneQuestionMask.ts maskPaneView shapes a whole dialog, so a cut dialog's rows on screen
+ * read as the start of these labels: masked, a label that reads as another only once masked gains its number, a question
+ * the mask changed in a call of two or more gains its place. Null for any other input, a text empty or holding a control
+ * character once folded, or one past its bound before or after the shaping: a cut text could pass for a whole one, and
+ * the raw bound comes first, so a huge input is never masked.
+ */
+function askedQuestions(toolInput) {
+  const asked = toolInput?.questions
+  if (!Array.isArray(asked) || asked.length < 1 || asked.length > QUESTION_BOUNDS.questions) return null
+  const shaped = []
+  for (const [i, entry] of asked.entries()) {
+    const options = entry?.options
+    if (typeof entry?.question !== 'string' || entry.question.length > QUESTION_BOUNDS.question
+      || !Array.isArray(options) || options.length < 1 || options.length > QUESTION_BOUNDS.options
+      || !options.every((option) => typeof option?.label === 'string' && option.label.length <= QUESTION_BOUNDS.label)) return null
+    const texts = [entry.question, ...options.map((option) => option.label)].map(foldText)
+    // C1 too, as the route refuses (src/hookServer.ts NOT_TEXT): U+009B is a terminal's CSI, U+0085 a break no fold takes.
+    if (texts.some((text) => !text || /[\u0000-\u001f\u007f-\u009f]/.test(text))) return null
+    const [question, ...labels] = texts
+    const maskedQuestion = maskSecrets(question).text
+    const masked = labels.map((label) => maskSecrets(label).text)
+    const read = masked.map(norm)
+    const raw = labels.map(norm)
+    const words = maskedQuestion !== question && asked.length >= 2 ? `(${i + 1}) ${maskedQuestion}` : maskedQuestion
+    const shapedLabels = masked.map((label, j) =>
+      (read.some((other, m) => alike(other, read[j]) && !alike(raw[m], raw[j])) ? `(${j + 1}) ${label}` : label))
+    if (words.length > QUESTION_BOUNDS.question || shapedLabels.some((label) => label.length > QUESTION_BOUNDS.label)) return null
+    shaped.push({ question: words, options: shapedLabels })
+  }
+  return shaped
+}
+// ---- end of AskUserQuestion's questions ----
+
 function validRegistryString(value, max = 4096) {
   return typeof value === 'string' && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value)
 }
@@ -2746,14 +2887,25 @@ async function main() {
   }
 
   // What Claude Code and Codex tell the daemon of a pane's turn beyond its registration: a wait on the person, a
-  // subagent of Claude Code's, and Codex's own turn end and interrupt. The event and the tool's name only, never a tool's
-  // input or what is asked. Every answer, none included, leaves the hook silent on stdout with exit 0, which both
-  // engines read as no decision (main()'s finally).
+  // subagent of Claude Code's, and Codex's own turn end and interrupt. The wait carries the event and the tool's name
+  // only, never a tool's input or what is asked; Claude Code's AskUserQuestion questions go on their own to
+  // /api/hook/question, masked and bounded (askedQuestions). Every answer, none included, leaves the hook silent on
+  // stdout with exit 0, which both engines read as no decision (main()'s finally).
   if (engine === 'claude' || engine === 'codex') {
     const sessionId = input.session_id
     if (event === 'PreToolUse' || event === 'PermissionRequest' || event === 'Elicitation') {
       if (waitsOnPerson(engine, event, input)) {
-        await post(port, '/api/hook/wait', { sessionId, hookEvent: event, toolName: input.tool_name, ...mutationFields })
+        const waited = await post(port, '/api/hook/wait', { sessionId, hookEvent: event, toolName: input.tool_name, ...mutationFields })
+        // After the wait, which a daemon of an older build takes while it has no such route: its 404 costs nothing. Only
+        // to a daemon that has the wait, answered or 'late': a busy one answers after this hook's 500 ms, and lost the
+        // words of every dialog it was slow on; it runs these after that wait (src/hookServer.ts). Not to one that
+        // refused it or none: Claude Code holds the dialog for this hook, and a hung daemon costs it one more 500 ms at
+        // most. Claude Code's PreToolUse waits on the person for AskUserQuestion alone (waitsOnPerson).
+        const taken = waited === true || waited === 'late'
+        const questions = taken && engine === 'claude' && event === 'PreToolUse' ? askedQuestions(input.tool_input) : null
+        const body = questions && { sessionId, questions, ...mutationFields }
+        // Past the route's own limit nothing is sent, never fewer questions.
+        if (body && Buffer.byteLength(JSON.stringify(body)) <= QUESTION_BOUNDS.bodyBytes) await post(port, '/api/hook/question', body)
       }
       return
     }

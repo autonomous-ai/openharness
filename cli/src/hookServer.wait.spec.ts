@@ -221,6 +221,31 @@ describe('a follow-up hook of a session being admitted', () => {
     expect(handlers.onTurnStart).toHaveBeenCalledOnce()
   })
 
+  // The hook posts an AskUserQuestion's words once the daemon took its wait (hook/notify.mjs), which is "taken" when
+  // held too. The wait drops the last call's words when it runs (#4874): words that ran first would go with them.
+  it('runs an AskUserQuestion\'s words after its wait that waits behind its session\'s hooks', async () => {
+    let replay: Promise<void> | undefined
+    const resolveHookAgent = vi.fn(async ({ onWait }: { onWait?: () => void }) => {
+      if (!onWait && replay) { const slow = replay; replay = undefined; wake(); await slow }
+      return registry.byPaneEngine('%1', 'claude') ?? null
+    })
+    const onHookQuestion = vi.fn(wake)
+    const { handlers, post } = await start({ resolveHookAgent, onHookQuestion })
+    await holdStart(post)
+    expect(await post('turn-stop', followUp(), firedAt(1_000))).toEqual(held)
+    const slow = gate()
+    replay = slow.promise
+    await bind(handlers)
+    await until(() => replay === undefined)
+    expect(await post('wait', followUp({ hookEvent: 'PreToolUse', toolName: 'AskUserQuestion' }), firedAt(2_000))).toEqual(held)
+    const questions = [{ question: 'Which region?', options: ['us-east-1', 'eu-west-1'] }]
+    expect(await post('question', { engine: 'claude', sessionId: NEW, tmuxPane: '%1', questions })).toEqual(held)
+    expect(onHookQuestion).not.toHaveBeenCalled()
+    slow.open()
+    await until(() => lines.includes(`[hooks] ${N} waiting hooks ran · 3`))
+    expect(onHookQuestion.mock.calls).toEqual([[{ sessionId: NEW, questions: [] }], [{ sessionId: NEW, questions }]])
+  })
+
   it('admits a later prompt while an earlier Stop waits', async () => {
     const { handlers, post } = await start()
     await holdStart(post)

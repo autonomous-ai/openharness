@@ -1,10 +1,11 @@
 /**
  * An agent's question at its edges, for Claude Code and Codex: asked while no window is open, answered
  * in the terminal by hand, answered by two windows at once, cancelled with Esc, and still open across a
- * daemon restart, and asked in a turn the previous turn's late Stop hook arrives in. Every window ends with
+ * daemon restart, asked in a turn the previous turn's late Stop hook arrives in, and (Claude Code) drawn with its top cut
+ * off by a short pane, its words from its AskUserQuestion hook. Every window ends with
  * the same answer to "is this question still open?", and the agent gets exactly one answer.
  */
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, type Frame } from './harness/client.js'
@@ -79,6 +80,46 @@ describe('a question at its edges', () => {
     expect(result.error, JSON.stringify(result)).toBeUndefined()
     await ended
     expect(await d.capture(agent.tmuxPane)).toContain('you chose Coffee')
+    client.close()
+  })
+
+  // A Claude Code dialog taller than its pane loses its question and first rows off the top, and its fullscreen
+  // renderer keeps no history to read them from (#4872): the words come from its AskUserQuestion hook (#4874).
+  const REGION = 'Which region should the deploy use?'
+  it('claude: a question cut off on screen reaches the window whole, and an option scrolled off is answered by its number', async () => {
+    const d = await fresh()
+    const client = await LocalClient.connect(d)
+    const agent = await create(d, client, 'claude', 'ask-cut')
+    const question = client.next(asked(agent.id), 30_000, 'commander_question')
+    client.send('message', { agentId: agent.id, content: '!askcut' })
+    const shown = await question
+    expect(shown.payload!.questions).toEqual([expect.objectContaining({ q: REGION, options: ['us-east-1', 'eu-west-1', 'ap-south-1', 'sa-east-1'] })])
+    // The pane shows neither the question nor its option 1: only the hook could have told them.
+    const pane = await d.capture(agent.tmuxPane)
+    expect(pane).toContain('3. ap-south-1')
+    expect(pane).not.toContain(REGION)
+    expect(pane).not.toContain('us-east-1')
+    const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
+    const result = await answer(client, agent.id, shown.payload!.requestId, { [REGION]: 'us-east-1' })
+    expect(result.error, JSON.stringify(result)).toBeUndefined()
+    await ended
+    expect(readFileSync(join(d.engineConfig.root, 'question-keys-claude'), 'utf8').trim().split('\n').at(-1)).toBe('1')
+    expect(await d.capture(agent.tmuxPane)).toContain('you chose us-east-1')
+    client.close()
+  })
+
+  it('claude: a cut dialog whose rows are not its hook question\'s is not announced', async () => {
+    const d = await fresh()
+    const client = await LocalClient.connect(d)
+    const agent = await create(d, client, 'claude', 'ask-cut-other')
+    const since = client.frames.length
+    client.send('message', { agentId: agent.id, content: '!askcutother' })
+    await until('the daemon to pass over the cut dialog', () => d.log().includes('cut dialog not announced · no hook question matches') || null, 30_000, 100)
+    expect(client.frames.slice(since).filter(asked(agent.id))).toEqual([])
+    const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
+    await pickInPane(d, 'claude', agent.tmuxPane, ['Escape'])
+    await ended
+    expect(await d.capture(agent.tmuxPane)).toContain('(question cancelled)')
     client.close()
   })
 
