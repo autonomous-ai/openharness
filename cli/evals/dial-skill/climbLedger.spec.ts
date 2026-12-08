@@ -26,6 +26,18 @@ const lockOf = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as { pid
 
 const linesOf = (file: string) => readFileSync(file, 'utf8').split('\n')
 
+const LEDGER_URL = JSON.stringify(pathToFileURL(join(import.meta.dirname, 'lib', 'climbLedger.ts')).href)
+
+/** A script of the test's, run as a process of its own on the kit's lib: `up` once it is ready, then `closed` with its
+ *  exit. */
+function processOf(dir: string, script: string, ...args: string[]): { child: ChildProcess; up: Promise<unknown>; closed: Promise<unknown[]> } {
+  const child = spawn(process.execPath, ['--import', 'tsx', join(dir, script), ...args], {
+    cwd: join(import.meta.dirname, '..', '..'), stdio: ['pipe', 'pipe', 'inherit'], timeout: 20_000, env: { PATH: '/usr/bin:/bin', TMPDIR: dir },
+  })
+  children.push(child)
+  return { child, up: once(child.stdout!, 'data'), closed: once(child, 'close') }
+}
+
 describe('the ledger', () => {
   it("records a pass's reservation and its settle, each a whole line", () => {
     const { file } = tempFile('climb-ledger.jsonl')
@@ -50,38 +62,78 @@ describe('the ledger', () => {
     expect(lines).toHaveLength(4)
     expect(JSON.parse(lines[2])).toMatchObject({ kind: 'reserve', id: 'p3', who: 'audit', claude: 3 })
   })
+
+  it('keeps every line whole while two processes append at once, as two climbs and an audit may', async () => {
+    const { dir, file } = tempFile('climb-ledger.jsonl')
+    writeFileSync(join(dir, 'writer.mts'), `
+import { once } from 'node:events'
+import { writeSync } from 'node:fs'
+const { reserve } = await import(${LEDGER_URL})
+const [file, tag] = process.argv.slice(2)
+writeSync(1, 'up\\n')
+// Both start on the test's word, so their appends meet.
+await once(process.stdin, 'data')
+for (let i = 0; i < 500; i++) reserve(file, { id: tag + '-' + i, who: 'climb flow-climb', claude: 1, codex: 0 })
+`)
+    const writers = ['a', 'b'].map((tag) => processOf(dir, 'writer.mts', file, tag))
+    for (const writer of writers) await writer.up
+    for (const writer of writers) writer.child.stdin!.end('go\n')
+    for (const writer of writers) expect(await writer.closed).toEqual([0, null])
+
+    const lines = linesOf(file)
+    expect(lines.pop()).toBe('')
+    // Two writers after a torn line would each start a line of their own: an empty line is the most they may leave.
+    const ids = lines.filter((line) => line !== '').map((line) => (JSON.parse(line) as { id: string }).id)
+    const want = ['a', 'b'].flatMap((tag) => Array.from({ length: 500 }, (_, i) => `${tag}-${i}`))
+    expect(ids.sort()).toEqual(want.sort())
+  })
 })
 
 describe('the run lock', () => {
-  it('refuses a second holder while the first lives', async () => {
-    const { dir, file } = tempFile('climb.lock')
+  /** A process holding the lock `file` for `engine` until the test ends its stdin. What it holds comes on stdin: a
+   *  'codex' among a start's arguments is Codex started, to the scan (testing/scan.ts). */
+  async function holder(dir: string, file: string, engine: string) {
     writeFileSync(join(dir, 'holder.mts'), `
-import { readFileSync, writeSync } from 'node:fs'
-const { holdRunLock } = await import(${JSON.stringify(pathToFileURL(join(import.meta.dirname, 'lib', 'climbLedger.ts')).href)})
-const release = holdRunLock(process.argv[2])
+import { once } from 'node:events'
+import { writeSync } from 'node:fs'
+const { holdRunLock } = await import(${LEDGER_URL})
+const [line] = await once(process.stdin, 'data')
+const { file, engine } = JSON.parse(String(line))
+const release = holdRunLock(file, engine)
 writeSync(1, 'up\\n')
-// It holds the lock until the test ends its stdin.
-readFileSync(0)
+await once(process.stdin, 'end')
 release()
 `)
-    const child = spawn(process.execPath, ['--import', 'tsx', join(dir, 'holder.mts'), file], {
-      cwd: join(import.meta.dirname, '..', '..'), stdio: ['pipe', 'pipe', 'inherit'], timeout: 20_000, env: { PATH: '/usr/bin:/bin', TMPDIR: dir },
-    })
-    children.push(child)
-    const closed = once(child, 'close')
-    await once(child.stdout!, 'data')
-    expect(() => holdRunLock(file)).toThrow(`another climb or audit runs here (pid ${child.pid})`)
-    expect(lockOf(file).pid).toBe(child.pid)
-    child.stdin!.end()
-    expect(await closed).toEqual([0, null])
-    expect(existsSync(file)).toBe(false)
+    const held = processOf(dir, 'holder.mts')
+    held.child.stdin!.write(`${JSON.stringify({ file, engine })}\n`)
+    await held.up
+    return held
+  }
+
+  it('holds a Claude Code lock and a Codex lock at once, and refuses a second of one engine while the first lives', async () => {
+    const { dir, file: claude } = tempFile('climb-claude.lock')
+    const other = join(dir, 'climb-codex.lock')
+    const a = await holder(dir, claude, 'Claude Code')
+    const b = await holder(dir, other, 'Codex')
+
+    expect(lockOf(claude).pid).toBe(a.child.pid)
+    expect(lockOf(other).pid).toBe(b.child.pid)
+    expect(() => holdRunLock(claude, 'Claude Code')).toThrow(`another Claude Code climb or audit runs here (pid ${a.child.pid}); if none does, remove ${claude}`)
+    expect(() => holdRunLock(other, 'Codex')).toThrow(`another Codex climb or audit runs here (pid ${b.child.pid}); if none does, remove ${other}`)
+    expect(lockOf(claude).pid).toBe(a.child.pid)
+    expect(lockOf(other).pid).toBe(b.child.pid)
+
+    for (const held of [a, b]) held.child.stdin!.end()
+    for (const held of [a, b]) expect(await held.closed).toEqual([0, null])
+    expect(existsSync(claude)).toBe(false)
+    expect(existsSync(other)).toBe(false)
   })
 
   it('takes over the lock of a dead pid', () => {
-    const { file } = tempFile('climb.lock')
+    const { file } = tempFile('climb-claude.lock')
     const dead = spawnSync(process.execPath, ['-e', '']).pid
     writeFileSync(file, JSON.stringify({ pid: dead, at: '2026-12-07T11:00:00.000Z' }))
-    const release = holdRunLock(file)
+    const release = holdRunLock(file, 'Claude Code')
     const held = lockOf(file)
     expect(held.pid).toBe(process.pid)
     expect(new Date(held.at).toISOString()).toBe(held.at)
@@ -90,10 +142,10 @@ release()
   })
 
   it('releases only its own lock', () => {
-    const { file } = tempFile('climb.lock')
-    holdRunLock(file)()
+    const { file } = tempFile('climb-claude.lock')
+    holdRunLock(file, 'Claude Code')()
     expect(existsSync(file)).toBe(false)
-    const release = holdRunLock(file)
+    const release = holdRunLock(file, 'Claude Code')
     // Another process took it over meanwhile, as from a holder it took for dead.
     const other = JSON.stringify({ pid: process.ppid, at: '2026-12-07T11:00:00.000Z' })
     writeFileSync(file, other)
@@ -101,7 +153,26 @@ release()
     expect(readFileSync(file, 'utf8')).toBe(other)
   })
 
-  it('keeps the ledger and the lock in one folder of git\'s own, which every checkout of the repo shares', () => {
+  it("refuses either engine while the one lock of both from before is in the folder, its holder alive or not, and leaves it", () => {
+    const { dir, file: claude } = tempFile('climb-claude.lock')
+    const other = join(dir, 'climb-codex.lock')
+    const former = join(dir, 'climb.lock')
+    const dead = spawnSync(process.execPath, ['-e', '']).pid
+    for (const pid of [process.ppid, dead]) {
+      const text = JSON.stringify({ pid, at: '2026-12-07T11:00:00.000Z' })
+      writeFileSync(former, text)
+
+      const message = `a climb or audit from before the lock per engine may run here (pid ${pid}) and holds both engines; if none does, remove ${former}`
+      expect(() => holdRunLock(claude, 'Claude Code')).toThrow(message)
+      expect(() => holdRunLock(other, 'Codex')).toThrow(message)
+
+      expect(existsSync(claude)).toBe(false)
+      expect(existsSync(other)).toBe(false)
+      expect(readFileSync(former, 'utf8')).toBe(text)
+    }
+  })
+
+  it("keeps the ledger and each engine's lock in one folder of git's own, which every checkout of the repo shares", () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'climb-repo-')))
     dirs.push(dir)
     const repo = join(dir, 'repo')
@@ -115,13 +186,18 @@ release()
     git(repo, 'worktree', 'add', '-q', join(dir, 'other'))
     mkdirSync(join(dir, 'other', 'kit'))
 
-    const files = climbFiles(join(repo, 'kit'))
+    const claude = climbFiles(join(repo, 'kit'), 'claude')
+    const codex = climbFiles(join(repo, 'kit'), 'codex')
 
+    // The folder the one lock of both engines was in before, so a lock left from before is found beside them.
     const shared = join(repo, '.git', 'dial-climb')
-    expect(files).toEqual({ ledger: join(shared, 'climb-ledger.jsonl'), lock: join(shared, 'climb.lock') })
-    expect(climbFiles(join(dir, 'other', 'kit'))).toEqual(files)
+    expect(claude).toEqual({ ledger: join(shared, 'climb-ledger.jsonl'), lock: join(shared, 'climb-claude.lock') })
+    expect(codex).toEqual({ ledger: join(shared, 'climb-ledger.jsonl'), lock: join(shared, 'climb-codex.lock') })
+    expect(climbFiles(join(dir, 'other', 'kit'), 'claude')).toEqual(claude)
+    expect(climbFiles(join(dir, 'other', 'kit'), 'codex')).toEqual(codex)
     // The folder is there to write in, so the first climb or audit of a repo needs nothing made by hand.
-    reserve(files.ledger, { id: 'p1', who: 'audit', claude: 1, codex: 0 })
-    holdRunLock(files.lock)()
+    reserve(claude.ledger, { id: 'p1', who: 'audit', claude: 1, codex: 0 })
+    holdRunLock(claude.lock, 'Claude Code')()
+    holdRunLock(codex.lock, 'Codex')()
   })
 })

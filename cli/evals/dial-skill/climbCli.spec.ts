@@ -37,8 +37,11 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true })
 })
 
-/** The temp repo's lock, the one its climb.mjs takes. */
-const lockFile = () => climbFiles(kit).lock
+/** The temp repo's lock of an engine, the one its climb.mjs takes for a flow of that engine. */
+const lockFile = (engine: 'claude' | 'codex' = 'claude') => climbFiles(kit, engine).lock
+/** The lock of an engine held by the test's own process; the returned function releases it. */
+const holdLock = (engine: 'claude' | 'codex' = 'claude') => holdRunLock(lockFile(engine), engine === 'claude' ? 'Claude Code' : 'Codex')
+const holderOf = (engine: 'claude' | 'codex' = 'claude') => (JSON.parse(readFileSync(lockFile(engine), 'utf8')) as { pid: number }).pid
 
 /** A climb flow in the temp kit, its val flow inside it, as init lays them out: val's state the one init generates in
  *  the temp kit, from the kit's own flows and scenarios, and a Claude climb's hooks with val's copy of them. */
@@ -158,13 +161,13 @@ describe('climb.mjs run', () => {
   })
 
   it('refuses, before it takes the lock, what the runner would refuse: no session profile, or Codex in a pane', () => {
-    const release = holdRunLock(lockFile())
+    const releases = [holdLock('claude'), holdLock('codex')]
     try {
       const none = runIn({}, '--flow', climbFlow())
 
       expect(none.status).toBe(2)
       expect(none.stderr).toContain('CLAUDE_CONFIG_DIR must name the session profile')
-      expect(none.stderr).not.toContain('another climb')
+      expect(none.stderr).not.toContain('climb or audit runs here')
 
       // Made apart: a 'codex' written among a start's arguments is Codex started, to the scan (testing/scan.ts).
       const flow = climbFlow({ engine: 'codex' })
@@ -173,9 +176,9 @@ describe('climb.mjs run', () => {
 
       expect(pane.status).toBe(2)
       expect(pane.stderr).toContain('not in a tmux or Harness pane')
-      expect(pane.stderr).not.toContain('another climb')
+      expect(pane.stderr).not.toContain('climb or audit runs here')
     } finally {
-      release()
+      for (const release of releases) release()
     }
   })
 
@@ -267,16 +270,31 @@ describe('climb.mjs run', () => {
     expect(out.stdout).toContain(WAITING_FOR_AUDIT)
   })
 
-  it('refuses while another climb holds the lock', () => {
+  it('refuses while another climb of its engine holds the lock', () => {
     const flow = climbFlow()
-    const release = holdRunLock(lockFile())
+    const release = holdLock()
     try {
-      const holder = (JSON.parse(readFileSync(lockFile(), 'utf8')) as { pid: number }).pid
-
       const out = run('--flow', flow)
 
       expect(out.status).toBe(2)
-      expect(out.stderr).toContain(`another climb or audit runs here (pid ${holder})`)
+      expect(out.stderr).toContain(`another Claude Code climb or audit runs here (pid ${holderOf()}); if none does, remove ${lockFile()}`)
+    } finally {
+      release()
+    }
+  })
+
+  it("runs while the other engine's climb holds its lock", () => {
+    const flow = atProposal()
+    standing('claude')
+    const release = holdLock('codex')
+    try {
+      const out = run('--flow', flow)
+
+      expect(out.stderr).not.toContain('climb or audit runs here')
+      // Past the lock, it ends where the proposing climb ends: at the best's text, which the temp kit has none of.
+      expect(out.stderr).toContain(join('baseline', 'SKILL.md'))
+      expect(existsSync(lockFile())).toBe(false)
+      expect(holderOf('codex')).toBe(process.pid)
     } finally {
       release()
     }
@@ -285,7 +303,7 @@ describe('climb.mjs run', () => {
   it("prints a stopped climb's reason and starts nothing, though another climb holds the lock", () => {
     const flow = climbFlow({ stopped: { at: '2026-12-07T13:00:00.000Z', why: 'ten rounds' } })
     const state = readFileSync(join(flow, '_state.json'), 'utf8')
-    const release = holdRunLock(lockFile())
+    const release = holdLock()
     try {
       const out = run('--flow', flow)
 
