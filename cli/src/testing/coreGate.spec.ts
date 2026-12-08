@@ -1,16 +1,153 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { expect, it } from 'vitest'
-import { readPathList } from './coreGate.js'
+import { join, matchesGlob } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+import {
+  braceGlob,
+  CORE_BASELINE,
+  CORE_FILES,
+  CORE_SPECS,
+  coreThresholds,
+  readBaseline,
+  readPathList,
+  type Gap,
+} from './coreGate.js'
 
-it('reads a path list: one path a line, without its comments, blank lines or a Windows checkout\'s \\r', () => {
+const cliDir = fileURLToPath(new URL('../..', import.meta.url))
+const srcDir = join(cliDir, 'src')
+const FULL = { statements: 100, branches: 100, functions: 100, lines: 100 }
+
+function inTempDir<T>(run: (dir: string) => T): T {
   const dir = mkdtempSync(join(tmpdir(), 'core-gate-'))
   try {
-    const file = join(dir, 'list.txt')
-    writeFileSync(file, '# what the list is\r\n#\r\ncore/a.ts\r\n\r\nlib/b.ts\nservices/c.ts\n')
-    expect(readPathList(file)).toEqual(['core/a.ts', 'lib/b.ts', 'services/c.ts'])
+    return run(dir)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+}
+
+it('reads a path list: one path a line, without its comments, blank lines or a Windows checkout\'s \\r', () => {
+  inTempDir((dir) => {
+    const file = join(dir, 'list.txt')
+    writeFileSync(file, '# what the list is\r\n#\r\ncore/a.ts\r\n\r\nlib/b.ts\nservices/c.ts\n')
+    expect(readPathList(file)).toEqual(['core/a.ts', 'lib/b.ts', 'services/c.ts'])
+  })
+})
+
+describe('braceGlob', () => {
+  it('gives no glob for no path', () => {
+    expect(braceGlob([])).toEqual([])
+  })
+
+  // A one-item brace (`src/{lib/a.ts}`) matches nothing in picomatch, so one path is the plain path.
+  it('gives the plain path for one path', () => {
+    const globs = braceGlob(['lib/a.ts'])
+    expect(globs).toEqual(['src/lib/a.ts'])
+    expect(matchesGlob('src/lib/a.ts', globs[0]!)).toBe(true)
+    expect(matchesGlob('src/lib/ab.ts', globs[0]!)).toBe(false)
+  })
+
+  it('gives one brace for several paths', () => {
+    const globs = braceGlob(['lib/a.ts', 'lib/b.ts'])
+    expect(globs).toEqual(['src/{lib/a.ts,lib/b.ts}'])
+    expect(matchesGlob('src/lib/a.ts', globs[0]!)).toBe(true)
+    expect(matchesGlob('src/lib/b.ts', globs[0]!)).toBe(true)
+    expect(matchesGlob('src/lib/ab.ts', globs[0]!)).toBe(false)
+  })
+})
+
+describe('coreThresholds', () => {
+  const gap: Gap = { statements: 1, branches: 1, functions: 0, lines: 1 }
+  const listed = ['core/x.ts', 'lib/a.ts', 'lib/b.ts', 'lib/c.ts']
+
+  it('holds core/, services/ and every listed file outside the baseline at 100%', () => {
+    expect(coreThresholds(listed, { 'lib/b.ts': gap })).toEqual({
+      'src/core/**/*.ts': FULL,
+      'src/services/**/*.ts': FULL,
+      'src/{lib/a.ts,lib/c.ts}': FULL,
+    })
+  })
+
+  it('names one file outside the baseline by its plain path', () => {
+    expect(coreThresholds(listed, { 'lib/b.ts': gap, 'lib/c.ts': gap })).toEqual({
+      'src/core/**/*.ts': FULL,
+      'src/services/**/*.ts': FULL,
+      'src/lib/a.ts': FULL,
+    })
+  })
+
+  it('has no third key when every file outside core/ and services/ is baselined', () => {
+    expect(coreThresholds(listed, { 'lib/a.ts': gap, 'lib/b.ts': gap, 'lib/c.ts': gap })).toEqual({
+      'src/core/**/*.ts': FULL,
+      'src/services/**/*.ts': FULL,
+    })
+  })
+})
+
+describe('readBaseline', () => {
+  const name = 'coverage-baseline.core.json'
+  function read(json: string): Record<string, Gap> {
+    return inTempDir((dir) => {
+      const file = join(dir, name)
+      writeFileSync(file, json)
+      return readBaseline(file)
+    })
+  }
+
+  it('reads each file\'s uncovered counts', () => {
+    expect(read('{\n"lib/a.ts": {"statements": 2, "branches": 1, "functions": 0, "lines": 2}\n}\n')).toEqual({
+      'lib/a.ts': { statements: 2, branches: 1, functions: 0, lines: 2 },
+    })
+  })
+
+  it.each([
+    ['not an object', '[]'],
+    ['not JSON', 'lib/a.ts'],
+    ['a missing metric', '{"lib/a.ts": {"statements": 2, "branches": 1, "functions": 0}}'],
+    ['a negative count', '{"lib/a.ts": {"statements": -1, "branches": 1, "functions": 0, "lines": 2}}'],
+    ['a fraction', '{"lib/a.ts": {"statements": 1.5, "branches": 1, "functions": 0, "lines": 2}}'],
+  ])('refuses %s, naming the file', (_, json) => {
+    expect(() => read(json)).toThrow(name)
+  })
+})
+
+describe('the core gate\'s config', () => {
+  type Thresholds = Record<string, unknown> & { perFile?: boolean }
+  type CoreConfig = {
+    test: { include: string[]; coverage: { include: string[]; exclude: string[]; thresholds: Thresholds } }
+  }
+
+  it('measures every listed file, runs every guarding spec, and holds at 100% each file outside the baseline', async () => {
+    const config = (await import('../../vitest.core.config.js' as string) as { default: CoreConfig }).default
+    const { include: specGlobs, coverage } = config.test
+    const listed = readPathList(join(srcDir, CORE_FILES))
+    const specs = readPathList(join(srcDir, CORE_SPECS))
+    const baseline = readBaseline(join(cliDir, CORE_BASELINE))
+    const matchesAny = (file: string, globs: readonly string[]) => globs.some((glob) => matchesGlob(file, glob))
+    const percentGlobs = Object.keys(coverage.thresholds).filter((key) => key !== 'perFile')
+
+    const outsideCore = listed.find((path) => !path.startsWith('core/') && !path.startsWith('services/'))
+    expect(outsideCore).toBeDefined()
+    for (const path of listed) {
+      const file = `src/${path}`
+      const measured = matchesAny(file, coverage.include) && !matchesAny(file, coverage.exclude)
+      expect(measured, `${file} is measured`).toBe(path !== 'core/main.ts')
+      if (path === 'core/main.ts') continue
+      expect(matchesAny(file, percentGlobs), `${file} has a 100% threshold`).toBe(!(path in baseline))
+    }
+    for (const key of Object.keys(baseline)) {
+      expect(matchesAny(`src/${key}`, coverage.include), `src/${key} is measured`).toBe(true)
+    }
+
+    for (const path of [...specs, 'core/x.spec.ts']) {
+      expect(matchesAny(`src/${path}`, specGlobs), `src/${path} runs`).toBe(true)
+    }
+
+    expect(coverage.thresholds.perFile).toBe(true)
+    for (const metric of ['statements', 'branches', 'functions', 'lines']) {
+      expect(coverage.thresholds, 'no global threshold: vitest applies it to every file').not.toHaveProperty(metric)
+    }
+    for (const glob of percentGlobs) expect(coverage.thresholds[glob]).toEqual(FULL)
+  })
 })
