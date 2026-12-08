@@ -215,6 +215,9 @@ function promptMarker(engine: AgentEngine): RegExp {
 
 /** One `─` may end it: Claude Code's top rule after `/rename` is `───…─── name ─` (claude/composer.ts, task #2428). */
 const COMPOSER_RULE = /^[─━]{3,}(?:.*[─━])?\s*$/
+/** A row of a rule, cleaned only when it holds a rule's character: rows are read from the edge of the screen many times a
+ *  reading, and cleaning each made a reading on Windows a tenth slower (#4820). */
+const ruled = (line: string) => /[─━]/.test(line) && COMPOSER_RULE.test(stripAnsi(line))
 /** A row only Claude Code's own footer draws: its shortcut hint, or its permission mode with the key that cycles it. Claude
  *  Code cuts the row at the pane's width, so its start is enough: a mode's `⏵⏵`/`⏸`, or `? for sh…`. A 42-column pane on
  *  DESKTOP-0TFH0OJ (2026-10-26) showed `⏵⏵ bypass permissions on (shift+tab to`, its composer read as absent, and every
@@ -233,7 +236,6 @@ export function claudeWindowsComposer(lines: string[]): number {
   if (process.platform !== 'win32') return -1
   // Rows are cleaned from the bottom up, only as far as the box: every screen read calls this several times, the dialog
   // readers' among them (#4820), and cleaning every row of each made a reading slower.
-  const ruled = (line: string) => COMPOSER_RULE.test(stripAnsi(line))
   const bottom = lines.findLastIndex(ruled)
   if (bottom < 2) return -1
   const below = lines.slice(bottom + 1).map(stripAnsi)
@@ -328,7 +330,7 @@ export function claudeBoxBottom(rawLines: string[]): number {
   const boxed = rawLines.findLastIndex((line, index) => index > 0 && line.includes('❯')
     && /^❯(?:\s|$)/.test(stripAnsi(line)) && COMPOSER_RULE.test(stripAnsi(rawLines[index - 1])))
   const top = Math.max(boxed, claudeWindowsComposer(rawLines), claudeCappedRule(rawLines))
-  return top < 0 ? claudeTallDraftBottom(rawLines) : rawLines.findIndex((line, index) => index > top && COMPOSER_RULE.test(stripAnsi(line)))
+  return top < 0 ? claudeTallDraftBottom(rawLines) : rawLines.findIndex((line, index) => index > top && ruled(line))
 }
 
 /**
@@ -341,7 +343,7 @@ export function claudeBoxBottom(rawLines: string[]): number {
  */
 function claudeTallDraftBottom(rawLines: string[]): number {
   for (let index = 0; index < rawLines.length; index += 1) {
-    const line = stripAnsi(rawLines[index]).replace(/ /g, ' ')
+    const line = stripAnsi(rawLines[index]).replace(/\u00a0/g, ' ')
     if (COMPOSER_RULE.test(line)) return index > 0 ? index : -1
     if (line.trim() && !line.startsWith('  ')) return -1
   }
