@@ -43,9 +43,9 @@ const SCRYPT_DKLEN = 32
 
 /** Budget for one test warm-up hook's `stretchPassword`: manager.test.ts and relayLink.spec.ts stretch
  *  each password once, in a beforeAll, so no case runs a scrypt of its own. One scrypt took ~7 s
- *  under a loaded full run, past vitest's 5 s default. The cost parameters above are a security
- *  control and are never lowered to fit a test budget, so the budget moves instead. This is a hang
- *  detector, not a performance assertion. */
+ *  under a loaded full run (load 10-16), most of vitest's 10 s hook default. The cost parameters
+ *  above are a security control and are never lowered to fit a test budget, so the budget moves
+ *  instead. This is a hang detector, not a performance assertion. */
 export const PW_SCRYPT_TEST_TIMEOUT_MS = 30_000
 
 /** Slow-hash a persistent remote password into a 32-byte verifier/key-material seed, salted per

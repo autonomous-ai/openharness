@@ -87,10 +87,10 @@ describe('CoreGateReporter', () => {
   })
 })
 
-it('runs in test:core after the default reporter, whose summary a receipt reads', async () => {
+it('runs in test:core beside the default reporter, whose summary a receipt reads', async () => {
   type CoreConfig = { test: { reporters: unknown[] } }
   const config = (await import('../../vitest.core.config.js' as string) as { default: CoreConfig }).default
   expect(config.test.reporters).toHaveLength(2)
-  expect(config.test.reporters[0]).toBe('default')
-  expect(config.test.reporters[1]).toBeInstanceOf(CoreGateReporter)
+  expect(config.test.reporters).toContain('default')
+  expect(config.test.reporters.filter((reporter) => reporter instanceof CoreGateReporter)).toHaveLength(1)
 })

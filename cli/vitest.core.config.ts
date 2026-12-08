@@ -16,7 +16,8 @@ export default defineConfig({
   test: {
     ...base.test,
     include: ['src/core/**/*.spec.ts', 'src/services/**/*.spec.ts', ...specs],
-    // `default` first: a receipt reads its summary, which must stay the run's last.
+    // `default` stays: its summary is the passed count a receipt reads. The gate's reporter writes only in onCoverage,
+    // which vitest calls before that summary, whatever the order here.
     reporters: ['default', new CoreGateReporter(baseline, cliDir)],
     coverage: {
       enabled: true,
