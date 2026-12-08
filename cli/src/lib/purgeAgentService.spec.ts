@@ -26,7 +26,8 @@ let eraseFirst = vi.fn<(session: RegisteredSession) => Promise<void>>()
 let workspaces: PurgeDeps['worktrees']
 let restarting = false
 beforeEach(async () => {
-  root = mkdtempSync(join(tmpdir(), 'harness-purge-'))
+  // The temp folder as git and the review name it: a runner's TEMP can be 8.3 (RUNNER~1), which JS realpathSync keeps.
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), 'harness-purge-')))
   const codexHome = join(root, 'profile'), cwd = join(root, 'project')
   mkdirSync(join(codexHome, 'sessions'), { recursive: true }); mkdirSync(cwd)
   session = (await registry.openPendingAgent({ engine: 'codex', cwd, codexHome, runtimes: [{ backend: 'tmux', paneId: '%77' }] }))!
