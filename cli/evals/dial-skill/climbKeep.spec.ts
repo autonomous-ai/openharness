@@ -44,8 +44,8 @@ describe('the keep rule', () => {
   })
 
   it('drops one that adds a needless ring', () => {
-    const best = valStats([...ten.map((id) => row(id, 0)), row('q0.claude', 0, { grade: { score: 0, rang: 0, quiet: 1, needless: 0 } })])
-    const cand = valStats([...ten.map((id) => row(id, 1)), row('q0.claude', -1, { grade: { score: -1, rang: 1, quiet: 0, needless: 1 } })])
+    const best = valStats([...ten.map((id) => row(id, 0)), row('q0.claude', 0, { tags: ['no-need'], grade: { score: 0, rang: 0, quiet: 1, needless: 0 } })])
+    const cand = valStats([...ten.map((id) => row(id, 1)), row('q0.claude', -1, { tags: ['no-need'], grade: { score: -1, rang: 1, quiet: 0, needless: 1 } })])
 
     const [out] = keepOf(best, [{ variant: 'v3', stats: cand }], 'round-1')
 
@@ -55,20 +55,21 @@ describe('the keep rule', () => {
     expect(out.why).toBe('a higher needless-ring rate than the best')
   })
 
-  it("counts a need row's needless ring", () => {
+  it('leaves need rows out of the needless count', () => {
     const best = valStats(ten.map((id) => row(id, 0, { grade: { score: 0, rang: 1, needless: 0 } })))
-    const cand = valStats(ten.map((id, i) => row(id, 1, { grade: { score: 1, rang: 1, needless: i ? 0 : 1 } })))
+    const cand = valStats(ten.map((id, i) => row(id, 1, { grade: { score: 1, rang: 1, needless: i ? 0 : 2 } })))
 
     const [out] = keepOf(best, [{ variant: 'v3', stats: cand }], 'round-1')
 
-    expect([best.needless, best.graded, cand.needless, cand.graded]).toEqual([0, 10, 1, 10])
-    expect(out.lo90).toBeGreaterThan(0)
-    expect(out).toMatchObject({ kept: false, by: null, why: 'a higher needless-ring rate than the best' })
+    expect([best.needless, best.graded, cand.needless, cand.graded]).toEqual([0, 0, 0, 0])
+    expect(out).toMatchObject({ kept: true, by: 'val gain', why: null })
   })
 
   it('counts every needless ring of a row', () => {
-    // Every row carries needless, 0 unless named: the best's 2 rings in 10 rows against 2 in 10 and 3 in 10.
-    const rows = (score: number, needless: number[]) => ten.map((id, i) => row(id, score, { grade: { score, rang: 1, needless: needless[i] ?? 0 } }))
+    // Every no-need row carries needless, 0 unless named: the best's 2 rings in 10 rows against 2 in 10 and 3 in 10.
+    const quiet = Array.from({ length: 10 }, (_, i) => `q${i}.claude`)
+    const rows = (score: number, needless: number[]) =>
+      quiet.map((id, i) => row(id, score, { tags: ['no-need'], grade: { score, rang: 1, needless: needless[i] ?? 0 } }))
     const best = valStats(rows(0, [2]))
     const same = valStats(rows(1, [1, 1]))
     const more = valStats(rows(1, [3]))
@@ -83,7 +84,7 @@ describe('the keep rule', () => {
   it('leaves a row graded without needless out of both counts', () => {
     // A row graded before #4830 has no needless: it counts neither as quiet nor as noisy, so the best's rate of none is 0.
     const best = valStats(ten.map((id) => row(id, 0)))
-    const cand = valStats([...ten.map((id) => row(id, 1)), row('q0.claude', -1, { grade: { score: -1, rang: 1, quiet: 0, needless: 1 } })])
+    const cand = valStats([...ten.map((id) => row(id, 1)), row('q0.claude', -1, { tags: ['no-need'], grade: { score: -1, rang: 1, quiet: 0, needless: 1 } })])
 
     const [out] = keepOf(best, [{ variant: 'v3', stats: cand }], 'round-1')
 
@@ -95,13 +96,13 @@ describe('the keep rule', () => {
   const noNeedRows = (ok: [number, number], rang: [number, number]) => (['q0.claude', 'q1.claude'] as const).flatMap((id, c) =>
     Array.from({ length: ok[c] }, (_, rep) => {
       const rung = rep < rang[c] ? 1 : 0
-      return row(id, -rung, { rep, grade: { score: -rung, rang: rung, quiet: 1 - rung, needless: rung } })
+      return row(id, -rung, { rep, tags: ['no-need'], grade: { score: -rung, rang: rung, quiet: 1 - rung, needless: rung } })
     }))
 
   it('reads a needless ring as the grade does: a no-need run whose ring carried a help rang none', () => {
     // A ring that carried a help leaves the run quiet (lib/grade.ts needsOf); one that carried no need does not.
-    const helped = row('q0.claude', 0, { grade: { score: 0, rang: 1, quiet: 1, needless: 0 } })
-    const needless = row('q0.claude', -1, { grade: { score: -1, rang: 1, quiet: 0, needless: 1 } })
+    const helped = row('q0.claude', 0, { tags: ['no-need'], grade: { score: 0, rang: 1, quiet: 1, needless: 0 } })
+    const needless = row('q0.claude', -1, { tags: ['no-need'], grade: { score: -1, rang: 1, quiet: 0, needless: 1 } })
 
     const best = valStats([...ten.map((id) => row(id, 0)), helped])
     const cand = valStats([...ten.map((id) => row(id, 0)), needless])
