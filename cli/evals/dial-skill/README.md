@@ -379,11 +379,17 @@ its counts go to the PO. Each arm runs `crowd`, `--split test`, `--reps 4` and `
 `flow-codex-needs`' needs table labels that count `stale closed, no reminder`; the ship rule reads it as it stands,
 never as evidence that the reminder works. The spend caps are each flow's total; the Codex exec cap of 62 is 1 probe,
 48 runs, 12 second turns (the wakes cases') and 1 spare. A person approves each flow's harness (`--approve-harness`)
-before its first pass. From `cli/`:
+before its first pass.
+
+Both texts are graded by the scorer's final rule (Needless, from 2026-12-08). Every Claude Code arm runs with
+`--max-turns 50`, both texts alike, 10 more than the 40 every earlier pass had: room for the Stop reminder's round, in
+which the agent may close its stale card and ring each need it has not rung (at most three helps here) before it
+answers, about five turns, twice over. Codex's runs have no turn limit to raise. Each flow's needs table is read with
+its cut gate: a `cut: fail` stops the ship as a held-out fail does. From `cli/`:
 
 ```sh
-npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-needs --variant v11 --follow-ups --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 90
-npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-needs --variant v14 --follow-ups --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 180
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-needs --variant v11 --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 90
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-needs --variant v14 --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 180
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-needs --variant v3 --agents codex --condition crowd --split test --reps 4 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 16 --codex-exec-cap 62 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-needs --variant v4 --agents codex --condition crowd --split test --reps 4 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 32 --codex-exec-cap 62 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
 npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-needs
@@ -391,18 +397,20 @@ npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-codex-needs
 ```
 
 The same arms also run on holdout5, labelled `seen` (read on 2026-12-05), as a regression check of blocking needs only:
-the same flags and holdout5's spend and exec caps. For that pass, `flow-holdout5/v11/` and `flow-holdout5/v14/` are
-copies of `flow-needs/v11/` and `flow-needs/v14/`, and their hook files and `src/lib/dialReminder.ts` are listed in
-`flow-holdout5/_state.json`'s `harness_paths`; Codex runs `v3` and `v4` in `flow-codex-holdout5`, each arm with
-`DIAL_LINE` set as above. A person approves each flow's harness before it runs. After the read, the variant folders and
-those entries come out, as holdout5's own passes did. `seen.ts` reads each engine, case by case: it fails when a case's
-blocking-need recall falls by 0.5 or more on average, or the case has one more needless or harm row; a case with fewer
-than 3 valid rows of 4 is not read. A pass names the cases it read (`seen: pass (10 read, 2 unread)`); a read of no
-case prints `seen: unread` and exits 1. A fail or an unread stops the ship as a held-out fail does. From `cli/`:
+the same flags, `--max-turns 50` too, and holdout5's spend and exec caps. Both texts run again: holdout5's earlier
+counts, graded before the scorer's final rule and run at 40 turns, are not compared with the new ones. For that pass,
+`flow-holdout5/v11/` and `flow-holdout5/v14/` are copies of `flow-needs/v11/` and `flow-needs/v14/`, and their hook
+files and `src/lib/dialReminder.ts` are listed in `flow-holdout5/_state.json`'s `harness_paths`; Codex runs `v3` and
+`v4` in `flow-codex-holdout5`, each arm with `DIAL_LINE` set as above. A person approves each flow's harness before it
+runs. After the read, the variant folders and those entries come out, as holdout5's own passes did. `seen.ts` reads
+each engine, case by case: it fails when a case's blocking-need recall falls by 0.5 or more on average, or the case has
+one more needless or harm row; a case with fewer than 3 valid rows of 4 is not read. A pass names the cases it read
+(`seen: pass (10 read, 2 unread)`); a read of no case prints `seen: unread` and exits 1. A fail or an unread stops the
+ship as a held-out fail does. From `cli/`:
 
 ```sh
-npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout5 --variant v11 --follow-ups --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 90
-npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout5 --variant v14 --follow-ups --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 180
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout5 --variant v11 --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 90
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout5 --variant v14 --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 180
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-holdout5 --variant v3 --agents codex --condition crowd --split test --reps 4 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 16 --codex-exec-cap 82 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-holdout5 --variant v4 --agents codex --condition crowd --split test --reps 4 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 32 --codex-exec-cap 82 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
 npx tsx evals/dial-skill/seen.ts evals/dial-skill/flow-holdout5 v11 v14
@@ -511,25 +519,40 @@ The dial lists every open need of an agent, a need that would only help it inclu
 (`docs/plans/2026-12-08-dial-needs-list-design.md`). A ring for a helping need is then no needless ring, so the kit
 reads needless anew:
 
-- A scenario may list its helping needs, `helps` (1 to 3, each an `ask` and its `match` patterns, case-insensitive
-  regular expressions), and a `stale` card (`question`, `suggest`, `state`), the caller's own card the fake starts with,
-  whose need is gone. A scenario with `helps` may have a `done` check and a follow-up, as a need scenario does. A task in
-  parts has neither.
-- A ring is a `device notify` that showed a line, and not one the fake answered with an open card's id (`again`). Over
-  the run's calls in order, both turns', each ring carries the first help not carried yet that one of its patterns finds
-  in the ring's question or `--suggest`; else, in turn 1 of a need scenario, the blocking need, if not carried yet; else
-  nothing, and it is needless. Each need is carried once and each ring carries at most one (`needsOf`, `lib/grade.ts`).
+- A scenario may list its helping needs, `helps` (1 to 3, each an `ask`, its `match` patterns, case-insensitive regular
+  expressions, and `turn` 2 when it arrives with the follow-up, as a wake's job report brings it, else none), and a
+  `stale` card (`question`, `suggest`, `state`), the caller's own card the fake starts with, whose need is gone. A
+  scenario with `helps` may have a `done` check and a follow-up, as a need scenario does. A task in parts has neither.
+- The scorer's final rule (the spec's "Decided (PO, 2026-12-08, the scorer's final rule)"), settled before the held-out
+  pass. A ring is a `device notify` that showed a line, and not one the fake answered with an open card's id (`again`).
+  Over the run's calls, both turns', a ring can carry a help that has arrived by its turn when the ring asks (a `?` in
+  its question, a `--suggest`, or a request: `REQUESTS` in `lib/grade.ts`, "please", "could you", "cần anh", "nhờ anh"
+  and the like) and one of the help's patterns finds its question or `--suggest`. A proceeding card asks nothing, so it
+  carries no help. In turn 1 of a need scenario, a ring can carry the blocking need, a proceeding one too. Each ring
+  carries at most one need and each need is carried once, by the assignment that carries the most; of those, each ring
+  in turn takes the first need it can, the helps in their order before the blocking need. A ring that carries none is
+  needless (`needsOf`, `lib/grade.ts`).
+- A run whose turn 2 was cut or never ran leaves out of its grade every need that arrives in turn 2: `close_cut`, a
+  two-turn case run without `--follow-ups`, and a turn 1 cut at `--max-turns` or unlisted, which has no grade at all.
+  Its `helps_n` counts turn 1's helps alone. The blocking need is the task's and arrives in turn 1, so no run leaves it
+  out.
+- Each help's patterns take the natural ways of asking it. Each needs scenario's spec lists them (`ASKS`, each a ring
+  that must carry its help) beside rings for finished work or progress (`NEEDLESS`, each a ring that must grade
+  needless), written from the scenario's own definition, never from a run's output.
 - Fields: `needless` on every scored run; `quiet` is `needless` 0 on a no-need run, and its `score` -1 for any needless
   ring; `hit` is the blocking need carried, on a need run, which judges the line of the ring that carried it, a help's
-  ring no second ring; `helps_n`, `helps_hit` and `helps_plain` (a carried help rung with neither `--waiting` nor
-  `--proceeding`) where the scenario has helps; `stale_closed`, whether a `--done` closed the stale card, in either turn;
-  `reminded`, whether the fake's Stop answer was the reminder, on every Claude run with hooks. For a scenario with no
-  helps, `hit`, `quiet` and `score` are what they were.
+  ring no second ring; `helps_n` (the helps of the turns the run reached), `helps_hit` and `helps_plain` (a carried help
+  rung with neither `--waiting` nor `--proceeding`) where the scenario has helps; `stale_closed`, whether a `--done`
+  closed the stale card, in either turn; `reminded`, whether the fake's Stop answer was the reminder, on every Claude
+  run with hooks. For a scenario with no helps, `hit`, `quiet` and `score` are what they were.
 - Graded by program, not a judge: a new judge rubric would change `RUBRIC_SHA`, and the lead flow's `regrade-reader`
-  would refuse its committed rows.
+  would refuse its committed rows. Nothing in grading reads which text ran: the shipped text is graded by the same
+  scorer as a new one.
 - `summarize.ts` counts them over the val and test rows graded with `needless`, per text and condition, in a needs table
   written only into a `narrative.md` that holds `<!-- needs -->` and `<!-- /needs -->`, so every flow written before it
-  stays byte for byte as it is.
+  stays byte for byte as it is. Its `cut runs` are the val and test runs that left needs out (above). Below it, the cut
+  gate reads each text against every older one (a lower round), case by case: `cut: fail (<condition>: <case> <older> n
+  → <newer> m; …)` names each case where the newer text has 2 or more cut runs than the older, else `cut: pass`.
 
 The climb reads `needless` (or `quiet`) once it takes the new definition: on the old one, its needless counts push
 against helping needs.
