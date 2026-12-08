@@ -524,6 +524,9 @@ describe('the session input controller\'s dependencies', () => {
       expect(await session.inject(id, 'from the orchestrator', true)).toEqual(draftHold)
       expect(await device.inject(id, 'from the lamp')).toEqual(draftHold)
     }
+    // A dialog's rows read as text in the box: it says so itself, never a draft.
+    run.setPane(CLAUDE_PERMISSION)
+    expect(await session.inject('a1', 'from the orchestrator', true)).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'permission_open' })
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual([])
   })
 
