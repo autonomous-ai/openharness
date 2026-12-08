@@ -42,6 +42,9 @@ export interface KeySendDeps {
   /** An `agent_messages` request to another of the person's machines over the paired relay (rpc.ts). */
   ask(machineId: string, payload: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>>
   rate: KeyRate
+  /** The teammate's engine as this computer knew it is not its pane's: learnt again on the next command, not a minute
+   *  later (service.ts `who`, kept WHO_MS). */
+  forget(member: Member): void
   record(entry: KeysEntry, result: KeyPressResult, reason?: string): void
   count(metric: ProductUsageMetric): void
   log(line: string): void
@@ -141,6 +144,7 @@ export function createKeySend(deps: KeySendDeps): (payload: Record<string, unkno
       deps.record(entry, result)
       return request.id
     }
+    if (result.error === 'CHANGED') deps.forget(mate.member)
     // Said again here by this computer's name for the teammate: the other machine names it by its own.
     const text = keysRefusal(result.error, { name: mate.name })
     deps.record(entry, result, text)

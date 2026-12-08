@@ -1267,6 +1267,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     pressHere: pressKeys,
     ask: (machineId, payload, timeoutMs) => rpc(at(machineId), payload, timeoutMs),
     rate: new KeyRate(),
+    forget: (member) => { who.delete(key(member)) },
     record: recordKeys,
     count: (metric) => core.count?.(metric),
     log: (line) => console.log(line),
