@@ -20,8 +20,10 @@ export const KEYS_LIMITS = { perCommand: 16, digits: 1, perMinute: 60, windowMs:
 /** How long each side of a command may take, from when the command reached it, so no side gives up while a press may
  *  still happen: the teammate's computer reaches its key door by `press`, which then answers within `door`; the
  *  leader's computer asks it, waiting `ask` (both of those, and the relay there and back), only while `ask` is left of
- *  its own `send`; the command line waits `wait`, past `send`. */
-export const KEYS_TIMES = { press: 10_000, door: 5_000, ask: 20_000, send: 35_000, wait: 40_000 } as const
+ *  its own `send`; the command line waits `wait`, past `send`. `send` stays inside the daemon's wait for Agent Messages'
+ *  answer (30 s, core/serviceLinks.ts), past which the command line hears SERVICE_UNAVAILABLE, a retry, while a press
+ *  may still happen. */
+export const KEYS_TIMES = { press: 10_000, door: 5_000, ask: 20_000, send: 28_000, wait: 40_000 } as const
 
 export type KeysCode = 'USAGE' | 'BAD_KEY' | 'ONE_DIGIT' | 'TOO_MANY_KEYS' | 'RATE_LIMITED' | 'NOT_LEADER'
   | 'NOT_IN_TAB' | 'NOT_YOURS' | 'FOREIGN_TAB' | 'THEIR_TAB' | 'TOO_OLD' | 'CHANGED' | 'OFFLINE' | 'UNCONFIRMED'
