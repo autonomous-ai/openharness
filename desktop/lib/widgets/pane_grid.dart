@@ -716,9 +716,12 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
                                   key: ValueKey(pane.id),
                                   rect: rect,
                                   // Every tile, so none is remounted when it
-                                  // grows taller than the area.
+                                  // grows taller than the area. A hidden one
+                                  // keeps its last size and stays put.
                                   child: _StickyTile(
-                                    scroll: rect.height > constraints.maxHeight
+                                    scroll:
+                                        rectangles.containsKey(pane.id) &&
+                                            rect.height > constraints.maxHeight
                                         ? _scroll
                                         : null,
                                     top: rect.top,
