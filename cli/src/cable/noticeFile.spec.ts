@@ -125,7 +125,6 @@ const DROPPED: Array<[string, string, string]> = [
   ['shape', 'no cards', '{"v":1}'],
   ['shape', 'cards that are an object', '{"v":1,"cards":{}}'],
   ['shape', '41 cards', fileOf(Array.from({ length: 41 }, (_, n) => card(n + 1)))],
-  ['shape', 'two proceeding cards of one agent', fileOf([proceeding(1), proceeding(2)])],
   ['shape', 'two cards whose ids share 8 characters', fileOf([card(1, { id: 'shown:0123abcd-1' }), card(2, { id: 'shown:0123abcd-2' })])],
   ['shape', 'a null card', fileOf([card(1), null])],
   ...BAD_CARDS.map(([what, over]): [string, string, string] => ['shape', what, fileOf([card(1, over)])]),
@@ -202,6 +201,17 @@ describe('the file of pending notices', () => {
     writeFileSync(file, fileOf(cards))
     const { noticeFile, logs } = store(file)
     expect(noticeFile.load()).toEqual(cards)
+    expect(logs).toEqual([])
+  })
+
+  // An agent holds one proceeding card, its newest (notices.ts fit): a file with more, as a build before 2026-12-08 could
+  // write, keeps that one, the last of them, as the file is oldest first, and every other card.
+  it('a file with two proceeding cards of one agent keeps the newest', () => {
+    const file = aFile()
+    const other = card(3, { id: 'shown:p3', line: 'Proceeding · Another agent\'s step' })
+    writeFileSync(file, fileOf([proceeding(1), waiting(2), other, proceeding(4)]))
+    const { noticeFile, logs } = store(file)
+    expect(noticeFile.load()).toStrictEqual([waiting(2), other, proceeding(4)])
     expect(logs).toEqual([])
   })
 
