@@ -224,8 +224,9 @@ const ruled = (line: string) => /[─━]/.test(line) && COMPOSER_RULE.test(stri
  *  message typed into it was held before its Enter as `prompt_hidden`. After a long message is pasted, the footer is
  *  only `paste again to expand` (a real agent there, 2026-11-04). It is also the one sign of the box under a draft taller
  *  than the pane (claudeTallDraftBottom), where a dialog cut at its top looks the same above its rule (#4872): a row is
- *  added here only as a real capture shows it, with the version. */
-const CLAUDE_FOOTER = /^\s+(?:\? for sh|[⏵⏸]+\s|paste again|.*\(shift\+tab to cycle\))/
+ *  added here only as a real capture shows it, with the version. At 60 columns 2.1.337 wraps a long mode's row, the
+ *  effort it runs at (`◐ medium · /effort`) on a row of its own (engines/claude/__fixtures__/tall-draft-bypass-*). */
+const CLAUDE_FOOTER = /^\s+(?:\? for sh|[⏵⏸]+\s|paste again|.*\(shift\+tab to cycle\)|.*· \/effort\s*$)/
 /**
  * The line of Claude Code's composer when it draws `>` for its marker, or -1. In the Harness terminal on Windows it draws
  * `>` and a no-break space where it draws `❯` elsewhere, so the pane never read idle and every delivery to it
