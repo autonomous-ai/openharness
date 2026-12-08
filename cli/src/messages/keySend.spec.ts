@@ -97,11 +97,12 @@ describe('createKeySend', () => {
     }
     const t = setup()
     await expect(t.send({ pane: '%1', to: ' ', keys: ['Enter'] })).rejects.toMatchObject({ code: 'USAGE' })
-    expect(t.count.mock.calls).toEqual([['agent_keys_refused_usage']])
+    await expect(t.send({ pane: '%1', to: ['api'], keys: ['Enter'] })).rejects.toMatchObject({ code: 'USAGE' })
+    expect(t.count.mock.calls).toEqual([['agent_keys_refused_usage'], ['agent_keys_refused_usage']])
     expect(t.refresh).not.toHaveBeenCalled()
   })
 
-  it('refuses a pane that is not a harness, with send\'s words', async () => {
+  it('refuses a pane that is not a harness, as harness send does', async () => {
     const t = setup()
     await expect(t.send({ pane: '%9', to: 'api', keys: ['Enter'] })).rejects.toMatchObject({ code: 'NOT_A_HARNESS',
       message: 'This pane is not a harness Harness knows. Run harness keys from an agent\'s pane.' })
@@ -201,6 +202,7 @@ describe('createKeySend', () => {
       [() => Promise.reject(new MessageError('DAEMON_UNREACHABLE', 'Harness is not running.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
       [() => Promise.reject(new MessageError('DISCONNECTED', 'The daemon connection closed.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
       [() => Promise.reject(new RefusedError('MESSAGES_UNAVAILABLE', 'Agent Messages are unavailable right now.')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
+      [() => Promise.reject(new Error('socket hang up')), 'OFFLINE', 'phone\'s computer is offline', 'offline'],
       [() => Promise.reject(new MessageError('UNCONFIRMED', 'The daemon did not answer in time.')), 'UNCONFIRMED',
         'phone\'s computer did not answer: read it with harness show before pressing again', 'unconfirmed'],
       // An answer that is not `sent` says nothing of the keys: they may have gone in.
