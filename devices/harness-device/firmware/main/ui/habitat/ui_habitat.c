@@ -1034,15 +1034,18 @@ static int working(void)
         n += s.agents[i].busy;
     return n;
 }
-// The open question's prompt for this agent, as its notice carries it, else the words of the row it waits with; NULL when
-// it has neither. A pane question has both, and the notice is what its own screens answer. A card is never one: it stays
-// behind the bell, and the face keeps the agent's last recap (Diego, 2026-12-03).
+// What this agent waits on now, NULL when nothing: its newest wait or pane question, as the Pro's face (Diego,
+// 2026-12-08). A pane question has a notice too, and its words are the notice's, which its own screens answer; a notice
+// question with no row (a cloud agent's, or one from a daemon without needs rows) asks as well. A wait that is the newest
+// is newer than any pane question, so its words come before the notice's. A card is never one: it stays behind the bell,
+// and the face keeps the agent's last recap (Diego, 2026-12-03).
 static const char *question_prompt(const char *id)
 {
+    const ht_need_t *row = ht_needs_of(&needs, id);
+    if (row && row->kind == HT_NEED_WAIT) return row->text[0] ? row->text : "Needs your answer";
     for (int i = 0; i < s.notice_count; i++)
         if (s.notice[i].question && !strcmp(id, s.notice[i].agent_id))
             return s.notice[i].summary[0] ? s.notice[i].summary : "Needs your answer";
-    const ht_need_t *row = ht_needs_of(&needs, id);
     if (row) return row->text[0] ? row->text : "Needs your answer";
     return NULL;
 }
