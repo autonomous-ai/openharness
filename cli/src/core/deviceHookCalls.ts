@@ -26,8 +26,13 @@ const MAX_SESSION_ID = 128
  * taken, so the two must not differ.
  */
 const MAX_TEXT = 20_000
-/** One poll per session, so this bounds the sessions whose mod is held at once. */
-const MAX_POLLS = 64
+/**
+ * One poll per session, so this bounds the sessions whose mod is held at once. 64 left the dial deaf past the 64th:
+ * the field saw ~87 sessions polling at once (#4826). Tech limits design for 10x today's (870); 1024 is the next power
+ * of two. A poll is one local request, one map entry and one 25 s timer, so the load follows the real sessions, each
+ * polling again every 25 s, not this bound, which only caps the map.
+ */
+const MAX_POLLS = 1024
 /**
  * With no dial watching, the core holds the poll itself, as long as the devices would (cable/hosts/inbox.ts HOLD_MS):
  * answered at once, the mod would ask again only a minute later, and a dial plugged in meanwhile would find no poll.
