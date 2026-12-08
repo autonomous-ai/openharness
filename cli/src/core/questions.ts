@@ -7,7 +7,7 @@
  * Moved verbatim out of `runForeground` (the core boundary, step 6: docs/design/2026-10-03-harnessd.md).
  * The socket's two handlers stay bound there: `answer` (question_response) and `monitorActivity`.
  */
-import { AskQuestionController, QuestionWatcher, type QuestionAnswerPayload, type QuestionAnswerResult } from '../lib/questionController.js'
+import { AskQuestionController, QuestionWatcher, type HookQuestion, type QuestionAnswerPayload, type QuestionAnswerResult } from '../lib/questionController.js'
 import type { AutonomousDeviceInput } from './deviceInput.js'
 import { sid } from '../lib/log.js'
 import type { RegisteredSession } from '../lib/registry.js'
@@ -55,6 +55,9 @@ export function createQuestions({
     // The watcher keeps a question's id while its words stay, so an answer is checked against that id too.
     // Read when an answer comes, by when the watcher exists.
     heldRequestId: (sessionId, view): string | undefined => questionWatcher.heldRequestId(sessionId, view),
+    // A cut Claude Code dialog is answered with the words its hook sent, which the watcher keeps (#4874). Read as
+    // heldRequestId is.
+    hookQuestions: (sessionId): readonly HookQuestion[] | undefined => questionWatcher.hookQuestions(sessionId),
   })
   // Command Code ENDS its turn in order to ask (its Stop hook fires, the dialog goes up, and the answer
   // opens a NEW turn). With the turn closed the device tile falls back to the PREVIOUS task's recap — so
