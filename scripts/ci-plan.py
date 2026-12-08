@@ -296,6 +296,24 @@ LINUX_E2E_APP_EVAL_PATHS = ("cli/src/cable/hosts/", "cli/src/testing/dialAppEval
                                                                          "herdrServer", "dialHosts", "ownTmux",
                                                                          "runLog")),
                             *LINUX_E2E_APP_EVAL_FILES)
+# The dial's cards, their Needs you rows and their counts (#4845): the notices, kept and closed in
+# cli/src/cable/notices.ts, and the devices process that rings, counts and draws them decide what deviceNotify and
+# dialNeeds assert, and dialUsage's --list and --done output, the waiting cards it counts, the limit on a second notice
+# and the tiers of the turn ends it counts. So do the line each of the three rings and its limits
+# (cli/src/lib/dialNotice.ts), the `notify` command's `shown <id>`, `--list` and `--done` that each reads
+# (cli/src/devices/notice.ts), and the cards kept through a restart (cli/src/cable/noticeFile.ts): each file restarts
+# with a card pending, dialUsage to count it no second time. A change to one runs them beside the PR's own files; its
+# deletion too, as the Orca paths' does.
+LINUX_E2E_DIAL_CARD_FILES = ("cli/e2e/deviceNotify.e2e.ts", "cli/e2e/dialNeeds.e2e.ts", "cli/e2e/dialUsage.e2e.ts")
+LINUX_E2E_DIAL_CARD_PATHS = ("cli/src/cable/notices.ts", "cli/src/services/devices.ts", "cli/src/lib/dialNotice.ts",
+                             "cli/src/devices/notice.ts", "cli/src/cable/noticeFile.ts")
+# The rows of a dial that says `needs`, drawn by cli/src/cable/needs.ts, the words its Voice and Clarify send the agent
+# with the card quoted (cli/src/cable/noticeReply.ts), the send that answers that card alone or refuses
+# (cli/src/cable/replySends.ts) and whether Clarify is on (cli/src/cable/noticeRules.ts): dialNeeds alone plugs one in
+# and answers a card.
+LINUX_E2E_DIAL_NEEDS_FILES = ("cli/e2e/dialNeeds.e2e.ts",)
+LINUX_E2E_DIAL_NEEDS_PATHS = ("cli/src/cable/needs.ts", "cli/src/cable/noticeReply.ts", "cli/src/cable/replySends.ts",
+                              "cli/src/cable/noticeRules.ts")
 DIAL_HOST_FILES = ("cli/e2e/dialHost*.e2e.ts", "cli/e2e/deviceHerdr.e2e.ts")
 # dial-hosts: those files, the code they run and the job's own definition. The daemon runs every host adapter from its
 # bundle, and the adapters share their folder's code (observed.ts finds the hosts): the whole folder, and what it and the
@@ -678,6 +696,16 @@ def linux_e2e_app_eval_path(path):
     return any(listed(entry, path) for entry in LINUX_E2E_APP_EVAL_PATHS)
 
 
+def linux_e2e_dial_card_path(path):
+    """What linux-e2e runs LINUX_E2E_DIAL_CARD_FILES for."""
+    return path in LINUX_E2E_DIAL_CARD_PATHS
+
+
+def linux_e2e_dial_needs_path(path):
+    """What linux-e2e runs LINUX_E2E_DIAL_NEEDS_FILES for."""
+    return path in LINUX_E2E_DIAL_NEEDS_PATHS
+
+
 def dial_hosts_path(path):
     """What the dial-hosts job runs: its files (a "*" stays within e2e/, as Vitest's glob does), adapters and helpers."""
     return any(listed(entry, path) for entry in (*DIAL_HOST_FILES, *DIAL_HOST_PATHS))
@@ -687,7 +715,8 @@ def e2e_owners(path):
     """The end-to-end suites whose own paths include this path."""
     suites = {"windows-e2e"} if windows_e2e(path) else set()
     if (linux_e2e_file(path) or linux_e2e_canary_path(path) or linux_e2e_orca_path(path)
-            or linux_e2e_hook_wait_path(path) or linux_e2e_app_eval_path(path)):
+            or linux_e2e_hook_wait_path(path) or linux_e2e_app_eval_path(path) or linux_e2e_dial_card_path(path)
+            or linux_e2e_dial_needs_path(path)):
         suites.add("linux-e2e")
     if dial_hosts_path(path):
         suites.add("dial-hosts")
@@ -707,8 +736,8 @@ def select(paths, present=None):
     """Each changed path runs its owners' suites, the end-to-end suites whose own paths include it, and every suite
     that declares reading it (PR_READS); a path a suite owns, a component or an end-to-end one, runs the cross-read
     scan too. linux-e2e runs an e2e file only when the diff leaves it in the tree (present: the paths it adds or
-    modifies; None, all of them), its canary for any change to what it runs for, and the Orca files, hookWait's and the
-    dial app eval's for any change to what they cover."""
+    modifies; None, all of them), its canary for any change to what it runs for, and the Orca files, hookWait's, the
+    dial app eval's, the dial's cards' and their Needs you rows' for any change to what they cover."""
     selected, reasons = set(), {}
     for path in paths:
         if not isinstance(path, str) or not path or path.startswith("/") or ".." in path.split("/"):
@@ -720,7 +749,9 @@ def select(paths, present=None):
             scopes.add("cross-read-scan")
         if present is not None and path not in present and not (linux_e2e_canary_path(path) or linux_e2e_orca_path(path)
                                                                  or linux_e2e_hook_wait_path(path)
-                                                                 or linux_e2e_app_eval_path(path)):
+                                                                 or linux_e2e_app_eval_path(path)
+                                                                 or linux_e2e_dial_card_path(path)
+                                                                 or linux_e2e_dial_needs_path(path)):
             scopes.discard("linux-e2e")
         selected |= scopes
         reasons[path] = sorted(scopes)
@@ -1345,9 +1376,9 @@ def make_plan(root, event_name, event, scope="full", source=None, evidence=None,
 def e2e_plan(paths, running, root=None, head=None, present=None, files=None):
     """What the running end-to-end suites' jobs read besides their flags: whether windows-e2e adds arm64 (for a
     Windows-only path, or a run by hand, which names none), the Device packages to build, and linux-e2e's files
-    (cli/-relative; a run by hand's files, else the present paths', the Orca files, hookWait's and the dial app eval's for
-    what they cover, and the canary for what it runs for or when its job's definition changed alone) and rows, or the
-    full suite above LINUX_E2E_FILES_MAX files."""
+    (cli/-relative; a run by hand's files, else the present paths', the Orca files, hookWait's, the dial app eval's, the
+    dial's cards' and their Needs you rows' for what they cover, and the canary for what it runs for or when its job's
+    definition changed alone) and rows, or the full suite above LINUX_E2E_FILES_MAX files."""
     arm64 = "windows-e2e" in running and (not paths or any(windows_only(path) for path in paths))
     builds = [dict(bundle=bundle, arch=arch) for bundle, arch in DEVICE_APP_PACKAGES
               if any((bundle, arch) in DEVICE_APP_BUILDS.get(suite, ()) for suite in running)]
@@ -1359,7 +1390,11 @@ def e2e_plan(paths, running, root=None, head=None, present=None, files=None):
                                                 (linux_e2e_hook_wait_path, LINUX_E2E_HOOK_WAIT_FILES,
                                                  "LINUX_E2E_HOOK_WAIT_FILES"),
                                                 (linux_e2e_app_eval_path, LINUX_E2E_APP_EVAL_FILES,
-                                                 "LINUX_E2E_APP_EVAL_FILES")):
+                                                 "LINUX_E2E_APP_EVAL_FILES"),
+                                                (linux_e2e_dial_card_path, LINUX_E2E_DIAL_CARD_FILES,
+                                                 "LINUX_E2E_DIAL_CARD_FILES"),
+                                                (linux_e2e_dial_needs_path, LINUX_E2E_DIAL_NEEDS_FILES,
+                                                 "LINUX_E2E_DIAL_NEEDS_FILES")):
                 if not any(covered(path) for path in paths):
                     continue
                 at_head = git(root, "ls-tree", "-r", "--name-only", head, "--", *listed_files).splitlines()
