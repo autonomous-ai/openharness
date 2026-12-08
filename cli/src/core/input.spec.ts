@@ -3,14 +3,14 @@ import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { sourceFiles } from '../testing/sourceFiles.js'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { AutonomousDeviceInput } from './deviceInput.js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AutonomousDeviceInput } from './deviceInput.js'
 import { deviceErrorText } from './cardText.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { SessionInputDelivery } from '../lib/sessionInput.js'
 import { TERMINAL_LEASE_REFUSED, type ProcessIdentity, type TerminalActionResult } from '../lib/terminalTypes.js'
 import { CLAUDE_REWIND_LIST, CODEX_BROWSING_SCROLLBACK } from '../lib/__fixtures__/rewindPickers.js'
-import { createInput, createMessageRequest, deviceInputDeps, messageWriter, sessionInputDeps, type InputDeps } from './input.js'
+import { createInput, createKeyRequest, createMessageRequest, deviceInputDeps, messageWriter, sessionInputDeps, type InputDeps, type KeyRequestDeps } from './input.js'
 import { createShortTurnGuard } from './turns/shortTurnGuard.js'
 import { createScreens } from './engines/screens.js'
 import { screenFor } from '../engines/screens.js'
@@ -976,5 +976,166 @@ describe('every route a message takes to a pane', () => {
     expect(using.sort()).toEqual(['core/input.ts', 'core/terminals/control.ts'])
     expect(readFileSync(join(root, 'core/input.ts'), 'utf8').match(/submitTerminalAction\(/g)).toHaveLength(1)
     expect(messageWriter).toBeTypeOf('function')
+  })
+})
+
+describe('keys a client presses (agent_keys)', () => {
+  beforeEach(() => { vi.spyOn(console, 'log').mockImplementation(() => {}) })
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
+
+  const pane = { agentId: 'h1', engine: 'claude' } as RegisteredSession
+  const here = (id: string) => id === 'h1' || id === 'h2' ? { ...pane, agentId: id } : undefined
+
+  /** The door over fakes: each key the terminal is asked for is written down as `<agent> <key>` as it is asked, and taken
+   *  unless `taken` says otherwise; the lock runs each write at once, as the device's lock does while no Device write holds
+   *  the pane, and remembers whose pane it was. */
+  function door(over: {
+    resolve?: KeyRequestDeps['resolve']
+    taken?: (agentId: string, key: string) => TerminalActionResult | Promise<TerminalActionResult>
+    locked?: KeyRequestDeps['locked']
+  } = {}) {
+    const writes: string[] = [], lockedFor: string[] = []
+    const press = createKeyRequest({
+      resolve: over.resolve ?? here,
+      key: async (agentId, key) => {
+        writes.push(`${agentId} ${key}`)
+        return await over.taken?.(agentId, key) ?? ok
+      },
+      locked: over.locked ?? (<T,>(agentId: string, write: () => Promise<T>) => { lockedFor.push(agentId); return write() }),
+    })
+    const ask = (payload: Record<string, unknown>) => new Promise<Record<string, unknown>>((answer) => press(payload, answer))
+    return { press, ask, writes, lockedFor }
+  }
+  const gate = () => {
+    let open!: () => void
+    const shut = new Promise<void>((resolve) => { open = resolve })
+    return { shut, open: () => open() }
+  }
+
+  it('presses each key in order under one write lock, and answers ok', async () => {
+    const { ask, writes, lockedFor } = door()
+    expect(await ask({ agentId: 'h1', keys: ['Down', 'Enter'] })).toEqual({ ok: true })
+    expect(writes).toEqual(['h1 Down', 'h1 Enter'])
+    expect(lockedFor).toEqual(['h1'])
+    expect(await ask({ agentId: 'h1', keys: ['Escape', 'C-c', '2'] })).toEqual({ ok: true })
+    expect(await ask({ agentId: 'h1', keys: Array(16).fill('Tab') })).toEqual({ ok: true })
+    expect(writes).toHaveLength(2 + 3 + 16)
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['no keys', { agentId: 'h1', keys: [] }],
+    ['17 keys', { agentId: 'h1', keys: Array(17).fill('Down') }],
+    ['a letter among them', { agentId: 'h1', keys: ['Enter', 'x'] }],
+    ['a name in another case', { agentId: 'h1', keys: ['enter'] }],
+    ['a member every object has, not a key', { agentId: 'h1', keys: ['toString'] }],
+    ['a number for a digit', { agentId: 'h1', keys: [2] }],
+    ['one key, not a list', { agentId: 'h1', keys: 'Enter' }],
+    ['a path for an agent', { agentId: '../x', keys: ['Enter'] }],
+    ['no agent', { keys: ['Enter'] }],
+  ])('refuses %s as INVALID_REQUEST, before any key', async (_case, payload) => {
+    const { ask, writes, lockedFor } = door()
+    expect(await ask(payload)).toEqual({ error: 'INVALID_REQUEST' })
+    expect(writes).toEqual([])
+    expect(lockedFor).toEqual([])
+  })
+
+  it('answers AGENT_NOT_FOUND for an agent not here, and for one gone by its turn, pressing nothing', async () => {
+    const absent = door()
+    expect(await absent.ask({ agentId: 'h9', keys: ['Enter'] })).toEqual({ error: 'AGENT_NOT_FOUND' })
+    expect(absent.lockedFor).toEqual([])
+    const gone = door({ resolve: vi.fn().mockReturnValueOnce(pane).mockReturnValue(undefined) })
+    expect(await gone.ask({ agentId: 'h1', keys: ['Enter'] })).toEqual({ error: 'AGENT_NOT_FOUND' })
+    expect(gone.lockedFor).toEqual(['h1'])
+    expect(gone.writes).toEqual([])
+  })
+
+  it('stops at the first key the terminal does not take, and says which and how many went in before it', async () => {
+    const refused = door({ taken: (_id, key) => key === 'Up' ? { state: 'failed', dispatch: 'not_started', reason: 'terminal lease refused' } : ok })
+    expect(await refused.ask({ agentId: 'h1', keys: ['Enter', 'Up', 'Enter'] })).toEqual({ error: 'KEY_NOT_TAKEN', key: 'Up', pressed: 1 })
+    expect(refused.writes).toEqual(['h1 Enter', 'h1 Up'])
+    // A key that may or may not have gone in is not taken either: nothing after it is pressed on a guess.
+    const unsure = door({ taken: () => ({ state: 'unknown', dispatch: 'possibly_executed', reason: 'timed out' }) })
+    expect(await unsure.ask({ agentId: 'h1', keys: ['Escape', 'Enter'] })).toEqual({ error: 'KEY_NOT_TAKEN', key: 'Escape', pressed: 0 })
+    expect(unsure.writes).toEqual(['h1 Escape'])
+  })
+
+  it('takes a key whose press threw as not taken, and the pane takes the next request', async () => {
+    const { ask, writes } = door({ taken: (_id, key) => { if (key === 'Tab') throw new Error('pane gone'); return ok } })
+    expect(await ask({ agentId: 'h1', keys: ['Tab', 'Enter'] })).toEqual({ error: 'KEY_NOT_TAKEN', key: 'Tab', pressed: 0 })
+    expect(await ask({ agentId: 'h1', keys: ['Enter'] })).toEqual({ ok: true })
+    expect(writes).toEqual(['h1 Tab', 'h1 Enter'])
+  })
+
+  it('presses one request at a time in a pane, never holding another pane\'s', async () => {
+    // The device's lock runs ordinary writers at once, so on its own it would let a second request's keys land between
+    // the first's (the Swarm's door found it so, 4a9f32e1f2): the door keeps its own turn per pane.
+    const first = gate()
+    const { ask, writes } = door({ taken: async (id, key) => { if (id === 'h1' && key === 'Down') await first.shut; return ok } })
+    const one = ask({ agentId: 'h1', keys: ['Down', 'Enter'] })
+    const two = ask({ agentId: 'h1', keys: ['Up'] })
+    expect(await ask({ agentId: 'h2', keys: ['Escape'] })).toEqual({ ok: true })
+    expect(writes).toEqual(['h1 Down', 'h2 Escape'])
+    first.open()
+    expect(await one).toEqual({ ok: true })
+    expect(await two).toEqual({ ok: true })
+    expect(writes).toEqual(['h1 Down', 'h2 Escape', 'h1 Enter', 'h1 Up'])
+  })
+
+  it('refuses a ninth request on one pane at once, as PANE_BUSY, and takes requests again once they are pressed', async () => {
+    const held = gate()
+    const { press, ask } = door({ taken: async (id) => { if (id === 'h1') await held.shut; return ok } })
+    const eight = Array.from({ length: 8 }, () => ask({ agentId: 'h1', keys: ['Enter'] }))
+    const answers: Array<Record<string, unknown>> = []
+    press({ agentId: 'h1', keys: ['Enter'] }, (answer) => answers.push(answer))
+    expect(answers).toEqual([{ error: 'PANE_BUSY' }])
+    expect(await ask({ agentId: 'h2', keys: ['Enter'] })).toEqual({ ok: true })
+    held.open()
+    expect(await Promise.all(eight)).toEqual(Array(8).fill({ ok: true }))
+    expect(await ask({ agentId: 'h1', keys: ['Enter'] })).toEqual({ ok: true })
+  })
+
+  it('waits for a Device write on the pane to end, then presses, never between its writes', async () => {
+    vi.useFakeTimers()
+    const typing = gate()
+    const t = door({ locked: (id, write) => device.legacyWrite(id, write) })
+    const device = new AutonomousDeviceInput({
+      getSession: () => pane, validateRuntime: async () => true,
+      inject: async (id, text) => { t.writes.push(`${id} device: ${text}`); await typing.shut; t.writes.push(`${id} device: typed`); return true },
+      sendKey: async () => true, capture: async () => '› ', submission: inlineSubmission,
+      acquireControl: () => () => {}, legacySubmit: vi.fn(), legacyCancel: () => false, onDelivery: vi.fn(), onInputStatus: vi.fn(),
+    })
+    device.submit('h1', 'from the lamp', 'lamp-1')
+    await vi.advanceTimersByTimeAsync(0)
+    const keys = t.ask({ agentId: 'h1', keys: ['Down', 'Enter'] })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(t.writes).toEqual(['h1 device: from the lamp'])
+    typing.open()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await keys).toEqual({ ok: true })
+    expect(t.writes).toEqual(['h1 device: from the lamp', 'h1 device: typed', 'h1 Down', 'h1 Enter'])
+    device.forget('h1')
+  })
+
+  it('logs a line a request: the agent\'s short id, how many keys and what came of them, never a key', async () => {
+    const { ask } = door({
+      resolve: () => pane,
+      taken: (_id, key) => {
+        if (key === 'Up') return { state: 'unknown', dispatch: 'possibly_executed', reason: 'timed out' }
+        if (key === 'Tab') throw new TypeError('pane gone')
+        return ok
+      },
+    })
+    await ask({ agentId: '0123456789abcdef', keys: ['Down', 'Enter'] })
+    await ask({ agentId: '0123456789abcdef', keys: ['Enter', 'Up', 'Enter'] })
+    await ask({ agentId: '0123456789abcdef', keys: ['Tab'] })
+    await ask({ agentId: '../x', keys: ['Enter'] })
+    await ask({ agentId: 'h1', keys: 'Enter' })
+    expect(vi.mocked(console.log).mock.calls.map(([line]) => line)).toEqual([
+      '[keys] 01234567 2 keys · ok',
+      '[keys] 01234567 3 keys · KEY_NOT_TAKEN after 1 · possibly_executed',
+      '[keys] 01234567 1 keys · KEY_NOT_TAKEN after 0 · TypeError',
+      '[keys] - 1 keys · INVALID_REQUEST',
+      '[keys] h1 0 keys · INVALID_REQUEST',
+    ])
   })
 })
