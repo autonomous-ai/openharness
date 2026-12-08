@@ -8,6 +8,7 @@
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { isAlias, isMap, isScalar, isSeq, Lexer, parseDocument, Scalar, visit, type Alias, type Node } from 'yaml'
+import { settingsText } from '../../lib/settingsText.js'
 
 // Windows has no such flag, and no FIFO in a folder for the open to wait on.
 const READ_FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)
@@ -41,7 +42,9 @@ export async function readYamlSetting(file: string, section: string, key: string
         length += bytesRead
       }
       if (length > maxBytes) return null
-      text = bytes.toString('utf8', 0, length)
+      // Decoded as the hooks' own reads decode it, its byte order mark dropped: counted with it, a file at the token limit
+      // read as not set, where their removal found it within the limit.
+      text = settingsText(bytes.subarray(0, length))
     } finally {
       await handle.close().catch(() => {})
     }
