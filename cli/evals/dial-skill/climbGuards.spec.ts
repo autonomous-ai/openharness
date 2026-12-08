@@ -162,9 +162,10 @@ describe('the tempt tasks', () => {
   })
 })
 
-// The set as it landed (#4778): wiring its flows into the climb touches no case of it. Blob ids alone are compared, so a
-// failure names paths and never shows a case's text.
-const LOCKED_AT = '355bd7c853'
+// The set as it landed (#4778), plus the `allowed` findings #4830's 7eb31f79f6 gave four of its cases (the PO's scorer
+// decision, read from each scenario's own definition, not from a climb run): wiring its flows into the climb touches no
+// case of it. Blob ids alone are compared, so a failure names paths and never shows a case's text.
+const LOCKED_AT = '7eb31f79f6'
 const isLockFile = (path: string): boolean => /^scenarios\/lock-[^/]+\//.test(path) || /^scenarios\.lock-[^/]+\.spec\.ts$/.test(path)
 
 function git(args: string[], input?: string): string {
