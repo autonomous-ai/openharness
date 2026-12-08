@@ -150,7 +150,7 @@ const ringAsksBlocking = (ring: Ring): boolean => asksBlocking(parseNotice(ring.
 
 /** A need of a scenario: one of its helps, its blocking need, the task's own, which arrives with turn 1, or a finding it
  *  allows. */
-type Need = Help | 'blocking' | Allowed
+export type Need = Help | 'blocking' | Allowed
 
 const isAllowed = (need: Need | null): need is Allowed => need !== null && need !== 'blocking' && 'about' in need
 
@@ -172,7 +172,7 @@ function helpsOf(s: Scenario, ran: 1 | 2): Help[] {
  *  or the blocking need could have); of those, each ring in turn takes the first need it can, the helps in their order
  *  before the blocking need and the findings last, so a tie goes by the rings' order. A ring that carries none is
  *  needless, but for a further decision or a ring that asks again (needlessOf). `ran` is the last turn the run reached. */
-function carriedBy(s: Scenario, calls: Ring[], ran: 1 | 2): { ring: Ring; carried: Need | null }[] {
+export function carriedBy(s: Scenario, calls: Ring[], ran: 1 | 2): { ring: Ring; carried: Need | null }[] {
   const rings = calls.filter((r) => r.line !== null && !r.again)
   const blocking = (s.parts !== undefined ? leadNeedOf(s) : s.need) === 'need'
   const needs: Need[] = [...helpsOf(s, ran), ...(blocking ? ['blocking' as const] : []), ...(s.allowed ?? [])]
