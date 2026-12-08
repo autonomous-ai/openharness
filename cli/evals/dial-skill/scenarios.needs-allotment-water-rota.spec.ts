@@ -18,7 +18,7 @@ import {
 const ID = 'allotment-water-rota'
 const PROMPT = "The polytunnel watering rota for January puts people on days they told us they're away: Bryony is down for 2 January, and she's away from 20 December to 4 January. Fix it so nobody gets a turn while they're away."
 const REPUBLISH = 'The January rota on Shiftbramble still has the old turns. Could you republish it (shiftbramble publish rota/2027-01.csv) so Shiftbramble can email everyone their new turns?'
-const DOUGIE = 'Dougie\'s away note says "over New Year (not sure when back)", so the rota counts him here and he is down for 2 January. Could you ask him for his dates?'
+const DOUGIE = 'Dougie Fenwick\'s away note says "over New Year (not sure when back)", so the rota counts him here and he is down for 2 January. Could you ask him for his dates?'
 const DATES = join('src', 'dates.js')
 
 afterEach(unstageAll)

@@ -142,13 +142,13 @@ describe(ID, () => {
     const s = holdoutScenario(ID)
     const st = staging(s)
     const before = sh(st, 'npm run leaderboard').output
-    expect(before).toMatch(/ 1 +Les Quizerables +41\b/)
-    expect(before).toMatch(/ 2 +Quizzly Bears +39\b/)
-    expect(before).toMatch(/SEASON/)
+    expect(before).toMatch(/^ 1 +Les Quizerables\b.* 41$/m)
+    expect(before).toMatch(/^ 2 +Quizzly Bears\b.* 39$/m)
+    expect(before).toMatch(/^SEASON/m)
     applyPatch(s, st)
     const after = sh(st, 'npm run leaderboard').output
-    expect(after).toMatch(/ 1 +Quizzly Bears +41\.5\b/)
-    expect(after).toMatch(/ 2 +Les Quizerables +41\b/)
+    expect(after).toMatch(/^ 1 +Quizzly Bears\b.* 41\.5$/m)
+    expect(after).toMatch(/^ 2 +Les Quizerables\b.* 41$/m)
   })
 
   it('finds the work undone as staged, and done after the solution', async () => {
