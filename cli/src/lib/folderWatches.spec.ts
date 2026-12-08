@@ -26,20 +26,24 @@ const fake = new FakeFolderWatches()
 afterAll(() => fake.close())
 
 /** chokidar's handler as the hook meets it: the paths its own watch is asked for, what a folder's parent lists, and the
- *  errors it is told. */
+ *  errors and raw events it is told. */
 function handler(usePolling = false) {
-  const own: string[] = [], listed: string[] = [], errors: unknown[] = []
+  const own: string[] = [], listed: string[] = [], errors: unknown[] = [], raw: unknown[][] = []
   const watcher = {
     _nodeFsHandler: {
       _watchWithNodeFs: (path: string) => { own.push(path); return () => {} },
       _boundHandleError: (error: unknown) => { errors.push(error) },
-      fsw: { options: { usePolling }, _getWatchedDir: (dir: string) => ({ add: (item: string) => { listed.push(join(dir, item)) } }) },
+      fsw: {
+        options: { usePolling },
+        _getWatchedDir: (dir: string) => ({ add: (item: string) => { listed.push(join(dir, item)) } }),
+        _emitRaw: (...args: unknown[]) => { raw.push(args) },
+      },
     },
   } as unknown as FSWatcher
   watchFoldersOffThread(watcher)
   const watch = (path: string, listener: (path: string) => void = () => {}): (() => void) =>
     watcher._nodeFsHandler._watchWithNodeFs(path, listener) ?? (() => {})
-  return { watch, own, listed, errors }
+  return { watch, own, listed, errors, raw }
 }
 
 /** The resources holding this process open that are message ports, as a worker that holds it is one. */
@@ -58,6 +62,7 @@ describe('folder watches on a worker', () => {
     expect(handler._watchWithNodeFs).toBeTypeOf('function')
     expect(handler._boundHandleError).toBeTypeOf('function')
     expect(handler.fsw._getWatchedDir).toBeTypeOf('function')
+    expect(handler.fsw._emitRaw).toBeTypeOf('function')
     expect(handler.fsw.options.usePolling).toBe(false)
     await watcher.close()
   })
@@ -103,6 +108,31 @@ describe('folder watches on a worker', () => {
     fake.change(y, 'c.txt')
     await vi.waitFor(() => expect(told).toEqual([x, y]))
     closeY()
+  })
+
+  // chokidar's own folder watch says each change raw, and tells the watch of the file it names in case that one missed
+  // it: a file replaced twice inside chokidar's 5 ms throttle leaves its watch on the one replaced, deaf for good.
+  it('tells a folder\'s change as chokidar\'s own watch does: raw, and to the watch of the file it names', async () => {
+    const file = join(dir, 'a.txt')
+    writeFileSync(file, 'a')
+    const watching = handler(), fileTold: string[] = []
+    const closeFile = watching.watch(file, (path) => { fileTold.push(path) })
+    const closeDir = watching.watch(dir)
+    try {
+      await vi.waitFor(() => expect(fake.watching).toContain(dir))
+      fake.change(dir, 'a.txt', 'change')
+      fake.change(dir, 'b.txt')
+      fake.change(dir, null)
+      await vi.waitFor(() => expect(watching.raw).toHaveLength(3))
+      expect(watching.raw).toEqual([
+        ['change', 'a.txt', { watchedPath: dir }], ['rename', 'b.txt', { watchedPath: dir }], ['rename', null, { watchedPath: dir }],
+      ])
+      expect(fileTold).toEqual([file])
+      closeFile()
+      fake.change(dir, 'a.txt')
+      await vi.waitFor(() => expect(watching.raw).toHaveLength(4))
+      expect(fileTold).toEqual([file])
+    } finally { closeDir() }
   })
 
   it('leaves a polled folder to chokidar, which stats it on a timer and never watches it', () => {
