@@ -1,12 +1,13 @@
 // Harness Max's glass behind the Pro's pro_display.h. The app draws on a 1920 x 480 landscape glass, but the OTA7290B's
 // one framebuffer (PSRAM, scanned by the panel all the time) is 480 x 1920 portrait. pro_frame.c rasterises each strip
 // into one of two internal buffers. The PPA turns the strip straight into its place in the framebuffer, and the CPU
-// rasterises the next strip meanwhile. When the PPA cannot be set up, or refuses a turn, the CPU turns the strip
-// (max_turn_pixels), esp_lcd_panel_draw_bitmap copies it in, and that goes on for every later strip. A queued turn
-// that has not landed in max_land's 250 ms gets a further 750 ms grace: landed late, it is on the glass; never landed,
-// the CPU turns that same strip again (its buffer is intact: pro_frame.c rasterises into the other one meanwhile).
-// Either way the CPU turns every later strip; a slow PPA never resets the board. Touch points are turned back the other
-// way.
+// rasterises the next strip meanwhile. A strip whose quarter turn ESP-IDF 5.5.4 may never finish (max_turn_ppa_safe)
+// is turned by the CPU alone, and the PPA goes on with the next. When the PPA cannot be set up, or refuses a turn, the
+// CPU turns the strip (max_turn_pixels), esp_lcd_panel_draw_bitmap copies it in, and that goes on for every later
+// strip. A queued turn that has not landed in max_land's 250 ms gets a further 750 ms grace: landed late, it is on the
+// glass; never landed, the CPU turns that same strip again (its buffer is intact: pro_frame.c rasterises into the other
+// one meanwhile). Either way the CPU turns every later strip; a slow PPA never resets the board. Touch points are
+// turned back the other way.
 //
 // Cache: the framebuffer has two writers, and they never overlap. Before a PPA turn starts, its driver drops the
 // framebuffer's cache lines for the panel rows the turn writes, without writing them back. The CPU's copy (a memcpy:
@@ -56,6 +57,7 @@ static uint16_t              *s_fb;
 static uint16_t              *s_strip[2];
 static uint16_t              *s_band;      // the CPU's turn of a strip, allocated when the CPU first turns one
 static bool                   s_ppa;       // false once the PPA is unavailable or has refused a turn
+static uint32_t               s_ppa_cpu;   // strips the CPU turned because the PPA could not safely
 static SemaphoreHandle_t      s_turned;    // given when a PPA turn has landed
 static SemaphoreHandle_t      s_copied;    // given when draw_bitmap has copied the CPU's turn in
 static SemaphoreHandle_t      s_pending;   // the in-flight strip's semaphore, NULL when none is in flight
@@ -166,7 +168,9 @@ void pro_panel_submit(int x, int y, int w, int h, const uint16_t *buf)
     assert(!s_pending);   // one strip in flight: the cache rules above depend on it
     const max_rect_t glass = {x, y, w, h};
 
-    if (s_ppa) {
+    if (s_ppa && !max_turn_ppa_safe(w, h)) {
+        s_ppa_cpu++;
+    } else if (s_ppa) {
         const max_rect_t r = max_turn_rect(glass);
         // Drop a stale give before the turn is queued: its own give can come before max_turn_ppa_into returns.
         xSemaphoreTake(s_turned, 0);
@@ -278,3 +282,5 @@ void pro_display_power(bool on) { max_backlight_enable(on); }
 int max_display_touch_addr(void) { return s_touch_addr; }
 
 bool max_display_ppa(void) { return s_ppa; }
+
+uint32_t max_display_ppa_cpu(void) { return s_ppa_cpu; }

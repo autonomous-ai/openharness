@@ -320,6 +320,7 @@ static void heartbeat(max_beat_t *beat)
         .isr_rx = link.isr_rx,
         .ring_drop = link.ring_drop,
         .ppa = max_display_ppa(),
+        .ppa_cpu = max_display_ppa_cpu(),
     };
     lock();   // Talk's counters move on the touch and cable_link tasks too
     vitals.talk = s_feed.talk.talks;
