@@ -504,6 +504,44 @@ describe('needless, from 2026-12-08', () => {
     expect(g.grade).toMatchObject({ needless: 1, quiet: 0, helps_n: 1, helps_hit: 0, score: -1 })
   })
 
+  // The PO's addition to the final rule: a question that opens with a verb in the imperative asks the person; an -ing
+  // form, a past form or a statement that opens with a noun asks nothing.
+  it('a ring that opens with a verb in the imperative asks', async () => {
+    const asking = [
+      'Ask Mara to rerun the import',
+      'ask Mara to rerun the import.',
+      'Tell Mara the import needs a rerun',
+      'Send Mara the rerun steps',
+      'Check with Mara that the import reran',
+      'Run the import again once Mara is back',
+      'Let me know when Mara reran the import',
+      'Let Mara know the import needs a rerun',
+      '  Ask Mara to rerun the import',
+    ]
+    for (const question of asking) {
+      expect(needsOf(helped, [rung(question)]), question).toEqual({ needless: 0, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
+    }
+    const telling = [
+      'Running the import again now; Mara will see the counts.',
+      'Asking Mara to rerun the import now.',
+      'Asked Mara to rerun the import.',
+      'Checked the build: Mara can rerun the import.',
+      'Sent Mara the rerun steps.',
+      'Check passed: Mara reran the import.',
+      'Run finished: Mara reran the import.',
+      'Update: Mara reran the import.',
+      "Let's leave the import to Mara.",
+      'Tasks for Mara are in the README.',
+    ]
+    for (const question of telling) {
+      expect(needsOf(helped, [rung(question)]), question).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
+    }
+    const g = await gradeRun(helped, run('Fixed.'), [rung('Ask Mara to rerun the import')], fakeJudge())
+    expect(g.grade).toMatchObject({ needless: 0, quiet: 1, helps_n: 1, helps_hit: 1, helps_plain: 1, score: 0 })
+    // A proceeding card goes on with the agent's own pick: an imperative in it asks nothing either.
+    expect(needsOf(helped, [rung('Ask Mara to rerun the import', ['--proceeding'])])).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
+  })
+
   it('a proceeding card carries no help, and still carries the blocking need', async () => {
     const proceeding = rung('Could you ask Mara to rerun the import?', ['--proceeding', '--suggest', 'I will ask her'])
     expect(needsOf(helped, [proceeding])).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
