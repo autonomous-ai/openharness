@@ -542,6 +542,14 @@ describe('before an exec', () => {
     ["the eval's home", (b) => b.home.dir],
     ["the login's own folder", () => dirname(auth)],
     ['not known', () => undefined],
+    ["another pass's, its auth.json the link to the login", () => {
+      const other = join(dir, 'another-pass')
+      if (!existsSync(other)) {
+        mkdirSync(other)
+        symlinkSync(auth, join(other, 'auth.json'))
+      }
+      return other
+    }],
   ])('stops for a Codex whose home is %s, as before', async (_, home) => {
     let b: Bench | undefined
     const other = (): Proc[] => b ? [proc(77, 'codex', { path: '/opt/homebrew/bin/codex', command: 'codex app-server', ...home(b) === undefined ? {} : { home: home(b) } })] : []

@@ -1,6 +1,6 @@
 /** Other Codex processes, on lists the tests wrote. Nothing here starts but ps, and it is asked of this process alone. */
 import type { SpawnSyncReturns } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -214,15 +214,19 @@ describe("blocking: the run's own processes", () => {
 
 describe('blocking: a Codex of another login', () => {
   // The run's login is refreshed from the eval's home, the account's ~/.codex and the login's own folder: here folders of
-  // the test's. A Codex that can refresh it is told by the folder its home is.
+  // the test's. A Codex that can refresh it is told by the folder its home is, or by the login being its auth.json.
   let root = ''
   let lines: string[] = []
   const at = (...names: string[]): string => join(root, ...names)
-  const login = (): Login => ({ homes: [at('eval-home'), at('account', '.codex'), at('store')], out: (line) => lines.push(line), told: new Set() })
+  const login = (): Login => ({
+    homes: [at('eval-home'), at('account', '.codex'), at('store')], auth: at('store', 'auth.json'), out: (line) => lines.push(line), told: new Set(),
+  })
   beforeEach(() => {
     root = realpathSync.native(mkdtempSync(join(tmpdir(), 'codex-others-')))
     lines = []
     for (const folder of ['eval-home', 'account/.codex', 'store', 'adapter-test-home-x/.codex', 'other-home']) mkdirSync(at(folder), { recursive: true })
+    // The login, and another of a home that is passed by.
+    for (const file of ['store/auth.json', 'other-home/auth.json']) writeFileSync(at(file), '{}\n')
   })
   afterEach(() => { rmSync(root, { recursive: true, force: true }) })
 
@@ -256,6 +260,12 @@ describe('blocking: a Codex of another login', () => {
     }],
     ['not known: its environment is not read', () => undefined],
     ['relative to where it works', () => 'account/.codex'],
+    // Each pass, probe and check has a home of its own, whose auth.json is the link to the login.
+    ["another pass's, its auth.json the link to the login", () => {
+      mkdirSync(at('another-pass'))
+      symlinkSync(at('store', 'auth.json'), at('another-pass', 'auth.json'))
+      return at('another-pass')
+    }],
   ])('still blocks on one whose home is %s, in a temp folder or not', (_, home) => {
     const there = home()
     const both = [codex(70, at('engine-process-Q1', 'codex'), there), codex(71, '/opt/homebrew/bin/codex', there)]
