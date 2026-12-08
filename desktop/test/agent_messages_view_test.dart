@@ -16,6 +16,7 @@ AgentMessage _message(
   List<String> to = const ['api'],
   String text = 'Review of 3f2a9c1\nmore detail',
   Map<String, (String, String?)> states = const {},
+  List<String> keys = const [],
 }) => AgentMessage(
   id: id,
   tabId: 'tab',
@@ -36,6 +37,7 @@ AgentMessage _message(
         at: at.millisecondsSinceEpoch,
       ),
   ],
+  keys: keys,
 );
 
 void main() {
@@ -136,6 +138,61 @@ void main() {
         tester.getTopLeft(find.text('lead → api')).dy,
         lessThan(tester.getTopLeft(find.text('api → lead, web')).dy),
         reason: 'newest last',
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final brightness in Brightness.values) {
+    testWidgets('a key command\'s row reads route, keys and sent; a refused '
+        'one its reason (${brightness.name})', (tester) async {
+      await open(
+        tester,
+        () async => (
+          reached: true,
+          complete: true,
+          messages: [
+            _message(
+              'k0000001',
+              today,
+              text: 'keys: 2 Enter',
+              keys: ['2', 'Enter'],
+              states: {'api': ('delivered', null)},
+            ),
+            _message(
+              'k0000002',
+              today,
+              text: 'keys: Esc',
+              keys: ['Esc'],
+              states: {'api': ('failed', 'not the tab\'s leader')},
+            ),
+          ],
+        ),
+        brightness: brightness,
+      );
+      expect(find.text('lead → api'), findsNWidgets(2));
+      expect(find.text('keys: 2 Enter'), findsOneWidget);
+      expect(find.text('sent'), findsOneWidget);
+      expect(find.text('delivered'), findsNothing);
+      expect(find.text('failed'), findsNothing);
+      // The refusal is the state itself, never a second line below it.
+      final refused = find.text('not the tab\'s leader');
+      expect(refused, findsOneWidget);
+      final state = tester.widget<Text>(refused);
+      expect(state.key, const ValueKey('agent-message-state'));
+      expect(
+        state.style?.color,
+        Theme.of(tester.element(refused)).colorScheme.error,
+      );
+      expect(
+        find.bySemanticsLabel('14:02, lead → api, keys: 2 Enter, sent'),
+        findsOneWidget,
+      );
+      expect(
+        find.bySemanticsLabel(
+          '14:02, lead → api, keys: Esc, not the tab\'s leader',
+        ),
+        findsOneWidget,
       );
       expect(tester.takeException(), isNull);
     });
