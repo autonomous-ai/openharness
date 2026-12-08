@@ -1,18 +1,20 @@
-// Harness Max's app: the Pro's cable callbacks (pro_app_api.h) into the feed (max_feed.c), the render task that draws
-// the screen (max_view.c) and asks for the library, the touch task (max_gesture.c), Talk over the Pro's voice
-// (max_talk.c over app/pro_voice.h), brightness and the heartbeat (max_beat.c). Every decision is in those pure,
-// host-tested files; this one locks, waits, sends, presents and logs.
+// Harness Max's app: the Pro's cable callbacks (pro_app_api.h) into the feed (max_feed.c, which runs the Pro's Needs
+// you card, pod_card.c), the render task that draws the screen (max_view.c), takes the card and asks for the library
+// and the cards' whole texts, the touch task (max_gesture.c), Talk and a card's Reply over the Pro's voice (max_talk.c
+// over app/pro_voice.h), the chime, brightness and the heartbeat (max_beat.c). Every decision is in those pure,
+// host-tested files; this one locks, waits, sends, presents, chimes and logs.
 //
 // THREADS: three tasks meet here. The cable_link task calls the pro_app_* callbacks, the render task draws, the touch
-// task polls the glass. One mutex guards s_model, s_feed (and the max_talk_t inside it) and s_hits, and nothing is
-// sent, logged or waited on while it is held: a tap's agent.open and a library request are taken under it and sent
-// after it is released. So the lock is never held across another one, and the cable_link task waits on it only for a
-// feed or a scene, never on a send or the panel.
+// task polls the glass. One mutex guards s_model, s_feed (and the max_talk_t and pod_card_t inside it) and s_hits, and
+// nothing is sent, logged, chimed or waited on while it is held: a tap's agent.open, a Clarify, a needs.text ask, a
+// library request and a chime are taken under it and sent or played after it is released. So the lock is never held
+// across another one, and the cable_link task waits on it only for a feed or a scene, never on a send or the panel.
 //
 // VOICE: no pro_voice_* call is made under the lock (app/pro_voice.h: one may call pro_app_notice, which takes it, or
 // send on the cable), save five atomic readers: pro_voice_open, _waiting and _start_pending, pro_rec_heard and
-// _level, read under it as the Pro's pro_app_tick reads them under its own. Talk's rules run under the lock and name
-// the voice call to make (max_talk_do_t), made once it is released, in test_max_talk_voice.c's order.
+// _level, read under it as the Pro's pro_app_tick reads them under its own. Talk's rules, a card's Reply's with them
+// (max_feed_reply, max_feed_talk_*), run under the lock and name the voice call to make (max_talk_do_t), made once it
+// is released, in test_max_talk_voice.c's order.
 #include "max_app.h"
 
 #include <stdatomic.h>
@@ -21,6 +23,7 @@
 
 #include "app/pro_app.h"
 #include "app/pro_voice.h"
+#include "audio/audio_capture.h"   // audio_beep (max_audio.c)
 #include "audio/pro_recorder.h"
 #include "board/board.h"
 #include "board/power.h"
@@ -41,6 +44,7 @@
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -165,7 +169,7 @@ void pro_app_turn_stats(const char *id, int tests_passed, int tests_failed, int 
 
 void pro_app_summary(const char *id, const char *text, const char *recap, const char *full, bool restore, pod_tier_t tier)
 {
-    (void)tier;   // the beep and the toast are M3's
+    (void)tier;   // a finished turn gets no chime and no toast on the Max (M3 decision 13)
     const uint32_t revision = lock_feed();
     max_feed_summary(&s_feed, id, text, recap, full, restore, now_ms());
     unlock_redraw(revision);
@@ -193,10 +197,33 @@ void pro_app_needs_on(bool needs, bool text)
     unlock_redraw(revision);
 }
 
+// A row that rings chimes as the Pro's alert_locked: once per POD_BEEP_COALESCE_MS, a muted ring counting as one, and
+// never over an update (the Max refuses every one until M5). Sound off is read from NVS before the lock, and the chime
+// plays after it.
 void pro_app_needs(const ht_need_t *rows, int count, int total)
 {
+    const bool muted = pro_settings_muted();
     const uint32_t revision = lock_feed();
-    max_feed_needs(&s_feed, rows, count, total, now_ms());
+    const uint32_t now = now_ms();
+    const bool rang = max_feed_needs(&s_feed, rows, count, total, now);
+    const bool chime = max_feed_chime(&s_feed, rang, muted, false, now);
+    unlock_redraw(revision);
+    if (chime) audio_beep();
+}
+
+// A card's whole text (needs.text), asked by the render task; the card draws it now.
+void pro_app_needs_text(const char *id, const char *text)
+{
+    const uint32_t revision = lock_feed();
+    max_feed_needs_text(&s_feed, id, text);
+    unlock_redraw(revision);
+}
+
+// clarify.result: ok shows the agent's page under the closed card; not ok, the daemon's words on the card's line.
+void pro_app_clarify_result(const char *id, const char *request, bool ok, const char *message)
+{
+    const uint32_t revision = lock_feed();
+    max_feed_clarify_result(&s_feed, id, request, ok, message, now_ms());
     unlock_redraw(revision);
 }
 
@@ -220,11 +247,6 @@ void pro_app_context(const char *id, const char *machine, const char *project, c
 void pro_app_notif_replace(const pro_notif_row_t *rows, int n) { (void)rows; (void)n; }
 void pro_app_notif_seen(const char *id, const char *token) { (void)id; (void)token; }
 void pro_app_focus(const char *id) { (void)id; }
-void pro_app_needs_text(const char *id, const char *text) { (void)id; (void)text; }
-void pro_app_clarify_result(const char *id, const char *request, bool ok, const char *message)
-{
-    (void)id; (void)request; (void)ok; (void)message;
-}
 void pro_app_machines(const cable_machine_t *rows, int count, const char *selected)
 {
     (void)rows; (void)count; (void)selected;
@@ -248,13 +270,14 @@ void pro_app_note_update(void)
 // ---- the voice's callbacks -------------------------------------------------------------------------------------
 
 // The daemon's reply to a sent clip, on the cable_link task. Read before the close: a reply with no voice open is one
-// nobody waits for (the ✕, the 65 s notice or the link already ended it), and max_talk_result drops it.
+// nobody waits for (the ✕, the 65 s notice or the link already ended it), and max_talk_result drops it. A card's Reply
+// ends with it: reached, the agent's page; refused, the card with the daemon's words (max_feed_voice_result).
 void pro_app_voice_result(int kind, const char *text)
 {
     const bool open = pro_voice_open();
     if (open) pro_voice_close();   // ends the state, or the next start is refused
     lock();
-    max_talk_result(&s_feed.talk, open, kind == PRO_VOICE_OK, text, now_ms());
+    max_feed_voice_result(&s_feed, open, kind == PRO_VOICE_OK, text, now_ms());
     unlock();
     xTaskNotifyGive(s_render);
 }
@@ -350,18 +373,25 @@ static void render_task(void *arg)
         max_hits_t hits;   // the frame being built's: published once it is on the glass
         int offset = 0;
         uint32_t request = 0;
+        char texts[2][16];   // the cards' whole texts to ask for (needs.text)
         const uint32_t now = now_ms();
         pro_voice_tick(now);   // the cap, the reply wait, a dead recorder: its notice takes the lock
         lock();
         pod_model_clock(&s_model, now);
         const max_voice_t voice = {pro_voice_open(), pro_voice_waiting(), pro_voice_start_pending(), pro_rec_heard(),
                                    pro_rec_level()};
-        const max_talk_do_t todo = max_talk_tick(&s_feed.talk, &voice, now);
+        const max_talk_do_t todo = max_feed_talk_tick(&s_feed, &voice, now);
+        // After Talk's step, as the Pro's pro_app_tick: a row held back by a Talk that just ended takes this frame.
+        (void)max_feed_card_tick(&s_feed, now);   // what it changed is drawn below either way
         const bool ask = library && max_feed_library_due(&s_feed, now, &offset, &request);
         max_feed_screen(&s_feed, &screen);
         const uint32_t next = max_view(&s_scene[front ^ 1], &screen, now, &hits);
+        // After the frame's opens and closes, which queue the texts its card and the next one need.
+        const int text_n = max_feed_text_asks(&s_feed, now, texts);
+        const uint32_t edge = max_feed_edge(&s_feed, now);   // the card's next take, dead time, retry or Clarify end
         unlock();
         if (todo == MAX_TALK_DO_CANCEL) pro_voice_end(false);   // the silence rule, or a voice with no Talk up
+        for (int i = 0; i < text_n; i++) (void)pro_cable_needs_text(texts[i]);   // a lost one is asked once more
         if (ask) {
             const bool sent = pro_cable_request_library(offset, request);   // never waits: a lost one is asked again
             lock();
@@ -382,44 +412,83 @@ static void render_task(void *arg)
         // A tick asleep after every frame: a pending notification ends the wait below at once, so without it a steady
         // stream of feeds would keep this task from ever leaving the core to its idle task, which the watchdog watches.
         vTaskDelay(1);
-        // Then until the next pet beat or clock second, counted from this pass's start so painting does not delay it,
-        // or a feed's notification.
-        const int32_t left = (int32_t)(now + (next < WAIT_MAX_MS ? next : WAIT_MAX_MS) - now_ms());
+        // Then until the next pet beat, clock second or card edge, counted from this pass's start so painting does not
+        // delay it, or a feed's notification.
+        uint32_t wait = next < edge ? next : edge;
+        if (wait > WAIT_MAX_MS) wait = WAIT_MAX_MS;
+        const int32_t left = (int32_t)(now + wait - now_ms());
         ulTaskNotifyTake(pdTRUE, left > 0 ? pdMS_TO_TICKS(left) : 0);
     }
 }
 
 // ---- the touch task --------------------------------------------------------------------------------------------
 
-// The touch-down: the hit drawn under the finger then (false: none), the swipe band of the frame on the glass for
-// this contact, and whether that frame was an agent's page (its band is the page's). The render task republishes the
-// hits within milliseconds of a feed, so a lookup at the lift could act on an agent that moved into the zone during the
-// tap, or a swipe on a frame that replaced the one swiped.
-static bool hit_at(int x, int y, max_hit_t *touched, max_gesture_state_t *contact, bool *page_drawn)
+// What a contact acts on, taken at its touch-down. The render task republishes the hits within milliseconds of a feed,
+// so a lookup at the lift could act on an agent that moved into the zone during the tap, or a swipe on a frame that
+// replaced the one swiped.
+typedef struct {
+    max_hit_t hit;             // the hit drawn under the finger: every TAP and DRAG follows its contact's DOWN
+    bool on_hit;               // false: nothing was drawn there
+    max_screen_kind_t kind;    // the frame drawn: an agent's page swipes to the next agent, the card turns k/N
+    int16_t lines;             // the card's letter's lines as drawn: the drag's clamp
+    bool first_drag;           // no DRAG has scrolled the letter yet: the next one records where it was
+} touch_t;
+
+// The touch-down: the contact's hit and frame, the frame's swipe band and, on the card's letter, a drag. The feed hears
+// the finger under the same lock: its quiet, and the dead time of a card that just came by itself.
+static void touch_down(int x, int y, max_gesture_state_t *contact, touch_t *t)
 {
     lock();
     const max_hit_t *hit = max_view_hit(&s_hits, x, y);
-    if (hit) *touched = *hit;
+    t->on_hit = hit != NULL;
+    if (hit) t->hit = *hit;
+    t->kind = s_hits.kind;
+    t->lines = s_hits.letter_lines;
+    t->first_drag = true;
     contact->band_x0 = s_hits.band_x0;
     contact->band_x1 = s_hits.band_x1;
-    *page_drawn = s_hits.band_x0 == MAX_BAND_PAGE_X0;
+    contact->drag_ok = t->kind == MAX_SCREEN_CARD && hit && hit->kind == MAX_HIT_NEED_OPEN;
+    max_feed_touch(&s_feed, true, now_ms());
     unlock();
-    return hit != NULL;
+}
+
+// The lift, or a contact a second finger or failed reads cancelled: the quiet after a touch starts here.
+static void touch_up(void)
+{
+    lock();
+    max_feed_touch(&s_feed, false, now_ms());
+    unlock();
+}
+
+// The contact began in the dead time of a card that came by itself, or the card under it closed or turned to another
+// row since: the rest of it reaches nothing.
+static bool touch_dropped(void)
+{
+    lock();
+    const bool dropped = s_feed.dropped;
+    unlock();
+    return dropped;
+}
+
+// agent.open for a tap: a cell's agent, or a card's row. No id goes in the log; an open the daemon refuses is in the
+// daemon's (cable: agent.open → failed).
+static void send_open(const char *id, const char *row)
+{
+    if (!pro_cable_send_open(id, row, false)) {
+        ESP_LOGW(TAG, "open not sent (link busy)");
+        return;
+    }
+    ESP_LOGI(TAG, "open sent");
 }
 
 // A cell's tap: its agent's page, and the agent opened on the computer as M1's tap did, whether the page opened or not.
-// No id goes in the log; an open the daemon refuses is in the daemon's (cable: agent.open → failed).
 static void open_page(const char *id)
 {
     lock();
     (void)max_feed_open(&s_feed, id);
     unlock();
     xTaskNotifyGive(s_render);
-    if (!pro_cable_send_open(id, NULL, false)) {
-        ESP_LOGW(TAG, "open not sent (link busy)");
-        return;
-    }
-    ESP_LOGI(TAG, "open sent");
+    send_open(id, NULL);
 }
 
 static void back(void)
@@ -451,23 +520,14 @@ static void next_tap(const char *id)
     open_swiped(id);
 }
 
-// The page's tap: Talk for its agent, when it can talk. Talk is on the glass before the begin, which reads NVS and
-// starts the recorder with no lock held; max_talk_begun then judges whether it opened the voice.
-static void start_talk(const char *id)
+// MAX_TALK_DO_BEGIN, with Talk (reply "") or a card's Reply already on the glass: the begin reads NVS and starts the
+// recorder with no lock held; max_feed_talk_begun then judges whether it opened the voice (a Reply's card comes back if
+// not).
+static void begin_voice(const char *agent, const char *reply)
 {
+    pro_voice_begin(agent, reply[0] ? reply : NULL);
     lock();
-    const pod_agent_t *a = pod_model_find(&s_model, id);
-    if (!a || max_feed_why_not_talk(&s_feed, a)) {
-        unlock();
-        return;
-    }
-    const max_talk_do_t todo = max_talk_start(&s_feed.talk, a, pro_voice_open(), now_ms());
-    unlock();
-    xTaskNotifyGive(s_render);
-    if (todo != MAX_TALK_DO_BEGIN) return;
-    pro_voice_begin(id, NULL);
-    lock();
-    max_talk_begun(&s_feed.talk, pro_voice_open(), now_ms());
+    max_feed_talk_begun(&s_feed, pro_voice_open(), now_ms());
     unlock();
     xTaskNotifyGive(s_render);
     // Once, after the first begin, the touch task's deepest call: the bytes each stack has never used (ESP-IDF counts
@@ -480,11 +540,40 @@ static void start_talk(const char *id)
     }
 }
 
-// A tap on Talk: the ✕ cancels; anywhere else sends, or cancels before the mic has opened.
+// The page's tap: Talk for its agent, when it can talk.
+static void start_talk(const char *id)
+{
+    lock();
+    const pod_agent_t *a = pod_model_find(&s_model, id);
+    if (!a || max_feed_why_not_talk(&s_feed, a)) {
+        unlock();
+        return;
+    }
+    const max_talk_do_t todo = max_talk_start(&s_feed.talk, a, pro_voice_open(), now_ms());
+    unlock();
+    xTaskNotifyGive(s_render);
+    if (todo == MAX_TALK_DO_BEGIN) begin_voice(id, "");
+}
+
+// The card's Reply: Talk for the row's agent with the row quoted, past the page's talk gate (the row says a voice takes
+// it). The voice carries the row as its replyId. A Talk that will not start brings the card back with why.
+static void reply(const char *row)
+{
+    char agent[ID_MAX], reply_id[sizeof s_feed.talk.reply];
+    lock();
+    const max_talk_do_t todo = max_feed_reply(&s_feed, row, pro_voice_open(), now_ms());
+    snprintf(agent, sizeof agent, "%s", s_feed.talk.agent);
+    snprintf(reply_id, sizeof reply_id, "%s", s_feed.talk.reply);
+    unlock();
+    xTaskNotifyGive(s_render);
+    if (todo == MAX_TALK_DO_BEGIN) begin_voice(agent, reply_id);
+}
+
+// A tap on Talk, a card's Reply's too: the ✕ cancels; anywhere else sends, or cancels before the mic has opened.
 static void talk_tap(bool close)
 {
     lock();
-    const max_talk_do_t todo = max_talk_tap(&s_feed.talk, close, pro_voice_start_pending(), now_ms());
+    const max_talk_do_t todo = max_feed_talk_tap(&s_feed, close, pro_voice_start_pending(), now_ms());
     unlock();
     // The voice first, so the render step this wakes finds it ended rather than an orphan to end again.
     if (todo == MAX_TALK_DO_SEND) pro_voice_end(true);
@@ -492,7 +581,60 @@ static void talk_tap(bool close)
     xTaskNotifyGive(s_render);
 }
 
-// A tap acts on what was drawn under its touch-down.
+// Clarify: a fresh request each press, in the round's form (pro_app.c clarify_effect). The press is marked before it
+// goes, since its answer may land before the send returns; a send that did not go ends the mark, its buttons on again.
+static void clarify(const char *agent, const char *row)
+{
+    char request[24];
+    snprintf(request, sizeof request, "c-%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+    lock();
+    const bool marked = max_feed_clarify(&s_feed, row, agent, request, now_ms());
+    unlock();
+    if (!marked) return;   // its page went meanwhile: the press is for nothing
+    xTaskNotifyGive(s_render);
+    if (pro_cable_clarify(row, request)) return;
+    lock();
+    max_feed_clarify_unsent(&s_feed, row, request);
+    unlock();
+    xTaskNotifyGive(s_render);
+}
+
+// The card's letter, ✕ and Clarify. Their effect goes after the unlock: the letter opens the row's agent on the
+// computer (a pane row's page on the Max too), Clarify asks it again.
+static void card_act(pod_action_t action, const char *row)
+{
+    pod_out_t out;
+    lock();
+    const bool acted = max_feed_card_act(&s_feed, action, row, now_ms(), &out);
+    unlock();
+    if (!acted) return;
+    xTaskNotifyGive(s_render);
+    switch (out.fx) {
+    case POD_FX_AGENT_OPEN: send_open(out.agent, out.row[0] ? out.row : NULL); break;   // a tap: never a swipe
+    case POD_FX_CLARIFY: clarify(out.agent, out.row); break;
+    // ✕ has none; Reply's voice is max_feed_reply's and its send Talk's; the card picks no app.
+    case POD_FX_NONE:
+    case POD_FX_VOICE_BEGIN:
+    case POD_FX_VOICE_END:
+    case POD_FX_VOICE_ABORT:
+    case POD_FX_APP_PICK: break;
+    }
+}
+
+// The toast's, the bell's and a needing cell's tap (decision 11): a card opened by the person, so with no dead time,
+// and nothing sent to the computer: the card's own taps open the app. A row that went or now proceeds opens nothing.
+static void open_card(max_hit_kind_t kind, const char *row)
+{
+    lock();
+    const uint32_t now = now_ms();
+    const bool opened = kind == MAX_HIT_BELL    ? max_feed_bell(&s_feed, now)
+                        : kind == MAX_HIT_TOAST ? max_feed_toast_open(&s_feed, row, now)
+                                                : max_feed_cell_open(&s_feed, row, now);
+    unlock();
+    if (opened) xTaskNotifyGive(s_render);
+}
+
+// A tap acts on what was drawn under its touch-down. A card's hit carries its row's id.
 static void tap(const max_hit_t *hit)
 {
     switch (hit->kind) {
@@ -502,12 +644,40 @@ static void tap(const max_hit_t *hit)
     case MAX_HIT_NEXT: next_tap(hit->agent); break;
     case MAX_HIT_CLOSE: talk_tap(true); break;
     case MAX_HIT_SEND: talk_tap(false); break;
+    case MAX_HIT_NEED_OPEN: card_act(POD_A_NEED_OPEN, hit->agent); break;
+    case MAX_HIT_NEED_ASIDE: card_act(POD_A_NEED_ASIDE, hit->agent); break;
+    case MAX_HIT_NEED_CLARIFY: card_act(POD_A_NEED_CLARIFY, hit->agent); break;
+    case MAX_HIT_NEED_REPLY: reply(hit->agent); break;
+    case MAX_HIT_TOAST:
+    case MAX_HIT_BELL:
+    case MAX_HIT_NEED_CELL: open_card(hit->kind, hit->agent); break;
     }
+}
+
+// A drag on the card's letter follows the finger from where its first scrolling sample found the letter (pod_glue.c
+// card_drag). The feed moves no revision for it, so the render task is woken here.
+static void drag(touch_t *t, int travel)
+{
+    lock();
+    const bool moved = !s_feed.dropped && max_feed_card_drag(&s_feed, t->hit.agent, t->first_drag, travel, t->lines);
+    unlock();
+    if (!moved) return;
+    t->first_drag = false;
+    xTaskNotifyGive(s_render);
+}
+
+// A sideways swipe on the card: k/N's next page (+1, finger left) or the previous one.
+static void card_turn(int delta)
+{
+    lock();
+    const bool moved = max_feed_card_turn(&s_feed, delta, now_ms());
+    unlock();
+    if (moved) xTaskNotifyGive(s_render);
 }
 
 // A swipe, by the frame drawn at its touch-down: on an agent's page, the next agent (+1, finger left) or the previous
 // one, opened as a swipe; on the Overview, M1's page of cells. Talk's frame has no swipe band, so no swipe reaches here
-// while it is up.
+// while it is up, and the card's goes to card_turn.
 static void swipe(bool page_drawn, int dir)
 {
     char id[ID_MAX] = "";
@@ -527,20 +697,28 @@ static void touch_task(void *arg)
     (void)arg;
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
     max_gesture_state_t contact = {0};
-    max_hit_t touched = {0};   // the hit under this contact's touch-down: every TAP follows its contact's DOWN
-    bool on_hit = false;
-    bool page_drawn = false;   // this contact's touch-down was on an agent's page
+    touch_t touch = {0};
     for (;;) {
         ESP_ERROR_CHECK(esp_task_wdt_reset());
         int x = 0, y = 0, tx = 0, ty = 0;
         const pro_touch_sample_t sample = pro_touch_poll(&x, &y);
-        switch (max_gesture_feed(&contact, sample, x, y, &tx, &ty)) {
-        case MAX_GESTURE_DOWN: on_hit = hit_at(tx, ty, &touched, &contact, &page_drawn); break;
+        const bool was_down = contact.down;
+        const max_gesture_t gesture = max_gesture_feed(&contact, sample, x, y, &tx, &ty);
+        if (was_down && !contact.down) touch_up();   // before the lift's act, as the Pro's pod_ui_touch
+        switch (gesture) {
+        case MAX_GESTURE_DOWN: touch_down(tx, ty, &contact, &touch); break;
+        case MAX_GESTURE_DRAG: drag(&touch, contact.y0 - ty); break;   // a finger moving up scrolls the letter on
         case MAX_GESTURE_TAP:
-            if (on_hit) tap(&touched);
+            if (touch.on_hit && !touch_dropped()) tap(&touch.hit);
             break;
-        case MAX_GESTURE_NEXT: swipe(page_drawn, +1); break;
-        case MAX_GESTURE_PREV: swipe(page_drawn, -1); break;
+        case MAX_GESTURE_NEXT:
+        case MAX_GESTURE_PREV: {
+            const int dir = gesture == MAX_GESTURE_NEXT ? +1 : -1;
+            if (touch_dropped()) break;
+            if (touch.kind == MAX_SCREEN_CARD) card_turn(dir);
+            else swipe(touch.kind == MAX_SCREEN_AGENT, dir);
+            break;
+        }
         case MAX_GESTURE_NONE: break;
         }
         vTaskDelay(pdMS_TO_TICKS(TOUCH_POLL_MS));

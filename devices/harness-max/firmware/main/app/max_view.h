@@ -1,6 +1,7 @@
-// The Max's screens (spec sections 4, 5 and 6): Not connected, No agents yet, the Overview, an agent's page and Talk,
-// drawn into an ht_scene_t, with their hits. Pure C11: reads max_feed.h's types and calls no max_feed_* function; of
-// max_talk it calls the readers alone (max_talk_notice_now, max_talk_clock_s, max_talk_bar).
+// The Max's screens (spec sections 4, 5 and 6; M3's Part (b)): Not connected, No agents yet, the Overview, an agent's
+// page, Talk (a card's Reply with its quoted line) and the Needs you card, with the toast over them and the bell
+// column, drawn into an ht_scene_t, with their hits. Pure C11: reads max_feed.h's types and calls no max_feed_*
+// function; of max_talk it calls the readers alone (max_talk_notice_now, max_talk_clock_s, max_talk_bar).
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -29,10 +30,12 @@ typedef struct { max_hit_t hit[MAX_VIEW_HITS]; int n; int16_t band_x0, band_x1;
 #define MAX_BAND_CARD_X0 0      // the card: a sideways swipe anywhere left of ✕ turns k/N
 #define MAX_BAND_CARD_X1 1784
 
-// Clears s to black and draws the screen; hits gets the zones drawn and the swipe band. Returns the ms (>= 1) until
-// something drawn next changes: a pet's beat, a working clock's second, a Done/Failed chip's age, a notice's end or
-// Talk's next wave sample (100 ms after the last); UINT32_MAX when nothing moves. Call it from one task, the render
-// task: it bakes its strokes (the chevrons, Talk's ✕) on first use and keeps them.
+// Clears s to black and draws the screen; hits gets the zones drawn, the swipe band, the screen's kind and the card's
+// letter lines. Returns the ms (>= 1) until something drawn next changes: a pet's beat (the card's and the toast's
+// too), a working clock's second, a Done/Failed chip's age, a notice's end (on the card's line too) or Talk's next wave
+// sample (100 ms after the last); UINT32_MAX when nothing moves. Call it from one task, the render task: it bakes its
+// strokes (the chevrons, Talk's ✕, the bell) on first use and keeps them, and lays the card's letter out in a static
+// buffer.
 uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits);
 // The first hit holding (x, y), or NULL: read from the frame drawn, never the list now.
 const max_hit_t *max_view_hit(const max_hits_t *hits, int x, int y);

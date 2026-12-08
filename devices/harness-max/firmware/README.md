@@ -17,32 +17,58 @@ Overview, on the page holding that agent; the page also returns by itself when i
 A tap on the page opens Talk: `Listening`, the clock, the level wave, `Tap to send` and ✕. A tap anywhere but ✕ sends;
 ✕ cancels. After a send it says `Sending` until the daemon replies: reached, the page; refused, the page with the
 daemon's words (`Voice failed` when it sent none). Nothing heard in the first 10 s closes the mic and sends nothing.
-The ES8311 records 16 kHz mono through its ADC and plays the Pro's chime through its DAC; the two take turns, and a
-recording stops a chime within 20 ms. The speaker amplifier (GPIO53) is held off from boot and enabled only while a
-chime plays.
+The ES8311 records 16 kHz mono through its ADC.
 
-M2 leaves out Needs you cards, Reply and Clarify, the bell, toasts and chimes (M3), the speaker, Apps and the recap
-card's own frame (M4), OTA and the factory image (M5), the automatic microphone, held questions, screen sleep,
-following the computer's focus, Wi-Fi and Ethernet.
+M3 adds Needs you, on the Pro's card (`pod_card.c`) and the round dial's rules. A question that may take the glass
+opens its card once the bar is free: no finger on it, 2 s since the last touch, and no Talk. The card shows the
+agent's pet with its `?`, its name, the app's icon and name (no age), the question, and Reply and Clarify, Reply
+alone, or `Answer in <app>` and `Tap to open` when the question has no buttons. The question holds up to the Pro's
+959 bytes and 48 lines; a vertical drag on it scrolls it. `k/N` shows when several wait, and a sideways swipe turns to
+the next or the previous one. ✕ sets the card aside. A tap on the question opens the agent on the computer. A card
+that came by itself takes no touch for its first 0.7 s.
+
+Reply opens Talk with the question quoted (`↳ <question>`). A message that reaches the agent shows the agent's page.
+One that does not brings the card back with the daemon's words on its line, or `Not sent. Try again.`; 10 s of
+silence gives `Again`, and Talk's own notice (`Can't talk right now`, `Still sending the last message`) stands on that
+line for 3 s. Clarify asks the agent again in its own app: `Sending`, then the agent's page, or the daemon's words (or
+`Not sent. Try again.`) on the card's line, and `No answer. Check your computer.` after 80 s.
+
+A card that arrives while the bar is in use (a finger on it, the 2 s after a touch, or Talk) shows a 5 s toast
+instead: the pet, the name, the `Needs you` chip and the question's first line. A tap on the toast opens the card,
+which otherwise takes the glass once the bar is free. While questions wait, the Overview and No agents yet show the
+bell column with their count, and at most 4 page dots around the current page; a tap on the bell opens the newest
+waiting card. A tap on an Overview cell that needs you opens its card, with nothing sent to the computer; any other
+cell opens the agent's page as in M2. A card that rings chimes, at most once per 30 s and never with Sound off; a
+finished turn gets no chime and no toast. The chime is the Pro's, through the ES8311's DAC at volume 60, a first value
+to tune on the board. The mic and the chime take turns, and a recording stops a chime within 20 ms. The speaker
+amplifier (GPIO53) is held off from boot and enabled only while a chime plays.
+
+M3 leaves out choices (tap to answer), the `Needs you · N` band, Allow and Deny on the bar, the card's edge light, the
+speaker beyond the chime, Apps and the recap card's own frame (M4), OTA and the factory image (M5), the automatic
+microphone, held questions, screen sleep, following the computer's focus, Wi-Fi and Ethernet.
 
 ## Layout
 
-- `main/app/max_app.c`: the cable's callbacks, the render and touch tasks, brightness, Talk's voice calls and the log
-  lines.
+- `main/app/max_app.c`: the cable's callbacks, the render and touch tasks, brightness, Talk's and Reply's voice calls,
+  the Clarify and `needs.text` sends, the chime and the log lines.
 - `main/app/max_feed.c`: the cable's callbacks into the Pod model, the order by need, the pages, the library sweep,
-  and the agent page: its frozen order, next, Back and who can talk.
-- `main/app/max_talk.c`: Talk's rules: start, the mic opening, silence, send, cancel, the reply and orphans.
-- `main/app/max_view.c`: Not connected, No agents yet, the Overview, the agent page and Talk, and where each tap
-  zone was drawn.
-- `main/app/max_gesture.c`: one finger to a tap or a swipe.
+  the agent page (its frozen order, next, Back and who can talk), and the Needs you card over the Pro's `pod_card.c`:
+  the take, the toast, the bell, the chime's coalescing, Reply and Clarify.
+- `main/app/max_talk.c`: Talk's rules: start, a card's Reply, the mic opening, silence, send, cancel, the reply and
+  orphans.
+- `main/app/max_view.c`: Not connected, No agents yet, the Overview, the agent page, Talk, the card, the toast and the
+  bell column, and where each tap zone was drawn.
+- `main/app/max_gesture.c`: one finger to a tap, a swipe or a drag.
 - `main/app/max_beat.c`: the heartbeat's 10 s window and its `alive` line.
-- `main/app/max_app_icons.c`, `max_fonts.h`: the 104 px app icons (committed) and the Max's faces (baked at build).
+- `main/app/max_app_icons.c`, `max_fonts.h`: the 104 px and 44 px app icons (committed) and the Max's faces (baked at
+  build).
 - `main/audio/max_audio.c`: the ES8311's ADC and DAC behind the Pro's `audio_capture.h`, the chip lock and the
   amplifier; `max_beep.c`: the chime's pure PCM loop over the Pro's `beep_tone.c`.
 - `main/board/`: pins, the coprocessor and amplifier holds, the board lines, and the I2C bus.
 - `main/display/`: the turn maths, the OTA7290B panel, the GT9271 touch, the PPA turn and the Pro's `pro_display.h`
   for the Max.
-- `main/app_main.c`: hold, describe, settings, I2C, display, the app, the cable, the recorder, and the update confirm.
+- `main/app_main.c`: hold, describe, settings, I2C, display, the recorder, the chime, the app, the cable, and the update
+  confirm.
 - `test/`: host tests and the 1920 x 480 goldens.
 
 The Pro's cable, compositor, Pod model, pets, Needs you card (`pod_card.c`) and settings, and its voice
@@ -57,10 +83,13 @@ bash test/run.sh
 bash test/golden.sh --check
 ```
 
-`run.sh` prints nine `checks passed` lines and two Python `OK`s. Two of them are Talk's: `test_max_talk` checks its
+`run.sh` prints eleven `checks passed` lines and two Python `OK`s. Two of them are Talk's: `test_max_talk` checks its
 rules alone, and `test_max_talk_voice` replays them over the Pro's real `pro_voice.c`, with the recorder, the cable and
-the clock as host fakes. `golden.sh --check` prints `golden: 9 screens match`: unlinked, empty, page1 and page2 (the
-Overview), page-working, page-done and page-needs (the agent page), and talk-listening and talk-sending. `--record`
+the clock as host fakes. `test_max_feed` runs the Needs you card, the toast, the bell, the chime's coalescing, Reply
+and Clarify as `max_app.c` drives them. `golden.sh --check` prints `golden: 19 screens match`: unlinked, empty, page1
+and page2 (the Overview), page-working, page-done and page-needs (the agent page), talk-listening and talk-sending,
+card, card-reply-alone, card-answer-in, card-kn, card-sending, card-again, card-not-sent and card-reply-talk (the
+card), toast and bell. `--record`
 rewrites `test/golden.txt`.
 
 ## Build and flash
@@ -125,8 +154,9 @@ max: update offer refused (no update screen until M5)
 
 - `alive` comes every 10 s. `session` is 1 while a daemon is connected; `seq_gaps`, `corrupt`, `discarded`, `isr_rx`
   and `ring_drop` are the cable's counts. The frame maxima restart with each line.
-- The five talk numbers count from boot: `talk` talks started, `sent`, `cancel` (✕, or a tap before the mic opened),
-  `silent` (closed by the 10 s rule) and `vfail` (a refused start, a voice error or a notice from the voice).
+- The five talk numbers count from boot, a card's Replies with the talks: `talk` talks started, `sent`, `cancel` (✕,
+  or a tap before the mic opened), `silent` (closed by the 10 s rule) and `vfail` (a refused start, a voice error or a
+  notice from the voice).
 - `ppa` is 1 while the PPA turns the strips and 0 once the CPU does: no PPA at boot, or a turn refused, late or lost.
 - `ppa_cpu` counts from boot the strips the CPU turned while the PPA was up: strips of the sizes whose quarter turn
   ESP-IDF 5.5.4's PPA driver may never finish, thin ones and some full 12-row ones. They are expected, and `ppa`
@@ -134,10 +164,12 @@ max: update offer refused (no update screen until M5)
 - `PPA turn ... landed after` and `not landed in` are errors: a strip's turn did not land in 250 ms. Late (within a
   further 750 ms), it is on the glass; not landed, the CPU turns that strip again. Either way the CPU turns every later
   strip and the board does not reboot. The size and place are the strip's on the glass.
-- `open sent` or `open not sent (link busy)` follows a tap on an agent's cell. `swipe sent` or `swipe not sent (link
-  busy)` follows a move to the next or previous agent. No agent id is logged.
-- `stack` comes once, after the first talk begins: the bytes the touch and render tasks' stacks have never used, to
-  size `STACK_TOUCH` and `RENDER_STACK` in `max_app.c` from.
+- `open sent` or `open not sent (link busy)` follows a tap on an agent's cell or on a card's question (a needing cell's
+  tap opens its card and sends nothing). `swipe sent` or `swipe not sent (link busy)` follows a move to the next or
+  previous agent. No agent id is logged.
+- `beep` comes with each chime that played.
+- `stack` comes once, after the first talk or Reply begins: the bytes the touch and render tasks' stacks have never
+  used, to size `STACK_TOUCH` and `RENDER_STACK` in `max_app.c` from.
 - `page <p>/<n>` follows a swipe that moved the Overview's page.
 - `mic stream open` comes as each talk opens the mic.
 - The `pro_rec` line comes once per clip, as it ends. `rx_overruns` counts I2S overruns in that clip; `heard` is 1 when
