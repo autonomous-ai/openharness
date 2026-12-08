@@ -218,6 +218,10 @@ const char *pod_host_name(const char *host);     // "ChatGPT" for codex; unknown
 const char *pod_host_see_it(const char *host);   // "See it in ChatGPT": a literal, valid forever
 
 const pod_agent_t *pod_model_find(const pod_model_t *, const char *id);
+// The swarms frame names `id` as a member of tab `tab` (0..tab_count-1): one of the tab's member_hash, whether the
+// roster placed it (agent[]) or not (a member the frame named before the roster held it, or the selected tab's member
+// with no tile). False for an empty id or a tab out of range.
+bool pod_model_tab_names(const pod_model_t *, int tab, const char *id);
 // The agents with the most recent task (the newer of act_ms and lib_ms), at most max, newest first. An agent with
 // neither clock has had no task the Pod knows of and is not listed.
 // When there are more candidates than max, every working or asking agent (by the effective state) is kept first, most

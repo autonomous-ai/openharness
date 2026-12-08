@@ -1720,6 +1720,24 @@ static void pod_model_test_needs_revision(void) {
     CHECK(M.revision != rev);
 }
 
+// A tab names an agent by the swarms frame's member id, whether the roster placed it or not (#4860).
+static void pod_model_test_tab_names(void) {
+    fresh();   // a1 a2 a3 on the roster
+    static const char *x[] = {"a1", "a2", "a4"}, *y[] = {"a3", "a5"};   // a4, a5: named, not on the roster
+    const char *const *ids[2] = {x, y};
+    uint8_t cnt[2] = {3, 2};
+    cable_swarm_t it[2] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 2, 2}};
+    cable_tile_t tiles[1] = {{0, 0, 1000, 1000, "a1"}};   // Build selected: a2 and a4 have no tile
+    pod_model_swarms(&M, it, ids, cnt, 2, "s1", tiles, 1);
+    CHECK(M.tabs[0].count == 1 && M.tabs[0].agent[1] < 0);
+    CHECK(pod_model_tab_names(&M, 0, "a1") && pod_model_tab_names(&M, 0, "a2") && pod_model_tab_names(&M, 0, "a4"));   // the tile branch's extra members
+    CHECK(pod_model_tab_names(&M, 1, "a3") && pod_model_tab_names(&M, 1, "a5"));   // the ids branch: placed and unplaced
+    CHECK(M.tabs[1].agent[0] >= 0 && M.tabs[1].agent[1] < 0);
+    CHECK(!pod_model_tab_names(&M, 0, "a3") && !pod_model_tab_names(&M, 1, "a1") && !pod_model_tab_names(&M, 1, "zz"));   // unnamed
+    CHECK(!pod_model_tab_names(&M, 0, "") && !pod_model_tab_names(&M, 0, NULL));
+    CHECK(!pod_model_tab_names(&M, -1, "a1") && !pod_model_tab_names(&M, 2, "a1") && !pod_model_tab_names(&M, POD_TABS_MAX, "a1"));
+}
+
 int main(void) {
     pod_model_test_work_alt();
     pod_model_test_states();
@@ -1779,6 +1797,7 @@ int main(void) {
     pod_model_test_need_who();
     pod_model_test_needs_off_forgets();
     pod_model_test_needs_revision();
+    pod_model_test_tab_names();
     printf("Pod model: PASS (%d checks)\n", checks);
     return 0;
 }

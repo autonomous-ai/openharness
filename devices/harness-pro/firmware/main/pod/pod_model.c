@@ -105,6 +105,14 @@ static bool is_member(const pod_model_t *m, const char *id) {
     return false;
 }
 
+bool pod_model_tab_names(const pod_model_t *m, int tab, const char *id) {
+    if (tab < 0 || tab >= m->tab_count || !id || !*id) return false;
+    const uint32_t h = id_hash(id);
+    for (int k = 0; k < POD_PANES_MAX; k++)
+        if (m->tabs[tab].member_hash[k] == h) return true;
+    return false;
+}
+
 // The cap's ranking of a library-only agent: member of a tab, then working or asking, then most recent.
 typedef struct { bool member, busy; int32_t age; } rank_t;
 static int32_t age_key(int32_t a) { return a < 0 ? INT32_MAX : a; }
