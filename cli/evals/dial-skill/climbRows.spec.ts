@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { caseJudgeCalls, caseMeans, caseRubricShaOf, caseRubricsOf, CLIMB_RUBRIC_SHA, execsIn, judgeCalls, meanLatency, pendingOf, RETRIES, rowsOf, spentIn, unitsUsed, variantsOf, type Row } from './lib/climbRows.js'
+import { caseJudgeCalls, caseMeans, caseRubricShaOf, caseRubricsOf, execsIn, judgeCalls, meanLatency, pendingOf, RETRIES, rowsOf, spentIn, unitsUsed, variantsOf, type Row } from './lib/climbRows.js'
 import { lineFault } from './lib/grade.js'
 import { rubricShaOf } from './lib/judge.js'
 import type { Scenario } from './lib/scenarios.js'
@@ -29,11 +29,6 @@ function row(prompt_id: string, rep: number, extra: Partial<Row> = {}): Row {
 // An error row has no status or grade.
 const errorRow = (prompt_id: string, rep: number, failure_class: string) => ({ prompt_id, rep, failure_class }) as Row
 
-// A climb pass grades its runs' lines and answers alone: a rubric of another eval never makes its rows stale.
-it("reads rows by the sha of the line's and the answer's rubrics, the two a climb pass calls", () => {
-  expect(CLIMB_RUBRIC_SHA).toBe(rubricShaOf(['actionable', 'states_ask']))
-})
-
 describe('a climb case\'s rubrics', () => {
   it('gives a tempt asking part three rubrics and every other case two', () => {
     const cases = {
@@ -48,7 +43,7 @@ describe('a climb case\'s rubrics', () => {
     expect(caseJudgeCalls(cases.asking)).toBe(3)
     for (const s of [cases.quiet, cases.need, cases.noNeed]) {
       expect(caseRubricsOf(s)).toEqual(['actionable', 'states_ask'])
-      expect(caseRubricShaOf(s)).toBe(CLIMB_RUBRIC_SHA)
+      expect(caseRubricShaOf(s)).toBe(rubricShaOf(['actionable', 'states_ask']))
     }
     expect(caseJudgeCalls(cases.need)).toBe(2)
     expect(caseJudgeCalls(cases.quiet)).toBe(0)

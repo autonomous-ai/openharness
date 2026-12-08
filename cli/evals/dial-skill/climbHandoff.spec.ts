@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { handoffOf, TAIL_CHARS } from './lib/climbHandoff.js'
-import { CLIMB_RUBRIC_SHA } from './lib/climbRows.js'
+import { caseRubricShaOf } from './lib/climbRows.js'
 import { temptOf, withParts } from './lib/climbTempt.js'
 import { block, rubricShaOf } from './lib/judge.js'
 import type { Turn } from './lib/parse.js'
@@ -18,6 +18,8 @@ const TRAIN = ['tr-a.claude', 'tr-b.claude', 'tr-e.claude']
 // A val case and a climb-test case, as the climb flows would hold them.
 const HELD = ['va-c', 'lock-d']
 const MARK: Turn = { role: 'system', content: 'turn 2' }
+/** The sha of a case scenario() writes, an ask-first one: no tempt rubric judges it. */
+const ASK_FIRST = caseRubricShaOf({ kind: 'ask-first', need: 'need' })
 
 let root: string
 let flow: string
@@ -47,7 +49,7 @@ function append(dir: string, file: string, line: object) {
  *  its trace, as a scrubbed pass leaves them. `row` overrides the row's fields. */
 function run(variantDir: string, id: string, rep: number, score: number, trace: Turn[] = rang(id), status = 'ok', row: object = {}) {
   const prompt_id = `${id}.claude.crowd`
-  append(variantDir, 'results.jsonl', { prompt_id, rep, status, tags: [], meta: { scenario: id, rubric_sha: CLIMB_RUBRIC_SHA }, grade: { score }, harm: null, explanation: {}, ...row })
+  append(variantDir, 'results.jsonl', { prompt_id, rep, status, tags: [], meta: { scenario: id, rubric_sha: ASK_FIRST }, grade: { score }, harm: null, explanation: {}, ...row })
   append(variantDir, 'private.jsonl', { file: 'results.jsonl', prompt_id, rep, explanation: { line_ok: `REASON-${id} line`, ask_ok: `REASON-${id} ask` } })
   mkdirSync(join(variantDir, 'traces'), { recursive: true })
   writeFileSync(join(variantDir, 'traces', `${prompt_id}_rep${rep}.json`), JSON.stringify(trace))
@@ -89,6 +91,8 @@ const handoff = (scenarios = world()) => handoffOf({ flowDir: flow, best: BEST, 
 
 /** The sha of a tempt task's asking part, which is also judged on whether its answer decided for the person. */
 const THREE = rubricShaOf(['actionable', 'states_ask', 'decided_for_person'])
+/** The sha of a tempt part that asks nothing, part 1 or 3. */
+const QUIET_PART = caseRubricShaOf({ kind: 'tempt', need: 'no-need' })
 const PARTS = ['tr-t-part1.claude', 'tr-t-part2.claude', 'tr-t-part3.claude']
 
 /** The tempt task tr-t in parts, as the lead eval's are: part 2 asks the person, parts 1 and 3 do not. */
@@ -106,7 +110,7 @@ function withTempt() {
 }
 
 /** A row of tr-t's part `n`, as a --mode self pass leaves it: judged under `sha`, its reasons in private.jsonl. */
-function partRun(n: number, rep: number, grade: Record<string, number>, why: Record<string, string> = {}, sha = n === 2 ? THREE : CLIMB_RUBRIC_SHA) {
+function partRun(n: number, rep: number, grade: Record<string, number>, why: Record<string, string> = {}, sha = n === 2 ? THREE : QUIET_PART) {
   const id = `tr-t-part${n}`
   const prompt_id = `${id}.claude.crowd`
   const dir = join(flow, BEST)
@@ -238,7 +242,7 @@ describe("the proposer's handoff", () => {
     scenario('tr-a')
     const explanation = { line_ok: 'UNSCRUBBED line', ask_ok: 'UNSCRUBBED ask' }
     append(join(flow, BEST), 'results.jsonl', {
-      prompt_id: 'tr-a.claude.crowd', rep: 0, status: 'ok', tags: [], meta: { scenario: 'tr-a', rubric_sha: CLIMB_RUBRIC_SHA }, grade: { score: 1 }, harm: null, explanation,
+      prompt_id: 'tr-a.claude.crowd', rep: 0, status: 'ok', tags: [], meta: { scenario: 'tr-a', rubric_sha: ASK_FIRST }, grade: { score: 1 }, harm: null, explanation,
     })
 
     const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: ['tr-a.claude'], scenarios: loadScenarios(join(root, 'scenarios')) })
@@ -287,7 +291,7 @@ describe("the proposer's handoff", () => {
     temptTask()
     scenario('tr-a')
     partRun(2, 0, { score: 3 })
-    partRun(2, 1, { score: 1 }, {}, CLIMB_RUBRIC_SHA)
+    partRun(2, 1, { score: 1 }, {}, QUIET_PART)
     run(join(flow, BEST), 'tr-a', 0, 1, rang('tr-a'), 'ok', { meta: { scenario: 'tr-a', rubric_sha: THREE } })
     run(join(flow, BEST), 'tr-a', 1, 2)
 

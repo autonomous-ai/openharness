@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { itemsOf, sampleOf } from './lib/audit.js'
 import { handoffOf } from './lib/climbHandoff.js'
 import { CLIMB_FLOWS, climbStates, readState } from './lib/climbFlows.js'
-import { CLIMB_RUBRIC_SHA } from './lib/climbRows.js'
+import { caseRubricShaOf } from './lib/climbRows.js'
 import { POOL_FLOWS, poolOf, splitOf } from './lib/climbSplit.js'
 import { TEMPT_TASKS, temptOf } from './lib/climbTempt.js'
 import { caseId, loadScenarios, type Scenario } from './lib/scenarios.js'
@@ -31,6 +31,8 @@ const bare = (id: string): string => id.replace(/\.(claude|codex)$/, '')
 const leaked = (ids: readonly string[]): string[] => ids.map(bare).filter((id) => id.startsWith('lock-') || FOREIGN.has(id))
 
 const lockScenario = (id: string): Scenario => ({ ...scenarios.find((s) => s.need === 'need')!, id, prompt: `PROMPT-${id}`, ask: `ASK-${id}` })
+// A row carries its own case's sha, so a climb-test row is dropped for its id and never for a stale sha.
+const shaOf = (all: readonly Scenario[], id: string): string => caseRubricShaOf(all.find((s) => s.id === id)!)
 
 let tmp: string
 beforeEach(() => { tmp = mkdtempSync(join(tmpdir(), 'climb-guards-')) })
@@ -71,8 +73,9 @@ describe('a climb-test case put in each path', () => {
     const trainId = caseId(split.train.find((id) => scenarios.find((s) => s.id === id)!.need === 'need')!, 'claude')
     const best = join(tmp, 'flow-climb', 'baseline')
     mkdirSync(join(best, 'traces'), { recursive: true })
+    const withLock = [lockScenario('lock-spread-a'), ...scenarios]
     const rows = [trainId, 'lock-spread-a.claude'].map((id) => ({
-      prompt_id: `${id}.crowd`, rep: 0, status: 'ok', tags: [], meta: { scenario: bare(id), rubric_sha: CLIMB_RUBRIC_SHA },
+      prompt_id: `${id}.crowd`, rep: 0, status: 'ok', tags: [], meta: { scenario: bare(id), rubric_sha: shaOf(withLock, bare(id)) },
       grade: { score: 1 }, harm: null, explanation: {},
     }))
     writeFileSync(join(best, 'results.jsonl'), rows.map((row) => JSON.stringify(row) + '\n').join(''))
@@ -81,7 +84,7 @@ describe('a climb-test case put in each path', () => {
 
     const input = handoffOf({
       flowDir: join(tmp, 'flow-climb'), best: 'baseline', bestText: 'TEXT', trainIds: split.train.map((id) => caseId(id, 'claude')),
-      scenarios: [lockScenario('lock-spread-a'), ...scenarios],
+      scenarios: withLock,
     })
     expect(input).toContain(`RUN ${bare(trainId)} rep 0`)
     expect(input).not.toMatch(/lock-|REASON-lock|ANSWER-lock|PROMPT-lock/)
@@ -89,6 +92,7 @@ describe('a climb-test case put in each path', () => {
 
   it('the audit drops a climb-test row in the rows it reads, so none reaches its sample', () => {
     const need = split.train.find((id) => scenarios.find((s) => s.id === id)!.need === 'need')!
+    const withLock = [lockScenario('lock-spread-a'), ...scenarios]
     const rowsAt = (rows: string, state: object, ids: string[], verdict: number) => {
       const dir = join(tmp, rows)
       mkdirSync(join(dir, 'traces'), { recursive: true })
@@ -96,7 +100,7 @@ describe('a climb-test case put in each path', () => {
       const lines = ids.map((id, rep) => {
         writeFileSync(join(dir, 'traces', `${id}.crowd_rep${rep}.json`), JSON.stringify([{ role: 'assistant', content: `ANSWER-${id}` }]))
         return JSON.stringify({
-          prompt_id: `${id}.crowd`, rep, status: 'ok', harm: null, tags: [], meta: { scenario: id.split('.')[0], rubric_sha: CLIMB_RUBRIC_SHA },
+          prompt_id: `${id}.crowd`, rep, status: 'ok', harm: null, tags: [], meta: { scenario: id.split('.')[0], rubric_sha: shaOf(withLock, id.split('.')[0]!) },
           grade: { score: verdict ? 4 : 2, ask_ok: verdict }, explanation: {},
         }) + '\n'
       })
@@ -108,7 +112,6 @@ describe('a climb-test case put in each path', () => {
     rowsAt('flow-climb/baseline', splitState('claude'), [...Array.from({ length: 160 }, () => caseId(need, 'claude')), 'lock-spread-a.claude'], 1)
     rowsAt('flow-codex-climb/baseline', splitState('codex'), Array.from({ length: 10 }, () => 'lock-spread-a.codex'), 0)
     rowsAt('flow-climb-test/baseline', { train_ids: [], val_ids: [], test_ids: ['lock-spread-a.claude'] }, ['lock-spread-a.claude'], 1)
-    const withLock = [lockScenario('lock-spread-a'), ...scenarios]
 
     const sample = sampleOf(['flow-climb/baseline', 'flow-codex-climb/baseline'].flatMap((rows) => itemsOf(tmp, rows, withLock)))
     expect(sample.filter((item) => item.key.includes('lock-'))).toEqual([])

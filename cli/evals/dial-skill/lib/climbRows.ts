@@ -8,9 +8,6 @@ import type { Usage } from './parse.js'
 import { type Scenario, splitIdOf } from './scenarios.js'
 import { guardCost } from './spend.js'
 
-/** The sha a climb pass's rows carry: it grades a run's line and answer alone, so a rubric of another eval moves nothing. */
-export const CLIMB_RUBRIC_SHA = rubricShaOf(['actionable', 'states_ask'])
-
 /** The rubrics a climb case's rows are graded by. It mirrors run-eval.mjs's rubricsOf for a pass with no mode or
  *  --mode self: a tempt task's asking part is also judged on whether its answer decided for the person. Task 33's runner
  *  test pins the asking part's sha, so the two cannot drift apart unseen. */
