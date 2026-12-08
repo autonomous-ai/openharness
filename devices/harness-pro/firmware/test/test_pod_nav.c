@@ -523,6 +523,50 @@ static void nav_test_recap_flips_to_agent_when_work_starts(void) {
     CHECK(top()->view == POD_V_RECAP);
 }
 
+// The long Recap bubble's hit is the glue's to scroll: the nav changes nothing for it, not even the recap's place.
+static void nav_test_recap_text_is_a_hit(void) {
+    static pod_nav_t n0;
+    static pod_model_t m0;
+    fresh();
+    to_agent(0, 2);                                         // a3: done, recap
+    N.stack[2].scroll = 120;
+    memcpy(&n0, &N, sizeof N);
+    memcpy(&m0, &M, sizeof M);
+    CHECK(act(POD_A_RECAP_TEXT, 368, 100).fx == POD_FX_NONE);
+    CHECK(!memcmp(&n0, &N, sizeof N) && !memcmp(&m0, &M, sizeof M));
+}
+
+// The Recap's scroll is px. The Agent -> Recap flip after the agent worked shows a new answer: row 1. Coming back to the
+// same Recap frame without opening it again (Talk over, Back from the Inbox) keeps the place the person left.
+static void nav_test_recap_flip_back_starts_at_row_1(void) {
+    fresh();
+    to_agent(0, 2);                                         // a3: done, recap
+    pod_nav_sync(&N, &M);
+    N.stack[2].scroll = 200;
+    pod_model_turn(&M, "a3", "started", NULL, 0, 2000);
+    pod_nav_sync(&N, &M);
+    CHECK(top()->view == POD_V_AGENT);
+    pod_model_turn(&M, "a3", "done", NULL, 0, 3000);
+    pod_nav_sync(&N, &M);
+    CHECK(top()->view == POD_V_RECAP && top()->scroll == 0);
+
+    fresh();
+    to_agent(0, 2);
+    pod_nav_sync(&N, &M);
+    N.stack[2].scroll = 200;
+    act(POD_A_TALK, 0, 1000);
+    CHECK(top()->view == POD_V_TALK);
+    pod_nav_talk_over(&N);
+    CHECK(top()->view == POD_V_RECAP && top()->scroll == 200);
+    act(POD_A_INBOX, 0, 1001);
+    CHECK(N.depth == 4 && top()->view == POD_V_INBOX);
+    act(POD_A_BACK, 1, 1002);
+    CHECK(N.depth == 3 && top()->view == POD_V_RECAP && top()->scroll == 200);
+    N.stack[2].scroll = 0;
+    act(POD_A_SCROLL, 46, 1003);
+    CHECK(top()->scroll == 46);                             // px, added as given
+}
+
 // M12: the Recent list uses the effective state: a real turn stays working however quiet; a send whose turn never came
 // stops counting as working after POD_SENT_WAIT_MS.
 static void nav_test_stale_leaves_working(void) {
@@ -1845,6 +1889,8 @@ int main(void) {
     nav_test_talk_over_restores();
     nav_test_send_stays_on_agent();
     nav_test_recap_flips_to_agent_when_work_starts();
+    nav_test_recap_text_is_a_hit();
+    nav_test_recap_flip_back_starts_at_row_1();
     nav_test_stale_leaves_working();
     nav_test_follow();
     nav_test_follow_scrolls_row_into_sight();
