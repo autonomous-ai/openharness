@@ -179,12 +179,12 @@ names = [x["name"] for app in screen["apps"] for x in app["agents"]]
 check(any(n.startswith('Say "hi" \\ back\x01') for n in names), f"the odd name comes back as it is: {names}")
 check(any("Say" in r.get("text", "") for r in screen["runs"]), "the room draws the odd name")
 
-# 5. png: the scene rastered to a 720 x 720 PNG that decodes, its ground the room's: every view paints its own ground
+# 5. png: the scene rastered to a 720 x 720 PNG that decodes, its ground the room's (PH_AGENT_BG, #4900): every view paints its own ground
 # over the theme canvas (ph_view.c), in the RGB565 ht_rgb makes of it, widened as write_png widens it.
 png = os.path.join(out, "s.png")
 check(sim.cmd({"png": png}).get("png") is True, "png answers true")
 with open(os.path.join(fw, "main", "pod", "home", "ph.h"), encoding="utf-8") as f:
-    ground = int(re.search(r"\bPH_GROUND = (0x[0-9A-Fa-f]+)", f.read()).group(1), 16)
+    ground = int(re.search(r"\bPH_AGENT_BG = (0x[0-9A-Fa-f]+)", f.read()).group(1), 16)
 want = ((ground >> 19 & 31) * 255 // 31, (ground >> 10 & 63) * 255 // 63, (ground >> 3 & 31) * 255 // 31)
 with Image.open(png) as im:
     im.load()

@@ -1,4 +1,4 @@
-// Pets Recap (mockup "the pet signs it", group centred): a finished (or failed) agent goes straight to its recap on a navy ground, no title. The
+// Pets Recap (mockup "the pet signs it", group centred): a finished (or failed) agent goes straight to its recap on the Max's black (#4900), no title. The
 // recap is in a speech bubble (x 60, 600 wide, only as tall as its text: 28 px above and below, 34 at the sides, rows 46 px apart, at most 8)
 // wrapped to fit. Under it a tail (a 36 px square turned 45 degrees, 20 px inside the bubble, centred at x 126), then the "who" row: the agent's
 // pet (RELAX, REST when failed) in a 150 px box at x 16, its name (bold) to the right, centred on the pet. The whole group is centred vertically
@@ -18,7 +18,7 @@
 #include "pro_canvas.h"
 
 #define C(rgb) ht_rgb(rgb)
-enum { BG = PH_ROOM_BG, BX = 60, BW = 600, RAD = 34, PAD_X = 34, PAD_Y = 28, TEXT_W = BW - 2 * PAD_X, PITCH = 46, ROWS_VIS = 8, ROWS_KEEP = 16,
+enum { BG = PH_AGENT_BG, BX = 60, BW = 600, RAD = 34, PAD_X = 34, PAD_Y = 28, TEXT_W = BW - 2 * PAD_X, PITCH = 46, ROWS_VIS = 8, ROWS_KEEP = 16,
        ROWS_MAX = ROWS_KEEP + 1,            // one past the last kept row tells whether the text is longer
        FADE = 28, SHOW = 4, BEYOND = PITCH - PAD_Y,   // as ph_need_letter: a row shows once SHOW px of it are in the window
        TAIL_CX = BX + 48 + 18, TAIL_OVER = 20, TAIL_HALF = 24, TAIL_DROP = 23,   // the diamond's half-diagonal 25.5, 2 px inside the edge
@@ -191,7 +191,7 @@ void ph_view_recap(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
 
     const pod_scene_t scene = failed ? POD_SCENE_REST : POD_SCENE_RELAX;
     const int pet_y = row_top - PET_UP;
-    if (pod_pet_for(a->engine)) pod_pet_draw_flat(s, PET_X, pet_y, PET_SIDE, a->engine, scene, now_ms, 0, BG, 8);   // the navy ground is clear of the pet: each frame is resampled once
+    if (pod_pet_for(a->engine)) pod_pet_draw_flat(s, PET_X, pet_y, PET_SIDE, a->engine, scene, now_ms, 0, BG, 8);   // the black ground is clear of the pet: each frame is resampled once
     else ph_card_art(s, PET_X + PET_SIDE / 2, pet_y + PET_SIDE / 2, 72, m, a, BG, now_ms);
 
     char name[HT_TEXT_BYTES];   // one line, control characters as spaces, cut with an ellipsis before the right margin

@@ -13,6 +13,8 @@ enum { PH_GROUND = 0x221F1D, PH_RAISED = 0x2C2826, PH_BORDER = 0x47413C, PH_EDGE
        PH_RUN = 0x3EE05B, PH_FOCUS = 0x3EE05B };
 // The room's dark tokens (Pets design, "Look (dark)"): the scene ground, ink, muted ink, and the working green.
 enum { PH_ROOM_BG = 0x221F1D, PH_ROOM_INK = 0xEFE7DE, PH_ROOM_MUTED = 0x8F8790, PH_ROOM_GREEN = 0x3EE05B };
+// The ground of the agent room, Recap and Talk: the Harness Max's black (its GROUND, #4900). Other screens keep PH_ROOM_BG.
+enum { PH_AGENT_BG = 0x000000 };
 // Home's cover cards (gradient top, bottom per main engine), the name and numeral ink on them, and the status tints.
 enum { PH_HOME_BG = 0x151413,
        PH_TINT_CODEX1 = 0x4F6CF2, PH_TINT_CODEX2 = 0x1C2A78, PH_TINT_CLAUDE1 = 0xE0805A, PH_TINT_CLAUDE2 = 0x7A3420,
@@ -187,7 +189,7 @@ void ph_thought_dots(ht_scene_t *, int x0, int y0, int x1, int y1);
 // A bell glyph (18 x 22 px, top-left (x, y)) and `count` after it (ph_sb_26), both #006FFF.
 void ph_bell(ht_scene_t *, int x, int y, int count);
 
-// ---- The room (ph_chrome.c, ph_agent.c): one pet at a time on its floor, thinking or speaking in a bubble ---------------------
+// ---- The room (ph_chrome.c, ph_agent.c): one pet at a time, thinking or speaking in a bubble ---------------------
 // The scene the room plays for the agent: WORK while working, ASK while asking, RELAX when it has a recap (or an unread FINISHED entry) and did not fail, else REST (failed, offline, nothing to say).
 pod_scene_t ph_room_scene(const pod_model_t *, const pod_agent_t *);
 // A working agent's scene, for the room and the Home card alike: the builder (WORK_ALT) when its turn drew it and its pet
@@ -195,12 +197,10 @@ pod_scene_t ph_room_scene(const pod_model_t *, const pod_agent_t *);
 pod_scene_t ph_work_scene(const pod_agent_t *);
 // The agent's pet in `scene`, 2x, its feet on `foot`, centred on cx (an engine with no pet: its 72 px logo or the ">_" outline). Returns the top of what is drawn.
 int ph_room_pet(ht_scene_t *, const pod_model_t *, const pod_agent_t *, pod_scene_t scene, int cx, int foot, uint32_t now_ms, uint32_t started_ms);
-// The room's frame: the scene ground (PH_ROOM_BG), no glow (a flat block bands and shows its edge), the agent's name centred on x 360 (ph_title:
+// The room's frame: the scene ground (PH_AGENT_BG), no glow (a flat block bands and shows its edge), the agent's name centred on x 360 (ph_title:
 // ph_sb_26, cut with an ellipsis at 640 px) on y PH_NAME_CY, PH_NAME_CY_BAND while the band shows (ph_band_count). No dots.
 void ph_room_chrome(pod_out_frame_t *, const pod_nav_t *, const pod_model_t *, const pod_agent_t *);
-// A faint floor shadow (one pod_grad_aa, 12 % black, a 28 px pill 3/4 of w wide), centred on x = cx and on y = foot.
-void ph_room_floor(ht_scene_t *, int cx, int foot, int w);
-// The room itself (the Agent screen): chrome, floor, the pet (2x, feet on y = foot) and the state's bubble and line.
+// The room itself (the Agent screen): chrome, the pet (2x, feet on y = foot) and the state's bubble and line.
 void ph_room(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // Ms to the room's next change: the pet scene's next step (never sooner than POD_PH_ANIM_MS: a 2x pet redraws a lot), and the status line's second.
 uint32_t ph_room_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
