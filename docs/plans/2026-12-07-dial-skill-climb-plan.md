@@ -154,6 +154,12 @@ PM constraints, and the file lists every task below follows:
     day, stop at the first limit, and one Claude and one Codex pass at a time all stay. This supersedes Decision 5 and
     Decision 11's resume rule; it lands as a review-fix task in phase 4.
 
+13. **Daily caps removed (Ken, 2026-12-07): the ledger records spend only.** No climb or audit refuses, shortens a
+    chunk or waits for the day's units; a chunk ends by the window's end (07:00 on a weekday night, Monday 07:00 at
+    weekends, never for `any`). The ledger still books each pass's reserve and settle, and the run lock, the window,
+    `resume_hours`, the per-pass and per-round spend caps all stay. The audit's exit 4 is its spend cap alone. This
+    supersedes Decision 4, the day ledger of Decision 7, and Decision 12's daily caps and 07:00-07:00 day.
+
 ## File map
 
 | File | Responsibility | Task |

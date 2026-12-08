@@ -164,8 +164,8 @@ Ten rounds are under 6,000, the test about 300, and the audit about 300 judge ca
 
 These are subscription logins. The rows report $0, and the real limit is each plan's rolling usage windows. Those
 windows are shared with Ken's own work and with the sessions that run this work. So:
-- At most 600 Claude Code runs and 300 Codex runs per day, a day running from 07:00 to 07:00 Vietnam time. The Claude
-  Code count includes every judge call (Codex passes' too), the proposer and the audit.
+- No daily cap (Ken, 2026-12-07): the ledger records each pass's units, reserved and settled, every judge call
+  (Codex passes' too), the proposer and the audit included, as a record of spend only.
 - Passes run at any hour, weekdays included (Ken, 2026-12-07). The hours are a setting in the climb flow's
   `_state.json` (`climb.window`: `any`, or `night` for 18:00 to 07:00 Vietnam time on weekdays and any hour at
   weekends), not a code fork.
@@ -174,10 +174,10 @@ windows are shared with Ken's own work and with the sessions that run this work.
   the limit resets, so the climb tries again after the wait; a pass limited again waits again.
 - One Claude Code pass and one Codex pass run at a time.
 
-Ken chose his own logins on 2026-12-07 ("ok dùng login tao"), with these caps.
+Ken chose his own logins on 2026-12-07 ("ok dùng login tao"), and removed the daily cap the same day.
 
 **Caps.** The PM sets a spend cap per round, as for the holdouts: $600 a round for Claude Code and $100 a round for
-Codex (the Codex cap counts the judge alone). The proposer's cost counts in the round's cap and in the day's count.
+Codex (the Codex cap counts the judge alone). The proposer's cost counts in the round's cap and in the ledger.
 Each pass of a round gets what is left of the round's cap. A pass about to pass it stops and is reported to the PM.
 
 ## 6. Order and timing
@@ -228,7 +228,7 @@ the reps. It ships only if all of the first five hold:
    - it computes the bootstrap;
    - it records the round;
    - it stops by 5.3's rule;
-   - it keeps 5.5's daily caps and hours, resuming from its rows.
+   - it keeps 5.5's window, resuming from its rows.
 6. The judge audit's runner and its report.
 7. Section 7's read as a `summarize` output: the verdict, val against test, and the weights 2 and 8.
 
