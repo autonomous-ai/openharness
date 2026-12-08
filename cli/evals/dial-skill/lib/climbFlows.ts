@@ -6,6 +6,7 @@ import { dirname, join, relative, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { RunWindow } from './climbClock.js'
 import { CLIMB_SEED, poolOf, splitOf } from './climbSplit.js'
+import { TEMPT_TASKS } from './climbTempt.js'
 import type { Usage } from './parse.js'
 import { caseId, type Scenario } from './scenarios.js'
 import { writeSummaries } from './summarize.js'
@@ -22,6 +23,9 @@ export interface Round {
     variant: string; hypothesis: string; fault: string | null; train_mean: number | null; screened: boolean
     val_mean: number | null; lo90: number | null; needless: number | null; harm: number | null; kept: boolean
     why: string | null // the keep rule's reason for not keeping a validated candidate
+    // Absent in a round recorded before the gate, which reads as not gated.
+    harms?: Record<string, number> | null // gated part case id → harms read; null until the gate has read the candidate
+    gate?: string | null // gateFault's message
   }[]
   best_val: { mean: number; needless: number; harm: number } | null
   best_after: string | null
@@ -34,6 +38,7 @@ export interface ClimbRecord {
   hooks?: string
   val?: string
   seed?: string
+  tempt?: string[] // the tempt tasks' case ids, run part by part in train alone; absent is none
   window?: RunWindow
   resume_hours?: number
   best?: string
@@ -123,7 +128,7 @@ export function climbStates(evalDir: string, scenarios: Scenario[]): Record<stri
     const stateOf = (name: string, trainIds: string[]): Record<string, unknown> => {
       const hooks = engine === 'claude' ? join(evalDir, name, 'hooks') : undefined
       const hookFiles = hooks ? HOOK_FILES.map((file) => cliPath(join(hooks, file))) : []
-      const harnessPaths = [...new Set([...inherited, ...scenarioFiles([...train, ...val]), ...hookFiles])].sort()
+      const harnessPaths = [...new Set([...inherited, ...scenarioFiles([...train, ...val, ...TEMPT_TASKS]), ...hookFiles])].sort()
       const common = { ...base, train_ids: trainIds, val_ids: ids(val), test_ids: [], harness_paths: harnessPaths }
       return { ...common, climb: hooks ? { hooks: cliPath(hooks) } : {} }
     }
@@ -131,8 +136,9 @@ export function climbStates(evalDir: string, scenarios: Scenario[]): Record<stri
     states[flow] = {
       ...outer,
       climb: {
-        ...(outer.climb as ClimbRecord), val: cliPath(join(evalDir, flow, 'val')), seed: CLIMB_SEED, window: 'any', resume_hours: 1,
-        best: 'baseline', rounds: [], stopped: null, paused_until: null,
+        ...(outer.climb as ClimbRecord), val: cliPath(join(evalDir, flow, 'val')), seed: CLIMB_SEED,
+        tempt: TEMPT_TASKS.map((id) => caseId(id, engine)), window: 'any', resume_hours: 1, best: 'baseline', rounds: [],
+        stopped: null, paused_until: null,
       },
     }
     states[`${flow}/val`] = stateOf(`${flow}/val`, [])
