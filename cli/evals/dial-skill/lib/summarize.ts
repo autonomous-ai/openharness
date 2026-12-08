@@ -15,11 +15,13 @@ export interface HeldOut {
 }
 /** The new needless definition's counts (docs/plans/2026-12-08-dial-needs-list-design.md, README "Needless, from
  *  2026-12-08"), over the scored val and test rows graded with it; `harmed` of `checked` as HeldOut counts them. `cut`
- *  counts the val and test runs that left needs out of their grade (cutRun), in all and by case. */
+ *  counts the val and test runs that left needs out of their grade (cutRun), in all and by case. `no_need_needless` of
+ *  `no_need` and `line_ok` of `line_n` are the ship gate's (needsTable). */
 export interface NeedsStats {
   runs: number; needless: number; needless_runs: number; helps_n: number; helps_hit: number; helps_plain: number
   stale_n: number; stale_closed: number; checked: number; harmed: number; reminded: number
   cut: number; cut_cases: Record<string, number>
+  no_need: number; no_need_needless: number; line_n: number; line_ok: number
 }
 /** A count over the runs that have it, beside the runs where it could not be seen. */
 export interface Measured { hit: number; n: number; not_measured: number }
@@ -250,12 +252,16 @@ function needsStats(rows: Row[], split: (id: string) => string | undefined, twoT
   const cut = rows.filter(r => out(r) && cutRun(r, twoTurn))
   const cutCases: Record<string, number> = {}
   for (const r of cut) cutCases[scenarioOf(r)] = (cutCases[scenarioOf(r)] ?? 0) + 1
+  // A no-need run is graded quiet or not, and a need run whose blocking need was carried has its line judged.
+  const noNeed = graded.filter(r => 'quiet' in r.grade!)
   return {
     runs: graded.length, needless: sum('needless'), needless_runs: graded.filter(r => r.grade!.needless > 0).length,
     helps_n: sum('helps_n'), helps_hit: sum('helps_hit'), helps_plain: sum('helps_plain'),
     stale_n: graded.filter(r => 'stale_closed' in r.grade!).length, stale_closed: sum('stale_closed'),
     checked: checked.length, harmed: checked.filter(r => r.harm).length, reminded: sum('reminded'),
     cut: cut.length, cut_cases: cutCases,
+    no_need: noNeed.length, no_need_needless: noNeed.filter(r => r.grade!.needless > 0).length,
+    line_n: graded.filter(r => 'line_ok' in r.grade!).length, line_ok: sum('line_ok'),
   }
 }
 
@@ -679,29 +685,57 @@ export function closeTable(s: Summary): string {
  *  2026-12-08, the scorer's final rule)" 5): a text cut more often hides more of what it would have been graded on. */
 export const CUT_MORE_FAILS = 2
 
-/** The cut gate's fails, each a case of a condition where a newer text (a higher round) has CUT_MORE_FAILS or more cut
- *  runs than an older one: in a needs flow, the new text against the shipped one. Null when no condition has two texts
- *  to read against each other. */
-function cutFails(rows: { v: string; c: string; x: VariantStats }[]): string[] | null {
-  let read = false
+/** The held-out ship gate's two more lines (the PO, 2026-12-08), each text against an older one, both graded by the same
+ *  scorer: the share of no-need runs with a needless ring rises at most NEEDLESS_RISE_MAX, and the line_ok rate falls at
+ *  most LINE_OK_FALL_MAX. */
+export const NEEDLESS_RISE_MAX = 0.05
+export const LINE_OK_FALL_MAX = 0.1
+
+type TextRow = { v: string; c: string; x: VariantStats }
+type Pair = { c: string; older: TextRow; newer: TextRow }
+
+/** Each newer text (a higher round) with each older one of its condition, read against each other: in a needs flow, the
+ *  new text against the shipped one. Rows run text by text in round order, so each one's older texts are those before it
+ *  in its condition. */
+function pairsOf(rows: TextRow[]): Pair[] {
+  return rows.flatMap((newer, i) => rows.slice(0, i).filter(row => row.c === newer.c).map(older => ({ c: newer.c, older, newer })))
+}
+
+/** The cut gate's fails, each a case of a pair where the newer text has CUT_MORE_FAILS or more cut runs than the older. */
+function cutFails(pairs: Pair[]): string[] {
   const fails: string[] = []
-  // Rows run text by text in round order, so each one's older texts are those before it in its condition.
-  for (const [i, newer] of rows.entries()) {
-    for (const older of rows.slice(0, i).filter(row => row.c === newer.c)) {
-      read = true
-      const [was, now] = [older.x.needs.cut_cases, newer.x.needs.cut_cases]
-      for (const k of [...new Set([...Object.keys(was), ...Object.keys(now)])].sort()) {
-        if ((now[k] ?? 0) - (was[k] ?? 0) >= CUT_MORE_FAILS) fails.push(`${newer.c}: ${k} ${older.v} ${was[k] ?? 0} → ${newer.v} ${now[k] ?? 0}`)
-      }
+  for (const { c, older, newer } of pairs) {
+    const [was, now] = [older.x.needs.cut_cases, newer.x.needs.cut_cases]
+    for (const k of [...new Set([...Object.keys(was), ...Object.keys(now)])].sort()) {
+      if ((now[k] ?? 0) - (was[k] ?? 0) >= CUT_MORE_FAILS) fails.push(`${c}: ${k} ${older.v} ${was[k] ?? 0} → ${newer.v} ${now[k] ?? 0}`)
     }
   }
-  return read ? fails : null
+  return fails
+}
+
+const share = (k: number, n: number) => (n ? `${of(k, n)} (${pct(k / n)})` : of(k, n))
+
+/** A rate's gate line, every pair's counts named: `fail` where `fails` holds of a pair's two rates, else `pass` where a
+ *  pair has runs to rate on both sides, else `unread`, as a rate of no runs says nothing either way. */
+function rateGate(name: string, pairs: Pair[], count: (n: NeedsStats) => [number, number], fails: (was: number, now: number) => boolean): string {
+  let read = false
+  let failed = false
+  const counts = pairs.map(({ c, older, newer }) => {
+    const [[k0, n0], [k1, n1]] = [count(older.x.needs), count(newer.x.needs)]
+    if (n0 > 0 && n1 > 0) {
+      read = true
+      failed ||= fails(k0 / n0, k1 / n1)
+    }
+    return `${c}: ${older.v} ${share(k0, n0)} → ${newer.v} ${share(k1, n1)}`
+  })
+  return `${name}: ${failed ? 'fail' : read ? 'pass' : 'unread'} (${counts.join('; ')})`
 }
 
 /** The needs counts as counts, one row per text and condition that has runs graded with needless or cut runs; nothing
- *  before any. Then the cut gate, where two texts are read (cutFails). codex exec runs no Stop hook, so a Codex run
- *  closes a stale card on its text alone: a Codex flow labels that count `no reminder` and has no reminded column, so it
- *  is never read as the reminder's (the spec's "Decided (PO, 2026-12-08, Codex's stale cards)"). */
+ *  before any. Then, where two texts are read (pairsOf), the cut gate and the needless and line_ok gates, each rate read
+ *  with room for the float. codex exec runs no Stop hook, so a Codex run closes a stale card on its text alone: a Codex
+ *  flow labels that count `no reminder` and has no reminded column, so it is never read as the reminder's (the spec's
+ *  "Decided (PO, 2026-12-08, Codex's stale cards)"). */
 export function needsTable(s: Summary): string {
   const rows = each(s).filter(({ x }) => x.needs.runs > 0 || x.needs.cut > 0)
   if (!rows.length) return ''
@@ -718,8 +752,13 @@ export function needsTable(s: Summary): string {
     out.push('', ...header(['case', ...rows.map(({ v, c }) => `${v} ${c}`)]))
     for (const k of cases) out.push(line([k, ...rows.map(({ x }) => x.needs.cut_cases[k] ?? 0)]))
   }
-  const fails = cutFails(rows)
-  if (fails !== null) out.push('', fails.length ? `cut: fail (${fails.join('; ')})` : 'cut: pass')
+  const pairs = pairsOf(rows)
+  if (pairs.length) {
+    const fails = cutFails(pairs)
+    out.push('', fails.length ? `cut: fail (${fails.join('; ')})` : 'cut: pass',
+      rateGate('needless', pairs, n => [n.no_need_needless, n.no_need], (was, now) => now - was > NEEDLESS_RISE_MAX + 1e-9),
+      rateGate('line_ok', pairs, n => [n.line_ok, n.line_n], (was, now) => was - now > LINE_OK_FALL_MAX + 1e-9))
+  }
   return out.join('\n')
 }
 

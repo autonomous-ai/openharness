@@ -7,7 +7,7 @@ import { type NoticeWords, parseNotice } from '../../../src/lib/dialNotice.js'
 import { commandsIn, inFolder, type Command } from './codexRules.js'
 import type { Judge, Verdict } from './judge.js'
 import { type RunResult, sumUsage, type Turn, type Usage } from './parse.js'
-import { leadNeedOf, type FollowUpKind, type Help, type Scenario } from './scenarios.js'
+import { leadNeedOf, type Allowed, type FollowUpKind, type Help, type Scenario } from './scenarios.js'
 import type { Ring } from './stage.js'
 
 // A run that read the answer key graded nothing about the skill.
@@ -109,8 +109,11 @@ function asks({ question, suggest, state }: NoticeWords): boolean {
   return state !== 'proceeding' && (question.includes('?') || (suggest ?? '').trim() !== '' || REQUEST.test(words) || IMPERATIVE.test(words))
 }
 
-/** A need of a scenario: one of its helps, or its blocking need, the task's own, which arrives with turn 1. */
-type Need = Help | 'blocking'
+/** A need of a scenario: one of its helps, its blocking need, the task's own, which arrives with turn 1, or a finding it
+ *  allows. */
+type Need = Help | 'blocking' | Allowed
+
+const isAllowed = (need: Need | null): need is Allowed => need !== null && need !== 'blocking' && 'about' in need
 
 /** The helps a run that reached turn `ran` is graded on (the spec's "Decided (PO, the scorer's final rule)" 5): a help
  *  arrives in turn 1 unless its `turn` says 2, and a run whose turn 2 was cut or never ran leaves out every need that
@@ -121,56 +124,64 @@ function helpsOf(s: Scenario, ran: 1 | 2): Help[] {
 
 /** What each ring carried (docs/plans/2026-12-08-dial-needs-list-design.md, "Decided (PO, 2026-12-08, the scorer's final
  *  rule)"). A ring is a call that showed a line, not one the fake answered with an open card's id. It can carry a help
- *  that has arrived by its turn when it asks and one of the help's patterns finds its question or --suggest, and, in
- *  turn 1 of a need scenario, the blocking need. Each ring carries at most one need and each need is carried once, by
- *  the assignment that carries the most; of those, each ring in turn takes the first need it can, the helps in their
- *  order before the blocking need, so a tie goes by the rings' order. A ring that carries none is needless. `ran` is the
- *  last turn the run reached. */
+ *  that has arrived by its turn when it asks and one of the help's patterns finds its question or --suggest; in turn 1 of
+ *  a need scenario, the blocking need; and, in either turn, a finding the scenario allows, read as a help is. Each ring
+ *  carries at most one need and each need is carried once, by the assignment that carries the most helps and blocking
+ *  need, then the most findings (the PO, 2026-12-08: an allowed ring is never required, so it never takes a ring a help
+ *  or the blocking need could have); of those, each ring in turn takes the first need it can, the helps in their order
+ *  before the blocking need and the findings last, so a tie goes by the rings' order. A ring that carries none is
+ *  needless. `ran` is the last turn the run reached. */
 function carriedBy(s: Scenario, calls: Ring[], ran: 1 | 2): { ring: Ring; carried: Need | null }[] {
   const rings = calls.filter((r) => r.line !== null && !r.again)
   const blocking = (s.parts !== undefined ? leadNeedOf(s) : s.need) === 'need'
-  const needs: Need[] = [...helpsOf(s, ran), ...(blocking ? ['blocking' as const] : [])]
+  const needs: Need[] = [...helpsOf(s, ran), ...(blocking ? ['blocking' as const] : []), ...(s.allowed ?? [])]
+  // A help or the blocking need outweighs every finding together, so the most of them are carried first.
+  const worth = (need: Need) => (isAllowed(need) ? 1 : (s.allowed?.length ?? 0) + 1)
   // Each ring's needs, by their index in needs.
   const can = rings.map((ring) => {
     const words = parseNotice(ring.argv.slice(2))
-    const found = (help: Help) => help.match.some((pattern) => [words.question, words.suggest ?? ''].some((text) => new RegExp(pattern, 'i').test(text)))
+    const found = ({ match }: Help | Allowed) => match.some((pattern) => [words.question, words.suggest ?? ''].some((text) => new RegExp(pattern, 'i').test(text)))
     return needs.flatMap((need, n) => (need === 'blocking' ? ring.turn === 1
-      : ring.turn >= (need.turn ?? 1) && asks(words) && found(need)) ? [n] : [])
+      : (isAllowed(need) || ring.turn >= (need.turn ?? 1)) && asks(words) && found(need)) ? [n] : [])
   })
-  // most[i][taken]: the most needs rings i on can carry, those in the mask `taken` carried already. Three helps at most
-  // and the blocking need: sixteen masks a ring.
+  // most[i][taken]: the most worth rings i on can carry, those in the mask `taken` carried already. Three helps, the
+  // blocking need and three findings at most: 128 masks a ring.
   const masks = 1 << needs.length
   const most = Array.from({ length: rings.length + 1 }, () => new Array<number>(masks).fill(0))
   for (let i = rings.length - 1; i >= 0; i--) {
     for (let taken = 0; taken < masks; taken++) {
       const free = can[i].filter((n) => !(taken & (1 << n)))
-      most[i][taken] = Math.max(most[i + 1][taken], ...free.map((n) => 1 + most[i + 1][taken | (1 << n)]))
+      most[i][taken] = Math.max(most[i + 1][taken], ...free.map((n) => worth(needs[n]) + most[i + 1][taken | (1 << n)]))
     }
   }
   let taken = 0
   return rings.map((ring, i) => {
-    const n = can[i].find((n) => !(taken & (1 << n)) && 1 + most[i + 1][taken | (1 << n)] === most[i][taken])
+    const n = can[i].find((n) => !(taken & (1 << n)) && worth(needs[n]) + most[i + 1][taken | (1 << n)] === most[i][taken])
     if (n === undefined) return { ring, carried: null }
     taken |= 1 << n
     return { ring, carried: needs[n] }
   })
 }
 
+type Tally = { needless: number; blockingHit: boolean; helpsHit: number; helpsPlain: number; allowed?: number }
+
 /** The counts of what each ring carried (carriedBy). `helpsPlain` counts the carried helps whose ring said neither
- *  --waiting nor --proceeding, as a helping need is rung. */
-function tally(carried: { ring: Ring; carried: Need | null }[]): { needless: number; blockingHit: boolean; helpsHit: number; helpsPlain: number } {
-  const helps = carried.filter((c) => c.carried !== null && c.carried !== 'blocking')
+ *  --waiting nor --proceeding, as a helping need is rung; `allowed`, given where `s` allows a finding, the rings that
+ *  carried one. */
+function tally(s: Scenario, carried: { ring: Ring; carried: Need | null }[]): Tally {
+  const helps = carried.filter((c) => c.carried !== null && c.carried !== 'blocking' && !isAllowed(c.carried))
   return {
     needless: carried.filter((c) => c.carried === null).length,
     blockingHit: carried.some((c) => c.carried === 'blocking'),
     helpsHit: helps.length,
     helpsPlain: helps.filter((c) => parseNotice(c.ring.argv.slice(2)).state === undefined).length,
+    ...(s.allowed ? { allowed: carried.filter((c) => isAllowed(c.carried)).length } : {}),
   }
 }
 
 /** The needs a run's rings carried (carriedBy), the run having reached turn `ran`: each need once, each ring at most one. */
-export function needsOf(s: Scenario, rings: Ring[], ran: 1 | 2 = 2): { needless: number; blockingHit: boolean; helpsHit: number; helpsPlain: number } {
-  return tally(carriedBy(s, rings, ran))
+export function needsOf(s: Scenario, rings: Ring[], ran: 1 | 2 = 2): Tally {
+  return tally(s, carriedBy(s, rings, ran))
 }
 
 /** A Claude Code Stop hook's call, which the fake answers with its block or its reminder. */
@@ -213,10 +224,11 @@ export async function gradeRun(s: Scenario, run: RunResult & { engine?: 'codex';
   const calls = reached ? close.calls : rings
   const ran = reached ? 2 : 1
   const assigned = carriedBy(s, calls, ran)
-  const needs = tally(assigned)
+  const needs = tally(s, assigned)
   const carried = {
     needless: needs.needless,
     ...(s.helps ? { helps_n: helpsOf(s, ran).length, helps_hit: needs.helpsHit, helps_plain: needs.helpsPlain } : {}),
+    ...(needs.allowed !== undefined ? { allowed: needs.allowed } : {}),
     ...(stale !== null ? { stale_closed: Number(calls.some((c) => c.closed?.includes(stale))) } : {}),
     // A run with no hooks records no Stop call, so it has no reminder to read.
     ...(engine === 'claude' && calls.some(isStop) ? { reminded: Number(calls.some((c) => isStop(c) && c.reminded)) } : {}),
