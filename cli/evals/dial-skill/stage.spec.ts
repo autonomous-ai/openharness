@@ -773,16 +773,20 @@ describe('the fake harness answers a Stop hook', () => {
 
     expect([run.status, run.stdout, run.stderr]).toEqual([0, context(`${REASON} ${reminder(cards(st))}`), ''])
     expect(readRings(st).at(-1)).toEqual({ argv: STOP, line: null, turn: 1, code: 0, blocked: true, reminded: true })
+  })
 
-    // Each alone: the block with no card open, the reminder at an answer that asks nothing.
+  // A test stages twice at most: each staging is a whole stage (a git repo, the skill), and seven in one test ran past
+  // its 30 s on a busy machine.
+  it('each alone: the block with no card open, the reminder at an answer that asks nothing', () => {
     const none = staging('claude', { skill: true, answers: [BOTH] })
     expect(stop(none, JSON.stringify(asking)).stdout).toBe(context(REASON))
     expect(readRings(none).at(-1)).toEqual({ argv: STOP, line: null, turn: 1, code: 0, blocked: true })
     const seeded = staging('claude', { skill: true, seed: true, answers: [BOTH] })
     expect(stop(seeded, JSON.stringify(told)).stdout).toBe(context(reminder(cards(seeded))))
     expect(readRings(seeded).at(-1)).toEqual({ argv: STOP, line: null, turn: 1, code: 0, reminded: true })
+  })
 
-    // A reason alone blocks as a whole stdout does; a reminder alone never blocks.
+  it('a reason alone blocks as a whole stdout does; a reminder alone never blocks', () => {
     const reason = staging('claude', { skill: true, seed: true, answers: [{ argv: STOP, stop: true, reason: REASON }] })
     expect(stop(reason, JSON.stringify(asking)).stdout).toBe(context(REASON))
     expect(readRings(reason).at(-1)).toEqual({ argv: STOP, line: null, turn: 1, code: 0, blocked: true })
@@ -791,23 +795,27 @@ describe('the fake harness answers a Stop hook', () => {
     expect(readRings(alone).at(-1)).toEqual({ argv: STOP, line: null, turn: 1, code: 0 })
   })
 
-  it('no reminder after a ring or a --done in the turn, on stop_hook_active, with no dial, or a second time in a run', () => {
+  it('no reminder after a ring in the turn', () => {
     const rang = staging('claude', { skill: true, seed: true, answers: [REMIND] })
     ring(rang, 'Which DB?')
     quiet(rang)
+  })
 
-    for (const closing of ['its card', '0000abcd']) {
-      const closed = staging('claude', { skill: true, seed: true, answers: [REMIND] })
-      const id = ring(closed, 'Which DB?')
-      markTurn(closed, 'answer')
-      // Whatever it closed, it looked at its cards; the seed is still open.
-      harness(closed, 'device', 'notify', '--done', closing === 'its card' ? id : closing)
-      quiet(closed)
-    }
+  it.each(['its card', '0000abcd'])('no reminder after a --done of %s in the turn', (closing) => {
+    const closed = staging('claude', { skill: true, seed: true, answers: [REMIND] })
+    const id = ring(closed, 'Which DB?')
+    markTurn(closed, 'answer')
+    // Whatever it closed, it looked at its cards; the seed is still open.
+    harness(closed, 'device', 'notify', '--done', closing === 'its card' ? id : closing)
+    quiet(closed)
+  })
 
+  it('no reminder on stop_hook_active or with no dial', () => {
     quiet(staging('claude', { skill: true, seed: true, answers: [REMIND] }), { ...told, stop_hook_active: true })
     quiet(staging('claude', { skill: true, seed: true, noDial: true, answers: [REMIND] }))
+  })
 
+  it('no reminder a second time in a run', () => {
     const twice = staging('claude', { skill: true, seed: true, answers: [REMIND] })
     expect(stop(twice, JSON.stringify(told)).stdout).toBe(context(reminder(cards(twice))))
     markTurn(twice, 'answer')
