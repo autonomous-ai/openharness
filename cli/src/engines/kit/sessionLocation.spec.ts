@@ -169,7 +169,9 @@ it('bounds process-lock enumeration before selecting from a partial pool', async
   } } as never)
   await expect(copilot()).rejects.toThrow('directory entry limit')
 })
-it('accepts repeated descriptors for one conversation, but holds two distinct locks', async () => {
+// Linux's /proc/<pid>/fd faked with POSIX paths: this tests the Linux branch of locateProcessSession, which Windows
+// never runs.
+it.skipIf(process.platform === 'win32')('accepts repeated descriptors for one conversation, but holds two distinct locks', async () => {
   const first = join(root, 'presence', `${A}.lock`)
   descriptors(first, first)
   await expect(agy()).resolves.toBe(A)
@@ -182,7 +184,9 @@ it('holds unavailable or partially readable process descriptors', async () => {
   vi.mocked(fs.readlink).mockRejectedValueOnce(permission())
   await expect(agy()).rejects.toThrow('descriptor could not be read')
 })
-it('ignores unrelated descriptors only after reading the complete pool', async () => {
+// Linux's /proc/<pid>/fd faked with POSIX paths: this tests the Linux branch of locateProcessSession, which Windows
+// never runs.
+it.skipIf(process.platform === 'win32')('ignores unrelated descriptors only after reading the complete pool', async () => {
   descriptors('/dev/null', join(root, 'presence', 'invalid.lock'))
   await expect(agy()).resolves.toBeNull()
   expect(execFile).not.toHaveBeenCalled()
@@ -235,7 +239,9 @@ it('holds a new process session directory appearing while old claims are recheck
   await expect(copilot()).rejects.toThrow('session directories changed')
   expect(selected).toContain(A)
 })
-it('rechecks a held conversation descriptor after inspecting unrelated descriptors', async () => {
+// Linux's /proc/<pid>/fd faked with POSIX paths: this tests the Linux branch of locateProcessSession, which Windows
+// never runs.
+it.skipIf(process.platform === 'win32')('rechecks a held conversation descriptor after inspecting unrelated descriptors', async () => {
   const held = join(root, 'presence', `${A}.lock`)
   descriptors(held, '/dev/null'); let reads = 0
   const fd = join(root, 'proc', '4242', 'fd', '0')
@@ -248,7 +254,9 @@ it('rechecks a held conversation descriptor after inspecting unrelated descripto
   }) as typeof fs.readlink)
   await expect(agy()).rejects.toThrow('descriptor changed')
 })
-it('holds a descriptor pool that grows before publication', async () => {
+// Linux's /proc/<pid>/fd faked with POSIX paths: this tests the Linux branch of locateProcessSession, which Windows
+// never runs.
+it.skipIf(process.platform === 'win32')('holds a descriptor pool that grows before publication', async () => {
   descriptors(join(root, 'presence', `${A}.lock`)); let opens = 0
   vi.mocked(fs.opendir).mockImplementation(((name, ...args) => {
     if (++opens === 2) symlinkSync(join(root, 'presence', `${B}.lock`), join(root, 'proc', '4242', 'fd', '1'))
@@ -256,7 +264,9 @@ it('holds a descriptor pool that grows before publication', async () => {
   }) as typeof fs.opendir)
   await expect(agy()).rejects.toThrow('descriptor list changed')
 })
-it('holds a deleted lock that the process still has open', async () => {
+// Linux's /proc/<pid>/fd faked with POSIX paths: this tests the Linux branch of locateProcessSession, which Windows
+// never runs.
+it.skipIf(process.platform === 'win32')('holds a deleted lock that the process still has open', async () => {
   descriptors(join(root, 'presence', `${A}.lock (deleted)`))
   await expect(agy()).rejects.toThrow('deleted conversation lock')
 })
