@@ -64,8 +64,8 @@ describe('flow/_state.json', () => {
     expect(all).toHaveLength(olderScenarios().length)
   })
 
-  it('holds the 38 older scenarios of the 146, 13 / 13 / 12', () => {
-    expect(loadScenarios()).toHaveLength(146)
+  it('holds the 38 older scenarios of the 149, 13 / 13 / 12', () => {
+    expect(loadScenarios()).toHaveLength(149)
     expect(olderScenarios()).toHaveLength(38)
     expect(Object.values(splits).map((ids) => ids.length)).toEqual([13, 13, 12])
   })
