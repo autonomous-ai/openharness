@@ -812,6 +812,35 @@ static void recap_drag_under_changes(void)
     t_(true, 360, 200, 1280);
     t_(false, 360, 200, 1300);
     CHECK(top()->scroll == 0 && sc_events == 0);
+    // ... also when the drag had not moved the text yet (still at row 1, the reset leaves the offset as it was), and when the finger
+    // had not yet left the tap slop
+    for (int k = 0; k < 2; k++) {
+        long_a3();
+        t_(true, 360, 300, 1200);
+        t_(true, 360, k ? 305 : 360, 1220);   // 0: a drag down at row 1, nothing to move; 1: within the slop
+        CHECK(top()->scroll == 0);
+        pod_ui_recap(&U, "a3", long_text("Fixed the build and pushed the branch. "), false);
+        render(1240);
+        CHECK(top()->scroll == 0 && find(POD_A_RECAP_TEXT));
+        t_(true, 360, 250, 1260);
+        t_(true, 360, 200, 1280);
+        t_(false, 360, 200, 1300);
+        CHECK(top()->scroll == 0 && sc_events == 0 && !strcmp(top()->agent, "a3") && top()->view == POD_V_RECAP);
+    }
+    // The frame moved to another agent's long recap under the finger (pod_nav_sync seats an app's room on the agent now at its place):
+    // the rest of the contact scrolls neither text, even from row 1.
+    long_a3();
+    pod_model_recap(&U.model, "a2", long_text("Read the logs and found nothing new. "), false);
+    t_(true, 360, 400, 1200);
+    t_(true, 360, 395, 1220);   // within the slop
+    snprintf(U.nav.stack[2].agent, sizeof U.nav.stack[2].agent, "a2");
+    U.nav.stack[2].scroll = 0;
+    render(1230);
+    CHECK(top()->view == POD_V_RECAP && find(POD_A_RECAP_TEXT) && find(POD_A_RECAP_TEXT)->arg == 368);
+    t_(true, 360, 300, 1240);
+    t_(true, 360, 250, 1260);
+    t_(false, 360, 250, 1280);
+    CHECK(!strcmp(top()->agent, "a2") && top()->scroll == 0 && sc_events == 0);
     long_a3();
     t_(true, 360, 400, 1200);
     t_(true, 360, 300, 1220);
