@@ -1625,18 +1625,130 @@ static void overview_scroll_follows_tab_removal(void) {
     CHECK(top()->scroll == 7);
 }
 
-// L3: the tap does not arm anywhere in the bar's band.
+// L3: the tap does not talk anywhere in the bar's band (there it opens the agent's app: header_tap_opens_its_app).
 static void talk_not_in_bar(void) {
-    // a DOWN anywhere in the bar (no hit there) does not arm either
+    // a tap anywhere in the bar (no hit there) does not talk either
     fresh();
     to_agent(0, 0);
     render(1000);
     t_(true, 330, 10, 1000);
-    CHECK(!U.talk_armed);
-    CHECK(t_(false, 330, 10, 1100).fx == POD_FX_NONE && top()->view == POD_V_AGENT);
+    CHECK(t_(false, 330, 10, 1100).fx != POD_FX_VOICE_BEGIN && !pod_ui_talking(&U) && top()->view == POD_V_AGENT);
     // and the body still arms
     t_(true, MID_X, MID_Y, 2000);
     CHECK(U.talk_armed);
+}
+
+// #4844: a tap on the agent's header (the top band, y < POD_BAR_H) of its room or recap opens its app or terminal on the
+// Mac, as the round dial's tap does: agent.open with no row and no swipe. The glass stays; a tap anywhere else talks.
+static bool opens(pod_out_t o, const char *id) { return o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, id) && !o.row[0] && !o.swipe; }
+static void band_hit(pod_action_t a) {   // a hit drawn in the band (the room draws none there today)
+    pod_hit_t *h = &U.frame.hits[U.frame.hit_count++];
+    memset(h, 0, sizeof *h);
+    h->w = 160;
+    h->h = POD_BAR_H;
+    h->action = a;
+}
+static void header_tap_opens_its_app(void) {
+    fresh();
+    to_agent(0, 0);   // a1's room
+    render(1000);
+    CHECK(opens(tap_(MID_X, 20, 1000), "a1") && top()->view == POD_V_AGENT && U.nav.depth == 3 && !U.hands_free && !U.notice_on);
+    CHECK(opens(tap_(MID_X, POD_BAR_H - 1, 1200), "a1"));   // the band's last row
+    CHECK(tap_(MID_X, POD_BAR_H, 1400).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK);   // under it: talk, as before
+    // within the slop it is still a tap; a finger that went past it and came back is not
+    fresh();
+    to_agent(0, 0);
+    render(1000);
+    t_(true, MID_X, 20, 1000);
+    t_(true, MID_X + 10, 30, 1020);
+    CHECK(opens(t_(false, MID_X + 10, 30, 1050), "a1"));
+    t_(true, MID_X, 20, 2000);
+    t_(true, MID_X + 40, 20, 2020);
+    CHECK(t_(false, MID_X, 20, 2050).fx == POD_FX_NONE && top()->view == POD_V_AGENT);
+    // the tap belongs to the screen and agent of its DOWN: another agent, or Home, under the finger opens nothing
+    fresh();
+    to_agent(0, 0);
+    render(1000);
+    t_(true, MID_X, 20, 1000);
+    pod_nav_act(&U.nav, &U.model, POD_A_NEXT, 0, 1010);   // a pane swipe's effect, a notification or a host focus
+    CHECK(!strcmp(top()->agent, "a2") && t_(false, MID_X, 20, 1050).fx == POD_FX_NONE);
+    fresh();
+    to_agent(0, 0);
+    render(1000);
+    t_(true, MID_X, 20, 1000);
+    act(POD_A_BACK, 0);
+    CHECK(t_(false, MID_X, 20, 1050).fx == POD_FX_NONE);
+    // a recap
+    fresh();
+    to_agent(0, 2);
+    render(1000);
+    CHECK(top()->view == POD_V_RECAP);
+    CHECK(opens(tap_(100, 10, 1000), "a3") && top()->view == POD_V_RECAP && U.nav.depth == 3);
+    // an agent that asks here (no talk) and one whose machine is offline open all the same, as the round's tap
+    fresh();
+    to_agent(1, 0);
+    render(1000);
+    CHECK(opens(tap_(MID_X, 20, 1000), "a4") && top()->view == POD_V_AGENT && !U.notice_on);
+    fresh();
+    to_agent(0, 0);
+    ((pod_agent_t *)pod_model_find(&U.model, "a1"))->state = POD_OFFLINE;
+    render(1000);
+    CHECK(opens(tap_(MID_X, 20, 1000), "a1") && !U.notice_on);
+    // a swipe down from the header still opens Notices, and opens no app
+    fresh();
+    to_agent(0, 0);
+    render(1000);
+    t_(true, MID_X, 20, 1000);
+    t_(true, MID_X, 70, 1040);
+    pod_out_t o = t_(false, MID_X, 140, 1080);
+    CHECK(o.fx != POD_FX_AGENT_OPEN && top()->view == POD_V_INBOX);
+    // a sideways swipe from the header still steps panes
+    fresh();
+    to_agent(0, 0);
+    render(1000);
+    t_(true, 500, 20, 1000);
+    o = t_(false, 300, 20, 1100);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && o.swipe && !strcmp(o.agent, "a2") && !strcmp(top()->agent, "a2"));
+    // a back crumb or a bell drawn in the band does what it did
+    fresh();
+    to_agent(0, 0);
+    render(1000);
+    band_hit(POD_A_BACK);
+    o = tap_(80, 20, 1000);
+    CHECK(o.fx != POD_FX_AGENT_OPEN && U.nav.depth == 1);
+    fresh();
+    to_agent(0, 0);
+    render(1000);
+    band_hit(POD_A_INBOX);
+    o = tap_(80, 20, 1000);
+    CHECK(o.fx != POD_FX_AGENT_OPEN && top()->view == POD_V_INBOX);
+    // the toast over the band opens Notices; above it, the header opens the app
+    fresh();
+    calm();
+    to_agent(0, 2);
+    pod_ui_notify(&U, "a1", POD_TIER_ALERT, true, 1000);
+    render(1000);
+    o = tap_(MID_X, 40, 1100);
+    CHECK(o.fx == POD_FX_NONE && top()->view == POD_V_INBOX);
+    fresh();
+    calm();
+    to_agent(0, 2);
+    pod_ui_notify(&U, "a1", POD_TIER_ALERT, true, 1000);
+    render(1000);
+    CHECK(opens(tap_(MID_X, 10, 1100), "a3") && U.ban_on);
+    // hands free, the band's tap sends, as before
+    fresh();
+    to_agent(0, 0);
+    render(1000);
+    CHECK(tap_(MID_X, MID_Y, 1000).fx == POD_FX_VOICE_BEGIN);
+    render(1100);
+    CHECK(tap_(MID_X, 20, 1200).fx == POD_FX_VOICE_END);
+    // nothing opens through the update
+    fresh();
+    to_agent(0, 0);
+    render(1000);
+    pod_ui_ota(&U, "0.1.1", "0.1.2", 10, false);
+    CHECK(tap_(MID_X, 20, 1100).fx == POD_FX_NONE);
 }
 
 // L4: no bar swipe on Talk.
@@ -2660,6 +2772,12 @@ static void card_short(void) {
     CHECK(pod_ui_needs_take(&U, 1000));
     render(2000);
 }
+// #4844: the header's open is the room's; over a Needs you card a tap in the band is the card's alone.
+static void card_band_tap_opens_no_room(void) {
+    card_short();
+    U.frame.hit_count = 0;   // on none of the card's hits
+    CHECK(tap_(MID_X, 20, 3000).fx == POD_FX_NONE && pod_ui_card_up(&U) && !strcmp(top()->agent, "a1"));
+}
 
 static void drag_scrolls(void) {
     card_long();
@@ -3531,6 +3649,7 @@ int main(void) {
     recent_swipe_steps_tabs();
     overview_scroll_follows_tab_removal();
     talk_not_in_bar();
+    header_tap_opens_its_app();
     talk_ignores_bar_swipe();
     toast_cap_only_when_drawn();
     wake_rates();
@@ -3579,6 +3698,7 @@ int main(void) {
     x_aside();
     pull_down_nothing();
     tap_letter_opens();
+    card_band_tap_opens_no_room();
     tap_pane_row();
     dead_time();
     notices_row_opens_page();
