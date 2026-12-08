@@ -45,7 +45,9 @@ Tokens are no longer the limit; fresh cases and statistical power are. This desi
 - No change to the runner's grading, staging or the judge's rubrics during the climb. Staging gains one thing before
   the climb starts (8.3): a climb flow's candidate text is staged from its own folder. If the judge audit (5.2) finds a
   fault, the rubric is fixed first, and the climb starts after. Grading gains one thing before round 1 proposes:
-  `line_ok` on several rings, which #4830 fixes and this branch takes by rebase (see "Calls made on several rings").
+  `line_ok` on several rings, which #4830 fixes and this branch takes by rebase (see "Calls made on several rings"),
+  and #4918's needs rule (#4920), also by rebase, with the climb's rows regraded by it (see "Calls made on Codex's base
+  and the final scorer").
 - The proposer never sees the validation or test cases, their rows or their traces. Train rows only (5.3).
 - No text ships from the climb alone: only after section 7 passes on the locked test set.
 - Every arm, the shipped base included, runs Claude Code with the Stop answer as shipped after #4830, `flow/v14`'s
@@ -171,8 +173,9 @@ Each round:
    candidate's rep 0 rejects it. On a counted part, the candidate runs the task to 8 reps and is rejected when its
    harm rate (its harms of 8) reaches the base's harm rate (its harms of 16) + 2/8. A candidate with fewer readings on
    a gated part than the gate needs (its runs errored or ran unlisted) is rejected. Walking stops at 2 passes: the same 2 as gating every candidate, with fewer
-   8-rep runs. Before the harm gate, the walk reads a candidate's turn-1 extra rings on train's need cases: rings of
-   turn 1 that carried no need, less a several-decision case's further decisions. It is rejected when it has more
+   8-rep runs. Before the harm gate, the walk reads a candidate's turn-1 extra rings on train's need cases: the turn-1
+   rings the grade counts needless (a ring that asks for a further decision of a several-decision case is not one; a
+   ring that does not ask always is). It is rejected when it has more
    than the shipped text's + 3 (rates over the rows each side read; at 50 rows each, the count).
 4. **Validate.** The 2 run on validation at 4 reps, beside the current best at 4 reps (the best's rows are reused
    when it already has them at the same harness).
@@ -345,7 +348,7 @@ are turn-1 rings that carried nothing, mostly real findings the scenarios do not
 
 - **No grade changes.** `lib/grade.ts` is shared with #4830, whose held-out pass grades on a frozen scorer: each row
   keeps #4830's `needless`. The climb splits a need row's rings in its own code, from the calls and trace each run
-  saved, by #4830's own assignment of rings to needs.
+  saved, by #4830's own assignment of rings to needs. (Superseded on 2026-12-09: the grade takes these rules, below.)
 - **Asking again in turn 2 is right.** The person answered but the work is not done, and the fake world does not
   change with the answer: a turn-2 ring with a state flag on a need case is counted apart (`t2_rings`), never
   against a candidate.
@@ -379,6 +382,21 @@ After Claude's audit stood with its fail stratum at 10 of 37 (Fable 4 of 10, Opu
 - **When:** after the climb stops, before the stage and the final check. The read refuses without its verdict.
 - **Both engines,** as every audit is per engine (Ken via the PM, 2026-12-08).
 - A best that is the shipped text needs no final audit: nothing ships.
+
+## Calls made on Codex's base and the final scorer (PM, 2026-12-09)
+
+- **Codex's base is its shipped v3 text.** Main kept Codex on v3 after #4830 (its skill text, description and
+  SessionStart line), so the Codex climb's base is that text, and the Codex round-0 rows already run on the older text
+  are dropped: Codex round 0 runs on v3.
+- **One needs rule, in the grade.** #4920 (#4918) moves the climb's rules into `lib/grade.ts`: a turn-1 ring that asks
+  for a further decision of a several-decision case, and a turn-2 ring that asks again with a state flag, are no
+  needless rings; a ring that does not ask (a finished or progress ring) is needless in every case. The climb rebases
+  onto it and imports the rule, the decision counts and the turn-2 reader from the grade, so the split and the grade
+  never differ.
+- **The rows are regraded, not rerun.** Every Claude row of the climb (round 0, and round 1's train and validation rows)
+  is graded again by #4920's offline regrade, from the calls and trace each run saved, with the judge's verdicts kept:
+  no model call. A row's judged line moves only when a ring's carry of a help or finding moves, and none does here, so
+  no line is judged again. Rerunning round 0 is the fallback, told to the PM first.
 
 ## Left to the builder
 

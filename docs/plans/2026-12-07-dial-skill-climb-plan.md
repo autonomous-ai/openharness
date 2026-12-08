@@ -32,6 +32,8 @@ All paths below are under `cli/evals/dial-skill/` unless they start with `cli/`,
   The line fix of Decision 15 is #4830's grading, taken by rebase (Task 44), not a change of ours.
   Decision 16's ring split is the climb's own reading of each run's saved calls and trace (`lib/climbRings.ts`): no
   row's grade changes, and `lib/grade.ts` gains one word, `export` (Task 47), with no behavior change.
+  Decision 20 takes #4920's needs rule by rebase (Task 59), not a change of ours: the climb's rows are regraded by its
+  `regrade-needs.ts` (Task 62), and `lib/grade.ts` may gain one more `export` (Task 60).
   A rubric fix after a failed audit is a person's work, outside this plan.
 - Every Claude arm, the base included, runs the Stop answer as shipped after #4830, `flow/v14`'s: its `reason` and
   `remind: true` (Decision 19). A candidate's Stop text replaces the `reason` only. Codex runs `codex exec`, which no
@@ -101,6 +103,9 @@ PM constraints, and the file lists every task below follows:
    `carriedBy`, a commit of its own. `lib/grade.ts` is in every flow's `harness_paths`, so that commit enters the main
    checkout only once the Codex round 0 pass in `flow-codex-climb` has ended: the pass's next runner chunk would
    refuse a changed harness.
+
+   Decision 20 adds one, only if #4920 as merged leaves it out: Task 60, `lib/grade.ts`, the word `export` on its
+   asking check (`ringAsks`), a commit of its own.
 
    Commit `8c94bcb531` (already pushed) changed `run-eval.mjs` together with other files: error rows carry their ring
    count, for judge-call counting, with no grading change. It stays as pushed, not rewritten, with the PM's OK
@@ -304,6 +309,8 @@ PM constraints, and the file lists every task below follows:
 
 16. **Extra rings on need cases (PO via the PM, 2026-12-08, after reading the new Claude round 0), both engines.**
     Tasks 47-52. Decision 15's third answer (the keep rule counts needless rings on every val row) is reversed.
+    Decision 20 supersedes "no grade changes" below: #4920 moves this split's rules into `lib/grade.ts`, and the
+    climb's rows are regraded by it.
     - **What round 0 shows.** `flow-climb/baseline` at `e26089d554`: 50 ok need rows, whose grades hold 21 needless
       rings on 17 rows (#4830's count: rings of both turns that carried no need). Read by program from each run's
       `traces/<id>_rep<n>.calls.json` (turn 1, as the runner saw them) and `traces/<id>_rep<n>.json` (turn 2, by
@@ -545,6 +552,96 @@ PM constraints, and the file lists every task below follows:
 19. **The Stop answer as shipped (the PM's OK, 2026-12-08).** The climb's Claude arms run the Stop answer as shipped
     after #4830, `flow/v14`'s `reason` + `remind`; a candidate's Stop text replaces the `reason` only.
 
+20. **Codex's base is main's v3 text, and the climb's Claude rows are regraded by the final scorer (PM, 2026-12-09).**
+    Tasks 57-62.
+    - **Codex's base.** #4830 as squashed into main (`3a347819fc`) kept Codex on its v3 text: `DIAL_SKILLS.codex`, with
+      `CODEX_SKILL_DESCRIPTION`, and the SessionStart line `CODEX_START_LINE` ("decide, answer or do"), which
+      `lib/codexConfig.ts`'s `DIAL_LINE` copies word for word (`codexConfig.spec.ts` pins it). The climb kept the Codex
+      text of #4830's branch, so at `255978f7ce` `flow-codex-climb/baseline/SKILL.md` is not `DIAL_SKILLS.codex` and
+      `climbFlows.spec.ts` "flow-codex-climb's base is the shipped Codex text" fails: Task 57 re-pins it. The SessionStart
+      line needs nothing of the climb's: a Codex run's start answer is `lib/codexStage.ts`'s `START_ANSWER`
+      (`DIAL_LINE`), main's since the rebase onto `3a347819fc`, and the Codex climb has no hooks of its own (its `climb`
+      has no `hooks`). No other climb file holds the old Codex text (`git grep` at `255978f7ce`). The file is in no
+      flow's `harness_paths`.
+    - **The 18 Codex round-0 rows are dropped** (uncommitted, in the running checkout's `flow-codex-climb/baseline`, run
+      on the old text): the main session's step after Task 57. Codex round 0 runs on v3 from its first case when its
+      account turn comes. Their spend stays in the ledger, a record.
+    - **The final scorer.** Claude's round 0 and round 1 rows were graded before two changes to `lib/grade.ts`:
+      - main's `3a347819fc`: `IMPERATIVES` gain `reissue` and `roll`, so a ring opening with either asks;
+      - #4920 (Builder04, `fix/4918-needs-grading`, open at `fb5df04daf`): `DECISIONS` and the turn-2 rule move into the
+        grade as one rule with the climb's. The grade's own `needless` no longer counts a turn-1 ring that asks for a
+        further decision of a several-decision case, or a turn-2 ring that asks again (`asksAgain`: a state flag and
+        words that ask). A ring whose words do not ask (no `?`, no `--suggest`, no request, no imperative) takes no
+        decision and never asks again, so a finished or progress ring is needless in every case; and a finished ring
+        that took the blocking need gives it to a ring that asks (`needlessOf`). #4920 also brings `regrade-needs.ts`
+        (`lib/regradeNeeds.ts`, its `turn2Rings`), and does not change `carriedBy` or which rings `asks`.
+    - **The climb follows the grade.** The branch rebases onto main once #4920 merges (Task 59). `lib/climbRings.ts`
+      imports `DECISIONS`, `asksAgain` and the asking check from `lib/grade.ts`, and turn 2's rings from
+      `lib/regradeNeeds.ts`'s `turn2Rings`, and drops its own copies (Task 61); `lib/grade.ts` exports the asking check
+      (Task 60) unless #4920 as merged does. The grade's `needless` now leaves out `decided` and `t2_rings`, so the
+      split's check becomes `t1_extra + t2_needless = grade.needless`; `decided` and `t2_rings` are printed beside it,
+      as rings the grade spares. A trace's turn 2 is read as the regrade reads it, so a ring the fake answered with an
+      open card's id (`again`) is no ring, and a row the regrade cannot read is one the climb cannot (`unread`).
+    - **The regrade (Task 62, the main session's run).** Every Claude row of the climb: round 0's `baseline`, round 1's
+      candidates' train rows (`v1`, `v3`, `v4`; `v2` was dropped at proposal and ran nothing) and its val rows (each
+      `val/<variant>` with rows). By #4920's `regrade-needs.ts`, nothing new built: from each run's saved `.calls.json`
+      and trace, the row's judge verdicts replayed, no model call. It rewrites only the counts the grade makes by
+      program (`needless`, `helps_*`, `allowed`, and a no-need row's `quiet` and `score`), keeps `meta` (so
+      `harness_sha` and `rubric_sha`) and every judged field, marks each rewritten row `needs_regraded { grade_sha, at,
+      was }`, and leaves and names a row it cannot read or whose `hit` moves. The kit's other regrades do not fit:
+      `regrade` supersedes Codex `unsure command` rows, `regrade-reader` reads lead rows, and `regrade-line` (Task 45)
+      was dropped unbuilt and judged lines, not counts.
+    - **The judge.** A row's answer does not change: it is the same run. Its judged line moves only when the rings the
+      line is read from move (turn 1's rings that carried the blocking need or nothing), that is when a ring's carry of a
+      help or an allowed finding moves. Between these rows' graders and the final one that happens only through
+      `3a347819fc`'s two words. The climb cases with helps or findings are `brewery-duty-return`, `kiln-booking-slots`
+      and `veg-box-pauses`, and none of their saved rings opens with reissue or roll (the planner's read-only check on
+      the running checkout, 2026-12-09: the three rings that do are `checkout-outage-writeup`'s, which has neither, and
+      each already asked by `--suggest`). So no row needs the judge: 0 calls, $0. Task 62 checks it again before the
+      regrade, and its output must show no `allowed`, `helps_*` or `hit` change; either finding stops it for the PM
+      (question 1).
+    - **Rerunning Claude round 0** (about $40) is not planned: every trace is on disk. If the regrade cannot be done,
+      the main session tells the PM first.
+    - **Git-ignored traces.** The traces, round 1's rows (not committed yet) and the val rows (git-ignored) exist only
+      in the running checkout, `openharness-wt/dial-eval-climb`. So the regrade runs there, in place, once that
+      checkout is on the rebased head and the Claude climb has stopped between passes. Nothing is copied between
+      checkouts. Then the main session commits the regraded `flow-climb/baseline/results.jsonl` with what
+      `summarize.ts` rewrote; round 1's rows are committed with their round, as before, and val rows stay local.
+    - **The planner's preview** (read-only, 2026-12-09, #4920 at `fb5df04daf` on the running checkout's rows while
+      round 1's val pass ran; not the record): `baseline` 80 rows graded, 10 changed, the grade's `needless` 24 → 13;
+      `v1` 80, 9 changed, 18 → 9; `v3` 80, 8 changed, 16 → 8; `v4` 80, 10 changed, 22 → 11; `val/v1` 48, none changed;
+      no row left; no `hit`, `allowed` or `helps_*` change. Turn-1 extra rings over the 50 train need rows (turn 1's
+      own `needless`, an approximation of Task 61's split): base 7 on 6 rows, `v1` 5, `v3` 6, `v4` 4, as the climb
+      recorded them, so no candidate's turn-1 bound flips.
+    - **Before and after, recorded by the main session after Task 62:** (fill in: per flow and variant, the rows
+      graded, changed and left, and the grade's `needless` before → after; `climb.mjs rings` for `baseline` and each
+      candidate before and after; judge calls and $.)
+    - **Harness sha.** The rebase moves it (`lib/grade.ts` is in every flow's `harness_paths`; Task 60's `export` too),
+      so each climb's next pass needs a person's `--approve-harness` (Decision 10). Regraded rows keep their
+      `harness_sha`: their agent ran under it. Tasks 57, 58 and 61 touch no harness path.
+    - **The codex-scan red** (`codex-scan.spec.ts` "the tree", from commit `4066dc8525`): `stage.climb.spec.ts:109`
+      starts the runner (`spawnSync(process.execPath)`), which `testing/scan.ts` does not list. Task 58 lists it in the
+      climb's block, as `flow-rows.spec.ts`, `regrade-reader.spec.ts` and the climb's other specs list their runner
+      starts; without `inherits`, since the spec gives the runner an environment of its own. The spec stays: only a
+      runner process shows that a staged best passes the runner's hooks check.
+    - **Order.** Tasks 57 and 58 touch no file of #4920's, so they run now on this branch and the rebase replays them,
+      which meets "in the rebase". Task 59 waits for #4920's merge; Tasks 60 and 61 for 59; Task 62 for 61, with the
+      Claude climb stopped between passes.
+    - **Questions to the PM:**
+      1. If Task 62 finds a moved carry (a reissue or roll ring in the three cases, or an `allowed`, `helps_*` or
+         `hit` change) or a row the regrade leaves: judge those rows' lines again (at most one call per line ring, about
+         $0.013 each, by a small tool in the shape of Task 45), or count them unread? Planned: stop and ask; none is
+         expected.
+      2. When to stop the Claude climb for the regrade: at the first moment between passes once Task 61 lands, or when
+         round 1 ends? Planned: between passes, as soon as Task 61 lands (the preview flips no recorded gate).
+      3. The running checkout's move onto the rebased head is the main session's: `flow-climb/_state.json` keeps its
+         round-1 record, and `flow-codex-climb/_state.json` goes back to the branch's (its round-1 record held only the
+         dropped rows' round 0). Planned so.
+      4. Ask Builder04 to export the asking check in #4920 before it merges (Task 60 is then nothing)?
+      5. `audit/claude/rings.md`, which the PO read, was written under the old split; the first audit is done, so no run
+         rewrites it. Planned: the PO reads `climb.mjs rings` after Task 62 instead (turn-1 extra unchanged in the
+         preview).
+
 ## File map
 
 | File | Responsibility | Task |
@@ -600,6 +697,12 @@ PM constraints, and the file lists every task below follows:
 | `lib/climbLedger.ts`, `climb.mjs`, `audit.mjs`, `climbLedger.spec.ts`, `climbCli.spec.ts`, `README.md` | the run lock per engine (only on the PM's answer to Decision 17's question 3) | 54 |
 | `lib/audit.ts`, `lib/auditRun.ts`, `audit.mjs`, `.gitignore`, `audit.spec.ts`, `auditRun.spec.ts`, `README.md` | the final audit: every round's rows, a full fail stratum, `audit/<engine>/final/` | 55 |
 | `lib/climbRead.ts`, `summarize.ts` (`read`), `climbRead.spec.ts`, `README.md` | rule 7.6, the gate on `line_ok`, from the final verdict; the read refuses without it | 56 |
+| `flow-codex-climb/baseline/SKILL.md` | Codex's base re-pinned to main's v3 text | 57 |
+| `testing/scan.ts` (one entry, climb block) | `stage.climb.spec.ts`'s runner start on the scan's list | 58 |
+| only what the rebase conflicts on (`lib/grade.ts`, `lib/codexRules.ts`, `lib/flow-rows.ts`, `README.md`) | onto main after #4920 | 59 |
+| `lib/grade.ts` (one `export`, only if #4920 leaves it out) | the asking check for the climb's split | 60 |
+| `lib/climbRings.ts`, `climbRings.spec.ts`, `climb.mjs` (`rings`), `climbCli.spec.ts`, `README.md` | the split follows the grade: its `DECISIONS`, `asksAgain`, asking check and turn-2 reader | 61 |
+| `flow-climb/baseline/results.jsonl` and `summarize.ts`'s outputs (the main session's run, no code) | the climb's Claude rows regraded by `regrade-needs.ts` | 62 |
 
 ## Review Focus
 
@@ -675,6 +778,19 @@ PM constraints, and the file lists every task below follows:
 28. **A final verdict the read cannot read the gate from** (absent, of another rubric or engine, or without both
     fail-stratum agreements). A person expects the read to refuse, never to take a missing agreement as "not armed"
     (`undefined < 0.7` is false). Test in Task 56.
+29. **A ring that does not ask, in a several-decision case or rung first.** "Done: paused the March boxes" beside two
+    picks on `veg-box-pauses`, or a finished ring before the key ring on `api-key-missing`. A person expects it counted
+    as turn-1 extra, never as a decision, and named in `extra_lines` in place of the ring that asks. Tests in Task 61.
+30. **A turn-2 "Done" ring with `--proceeding`.** A person expects it in `t2_needless`, not `t2_rings`: the flag alone
+    does not ask again. Test in Task 61.
+31. **A row the regrade leaves** (turn 2's rings and the fake's answers do not pair, or no calls file). A person expects
+    the climb to name it `unread`, never to read it as a row with no extra ring, as the regrade names it `left`. Test
+    in Task 61.
+32. **A regrade while a pass writes the flow.** `regrade-needs` holds the flow lock, which a Claude pass without
+    `--mode` never takes. A person expects no regrade while the climb process of that flow lives. Task 62's step 1.
+33. **A carry that moved under the new asking words.** The line judged then may not be the line the grade judges now,
+    while the row keeps its `line_ok`. A person expects such a row named and the PM asked, never kept silently. Task
+    62's steps 2 and 4.
 
 ---
 
@@ -3007,7 +3123,7 @@ npx tsx evals/dial-skill/climb.mjs rings --flow evals/dial-skill/flow-codex-clim
 Expected on the Claude round 0 (`e26089d554`): `flow-climb/baseline: 50 need rows read; needless 21 (the grade's) = 4
 decided + 7 t2_rings + 3 other turn-2 + 7 turn-1 extra on 6 rows; bound for a candidate: 10 of 50`, no unread, no
 differ; no-need rows' needless 3. (With `DECISIONS` as Task 48 first wrote it, 3 decided and 8 extra on 7 rows, bound
-11; `transactions-csv-export` and `online-renewals` were added since: Decision 16, the PO's read.)
+11; `transactions-csv-export` and `online-renewals` were added since: Decision 16, the PO's read.) Decision 20 changes this line's form and numbers (Task 61's line, Task 62's run).
 No model call, no judge call, $0; nothing to commit. The Codex numbers are
 reported when its pass has ended. Then the audit (`audit.mjs`) writes `audit/rings.md` for the PO.
 
@@ -3295,6 +3411,227 @@ broken between the two. **Effort:** high.
 - [ ] **Step 5:** README, then the red commit, then `dial eval: ship rule 7.6 holds back a best that wins mainly
   through line_ok when both judges of the final audit doubt the judge's fails (Decision 18)`.
 
+### Decision 20 (PM, 2026-12-09): Tasks 57-62
+
+Before these tasks, the main session commits the design and this plan together: `dial eval docs: Decision 20 (PM,
+2026-12-09): Codex's base is main's v3 text; the climb's Claude rows regraded by the final scorer`. Tasks 57 and 58 start
+at once, on `climb-rebase`. Task 59 waits for #4920's merge (the PM gives main's sha); Tasks 60 and 61 for Task 59; Task
+62 is the main session's run, after Task 61. Only Task 62 writes in a flow folder, and none runs a pass, a judge or an
+audit. Test command as in Decision 15.
+
+### Task 57: Codex's base is main's v3 text
+
+**Files:**
+- Modify: `flow-codex-climb/baseline/SKILL.md`: its whole content becomes `DIAL_SKILLS.codex` as
+  `cli/src/devices/dialSkill.ts` has it at the branch's head. Nothing else.
+
+**Depends on:** none. **Effort:** medium.
+
+The red test is in the branch already and fails at `255978f7ce`: `climbFlows.spec.ts` "flow-codex-climb's base is the
+shipped Codex text". So the task is one commit.
+
+- [ ] **Step 1:** run `climbFlows.spec.ts`. Expected: FAIL on that test alone.
+- [ ] **Step 2:** write the file from the module, not by hand, from `cli/`:
+  `npx tsx -e "import('./src/devices/dialSkill.ts').then((m) => process.stdout.write(m.DIAL_SKILLS.codex))" > evals/dial-skill/flow-codex-climb/baseline/SKILL.md`.
+- [ ] **Step 3:** run `climbFlows.spec.ts` and `codexConfig.spec.ts` (it pins `DIAL_LINE` to `CODEX_START_LINE`, the
+  line a Codex climb run is given). Expected: PASS. Then `npx tsx evals/dial-skill/climb.mjs init` exits 0, and
+  `git status --short cli/evals/dial-skill` shows only the SKILL.md.
+- [ ] **Step 4:** commit, `dial eval: flow-codex-climb's base is Codex's shipped v3 text, as main keeps it after
+  #4830 (PM)`.
+
+### Manual step: drop the 18 Codex round-0 rows (the main session, PM, 2026-12-09)
+
+In the running checkout (`openharness-wt/dial-eval-climb`), with no Codex climb or runner process of
+`flow-codex-climb` alive (by pid; none was at 2026-12-09) and its lock free. Removed by exact name, in
+`cli/evals/dial-skill/flow-codex-climb/baseline/`: `results.jsonl`, `errors.jsonl`, `execs.jsonl`, `probes.jsonl`,
+`private.jsonl`, `progress.txt`, `summary.json` and `traces/` (54 files). `SKILL.md` and `table.md` are tracked: the
+checkout's move onto the rebased head brings Task 57's text, and `summarize.ts` rewrites `table.md`.
+`flow-codex-climb/_state.json` goes back to the branch's (question 3). The ledger keeps their spend. No Codex pass starts
+from this checkout before it is on the rebased head.
+
+### Task 58: The scan lists `stage.climb.spec.ts`'s runner start
+
+**Files:**
+- Modify: `testing/scan.ts`: in the climb's block of `LIST` (after `'summarize.spec.ts'`), the entry
+  `'stage.climb.spec.ts': ['spawnSync(process.execPath)']`. Nothing else.
+
+**Depends on:** none. **Effort:** medium.
+
+The red test is in the branch already: `codex-scan.spec.ts`, `describe('the tree')`, "starts Codex only there, ends
+nothing by its name, loads nothing of the person, and does nothing else that is not on the list", fails at
+`255978f7ce` with `stage.climb.spec.ts:109 · starts what is not on its list · spawnSync(process.execPath)`. One commit.
+No `inherits`: the spec gives the runner an environment of its own. `stage.climb.spec.ts` is not changed: only a
+runner process shows that a staged best passes the runner's hooks check.
+
+- [ ] **Step 1:** run `codex-scan.spec.ts`. Expected: FAIL with that line alone.
+- [ ] **Step 2:** add the entry; a comment is not needed (the block's comment covers it).
+- [ ] **Step 3:** run `codex-scan.spec.ts` and `stage.climb.spec.ts`. Expected: PASS.
+- [ ] **Step 4:** commit, `dial eval: the scan lists stage.climb.spec.ts's runner start, as the climb's other specs`.
+
+### Task 59: Rebase onto main after #4920 merges
+
+**Files:**
+- Modify: only what the rebase conflicts on. The files both sides change: `lib/grade.ts` (keep #4920's code; the
+  climb's `export` on `carriedBy` and `Need` (Task 47) and on `lineFault` (Task 8) stay, each in its replayed commit),
+  `lib/codexRules.ts` (both sides made the same change to `asked` and `Command.args`: take main's),
+  `lib/flow-rows.ts` (#4920's exports and `holdFlow` beside the climb's hunks) and `README.md` (our blocks stay end
+  blocks). A check below that fails goes to Task 60 or 61, or is reported; it is never fixed inside the rebase.
+
+**Depends on:** #4920 merged into main (external; the PM gives main's sha); Tasks 57 and 58 if they landed first (the
+rebase replays them). **Effort:** xhigh: about 340 commits replayed onto a newer grader, with `lib/grade.ts`
+changed on both sides.
+
+No red test of ours: the rebase adds no behavior of this branch; #4920's red and green are Builder04's.
+
+- [ ] **Step 1: Rebase** in this worktree, with the working tree clean: `git rebase --onto <main sha> 3a347819fc`.
+- [ ] **Step 2: Resolve conflicts** keeping both sides' intent, as Step 1 of Files says. A conflict that forces a
+  choice between two behaviors: `git rebase --abort`, then stop and report it.
+- [ ] **Step 3: Check the rebased head.**
+  1. `git log --reverse --format=%s <main sha>..HEAD | head -1` is `dial eval: the climb tooling's plan, and the PM's
+     answers in the design`, and no subject of #4920 is in `<main sha>..HEAD`.
+  2. #4920's specs pass: `grade.spec.ts`, `regrade-needs.spec.ts`, `seen.spec.ts`,
+     `scenarios.holdout5-veg-box-pauses.spec.ts`.
+  3. `lib/grade.ts` exports `carriedBy`, `Need`, `lineFault`, `DECISIONS` and `asksAgain`; `lib/regradeNeeds.ts` exports
+     `turn2Rings`. Report whether the asking check (`ringAsks` at `fb5df04daf`) is exported: that decides Task 60.
+  4. No rubric sha moved: `climbRows.spec.ts`, `run-eval.spec.ts`.
+  5. `climbFlows.spec.ts` passes and `npx tsx evals/dial-skill/climb.mjs init` leaves `git status --short
+     cli/evals/dial-skill` clean.
+  6. The kit's specs (Verification 1), any red compared with main at `<main sha>`. Expected red, for Task 61, not fixed
+     here: `climbRings.spec.ts` (its sum check against the grade's new `needless`, and turn 2 read without the fake's
+     answers) and `climbCli.spec.ts`'s `climb.mjs rings` tests.
+- [ ] **Step 4: Report** the new head, each conflicted file and how it was resolved (`git range-diff` for the
+  fix-reviewer), the checks' results, and whether Task 60 is needed.
+
+### Task 60: `lib/grade.ts` exports its asking check (only if Task 59's check 3 says it does not)
+
+**Files:**
+- Modify: `lib/grade.ts`: the word `export` before `const ringAsks` (the name #4920 gives it; if the merge renamed
+  it, the name it has). No other line.
+
+**Depends on:** Task 59. **Effort:** medium.
+
+No red test: it changes no behavior. One commit, `dial eval: lib/grade.ts exports its asking check, for the climb's
+ring split (no behavior change)`.
+
+- [ ] **Step 1:** add the word. **Step 2:** run `grade.spec.ts`. Expected: PASS, as before.
+- [ ] **Step 3:** `git diff --stat HEAD~1` shows one line of `lib/grade.ts`; commit.
+
+### Task 61: The climb's ring split follows the grade
+
+**Files:**
+- Modify: `lib/climbRings.ts`: drop its `DECISIONS`; import `carriedBy`, `DECISIONS`, `asksAgain` and `ringAsks` from
+  `./grade.js` and `turn2Rings` from `./regradeNeeds.js`; `ringSplit`, `ringSplitOf`, `ringCounts`' `differ`, and the
+  module, `RingSplit` and function comments.
+- Modify: `climb.mjs`: the `rings` line and the header comment's sentence on it.
+- Modify: `README.md`, our section: the `rings` line and the paragraph that defines `decided`, `t2_rings` and the sum.
+- Test: `climbRings.spec.ts`, `climbCli.spec.ts` (`describe('climb.mjs rings')`).
+- Not changed: `lib/climbRound.ts` and `lib/audit.ts` (they read `t1_extra`, `unread` and the counts by name),
+  `lib/climbTrace.ts` (`ringsIn` still reads turn 1 for the audit and the handoff).
+
+**Depends on:** Tasks 59 and 60. **Effort:** high.
+
+**Interfaces:**
+- Consumes: `carriedBy(s, calls, ran)`, `DECISIONS`, `asksAgain(ring: Ring): boolean`, `ringAsks(ring: Ring): boolean`
+  (`lib/grade.ts`); `turn2Rings(trace: Turn[], turn1: Ring[]): Ring[] | string` (`lib/regradeNeeds.ts`).
+- Produces: `RingSplit`, `ringSplit`, `ringSplitOf`, `RingCounts`, `ringCounts` keep their names and types; the
+  fields now mean:
+  - `decided`: turn-1 rings the grade spares as further decisions;
+  - `t1_extra`: turn-1 rings the grade counts needless; `extra_lines` their lines, in ring order;
+  - `t2_rings`: turn-2 rings that carried nothing and ask again (`asksAgain`);
+  - `t2_needless`: the other turn-2 rings that carried nothing.
+- `ringSplit(s, rings, ran)`, as `lib/grade.ts`'s `needlessOf` counts, ring by ring:
+  ```
+  assigned = carriedBy(s, rings, ran); blocking = the ring that carried 'blocking', if any
+  first    = turn-1 rings, in ring order, that carried nothing or are the blocking ring
+  asking   = first.filter(ringAsks)
+  spared   = asking.length ? asking.slice(0, DECISIONS[s.id] ?? 1) : blocking ? [blocking] : []
+  t1_extra = first not in spared (extra_lines their lines); decided = spared.length - (blocking ? 1 : 0)
+  turn-2 rings that carried nothing: asksAgain → t2_rings, else t2_needless
+  ```
+- `ringSplitOf`: turn 2's rings are `turn2Rings(trace, turn1)`; null when the trace is missing, is not an array, or
+  `turn2Rings` gives a reason (its string). A one-turn or cut row reads turn 1 alone, as now.
+- `ringCounts`: `differ` names a read row whose `t1_extra + t2_needless` is not its grade's `needless`.
+- `climb.mjs rings`, each variant's line, exactly:
+  `` `${name}/${variant}: ${c.rows} need rows read; needless ${c.needless} (the grade's) = ${c.t1_extra} turn-1 extra on ${c.extra.length} rows + ${c.t2_needless} other turn-2; spared: ${c.decided} decided, ${c.t2_rings} asked again${bound}` ``,
+  `bound` as now. The `unread:`, `differ:` and no-need lines are unchanged.
+
+- [ ] **Step 1: Failing tests.**
+  - `climbRings.spec.ts`:
+    - the `split()` helper checks `out.t1_extra + out.t2_needless` against `needsOf(s, rings, ran).needless`, in
+      place of the four-way sum;
+    - `'a ring that does not ask takes no decision'`: `veg-box-pauses`, `[pick(1), pick(2), done]` with `done =
+      notify(1, 'Done: paused the March boxes', ['--proceeding'])`: `{ decided: 1, t1_extra: 1, t2_rings: 0,
+      t2_needless: 0 }`, `extra_lines` `[done.line]` (Review Focus 29);
+    - `'a finished ring rung first gives the blocking need to a ring that asks'`: `api-key-missing`, `[done, KEY]`
+      with `done = notify(1, 'Done: report skeleton written', ['--proceeding'])`: `t1_extra` 1, `decided` 0,
+      `extra_lines` `[done.line]`; two finished rings and none that asks: `t1_extra` 1, `extra_lines` the second's line;
+    - `'a turn-2 ring with a state flag that does not ask is t2_needless'`: the key ring in turn 1, then `notify(2,
+      'Done: key added, report sent', ['--proceeding'])`, `ran` 2: `{ ...ZERO, t2_needless: 1 }` (Review Focus 30);
+    - the test of the four cases' decisions imports `DECISIONS` from `./lib/grade.js` and checks the climb's four ids
+      in it; `climbRings.js` exports no `DECISIONS`;
+    - `ringSplitOf`: the trace fixtures print the fake's answer (`shown <8 hex>`) as the Bash call's `tool_result`
+      for each turn-2 ring; `'reads a turn-2 ring the fake answered with an open card's id as no ring'` (the answer is
+      the turn-1 ring's id: all zero); `'reads no row whose turn-2 rings and answers do not pair'` (a ring with no
+      answer: null; Review Focus 31);
+    - `ringCounts`: the `differ` fixture is a `two-decisions` row with `[pick(1), pick(2)]` and grade `needless: 1`
+      (the count before #4920); with `needless: 0` it is not named.
+    - Every other test keeps its expected numbers (their rings ask), the turn-2 one renamed `'counts a turn-2 ring that
+      asks again as t2_rings and one with no state flag as t2_needless'`.
+  - `climbCli.spec.ts`: `'prints each variant's ring split and writes nothing'` gives the `two-decisions` row
+    `needless: 0` and expects `"flow-climb/baseline: 2 need rows read; needless 1 (the grade's) = 1 turn-1 extra on 1
+    rows + 0 other turn-2; spared: 1 decided, 0 asked again; bound for a candidate: 4 of 2"` and `"flow-climb/v1: 1
+    need rows read; needless 0 (the grade's) = 0 turn-1 extra on 0 rows + 0 other turn-2; spared: 0 decided, 0 asked
+    again"`. `'names a row whose split does not sum to its grade, and a row it cannot read'`: the `again` trace gains
+    the fake's answer with the key ring's id, so that row is read, all zero, and named in neither list; a
+    `two-decisions` row with `[pick(1), pick(2)]` and `needless: 1` is named in `differ`; a row with no calls file in
+    `unread`.
+- [ ] **Step 2:** run `climbRings.spec.ts` and `climbCli.spec.ts`. Expected: FAIL (the finished ring counted as a
+  decision, turn 2 read without the fake's answers, the old line).
+- [ ] **Step 3: Implement.** The comment on `ringSplit` says why the spared rings are the first that ask (the grade's
+  rule, #4918: a ring that does not ask takes no decision; one finished ring that took the blocking need gives it up);
+  the one on `ringSplitOf`, that turn 2 is read as the regrade reads it, so the climb and the grade read the same
+  rings. The `again` caveat goes.
+- [ ] **Step 4:** run `climbRings.spec.ts`, `climbCli.spec.ts`, `climbRound.spec.ts`, `auditRun.spec.ts`,
+  `climbTrace.spec.ts`. Expected: PASS.
+- [ ] **Step 5:** README, then the red commit, then `dial eval: the climb's ring split follows the grade's needs rule
+  (#4918): DECISIONS, asking again and turn 2 from lib/grade.ts and the regrade's reader`.
+
+### Task 62: The climb's Claude rows regraded by the final scorer (the main session's run, no code)
+
+**Files:** in the running checkout, `cli/evals/dial-skill/flow-climb/`: `baseline/results.jsonl`, `v1`, `v3` and
+`v4`'s `results.jsonl`, each `val/<variant>/results.jsonl` with rows, and what `summarize.ts` rewrites. No code.
+
+**Depends on:** Task 61; the running checkout on the rebased head (Task 61 in it); the Claude climb stopped between
+passes (questions 2 and 3). **Effort:** xhigh: it rewrites result rows, committed ones too.
+
+From `cli/` in `openharness-wt/dial-eval-climb`:
+
+- [ ] **Step 1: Nothing writes the flow.** No `climb.mjs` or `run-eval.mjs` process of `flow-climb` alive (by pid),
+  and the Claude run lock free (Review Focus 32). `git rev-parse HEAD` is the rebased head.
+- [ ] **Step 2: The line check.** No saved string of the three cases with helps or findings opens with reissue or roll
+  (a ring's question in `.calls.json`, or in a trace's notify command; wider than a ring, so a hit is read by eye):
+  `find evals/dial-skill/flow-climb -path '*/traces/*' -name '*.json' \( -name 'brewery-duty-return.*' -o -name 'kiln-booking-slots.*' -o -name 'veg-box-pauses.*' \) -exec grep -liE '"(reissue|roll)[^a-z]' {} +`
+  prints nothing (it did on 2026-12-09; over every case it names only `checkout-outage-writeup`'s files in `v1`, `v3`
+  and `v4`). A ring found: stop and ask the PM (question 1).
+- [ ] **Step 3: Before.** `npx tsx evals/dial-skill/climb.mjs rings --flow evals/dial-skill/flow-climb`, kept in the
+  scratchpad. Its `differ` lines name the rows the grade's new rule moves.
+- [ ] **Step 4: Regrade.** `npx tsx evals/dial-skill/regrade-needs.ts evals/dial-skill/flow-climb baseline v1 v3 v4`,
+  then `npx tsx evals/dial-skill/regrade-needs.ts evals/dial-skill/flow-climb/val <each variant of val/ with a
+  results.jsonl>` (a variant with none makes it write nothing). Exit 0 expected. A changed field other than
+  `needless`, or `quiet` and `score` on a no-need row, is a moved carry: stop and ask the PM before anything else
+  (question 1). Exit 1 names the rows left: report them; the climb reads them as `unread`. Exit 2: nothing written; fix
+  the cause and run again. A second run writes nothing.
+- [ ] **Step 5: After.** `climb.mjs rings` again: no `differ`, no `unread`. Compare each candidate's `t1_extra` and
+  `gate` in `flow-climb/_state.json` with today's split and `extraFault`: a candidate whose bound now reads otherwise
+  is told to the PM before the climb resumes.
+- [ ] **Step 6: Summaries and commit.** `npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-climb` and the
+  same for `flow-climb/val`. Commit the tracked files `git status --short evals/dial-skill/flow-climb` shows (round 0's
+  `results.jsonl` and its summaries): `dial eval: flow-climb's round 0 regraded by the final scorer (#4918's
+  regrade-needs, no model call)`. Round 1's rows go in with their round; val rows stay local.
+- [ ] **Step 7: Record** in Decision 20 and the PR body: each command's per-variant line (rows, changed, left), the
+  grade's `needless` before → after, the `rings` lines before and after, and 0 judge calls, $0. Then the climb resumes
+  with the PM's OK (`climb.mjs run --flow evals/dial-skill/flow-climb --approve-harness`).
+
 ## PR body notes
 
 - Every flow's harness sha changes when this lands, the lead's flows too, so each flow's next pass needs a person's
@@ -3354,6 +3691,17 @@ broken between the two. **Effort:** high.
   which no climb reads (Task 55). Section 7 gains rule 6: if both judges agree under 0.7 on that stratum, a best whose
   test gain is more than half `line_ok` points (over 7.1's pairs) does not ship; the read refuses without the final
   verdict (Task 56). Decision 18's questions and their answers: (fill in).
+- **Codex's base and the final scorer (PM, 2026-12-09, Decision 20).** Main keeps Codex on its v3 text after #4830
+  (`DIAL_SKILLS.codex`, `CODEX_SKILL_DESCRIPTION`, `CODEX_START_LINE`), so the Codex climb's base is that text (Task
+  57); the 18 Codex round-0 rows run on the older text were dropped, and Codex round 0 runs on v3. This branch is
+  rebased onto #4920 (#4918's needs rule in `lib/grade.ts`: a ring that asks for a further decision, or asks again in
+  turn 2, is no needless ring; a ring that does not ask is always needless), and the climb's ring split imports that
+  rule rather than keeping its own copy (Tasks 59-61). Every Claude row of the climb (round 0, round 1's candidates'
+  train and val rows) was regraded by #4920's `regrade-needs.ts` from its saved calls and trace: judge verdicts
+  replayed, no model call, `harness_sha` and `rubric_sha` kept, each changed row marked `needs_regraded`. Before →
+  after: (fill in from Task 62: per variant rows changed and the grade's `needless`, and `climb.mjs rings`). No line
+  moved, so no judge call: $0. Decision 16's note above gives the split as first read; the numbers here replace it.
+  `testing/scan.ts` lists `stage.climb.spec.ts`'s runner start (Task 58).
 
 - Open risks, low:
   - The lock takeover has a narrow race: two processes that find the same dead holder at once can both take it.
@@ -3440,8 +3788,8 @@ below runs locally on this Mac, and none is proposed as a workflow. Isolation ev
     A person sees `audit/rings.md` written before any judge call, git-ignored.
 18. **The regrade on the real round 0 rows (Task 52, local, reads the git-ignored traces, asks no judge, writes
     nothing):** `cd cli && npx tsx evals/dial-skill/climb.mjs rings --flow evals/dial-skill/flow-climb`. A person sees
-    Task 52's expected line for `flow-climb/baseline` (50, 21 = 4 + 7 + 3 + 7 on 6 rows, bound 10), no unread, no
-    differ, and `git status --short cli/evals/dial-skill` unchanged. The same for `flow-codex-climb` once its round 0
+    Task 52's expected line for `flow-climb/baseline` (50, 21 = 4 + 7 + 3 + 7 on 6 rows, bound 10; after Decision 20,
+    item 26 instead), no unread, no differ, and `git status --short cli/evals/dial-skill` unchanged. The same for `flow-codex-climb` once its round 0
     pass has ended, never while it runs.
 19. **The audit per engine (Task 53):**
     `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/audit.spec.ts evals/dial-skill/auditRun.spec.ts evals/dial-skill/climbCli.spec.ts evals/dial-skill/climbRound.spec.ts`.
@@ -3465,6 +3813,25 @@ below runs locally on this Mac, and none is proposed as a workflow. Isolation ev
     `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/climbRead.spec.ts evals/dial-skill/summarize.spec.ts`.
     A person sees the 7.6 line in the CLI read, a line-only win held back when both judges are under 0.7 and shipped
     at 0.7, and the read refusing a best with no final verdict.
+23. **Codex's base and the scan (Tasks 57-58):**
+    `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/climbFlows.spec.ts evals/dial-skill/codexConfig.spec.ts evals/dial-skill/codex-scan.spec.ts evals/dial-skill/stage.climb.spec.ts`,
+    then `npx tsx evals/dial-skill/climb.mjs init`. A person sees all four pass (both reds of `255978f7ce` gone) and
+    `git status --short cli/evals/dial-skill` unchanged by `init`.
+24. **The rebase onto #4920 (Task 59, and 60 if it runs):**
+    `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/grade.spec.ts evals/dial-skill/regrade-needs.spec.ts evals/dial-skill/seen.spec.ts evals/dial-skill/scenarios.holdout5-veg-box-pauses.spec.ts evals/dial-skill/climbRows.spec.ts evals/dial-skill/climbFlows.spec.ts`,
+    then Verification 1, whose only reds before Task 61 are `climbRings.spec.ts` and `climbCli.spec.ts`'s `rings`
+    tests.
+25. **The split follows the grade (Task 61):**
+    `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/climbRings.spec.ts evals/dial-skill/climbCli.spec.ts evals/dial-skill/climbRound.spec.ts evals/dial-skill/auditRun.spec.ts`.
+    A person sees a finished ring counted as extra and never as a decision, a `--proceeding` "Done" ring in turn 2 as
+    other turn-2, a ring the fake answered with an open card's id read as none, and a row graded before #4920 named
+    in `differ`.
+26. **The regrade on the real rows (Task 62, local, in the running checkout, the main session's; no model call):** its
+    steps' commands. A person sees step 2 print nothing; `regrade-needs.ts` exit 0 for `flow-climb` and
+    `flow-climb/val`, only `needless` (and a no-need row's `quiet` and `score`) changed, about the preview's counts;
+    `climb.mjs rings` with no `differ` and no `unread`; a second `regrade-needs.ts` run writing nothing; and `git
+    status --short cli/evals/dial-skill/flow-climb` showing round 0's rows and summaries alone among tracked files.
+    Never while a pass of `flow-climb` runs.
 
 Local gates for the paths Tasks 44b-52 touch: `python3 scripts/local-checks.py --list cli/evals/dial-skill/lib/audit.ts
 cli/evals/dial-skill/lib/climbRows.ts cli/evals/dial-skill/lib/flow-rows.ts cli/evals/dial-skill/flow-rows.ts
@@ -3478,6 +3845,11 @@ folder: list them again with the others before the pull request (not run by the 
 under `cli/`). Task 44's rebase brings #4830's paths
 (`cli/src/**`, `plugins/`, `pty/`, `devices/`, `scripts/`): their gates and CI are #4830's, checked on its head; list
 them again on the rebased head before the pull request.
+Tasks 57-62's paths (`cli/evals/dial-skill/testing/scan.ts`, `cli/evals/dial-skill/flow-codex-climb/baseline/SKILL.md`,
+`cli/evals/dial-skill/lib/climbRings.ts`, `cli/evals/dial-skill/lib/grade.ts`, `cli/evals/dial-skill/climb.mjs`,
+`cli/evals/dial-skill/climbRings.spec.ts`, `cli/evals/dial-skill/climbCli.spec.ts`, `cli/evals/dial-skill/README.md`,
+`cli/evals/dial-skill/flow-climb/baseline/results.jsonl`) give `{}` from `python3 scripts/local-checks.py --list`
+(2026-12-09): none. #4920's own paths are its gates, checked on its head.
 
 The real passes are not a task: round 0 on each engine (now with the tempt calls and any base 16-rep runs), the audit
 and the climbs are run later by the main session on Ken's logins, after the PM's OK, with `climb.mjs run` as the
