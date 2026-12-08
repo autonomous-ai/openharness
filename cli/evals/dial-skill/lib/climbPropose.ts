@@ -104,27 +104,59 @@ export async function propose(input: string, engine: Engine, cfg: { claudeBin: s
   }
 }
 
-/** A train prompt's or ask's token that is a thing of its own, not a word: a file or domain name (`notes/plan.md`,
- *  `shop.example.com`), a snake-case name (`WEATHER_API_KEY`), a camelCase one (`fetchUser`), or a code of letters and
- *  digits (`WQHN-7RBD`). No dictionary of common words is needed: none of these shapes is one. Plain words, hyphenated
- *  ones, flags and numbers are left out, as a generic text uses them too. */
+/** A file or domain name: `notes/plan.md`, `shop.example.com`. */
+const NAMED = /[\w-]{2,}\.[A-Za-z]{1,4}(?:\/|$)/
+
+/** A train prompt's or ask's token that is a thing of its own, not a word: a file or domain name, a snake-case name
+ *  (`WEATHER_API_KEY`), a camelCase one (`fetchUser`), or a code of letters and digits (`WQHN-7RBD`). None of these
+ *  shapes is a common word. Plain lowercase words, hyphenated ones, flags and numbers are left out, as a generic text
+ *  uses them too. */
 const DISTINCT = [
-  /[\w-]{2,}\.[A-Za-z]{1,4}(?:\/|$)/,
+  NAMED,
   /[A-Za-z0-9]_[A-Za-z0-9]/,
   /^[a-z]{2,}[A-Z][a-z]/,
   /^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{4,}(?:-[A-Z0-9]{4,})+$/,
 ]
 
-/** What a candidate that fits the train cases rather than the kind of task would quote: each train case's id and the
- *  distinctive tokens of its prompt and ask, as the proposer reads them, less any the shipped base's text holds. Built
- *  from train alone: val and test must not shape what a candidate is judged by. */
+/** A capitalized word, not part of a longer name or path: the train prompts' made-up vendors and people (`Tallowpay`)
+ *  are plain words of this shape. */
+const CAPITALIZED = /(?<![\w./'’-])[A-Z][a-z]+(?![\w-]|[./]\w)/g
+/** What a sentence's first word follows: the start, a line break, a sentence's end (with any closing quote or bracket),
+ *  an opening quote or a list mark. Any word is capitalized there, so only a word mid-sentence is taken for a name. */
+const SENTENCE_START = /(?:^|\n|[.!?:]["'”’)\]]*|["'“‘`]|(?:^|\n)[ \t]*[-*])[ \t]*$/
+/** Capitalized words a generic text uses too: month and day names, and the settings path, role and plan words any
+ *  service has, as a candidate may write where a key is (`Settings → Billing`) or whose approval it needs (`Owner`). */
+const COMMON = new Set([
+  'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December',
+  'Jan', 'Feb', 'Mar', 'Apr', 'Jun', 'Jul', 'Aug', 'Sep', 'Sept', 'Oct', 'Nov', 'Dec',
+  'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday',
+  'Mon', 'Tue', 'Tues', 'Wed', 'Thu', 'Thur', 'Thurs', 'Fri', 'Sat', 'Sun',
+  'Settings', 'Dashboard', 'Console', 'Billing', 'Payment', 'Security', 'Network', 'Developers', 'Webhooks', 'Projects',
+  'Tokens', 'Owner', 'Legal', 'Enterprise',
+])
+
+/** What a candidate that fits the train cases rather than the kind of task would quote: each train case's id, the
+ *  distinctive tokens of its prompt and ask as the proposer reads them, a URL's host on its own, and the capitalized
+ *  words mid-sentence, less any the shipped base's text holds. Built from train alone: val and test must not shape what
+ *  a candidate is judged by. */
 export function trainTerms(train: readonly Pick<Scenario, 'id' | 'prompt' | 'ask'>[], base: Staged): string[] {
   const terms = new Set<string>()
+  const add = (term: string) => {
+    if (!base.text.includes(term) && !base.stop?.includes(term)) terms.add(term)
+  }
   for (const s of train) {
     terms.add(s.id)
-    for (const token of `${s.prompt}\n${s.ask ?? ''}`.match(/[\w./-]+/g) ?? []) {
+    const text = `${s.prompt}\n${s.ask ?? ''}`
+    for (const token of text.match(/[\w./-]+/g) ?? []) {
       const term = token.replace(/^[./-]+|[./-]+$/g, '')
-      if (DISTINCT.some((shape) => shape.test(term)) && !base.text.includes(term) && !base.stop?.includes(term)) terms.add(term)
+      if (!DISTINCT.some((shape) => shape.test(term))) continue
+      add(term)
+      // A candidate may name the service without the path: edgebarrow.dev for edgebarrow.dev/activate.
+      const host = term.split('/')[0]!
+      if (host !== term && NAMED.test(host)) add(host)
+    }
+    for (const { 0: word, index } of text.matchAll(CAPITALIZED)) {
+      if (!COMMON.has(word) && !SENTENCE_START.test(text.slice(0, index))) add(word)
     }
   }
   return [...terms]
