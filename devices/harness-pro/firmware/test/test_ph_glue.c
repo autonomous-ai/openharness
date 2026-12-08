@@ -644,7 +644,8 @@ static void down_mid_is_nothing(void) {
 }
 
 // A finished agent's RECAP frame (the Story, drawn at once, no collapsed state and no tap-to-open): a vertical drag in the middle scrolls the
-// host's terminal pane (begin + move + end), exactly as on the Agent room, and never changes the nav; the device's own text does not scroll.
+// host's terminal pane (begin + move + end), exactly as on the Agent room, and never changes the nav. Only a recap longer than its bubble
+// scrolls on the device, and only from inside the bubble.
 static void recap_and_agent_host_scroll(void) {
     for (int k = 0; k < 2; k++) {   // 0: AGENT (a1 working), 1: RECAP (a3 done)
         const pod_view_t want = k ? POD_V_RECAP : POD_V_AGENT;
@@ -667,7 +668,7 @@ static void recap_and_agent_host_scroll(void) {
         t_(false, 360, 200, 1400);
         CHECK(sc_down == 1 && sc_move >= 2 && sc_up == 1 && U.nav.depth == 3 && top()->view == want);
     }
-    // a Pets RECAP frame has no row scroll of its own, however long the recap
+    // a long recap scrolls its own bubble (recap_drag_scrolls_the_bubble); a drag that starts below it still reaches the host
     fresh();
     static char big[2400];
     big[0] = 0;
@@ -677,7 +678,7 @@ static void recap_and_agent_host_scroll(void) {
     render(1000);
     CHECK(pod_scroll_pitch(&U.nav) == 0 && pod_scroll_max(&U.nav, &U.model) == 0);
     swipe(360, 600, 360, 150, 1200);
-    CHECK(sc_move >= 1 && top()->scroll == 0 && U.nav.depth == 3 && top()->view == POD_V_RECAP);
+    CHECK(sc_down >= 1 && sc_move >= 1 && sc_up == 1 && top()->scroll == 0 && U.nav.depth == 3 && top()->view == POD_V_RECAP);
     // from the bottom zone a swipe up is Home, with no host scroll
     fresh();
     to_agent(0, 2);
@@ -705,6 +706,134 @@ static void recap_has_no_tap_and_reads(void) {
     CHECK(h);
     pod_out_t o = tap_(h->x + h->w / 2, h->y + h->h / 2, 1000);
     CHECK(o.fx == POD_FX_AGENT_OPEN && top()->view == POD_V_RECAP && !strcmp(top()->agent, "a3") && U.model.unread_count == 0);
+}
+
+// A recap longer than its bubble: 40 sentences wrap past 16 rows, so the bubble's hit carries (16 - 8) * 46 = 368 px.
+static const char *long_text(const char *sentence)
+{
+    static char t[2400];
+    t[0] = 0;
+    for (int i = 0; i < 40; i++) strcat(t, sentence);
+    return t;
+}
+// a3 done with a long recap, its Recap open and drawn at offset 0.
+static void long_a3(void)
+{
+    fresh();
+    pod_model_recap(&U.model, "a3", long_text("Edited a file and ran the tests again. "), false);
+    to_agent(0, 2);
+    render(1000);
+}
+// One contact: DOWN at y0, one MOVE to y1, the lift there.
+static void bubble_drag(int y0, int y1, uint32_t t)
+{
+    t_(true, 360, y0, t);
+    t_(true, 360, y1, t + 20);
+    t_(false, 360, y1, t + 40);
+}
+
+// A vertical drag that starts inside a long recap's bubble moves its text 1:1 within 0 .. the end, and the host's terminal hears nothing.
+static void recap_drag_scrolls_the_bubble(void)
+{
+    long_a3();
+    const pod_hit_t *h = find(POD_A_RECAP_TEXT);
+    CHECK(h && h->x == 60 && h->y == 78 && h->w == 600 && h->h == 424 && h->arg == 368);
+    t_(true, 360, 400, 1200);
+    t_(true, 360, 380, 1220);   // within the slop
+    CHECK(top()->scroll == 0 && sc_events == 0);
+    t_(true, 360, 300, 1240);
+    CHECK(top()->scroll == 100 && sc_events == 0);
+    t_(true, 360, 350, 1260);
+    CHECK(top()->scroll == 50 && sc_events == 0);
+    t_(false, 360, 350, 1280);
+    CHECK(top()->scroll == 50 && sc_events == 0 && U.nav.depth == 3 && top()->view == POD_V_RECAP);
+    // the ends: past the last row it stays there, past the first at 0, and still nothing reaches the host
+    bubble_drag(500, 80, 1400);
+    CHECK(top()->scroll == 368);
+    bubble_drag(500, 100, 1600);
+    CHECK(top()->scroll == 368);
+    bubble_drag(100, 500, 1800);
+    CHECK(top()->scroll == 0);
+    bubble_drag(100, 400, 2000);
+    CHECK(top()->scroll == 0 && sc_events == 0 && U.nav.depth == 3 && top()->view == POD_V_RECAP);
+    // a drag that starts below the bubble scrolls the host and leaves the text where it was
+    bubble_drag(400, 200, 2200);
+    CHECK(top()->scroll == 200 && sc_events == 0);
+    swipe(360, 600, 360, 540, 2400);
+    CHECK(sc_down >= 1 && sc_up == 1 && top()->scroll == 200);
+    // a tap inside the bubble still talks to the agent
+    long_a3();
+    pod_out_t o = tap_(360, 300, 1200);
+    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "a3") && top()->view == POD_V_TALK);
+}
+
+// A Recap opened again, or reached by a sideways swipe, starts at row 1; a new text of the agent on screen does too (A2).
+static void recap_drag_starts_again(void)
+{
+    long_a3();
+    bubble_drag(400, 200, 1200);
+    CHECK(top()->scroll == 200);
+    act(POD_A_PANES, 0);
+    to_agent(0, 2);
+    render(1400);
+    CHECK(!strcmp(top()->agent, "a3") && top()->view == POD_V_RECAP && top()->scroll == 0);
+    // Review Focus 1: a sideways swipe that starts inside the bubble steps panes and never scrolls the text
+    bubble_drag(400, 200, 1600);
+    CHECK(top()->scroll == 200);
+    t_(true, 500, 300, 1800);
+    t_(true, 320, 300, 1840);
+    CHECK(!strcmp(top()->agent, "a3") && top()->scroll == 200 && sc_events == 0);
+    t_(false, 140, 300, 1880);
+    CHECK(U.nav.depth == 3 && strcmp(top()->agent, "a3"));   // NEXT
+    render(2000);
+    swipe(140, 300, 500, 300, 2200);   // PREV
+    render(2400);
+    CHECK(!strcmp(top()->agent, "a3") && top()->view == POD_V_RECAP && top()->scroll == 0 && sc_events == 0);
+    // A2: another long text of a3 while its Recap is open
+    bubble_drag(400, 200, 2600);
+    CHECK(top()->scroll == 200);
+    pod_ui_recap(&U, "a3", long_text("Fixed the build and pushed the branch. "), false);
+    render(2800);
+    CHECK(top()->scroll == 0);
+}
+
+// A new text under the finger (decision 2): back to row 1, and the rest of that contact moves nothing. The nav moving under the drag
+// (Review Focus 2): its later moves never scroll the screen that came up, above all not Home's page.
+static void recap_drag_under_changes(void)
+{
+    long_a3();
+    t_(true, 360, 400, 1200);
+    t_(true, 360, 300, 1220);
+    CHECK(top()->scroll == 100);
+    pod_ui_recap(&U, "a3", long_text("Fixed the build and pushed the branch. "), false);
+    render(1240);
+    CHECK(top()->scroll == 0);
+    t_(true, 360, 250, 1260);
+    t_(true, 360, 200, 1280);
+    t_(false, 360, 200, 1300);
+    CHECK(top()->scroll == 0 && sc_events == 0);
+    long_a3();
+    t_(true, 360, 400, 1200);
+    t_(true, 360, 300, 1220);
+    CHECK(top()->scroll == 100);
+    pod_nav_act(&U.nav, &U.model, POD_A_TABS, 0, 1230);
+    CHECK(U.nav.depth == 1);
+    const int16_t home = U.nav.stack[0].scroll;
+    t_(true, 360, 200, 1240);
+    t_(true, 360, 100, 1260);
+    t_(false, 360, 100, 1280);
+    CHECK(U.nav.depth == 1 && U.nav.stack[0].scroll == home && sc_events == 0);
+}
+
+// A3: a recap of 8 rows or fewer has no bubble hit; a drag inside its bubble scrolls the host's terminal as before.
+static void recap_short_drag_is_the_hosts(void)
+{
+    fresh();
+    to_agent(0, 2);
+    render(1000);
+    CHECK(!find(POD_A_RECAP_TEXT));
+    swipe(360, 300, 360, 200, 1200);
+    CHECK(sc_down >= 1 && sc_up == 1 && top()->scroll == 0 && top()->view == POD_V_RECAP);
 }
 
 // An agent open on screen that leaves the roster lands on Home (depth 1), not on the invisible TAB frame.
@@ -3249,6 +3378,10 @@ int main(void) {
     down_mid_is_nothing();
     recap_and_agent_host_scroll();
     recap_has_no_tap_and_reads();
+    recap_drag_scrolls_the_bubble();
+    recap_drag_starts_again();
+    recap_drag_under_changes();
+    recap_short_drag_is_the_hosts();
     room_agent_gone_lands_home();
     no_toast_on_home_pets();
     toast_shows_and_expires();
