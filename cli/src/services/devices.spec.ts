@@ -24397,6 +24397,17 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         expect(await reminders(port)).toEqual({ dial_notice_reminded: 1, dial_notice_open_max_1: 1 })
       })
 
+      // A proceeding card asks nothing of the person: no need, so no outcome of the reminder.
+      it('a proceeding card rung after a reminder counts no reminder rang', async () => {
+        const { port, listener } = withNotices()
+        port.observed(hook('turn-start'))
+        ringed(listener, HELP)
+        port.observed(hook('turn-start'))
+        expect(remind(listener, 'sess-1')).toMatchObject({ cards: [{ head: HELP }] })
+        ringed(listener, 'Proceeding · Ship it · Doing: the tests')
+        expect(await reminders(port)).toEqual({ dial_notice_reminded: 1, dial_notice_open_max_1: 1 })
+      })
+
       it('closes after its next stop count nothing', async () => {
         const { port, listener } = withNotices()
         port.observed(hook('turn-start'))
