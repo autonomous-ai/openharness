@@ -4,7 +4,8 @@
 //
 // A table: add a layout to [_layouts], a way of reaching it to [_Reached], a
 // window to [_heights] or a footer to [_footers].
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/shared/theme/appearance_prefs_store.dart';
@@ -13,6 +14,7 @@ import 'package:harness/state/pane_arrangement.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/terminal/terminal_font_store.dart';
 import 'package:harness/widgets/pane_grid.dart';
+import 'package:harness/widgets/pane_resize_handle.dart';
 import 'package:xterm/xterm.dart';
 
 import 'swarm_screen_test.dart' show terminal;
@@ -104,7 +106,24 @@ final _layouts = <_Layout>[
 ];
 
 /// How the person arrives at the layout.
-enum _Reached { mount, windowResize, newTab, tabShownAgain }
+enum _Reached {
+  mount,
+  windowResize,
+  newTab,
+  tabShownAgain,
+
+  /// The focused pane zoomed, then zoomed back.
+  zoomedAndBack,
+
+  /// The layout picked with the area already drawn.
+  layoutPicked,
+
+  /// The last pane opened with the area already drawn.
+  paneAdded,
+
+  /// A pane after the last closed with the area already drawn.
+  paneClosed,
+}
 
 const _eps = .01;
 
@@ -162,6 +181,42 @@ void main() {
       );
       await area.close();
     }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  // A person dragging a divider keeps the area where it is under the pointer,
+  // even with the focused pane out of view.
+  testWidgets('dragging a divider does not scroll the area', (tester) async {
+    final area = await _show(
+      tester,
+      _layouts.firstWhere((l) => l.name == 'mainAndGrid 8'),
+      _Reached.mount,
+      height: _heights['short']!,
+      footer: 37.5,
+      focus: 7,
+    );
+    final scroll = area.scroll;
+    scroll.jumpTo(0);
+    await tester.pump();
+    final before = area.frameOf(7)!;
+    expect(before.bottom, greaterThan(area.grid.bottom));
+    final divider = find.byWidgetPredicate(
+      (w) => w is PaneResizeHandle && w.divider.axis == PaneResizeAxis.x,
+    );
+    final handle = tester.getRect(divider.first);
+    final gesture = await tester.startGesture(
+      Offset(handle.center.dx, area.grid.top + 40),
+      kind: PointerDeviceKind.mouse,
+    );
+    for (var step = 0; step < 4; step++) {
+      await gesture.moveBy(const Offset(-20, 0));
+      await tester.pump();
+      expect(scroll.offset, 0, reason: 'step $step');
+    }
+    await gesture.up();
+    await tester.pump(kDoubleTapTimeout);
+    expect(area.frameOf(7), isNot(before));
+    expect(scroll.offset, 0);
+    await area.close();
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   // Scrolling is a hot path: a tall pane follows the offset at paint, as its
@@ -466,13 +521,17 @@ Future<_Area> _show(
     other = app.activeSwarmId;
     app.newSwarm();
   }
-  for (var i = 0; i < layout.count; i++) {
+  final count = switch (reached) {
+    _Reached.paneAdded => layout.count - 1,
+    _Reached.paneClosed => layout.count + 1,
+    _ => layout.count,
+  };
+  for (var i = 0; i < count; i++) {
     app.adoptSessionForTest(terminal('a$i', []));
   }
   final tab = app.activeSwarmId;
-  app.focusPane(app.panes[focus].id);
-  layout.arrange(app);
-  final focusedId = app.panes[focus].id;
+  if (focus < count) app.focusPane(app.panes[focus].id);
+  if (reached != _Reached.layoutPicked) layout.arrange(app);
 
   final host = MaterialApp(
     home: Column(
@@ -516,7 +575,35 @@ Future<_Area> _show(
       window(height);
       await tester.pump();
       app.selectSwarm(tab);
+    case _Reached.zoomedAndBack:
+      window(height);
+      await tester.pumpWidget(host);
+      await tester.pump();
+      app.toggleZoomPane();
+      await tester.pump();
+      app.toggleZoomPane();
+    case _Reached.layoutPicked:
+      window(height);
+      await tester.pumpWidget(host);
+      await tester.pump();
+      layout.arrange(app);
+    case _Reached.paneAdded:
+      window(height);
+      await tester.pumpWidget(host);
+      await tester.pump();
+      // The seam adds quietly: the new session's first news draws it. The
+      // focus moves without a reveal of its own; the arrangement's is tested.
+      app
+          .adoptSessionForTest(terminal('a$count', []))
+          .session!
+          .renameAgent('a$count');
+      app.focusPane(app.panes[focus].id);
+    case _Reached.paneClosed:
+      window(height);
+      await tester.pumpWidget(host);
+      await tester.pump();
+      await app.closePane(app.panes.last.id);
   }
   await tester.pump();
-  return _Area(tester, app, focusedId);
+  return _Area(tester, app, app.panes[focus].id);
 }
