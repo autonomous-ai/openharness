@@ -17,7 +17,9 @@ Overview, on the page holding that agent; the page also returns by itself when i
 A tap on the page opens Talk: `Listening`, the clock, the level wave, `Tap to send` and ✕. A tap anywhere but ✕ sends;
 ✕ cancels. After a send it says `Sending` until the daemon replies: reached, the page; refused, the page with the
 daemon's words (`Voice failed` when it sent none). Nothing heard in the first 10 s closes the mic and sends nothing.
-The ES8311 records 16 kHz mono through its ADC. The speaker amplifier (GPIO53) is held off from boot.
+The ES8311 records 16 kHz mono through its ADC and plays the Pro's chime through its DAC; the two take turns, and a
+recording stops a chime within 20 ms. The speaker amplifier (GPIO53) is held off from boot and enabled only while a
+chime plays.
 
 M2 leaves out Needs you cards, Reply and Clarify, the bell, toasts and chimes (M3), the speaker, Apps and the recap
 card's own frame (M4), OTA and the factory image (M5), the automatic microphone, held questions, screen sleep,
@@ -35,7 +37,8 @@ following the computer's focus, Wi-Fi and Ethernet.
 - `main/app/max_gesture.c`: one finger to a tap or a swipe.
 - `main/app/max_beat.c`: the heartbeat's 10 s window and its `alive` line.
 - `main/app/max_app_icons.c`, `max_fonts.h`: the 104 px app icons (committed) and the Max's faces (baked at build).
-- `main/audio/max_audio.c`: the ES8311's ADC behind the Pro's `audio_capture.h`. No DAC, no chime.
+- `main/audio/max_audio.c`: the ES8311's ADC and DAC behind the Pro's `audio_capture.h`, the chip lock and the
+  amplifier; `max_beep.c`: the chime's pure PCM loop over the Pro's `beep_tone.c`.
 - `main/board/`: pins, the coprocessor and amplifier holds, the board lines, and the I2C bus.
 - `main/display/`: the turn maths, the OTA7290B panel, the GT9271 touch, the PPA turn and the Pro's `pro_display.h`
   for the Max.
@@ -85,12 +88,15 @@ display: 1920x480 glass up (panel 480x1920, turned by the PPA)
 touch: GT9271 @ 0x5D
 pro_rec: 10 ms PCM capture; independent sender; <n>-byte ring
 max_audio: mic (ES8311 ADC) ready
+max_audio: speaker (ES8311 DAC) ready
 max: backlight <level>
 ```
 
 - `max: backlight <level>`: the stored brightness, 220 when none. The same line comes each time the daemon sets it.
 - `max_audio: microphone unavailable: <why>`, then `pro_voice: microphone not ready at boot; it is retried on the
   first recording`, in place of `mic (ES8311 ADC) ready`: the codec did not come up. Each talk tries it again.
+- `max_audio: speaker unavailable: <why>` (or `speaker: the ES8311 is unavailable`) in place of `speaker (ES8311 DAC)
+  ready`: no chime until the next boot; the mic is unaffected.
 - `max: recorder not started`: the recorder's ring or tasks could not be made. Every talk is refused.
 - `turned by the CPU`: the PPA is not running and the CPU turns every strip.
 - `touch: GT9271 @ 0x14`: the controller is at the other address.
@@ -109,6 +115,9 @@ max: swipe not sent (link busy)
 max: stack touch=<B> render=<B>
 max: page <p>/<n>
 max_audio: mic stream open (16000 Hz mono)
+max_audio: beep
+max_audio: spk open failed
+max_audio: spk write failed
 pro_rec: voice_ms=<ms> produced=<B> delivered=<B> ring_peak=<B> read_max_us=<us> send_max_us=<us> rx_overruns=<n> aborted=<0|1> heard=<0|1> stack_rx=<B> stack_tx=<B>
 pro_rec: DMA dropped samples; discarding this utterance
 max: update offer refused (no update screen until M5)
