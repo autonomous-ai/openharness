@@ -98,6 +98,11 @@ const WINDOW_CLASSES: Readonly<Record<string, readonly string[]>> = {
   claude: ['com.anthropic.Claude', 'com.anthropic.claude'],
   // The ChatGPT app's .desktop has no StartupWMClass: read from its code (recordedLinuxApps.ts, windowClasses).
   codex: ['ChatGPT', 'chatgpt'],
+  // Orca's X11 class and Wayland app id, one spelling, seen on a running Orca (recordedLinuxApps.ts, orca's
+  // windowClasses; GNOME finds no 'Orca'): a resting chat has no process, so only its class raises Orca (#4875).
+  // GNOME's screen reader likely carries the same class (not checked), so with one of its windows open a raise may
+  // reach that window; raising Orca by its orca-ide process is a later item.
+  orca: ['orca'],
   // WezTerm's default class (its config option `class`).
   wezterm: ['org.wezfurlong.wezterm'],
   // kitty's default class (its `--class` option).

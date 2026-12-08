@@ -469,8 +469,9 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
   /** O20: a in w1, c a chat in w2, d one in w1; its tap on c, then its rest on d. */
   const o20 = MAIN.find((s) => s.id === 'O20')!
 
-  // On macOS alone: Linux raises Orca by its window's class, which the product has not confirmed (frontApp.ts
-  // WINDOW_CLASSES), or by the agent's process, which a resting chat has none of. O20 grades that raise as it is.
+  // On macOS here. A resting chat has no process, so Linux raises Orca by its window's class alone (frontApp.ts
+  // WINDOW_CLASSES, seen on a running Orca in recordedLinuxApps.ts, #4875): O20's open.raise grades that raise on Linux,
+  // and open.spec.ts's "a resting Orca chat" pins it.
   it("O20's tap on a chat in the other worktree runs worktree activate for that worktree, then brings Orca forward, and no terminal switch", async () => {
     const driver = new TierADriver({ startDevices })
     const run = await runScenario(driver, o20, 'darwin')
