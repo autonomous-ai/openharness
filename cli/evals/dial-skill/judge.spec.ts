@@ -201,6 +201,13 @@ describe('claudeJudge with a given model and rubrics', () => {
     const err = await judgeAs(JUDGE_MODEL)('actionable', { ask: 'a', line: 'b' }).catch((e: unknown) => e)
     expect(err).toMatchObject({ failure_class: 'serving_substitution', judge_model: JUDGE_MODEL })
   })
+
+  // Rewritten rubrics hold only the ones rewritten: a rubric they lack would start claude with no system prompt.
+  it('refuses a rubric its given rubrics lack, and starts no claude', async () => {
+    const err = await judgeAs(model)('decided_for_person', { ask: 'a', answer: 'b' }).catch((e: unknown) => e)
+    expect((err as Error).message).toBe('the judge was given no decided_for_person rubric')
+    expect(existsSync(out)).toBe(false)
+  })
 })
 
 describe("claudeJudge's MCP servers", () => {
