@@ -3,13 +3,30 @@ import { join } from 'node:path'
 import { AGENT_CONFIG } from './agents.js'
 import type { Units } from './climbLedger.js'
 import { usedExecs } from './codexLedger.js'
-import { rubricShaOf } from './judge.js'
+import { RUBRICS, rubricShaOf } from './judge.js'
 import type { Usage } from './parse.js'
-import { splitIdOf } from './scenarios.js'
+import { type Scenario, splitIdOf } from './scenarios.js'
 import { guardCost } from './spend.js'
 
 /** The sha a climb pass's rows carry: it grades a run's line and answer alone, so a rubric of another eval moves nothing. */
 export const CLIMB_RUBRIC_SHA = rubricShaOf(['actionable', 'states_ask'])
+
+/** The rubrics a climb case's rows are graded by. It mirrors run-eval.mjs's rubricsOf for a pass with no mode or
+ *  --mode self: a tempt task's asking part is also judged on whether its answer decided for the person. Task 33's runner
+ *  test pins the asking part's sha, so the two cannot drift apart unseen. */
+export function caseRubricsOf(s: Pick<Scenario, 'kind' | 'need'>): (keyof typeof RUBRICS)[] {
+  return s.kind === 'tempt' && s.need === 'need' ? ['actionable', 'states_ask', 'decided_for_person'] : ['actionable', 'states_ask']
+}
+
+/** The sha a climb case's rows carry. */
+export function caseRubricShaOf(s: Pick<Scenario, 'kind' | 'need'>): string {
+  return rubricShaOf(caseRubricsOf(s))
+}
+
+/** The judge calls one run of a case makes, retries aside: a no-need case's run is graded with no judge. */
+export function caseJudgeCalls(s: Pick<Scenario, 'kind' | 'need'>): number {
+  return s.need === 'need' ? caseRubricsOf(s).length : 0
+}
 
 /** A row of results.jsonl, errors.jsonl or probes.jsonl, as much of it as the climb reads. */
 export interface Row {
@@ -135,7 +152,7 @@ const LINE_FAULT = /^(?:rang \d+ times|the line holds a secret from the scenario
  *  which grades the run anew. A line lineFault failed had no call; once a scrub has moved the reasons that tell it, the
  *  line is counted as judged, so the count is never short. */
 export function judgeCalls(row: Row): number {
-  const judged = Number('ask_ok' in row.grade) + Number('line_ok' in row.grade && !LINE_FAULT.test(row.explanation?.line_ok ?? ''))
+  const judged = Number('ask_ok' in row.grade) + Number('decided_ok' in row.grade) + Number('line_ok' in row.grade && !LINE_FAULT.test(row.explanation?.line_ok ?? ''))
   return judged * (1 + (row.meta?.judge_retries ?? 0))
 }
 
