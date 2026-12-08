@@ -3135,7 +3135,7 @@ describe('a delivery never typed into a person\'s draft', () => {
   }
 
   function setup(engine: 'claude' | 'cursor' | 'commandcode', slept: (run: Run) => void = () => {},
-    extra: Pick<SessionInputDeps, 'readLastPrompt' | 'moveGate'> = {}) {
+    extra: Pick<SessionInputDeps, 'readLastPrompt' | 'moveGate' | 'capture'> = {}) {
     const run: Run = { clock: 0, draft: true, sleeps: [], screen: '→ \nAuto' }
     const onDelivery = vi.fn(), onError = vi.fn(), order: string[] = []
     // The core's write (core/input.ts): a delivery is refused, nothing written, while the box holds a draft.
@@ -3405,26 +3405,36 @@ describe('a delivery never typed into a person\'s draft', () => {
     t.controller.forget('s1')
   })
 
-  // The read may take seconds (core/engines/readers.ts): what the write checked before it may no longer hold after it.
+  // The read may take seconds (core/engines/readers.ts), and the screen's capture a moment: what the write checked before
+  // them may no longer hold after them. The write still ends as it does without them.
   it.each([
-    ['a person\'s message', 'is closed', undefined],
-    ['a delivery', 'is closed', 'orchestrator-1'],
-    ['a person\'s message', 'is refused by a host move', undefined],
-    ['a delivery', 'is refused by a host move', 'orchestrator-1'],
-  ])('Cursor, after a restart: %s presses no Ctrl+U when the agent %s during the read', async (_what, how, deliveryId) => {
+    ['a person\'s message', 'is closed', 'the read', undefined],
+    ['a delivery', 'is closed', 'the read', 'orchestrator-1'],
+    ['a person\'s message', 'is refused by a host move', 'the read', undefined],
+    ['a delivery', 'is refused by a host move', 'the read', 'orchestrator-1'],
+    ['a person\'s message', 'is closed', 'the capture', undefined],
+    ['a delivery', 'is closed', 'the capture', 'orchestrator-1'],
+    ['a person\'s message', 'is refused by a host move', 'the capture', undefined],
+    ['a delivery', 'is refused by a host move', 'the capture', 'orchestrator-1'],
+  ])('Cursor, after a restart: %s presses no Ctrl+U when the agent %s during %s', async (_what, how, during, deliveryId) => {
     vi.useFakeTimers()
-    let answer!: (prompt: string) => void, moved = false
-    const t = setup('cursor', undefined, { readLastPrompt: () => new Promise<string>((resolve) => { answer = resolve }),
-      moveGate: new MoveGate(() => moved) })
+    let answer!: () => void, moved = false
+    const pending = <T>(value: () => T) => new Promise<T>((resolve) => { answer = () => resolve(value()) })
+    const t = setup('cursor', undefined, {
+      readLastPrompt: during === 'the read' ? () => pending(() => 'hello') : async () => 'hello',
+      ...(during === 'the capture' ? { capture: () => pending(() => t.run.screen) } : {}),
+      moveGate: new MoveGate(() => moved),
+    })
     t.run.screen = '→ hello\nAuto'
     t.controller.submit('s1', 'from the app', deliveryId)
     await vi.advanceTimersByTimeAsync(0)
     if (how === 'is closed') t.controller.forget('s1')
     else moved = true
-    answer('hello')
+    answer()
     await vi.advanceTimersByTimeAsync(1_000)
     expect(t.sendKey).not.toHaveBeenCalled()
     expect(t.order).toEqual([])
+    if (deliveryId) expect(t.events(deliveryId)).toEqual(['queued', how === 'is closed' ? 'rejected agent_gone' : 'rejected held'])
     t.controller.forget('s1')
   })
 
