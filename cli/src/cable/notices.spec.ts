@@ -2441,7 +2441,7 @@ describe('a card\'s whole text', () => {
       { ok: true, pin: { id: cid(1), agentId: 'a', engine: 'claude', session: 'claude:S1', line: LINE, full: FULL, at: NOW } })
   })
 
-  // N5: its answer is capped at 8 KB (NOTICE_LIST_ANSWER_MAX), which six whole texts would pass.
+  // N5: its answer is capped at 24 KiB (NOTICE_LIST_ANSWER_MAX), which forty whole texts would pass.
   it('--list prints the line', () => {
     const { notices } = rigged()
     notices.notify(long())
