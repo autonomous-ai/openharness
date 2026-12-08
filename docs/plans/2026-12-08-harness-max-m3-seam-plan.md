@@ -23,8 +23,8 @@ only, on branch `chore/4887-pro-card-seam`. Part (b) gets its own plan.
 ## Global Constraints
 
 - "Part (a) ... a move with no behaviour change, merged first."
-- The bar (decision 1): "Pro goldens unchanged, Pro host tests unchanged and passing, Pro image size unchanged (within
-  the linker's alignment)."
+- The bar (decision 1): "Pro goldens unchanged, Pro host tests unchanged and passing, and the Pro image grows by at
+  most 1 KB" (the PM builds IDF at the base and the head; more than 1 KB goes back to the PM).
 - "Touch geometry (720 px hits, edges, `POD_BAR_H`) stays in `pod_glue.c`."
 - `needs.h`: "the Pro's values and object code do not change".
 - Tests: "the existing Pro suites are the guard (no test changes but new unit tests of `pod_card` itself, which may move
