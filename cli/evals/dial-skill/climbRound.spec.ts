@@ -11,7 +11,7 @@ import { execCapOf, type Pass } from './lib/climbPlan.js'
 import type { Candidate, Proposal } from './lib/climbPropose.js'
 import { caseRubricShaOf, numberOf, rowsOf } from './lib/climbRows.js'
 import { block } from './lib/judge.js'
-import { climb, type ClimbDeps, REFUSED, SCREEN_REPS, VAL_REPS, WAITING_FOR_AUDIT } from './lib/climbRound.js'
+import { climb, type ClimbDeps, REFUSED, ROUND_CAP_USD, SCREEN_REPS, VAL_REPS, WAITING_FOR_AUDIT } from './lib/climbRound.js'
 import { BASE_GATE_REPS, GATE_REPS } from './lib/climbTempt.js'
 import { caseId, loadScenarios, partsOf } from './lib/scenarios.js'
 import { RUN_RESERVE_USD } from './lib/spend.js'
@@ -312,20 +312,26 @@ describe('the round driver', () => {
     }
   })
 
-  it('stops at the round spend cap before the proposer when what is left holds no case-rep', async () => {
-    // Round 0 leaves $1 of the round's cap: less than a Claude run's reserve, more than a Codex judge's.
-    for (const [engine, tokens] of [['claude', 7_487_500], ['codex', 1_237_500]] as const) {
+  it('stops at the round spend cap before the proposer when what is left holds no case-rep once the proposer is paid', async () => {
+    // What round 0 leaves of the round's cap, and whether the proposer is called: it is booked a Claude run's reserve
+    // ($1.5), and what is left after it must still hold a case-rep's (a Claude run's, or a Codex judge's $0.035).
+    const cases = [['claude', 1, false], ['claude', 2.5, false], ['claude', 4, true], ['codex', 1, false], ['codex', 2, true]] as const
+    for (const [engine, left, called] of cases) {
       const w = world(engine)
       const { clock } = clockAt(SATURDAY)
       const p = proposer()
-      const r = runner(w, clock, { tokens: (variant) => (variant === 'baseline' ? tokens : 1000) })
+      // Round 0's four train rows spend what the cap leaves `left` of; a candidate's pass is refused.
+      const tokens = (ROUND_CAP_USD[engine] - left) * 12_500
+      const r = runner(w, clock, {
+        tokens: (variant) => (variant === 'baseline' ? tokens : 1000), step: (pass) => (pass.variant === 'baseline' ? undefined : { exit: 2, cases: 0 }),
+      })
 
       const out = await climb(runOf(w), depsOf(w, clock, r, p))
 
-      expect(out.why, engine).toBe('round spend cap')
-      expect(p.inputs, engine).toHaveLength(engine === 'claude' ? 0 : 1)
+      expect(out.why, `${engine} ${left}`).toBe(called ? REFUSED : 'round spend cap')
+      expect(p.inputs, `${engine} ${left}`).toHaveLength(called ? 1 : 0)
       // Nothing is reserved for a proposer call that is not made.
-      expect(ledgerLines(w).filter((line) => line.kind === 'reserve'), engine).toHaveLength(engine === 'claude' ? 1 : 2)
+      expect(ledgerLines(w).filter((line) => line.kind === 'reserve'), `${engine} ${left}`).toHaveLength(called ? 3 : 1)
     }
   })
 
