@@ -867,6 +867,12 @@ export class DaemonCableHost implements CableHost {
     return on?.source.voiceRefusal?.(on.agent)
   }
 
+  /** Whether a route that voiceRefusal's sentence denies may still come to that agent (HostSource.routeMayCome). */
+  routeMayCome(agentId: string, opts: { apps?: boolean } = {}): boolean {
+    const on = this.onMachine(agentId, opts)
+    return on?.source.routeMayCome?.(on.agent) === true
+  }
+
   /** Whether a card's words would reach that agent, [on] the caller's merge of the list; none when no list holds it. Asked
    *  of its own entry, as `sendTurn` sends, on the dial's ring or not: with a window open on its tab an outside agent is on
    *  none, and its card still has Voice. An outside agent's alone: a Harness agent's card words go by the core's delivery,

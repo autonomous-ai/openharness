@@ -636,11 +636,17 @@ export class ObservedSource implements HostSource {
    * Codex has no route that comes later: its queue is known at once (queueHome).
    */
   routeSoon(agent: HostAgent): Promise<boolean> | undefined {
+    if (!this.routeMayCome(agent)) return undefined
+    return this.deps.actions!.modPolled(this.entries.get(agent.id)!.agent.sessionId!, MOD_WAIT_MS)
+  }
+
+  /** Whether routeSoon would wait, with no wait begun: a card's press on the dial is let record by it, and its send waits
+   *  (#4829, the e2e's restart: refused at the voice start 140 ms after the list). Reads the settings as voiceRefusal does. */
+  routeMayCome(agent: HostAgent): boolean {
     const e = this.entries.get(agent.id)
     const actions = this.deps.actions
-    if (!e || !actions || !this.live(e) || e.agent.engine !== 'claude' || this.routed(e, actions)) return undefined
-    if (actions.claudePluginState(join(this.claudeHomeOf(e, actions), 'settings.json')) === 'off') return undefined
-    return actions.modPolled(e.agent.sessionId!, MOD_WAIT_MS)
+    if (!e || !actions || !this.live(e) || e.agent.engine !== 'claude' || this.routed(e, actions)) return false
+    return actions.claudePluginState(join(this.claudeHomeOf(e, actions), 'settings.json')) !== 'off'
   }
 
   /**

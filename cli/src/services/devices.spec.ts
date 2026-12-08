@@ -12644,11 +12644,12 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(logs.filter((line) => [WORDS, LINE, id, 'sess-1', 'sess-2', ID].some((word) => line.includes(word)))).toEqual([])
       })
 
-      // Its own face refuses voice with the sentence that says what to do, and its card's Voice does the same (#4829).
-      it.each<[string, typeof TAB | null, number]>([
-        ['with no window, at its start', null, 0],
-        ['with a window on its tab, by its route', TAB, 1],
-      ])('on an outside Claude Code\'s card no route reaches says how to reach it, %s, and keeps the card', async (_, swarms, routed) => {
+      // Its own face refuses voice with the sentence that says what to do, and its card's Voice does the same (#4829), by its
+      // route, which waits for its mod first: never at its start, where no wait is (PM, 2026-12-08, option a).
+      it.each<[string, typeof TAB | null]>([
+        ['with no window', null],
+        ['with a window on its tab', TAB],
+      ])('on an outside Claude Code\'s card no route reaches says how to reach it, %s, by its route, and keeps the card', async (_, swarms) => {
         const { port, listener } = devices({ transcribe: async () => WORDS })
         port.swarms(swarms)
         // In a terminal whose app has a sentence of its own for none (Orca's is for its chats).
@@ -12662,7 +12663,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           await vi.advanceTimersByTimeAsync(5_000)
           await eventually(() => expect(framed(dial, 'voice.error'))
             .toEqual([expect.objectContaining({ message: 'For voice, run: harness device claude enable' })]))
-          expect(sends).toHaveBeenCalledTimes(routed)
+          expect(sends).toHaveBeenCalledOnce()
         })
         expect(left(listener)).toEqual([ASK])
         expect(ends()).toEqual([])
