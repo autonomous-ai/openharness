@@ -137,6 +137,24 @@ it('keeps Cursor\'s transcript shape for a gone transcript', () => {
 it('an announced file still needs its parent', () => {
   expect(bindings.transcriptEvidence('codex', join(home, 'sessions', 'no-day', 'x.jsonl'), undefined, true).valid).toBe(false)
 })
+it('names each engine\'s transcript by its layout, else by its id', () => {
+  const named = (engine: Parameters<typeof bindings.transcriptNamedFor>[0], path: string, platform?: NodeJS.Platform) =>
+    bindings.transcriptNamedFor(engine, A, path, platform)
+  const agy = `/h/brain/${A}/.system_generated/logs/transcript_full.jsonl`
+  expect(named('agy', agy)).toBe(true)
+  // The id as a folder's name is no longer enough for an engine with a layout: the rest of the folder is not its transcript.
+  expect(named('agy', `/h/brain/${A}/transcript_full.jsonl`)).toBe(false)
+  expect(named('agy', `/h/brain/${A}/task.md`)).toBe(false)
+  expect(named('copilot', `/h/session-state/${A}/events.jsonl`)).toBe(true)
+  expect(named('copilot', `/h/session-state/${A}/workspace.yaml`)).toBe(false)
+  expect(named('agy', agy.replaceAll('/', '\\'), 'win32')).toBe(true)
+  expect(named('agy', agy.replaceAll('/', '\\'), 'linux')).toBe(false)
+  expect(named('claude', `/h/projects/p/${A}.jsonl`)).toBe(true)
+  expect(named('codex', `/h/sessions/2026/12/08/rollout-2026-12-08T00-00-00-${A}.jsonl`)).toBe(true)
+  expect(named('pi', `/h/agent/sessions/p/2026-12-08T00-00-00-000Z_${A}.jsonl`)).toBe(true)
+  expect(named('codex', '/h/sessions/2026/12/08/other.jsonl')).toBe(false)
+  expect(named('claude', `/h/projects/p/${B}.jsonl`)).toBe(false)
+})
 it.each([
   ['commandcode', 'commandcode/projects/project/session.jsonl'],
   ['grok', 'grok/sessions/project/session/updates.jsonl'],

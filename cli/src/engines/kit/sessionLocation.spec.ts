@@ -7,8 +7,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { CURSOR_TRANSCRIPT } from '../cursor/contract.js'
 import { GROK_TRANSCRIPT } from '../grok/contract.js'
 import { COPILOT_PROCESS_SESSION, COPILOT_TRANSCRIPT } from '../copilot/contract.js'
-import { AGY_PROCESS_SESSION } from '../agy/contract.js'
-import { locateProcessSession, locateTranscript, transcriptGroups } from './sessionLocation.js'
+import { AGY_PROCESS_SESSION, AGY_TRANSCRIPT } from '../agy/contract.js'
+import { locateProcessSession, locateTranscript, transcriptGroups, transcriptNamed } from './sessionLocation.js'
 
 vi.mock('node:fs/promises', async original => {
   const actual = await original<typeof import('node:fs/promises')>()
@@ -273,4 +273,25 @@ it('holds changing Darwin descriptor evidence', async () => {
 it('does not allow a supplied subset to hide another project', async () => {
   cursor('first'); cursor('second')
   await expect(locateTranscript(CURSOR_TRANSCRIPT, root, A, { groups: ['first'] })).rejects.toThrow('more than one transcript')
+})
+// The purge erases a transcript only when it is named as its engine lays it out (#4901: Antigravity's sits three folders
+// below its conversation folder, and no Antigravity harness could be deleted).
+it('names a transcript by its declared layout', () => {
+  const agy = `/h/brain/${A}/.system_generated/logs/transcript_full.jsonl`
+  expect(transcriptNamed(AGY_TRANSCRIPT, A, agy)).toBe(true)
+  expect(transcriptNamed(AGY_TRANSCRIPT, A, `/h/brain/${A}/transcript_full.jsonl`)).toBe(false)
+  expect(transcriptNamed(AGY_TRANSCRIPT, A, `/h/brain/${A}/task.md`)).toBe(false)
+  expect(transcriptNamed(AGY_TRANSCRIPT, A, agy.replace(A, B))).toBe(false)
+  expect(transcriptNamed(AGY_TRANSCRIPT, A, `/h/brain/${A}/.system_generated/logs/transcript_full.jsonl/x`)).toBe(false)
+  expect(transcriptNamed(AGY_TRANSCRIPT, 'not-a-conversation', agy.replace(A, 'not-a-conversation'))).toBe(false)
+  expect(transcriptNamed(CURSOR_TRANSCRIPT, A, `/h/projects/p/agent-transcripts/${A}/${A}.jsonl`)).toBe(true)
+  expect(transcriptNamed(CURSOR_TRANSCRIPT, A, `/h/projects/p/other/${A}/${A}.jsonl`)).toBe(false)
+  expect(transcriptNamed(GROK_TRANSCRIPT, A, `/h/sessions/g/${A}/updates.jsonl`)).toBe(true)
+  expect(transcriptNamed(GROK_TRANSCRIPT, A, `/h/sessions/g/${A}/.cwd`)).toBe(false)
+  expect(transcriptNamed(COPILOT_TRANSCRIPT, A, `/h/session-state/${A}/events.jsonl`)).toBe(true)
+  // Windows takes both slashes; elsewhere a name may hold a backslash, so it is no folder.
+  const windows = `C:\\h\\brain\\${A}\\.system_generated\\logs\\transcript_full.jsonl`
+  expect(transcriptNamed(AGY_TRANSCRIPT, A, windows, true)).toBe(true)
+  expect(transcriptNamed(AGY_TRANSCRIPT, A, windows, false)).toBe(false)
+  expect(transcriptNamed(AGY_TRANSCRIPT, A, agy, true)).toBe(true)
 })

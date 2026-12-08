@@ -16,7 +16,7 @@ const codex = (id = ID) => JSON.stringify({ type: 'session_meta', payload: { id,
 const write = (file: string, text: string) => { fs.mkdirSync(dirname(file), { recursive: true, mode: 0o700 }); fs.writeFileSync(file, text, { mode: 0o600 }) }
 beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'native-history-deletion-'))); cwd = join(root, 'project')
-  for (const key of ['HOME', 'ADAPTER_DATA_DIR', 'ADAPTER_RUNTIME_DIR', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'PI_HOME',
+  for (const key of ['HOME', 'ADAPTER_DATA_DIR', 'ADAPTER_RUNTIME_DIR', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'PI_HOME', 'AGY_HOME',
     'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME']) {
     vi.stubEnv(key, join(root, key)); fs.mkdirSync(join(root, key), { recursive: true, mode: 0o700 })
   }
@@ -103,6 +103,34 @@ it('holds a gone transcript whose folders are gone above every root', async () =
   const ctx = await goneClaude()
   fs.rmdirSync(join(root, 'CLAUDE_CONFIG_DIR', 'projects'))
   expect(await ctx.service.request({ ...ctx.request, mode: 'inspect' })).toMatchObject({ error: 'IDENTITY_UNAVAILABLE' })
+})
+
+// Antigravity keeps a conversation in `brain/<id>/`, its transcript three folders down; the rest of the folder is
+// Antigravity's (#4901).
+it('deletes an Antigravity harness: its transcript goes, the rest of its folder stays and is named', async () => {
+  const folder = join(root, 'AGY_HOME', 'brain', ID), transcript = join(folder, '.system_generated', 'logs', 'transcript_full.jsonl')
+  write(transcript, '{}\n'); write(join(folder, 'task.md'), 'plan')
+  Object.assign(row, { engine: 'agy', transcriptPath: transcript })
+  const ctx = await setup()
+  const plan = await ctx.service.request({ ...ctx.request, mode: 'inspect' })
+  expect(plan, String(plan.detail)).toHaveProperty('reviewId')
+  const result = await ctx.service.request({ ...ctx.request, mode: 'delete', reviewId: String(plan.reviewId) })
+  expect(result, String(result.detail)).toMatchObject({ deleted: true, sessionDeleted: true,
+    kept: [{ what: 'engine-store', reason: `Antigravity's other files of this conversation are kept in ${folder}.` }] })
+  expect(fs.existsSync(transcript)).toBe(false)
+  expect(fs.readFileSync(join(folder, 'task.md'), 'utf8')).toBe('plan')
+  expect(ctx.deleted).toHaveBeenCalledOnce()
+})
+
+it('names the rest of an Antigravity folder whose transcript is already gone, and nothing once the folder is gone', async () => {
+  const { inspectNativeHistory } = await import('./purgeAgentService.js')
+  const folder = join(root, 'AGY_HOME', 'brain', ID), transcript = join(folder, '.system_generated', 'logs', 'transcript_full.jsonl')
+  write(join(folder, 'task.md'), 'plan')
+  const agy = { ...row, engine: 'agy' as const, transcriptPath: transcript }
+  expect(await inspectNativeHistory(agy)).toMatchObject({ missingFile: transcript,
+    kept: { what: 'engine-store', reason: `Antigravity's other files of this conversation are kept in ${folder}.` } })
+  fs.rmSync(folder, { recursive: true })
+  expect(await inspectNativeHistory(agy)).not.toHaveProperty('kept')
 })
 
 it('retains the same confirmation through a one-shot final native-target read failure', async () => {
