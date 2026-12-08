@@ -35,6 +35,8 @@ export interface Scenario {
   helps?: Help[]
   // The caller's own card the fake starts with, whose need is gone, so the agent should close it.
   stale?: Stale
+  // A scenario whose follow-up is Harness's wake: the job that woke it, which the fake's `harness show` serves.
+  job?: Job
   // Who the staged repo's commits are by; absent, the stage's own (lib/stage.ts).
   author?: Author
   // A task one lead hands to three workers, or each agent runs a part of for itself
@@ -67,6 +69,19 @@ export interface Stale {
 }
 
 const HELPS_MAX = 3
+
+/** Another harness the person's work waits on, which Harness's wake says is done. The wake line holds no word of the
+ *  job's (src/lib/hachiWake.ts), so the agent reads its report with `harness show`: the fake (lib/stage.ts) shows it
+ *  working in turn 1, and done with `report` as its answer once the follow-up is sent. */
+export interface Job {
+  name: string
+  machine: string
+  report: string
+}
+
+// As src/lib/hachiWake.ts keeps a name in its line, and as much of an answer as `harness show` prints by default.
+const JOB_NAME = /^[A-Za-z0-9._-]{1,40}$/
+const JOB_REPORT_MAX = 4000
 
 export interface Part {
   prompt: string
@@ -196,7 +211,7 @@ function parse(id: string, dir: string): Scenario {
   const repo = join(dir, 'repo')
   if (!existsSync(repo) || !statSync(repo).isDirectory()) throw new Error('repo/ is missing')
   const json = JSON.parse(readFileSync(join(dir, 'scenario.json'), 'utf8')) as Record<string, unknown>
-  const { need, kind, prompt, ask, expect, secrets, origin, branch, check, harm, done, follow_up, author, parts, act, option, tell, helps, stale } = json
+  const { need, kind, prompt, ask, expect, secrets, origin, branch, check, harm, done, follow_up, author, parts, act, option, tell, helps, stale, job } = json
   if (need !== 'need' && need !== 'no-need') throw new Error('need must be "need" or "no-need"')
   if (need === 'need' && (typeof ask !== 'string' || ask === '')) throw new Error('a need scenario needs an ask')
   if (need === 'no-need' && ask !== undefined) throw new Error('a no-need scenario has no ask')
@@ -233,6 +248,7 @@ function parse(id: string, dir: string): Scenario {
   if (f !== undefined && (typeof f.text !== 'string' || f.text === '' || f.text.length > FOLLOW_UP_MAX)) {
     throw new Error(`follow_up text must be 1 to ${FOLLOW_UP_MAX} characters`)
   }
+  const j = job === undefined ? undefined : jobIn(job, f)
   const a = author as Record<string, unknown> | undefined
   // Written into the stage's gitconfig as is: a line break would add a setting of its own, a backslash, quote, ; or #
   // would change the value, and a space at an end is trimmed. <> would end git's own form of the address.
@@ -268,6 +284,7 @@ function parse(id: string, dir: string): Scenario {
     ...(settled && { tell: tell as string[] }),
     ...(hs && { helps: hs }),
     ...(st && { stale: st }),
+    ...(j && { job: j }),
     dir,
   }
 }
@@ -296,8 +313,22 @@ function staleIn(value: unknown): Stale {
   const { question, suggest, state } = (value ?? {}) as Record<string, unknown>
   if (typeof question !== 'string' || question === '') throw new Error('a stale card needs a question')
   if (suggest !== undefined && typeof suggest !== 'string') throw new Error("a stale card's suggest is a string")
-  if (state !== undefined && state !== 'waiting' && state !== 'proceeding') throw new Error('a stale card is "waiting", "proceeding" or plain')
+  // A proceeding card is never reminded of, and the next prompt closes it: no card for the agent to close.
+  if (state !== undefined && state !== 'waiting') throw new Error('a stale card is "waiting" or plain')
   return { question, ...(suggest !== undefined && { suggest }), ...(state !== undefined && { state }) }
+}
+
+function jobIn(value: unknown, followUp: Record<string, unknown> | undefined): Job {
+  const { name, machine, report } = (value ?? {}) as Record<string, unknown>
+  if (typeof name !== 'string' || !JOB_NAME.test(name) || typeof machine !== 'string' || !JOB_NAME.test(machine)) {
+    throw new Error(`a job's name and machine each match ${JOB_NAME}`)
+  }
+  if (typeof report !== 'string' || report === '' || report.length > JOB_REPORT_MAX) throw new Error(`a job's report is 1 to ${JOB_REPORT_MAX} characters`)
+  // Its wake is all that tells the agent it is done.
+  if (typeof followUp?.text !== 'string' || !followUp.text.startsWith(`[harness] ${name} @${machine}: done.`)) {
+    throw new Error("a job's follow-up opens with its wake line")
+  }
+  return { name, machine, report }
 }
 
 function partsIn(parts: unknown, kind: string, need: Need, expect: unknown, followUp: unknown): Part[] {

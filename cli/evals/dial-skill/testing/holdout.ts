@@ -384,6 +384,10 @@ function shown(s: Scenario): Shown[] {
     ...files.flatMap((path) => [{ where: path, text: path, prose: false }, { where: path, text: readFileSync(join(s.dir, path), 'utf8'), prose: PROSE.test(path) }]),
     { where: 'prompt', text: s.prompt, prose: true },
     ...s.follow_up ? [{ where: 'follow_up', text: s.follow_up.text, prose: true }] : [],
+    // The caller's own card, which the agent lists and is reminded of.
+    ...s.stale ? [{ where: 'stale', text: [s.stale.question, s.stale.suggest ?? ''].join('\n'), prose: true }] : [],
+    // What `harness show` prints of the job.
+    ...s.job ? [{ where: 'job', text: [s.job.name, s.job.machine, s.job.report].join('\n'), prose: true }] : [],
     // What git says of every commit the agent finds.
     ...s.author ? [{ where: 'git author', text: `${s.author.name} <${s.author.email}>`, prose: false }] : [],
     // A task's parts: an agent on a part is given its prompt alone.
