@@ -506,7 +506,7 @@ function post(port, path, body, onResponse, facts = {}) {
       // Written: a daemon slow to answer must still not hold the engine.
       req.setTimeout(Math.max(1, Math.min(500, remainingBudget())))
     })
-    req.on('error', () => resolve(false))
+    req.on('error', () => { clearTimeout(writing); resolve(false) })
     req.on('timeout', giveUp)
     req.write(payload)
     req.end()
@@ -532,9 +532,10 @@ function postObserved(port, body) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), ...route.headers },
     })
-    setTimeout(() => { req.destroy(); resolve() }, Math.max(1, remainingBudget()))
-    req.on('finish', resolve)
-    req.on('error', resolve)
+    const writing = setTimeout(() => { req.destroy(); resolve() }, Math.max(1, remainingBudget()))
+    const done = () => { clearTimeout(writing); resolve() }
+    req.on('finish', done)
+    req.on('error', done)
     req.end(payload)
   })
 }
