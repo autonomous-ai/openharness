@@ -1139,6 +1139,10 @@ describe('dialTextOf', () => {
     expect(dialTextOf(text)).toEqual({ text, description })
   })
 
+  it.each(['claude', 'codex'] as const)("takes the text Harness ships for %s as it is, byte for byte", (engine) => {
+    expect(dialTextOf(DIAL_SKILLS[engine])).toEqual({ text: DIAL_SKILLS[engine], description: DIAL_SKILL_DESCRIPTION })
+  })
+
   // Each is a scalar YAML reads otherwise, or not at all: the engine would list another line, or skip the skill
   // (dialSkill.ts quotes its own for that), and the probe would fail it only after a billed call.
   it.each([

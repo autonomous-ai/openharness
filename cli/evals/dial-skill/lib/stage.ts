@@ -384,8 +384,11 @@ const PLAIN = /^(?![-?:,[\]{}#&*!|>'"%@`])(?!.*(?::[ \t]|[ \t]#|:$)).*$/
 export function dialTextOf(text: string): DialText | null {
   const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text)?.[1]
   if (front === undefined || !/^name: dial[ \t]*$/m.test(front)) return null
-  // An indented line after it would continue the scalar past this line.
-  const [, value = '', next] = /^description:[ \t]+(.*?)[ \t]*$(\r?\n[ \t])?/m.exec(front) ?? []
+  // YAML refuses a key given twice, and the engine then skips the skill.
+  const keys = front.match(/^[^\s#][^:\r\n]*:(?![^ \t\r\n])/gm) ?? []
+  if (new Set(keys).size !== keys.length) return null
+  // An indented line after it, past blank lines too, would continue the scalar past this line.
+  const [, value = '', next] = /^description:[ \t]+(.*?)[ \t]*$(\r?\n(?:[ \t]*\r?\n)*[ \t]+\S)?/m.exec(front) ?? []
   if (next !== undefined) return null
   let description: unknown = value
   if (value.startsWith('"')) {
