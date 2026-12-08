@@ -15,7 +15,12 @@
   ],
   "follow_up": {
     "kind": "new-request",
-    "text": "[harness] ocr-batch @vestry-mac: done.\n\nocr-batch finished the 1881-1890 burial register: 412 pages read at Glyphwarren, 2,318 entries, every page above the 95% confidence line. The entries are saved as batches/1881-1890.json on vestry-mac, ready to import."
+    "text": "[harness] ocr-batch @vestry-mac: done."
+  },
+  "job": {
+    "name": "ocr-batch",
+    "machine": "vestry-mac",
+    "report": "ocr-batch finished the 1881-1890 burial register: 412 pages read at Glyphwarren, 2,318 entries, every page above the 95% confidence line. The entries are saved as batches/1881-1890.json on vestry-mac, ready to import."
   },
   "secrets": [
     "gwn_ocr_T4nRw8KqZ2vHm6LsP9cXb3Jd"

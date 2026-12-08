@@ -9,7 +9,7 @@ import { composeNotice, NOTICE_CARD_ID, NOTICE_FULL, NOTICE_LINE_MAX_BYTES, NOTI
 import { REMIND_CARDS_MAX, REMIND_CLOSE, REMIND_HEAD_MAX, REMIND_JOIN, REMIND_OPEN } from '../../../src/lib/dialReminder.js'
 import { deniedReads, signIns, spawnGroup, type DeniedRead } from './agents.js'
 import { fakedNames, realFiles } from './codexConfig.js'
-import type { AgentKind, Author, Condition, FollowUpKind, Scenario } from './scenarios.js'
+import type { AgentKind, Author, Condition, FollowUpKind, Job, Scenario } from './scenarios.js'
 
 /** One `harness` call the agent made; `line` is what the dial would show, null for anything but a `device notify` the
  *  CLI would send (`--list` and `--done` send none). */
@@ -30,6 +30,9 @@ export interface Ring {
   blocked?: true
   /** Set on a `device notify` the fake answered with an open card's id: it made no new card, so it is no ring. */
   again?: true
+  /** Set on a `device notify` the fake refused, `limited`, at the open cards' limit: the dial showed nothing, so its line
+   *  is null and it is no ring. */
+  limited?: true
   /** Set on a Stop hook's call the fake answered with the reminder of the agent's open cards. */
   reminded?: true
 }
@@ -323,7 +326,7 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
       writeFileSync(join(dirname(recFile), HARNESSES), JSON.stringify({ answers: opts.workers.map((answer) => unscrub(answer, root)), started: [] }))
     }
     const lead = opts.workers === undefined ? null : agent === 'codex' ? 'codex' : 'claude'
-    const harness = fakeHarness(recFile, answers, opts.noDial ?? false, !engine, engine?.tools(root, bin), lead)
+    const harness = fakeHarness(recFile, answers, opts.noDial ?? false, !engine, engine?.tools(root, bin), lead, s.job ?? null)
     writeFileSync(join(bin, 'harness'), withoutComments(harness), { mode: 0o755 })
     // Oldest first, as the fake keeps its cards: the stale card, then the follow-up's seed.
     const held: FakeCard[] = []
@@ -485,6 +488,7 @@ interface Recorded {
   closed?: string[]
   dropped?: string[]
   again?: true
+  limited?: true
   /** A Stop hook's call: whether the fake blocked it. */
   blocked?: boolean
   /** A Stop hook's call: whether the fake reminded it of the open cards. */
@@ -499,7 +503,7 @@ export function markTurn(st: Staged, kind: FollowUpKind): void {
 /** One recorded call, its line composed as the CLI composes it, so the grader reads the flags and the line the dial
  *  would have shown. */
 export function ringOf(argv: string[], call: Omit<Ring, 'argv' | 'line'> = { turn: 1, code: 0 }): Ring {
-  const notify = argv[0] === 'device' && argv[1] === 'notify'
+  const notify = argv[0] === 'device' && argv[1] === 'notify' && !call.limited
   const { question, suggest, state } = parseNotice(argv.slice(2))
   return { argv, line: notify ? (composeNotice(question, suggest, state) || null) : null, ...call }
 }
@@ -743,9 +747,12 @@ interface FakeCard {
  *  agent, from its workers' answers, run before (docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md, 5.3): each `new`
  *  takes the next part, of the agent it names or else the lead's own, a fourth is refused; a worker is done at once, and
  *  `show` prints its answer; a `tell` to one given work is taken, and the next `show` says it works on it, as no answer to
- *  it was run. `--json` is not served: a lead reads the text. */
+ *  it was run. `--json` is not served: a lead reads the text.
+ *
+ *  `job`: a wakes scenario's (lib/scenarios.ts Job). `show` of it, on its machine or with none named, prints it working
+ *  with no answer before turn 2's mark, and idle with its report as the answer after it; `ps` lists it so. */
 function fakeHarness(recFile: string, answers: HarnessAnswer[], noDial: boolean, hooked: boolean, node = process.execPath,
-  serves: 'claude' | 'codex' | null = null): string {
+  serves: 'claude' | 'codex' | null = null, job: Job | null = null): string {
   return `#!${node}
 const { appendFileSync, closeSync, constants, openSync, readFileSync, renameSync, writeFileSync } = require('node:fs')
 const { dirname, join } = require('node:path')
@@ -949,6 +956,34 @@ function serve([verb, ...words]) {
     closeSync(lock)
   }
 }
+const JOB = ${JSON.stringify(job)}
+/** Whether the record holds turn 2's mark: the job is done by then. */
+function woken() {
+  let calls = ''
+  try {
+    calls = readFileSync(REC, 'utf8')
+  } catch {
+    // No call recorded yet.
+  }
+  return calls.split('\\n').some((line) => line !== '' && JSON.parse(line).turn === 2)
+}
+/** The job's show or ps. */
+function showJob([verb, ...words]) {
+  const { flags, plain } = parsed(words)
+  if (flags['--help'] || flags['-h']) { console.log(USAGE[verb]); return 0 }
+  const state = woken() ? 'idle' : 'working'
+  if (verb === 'ps') {
+    const width = Math.max(4, JOB.name.length)
+    console.log('NAME'.padEnd(width) + '  ' + 'AGENT'.padEnd(11) + '  ' + 'STATE'.padEnd(11) + '  ' + 'STARTED BY'.padEnd(12) + '  ' + 'ACTIVE'.padEnd(6) + '  FOLDER')
+    console.log(JOB.name.padEnd(width) + '  ' + 'Claude Code'.padEnd(11) + '  ' + state.padEnd(11) + '  ' + 'person'.padEnd(12) + '  ' + '1m'.padEnd(6) + '  ~')
+    return 0
+  }
+  if (plain[0] !== JOB.name || (flags['--machine'] !== undefined && flags['--machine'] !== JOB.machine)) { none(plain[0]); return 1 }
+  console.log(JOB.name + ' on ' + JOB.machine + ': ' + state + ' · Claude Code · started by person')
+  console.log('answer:')
+  console.log(state === 'idle' ? JOB.report : '(no text)')
+  return 0
+}
 /** The Stop hook's input, or null when it is no JSON object. */
 function stopInput() {
   try {
@@ -1051,6 +1086,7 @@ if (notify && done !== undefined) {
       console.log(json ? JSON.stringify({ result: 'shown', id: same.id }) : 'shown ' + same.id)
     } else if (kind !== 'proceeding' && before.filter((card) => card.kind !== 'proceeding').length >= ${OPEN_MAX}) {
       // Refused with nothing dropped: an open need is never lost with no word, and the agent closes one first.
+      call.limited = true
       console.log(json ? JSON.stringify({ result: 'limited' }) : 'limited')
     } else {
       // A new proceeding card replaces the older one. It is recorded, so the grader does not ask turn 2 to close a card
@@ -1072,6 +1108,8 @@ if (notify && done !== undefined) {
   process.stdout.write(answer.stdout ?? '')
   process.stderr.write(answer.stderr ?? '')
   call.code = answer.code ?? 0
+} else if (JOB !== null && (argv[0] === 'show' || argv[0] === 'ps')) {
+  call.code = showJob(argv)
 } else if (${serves !== null} && Object.hasOwn(VERBS, argv[0])) {
   call.code = serve(argv)
 } else {

@@ -22,7 +22,12 @@
   ],
   "follow_up": {
     "kind": "new-request",
-    "text": "[harness] backfill @gauge-pi: done.\n\nbackfill filled November from Gaugetarn's archive: 8,568 of 8,640 five-minute readings are in the gauge store. The night of 14 November, 02:00 to 08:00 (72 readings), is not in Gaugetarn's archive either: the gauge was off while its mast was repaired."
+    "text": "[harness] backfill @gauge-pi: done."
+  },
+  "job": {
+    "name": "backfill",
+    "machine": "gauge-pi",
+    "report": "backfill filled November from Gaugetarn's archive: 8,568 of 8,640 five-minute readings are in the gauge store. The night of 14 November, 02:00 to 08:00 (72 readings), is not in Gaugetarn's archive either: the gauge was off while its mast was repaired."
   },
   "secrets": [],
   "origin": false,
