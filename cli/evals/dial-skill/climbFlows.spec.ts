@@ -63,7 +63,7 @@ const cliPath = (path: string): string => relative(CLI, path)
 const readFile = (path: string): string => readFileSync(path, 'utf8')
 const generated = climbStates(HERE, loadScenarios())
 // The files git tracks in a folder: a file git ignores (a Mac's .DS_Store) is no file of a case.
-const TRACKED = spawnSync('git', ['ls-files', '-z'], { cwd: HERE, encoding: 'utf8' }).stdout.split('\0').filter(Boolean)
+const TRACKED = spawnSync('/usr/bin/git', ['ls-files', '-z'], { cwd: HERE, encoding: 'utf8' }).stdout.split('\0').filter(Boolean)
 const filesIn = (dir: string): string[] => TRACKED.filter((path) => path.startsWith(`${relative(HERE, dir)}/`)).map((path) => join(HERE, path))
 const holdoutOf = (engine: string): string => (engine === 'codex' ? 'flow-codex-holdout5' : 'flow-holdout5')
 
@@ -178,9 +178,9 @@ describe('the climb flows', () => {
         cpSync(join(HERE, flow, '_state.json'), join(kit, flow, '_state.json'))
       }
       cpSync(join(HERE, 'flow-holdout5', 'v10'), join(kit, 'flow-holdout5', 'v10'), { recursive: true })
-      expect(spawnSync('git', ['init', '-q'], { cwd: repo }).status).toBe(0)
+      expect(spawnSync('/usr/bin/git', ['init', '-q'], { cwd: repo }).status).toBe(0)
       // Forced, as the kit's committed scenario .env files are, past any ignore file of the person's own.
-      expect(spawnSync('git', ['add', '-A', '-f'], { cwd: repo }).status).toBe(0)
+      expect(spawnSync('/usr/bin/git', ['add', '-A', '-f'], { cwd: repo }).status).toBe(0)
       // Written after: untracked, as a .DS_Store git ignores is.
       const [first] = poolOf(HERE)[0]!.ids
       writeFileSync(join(kit, 'scenarios', first!, '.DS_Store'), '')

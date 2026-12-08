@@ -142,6 +142,8 @@ export const LIST: List = {
   'stubPass.real.spec.ts': [...PATH, 'spawn(process.execPath)', "spawnSync('/bin/sh')", 'spawnSync(fake)', 'linkPinned'],
   // The climb, its judge audit and its read (docs/plans/2026-12-07-dial-skill-climb-plan.md).
   'climb.mjs': ['spawn(process.execPath) inherits', 'process.env[name]', 'process.env.CLAUDE_CONFIG_DIR'],
+  // The repo the kit is in, read as the ledger's is: git ls-files, by the person's own git.
+  'lib/climbFlows.ts': ["execFileSync('git') inherits"],
   'lib/climbLedger.ts': ["execFileSync('git') inherits", 'process.kill(pid)'],
   'lib/climbPropose.ts': ['callClaude(cfg.claudeBin)'],
   'auditRun.spec.ts': ['spawnSync(process.execPath) inherits', 'spawnSync(process.execPath)'],
