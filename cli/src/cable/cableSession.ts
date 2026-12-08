@@ -495,13 +495,11 @@ export interface CableHost {
   listAgents(): Promise<CableAgent[]>
   /** Pane rows and workspace identity from the same desktop announcement; with no window, `view: 'machine'` when the
    *  rows are this computer's agents instead. Asked with `apps` (a dial that says `appFilter`), the machine view is the
-   *  shown app's ring and `apps` the list the dial picks from. `whole`: a Harness Pro that picked an app, which is listed
-   *  every agent of the app picked. */
-  listAgentSnapshot?(opts?: { apps?: boolean; whole?: boolean }): Promise<{ agents: CableAgent[]; tab: string; total: number; view?: 'machine'; apps?: AppList }>
+   *  shown app's ring and `apps` the list the dial picks from, the same for a Harness Pro as for a round dial (#4862). */
+  listAgentSnapshot?(opts?: { apps?: boolean }): Promise<{ agents: CableAgent[]; tab: string; total: number; view?: 'machine'; apps?: AppList }>
   /** The dial picked an app, or a tapped notice turns it to its agent's app (`notice`). `ignored` on a window's tab;
-   *  `tabs` when Harness was picked on an app's ring, and the dials hold the window's tab again. `whole`: a Harness Pro
-   *  picked it, for its whole ring. */
-  pickApp?(app: string, cause?: 'pick' | 'notice', whole?: boolean): AppPick
+   *  `tabs` when Harness was picked on an app's ring, and the dials hold the window's tab again. */
+  pickApp?(app: string, cause?: 'pick' | 'notice'): AppPick
   /** A pick switched the dial to that app's ring, which landed on that agent (undefined for an empty ring): on tmux's or
    *  herdr's page the host brings the app holding its client. */
   pickLanded?(app: string, agentId: string | undefined): void
@@ -888,9 +886,6 @@ export class CableSession {
   /** `swarms: 'members-v1'`: `agentIds` and `members` on the swarms items, and the window's swarms while the view is an
    *  app's ring (syncSwarmsNow). The Harness Pro and Max alone say it: its `agent.open` is its move, and its ring goes whole. */
   private swarmMembers = false
-  /** A Harness Pro or Max that picked an app, until it unplugs or another dial greets on its port: its lists ask for the picked
-   *  app's whole ring. */
-  private wholePick = false
   /** `recap: 'long-v1'`: `full` on a summary. */
   private longRecap = false
   /** `activity: 'steps-v1'`: `action`, `elapsedSeconds` and `step` on turn.activity. */
@@ -954,7 +949,7 @@ export class CableSession {
 
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
-    this.questionTier = this.appCards = this.wholePick = this.needs = false
+    this.questionTier = this.appCards = this.needs = false
     this.seqOn = false
     this.seq = 0
     this.summarySeqs.clear()
@@ -1644,8 +1639,6 @@ export class CableSession {
         this.seq = 0
         this.summarySeqs.clear()
         const mac = str('mac') ?? ''
-        // Another dial on this port, or this one no longer a Pro or Max: the pick was not its own.
-        if (mac !== this.greetedMac || !this.swarmMembers) this.wholePick = false
         // Rule 1: every greeting is answered, but only an unfamiliar dial gets the full state.
         await this.send({
           t: 'welcome',
@@ -1889,8 +1882,8 @@ export class CableSession {
       case 'app.pick': {
         const app = str('app')
         if (!this.appFilter || !app || app.length > 16 || !this.host.pickApp) return
-        const picked = this.swarmMembers ? this.host.pickApp(app, 'pick', true) : this.host.pickApp(app)
-        if (this.swarmMembers && picked !== 'ignored') this.wholePick = true
+        // The Pro's pick is the round dial's: its ring is the scope the round reads (O19, #4862).
+        const picked = this.host.pickApp(app)
         if (picked === 'switched') {
           await this.syncAgents(true)
           // Where the dial lands on the new ring: the agent it showed, which the push steers it back to, when the ring
@@ -3293,7 +3286,7 @@ export class CableSession {
   /** The list this dial is sent: the shown app's ring for a dial that says `appFilter`, the single ring for one that does
    *  not, the tab's while a window holds it. */
   private async agentSnapshot() {
-    return this.host.listAgentSnapshot ? await this.host.listAgentSnapshot(this.wholePick ? { ...this.asItself, whole: true } : this.asItself) : {
+    return this.host.listAgentSnapshot ? await this.host.listAgentSnapshot(this.asItself) : {
       agents: await this.host.listAgents(), tab: this.host.activeSwarm(this.asItself), total: this.host.agentTotal(),
     }
   }
@@ -3763,7 +3756,9 @@ export class CableSession {
   /**
    * Build the swarms frame, member ids only for a device that asked for them and only as many as fit.
    * `encodeCableFrame` throws over 8192 bytes, `send` treats that as a dead link and closes it, and the
-   * reconnect would send the same frame again: one oversized frame is a loop.
+   * reconnect would send the same frame again: one oversized frame is a loop. For such a device the frame shrinks in
+   * this order, each tried at every tab count before a tab is left out: every tab's ids and member names, every tab's
+   * ids, every tab's ids without the tiles, the selected tab's ids, no ids.
    */
   private swarmsMessage(selected: string, swarms: CableSwarm[], tiles: CableTile[], key: string,
                         meta: Map<string, SwarmMemberMeta>): Message {
@@ -3783,22 +3778,33 @@ export class CableSession {
       tiles: withTiles ? flatTiles : [],
     })
     if (!this.swarmMembers) return build(swarms, () => false)
+    // No window: the empty list is the whole answer, not a trim. Falling through to the guard below logged "too large"
+    // at every window close and every Pro reconnect with the window closed (Diego's nine lines, 2026-12-08).
+    if (!swarms.length) return build([], () => false)
     // Both of the device's limits (fitsFrame): a frame over the JSON guard is refused WHOLE, leaving the Tabs screen empty.
     const selectedRow = swarms.find((s) => s.id === selected)
     const capped = swarms.length <= SWARMS_MAX ? swarms
       : swarms.slice(0, SWARMS_MAX).some((s) => s === selectedRow) || !selectedRow ? swarms.slice(0, SWARMS_MAX)
       : [...swarms.slice(0, SWARMS_MAX - 1), selectedRow]
     // Fewer tabs only once nothing smaller per tab fits. Names go first: ids are what the device lists,
-    // names only cover the ones it cannot find elsewhere.
+    // names only cover the ones it cannot find elsewhere. The tiles go before the other tabs' ids (decision 11,
+    // #4860): without its tab's ids the Pro cannot place a back tab's agent (it opens in the front tab, on older
+    // firmware Recent), while a selected tab with ids and no tiles only draws its grid from the count, as for a window
+    // that predates tiles.
+    const labels = ['', 'member names', 'tiles', 'ids of the other tabs', 'member ids']
     for (let n = capped.length; n >= 1; n--) {
       const others = capped.filter((s) => s !== selectedRow).slice(0, selectedRow ? n - 1 : n)
       const list = capped.filter((s) => s === selectedRow || others.includes(s))
-      const attempts = [build(list, () => true, true), build(list, () => true), build(list, (s) => s.id === selected), build(list, () => false)]
+      const attempts = [build(list, () => true, true), build(list, () => true), build(list, () => true, false, false),
+        build(list, (s) => s.id === selected), build(list, () => false)]
       const at = attempts.findIndex(fitsFrame)
       if (at < 0) continue
-      if (at > 0 || n < capped.length) this.noteTrimmed(key, `${at === 1 ? 'member names' : at === 2 ? 'ids of the other tabs' : at === 3 ? 'member ids' : ''} dropped${n < capped.length ? `, ${capped.length - n} tab(s) left out` : ''}`)
+      const parts = [...(at > 0 ? [`${labels[at]} dropped`] : []), ...(n < capped.length ? [`${capped.length - n} tab(s) left out`] : [])]
+      if (parts.length) this.noteTrimmed(key, parts.join(', '))
       return attempts[at]
     }
+    // A guard: a listed tab never reaches it under the window's ceilings. At n = 1 the selected tab with no ids and
+    // its tiles is at most 9 + 9 + 24 × 11 tokens and about 2.6 KB (the window sends 24 tiles at most).
     this.noteTrimmed(key, 'tiles dropped, selected tab only')
     return build(selectedRow ? [selectedRow] : capped.slice(0, 1), () => false, false, false)
   }
@@ -4010,10 +4016,6 @@ export class CableSession {
   get wantsStats(): boolean { return this.statsTurn && this.isConnected }
   /** A connected dial that says `appFilter`: only its reads should drive the app filter's choices. */
   get wantsApps(): boolean { return this.appFilter && this.isConnected }
-  /** A connected Harness Pro that picked an app and says `appFilter`: its lists ask for that app's whole ring, which the
-   *  reminders and opencode's held cards read for it alone. A Pro back on its port on firmware that does not say it keeps
-   *  its pick but holds the single ring. */
-  get wantsWhole(): boolean { return this.wholePick && this.wantsApps }
   /** A connected dial that says `needs`: the rows are read for one alone. */
   get wantsNeeds(): boolean { return this.needs && this.isConnected }
   /** What this dial asks the host as, wherever the answer differs by dial: one that says `appFilter` can hold an app's

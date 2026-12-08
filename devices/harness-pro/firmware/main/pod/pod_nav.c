@@ -78,19 +78,31 @@ static void land_on_tab(pod_nav_t *n, const pod_model_t *m, const pod_frame_t *f
 }
 
 static int index_in(const pod_model_t *m, int tab, const char *id);
+static bool unplaced(const pod_model_t *m, const pod_agent_t *a);
 
 static bool is_agent_view(pod_view_t v) { return v == POD_V_AGENT || v == POD_V_RECAP || v == POD_V_TALK; }
 
 // The list a frame's agent steps through. For an agent frame in the Recent tab it is the Recent agents of the open
 // agent's app (its host), so a swipe never leaves the app being viewed; the open agent stays in the list (at the end,
 // if it has dropped out of the newest 8) even after it falls off, so the user is not thrown out of it.
+// A tab's room holds, at the end, its open agent that the tab names by the swarms frame's member id but has not placed
+// by roster index (no tile, or a feed before the tabs' rebuild), so the room opens on one of its own list; once the
+// person swipes off it, it is no longer held. A frame that moves it to another tab closes the room (pod_nav_sync).
+// A tab's room holds its open agent the same way while that agent is unplaced (list_of opens it in the front tab):
+// the window moving to another tab while the person is busy must not close the room under them.
 // An app's ring keeps nobody: a room whose agent leaves it moves to the agent at its place (pod_nav_sync).
 static int frame_list(const pod_model_t *m, const pod_frame_t *f, const pod_agent_t *out[], int max) {
     if (f->tab == POD_TAB_APP) return pod_app_agents(m, f->tab_id, out, max);
     int n = tab_list(m, f->tab, out, max);
-    if (f->tab != POD_TAB_RECENT || !is_agent_view(f->view)) return n;
+    if (!is_agent_view(f->view)) return n;
     const pod_agent_t *a = pod_model_find(m, f->agent);
     if (!a) return n;
+    if (f->tab >= 0) {
+        for (int i = 0; i < n; i++) if (out[i] == a) return n;
+        if (n < max && (pod_model_tab_names(m, f->tab, a->id) || unplaced(m, a))) out[n++] = a;
+        return n;
+    }
+    if (f->tab != POD_TAB_RECENT) return n;
     int k = 0;
     bool in = false;
     for (int i = 0; i < n; i++) {
@@ -131,15 +143,42 @@ static bool push(pod_nav_t *n, const pod_frame_t *f) {
     return true;
 }
 
+// The tab names the agent: by roster index, or by the swarms frame's member id (a member the roster holds but the tab
+// has not placed yet, or the selected tab's member with no tile).
+static bool names(const pod_model_t *m, int tab, const char *id)
+{
+    return index_in(m, tab, id) >= 0 || pod_model_tab_names(m, tab, id);
+}
+
+// A Harness agent (host "harness", or not said) that no tab names while the swarms frame left some tab's ids out: the
+// daemon trims a frame too large for the device by dropping ids (cableSession.ts swarmsMessage), so the agent may be a
+// member of a tab the Pro cannot see into. Only with a window open; list_of opens it in the front tab only while the Pro
+// lists that tab, but a room already holding it keeps it when the window moves to a hidden one (follow_tab stays put).
+static bool unplaced(const pod_model_t *m, const pod_agent_t *a)
+{
+    if (!m->has_window) return false;
+    if (a->host[0] && strcmp(a->host, POD_APP_HARNESS)) return false;
+    bool trimmed = false;
+    for (int t = 0; t < m->tab_count; t++) {
+        if (names(m, t, a->id)) return false;
+        trimmed = trimmed || !m->tabs[t].members_known;
+    }
+    return trimmed;
+}
+
 // The list an agent opens in when no list was tapped (follow, a notice, a Working-card pet): the window's selected tab when it
-// holds the agent, else the first tab that does, else the app's ring when it is one of the app shown's agents, else Recent.
+// names the agent, else the first tab that does, else the app's ring when it is one of the app shown's agents, else the
+// window's selected tab when the agent is unplaced (a Harness agent the trimmed frame may have left out of its tab: the
+// front tab is the likeliest), else Recent.
 static int list_of(const pod_model_t *m, const char *id)
 {
-    if (m->selected < m->tab_count && index_in(m, m->selected, id) >= 0) return m->selected;
-    for (int t = 0; t < m->tab_count; t++) if (index_in(m, t, id) >= 0) return t;
+    if (m->selected < m->tab_count && names(m, m->selected, id)) return m->selected;
+    for (int t = 0; t < m->tab_count; t++) if (names(m, t, id)) return t;
     const pod_agent_t *l[POD_AGENTS_MAX];
     const int cnt = pod_app_agents(m, m->app_shown, l, POD_AGENTS_MAX);
     for (int i = 0; i < cnt; i++) if (!strcmp(l[i]->id, id)) return POD_TAB_APP;
+    const pod_agent_t *a = pod_model_find(m, id);
+    if (a && m->selected < m->tab_count && unplaced(m, a)) return m->selected;
     return POD_TAB_RECENT;
 }
 static void set_tab(pod_frame_t *f, const pod_model_t *m, int tab)
@@ -539,8 +578,9 @@ bool pod_nav_follow(pod_nav_t *n, pod_model_t *m, const char *agent_id, uint32_t
 }
 
 // The app window's selected tab changed (the model's `selected`). Device-local, so no effect is emitted. On Home the card follows. In a room
-// of another tab the device moves with the app: the same agent when it is a member of the new tab (only the frames' tab is updated, so sideways
-// stays inside it), else the new tab's first agent (TABS -> TAB -> room). A room on Recent (an agent no tab holds) keeps its list, a tab with no agents
+// of another tab the device moves with the app: the same agent when the new tab names it (by roster index or member id), or when no tab does
+// while the frame left some tab's ids out (unplaced: the front tab is its room) — only the frames' tab is updated, so sideways stays inside
+// it — else the new tab's first agent (TABS -> TAB -> room). A room on Recent (an agent no tab holds) keeps its list, a tab with no agents
 // and a selection that is not a model tab (hidden) leave the screen alone. Returns whether the stack changed.
 bool pod_nav_follow_tab(pod_nav_t *n, pod_model_t *m) {
     if (n->depth < 1 || m->selected < 0 || m->selected >= m->tab_count) return false;
@@ -555,7 +595,8 @@ bool pod_nav_follow_tab(pod_nav_t *n, pod_model_t *m) {
     if (cur->view != POD_V_AGENT && cur->view != POD_V_RECAP) return false;
     if (cur->tab < 0 || n->depth < 2) return false;   // Recent (an agent no tab holds): its own list
     if (!strcmp(cur->tab_id, m->tabs[sel].id)) return false;
-    if (index_in(m, sel, cur->agent) >= 0) {
+    const pod_agent_t *open = pod_model_find(m, cur->agent);
+    if (names(m, sel, cur->agent) || (open && unplaced(m, open))) {
         for (int i = 1; i < n->depth; i++) {
             if (n->stack[i].view != POD_V_TAB && n->stack[i].view != POD_V_AGENT && n->stack[i].view != POD_V_RECAP) continue;
             n->stack[i].tab = (int8_t)sel;

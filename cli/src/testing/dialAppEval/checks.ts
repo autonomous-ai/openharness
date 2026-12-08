@@ -218,8 +218,9 @@ function proRingParts(check: CheckOf<'ring'>, world: World, w: Window | undefine
     const { scored, wrong } = rowScores(check, world, w!.to, room.agents)
     evidence.push(...wrong)
     for (const [part, score] of scored) if (part !== 'cap') parts.push({ part, score, timed: false, evidence })
-    // The card's count is the app's whole count, as the daemon's last apps frame gives it and the round dial prints it
-    // (ui_habitat.c "40 agents"): never the ring's rows, which the daemon caps at 16 or narrows to Orca's worktree.
+    // The card's count is the daemon's last apps frame's, as the round dial prints it (ui_habitat.c "40 agents"): never
+    // the ring's rows, which the daemon caps at 16. While Orca's worktree on screen narrows its ring, the frame counts
+    // that worktree too (#4862).
     const sent = pageCount(page, world, w!.to)
     const countEvidence = sent === null ? [...evidence, 'no apps frame'] : [...evidence, `apps frame count ${sent}`]
     parts.push({ part: 'count', score: sent !== null && room.count === sent ? 1 : 0, timed: false, evidence: countEvidence })

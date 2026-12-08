@@ -1531,27 +1531,6 @@ describe('which apps the dials want', () => {
       await vi.waitFor(() => expect(f.fleet.wantsApps()).toBe(false))
     } finally { await f.fleet.stop() }
   })
-
-  it('wants the whole ring while a connected Harness Pro has picked an app, and a round dial\'s pick is not one', async () => {
-    const f = fixture()
-    const pickApp = vi.fn(() => 'same' as const)
-    f.host.pickApp = pickApp
-    try {
-      f.fleet.start()
-      await vi.waitFor(() => expect(f.ports).toHaveLength(2))
-      const [pro, round] = f.ports
-      pro.say({ t: 'hello', product: 'harness', mac: pro.path, fw: 'fixture', proto: 3, board: 'pro', swarms: 'members-v1', appFilter: 'v1' })
-      round.say({ t: 'hello', product: 'harness', mac: round.path, fw: 'fixture', proto: 3, appFilter: 'v1' })
-      await vi.waitFor(() => { for (const p of f.ports) expect(p.sent.some(m => m.t === 'agents.end')).toBe(true) })
-      round.say({ t: 'app.pick', app: 'orca' })
-      await vi.waitFor(() => expect(pickApp).toHaveBeenCalledTimes(1))
-      expect(f.fleet.wantsWhole()).toBe(false)
-      pro.say({ t: 'app.pick', app: 'orca' })
-      await vi.waitFor(() => expect(f.fleet.wantsWhole()).toBe(true))
-      await pro.close()
-      await vi.waitFor(() => expect(f.fleet.wantsWhole()).toBe(false))
-    } finally { await f.fleet.stop() }
-  })
 })
 
 describe('dials that say needs, beside those that do not', () => {

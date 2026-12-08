@@ -166,9 +166,6 @@ vi.mock('../cable/cableFleet.js', async (real) => {
     wantsStats() { return this.wants }
     apps = true
     wantsApps() { return this.apps }
-    /** Whether a Harness Pro that picked an app is attached: it holds that app's whole ring. */
-    whole = false
-    wantsWhole() { return this.whole }
     /** Whether a dial that says `needs` is attached, and how often the devices said its rows changed: apart from `calls`,
      *  which a spec reads as what every dial was told, in order. */
     needs = false
@@ -20981,7 +20978,8 @@ describe('Orca\'s ring is the worktree on screen (docs/plans/2026-11-18-dial-orc
     const list = await host().listAgentSnapshot({ apps: true })
     expect(list.agents.map((a) => a.id)).toEqual([agent(3), agent(1)])
     expect(list.total).toBe(2)
-    expect(list.apps?.apps.find((app) => app.id === 'orca')?.count).toBe(3)
+    // Orca's card counts the worktree on screen, as its ring (#4862, decision 5).
+    expect(list.apps?.apps.find((app) => app.id === 'orca')?.count).toBe(2)
     expect((await host().listAgentSnapshot()).agents).toHaveLength(3)
   })
 
@@ -21196,101 +21194,31 @@ describe('Orca\'s ring is the worktree on screen (docs/plans/2026-11-18-dial-orc
     expect(frontLines()).toEqual([])
   })
 
-  // Each dial is reminded of the agents mid-turn on the list it holds: a Harness Pro that picked Orca holds Orca's whole
-  // ring while the round dial holds the worktree on screen, and past sixteen agents each holds some the other does not.
-  describe('the reminders, with a Harness Pro that picked Orca', () => {
+  // Every dial that says appFilter reads the scope, a Harness Pro as the round dial (O19, #4862): the reminders tell the
+  // agents mid-turn on the one ring and in the worktree on screen, never one mid-turn in another worktree.
+  it('the reminders tell the worktree on screen, never an agent mid-turn in another worktree', async () => {
     /** Claude Code mid-turn in Ghostty tab `n`, on no Orca terminal. */
     const inGhostty = (n: number) => hook(n, { sessionId: `g-${n}`, event: 'turn-start', callerPid: 6000 + n, hostHints: { TERM_PROGRAM: 'ghostty' } })
     const GHOSTTY = Array.from({ length: 16 }, (_, i) => observedAgentId('claude', `g-${i + 1}`))
-    const fake = () => seen.cable as unknown as { apps: boolean; whole: boolean }
     const ids = (list: { agents: Array<{ id: string }> }) => list.agents.map((a) => a.id)
-    /** The ids told mid-turn since call `from` of turnStarted, sorted. */
-    const reminded = (from: number) => calls('turnStarted').slice(from).map(([id]) => id as string).sort()
-    /** A dial attached over sixteen Ghostty agents mid-turn: they hold the one ring's sixteen places, so an Orca agent
-     *  that comes later is on Orca's lists alone. */
-    const crowded = async () => {
-      const started = await withOrca(0)
-      for (let n = 1; n <= 16; n++) started.port.observed(inGhostty(n))
-      seen.host.watching!(true)
-      await settled()
-      expect(ids(await host().listAgentSnapshot()).sort()).toEqual([...GHOSTTY].sort())
-      return started
-    }
-
-    it('an agent mid-turn in a worktree not on screen is told to the Pro, and reading its ring changes nothing', async () => {
-      const { port, fake: reads, listener, settle } = await crowded()
-      port.observed(hook(1))
-      port.observed(hook(2, { event: 'turn-start' }))
-      await land(reads, [H(1), H(2)])
-      listener.dial()
-      await settle('orca')
-      // The worktree on screen holds terminal 1; agent 2's terminal is in another.
-      listener.orcaFront([H(1)])
-      expect(host().pickApp('orca', 'pick', true)).toBe('same')
-      fake().whole = true
-      const lists = async () => ({
-        single: ids(await host().listAgentSnapshot()),
-        scoped: ids(await host().listAgentSnapshot({ apps: true })),
-        whole: ids(await host().listAgentSnapshot({ apps: true, whole: true })),
-        shown: (await host().listAgentSnapshot({ apps: true })).apps?.shown,
-      })
-      const before = await lists()
-      expect(before.single).not.toContain(agent(2))
-      expect(before.scoped).toEqual([agent(1)])
-      expect(before.whole).toEqual([agent(1), agent(2)])
-      expect(before.shown).toBe('orca')
-      const told = seen.cable.calls.length
-      const turned = logs.filter((line) => line.startsWith('[device] app filter')).length
-      await vi.advanceTimersByTimeAsync(20_000)
-      // The reminders alone went to the dials, agent 2's among them.
-      await eventually(() => expect(seen.cable.calls.slice(told).map(([name, args]) => `${name} ${String(args[0])}`).sort())
-        .toEqual([...GHOSTTY, agent(2)].map((id) => `turnStarted ${id}`).sort()))
-      // The read of the whole ring turned no page and sent no list: the app shown, the rings and the Pro's pick are as
-      // they were.
-      expect(logs.filter((line) => line.startsWith('[device] app filter'))).toHaveLength(turned)
-      expect(await lists()).toEqual(before)
-    })
-
-    it('beside the round dial, the agents of the worktree on screen and of the Pro\'s sixteen are each told', async () => {
-      readers.processes.mockResolvedValue([...ORCA_CALLERS, { pid: 4257, ppid: 3900, tty: 'pts/17', executable: 'claude' }])
-      const { port, fake: reads, listener, settle } = await crowded()
-      const ORCA = Array.from({ length: 16 }, (_, i) => agent(i + 1))
-      for (let n = 1; n <= 16; n++) port.observed(hook(n, { event: 'turn-start' }))
-      await settled()
-      // A read of the apps' rings: Orca's takes the sixteen mid-turn, so agent 17, which comes after, has no place in it.
-      await host().listAgentSnapshot({ apps: true })
-      port.observed(hook(17, { event: 'turn-start' }))
-      await land(reads, Array.from({ length: 17 }, (_, i) => H(i + 1)))
-      listener.dial()
-      await settle('orca')
-      listener.orcaFront([H(17)])
-      expect(host().pickApp('orca', 'pick', true)).toBe('same')
-      fake().whole = true
-      expect(ids(await host().listAgentSnapshot()).sort()).toEqual([...GHOSTTY].sort())
-      expect(ids(await host().listAgentSnapshot({ apps: true }))).toEqual([agent(17)])
-      expect(ids(await host().listAgentSnapshot({ apps: true, whole: true }))).toEqual(ORCA)
-      const told = calls('turnStarted').length
-      await vi.advanceTimersByTimeAsync(20_000)
-      await eventually(() => expect(reminded(told)).toEqual([...GHOSTTY, ...ORCA, agent(17)].sort()))
-    })
-
-    it('with no Pro attached, a reminder reads no whole ring and tells none of it', async () => {
-      const { port, fake: reads, listener, settle } = await crowded()
-      port.observed(hook(1))
-      port.observed(hook(2, { event: 'turn-start' }))
-      await land(reads, [H(1), H(2)])
-      listener.dial()
-      await settle('orca')
-      listener.orcaFront([H(1)])
-      // A Pro picked Orca, then was unplugged: the round dial alone is attached.
-      host().pickApp('orca', 'pick', true)
-      const read = vi.spyOn(host(), 'listAgentSnapshot')
-      const told = calls('turnStarted').length
-      await vi.advanceTimersByTimeAsync(20_000)
-      await eventually(() => expect(reminded(told)).toEqual([...GHOSTTY].sort()))
-      expect(read.mock.calls.map(([opts]) => opts)).toEqual(expect.arrayContaining([undefined, { apps: true }]))
-      expect(read.mock.calls.filter(([opts]) => opts?.whole)).toEqual([])
-    })
+    const { port, fake, listener, settle } = await withOrca(0)
+    // Sixteen Ghostty agents mid-turn hold the one ring's sixteen places: the Orca agents are on Orca's list alone.
+    for (let n = 1; n <= 16; n++) port.observed(inGhostty(n))
+    seen.host.watching!(true)
+    await settled()
+    expect(ids(await host().listAgentSnapshot()).sort()).toEqual([...GHOSTTY].sort())
+    port.observed(hook(1, { event: 'turn-start' }))
+    port.observed(hook(2, { event: 'turn-start' }))
+    await land(fake, [H(1), H(2)])
+    listener.dial()
+    await settle('orca')
+    // The worktree on screen holds terminal 1; agent 2's terminal is in another.
+    listener.orcaFront([H(1)])
+    expect(ids(await host().listAgentSnapshot({ apps: true }))).toEqual([agent(1)])
+    const told = calls('turnStarted').length
+    await vi.advanceTimersByTimeAsync(20_000)
+    await eventually(() => expect(calls('turnStarted').slice(told).map(([id]) => id as string).sort())
+      .toEqual([...GHOSTTY, agent(1)].sort()))
   })
 })
 
@@ -21426,6 +21354,8 @@ describe('Orca\'s chats on the dial (docs/plans/2026-11-23-dial-orca-chats-desig
     port.observed(inChat(3))
     await settled()
     expect(orcaRuns.filter(([, args]) => args[0] === 'agent' || args[0] === 'worktree')).toEqual([])
+    // Orca's card counts the worktree on screen while one is told (#4862, decision 5): cleared, it counts the source's rows.
+    listener.orcaFront(null)
     seen.host.watching!(true)
     await settled()
     expect(await orcaCount()).toBe(17)
@@ -21454,7 +21384,8 @@ describe('Orca\'s chats on the dial (docs/plans/2026-11-23-dial-orca-chats-desig
     await settled()
     // Chats after every tab, in Orca's list's order, though chat 3 is the newest (decided 6).
     expect(await ring()).toEqual([agent(2), agent(1), resting(1), resting(2), resting(3)])
-    expect(await orcaCount()).toBe(19)
+    // Orca's card counts what its ring lists (#4862, decision 5).
+    expect(await orcaCount()).toBe(5)
     // The identity was a miss: the worktree list was read with the chats, once.
     expect(runs('worktree list --json')).toBe(1)
     // Each change is still one line, with a count and no workspace.
@@ -21473,7 +21404,8 @@ describe('Orca\'s chats on the dial (docs/plans/2026-11-23-dial-orca-chats-desig
     expect(listener.orcaFront([H(1), H(2)])).toBeUndefined()
     await settled()
     expect(await ring()).toEqual([agent(2), agent(1)])
-    expect(await orcaCount()).toBe(19)
+    // Orca's card counts what its ring lists (#4862, decision 5).
+    expect(await orcaCount()).toBe(2)
     // The attach's read and the settle's alone.
     expect([runs('agent list --json'), runs('worktree list --json')]).toEqual([2, 0])
   })

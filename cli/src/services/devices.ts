@@ -2540,15 +2540,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     notices.look(true, () => core.agents.advertised().map((session) => listedAgent(session.agentId, session))))
 
   /** The ids on the dials' lists, built now, which reads the core's agents again. Every list a dial can hold: the one
-   *  ring; the shown app's for a dial that says appFilter, read only while one is connected, as that read can switch the
-   *  app, which no older dial shows; and that app's whole ring, read only while a Harness Pro that picked it is
-   *  connected. A Pro that picked Orca holds Orca's whole ring while the round dial holds the worktree on screen (left
-   *  open by #4686), and past sixteen agents each can hold an agent the other does not, so neither read stands for both.
-   *  The whole read switches nothing the read beside it does not: it decides the app on the same counts. */
+   *  ring, and the shown app's for a dial that says appFilter, read only while one is connected, as that read can switch
+   *  the app, which no older dial shows. The Pro reads the scope as the round dial does (O19, #4862), so the shown app's
+   *  list is both dials'. */
   const listedIds = async (): Promise<Set<string>> => {
     const apps = cable.wantsApps() ? [cableHost.listAgentSnapshot({ apps: true })] : []
-    const whole = cable.wantsWhole() ? [cableHost.listAgentSnapshot({ apps: true, whole: true })] : []
-    const lists = await Promise.all([cableHost.listAgentSnapshot(), ...apps, ...whole])
+    const lists = await Promise.all([cableHost.listAgentSnapshot(), ...apps])
     return new Set(lists.flatMap((list) => list.agents.map((agent) => agent.id)))
   }
   /** opencode's sessions first listed and not yet found on the dial's lists, each with the cards held for it. opencode
