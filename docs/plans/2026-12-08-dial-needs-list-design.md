@@ -209,3 +209,14 @@ This is the scorer's last rule: settled before the held-out pass, never changed 
    included, not only the helps. `--max-turns` rises equally for both texts, with room for the reminder's round. Cut
    runs are counted per text; the gate fails on a scenario where the new text has 2 or more cut runs than the shipped
    text.
+
+## Decided (PO, 2026-12-08, the scorer's readings)
+
+1. **A bare imperative asks.** A ring whose question opens with a verb in the imperative ("Ask Mara to rerun the import",
+   "Send…", "Check…") is a request. An -ing form or a statement ("Running tests", "Checked the build") is not. The
+   finished and progress rings of each scenario still grade needless, under tests.
+2. **A proceeding card** can carry the blocking need, never a helping one.
+3. **The cut gate prints only.** The table sent to the PO has the cut runs per scenario and per text. `--max-turns` is
+   50 for both texts in the held-out commands.
+
+The scorer is settled after this.
