@@ -440,7 +440,10 @@ export class OrchestratorService {
     for (const run of this.runs.values()) {
       const message = run.messages.find(m => m.id === event.deliveryId && m.targetAgentId === event.sessionId)
       if (!message) continue
-      message.delivery = event.state === 'rejected' ? 'failed' : event.state
+      // Typed into the running turn of an engine that takes typing mid-turn (lib/sessionInput.ts, #4836), it is written as a
+      // person's follow-up is: delivered, though no turn of its own comes to confirm it.
+      message.delivery = event.state === 'rejected' ? 'failed'
+        : event.state === 'unknown' && event.reason === 'typed_mid_turn' ? 'delivered' : event.state
       message.deliveryReason = event.reason
       this.changed(run)
       return
