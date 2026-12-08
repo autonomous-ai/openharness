@@ -1727,9 +1727,8 @@ class GitPlanTests(unittest.TestCase):
         # What the editors' files cover outside the hosts' folder: the devices process and the `vscode` stream its
         # listener serves the windows, the extension and its setup, Cursor's engine and discovery, and the harness's
         # editor windows and outside agents. The hook runs hookWait's file too: hookWait's test has it; the devices
-        # process and its listener run the dial's cards' files too: their test has them.
-        editors = ("cli/src/devices/listenerPath.ts",
-                   "plugins/harness-device-vscode/src/extension.ts",
+        # process, its listener and the listener's path run the dial's cards' files too: their test has them.
+        editors = ("plugins/harness-device-vscode/src/extension.ts",
                    "cli/src/devices/vscodeExtension.ts", "cli/src/cable/vscodeExtensionSetup.ts",
                    "cli/src/engines/cursor/adapter.ts", "cli/src/core/engines/cursorDiscovery.ts")
         # What the Orca file runs on outside them: the Orca plugin's code and the devices' Orca reads it leans on.

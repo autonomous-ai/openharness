@@ -302,15 +302,18 @@ LINUX_E2E_APP_EVAL_PATHS = ("cli/src/cable/hosts/", "cli/src/testing/dialAppEval
 # and the tiers of the turn ends it counts. So do the line each of the three rings and its limits
 # (cli/src/lib/dialNotice.ts), the `notify` command's `shown <id>`, `--list` and `--done` that each reads
 # (cli/src/devices/notice.ts), and the cards kept through a restart (cli/src/cable/noticeFile.ts): each file restarts
-# with a card pending, dialUsage to count it no second time. So do the Notifications setting read from
-# dial-notify.json (cli/src/cable/notifyMode.ts): deviceNotify writes {"mode":"you"} and asserts the tile and drawer,
-# and every other case of the three runs in its default 'full', in which dialUsage asserts an alert turn end; and the
-# listener that carries the `notify` command, its --list and its --done (cli/src/services/devicesListener.ts), which all
-# three run. A change to one runs them beside the PR's own files; its deletion too, as the Orca paths' does.
+# with a card pending, dialUsage to count it no second time. So do the Notifications setting read from dial-notify.json
+# (cli/src/cable/notifyMode.ts): deviceNotify writes {"mode":"you"} and asserts the tile and drawer, and every other
+# case of the three runs in its default 'full', in which dialUsage asserts an alert turn end; and the listener that
+# carries the `notify` command, its --list and its --done (cli/src/services/devicesListener.ts), which all three run,
+# with the command's way there: `harness device` that runs it (cli/src/deviceClaude/command.ts) and the listener's
+# client side and path it asks through (cli/src/devices/listenerClient.ts, listenerPath.ts). A change to one runs them
+# beside the PR's own files; its deletion too, as the Orca paths' does.
 LINUX_E2E_DIAL_CARD_FILES = ("cli/e2e/deviceNotify.e2e.ts", "cli/e2e/dialNeeds.e2e.ts", "cli/e2e/dialUsage.e2e.ts")
 LINUX_E2E_DIAL_CARD_PATHS = ("cli/src/cable/notices.ts", "cli/src/services/devices.ts", "cli/src/lib/dialNotice.ts",
                              "cli/src/devices/notice.ts", "cli/src/cable/noticeFile.ts", "cli/src/cable/notifyMode.ts",
-                             "cli/src/services/devicesListener.ts")
+                             "cli/src/services/devicesListener.ts", "cli/src/deviceClaude/command.ts",
+                             "cli/src/devices/listenerClient.ts", "cli/src/devices/listenerPath.ts")
 # The rows of a dial that says `needs`, drawn by cli/src/cable/needs.ts, the words its Voice and Clarify send the agent
 # with the card quoted (cli/src/cable/noticeReply.ts), the send that answers that card alone or refuses
 # (cli/src/cable/replySends.ts) and whether Clarify is on (cli/src/cable/noticeRules.ts): dialNeeds alone plugs one in
@@ -325,22 +328,27 @@ LINUX_E2E_DIAL_USAGE_PATHS = ("cli/src/cable/dialUsage.ts", "cli/src/cable/dialU
 # The second look when a turn stops (docs/plans/2026-11-26-needs-you-right-design.md, Part 5): the devices process
 # decides it (cli/src/services/devices.ts), and deviceStopLook asserts it; dialUsage, which counts a yes of it, runs for
 # that file already as a card file. The Stop hook deviceStopLook runs is `harness device claude stop` and `codex stop`
-# (cli/src/deviceClaude/stop.ts), whose line for a yes (stopOutput) it expects; its report reaches the devices through
-# the listener's nudge (cli/src/services/devicesListener.ts); and the hosts hold an outside session's stop for that
-# report and a yes's continuation until it ends (cli/src/cable/hosts/observed.ts, which runs the dial app eval's files
-# too, as the hosts' folder), which deviceStopLook times by their constants and whose missed report it reads in the log.
+# (cli/src/deviceClaude/stop.ts, run by cli/src/deviceClaude/command.ts), whose line for a yes (stopOutput) it expects;
+# its report reaches the devices through the listener's client side and path (cli/src/devices/listenerClient.ts,
+# listenerPath.ts) and its nudge (cli/src/services/devicesListener.ts); and the hosts hold an outside session's stop for
+# that report and a yes's continuation until it ends (cli/src/cable/hosts/observed.ts, which runs the dial app eval's
+# files too, as the hosts' folder), which deviceStopLook times by their constants and whose missed report it reads in
+# the log.
 LINUX_E2E_DIAL_STOP_LOOK_FILES = ("cli/e2e/deviceStopLook.e2e.ts",)
 LINUX_E2E_DIAL_STOP_LOOK_PATHS = ("cli/src/services/devices.ts", "cli/src/services/devicesListener.ts",
-                                  "cli/src/deviceClaude/stop.ts", "cli/src/cable/hosts/observed.ts")
+                                  "cli/src/deviceClaude/stop.ts", "cli/src/cable/hosts/observed.ts",
+                                  "cli/src/deviceClaude/command.ts", "cli/src/devices/listenerClient.ts",
+                                  "cli/src/devices/listenerPath.ts")
 # The Notifications setting from the menu-bar app: hardwareWatch sends `harness hardware watch`
 # (cli/src/devices/client.ts, which reads the mode line and prints the setting back) a mode, which reaches the devices
-# through the listener's notify (cli/src/services/devicesListener.ts). It asserts the exact dial-notify.json the setting
-# writes (cli/src/cable/notifyMode.ts), and that a finished turn ends silent under Needs you and alert under All
-# again, as the devices process (cli/src/services/devices.ts) keeps the setting, says it to the watch and lowers a
-# turn's end by it.
+# through the listener's client side and path (cli/src/devices/listenerClient.ts, listenerPath.ts) and its notify
+# (cli/src/services/devicesListener.ts). It asserts the exact dial-notify.json the setting writes
+# (cli/src/cable/notifyMode.ts), and that a finished turn ends silent under Needs you and alert under All again, as the
+# devices process (cli/src/services/devices.ts) keeps the setting, says it to the watch and lowers a turn's end by it.
 LINUX_E2E_HARDWARE_WATCH_FILES = ("cli/e2e/hardwareWatch.e2e.ts",)
 LINUX_E2E_HARDWARE_WATCH_PATHS = ("cli/src/cable/notifyMode.ts", "cli/src/services/devicesListener.ts",
-                                  "cli/src/services/devices.ts", "cli/src/devices/client.ts")
+                                  "cli/src/services/devices.ts", "cli/src/devices/client.ts",
+                                  "cli/src/devices/listenerClient.ts", "cli/src/devices/listenerPath.ts")
 DIAL_HOST_FILES = ("cli/e2e/dialHost*.e2e.ts", "cli/e2e/deviceHerdr.e2e.ts")
 # dial-hosts: those files, the code they run and the job's own definition. The daemon runs every host adapter from its
 # bundle, and the adapters share their folder's code (observed.ts finds the hosts): the whole folder, and what it and the
