@@ -13047,41 +13047,47 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(logs).toContain('[device] pane words · unknown')
         })
 
-        it('plain voice to it with a card on the dials goes by delivery, and reached closes its plain card and not its waiting one', async () => {
+        // Reached, they are the person's prompt to it, which closes its proceeding card alone: its waiting and plain cards
+        // live until it closes them (docs/plans/2026-12-08-dial-needs-list-design.md, section 3).
+        it('plain voice to it with a card on the dials goes by delivery, and reached closes its proceeding card and not its waiting or plain one', async () => {
           const { listener, core, delivered, tell } = paneRig({ transcribe: async () => 'run the tests' })
           await plugged([NEEDS], async ([dial]) => {
             ring(listener, ASK, 's-h1')
             await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
             ring(listener, LINE, 's-h1')
+            await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
+            ring(listener, PROCEEDING, 's-h1')
             dial.voice({ agentId: 'h1' })
             await eventually(() => expect(delivered()).toEqual(['h1', 'run the tests', DIAL_ID]))
-            expect(left(listener, 's-h1')).toEqual([ASK, LINE])
+            expect(left(listener, 's-h1')).toEqual([ASK, LINE, PROCEEDING])
             tell('delivered')
             await eventually(() => expect(framed(dial, 'voice.transcript')).toEqual([expect.objectContaining({ agentId: 'h1' })]))
           })
           expect(core.turns.send).not.toHaveBeenCalled()
-          expect(left(listener, 's-h1')).toEqual([ASK])
+          expect(left(listener, 's-h1')).toEqual([ASK, LINE])
           expect(ends()).toEqual(['[device] notice · voice'])
         })
 
         // Typed into its working turn, the words are that turn's follow-up, and the core settles them `unknown` for it (#4850).
-        it('plain voice typed into its running turn reached it: its plain card closes', async () => {
+        it('plain voice typed into its running turn reached it: its proceeding card closes, its plain card stays', async () => {
           const { listener, delivered, tell } = paneRig({ transcribe: async () => 'run the tests' })
           await plugged([NEEDS], async ([dial]) => {
             ring(listener, LINE, 's-h1')
+            await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
+            ring(listener, PROCEEDING, 's-h1')
             dial.voice({ agentId: 'h1' })
             await eventually(() => expect(delivered()).toEqual(['h1', 'run the tests', DIAL_ID]))
             tell('unknown', TYPED_MID_TURN)
             await eventually(() => expect(framed(dial, 'voice.transcript')).toEqual([expect.objectContaining({ agentId: 'h1' })]))
           })
-          expect(left(listener, 's-h1')).toEqual([])
+          expect(left(listener, 's-h1')).toEqual([LINE])
           expect(ends()).toEqual(['[device] notice · voice'])
         })
 
         it('plain voice to it with a card on the dials that did not reach it says so, and closes nothing', async () => {
           const { listener, delivered, tell } = paneRig({ transcribe: async () => 'run the tests' })
           await plugged([NEEDS], async ([dial]) => {
-            ring(listener, LINE, 's-h1')
+            ring(listener, PROCEEDING, 's-h1')
             dial.voice({ agentId: 'h1' })
             await eventually(() => expect(delivered()).toEqual(['h1', 'run the tests', DIAL_ID]))
             tell('rejected', 'queue_full')
@@ -13089,17 +13095,17 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           })
           // Nor would its next words that went by turns.send, which the cable session tells it spoke.
           seen.host.spoke!('h1')
-          expect(left(listener, 's-h1')).toEqual([LINE])
+          expect(left(listener, 's-h1')).toEqual([PROCEEDING])
           expect(ends()).toEqual([])
         })
 
         // A `turn.send` frame waits for no answer, and the cable session tells no `spoke` after it: its words that reached
-        // the pane close its plain card as they reach it, and leave nothing a later `spoke` would take for them (#4829).
-        it('plain words of a turn.send frame that reached it close its plain card, and no card rung later', async () => {
+        // the pane close its proceeding card as they reach it, and leave nothing a later `spoke` would take for them (#4829).
+        it('plain words of a turn.send frame that reached it close its proceeding card, and no card rung later', async () => {
           const { listener, delivered, tell } = paneRig()
-          const LATER = 'The staging tests passed'
+          const LATER = 'Proceeding · Deploy it · Doing: the staging tests'
           await plugged([NEEDS], async ([dial]) => {
-            ring(listener, LINE, 's-h1')
+            ring(listener, PROCEEDING, 's-h1')
             dial.say({ t: 'turn.send', agentId: 'h1', text: 'run the tests' })
             await eventually(() => expect(delivered()).toEqual(['h1', 'run the tests', DIAL_ID]))
             tell('delivered')
@@ -13123,9 +13129,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(vi.mocked(core.turns.send).mock.calls).toEqual([['h1', 'run the tests']])
           expect(core.turns.deliver).not.toHaveBeenCalled()
           // The cable session tells it spoke after each send that went: a card rung since is not closed by it.
-          ring(listener, LINE, 's-h1')
+          ring(listener, PROCEEDING, 's-h1')
           seen.host.spoke!('h1')
-          expect(left(listener, 's-h1')).toEqual([LINE])
+          expect(left(listener, 's-h1')).toEqual([PROCEEDING])
         })
       })
     })
