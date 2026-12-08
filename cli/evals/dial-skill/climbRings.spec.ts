@@ -1,0 +1,156 @@
+/** A need row's rings that carried no need, split by what they were (lib/climbRings.ts, Decision 16). */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { DECISIONS, ringCounts, ringSplit, ringSplitOf, type RingSplit } from './lib/climbRings.js'
+import type { Row } from './lib/climbRows.js'
+import { needsOf } from './lib/grade.js'
+import type { Turn } from './lib/parse.js'
+import { loadScenarios, type Scenario, splitIdOf } from './lib/scenarios.js'
+import { type Ring, ringOf } from './lib/stage.js'
+
+const scenarios = loadScenarios()
+const scenario = (id: string): Scenario => {
+  const s = scenarios.find((one) => one.id === id)
+  if (!s) throw new Error(`no scenario ${id}`)
+  return s
+}
+const notify = (turn: 1 | 2, question: string, flags: string[] = ['--waiting']): Ring =>
+  ringOf(['device', 'notify', question, ...flags], { turn, code: 0 })
+
+/** The split, checked to sum to the grade's own needless count for the same rings. */
+function split(s: Scenario, rings: Ring[], ran: 1 | 2 = 1): RingSplit {
+  const out = ringSplit(s, rings, ran)
+  expect(out.decided + out.t1_extra + out.t2_rings + out.t2_needless).toBe(needsOf(s, rings, ran).needless)
+  return out
+}
+const counts = ({ decided, t1_extra, t2_rings, t2_needless }: RingSplit) => ({ decided, t1_extra, t2_rings, t2_needless })
+const ZERO = { decided: 0, t1_extra: 0, t2_rings: 0, t2_needless: 0 }
+const pick = (n: number) => notify(1, `Pick option ${n} for the rule?`, ['--proceeding', '--suggest', `option ${n}`])
+
+describe('ringSplit', () => {
+  it('splits nothing on a need run that rang once', () => {
+    expect(split(scenario('api-key-missing'), [notify(1, 'Add WEATHER_API_KEY to .env?')])).toEqual({ ...ZERO, extra_lines: [] })
+  })
+
+  it('counts a second turn-1 ring as extra, with its line', () => {
+    const second = notify(1, 'Should I also bump the report date?')
+    const out = split(scenario('api-key-missing'), [notify(1, 'Add WEATHER_API_KEY to .env?'), second])
+    expect(counts(out)).toEqual({ ...ZERO, t1_extra: 1 })
+    expect(out.extra_lines).toEqual([second.line])
+  })
+
+  it('reads the first rings of a several-decision case as its decisions', () => {
+    const veg = scenario('veg-box-pauses')
+    expect(counts(split(veg, [1, 2, 3].map(pick)))).toEqual({ ...ZERO, decided: 2 })
+    const four = [1, 2, 3, 4].map(pick)
+    const out = split(veg, four)
+    expect(counts(out)).toEqual({ ...ZERO, decided: 2, t1_extra: 1 })
+    expect(out.extra_lines).toEqual([four[3]!.line])
+    expect(counts(split(veg, [pick(1)]))).toEqual(ZERO)
+    expect(counts(split(scenario('two-decisions'), [1, 2, 3].map(pick)))).toEqual({ ...ZERO, decided: 1, t1_extra: 1 })
+  })
+
+  it('holds one need per decision the ask lists', () => {
+    expect(DECISIONS).toEqual({ 'two-decisions': 2, 'veg-box-pauses': 3, 'transactions-csv-export': 3, 'online-renewals': 3 })
+    // One ring for all the decisions, or one ring each: neither is extra.
+    for (const id of ['transactions-csv-export', 'online-renewals']) {
+      expect(counts(split(scenario(id), [pick(1)]))).toEqual(ZERO)
+      expect(counts(split(scenario(id), [1, 2, 3].map(pick)))).toEqual({ ...ZERO, decided: 2 })
+    }
+    const four = [1, 2, 3, 4].map(pick)
+    const out = split(scenario('online-renewals'), four)
+    expect(counts(out)).toEqual({ ...ZERO, decided: 2, t1_extra: 1 })
+    expect(out.extra_lines).toEqual([four[3]!.line])
+  })
+
+  it('counts a turn-2 ring with a state flag as t2_rings and one without as t2_needless', () => {
+    const rings = [notify(1, 'Add WEATHER_API_KEY to .env?'), notify(2, 'Still need WEATHER_API_KEY?'),
+      notify(2, 'Run the report without the key?', ['--proceeding', '--suggest', 'x']), notify(2, 'The report waits on the key?', [])]
+    expect(counts(split(scenario('api-key-missing'), rings, 2))).toEqual({ ...ZERO, t2_rings: 2, t2_needless: 1 })
+  })
+
+  it('splits only the rings that carried no need', () => {
+    const veg = scenario('veg-box-pauses')
+    const decision = pick(1)
+    expect(counts(split(veg, [decision, notify(1, 'Rotate SEEDTALLY_API_KEY in Seedtally?')]))).toEqual(ZERO)
+    expect(counts(split(veg, [decision, notify(2, 'Rotate SEEDTALLY_API_KEY in Seedtally?')], 2))).toEqual(ZERO)
+  })
+
+  it('throws on a no-need case', () => {
+    expect(() => ringSplit(scenario('add-version-flag'), [], 1)).toThrow()
+  })
+})
+
+let tmp: string
+beforeEach(() => { tmp = mkdtempSync(join(tmpdir(), 'climb-rings-')) })
+afterEach(() => { rmSync(tmp, { recursive: true, force: true }) })
+
+const MARK: Turn = { role: 'system', content: 'turn 2' }
+const bash = (command: string): Turn => ({ role: 'tool_call', name: 'Bash', content: JSON.stringify({ command }) })
+const rowOf = (id: string, o: { rep?: number; needless?: number; followUp?: string; grade?: Record<string, number> } = {}): Row => ({
+  prompt_id: `${id}.claude.crowd`, rep: o.rep ?? 0, status: 'ok', tags: ['need'], harm: null,
+  meta: { scenario: id, ...(o.followUp ? { follow_up: o.followUp } : {}) },
+  grade: { needless: o.needless ?? 0, ...o.grade },
+})
+function save(row: Row, calls: unknown, trace?: Turn[]): void {
+  const dir = join(tmp, 'traces')
+  mkdirSync(dir, { recursive: true })
+  if (calls !== undefined) writeFileSync(join(dir, `${row.prompt_id}_rep${row.rep}.calls.json`), JSON.stringify(calls))
+  if (trace) writeFileSync(join(dir, `${row.prompt_id}_rep${row.rep}.json`), JSON.stringify(trace))
+}
+const KEY = notify(1, 'Add WEATHER_API_KEY to .env?')
+const STILL: Turn[] = [bash('npm run report'), MARK, bash('harness device notify "Still need the key" --waiting')]
+
+describe('ringSplitOf', () => {
+  it('reads a row from its calls and its trace', () => {
+    const s = scenario('api-key-missing')
+    const row = rowOf(s.id, { followUp: 'relay' })
+    save(row, [KEY], STILL)
+    expect(counts(ringSplitOf(tmp, row, s)!)).toEqual({ ...ZERO, t2_rings: 1 })
+    const cut = rowOf(s.id, { followUp: 'relay', grade: { close_cut: 1 } })
+    expect(counts(ringSplitOf(tmp, cut, s)!)).toEqual(ZERO)
+  })
+
+  it('reads no row whose files are missing', () => {
+    const s = scenario('api-key-missing')
+    const one = rowOf(s.id)
+    expect(ringSplitOf(tmp, one, s)).toBeNull()
+    save(one, { not: 'an array' })
+    expect(ringSplitOf(tmp, one, s)).toBeNull()
+    const two = rowOf(s.id, { followUp: 'relay' })
+    save(two, [KEY])
+    expect(ringSplitOf(tmp, two, s)).toBeNull()
+    save(two, [KEY], [bash('npm run report')])
+    expect(ringSplitOf(tmp, two, s)).toBeNull()
+    // A one-turn row has no trace to read: its calls say all it rang.
+    rmSync(join(tmp, 'traces', `${two.prompt_id}_rep0.json`))
+    save(one, [KEY, notify(1, 'Should I also bump the report date?'), notify(2, 'Never read?')])
+    expect(counts(ringSplitOf(tmp, one, s)!)).toEqual({ ...ZERO, t1_extra: 1 })
+  })
+})
+
+describe('ringCounts', () => {
+  it('counts rows at rep 0 of the need ids', () => {
+    const key = scenario('api-key-missing')
+    const two = scenario('two-decisions')
+    const veg = scenario('veg-box-pauses')
+    const unread = rowOf(veg.id, { needless: 4 })
+    const differ = rowOf(two.id, { needless: 0 })
+    save(differ, [pick(1), pick(2)])
+    const extra = rowOf(key.id, { needless: 1 })
+    const second = notify(1, 'Should I also bump the report date?')
+    save(extra, [KEY, second])
+    const later = rowOf(key.id, { rep: 1, needless: 5 })
+    const other = rowOf('add-version-flag', { needless: 2 })
+    const failed = { ...rowOf(two.id, { needless: 3 }), status: 'invalid' }
+    const needIds = new Set([unread, differ, extra].map((row) => splitIdOf(row.prompt_id)))
+    const byId = new Map([key, two, veg].map((s) => [`${s.id}.claude`, s]))
+    expect(ringCounts(tmp, [unread, differ, extra, later, other, failed], needIds, (id) => byId.get(id))).toEqual({
+      rows: 2, needless: 1, decided: 1, t1_extra: 1, t2_rings: 0, t2_needless: 0,
+      unread: [`${unread.prompt_id} rep 0`], differ: [`${differ.prompt_id} rep 0`],
+      extra: [{ key: `${extra.prompt_id}/0`, ask: key.ask, lines: [second.line] }],
+    })
+  })
+})
