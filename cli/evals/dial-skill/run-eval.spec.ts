@@ -2132,7 +2132,7 @@ fs.writeFileSync(${JSON.stringify(settings)}, fs.existsSync(staged) ? fs.readFil
     const over = runEval(args, {}, 601)
 
     expect(over.status).toBe(2)
-    expect(over.stderr).toContain("--spend-cap-usd is at most 600: the design's cap is $600")
+    expect(over.stderr).toContain("--spend-cap-usd is at most 600: a climb round's cap is $600")
     expect(existsSync(join(flow, 'baseline'))).toBe(false)
     const most = runEval(args, {}, 600)
     expect(most.status, most.stderr).toBe(0)
