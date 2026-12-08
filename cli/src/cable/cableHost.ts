@@ -54,8 +54,8 @@ import { FRONT_NONE } from './hosts/frontApp.js'
 import { deriveAnswerCard } from '../lib/deviceRecap.js'
 import { capsLetters, type AppList, type AppPick, type DialView, type HostAgent, type HostAgentState, type PaneSwitch, type SendKind, type SwitchCause, type ViewCause } from './hosts/types.js'
 
-/** Which of an app's agents its ring lists while that app is shown and settled in front (Orca's worktree on screen),
- *  but for the Harness Pro that picked it (`pickedApp`). */
+/** Which of an app's agents its ring lists while that app is shown and settled in front (Orca's worktree on screen), on
+ *  every dial that says `appFilter`: the Pro reads the scope as the round does (O19, #4862). */
 export interface RingScope {
   inScope(agentId: string): boolean
 }
@@ -353,12 +353,8 @@ export class DaemonCableHost implements CableHost {
       // unplugged, or a pick just after an app's last agent ended, would count the past. Harness's own agents still
       // count as the last machine list left them: that read feeds their source (machineSnapshot).
       counts: () => this.counts(),
-      switched: (cause) => {
-        this.pickedApp = undefined
-        wiring.appSwitched?.(cause)
-      },
+      switched: (cause) => wiring.appSwitched?.(cause),
       settled: (app) => {
-        if (app !== this.pickedApp) this.pickedApp = undefined
         this.viewOnSettle(app)
         wiring.appSettled?.(app)
       },
@@ -693,8 +689,6 @@ export class DaemonCableHost implements CableHost {
   private setView(view: DialView, cause: ViewCause): void {
     if (view === this.view) return
     this.view = view
-    // The tab is another page: a tapped notice of a Harness agent, or the ring emptying, turns to it with no pick.
-    if (view === 'tabs') this.pickedApp = undefined
     this.wiring.appView?.(view, cause)
   }
 
@@ -799,10 +793,6 @@ export class DaemonCableHost implements CableHost {
    *  ring back as it was. In memory only, as the ranks. */
   private readonly scopes = new Map<string, { scope: RingScope; ring: DialRing }>()
   private readonly filter: AppFilter
-  /** The app picked on a Harness Pro, until another is picked or settles in front, or the page turns: its ring is whole
-   *  for a read that asks (`whole`), its scope not asked. Orca's card said 4, and a second after its pick the ring was the
-   *  1 of the worktree on screen (Diego, 2026-11-30). A round dial's reads never ask. In memory only, as the filter. */
-  private pickedApp: string | undefined
 
   /** Its changes reach the dial on the session's next tick, which reads the list every second. */
   setRegistry(registry: HostRegistry | null): void {
@@ -816,9 +806,9 @@ export class DaemonCableHost implements CableHost {
     else this.ranks.delete(app)
   }
 
-  /** That app's ring lists only the agents in scope while the app is shown and settled in front, but for the Harness Pro
-   *  that picked it; undefined lists them all again. A new scope object is a new set of agents, so it starts a ring of its
-   *  own; the same one keeps its ring. It reaches the dial on the session's next list, as a rank does. */
+  /** That app's ring lists only the agents in scope while the app is shown and settled in front, on the Pro as on the
+   *  round dial (O19, #4862); undefined lists them all again. A new scope object is a new set of agents, so it starts a
+   *  ring of its own; the same one keeps its ring. It reaches the dial on the session's next list, as a rank does. */
   setScope(app: string, scope: RingScope | undefined): void {
     if (!scope) this.scopes.delete(app)
     else if (this.scopes.get(app)?.scope !== scope) this.scopes.set(app, { scope, ring: new DialRing() })
@@ -902,15 +892,13 @@ export class DaemonCableHost implements CableHost {
   }
 
   /** A pick from the dial's list of apps. With a window, on the tab another app with agents turns the dial to its ring;
-   *  on an app's ring Harness is the window's tab, and any other app the filter's pick. `whole`: a Harness Pro's. A round
-   *  dial's pick of the app a Pro picked leaves the Pro's as it is. */
-  pickApp(app: string, cause: 'pick' | 'notice' = 'pick', whole = false): AppPick {
+   *  on an app's ring Harness is the window's tab, and any other app the filter's pick. */
+  pickApp(app: string, cause: 'pick' | 'notice' = 'pick'): AppPick {
     if (cause === 'pick') {
       this.wiring.appPicked?.()
       this.brings++
     }
     const answer = this.answerPick(app, cause)
-    if (cause === 'pick' && answer !== 'ignored') this.pickedApp = whole || app === this.pickedApp ? app : undefined
     if (cause === 'pick' && (answer === 'same' || answer === 'ignored')) this.wiring.appPickKept?.(answer)
     // A notice brings its own app with its open. Harness with no window is only its ring: no Desktop to bring. tmux's and
     // herdr's pages are no app: their pick brings the landed agent's (pickLanded).
@@ -1113,7 +1101,7 @@ export class DaemonCableHost implements CableHost {
     return (await this.listAgentSnapshot()).agents
   }
 
-  async listAgentSnapshot(opts: { apps?: boolean; whole?: boolean } = {}): Promise<{ agents: CableAgent[]; tab: string; total: number; view?: 'machine'; apps?: AppList }> {
+  async listAgentSnapshot(opts: { apps?: boolean } = {}): Promise<{ agents: CableAgent[]; tab: string; total: number; view?: 'machine'; apps?: AppList }> {
     // One registry read serves a tab read: the view's rule and the tab's list of apps.
     const listed = opts.apps && this.view === 'tabs' ? this.agentsNow() : undefined
     if (listed) this.viewOnTab(listed)
@@ -1122,7 +1110,7 @@ export class DaemonCableHost implements CableHost {
     const byId = new Map(flat.map((a) => [a.id, a]))
     const registry = this.registry
     if (this.windowOf(opts) === null && registry) {
-      const machine = await this.machineSnapshot(registry, flat, byId, opts.apps === true, opts.whole === true)
+      const machine = await this.machineSnapshot(registry, flat, byId, opts.apps === true)
       // A ring left as Harness or none, with a window open, is the window's tab.
       if (!this.viewOnRing(machine.apps?.shown ?? '')) return machine
     }
@@ -1150,7 +1138,7 @@ export class DaemonCableHost implements CableHost {
 
   /** The machine list: the registry's agents, bounded by the ring (the 78-agent reconnect above is not repeated); with
    *  `apps`, by the shown app's ring. */
-  private async machineSnapshot(registry: HostRegistry, flat: CableAgent[], byId: Map<string, CableAgent>, apps: boolean, whole: boolean): Promise<{ agents: CableAgent[]; tab: string; total: number; view: 'machine'; apps?: AppList }> {
+  private async machineSnapshot(registry: HostRegistry, flat: CableAgent[], byId: Map<string, CableAgent>, apps: boolean): Promise<{ agents: CableAgent[]; tab: string; total: number; view: 'machine'; apps?: AppList }> {
     const local = this.localMachine()
     // The engine session bound to each agent, so one that moved into a Harness pane is not listed again as observed.
     const bound = new Map(this.wiring.sessions().map((s) => [s.agentId, s.sessionId]))
@@ -1167,7 +1155,7 @@ export class DaemonCableHost implements CableHost {
     const list = apps ? this.appList(listed) : undefined
     // The single ring leaves resting rows to the app pages: sixteen recent resting threads would push live idle
     // agents out of its 16 places.
-    const { rows, total } = list ? this.appRing(listed, list.shown, whole) : this.ring.select(listed.filter((a) => !a.resting))
+    const { rows, total } = list ? this.appRing(listed, list.shown) : this.ring.select(listed.filter((a) => !a.resting))
     const agents = rows.map((a): CableAgent => {
       // A Harness agent keeps the row the window would show (its chips too); another app's is drawn from what was heard.
       const row = byId.get(a.id) ?? { id: a.id, name: a.name, engine: a.engine, machineId: local.id, machine: local.name }
@@ -1191,10 +1179,11 @@ export class DaemonCableHost implements CableHost {
     return this.registry?.entries().map((e) => e.agent) ?? []
   }
 
-  /** The shown app's ring, or its scope's while that app is settled in front, but for a `whole` read of the app picked: a
-   *  scope is what that app has on screen, which means nothing while the person looks at another app. */
-  private appRing(agents: HostAgent[], app: string, whole: boolean): { rows: HostAgent[]; total: number } {
-    const scoped = this.filter.settledApp() === app && !(whole && this.pickedApp === app) ? this.scopes.get(app) : undefined
+  /** The shown app's ring, or its scope's while that app is settled in front: a scope is what that app has on screen,
+   *  which means nothing while the person looks at another app. Every dial reads the same one: the Pro's whole ring of the
+   *  app it picked (2026-11-30) listed Orca's other worktrees beside the round's (O19, #4862). */
+  private appRing(agents: HostAgent[], app: string): { rows: HostAgent[]; total: number } {
+    const scoped = this.filter.settledApp() === app ? this.scopes.get(app) : undefined
     if (!scoped) return this.rings.ring(app)
     return scoped.ring.select(agents.filter((a) => pagesOf(a).includes(app) && scoped.scope.inScope(a.id)), this.ranks.get(app))
   }

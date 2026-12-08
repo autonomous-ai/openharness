@@ -9630,7 +9630,7 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
     })
   })
 
-  describe('a Pro and a round dial on one host, Orca picked (§5)', () => {
+  describe('a Pro and a round dial on one host, Orca picked: both list the worktree on screen (§5, O19, #4862)', () => {
     const WHOLE = ['o1', 'o2', 'o3']
     const SCOPED = ['o1', 'o3']
 
@@ -9693,12 +9693,6 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
           },
           pick: (app: string) => picked({ t: 'app.pick', app }),
           tap: (agentId: string) => picked({ t: 'agent.open', agentId }),
-          replug: async () => {
-            await port().close('unplugged')
-            // The tick reopens a port 2 s after it last opened one.
-            vi.advanceTimersByTime(2_000)
-            await greet(ports.length + 1)
-          },
           unplug: () => port().close('unplugged'),
         }
       }
@@ -9716,17 +9710,17 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
       return on
     }
 
-    it("picked on the Pro: whole there and the worktree's on the round dial, through a worktree change", async () => {
+    it("picked on the Pro: the worktree's on both, through a worktree change", async () => {
       const { scope, rings } = await picked()
-      expect(await rings()).toEqual([WHOLE, SCOPED])
+      expect(await rings()).toEqual([SCOPED, SCOPED])
       scope('o1')
-      expect(await rings()).toEqual([WHOLE, ['o2', 'o3']])
+      expect(await rings()).toEqual([['o2', 'o3'], ['o2', 'o3']])
     })
 
     it("the round dial's own pick of Orca after it changes neither", async () => {
       const { round, rings } = await picked()
       expect(await round.pick('orca')).toBe('same')
-      expect(await rings()).toEqual([WHOLE, SCOPED])
+      expect(await rings()).toEqual([SCOPED, SCOPED])
     })
 
     it('picked on the round dial, then on the Pro', async () => {
@@ -9735,23 +9729,7 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
       front('orca')
       expect(await rings()).toEqual([SCOPED, SCOPED])
       expect(await pro.pick('orca')).toBe('same')
-      expect(await rings()).toEqual([WHOLE, SCOPED])
-    })
-
-    it("another app picked on the round dial ends the Pro's pick", async () => {
-      const { round, rings } = await picked()
-      expect(await round.pick('ghostty')).toBe('switched')
-      expect(await rings()).toEqual([['g1'], ['g1']])
-      expect(await round.pick('orca')).toBe('switched')
       expect(await rings()).toEqual([SCOPED, SCOPED])
-    })
-
-    it("the Pro unplugged and back: the worktree's, until it picks again", async () => {
-      const { pro, rings } = await picked()
-      await pro.replug()
-      expect(await rings()).toEqual([SCOPED, SCOPED])
-      expect(await pro.pick('orca')).toBe('same')
-      expect(await rings()).toEqual([WHOLE, SCOPED])
     })
 
     it("the round dial alone, the Pro unplugged after its pick: the worktree's", async () => {
@@ -10964,8 +10942,8 @@ describe('the app filter', () => {
     } finally { await session.stop(); vi.useRealTimers() }
   })
 
-  // The list alone is asked for whole: what else the host is asked is as before (docs/plans/2026-11-30-pro-app-swipe-design.md §5).
-  it.each(['switched', 'same', 'tabs', 'ignored'] as const)("a Harness Pro's pick asks for the whole ring, and so do its lists unless it was ignored: %s", async (answer) => {
+  // The Pro reads the scope as the round dial does (O19, #4862): its pick and every list it is sent ask as the round's.
+  it.each(['switched', 'same', 'tabs', 'ignored'] as const)("a Harness Pro's pick and its lists ask as a round dial's: %s", async (answer) => {
     const appFocus = vi.fn()
     const { host, pickApp, asked } = appHost({ appFocus })
     const { session, port } = await connect(host)
@@ -10976,66 +10954,12 @@ describe('the app filter', () => {
       expect(asked.at(-1)).toEqual({ apps: true })
       pickApp.mockReturnValueOnce(answer)
       port.say({ t: 'app.pick', app: 'vscode' })
-      await vi.waitFor(() => expect(pickApp.mock.calls).toEqual([['vscode', 'pick', true]]))
+      await vi.waitFor(() => expect(pickApp.mock.calls).toEqual([['vscode']]))
       await session.syncAgents()
-      expect(asked.at(-1)).toEqual(answer === 'ignored' ? { apps: true } : { apps: true, whole: true })
+      for (const opts of asked) expect(opts).toEqual({ apps: true })
       appFocus.mockClear()
       await session.viewChanged()
       expect(appFocus.mock.calls).toEqual([[{ apps: true }]])
-    } finally { await session.stop() }
-  })
-
-  it('wants the whole ring only while a Harness Pro that picked an app is connected', async () => {
-    const { host } = appHost()
-    const { session, port } = await connect(host)
-    try {
-      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...PRO })
-      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
-      expect(session.wantsWhole).toBe(false)
-      port.say({ t: 'app.pick', app: 'vscode' })
-      await vi.waitFor(() => expect(session.wantsWhole).toBe(true))
-    } finally { await session.stop() }
-    expect(session.wantsWhole).toBe(false)
-  })
-
-  // The port does not close when a Pro reboots: one back on firmware that does not say appFilter keeps its pick, but holds
-  // the single ring, and a read of an app's ring for it would turn a page no dial on the port shows.
-  it('a Harness Pro that picked, back on the same port without appFilter, wants no whole ring', async () => {
-    const { host } = appHost()
-    const { session, port } = await connect(host)
-    try {
-      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...PRO })
-      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
-      port.say({ t: 'app.pick', app: 'vscode' })
-      await vi.waitFor(() => expect(session.wantsWhole).toBe(true))
-      port.sent.length = 0
-      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...PRO, appFilter: undefined })
-      await vi.waitFor(() => expect(port.types()).toContain('welcome'))
-      expect(session.wantsApps).toBe(false)
-      expect(session.wantsWhole).toBe(false)
-    } finally { await session.stop() }
-  })
-
-  // The port does not close when a dial reboots, or when its board is swapped behind it.
-  it.each([
-    ['a dial that does not say members-v1', { mac: 'aa:bb', fw: '0.2.0', appFilter: 'v1' }],
-    ['another Pro', { mac: 'cc:dd', ...PRO }],
-  ])("a Pro's pick is not the next dial's on the same port: %s", async (_who, next) => {
-    const { host, pickApp, asked } = appHost()
-    const { session, port } = await connect(host)
-    try {
-      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...PRO })
-      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
-      port.say({ t: 'app.pick', app: 'vscode' })
-      await vi.waitFor(() => expect(pickApp).toHaveBeenCalled())
-      await session.syncAgents()
-      expect(asked.at(-1)).toEqual({ apps: true, whole: true })
-      port.sent.length = asked.length = 0
-      port.say({ t: 'hello', product: 'harness', ...next })
-      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
-      await session.syncAgents()
-      expect(asked.length).toBeGreaterThan(0)
-      expect(asked.every((opts) => !('whole' in (opts ?? {})))).toBe(true)
     } finally { await session.stop() }
   })
 
@@ -11927,7 +11851,7 @@ describe('the app filter', () => {
         clear(port)
         port.say({ t: 'app.pick', app: 'vscode' })
         await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
-        expect(pickApp).toHaveBeenCalledWith('vscode', 'pick', true)
+        expect(pickApp.mock.calls).toEqual([['vscode']])
         const frames = listFrames(port)
         expect(frames[0]).toMatchObject({ t: 'apps', shown: 'vscode' })
         expect(frames.filter((m) => m.t === 'agent').map((m) => m.id)).toEqual(['v1', 'v2'])

@@ -495,13 +495,11 @@ export interface CableHost {
   listAgents(): Promise<CableAgent[]>
   /** Pane rows and workspace identity from the same desktop announcement; with no window, `view: 'machine'` when the
    *  rows are this computer's agents instead. Asked with `apps` (a dial that says `appFilter`), the machine view is the
-   *  shown app's ring and `apps` the list the dial picks from. `whole`: a Harness Pro that picked an app, which is listed
-   *  every agent of the app picked. */
-  listAgentSnapshot?(opts?: { apps?: boolean; whole?: boolean }): Promise<{ agents: CableAgent[]; tab: string; total: number; view?: 'machine'; apps?: AppList }>
+   *  shown app's ring and `apps` the list the dial picks from, the same for a Harness Pro as for a round dial (#4862). */
+  listAgentSnapshot?(opts?: { apps?: boolean }): Promise<{ agents: CableAgent[]; tab: string; total: number; view?: 'machine'; apps?: AppList }>
   /** The dial picked an app, or a tapped notice turns it to its agent's app (`notice`). `ignored` on a window's tab;
-   *  `tabs` when Harness was picked on an app's ring, and the dials hold the window's tab again. `whole`: a Harness Pro
-   *  picked it, for its whole ring. */
-  pickApp?(app: string, cause?: 'pick' | 'notice', whole?: boolean): AppPick
+   *  `tabs` when Harness was picked on an app's ring, and the dials hold the window's tab again. */
+  pickApp?(app: string, cause?: 'pick' | 'notice'): AppPick
   /** A pick switched the dial to that app's ring, which landed on that agent (undefined for an empty ring): on tmux's or
    *  herdr's page the host brings the app holding its client. */
   pickLanded?(app: string, agentId: string | undefined): void
@@ -888,9 +886,6 @@ export class CableSession {
   /** `swarms: 'members-v1'`: `agentIds` and `members` on the swarms items, and the window's swarms while the view is an
    *  app's ring (syncSwarmsNow). The Harness Pro and Max alone say it: its `agent.open` is its move, and its ring goes whole. */
   private swarmMembers = false
-  /** A Harness Pro or Max that picked an app, until it unplugs or another dial greets on its port: its lists ask for the picked
-   *  app's whole ring. */
-  private wholePick = false
   /** `recap: 'long-v1'`: `full` on a summary. */
   private longRecap = false
   /** `activity: 'steps-v1'`: `action`, `elapsedSeconds` and `step` on turn.activity. */
@@ -954,7 +949,7 @@ export class CableSession {
 
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
-    this.questionTier = this.appCards = this.wholePick = this.needs = false
+    this.questionTier = this.appCards = this.needs = false
     this.seqOn = false
     this.seq = 0
     this.summarySeqs.clear()
@@ -1644,8 +1639,6 @@ export class CableSession {
         this.seq = 0
         this.summarySeqs.clear()
         const mac = str('mac') ?? ''
-        // Another dial on this port, or this one no longer a Pro or Max: the pick was not its own.
-        if (mac !== this.greetedMac || !this.swarmMembers) this.wholePick = false
         // Rule 1: every greeting is answered, but only an unfamiliar dial gets the full state.
         await this.send({
           t: 'welcome',
@@ -1889,8 +1882,8 @@ export class CableSession {
       case 'app.pick': {
         const app = str('app')
         if (!this.appFilter || !app || app.length > 16 || !this.host.pickApp) return
-        const picked = this.swarmMembers ? this.host.pickApp(app, 'pick', true) : this.host.pickApp(app)
-        if (this.swarmMembers && picked !== 'ignored') this.wholePick = true
+        // The Pro's pick is the round dial's: its ring is the scope the round reads (O19, #4862).
+        const picked = this.host.pickApp(app)
         if (picked === 'switched') {
           await this.syncAgents(true)
           // Where the dial lands on the new ring: the agent it showed, which the push steers it back to, when the ring
@@ -3293,7 +3286,7 @@ export class CableSession {
   /** The list this dial is sent: the shown app's ring for a dial that says `appFilter`, the single ring for one that does
    *  not, the tab's while a window holds it. */
   private async agentSnapshot() {
-    return this.host.listAgentSnapshot ? await this.host.listAgentSnapshot(this.wholePick ? { ...this.asItself, whole: true } : this.asItself) : {
+    return this.host.listAgentSnapshot ? await this.host.listAgentSnapshot(this.asItself) : {
       agents: await this.host.listAgents(), tab: this.host.activeSwarm(this.asItself), total: this.host.agentTotal(),
     }
   }
@@ -4010,10 +4003,6 @@ export class CableSession {
   get wantsStats(): boolean { return this.statsTurn && this.isConnected }
   /** A connected dial that says `appFilter`: only its reads should drive the app filter's choices. */
   get wantsApps(): boolean { return this.appFilter && this.isConnected }
-  /** A connected Harness Pro that picked an app and says `appFilter`: its lists ask for that app's whole ring, which the
-   *  reminders and opencode's held cards read for it alone. A Pro back on its port on firmware that does not say it keeps
-   *  its pick but holds the single ring. */
-  get wantsWhole(): boolean { return this.wholePick && this.wantsApps }
   /** A connected dial that says `needs`: the rows are read for one alone. */
   get wantsNeeds(): boolean { return this.needs && this.isConnected }
   /** What this dial asks the host as, wherever the answer differs by dial: one that says `appFilter` can hold an app's
