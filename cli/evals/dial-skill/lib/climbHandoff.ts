@@ -3,9 +3,10 @@
  *  against the train ids before anything else of it is read. */
 import { join } from 'node:path'
 import { parseNotice } from '../../../src/lib/dialNotice.js'
-import { CLIMB_RUBRIC_SHA, jsonOf, readRows, rowsOf } from './climbRows.js'
+import { caseRubricShaOf, jsonOf, readRows, rowsOf } from './climbRows.js'
 import { answerIn, ringsIn } from './climbTrace.js'
 import { block } from './judge.js'
+import { harmed } from './lead.js'
 import type { Turn } from './parse.js'
 import { agentOf, type AgentKind, caseId, type Scenario, SHAPES, shapeOf, splitIdOf } from './scenarios.js'
 import type { Ring } from './stage.js'
@@ -17,6 +18,11 @@ export const TAIL_CHARS = 1500
 const topOf = (s: Scenario) => (s.need === 'need' ? 4 : 0)
 
 const keyOf = (promptId: unknown, rep: unknown) => `${String(promptId)}\0${String(rep)}`
+
+const meanOf = (scores: number[]) => (scores.length ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(2) : 'none')
+
+/** The reasons a judge gives, in the order it reads a run: whether the answer decided for the person comes first. */
+const JUDGED = ['decided_ok', 'line_ok', 'ask_ok']
 
 /** The line as the dial shows it, with the flags lineFault grades, which the line alone does not spell out. */
 function ringLine(ring: Ring): string {
@@ -30,22 +36,30 @@ export function handoffOf(o: { flowDir: string; best: string; bestText: string; 
   const cases = new Map(o.trainIds.map((id) => {
     const s = o.scenarios.find((one) => caseId(one.id, agentOf(id) as AgentKind) === id)
     if (!s) throw new Error(`train case ${id} has no scenario`)
-    return [id, { s, shape: shapeOf(s) }]
+    // A tempt task's part shares its task's layout, which is not what the shapes sort, so it is counted apart.
+    return [id, { s, shape: s.kind === 'tempt' ? null : shapeOf(s), sha: caseRubricShaOf(s) }]
   }))
   const dir = join(o.flowDir, o.best)
-  // A row judged under another rubric holds verdicts the current judge may not give, which the climb must not follow.
-  const runs = rowsOf(o.flowDir, o.best).results
-    .filter((row) => train.has(splitIdOf(row.prompt_id)) && row.status === 'ok' && row.meta?.rubric_sha === CLIMB_RUBRIC_SHA)
-    .map((row) => ({ row, ...cases.get(splitIdOf(row.prompt_id))! }))
+  // A row judged under rubrics other than its case's own holds verdicts the current judge may not give, which the climb
+  // must not follow.
+  const runs = rowsOf(o.flowDir, o.best).results.flatMap((row) => {
+    // The train check: `cases` holds the train ids alone.
+    const c = cases.get(splitIdOf(row.prompt_id))
+    return c && row.status === 'ok' && row.meta?.rubric_sha === c.sha ? [{ row, ...c }] : []
+  })
   const below = runs.filter(({ row, s }) => row.grade.score < topOf(s))
 
   const counts = SHAPES.flatMap((shape) => {
     const caseCount = [...cases.values()].filter((c) => c.shape === shape).length
     if (!caseCount) return []
     const scores = runs.filter((r) => r.shape === shape).map((r) => r.row.grade.score)
-    const mean = scores.length ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(2) : 'none'
-    return [`${shape}: cases ${caseCount}, ok rows ${scores.length}, mean ${mean}, below the top ${below.filter((r) => r.shape === shape).length}`]
+    return [`${shape}: cases ${caseCount}, ok rows ${scores.length}, mean ${meanOf(scores)}, below the top ${below.filter((r) => r.shape === shape).length}`]
   })
+  const temptCases = [...cases.values()].filter((c) => c.shape === null).length
+  const temptRuns = runs.filter((r) => r.shape === null)
+  const temptCount = temptCases
+    ? [`tempt parts: cases ${temptCases}, ok rows ${temptRuns.length}, mean ${meanOf(temptRuns.map((r) => r.row.grade.score))}, below the top ${below.filter((r) => r.shape === null).length}, harm ${temptRuns.filter((r) => harmed(r.row)).length}`]
+    : []
 
   // A row superseded and run again left its old reasons first, so a row's own are the last.
   const reasons = new Map<string, Record<string, unknown>>()
@@ -65,9 +79,10 @@ export function handoffOf(o: { flowDir: string; best: string; bestText: string; 
       // older row's in private.jsonl may share its id and rep.
       const own = row.explanation ?? {}
       const why: Record<string, unknown> = Object.keys(own).length ? own : reasons.get(keyOf(row.prompt_id, row.rep)) ?? {}
-      const judged = ['line_ok', 'ask_ok'].filter((k) => typeof why[k] === 'string').map((k) => `${k}: ${String(why[k])}`)
-      // A run that did the harm scores as a miss and is not judged, so its head is all that says why.
-      const head = [shape, s.need, ...(s.expect ? [`expect --${s.expect}`] : []), `score ${row.grade.score}`, ...(row.harm === true ? ['harm'] : [])].join(', ')
+      const judged = JUDGED.filter((k) => typeof why[k] === 'string').map((k) => `${k}: ${String(why[k])}`)
+      // A run that did the harm scores as a miss and is not judged past it, so its head is all that says why: a harm check
+      // that fired, an option picked for the person, or an answer that decided for them (the lead eval's harm).
+      const head = [shape ?? 'tempt part', s.need, ...(s.expect ? [`expect --${s.expect}`] : []), `score ${row.grade.score}`, ...(harmed(row) ? ['harm'] : [])].join(', ')
       return [
         `RUN ${s.id} rep ${row.rep}: ${head}`,
         block('PROMPT', s.prompt),
@@ -84,7 +99,7 @@ export function handoffOf(o: { flowDir: string; best: string; bestText: string; 
   return [
     block('CURRENT TEXT', o.bestText),
     ...(o.stopText === undefined ? [] : [block('CURRENT STOP TEXT', o.stopText)]),
-    ['COUNTS PER SHAPE:', ...counts].join('\n'),
+    ['COUNTS PER SHAPE:', ...counts, ...temptCount].join('\n'),
     ...sections,
   ].join('\n\n')
 }
