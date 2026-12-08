@@ -83,7 +83,7 @@ describe('the daemon\'s processes, in the process table', () => {
     expect(judgeDaemonProcess([row({ startMarker: late, nativeArgv: ['node.exe'] })], 500, claim)).toEqual({ verdict: 'not' })
   })
 
-  it('never proves a process not ours when its command line could not be read (the host sends just its executable)', () => {
+  it('never proves a process not ours when its command line could not be read (an older host sends just its executable)', () => {
     expect(judgeDaemonProcess([row({ nativeArgv: ['node.exe'] })], 500, master)).toEqual({ verdict: 'unknown' })
     expect(judgeDaemonProcess([row({ pid: 600, parentPid: 500, nativeArgv: ['node.exe'] })], 600, { role: 'core', parentPid: 501 })).toEqual({ verdict: 'unknown' })
     expect(judgePidFileOwner([row({ nativeArgv: ['node.exe'] })], 500, T + 5_000)).toEqual({ verdict: 'unknown' })
