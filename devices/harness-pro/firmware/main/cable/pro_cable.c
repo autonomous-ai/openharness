@@ -16,6 +16,7 @@
 #include "cable_link.h"
 #include "cable_machines.h"
 #include "cable_scroll.h"
+#include "display/terminal.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -191,7 +192,8 @@ const char *pro_cable_fw_version(void)
 // ── settings ────────────────────────────────────────────────────────────────────────────────────────
 // The app's per-device card (Sound, Brightness, Voice language). The wire brightness is a percent, like the round
 // dial's; NVS and the panel keep 0..255. The round-only fields are fixed: the app parses the object only when every key
-// is present, and a set that names one of them differently is refused.
+// is present, and a set that names one of them differently is refused. face is the glass, in pixels across (HT_WIDTH:
+// the Pro's 720, a Max's 1920), for the app's facts line; no host sets it.
 static int bright_pct(void) { return (config_load_brightness() * 100 + 127) / 255; }
 
 static bool msg_settings(cJSON **root)
@@ -202,7 +204,7 @@ static bool msg_settings(cJSON **root)
     cJSON *o = cJSON_CreateObject();
     if (!o || !cJSON_AddItemToObject(*root, "settings", o)) { cJSON_Delete(o); return msg_check(root, false); }
     return msg_check(root, cJSON_AddNumberToObject(o, "brightness", bright_pct()) &&
-                           cJSON_AddNumberToObject(o, "character", 0) && cJSON_AddNumberToObject(o, "face", 0) &&
+                           cJSON_AddNumberToObject(o, "character", 0) && cJSON_AddNumberToObject(o, "face", HT_WIDTH) &&
                            cJSON_AddStringToObject(o, "voiceLang", lang) &&
                            cJSON_AddBoolToObject(o, "muted", config_load_muted()) &&
                            cJSON_AddBoolToObject(o, "quiet", false) && cJSON_AddBoolToObject(o, "straightTitle", false) &&
