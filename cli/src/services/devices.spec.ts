@@ -12664,6 +12664,26 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(ends()).toEqual([])
         })
 
+        // A `turn.send` frame waits for no answer, and the cable session tells no `spoke` after it: its words that reached
+        // the pane close its plain card as they reach it, and leave nothing a later `spoke` would take for them (#4829).
+        it('plain words of a turn.send frame that reached it close its plain card, and no card rung later', async () => {
+          const { listener, delivered, tell } = paneRig()
+          const LATER = 'The staging tests passed'
+          await plugged([NEEDS], async ([dial]) => {
+            ring(listener, LINE, 's-h1')
+            dial.say({ t: 'turn.send', agentId: 'h1', text: 'run the tests' })
+            await eventually(() => expect(delivered()).toEqual(['h1', 'run the tests', DIAL_ID]))
+            tell('delivered')
+            await eventually(() => expect(left(listener, 's-h1')).toEqual([]))
+            await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
+            ring(listener, LATER, 's-h1')
+          })
+          // Its next words that went by turns.send, which the cable session tells it spoke: nothing says they reached it.
+          seen.host.spoke!('h1')
+          expect(left(listener, 's-h1')).toEqual([LATER])
+          expect(ends()).toEqual(['[device] notice · voice'])
+        })
+
         // It answers ok whatever came of the words: nothing says they reached it.
         it('plain voice to it with no card on the dials goes by turns.send as before, and closes nothing', async () => {
           const { listener, core } = paneRig({ transcribe: async () => 'run the tests' })
