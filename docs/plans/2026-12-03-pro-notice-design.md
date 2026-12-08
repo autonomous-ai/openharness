@@ -22,7 +22,9 @@ easier to read.
 - **✕ top right** on the card page.
 - **k/N just above the Reply / Clarify buttons**, centred.
 - **No bell and no count on any agent screen or on Home**: the agent screens stay as they are today. An agent with a
-  card shows today's asking face, its question in the speech bubble.
+  card shows today's asking face, its question in the speech bubble. **Replaced (Diego, 2026-12-08):** a card never
+  shows on its agent's face, which keeps the agent's last recap, as on the round dial; the card is in Notices and on its
+  page. Only a wait or a pane question asks.
 - **Every gesture stays as the Pro has it today**: a swipe up from the bottom edge goes Home from an agent's screen or
   its recap (and goes back from Notices); a pull down from the top opens Notices. The cards come back from Notices:
   each card is one `asks` row, and a tap on it opens that card's page.
@@ -50,7 +52,7 @@ easier to read.
 
 | # | Point | Decision |
 |---|---|---|
-| Q1 | Who asks, with `needs` on | an agent that holds a row that does not proceed, or a stored question from a pane question's `question` frame (as today). A library status of `question` alone is not asking (it has no words) |
+| Q1 | Who asks, with `needs` on | an agent that holds a row that does not proceed, or a stored question from a pane question's `question` frame (as today). A library status of `question` alone is not asking (it has no words). Since 2026-12-08 (Diego): a wait or pane row, never a card, so a card alone no longer refuses the agent's voice |
 | Q2 | The mark in the name row | the Pro's 44 px engine logo (no new size baked) |
 | Q3 | `Answer in <where>` and `Tap to open` | `ph_sb_32` (the Pro has no 30 px face) |
 | Q4 | A tap on a pane question's page | when the Pro holds the agent: the screen is set aside and the agent's screen shows, as a Notices row tap does today (`agent.open` without `id`, a move as today); when it does not: `agent.open {agentId, id}` and the page stays, as a card's tap |
@@ -60,7 +62,7 @@ easier to read.
 
 | # | Screen | Rule |
 |---|---|---|
-| 0 | An agent with a card, on its own screen | today's asking face: the ASK pet, its newest row's line in the speech bubble (3 rows, `ph_sb_34`), unchanged |
+| 0 | An agent with a card, on its own screen | today's asking face: the ASK pet, its newest row's line in the speech bubble (3 rows, `ph_sb_34`), unchanged. Since 2026-12-08 (Diego): its own face and last recap, as on the round dial; only a wait or a pane question shows the asking face |
 | 1 | A card arrives | its page takes the screen over whatever was there (but the guards below), newest first; ✕ top right; `k/N` above the buttons when there are two or more |
 | 2 | A long card | the letter scrolls under a vertical drag; fades at the top once scrolled and at the bottom while there is more; the name, ✕, `k/N` and the buttons do not move |
 | 3 | A swipe sideways | the next or the previous card; a Codex card has Reply alone, centred |
