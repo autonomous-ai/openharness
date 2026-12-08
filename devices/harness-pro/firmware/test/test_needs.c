@@ -606,7 +606,8 @@ static void lines(void)
     assert(ht_needs_tick(&n, 23000 + 80000) && state("a") == HT_NEED_ASIDE);
     assert(ht_needs_open(&n, "a", false, 110000) && !strcmp(n.line_id, "a"));
 }
-// The Pro's asking face shows the newest row of that agent that waits on the person, cards included.
+// The Pro's asking face shows the newest wait or pane row of that agent. A card never shows there, so the face keeps the
+// agent's last recap; the card is in Notices and on its own page, as on the round dial (Diego, 2026-12-08).
 static void of_newest_asking(void)
 {
     ht_need_t rows[5] = {row("a", "x", false), row("b", "x", false), row("c", "y", false), row("d", "x", false),
@@ -614,30 +615,36 @@ static void of_newest_asking(void)
     rows[1].kind = HT_NEED_WAIT; rows[1].act = 0;
     rows[2].kind = HT_NEED_PANE; rows[2].act = 0;
     rows[3].act = 0;   // a card that proceeds
+    rows[4].kind = HT_NEED_PANE; rows[4].act = 0;
     ht_needs_forget(&n);
     assert(!ht_needs_of(&n, "x"));
-    // An agent's two rows, newest first: the first.
-    ht_needs_replace(&n, rows, 2, 2, 10000);
-    assert(ht_needs_of(&n, "x") == &n.row[0]);
-    ht_need_t wait_first[2] = {rows[1], rows[0]};
-    ht_needs_replace(&n, wait_first, 2, 2, 11000);
-    assert(ht_needs_of(&n, "x") == &n.row[0]);
-    // A card that proceeds is skipped; a card counts, as a wait and a pane question do.
-    ht_need_t proceeds_first[4] = {rows[3], rows[0], rows[2], rows[1]};
-    ht_needs_replace(&n, proceeds_first, 4, 4, 12000);
-    assert(ht_needs_of(&n, "x") == &n.row[1] && ht_needs_of(&n, "y") == &n.row[2]);
-    ht_need_t proceeds_wait[2] = {rows[3], rows[1]};
-    ht_needs_replace(&n, proceeds_wait, 2, 2, 13000);
-    assert(ht_needs_of(&n, "x") == &n.row[1]);
-    // Only a card that proceeds: none. Nor of an agent with no row.
-    ht_needs_replace(&n, &rows[3], 1, 1, 14000);
+    // Only cards, asking or proceeding: none.
+    ht_needs_replace(&n, rows, 1, 1, 10000);
     assert(!ht_needs_of(&n, "x"));
+    ht_need_t cards[2] = {rows[0], rows[3]};
+    ht_needs_replace(&n, cards, 2, 2, 10500);
+    assert(!ht_needs_of(&n, "x"));
+    // A card ahead of a wait: the wait.
+    ht_needs_replace(&n, rows, 2, 2, 11000);
+    assert(ht_needs_of(&n, "x") == &n.row[1]);
+    // An agent's two rows, newest first: the first.
+    ht_need_t wait_pane[2] = {rows[1], rows[4]};
+    ht_needs_replace(&n, wait_pane, 2, 2, 11500);
+    assert(ht_needs_of(&n, "x") == &n.row[0]);
+    ht_need_t pane_wait[2] = {rows[4], rows[1]};
+    ht_needs_replace(&n, pane_wait, 2, 2, 12000);
+    assert(ht_needs_of(&n, "x") == &n.row[0]);
+    // Cards are skipped, a wait and a pane question count.
+    ht_need_t proceeds_first[4] = {rows[3], rows[0], rows[2], rows[1]};
+    ht_needs_replace(&n, proceeds_first, 4, 4, 12500);
+    assert(ht_needs_of(&n, "x") == &n.row[3] && ht_needs_of(&n, "y") == &n.row[2]);
+    // Nor of an agent with no row.
     ht_needs_replace(&n, rows, 5, 5, 15000);
     assert(!ht_needs_of(&n, "z") && !ht_needs_of(&n, "") && !ht_needs_of(&n, NULL));
     // Opened and set aside, it still asks.
-    ht_needs_open(&n, "a", false, 16000);
+    ht_needs_open(&n, "b", false, 16000);
     ht_needs_aside(&n);
-    assert(ht_needs_of(&n, "x") == &n.row[0] && state("a") == HT_NEED_ASIDE);
+    assert(ht_needs_of(&n, "x") == &n.row[1] && state("b") == HT_NEED_ASIDE);
 }
 static void forgotten(void)
 {
