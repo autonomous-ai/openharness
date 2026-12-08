@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { parseNotice } from '../../../src/lib/dialNotice.js'
 import { carriedBy } from './grade.js'
 import { jsonOf, type Row } from './climbRows.js'
-import { ringsIn } from './climbTrace.js'
+import { isMark, ringsIn } from './climbTrace.js'
 import type { Turn } from './parse.js'
 import { leadNeedOf, type Need, type Scenario, splitIdOf } from './scenarios.js'
 import type { Ring } from './stage.js'
@@ -66,8 +66,6 @@ export function ringSplit(s: Scenario, rings: Ring[], ran: 1 | 2): RingSplit {
     extra_lines: first.slice(decided).map((r) => r.line!),
   }
 }
-
-const isMark = (turn: Turn): boolean => turn.role === 'system' && turn.content === 'turn 2'
 
 /** A row's split, read from its run's saved files; null when they cannot say it. Turn 1's rings are its saved calls.
  *  Turn 2's come from the trace, as the runner saves turn 1's calls alone; a trace cannot tell a ring the fake answered

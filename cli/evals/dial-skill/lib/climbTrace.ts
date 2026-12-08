@@ -7,7 +7,7 @@ import { type Ring, ringOf } from './stage.js'
 /** The calls that run a command: Claude's Bash, and Codex's, typed or from a source. */
 const RUNS = new Set(['Bash', 'exec_command', 'write_stdin', 'exec'])
 /** The runner puts this turn between a two-turn run's turns. */
-const isMark = (turn: Turn): boolean => turn.role === 'system' && turn.content === 'turn 2'
+export const isMark = (turn: Turn): boolean => turn.role === 'system' && turn.content === 'turn 2'
 
 /** Whether the call holds a command that ran, as Claude's Bash and a Codex item do (lib/codexRollout.ts); a Codex call
  *  that left no item, or a script's source, only asked for one. */
