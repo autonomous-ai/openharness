@@ -1,10 +1,14 @@
-import { describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { composeNotice, NOTICE_FULL, NOTICE_HOUR_MAX, NOTICE_HOUR_MS, type NoticeAsk } from '../lib/dialNotice.js'
 import { localDay } from '../lib/notifyTier.js'
 import {
   type GoneCard, type ListedAgent, listedAgent, NOTICE_REASON, noticeAnswered, type NoticeCaller, type NoticeEnd, noticeKeys,
   type NoticeReason, Notices, NOTICE_OPEN_MAX, NOTICES_PENDING_MAX, type StoredNotice,
 } from './notices.js'
+import { NOTICES_FILE, NoticeFile } from './noticeFile.js'
 
 type Call = ['ask', string, string, unknown] | ['close', string, string] | ['hold', string, string, unknown]
 
@@ -2538,5 +2542,30 @@ describe('the limits gate the sound, and the same text is the open card', () => 
     // On the dial again, held: it rang before the restart.
     expect(rig.calls).toEqual([['hold', 'a', qid(90), card(W(90))]])
     expect(news(rig)).toEqual([[cid(90), undefined]])
+  })
+
+  // Two restored proceeding cards of one session, under two agents' ids: the same text of one makes both the caller's,
+  // which then holds one proceeding card, the one it said again, whose id it was answered. Two would make the file
+  // unreadable to a build that keeps one an agent, and every card in it lost at the next start.
+  it('the same text that finds a restored proceeding card leaves one proceeding card, and the file reads back', () => {
+    const restored: StoredNotice[] = [
+      { agentId: 'x', keys: ['claude:S'], id: qid(91), line: P(1), host: 'orca', at: NOW - 2 * MIN },
+      { agentId: 'y', keys: ['claude:S'], id: qid(92), line: P(2), host: 'orca', at: NOW - MIN },
+    ]
+    const rig = desk({ clock: NOW, keys: { x: ['claude:S'] }, restored })
+    expect(rig.notices.notify(notice(P(1), 'x'))).toEqual({ result: 'shown', card: { id: cid(91), kind: 'proceeding' }, same: true })
+    expect(rig.notices.list(by('x')).map(({ id, kind }) => [id, kind])).toEqual([[cid(91), 'proceeding']])
+    expect(rig.ends).toEqual([['x', cid(92), 'proceeding', 'replaced']])
+    const folder = mkdtempSync(join(tmpdir(), 'dial-notices-'))
+    onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
+    const file = join(folder, NOTICES_FILE)
+    const logs: string[] = []
+    const noticeFile = (cards: () => readonly StoredNotice[]) =>
+      new NoticeFile({ file, cards, after: () => () => {}, log: (line) => logs.push(line) })
+    const written = noticeFile(() => rig.notices.stored())
+    written.changed()
+    written.close()
+    expect(noticeFile(() => []).load()).toStrictEqual(rig.notices.stored())
+    expect(logs).toEqual([])
   })
 })
