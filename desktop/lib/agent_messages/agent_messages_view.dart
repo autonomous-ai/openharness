@@ -457,11 +457,30 @@ String agentMessageTime(DateTime at, {DateTime? now}) {
 }
 
 /// The row's state: one word when every recipient is in it, else each
-/// recipient's. Failed ones say why.
+/// recipient's. Failed ones say why. A key command reads `sent`, or its
+/// refusal as the state itself: it is short and is the whole result.
 ({String text, bool failed, String? reasons}) agentMessageStateLabel(
   AgentMessage message,
   String Function(AgentMessageParty) nameOf,
 ) {
+  if (message.isKeys) {
+    final parts = [
+      for (final r in message.to)
+        switch (message.statusOf(r)) {
+          AgentMessageStatus(state: AgentMessageState.delivered) => 'sent',
+          AgentMessageStatus(state: AgentMessageState.failed, :final reason) =>
+            reason ?? AgentMessageState.failed.name,
+          _ => AgentMessageState.queued.name,
+        },
+    ];
+    return (
+      text: parts.join(' · '),
+      failed: message.to.any(
+        (r) => message.stateOf(r) == AgentMessageState.failed,
+      ),
+      reasons: null,
+    );
+  }
   final states = [for (final r in message.to) message.stateOf(r)];
   final reasons = [
     for (final r in message.to)
