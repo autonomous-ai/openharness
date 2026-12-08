@@ -186,6 +186,9 @@ interface InputState {
   paneWait: boolean
   /** That message is being written while its pane is read again: it is typed if the pane can send it. */
   pasting: boolean
+  /** The person was told a delivery waited out their draft ([BOX_NOT_EMPTY]): told once, until a turn starts or a delivery is
+   *  typed, however many deliveries that draft holds (an agent browser's notice is tried three times). */
+  draftTold: boolean
   /** The message awaiting confirmation is a first task an earlier daemon typed ([adoptTypedFirstTask]): this one never
    *  pasted it, and the box may hold the person's draft, so it gets an Enter only on a box read to hold it. */
   adopted: boolean
@@ -591,6 +594,7 @@ export class SessionInputController {
         firstTask: false,
         paneWait: false,
         pasting: false,
+        draftTold: false,
         adopted: false,
         cleared: false,
         clearing: false,
@@ -919,6 +923,7 @@ export class SessionInputController {
     state.settleTimer = null
     state.settling = false
     state.turnOpen = true
+    state.draftTold = false
     state.lastPrompt = userMessage
     // The row keeps a typed first task until a turn takes it (lib/registry.ts `firstTaskTyped`): this is that turn when it is
     // the task's text. Another's, a message ahead of it say, takes nothing.
@@ -1330,7 +1335,8 @@ export class SessionInputController {
       if (boxNotEmpty(delivery)) {
         console.warn(`[inject] ${sid(sessionId)} not typed · engine=${session.engine} · a draft stayed in its box for ${PANE_WAIT_MAX_MS / 1000} s`)
         this.finishDelivery(sessionId, state, 'rejected', 'draft_open')
-        this.deps.onError(sessionId, 'A message was not typed: your draft stayed in the prompt.')
+        if (!state.draftTold) this.deps.onError(sessionId, 'A message was not typed: your draft stayed in the prompt.')
+        state.draftTold = true
         return
       }
       if (paneNotReady(delivery)) {
@@ -1348,6 +1354,7 @@ export class SessionInputController {
         return
       }
       console.log(`[inject] ${sid(sessionId)} paste ok · engine=${session.engine} · target=${session.agentId} · len=${content.length}`)
+      state.draftTold = false
       if (intoRunningTurn && state.turnOpen && state.observedStart === undefined && (typeof delivery === 'boolean' || delivery.state === 'succeeded')) {
         // The same turn ran from before the paste to after it: the engine holds the message as its follow-up, as a person's
         // typed mid-turn is settled `taken`. No turn of its own may come to say so (Codex steers the running turn), so it
