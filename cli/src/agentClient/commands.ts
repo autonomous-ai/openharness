@@ -119,8 +119,9 @@ ${ON_MACHINE}`
 export const DELETE_USAGE = `Usage: harness delete <name> [--json]
 
 Stops the harness and erases its conversation and everything Harness keeps of it: its saved screen, recaps, search
-rows and task records. Its folder is kept. An engine's own store Harness cannot erase is kept, and the output says so.
-A closed harness can be deleted too. An agent may delete only harnesses it started: deleting another's exits 5.
+rows and task records. Its folder is kept. A conversation Harness cannot prove safe to erase is kept, and the output
+says what and where. A closed harness can be deleted too, however long ago it closed; a Terminal, by its id.
+An agent may delete only harnesses it started: deleting another's exits 5.
 This computer only.`
 export const WHOAMI_USAGE = `Usage: harness whoami [--json]
 
@@ -2051,8 +2052,15 @@ export function deleteCommand(argv: readonly string[], deps: ClientDeps = {}): P
     const o = await opened(s, true)
     let t: Target | null = null
     try {
-      t = await target(s, o, names[0])
-      const name = t.frame.name ?? t.frame.id.slice(0, 8)
+      // A Terminal is the person's, and every other verb leaves it out (`named`), so `harness delete <its id>` found
+      // none: three Terminals closed in September could not be deleted (#4901). Its whole id alone names it, so a
+      // name meant for a harness never deletes a person's shell.
+      const wanted = names[0].trim().toLowerCase()
+      const shell = o.frames.find((f) => f.engine === 'terminal' && f.id.toLowerCase() === wanted)
+      t = shell
+        ? { daemon: o.daemon, frame: shell, machineId: o.where.machineId, machine: o.machine, yours: yoursOn(o, o.where.machineId, shell.id), remote: false }
+        : await target(s, o, names[0])
+      const name = t.frame.name || t.frame.id.slice(0, 8)
       if (t.frame.location === 'cloud') throw new UsageError(`${name} runs in its maker's cloud: delete it there.`)
       // An agent's harness on another machine is found by its record: its purge is that machine's owner's to ask.
       if (t.remote) throw new UsageError(`${name} runs on another machine: harness delete works on this computer only.`)
