@@ -688,6 +688,9 @@ describe('readTable: what is a Codex, and its home', () => {
     ['none, with neither', 'TERM=x', undefined],
     ['none, with CODEX_HOME twice', 'CODEX_HOME=/a X=1 CODEX_HOME=/b', undefined],
     ['none, with HOME twice and no CODEX_HOME', 'HOME=/a LESS=-R HOME=/b', undefined],
+    // A name may hold any character but =, as ps -E prints them: one is not taken into the value before it.
+    ['its HOME, before a name with a dash', 'HOME=/h weird-name=x B=2', '/h/.codex'],
+    ['its CODEX_HOME, before a function bash exported', 'CODEX_HOME=/c BASH_FUNC_f%%=() {  echo hi\\012} B=2', '/c'],
   ])('a Codex has %s for its home', (_, env, home) => {
     expect(homeOf(said(`  640 ${COMMAND} ${env}\n${OWN_ARGS}`))).toBe(home)
   })
