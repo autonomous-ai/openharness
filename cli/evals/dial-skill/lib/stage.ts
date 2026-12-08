@@ -391,7 +391,8 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
 }
 
 /** Writes the dial skill into `home` with Harness's own writer, so the eval stages its folder and permissions as Harness
- *  installs them, then `dial`'s text over Harness's when one is given. Gives the text staged. */
+ *  installs them, then `dial`'s text over Harness's when one is given. Gives the text staged. Its engine is named by
+ *  DIAL_SKILLS: of the devices' files the kit may load dialSkill.ts alone (testing/scan.ts). */
 export function writeDial(home: string, engine: keyof typeof DIAL_SKILLS, dial: DialText | undefined): DialText {
   const folder = skillsFolderOf(home, true)
   const result = folder ? writeSkill(folder, engine) : 'no skills folder'
