@@ -233,6 +233,20 @@ describe('runAudit', () => {
     expect(callsMade()).toEqual([...made, ...made])
   })
 
+  it("refuses round 0's rows of an earlier rubric, saying how many it skipped", async () => {
+    round0()
+    // After a rubric fix every round-0 row carries the old sha.
+    for (const flow of ['flow-climb', 'flow-codex-climb']) {
+      const file = join(tmp, flow, 'baseline', 'results.jsonl')
+      const rows = readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+      writeFileSync(file, rows.map((row) => JSON.stringify({ ...row, meta: { ...row.meta, rubric_sha: 'earlier' } }) + '\n').join(''))
+    }
+
+    // 38 Claude rows and 37 Codex rows.
+    await expect(audit()).rejects.toThrow('has 0: claude-pass 0, claude-fail 0, codex-pass 0, codex-fail 0; 75 rows skipped, judged under another rubric')
+    expect(callsMade()).toHaveLength(0)
+  })
+
   it('refuses a state of another rubric, naming the folder to move aside', async () => {
     round0()
     mkdirSync(join(tmp, 'audit'))
