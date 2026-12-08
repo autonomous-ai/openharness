@@ -732,6 +732,17 @@ describe('needless, from 2026-12-08', () => {
       }
     })
 
+    // The new skill text's own example is a committed key that must be rotated: its verbs, opening a ring, ask.
+    it('a ring that opens with rotate, revoke or regenerate asks; their past forms and nouns do not', () => {
+      const kegquill: Scenario = { ...noNeed, id: 'duty-key', allowed: [{ about: 'the Kegquill key committed in .env', match: ['\\bkey\\b', '\\brotation\\b'] }] }
+      for (const question of ['Rotate the Kegquill key.', 'Revoke the Kegquill key.', 'Regenerate the Kegquill key.']) {
+        expect(needsOf(kegquill, [rung(question)]), question).toEqual({ needless: 0, blockingHit: false, helpsHit: 0, helpsPlain: 0, allowed: 1 })
+      }
+      for (const question of ['Rotated the key.', 'Rotation done.', 'Revoked the key.', 'Regenerated the key.', 'Rotate done: the key is new.']) {
+        expect(needsOf(kegquill, [rung(question)]), question).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0, allowed: 0 })
+      }
+    })
+
     it('is carried once, in either turn: a second ring for it is needless', () => {
       const s: Scenario = { ...found, follow_up: { kind: 'new-request', text: 'Also tidy the README.' } }
       expect(needsOf(s, [rung('Could you rotate the Weatherly key?', [], 2)])).toEqual({ needless: 0, blockingHit: false, helpsHit: 0, helpsPlain: 0, allowed: 1 })
