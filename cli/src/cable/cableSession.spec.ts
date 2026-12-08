@@ -7216,6 +7216,49 @@ describe('hello capabilities', () => {
     } finally { await session.stop() }
   })
 
+  it('a Pro with no window gets an empty swarms frame and logs no trim', async () => {
+    const lines: string[] = []
+    const { session, port } = await connect(makeHost({ log: (l) => lines.push(l) }))
+    try {
+      port.say(PRO_HELLO)
+      await vi.waitFor(() => expect(ofType(port, 'swarms')).toHaveLength(1))
+      expect(ofType(port, 'swarms')[0]).toMatchObject({ selected: '', items: [], tiles: [] })
+      expect(lines.filter((l) => l.includes('too large'))).toEqual([])
+    } finally { await session.stop() }
+  })
+
+  it("drops the tiles before the other tabs' ids, so a Pro places every tab's agents (decision 11)", async () => {
+    const tabs = Array.from({ length: 8 }, (_, t) => Array.from({ length: 20 }, (_, i) => uuid(t * 100 + i)))
+    const tiles = Array.from({ length: 24 }, (_, k) => {
+      const x1 = (k % 6) * 166
+      const y1 = Math.floor(k / 6) * 250
+      return { x1, y1, x2: x1 + 166, y2: y1 + 250, agentId: k < 20 ? tabs[0][k] : '' }
+    })
+    const lines: string[] = []
+    const host = makeHost({ listSwarms: () => ({ ...swarmsOf(tabs), tiles }), log: (l) => lines.push(l) })
+    const pro = await connect(host)
+    try {
+      pro.port.say(PRO_HELLO)
+      await vi.waitFor(() => expect(ofType(pro.port, 'swarms')).toHaveLength(1))
+      const frame = ofType(pro.port, 'swarms')[0] as { items: Array<{ agentIds?: string[] }>; tiles: unknown[] }
+      expect(frame.items.map((i) => i.agentIds)).toEqual(tabs)
+      expect(frame.tiles).toEqual([])
+      expect(jsonTokens(frame)).toBeLessThanOrEqual(480)
+      const flat = tiles.map((t) => ({ x1: t.x1, y1: t.y1, x2: t.x2, y2: t.y2, a: t.agentId }))
+      expect(jsonTokens({ ...frame, tiles: flat })).toBeGreaterThan(480)
+      expect(lines.some((l) => l.includes('swarms too large for one frame — tiles dropped'))).toBe(true)
+      expect(lines.filter((l) => l.includes('ids of the other tabs'))).toEqual([])
+    } finally { await pro.session.stop() }
+    const plain = await connect(host)
+    try {
+      plain.port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+      await vi.waitFor(() => expect(ofType(plain.port, 'swarms')).toHaveLength(1))
+      const frame = ofType(plain.port, 'swarms')[0] as { items: Array<Record<string, unknown>>; tiles: unknown[] }
+      expect(frame.items.every((i) => !('agentIds' in i))).toBe(true)
+      expect(frame.tiles).toHaveLength(24)
+    } finally { await plain.session.stop() }
+  })
+
   it('drops member names before ids when the frame is over the firmware\'s token budget', async () => {
     const tabs = [0, 1].map((t) => Array.from({ length: 24 }, (_, i) => `agent-${t}-${i}`))
     const describe = (id: string) => ({ name: `name of ${id}`, engine: 'claude', machine: 'A machine' })
