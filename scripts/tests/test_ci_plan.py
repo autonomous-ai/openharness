@@ -952,11 +952,13 @@ class SelectionTests(unittest.TestCase):
                 self.assertTrue((REPOSITORY / path).is_file())
 
     def test_the_dial_card_e2e_files_and_what_decides_them_are_in_the_checkout(self):
-        full_checkout(self, "cli/e2e", "cli/src/cable", "cli/src/services", "cli/src/lib", "cli/src/devices")
+        full_checkout(self, "cli/e2e", "cli/src/cable", "cli/src/services", "cli/src/lib", "cli/src/devices",
+                      "cli/src/deviceClaude")
         for path in (*planner.LINUX_E2E_DIAL_CARD_FILES, *planner.LINUX_E2E_DIAL_CARD_PATHS,
                      *planner.LINUX_E2E_DIAL_NEEDS_FILES, *planner.LINUX_E2E_DIAL_NEEDS_PATHS,
                      *planner.LINUX_E2E_DIAL_USAGE_FILES, *planner.LINUX_E2E_DIAL_USAGE_PATHS,
-                     *planner.LINUX_E2E_DIAL_STOP_LOOK_FILES, *planner.LINUX_E2E_DIAL_STOP_LOOK_PATHS):
+                     *planner.LINUX_E2E_DIAL_STOP_LOOK_FILES, *planner.LINUX_E2E_DIAL_STOP_LOOK_PATHS,
+                     *planner.LINUX_E2E_HARDWARE_WATCH_FILES, *planner.LINUX_E2E_HARDWARE_WATCH_PATHS):
             with self.subTest(path=path):
                 self.assertTrue((REPOSITORY / path).is_file())
 
@@ -1638,14 +1640,15 @@ class GitPlanTests(unittest.TestCase):
         command, sends, rules = "cli/src/devices/notice.ts", "cli/src/cable/replySends.ts", "cli/src/cable/noticeRules.ts"
         mode, listener = "cli/src/cable/notifyMode.ts", "cli/src/services/devicesListener.ts"
         counts, counts_file = "cli/src/cable/dialUsage.ts", "cli/src/cable/dialUsageFile.ts"
+        stop, observed = "cli/src/deviceClaude/stop.ts", "cli/src/cable/hosts/observed.ts"
         # A cable file no group covers.
         other = "cli/src/cable/dialText.ts"
         adapter = "cli/src/cable/hosts/orca.ts"
         notify, rows, usage = "cli/e2e/deviceNotify.e2e.ts", "cli/e2e/dialNeeds.e2e.ts", "cli/e2e/dialUsage.e2e.ts"
-        stop_look = "cli/e2e/deviceStopLook.e2e.ts"
-        for path in (planner.LINUX_E2E_CANARY, notify, rows, usage, stop_look, *planner.LINUX_E2E_ORCA_FILES,
+        stop_look, hardware = "cli/e2e/deviceStopLook.e2e.ts", "cli/e2e/hardwareWatch.e2e.ts"
+        for path in (planner.LINUX_E2E_CANARY, notify, rows, usage, stop_look, hardware, *planner.LINUX_E2E_ORCA_FILES,
                      *APP_EVAL_FILES, notices, needs, devices, limits, kept, voice, command, sends, rules, mode, listener,
-                     counts, counts_file, other, adapter):
+                     counts, counts_file, stop, observed, other, adapter):
             self.write(path)
         self.hints({})
         self.base = self.commit()
@@ -1658,15 +1661,19 @@ class GitPlanTests(unittest.TestCase):
         # are in all three; the words Voice and Clarify send the agent, the send that answers that card alone and whether
         # Clarify is on, in dialNeeds alone. The Notifications setting and the listener's `notify` command are in all
         # three; the dial's usage counts in dialUsage alone; the devices process decides the second look when a turn
-        # stops too. The listener serves the dial app eval's windows too: the app eval's test has it.
+        # stops too. The listener serves the dial app eval's windows too: the app eval's test has it. hardwareWatch writes
+        # the Notifications setting through the listener; the Stop look's report reaches the devices through the
+        # listener, deviceStopLook prints what stop.ts prints and times its holds by observed.ts, which runs the dial app
+        # eval's files too, as the hosts' folder.
         cases = [(changed, deleted, files)
                  for path, files in ((notices, cli(notify, rows, usage)), (needs, cli(rows)),
                                      (devices, cli(notify, rows, usage, stop_look, *APP_EVAL_FILES)),
                                      (limits, cli(notify, rows, usage)), (kept, cli(notify, rows, usage)),
                                      (command, cli(notify, rows, usage)), (voice, cli(rows)), (sends, cli(rows)),
-                                     (rules, cli(rows)), (mode, cli(notify, rows, usage)),
-                                     (listener, cli(notify, rows, usage, *APP_EVAL_FILES)), (counts, cli(usage)),
-                                     (counts_file, cli(usage)))
+                                     (rules, cli(rows)), (mode, cli(notify, rows, usage, hardware)),
+                                     (listener, cli(notify, rows, usage, hardware, stop_look, *APP_EVAL_FILES)),
+                                     (counts, cli(usage)), (counts_file, cli(usage)), (stop, cli(stop_look)),
+                                     (observed, cli(stop_look, *APP_EVAL_FILES)))
                  for changed, deleted in (((path,), ()), ((), (path,)))]
         # Beside the PR's own files; deviceNotify, an Orca file too, once.
         cases += [((needs, "cli/e2e/a.e2e.ts"), (), cli(rows, "cli/e2e/a.e2e.ts")),
@@ -1691,7 +1698,8 @@ class GitPlanTests(unittest.TestCase):
         self.assertEqual(plan["e2e"]["linux_files"], [])
         # A head without one of them fails the plan, naming it: a PR that renames or deletes one updates the list.
         for changed, missing in ((devices, notify), (devices, rows), (devices, usage), (needs, rows), (limits, usage),
-                                 (voice, rows), (sends, rows), (counts, usage), (devices, stop_look)):
+                                 (voice, rows), (sends, rows), (counts, usage), (devices, stop_look), (mode, hardware),
+                                 (stop, stop_look)):
             with self.subTest(changed=changed, missing=missing):
                 self.git("checkout", "-q", "--detach", self.base)
                 self.write(changed, "changed")
