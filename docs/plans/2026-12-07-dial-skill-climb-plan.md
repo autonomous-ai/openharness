@@ -33,9 +33,9 @@ All paths below are under `cli/evals/dial-skill/` unless they start with `cli/`,
   Decision 16's ring split is the climb's own reading of each run's saved calls and trace (`lib/climbRings.ts`): no
   row's grade changes, and `lib/grade.ts` gains one word, `export` (Task 47), with no behavior change.
   A rubric fix after a failed audit is a person's work, outside this plan.
-- Every Claude arm, the base included, runs the Stop hook as CLI 0.7.21 ships it:
-  `{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":DIAL_STOP_REASON}}` (`stopOutput('claude')`).
-  Codex runs `codex exec`, which no Stop hook touches.
+- Every Claude arm, the base included, runs the Stop answer as shipped after #4830, `flow/v14`'s: its `reason` and
+  `remind: true` (Decision 19). A candidate's Stop text replaces the `reason` only. Codex runs `codex exec`, which no
+  Stop hook touches.
 - Every pass: `--condition crowd --follow-ups`.
   - Claude: `--concurrency 3 --timeout-s 1500`.
   - Codex: `--agents codex --concurrency 1 --timeout-s 1500`, with its home, its login path and the exec cap.
@@ -101,6 +101,10 @@ PM constraints, and the file lists every task below follows:
    `carriedBy`, a commit of its own. `lib/grade.ts` is in every flow's `harness_paths`, so that commit enters the main
    checkout only once the Codex round 0 pass in `flow-codex-climb` has ended: the pass's next runner chunk would
    refuse a changed harness.
+
+   Commit `8c94bcb531` (already pushed) changed `run-eval.mjs` together with other files: error rows carry their ring
+   count, for judge-call counting, with no grading change. It stays as pushed, not rewritten, with the PM's OK
+   (2026-12-08). The lead is dropped, so the lead-owned-file rule above is a note only now.
 3. **Shared registries take additions only,** in a block of ours at the end, with no reordering or reformatting.
    - `lib/scenarios.ts`: Task 1.
    - `.gitignore`: Tasks 6, 16, 22 and 51.
@@ -119,12 +123,15 @@ PM constraints, and the file lists every task below follows:
    login.
 5. **The climb-flow interface for the test set** (item 1, the other session), to relay:
    - `flow-climb-test/_state.json` carries `"climb": {"hooks": "evals/dial-skill/flow-climb-test/hooks"}`. That
-     folder holds `hooks.json` and `harness-answers.json`, byte for byte `flow/v11`'s, both listed in `harness_paths`.
+     folder holds `hooks.json` and `harness-answers.json`, both listed in `harness_paths`. They move to the shipped
+     Stop answer, `flow/v14`'s, as the climb's do (Decision 19; the PM's OK, 2026-12-08): only the hooks change, never
+     the cases or their answers.
    - `flow-codex-climb-test/_state.json` carries `"climb": {}`.
    - At the final check the climb's best text is copied to `<test-flow>/<its variant name>/SKILL.md`, and the shipped
      text is `baseline/SKILL.md`.
-6. **`flow/v11`, the lead's, is the shipped Claude base with the 0.7.21 hook.** Task 15 builds the same three files
-   locally. Task 25 copies them again from `flow/v11` and pins byte equality.
+6. **`flow/v14` holds the shipped Claude Stop answer** (Decision 19), after #4830: its `reason` and `remind: true`.
+   The climb's hooks are its. Tasks 15 and 25 built them from `flow/v11`'s 0.7.21 hook before that; Decision 19
+   supersedes it.
 7. **Every flow's harness sha changes once this branch lands.** `run-eval.mjs` and every lib file it imports are
    hashed, so each flow's next pass needs a person's `--approve-harness`, the lead's flows too. Task 2's `shape`
    field also changes holdout3-5's hashed scenario files. This is expected; the pull request body says so (PR body
@@ -534,6 +541,9 @@ PM constraints, and the file lists every task below follows:
          alone would match the rule's subject, but they are a part of the 37, likely under the thin bar of 20.
       5. Both engines (planned, as each audit is per engine since Decision 17), or Claude Code's climb alone, where
          the thin stratum was seen?
+
+19. **The Stop answer as shipped (the PM's OK, 2026-12-08).** The climb's Claude arms run the Stop answer as shipped
+    after #4830, `flow/v14`'s `reason` + `remind`; a candidate's Stop text replaces the `reason` only.
 
 ## File map
 

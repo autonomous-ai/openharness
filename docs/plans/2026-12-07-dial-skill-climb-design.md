@@ -48,9 +48,9 @@ Tokens are no longer the limit; fresh cases and statistical power are. This desi
   `line_ok` on several rings, which #4830 fixes and this branch takes by rebase (see "Calls made on several rings").
 - The proposer never sees the validation or test cases, their rows or their traces. Train rows only (5.3).
 - No text ships from the climb alone: only after section 7 passes on the locked test set.
-- Every arm, the shipped base included, runs Claude Code with the Stop hook as CLI 0.7.21 ships it
-  (`hookSpecificOutput.additionalContext`), in its `hooks.json` and `harness-answers.json`. Codex runs `codex exec`,
-  which the hook leaves alone.
+- Every arm, the shipped base included, runs Claude Code with the Stop answer as shipped after #4830, `flow/v14`'s
+  (its `reason` and `remind: true`), in its `hooks.json` and `harness-answers.json` (the plan's Decision 19). Codex
+  runs `codex exec`, which the hook leaves alone.
 - Every pass runs in `crowd`, with `--follow-ups`, as the holdouts did, so their numbers and the v10 rows compare.
 
 ## 4. Approaches
@@ -160,9 +160,9 @@ Each round:
      flags, or "no ring"; the last 1,500 characters of the final answer; and the judge's reasons, read from the local
      `private.jsonl`. It writes 4 candidate texts, each with
    a one-line hypothesis. It may change the description, the body or both, and may make the engine's text its own.
-   For Claude Code it may also rewrite the Stop hook's text (`DIAL_STOP_REASON`, the `additionalContext` line), one
-   line of at most 500 characters; a candidate's runs get it in their staged Stop answer, and the base keeps the shipped
-   `stopOutput('claude')`. Codex keeps its shipped Stop text and its proposer has no such field. Not measured: `codex
+   For Claude Code it may also rewrite the Stop hook's text (the Stop answer's `reason`), one line of at most 500
+   characters; a candidate's runs get it in their staged Stop answer in place of the `reason` alone, and the base keeps
+   the shipped one. Codex keeps its shipped Stop text and its proposer has no such field. Not measured: `codex
    exec` runs no Stop hook.
 2. **Screen.** Each candidate runs on train at 1 rep, the tempt parts included. The candidates are ranked by mean
    score on each case's rep 0 alone, so the gate's extra reps never move a rank.
@@ -277,8 +277,8 @@ climb or read says. It ships only if all of the first six hold:
 2. Each engine's climb flow, with the 74 / 24 train and val split in its `_state.json`, built from the existing
    scenarios without changing them.
 3. Staging from the round's folder. In a climb flow, the runner stages a candidate's `SKILL.md` from its variant
-   folder as written, and does not refuse it for differing from `dialSkill.ts`. Claude Code candidates get the 0.7.21
-   Stop hook's `hooks.json` and `harness-answers.json`. Every other flow keeps today's check.
+   folder as written, and does not refuse it for differing from `dialSkill.ts`. Claude Code candidates get the shipped
+   Stop answer's `hooks.json` and `harness-answers.json`, `flow/v14`'s. Every other flow keeps today's check.
 4. The proposer's handoff and call, as in 5.3. A test shows that no val or test id, prompt or ask reaches its input.
 5. A `climb` command:
    - it proposes, screens, validates and keeps, as in 5.3;

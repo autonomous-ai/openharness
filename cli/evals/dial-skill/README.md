@@ -593,8 +593,8 @@ reads needless anew:
   gates read holdout5 through `seen.ts`, which has the need rows (Run, above).
 
 The climb's keep rule sums `needless` over the ok no-need val rows that have one; a row graded with no `needless` is in
-neither count. A need run's other rings (its further decisions, asking again in turn 2, findings) are held by the
-turn-1 bound on train instead. The read
+neither count. A need run's turn-1 extra rings are held by the turn-1 bound on train; its further decisions and
+turn-2 rings count in no rule. The read
 counts a no-need run as a needless ring when its grade is not `quiet`, so a ring for a helping need is none
 (`rangNeedlessly`, `lib/climbRows.ts`); rows graded before 2026-12-08 read as they did.
 
@@ -1490,11 +1490,12 @@ does.
 `--spend-cap-usd` is required. The audit books to the ledger, takes its engine's lock and keeps its engine's climb
 flow's `climb.window` and `climb.resume_hours`. Everything it writes is under `audit/<engine>/`: `state.json` (the
 sample's keys), `report.md` and `verdict.json`. One engine's audit leaves the other's folder as it is. Judge reasons go
-to the git-ignored `audit/<engine>/private.jsonl`. The state and each line of `private.jsonl` name the rubric they
+to the git-ignored `audit/<engine>/private.jsonl`, and the base's turn-1 extra rings on need cases, with each row's ask
+and lines, to the git-ignored `audit/<engine>/rings.md`. The state and each line of `private.jsonl` name the rubric they
 audit (`rubric_sha`): verdicts and spend of another rubric do not count, and a state of another rubric is refused. A
 run stopped anywhere goes on where it stopped.
 After a rubric fix, round 0's rows carry the old sha and the audit drops them: supersede round 0's rows
-(`flow-rows.ts supersede`) and run round 0 again.
+(`flow-rows.ts supersede`) and run round 0 again; under 50 items with such rows, its refusal names that fix.
 
 **The final audit.** `--final` audits the judge again once the engine's climb has stopped. It
 reads every variant's rows of the engine's climb flow: `baseline` (round 0) and each candidate `v<n>` any round ran,
@@ -1504,7 +1505,10 @@ of each, round 0's items included: no verdict of the first audit is reused. The 
 passes: under 37 failed items it refuses, naming the counts, and the builder decides with the PO what it judges; a
 short pass stratum is filled from the fails. Everything it writes is under `audit/<engine>/final/` (`state.json`,
 `report.md`, `verdict.json`, and the git-ignored `private.jsonl` and `rings.md`), and the first audit's files stay as
-they are. Its `verdict.json` also gives each group's item count (`counts`). No climb reads it: a climb proposes under
+they are. Its `verdict.json` also gives each group's item count (`counts`). Its `state.json` and `verdict.json` name
+the stop they audit, the climb's `stopped.at` and best (`stopped_at`, `best`): a climb resumed and stopped again has
+rows and maybe a best the sample was drawn without, so a final state drawn for another stop is refused (move
+`audit/<engine>/final/` aside to audit this one). No climb reads it: a climb proposes under
 the first verdict alone. It refuses a climb that has not stopped, a best that is the shipped text (nothing ships), and
 `--rows`. Its judges, rubric sha, window, lock, ledger and exit codes are the first audit's, with its own
 `--spend-cap-usd`, outside any round's cap.
@@ -1520,7 +1524,7 @@ the first verdict alone. It refuses a climb that has not stopped, a best that is
 
 Exit 2 is outside the window, paused after an account limit, round 0 still running, a state of another rubric (move
 `audit/<engine>/` aside to audit the current one), rows of the other engine, or under 50 items; for `--final`, a climb
-not stopped, a best that is the shipped text, or under 37 failed items; and a usage error (`--final` with `--rows`
+not stopped, a best that is the shipped text, a state drawn for another stop, or under 37 failed items; and a usage error (`--final` with `--rows`
 among them), or a run that threw.
 
 ### The final check and the read
@@ -1547,8 +1551,9 @@ the PO reads `audit/<engine>/final/report.md` before that engine's best ships. A
 it printed on a line of its own, after the verdict: it ships in the CLI and reaches sessions already running at once.
 It then shows the verdict with a miss weighted as 2, 4 and 8 needless rings, 7.6 read at each weight's own gain. When
 no candidate beat the shipped text, the read says so and asks for no audit. Otherwise it refuses (exit 2, no
-`read.md`) when the engine's final verdict is missing, of another rubric or engine, or lacks the fail stratum's
-agreements or count, or the agreements over all its items: a missing number is never read as a gate not armed.
+`read.md`) when the engine's final verdict is missing, of another rubric or engine, of another stop or best than the
+climb's now (or names none), or lacks the fail stratum's agreements or count, or the agreements over all its items: a
+missing number is never read as a gate not armed.
 
 **The test set.** `flow-climb-test` (Claude Code) and `flow-codex-climb-test` (Codex) hold the climb's test set: 36
 cases written blind, ids `lock-*`, registered as the holdout set `climb-test` in `testing/holdout.ts`. It is locked:
