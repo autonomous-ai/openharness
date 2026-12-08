@@ -740,7 +740,7 @@ describe('process-owned hook server', () => {
       expect(hinted.status).toBe(200)
       expect(onHookQuestion).toHaveBeenCalledTimes(2)
       // Any line the hook folds and masks: other scripts, a mask, a number put in front.
-      const questions = [{ question: 'Café, 東京 or Zürich? 😀', options: ['Use [secret] now', '(2) Use [secret]'] }]
+      const questions = [{ question: 'Café, 東京 or Zürich? 😀', options: ['Use [secret] now', '(2) Use [secret]', '¡\u00a1\ud800\udc00\udbff\udfff'] }]
       expect((await ask(base, headers, { ...asked, questions })).status).toBe(200)
       expect(onHookQuestion).toHaveBeenLastCalledWith({ sessionId: 'real-session', questions })
     })
@@ -776,6 +776,10 @@ describe('process-owned hook server', () => {
         // U+0085 a line break), half of a surrogate pair (the dial's JSON parser refuses the whole frame).
         { ...asked, questions: [{ question: 'Q\u009b2J', options: ['a'] }] }, { ...asked, questions: [{ question: 'Q', options: ['a\u0085b'] }] },
         { ...asked, questions: [{ question: 'Q\ud800', options: ['a'] }] }, { ...asked, questions: [{ question: 'Q', options: ['\udc00a'] }] },
+        // The ends of each range: C1's first and last, a pair's halves alone or swapped.
+        { ...asked, questions: [{ question: 'Q\u0080', options: ['a'] }] }, { ...asked, questions: [{ question: 'Q', options: ['a\u009f'] }] },
+        { ...asked, questions: [{ question: 'Q\udbff', options: ['a'] }] }, { ...asked, questions: [{ question: 'Q', options: ['a\udfff'] }] },
+        { ...asked, questions: [{ question: 'Q\udc00\ud800', options: ['a'] }] },
         // One line as the hook folds it: no other line break, no white space at its ends or doubled.
         { ...asked, questions: [{ question: 'Q next', options: ['a'] }] }, { ...asked, questions: [{ question: 'Q', options: [' a'] }] },
         { ...asked, questions: [{ question: 'Q ', options: ['a'] }] }, { ...asked, questions: [{ question: 'Q', options: ['a  b'] }] },

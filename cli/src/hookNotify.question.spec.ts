@@ -185,7 +185,8 @@ describe('the hook\'s AskUserQuestion block', () => {
     expect(askedQuestions(toolInput([{ question: ' Which\nregion\tshould  it use? ', labels: ['us-east-1\n(Virginia)', 'No'] }])))
       .toEqual([{ question: 'Which region should it use?', options: ['us-east-1 (Virginia)', 'No'] }])
     // C1 too: U+009B is a terminal's CSI, U+0085 a line break no fold takes out.
-    for (const text of ['Which region\u001b[31m?', 'Which region\u0000?', 'Which region\u007f?', 'Which region\u009b31m?', 'Which\u0085region?']) {
+    for (const text of ['Which region\u001b[31m?', 'Which region\u0000?', 'Which region\u007f?', 'Which region\u009b31m?', 'Which\u0085region?',
+      'Which region\u0080?', 'Which region\u009f?']) {
       expect(askedQuestions(toolInput([{ question: text, labels: ['Yes'] }])), JSON.stringify(text)).toBeNull()
       expect(askedQuestions(toolInput([{ question: 'Which region?', labels: ['Yes', text] }])), JSON.stringify(text)).toBeNull()
     }
