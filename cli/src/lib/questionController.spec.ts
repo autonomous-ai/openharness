@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { screenFor } from '../engines/screens.js'
-import type { PaneView } from '../engines/facets/screen.js'
+import type { PaneView, QuestionView } from '../engines/facets/screen.js'
 import type { RegisteredSession } from './registry.js'
-import { AskQuestionController, QuestionWatcher, partitionLabels, partitionTexts } from './questionController.js'
+import { AskQuestionController, QuestionWatcher, joinHookQuestion, partitionLabels, partitionTexts } from './questionController.js'
 
 const capture = readFileSync(new URL('./__fixtures__/permission-claude.txt', import.meta.url), 'utf8')
 const view = screenFor('claude').inspect(capture).question
@@ -357,5 +357,72 @@ describe('the log of an answer that was not keyed', () => {
     expect(lines[0]).toContain('[question] agent ')
     expect(lines[0]).toMatch(/\d+ chars/)
     expect(lines[0]).not.toContain('SECRET')
+  })
+})
+
+describe('joinHookQuestion', () => {
+  const REGION = 'Which region should the deploy use?'
+  const HOOK = [{ question: REGION, options: ['us-east-1', 'eu-west-1', 'ap-south-1', 'sa-east-1'] }]
+  const row = (number: string, label: string, checked = false) => ({ number, label, checked })
+  // Rows 1-2 and the question scrolled off; Claude Code's own rows at the bottom (built by hand: #4872, which makes the
+  // Claude reader produce a cut view, is not merged).
+  const CUT: QuestionView = { kind: 'question', partial: true, question: '', multi: false, typeRow: null,
+    rows: [row('3', 'ap-south-1'), row('4', 'sa-east-1'), row('5', 'Type something.'), row('6', 'Chat about this')] }
+  const WHOLE: QuestionView = { kind: 'question', question: REGION, multi: false, typeRow: row('5', 'Type something.'),
+    rows: [row('1', 'us-east-1'), row('2', 'eu-west-1'), row('3', 'ap-south-1'), row('4', 'sa-east-1')] }
+
+  it('joins a cut dialog to the hook question whose options its rows show, by number', () => {
+    expect(joinHookQuestion(CUT, HOOK)).toEqual(WHOLE)
+    // The reader may keep its type row apart, as a whole view does: the same join.
+    expect(joinHookQuestion({ ...CUT, rows: CUT.rows.filter((r) => r.number !== '5'), typeRow: row('5', 'Type something.') }, HOOK)).toEqual(WHOLE)
+  })
+
+  it('matches a label the screen shows the start of, whitespace folded, and the reader\'s cut mark dropped', () => {
+    const hook = [{ question: REGION, options: ['us-east-1', 'eu-west-1', 'Use the staging environment variables', 'sa-east-1'] }]
+    for (const shown of ['Use the staging environment', 'Use  the   staging', 'Use the staging…']) {
+      expect(joinHookQuestion({ ...CUT, rows: [row('3', shown), ...CUT.rows.slice(1)] }, hook)?.rows[2].label).toBe(hook[0].options[2])
+    }
+  })
+
+  it('joins nothing when a row is not the hook\'s option of its number', () => {
+    for (const rows of [
+      [row('3', 'eu-west-1'), row('4', 'sa-east-1')],                             // another label at 3
+      [row('4', 'sa-east-1')],                                                     // fewer than two option rows
+      [row('3', 'ap-south-1'), row('4', 'sa-east-1'), row('5', 'me-central-1')],   // a row past the hook's 4
+      [row('3', '(3) ap-south-1'), row('4', 'sa-east-1')],                         // masks that differ: the screen's prefix
+      [row('3', 'ap-south-1x'), row('4', 'sa-east-1')],                            // longer than the hook's label
+      [row('3', 'ap-south-1'), row('3', 'ap-south-1'), row('4', 'sa-east-1')],     // a number twice
+      [row('3', '…'), row('4', 'sa-east-1')],                                      // only the cut mark
+    ]) expect(joinHookQuestion({ ...CUT, rows: [...rows, row(String(Number(rows.at(-1)!.number) + 1), 'Type something.')] }, HOOK)).toBeNull()
+  })
+
+  it('never joins a cut dialog with no Type something row, or with Claude Code\'s own rows at other numbers', () => {
+    const yesNo = [{ question: 'Ship it?', options: ['Yes', 'No'] }]
+    expect(joinHookQuestion({ ...CUT, rows: [row('1', 'Yes'), row('2', 'No')] }, yesNo)).toBeNull()   // a cut permission prompt
+    expect(joinHookQuestion({ ...CUT, rows: [...CUT.rows.slice(0, 2), row('6', 'Type something.')] }, HOOK)).toBeNull()
+    expect(joinHookQuestion({ ...CUT, rows: [...CUT.rows.slice(0, 3), row('7', 'Chat about this')] }, HOOK)).toBeNull()
+    expect(joinHookQuestion({ ...CUT, rows: CUT.rows.slice(0, 2), typeRow: row('6', 'Type something.') }, HOOK)).toBeNull()
+  })
+
+  it('joins nothing when two hook questions match with other words, and one when they are the same', () => {
+    const twice = [{ question: REGION, options: HOOK[0].options }, { question: 'And the backup region?', options: HOOK[0].options }]
+    expect(joinHookQuestion(CUT, twice)).toBeNull()
+    expect(joinHookQuestion(CUT, [HOOK[0], HOOK[0]])).toEqual(WHOLE)
+    // The other question of the call does not match: the one that does is joined.
+    expect(joinHookQuestion(CUT, [{ question: 'Size?', options: ['S', 'M'] }, HOOK[0]])).toEqual(WHOLE)
+  })
+
+  it('joins a multi-select cut dialog only with every option row on screen, keeping each row\'s checked state', () => {
+    const multi = { ...CUT, multi: true }
+    expect(joinHookQuestion(multi, HOOK)).toBeNull()
+    const all = { ...multi, rows: [row('1', 'us-east-1', true), row('2', 'eu-west-1'), row('3', 'ap-south-1', true), row('4', 'sa-east-1'),
+      row('5', 'Type something'), row('6', 'Chat about this')] }
+    expect(joinHookQuestion(all, HOOK)).toMatchObject({ multi: true, rows: [{ checked: true }, { checked: false }, { checked: true }, { checked: false }] })
+  })
+
+  it('joins nothing for a whole view, a permission prompt, or no hook question', () => {
+    expect(joinHookQuestion({ ...WHOLE, partial: undefined }, HOOK)).toBeNull()
+    expect(joinHookQuestion({ ...CUT, permission: true }, HOOK)).toBeNull()
+    expect(joinHookQuestion(CUT, [])).toBeNull()
   })
 })
