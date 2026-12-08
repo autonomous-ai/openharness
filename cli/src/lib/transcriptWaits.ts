@@ -88,5 +88,7 @@ export function createTranscriptWaits(deps: TranscriptWaitsDeps = { isFile: isTr
   }
 }
 
-/** The process's one waiter: one timer for every transcript watcher in it. */
+/** The process's one waiter: one timer for every transcript watcher in it. A wait is keyed by its path alone, as each path
+ *  is one watcher's: the core's own engines go to its live tails or its local Watcher, never both
+ *  (core/engines/liveWatcher.ts), and the other engines to their worker's Watcher (core/transcripts/attach.ts). */
 export const transcriptWaits: TranscriptWaits = createTranscriptWaits()
