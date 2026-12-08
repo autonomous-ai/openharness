@@ -2212,10 +2212,12 @@ fs.appendFileSync(${JSON.stringify(heard)}, said)
   })
 
   it.each([
-    // What else a candidate's files could change: the command a hook runs outside Claude's sandbox, or another answer.
+    // What else a candidate's files could change: the command a hook runs outside Claude's sandbox, another answer, or the
+    // reminder of the open cards its Stop answer keeps.
     ['hooks.json', 'harness device claude stop', 'harness device claude status'],
     ['harness-answers.json', 'load the dial skill', 'load no skill'],
-  ])("refuses a candidate whose %s differs from the climb's but for the Stop text", (name, from, to) => {
+    ['harness-answers.json', '"remind": true,', ''],
+  ])("refuses a candidate whose %s differs from the climb's but for the Stop text (%s)", (name, from, to) => {
     stoppedCandidate()
     const file = join(flow, 'v1', name)
     writeFileSync(file, readFileSync(file, 'utf8').replace(from, to))
@@ -2223,7 +2225,7 @@ fs.appendFileSync(${JSON.stringify(heard)}, said)
     const out = runEval(ONE)
 
     expect(out.status).toBe(2)
-    expect(out.stderr).toContain("must be the climb's own, but for the stop answer's additionalContext")
+    expect(out.stderr).toContain("must be the climb's own, but for the stop answer's reason")
     expect(callsMade()).toEqual([])
   })
 
@@ -2235,7 +2237,7 @@ fs.appendFileSync(${JSON.stringify(heard)}, said)
     const out = runEval(ONE)
 
     expect(out.status).toBe(2)
-    expect(out.stderr).toContain("must be the climb's own, but for the stop answer's additionalContext")
+    expect(out.stderr).toContain("must be the climb's own, but for the stop answer's reason")
     expect(callsMade()).toEqual([])
   })
 
@@ -2306,7 +2308,7 @@ fs.appendFileSync(${JSON.stringify(heard)}, said)
     const out = runEval(['--variant', 'v1', ...SELF])
 
     expect(out.status).toBe(2)
-    expect(out.stderr).toContain("must be the climb's own, but for the stop answer's additionalContext")
+    expect(out.stderr).toContain("must be the climb's own, but for the stop answer's reason")
     expect([callsMade(), existsSync(join(flow, 'v1', 'results.jsonl'))]).toEqual([[], false])
   })
 

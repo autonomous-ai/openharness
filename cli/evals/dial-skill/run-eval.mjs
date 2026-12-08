@@ -320,21 +320,17 @@ function variantHooks(vdir, state) {
 
 /**
  * dial skill eval: a climb candidate's hooks, which carry its own Stop text. No harness_paths lists them, so they are taken
- * only as the climb's own (`climb.hooks`, listed) but for the stop answer's additionalContext: what runs outside Claude's
- * sandbox stays what a person approved, and the one line the candidate varies reaches its runs as its SKILL.md does.
+ * only as the climb's own (`climb.hooks`, listed) but for the stop answer's reason, in the form CLI ships (flow/v14's): what
+ * runs outside Claude's sandbox stays what a person approved, and the one line the candidate varies reaches its runs as
+ * its SKILL.md does.
  */
 function candidateHooks(vdir, climbDir, state) {
   const climb = variantHooks(climbDir, state);
   const own = variantHooks(vdir, { harness_paths: ['hooks.json', 'harness-answers.json'].map(name => join(vdir, name)) });
-  // The stop answer's line set aside, so that any other difference shows.
-  const rest = answers => JSON.stringify(answers?.map(a => {
-    let out;
-    try { out = a.stop && JSON.parse(a.stdout ?? ''); } catch { /* compared as it is */ }
-    return typeof out?.hookSpecificOutput?.additionalContext === 'string'
-      ? { ...a, stdout: { ...out, hookSpecificOutput: { ...out.hookSpecificOutput, additionalContext: null } } } : a;
-  }));
+  // The stop answer's reason set aside, so that any other difference shows, `remind` included.
+  const rest = answers => JSON.stringify(answers?.map(a => (a.stop && typeof a.reason === 'string' ? { ...a, reason: null } : a)));
   if (JSON.stringify(own.hooks) !== JSON.stringify(climb.hooks) || rest(own.answers) !== rest(climb.answers))
-    throw new Error(`${vdir}: its hooks.json and harness-answers.json must be the climb's own, but for the stop answer's additionalContext`);
+    throw new Error(`${vdir}: its hooks.json and harness-answers.json must be the climb's own, but for the stop answer's reason`);
   return own;
 }
 
