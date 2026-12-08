@@ -5,7 +5,7 @@ import { AsyncResource, createHook, executionAsyncId } from 'node:async_hooks'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionInputController } from './sessionInput.js'
+import { SessionInputController, type SessionInputDeps } from './sessionInput.js'
 import { readOpenclawScreen } from '../engines/openclaw/contract.js'
 import { MoveGate } from './hostMove/gate.js'
 import type { RegisteredSession } from './registry.js'
@@ -3135,7 +3135,7 @@ describe('a delivery never typed into a person\'s draft', () => {
   }
 
   function setup(engine: 'claude' | 'cursor' | 'commandcode', slept: (run: Run) => void = () => {},
-    readLastPrompt?: (session: RegisteredSession) => Promise<string | null>) {
+    extra: Pick<SessionInputDeps, 'readLastPrompt' | 'moveGate'> = {}) {
     const run: Run = { clock: 0, draft: true, sleeps: [], screen: '→ \nAuto' }
     const onDelivery = vi.fn(), onError = vi.fn(), order: string[] = []
     // The core's write (core/input.ts): a delivery is refused, nothing written, while the box holds a draft.
@@ -3154,7 +3154,7 @@ describe('a delivery never typed into a person\'s draft', () => {
       capture: async () => run.screen,
       now: () => run.clock,
       sleep: async (ms) => { run.sleeps.push(ms); run.clock += ms; slept(run) },
-      ...(readLastPrompt ? { readLastPrompt } : {}),
+      ...extra,
     })
     const events = (deliveryId: string) => onDelivery.mock.calls.map(([event]) => event)
       .filter(event => event.deliveryId === deliveryId).map(event => event.reason ? `${event.state} ${event.reason}` : event.state)
@@ -3337,7 +3337,7 @@ describe('a delivery never typed into a person\'s draft', () => {
   it('Cursor, after a restart: a person\'s message clears the echo of the transcript\'s last prompt, then is typed', async () => {
     vi.useFakeTimers()
     const read = vi.fn(async () => 'hello')
-    const t = setup('cursor', undefined, read)
+    const t = setup('cursor', undefined, { readLastPrompt: read })
     t.run.screen = '→ hello\nAuto'
     t.controller.submit('s1', 'from the app')
     await vi.advanceTimersByTimeAsync(1_000)
@@ -3348,7 +3348,7 @@ describe('a delivery never typed into a person\'s draft', () => {
 
   it('Cursor, after a restart: a delivery clears the echo of the transcript\'s last prompt, then is typed', async () => {
     vi.useFakeTimers()
-    const t = setup('cursor', undefined, async () => 'hello')
+    const t = setup('cursor', undefined, { readLastPrompt: async () => 'hello' })
     t.run.screen = '→ hello\nAuto'
     t.controller.submit('s1', 'from outside', 'orchestrator-1')
     await vi.advanceTimersByTimeAsync(1_000)
@@ -3361,7 +3361,7 @@ describe('a delivery never typed into a person\'s draft', () => {
   it('Cursor, after a restart: presses no Ctrl+U over a draft other than the last prompt, read once', async () => {
     vi.useFakeTimers()
     const read = vi.fn(async () => 'hello')
-    const t = setup('cursor', undefined, read)
+    const t = setup('cursor', undefined, { readLastPrompt: read })
     t.run.screen = '→ my own words\nAuto'
     t.controller.submit('s1', 'from outside', 'orchestrator-1')
     await vi.advanceTimersByTimeAsync(1_000)
@@ -3378,7 +3378,7 @@ describe('a delivery never typed into a person\'s draft', () => {
   it.each([['finds none', async () => null], ['fails', async () => { throw new Error('reader down') }]])(
     'Cursor, after a restart: presses no Ctrl+U when the transcript read %s', async (_how, read) => {
       vi.useFakeTimers()
-      const t = setup('cursor', undefined, read)
+      const t = setup('cursor', undefined, { readLastPrompt: read })
       t.run.screen = '→ hello\nAuto'
       t.controller.submit('s1', 'from the app')
       await vi.advanceTimersByTimeAsync(1_000)
@@ -3390,7 +3390,7 @@ describe('a delivery never typed into a person\'s draft', () => {
   it('Cursor, after a restart: keeps the prompt of a turn that started during the read', async () => {
     vi.useFakeTimers()
     let answer!: (prompt: string) => void
-    const t = setup('cursor', undefined, () => new Promise<string>((resolve) => { answer = resolve }))
+    const t = setup('cursor', undefined, { readLastPrompt: () => new Promise<string>((resolve) => { answer = resolve }) })
     t.run.screen = '→ my own words\nAuto'
     t.controller.submit('s1', 'from the app')
     await vi.advanceTimersByTimeAsync(0)
@@ -3402,6 +3402,29 @@ describe('a delivery never typed into a person\'s draft', () => {
     t.controller.submit('s1', 'next from the app')
     await vi.advanceTimersByTimeAsync(1_000)
     expect(t.order.slice(-2)).toEqual(['key C-u', 'write next from the app'])
+    t.controller.forget('s1')
+  })
+
+  // The read may take seconds (core/engines/readers.ts): what the write checked before it may no longer hold after it.
+  it.each([
+    ['a person\'s message', 'is closed', undefined],
+    ['a delivery', 'is closed', 'orchestrator-1'],
+    ['a person\'s message', 'is refused by a host move', undefined],
+    ['a delivery', 'is refused by a host move', 'orchestrator-1'],
+  ])('Cursor, after a restart: %s presses no Ctrl+U when the agent %s during the read', async (_what, how, deliveryId) => {
+    vi.useFakeTimers()
+    let answer!: (prompt: string) => void, moved = false
+    const t = setup('cursor', undefined, { readLastPrompt: () => new Promise<string>((resolve) => { answer = resolve }),
+      moveGate: new MoveGate(() => moved) })
+    t.run.screen = '→ hello\nAuto'
+    t.controller.submit('s1', 'from the app', deliveryId)
+    await vi.advanceTimersByTimeAsync(0)
+    if (how === 'is closed') t.controller.forget('s1')
+    else moved = true
+    answer('hello')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(t.sendKey).not.toHaveBeenCalled()
+    expect(t.order).toEqual([])
     t.controller.forget('s1')
   })
 
