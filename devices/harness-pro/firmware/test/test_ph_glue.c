@@ -3542,7 +3542,14 @@ static void clarify_button_or_gone_moves_nothing(void) {
     CHECK(tap_(CLARIFY_TAP, 2000).fx == POD_FX_CLARIFY && pod_ui_clarify(&U, "c9", "b", REQ, 2060));
     pod_ui_needs(&U, NULL, 0, 0, 3000);
     CHECK(!pod_ui_card_up(&U) && U.nav.card.clarify_shut && on_agent("a"));
-    feed_swarms(0);
+    // Build names b alone now. Every tab's ids are known, so "a" is in no tab: a tab with a count and no ids would be a
+    // trimmed frame, whose front tab keeps a Harness agent no tab names (pod_nav.c unplaced).
+    static cable_swarm_members_t gone;
+    memset(&gone, 0, sizeof gone);
+    gone.count[0] = 1; strcpy(gone.id[0][0], "b");
+    gone.count[1] = 1; strcpy(gone.id[1][0], "c");
+    cable_swarm_t it[2] = {{"s1", "Build", 1, 1}, {"s2", "Docs", 1, 1}};
+    pod_ui_swarms(&U, it, 2, &gone, "s1", NULL, 0);
     CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS);
     pod_ui_clarify_result(&U, "c9", REQ, true, NULL, 4000);
     CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS);

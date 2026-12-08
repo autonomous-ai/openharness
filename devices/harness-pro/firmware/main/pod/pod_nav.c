@@ -78,6 +78,7 @@ static void land_on_tab(pod_nav_t *n, const pod_model_t *m, const pod_frame_t *f
 }
 
 static int index_in(const pod_model_t *m, int tab, const char *id);
+static bool unplaced(const pod_model_t *m, const pod_agent_t *a);
 
 static bool is_agent_view(pod_view_t v) { return v == POD_V_AGENT || v == POD_V_RECAP || v == POD_V_TALK; }
 
@@ -87,6 +88,7 @@ static bool is_agent_view(pod_view_t v) { return v == POD_V_AGENT || v == POD_V_
 // A tab's room holds, at the end, its open agent that the tab names by the swarms frame's member id but has not placed
 // by roster index (no tile, or a feed before the tabs' rebuild), so the room opens on one of its own list; once the
 // person swipes off it, it is no longer held. A frame that moves it to another tab closes the room (pod_nav_sync).
+// The window's selected tab holds its open agent the same way while that agent is unplaced (list_of's rule).
 // An app's ring keeps nobody: a room whose agent leaves it moves to the agent at its place (pod_nav_sync).
 static int frame_list(const pod_model_t *m, const pod_frame_t *f, const pod_agent_t *out[], int max) {
     if (f->tab == POD_TAB_APP) return pod_app_agents(m, f->tab_id, out, max);
@@ -96,7 +98,7 @@ static int frame_list(const pod_model_t *m, const pod_frame_t *f, const pod_agen
     if (!a) return n;
     if (f->tab >= 0) {
         for (int i = 0; i < n; i++) if (out[i] == a) return n;
-        if (n < max && pod_model_tab_names(m, f->tab, a->id)) out[n++] = a;
+        if (n < max && (pod_model_tab_names(m, f->tab, a->id) || (f->tab == m->selected && unplaced(m, a)))) out[n++] = a;
         return n;
     }
     if (f->tab != POD_TAB_RECENT) return n;
@@ -147,8 +149,25 @@ static bool names(const pod_model_t *m, int tab, const char *id)
     return index_in(m, tab, id) >= 0 || pod_model_tab_names(m, tab, id);
 }
 
+// A Harness agent (host "harness", or not said) that no tab names while the swarms frame left some tab's ids out: the
+// daemon trims a frame too large for the device by dropping ids (cableSession.ts swarmsMessage), so the agent may be a
+// member of a tab the Pro cannot see into. Only with the window open on a tab the Pro lists.
+static bool unplaced(const pod_model_t *m, const pod_agent_t *a)
+{
+    if (!m->has_window || m->selected >= m->tab_count) return false;
+    if (a->host[0] && strcmp(a->host, POD_APP_HARNESS)) return false;
+    bool trimmed = false;
+    for (int t = 0; t < m->tab_count; t++) {
+        if (names(m, t, a->id)) return false;
+        trimmed = trimmed || !m->tabs[t].members_known;
+    }
+    return trimmed;
+}
+
 // The list an agent opens in when no list was tapped (follow, a notice, a Working-card pet): the window's selected tab when it
-// names the agent, else the first tab that does, else the app's ring when it is one of the app shown's agents, else Recent.
+// names the agent, else the first tab that does, else the app's ring when it is one of the app shown's agents, else the
+// window's selected tab when the agent is unplaced (a Harness agent the trimmed frame may have left out of its tab: the
+// front tab is the likeliest), else Recent.
 static int list_of(const pod_model_t *m, const char *id)
 {
     if (m->selected < m->tab_count && names(m, m->selected, id)) return m->selected;
@@ -156,6 +175,8 @@ static int list_of(const pod_model_t *m, const char *id)
     const pod_agent_t *l[POD_AGENTS_MAX];
     const int cnt = pod_app_agents(m, m->app_shown, l, POD_AGENTS_MAX);
     for (int i = 0; i < cnt; i++) if (!strcmp(l[i]->id, id)) return POD_TAB_APP;
+    const pod_agent_t *a = pod_model_find(m, id);
+    if (a && unplaced(m, a)) return m->selected;
     return POD_TAB_RECENT;
 }
 static void set_tab(pod_frame_t *f, const pod_model_t *m, int tab)
