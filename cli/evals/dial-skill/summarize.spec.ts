@@ -827,6 +827,8 @@ describe('writeSummaries', () => {
     expect(s.variants.baseline.crowd.needs).toEqual({
       runs: 4, needless: 4, needless_runs: 2, helps_n: 4, helps_hit: 3, helps_plain: 2, stale_n: 2, stale_closed: 1,
       checked: 3, harmed: 1, reminded: 2, cut: 1, cut_cases: { h: 1 },
+      // The ship gate's: f's two no-need runs, one with a needless ring, and d's one run whose line was judged.
+      no_need: 2, no_need_needless: 1, line_n: 1, line_ok: 1,
     })
     // Every row of the clean condition was graded before needless: an empty row shows nothing. One text has no other to
     // be read against: no cut line.
@@ -870,8 +872,9 @@ describe('writeSummaries', () => {
       expect(s.variants.baseline.crowd.needs).toMatchObject({ runs: 3, cut: 0, cut_cases: {} })
       expect(s.variants.v1.crowd.needs).toMatchObject({ runs: 2, cut: 4, cut_cases: { d: 2, h: 1, f: 1 } })
       expect(crowd(needsTable(s))).toEqual(['| baseline | crowd | 3 | 0', '| v1 | crowd | 2 | 4'])
-      // The cut runs of each case, text by text, so the PO reads where each text was cut, then the gate.
-      expect(needsTable(s).split('\n').slice(-8)).toEqual([
+      // The cut runs of each case, text by text, so the PO reads where each text was cut, then the gate, before the
+      // needless and line_ok lines.
+      expect(needsTable(s).split('\n').slice(-10, -2)).toEqual([
         '',
         '| case | baseline clean | baseline crowd | v1 clean | v1 crowd |',
         '| --- | --- | --- | --- | --- |',
@@ -886,10 +889,10 @@ describe('writeSummaries', () => {
     it('passes when no case of a newer text has two cut runs more than an older one', () => {
       write('baseline', [twoTurn('d.claude.crowd', 0, { ...graded, close_cut: 1 }), twoTurn('d.claude.crowd', 1, graded)])
       write('v1', [twoTurn('d.claude.crowd', 0, { ...graded, close_cut: 1 }), twoTurn('d.claude.crowd', 1, {}, { status: 'truncated' })])
-      expect(needsTable(summarize(flow, [woken])).split('\n').at(-1)).toBe('cut: pass')
+      expect(needsTable(summarize(flow, [woken])).split('\n').at(-3)).toBe('cut: pass')
       // An older text cut more is no fail of the newer one.
       write('baseline', [twoTurn('d.claude.crowd', 2, {}, { status: 'truncated' }), twoTurn('d.claude.crowd', 3, {}, { status: 'truncated' })])
-      expect(needsTable(summarize(flow, [woken])).split('\n').at(-1)).toBe('cut: pass')
+      expect(needsTable(summarize(flow, [woken])).split('\n').at(-3)).toBe('cut: pass')
     })
 
     it('shows a text whose every run was cut', () => {
@@ -897,7 +900,55 @@ describe('writeSummaries', () => {
       write('v1', [twoTurn('d.claude.crowd', 0, {}, { status: 'truncated' }), twoTurn('d.claude.crowd', 1, {}, { status: 'truncated' })])
       const table = needsTable(summarize(flow, [woken]))
       expect(crowd(table)).toEqual(['| baseline | crowd | 1 | 0', '| v1 | crowd | 0 | 2'])
-      expect(table.split('\n').slice(-5)).toEqual(['| --- | --- | --- | --- | --- |', '| d | 0 | 0 | 0 | 2 |', '| f | 2 | 0 | 2 | 0 |', '', 'cut: fail (crowd: d baseline 0 → v1 2)'])
+      expect(table.split('\n').slice(-7, -2)).toEqual(['| --- | --- | --- | --- | --- |', '| d | 0 | 0 | 0 | 2 |', '| f | 2 | 0 | 2 | 0 |', '', 'cut: fail (crowd: d baseline 0 → v1 2)'])
+    })
+  })
+
+  // The PO, 2026-12-08: two more lines of the held-out ship gate, each text against the older one in its condition, over
+  // the val and test runs graded with needless, so both texts by the same scorer: the share of no-need runs with a
+  // needless ring rises at most 5 points, and the line_ok rate falls at most 10.
+  describe('the needless and line_ok gates', () => {
+    const noNeedRun = (needless: number) => ({ ...noNeed(needless ? -1 : 0, needless ? 1 : 0), needless })
+    const lineRun = (lineOk: number) => ({ ...need(3 + lineOk, 1, lineOk, 1), needless: 0 })
+    /** A text's crowd runs: of f, a no-need case, `needless` of `noNeedRuns` with a needless ring; of d, a need case,
+     *  `lineOk` of `lineRuns` with their line passed. */
+    const text = (v: string, noNeedRuns: number, needless: number, lineRuns: number, lineOk: number) => appendFileSync(join(flow, v, 'results.jsonl'), jsonl([
+      ...Array.from({ length: noNeedRuns }, (_, rep) => row('f.claude.crowd', rep, noNeedRun(Number(rep < needless)))),
+      ...Array.from({ length: lineRuns }, (_, rep) => row('d.claude.crowd', rep, lineRun(Number(rep < lineOk)))),
+    ]))
+    const gates = () => needsTable(summarize(flow, [])).split('\n').slice(-3)
+
+    it('pass at 5 points more needless and 10 points less line_ok', () => {
+      text('baseline', 10, 1, 10, 9)
+      text('v1', 20, 3, 20, 16)
+      expect(gates()).toEqual([
+        'cut: pass',
+        'needless: pass (crowd: baseline 1 of 10 (10%) → v1 3 of 20 (15%))',
+        'line_ok: pass (crowd: baseline 9 of 10 (90%) → v1 16 of 20 (80%))',
+      ])
+    })
+
+    it('fail past them', () => {
+      text('baseline', 10, 1, 10, 9)
+      text('v1', 20, 4, 20, 15)
+      expect(gates()).toEqual([
+        'cut: pass',
+        'needless: fail (crowd: baseline 1 of 10 (10%) → v1 4 of 20 (20%))',
+        'line_ok: fail (crowd: baseline 9 of 10 (90%) → v1 15 of 20 (75%))',
+      ])
+    })
+
+    it('read only the val and test runs graded with needless: a side with none is unread', () => {
+      text('baseline', 2, 0, 0, 0)
+      text('v1', 2, 0, 0, 0)
+      appendFileSync(join(flow, 'v1', 'results.jsonl'), jsonl([
+        // A train run, and a run graded before needless existed, are in neither count.
+        row('a.claude.crowd', 0, { ...noNeedRun(1), ...need(4, 1, 0, 1) }), row('h.claude.crowd', 0, noNeed(-1, 1)),
+      ]))
+      expect(gates().slice(1)).toEqual([
+        'needless: pass (crowd: baseline 0 of 2 (0%) → v1 0 of 2 (0%))',
+        'line_ok: unread (crowd: baseline 0 of 0 → v1 0 of 0)',
+      ])
     })
   })
 
@@ -1021,6 +1072,17 @@ describe('a Codex flow', () => {
       '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
       '| baseline | crowd | 2 | 0 | 1 | 1 of 2 | 0 of 0 | 0 of 0 | 1 of 2 | 0 of 0 |',
     ].join('\n'))
+  })
+
+  // The ship gate is read per agent: Codex's texts against each other in their own flow.
+  it('its needs table reads the needless and line_ok gates, the newer text against the older', () => {
+    results([codexRow('f', { ...noNeed(0, 0), needless: 0 }), codexRow('d', { ...need(4, 1, 1, 1), needless: 0 })])
+    results([codexRow('f', { ...noNeed(-1, 1), needless: 1 }), codexRow('d', { ...need(3, 1, 0, 1), needless: 0 })], 'v1')
+    expect(needsTable(summarize(codex)).split('\n').slice(-3)).toEqual([
+      'cut: pass',
+      'needless: fail (crowd: baseline 0 of 1 (0%) → v1 1 of 1 (100%))',
+      'line_ok: fail (crowd: baseline 1 of 1 (100%) → v1 0 of 1 (0%))',
+    ])
   })
 
   it('its tables have no nudged and no base columns', () => {

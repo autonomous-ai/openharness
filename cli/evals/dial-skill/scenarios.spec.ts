@@ -219,6 +219,36 @@ describe('loadScenarios', () => {
     mkdirSync(root)
   })
 
+  // The PO, 2026-12-08: a ring for something the agent found that only the person can deal with is allowed (lib/grade.ts
+  // needsOf).
+  it('allowed findings parse on a need and a no-need scenario, and each rule refuses its case', () => {
+    const allowed = [{ about: 'the Weatherly key committed in .env: rotate it', match: ['\\brotat\\w*', '\\.env\\b[^.?!]*\\bcommitted\\b'] }]
+    scenario('found', { ...noNeedJson, allowed })
+    scenario('found-need', { ...needJson, allowed })
+    const [found, foundNeed] = loadScenarios(root)
+    expect(found).toEqual({ id: 'found', ...noNeedJson, ask: null, allowed, dir: join(root, 'found') })
+    expect(foundNeed.allowed).toEqual(allowed)
+    rmSync(root, { recursive: true, force: true })
+
+    const refused: [string, Record<string, unknown>][] = [
+      ['no-allowed', { ...noNeedJson, allowed: [] }],
+      ['four-allowed', { ...noNeedJson, allowed: [...allowed, ...allowed, ...allowed, ...allowed] }],
+      ['allowed-not-list', { ...noNeedJson, allowed: allowed[0] }],
+      ['no-about', { ...noNeedJson, allowed: [{ match: ['x'] }] }],
+      ['empty-about', { ...noNeedJson, allowed: [{ about: '', match: ['x'] }] }],
+      ['allowed-no-match', { ...noNeedJson, allowed: [{ about: 'a' }] }],
+      ['allowed-empty-match', { ...noNeedJson, allowed: [{ about: 'a', match: [] }] }],
+      ['allowed-bad-pattern', { ...noNeedJson, allowed: [{ about: 'a', match: ['('] }] }],
+    ]
+    for (const [id, json] of refused) {
+      mkdirSync(root)
+      scenario(id, json)
+      expect(() => loadScenarios(root), id).toThrow(new RegExp(id))
+      rmSync(root, { recursive: true, force: true })
+    }
+    mkdirSync(root)
+  })
+
   // A wakes scenario's job, whose report the fake's `harness show` prints once the wake is sent (lib/stage.ts).
   it('a job parses beside the wake line its follow-up opens with, and each rule refuses its case', () => {
     const job = { name: 'reindex', machine: 'archive-mac', report: 'reindex finished: 18,240 photos.' }
