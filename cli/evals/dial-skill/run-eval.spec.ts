@@ -2308,4 +2308,16 @@ fs.appendFileSync(${JSON.stringify(heard)}, said)
     expect(out.stderr).toContain("must be the climb's own, but for the stop answer's additionalContext")
     expect([callsMade(), existsSync(join(flow, 'v1', 'results.jsonl'))]).toEqual([[], false])
   })
+
+  // The climb's hook checks hold only a flow with climb.hooks: without them a part would run no Stop answer at all.
+  it("refuses a Claude climb flow's --mode pass with no climb.hooks", () => {
+    writeState({ climb: {} })
+    candidate()
+
+    const out = runEval(['--variant', 'v1', ...SELF])
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain("a Claude climb flow's --mode pass needs climb.hooks")
+    expect([callsMade(), existsSync(join(flow, 'v1', 'results.jsonl'))]).toEqual([[], false])
+  })
 })
