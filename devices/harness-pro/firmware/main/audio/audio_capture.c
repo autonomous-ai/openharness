@@ -222,6 +222,8 @@ void audio_beep(void)
 // The beep bench (#4851): play_beep's steps one at a time, in the order the codec driver keeps with its PA pin (open,
 // amplifier on, writes, amplifier off, close). Each step's line is on the console and its crumb in RTC memory (which
 // survives the LP watchdog; at most 11 characters, so short names) before the step runs: the last one named hung.
+// Out of the codec, BENCH_IDLE: a reset after it (between beeps) is no step's.
+#define BENCH_IDLE "bn.idle"
 static void bench_step(const char *line, const char *crumb)
 {
     ESP_LOGI(TAG, "%s", line);
@@ -236,7 +238,11 @@ bool audio_bench_beep(void)
     if (s_open) { ESP_LOGW(TAG, "bench: a recording is open, beep skipped"); return false; }
     esp_codec_dev_sample_info_t fs = { .sample_rate = AUDIO_SAMPLE_RATE, .channel = 1, .bits_per_sample = 16 };
     bench_step("bench: i2s init", "bn.i2s");
-    if (esp_codec_dev_open(s_spk, &fs) != ESP_OK) { ESP_LOGW(TAG, "spk open failed"); return false; }
+    if (esp_codec_dev_open(s_spk, &fs) != ESP_OK) {
+        ESP_LOGW(TAG, "spk open failed");
+        last_words_phase(LW_VOICE, BENCH_IDLE);
+        return false;
+    }
     esp_codec_dev_set_out_vol(s_spk, BEEP_VOLUME);
     bench_step("bench: pa on", "bn.pa_on");
     gpio_set_level(BSP_PA_IO, 1);
@@ -254,7 +260,9 @@ bool audio_bench_beep(void)
     bench_step("bench: write done", "bn.wrote");
     bench_step("bench: pa off", "bn.pa_off");
     gpio_set_level(BSP_PA_IO, 0);
+    bench_step("bench: i2s close", "bn.close");   // the ES8311 suspend over I2C and the I2S stop: a step that can hang
     esp_codec_dev_close(s_spk);
+    last_words_phase(LW_VOICE, BENCH_IDLE);
     return ok;
 }
 #endif
