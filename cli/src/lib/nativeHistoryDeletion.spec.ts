@@ -122,7 +122,7 @@ it.each(['above every root', "not the user's"])('a nearest folder above every ro
   expect(ctx.deleted).toHaveBeenCalledOnce(); expect(ctx.saved.has(row.agentId)).toBe(false)
 })
 
-// Antigravity keeps a conversation in `brain/<id>/`, its transcript three folders down; the rest of the folder is
+// Antigravity keeps a conversation in `brain/<id>/`, its transcript two folders down; the rest of the folder is
 // Antigravity's (#4901).
 it('deletes an Antigravity harness: its transcript goes, the rest of its folder stays and is named', async () => {
   const folder = join(root, 'AGY_HOME', 'brain', ID), transcript = join(folder, '.system_generated', 'logs', 'transcript_full.jsonl')

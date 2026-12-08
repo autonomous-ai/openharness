@@ -42,7 +42,7 @@ export const needsHomeCatalog = (engine: AgentEngine, profile?: string | null): 
 export const transcriptLocations = { cursor: CURSOR_TRANSCRIPT, grok: GROK_TRANSCRIPT, agy: AGY_TRANSCRIPT, copilot: COPILOT_TRANSCRIPT }
 
 /** Whether `path` is named as `engine`'s transcript of conversation `id`: by the engine's declared layout where it has
- *  one (#4901: Antigravity's sits three folders below its conversation's, which the id-in-name forms never took, so no
+ *  one (#4901: Antigravity's sits two folders below its conversation's, which the id-in-name forms never took, so no
  *  Antigravity harness could be deleted), else by the id in the file's name or its folder's. */
 export function transcriptNamedFor(engine: AgentEngine, id: string, path: string, platform: NodeJS.Platform = process.platform): boolean {
   const windows = platform === 'win32'

@@ -60,9 +60,10 @@ function keptReason(s: Pick<RegisteredSession, 'engine'>, kind: KeptKind, where?
   return { what: 'engine-store', reason: `${engine}'s conversation is kept: ${why}. Delete it in ${engine}.` }
 }
 
-/** Antigravity keeps a conversation in a folder of its own, `brain/<id>/`, with the transcript three folders below it
- *  beside its other files (task.md and the like): only the transcript is Harness's to erase, and the delete names the
- *  folder that stays (#4901). A layout whose transcript sits right in its conversation's folder says nothing. */
+/** Antigravity keeps a conversation in a folder of its own, `brain/<id>/`: its transcript two folders below it
+ *  (`.system_generated/logs/`), its other files (task.md and the like) beside them. Only the transcript is Harness's to
+ *  erase, and the delete names the folder that stays (#4901). A layout whose transcript sits right in its
+ *  conversation's folder says nothing. */
 function restOf(s: RegisteredSession, path: string): Pick<History, 'kept'> {
   const rule = Object.hasOwn(transcriptLocations, s.engine) ? transcriptLocations[s.engine as keyof typeof transcriptLocations] : null
   if (rule?.kind !== 'direct' || rule.file.length < 2) return {}

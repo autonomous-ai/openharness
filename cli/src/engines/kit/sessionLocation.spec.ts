@@ -274,7 +274,7 @@ it('does not allow a supplied subset to hide another project', async () => {
   cursor('first'); cursor('second')
   await expect(locateTranscript(CURSOR_TRANSCRIPT, root, A, { groups: ['first'] })).rejects.toThrow('more than one transcript')
 })
-// The purge erases a transcript only when it is named as its engine lays it out (#4901: Antigravity's sits three folders
+// The purge erases a transcript only when it is named as its engine lays it out (#4901: Antigravity's sits two folders
 // below its conversation folder, and no Antigravity harness could be deleted).
 it('names a transcript by its declared layout', () => {
   const agy = `/h/brain/${A}/.system_generated/logs/transcript_full.jsonl`

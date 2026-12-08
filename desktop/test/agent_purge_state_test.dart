@@ -59,8 +59,8 @@ void main() {
 
   test('a refused review deletes nothing and says why', () async {
     app.stateOf('m')!.agents = [Agent(id: 'a0', name: 'Codex', engine: 'codex', sessionId: 's0', createdAt: created)];
-    connection.inspectReply = {'error': 'DELETE_REFUSED', 'detail': 'Another harness uses this conversation.'};
-    expect((await app.purgeAgent('m', 'a0')).error, 'Delete failed: Another harness uses this conversation.');
+    connection.inspectReply = {'error': 'DELETE_REFUSED', 'detail': 'Wait for the current harness operation to finish, then try again.'};
+    expect((await app.purgeAgent('m', 'a0')).error, 'Delete failed: Wait for the current harness operation to finish, then try again.');
     expect(connection.purges.map((p) => p['mode']), ['inspect']);
     expect(app.stateOf('m')!.agents.any((a) => a.id == 'a0'), isTrue);
   });
