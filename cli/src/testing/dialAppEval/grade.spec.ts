@@ -707,8 +707,8 @@ describe('droppedKeys', () => {
     expect(droppedKeys(was, proGapped, ['a'], runs)).toEqual(['a/darwin/C1/ring.order'])
   })
 
-  // The Pro's open checks after a tap went from graded to a gap (the PM, 2026-12-07): their parts' keys are explained by
-  // the gap of their check, and an update was refused naming them.
+  // The Pro's open checks after a tap went from graded to a gap (the PM, 2026-12-07) and back to graded once the Pro had
+  // a header tap (#4844): while a check is a gap its parts' keys are explained by it, else an update is refused naming them.
   it("a gap of one check explains its parts' keys, `ring.order` by a gap of `ring`, and no other check's", () => {
     const was = baseline({ 'a/darwin/pro:C1/ring.recall': 1, 'a/darwin/pro:C1/ring.order': 1, 'a/darwin/pro:C1/face': 1 })
     const runs = new Map([['a/darwin/pro:C1', c1]])

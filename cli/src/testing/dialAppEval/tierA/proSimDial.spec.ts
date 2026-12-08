@@ -8,8 +8,10 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type TestCo
 import { CableDecoder, CableType, encodeCableFrame } from '../../../cable/cableFrame.js'
 import { buildProSim, proSimDeps, type ProSimBuilt, type ProSimGap } from '../proSim.js'
 import { installClock, quiet, settle } from './clock.js'
-import { ProSimDial } from './proSimDial.js'
+import { HEADER_TAP, ProSimDial } from './proSimDial.js'
 
+/** The agent screen's top band, its header (pod_glue.h): a tap there opens the agent's app. */
+const POD_BAR_H = 72
 /** A cold build of the sim takes about 13 s; a warm one reads the cache. */
 const BUILD_WITHIN_MS = 120_000
 /** The Pro greets every quarter second or so once a host drives its port (pro_cable.c hello_task). */
@@ -285,12 +287,30 @@ describe("tier A's Pro on the Pro sim", () => {
     }
   })
 
-  it("taps by the swipe: the agent screen's own tap talks, so the open is the swipe's and no recording starts", async (ctx) => {
+  // #4844: a tap on the agent screen's header opens its app, as the round's tap does; a tap below it talks.
+  it("taps the header once it shows the agent: the swipe's agent.open, then the tap's with no reason, and no recording starts", async (ctx) => {
     const dial = pro(ctx)
     const end = await inRoom(dial)
     await dial.tap('eval-b')
-    expect(opens(end)).toEqual([['eval-b', 'swipe']])
+    expect(opens(end)).toEqual([['eval-b', 'swipe'], ['eval-b', undefined]])
     expect(end.said('voice.begin')).toEqual([])
+  })
+
+  it("taps the header of the agent already shown: its agent.open with no reason alone", async (ctx) => {
+    const dial = pro(ctx)
+    const end = await inRoom(dial)
+    await dial.tap('eval-a')
+    expect(opens(end)).toEqual([['eval-a', undefined]])
+  })
+
+  it('taps the header at a point in the top band that no hit of the agent screen covers', async (ctx) => {
+    const dial = pro(ctx)
+    await inRoom(dial)
+    const [x, y] = HEADER_TAP
+    expect(y).toBeLessThan(POD_BAR_H)
+    const screen = dial.faces.at(-1)?.screen
+    expect(screen?.stack.at(-1)?.view).toBe('agent')
+    expect(screen?.hits.filter((h) => x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h)).toEqual([])
   })
 
   it("strokes the agent screen: the host's scroll, down, moves and up", async (ctx) => {

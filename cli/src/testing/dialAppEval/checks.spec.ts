@@ -2028,20 +2028,15 @@ describe('the Pro', () => {
     expect(deviceGap(ring, 'pro', s)).toBeUndefined()
   })
 
-  // PM 2026-12-07, until Diego picks a gesture: a tap on the Pro's agent screen talks, and since #4786 a swipe onto
-  // another app's agent is a rest that raises no app, so nothing on the Pro opens the agent's app as a tap does.
-  it("deviceGap: the Pro's open check after a tap is a gap, as the Pro has no open gesture yet; after a rest it is graded", () => {
+  // #4844: a tap on the Pro agent screen's header opens the agent's app, as the round's tap does, so the Pro's open
+  // checks after a tap are graded again (they were a gap from 2026-12-07 until the Pro had that gesture).
+  it("deviceGap: the Pro's open check after a tap is graded, as is one after a rest", () => {
     const s = scenario([write, tap, { kind: 'swipe', session: 'b', label: 'rest' }], sessions)
     const opened: Check = { id: 'o', kind: 'open', dim: 'D3', session: 'a', link: false, after: 'go' }
-    expect(deviceGap(opened, 'pro', s)).toBe('the Pro has no open gesture yet')
-    expect(deviceGap({ ...opened, dim: 'D7', at: 'rest' }, 'pro', s)).toBe('the Pro has no open gesture yet')
+    expect(deviceGap(opened, 'pro', s)).toBeUndefined()
+    expect(deviceGap({ ...opened, dim: 'D7', at: 'rest' }, 'pro', s)).toBeUndefined()
     expect(deviceGap(opened, 'round', s)).toBeUndefined()
     expect(deviceGap({ ...opened, session: 'b', after: 'rest' }, 'pro', s)).toBeUndefined()
-    // A window from the start opens at no step, whatever its first unlabelled step is.
-    const fromStart: Check = { id: 'o', kind: 'open', dim: 'D3', session: 'a', link: false }
-    expect(deviceGap(fromStart, 'pro', scenario([{ kind: 'tap', session: 'a' }], sessions))).toBeUndefined()
-    // A tap's other checks are graded.
-    expect(deviceGap({ id: 'f', kind: 'focus', dim: 'D2', session: 'a', after: 'go' }, 'pro', s)).toBeUndefined()
   })
 
   // The round's frames carry no seq and it never asks for a resync (#4798 is the Pro's and the Max's): a summary lost on
