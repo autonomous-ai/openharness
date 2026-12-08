@@ -814,6 +814,9 @@ describe('permission prompts vs the ask dialog', () => {
   it('does not read a list of steps that says to press Space as a question', () => {
     const steps = ['To turn the lamp on:', '  1. Open the lamp menu', '  2. Press Space to toggle the light', ''].join('\n')
     expect(parseQuestionPane(steps)).toBeNull()
+    // A step the pane wrapped starts its next row with the words, as a footer the pane wrapped does.
+    const wrapped = ['To turn the lamp on:', '  1. Open the lamp menu', '  2. Open the lamp settings, then press', '     Space to toggle the light', ''].join('\n')
+    expect(parseQuestionPane(wrapped)).toBeNull()
   })
 })
 
