@@ -502,6 +502,31 @@ describe('the session input controller\'s dependencies', () => {
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the orchestrator', 'submit a1 from the app'])
   })
 
+  // A draft its prompt row does not show: one whose first row is empty, and a long one Claude Code caps under `↑ N more`
+  // or lets outgrow the pane, its `❯` row gone. Each read as an empty box, and a delivery was typed into it.
+  it('holds a delivery over a draft its prompt row does not show, the Device\'s too', async () => {
+    const draftHold = { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
+    const rule = '─'.repeat(40)
+    const claude = (...box: string[]) => ['✻ Pondering… (12s · esc to interrupt)', '', ...box, rule,
+      '  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt', ''].join('\n')
+    const drafts: Array<[string, string]> = [
+      ['a1', claude(rule, '❯ ', '  my second line')],
+      ['a1', claude(`─── ↑ 12 more ${'─'.repeat(20)}`, '  line 13 of my draft', '  line 14')],
+      // Taller than the pane: the draft's rows fill it down to the box's bottom rule.
+      ['a1', ['  line 40 of my draft', '  line 41', rule, '  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt', ''].join('\n')],
+      ['cx', '◦ Working (5s • esc to interrupt)\n\n\u001b[1m›\u001b[0m \n  my second line\n\n  100% context left'],
+    ]
+    const run = deps()
+    const session = sessionInputDeps(run.deps, () => lock(run.calls))
+    const device = deviceInputDeps(run.deps, () => ({ acquireControl: () => null, submit: () => {}, cancelDelivery: () => false }))
+    for (const [id, pane] of drafts) {
+      run.setPane(pane)
+      expect(await session.inject(id, 'from the orchestrator', true)).toEqual(draftHold)
+      expect(await device.inject(id, 'from the lamp')).toEqual(draftHold)
+    }
+    expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual([])
+  })
+
   it('holds an orchestrator\'s delivery over a draft until the box is empty, then types it at once', async () => {
     vi.useFakeTimers()
     try {
