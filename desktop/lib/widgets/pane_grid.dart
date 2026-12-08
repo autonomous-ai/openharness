@@ -1415,7 +1415,7 @@ class _Axis extends StatelessWidget {
 /// The font is one process-wide setting, so one measurement serves every tile
 /// on a screen of one pixel ratio.
 class _MinTile {
-  static (TerminalStyle, double)? _key;
+  static (TerminalStyle, double, PaneStyle)? _key;
   static Size _cached = Size.zero;
 
   /// The floor where [context] is drawn: its screen's pixel ratio sets the
@@ -1423,7 +1423,8 @@ class _MinTile {
   static Size of(BuildContext context) {
     final style = terminalFontStore.value;
     final ratio = MediaQuery.devicePixelRatioOf(context);
-    if ((style, ratio) == _key) return _cached;
+    final panes = appearancePrefsStore.value.panes.style;
+    if ((style, ratio, panes) == _key) return _cached;
     // The renderer measures its cell by laying out ten 'm' and dividing, and
     // lays each row on whole device pixels; do the same here rather than
     // inventing a second idea of how big a cell is.
@@ -1437,15 +1438,18 @@ class _MinTile {
     final cellW = painter.width / 10;
     final cellH = wholeDevicePixels(painter.height, ratio);
     painter.dispose();
-    _key = (style, ratio);
+    _key = (style, ratio, panes);
     // The cells plus the pane's own chrome, which the terminal never gets:
-    // its header, rule and padding (a Swarm tile's header is compact) and its
-    // rim on both sides.
+    // its header, rule and padding (a Swarm tile's header is compact) and the
+    // rim its frame draws.
     final chrome = terminalChrome(compact: true);
-    final rim = 2 * terminalPaneBorder().width;
+    final rim = _paneRim(
+      terminalPaneBorder(),
+      compact: panes == PaneStyle.compact,
+    ).dimensions;
     _cached = Size(
-      40 * cellW + chrome.width + rim,
-      12 * cellH + chrome.height + rim,
+      40 * cellW + chrome.width + rim.horizontal,
+      12 * cellH + chrome.height + rim.vertical,
     );
     return _cached;
   }
@@ -1453,6 +1457,11 @@ class _MinTile {
 
 /// Pane gaps share the outer workspace inset in both directions.
 double get kPaneGap => kPaneInset;
+
+/// A pane's rim, all round. Compact panes touch and share one line: each
+/// draws only its right and bottom, so two neighbours make one line, not two.
+Border _paneRim(BorderSide side, {required bool compact}) =>
+    compact ? Border(right: side, bottom: side) : Border.fromBorderSide(side);
 
 /// A divider's reach when panes touch: the Compact style has no gap to grab.
 const double _kDividerReach = 8;
@@ -1721,9 +1730,8 @@ class _PaneCell extends StatelessWidget {
   }) {
     final compact = prefs.panes.style == PaneStyle.compact;
     final rim = terminalPaneBorder(focused: focused, remote: remote);
-    // Touching panes share one line: each draws only its right and bottom, so
-    // two neighbours make one line rather than two. A border that isn't the
-    // same on every side can't carry a radius, and has none to carry here.
+    // A border that isn't the same on every side can't carry a radius, and
+    // the Compact one has none to carry.
     final radius = compact ? null : BorderRadius.circular(_paneRadius);
     return Builder(
       builder: (context) => Container(
@@ -1751,9 +1759,7 @@ class _PaneCell extends StatelessWidget {
           // among cards: a ring around all of it says nothing.
           border: pane.isDevices
               ? const Border.fromBorderSide(BorderSide.none)
-              : compact
-              ? Border(right: rim, bottom: rim)
-              : Border.fromBorderSide(rim),
+              : _paneRim(rim, compact: compact),
         ),
         // A neutral gray veil lifts inactive backgrounds and softens their text
         // without changing terminal colors. Paint attention above the veil so
