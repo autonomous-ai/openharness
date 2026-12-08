@@ -3716,9 +3716,9 @@ class _TerminalPageState extends State<TerminalPage>
                 (agent.closePlanState == 'waiting' || _agentWorking))
               _stopAfterAction(agent),
             _stopAction(agent),
-            // Stop's harder sibling, under it: the conversation goes too. Not for a terminal,
-            // which keeps none.
-            if (agent.engine != 'terminal') _purgeAction(agent),
+            // Stop's harder sibling, under it: the conversation goes too, and a stopped terminal
+            // leaves the list ([confirmPurgeAgent]).
+            _purgeAction(agent),
           ],
         ),
       ],

@@ -78,6 +78,13 @@ Future<void> confirmPurgeAgent(
 ) async {
   final machine = notifier.stateOf(machineId);
   final agent = machine?.agents.where((a) => a.id == agentId).firstOrNull;
+  // Refused before the confirm, as the desktop does: a confirm it would not honour asks for nothing.
+  final refusal = agent == null ? null : AppNotifier.purgeRefusal(agent);
+  if (refusal != null) {
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(refusal)));
+    return;
+  }
   final confirmed = await confirmPhoneAction(
     context,
     icon: LucideIcons.trash300,
@@ -86,10 +93,13 @@ Future<void> confirmPurgeAgent(
       ?machine?.machine.displayName,
       ?agent?.project?.label,
     ].where((part) => part.isNotEmpty).join(' · '),
-    message:
-        'Delete this harness and its saved conversation? It stops if running, '
-        'and it cannot be opened again. Project files are kept. To keep the '
-        'conversation to reopen later, use Stop Harness instead.',
+    // A terminal keeps no conversation, and only a stopped one gets here.
+    message: agent?.engine == 'terminal'
+        ? 'Delete this terminal? It cannot be opened again. Project files are '
+              'kept.'
+        : 'Delete this harness and its saved conversation? It stops if running, '
+              'and it cannot be opened again. Project files are kept. To keep the '
+              'conversation to reopen later, use Stop Harness instead.',
     confirmLabel: 'Delete',
   );
   if (!confirmed || !context.mounted) return;

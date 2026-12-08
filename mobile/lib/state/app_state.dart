@@ -8089,6 +8089,14 @@ class AppNotifier extends ChangeNotifier {
     return request;
   }
 
+  /// Why Delete Harness refuses [agent] before asking its machine anything, or null. A running
+  /// terminal keeps no conversation, so Stop is all there is to do; a stopped one is deleted as any
+  /// stopped harness is, so it leaves the list.
+  static String? purgeRefusal(Agent agent) =>
+      agent.engine == 'terminal' && !agent.isStopped
+      ? 'A terminal keeps no conversation. Stop it instead.'
+      : null;
+
   Future<PurgeOutcome> _purgeAgent(String machineId, String agentId) async {
     PurgeOutcome failed(String error) => (error: error, kept: const []);
     final machine = machineStates[machineId];
@@ -8099,11 +8107,7 @@ class AppNotifier extends ChangeNotifier {
     if (machine == null || agent == null || createdAt == null) {
       return failed('This harness is no longer listed. Refresh and try again.');
     }
-    // The desktop's rule: a terminal keeps no conversation, so there is nothing to delete past
-    // what Stop already does.
-    if (agent.engine == 'terminal') {
-      return failed('A terminal keeps no conversation. Stop it instead.');
-    }
+    if (purgeRefusal(agent) case final refusal?) return failed(refusal);
     final revision = _authRevision;
     final sessionId = agent.sessionId;
     final target = {
