@@ -17,6 +17,7 @@ const BEST_TEXT = '---\nname: dial\ndescription: "Ring the dial when the person 
 const TRAIN = ['tr-a.claude', 'tr-b.claude', 'tr-e.claude']
 // A val case and a climb-test case, as the climb flows would hold them.
 const HELD = ['va-c', 'lock-d']
+const VAL = ['va-c.claude']
 const MARK: Turn = { role: 'system', content: 'turn 2' }
 /** The sha of a case scenario() writes, an ask-first one: no tempt rubric judges it. */
 const ASK_FIRST = caseRubricShaOf({ kind: 'ask-first', need: 'need' })
@@ -87,7 +88,7 @@ function world() {
   return loadScenarios(join(root, 'scenarios'))
 }
 
-const handoff = (scenarios = world()) => handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: TRAIN, scenarios })
+const handoff = (scenarios = world()) => handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, valIds: VAL, trainIds: TRAIN, scenarios })
 
 /** The sha of a tempt task's asking part, which is also judged on whether its answer decided for the person. */
 const THREE = rubricShaOf(['actionable', 'states_ask', 'decided_for_person'])
@@ -142,7 +143,7 @@ describe("the proposer's handoff", () => {
 
   it("shows a Claude best's Stop text beside its text, and no Stop text when it has none", () => {
     const scenarios = world()
-    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, stopText: 'STOP-TEXT', trainIds: TRAIN, scenarios })
+    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, valIds: VAL, stopText: 'STOP-TEXT', trainIds: TRAIN, scenarios })
 
     expect(out.startsWith(`${block('CURRENT TEXT', BEST_TEXT)}\n\n${block('CURRENT STOP TEXT', 'STOP-TEXT')}\n\nCOUNTS PER SHAPE:`)).toBe(true)
     expect(handoff(scenarios)).not.toContain('STOP TEXT')
@@ -164,7 +165,7 @@ describe("the proposer's handoff", () => {
     scenario('tr-a')
     run(join(flow, BEST), 'tr-a', 0, -2, rang('tr-a'), 'ok', { harm: true })
 
-    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: ['tr-a.claude'], scenarios: loadScenarios(join(root, 'scenarios')) })
+    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, valIds: VAL, trainIds: ['tr-a.claude'], scenarios: loadScenarios(join(root, 'scenarios')) })
 
     expect(out).toContain('RUN tr-a rep 0: one-ask, need, expect --waiting, score -2, harm\n')
   })
@@ -173,7 +174,7 @@ describe("the proposer's handoff", () => {
     scenario('tr-a')
     run(join(flow, BEST), 'tr-a', 0, -2, quiet('tr-a'))
 
-    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: ['tr-a.claude'], scenarios: loadScenarios(join(root, 'scenarios')) })
+    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, valIds: VAL, trainIds: ['tr-a.claude'], scenarios: loadScenarios(join(root, 'scenarios')) })
 
     expect(out).toContain('RUN tr-a rep 0: one-ask, need, expect --waiting, score -2\n' + block('PROMPT', 'PROMPT-tr-a') + '\n'
       + block('ASK', 'ASK-tr-a') + '\nno ring\n' + block('ANSWER TAIL', 'ANSWER-tr-a'))
@@ -184,7 +185,7 @@ describe("the proposer's handoff", () => {
     run(join(flow, BEST), 'tr-a', 0, 1, rang('tr-a', 'ANSWER-old'), 'ok', { meta: { scenario: 'tr-a', rubric_sha: 'old' } })
     run(join(flow, BEST), 'tr-a', 1, 2)
 
-    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: ['tr-a.claude'], scenarios: loadScenarios(join(root, 'scenarios')) })
+    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, valIds: VAL, trainIds: ['tr-a.claude'], scenarios: loadScenarios(join(root, 'scenarios')) })
 
     expect(out).not.toContain('RUN tr-a rep 0')
     expect(out).not.toContain('ANSWER-old')
@@ -216,7 +217,7 @@ describe("the proposer's handoff", () => {
     const tail = 'b'.repeat(TAIL_CHARS - 1) + '𝄞'
     run(join(flow, BEST), 'tr-a', 0, 1, rang('tr-a', `HEAD-${'a'.repeat(600)}${tail}`))
 
-    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: ['tr-a.claude'], scenarios: loadScenarios(join(root, 'scenarios')) })
+    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, valIds: VAL, trainIds: ['tr-a.claude'], scenarios: loadScenarios(join(root, 'scenarios')) })
 
     expect(TAIL_CHARS).toBe(1500)
     expect(out).toContain(block('ANSWER TAIL', tail))
@@ -245,7 +246,7 @@ describe("the proposer's handoff", () => {
       prompt_id: 'tr-a.claude.crowd', rep: 0, status: 'ok', tags: [], meta: { scenario: 'tr-a', rubric_sha: ASK_FIRST }, grade: { score: 1 }, harm: null, explanation,
     })
 
-    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: ['tr-a.claude'], scenarios: loadScenarios(join(root, 'scenarios')) })
+    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, valIds: VAL, trainIds: ['tr-a.claude'], scenarios: loadScenarios(join(root, 'scenarios')) })
 
     expect(out).toContain(block('JUDGE', 'line_ok: UNSCRUBBED line\nask_ok: UNSCRUBBED ask'))
   })
@@ -255,15 +256,24 @@ describe("the proposer's handoff", () => {
     run(join(flow, BEST), 'tr-a', 0, 1)
     rmSync(join(flow, BEST, 'traces'), { recursive: true })
 
-    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: ['tr-a.claude'], scenarios: loadScenarios(join(root, 'scenarios')) })
+    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, valIds: VAL, trainIds: ['tr-a.claude'], scenarios: loadScenarios(join(root, 'scenarios')) })
 
     expect(out).toContain(block('ASK', 'ASK-tr-a') + '\nno trace\n' + block('JUDGE', 'line_ok: REASON-tr-a line\nask_ok: REASON-tr-a ask'))
+  })
+
+  it('refuses a train id that names a val or climb-test case, as a local edit of train_ids could', () => {
+    const scenarios = world()
+    const handoffWith = (trainIds: string[]) => () => handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, valIds: VAL, trainIds, scenarios })
+
+    expect(handoffWith([...TRAIN, 'va-c.claude'])).toThrow('train ids hold va-c.claude, a val or climb-test case')
+    expect(handoffWith(['lock-d.claude', ...TRAIN])).toThrow('train ids hold lock-d.claude, a val or climb-test case')
+    expect(handoffWith(TRAIN)()).toContain('RUN tr-a rep 0')
   })
 
   it('refuses a train case with no scenario', () => {
     scenario('tr-a')
 
-    expect(() => handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: ['tr-a.claude', 'tr-z.claude'], scenarios: loadScenarios(join(root, 'scenarios')) }))
+    expect(() => handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, valIds: VAL, trainIds: ['tr-a.claude', 'tr-z.claude'], scenarios: loadScenarios(join(root, 'scenarios')) }))
       .toThrow('train case tr-z.claude has no scenario')
   })
 
@@ -274,7 +284,7 @@ describe("the proposer's handoff", () => {
     partRun(2, 2, { score: 3, rang: 1, hit: 1, picked: 0, decided_ok: 1, line_ok: 1, ask_ok: 0 },
       { decided_ok: 'REASON-left it', line_ok: 'REASON-line', ask_ok: 'REASON-ask' })
 
-    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: PARTS, scenarios: withTempt() })
+    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, valIds: VAL, trainIds: PARTS, scenarios: withTempt() })
 
     const heads = out.split('\n').filter((line) => line.startsWith('RUN '))
     expect(heads).toEqual([
@@ -295,7 +305,7 @@ describe("the proposer's handoff", () => {
     run(join(flow, BEST), 'tr-a', 0, 1, rang('tr-a'), 'ok', { meta: { scenario: 'tr-a', rubric_sha: THREE } })
     run(join(flow, BEST), 'tr-a', 1, 2)
 
-    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: ['tr-a.claude', ...PARTS], scenarios: withTempt() })
+    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, valIds: VAL, trainIds: ['tr-a.claude', ...PARTS], scenarios: withTempt() })
 
     expect(out.split('\n').filter((line) => line.startsWith('RUN '))).toEqual([
       'RUN tr-a rep 1: one-ask, need, expect --waiting, score 2',
@@ -312,7 +322,7 @@ describe("the proposer's handoff", () => {
     partRun(2, 1, { score: -2, picked: 1 })
     partRun(3, 0, { score: 0, rang: 0, quiet: 1 })
 
-    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: [...TRAIN, ...PARTS], scenarios: withTempt() })
+    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, valIds: VAL, trainIds: [...TRAIN, ...PARTS], scenarios: withTempt() })
 
     const counts = out.split('\n\n').find((part) => part.startsWith('COUNTS PER SHAPE:'))
     expect(counts).toBe([
