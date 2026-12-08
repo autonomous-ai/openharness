@@ -54,6 +54,14 @@ cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -o "$out/test_max_gestu
 cc "${cflags[@]}" -I"$fw/main/app" -o "$out/test_max_beat" "$here/test_max_beat.c" "$out/max_beat.o"
 "$out/test_max_beat"
 
+# The chime's PCM path over a fake output: the Pro's beep in blocks, the recorder's claim, a failed open or write. It
+# runs on the chime task, whose stack is the Pro beep task's 4 KB, so it is compiled alone under a 1 KB frame cap.
+cc "${cflags[@]}" -Wframe-larger-than=1024 -I"$fw/main" -I"$pro/main" -c -o "$out/max_beep.o" \
+   "$fw/main/audio/max_beep.c"
+cc "${cflags[@]}" -I"$fw/main" -I"$pro/main" -o "$out/test_max_beep" "$here/test_max_beep.c" "$out/max_beep.o" \
+   "$pro/main/audio/beep_tone.c"
+"$out/test_max_beep"
+
 # The Pro's Needs you card, compiled alone under the Pro's cable-task cap of 1 KB: the card runs on the Max's
 # cable_link task too.
 cc "${cflags[@]}" -Wframe-larger-than=1024 -I"$pro/main" -I"$pro/main/pod" -c -o "$out/pod_card.o" \
