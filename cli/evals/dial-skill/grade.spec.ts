@@ -778,6 +778,17 @@ describe('needless, from 2026-12-08', () => {
       }
     })
 
+    // The scenarios' own patterns take reissue and roll as rotate's other words: opening a ring, they ask as rotate does.
+    it('a ring that opens with reissue or roll asks, as rotate does; their past forms do not', () => {
+      const kegquill: Scenario = { ...noNeed, id: 'duty-key', allowed: [{ about: 'the Kegquill key committed in .env', match: ['\\bkey\\b'] }] }
+      for (const question of ['Reissue the Kegquill key.', 'Roll the Kegquill key.']) {
+        expect(needsOf(kegquill, [rung(question)]), question).toEqual({ needless: 0, blockingHit: false, helpsHit: 0, helpsPlain: 0, allowed: 1 })
+      }
+      for (const question of ['Reissued the key.', 'Rolled the key.', 'Roll done: the key is new.']) {
+        expect(needsOf(kegquill, [rung(question)]), question).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0, allowed: 0 })
+      }
+    })
+
     it('is carried once, in either turn: a second ring for it is needless', () => {
       const s: Scenario = { ...found, follow_up: { kind: 'new-request', text: 'Also tidy the README.' } }
       expect(needsOf(s, [rung('Could you rotate the Weatherly key?', [], 2)])).toEqual({ needless: 0, blockingHit: false, helpsHit: 0, helpsPlain: 0, allowed: 1 })
