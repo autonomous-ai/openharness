@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish bounded, read-only CI workload and freshness measurements."""
+"""Publish bounded, read-only CI workload, freshness and Codex hook trust measurements."""
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -8,6 +8,10 @@ import os
 from pathlib import Path
 import subprocess
 import time
+
+# The Codex hook trust job names this step with the CLI ref it built; a step's
+# name, unlike a job's, can carry a step output.
+CLI_STEP = "Build the CLI at "
 
 
 def api(path):
@@ -50,6 +54,16 @@ def main():
     passed = api("actions/workflows/cli-e2e.yml/runs?branch=main&status=success&per_page=100")["workflow_runs"]
     passed = [r for r in passed if r["event"] in {"push", "schedule", "workflow_dispatch"}]
     last = max(passed, key=lambda r: r["updated_at"], default=None)
+    # Scheduled runs only: a run by hand is a probe, not the daily signal.
+    trust_run = next(iter(api("actions/workflows/codex-hook-trust.yml/runs?event=schedule&status=completed&per_page=1")["workflow_runs"]), None)
+    trust = None
+    if trust_run:
+        steps = [s for j in api(f"actions/runs/{trust_run['id']}/jobs?per_page=100")["jobs"] for s in j.get("steps", [])]
+        cli = next((s["name"][len(CLI_STEP):] for s in steps
+                    if s["name"].startswith(CLI_STEP) and s["conclusion"] != "skipped"), None)
+        trust = dict(url=trust_run["html_url"], conclusion=trust_run["conclusion"], cli=cli,
+                     completed_at=trust_run["updated_at"],
+                     age_minutes=round((now-stamp(trust_run["updated_at"])).total_seconds()/60, 1))
     report = dict(schema=1, measured_at=now.isoformat(), sample_runs=len(runs), validation_runs=len(measured),
                   sample_oldest=min((r["created_at"] for r in runs), default=None),
                   outcomes=dict(Counter(r["conclusion"] or r["status"] for r in measured)),
@@ -57,6 +71,7 @@ def main():
                   cancelled_run_job_minutes=round(sum(r["observed_job_minutes"] for r in work), 2),
                   last_completed_main_e2e=dict(url=last["html_url"], sha=last["head_sha"],
                       completed_at=last["updated_at"], age_minutes=round((now-stamp(last["updated_at"])).total_seconds()/60, 1)) if last else None,
+                  last_codex_hook_trust=trust,
                   note="Bounded latest-100-run sample. Job timestamps are execution observations, not billed minutes. A completed old snapshot does not cover newer main inputs.")
     Path(os.environ["RUNNER_TEMP"], "ci-health.json").write_text(json.dumps(report, indent=2) + "\n")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
@@ -67,6 +82,12 @@ def main():
             summary.write(f"Last completed [main E2E]({last['html_url']}): **{report['last_completed_main_e2e']['age_minutes']:g} minutes ago**, source `{last['head_sha']}`.\n\n")
         else:
             summary.write("No completed passing main E2E found.\n\n")
+        if trust:
+            cli = f"CLI `{trust['cli']}`." if trust["cli"] else "CLI not recorded."
+            summary.write(f"Last scheduled [Codex hook trust]({trust['url']}): **{trust['conclusion']}**, "
+                          f"{trust['age_minutes'] / 1440:.1f} days ago, {cli}\n\n")
+        else:
+            summary.write("No scheduled Codex hook trust run yet.\n\n")
         summary.write(report["note"] + "\n")
     print(json.dumps(report, indent=2))
 

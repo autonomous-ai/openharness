@@ -1,0 +1,121 @@
+name: Codex hook trust
+
+# Real Codex from npm (0.172.0 and the latest) against the Harness Codex plugin as Harness installs it, in a
+# container with no network (cli/e2e/codexHookTrust.e2e.ts, through cli/e2e/codexHookTrust/run.sh). Codex 0.173
+# hashed each hook's `onFailure` and refused every Harness hook for six days, unseen by the e2e suite's fake engines
+# (#4782); this runs the real ones (#4853). It is red when Codex asks to review the hooks, reports a hook failed, or a
+# hook never reaches the model or the devices; the run's summary names each Codex version's result.
+#
+# Weekly it tests the newest released CLI. By hand (Actions -> Codex hook trust -> Run workflow) it tests the branch it
+# runs on, or `cli_ref` when given: a change to the plugin's Codex hooks or how Harness installs or trusts them, or a
+# new Codex release. It uses no secret and writes nothing outside its own run (no issue, comment, push or release).
+on:
+  schedule:
+    # Mondays 03:41 UTC: off the hour, away from the nightly (06:17) and CI health (:43), early in the release week.
+    - cron: '41 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      cli_ref:
+        description: "The tag, branch or commit to build the CLI and its plugin from; empty: this run's own"
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# One at a time: each run builds Codex's image from npm and holds a runner for its two cases.
+concurrency:
+  group: codex-hook-trust
+  cancel-in-progress: false
+
+# The managed runtime the CLI ships on, as in cli-e2e.yml.
+env:
+  CLI_NODE_VERSION: 24.22.2
+
+# Named, bash runs with pipefail; GitHub's unnamed default is `bash -e`, which gives a pipeline its last command's exit,
+# so a red result piped into the summary would read green.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  trust:
+    name: Codex hook trust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      # The repository is public and nothing here pushes: no credentials left on disk.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Pick the CLI under test
+        id: ref
+        # cli_ref is a person's text: it reaches the shell only through env, and only as a plain ref name.
+        env:
+          EVENT: ${{ github.event_name }}
+          CLI_REF: ${{ inputs.cli_ref }}
+        run: |
+          if [ "$EVENT" = schedule ]; then
+            # The newest released CLI; a release candidate or another component's tag never counts.
+            ref=$(git ls-remote --tags --refs origin 'v*_cli' | sed 's|.*refs/tags/||' \
+              | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+_cli$' || true; } | sort -V | tail -n 1)
+            own=false
+          elif [ -n "$CLI_REF" ]; then
+            case "$CLI_REF" in
+              -*|*..*|*[!A-Za-z0-9._/-]*)
+                echo "::error::cli_ref must be a tag, branch or commit: letters, digits and . _ / - only"
+                exit 1 ;;
+            esac
+            ref=$CLI_REF
+            own=false
+          else
+            ref="$GITHUB_REF_NAME@${GITHUB_SHA:0:10}"
+            own=true
+          fi
+          if [ -z "$ref" ]; then
+            echo "::error::No CLI release tag (vX.Y.Z_cli) found"
+            exit 1
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "own=$own" >> "$GITHUB_OUTPUT"
+      # The CLI under test comes from its own ref; the check itself (the e2e file, run.sh) from this run's.
+      - uses: actions/checkout@v7
+        if: steps.ref.outputs.own != 'true'
+        with:
+          ref: ${{ steps.ref.outputs.ref }}
+          path: under-test
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.CLI_NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: cli/package-lock.json
+      # CI health reads the CLI a scheduled run tested from this step's name.
+      - name: Build the CLI at ${{ steps.ref.outputs.ref }}
+        env:
+          OWN: ${{ steps.ref.outputs.own }}
+        run: |
+          cli=under-test/cli
+          if [ "$OWN" = true ]; then cli=cli; fi
+          bash scripts/npm-bounded.sh "$cli" 180 ci --no-audit --no-fund
+          cd "$cli"
+          BUNDLE_OUT_DIR="$RUNNER_TEMP/bundle" node build-bundle.mjs
+      - name: Real Codex against the plugin, with no network
+        timeout-minutes: 25
+        run: bash cli/e2e/codexHookTrust/run.sh docker "$GITHUB_WORKSPACE" "$RUNNER_TEMP/bundle" "$RUNNER_TEMP/codex-hook-trust"
+      # Also after a failed build or check: the summary then says the run has no verdict, and why.
+      - name: Each Codex version's result
+        if: ${{ !cancelled() }}
+        env:
+          REF: ${{ steps.ref.outputs.ref }}
+        # pipefail (defaults above) keeps the script's exit through tee: a run with no verdict is red here.
+        run: python3 scripts/codex-hook-trust-result.py "$RUNNER_TEMP/codex-hook-trust/result.json" --cli "$REF" | tee -a "$GITHUB_STEP_SUMMARY"
+      # result.json and each version's evidence.log, daemon.log and pane snapshots; two weekly runs' worth.
+      - name: Keep the evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: codex-hook-trust
+          path: ${{ runner.temp }}/codex-hook-trust/
+          if-no-files-found: ignore
+          retention-days: 14
