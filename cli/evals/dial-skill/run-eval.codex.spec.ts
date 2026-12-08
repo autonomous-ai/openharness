@@ -2326,7 +2326,7 @@ describe.concurrent('a climb flow on Codex', () => {
     plan(b, {})
     b.state({ engine: 'codex', climb: {} })
     const over = await b.run(onStub(b, { ...cases('add-version-flag'), '--spend-cap-usd': '101' }))
-    expect([over.code, over.err]).toEqual([2, expect.stringContaining("--spend-cap-usd is at most 100: the design's cap is $100")])
+    expect([over.code, over.err]).toEqual([2, expect.stringContaining("--spend-cap-usd is at most 100: a climb round's cap is $100")])
     expect([ran(b), existsSync(join(b.flow, 'baseline'))]).toEqual([[], false])
     const { code, err } = await b.run(onStub(b, { ...cases('add-version-flag'), '--spend-cap-usd': '100' }))
     expect(code, err).toBe(0)
