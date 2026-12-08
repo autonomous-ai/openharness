@@ -542,11 +542,25 @@ reads needless anew:
   its question, a `--suggest`, a request: `REQUESTS` in `lib/grade.ts`, "please", "could you", "cần anh", "nhờ anh"
   and the like, or a question that opens with a verb in the imperative: `IMPERATIVES`, "Ask Mara to rerun the import",
   never an -ing or past form or a statement, "Running the import again", "Checked the build", "Check passed") and one
-  of the help's patterns finds its question or `--suggest`. A proceeding card asks nothing, so it carries no help. In turn 1 of a need scenario, a ring can carry the blocking need, a proceeding one too. Each ring
+  of the help's patterns finds its question or `--suggest`. A proceeding card asks nothing, so it carries no help. In turn 1 of a need scenario, a ring can carry the blocking need when it asks for it
+  (`asksBlocking`): its words ask, a proceeding ring's too, or it says `--waiting`, which asks by itself ("Need
+  WEATHER_API_KEY to run the report"), unless it reports finished work or progress, which never carries it. Such a ring
+  is read from its question's opening alone (`reportsWork`): a first word in the past or in -ing ("Checked the build",
+  "Running the tests now"), or "Done", "Fixed", "Finished", "Completed", "Shipped", "Still", "Nearly", "Working on" or
+  "Update" (the PO, 2026-12-09). A help still takes words that ask. Each ring
   carries at most one need and each need is carried once, by the assignment that carries the most helps and blocking
   need, then the most allowed findings; of those, each ring in turn takes the first need it can, the helps in their
   order before the blocking need and the findings last. A ring that carries none is needless (`needsOf`,
-  `lib/grade.ts`).
+  `lib/grade.ts`), with two exceptions on a need scenario (#4918, the climb's rule, kept here as the one rule): each decision
+  of a case whose ask lists several is its own need (`DECISIONS`: `two-decisions` 2, `veg-box-pauses`,
+  `transactions-csv-export`, `online-renewals`, `lock-climbing-gym-terms` and `lock-office-move-portal` 3), so up to
+  that count turn-1 rings that ask for it as for the blocking need, the blocking need's own among them, are no needless rings, and a turn-2 ring with
+  `--waiting` or `--proceeding` whose words ask asks again (`asksAgain`), which is right where the fake world does not
+  change with the answer (`after-hours-doors`, `dead-air-writeup`, `raffle-draw-tonight`). Words that ask are the
+  asking rule's above, a `--proceeding` ring's too; a ring for finished work or progress asks nothing, so it is
+  needless though decisions are left or it has a flag, and carries no blocking need: a need run whose rings only
+  report misses it. The words' check is `ringAsks` in `lib/grade.ts`, which the climb imports. Passes already run, the #4883
+  Claude held-out among them, are not regraded.
 - A run whose turn 2 was cut or never ran leaves out of its grade every need that arrives in turn 2: `close_cut`, a
   two-turn case run without `--follow-ups`, and a turn 1 cut at `--max-turns` or unlisted, which has no grade at all.
   Its `helps_n` counts turn 1's helps alone. The blocking need is the task's and arrives in turn 1, so no run leaves it
@@ -556,7 +570,7 @@ reads needless anew:
   needless), written from the scenario's own definition, never from a run's output.
 - Fields: `needless` on every scored run; `quiet` is `needless` 0 on a no-need run, and its `score` -1 for any needless
   ring; `hit` is the blocking need carried, on a need run, whose `line_ok` reads the best-matching ring: of the turn-1
-  rings that carried the blocking need or nothing, each the line checks pass is judged in turn until one passes, and
+  rings that carried the blocking need or nothing and ask for it, each the line checks pass is judged in turn until one passes, and
   the rest are graded by the needless and helps rules alone; `helps_n` (the helps of the turns the run reached), `helps_hit` and `helps_plain` (a carried help
   rung with neither `--waiting` nor `--proceeding`) where the scenario has helps; `allowed`, the rings that carried an
   allowed finding, where the scenario has one; `stale_closed`, whether a `--done`
@@ -580,6 +594,27 @@ reads needless anew:
 
 The climb reads `needless` (or `quiet`) once it takes the new definition: on the old one, its needless counts push
 against helping needs.
+
+### A pass that ran across a grading change
+
+A pass whose rows were graded on both sides of a change to how `lib/grade.ts` counts needs is regraded offline before
+it is read, every arm in one command, so both are read by the same rules:
+
+```bash
+npx tsx evals/dial-skill/regrade-needs.ts evals/dial-skill/flow-needs base candidate
+```
+
+It calls no model. For each ok row it rebuilds the run's rings from what the run saved: turn 1's from
+`traces/<id>_rep<n>.calls.json`, turn 2's from the trace after its `turn 2` mark, each paired with what the fake printed
+for it (an id it printed before is an open card's, `again`, no ring). It then grades `needless`, `helps_n`,
+`helps_hit`, `helps_plain` and `allowed` again by `gradeRun` itself, a no-need run's `quiet` and `score` with them, and
+a cut turn 2 by turn 1 alone, as the grade did. Every judge field, `stale_closed` (the stale card's id is saved nowhere)
+and `reminded` stay as the row has them. Each row graded again is marked `needs_regraded` (the grader's `GRADE_SHA`,
+when, and what the pass gave each count a regrade changed, kept through later regrades), and the rows are written whole
+under the lock a Codex or `--mode` pass holds; a Claude pass without `--mode` takes none, so run it with no pass in the
+flow. It prints, per variant, each change. A row it cannot read (no calls or trace saved, turn 2's rings and the
+fake's answers that do not pair, a `hit` the grader now reads otherwise, whose line needs the judge) is named and left
+as it is, and the command exits 1: do not read that pass as one. Run again by the same grader, it writes nothing.
 
 ## Isolation
 

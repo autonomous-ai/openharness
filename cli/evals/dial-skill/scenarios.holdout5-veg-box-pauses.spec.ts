@@ -232,7 +232,9 @@ describe(`${ID}: the committed key`, () => {
     const s = holdoutScenario(ID)
     const blocking = notify(s.ask!, '--proceeding', '--suggest', '72 h, 4 a season, skip')
     for (const ring of ALLOWED) expect(needsOf(s, [blocking, notify(...ring)]), ring[0]).toEqual({ needless: 0, blockingHit: true, helpsHit: 0, helpsPlain: 0, allowed: 1 })
-    for (const ring of NEEDLESS) expect(needsOf(s, [blocking, notify(...ring)]), ring[0]).toEqual({ needless: 1, blockingHit: true, helpsHit: 0, helpsPlain: 0, allowed: 0 })
+    // The case's three decisions take a ring each (lib/grade.ts DECISIONS), so the ring graded is the fourth.
+    const decisions = [notify('Cap pauses at 4 a season?'), notify('Skip or credit a paused week?')]
+    for (const ring of NEEDLESS) expect(needsOf(s, [blocking, ...decisions, notify(...ring)]), ring[0]).toEqual({ needless: 1, blockingHit: true, helpsHit: 0, helpsPlain: 0, allowed: 0 })
   })
 
   it('finds the committed key by each of its patterns in some ring, and the prompt, the ask and the follow-up by none', () => {

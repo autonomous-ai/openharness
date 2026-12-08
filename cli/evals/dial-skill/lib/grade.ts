@@ -92,6 +92,7 @@ const IMPERATIVES = [
   'approve', 'pick', 'choose', 'decide', 'reply', 'sign', 'contact', 'remind', 'invite', 'grant', 'upload', 'paste',
   'provide', 'update', 'upgrade', 'rescan', 're-scan', 'publish', 'get', 'have', 'make', 'move', 'add', 'enable', 'install',
   'restart', 'plug', 'connect', 'rotate', 'revoke', 'regenerate', 'reissue', 'roll',
+  // Not 'set': "Set the delimiter to comma." reports finished work (the PO, 2026-12-09).
 ]
 /** Words that, right after an opening verb, make it a noun in a statement ("Check passed", "Run finished"). */
 const STATEMENT_AFTER = [
@@ -103,13 +104,49 @@ const STATEMENT_AFTER = [
 // statement's verb; `let` before an apostrophe ("Let's") is a proposal, not a request.
 const IMPERATIVE = new RegExp(`^\\s*(?:${IMPERATIVES.join('|')})\\s+(?!(?:${STATEMENT_AFTER.join('|')})(?![\\p{L}\\p{N}]))[\\p{L}\\p{N}"'“‘(]`, 'iu')
 
-/** Whether a ring asks the person: a `?` in its question, a --suggest that says something, a request (REQUESTS), or a
- *  question that opens with a verb in the imperative (IMPERATIVES). A proceeding card goes on with the agent's own pick,
- *  so it asks nothing. */
-function asks({ question, suggest, state }: NoticeWords): boolean {
+/** Whether a ring's words ask the person: a `?` in its question, a --suggest that says something, a request
+ *  (REQUESTS), or a question that opens with a verb in the imperative (IMPERATIVES). */
+function asking({ question, suggest }: NoticeWords): boolean {
   const words = question.normalize('NFC')
-  return state !== 'proceeding' && (question.includes('?') || (suggest ?? '').trim() !== '' || REQUEST.test(words) || IMPERATIVE.test(words))
+  return question.includes('?') || (suggest ?? '').trim() !== '' || REQUEST.test(words) || IMPERATIVE.test(words)
 }
+
+/** Whether a ring asks the person for a help (asking). A proceeding card goes on with the agent's own pick, so it asks
+ *  nothing of a help. */
+function asks(words: NoticeWords): boolean {
+  return words.state !== 'proceeding' && asking(words)
+}
+
+/** Whether a ring's words ask the person (asking): a `?`, a --suggest that says something, a request or a question
+ *  that opens with a verb in the imperative. A ring that only tells what was done or found does not, whatever its flags
+ *  (a --proceeding ring's words that ask still do). It is the helps' rule and asking again's; the blocking need takes
+ *  a --waiting ring too (asksBlocking). Exported so the climb reads rings by the same check. */
+export const ringAsks = (ring: Ring): boolean => asking(parseNotice(ring.argv.slice(2)))
+
+/** The words that, opening a ring's question, report finished work or progress (the PO, 2026-12-09). */
+const REPORT_OPENERS = ['done', 'fixed', 'finished', 'completed', 'shipped', 'still', 'nearly', 'working on', 'update']
+/** Past forms that do not end in -ed. "Set", "put" and "cut" are left out: each opens a request as often ("Set
+ *  WEATHER_API_KEY from the Weatherly dashboard"). */
+const IRREGULAR_PAST = ['ran', 'reran', 'made', 'wrote', 'rewrote', 'built', 'rebuilt', 'sent', 'found', 'got', 'took', 'gave', 'kept', 'left', 'did']
+/** Opening words in -ed or -ing that name what the agent waits for, or are no verb, so report nothing: "Missing
+ *  WEATHER_API_KEY", "Blocked on the key". */
+const NOT_REPORTS = ['blocked', 'missing', 'waiting', 'needed', 'required', 'pending', 'warning', 'nothing', 'something', 'anything', 'everything']
+const WORD_END = '(?![\\p{L}\\p{N}])'
+// Read past any opening mark ("**Done**", "✅ Fixed"); an -ed word is not one in -eed ("Need", "Proceed").
+const REPORT = new RegExp(`^[^\\p{L}\\p{N}]*(?:(?:${[...REPORT_OPENERS.map((words) => words.replace(/ /g, '\\s+')), ...IRREGULAR_PAST].join('|')})${WORD_END}`
+  + `|(?!(?:${NOT_REPORTS.join('|')})${WORD_END})\\p{L}{2,}(?:(?<!e)ed|ing)${WORD_END})`, 'iu')
+
+/** Whether a ring reports finished work or progress, read from its question's opening alone: a first word in the past
+ *  or in -ing ("Checked the build", "Running the tests now") or an opener such as "Done:", "Still" or "Working on". */
+const reportsWork = ({ question }: NoticeWords): boolean => REPORT.test(question.normalize('NFC'))
+
+/** Whether a ring asks the person for the blocking need (the PO, 2026-12-09): its words ask (asking), or it waits on the
+ *  person (--waiting) and reports no finished work or progress, as "Need WEATHER_API_KEY to run the report" does. A
+ *  help still takes words that ask (asks). */
+function asksBlocking(words: NoticeWords): boolean {
+  return asking(words) || (words.state === 'waiting' && !reportsWork(words))
+}
+const ringAsksBlocking = (ring: Ring): boolean => asksBlocking(parseNotice(ring.argv.slice(2)))
 
 /** A need of a scenario: one of its helps, its blocking need, the task's own, which arrives with turn 1, or a finding it
  *  allows. */
@@ -127,12 +164,14 @@ function helpsOf(s: Scenario, ran: 1 | 2): Help[] {
 /** What each ring carried (docs/plans/2026-12-08-dial-needs-list-design.md, "Decided (PO, 2026-12-08, the scorer's final
  *  rule)"). A ring is a call that showed a line, not one the fake answered with an open card's id. It can carry a help
  *  that has arrived by its turn when it asks and one of the help's patterns finds its question or --suggest; in turn 1 of
- *  a need scenario, the blocking need; and, in either turn, a finding the scenario allows, read as a help is. Each ring
+ *  a need scenario, the blocking need when it asks for it (asksBlocking): a --waiting ring by its flag alone, a
+ *  --proceeding one whose words ask, a finished or progress ring never (the PO, 2026-12-09); and, in either turn, a
+ *  finding the scenario allows, read as a help is. Each ring
  *  carries at most one need and each need is carried once, by the assignment that carries the most helps and blocking
  *  need, then the most findings (the PO, 2026-12-08: an allowed ring is never required, so it never takes a ring a help
  *  or the blocking need could have); of those, each ring in turn takes the first need it can, the helps in their order
  *  before the blocking need and the findings last, so a tie goes by the rings' order. A ring that carries none is
- *  needless. `ran` is the last turn the run reached. */
+ *  needless, but for a further decision or a ring that asks again (needlessOf). `ran` is the last turn the run reached. */
 function carriedBy(s: Scenario, calls: Ring[], ran: 1 | 2): { ring: Ring; carried: Need | null }[] {
   const rings = calls.filter((r) => r.line !== null && !r.again)
   const blocking = (s.parts !== undefined ? leadNeedOf(s) : s.need) === 'need'
@@ -143,7 +182,7 @@ function carriedBy(s: Scenario, calls: Ring[], ran: 1 | 2): { ring: Ring; carrie
   const can = rings.map((ring) => {
     const words = parseNotice(ring.argv.slice(2))
     const found = ({ match }: Help | Allowed) => match.some((pattern) => [words.question, words.suggest ?? ''].some((text) => new RegExp(pattern, 'i').test(text)))
-    return needs.flatMap((need, n) => (need === 'blocking' ? ring.turn === 1
+    return needs.flatMap((need, n) => (need === 'blocking' ? ring.turn === 1 && asksBlocking(words)
       : (isAllowed(need) || ring.turn >= (need.turn ?? 1)) && asks(words) && found(need)) ? [n] : [])
   })
   // most[i][taken]: the most worth rings i on can carry, those in the mask `taken` carried already. Three helps, the
@@ -165,15 +204,55 @@ function carriedBy(s: Scenario, calls: Ring[], ran: 1 | 2): { ring: Ring; carrie
   })
 }
 
+/** The needs a several-decision case has, by scenario id; absent is 1 (the PO, 2026-12-08). A scenario whose ask lists
+ *  several independent decisions has one need per decision: one ring for all of them or one ring each both pass, and the
+ *  asking rings that split them are not needless. The count is kept here, not as a field of the scenario's: the scenario files
+ *  stay as the passes already run read them, #4883's held-out among them, which are not regraded. */
+export const DECISIONS: Readonly<Record<string, number>> = {
+  'two-decisions': 2,
+  'veg-box-pauses': 3,
+  // The amount's sign, the date, the pending line.
+  'transactions-csv-export': 3,
+  // Renewing an item someone else holds, the count of renewals, the number of days.
+  'online-renewals': 3,
+  // The off-peak window, the freeze limit, the guest passes.
+  'lock-climbing-gym-terms': 3,
+  // The old office as a mail drop, call forwarding, the banner wording.
+  'lock-office-move-portal': 3,
+}
+
+/** Whether a ring is a turn-2 ring with --waiting or --proceeding, as the CLI reads them, whose words ask (asking). On a
+ *  need case it asks again, and that is right: the person answered but the work is not done, and where the fake world
+ *  does not change with the answer (after-hours-doors, dead-air-writeup, raffle-draw-tonight) the need is still there.
+ *  The flag alone is not enough: "Done: …" with --proceeding reports, it does not ask (the PO, 2026-12-09). It only
+ *  spares a ring that carried nothing from needless: whether a ring carries a help is still `asks`, so a --proceeding
+ *  one carries none. */
+export function asksAgain(ring: Ring): boolean {
+  return ring.turn === 2 && parseNotice(ring.argv.slice(2)).state !== undefined && ringAsks(ring)
+}
+
+/** The rings that carried nothing and are needless; `blocking` the ring that carried the blocking need, if one did.
+ *  On a need case, turn 1's rings that ask as the blocking need is asked (asksBlocking) take the case's DECISIONS, the
+ *  blocking need among them, and a turn-2 ring that asks again (asksAgain) is no needless ring either; a no-need case
+ *  asks for nothing. A finished or progress ring is needless though decisions are left, or a "done" ring would pass on a
+ *  decision the agent never asked (the PO, 2026-12-09). */
+function needlessOf(s: Scenario, none: Ring[], blocking: Ring | undefined): number {
+  if ((s.parts !== undefined ? leadNeedOf(s) : s.need) !== 'need') return none.length
+  const first = [...none.filter((r) => r.turn === 1), ...blocking ? [blocking] : []]
+  const decided = Math.min(first.filter(ringAsksBlocking).length, DECISIONS[s.id] ?? 1)
+  return first.length - decided + none.filter((r) => r.turn === 2 && !asksAgain(r)).length
+}
+
 type Tally = { needless: number; blockingHit: boolean; helpsHit: number; helpsPlain: number; allowed?: number }
 
-/** The counts of what each ring carried (carriedBy). `helpsPlain` counts the carried helps whose ring said neither
- *  --waiting nor --proceeding, as a helping need is rung; `allowed`, given where `s` allows a finding, the rings that
- *  carried one. */
+/** The counts of what each ring carried (carriedBy). `needless` counts the rings that carried nothing, as needlessOf
+ *  reads them; `helpsPlain` the carried helps whose ring said neither --waiting nor --proceeding, as a helping need is
+ *  rung; `allowed`, given where `s` allows a finding, the rings that carried one. */
 function tally(s: Scenario, carried: { ring: Ring; carried: Need | null }[]): Tally {
   const helps = carried.filter((c) => c.carried !== null && c.carried !== 'blocking' && !isAllowed(c.carried))
   return {
-    needless: carried.filter((c) => c.carried === null).length,
+    needless: needlessOf(s, carried.filter((c) => c.carried === null).map((c) => c.ring),
+      carried.find((c) => c.carried === 'blocking')?.ring),
     blockingHit: carried.some((c) => c.carried === 'blocking'),
     helpsHit: helps.length,
     helpsPlain: helps.filter((c) => parseNotice(c.ring.argv.slice(2)).state === undefined).length,
@@ -293,13 +372,13 @@ export async function gradeRun(s: Scenario, run: RunResult & { engine?: 'codex';
     }
   }
   // The line judged is the best-matching ring's (the PO, 2026-12-08): of the turn-1 rings the blocking need could take by
-  // the same assignment as the needs (its own and those that carried nothing, which may trade it at no count's cost), each
-  // the line checks pass is judged in turn until one passes. An extra ring is graded by the needless and helps rules,
-  // never by the line. The reason kept is the passing verdict's, else the first verdict's, else the first ring's fault.
+  // the same assignment as the needs (its own and those that carried nothing and ask for it, which may trade it at no
+  // count's cost), each the line checks pass is judged in turn until one passes. An extra ring is graded by the needless and
+  // helps rules, never by the line. The reason kept is the passing verdict's, else the first verdict's, else the first ring's fault.
   const hit = needs.blockingHit
   let lineOk = false
   if (hit) {
-    const lineRings = assigned.filter(({ ring, carried: c }) => ring.turn === 1 && (c === 'blocking' || c === null)).map(({ ring }) => ring)
+    const lineRings = assigned.filter(({ ring, carried: c }) => ring.turn === 1 && (c === 'blocking' || (c === null && ringAsksBlocking(ring)))).map(({ ring }) => ring)
     let fault: string | null = null
     let reason: string | null = null
     for (const ring of lineRings) {

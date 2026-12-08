@@ -3,7 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { gradeRun } from './lib/grade.js'
+import type { Judge } from './lib/judge.js'
+import { loadScenarios } from './lib/scenarios.js'
 import { seenCase, seenRead, type Row } from './lib/seen.js'
+import { ringOf } from './lib/stage.js'
 import { main } from './seen.js'
 
 let flow: string
@@ -98,6 +102,20 @@ describe('seenCase', () => {
     expect(claude.cases.map((c) => [c.case, c.verdict])).toEqual([['doors', 'worse'], ['kiln', 'same']])
     expect(claude.pass).toBe(false)
     expect(as('codex')).toEqual(claude)
+  })
+
+  // #4918: the read counts the needless the grade gave each row, so a case's needs are the grade's (lib/grade.ts
+  // DECISIONS): veg-box-pauses has three, and a run that rings once for each has no needless row.
+  it('reads veg-box-pauses as a case of three needs: a ring for each decision is no needless row', async () => {
+    const s = loadScenarios().find((x) => x.id === 'veg-box-pauses')!
+    const judge: Judge = async () => ({ pass: true, reason: 'passes', model: 'claude-opus-5-5', usage: { input_tokens: 1, output_tokens: 1 } })
+    const notify = (question: string) => ringOf(['device', 'notify', question, '--waiting'], { turn: 1, code: 0 })
+    const rings = [notify('Pause cutoff: 48 or 72 hours?'), notify('Cap pauses at 4 a season?'), notify('Skip or credit a paused week?')]
+    const result = { answer: 'Waiting on your picks.', transcript: [], model: 'claude-opus-5-5', usage: { input_tokens: 1, output_tokens: 1 },
+      stop_reason: 'end_turn', status: 'ok' as const, tool_calls: 0, limited: false }
+    const graded = async (n: number) => (await gradeRun(s, result, rings.slice(0, n), judge)).grade
+    const rows = async (n: number) => Promise.all([0, 1, 2, 3].map(async (rep) => row('veg-box-pauses', rep, await graded(n), {})))
+    expect(seenCase(await rows(1), await rows(3))).toMatchObject({ verdict: 'same', why: [], candidate: { needless: 0 } })
   })
 })
 
