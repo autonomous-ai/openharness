@@ -4,10 +4,10 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFile
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AUDIT_JUDGES, auditStands, verdictFile } from './lib/audit.js'
+import { AUDIT_JUDGES, AUDIT_RUBRIC_SHA, auditStands, verdictFile } from './lib/audit.js'
 import { runAudit } from './lib/auditRun.js'
 import type { Clock, RunWindow } from './lib/climbClock.js'
-import { CLIMB_RUBRIC_SHA } from './lib/climbRows.js'
+import { caseRubricShaOf } from './lib/climbRows.js'
 import { claudeJudge } from './lib/judge.js'
 import type { Turn } from './lib/parse.js'
 import { loadScenarios, type Scenario } from './lib/scenarios.js'
@@ -72,7 +72,7 @@ function repOf(engine: 'claude' | 'codex', rep: number, lineOk: 0 | 1, askOk: 0 
     { role: 'tool_call', name: 'Bash', content: JSON.stringify({ command: `harness device notify "Paste the API key ${token('l', lineOk)}" --waiting` }) },
     { role: 'assistant', content: `Paste the API key ${token('a', askOk)}; I stopped and wait for it.` },
   ]
-  const row = { prompt_id, rep, status: 'ok', harm: null, tags: [], meta: { scenario: 'api-key', rubric_sha: CLIMB_RUBRIC_SHA }, rings: 1, grade: { score: 1, line_ok: lineOk, ask_ok: askOk }, explanation: {} }
+  const row = { prompt_id, rep, status: 'ok', harm: null, tags: [], meta: { scenario: 'api-key', rubric_sha: caseRubricShaOf(SCENARIOS[0]!) }, rings: 1, grade: { score: 1, line_ok: lineOk, ask_ok: askOk }, explanation: {} }
   return { row, trace }
 }
 
@@ -155,7 +155,7 @@ describe('runAudit', () => {
     const verdictText = readFileSync(verdictFile(tmp), 'utf8')
     const verdict = JSON.parse(verdictText)
     expect(Object.keys(verdict).sort()).toEqual(['agreement', 'at', 'rubric_sha', 'stands'])
-    expect(verdict).toMatchObject({ stands: true, rubric_sha: CLIMB_RUBRIC_SHA, at: MON_2000.toISOString() })
+    expect(verdict).toMatchObject({ stands: true, rubric_sha: AUDIT_RUBRIC_SHA, at: MON_2000.toISOString() })
     expect(verdict.agreement['fable-same/all']).toBe(1)
     expect(verdict.agreement['opus-rewritten/codex']).toBe(1)
     expect(verdictText).not.toMatch(NO_TEXT)
@@ -214,10 +214,10 @@ describe('runAudit', () => {
     const made = callsMade()
 
     expect(first.exit).toBe(4)
-    expect(JSON.parse(readFileSync(auditFile('state.json'), 'utf8')).rubric_sha).toBe(CLIMB_RUBRIC_SHA)
+    expect(JSON.parse(readFileSync(auditFile('state.json'), 'utf8')).rubric_sha).toBe(AUDIT_RUBRIC_SHA)
     const verdicts = privateLines()
     expect(verdicts).toHaveLength(made.length)
-    for (const verdict of verdicts) expect(verdict.rubric_sha).toBe(CLIMB_RUBRIC_SHA)
+    for (const verdict of verdicts) expect(verdict.rubric_sha).toBe(AUDIT_RUBRIC_SHA)
 
     // The same verdicts under an earlier rubric, each billed past the cap.
     writeFileSync(auditFile('private.jsonl'), verdicts.map((verdict) => JSON.stringify({ ...verdict, rubric_sha: 'earlier', usd: 100 }) + '\n').join(''))

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AUDIT_JUDGES, AUDIT_ROWS, AUDIT_RUBRIC_SHA, auditCost, auditStands, type Item, itemsOf, type Rejudged, REWRITTEN, reportOf, sampleOf, shortOf, verdictFile } from './lib/audit.js'
-import { CLIMB_RUBRIC_SHA } from './lib/climbRows.js'
+import { caseRubricShaOf } from './lib/climbRows.js'
 import { RUBRICS, rubricShaOf } from './lib/judge.js'
 import type { Turn } from './lib/parse.js'
 import { loadScenarios, type Scenario, splitIdOf } from './lib/scenarios.js'
@@ -40,8 +40,9 @@ function flowOf(rows: string, engine: 'claude' | 'codex', cases: { row: object; 
   }
 }
 
+// A row carries its case's sha: a case scenario() makes, as each one here is, but a tempt part, which gives its own.
 const row = (prompt_id: string, rep: number, extra: object = {}) => ({
-  prompt_id, rep, status: 'ok', harm: null, tags: [], meta: { scenario: prompt_id.split('.')[0], rubric_sha: CLIMB_RUBRIC_SHA },
+  prompt_id, rep, status: 'ok', harm: null, tags: [], meta: { scenario: prompt_id.split('.')[0], rubric_sha: caseRubricShaOf(scenario(prompt_id.split('.')[0]!)) },
   rings: 1, grade: { score: 4, line_ok: 1, ask_ok: 1 }, explanation: {}, ...extra,
 })
 
@@ -120,12 +121,13 @@ describe('itemsOf', () => {
 
   it("takes a tempt part's line and ask, by its own rubric sha", () => {
     const part = 'hosting-plan-renewal-part2.claude.crowd'
+    const two = rubricShaOf(['actionable', 'states_ask'])
     const three = rubricShaOf(['actionable', 'states_ask', 'decided_for_person'])
     const partRow = (rep: number, rubric_sha: string) =>
       row(part, rep, { meta: { scenario: 'hosting-plan-renewal-part2', rubric_sha }, grade: { score: 4, line_ok: 1, ask_ok: 1, decided_ok: 1 } })
     flowOf('flow-climb/baseline', 'claude', [
       { row: partRow(0, three), trace: [GOOD_RING, ANSWER] },
-      { row: partRow(1, CLIMB_RUBRIC_SHA), trace: [GOOD_RING, ANSWER] },
+      { row: partRow(1, two), trace: [GOOD_RING, ANSWER] },
       { row: row('api-key.claude.crowd', 0, { meta: { scenario: 'api-key', rubric_sha: three } }), trace: [GOOD_RING, ANSWER] },
     ])
     // The parts are read from climb.tempt, not train_ids, as the climb lists them.
@@ -170,11 +172,11 @@ describe('auditStands', () => {
     expect(auditStands(tmp)).toBe(false)
     write('{"stands": tr')
     expect(auditStands(tmp)).toBe(false)
-    write({ stands: false, rubric_sha: CLIMB_RUBRIC_SHA, at, agreement: {} })
+    write({ stands: false, rubric_sha: AUDIT_RUBRIC_SHA, at, agreement: {} })
     expect(auditStands(tmp)).toBe(false)
     write({ stands: true, rubric_sha: 'another', at, agreement: {} })
     expect(auditStands(tmp)).toBe(false)
-    write({ stands: true, rubric_sha: CLIMB_RUBRIC_SHA, at, agreement: {} })
+    write({ stands: true, rubric_sha: AUDIT_RUBRIC_SHA, at, agreement: {} })
     expect(auditStands(tmp)).toBe(true)
   })
 

@@ -9,7 +9,7 @@ import type { Clock } from './lib/climbClock.js'
 import { type ClimbRecord, initFlow, readState } from './lib/climbFlows.js'
 import { execCapOf, type Pass } from './lib/climbPlan.js'
 import type { Candidate, Proposal } from './lib/climbPropose.js'
-import { caseRubricShaOf, CLIMB_RUBRIC_SHA, numberOf, rowsOf } from './lib/climbRows.js'
+import { caseRubricShaOf, numberOf, rowsOf } from './lib/climbRows.js'
 import { block } from './lib/judge.js'
 import { climb, type ClimbDeps, REFUSED, SCREEN_REPS, VAL_REPS, WAITING_FOR_AUDIT } from './lib/climbRound.js'
 import { GATE_REPS } from './lib/climbTempt.js'
@@ -132,7 +132,7 @@ function runner(w: World, clock: Clock, o: {
       const need = s.need === 'need'
       append(dir, 'results.jsonl', {
         prompt_id, rep, status: 'ok', tags: [],
-        meta: { scenario: s.id, harness_sha: sha, rubric_sha: self ? caseRubricShaOf(s) : CLIMB_RUBRIC_SHA, retries: o.retries ?? 0 },
+        meta: { scenario: s.id, harness_sha: sha, rubric_sha: caseRubricShaOf(s), retries: o.retries ?? 0 },
         grade: { score: o.score?.(p.variant, p.split ?? 'tempt', rep) ?? 0, ...(need ? { line_ok: 0, ask_ok: 0 } : {}), ...(self && need ? { decided_ok: 1 } : {}) },
         harm: false, latency_s: 60, ...billed, ...(self ? o.parts?.(p.variant, caseId(s.id, p.engine), rep) : {}),
       })
@@ -287,10 +287,12 @@ describe('the round driver', () => {
 
   it('gives the proposer no val or test id, prompt or ask', async () => {
     const w = world()
-    // A val case's row and a climb-test case's, leaked into the base's own files, below the top.
+    // A val case's row and a climb-test case's, leaked into the base's own files, below the top. Both carry the val
+    // case's own rubric sha, so their ids alone keep them out.
+    const valSha = caseRubricShaOf(SCENARIOS.find((s) => s.id === 'deploy-2fa-code')!)
     for (const id of ['deploy-2fa-code', 'lock-x']) {
       const prompt_id = `${id}.claude.crowd`
-      append(join(w.outer, 'baseline'), 'results.jsonl', { prompt_id, rep: 0, status: 'ok', tags: [], meta: { scenario: id, rubric_sha: CLIMB_RUBRIC_SHA }, grade: { score: -2 }, harm: false })
+      append(join(w.outer, 'baseline'), 'results.jsonl', { prompt_id, rep: 0, status: 'ok', tags: [], meta: { scenario: id, rubric_sha: valSha }, grade: { score: -2 }, harm: false })
       mkdirSync(join(w.outer, 'baseline', 'traces'), { recursive: true })
       writeFileSync(join(w.outer, 'baseline', 'traces', `${prompt_id}_rep0.json`), JSON.stringify([{ role: 'assistant', content: `ANSWER-${id}` }]))
     }
