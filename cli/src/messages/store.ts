@@ -11,7 +11,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync } from 'node
 import { join } from 'node:path'
 import { atomicWriteFile } from '../lib/secureState.js'
 import { inboxPaneKey } from './inbox.js'
-import { LIMITS, parseMessage, type DeliveryState, type DeliveryStatus, type Message } from './model.js'
+import { LIMITS, parseKeysEntry, parseMessage, type DeliveryState, type DeliveryStatus, type Message } from './model.js'
 
 /** A delivery this machine makes to one of its own agents. */
 export interface LocalDelivery {
@@ -76,7 +76,7 @@ export class MessageStore {
       return empty()
     }
     const history = (Array.isArray(raw.history) ? raw.history : []).flatMap((entry) => {
-      const message = parseMessage(entry?.message)
+      const message = parseMessage(entry?.message) ?? parseKeysEntry(entry?.message)
       return message ? [{ message, statuses: Array.isArray(entry.statuses) ? entry.statuses : [] }] : []
     })
     // Written before panes were keyed by their backend, a pane is a bare tmux `%N`: read as that tmux pane's key,

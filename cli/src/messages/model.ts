@@ -6,6 +6,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { engineLabel } from '../lib/agentNames.js'
+import { checkKeys, type KeyName, type KeysEntry } from './keys.js'
 
 /** Who sent a message, as its header names them. */
 export interface Sender {
@@ -41,6 +42,9 @@ export interface Message {
    * minutes each woke an idle teammate for a turn that only said "noted" (2026-10-12).
    */
   fyi?: true
+  /** A key command's entry (`harness keys`), kept in the tab's history beside its messages and counted in its 2,000:
+   *  the keys the leader pressed in its one teammate's pane. Its `text` is `''`, so it is never a message to deliver. */
+  keys?: readonly KeyName[]
 }
 
 /** What became of a message for one recipient. A message never expires: it is queued until delivered, or
@@ -111,6 +115,23 @@ export function parseMessage(value: unknown): Message | null {
     || to.some((r) => !r) || !body || !tabId || typeof v.at !== 'number' || !Number.isFinite(v.at)) return null
   return { id: v.id, tabId, from: { ...from, engine, machine, ...(accountId ? { accountId } : {}), ...(account ? { account } : {}) },
     to: to as Recipient[], text: body, at: v.at, ...(v.fyi === true ? { fyi: true as const } : {}) }
+}
+
+/** A key command's entry as the history keeps it: one teammate, keys `harness keys` sends. */
+export function keysMessage(entry: KeysEntry): Message {
+  return { id: entry.id, tabId: entry.tabId, from: entry.from, to: [entry.to], text: '', at: entry.at, keys: entry.keys }
+}
+
+/** A key command's entry read back, checked field by field as a message is (its sender, its one recipient) and its keys
+ *  as a command's; null when it is not one. */
+export function parseKeysEntry(value: unknown): Message | null {
+  const v = value as Record<string, unknown> | null
+  if (!v || typeof v !== 'object' || !Array.isArray(v.to) || v.to.length !== 1) return null
+  const checked = checkKeys(v.keys)
+  if (!('keys' in checked)) return null
+  // `parseMessage` takes no empty text: a stand-in lets it check the rest, and the entry keeps its own.
+  const message = parseMessage({ id: v.id, tabId: v.tabId, from: v.from, to: v.to, text: '-', at: v.at })
+  return message ? { ...message, text: '', keys: checked.keys } : null
 }
 
 /** What a header or a pane's line shows of a field another machine or account wrote: no control or format character
