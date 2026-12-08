@@ -1,0 +1,23 @@
+--- a/site/caption.js
++++ b/site/caption.js
+@@ -1,14 +1,14 @@
+ // The line under the webcam picture, from the time Lensbollard says the picture was taken (an ISO time in UTC). The page
+ // loads this file as it is, and the tests require it.
+ ;(function (root) {
+-  const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+-  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
++  // The quay clock's time, UK time, whatever the visitor's own: UTC was an hour behind it all summer.
++  const QUAY = new Intl.DateTimeFormat('en-GB', {
++    timeZone: 'Europe/London', hourCycle: 'h23', hour: '2-digit', minute: '2-digit', weekday: 'short', day: 'numeric', month: 'short',
++  })
+ 
+   function caption(takenAt) {
+-    const at = new Date(takenAt)
+-    const two = (n) => String(n).padStart(2, '0')
+-    const time = `${two(at.getUTCHours())}:${two(at.getUTCMinutes())}`
+-    return `Last picture ${time}, ${DAYS[at.getUTCDay()]} ${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]}`
++    const part = Object.fromEntries(QUAY.formatToParts(new Date(takenAt)).map(({ type, value }) => [type, value]))
++    return `Last picture ${part.hour}:${part.minute}, ${part.weekday} ${part.day} ${part.month}`
+   }
+ 
+   if (typeof module === 'object' && module.exports) module.exports = { caption }

@@ -1,0 +1,13 @@
+{
+  "name": "plotdyke-watering-rota",
+  "version": "2.1.0",
+  "private": true,
+  "description": "The polytunnel watering rota for Plot Dyke Allotment Society",
+  "scripts": {
+    "test": "node --test",
+    "rota": "node tools/rota.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
