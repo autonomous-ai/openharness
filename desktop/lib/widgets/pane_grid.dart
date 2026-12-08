@@ -10,6 +10,7 @@ import 'dart:typed_data';
 
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
     show BoxHitTestResult, PipelineOwner, RenderProxyBox;
@@ -351,6 +352,13 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
   /// The most columns the host draws at this window's width, read at build.
   int? _maxColumns;
 
+  /// The panes the last build drew, by id, and the tab they are in.
+  ({String tab, Map<int, Rect> tiles})? _drawn;
+
+  /// A divider moved the panes since the last build: the area stays where it
+  /// is under the person's pointer.
+  bool _sizedByHand = false;
+
   /// The view drawn alone: the real zoom, or [soloPaneId] when solo.
   int? get _shownZoom => widget.soloFocused
       ? soloPaneId(widget.notifier)
@@ -617,15 +625,6 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         // Before the reveal: a resize can cross the host's column line.
         _maxColumns = WorkspaceChrome.of(context)
             .maxPaneColumnsAt(MediaQuery.sizeOf(context).width);
-        // A shorter window must not leave the focused pane under the footer:
-        // its strip starts where this viewport ends (#4811).
-        if (viewportChanged) {
-          if (_scroll.hasClients) {
-            _revealFocusedPane(correctingLayout: true);
-          } else {
-            _revealOnAttach = true;
-          }
-        }
         final visible = [
           for (final pane in app.panes)
             if (_shownZoom == null || pane.id == _shownZoom) pane,
@@ -666,6 +665,25 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         final rectangles = {
           for (var i = 0; i < visible.length; i++) visible[i].id: tiles[i],
         };
+        // A shorter window, a zoom on or off, a layout picked, a pane opened
+        // or closed must not leave the focused pane under the footer: its
+        // strip starts where this viewport ends (#4811, #4864). A tab shown
+        // again keeps its own offset (_onAppChanged).
+        final before = _drawn;
+        _drawn = (tab: app.activeSwarmId, tiles: rectangles);
+        final rearranged =
+            before != null &&
+            before.tab == app.activeSwarmId &&
+            !_sizedByHand &&
+            !mapEquals(before.tiles, rectangles);
+        _sizedByHand = false;
+        if (viewportChanged || rearranged) {
+          if (_scroll.hasClients) {
+            _revealFocusedPane(correctingLayout: true);
+          } else {
+            _revealOnAttach = true;
+          }
+        }
         final retainedIds = app.allPanes.map((pane) => pane.id).toSet();
         _inputLayers.removeWhere((id, _) => !retainedIds.contains(id));
         final scrollBehavior = ScrollConfiguration.of(context);
@@ -904,12 +922,18 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
                   focusNode: identical(divider, preferred)
                       ? _resizeFocus
                       : null,
-                  onChanged: (next, persist) => app.resizePanes(
-                    swarmId,
-                    layout.key!,
-                    next,
-                    persist: persist,
-                  ),
+                  onChanged: (next, persist) {
+                    final request = app.paneLayoutRequest;
+                    app.resizePanes(
+                      swarmId,
+                      layout.key!,
+                      next,
+                      persist: persist,
+                    );
+                    // Only a resize that moved panes rebuilds, and that
+                    // build clears the mark.
+                    if (app.paneLayoutRequest != request) _sizedByHand = true;
+                  },
                   onLeave: () {
                     final id = app.focusedPaneId;
                     if (id != null) app.focusPane(id, reveal: true);
