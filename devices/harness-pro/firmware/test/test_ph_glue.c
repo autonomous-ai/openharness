@@ -876,6 +876,56 @@ static void recap_drag_under_changes(void)
     CHECK(U.nav.depth == 1 && U.nav.stack[0].scroll == home && sc_events == 0);
 }
 
+// a1's room opened from Home's Working card, its turn then done with a long recap (the room turns to Recap) scrolled to 200; Notices over
+// it and a2's Recap over that, drawn (Home, a1, Notices, a2: the stack's 4 frames). `news` runs there; Back twice to a1's Recap, drawn:
+// its place.
+static int16_t place_after_back(void (*news)(void))
+{
+    fresh();
+    pod_model_unread_add(&U.model, "a2", "Beta", "Looked at the logs.", 20, 21);
+    U.nav.stack[0].scroll = POD_HOME_WORKING;
+    act(POD_A_FOLLOW, 0);
+    CHECK(U.nav.depth == 2 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1"));
+    pod_ui_turn(&U, "a1", "done", NULL, 0, 30);
+    pod_ui_recap(&U, "a1", long_text("Edited a file and ran the tests again. "), false);
+    CHECK(top()->view == POD_V_RECAP);
+    render(1000);
+    bubble_drag(400, 200, 1200);
+    CHECK(top()->scroll == 200);
+    act(POD_A_INBOX, 0);
+    render(1400);
+    const pod_hit_t *h = find(POD_A_OPEN_NOTIF);
+    CHECK(h);
+    tap_(h->x + h->w / 2, h->y + h->h / 2, 1400);
+    CHECK(U.nav.depth == 4 && top()->view == POD_V_RECAP && !strcmp(top()->agent, "a2"));
+    render(1600);
+    news();
+    render(1800);
+    act(POD_A_BACK, 0);
+    act(POD_A_BACK, 0);
+    CHECK(U.nav.depth == 2 && top()->view == POD_V_RECAP && !strcmp(top()->agent, "a1"));
+    render(2000);
+    return top()->scroll;
+}
+static void a1_new_text(void) { pod_ui_recap(&U, "a1", long_text("Fixed the build and pushed the branch. "), false); }
+// pro_app's pair for one summary: the short recap, then the full one that wins (R6); here the same summary again, then its restore.
+static void a1_same_text(void)
+{
+    pod_ui_recap(&U, "a1", "Edited a file.", false);
+    pod_ui_recap(&U, "a1", long_text("Edited a file and ran the tests again. "), false);
+    pod_ui_recap(&U, "a1", long_text("Edited a file and ran the tests again. "), true);
+}
+static void a2_new_text(void) { pod_ui_recap(&U, "a2", long_text("Read the logs and found nothing new. "), false); }
+
+// A new text of an agent whose Recap lies under other screens starts it again at row 1 too (PM 2026-12-08), even when another agent's
+// Recap was drawn since; the same text again, or another agent's new one, leaves its place (Q1).
+static void recap_hidden_new_text(void)
+{
+    CHECK(place_after_back(a1_new_text) == 0);
+    CHECK(place_after_back(a1_same_text) == 200);
+    CHECK(place_after_back(a2_new_text) == 200);
+}
+
 // A3: a recap of 8 rows or fewer has no bubble hit; a drag inside its bubble scrolls the host's terminal as before.
 static void recap_short_drag_is_the_hosts(void)
 {
@@ -3432,6 +3482,7 @@ int main(void) {
     recap_drag_scrolls_the_bubble();
     recap_drag_starts_again();
     recap_drag_under_changes();
+    recap_hidden_new_text();
     recap_short_drag_is_the_hosts();
     room_agent_gone_lands_home();
     no_toast_on_home_pets();
