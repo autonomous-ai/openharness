@@ -60,14 +60,30 @@ export function readBaseline(file: string): Record<string, Gap> {
   return parsed as Record<string, Gap>
 }
 
+/** picomatch, which vitest globs with, and Node's glob throw on a longer pattern. The spec set's one brace was 30 KB
+ *  (2026-12-09), and it grows with the core. */
+const GLOB_LIMIT = 64 * 1024
+
 /**
- * One glob for the paths (relative to cli/src): a brace, as vitest takes hundreds of literal paths in about 6,100 s.
- * picomatch matches nothing with a one-item brace (`src/{a.ts}`), so one path is its plain path, and none no glob.
+ * Globs for the paths (relative to cli/src): braces, as vitest takes hundreds of literal paths in about 6,100 s, each
+ * within GLOB_LIMIT. picomatch matches nothing with a one-item brace (`src/{a.ts}`), so one path is its plain path, and
+ * none no glob.
  */
 export function braceGlob(paths: readonly string[]): string[] {
-  if (paths.length === 0) return []
-  if (paths.length === 1) return [`src/${paths[0]}`]
-  return [`src/{${paths.join(',')}}`]
+  const chunks: string[][] = []
+  let size = 0
+  for (const path of paths) {
+    const last = chunks[chunks.length - 1]
+    // The brace so far, then a comma and this path.
+    if (last && size + 1 + path.length <= GLOB_LIMIT) {
+      last.push(path)
+      size += 1 + path.length
+    } else {
+      chunks.push([path])
+      size = 'src/{}'.length + path.length
+    }
+  }
+  return chunks.map((chunk) => (chunk.length === 1 ? `src/${chunk[0]}` : `src/{${chunk.join(',')}}`))
 }
 
 /** core/ and services/ have globs of their own, at 100% whole. */
