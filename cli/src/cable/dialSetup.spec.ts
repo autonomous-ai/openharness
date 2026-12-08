@@ -9,7 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { ClaudePluginFiles, ClaudeRun } from '../devices/claudePlugin.js'
 import { installedRoot } from '../devices/codexPlugin.js'
 import { DIAL_PLUGIN_ID, DIAL_SKILLS, removeSkill } from '../devices/dialSkill.js'
@@ -572,7 +572,12 @@ describe('createDialSetup', () => {
     const r = rechecking()
     recordRunning(r.dataDir, { engine: 'codex', words: 'plugin add', minutes: 12 })
     const pid = endRecorded(r.dataDir)
+    const look = vi.spyOn(engineCommand, 'watchLeftCommands')
+    onTestFinished(() => { look.mockRestore() })
     await r.setup.attached()
+    // The setup's own look, which it does not wait for, may be the one that takes the entry out: it says "ended after"
+    // only once the record is written empty, and a re-check that reads it empty then ends the pass before it (#4871).
+    await Promise.all(look.mock.results.map(({ value }) => value as Promise<void>))
     expect(r.logs).toContain(`[engine] codex plugin add ended after 12 minutes · pid ${pid}`)
     expect(JSON.parse(readFileSync(join(r.dataDir, 'engine-runs.json'), 'utf8'))).toEqual([])
   })
