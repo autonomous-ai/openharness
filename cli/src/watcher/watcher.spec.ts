@@ -1271,6 +1271,34 @@ describe('Watcher, waiting for its transcript', () => {
     await watcher.stop()
   })
 
+  // The guard refuses what is no regular file once chokidar asks to watch it, and tells nobody: the watcher looks again.
+  it('a transcript deleted after it was attached and before the start is waited for, and its lines are delivered', async () => {
+    const { dir, watcher, lines, wait } = await fresh()
+    const transcriptPath = join(dir, 'session.jsonl')
+    await writeFile(transcriptPath, '')
+    await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath })
+    await rm(transcriptPath)
+    watcher.start()
+    await until('the deleted transcript to be waited on', () => wait.mock.calls.some(([path]) => path === transcriptPath))
+    await writeFile(transcriptPath, '{"n":1}\n')
+    await until('the line', () => lines.length === 1)
+    expect(folders).toEqual([])
+    await watcher.stop()
+  })
+
+  it('a transcript deleted while it is attached, after its look, is waited for, and its lines are delivered', async () => {
+    const { dir, watcher, lines, wait } = await fresh()
+    const transcriptPath = join(dir, 'session.jsonl')
+    await writeFile(transcriptPath, '')
+    watcher.start()
+    await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath }, { validate: () => rm(transcriptPath) })
+    await until('the deleted transcript to be waited on', () => wait.mock.calls.some(([path]) => path === transcriptPath))
+    await writeFile(transcriptPath, '{"n":1}\n')
+    await until('the line', () => lines.length === 1)
+    expect(folders).toEqual([])
+    await watcher.stop()
+  })
+
   it.each(['claude', 'codex'] as const)('%s: a transcript there at attach never waits', async (engine) => {
     const { dir, watcher, lines, wait } = await fresh()
     const transcriptPath = join(dir, 'session.jsonl')
