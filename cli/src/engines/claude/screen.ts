@@ -7,6 +7,7 @@ import { earlierDialogEnd } from '../../lib/dialogEnd.js'
 import { maskPaneView } from '../../lib/paneQuestionMask.js'
 import { SgrCarry } from '../../lib/sgrCarry.js'
 import { composerState } from './composer.js'
+import { policy } from './submissionPolicy.js'
 
 export function questionPane(capture: string): PaneView {
   const found = locateQuestionPane(capture)
@@ -55,7 +56,7 @@ export const inspectRuntimePane = (capture: string) => inspectPane('claude', cap
 export const paneModal = (capture: string) => readModal('claude', capture, takeover)
 export const screen: EngineScreen = {
   inspect: capture => assembleScreen('claude', capture, inspectRuntimePane(capture), questionPane(capture),
-    paneModal(capture), composerState(capture), activity(capture)),
+    paneModal(capture), composerState(capture), activity(capture), false, policy.typesWhileBusy),
 }
 
 function takeover(capture: string): PaneTakeover | null {

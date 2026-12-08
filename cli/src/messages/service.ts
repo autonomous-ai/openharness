@@ -747,10 +747,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   /**
    * Hachi's wake (docs/design/2026-11-12-hachi.md): a harness Hachi started needs the person, is done or stopped, and
-   * Hachi, idle between turns, is told by one line in its mailbox, which types it only into an empty composer, never
-   * over the person's draft, a dialog or a running turn, and never twice. The line is built here, from names and states
-   * only (lib/hachiWake.ts): whatever else the request holds never reaches it. Asked on this machine only, for the Hachi
-   * harness here, while the account has Hachi on; kept under the pseudo-tab `hachi`, as a tell's are under `told`.
+   * Hachi is told by one line in its mailbox, which types it only into an empty composer, never over the person's
+   * draft or a dialog, over a running turn only for an engine that takes typing then (Claude Code, Codex), and never
+   * twice. The line is built here, from names and states only (lib/hachiWake.ts): whatever else the request holds never
+   * reaches it. Asked on this machine only, for the Hachi harness here, while the account has Hachi on; kept under the
+   * pseudo-tab `hachi`, as a tell's are under `told`.
    */
   function wakeHachi(payload: Record<string, unknown>): Record<string, unknown> {
     if (!hachiOn()) throw new MessageError('HACHI_OFF', 'Hachi is off for this account.')

@@ -6,6 +6,7 @@ import { locateQuestionPane } from '../kit/questionPane.js'
 import { assembleScreen } from '../kit/screen.js'
 import { maskPaneView, questionCounter } from '../../lib/paneQuestionMask.js'
 import { composerState } from './composer.js'
+import { policy } from './submissionPolicy.js'
 
 // Codex shows a call's questions one a screen, so two that mask alike cannot be told apart by comparing them: each
 // gains its place from the `Question 1/2` line Codex paints over it (lib/paneQuestionMask.ts).
@@ -21,7 +22,7 @@ export const screen: EngineScreen = {
   inspect(capture) {
     const pane = inspectRuntimePane(capture)
     return assembleScreen('codex', capture, pane, questionPane(capture), paneModal(capture),
-      composerState(capture), activity(capture), stoppedGoal(capture, pane))
+      composerState(capture), activity(capture), stoppedGoal(capture, pane), policy.typesWhileBusy)
   },
 }
 
