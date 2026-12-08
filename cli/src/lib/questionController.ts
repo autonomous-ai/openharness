@@ -6,7 +6,7 @@ import type { ShapedQuestion, QuestionRow, QuestionView, ReviewView, PaneView } 
 export type { ShapedQuestion, QuestionRow, QuestionView, ReviewView, PaneView, FoundDialog } from '../engines/facets/screen.js'
 import { contract as amp } from '../engines/amp/contract.js'
 import { contract as kilo } from '../engines/kilo/contract.js'
-import { isApprovalDialog, offersApproval, walkKeys } from '../engines/kit/questionPane.js'
+import { CHAT_ROW, isApprovalDialog, offersApproval, TYPE_ROW, walkKeys } from '../engines/kit/questionPane.js'
 import { errorKind } from './log.js'
 function multiSubmitKey(engine: AgentEngine): string { return engine === 'devin' ? 'Enter' : 'Tab' }
 const STEP_MS = 350          // let the TUI repaint between keystrokes
@@ -68,6 +68,68 @@ export function matchRow(rows: QuestionRow[], answer: string): QuestionRow | nul
   return rows.find((r) => norm(r.label) === a)
     ?? (a.length >= 3 ? rows.find((r) => norm(r.label).startsWith(a)) ?? rows.find((r) => a.startsWith(norm(r.label)) && norm(r.label).length >= 3) : undefined)
     ?? null
+}
+
+/** One question of a Claude Code AskUserQuestion call, as its PreToolUse hook sent it: masked and bounded there. */
+export interface HookQuestion { question: string; options: string[] }
+
+const fold = (text: string) => text.replace(/\s+/g, ' ').trim()
+
+/**
+ * Whether [shown], a label on screen, is [label] or its start: a label that wraps shows its first line only, and one the
+ * reader cut at the pane's edge ends in `…` (lib/paneQuestionMask.ts `maskBroken`). No lowercasing: the hook masks with
+ * the screen's rules, so a masking that differs is a different label, and nothing is joined.
+ */
+function startOf(shown: string, label: string): boolean {
+  const start = fold(shown).replace(/…$/, '').trimEnd()
+  return start !== '' && fold(label).startsWith(start)
+}
+
+/**
+ * A cut Claude Code dialog (a `partial` view) made whole from the hook question whose options its rows show, by number:
+ * the hook's question and every option, so the dial and the apps show it and answer it with key n as a whole dialog,
+ * also for an option scrolled off. A dialog taller than its pane loses its title off the top, and Claude Code's
+ * fullscreen renderer keeps no history to read it from (#4874). Null, and nothing announced, unless every row on screen
+ * fits exactly one question's words.
+ */
+export function joinHookQuestion(view: QuestionView, hooks: readonly HookQuestion[]): QuestionView | null {
+  if (!view.partial || view.permission) return null
+  const numbers = view.rows.map((row) => row.number)
+  if (new Set(numbers).size !== numbers.length) return null
+  const options = view.rows.filter((row) => !TYPE_ROW.test(row.label) && !CHAT_ROW.test(row.label))
+  // Claude Code ends every AskUserQuestion dialog with its own `Type something.` row. A cut permission prompt has none,
+  // and its `1. Yes` / `2. No` may repeat the labels of a question answered earlier in the turn: joined, `1` would
+  // approve a command under that question's words.
+  const typeRow = view.typeRow ?? view.rows.find((row) => TYPE_ROW.test(row.label))
+  if (options.length < 2 || !typeRow) return null
+  const matches = hooks.flatMap((hook) => joinOne(view, options, typeRow, hook) ?? [])
+  // Two questions of one call that the rows fit alike (two Yes/No questions) but whose words differ: the tab bar that
+  // says which one is on screen is cut off, so neither is announced. The same question twice is one.
+  if (!matches.length || matches.some((match) => JSON.stringify(match) !== JSON.stringify(matches[0]))) return null
+  return matches[0]
+}
+
+function joinOne(view: QuestionView, options: QuestionRow[], typeRow: QuestionRow, hook: HookQuestion): QuestionView | null {
+  const k = hook.options.length
+  // Claude Code numbers its own rows right after the options: a row at another number is not this question's dialog.
+  if (typeRow.number !== String(k + 1)) return null
+  for (const row of view.rows) {
+    if (TYPE_ROW.test(row.label)) { if (row.number !== String(k + 1)) return null; continue }
+    if (CHAT_ROW.test(row.label)) { if (row.number !== String(k + 2)) return null; continue }
+    const n = /^[1-9]\d*$/.test(row.number) ? Number(row.number) : 0
+    if (n < 1 || n > k || !startOf(row.label, hook.options[n - 1])) return null
+  }
+  // A row scrolled off shows no checked state, and an answer toggles rows by their state: a multi-select dialog joins
+  // only with every option on screen, so a guessed state never toggles the wrong way.
+  if (view.multi && options.length !== k) return null
+  return {
+    kind: 'question',
+    ...(view.enterSubmits ? { enterSubmits: true } : {}),
+    question: hook.question,
+    rows: hook.options.map((label, i) => ({ number: String(i + 1), label, checked: options.find((row) => row.number === String(i + 1))?.checked ?? false })),
+    multi: view.multi,
+    typeRow,
+  }
 }
 
 /**

@@ -2,7 +2,7 @@ import type { FoundDialog, PaneView, QuestionRow, QuestionView } from '../facets
 import { earlierDialogEnd, HINT_START_RE, PERMISSION_FOOTER_RE, QUESTION_FOOTER_RE } from '../../lib/dialogEnd.js'
 
 // Rows that exist in every dialog but can never BE an answer.
-const CHAT_ROW = /^chat about (this|these)$/i
+export const CHAT_ROW = /^chat about (this|these)$/i
 // Claude writes "Type something.", Command Code "Type something..." — one trailing dot or three, and
 // missing it costs the free-text row: a voice answer would have nowhere to go and the row would be
 // offered on the device as if it were a real option.
@@ -10,7 +10,7 @@ const CHAT_ROW = /^chat about (this|these)$/i
 // "Other (type your answer)". Same row in every dialog: it opens an editor instead of choosing, so it must
 // never be offered to the device as a selectable label. Claude Code 2.1.339 says "Type something else"
 // (engines/claude/__fixtures__/question-4opt-2.1.339-60x24.txt).
-const TYPE_ROW = /^(type something( else)?\.{0,3}|type your own( answer)?|other \(type your (own|answer)\))$/i
+export const TYPE_ROW = /^(type something( else)?\.{0,3}|type your own( answer)?|other \(type your (own|answer)\))$/i
 // A multi-select row's checkbox, `[ ]` or `[✔]`, after the row's number.
 const BOX_ROW = /^\s*[❯›>↑↓]?\s*\d+\.\s+\[/
 
