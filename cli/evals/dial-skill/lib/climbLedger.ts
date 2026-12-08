@@ -63,7 +63,8 @@ function take(file: string): void {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
     }
     const pid = holderOf(file)
-    if (pid !== null && alive(pid)) throw new Error(`another climb or audit runs here (pid ${pid})`)
+    // Named in full: a lock left by a dead holder whose pid was reused refuses until a person removes it.
+    if (pid !== null && alive(pid)) throw new Error(`another climb or audit runs here (pid ${pid}); if none does, remove ${file}`)
     // Its holder died without releasing it. Replaced in one step, the lock is never gone, so no third process finds it
     // free between a removal and a new lock.
     renameSync(mine, file)
