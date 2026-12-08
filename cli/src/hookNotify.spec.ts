@@ -406,6 +406,23 @@ function received(requests: unknown[], count = 1): Promise<void> {
   return vi.waitFor(() => expect(requests.length).toBeGreaterThanOrEqual(count), { timeout: 10_000 })
 }
 
+/** NODE_OPTIONS for a hook the machine stalls for [ms] right after it sends, as a loaded machine does: a preload holds
+ *  the hook in a busy wait as each request is handed to Node, before Node has written it. */
+function stalledAfterSend(ms: number): Record<string, string> {
+  const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-stall-'))
+  tmpDirs.push(dir)
+  const preload = join(dir, 'stall.mjs')
+  writeFileSync(preload, `import http from 'node:http';
+const end = http.ClientRequest.prototype.end;
+http.ClientRequest.prototype.end = function (...args) {
+  const result = end.apply(this, args);
+  const until = performance.now() + ${ms};
+  while (performance.now() < until);
+  return result;
+};\n`)
+  return { NODE_OPTIONS: `--import ${pathToFileURL(preload).href}` }
+}
+
 describe('hook notify terminal scope', () => {
   it.each(['claude', 'codex'] as const)('ignores a stale %s memory response and only reports ordinary session registration', async engine => {
     const additionalContext = 'Historical coding memory: keep review changes small.'
@@ -461,6 +478,15 @@ describe('hook notify terminal scope', () => {
     await runHook({ port, engine: 'claude', tmuxPane: '%42', input: recordings.claude.input,
       env: { NODE_OPTIONS: `--import ${pathToFileURL(preload).href}` } })
     expect(Number(firedAts[0])).toBeGreaterThanOrEqual(before)
+  })
+
+  // A loaded machine can hold the hook right after it sends for longer than the hook waits for the daemon's answer. That
+  // wait starts once the request is written: a stall before then must not cut a request the daemon would have taken.
+  it('a hook in a pane the machine stalls past the answer\'s bound right after it sends still delivers its request', async () => {
+    const { port, requests } = await collect()
+    await runHook({ port, tmuxPane: '%42', env: stalledAfterSend(700),
+      input: { hook_event_name: 'SessionStart', session_id: 'session-stalled', cwd: '/tmp/demo' } })
+    expect(requests.map((request) => request.url)).toEqual(['/api/hook/session-start'])
   })
 
   it.each(['claude', 'codex', 'grok'] as const)('announces a %s prompt without its text', async engine => {
@@ -3609,6 +3635,15 @@ describe('hook notify: a session outside a pane', () => {
     'the hook cleans a title %j as the devices\' cleaner does', async (title) => {
       expect((await posted(titled(title))).title).toBe(observedTitle(title))
     })
+
+  // The dial hears of a session outside a pane from this send alone: a loaded machine that holds the hook right after it
+  // sends must not make it exit before the request is written.
+  it('a hook the machine stalls right after it sends still delivers its turn-start', async () => {
+    const { port, requests } = await collect()
+    await runHook({ port, env: stalledAfterSend(300), input: { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1', prompt: 'run the tests' } })
+    await received(requests)
+    expect(requests.map((request) => [request.url, request.body.event])).toEqual([['/api/hook/observed', 'turn-start']])
+  })
 
   it('the hook exits within 300 ms when the daemon never answers', async () => {
     const urls: string[] = []
