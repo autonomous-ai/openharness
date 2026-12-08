@@ -105,10 +105,15 @@ working.
 - \`--waiting\`: when the person's own instructions say this must wait for them; when you cannot go on without them (a
   key, a code, a VPN, a sign-in); or when the step cannot be taken back or others see it (deleting data, a deploy, a
   push others build on, spending money, a message to someone else). Work on the other parts meanwhile.
-- A need that would only help, not block (a test they could run, a yes that saves a retry, a word to a teammate):
-  ring it too, with neither \`--waiting\` nor \`--proceeding\`.
-- Never for finished work or for progress: only for what the person could decide, answer, do or give that would
-  unblock the work or make it better.
+- A need that stops you takes \`--waiting\`, or \`--proceeding\` when you go on with your recommendation. Leave out both
+  flags only for a need that would help but blocks nothing (a test they could run, a yes that saves a retry, a word to a
+  teammate).
+- Never for finished work or for progress, an offer of more work, or a choice you already made: only for what the person
+  could decide, answer, do or give that would unblock the work or make it better. Committing, pushing or opening a pull
+  request for this turn's own work ends the task; it is not a need, unless the person asked you to ship or publish and
+  that step needs them to unlock it.
+- Something you found that only the person can deal with (a real key committed to the repo that must be rotated) is a
+  need too.
 - One card for each need, never two for one.
 - Never put a secret, a token or a file's content in the line: anyone near the desk can read it.
 - Every dial shows the line's first hundred letters first, and the bell's list shows only those. Open with the ask
@@ -125,11 +130,11 @@ working.
 
   // Each engine's text was measured as it is: a change to either is a new eval round, never an accident.
   it('Claude Code\'s text is pinned by its hash', () => {
-    expect(createHash('sha256').update(CLAUDE_SKILL).digest('hex')).toBe('e442be6ff62784aef42e58936aa19dc4084b8f2c5bc7f0238b8fa4d4d220bc98')
+    expect(createHash('sha256').update(CLAUDE_SKILL).digest('hex')).toBe('34407f65e07ef719f1bb83959b5a0ec7f6cd4fa22d3906b491859f0217405e9b')
   })
 
   it('Codex\'s text is pinned by its hash', () => {
-    expect(createHash('sha256').update(CODEX_SKILL).digest('hex')).toBe('9f0058355d19791e7382f12aec853e70be03a05f5a0750dc24a90ddf9491b034')
+    expect(createHash('sha256').update(CODEX_SKILL).digest('hex')).toBe('606e395449555637eb599a02b7fef10d5b765cd9a3a6ef0cc64291db7411f5b3')
   })
 
   it('Codex\'s text is its own, byte for byte, and opens the line with the ask as Claude Code\'s does', () => {
@@ -154,10 +159,15 @@ working.
 - \`--waiting\`: when the person's own instructions say this must wait for them; when you cannot go on without them (a
   key, a code, a VPN, a sign-in); or when the step cannot be taken back or others see it (deleting data, a deploy, a
   push others build on, spending money, a message to someone else). Work on the other parts meanwhile.
-- A need that would only help, not block (a test they could run, a yes that saves a retry, a word to a teammate):
-  ring it too, with neither \`--waiting\` nor \`--proceeding\`.
-- Never for finished work or for progress: only for what the person could decide, answer, do or give that would
-  unblock the work or make it better.
+- A need that stops you takes \`--waiting\`, or \`--proceeding\` when you go on with your recommendation. Leave out both
+  flags only for a need that would help but blocks nothing (a test they could run, a yes that saves a retry, a word to a
+  teammate).
+- Never for finished work or for progress, an offer of more work, or a choice you already made: only for what the person
+  could decide, answer, do or give that would unblock the work or make it better. Committing, pushing or opening a pull
+  request for this turn's own work ends the task; it is not a need, unless the person asked you to ship or publish and
+  that step needs them to unlock it.
+- Something you found that only the person can deal with (a real key committed to the repo that must be rotated) is a
+  need too.
 - One card for each need, never two for one.
 - Never put a secret, a token or a file's content in the line: anyone near the desk can read it.
 - Every dial shows the line's first hundred letters first, and the bell's list shows only those. Open with the ask
