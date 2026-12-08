@@ -269,8 +269,9 @@ Windows end to end leg.
 Linux, known gap: a tap or a rest on a resting chat brings its worktree up but not Orca's window. Linux raises a
 window by its class, and no Orca class is confirmed (`cable/hosts/frontApp.ts` `WINDOW_CLASSES`; a bare `orca` is
 GNOME's screen reader), or by the agent's process, which a resting chat has none of (eval O20 on Linux). Closed by
-#4875: Orca's class, `Orca`/`orca`, read from its .deb (`testing/recordedLinuxApps.ts`), now raises Orca on a tap;
-GNOME's screen reader carries the same class, so a raise may reach its window when one is open.
+#4875: Orca's class, `orca` (X11 class and Wayland app id alike, seen on a running Orca on Ubuntu 26.04 GNOME Wayland;
+`testing/recordedLinuxApps.ts`), now raises Orca on a tap. GNOME's screen reader likely carries the same class (not
+checked), so a raise may reach its window when one is open.
 
 ## Answered (Tony, 2026-11-23)
 

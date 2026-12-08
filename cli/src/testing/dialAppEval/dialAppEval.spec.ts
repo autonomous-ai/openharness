@@ -470,7 +470,7 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
   const o20 = MAIN.find((s) => s.id === 'O20')!
 
   // On macOS here. A resting chat has no process, so Linux raises Orca by its window's class alone (frontApp.ts
-  // WINDOW_CLASSES, read from Orca's .deb in recordedLinuxApps.ts, #4875): O20's open.raise grades that raise on Linux,
+  // WINDOW_CLASSES, seen on a running Orca in recordedLinuxApps.ts, #4875): O20's open.raise grades that raise on Linux,
   // and open.spec.ts's "a resting Orca chat" pins it.
   it("O20's tap on a chat in the other worktree runs worktree activate for that worktree, then brings Orca forward, and no terminal switch", async () => {
     const driver = new TierADriver({ startDevices })
