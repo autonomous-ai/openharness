@@ -13,6 +13,7 @@ import type { ExternalEngine, RunningProcess } from '../../lib/sessionSearch/ext
 import { errorKind } from '../../lib/log.js'
 import { maskSecrets } from '../../lib/secretMask.js'
 import { cutMasked, maskCut } from '../../lib/secretMaskCut.js'
+import { clarifies } from '../noticeRules.js'
 import { roundDrawable } from '../roundGlyphs.js'
 import type { HostAdapter, Outer, Pane, Place } from './adapter.js'
 import { homeOf } from './claudeRenderer.js'
@@ -565,11 +566,12 @@ export class ObservedSource implements HostSource {
     return this.queueHome(e, actions) !== undefined || this.modReady(e, actions) || this.cardTyper(e) !== undefined
   }
 
-  /** Whether its hooks tell Clarify's turn: Claude Code's alone (Diego said yes to no other), with a hook heard and Harness's
-   *  plugin too, its mod or its Stop hook. With no plugin no hook tells of a prompt the person answered within 6 s, and what
-   *  its agent does next is work. */
+  /** Whether its hooks tell Clarify's turn: Claude Code's and Codex's (clarifies), with a hook heard and Harness's plugin
+   *  too, Claude Code's mod or either's Stop hook. With no plugin no hook tells of a prompt the person answered within 6 s,
+   *  and what its agent does next is work. Codex's hooks tell its start (UserPromptSubmit, a queued message's too), its stop
+   *  (Stop, which the plugin reports) and an abort (Interrupt), and its record is its rollout's tail (Diego, 2026-12-08). */
   private tellsTurn(e: Entry, actions: ObservedActions): boolean {
-    return e.agent.engine === 'claude' && e.caller !== undefined && (this.modReady(e, actions) || e.secondLook.reported === true)
+    return clarifies(e.agent.engine) && e.caller !== undefined && (this.modReady(e, actions) || e.secondLook.reported === true)
   }
 
   /** Whether the agent is in Clarify's turn, before its first Stop, as that or its report tells: past it the turn may go on, and
@@ -830,9 +832,11 @@ export class ObservedSource implements HostSource {
     const home = this.queueHome(e, actions)
     if (home !== undefined) {
       // Recorded first: an idle Codex starts the queued turn, and its hook can be heard, before `codex queue` has exited.
-      const record = this.dialPrompt(e, what)
+      // Clarify's mark goes with them, as with the mod's words and a pane's; a queue that then fails drops it.
+      const record = this.dialPrompt(e, what, clarify)
       const queued = await actions.codexQueue.send(e.agent.sessionId!, text, this.inCodexApp(e), home)
       if (queued.outcome === 'queued') {
+        if (clarify) clarify.at = this.deps.now()
         actions.count('codex')
         return { ok: true }
       }
