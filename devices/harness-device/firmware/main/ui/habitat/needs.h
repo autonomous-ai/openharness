@@ -79,7 +79,7 @@ bool ht_needs_next(ht_needs_t *);
 bool ht_needs_seen(ht_needs_t *);
 // Whether a contact that began at `touch_began` counts for nothing.
 bool ht_needs_dead(const ht_needs_t *, uint32_t touch_began, uint32_t now);
-// What that agent's face waits with: its oldest row that is not a card, the last in the frame's order; NULL: it has none.
+// What that agent's face waits with: its newest row that is not a card, the first in the frame's order; NULL: it has none.
 // A card never shows on the face, which keeps the agent's last recap; it is behind the bell and on its page (Diego,
 // 2026-12-03).
 const ht_need_t *ht_needs_of(const ht_needs_t *, const char *agent);
