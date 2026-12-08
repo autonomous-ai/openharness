@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openTranscript, TranscriptRefused } from '../engines/kit/transcriptOpen.js'
 import { stampOf } from '../engines/worker/liveFiles.js'
 import type { PathToWatchDeps } from '../lib/pathToWatch.js'
+import { transcriptWaits } from '../lib/transcriptWaits.js'
 import { inChild } from '../testing/inChild.js'
 import { inoHandle, LARGE_INO } from '../testing/largeFileId.js'
 import { notAFile } from '../testing/notAFile.js'
@@ -1158,6 +1159,116 @@ describe('Watcher, on Windows', () => {
     expect(added.filter((path) => path.includes('HXDIAL~1'))).toEqual([])
     expect(added).toContain(join(realpathSync.native(long), 'session.jsonl'))
     expect(lines.map((line) => [line.sessionId, line.text])).toEqual(written.map((text) => ['s1', text]))
+    await watcher.stop()
+  })
+})
+
+describe('Watcher, waiting for its transcript', () => {
+  // A transcript not a file yet is waited for by lib/transcriptWaits.ts, never by a folder watch: closing one (FSEvents
+  // on macOS) blocks the loop 0.5-6 s (#4890).
+  const spies: { mockRestore(): void }[] = []
+  afterEach(() => { spies.splice(0).forEach((spy) => spy.mockRestore()) })
+  const fresh = async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'machine-watcher-waits-'))
+    cleanup.push(dir)
+    const wait = vi.spyOn(transcriptWaits, 'wait')
+    const cancel = vi.spyOn(transcriptWaits, 'cancel')
+    spies.push(wait, cancel)
+    const watcher = new Watcher()
+    const lines: string[] = []
+    const history: string[] = []
+    watcher.on('line', (event: LineEvent) => lines.push(event.text))
+    watcher.on('history', (event: HistoryEvent) => history.push(...event.lines.map((line) => line.text)))
+    return { dir, watcher, lines, history, wait, cancel }
+  }
+  // Private state, only to tell the watcher what chokidar would.
+  const internals = (watcher: Watcher) => watcher as unknown as { watcher: { emit(event: string, ...args: unknown[]): boolean } | null }
+
+  it('a transcript not there at attach is waited for, and its lines are delivered once it is', async () => {
+    const { dir, watcher, lines, wait } = await fresh()
+    const transcriptPath = join(dir, 'later.jsonl')
+    watcher.start()
+    await watcher.addSession({ sessionId: 's1', engine: 'commandcode', transcriptPath })
+    expect(wait.mock.calls.map(([path]) => path)).toEqual([transcriptPath])
+
+    await writeFile(transcriptPath, '{"n":1}\n')
+    await until('the first line', () => lines.length === 1)
+    await appendFile(transcriptPath, '{"n":2}\n')
+    await until('the second line', () => lines.length === 2)
+    expect(lines).toEqual(['{"n":1}', '{"n":2}'])
+    await watcher.stop()
+  })
+
+  it('a transcript deleted is waited for, and lines written to it again are delivered', async () => {
+    const { dir, watcher, lines, history, wait } = await fresh()
+    const transcriptPath = join(dir, 'session.jsonl')
+    await writeFile(transcriptPath, '')
+    await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath })
+    watcher.start()
+    await appendFile(transcriptPath, '{"n":1,"before":"the delete"}\n')
+    await until('the line before the delete', () => lines.length === 1)
+    expect(wait).not.toHaveBeenCalled()
+
+    await rm(transcriptPath)
+    await until('the delete to be waited on', () => wait.mock.calls.some(([path]) => path === transcriptPath))
+    // Shorter than before: reads are offset-based, so the new file is told from the old by its shrinking.
+    await writeFile(transcriptPath, '{"n":2}\n')
+    await until('the rewritten line', () => [...lines, ...history].includes('{"n":2}'))
+    await watcher.pollAll()
+    expect([...lines, ...history].filter((text) => text === '{"n":2}')).toHaveLength(1)
+    await watcher.stop()
+  })
+
+  // Claude Code's path is unchanged (PM 2026-12-08).
+  it.each(['claude', 'codex'] as const)('%s: a transcript there at attach never waits', async (engine) => {
+    const { dir, watcher, lines, wait } = await fresh()
+    const transcriptPath = join(dir, 'session.jsonl')
+    await writeFile(transcriptPath, '')
+    await watcher.addSession({ sessionId: 's1', engine, transcriptPath })
+    watcher.start()
+    await appendFile(transcriptPath, '{"n":1}\n')
+    await until('the line', () => lines.length === 1)
+    expect(wait).not.toHaveBeenCalled()
+    await watcher.stop()
+  })
+
+  it('removing the session or stopping the watcher ends its wait', async () => {
+    const { dir, watcher, wait, cancel } = await fresh()
+    const before = transcriptWaits.waiting
+    const removed = join(dir, 'removed.jsonl')
+    await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: removed })
+    expect(wait.mock.calls.map(([path]) => path)).toEqual([removed])
+    expect(transcriptWaits.waiting).toBe(before + 1)
+    await watcher.removeSession('s1')
+    expect(cancel.mock.calls.map(([path]) => path)).toEqual([removed])
+    expect(transcriptWaits.waiting).toBe(before)
+
+    const stopped = join(dir, 'stopped.jsonl')
+    watcher.start()
+    await watcher.addSession({ sessionId: 's2', engine: 'codex', transcriptPath: stopped })
+    expect(transcriptWaits.waiting).toBe(before + 1)
+    await watcher.stop()
+    expect(cancel.mock.calls.map(([path]) => path)).toEqual([removed, stopped])
+    expect(transcriptWaits.waiting).toBe(before)
+  })
+
+  it('an unlink of a path no longer followed starts no wait', async () => {
+    const { dir, watcher, wait } = await fresh()
+    const gone = join(dir, 'gone.jsonl')
+    const kept = join(dir, 'kept.jsonl')
+    await writeFile(gone, '')
+    await writeFile(kept, '')
+    await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: gone })
+    await watcher.addSession({ sessionId: 's2', engine: 'codex', transcriptPath: kept })
+    watcher.start()
+    await watcher.removeSession('s1')
+    // Late: told after its session left, and of a path never tailed.
+    internals(watcher).watcher!.emit('unlink', gone)
+    internals(watcher).watcher!.emit('unlink', join(dir, 'never.jsonl'))
+    expect(wait).not.toHaveBeenCalled()
+    // The one still tailed is waited for.
+    internals(watcher).watcher!.emit('unlink', kept)
+    expect(wait.mock.calls.map(([path]) => path)).toEqual([kept])
     await watcher.stop()
   })
 })
