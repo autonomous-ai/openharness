@@ -17,7 +17,7 @@ import { errorKind, sid } from '../lib/log.js'
 import type { LiveEvent } from '../engines/kit/events.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { MoveGate } from '../lib/hostMove/gate.js'
-import { OPENCLAW_NOT_READY, SessionInputController, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps } from '../lib/sessionInput.js'
+import { BOX_NOT_EMPTY, OPENCLAW_NOT_READY, SessionInputController, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps } from '../lib/sessionInput.js'
 import { passingHold } from '../lib/messageHolds.js'
 import { pasteComesAsKeys, pasteOnScreen } from '../lib/pasteOnScreen.js'
 import type { ScreenReader } from '../lib/screenReader.js'
@@ -162,7 +162,17 @@ function openclawHold(session: RegisteredSession, screen: ScreenReading | null):
  * whether the pane can send a message: the command is what makes one whose history failed to load able to.
  */
 function commandHold(_session: RegisteredSession, screen: ScreenReading | null, capture: string | null): string | null {
-  return capture === null ? 'screen_unreadable' : screen?.pane.draft ? 'box_not_empty' : null
+  return capture === null ? 'screen_unreadable' : screen?.pane.draft ? BOX_NOT_EMPTY : null
+}
+
+/**
+ * What holds a delivery that is not Agent Messages' (the orchestrator's, the Device's, a reply's, an agent browser's notice)
+ * from the pane as read: what holds an OpenClaw's message, then text in the box, a person's draft the delivery would be
+ * typed into and sent with (#4843), or a pane not read, which may hold one. It waits for an empty box (lib/sessionInput.ts).
+ * A dialog says so itself, as for any message (`messageHold`): its rows read as text in the box.
+ */
+function deliveryHold(session: RegisteredSession, screen: ScreenReading | null, capture: string | null): string | null {
+  return openclawHold(session, screen) ?? (capture === null || !screen || (!screen.messageHold && screen.pane.draft) ? BOX_NOT_EMPTY : null)
 }
 
 /** What holds a typed delivery from the pane as read: the same draft and dialog checks as a person's own message. */
@@ -209,9 +219,9 @@ export function sessionInputDeps(
     },
     beforeTeamWrite: async (session) => (await readTeamHold(deps, session)).hold,
     validateRuntime: validateTerminal,
-    // Typed into the pane as it stands, a draft or a running turn included (an OpenClaw's, only once it can send), under
-    // the pane's write lock.
-    inject: (id, text) => deviceInput().legacyWrite(id, () => writeMessage(id, text, openclawHold)),
+    // Under the pane's write lock, typed into a running turn (an OpenClaw's, only once it can send): a person's message into
+    // the box as it stands, their own draft included; a delivery only into an empty box, read in the lock.
+    inject: (id, text, delivery) => deviceInput().legacyWrite(id, () => writeMessage(id, text, delivery ? deliveryHold : openclawHold)),
     injectCommand: (id, line) => deviceInput().legacyWrite(id, () => writeMessage(id, line, commandHold)),
     // An Agent Messages turn waits for a ready composer, and for its mailbox to still want it written.
     injectTeam: (id, text, deliveryId) => deviceInput().legacyWrite(id, async () => {
