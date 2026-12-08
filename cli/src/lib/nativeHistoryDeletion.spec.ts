@@ -62,6 +62,49 @@ it('cannot lend the reviewed inode to a pathname redirected only during realpath
   expect(fs.readFileSync(other, 'utf8')).toBe(codex()); expect(fs.existsSync(path)).toBe(false)
 })
 
+/** A stopped Claude Code harness whose transcript and its project folder are gone (#4901); its transcript's path. */
+async function goneClaude(over: Partial<PurgeDeps> = {}) {
+  const projects = join(root, 'CLAUDE_CONFIG_DIR', 'projects')
+  vi.stubEnv('CLAUDE_PROJECTS_DIR', projects); fs.mkdirSync(projects, { mode: 0o700 })
+  Object.assign(row, { engine: 'claude', transcriptPath: join(projects, 'gone-slug', `${ID}.jsonl`) })
+  const ctx = await setup(over, [])
+  ctx.saved.set(row.agentId, row)
+  return { ...ctx, transcript: row.transcriptPath! }
+}
+
+it('deletes a stopped Claude Code harness whose transcript and project folder are gone, with everything Harness keeps of it', async () => {
+  const checkpoint = join(root, 'checkpoint.json'); write(checkpoint, '{}')
+  const eraseFirst = vi.fn(async () => {}), eraseRecords = vi.fn(async () => {})
+  const ctx = await goneClaude({ eraseFirst, eraseRecords,
+    checkpoints: { deletionFiles: () => [checkpoint] } as unknown as PurgeDeps['checkpoints'] })
+  const plan = await ctx.service.request({ ...ctx.request, mode: 'inspect' })
+  expect(plan, String(plan.detail)).toHaveProperty('reviewId')
+  const result = await ctx.service.request({ ...ctx.request, mode: 'delete', reviewId: String(plan.reviewId) })
+  expect(result, String(result.detail)).toMatchObject({ deleted: true, sessionDeleted: true })
+  expect(result).not.toHaveProperty('kept')
+  expect(fs.existsSync(checkpoint)).toBe(false)
+  expect(eraseFirst).toHaveBeenCalledOnce(); expect(eraseRecords).toHaveBeenCalledOnce(); expect(ctx.deleted).toHaveBeenCalledOnce()
+  expect(ctx.saved.has(row.agentId)).toBe(false)
+})
+
+it.each(['folder', 'transcript'])('holds the delete when the gone %s comes back after the review, deleting nothing', async back => {
+  const ctx = await goneClaude()
+  const plan = await ctx.service.request({ ...ctx.request, mode: 'inspect' })
+  expect(plan, String(plan.detail)).toHaveProperty('reviewId')
+  fs.mkdirSync(dirname(ctx.transcript), { mode: 0o700 })
+  if (back === 'transcript') write(ctx.transcript, '{}\n')
+  expect(await ctx.service.request({ ...ctx.request, mode: 'delete', reviewId: String(plan.reviewId) }))
+    .toMatchObject({ error: 'IDENTITY_UNAVAILABLE', sessionDeleted: false })
+  expect(ctx.deleted).not.toHaveBeenCalled(); expect(ctx.saved.has(row.agentId)).toBe(true)
+  if (back === 'transcript') expect(fs.readFileSync(ctx.transcript, 'utf8')).toBe('{}\n')
+})
+
+it('holds a gone transcript whose folders are gone above every root', async () => {
+  const ctx = await goneClaude()
+  fs.rmdirSync(join(root, 'CLAUDE_CONFIG_DIR', 'projects'))
+  expect(await ctx.service.request({ ...ctx.request, mode: 'inspect' })).toMatchObject({ error: 'IDENTITY_UNAVAILABLE' })
+})
+
 it('retains the same confirmation through a one-shot final native-target read failure', async () => {
   const { eraseNativeHistory } = await import('./purgeAgentService.js')
   let armed = false, injected = false
