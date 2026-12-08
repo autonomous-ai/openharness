@@ -4,7 +4,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFile
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AUDIT_JUDGES, AUDIT_ROWS, AUDIT_RUBRIC_SHA, auditStands, verdictFile } from './lib/audit.js'
+import { AUDIT_JUDGES, AUDIT_ROWS, AUDIT_RUBRIC_SHA, auditStands, finalVerdictFile, verdictFile } from './lib/audit.js'
 import { runAudit } from './lib/auditRun.js'
 import type { Clock, RunWindow } from './lib/climbClock.js'
 import { caseRubricShaOf } from './lib/climbRows.js'
@@ -102,6 +102,7 @@ const notify = (question: string): Ring => ringOf(['device', 'notify', question,
  *  otherwise. */
 async function audit(o: {
   engine?: 'claude' | 'codex'; rows?: string[]; at?: Date; capUsd?: number; env?: Record<string, string>; window?: RunWindow; resumeHours?: number; scenarios?: Scenario[]
+  final?: boolean
 } = {}) {
   const lines: string[] = []
   const judged: [string, object][] = []
@@ -110,7 +111,7 @@ async function audit(o: {
   const { exit } = await runAudit(
     {
       evalDir: tmp, engine, rows: o.rows ?? [...AUDIT_ROWS[engine]], capUsd: o.capUsd ?? 10, scenarios: o.scenarios ?? SCENARIOS,
-      window: o.window ?? 'night', resumeHours: o.resumeHours ?? 1,
+      window: o.window ?? 'night', resumeHours: o.resumeHours ?? 1, final: o.final ?? false,
     },
     {
       clock: { now: () => o.at ?? MON_2000, sleepUntil: async (at) => { slept.push(at) } },
@@ -164,7 +165,7 @@ describe('runAudit', () => {
 
     const verdictText = readFileSync(verdictFile(tmp, 'claude'), 'utf8')
     const verdict = JSON.parse(verdictText)
-    expect(Object.keys(verdict).sort()).toEqual(['agreement', 'at', 'engine', 'rows', 'rubric_sha', 'stands'])
+    expect(Object.keys(verdict).sort()).toEqual(['agreement', 'at', 'counts', 'engine', 'rows', 'rubric_sha', 'stands'])
     // The engine and the rows it audited, so a climb stands on it only for that engine.
     expect(verdict).toMatchObject({ stands: true, rubric_sha: AUDIT_RUBRIC_SHA, at: MON_2000.toISOString(), engine: 'claude', rows: ['flow-climb/baseline'] })
     expect(auditStands(tmp, 'codex')).toBe(false)
@@ -507,6 +508,107 @@ describe('runAudit', () => {
   })
 })
 
+/** A stopped Claude climb whose best is `best`: round 0's base rows and four candidates'. Each variant's reps that pass
+ *  give a line and an ask item each, as do those that fail, numbered from 100 so a key says its shipped verdict. The base
+ *  holds 25 passing reps and 5 failing (10 fail items), each candidate `fails` failing reps. A `val` folder of rows that
+ *  fail, which no final audit reads, sits beside them. */
+function climbRows(o: { fails?: number; best?: string; stopped?: boolean } = {}) {
+  const flow = join(tmp, 'flow-climb')
+  const write = (variant: string, reps: ReturnType<typeof repOf>[]) => {
+    mkdirSync(join(flow, variant, 'traces'), { recursive: true })
+    writeFileSync(join(flow, variant, 'results.jsonl'), reps.map(({ row }) => JSON.stringify(row) + '\n').join(''))
+    for (const { row, trace } of reps) writeFileSync(join(flow, variant, 'traces', `${row.prompt_id}_rep${row.rep}.json`), JSON.stringify(trace))
+  }
+  const failing = (n: number) => Array.from({ length: n }, (_, i) => repOf('claude', 100 + i, 0, 0, false))
+  write('baseline', [...Array.from({ length: 25 }, (_, rep) => repOf('claude', rep, 1, 1, false)), ...failing(5)])
+  for (const v of ['v1', 'v2', 'v3', 'v4']) write(v, failing(o.fails ?? 4))
+  write('val', failing(20))
+  const climb = { best: o.best ?? 'v2', rounds: [], stopped: o.stopped === false ? null : { at: MON_2000.toISOString(), why: 'no candidate kept in 2 rounds' } }
+  writeFileSync(join(flow, '_state.json'), JSON.stringify({ train_ids: ['api-key.claude'], climb }))
+}
+
+const failKey = (key: string) => Number(key.split('/')[3]) >= 100
+
+describe('runAudit --final', () => {
+  it("the final audit draws failed rows from every round, fills the fail stratum and writes its own verdict", async () => {
+    climbRows()
+    // The first audit, before round 1: 60 items of the base.
+    expect((await audit()).exit).toBe(0)
+    const first = ['state.json', 'verdict.json'].map((name) => readFileSync(auditFile(name), 'utf8'))
+    const before = callsMade().length
+
+    const { exit, lines, judged } = await audit({ final: true })
+
+    expect(exit).toBe(0)
+    expect(judged).toHaveLength(AUDIT_JUDGES.length)
+    expect(callsMade().length - before).toBe(FULL)
+    const state = JSON.parse(readFileSync(auditFile(join('final', 'state.json')), 'utf8'))
+    expect(state.sample).toHaveLength(75)
+    const fails = state.sample.filter(failKey)
+    // The base holds 10 failed items; the rest of the 37 come from the candidates' rows, none from val's.
+    expect(fails).toHaveLength(37)
+    expect(fails.some((key: string) => key.startsWith('flow-climb/v'))).toBe(true)
+    for (const key of state.sample) expect(key).toMatch(/^flow-climb\/(baseline|v[1-4])\//)
+    const verdict = JSON.parse(readFileSync(finalVerdictFile(tmp, 'claude'), 'utf8'))
+    expect(verdict).toMatchObject({
+      stands: true, rubric_sha: AUDIT_RUBRIC_SHA, engine: 'claude',
+      rows: ['flow-climb/baseline', 'flow-climb/v1', 'flow-climb/v2', 'flow-climb/v3', 'flow-climb/v4'],
+    })
+    expect(verdict.counts).toMatchObject({ all: 75, 'claude-pass': 38, 'claude-fail': 37 })
+    expect(readFileSync(auditFile(join('final', 'report.md')), 'utf8')).toMatch(/^# Final judge audit\n\n75 items of Claude Code from every variant of the climb's rows\. /)
+    expect(lines).toContain(`The final audit of Claude Code: stands: ${join('audit', 'claude', 'final', 'report.md')}.`)
+    expect(readFileSync(auditFile(join('final', 'private.jsonl')), 'utf8').trim().split('\n')).toHaveLength(FULL)
+    // The first audit's files as they were, and the climb still reads its verdict alone.
+    expect(['state.json', 'verdict.json'].map((name) => readFileSync(auditFile(name), 'utf8'))).toEqual(first)
+    expect(auditStands(tmp, 'claude')).toBe(true)
+    const ignored = readFileSync(join(import.meta.dirname, '.gitignore'), 'utf8').split('\n')
+    expect(ignored).toContain('audit/*/final/private.jsonl')
+    expect(ignored).toContain('audit/*/final/rings.md')
+  }, SLOW)
+
+  it('refuses a final audit before the climb stops', async () => {
+    climbRows({ stopped: false })
+
+    const refused = await audit({ final: true })
+
+    expect(refused.exit).toBe(2)
+    expect(refused.lines).toEqual(["flow-climb: the climb has not stopped; its final audit reads every round's rows once it has."])
+    expect(refused.judged).toHaveLength(0)
+    expect(existsSync(join(tmp, 'audit', 'claude', 'final'))).toBe(false)
+    expect(callsMade()).toHaveLength(0)
+  })
+
+  it('refuses a final audit when the best is the shipped text', async () => {
+    climbRows({ best: 'baseline' })
+
+    const refused = await audit({ final: true })
+
+    expect(refused.exit).toBe(2)
+    expect(refused.lines).toEqual(['flow-climb: the best is the shipped text; nothing ships, so there is no final audit.'])
+    expect(refused.judged).toHaveLength(0)
+    expect(existsSync(join(tmp, 'audit', 'claude', 'final'))).toBe(false)
+    expect(callsMade()).toHaveLength(0)
+  })
+
+  it('refuses a final audit with fewer than 37 failed items', async () => {
+    // The base's 10, three failing reps of each candidate (24) and one more of v1's (2): 36.
+    climbRows({ fails: 3 })
+    const more = repOf('claude', 200, 0, 0, false)
+    appendFileSync(join(tmp, 'flow-climb', 'v1', 'results.jsonl'), JSON.stringify(more.row) + '\n')
+    writeFileSync(join(tmp, 'flow-climb', 'v1', 'traces', 'api-key.claude.crowd_rep200.json'), JSON.stringify(more.trace))
+
+    const refused = await audit({ final: true })
+
+    expect(refused.exit).toBe(2)
+    expect(refused.lines[0]).toBe('the final audit needs 37 failed items of Claude Code and has 36: claude-pass 50, claude-fail 36.')
+    // The climb has stopped: no rep-1 runner line, and who decides.
+    expect(refused.lines.slice(1)).toEqual(["The climb has stopped, so no more items come: the builder decides with the PO what Claude Code's final audit judges."])
+    expect(callsMade()).toHaveLength(0)
+    expect(existsSync(join(tmp, 'audit', 'claude', 'final', 'state.json'))).toBe(false)
+    expect(existsSync(finalVerdictFile(tmp, 'claude'))).toBe(false)
+  })
+})
+
 describe('audit.mjs', () => {
   it('audit.mjs refuses with no --spend-cap-usd', () => {
     const cli = join(import.meta.dirname, '..', '..')
@@ -524,6 +626,21 @@ describe('audit.mjs', () => {
 
     expect(out.status).toBe(2)
     expect(out.stderr).toContain('--spend-cap-usd is required')
+  })
+
+  it('audit.mjs refuses --rows with --final', () => {
+    const cli = join(import.meta.dirname, '..', '..')
+    const run = (args: string[]) => spawnSync(process.execPath, ['--import', 'tsx', join(import.meta.dirname, 'audit.mjs'), ...args],
+      { cwd: cli, encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } })
+
+    const both = run(['--engine', 'claude', '--final', '--rows', 'flow-climb/baseline', '--spend-cap-usd', '5'])
+    expect(both.status).toBe(2)
+    expect(both.stderr).toContain('--final reads every variant of the climb flow; --rows is for the first audit')
+    // --final takes no value: the flags after it are read as theirs, and the run stops at the next check, as no claude is
+    // on this PATH.
+    const final = run(['--engine', 'codex', '--final', '--spend-cap-usd', '5'])
+    expect(final.status).toBe(2)
+    expect(final.stderr).toContain('claude was not found on PATH')
   })
 
   it('audit.mjs refuses with no --engine, or one it does not know', () => {

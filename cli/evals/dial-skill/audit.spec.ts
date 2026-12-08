@@ -3,7 +3,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AUDIT_JUDGES, AUDIT_ROWS, AUDIT_RUBRIC_SHA, AUDIT_SEED, auditCost, auditDir, auditStands, type Item, itemsOf, type Rejudged, REWRITTEN, reportOf, sampleOf, shortOf, verdictFile } from './lib/audit.js'
+import {
+  AUDIT_FINAL_SEED, AUDIT_JUDGES, AUDIT_ROWS, AUDIT_RUBRIC_SHA, AUDIT_SEED, auditCost, auditDir, auditStands, finalDir, finalRowsOf, finalVerdict, finalVerdictFile, type Item,
+  itemsOf, type Rejudged, REWRITTEN, reportOf, sampleOf, shortOf, verdictFile,
+} from './lib/audit.js'
 import { caseRubricShaOf } from './lib/climbRows.js'
 import { RUBRICS, rubricShaOf } from './lib/judge.js'
 import type { Turn } from './lib/parse.js'
@@ -225,6 +228,20 @@ describe('auditStands', () => {
     write('claude', unnamed)
     expect(auditStands(tmp, 'claude')).toBe(false)
   })
+
+  it('a standing final verdict never stands for a climb', () => {
+    expect(finalDir(tmp, 'claude')).toBe(join(tmp, 'audit', 'claude', 'final'))
+    expect(finalVerdictFile(tmp, 'claude')).toBe(join(tmp, 'audit', 'claude', 'final', 'verdict.json'))
+    expect(finalVerdict(tmp, 'claude')).toBeNull()
+    mkdirSync(finalDir(tmp, 'claude'), { recursive: true })
+    const final = { ...verdictOf('claude'), rows: ['flow-climb/baseline', 'flow-climb/v1'], counts: { all: 75, 'claude-fail': 37 } }
+    writeFileSync(finalVerdictFile(tmp, 'claude'), JSON.stringify(final))
+
+    // The verdict before round 1 is the one a climb proposes under; the final one is the read's alone.
+    expect(auditStands(tmp, 'claude')).toBe(false)
+    expect(finalVerdict(tmp, 'claude')).toEqual(final)
+    expect(finalVerdict(tmp, 'codex')).toBeNull()
+  })
 })
 
 describe('sampleOf', () => {
@@ -277,6 +294,31 @@ describe('sampleOf', () => {
   it('refuses an item of the other engine', () => {
     expect(() => sampleOf(fullPool(), 'claude')).toThrow(/^Claude Code's audit was given an item of Codex: flow-codex\//)
   })
+
+  it('the final sample needs 37 failed items, and fills a short pass stratum from the fails', () => {
+    const final = (pass: number, fail: number, otherRubric = 0) =>
+      sampleOf([...pool('claude', true, pass), ...pool('claude', false, fail)], 'claude', AUDIT_FINAL_SEED, otherRubric, true)
+
+    expect(() => final(76, 36)).toThrow('the final audit needs 37 failed items of Claude Code and has 36: claude-pass 76, claude-fail 36')
+    expect(() => final(76, 36, 4)).toThrow('has 36: claude-pass 76, claude-fail 36; 4 rows skipped, judged under another rubric')
+    // Checked before the size: 40 items with too few fails names the fails.
+    expect(() => final(10, 30)).toThrow('the final audit needs 37 failed items of Claude Code and has 30')
+    expect(() => final(5, 40)).toThrow('the audit needs 50 items of Claude Code and has 45')
+    expect(counts(final(76, 37))).toEqual({ 'claude-fail': 37, 'claude-pass': 38 })
+    expect(counts(final(30, 60))).toEqual({ 'claude-fail': 45, 'claude-pass': 30 })
+    // Its own seed: the same pool draws another sample than the first audit's.
+    const items = [...pool('claude', true, 76), ...pool('claude', false, 60)]
+    expect(sampleOf(items, 'claude', AUDIT_FINAL_SEED, 0, true)).not.toEqual(sampleOf(items, 'claude'))
+    // The first audit still fills its fail stratum from the passes.
+    expect(counts(sampleOf([...pool('claude', true, 76), ...pool('claude', false, 36)], 'claude'))).toEqual({ 'claude-fail': 36, 'claude-pass': 39 })
+  })
+
+  it('names every variant of the climb flow, the base first', () => {
+    for (const name of ['baseline', 'v1', 'v2', 'v10', 'val', 'hooks']) mkdirSync(join(tmp, 'flow-climb', name), { recursive: true })
+    writeFileSync(join(tmp, 'flow-climb', '_state.json'), '{}')
+
+    expect(finalRowsOf(tmp, 'flow-climb')).toEqual(['flow-climb/baseline', 'flow-climb/v1', 'flow-climb/v2', 'flow-climb/v10'])
+  })
 })
 
 describe('reportOf', () => {
@@ -298,6 +340,28 @@ describe('reportOf', () => {
     const off = reportOf(sample, rejudge(sample, { [opus]: passes }), 'claude')
     expect(off.stands).toBe(true)
     expect(off.agreement[`${opus}/claude-pass`]).toBeCloseTo(54 / 65, 9)
+  })
+
+  it("gives each group's item count", () => {
+    const sample = sampleOf(claudePool(), 'claude')
+
+    const { counts } = reportOf(sample, rejudge(sample), 'claude')
+
+    expect(counts).toEqual({
+      all: 75, 'claude-pass': 38, 'claude-fail': 37,
+      line: sample.filter((item) => item.kind === 'line').length, ask: sample.filter((item) => item.kind === 'ask').length,
+    })
+  })
+
+  it("titles a final audit's report as one, from every variant of the climb's rows", () => {
+    const sample = sampleOf(claudePool(), 'claude', AUDIT_FINAL_SEED, 0, true)
+
+    const first = reportOf(sample, rejudge(sample), 'claude').text
+    const final = reportOf(sample, rejudge(sample), 'claude', true).text
+
+    expect(first.split('\n')[0]).toBe('# Judge audit')
+    expect(final.split('\n')[0]).toBe('# Final judge audit')
+    expect(final.split('\n')[2]).toMatch(/^75 items of Claude Code from every variant of the climb's rows\. /)
   })
 
   it('stands at 64 of 75 and not at 63', () => {
