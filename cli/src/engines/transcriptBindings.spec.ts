@@ -79,7 +79,8 @@ it('keeps an absent announced file fenced to its existing parent and root', () =
   write(path)
   expect(() => result.verify()).toThrow('changed')
 })
-it('requires an owned announced parent and retains its ownership until publication', () => {
+// Windows has no file owner (Node reports uid 0 and has no process.getuid), so no owner is checked there.
+it.skipIf(process.platform === 'win32')('requires an owned announced parent and retains its ownership until publication', () => {
   const path = join(dirname(file), 'announced.jsonl')
   const result = bindings.transcriptEvidence('codex', path, undefined, true)
   vi.mocked(fs.lstatSync).mockImplementation(((path: fs.PathLike, ...args: unknown[]) => {
@@ -110,7 +111,8 @@ it('does not prove a gone transcript from a folder above every root', () => {
   const G = gone(); fs.mkdirSync(join(root, 'claude'))
   expect(bindings.transcriptEvidence('claude', G, undefined, 'gone')).toMatchObject({ valid: false, matchingRoots: [], absent: { path: G } })
 })
-it('requires an owned nearest folder', () => {
+// Windows has no file owner (Node reports uid 0 and has no process.getuid), so no owner is checked there.
+it.skipIf(process.platform === 'win32')('requires an owned nearest folder', () => {
   const projects = join(root, 'claude', 'projects'); fs.mkdirSync(projects, { recursive: true })
   vi.mocked(fs.lstatSync).mockImplementation(((at: fs.PathLike, ...args: unknown[]) => {
     const info = Reflect.apply(actual.lstatSync, actual, [at, ...args])
@@ -187,7 +189,8 @@ it.skipIf(process.platform === 'win32')('does not let an unwritten locator borro
     fs.unlinkSync(link)
   }
 })
-it('requires owned surviving ancestry and keeps a derived locator inside its declared root', () => {
+// Windows has no file owner (Node reports uid 0 and has no process.getuid), so no owner is checked there.
+it.skipIf(process.platform === 'win32')('requires owned surviving ancestry', () => {
   const path = join(root, 'commandcode', 'projects', 'project', 'session.jsonl')
   const result = bindings.transcriptEvidence('commandcode', path, undefined, 'derived')
   vi.mocked(fs.lstatSync).mockImplementation(((at: fs.PathLike, ...args: unknown[]) => {
@@ -196,7 +199,8 @@ it('requires owned surviving ancestry and keeps a derived locator inside its dec
   }) as typeof fs.lstatSync)
   expect(() => result.verify()).toThrow('changed')
   expect(() => bindings.transcriptEvidence('commandcode', path, undefined, 'derived')).toThrow('owner')
-  vi.mocked(fs.lstatSync).mockImplementation(actual.lstatSync)
+})
+it('keeps a derived locator inside its declared root', () => {
   expect(bindings.transcriptEvidence('commandcode', join(root, 'outside', 'session.jsonl'), undefined, 'derived').valid).toBe(false)
 })
 it('does not treat an existing unreadable derived transcript as an unwritten locator', () => {

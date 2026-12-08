@@ -104,7 +104,9 @@ it.each(['transcript', 'project folder'])('a Claude Code %s recreated between re
   else expect(fs.readdirSync(dirname(ctx.transcript))).toEqual([])
 })
 
-it.each(['above every root', "not the user's"])('a nearest folder above every root, or not the user\'s, keeps the conversation and deletes the harness: %s', async where => {
+it.for(['above every root', "not the user's"])('a nearest folder above every root, or not the user\'s, keeps the conversation and deletes the harness: %s', async (where, { skip }) => {
+  // Windows has no file owner (Node reports uid 0 and has no process.getuid), so no owner is checked there.
+  skip(where !== 'above every root' && process.platform === 'win32', 'Windows has no file owner')
   const ctx = await goneClaude(), projects = join(root, 'CLAUDE_CONFIG_DIR', 'projects')
   if (where === 'above every root') fs.rmdirSync(projects)
   else {
