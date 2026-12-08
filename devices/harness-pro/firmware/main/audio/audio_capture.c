@@ -8,7 +8,9 @@
 
 #include "board/board_i2c.h"
 #include "board_pins.h"
+#include "sys/last_words.h"
 #include "task_stacks.h"
+#include "driver/gpio.h"
 #include "driver/i2s_std.h"
 #include "esp_codec_dev.h"
 #include "esp_codec_dev_defaults.h"
@@ -27,7 +29,6 @@ static const audio_codec_if_t *s_es7210;
 static esp_codec_dev_handle_t s_mic;
 static atomic_bool s_open;   // the mic stream; read by the beep task
 static const audio_codec_ctrl_if_t *s_spk_ctrl;
-static const audio_codec_gpio_if_t *s_gpio_if;
 static const audio_codec_if_t *s_es8311;
 static esp_codec_dev_handle_t s_spk;
 static TaskHandle_t s_beep_task;
@@ -123,12 +124,25 @@ bool audio_capture_init(void)
 #define BEEP_VOLUME 60
 static int16_t s_tone[TONE_BLOCK_SAMPLES];
 
+// The amplifier is ours, not the codec driver's (#4851: the first beep after a new image once hung the V3 Pro inside
+// esp_codec_dev_open, which also raised it; the bench, driving it by hand in this order, never hung): on only between
+// open and close.
+// Each step's crumb goes to RTC memory before the step runs (a few stores, no log line), so the next boot after a
+// hang names the step that never finished; "beep.done" afterwards keeps a later reset from being blamed on the beep.
 static void play_beep(void)
 {
     if (s_open) return;   // a recording is open
     esp_codec_dev_sample_info_t fs = { .sample_rate = AUDIO_SAMPLE_RATE, .channel = 1, .bits_per_sample = 16 };
-    if (esp_codec_dev_open(s_spk, &fs) != ESP_OK) { ESP_LOGW(TAG, "spk open failed"); return; }
+    last_words_phase(LW_VOICE, "beep.open");   // the I2S and ES8311 bring-up, and the volume
+    if (esp_codec_dev_open(s_spk, &fs) != ESP_OK) {
+        ESP_LOGW(TAG, "spk open failed");
+        last_words_phase(LW_VOICE, "beep.done");
+        return;
+    }
     esp_codec_dev_set_out_vol(s_spk, BEEP_VOLUME);
+    last_words_phase(LW_VOICE, "beep.pa_on");
+    gpio_set_level(BSP_PA_IO, 1);
+    last_words_phase(LW_VOICE, "beep.write");   // once for the whole tone, not per 20 ms block
     const size_t total = beep_tone_samples();
     for (size_t offset = 0; offset < total;) {
         if (s_open) break;   // a recording started: stop within one 20 ms write
@@ -138,7 +152,11 @@ static void play_beep(void)
         if (esp_codec_dev_write(s_spk, s_tone, (int)(count * sizeof s_tone[0])) != ESP_CODEC_DEV_OK) { ESP_LOGW(TAG, "spk write failed"); break; }
         offset += count;
     }
+    last_words_phase(LW_VOICE, "beep.pa_off");
+    gpio_set_level(BSP_PA_IO, 0);
+    last_words_phase(LW_VOICE, "beep.close");
     esp_codec_dev_close(s_spk);
+    last_words_phase(LW_VOICE, "beep.done");
     ESP_LOGI(TAG, "beep");
 }
 
@@ -155,7 +173,6 @@ static void speaker_init_failed(const char *why)
 {
     if (s_spk) { esp_codec_dev_delete(s_spk); s_spk = NULL; }
     if (s_es8311) { audio_codec_delete_codec_if(s_es8311); s_es8311 = NULL; }
-    if (s_gpio_if) { audio_codec_delete_gpio_if(s_gpio_if); s_gpio_if = NULL; }
     if (s_spk_ctrl) { audio_codec_delete_ctrl_if(s_spk_ctrl); s_spk_ctrl = NULL; }
     ESP_LOGW(TAG, "speaker unavailable: %s", why);
 }
@@ -163,16 +180,19 @@ static void speaker_init_failed(const char *why)
 void audio_beep_init(void)
 {
     if (s_beep_task) return;
+    // The NS4150B enable (#4851): low first, then an output, so from here on the amplifier is never on, nor its pin
+    // floating, whatever fails below. play_beep drives it; the codec has neither a PA pin nor a GPIO interface.
+    gpio_set_level(BSP_PA_IO, 0);
+    const gpio_config_t pa = { .pin_bit_mask = 1ULL << BSP_PA_IO, .mode = GPIO_MODE_OUTPUT };
+    if (gpio_config(&pa) != ESP_OK) { speaker_init_failed("amplifier pin"); return; }
     if (!s_mic && !audio_capture_init()) { ESP_LOGW(TAG, "speaker: I2S unavailable"); return; }
     audio_codec_i2c_cfg_t i2c_cfg = { .port = I2C_NUM_0, .addr = ES8311_CODEC_DEFAULT_ADDR, .bus_handle = board_i2c_get() };
     s_spk_ctrl = audio_codec_new_i2c_ctrl(&i2c_cfg);
-    s_gpio_if = audio_codec_new_gpio();
-    if (!s_spk_ctrl || !s_gpio_if) { speaker_init_failed("control/GPIO allocation"); return; }
+    if (!s_spk_ctrl) { speaker_init_failed("control allocation"); return; }
     es8311_codec_cfg_t es_cfg = {
         .ctrl_if = s_spk_ctrl,
-        .gpio_if = s_gpio_if,
         .codec_mode = ESP_CODEC_DEV_WORK_MODE_DAC,
-        .pa_pin = BSP_PA_IO,   // NS4150B amplifier enable; the codec toggles it on open/close
+        .pa_pin = -1,   // the NS4150B enable is play_beep's (#4851)
         .use_mclk = true,
     };
     s_es8311 = es8311_codec_new(&es_cfg);

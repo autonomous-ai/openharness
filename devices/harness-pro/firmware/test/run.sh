@@ -155,6 +155,10 @@ cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_axp2101" "$here/test_axp210
 # beep_tone: the notification beep's PCM (a quiet lead, sine tones with soft edges) against the spec's sine, block by block.
 cc "${cc_flags[@]}" -o "$out/test_beep_tone" "$here/test_beep_tone.c" "$fw/main/audio/beep_tone.c" -lm
 "$out/test_beep_tone"
+# audio_capture.c's speaker path (#4851): the amplifier pin low before it is an output, the codec given none, and the pin
+# high only between the codec's open and close on every path, each step's crumb before the step.
+cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_audio_beep" "$here/test_audio_beep.c" "$fw/main/audio/beep_tone.c" -lm
+"$out/test_audio_beep"
 # pro_button_filter.h: the side button's active level, then the debounce.
 cc "${cc_flags[@]}" -o "$out/test_pro_button" "$here/test_pro_button.c"
 "$out/test_pro_button"

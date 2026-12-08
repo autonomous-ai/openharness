@@ -192,7 +192,9 @@ static void leave(void)
     for (int i = 0; i < read_n; i++) pro_cable_send_notif_read(reads[i].agent, reads[i].token);
     for (int i = 0; i < ask_n; i++) pro_cable_needs_text(asks[i]);
     if (wake) pro_app_wake();   // an alert: light a dark glass so its banner is seen
-    if (beep && !pro_settings_muted() && !atomic_load(&s_updating)) audio_beep();   // and chime, unless muted
+    // And chime, unless muted, or while this boot runs a new image not confirmed yet: the first beep after an update
+    // once hung the V3 Pro until the LP watchdog reset it, which rolled the image back (#4851).
+    if (beep && !pro_settings_muted() && !atomic_load(&s_updating) && !fw_update_unconfirmed()) audio_beep();
     if (lib) send_library(lib_request, lib_offset);
 }
 
@@ -1161,6 +1163,7 @@ void pro_app_start(void)
     pro_frame_init();
     pro_display_set_brightness(config_load_brightness());
     pro_app_bump_activity();
+    (void)fw_update_unconfirmed();   // the image's state, read here at boot rather than by the first beep's task
     BaseType_t ok = xTaskCreatePinnedToCore(render_task, "pro_render", STACK_RENDER, NULL, 5, &s_renderer, 1);
     assert(ok == pdPASS);
     (void)ok;
