@@ -8,7 +8,7 @@ import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
 import { FOLDER_NOT_ANSWERING } from './workspaceCheck.js'
-import { inspectWorkspace, inspectWorktree, removeReviewedWorktree, worktreeAnswers, type WorkspaceTarget } from './worktreeDeletion.js'
+import { inspectWorkspace, inspectWorktree, listedWorktrees, removeReviewedWorktree, worktreeAnswers, type WorkspaceTarget } from './worktreeDeletion.js'
 
 /** Computers that do not answer, every folder on them as the folder check says (lib/folderCheck.ts), and every path a
  *  call was made on: the rest is the real one. */
@@ -187,5 +187,24 @@ describe('explicit worktree deletion', { timeout: 30_000 }, () => {
     const dirty = await reviewWorktree(session, [])
     expect(await removeWorktree(dirty.ok ? dirty.review : stale!, session, [], true)).toEqual({ ok: true })
     expect(await exists(tree)).toBe(false)
+  })
+})
+
+describe('git\'s worktree listing, read against a real path', () => {
+  // Git for Windows lists `C:/…/tree` where realpath names `C:\…\tree` (the Dell, 2026-12-09): a fresh worktree read as
+  // unregistered, and cleanup was never offered there.
+  const listing = (...paths: string[]) => paths.map((path, i) => `worktree ${path}\0HEAD ${'0'.repeat(40)}\0branch refs/heads/b${i}\0\0`).join('')
+
+  it('on Windows, finds the worktree git lists with forward slashes or another case, and no other as itself', () => {
+    const read = listedWorktrees(listing('C:/Users/me/project', 'C:/Users/me/Trees/tree', 'C:/Users/me/Trees/tree-2'), 'c:\\Users\\me\\trees\\tree', 'win32')
+    expect(read.map(({ path, self }) => [path, self])).toEqual([
+      ['C:/Users/me/project', false], ['C:/Users/me/Trees/tree', true], ['C:/Users/me/Trees/tree-2', false]])
+    expect(read[1]!.lines).toContain('branch refs/heads/b1')
+  })
+
+  it('elsewhere, compares the path as git prints it', () => {
+    const read = listedWorktrees(listing('/work/project', '/work/Tree'), '/work/tree', 'linux')
+    expect(read.map(({ self }) => self)).toEqual([false, false])
+    expect(listedWorktrees(listing('/work/project', '/work/tree'), '/work/tree', 'linux').map(({ self }) => self)).toEqual([false, true])
   })
 })

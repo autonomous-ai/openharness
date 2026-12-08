@@ -476,3 +476,32 @@ it('rechecks request lifetime after reading current authority', async () => {
   await expect(ctx.publish(ctx.prepared, ctx.permit)).rejects.toMatchObject({ code: 'HANDOFF_UNAVAILABLE' })
   expect(fs.readdirSync(data)).toEqual([])
 })
+
+it('on Windows, publishes a second change in the project and retries the first, as no file is flushed read-only', async () => {
+  // Windows flushes only a handle open for writing: an fsync through a read-only one is EPERM (measured on Windows 11,
+  // #4919), a directory's included (lib/windows/directorySync.spec.ts). The first publication flushed only files it
+  // wrote; a second one meets the .gitignore and exclusion line the first left, and a retry the files it published.
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  const open = fs.openSync, flush = fs.fsync, readOnly = new Set<number>()
+  vi.spyOn(fs, 'openSync').mockImplementation((...args: Parameters<typeof fs.openSync>) => {
+    const fd = open(...args), flags = args[1]
+    if (typeof flags === 'number' ? (flags & 3) === fs.constants.O_RDONLY : flags === undefined || flags === 'r') readOnly.add(fd)
+    else readOnly.delete(fd)
+    return fd
+  })
+  vi.spyOn(fs, 'fsync').mockImplementation((fd, done) => readOnly.has(fd)
+    ? queueMicrotask(() => done(Object.assign(new Error('EPERM: operation not permitted, fsync'), { code: 'EPERM' })))
+    : flush(fd, done))
+  Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+  try {
+    const ctx = await setup(true), change = '2'.repeat(32)
+    expect(await ctx.publish(ctx.prepared, ctx.permit)).toEqual(ctx.prepared.result)
+    const second = await refreshExclude({ ...structuredClone(ctx.prepared), request: { ...ctx.prepared.request, changeId: change },
+      result: { ...ctx.prepared.result, file: `.harness/handoff/selected-${change}.md` } })
+    expect(await ctx.publish(second, ctx.permit)).toEqual(second.result)
+    expect(await ctx.create()(ctx.prepared, ctx.permit)).toEqual(ctx.prepared.result)
+    expect(fs.readFileSync(join(cwd, second.result.file!), 'utf8')).toBe(second.documents!.markdown)
+  } finally {
+    Object.defineProperty(process, 'platform', platform)
+  }
+})

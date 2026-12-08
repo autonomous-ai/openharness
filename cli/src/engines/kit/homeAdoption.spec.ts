@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHomeAdopter, homeIsAbsolute, homeIsNetworkOrDevice, inspectJournalEntry, networkHomeSentence, readAdoptedHomes } from './homeAdoption.js'
 import { NATIVE_EVIDENCE_MS } from './nativeEvidence.js'
+import { windowsStateRoots } from '../../lib/secureState.js'
 
 const clock = vi.hoisted(() => ({ now: 0, remaining: Infinity }))
 const platform = vi.hoisted(() => ({ windows: false }))
@@ -21,7 +22,8 @@ vi.mock('node:fs', async original => {
   return { ...actual, openSync: vi.fn(actual.openSync), closeSync: vi.fn(actual.closeSync),
     fsyncSync: vi.fn(actual.fsyncSync), linkSync: vi.fn(actual.linkSync),
     readSync: vi.fn(actual.readSync), writeFileSync: vi.fn(actual.writeFileSync), opendirSync: vi.fn(actual.opendirSync), lstatSync: vi.fn(actual.lstatSync),
-    unlinkSync: vi.fn(actual.unlinkSync) }
+    unlinkSync: vi.fn(actual.unlinkSync),
+    realpathSync: Object.assign(vi.fn(actual.realpathSync), { native: vi.fn(actual.realpathSync.native) }) }
 })
 let actual: typeof fs, root = '', file = ''
 let adopter: ReturnType<typeof createHomeAdopter>
@@ -37,16 +39,20 @@ beforeEach(async () => {
   for (const name of ['openSync', 'closeSync', 'fsyncSync', 'linkSync', 'readSync', 'writeFileSync', 'opendirSync', 'lstatSync', 'unlinkSync'] as const) {
     vi.mocked(fs[name]).mockReset().mockImplementation(actual[name] as never)
   }
+  vi.mocked(fs.realpathSync.native).mockClear()
   files.clear()
   vi.mocked(fs.openSync).mockImplementation((...args) => {
     const fd = actual.openSync(...args); files.set(fd, String(args[0])); return fd
   })
   vi.mocked(fs.closeSync).mockImplementation(fd => { actual.closeSync(fd); files.delete(fd) })
   root = actual.realpathSync(actual.mkdtempSync(join(tmpdir(), 'durable-home-adoption-')))
+  // On Windows a journal entry is trusted by where it is (secureState.ts `windowsStateRoots`): as in production, the
+  // journal is in the data folder.
+  vi.stubEnv('ADAPTER_DATA_DIR', root)
   file = join(root, 'data', 'engine-homes.json')
   adopter = createHomeAdopter(file)
 })
-afterEach(() => { vi.restoreAllMocks(); actual.rmSync(root, { recursive: true, force: true }) })
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); actual.rmSync(root, { recursive: true, force: true }) })
 
 describe('durable monotone home adoption', () => {
   it('does not reopen a Windows journal record for a flush after its staged bytes were synced', () => {
@@ -360,15 +366,67 @@ describe('the adoption journal on Windows', () => {
     isFile: () => kind === 'file', isDirectory: () => kind === 'dir', isSymbolicLink: () => kind === 'link',
   }) as unknown as fs.BigIntStats
 
+  // The check's own words, and no path (#4919).
+  const refused = /^Conversation identity is held: the saved engine-home adoption journal has an unsafe owner, type or write permission\.$/
+
   it('trusts a file and folder NTFS reports with no owner and every write bit, on Windows only', () => {
-    expect(() => inspectJournalEntry(ntfs('file'), false, 'win32')).not.toThrow()
-    expect(() => inspectJournalEntry(ntfs('dir'), true, 'win32')).not.toThrow()
-    expect(() => inspectJournalEntry(ntfs('file'), false, 'linux')).toThrow(/unsafe owner, type or write permission/)
+    const entry = join(root, '000.json')
+    actual.writeFileSync(entry, '{}')
+    expect(() => inspectJournalEntry(entry, ntfs('file'), false, 'win32')).not.toThrow()
+    expect(() => inspectJournalEntry(root, ntfs('dir'), true, 'win32')).not.toThrow()
+    expect(() => inspectJournalEntry(entry, ntfs('file'), false, 'linux')).toThrow(refused)
+  })
+
+  it('refuses on Windows a journal file or folder outside the profile and the data folder', () => {
+    // The profile and the data folder are named here, so the journal's folder is outside both on any host.
+    for (const name of ['HOME', 'USERPROFILE']) vi.stubEnv(name, join(root, 'home'))
+    vi.stubEnv('ADAPTER_DATA_DIR', join(root, 'data'))
+    const elsewhere = join(root, 'elsewhere'), entry = join(elsewhere, '000.json')
+    for (const folder of ['home', 'data', 'elsewhere']) actual.mkdirSync(join(root, folder))
+    actual.writeFileSync(entry, '{}')
+    expect(() => inspectJournalEntry(entry, ntfs('file'), false, 'win32')).toThrow(refused)
+    expect(() => inspectJournalEntry(elsewhere, ntfs('dir'), true, 'win32')).toThrow(refused)
   })
 
   it('still refuses a link or junction on Windows', () => {
-    expect(() => inspectJournalEntry(ntfs('link'), false, 'win32')).toThrow(/unsafe owner, type or write permission/)
-    expect(() => inspectJournalEntry(ntfs('link'), true, 'win32')).toThrow(/unsafe owner, type or write permission/)
+    const link = join(root, 'link')
+    expect(() => inspectJournalEntry(link, ntfs('link'), false, 'win32')).toThrow(refused)
+    expect(() => inspectJournalEntry(link, ntfs('link'), true, 'win32')).toThrow(refused)
+  })
+
+  it('checks each journal entry where it is, on Windows', async () => {
+    platform.windows = true
+    const secure = await vi.importActual<typeof import('../../lib/secureState.js')>('../../lib/secureState.js')
+    const fileCheck = vi.fn(secure.requireWindowsStateFile), folderCheck = vi.fn(secure.requireWindowsStateDirectory)
+    vi.doMock('../../lib/secureState.js', () => ({ ...secure, requireWindowsStateFile: fileCheck, requireWindowsStateDirectory: folderCheck }))
+    try {
+      vi.resetModules()
+      const journal = await import('./homeAdoption.js')
+      journal.createHomeAdopter(file).adopt({ claude: [], codex: ['C:\\new'] })
+      expect(journal.readAdoptedHomes(file).homes).toEqual({ claude: [], codex: ['C:\\new'] })
+      const checked = (check: typeof fileCheck) => check.mock.calls.map(([path]) => path)
+      expect(checked(fileCheck)).toContain(join(file + '.adoptions', '000.json'))
+      expect(checked(fileCheck)).toContain(file + '.adopted')
+      expect(checked(folderCheck)).toContain(file + '.adoptions')
+      expect(checked(folderCheck)).toContain(join(file + '.adoptions', '.staging'))
+      fileCheck.mockImplementationOnce(() => { throw new Error('outside the roots') })
+      expect(() => journal.readAdoptedHomes(file)).toThrow(refused)
+    } finally { vi.doUnmock('../../lib/secureState.js') }
+  })
+
+  // Each Windows entry check resolved the profile and the data folder again: 24 of a 3-record read's 36 realpaths on the
+  // Dell (2026-12-09). A read resolves them once, for all its checks; the next read resolves them again.
+  it('resolves the Windows state roots once per journal read', () => {
+    platform.windows = true
+    for (const home of ['C:\\one', 'C:\\two', 'C:\\three']) adopter.adopt(add(home))
+    expect(actual.existsSync(record(2))).toBe(true)
+    const roots = windowsStateRoots(), resolutions = () => vi.mocked(fs.realpathSync.native).mock.calls
+      .filter(([path]) => roots.includes(String(path))).length
+    vi.mocked(fs.realpathSync.native).mockClear()
+    expect(readAdoptedHomes(file).homes).toEqual(add('C:\\one', 'C:\\two', 'C:\\three'))
+    expect(resolutions()).toBe(roots.length)
+    expect(readAdoptedHomes(file).homes).toEqual(add('C:\\one', 'C:\\two', 'C:\\three'))
+    expect(resolutions()).toBe(roots.length * 2)
   })
 
   it('takes a Windows home on Windows and a POSIX home elsewhere', () => {

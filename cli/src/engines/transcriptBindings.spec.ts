@@ -36,7 +36,8 @@ beforeEach(async () => {
 })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true }) })
 
-it('verifies an owned exact binding and follows a canonical alias', () => {
+// Windows refuses every link or junction on a native path (kit/nativePaths.ts `walkWindows`); this case needs one.
+it.skipIf(process.platform === 'win32')('verifies an owned exact binding and follows a canonical alias', () => {
   const alias = join(home, 'sessions', 'alias.jsonl'); fs.symlinkSync(file, alias)
   for (const path of [file, alias]) {
     const result = bindings.savedTranscriptEvidence('codex', A, path)
@@ -78,7 +79,8 @@ it('keeps an absent announced file fenced to its existing parent and root', () =
   write(path)
   expect(() => result.verify()).toThrow('changed')
 })
-it('requires an owned announced parent and retains its ownership until publication', () => {
+// Windows has no file owner (Node reports uid 0 and has no process.getuid), so no owner is checked there.
+it.skipIf(process.platform === 'win32')('requires an owned announced parent and retains its ownership until publication', () => {
   const path = join(dirname(file), 'announced.jsonl')
   const result = bindings.transcriptEvidence('codex', path, undefined, true)
   vi.mocked(fs.lstatSync).mockImplementation(((path: fs.PathLike, ...args: unknown[]) => {
@@ -88,7 +90,8 @@ it('requires an owned announced parent and retains its ownership until publicati
   expect(() => result.verify()).toThrow('changed')
   expect(() => bindings.transcriptEvidence('codex', path, undefined, true)).toThrow('owner')
 })
-it('does not authorize a dangling leaf alias through its original parent', () => {
+// Windows refuses every link or junction on a native path (kit/nativePaths.ts `walkWindows`); this case needs one.
+it.skipIf(process.platform === 'win32')('does not authorize a dangling leaf alias through its original parent', () => {
   const path = join(dirname(file), 'announced.jsonl')
   fs.symlinkSync(join(root, 'outside-absent.jsonl'), path)
   expect(() => bindings.transcriptEvidence('codex', path, undefined, true)).toThrow('absent leaf')
@@ -108,7 +111,8 @@ it('does not prove a gone transcript from a folder above every root', () => {
   const G = gone(); fs.mkdirSync(join(root, 'claude'))
   expect(bindings.transcriptEvidence('claude', G, undefined, 'gone')).toMatchObject({ valid: false, matchingRoots: [], absent: { path: G } })
 })
-it('requires an owned nearest folder', () => {
+// Windows has no file owner (Node reports uid 0 and has no process.getuid), so no owner is checked there.
+it.skipIf(process.platform === 'win32')('requires an owned nearest folder', () => {
   const projects = join(root, 'claude', 'projects'); fs.mkdirSync(projects, { recursive: true })
   vi.mocked(fs.lstatSync).mockImplementation(((at: fs.PathLike, ...args: unknown[]) => {
     const info = Reflect.apply(actual.lstatSync, actual, [at, ...args])
@@ -122,7 +126,8 @@ it('proves a gone transcript absent from a folder inside a root', () => {
   expect(bindings.transcriptEvidence('claude', G, undefined, 'gone'))
     .toMatchObject({ valid: true, absent: { path: G, anchor: `${info.dev}:${info.ino}` } })
 })
-it.each(['folder', 'file'])('never takes a dangling %s link for absence', kind => {
+// Windows refuses every link or junction on a native path (kit/nativePaths.ts `walkWindows`); this case needs one.
+it.skipIf(process.platform === 'win32').each(['folder', 'file'])('never takes a dangling %s link for absence', kind => {
   const G = gone(); fs.mkdirSync(dirname(dirname(G)), { recursive: true })
   if (kind === 'file') fs.mkdirSync(dirname(G))
   fs.symlinkSync(join(root, 'outside-absent'), kind === 'file' ? G : dirname(G))
@@ -173,7 +178,8 @@ it.each([
   expect(() => parentOnly.verify()).toThrow('changed')
   expect(bindings.transcriptEvidence(engine, path).valid).toBe(true)
 })
-it('does not let an unwritten locator borrow a dangling directory or leaf alias', () => {
+// Windows refuses every link or junction on a native path (kit/nativePaths.ts `walkWindows`); this case needs one.
+it.skipIf(process.platform === 'win32')('does not let an unwritten locator borrow a dangling directory or leaf alias', () => {
   const base = join(root, 'commandcode', 'projects')
   fs.mkdirSync(base, { recursive: true })
   for (const [path, link] of [[join(base, 'project', 'session.jsonl'), join(base, 'project')],
@@ -183,7 +189,8 @@ it('does not let an unwritten locator borrow a dangling directory or leaf alias'
     fs.unlinkSync(link)
   }
 })
-it('requires owned surviving ancestry and keeps a derived locator inside its declared root', () => {
+// Windows has no file owner (Node reports uid 0 and has no process.getuid), so no owner is checked there.
+it.skipIf(process.platform === 'win32')('requires owned surviving ancestry', () => {
   const path = join(root, 'commandcode', 'projects', 'project', 'session.jsonl')
   const result = bindings.transcriptEvidence('commandcode', path, undefined, 'derived')
   vi.mocked(fs.lstatSync).mockImplementation(((at: fs.PathLike, ...args: unknown[]) => {
@@ -192,7 +199,8 @@ it('requires owned surviving ancestry and keeps a derived locator inside its dec
   }) as typeof fs.lstatSync)
   expect(() => result.verify()).toThrow('changed')
   expect(() => bindings.transcriptEvidence('commandcode', path, undefined, 'derived')).toThrow('owner')
-  vi.mocked(fs.lstatSync).mockImplementation(actual.lstatSync)
+})
+it('keeps a derived locator inside its declared root', () => {
   expect(bindings.transcriptEvidence('commandcode', join(root, 'outside', 'session.jsonl'), undefined, 'derived').valid).toBe(false)
 })
 it('does not treat an existing unreadable derived transcript as an unwritten locator', () => {
@@ -259,7 +267,9 @@ function child(): string {
   write(path, record(B, { subagent: { thread_spawn: { parent_thread_id: A, depth: 1 } } }))
   return path
 }
-it('repairs a child overwrite only after proving the whole parent pool', () => {
+// Windows reports a folder's size as 0, so its signature misses a child added in the same ~15.6 ms clock tick:
+// https://github.com/autonomous-ai/openharness/issues/4924
+it.skipIf(process.platform === 'win32')('repairs a child overwrite only after proving the whole parent pool', () => {
   const path = child(), held = bindings.savedTranscriptEvidence('codex', A, path)
   expect(held.path).toBe(file); held.verify()
   const competitor = join(home, 'sessions', 'later', `rollout-${A}.jsonl`)
@@ -283,14 +293,16 @@ it('candidate-only binding stays strict on every later verification', () => {
   expect(() => held.verify()).toThrow()
   expect(fs.opendirSync).not.toHaveBeenCalled()
 })
-it.each(['file', 'directory'])('does not repair through an outside %s alias', kind => {
+// Windows refuses every link or junction on a native path (kit/nativePaths.ts `walkWindows`); this case needs one.
+it.skipIf(process.platform === 'win32').each(['file', 'directory'])('does not repair through an outside %s alias', kind => {
   const path = child(), outside = join(root, 'outside')
   fs.mkdirSync(outside); fs.renameSync(file, join(outside, `rollout-${A}.jsonl`))
   if (kind === 'file') fs.symlinkSync(join(outside, `rollout-${A}.jsonl`), file)
   else fs.symlinkSync(outside, join(home, 'sessions', 'linked'))
   expect(() => bindings.savedTranscriptEvidence('codex', A, path)).toThrow('escaped')
 })
-it('holds an escaped directory before reading even its empty candidate pool', () => {
+// Windows refuses every link or junction on a native path (kit/nativePaths.ts `walkWindows`); this case needs one.
+it.skipIf(process.platform === 'win32')('holds an escaped directory before reading even its empty candidate pool', () => {
   const path = child(), outside = join(root, 'empty-outside')
   fs.mkdirSync(outside); fs.symlinkSync(outside, join(home, 'sessions', 'linked'))
   expect(() => bindings.savedTranscriptEvidence('codex', A, path)).toThrow('directory escaped')
@@ -312,7 +324,9 @@ it('retains an unreadable competing directory even after the parent was found', 
   }) as typeof fs.opendirSync)
   expect(() => bindings.savedTranscriptEvidence('codex', A, path)).toThrow('could not be read completely')
 })
-it('does not infer an empty directory from an iterator acquired during an ancestor round trip', () => {
+// Windows does not rename a folder while a directory under it is open (EPERM, Dell run, #4919): the round trip cannot
+// be staged there, and cannot happen to a listing either.
+it.skipIf(process.platform === 'win32')('does not infer an empty directory from an iterator acquired during an ancestor round trip', () => {
   const path = child(), sessions = join(home, 'sessions'), elsewhere = join(root, 'empty')
   fs.mkdirSync(elsewhere)
   // Every look makes its own round trip, so the route never holds still.

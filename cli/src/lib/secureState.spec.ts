@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { chmodSync, existsSync, fstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, win32 } from 'node:path'
-import { AtomicWriteUnconfirmed, READ_TRIES, READ_WAIT_MS, RENAME_TRIES, RENAME_WAIT_MS, StateFileUnreadable, atomicWriteFile, atomicWriteFileAsync, atomicWriteJson, atomicWriteJsonAsync, directorySyncSupported, hardenPrivateStateFileIfPresent, insideWindowsRoots, jsonArray, jsonObject, probeState, readPrivateStateFile, readState, requireState, requireWindowsStateFile, secureStateDirectory, syncStateDirectory, windowsStateRoots } from './secureState.js'
+import { AtomicWriteUnconfirmed, READ_TRIES, READ_WAIT_MS, RENAME_TRIES, RENAME_WAIT_MS, StateFileUnreadable, atomicWriteFile, atomicWriteFileAsync, atomicWriteJson, atomicWriteJsonAsync, directorySyncSupported, hardenPrivateStateFileIfPresent, insideWindowsRoots, jsonArray, jsonObject, probeState, readPrivateStateFile, readState, requireState, requireWindowsStateDirectory, requireWindowsStateFile, secureStateDirectory, syncStateDirectory, windowsStateRoots } from './secureState.js'
 
 const WINDOWS = process.platform === 'win32'
 
@@ -280,6 +280,31 @@ describe.skipIf(WINDOWS)('requireWindowsStateFile', () => {
       writeFileSync(far, 'x')
       expect(() => requireWindowsStateFile(far)).toThrow(/outside your user profile/)
       expect(() => requireWindowsStateFile(join(dir, 'missing'))).toThrow(/ENOENT/)
+    } finally {
+      if (configured === undefined) delete process.env.ADAPTER_DATA_DIR
+      else process.env.ADAPTER_DATA_DIR = configured
+    }
+  })
+})
+
+// The same rule for a folder (#4919): the checks Windows reaches trust Harness's folders by where they are. A link in
+// the path counts by where it leads; a folder that is itself a link is each caller's lstat to refuse.
+describe.skipIf(WINDOWS)('requireWindowsStateDirectory', () => {
+  it('takes a folder inside the state roots, also through a link that stays inside, and refuses one outside or whose link leaves', () => {
+    const dir = mkdtempSync('/tmp/secure-dir-')
+    const outside = mkdtempSync('/tmp/secure-outside-')
+    dirs.push(dir, outside)
+    const configured = process.env.ADAPTER_DATA_DIR
+    process.env.ADAPTER_DATA_DIR = dir
+    try {
+      mkdirSync(join(dir, 'sub'))
+      symlinkSync(join(dir, 'sub'), join(dir, 'joined'))
+      symlinkSync(outside, join(dir, 'leaves'))
+      expect(() => requireWindowsStateDirectory(dir)).not.toThrow()
+      expect(() => requireWindowsStateDirectory(join(dir, 'joined'))).not.toThrow()
+      expect(() => requireWindowsStateDirectory(outside)).toThrow(/outside your user profile/)
+      expect(() => requireWindowsStateDirectory(join(dir, 'leaves'))).toThrow(/outside your user profile/)
+      expect(() => requireWindowsStateDirectory(join(dir, 'missing'))).toThrow(/ENOENT/)
     } finally {
       if (configured === undefined) delete process.env.ADAPTER_DATA_DIR
       else process.env.ADAPTER_DATA_DIR = configured

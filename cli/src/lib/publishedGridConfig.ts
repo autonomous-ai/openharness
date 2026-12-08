@@ -6,15 +6,29 @@ import { dirname, isAbsolute, join } from 'node:path'
 import { env } from '../config/env.js'
 import { NativeEvidenceBudget } from '../engines/kit/nativeEvidence.js'
 import { NativePaths, verifyNativePathFacts, type NativePathFact } from '../engines/kit/nativePaths.js'
+import { hostPlatform } from '../engines/kit/windowsFiles.js'
 import { HookPreparationHeld, directoryChanged, flushDirectory, hookPreparationRoutes, inspectHookFile, runHookPreparation, type HookPreparationAttempt, type HookPreparationProof } from '../engines/kit/nativeHookFiles.js'
 import type { GridConfigFile, GridConfigLink } from './gridLaunchWire.js'
+import { requireWindowsStateDirectory } from './secureState.js'
 
 const identity = (info: NonNullable<ReturnType<typeof lstatSync>>) => `${info.dev}:${info.ino}:${info.mode}:${info.uid}`
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
-function privateDirectory(path: string, create = true): void {
+/**
+ * [path] is a real folder only this account can change. NTFS reports no POSIX mode or owner (every folder reads 0o40666
+ * with uid 0, docs/windows-rules.md §3), so the mode test refused this folder on the Dell (#4919): on Windows it is
+ * trusted by where it is, in the profile or the data folder, whose ACLs guard it. The lstat still refuses a folder that
+ * is itself a link or junction.
+ */
+export function privateDirectory(path: string, create = true, platform: NodeJS.Platform = hostPlatform()): void {
   if (create) mkdirSync(path, { recursive: true, mode: 0o700 })
   const info = lstatSync(path)
-  if (!info.isDirectory() || (info.mode & 0o777) !== 0o700 || (process.getuid && info.uid !== process.getuid())) {
+  if (!info.isDirectory()) throw new HookPreparationHeld('the generated configuration directory is not private')
+  if (platform === 'win32') {
+    // The location rule's own message names the path and the profile: a hold says only its fixed words.
+    try { requireWindowsStateDirectory(path) } catch { throw new HookPreparationHeld('the generated configuration directory is not private') }
+    return
+  }
+  if ((info.mode & 0o777) !== 0o700 || (process.getuid && info.uid !== process.getuid())) {
     throw new HookPreparationHeld('the generated configuration directory is not private')
   }
 }

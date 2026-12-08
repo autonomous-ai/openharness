@@ -256,3 +256,61 @@ describe('fresh complete native home evidence', () => {
     expect(() => readHomeCatalog(catalog())).toThrow('could not be read completely')
   })
 })
+
+// The data folder is path('data') and the profile path('home'): a data folder outside the profile, as
+// ADAPTER_DATA_DIR=D:\harness is (#4919).
+describe('the catalog on Windows', () => {
+  // The check's own words, whole: a Windows refusal names no path.
+  const REFUSED = 'Conversation identity is held: the saved engine-home catalog has an unsafe owner, type or write permission.'
+  /** What NTFS gives Node for the real file: no owner (uid 0) and every write bit, or [bits] (0o444 read-only). */
+  function ntfs(bits = 0o666): void {
+    const view = (info: fs.Stats) => Object.assign(info, { mode: (info.mode & actual.constants.S_IFMT) | bits, uid: 0 })
+    vi.mocked(fs.lstatSync).mockImplementation(((name: fs.PathLike) => view(actual.lstatSync(name))) as never)
+    vi.mocked(fs.fstatSync).mockImplementation(((fd: number) => view(actual.fstatSync(fd))) as never)
+  }
+  function refusal(file: string, platform: NodeJS.Platform = 'win32'): unknown {
+    try { readHomeCatalog(file, platform) } catch (error) { return error }
+    return 'read'
+  }
+
+  it('reads a catalog NTFS reports with no owner and every write bit, in a data folder outside the profile, on Windows only', () => {
+    write({ codex: [path('a')] }); ntfs()
+    expect(readHomeCatalog(catalog(), 'win32').homes).toEqual({ claude: [], codex: [path('a')] })
+    expect(refusal(catalog(), 'linux')).toMatchObject({ code: 'IDENTITY_UNAVAILABLE', message: REFUSED })
+  })
+
+  it('reads a read-only catalog on Windows', () => {
+    write({ codex: [path('a')] }); ntfs(0o444)
+    expect(readHomeCatalog(catalog(), 'win32').homes.codex).toEqual([path('a')])
+  })
+
+  it('refuses on Windows a catalog outside the profile and the data folder, or one that is a link, in its own words', () => {
+    write({ codex: [path('a')] }); ntfs()
+    fs.symlinkSync(catalog(), path('data', 'link.json'))
+    expect(refusal(path('data', 'link.json'))).toMatchObject({ code: 'IDENTITY_UNAVAILABLE', message: REFUSED })
+    fs.mkdirSync(path('home')); fs.mkdirSync(path('other'))
+    vi.stubEnv('ADAPTER_DATA_DIR', path('other'))
+    expect(refusal(catalog())).toMatchObject({ code: 'IDENTITY_UNAVAILABLE', message: REFUSED })
+  })
+
+  it('takes on Windows a catalog through a folder link that stays inside, and refuses one whose real path leaves', () => {
+    write({ codex: [path('a')] }); ntfs()
+    fs.mkdirSync(path('home')); fs.symlinkSync(path('data'), path('home', 'data-link'))
+    expect(readHomeCatalog(path('home', 'data-link', 'engine-homes.json'), 'win32').homes.codex).toEqual([path('a')])
+    fs.mkdirSync(path('outside')); actual.writeFileSync(path('outside', 'engine-homes.json'), JSON.stringify({ codex: [path('b')] }))
+    fs.symlinkSync(path('outside'), path('data', 'out'))
+    expect(refusal(path('data', 'out', 'engine-homes.json'))).toMatchObject({ code: 'IDENTITY_UNAVAILABLE', message: REFUSED })
+  })
+
+  it('refuses on Windows a catalog replaced between its location check and its open', () => {
+    write({ codex: [path('a')] }); ntfs()
+    vi.mocked(fs.openSync).mockImplementationOnce((name, flags) => {
+      // Another catalog of the same size, in the same place, so only the stamps can tell.
+      actual.renameSync(catalog(), path('data', 'aside.json'))
+      actual.writeFileSync(catalog(), JSON.stringify({ codex: [path('b')] }))
+      return actual.openSync(name, flags)
+    })
+    expect(() => readHomeCatalog(catalog(), 'win32')).toThrow('changed before it could be opened')
+    expect(fs.closeSync).toHaveBeenCalledTimes(1)
+  })
+})

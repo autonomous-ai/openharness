@@ -15,7 +15,8 @@ const ID = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', OTHER = 'bbbbbbbb-2222-4222-8
 const codex = (id = ID) => JSON.stringify({ type: 'session_meta', payload: { id, cwd, source: 'cli' } }) + '\n'
 const write = (file: string, text: string) => { fs.mkdirSync(dirname(file), { recursive: true, mode: 0o700 }); fs.writeFileSync(file, text, { mode: 0o600 }) }
 beforeEach(() => {
-  root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'native-history-deletion-'))); cwd = join(root, 'project')
+  // The temp folder as git and the review name it: a runner's TEMP can be 8.3 (RUNNER~1), which JS realpathSync keeps.
+  root = fs.realpathSync.native(fs.mkdtempSync(join(tmpdir(), 'native-history-deletion-'))); cwd = join(root, 'project')
   for (const key of ['HOME', 'ADAPTER_DATA_DIR', 'ADAPTER_RUNTIME_DIR', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'PI_HOME', 'AGY_HOME',
     'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME']) {
     vi.stubEnv(key, join(root, key)); fs.mkdirSync(join(root, key), { recursive: true, mode: 0o700 })
@@ -47,6 +48,9 @@ async function setup(over: Partial<PurgeDeps> = {}, rows = [row]) {
 }
 
 it('cannot lend the reviewed inode to a pathname redirected only during realpath', async () => {
+  // A turn of 2 KB: NTFS keeps a file under about 700 bytes inside its MFT record, with no cluster of its own, so
+  // erasing a smaller one frees 0 bytes there (Dell run, #4919).
+  write(path, codex() + JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: 'A later turn. '.repeat(150) } }) + '\n')
   const { inspectNativeHistory, eraseNativeHistory } = await import('./purgeAgentService.js')
   const history = await inspectNativeHistory(row), other = join(root, 'unreviewed', basename(path))
   write(other, codex())
@@ -104,7 +108,9 @@ it.each(['transcript', 'project folder'])('a Claude Code %s recreated between re
   else expect(fs.readdirSync(dirname(ctx.transcript))).toEqual([])
 })
 
-it.each(['above every root', "not the user's"])('a nearest folder above every root, or not the user\'s, keeps the conversation and deletes the harness: %s', async where => {
+it.for(['above every root', "not the user's"])('a nearest folder above every root, or not the user\'s, keeps the conversation and deletes the harness: %s', async (where, { skip }) => {
+  // Windows has no file owner (Node reports uid 0 and has no process.getuid), so no owner is checked there.
+  skip(where !== 'above every root' && process.platform === 'win32', 'Windows has no file owner')
   const ctx = await goneClaude(), projects = join(root, 'CLAUDE_CONFIG_DIR', 'projects')
   if (where === 'above every root') fs.rmdirSync(projects)
   else {
@@ -155,7 +161,9 @@ it("keeps an Antigravity conversation whose folder is a link to another conversa
 })
 
 // A home reached through a link (dotfiles) still ends in this conversation's own name, spelled as recorded.
-it.each(['unlinked', 'in a linked home'])('erases a Claude Code transcript %s', async kind => {
+it.for(['unlinked', 'in a linked home'])('erases a Claude Code transcript %s', async (kind, { skip }) => {
+  // Windows refuses every link or junction on a native path (engines/kit/nativePaths.ts `walkWindows`).
+  skip(kind !== 'unlinked' && process.platform === 'win32', 'Windows does not follow a linked home')
   const home = join(root, 'CLAUDE_CONFIG_DIR'), projects = join(kind === 'unlinked' ? home : join(root, 'linked-claude'), 'projects')
   if (kind !== 'unlinked') fs.symlinkSync(home, dirname(projects))
   const transcript = join(projects, 'project', `${ID}.jsonl`)
@@ -204,7 +212,8 @@ it('a read failure at the erase keeps the transcript untouched and deletes the h
   expect(ctx.stop).toHaveBeenCalledOnce()
 })
 
-it('keeps both files when the reviewed alias moves between final acquisition and logical verification', async () => {
+// Windows refuses every link or junction on a native path (engines/kit/nativePaths.ts `walkWindows`); this case needs one.
+it.skipIf(process.platform === 'win32')('keeps both files when the reviewed alias moves between final acquisition and logical verification', async () => {
   const { inspectNativeHistory, eraseNativeHistory } = await import('./purgeAgentService.js')
   const sessions = dirname(path), a = join(sessions, 'A'), c = join(sessions, 'C'), alias = join(sessions, 'selected')
   const original = join(a, basename(path)), replacement = codex(OTHER)
@@ -291,7 +300,9 @@ function piWorktree(kind: string) {
   return tree
 }
 
-it.each(['root', 'nested', 'alias'])('deletes real Pi history with its reviewed %s worktree workspace', async kind => {
+it.for(['root', 'nested', 'alias'])('deletes real Pi history with its reviewed %s worktree workspace', async (kind, { skip }) => {
+  // Windows refuses every link or junction on a native path (engines/kit/nativePaths.ts `walkWindows`).
+  skip(kind === 'alias' && process.platform === 'win32', 'Windows does not follow a linked workspace')
   const tree = piWorktree(kind)
   const ctx = await setup(), plan = await ctx.service.request({ ...ctx.request, mode: 'inspect', includeWorktree: true })
   expect(plan).toMatchObject({ choices: { sessionData: { available: true }, worktreeData: { available: true, path: tree } } })
@@ -354,7 +365,8 @@ it('does not earn Pi absent-workspace authority before removal has completed', a
   expect(fs.existsSync(path)).toBe(true)
 })
 
-it.each(['recreated root', 'changed ancestor', 'changed alias', 'changed header'])('rejects Pi removal authority with a %s', async change => {
+// Windows refuses every link or junction on a native path (engines/kit/nativePaths.ts `walkWindows`); this case needs one.
+it.skipIf(process.platform === 'win32').each(['recreated root', 'changed ancestor', 'changed alias', 'changed header'])('rejects Pi removal authority with a %s', async change => {
   const { nativeHistoryEvidence } = await import('./nativeHistoryEvidence.js')
   const tree = join(root, 'workspace-parent', 'tree'), workspace = join(tree, 'nested'), alias = join(root, 'workspace-alias')
   fs.mkdirSync(workspace, { recursive: true }); fs.symlinkSync(workspace, alias)

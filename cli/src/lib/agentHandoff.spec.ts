@@ -667,7 +667,8 @@ describe('prepareAgentHandoff: a repository', () => {
     expect(transcript).toContain('Tail sentence.')
   })
 
-  it('starts no git after a TIMEOUT', async () => {
+  // The fake git is a POSIX shell script, which Windows cannot run as a program.
+  it.skipIf(process.platform === 'win32')('starts no git after a TIMEOUT', async () => {
     const log = join(root, 'git.log')
     writeFileSync(log, '')
     const lines = () => readFileSync(log, 'utf8').split('\n').filter(Boolean)
@@ -692,7 +693,8 @@ describe('prepareAgentHandoff: a repository', () => {
   }, 30_000)
 
   // The git limits are raised: under a loaded suite a 2 s limit made the repository look "unclear" and nothing was written.
-  it('says a git field is not available when its command failed, and "(none)" when it ran and found nothing', async () => {
+  // The fake git is a POSIX shell script, which Windows cannot run as a program.
+  it.skipIf(process.platform === 'win32')('says a git field is not available when its command failed, and "(none)" when it ran and found nothing', async () => {
     const failed = await prepareAgentHandoff(depsFor([session()], { git: fakeGit('case " $* " in *" status "*) exit 1;; esac'), gitTimeoutMs: 30_000, deadlineMs: 60_000 }), request(cid(1)))
     expect(failed.file).not.toBeNull()
     const broken = readFileSync(mdOf(cid(1)), 'utf8')
@@ -706,7 +708,8 @@ describe('prepareAgentHandoff: a repository', () => {
     expect(section(clean, 'Uncommitted changes', 'Diff against HEAD')).not.toMatch(/not available/)
   })
 
-  it('finds the exclude file with the same git environment it found the repository with', async () => {
+  // The fake git is a POSIX shell script, which Windows cannot run as a program.
+  it.skipIf(process.platform === 'win32')('finds the exclude file with the same git environment it found the repository with', async () => {
     // A git that only works with the user's own config (as a repo needing safe.directory does): refuses when
     // handed the bare-config environment `publish.ts` gives its own git calls.
     const picky = fakeGit('if [ -n "$GIT_CONFIG_GLOBAL" ]; then case " $* " in *" --git-path "*) exit 128;; esac; fi')
@@ -722,7 +725,8 @@ describe('prepareAgentHandoff: a repository', () => {
     expect(existsSync(mdOf())).toBe(false)
   })
 
-  it('goes by one clock: past its deadline mid-read, or after the read and before git, it spawns and writes nothing more', async () => {
+  // The fake git is a POSIX shell script, which Windows cannot run as a program.
+  it.skipIf(process.platform === 'win32')('goes by one clock: past its deadline mid-read, or after the read and before git, it spawns and writes nothing more', async () => {
     const log = join(root, 'git.log')
     writeFileSync(log, '')
     const gitPath = fakeGit(`echo "$*" >> ${log}`)
@@ -1078,7 +1082,8 @@ describe('renderHandoff', () => {
 
   it('lists the files changed and skips turns with nothing said', () => {
     const md = render({ turns: [turn(0, { tools: 'Edit /w/src/a.ts' }), talk(1, 'q', 'a')] })
-    expect(section(md, '### Files changed', '## Looking')).toContain('- `src/a.ts`')
+    // A changed file is named relative to the folder with the host's separator: `src\a.ts` on Windows.
+    expect(section(md, '### Files changed', '## Looking')).toContain(`- \`${join('src', 'a.ts')}\``)
     expect(section(md, '## Conversation', '## Where')).not.toContain('### Turn 1')
   })
 
@@ -1109,7 +1114,8 @@ describe('renderHandoff', () => {
       summary: 'The user is building a reporting service.',
       git: { branch: 'main', head: 'abc123 init', commits: ['abc123 init'], status: [' M db/schema.sql'], statusMore: 0, diffStat: [' db/schema.sql | 4 ++'], diffMore: 0 },
     })
-    await expect(md).toMatchFileSnapshot('./__fixtures__/handoff-record.golden.md')
+    // The golden record is written with '/': Windows names the changed file with its own separator, as the case above checks.
+    await expect(md.replace(`- \`${join('db', 'schema.sql')}\``, '- `db/schema.sql`')).toMatchFileSnapshot('./__fixtures__/handoff-record.golden.md')
   })
 })
 
