@@ -86,7 +86,8 @@ export const BOX_NOT_EMPTY = 'box_not_empty'
 /**
  * Why a message waiting for its OpenClaw pane was not typed, nothing written: the agent's first task goes first
  * ([InputState.firstTaskAhead]), and its hand-over is typed behind the write this message holds. It waits in the queue
- * behind the task instead.
+ * behind the task instead. A delivery waiting for a draft to leave the box gives way so to a turn begun meanwhile, on an
+ * engine typed into between turns only ([injectWhenLeased]).
  */
 const GAVE_WAY = 'gave_way'
 const CURSOR_TURN_SETTLE_MS = 750
@@ -532,7 +533,9 @@ export class SessionInputController {
    * earlier daemon typed awaits its turn ([adoptTypedFirstTask]), which it would go ahead of once that task's Enter empties
    * the box. A message typed once already and cleared ([clearRefused]) counts that wait from [firstPaste]. While the
    * agent's first task goes first ([InputState.firstTaskAhead]), a message waiting for its pane gives way ([GAVE_WAY]): the
-   * task's write is chained behind this one, so waiting here would hold it.
+   * task's write is chained behind this one, so waiting here would hold it. So does a delivery waiting for a draft to leave
+   * the box of an engine typed into [betweenTurns] only, once a turn begins: the person sent their draft, and the delivery
+   * goes back to the queue, typed when that turn ends rather than into it.
    */
   private async injectWhenLeased(
     state: InputState,
@@ -540,6 +543,7 @@ export class SessionInputController {
     current: () => boolean,
     held: () => boolean,
     firstPaste?: number,
+    betweenTurns = false,
   ): Promise<boolean | TerminalActionResult> {
     const now = this.deps.now ?? Date.now
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
@@ -562,7 +566,9 @@ export class SessionInputController {
         await sleep(notReady ? PANE_RETRY_MS : LEASE_RETRY_MS)
         if (held()) return refused()
         if (!current()) break
-        if (notReady && state.firstTaskAhead) return { state: 'failed', dispatch: 'not_started', reason: GAVE_WAY }
+        if (notReady && (state.firstTaskAhead || (betweenTurns && state.turnOpen && boxNotEmpty(delivery)))) {
+          return { state: 'failed', dispatch: 'not_started', reason: GAVE_WAY }
+        }
         if (notReady && (state.controlLocked || state.awaitingFingerprint !== null)) continue
         state.pasting = true
         try { delivery = await write() } finally { state.pasting = false }
@@ -1288,7 +1294,8 @@ export class SessionInputController {
       const delivery = await this.injectWhenLeased(state, !deliveryId.startsWith('team:')
         ? () => this.deps.inject(session.agentId, content, true)
         : () => this.deps.injectTeam ? this.deps.injectTeam(session.agentId, content, deliveryId) : this.deps.inject(session.agentId, content),
-      () => !state.cancelled && this.states.get(sessionId) === state, () => this.deps.moveGate?.refused(session.agentId) === true, firstPaste)
+      () => !state.cancelled && this.states.get(sessionId) === state, () => this.deps.moveGate?.refused(session.agentId) === true, firstPaste,
+      !this.typesWhileBusy(session.engine))
       state.writing = false
       if (state.cancelled || this.states.get(sessionId) !== state) return
       if (gaveWay(delivery)) {
