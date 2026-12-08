@@ -2,7 +2,6 @@
 // tasks, alone and over the Pro's real pro_voice.c.
 #include "max_talk.h"
 
-#include <stdio.h>
 #include <string.h>
 
 // One notice for every caller: cut on a codepoint, shown for MAX_TALK_NOTICE_MS. Each caller counts its own vfail.
@@ -13,7 +12,9 @@ static void show(max_talk_t *t, const char *text, uint32_t now_ms)
     t->notice_on = true;
 }
 
-max_talk_do_t max_talk_start(max_talk_t *t, const pod_agent_t *a, bool voice_open, uint32_t now_ms)
+// The page's Talk and a card's Reply start alike; only a Reply names a row (and its text, the quoted line).
+static max_talk_do_t start(max_talk_t *t, const char *agent, const char *name, const char *engine, const char *row,
+                           const char *quote, bool voice_open, uint32_t now_ms)
 {
     if (t->phase != MAX_TALK_IDLE || t->begin_pending) return MAX_TALK_DO_NOTHING;
     if (voice_open) {   // the last talk's clip is still out: pro_voice_begin would leave it and start nothing
@@ -21,9 +22,11 @@ max_talk_do_t max_talk_start(max_talk_t *t, const pod_agent_t *a, bool voice_ope
         t->vfail++;
         return MAX_TALK_DO_NOTHING;
     }
-    snprintf(t->agent, sizeof t->agent, "%s", a->id);
-    snprintf(t->name, sizeof t->name, "%s", a->name);
-    snprintf(t->engine, sizeof t->engine, "%s", a->engine);
+    pod_copy_str(t->agent, sizeof t->agent, agent);
+    pod_copy_str(t->name, sizeof t->name, name);
+    pod_copy_str(t->engine, sizeof t->engine, engine);
+    pod_copy_str(t->reply, sizeof t->reply, row);
+    pod_copy_str(t->quote, sizeof t->quote, quote);
     t->phase = MAX_TALK_STARTING;
     t->begin_pending = true;
     t->heard = false;
@@ -33,6 +36,17 @@ max_talk_do_t max_talk_start(max_talk_t *t, const pod_agent_t *a, bool voice_ope
     t->notice_on = false;
     t->talks++;
     return MAX_TALK_DO_BEGIN;
+}
+
+max_talk_do_t max_talk_start(max_talk_t *t, const pod_agent_t *a, bool voice_open, uint32_t now_ms)
+{
+    return start(t, a->id, a->name, a->engine, "", "", voice_open, now_ms);
+}
+
+max_talk_do_t max_talk_reply(max_talk_t *t, const char *agent, const char *name, const char *engine, const char *row,
+                             const char *quote, bool voice_open, uint32_t now_ms)
+{
+    return start(t, agent, name, engine, row, quote, voice_open, now_ms);
 }
 
 void max_talk_begun(max_talk_t *t, bool voice_open, uint32_t now_ms)

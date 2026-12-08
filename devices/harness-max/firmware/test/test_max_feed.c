@@ -1810,7 +1810,8 @@ static void card_back(bool again, const char *line)
     CHECK(!s_feed.card.replying && !s_feed.card.reply_sending && s_feed.talk.phase == MAX_TALK_IDLE);
     CHECK(!s_model.needs.sending[0]);   // the buttons are on again
     CHECK(again == !strcmp(s_model.needs.again, "c1"));
-    CHECK(line[0] ? !strcmp(s_model.needs.line_id, "c1") && !strcmp(s_model.needs.line, line) : !s_model.needs.line_id[0]);
+    const ht_needs_t *n = &s_model.needs;
+    CHECK(line[0] ? !strcmp(n->line_id, "c1") && !strcmp(n->line, line) : !n->line_id[0]);
 }
 
 // Review Focus 2: a result that arrives after the Reply's end opens nothing and moves nothing.
@@ -1836,7 +1837,8 @@ static void test_reply_up(void)
     const max_screen_t sc = screen();
     CHECK(sc.kind == MAX_SCREEN_TALK && sc.talk == &s_feed.talk);
     CHECK(!strcmp(s_feed.talk.reply, "c1") && !strcmp(s_feed.talk.quote, "Ship it?"));
-    CHECK(!strcmp(s_feed.talk.agent, "a2") && !strcmp(s_feed.talk.name, "Beta") && !strcmp(s_feed.talk.engine, "codex"));
+    const max_talk_t *t = &s_feed.talk;
+    CHECK(!strcmp(t->agent, "a2") && !strcmp(t->name, "Beta") && !strcmp(t->engine, "codex"));
     CHECK(s_feed.talk.phase == MAX_TALK_STARTING && s_feed.talk.begin_pending);
     CHECK(s_feed.card.up && s_feed.card.replying && !strcmp(s_model.needs.sending, "c1"));
     CHECK(max_feed_reply(&s_feed, "c1", false, T_REPLY + 5) == MAX_TALK_DO_NOTHING && s_feed.talk.talks == 1);

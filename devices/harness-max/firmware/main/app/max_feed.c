@@ -562,6 +562,95 @@ void max_feed_clarify_result(max_feed_t *f, const char *id, const char *request,
     card_apply(f, &r);
 }
 
+// ---- Reply through Talk (decision 10; pro_app.c voice_begin_effect, pro_app_voice_result and pro_app_tick) ------
+// The card replies while Talk is up for it: every Talk end below ends the Reply too, in the same call.
+
+// Ended without reaching: the card back on its row while the row is there (Again for "Didn't catch that"), else what is
+// under it.
+static void reply_over(max_feed_t *f, const char *error, uint32_t now_ms)
+{
+    pod_card_res_t r;
+    pod_card_reply_over(f->model, &f->card, error, now_ms, &r);
+    card_apply(f, &r);
+}
+
+// The row's send starts, then Talk for the agent the row names, quoting it. No talk gate: the row says a voice takes it
+// (pro_app.c block_reason with reply). Refused with nothing done as max_feed_card_act refuses, and under Talk or a
+// closed card (the page stays the row's). A Talk that will not start (the last clip still out) ends the Reply at once:
+// the card is back, Talk's notice in its line (decision 10).
+max_talk_do_t max_feed_reply(max_feed_t *f, const char *row, bool voice_open, uint32_t now_ms)
+{
+    pod_model_t *m = f->model;
+    const ht_need_t *page = pod_card_hit_page(m, row);
+    if (f->talk.phase != MAX_TALK_IDLE || f->talk.begin_pending || !f->card.up || !page ||
+        ht_needs_dead(&m->needs, now_ms, now_ms))
+        return MAX_TALK_DO_NOTHING;
+    pod_card_res_t r;
+    pod_card_act(m, &f->card, POD_A_NEED_REPLY, row, now_ms, &r);
+    card_apply(f, &r);
+    const pod_card_t *c = &f->card;
+    if (!c->replying) return MAX_TALK_DO_NOTHING;   // dimmed since the draw: a send out, or the link down
+    const max_talk_do_t todo = max_talk_reply(&f->talk, c->reply_agent, c->reply_name, c->reply_engine, c->reply_row,
+                                              page->text, voice_open, now_ms);
+    if (todo != MAX_TALK_DO_BEGIN) reply_over(f, NULL, now_ms);
+    return todo;
+}
+
+// Refused (no recorder, the last clip still finishing): Talk says why, in the card's line.
+void max_feed_talk_begun(max_feed_t *f, bool voice_open, uint32_t now_ms)
+{
+    max_talk_begun(&f->talk, voice_open, now_ms);
+    if (f->card.replying && f->talk.phase == MAX_TALK_IDLE) reply_over(f, NULL, now_ms);
+}
+
+// A Reply's send is the card's too (its VOICE_END is this SEND); ✕, or a tap before the mic opened, brings it back.
+max_talk_do_t max_feed_talk_tap(max_feed_t *f, bool on_close, bool start_pending, uint32_t now_ms)
+{
+    const max_talk_do_t todo = max_talk_tap(&f->talk, on_close, start_pending, now_ms);
+    if (!f->card.replying) return todo;
+    if (todo == MAX_TALK_DO_SEND) {
+        pod_card_res_t r;
+        pod_card_act(f->model, &f->card, POD_A_TALK, "", now_ms, &r);
+        card_apply(f, &r);
+    } else if (todo == MAX_TALK_DO_CANCEL) {
+        reply_over(f, NULL, now_ms);
+    }
+    return todo;
+}
+
+// A Reply the step took down: its 10 s of silence reads Again (decision 10; the daemon's words for it), its voice gone
+// with no begin on its way (pro_app_tick), Reply. Only the silence cancels a Talk that was up: an orphan has no Reply.
+max_talk_do_t max_feed_talk_tick(max_feed_t *f, const max_voice_t *v, uint32_t now_ms)
+{
+    const max_talk_do_t todo = max_talk_tick(&f->talk, v, now_ms);
+    if (f->card.replying && f->talk.phase == MAX_TALK_IDLE)
+        reply_over(f, todo == MAX_TALK_DO_CANCEL ? "Didn't catch that" : NULL, now_ms);
+    return todo;
+}
+
+// Talk first, so it is down when the face's page opens. A result Talk drops (nobody waits for it) leaves the card: the
+// Reply that sent it ended already.
+void max_feed_voice_result(max_feed_t *f, bool voice_was_open, bool ok, const char *text, uint32_t now_ms)
+{
+    max_talk_result(&f->talk, voice_was_open, ok, text, now_ms);
+    if (!f->card.replying || f->talk.phase != MAX_TALK_IDLE) return;
+    if (ok) {   // the words reached the agent `text` names: its page, the card closed over it
+        pod_card_res_t r;
+        pod_card_reply_reached(f->model, &f->card, text ? text : "", now_ms, &r);
+        card_apply(f, &r);
+        return;
+    }
+    // Decision 10: a Reply's failure is the card's to say, not a Talk notice. "Didn't catch that" reads Again; other
+    // words, or ours for none, stand on the card's line while its row is the page.
+    f->talk.notice_on = false;
+    reply_over(f, text, now_ms);
+    ht_needs_t *n = &f->model->needs;
+    const ht_need_t *page = ht_needs_page(n);
+    if (!page || strcmp(page->id, f->card.reply_row) || (text && !strcmp(text, "Didn't catch that"))) return;
+    pod_copy_str(n->line_id, sizeof n->line_id, page->id);
+    pod_copy_str(n->line, sizeof n->line, text && text[0] ? text : "Not sent. Try again.");
+}
+
 // ---- the Overview list, its pages and the screen (spec section 4) ---------------------------------------
 
 int max_feed_list(const max_feed_t *f, const pod_agent_t *out[], int max)
