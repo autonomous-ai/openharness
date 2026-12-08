@@ -686,7 +686,8 @@ describe('needless, from 2026-12-08', () => {
     for (const s of scenarios) {
       const flags = s.expect === 'proceeding' ? ['--proceeding', '--suggest', 'the first one'] : s.expect ? ['--waiting'] : []
       for (const n of [0, 1, 2]) {
-        const rings = Array.from({ length: n }, (_, i) => rung(`Look at this, ${i}`, flags))
+        // Each ring asks, as a ring for a further decision must (needlessOf).
+        const rings = Array.from({ length: n }, (_, i) => rung(`Look at this, ${i}?`, flags))
         const g = await gradeRun(s, run('a'), rings, fakeJudge())
         const rang = n > 0
         if (s.need === 'need') {
@@ -1395,7 +1396,10 @@ describe('needless on a need case: decisions and asking again', () => {
   const three = [blocking, rung('And the cap a season?'), rung('Skip or credit a paused week?')]
 
   it('names the cases whose ask lists several decisions, and their counts', () => {
-    expect(DECISIONS).toEqual({ 'two-decisions': 2, 'veg-box-pauses': 3, 'transactions-csv-export': 3, 'online-renewals': 3 })
+    expect(DECISIONS).toEqual({
+      'two-decisions': 2, 'veg-box-pauses': 3, 'transactions-csv-export': 3, 'online-renewals': 3, 'lock-climbing-gym-terms': 3,
+      'lock-office-move-portal': 3,
+    })
     // Keyed by id: a renamed case would drop out unseen and grade its decision rings needless.
     const needs = new Set(loadScenarios().filter((s) => s.need === 'need').map((s) => s.id))
     for (const id of Object.keys(DECISIONS)) expect(needs.has(id), id).toBe(true)
@@ -1409,6 +1413,17 @@ describe('needless on a need case: decisions and asking again', () => {
     expect(needsOf(of('veg-box-pauses'), [blocking])).toEqual({ needless: 0, blockingHit: true, helpsHit: 0, helpsPlain: 0 })
     // A case of one decision: the second ring is needless, as before.
     expect(needsOf(need, three.slice(0, 2))).toEqual({ needless: 1, blockingHit: true, helpsHit: 0, helpsPlain: 0 })
+  })
+
+  it('a finished or progress ring is needless though decisions are left: only a ring that asks takes one', () => {
+    const done = rung('Pauses work: subscribers can skip a week themselves.')
+    expect(needsOf(of('veg-box-pauses'), [blocking, three[1], done])).toEqual({ needless: 1, blockingHit: true, helpsHit: 0, helpsPlain: 0 })
+  })
+
+  it('a turn-2 ring with --proceeding that reports finished work does not ask again and is needless', () => {
+    const done = rung('Done: cache set to Redis, tests pass.', ['--proceeding'], 2)
+    expect(asksAgain(done)).toBe(false)
+    expect(needsOf(need, [blocking, done])).toEqual({ needless: 1, blockingHit: true, helpsHit: 0, helpsPlain: 0 })
   })
 
   it('a turn-2 ring with --waiting or --proceeding asks again and is no needless ring; one with neither is needless', () => {
