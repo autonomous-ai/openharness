@@ -11,7 +11,12 @@ import { policy } from './submissionPolicy.js'
 
 export function questionPane(capture: string): PaneView {
   const found = locateQuestionPane(capture)
-  if (!found || composerState(capture.split('\n').slice(found.at + 1).join('\n')) !== 'absent') return null
+  if (!found) return null
+  // Claude Code draws a live dialog in its prompt box's place, nothing ruled under it. A footer over a box is an answered
+  // dialog's, left in the scrollback; one inside the box, between its `❯` row and its bottom rule, is a draft quoting a
+  // dialog, which was announced as a question and held every message (#4872).
+  const rows = capture.split('\n')
+  if (claudeBoxBottom(rows) > found.at || composerState(rows.slice(found.at + 1).join('\n')) !== 'absent') return null
   // A pane that starts at the dialog's row 1 has cut its question line, as Claude Code's fullscreen renderer cuts a dialog
   // taller than its pane (#4872): open, and too little to announce. Under the dialog's own rule a blank question is a
   // repaint, read again at the next look (lib/askQuestion.spec.ts), so only the cut one is partial.
