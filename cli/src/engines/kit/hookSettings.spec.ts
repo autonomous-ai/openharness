@@ -16,7 +16,7 @@ import * as preparations from './nativeHookFiles.js'
 import { reviewHash, reviewRecords } from './hookReview.js'
 import * as hookReview from './hookReview.js'
 import { hashOf } from '../../lib/log.js'
-import { HARNESS_AGENT_TOOLS } from '../facets/hooks.js'
+import { HARNESS_AGENT_TOOLS, HARNESS_SHELL_VERBS } from '../facets/hooks.js'
 
 // How the watched path is changed: opened for writing in place, or a file renamed onto it.
 const disk = vi.hoisted(() => ({ watch: '', changes: [] as string[] }))
@@ -222,8 +222,9 @@ it('reports a held malformed file even when an engine declares no malformed-file
   expect(readFileSync(join(home, 'hooks.json'), 'utf8')).toBe('{not-json')
 })
 
-/** The agent verbs, in order: each with an MCP tool, then `browser` and `keys`, shell commands only. */
-const AGENT_VERBS: string[] = [...Object.keys(HARNESS_AGENT_TOOLS), 'browser', 'keys']
+/** The agent verbs, in order: each with an MCP tool, then the shell-only ones (`browser`, `keys`), read from the source
+ *  so a new shell verb does not leave this list behind. */
+const AGENT_VERBS: string[] = [...Object.keys(HARNESS_AGENT_TOOLS), ...HARNESS_SHELL_VERBS]
 const toolOf = (verb: string): string | undefined => (HARNESS_AGENT_TOOLS as Record<string, string>)[verb]
 
 /** The launcher as macOS and Linux have it, and as Windows does (lib/windows/installLayout.ts). */
