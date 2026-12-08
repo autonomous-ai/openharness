@@ -357,6 +357,20 @@ describe('the round driver', () => {
     }
   })
 
+  it('stops before the proposer when a local edit puts a val id in train_ids', async () => {
+    const w = world()
+    const { clock } = clockAt(SATURDAY)
+    const p = proposer()
+    await climb(runOf(w), depsOf(w, clock, runner(w, clock, { score: dry }), p, false))
+    const file = join(w.outer, '_state.json')
+    const state = JSON.parse(readFileSync(file, 'utf8'))
+    writeFileSync(file, `${JSON.stringify({ ...state, train_ids: [...state.train_ids, caseId(VAL[0], 'claude')] }, null, 2)}\n`)
+
+    await expect(climb(runOf(w), depsOf(w, clock, runner(w, clock, { score: dry }), p)))
+      .rejects.toThrow(`train ids hold ${caseId(VAL[0], 'claude')}, a val or climb-test case`)
+    expect(p.inputs).toHaveLength(0)
+  })
+
   it("drops a candidate whose text or hypothesis holds this machine's home folder, with its fault, and keeps none of it", async () => {
     const w = world()
     const { clock } = clockAt(SATURDAY)
