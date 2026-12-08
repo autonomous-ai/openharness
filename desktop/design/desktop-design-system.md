@@ -293,7 +293,7 @@ The gallery (`test/elements_gallery_test.dart`) draws these elements in light
 and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `browser-setup`,
-`browser-settings`, `browser-pane`, `hachi-tab` and `device-app`. Words are left out of the
+`browser-settings`, `browser-pane`, `hachi-tab`, `device-app` and `pane-area`. Words are left out of the
 comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
 new or changed element updates this document and the gallery, with its
@@ -462,6 +462,15 @@ frame, padding and control states. Content scrolls before actions disappear.
 overflows, including before the first scroll gesture. Text leaves 12 points of
 clearance for the thumb. Short content has no visible scroll furniture; nested
 editors keep their own input and scrolling behavior.
+
+**Pane area scrollbars** (`PaneGrid`; gallery `pane-area`) — a tile never
+shrinks below its floor (pane header and 12 terminal rows; 40 columns too in a
+layout sized by hand): the pane area scrolls instead. Its two scrollbars are one widget, alike in thickness,
+radius and color: the vertical one at the area's right edge, the horizontal one
+at its bottom, each shown only while the area overflows that way and held at
+the viewport's edge whatever the other axis' offset. When the window changes
+size, the focused pane is scrolled into view, so its bottom stays above the
+footer.
 
 **Old Team Account** (`widgets/old_team_account.dart`) — the one task dialog
 the app opens by itself: once a launch, as the workspace opens on a computer
