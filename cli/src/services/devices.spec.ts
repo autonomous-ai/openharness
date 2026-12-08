@@ -7106,9 +7106,9 @@ describe('codex queue, for Codex outside a pane (docs/specs/2026-11-15-device-co
     expect(orcaRuns).toEqual([])
   })
 
-  // `codex queue` loads the home's config.toml (cable/hosts/observed.ts queueHome): only Harness's own lists name one, and
-  // Orca's route types into its own terminals.
-  it('the queue runs under the home of Harness\'s that holds the rollout: its own, an adopted one, a linked profile, never an Orca account\'s', async () => {
+  // `codex queue` loads the home's config.toml (cable/hosts/observed.ts queueHome): only Harness's own lists and Orca's own
+  // CLI name one, never a hook's path. Orca's account home is there too: Reply | Clarify in every app (Diego, 2026-12-08).
+  it('the queue runs under the home that holds the rollout: its own, an adopted one, a linked profile, an Orca account\'s', async () => {
     const homes = realpathSync(mkdtempSync(join(tmpdir(), 'devices-codex-homes-')))
     onTestFinished(() => rmSync(homes, { recursive: true, force: true }))
     const [adopted, linked, orcaCodex] = ['adopted', 'linked', 'orca'].map((name) => join(homes, name))
@@ -7126,11 +7126,8 @@ describe('codex queue, for Codex outside a pane (docs/specs/2026-11-15-device-co
     sessions.forEach(({ sessionId, rollout }, i) => port.observed(hook('session-start', { sessionId, transcriptPath: rollout, callerPid: 4300 + i })))
     seen.host.watching!(true)
     port.swarms(null)
-    const trusted = sessions.slice(0, 3)
-    for (const { id } of trusted) expect(await host().sendTurn(id, 'run the tests')).toEqual({ ok: true })
-    expect(codexRuns.map(([, args, { env: run }]) => [args[2], run.CODEX_HOME])).toEqual(trusted.map(({ sessionId, home }) => [sessionId, home]))
-    expect(await host().sendTurn(sessions[3].id, 'run the tests')).toMatchObject({ ok: false })
-    expect(codexRuns).toHaveLength(3)
+    for (const { id } of sessions) expect(await host().sendTurn(id, 'run the tests')).toEqual({ ok: true })
+    expect(codexRuns.map(([, args, { env: run }]) => [args[2], run.CODEX_HOME])).toEqual(sessions.map(({ sessionId, home }) => [sessionId, home]))
     expect(logs.filter((line) => sessions.some(({ home }) => line.includes(home)))).toEqual([])
   })
 
@@ -12525,6 +12522,21 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         const id = ring(listener, LINE, THREAD, 'codex')
         expect(await speak(id, CODEX)).toEqual({ ok: true })
         expect(queued()).toEqual([['queue', '--thread', THREAD, `--message=${reply(id, LINE)}`]])
+        expect(left(listener, THREAD, 'codex')).toEqual([])
+      })
+
+      // Reply | Clarify in every app (Diego, 2026-12-08): Orca's chat has no pane to type into, and Codex 0.167+'s managed
+      // daemon is never typed into, so Codex's queue under Orca's own account home, as Orca's CLI names it, is the way.
+      it('goes to Codex by its queue under the Orca account\'s home its rollout is in', async () => {
+        const orcaCodex = join(dataDir, 'orca-codex')
+        const { port, listener } = withNeeds({ orcaHomes: fakeOrcaHomes({ claude: [], codex: [orcaCodex] }) })
+        port.observed({ ...codexHook('session-start', THREAD, orcaCodex),
+          hostHints: { ORCA_AGENT_SESSION_ID: 'orca-1', __CFBundleIdentifier: 'com.stablyai.orca' } })
+        const id = ring(listener, LINE, THREAD, 'codex')
+        expect(acts()).toEqual({ [id]: 'v' })
+        expect(await speak(id, CODEX)).toEqual({ ok: true })
+        expect(codexRuns.map(([, args, { env: run }]) => [args, run.CODEX_HOME]))
+          .toEqual([[['queue', '--thread', THREAD, `--message=${reply(id, LINE)}`], orcaCodex]])
         expect(left(listener, THREAD, 'codex')).toEqual([])
       })
 
