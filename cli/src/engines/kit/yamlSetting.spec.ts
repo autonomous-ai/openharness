@@ -8,17 +8,17 @@ import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { Alias, isMap } from 'yaml'
+import { Alias, isMap, parseDocument } from 'yaml'
 import { readYamlSetting } from './yamlSetting.js'
 
 vi.mock('node:fs/promises', async original => {
   const real = await original<typeof import('node:fs/promises')>()
   return { ...real, open: vi.fn(real.open) }
 })
-// Counts the reader's own look at each node.
+// Counts the reader's own parses, and its look at each node.
 vi.mock('yaml', async original => {
   const real = await original<typeof import('yaml')>()
-  return { ...real, isMap: vi.fn(real.isMap) }
+  return { ...real, isMap: vi.fn(real.isMap), parseDocument: vi.fn(real.parseDocument) }
 })
 
 let dir: string, file: string
@@ -89,6 +89,15 @@ it('reads nothing from a file that is missing, a folder or over its limit, and r
   mkdirSync(join(dir, 'folder.yaml')); expect(await readYamlSetting(join(dir, 'folder.yaml'), 'display', 'interface', 1 << 20)).toBeNull()
   writeFileSync(file, 'display:\n  interface: tui\n' + '#'.repeat(64)); expect(await readYamlSetting(file, 'display', 'interface', 64)).toBeNull()
   expect(await readYamlSetting(file, 'display', 'interface', statSync(file).size)).toBe('tui')
+})
+
+// Parsed whole, a file of 1 MiB held the daemon's thread over a second at each read, where the hooks' own reads of the
+// same file hold one past the token limit before parsing it (#4896).
+it('reads nothing from a file past the YAML token limit, and does not parse it', async () => {
+  const text = `display:\n  interface: tui\nbig: [${Array(Math.floor(((1 << 20) - 64) / 3)).fill('1').join(', ')}]\n`
+  vi.mocked(parseDocument).mockClear()
+  expect(await read(text)).toBeNull()
+  expect(parseDocument).not.toHaveBeenCalled()
 })
 
 it('reads nothing from a file that grew past its limit while it was read', async () => {
