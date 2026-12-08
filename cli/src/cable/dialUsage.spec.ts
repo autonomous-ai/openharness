@@ -7,7 +7,7 @@ import {
   createDialUsage, dialEngine, dialHost, waitingAgent, waitingOutcome,
   type DialAgent, type DialUsage, type HookedAgent, type WaitingOutcome,
 } from './dialUsage.js'
-import type { NoticeCaller, NoticeEnd } from './notices.js'
+import { NOTICES_PENDING_MAX, type NoticeCaller, type NoticeEnd } from './notices.js'
 
 const T0 = Date.parse('2026-11-23T10:00:00Z')
 const DAY_MS = 86_400_000
@@ -751,10 +751,11 @@ describe('createDialUsage', () => {
     expect(prefixed('dial_wait_')).toEqual(['dial_wait_elsewhere_under_30s', 'dial_wait_dial_under_30s',
       'dial_wait_dial_under_30s', 'dial_wait_elsewhere_under_30s', 'dial_wait_none'])
 
-    // At most 64 open at once.
-    for (let i = 0; i < 65; i++) usage.waitOpened(`m${i}`, 'a')
-    for (let i = 0; i < 65; i++) usage.waitEnded(`m${i}`, 'gone')
-    expect(prefixed('dial_wait_none')).toHaveLength(1 + 64)
+    // At most the desk's forty and 64 more open at once.
+    const most = NOTICES_PENDING_MAX + 64
+    for (let i = 0; i <= most; i++) usage.waitOpened(`m${i}`, 'a')
+    for (let i = 0; i <= most; i++) usage.waitEnded(`m${i}`, 'gone')
+    expect(prefixed('dial_wait_none')).toHaveLength(1 + most)
   })
 
   // A card found under another agent's id, as its agent left and its session came back (cable/notices.ts `moved`).
@@ -776,17 +777,33 @@ describe('createDialUsage', () => {
     expect(prefixed('dial_wait_')).toEqual(['dial_wait_dial_under_30s', 'dial_wait_elsewhere_under_30s', 'dial_wait_dial_under_30s'])
   })
 
-  it('past 64 open waits the oldest is dropped, said once', () => {
+  it('past the desk\'s forty and 64 more open waits the oldest is dropped, said once', () => {
     const { usage, prefixed, logs } = rig()
     usage.attached(true)
-    for (let i = 0; i < 66; i++) usage.waitOpened(`m${i}`, 'a')
+    const opened = NOTICES_PENDING_MAX + 66
+    for (let i = 0; i < opened; i++) usage.waitOpened(`m${i}`, 'a')
     usage.waitEnded('m0', 'answered')
     usage.waitEnded('m1', 'answered')
     expect(prefixed('dial_wait_')).toEqual([])
-    usage.waitEnded('m65', 'answered')
+    usage.waitEnded('m2', 'answered')
+    usage.waitEnded(`m${opened - 1}`, 'answered')
     vi.advanceTimersByTime(10_000)
-    expect(prefixed('dial_wait_')).toEqual(['dial_wait_elsewhere_under_30s'])
-    expect(logs).toEqual(['[device] usage · wait dropped · over 64 open'])
+    expect(prefixed('dial_wait_')).toEqual(['dial_wait_elsewhere_under_30s', 'dial_wait_elsewhere_under_30s'])
+    expect(logs).toEqual(['[device] usage · wait dropped · over 104 open'])
+  })
+
+  // Each open waiting or plain card is a wait of its own, up to the desk's forty, and one can stay open for hours: the
+  // prompts and pane questions that come beside them still have their 64.
+  it('the desk\'s forty card waits leave room for 64 others', () => {
+    const { usage, prefixed, logs } = rig()
+    usage.attached(true)
+    for (let i = 0; i < NOTICES_PENDING_MAX; i++) usage.waitOpened(`notice:${i}`, 'a', true)
+    for (let i = 0; i < 64; i++) usage.waitOpened(`q${i}`, 'a')
+    usage.waitEnded('notice:0', 'answered')
+    usage.waitEnded('q0', 'answered')
+    vi.advanceTimersByTime(10_000)
+    expect(prefixed('dial_wait_')).toEqual(['dial_wait_elsewhere_under_30s', 'dial_wait_elsewhere_under_30s'])
+    expect(logs).toEqual([])
   })
 
   it('a detach drops open waits', () => {
@@ -1178,10 +1195,11 @@ describe('a wait answered by the dial\'s words', () => {
     expect(waits()).toEqual(ELSEWHERE)
   })
 
-  it('the 65th held counts the oldest', () => {
+  it('one held past the desk\'s forty and 64 more counts the oldest', () => {
     const { usage, waits } = waiting()
+    const most = NOTICES_PENDING_MAX + 64
     usage.waitEnded('k', 'answered')
-    for (let i = 0; i < 63; i++) {
+    for (let i = 0; i < most - 1; i++) {
       usage.waitOpened(`k${i}`, 'a')
       usage.waitEnded(`k${i}`, 'answered')
     }
@@ -1190,7 +1208,7 @@ describe('a wait answered by the dial\'s words', () => {
     usage.waitEnded('k', 'answered')
     expect(waits()).toEqual(ELSEWHERE)
     vi.advanceTimersByTime(10_000)
-    expect(waits()).toHaveLength(65)
+    expect(waits()).toHaveLength(most + 1)
   })
 
   it('stop() counts every one held, once', () => {
