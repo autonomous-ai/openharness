@@ -952,7 +952,7 @@ class SelectionTests(unittest.TestCase):
                 self.assertTrue((REPOSITORY / path).is_file())
 
     def test_the_dial_card_e2e_files_and_what_decides_them_are_in_the_checkout(self):
-        full_checkout(self, "cli/e2e", "cli/src/cable", "cli/src/services")
+        full_checkout(self, "cli/e2e", "cli/src/cable", "cli/src/services", "cli/src/lib", "cli/src/devices")
         for path in (*planner.LINUX_E2E_DIAL_CARD_FILES, *planner.LINUX_E2E_DIAL_CARD_PATHS,
                      *planner.LINUX_E2E_DIAL_NEEDS_FILES, *planner.LINUX_E2E_DIAL_NEEDS_PATHS):
             with self.subTest(path=path):
@@ -1632,12 +1632,14 @@ class GitPlanTests(unittest.TestCase):
 
     def test_a_change_to_what_decides_the_dials_cards_runs_their_e2e_files(self):
         notices, needs, devices = "cli/src/cable/notices.ts", "cli/src/cable/needs.ts", "cli/src/services/devices.ts"
+        limits, kept, voice = "cli/src/lib/dialNotice.ts", "cli/src/cable/noticeFile.ts", "cli/src/cable/noticeReply.ts"
+        command = "cli/src/devices/notice.ts"
         # A cable file no group covers.
         other = "cli/src/cable/dialText.ts"
         adapter = "cli/src/cable/hosts/orca.ts"
         notify, rows, usage = "cli/e2e/deviceNotify.e2e.ts", "cli/e2e/dialNeeds.e2e.ts", "cli/e2e/dialUsage.e2e.ts"
         for path in (planner.LINUX_E2E_CANARY, notify, rows, usage, *planner.LINUX_E2E_ORCA_FILES, *APP_EVAL_FILES,
-                     notices, needs, devices, other, adapter):
+                     notices, needs, devices, limits, kept, voice, command, other, adapter):
             self.write(path)
         self.hints({})
         self.base = self.commit()
@@ -1646,10 +1648,13 @@ class GitPlanTests(unittest.TestCase):
             return sorted({path.removeprefix("cli/") for path in paths})
         # needs.ts draws the rows of a dial that says `needs` alone: deviceNotify's dials do not. dialUsage's --list,
         # --done and waiting cards are what notices.ts keeps. The devices process runs the dial app eval's files too:
-        # the app eval's test has it.
+        # the app eval's test has it. The line and its limits, the command's output and the cards kept through a restart
+        # are in all three; the words Voice and Clarify send the agent, in dialNeeds alone.
         cases = [(changed, deleted, files)
                  for path, files in ((notices, cli(notify, rows, usage)), (needs, cli(rows)),
-                                     (devices, cli(notify, rows, usage, *APP_EVAL_FILES)))
+                                     (devices, cli(notify, rows, usage, *APP_EVAL_FILES)),
+                                     (limits, cli(notify, rows, usage)), (kept, cli(notify, rows, usage)),
+                                     (command, cli(notify, rows, usage)), (voice, cli(rows)))
                  for changed, deleted in (((path,), ()), ((), (path,)))]
         # Beside the PR's own files; deviceNotify, an Orca file too, once.
         cases += [((needs, "cli/e2e/a.e2e.ts"), (), cli(rows, "cli/e2e/a.e2e.ts")),
@@ -1673,7 +1678,8 @@ class GitPlanTests(unittest.TestCase):
         self.assertNotIn("linux-e2e", plan["suites"])
         self.assertEqual(plan["e2e"]["linux_files"], [])
         # A head without one of them fails the plan, naming it: a PR that renames or deletes one updates the list.
-        for changed, missing in ((devices, notify), (devices, rows), (devices, usage), (needs, rows)):
+        for changed, missing in ((devices, notify), (devices, rows), (devices, usage), (needs, rows), (limits, usage),
+                                 (voice, rows)):
             with self.subTest(changed=changed, missing=missing):
                 self.git("checkout", "-q", "--detach", self.base)
                 self.write(changed, "changed")
