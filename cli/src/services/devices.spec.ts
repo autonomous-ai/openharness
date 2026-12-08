@@ -42,7 +42,7 @@ import { settleMs } from '../cable/hosts/twoStep.js'
 import type { SendKind } from '../cable/hosts/types.js'
 import { NOTICE_RULES } from '../cable/noticeRules.js'
 import { REMIND_EVERY_MS } from '../cable/noticeReminder.js'
-import { Notices, NOTICES_PENDING_MAX, type ReplyPin } from '../cable/notices.js'
+import { NOTICE_OPEN_MAX, Notices, NOTICES_PENDING_MAX, type ReplyPin } from '../cable/notices.js'
 import { env } from '../config/env.js'
 import { cursorDataDir } from '../engines/cursor/contract.js'
 import { routeVoiceTask } from '../lib/voiceRouter.js'
@@ -10733,15 +10733,30 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       })
 
       // One ring a turn: a notice that showed no card rang nothing in its turn.
-      it.each(['limited', 'no dial'])('a notice %s in this turn shows no card, and its alert turn end rings', async (result) => {
+      it('a notice with no dial in this turn shows no card, and its alert turn end rings', async () => {
         const { port, listener } = await earlierCard()
         starts(port)
         const cable = seen.cable as unknown as { connected: boolean }
-        cable.connected = result !== 'no dial'
-        expect(listener.notice({ text: 'Waiting · Approve the deploy', engine: 'claude', sessionId: 's-h1' })).toEqual({ result })
+        cable.connected = false
+        expect(listener.notice({ text: 'Waiting · Approve the deploy', engine: 'claude', sessionId: 's-h1' })).toEqual({ result: 'no dial' })
         cable.connected = true
         summary(port, 'h1', { tier: 'alert' })
         await eventually(() => expect(tiers()).toEqual([['h1', 'silent'], ['h1', 'alert']]))
+      })
+
+      // A notice is limited only at NOTICE_OPEN_MAX open cards (docs/plans/2026-12-08-dial-needs-list-design.md): a turn
+      // before this one leaves them open, and ends silent under rule:notice.
+      it('a notice limited in this turn shows no card, and its alert turn end rings', async () => {
+        const { port, listener } = await earlierCard()
+        starts(port)
+        for (let n = 2; n <= NOTICE_OPEN_MAX; n++) expect(listener.notice({ text: `Waiting · Question ${n}`, engine: 'claude', sessionId: 's-h1' })).toEqual(SHOWN)
+        turn(port, 'done')
+        summary(port, 'h1', { tier: 'alert' })
+        await eventually(() => expect(tiers()).toEqual([['h1', 'silent'], ['h1', 'silent']]))
+        starts(port)
+        expect(listener.notice({ text: 'Waiting · Approve the deploy', engine: 'claude', sessionId: 's-h1' })).toEqual({ result: 'limited' })
+        summary(port, 'h1', { tier: 'alert' })
+        await eventually(() => expect(tiers()).toEqual([['h1', 'silent'], ['h1', 'silent'], ['h1', 'alert']]))
       })
 
       // Claude Code starts a turn of an outside agent itself, at a background command's end or another session's message,
