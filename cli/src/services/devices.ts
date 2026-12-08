@@ -3758,8 +3758,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         const { result, card, same } = notices.notify(ask)
         answer = card ? { result, id: card.id } : { result }
         // The same need rung again is its open card: a look at its list, and nothing new shown or counted, nor this turn's
-        // card, as it may be an earlier turn's, which silences no alert end of this one (#4825).
-        if (stops) reminder.rang(caller.agentId, card !== undefined && !same)
+        // card, as it may be an earlier turn's, which silences no alert end of this one (#4825). A proceeding card is a look
+        // too, yet no need: never what a reminder is about, nor its outcome.
+        if (stops) reminder.rang(caller.agentId, card !== undefined && !same && card.kind !== 'proceeding')
         if (card && !same) {
           noteCard(caller.agentId)
           noticeShown(caller, card, notices.list(caller).filter(({ kind }) => kind !== 'proceeding').length)
