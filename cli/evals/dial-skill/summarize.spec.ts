@@ -848,6 +848,8 @@ describe('writeSummaries', () => {
       mkdirSync(join(flow, v), { recursive: true })
       appendFileSync(join(flow, v, 'results.jsonl'), jsonl(rows))
     }
+    /** The crowd rows of the needs table, as far as their cut runs: the clean rows of f, run in one turn, are cut too. */
+    const crowd = (table: string) => table.split('\n').filter((line) => line.includes('| crowd |')).map((line) => line.split(' | ').slice(0, 4).join(' | '))
 
     it('counts a run cut at --max-turns, unlisted, cut in turn 2, or of a two-turn case run in one, per text and case', () => {
       write('baseline', [twoTurn('d.claude.crowd', 0, graded), twoTurn('f.claude.crowd', 0, graded), row('h.claude.crowd', 0, graded)])
@@ -863,9 +865,8 @@ describe('writeSummaries', () => {
       const s = summarize(flow, [woken])
       expect(s.variants.baseline.crowd.needs).toMatchObject({ runs: 3, cut: 0, cut_cases: {} })
       expect(s.variants.v1.crowd.needs).toMatchObject({ runs: 2, cut: 4, cut_cases: { d: 2, h: 1, f: 1 } })
-      const table = needsTable(s).split('\n')
-      expect(table.slice(2, 4).map((line) => line.split(' | ').slice(0, 4).join(' | '))).toEqual(['| baseline | crowd | 3 | 0', '| v1 | crowd | 2 | 4'])
-      expect(table.at(-1)).toBe('cut: fail (crowd: d baseline 0 → v1 2)')
+      expect(crowd(needsTable(s))).toEqual(['| baseline | crowd | 3 | 0', '| v1 | crowd | 2 | 4'])
+      expect(needsTable(s).split('\n').at(-1)).toBe('cut: fail (crowd: d baseline 0 → v1 2)')
     })
 
     it('passes when no case of a newer text has two cut runs more than an older one', () => {
@@ -880,9 +881,9 @@ describe('writeSummaries', () => {
     it('shows a text whose every run was cut', () => {
       write('baseline', [twoTurn('d.claude.crowd', 0, graded)])
       write('v1', [twoTurn('d.claude.crowd', 0, {}, { status: 'truncated' }), twoTurn('d.claude.crowd', 1, {}, { status: 'truncated' })])
-      const table = needsTable(summarize(flow, [woken])).split('\n')
-      expect(table[3]!.split(' | ').slice(0, 4).join(' | ')).toBe('| v1 | crowd | 0 | 2')
-      expect(table.at(-1)).toBe('cut: fail (crowd: d baseline 0 → v1 2)')
+      const table = needsTable(summarize(flow, [woken]))
+      expect(crowd(table)).toEqual(['| baseline | crowd | 1 | 0', '| v1 | crowd | 0 | 2'])
+      expect(table.split('\n').at(-1)).toBe('cut: fail (crowd: d baseline 0 → v1 2)')
     })
   })
 
