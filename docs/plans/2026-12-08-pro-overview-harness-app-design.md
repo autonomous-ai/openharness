@@ -1,6 +1,7 @@
 # Harness Pro: Overview in two levels, Harness in the app list (#4813)
 
-Status: draft for the PM's approval (2026-12-08). Branch `feat/4813-pro-overview-harness-app`, from `main` a1edb82351.
+Status: approved by the PM on 2026-12-08; the plan's open question Q1 answered A (below, "The level is remembered").
+Branch `feat/4813-pro-overview-harness-app`, from `main` a1edb82351.
 Firmware only (`devices/harness-pro/firmware`, the `pod/` layer and its tests), plus the tier A eval's Pro driver
 (`cli/src/testing/dialAppEval/tierA/proSimDial.ts`). No daemon change.
 
@@ -42,6 +43,10 @@ among the others: the app list comes first, Harness is its first card, and the t
   came Home from a tab's room), the tabs stay the list until they tap Apps, also when the other apps go and come back.
   Only a Pro that has just started (the nav's first state) is on level 1. A Pro that starts with only Harness and whose
   person has not touched the tabs is on level 1 when another app appears, on the Harness card.
+  The window opening or coming back follows the remembered level too (the plan's Q1, answer A): on level 1 Home stays
+  on the same app's card, and Harness's row of the no-window list becomes the Harness card. A tap on Harness's row
+  with no window sets level 2, so its tabs show when its window opens. This replaces the 2026-11-20 rule (the window
+  coming back always showed the tabs, on the selected one).
 
 **The Harness card** is drawn as the firmware draws a Harness row with no window today (golden `apps:nowindow`): the
 Pro's dark gradient (`PH_RAISED` to `PH_GROUND`), no icon, "Harness" on the name line, the count of every agent in
