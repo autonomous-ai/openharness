@@ -8,12 +8,17 @@ import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { Alias } from 'yaml'
+import { Alias, isMap } from 'yaml'
 import { readYamlSetting } from './yamlSetting.js'
 
 vi.mock('node:fs/promises', async original => {
   const real = await original<typeof import('node:fs/promises')>()
   return { ...real, open: vi.fn(real.open) }
+})
+// Counts the reader's own look at each node.
+vi.mock('yaml', async original => {
+  const real = await original<typeof import('yaml')>()
+  return { ...real, isMap: vi.fn(real.isMap) }
 })
 
 let dir: string, file: string
@@ -61,6 +66,19 @@ it('reads it through a billion laughs of merges without following an alias as ya
     expect(await read(`${levels.join('\n').replace('interface: tui', 'skin: dark')}\ndisplay: {<<: [*m29, *m29]}\n`)).toBeNull()
     expect(resolve).not.toHaveBeenCalled()
   } finally { resolve.mockRestore() }
+})
+
+// A list of merge sources was read again for each mapping that merged it, in the check of every merge and along the
+// setting's path: a config of 280 KB, a list of 20,000 sources merged by 20,000 mappings, held the daemon's thread 20 s.
+it('reads a list of merge sources once, however many mappings merge it', async () => {
+  const many = 300
+  const text = `z: &z {skin: dark}\nall: &all [${Array(many).fill('*z').join(', ')}]\n`
+    + Array.from({ length: many }, (_, at) => `m${at}: &m${at} {<<: *all}\n`).join('')
+    + `last: &last {interface: tui}\neach: &each [${Array.from({ length: many }, (_, at) => `*m${at}`).join(', ')}, *last]\n`
+    + 'display: {<<: *each}\n'
+  vi.mocked(isMap).mockClear()
+  expect(await read(text)).toBe('tui')
+  expect(vi.mocked(isMap).mock.calls.length).toBeLessThan(text.length)
 })
 
 it.each(['', 'model: x\n', 'display: tui\n', 'display:\n  interface: [tui]\n', 'display:\n  interface: 1\n', 'display:\n  interface: tui\n  bad: [\n', '- display\n'])(
