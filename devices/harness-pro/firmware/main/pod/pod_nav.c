@@ -59,7 +59,7 @@ static void home_on_tab(pod_nav_t *n, int tab)
     n->home_app[0] = 0;
 }
 
-// Home pages: the TABS frame's scroll is a page of pod_home_pages: the tab index (or POD_HOME_HARNESS, POD_HOME_APP0 + k for an app card), or POD_HOME_NOTICES / POD_HOME_WORKING, which exist only while there
+// Home pages: the TABS frame's scroll is a page of pod_home_pages: the tab index (on the app list, POD_HOME_HARNESS for the Harness card and POD_HOME_APP0 + k for an app card), or POD_HOME_NOTICES / POD_HOME_WORKING, which exist only while there
 // are notices / working agents, so they are positions that do not move when they come or go: the tab under the person stays the tab under the person.
 // Leaving a room for Home lands on that room's tab card (an app's ring: its app card), never on the Notices or Working card.
 static void land_on_tab(pod_nav_t *n, const pod_model_t *m, const pod_frame_t *from)

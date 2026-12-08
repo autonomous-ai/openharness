@@ -46,7 +46,8 @@ typedef struct {
     char seen_agent[ID_MAX];   // the open agent as pod_nav_flip_recaps last saw it (empty: none), and whether it was
     bool seen_active;          // WORKING or ASKING then: the Recap -> Agent flip fires on that edge, not on the level
     bool home_tabs;            // Home's level 2, Harness's tabs (false, the zeroed nav, is level 1: pod_home_apps). Set by the Harness
-                               // card, the pill's cells, a swipe across the tabs and Home from a tab's room; kept when the pill goes
+                               // card, a swipe across the tabs, Home from a tab's room and a pick of Harness's row; cleared by the
+                               // pill's Apps cell and Home on an app's card; kept when the pill goes
     char home_app[CABLE_APP_ID_MAX];   // the app card Home is on, by id ("" none): an apps frame that reorders the list never moves the person
     pod_card_t card;
 } pod_nav_t;

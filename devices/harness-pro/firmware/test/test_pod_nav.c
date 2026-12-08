@@ -1056,7 +1056,7 @@ static void nav_test_working_card_room(void) {
     CHECK(pod_nav_follow_tab(&N, &M) && N.depth == 3 && !strcmp(top()->agent, "a4") && N.stack[0].scroll == 1);
 }
 
-// ---- Home's list knows the apps: with a window and another app the Tabs | Apps pill picks the list, with no window it is the app cards ----
+// ---- Home's list knows the apps: with a window and another app Home's level picks the list, with no window it is the app cards ----
 static const pod_app_t k_apps[3] = {{"harness", "Harness", 4, 1, 1}, {"codex", "ChatGPT", 2, 0, 1}, {"vscode", "VS Code", 3, 1, 0}};
 // fresh() with the daemon's app list (count / waiting / working), Harness's ring shown, synced as the glue syncs after
 // every feed.
@@ -1120,7 +1120,7 @@ static void nav_test_home_switch(void) {
 }
 static void nav_test_home_app_cards(void) {
     fresh_apps();
-    CHECK(!strcmp(cards(), "{1,2}") && pod_home_app_cards(&M, NULL, 0) == 2);   // the pill shows: Harness is the Tabs list
+    CHECK(!strcmp(cards(), "{1,2}") && pod_home_app_cards(&M, NULL, 0) == 2);   // the pill condition holds: the Harness card stands for Harness
     no_window();
     CHECK(!strcmp(cards(), "{0,1,2}"));
     pod_app_t r[3];

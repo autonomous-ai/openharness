@@ -1691,10 +1691,10 @@ static void working_card_tap_and_back(void) {
     CHECK(o.fx == POD_FX_NONE && changed && U.nav.depth == 1);
 }
 
-// ---- Apps: the pill, a pick, and the room that opens when the app's ring lands ----
+// ---- Apps: Home's two levels, a pick, and the room that opens when the app's ring lands ----
 // The daemon's app list (count / waiting / working), Task 2's rows.
 static const pod_app_t APPS3[3] = {{"harness", "Harness", 4, 1, 1}, {"codex", "ChatGPT", 2, 0, 1}, {"vscode", "VS Code", 3, 1, 0}};
-// fresh() with apps.switch and the app list, Harness's ring shown: the pill shows.
+// fresh() with apps.switch and the app list, Harness's ring shown: level 1, on the Harness card.
 static void fresh_apps(void) {
     fresh();
     pod_ui_apps_switch(&U, true);

@@ -83,12 +83,12 @@ static bool pill_hit(pod_action_t a, int x)
     const pod_hit_t *h = nth_hit(a, 0);
     return hits_of(a) == 1 && h->x == x && h->y == 624 && h->w == 180 && h->h == 96 && h->arg == 0 && !h->id[0];
 }
-// The pill's five runs and two hits, the filled cell on Apps when `apps`, else on Tabs.
-static void check_pill(bool apps)
+// The pill's five runs and two hits, the filled cell on Tabs (it shows on level 2 only).
+static void check_pill(void)
 {
     CHECK(aa_at(234, 640, 252, 46, 23, PH_BORDER) == 1 && aa_at(236, 642, 248, 42, 21, PH_GROUND) == 1);
-    CHECK(aa_at(apps ? 360 : 238, 644, 122, 38, 19, PH_TRACK) == 1 && aa_at(apps ? 238 : 360, 644, 122, 38, 19, PH_TRACK) == 0);
-    CHECK(pill_label("Tabs", 299, apps ? PH_MUTED : PH_INK) && pill_label("Apps", 421, apps ? PH_INK : PH_MUTED));
+    CHECK(aa_at(238, 644, 122, 38, 19, PH_TRACK) == 1 && aa_at(360, 644, 122, 38, 19, PH_TRACK) == 0);
+    CHECK(pill_label("Tabs", 299, PH_INK) && pill_label("Apps", 421, PH_MUTED));
     CHECK(pill_hit(POD_A_HOME_TABS, 180) && pill_hit(POD_A_HOME_APPS, 360));
     CHECK(ph_runs(&F) <= HT_RUNS);
 }
@@ -1486,7 +1486,7 @@ int main(void) {
         BASE();
         fresh(); ph_view_home(&F, &N, &M, now);
         CHECK(S.count == base + 5 && F.hit_count == base_hits + 2 && text_run("Tab0"));
-        check_pill(false);
+        check_pill();
 
         // the Notices card (p3 asks) and the Working card (p1 works) carry it too
         const int pages[2] = {POD_HOME_NOTICES, POD_HOME_WORKING};
@@ -1496,7 +1496,7 @@ int main(void) {
             fresh(); ph_view_home(&F, &N, &M, now);
             CHECK(S.count == base + 5 && F.hit_count == base_hits + 2);
             CHECK(text_run(k ? "Working" : "Notices"));
-            check_pill(false);
+            check_pill();
         }
         pod_model_question_close(&M, "p3");
         pod_model_turn(&M, "p3", "done", NULL, 0, now);
@@ -1514,7 +1514,7 @@ int main(void) {
         BASE();
         fresh(); ph_view_home(&F, &N, &M, now);
         CHECK(S.background == ht_rgb(0x0E1B2C) && S.count == base + 5 && F.hit_count == base_hits + 2);
-        check_pill(false);
+        check_pill();
 
         // Apps: back to level 1, on the Harness card, which shows also with 0 agents
         pod_nav_act(&N, &M, POD_A_HOME_APPS, 0, now);

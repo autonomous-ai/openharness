@@ -66,7 +66,7 @@ void ph_card_art(ht_scene_t *s, int cx, int cy, int side, const pod_model_t *m, 
 
 
 // What Home shows: the top frame's scroll (a TAB frame, which Pets never reaches, shows its own tab; one that is not a tab, such as an app's ring,
-// Home's page), clamped to the page list (pod_home_pages): the tab index or app page, POD_HOME_NOTICES / POD_HOME_WORKING for those cards,
+// Home's page), clamped to the page list (pod_home_pages): the tab index, the Harness card or an app page, POD_HOME_NOTICES / POD_HOME_WORKING for those cards,
 // HOME_NONE with no page at all.
 enum { HOME_NONE = -3 };
 static int home_at(const pod_nav_t *nav, const pod_model_t *m)
@@ -256,7 +256,7 @@ static void on_baseline(ht_scene_t *s, int x, int base, const ht_pro_font_t *f, 
 // The first screen (mockup harness-pro-boot.html, option 5 "Shimmer"): the round dial's wordmark, larger, on its own navy ground, with a
 // light sweeping across the letters and a sliding pill in a short track. Shown for Home with no page (pod_home_pages): unlinked, as the round
 // dial's Home while not connected (the tabs stay for the link back), before the first swarms of a link, or a machine with none. No hits but
-// the pill's two while it shows (pod_home_switch).
+// the pill's two while it shows (level 2: pod_home_switch and Home listing the tabs).
 // The light and the bar show only while unlinked: they read as "waiting for the computer", so a Pro linked with nothing to show draws the
 // letters still in the plain ink and no track (owner, 2026-12-07). Unlinked it moves, so Home wakes on the 66 ms beat (ph_home_moves).
 // Unlinked, the animation alone never says why nothing comes: pro_cable's hint (the round dial's wordmark line) is one muted line centred under
@@ -405,7 +405,7 @@ static void notices_card(pod_out_frame_t *f, const pod_model_t *m, int x, int y,
     ph_text(s, x + NAME_X, y + LT_FOOT_CY, w - 2 * NAME_X, &ph_sb_22, PH_LETTER_MORE, foot);
 }
 
-// What a Home card shows, a tab's or an app's: card() draws only from this, so both are one body.
+// What a Home card shows, a tab's, the Harness card's or an app's: card() draws only from this, so all are one body.
 typedef struct {
     const char *name;
     unsigned c1, c2;                          // the gradient's top and bottom, 0xRRGGBB
