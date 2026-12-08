@@ -261,7 +261,7 @@ describe('summarize.ts read', () => {
     writeFileSync(join(hooks, 'harness-answers.json'), answers)
     const { climb, test } = flows('v2', hooks)
     const stopText = 'Harness: ring the dial if the person must answer.'
-    const base: string = JSON.parse(JSON.parse(answers).find((a: { stop?: true }) => a.stop).stdout).hookSpecificOutput.additionalContext
+    const base: string = JSON.parse(answers).find((a: { stop?: true }) => a.stop).reason
 
     mkdirSync(join(climb, 'v2'))
     writeFileSync(join(climb, 'v2', 'harness-answers.json'), answers)

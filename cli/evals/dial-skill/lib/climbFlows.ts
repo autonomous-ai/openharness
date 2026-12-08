@@ -77,30 +77,29 @@ function trackedIn(evalDir: string): (dir: string) => string[] {
 
 export const HOOK_FILES = ['hooks.json', 'harness-answers.json']
 
-interface Answer { stdout?: string; stop?: true }
+interface Answer { stop?: true; remind?: true; reason?: string }
 
-function stopAnswerOf(file: string): { answers: Answer[]; stop: Answer } {
+/** The stop answer in the form CLI ships (flow/v14's): `reason`, the line that sends the agent back on an ask, which the
+ *  fake prints beside the reminder of the agent's open cards (`remind`). */
+function stopAnswerOf(file: string): { answers: Answer[]; stop: Answer & { reason: string } } {
   const answers = JSON.parse(readFileSync(file, 'utf8')) as Answer[]
   const stop = answers.find((answer) => answer.stop === true)
-  if (stop?.stdout === undefined) throw new Error(`${file} has no stop answer`)
-  return { answers, stop }
+  if (typeof stop?.reason !== 'string') throw new Error(`${file} has no stop answer with a reason`)
+  return { answers, stop: stop as Answer & { reason: string } }
 }
 
-/** The Stop text a Claude variant's runs get, its stop answer's additionalContext: its own harness-answers.json's, or the
- *  climb's hooks'. */
+/** The Stop text a Claude variant's runs get, its stop answer's reason: its own harness-answers.json's, or the climb's
+ *  hooks'. */
 export function stopTextOf(variantDir: string, hooksDir: string): string {
   const own = join(variantDir, 'harness-answers.json')
-  const { stop } = stopAnswerOf(existsSync(own) ? own : join(hooksDir, 'harness-answers.json'))
-  return JSON.parse(stop.stdout!).hookSpecificOutput.additionalContext
+  return stopAnswerOf(existsSync(own) ? own : join(hooksDir, 'harness-answers.json')).stop.reason
 }
 
-/** The climb's harness-answers.json with `text` as its stop answer's additionalContext. Written as the climb's is, so the
- *  rest stays byte for byte. */
+/** The climb's harness-answers.json with `text` as its stop answer's reason, the reminder kept. Written as the climb's
+ *  is, so the rest stays byte for byte. */
 export function stopAnswers(hooksDir: string, text: string): string {
   const { answers, stop } = stopAnswerOf(join(hooksDir, 'harness-answers.json'))
-  const out = JSON.parse(stop.stdout!)
-  const stdout = `${JSON.stringify({ ...out, hookSpecificOutput: { ...out.hookSpecificOutput, additionalContext: text } })}\n`
-  return `${JSON.stringify(answers.map((answer) => (answer === stop ? { ...answer, stdout } : answer)), null, 2)}\n`
+  return `${JSON.stringify(answers.map((answer) => (answer === stop ? { ...answer, reason: text } : answer)), null, 2)}\n`
 }
 
 /** The hook files of `copy` that are there and differ from those in `hooks`: val's copy must run the climb's hooks. */

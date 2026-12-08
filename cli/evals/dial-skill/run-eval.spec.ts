@@ -2040,7 +2040,8 @@ describe('run-eval.mjs in a climb flow', () => {
   /** A candidate the climb proposed, its description other than dialSkill.ts's. */
   const DESCRIPTION = 'Use when: the person must answer, decide or act before you can go on.'
   const CANDIDATE = `---\nname: dial\ndescription: ${JSON.stringify(DESCRIPTION)}\n---\n\nRing the dial.\n`
-  /** The climb's own hooks (the 0.7.21 Stop hook), named from cli/ as its committed state names them. */
+  /** The climb's own hooks (the Stop hook CLI ships, with the reminder of the open cards), named from cli/ as its
+   *  committed state names them. */
   const HOOKS = join('evals', 'dial-skill', 'flow-climb', 'hooks')
   const ONE = ['--variant', 'v1', '--agents', 'claude', '--cases', 'add-version-flag', '--approve-harness']
 
@@ -2182,7 +2183,7 @@ fs.appendFileSync(path.join(folder, id + '.jsonl'), JSON.stringify({ type: 'atta
     for (const file of files) copyFileSync(join(CLI, HOOKS, basename(file)), file)
     writeState({ climb: { hooks }, harness_paths: files })
     const answers = readFileSync(files[1]!, 'utf8')
-    const stop: string = JSON.parse(JSON.parse(answers).find((a: { stop?: true }) => a.stop).stdout).hookSpecificOutput.additionalContext
+    const stop: string = JSON.parse(answers).find((a: { stop?: true }) => a.stop).reason
     candidate()
     copyFileSync(files[0]!, join(flow, 'v1', 'hooks.json'))
     writeFileSync(join(flow, 'v1', 'harness-answers.json'), answers.replace(stop, STOP))

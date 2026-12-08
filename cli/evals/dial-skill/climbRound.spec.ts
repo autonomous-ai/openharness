@@ -797,9 +797,8 @@ describe('the round driver', () => {
 
   describe('the Stop text', () => {
     const hooksFile = (name: string) => readFileSync(join(HERE, 'flow-climb', 'hooks', name), 'utf8')
-    // The one line the climb's stop answer adds: CLI 0.7.21's.
-    const BASE_STOP: string = JSON.parse(JSON.parse(hooksFile('harness-answers.json')).find((a: { stop?: true }) => a.stop).stdout)
-      .hookSpecificOutput.additionalContext
+    // The one line the climb's stop answer sends the agent back with: its reason, the one CLI ships.
+    const BASE_STOP: string = JSON.parse(hooksFile('harness-answers.json')).find((a: { stop?: true }) => a.stop).reason
     const NEW_STOP = 'Harness: if the person must answer, ring their dial with harness device notify first.'
     const read = (...parts: string[]) => readFileSync(join(...parts), 'utf8')
 
