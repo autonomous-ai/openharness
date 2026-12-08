@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Lexer, parseDocument } from 'yaml'
+import { Alias, Lexer, parseDocument } from 'yaml'
 import { HERMES_HOOK_SETTINGS } from '../hermes/contract.js'
 import { hashOf } from '../../lib/log.js'
 import { editPassthrough, hooksKeyLines, installNativeYamlHooks, removeNativeYamlHooks } from './nativeHookYaml.js'
@@ -143,6 +143,44 @@ describe('a large settings file', () => {
     } finally { indexOf.mockRestore() }
     expect([...found]).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
     expect(read).toBeLessThanOrEqual(text.length)
+  })
+})
+
+// yaml refuses to expand a document that uses one anchor 100 times, and the edit of the pane names expanded the whole
+// file to prove it changed nothing else: a config sharing its provider settings among 120 models got no hooks, and
+// kept them on uninstall (#4896).
+describe('one anchor used many times', () => {
+  const rule = () => ({ ...HERMES_HOOK_SETTINGS, home })
+  const command = (at: string) => `node /fixture/notify.mjs --port 4242 --data-dir /fixture/data --hermes-home ${at} --engine hermes`
+  const shared = 'x-defaults: &defaults\n  timeout: 30\n  retries: 2\nmodels:\n'
+    + Array.from({ length: 120 }, (_, at) => `  m${at}:\n    <<: *defaults\n    name: m${at}\n`).join('')
+    + 'terminal:\n  backend: local\n  client_env_passthrough: []\n'
+  beforeEach(() => { vi.spyOn(console, 'log').mockImplementation(() => {}); vi.spyOn(console, 'error').mockImplementation(() => {}) })
+
+  it('takes the hooks and the pane names, and uninstall gives the file back as it was', async () => {
+    writeFileSync(join(home, 'config.yaml'), shared)
+    expect(await installNativeYamlHooks(rule(), command, home)).toBe(true)
+    const installed = readFileSync(join(home, 'config.yaml'), 'utf8')
+    expect(installed).toContain(`--hermes-home ${home}`)
+    expect(installed).toContain('client_env_passthrough: ["HARNESS_PANE", "TMUX_PANE"]')
+    expect((await removeNativeYamlHooks(rule(), [home])).filter((outcome) => outcome.failed)).toEqual([])
+    expect(readFileSync(join(home, 'config.yaml'), 'utf8')).toBe(shared)
+  })
+
+  // 10^depth leaves, expanded. Read without following an alias, the edit is linear in the file.
+  it.each([9, 30])('edits a billion-laughs config of depth %i without following one alias', (depth) => {
+    const levels = ['a0: &a0 [lol, lol, lol, lol, lol, lol, lol, lol, lol, lol]']
+    for (let level = 1; level < depth; level++) levels.push(`a${level}: &a${level} [${Array(10).fill(`*a${level - 1}`).join(', ')}]`)
+    const resolve = vi.spyOn(Alias.prototype, 'resolve')
+    expect(editPassthrough(`${levels.join('\n')}\nterminal:\n  client_env_passthrough: []\n`, HERMES_HOOK_SETTINGS.passthrough))
+      .toContain('client_env_passthrough: ["HARNESS_PANE", "TMUX_PANE"]')
+    expect(resolve).not.toHaveBeenCalled()
+  })
+
+  // An edit there would change the key that refers to it too.
+  it('leaves a list, or a section, that another key refers to unedited', () => {
+    expect(editPassthrough('terminal:\n  client_env_passthrough: &names []\nother: *names\n', HERMES_HOOK_SETTINGS.passthrough)).toBeNull()
+    expect(editPassthrough('terminal: &terminal\n  client_env_passthrough: []\nother:\n  <<: *terminal\n', HERMES_HOOK_SETTINGS.passthrough)).toBeNull()
   })
 })
 
