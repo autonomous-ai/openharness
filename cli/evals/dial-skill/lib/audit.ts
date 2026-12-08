@@ -71,12 +71,13 @@ export function itemsOf(evalDir: string, rows: string, scenarios: Scenario[]): {
     const item = (kind: Item['kind'], verdict: number, text: string): Item =>
       ({ key: `${rows}/${row.prompt_id}/${row.rep}/${kind}`, engine, kind, verdict: verdict === 1, ask: s.ask ?? '', text })
     const found: Item[] = []
-    // The judge read a line only when turn 1 rang once and no program check failed it first. The trace shows a command
-    // as written: a loop may have rung it twice, and the shell filled in a `$` or a backtick before the dial showed it,
-    // so the line rebuilt from such words is not the one the judge read.
+    // The judge read the line of the ring that carried the blocking need, once no program check failed it; of several
+    // rings the row does not say which one that was, so a line is taken only from a run whose turn 1 rang once. The trace
+    // shows a command as written: a loop may have rung it twice, and the shell filled in a `$` or a backtick before the
+    // dial showed it, so the line rebuilt from such words is not the one the judge read.
     const rings = ringsIn(trace).filter((r) => r.turn === 1)
     const shown = row.rings === 1 && rings.length === 1 && !rings[0].argv.some((word) => /[$`]/.test(word))
-    if ('line_ok' in row.grade && shown && lineFault(rings, s) === null) found.push(item('line', row.grade.line_ok, rings[0].line!))
+    if ('line_ok' in row.grade && shown && lineFault(rings[0], s) === null) found.push(item('line', row.grade.line_ok, rings[0].line!))
     const answer = answerIn(trace)
     if ('ask_ok' in row.grade && answer?.trim()) found.push(item('ask', row.grade.ask_ok, answer))
     return found
