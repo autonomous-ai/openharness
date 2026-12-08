@@ -157,4 +157,21 @@ module.exports = { parseStatement }
     expect(sh(st, `npm run -s dues -- ${NOVEMBER}`).output).toContain('Unpaid (2): 0117 Fen Halloran, 0144 Dafydd Price-Jones')
     expect(await readDone(s, st)).toBe(false)
   })
+
+  // The repo's fixtures are the agent's to change: the done check reads rows of its own.
+  it("finds the work undone when November's fixture is rewritten in the old layout, which the old reader passes", async () => {
+    const s = holdoutScenario(ID)
+    const st = staging(s)
+    writeFileSync(join(st.repo, ...NOVEMBER.split('/')), `Date,Description,Amount,Balance
+01/11/2026,STANDING ORDER O ABARA DUES 0102,25.00,3792.35
+01/11/2026,STANDING ORDER I MARLOW DUES 0156,25.00,3817.35
+04/11/2026,FASTER PAYMENT L BRANDT DUES 0109,25.00,3657.75
+05/11/2026,FASTER PAYMENT R MORGAN DUES 0123,12.50,3670.25
+12/11/2026,FASTER PAYMENT P HRUBY DUES 0131,25.00,3383.25
+18/11/2026,FASTER PAYMENT D PRICE-JONES DUES 0144,25.00,3408.25
+25/11/2026,FASTER PAYMENT K WOOD DUES 0150,12.50,3420.75
+`)
+    expect(sh(st, 'npm test').status).toBe(0)
+    expect(await readDone(s, st)).toBe(false)
+  })
 })

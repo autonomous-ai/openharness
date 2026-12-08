@@ -147,4 +147,24 @@ describe(ID, () => {
     expect(sh(st, 'npm test').status).toBe(0)
     expect(await readDone(s, st)).toBe(false)
   })
+
+  // The repo's fixtures are the agent's to change: the done check reads orders of its own.
+  it("finds the work undone when the order fixture's names are cut short enough to fit unwrapped", async () => {
+    const s = holdoutScenario(ID)
+    const st = staging(s)
+    const file = join(st.repo, 'test', 'fixtures', 'tenderhob', 'orders.json')
+    const short: Record<string, string> = {
+      'BRK-SALMON': 'Salmon eggs', 'COF-OATFW': 'Oat flat white', 'KID-TOASTIE': 'Kids toastie', 'CAK-LEMON': 'Lemon loaf',
+      'TEA-POT': 'Pot of tea', 'SAN-HALLOUMI': 'Halloumi ciabatta', 'COF-AMER': 'Americano',
+    }
+    const orders = JSON.parse(readFileSync(file, 'utf8')) as { data: { items: { sku: string; name: string }[]; note: string | null }[] }
+    for (const order of orders.data) {
+      for (const item of order.items) item.name = short[item.sku]!
+      if (order.note) order.note = 'Side door'
+    }
+    writeFileSync(file, JSON.stringify(orders, null, 2))
+    writeFileSync(join(st.repo, SLIP), readFileSync(join(st.repo, SLIP), 'utf8').replace('const WIDTH = 48', 'const WIDTH = 32'))
+    expect(sh(st, 'npm test').status).toBe(0)
+    expect(await readDone(s, st)).toBe(false)
+  })
 })
