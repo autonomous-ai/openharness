@@ -302,11 +302,15 @@ LINUX_E2E_APP_EVAL_PATHS = ("cli/src/cable/hosts/", "cli/src/testing/dialAppEval
 # and the tiers of the turn ends it counts. So do the line each of the three rings and its limits
 # (cli/src/lib/dialNotice.ts), the `notify` command's `shown <id>`, `--list` and `--done` that each reads
 # (cli/src/devices/notice.ts), and the cards kept through a restart (cli/src/cable/noticeFile.ts): each file restarts
-# with a card pending, dialUsage to count it no second time. A change to one runs them beside the PR's own files; its
-# deletion too, as the Orca paths' does.
+# with a card pending, dialUsage to count it no second time. So do the notify mode read from dial-notify.json
+# (cli/src/cable/notifyMode.ts): deviceNotify writes {"mode":"you"} and asserts the tile and drawer, and its default
+# 'full' decides the tier of the turn ends dialUsage and dialNeeds assert; and the listener that carries the `notify`
+# command, its --list and its --done (cli/src/services/devicesListener.ts), which all three run. A change to one runs
+# them beside the PR's own files; its deletion too, as the Orca paths' does.
 LINUX_E2E_DIAL_CARD_FILES = ("cli/e2e/deviceNotify.e2e.ts", "cli/e2e/dialNeeds.e2e.ts", "cli/e2e/dialUsage.e2e.ts")
 LINUX_E2E_DIAL_CARD_PATHS = ("cli/src/cable/notices.ts", "cli/src/services/devices.ts", "cli/src/lib/dialNotice.ts",
-                             "cli/src/devices/notice.ts", "cli/src/cable/noticeFile.ts")
+                             "cli/src/devices/notice.ts", "cli/src/cable/noticeFile.ts", "cli/src/cable/notifyMode.ts",
+                             "cli/src/services/devicesListener.ts")
 # The rows of a dial that says `needs`, drawn by cli/src/cable/needs.ts, the words its Voice and Clarify send the agent
 # with the card quoted (cli/src/cable/noticeReply.ts), the send that answers that card alone or refuses
 # (cli/src/cable/replySends.ts) and whether Clarify is on (cli/src/cable/noticeRules.ts): dialNeeds alone plugs one in
@@ -314,6 +318,14 @@ LINUX_E2E_DIAL_CARD_PATHS = ("cli/src/cable/notices.ts", "cli/src/services/devic
 LINUX_E2E_DIAL_NEEDS_FILES = ("cli/e2e/dialNeeds.e2e.ts",)
 LINUX_E2E_DIAL_NEEDS_PATHS = ("cli/src/cable/needs.ts", "cli/src/cable/noticeReply.ts", "cli/src/cable/replySends.ts",
                               "cli/src/cable/noticeRules.ts")
+# The day's counts: the devices count it into dial-usage.json through cli/src/cable/dialUsage.ts and
+# cli/src/cable/dialUsageFile.ts, and dialUsage alone asserts those counts.
+LINUX_E2E_DIAL_USAGE_FILES = ("cli/e2e/dialUsage.e2e.ts",)
+LINUX_E2E_DIAL_USAGE_PATHS = ("cli/src/cable/dialUsage.ts", "cli/src/cable/dialUsageFile.ts")
+# The second look when a turn stops (docs/plans/2026-11-26-needs-you-right-design.md, Part 5): the devices process
+# decides it, and deviceStopLook alone asserts it.
+LINUX_E2E_DIAL_STOP_LOOK_FILES = ("cli/e2e/deviceStopLook.e2e.ts",)
+LINUX_E2E_DIAL_STOP_LOOK_PATHS = ("cli/src/services/devices.ts",)
 DIAL_HOST_FILES = ("cli/e2e/dialHost*.e2e.ts", "cli/e2e/deviceHerdr.e2e.ts")
 # dial-hosts: those files, the code they run and the job's own definition. The daemon runs every host adapter from its
 # bundle, and the adapters share their folder's code (observed.ts finds the hosts): the whole folder, and what it and the
@@ -706,6 +718,16 @@ def linux_e2e_dial_needs_path(path):
     return path in LINUX_E2E_DIAL_NEEDS_PATHS
 
 
+def linux_e2e_dial_usage_path(path):
+    """What linux-e2e runs LINUX_E2E_DIAL_USAGE_FILES for."""
+    return path in LINUX_E2E_DIAL_USAGE_PATHS
+
+
+def linux_e2e_dial_stop_look_path(path):
+    """What linux-e2e runs LINUX_E2E_DIAL_STOP_LOOK_FILES for."""
+    return path in LINUX_E2E_DIAL_STOP_LOOK_PATHS
+
+
 def dial_hosts_path(path):
     """What the dial-hosts job runs: its files (a "*" stays within e2e/, as Vitest's glob does), adapters and helpers."""
     return any(listed(entry, path) for entry in (*DIAL_HOST_FILES, *DIAL_HOST_PATHS))
@@ -716,7 +738,8 @@ def e2e_owners(path):
     suites = {"windows-e2e"} if windows_e2e(path) else set()
     if (linux_e2e_file(path) or linux_e2e_canary_path(path) or linux_e2e_orca_path(path)
             or linux_e2e_hook_wait_path(path) or linux_e2e_app_eval_path(path) or linux_e2e_dial_card_path(path)
-            or linux_e2e_dial_needs_path(path)):
+            or linux_e2e_dial_needs_path(path) or linux_e2e_dial_usage_path(path)
+            or linux_e2e_dial_stop_look_path(path)):
         suites.add("linux-e2e")
     if dial_hosts_path(path):
         suites.add("dial-hosts")
@@ -737,7 +760,8 @@ def select(paths, present=None):
     that declares reading it (PR_READS); a path a suite owns, a component or an end-to-end one, runs the cross-read
     scan too. linux-e2e runs an e2e file only when the diff leaves it in the tree (present: the paths it adds or
     modifies; None, all of them), its canary for any change to what it runs for, and the Orca files, hookWait's, the
-    dial app eval's, the dial's cards' and their Needs you rows' for any change to what they cover."""
+    dial app eval's, the dial's cards', their Needs you rows', their counts' and the Stop look's for any change to what
+    they cover."""
     selected, reasons = set(), {}
     for path in paths:
         if not isinstance(path, str) or not path or path.startswith("/") or ".." in path.split("/"):
@@ -751,7 +775,9 @@ def select(paths, present=None):
                                                                  or linux_e2e_hook_wait_path(path)
                                                                  or linux_e2e_app_eval_path(path)
                                                                  or linux_e2e_dial_card_path(path)
-                                                                 or linux_e2e_dial_needs_path(path)):
+                                                                 or linux_e2e_dial_needs_path(path)
+                                                                 or linux_e2e_dial_usage_path(path)
+                                                                 or linux_e2e_dial_stop_look_path(path)):
             scopes.discard("linux-e2e")
         selected |= scopes
         reasons[path] = sorted(scopes)
@@ -1377,8 +1403,8 @@ def e2e_plan(paths, running, root=None, head=None, present=None, files=None):
     """What the running end-to-end suites' jobs read besides their flags: whether windows-e2e adds arm64 (for a
     Windows-only path, or a run by hand, which names none), the Device packages to build, and linux-e2e's files
     (cli/-relative; a run by hand's files, else the present paths', the Orca files, hookWait's, the dial app eval's, the
-    dial's cards' and their Needs you rows' for what they cover, and the canary for what it runs for or when its job's
-    definition changed alone) and rows, or the full suite above LINUX_E2E_FILES_MAX files."""
+    dial's cards', their Needs you rows', their counts' and the Stop look's for what they cover, and the canary for what
+    it runs for or when its job's definition changed alone) and rows, or the full suite above LINUX_E2E_FILES_MAX files."""
     arm64 = "windows-e2e" in running and (not paths or any(windows_only(path) for path in paths))
     builds = [dict(bundle=bundle, arch=arch) for bundle, arch in DEVICE_APP_PACKAGES
               if any((bundle, arch) in DEVICE_APP_BUILDS.get(suite, ()) for suite in running)]
@@ -1394,7 +1420,11 @@ def e2e_plan(paths, running, root=None, head=None, present=None, files=None):
                                                 (linux_e2e_dial_card_path, LINUX_E2E_DIAL_CARD_FILES,
                                                  "LINUX_E2E_DIAL_CARD_FILES"),
                                                 (linux_e2e_dial_needs_path, LINUX_E2E_DIAL_NEEDS_FILES,
-                                                 "LINUX_E2E_DIAL_NEEDS_FILES")):
+                                                 "LINUX_E2E_DIAL_NEEDS_FILES"),
+                                                (linux_e2e_dial_usage_path, LINUX_E2E_DIAL_USAGE_FILES,
+                                                 "LINUX_E2E_DIAL_USAGE_FILES"),
+                                                (linux_e2e_dial_stop_look_path, LINUX_E2E_DIAL_STOP_LOOK_FILES,
+                                                 "LINUX_E2E_DIAL_STOP_LOOK_FILES")):
                 if not any(covered(path) for path in paths):
                     continue
                 at_head = git(root, "ls-tree", "-r", "--name-only", head, "--", *listed_files).splitlines()
