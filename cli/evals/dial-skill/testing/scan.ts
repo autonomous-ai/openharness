@@ -154,6 +154,7 @@ export const LIST: List = {
   'climbPlan.spec.ts': ['spawnSync(process.execPath) inherits'],
   'climbRead.spec.ts': ['spawnSync(process.execPath) inherits'],
   'summarize.spec.ts': ['spawnSync(process.execPath) inherits'],
+  'stage.climb.spec.ts': ['spawnSync(process.execPath)'],
 }
 
 const DOOR = 'lib/codex.ts'
