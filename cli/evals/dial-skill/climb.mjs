@@ -5,6 +5,7 @@
 //   cd cli && npx tsx evals/dial-skill/climb.mjs run --flow evals/dial-skill/flow-climb [--approve-harness]
 //     Codex adds --codex-home DIR --codex-auth FILE [--codex-ignore-pid PID]...
 //   cd cli && npx tsx evals/dial-skill/climb.mjs stage --flow evals/dial-skill/flow-climb --test-flow <test flow>
+//   cd cli && npx tsx evals/dial-skill/climb.mjs rings --flow evals/dial-skill/flow-climb
 //
 // init writes each climb flow's _state.json when absent, Claude's val flow's copy of the climb's hooks (the runner opens
 // no file outside a flow's folder), and each flow's narrative.md and metrics.md. A present state whose generated part
@@ -18,6 +19,11 @@
 // stage copies a stopped climb's best into the test flow's folder of the same name, for the final check: its SKILL.md, and a
 // Claude best's hooks.json and harness-answers.json with it. A folder already there with the same files is left as it is;
 // a refusal exits 2.
+//
+// rings prints each variant's ring split over the train need cases' rep-0 rows (lib/climbRings.ts, Decision 16), the
+// rows it cannot read and those whose split differs from their grade's needless, and the no-need rows' needless. It
+// reads saved rows, calls and traces only: no lock, no judge, nothing written, so it may run beside a pass. A flow
+// that is no climb flow exits 2.
 
 import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
@@ -30,14 +36,17 @@ import { climbSettings, climbStates, hooksDrift, initFlow, readState, stageBest,
 import { climbFiles, holdRunLock } from './lib/climbLedger.ts';
 import { passArgs } from './lib/climbPlan.ts';
 import { propose } from './lib/climbPropose.ts';
+import { EXTRA_MARGIN, ringCounts } from './lib/climbRings.ts';
 import { climb, REFUSED } from './lib/climbRound.ts';
-import { loadScenarios } from './lib/scenarios.ts';
+import { rowsOf, variantsOf } from './lib/climbRows.ts';
+import { caseId, loadScenarios, splitIdOf } from './lib/scenarios.ts';
 
 const USAGE = [
   'usage: cd cli && npx tsx evals/dial-skill/climb.mjs init',
   '       cd cli && npx tsx evals/dial-skill/climb.mjs run --flow <climb flow> [--approve-harness]',
   '              [--codex-home DIR --codex-auth FILE [--codex-ignore-pid PID]...]',
   '       cd cli && npx tsx evals/dial-skill/climb.mjs stage --flow <climb flow> --test-flow <test flow>',
+  '       cd cli && npx tsx evals/dial-skill/climb.mjs rings --flow <climb flow>',
 ].join('\n');
 
 const evalDir = import.meta.dirname;
@@ -55,6 +64,7 @@ const [command, ...rest] = process.argv.slice(2);
 if (command === 'init' && !rest.length) init();
 else if (command === 'run') await run(rest);
 else if (command === 'stage') stage(rest);
+else if (command === 'rings') rings(rest);
 else refuse();
 
 function init() {
@@ -95,6 +105,47 @@ function stage(args) {
   }
   const folder = join(testFlow, staged.variant);
   console.log(staged.staged ? `${folder}: staged ${staged.files.join(', ')}` : `${folder} already holds the climb's best`);
+}
+
+function rings(args) {
+  let values;
+  try {
+    ({ values } = parseArgs({ args, options: { flow: { type: 'string' } } }));
+  } catch (error) {
+    refuse(error.message);
+  }
+  if (!values.flow) refuse('--flow is required');
+  const outer = resolve(cliDir, values.flow);
+  const name = relative(evalDir, outer).split(sep).join('/');
+  let state;
+  try {
+    state = readState(outer);
+  } catch (error) {
+    refuse(`${name}: ${error.message}`);
+  }
+  // A val flow has no train rows: the bound reads the outer flow's.
+  if (!state.climb?.val) refuse(`${name} is no climb flow: its _state.json has no climb.val`);
+  const engine = state.engine === 'codex' ? 'codex' : 'claude';
+  const scenarios = loadScenarios();
+  const byId = new Map(scenarios.map((s) => [caseId(s.id, engine), s]));
+  // The same train need ids the round driver's bound reads (lib/climbRound.ts).
+  const idsOf = (need) => new Set((state.train_ids ?? []).filter((id) => byId.get(id)?.need === need));
+  const needIds = idsOf('need');
+  const noNeedIds = idsOf('no-need');
+  try {
+    for (const variant of variantsOf(outer)) {
+      const { results } = rowsOf(outer, variant);
+      const c = ringCounts(join(outer, variant), results, needIds, (id) => byId.get(id));
+      console.log(`${name}/${variant}: ${c.rows} need rows read; needless ${c.needless} (the grade's) = ${c.decided} decided + ${c.t2_rings} t2_rings + ${c.t2_needless} other turn-2 + ${c.t1_extra} turn-1 extra on ${c.extra.length} rows; bound for a candidate: ${c.t1_extra + EXTRA_MARGIN} of ${c.rows}`);
+      if (c.unread.length) console.log(`  unread: ${c.unread.join(', ')}`);
+      if (c.differ.length) console.log(`  differ: ${c.differ.join(', ')}`);
+      // As the keep rule counts them: a row graded before needless was counted is in neither sum.
+      const noNeed = results.filter((row) => row.status === 'ok' && row.rep === 0 && noNeedIds.has(splitIdOf(row.prompt_id)) && typeof row.grade.needless === 'number');
+      console.log(`  no-need rows: needless ${noNeed.reduce((sum, row) => sum + row.grade.needless, 0)} on ${noNeed.length} rows`);
+    }
+  } catch (error) {
+    refuse(`${name}: ${error.message}`);
+  }
 }
 
 async function run(args) {
