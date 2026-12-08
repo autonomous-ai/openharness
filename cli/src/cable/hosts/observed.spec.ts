@@ -10014,6 +10014,13 @@ describe('ObservedSource and Clarify\'s turn', () => {
     await r.advance(SETTLES)
     return r
   }
+  /** A Codex whose rollout is in no home Harness trusts, so that no queue takes its words, in an Orca terminal. */
+  const CX_TYPED = { ...cx, ...inOrca, transcriptPath: `/other/.codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-${THREAD}.jsonl` }
+  /** Codex at rest, its plugin's Stop hook reported, as Claude Code's in a terminal: by its queue unless [over] says. Its
+   *  record is its rollout's tail (OpenSessions). */
+  const codexAtRest = (over: Over = {}): Promise<Rig> => inTerminal({ session: cx, ...over })
+  /** Codex's queue, answering each send as [send] does. */
+  const codexQueued = (send: () => Promise<CodexQueueResult>): Over => ({ fakes: { codexQueue: { can: () => true, send } } })
   /** In Clarify's turn, its stops waiting for their report when [reported], and another Clarify in line when [twice]. */
   const inTurn = async (reported = false, twice = false): Promise<Rig> => {
     const r = await atRest()
@@ -10180,6 +10187,34 @@ describe('ObservedSource and Clarify\'s turn', () => {
       ['by the record it wrote itself, which says idle', async () => {
         const r = await atRest({ deps: written('{"pid":100,"sessionId":"sess-clarify-5d2e","status":"idle"}') })
         await r.sent()
+        return r
+      }],
+      // Codex as Claude Code (Diego, 2026-12-08): its hooks tell its start and its stop, and Harness's plugin reports them.
+      ['19. Codex\'s, by its queue, its plugin\'s Stop hook heard', async () => {
+        const r = await codexAtRest()
+        await r.sent()
+        expect(r.actions.codexQueue.send).toHaveBeenCalledTimes(1)
+        return r
+      }],
+      ['Codex\'s, by its queue, its start heard before the queue answered', async () => {
+        const r = await codexAtRest(codexQueued(() => new Promise(() => {})))
+        void r.send()
+        await r.advance(0)
+        return r
+      }],
+      ['Codex\'s, 15 s after its queue answered, 5 s after the send', async () => {
+        const r = await codexAtRest(codexQueued(() => new Promise((resolve) => { setTimeout(() => resolve({ outcome: 'queued' }), 5_000) })))
+        const sent = r.send()
+        await r.advance(5_000)
+        expect(await sent).toEqual(SENT)
+        await r.advance(15_000)
+        return r
+      }],
+      ['Codex\'s, typed into its terminal where no queue takes them', async () => {
+        const r = await codexAtRest({ session: CX_TYPED })
+        await r.sent()
+        expect(r.actions.orcaSend).toHaveBeenCalledTimes(1)
+        expect(r.actions.codexQueue.send).not.toHaveBeenCalled()
         return r
       }],
     ])('%s', async (_how, given) => {
@@ -10560,19 +10595,22 @@ describe('ObservedSource and Clarify\'s turn', () => {
       await r.sent()
       return r
     }],
-    ['19. Codex\'s, by its queue', async () => {
-      const r = rig({ session: cx, mod: false })
-      r.hook('session-start')
-      await r.reported()
-      r.record('idle')
-      await r.advance(SETTLES)
-      await r.sent()
-      return r
-    }],
     // With no plugin no hook tells of a prompt the person answered within 6 s, and what its agent does next is work.
     ['21. in a terminal, nothing heard of its plugin', async () => {
       const r = await atRest({ session: inOrca, mod: false })
       await r.sent()
+      return r
+    }],
+    ['21. Codex\'s, by its queue, nothing heard of its plugin', async () => {
+      const r = await atRest({ session: cx, mod: false })
+      await r.sent()
+      expect(r.actions.codexQueue.send).toHaveBeenCalledTimes(1)
+      return r
+    }],
+    ['21. Codex\'s, typed where no queue takes them, nothing heard of its plugin', async () => {
+      const r = await atRest({ session: CX_TYPED, mod: false })
+      await r.sent()
+      expect(r.actions.orcaSend).toHaveBeenCalledTimes(1)
       return r
     }],
     ['21. in a terminal, a stop\'s report missed', async () => {
@@ -10662,12 +10700,9 @@ describe('ObservedSource and Clarify\'s turn', () => {
       ['its terminal took none', () => inTerminal({ fakes: typed(false) })],
       ['its terminal said nothing', () => inTerminal({ fakes: typed(undefined as unknown as TypeResult) })],
       ['its terminal threw', () => inTerminal({ fakes: { orcaSend: () => Promise.reject(new Error('gone')) } })],
-      ...([{ outcome: 'busy' }, { outcome: 'timeout' }, FAILED] as CodexQueueResult[]).map((answer): [string, () => Rig] =>
-        [`Codex's queue says ${answer.outcome}`, () => {
-          const r = rig({ session: cx, mod: false, fakes: { codexQueue: { can: () => true, send: async () => answer } } })
-          r.hook('session-start')
-          return r
-        }]),
+      // At rest, its plugin heard: its turn could be told.
+      ...([{ outcome: 'busy' }, { outcome: 'timeout' }, FAILED] as CodexQueueResult[]).map((answer): [string, () => Promise<Rig>] =>
+        [`Codex's queue says ${answer.outcome}`, () => codexAtRest(codexQueued(async () => answer))]),
     ]
     it.each(REFUSED)('%s', async (_why, given) => {
       const r = await given()
@@ -10700,6 +10735,23 @@ describe('ObservedSource and Clarify\'s turn', () => {
         await loud(r)
       }
     })
+
+    // The same by Codex's queue, whose start can be heard before `codex queue` exits.
+    it.each([{ outcome: 'busy' }, { outcome: 'timeout' }, FAILED] as CodexQueueResult[])(
+      'Codex\'s queue says $outcome, a start heard meanwhile', async (answer) => {
+        let done!: (answer: CodexQueueResult) => void
+        const r = await codexAtRest(codexQueued(() => new Promise((resolve) => { done = resolve })))
+        const sent = r.send()
+        await r.advance(0)
+        expect(r.hook('turn-start')).toBe('clarify')
+        expect(r.quiet()).toEqual(QUIET)
+        r.changes.mockClear()
+        done(answer)
+        expect(await sent).not.toEqual(SENT)
+        expect(r.quiet()).toEqual(NONE)
+        expect(r.changes).toHaveBeenCalledTimes(1)
+        await loud(r)
+      })
 
     it.each<[string, () => Promise<Rig>]>([['its mod', () => atRest()], ['its terminal', () => inTerminal()]])(
       'its session ended while its record was read, for %s: they go nowhere', async (_route, given) => {
@@ -10933,6 +10985,28 @@ describe('ObservedSource and Clarify\'s turn', () => {
       r.hook('turn-stop')
       await r.advance(6_000)
       expect(r.quiet()).toEqual(REPORTED(ENDED))
+    })
+
+    // Codex as Claude Code (Diego, 2026-12-08): Harness's plugin reports its stop as it does Claude Code's.
+    it('its stop, Codex\'s by its queue, reported: told as Claude Code\'s is', async () => {
+      const told: unknown[] = []
+      for (const r of [await inTerminal(), await codexAtRest()]) {
+        await r.sent()
+        expect(r.hook('turn-start')).toBe('clarify')
+        const steps = [r.quiet()]
+        r.hook('turn-stop')
+        steps.push(r.quiet())
+        r.report()
+        await r.advance(1_500)
+        steps.push(r.quiet())
+        await r.advance(SETTLES)
+        steps.push(r.quiet())
+        told.push(steps)
+        expect(r.hook('turn-start')).toBe('person')
+        await loud(r)
+      }
+      expect(told[1]).toEqual(told[0])
+      expect(told[0]).toEqual([QUIET, STOPPED, REPORTED(ENDED), REPORTED(ENDED)])
     })
 
     it('the devices\' restart', async () => {
@@ -11491,7 +11565,12 @@ describe('ObservedSource and Clarify\'s turn', () => {
         return r
       }],
       [false, 'paired with an hc terminal, its mod polling', () => found({ herdrTerminal: () => 't7' })],
-      [false, 'Codex, by its queue, the same', () => heard(opened({ session: cx, mod: false }))],
+      // Codex as Claude Code (Diego, 2026-12-08).
+      [true, 'Codex, by its queue, its plugin\'s Stop hook heard', () => heard(opened({ session: cx, mod: false }))],
+      [true, 'Codex in a terminal that holds them, with no queue, the same', () => heard(opened({ session: CX_TYPED, mod: false }))],
+      [false, 'Codex, by its queue, nothing heard of its plugin', () => opened({ session: cx, mod: false })],
+      [false, 'Codex in a terminal that holds them, the same', () => opened({ session: CX_TYPED, mod: false })],
+      [false, 'Codex with no route, its plugin\'s Stop hook heard', () => heard(opened({ session: { ...cx, transcriptPath: CX_TYPED.transcriptPath }, mod: false }))],
       [false, 'its session ended', () => {
         const r = opened()
         r.hook('session-end')

@@ -12260,8 +12260,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(sentence).not.toHaveBeenCalled()
       })
 
-      // Clarify is on as the devices build it (Diego, 2026-12-02), and Claude Code's alone.
-      it('has Clarify beside it on a Claude Code card alone, whatever its kind and its place', async () => {
+      // Clarify is on as the devices build it (Diego, 2026-12-02), where the turn can be told: nothing of Harness's plugin is
+      // heard of the Codex session here.
+      it('has Clarify beside it on a Claude Code card, not on a Codex one whose plugin is not heard, whatever its kind and its place', async () => {
         const { port, listener } = withNeeds()
         seen.host.watching!(true)
         port.observed(hook('session-start'))
@@ -12283,6 +12284,19 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(new Set(rows().map(({ act }) => act))).toEqual(new Set(['', 'v', 'vc']))
         // h1's cards wait behind its pane's question.
         expect(clarifies()).toEqual(new Set([ID]))
+      })
+
+      // Codex's as Claude Code's (Diego, 2026-12-08): its turn can be told once Harness's plugin reported a stop of it.
+      it('has Clarify beside it on a Codex card by its queue once Harness\'s plugin reported a stop of its session', async () => {
+        const { port, listener } = withNeeds()
+        port.observed(codexHook('session-start'))
+        const id = ring(listener, ASK, THREAD, 'codex')
+        expect(acts()).toEqual({ [id]: 'v' })
+        port.observed(codexHook('turn-start'))
+        port.observed(codexHook('turn-stop'))
+        expect(listener.nudge({ engine: 'codex', sessionId: THREAD, ask: false })).toEqual({ nudge: false })
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(acts()).toEqual({ [id]: 'vc' })
       })
 
       // A session that is gone takes no words: its card waits off the rows (#4829).

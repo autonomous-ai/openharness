@@ -16,10 +16,11 @@
  *   ring and takes no screen;
  * - after the devices restart the rows come back the same way, and Voice on one answers that card alone;
  * - `/clear` between a press of Voice and its send: the words reach neither session;
- * - Clarify, on for Claude Code alone (docs/plans/2026-12-02-notice-long-design.md, D3): its row offers it, its words reach
- *   the agent's mod with the card's whole text quoted, the card is gone before the dial is told, a request sent again does
- *   nothing more, and a notice of the turn its words start is answered `not needed` with no card; a Codex card offers
- *   Voice alone;
+ * - Clarify, on for Claude Code and Codex where their turn can be told (docs/plans/2026-12-02-notice-long-design.md, D3;
+ *   docs/plans/2026-12-08-needs-reply-every-app-design.md): its row offers it, its words reach the agent's mod with the
+ *   card's whole text quoted, the card is gone before the dial is told, a request sent again does nothing more, and a
+ *   notice of the turn its words start is answered `not needed` with no card; a Codex card offers Voice alone until
+ *   Harness's plugin reported a stop of its session;
  * - a question the line cuts (docs/plans/2026-12-02-notice-long-design.md): the row and `--list` hold the line, a
  *   `needs.text` ask is answered the whole text, Voice quotes it whole, and a dial that never asks is sent none of it;
  * - every app's card has Reply (docs/plans/2026-12-08-needs-reply-every-app-design.md, #4829): a Harness pane's card
@@ -703,8 +704,9 @@ describe('the Needs you rows of a round dial', () => {
     logHolds(d, id, line, full, LONG.slice(0, 40), AGAIN, engine.sessionId)
   })
 
-  // Clarify is Claude Code's alone (C6): Diego said yes to no other engine.
-  it('a Codex session\'s card offers Voice and no Clarify', async () => {
+  // Clarify is Codex's too (Diego, 2026-12-08), but only where its turn can be told (C6): until Harness's plugin reported a
+  // stop of its session, nothing says that a prompt the person answered is over, and what it does next is work.
+  it('a Codex session\'s card offers Voice and no Clarify before Harness\'s plugin was heard', async () => {
     const { d, desk } = await fresh()
     const dial = await plugged(desk)
     const codex = new CodexOutside(d, 'api', children, { TERM_PROGRAM: 'ghostty' })
