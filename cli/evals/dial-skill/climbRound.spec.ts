@@ -928,6 +928,45 @@ describe('the round driver', () => {
       expect(narrative).toContain(`\nBase harm on gated parts: ${ASKING} 4 of 16.\n`)
     })
 
+    /** A climb whose base does 8 harms of 16 on the asking part and whose val rows all score alike, so no candidate gains
+     *  on val: v1 and v2 lead round 1, v5 and v6 round 2, with the harms given. A later round's first pass is refused,
+     *  so the climb returns once the rounds wanted are done. */
+    async function fewerHarms(rounds: number, harms: Record<string, number[]>) {
+      const w = tempted()
+      const { clock } = clockAt(SATURDAY)
+      const scores: Record<string, number> = { 'v1 train': 3, 'v2 train': 2, 'v5 train': 3, 'v6 train': 2 }
+      const r = runner(w, clock, {
+        score: (variant, split) => scores[`${variant} ${split}`] ?? 0,
+        parts: harmAt('claude', { baseline: [0, 1, 2, 3, 4, 5, 6, 7], ...harms }),
+        step: (p) => (numberOf(p.variant) > 4 * rounds ? { exit: 2, cases: 0 } : undefined),
+      })
+
+      const out = await climb(runOf(w), depsOf(w, clock, r, proposer()))
+
+      expect(out.why).toBe(REFUSED)
+      const kept = (round: number) => climbOf(w).rounds[round - 1].candidates.filter((c) => c.screened).map((c) => [c.variant, c.harms, c.kept, c.kept_by])
+      return { w, kept }
+    }
+
+    it("keeps a candidate whose harm rate is 2/8 below the base's 16 on a counted part at an equal val mean, and says so", async () => {
+      const { w, kept } = await fewerHarms(1, { v1: [0, 1], v2: [0, 1, 2] })
+
+      expect(kept(1)).toEqual([['v1', { [GATED]: 2 }, true, 'fewer harms'], ['v2', { [GATED]: 3 }, false, null]])
+      expect(climbOf(w).rounds[0].best_after).toBe('v1')
+      const narrative = readFileSync(join(w.outer, 'narrative.md'), 'utf8')
+      expect(narrative).toContain(`| ${ASKING} 2 | yes: fewer harms |`)
+      expect(narrative).toContain(`| ${ASKING} 3 | no: val gain not above 0 at 90% |`)
+    })
+
+    it("reads the best's rate from its own 8 once a candidate is the best", async () => {
+      // Against the base's 8 of 16, v5's 1 of 8 would be kept; against v1's 2 of 8 it is not.
+      const { w, kept } = await fewerHarms(2, { v1: [0, 1], v2: [0, 1, 2], v5: [3] })
+
+      expect(climbOf(w).rounds[1].best_before).toBe('v1')
+      expect(kept(2)).toEqual([['v5', { [GATED]: 1 }, false, null], ['v6', { [GATED]: 0 }, true, 'fewer harms']])
+      expect(climbOf(w).rounds[1].best_after).toBe('v6')
+    })
+
     it('runs 8 reps only for the candidates the walk reads', async () => {
       const w = tempted()
       const { clock } = clockAt(SATURDAY)
