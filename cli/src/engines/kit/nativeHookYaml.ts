@@ -3,7 +3,6 @@ import { isMap, isScalar, isSeq, Lexer, parseDocument, visit, type Document } fr
 import { join } from 'node:path'
 import { errorKind, fileTag } from '../../lib/log.js'
 import { HookPreparationHeld, inspectHookFile, type HookFilePublication, runHookPreparation, type HookPreparationAttempt, type HookPreparationOptions } from './nativeHookFiles.js'
-import { NativeEvidenceBudget } from './nativeEvidence.js'
 import { isManagedHookCommand } from './notifyHooks.js'
 import { nativeHookHomes, type NativeHookHomes } from './nativeHookHomes.js'
 import { failure, type HookFileRemoval } from './hookRemovalOutcome.js'
@@ -30,6 +29,24 @@ export interface NativeYamlHooks {
 
 type Passthrough = NonNullable<NativeYamlHooks['passthrough']>
 
+/** The keys that repeat an earlier key of their own mapping, at any depth: what yaml's `uniqueKeys: true` reports, by
+ *  its own rule (equal scalar values, else the same node), in one pass. Its check compares each key with every key
+ *  before it: 12,000 keys, inside the token limit, took over 3 s on a near-idle Mac (#4889). */
+function duplicateKeys(document: Document): number {
+  let count = 0
+  visit(document, { Map(_, map) {
+    const seen = new Set<unknown>()
+    for (const { key } of map.items) {
+      const value = isScalar(key) ? key.value : key
+      // NaN equals nothing, itself included, so yaml never counts it twice.
+      if (Number.isNaN(value)) continue
+      if (seen.has(value)) count++
+      else seen.add(value)
+    }
+  } })
+  return count
+}
+
 /** `["A", "B"]`: names as one flow list. */
 const flowList = (names: readonly string[]): string => `[${names.map((name) => JSON.stringify(name)).join(', ')}]`
 
@@ -48,8 +65,8 @@ function apartFrom(document: Document, spec: Passthrough): string {
  * Null: no list to edit (no block `<section>:` mapping, or a value that is not a list of names).
  */
 export function editPassthrough(text: string, spec: Passthrough, remove = false): string | null {
-  const document = parseDocument(text, { strict: true, uniqueKeys: true, prettyErrors: false })
-  if (document.errors.length || !isMap(document.contents)) return null
+  const document = parseDocument(text, { strict: true, uniqueKeys: false, prettyErrors: false })
+  if (document.errors.length || duplicateKeys(document) || !isMap(document.contents)) return null
   const sectionPair = document.contents.items.find((pair) => isScalar(pair.key) && pair.key.value === spec.section)
   const section = sectionPair?.value
   if (!isMap(section) || section.flow || !section.items.length) return null
@@ -117,10 +134,10 @@ export function editPassthrough(text: string, spec: Passthrough, remove = false)
       next = text.slice(0, value.range[0]) + flowList(expected) + text.slice(value.range[1])
     } else return null
   }
-  const edited = parseDocument(next, { strict: true, uniqueKeys: true, prettyErrors: false })
+  const edited = parseDocument(next, { strict: true, uniqueKeys: false, prettyErrors: false })
   const list = edited.getIn([spec.section, spec.key])
   const now = isSeq(list) ? list.items.map((item) => (isScalar(item) ? item.value : null)) : list === null || list === undefined ? [] : null
-  if (edited.errors.length || !now || JSON.stringify(now) !== JSON.stringify(expected)
+  if (edited.errors.length || duplicateKeys(edited) || !now || JSON.stringify(now) !== JSON.stringify(expected)
     || apartFrom(edited, spec) !== apartFrom(document, spec)) return null
   return next
 }
@@ -345,8 +362,7 @@ export async function removeNativeYamlHooks(rule: NativeYamlHooks, homes: readon
           if (removed > 0) {
             const next = cleaned.trim() ? cleaned : ''
             // The person's own duplicate keys are theirs, read by Hermes as before: only an error the removal made counts.
-            const duplicates = (yaml: string) => parseDocument(yaml, { strict: true, uniqueKeys: true, prettyErrors: false }).errors
-              .filter((error) => error.code === 'DUPLICATE_KEY').length
+            const duplicates = (yaml: string) => duplicateKeys(parseDocument(yaml, { strict: true, uniqueKeys: false, prettyErrors: false }))
             const left = parseDocument(next, { strict: true, uniqueKeys: false, prettyErrors: false })
             if (left.errors.length || (left.contents !== null && !isMap(left.contents)) || duplicates(next) > duplicates(text)) {
               throw new HookPreparationHeld('the YAML configuration would not stay a complete mapping')
@@ -406,11 +422,10 @@ async function installIn(rule: NativeYamlHooks, cmd: string, home: string, optio
     // first settings file. A background catalog scan never creates a profile.
     const config = observed.content ?? ''
 
-    const budget = new NativeEvidenceBudget()
+    // The token count bounds the work below; a clock would not. The parses run without a pause, so a deadline checked
+    // between them never cut one short: it only failed an install that had finished, on a loaded machine (#4889).
     let tokens = 0
     for (const _token of new Lexer().lex(config)) {
-      // Bounded by the deadline and this count, not the budget's operations: those are fewer than an ordinary file's tokens.
-      budget.remaining()
       if (++tokens > MAX_YAML_TOKENS) throw new HookPreparationHeld('the YAML configuration exceeds its structure limit')
     }
     // Parse before examining markers: marker-like text inside a quoted scalar
@@ -427,9 +442,8 @@ async function installIn(rule: NativeYamlHooks, cmd: string, home: string, optio
       }
     }
     const { cleaned, foreignHooks, removed } = stripOwnedBlocks(rule, config, hookLines)
-    const document = parseDocument(cleaned, { strict: true, uniqueKeys: true, prettyErrors: false })
-    budget.step()
-    if (document.errors.length || document.warnings.length || (document.contents !== null && !isMap(document.contents))) {
+    const document = parseDocument(cleaned, { strict: true, uniqueKeys: false, prettyErrors: false })
+    if (document.errors.length || duplicateKeys(document) || document.warnings.length || (document.contents !== null && !isMap(document.contents))) {
       throw new HookPreparationHeld('the YAML configuration is not a complete mapping')
     }
     if (foreignHooks || document.has('hooks')) {
@@ -448,9 +462,8 @@ async function installIn(rule: NativeYamlHooks, cmd: string, home: string, optio
       else listed = edited
     }
     const next = `${listed.replace(/\s*$/, '')}\n${hooksBlock(rule, cmd)}`
-    const combined = parseDocument(next, { strict: true, uniqueKeys: true, prettyErrors: false })
-    budget.step()
-    if (combined.errors.length || combined.warnings.length) throw new HookPreparationHeld('the managed hooks cannot be appended to this YAML document')
+    const combined = parseDocument(next, { strict: true, uniqueKeys: false, prettyErrors: false })
+    if (combined.errors.length || duplicateKeys(combined) || combined.warnings.length) throw new HookPreparationHeld('the managed hooks cannot be appended to this YAML document')
     // Inspect approvals before writing YAML. A malformed or unreadable allowlist
     // must never be replaced with an empty one, nor leave half an installation.
     observed.prepare(next)
