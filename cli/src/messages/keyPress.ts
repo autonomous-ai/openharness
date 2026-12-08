@@ -84,9 +84,10 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest) =
     // the backend can take longer than that.
     const deadlineMs = at + KEYS_TIMES.press
     let tabId: string | null = null
-    // Logged always; recorded in the tab's history once its tab is known.
+    // Recorded in the tab's history once its tab is known. Logged here for a command from another computer: this
+    // computer's own leader's is logged once, where it was sent (keySend.ts).
     const done = (result: KeyPressResult): KeyPressResult => {
-      deps.log(keysLogLine('pressed', tabId ?? '-', keys, 'state' in result ? 'ok' : result.error))
+      if (from.machineId !== deps.self()) deps.log(keysLogLine('pressed', tabId ?? '-', keys, 'state' in result ? 'ok' : result.error))
       if (tabId) {
         const entry: KeysEntry = { id, tabId, from, to, keys, at }
         if ('state' in result) deps.record(entry, result)
