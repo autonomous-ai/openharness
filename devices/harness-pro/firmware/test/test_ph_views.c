@@ -953,6 +953,9 @@ int main(void) {
 #define RECAP_AT(off) do { RN.stack[2].scroll = (int16_t)(off); fresh(); ph_view_recap(&F, &RN, &R, r0); } while (0)
             {
                 static char lr[1200];
+                static pod_agent_t was_d, was_f;   // d and f get long recaps below; the later cases see them as they were
+                was_d = *pod_model_find(&R, "d");
+                was_f = *pod_model_find(&R, "f");
                 const ht_run_t *t[24];
                 const uint16_t paper = ht_rgb(PH_LETTER), ground = ht_rgb(PH_ROOM_BG);
 
@@ -1031,7 +1034,7 @@ int main(void) {
                 RECAP_AT(100);
                 CHECK(RN.stack[2].scroll == 100 && recap_texts(t, 24) >= 1 && !strcmp(t[0]->text, "Row03-of-the-long-recap"));
                 CHECK(strcmp(nth_hit(POD_A_RECAP_TEXT, 0)->id, wrap));
-                pod_model_recap(&R, "d", NULL, false);
+                *(pod_agent_t *)pod_model_find(&R, "d") = was_d;
 
                 // the Agent frame of an idle agent with a long recap (a render before the nav's flip): the same rows and hit
                 recap_rows(lr, sizeof lr, 12);
@@ -1052,7 +1055,7 @@ int main(void) {
                     CHECK(rect_run(K_RECT, 94, 78, 532, 28, pink) && rect_run(K_RECT, 94, 474, 532, 28, pink));
                     for (int i = 0; i < S.count; i++) CHECK(S.runs[i].fg != paper || S.runs[i].pro_kind == K_TEXT);
                 }
-                pod_model_recap(&R, "f", NULL, false);
+                *(pod_agent_t *)pod_model_find(&R, "f") = was_f;
 
                 // malformed text far over 16 rows (stray continuation bytes, words wider than a row): rows never empty, end 368
                 {
