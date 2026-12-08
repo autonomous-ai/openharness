@@ -25,6 +25,8 @@ function rig(rules = OFF, restored: StoredNotice[] = []) {
   const state = { clock: NOW, uuids: 0, listThrows: false, endThrows: false }
   /** Whether a Clarify's turn can be told for an agent, asked each time. */
   let takes: () => boolean = () => true
+  /** The sentence the agent's source answers its voice with, asked each time; none, as for a route that reaches it. */
+  let refuses: (agentId: string) => string | undefined = () => undefined
   /** What was asked of the desk, the list and the route, in order. */
   const steps: string[] = []
   /** Each card that went, and why. */
@@ -84,6 +86,7 @@ function rig(rules = OFF, restored: StoredNotice[] = []) {
       steps.push(`takes ${agentId}`)
       return takes()
     },
+    refusal: (agentId) => refuses(agentId),
     listed: (agentId) => {
       steps.push('listed')
       if (state.listThrows) throw new Error('the list')
@@ -121,6 +124,8 @@ function rig(rules = OFF, restored: StoredNotice[] = []) {
     routed: (run: NonNullable<typeof route>) => { route = run },
     /** From here that says whether a Clarify's turn can be told, each time it is asked. */
     taking: (run: typeof takes) => { takes = run },
+    /** From here that is the sentence the agent's source answers its voice with. */
+    refusing: (run: typeof refuses) => { refuses = run },
   }
 }
 
@@ -814,6 +819,44 @@ describe('a Clarify on a card', () => {
 
 // docs/plans/2026-12-02-notice-long-design.md, "The desk": a press quotes, through its pin, the whole text the person read
 // on the dial, and the line of a card that has none.
+// #4829: Claude Code with no route has Reply on its card, so that the press answers what its voice would, and sends nothing.
+describe('a press on a card no route reaches', () => {
+  const PLUGIN_OFF = 'For voice, run: harness device claude enable'
+
+  it('a Voice answers that sentence, sends nothing and keeps the card', async () => {
+    const { sends, ring, pin, notices, steps, sent, ends, cards, routed, refusing } = rig()
+    routed(() => ({ ok: true }))
+    refusing((agentId) => agentId === 'a' ? PLUGIN_OFF : undefined)
+    const id = ring()
+    const pinned = pin(id)
+    expect(await sends.voice(pinned, 'Yes')).toEqual({ ok: false, message: PLUGIN_OFF })
+    expect(steps).toEqual(['claim', 'listed', 'release'])
+    expect([sent, ends, cards()]).toEqual([[], [], [id]])
+    expect(notices.pin(id, 'a')).toEqual({ ok: true, pin: pinned })
+  })
+
+  it('a Clarify there answers the same', async () => {
+    const { sends, ring, notices, steps, sent, ends, cards, routed, refusing } = rig(ON)
+    routed(() => ({ ok: true }))
+    refusing(() => PLUGIN_OFF)
+    const id = ring()
+    const pinned = notices.pin(id, 'a')
+    expect(await sends.clarify(id)).toEqual({ ok: false, message: PLUGIN_OFF })
+    expect(steps).toEqual(['used', 'claim', 'listed', 'release'])
+    expect([sent, ends, cards()]).toEqual([[], [], [id]])
+    expect(notices.pin(id, 'a')).toEqual(pinned)
+  })
+
+  it('a session changed is told first', async () => {
+    const { sends, ring, pin, listed, sent, refusing } = rig()
+    refusing(() => PLUGIN_OFF)
+    const pinned = pin(ring())
+    listed.set('a', { session: 'claude:S2', live: true, name: 'api' })
+    expect(await sends.voice(pinned, 'Yes')).toEqual(CHANGED)
+    expect(sent).toEqual([])
+  })
+})
+
 describe('the notice a press quotes', () => {
   const QUESTION = 'Merge the release branch now, or wait for the nightly tests to finish first? '.repeat(4)
   /** What the command sends for that question: the line, and the whole text it cut. */
