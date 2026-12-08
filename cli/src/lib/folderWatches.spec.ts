@@ -133,6 +133,8 @@ describe('folder watches on a worker', () => {
       const [x, y, z] = ['x', 'y', 'z'].map((name) => { mkdirSync(join(dir, name)); return join(dir, name) })
       const closers = [one.watch(x), one.watch(y), two.watch(z)]
       const worker = made.at(-1)!
+      // Running its code, as a worker that crashes is: one ended before it starts exits with 0, when this case runs alone.
+      await vi.waitFor(() => expect(fake.watching).toEqual(expect.arrayContaining([x, y, z])))
       // As a crash ends it: nobody here asked it to stop.
       await worker.terminate()
       expect(one.errors).toEqual([expect.objectContaining({ code: 'FOLDER_WATCH_WORKER_EXITED' })])
