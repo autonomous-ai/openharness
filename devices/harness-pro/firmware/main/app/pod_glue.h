@@ -72,8 +72,9 @@ typedef struct {
     uint32_t sw_last_ms;
     int scroll_px;               // finger travel not yet turned into a row (see scroll_rows)
     int card_from;               // the card page's scroll where a drag on its letter began: the letter follows 1:1 from it
-    // A drag on a long recap's bubble (POD_A_RECAP_TEXT): the Recap frame's scroll where it began, and the value the glue last set (any
-    // other value there means something else moved it, and the rest of the contact moves nothing; a new text is told by the hit's id).
+    // A drag on a long recap's bubble (POD_A_RECAP_TEXT): the place drawn where it began (the frame's scroll within 0 .. the hit's end), and
+    // the frame's scroll the glue last saw or set (any other value there means something else moved it, and the rest of the contact moves
+    // nothing; a new text is told by the hit's id).
     int recap_from, recap_at;
     pod_hit_t hit;
     // Recap drag -> the agent's pane in the desktop app, as the round dial scrolls it (ht_scroll: DOWN, MOVEs, UP with the

@@ -489,9 +489,10 @@ static bool recap_drag(pod_ui_t *u, int y, uint32_t now_ms, bool *changed)
     // moves nothing (Q2)
     if (!recap_same_text(u)) return true;
     if (!u->dragging && iabs(y - u->start_y) <= POD_TAP_SLOP) return true;
-    if (!u->dragging) {
+    if (!u->dragging) {   // from the place drawn: the view clamps the frame's scroll to 0 .. the end
         u->dragging = true;
-        u->recap_from = u->recap_at = f->scroll;
+        u->recap_at = f->scroll;
+        u->recap_from = f->scroll < 0 ? 0 : f->scroll > u->hit.arg ? u->hit.arg : f->scroll;
     }
     if (f->scroll != u->recap_at) return true;   // the place moved by another hand (the nav's Agent -> Recap flip): the rest moves nothing
     int want = u->recap_from + (u->start_y - y);
