@@ -10239,7 +10239,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
      *  same rule as an outside agent's turn end (rule:present). Asked before its notice, which the look would answer
      *  `rang` first. Its notice rings either way. */
     const isWith = (listener: Listener, { sessionId }: Caller, present: boolean) => {
-      expect(listener.nudge({ engine: 'claude', sessionId, ask: true })).toEqual({ nudge: !present })
+      expect(listener.nudge({ engine: 'claude', sessionId, ask: true, again: false })).toEqual({ nudge: !present })
       expect(logs.includes('[device] nudge · claude · present')).toBe(present)
     }
     const processing = (port: DevicesPort) =>
@@ -10505,9 +10505,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         }
 
         // Who the person is with still reads the swipe: a stop of the one swiped to gets no second look.
-        expect(listener.nudge({ engine: 'claude', sessionId: 'sess-t', ask: true })).toEqual({ nudge: false })
+        expect(listener.nudge({ engine: 'claude', sessionId: 'sess-t', ask: true, again: false })).toEqual({ nudge: false })
         expect(logs).toContain('[device] nudge · claude · present')
-        expect(listener.nudge({ engine: 'claude', sessionId: 'sess-p', ask: true })).toEqual({ nudge: true })
+        expect(listener.nudge({ engine: 'claude', sessionId: 'sess-p', ask: true, again: false })).toEqual({ nudge: true })
         for (const sessionId of ['sess-p', 'sess-t']) expect(listener.notice({ text: LINE, engine: 'claude', sessionId })).toEqual(SHOWN)
         await eventually(() => expect(shownAsks().map(([agentId]) => agentId)).toEqual([before, swipedTo]))
         expect(calls('hold')).toEqual([])
@@ -10872,7 +10872,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     type Listener = ReturnType<typeof fakeListener>
     const tiers = () => calls('summary').map(([agentId, , , tier]) => [agentId, tier])
     const shownAsks = () => calls('question').filter(([, id]) => String(id).startsWith('shown:'))
-    const nudge = (listener: Listener, sessionId: string, ask: boolean, engine = 'claude') => listener.nudge({ engine, sessionId, ask })
+    const nudge = (listener: Listener, sessionId: string, ask: boolean, engine = 'claude') => listener.nudge({ engine, sessionId, ask, again: false })
     const processing = (port: DevicesPort) =>
       port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'processing', text: 'Working' } })
     /** sess-1's earlier turn, whose Stop hook reported (`ask: false`) inside the grace: each next stop of it waits for its
@@ -11398,7 +11398,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       (listener.noticeList({ engine: 'claude', sessionId: 'sess-1' }) as { cards: Array<{ line: string }> }).cards.map(({ line }) => line)
     /** A stop of sess-1 that asks the person something: whether it gets a second look, and the log's word. */
     const asks = (listener: Listener) => {
-      const { nudge } = listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: true }) as { nudge: boolean }
+      const { nudge } = listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: true, again: false }) as { nudge: boolean }
       return [nudge, logs.filter((line) => line.startsWith('[device] nudge') && !line.includes(' · day ')).at(-1)]
     }
     /** Words the dial sends to sess-1, taken by its mod. */
@@ -11683,7 +11683,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
      *  as its record says that it rested and Harness's plugin was heard in it. */
     const clarifying = async ({ port, listener }: { port: DevicesPort; listener: Listener }) => {
       recorded('idle')
-      expect(listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: false })).toEqual({ nudge: false })
+      expect(listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: false, again: false })).toEqual({ nudge: false })
       const poll = polls(port)
       const sent = host().sendTurn(ID, clarify('0a1b2c3d', ASK), 'clarify')
       await vi.advanceTimersByTimeAsync(0)
@@ -12682,7 +12682,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(ends()).toEqual(['[device] notice · clarify'])
           // Its turn gets no second look.
           port.observed(hook('turn-start'))
-          expect(listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: true })).toEqual({ nudge: false })
+          expect(listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: true, again: false })).toEqual({ nudge: false })
         })
       })
 
@@ -12781,7 +12781,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             await stop(port)
             await vi.advanceTimersByTimeAsync(SETTLES_MS)
             port.observed(hook('turn-start'))
-            expect(listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: true })).toEqual({ nudge: true })
+            expect(listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: true, again: false })).toEqual({ nudge: true })
           })
         })
       })
@@ -12876,7 +12876,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           await plugged([ROUND, POD, NEEDS], async (dials) => {
             await vi.advanceTimersByTimeAsync(0)
             recorded('idle')
-            if (heard) expect(all.listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: false })).toEqual({ nudge: false })
+            if (heard) expect(all.listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: false, again: false })).toEqual({ nudge: false })
             route.mockClear()
             await run(all, dials, ring(all.listener, ASK), route)
           })
@@ -13011,7 +13011,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       const words = (dial: Dial) => framed(dial, 'question').map(({ agentId, questions }) => [agentId, (questions as Array<{ q: string }>)[0].q])
       const IN_ORCA = 'npm test · answer in Orca'
       /** Its plugin's Stop hook reports a stop that asks nothing. */
-      const reports = ({ listener }: Rig) => listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: false })
+      const reports = ({ listener }: Rig) => listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: false, again: false })
       /** It is one row on each dial, and no dial was told of it in any other way. */
       const quietly = async ([round, pod, needs]: Dial[], id: string, line = IN_ORCA) => {
         await vi.advanceTimersByTimeAsync(2_000)
@@ -13109,7 +13109,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         ['once the first was answered, with the same words', answered],
         ['once its turn ended and another started', async ({ port, listener }) => {
           port.observed(hook('turn-stop'))
-          listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: false })
+          listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: false, again: false })
           await vi.advanceTimersByTimeAsync(6_000)
           expect(rows()).toEqual([])
           port.observed(hook('turn-start'))
@@ -13202,7 +13202,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(rows().filter(({ act }) => act.includes('c'))).toEqual([])
         }, async ({ port, listener }) => {
           recorded('idle')
-          listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: false })
+          listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: false, again: false })
           void polls(port)
           const id = ring(listener, ASK)
           expect(await host().clarify(id)).toEqual({ ok: false, message: 'Not sent. Try again.' })
@@ -13235,12 +13235,12 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       const done = ({ listener }: Rig, id: string) => listener.noticeDone({ ...SESS_1 }, id)
       /** A stop of sess-1 that asks the person something: the second look's word. */
       const asks = ({ listener }: Rig) => {
-        const { nudge } = listener.nudge({ ...SESS_1, ask: true }) as { nudge: boolean }
+        const { nudge } = listener.nudge({ ...SESS_1, ask: true, again: false }) as { nudge: boolean }
         const word = logs.filter((line) => line.startsWith('[device] nudge') && !line.includes(' · day ')).at(-1)!.split(' · ').at(-1)
         expect(nudge).toBe(word === 'yes')
         return word
       }
-      const reports = ({ listener }: Rig) => expect(listener.nudge({ ...SESS_1, ask: false })).toEqual({ nudge: false })
+      const reports = ({ listener }: Rig) => expect(listener.nudge({ ...SESS_1, ask: false, again: false })).toEqual({ nudge: false })
       const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms)
       const settles = () => advance(SETTLES_MS)
       /** sess-1's stop, its record idle by then. */
@@ -14607,7 +14607,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           const { port, listener } = withNeeds()
           const card = (kind: string) => port.card({ type: 'commander_event', agentId: 'h1', payload: { kind, text: 'Built.', recap: 'Built.' } })
           port.card(processing())
-          expect(listener.nudge({ engine: 'claude', sessionId: 's-h1', ask: true })).toEqual({ nudge: true })
+          expect(listener.nudge({ engine: 'claude', sessionId: 's-h1', ask: true, again: false })).toEqual({ nudge: true })
           const id = ring(listener, ASK, 's-h1')
           expect(listener.noticeDone({ engine: 'claude', sessionId: 's-h1' }, id)).toEqual({ closed: 1 })
           card('done')
@@ -23957,7 +23957,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
           const all = await four()
           all.port.observed(hook('turn-start', { relayed: true }))
           all.port.observed(hook('turn-stop'))
-          expect(all.listener.nudge({ ...AGENTS.claude.who, ask: false })).toEqual({ nudge: false })
+          expect(all.listener.nudge({ ...AGENTS.claude.who, ask: false, again: false })).toEqual({ nudge: false })
           await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
           const ids = await rings(all, 'claude', ...lines)
           recorded('idle')
@@ -23976,7 +23976,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
             all.port.observed(hook('turn-stop'))
             // Its card, rung before the person's prompt, is what its stop is reminded of: its turn's end is held till the
             // continuation is quiet.
-            expect(all.listener.nudge({ ...AGENTS.claude.who, ask: false })).toMatchObject({ nudge: false, cards: [{ head: ASK }] })
+            expect(all.listener.nudge({ ...AGENTS.claude.who, ask: false, again: false })).toMatchObject({ nudge: false, cards: [{ head: ASK }] })
             await vi.advanceTimersByTimeAsync(CONTINUE_QUIET_MS + SETTLES_MS)
           }
           const add = vi.spyOn(DialUsageFile.prototype, 'add')
@@ -24219,7 +24219,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     type Listener = ReturnType<typeof fakeListener>
     const LINE = 'Waiting · Connect the VPN'
     const LATER = 'Waiting · Sign in to the registry'
-    const nudge = (listener: Listener, sessionId: string, ask: boolean, engine = 'claude') => listener.nudge({ engine, sessionId, ask })
+    const nudge = (listener: Listener, sessionId: string, ask: boolean, engine = 'claude') => listener.nudge({ engine, sessionId, ask, again: false })
     const outsideNotice = (listener: Listener, text = LINE) =>
       expect(listener.notice({ text, engine: 'claude', sessionId: 'sess-1' })).toEqual(SHOWN)
     /** What the second look counted, once the stop wrote it. */
@@ -24373,6 +24373,28 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
           dial_notice_open_max_1: 1, dial_notice_open_max_2_3: 1, dial_notice_open_max_4_10: 1,
         })
         expect(secrets(readFileSync(usageFile(), 'utf8'))).toEqual([])
+      })
+
+      // A hook older than the reminder sends no `again`, and reads no answer but `{ nudge }`: nothing of a reminder it could
+      // not print is counted, kept or held for.
+      it('a hook that sends no again is answered its nudge alone: no reminder counted, kept or held for', async () => {
+        const { port, listener } = withNotices()
+        port.observed(hook('turn-start'))
+        const id = ringed(listener, HELP)
+        port.observed(hook('turn-stop'))
+        expect(remind(listener, 'sess-1')).toEqual({ nudge: false })
+        await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+        port.observed(hook('turn-start'))
+        port.observed(hook('turn-stop'))
+        await vi.advanceTimersByTimeAsync(300)
+        expect(listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: false })).toEqual({ nudge: false })
+        await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+        expect(calls('turnDone')).toEqual([[ID], [ID]])
+        expect(logs.filter((line) => line.startsWith('[device] remind · ') && !line.includes(' · day '))).toEqual(['[device] remind · claude · looked'])
+        // Its next stop, by a hook of today, is reminded: the old one's was no reminder 30 minutes run from.
+        port.observed(hook('turn-start'))
+        expect(remind(listener, 'sess-1')).toMatchObject({ cards: [{ id }] })
+        expect(await reminders(port)).toEqual({ dial_notice_reminded: 1, dial_notice_open_max_1: 1 })
       })
 
       it('closes after its next stop count nothing', async () => {

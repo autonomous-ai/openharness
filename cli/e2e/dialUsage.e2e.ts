@@ -261,7 +261,7 @@ describe('the dial\'s usage counts', () => {
     // allows a nudge a second: one refused so is sent again. No answer at all is a failure, never retried.
     const report = async (ask: boolean) => {
       const { answer } = await until('the report taken', async () => {
-        const answer = await askDevices(d.dataDir, { type: 'nudge', engine: 'claude', sessionId: look.sessionId, ask })
+        const answer = await askDevices(d.dataDir, { type: 'nudge', engine: 'claude', sessionId: look.sessionId, ask, again: false })
         return answer !== 429 && { answer }
       }, 10_000, 200)
       if (answer === null) throw new Error('the devices listener gave no answer to the nudge report')
