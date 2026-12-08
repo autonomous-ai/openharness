@@ -20978,7 +20978,8 @@ describe('Orca\'s ring is the worktree on screen (docs/plans/2026-11-18-dial-orc
     const list = await host().listAgentSnapshot({ apps: true })
     expect(list.agents.map((a) => a.id)).toEqual([agent(3), agent(1)])
     expect(list.total).toBe(2)
-    expect(list.apps?.apps.find((app) => app.id === 'orca')?.count).toBe(3)
+    // Orca's card counts the worktree on screen, as its ring (#4862, decision 5).
+    expect(list.apps?.apps.find((app) => app.id === 'orca')?.count).toBe(2)
     expect((await host().listAgentSnapshot()).agents).toHaveLength(3)
   })
 
@@ -21192,6 +21193,33 @@ describe('Orca\'s ring is the worktree on screen (docs/plans/2026-11-18-dial-orc
     expect(() => stream.end('gone')).not.toThrow()
     expect(frontLines()).toEqual([])
   })
+
+  // Every dial that says appFilter reads the scope, a Harness Pro as the round dial (O19, #4862): the reminders tell the
+  // agents mid-turn on the one ring and in the worktree on screen, never one mid-turn in another worktree.
+  it('the reminders tell the worktree on screen, never an agent mid-turn in another worktree', async () => {
+    /** Claude Code mid-turn in Ghostty tab `n`, on no Orca terminal. */
+    const inGhostty = (n: number) => hook(n, { sessionId: `g-${n}`, event: 'turn-start', callerPid: 6000 + n, hostHints: { TERM_PROGRAM: 'ghostty' } })
+    const GHOSTTY = Array.from({ length: 16 }, (_, i) => observedAgentId('claude', `g-${i + 1}`))
+    const ids = (list: { agents: Array<{ id: string }> }) => list.agents.map((a) => a.id)
+    const { port, fake, listener, settle } = await withOrca(0)
+    // Sixteen Ghostty agents mid-turn hold the one ring's sixteen places: the Orca agents are on Orca's list alone.
+    for (let n = 1; n <= 16; n++) port.observed(inGhostty(n))
+    seen.host.watching!(true)
+    await settled()
+    expect(ids(await host().listAgentSnapshot()).sort()).toEqual([...GHOSTTY].sort())
+    port.observed(hook(1, { event: 'turn-start' }))
+    port.observed(hook(2, { event: 'turn-start' }))
+    await land(fake, [H(1), H(2)])
+    listener.dial()
+    await settle('orca')
+    // The worktree on screen holds terminal 1; agent 2's terminal is in another.
+    listener.orcaFront([H(1)])
+    expect(ids(await host().listAgentSnapshot({ apps: true }))).toEqual([agent(1)])
+    const told = calls('turnStarted').length
+    await vi.advanceTimersByTimeAsync(20_000)
+    await eventually(() => expect(calls('turnStarted').slice(told).map(([id]) => id as string).sort())
+      .toEqual([...GHOSTTY, agent(1)].sort()))
+  })
 })
 
 describe('Orca\'s chats on the dial (docs/plans/2026-11-23-dial-orca-chats-design.md)', () => {
@@ -21326,6 +21354,8 @@ describe('Orca\'s chats on the dial (docs/plans/2026-11-23-dial-orca-chats-desig
     port.observed(inChat(3))
     await settled()
     expect(orcaRuns.filter(([, args]) => args[0] === 'agent' || args[0] === 'worktree')).toEqual([])
+    // Orca's card counts the worktree on screen while one is told (#4862, decision 5): cleared, it counts the source's rows.
+    listener.orcaFront(null)
     seen.host.watching!(true)
     await settled()
     expect(await orcaCount()).toBe(17)
@@ -21354,7 +21384,8 @@ describe('Orca\'s chats on the dial (docs/plans/2026-11-23-dial-orca-chats-desig
     await settled()
     // Chats after every tab, in Orca's list's order, though chat 3 is the newest (decided 6).
     expect(await ring()).toEqual([agent(2), agent(1), resting(1), resting(2), resting(3)])
-    expect(await orcaCount()).toBe(19)
+    // Orca's card counts what its ring lists (#4862, decision 5).
+    expect(await orcaCount()).toBe(5)
     // The identity was a miss: the worktree list was read with the chats, once.
     expect(runs('worktree list --json')).toBe(1)
     // Each change is still one line, with a count and no workspace.
@@ -21373,7 +21404,8 @@ describe('Orca\'s chats on the dial (docs/plans/2026-11-23-dial-orca-chats-desig
     expect(listener.orcaFront([H(1), H(2)])).toBeUndefined()
     await settled()
     expect(await ring()).toEqual([agent(2), agent(1)])
-    expect(await orcaCount()).toBe(19)
+    // Orca's card counts what its ring lists (#4862, decision 5).
+    expect(await orcaCount()).toBe(2)
     // The attach's read and the settle's alone.
     expect([runs('agent list --json'), runs('worktree list --json')]).toEqual([2, 0])
   })
