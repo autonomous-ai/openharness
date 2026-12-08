@@ -302,11 +302,11 @@ LINUX_E2E_APP_EVAL_PATHS = ("cli/src/cable/hosts/", "cli/src/testing/dialAppEval
 # and the tiers of the turn ends it counts. So do the line each of the three rings and its limits
 # (cli/src/lib/dialNotice.ts), the `notify` command's `shown <id>`, `--list` and `--done` that each reads
 # (cli/src/devices/notice.ts), and the cards kept through a restart (cli/src/cable/noticeFile.ts): each file restarts
-# with a card pending, dialUsage to count it no second time. So do the notify mode read from dial-notify.json
-# (cli/src/cable/notifyMode.ts): deviceNotify writes {"mode":"you"} and asserts the tile and drawer, and its default
-# 'full' decides the tier of the turn ends dialUsage and dialNeeds assert; and the listener that carries the `notify`
-# command, its --list and its --done (cli/src/services/devicesListener.ts), which all three run. A change to one runs
-# them beside the PR's own files; its deletion too, as the Orca paths' does.
+# with a card pending, dialUsage to count it no second time. So do the Notifications setting read from
+# dial-notify.json (cli/src/cable/notifyMode.ts): deviceNotify writes {"mode":"you"} and asserts the tile and drawer,
+# and every other case of the three runs in its default 'full', in which dialUsage asserts an alert turn end; and the
+# listener that carries the `notify` command, its --list and its --done (cli/src/services/devicesListener.ts), which all
+# three run. A change to one runs them beside the PR's own files; its deletion too, as the Orca paths' does.
 LINUX_E2E_DIAL_CARD_FILES = ("cli/e2e/deviceNotify.e2e.ts", "cli/e2e/dialNeeds.e2e.ts", "cli/e2e/dialUsage.e2e.ts")
 LINUX_E2E_DIAL_CARD_PATHS = ("cli/src/cable/notices.ts", "cli/src/services/devices.ts", "cli/src/lib/dialNotice.ts",
                              "cli/src/devices/notice.ts", "cli/src/cable/noticeFile.ts", "cli/src/cable/notifyMode.ts",
@@ -318,12 +318,13 @@ LINUX_E2E_DIAL_CARD_PATHS = ("cli/src/cable/notices.ts", "cli/src/services/devic
 LINUX_E2E_DIAL_NEEDS_FILES = ("cli/e2e/dialNeeds.e2e.ts",)
 LINUX_E2E_DIAL_NEEDS_PATHS = ("cli/src/cable/needs.ts", "cli/src/cable/noticeReply.ts", "cli/src/cable/replySends.ts",
                               "cli/src/cable/noticeRules.ts")
-# The day's counts: the devices count it into dial-usage.json through cli/src/cable/dialUsage.ts and
+# The dial's usage counts: the devices count the day into dial-usage.json through cli/src/cable/dialUsage.ts and
 # cli/src/cable/dialUsageFile.ts, and dialUsage alone asserts those counts.
 LINUX_E2E_DIAL_USAGE_FILES = ("cli/e2e/dialUsage.e2e.ts",)
 LINUX_E2E_DIAL_USAGE_PATHS = ("cli/src/cable/dialUsage.ts", "cli/src/cable/dialUsageFile.ts")
 # The second look when a turn stops (docs/plans/2026-11-26-needs-you-right-design.md, Part 5): the devices process
-# decides it, and deviceStopLook alone asserts it.
+# decides it (cli/src/services/devices.ts), and deviceStopLook asserts it; dialUsage, which counts a yes of it, runs for
+# that file already as a card file.
 LINUX_E2E_DIAL_STOP_LOOK_FILES = ("cli/e2e/deviceStopLook.e2e.ts",)
 LINUX_E2E_DIAL_STOP_LOOK_PATHS = ("cli/src/services/devices.ts",)
 DIAL_HOST_FILES = ("cli/e2e/dialHost*.e2e.ts", "cli/e2e/deviceHerdr.e2e.ts")

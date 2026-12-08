@@ -1656,9 +1656,9 @@ class GitPlanTests(unittest.TestCase):
         # --done and waiting cards are what notices.ts keeps. The devices process runs the dial app eval's files too:
         # the app eval's test has it. The line and its limits, the command's output and the cards kept through a restart
         # are in all three; the words Voice and Clarify send the agent, the send that answers that card alone and whether
-        # Clarify is on, in dialNeeds alone. The notify mode and the listener's `notify` command are in all three; the
-        # day's counts in dialUsage alone; the devices process decides the second look when a turn stops too. The
-        # listener serves the dial app eval's windows too: the app eval's test has it.
+        # Clarify is on, in dialNeeds alone. The Notifications setting and the listener's `notify` command are in all
+        # three; the dial's usage counts in dialUsage alone; the devices process decides the second look when a turn
+        # stops too. The listener serves the dial app eval's windows too: the app eval's test has it.
         cases = [(changed, deleted, files)
                  for path, files in ((notices, cli(notify, rows, usage)), (needs, cli(rows)),
                                      (devices, cli(notify, rows, usage, stop_look, *APP_EVAL_FILES)),
