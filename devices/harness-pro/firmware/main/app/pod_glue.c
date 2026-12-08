@@ -485,15 +485,15 @@ static bool recap_drag(pod_ui_t *u, int y, uint32_t now_ms, bool *changed)
     if (u->hit.action != POD_A_RECAP_TEXT || u->sw_on || u->bar || u->edge || u->hands_free) return false;
     const pod_frame_t *f = top(u);
     if (!f || (f->view != POD_V_RECAP && f->view != POD_V_AGENT)) return true;   // the nav moved under the finger: scroll nothing there
-    // A new text (A2: the view starts it at row 1) or another agent's under the finger, even before the slop: the rest of this contact
-    // moves nothing (Q2)
-    if (!recap_same_text(u)) return true;
     if (!u->dragging && iabs(y - u->start_y) <= POD_TAP_SLOP) return true;
-    if (!u->dragging) {   // from the place drawn: the view clamps the frame's scroll to 0 .. the end
+    if (!u->dragging) {   // from the place drawn: the view clamps the frame's scroll to 0 .. the end. A drag from here on, whatever it moves: no swipe
         u->dragging = true;
         u->recap_at = f->scroll;
         u->recap_from = f->scroll < 0 ? 0 : f->scroll > u->hit.arg ? u->hit.arg : f->scroll;
     }
+    // A new text (A2: the view starts it at row 1) or another agent's under the finger, even one that came before the slop: the rest of
+    // this contact moves nothing (Q2)
+    if (!recap_same_text(u)) return true;
     if (f->scroll != u->recap_at) return true;   // the place moved by another hand (the nav's Agent -> Recap flip): the rest moves nothing
     int want = u->recap_from + (u->start_y - y);
     if (want < 0) want = 0;

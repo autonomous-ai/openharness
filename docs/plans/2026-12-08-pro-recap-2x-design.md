@@ -55,7 +55,8 @@ bubble, as they scroll the Needs you letter today.
   scroll clamped the same way); no `ht_scroll_begin/move/end`, no `scroll_emit`, no `scroll_rows` for that contact. A contact that
   starts outside the hit behaves as today.
 - Once the last frame drawn no longer holds a bubble hit of the contact's wrap (a new text, A2, or another agent's in the frame), the
-  rest of the contact moves nothing (Q2), at any offset and even before the tap slop.
+  rest of the contact moves nothing (Q2), at any offset and even when it came before the tap slop. Past the slop the contact is
+  still a drag: it never ends as a sideways swipe.
 - A tap (lift within the slop) on the hit does what a tap there does today: it talks to the agent. The hit action has no tap effect
   of its own.
 - The top band (y < 72) and the bottom edge (y ≥ 620) checks run first, as today; the bubble (78 .. 502) is clear of both.

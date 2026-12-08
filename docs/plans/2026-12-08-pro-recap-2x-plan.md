@@ -178,11 +178,12 @@ path and order unchanged (tail, bubble, rows, who row).
   card block: `if (recap_drag(u, y, changed)) return none;`. Rules, in order:
   - false when `u->hit.action != POD_A_RECAP_TEXT`, `u->sw_on`, `u->bar`, `u->edge` or `u->hands_free`;
   - true, nothing done, when the top frame is no longer `POD_V_RECAP` or `POD_V_AGENT` (Review Focus 2);
-  - true, nothing done, when the last frame drawn holds no `POD_A_RECAP_TEXT` hit with the contact's hit id (a new text,
-    A2, or another agent's: decision 2; added in the final review, since a reset at row 1 leaves the offset as it was);
   - true, nothing done, while `!u->dragging` and `|y - start_y| <= POD_TAP_SLOP`;
   - on the first move past the slop: `dragging = true`, `recap_at = top()->scroll`, `recap_from` = that clamped to
-    `0 .. u->hit.arg` (the place drawn);
+    `0 .. u->hit.arg` (the place drawn); the contact is a drag from here on, so it never ends as a swipe;
+  - true, nothing done, when the last frame drawn holds no `POD_A_RECAP_TEXT` hit with the contact's hit id (a new text,
+    A2, or another agent's: decision 2, also one that came before the slop; added in the final review, since a reset at
+    row 1 leaves the offset as it was);
   - when `top()->scroll != recap_at` (something else moved it, the nav's flip): true, nothing done;
   - else `want = clamp(recap_from + (start_y - y), 0, u->hit.arg)`; if it differs from the frame's scroll,
     `pod_nav_act(POD_A_SCROLL, want - scroll)`, `recap_at = want`, `*changed = true`; true.
