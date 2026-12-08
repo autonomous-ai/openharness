@@ -2071,7 +2071,7 @@ describe('run-eval.mjs in a climb flow', () => {
     const out = runEval(ONE)
 
     expect(out.status).toBe(2)
-    expect(out.stderr).toContain('v1/SKILL.md is not the Claude Code text')
+    expect(out.stderr).toContain('v1/SKILL.md is not the text this pass stages')
     expect(callsMade()).toEqual([])
     for (const file of ['results.jsonl', 'probes.jsonl', 'summary.json']) expect(existsSync(join(flow, 'v1', file)), file).toBe(false)
   })
