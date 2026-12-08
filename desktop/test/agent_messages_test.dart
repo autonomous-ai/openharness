@@ -77,6 +77,30 @@ Map<String, dynamic> _row(
   'statuses': statuses,
 };
 
+/// A key command's frame (`harness keys`): the leader pressed keys in one
+/// teammate's pane, and the daemon recorded whether they went in.
+Map<String, dynamic> _keys({
+  String id = 'm0000101',
+  String state = 'delivered',
+  List<String> keys = const ['2', 'Enter'],
+}) => {..._sent(id: id, state: state), 'keys': keys};
+
+/// A key command as a daemon's `history` lists it: keys, no text.
+Map<String, dynamic> _keysRow(
+  String id, {
+  required int at,
+  String state = 'delivered',
+}) => {
+  ..._row(
+    id,
+    at: at,
+    statuses: [
+      {'machineId': 'laptop', 'agentId': 'api', 'state': state, 'at': at},
+    ],
+  ),
+  'keys': ['2', 'Enter'],
+}..remove('text');
+
 void main() {
   late _Backend backend;
   final names = {'lead': 'Lead', 'api': 'API worker'};
@@ -228,6 +252,37 @@ void main() {
       });
     });
 
+    test('a key command marks only its teammate\'s pane, for five seconds', () {
+      fakeAsync((async) {
+        final messages = controller();
+        messages.handleEvent(_keys());
+        expect(messages.trafficFor('tab'), 1);
+        expect(messages.markFor('studio', 'lead'), isNull);
+        final mark = messages.markFor('laptop', 'api')!;
+        expect(mark.label, '⌨ Lead');
+        expect(mark.tooltip, 'Keys from Lead: 2 Enter');
+        expect(mark.warning, isFalse);
+        async.elapse(const Duration(seconds: 4));
+        expect(messages.markFor('laptop', 'api'), isNotNull);
+        async.elapse(const Duration(seconds: 1));
+        expect(messages.markFor('laptop', 'api'), isNull);
+        messages.dispose();
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+
+    test('a refused key command marks nothing', () {
+      fakeAsync((async) {
+        final messages = controller();
+        messages.handleEvent(_keys(state: 'failed'));
+        expect(messages.trafficFor('tab'), 1, reason: 'an open log reads');
+        expect(messages.markFor('studio', 'lead'), isNull);
+        expect(messages.markFor('laptop', 'api'), isNull);
+        messages.dispose();
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+
     test('frames without a tab or parties change nothing', () {
       final messages = controller();
       addTearDown(messages.dispose);
@@ -358,6 +413,44 @@ void main() {
       },
     );
 
+    test('a log\'s key entry reads keys: 2 Enter; a row with neither text '
+        'nor keys is skipped', () async {
+      final messages = controller(
+        request: (_, _) async => {
+          'messages': [
+            _keysRow('m0000101', at: 1000),
+            _row('m0000102', at: 2000)..remove('text'),
+            {..._keysRow('m0000103', at: 3000), 'keys': <String>[]},
+            {
+              ..._keysRow('m0000104', at: 4000),
+              'keys': List.filled(17, 'Down'),
+            },
+            {
+              ..._keysRow('m0000105', at: 5000),
+              'keys': ['Enter', 2],
+            },
+            _row('m0000106', at: 6000),
+          ],
+        },
+      );
+      addTearDown(messages.dispose);
+      final log = await messages.history('tab', ['laptop']);
+      expect(log.messages.map((m) => m.id), ['m0000101', 'm0000106']);
+      final keys = log.messages.first;
+      expect(keys.isKeys, isTrue);
+      expect(keys.keys, ['2', 'Enter']);
+      expect(keys.text, 'keys: 2 Enter');
+      expect(keys.firstLine, 'keys: 2 Enter');
+      expect(keys.stateOf(keys.to.single), AgentMessageState.delivered);
+      final message = log.messages.last;
+      expect(message.isKeys, isFalse);
+      expect(message.keys, isEmpty);
+      // Another daemon's word on the same command keeps it a key command.
+      final merged = keys.merge(keys);
+      expect(merged.isKeys, isTrue);
+      expect(merged.keys, ['2', 'Enter']);
+    });
+
     test('a later final state wins, and failed says why', () {
       AgentMessage message(String state, int at, {String? reason}) =>
           AgentMessage.fromJson(
@@ -457,6 +550,44 @@ void main() {
         messages.markFor('studio', 'lead'),
         isNull,
         reason: 'its marks were due when it moved, not now',
+      );
+    });
+
+    test('another machine\'s recent key entry marks the pane as its frame '
+        'would', () async {
+      int ago(int seconds) =>
+          now.subtract(Duration(seconds: seconds)).millisecondsSinceEpoch;
+      final messages = AgentMessagesController(
+        read: backend.read,
+        request: (_, _) async => {
+          'messages': [
+            _keysRow('m0000101', at: ago(10)),
+            {
+              ..._keysRow('m0000102', at: ago(5), state: 'failed'),
+              'to': [
+                {'machineId': 'laptop', 'agentId': 'web', 'name': 'web'},
+              ],
+            },
+          ],
+        },
+        nameOf: (_, agentId) => names[agentId],
+        now: () => now,
+      );
+      addTearDown(messages.dispose);
+      await messages.pollRemote([
+        (tabId: 'tab', machineIds: ['laptop']),
+      ]);
+      expect(messages.trafficFor('tab'), 1);
+      expect(messages.markFor('studio', 'lead'), isNull);
+      expect(messages.markFor('laptop', 'api')?.label, '⌨ Lead');
+      expect(
+        messages.markFor('laptop', 'api')?.tooltip,
+        'Keys from Lead: 2 Enter',
+      );
+      expect(
+        messages.markFor('laptop', 'web'),
+        isNull,
+        reason: 'a refused key command marks nothing',
       );
     });
 
