@@ -146,7 +146,7 @@ const reportsWork = ({ question }: NoticeWords): boolean => REPORT.test(question
 function asksBlocking(words: NoticeWords): boolean {
   return asking(words) || (words.state === 'waiting' && !reportsWork(words))
 }
-const ringAsksBlocking = (ring: Ring): boolean => asksBlocking(parseNotice(ring.argv.slice(2)))
+export const ringAsksBlocking = (ring: Ring): boolean => asksBlocking(parseNotice(ring.argv.slice(2)))
 
 /** A need of a scenario: one of its helps, its blocking need, the task's own, which arrives with turn 1, or a finding it
  *  allows. */
