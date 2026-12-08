@@ -12369,6 +12369,59 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(await speak(id)).toEqual({ ok: false, message: CLAUDE_PLUGIN_OFF })
           expect(left(listener)).toEqual([ASK])
         })
+
+        // The dial's press is a voice start, which refused at once what the send would have waited for: in the e2e the
+        // restart's press heard the enable sentence 140 ms after the list, before any audio (PM, 2026-12-08, option a).
+        describe('pressed on the dial', () => {
+          const pressing = async (run: (dial: Dial, id: string, port: DevicesPort, listener: Listener) => Promise<void>,
+            transcribe = vi.fn(async () => WORDS)) => {
+            const { port, listener } = withNeeds({ transcribe })
+            port.swarms(null)
+            port.observed(inGhostty())
+            await plugged([NEEDS], async ([dial]) => {
+              const id = ring(listener, ASK)
+              await eventually(() => expect(items(framed(dial, 'needs').at(-1))).toEqual([expect.objectContaining({ id, act: 'v' })]))
+              await run(dial, id, port, listener)
+            })
+            return { listener, transcribe }
+          }
+
+          it('records, waits for its poll, then the words go to it and the card closes', async () => {
+            const { listener } = await pressing(async (dial, id, port) => {
+              dial.voice({ agentId: ID, replyId: id })
+              await vi.advanceTimersByTimeAsync(1_000)
+              expect(framed(dial, 'voice.error')).toEqual([])
+              const poll = polls(port)
+              await eventually(() => expect(framed(dial, 'voice.transcript'))
+                .toEqual([expect.objectContaining({ agentId: ID, text: WORDS })]))
+              expect(await poll).toEqual({ text: reply(id, ASK) })
+            })
+            expect(left(listener)).toEqual([])
+          })
+
+          it('with no poll in 5 s, says how to reach it then, and keeps the card', async () => {
+            const { listener, transcribe } = await pressing(async (dial, id) => {
+              dial.voice({ agentId: ID, replyId: id })
+              await vi.advanceTimersByTimeAsync(4_900)
+              expect(framed(dial, 'voice.error')).toEqual([])
+              await eventually(() => expect(framed(dial, 'voice.error')).toEqual([expect.objectContaining({ message: CLAUDE_PLUGIN_OFF })]))
+              expect(framed(dial, 'voice.transcript')).toEqual([])
+            })
+            expect(transcribe).toHaveBeenCalledOnce()
+            expect(left(listener)).toEqual([ASK])
+          })
+
+          // No poll will come (claudePluginOn): refused at its start, with no audio taken, as before.
+          it('with Harness\'s plugin off in its home, refuses it at its start', async () => {
+            pluginOff()
+            const { listener, transcribe } = await pressing(async (dial, id) => {
+              dial.voice({ agentId: ID, replyId: id })
+              await eventually(() => expect(framed(dial, 'voice.error')).toEqual([expect.objectContaining({ message: CLAUDE_PLUGIN_OFF })]))
+            })
+            expect(transcribe).not.toHaveBeenCalled()
+            expect(left(listener)).toEqual([ASK])
+          })
+        })
       })
 
       it('is a button on the dial, whose recording reaches the agent with the card quoted, the row gone before the dial is told', async () => {
