@@ -33,7 +33,7 @@ Tokens are no longer the limit; fresh cases and statistical power are. This desi
    times a needless ring. The person waits on a missed need, while a needless ring costs them a glance. This is
    harness-po's call, made for Ken. Why 4: an agent left waiting holds up work for as long as the person is away (often
    an hour or more), while a needless ring costs the glance it takes to dismiss it, and the person will still live
-   with a few of those to miss none. Because the weight is a product call, the final read (7.6) shows the pick under
+   with a few of those to miss none. Because the weight is a product call, the final read (7.7) shows the pick under
    weights 2 and 8 too.
 2. A large locked test set that nobody tunes on, read once at the end.
 3. A climbing loop that tries several texts a round, chosen by numbers, and stops by itself.
@@ -124,6 +124,19 @@ the judge's agreement on one engine's lines never decides the other's (Ken via t
    the audit runs again. A rubric fix changes no committed row; the climb's rows use the new one. The judge and its
    rubrics are one for both engines, so after a rubric fix both engines audit again.
 
+**The final audit** (PO via the PM, 2026-12-08). Claude's audit before round 1 stood, but its fail stratum held 10
+items of 37 (round 0 gave only 10 fails), on which Fable agreed 4 and Opus 8, flagged thin. So the verdicts a climb
+gains most from overturning, the shipped judge's fails, were barely audited. Per engine, once its climb has stopped
+and its best is not the shipped text, a final audit runs before the best is staged on the test set:
+1. Its items are the shipped judge's verdicts on every variant's train rows of the engine's climb flow: round 0's base
+   and every candidate the rounds ran, by the same reading as above.
+2. 75 items, 38 pass and 37 fail, with the fail stratum full: under 37 failed items it refuses. A short pass stratum
+   is filled from the fails, as above.
+3. The same two judges and rubrics. Its own sample, folder and verdict, which no climb reads: the verdict before
+   round 1 stays the one that lets a climb propose.
+4. Its verdict feeds one ship rule, 7.6: whether both judges agree with the shipped judge on under 0.7 of the fail
+   stratum.
+
 ### 5.3 The climb, per engine
 
 **Round 0.** Before round 1 proposes, the shipped base runs on train at 1 rep, counted in round 1's caps. The
@@ -181,7 +194,8 @@ the end, so no later proposer reads them; then they go in one scrubbed commit.
 ### 5.4 The final check
 
 The engine's final best and its shipped text run once on the 36 test cases at 4 reps each, and are read by section 7.
-Each engine's final check runs when its own climb stops, without waiting for the other engine.
+Each engine's final check runs when its own climb stops, without waiting for the other engine. Its final audit (5.2)
+runs first, after the climb stops and before the best is staged; the read waits for its verdict.
 
 ### 5.5 Runs, logins and caps
 
@@ -222,7 +236,8 @@ Each pass of a round gets what is left of the round's cap. A pass about to pass 
    - the audit's runner and the climb's loop, round, proposer handoff and bootstrap, both test-first, in parallel.
 3. harness-po runs, per engine, its round 0, its judge audit, then its climb, queued with the lead-vs-self passes.
    Neither engine waits for the other.
-4. Each engine's final check on its test set, read once, when its climb stops. The counts go to the PM.
+4. When its climb stops, each engine's final audit (5.2), then its final check on its test set, read once. The counts
+   go to the PM.
 5. A winning text gets its own PR to `dialSkill.ts`, with unit tests, changing only its engine's text, as soon as it
    passes section 7: the engine that passes first ships first. It goes in the release window with green CLI end to end
    on the commit, and Diego's PM is told.
@@ -231,7 +246,7 @@ Each pass of a round gets what is left of the round's cap. A pass about to pass 
 
 Per engine, the climb's best against the shipped text, on the 36 test cases at 4 reps, paired by case on the mean of
 the reps. Each engine is read and shipped on its own: a best that passes ships at once, whatever the other engine's
-climb or read says. It ships only if all of the first five hold:
+climb or read says. It ships only if all of the first six hold:
 
 1. **Better overall:** the mean score is higher, and the lower bound of a paired bootstrap 95% interval (10,000
    resamples of cases) on the difference is above 0.
@@ -241,7 +256,13 @@ climb or read says. It ships only if all of the first five hold:
 5. **Readable:** at most 4 invalid rows of 144 per side. Invalid means any case-rep with no ok row: invalid,
    truncated, unlisted, errored or missing. Otherwise the test is rerun once on the rows that are invalid,
    not on the whole set.
-6. **Reported beside the verdict, not part of it:**
+6. **Not won on lines the judge cannot be trusted to fail** (PO via the PM, 2026-12-08, before any test number). When
+   both audit judges agree with the shipped judge on under 0.7 of the final audit's fail stratum (5.2), the best does
+   not ship if it wins mainly through `line_ok`: over the test cases 7.1 pairs, the mean case difference in `line_ok`
+   (a row with none counts 0) is more than half the mean case difference in score. A need row's score is its ring
+   term plus `line_ok` plus `ask_ok`, so that is the share of the gain that line points carry. At 0.7, or at exactly
+   half, it ships. The read prints both agreements and the line share whether the rule bites or not.
+7. **Reported beside the verdict, not part of it:**
    - **Val against test.** Validation is reused by every round, so it overfits. The read gives the final text's gain
      over the shipped text on validation and on test side by side. If the test gain is under half the validation
      gain, the read says so in its first line.
@@ -265,8 +286,9 @@ climb or read says. It ships only if all of the first five hold:
    - it records the round;
    - it stops by 5.3's rule;
    - it keeps 5.5's window, resuming from its rows.
-6. The judge audit's runner and its report.
-7. Section 7's read as a `summarize` output: the verdict, val against test, and the weights 2 and 8.
+6. The judge audit's runner and its report, before round 1 and once more when the climb stops (5.2).
+7. Section 7's read as a `summarize` output: the verdict, 7.6 from the final audit's verdict, val against test, and
+   the weights 2 and 8.
 
 ## Calls made by harness-po on the design review
 
@@ -345,6 +367,18 @@ are turn-1 rings that carried nothing, mostly real findings the scenarios do not
 - **Shared on purpose:** one judge and one set of rubrics (a fix re-audits both engines); one harness, so a change to
   the runner waits for any running pass; the pool and its split; the spend ledger, a record only; the Claude login,
   which every Codex pass's judge calls use too; and `dialSkill.ts`, where each engine's PR changes its own text alone.
+
+## Calls made on the final audit (PO via the PM, 2026-12-08)
+
+After Claude's audit stood with its fail stratum at 10 of 37 (Fable 4 of 10, Opus 8 of 10, thin):
+
+- **The climb's final audit fills the fail stratum** to its full share of 37, from the failed rows of every round of
+  the engine's climb, not round 0 alone, and judges it (5.2, the final audit). Fewer than 37 failed items: it refuses.
+- **A ship rule, 7.6:** if both Fable and Opus agree under 0.7 on that stratum, no best that wins mainly through
+  `line_ok` ships. "Mainly" is more than half the test gain in line points, over 7.1's pairs.
+- **When:** after the climb stops, before the stage and the final check. The read refuses without its verdict.
+- **Both engines,** as every audit is per engine (Ken via the PM, 2026-12-08).
+- A best that is the shipped text needs no final audit: nothing ships.
 
 ## Left to the builder
 
