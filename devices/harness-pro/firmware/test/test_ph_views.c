@@ -56,7 +56,6 @@ static void check_baked(void)
     CHECK(flat > 0 && pod_cell_bakes() == flat && pod_cell_bake_px() == px && px <= 360u * 1024u);
 }
 
-// Page dots (a small anti-aliased pill in the bottom band, y >= 660): Pets has none on any page.
 // The agent room, Recap and Talk draw on the Harness Max's black (#4900), with no floor shadow under the pet (the Max has none).
 static const unsigned BLACK = 0x000000;
 static int floor_runs(void)   // the old shadow: a 28 px gradient pill in 12 % black over PH_ROOM_BG
@@ -67,6 +66,7 @@ static int floor_runs(void)   // the old shadow: a 28 px gradient pill in 12 % b
 }
 // The thought bubble's 2 px edge (and its dots'), lifted for the black ground (#4900): runs of that colour, and of the old warm edge.
 static int rgb_runs(unsigned rgb) { int n = 0; for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == K_RECT_AA && S.runs[i].fg == ht_rgb(rgb); return n; }
+// Page dots (a small anti-aliased pill in the bottom band, y >= 660): Pets has none on any page.
 static int dot_runs(void) { int n = 0; for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == K_RECT_AA && (S.runs[i].w == 12 || S.runs[i].w == 11 || S.runs[i].w == 32) && S.runs[i].pro_height <= 12 && S.runs[i].y >= 660; return n; }
 static bool centred_run(const ht_run_t *r) { return r && r->x + r->w / 2 >= 360 - 2 && r->x + r->w / 2 <= 360 + 2; }
 
@@ -1154,7 +1154,7 @@ int main(void) {
             int bars = 0, bubbles = 0;
             for (int i = 0; i < S.count; i++) {
                 bars += S.runs[i].pro_kind == K_RECT && S.runs[i].w == 9;
-                bubbles += S.runs[i].pro_kind == K_RECT_AA && (S.runs[i].fg == ht_rgb(0xC6AAEF) || S.runs[i].fg == ht_rgb(0x2C2826) || S.runs[i].fg == ht_rgb(ph_mix(0xC6AAEF, PH_ROOM_BG, 50)));
+                bubbles += S.runs[i].pro_kind == K_RECT_AA && (S.runs[i].fg == ht_rgb(0xC6AAEF) || S.runs[i].fg == ht_rgb(0x2C2826));
             }
             CHECK(bars == 0 && bubbles == 0 && dot_runs() == 0);
             CHECK(S.background == ht_rgb(BLACK) && floor_runs() == 0 && text_run("landing") && centred_run(text_run("landing")));

@@ -90,7 +90,7 @@ void ph_card_art(ht_scene_t *, int cx, int cy, int side, const pod_model_t *, co
 // ---- Agent, Recap, Talk, Notices, Update (ph_agent.c, ph_recap.c, ph_talk.c, ph_inbox.c, ph_ota.c) ----
 // Agent and Recap draw the pet's room (ph_room, below): no bar, the agent's name, its pet and its bubble.
 void ph_view_agent(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
-// Recap (mockup "the pet signs it", group centred): a finished or failed agent's recap on a navy ground, no title: a speech bubble (x 60, 600 wide, only as
+// Recap (mockup "the pet signs it", group centred): a finished or failed agent's recap on the Max's black (PH_AGENT_BG), no title: a speech bubble (x 60, 600 wide, only as
 // tall as its text: 28 px above and below, 34 at the sides, at most 8 ph_rg_36 rows 46 px apart; failed: pink). A tail under its bottom left, then the who
 // row: the pet (RELAX, REST when failed) in a 150 px box at x 16 and the agent's name (ph_sb_34) beside it, centred on the pet. The group is centred
 // vertically (40 px clear at least). 8 rows or fewer: no hit, no scroll, a vertical drag scrolls the host's pane. Longer: up to 16 rows (row 16 lighter and
@@ -104,7 +104,7 @@ void ph_view_talk(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t 
 // Ms to its next change: the pet's next step, never sooner than the 66 ms beat (the listening scene costs a frame each).
 uint32_t ph_talk_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
 // Today's listening (sending) screen for that name and engine, for a voice reply to any agent; started_ms is the recording's (the send's) start. Adds the
-// full-screen POD_A_TALK hit while not sending, last. name NULL or "": the room's ground alone. ph_view_talk and ph_talk_next_ms call these with the frame's agent.
+// full-screen POD_A_TALK hit while not sending, last. name NULL or "": the black ground (PH_AGENT_BG) alone. ph_view_talk and ph_talk_next_ms call these with the frame's agent.
 void ph_talk_scene(pod_out_frame_t *, const char *engine, const char *name, bool sending, uint32_t started_ms, uint32_t now_ms);
 uint32_t ph_talk_scene_next_ms(const char *engine, const char *name, bool sending, uint32_t started_ms, uint32_t now_ms);
 // Notices: "Notices" at the left with "N new" after it, then rows from y 120, 170 px apart, three visible, scrolled by rows: the asking agents
