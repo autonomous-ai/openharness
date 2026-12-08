@@ -363,6 +363,28 @@ static bool inside(const pod_hit_t *h, int x, int y)
     return x >= h->x && x < h->x + h->w && y >= h->y && y < h->y + h->h;
 }
 
+static void contact_drop(pod_ui_t *u);
+// A contact is the screen's it began on (#4866): the card, or the stack's depth and its top frame's view, agent and tab. The same
+// agent's Agent <-> Recap flip is the same screen (a recap's drag goes on across it, recap_drag); under the card only the card counts.
+static void screen_mark(pod_ui_t *u)
+{
+    const pod_frame_t *f = top(u);
+    u->down_depth = u->nav.depth;
+    u->down_card = u->nav.card.up;
+    u->down_view = f->view;
+    pod_copy_str(u->down_agent, sizeof u->down_agent, f->agent);
+    pod_copy_str(u->down_tab, sizeof u->down_tab, f->tab_id);
+}
+static bool agent_view(pod_view_t v) { return v == POD_V_AGENT || v == POD_V_RECAP; }
+static bool same_screen(const pod_ui_t *u)
+{
+    const pod_frame_t *f = top(u);
+    if (u->nav.card.up != u->down_card) return false;
+    if (u->down_card) return true;
+    return f && u->nav.depth == u->down_depth && (f->view == u->down_view || (agent_view(f->view) && agent_view(u->down_view))) &&
+           !strcmp(f->agent, u->down_agent) && !strcmp(f->tab_id, u->down_tab);
+}
+
 // Scroll counts rows (pod_scroll_pitch px each), not pixels: travel accumulates, half a row of it steps one row,
 // and the offset stays within the screen's last valid row. True when the offset moved.
 static bool scroll_rows(pod_ui_t *u, int travel_px, uint32_t now_ms)
@@ -636,6 +658,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         u->sw_vx = 0;
         u->sw_last_x = x;
         u->sw_last_ms = now_ms;
+        screen_mark(u);
         // The later hit is drawn on top of the earlier ones: the last added wins.
         int pick = -1;
         for (int i = (int)u->frame.hit_count - 1; i >= 0; i--)
@@ -670,6 +693,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         }
         return none;
     }
+    if (!same_screen(u)) contact_drop(u);   // a feed replaced the screen under the finger: the rest of the contact is for nobody
     if (down) {
         if (!u->down || u->cancelled || u->ban_touch) return none;
         if (iabs(x - u->start_x) > POD_TAP_SLOP || iabs(y - u->start_y) > POD_TAP_SLOP) u->talk_armed = false;
