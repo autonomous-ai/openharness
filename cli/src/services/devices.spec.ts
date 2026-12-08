@@ -12539,9 +12539,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       // `turns.send` answers nothing of the pane, so its card could not close on "reached": its words go by the core's
       // delivery, under an id of the devices' own, which tells (#4829).
       describe('on a Harness pane\'s card', () => {
-        /** The devices beside h1, named `web`, in its pane: the core's deliveries, told back by [tell]. */
-        const paneRig = (over: Parameters<typeof devices>[0] = {}) => {
-          const core = bound()
+        /** The devices beside h1, named `web`, in its pane, its engine [engine]: the core's deliveries, told back by [tell]. */
+        const paneRig = (over: Parameters<typeof devices>[0] = {}, engine = 'claude') => {
+          const core = paned(() => [{ agentId: 'h1', registeredAt: 1, engine, sessionId: 's-h1' }] as RegisteredSession[])
           vi.mocked(core.agents.displayName).mockReturnValue('web')
           const listeners: Array<(event: TurnDelivery) => void> = []
           vi.mocked(core.turns.onDelivery).mockImplementation((listener) => {
@@ -12577,6 +12577,24 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(left(listener, 's-h1')).toEqual([])
           expect(ends()).toEqual(['[device] notice · voice'])
           expect(logs).toContain('[device] pane words · reached')
+        })
+
+        // Codex in its pane as Claude Code (Diego, 2026-12-08): its card's words go by the same delivery.
+        it('Voice on a Codex card delivers the words with the card quoted, never by turns.send, and the card goes once delivered', async () => {
+          const { listener, core, delivered, tell } = paneRig({ transcribe: async () => WORDS }, 'codex')
+          await plugged([NEEDS], async ([dial]) => {
+            const id = ring(listener, ASK, 's-h1', 'codex')
+            await eventually(() => expect(items(framed(dial, 'needs').at(-1)))
+              .toEqual([expect.objectContaining({ id, agentId: 'h1', act: expect.stringMatching(/^v/) })]))
+            dial.voice({ agentId: 'h1', replyId: id })
+            await eventually(() => expect(delivered()).toEqual(['h1', reply(id, ASK), DIAL_ID]))
+            expect(left(listener, 's-h1', 'codex')).toEqual([ASK])
+            tell('delivered')
+            await eventually(() => expect(framed(dial, 'voice.transcript')).toEqual([expect.objectContaining({ agentId: 'h1', text: WORDS })]))
+          })
+          expect(core.turns.send).not.toHaveBeenCalled()
+          expect(left(listener, 's-h1', 'codex')).toEqual([])
+          expect(ends()).toEqual(['[device] notice · voice'])
         })
 
         it('Clarify on a Claude Code card delivers Clarify\'s text, and the card goes', async () => {
