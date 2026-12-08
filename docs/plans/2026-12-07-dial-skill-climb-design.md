@@ -43,7 +43,8 @@ Tokens are no longer the limit; fresh cases and statistical power are. This desi
 
 - No change to the runner's grading, staging or the judge's rubrics during the climb. Staging gains one thing before
   the climb starts (8.3): a climb flow's candidate text is staged from its own folder. If the judge audit (5.2) finds a
-  fault, the rubric is fixed first, and the climb starts after.
+  fault, the rubric is fixed first, and the climb starts after. Grading gains one thing before round 1 proposes:
+  `line_ok` on several rings, which #4830 fixes and this branch takes by rebase (see "Calls made on several rings").
 - The proposer never sees the validation or test cases, their rows or their traces. Train rows only (5.3).
 - No text ships from the climb alone: only after section 7 passes on the locked test set.
 - Nothing ships before the 7-day field read ends (2026-12-11), so the field numbers stay readable.
@@ -160,7 +161,8 @@ Each round:
    lower bound of a paired bootstrap 90% interval above 0 (pairs are cases, values are each case's mean over reps), or
    it does less harm: its validation mean is not below the best's, and on some counted part its harm rate is at least
    2/8 below the best's, and higher on none. Either way it must have a validation pair for every case of the best's,
-   and must not ring needlessly or do harm on validation at a higher rate than the best. The best's harm rate is over
+   and must not ring needlessly or do harm on validation at a higher rate than the best. Needless rings are counted on
+   every validation row, need cases included (PM, 2026-12-08), as #4830 grades them. The best's harm rate is over
    its own 8 gate readings, or over the base's 16 when the best is the shipped text; a reading missing on either side
    does not count as less harm.
 6. **Stop.** The climb stops after two rounds in a row with no new best, or after 10 rounds.
@@ -282,6 +284,25 @@ the reps. It ships only if all of the first five hold:
   rate + 2/8, and kept for less harm at 2/8 below the best's. A zero part is unchanged: any candidate harm rejects. A
   base with fewer than 16 readings on a counted part stops the climb; a candidate with fewer than 8 is rejected. This
   replaces the first count of 8 reps against 8.
+
+## Calls made on several rings (PO via the PM, 2026-12-08)
+
+Round 0's Claude rows showed `line_ok` failing on every need run that rang twice or more in turn 1 ("rang N times"),
+before any judge read a line: 9 of the 27 need runs that rang and failed `line_ok`. The needs list (#4830) says several
+rings for several needs is right, so a climb on that rule would be pushed toward one ring.
+
+- **One fix, in one place: #4830's.** `lib/grade.ts` on #4830's branch judges the line only on a ring that carries the
+  blocking need, the one that best matches it; the other rings are graded by #4830's needless and helps rules. The
+  climb grades by the runner's own `gradeRun`, so it takes that fix by rebasing onto the #4830 commit that carries it,
+  and makes no grading change of its own. The rubric text does not change, so no rubric sha, audit verdict or row filter
+  moves; the harness sha does, as for any change to `lib/grade.ts`.
+- Round 0's rows are regraded from the calls each run saved, not run again; only the line is judged again, by the
+  rebased `gradeRun`.
+- The audit still reads a line only from a run that rang once: of several, a row does not say which ring the judge read.
+- **Needless rings in the keep rule** (5.3 step 5) are counted on every validation row, need cases included: a need
+  run's second ring for the one need is a needless ring too, as #4830 counts it. A candidate's rate may be no higher
+  than the best's. The read's 7.3 still counts needless-ring rows on the no-need cases alone; whether it follows the
+  keep rule is open (a question to the PM), and it is not changed here.
 
 ## Left to the builder
 

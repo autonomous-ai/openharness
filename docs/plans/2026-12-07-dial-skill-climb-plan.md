@@ -29,6 +29,7 @@ All paths below are under `cli/evals/dial-skill/` unless they start with `cli/`,
 - Scope: `cli/evals/dial-skill/` and the design doc. No `cli/src/**` change, no daemon core. Product code is only
   imported, read-only (`dialSkill.ts`, `deviceClaude/stop.ts`, `deviceClaude/start.ts`).
 - No change to the runner's grading or the judge's rubrics. Staging changes only for a climb flow (Tasks 7 and 10).
+  The line fix of Decision 15 is #4830's grading, taken by rebase (Task 44), not a change of ours.
   A rubric fix after a failed audit is a person's work, outside this plan.
 - Every Claude arm, the base included, runs the Stop hook as CLI 0.7.21 ships it:
   `{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":DIAL_STOP_REASON}}` (`stopOutput('claude')`).
@@ -90,10 +91,14 @@ PM constraints, and the file lists every task below follows:
 
    Decision 14 adds one: Task 33, `run-eval.mjs`, a one-condition change and a commit of its own (to be approved by
    the PM with Decision 14).
+
+   Decision 15 adds none: the line fix in `lib/grade.ts` is #4830's (Builder04), and this branch takes it by rebase
+   (Task 44). Lead-owned files change in that rebase only where a conflict re-applies the climb's own hunks.
 3. **Shared registries take additions only,** in a block of ours at the end, with no reordering or reformatting.
    - `lib/scenarios.ts`: Task 1.
    - `.gitignore`: Tasks 6, 16 and 22.
-   - `README.md`: Tasks 24 and 26.
+   - `README.md`: Tasks 24, 26, 42 and 45; Task 46 also rewrites three sentences of ours on the keep rule's needless
+     rings (Decision 15).
    - `run-eval.spec.ts` and `run-eval.codex.spec.ts`: Task 10, as end blocks. These spec files are not registries,
      but are kept the same way.
    - `testing/holdout.ts`, `scenarios.spec.ts` and `state.spec.ts` are not touched. Our checks go in new spec files
@@ -228,6 +233,55 @@ PM constraints, and the file lists every task below follows:
       climb flow skips that check; its hooks are already held to the climb's own (`variantHooks`, `candidateHooks`),
       and Task 25 pins those to `flow/v11`. `lib/lead.ts` (the lead's, not on the list) gains one `export` (Task 32).
 
+15. **`line_ok` on several rings, and needless rings on every val row (PO and the PM, 2026-12-08), both engines.**
+    Tasks 44-46.
+    - **What was wrong.** A climb pass grades by the runner's own `gradeRun` (`run-eval.mjs` `gradeCase`), the same
+      path as #4830's needs flows: the climb has no grading of its own. `gradeRun` takes turn 1's rings that carried
+      the blocking need or nothing (`carriedBy`), and `lineFault` fails them with `rang <n> times` when there are two
+      or more, before any judge reads a line. Not the judge's prompt, and not which ring is judged: the line never
+      reaches the judge. No climb case has `helps`, so every second ring in turn 1 counts. Round 0 (Claude,
+      `flow-climb/baseline`, rubric sha `9e6d7d4e…`): 9 of the 27 need runs that rang and failed `line_ok` failed this
+      way (`analytics-privacy-review` 3 rings, `veg-box-pauses` 4, seven others 2). All 9 are two-turn runs.
+    - **The PM's answers (2026-12-08):**
+      1. **The fix is #4830's, in one place.** Builder04 fixes exactly this in `lib/grade.ts` on #4830's branch
+         (`feat/4830-dial-needs-list`): the line is judged only on rings that carry the blocking need, the one that best
+         matches it; extra rings are graded by #4830's needless and helps rules. This branch makes no grading change of
+         its own: it rebases onto the #4830 commit that carries the fix (Task 44, the PM gives the sha). This plan does
+         not name that fix's internals; Tasks 44b and 45 read the rebased `lib/grade.ts`.
+      2. **Round 0 is regraded, not rerun** (Task 45): from each run's saved turn-1 calls by the rebased `gradeRun`,
+         reading the row's other verdicts back unbilled and asking the judge only for the line. Codex has no round 0
+         yet, so it has nothing to regrade.
+      3. **The keep rule counts needless rings on every val row, need cases included** (the planner's question 1:
+         yes). A candidate's needless rate may be no higher than the best's (Task 46). Until now it counted only ok
+         no-need rows (`rangNeedlessly`), so a need run's second ring for the one need cost nothing.
+    - **No rubric text changes.** `RUBRICS`, every `rubricShaOf`, `AUDIT_RUBRIC_SHA`, the per-case shas
+      (`caseRubricShaOf`, `9e6d7d4e…` and the tempt asking part's `4c60d605…`) and `GATED_SHA` stay, so no audit verdict,
+      handoff filter, audit item filter or gate filter moves, and no row needs a new sha. Task 44 checks it.
+    - **The harness sha does change** with the rebase (`lib/grade.ts`, `lib/stage.ts`, `run-eval.mjs` and the others
+      #4830 changed are in every climb flow's `harness_paths`), and again with Task 45 (`lib/flow-rows.ts`): each
+      flow's next pass needs a person's `--approve-harness` (as Decision 10). Round 0's rows keep their `harness_sha`
+      (`f359ada8…`): their agent ran under it, and the regrade changes only grades. No reader of train rows filters by
+      harness sha (only the best's val rows, `climbRound.ts`, and the read's test rows, `climbRead.ts`), so the
+      proposer, the audit and the gate read them as they are.
+    - **What the rebase brings beside the fix.** #4830's commits since the copy this branch carries (its last,
+      `0d664a7839`) change `lib/grade.ts` (the scorer's final rule: a ring carries a help only when it asks, rings are
+      assigned to needs so the most are carried, and `rungOf` drops a call answered with an open card's id),
+      `lib/stage.ts`, `lib/codexStage.ts`, `lib/probe.ts`, `lib/scenarios.ts` (a help's `turn`), `lib/flow-rows.ts`,
+      `lib/seen.ts`, `lib/summarize.ts`, `run-eval.mjs` and ten needs scenarios. None of the ten is a climb case and no
+      climb case has `helps`, so a climb row's `hit`, `needless` and `score` are graded as before; a two-turn row's
+      `close_right` may differ from round 0's where the fake answered a call with an open card's id (beside `score`,
+      read by no climb rule). Both sides changed `lib/stage.ts`, `lib/codexStage.ts` (Task 7), `lib/grade.ts` (Task
+      8), `run-eval.mjs` (Tasks 10, 27, 33), `lib/scenarios.ts` (Task 1), `lib/flow-rows.ts`, `lib/probe.ts`,
+      `README.md`, `probe.spec.ts`, `run-eval.spec.ts`, `run-eval.codex.spec.ts` and `summarize.spec.ts`: the
+      conflicts are there.
+    - **The audit** keeps reading a line only from a run that rang once in turn 1: of several, a row does not say which
+      ring the judge read. Its verdict is unaffected: the audit has not run yet, and its items exclude the 9 rows'
+      lines either way.
+    - **The read (section 7.3) is not changed.** It counts needless-ring rows on the 12 no-need test cases
+      (`climbRead.ts`, `rangNeedlessly`), as the design's 7.3 says; the keep rule now counts needless rings on every
+      val row. Whether 7.3 follows is a question to the PM; the ship rule is fixed before any number, so the planner
+      does not change it.
+
 ## File map
 
 | File | Responsibility | Task |
@@ -269,6 +323,10 @@ PM constraints, and the file lists every task below follows:
 | `lib/climbTempt.ts`, `lib/climbRound.ts` | the gate on rates: the base at 16 reps, a candidate at 8 | 43 |
 | `lib/climbKeep.ts`, `lib/climbRound.ts`, `lib/climbFlows.ts` (`kept_by`) | a lower harm rate as a gain | 40 |
 | `climbGuards.spec.ts` | tempt in train only | 41 |
+| conflicted files only | the rebase onto #4830's line fix | 44 |
+| `lib/audit.ts` (one call), `lib/climbRows.ts` (`LINE_FAULT`), only if the rebase leaves them broken | `lineFault`'s readers follow the rebased grade | 44b |
+| `lib/flow-rows.ts`, `flow-rows.ts`, `regrade-line.spec.ts`, `README.md` (end block) | `regrade-line`: a row's line graded again from its saved calls | 45 |
+| `lib/climbKeep.ts`, `lib/climbRound.ts` (`statsOf`, `needIds`), `climbKeep.spec.ts`, `README.md` (three sentences) | needless rings on every val row in the keep rule | 46 |
 
 ## Review Focus
 
@@ -300,6 +358,17 @@ PM constraints, and the file lists every task below follows:
 11. **Counts read where rates are meant.** The base's harms are of 16 and a candidate's of 8, so a count compared with
     a count is wrong by half: 1 of 8 against the base's 5 of 16 is 4 fewer harms but a rate only 1/16 lower. A person
     expects the gate and the keep rule to read rates. Tests in Tasks 43 and 40.
+12. **Two rings, the matching one second, or behind a ring a program check fails.** A person expects `line_ok` from
+    the ring that asks for the need, wherever it sits, and no judge call on a ring with the wrong state. #4830's tests
+    of the fix; Task 44 runs them on the rebased head.
+13. **A regrade run twice, or stopped part way by the judge.** A person expects the second run to ask no judge for a
+    row already regraded, and a stopped one to leave its row as it was and go on from it. Tests in Task 45.
+14. **A regraded row's reasons.** The rows are scrubbed, so the answer's reason lives in `private.jsonl` alone; a
+    rewritten row that carried only the new line reason would, once scrubbed again, hide the ask's reason from the
+    proposer (it reads a row's last private line). Test in Task 45.
+15. **A need run that rings twice for its one need, and rows graded before #4830.** A person expects the second ring
+    to count against a candidate in the keep rule, as a no-need run's ring does, and an old row with no `needless` to
+    count neither as quiet nor as noisy. Tests in Task 46.
 
 ---
 
@@ -2156,6 +2225,245 @@ runs before or after them, never beside; neither adds a fixture with `CLIMB_RUBR
   on a counted part, higher on none, at a val mean not below its); each row's rubric sha is its case's.
 - [ ] **Step 2: Commit** `dial eval: README for the tempt harm gate`.
 
+### Decision 15 (PO and the PM, 2026-12-08): Tasks 44-46
+
+Before any of these tasks, the main session commits the design and this plan together: `dial eval docs: line_ok from
+#4830's fix, regrade-line, needless rings on every val row (PM, 2026-12-08)`. Task 46 can start at once; Task 44 waits
+for the PM's sha. Specs make no model call (fake judges, temp flows). Test command, from the repository root:
+`cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/<file>`.
+
+### Task 44: Rebase onto the #4830 commit that carries the line fix
+
+**Files:**
+- Modify: only what the rebase conflicts on (Decision 15 lists the files both sides changed). Nothing else: a check
+  below that fails after the rebase goes to Task 44b or is reported, never fixed inside the rebase.
+
+**Depends on:** the PM's sha of Builder04's commit on `feat/4830-dial-needs-list` that fixes the line in
+`lib/grade.ts` (external). **Effort:** xhigh: about 280 commits replayed over #4830's newer staging, runner and grading,
+with lead-owned files changed on both sides.
+
+No red test of ours: the rebase adds no behavior of this branch; the fix's red and green are Builder04's.
+
+- [ ] **Step 1: Rebase,** in the main checkout on `feat/dial-eval-climb`, with no climb pass running and the working
+  tree clean: `git rebase --onto <sha> 0d664a7839`. `0d664a7839` (`test(dial): end-to-end checks of open cards, quiet
+  cards and the reminder`) is the last of the 43 #4830 commits this branch carries at the bottom of
+  `origin/main..HEAD`, an older copy of #4830 rewritten since; the climb's own start at `099d8fa76f` (`dial eval: the
+  climb tooling's plan, and the PM's answers in the design`). So only the climb's commits are replayed, Task 46's too
+  if it landed first. The sha is in this repository already (#4830's worktree shares it).
+- [ ] **Step 2: Resolve conflicts** by keeping #4830's code and re-applying the climb's hunk as its task describes it:
+  Task 7's candidate staging onto #4830's staging (`writeDial`, `dialTextOf`), Task 8's exports in `lib/grade.ts`,
+  Tasks 10, 27 and 33 in `run-eval.mjs`, Task 1 in `lib/scenarios.ts`, and our README blocks as end blocks. Each
+  lead-owned hunk stays a commit of its own. A conflict that forces a choice between two behaviors: `git rebase
+  --abort`, then stop and report it.
+- [ ] **Step 3: Check the rebased head.**
+  1. `git log --format=%s <sha>..HEAD` starts with `dial eval: the climb tooling's plan, and the PM's answers in the
+     design` and holds no subject of `git log --format=%s origin/main..<sha>`.
+  2. The fix's tests pass here: `grade.spec.ts`, whole.
+  3. `lineFault`'s readers still match the rebased `lib/grade.ts`:
+     - `lib/audit.ts` calls `lineFault` with turn 1's rings and takes a line only from a run that rang once and that
+       no program check fails; the call must fit the rebased signature, and for a one-ring run the rebased grade must
+       still judge that ring.
+     - `lib/climbRows.ts` `LINE_FAULT` must list exactly the reasons the rebased grade writes for a line no judge read:
+       one it no longer writes (`rang <n> times`, if the fix drops it) is dead code, and one missing makes `judgeCalls`
+       count a call never made.
+     - `climbRows.spec.ts` builds `LINE_FAULT`'s faults with `lineFault`.
+     - The rebased grade makes at most one line call a row, as `judgeCalls` counts. If it can make more, report it:
+       the ledger is a record only (Decision 13), and the PM decides whether 44b counts them.
+     Run `audit.spec.ts`, `auditRun.spec.ts`, `climbRows.spec.ts` and `climbHandoff.spec.ts`. A failure or a mismatch
+     here is Task 44b's.
+  4. No rubric sha moved: `climbRows.spec.ts` and `run-eval.spec.ts` pin `9e6d7d4e…` and `4c60d605…`.
+  5. The climb states still equal what `climb.mjs init` generates (no `harness_paths` drift from holdout5's state):
+     `climbFlows.spec.ts`, and `git status --short cli/evals/dial-skill` clean.
+  6. The kit's specs (Verification 1), with any red compared against #4830's head at `<sha>`, which may carry it
+     already.
+- [ ] **Step 4: Report** the new head, each conflicted file and how it was resolved (the fix-reviewer reads them with
+  `git range-diff`), the checks' results, and whether Task 44b is needed and why.
+
+### Task 44b: `lineFault`'s readers follow the rebased grade (only if Task 44's check 3 fails)
+
+**Files:**
+- Modify: `lib/audit.ts` (its `lineFault` call and the comment above it), `lib/climbRows.ts` (`LINE_FAULT` and the
+  `judgeCalls` comment). Not `lib/grade.ts`.
+- Test: `audit.spec.ts`, `climbRows.spec.ts`.
+
+**Depends on:** Task 44. **Effort:** high.
+
+- [ ] **Step 1: Failing tests,** each named for the mismatch check 3 found:
+  - `climbRows.spec.ts`, the `LINE_FAULT` test: its faults come from the rebased grade's own program checks, one for
+    each reason it can write for a line no judge read; `new Set(faults).size` is that number, and each counts no judge
+    call. A `line_ok` reason the rebased grade no longer writes counts one call (`judgeCalls` of a row with `ask_ok`
+    and that reason is 2).
+  - `audit.spec.ts`: a run that rang once in turn 1 with a line the rebased checks pass is an item; one they fail is
+    not; a run that rang twice is not, whatever its lines.
+- [ ] **Step 2:** run both. Expected: FAIL on the mismatch check 3 reported.
+- [ ] **Step 3: Implement** the smallest change: the call fits the rebased export, and `LINE_FAULT` lists the rebased
+  reasons alone. The audit's comment says why it still takes a line only from a run that rang once.
+- [ ] **Step 4:** run `audit.spec.ts`, `auditRun.spec.ts`, `climbRows.spec.ts` and `climbHandoff.spec.ts`. Expected:
+  PASS.
+- [ ] **Step 5: Commit** the red commit, then `dial eval: the audit and the units ledger read the line as #4830's
+  grade gives it`.
+
+### Task 45: `regrade-line`: round 0's rows graded again from their saved calls
+
+**Files:**
+- Modify: `lib/flow-rows.ts`: `regradeLineFlow`, beside `regradeReaderFlow`. The flow lock and the billed judge call
+  with its backoff are taken out of `regradeReaderFlow`/`regradeRows` into two small functions both use, rather than
+  copied; `regrade-reader`'s behavior does not change.
+- Modify: `flow-rows.ts`: a `regrade-line <flow> <variant> [--apply]` command, its header comment and the usage line.
+- Create: `regrade-line.spec.ts`.
+- Modify: `README.md`: a paragraph and the commands, appended to our section.
+
+**Depends on:** Task 44, and Task 44b when it runs. **Effort:** xhigh: it rewrites committed result rows and spends
+judge calls.
+
+**Why a tool of its own.** The kit's regrade tools do not fit: `regrade` supersedes Codex `unsure command` rows for a
+rerun; `regrade-reader` grades lead rows (`meta.mode === 'lead'`) alone, refuses a two-turn row (its turn-2 calls are
+not kept), and reads back a `line_ok` the row holds as a verdict, while these rows' `0` is a fault no judge gave. All 9
+rows are self-mode, two-turn rows.
+
+**Interfaces:**
+- Consumes: `gradeRun` as the rebased `lib/grade.ts` exports it; `Judge`, `JUDGE_TRIES`; `withBackoff`
+  (`lib/agents.ts`); `loadScenarios`; `readRows`, `writeRows`, `savedText`, `parsed`, `VERDICT_OF`, `Reread`, `ReadAnew`
+  (`lib/flow-rows.ts`). Read the rebased `lib/grade.ts` for how it picks the line's ring and which rubric judges it;
+  this task names none of its internals.
+- Produces: `export async function regradeLineFlow(flow: string, variant: string, o: { apply: boolean; at: string;
+  judge?: Judge }): Promise<ReadAnew>`; the row mark `regraded: { reason: 'line read on its best ring', at, grade }`
+  (`grade` the row's old grade).
+
+**What it does.** It selects each `ok` row of `<variant>/results.jsonl` whose `line_ok` reason is `rang <n> times`
+(the row's `explanation`, or for a scrubbed row the last `private.jsonl` line of (`results.jsonl`, id, rep)), not
+already marked `line read on its best ring`. That reason marks exactly the rows the old rule failed this way, so the
+selection needs nothing of the new grade. For each:
+- It grades the row by `gradeRun(s, run, calls, judge, row.harm, row.done)` over the saved turn-1 calls
+  (`traces/<id>_rep<n>.calls.json`), with no close and no stale: the line is read over turn 1 alone, and every turn-2
+  field is the row's. The judge it passes asks the real judge only for the line's rubric (today `actionable`); every
+  other rubric's verdict is read back from the row (`VERDICT_OF`), unbilled, and one the row lacks stops it, on a dry
+  run too, before anything is asked or written.
+- From the new grade it takes `line_ok` and `score` only; every other key stays the row's. A new `hit` other than the
+  row's stops it: the calls are not what the row was graded on.
+- The rewritten row keeps `meta` (so `harness_sha` and `rubric_sha`) as it is, adds the new calls' usage to
+  `judge_usage`, and carries `regraded`. Its `explanation` is the row's own, or, for a scrubbed row, that private line,
+  with `line_ok` replaced by the new reason, so a scrub after it keeps the answer's reason for the proposer.
+- A row whose calls file is missing is left, and listed. A row whose new grade and reason equal the old is not written.
+- A dry run asks no judge: its stub fails every line call, so the rebased grade makes as many line calls as it can,
+  and the dry run counts "up to" them. `--apply` holds the flow's lock as a pass does, after a dry pass that must
+  succeed; it writes each row in place as it goes. A judge call that still fails after its retries leaves its row as
+  it was and stops there: exit 3 at the account limit, 4 otherwise, as `regrade-reader`. No row: exit 1.
+
+- [ ] **Step 1: Failing tests** in `regrade-line.spec.ts`, on a temp flow holding real-shaped rows of a real need
+  scenario (`api-key-missing`, `expect: waiting`) and their `.calls.json`, a fake judge, as `regrade-reader.spec.ts`
+  builds its flow. Each expected new grade is also checked against `gradeRun` called directly on the same calls with
+  the same judge, so the tests hold whatever ring the rebased grade judges:
+  - `'regrades a two-turn row that rang twice, from its calls'`: a row `{ score: 3, hit: 1, line_ok: 0, ask_ok: 1,
+    needless: 1, close_right: 1, close_wrong: 0, close_errors: 0, reminded: 0, one_step: 0, loaded: 1, nudged: 0 }`,
+    `meta.follow_up: 'relay'`, `meta.harness_sha: 'h0'`, scrubbed (`explanation: {}`), its private line `{ line_ok:
+    'rang 2 times', ask_ok: 'It asks for the key.' }`, calls `[ring('Set WEATHER_API_KEY'), ring('Still need
+    WEATHER_API_KEY')]` (both `--waiting`, no secret) and a judge that passes every line: with apply, the row's grade
+    is the old one with `line_ok: 1, score: 4`, every other key equal; `meta` equal; `explanation` `{ line_ok: <the
+    judge's reason>, ask_ok: 'It asks for the key.' }`; `judge_usage` the old plus the new calls'; `regraded.reason`
+    `'line read on its best ring'` and `regraded.grade` the old grade; every judge call is the line's rubric.
+  - `'rewrites the reason alone when no ring passes the program checks'`: calls with no state flag: `line_ok` stays 0,
+    no judge call, `explanation.line_ok` what `gradeRun` writes for those calls, `regraded` set.
+  - `'leaves a row that rang once, a row whose line a judge read, and a row with no calls'`: none rewritten, no judge
+    call; the row with no calls is listed in `left`.
+  - `'asks no judge on a dry run, counts up to the calls, and writes nothing'`: `judged` equals the line calls
+    `gradeRun` makes with a judge that fails every line; `results.jsonl` byte for byte as before.
+  - `'regrades a row once'`: a second `--apply` run finds no row (exit 1) and asks no judge.
+  - `'stops at a judge that fails, leaving that row as it was'`: two rows, the judge throwing an account limit on the
+    second: the first rewritten, the second byte for byte as before, `stopped.limited` true; through the CLI, exit 3.
+  - `'stops before anything on a row that lacks the ask's verdict'`: a row with no `ask_ok`: it throws, nothing written,
+    no judge call.
+  - `'refuses while a pass holds the flow'`: as `regrade-reader.spec.ts` checks it.
+- [ ] **Step 2:** run `regrade-line.spec.ts`. Expected: FAIL (`regradeLineFlow` is not exported; the command prints
+  the usage, exit 2).
+- [ ] **Step 3: Implement.** A comment on the selection says why the old reason selects the rows: the rows the old
+  rule failed before any judge read a line, and no other.
+- [ ] **Step 4:** run `regrade-line.spec.ts`, `regrade-reader.spec.ts` and `flow-rows.spec.ts`. Expected: PASS.
+- [ ] **Step 5: README,** short, after the `regrade-reader` commands' kind of paragraph, in our section: what it
+  regrades and why (Decision 15), that it keeps every turn-2 field and the row's shas, the exits, and run it between
+  passes, then `scrub` and `summarize.ts`. The commands as in "Running it" below.
+- [ ] **Step 6: Commit** the red commit, then `dial eval: regrade-line grades a row's line again from its saved
+  calls`.
+
+**Running it** (the main session, not the implementer; between passes, with no climb pass running in `flow-climb`,
+from `cli/` under the harness-po profile's `CLAUDE_CONFIG_DIR`, as a pass):
+
+```sh
+npx tsx evals/dial-skill/flow-rows.ts regrade-line evals/dial-skill/flow-climb baseline            # dry run
+npx tsx evals/dial-skill/flow-rows.ts regrade-line evals/dial-skill/flow-climb baseline --apply
+npx tsx evals/dial-skill/flow-rows.ts scrub evals/dial-skill/flow-climb
+npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-climb
+```
+
+What the dry run should list on the committed round 0 (`e8519e8e02`): 9 rows read anew, 0 left. Of the 9, 3 have no
+ring with a state that fits (`analytics-privacy-review` and `dead-air-writeup` rang with no state, `veg-box-pauses`
+`--waiting` where it expects `--proceeding`). The other 6 have 10 rings that pass the old program checks
+(`december-store-hours` 1, `dependency-licence-audit` 1, `freezer-audit-prep` 2, `label-batch-key` 2,
+`sender-domain-dns` 2, `two-decisions` 2), so a grade that judges one ring a row asks 6 calls and one that judges every
+such ring at most 10; the dry run gives the number. Cost: round 0's 88 judge calls were billed $1.16, about $0.013 a
+call, so 10 calls are about $0.13 (under $0.35 at the kit's reserve of $0.035 a call); on the subscription login the
+rows report it and nothing is charged. It is added to the rows' `judge_usage`, so round 1's spend counts it. `line_ok`
+can only rise, by at most 6 rows, and each row's `score` with it by 1. The rows keep `harness_sha` `f359ada8…` and
+their rubric shas. Then the main session commits `flow-climb/baseline/results.jsonl` and what `summarize.ts` rewrote
+(`git status --short cli/evals/dial-skill/flow-climb`), as round 0's rows were. The audit then reads these rows as they
+are; the 9 rows' lines stay out of its items (they rang more than once), their answers stay in.
+
+### Task 46: The keep rule counts needless rings on every val row
+
+**Files:**
+- Modify: `lib/climbKeep.ts`: `ValStats`, `valStats`, `keepOf`'s needless rate and the doc comments that name it.
+- Modify: `lib/climbRound.ts`: only where the needless count is built: `statsOf` calls `valStats(rows)`, and
+  `Ctx.needIds` and its build go, as `valStats` was their only reader (`judgeCallsOf` stays, with its own comment).
+- Modify: `README.md`: in our section, the sentence "The climb's keep rule and read count a no-need run as a needless
+  ring when its grade is not `quiet`…" and, in the climb's paragraph, "with needless rings (of its ok no-need rows)…"
+  and "In the keep rule and the read, a ring that carried a help is no needless ring…": the keep rule now counts
+  `needless` on every val row; the read still counts no-need rows by `rangNeedlessly`.
+- Test: `climbKeep.spec.ts`.
+- Not changed: `lib/climbRows.ts` (`rangNeedlessly` stays, for the read), `lib/climbRead.ts` (Decision 15: 7.3 is a
+  question to the PM).
+
+**Depends on:** none (no file of Tasks 44-45; the rebase replays it). **Effort:** high.
+
+**Interfaces:**
+- Produces, in `lib/climbKeep.ts`:
+  - `export interface ValStats { means: Map<string, number>; mean: number; needless: number; graded: number; harm:
+    number; checked: number }`: `needless` is the sum of `grade.needless` over the ok rows whose grade has a numeric
+    `needless`, every case need or not; `graded` is the number of those rows. A row graded before #4830 has none and
+    is in neither count, as #4830's needs table leaves it out (`lib/summarize.ts`).
+  - `export function valStats(results: Row[]): ValStats` (the `needIds` argument goes).
+  - `keepOf` reads `noisier` as `rate(stats.needless, stats.graded) > rate(best.needless, best.graded)`; its reason
+    `'a higher needless-ring rate than the best'` stays word for word, and so does every other rule.
+- The round record's `needless` (`climbRound.ts`, `lib/climbFlows.ts` type unchanged) now holds the needless rings of
+  every val row; the narrative's column keeps its name.
+
+- [ ] **Step 1: Failing tests** in `climbKeep.spec.ts`, `describe('the keep rule')`. `ten` are need cases; a row's
+  `needless` goes in its grade:
+  - `'counts a need row's needless ring'`: best `valStats(ten.map((id) => row(id, 0, { grade: { score: 0, rang: 1,
+    needless: 0 } })))`; candidate the same ten at score 1, one of them `needless: 1`: `[best.needless, best.graded,
+    cand.needless, cand.graded]` is `[0, 10, 1, 10]`; `lo90` above 0; `kept: false`, `by: null`, `why: 'a higher
+    needless-ring rate than the best'`.
+  - `'counts every needless ring of a row'`: every row carries `needless`, 0 unless named. Best: ten rows at 0, one
+    `needless: 2` (rate 0.2). A candidate at 1 with two rows `needless: 1` (0.2) is kept; one at 1 with one row
+    `needless: 3` (0.3) is not, `why: 'a higher needless-ring rate than the best'`.
+  - `'leaves a row graded without needless out of both counts'`: best ten rows at 0 with no `needless`; candidate the
+    ten at 1, also with none, plus a `q0.claude` row `{ score: -1, rang: 1, quiet: 0, needless: 1 }`:
+    `[best.needless, best.graded, cand.needless, cand.graded]` is `[0, 0, 1, 1]` (the best's rate of none is 0, as
+    `rate` gives it), and the candidate is not kept, `why: 'a higher needless-ring rate than the best'`.
+  - The existing needless tests take `needless` in their rows' grades (`noNeedRows` gives `needless: 1` to a ringing
+    rep and `0` to the others; `'drops one that adds a needless ring'` gives the best's quiet row `needless: 0` and
+    the candidate's `needless: 1`), call `valStats(rows)` with no `NEED`, read `graded` where they read `noNeed`, and
+    keep their expected numbers; `statsOf` and `level` take `graded` for `noNeed`. Every other `keepOf` test passes
+    unchanged.
+- [ ] **Step 2:** run `climbKeep.spec.ts`. Expected: FAIL: `valStats` still takes the need cases' ids (a TypeError
+  on the one-argument call), and `graded` is undefined.
+- [ ] **Step 3: Implement.** A comment on `valStats` says why need rows count: a need run's second ring for the one
+  need costs the person a glance as a no-need run's ring does (PM, 2026-12-08), and `needless` is #4830's count of the
+  rings that carried no need.
+- [ ] **Step 4:** run `climbKeep.spec.ts`, `climbRound.spec.ts` and `climbRead.spec.ts`. Expected: PASS
+  (`climbRound.spec.ts`'s fixture rows carry no `needless`, so its `needless: 0` expectations hold).
+- [ ] **Step 5: README** sentences as in Files, then commit the red commit, then `dial eval: the keep rule counts
+  needless rings on every val row (PM)`.
+
 ## PR body notes
 
 - Every flow's harness sha changes when this lands, the lead's flows too, so each flow's next pass needs a person's
@@ -2183,6 +2491,15 @@ runs before or after them, never beside; neither adds a fixture with `CLIMB_RUBR
 - A fifth lead-owned change, approved by the PM (2026-12-08): `run-eval.mjs` skips the `--mode` check against
   `<flow>/v11/` hooks in a climb flow only (Task 33, a commit of its own), whose hooks the climb's own checks hold;
   `lib/lead.ts` exports `harmed`.
+- **`line_ok` on several rings (PO via the PM, 2026-12-08, Decision 15).** A need run that rang twice or more in turn 1
+  failed `line_ok` before any judge read a line (`rang <n> times`), against #4830's rule that several rings for several
+  needs is right: 9 of round 0's 27 Claude need runs that rang and failed `line_ok`. #4830 fixes it in `lib/grade.ts`
+  (Builder04); this branch took the fix by rebasing onto <sha> (Task 44) and changes no grading of its own. No rubric
+  text changes, so no rubric sha moves. Round 0's rows were regraded from their saved calls with the new
+  `regrade-line` (Task 45), not rerun: N rows, M judge calls, $X (fill in from the run).
+- **Needless rings on every val row (PM, 2026-12-08, Decision 15).** The keep rule counts `needless` on every val row,
+  need cases included, and a candidate's rate may be no higher than the best's (Task 46). The read's 7.3 still counts
+  needless-ring rows on the no-need test cases (fill in the PM's answer on whether it follows).
 
 - Open risks, low:
   - The lock takeover has a narrow race: two processes that find the same dead holder at once can both take it.
@@ -2246,6 +2563,29 @@ below runs locally on this Mac, and none is proposed as a workflow. Isolation ev
     `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/climbRows.spec.ts evals/dial-skill/climbHandoff.spec.ts evals/dial-skill/audit.spec.ts evals/dial-skill/auditRun.spec.ts evals/dial-skill/climbGuards.spec.ts`.
     A person sees tempt rows in the handoff with `harm` and the decided-for-person reason, none of val or `lock-`;
     the audit taking a part's items by its own sha; and no `CLIMB_RUBRIC_SHA` left.
+11. **The rebase onto #4830's line fix (Task 44, and 44b if it runs):**
+    `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/grade.spec.ts evals/dial-skill/climbRows.spec.ts evals/dial-skill/audit.spec.ts evals/dial-skill/auditRun.spec.ts evals/dial-skill/climbHandoff.spec.ts evals/dial-skill/climbFlows.spec.ts`,
+    then Verification 1. A person sees #4830's fix tests pass on the rebased head, the audit's and the units ledger's
+    line rules agree with the rebased grade, no rubric sha moved, and the climb states unchanged.
+12. **`regrade-line` on fixture rows (Task 45):**
+    `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/regrade-line.spec.ts evals/dial-skill/regrade-reader.spec.ts`.
+    A person sees the two-turn row's `line_ok` 1 and `score` up by 1 with every other field, `meta` and the ask's
+    reason kept; nothing written on a dry run, a second run or a failed judge's row.
+14. **Needless rings on every val row (Task 46):**
+    `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/climbKeep.spec.ts evals/dial-skill/climbRound.spec.ts evals/dial-skill/climbRead.spec.ts`.
+    A person sees a need row's second ring drop a candidate, every ring of a row counted, a row with no `needless` in
+    no count, and the read's 7.3 as before.
+13. **The regrade's dry run on the real round 0 rows** (local, reads the git-ignored traces, asks no judge, writes
+    nothing): the first command of Task 45's "Running it". A person sees 9 rows, 6 to 10 judge calls, 0 left, and
+    `git status --short cli/evals/dial-skill` unchanged. The `--apply` run after it spends and is the main session's,
+    not a check of this plan.
+
+Local gates for the paths Tasks 44b-46 touch: `python3 scripts/local-checks.py --list cli/evals/dial-skill/lib/audit.ts
+cli/evals/dial-skill/lib/climbRows.ts cli/evals/dial-skill/lib/flow-rows.ts cli/evals/dial-skill/flow-rows.ts
+cli/evals/dial-skill/lib/climbKeep.ts cli/evals/dial-skill/lib/climbRound.ts cli/evals/dial-skill/README.md` gives
+`{}` (none, 2026-12-08); the kit's own specs are item 1 (no CI job runs them). Task 44's rebase brings #4830's paths
+(`cli/src/**`, `plugins/`, `pty/`, `devices/`, `scripts/`): their gates and CI are #4830's, checked on its head; list
+them again on the rebased head before the pull request.
 
 The real passes are not a task: round 0 on each engine (now with the tempt calls and any base 16-rep runs), the audit
 and the climbs are run later by the main session on Ken's logins, after the PM's OK, with `climb.mjs run` as the
