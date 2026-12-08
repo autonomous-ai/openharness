@@ -530,6 +530,18 @@ describe('the session input controller\'s dependencies', () => {
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual([])
   })
 
+  // Claude Code says `Starting MCP servers` under its empty box as it starts, which is no draft: a message is typed then
+  // (messageHold.ts). Read as one, a delivery to an agent just launched waited for it, and was given up as `draft_open`.
+  it('types a delivery into an empty box while Claude Code starts its MCP servers, the Device\'s too', async () => {
+    const rule = '─'.repeat(40)
+    const run = deps()
+    run.setPane(['', rule, '❯ ', rule, '  ? for shortcuts', '  Starting MCP servers (1/3)…', ''].join('\n'))
+    expect(await sessionInputDeps(run.deps, () => lock(run.calls)).inject('a1', 'from the orchestrator', true)).toBe(ok)
+    const device = deviceInputDeps(run.deps, () => ({ acquireControl: () => null, submit: () => {}, cancelDelivery: () => false }))
+    expect(await device.inject('a1', 'from the lamp')).toBe(ok)
+    expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the orchestrator', 'submit a1 from the lamp'])
+  })
+
   it('holds an orchestrator\'s delivery over a draft until the box is empty, then types it at once', async () => {
     vi.useFakeTimers()
     try {
