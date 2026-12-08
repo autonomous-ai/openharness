@@ -1841,7 +1841,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  agent's continuation after its reminder is no new turn for the reminder (remindedHarness). */
   const clearRang = (agentId: string): void => {
     rangThisTurn.delete(agentId)
-    if (!remindedHarness.delete(agentId)) reminder.turnMarked(agentId)
+    const at = remindedHarness.get(agentId)
+    remindedHarness.delete(agentId)
+    if (at === undefined || monotonic() - at >= CONTINUE_QUIET_MS) reminder.turnMarked(agentId)
   }
 
   // ── the reminder of its open cards at a stop (docs/plans/2026-12-08-dial-needs-list-design.md, section 2) ─────────────
@@ -1862,8 +1864,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** The Harness agents reminded at their last stop, at most RANG_MAX, the oldest out. Claude Code's reader ends a Harness
    *  agent's turn before its Stop hook runs, so the continuation a reminder sends it on starts with a first card, a turn
    *  mark (dispatch), yet it is the turn after the reminder, whose closes and rings are what the reminder is counted by.
-   *  Its next stop's report ends it, as a Codex continuation goes on in the turn its stop left open, with no mark. */
-  const remindedHarness = new Set<string>()
+   *  Its next stop's report ends it, as a Codex continuation goes on in the turn its stop left open, with no mark. Kept
+   *  with when it was reminded (monotonic): a reminder the engine never took (its hook past its 300 ms, or killed) starts
+   *  no continuation, so a first card CONTINUE_QUIET_MS after it is the person's next turn, as a yes's `asked` lapses
+   *  (nudgeOf). Not needed for an outside agent, whose turn's mark is a prompt hook, which no continuation sends. */
+  const remindedHarness = new Map<string, number>()
 
   // ── whether an agent's card rang in this turn (docs/plans/2026-11-17-dial-one-ring-per-turn-design.md) ───────────────
   //
@@ -2512,8 +2517,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     remindTally(engine, 'yes')
     if (caller.host === 'harness') {
-      remindedHarness.add(agentId)
-      if (remindedHarness.size > RANG_MAX) remindedHarness.delete(remindedHarness.values().next().value as string)
+      remindedHarness.set(agentId, monotonic())
+      if (remindedHarness.size > RANG_MAX) remindedHarness.delete(remindedHarness.keys().next().value as string)
     }
     return answer.cards
   }
