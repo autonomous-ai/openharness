@@ -12794,7 +12794,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         })
       })
 
-      it('on, is for Claude Code\'s cards outside a pane alone, and for none its route does not take', async () => {
+      it('on, is for Claude Code\'s cards alone, and one no route reaches is answered with what its route says', async () => {
         const { listener } = listed()
         await plugged([NEEDS], async ([dial]) => {
           const cards = await rungAll(listener)
@@ -12804,9 +12804,11 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             await vi.advanceTimersByTimeAsync(1_000)
           }
           const none = { ok: false, message: 'Answered elsewhere.' }
-          // sess-1's plugin asks for no words here, so nothing takes its own two.
+          // sess-1's plugin asks for no words here, so nothing takes its own two: they are told what its face says to voice,
+          // Orca's sentence for a session in no Orca terminal (voiceRefusal, #4829).
+          const refused = { ok: false, message: 'Type in Orca for chats.' }
           expect(framed(dial, 'clarify.result')).toEqual(
-            [NOT_SENT, none, none, none, none, NOT_SENT].map((over, n) => answer(cards[n], `press-${n}`, over)))
+            [refused, none, none, none, none, refused].map((over, n) => answer(cards[n], `press-${n}`, over)))
           expect(codexRuns).toEqual([])
           expect(rows().map(({ id }) => id)).toEqual(stored)
           expect(ends()).toEqual([])
