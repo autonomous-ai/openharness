@@ -28,7 +28,7 @@ function setup(over: Partial<KeySendDeps> = {}) {
   const pressHere = vi.fn(async (_request: KeyPressRequest): Promise<KeyPressResult> => ({ state: 'sent' }))
   const ask = vi.fn(async (_machineId: string, _payload: Record<string, unknown>, _timeoutMs: number): Promise<Record<string, unknown>> => ({ state: 'sent' }))
   const refresh = vi.fn(async (): Promise<Directory | null> => directory)
-  const record = vi.fn(), count = vi.fn(), log = vi.fn()
+  const record = vi.fn(), count = vi.fn(), log = vi.fn(), forget = vi.fn()
   const deps: KeySendDeps = {
     self: () => 'm1',
     sender: (pane) => (pane === '%1' ? { agentId: 'lead', engine: 'claude' } as RegisteredSession : null),
@@ -40,13 +40,13 @@ function setup(over: Partial<KeySendDeps> = {}) {
     match: (name, mates) => mates.filter((m) => m.name.startsWith(name.toLowerCase())),
     tabOf: () => app,
     way: (member) => (member.accountId ? 'foreign' : member.machineId === 'm1' ? 'here' : 'relay'),
-    pressHere, ask, rate, record, count, log,
+    pressHere, ask, rate, record, count, log, forget,
     now: () => clock,
     newId: () => `m000000${++ids}`,
     machine: () => 'Mac',
     ...over,
   }
-  return { send: createKeySend(deps), pressHere, ask, refresh, record, count, log, take, tick: (ms: number) => { clock += ms } }
+  return { send: createKeySend(deps), pressHere, ask, refresh, record, count, log, take, forget, tick: (ms: number) => { clock += ms } }
 }
 
 describe('createKeySend', () => {
@@ -242,6 +242,15 @@ describe('createKeySend', () => {
       expect(t.count.mock.calls).toEqual([[`agent_keys_refused_${reason}`]])
       expect(t.log.mock.calls).toEqual([[keysLogLine('sent', 'app', ['Esc'], code)]])
     }
+  })
+
+  it('forgets the teammate\'s engine once its computer said it changed', async () => {
+    const t = setup({ ask: vi.fn(() => Promise.reject(new RefusedError('CHANGED', 'pixel changed, ask again'))) })
+    await expect(t.send({ pane: '%1', to: 'phone', keys: ['Esc'] })).rejects.toMatchObject({ code: 'CHANGED' })
+    expect(t.forget.mock.calls).toEqual([[phone.member]])
+    const other = setup({ ask: vi.fn(() => Promise.reject(new RefusedError('NOT_LEADER', 'not the tab\'s leader'))) })
+    await expect(other.send({ pane: '%1', to: 'phone', keys: ['Esc'] })).rejects.toMatchObject({ code: 'NOT_LEADER' })
+    expect(other.forget).not.toHaveBeenCalled()
   })
 
   it('a fault of its own is counted and logged once, and thrown as it was', async () => {

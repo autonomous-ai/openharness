@@ -181,6 +181,23 @@ describe('harness keys, on the leader\'s computer', () => {
     expect(old.count.mock.calls).toEqual([['agent_keys_refused_too_old']])
   })
 
+  it('asks the teammate\'s computer for its engine again once it said the teammate changed', async () => {
+    let engine = 'claude'
+    const t = setup({ rpc: async (_target, payload) => {
+      if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine, project: 'app' }] }
+      if (payload.action === 'press' && payload.engine !== engine) throw new RefusedError('CHANGED', 'phone changed, ask again')
+      return { state: 'sent' }
+    } })
+    const esc = () => t.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Esc'] })
+    expect(await esc()).toMatchObject({ state: 'sent' })
+    // A "Change agent" there: the engine this computer knew is no longer the pane's.
+    engine = 'codex'
+    expect(await esc()).toEqual({ error: 'CHANGED', detail: 'phone changed, ask again' })
+    // Asked again at once, inside the minute a name is kept: the new engine, and pressed.
+    expect(await esc()).toMatchObject({ state: 'sent' })
+    expect(t.rpcCalls.filter(([, p]) => p.action === 'press').map(([, p]) => p.engine)).toEqual(['claude', 'claude', 'codex'])
+  })
+
   it('names a teammate as harness send does', async () => {
     // Two harnesses titled `api`: each is told apart by the start of its id, and a name both could be is refused.
     const agents = [session('lead', '%1', 'codex'), session('a1a1a1a1-x', '%2', 'claude', 'api'), session('b2b2b2b2-y', '%3', 'claude', 'api'), session('web', '%4')]
