@@ -14,12 +14,10 @@ import { runAudit } from './lib/auditRun.ts';
 import { realClock } from './lib/climbClock.ts';
 import { climbSettings, readState } from './lib/climbFlows.ts';
 import { climbFiles, holdRunLock } from './lib/climbLedger.ts';
-import { claudeJudge } from './lib/judge.ts';
+import { claudeJudge, JUDGE_TIMEOUT_MS } from './lib/judge.ts';
 import { loadScenarios } from './lib/scenarios.ts';
 
 const USAGE = 'usage: cd cli && npx tsx evals/dial-skill/audit.mjs [--rows <flow>/<variant>,...] --spend-cap-usd N';
-// The runner's own bound on a judge call, so the audit's judges are held as the shipped one is.
-const JUDGE_TIMEOUT_MS = 120_000;
 
 function refuse(message) {
   console.error(`audit: ${message}`);
