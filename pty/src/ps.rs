@@ -14,6 +14,10 @@
 //! an empty marker; the daemon drops such rows, since they can never be an identity. One process
 //! never fails the scan.
 //!
+//! A command line that cannot be read, or reads empty (a process the loader has not set up yet),
+//! gives the row no `nativeArgv`, and `args` the exe name for display: the row keeps its marker
+//! and stays in the table, but its image name never poses as its argv.
+//!
 //! `ps --json --ancestors <pid>` lists one process and its parents alone, from the same snapshot,
 //! and opens only those: a hook's climb past the shells that run it (cli/hook/notify.mjs
 //! `hookCallerPid`) pays for its own chain, not for every process on the machine.
@@ -51,9 +55,11 @@ pub struct ProcessRowJson {
     pub executable: String,
     /// `w:<creation FILETIME as a decimal u64>`, or empty when the process could not be read.
     pub start_marker: String,
-    /// The raw command line; the exe name when it could not be read.
+    /// The raw command line; the exe name, for display only, when it could not be read or was empty.
     pub args: String,
-    /// `args` split by `CommandLineToArgvW`; `[executable]` when the command line could not be read.
+    /// `args` split by `CommandLineToArgvW`; left out when the command line could not be read or
+    /// was empty, so the image name never poses as the process's real argv.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub native_argv: Option<Vec<String>>,
     /// The full image path, when it could be read.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -71,7 +77,7 @@ pub struct Opened {
 
 /// The listed process's row. [opened] is `None` for a process the scan could not identify (pid 0,
 /// one it may not open, a reused pid, one with no creation time). [split] is `CommandLineToArgvW`
-/// on Windows.
+/// on Windows, called only for a non-empty line.
 pub fn process_row(
     pid: u32,
     parent_pid: u32,
@@ -88,8 +94,8 @@ pub fn process_row(
         None => (String::new(), None, None),
     };
     let (args, native_argv) = match line {
-        Some(line) => (String::from_utf16_lossy(&line), split(&line)),
-        None => (executable.clone(), vec![executable.clone()]),
+        Some(line) => (String::from_utf16_lossy(&line), Some(split(&line))),
+        None => (executable.clone(), None),
     };
     ProcessRowJson {
         pid,
@@ -97,9 +103,32 @@ pub fn process_row(
         executable,
         start_marker,
         args,
-        native_argv: Some(native_argv),
+        native_argv,
         image_path,
     }
+}
+
+/// `ping` running in [dir] for 30 s, past its start: its first byte written means its loader has
+/// set its command line and folder, so a scan reads them (an event, not a sleep).
+#[cfg(all(test, windows))]
+pub(crate) fn started_ping(
+    exe: impl AsRef<std::ffi::OsStr>,
+    dir: &std::path::Path,
+) -> std::process::Child {
+    use std::io::Read;
+    let mut child = std::process::Command::new(exe)
+        .args(["-n", "30", "127.0.0.1"])
+        .current_dir(dir)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_exact(&mut [0u8; 1])
+        .unwrap();
+    child
 }
 
 #[cfg(windows)]
@@ -348,7 +377,7 @@ mod windows {
     }
 
     /// `CommandLineToArgvW` of a non-empty command line (an empty one would give this process's
-    /// own path).
+    /// own path, so `process_row` never passes one).
     fn split(line: &[u16]) -> Vec<String> {
         let mut z = line.to_vec();
         z.push(0);
@@ -408,11 +437,7 @@ mod windows {
 
         #[test]
         fn a_child_is_listed_under_this_process_with_its_command_line() {
-            let mut child = std::process::Command::new("ping.exe")
-                .args(["-n", "30", "127.0.0.1"])
-                .stdout(std::process::Stdio::null())
-                .spawn()
-                .unwrap();
+            let mut child = crate::ps::started_ping("ping.exe", &std::env::current_dir().unwrap());
             let first = snapshot().unwrap();
             let c = row(&first, child.id()).expect("child row").clone();
             assert_eq!(c.parent_pid, std::process::id());
@@ -476,22 +501,18 @@ mod windows {
             let idle = row(&rows, 0).expect("idle row");
             assert_eq!(idle.start_marker, "");
             assert_eq!(idle.args, idle.executable);
-            assert_eq!(idle.native_argv, Some(vec![idle.executable.clone()]));
+            assert_eq!(idle.native_argv, None);
             let system = row(&rows, 4).expect("System row");
             assert_eq!(system.executable, "System");
-            // Serialized in the daemon's field names; no image path key when there is none.
+            // Serialized in the daemon's field names; no argv or image path key when there is none.
             let json = serde_json::to_value(idle).unwrap();
-            assert!(json.get("parentPid").is_some() && json.get("nativeArgv").is_some());
+            assert!(json.get("parentPid").is_some() && json.get("nativeArgv").is_none());
             assert!(json.get("startMarker").is_some() && json.get("imagePath").is_none());
         }
 
         #[test]
         fn ancestors_are_a_process_and_its_parents_nearest_first() {
-            let mut child = std::process::Command::new("ping.exe")
-                .args(["-n", "30", "127.0.0.1"])
-                .stdout(std::process::Stdio::null())
-                .spawn()
-                .unwrap();
+            let mut child = crate::ps::started_ping("ping.exe", &std::env::current_dir().unwrap());
             let rows = ancestors(child.id()).unwrap();
             assert!(rows.len() >= 2 && rows.len() <= 9, "{rows:?}");
             assert_eq!(rows[1].pid, std::process::id());
@@ -634,7 +655,11 @@ mod tests {
         assert_eq!(row.args, line);
         assert_eq!(
             row.native_argv,
-            Some(["ping.exe", "-n", "30", "127.0.0.1"].map(str::to_owned).to_vec())
+            Some(
+                ["ping.exe", "-n", "30", "127.0.0.1"]
+                    .map(str::to_owned)
+                    .to_vec()
+            )
         );
     }
 }

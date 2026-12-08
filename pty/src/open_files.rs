@@ -315,12 +315,10 @@ mod windows {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use std::ffi::OsStr;
         use std::fs::File;
         use std::io::{Read, Write};
         use std::os::windows::io::{FromRawHandle, OwnedHandle};
         use std::path::{Path, PathBuf};
-        use std::process::{Child, Command, Stdio};
         use std::sync::mpsc;
         use std::time::{Duration, Instant};
 
@@ -356,24 +354,6 @@ mod windows {
         fn dos_named(path: &str) -> bool {
             let b = path.as_bytes();
             path.starts_with(r"\\") || (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
-        }
-
-        /// `ping` running in [dir] for 30 s, past its start: its first byte written, so its loader
-        /// has set its folder.
-        fn ping(exe: impl AsRef<OsStr>, dir: &Path) -> Child {
-            let mut child = Command::new(exe)
-                .args(["-n", "30", "127.0.0.1"])
-                .current_dir(dir)
-                .stdout(Stdio::piped())
-                .spawn()
-                .unwrap();
-            child
-                .stdout
-                .as_mut()
-                .unwrap()
-                .read_exact(&mut [0u8; 1])
-                .unwrap();
-            child
         }
 
         #[test]
@@ -437,7 +417,7 @@ mod windows {
             // The process keeps the spelling it was given (here upper-cased; on a runner TEMP may be
             // an 8.3 name too); the folder is named as Windows resolves it.
             let given = PathBuf::from(work.to_str().unwrap().to_uppercase());
-            let mut child = ping("ping.exe", &given);
+            let mut child = crate::ps::started_ping("ping.exe", &given);
             let rows = read(&[child.id()]);
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].cwd, Some(resolved(&work)));
@@ -453,7 +433,7 @@ mod windows {
         fn a_32_bit_process_has_no_folder() {
             let system = std::env::var_os("SystemRoot").expect("SystemRoot");
             let exe = Path::new(&system).join(r"SysWOW64\PING.EXE");
-            let mut child = ping(&exe, &std::env::current_dir().unwrap());
+            let mut child = crate::ps::started_ping(&exe, &std::env::current_dir().unwrap());
             let rows = read(&[child.id()]);
             child.kill().unwrap();
             child.wait().unwrap();
