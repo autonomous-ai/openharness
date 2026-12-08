@@ -12649,6 +12649,21 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(ends()).toEqual(['[device] notice · voice'])
         })
 
+        it('plain voice to it with a card on the dials that did not reach it says so, and closes nothing', async () => {
+          const { listener, delivered, tell } = paneRig({ transcribe: async () => 'run the tests' })
+          await plugged([NEEDS], async ([dial]) => {
+            ring(listener, LINE, 's-h1')
+            dial.voice({ agentId: 'h1' })
+            await eventually(() => expect(delivered()).toEqual(['h1', 'run the tests', DIAL_ID]))
+            tell('rejected', 'queue_full')
+            await eventually(() => expect(framed(dial, 'voice.error')).toEqual([expect.objectContaining({ message: 'Not sent. Try again.' })]))
+          })
+          // Nor would its next words that went by turns.send, which the cable session tells it spoke.
+          seen.host.spoke!('h1')
+          expect(left(listener, 's-h1')).toEqual([LINE])
+          expect(ends()).toEqual([])
+        })
+
         // It answers ok whatever came of the words: nothing says they reached it.
         it('plain voice to it with no card on the dials goes by turns.send as before, and closes nothing', async () => {
           const { listener, core } = paneRig({ transcribe: async () => 'run the tests' })
