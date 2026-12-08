@@ -14,6 +14,7 @@
 import { randomUUID } from 'node:crypto'
 import type { CoreApi, TurnDelivery } from './api.js'
 import { errorKind } from '../lib/log.js'
+import { TYPED_MID_TURN } from '../lib/sessionInput.js'
 
 type Payload = Record<string, unknown>
 
@@ -177,9 +178,9 @@ export function createDeliveries(deps: DeliveriesDeps) {
       else if (event.state === 'started') finish({ state: 'taken', takenAt: now() })
       // A delivery taken back at the deadline is said `rejected` at once: the deadline's answer, not a refusal.
       else if (event.state === 'rejected') { if (!cancelling) finish({ state: 'rejected', reason: event.reason ?? 'rejected' }) }
-      // Typed into a running turn (lib/sessionInput.ts `typed_mid_turn`, #4836): the engine holds the words as that turn's
-      // follow-up and no turn of their own starts, so they are taken. Said unknown, `harness reply` printed TIMEOUT (#4850).
-      else if (event.state === 'unknown' && event.reason === 'typed_mid_turn') finish({ state: 'taken', takenAt: now() })
+      // Typed into a running turn (#4836): the engine holds the words as that turn's follow-up and no turn of their own
+      // starts, so they are taken. Said unknown, `harness reply` printed TIMEOUT (#4850).
+      else if (event.state === 'unknown' && event.reason === TYPED_MID_TURN) finish({ state: 'taken', takenAt: now() })
       else if (event.state === 'unknown') finish({ state: 'unknown', reason: event.reason ?? 'unknown' })
     })
     arm(ackMs, () => {

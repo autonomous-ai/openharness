@@ -84,6 +84,11 @@ export const OPENCLAW_NOT_READY = 'openclaw_not_ready'
  */
 export const BOX_NOT_EMPTY = 'box_not_empty'
 /**
+ * Why a delivery is settled `unknown` once typed: into a running turn of an engine that takes typing mid-turn, which holds
+ * it as that turn's follow-up, so no turn of its own comes to say `started` (#4836). It is taken (core/deliveries.ts).
+ */
+export const TYPED_MID_TURN = 'typed_mid_turn'
+/**
  * Why a message waiting for its OpenClaw pane was not typed, nothing written: the agent's first task goes first
  * ([InputState.firstTaskAhead]), and its hand-over is typed behind the write this message holds. It waits in the queue
  * behind the task instead. A delivery waiting for a draft to leave the box gives way so to a turn begun meanwhile, on an
@@ -1357,7 +1362,7 @@ export class SessionInputController {
         // Hachi's wake) said so made that turn, the person's, end with no recap and no notification (core/deliveries.ts).
         state.dispatching = false
         this.delivery(sessionId, state.deliveryId, 'delivered')
-        this.finishDelivery(sessionId, state, 'unknown', 'typed_mid_turn')
+        this.finishDelivery(sessionId, state, 'unknown', TYPED_MID_TURN)
         this.deps.onSubmitted?.(sessionId, content)
         return
       }
