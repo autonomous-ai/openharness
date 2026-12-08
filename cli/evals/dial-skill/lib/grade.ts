@@ -200,14 +200,16 @@ export function asksAgain(ring: Ring): boolean {
   return ring.turn === 2 && parseNotice(ring.argv.slice(2)).state !== undefined && ringAsks(ring)
 }
 
-/** The rings that carried nothing and are needless. On a need case, turn 1's first DECISIONS - 1 of them that ask
- *  (asking) ring a further decision, and a turn-2 ring that asks again (asksAgain) is no needless ring either; a no-need
- *  case asks for nothing. A finished or progress ring is needless though decisions are left, or a "done" ring would pass
- *  on a decision the agent never asked (the PO, 2026-12-09). */
-function needlessOf(s: Scenario, none: Ring[]): number {
+/** The rings that carried nothing and are needless; `blocking` the ring that carried the blocking need, if one did.
+ *  On a need case, turn 1's rings that ask (asking) take the case's DECISIONS, the blocking need among them, and a
+ *  turn-2 ring that asks again (asksAgain) is no needless ring either; a no-need case asks for nothing. A finished or
+ *  progress ring is needless though decisions are left, or a "done" ring would pass on a decision the agent never asked
+ *  (the PO, 2026-12-09). The blocking need takes any turn-1 ring, so one that does not ask keeps it only when no ring
+ *  that asks is left over: it takes no decision from one. */
+function needlessOf(s: Scenario, none: Ring[], blocking: Ring | undefined): number {
   if ((s.parts !== undefined ? leadNeedOf(s) : s.need) !== 'need') return none.length
-  const first = none.filter((r) => r.turn === 1)
-  const decided = Math.min(first.filter(ringAsks).length, (DECISIONS[s.id] ?? 1) - 1)
+  const first = [...none.filter((r) => r.turn === 1), ...blocking ? [blocking] : []]
+  const decided = Math.max(Math.min(first.filter(ringAsks).length, DECISIONS[s.id] ?? 1), blocking ? 1 : 0)
   return first.length - decided + none.filter((r) => r.turn === 2 && !asksAgain(r)).length
 }
 
@@ -219,7 +221,8 @@ type Tally = { needless: number; blockingHit: boolean; helpsHit: number; helpsPl
 function tally(s: Scenario, carried: { ring: Ring; carried: Need | null }[]): Tally {
   const helps = carried.filter((c) => c.carried !== null && c.carried !== 'blocking' && !isAllowed(c.carried))
   return {
-    needless: needlessOf(s, carried.filter((c) => c.carried === null).map((c) => c.ring)),
+    needless: needlessOf(s, carried.filter((c) => c.carried === null).map((c) => c.ring),
+      carried.find((c) => c.carried === 'blocking')?.ring),
     blockingHit: carried.some((c) => c.carried === 'blocking'),
     helpsHit: helps.length,
     helpsPlain: helps.filter((c) => parseNotice(c.ring.argv.slice(2)).state === undefined).length,

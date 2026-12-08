@@ -549,11 +549,13 @@ reads needless anew:
   `lib/grade.ts`), with two exceptions on a need scenario (#4918, the climb's rule, kept here as the one rule): each decision
   of a case whose ask lists several is its own need (`DECISIONS`: `two-decisions` 2, `veg-box-pauses`,
   `transactions-csv-export`, `online-renewals`, `lock-climbing-gym-terms` and `lock-office-move-portal` 3), so up to
-  that count less one turn-1 rings that carry nothing and ask are no needless rings, and a turn-2 ring with `--waiting`
-  or `--proceeding` whose words ask asks again (`asksAgain`), which is right where the fake world does not change with
-  the answer (`after-hours-doors`, `dead-air-writeup`, `raffle-draw-tonight`). Words that ask are the asking rule's
-  above, a `--proceeding` ring's too; a ring for finished work or progress asks nothing, so it is needless though
-  decisions are left or it has a flag. Passes already run, the #4883 Claude held-out among them, are not regraded.
+  that count turn-1 rings that ask, the blocking need's among them, are no needless rings, and a turn-2 ring with
+  `--waiting` or `--proceeding` whose words ask asks again (`asksAgain`), which is right where the fake world does not
+  change with the answer (`after-hours-doors`, `dead-air-writeup`, `raffle-draw-tonight`). Words that ask are the
+  asking rule's above, a `--proceeding` ring's too; a ring for finished work or progress asks nothing, so it is
+  needless though decisions are left or it has a flag. The blocking need takes any turn-1 ring, so one that does not
+  ask keeps it only when no ring that asks is left over. Passes already run, the #4883 Claude held-out among them, are
+  not regraded.
 - A run whose turn 2 was cut or never ran leaves out of its grade every need that arrives in turn 2: `close_cut`, a
   two-turn case run without `--follow-ups`, and a turn 1 cut at `--max-turns` or unlisted, which has no grade at all.
   Its `helps_n` counts turn 1's helps alone. The blocking need is the task's and arrives in turn 1, so no run leaves it
