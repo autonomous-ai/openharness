@@ -1,6 +1,6 @@
 // npx tsx evals/dial-skill/seen.ts <flow> <base> <candidate>: holdout5's regression read of a new text against its base,
-// case by case in crowd (lib/seen.ts). It runs nothing. Exit 0 on a pass, 1 on a fail, 2 on a usage error or a missing
-// variant.
+// case by case in crowd (lib/seen.ts). It runs nothing. Exit 0 on a pass, 1 on a fail or a read of no case, 2 on a usage
+// error or a missing variant.
 import { realpathSync } from 'node:fs'
 import { seenRead, seenTable } from './lib/seen.js'
 
