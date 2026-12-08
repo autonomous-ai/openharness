@@ -4,6 +4,7 @@
 //
 // A table: add a layout to [_layouts], a way of reaching it to [_Reached], a
 // window to [_heights] or a footer to [_footers].
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/shared/theme/appearance_prefs_store.dart';
@@ -148,8 +149,8 @@ void main() {
         focus: 7,
       );
       final scroll = area.scroll;
-      scroll.jumpTo(scroll.position.maxScrollExtent);
-      await tester.pump();
+      await area.dragThumb(area.grid.height);
+      expect(scroll.offset, scroll.position.maxScrollExtent, reason: window);
       final left = area.frameOf(0)!;
       expect(
         left.top >= area.grid.top - _eps &&
@@ -369,6 +370,17 @@ class _Area {
         (bar) =>
             identical(bar.controller, scroll) && bar.thumbVisibility == true,
       );
+
+  /// Drags the vertical thumb [dy] down, as a person scrolls the area.
+  Future<void> dragThumb(double dy) async {
+    final area = grid;
+    await tester.dragFrom(
+      Offset(area.right - 4, area.top + 20),
+      Offset(0, dy),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+  }
 
   /// The pane's frame as drawn, or null when it is not drawn.
   Rect? frameOf(int index) {
