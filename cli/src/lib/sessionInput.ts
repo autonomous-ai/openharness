@@ -1331,7 +1331,6 @@ export class SessionInputController {
         this.delivery(sessionId, state.deliveryId, 'delivered')
         this.finishDelivery(sessionId, state, 'unknown', 'typed_mid_turn')
         this.deps.onSubmitted?.(sessionId, content)
-        this.drainOne(sessionId, state)
         return
       }
       state.awaitingFingerprint = fingerprint(content)
@@ -1356,7 +1355,9 @@ export class SessionInputController {
     } finally {
       state.writing = false
       state.dispatching = false
-      if (!state.awaitingFingerprint && !state.turnOpen) this.drainOne(sessionId, state)
+      // What waits goes as [drainNow] allows: for an engine that takes typing mid-turn, a delivery behind this one goes
+      // while the turn runs, whether this one was typed, refused or given up.
+      this.drainOne(sessionId, state)
     }
   }
 
