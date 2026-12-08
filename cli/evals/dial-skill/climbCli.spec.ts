@@ -5,7 +5,10 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { climbStates } from './lib/climbFlows.js'
 import { climbFiles, holdRunLock } from './lib/climbLedger.js'
+import { POOL_FLOWS } from './lib/climbSplit.js'
+import { loadScenarios } from './lib/scenarios.js'
 
 const KIT = import.meta.dirname
 const CLI = join(KIT, '..', '..')
@@ -30,29 +33,35 @@ afterEach(() => {
 /** The temp repo's lock, the one its climb.mjs takes. */
 const lockFile = () => climbFiles(kit).lock
 
-/** A climb flow in the temp kit, its val flow inside it, as init lays them out. */
+/** A climb flow in the temp kit, its val flow inside it, as init lays them out: val's state the one init generates in
+ *  the temp kit, from the kit's own flows and scenarios, and a Claude climb's hooks with val's copy of them. */
 function climbFlow(o: {
   engine?: 'claude' | 'codex'; climb?: boolean; stopped?: { at: string; why: string }; resume_hours?: number; trainIds?: string[]
-  hooks?: boolean
 } = {}): string {
-  const flow = join(kit, 'flow')
+  const engine = o.engine ?? 'claude'
+  const name = engine === 'codex' ? 'flow-codex-climb' : 'flow-climb'
+  // What climbStates reads, read only.
+  for (const from of [...new Set([...POOL_FLOWS, 'flow-holdout5', 'flow-codex-holdout5', 'scenarios'])]) {
+    if (!existsSync(join(kit, from))) symlinkSync(join(KIT, from), join(kit, from))
+  }
+  const flow = join(kit, name)
   const val = join(flow, 'val')
   mkdirSync(val, { recursive: true })
-  // The climb's hooks, and val's copy of them, as init writes it.
   const hooksIn = (dir: string) => {
-    if (!o.hooks) return {}
+    if (engine === 'codex') return {}
     mkdirSync(join(dir, 'hooks'))
-    for (const name of ['hooks.json', 'harness-answers.json']) writeFileSync(join(dir, 'hooks', name), `${name}\n`)
+    for (const file of ['hooks.json', 'harness-answers.json']) writeFileSync(join(dir, 'hooks', file), `${file}\n`)
     return { hooks: relative(cliDir, join(dir, 'hooks')) }
   }
+  hooksIn(val)
   const settings = o.resume_hours === undefined ? {} : { resume_hours: o.resume_hours }
   const climb = {
     ...hooksIn(flow), val: relative(cliDir, val), seed: 'seed', ...settings, best: 'baseline', rounds: [], stopped: o.stopped ?? null, paused_until: null,
   }
   writeFileSync(join(flow, '_state.json'), JSON.stringify({
-    engine: o.engine ?? 'claude', train_ids: o.trainIds ?? [], val_ids: [], test_ids: [], ...(o.climb === false ? {} : { climb }),
+    engine, train_ids: o.trainIds ?? [], val_ids: [], test_ids: [], ...(o.climb === false ? {} : { climb }),
   }))
-  writeFileSync(join(val, '_state.json'), JSON.stringify({ engine: o.engine ?? 'claude', train_ids: [], val_ids: [], test_ids: [], climb: hooksIn(val) }))
+  writeFileSync(join(val, '_state.json'), JSON.stringify(climbStates(kit, loadScenarios())[`${name}/val`]))
   return flow
 }
 
@@ -111,13 +120,24 @@ describe('climb.mjs run', () => {
   })
 
   it("refuses when val's copy of the climb's hooks differs from them, naming the file", () => {
-    const flow = climbFlow({ hooks: true })
+    const flow = climbFlow()
     writeFileSync(join(flow, 'val', 'hooks', 'harness-answers.json'), '[]\n')
 
     const out = run('--flow', flow)
 
     expect(out.status).toBe(2)
     expect(out.stderr).toContain('hooks/harness-answers.json')
+  })
+
+  it("refuses when val's state differs from what init generates, naming the keys and init", () => {
+    const flow = climbFlow()
+    const file = join(flow, 'val', '_state.json')
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), val_ids: [] }))
+
+    const out = run('--flow', flow)
+
+    expect(out.status, out.stdout + out.stderr).toBe(2)
+    expect(out.stderr).toContain('evals/dial-skill/flow-climb/val/_state.json differs from what climb.mjs init generates in val_ids')
   })
 
   it('refuses a resume_hours under 1 before anything runs', () => {
@@ -225,7 +245,7 @@ describe('climb.mjs run', () => {
       expect(out.status).toBe(0)
       expect(out.stdout).toContain('ten rounds')
       expect(readFileSync(join(flow, '_state.json'), 'utf8')).toBe(state)
-      expect(readdirSync(flow).sort()).toEqual(['_state.json', 'val'])
+      expect(readdirSync(flow).sort()).toEqual(['_state.json', 'hooks', 'val'])
     } finally {
       release()
     }
