@@ -32,6 +32,12 @@ concurrency:
 env:
   CLI_NODE_VERSION: 24.22.2
 
+# Named, bash runs with pipefail; GitHub's unnamed default is `bash -e`, which gives a pipeline its last command's exit,
+# so a red result piped into the summary would read green.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   trust:
     name: Codex hook trust
@@ -102,7 +108,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           REF: ${{ steps.ref.outputs.ref }}
-        # The default shell's pipefail keeps the script's exit through tee.
+        # pipefail (defaults above) keeps the script's exit through tee: a run with no verdict is red here.
         run: python3 scripts/codex-hook-trust-result.py "$RUNNER_TEMP/codex-hook-trust/result.json" --cli "$REF" | tee -a "$GITHUB_STEP_SUMMARY"
       # result.json and each version's evidence.log, daemon.log and pane snapshots; two weekly runs' worth.
       - name: Keep the evidence
