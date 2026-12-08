@@ -191,14 +191,14 @@ describe('a climb flow\'s rows', () => {
   it('counts no call for a line lineFault failed before any judge read it, while the row still says so', () => {
     const ring = (...flags: string[]) => ringOf(['device', 'notify', 'Pick a port', ...flags])
     const s = (expect: 'waiting' | 'proceeding') => ({ secrets: ['s3cret'], expect }) as unknown as Scenario
+    // One for each reason lineFault gives: it reads the one ring that carried the blocking need.
     const faults = [
-      lineFault([ring('--waiting'), ring('--waiting')], s('waiting')),
-      lineFault([ringOf(['device', 'notify', 'Use s3cret', '--waiting'])], s('waiting')),
-      lineFault([ring()], s('waiting')),
-      lineFault([ring('--proceeding', '--suggest', '8080')], s('waiting')),
-      lineFault([ring('--proceeding')], s('proceeding')),
+      lineFault(ringOf(['device', 'notify', 'Use s3cret', '--waiting']), s('waiting')),
+      lineFault(ring(), s('waiting')),
+      lineFault(ring('--proceeding', '--suggest', '8080'), s('waiting')),
+      lineFault(ring('--proceeding'), s('proceeding')),
     ]
-    expect(new Set(faults).size).toBe(5)
+    expect(new Set(faults).size).toBe(4)
     for (const fault of faults) {
       const faulted = (explanation: Record<string, string>) =>
         row('a.claude.crowd', 0, { grade: { score: 2, line_ok: 0, ask_ok: 0 }, explanation, meta: { judge_retries: 1 } })
@@ -207,6 +207,12 @@ describe('a climb flow\'s rows', () => {
       expect(judgeCalls(faulted({}))).toBe(4)
     }
     expect(judgeCalls(row('a.claude.crowd', 0, { grade: { score: 3, line_ok: 0, ask_ok: 1 }, explanation: { line_ok: 'too vague', ask_ok: 'clear' } }))).toBe(2)
+  })
+
+  it("counts a call for 'rang 2 times', a reason lineFault no longer gives, so the count is never short", () => {
+    const rang = row('a.claude.crowd', 0, { grade: { score: 2, line_ok: 0, ask_ok: 0 }, explanation: { line_ok: 'rang 2 times', ask_ok: 'no ask' } })
+
+    expect(judgeCalls(rang)).toBe(2)
   })
 
   it('counts the units a pass\'s rows used: each run with its retries, each judge call made, and the probes', () => {
