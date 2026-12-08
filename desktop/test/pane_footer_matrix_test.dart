@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/pane_arrangement.dart';
 import 'package:harness/state/pane_preset.dart';
+import 'package:harness/terminal/terminal_font_store.dart';
 import 'package:harness/widgets/pane_grid.dart';
 import 'package:xterm/xterm.dart';
 
@@ -163,31 +164,48 @@ void main() {
 
   // The daemon keeps a terminal at 12 rows or more: a tile at its floor must
   // show all 12, or the last one (an agent's status line) is cut in the tile.
-  testWidgets('a tile at its floor holds 12 terminal rows inside its frame', (
-    tester,
-  ) async {
-    for (final window in ['screenshot', 'short']) {
-      final area = await _show(
-        tester,
-        _layouts.firstWhere((l) => l.name == 'mainAndGrid 8'),
-        _Reached.mount,
-        height: _heights[window]!,
-        footer: 37.5,
-        focus: 1,
+  // The renderer's row is a whole number of device pixels: at 150% and 175%
+  // display scaling (Windows, Linux) that rounds a 14 pt row up.
+  for (final (ratio, size, platform) in const [
+    (2.0, 13.0, TargetPlatform.macOS),
+    (2.0, 14.0, TargetPlatform.macOS),
+    (1.5, 14.0, TargetPlatform.windows),
+    (1.75, 14.0, TargetPlatform.windows),
+  ]) {
+    testWidgets('a tile at its floor holds 12 terminal rows inside its frame, '
+        '$size pt at ${ratio}x', (tester) async {
+      final font = terminalFontStore.value;
+      addTearDown(() => terminalFontStore.value = font);
+      terminalFontStore.value = TerminalStyle(
+        fontSize: size,
+        fontFamily: font.fontFamily,
+        fontFamilyFallback: font.fontFamilyFallback,
+        symbolFontFamily: font.symbolFontFamily,
       );
-      expect(area.scroll.position.maxScrollExtent, greaterThan(0));
-      final screen = area.screenOf(1);
-      final frame = area.frameOf(1)!;
-      final drawn = screen.drawn;
-      expect(screen.rows, 12, reason: '$window: a ${frame.height} tall tile');
-      expect(
-        drawn.top >= frame.top && drawn.bottom <= frame.bottom,
-        isTrue,
-        reason: '$window: terminal $drawn in frame $frame',
-      );
-      await area.close();
-    }
-  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+      for (final window in ['screenshot', 'short']) {
+        final area = await _show(
+          tester,
+          _layouts.firstWhere((l) => l.name == 'mainAndGrid 8'),
+          _Reached.mount,
+          height: _heights[window]!,
+          footer: 37.5,
+          focus: 1,
+          ratio: ratio,
+        );
+        expect(area.scroll.position.maxScrollExtent, greaterThan(0));
+        final screen = area.screenOf(1);
+        final frame = area.frameOf(1)!;
+        final drawn = screen.drawn;
+        expect(screen.rows, 12, reason: '$window: a ${frame.height} tall tile');
+        expect(
+          drawn.top >= frame.top && drawn.bottom <= frame.bottom,
+          isTrue,
+          reason: '$window: terminal $drawn in frame $frame',
+        );
+        await area.close();
+      }
+    }, variant: TargetPlatformVariant.only(platform));
+  }
 
   // And at 40 columns or more: a narrower tile cuts its right-hand column.
   testWidgets(
@@ -313,6 +331,7 @@ Future<_Area> _show(
   required double height,
   required double footer,
   required int focus,
+  double ratio = 2,
 }) async {
   final app = createApp();
   app.machineStates['m']!.nodeOnline = true;
@@ -345,8 +364,9 @@ Future<_Area> _show(
     ),
   );
 
-  tester.view.devicePixelRatio = 2;
-  void window(double h) => tester.view.physicalSize = Size(_width * 2, h * 2);
+  tester.view.devicePixelRatio = ratio;
+  void window(double h) =>
+      tester.view.physicalSize = Size(_width * ratio, h * ratio);
   switch (reached) {
     case _Reached.mount:
       window(height);
