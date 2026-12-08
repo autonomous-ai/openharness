@@ -163,7 +163,7 @@ describe("a card's button", () => {
   })
 
   // P6 went: a Harness pane's words go by the core's delivery, which tells whether they reached it (#4829).
-  it.each(['claude', 'codex'])("a Harness pane's card has Voice, and Clarify where its turn can be told (%s)", (engine) => {
+  it.each(['claude', 'codex'] as const)("a Harness pane's card has Voice, and Clarify where its turn can be told (%s)", (engine) => {
     const harness = card({ host: 'harness', engine, session: `${engine}:s1` })
     expect(desk([harness], ON).row().act).toBe('vc')
     const quiet = desk([harness], ON)
@@ -201,8 +201,7 @@ describe("a card's button", () => {
   })
 
   it.each<[string, Partial<NeedCard>, boolean, NoticeRules]>([
-    ['with Clarify off', CLAUDE, true, OFF], ['of another engine', { engine: 'cursor', session: 'cursor:S1' }, true, ON],
-    ['no route takes words for', CLAUDE, false, ON],
+    ['with Clarify off', CLAUDE, true, OFF], ['with Clarify off, of Codex', CODEX, true, OFF], ['no route takes words for', CLAUDE, false, ON],
   ])('asks nothing of the turn of an agent %s', (_, caller, voice, rules) => {
     const clarify = vi.fn(() => true)
     cardAct(card(caller), { voice: () => voice, clarify, rules })
