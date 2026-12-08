@@ -3210,6 +3210,24 @@ describe('a delivery never typed into a person\'s draft', () => {
     t.controller.forget('s1')
   })
 
+  // An agent browser's notice is tried three times, and an orchestrator may send several: each given up over the same
+  // draft told the person again, the dial included.
+  it('tells the person once per draft, however many deliveries it holds', async () => {
+    const t = setup('claude')
+    t.controller.setTurnOpen('s1', true)
+    for (const id of ['agent-browser-1', 'agent-browser-2']) {
+      t.controller.submit('s1', 'from outside', id)
+      await vi.waitFor(() => expect(t.events(id)).toEqual(['queued', 'rejected draft_open']))
+    }
+    expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', draftGivenUp)
+    // The person sent that draft; a new one holds the next.
+    t.controller.onTurnStarted('s1', 'my own words')
+    t.controller.submit('s1', 'from outside', 'agent-browser-3')
+    await vi.waitFor(() => expect(t.events('agent-browser-3')).toEqual(['queued', 'rejected draft_open']))
+    expect(t.onError).toHaveBeenCalledTimes(2)
+    t.controller.forget('s1')
+  })
+
   // `harness reply`'s deadline takes its words back, and the orchestrator its message: one waiting for a draft to leave the
   // box was written nowhere, and was refused as one being written, then typed up to three minutes after its caller had
   // been told it was not.
