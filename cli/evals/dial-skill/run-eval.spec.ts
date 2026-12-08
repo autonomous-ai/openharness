@@ -503,7 +503,7 @@ ${agent('claude-opus-5-5')}`)
     expect(out.status).toBe(2)
     expect(out.stderr).toContain('v1/SKILL.md is not the text this pass stages')
     expect(callsMade()).toEqual([])
-    for (const file of ['results.jsonl', 'probes.jsonl', 'summary.json']) expect(existsSync(join(flow, 'v1', file)), file).toBe(false)
+    for (const file of ['results.jsonl', 'probes.jsonl', 'summary.json', 'traces']) expect(existsSync(join(flow, 'v1', file)), file).toBe(false)
   })
 
   it('runs a variant whose SKILL.md is the Claude Code text', () => {
@@ -534,8 +534,7 @@ ${agent('claude-opus-5-5')}`)
     expect(out.status).toBe(2)
     expect(out.stderr).toContain('v1 holds rows but no SKILL.md')
     expect(callsMade()).toEqual([])
-    expect(existsSync(join(flow, 'v1', 'SKILL.md'))).toBe(false)
-    expect(existsSync(join(flow, 'v1', 'summary.json'))).toBe(false)
+    for (const made of ['SKILL.md', 'summary.json', 'traces']) expect(existsSync(join(flow, 'v1', made)), made).toBe(false)
   })
 
   it('refuses a variant that holds another text than --skill-file, before any probe or case', () => {

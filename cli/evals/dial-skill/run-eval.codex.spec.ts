@@ -590,6 +590,15 @@ describe.concurrent('a pass on a stub', () => {
     expect(code, err).toBe(0)
   }))
 
+  it.each(['results.jsonl', 'errors.jsonl', 'probes.jsonl', 'execs.jsonl'])('a variant with a row in %s and no SKILL.md is refused before anything runs, and nothing is made in it', on(async (b, file) => {
+    plan(b, {})
+    mkdirSync(join(b.flow, 'v2'))
+    writeFileSync(join(b.flow, 'v2', file), JSON.stringify({ prompt_id: 'add-version-flag.codex.clean', rep: 0, stub: true }) + '\n')
+    const { code, err } = await b.run(onStub(b, { ...cases('add-version-flag'), '--variant': 'v2' }))
+    expect([code, err]).toEqual([2, expect.stringContaining('v2 holds rows but no SKILL.md')])
+    expect([ran(b), readdirSync(join(b.flow, 'v2'))]).toEqual([[], [file]])
+  }))
+
   it('stages the --skill-file text, probes its listing against its own description and keeps the text in the variant', on(async (b) => {
     plan(b, {})
     const shipped = `description: ${JSON.stringify(DIAL_SKILL_DESCRIPTION)}`
