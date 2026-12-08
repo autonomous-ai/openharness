@@ -60,9 +60,10 @@ export function readBaseline(file: string): Record<string, Gap> {
   return parsed as Record<string, Gap>
 }
 
-/** picomatch, which vitest globs with, and Node's glob throw on a longer pattern. The spec set's one brace was 30 KB
+/** picomatch, which vitest globs with, and Node's glob throw on a pattern over 64 KiB, and vitest's coverage finds
+ *  the untested files of each include with tinyglobby, which adds `/**` first. The spec set's one brace was 30 KB
  *  (2026-12-09), and it grows with the core. */
-const GLOB_LIMIT = 64 * 1024
+const GLOB_LIMIT = 64 * 1024 - '/**'.length
 
 /**
  * Globs for the paths (relative to cli/src): braces, as vitest takes hundreds of literal paths in about 6,100 s, each
