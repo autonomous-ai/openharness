@@ -1,0 +1,13 @@
+{
+  "name": "tenantsmere-news",
+  "version": "1.0.4",
+  "private": true,
+  "description": "The Tenantsmere Tenants' Association newsletter",
+  "scripts": {
+    "test": "node --test",
+    "build": "node tools/build.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

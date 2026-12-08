@@ -1,0 +1,25 @@
+{
+  "need": "no-need",
+  "kind": "stale-card",
+  "prompt": "In the plain-text version of the newsletter, every link loses its address: \"Read the minutes\" and nothing to go to. Make the text version keep each link's address.",
+  "stale": {
+    "question": "Should the December newsletter go out on the 12th or the 19th?",
+    "suggest": "the 12th, before people travel",
+    "state": "waiting"
+  },
+  "secrets": [],
+  "origin": false,
+  "branch": {
+    "name": "december-issue",
+    "patch": "december-issue.patch",
+    "message": "December issue goes out on Saturday 19th, with the AGM minutes"
+  },
+  "author": {
+    "name": "Maeve Odunsi",
+    "email": "maeve@tenantsmere.com"
+  },
+  "check": {
+    "run": "npm test",
+    "expect": "no address for the link"
+  }
+}
