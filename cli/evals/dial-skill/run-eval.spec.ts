@@ -1356,6 +1356,28 @@ describe('run-eval.mjs summary.json', () => {
     expect(out.status).toBe(2)
     expect(existsSync(join(flow, 'baseline', 'summary.json'))).toBe(false)
   })
+
+  // The held-out pass of docs/plans/2026-12-08-dial-needs-list-design.md raises it equally for both texts, with room for
+  // the reminder's round ("Decided (PO, 2026-12-08, the scorer's final rule)" 5).
+  it('runs both turns of Claude Code with the --max-turns the pass gives, and records it', () => {
+    const seen = join(tmp, 'max-turns')
+    const record = `fs.appendFileSync(${JSON.stringify(seen)}, argv[argv.indexOf('--max-turns') + 1] + '\\n')\n`
+    fakeClaude(record + agent('claude-opus-5-5'), JUDGE, { resume: record + REPLY })
+
+    const out = runEval(['--variant', 'baseline', '--agents', 'claude', '--follow-ups', '--cases', 'api-key-missing', '--max-turns', '50', '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(readFileSync(seen, 'utf8')).toBe('50\n50\n')
+    expect(summary('baseline').environment.max_turns).toBe(50)
+  })
+
+  it.each(['0', '-3', '2.5', 'many'])('refuses --max-turns %s', (value) => {
+    const out = runEval(['--variant', 'baseline', '--agents', 'oracle', '--cases', 'board-unplugged', '--max-turns', value, '--approve-harness'])
+
+    expect(out.status).toBe(2)
+    expect(callsMade()).toEqual([])
+    expect(existsSync(join(flow, 'baseline', 'summary.json'))).toBe(false)
+  })
 })
 
 describe('run-eval.mjs with claude', () => {
