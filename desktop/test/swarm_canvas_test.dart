@@ -118,6 +118,8 @@ void main() {
         '12:manual',
         PaneArrangement(PanePreset.cols2.tilesFor(12)),
       );
+      // A focused pane in view at the top: no tab scrolls to reveal it.
+      app.focusPane(app.panes.first.id);
       final first = app.activeSwarmId;
       app.newSwarm();
       for (var i = 12; i < 18; i++) {
@@ -128,6 +130,7 @@ void main() {
         '6:manual',
         PaneArrangement(PanePreset.cols2.tilesFor(6)),
       );
+      app.focusPane(app.panes.first.id);
       final second = app.activeSwarmId;
       app.selectSwarm(first);
       tester.view.devicePixelRatio = 1;

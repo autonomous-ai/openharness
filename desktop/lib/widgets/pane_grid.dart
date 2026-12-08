@@ -403,9 +403,10 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
       final offset = saved?.offset ?? Offset.zero;
       if (_scroll.hasClients) _scroll.jumpTo(offset.dy);
       if (_horizontalScroll.hasClients) _horizontalScroll.jumpTo(offset.dx);
-      // The window changed size while this tab was hidden: its focused pane
-      // comes into view, as on a resize (#4811).
-      if (saved != null && saved.viewport != _viewportSize) {
+      // A tab shown for the first time, or after the window changed size
+      // while it was hidden: its focused pane comes into view, as on a
+      // resize (#4811).
+      if (saved == null || saved.viewport != _viewportSize) {
         _revealFocusedPane();
       }
       final open = app.swarms.map((s) => s.id).toSet();
@@ -592,7 +593,16 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
             .maxPaneColumnsAt(MediaQuery.sizeOf(context).width);
         // A shorter window must not leave the focused pane under the footer:
         // its strip starts where this viewport ends (#4811).
-        if (viewportChanged) _revealFocusedPane(correctingLayout: true);
+        if (viewportChanged) {
+          if (_scroll.hasClients) {
+            _revealFocusedPane(correctingLayout: true);
+          } else {
+            // The first frame: the scroll views attach during its layout.
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _revealFocusedPane();
+            });
+          }
+        }
         final visible = [
           for (final pane in app.panes)
             if (_shownZoom == null || pane.id == _shownZoom) pane,

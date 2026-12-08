@@ -469,9 +469,9 @@ layout sized by hand): the pane area scrolls instead. Its two scrollbars are
 drawn alike, in thickness, radius and color: the vertical one at the area's
 right edge, the horizontal one at its bottom, each shown only while the area
 overflows that way and held at the viewport's edge whatever the other axis'
-offset. When the window changes size, the focused pane is scrolled into view,
-so its bottom stays above the footer; a tab hidden at the time does so when it
-is shown again.
+offset. When the area opens or the window changes size, the focused pane is
+scrolled into view, so its bottom stays above the footer; a tab does so when it
+is first shown, and when it is shown again at another window size.
 
 **Old Team Account** (`widgets/old_team_account.dart`) — the one task dialog
 the app opens by itself: once a launch, as the workspace opens on a computer
