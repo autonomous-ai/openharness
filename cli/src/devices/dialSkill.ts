@@ -15,7 +15,7 @@ import { insideWindowsRoots } from '../lib/secureState.js'
 import { settingsText } from '../lib/settingsText.js'
 import { readSetup, readWritten, type DialEngine } from './dialSkillFiles.js'
 
-export const DIAL_SKILL_DESCRIPTION = 'Before you end a turn that leaves the person something to decide, answer or do, ring their Harness dial: harness device notify "[the ask, a few sentences]" --suggest "[your pick]" --waiting (or --proceeding when you go on with your pick). Not for finished work or progress.'
+export const DIAL_SKILL_DESCRIPTION = 'Before you end a turn that leaves the person something to decide, answer, do or give, ring their Harness dial: harness device notify "[the ask, a few sentences]" --suggest "[your pick]" --waiting (or --proceeding when you go on with your pick; no flag for a need that only helps). Not for finished work or progress.'
 
 /** How every release's marker line opens, the one 0.6.58 wrote too: one rule knows them all, with no list of lines to
  *  keep. The period tells it from Harness's other files (`# Written by Harness,`, `:` or ` (`), none of which sits at a
@@ -25,9 +25,9 @@ const MARKER_START = '# Written by Harness.'
  *  the text around it, so a later release's text still reads as Harness's and is written over. */
 const DIAL_SKILL_MARKER = `${MARKER_START} Remove it with harness device claude disable or harness device codex disable.`
 
-/** The text with an engine's notify example and rules. The description is quoted: its `: ` ends a plain YAML scalar,
- *  and the engine would skip the skill without a word. */
-const skillText = (ask: string, oneNotice: string, opening: string): string => `---
+/** The text with an engine's ask placeholder in the notify example; every rule is the same for both. The description
+ *  is quoted: its `: ` ends a plain YAML scalar, and the engine would skip the skill without a word. */
+const skillText = (ask: string): string => `---
 name: dial
 description: ${JSON.stringify(DIAL_SKILL_DESCRIPTION)}
 ${DIAL_SKILL_MARKER}
@@ -35,7 +35,7 @@ ${DIAL_SKILL_MARKER}
 
 The person has a Harness dial on their desk. It tells them an agent needs them, so they never have to ask.
 
-Before you end a turn that leaves the person something to decide, answer or do, run once:
+Before you end a turn that leaves the person something to decide, answer, do or give, run it once for each need:
 
     harness device notify "${ask}" --suggest "<your recommendation, a few words>" --waiting
 
@@ -48,16 +48,18 @@ working.
 - \`--waiting\`: when the person's own instructions say this must wait for them; when you cannot go on without them (a
   key, a code, a VPN, a sign-in); or when the step cannot be taken back or others see it (deleting data, a deploy, a
   push others build on, spending money, a message to someone else). Work on the other parts meanwhile.
-- Never for finished work, for progress, or to offer more work: only when the person must decide, answer or act for
-  the task to go on.
-${oneNotice}
+- A need that would only help, not block (a test they could run, a yes that saves a retry, a word to a teammate):
+  ring it too, with neither \`--waiting\` nor \`--proceeding\`.
+- Never for finished work or for progress: only for what the person could decide, answer, do or give that would
+  unblock the work or make it better.
+- One card for each need, never two for one.
 - Never put a secret, a token or a file's content in the line: anyone near the desk can read it.
-${opening}- In your answer, write the whole ask: the question, your recommendation, whether you are proceeding or waiting, and
-  what you did meanwhile. The person answers there. The command prints \`shown\`, \`no dial\` or \`limited\`: whichever it
-  prints, your answer carries the ask.
-- When the person's answer to an ask you rang reaches you, close that card: \`harness device notify --done <id>\` (its
-  id was printed when you rang; \`--list\` shows your open cards). A message from another agent or session is not their
-  answer.
+${ASK_FIRST}- In your answer, write each ask: the question, your recommendation, whether you are proceeding or waiting, and what
+  you did meanwhile. The person answers there. The command prints \`shown\`, \`no dial\` or \`limited\` (you hold ten open
+  cards: close those whose need is gone, then ring again): whichever it prints, your answer carries the ask.
+- Close a card with \`harness device notify --done <id>\` when its need is answered, done some other way, or no longer
+  needed (its id was printed when you rang; \`--list\` shows your open cards). A message from another agent or session
+  is not the person's answer.
 `
 
 /** Both engines open the line with the ask, since a dial and the bell's list show only its first hundred letters. */
@@ -66,13 +68,12 @@ const ASK_FIRST = `- Every dial shows the line's first hundred letters first, an
   open with what you did or found.
 `
 
-/** Each engine's text, as its eval measured it: Claude Code's is v10, measured by the eval's v10 pass. */
+/** Each engine's text, the eval kit's flow/v14: one card for each need, helping ones too, and each card closed once
+ *  its need is gone (docs/plans/2026-12-08-dial-needs-list-design.md). Each keeps the ask placeholder its own eval
+ *  measured. */
 export const DIAL_SKILLS: Record<DialEngine, string> = {
-  claude: skillText('<the ask: what you need and why, a few sentences>',
-    '- One notice per ask, never twice. Several at once: one notice for the most important, the rest in your answer.', ASK_FIRST),
-  codex: skillText('<the ask first, then why, a few sentences>', `- One notice per ask, never twice. Several at once: one notice, one ask in its line, the one the work waits on
-  most (spending money, a step that cannot be taken back, a key or code you cannot go on without); the rest in your
-  answer.`, ASK_FIRST),
+  claude: skillText('<the ask: what you need and why, a few sentences>'),
+  codex: skillText('<the ask first, then why, a few sentences>'),
 }
 
 export const DIAL_PLUGIN_ID = 'harness-device@openharness'
