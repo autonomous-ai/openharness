@@ -91,6 +91,7 @@ import { createEngineTally } from '../cable/engineTally.js'
 import { createVscodeExtensionSetup } from '../cable/vscodeExtensionSetup.js'
 import { noticeSummary } from '../cable/dialText.js'
 import { Needs, type NeedRow } from '../cable/needs.js'
+import { paneAgent } from '../cable/paneDelivery.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
 import { NOTICE_RULES } from '../cable/noticeRules.js'
 import { listedAgent, noticeAnswered, noticeKeys, Notices, NOTICES_PENDING_MAX, type NoticeCaller, type NoticeOutcome } from '../cable/notices.js'
@@ -2255,9 +2256,21 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // The rows of the dials that say `needs` (cable/needs.ts), read for one alone. Typed, as the notices are.
   const needs: Needs = new Needs({
     cards: () => notices.needCards(),
+    // A session that is gone takes no words: its card waits off the rows, as it was, until it is listed again (#4829).
+    listed: (card) => {
+      // Never on a list, so nothing would bring it back: it keeps its row, as it did (P5).
+      if (card.who) return true
+      if (card.host === 'harness') {
+        // Before the core's first view its agents are a stand-in, where every Harness agent would seem gone.
+        return deps.agentsRead?.() === false || paneAgent(core.agents, card.agentId) !== undefined
+      }
+      const entry = rowEntries.get(card.agentId)
+      return entry !== undefined && entry.agent.ended !== true
+    },
     present: (agentId) => presentIn(rowEntries.get(agentId), agentId),
-    voice: (agentId) => cableHost.takesVoice(rowEntries.get(agentId)),
-    clarify: (agentId) => cableHost.takesClarify(rowEntries.get(agentId)),
+    // A Harness pane takes a card's words by the core's delivery, which tells whether they reached it (#4829).
+    voice: (agentId) => paneAgent(core.agents, agentId) !== undefined || cableHost.takesVoice(rowEntries.get(agentId)),
+    clarify: (agentId) => paneAgent(core.agents, agentId)?.engine === 'claude' || cableHost.takesClarify(rowEntries.get(agentId)),
     place: (agentId, host) => {
       const entry = rowEntries.get(agentId)
       return entry ? agentPlaceName(entry.agent) : hostDisplayName(host)
