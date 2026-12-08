@@ -40,7 +40,7 @@ const ENGINE_FOOTER_RE = /↵\s*(select|confirm)|enter\s*:\s*submit|\d+\/\d+\s*:
 
 /** How a key-hint line starts (`Esc to cancel`, `Enter to select`, `↑/↓ navigate`, `Press enter to confirm`,
  *  grok's `up/down navigate` and `1/3:select`), and prose that merely mentions a key does not. */
-const HINT_START_RE = /^\s*(esc\b|enter\b|tab\b|shift\+tab\b|ctrl\+|press enter\b|up\/down\b|\d+\/\d+\s*:\s*select\b|[↑↓⇆←→])/i
+export const HINT_START_RE = /^\s*(esc\b|enter\b|tab\b|shift\+tab\b|ctrl\+|press enter\b|up\/down\b|\d+\/\d+\s*:\s*select\b|[↑↓⇆←→])/i
 
 /** Kilo's and OpenCode's approval, whose options share their line with the key hints:
  *  `Allow once   Allow always   Reject      ctrl+f fullscreen  ⇆ select  enter confirm`. */

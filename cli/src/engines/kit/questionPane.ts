@@ -1,5 +1,5 @@
 import type { FoundDialog, PaneView, QuestionRow, QuestionView } from '../facets/screen.js'
-import { earlierDialogEnd, PERMISSION_FOOTER_RE, QUESTION_FOOTER_RE } from '../../lib/dialogEnd.js'
+import { earlierDialogEnd, HINT_START_RE, PERMISSION_FOOTER_RE, QUESTION_FOOTER_RE } from '../../lib/dialogEnd.js'
 
 // Rows that exist in every dialog but can never BE an answer.
 const CHAT_ROW = /^chat about (this|these)$/i
@@ -371,10 +371,6 @@ export function locateQuestionPane(capture: string): FoundDialog | null {
   }
 }
 
-/** A key hint on a row of its own: the rest of a footer the pane wrapped (`Esc to cancel` under `… ctrl+g to edit in Vim ·`
- *  at 60 columns, Claude Code 2.1.337). */
-const HINT_ROW_RE = /^\s*(?:(?:esc|enter|tab|shift\+tab)\b|ctrl\+\S)/i
-
 /** The mark Claude Code puts over its footer when a short pane hides part of a dialog: `↑ 26 more lines` (2.1.337, 2.1.339). */
 const SCROLLED_RE = /^\s*[↑↓] \d+ more lines?\s*$/
 
@@ -384,9 +380,10 @@ function scrolledAbove(lines: string[], footer: number): boolean {
   return false
 }
 
-/** Whether nothing but blank rows and the footer's own wrapped hints sits under the footer at `footer`. */
+/** Whether nothing but blank rows and the footer's own wrapped hints (`Esc to cancel` under `… ctrl+g to edit in Vim ·`
+ *  at 60 columns, Claude Code 2.1.337) sits under the footer at `footer`. */
 function footerAtBottom(lines: string[], footer: number): boolean {
-  return lines.slice(footer + 1).every((line) => !line.trim() || HINT_ROW_RE.test(line))
+  return lines.slice(footer + 1).every((line) => !line.trim() || HINT_START_RE.test(line))
 }
 
 /**
