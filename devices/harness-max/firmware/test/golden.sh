@@ -2,7 +2,10 @@
 # Golden hashes of Harness Max's screens on the 1920 x 480 glass: unlinked (Not connected), empty (No agents yet with
 # the Orca row), the Overview's two pages (page1, page2) of six agents, an agent's page working with three steps
 # (page-working), done (page-done) and asking (page-needs, Answer its question first.), and Talk 7 s in, listening
-# (talk-listening) and after the send tap (talk-sending).
+# (talk-listening) and after the send tap (talk-sending). Needs you: the card with Reply and Clarify (card), Reply alone
+# (card-reply-alone), Answer in Orca (card-answer-in), page 2 of 3 (card-kn), Clarify on its way (card-sending), Again
+# after a Reply heard nothing (card-again), Not sent. Try again. after a Clarify (card-not-sent), a Reply's Talk 7 s in
+# with the card quoted (card-reply-talk), the toast over the Overview (toast) and the bell with two waiting (bell).
 #   test/golden.sh --record   writes the baseline, test/golden.txt
 #   test/golden.sh --check    compares a fresh render with it: exit 0 match, 1 differs, 2 no baseline
 # Builds test/max_render.c with the Max's feed, Talk and view, and the Pro's compositor, Pod model and pets, into
@@ -38,7 +41,8 @@ cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -DHT_WIDTH=1920 -DHT_
    "$pro/main/pod/pets_codex.c" "$pro/main/pod/engine_logos.c" "$pro/main/pod/pod_shared.c" \
    "$pro/main/pod/pod_time.c" "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
 
-for s in unlinked empty page1 page2 page-working page-done page-needs talk-listening talk-sending; do
+for s in unlinked empty page1 page2 page-working page-done page-needs talk-listening talk-sending \
+         card card-reply-alone card-answer-in card-kn card-sending card-again card-not-sent card-reply-talk toast bell; do
     "$out/max_render" "$s" "$out/$s.ppm" >/dev/null
     echo "$(shasum -a 256 < "$out/$s.ppm" | cut -d' ' -f1)  $s"
 done | LC_ALL=C sort > "$out/now.txt"

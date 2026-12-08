@@ -4,7 +4,9 @@
 //   max_render <screen> <out.ppm>
 //     unlinked: Not connected; empty: linked with the Orca row and no agents; page1, page2: the Overview's two pages;
 //     page-working, page-done, page-needs: auth-refactor's, flaky-e2e's and fix-login's pages;
-//     talk-listening, talk-sending: Talk from auth-refactor's page, 7 s in, before and after the send tap
+//     talk-listening, talk-sending: Talk from auth-refactor's page, 7 s in, before and after the send tap;
+//     the Needs you screens (needs()): card, card-reply-alone, card-answer-in, card-kn, card-sending, card-again,
+//     card-not-sent, card-reply-talk, toast, bell
 #include <stdio.h>
 #include <string.h>
 
@@ -31,16 +33,16 @@ static void apps(void)
     max_feed_apps(&f, &row, 1, "orca");
 }
 
-// Six agents, fed in the daemon's order: two asking, one working, one done, one failed, one resting.
+// Six agents of Orca, fed in the daemon's order: two asking, one working, one done, one failed, one resting.
 static void agents(void)
 {
     static const pro_agent_row_t rows[] = {
-        {.id = "fix-login", .name = "fix-login", .engine = "claude"},
-        {.id = "rate-limiter", .name = "rate-limiter", .engine = "codex"},
-        {.id = "auth-refactor", .name = "auth-refactor", .engine = "claude"},
-        {.id = "flaky-e2e", .name = "flaky-e2e", .engine = "claude"},
-        {.id = "migrate-db", .name = "migrate-db", .engine = "codex"},
-        {.id = "docs-pass", .name = "docs-pass", .engine = "claude"},
+        {.id = "fix-login", .name = "fix-login", .engine = "claude", .host = "orca"},
+        {.id = "rate-limiter", .name = "rate-limiter", .engine = "codex", .host = "orca"},
+        {.id = "auth-refactor", .name = "auth-refactor", .engine = "claude", .host = "orca"},
+        {.id = "flaky-e2e", .name = "flaky-e2e", .engine = "claude", .host = "orca"},
+        {.id = "migrate-db", .name = "migrate-db", .engine = "codex", .host = "orca"},
+        {.id = "docs-pass", .name = "docs-pass", .engine = "claude", .host = "orca"},
     };
     max_feed_agents(&f, rows, 6, true, true, NOW - 300000);
     max_feed_question(&f, "fix-login", "q1", "Keep the Safari 15 cookie fallback, or delete it?");
@@ -53,6 +55,102 @@ static void agents(void)
     max_feed_turn(&f, "migrate-db", "started", "", 0, NOW - 300000);
     max_feed_summary(&f, "migrate-db", "", "Migration stopped at step 3.", "", true, NOW - 300000);
     max_feed_turn(&f, "migrate-db", "error", "", 0, NOW - 300000);
+}
+
+// A Needs you row as the daemon's frame sends it, one that may take the glass.
+static ht_need_t need(const char *id, const char *agent, const char *engine, uint8_t kind, uint8_t act,
+                      const char *where, const char *text)
+{
+    ht_need_t r;
+    memset(&r, 0, sizeof r);
+    strcpy(r.id, id);
+    strcpy(r.agent, agent);
+    strcpy(r.name, agent);
+    strcpy(r.engine, engine);
+    strcpy(r.where, where);
+    strcpy(r.text, text);
+    r.kind = kind;
+    r.act = act;
+    r.take = true;
+    return r;
+}
+
+#define T_TAKE (NOW - 10000)    // the card takes the glass, 10 s before the render
+#define T_PRESS (T_TAKE + 1000) // a press on it, past its dead time
+static const max_voice_t OPEN = {.open = true};
+
+// The card's Reply on n1: pressed at `at`, its begin returned with the mic open. False when Talk is not listening.
+static bool reply(uint32_t at)
+{
+    if (max_feed_reply(&f, "n1", false, at) != MAX_TALK_DO_BEGIN) return false;
+    max_feed_talk_begun(&f, true, at);
+    max_feed_talk_tick(&f, &OPEN, at);
+    return f.talk.phase == MAX_TALK_LISTENING;
+}
+
+// n1's Clarify pressed and marked as max_app.c does. False when it did not go out.
+static bool clarify(void)
+{
+    pod_out_t out;
+    return max_feed_card_act(&f, POD_A_NEED_CLARIFY, "n1", T_PRESS, &out) && out.fx == POD_FX_CLARIFY &&
+           max_feed_clarify(&f, "n1", "fix-login", "c-1", T_PRESS + 50);
+}
+
+// The Needs you screens, with needs and whole texts on: the rows fed, then the feed's tick, as max_app.c drives them.
+// fix-login's text card (Reply and Clarify), rate-limiter's Reply alone, and auth-refactor's permission answered in Orca.
+// NULL, or why the fixture did not reach its screen.
+static const char *needs(const char *name)
+{
+    ht_need_t fix = need("n1", "fix-login", "claude", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, "",
+                         "Waiting · Keep the Safari 15 cookie fallback, or delete it? Old iPads still send it: about 2% "
+                         "of logins last week. · Suggest: keep it");
+    ht_need_t rate = need("n2", "rate-limiter", "codex", HT_NEED_CARD, HT_NEED_VOICE, "",
+                          "Limit by user or by IP? By user is fairer to teams behind one office IP.");
+    const ht_need_t perm = need("n3", "auth-refactor", "claude", HT_NEED_WAIT, 0, "Orca",
+                                "Claude needs your permission to use Bash: npm publish --tag next");
+    max_feed_needs_on(&f, true, true);
+    if (!strcmp(name, "bell")) {   // two rows that wait in Notices: neither takes the glass
+        fix.take = rate.take = false;
+        max_feed_needs(&f, (ht_need_t[]){fix, rate}, 2, 2, T_TAKE);
+        max_feed_card_tick(&f, NOW);
+        max_feed_screen(&f, &screen);
+        return screen.kind == MAX_SCREEN_OVERVIEW && screen.waiting == 2 ? NULL : "no bell for two waiting";
+    }
+    if (!strcmp(name, "toast")) {   // fix-login rings under a finger: the toast, and the card after the lift
+        fix.ring = true;
+        max_feed_touch(&f, true, NOW - 1000);
+        max_feed_needs(&f, &fix, 1, 1, NOW - 500);
+        max_feed_card_tick(&f, NOW);
+        max_feed_screen(&f, &screen);
+        return screen.kind == MAX_SCREEN_OVERVIEW && screen.toast ? NULL : "no toast over the Overview";
+    }
+    if (!strcmp(name, "card-reply-alone")) max_feed_needs(&f, &rate, 1, 1, T_TAKE);
+    else if (!strcmp(name, "card-answer-in")) max_feed_needs(&f, &perm, 1, 1, T_TAKE);
+    else if (!strcmp(name, "card-kn")) max_feed_needs(&f, (ht_need_t[]){fix, rate, perm}, 3, 3, T_TAKE);
+    else max_feed_needs(&f, &fix, 1, 1, T_TAKE);
+    if (!max_feed_card_tick(&f, T_TAKE)) return "the card did not take the glass";
+    if (!strcmp(name, "card-kn") && !max_feed_card_turn(&f, +1, T_PRESS)) return "no second page";
+    if (!strcmp(name, "card-sending") && !clarify()) return "the Clarify did not go out";
+    if (!strcmp(name, "card-not-sent")) {
+        if (!clarify()) return "the Clarify did not go out";
+        max_feed_clarify_result(&f, "n1", "c-1", false, NULL, T_PRESS + 2000);
+    }
+    if (!strcmp(name, "card-again")) {   // the words went, and the daemon heard nothing in them
+        if (!reply(T_PRESS)) return "the Reply is not listening";
+        if (max_feed_talk_tap(&f, false, false, T_PRESS + 3000) != MAX_TALK_DO_SEND) return "the tap did not send";
+        max_feed_voice_result(&f, true, false, "Didn't catch that", T_PRESS + 4000);
+    }
+    if (!strcmp(name, "card-reply-talk")) {   // as talk(): 7 s in, at the same spread of levels
+        if (!reply(NOW - 7000)) return "the Reply is not listening";
+        for (unsigned k = 1; k <= 70; k++)
+            max_feed_talk_tick(&f, &(max_voice_t){.open = true, .heard = true, .level = (k * 7) % 5},
+                               NOW - 7000 + k * 100);
+    }
+    max_feed_card_tick(&f, NOW);
+    max_feed_screen(&f, &screen);
+    if (!strcmp(name, "card-reply-talk"))
+        return screen.kind == MAX_SCREEN_TALK && f.talk.reply[0] ? NULL : "the Reply's Talk is not on the glass";
+    return screen.kind == MAX_SCREEN_CARD ? NULL : "the card is not on the glass";
 }
 
 // Talk from the open page: the mic opens 7 s before now, then a render step every 100 ms hears speech at a fixed
@@ -74,6 +172,9 @@ int main(int argc, char **argv)
         {"unlinked", NULL}, {"empty", NULL}, {"page1", NULL}, {"page2", NULL},
         {"page-working", "auth-refactor"}, {"page-done", "flaky-e2e"}, {"page-needs", "fix-login"},
         {"talk-listening", "auth-refactor"}, {"talk-sending", "auth-refactor"},
+        {"card", NULL}, {"card-reply-alone", NULL}, {"card-answer-in", NULL}, {"card-kn", NULL},
+        {"card-sending", NULL}, {"card-again", NULL}, {"card-not-sent", NULL}, {"card-reply-talk", NULL},
+        {"toast", NULL}, {"bell", NULL},
     };
     if (argc != 3) {
         fprintf(stderr, "usage: max_render <screen> <out.ppm>\n");
@@ -116,6 +217,12 @@ int main(int argc, char **argv)
     }
     if (!strcmp(name, "talk-sending") && max_talk_tap(&f.talk, false, false, NOW) != MAX_TALK_DO_SEND) {
         fprintf(stderr, "max_render: the tap did not send\n");
+        return 1;
+    }
+    const bool needing = !strncmp(name, "card", 4) || !strcmp(name, "toast") || !strcmp(name, "bell");
+    const char *why = needing ? needs(name) : NULL;
+    if (why) {
+        fprintf(stderr, "max_render: %s: %s\n", name, why);
         return 1;
     }
     max_feed_screen(&f, &screen);
