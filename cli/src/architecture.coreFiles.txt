@@ -515,6 +515,7 @@ lib/transcriptBoundary.ts
 lib/transcriptControls.ts
 lib/transcriptPages.ts
 lib/transcriptTail.ts
+lib/transcriptWaits.ts
 lib/turnActivity.ts
 lib/typedInput.ts
 lib/userShell.ts
