@@ -84,6 +84,11 @@ export const OPENCLAW_NOT_READY = 'openclaw_not_ready'
  */
 export const BOX_NOT_EMPTY = 'box_not_empty'
 /**
+ * Why a delivery is settled `unknown` once typed: into a running turn of an engine that takes typing mid-turn, which holds
+ * it as that turn's follow-up, so no turn of its own comes to say `started` (#4836). It is taken (core/deliveries.ts).
+ */
+export const TYPED_MID_TURN = 'typed_mid_turn'
+/**
  * Why a message waiting for its OpenClaw pane was not typed, nothing written: the agent's first task goes first
  * ([InputState.firstTaskAhead]), and its hand-over is typed behind the write this message holds. It waits in the queue
  * behind the task instead. A delivery waiting for a draft to leave the box gives way so to a turn begun meanwhile, on an
@@ -969,16 +974,16 @@ export class SessionInputController {
   /**
    * Remove Cursor's leftover copy of a just-submitted prompt from its composer.
    *
-   * Guarded by a pane read on purpose: it only sends the clear when the composer still holds the exact
-   * text we submitted. A blind C-u here would delete a follow-up the user had already started typing in
-   * the terminal during the turn — a small window, but their keystrokes, not ours.
+   * Guarded by a pane read on purpose: it only sends the clear when the composer holds the exact text we
+   * submitted and nothing else. A C-u over more would delete a follow-up the user had already started typing
+   * in the terminal during the turn, onto the echo or in its place: their keystrokes, not ours (#4850).
    */
   private async clearCursorEcho(sessionId: string, userMessage: string): Promise<void> {
     const session = this.controlSession(sessionId)
     if (session?.engine !== 'cursor' || !this.deps.capture) return
     try {
       const capture = await this.deps.capture(session.agentId)
-      if (!capture || !cursorComposerContains(capture, userMessage)) return
+      if (!capture || !cursorComposerEchoes(capture, userMessage)) return
       await this.deps.sendKey(session.agentId, 'C-u')
       console.log(`[inject] ${sid(sessionId)} cleared the echoed prompt from the Cursor composer`)
     } catch {
@@ -1123,6 +1128,15 @@ export class SessionInputController {
     this.states.delete(sessionId)
   }
 
+  /** Cursor leaves the previous prompt on its "→" line after the turn, and a message typed onto it went as one run-on
+   *  prompt with it (the adapter logged a turn starting with the previous message's text). Only that echo is cleared:
+   *  never a person's draft, which a blind C-u wiped with it (#4843, #4850). With no prompt known, after a restart,
+   *  nothing on the line can be told from a draft, so nothing is cleared. */
+  private async clearLastPromptEcho(session: RegisteredSession, state: InputState): Promise<void> {
+    const capture = state.lastPrompt === null ? null : await this.deps.capture?.(session.agentId)
+    if (capture && cursorComposerEchoes(capture, state.lastPrompt ?? '')) await this.deps.sendKey(session.agentId, 'C-u')
+  }
+
   /** Preserve the established injection path for every caller that opts out of receipts. */
   private async injectLegacy(sessionId: string, session: RegisteredSession, content: string, receipt?: MessageReceipt, firstPaste?: number): Promise<void> {
     const state = this.state(sessionId)
@@ -1143,21 +1157,9 @@ export class SessionInputController {
     }
     if (this.refuseHeldMessage(sessionId, undefined, receipt)) return
     if (session.engine === 'cursor') {
-      // Cursor leaves the previous prompt sitting in its composer after the turn completes — the text is
-      // still on the "→" line long after the answer and its recap have arrived. sendToTmux() types into
-      // whatever is already there, so the next message is APPENDED to the last one and the pair is
-      // submitted as a single run-on prompt:
-      //   "…đầu tư dài hạn" + "Có nên mua thêm eth không…"
-      // The agent then answers a question nobody asked, and the device shows a recap for it.
-      //
-      // The adapter already NOTICED this — onTurnStarted logs "observed a different terminal prompt while
-      // awaiting submit" when the fingerprint of the started turn does not match what we sent — but it
-      // only warned and carried on. Clear the line first so the composer is ours alone.
-      //
-      // C-u (kill-to-start-of-line) is a no-op on an empty composer, so this costs nothing in the normal
-      // case. It does discard a draft a human was typing in the terminal — but pasting into that draft
-      // would corrupt it into a run-on prompt anyway, which is worse and harder to notice.
-      await this.deps.sendKey(session.agentId, 'C-u')
+      // A person's message from the app is never held for a draft, but clears only the last prompt's echo, as a delivery
+      // does: a blind C-u wiped a draft typed in the terminal (#4850). With a draft there, the message is typed after it.
+      await this.clearLastPromptEcho(session, state)
       if (!current()) { gone(); return }
     }
     const waitingForEngine = this.engineReady(sessionId, session, false)
@@ -1283,11 +1285,8 @@ export class SessionInputController {
       }
       if (session.engine === 'cursor' && !deliveryId.startsWith('team:')) {
         if (this.deps.moveGate?.refused(session.agentId)) { this.finishDelivery(sessionId, state, 'rejected', 'held'); receipt?.('held'); return }
-        // Cursor leaves the previous prompt on its "→" line after the turn, and a message typed onto it went as one run-on
-        // prompt with it. A delivery waits for an empty box, so that echo alone is cleared: never a person's draft, which a
-        // blind C-u wiped with it (#4843).
-        const capture = state.lastPrompt === null ? null : await this.deps.capture?.(session.agentId)
-        if (capture && cursorComposerEchoes(capture, state.lastPrompt ?? '')) await this.deps.sendKey(session.agentId, 'C-u')
+        // A delivery waits for an empty box, so the last prompt's echo alone is cleared (#4843).
+        await this.clearLastPromptEcho(session, state)
       }
       if (state.cancelled || this.states.get(sessionId) !== state) return
       // Typed into a turn already running, an engine that takes typing mid-turn holds it as that turn's follow-up (#4836).
@@ -1363,7 +1362,7 @@ export class SessionInputController {
         // Hachi's wake) said so made that turn, the person's, end with no recap and no notification (core/deliveries.ts).
         state.dispatching = false
         this.delivery(sessionId, state.deliveryId, 'delivered')
-        this.finishDelivery(sessionId, state, 'unknown', 'typed_mid_turn')
+        this.finishDelivery(sessionId, state, 'unknown', TYPED_MID_TURN)
         this.deps.onSubmitted?.(sessionId, content)
         return
       }
@@ -1949,19 +1948,21 @@ function cursorComposerContains(capture: string, content: string): boolean {
 }
 
 /** Cursor's composer holds [content] and nothing else, as its "→" line echoes a prompt it took: a draft beside the echo,
- *  on its line or wrapped onto the next, is not the echo. Whatever follows on later lines is its footer. */
+ *  on its line or wrapped onto the next, is not the echo. Whatever follows on later lines is its footer. Compared without
+ *  whitespace: a prompt wraps at the row's end, inside a word too, and the pane read drops the row's trailing spaces. */
 function cursorComposerEchoes(capture: string, content: string): boolean {
+  const bare = (text: string): string => visibleTerminal(text).replace(/\s+/g, '')
   const lines = visibleTerminal(capture).split('\n')
   const marker = lines.findLastIndex((line) => line.includes('→'))
-  const expected = normalizedTerminalText(content)
+  const expected = bare(content)
   if (marker < 0 || !expected) return false
-  let composer = lines[marker].slice(lines[marker].lastIndexOf('→') + 1)
+  let composer = bare(lines[marker].slice(lines[marker].lastIndexOf('→') + 1))
   for (const line of lines.slice(marker + 1)) {
-    if (normalizedTerminalText(composer) === expected) return true
-    if (!expected.startsWith(normalizedTerminalText(composer))) return false
-    composer += `\n${line}`
+    if (composer === expected) return true
+    if (!expected.startsWith(composer)) return false
+    composer += bare(line)
   }
-  return normalizedTerminalText(composer) === expected
+  return composer === expected
 }
 
 function cursorSubmissionAccepted(capture: string, content: string): boolean {

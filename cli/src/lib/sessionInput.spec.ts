@@ -549,24 +549,6 @@ describe('SessionInputController', () => {
     controller.forget('s1')
   })
 
-  it('clears the Cursor composer before pasting so a stale prompt cannot be appended to', async () => {
-    // Cursor keeps the previous prompt on its "→" line after the turn finishes. Without a clear, the next
-    // message is typed onto the end of it and the two are submitted as one run-on prompt — observed as a
-    // turn starting with the PREVIOUS message's text.
-    const order: string[] = []
-    const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
-      getSession: () => session('cursor'), validateRuntime: async () => true,
-      inject: async (_pane, content) => { order.push(`inject:${content}`); return true },
-      sendKey: async (_pane, key) => { order.push(`key:${key}`); return true },
-      onError: vi.fn(),
-    })
-    controller.submit('s1', 'second question')
-    await vi.waitFor(() => expect(order).toContain('inject:second question'))
-    expect(order[0]).toBe('key:C-u')
-    expect(order[1]).toBe('inject:second question')
-    controller.forget('s1')
-  })
-
   it('retries Enter without reinjecting the prompt body', async () => {
     vi.useFakeTimers()
     const inject = vi.fn(async () => true)
@@ -614,8 +596,8 @@ describe('SessionInputController', () => {
     await vi.advanceTimersByTimeAsync(5_100)
 
     expect(inject).toHaveBeenCalledTimes(1)
-    // Assert on ENTER specifically, not on the total key count: every Cursor injection also sends a
-    // C-u first to clear a stale composer, and that is not a retry.
+    // Assert on ENTER specifically, not on the total key count: a Cursor injection may send a C-u first to
+    // clear the last prompt's echo, and that is not a retry.
     expect(sendKey.mock.calls.filter(([, key]) => key === 'Enter')).toHaveLength(0)
     expect(onError).not.toHaveBeenCalled()
     controller.forget('s1')
@@ -636,7 +618,7 @@ describe('SessionInputController', () => {
     controller.submit('s1', 'hello')
     await vi.advanceTimersByTimeAsync(1_600)
 
-    // One retry ENTER. The C-u that precedes every Cursor paste is not counted here.
+    // One retry ENTER. A C-u that clears the last prompt's echo before a Cursor paste is not counted here.
     expect(sendKey.mock.calls.filter(([, key]) => key === 'Enter')).toHaveLength(1)
     controller.forget('s1')
   })
@@ -3320,6 +3302,69 @@ describe('a delivery never typed into a person\'s draft', () => {
     expect(t.run.sleeps).toEqual([])
     t.controller.forget('s1')
   })
+
+  // #4850: a person's own message from the app went by the other path and still pressed Ctrl+U blind, wiping a draft they
+  // were typing in the terminal. It clears the echo alone, as a delivery does, and is never held for a draft.
+  it('Cursor: a person\'s message presses no Ctrl+U over their draft, and is typed after it', async () => {
+    vi.useFakeTimers()
+    const t = setup('cursor')
+    t.controller.onTurnStarted('s1', 'hello')
+    t.controller.onTurnEnded('s1')
+    t.run.screen = '→ my own words\nAuto'
+    t.controller.submit('s1', 'from the app')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(t.order).toEqual(['write from the app'])
+    t.controller.forget('s1')
+  })
+
+  it('Cursor: a person\'s message clears the echo of the last prompt with Ctrl+U, then is typed', async () => {
+    vi.useFakeTimers()
+    const t = setup('cursor')
+    t.controller.onTurnStarted('s1', 'hello')
+    t.controller.onTurnEnded('s1')
+    t.run.screen = '→ hello\nAuto'
+    t.controller.submit('s1', 'from the app')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(t.order).toEqual(['key C-u', 'write from the app'])
+    t.controller.forget('s1')
+  })
+
+  // After a restart no prompt is known, so nothing on the `→` row can be told from a draft.
+  it('Cursor: a person\'s message presses no Ctrl+U while no last prompt is known', async () => {
+    vi.useFakeTimers()
+    const t = setup('cursor')
+    t.run.screen = '→ hello\nAuto'
+    t.controller.submit('s1', 'from the app')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(t.order).toEqual(['write from the app'])
+    t.controller.forget('s1')
+  })
+
+  // The clear of the echo once its turn starts read the row as holding the prompt anywhere in it, so words the person had
+  // typed onto the echo, or a draft of theirs with the prompt inside, went with it.
+  it.each([['words added to the echo', 'hello, and one more thing'], ['a draft with the prompt inside', 'say hello again']])(
+    'Cursor: a turn\'s start presses no Ctrl+U over %s', async (_what, draft) => {
+      vi.useFakeTimers()
+      const t = setup('cursor')
+      t.run.screen = `⠰ Working\n\n→ ${draft}\nAuto`
+      t.controller.onTurnStarted('s1', 'hello')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(t.order).toEqual([])
+      t.controller.forget('s1')
+    })
+
+  // A prompt longer than the pane's row wraps onto the next; inside a word (a long path or link), the pane read put a space
+  // there, so the exact check never matched its own echo and the next message was typed onto it.
+  it.each([['at a space', 'hello\nworld'], ['inside a word', 'hello wo\nrld']])(
+    'Cursor: a turn\'s start clears its prompt\'s echo wrapped %s', async (_where, echo) => {
+      vi.useFakeTimers()
+      const t = setup('cursor')
+      t.run.screen = `⠰ Working\n\n→ ${echo}\nAuto`
+      t.controller.onTurnStarted('s1', 'hello world')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(t.order).toEqual(['key C-u'])
+      t.controller.forget('s1')
+    })
 })
 
 describe('optional lamp delivery preserves legacy behavior', () => {

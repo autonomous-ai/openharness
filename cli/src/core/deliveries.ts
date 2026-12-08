@@ -14,6 +14,7 @@
 import { randomUUID } from 'node:crypto'
 import type { CoreApi, TurnDelivery } from './api.js'
 import { errorKind } from '../lib/log.js'
+import { TYPED_MID_TURN } from '../lib/sessionInput.js'
 
 type Payload = Record<string, unknown>
 
@@ -128,8 +129,8 @@ export function createDeliveries(deps: DeliveriesDeps) {
    * An acknowledged input (`input_ack`, #4393): words a program on this computer types into a harness it owns, answered
    * only once the engine has taken them, so a program never reads "sent" for words that were lost. Delivered as any
    * feature's turn, under a delivery id of its own (`program:`, never `team:`), and answered at the first of: its turn
-   * `started` (taken; for OpenClaw the Gateway's run, not text in the composer), `rejected` (nothing was taken), `unknown`
-   * (typed, its turn never confirmed), or a deadline. Two deadlines, one per phase:
+   * `started` (taken; for OpenClaw the Gateway's run, not text in the composer) or typed into the running turn (taken),
+   * `rejected` (nothing was taken), `unknown` (typed, its turn never confirmed), or a deadline. Two deadlines, one per phase:
    * - [ackMs] until the words are pasted (`delivered`). A delivery not yet being written is then taken back, so a
    *   program told `cancelled: true` may send the words again; one being written is left to finish.
    * - [takenMs] from the paste until the turn starts. Past it the words are said `written`, for the program to follow
@@ -177,6 +178,9 @@ export function createDeliveries(deps: DeliveriesDeps) {
       else if (event.state === 'started') finish({ state: 'taken', takenAt: now() })
       // A delivery taken back at the deadline is said `rejected` at once: the deadline's answer, not a refusal.
       else if (event.state === 'rejected') { if (!cancelling) finish({ state: 'rejected', reason: event.reason ?? 'rejected' }) }
+      // Typed into a running turn (#4836): the engine holds the words as that turn's follow-up and no turn of their own
+      // starts, so they are taken. Said unknown, `harness reply` printed TIMEOUT (#4850).
+      else if (event.state === 'unknown' && event.reason === TYPED_MID_TURN) finish({ state: 'taken', takenAt: now() })
       else if (event.state === 'unknown') finish({ state: 'unknown', reason: event.reason ?? 'unknown' })
     })
     arm(ackMs, () => {
