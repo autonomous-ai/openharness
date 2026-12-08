@@ -300,16 +300,32 @@ function currentPaneUi(rawLines: string[], promptIndex: number): string {
 
 export function paneModal(engine: AgentEngine, capture: string, readTakeover: Takeover = () => null): PaneTakeover | 'permission' | 'menu' | null {
   const rawLines = capture.split('\n')
-  // Claude Code's box capped over a tall draft shows no `❯` row: read from the person's last message, the reply above the
-  // box held the Enter as a dialog's (#4815).
   const prompt = latestPromptLine(rawLines, promptMarker(engine))
-  const currentUi = currentPaneUi(rawLines, engine === 'claude' ? Math.max(prompt, claudeCappedRule(rawLines)) : prompt)
+  const currentUi = currentPaneUi(rawLines, engine === 'claude' ? claudeDialogStart(rawLines, prompt) : prompt)
   const takeover = readTakeover(capture, currentUi)
   if (takeover) return takeover
   // Below the prompt line: that line is the composer, or the echo of the last message, and either can
-  // hold anything a person typed.
+  // hold anything a person typed. Claude Code's starts at its box's bottom rule, which holds nothing typed.
   if (PERMISSION_UI.test(currentUi.slice(currentUi.indexOf('\n') + 1))) return 'permission'
   return DIALOG_UI.test(currentUi.replace(/Starting MCP servers?/gi, '')) ? 'menu' : null
+}
+
+/**
+ * The line Claude Code's dialogs are read from: its prompt box's bottom rule, with only the footer and what it draws under
+ * the box below it (#4815's ruled dialog under a capped box). Read from the `❯` row down, a draft's own rows said "Do you
+ * want to proceed?" and held every message to that agent as a permission prompt; on Windows, where the box's marker is
+ * `>`, no prompt row was found and a question anywhere in the conversation held them (#4820). The box is the latest `❯`
+ * at the edge under a rule, the `>` box on Windows, or the capped top rule over a tall draft, which shows no `❯` row.
+ * With no box, a dialog is drawn in its place: read from [prompt], the person's last message, or the capped rule, as
+ * before. Only rows that hold a `❯` are cleaned: cleaning each made a reading slower (claudeCappedRule).
+ */
+function claudeDialogStart(rawLines: string[], prompt: number): number {
+  const capped = claudeCappedRule(rawLines)
+  const boxed = rawLines.findLastIndex((line, index) => index > 0 && line.includes('❯')
+    && /^❯(?:\s|$)/.test(stripAnsi(line)) && COMPOSER_RULE.test(stripAnsi(rawLines[index - 1])))
+  const top = Math.max(boxed, claudeWindowsComposer(rawLines), capped)
+  const bottom = top < 0 ? -1 : rawLines.findIndex((line, index) => index > top && COMPOSER_RULE.test(stripAnsi(line)))
+  return bottom >= 0 ? bottom : Math.max(prompt, capped)
 }
 
 const DIALOG_UI = /Select Model(?: and Effort)?|Select Reasoning Level|Advanced Reasoning|(?<!between )Available models|Models matching|Edit Parameters|Type to filter.*Tab to edit|Esc to go back|Press enter to confirm|Do you want to proceed|Allow this action|permission required|Starting MCP servers?/i
