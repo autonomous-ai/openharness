@@ -1,9 +1,11 @@
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 import { coreGate } from './src/testing/coreGate.js'
+import { CoreGateReporter } from './src/testing/coreGateReporter.js'
 import base from './vitest.config.js'
 
-const { specs, files, thresholds } = coreGate(fileURLToPath(new URL('.', import.meta.url)))
+const cliDir = fileURLToPath(new URL('.', import.meta.url))
+const { specs, files, thresholds, baseline } = coreGate(cliDir)
 
 /** Every file the daemon core's process loads (src/architecture.coreFiles.txt), with the specs that guard them
  *  (src/architecture.coreSpecs.txt): the core's modules (cli/src/core) and the services on its boundary
@@ -14,6 +16,8 @@ export default defineConfig({
   test: {
     ...base.test,
     include: ['src/core/**/*.spec.ts', 'src/services/**/*.spec.ts', ...specs],
+    // `default` first: a receipt reads its summary, which must stay the run's last.
+    reporters: ['default', new CoreGateReporter(baseline, cliDir)],
     coverage: {
       enabled: true,
       provider: 'v8',

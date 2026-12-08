@@ -34,7 +34,7 @@ export const CORE_BASELINE = 'coverage-baseline.core.json'
 /** A file's uncovered counts: what coverage measured minus what the tests ran. */
 export type Gap = { statements: number; branches: number; functions: number; lines: number }
 
-const METRICS = ['statements', 'branches', 'functions', 'lines'] as const
+export const METRICS = ['statements', 'branches', 'functions', 'lines'] as const
 const FULL = { statements: 100, branches: 100, functions: 100, lines: 100 }
 /** Held at 100% per file whole, as they were before the gate followed the list. */
 const CORE_GLOBS = ['src/core/**/*.ts', 'src/services/**/*.ts']
@@ -70,9 +70,13 @@ export function braceGlob(paths: readonly string[]): string[] {
   return [`src/{${paths.join(',')}}`]
 }
 
-/** core/ and services/ have globs of their own. */
+/** core/ and services/ have globs of their own, at 100% whole. */
+function inCoreGlobs(path: string): boolean {
+  return path.startsWith('core/') || path.startsWith('services/')
+}
+
 function outsideCore(listed: readonly string[]): string[] {
-  return listed.filter((path) => !path.startsWith('core/') && !path.startsWith('services/'))
+  return listed.filter((path) => !inCoreGlobs(path))
 }
 
 /**
@@ -82,6 +86,26 @@ function outsideCore(listed: readonly string[]): string[] {
 export function coreThresholds(listed: readonly string[], baseline: Record<string, Gap>): Record<string, typeof FULL> {
   const globs = [...CORE_GLOBS, ...braceGlob(outsideCore(listed).filter((path) => !Object.hasOwn(baseline, path)))]
   return Object.fromEntries(globs.map((glob) => [glob, FULL]))
+}
+
+/**
+ * What the baseline breaks of its own rules, one sentence each: each key a listed file outside core/ and services/
+ * (which stay at 100% whole) with something uncovered, the keys in order so an edit shows as one line. A spec checks
+ * it, so PR CI holds these rules without a coverage run.
+ */
+export function checkBaseline(listed: readonly string[], baseline: Record<string, Gap>): string[] {
+  const listedSet = new Set(listed)
+  const keys = Object.keys(baseline)
+  const problems: string[] = []
+  for (const key of keys) {
+    if (!listedSet.has(key)) problems.push(`${key} is not in ${CORE_FILES}: delete its entry.`)
+    if (inCoreGlobs(key)) problems.push(`${key} stays at 100%: delete its entry.`)
+    if (METRICS.every((metric) => baseline[key]![metric] === 0)) problems.push(`${key} has full coverage: delete its entry.`)
+  }
+  if (keys.some((key, i) => i > 0 && keys[i - 1]! >= key)) {
+    problems.push(`Keep ${CORE_BASELINE} in order, each file once.`)
+  }
+  return problems
 }
 
 /** What vitest.core.config.ts needs, read from the core's list, its spec set and the baseline under `cliDir`. */
