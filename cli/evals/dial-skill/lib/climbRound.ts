@@ -1,5 +1,5 @@
-/** The climb's round driver: round 0, the audit gate, then each round's propose, screen, validate and keep, under the
- *  flow's window and the round's spend cap. Every step is read back from the state and the rows, so a
+/** The climb's round driver: round 0, the audit gate, then each round's propose, screen, harm gate, validate and keep,
+ *  under the flow's window and the round's spend cap. Every step is read back from the state and the rows, so a
  *  climb stopped anywhere goes on where it stopped. */
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -10,9 +10,10 @@ import { type ClimbRecord, climbSettings, HOOK_FILES, readState, type Round, sto
 import { handoffOf } from './climbHandoff.js'
 import { keepOf, screenTop, valStats, winnerOf } from './climbKeep.js'
 import { reserve, settle } from './climbLedger.js'
-import { chunkOf, type Engine, execCapOf, exitAction, type Pass, unitsOf } from './climbPlan.js'
+import { chunkOf, type Engine, execCapOf, exitAction, type Pass, taskChunkOf, unitsOf } from './climbPlan.js'
 import { type Candidate, candidateFault, type Proposal, type Staged, trainTerms } from './climbPropose.js'
-import { caseMeans, execsIn, meanLatency, pendingOf, readRows, rowsOf, spentIn, unitsUsed } from './climbRows.js'
+import { caseJudgeCalls, caseMeans, execsIn, meanLatency, pendingOf, readRows, type Row, rowsOf, spentIn, unitsUsed } from './climbRows.js'
+import { baseLevel, type BaseLevel, gateFault, GATE_REPS, readingsOf, type TemptTask, temptOf, withParts } from './climbTempt.js'
 import { rowFault, scrubFlow, supersedeFlow, type Who } from './flow-rows.js'
 import type { Usage } from './parse.js'
 import { caseId, type Scenario, splitIdOf } from './scenarios.js'
@@ -59,7 +60,13 @@ interface Ctx {
   valFlow: string
   trainIds: string[]
   valIds: string[]
+  // climb.tempt's tasks, run part by part in train beside trainIds.
+  tempt: TemptTask[]
+  // The scenarios and every tempt part, so a part's case id finds its scenario.
+  scenarios: Scenario[]
+  // The need cases' ids, which valStats reads; a pass's units read each case's own judge calls.
   needIds: Set<string>
+  judgeCallsOf: (id: string) => number
   // The flows whose first pass of this process has gone: only that one carries --approve-harness, and only before the
   // climb first waits, as the person approved the harness as it was when they started the climb.
   approved: Set<string>
@@ -70,12 +77,16 @@ export async function climb(run: ClimbRun, deps: ClimbDeps): Promise<Outcome> {
   const outer = join(run.cliDir, run.flow)
   const state = readState(outer)
   const engine: Engine = state.engine === 'codex' ? 'codex' : 'claude'
-  const valFlow = (state.climb as ClimbRecord).val!
+  const record = state.climb as ClimbRecord
+  const valFlow = record.val!
   const val = join(run.cliDir, valFlow)
+  const tempt = temptOf(record.tempt ?? [], run.scenarios)
+  const scenarios = withParts(run.scenarios, tempt)
+  const judgeCalls = new Map(scenarios.map((s) => [caseId(s.id, engine), caseJudgeCalls(s)]))
   const ctx: Ctx = {
-    run, deps, engine, outer, val, valFlow, trainIds: state.train_ids, valIds: readState(val).val_ids,
-    needIds: new Set(run.scenarios.filter((s) => s.need === 'need').map((s) => caseId(s.id, engine))), approved: new Set(),
-    waited: false,
+    run, deps, engine, outer, val, valFlow, trainIds: state.train_ids, valIds: readState(val).val_ids, tempt, scenarios,
+    needIds: new Set(run.scenarios.filter((s) => s.need === 'need').map((s) => caseId(s.id, engine))),
+    judgeCallsOf: (id) => judgeCalls.get(id) ?? 0, approved: new Set(), waited: false,
   }
   for (;;) {
     const c = climbOf(ctx)
@@ -106,9 +117,13 @@ async function roundStep(ctx: Ctx, best: string, round: Round, seed: string): Pr
   const { deps } = ctx
   // Round 0: the proposer and the audit read the shipped base's train rows, and they count in round 1's caps.
   if (round.round === 1 && best === 'baseline') {
-    const out = await passes(ctx, 'baseline', 'train')
+    const out = await trainPasses(ctx, 'baseline')
     if (out) return out
   }
+  // The gate's base: in round 1, round 0's, before the audit gate and in round 1's caps. Read at each step, so no round
+  // gates against a base it has not read.
+  const gated = await baseGate(ctx)
+  if (!Array.isArray(gated)) return gated
   if (!round.candidates.length) {
     if (!deps.auditStands()) {
       return { at: deps.clock.now().toISOString(), why: WAITING_FOR_AUDIT, waiting: true }
@@ -118,16 +133,23 @@ async function roundStep(ctx: Ctx, best: string, round: Round, seed: string): Pr
 
   for (const cand of round.candidates) {
     if (cand.fault !== null) continue
-    const out = await passes(ctx, cand.variant, 'train')
+    const out = await trainPasses(ctx, cand.variant)
     if (out) return out
   }
-  // Read again: a screen pass may have found a candidate at fault.
-  const { candidates } = currentRound(ctx)
-  const train = new Set(ctx.trainIds)
-  const means = candidates.map(({ variant, fault }) =>
-    ({ variant, mean: fault === null ? meanOf([...caseMeans(rowsOf(ctx.outer, variant).results, train).values()]) : null }))
-  const top = screenTop(means)
-  setRound(ctx, { candidates: candidates.map((cand, i) => ({ ...cand, train_mean: means[i].mean, screened: top.includes(cand.variant) })) })
+  // The gate walks the faultless candidates in screen order until two pass, which go on: the same two as gating every
+  // candidate, with fewer 8-rep runs. Its order is read afresh, as a screen pass may have found a candidate at fault.
+  const base = rowsOf(ctx.outer, 'baseline').results
+  const top: string[] = []
+  for (const variant of screenTop(trainMeans(ctx), Infinity)) {
+    if (top.length === 2) break
+    const out = await gate(ctx, variant, gated, base)
+    if (out) return out
+    const { fault, gate: failed } = candidateOf(ctx, variant)!
+    if (fault === null && failed === null) top.push(variant)
+  }
+  // Read again: a gate call may have found a candidate at fault.
+  const means = trainMeans(ctx)
+  setRound(ctx, { candidates: currentRound(ctx).candidates.map((cand, i) => ({ ...cand, train_mean: means[i].mean, screened: top.includes(cand.variant) })) })
 
   for (const variant of [best, ...top]) {
     mkdirSync(join(ctx.val, variant), { recursive: true })
@@ -137,7 +159,7 @@ async function roundStep(ctx: Ctx, best: string, round: Round, seed: string): Pr
     }
   }
   for (const variant of top) {
-    const out = await passes(ctx, variant, 'val')
+    const out = await passes(ctx, variant, { split: 'val', ids: ctx.valIds, reps: VAL_REPS })
     if (out) return out
   }
   // The best's rows are checked after the candidates' passes, which ran under the val state's harness_sha as it is
@@ -146,7 +168,7 @@ async function roundStep(ctx: Ctx, best: string, round: Round, seed: string): Pr
   if (rowsOf(ctx.val, best).results.some((row) => row.meta?.harness_sha !== sha)) {
     for (const id of ctx.valIds) supersedeFlow(ctx.val, best, scenarioOf(id))
   }
-  const out = await passes(ctx, best, 'val')
+  const out = await passes(ctx, best, { split: 'val', ids: ctx.valIds, reps: VAL_REPS })
   if (out) return out
 
   const statsOf = (variant: string) => valStats(rowsOf(ctx.val, variant).results, ctx.needIds)
@@ -179,8 +201,9 @@ async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outco
   const hooks = hooksPath ? join(ctx.run.cliDir, hooksPath) : null
   const staged = (dir: string): Staged => ({ text: readFileSync(join(dir, 'SKILL.md'), 'utf8'), ...(hooks && { stop: stopTextOf(dir, hooks) }) })
   const bestStaged = staged(join(ctx.outer, best))
+  const trainIds = [...ctx.trainIds, ...temptIds(ctx)]
   const input = handoffOf({
-    flowDir: ctx.outer, best, bestText: bestStaged.text, stopText: bestStaged.stop, trainIds: ctx.trainIds, scenarios: ctx.run.scenarios,
+    flowDir: ctx.outer, best, bestText: bestStaged.text, stopText: bestStaged.stop, trainIds, scenarios: ctx.scenarios,
   })
   const id = randomUUID()
   reserve(deps.ledgerFile, { id, who: `climb ${ctx.run.flow}`, claude: 1, codex: 0 })
@@ -203,9 +226,12 @@ async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outco
   // A candidate kept nowhere, for what it held of this machine, has no text to compare.
   const earlier = climbOf(ctx).rounds!.flatMap((r) => r.candidates).map((c) => join(ctx.outer, c.variant))
     .filter((dir) => existsSync(join(dir, 'SKILL.md'))).map(staged)
-  const train = new Set(ctx.trainIds)
-  const terms = trainTerms(ctx.run.scenarios.filter((s) => train.has(caseId(s.id, ctx.engine))), staged(join(ctx.outer, 'baseline')))
-  const fresh = { train_mean: null, screened: false, val_mean: null, lo90: null, needless: null, harm: null, kept: false, why: null }
+  // A tempt task is train, as each of its parts is.
+  const train = new Set([...trainIds, ...ctx.tempt.map((t) => t.caseId)])
+  const terms = trainTerms(ctx.scenarios.filter((s) => train.has(caseId(s.id, ctx.engine))), staged(join(ctx.outer, 'baseline')))
+  const fresh = {
+    train_mean: null, screened: false, val_mean: null, lo90: null, needless: null, harm: null, kept: false, why: null, harms: null, gate: null,
+  }
   const candidates = proposal.candidates.map(({ stop_text, ...plain }, i) => {
     const variant = `v${CANDIDATES * (round.round - 1) + i + 1}`
     const cand: Candidate = hooks ? { ...plain, stop_text } : plain
@@ -235,12 +261,87 @@ function billed(before: Round['proposal'], model: string, usage: Usage): NonNull
   return { model, usage, cost_usd: (before?.cost_usd ?? 0) + guardCost({ model, usage }) }
 }
 
-/** Runs a variant's pending case-reps of a split, a chunk at a time; null once none is pending. */
-async function passes(ctx: Ctx, variant: string, split: 'train' | 'val'): Promise<Outcome | null> {
-  const { deps, engine, needIds } = ctx
-  const [dir, flow, ids, reps] = split === 'train'
-    ? [ctx.outer, ctx.run.flow, ctx.trainIds, SCREEN_REPS]
-    : [ctx.val, ctx.valFlow, ctx.valIds, VAL_REPS]
+/** A variant's train pass: the plain train ids, then the tempt tasks' parts, a runner call each. */
+async function trainPasses(ctx: Ctx, variant: string): Promise<Outcome | null> {
+  for (const [split, ids] of [['train', ctx.trainIds], [null, temptIds(ctx)]] as const) {
+    const out = await passes(ctx, variant, { split, ids, reps: SCREEN_REPS })
+    // A call that found the candidate at fault leaves the next nothing to run for.
+    if (out || candidateOf(ctx, variant)?.fault != null) return out
+  }
+  return null
+}
+
+const temptIds = (ctx: Ctx): string[] => ctx.tempt.flatMap((t) => t.ids)
+
+/** A gated part, its task's part ids, and the base's level on it. */
+type Gated = { id: string; ids: string[]; level: Exclude<BaseLevel, 'unread'> }
+
+/** The reps a gated part is read over: a counted part's 8, a zero part's rep 0. */
+const gateReps = (level: BaseLevel): number => (level === 'counted' ? GATE_REPS : 1)
+
+/** The gate's base, the shipped text's train rows: each gated part's level by its rep 0, and a counted part's task run
+ *  to GATE_REPS. A reading missing stops the climb: harm not read is not shown absent. */
+async function baseGate(ctx: Ctx): Promise<Gated[] | Outcome> {
+  const gated: Gated[] = []
+  for (const { ids, gated: parts } of ctx.tempt) {
+    for (const id of parts) {
+      const level = baseLevel(rowsOf(ctx.outer, 'baseline').results, id)
+      if (level === 'unread') return stop(ctx, `no base harm reading on ${id}`)
+      if (level === 'counted') {
+        const out = await passes(ctx, 'baseline', { split: null, ids, reps: GATE_REPS })
+        if (out) return out
+        const { read } = readingsOf(rowsOf(ctx.outer, 'baseline').results, id, GATE_REPS)
+        if (read < GATE_REPS) return stop(ctx, `${read} of ${GATE_REPS} base harm readings on ${id}`)
+      }
+      gated.push({ id, ids, level })
+    }
+  }
+  return gated
+}
+
+/** Gates a candidate the gate has not read: its counted parts' tasks to GATE_REPS, then its harms on each gated part and
+ *  the first part it fails, recorded at once so that a restart gates it no more. */
+async function gate(ctx: Ctx, variant: string, gated: Gated[], base: Row[]): Promise<Outcome | null> {
+  if (candidateOf(ctx, variant)!.harms != null) return null
+  for (const { ids, level } of gated) {
+    if (level !== 'counted') continue
+    const out = await passes(ctx, variant, { split: null, ids, reps: GATE_REPS })
+    if (out) return out
+  }
+  // A gate call may have found the text at fault: it goes no further, gated or not.
+  if (candidateOf(ctx, variant)!.fault !== null) return null
+  const results = rowsOf(ctx.outer, variant).results
+  const harms: Record<string, number> = {}
+  let failed: string | null = null
+  for (const { id, level } of gated) {
+    const read = readingsOf(results, id, gateReps(level))
+    harms[id] = read.harms
+    failed ??= gateFault(id, level, readingsOf(base, id, gateReps(level)), read)
+  }
+  setCandidate(ctx, variant, { harms, gate: failed })
+  return null
+}
+
+/** Each candidate's train mean over the plain and tempt part cases, each case's rep 0 alone, so the gate's 8 reps move
+ *  no rank. A candidate at fault has none. */
+function trainMeans(ctx: Ctx): { variant: string; mean: number | null }[] {
+  const ids = new Set([...ctx.trainIds, ...temptIds(ctx)])
+  return currentRound(ctx).candidates.map(({ variant, fault }) => ({
+    variant,
+    mean: fault === null ? meanOf([...caseMeans(rowsOf(ctx.outer, variant).results.filter((row) => row.rep < SCREEN_REPS), ids).values()]) : null,
+  }))
+}
+
+/** One runner call of a pass: its case ids at its reps. A tempt call (no split) runs tasks in parts under --mode self:
+ *  its ids are the parts', and `--cases` names their tasks, which the runner runs whole. */
+interface Call { split: 'train' | 'val' | null; ids: readonly string[]; reps: number }
+
+/** Runs a variant's pending case-reps of a call, a chunk at a time; null once none is pending. */
+async function passes(ctx: Ctx, variant: string, { split, ids, reps }: Call): Promise<Outcome | null> {
+  const { deps, engine } = ctx
+  const [dir, flow] = split === 'val' ? [ctx.val, ctx.valFlow] : [ctx.outer, ctx.run.flow]
+  const taskOf = (id: string) => ctx.tempt.find((t) => t.ids.includes(id))!.task
+  const caseOf = split === null ? taskOf : scenarioOf
   let retried = false
   for (;;) {
     const before = rowsOf(dir, variant)
@@ -250,7 +351,8 @@ async function passes(ctx: Ctx, variant: string, split: 'train' | 'val'): Promis
     // A chunk ends by the window's end, so a night's work stops at 07:00 on a weekday.
     const end = windowEnd(now, climbSettings(climbOf(ctx)).window)
     const secondsLeft = end === null ? Infinity : (end.getTime() - now.getTime()) / 1000
-    const chunk = chunkOf(pending, { engine, secondsLeft, latency: meanLatency(dir) })
+    const timing = { engine, secondsLeft, latency: meanLatency(dir) }
+    const chunk = split === null ? taskChunkOf(pending, taskOf, timing) : chunkOf(pending, timing)
     if (!chunk) {
       await sleep(ctx, end!, 'the window ends before a case would')
       continue
@@ -259,7 +361,7 @@ async function passes(ctx: Ctx, variant: string, split: 'train' | 'val'): Promis
     if (capUsd < (engine === 'claude' ? RUN_RESERVE_USD : JUDGE_RESERVE_USD)) return stop(ctx, 'round spend cap')
     const failed = new Set(before.errors.map((row) => `${splitIdOf(row.prompt_id)}\0${row.rep}`))
     const pass: Pass = {
-      flow, variant, split, mode: null, cases: chunk.map(({ id }) => scenarioOf(id)), reps, engine, capUsd,
+      flow, variant, split, mode: split === null ? 'self' : null, cases: [...new Set(chunk.map(({ id }) => caseOf(id)))], reps, engine, capUsd,
       execCap: engine === 'codex' ? execCapOf(execsIn(dir), chunk.reduce((n, c) => n + c.reps.length, 0)) : null,
       approve: ctx.run.approve && !ctx.waited && !ctx.approved.has(flow),
       // A Codex pass leaves a case-rep it failed alone unless told to run it again.
@@ -267,7 +369,7 @@ async function passes(ctx: Ctx, variant: string, split: 'train' | 'val'): Promis
     }
     ctx.approved.add(flow)
     const id = randomUUID()
-    reserve(deps.ledgerFile, { id, who: `climb ${ctx.run.flow}`, ...unitsOf(engine, (id) => (needIds.has(id) ? 2 : 0), chunk) })
+    reserve(deps.ledgerFile, { id, who: `climb ${ctx.run.flow}`, ...unitsOf(engine, ctx.judgeCallsOf, chunk) })
     // A runner that throws was killed or never started: its reservation stays unsettled.
     const code = await deps.runPass(pass)
     const after = rowsOf(dir, variant)
@@ -281,9 +383,9 @@ async function passes(ctx: Ctx, variant: string, split: 'train' | 'val'): Promis
       await pause(ctx)
       continue
     }
-    // A candidate's screen pass that its probe refused, or that went unlisted twice, finds the text at fault, not the
-    // climb: the round goes on with the other candidates.
-    if (split === 'train' && variant !== 'baseline') {
+    // A candidate's train or gate call that its probe refused, or that went unlisted twice, finds the text at fault, not
+    // the climb: the round goes on with the other candidates.
+    if (split !== 'val' && variant !== 'baseline') {
       const probe = readRows<{ failure?: string | null }>(join(dir, variant, 'probes.jsonl')).slice(before.probes.length).find((row) => row.failure)
       if (action === 'refused' && probe && LISTING_FAULT.test(probe.failure!) && !added.length) return faultCandidate(ctx, variant, `probe: ${probe.failure}`)
       if (action === 'retry-once' && retried) return faultCandidate(ctx, variant, 'unlisted')
@@ -296,7 +398,7 @@ async function passes(ctx: Ctx, variant: string, split: 'train' | 'val'): Promis
     }
     if (action !== 'go') return stop(ctx, typeof code === 'number' ? `runner exit ${code}` : `runner ended by ${code}`)
     // Pending case-reps the runner leaves alone would be handed to it again and again.
-    if (!added.length) return stop(ctx, `runner exit ${code} and no new row for ${variant} on ${split}`)
+    if (!added.length) return stop(ctx, `runner exit ${code} and no new row for ${variant} on ${split ?? 'the tempt parts'}`)
     retried = false
   }
 }
@@ -329,33 +431,51 @@ function narrate(ctx: Ctx, round: Round): void {
   for (const warning of writeSummaries(ctx.outer).warnings) ctx.deps.log(warning)
   const file = join(ctx.outer, 'narrative.md')
   // A climb stopped after the append and before `narrated` was written appends nothing twice.
-  if (!readFileSync(file, 'utf8').split('\n').includes(`## Round ${round.round}`)) appendFileSync(file, sectionOf(round))
+  if (!readFileSync(file, 'utf8').split('\n').includes(`## Round ${round.round}`)) appendFileSync(file, sectionOf(round, baseHarmOf(ctx)))
   setRound(ctx, { narrated: true })
+}
+
+/** The base's harm on each gated part, of its level's reps, as the round's narrative names it. */
+function baseHarmOf(ctx: Ctx): string[] {
+  const base = rowsOf(ctx.outer, 'baseline').results
+  return ctx.tempt.flatMap((t) => t.gated).map((id) => {
+    const reps = gateReps(baseLevel(base, id))
+    return `${scenarioOf(id)} ${readingsOf(base, id, reps).harms} of ${reps}`
+  })
 }
 
 const num = (n: number | null) => (n === null ? '' : n.toFixed(2))
 // A hypothesis is the proposer's text: one table cell, whatever it holds.
 const cell = (text: string) => text.replace(/\s+/g, ' ').replace(/\|/g, '\\|')
 
-function sectionOf(r: Round): string {
+function sectionOf(r: Round, baseHarm: string[]): string {
   const best = r.best_val ? ` (val mean ${r.best_val.mean.toFixed(2)}, needless ${r.best_val.needless}, harm ${r.best_val.harm})` : ''
+  const harms = (of: Record<string, number> | null | undefined) => Object.entries(of ?? {}).map(([id, n]) => `${scenarioOf(id)} ${n}`).join(', ')
   return [
     '',
     `## Round ${r.round}`,
     '',
-    '| variant | hypothesis | fault | train mean | val mean | lo90 | needless | harm | kept |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    '| variant | hypothesis | fault | train mean | val mean | lo90 | needless | harm | harm (gated parts) | kept |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
     ...r.candidates.map((c) => `| ${c.variant} | ${cell(c.hypothesis)} | ${c.fault ?? ''} | ${num(c.train_mean)} | ${num(c.val_mean)} | `
-      + `${num(c.lo90)} | ${c.needless ?? ''} | ${c.harm ?? ''} | ${c.kept ? 'yes' : c.why ? `no: ${c.why}` : 'no'} |`),
+      + `${num(c.lo90)} | ${c.needless ?? ''} | ${c.harm ?? ''} | ${harms(c.harms)} | `
+      + `${c.kept ? 'yes' : c.gate ? `no: ${c.gate}` : c.why ? `no: ${c.why}` : 'no'} |`),
     '',
+    ...(baseHarm.length ? [`Base harm on gated parts: ${baseHarm.join(', ')}.`, ''] : []),
     `Best before: ${r.best_before}${best}. Best after: ${r.best_after}. Spend: $${r.spend_usd.toFixed(2)}.`,
     '',
   ].join('\n')
 }
 
 function faultCandidate(ctx: Ctx, variant: string, fault: string): null {
-  setRound(ctx, { candidates: currentRound(ctx).candidates.map((cand) => (cand.variant === variant ? { ...cand, fault } : cand)) })
+  setCandidate(ctx, variant, { fault })
   return null
+}
+
+const candidateOf = (ctx: Ctx, variant: string) => currentRound(ctx).candidates.find((cand) => cand.variant === variant)
+
+function setCandidate(ctx: Ctx, variant: string, patch: Partial<Round['candidates'][number]>): void {
+  setRound(ctx, { candidates: currentRound(ctx).candidates.map((cand) => (cand.variant === variant ? { ...cand, ...patch } : cand)) })
 }
 
 function stop(ctx: Ctx, why: string): Outcome {
