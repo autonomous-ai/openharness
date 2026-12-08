@@ -377,6 +377,41 @@ describe('the core\'s doors, across the link', () => {
   })
 })
 
+// A Needs you card's words to a Harness pane go by delivery, so the dial hears whether they reached it (#4829).
+describe('the turns the devices deliver, across the link', () => {
+  it('delivers a turn by asking the core, and hears what became of it', async () => {
+    const f = setup()
+    f.connect()
+    const api = f.api()
+    const heard = vi.fn()
+    api.turns.onDelivery(heard)
+    api.turns.deliver('a1', 'yes', 'dial:1')
+    expect(f.queries.at(-1)).toEqual(['deliver', { agentId: 'a1', text: 'yes', deliveryId: 'dial:1' }])
+    f.event({ kind: 'delivery', event: { deliveryId: 'dial:1', sessionId: 'a1', state: 'started' } })
+    expect(heard).toHaveBeenCalledWith({ deliveryId: 'dial:1', sessionId: 'a1', state: 'started' })
+  })
+
+  // Words that never left this process are not `unknown`, which reads as perhaps typed: the dial says Not sent.
+  it('a delivery with no core is heard rejected (no_core), and nothing is asked', async () => {
+    const f = setup()
+    const api = f.api()
+    const heard = vi.fn()
+    api.turns.onDelivery(heard)
+    api.turns.deliver('a1', 'yes', 'dial:1')
+    expect(heard).not.toHaveBeenCalled()
+    await Promise.resolve()
+    expect(heard).toHaveBeenCalledWith({ deliveryId: 'dial:1', sessionId: 'a1', state: 'rejected', reason: 'no_core' })
+    expect(f.queries).toEqual([])
+  })
+
+  it('takes a delivery back by asking the core, and says false at once', () => {
+    const f = setup()
+    f.connect()
+    expect(f.api().turns.cancelDelivery('dial:1')).toBe(false)
+    expect(f.queries.at(-1)).toEqual(['cancel_delivery', { deliveryId: 'dial:1' }])
+  })
+})
+
 describe('what the core tells the devices, reaching their port', () => {
   // Final review of spec 2026-11-02 poll cost: the fleet reads the machine list on `machines_changed` and only every
   // 5 minutes otherwise, so the account's notices the core forwards must reach it here too.

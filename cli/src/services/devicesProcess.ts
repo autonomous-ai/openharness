@@ -21,7 +21,7 @@ import type { AppSwarms } from '../cable/cableSession.js'
 import type { RecentTurn } from '../cable/cableHost.js'
 import type { UnreadNotification } from '../lib/notificationRead.js'
 import { validUsage } from '../lib/agentUsageWire.js'
-import { AGENT_ACTIONS_OFF, DAEMON_UNKNOWN, DELIVERIES_OFF, emptyPorts, resolveAgent, TERMINALS_OFF, type CoreApi, type CorePorts, type DevicesPort, type ForkResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
+import { AGENT_ACTIONS_OFF, DAEMON_UNKNOWN, emptyPorts, resolveAgent, TERMINALS_OFF, type CoreApi, type CorePorts, type DevicesPort, type ForkResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { RuntimeModelOption } from '../lib/runtimeProfile.js'
 import { accountLink } from './accountLink.js'
@@ -29,6 +29,7 @@ import { startDevices, type DevicesDeps } from './devices.js'
 import { listenForDevices, openDevicesListener } from './devicesListener.js'
 import { runServiceProcess, type CoreConnection, type ServiceProcess, type ServiceProcessOptions } from './process.js'
 import { processCoreApi, UNASKED } from './processCoreApi.js'
+import { turnsLink } from './turnsLink.js'
 import { harnessdEnv } from '../lib/harnessdEnv.js'
 
 /** An agent as the core lists it for the dial: with the name the apps show and the model it runs. */
@@ -122,6 +123,13 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
     return core.query(query, payload)
   }
   const tell = (kind: string, payload: Record<string, unknown> = {}): void => { core?.notice?.(kind, payload) }
+  const link = turnsLink(ask)
+  // Words asked of no core never left this process: heard `rejected`, so the dial says `Not sent. Try again.` and keeps
+  // the card, not `unknown`, which reads as perhaps typed (`<name> did not answer.`), as the agent browser does.
+  const deliveries: typeof link.turns = { ...link.turns, deliver: (agentId, said, deliveryId, opts) => {
+    if (core) return link.turns.deliver(agentId, said, deliveryId, opts)
+    queueMicrotask(() => link.heard({ kind: 'delivery', event: { deliveryId, sessionId: agentId, state: 'rejected', reason: 'no_core' } }))
+  } }
 
   // What the devices never ask of the core, answered as every service in its own process answers it.
   /** Who hears the account's notices in this process (the fleet), told them as the core forwards each. */
@@ -172,8 +180,9 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
       stop: (agentId) => tell('stop', { agentId }),
       recent: async (agentId, n) => ((await ask('recent', { agentId, n })).turns ?? []) as RecentTurn[],
       asks: async (agentId) => strings((await ask('asks', { agentId })).asks),
-      // The devices deliver no turns of their own under an id: a dial's turn is `send`.
-      ...DELIVERIES_OFF,
+      // A Needs you card's words, and plain words to a Harness agent with a card on the dials, go to its pane by delivery
+      // under ids of the devices' own (`dial:`), so the dial hears whether they reached it (#4829); any other turn is `send`.
+      ...deliveries,
     },
     questions: {
       answer: (agentId, requestId, answers) => tell('answer', { agentId, requestId, answers }),
@@ -253,6 +262,8 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
     scroll: ({ phase, dy, velocity }) => { if (phase === 'down' || phase === 'move' || phase === 'up') port.scroll(phase, number(dy), number(velocity)) },
     engines: ({ engines }) => port.engines(strings(engines)),
     commanders: ({ connected }) => port.commanders(connected === true),
+    // What became of a turn the devices delivered (core/deliveries.ts tells each process only its own).
+    delivery: (payload) => { link.heard(payload) },
     // The mod's poll whose client went before its answer (core/deviceHookCalls.ts): it ends.
     'inbox.gone': ({ pollId }) => port.inboxGone(text(pollId)),
     // Everything at once, as the core keeps it: this process (re)connected, and starts where the windows are.

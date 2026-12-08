@@ -22,7 +22,7 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { env } from '../config/env.js'
 import { cursorDataDir } from '../engines/cursor/contract.js'
-import { DEVICES_FALLBACKS, DEVICES_REQUESTS, type CoreApi, type CorePorts, type DeviceHookPort, type DevicesPort, type RouteAnswer, type SendResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
+import { DEVICES_FALLBACKS, DEVICES_REQUESTS, type AgentView, type CoreApi, type CorePorts, type DeviceHookPort, type DevicesPort, type RouteAnswer, type SendResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
 import { CableFleet, testDialDiscovery, type CableFleetOptions } from '../cable/cableFleet.js'
 import { isLocalOnly } from '../lib/cardUpdate.js'
 import { TurnStats, type TurnStatsFields } from '../cable/turnStats.js'
@@ -91,8 +91,9 @@ import { createEngineTally } from '../cable/engineTally.js'
 import { createVscodeExtensionSetup } from '../cable/vscodeExtensionSetup.js'
 import { noticeSummary } from '../cable/dialText.js'
 import { Needs, type NeedRow } from '../cable/needs.js'
+import { paneAgent, PaneDelivery } from '../cable/paneDelivery.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
-import { NOTICE_RULES } from '../cable/noticeRules.js'
+import { clarifies, NOTICE_RULES } from '../cable/noticeRules.js'
 import { listedAgent, noticeAnswered, noticeKeys, Notices, NOTICES_PENDING_MAX, type NoticeCaller, type NoticeOutcome } from '../cable/notices.js'
 import { ReplySends } from '../cable/replySends.js'
 import { NOTIFY_MODE_FILE, NotifyModeStore, type NotifyMode } from '../cable/notifyMode.js'
@@ -1033,11 +1034,25 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       nested: (found, opts) => lookups[found.host](found, opts),
     }
   }
+  // Harness's own records and Orca's own CLI alone, never a hook's path: its CODEX_HOME and the homes it adopted, and
+  // Orca's Codex account homes as its last `orca account list` gave them, held 1 s, and the profiles the person linked.
+  // Orca's are in since Reply | Clarify in every app (Diego, 2026-12-08): an Orca chat has no pane, and Codex 0.167+'s
+  // managed daemon is never typed into, so Codex's queue is the one way to a Codex session there.
+  const trustedHomes = trustedCodexHomes(() => [...codexHomeRoots(env.CODEX_HOME), ...orcaHomes.get().codex], monotonic)
+  // Orca's alone, each by its real path too as the list above holds it, and no linked profile: the ones marked `orca`,
+  // which a pane that types the session takes before the queue (observed.ts queueHome; the PM's decision A, 2026-12-08).
+  const orcaCodexHomes = trustedCodexHomes(() => orcaHomes.get().codex, monotonic, () => [])
+  const codexHomes = () => {
+    const orca = new Set(orcaCodexHomes().map(({ home }) => home))
+    return trustedHomes().map((trusted) => (orca.has(trusted.home) ? { ...trusted, orca: true } : trusted))
+  }
   const observed = env.HARNESS_DEVICE_OBSERVED ? observedSource(core.dataDir, apps.platform, log, orcaHomes, {
     adapters,
     // A session the Claude app's wake still waits for is its mod's too: its copy is listed at its SessionStart, before its
     // mod's first poll, and a voice start then is no "Restart" (observed.ts voiceRefusal); its words wait for the wake's.
     modReady: (sessionId) => inbox.ready(sessionId) || appWake!.waitsFor(sessionId),
+    // Asked only where modReady said no, so the wake waits for none of these.
+    modPolled: (sessionId, ms) => inbox.polled(sessionId, ms),
     // Words for a session the Claude app's wake still waits for would take its first poll ahead of the wake's: they are
     // words not taken yet (cable/hosts/appWake.ts waitsFor). The wake is built whenever this source is.
     toMod: (sessionId, text) => appWake!.waitsFor(sessionId) ? Promise.resolve('busy' as const) : inbox.deliver(sessionId, text),
@@ -1059,9 +1074,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       send: (threadId, text, isApp, home) =>
         appWake!.waitsFor(threadId) ? Promise.resolve({ outcome: 'busy' as const }) : codexQueue.send(threadId, text, isApp, home),
     },
-    // Harness's own records alone: its CODEX_HOME and the homes it adopted, held 1 s, and the profiles the
-    // person linked. Orca's Codex homes stay out: Orca's own route types into its terminals.
-    codexHomes: trustedCodexHomes(() => codexHomeRoots(env.CODEX_HOME), monotonic),
+    codexHomes,
     claudeHome,
     claudePluginState,
     count: (what) => voiced(countWord(what)),
@@ -1492,6 +1505,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     else if (route !== 'nowhere' && !stopped) toPane(route, phase, dy)
   }
 
+  // A Harness pane's card words, and plain words to a Harness agent with a card on the dials, by the core's delivery, which
+  // tells whether they reached it as `turns.send` does not (cable/paneDelivery.ts, #4829). Stopped with the devices.
+  const paneDelivery = new PaneDelivery({ turns: core.turns, uuid: randomUUID, after: timerIn('dial'), log })
+  /** The name a pane's sentences give its agent: the one the dial lists it by (services/fleetRouter.ts `localAgents`). */
+  const paneName = (own: AgentView): string => maskSecrets(core.agents.displayName(own)).text
   const cableHost = new DaemonCableHost({
     // The cloud harnesses too, where the core offers them: tiles on the desk the dial walks like any other.
     sessions: () => [...core.agents.advertised(), ...core.agents.cloud?.() ?? []],
@@ -1551,6 +1569,20 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // these only when it routes by itself, with the fleet off. An agent outside a pane never reaches them: the host shuts
     // each to it, the fleet's way too (cableHost.ts `outside`).
     sendTurn: (agentId, text) => core.turns.send(agentId, text),
+    // A card's words to a Harness agent in its pane, and plain words to one with a card on the dials, by the core's
+    // delivery: it says whether they reached the pane, so a card goes on "reached" alone (#4829). Plain words that reached it
+    // are the person's prompt to it, as an outside agent's are at `spoke`, told here as the delivery says so: a `turn.send`
+    // frame is told no `spoke`, so nothing kept for a later one could be taken for other words. Every other voice keeps
+    // `sendTurn`, which answers ok whatever came of the words.
+    paneSend: (agentId, text, what) => {
+      const own = paneAgent(core.agents, agentId)
+      if (!own || (what === 'plain' && notices.shown(agentId) === undefined)) return undefined
+      const sent = paneDelivery.send(agentId, text, paneName(own))
+      return what === 'plain' ? sent.then((outcome) => {
+        if (outcome.ok) part.call('notices', () => notices.prompted({ agentId, keys: noticeKeys(own) }, 'dial'))
+        return outcome
+      }) : sent
+    },
     stopTurn: (agentId) => core.turns.stop(agentId),
     answer: (agentId, requestId, answers) => core.questions.answer(agentId, requestId, answers),
     answerReviewed: (answer) => core.questions.answerReviewed(answer),
@@ -1713,8 +1745,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     voiceEnded: (end) => count((usage) => usage.voiceEnded(end)),
     // The dial's words that reached an agent outside a pane are the person's prompt to it as they arrive (Ken, 2026-12-07):
     // words held behind its turn or steered into it start none for its hook to tell. Found by its session's keys, as its
-    // notice found it. Never a Harness agent's, whose send answers ok whatever came of it, and whose turn's start is the
-    // prompt: not even for a card it took over, back from a restart, that its session rang outside the pane
+    // notice found it. Never a Harness agent's here: its words that went by the core's delivery were told as they reached it
+    // (paneSend, #4829), and `turns.send` answers ok whatever came of the words, and its turn's start is the prompt, so words
+    // sent that way close nothing, not even a card it took over, back from a restart, that its session rang outside the pane
     // (cable/notices.ts `notify`).
     spoke: (agentId) => part.call('notices', () => {
       if (core.agents.advertised().some((own) => own.agentId === agentId)) return
@@ -2255,9 +2288,21 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // The rows of the dials that say `needs` (cable/needs.ts), read for one alone. Typed, as the notices are.
   const needs: Needs = new Needs({
     cards: () => notices.needCards(),
+    // A session that is gone takes no words: its card waits off the rows, as it was, until it is listed again (#4829).
+    listed: (card) => {
+      // Never on a list, so nothing would bring it back: it keeps its row, as it did (P5).
+      if (card.who) return true
+      if (card.host === 'harness') {
+        // Before the core's first view its agents are a stand-in, where every Harness agent would seem gone.
+        return deps.agentsRead?.() === false || paneAgent(core.agents, card.agentId) !== undefined
+      }
+      const entry = rowEntries.get(card.agentId)
+      return entry !== undefined && entry.agent.ended !== true
+    },
     present: (agentId) => presentIn(rowEntries.get(agentId), agentId),
-    voice: (agentId) => cableHost.takesVoice(rowEntries.get(agentId)),
-    clarify: (agentId) => cableHost.takesClarify(rowEntries.get(agentId)),
+    // A Harness pane takes a card's words by the core's delivery, which tells whether they reached it (#4829).
+    voice: (agentId) => paneAgent(core.agents, agentId) !== undefined || cableHost.takesVoice(rowEntries.get(agentId)),
+    clarify: (agentId) => clarifies(paneAgent(core.agents, agentId)?.engine) || cableHost.takesClarify(rowEntries.get(agentId)),
     place: (agentId, host) => {
       const entry = rowEntries.get(agentId)
       return entry ? agentPlaceName(entry.agent) : hostDisplayName(host)
@@ -2359,13 +2404,28 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     },
     rules: NOTICE_RULES,
     used: () => count((usage) => usage.used()),
-    // The entry `sendTurn` routes by, read in its tick. A row of an app's store runs nothing, yet words wake its session.
+    // The entry `sendTurn` routes by, read in its tick. A row of an app's store runs nothing, yet words wake its session. A
+    // Harness agent's is its pane's, which the core delivers to while its engine runs there (paneSend).
     listed: (agentId) => {
+      const own = paneAgent(core.agents, agentId)
+      if (own) return { session: listedAgent(agentId, own).session, live: true, name: paneName(own) }
       if (!cableHost.isOutside(agentId)) return undefined
       const { agent } = outside(agentId)!
       return { session: listedAgent(agentId, agent).session, live: !agent.ended, name: agent.name }
     },
-    takesClarify: (agentId) => cableHost.takesClarify(outside(agentId)),
+    // A Harness pane tells Clarify's turn as any of its turns, Claude Code's and Codex's alike (clarifies): neither's is held
+    // quiet there, and it rings as any (`clarifying`; PM, 2026-12-08).
+    takesClarify: (agentId) => clarifies(paneAgent(core.agents, agentId)?.engine) || cableHost.takesClarify(outside(agentId)),
+    // Asked at a press alone, as at a voice's start: it may read the session's settings, which no row reads each second.
+    refusal: (agentId) => {
+      const on = outside(agentId)
+      return on?.source.voiceRefusal?.(on.agent)
+    },
+    // Claude Code's mod's first poll after the devices started, waited for up to 5 s before that sentence (#4829).
+    routeSoon: (agentId) => {
+      const on = outside(agentId)
+      return on?.source.routeSoon?.(on.agent)
+    },
     send: (agentId, text, what) => cableHost.sendTurn(agentId, text, what),
     clock: Date.now,
   })
@@ -4272,6 +4332,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // timers below are cleared.
       await (await listening)?.close()
       for (const agentId of [...replies.keys()]) endReplies(agentId, false)   // no timer may fire into a stopped cable
+      // A press waiting on the core's delivery is told its agent did not answer, and no delivery is heard from here.
+      paneDelivery.stop()
       for (const timer of timers) clearInterval(timer)
       for (const timer of [...endings.values(), ...leavings.values()]) clearTimeout(timer)
       for (const timer of pending) clearTimeout(timer)

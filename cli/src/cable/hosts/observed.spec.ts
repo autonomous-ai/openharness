@@ -2359,6 +2359,8 @@ function fakeActions(over: Partial<Fakes> = {}, platform: NodeJS.Platform = 'dar
   const fakes = {
     modReady: vi.fn((sessionId: string) => ready.has(sessionId)),
     toMod: vi.fn(async (_sessionId: string, _text: string): Promise<Delivery> => 'taken'),
+    // No mod polls in the time given.
+    modPolled: vi.fn(async (_sessionId: string, _ms: number) => false),
     orcaSend: vi.fn(async (_handle: string, _text: string): Promise<TypeResult> => true),
     orcaSwitch: vi.fn(async (_handle: string): Promise<PaneSwitch> => 'ok'),
     // herdr takes every prompt.
@@ -3363,8 +3365,78 @@ describe('ObservedSource actions', () => {
       expect(actions.claudePluginState).not.toHaveBeenCalled()
     })
 
+    // Its Reply is answered with the sentence its own face says for voice, the card kept (replySends.ts `refusal`), as a
+    // card with no button would say only "Answer in <app>" (#4829).
+    it('Claude Code no route reaches takes a card\'s press, for voiceRefusal to answer', () => {
+      const { actions } = fakeActions()
+      const { src, ev } = setup({ actions })
+      src.ingest(ev('session-start'))
+      const [agent] = src.list()
+      expect(src.takesCard(agent)).toBe(true)
+      expect(src.takesClarify(agent)).toBe(false)
+      expect(src.voiceRefusal(agent)).toBe(CLAUDE_PLUGIN_OFF)
+      expect(src.capabilities(agent).voice).toBe(true)
+    })
+
+    // Its mod may still poll: the first poll after the devices started, or the session's own first. A press waits for it, up
+    // to 5 s, as words its mod does not take wait (docs/plans/2026-11-30-notice-reply-design.md, "Routes"): in the e2e a
+    // press 135 ms after the restart's list was told the enable sentence (#4829).
+    it('a card\'s press waits up to 5 s for the mod of a Claude Code no route reaches yet, while Harness\'s plugin may be on in its home', async () => {
+      for (const state of ['on', 'unknown'] as const) {
+        const { actions, plugin } = fakeActions()
+        plugin.set(SETTINGS, state)
+        const { src, ev } = setup({ actions, claudeRoots })
+        src.ingest(ev('session-start', { transcriptPath: IN_HOME }))
+        actions.modPolled.mockResolvedValueOnce(true)
+        await expect(src.routeSoon(src.list()[0]), state).resolves.toBe(true)
+        expect(actions.modPolled.mock.calls, state).toEqual([['s1', 5_000]])
+        expect(actions.claudePluginState.mock.calls, state).toEqual([[SETTINGS]])
+      }
+    })
+
+    it('an Orca chat\'s, whose app gives the sentence, waits the same', () => {
+      const { actions } = fakeActions()
+      const chats = createOrcaChatAdapter({ run: async () => ({ code: 0, stdout: '' }), onPath: () => null, exists: () => false,
+        platform: 'darwin', worktreeOf: () => undefined, log: () => {} })
+      const { src, ev } = setup({ actions: { ...actions, adapters: [...actions.adapters, chats] } })
+      src.ingest(ev('session-start', { hostHints: { ORCA_AGENT_SESSION_ID: '6f1d2c3b-4a5e-4f60-8172-93a4b5c6d7e8' } }))
+      const [agent] = src.list()
+      expect(src.voiceRefusal(agent)).toBe('Type in Orca for chats.')
+      expect(src.routeSoon(agent)).toBeInstanceOf(Promise)
+      expect(actions.modPolled.mock.calls).toEqual([['s1', 5_000]])
+    })
+
+    // The mod asks the same entry before it polls (deviceClaude/plugin.ts claudePluginOn): with it off none will, whether or
+    // not a hook of the session was heard, and the press is told at once how to turn it on.
+    it('no wait with Harness\'s plugin off in its home', () => {
+      const { actions, plugin } = fakeActions()
+      plugin.set(SETTINGS, 'off')
+      const { src, ev } = setup({ actions, claudeRoots })
+      src.ingest(ev('session-start', { transcriptPath: IN_HOME }))
+      expect(src.routeSoon(src.list()[0])).toBeUndefined()
+      expect(actions.modPolled).not.toHaveBeenCalled()
+    })
+
+    // Codex's queue is known at once (queueHome): no route of it comes later. An Orca chat's Claude Code runs the mod too, so
+    // its app's sentence ("Type in Orca for chats.") waits for it as the enable sentence does.
+    it('no wait, and no settings read, for an agent a route reaches, an ended one or a Codex one', () => {
+      const { actions, ready } = fakeActions()
+      const { src, ev } = setup({ actions })
+      const agent = (sessionId: string) => src.list().find((a) => a.sessionId === sessionId)!
+      src.ingest(ev('session-start', { sessionId: 'mod', callerPid: 101 }))
+      ready.add('mod')
+      src.ingest(ev('session-start', { sessionId: 'pane', callerPid: 102, ...withHandle }))
+      src.ingest(ev('session-start', { sessionId: 'ended', callerPid: 103 }))
+      src.ingest(ev('session-end', { sessionId: 'ended', callerPid: 103 }))
+      src.ingest(ev('session-start', { sessionId: 'cx', callerPid: 104, engine: 'codex' }))
+      for (const sessionId of ['mod', 'pane', 'ended', 'cx']) expect(src.routeSoon(agent(sessionId)), sessionId).toBeUndefined()
+      expect(src.routeSoon({ ...agent('mod'), id: 'nobody' })).toBeUndefined()
+      expect(actions.modPolled).not.toHaveBeenCalled()
+      expect(actions.claudePluginState).not.toHaveBeenCalled()
+    })
+
     // A card's row asks it every second for as long as the card stands.
-    it('whether a card\'s words have a route is answered with no sentence, and no settings read', () => {
+    it('whether a card\'s press is taken is answered with no sentence, and no settings read', () => {
       const { actions, ready } = fakeActions()
       const { src, ev } = setup({ actions, claudeRoots })
       const takes = (sessionId: string) => src.takesCard(src.list().find((a) => a.sessionId === sessionId)!)
@@ -3374,7 +3446,7 @@ describe('ObservedSource actions', () => {
       src.ingest(ev('session-end', { sessionId: 'ended', callerPid: 103 }))
       for (const sessionId of ['mod', 'ended']) ready.add(sessionId)
       src.ingest(ev('session-start', { sessionId: 'pane', callerPid: 104, ...withHandle }))
-      expect(['none', 'mod', 'ended', 'pane'].map(takes)).toEqual([false, true, false, true])
+      expect(['none', 'mod', 'ended', 'pane'].map(takes)).toEqual([true, true, false, true])
       expect(src.takesCard({ ...src.list()[0], id: 'nobody' })).toBe(false)
       const bare = setup()
       bare.src.ingest(bare.ev('session-start'))
@@ -3964,19 +4036,55 @@ describe('ObservedSource and codex queue', () => {
     }
   })
 
-  // Codex sends no word of `/new` until the new thread's first turn: what a terminal holds then is not known, while its
-  // queue takes words for the thread by its id alone.
+  // Its queue takes words for the thread by its id alone, so it goes first, and once tried it is their only way: a queue
+  // that timed out may have queued them, and typed too they would run twice. With no queue, a pane whose app holds them to
+  // the session takes them, as its hook named its caller there, as for Claude Code (Diego, 2026-12-08, #4829).
   describe('a card\'s words', () => {
     const ELSEWHERE = `/other/.codex/sessions/2026/11/15/rollout-2026-11-15T16-07-59-${THREAD}.jsonl`
     const inApp = { ...cx, hostHints: { __CFBundleIdentifier: 'com.openai.codex' } }
+    const inHerdr = { ...cx, transcriptPath: ELSEWHERE, hostHints: { HERDR_PANE_ID: 'w1:p2' } }
     const TAKE = 'Codex could not take it. Try again.'
+    const NO_QUEUE: Partial<Fakes> = { codexQueue: { can: () => false, send: async () => ({ outcome: 'queued' }) } }
+    const FAILS: Partial<Fakes> = { codexQueue: { can: () => true, send: async () => FAILED } }
+    const REFUSED: Partial<Fakes> = { codexQueue: { can: () => true, send: async () => ({ outcome: 'failed', reason: 'refused' }) } }
+    // With no queue, each hooked in a pane that types and holds a card's words to their session.
+    const typed: Array<[string, Partial<ObservedHookEvent>, Partial<Fakes>, string]> = [
+      ['there is no queue', inOrca, NO_QUEUE, 'orca'],
+      ['its home is none Harness trusts', { ...inOrca, transcriptPath: ELSEWHERE }, {}, 'orca'],
+      ['its home is none Harness trusts, in herdr', inHerdr, {}, 'herdr'],
+    ]
+
+    it.each(typed)('a Codex card is typed into its pane, which holds it to its thread, when %s', async (_why, session, fakes, count) => {
+      const { actions } = fakeActions(fakes)
+      const { src, ev } = setup({ actions })
+      src.ingest(ev('session-start', session))
+      expect(src.takesCard(src.list()[0])).toBe(true)
+      expect(await src.send(src.list()[0], 'next', 'card')).toEqual({ ok: true })
+      expect([...actions.orcaSend.mock.calls, ...actions.herdrPrompt.mock.calls])
+        .toEqual([session === inHerdr ? ['w1:p2', 'codex', 'next', THREAD] : [HANDLE, 'next']])
+      expect(counted(actions.count)).toEqual([count])
+    })
+
+    it.each<[string, Partial<ObservedHookEvent>, Partial<Fakes>, string]>([
+      ...typed, ['its queue fails', inOrca, FAILS, 'orca'], ['its queue refused it', inOrca, REFUSED, 'orca'],
+    ])('plain voice is typed as it was when %s', async (_why, session, fakes) => {
+      const { actions } = fakeActions(fakes)
+      const { src, ev } = setup({ actions })
+      src.ingest(ev('session-start', session))
+      expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true })
+      expect([...actions.orcaSend.mock.calls, ...actions.herdrPrompt.mock.calls]).toHaveLength(1)
+    })
+
+    // A queue tried is their only way: a failure says nothing of where they went, and nothing ties a terminal that does not
+    // type, or a herdr pane whose session herdr's list does not name, to the thread.
     const refusals: Array<[string, Partial<ObservedHookEvent>, Partial<Fakes>, string[]]> = [
-      ['its queue fails', inOrca, { codexQueue: { can: () => true, send: async () => FAILED } }, ['codex-failed (exit 1 · path)', 'no-answer']],
-      ['its queue refuses', inOrca, { codexQueue: { can: () => true, send: async () => ({ outcome: 'failed', reason: 'refused' }) } },
-        ['codex-failed (refused)', 'no-answer']],
-      ['there is no queue', inOrca, { codexQueue: { can: () => false, send: async () => ({ outcome: 'queued' }) } }, ['no-answer']],
-      ['its home is none Harness trusts', { ...inOrca, transcriptPath: ELSEWHERE }, {}, ['no-answer']],
-      ['its home is none Harness trusts, in herdr', { ...cx, transcriptPath: ELSEWHERE, hostHints: { HERDR_PANE_ID: 'w1:p2' } }, {}, ['no-answer']],
+      ['its queue fails, in a pane that types', inOrca, FAILS, ['codex-failed (exit 1 · path)', 'no-answer']],
+      ['its queue refused it, in a pane that types', inOrca, REFUSED, ['codex-failed (refused)', 'no-answer']],
+      ['its queue fails, in herdr', { ...inHerdr, transcriptPath: cx.transcriptPath }, FAILS, ['codex-failed (exit 1 · path)', 'no-answer']],
+      ['its queue fails, in a terminal that does not type', cx, FAILS, ['codex-failed (exit 1 · path)', 'no-answer']],
+      ['its queue refused it, in a terminal that does not type', cx, REFUSED, ['codex-failed (refused)', 'no-answer']],
+      ['there is no queue, in a terminal that does not type', cx, NO_QUEUE, ['no-answer']],
+      ['there is no queue, in a herdr pane whose session herdr does not name', inHerdr, { herdrNames: () => false }, ['no-answer']],
     ]
 
     it.each(refusals.flatMap((row) => (['card', 'clarify'] as const).map((what) => [...row, what] as const)))(
@@ -3989,12 +4097,13 @@ describe('ObservedSource and codex queue', () => {
         expect(counted(actions.count)).toEqual(counts)
       })
 
-    it.each(refusals)('plain voice is typed as it was when %s', async (_why, session, fakes) => {
-      const { actions } = fakeActions(fakes)
-      const { src, ev } = setup({ actions })
-      src.ingest(ev('session-start', session))
-      expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true })
-      expect([...actions.orcaSend.mock.calls, ...actions.herdrPrompt.mock.calls]).toHaveLength(1)
+    // The message may be in the queue: typed too, it would run twice.
+    it.each(['card', 'clarify'] as const)('are never typed into a pane that types after a queue that timed out (%s)', async (what) => {
+      const { src, actions } = given(inOrca)
+      actions.codexQueue.send.mockResolvedValue({ outcome: 'timeout' })
+      expect(await src.send(src.list()[0], 'next', what)).toEqual({ ok: false, reason: 'proj did not answer.' })
+      expect(actions.orcaSend).not.toHaveBeenCalled()
+      expect(actions.count.mock.calls).toEqual([['codex-timeout']])
     })
 
     it('are told to update ChatGPT when its queue fails in the app', async () => {
@@ -4013,14 +4122,17 @@ describe('ObservedSource and codex queue', () => {
       }
     })
 
-    it('have a route where its queue does, whatever types into its terminal', () => {
-      const takes = (session: Partial<ObservedHookEvent>, can = true) => {
+    it('have a route where its queue does, or a pane that holds them to its thread', () => {
+      const takes = (session: Partial<ObservedHookEvent>, can = true, names = true) => {
         const { src, actions } = given(session)
         actions.codexQueue.can.mockReturnValue(can)
+        actions.herdrNames.mockReturnValue(names)
         return src.takesCard(src.list()[0])
       }
       expect([takes(cx), takes(inOrca), takes(inApp)]).toEqual([true, true, true])
-      expect([takes({ ...inOrca, transcriptPath: ELSEWHERE }), takes(inOrca, false), takes(cx, false)]).toEqual([false, false, false])
+      expect([takes({ ...inOrca, transcriptPath: ELSEWHERE }), takes(inOrca, false), takes(inHerdr)]).toEqual([true, true, true])
+      expect([takes({ ...cx, transcriptPath: ELSEWHERE }), takes(cx, false), takes(inApp, false), takes(inHerdr, true, false)])
+        .toEqual([false, false, false, false])
     })
   })
 
@@ -4095,6 +4207,52 @@ describe('ObservedSource and codex queue', () => {
       homes = []
       expect(await src.send(src.list()[0], 'next')).toEqual({ ok: false, reason: 'proj did not answer.' })
       expect(actions.codexQueue.send).not.toHaveBeenCalled()
+    })
+  })
+
+  // Orca types into its own terminals, as before Orca's homes were trusted: an Orca account's Codex home is queued under
+  // only where no pane types the session, an Orca chat or a session its Codex daemon serves (the PM's decision A,
+  // 2026-12-08, #4829: tier A's O10 types a Codex at rest in an Orca pane). Every other home is still queued under first.
+  describe('an Orca account\'s Codex home', () => {
+    const ORCA_HOME = '/orca/accounts/a/codex'
+    const atOrcaHome = (session: Partial<ObservedHookEvent>) =>
+      ({ ...session, transcriptPath: `${ORCA_HOME}/sessions/2026/11/15/rollout-2026-11-15T16-07-59-${THREAD}.jsonl` })
+    // As devices.ts lists them: its own home, and Orca's marked.
+    const homes = (): readonly (TrustedCodexHome & { orca?: boolean })[] =>
+      [...trusted('/home/u/.codex'), ...trusted(ORCA_HOME).map((home) => ({ ...home, orca: true }))]
+    /** An Orca chat: Orca's session id, and no terminal of Orca's. */
+    const inChat = { ...cx, hostHints: { ORCA_AGENT_SESSION_ID: 'x' } }
+    const under = (session: Partial<ObservedHookEvent>) => {
+      const { actions } = fakeActions({ codexHomes: homes })
+      const t = setup({ actions })
+      t.src.ingest(t.ev('session-start', session))
+      return { ...t, actions }
+    }
+
+    it.each(['plain', 'card', 'clarify'] as const)('in an Orca terminal that types it, %s words are typed there and never queued', async (what) => {
+      const { src, actions } = under(atOrcaHome(inOrca))
+      expect(src.capabilities(src.list()[0]).voice).toBe(true)
+      expect(src.takesCard(src.list()[0])).toBe(true)
+      expect(await src.send(src.list()[0], 'next', what)).toEqual({ ok: true })
+      expect(actions.orcaSend.mock.calls).toEqual([[HANDLE, 'next']])
+      expect(actions.codexQueue.send).not.toHaveBeenCalled()
+      expect(counted(actions.count)).toEqual(['orca'])
+    })
+
+    it.each(['plain', 'card'] as const)('in an Orca chat, which no pane types, %s words go by its queue under that home', async (what) => {
+      const { src, actions } = under(atOrcaHome(inChat))
+      expect(src.capabilities(src.list()[0]).voice).toBe(true)
+      expect(src.takesCard(src.list()[0])).toBe(true)
+      expect(await src.send(src.list()[0], 'next', what)).toEqual({ ok: true })
+      expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, ORCA_HOME]])
+      expect(actions.orcaSend).not.toHaveBeenCalled()
+    })
+
+    it.each(['plain', 'card'] as const)('a home not Orca\'s is queued under first in an Orca terminal, as before (%s)', async (what) => {
+      const { src, actions } = under(inOrca)
+      expect(await src.send(src.list()[0], 'next', what)).toEqual({ ok: true })
+      expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, '/home/u/.codex']])
+      expect(actions.orcaSend).not.toHaveBeenCalled()
     })
   })
 
@@ -8389,6 +8547,54 @@ describe('ObservedSource and a Codex session its own server runs', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
+  // Its caller is the daemon, and its client is a Codex TUI found by its folder: that TUI's tab may hold another thread.
+  // Only the queue names its thread (#4829, the plan's review focus 4). A caller the lookup says is no server holds its own
+  // thread in its own tab, as a Claude Code's does (Diego, 2026-12-08).
+  it('a Codex session its daemon serves gets no typed card words: no queue, no button; one no server runs is typed into', async () => {
+    const typed: unknown[] = []
+    // A tab that types and holds a card's words to their session, by its tty alone.
+    const term: HostAdapter = { id: 'term', tap: 'instead', canFocus: () => true, focus: async () => true, pins: true,
+      paneOf: ({ tty }) => (tty ? { adapter: 'term', id: tty } : undefined),
+      type: async (...call) => {
+        typed.push(call)
+        return true
+      } }
+    const { actions } = fakeActions({ codexQueue: { can: vi.fn(() => false), send: vi.fn() } })
+    for (const answer of [{ client: CLIENT }, undefined]) {
+      const t = served({}, { actions: { ...actions, adapters: [term] } })
+      t.src.ingest(t.codex('session-start'))
+      await t.asks[0].answer([answer])
+      const what = answer ? 'served' : 'no server'
+      // Its tab, the client's or, for a caller the lookup says is no server, its own.
+      expect(t.src.paneOf(t.agent().id, 'term'), what).toBe(answer ? CLIENT.tty : '/dev/ttys031')
+      expect(t.src.takesCard(t.agent()), what).toBe(!answer)
+      expect(await t.src.send(t.agent(), 'next', 'card'), what)
+        .toEqual(answer ? { ok: false, reason: 'Codex could not take it. Try again.' } : { ok: true })
+    }
+    expect(typed).toEqual([[{ adapter: 'term', id: '/dev/ttys031' }, 'next', 'codex', expect.any(Function), THREAD]])
+  })
+
+  // An Orca account's home is queued under only where no pane types the session (the PM's decision A, 2026-12-08, #4829):
+  // a pane its client's tab gives is a place to show, never one its words are typed into.
+  it('a session its daemon serves on an Orca account\'s Codex home goes by that home\'s queue, never typed at its client\'s tab', async () => {
+    const typed: unknown[] = []
+    const term: HostAdapter = { id: 'term', tap: 'instead', canFocus: () => true, focus: async () => true, pins: true,
+      paneOf: ({ tty }) => (tty ? { adapter: 'term', id: tty } : undefined),
+      type: async (...call) => {
+        typed.push(call)
+        return true
+      } }
+    const { actions } = fakeActions({ codexHomes: () => trusted('/home/u/.codex').map((home) => ({ ...home, orca: true })) })
+    const t = served({}, { actions: { ...actions, adapters: [term] } })
+    t.src.ingest(t.codex('session-start'))
+    await t.asks[0].answer([{ client: CLIENT }])
+    expect(t.src.paneOf(t.agent().id, 'term')).toBe(CLIENT.tty)
+    expect(t.src.takesCard(t.agent())).toBe(true)
+    for (const what of ['plain', 'card'] as const) expect(await t.src.send(t.agent(), 'next', what), what).toEqual({ ok: true })
+    expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, '/home/u/.codex'], [THREAD, 'next', false, '/home/u/.codex']])
+    expect(typed).toEqual([])
+  })
+
   it('a caller that is no server is placed by its hints once the lookup says so, and is not asked again', async () => {
     const t = served()
     t.src.ingest(t.codex('session-start'))
@@ -8961,43 +9167,120 @@ describe('ObservedSource and a card\'s words typed into a terminal', () => {
     expect(calls).toEqual([[pane, 'yes', 'claude', expect.any(Function), 's1'], [pane, 'run the tests', 'claude', expect.any(Function)]])
   })
 
+  // Claude Code's press is answered with how to reach it by its mod (#4829).
   it.each(CARDS)('are not given to an adapter that does not (%s); plain ones are', async (what) => {
     const { calls, adapter } = typing({})
     const { src, agent } = rung(adapter)
-    expect(src.takesCard(agent())).toBe(false)
-    expect(await src.send(agent(), 'yes', what)).toEqual(SILENT)
+    expect(src.takesCard(agent())).toBe(true)
+    expect(await src.send(agent(), 'yes', what)).toEqual({ ok: false, reason: CLAUDE_PLUGIN_OFF })
     expect(calls).toEqual([])
     expect(await src.send(agent(), 'run the tests')).toEqual({ ok: true })
     expect(calls).toHaveLength(1)
   })
 
-  it('are for Claude Code\'s terminal alone: another engine\'s hooks tell of no conversation', async () => {
+  // The hook's caller ties the pane to the conversation that rang, whatever the engine (#4829): Clarify stays Claude Code's
+  // and Codex's.
+  it('are typed for another engine whose hook named its caller', async () => {
     const { calls, adapter } = typing()
     const { src, ev } = rung(adapter, [])
     for (const event of ['session-start', 'turn-start', 'turn-error'] as const) src.ingest(ev(event, at(HANDLE, { engine: 'cursor' })))
     const [agent] = src.list()
-    expect(src.takesCard(agent)).toBe(false)
-    expect(await src.send(agent, 'yes', 'card')).toEqual(SILENT)
-    expect(calls).toEqual([])
-    expect(await src.send(agent, 'run the tests')).toEqual({ ok: true })
+    expect(src.takesCard(agent)).toBe(true)
+    expect(src.takesClarify(agent)).toBe(false)
+    expect(await src.send(agent, 'yes', 'card')).toEqual({ ok: true })
+    expect(calls).toEqual([[{ adapter: 'term', id: HANDLE }, 'yes', 'cursor', expect.any(Function), 's1']])
   })
 
-  // Its hooks may not be installed, or it started before they were: nothing would say that it was cleared.
-  it('are not for a session the scan found, until its first hook', async () => {
-    const { calls, adapter } = typing({ pins: true, paneOf: () => ({ adapter: 'term', id: HANDLE }) })
-    const { src, open, owners, externals, working, ev, agent } = rung(adapter, [])
-    open.set('s1', 'terminal')
-    working.set('s1', false)
-    owners.set('s1', { pid: 100, engine: 'claude' })
-    externals.set('s1', { cwd: '/work/proj', transcriptPath: '/t/s1.jsonl' })
-    await src.scanOpen()
-    expect(src.takesCard(agent())).toBe(false)
-    expect(await src.send(agent(), 'yes', 'card')).toEqual(SILENT)
-    expect(await src.send(agent(), 'run the tests')).toEqual({ ok: true })
-    src.ingest(ev('session-start', at(HANDLE)))
-    expect(src.takesCard(agent())).toBe(true)
-    expect(await src.send(agent(), 'yes', 'card')).toEqual({ ok: true })
-    expect(calls.map(([, text]) => text)).toEqual(['run the tests', 'yes'])
+  // Its hooks may not be installed, or it started before they were: nothing would say that it was cleared, or which
+  // conversation the pane holds. Codex with no queue as Claude Code (Diego, 2026-12-08). Claude Code's press is answered
+  // with how to reach it, as in a pane that does not type (below).
+  it.each([['claude', true, { ok: false, reason: CLAUDE_PLUGIN_OFF }], ['codex', false, { ok: false, reason: 'Codex could not take it. Try again.' }]] as const)(
+    'are not typed for a session the scan found, until its first hook (%s)', async (engine, takes, refused) => {
+      const { calls, adapter } = typing({ pins: true, paneOf: () => ({ adapter: 'term', id: HANDLE }) })
+      const { src, open, owners, externals, working, ev, agent } = rung(adapter, [])
+      open.set('s1', 'terminal')
+      working.set('s1', false)
+      owners.set('s1', { pid: 100, engine })
+      externals.set('s1', { cwd: '/work/proj', transcriptPath: '/t/s1.jsonl' })
+      await src.scanOpen()
+      expect(agent().engine).toBe(engine)
+      expect(src.takesCard(agent())).toBe(takes)
+      expect(await src.send(agent(), 'yes', 'card')).toEqual(refused)
+      expect(await src.send(agent(), 'run the tests')).toEqual({ ok: true })
+      src.ingest(ev('session-start', at(HANDLE, { engine })))
+      expect(src.takesCard(agent())).toBe(true)
+      expect(await src.send(agent(), 'yes', 'card')).toEqual({ ok: true })
+      expect(calls.map(([, text, , , session]) => [text, session])).toEqual([['run the tests', undefined], ['yes', 's1']])
+    })
+
+  // A Claude Code the scan found in a pane that types (Ghostty through Harness Device, an Orca terminal, a VS Code or Cursor
+  // terminal), no hook of it heard: nothing ties that pane to the conversation that rang, so a card's words are never typed
+  // there. Its Reply is answered as one in a pane that does not type (Terminal, iTerm2): by its mod, waited for up to 5 s,
+  // else with the sentence that says how to reach it, the card kept (Diego, 2026-12-08, #4829). Plain voice to its face
+  // is typed there as before.
+  describe('of a Claude Code the scan found in a pane that types, before its first hook', () => {
+    const APPS = ['tabs', 'orca', 'vscode'] as const
+    /** s1 found open and idle in [app]'s pane, which types and holds a card's words to the session a hook named; Harness's
+     *  plugin [state] in the default home. */
+    const found = async (app: string, state: 'on' | 'off' | 'unknown' = 'on') => {
+      const { calls, adapter } = typing({ id: app, pins: true, paneOf: () => ({ adapter: app, id: HANDLE }) })
+      const { actions, ready, plugin } = fakeActions()
+      plugin.set(join(actions.claudeHome, 'settings.json'), state)
+      const t = setup({ actions: { ...actions, adapters: [adapter] } })
+      t.open.set('s1', 'terminal')
+      t.working.set('s1', false)
+      t.owners.set('s1', { pid: 100, engine: 'claude' })
+      t.externals.set('s1', { cwd: '/work/proj', transcriptPath: '/t/s1.jsonl' })
+      await t.src.scanOpen()
+      t.clock.t += 2_000
+      return { ...t, actions, ready, calls, agent: () => t.src.list()[0] }
+    }
+
+    it.each(APPS)('has Reply, and plain voice to it is typed as before (%s)', async (app) => {
+      const { src, agent, calls, actions } = await found(app)
+      expect(src.takesCard(agent())).toBe(true)
+      expect(src.takesClarify(agent())).toBe(false)
+      expect(src.capabilities(agent()).voice).toBe(true)
+      expect(src.voiceRefusal(agent())).toBeUndefined()
+      expect(await src.send(agent(), 'run the tests')).toEqual({ ok: true })
+      expect(calls).toEqual([[{ adapter: app, id: HANDLE }, 'run the tests', 'claude', expect.any(Function)]])
+      expect(actions.modPolled).not.toHaveBeenCalled()
+    })
+
+    it.each(APPS)('a press waits up to 5 s for its mod, and its words go to it once it polls (%s)', async (app) => {
+      const { src, agent, calls, actions, ready } = await found(app)
+      actions.modPolled.mockImplementationOnce(async (sessionId) => {
+        ready.add(sessionId)
+        return true
+      })
+      expect(await src.send(agent(), 'yes', 'card')).toEqual({ ok: true })
+      expect(actions.modPolled.mock.calls).toEqual([['s1', 5_000]])
+      expect(actions.toMod.mock.calls).toEqual([['s1', 'yes']])
+      expect(calls).toEqual([])
+    })
+
+    it.each(APPS)('with no poll, a press is told how to reach it, and nothing is typed (%s)', async (app) => {
+      for (const [state, sentence, waits] of [['on', CLAUDE_RESTART, true], ['unknown', CLAUDE_PLUGIN_OFF, true],
+        ['off', CLAUDE_PLUGIN_OFF, false]] as const) {
+        const { src, agent, calls, actions } = await found(app, state)
+        for (const what of CARDS) expect(await src.send(agent(), 'yes', what), `${state} ${what}`).toEqual({ ok: false, reason: sentence })
+        // The mod asks the same entry before it polls (deviceClaude/plugin.ts claudePluginOn): with it off none will.
+        expect(actions.modPolled.mock.calls, state).toEqual(waits ? [['s1', 5_000], ['s1', 5_000]] : [])
+        expect(actions.toMod, state).not.toHaveBeenCalled()
+        expect(calls, state).toEqual([])
+      }
+    })
+
+    it('a press whose session ended in that wait is not answered', async () => {
+      const { src, ev, agent, calls, actions } = await found('tabs')
+      const before = agent()
+      actions.modPolled.mockImplementationOnce(async () => {
+        src.ingest(ev('session-end'))
+        return false
+      })
+      expect(await src.send(before, 'yes', 'card')).toEqual(SILENT)
+      expect(calls).toEqual([])
+    })
   })
 
   // No end of s1 was heard: lost, or a hook that is late (on Windows, seconds).
@@ -9130,23 +9413,24 @@ describe('ObservedSource and a card\'s words typed into a terminal', () => {
     expect(await src.send(agent('s1'), 'run the tests')).toEqual({ ok: true })
     expect(herdrPrompt.mock.calls).toEqual([['w2:pE', 'claude', 'yes', 's1'], ['w2:pE', 'claude', 'run the tests']])
     expect(src.paneOf(agent('hc').id, 'herdr-app')).toBe('t7')
-    expect([src.takesCard(agent('s1')), src.takesCard(agent('hc'))]).toEqual([true, false])
-    expect(await src.send(agent('hc'), 'yes', 'card')).toEqual(SILENT)
+    // Its Reply is answered with how to reach it by its mod (#4829).
+    expect([src.takesCard(agent('s1')), src.takesCard(agent('hc'))]).toEqual([true, true])
+    expect(await src.send(agent('hc'), 'yes', 'card')).toEqual({ ok: false, reason: CLAUDE_PLUGIN_OFF })
     expect(actions.hcPrompt).not.toHaveBeenCalled()
     expect(await src.send(agent('hc'), 'run the tests')).toEqual({ ok: true })
   })
 
-  // Without herdr's Claude Code integration its read of the pane names no session, and refuses each of them: no button then,
-  // as on herdr's own row.
+  // Without herdr's Claude Code integration its read of the pane names no session, and refuses each of them: its Reply is
+  // answered with how to reach it by its mod (#4829).
   it('have no route to a herdr pane whose session herdr\'s list does not name, but by the mod; plain ones do', async () => {
     const herdrNames = vi.fn((_pane: string) => false)
     const { actions, ready } = fakeActions({ herdrNames })
     const { src, ev } = setup({ actions })
     src.ingest(ev('session-start', { hostHints: { HERDR_PANE_ID: 'w2:pE' } }))
     const [agent] = src.list()
-    expect(src.takesCard(agent)).toBe(false)
+    expect(src.takesCard(agent)).toBe(true)
+    expect(await src.send(agent, 'yes', 'card')).toEqual({ ok: false, reason: CLAUDE_PLUGIN_OFF })
     expect(herdrNames).toHaveBeenLastCalledWith('w2:pE')
-    expect(await src.send(agent, 'yes', 'card')).toEqual(SILENT)
     expect(actions.herdrPrompt).not.toHaveBeenCalled()
     expect(await src.send(agent, 'run the tests')).toEqual({ ok: true })
     ready.add('s1')
@@ -9930,6 +10214,13 @@ describe('ObservedSource and Clarify\'s turn', () => {
     await r.advance(SETTLES)
     return r
   }
+  /** A Codex whose rollout is in no home Harness trusts, so that no queue takes its words, in an Orca terminal. */
+  const CX_TYPED = { ...cx, ...inOrca, transcriptPath: `/other/.codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-${THREAD}.jsonl` }
+  /** Codex at rest, its plugin's Stop hook reported, as Claude Code's in a terminal: by its queue unless [over] says. Its
+   *  record is its rollout's tail (OpenSessions). */
+  const codexAtRest = (over: Over = {}): Promise<Rig> => inTerminal({ session: cx, ...over })
+  /** Codex's queue, answering each send as [send] does. */
+  const codexQueued = (send: () => Promise<CodexQueueResult>): Over => ({ fakes: { codexQueue: { can: () => true, send } } })
   /** In Clarify's turn, its stops waiting for their report when [reported], and another Clarify in line when [twice]. */
   const inTurn = async (reported = false, twice = false): Promise<Rig> => {
     const r = await atRest()
@@ -10096,6 +10387,34 @@ describe('ObservedSource and Clarify\'s turn', () => {
       ['by the record it wrote itself, which says idle', async () => {
         const r = await atRest({ deps: written('{"pid":100,"sessionId":"sess-clarify-5d2e","status":"idle"}') })
         await r.sent()
+        return r
+      }],
+      // Codex as Claude Code (Diego, 2026-12-08): its hooks tell its start and its stop, and Harness's plugin reports them.
+      ['19. Codex\'s, by its queue, its plugin\'s Stop hook heard', async () => {
+        const r = await codexAtRest()
+        await r.sent()
+        expect(r.actions.codexQueue.send).toHaveBeenCalledTimes(1)
+        return r
+      }],
+      ['Codex\'s, by its queue, its start heard before the queue answered', async () => {
+        const r = await codexAtRest(codexQueued(() => new Promise(() => {})))
+        void r.send()
+        await r.advance(0)
+        return r
+      }],
+      ['Codex\'s, 15 s after its queue answered, 5 s after the send', async () => {
+        const r = await codexAtRest(codexQueued(() => new Promise((resolve) => { setTimeout(() => resolve({ outcome: 'queued' }), 5_000) })))
+        const sent = r.send()
+        await r.advance(5_000)
+        expect(await sent).toEqual(SENT)
+        await r.advance(15_000)
+        return r
+      }],
+      ['Codex\'s, typed into its terminal where no queue takes them', async () => {
+        const r = await codexAtRest({ session: CX_TYPED })
+        await r.sent()
+        expect(r.actions.orcaSend).toHaveBeenCalledTimes(1)
+        expect(r.actions.codexQueue.send).not.toHaveBeenCalled()
         return r
       }],
     ])('%s', async (_how, given) => {
@@ -10476,19 +10795,22 @@ describe('ObservedSource and Clarify\'s turn', () => {
       await r.sent()
       return r
     }],
-    ['19. Codex\'s, by its queue', async () => {
-      const r = rig({ session: cx, mod: false })
-      r.hook('session-start')
-      await r.reported()
-      r.record('idle')
-      await r.advance(SETTLES)
-      await r.sent()
-      return r
-    }],
     // With no plugin no hook tells of a prompt the person answered within 6 s, and what its agent does next is work.
     ['21. in a terminal, nothing heard of its plugin', async () => {
       const r = await atRest({ session: inOrca, mod: false })
       await r.sent()
+      return r
+    }],
+    ['21. Codex\'s, by its queue, nothing heard of its plugin', async () => {
+      const r = await atRest({ session: cx, mod: false })
+      await r.sent()
+      expect(r.actions.codexQueue.send).toHaveBeenCalledTimes(1)
+      return r
+    }],
+    ['21. Codex\'s, typed where no queue takes them, nothing heard of its plugin', async () => {
+      const r = await atRest({ session: CX_TYPED, mod: false })
+      await r.sent()
+      expect(r.actions.orcaSend).toHaveBeenCalledTimes(1)
       return r
     }],
     ['21. in a terminal, a stop\'s report missed', async () => {
@@ -10578,12 +10900,9 @@ describe('ObservedSource and Clarify\'s turn', () => {
       ['its terminal took none', () => inTerminal({ fakes: typed(false) })],
       ['its terminal said nothing', () => inTerminal({ fakes: typed(undefined as unknown as TypeResult) })],
       ['its terminal threw', () => inTerminal({ fakes: { orcaSend: () => Promise.reject(new Error('gone')) } })],
-      ...([{ outcome: 'busy' }, { outcome: 'timeout' }, FAILED] as CodexQueueResult[]).map((answer): [string, () => Rig] =>
-        [`Codex's queue says ${answer.outcome}`, () => {
-          const r = rig({ session: cx, mod: false, fakes: { codexQueue: { can: () => true, send: async () => answer } } })
-          r.hook('session-start')
-          return r
-        }]),
+      // At rest, its plugin heard: its turn could be told.
+      ...([{ outcome: 'busy' }, { outcome: 'timeout' }, FAILED] as CodexQueueResult[]).map((answer): [string, () => Promise<Rig>] =>
+        [`Codex's queue says ${answer.outcome}`, () => codexAtRest(codexQueued(async () => answer))]),
     ]
     it.each(REFUSED)('%s', async (_why, given) => {
       const r = await given()
@@ -10616,6 +10935,23 @@ describe('ObservedSource and Clarify\'s turn', () => {
         await loud(r)
       }
     })
+
+    // The same by Codex's queue, whose start can be heard before `codex queue` exits.
+    it.each([{ outcome: 'busy' }, { outcome: 'timeout' }, FAILED] as CodexQueueResult[])(
+      'Codex\'s queue says $outcome, a start heard meanwhile', async (answer) => {
+        let done!: (answer: CodexQueueResult) => void
+        const r = await codexAtRest(codexQueued(() => new Promise((resolve) => { done = resolve })))
+        const sent = r.send()
+        await r.advance(0)
+        expect(r.hook('turn-start')).toBe('clarify')
+        expect(r.quiet()).toEqual(QUIET)
+        r.changes.mockClear()
+        done(answer)
+        expect(await sent).not.toEqual(SENT)
+        expect(r.quiet()).toEqual(NONE)
+        expect(r.changes).toHaveBeenCalledTimes(1)
+        await loud(r)
+      })
 
     it.each<[string, () => Promise<Rig>]>([['its mod', () => atRest()], ['its terminal', () => inTerminal()]])(
       'its session ended while its record was read, for %s: they go nowhere', async (_route, given) => {
@@ -10849,6 +11185,28 @@ describe('ObservedSource and Clarify\'s turn', () => {
       r.hook('turn-stop')
       await r.advance(6_000)
       expect(r.quiet()).toEqual(REPORTED(ENDED))
+    })
+
+    // Codex as Claude Code (Diego, 2026-12-08): Harness's plugin reports its stop as it does Claude Code's.
+    it('its stop, Codex\'s by its queue, reported: told as Claude Code\'s is', async () => {
+      const told: unknown[] = []
+      for (const r of [await inTerminal(), await codexAtRest()]) {
+        await r.sent()
+        expect(r.hook('turn-start')).toBe('clarify')
+        const steps = [r.quiet()]
+        r.hook('turn-stop')
+        steps.push(r.quiet())
+        r.report()
+        await r.advance(1_500)
+        steps.push(r.quiet())
+        await r.advance(SETTLES)
+        steps.push(r.quiet())
+        told.push(steps)
+        expect(r.hook('turn-start')).toBe('person')
+        await loud(r)
+      }
+      expect(told[1]).toEqual(told[0])
+      expect(told[0]).toEqual([QUIET, STOPPED, REPORTED(ENDED), REPORTED(ENDED)])
     })
 
     it('the devices\' restart', async () => {
@@ -11407,7 +11765,12 @@ describe('ObservedSource and Clarify\'s turn', () => {
         return r
       }],
       [false, 'paired with an hc terminal, its mod polling', () => found({ herdrTerminal: () => 't7' })],
-      [false, 'Codex, by its queue, the same', () => heard(opened({ session: cx, mod: false }))],
+      // Codex as Claude Code (Diego, 2026-12-08).
+      [true, 'Codex, by its queue, its plugin\'s Stop hook heard', () => heard(opened({ session: cx, mod: false }))],
+      [true, 'Codex in a terminal that holds them, with no queue, the same', () => heard(opened({ session: CX_TYPED, mod: false }))],
+      [false, 'Codex, by its queue, nothing heard of its plugin', () => opened({ session: cx, mod: false })],
+      [false, 'Codex in a terminal that holds them, the same', () => opened({ session: CX_TYPED, mod: false })],
+      [false, 'Codex with no route, its plugin\'s Stop hook heard', () => heard(opened({ session: { ...cx, transcriptPath: CX_TYPED.transcriptPath }, mod: false }))],
       [false, 'its session ended', () => {
         const r = opened()
         r.hook('session-end')

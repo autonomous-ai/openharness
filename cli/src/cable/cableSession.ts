@@ -536,6 +536,8 @@ export interface CableHost {
   /** A sentence of the agent's own app for words no route reaches, said in place of the generic one; undefined keeps
    *  that. Asked at every dictation start, for an agent with `v` too: a sentence then refuses the words. */
   voiceRefusal?(agentId: string, opts?: { apps?: boolean }): string | undefined
+  /** Whether a route that sentence denies may still come: a card's send waits for it (replySends.ts), so its press records. */
+  routeMayCome?(agentId: string, opts?: { apps?: boolean }): boolean
   /** The app or terminal that agent runs in (`orca`, `ghostty`, …), for the words of a refusal. */
   hostOf?(agentId: string, opts?: { apps?: boolean }): string | undefined
   /** The dial is on that agent: its finished answer counts as seen. */
@@ -2229,7 +2231,11 @@ export class CableSession {
         // session whose plugin or mod is not there yet): no audio is kept and nothing goes to the transcriber. A form,
         // a search, a draft or a question is not its terminal.
         const terminal = !formVoice && !searchVoice && !draftVoice && !questionVoice
-        const sentence = agentId && terminal ? this.host.voiceRefusal?.(agentId, this.asItself) : undefined
+        // A card's send waits up to 5 s for a Claude Code mod that may still poll (replySends.ts), so its press records:
+        // refused here, the press right after the devices restarted heard the enable sentence for a plugin that was on
+        // (#4829, the e2e: 140 ms after the list). Asked first, so such a press reads the settings once.
+        const waits = reply !== undefined && this.host.routeMayCome?.(reply.pin.agentId, this.asItself) === true
+        const sentence = agentId && terminal && !waits ? this.host.voiceRefusal?.(agentId, this.asItself) : undefined
         if (agentId && terminal && (sentence || this.lacks(agentId, 'v'))) {
           this.voice = null
           this.voiceRefusal = { generation: this.voiceGeneration, agentId, code: 'refused',

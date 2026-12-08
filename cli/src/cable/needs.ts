@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto'
 import { NOTICE_FULL_MAX_BYTES } from '../lib/dialNotice.js'
 import { dialText, noticeSummary } from './dialText.js'
-import type { NoticeRules } from './noticeRules.js'
+import { clarifies, type NoticeRules } from './noticeRules.js'
 import type { NeedCard } from './notices.js'
 import { roundDrawable } from './roundGlyphs.js'
 
@@ -25,10 +25,6 @@ export interface NeedRow {
   /** Whether it may take the screen: its agent does not go on without the person, who, for a wait or a pane's question,
    *  is not with it now. A card's takes it all the same (D1). */
   takes: boolean
-  /** A Harness pane's waiting or plain card: until Q6 is answered only `--done` closes a waiting one there, so the dial
-   *  counts these on its bell only until their page was shown, and keeps them on the list (C7, Diego 2026-12-02). Dropped
-   *  once a pane's card can close by typing. */
-  once?: true
   /** A card's whole text as the desk keeps it; none for a wait or a pane. Cleaned as `text` only for the cards a frame
    *  sends, as rows are made for every card on every look. The daemon's alone: no frame carries it, a dial asks for it by
    *  `needs.text` (PM, 2026-12-02). */
@@ -37,6 +33,9 @@ export interface NeedRow {
 
 export interface NeedsDeps {
   cards(): NeedCard[]
+  /** Whether that card's agent is on a list now and its session has not ended: a card of a session that is gone has no
+   *  row until it is listed again, when it is back as it was (#4829). Asked of cards alone. */
+  listed(card: NeedCard): boolean
   /** Whether the person is with that agent now. */
   present(agentId: string): boolean
   /** Whether a card's words reach that agent: asked at most once a second an agent. */
@@ -56,12 +55,13 @@ const ROUTE_KEEP_MS = 1_000
 /** Past the core's poll of the panes (1.5 s) and a start of both: what a dial's plug has told again is heard by then. */
 const PANE_SETTLE_MS = 5_000
 
-/** A card's buttons: none for one that proceeds (P3), for a caller with no session (P5), in a Harness pane (P6), and where
- *  no route takes words (P20). Clarify is Claude Code's alone: Diego said yes to no other (2026-11-30). And only where its
- *  turn could be told: elsewhere nothing of it could be held back, and it might ring (C6). */
+/** A card's buttons: none for one that proceeds (P3), for a caller with no session (P5), and where no route takes words
+ *  (P20). A Harness pane's card has them too: its words go by the core's delivery, which tells whether they reached it
+ *  (#4829). Clarify is Claude Code's and Codex's (clarifies), and only where its turn could be told: elsewhere nothing of it
+ *  could be held back, and it might ring (C6). */
 export function cardAct(card: NeedCard, deps: Pick<NeedsDeps, 'voice' | 'clarify' | 'rules'>): NeedRow['act'] {
-  if (card.kind === 'proceeding' || card.session === undefined || card.host === 'harness' || !deps.voice(card.agentId)) return ''
-  return deps.rules.clarify && card.engine === 'claude' && deps.clarify(card.agentId) ? 'vc' : 'v'
+  if (card.kind === 'proceeding' || card.session === undefined || !deps.voice(card.agentId)) return ''
+  return deps.rules.clarify && clarifies(card.engine) && deps.clarify(card.agentId) ? 'vc' : 'v'
 }
 
 /** What each agent's source said of its route, kept ROUTE_KEEP_MS. */
@@ -126,7 +126,8 @@ export class Needs {
     for (const routes of [this.voices, this.clarifies]) {
       for (const [agentId, { at }] of routes) if (now - at >= ROUTE_KEEP_MS) routes.delete(agentId)
     }
-    return [...deps.cards().map((card) => this.cardRow(card)), ...this.waitRows(), ...this.paneRows()].sort((a, b) => a.at - b.at)
+    const cards = deps.cards().filter((card) => deps.listed(card)).map((card) => this.cardRow(card))
+    return [...cards, ...this.waitRows(), ...this.paneRows()].sort((a, b) => a.at - b.at)
   }
 
   private cardRow(card: NeedCard): NeedRow {
@@ -141,7 +142,6 @@ export class Needs {
     return {
       id, agentId, engine: this.deps.engineOf(agentId), text: noticeSummary(card.line), at, kind: 'card',
       act, where: proceeds ? '' : where, newAt, takes: !proceeds,
-      ...(card.host === 'harness' && !proceeds && { once: true as const }),
       ...(card.full !== undefined && { full: card.full }),
     }
   }
@@ -185,7 +185,6 @@ const WHERE_MAX = 23
 const NEEDS_ROWS = 8
 const TOTAL_MAX = 999
 const DAY_S = 86_400
-const ONCE_MAX = 999_999_999_999
 /** The rows a dial is remembered to have been told of, those that left among them. */
 const TOLD_MAX = 64
 
@@ -238,9 +237,6 @@ export class NeedsDial {
         id: row.id, agentId: row.agentId, name, machine, engine: dialText(row.engine, ENGINE_MAX), text: row.text,
         ageS: Math.min(DAY_S, Math.max(0, Math.floor((clock - row.at) / 1000))), kind: row.kind, act: row.act,
         where: row.where, ...(this.rings(row) && { ring: true }), ...(this.takes(row) && { take: true }),
-        // The stamp of its last newness on every frame, not only the ringing one, which a lost frame takes with it (C7).
-        // 0 is never new, so one new at ms 0 is 1; 12 digits keep eight rows within the frame's bytes.
-        ...(row.once && { once: row.newAt === undefined ? 0 : Math.min(ONCE_MAX, Math.floor(row.newAt) + 1) }),
       }
     })
     const total = Math.min(TOTAL_MAX, kept.length)

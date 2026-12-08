@@ -1678,7 +1678,7 @@ class GitPlanTests(unittest.TestCase):
                                      (devices, cli(notify, rows, usage, stop_look, hardware, *APP_EVAL_FILES)),
                                      (limits, cli(notify, rows, usage)), (kept, cli(notify, rows, usage)),
                                      (command, cli(notify, rows, usage)), (voice, cli(rows)), (sends, cli(rows)),
-                                     (rules, cli(rows)), (mode, cli(notify, rows, usage, hardware)),
+                                     (rules, cli(rows, *APP_EVAL_FILES)), (mode, cli(notify, rows, usage, hardware)),
                                      (listener, cli(notify, rows, usage, hardware, stop_look, *APP_EVAL_FILES)),
                                      (counts, cli(usage)), (counts_file, cli(usage)), (stop, cli(stop_look)),
                                      (observed, cli(stop_look, *APP_EVAL_FILES)), (watch, cli(hardware)),
