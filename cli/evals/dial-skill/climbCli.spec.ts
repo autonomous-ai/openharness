@@ -305,8 +305,23 @@ describe('climb.mjs stage', () => {
     expect(out.stderr).toContain('--flow and --test-flow are required')
   })
 
-  it("refuses with exit 2, then copies the climb's best into the test flow, and again leaves it as it is", () => {
+  it('refuses a climb that has not stopped, and stages nothing', () => {
     const flow = climbFlow({ engine: 'codex' })
+    const test = testFlow()
+    const state = JSON.parse(readFileSync(join(flow, '_state.json'), 'utf8'))
+    writeFileSync(join(flow, '_state.json'), JSON.stringify({ ...state, climb: { ...state.climb, best: 'v2' } }))
+    mkdirSync(join(flow, 'v2'))
+    writeFileSync(join(flow, 'v2', 'SKILL.md'), 'candidate\n')
+
+    const out = stage('--flow', relative(cliDir, flow), '--test-flow', relative(cliDir, test))
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain(`${relative(cliDir, flow)}: the climb has not stopped; the test set is read only after it stops.`)
+    expect(existsSync(join(test, 'v2'))).toBe(false)
+  })
+
+  it("refuses with exit 2, then copies the climb's best into the test flow, and again leaves it as it is", () => {
+    const flow = climbFlow({ engine: 'codex', stopped: { at: '2026-12-07T13:00:00.000Z', why: 'ten rounds' } })
     const test = testFlow()
 
     const base = stage('--flow', flow, '--test-flow', test)
