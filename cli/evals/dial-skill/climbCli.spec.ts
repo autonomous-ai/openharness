@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AUDIT_RUBRIC_SHA } from './lib/audit.js'
-import { climbStates } from './lib/climbFlows.js'
+import { climbStates, type Round } from './lib/climbFlows.js'
 import { climbFiles, holdRunLock } from './lib/climbLedger.js'
 import { WAITING_FOR_AUDIT } from './lib/climbRound.js'
 import { POOL_FLOWS } from './lib/climbSplit.js'
@@ -227,7 +227,11 @@ describe('climb.mjs run', () => {
     const flow = climbFlow()
     // A round with no candidates yet past round 0: the next step is the audit's, then the proposer's.
     const state = JSON.parse(readFileSync(join(flow, '_state.json'), 'utf8'))
-    const round = { round: 2, best_before: 'baseline', candidates: [], ended_at: null, narrated: false }
+    // As startRound records it: the proposer step checks the round's cap from its spend_start before it reads the best.
+    const round: Round = {
+      round: 2, started_at: new Date().toISOString(), best_before: 'baseline', spend_start: { flow: 0, val: 0 }, proposal: null,
+      candidates: [], best_val: null, best_after: null, spend_usd: 0, ended_at: null, narrated: false,
+    }
     writeFileSync(join(flow, '_state.json'), JSON.stringify({ ...state, climb: { ...state.climb, rounds: [round] } }))
     mkdirSync(join(kit, 'audit'))
     writeFileSync(join(kit, 'audit', 'verdict.json'), JSON.stringify({ stands: true, rubric_sha: AUDIT_RUBRIC_SHA, held: ['claude'] }))
