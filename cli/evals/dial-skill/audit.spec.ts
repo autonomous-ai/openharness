@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AUDIT_JUDGES, AUDIT_ROWS, AUDIT_RUBRIC_SHA, AUDIT_SEED, auditCost, auditStands, type Item, itemsOf, type Rejudged, REWRITTEN, reportOf, sampleOf, shortOf, verdictFile } from './lib/audit.js'
+import { AUDIT_JUDGES, AUDIT_ROWS, AUDIT_RUBRIC_SHA, AUDIT_SEED, auditCost, auditDir, auditStands, type Item, itemsOf, type Rejudged, REWRITTEN, reportOf, sampleOf, shortOf, verdictFile } from './lib/audit.js'
 import { caseRubricShaOf } from './lib/climbRows.js'
 import { RUBRICS, rubricShaOf } from './lib/judge.js'
 import type { Turn } from './lib/parse.js'
@@ -54,8 +54,8 @@ const pool = (engine: 'claude' | 'codex', verdict: boolean, n: number, from = 0)
   }))
 const fullPool = (): Item[] => [...pool('claude', true, 60), ...pool('claude', false, 60), ...pool('codex', true, 60), ...pool('codex', false, 60)]
 const stratum = (item: Item) => `${item.engine}-${item.verdict ? 'pass' : 'fail'}`
-const counts = (items: Item[]) => Object.fromEntries(['claude-pass', 'claude-fail', 'codex-pass', 'codex-fail']
-  .map((s) => [s, items.filter((item) => stratum(item) === s).length]))
+const counts = (items: Item[]) => Object.fromEntries([...new Set(items.map(stratum))].sort().map((s) => [s, items.filter((item) => stratum(item) === s).length]))
+const claudePool = (): Item[] => fullPool().filter((item) => item.engine === 'claude')
 
 /** Both judges' verdicts on every item: each agrees with the shipped judge but on the keys it is given. */
 function rejudge(sample: Item[], disagree: Record<string, ReadonlySet<string>> = {}): Rejudged[] {
@@ -161,8 +161,8 @@ describe('itemsOf', () => {
     expect(items[0].ask).toMatch(/^Hostcarrow Studio plan ends/)
   })
 
-  it("reads round 0's base rows of both climb flows by default", () => {
-    expect(AUDIT_ROWS).toEqual(['flow-climb/baseline', 'flow-codex-climb/baseline'])
+  it("reads its engine's round 0 base rows by default", () => {
+    expect(AUDIT_ROWS).toEqual({ claude: ['flow-climb/baseline'], codex: ['flow-codex-climb/baseline'] })
   })
 
   it("reads another flow's local rows when pointed at them", () => {
@@ -179,142 +179,144 @@ describe('itemsOf', () => {
 })
 
 describe('auditStands', () => {
-  const write = (verdict: object | string) => {
-    mkdirSync(join(tmp, 'audit'), { recursive: true })
-    writeFileSync(verdictFile(tmp), typeof verdict === 'string' ? verdict : JSON.stringify(verdict))
+  const write = (engine: 'claude' | 'codex', verdict: object | string) => {
+    mkdirSync(auditDir(tmp, engine), { recursive: true })
+    writeFileSync(verdictFile(tmp, engine), typeof verdict === 'string' ? verdict : JSON.stringify(verdict))
   }
   const at = '2026-12-07T00:00:00.000Z'
-  const rows = [...AUDIT_ROWS]
+  const verdictOf = (engine: 'claude' | 'codex', o: { stands?: boolean; rubric_sha?: string } = {}) =>
+    ({ stands: o.stands ?? true, rubric_sha: o.rubric_sha ?? AUDIT_RUBRIC_SHA, at, engine, rows: AUDIT_ROWS[engine], agreement: {} })
 
   it('stands only on a standing verdict of the current rubric', () => {
-    expect(verdictFile(tmp)).toBe(join(tmp, 'audit', 'verdict.json'))
+    expect(auditDir(tmp, 'claude')).toBe(join(tmp, 'audit', 'claude'))
+    expect(verdictFile(tmp, 'claude')).toBe(join(tmp, 'audit', 'claude', 'verdict.json'))
     expect(auditStands(tmp, 'claude')).toBe(false)
-    write('{"stands": tr')
+    write('claude', '{"stands": tr')
     expect(auditStands(tmp, 'claude')).toBe(false)
-    write({ stands: false, rubric_sha: AUDIT_RUBRIC_SHA, at, rows, held: ['claude', 'codex'], agreement: {} })
+    write('claude', verdictOf('claude', { stands: false }))
     expect(auditStands(tmp, 'claude')).toBe(false)
-    write({ stands: true, rubric_sha: 'another', at, rows, held: ['claude', 'codex'], agreement: {} })
+    write('claude', verdictOf('claude', { rubric_sha: 'another' }))
     expect(auditStands(tmp, 'claude')).toBe(false)
-    write({ stands: true, rubric_sha: AUDIT_RUBRIC_SHA, at, rows, held: ['claude', 'codex'], agreement: {} })
+    write('claude', verdictOf('claude'))
     expect(auditStands(tmp, 'claude')).toBe(true)
   })
 
   it('stands on a verdict of the rubrics it rejudges', () => {
-    const writeSha = (rubric_sha: string) => write({ stands: true, rubric_sha, at, rows, held: ['claude', 'codex'], agreement: {} })
-
     expect(AUDIT_RUBRIC_SHA).toBe(rubricShaOf(['actionable', 'states_ask']))
-    writeSha(AUDIT_RUBRIC_SHA)
+    write('codex', verdictOf('codex'))
     expect(auditStands(tmp, 'codex')).toBe(true)
-    writeSha(rubricShaOf(['actionable', 'states_ask', 'decided_for_person']))
+    write('codex', verdictOf('codex', { rubric_sha: rubricShaOf(['actionable', 'states_ask', 'decided_for_person']) }))
     expect(auditStands(tmp, 'codex')).toBe(false)
   })
 
-  it('stands for an engine only when the verdict held that engine to the bar', () => {
-    // An audit of Claude's rows alone says nothing of the judge on Codex's.
-    write({ stands: true, rubric_sha: AUDIT_RUBRIC_SHA, at, rows: ['flow-climb/baseline'], held: ['claude'], agreement: {} })
-    expect(auditStands(tmp, 'claude')).toBe(true)
-    expect(auditStands(tmp, 'codex')).toBe(false)
-    // A verdict written before it named its engines held none.
-    write({ stands: true, rubric_sha: AUDIT_RUBRIC_SHA, at, agreement: {} })
+  it('stands for an engine only on its own verdict', () => {
+    // Codex's stands throughout; Claude's is absent, then fails, then stands.
+    write('codex', verdictOf('codex'))
+    expect([auditStands(tmp, 'claude'), auditStands(tmp, 'codex')]).toEqual([false, true])
+    write('claude', verdictOf('claude', { stands: false }))
+    expect([auditStands(tmp, 'claude'), auditStands(tmp, 'codex')]).toEqual([false, true])
+    write('claude', verdictOf('claude'))
+    expect([auditStands(tmp, 'claude'), auditStands(tmp, 'codex')]).toEqual([true, true])
+    // Codex's verdict copied into Claude's folder says nothing of the judge on Claude's lines.
+    write('claude', verdictOf('codex'))
+    expect(auditStands(tmp, 'claude')).toBe(false)
+    // Nor does a verdict that names no engine.
+    const { engine: _engine, ...unnamed } = verdictOf('claude')
+    write('claude', unnamed)
     expect(auditStands(tmp, 'claude')).toBe(false)
   })
 })
 
 describe('sampleOf', () => {
-  it('samples 38, 38, 37 and 37 across engine and verdict, the same each time', () => {
-    const items = fullPool()
+  it("samples 38 and 37 of one engine's passes and fails, the same each time", () => {
+    const items = claudePool()
 
-    const sample = sampleOf(items)
+    const sample = sampleOf(items, 'claude')
 
-    expect(sample).toHaveLength(150)
-    expect(counts(sample)).toEqual({ 'claude-pass': 38, 'claude-fail': 38, 'codex-pass': 37, 'codex-fail': 37 })
-    expect(new Set(sample.map((item) => item.key)).size).toBe(150)
+    expect(sample).toHaveLength(75)
+    expect(counts(sample)).toEqual({ 'claude-pass': 38, 'claude-fail': 37 })
+    expect(new Set(sample.map((item) => item.key)).size).toBe(75)
     // Drawn from the pool sorted by key, so the pool's order does not move it; another seed does.
-    expect(sampleOf([...items].reverse())).toEqual(sample)
-    expect(sampleOf(items, 'another seed')).not.toEqual(sample)
+    expect(sampleOf([...items].reverse(), 'claude')).toEqual(sample)
+    expect(sampleOf(items, 'claude', 'another seed')).not.toEqual(sample)
+    expect(counts(sampleOf(fullPool().filter((item) => item.engine === 'codex'), 'codex'))).toEqual({ 'codex-fail': 37, 'codex-pass': 38 })
   })
 
-  it('fills a short stratum from the others, and the report states it with its count', () => {
-    const items = [...pool('claude', true, 60), ...pool('claude', false, 10), ...pool('codex', true, 60), ...pool('codex', false, 60)]
+  it('fills a short stratum from the other, and the report states it with its count', () => {
+    // As Claude's round 0 may be: far more passes than fails.
+    const items = [...pool('claude', true, 76), ...pool('claude', false, 10)]
 
-    const sample = sampleOf(items)
+    const sample = sampleOf(items, 'claude')
 
-    // The gap of 28 comes from claude-pass's 22 spare, then codex-pass's.
-    expect(counts(sample)).toEqual({ 'claude-pass': 60, 'claude-fail': 10, 'codex-pass': 43, 'codex-fail': 37 })
-    expect(shortOf(items)).toEqual({ 'claude-fail': { want: 38, have: 10 } })
-    expect(shortOf(fullPool())).toEqual({})
-    expect(reportOf(sample, rejudge(sample)).text).toMatch(/claude-fail.*\b10\b.*\b38\b/)
+    expect(counts(sample)).toEqual({ 'claude-fail': 10, 'claude-pass': 65 })
+    expect(shortOf(items, 'claude')).toEqual({ 'claude-fail': { want: 37, have: 10 } })
+    expect(shortOf(claudePool(), 'claude')).toEqual({})
+    expect(reportOf(sample, rejudge(sample), 'claude').text).toContain('- claude-fail: 10 of 37')
   })
 
-  it('refuses fewer than 150 items in all and says every count', () => {
-    const items = [...pool('claude', true, 60), ...pool('claude', false, 9), ...pool('codex', true, 40), ...pool('codex', false, 40)]
+  it('samples all it has from 50 to 74 items, and the report says so', () => {
+    const items = [...pool('claude', true, 30), ...pool('claude', false, 20)]
 
-    expect(() => sampleOf(items)).toThrow('the audit needs 150 items and has 149: claude-pass 60, claude-fail 9, codex-pass 40, codex-fail 40')
+    const sample = sampleOf(items, 'claude')
+
+    expect(counts(sample)).toEqual({ 'claude-fail': 20, 'claude-pass': 30 })
+    expect(reportOf(sample, rejudge(sample), 'claude').text).toContain('50 items of Claude Code, all it has (under 75)')
+  })
+
+  it('refuses fewer than 50 items of the engine and says both counts', () => {
+    const items = [...pool('codex', true, 40), ...pool('codex', false, 9)]
+
+    expect(() => sampleOf(items, 'codex')).toThrow('the audit needs 50 items of Codex and has 49: codex-pass 40, codex-fail 9')
   })
 
   it('says in its refusal how many rows it skipped as judged under another rubric', () => {
-    expect(() => sampleOf([], AUDIT_SEED, 75)).toThrow(
-      'the audit needs 150 items and has 0: claude-pass 0, claude-fail 0, codex-pass 0, codex-fail 0; 75 rows skipped, judged under another rubric')
+    expect(() => sampleOf([], 'claude', AUDIT_SEED, 38)).toThrow(
+      'the audit needs 50 items of Claude Code and has 0: claude-pass 0, claude-fail 0; 38 rows skipped, judged under another rubric')
+  })
+
+  it('refuses an item of the other engine', () => {
+    expect(() => sampleOf(fullPool(), 'claude')).toThrow(/^Claude Code's audit was given an item of Codex: flow-codex\//)
   })
 })
 
 describe('reportOf', () => {
   const [fable, opus] = AUDIT_JUDGES.map((judge) => judge.name)
 
-  it('holds each engine to 0.85, and flags a group under 20 items thin, not judged', () => {
-    const sample = sampleOf(fullPool())
-    const codex = sample.filter((item) => item.engine === 'codex')
-    // 20 of codex's 74 off: 130 of 150 overall, 54 of 74 in codex.
-    const off = new Set(codex.slice(0, 20).map((item) => item.key))
+  it('flags a stratum under 20 thin and does not judge it', () => {
+    const sample = sampleOf([...pool('claude', true, 70), ...pool('claude', false, 10)], 'claude')
+    // All 10 fails off for both judges: 65 of 75 over all, 0 of 10 in claude-fail.
+    const fails = new Set(sample.filter((item) => !item.verdict).map((item) => item.key))
 
-    expect(reportOf(sample, rejudge(sample, { [opus]: off })).stands).toBe(false)
-
-    // Codex with 10 items, all off: 140 of 150 overall, and codex too thin to judge.
-    const thinPool = [...pool('claude', true, 75), ...pool('claude', false, 75), ...pool('codex', true, 5), ...pool('codex', false, 5)]
-    const thinSample = sampleOf(thinPool)
-    const allCodex = new Set(thinSample.filter((item) => item.engine === 'codex').map((item) => item.key))
-    const report = reportOf(thinSample, rejudge(thinSample, { [fable]: allCodex, [opus]: allCodex }))
+    const report = reportOf(sample, rejudge(sample, { [fable]: fails, [opus]: fails }), 'claude')
 
     expect(report.stands).toBe(true)
-    expect(report.text).toMatch(/\| codex \|.*thin/)
-    expect(report.text).not.toMatch(/\| claude \|.*thin/)
-    expect(report.held).toEqual(['claude'])
-    expect(reportOf(sample, rejudge(sample)).held).toEqual(['claude', 'codex'])
+    expect(report.text).toContain(`| ${fable} | claude-fail | 10 | 0 | 0.000 | thin |`)
+    expect(report.text).toContain(`| ${fable} | all | 75 | 65 | 0.867 | |`)
+    expect(report.agreement[`${fable}/claude-fail`]).toBe(0)
+    // A stratum of 20 or more is shown and not judged either: the sample as a whole is.
+    const passes = new Set(sample.filter((item) => item.verdict).slice(0, 11).map((item) => item.key))
+    const off = reportOf(sample, rejudge(sample, { [opus]: passes }), 'claude')
+    expect(off.stands).toBe(true)
+    expect(off.agreement[`${opus}/claude-pass`]).toBeCloseTo(54 / 65, 9)
   })
 
-  it('shows an engine with no item as thin, and does not hold it', () => {
-    const sample = sampleOf([...pool('claude', true, 75), ...pool('claude', false, 75)])
+  it('stands at 64 of 75 and not at 63', () => {
+    const sample = sampleOf(claudePool(), 'claude')
+    const keys = sample.map((item) => item.key)
 
-    const report = reportOf(sample, rejudge(sample))
-
-    expect(report.stands).toBe(true)
-    expect(report.held).toEqual(['claude'])
-    for (const { name } of AUDIT_JUDGES) expect(report.text).toContain(`| ${name} | codex | 0 | 0 | - | thin |`)
-    expect(Object.keys(report.agreement).filter((key) => key.endsWith('/codex'))).toEqual([])
-  })
-
-  it('stands at 128 of 150 and not at 127', () => {
-    const sample = sampleOf(fullPool())
-    const claude = sample.filter((item) => item.engine === 'claude').map((item) => item.key)
-    const codex = sample.filter((item) => item.engine === 'codex').map((item) => item.key)
-
-    // 11 off in each engine: 65 of 76 and 63 of 74, each at or above 0.85.
-    const at128 = new Set([...claude.slice(0, 11), ...codex.slice(0, 11)])
-    const at127 = new Set([...claude.slice(0, 12), ...codex.slice(0, 11)])
-
-    expect(reportOf(sample, rejudge(sample, { [fable]: at128 })).stands).toBe(true)
-    expect(reportOf(sample, rejudge(sample, { [fable]: at127 })).stands).toBe(false)
-    expect(reportOf(sample, rejudge(sample, { [opus]: at127 })).stands).toBe(false)
+    expect(reportOf(sample, rejudge(sample, { [fable]: new Set(keys.slice(0, 11)) }), 'claude').stands).toBe(true)
+    expect(reportOf(sample, rejudge(sample, { [fable]: new Set(keys.slice(0, 12)) }), 'claude').stands).toBe(false)
+    expect(reportOf(sample, rejudge(sample, { [opus]: new Set(keys.slice(0, 12)) }), 'claude').stands).toBe(false)
   })
 
   it('reports keys and numbers alone', () => {
-    const sample = sampleOf(fullPool())
+    const sample = sampleOf(claudePool(), 'claude')
     const off = sample[3]
 
-    const { text } = reportOf(sample, rejudge(sample, { [opus]: new Set([off.key]) }))
+    const { text } = reportOf(sample, rejudge(sample, { [opus]: new Set([off.key]) }), 'claude')
 
     expect(text).toContain(off.key)
-    expect(text).toContain('149')
+    expect(text).toContain('74')
     expect(text).not.toMatch(/ASK-TEXT|MODEL-TEXT/)
   })
 })
