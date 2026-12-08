@@ -28,7 +28,7 @@ afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); rmSync(root, { recur
 const files = [{ name: 'models.json', content: '{"model":"fixture"}\n' }]
 const notPrivate = /^Hook preparation is waiting: the generated configuration directory is not private$/
 
-// NTFS reports no POSIX mode (every directory reads 0o777, #4919), so on Windows the folder is trusted by where it is.
+// NTFS reports no POSIX mode (every directory reads 0o40666, #4919), so on Windows the folder is trusted by where it is.
 it('takes on Windows a configuration folder in the data folder whatever its mode', () => {
   const folder = join(root, 'grid-launch-config')
   mkdirSync(folder); chmodSync(folder, 0o755)

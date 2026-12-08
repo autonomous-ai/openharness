@@ -67,8 +67,9 @@ async function sync(flushes: Flushes, path: string, directory = false): Promise<
     // Windows flushes only a handle open for writing, and this one is read-only: its fsync is EPERM there, a file's as a
     // directory's (secureState.ts `syncStateDirectory`; NTFS journals the names), which held every second handoff in a
     // project (#4919). Nor is a file reopened for writing: that changes its ctime on some machines, which the receipt's
-    // and the exclusion's versions compare (windowsFiles.ts `unchangedFlushFlags`). `createFile` flushed each file this
-    // publication relies on through the handle that wrote it, before its link or rename.
+    // and the exclusion's versions compare (windowsFiles.ts `unchangedFlushFlags`). `createFile` flushed each file a
+    // publication writes through the handle that wrote it, before its link or rename. A file it finds and did not write
+    // (a person's `.gitignore` or exclusion line) is not flushed there: its writer's flush is what makes it durable.
     if (directorySyncSupported()) await flushes.flush(fd, info)
     verifyNativePathFacts(route)
   } finally { closeSync(fd) }

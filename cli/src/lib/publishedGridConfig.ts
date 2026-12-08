@@ -14,9 +14,10 @@ import { requireWindowsStateDirectory } from './secureState.js'
 const identity = (info: NonNullable<ReturnType<typeof lstatSync>>) => `${info.dev}:${info.ino}:${info.mode}:${info.uid}`
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
 /**
- * [path] is a real folder only this account can change. NTFS reports no POSIX mode or owner (every folder reads 0o777,
- * the Dell run, #4919), so on Windows it is trusted by where it is: in the profile or the data folder, whose ACLs guard
- * it. The lstat still refuses a folder that is itself a link or junction.
+ * [path] is a real folder only this account can change. NTFS reports no POSIX mode or owner (every folder reads 0o40666
+ * with uid 0, docs/windows-rules.md §3), so the mode test refused this folder on the Dell (#4919): on Windows it is
+ * trusted by where it is, in the profile or the data folder, whose ACLs guard it. The lstat still refuses a folder that
+ * is itself a link or junction.
  */
 export function privateDirectory(path: string, create = true, platform: NodeJS.Platform = hostPlatform()): void {
   if (create) mkdirSync(path, { recursive: true, mode: 0o700 })
