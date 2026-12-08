@@ -1031,7 +1031,7 @@ describe('the round driver', () => {
       // Each gated candidate's turn-1 extra rings after its train mean, none for one the walk did not read, and the base's
       // before its harm.
       expect(narrative).toContain('| train mean | t1 extra | val mean |')
-      expect(narrative).toContain('| v3 | hypothesis 3 |  | 2.00 | 0 |')
+      expect(narrative).toContain('| v3 | hypothesis 3 |  | 1.14 | 0 | 0.00 |')
       expect(narrative).toContain('| v4 | hypothesis 4 |  | 0.00 |  |')
       expect(narrative).toContain(`\nBase turn-1 extra rings on need cases: 0 of 3 rows; a candidate may have 3 more.\n\nBase harm on gated parts: ${ASKING} 4 of 16.\n`)
     })

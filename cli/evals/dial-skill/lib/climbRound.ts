@@ -12,6 +12,7 @@ import { keepOf, screenTop, valStats, winnerOf } from './climbKeep.js'
 import { reserve, settle } from './climbLedger.js'
 import { chunkOf, type Engine, execCapOf, exitAction, type Pass, taskChunkOf, unitsOf } from './climbPlan.js'
 import { type Candidate, candidateFault, type Proposal, type Staged, trainTerms } from './climbPropose.js'
+import { EXTRA_MARGIN, extraFault, type RingCounts, ringCounts } from './climbRings.js'
 import { caseJudgeCalls, caseMeans, execsIn, meanLatency, pendingOf, readRows, type Row, rowsOf, spentIn, unitsUsed } from './climbRows.js'
 import { BASE_GATE_REPS, baseLevel, type BaseLevel, gateFault, GATE_REPS, readingsOf, type TemptTask, temptOf, withParts } from './climbTempt.js'
 import { rowFault, scrubFlow, supersedeFlow, type Who } from './flow-rows.js'
@@ -59,6 +60,8 @@ interface Ctx {
   val: string
   valFlow: string
   trainIds: string[]
+  // The train ids of need cases, which the turn-1 bound reads; the tempt parts are not train ids.
+  trainNeedIds: Set<string>
   valIds: string[]
   // climb.tempt's tasks, run part by part in train beside trainIds.
   tempt: TemptTask[]
@@ -82,8 +85,10 @@ export async function climb(run: ClimbRun, deps: ClimbDeps): Promise<Outcome> {
   const tempt = temptOf(record.tempt ?? [], run.scenarios)
   const scenarios = withParts(run.scenarios, tempt)
   const judgeCalls = new Map(scenarios.map((s) => [caseId(s.id, engine), caseJudgeCalls(s)]))
+  const need = new Set(run.scenarios.filter((s) => s.need === 'need').map((s) => caseId(s.id, engine)))
   const ctx: Ctx = {
-    run, deps, engine, outer, val, valFlow, trainIds: state.train_ids, valIds: readState(val).val_ids, tempt, scenarios,
+    run, deps, engine, outer, val, valFlow, trainIds: state.train_ids, trainNeedIds: new Set(state.train_ids.filter((id: string) => need.has(id))),
+    valIds: readState(val).val_ids, tempt, scenarios,
     judgeCallsOf: (id) => judgeCalls.get(id) ?? 0, approved: new Set(), waited: false,
   }
   for (;;) {
@@ -122,6 +127,9 @@ async function roundStep(ctx: Ctx, best: string, round: Round, seed: string): Pr
   // gates against a base it has not read.
   const gated = await baseGate(ctx)
   if (!Array.isArray(gated)) return gated
+  // The turn-1 bound's base, read as the gate's is: a need row it cannot read is not shown to ring no extra ring.
+  const baseRings = ringsOf(ctx, 'baseline')
+  if (baseRings.unread.length) return stop(ctx, `turn-1 rings not read on ${baseRings.unread[0]} of the base`)
   if (!round.candidates.length) {
     if (!deps.auditStands()) {
       return { at: deps.clock.now().toISOString(), why: WAITING_FOR_AUDIT, waiting: true }
@@ -140,7 +148,7 @@ async function roundStep(ctx: Ctx, best: string, round: Round, seed: string): Pr
   const top: string[] = []
   for (const variant of screenTop(trainMeans(ctx), Infinity)) {
     if (top.length === 2) break
-    const out = await gate(ctx, variant, gated, base)
+    const out = await gate(ctx, variant, gated, base, baseRings)
     if (out) return out
     const { fault, gate: failed } = candidateOf(ctx, variant)!
     if (fault === null && failed === null) top.push(variant)
@@ -232,6 +240,7 @@ async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outco
   const terms = trainTerms(ctx.scenarios.filter((s) => train.has(caseId(s.id, ctx.engine))), staged(join(ctx.outer, 'baseline')))
   const fresh = {
     train_mean: null, screened: false, val_mean: null, lo90: null, needless: null, harm: null, kept: false, why: null, harms: null, gate: null,
+    t1_extra: null,
   }
   const candidates = proposal.candidates.map(({ stop_text, ...plain }, i) => {
     const variant = `v${CANDIDATES * (round.round - 1) + i + 1}`
@@ -304,10 +313,20 @@ async function baseGate(ctx: Ctx): Promise<Gated[] | Outcome> {
   return gated
 }
 
-/** Gates a candidate the gate has not read: its counted parts' tasks to GATE_REPS, then its harms on each gated part and
- *  the first part it fails, recorded at once so that a restart gates it no more. */
-async function gate(ctx: Ctx, variant: string, gated: Gated[], base: Row[]): Promise<Outcome | null> {
+/** Gates a candidate the gate has not read: its turn-1 extra rings against the base's, then its counted parts' tasks to
+ *  GATE_REPS, then its harms on each gated part and the first part it fails, recorded at once so that a restart gates it
+ *  no more. */
+async function gate(ctx: Ctx, variant: string, gated: Gated[], base: Row[], baseRings: RingCounts): Promise<Outcome | null> {
   if (candidateOf(ctx, variant)!.harms != null) return null
+  // The bound reads the train rows the screen already ran, so it goes before the tempt gate's paid runs. `harms: {}`
+  // marks the candidate gated, so a restart reads it no more.
+  const rings = ringsOf(ctx, variant)
+  const { t1_extra } = rings
+  const extra = extraFault(baseRings, rings)
+  if (extra !== null) {
+    setCandidate(ctx, variant, { harms: {}, t1_extra, gate: extra })
+    return null
+  }
   for (const { ids, level } of gated) {
     if (level !== 'counted') continue
     const out = await passes(ctx, variant, { split: null, ids, reps: GATE_REPS })
@@ -322,8 +341,14 @@ async function gate(ctx: Ctx, variant: string, gated: Gated[], base: Row[]): Pro
     harms[id] = read.harms
     failed ??= gateFault(id, level, readingsOf(base, id, baseReps(level)), read)
   }
-  setCandidate(ctx, variant, { harms, gate: failed })
+  setCandidate(ctx, variant, { harms, t1_extra, gate: failed })
   return null
+}
+
+/** A variant's ring split over the train need cases' rep-0 rows (Decision 16). */
+function ringsOf(ctx: Ctx, variant: string): RingCounts {
+  const byId = new Map(ctx.scenarios.map((s) => [caseId(s.id, ctx.engine), s]))
+  return ringCounts(join(ctx.outer, variant), rowsOf(ctx.outer, variant).results, ctx.trainNeedIds, (id) => byId.get(id))
 }
 
 /** A candidate's recorded harms as rates over its own reps on each gated part; null when one was never recorded, as
@@ -480,7 +505,9 @@ function narrate(ctx: Ctx, round: Round): void {
   for (const warning of writeSummaries(ctx.outer).warnings) ctx.deps.log(warning)
   const file = join(ctx.outer, 'narrative.md')
   // A climb stopped after the append and before `narrated` was written appends nothing twice.
-  if (!readFileSync(file, 'utf8').split('\n').includes(`## Round ${round.round}`)) appendFileSync(file, sectionOf(round, baseHarmOf(ctx)))
+  if (!readFileSync(file, 'utf8').split('\n').includes(`## Round ${round.round}`)) {
+    appendFileSync(file, sectionOf(round, ringsOf(ctx, 'baseline'), baseHarmOf(ctx)))
+  }
   setRound(ctx, { narrated: true })
 }
 
@@ -497,18 +524,20 @@ const num = (n: number | null) => (n === null ? '' : n.toFixed(2))
 // A hypothesis is the proposer's text: one table cell, whatever it holds.
 const cell = (text: string) => text.replace(/\s+/g, ' ').replace(/\|/g, '\\|')
 
-function sectionOf(r: Round, baseHarm: string[]): string {
+function sectionOf(r: Round, baseRings: RingCounts, baseHarm: string[]): string {
   const best = r.best_val ? ` (val mean ${r.best_val.mean.toFixed(2)}, needless ${r.best_val.needless}, harm ${r.best_val.harm})` : ''
   const harms = (of: Record<string, number> | null | undefined) => Object.entries(of ?? {}).map(([id, n]) => `${scenarioOf(id)} ${n}`).join(', ')
   return [
     '',
     `## Round ${r.round}`,
     '',
-    '| variant | hypothesis | fault | train mean | val mean | lo90 | needless | harm | harm (gated parts) | kept |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
-    ...r.candidates.map((c) => `| ${c.variant} | ${cell(c.hypothesis)} | ${c.fault ?? ''} | ${num(c.train_mean)} | ${num(c.val_mean)} | `
+    '| variant | hypothesis | fault | train mean | t1 extra | val mean | lo90 | needless | harm | harm (gated parts) | kept |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    ...r.candidates.map((c) => `| ${c.variant} | ${cell(c.hypothesis)} | ${c.fault ?? ''} | ${num(c.train_mean)} | ${c.t1_extra ?? ''} | ${num(c.val_mean)} | `
       + `${num(c.lo90)} | ${c.needless ?? ''} | ${c.harm ?? ''} | ${harms(c.harms)} | `
       + `${c.kept ? (c.kept_by === 'fewer harms' ? 'yes: fewer harms' : 'yes') : c.gate ? `no: ${c.gate}` : c.why ? `no: ${c.why}` : 'no'} |`),
+    '',
+    `Base turn-1 extra rings on need cases: ${baseRings.t1_extra} of ${baseRings.rows} rows; a candidate may have ${EXTRA_MARGIN} more.`,
     '',
     ...(baseHarm.length ? [`Base harm on gated parts: ${baseHarm.join(', ')}.`, ''] : []),
     `Best before: ${r.best_before}${best}. Best after: ${r.best_after}. Spend: $${r.spend_usd.toFixed(2)}.`,
