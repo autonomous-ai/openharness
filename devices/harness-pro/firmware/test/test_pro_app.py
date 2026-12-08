@@ -2993,12 +2993,16 @@ static void needs_turn_forgets_the_request(void) {
     CHECK(!pro_app_question_open("a3") && !asks_of("a3"));
 }
 
-// The gate's "Answer its question first." reads who asks: a row, or a pane question's words; a library status alone is not asking.
+// The gate's "Answer its question first." reads who asks: a wait or pane row, or a pane question's words; a card or a
+// library status alone is not asking, as on the round dial (Diego, 2026-12-08).
 static void gate_reads_rows(void) {
     needs_setup();
     CHECK(pro_app_voice_block_reason("a1") == NULL);
     ht_need_t c1 = need_row("c1", "a1", HT_NEED_CARD, HT_NEED_VOICE, false, false);
     pro_app_needs(&c1, 1, 1);
+    CHECK(pro_app_voice_block_reason("a1") == NULL);
+    ht_need_t w1 = need_row("w1", "a1", HT_NEED_WAIT, 0, false, false);
+    pro_app_needs(&w1, 1, 1);
     CHECK(pro_app_voice_block_reason("a1") && !strcmp(pro_app_voice_block_reason("a1"), "Answer its question first."));
     pro_app_needs(NULL, 0, 0);
     CHECK(pro_app_voice_block_reason("a1") == NULL);
