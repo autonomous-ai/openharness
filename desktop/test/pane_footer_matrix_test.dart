@@ -6,6 +6,7 @@
 // window to [_heights] or a footer to [_footers].
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/shared/theme/appearance_prefs_store.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/pane_arrangement.dart';
 import 'package:harness/state/pane_preset.dart';
@@ -232,6 +233,47 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
+
+  // The floor counts the rim the frame draws: all round, or in the Compact
+  // style only on the right and the bottom, where touching panes share it.
+  for (final style in PaneStyle.values) {
+    testWidgets(
+      'a ${style.name} tile at its floor has room for 12 rows and 40 columns, '
+      'no more',
+      (tester) async {
+        final prefs = appearancePrefsStore.value;
+        addTearDown(() => appearancePrefsStore.value = prefs);
+        appearancePrefsStore.value = prefs.copyWith(
+          panes: prefs.panes.copyWith(style: style),
+        );
+        for (final (layout, index, axis) in const [
+          ('mainAndGrid 8', 1, Axis.vertical),
+          ('hand-sized widths', 0, Axis.horizontal),
+        ]) {
+          final area = await _show(
+            tester,
+            _layouts.firstWhere((l) => l.name == layout),
+            _Reached.mount,
+            height: _heights['short']!,
+            footer: 37.5,
+            focus: index,
+          );
+          final screen = area.screenOf(index);
+          final (room, cells) = axis == Axis.vertical
+              ? (screen.drawn.height / screen.cell.height, 12)
+              : (screen.drawn.width / screen.cell.width, 40);
+          expect(
+            room,
+            closeTo(cells, _eps),
+            reason:
+                '$layout: terminal ${screen.drawn.size}, cell ${screen.cell}',
+          );
+          await area.close();
+        }
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+  }
 }
 
 /// One drawn pane area and what the rule reads from it.
@@ -267,7 +309,7 @@ class _Area {
 
   /// The pane's terminal as the renderer lays it out, inside the view's own
   /// padding: its size is what the terminal reports.
-  ({Rect drawn, int rows, int columns}) screenOf(int index) {
+  ({Rect drawn, Size cell, int rows, int columns}) screenOf(int index) {
     final terminal = app.panes[index].session!.terminal;
     final view = find.byWidgetPredicate(
       (w) => w is TerminalView && identical(w.terminal, terminal),
@@ -275,6 +317,7 @@ class _Area {
     final screen = tester.state<TerminalViewState>(view).renderTerminal;
     return (
       drawn: screen.localToGlobal(Offset.zero) & screen.size,
+      cell: screen.cellSize,
       rows: screen.size.height ~/ screen.cellSize.height,
       columns: screen.size.width ~/ screen.cellSize.width,
     );
