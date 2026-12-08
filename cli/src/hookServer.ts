@@ -141,7 +141,8 @@ export interface HookServerHandlers {
   /** The engine waits on the person: a permission, a question. */
   onPersonWait?: (body: { sessionId: string; firedAt?: number }) => void
   /** The questions of a Claude Code session's AskUserQuestion call, as its hook masked and bounded them: the words of a
-   *  dialog cut off on screen (lib/questionController.ts `joinHookQuestion`). */
+   *  dialog cut off on screen (lib/questionController.ts `joinHookQuestion`). None at the wait of a newer call, before
+   *  its own come. */
   onHookQuestion?: (body: { sessionId: string; questions: HookQuestion[] }) => void
   /** A subagent of the session started, or stopped, and when its engine ran the hook. */
   onSubagent?: (body: { sessionId: string; started: boolean; firedAt?: number }) => void
@@ -610,6 +611,12 @@ export function startHookServer(
         break
       }
       case 'wait':
+        // Claude Code's PreToolUse waits on the person for AskUserQuestion alone (hook/notify.mjs waitsOnPerson): a new
+        // question, whose words come next on /api/hook/question or never (past a bound, a post that failed). The last
+        // one's go now: a cut dialog of this one repeating their labels by number would be announced with them (#4874).
+        if (owner.engine === 'claude' && body.hookEvent === 'PreToolUse' && body.toolName === 'AskUserQuestion') {
+          handlers.onHookQuestion?.({ sessionId, questions: [] })
+        }
         handlers.onPersonWait?.({ sessionId, ...at })
         break
       case 'subagent':

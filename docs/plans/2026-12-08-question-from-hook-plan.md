@@ -75,8 +75,10 @@ after the branch is rebased onto a main that has #4872.
   is 43,200, plus the mutation fields). Every other input refused 400; a session not bound 403; no token 401.
 - These five numbers live in one exported constant, `HOOK_QUESTION_BOUNDS` in `cli/src/hookServer.ts`
   (`{ questions: 4, options: 8, question: 2000, label: 200, bodyBytes: 49152 }`), which `notify.mjs`'s copy equals.
-- `/api/hook/wait` is untouched: `HOOK_BODY_FIELDS`, `FOLLOW_UP_TAKES.wait` and the lock test at
-  `hookServer.spec.ts:649-660` stay as they are.
+- `/api/hook/wait` takes what it took: `HOOK_BODY_FIELDS`, `FOLLOW_UP_TAKES.wait` and the lock test at
+  `hookServer.spec.ts:649-660` stay as they are. Its one new effect: a Claude Code PreToolUse wait for AskUserQuestion
+  drops the session's last hook questions (final review), so a newer question whose own post never comes (past a
+  bound, a failed post) is not joined with the words of the one before it.
 - The hook masks before it sends and sends nothing when any bound is passed (before or after shaping), never a cut
   text. The core loads no mask code and no new file: `cli/src/architecture.coreFiles.txt` does not change.
 - The hook never sends a question on its own: the screen decides a dialog is open and when it closes; a hook question
@@ -101,9 +103,8 @@ after the branch is rebased onto a main that has #4872.
    character`.
 4. **A hook question that outlives its dialog** (answered at once in the terminal) and a newer AskUserQuestion in the
    same turn: the newer hook replaces it, so the old words never join the newer dialog. Task 2:
-   `a newer hook question replaces the older one`. (Not covered, a known limit for the PR body: the newer one's own post
-   failing while its wait post succeeded leaves the old list; it joins only if the newer dialog's rows repeat the old
-   labels by number and count.)
+   `a newer hook question replaces the older one`. The newer one's own post past a bound or failing: its wait drops
+   the old list first (final review), `drops the last question's words at the wait of a newer AskUserQuestion`.
 5. **An answer that arrives after the turn ended:** the list is gone, the cut dialog no longer joins, and the answer is
    refused as scrolled out of view with nothing typed. Task 2: `refuses an answer once the turn's end dropped the hook
    question`.
