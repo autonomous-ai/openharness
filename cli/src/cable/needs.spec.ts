@@ -661,6 +661,36 @@ describe("a dial's frame", () => {
     expect(again?.items).toMatchObject([{ id: '0a1b2c3d', take: true, ageS: 61 }])
     expect(again?.items[0]).not.toHaveProperty('ring')
   })
+
+  // One agent's many cards must not hide another agent's only one (#4830).
+  it("ten cards of one agent and one of another: the other's row and the first agent's seven newest, total 11", () => {
+    const other = row({ id: 'b0000000', agentId: 'a2', at: CLOCK, newAt: undefined })
+    const ten = Array.from({ length: 10 }, (_, n) => nth(n + 1, { newAt: undefined }))
+    const frame = dial().frame([other, ...ten])
+    expect(frame?.total).toBe(11)
+    expect((frame?.items as Item[]).map(({ id }) => id)).toEqual([...Array.from({ length: 7 }, (_, n) => nth(10 - n).id), other.id])
+  })
+
+  it('a ringing row older than the eight newest is held', () => {
+    const rings = nth(0, { newAt: 60_000 })
+    const other = row({ id: 'b0000000', agentId: 'a2', at: CLOCK + 500, newAt: undefined })
+    const nine = Array.from({ length: 9 }, (_, n) => nth(n + 1, { newAt: undefined }))
+    expect(dial(50_000).marks([rings, other, ...nine]))
+      .toEqual([...Array.from({ length: 6 }, (_, n) => nth(9 - n).id), other.id, `${rings.id} r t`])
+  })
+
+  it('nine agents with one row each: the eight newest agents', () => {
+    const nine = Array.from({ length: 9 }, (_, n) => nth(n, { agentId: `a${n}`, newAt: undefined }))
+    expect(dial().items(nine)?.map(({ id }) => id)).toEqual(Array.from({ length: 8 }, (_, n) => nine[8 - n].id))
+  })
+
+  it('more than eight ringing rows: the eight newest of them', () => {
+    const ten = Array.from({ length: 10 }, (_, n) => nth(n))
+    const other = row({ id: 'b0000000', agentId: 'a2', at: CLOCK + 20_000, newAt: undefined })
+    const frame = dial().frame([...ten, other])
+    expect(frame?.total).toBe(11)
+    expect((frame?.items as Item[]).map(({ id }) => id)).toEqual(Array.from({ length: 8 }, (_, n) => nth(9 - n).id))
+  })
 })
 
 // What a dial's needs.text asks are answered from: the cards of the last frame it was sent.
