@@ -4,7 +4,8 @@
  * host. A function, as orcaScenarios is: it uses the catalog's builders.
  *
  * PR1 and PR1b are #4770's (2f76307636): the Home that says what to do when Harness is gone, and the still Home once it is
- * linked. PR5, PR5b and PR5c are 18e2b7da5f's: a room follows the app the Mac brings to the front, and Home stays Home.
+ * linked. PR1c: the devices restarting under a linked Pro, whose roster stayed the old one until its next keepalive hello,
+ * up to 15 s. PR5, PR5b and PR5c are 18e2b7da5f's: a room follows the app the Mac brings to the front, and Home stays Home.
  * Over a recent touch the Pro should move to Orca's agent as the round does: PR5c, which runs on the round too, since a
  * case that says "as the round" is checked on the round. PR5b goes Home by tier A's `home` step: the daemon sends an
  * app's first ring with a focus, which opens its room from Home.
@@ -64,6 +65,26 @@ export function proScenarios(): Scenario[] {
         { id: 'steady', kind: 'steady', dim: 'P2', ms: 2 * S, at: 'quiet' },
       ],
       probes: [{ id: 'ring', kind: 'ring', dim: 'P2', page: 'claude', expect: ['z'], at: 'quiet' }],
+    }),
+    scenario({
+      ...pro, id: 'PR1c', app: 'claude', title: 'The devices restart with a new agent: the Pro shows it in seconds, not at its next keepalive',
+      dims: ['P2'], sessions: [...claudeSessions(['a', 'b']), claudeGhost],
+      // The first restart ends on the welcome to a hello just sent, by either firmware, so the Pro's keepalive hello is 15 s
+      // off. 3 s on, past the 2 s a hello waits for the last one, the devices stop, b starts and they start again. Their
+      // first ping carries no seq: the Pro takes it for a daemon that never had its session (pro_cable.c track_seq), and
+      // its next hello gets their welcome and b. Before, it kept the old roster until that keepalive, about 12 s later.
+      steps: [
+        { kind: 'claude.write', sessions: ['a'] },
+        ...listed('claude', ['a']),
+        { kind: 'devices.restart' },
+        { kind: 'wait', ms: 3 * S },
+        { kind: 'devices.stop' },
+        { kind: 'claude.write', sessions: ['b'] },
+        { label: 'back', kind: 'devices.start' },
+        ...listed('claude', ['a', 'b']),
+      ],
+      checks: [{ id: 'ring', kind: 'ring', dim: 'P2', page: 'claude', expect: ['a', 'b'], after: 'back', timed: true }],
+      probes: [{ id: 'ring', kind: 'ring', dim: 'P2', page: 'claude', expect: ['a', 'b', 'z'], after: 'back' }],
     }),
     scenario({
       ...pro, id: 'PR5', app: 'orca', title: "Orca comes to the front while the Claude app's room is open: the room follows to Orca's agent",

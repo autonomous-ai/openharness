@@ -102,15 +102,15 @@ describe('the catalog', () => {
   it('the main ids are C1-C12, X1-X12, V1-V16, U1-U14, O1-O26, I1-I24 and the regressions PR1-PR9', () => {
     const range = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `${prefix}${i + 1}`)
     expect(MAIN.map((s) => s.id)).toEqual([...range('C', 12), ...range('X', 12), ...range('V', 16), ...range('U', 14),
-      ...range('O', 26), ...range('I', 24), 'PR1', 'PR1b', 'PR5', 'PR5b', 'PR5c', 'PR3', 'PR4', 'PR6', 'PR7', 'PR8', 'PR8b', 'PR9'])
+      ...range('O', 26), ...range('I', 24), 'PR1', 'PR1b', 'PR1c', 'PR5', 'PR5b', 'PR5c', 'PR3', 'PR4', 'PR6', 'PR7', 'PR8', 'PR8b', 'PR9'])
     expect(MAIN.every((s) => !s.heldOut)).toBe(true)
   })
 
-  it('the held out are CH1-CH3, XH1-XH3, VH1-VH4, UH1-UH3, OH1-OH4 and IH1-IH5: 22 of 138, VS Code 4 of 20, Cursor 3 of 17, Orca 4 of 35, iTerm2 5 of 29', () => {
+  it('the held out are CH1-CH3, XH1-XH3, VH1-VH4, UH1-UH3, OH1-OH4 and IH1-IH5: 22 of 139, VS Code 4 of 20, Cursor 3 of 17, Orca 4 of 35, iTerm2 5 of 29', () => {
     expect(HELD_OUT.map((s) => s.id)).toEqual(['CH1', 'CH2', 'CH3', 'XH1', 'XH2', 'XH3', 'VH1', 'VH2', 'VH3', 'VH4', 'UH1', 'UH2', 'UH3',
       'OH1', 'OH2', 'OH3', 'OH4', 'IH1', 'IH2', 'IH3', 'IH4', 'IH5'])
     expect(HELD_OUT.every((s) => s.heldOut)).toBe(true)
-    expect(ALL).toHaveLength(138)
+    expect(ALL).toHaveLength(139)
     const of = (app: string) => [HELD_OUT.filter((s) => s.app === app).length, ALL.filter((s) => s.app === app).length]
     expect([of('vscode'), of('cursor'), of('orca'), of('iterm')]).toEqual([[4, 20], [3, 17], [4, 35], [5, 29]])
   })
@@ -395,7 +395,7 @@ describe('the catalog', () => {
 
   it('C3, CH1, CH2, XH1, X12, V2, O11, O16, O18-O26, IH3 and the regressions PR1-PR9 are tier A only, V12 and V16 tier B only, every other scenario (C10, C11, X7, C8, X9, CH3 and XH3 among them) runs in both', () => {
     const onlyA = ['C3', 'CH1', 'CH2', 'XH1', 'X12', 'V2', 'O11', 'O16', 'O18', 'O19', 'O20', 'O21', 'O22', 'O23', 'O24', 'O25', 'O26', 'IH3',
-      'PR1', 'PR1b', 'PR5', 'PR5b', 'PR5c', 'PR3', 'PR4', 'PR6', 'PR7', 'PR8', 'PR8b', 'PR9']
+      'PR1', 'PR1b', 'PR1c', 'PR5', 'PR5b', 'PR5c', 'PR3', 'PR4', 'PR6', 'PR7', 'PR8', 'PR8b', 'PR9']
     const onlyB = ['V12', 'V16']
     for (const s of ALL) expect(s.tiers, s.id).toEqual(onlyA.includes(s.id) ? ['a'] : onlyB.includes(s.id) ? ['b'] : ['a', 'b'])
   })
@@ -500,7 +500,7 @@ describe('the catalog', () => {
     // relaunch and its rest after the first tap, I16's long turn, I17's turn, I19's rest after the select, I20's rest on c,
     // I21's rest and its time unplugged, I22's and I23's rests before and after the front, I23's rests after the pick and
     // on c, and I24's rest after the pick; PR1's time stopped past the hint and its pause before the start, PR1b's quiet
-    // Home, PR5's and PR5b's quiet before the front and settle after it, PR5c's rest before the swipe, its front
+    // Home, PR1c's wait past the hello's 2 s after the restart, PR5's and PR5b's quiet before the front and settle after it, PR5c's rest before the swipe, its front
     // 500 ms after it and its look 2 s later, PR3's rest on a, its time past a turn's tab read and its rest after the
     // turn, PR4's rests after each swipe, PR6's turn, its rests after the stop and each front, and after each swipe,
     // PR7's turn, its wait past the library sent again and its rest after the look, PR8's the same, PR8b's turn, its time
@@ -528,7 +528,7 @@ describe('the catalog', () => {
       ...starts('I18', 2), ...starts('I19', 2), 'I19 3000', ...starts('I20', 2), 'I20 1000', ...starts('I21', 4), 'I21 1000', 'I21 3000',
       ...starts('I22', 2), 'I22 1500', 'I22 2000', ...starts('I23', 3), 'I23 2000', 'I23 1500', 'I23 3000', 'I23 2000',
       ...starts('I24', 2), 'I24 2000',
-      'PR1 21000', 'PR1 2000', 'PR1b 2000', 'PR5 4000', 'PR5 2000', 'PR5b 4000', 'PR5b 2000', 'PR5c 2000', 'PR5c 500', 'PR5c 2000',
+      'PR1 21000', 'PR1 2000', 'PR1b 2000', 'PR1c 3000', 'PR5 4000', 'PR5 2000', 'PR5b 4000', 'PR5b 2000', 'PR5c 2000', 'PR5c 500', 'PR5c 2000',
       'PR3 1000', 'PR3 31000', 'PR3 2000', 'PR4 4000', 'PR4 2000', 'PR6 2000', 'PR6 2000', 'PR6 3000', 'PR6 3000', 'PR6 1000', 'PR6 2000',
       'PR7 2000', 'PR7 3000', 'PR7 1000', 'PR8 2000', 'PR8 3000', 'PR8 1000',
       'PR8b 2000', 'PR8b 1000', 'PR8b 2000', 'PR8b 5000', 'PR8b 1000',
