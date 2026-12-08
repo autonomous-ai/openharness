@@ -72,6 +72,18 @@ describe('the second look', () => {
     expect(stopOutput('codex', DIAL_STOP_REASON)).not.toContain('\n')
     expect(JSON.parse(stopOutput('codex', REMINDER))).toStrictEqual({ decision: 'block', reason: REMINDER })
   })
+
+  // Codex on Windows reads the hook's output through PowerShell in the console's code page (CP932 and CP936 too).
+  it('the stop output is ASCII for a non-ASCII head, and parses back to the same text', () => {
+    const line = 'Dial: you have open cards: 0a1b2c3d Waiting · Chọn cơ sở dữ liệu nào?; 1b2c3d4e テストは通りました 🎉.'
+    for (const engine of ['claude', 'codex'] as const) {
+      const output = stopOutput(engine, line)
+      expect(output).toMatch(/^[\x20-\x7e]+$/)
+      expect(JSON.parse(output)).toStrictEqual(engine === 'claude'
+        ? { hookSpecificOutput: { hookEventName: 'Stop', additionalContext: line } }
+        : { decision: 'block', reason: line })
+    }
+  })
 })
 
 describe('stopLine', () => {
