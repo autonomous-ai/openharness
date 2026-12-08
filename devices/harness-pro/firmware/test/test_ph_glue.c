@@ -761,7 +761,7 @@ static void recap_drag_scrolls_the_bubble(void)
     CHECK(top()->scroll == 200 && sc_events == 0);
     swipe(360, 600, 360, 540, 2400);
     CHECK(sc_down >= 1 && sc_up == 1 && top()->scroll == 200);
-    // a frame whose place lies past its text's end (a shorter text came while it sat under another agent's Recap): the view draws the end,
+    // a frame whose place lies past its text's end: the view draws the end,
     // and a drag starts from there, with no dead travel first
     long_a3();
     U.nav.stack[2].scroll = 1000;

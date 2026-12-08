@@ -47,6 +47,7 @@ bubble, as they scroll the Needs you letter today.
 - The offset lives in the Recap frame's existing `pod_frame_t.scroll` (int16, set to 0 whenever a frame opens:
   `pod_nav.c` frame open), in px for a RECAP frame. Its comment changes from "a recap's lines" to "a recap's px".
 - The view resets it to 0 when the recap text it wraps changes while the screen is open (decision A2). It is part of the view's wrap cache key.
+- Each RECAP frame keeps a hash of the text last drawn in it (`pod_frame_t.recap_key`): a frame drawn with another text starts at row 1, also one that lay under other screens, even another agent's Recap, meanwhile (PM 2026-12-08); the same text again keeps the place.
 
 ### Touch (`pod_glue.c`)
 

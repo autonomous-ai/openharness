@@ -96,6 +96,7 @@ static EXT_RAM_BSS_ATTR uint16_t s_start[ROWS_MAX];
 static EXT_RAM_BSS_ATTR uint8_t s_len[ROWS_MAX];
 static int s_rows = -1;
 static unsigned s_wraps;   // counts the wraps: the bubble's hit names the one it was drawn for, so the glue tells a new text from it
+static uint32_t s_key;     // a hash of s_text, kept in each RECAP frame it is drawn in (pod_frame_t.recap_key)
 
 // A row that does not end the text, cut short with an ellipsis so it still fits TEXT_W.
 static void ellipsise(char *row, size_t cap)
@@ -128,15 +129,24 @@ void ph_view_recap(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
     const unsigned fill = failed ? 0xF3D9DA : PH_LETTER, ink = failed ? 0x9B5A5F : PH_LETTER_INK, fade = failed ? 0xC9A0A4 : PH_LETTER_MORE;   // the Notices letter's paper
 
     story_text(s_new, sizeof s_new, a, u);
-    const bool same_agent = !strcmp(s_agent, a->id);
-    if (s_rows < 0 || !same_agent || strcmp(s_new, s_text)) {   // wrap only when the agent or its text changed
-        // A new text of the agent on screen starts again at row 1 (decision A2). The nav is the glue's, and pod_ui_render draws under the same
-        // lock as pod_nav_flip_recaps changes it, so the view may write the one field.
-        if (s_rows >= 0 && same_agent) ((pod_nav_t *)nav)->stack[nav->depth - 1].scroll = 0;
+    if (s_rows < 0 || strcmp(s_agent, a->id) || strcmp(s_new, s_text)) {   // wrap only when the agent or its text changed
         memcpy(s_text, s_new, sizeof s_text);
         snprintf(s_agent, sizeof s_agent, "%s", a->id);
         s_rows = wrap_story(s_text, ROWS_MAX, s_start, s_len);
         s_wraps++;
+        s_key = 2166136261u;   // FNV-1a
+        for (const char *c = s_text; *c; c++) s_key = (s_key ^ (unsigned char)*c) * 16777619u;
+        if (!s_key) s_key = 1;   // 0 is a frame not drawn yet
+    }
+    // A frame shows another text than it last drew: row 1 again (decision A2), also for a frame that lay under other screens meanwhile (PM
+    // 2026-12-08). The key is the frame's, not this cache's, since another agent's Recap may have been drawn since. pro_app's short-then-full
+    // pair for one summary changes the text in between under one lock, never drawn: the same summary again keeps the place. A frame's first
+    // draw keeps the place it opened with. The nav is the glue's, and pod_ui_render draws under the same lock as pod_nav_flip_recaps changes
+    // it, so the view may write these two fields.
+    pod_frame_t *fr = &((pod_nav_t *)nav)->stack[nav->depth - 1];
+    if (fr->recap_key != s_key) {
+        if (fr->recap_key) fr->scroll = 0;
+        fr->recap_key = s_key;
     }
     const int rows = s_rows, kept = rows > ROWS_KEEP ? ROWS_KEEP : rows, vis = rows > ROWS_VIS ? ROWS_VIS : rows, end = (kept - vis) * PITCH;
     int off = nav->stack[nav->depth - 1].scroll;   // px; 0 for a text of 8 rows or fewer (end 0)

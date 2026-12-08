@@ -119,6 +119,7 @@ on the toast over the bubble stays the toast's (the last hit added wins in `pod_
   agent's text changes, the view sets the top frame's `scroll` to 0 (a cast of `nav`; one comment says why: the nav is
   the glue's, drawn under the same lock as `pod_nav_flip_recaps` in `pod_ui_render`). No reset on the first render
   (`s_rows < 0`) or when the agent differs.
+- PM 2026-12-08: the A2 reset is per frame: `pod_frame_t.recap_key` holds a hash of the text the view last drew in that frame (0: not drawn yet, no reset), so a frame under Notices and another agent's Recap still starts at row 1 on Back after its agent's new text (`test_ph_glue` `recap_hidden_new_text`).
 
 Drawing, rows > 8 (constants as `ph_need_text.c`: `FADE` 28, `SHOW` 4, `BEYOND = PITCH - PAD_Y`): bubble at `by`
 computed as today with 8 rows (`by` 78, `bh` 424); window `wtop = by + PAD_Y`, `wbot = wtop + 8 * PITCH`; for each kept

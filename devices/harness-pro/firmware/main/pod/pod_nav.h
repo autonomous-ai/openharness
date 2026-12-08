@@ -21,6 +21,7 @@ typedef struct {
     int16_t scroll;        // the first row shown (the Tabs grid's rows of covers, a tab's agents, a recap's px)
     int8_t at;             // agent frames: the agent's index in the frame's list as last seen, so an app's room whose
                            // agent leaves (Orca swaps a chat's id) moves to the agent now at that place (pod_nav_sync)
+    uint32_t recap_key;    // RECAP frames: a hash of the text ph_recap.c last drew in it; another text starts it again at row 1
 } pod_frame_t;
 
 // The Needs you card screen: drawn over the stack, which stays as it was under it. The glue owns it; the nav only keeps it.
