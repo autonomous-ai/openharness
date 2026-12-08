@@ -1702,10 +1702,10 @@ static void fresh_apps(void) {
 }
 static pod_out_t tap_hit(const pod_hit_t *h, uint32_t t) { return tap_(h->x + h->w / 2, h->y + h->h / 2, t); }
 static pod_out_t tap_on(pod_action_t a, uint32_t t) { const pod_hit_t *h = find(a); CHECK(h); return tap_hit(h, t); }
-// Apps chosen on the pill, Home on the ChatGPT card: its pick hit as drawn.
+// Home's level 1 on the ChatGPT card, the page after Harness's: its pick hit as drawn.
 static pod_hit_t codex_card(void) {
     render(1000);
-    tap_on(POD_A_HOME_APPS, 1000);
+    act(POD_A_SCROLL, POD_HOME_APP0 - top()->scroll);
     render(1100);
     const pod_hit_t *h = find(POD_A_PICK_APP);
     CHECK(h && !strcmp(h->id, "codex"));
@@ -1730,21 +1730,34 @@ static void ring_lands(uint32_t t) {
     ring_roster();
 }
 
-static void pill_taps_flip_lists(void) {
+static void harness_card_and_pill_flip_levels(void) {
     fresh_apps();
     U.model.selected = 1;   // the window's tab is Docs
     render(1000);
-    CHECK(tap_on(POD_A_HOME_APPS, 1000).fx == POD_FX_NONE && U.nav.home_apps && top()->scroll == POD_HOME_APP0);
-    render(1100);
-    CHECK(tap_on(POD_A_HOME_APPS, 1100).fx == POD_FX_NONE && U.nav.home_apps && top()->scroll == POD_HOME_APP0);   // the filled cell
+    const pod_hit_t *h = find(POD_A_HOME_TABS);
+    CHECK(h && !strcmp(h->id, "harness") && !find(POD_A_HOME_APPS));   // level 1: the Harness card, no pill
+    CHECK(tap_hit(h, 1000).fx == POD_FX_NONE && U.nav.home_tabs && top()->scroll == 1);   // the selected tab
     render(1200);
-    swipe(500, 660, 300, 665, 1200);   // begun on the pill: Home pages, Apps stays chosen
-    CHECK(U.nav.home_apps && top()->scroll == POD_HOME_APP0 + 1 && !strcmp(U.nav.home_app, "vscode"));
+    CHECK(find(POD_A_HOME_APPS) != NULL);
+    swipe(300, 665, 500, 660, 1200);   // begun on the pill: Home pages, the tabs stay
+    CHECK(U.nav.home_tabs && top()->scroll == 0);
     render(1400);
-    CHECK(tap_on(POD_A_HOME_TABS, 1400).fx == POD_FX_NONE && !U.nav.home_apps && top()->scroll == 1);   // the selected tab
+    CHECK(tap_on(POD_A_HOME_APPS, 1400).fx == POD_FX_NONE && !U.nav.home_tabs && top()->scroll == POD_HOME_HARNESS);
     render(1500);
-    swipe(300, 665, 500, 660, 1500);
-    CHECK(!U.nav.home_apps && top()->scroll == 0);
+    CHECK(!find(POD_A_HOME_APPS) && find(POD_A_HOME_TABS));
+    swipe(500, 660, 300, 665, 1600);   // level 1: the next page is ChatGPT's card
+    CHECK(!U.nav.home_tabs && top()->scroll == POD_HOME_APP0 && !strcmp(U.nav.home_app, "codex"));
+}
+
+// Review Focus 2: Harness's card drawn, then an apps frame leaves only Harness. Its old hit lists the tabs, on the selected one.
+static void stale_harness_card_moves_nothing(void) {
+    fresh_apps();
+    render(1000);
+    const pod_hit_t *h = find(POD_A_HOME_TABS);
+    CHECK(h);
+    const pod_hit_t copy = *h;
+    pod_ui_apps(&U, APPS3, 1, "harness", 1500);   // only Harness left
+    CHECK(tap_hit(&copy, 2000).fx == POD_FX_NONE && !U.nav.home_tabs && U.nav.depth == 1 && top()->scroll == 0);
 }
 
 static void pick_waits_for_the_ring(void) {
@@ -1865,6 +1878,7 @@ static void pick_of_harness_waits_for_nothing(void) {
     CHECK(o.fx == POD_FX_APP_PICK && !strcmp(o.agent, "harness") && U.nav.depth == 1 && !U.landing[0]);
     sw_select("s1");
     CHECK(U.nav.depth == 1 && !pod_home_apps(&U.nav, &U.model) && top()->scroll == 0);
+    CHECK(U.nav.home_tabs);
 }
 
 // Review Focus 1: the app under the card goes between the draw and the tap. Nothing is sent, no wait starts, Home redraws.
@@ -2019,10 +2033,12 @@ static void full_roster_names_only_the_list_in_progress(void) {
 static void apps_switch_off_turns_home_to_tabs(void) {
     fresh_apps();
     U.model.selected = 0;   // the first tab, not the last one the clamp from the app pages would reach anyway
-    act(POD_A_HOME_APPS, 0);
-    CHECK(U.nav.home_apps && top()->scroll == POD_HOME_APP0);
+    act(POD_A_SCROLL, POD_HOME_APP0 - top()->scroll);   // level 1, on ChatGPT's card
+    CHECK(!U.nav.home_tabs && top()->scroll == POD_HOME_APP0);
     pod_out_t o = pod_ui_apps_switch(&U, false);   // in this call: Home lists the tabs, on the selected one
-    CHECK(o.fx == POD_FX_NONE && !U.nav.home_apps && top()->scroll == 0);
+    CHECK(o.fx == POD_FX_NONE && !U.nav.home_tabs && top()->scroll == 0);
+    pod_ui_apps_switch(&U, true);   // back on: level 1, on the Harness card
+    CHECK(!U.nav.home_tabs && top()->scroll == POD_HOME_HARNESS);
 }
 
 // ---- Needs you cards: the glue's rows (take and its guards, the screen over the stack, texts, wake edges) ----
@@ -3290,7 +3306,8 @@ int main(void) {
     working_card_swipes();
     working_card_shrinks();
     working_card_tap_and_back();
-    pill_taps_flip_lists();
+    harness_card_and_pill_flip_levels();
+    stale_harness_card_moves_nothing();
     pick_waits_for_the_ring();
     ring_and_its_focus();
     pick_of_shown_app_opens_at_once();
