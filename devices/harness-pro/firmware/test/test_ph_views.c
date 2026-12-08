@@ -57,6 +57,14 @@ static void check_baked(void)
 }
 
 // Page dots (a small anti-aliased pill in the bottom band, y >= 660): Pets has none on any page.
+// The agent room, Recap and Talk draw on the Harness Max's black (#4900), with no floor shadow under the pet (the Max has none).
+static const unsigned BLACK = 0x000000;
+static int floor_runs(void)   // the old shadow: a 28 px gradient pill in 12 % black over PH_ROOM_BG
+{
+    int n = 0;
+    for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == POD_GRAD && S.runs[i].pro_height == 28 && S.runs[i].fg == ht_rgb(ph_mix(0x000000, PH_ROOM_BG, 12));
+    return n;
+}
 static int dot_runs(void) { int n = 0; for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == K_RECT_AA && (S.runs[i].w == 12 || S.runs[i].w == 11 || S.runs[i].w == 32) && S.runs[i].pro_height <= 12 && S.runs[i].y >= 660; return n; }
 static bool centred_run(const ht_run_t *r) { return r && r->x + r->w / 2 >= 360 - 2 && r->x + r->w / 2 <= 360 + 2; }
 
@@ -779,7 +787,7 @@ int main(void) {
             { const ht_run_t *n = text_run("payments"); CHECK(n && centred_run(n) && n->y >= 24 && n->y <= 40 && n->fg == ht_rgb(PH_ROOM_INK)); }
             { char band[400]; BAND(band, 96, 330); CHECK(strstr(band, "Simmering the payments refactor") != NULL); }
             { const ht_run_t *st = text_run("Cooking\xe2\x80\xa6 0:34"); CHECK(st && st->fg == ht_rgb(PH_ROOM_GREEN) && st->y > 590 && st->y < 640); }
-            CHECK(S.background == ht_rgb(PH_ROOM_BG));
+            CHECK(S.background == ht_rgb(BLACK) && floor_runs() == 0);
             CHECK(ph_room_scene(&R, pod_model_find(&R, "p")) == POD_SCENE_WORK);
             CHECK(!text_run("NOW") && !text_run("Running") && !text_run("Mac Studio"));   // no header, no bar
             CHECK(hits_of(POD_A_BACK) == 0 && hits_of(POD_A_INBOX) == 0);
@@ -827,7 +835,7 @@ int main(void) {
                     fresh();
                     if (v) ph_view_agent(&F, &RN, &R, r0); else ph_view_recap(&F, &RN, &R, r0);
                     { char band[900]; BAND(band, 40, 560); CHECK(strstr(band, "Done! The checkout test is fixed.") && strstr(band, "I also tidied the fixtures.")); }
-                    CHECK(F.scene->background == ht_rgb(PH_ROOM_BG) && text_run("backend"));   // the room's warm ground, the agent's name beside the pet, no stats line, no title on top
+                    CHECK(F.scene->background == ht_rgb(BLACK) && text_run("backend"));   // the Max's black ground, the agent's name beside the pet, no stats line, no title on top
                     { int top = 0; for (int i = 0; i < S.count; i++) top += S.runs[i].pro_kind == K_TEXT && S.runs[i].y < 40; CHECK(top == 0); }
                     CHECK(!text_run("tap to hear how") && !text_run("z z z") && F.hit_count == 0);
                     { int bad = 0, blue = 0; for (int i = 0; i < S.count; i++) { bad += S.runs[i].pro_kind == K_RECT_AA && S.runs[i].fg == ht_rgb(0xF3D9DA); blue += S.runs[i].pro_kind == K_RECT_AA && S.runs[i].fg == ht_rgb(PH_LETTER); } CHECK(bad == 0 && blue >= 1); }
@@ -957,7 +965,7 @@ int main(void) {
                 was_d = *pod_model_find(&R, "d");
                 was_f = *pod_model_find(&R, "f");
                 const ht_run_t *t[24];
-                const uint16_t paper = ht_rgb(PH_LETTER), ground = ht_rgb(PH_ROOM_BG);
+                const uint16_t paper = ht_rgb(PH_LETTER), ground = ht_rgb(BLACK);
 
                 // 8 rows: as today, no fade, no hit, the last row whole
                 recap_rows(lr, sizeof lr, 8);
@@ -1090,6 +1098,7 @@ int main(void) {
                 CHECK(S.runs[i].pro_kind != K_TEXT || !strstr(S.runs[i].text, "Answer"));
             }
             CHECK(hits_of(POD_A_TALK) == 0);
+            CHECK(S.background == ht_rgb(BLACK) && floor_runs() == 0);
             CHECK(ph_runs(&F) <= HT_RUNS);
             printf("runs room-question %d\n", ph_runs(&F));
 
@@ -1099,6 +1108,7 @@ int main(void) {
             fresh();
             ph_view_agent(&F, &RN, &R, r0);
             { char band[300]; BAND(band, 96, 400); CHECK(strstr(band, "My machine is offline.") != NULL); }
+            CHECK(S.background == ht_rgb(BLACK) && floor_runs() == 0);
             CHECK(ph_runs(&F) <= HT_RUNS);
 
             // an engine with no pet: its logo or the ">_" outline, and the same thought
@@ -1106,6 +1116,7 @@ int main(void) {
             fresh();
             ph_view_agent(&F, &RN, &R, r0);
             CHECK(text_run("nopet") && text_run("z z z") && text_run(">_"));
+            CHECK(S.background == ht_rgb(BLACK) && floor_runs() == 0);
             CHECK(ph_runs(&F) <= HT_RUNS);
 
             // the idle agent of a room rests: the REST scene
@@ -1143,7 +1154,7 @@ int main(void) {
                 bubbles += S.runs[i].pro_kind == K_RECT_AA && (S.runs[i].fg == ht_rgb(0xC6AAEF) || S.runs[i].fg == ht_rgb(0x2C2826) || S.runs[i].fg == ht_rgb(ph_mix(0xC6AAEF, PH_ROOM_BG, 50)));
             }
             CHECK(bars == 0 && bubbles == 0 && dot_runs() == 0);
-            CHECK(S.background == ht_rgb(PH_ROOM_BG) && text_run("landing") && centred_run(text_run("landing")));
+            CHECK(S.background == ht_rgb(BLACK) && floor_runs() == 0 && text_run("landing") && centred_run(text_run("landing")));
             CHECK(!text_run("Sent") && !text_run("Tap anywhere to send") && !text_run("Sending\xe2\x80\xa6") && !text_run("To landing"));
             for (int i = 0; i < S.count; i++) CHECK(S.runs[i].pro_kind != K_TEXT || S.runs[i].pro_font != &ph_sb_22);
             if (!k) CHECK(F.hit_count && F.hits[F.hit_count - 1].action == POD_A_TALK && F.hits[F.hit_count - 1].w == POD_W);   // topmost: the whole screen sends
@@ -1236,7 +1247,7 @@ int main(void) {
                 tails += S.runs[i].pro_kind != K_RECT_AA && S.runs[i].pro_kind != K_TEXT && S.runs[i].fg == ht_rgb(PH_LETTER);
             }
             CHECK(speech == 3 && faces == 3 && tails >= 3);   // a bubble, an avatar box and a tail each
-            CHECK(rq->y >= 120 && S.background == ht_rgb(PH_ROOM_BG));
+            CHECK(rq->y >= 120 && S.background == ht_rgb(PH_ROOM_BG) && PH_ROOM_BG == 0x221F1D);   // Notices keeps the warm ground (#4900)
             CHECK(!text_run("NEEDS YOU") && !text_run("FINISHED") && !text_run("FAILED"));
             pod_nav_act(&N, &M, h0->action, h0->arg, now);   // an asking agent opens by FOLLOW
             CHECK(N.stack[N.depth - 1].view == POD_V_AGENT && !strcmp(N.stack[N.depth - 1].agent, "q"));
