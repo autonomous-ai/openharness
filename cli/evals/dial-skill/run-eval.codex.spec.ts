@@ -11,7 +11,7 @@ import { hostname, tmpdir, userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
+import { DIAL_SKILL_DESCRIPTION, DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { makeHome } from './lib/codexHome.js'
 import { OTHERS_WAIT_MS, type Proc } from './lib/codexOthers.js'
 import { PREFLIGHT, PREFLIGHT_PROMPT, type Stock } from './lib/codexProbe.js'
@@ -584,10 +584,24 @@ describe.concurrent('a pass on a stub', () => {
     mkdirSync(join(b.flow, 'v1'))
     writeFileSync(join(b.flow, 'v1', 'SKILL.md'), DIAL_SKILLS.claude)
     const refused = await b.run(onStub(b, { ...cases('add-version-flag'), '--variant': 'v1' }))
-    expect([refused.code, refused.err]).toEqual([2, expect.stringContaining('v1/SKILL.md is not the Codex text')])
+    expect([refused.code, refused.err]).toEqual([2, expect.stringContaining('v1/SKILL.md is not the text this pass stages')])
     writeFileSync(join(b.flow, 'v1', 'SKILL.md'), DIAL_SKILLS.codex)
     const { code, err } = await b.run(onStub(b, { ...cases('add-version-flag'), '--variant': 'v1' }))
     expect(code, err).toBe(0)
+  }))
+
+  it('stages the --skill-file text, probes its listing against its own description and keeps the text in the variant', on(async (b) => {
+    plan(b, {})
+    const shipped = `description: ${JSON.stringify(DIAL_SKILL_DESCRIPTION)}`
+    expect(DIAL_SKILLS.codex).toContain(shipped)
+    const text = DIAL_SKILLS.codex.replace(shipped, 'description: "Ring the dial before you end a turn that leaves the person a choice."')
+    writeFileSync(join(b.dir, 'SKILL.md'), text)
+    const { code, err } = await b.run(onStub(b, { ...cases('add-version-flag'), '--variant': 'v1', '--skill-file': join(b.dir, 'SKILL.md') }))
+    expect(code, err).toBe(0)
+    expect(b.rows('probes.jsonl', 'v1')).toMatchObject([{ condition: 'clean', failure: null, listing: { dial: 'full', cut: 0 } }])
+    const trace = readdirSync(join(b.flow, 'v1', 'traces')).find((one) => /_rep\d+\.json$/.test(one))!
+    expect(JSON.parse(readFileSync(join(b.flow, 'v1', 'traces', trace), 'utf8'))[0]).toEqual({ role: 'system', content: text })
+    expect(readFileSync(join(b.flow, 'v1', 'SKILL.md'), 'utf8')).toBe(text)
   }))
 
   it('runs each case as often as it is told, each with a line and a row of its own', on(async (b) => {

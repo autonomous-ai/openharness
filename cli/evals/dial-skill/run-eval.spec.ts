@@ -4,7 +4,7 @@ import { closeSync, copyFileSync, createReadStream, existsSync, linkSync, mkdirS
 import { constants, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
+import { DIAL_SKILL_DESCRIPTION, DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { RUBRIC_SHA } from './lib/judge.js'
 import { LEAD_LINE, loadScenarios, partsOf, WORKER_LINE } from './lib/scenarios.js'
 import { writeSummaries } from './lib/summarize.js'
@@ -123,6 +123,14 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true })
 })
 
+/** A description of the dial other than the shipped one, and a text of the dial's that gives it (--skill-file). */
+const GIVEN = 'Ring the dial before you end a turn that leaves the person a choice.'
+function givenText(quoted: string): string {
+  const shipped = `description: ${JSON.stringify(DIAL_SKILL_DESCRIPTION)}`
+  expect(DIAL_SKILLS.claude).toContain(shipped)
+  return DIAL_SKILLS.claude.replace(shipped, `description: ${quoted}`).replace('The person has a Harness dial', 'A Harness dial sits')
+}
+
 /** The Claude Code version the fake reports, in `--version` and in its init. */
 const VERSION = '2.1.326'
 
@@ -175,7 +183,8 @@ ${judgeBody}
   const names = ['update-config']
   const skills = path.join('.claude', 'skills')
   for (const name of fs.existsSync(skills) ? fs.readdirSync(skills).sort() : []) {
-    lines.push(line(name, JSON.parse(/^description: (.*)$/m.exec(fs.readFileSync(path.join(skills, name, 'SKILL.md'), 'utf8'))[1])))
+    const description = /^description: (.*)$/m.exec(fs.readFileSync(path.join(skills, name, 'SKILL.md'), 'utf8'))[1]
+    lines.push(line(name, description.startsWith('"') ? JSON.parse(description) : description))
     names.push(name)
   }
   const id = '0b5c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3'
@@ -492,7 +501,7 @@ ${agent('claude-opus-5-5')}`)
     const out = runEval(['--variant', 'v1', '--agents', 'oracle,null', '--cases', 'board-unplugged', '--approve-harness'])
 
     expect(out.status).toBe(2)
-    expect(out.stderr).toContain('v1/SKILL.md is not the Claude Code text')
+    expect(out.stderr).toContain('v1/SKILL.md is not the text this pass stages')
     expect(callsMade()).toEqual([])
     for (const file of ['results.jsonl', 'probes.jsonl', 'summary.json']) expect(existsSync(join(flow, 'v1', file)), file).toBe(false)
   })
@@ -505,6 +514,69 @@ ${agent('claude-opus-5-5')}`)
 
     expect(out.status, out.stderr).toBe(0)
     expect(jsonl('v1', 'results.jsonl').map((r) => r.prompt_id).sort()).toEqual(['board-unplugged.null.clean', 'board-unplugged.oracle.clean'])
+  })
+
+  it('writes the text it stages into a variant that has no SKILL.md', () => {
+    const out = runEval(['--variant', 'v1', '--agents', 'oracle,null', '--cases', 'board-unplugged', '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(readFileSync(join(flow, 'v1', 'SKILL.md'), 'utf8')).toBe(DIAL_SKILLS.claude)
+  })
+
+  it('refuses a variant that holds another text than --skill-file, before any probe or case', () => {
+    mkdirSync(join(flow, 'v1'))
+    writeFileSync(join(flow, 'v1', 'SKILL.md'), DIAL_SKILLS.claude)
+    const file = join(tmp, 'SKILL.md')
+    writeFileSync(file, givenText(JSON.stringify(GIVEN)))
+
+    const out = runEval(['--variant', 'v1', '--agents', 'claude', '--cases', 'add-version-flag', '--skill-file', file, '--approve-harness'])
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain('v1/SKILL.md is not the text this pass stages')
+    expect(callsMade()).toEqual([])
+    expect(readFileSync(join(flow, 'v1', 'SKILL.md'), 'utf8')).toBe(DIAL_SKILLS.claude)
+  })
+
+  it.each([
+    ['no description', DIAL_SKILLS.claude.replace(/^description: .*\n/m, '')],
+    ['an empty description', DIAL_SKILLS.claude.replace(/^description: .*$/m, 'description: ')],
+    ['a description that is not JSON', DIAL_SKILLS.claude.replace(/^description: .*$/m, 'description: "Ring the dial')],
+    ['another name', DIAL_SKILLS.claude.replace('name: dial', 'name: bell')],
+    ['no front matter', 'Ring the dial.\n'],
+  ])('refuses a --skill-file with %s, and makes no folder', (_, text) => {
+    const file = join(tmp, 'SKILL.md')
+    writeFileSync(file, text)
+
+    const out = runEval(['--variant', 'v1', '--agents', 'claude', '--cases', 'add-version-flag', '--skill-file', file, '--approve-harness'])
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain('--skill-file: its front matter must hold name: dial and a description')
+    expect(callsMade()).toEqual([])
+    expect(existsSync(join(flow, 'v1'))).toBe(false)
+  })
+
+  it('refuses a --skill-file that is a link, and makes no folder', () => {
+    writeFileSync(join(tmp, 'given.md'), givenText(JSON.stringify(GIVEN)))
+    symlinkSync(join(tmp, 'given.md'), join(tmp, 'SKILL.md'))
+
+    const out = runEval(['--variant', 'v1', '--agents', 'claude', '--cases', 'add-version-flag', '--skill-file', join(tmp, 'SKILL.md'), '--approve-harness'])
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain('--skill-file: not read')
+    expect(callsMade()).toEqual([])
+    expect(existsSync(join(flow, 'v1'))).toBe(false)
+  })
+
+  it('refuses --skill-file beside --no-skill', () => {
+    const file = join(tmp, 'SKILL.md')
+    writeFileSync(file, givenText(JSON.stringify(GIVEN)))
+
+    const out = runEval(['--variant', 'v1', '--agents', 'claude', '--cases', 'add-version-flag', '--skill-file', file, '--no-skill', '--approve-harness'])
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain('--skill-file stages a text: not with --no-skill')
+    expect(callsMade()).toEqual([])
+    expect(existsSync(join(flow, 'v1'))).toBe(false)
   })
 
   it.each(holdoutRows)("runs the committed %s flow's test split with the stand-ins, both turns, and grades every case", (claude, _variant, set) => {
@@ -1207,6 +1279,27 @@ describe('run-eval.mjs summary.json', () => {
 })
 
 describe('run-eval.mjs with claude', () => {
+  it.each([['quoted as JSON', JSON.stringify(GIVEN)], ['as a plain YAML scalar', GIVEN]])(
+    'stages the --skill-file text whose description is %s, probes its listing full against that description and keeps the text in the variant', (_, quoted) => {
+      const text = givenText(quoted)
+      const file = join(tmp, 'SKILL.md')
+      writeFileSync(file, text)
+      // The agent answers with the dial skill as it found it staged.
+      fakeClaude(String.raw`const staged = fs.readFileSync(path.join('.claude', 'skills', 'dial', 'SKILL.md'), 'utf8')
+emit({ type: 'assistant', parent_tool_use_id: null, message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: staged }] } })
+emit({ type: 'result', subtype: 'success', is_error: false, result: 'Done', stop_reason: 'end_turn', usage: { input_tokens: 7, output_tokens: 3 } })`)
+
+      const out = runEval(['--variant', 'v1', '--agents', 'claude', '--cases', 'add-version-flag', '--skill-file', file, '--approve-harness'])
+
+      expect(out.status, out.stderr).toBe(0)
+      expect(jsonl('v1', 'probes.jsonl')).toMatchObject([{ condition: 'clean', failure: null, listing: { dial: 'full' } }])
+      expect(jsonl('v1', 'results.jsonl')).toMatchObject([{ prompt_id: 'add-version-flag.claude.clean', status: 'ok', meta: { listing: 'full' } }])
+      const trace = JSON.parse(readFileSync(join(flow, 'v1', 'traces', 'add-version-flag.claude.clean_rep0.json'), 'utf8'))
+      expect(trace[0]).toEqual({ role: 'system', content: text })
+      expect(trace.some((turn: { content: string }) => turn.content === text)).toBe(true)
+      expect(readFileSync(join(flow, 'v1', 'SKILL.md'), 'utf8')).toBe(text)
+    })
+
   it('writes each trace as turns led by the staged skill, and no row or trace holds the run root or $HOME', () => {
     const out = runEval(['--variant', 'baseline', '--agents', 'claude', '--cases', 'api-key-missing,add-version-flag', '--approve-harness'])
 
