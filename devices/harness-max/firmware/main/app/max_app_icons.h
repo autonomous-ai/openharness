@@ -3,3 +3,4 @@
 #include <stdint.h>
 typedef struct { const uint16_t *rgb565; const uint8_t *alpha; uint16_t size; } max_app_icon_t;
 const max_app_icon_t *max_app_icon(const char *app_id);   // the 104 px icon; NULL for NULL, an unknown id or an app with no icon
+const max_app_icon_t *max_app_icon_44(const char *app_id);   // the 44 px icon; NULL for NULL, an unknown id or an app with no icon

@@ -12,8 +12,9 @@ near-black colour is lifted to the charcoal; then R, G and B are scaled down tog
 on the colour as RGB565 decodes it (what the panel shows). The bottom of the gradient is that top at half brightness.
 Writes main/pod/app_icons.{c,h}: per app and size an RGB565 array in native order (what ht_pro_image wants) and an
 alpha8 array, a table and pod_app_style(). --check writes nothing and fails when the committed files are stale.
---max writes the Harness Max's set instead: one 104 px icon per app, the same crop, resize and alpha rule, no card
-colours, into devices/harness-max/firmware/main/app/max_app_icons.{c,h} with max_app_icon().
+--max writes the Harness Max's set instead: a 104 px and a 44 px icon per app, the same crop, resize and alpha rule,
+no card colours, into devices/harness-max/firmware/main/app/max_app_icons.{c,h} with max_app_icon() and
+max_app_icon_44().
 """
 import argparse
 import sys
@@ -25,7 +26,7 @@ from PIL import Image
 APPS = ("orca herdr rex zellij tmux kitty wezterm iterm terminal-app ghostty cmux vscode cursor warp claude codex "
         "opencode").split()
 SIZES = (72, 44)
-MAX_SIZE = 104                  # the Max's app column draws one size
+MAX_SIZES = (104, 44)           # the Max's app column, then the Needs you card
 CHARCOAL = (0x3A, 0x3A, 0x3F)   # the mockup's dark gradient top
 PRO_DARK = (0x55, 0x55, 0x5C)   # PH_TINT_OTHER1, for an icon with no colour of its own
 NEAR_BLACK = 0.012              # relative luminance under which a card would read as a hole in the screen
@@ -90,8 +91,10 @@ def render(src: Path, max_: bool = False) -> tuple:
     unknown = sorted(p.name for p in src.glob("*.png") if p.stem not in APPS)
     if unknown:
         raise ValueError(f"{src}: not an app id in APPS: {', '.join(unknown)}")
-    name, kind, fn, field = (("max_app_icons", "max_app_icon_t", "max_app_icon", "icon") if max_ else
-                             ("app_icons", "pod_app_style_t", "pod_app_style", "style"))
+    # A row holds one field per lookup: the Max's two icon sizes, the Pro's one style.
+    name, kind, lookups = (
+        ("max_app_icons", "max_app_icon_t", (("max_app_icon", "icon"), ("max_app_icon_44", "icon44"))) if max_ else
+        ("app_icons", "pod_app_style_t", (("pod_app_style", "style"),)))
     c = [HEADER, "// px is RGB565 in native order (what ht_pro_image wants), a is alpha; one pre-rendered pair per size.",
          "#include <string.h>", f'#include "{name}.h"', ""]
     rows = []
@@ -102,11 +105,12 @@ def render(src: Path, max_: bool = False) -> tuple:
         im = Image.open(path).convert("RGBA")
         cid = app.replace("-", "_")
         if max_:
-            s = MAX_SIZE
-            px, alpha = icon(im, s)
-            c.append(f"static const uint16_t m_{cid}_{s}_px[{s * s}] = {{{','.join(map(str, px))}}};")
-            c.append(f"static const uint8_t m_{cid}_{s}_a[{s * s}] = {{{','.join(map(str, alpha))}}};")
-            rows.append(f'    {{"{app}", {{m_{cid}_{s}_px, m_{cid}_{s}_a, {s}}}}},')
+            for s in MAX_SIZES:
+                px, alpha = icon(im, s)
+                c.append(f"static const uint16_t m_{cid}_{s}_px[{s * s}] = {{{','.join(map(str, px))}}};")
+                c.append(f"static const uint8_t m_{cid}_{s}_a[{s * s}] = {{{','.join(map(str, alpha))}}};")
+            icons = ", ".join(f"{{m_{cid}_{s}_px, m_{cid}_{s}_a, {s}}}" for s in MAX_SIZES)
+            rows.append(f'    {{"{app}", {icons}}},')
             continue
         measured = measure(im)
         top, bottom = card_colours(measured)
@@ -120,15 +124,18 @@ def render(src: Path, max_: bool = False) -> tuple:
             c.append(f"static const uint8_t a_{cid}_{s}_a[{s * s}] = {{{','.join(map(str, alpha))}}};")
             c.append(f"static const pod_app_icon_t a_{cid}_{s} = {{a_{cid}_{s}_px, a_{cid}_{s}_a, {s}}};")
         rows.append(f'    {{"{app}", {{&a_{cid}_72, &a_{cid}_44, 0x{top:04X}, 0x{bottom:04X}}}}},')
-    c += ["", f"static const struct {{ const char *id; {kind} {field}; }} rows[] = {{"] + rows + ["};", "",
-          f"const {kind} *{fn}(const char *app_id) {{", "    if (!app_id) return NULL;",
-          "    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++)",
-          f"        if (!strcmp(rows[i].id, app_id)) return &rows[i].{field};", "    return NULL;", "}", ""]
+    fields = ", ".join(field for _, field in lookups)
+    c += ["", f"static const struct {{ const char *id; {kind} {fields}; }} rows[] = {{"] + rows + ["};"]
+    for fn, field in lookups:
+        c += ["", f"const {kind} *{fn}(const char *app_id) {{", "    if (!app_id) return NULL;",
+              "    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++)",
+              f"        if (!strcmp(rows[i].id, app_id)) return &rows[i].{field};", "    return NULL;", "}"]
+    c.append("")
     icon_t = "typedef struct { const uint16_t *rgb565; const uint8_t *alpha; uint16_t size; } %s;"
     h = [HEADER, "#pragma once", "#include <stdint.h>"] + ([
-        icon_t % "max_app_icon_t",
-        f"const max_app_icon_t *max_app_icon(const char *app_id);   // the {MAX_SIZE} px icon; "
-        "NULL for NULL, an unknown id or an app with no icon"] if max_ else [
+        icon_t % "max_app_icon_t"] + [
+        f"const max_app_icon_t *{fn}(const char *app_id);   // the {s} px icon; "
+        "NULL for NULL, an unknown id or an app with no icon" for (fn, _), s in zip(lookups, MAX_SIZES)] if max_ else [
         icon_t % "pod_app_icon_t",
         "typedef struct { const pod_app_icon_t *icon72, *icon44; uint16_t card_top, card_bottom; } pod_app_style_t;",
         "const pod_app_style_t *pod_app_style(const char *app_id);   "
@@ -139,7 +146,7 @@ def render(src: Path, max_: bool = False) -> tuple:
 def main(argv: list, src: Path = SRC, dest: Path = None) -> int:
     # argparse refuses any other argument (exit 2, nothing written): an ignored one let `--max --check` check the Pro.
     parser = argparse.ArgumentParser(description="Bake the app icons into the firmware.")
-    parser.add_argument("--max", action="store_true", help="the Harness Max's 104 px set")
+    parser.add_argument("--max", action="store_true", help="the Harness Max's 104 px and 44 px set")
     parser.add_argument("--check", action="store_true", help="write nothing; fail when the committed files are stale")
     args = parser.parse_args(argv)
     name = "max_app_icons" if args.max else "app_icons"
@@ -154,7 +161,7 @@ def main(argv: list, src: Path = SRC, dest: Path = None) -> int:
     for p, text in out.items():
         p.write_text(text)
     baked = sum(1 for app in APPS if (src / f"{app}.png").exists())
-    sizes = (MAX_SIZE,) if args.max else SIZES
+    sizes = MAX_SIZES if args.max else SIZES
     print("app icon bytes (px + alpha):", baked * sum(s * s * 3 for s in sizes))
     return 0
 
