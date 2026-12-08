@@ -1483,9 +1483,13 @@ class _MinTile {
       terminalPaneBorder(),
       compact: panes == PaneStyle.compact,
     ).dimensions;
+    // A tile comes back from the layout's fractions a few binary digits off,
+    // and the renderer counts whole cells: a hair short of 12 rows is 11. So
+    // the floor holds a millionth of a point more, never seen.
+    const slack = 1e-6;
     _cached = Size(
-      40 * cellW + chrome.width + rim.horizontal,
-      12 * cellH + chrome.height + rim.vertical,
+      40 * cellW + chrome.width + rim.horizontal + slack,
+      12 * cellH + chrome.height + rim.vertical + slack,
     );
     return _cached;
   }
