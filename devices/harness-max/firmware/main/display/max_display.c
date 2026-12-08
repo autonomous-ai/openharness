@@ -195,9 +195,10 @@ void pro_panel_wait(void)
     if (!s_pending) return;
     if (s_pending == s_turned) {
         s_pending = NULL;
-        uint32_t waited_ms;
-        const max_land_t land = max_land_wait(turn_taken, NULL, &waited_ms);
+        const int64_t started = esp_timer_get_time();
+        const max_land_t land = max_land_wait(turn_taken, NULL);
         if (land == MAX_LAND_LANDED) return;
+        const uint32_t waited_ms = (uint32_t)((esp_timer_get_time() - started) / 1000);
         s_ppa = false;
         const max_rect_t g = s_flight;
         if (land == MAX_LAND_LATE) {

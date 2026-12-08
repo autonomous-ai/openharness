@@ -27,28 +27,22 @@ static bool take(void *ctx, uint32_t ms)
 static void test_landed(void)
 {
     fake_turn_t t = {.lands_on = 1};
-    uint32_t waited = 99;
-    CHECK(max_land_wait(take, &t, &waited) == MAX_LAND_LANDED);
+    CHECK(max_land_wait(take, &t) == MAX_LAND_LANDED);
     CHECK(t.calls == 1 && t.ms[0] == 250);
-    CHECK(waited == 0);
 }
 
 static void test_late(void)
 {
     fake_turn_t t = {.lands_on = 2};
-    uint32_t waited = 0;
-    CHECK(max_land_wait(take, &t, &waited) == MAX_LAND_LATE);
+    CHECK(max_land_wait(take, &t) == MAX_LAND_LATE);
     CHECK(t.calls == 2 && t.ms[0] == 250 && t.ms[1] == 750);
-    CHECK(waited == 250);
 }
 
 static void test_lost(void)
 {
     fake_turn_t t = {.lands_on = 0};
-    uint32_t waited = 0;
-    CHECK(max_land_wait(take, &t, &waited) == MAX_LAND_LOST);
+    CHECK(max_land_wait(take, &t) == MAX_LAND_LOST);
     CHECK(t.calls == 2 && t.ms[0] == 250 && t.ms[1] == 750);
-    CHECK(waited == 1000);
 }
 
 int main(void)

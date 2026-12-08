@@ -15,6 +15,6 @@ typedef enum { MAX_LAND_LANDED, MAX_LAND_LATE, MAX_LAND_LOST } max_land_t;
 // True when the turn landed within ms (max_display.c: a take of the turn's semaphore).
 typedef bool (*max_land_take_t)(void *ctx, uint32_t ms);
 
-// Waits through take, MAX_LAND_MS then, if the turn has not landed, MAX_LAND_GRACE_MS. *waited_ms: the ms waited
-// without the turn landing (0 when LANDED, MAX_LAND_MS when LATE, both waits when LOST).
-max_land_t max_land_wait(max_land_take_t take, void *ctx, uint32_t *waited_ms);
+// Waits through take, MAX_LAND_MS then, if the turn has not landed, MAX_LAND_GRACE_MS. The caller times the wait for
+// its log line: a late turn lands anywhere in the grace.
+max_land_t max_land_wait(max_land_take_t take, void *ctx);
