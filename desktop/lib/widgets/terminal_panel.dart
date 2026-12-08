@@ -64,6 +64,25 @@ import 'pane_note.dart';
 /// The pane header's own horizontal inset.
 const double _stripPadding = 14;
 
+/// A terminal pane's header: [compact] in the Swarm grid.
+double terminalHeaderHeight({required bool compact}) => compact ? 38 : 46;
+
+/// The rule under the header.
+const double _headerRule = 1;
+
+/// The terminal's inset inside its pane.
+const kTerminalPadding = EdgeInsets.all(10);
+
+/// What a terminal pane draws around its cells inside its rim: the header and
+/// the rule under it above, and the terminal's own padding all round. The
+/// grid's floor adds the cells to it, so a tile at the floor shows them all.
+Size terminalChrome({required bool compact}) => Size(
+  kTerminalPadding.horizontal,
+  terminalHeaderHeight(compact: compact) +
+      _headerRule +
+      kTerminalPadding.vertical,
+);
+
 /// What sits in a header row beside a status: the engine mark (17) and its gap (10), the gap
 /// before the status (8), and the gap and link badge after the row (8 + 18). The "Starting up…"
 /// chip is never given more than the row's room less these.
@@ -2345,7 +2364,8 @@ class _TerminalPanelState extends State<TerminalPanel>
 
             // Goes with the row above it: the phone draws its own rule under
             // [PhoneHeader], and keeping this one would stack two.
-            if (widget.showHeader) Divider(height: 1, color: AppColors.border),
+            if (widget.showHeader)
+              Divider(height: _headerRule, color: AppColors.border),
             ?_modelNote(),
             ?_namedStateNote(),
             // Reserve space for launch guidance so it cannot cover the shell
@@ -2410,7 +2430,7 @@ class _TerminalPanelState extends State<TerminalPanel>
                                   grid.AppTheme.palette.value,
                                   terminalThemeStore.value,
                                 ),
-                                padding: const EdgeInsets.all(10),
+                                padding: kTerminalPadding,
                                 backgroundOpacity: paneOpacity,
                                 textStyle: terminalFontStore.value,
                                 // The chosen point size already sizes each terminal cell.
@@ -3155,7 +3175,7 @@ class _TerminalHeader extends StatelessWidget {
       );
     }
     final header = SizedBox(
-      height: compact ? 38 : 46,
+      height: terminalHeaderHeight(compact: compact),
       child: Padding(
         padding: const EdgeInsets.only(
           left: _stripPadding,

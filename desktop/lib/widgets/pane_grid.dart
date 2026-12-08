@@ -1433,8 +1433,15 @@ class _MinTile {
     final cellH = painter.height;
     painter.dispose();
     _forStyle = style;
-    // 46 is the pane header, which is chrome the terminal never gets.
-    _cached = Size(40 * cellW + 16, 46 + 12 * cellH + 8);
+    // The cells plus the pane's own chrome, which the terminal never gets:
+    // its header, rule and padding (a Swarm tile's header is compact) and its
+    // rim on both sides.
+    final chrome = terminalChrome(compact: true);
+    final rim = 2 * terminalPaneBorder().width;
+    _cached = Size(
+      40 * cellW + chrome.width + rim,
+      12 * cellH + chrome.height + rim,
+    );
     return _cached;
   }
 }
