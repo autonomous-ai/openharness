@@ -1224,7 +1224,7 @@ async function main() {
   // dial skill eval: no pass may be allowed more than the design's cap, or in a climb flow more than one round's.
   const ceiling = st.climb ? CLIMB_PASS_CAP_USD[st.engine === 'codex' ? 'codex' : 'claude'] : DESIGN_CAP_USD;
   if (args.spendCapUsd > ceiling) {
-    eprint(`--spend-cap-usd is at most ${ceiling}: the design's cap is $${ceiling}`); usage(); process.exit(2);
+    eprint(`--spend-cap-usd is at most ${ceiling}: ${st.climb ? "a climb round's" : "the design's"} cap is $${ceiling}`); usage(); process.exit(2);
   }
   // dial skill eval: which engine the flow is of decides what is refused, and a refusal leaves no folder of the variant.
   const codex = codexPass(args, st, vdir);
