@@ -1722,6 +1722,118 @@ static void nav_test_one_list_choice(void) {
     act(POD_A_OPEN_NOTIF, unread_ix("a1"), 0);
     CHECK(!strcmp(top()->agent, "a1") && top()->tab == 1 && !strcmp(top()->tab_id, "s2"));
 }
+// ---- an agent belongs to the tab whose swarms frame names it by id, placed in the roster or not (#4860) ----
+// Build a1 a2 a3 (selected), Docs a4 a5; a5 reaches the roster from the library after the frame, so Docs names it but
+// has not placed it (no rebuild yet). Every tab's ids and no tiles: also the frame a trimmed swarms frame sends.
+static void back_tab_unplaced(void) {
+    fresh();
+    static const char *x[] = {"a1", "a2", "a3"}, *y[] = {"a4", "a5"};
+    const char *const *ids[2] = {x, y};
+    uint8_t cnt[2] = {3, 2};
+    cable_swarm_t it[2] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 2, 2}};
+    pod_model_swarms(&M, it, ids, cnt, 2, "s1", NULL, 0);
+    pod_model_library_row(&M, "a5", "Echo", "claude", "mac", "finished", 5, 30);
+    pod_nav_sync(&N, &M);
+}
+static bool in_build(const char *id) { return !strcmp(id, "a1") || !strcmp(id, "a2") || !strcmp(id, "a3"); }
+static void open_notice(const char *id) {
+    pod_model_unread_add(&M, id, "", "Done.", 0, 30);
+    act(POD_A_INBOX, 0, 0);
+    act(POD_A_OPEN_NOTIF, unread_ix(id), 0);
+}
+static void nav_test_back_tab_named_not_placed(void) {
+    back_tab_unplaced();
+    CHECK(pod_model_find(&M, "a5") && M.tabs[1].agent[1] < 0);
+    open_notice("a5");
+    CHECK(!strcmp(top()->agent, "a5") && top()->tab == 1 && !strcmp(top()->tab_id, "s2"));
+    const uint8_t depth = N.depth;
+    pod_nav_sync(&N, &M);
+    CHECK(N.depth == depth && !strcmp(top()->agent, "a5"));
+    for (int i = 0; i < 6; i++) {
+        act(POD_A_NEXT, 0, 0);
+        CHECK(top()->tab == 1 && !in_build(top()->agent));
+    }
+    for (int i = 0; i < 6; i++) {
+        act(POD_A_PREV, 0, 0);
+        CHECK(top()->tab == 1 && !in_build(top()->agent));
+    }
+    back_tab_unplaced();
+    pod_model_turn(&M, "a5", "started", NULL, 0, 40);
+    N.stack[0].scroll = POD_HOME_WORKING;
+    CHECK(act(POD_A_FOLLOW, agent_ix("a5"), 0).fx == POD_FX_AGENT_OPEN);   // a pet on the Working card
+    CHECK(!strcmp(top()->agent, "a5") && !strcmp(top()->tab_id, "s2"));
+    back_tab_unplaced();
+    CHECK(pod_nav_follow(&N, &M, "a5", 0) && !strcmp(top()->agent, "a5") && !strcmp(top()->tab_id, "s2"));   // a focus
+}
+// The room holds its unplaced agent until a frame places it (shown once) or moves it to another tab (the room closes).
+static void nav_test_held_agent_placed_or_moved(void) {
+    back_tab_unplaced();
+    open_notice("a5");
+    static const char *x[] = {"a1", "a2", "a3"}, *y[] = {"a4", "a5"};
+    const char *const *ids[2] = {x, y};
+    uint8_t cnt[2] = {3, 2};
+    cable_swarm_t it[2] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 2, 2}};
+    pod_model_swarms(&M, it, ids, cnt, 2, "s1", NULL, 0);   // a5 on the roster now: placed
+    CHECK(M.tabs[1].agent[1] >= 0);
+    pod_nav_sync(&N, &M);
+    CHECK(!strcmp(top()->agent, "a5") && top()->tab == 1);
+    const pod_agent_t *l[POD_AGENTS_MAX];
+    CHECK(pod_nav_list(&N, &M, l, POD_AGENTS_MAX) == 2 && !strcmp(l[0]->id, "a4") && !strcmp(l[1]->id, "a5"));
+    static const char *x2[] = {"a1", "a2", "a3", "a5"}, *y2[] = {"a4"};
+    const char *const *ids2[2] = {x2, y2};
+    uint8_t cnt2[2] = {4, 1};
+    cable_swarm_t it2[2] = {{"s1", "Build", 4, 4}, {"s2", "Docs", 1, 1}};
+    pod_model_swarms(&M, it2, ids2, cnt2, 2, "s1", NULL, 0);   // a5 moved to Build: Docs' room closes onto the Notices below it
+    pod_nav_sync(&N, &M);
+    CHECK(N.depth == 2 && top()->view == POD_V_INBOX);
+}
+// The selected tab's member with no tile is named by id: its room is that tab, and the selected tab that names an
+// agent by id keeps the room on it when the window moves there.
+static void nav_test_selected_tab_member_with_no_tile(void) {
+    fresh();
+    static const char *x[] = {"a1", "a2", "a3"}, *y[] = {"a4"};
+    const char *const *ids[2] = {x, y};
+    uint8_t cnt[2] = {3, 1};
+    cable_swarm_t it[2] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 1, 1}};
+    cable_tile_t two[2] = {{0, 0, 500, 1000, "a1"}, {500, 0, 1000, 1000, "a2"}};   // a3 has no tile
+    pod_model_swarms(&M, it, ids, cnt, 2, "s1", two, 2);
+    pod_nav_sync(&N, &M);
+    open_notice("a3");
+    CHECK(!strcmp(top()->agent, "a3") && top()->tab == 0 && !strcmp(top()->tab_id, "s1"));
+    for (int i = 0; i < 4; i++) {
+        act(POD_A_NEXT, 0, 0);
+        CHECK(top()->tab == 0 && strcmp(top()->agent, "a4"));
+    }
+    static const char *x2[] = {"a1", "a2", "a3", "a4"};   // a4 named by Build by id only (no tile), placed in Docs
+    const char *const *ids2[2] = {x2, y};
+    uint8_t cnt2[2] = {4, 1};
+    cable_tile_t three[3] = {{0, 0, 300, 1000, "a1"}, {300, 0, 600, 1000, "a2"}, {600, 0, 1000, 1000, "a3"}};
+    pod_model_swarms(&M, it, ids2, cnt2, 2, "s1", three, 3);
+    pod_nav_init(&N);
+    CHECK(pod_nav_follow(&N, &M, "a4", 0) && top()->tab == 0 && !strcmp(top()->tab_id, "s1"));
+    cable_tile_t docs[1] = {{0, 0, 1000, 1000, "a4"}};
+    pod_model_swarms(&M, it, ids, cnt, 2, "s2", docs, 1);   // the window on Docs, as the glue: follow the tab, then sync
+    CHECK(pod_nav_follow_tab(&N, &M) && !strcmp(top()->agent, "a4") && !strcmp(top()->tab_id, "s2"));
+    pod_nav_sync(&N, &M);
+    CHECK(!strcmp(top()->agent, "a4") && !strcmp(top()->tab_id, "s2"));
+    pod_model_swarms(&M, it, ids2, cnt2, 2, "s1", three, 3);   // back on Build, which names a4
+    CHECK(pod_nav_follow_tab(&N, &M) && !strcmp(top()->agent, "a4") && !strcmp(top()->tab_id, "s1"));
+    pod_nav_sync(&N, &M);
+    CHECK(N.depth == 3 && !strcmp(top()->agent, "a4") && !strcmp(top()->tab_id, "s1"));
+}
+// A back tab's agent opened while an app's ring is shown: its tab's room (tabs come first), not the ring or Recent.
+static void nav_test_back_tab_agent_over_app_ring(void) {
+    ring();
+    static const char *x[] = {"a1", "a2", "a3"}, *y[] = {"a4", "a7"};
+    const char *const *ids[2] = {x, y};
+    uint8_t cnt[2] = {3, 2};
+    cable_swarm_t it[2] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 2, 2}};
+    pod_model_swarms(&M, it, ids, cnt, 2, "s1", NULL, 0);
+    pod_model_library_row(&M, "a7", "Foxtrot", "claude", "mac", "finished", 5, 30);
+    pod_nav_sync(&N, &M);
+    open_notice("a7");
+    CHECK(!strcmp(top()->agent, "a7") && top()->tab == 1 && !strcmp(top()->tab_id, "s2"));
+}
 // A pick of the app already shown opens its first agent's room at once; the pick still goes to the Mac.
 static void nav_test_pick_shown_app_opens(void) {
     ring();
@@ -1863,6 +1975,10 @@ int main(void) {
     nav_test_app_room_slides_under_inbox();
     nav_test_tab_room_agent_gone_closes();
     nav_test_one_list_choice();
+    nav_test_back_tab_named_not_placed();
+    nav_test_held_agent_placed_or_moved();
+    nav_test_selected_tab_member_with_no_tile();
+    nav_test_back_tab_agent_over_app_ring();
     nav_test_pick_shown_app_opens();
     nav_test_working_card_room();
     nav_test_home_lands_on_room_tab();
