@@ -1,17 +1,25 @@
-// Harness Max's microphone behind the Pro's audio/audio_capture.h: the ES8311's ADC on a full-duplex I2S bus. There is
-// no speaker user in M2, so the DAC half, the lock that makes the mic and the speaker take turns, and the chime come
-// with M3 (as in v4's file); audio_beep_init and audio_beep are not defined here.
+// Harness Max's audio behind the Pro's audio/audio_capture.h: ONE ES8311 is both the microphone (its ADC) and the
+// speaker (its DAC), on one full-duplex I2S bus. esp_codec_dev pairs two codec instances on the same chip and counts
+// their opens; the chip lock makes the mic and the chime take turns, so the chip is never set up for one while the
+// other runs. The chime is the Pro's beep (beep_tone.c), played by max_beep.c's pure loop.
 #include "audio/audio_capture.h"
+#include "audio/max_beep.h"
 
 #include <stdatomic.h>
 
 #include "max_i2c.h"
 #include "pins_max.h"
+#include "task_stacks.h"
 
+#include "driver/gpio.h"
 #include "driver/i2s_std.h"
 #include "esp_codec_dev.h"
 #include "esp_codec_dev_defaults.h"
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 
 static const char *TAG = "max_audio";
 
@@ -21,10 +29,12 @@ static const char *TAG = "max_audio";
 
 static i2s_chan_handle_t s_rx, s_tx;
 static const audio_codec_data_if_t *s_data_if;
-static const audio_codec_ctrl_if_t *s_ctrl_if;   // the ES8311 on I2C
-static const audio_codec_if_t *s_adc;
-static esp_codec_dev_handle_t s_mic;
-static atomic_bool s_open;         // the mic stream is open; the recorder's capture task is its one caller
+static const audio_codec_ctrl_if_t *s_ctrl_if;   // the ES8311 on I2C, shared by both codec instances
+static const audio_codec_if_t *s_adc, *s_dac;
+static esp_codec_dev_handle_t s_mic, s_spk;
+static SemaphoreHandle_t s_chip;   // held while the mic or the speaker is being opened, closed or played
+static atomic_bool s_open;         // the mic is open or opening: the chime task reads it and steps aside
+static TaskHandle_t s_chime_task;
 static atomic_uint s_rx_overruns;
 
 uint32_t audio_capture_overruns(void) { return atomic_load(&s_rx_overruns); }
@@ -51,6 +61,7 @@ static bool capture_init_failed(const char *why)
 bool audio_capture_init(void)
 {
     if (s_mic) return true;
+    if (!s_chip && !(s_chip = xSemaphoreCreateMutex())) return capture_init_failed("lock");
 
     // Full duplex, as the Pro: the ES8311's ADC and DAC share BCLK and WS, and the speaker's TX needs the same clocks.
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
@@ -89,8 +100,9 @@ bool audio_capture_init(void)
     s_ctrl_if = audio_codec_new_i2c_ctrl(&i2c_cfg);
     if (!s_ctrl_if) return capture_init_failed("control allocation");
 
-    // The ADC half: a mono capture, nothing of the DAC mixed into the second slot. It has no amplifier (pa_pin -1, so
-    // no GPIO interface): recording never powers the speaker.
+    // The ADC half. It is created first, so the chip is first set up with its settings: a mono capture, nothing of the
+    // DAC mixed into the second slot. It has no amplifier (pa_pin -1, so no GPIO interface): recording never powers
+    // the speaker.
     es8311_codec_cfg_t adc_cfg = {
         .ctrl_if = s_ctrl_if,
         .codec_mode = ESP_CODEC_DEV_WORK_MODE_ADC,
@@ -108,25 +120,132 @@ bool audio_capture_init(void)
     return true;
 }
 
+// v4's volume. With hw_gain below, a volume means the loudness it means on the vendor's demos for this board.
+#define MAX_BEEP_VOLUME 100
+static int16_t s_block[MAX_BEEP_BLOCK];   // the chime task's block, off its stack
+
+// The amplifier is ours, not the codec driver's, as the Pro's since #4851 (its first beep after a new image once hung
+// inside esp_codec_dev_open, which also raised the amplifier): GPIO53 is high only between the open and the close.
+// board_max_hold_amp drove it low as an output from boot.
+static bool spk_open(void *ctx)
+{
+    (void)ctx;
+    esp_codec_dev_sample_info_t fs = { .sample_rate = AUDIO_SAMPLE_RATE, .channel = 1, .bits_per_sample = 16 };
+    if (esp_codec_dev_open(s_spk, &fs) != ESP_CODEC_DEV_OK) {
+        ESP_LOGW(TAG, "spk open failed");
+        return false;
+    }
+    esp_codec_dev_set_out_vol(s_spk, MAX_BEEP_VOLUME);
+    gpio_set_level(MAX_PA_IO, 1);
+    return true;
+}
+
+static bool spk_write(void *ctx, const int16_t *pcm, size_t n)
+{
+    (void)ctx;
+    if (esp_codec_dev_write(s_spk, (void *)pcm, (int)(n * sizeof *pcm)) == ESP_CODEC_DEV_OK) return true;
+    ESP_LOGW(TAG, "spk write failed");
+    return false;
+}
+
+static void spk_close(void *ctx)
+{
+    (void)ctx;
+    gpio_set_level(MAX_PA_IO, 0);
+    esp_codec_dev_close(s_spk);
+}
+
+static bool mic_wants(void *ctx)
+{
+    (void)ctx;
+    return atomic_load(&s_open);
+}
+
+static void chime_task(void *arg)
+{
+    (void)arg;
+    const max_beep_io_t io = { .open = spk_open, .write = spk_write, .close = spk_close, .mic_wants = mic_wants };
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        xSemaphoreTake(s_chip, portMAX_DELAY);
+        const size_t played = max_beep_play(&io, s_block);
+        xSemaphoreGive(s_chip);
+        if (played) ESP_LOGI(TAG, "beep");
+    }
+}
+
+static void speaker_init_failed(const char *why)
+{
+    // The control and data interfaces are the microphone's too: they stay.
+    if (s_spk) { esp_codec_dev_delete(s_spk); s_spk = NULL; }
+    if (s_dac) { audio_codec_delete_codec_if(s_dac); s_dac = NULL; }
+    ESP_LOGW(TAG, "speaker unavailable: %s", why);
+}
+
+void audio_beep_init(void)
+{
+    if (s_chime_task) return;
+    if (!s_mic && !audio_capture_init()) { ESP_LOGW(TAG, "speaker: the ES8311 is unavailable"); return; }
+    es8311_codec_cfg_t dac_cfg = {
+        .ctrl_if = s_ctrl_if,
+        .codec_mode = ESP_CODEC_DEV_WORK_MODE_DAC,
+        .pa_pin = -1,   // the amplifier's enable is spk_open's and spk_close's (#4851)
+        .use_mclk = true,
+        // The vendor's numbers for this board (5 V amplifier, 3.3 V DAC), so a volume means the same loudness.
+        .hw_gain = { .pa_voltage = 5.0, .codec_dac_voltage = 3.3 },
+    };
+    s_dac = es8311_codec_new(&dac_cfg);
+    if (!s_dac) { speaker_init_failed("codec allocation"); return; }
+    esp_codec_dev_cfg_t dev_cfg = { .dev_type = ESP_CODEC_DEV_TYPE_OUT, .codec_if = s_dac, .data_if = s_data_if };
+    s_spk = esp_codec_dev_new(&dev_cfg);
+    if (!s_spk) { speaker_init_failed("device allocation"); return; }
+    if (xTaskCreate(chime_task, "chime", STACK_BEEP, NULL, 5, &s_chime_task) != pdPASS) {
+        s_chime_task = NULL;
+        speaker_init_failed("task allocation");
+        return;
+    }
+    ESP_LOGI(TAG, "speaker (ES8311 DAC) ready");
+}
+
+void audio_beep(void)
+{
+    // At most one chime a second (the Pro's rule): two rings together chime once.
+    static atomic_uint_least32_t last;
+    const uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+    uint32_t was = atomic_load(&last);
+    if (!s_chime_task || atomic_load(&s_open) || (was && now - was < 1000) ||
+        !atomic_compare_exchange_strong(&last, &was, now ? now : 1))
+        return;
+    xTaskNotifyGive(s_chime_task);
+}
+
 bool audio_capture_start(void)
 {
     if (!s_mic && !audio_capture_init()) return false;
     if (atomic_load(&s_open)) return true;
+    // Claim the chip before waiting for it: a chime that is playing sees the claim and stops within one block.
+    atomic_store(&s_open, true);
+    xSemaphoreTake(s_chip, portMAX_DELAY);
     esp_codec_dev_sample_info_t fs = {
         .sample_rate = AUDIO_SAMPLE_RATE,
         .channel = 1,
         .bits_per_sample = 16,
     };
-    if (esp_codec_dev_open(s_mic, &fs) != ESP_CODEC_DEV_OK) {
+    const bool opened = esp_codec_dev_open(s_mic, &fs) == ESP_CODEC_DEV_OK;
+    if (opened) {
+        // esp_codec_dev_open may leave the I2S RX clock disabled.
+        esp_err_t en = i2s_channel_enable(s_rx);
+        if (en != ESP_OK && en != ESP_ERR_INVALID_STATE) ESP_LOGW(TAG, "i2s enable: %s", esp_err_to_name(en));
+        esp_codec_dev_set_in_gain(s_mic, MAX_MIC_GAIN_DB);
+        atomic_store(&s_rx_overruns, 0);
+    } else {
+        atomic_store(&s_open, false);
+    }
+    xSemaphoreGive(s_chip);
+    if (!opened) {
         ESP_LOGE(TAG, "codec open");
         return false;
     }
-    // esp_codec_dev_open may leave the I2S RX clock disabled.
-    esp_err_t en = i2s_channel_enable(s_rx);
-    if (en != ESP_OK && en != ESP_ERR_INVALID_STATE) ESP_LOGW(TAG, "i2s enable: %s", esp_err_to_name(en));
-    esp_codec_dev_set_in_gain(s_mic, MAX_MIC_GAIN_DB);
-    atomic_store(&s_rx_overruns, 0);
-    atomic_store(&s_open, true);
     ESP_LOGI(TAG, "mic stream open (%d Hz mono)", AUDIO_SAMPLE_RATE);
     return true;
 }
@@ -141,6 +260,8 @@ int audio_capture_read(uint8_t *buf, int len)
 void audio_capture_stop(void)
 {
     if (!atomic_load(&s_open)) return;
+    xSemaphoreTake(s_chip, portMAX_DELAY);
     esp_codec_dev_close(s_mic);
     atomic_store(&s_open, false);
+    xSemaphoreGive(s_chip);
 }

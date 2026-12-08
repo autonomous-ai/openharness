@@ -1,5 +1,5 @@
 # The single "main" component of Harness Max: the board, the panel, touch and the turn behind the Pro's pro_display.h;
-# the microphone behind the Pro's audio_capture.h (max_audio.c); the app (max_app.c, over the pure max_feed, max_view,
+# the microphone and the chime behind the Pro's audio_capture.h (max_audio.c, max_beep.c); the app (max_app.c, over the pure max_feed, max_view,
 # max_gesture, max_talk and max_beat); and, compiled where they are at the Max's 1920 x 480 glass, the Pro's
 # compositor, its cable, its voice and recorder, its Pod model and pets, its Needs you card, and its settings and boot
 # diagnostics.
@@ -21,6 +21,7 @@ idf_component_register(
         "app/max_talk.c"
         "app/max_view.c"
         "audio/max_audio.c"
+        "audio/max_beep.c"
         "board/board_max.c"
         "board/max_i2c.c"
         "display/max_display.c"
@@ -29,6 +30,7 @@ idf_component_register(
         "display/max_touch.c"
         "display/max_turn.c"
         "display/max_turn_ppa.c"
+        "${PRO_MAIN}/audio/beep_tone.c"
         "${PRO_MAIN}/audio/pro_recorder.c"
         "${PRO_MAIN}/audio/pro_voice.c"
         "${PRO_MAIN}/audio/voice_buffer.c"
