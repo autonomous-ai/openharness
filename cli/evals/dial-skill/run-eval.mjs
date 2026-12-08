@@ -1183,27 +1183,24 @@ async function main() {
   // dial skill eval: a pass on Codex took the flow there. One of tasks in parts takes it on Claude too: beside another, it would
   // run each of their workers again.
   if (codex === null && args.mode) lockFlow();
-  mkdirNoFollow(join(vdir, 'traces'));
-  checkHarness(statePath, st, args.approveHarness);
   // dial skill eval: one variant measures one text, --skill-file's or the one dialSkill.ts holds for the flow's engine. It
   // goes into a variant with none and no rows, and a variant that holds another is refused, so a resumed pass never mixes
   // two texts' numbers. Rows with no SKILL.md (flow/baseline's, or a --no-skill pass's) ran a text the folder does not
   // name, or none, so that variant is refused too: today's text written there would be false. A pass with no skill stages
-  // no text.
-  if (args.skill) {
-    const staged = args.dial?.text ?? DIAL_SKILLS[codex ? 'codex' : 'claude'];
-    const variantSkill = readIfPresent(join(vdir, 'SKILL.md'));
-    const rows = ['results.jsonl', 'errors.jsonl', 'probes.jsonl', 'execs.jsonl'].some(file => lstatOrNull(join(vdir, file))?.size > 0);
-    if (variantSkill === null && rows) {
-      eprint(`${args.variant} holds rows but no SKILL.md, so whether they ran the skill, and which text, is not known: run this text as another --variant, or put theirs there first`);
-      process.exit(2);
-    }
-    if (variantSkill === null) writeFileNoFollow(join(vdir, 'SKILL.md'), staged);
-    else if (variantSkill !== staged) {
-      eprint(`${args.variant}/SKILL.md is not the text this pass stages: run that text as another --variant`);
-      process.exit(2);
-    }
+  // no text. Asked before anything is made, and the text written only once nothing else refuses the pass, so a refusal
+  // leaves the variant as it was.
+  const staged = args.skill ? args.dial?.text ?? DIAL_SKILLS[codex ? 'codex' : 'claude'] : null;
+  const variantSkill = staged === null ? null : readIfPresent(join(vdir, 'SKILL.md'));
+  if (staged !== null && variantSkill === null && ROW_FILES.some(file => lstatOrNull(join(vdir, file))?.size > 0)) {
+    eprint(`${args.variant} holds rows but no SKILL.md, so whether they ran the skill, and which text, is not known: run this text as another --variant, or put theirs there first`);
+    process.exit(2);
   }
+  if (variantSkill !== null && variantSkill !== staged) {
+    eprint(`${args.variant}/SKILL.md is not the text this pass stages: run that text as another --variant`);
+    process.exit(2);
+  }
+  mkdirNoFollow(join(vdir, 'traces'));
+  checkHarness(statePath, st, args.approveHarness);
   // dial skill eval: every Claude arm of a task in parts runs the Stop answer CLI 0.7.21 ships (design 5.3), so a text's hooks
   // are the flow's v11's, byte for byte. A stand-in runs no hook.
   if (args.mode && !codex && args.agents.includes('claude'))
@@ -1215,6 +1212,7 @@ async function main() {
       }
     }
   const ctx = { ...args, state: st, ...variantHooks(vdir, st), codex }; // dial skill eval: read once, after the gate
+  if (staged !== null && variantSkill === null) writeFileNoFollow(join(vdir, 'SKILL.md'), staged);
   // dial skill eval: the cap is on the flow's total, so the guard starts from what every pass before this one spent.
   ctx.guard = new SpendGuard(args.spendCapUsd, flowSpend(args.flow, codex));
   // dial skill eval: a lead's workers run first, with the dial off and none of the text's hooks, into the folder every
