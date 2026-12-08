@@ -1,4 +1,4 @@
-// One finger to tap or swipe (main/app/max_gesture.c), sample by sample as the touch task polls.
+// One finger to tap, swipe or drag (main/app/max_gesture.c), sample by sample as the touch task polls.
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -230,6 +230,99 @@ static void test_lift_with_nothing_down(void)
     CHECK(lift(&t, &tx, &ty) == MAX_GESTURE_NONE);
 }
 
+// A sample that drags: DRAG with *tx, *ty the finger's point.
+static void drag(max_gesture_state_t *t, int x, int y)
+{
+    int tx = -1, ty = -1;
+    CHECK(max_gesture_feed(t, PRO_TOUCH_ONE, x, y, &tx, &ty) == MAX_GESTURE_DRAG);
+    CHECK(tx == x && ty == y);
+}
+
+// The card's letter: the touch task sets drag_ok at DOWN on it. A contact whose first move past the tap is vertical
+// drags, sample by sample, to its lift, which is nothing more: not a tap, and never a swipe, even sideways at the end.
+static void test_drag_scrolls(void)
+{
+    max_gesture_state_t t = {0};
+    int tx, ty;
+    down(&t, 600, 300);
+    t.drag_ok = true;
+    t.band_x0 = 0;
+    t.band_x1 = 1784;
+    CHECK(one(&t, 605, 290) == MAX_GESTURE_NONE);   // within the tap's reach: no drag yet
+    drag(&t, 605, 270);
+    drag(&t, 606, 200);
+    drag(&t, 800, 200);   // sideways now, still the drag
+    CHECK(lift(&t, &tx, &ty) == MAX_GESTURE_NONE);
+    CHECK(tx == -1 && ty == -1);
+}
+
+// Without drag_ok the same contact never drags.
+static void test_drag_needs_ok(void)
+{
+    max_gesture_state_t t = {0};
+    int tx, ty;
+    down(&t, 600, 300);
+    CHECK(one(&t, 605, 270) == MAX_GESTURE_NONE);
+    CHECK(one(&t, 606, 200) == MAX_GESTURE_NONE);
+    CHECK(lift(&t, &tx, &ty) == MAX_GESTURE_NONE);
+}
+
+// The first move past the tap decides: sideways, the contact is a swipe or nothing, and never drags after.
+static void test_sideways_first_never_drags(void)
+{
+    max_gesture_state_t t = {0};
+    int tx, ty;
+    down(&t, 600, 300);
+    t.drag_ok = true;
+    t.band_x0 = 0;
+    t.band_x1 = 1784;
+    CHECK(one(&t, 700, 305) == MAX_GESTURE_NONE);
+    CHECK(one(&t, 700, 150) == MAX_GESTURE_NONE);
+    CHECK(lift(&t, &tx, &ty) == MAX_GESTURE_NONE);
+
+    down(&t, 600, 300);
+    t.drag_ok = true;
+    t.band_x0 = 0;
+    t.band_x1 = 1784;
+    CHECK(one(&t, 700, 305) == MAX_GESTURE_NONE);
+    CHECK(lift(&t, &tx, &ty) == MAX_GESTURE_PREV);
+}
+
+// drag_ok set for the last contact's letter does not drag the next contact's screen: DOWN clears it.
+static void test_down_clears_drag_ok(void)
+{
+    max_gesture_state_t t = {0};
+    int tx, ty;
+    t.drag_ok = true;
+    down(&t, 600, 300);
+    CHECK(!t.drag_ok);
+    CHECK(one(&t, 605, 270) == MAX_GESTURE_NONE);
+    CHECK(lift(&t, &tx, &ty) == MAX_GESTURE_NONE);
+
+    // Nor does a drag carry into the next contact.
+    down(&t, 600, 300);
+    t.drag_ok = true;
+    drag(&t, 605, 270);
+    CHECK(lift(&t, &tx, &ty) == MAX_GESTURE_NONE);
+    down(&t, 600, 300);
+    CHECK(one(&t, 605, 270) == MAX_GESTURE_NONE);
+    CHECK(lift(&t, &tx, &ty) == MAX_GESTURE_NONE);
+}
+
+// A second finger cancels a drag as it cancels any contact: nothing more until every finger is up.
+static void test_drag_cancelled_by_a_second_finger(void)
+{
+    max_gesture_state_t t = {0};
+    int tx = -1, ty = -1;
+    down(&t, 600, 300);
+    t.drag_ok = true;
+    drag(&t, 605, 270);
+    CHECK(max_gesture_feed(&t, PRO_TOUCH_BAD, 0, 0, &tx, &ty) == MAX_GESTURE_NONE);
+    CHECK(one(&t, 606, 200) == MAX_GESTURE_NONE);
+    CHECK(one(&t, 606, 100) == MAX_GESTURE_NONE);
+    CHECK(lift(&t, &tx, &ty) == MAX_GESTURE_NONE);
+}
+
 int main(void)
 {
     test_tap();
@@ -244,6 +337,11 @@ int main(void)
     test_second_finger_and_failed_read();
     test_failed_reads_in_a_row_cancel();
     test_lift_with_nothing_down();
+    test_drag_scrolls();
+    test_drag_needs_ok();
+    test_sideways_first_never_drags();
+    test_down_clears_drag_ok();
+    test_drag_cancelled_by_a_second_finger();
     printf("test_max_gesture: %d checks passed\n", checks);
     return 0;
 }
