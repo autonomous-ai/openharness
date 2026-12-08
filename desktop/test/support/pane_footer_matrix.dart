@@ -169,9 +169,13 @@ class PaneArea {
 
   Rect get grid => tester.getRect(find.byType(PaneGrid));
 
-  ScrollController get scroll => tester
+  ScrollController get scroll => _scrollAlong(Axis.vertical);
+
+  ScrollController get sideways => _scrollAlong(Axis.horizontal);
+
+  ScrollController _scrollAlong(Axis axis) => tester
       .widgetList<SingleChildScrollView>(find.byType(SingleChildScrollView))
-      .firstWhere((view) => view.scrollDirection == Axis.vertical)
+      .firstWhere((view) => view.scrollDirection == axis)
       .controller!;
 
   bool get thumbShown => tester

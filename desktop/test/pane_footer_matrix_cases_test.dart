@@ -81,6 +81,41 @@ void main() {
     await area.close();
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  // The footer is below the area: a pane opened keeps the focused pane above
+  // it, and never scrolls the area sideways (a viewer opened left of its
+  // terminal stays in sight). Two panes fit the window; the third opens a
+  // layout wider and taller than it, above the focused pane.
+  testWidgets('a pane opened in a layout wider than the area does not scroll '
+      'it sideways', (tester) async {
+    final layout = MatrixLayout(
+      'narrow column + two stacked',
+      3,
+      (app) => app.activeSwarm.savePaneSizes(
+        '3:manual',
+        PaneArrangement(const [
+          Rect.fromLTRB(0, 0, .1, 1),
+          Rect.fromLTRB(.1, .1, 1, 1),
+          Rect.fromLTRB(.1, 0, 1, .1),
+        ]),
+      ),
+    );
+    for (final MapEntry(key: window, value: height) in windowHeights.entries) {
+      final area = await showArea(
+        tester,
+        layout,
+        Reached.paneAdded,
+        height: height,
+        footer: 37.5,
+        focus: 1,
+      );
+      expect(area.sideways.position.maxScrollExtent, greaterThan(0));
+      expect(area.scroll.offset, greaterThan(0), reason: window);
+      expect(area.sideways.offset, 0, reason: window);
+      expect(area.problems(), isEmpty, reason: window);
+      await area.close();
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   // Scrolling is a hot path: a tall pane follows the offset at paint, as its
   // own layer, so the canvas under it is not painted again on every frame.
   testWidgets('scrolling past a tall pane repaints only that pane', (
