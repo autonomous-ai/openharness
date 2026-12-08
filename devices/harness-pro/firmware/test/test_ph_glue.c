@@ -761,6 +761,13 @@ static void recap_drag_scrolls_the_bubble(void)
     CHECK(top()->scroll == 200 && sc_events == 0);
     swipe(360, 600, 360, 540, 2400);
     CHECK(sc_down >= 1 && sc_up == 1 && top()->scroll == 200);
+    // a frame whose place lies past its text's end (a shorter text came while it sat under another agent's Recap): the view draws the end,
+    // and a drag starts from there, with no dead travel first
+    long_a3();
+    U.nav.stack[2].scroll = 1000;
+    render(1200);
+    bubble_drag(300, 350, 1220);
+    CHECK(top()->scroll == 368 - 50 && sc_events == 0);
     // a tap inside the bubble still talks to the agent
     long_a3();
     pod_out_t o = tap_(360, 300, 1200);
