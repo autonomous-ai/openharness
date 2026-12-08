@@ -1116,7 +1116,7 @@ async function main() {
     let text;
     try { text = readGiven(args.skillFile); } catch (e) { eprint(`--skill-file: not read: ${e?.code ?? e?.message}`); process.exit(2); }
     args.dial = dialTextOf(text);
-    if (args.dial === null) { eprint('--skill-file: its front matter must hold name: dial and a description'); process.exit(2); }
+    if (args.dial === null) { eprint('--skill-file: its front matter must hold name: dial and a description on one line, as YAML reads it: quote it as JSON, as dialSkill.ts does'); process.exit(2); }
   }
   // lstat("link/") follows the final symlink, so a trailing separator on
   // --flow would blind every leaf isSymlink check below - strip it first.

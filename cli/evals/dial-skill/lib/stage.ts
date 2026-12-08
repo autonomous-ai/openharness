@@ -374,12 +374,19 @@ export function writeDial(home: string, engine: DialEngine, dial: DialText | und
   return dial
 }
 
+/** A plain YAML scalar the engines read as the line itself: YAML reads one that opens with an indicator, or holds `: ` or
+ *  ` #`, or ends with `:`, as something else or not at all, and the engine then skips the skill (dialSkill.ts quotes its
+ *  own description for that). */
+const PLAIN = /^(?![-?:,[\]{}#&*!|>'"%@`])(?!.*(?::[ \t]|[ \t]#|:$)).*$/
+
 /** The dial's text a person gives (run-eval.mjs --skill-file), or null when its front matter does not name the dial or
- *  give a description: quoted as JSON, as Harness writes it, or a plain YAML scalar. */
+ *  give a description on one line that the engines read as written: quoted as JSON, as Harness writes it, or PLAIN. */
 export function dialTextOf(text: string): DialText | null {
   const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text)?.[1]
   if (front === undefined || !/^name: dial[ \t]*$/m.test(front)) return null
-  const value = /^description:[ \t]*(.*?)[ \t]*$/m.exec(front)?.[1] ?? ''
+  // An indented line after it would continue the scalar past this line.
+  const [, value = '', next] = /^description:[ \t]+(.*?)[ \t]*$(\r?\n[ \t])?/m.exec(front) ?? []
+  if (next !== undefined) return null
   let description: unknown = value
   if (value.startsWith('"')) {
     try {
@@ -387,7 +394,7 @@ export function dialTextOf(text: string): DialText | null {
     } catch {
       return null
     }
-  }
+  } else if (!PLAIN.test(value)) return null
   return typeof description === 'string' && description.trim() !== '' ? { text, description } : null
 }
 
