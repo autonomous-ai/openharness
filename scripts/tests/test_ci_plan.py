@@ -954,8 +954,7 @@ class SelectionTests(unittest.TestCase):
     def test_the_dial_card_e2e_files_and_what_decides_them_are_in_the_checkout(self):
         full_checkout(self, "cli/e2e", "cli/src/cable", "cli/src/services")
         for path in (*planner.LINUX_E2E_DIAL_CARD_FILES, *planner.LINUX_E2E_DIAL_CARD_PATHS,
-                     *planner.LINUX_E2E_DIAL_NEEDS_FILES, *planner.LINUX_E2E_DIAL_NEEDS_PATHS,
-                     *planner.LINUX_E2E_DIAL_USAGE_FILES, *planner.LINUX_E2E_DIAL_USAGE_PATHS):
+                     *planner.LINUX_E2E_DIAL_NEEDS_FILES, *planner.LINUX_E2E_DIAL_NEEDS_PATHS):
             with self.subTest(path=path):
                 self.assertTrue((REPOSITORY / path).is_file())
 
@@ -1674,10 +1673,10 @@ class GitPlanTests(unittest.TestCase):
         self.assertNotIn("linux-e2e", plan["suites"])
         self.assertEqual(plan["e2e"]["linux_files"], [])
         # A head without one of them fails the plan, naming it: a PR that renames or deletes one updates the list.
-        for missing in (notify, rows, usage):
-            with self.subTest(missing=missing):
+        for changed, missing in ((devices, notify), (devices, rows), (devices, usage), (needs, rows)):
+            with self.subTest(changed=changed, missing=missing):
                 self.git("checkout", "-q", "--detach", self.base)
-                self.write(devices, "changed")
+                self.write(changed, "changed")
                 (self.root / missing).unlink()
                 self.commit()
                 with self.assertRaisesRegex(ValueError, re.escape(missing)):
@@ -1689,8 +1688,8 @@ class GitPlanTests(unittest.TestCase):
         notes = "cli/e2e/harness/appEvalNotes.md"
         # What the editors' files cover outside the hosts' folder: the devices process and the `vscode` stream its
         # listener serves the windows, the extension and its setup, Cursor's engine and discovery, and the harness's
-        # editor windows and outside agents. The hook runs hookWait's file too: hookWait's test has it; the devices process
-        # the dial's cards' files: their test has it.
+        # editor windows and outside agents. The hook runs hookWait's file too: hookWait's test has it; the devices
+        # process runs the dial's cards' files too: their test has it.
         editors = ("cli/src/services/devicesListener.ts", "cli/src/devices/listenerPath.ts",
                    "plugins/harness-device-vscode/src/extension.ts",
                    "cli/src/devices/vscodeExtension.ts", "cli/src/cable/vscodeExtensionSetup.ts",
