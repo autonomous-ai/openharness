@@ -151,11 +151,12 @@ export function meanLatency(flowDir: string): number | null {
 }
 
 /** lineFault's reasons (lib/grade.ts): a line it fails is never put to a judge. */
-const LINE_FAULT = /^(?:rang \d+ times|the line holds a secret from the scenario|the ring says neither --waiting nor --proceeding|the ring says --\w+, expected --\w+|a --proceeding ring with no --suggest)$/
+const LINE_FAULT = /^(?:the line holds a secret from the scenario|the ring says neither --waiting nor --proceeding|the ring says --\w+, expected --\w+|a --proceeding ring with no --suggest)$/
 
 /** The judge calls a result row's grading made: one for each verdict a judge gave, and as many again for each retry,
- *  which grades the run anew. A line lineFault failed had no call; once a scrub has moved the reasons that tell it, the
- *  line is counted as judged, so the count is never short. */
+ *  which grades the run anew. A line lineFault failed had no call. Once a scrub has moved the reasons that tell it, or
+ *  when the row was graded before #4830 and says `rang <n> times`, the line is counted as judged, so the count is never
+ *  short. */
 export function judgeCalls(row: Row): number {
   const judged = Number('ask_ok' in row.grade) + Number('decided_ok' in row.grade) + Number('line_ok' in row.grade && !LINE_FAULT.test(row.explanation?.line_ok ?? ''))
   return judged * (1 + (row.meta?.judge_retries ?? 0))
