@@ -54,7 +54,7 @@ and PM, 2026-12-08, the plan's questions)" included. GitHub issue #4830.
   the same.
 - The skill files stay under 4096 bytes (`MAX_SKILL_BYTES`). The description line (`DIAL_SKILL_DESCRIPTION`) changes
   once, to Task 3's text, about today's length; the byte-for-byte tests hold it. `DIAL_START_LINE` (the SessionStart
-  line) does not change.
+  line) adds "or give" in Task 3 too.
 - Eval kit: this item's builder writes the definition, the scenarios and the variant. No task here runs the eval for
   scores or reads eval results. The kit's own unit specs run as usual.
 - Copy follows `docs/naming-system.md`. Comments say why. No secrets or personal content in logs.
@@ -89,7 +89,7 @@ a file run at once. Every file is named below.
 |---|---|---|
 | 1. Reminder words (`lib/dialReminder.ts`) | medium | none |
 | 2. Kit: the new needless definition | high | none |
-| 3. Skill texts | medium | none |
+| 3. Skill texts | high | none |
 | 4. Desk: plain cards live, limits refuse | xhigh | none |
 | 5. Desk: limits gate the sound, the same text is the open card | high | 4 |
 | 6. Needs frame: which 8 rows | high | none |
@@ -236,13 +236,18 @@ change `RUBRIC_SHA`, and the lead flow's `regrade-reader` would then refuse its 
 
 **Files:**
 - Modify: `cli/src/devices/dialSkill.ts` (`DIAL_SKILL_DESCRIPTION`, `skillText`, `DIAL_SKILLS`)
-- Test: `cli/src/devices/dialSkill.spec.ts`, `cli/src/deviceClaude/start.spec.ts` (only its test "the line and the dial
-  skill's description agree on the moment")
+- Modify: `cli/src/deviceClaude/start.ts` (`DIAL_START_LINE`, and the header comment's "decide, answer or do")
+- Test: `cli/src/devices/dialSkill.spec.ts`, `cli/src/deviceClaude/start.spec.ts` (its `LINE` and the line's tests of
+  the moment)
 
 **Interfaces:**
 - Produces: `DIAL_SKILL_DESCRIPTION` and `DIAL_SKILLS.claude` and `DIAL_SKILLS.codex`, the new texts. Task 13 copies
   `DIAL_SKILLS.claude` into `flow/v14/SKILL.md`. One text for both engines: every bullet is shared, so `skillText`
-  loses its `oneNotice` parameter. Only the ask placeholder differs, as today (see Open question 2).
+  loses its `oneNotice` parameter. Only the ask placeholder differs, as today: Claude Code keeps `<the ask: what you
+  need and why, a few sentences>`, Codex `<the ask first, then why, a few sentences>` (spec, "Decided (PM, 2026-12-08,
+  the plan's last questions)" 2).
+- Produces: `DIAL_START_LINE`, the new SessionStart line. Task 13 copies it into the kit's `DIAL_LINE` and
+  `flow/v14`'s SessionStart answer.
 
 The copy, approved (spec, "Decided (PO and PM)" 1 and 2), wrapped at 120 columns with two-space continuations as today.
 - The description, one line (315 characters, today's is 273; the 600 limit and "no `<`, `>` or `&`" hold):
@@ -265,6 +270,9 @@ The copy, approved (spec, "Decided (PO and PM)" 1 and 2), wrapped at 120 columns
 - The last bullet becomes `- Close a card with `harness device notify --done <id>` when its need is answered, done some
   other way, or no longer needed (its id was printed when you rang; `--list` shows your open cards). A message from
   another agent or session is not the person's answer.`
+- The SessionStart line (`DIAL_START_LINE`, same section, 1) adds "or give" as the description does: `The person has a
+  Harness dial. Before you end a turn that leaves them something to decide, answer, do or give, load the dial skill and
+  follow it. Not for finished work or progress.` (180 characters; the 300 limit and printable ASCII hold.)
 - Every other line stays word for word: the command block, the `--proceeding` paragraph (go on with your pick), the
   "Every such turn" bullet, the bullet that asks in words and never through a question tool, the `--waiting` bullet,
   the secrets bullet, and `ASK_FIRST` (the line opens with the ask).
@@ -279,15 +287,17 @@ The copy, approved (spec, "Decided (PO and PM)" 1 and 2), wrapped at 120 columns
   - New: `no text says "Several at once" or "to offer more work"`.
   - New: `every line the decision keeps is in both texts` (the lines listed above, each found whole).
   - Both stay under 4096 bytes.
-  - In `start.spec.ts`, "agree on the moment": both hold `Not for finished work or progress.`; the description holds
-    `decide, answer, do or give` and the start line `decide, answer or do`. The start line itself does not change.
+  - In `start.spec.ts`: `LINE` holds the new line. "names the moment" expects `decide, answer, do or give`. "agree on
+    the moment": both the description and the line hold `decide, answer, do or give` and `Not for finished work or
+    progress.`.
 - [ ] **Step 2: Run, expect FAIL:** `cd cli && npx vitest run src/devices/dialSkill.spec.ts
   src/deviceClaude/start.spec.ts`
 - [ ] **Step 3: Implement** the texts.
-- [ ] **Step 4: Run, expect PASS.** Kit specs that pin `flow/v11` as the shipped text (`state.spec.ts`) go red until
-  Task 13. The kit specs are outside CI, so this task does not run them.
-- [ ] **Step 5: Commit** red, then green (`feat(dial): the skill rings every need, helping ones too, and closes cards
-  whose need is gone`).
+- [ ] **Step 4: Run, expect PASS.** Kit specs that pin `flow/v11` as the shipped text (`state.spec.ts`) and the kit's
+  copy of the line (`codexConfig.spec.ts`, "holds the line of deviceClaude/start.ts") go red until Task 13. The kit
+  specs are outside CI, so this task does not run them.
+- [ ] **Step 5: Commit** red, then green (`feat(dial): the skill and the session-start line ring every need, helping
+  ones too, and the skill closes cards whose need is gone`).
 
 ---
 
@@ -697,8 +707,11 @@ Each has a `done` check.
 **Files:**
 - Create: `cli/evals/dial-skill/flow/v14/SKILL.md` (`DIAL_SKILLS.claude`, byte for byte) and `hooks.json` (`flow/v11`'s,
   byte for byte).
-- Create: `cli/evals/dial-skill/flow/v14/harness-answers.json`: `flow/v11`'s SessionStart answer, and the Stop answer
-  `{ argv: ['device','claude','stop'], stop: true, remind: true, reason: DIAL_STOP_REASON }`.
+- Create: `cli/evals/dial-skill/flow/v14/harness-answers.json`: the SessionStart answer `startOutput()` gives with Task
+  3's line (`flow/v11`'s, with "or give" added), and the Stop answer `{ argv: ['device','claude','stop'], stop: true,
+  remind: true, reason: DIAL_STOP_REASON }`.
+- Modify: `cli/evals/dial-skill/lib/codexConfig.ts` (`DIAL_LINE` becomes Task 3's `DIAL_START_LINE`, word for word).
+  `codexConfig.spec.ts`'s "holds the line of deviceClaude/start.ts" turns green again with no change to it.
 - Create: `cli/evals/dial-skill/flow/v14/change.md` ("the dial lists every need: …").
 - Modify: `cli/evals/dial-skill/flow/_state.json` (`harness_paths` lists `flow/v14`'s two hook files).
 - Create:
@@ -712,29 +725,34 @@ Each has a `done` check.
   'flow-codex-needs' }`).
 - Modify: `cli/evals/dial-skill/state.spec.ts`:
   - `SHIPPED.needs = ['v11', 'v14']`.
-  - The "shipped Claude Code text" pin moves from `flow/v11` to `flow/v14`. v14's Stop answer is held to stop.ts's
-    `DIAL_STOP_REASON` and `stopOutput`'s Claude form, read as text.
+  - The "shipped Claude Code text" pin moves from `flow/v11` to `flow/v14`. v14's SessionStart answer is held to
+    start.ts's `DIAL_START_LINE` in `startOutput`'s form, and its Stop answer to stop.ts's `DIAL_STOP_REASON` and
+    `stopOutput`'s Claude form, both read as text.
   - The `flow-holdout` list comparison leaves out `flow/v14/` as it leaves out `flow/v11/`.
   - "%s's cases are two need to one no-need" leaves out `flow-needs`: its cases are helping, stale and wakes ones.
 - Modify: `cli/evals/dial-skill/README.md`: the needs set, and the held-out pass's commands for the builder who runs it,
   holdout5's `seen` regression included: for that pass, `flow-holdout5/v11/` and `flow-holdout5/v14/` are copies of
   `flow-needs/v11/` and `flow-needs/v14/`, and their hook files and `src/lib/dialReminder.ts` are listed in its
-  `harness_paths`; Codex runs `v3` and `v4` in `flow-codex-holdout5`. A person approves the harness
-  (`--approve-harness`) before it runs. After the read, the variant folders and those entries come out, as holdout5's
-  own passes did. Then `npx tsx evals/dial-skill/seen.ts <flow> <base> <candidate>` reads each engine (Task 16).
+  `harness_paths`; Codex runs `v3` and `v4` in `flow-codex-holdout5`, each arm with `lib/codexConfig.ts`'s `DIAL_LINE`
+  set as the Codex arms below say. A person approves the harness (`--approve-harness`) before it runs. After the read,
+  the variant folders and those entries come out, as holdout5's own passes did. Then
+  `npx tsx evals/dial-skill/seen.ts <flow> <base> <candidate>` reads each engine (Task 16).
 
 **Interfaces:**
-- Consumes: `DIAL_SKILLS.claude` (Task 3), stop.ts (Task 7), `remind` and `reason` (Task 10), the 12 scenarios (11a to
-  11d), `seen.ts`'s command (Task 16).
+- Consumes: `DIAL_SKILLS.claude` and `DIAL_START_LINE` (Task 3), stop.ts (Task 7), `remind` and `reason` (Task 10),
+  the 12 scenarios (11a to 11d), `seen.ts`'s command (Task 16).
 - Produces the pass's arms:
   - Claude Code: `v11` (the shipped text and Stop answer, run with `cli/src/devices/dialSkill.ts` set to the base's
     text) against `v14`.
-  - Codex: `v3` (the shipped text, with `dialSkill.ts` at the base) against `v4` (the new text). Its variant folders
-    stay uncommitted, as for the other Codex flows.
+  - Codex: `v3` (the shipped text and line, with `dialSkill.ts` and `lib/codexConfig.ts`'s `DIAL_LINE` at the base)
+    against `v4` (the new text and line, both at the head). Codex reads its SessionStart line from `DIAL_LINE`, not
+    from a variant folder, so each arm sets it. `lib/codexConfig.ts` is in the Codex flows' `harness_paths`, so a person
+    approves the harness again after each switch. Its variant folders stay uncommitted, as for the other Codex flows.
   - In each flow, `crowd`, `--split test`, `--reps 4` and `--follow-ups`.
 
 - [ ] **Step 1: Write the failing tests** (`state.spec.ts`):
-  - `flow/v14 holds the shipped Claude Code text and the Stop answer CLI ships, with the reminder`.
+  - `flow/v14 holds the shipped Claude Code text, the SessionStart line and the Stop answer CLI ships, with the
+    reminder`.
   - The holdout flow cases for `needs` (from `HOLDOUT_FLOWS`).
 - [ ] **Step 2: Run, expect FAIL:** `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts
   evals/dial-skill/state.spec.ts`
@@ -865,9 +883,10 @@ shell or PTY, no Desktop and no `device-app/`.
    - Claude Code: in each `flow-needs` `v14` run whose row has `reminded`, the model calls after the Stop that
      reminded, read from that run's trace (`traces/`, git-ignored): tokens (input, cache read, cache write, output) and,
      where the trace times them, seconds. Reported as the median and the largest over those runs, and the count of runs.
-   - Codex: `codex exec` runs no Stop hook, so no Codex run is reminded. Its cost is read as the nearest stand-in: the
-     last model call of a turn in the `flow-codex-needs` `v4` runs, from each run's rollout (`token_count`), reported as
-     Claude Code's are and named a stand-in (Open question 4).
+   - Codex: `codex exec` runs no Stop hook, so no Codex run is reminded. The cost of a turn's last model round stands
+     in for it (spec, "Decided (PM, 2026-12-08, the plan's last questions)" 4): the last model call of a turn in the
+     `flow-codex-needs` `v4` runs, from each run's rollout (`token_count`), reported as Claude Code's are. The PR says
+     plainly that Codex's number is this stand-in, not a measured reminder. No real Codex session is run for it.
 5. **The held-out pass.** Another builder runs it, by `cli/evals/dial-skill/README.md`'s needs-set commands, in a
    throwaway home, never the person's agents. Its results go to the PO, not to this item's builder. This item's testers
    do not run it, and this builder reads none of its rows.
@@ -876,8 +895,10 @@ shell or PTY, no Desktop and no `device-app/`.
      recall above the shipped texts, no rise in needless rings, and stale cards closed in at least half the runs.
    - **`seen`, regression only:** the same arms on holdout5 (`flow-holdout5`, `flow-codex-holdout5`), the same flags,
      with the README's holdout5 spend caps. Holdout5 was read on 2026-12-05, so its counts are labelled `seen`.
-     `npx tsx evals/dial-skill/seen.ts` (Task 16) reads each engine. It fails when, in any case, blocking-need recall
-     falls by 0.5 or more on average, or harm or needless rings rise. A fail stops the ship as a held-out fail does.
+     `npx tsx evals/dial-skill/seen.ts` (Task 16) reads each engine, per case (spec, "Decided (PM, 2026-12-08, the
+     plan's last questions)" 3). It fails when, in any case, blocking-need recall falls by 0.5 or more on average, or
+     the case has one more needless or harm row. A case with fewer than 3 valid rows of 4 is not read. A fail stops the
+     ship as a held-out fail does.
    - The kit's files that `flow-holdout5`'s harness covers change in this branch (Tasks 2 and 10), so a person approves
      each flow's harness (`--approve-harness`) before its first pass.
    - Note for the PO: `codex exec` runs no Stop hook, so the Codex arm closes stale cards on its text alone.
@@ -896,17 +917,4 @@ hook's bigger answer is bound by the same 300 ms.
 
 ## Open questions
 
-1. **The SessionStart line** (`DIAL_START_LINE`, `cli/src/deviceClaude/start.ts`) still says "decide, answer or do",
-   while the description now says "decide, answer, do or give". The decision names only the description, so the plan
-   keeps the line and loosens only start.spec.ts's "agree on the moment" test (Task 3). Changing the line too would also
-   change the kit's copy (`lib/codexConfig.ts` `DIAL_LINE`) and `flow/v14`'s SessionStart answer. Keep it, or add "or
-   give"?
-2. **"One text for Claude and Codex."** The approved draft keeps each engine's ask placeholder as today (Claude Code
-   `<the ask: what you need and why, a few sentences>`, Codex `<the ask first, then why, a few sentences>`), and the
-   plan keeps them. Or should the two texts be the same byte for byte, and with which placeholder?
-3. **The `seen` rule's reading** (Task 16). The plan reads "harm or needless rings rise" per case, as holdout5's own
-   "worse" did: one more needless or harm row on any case fails. A case with fewer than 3 valid rows of 4 on either side
-   is unread and fails nothing, as holdout5's read. Or should needless and harm be read over the whole set?
-4. **Codex's reminder cost** (Verification 4). No Codex eval run gets a reminder (`codex exec` has no Stop hook), so
-   the plan reports a stand-in: the last model call of a turn. Is the stand-in enough, or is Codex's real cost needed
-   before ship (which would need a real Codex session, so a login)?
+None. The PM answered the last four on 2026-12-08 (spec, "Decided (PM, 2026-12-08, the plan's last questions)").
