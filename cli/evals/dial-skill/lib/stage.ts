@@ -5,7 +5,6 @@ import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DIAL_SKILLS, DIAL_SKILL_DESCRIPTION, skillsFolderOf, writeSkill } from '../../../src/devices/dialSkill.js'
-import type { DialEngine } from '../../../src/devices/dialSkillFiles.js'
 import { composeNotice, NOTICE_CARD_ID, NOTICE_FULL, NOTICE_LINE_MAX_BYTES, NOTICE_MAX_CHARS, NOTICE_SUGGEST_MAX, noticeKind, parseNotice } from '../../../src/lib/dialNotice.js'
 import { REMIND_CARDS_MAX, REMIND_CLOSE, REMIND_HEAD_MAX, REMIND_JOIN, REMIND_OPEN } from '../../../src/lib/dialReminder.js'
 import { deniedReads, signIns, spawnGroup, type DeniedRead } from './agents.js'
@@ -392,8 +391,9 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
 }
 
 /** Writes the dial skill into `home` with Harness's own writer, so the eval stages its folder and permissions as Harness
- *  installs them, then `dial`'s text over Harness's when one is given. Gives the text staged. */
-export function writeDial(home: string, engine: DialEngine, dial: DialText | undefined): DialText {
+ *  installs them, then `dial`'s text over Harness's when one is given. Gives the text staged. Its engine is named by
+ *  DIAL_SKILLS: of the devices' files the kit may load dialSkill.ts alone (testing/scan.ts). */
+export function writeDial(home: string, engine: keyof typeof DIAL_SKILLS, dial: DialText | undefined): DialText {
   const folder = skillsFolderOf(home, true)
   const result = folder ? writeSkill(folder, engine) : 'no skills folder'
   if (result !== 'written') throw new Error(`dial skill not staged: ${result}`)
