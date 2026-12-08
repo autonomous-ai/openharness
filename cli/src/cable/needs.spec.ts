@@ -21,9 +21,12 @@ function desk(cards: NeedCard[] = [], rules = OFF) {
     now: 1_000, clock: CLOCK, uuids: 0, cards, present: new Set<string>(), voice: new Set<string>(['a1', 'a2']), asked: [] as string[],
     clarify: new Set<string>(['a1', 'a2']), askedClarify: [] as string[],
     places: { orca: 'Orca', harness: 'Harness' } as Record<string, string>,
+    /** The agents no list holds now, or whose session ended. */
+    unlisted: new Set<string>(),
   }
   const needs = new Needs({
     cards: () => state.cards,
+    listed: (card) => !state.unlisted.has(card.agentId),
     present: (agentId) => state.present.has(agentId),
     voice: (agentId) => {
       state.asked.push(agentId)
@@ -61,7 +64,7 @@ const row = (over: Partial<NeedRow> = {}): NeedRow => ({
 const nth = (n: number, over: Partial<NeedRow> = {}): NeedRow =>
   row({ id: `${n}`.padStart(8, '0'), at: CLOCK + n * 1_000, newAt: 1_000 + n * 1_000, ...over })
 
-interface Item { id: string; name: string; machine: string; engine: string; text: string; where: string; ageS: number; ring?: true; take?: true; once?: number }
+interface Item { id: string; name: string; machine: string; engine: string; text: string; where: string; ageS: number; ring?: true; take?: true }
 const who = (agentId: string) => ({ name: `Agent ${agentId}`, machine: 'Mac' })
 /** A dial greeted at [greetedAt], and its frames: [at] is how long past CLOCK, and past the monotonic 0, it is asked for. */
 function dial(greetedAt: number | undefined = 0) {
@@ -107,17 +110,19 @@ describe("a card's row", () => {
     expect(desk([card({ kind: 'proceeding' })]).row()).toMatchObject({ takes: false, newAt: 1_000 })
   })
 
-  it("counts on the bell only until its page was shown for a Harness pane's waiting or plain card", () => {
-    expect(desk([card({ host: 'harness', session: undefined })]).row().once).toBe(true)
-    expect(desk([card({ host: 'harness', session: undefined, kind: 'plain' })]).row().once).toBe(true)
-  })
-
-  it.each<[string, Partial<NeedCard>]>([
-    ["a Harness pane's proceeding card", { host: 'harness', session: undefined, kind: 'proceeding' }],
-    ['an Orca card', {}],
-    ['a card with no session', { host: '', session: undefined }],
-  ])('counts on the bell as it always does for %s', (_, over) => {
-    expect(desk([card(over)]).row()).not.toHaveProperty('once')
+  // A Harness pane's card closes by the words that reach it now, so the bell counts it as any other (#4829).
+  it("no row says once, a Harness pane's waiting or plain card neither", () => {
+    const { needs, wait } = desk([
+      card({ host: 'harness' }), card({ id: '0a1b2c3e', host: 'harness', session: undefined, kind: 'plain' }),
+      card({ id: '0a1b2c3f', host: 'harness', kind: 'proceeding' }), card({ id: '0a1b2c40' }),
+    ])
+    needs.attached(true)
+    wait('Run it?')
+    needs.pane('a2', 'req-1', 'Which scope?')
+    const rows = needs.rows()
+    expect(rows.map(({ kind }) => kind)).toEqual(['card', 'card', 'card', 'card', 'wait', 'pane'])
+    for (const each of rows) expect(each).not.toHaveProperty('once')
+    for (const item of dial().items(rows)!) expect(item).not.toHaveProperty('once')
   })
 
   it('folds its line and cuts it as a drawer row, half an emoji as ?', () => {
@@ -148,7 +153,6 @@ describe("a card's button", () => {
     ['a proceeding card (P3)', { kind: 'proceeding' }],
     ['a caller with no session (P5)', { engine: undefined, session: undefined }],
     ['a caller no list holds (P5)', { session: undefined, who: { name: 'An agent', engine: 'claude', machine: 'Mac' } }],
-    ["a Harness pane's card (P6)", { host: 'harness' }],
   ])('is none on %s, Clarify on too, and its route is not read', (_, over) => {
     const asked: string[] = []
     for (const rules of [OFF, ON]) {
@@ -156,6 +160,15 @@ describe("a card's button", () => {
       expect(cardAct(card(over), { voice: ask, clarify: ask, rules })).toBe('')
     }
     expect(asked).toEqual([])
+  })
+
+  // P6 went: a Harness pane's words go by the core's delivery, which tells whether they reached it (#4829).
+  it("a Harness pane's card has Voice, and Clarify for Claude Code where its turn can be told", () => {
+    const harness = card({ host: 'harness', engine: 'claude', session: 'claude:s1' })
+    expect(desk([harness], ON).row().act).toBe('vc')
+    const quiet = desk([harness], ON)
+    quiet.state.clarify.delete('a1')
+    expect(quiet.row().act).toBe('v')
   })
 
   it('is none where no route takes words (P20), Clarify on too', () => {
@@ -292,12 +305,6 @@ describe("a wait's row", () => {
     const { wait, row } = desk()
     wait('Delete 接続 🙏?')
     expect(row().text).toBe('Delete ?? ??')
-  })
-
-  it('counts on the bell as it always does', () => {
-    const { row, wait } = desk()
-    wait('Run it?')
-    expect(row()).not.toHaveProperty('once')
   })
 
   it('keeps its id, time and ring through a changed line', () => {
@@ -468,12 +475,6 @@ describe("a pane question's row", () => {
     })
   })
 
-  it('counts on the bell as it always does', () => {
-    const { needs, row } = plugged()
-    needs.pane('a1', 'req-1', 'Which scope?')
-    expect(row()).not.toHaveProperty('once')
-  })
-
   it('keeps its first words and time when it is asked again', () => {
     const { needs, row, advance } = plugged()
     needs.pane('a1', 'req-1', 'Which scope?')
@@ -567,6 +568,38 @@ it('the rows are every one of them, oldest first, whatever their kind', () => {
   expect(needs.rows().map(({ kind }) => kind)).toEqual(['card', 'wait', ...Array<string>(9).fill('card'), 'pane'])
 })
 
+// A card whose session is gone is left out of the rows alone: not closed, as its agent may be listed again (#4829).
+describe('a card whose agent is not listed', () => {
+  it('leaves the rows, and comes back as it was', () => {
+    const { needs, state, wait, advance } = desk([card()])
+    needs.attached(true)
+    wait('Run it?')
+    needs.pane('a1', 'req-1', 'Which scope?')
+    const first = needs.rows().find(({ kind }) => kind === 'card')
+    advance(5_000)
+    state.unlisted.add('a1')
+    expect(needs.rows().map(({ kind, agentId }) => [kind, agentId])).toEqual([['wait', 'a1'], ['pane', 'a1']])
+    advance(5_000)
+    state.unlisted.delete('a1')
+    // Its id, its age and its ring as they were.
+    expect(first).toMatchObject({ id: '0a1b2c3d', at: CLOCK, newAt: 1_000 })
+    expect(needs.rows().find(({ kind }) => kind === 'card')).toEqual(first)
+  })
+
+  it('neither rings nor takes the screen when back on the list, on a dial that rang it', () => {
+    const { needs, state } = desk([card()])
+    const { frame } = dial()
+    expect(frame(needs.rows())?.items).toMatchObject([{ id: '0a1b2c3d', ring: true, take: true }])
+    state.unlisted.add('a1')
+    expect(frame(needs.rows(), 61_000)?.items).toEqual([])
+    state.unlisted.delete('a1')
+    const [item] = frame(needs.rows(), 62_000)!.items
+    expect(item).toMatchObject({ id: '0a1b2c3d' })
+    expect(item).not.toHaveProperty('ring')
+    expect(item).not.toHaveProperty('take')
+  })
+})
+
 describe("a dial's frame", () => {
   it('is the whole list, one row of each kind', () => {
     const { frame } = dial()
@@ -581,42 +614,6 @@ describe("a dial's frame", () => {
         { id: '0a1b2c3d', agentId: 'a1', name: 'Agent a1', machine: 'Mac', engine: 'claude', text: 'Waiting · Merge it?', ageS: 60, kind: 'card', act: 'v', where: 'Orca', ring: true, take: true },
       ],
     })
-  })
-
-  it('says once of a row that says it, and of no other row', () => {
-    expect(dial().items([row({ where: 'Harness', act: '', once: true }), nth(1)])).toMatchObject([{}, { once: 1_001 }])
-    expect(dial().items([nth(1)])?.[0]).not.toHaveProperty('once')
-  })
-
-  // A lost frame takes its ring with it: the stamp on every frame is how the dial still learns the row is new again (C7).
-  it('stamps once with when the row last became new, on every frame of it', () => {
-    const { frame } = dial()
-    const once = row({ once: true, newAt: 1_234.7 })
-    expect(frame([once])?.items[0]).toMatchObject({ ring: true, once: 1_235 })
-    expect(frame([once], 61_000, true)?.items[0]).toMatchObject({ once: 1_235 })
-    expect(frame([once], 61_000, true)?.items[0]).not.toHaveProperty('ring')
-  })
-
-  it.each([[undefined, 0], [0, 1], [999_999_999_998.5, 999_999_999_999], [5_000_000_000_000, 999_999_999_999]])(
-    'stamps once of a row new at %s as %d: 0 is never new', (newAt, once) => {
-      expect(dial().items([row({ once: true, newAt })])?.[0].once).toBe(once)
-    })
-
-  it('says no once of a row without it, new as it is', () => {
-    const { needs, state, wait } = desk([card(), card({ id: '0a1b2c3e', host: 'harness', session: undefined, kind: 'proceeding' })])
-    needs.attached(true)
-    state.now += 5_000
-    wait('Run it?')
-    needs.pane('a2', 'req-1', 'Which scope?')
-    const rows = needs.rows()
-    expect(rows.map(({ kind, newAt }) => [kind, newAt !== undefined])).toEqual([['card', true], ['card', true], ['wait', true], ['pane', true]])
-    for (const item of dial().frame(rows)!.items) expect(item).not.toHaveProperty('once')
-  })
-
-  it('is sent again when a once row became new again, though it rings for none', () => {
-    const { frame } = dial(5_000)
-    frame([row({ once: true })])
-    expect(frame([row({ once: true, newAt: 2_000 })])?.items[0]).toMatchObject({ once: 2_001 })
   })
 
   it('is empty once the last row went', () => {
@@ -639,7 +636,7 @@ describe("a dial's frame", () => {
 
   it.each<[string, Partial<NeedRow>]>([
     ['its words', { text: 'Waiting · Merge what?' }], ['its button', { act: '' }], ['its take', { takes: false }],
-    ['its place', { where: 'Ghostty' }], ['its ring', { newAt: 2_000 }], ['its once', { once: true }],
+    ['its place', { where: 'Ghostty' }], ['its ring', { newAt: 2_000 }],
   ])('is sent again for %s', (_, over) => {
     const { frame } = dial()
     frame([row()])
@@ -931,7 +928,7 @@ describe('the eight a frame holds', () => {
 describe("a frame's bytes", () => {
   /** Eight rows with every field as wide as it can be, in a frame. */
   const widest = (over: Partial<NeedRow> = {}) => dial().frame(Array.from({ length: 8 }, (_, n) => row({
-    id: `${n}${'"'.repeat(14)}`, agentId: '"'.repeat(47), engine: '"'.repeat(11), text: '"'.repeat(239), where: '"'.repeat(23), act: 'vc', at: 0, once: true,
+    id: `${n}${'"'.repeat(14)}`, agentId: '"'.repeat(47), engine: '"'.repeat(11), text: '"'.repeat(239), where: '"'.repeat(23), act: 'vc', at: 0,
     newAt: 999_999_999_999, ...over,
   })), 60_000, false, () => ({ name: '"'.repeat(39), machine: '"'.repeat(39) }))
 
@@ -939,8 +936,9 @@ describe("a frame's bytes", () => {
     const frame = widest()
     expect(frame?.items).toHaveLength(8)
     expect(frame?.items).toMatchObject(Array(8).fill({
-      ageS: 86_400, text: '"'.repeat(239), ring: true, take: true, once: 999_999_999_999,
+      ageS: 86_400, text: '"'.repeat(239), ring: true, take: true,
     }))
+    for (const item of frame!.items) expect(item).not.toHaveProperty('once')
     expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(7_936)
   })
 
