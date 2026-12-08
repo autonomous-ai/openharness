@@ -1921,6 +1921,34 @@ static void nav_test_unplaced_agent_when_the_window_moves(void) {
     CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);
     CHECK(N.depth == depth && top()->view == POD_V_TALK && !strcmp(top()->agent, "a5") && !strcmp(top()->tab_id, "s1"));
 }
+// The window moves to a tab the Pro hides (no agent: selected == tab_count) while the room holds a5, still left out of
+// every tab: follow_tab leaves the screen alone, so the room it opened in keeps it, and a talk goes on.
+static void window_on_shell(void) {
+    static const char *x[] = {"a1", "a2", "a3"};
+    const char *const *ids[3] = {x, NULL, NULL};
+    uint8_t cnt[3] = {3, 0, 0};
+    cable_swarm_t it[3] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 2, 2}, {"s3", "Shell", 0, 1}};
+    pod_model_swarms(&M, it, ids, cnt, 3, "s3", NULL, 0);
+}
+static void nav_test_unplaced_agent_when_the_window_moves_to_a_hidden_tab(void) {
+    ids_left_out(NULL, 0);
+    open_notice("a5");
+    CHECK(!strcmp(top()->agent, "a5") && !strcmp(top()->tab_id, "s1"));
+    const uint8_t depth = N.depth;
+    window_on_shell();
+    CHECK(M.tab_count == 2 && M.selected == M.tab_count && !M.tabs[1].members_known);
+    CHECK(!pod_nav_follow_tab(&N, &M));
+    pod_nav_sync(&N, &M);
+    CHECK(N.depth == depth && !strcmp(top()->agent, "a5") && !strcmp(top()->tab_id, "s1"));
+    // Busy: the sync alone.
+    ids_left_out(NULL, 0);
+    open_notice("a5");
+    CHECK(act(POD_A_TALK, 0, 100).fx == POD_FX_VOICE_BEGIN && top()->view == POD_V_TALK);
+    const uint8_t talking = N.depth;
+    window_on_shell();
+    CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);
+    CHECK(N.depth == talking && top()->view == POD_V_TALK && !strcmp(top()->agent, "a5") && !strcmp(top()->tab_id, "s1"));
+}
 // A pick of the app already shown opens its first agent's room at once; the pick still goes to the Mac.
 static void nav_test_pick_shown_app_opens(void) {
     ring();
@@ -2068,6 +2096,7 @@ int main(void) {
     nav_test_back_tab_agent_over_app_ring();
     nav_test_front_tab_when_ids_left_out();
     nav_test_unplaced_agent_when_the_window_moves();
+    nav_test_unplaced_agent_when_the_window_moves_to_a_hidden_tab();
     nav_test_pick_shown_app_opens();
     nav_test_working_card_room();
     nav_test_home_lands_on_room_tab();
