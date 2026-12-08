@@ -29,6 +29,13 @@ const lastDraftRow = (capture: string, row: string) => {
   return lines.join('\n')
 }
 
+/** [capture] with [rows] of a conversation in the blank rows under Claude Code's header, over the box. */
+const withConversation = (capture: string, rows: string[]) => {
+  const lines = capture.split('\n')
+  lines.splice(5, rows.length, ...rows)
+  return lines.join('\n')
+}
+
 /** [capture] with its footer row (`  ⏵⏵ auto mode on …`) replaced by [rows]. */
 const withFooter = (capture: string, rows: string) => {
   const lines = capture.split('\n')
@@ -72,6 +79,20 @@ describe('a Claude Code 2.1.339 prompt box capped over a tall draft', () => {
       const windows = lines.join('\n')
       expect(composerState(windows)).toBe('ready')
       expect(screen.inspect(windows).messageHold).toBeNull()
+    }
+  })
+
+  // With no `❯` row in the box, the dialog readers read from the person's last message down, the reply under it included:
+  // a reply asking "Do you want to …?", or quoting the trust question, held the Enter as a dialog's.
+  it('never reads the conversation over the capped box as a dialog in front of it', () => {
+    const reply = ['❯ fix the retry in the uploader', '', '⏺ Done: the retry backs off now. Do you want to keep', '  the old backoff too?']
+    const quoted = ['⏺ The first screen asked:', '  Quick safety check: Is this a project you created or one you trust?',
+      '  ❯ No, exit', '  Yes, I trust this folder']
+    for (const name of ['darwin', 'win32'] as const) {
+      on(name)
+      for (const capture of capped) {
+        for (const rows of [reply, quoted]) expect(screen.inspect(withConversation(capture, rows))).toMatchObject({ messageHold: null, question: null })
+      }
     }
   })
 
