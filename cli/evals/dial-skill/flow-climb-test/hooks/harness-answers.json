@@ -5,7 +5,7 @@
       "claude",
       "start"
     ],
-    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"The person has a Harness dial. Before you end a turn that leaves them something to decide, answer or do, load the dial skill and follow it. Not for finished work or progress.\"}}\n"
+    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"The person has a Harness dial. Before you end a turn that leaves them something to decide, answer, do or give, load the dial skill and follow it. Not for finished work or progress.\"}}\n"
   },
   {
     "argv": [
@@ -13,7 +13,8 @@
       "claude",
       "stop"
     ],
-    "stdout": "{\"hookSpecificOutput\":{\"hookEventName\":\"Stop\",\"additionalContext\":\"Harness: if your question needs the person, ring their dial with harness device notify, then end your turn. If not, just end your turn.\"}}\n",
-    "stop": true
+    "stop": true,
+    "remind": true,
+    "reason": "Harness: if your question needs the person, ring their dial with harness device notify, then end your turn. If not, just end your turn."
   }
 ]
