@@ -1777,8 +1777,6 @@ describe('a waiting card: what it became', () => {
   const HEARD = {
     done: ['answered_under_30s', 'unprompted'],
     tapped: ['maybe', 'maybe'],
-    sixth: ['maybe', 'none'],
-    full: ['maybe', 'none'],
     expired: ['maybe', 'none'],
     cleared: ['maybe', 'none'],
     // Its own Voice, that reached.
@@ -1798,8 +1796,6 @@ describe('a waiting card: what it became', () => {
   const UNHEARD = {
     done: ['answered_under_30s', 'answered_under_30s'],
     tapped: ['unknown', 'unknown'],
-    sixth: ['unknown', 'unknown'],
-    full: ['unknown', 'unknown'],
     gone: ['unknown', 'unknown'],
     expired: ['unknown', 'unknown'],
     cleared: ['unknown', 'unknown'],
@@ -1830,9 +1826,9 @@ describe('a waiting card: what it became', () => {
     })
 
     it.each(['claude', 'codex'] as const)('claude and codex: nothing without a prompt can be answered: %s', (agent) => {
-      const outcomes = (['done', 'prompted', 'sixth', 'full', 'replaced', 'tapped', 'gone', 'expired'] as const)
+      const outcomes = (['done', 'prompted', 'replaced', 'tapped', 'gone', 'expired'] as const)
         .flatMap((end) => TIMES.map(([ms]) => waitingOutcome(agent, end, false, ms)))
-      expect(outcomes).toHaveLength(8 * TIMES.length)
+      expect(outcomes).toHaveLength(6 * TIMES.length)
       expect(outcomes.filter((outcome) => outcome.startsWith('answered_'))).toEqual([])
     })
 
