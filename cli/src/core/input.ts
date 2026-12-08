@@ -172,13 +172,16 @@ function commandHold(_session: RegisteredSession, screen: ScreenReading | null, 
  * the Device's, core/deviceInput.ts).
  * A dialog says so itself, as for any message (`messageHold`): its rows read as text in the box. An engine that takes
  * typing mid-turn has its box read as Agent Messages' typed deliveries read it (`teamHold`), every row: its prompt row
- * alone missed a draft whose first row is empty, and a long one Claude Code caps (`↑ N more`) or lets outgrow the pane.
+ * alone missed a draft whose first row is empty, and a long one Claude Code caps (`↑ N more`) or lets outgrow the pane, its
+ * prompt row gone (`team_waiting_idle`). Only its draft verdicts: its dialog one also reads Claude Code's `Starting MCP
+ * servers` footer, under an empty box a message is typed into.
  */
 function deliveryHold(submission: SubmissionReader) {
   return (session: RegisteredSession, screen: ScreenReading | null, capture: string | null): string | null => {
     if (openclawHold(session, screen)) return OPENCLAW_NOT_READY
     if (capture === null || !screen) return BOX_NOT_EMPTY
-    const draft = submission.policy(session.engine)?.typesWhileBusy ? !!screen.teamHold : screen.pane.draft
+    const draft = screen.pane.draft || (submission.policy(session.engine)?.typesWhileBusy === true
+      && (screen.teamHold === 'team_waiting_draft' || screen.teamHold === 'team_waiting_idle'))
     return !screen.messageHold && draft ? BOX_NOT_EMPTY : null
   }
 }
