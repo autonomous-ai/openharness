@@ -8,8 +8,11 @@ const CHAT_ROW = /^chat about (this|these)$/i
 // offered on the device as if it were a real option.
 // Claude "Type something.", Command Code "Type something...", OpenCode "Type your own answer", Hermes
 // "Other (type your answer)". Same row in every dialog: it opens an editor instead of choosing, so it must
-// never be offered to the device as a selectable label.
-const TYPE_ROW = /^(type something\.{0,3}|type your own( answer)?|other \(type your (own|answer)\))$/i
+// never be offered to the device as a selectable label. Claude Code 2.1.339 says "Type something else"
+// (engines/claude/__fixtures__/question-4opt-2.1.339-60x24.txt).
+const TYPE_ROW = /^(type something( else)?\.{0,3}|type your own( answer)?|other \(type your (own|answer)\))$/i
+// A multi-select row's checkbox, `[ ]` or `[✔]`, after the row's number.
+const BOX_ROW = /^\s*[❯›>↑↓]?\s*\d+\.\s+\[/
 
 export function stripAnsi(value: string): string {
   return value.replace(/\u001b\[[0-9;:]*[A-Za-z]/g, '')
@@ -22,7 +25,9 @@ function norm(value: string): string {
 export function parseRow(line: string): QuestionRow | null {
   // Consume indentation once: two adjacent whitespace runs backtrack across
   // every possible split on the padded non-option lines in terminal captures.
-  const m = /^[❯›>]?\s*(\d+)\.\s+(.+?)\s*$/.exec(line.trimStart())
+  // Claude Code 2.1.339 marks the row a short pane cuts at its bottom `↓ 2. Postgres`, and one it cuts at its top
+  // `↑ 2. Postgres` (engines/claude/__fixtures__/question-2opt-2.1.339-60x13.txt, #4872): still the row.
+  const m = /^[❯›>↑↓]?\s*(\d+)\.\s+(.+?)\s*$/.exec(line.trimStart())
   if (!m) return null
   const raw = m[2]
   const box = /^\[([^\]])\]\s*(.*)$/.exec(raw)
@@ -72,7 +77,7 @@ function parseDownward(lines: string[], tabBar: number): PaneView {
   for (let i = tabBar + 1; i < lines.length; i++) {
     const row = parseRow(lines[i])
     if (row) {
-      if (/^\s*[❯›>]?\s*\d+\.\s+\[/.test(lines[i])) checkbox = true
+      if (BOX_ROW.test(lines[i])) checkbox = true
       rows.push(row)
       continue
     }
@@ -318,16 +323,20 @@ export function locateQuestionPane(capture: string): FoundDialog | null {
     const row = parseRow(lines[i])
     if (!row) continue
     rows.unshift(row)
-    if (/^\s*[❯›>]?\s*\d+\.\s+\[/.test(lines[i])) checkbox = true
+    if (BOX_ROW.test(lines[i])) checkbox = true
     if (row.number === '1') { start = i; break }
   }
   const enterSubmits = /enter to submit answer/i.test(lines[footer])
+  const answerable = rows.filter((r) => !CHAT_ROW.test(r.label) && !TYPE_ROW.test(r.label))
+  const typeRow = rows.find((r) => TYPE_ROW.test(r.label)) ?? null
   // Row 1 out of the pane: the dialog is open, but its question is gone. Codex's request_user_input keeps its footer while a
   // short pane cuts its top; Claude Code's fullscreen renderer keeps no history, so a dialog taller than its pane loses its
-  // question and row 1 (2.1.327-2.1.337, #4872). Any other footer counts only at the pane's bottom: an answered dialog whose
-  // top left the history stays in the scrollback over the prompt box that came back, and read as open it held that pane.
-  if (rows.length && start < 0 && (enterSubmits || footerAtBottom(lines, footer))) {
-    return { view: { kind: 'question', partial: true, ...(enterSubmits ? { enterSubmits } : {}), question: '', rows, multi: checkbox, typeRow: null }, at: footer }
+  // question and row 1 (2.1.327-2.1.337, #4872), and 2.1.339 may show none of its rows at all, only an option's
+  // description under the `↑ 26 more lines` it scrolled past (engines/claude/__fixtures__/question-huge-2.1.339-60x12.txt).
+  // Any other footer counts only at the pane's bottom: an answered dialog whose top left the history stays in the
+  // scrollback over the prompt box that came back, and read as open it held that pane.
+  if (start < 0 && (rows.length || scrolledAbove(lines, footer)) && (enterSubmits || footerAtBottom(lines, footer))) {
+    return { view: { kind: 'question', partial: true, ...(enterSubmits ? { enterSubmits } : {}), question: '', rows: answerable, multi: checkbox, typeRow }, at: footer }
   }
   if (start < 0 || rows.length === 0) return null
 
@@ -348,7 +357,6 @@ export function locateQuestionPane(capture: string): FoundDialog | null {
     break
   }
 
-  const answerable = rows.filter((r) => !CHAT_ROW.test(r.label) && !TYPE_ROW.test(r.label))
   return {
     view: {
       kind: 'question',
@@ -356,7 +364,7 @@ export function locateQuestionPane(capture: string): FoundDialog | null {
       question,
       rows: answerable,
       multi: checkbox,
-      typeRow: rows.find((r) => TYPE_ROW.test(r.label)) ?? null,
+      typeRow,
       dialog: dialogAbove(lines, start, footer),
     },
     at: footer,
@@ -366,6 +374,15 @@ export function locateQuestionPane(capture: string): FoundDialog | null {
 /** A key hint on a row of its own: the rest of a footer the pane wrapped (`Esc to cancel` under `… ctrl+g to edit in Vim ·`
  *  at 60 columns, Claude Code 2.1.337). */
 const HINT_ROW_RE = /^\s*(?:(?:esc|enter|tab|shift\+tab)\b|ctrl\+\S)/i
+
+/** The mark Claude Code puts over its footer when a short pane hides part of a dialog: `↑ 26 more lines` (2.1.337, 2.1.339). */
+const SCROLLED_RE = /^\s*[↑↓] \d+ more lines?\s*$/
+
+/** Whether the nearest text over the footer at `footer` is the dialog's scroll mark. */
+function scrolledAbove(lines: string[], footer: number): boolean {
+  for (let i = footer - 1; i >= 0; i--) if (lines[i].trim()) return SCROLLED_RE.test(lines[i])
+  return false
+}
 
 /** Whether nothing but blank rows and the footer's own wrapped hints sits under the footer at `footer`. */
 function footerAtBottom(lines: string[], footer: number): boolean {
