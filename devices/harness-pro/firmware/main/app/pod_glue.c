@@ -103,7 +103,7 @@ pod_out_t pod_ui_link(pod_ui_t *u, bool up)
         card_close(u, u->model.clock_ms);
         // The glass moved by itself, which ends the toast and the notice pill as any view move ends the round's toast;
         // the entry stays unread in Notices.
-        u->ban_on = u->ban_touch = u->notice_on = false;
+        u->ban_on = u->ban_touch = u->band_touch = u->notice_on = false;
     }
     if (up && !u->model.linked) {   // a real down -> up transition: the start runs again on this link on swarms this link brings
         u->started = u->room_lost;   // unless the drop closed a room: the person was somewhere, and the link back lands on Home
@@ -319,7 +319,15 @@ static bool swipes(const pod_ui_t *u)
     return f && (f->view == POD_V_AGENT || f->view == POD_V_RECAP || f->view == POD_V_TALK ||
                  f->view == POD_V_TABS || f->view == POD_V_INBOX);   // Home pages, the Inbox goes back
 }
-// Tap to talk: only on the agent's own screens (Agent, Recap). Not in the top band, not on the back crumb or the
+// How far the header's bottom (#4844, POD_BAR_H without the band) moves down: it follows the room's name, which the Needs
+// you band on the glass moves from PH_NAME_CY to PH_NAME_CY_BAND. The header still starts at y 0.
+static int head_y(const pod_ui_t *u)
+{
+    for (int i = 0; i < u->frame.hit_count; i++)
+        if (u->frame.hits[i].action == POD_A_NEED_BAND) return PH_NAME_CY_BAND - PH_NAME_CY;
+    return 0;
+}
+// Tap to talk: only on the agent's own screens (Agent, Recap). Not in the top band or the header, not on the back crumb or the
 // Notices hit, not on an agent that asks (voice stays refused there, so the tap does not arm and no notice fires).
 // Returns the agent id the tap would talk to, or NULL.
 // An agent with a question to answer here, which talking must not go around.
@@ -332,21 +340,22 @@ static const char *talk_target(const pod_ui_t *u)
 {
     const pod_frame_t *f = top(u);
     if (!f || u->ban_touch) return NULL;
-    if (u->start_y < POD_BAR_H) return NULL;   // nothing in the top band talks
+    if (u->start_y < head_y(u) + POD_BAR_H) return NULL;   // nothing in the top band or the header talks
     if (u->hit_valid && (u->hit.action == POD_A_BACK || u->hit.action == POD_A_INBOX)) return NULL;
     const char *id = (f->view == POD_V_AGENT || f->view == POD_V_RECAP) && f->agent[0] ? f->agent : NULL;
     if (!id) return NULL;
     const pod_agent_t *a = pod_model_find(&u->model, id);
     return a && !asks_here(&u->model, a) ? id : NULL;
 }
-// Tap on the header (#4844): the top band of the agent's own screens opens its app or terminal on the Mac, as the round
-// dial's tap does; a tap below talks. Only a contact the bar holds (never Talk or hands free), on no hit: a back crumb, a
-// bell or the toast keep their tap. An agent that asks here or whose machine is offline opens all the same, as on the round.
-// Returns the agent id, or NULL.
+// Tap on the header (#4844): the top of the agent's own screens (y 0 to head_y + POD_BAR_H) opens its app or terminal
+// on the Mac, as the round dial's tap does; a tap below talks. Never hands free, on no hit: a back crumb, a bell, the
+// toast or the Needs you band (inside the header's reach, its rectangle wins) keep their tap. An agent that asks here
+// or whose machine is offline opens all the same, as on the round. Returns the agent id, or NULL.
 static const char *head_target(const pod_ui_t *u)
 {
     const pod_frame_t *f = top(u);
-    if (!f || !u->bar || u->hit_valid || (f->view != POD_V_AGENT && f->view != POD_V_RECAP) || !f->agent[0]) return NULL;
+    if (!f || u->hands_free || u->hit_valid || u->start_y >= head_y(u) + POD_BAR_H) return NULL;
+    if ((f->view != POD_V_AGENT && f->view != POD_V_RECAP) || !f->agent[0]) return NULL;
     return pod_model_find(&u->model, f->agent) ? f->agent : NULL;
 }
 static bool wide(int dx, int dy) { return iabs(dx) * 2 > iabs(dy) * 3; }
@@ -640,7 +649,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         u->last_touch_ms = now_ms;
         u->nav.card.clarify_shut = false;   // since a Clarify's row went: its answer moves nothing from under the person
         u->landing[0] = u->landed[0] = 0;   // the person is driving: a ring that lands now opens nothing over them, a focus waits out the quiet
-        u->cancelled = u->dragging = u->hit_valid = u->ban_touch = false;
+        u->cancelled = u->dragging = u->hit_valid = u->ban_touch = u->band_touch = false;
         memset(&u->hit, 0, sizeof u->hit);   // a DOWN on nothing carries nothing over from the last contact
         if (u->hands_free && !pod_ui_talking(u)) u->hands_free = false;   // Talk ended some other way
         u->talk_armed = false;
@@ -681,10 +690,15 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         if (u->hit_valid && u->hit.action == POD_A_BANNER) {   // the toast takes the whole contact: no scroll, no swipe, no tap through it
             u->ban_touch = true;
             u->sw_ok = false;
+        } else if (u->hit_valid && u->hit.action == POD_A_NEED_BAND) {   // so does the band: its swipe down is not the bar's Notices
+            u->band_touch = true;
+            u->bar = u->sw_ok = false;
         }
-        // A header tap is armed the same way (its lift opens instead of talking): talk_target never takes the band.
-        const char *target = talk_target(u);
-        if (!target) target = head_target(u);
+        // A header tap is armed the same way (its lift opens instead of talking): talk_target never takes the band. Which
+        // of the two is decided here: the band may come or go, and the header with it, before the lift.
+        const char *target = talk_target(u), *head = target ? NULL : head_target(u);
+        u->talk_head = head != NULL;
+        if (head) target = head;
         if (target) {   // the tap belongs to this screen and this agent: if either changes before its lift, it does not act
             u->talk_armed = true;
             u->talk_depth = u->nav.depth;
@@ -695,7 +709,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     }
     if (!same_screen(u)) contact_drop(u);   // a feed replaced the screen under the finger: the rest of the contact is for nobody
     if (down) {
-        if (!u->down || u->cancelled || u->ban_touch) return none;
+        if (!u->down || u->cancelled || u->ban_touch || u->band_touch) return none;
         if (iabs(x - u->start_x) > POD_TAP_SLOP || iabs(y - u->start_y) > POD_TAP_SLOP) u->talk_armed = false;
         if (iabs(x - u->start_x) > POD_TAP_SLOP || iabs(y - u->start_y) > POD_TAP_SLOP) u->hit_valid = false;
         if (u->sw_ok) {
@@ -752,6 +766,16 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         }
         return none;
     }
+    if (u->band_touch) {   // a contact that began on the Needs you band: a tap or a swipe down opens the card at the row drawn
+        u->band_touch = false;
+        if (!was) return none;
+        const int dx = x - u->start_x, dy = y - u->start_y;
+        const bool tap = iabs(dx) <= POD_TAP_SLOP && iabs(dy) <= POD_TAP_SLOP && inside(&u->hit, x, y);
+        if (!tap && !(dy >= POD_BAR_SWIPE && iabs(dy) * 2 > iabs(dx) * 3)) return none;
+        *changed = true;
+        card_open(u, u->hit.id, now_ms);   // a row gone since the draw opens nothing: the redraw shows what is left
+        return none;
+    }
     // A swipe down from the top band opens the Inbox; on the Inbox, nothing. Unlinked, nothing either: Home is the first
     // screen alone, as the round dial's Home while not connected.
     if (was && u->bar && u->model.linked) {
@@ -803,7 +827,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         return pod_nav_act(&u->nav, &u->model, dx < 0 ? POD_A_NEXT : POD_A_PREV, 0, now_ms);
     }
     if (was && talk && !u->dragging) {   // a tap on the agent's own screen: talk to it, or open its app from the header
-        if (u->start_y < POD_BAR_H) return head_open(u);
+        if (u->talk_head) return head_open(u);
         *changed = true;
         return talk_fire(u, now_ms);
     }
@@ -867,7 +891,7 @@ pod_out_t pod_ui_touch_cancel(pod_ui_t *u)
     u->down = false;
     u->cancelled = true;
     u->hit_valid = false;
-    u->ban_touch = false;
+    u->ban_touch = u->band_touch = false;
     // A recording a tap started does not depend on this contact: it stays open, and the next tap sends it.
     u->talk_armed = u->bar = false;
     if (!pod_ui_talking(u)) u->hands_free = false;

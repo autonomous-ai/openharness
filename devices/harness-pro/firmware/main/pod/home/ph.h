@@ -3,6 +3,7 @@
 #include "pod/needs.h"
 #include "pod/pod_view.h"
 
+// The card while nav->card.up, else the top frame's view, then the Needs you band over it (ph_band).
 void ph_render(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms);
 
 // ---- chrome (ph_chrome.c): the Update screen's bar and the equaliser ------------------------------------
@@ -25,8 +26,19 @@ enum { PH_HOME_BG = 0x151413,
 
 // Home's equaliser: four 8 px bars 5 px apart (47 wide) in a 36 px box at (x, y), PH_ROOM_GREEN, a triangle wave between 40 % and 100 %, 900 ms.
 void ph_working_mark_big(ht_scene_t *, int x, int y, uint32_t now_ms);
-// A title centred on x 360 at y 46 (ph_sb_26, PH_ROOM_INK), control characters as spaces, cut with an ellipsis at 640 px: the room's name, "Notices".
-void ph_title(ht_scene_t *, const char *);
+// The room's name: centred on y PH_NAME_CY, PH_NAME_CY_BAND (20 px lower, clear of it) while the Needs you band shows. The band (mockup
+// pro-needs-pending-v1 option 3): x PH_BAND_X, PH_BAND_W wide, PH_BAND_H tall from the top edge.
+enum { PH_NAME_CY = 46, PH_NAME_CY_BAND = 66, PH_BAND_X = 235, PH_BAND_W = 250, PH_BAND_H = 44 };
+// A title centred on x 360 and on y cy (ph_sb_26, PH_ROOM_INK), control characters as spaces, cut with an ellipsis at 640 px: the room's name.
+void ph_title(ht_scene_t *, const char *, int cy);
+// N, the Needs you rows that wait (ht_needs_waiting), when the band shows on this frame, else 0; `first` (may be NULL) the first such row,
+// -1 when none. It shows with needs on, the card down, and the top frame Home (none, TABS or TAB) or an AGENT frame whose agent does not
+// open on its recap (that frame draws the recap: no band, as on Recap). Talk, Recap and Notices have none.
+int ph_band_count(const pod_nav_t *, const pod_model_t *, int *first);
+// The band, when ph_band_count > 0: PH_LETTER_BADGE, its bottom corners rounded 22 px and its top ones square, `Needs you · N` in ph_sb_22 and
+// PH_LETTER_INK with a 16 x 10 down chevron 8 px after it (pod_tri), the two centred on x 360 and y 22. One POD_A_NEED_BAND hit over it,
+// arg N, id the first waiting row.
+void ph_band(pod_out_frame_t *, const pod_nav_t *, const pod_model_t *);
 // Whether the agent has recap text (a non-empty line).
 bool ph_has_recap(const pod_agent_t *);
 // Text on one line, vertically centred on cy (the lowercase band), cut with an ellipsis at w px.
@@ -184,7 +196,7 @@ pod_scene_t ph_work_scene(const pod_agent_t *);
 // The agent's pet in `scene`, 2x, its feet on `foot`, centred on cx (an engine with no pet: its 72 px logo or the ">_" outline). Returns the top of what is drawn.
 int ph_room_pet(ht_scene_t *, const pod_model_t *, const pod_agent_t *, pod_scene_t scene, int cx, int foot, uint32_t now_ms, uint32_t started_ms);
 // The room's frame: the scene ground (PH_ROOM_BG), no glow (a flat block bands and shows its edge), the agent's name centred on x 360 (ph_title:
-// ph_sb_26, cut with an ellipsis at 640 px). No dots.
+// ph_sb_26, cut with an ellipsis at 640 px) on y PH_NAME_CY, PH_NAME_CY_BAND while the band shows (ph_band_count). No dots.
 void ph_room_chrome(pod_out_frame_t *, const pod_nav_t *, const pod_model_t *, const pod_agent_t *);
 // A faint floor shadow (one pod_grad_aa, 12 % black, a 28 px pill 3/4 of w wide), centred on x = cx and on y = foot.
 void ph_room_floor(ht_scene_t *, int cx, int foot, int w);

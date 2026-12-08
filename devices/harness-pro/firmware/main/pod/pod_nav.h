@@ -80,8 +80,10 @@ typedef enum {
     POD_A_NEED_ASIDE,   // the card's ✕
     POD_A_NEED_REPLY, POD_A_NEED_CLARIFY,
     POD_A_NEED_OPEN,    // the letter or the name
-    POD_A_RECAP_TEXT    // hit only: the Recap bubble when its text has more than 8 rows; arg the scroll end in px. The glue
+    POD_A_RECAP_TEXT,   // hit only: the Recap bubble when its text has more than 8 rows; arg the scroll end in px. The glue
                         // scrolls the frame with it, pod_nav_act ignores it.
+    POD_A_NEED_BAND     // hit only: the `Needs you · N` band; arg N, id the first waiting row. The glue opens the card at
+                        // that row, pod_nav_act ignores it.
 } pod_action_t;
 
 typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_END, POD_FX_VOICE_ABORT, POD_FX_AGENT_OPEN,

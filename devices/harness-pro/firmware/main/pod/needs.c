@@ -151,6 +151,17 @@ const ht_need_t *ht_needs_of(const ht_needs_t *n, const char *agent)
         if (n->row[i].kind != HT_NEED_CARD && !strcmp(n->row[i].agent, agent)) return &n->row[i];
     return NULL;
 }
+int ht_needs_waiting(const ht_needs_t *n, int *first)
+{
+    int count = 0;
+    if (first) *first = -1;
+    for (int i = 0; i < n->count; i++) {
+        if (ht_need_proceeds(&n->row[i]) || n->row[i].state == HT_NEED_OPENED) continue;
+        if (first && *first < 0) *first = i;
+        count++;
+    }
+    return count;
+}
 bool ht_needs_send(ht_needs_t *n, const char *id, uint8_t kind, const char *request, uint32_t now)
 {
     int at = find(n, id);

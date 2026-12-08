@@ -58,6 +58,7 @@ typedef struct {
     char ban_agent[ID_MAX];
     uint32_t ban_until;
     bool ban_on, ban_touch;
+    bool band_touch;             // a contact that began on the Needs you band (POD_A_NEED_BAND): a tap or a swipe down opens its card
     // player.library sweep: see pod_ui_sweep_*.
     struct {
         bool active, restart, ever;
@@ -92,6 +93,7 @@ typedef struct {
     char down_agent[ID_MAX], down_tab[SWARM_ID_MAX];
     // Tap to talk: armed at a DOWN that may talk, fired by its lift if the finger stayed within POD_TAP_SLOP (pod_ui_touch, on the touch task).
     bool talk_armed, bar, edge;   // bar: the contact began in the top edge (y < POD_BAR_H) of a non-Talk screen: a swipe down opens the Inbox; edge: the contact began in the bottom zone (y >= POD_BOTTOM_Y) of a room or a recap: a swipe up goes Home, and it scrolls nothing
+    bool talk_head;    // the armed tap began on the header (head_target): its lift opens the agent's app, never talks
     bool hands_free;   // a tap started a recording; the next new tap sends it (cleared by END, ABORT, talk_over)
     uint8_t talk_depth;
     pod_view_t talk_view;            // the screen (nav depth and view) and agent the tap was armed on: it fires only there
