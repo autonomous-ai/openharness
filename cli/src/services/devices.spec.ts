@@ -47,7 +47,7 @@ import { cursorDataDir } from '../engines/cursor/contract.js'
 import { routeVoiceTask } from '../lib/voiceRouter.js'
 import { DIAL_FILE_METRICS, DIAL_USAGE_FILE } from '../lib/dialUsageContract.js'
 import { NOTICE_AGENT_MS } from '../lib/dialNotice.js'
-import { DEVICES_FALLBACKS, DEVICES_REQUESTS, emptyPorts, ServiceUnavailableError, type AgentView, type CoreApi, type CorePorts, type DevicesPort } from '../core/api.js'
+import { DEVICES_FALLBACKS, DEVICES_REQUESTS, emptyPorts, ServiceUnavailableError, type AgentView, type CoreApi, type CorePorts, type DevicesPort, type TurnDelivery } from '../core/api.js'
 import { createDeviceHookCalls } from '../core/deviceHookCalls.js'
 import type { ObservedAsked, ObservedHookEvent } from '../core/observedHook.js'
 import { createServiceHost } from '../core/serviceHost.js'
@@ -9709,7 +9709,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     advertised: vi.fn(view),
     byAgent: vi.fn((agentId: string) => {
       const session = view().find((one) => one.agentId === agentId)
-      return session && { agentId, engine: session.engine, active: true, runtimes: [{ backend: 'tmux', paneId: '%1' }], ...shown() } as AgentView
+      return session && { ...session, active: true, runtimes: [{ backend: 'tmux', paneId: '%1' }], ...shown() } as AgentView
     }),
   } })
   /** A core with one Harness agent, h1, in a pane, whose engine session the core bound as `s-h1`. */
@@ -12459,12 +12459,14 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(left(listener)).toEqual([])
       })
 
-      it('is pinned to its agent, its session and its line; another agent\'s card, and a pane\'s, is none', async () => {
+      // A Harness pane's too: its words go by the core's delivery, which tells whether they reached it (#4829).
+      it('is pinned to its agent, its session and its line, a Harness pane\'s too; another agent\'s card is none', async () => {
         const { listener, cards: [id] } = await rung([ASK])
         expect(pressed(id)).toEqual({ ok: true, name: 'api',
           pin: { id, agentId: ID, engine: 'claude', session: 'claude:sess-1', line: ASK, at: Date.now() } })
         expect(pressed(id, ID_2)).toEqual({ ok: false, message: 'Answered elsewhere.' })
-        expect(pressed(ring(listener, ASK, 's-h1'), 'h1')).toEqual({ ok: false, message: 'Answered elsewhere.' })
+        const own = ring(listener, ASK, 's-h1')
+        expect(pressed(own, 'h1')).toMatchObject({ ok: true, pin: { id: own, agentId: 'h1', engine: 'claude', session: 'claude:s-h1', line: ASK } })
       })
 
       // A person told that their words did not reach would say them again.
@@ -12510,6 +12512,157 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         port.observed(hook('turn-start'))
         expect(logs).toContain('[device] voice · mod')
         expect(logs.filter((line) => [WORDS, LINE, id, 'sess-1', 'sess-2', ID].some((word) => line.includes(word)))).toEqual([])
+      })
+
+      // Its own face refuses voice with the sentence that says what to do, and its card's Voice does the same (#4829).
+      it.each<[string, typeof TAB | null, number]>([
+        ['with no window, at its start', null, 0],
+        ['with a window on its tab, by its route', TAB, 1],
+      ])('on an outside Claude Code\'s card no route reaches says how to reach it, %s, and keeps the card', async (_, swarms, routed) => {
+        const { port, listener } = devices({ transcribe: async () => WORDS })
+        port.swarms(swarms)
+        // In a terminal whose app has a sentence of its own for none (Orca's is for its chats).
+        port.observed(hook('session-start', { hostHints: {} }))
+        await plugged([NEEDS], async ([dial]) => {
+          const id = ring(listener, ASK)
+          await eventually(() => expect(rows()).toEqual([expect.objectContaining({ id, act: 'v' })]))
+          const sends = vi.spyOn(host(), 'sendReply')
+          dial.voice({ agentId: ID, replyId: id })
+          await eventually(() => expect(framed(dial, 'voice.error'))
+            .toEqual([expect.objectContaining({ message: 'For voice, run: harness device claude enable' })]))
+          expect(sends).toHaveBeenCalledTimes(routed)
+        })
+        expect(left(listener)).toEqual([ASK])
+        expect(ends()).toEqual([])
+      })
+
+      // `turns.send` answers nothing of the pane, so its card could not close on "reached": its words go by the core's
+      // delivery, under an id of the devices' own, which tells (#4829).
+      describe('on a Harness pane\'s card', () => {
+        /** The devices beside h1, named `web`, in its pane: the core's deliveries, told back by [tell]. */
+        const paneRig = (over: Parameters<typeof devices>[0] = {}) => {
+          const core = bound()
+          vi.mocked(core.agents.displayName).mockReturnValue('web')
+          const listeners: Array<(event: TurnDelivery) => void> = []
+          vi.mocked(core.turns.onDelivery).mockImplementation((listener) => {
+            listeners.push(listener)
+            return () => {}
+          })
+          const all = withNeeds({ core, ...over })
+          all.port.swarms(null)
+          /** What the core was handed last to deliver: the agent, the words and the delivery's id. */
+          const delivered = () => vi.mocked(core.turns.deliver).mock.calls.at(-1)
+          const tell = (state: TurnDelivery['state'], reason?: string) => {
+            const [, , deliveryId] = delivered()!
+            for (const listener of listeners) listener({ deliveryId, sessionId: 's-h1', state, ...(reason && { reason }) })
+          }
+          return { ...all, core, delivered, tell }
+        }
+        const DIAL_ID = expect.stringMatching(/^dial:[0-9a-f-]{36}$/)
+
+        it('Voice delivers the words with the card quoted under a dial: id, never by turns.send, and the card goes once delivered', async () => {
+          const { listener, core, delivered, tell } = paneRig({ transcribe: async () => WORDS })
+          await plugged([NEEDS], async ([dial]) => {
+            const id = ring(listener, ASK, 's-h1')
+            await eventually(() => expect(items(framed(dial, 'needs').at(-1))).toEqual([expect.objectContaining({ id, act: 'vc' })]))
+            dial.voice({ agentId: 'h1', replyId: id })
+            await eventually(() => expect(delivered()).toEqual(['h1', reply(id, ASK), DIAL_ID]))
+            expect(left(listener, 's-h1')).toEqual([ASK])
+            tell('delivered')
+            await eventually(() => expect(framed(dial, 'voice.transcript')).toEqual([expect.objectContaining({ agentId: 'h1', text: WORDS })]))
+            const told = dial.heard.map(({ t }) => t)
+            expect(items(dial.heard[told.lastIndexOf('needs', told.indexOf('voice.transcript'))])).toEqual([])
+          })
+          expect(core.turns.send).not.toHaveBeenCalled()
+          expect(left(listener, 's-h1')).toEqual([])
+          expect(ends()).toEqual(['[device] notice · voice'])
+          expect(logs).toContain('[device] pane words · reached')
+        })
+
+        it('Clarify on a Claude Code card delivers Clarify\'s text, and the card goes', async () => {
+          const { listener, core, delivered, tell } = paneRig()
+          await plugged([NEEDS], async ([dial]) => {
+            const id = ring(listener, ASK, 's-h1')
+            await eventually(() => expect(items(framed(dial, 'needs').at(-1))).toEqual([expect.objectContaining({ id, act: 'vc' })]))
+            dial.say({ t: 'clarify', id, requestId: 'press-1' })
+            await eventually(() => expect(delivered()).toEqual(['h1', clarify(id, ASK), DIAL_ID]))
+            tell('started')
+            await eventually(() => expect(framed(dial, 'clarify.result')).toEqual([{ t: 'clarify.result', id, requestId: 'press-1', ok: true }]))
+          })
+          expect(core.turns.send).not.toHaveBeenCalled()
+          expect(left(listener, 's-h1')).toEqual([])
+          expect(ends()).toEqual(['[device] notice · clarify'])
+        })
+
+        it('still queued after 20 s is taken back, the dial says it is busy, and the card stays', async () => {
+          const { listener, core, delivered, tell } = paneRig()
+          const id = ring(listener, ASK, 's-h1')
+          const sent = speak(id, 'h1')
+          const [, , deliveryId] = delivered()!
+          await vi.advanceTimersByTimeAsync(19_999)
+          expect(core.turns.cancelDelivery).not.toHaveBeenCalled()
+          await vi.advanceTimersByTimeAsync(1)
+          expect(vi.mocked(core.turns.cancelDelivery).mock.calls).toEqual([[deliveryId]])
+          tell('rejected', 'cancelled')
+          expect(await sent).toEqual({ ok: false, message: 'web is busy. Say it when it is done.' })
+          expect(left(listener, 's-h1')).toEqual([ASK])
+          expect(rows()).toEqual([expect.objectContaining({ id, act: 'vc' })])
+          expect(logs).toContain('[device] pane words · busy')
+        })
+
+        it.each<[string, TurnDelivery['state'], string | undefined, string]>([
+          ['refused says it was not sent', 'rejected', 'queue_full', 'Not sent. Try again.'],
+          ['with no answer says its agent did not answer', 'unknown', undefined, 'web did not answer.'],
+        ])('a delivery %s, and the card stays', async (_, state, reason, message) => {
+          const { listener, tell } = paneRig()
+          const id = ring(listener, ASK, 's-h1')
+          const sent = speak(id, 'h1')
+          tell(state, reason)
+          expect(await sent).toEqual({ ok: false, message })
+          expect(left(listener, 's-h1')).toEqual([ASK])
+          expect(rows()).toEqual([expect.objectContaining({ id, act: 'vc' })])
+          expect(ends()).toEqual([])
+        })
+
+        it('a press under way as the devices stop is told its agent did not answer', async () => {
+          const { port, listener } = paneRig()
+          const sent = speak(ring(listener, ASK, 's-h1'), 'h1')
+          await port.stop()
+          expect(await sent).toEqual({ ok: false, message: 'web did not answer.' })
+          expect(logs).toContain('[device] pane words · unknown')
+        })
+
+        it('plain voice to it with a card on the dials goes by delivery, and reached closes its plain card and not its waiting one', async () => {
+          const { listener, core, delivered, tell } = paneRig({ transcribe: async () => 'run the tests' })
+          await plugged([NEEDS], async ([dial]) => {
+            ring(listener, ASK, 's-h1')
+            await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
+            ring(listener, LINE, 's-h1')
+            dial.voice({ agentId: 'h1' })
+            await eventually(() => expect(delivered()).toEqual(['h1', 'run the tests', DIAL_ID]))
+            expect(left(listener, 's-h1')).toEqual([ASK, LINE])
+            tell('delivered')
+            await eventually(() => expect(framed(dial, 'voice.transcript')).toEqual([expect.objectContaining({ agentId: 'h1' })]))
+          })
+          expect(core.turns.send).not.toHaveBeenCalled()
+          expect(left(listener, 's-h1')).toEqual([ASK])
+          expect(ends()).toEqual(['[device] notice · voice'])
+        })
+
+        // It answers ok whatever came of the words: nothing says they reached it.
+        it('plain voice to it with no card on the dials goes by turns.send as before, and closes nothing', async () => {
+          const { listener, core } = paneRig({ transcribe: async () => 'run the tests' })
+          await plugged([NEEDS], async ([dial]) => {
+            dial.voice({ agentId: 'h1' })
+            await eventually(() => expect(framed(dial, 'voice.transcript')).toEqual([expect.objectContaining({ agentId: 'h1' })]))
+          })
+          expect(vi.mocked(core.turns.send).mock.calls).toEqual([['h1', 'run the tests']])
+          expect(core.turns.deliver).not.toHaveBeenCalled()
+          // The cable session tells it spoke after each send that went: a card rung since is not closed by it.
+          ring(listener, LINE, 's-h1')
+          seen.host.spoke!('h1')
+          expect(left(listener, 's-h1')).toEqual([LINE])
+        })
       })
     })
 
@@ -23707,7 +23860,8 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
           expect(await waiting(all.port)).toEqual(said('claude', { shown: 1 }))
         })
 
-        it.each(['claude_pane', 'other'] as const)('%s: has none, so it counts nothing', async (kind) => {
+        // A Harness pane's has one: its words go by the core's delivery (#4829).
+        it.each(['other'] as const)('%s: has none, so it counts nothing', async (kind) => {
           const all = await four()
           const [id] = await rings(all, kind, ASK)
           expect(host().replyPin(id, AGENTS[kind].id)).toMatchObject({ ok: false })
