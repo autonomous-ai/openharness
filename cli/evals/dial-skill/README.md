@@ -800,9 +800,11 @@ is a hung run, and a person decides. A login's probe has no time of its own: the
   as any. Any other stops the pass after that run.
 - A `codex*` counts only when it can refresh the login: its home, its `CODEX_HOME` or else its `HOME`'s `.codex`, read
   from its environment by `ps -E`, is the eval's home, the account's `~/.codex` or the login's folder, by the folder it
-  is. One whose environment cannot be read counts. Any other is passed by, with one line: `Codex passed by · pid ·
-  path · its home is`. A process whose path as ps has it holds a space, as a title does, is a `codex*` only when the
-  kernel's name for it (`ucomm`) is too: npm's title, a command line ending in a spec named `codex*`, was taken for one.
+  is, or its `auth.json` is the login's file, as every pass's home links it. One whose environment cannot be read
+  counts. Any other is passed by, with one line: `Codex passed by · pid · path · its home is`. **Known risk:** a copy
+  of the login in another home is not seen. A process whose path as ps has it holds a space, as a title does, is a
+  `codex*` only when the kernel's name for it (`ucomm`) is too: npm's title, a command line ending in a spec named
+  `codex*`, was taken for one.
 - Codex processes are seen by snapshots, so one that lives a second or two may not be. Orca starts such ones, which may
   use the same login. They, and an app-server, may refresh it while a pass runs.
 - A stub shows nothing of how a real server takes two that refresh at once, or a token that was used, nor of TLS.
