@@ -1,6 +1,6 @@
 import type { ComposerState } from '../facets/screen.js'
 import { screenLines, typedToken } from '../kit/composer.js'
-import { claudeWindowsComposer } from '../kit/pane.js'
+import { claudeCappedRule, claudeWindowsComposer } from '../kit/pane.js'
 
 /**
  * A row of Claude Code's rule: all `─`, or `─` at both ends with text set in it. After `/rename`, Claude Code sets the
@@ -9,8 +9,6 @@ import { claudeWindowsComposer } from '../kit/pane.js'
  * still worked (task #2428, 2026-11-03). So three at the start, and one at the end.
  */
 export const CLAUDE_RULE = /^─{3,}(?:.*─)?$/
-/** The prompt box's top rule over a draft Claude Code caps (2.1.339, #4815), read untrimmed: drawn at the edge. */
-const CAPPED_RULE = /^─{3,} ↑ \d+ more ─+$/
 
 export function composerState(capture: string): ComposerState {
   const { lines } = screenLines(capture)
@@ -28,7 +26,7 @@ export function composerState(capture: string): ComposerState {
     // edge: a row the person typed is indented. With no such rule, the draft is taller than the pane, as before 2.1.339
     // (2.1.289 passed `maxVisibleLines` only in its fullscreen renderer), and every row above the bottom rule is one of
     // its. Either way, a dialog's rows are indented by one column, the conversation's start at the edge.
-    const top = lines.findLastIndex((line) => CAPPED_RULE.test(line))
+    const top = claudeCappedRule(lines)
     bottom = lines.findIndex((line, index) => index > top && CLAUDE_RULE.test(line.trim()))
     draft = lines.slice(top + 1, bottom)
     if (bottom < 1 || !draft.every((line) => !line || line.startsWith('  '))) return 'absent'
