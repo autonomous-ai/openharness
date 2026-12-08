@@ -54,7 +54,8 @@ The core stays small and secure, in the code and at run time: read
   inline/older-master compatibility path is the only live parser or runtime profile implementation
   composition in core. Screen reads are bounded and fenced to the worker connection and session binding
   ([screen boundary](../../../docs/design/2026-10-08-engine-screen.md)). Core keeps accepted profiles and control authority; native model drivers run in workers through [revocable control grants](../../../docs/design/2026-10-08-engine-model-control.md), and so does question navigation ([question control](../../../docs/design/2026-10-08-engine-question-control.md)). Whether a typed prompt was taken is read there too: core keeps the writer, every Enter and the verdict ([submission](../../../docs/design/2026-10-08-engine-submission.md)). Codex's shared app-server is spoken to from its worker under a stop grant; core keeps the process table, identity and the stop's decisions ([native control](../../../docs/design/2026-10-08-engine-native-control.md)). Their hooks never go to a worker: each engine declares them as data, and core applies the declaration in line with `engines/kit` mechanics (installing settings, refusing a delegated session, correcting a transcript, closing a turn on Stop; [hooks](../../../docs/design/2026-10-08-engine-hooks.md)). Nor does their launch: Codex's startup probe and retry, its own-login provider, folder trust and the resume repair are declared data too, which core applies in the pane's argv and script and in the engines' files before a spawn ([launch](../../../docs/design/2026-10-08-engine-launch.md)). See [runtime profiles](../../../docs/design/2026-10-08-engine-runtime.md).
-- `input.ts`, `questions.ts`: messages into a pane; an agent's question and its answer. Core matches an answer to the
+- `input.ts`, `questions.ts`: messages into a pane, and the keys a client presses (`agent_keys`, `createKeyRequest`);
+  an agent's question and its answer. Core matches an answer to the
   question on screen and holds the lease; Claude Code's and Codex's keys for each approved step come from their engine
   worker through a revocable grant (`engines/questionControls.ts`).
   `deviceInput.ts`: the pane writer lock every write takes, and a device's queued turns behind it.
@@ -82,8 +83,8 @@ The core stays small and secure, in the code and at run time: read
   read as typed data, and the made-up branches they name. `messagesLink.ts`: Agent Messages out of this process (the edge host): which of its deliveries may be
   written, as it last said, the few things it may ask (`MESSAGES_QUERIES`: the agents, this daemon, the account
   signed in here, the account's backend, its log's notice for the windows, shared tabs' keys and relay, whether its
-  harnesses work (`activity`, with a one-line summary of what each does when asked), and that a
-  roster changed), the desk's changes and changes to its switch (the account's, as the core keeps it), and the ask
+  harnesses work (`activity`, with a one-line summary of what each does when asked), that a
+  roster changed, and a product counter, as any service counts one (`count`, core/agentQueries.ts)), the desk's changes and changes to its switch (the account's, as the core keeps it), and the ask
   for it as the core starts. Its backend ask is held to `MESSAGES_BACKEND_ROUTES`, an allowlist of method and
   whole path (the tab listing and a tab's leader, and shared tabs' shares, rosters, invitations, members and moves): the process holds
   no credential, so every route listed there is a route that process could call as the account. `tab_key` and

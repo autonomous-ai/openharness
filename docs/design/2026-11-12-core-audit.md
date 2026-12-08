@@ -305,6 +305,17 @@ sees an engine switch itself: a Product Manager it finds stopped within two minu
 (this machine's handoff receipt) is switching, and its reopen is held (`superTabs/leadSwitch.ts`). The core's process
 with the Swarm on: 563 -> 561 files, 96,222 -> 95,875 lines; off, 548 files, 94,658 -> 94,523 lines (13 November).
 
+An exception, for input (the repo owner, 2026-12-08, option (a2)). The core offers `agent_keys` (`core/input.ts`
+`createKeyRequest`): up to 16 of `LEGACY_KEYS`' keys pressed in order in one agent's pane, one request at a time per
+pane, under the pane's write lock and the control lease, for the owner alone (a process on this computer, or the
+owner's paired app, sealed over the relay). Why: a key is input, the core's own work. Unlike `core/terminals/panes.ts`,
+the door answers every client of the local API, not a list of services; Agent Messages is its first and only client
+today. Part of the same exception (PM, 2026-12-08): `core/messagesLink.ts` answers `count`, so Agent Messages counts its
+key commands (AGENTS.md: a new path emits its measures). It is the check every other service's count already gets
+(`core/agentQueries.ts` `count`, names only from `lib/serviceMetrics.ts` `SERVICE_METRICS`), and adds no name of its own
+to the core. What stays out: who may press which keys in a team tab is Agent Messages' own, in its process. No file
+joins the core's process.
+
 ### 4. Modes where everything runs in the core
 
 - **Harness OS** runs the core alone, with every service inside it: 113,149 more lines. A decision, below.
