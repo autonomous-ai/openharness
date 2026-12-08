@@ -170,10 +170,17 @@ function commandHold(_session: RegisteredSession, screen: ScreenReading | null, 
  * from the pane as read: what holds an OpenClaw's message, then text in the box, a person's draft the delivery would be
  * typed into and sent with (#4843), or a pane not read, which may hold one. It waits for an empty box (lib/sessionInput.ts;
  * the Device's, core/deviceInput.ts).
- * A dialog says so itself, as for any message (`messageHold`): its rows read as text in the box.
+ * A dialog says so itself, as for any message (`messageHold`): its rows read as text in the box. An engine that takes
+ * typing mid-turn has its box read as Agent Messages' typed deliveries read it (`teamHold`), every row: its prompt row
+ * alone missed a draft whose first row is empty, and a long one Claude Code caps (`↑ N more`) or lets outgrow the pane.
  */
-function deliveryHold(session: RegisteredSession, screen: ScreenReading | null, capture: string | null): string | null {
-  return openclawHold(session, screen) ?? (capture === null || !screen || (!screen.messageHold && screen.pane.draft) ? BOX_NOT_EMPTY : null)
+function deliveryHold(submission: SubmissionReader) {
+  return (session: RegisteredSession, screen: ScreenReading | null, capture: string | null): string | null => {
+    if (openclawHold(session, screen)) return OPENCLAW_NOT_READY
+    if (capture === null || !screen) return BOX_NOT_EMPTY
+    const draft = submission.policy(session.engine)?.typesWhileBusy ? !!screen.teamHold : screen.pane.draft
+    return !screen.messageHold && draft ? BOX_NOT_EMPTY : null
+  }
 }
 
 /** What holds a typed delivery from the pane as read: the same draft and dialog checks as a person's own message. */
@@ -199,6 +206,7 @@ export function sessionInputDeps(
   const { resolve, terminal, deliveries, device, clients, agentIdFor, openTurn, emit, firstTask } = deps
   const { captureTerminal, validateTerminal, keyTerminalAction } = terminal
   const writeMessage = messageWriter(deps)
+  const holdDelivery = deliveryHold(deps.submission)
   return {
     ...(deps.moveGate ? { moveGate: deps.moveGate } : {}),
     ...(firstTask ? {
@@ -222,7 +230,7 @@ export function sessionInputDeps(
     validateRuntime: validateTerminal,
     // Under the pane's write lock, typed into a running turn (an OpenClaw's, only once it can send): a person's message into
     // the box as it stands, their own draft included; a delivery only into an empty box, read in the lock.
-    inject: (id, text, delivery) => deviceInput().legacyWrite(id, () => writeMessage(id, text, delivery ? deliveryHold : openclawHold)),
+    inject: (id, text, delivery) => deviceInput().legacyWrite(id, () => writeMessage(id, text, delivery ? holdDelivery : openclawHold)),
     injectCommand: (id, line) => deviceInput().legacyWrite(id, () => writeMessage(id, line, commandHold)),
     // An Agent Messages turn waits for a ready composer, and for its mailbox to still want it written.
     injectTeam: (id, text, deliveryId) => deviceInput().legacyWrite(id, async () => {
@@ -273,7 +281,7 @@ export function deviceInputDeps(
     getSession: id => resolve(id),
     validateRuntime: validateTerminal,
     // The Device holds the pane's write lock itself while it writes, and types only into an empty box, as a delivery does.
-    inject: (id, text) => writeMessage(id, text, deliveryHold),
+    inject: (id, text) => writeMessage(id, text, deliveryHold(deps.submission)),
     sendKey: keyTerminalAction,
     capture: captureTerminal,
     submission: deps.submission,
