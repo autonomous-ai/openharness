@@ -3817,6 +3817,19 @@ static void band_rows_change_under_finger(void) {
     CHECK(pod_ui_touch(&U, false, BAND_TAP, 2050, &changed).fx == POD_FX_NONE && changed);
     CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
 }
+// #4866 over the band: a1 leaves the roster under a finger on its room's band and Home, which draws a band at the same place, comes
+// up. The lift is the room's contact on another screen: it opens no card; a new tap on Home's band does.
+static void band_contact_on_a_replaced_screen(void) {
+    band_room();
+    bool changed = false;
+    t_(true, BAND_TAP, 2000);
+    pod_ui_roster(&U, NO_A1, 3);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS);
+    render(2020);
+    CHECK(find(POD_A_NEED_BAND));
+    CHECK(pod_ui_touch(&U, false, BAND_TAP, 2050, &changed).fx == POD_FX_NONE && !pod_ui_card_up(&U));
+    CHECK(tap_(BAND_TAP, 3000).fx == POD_FX_NONE && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
+}
 // Review Focus 5: the card took the screen and ✕ closed it: the band counts every row that waits; answered on the
 // computer, N drops; none left, a link drop or the update: no band.
 static void band_everyday(void) {
@@ -4048,6 +4061,7 @@ int main(void) {
     band_under_hands_free_sends();
     band_under_toast();
     band_rows_change_under_finger();
+    band_contact_on_a_replaced_screen();
     band_everyday();
     band_moves_the_header();
     printf("test_ph_glue: %d checks ok\n", checks);
