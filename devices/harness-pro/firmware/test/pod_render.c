@@ -7,7 +7,8 @@
 //   <room>:toast[@<ms after it showed>] (the notice toast), ":bell" / ":banner" on a screen (unread entries; banner adds the toast), and the other
 //   apps' screens: tabs:switch, tabs:notices:switch, apps, apps:harness, apps:noicon, apps:nowindow, agent:chatgpt:seeit (apps_fixture), and the Needs you
 //   rows (needs_fixture): need:short|long|long:mid|long:end|one|answerin|pane|proceed|line|offline|again|sending|reply (the card over fw),
-//   inbox:needs, agent:fw:need, agent:be:needs (another room, the band), tabs:needs (Home on tab 0, the band), tabs:notices:needs. The demo is the
+//   inbox:needs, agent:fw:need, agent:be:needs (another room, the band), tabs:needs (Home on tab 0, the band), tabs:notices:needs, and a recap screen
+//   with the rows and the band: recap:<id>[:<suffix>]:need (recap:desk:short:need, recap:desk:long:need, recap:desk:long:mid:need). The demo is the
 //   HTML mockup's: the same agents, tabs and times. `--skin pets` is accepted and ignored (Pets is the only interface).
 #include <stdio.h>
 #include <stdlib.h>
@@ -501,6 +502,10 @@ int main(int argc, char **argv)
         snprintf(idbuf, sizeof idbuf, "%s", strchr(screen, ':') + 1);
         char *suffix = strchr(idbuf, ':');   // talk:<id>:send (the sending state, started 1 s after the talk) | agent:<id>:notice | agent:<id>:updated | agent:<id>:failed
         if (suffix) *suffix++ = 0;
+        if (suffix) {   // <suffix>:need: that screen with the Needs you rows (read above), its suffix matched without it
+            const size_t n = strlen(suffix);
+            if (n > 5 && !strcmp(suffix + n - 5, ":need")) suffix[n - 5] = 0;
+        }
         const char *id = idbuf;
         if (!open_agent(id)) { fprintf(stderr, "no such agent: %s\n", id); return 2; }
         if (screen[0] == 'a' && N.stack[N.depth - 1].view != POD_V_AGENT) pod_nav_act(&N, &M, POD_A_RECAP, 0, T0);
