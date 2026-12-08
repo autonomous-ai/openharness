@@ -11,7 +11,7 @@ import {
 } from '../lib/dialUsageContract.js'
 import type { NoticeKind, NoticeResult } from '../lib/dialNotice.js'
 import { UNKNOWN_APP } from './hosts/hostDetect.js'
-import type { NoticeCaller, NoticeEnd } from './notices.js'
+import { NOTICES_PENDING_MAX, type NoticeCaller, type NoticeEnd } from './notices.js'
 
 /** An agent as the dial sees it, by raw ids; held: every pane of it is held. */
 export interface DialAgent { engine: string; host: string; page: string; held: boolean }
@@ -119,7 +119,9 @@ const VOICES_WAITING_MAX = 16
 const DELIVERED_TURNS_MAX = 16
 const UNWAITED_TURNS_MAX = 16
 const ANNOUNCED_MAX = 16
-const WAITS_MAX = 64
+// Every open waiting and plain card is a wait of its own, up to the desk's forty, which can stay open for hours: the
+// prompts and pane questions beside them keep the 64 they had. As many can end at once (`--done all`), so as many are held.
+const WAITS_MAX = NOTICES_PENDING_MAX + 64
 // Far above the agents one person runs in a day; past it a day's later agents go uncounted, never twice.
 const HOOKED_MAX = 256
 const OPEN_AGENTS_MAX = 256
