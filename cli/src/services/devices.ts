@@ -1836,6 +1836,26 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** Its turn's mark, or it left (session-end, agent_deleted): what it rang before is not this turn's. */
   const clearRang = (agentId: string): void => { rangThisTurn.delete(agentId) }
 
+  // ── whether an agent's card rang in this turn (docs/plans/2026-11-17-dial-one-ring-per-turn-design.md) ───────────────
+  //
+  // One ring a turn: a card shown in a turn keeps that turn's end silent, never a later one's (#4825). Not Part 5's mark,
+  // which an outside agent's own turns keep: Claude Code starts one itself at a background command's end or another
+  // session's message, and its end was silent until the person prompted. The turn starts at a Harness agent's first card
+  // (dispatch) and at any prompt hook of an outside agent, whoever sent it (port.observed): the hook comes before the
+  // engine reads the prompt, so before any card of that turn, and a blocked stop's continuation sends none. The outside
+  // agents whose end a card can silence are hooked ones: an end with an answer comes only from the hooks' source and
+  // opencode's, whose agents never ring, and an Orca chat names its session only once a hook did.
+  /** The agents shown a card since their turn's start, at most RANG_MAX, the oldest out first: one id each, no time and no
+   *  text. A limited or no dial notice showed none: its turn's end may ring. */
+  const cardThisTurn = new Set<string>()
+  const noteCard = (agentId: string): void => {
+    cardThisTurn.delete(agentId)
+    cardThisTurn.add(agentId)
+    if (cardThisTurn.size > RANG_MAX) cardThisTurn.delete(cardThisTurn.values().next().value as string)
+  }
+  /** Its turn's start, or it left (session-end, agent_deleted): its card was an earlier turn's ring. */
+  const clearCard = (agentId: string): void => { cardThisTurn.delete(agentId) }
+
   // ── once an agent (docs/plans/2026-11-26-needs-you-right-design.md, Part 5) ─────────────────────────────────────────────
   //
   // A yes holds that agent's next one back until the person's next prompt to it (an outside agent's prompt by the person
@@ -1930,8 +1950,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (!began.has(event.agentId)) {
         began.set(event.agentId, Date.now())
         lastBegan.delete(event.agentId)
-        // A Harness agent's turn mark: an outside agent's is its prompt by the person or the dial.
-        if (!outside(event.agentId)) clearRang(event.agentId)
+        // A Harness agent's turn marks: an outside agent's are its prompts (port.observed).
+        if (!outside(event.agentId)) {
+          clearRang(event.agentId)
+          clearCard(event.agentId)
+        }
       }
       // Any card, not only a turn's first: a Codex continuation goes on in the turn its blocked stop left open.
       nudgeContinues(event.agentId)
@@ -2079,7 +2102,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // may be from an earlier turn, as a turn start no longer closes a waiting card: only one rung in this turn silences
     // its end (one ring a turn, docs/plans/2026-11-17-dial-one-ring-per-turn-design.md), never every later one (#4825).
     const notice = event.kind !== 'summary' || !notices.pending(event.agentId) ? null
-      : rangThisTurn.has(event.agentId) ? 'this turn' : 'earlier'
+      : cardThisTurn.has(event.agentId) ? 'this turn' : 'earlier'
     // So is the end it may announce: a turn started while the card waits is the agent's next, and spends it.
     if (event.kind === 'summary' || event.kind === 'error') count((usage) => usage.turnEnded(event.agentId))
     // And whether it ends Clarify's turn: the one after it, or before it, may have a card in the queue too.
@@ -3672,7 +3695,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         if (ask.engine && ask.sessionId && !clarifying(agentId)) noteRang(agentId)
         const { result, card } = notices.notify(ask)
         answer = card ? { result, id: card.id } : { result }
-        if (card) noticeShown(ask, card)
+        if (card) {
+          noteCard(agentId)
+          noticeShown(ask, card)
+        }
       })
       return answer
     }),
@@ -3782,7 +3808,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A tool card is a step for a `steps-v1` device and nothing for any other: the session drops it. A deleted agent's
     // failure leaves the round dial's drawer as an opened one does: kept, it came back at every attach until a tap on it.
     const gone = (frame as { type?: string; payload?: { agentId?: unknown } })
-    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { failureOpened(gone.payload.agentId); latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); lastBegan.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); needsChanged() }
+    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { failureOpened(gone.payload.agentId); latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); lastBegan.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearCard(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); needsChanged() }
     const step = cableStepFor(frame as Parameters<typeof cableStepFor>[0])
     if (step) { inOrder(step.agentId, () => { void cable.turnStep(step.agentId, step.step) }); return }
     const event = cableEventFor(frame as Parameters<typeof cableEventFor>[0])
@@ -4099,6 +4125,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
           clearRang(caller)
           clearNudged(caller)
         }
+        // Any prompt starts its turn, another session's message and a background command's end too, or its end: the card it
+        // showed was an earlier turn's ring (#4825).
+        if (caller) clearCard(caller)
         // The person's own prompt to it, by the dial's words too, never another session's message (2026-11-27): its other
         // card goes, as before; its waiting cards stay until it closes them (rule 5). None goes while a card's words are on
         // their way to it: those close that card alone, and this start may be theirs (Diego, 2026-11-30). Its waiting cards
