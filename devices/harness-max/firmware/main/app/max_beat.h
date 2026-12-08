@@ -22,6 +22,7 @@ typedef struct {
     // Talks from boot: started, sent, cancelled (✕ or a tap before the mic opened), cut by the 10 s silence rule, and
     // voice failures (a refused start, a voice error, a notice from pro_voice_tick, a clip lost to a DMA overrun).
     uint32_t talk, sent, cancel, silent, vfail;
+    bool ppa;   // max_display_ppa(): the PPA turns the strips; false once the CPU does
 } max_vitals_t;
 // The caller's line buffer: every number at UINT32_MAX fits.
 #define MAX_BEAT_LINE 448

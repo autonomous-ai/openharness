@@ -23,6 +23,7 @@ idf_component_register(
         "board/board_max.c"
         "board/max_i2c.c"
         "display/max_display.c"
+        "display/max_land.c"
         "display/max_panel.c"
         "display/max_touch.c"
         "display/max_turn.c"

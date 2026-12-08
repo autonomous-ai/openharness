@@ -38,6 +38,11 @@ for flipped in 0 1; do
     "$out/test_max_turn_$flipped"
 done
 
+# The wait for an in-flight PPA turn: landed, late in the grace, or lost. It runs on the render task, so the same guard.
+cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/display" -o "$out/test_max_land" "$here/test_max_land.c" \
+   "$fw/main/display/max_land.c"
+"$out/test_max_land"
+
 # One finger to tap or swipe, a second finger and a failed touch read in the middle of a gesture.
 cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -o "$out/test_max_gesture" "$here/test_max_gesture.c" \
    "$out/max_gesture.o"
