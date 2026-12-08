@@ -20,6 +20,8 @@ const HELLO_WITHIN_MS = 5_000
 const LAND_WITHIN_MS = 5_000
 /** The bound openRoom is given for each of its waits: the apps frame, then the room. */
 const OPEN_WITHIN_MS = 10_000
+/** A notice's toast is drawn at the next render, well within its 5 s on the glass (POD_TOAST_MS). */
+const TOAST_WITHIN_MS = 2_000
 
 // As the daemon greets a Pro (cableSession.ts): the window's tab list, and the apps with Claude's shown, made up.
 const WELCOME = { t: 'welcome', proto: 3, app: 'Harness', machine: { id: 'eval-mac', name: 'Eval Mac' }, selected: 'eval-mac',
@@ -311,6 +313,22 @@ describe("tier A's Pro on the Pro sim", () => {
     const screen = dial.faces.at(-1)?.screen
     expect(screen?.stack.at(-1)?.view).toBe('agent')
     expect(screen?.hits.filter((h) => x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h)).toEqual([])
+  })
+
+  // Another agent's notice toasts over the room for 5 s (ph_toast.c): a tap on the toast opens Notices, so the header
+  // tap must fall clear of it, or a scenario's tap during a toast would open Notices and leave the Pro there.
+  it("taps the header clear of another agent's toast: its agent.open, and Notices stay closed", async (ctx) => {
+    const dial = pro(ctx)
+    const end = await inRoom(dial)
+    await end.tell({ t: 'turn.error', agentId: 'eval-b', message: 'Eval: it broke' })
+    await run(dial, TOAST_WITHIN_MS, () => dial.faces.at(-1)?.screen?.hits.some((h) => h.action === 'banner') === true)
+    const screen = dial.faces.at(-1)?.screen
+    expect(screen?.hits.map((h) => h.action)).toContain('banner')
+    const [x, y] = HEADER_TAP
+    expect(screen?.hits.filter((h) => x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h)).toEqual([])
+    await dial.tap('eval-a')
+    expect(opens(end)).toEqual([['eval-a', undefined]])
+    expect(dial.faces.at(-1)?.screen?.stack.at(-1)?.view).toBe('agent')
   })
 
   it("strokes the agent screen: the host's scroll, down, moves and up", async (ctx) => {
