@@ -71,7 +71,7 @@ bool ht_needs_turn(ht_needs_t *, int delta);          // false: past an end
 bool ht_needs_next(ht_needs_t *);
 // Whether a contact that began at `touch_began` counts for nothing.
 bool ht_needs_dead(const ht_needs_t *, uint32_t touch_began, uint32_t now);
-// The newest wait or pane row of that agent that does not proceed (the Pro's asking face shows it); NULL: none. A card
+// The newest wait or pane row of that agent (the Pro's asking face shows it); NULL: none. A card
 // never shows on the agent's face, which keeps the agent's last recap: it is in Notices and on its own page, as on the
 // round dial (Diego, 2026-12-08).
 const ht_need_t *ht_needs_of(const ht_needs_t *, const char *agent);
