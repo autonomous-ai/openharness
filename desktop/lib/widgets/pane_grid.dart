@@ -475,9 +475,9 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
       count: panes.length,
       viewport: viewport,
       preset: app.presetFor(panes.length),
-      minimum: _MinTile.of(),
+      minimum: _MinTile.of(context),
       sizes: app.activeSwarm.paneSizes,
-    ).within(_maxColumns, viewport: viewport, minimum: _MinTile.of());
+    ).within(_maxColumns, viewport: viewport, minimum: _MinTile.of(context));
     final rect = geometry.rectangles[index];
     // Scrolls the least that puts the offset between [low] and [high], the
     // offsets at which the pane shows best.
@@ -602,7 +602,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
     count: count,
     viewport: viewport,
     preset: widget.notifier.presetFor(count),
-    minimum: _MinTile.of(),
+    minimum: _MinTile.of(context),
     sizes: widget.notifier.activeSwarm.paneSizes,
   );
 
@@ -641,7 +641,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         if (desk != null) {
           app.activeSwarm.arranged = desk.arrangement;
           app.activeSwarm.arrangedKey = desk.key;
-          final minimum = _MinTile.of();
+          final minimum = _MinTile.of(context);
           app.activeSwarm.arrangedMinimum = Size(
             (minimum.width + kPaneGap) / (desk.width + kPaneGap),
             (minimum.height + kPaneGap) / (desk.height + kPaneGap),
@@ -651,7 +651,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         final drawn = layout.within(
           _maxColumns,
           viewport: constraints.biggest,
-          minimum: _MinTile.of(),
+          minimum: _MinTile.of(context),
         );
         // A tile that asks for its own width (a Finder showing only its
         // files) takes it; its divider is not dragged while it does.
@@ -660,7 +660,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
           [for (final pane in visible) pane.fixedWidth],
           Size(drawn.width, drawn.height),
           gap: kPaneGap,
-          minOther: _MinTile.of().width,
+          minOther: _MinTile.of(context).width,
         );
         final tiles = pinned ?? drawn.rectangles;
         final rectangles = {
@@ -810,7 +810,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         .firstOrNull;
     final extent = Size(layout.width + kPaneGap, layout.height + kPaneGap);
     final reach = math.max(kPaneGap, _kDividerReach);
-    final floor = _MinTile.of();
+    final floor = _MinTile.of(context);
     final minimum = Size(
       (floor.width + kPaneGap) / extent.width,
       (floor.height + kPaneGap) / extent.height,
@@ -1053,7 +1053,7 @@ class _PresetCells extends StatelessWidget {
     TerminalFontScope.watch(context);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final minimum = _MinTile.of();
+        final minimum = _MinTile.of(context);
         final geometry = _SwarmGeometry(
           count: cells.length,
           viewport: constraints.biggest,
@@ -1304,7 +1304,7 @@ class _Lattice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     TerminalFontScope.watch(context);
-    final minTile = _MinTile.of();
+    final minTile = _MinTile.of(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         final n = cells.length;
@@ -1412,16 +1412,21 @@ class _Axis extends StatelessWidget {
 /// grid wider than the space it has, clipped, with nothing on screen saying
 /// why. So the divider stops where the terminal does.
 ///
-/// The font is one process-wide setting, so one measurement serves every tile.
+/// The font is one process-wide setting, so one measurement serves every tile
+/// on a screen of one pixel ratio.
 class _MinTile {
-  static TerminalStyle? _forStyle;
+  static (TerminalStyle, double)? _key;
   static Size _cached = Size.zero;
 
-  static Size of() {
+  /// The floor where [context] is drawn: its screen's pixel ratio sets the
+  /// height of a row.
+  static Size of(BuildContext context) {
     final style = terminalFontStore.value;
-    if (identical(style, _forStyle)) return _cached;
-    // The renderer measures its cell by laying out ten 'm' and dividing; do the
-    // same here rather than inventing a second idea of how wide a column is.
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    if ((style, ratio) == _key) return _cached;
+    // The renderer measures its cell by laying out ten 'm' and dividing, and
+    // lays each row on whole device pixels; do the same here rather than
+    // inventing a second idea of how big a cell is.
     final painter = TextPainter(
       text: TextSpan(
         text: 'mmmmmmmmmm',
@@ -1430,9 +1435,9 @@ class _MinTile {
       textDirection: TextDirection.ltr,
     )..layout();
     final cellW = painter.width / 10;
-    final cellH = painter.height;
+    final cellH = wholeDevicePixels(painter.height, ratio);
     painter.dispose();
-    _forStyle = style;
+    _key = (style, ratio);
     // The cells plus the pane's own chrome, which the terminal never gets:
     // its header, rule and padding (a Swarm tile's header is compact) and its
     // rim on both sides.
