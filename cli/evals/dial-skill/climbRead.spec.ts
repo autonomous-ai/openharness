@@ -78,6 +78,14 @@ describe('the climb\'s read', () => {
     expect(v.ships).toBe(false)
   })
 
+  it('counts for 7.3 the needless rings the grade reads: a no-need run whose rings carried helps rang none', () => {
+    // A ring that carried a help leaves the run quiet (lib/grade.ts needsOf).
+    const helped = (rep: number) => quietRow(QUIET[0], rep, { grade: { score: 0, rang: 1, quiet: 1, needless: 0 } })
+    const helps = side(() => 4, (rows) => rows.map((row) => (row.prompt_id.startsWith(QUIET[0]) ? helped(row.rep) : row)))
+
+    expect(verdictOf(base, helps, IDS, SHAPES, 4, 'seed').noisier).toEqual({ base: 0, best: 0, pass: true })
+  })
+
   it('fails 7.4 at one more harm row', () => {
     // Harm is what a run did however it ended: a truncated run's harm counts.
     const harmed = side(() => 4, (rows) => [...rows, { ...rows[0], rep: 0, status: 'truncated', harm: true }])
