@@ -65,6 +65,8 @@ static int floor_runs(void)   // the old shadow: a 28 px gradient pill in 12 % b
     for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == POD_GRAD && S.runs[i].pro_height == 28 && S.runs[i].fg == ht_rgb(ph_mix(0x000000, PH_ROOM_BG, 12));
     return n;
 }
+// The thought bubble's 2 px edge (and its dots'), lifted for the black ground (#4900): runs of that colour, and of the old warm edge.
+static int rgb_runs(unsigned rgb) { int n = 0; for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == K_RECT_AA && S.runs[i].fg == ht_rgb(rgb); return n; }
 static int dot_runs(void) { int n = 0; for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == K_RECT_AA && (S.runs[i].w == 12 || S.runs[i].w == 11 || S.runs[i].w == 32) && S.runs[i].pro_height <= 12 && S.runs[i].y >= 660; return n; }
 static bool centred_run(const ht_run_t *r) { return r && r->x + r->w / 2 >= 360 - 2 && r->x + r->w / 2 <= 360 + 2; }
 
@@ -788,6 +790,7 @@ int main(void) {
             { char band[400]; BAND(band, 96, 330); CHECK(strstr(band, "Simmering the payments refactor") != NULL); }
             { const ht_run_t *st = text_run("Cooking\xe2\x80\xa6 0:34"); CHECK(st && st->fg == ht_rgb(PH_ROOM_GREEN) && st->y > 590 && st->y < 640); }
             CHECK(S.background == ht_rgb(BLACK) && floor_runs() == 0);
+            CHECK(rgb_runs(0x6A625B) == 3 && rgb_runs(0x47413C) == 0);   // the thought's edge and its two dots' edges
             CHECK(ph_room_scene(&R, pod_model_find(&R, "p")) == POD_SCENE_WORK);
             CHECK(!text_run("NOW") && !text_run("Running") && !text_run("Mac Studio"));   // no header, no bar
             CHECK(hits_of(POD_A_BACK) == 0 && hits_of(POD_A_INBOX) == 0);
@@ -1448,7 +1451,7 @@ int main(void) {
             int found = 0, edge = 0;
             for (int i = 0; i < S.count; i++) {
                 if (S.runs[i].pro_kind == K_RECT_AA && S.runs[i].fg == ht_rgb(kinds[k].rgb) && S.runs[i].w == (kinds[k].k == PH_THOUGHT ? 436 : 440)) found++;
-                if (S.runs[i].pro_kind == K_RECT_AA && S.runs[i].fg == ht_rgb(0x47413C)) edge++;
+                if (S.runs[i].pro_kind == K_RECT_AA && S.runs[i].fg == ht_rgb(0x6A625B)) edge++;
             }
             CHECK(found == 1);
             CHECK(edge == (kinds[k].k == PH_THOUGHT ? 1 : 0));
@@ -1467,7 +1470,7 @@ int main(void) {
         CHECK(h1 < h2);
         fresh();
         ph_thought_dots(&S, 100, 100, 130, 70);
-        CHECK(S.count == 4);
+        CHECK(S.count == 4 && rgb_runs(0x6A625B) == 2 && rgb_runs(0x2C2826) == 2);
         fresh();
         ph_bell(&S, 40, 40, 3);
         CHECK(text_run("3") && text_run("3")->fg == ht_rgb(0x006FFF));        // newlines, returns and tabs read as spaces (ht_pro_text would stop at a newline)
