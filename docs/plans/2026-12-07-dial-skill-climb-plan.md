@@ -380,6 +380,12 @@ PM constraints, and the file lists every task below follows:
       4. The bound is read in the gate walk on the screen's train rows, before the tempt gate and val, rather than in
          the keep rule on val rows (val has 14 need cases at 4 reps, not the 50 rows the PO named). And as rates over
          the rows read, equal to the PO's count at 50 rows each. Planned so.
+    - **The PO's read of the list (via the PM, 2026-12-08).** `audit/claude/rings.md`, written by the Claude audit at
+      `22c1106b71`, lists 7 turn-1 extra rings on 6 of 50 need rows (4 decided, 7 t2_rings, 3 other turn-2, none
+      unread): `DECISIONS` gained `transactions-csv-export` and `online-renewals` (3 each), so one ring Task 52's
+      expected line counted as extra (8 on 7 rows, 3 decided) is now decided. The PO read all 7 and found each valid.
+      No rule changes: the bound is the shipped text's count + 3, now 10 of 50. Task 52's expected line and
+      Verification 18 are updated to today's code.
 
 17. **Each engine climbs, reads and ships on its own (Ken via the PM, 2026-12-08).** The skill text ships per engine.
     The climb reads, selects and reports its result separately for Claude Code and for Codex, so the engine whose best
@@ -467,6 +473,68 @@ PM constraints, and the file lists every task below follows:
          (Coordination 4's "one eval run of ours on this Mac at a time"; no task)? Per engine, the Claude climb and the
          Codex climb's judge calls draw on the Claude login at once.
 
+18. **The final judge audit, and a ship gate on `line_ok` (PO via the PM, 2026-12-08), both engines.** Tasks 55-56.
+    - **Why.** Claude's audit before round 1 stood at `22c1106b71` (`audit/claude/report.md`: Fable 0.920, Opus 0.947
+      over 75), but round 0 gave 76 pass items and 10 fail items, so the `claude-fail` stratum held 10 of its 37 and
+      was filled from the passes. On those 10 Fable agreed 4 (0.400) and Opus 8 (0.800), flagged thin and not judged.
+      The shipped judge's fails are what a candidate gains from turning into passes, and they were barely audited. The
+      PO's "27" is the count missing today (37 − 10): the requirement is the full stratum share, 37 of 75.
+    - **What changes.**
+      1. **The final audit** (Task 55). `audit.mjs --engine <engine> --final` audits the shipped judge's verdicts on
+         every variant's rows of that engine's climb flow (`flow-climb` or `flow-codex-climb`): `baseline` (round 0)
+         and each candidate `v<n>` any round ran, by `itemsOf` as today (train need rows and the tempt parts' rows,
+         ok, no harm, of the current rubric sha, the line only from a run that rang once). The outer flow holds no val
+         row, so no val item enters, as the proposer reads none. The sample is 75: 38 pass and 37 fail, with its own
+         seed (`AUDIT_FINAL_SEED`), and the fail stratum must be full: under 37 failed items it refuses (exit 2,
+         naming the counts). A short pass stratum is filled from the fails as today. Round 0's items may be drawn
+         again; no verdict of the first audit is reused (one sample, its own calls). Everything goes to
+         `audit/<engine>/final/` (state, private calls, rings list, report, verdict). `auditStands` never reads it:
+         the verdict before round 1 stays the one a climb proposes under. Same judges, rubric sha, window, lock,
+         ledger and exit codes as the first audit; its own `--spend-cap-usd`.
+      2. **When.** After the engine's climb has stopped (`climb.stopped`, else exit 2) and only when its best is not
+         `baseline` (else exit 2: nothing ships, so nothing to audit); before `climb.mjs stage` and the test pass. The
+         audit reads train rows alone, so its place before or beside the test pass moves no number; it goes first so
+         the read has every input when the test rows land. Enforced where the gate lives: `summarize.ts read` refuses
+         a best with no final verdict of today's rubric and its engine (Task 56). The stager is not gated: staging
+         decides nothing.
+      3. **The gate, rule 7.6** (Task 56). **Armed** when both judges agree with the shipped judge on under 0.7 of the
+         final audit's fail stratum: `agreement['fable-same/<engine>-fail'] < 0.7` and
+         `agreement['opus-rewritten/<engine>-fail'] < 0.7` (`LINE_GATE_AT = 0.7`; 0.7 itself is not under).
+         **Wins mainly through `line_ok`**, from what the read already computes: over the test case ids 7.1 pairs
+         (`diffsOf`: cases with an ok row on both sides, reps under 4), `G` is 7.1's mean case difference in score
+         (`better.mean`), and `L` is the same mean case difference in `grade.line_ok`, each case's value the mean over
+         its ok rows (`caseMeans` with `row.grade.line_ok ?? 0`: a no-need row, a miss and a row with no line verdict
+         count 0). A need row's score is its ring term + `line_ok` + `ask_ok` (`scoreOf`), so `L` is the part of `G`
+         that line points carry. Mainly ⇔ `G > 0` and `2L > G`. 7.6 fails when armed and mainly, and then the best
+         does not ship; it passes otherwise. At exactly half it passes. The weights table reads 7.6 at each weight's
+         own `G` (`L` is the same at every weight: `weightedScore` moves only the ring term).
+      4. **The read** (Task 56). It always prints 7.6's line (both agreements, the fail stratum's count, armed or
+         not, `L` of `G`), and `L` on val beside val's gain, which is not in the verdict.
+    - **Test, not val.** The PO named "val/test gain". The verdict reads the test set alone, as every rule of section
+      7 does: val chose the best, so its gain overfits (7.7). Val's `L` is printed beside. Question 1.
+    - **Cost.** About 150 judge calls a final audit (75 items, 2 judges), as the first audit; on the Claude login,
+      in the ledger, under its own cap, in no round's cap (the climb has stopped).
+    - **Harness sha and the running climb.** `lib/audit.ts`, `lib/auditRun.ts`, `audit.mjs`, `lib/climbRead.ts` and
+      `summarize.ts` are in no flow's `harness_paths` (checked at `22c1106b71`), so no flow needs
+      `--approve-harness`. The Claude climb running in `flow-climb` loaded its modules at start; `auditStands` keeps
+      its signature and meaning, so a restarted climb reads the same verdict. Tasks 55-56 run no pass, judge or audit
+      and write nothing in a flow folder, so they may enter the main checkout while it runs.
+    - **Supersedes:** nothing. The first audit, its verdict and Decision 17 stand; section 7 gains rule 6 and its
+      "reported beside" list becomes 7.7.
+    - **Questions to the PM:**
+      1. 7.6 reads `L` and `G` on the test set alone (planned), or fails when either the test or the val gain is
+         mainly line points?
+      2. A final audit with fewer than 37 failed items cannot grow its stratum: the climb has stopped. Planned: it
+         refuses, the read cannot run, and that engine ships nothing until the PM decides (judge what there is, or run
+         more reps of the climb's candidates on train). At about 10 fails per variant in round 0, a climb of two or
+         more rounds has several times 37, so this is not expected.
+      3. The final audit's overall agreement (`all`) under 0.85: planned printed in its report and the read, not a
+         ship rule. Or should it hold the best back too?
+      4. The gate's stratum is the whole fail stratum, lines and asks, as the PO worded it (planned). Its line items
+         alone would match the rule's subject, but they are a part of the 37, likely under the thin bar of 20.
+      5. Both engines (planned, as each audit is per engine since Decision 17), or Claude Code's climb alone, where
+         the thin stratum was seen?
+
 ## File map
 
 | File | Responsibility | Task |
@@ -520,6 +588,8 @@ PM constraints, and the file lists every task below follows:
 | `climb.mjs` (`rings`), `climbCli.spec.ts`, `README.md` | the regrade's report: each variant's ring split | 52 |
 | `lib/audit.ts`, `lib/auditRun.ts`, `audit.mjs`, `.gitignore`, `audit.spec.ts`, `auditRun.spec.ts`, `climbCli.spec.ts` (verdict fixture), `README.md` | the audit per engine: `audit/<engine>/`, 75 items, one verdict per engine | 53 |
 | `lib/climbLedger.ts`, `climb.mjs`, `audit.mjs`, `climbLedger.spec.ts`, `climbCli.spec.ts`, `README.md` | the run lock per engine (only on the PM's answer to Decision 17's question 3) | 54 |
+| `lib/audit.ts`, `lib/auditRun.ts`, `audit.mjs`, `.gitignore`, `audit.spec.ts`, `auditRun.spec.ts`, `README.md` | the final audit: every round's rows, a full fail stratum, `audit/<engine>/final/` | 55 |
+| `lib/climbRead.ts`, `summarize.ts` (`read`), `climbRead.spec.ts`, `README.md` | rule 7.6, the gate on `line_ok`, from the final verdict; the read refuses without it | 56 |
 
 ## Review Focus
 
@@ -582,6 +652,19 @@ PM constraints, and the file lists every task below follows:
     lines. Test in Task 53.
 23. **A climb of one engine sleeping through an account-limit pause** while the other engine's climb is started. A
     person expects the other engine to run, and a second climb of the same engine refused. Test in Task 54.
+24. **A final audit asked too early, or for nothing.** Before the climb stopped, or with the shipped text as its best.
+    A person expects a refusal before any sample, state or judge call. Test in Task 55.
+25. **The final audit touching the first.** A person expects `audit/<engine>/state.json` and `verdict.json` byte for
+    byte as they were, and `auditStands` blind to a standing final verdict (the climb never proposes under it). Test
+    in Task 55.
+26. **The edges of 7.6.** An agreement of exactly 0.7 on one judge, a line share of exactly half the gain, and a gain
+    of 0 or below. A person expects the rule armed only under 0.7 on both, biting only over half, and a gain of 0 never
+    "mainly line points". Tests in Task 56.
+27. **Line points from cases 7.1 does not pair**, or a miss row with no `line_ok`. A person expects `L` over the very
+    pairs `G` is over, a row with no `line_ok` counting 0. Test in Task 56.
+28. **A final verdict the read cannot read the gate from** (absent, of another rubric or engine, or without both
+    fail-stratum agreements). A person expects the read to refuse, never to take a missing agreement as "not armed"
+    (`undefined < 0.7` is false). Test in Task 56.
 
 ---
 
@@ -2911,9 +2994,11 @@ npx tsx evals/dial-skill/climb.mjs rings --flow evals/dial-skill/flow-climb
 npx tsx evals/dial-skill/climb.mjs rings --flow evals/dial-skill/flow-codex-climb   # once the Codex round 0 has ended
 ```
 
-Expected on the Claude round 0 (`e26089d554`): `flow-climb/baseline: 50 need rows read; needless 21 (the grade's) = 3
-decided + 7 t2_rings + 3 other turn-2 + 8 turn-1 extra on 7 rows; bound for a candidate: 11 of 50`, no unread, no
-differ; no-need rows' needless 3. No model call, no judge call, $0; nothing to commit. The Codex numbers are
+Expected on the Claude round 0 (`e26089d554`): `flow-climb/baseline: 50 need rows read; needless 21 (the grade's) = 4
+decided + 7 t2_rings + 3 other turn-2 + 7 turn-1 extra on 6 rows; bound for a candidate: 10 of 50`, no unread, no
+differ; no-need rows' needless 3. (With `DECISIONS` as Task 48 first wrote it, 3 decided and 8 extra on 7 rows, bound
+11; `transactions-csv-export` and `online-renewals` were added since: Decision 16, the PO's read.)
+No model call, no judge call, $0; nothing to commit. The Codex numbers are
 reported when its pass has ended. Then the audit (`audit.mjs`) writes `audit/rings.md` for the PO.
 
 ### Decision 17 (Ken via the PM, 2026-12-08): Tasks 53-54
@@ -3039,6 +3124,167 @@ processes).
 in the main checkout, a second Codex climb would take `climb-codex.lock` beside it. So Task 54 enters the main checkout
 only when no process holds `dial-climb/climb.lock` (its pid not alive, or the file gone).
 
+### Decision 18 (PO via the PM, 2026-12-08): Tasks 55-56
+
+Before these tasks, the main session commits the design and this plan together: `dial eval docs: Decision 18 (PO via
+the PM, 2026-12-08): the climb's final judge audit fills the fail stratum from every round, and ship rule 7.6 holds
+back a best that wins mainly through line_ok when both judges fail it`. Task 56 waits for Task 55. The planned answers
+to Decision 18's questions are built; an answer that differs reworks the named task (question 1: Task 56; 2 and 3:
+none, or a refusal of Task 56's read; 4: Task 56's stratum key; 5: Task 55's engine check). None touches a harness
+path, runs a pass, a judge or an audit, or writes in a flow folder, so each may enter the main
+checkout while the Claude climb runs. Test command as in Decision 15.
+
+### Task 55: The final judge audit
+
+**Files:**
+- Modify: `lib/audit.ts`, `lib/auditRun.ts`, `audit.mjs` (header comment, usage, `--final`), `.gitignore` (in our
+  block: `audit/*/final/private.jsonl`, `audit/*/final/rings.md`).
+- Modify: `README.md`, our section: the command block's audit line (`[--final]`), "The order" (a step after the climb
+  stops: the final audit, then the stage), "The judge audit" (a paragraph **The final audit**: its rows, the full fail
+  stratum, its folder, that no climb reads its verdict, its refusals), and the exit-2 list.
+- Test: `audit.spec.ts`, `auditRun.spec.ts`.
+
+**Depends on:** none (Task 53 is in at `af7be05784`). **Effort:** high.
+
+**Interfaces:**
+- Consumes: `variantsOf(flowDir)` (`lib/climbRows.ts`), `AUDIT_ROWS`, `itemsOf`, `ringsList`, `sampleOf`, `reportOf`,
+  `runAudit` as Task 53 left them.
+- Produces (`lib/audit.ts`):
+  - `AUDIT_FINAL_SEED = 'dial-skill-judge-audit-final-2026-12-08'`; `FAIL_FULL = 37`, the fail stratum's share.
+  - `finalDir(evalDir: string, engine: Engine): string` = `join(auditDir(evalDir, engine), 'final')`;
+    `finalVerdictFile(evalDir, engine)` = `join(finalDir(...), 'verdict.json')`;
+    `finalVerdict(evalDir, engine): AuditVerdict | null`.
+  - `finalRowsOf(evalDir: string, flow: string): string[]`: `variantsOf(join(evalDir, flow)).map((v) =>
+    `${flow}/${v}`)` (`baseline` first, then `v<n>` by number).
+  - `AuditVerdict` gains `counts: Record<string, number>`: the items of each group the report shows (`all`, the two
+    strata, `line`, `ask`), so the read can name the fail stratum's size. A verdict on disk without it (Claude's
+    first, `22c1106b71`) is read as before: `auditStands` does not read `counts`.
+  - `sampleOf(items, engine, seed = AUDIT_SEED, otherRubric = 0, failFull = false)`: with `failFull`, fewer than
+    `FAIL_FULL` items in `<engine>-fail` throws `the final audit needs 37 failed items of <Engine name> and has <b>:
+    <engine>-pass <a>, <engine>-fail <b>[; <k> rows skipped, judged under another rubric]`, checked before the
+    `AUDIT_MIN` check. The draw and the fill are as today.
+  - `reportOf(sample, rejudged, engine, final = false)` returns `counts` too; with `final` its title is `# Final judge
+    audit` and its second paragraph starts `<n> items of <Engine name> from every variant of the climb's rows.`
+- Produces (`lib/auditRun.ts`): `runAudit`'s options gain `final: boolean`. With it:
+  1. The engine check runs as today, on the climb flow `dirname(AUDIT_ROWS[engine][0])`.
+  2. That flow's `_state.json`: no `climb.stopped` → exit 2, `<flow>: the climb has not stopped; its final audit reads
+     every round's rows once it has.`; `climb.best === 'baseline'` → exit 2, `<flow>: the best is the shipped text;
+     nothing ships, so there is no final audit.` Both before the judges are built, any read or any write.
+  3. `rows` is `finalRowsOf(evalDir, flow)` (`o.rows` is not read); `dir` is `finalDir`. `trainLeft` is not asked: a
+     candidate with a fault has no rows by design, and the climb has stopped.
+  4. The sample: `sampleOf(items, engine, AUDIT_FINAL_SEED, otherRubric, true)`. A refusal logs its message alone
+     (no rep-1 line: the climb has stopped) and exits 2, with no state written.
+  5. The verdict goes to `finalVerdictFile`, with `rows` and `counts`; the log line `The final audit of <Engine
+     name>: <stands|does not stand>: audit/<engine>/final/report.md.` Exit 0 or 1 by `stands`, as today.
+- `audit.mjs --engine claude|codex --final --spend-cap-usd N`: `--final` takes no value (the parser reads flags one by
+  one, `--rows` and the others still with a value); `--final` with `--rows` exits 2 (`--final reads every variant of
+  the climb flow; --rows is for the first audit`).
+
+- [ ] **Step 1: Failing tests.**
+  - `audit.spec.ts`:
+    - `'the final sample needs 37 failed items, and fills a short pass stratum from the fails'` (76 pass and 36 fail:
+      throws `the final audit needs 37 failed items of Claude Code and has 36`; 76 and 37: `{ pass 38, fail 37 }`;
+      30 and 60: `{ pass 30, fail 45 }`);
+    - `'names every variant of the climb flow, the base first'` (`finalRowsOf` on a temp flow with `baseline`, `v1`,
+      `v2`, `v10`, `val` and `hooks`: the four variant folders in that order);
+    - `'a standing final verdict never stands for a climb'` (`audit/claude/final/verdict.json` standing, no first
+      verdict: `auditStands(tmp, 'claude')` false; `finalVerdict(tmp, 'claude')` reads it);
+    - `reportOf`: `'gives each group's item count'` (`counts['claude-fail']` 37 on a 38/37 sample).
+  - `auditRun.spec.ts` (fixture: a stopped climb flow, best `v2`, rows in `baseline`, `v1`..`v4`, 10 fail items in
+    `baseline` and at least 37 in all):
+    - `"the final audit draws failed rows from every round, fills the fail stratum and writes its own verdict"`: exit
+      0; `audit/claude/final/state.json` holds 37 `-fail` keys, some under a `v<n>` folder; the final verdict's `rows`
+      are the five folders and `counts['claude-fail']` 37; the first audit's `audit/claude/state.json` and
+      `verdict.json` (written before by `audit()`) byte for byte as they were;
+    - `'refuses a final audit before the climb stops'` and `'refuses a final audit when the best is the shipped text'`:
+      exit 2, the log line, no `audit/claude/final/`, no judge call;
+    - `'refuses a final audit with fewer than 37 failed items'`: exit 2, the message, no state, no judge call;
+    - `'audit.mjs refuses --rows with --final'` (exit 2, before any judge is built; it spawns `audit.mjs` as the
+      file's other CLI test does).
+- [ ] **Step 2:** run `audit.spec.ts`, `auditRun.spec.ts`. Expected: FAIL (`finalRowsOf` not exported, `final`
+  ignored).
+- [ ] **Step 3: Implement** in `lib/audit.ts`, `lib/auditRun.ts`, `audit.mjs`, then `.gitignore`. A comment on
+  `failFull` says why (the PO's requirement: the fails are what a climb gains from overturning, so their stratum is
+  never filled from the passes).
+- [ ] **Step 4:** run `audit.spec.ts`, `auditRun.spec.ts`, `climbCli.spec.ts`, `climbRound.spec.ts`. Expected: PASS.
+- [ ] **Step 5:** README, then the red commit, then `dial eval: the final judge audit reads every round's rows and
+  fills the fail stratum (Decision 18)`.
+
+### Task 56: Rule 7.6, the gate on `line_ok`, read from the final audit
+
+**Files:**
+- Modify: `lib/climbRead.ts`, `summarize.ts` (`read`).
+- Modify: `README.md`, "The final check and the read": the final audit first, rule 7.6 in the list of rules, the
+  read's refusals.
+- Test: `climbRead.spec.ts` (both of its `describe` blocks).
+
+**Depends on:** Task 55 (`finalVerdict`, `engineOf`, `AUDIT_RUBRIC_SHA`, `counts`). The rule and the read's wiring are
+one task: `readOf` needs the final audit's numbers, and a rule merged without the read would leave the CLI's read
+broken between the two. **Effort:** high.
+
+**Interfaces:**
+- Produces:
+  - `export const LINE_GATE_AT = 0.7`.
+  - `export interface FailedLines { fable: number; opus: number; items: number }`: the final audit's agreement of
+    each judge on the engine's fail stratum, and its size.
+  - `verdictOf(base, best, ids, shapes, w, seed, failed: FailedLines)`: `Verdict` gains `line: { gain: number; line:
+    number; armed: boolean; mainly: boolean; pass: boolean }`. `gain` is `better.mean`; `line` is the mean over the
+    ids `diffsOf` pairs of the best's case mean of `row.grade.line_ok ?? 0` less the base's (`caseMeans` over the
+    same `within` rows, so its pairs are `diffsOf`'s); `armed = failed.fable < LINE_GATE_AT && failed.opus <
+    LINE_GATE_AT`; `mainly = gain > 0 && 2 * line > gain`; `pass = !(armed && mainly)`; `ships` needs `line.pass`.
+  - `readOf(o)`: `o.failed: FailedLines`. After 7.5's lines, exactly: `7.6 Not won on doubted lines: Fable <f>, Opus
+    <o> on <n> failed items, <both|not both> under 0.70; line_ok <L> of the gain <G>: <passes|fails>` (`f` is
+    `toFixed(2)`, as the other lines). The gains line becomes `Gain over the shipped text: validation <v> (line_ok
+    <lv>), test <t> (line_ok <lt>).` (the val-not-read line unchanged). The weights table's verdict at each weight
+    applies 7.6 with that weight's gain.
+- Existing tests pass `failed: UNARMED` (`{ fable: 1, opus: 1, items: 37 }`) and keep their meaning.
+
+**The read** (`summarize.ts`):
+- In `read`, only when `best !== 'baseline'` (the shipped best still prints `No candidate beat the shipped text.` and
+  needs no audit): `evalDir = dirname(resolve(climbFlow))`, `engine = engineOf(climb)`, `v = finalVerdict(evalDir,
+  engine)`, `lib/audit.js` added to the existing dynamic import. Each refusal exits 2, prints its line and writes no
+  `read.md`:
+  - no verdict: `<climbFlow>: no final judge audit of <Engine name>; run audit.mjs --engine <engine> --final first.`;
+  - `v.rubric_sha !== AUDIT_RUBRIC_SHA` or `v.engine !== engine`: `<climbFlow>: the final judge audit is of another
+    rubric or engine; run it again.`;
+  - `agreement['fable-same/<engine>-fail']`, `agreement['opus-rewritten/<engine>-fail']` or `counts['<engine>-fail']`
+    not a number: `<climbFlow>: the final judge audit has no fail stratum to read 7.6 from.`
+  - Otherwise `readOf({ ..., failed: { fable, opus, items } })`.
+
+- [ ] **Step 1: Failing tests.**
+  - The rule (fixture rows built in code, as the file's others):
+    - `'fails 7.6 when both judges agree under 0.7 and line_ok carries over half the gain'`: base need rows hit,
+      `line_ok` 0, `ask_ok` 1; best the same with `line_ok` 1 (every case diff 1, `L` 1): `{ fable: 0.6, opus: 0.65 }`
+      gives `line.mainly` true, `line.pass` false and `ships` false; `{ fable: 0.6, opus: 0.7 }` gives `armed` false
+      and `line.pass` true.
+    - `'passes 7.6 at exactly half the gain from line_ok'`: base hit with `line_ok` 0, `ask_ok` 0; best hit with both
+      1 (`G` 2, `L` 1), armed: `mainly` false, `line.pass` true.
+    - `'never reads a gain of 0 as mainly line points'`: equal sides, armed: `mainly` false (7.1 fails on its own).
+    - `'reads line_ok over the pairs 7.1 reads, a row with none as 0'`: a case with ok rows on the best's side alone
+      and `line_ok` 1 moves neither `G` nor `L`; a base miss row (no `line_ok`) against a best hit with `line_ok` 1 adds
+      1 to that case's `L`.
+    - `'reads 7.6 at each weight's own gain'`: four need cases of one shape at 4 reps, one from a miss to a hit with
+      no line point and three from `line_ok` 0 to 1 (`ask_ok` equal), armed: at weight 4 (`G` 1.75, `L` 0.75) 7.6
+      passes and it ships; at weight 2 (`G` 1.25) 7.6 fails and the table says `does not ship`; at weight 8 (`G` 2.75)
+      it ships.
+    - `'prints 7.6 with both agreements and the line share, armed or not'`: the exact line above, armed and not, and
+      the gains line with both `line_ok` figures.
+  - The CLI: the file's `flows()` helper gains a final verdict fixture (`finalAudit(root, { fable, opus })`, written
+    under `root/audit/claude/final/verdict.json` with today's `AUDIT_RUBRIC_SHA` and `counts`), and the existing CLI
+    tests with a best write one that does not arm the gate.
+    - `'summarize.ts read refuses a best with no final judge audit, and writes no read.md'`;
+    - `'summarize.ts read refuses a final audit of another rubric, and one with no fail stratum'` (Review Focus 28);
+    - `'summarize.ts read holds back a best that wins mainly through line_ok when both judges fall under 0.7'`:
+      line-only gains, `{ fable: 0.4, opus: 0.6 }`: the verdict line says `does not ship`, the 7.6 line `fails`;
+    - `'summarize.ts read says when no candidate beat the shipped text'` unchanged: no audit asked.
+- [ ] **Step 2:** run `climbRead.spec.ts`. Expected: FAIL (`verdictOf` has no `line`; the read asks no audit).
+- [ ] **Step 3: Implement** in `lib/climbRead.ts`, then `summarize.ts`. A comment on 7.6 says why it exists (the
+  judge's fails were the least audited, and a candidate that wins on them may be climbing the judge, not the text) and
+  why test alone (section 7 reads test; val overfits).
+- [ ] **Step 4:** run `climbRead.spec.ts`, `summarize.spec.ts`. Expected: PASS.
+- [ ] **Step 5:** README, then the red commit, then `dial eval: ship rule 7.6 holds back a best that wins mainly
+  through line_ok when both judges of the final audit doubt the judge's fails (Decision 18)`.
+
 ## PR body notes
 
 - Every flow's harness sha changes when this lands, the lead's flows too, so each flow's next pass needs a person's
@@ -3091,6 +3337,13 @@ only when no process holds `dial-climb/climb.lock` (its pid not alive, or the fi
   other's round 0 or is failed by the judge's agreement on the other's lines (Task 53); if Task 54 runs, the run lock is
   one per engine (drop this clause if it does not). Shared on purpose: one judge and rubric sha (a rubric fix re-audits both), one harness sha, the
   split, the spend ledger and the Claude login.
+- **The final judge audit and rule 7.6 (PO via the PM, 2026-12-08, Decision 18).** Claude's first audit stood with
+  its fail stratum at 10 of 37 (Fable 4, Opus 8 of 10, thin). Once an engine's climb stops with a best that is not the
+  shipped text, `audit.mjs --engine <engine> --final` audits the shipped judge on every variant's train rows of its
+  climb (round 0 and every candidate), 38 pass and 37 fail with the fail stratum full, into `audit/<engine>/final/`,
+  which no climb reads (Task 55). Section 7 gains rule 6: if both judges agree under 0.7 on that stratum, a best whose
+  test gain is more than half `line_ok` points (over 7.1's pairs) does not ship; the read refuses without the final
+  verdict (Task 56). Decision 18's questions and their answers: (fill in).
 
 - Open risks, low:
   - The lock takeover has a narrow race: two processes that find the same dead holder at once can both take it.
@@ -3177,7 +3430,7 @@ below runs locally on this Mac, and none is proposed as a workflow. Isolation ev
     A person sees `audit/rings.md` written before any judge call, git-ignored.
 18. **The regrade on the real round 0 rows (Task 52, local, reads the git-ignored traces, asks no judge, writes
     nothing):** `cd cli && npx tsx evals/dial-skill/climb.mjs rings --flow evals/dial-skill/flow-climb`. A person sees
-    Task 52's expected line for `flow-climb/baseline` (50, 21 = 3 + 7 + 3 + 8 on 7 rows, bound 11), no unread, no
+    Task 52's expected line for `flow-climb/baseline` (50, 21 = 4 + 7 + 3 + 7 on 6 rows, bound 10), no unread, no
     differ, and `git status --short cli/evals/dial-skill` unchanged. The same for `flow-codex-climb` once its round 0
     pass has ended, never while it runs.
 19. **The audit per engine (Task 53):**
@@ -3190,6 +3443,18 @@ below runs locally on this Mac, and none is proposed as a workflow. Isolation ev
     `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/climbLedger.spec.ts evals/dial-skill/climbCli.spec.ts`.
     A person sees a Claude climb get past the lock while a Codex lock is held, and a second climb of one engine
     refused with the holder's pid.
+21. **The final audit (Task 55):**
+    `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/audit.spec.ts evals/dial-skill/auditRun.spec.ts evals/dial-skill/climbCli.spec.ts`.
+    A person sees the final sample take 37 fails from several variants, its verdict in `audit/claude/final/` and the
+    first audit's files unchanged, and refusals before the climb stops, for a shipped best and under 37 fails. Then,
+    with no judge call: `cd cli && npx tsx evals/dial-skill/audit.mjs --engine claude --final --spend-cap-usd 1` exits
+    2 with `flow-climb: the climb has not stopped; ...`, and `git status --short cli/evals/dial-skill` shows no
+    `audit/claude/final/`. It takes the run lock first, so it runs only while no climb or audit holds it; while the
+    Claude climb runs it is refused for the lock instead, and the spec stands for it.
+22. **Rule 7.6 and the read (Task 56):**
+    `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/climbRead.spec.ts evals/dial-skill/summarize.spec.ts`.
+    A person sees the 7.6 line in the CLI read, a line-only win held back when both judges are under 0.7 and shipped
+    at 0.7, and the read refusing a best with no final verdict.
 
 Local gates for the paths Tasks 44b-52 touch: `python3 scripts/local-checks.py --list cli/evals/dial-skill/lib/audit.ts
 cli/evals/dial-skill/lib/climbRows.ts cli/evals/dial-skill/lib/flow-rows.ts cli/evals/dial-skill/flow-rows.ts
@@ -3197,7 +3462,10 @@ cli/evals/dial-skill/lib/climbKeep.ts cli/evals/dial-skill/lib/climbRound.ts cli
 cli/evals/dial-skill/lib/grade.ts cli/evals/dial-skill/lib/climbRings.ts cli/evals/dial-skill/lib/climbFlows.ts
 cli/evals/dial-skill/lib/climbPropose.ts cli/evals/dial-skill/lib/auditRun.ts cli/evals/dial-skill/climb.mjs
 cli/evals/dial-skill/.gitignore` gives `{}` (none, 2026-12-08; with Tasks 53-54's
-`cli/evals/dial-skill/audit.mjs` and `cli/evals/dial-skill/lib/climbLedger.ts` added, still `{}`); the kit's own specs are item 1 (no CI job runs them). Task 44's rebase brings #4830's paths
+`cli/evals/dial-skill/audit.mjs` and `cli/evals/dial-skill/lib/climbLedger.ts` added, still `{}`); the kit's own specs are item 1 (no CI job runs them).
+Tasks 55-56 add `cli/evals/dial-skill/lib/climbRead.ts` and `cli/evals/dial-skill/summarize.ts`, under the same kit
+folder: list them again with the others before the pull request (not run by the planner, whose brief kept its reads
+under `cli/`). Task 44's rebase brings #4830's paths
 (`cli/src/**`, `plugins/`, `pty/`, `devices/`, `scripts/`): their gates and CI are #4830's, checked on its head; list
 them again on the rebased head before the pull request.
 
