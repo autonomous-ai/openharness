@@ -294,6 +294,8 @@ export class BackendSocket {
   messageProvider: ((payload: Record<string, unknown>, receipt?: MessageReceipt) => void) | null = null
   /** Answers `input_ack`: words typed into an agent, once its engine has taken them (core/deliveries.ts). */
   inputAckProvider: ((payload: Record<string, unknown>, answer: (result: Record<string, unknown>) => void) => void) | null = null
+  /** Answers `agent_keys`: keys pressed in order in one agent's pane, for the owner (core/input.ts `createKeyRequest`). */
+  keysProvider: ((payload: Record<string, unknown>, answer: (result: Record<string, unknown>) => void) => void) | null = null
   /** Answers `agent_update` through its last argument, before the windows hear of the change: a rename, a
    *  model and effort, or an app opening the agent (cli.ts binds core/agents/update.ts). */
   agentUpdateProvider: ((payload: Record<string, unknown>, reply: (result: Record<string, unknown>) => void) => Promise<void>) | null = null
@@ -1416,6 +1418,14 @@ export class BackendSocket {
         case 'input_ack':
           if (!local) { answer({ error: 'LOCAL_ONLY' }); return }
           if (this.inputAckProvider) this.inputAckProvider(payload, answer)
+          else answer({ error: 'UNSUPPORTED' })
+          return
+
+        // Keys pressed in an agent's pane (core/input.ts, bound by core/main.ts): the owner's alone, as a process here
+        // (Agent Messages, for a tab's leader) or the owner's own paired app. A guest was refused above.
+        case 'agent_keys':
+          if (!owner) { answer({ error: 'OWNER_REQUIRED' }); return }
+          if (this.keysProvider) this.keysProvider(payload, answer)
           else answer({ error: 'UNSUPPORTED' })
           return
 

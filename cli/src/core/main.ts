@@ -148,7 +148,7 @@ import { writeBrowserShim } from '../lib/browserShim.js'
 import { backgroundCommands } from '../lib/backgroundCommands.js'
 import { createAgentEvents } from './agents/events.js'
 import { createSessionNormalizers } from './transcripts/normalizers.js'
-import { createInput } from './input.js'
+import { createInput, createKeyRequest } from './input.js'
 import { createQuestionResponse, createQuestions } from './questions.js'
 import { createCloudAgents, type CloudAgents } from './agents/cloud.js'
 import { createCloudLink } from './cloudLink.js'
@@ -3216,6 +3216,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   }
   backend.onCancelOrchestratorMessage = id => input.cancelDelivery(id)
   backend.inputAckProvider = deliveries.acknowledged
+  backend.keysProvider = createKeyRequest({ resolve: (id) => registry.byAgent(id), key: (id, k) => terminalControl.keyTerminalAction(id, k), locked: (id, write) => deviceInput.legacyWrite(id, write) })
   deliveries.ready() // The input is wired: what was delivered meanwhile (Agent Messages' queue resuming) is written now.
 
   // Keep the log file under its cap. This daemon writes it through an inherited stdout fd, so a size
