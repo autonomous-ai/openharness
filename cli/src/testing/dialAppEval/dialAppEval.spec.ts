@@ -16,7 +16,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { FRONT_SETTLE_MS } from '../../cable/hosts/appFilter.js'
 import { FOCUS_POLL_MS } from '../../cable/hosts/focusPoll.js'
 import { flagOf, ORCA_PROGRAMS, programOf } from './argv.js'
-import { claudeGhost, claudeSessions, editorGhost, editorSession, itermGhost, itermSession, keys, listed, MAIN, orcaGhost, orcaOpening,
+import { claudeGhost, claudeSessions, editorGhost, editorSession, HELD_OUT, itermGhost, itermSession, keys, listed, MAIN, orcaGhost, orcaOpening,
   orcaSession, orcaStarted, scenario, scenariosFor, started, turned } from './catalog.js'
 import { rings } from './checks.js'
 import { loadBaseline, SKIP_RATCHET_ENV, tierAVerdict } from './grade.js'
@@ -49,8 +49,19 @@ const envBefore = await vi.hoisted(async () => {
 const { reached, refused } = await vi.hoisted(async () => await import('./tierA/refuseProcesses.js'))
 vi.mock('node:child_process', refused)
 vi.mock('child_process', refused)
-// Each read is counted from its call to its end, so the clock moves on only once it lands (tierA/clock.ts).
-const counted = vi.hoisted(() => async (real: () => Promise<object>) => (await import('./tierA/clock.js')).countFsCalls(await real()))
+// Each read is counted from its call to its end, so the clock moves on only once it lands (tierA/clock.ts). A case can
+// hold the reads of the paths `held.paths` matches for `held.ms` of real time, as a loaded host does.
+const held = vi.hoisted(() => ({ paths: undefined as RegExp | undefined, ms: 0 }))
+const counted = vi.hoisted(() => async (real: () => Promise<object>) => {
+  type Fs = typeof import('node:fs/promises')
+  const fs = await real() as Fs & { default: Fs }
+  const { setTimeout: sleep } = await import('node:timers/promises')
+  const holding = <A extends unknown[], R>(read: (...args: A) => Promise<R>) => (...args: A): Promise<R> =>
+    held.paths?.test(String(args[0])) ? sleep(held.ms).then(() => read(...args)) : read(...args)
+  // The reads the open scan and the Claude app's store make of a path.
+  const reads = { open: holding(fs.open), lstat: holding(fs.lstat), readdir: holding(fs.readdir) }
+  return (await import('./tierA/clock.js')).countFsCalls({ ...fs, ...reads, default: { ...fs.default, ...reads } })
+})
 vi.mock('node:fs/promises', counted)
 vi.mock('fs/promises', counted)
 // Every random UUID from the machine's count, as every time is virtual: a scenario run twice makes the same frames.
@@ -269,6 +280,27 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
     const second = await seen()
     expect(first.frames.length).toBeGreaterThan(0)
     expect(second).toEqual(first)
+  })
+
+  // After the restart the scan's read of c's record and the Claude app's store reads are in flight at one virtual
+  // instant: which lands first in real time must not decide what the dial is shown (#4921). Each order is forced by
+  // holding the other's reads: 1 ms forced it on a quiet Mac, but not on one at a load of 30, which 20 ms does.
+  it("IH4 gives the same frames whether the scan's read of c's record or the Claude app's store reads land last", async () => {
+    const ih4 = HELD_OUT.find((s) => s.id === 'IH4')!
+    const seen = async (paths: RegExp) => {
+      Object.assign(held, { paths, ms: 20 })
+      try {
+        const driver = new TierADriver({ startDevices })
+        await runScenario(driver, ih4, 'darwin')
+        const { frames, faces, commands, deliveries } = driver.seen()
+        return { frames, faces, commands, deliveries }
+      } finally {
+        Object.assign(held, { paths: undefined, ms: 0 })
+      }
+    }
+    const recordLast = await seen(/\/sessions\/[0-9]+\.json$/)
+    expect(recordLast.frames.length).toBeGreaterThan(0)
+    expect(await seen(/\/claude-code-sessions(\/|$)/)).toEqual(recordLast)
   })
 
   // A host that cannot build the sim runs every Pro scenario as a gap: there is no run to repeat.
