@@ -3135,6 +3135,134 @@ describe('a delivery sent while the agent works', () => {
   })
 })
 
+// #4843: after #4836 a delivery that is not Agent Messages' (the orchestrator's, the lamp's, a reply's, an agent browser's
+// notice) was typed into a working Claude Code's or Codex's composer as it stood, a person's draft included, and the two
+// were sent together. A delivery waits for an empty box: the core's write refuses it, nothing written, while the box
+// holds a draft (`box_not_empty`), and it is asked again every second, up to three minutes.
+describe('a delivery never typed into a person\'s draft', () => {
+  afterEach(() => vi.useRealTimers())
+
+  const draftHold: TerminalActionResult = { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
+  const draftGivenUp = 'A message was not typed: your draft stayed in the prompt.'
+
+  interface Run {
+    clock: number
+    draft: boolean
+    sleeps: number[]
+    screen: string
+  }
+
+  function setup(engine: 'claude' | 'cursor', slept: (run: Run) => void = () => {}) {
+    const run: Run = { clock: 0, draft: true, sleeps: [], screen: '→ \nAuto' }
+    const onDelivery = vi.fn(), onError = vi.fn(), order: string[] = []
+    // The core's write (core/input.ts): a delivery is refused, nothing written, while the box holds a draft.
+    const inject = vi.fn(async (_target: string, text: string, delivery?: boolean): Promise<boolean | TerminalActionResult> => {
+      if (delivery && run.draft) return draftHold
+      order.push(`write ${text}`)
+      return true
+    })
+    const sendKey = vi.fn(async (_target: string, key: string) => {
+      order.push(`key ${key}`)
+      if (key === 'C-u') { run.draft = false; run.screen = '→ \nAuto' }
+      return true
+    })
+    const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+      getSession: () => session(engine), validateRuntime: async () => true, inject, sendKey, onError, onDelivery,
+      capture: async () => run.screen,
+      now: () => run.clock,
+      sleep: async (ms) => { run.sleeps.push(ms); run.clock += ms; slept(run) },
+    })
+    const events = (deliveryId: string) => onDelivery.mock.calls.map(([event]) => event)
+      .filter(event => event.deliveryId === deliveryId).map(event => event.reason ? `${event.state} ${event.reason}` : event.state)
+    return { run, controller, inject, sendKey, onError, events, order }
+  }
+
+  it.each([['the orchestrator', 'orchestrator-1'], ['the lamp', 'device-1']])(
+    '%s: held over a draft in a working Claude Code, nothing typed, then typed at the next read once the box is empty',
+    async (_from, deliveryId) => {
+      let whileHeld: unknown
+      const t = setup('claude', (run) => {
+        if (run.sleeps.length < 5) return
+        whileHeld = { writes: t.inject.mock.calls.length, typed: [...t.order], events: t.events(deliveryId), errors: t.onError.mock.calls.length }
+        run.draft = false
+      })
+      t.controller.setTurnOpen('s1', true)
+      t.controller.submit('s1', 'from outside', deliveryId)
+      await vi.waitFor(() => expect(t.events(deliveryId)).toEqual(['queued', 'delivered', 'unknown typed_mid_turn']))
+      // Asked every second while the draft was there, nothing typed, no key pressed, nobody told.
+      expect(whileHeld).toEqual({ writes: 5, typed: [], events: ['queued'], errors: 0 })
+      expect(t.run.sleeps).toEqual([1_000, 1_000, 1_000, 1_000, 1_000])
+      expect(t.inject).toHaveBeenCalledTimes(6)
+      expect(t.inject.mock.calls.every(([, text, delivery]) => text === 'from outside' && delivery === true)).toBe(true)
+      expect(t.order).toEqual(['write from outside'])
+      t.controller.forget('s1')
+    })
+
+  it('gives a delivery up as draft_open when the draft stays three minutes, nothing typed, and tells the person', async () => {
+    const t = setup('claude')
+    t.controller.setTurnOpen('s1', true)
+    t.controller.submit('s1', 'from outside', 'orchestrator-1')
+    await vi.waitFor(() => expect(t.events('orchestrator-1')).toEqual(['queued', 'rejected draft_open']))
+    expect(t.run.clock).toBe(180_000)
+    expect(t.run.sleeps.every((ms) => ms === 1_000)).toBe(true)
+    expect(t.order).toEqual([])
+    expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', draftGivenUp)
+    t.controller.forget('s1')
+  })
+
+  it('types a delivery into an empty box at once', async () => {
+    const t = setup('claude')
+    t.run.draft = false
+    t.controller.setTurnOpen('s1', true)
+    t.controller.submit('s1', 'from outside', 'orchestrator-1')
+    await vi.waitFor(() => expect(t.events('orchestrator-1')).toEqual(['queued', 'delivered', 'unknown typed_mid_turn']))
+    expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from outside', true)
+    expect(t.run.sleeps).toEqual([])
+    t.controller.forget('s1')
+  })
+
+  it('types a person\'s own message as before, into the box as it stands', async () => {
+    const t = setup('claude')
+    t.controller.setTurnOpen('s1', true)
+    t.controller.submit('s1', 'from the app')
+    await vi.waitFor(() => expect(t.order).toEqual(['write from the app']))
+    expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from the app')
+    expect(t.run.sleeps).toEqual([])
+    t.controller.forget('s1')
+  })
+
+  // Cursor keeps its last prompt on its `→` row after the turn. Before a delivery it pressed Ctrl+U blind, which wiped a
+  // person's draft as well as that echo.
+  it.each([['a draft of their own', 'my own words'], ['words added to the echo', 'hello, and one more thing']])(
+    'Cursor: presses no Ctrl+U over %s, and waits for an empty box', async (_what, draft) => {
+      vi.useFakeTimers()
+      const t = setup('cursor')
+      t.controller.onTurnStarted('s1', 'hello')
+      t.controller.onTurnEnded('s1')
+      t.run.screen = `→ ${draft}\nAuto`
+      t.controller.submit('s1', 'from outside', 'orchestrator-1')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(t.events('orchestrator-1')).toEqual(['queued', 'rejected draft_open'])
+      expect(t.sendKey).not.toHaveBeenCalled()
+      expect(t.order).toEqual([])
+      t.controller.forget('s1')
+    })
+
+  it('Cursor: clears its own echo of the last prompt with Ctrl+U, then types the delivery', async () => {
+    vi.useFakeTimers()
+    const t = setup('cursor')
+    t.controller.onTurnStarted('s1', 'hello')
+    t.controller.onTurnEnded('s1')
+    // Drawn again after the turn's start, when its clear found an empty box.
+    t.run.screen = '→ hello\nAuto'
+    t.controller.submit('s1', 'from outside', 'orchestrator-1')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(t.order).toEqual(['key C-u', 'write from outside'])
+    expect(t.run.sleeps).toEqual([])
+    t.controller.forget('s1')
+  })
+})
+
 describe('optional lamp delivery preserves legacy behavior', () => {
   afterEach(() => vi.useRealTimers())
 

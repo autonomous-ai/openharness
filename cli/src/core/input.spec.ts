@@ -474,6 +474,55 @@ describe('the session input controller\'s dependencies', () => {
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from a teammate', 'submit cx from a teammate'])
   })
 
+  // #4843: after #4836 a delivery (the orchestrator's, a reply's, an agent browser's notice) to a working Claude Code or
+  // Codex was typed into the composer as it stood, a person's draft included, and the two were sent together.
+  it('types a delivery only into an empty box, read in the pane\'s lock, and a person\'s message as before', async () => {
+    const draftHold = { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
+    const claudeAtWork = (draft: string) => ['✻ Pondering… (12s · esc to interrupt)', '', '────────────', `❯ ${draft}`, '────────────',
+      '  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt', ''].join('\n')
+    const codexAtWork = (draft: string) => `◦ Working (5s • esc to interrupt)\n\n\u001b[1m›\u001b[0m ${draft}\n\n  100% context left`
+    const run = deps()
+    const wired = sessionInputDeps(run.deps, () => lock(run.calls))
+    run.setPane(claudeAtWork('half a thought'))
+    expect(await wired.inject('a1', 'from the orchestrator', true)).toEqual(draftHold)
+    run.setPane(codexAtWork('half a thought'))
+    expect(await wired.inject('cx', 'from the orchestrator', true)).toEqual(draftHold)
+    // A pane not read may hold one.
+    expect(await sessionInputDeps(deps({ readScreen: async () => null }).deps, () => lock([])).inject('a1', 'hi', true)).toEqual(draftHold)
+    run.setPane(null)
+    expect(await wired.inject('cc', 'hi', true)).toEqual(draftHold)
+    expect(run.calls).toEqual(['lock a1', 'lock cx', 'lock cc'])
+    // An OpenClaw that cannot send says so first, as for any message.
+    run.setPane(readFileSync(new URL('../engines/openclaw/__fixtures__/screen-history-failed.txt', import.meta.url), 'utf8'))
+    expect(await wired.inject('oc', 'hi', true)).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'openclaw_not_ready' })
+    run.setPane(claudeAtWork(''))
+    expect(await wired.inject('a1', 'from the orchestrator', true)).toBe(ok)
+    run.setPane(claudeAtWork('my own words'))
+    expect(await wired.inject('a1', 'from the app')).toBe(ok)
+    expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the orchestrator', 'submit a1 from the app'])
+  })
+
+  it('holds an orchestrator\'s delivery over a draft until the box is empty, then types it at once', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const run = deps()
+      const { input, submitAgent } = createInput(run.deps)
+      const typed = () => run.calls.filter((call) => call.startsWith('submit') || call.startsWith('key'))
+      run.setPane('✻ Pondering… (12s · esc to interrupt)\n\n────────────\n❯ half a thought\n────────────\n  ? for shortcuts')
+      input.setTurnOpen('a1', true)
+      submitAgent('a1', 'from the orchestrator', 'orchestrator-1')
+      await vi.advanceTimersByTimeAsync(5_500)
+      expect(typed()).toEqual([])
+      expect(run.deps.deliveries.settled).not.toHaveBeenCalledWith(expect.objectContaining({ state: 'rejected' }))
+      run.setPane('✻ Pondering… (18s · esc to interrupt)\n\n────────────\n❯ \n────────────\n  ? for shortcuts')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(typed()).toEqual(['submit a1 from the orchestrator'])
+      input.forget('a1')
+    } finally { vi.useRealTimers() }
+  })
+
   it('holds team and device writes when an otherwise readable screen has no worker evidence', async () => {
     const run = deps({ readScreen: async () => null })
     const wired = sessionInputDeps(run.deps, () => lock(run.calls))
