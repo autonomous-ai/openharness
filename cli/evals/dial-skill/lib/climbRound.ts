@@ -64,8 +64,7 @@ interface Ctx {
   tempt: TemptTask[]
   // The scenarios and every tempt part, so a part's case id finds its scenario.
   scenarios: Scenario[]
-  // The need cases' ids, which valStats reads; a pass's units read each case's own judge calls.
-  needIds: Set<string>
+  // A pass's units read each case's own judge calls.
   judgeCallsOf: (id: string) => number
   // The flows whose first pass of this process has gone: only that one carries --approve-harness, and only before the
   // climb first waits, as the person approved the harness as it was when they started the climb.
@@ -85,7 +84,6 @@ export async function climb(run: ClimbRun, deps: ClimbDeps): Promise<Outcome> {
   const judgeCalls = new Map(scenarios.map((s) => [caseId(s.id, engine), caseJudgeCalls(s)]))
   const ctx: Ctx = {
     run, deps, engine, outer, val, valFlow, trainIds: state.train_ids, valIds: readState(val).val_ids, tempt, scenarios,
-    needIds: new Set(run.scenarios.filter((s) => s.need === 'need').map((s) => caseId(s.id, engine))),
     judgeCallsOf: (id) => judgeCalls.get(id) ?? 0, approved: new Set(), waited: false,
   }
   for (;;) {
@@ -171,7 +169,7 @@ async function roundStep(ctx: Ctx, best: string, round: Round, seed: string): Pr
   const out = await passes(ctx, best, { split: 'val', ids: ctx.valIds, reps: VAL_REPS })
   if (out) return out
 
-  const statsOf = (variant: string) => valStats(rowsOf(ctx.val, variant).results, ctx.needIds)
+  const statsOf = (variant: string) => valStats(rowsOf(ctx.val, variant).results)
   const bestStats = statsOf(best)
   const cands = top.map((variant) => ({ variant, stats: statsOf(variant), harmRates: ratesOf(candidateOf(ctx, variant)!.harms, gated) }))
   const counted = gated.filter(({ level }) => level === 'counted').map(({ id }) => id)

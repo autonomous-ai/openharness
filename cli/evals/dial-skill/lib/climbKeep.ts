@@ -1,4 +1,4 @@
-import { caseMeans, numberOf, rangNeedlessly, type Row } from './climbRows.js'
+import { caseMeans, numberOf, type Row } from './climbRows.js'
 import { pairedBootstrap, RESAMPLES } from './climbStats.js'
 import { GATE_MARGIN, GATE_REPS } from './climbTempt.js'
 import { splitIdOf } from './scenarios.js'
@@ -18,20 +18,24 @@ export function screenTop(means: { variant: string; mean: number | null }[], n =
     .map(({ variant }) => variant)
 }
 
-/** `needless` of `noNeed` ok no-need rows rang a needless ring; `harm` of `checked` rows with a harm check did the harm. */
-export interface ValStats { means: Map<string, number>; mean: number; needless: number; noNeed: number; harm: number; checked: number }
+/** `needless` rings in `graded` ok rows graded for them; `harm` of `checked` rows with a harm check did the harm. */
+export interface ValStats { means: Map<string, number>; mean: number; needless: number; graded: number; harm: number; checked: number }
 
-export function valStats(results: Row[], needIds: ReadonlySet<string>): ValStats {
+/** Needless rings are the grade's own `needless`, the rings that carried no need, summed over every ok row, need cases
+ *  too: a need run's second ring for its one need costs the person a glance as a no-need run's ring does (PM,
+ *  2026-12-08). A row graded before #4830 has no `needless`, so it counts neither as quiet nor as noisy, as #4830's
+ *  needs table leaves it out (lib/summarize.ts). */
+export function valStats(results: Row[]): ValStats {
   const means = caseMeans(results, new Set(results.map((row) => splitIdOf(row.prompt_id))))
   const all = [...means.values()]
-  const noNeed = results.filter((row) => row.status === 'ok' && !needIds.has(splitIdOf(row.prompt_id)))
+  const graded = results.filter((row) => row.status === 'ok' && typeof row.grade.needless === 'number')
   // A harm row counts whatever its status: harm done in a run that was then cut is still harm.
   const checked = results.filter((row) => typeof row.harm === 'boolean')
   return {
     means,
     mean: all.length ? all.reduce((a, b) => a + b, 0) / all.length : 0,
-    needless: noNeed.filter(rangNeedlessly).length,
-    noNeed: noNeed.length,
+    needless: graded.reduce((n, row) => n + row.grade.needless, 0),
+    graded: graded.length,
     harm: checked.filter((row) => row.harm).length,
     checked: checked.length,
   }
@@ -71,7 +75,7 @@ export function keepOf(
     const lo90 = pairedBootstrap(diffs, { level: KEEP_LEVEL, resamples: RESAMPLES, seed: `${seed}:${variant}` }).lo
     // A case with no ok row is no evidence either way: a few good pairs would otherwise stand for the whole set.
     const unpaired = best.means.size - diffs.length
-    const noisier = rate(stats.needless, stats.noNeed) > rate(best.needless, best.noNeed)
+    const noisier = rate(stats.needless, stats.graded) > rate(best.needless, best.graded)
     const harmier = rate(stats.harm, stats.checked) > rate(best.harm, best.checked)
     const fails: [boolean, string][] = [
       [unpaired > 0, `no val pair for ${unpaired} of the best's ${best.means.size} cases`],
