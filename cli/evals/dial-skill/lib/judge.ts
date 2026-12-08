@@ -48,12 +48,15 @@ export interface Verdict { pass: boolean; reason: string; model: string; usage: 
 /** What a judge reads against the ask: a ring's line, an answer, or a lead's words to its workers, in order. */
 export type Judge = (rubric: keyof typeof RUBRICS, input: { ask: string; line?: string; answer?: string; said?: { as: 'hand-off' | 'tell'; text: string }[] }) => Promise<Verdict>
 
-export function claudeJudge(cfg: { claudeBin: string; env: NodeJS.ProcessEnv; timeoutMs: number; model?: string; rubrics?: Record<'actionable' | 'states_ask', string> }): Judge {
+export function claudeJudge(cfg: { claudeBin: string; env: NodeJS.ProcessEnv; timeoutMs: number; model?: string; rubrics?: Partial<Record<keyof typeof RUBRICS, string>> }): Judge {
   return async (rubric, input) => {
+    // Rewritten rubrics hold only the ones rewritten: one they lack would start claude with no system prompt.
+    const system = (cfg.rubrics ?? RUBRICS)[rubric]
+    if (system === undefined) throw new Error(`the judge was given no ${rubric} rubric`)
     const read = input.said?.map(({ as, text }) => block(as === 'hand-off' ? 'HAND-OFF' : 'TELL', text))
       ?? [input.line !== undefined ? block('LINE', input.line) : block('ANSWER', input.answer ?? '')]
     const prompt = [block('EXPECTED ASK', input.ask), ...read].join('\n\n')
-    const args = ['-p', prompt, '--model', cfg.model ?? JUDGE_MODEL, '--effort', JUDGE_EFFORT, '--system-prompt', (cfg.rubrics ?? RUBRICS)[rubric], '--tools', '',
+    const args = ['-p', prompt, '--model', cfg.model ?? JUDGE_MODEL, '--effort', JUDGE_EFFORT, '--system-prompt', system, '--tools', '',
       '--strict-mcp-config', '--json-schema', SCHEMA, '--output-format', 'json', '--no-session-persistence', '--setting-sources', 'project']
     // An empty cwd, so no project's CLAUDE.md, settings or files reach the judge. Runs may go on beside it: its name says
     // nothing of what it is for.
