@@ -10741,6 +10741,15 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         await eventually(() => expect(tiers()).toEqual([['h1', 'silent'], ['h1', 'alert']]))
       })
 
+      // One ring a turn: a card the limits made quiet (within NOTICE_AGENT_MS of the last) is shown but never sounded.
+      it('a quiet card rung in this turn leaves its alert turn end ringing', async () => {
+        const { port, listener } = await earlierCard()
+        starts(port)
+        expect(listener.notice({ text: 'Waiting · Approve the deploy', engine: 'claude', sessionId: 's-h1' })).toEqual(SHOWN)
+        summary(port, 'h1', { tier: 'alert' })
+        await eventually(() => expect(tiers()).toEqual([['h1', 'silent'], ['h1', 'alert']]))
+      })
+
       // One ring a turn: a notice that showed no card rang nothing in its turn.
       it('a notice with no dial in this turn shows no card, and its alert turn end rings', async () => {
         const { port, listener } = await earlierCard()
