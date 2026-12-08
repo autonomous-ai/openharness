@@ -12,7 +12,10 @@ import 'swarm_state_test.dart' show createApp;
 const _kept =
     "OpenCode's conversation is kept: other OpenCode data refers to it. Delete it in OpenCode.";
 
-Future<AppNotifier> _open(WidgetTester tester, PurgeConnection connection) async {
+Future<AppNotifier> _open(
+  WidgetTester tester,
+  PurgeConnection connection,
+) async {
   final app = createApp(connectionForTest: (_) => connection);
   addTearDown(app.dispose);
   app.stateOf('m')!.agents = [
@@ -30,7 +33,8 @@ Future<AppNotifier> _open(WidgetTester tester, PurgeConnection connection) async
       home: Scaffold(
         body: Builder(
           builder: (context) => TextButton(
-            onPressed: () => confirmDeleteHarness(context, app, 'm', 'a0', 'OpenCode'),
+            onPressed: () =>
+                confirmDeleteHarness(context, app, 'm', 'a0', 'OpenCode'),
             child: const Text('open'),
           ),
         ),
@@ -44,28 +48,35 @@ Future<AppNotifier> _open(WidgetTester tester, PurgeConnection connection) async
 }
 
 void main() {
-  testWidgets('a delete that kept the conversation says what stayed, and Close closes', (tester) async {
-    final connection = PurgeConnection()
-      ..deleteReply = {
-        'deleted': true,
-        'sessionDeleted': true,
-        'kept': [
-          {'what': 'engine-store', 'reason': _kept},
-        ],
-      };
-    final app = await _open(tester, connection);
+  testWidgets(
+    'a delete that kept the conversation says what stayed, and Close closes',
+    (tester) async {
+      final connection = PurgeConnection()
+        ..deleteReply = {
+          'deleted': true,
+          'sessionDeleted': true,
+          'kept': [
+            {'what': 'engine-store', 'reason': _kept},
+          ],
+        };
+      final app = await _open(tester, connection);
 
-    await tester.tap(find.byKey(const Key('agent-delete-confirm')));
-    await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('agent-delete-confirm')));
+      await tester.pumpAndSettle();
 
-    expect(find.text('Deleted. $_kept'), findsOneWidget);
-    expect(find.byKey(const Key('agent-delete-confirm')), findsNothing);
-    expect(app.stateOf('m')!.agents.any((a) => a.id == 'a0'), isFalse);
+      expect(find.text('Deleted. $_kept'), findsOneWidget);
+      expect(find.byKey(const Key('agent-delete-confirm')), findsNothing);
+      expect(app.stateOf('m')!.agents.any((a) => a.id == 'a0'), isFalse);
+      expect(
+        Focus.of(tester.element(find.text('Close'))).hasPrimaryFocus,
+        isTrue,
+      );
 
-    await tester.tap(find.text('Close'));
-    await tester.pumpAndSettle();
-    expect(find.text('Delete Harness'), findsNothing);
-  });
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete Harness'), findsNothing);
+    },
+  );
 
   testWidgets('a delete that kept nothing closes the dialog', (tester) async {
     final app = await _open(tester, PurgeConnection());
