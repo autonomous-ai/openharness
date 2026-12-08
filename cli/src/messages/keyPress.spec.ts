@@ -292,18 +292,24 @@ describe('createKeyPress', () => {
     }
   })
 
-  it('logs one line per command, with no name or id', async () => {
-    const { press, logs } = setup()
-    await press(request())
-    await press(request({ id: 'm0abc124', from: fromPhone }))
-    await press(request({ id: 'm0abc125', to: { ...phone, name: 'phone' } }))
-    await press(request())
+  it('logs one line per command from another computer, with no name or id', async () => {
+    const { press, logs } = setup({ directory: directoryOf({ ...app, leader: phone }) })
+    await press(request({ from: fromPhone }))
+    await press(request({ id: 'm0abc124', from: fromPhone, to: { ...phone, name: 'phone' } }))
+    // Arrived again: the same command, no second line.
+    await press(request({ from: fromPhone }))
     expect(logs).toEqual([
       keysLogLine('pressed', 'app', ['2', 'Enter'], 'ok'),
-      keysLogLine('pressed', 'app', ['2', 'Enter'], 'NOT_LEADER'),
       keysLogLine('pressed', '-', ['2', 'Enter'], 'NOT_YOURS'),
     ])
     for (const line of logs) expect(line).not.toMatch(/lead|api|phone|studio|m1|m2|m0abc/)
+  })
+
+  it('logs nothing for this computer\'s own leader: its command is logged once, where it was sent', async () => {
+    const { press, logs } = setup()
+    expect(await press(request())).toEqual({ state: 'sent' })
+    expect(await press(request({ id: 'm0abc124', from: { ...fromLead, agentId: 'web', name: 'web' } }))).toEqual({ error: 'NOT_IN_TAB' })
+    expect(logs).toEqual([])
   })
 })
 
