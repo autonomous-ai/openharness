@@ -10,8 +10,8 @@ describe('Next', () => {
       .toBe('Next: harness show <name>  (to read its answer)\n  or: harness wait <name>  (until it stops working)')
   })
   it('says a step that is not a command as it is', () => {
-    expect(formatNext([{ tell: 'tell the person; only they answer it (a question or a permission).' }]))
-      .toBe('Next: tell the person; only they answer it (a question or a permission).')
+    expect(formatNext([{ tell: "tell the person; they answer it (a question or a permission), or the tab's leader with harness keys." }]))
+      .toBe("Next: tell the person; they answer it (a question or a permission), or the tab's leader with harness keys.")
   })
   it('says nothing when there is nothing next', () => {
     expect(formatNext([])).toBeNull()
