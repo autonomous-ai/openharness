@@ -5,10 +5,11 @@ import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import {
-  AUDIT_JUDGES, AUDIT_RUBRIC_SHA, AUDIT_SEED, auditCost, auditDir, type AuditVerdict, type Engine, ENGINE_NAMES, engineOf, type Item, itemsOf, type Rejudged,
-  reportOf, ringsList, sampleOf, verdictFile,
+  AUDIT_FINAL_SEED, AUDIT_JUDGES, AUDIT_ROWS, AUDIT_RUBRIC_SHA, AUDIT_SEED, auditCost, auditDir, type AuditVerdict, type Engine, ENGINE_NAMES, engineOf,
+  finalDir, finalRowsOf, finalVerdictFile, type Item, itemsOf, type Rejudged, reportOf, ringsList, sampleOf, verdictFile,
 } from './audit.js'
 import { type Clock, inWindow, nextWindowStart, resumeAfterLimit, type RunWindow } from './climbClock.js'
+import type { ClimbRecord } from './climbFlows.js'
 import { reserve, settle } from './climbLedger.js'
 import { jsonOf, pendingOf, rowsOf } from './climbRows.js'
 import { temptOf } from './climbTempt.js'
@@ -32,22 +33,43 @@ const TRANSIENT = new Set(['rate_limited', 'overloaded', 'server_error'])
  *  or refused (rows of the other engine, outside the window, paused after an account limit, a climb flow's round 0 still
  *  to run, too few items, or a state of another rubric); 3: stopped by an account limit; 4: stopped at the spend cap; 5:
  *  a judge call failed, at once, or after JUDGE_TRIES tries for a transient failure, as the runner's. `window` and
- *  `resumeHours` are the engine's climb's (climbSettings). */
+ *  `resumeHours` are the engine's climb's (climbSettings).
+ *
+ *  `final` is the audit after the engine's climb has stopped (Decision 18): it reads every variant's rows of the climb
+ *  flow in place of `rows`, needs a full fail stratum, and keeps everything under finalDir, so the first audit's files and
+ *  the verdict a climb proposes under stay as they are. It refuses (2) a climb not stopped, or one whose best is the
+ *  shipped text, as nothing then ships. */
 export async function runAudit(
-  o: { evalDir: string; engine: Engine; rows: readonly string[]; capUsd: number; scenarios: Scenario[]; window: RunWindow; resumeHours: number },
+  o: { evalDir: string; engine: Engine; rows: readonly string[]; capUsd: number; scenarios: Scenario[]; window: RunWindow; resumeHours: number; final?: boolean },
   deps: { clock: Clock; judgeOf(model: string, rubrics: Record<'actionable' | 'states_ask', string>): Judge; ledgerFile: string; log(line: string): void },
 ): Promise<{ exit: 0 | 1 | 2 | 3 | 4 | 5 }> {
+  // The engine's climb flow, whose every variant a final audit reads.
+  const flow = dirname(AUDIT_ROWS[o.engine][0])
   // Before anything is read or written: a verdict for one engine is never built on the other's lines.
-  for (const rows of o.rows) {
-    const engine = engineOf(jsonOf(join(o.evalDir, dirname(rows), '_state.json')) as { engine?: unknown } | null)
+  for (const folder of o.final ? AUDIT_ROWS[o.engine] : o.rows) {
+    const engine = engineOf(jsonOf(join(o.evalDir, dirname(folder), '_state.json')) as { engine?: unknown } | null)
     if (engine !== o.engine) {
-      deps.log(`${rows} holds ${ENGINE_NAMES[engine]}'s rows; this audit is ${ENGINE_NAMES[o.engine]}'s.`)
+      deps.log(`${folder} holds ${ENGINE_NAMES[engine]}'s rows; this audit is ${ENGINE_NAMES[o.engine]}'s.`)
       return { exit: 2 }
     }
   }
+  if (o.final) {
+    const climb = (jsonOf(join(o.evalDir, flow, '_state.json')) as { climb?: ClimbRecord } | null)?.climb
+    // A climb still running adds rows the sample would be frozen without.
+    if (!climb?.stopped) {
+      deps.log(`${flow}: the climb has not stopped; its final audit reads every round's rows once it has.`)
+      return { exit: 2 }
+    }
+    // An absent best is the base's, as the stager reads it.
+    if ((climb.best ?? 'baseline') === 'baseline') {
+      deps.log(`${flow}: the best is the shipped text; nothing ships, so there is no final audit.`)
+      return { exit: 2 }
+    }
+  }
+  const rows = o.final ? finalRowsOf(o.evalDir, flow) : o.rows
   // Next, so a judge that cannot be built (no CLAUDE_CONFIG_DIR) fails before the sample is drawn and frozen.
   const judges = AUDIT_JUDGES.map((j) => ({ ...j, judge: deps.judgeOf(j.model, j.rubrics) }))
-  const dir = auditDir(o.evalDir, o.engine)
+  const dir = o.final ? finalDir(o.evalDir, o.engine) : auditDir(o.evalDir, o.engine)
   const stateFile = join(dir, 'state.json')
   const privateFile = join(dir, 'private.jsonl')
   mkdirSync(dir, { recursive: true })
@@ -62,11 +84,11 @@ export async function runAudit(
     deps.log(`Paused after an account limit until ${state.paused_until}.`)
     return { exit: 2 }
   }
-  const read = o.rows.map((rows) => itemsOf(o.evalDir, rows, o.scenarios))
+  const read = rows.map((folder) => itemsOf(o.evalDir, folder, o.scenarios))
   const items = read.flatMap((r) => r.items)
   // Before the sample's checks and any judge call, so a run that stops early still lists them. Git-ignored: it holds the
   // agents' lines, and the committed audit folder holds none.
-  writeFileSync(join(dir, 'rings.md'), ringsList(o.evalDir, o.rows, o.scenarios))
+  writeFileSync(join(dir, 'rings.md'), ringsList(o.evalDir, rows, o.scenarios))
   let sample: Item[]
   if (state) {
     // The sample is drawn once: a rerun judges the same items, whatever rows were added since.
@@ -77,21 +99,27 @@ export async function runAudit(
       return item
     })
   } else {
-    for (const rows of o.rows) {
-      const left = trainLeft(o.evalDir, rows, o.scenarios)
+    // A stopped climb has every round's rows, and a candidate with a fault has none by design: nothing is left to run.
+    for (const folder of o.final ? [] : rows) {
+      const left = trainLeft(o.evalDir, folder, o.scenarios)
       if (left > 0) {
-        deps.log(`${rows}: train case-reps left to run in round 0: ${left}.`)
+        deps.log(`${folder}: train case-reps left to run in round 0: ${left}.`)
         return { exit: 2 }
       }
     }
     try {
-      sample = sampleOf(items, o.engine, AUDIT_SEED, read.reduce((n, r) => n + r.otherRubric, 0))
+      sample = sampleOf(items, o.engine, o.final ? AUDIT_FINAL_SEED : AUDIT_SEED, read.reduce((n, r) => n + r.otherRubric, 0), o.final)
     } catch (error) {
+      deps.log(`${(error as Error).message}.`)
+      if (o.final) {
+        // The climb that would add rows has stopped, and judging fewer is a choice the run does not make itself.
+        deps.log(`The climb has stopped, so no more items come: the builder decides with the PO what ${ENGINE_NAMES[o.engine]}'s final audit judges.`)
+        return { exit: 2 }
+      }
       // Too few items. A second rep of the base's need runs gives more; the audit does not run them itself, as a pass
       // takes a person's OK, so it names them.
-      deps.log(`${(error as Error).message}.`)
-      for (const rows of o.rows) {
-        deps.log(`For more items, run rep 1 of the base's train need cases (the runner's --reps 2; README, "The judge audit"), then audit again: ${dirname(rows)} --variant ${basename(rows)} --cases ${needCases(o.evalDir, rows, o.scenarios).join(',')}`)
+      for (const folder of rows) {
+        deps.log(`For more items, run rep 1 of the base's train need cases (the runner's --reps 2; README, "The judge audit"), then audit again: ${dirname(folder)} --variant ${basename(folder)} --cases ${needCases(o.evalDir, folder, o.scenarios).join(',')}`)
       }
       return { exit: 2 }
     }
@@ -158,13 +186,17 @@ export async function runAudit(
     }
   }
 
-  const report = reportOf(sample, rejudged, o.engine)
+  const report = reportOf(sample, rejudged, o.engine, o.final)
   writeFileSync(join(dir, 'report.md'), report.text)
   const verdict: AuditVerdict = {
-    stands: report.stands, rubric_sha: AUDIT_RUBRIC_SHA, at: deps.clock.now().toISOString(), engine: o.engine, rows: [...o.rows], agreement: report.agreement,
+    stands: report.stands, rubric_sha: AUDIT_RUBRIC_SHA, at: deps.clock.now().toISOString(), engine: o.engine, rows: [...rows], agreement: report.agreement,
+    counts: report.counts,
   }
-  writeFileSync(verdictFile(o.evalDir, o.engine), JSON.stringify(verdict, null, 2) + '\n')
-  deps.log(`The judge ${report.stands ? 'stands' : 'does not stand'} for ${ENGINE_NAMES[o.engine]}: ${join('audit', o.engine, 'report.md')}.`)
+  writeFileSync(o.final ? finalVerdictFile(o.evalDir, o.engine) : verdictFile(o.evalDir, o.engine), JSON.stringify(verdict, null, 2) + '\n')
+  const stands = report.stands ? 'stands' : 'does not stand'
+  deps.log(o.final
+    ? `The final audit of ${ENGINE_NAMES[o.engine]}: ${stands}: ${join('audit', o.engine, 'final', 'report.md')}.`
+    : `The judge ${stands} for ${ENGINE_NAMES[o.engine]}: ${join('audit', o.engine, 'report.md')}.`)
   return { exit: report.stands ? 0 : 1 }
 }
 

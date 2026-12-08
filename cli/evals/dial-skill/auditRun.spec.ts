@@ -638,7 +638,7 @@ describe('audit.mjs', () => {
     expect(both.stderr).toContain('--final reads every variant of the climb flow; --rows is for the first audit')
     // --final takes no value: the flags after it are read as theirs, and the run stops at the next check, as no claude is
     // on this PATH.
-    const final = run(['--engine', 'codex', '--final', '--spend-cap-usd', '5'])
+    const final = run(['--engine', 'claude', '--final', '--spend-cap-usd', '5'])
     expect(final.status).toBe(2)
     expect(final.stderr).toContain('claude was not found on PATH')
   })

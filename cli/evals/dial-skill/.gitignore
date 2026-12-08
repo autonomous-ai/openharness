@@ -92,6 +92,8 @@ flow-codex-needs/**/progress.txt
 flow-codex-needs/*/private.jsonl
 audit/*/private.jsonl
 audit/*/rings.md
+audit/*/final/private.jsonl
+audit/*/final/rings.md
 flow-climb/report.html
 flow-climb/state.json
 flow-climb/trajectory/

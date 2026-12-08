@@ -1322,7 +1322,7 @@ npx tsx evals/dial-skill/climb.mjs init
 npx tsx evals/dial-skill/climb.mjs run --flow evals/dial-skill/flow-climb --approve-harness
 npx tsx evals/dial-skill/climb.mjs run --flow evals/dial-skill/flow-codex-climb --approve-harness \
   --codex-home DIR --codex-auth FILE [--codex-ignore-pid PID]...
-npx tsx evals/dial-skill/audit.mjs --engine claude|codex --spend-cap-usd N [--rows <flow>/<variant>,...]
+npx tsx evals/dial-skill/audit.mjs --engine claude|codex --spend-cap-usd N [--rows <flow>/<variant>,... | --final]
 npx tsx evals/dial-skill/climb.mjs stage --flow <climb-flow> --test-flow <test-flow>
 npx tsx evals/dial-skill/climb.mjs rings --flow <climb-flow>
 npx tsx evals/dial-skill/summarize.ts read <climb-flow> <test-flow>
@@ -1347,6 +1347,9 @@ Each engine goes through these steps on its own, and neither waits for the other
 3. `climb.mjs run` again on that flow. It proposes only when its engine's verdict stands for today's rubric; the other
    engine's verdict counts for nothing. A changed rubric needs a new audit of both engines, as they share one judge. A
    rubric fix is a person's work, and the audits run again after it.
+4. Once the climb has stopped with a best that is not the shipped text, `audit.mjs --engine <engine> --final` audits
+   the judge on every round's rows and writes `audit/<engine>/final/verdict.json`. Then `climb.mjs stage` and the test
+   pass (see [The final check and the read](#the-final-check-and-the-read)).
 
 A round: the proposer (`claude-opus-5-5` at effort high, no tools) reads the best text and the train rows alone, and
 writes 4 candidates as `v<n>/SKILL.md`. A candidate with a fault (not a `dial` skill file, no description, a second
@@ -1492,6 +1495,19 @@ run stopped anywhere goes on where it stopped.
 After a rubric fix, round 0's rows carry the old sha and the audit drops them: supersede round 0's rows
 (`flow-rows.ts supersede`) and run round 0 again.
 
+**The final audit.** `--final` audits the judge again once the engine's climb has stopped. It
+reads every variant's rows of the engine's climb flow: `baseline` (round 0) and each candidate `v<n>` any round ran,
+the same items as the first audit takes (train need cases and tempt parts, of today's rubric). Val rows are in the
+nested `val/` flow, so none is read. It draws 75 with its own seed, 38 passes and 37 fails, and asks both judges again
+of each, round 0's items included: no verdict of the first audit is reused. The fail stratum is never filled from the
+passes: under 37 failed items it refuses, naming the counts, and the builder decides with the PO what it judges; a
+short pass stratum is filled from the fails. Everything it writes is under `audit/<engine>/final/` (`state.json`,
+`report.md`, `verdict.json`, and the git-ignored `private.jsonl` and `rings.md`), and the first audit's files stay as
+they are. Its `verdict.json` also gives each group's item count (`counts`). No climb reads it: a climb proposes under
+the first verdict alone. It refuses a climb that has not stopped, a best that is the shipped text (nothing ships), and
+`--rows`. Its judges, rubric sha, window, lock, ledger and exit codes are the first audit's, with its own
+`--spend-cap-usd`, outside any round's cap.
+
 | exit | meaning |
 | --- | --- |
 | 0 | the judge stands |
@@ -1502,8 +1518,9 @@ After a rubric fix, round 0's rows carry the old sha and the audit drops them: s
 | 5 | a judge call failed: at once, or after 5 tries for a rate limit, an overloaded API or a server error |
 
 Exit 2 is outside the window, paused after an account limit, round 0 still running, a state of another rubric (move
-`audit/<engine>/` aside to audit the current one), rows of the other engine, or under 50 items; and a usage error, or
-a run that threw.
+`audit/<engine>/` aside to audit the current one), rows of the other engine, or under 50 items; for `--final`, a climb
+not stopped, a best that is the shipped text, or under 37 failed items; and a usage error (`--final` with `--rows`
+among them), or a run that threw.
 
 ### The final check and the read
 
