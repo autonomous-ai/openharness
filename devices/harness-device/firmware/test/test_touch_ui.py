@@ -1333,6 +1333,24 @@ static void needs_face_checks(const char *dir) {
     reset();
     puts("needs: the bell, the face, its words, the mood and the wake PASS");
 }
+// Agent "a" comes to the face by a visit's reply (how 0), or by the focus its "Waiting for that pane..." waited for.
+static void asked_arrives(int how) {
+    if(how==0) {
+        assert(ht_visit_open(&visit,"visit-newest","a",fake_ms,visit_emit,NULL));
+        char request[32]; snprintf(request,sizeof request,"visit-%lu",(unsigned long)visit.request);
+        cJSON fields[]={
+            {.string="requestId",.type=JSTRING,.valuestring=request},
+            {.string="visitId",.type=JSTRING,.valuestring=visit.id},
+            {.string="agentId",.type=JSTRING,.valuestring="a"},
+            {.string="ok",.type=JTRUE},{.string="active",.type=JTRUE}};
+        for(int i=0;i<4;i++)fields[i].next=&fields[i+1];
+        cJSON reply={.child=fields}; ui_visit_state(&reply);
+    } else {
+        visit.available=true; COPY(visit.agent,"a"); COPY(s.pending_focus,"a");
+        COPY(s.title,"On your desktop"); COPY(s.message,"Waiting for that pane..."); view(MESSAGE);
+        ui_focus_project("a");
+    }
+}
 // A visit of the agent, or the focus it waited for, opens what its face asks: the newest row's screen (#4841). A wait
 // newer than its pane question opens the wait's page, back to the face; a newer pane question, or a notice question with
 // no row, the question's own screens.
@@ -1344,21 +1362,7 @@ static void needs_newest_open_checks(void) {
         ht_need_t rows[2]={newest==0 ? wait : pane,newest==0 ? pane : wait};
         cable_notif_t own={.agent_id="a",.name="Build",.summary="The pane's question?",.question=true};
         ui_notif_replace(&own,1); ui_needs_replace(rows,newest==2 ? 0 : 2,newest==2 ? 0 : 2);
-        if(how==0) {
-            assert(ht_visit_open(&visit,"visit-newest","a",100,visit_emit,NULL));
-            char request[32]; snprintf(request,sizeof request,"visit-%lu",(unsigned long)visit.request);
-            cJSON fields[]={
-                {.string="requestId",.type=JSTRING,.valuestring=request},
-                {.string="visitId",.type=JSTRING,.valuestring=visit.id},
-                {.string="agentId",.type=JSTRING,.valuestring="a"},
-                {.string="ok",.type=JTRUE},{.string="active",.type=JTRUE}};
-            for(int i=0;i<4;i++)fields[i].next=&fields[i+1];
-            cJSON reply={.child=fields}; ui_visit_state(&reply);
-        } else {
-            visit.available=true; COPY(visit.agent,"a"); COPY(s.pending_focus,"a");
-            COPY(s.title,"On your desktop"); COPY(s.message,"Waiting for that pane..."); view(MESSAGE);
-            ui_focus_project("a");
-        }
+        asked_arrives(how);
         assert(s.active==0 && visit.available);
         if(newest==0) {
             assert(s.view==NEEDS && !strcmp(ht_needs_page(&needs)->id,"0000000c") && !asked_agent[0]);
@@ -3571,6 +3575,15 @@ static void needs_clarify_checks(const char *dir) {
     ui_needs_replace(&lost,1,1); scene_take(); needs_finger(false,300,386,11075); assert(!queued && !needs.sending[0]);
     needs_up("aB",false); needs_speaks=true; needs_finger(true,300,386,11000); needs_rows("B",11030); scene_take();
     needs_finger(false,300,386,11075); assert(!queued && needs_page_is("b"));
+    // A wait's page that a visit or a focus opens comes on the host's reply, not under the finger that asked (#4841): for
+    // 0.7 s it takes no touch either.
+    for(int how=0;how<2;how++) {
+        reset(); fake_ms=10000; s.active=1;
+        ht_need_t wait=needs_card(); COPY(wait.id,"0000000c"); COPY(wait.agent,"a"); wait.kind=HT_NEED_WAIT;
+        ui_needs_replace(&wait,1,1); asked_arrives(how); scene_take(); needs_speaks=true; queued=0;
+        needs_touch(10000+HT_NEEDS_DEAD_MS-1,300,386); assert(!queued && needs_page_is("0000000c"));
+        needs_touch(10000+HT_NEEDS_DEAD_MS,300,386); assert(queued==1 && clarifying("0000000c"));
+    }
 
     // The words reached: the list without the row comes first, then the result. The card's agent's face at once, whatever
     // other rows wait: they stay behind the bell (Diego, 2026-12-03). An agent off the roster has no face: the page of the
