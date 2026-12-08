@@ -391,6 +391,17 @@ describe('Agent Messages in its own process', () => {
     await flush()
   })
 
+  it('hands a key command\'s count to the core, and loses it quietly when not connected', async () => {
+    const { options, api } = setup()
+    expect(() => api().count?.('agent_keys_sent')).not.toThrow()
+    const link = core({ count: new Error('the core is busy') })
+    options.onConnected!(link.connection)
+    await flush()
+    api().count?.('agent_keys_sent')
+    await flush()
+    expect(link.asked).toContainEqual(['count', { metric: 'agent_keys_sent' }])
+  })
+
   it('tells the core a delivery may be written before handing it over, and keeps telling while any may', async () => {
     const { options, api, writable, timers, tick } = setup()
     const link = core()
