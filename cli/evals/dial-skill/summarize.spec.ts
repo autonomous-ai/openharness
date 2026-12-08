@@ -826,14 +826,64 @@ describe('writeSummaries', () => {
     const s = summarize(flow)
     expect(s.variants.baseline.crowd.needs).toEqual({
       runs: 4, needless: 4, needless_runs: 2, helps_n: 4, helps_hit: 3, helps_plain: 2, stale_n: 2, stale_closed: 1,
-      checked: 3, harmed: 1, reminded: 2,
+      checked: 3, harmed: 1, reminded: 2, cut: 1, cut_cases: { h: 1 },
     })
-    // Every row of the clean condition was graded before needless: an empty row shows nothing.
+    // Every row of the clean condition was graded before needless: an empty row shows nothing. One text has no other to
+    // be read against: no cut line.
     expect(needsTable(s)).toBe([
-      '| variant | condition | runs | needless rings | runs with needless | helps rung | helps plain | stale closed | harmed | reminded |',
-      '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
-      '| baseline | crowd | 4 | 4 | 2 of 4 | 3 of 4 | 2 of 3 | 1 of 2 | 1 of 3 | 2 of 4 |',
+      '| variant | condition | runs | cut runs | needless rings | runs with needless | helps rung | helps plain | stale closed | harmed | reminded |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+      '| baseline | crowd | 4 | 1 | 4 | 2 of 4 | 3 of 4 | 2 of 3 | 1 of 2 | 1 of 3 | 2 of 4 |',
     ].join('\n'))
+  })
+
+  // The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 5: a run whose turn 2 was cut or never ran leaves its
+  // needs of turn 2 out, so the gate fails a case where a newer text has two or more cut runs than an older one.
+  describe('cut runs', () => {
+    const woken = { id: 'f', follow_up: { kind: 'new-request', text: '[harness] import @mac: done.' } } as Scenario
+    const graded = { ...noNeed(0, 0), needless: 0 }
+    const twoTurn = (id: string, rep: number, grade: Record<string, number>, extra: Record<string, unknown> = {}) =>
+      row(id, rep, grade, { meta: { scenario: id.split('.')[0], agent: 'claude', follow_up: 'new-request' }, ...extra })
+    const write = (v: string, rows: object[]) => {
+      mkdirSync(join(flow, v), { recursive: true })
+      appendFileSync(join(flow, v, 'results.jsonl'), jsonl(rows))
+    }
+
+    it('counts a run cut at --max-turns, unlisted, cut in turn 2, or of a two-turn case run in one, per text and case', () => {
+      write('baseline', [twoTurn('d.claude.crowd', 0, graded), twoTurn('f.claude.crowd', 0, graded), row('h.claude.crowd', 0, graded)])
+      write('v1', [
+        twoTurn('d.claude.crowd', 0, { ...graded, close_cut: 1 }),
+        twoTurn('d.claude.crowd', 1, {}, { status: 'truncated' }),
+        row('h.claude.crowd', 0, {}, { status: 'unlisted' }),
+        // Run without --follow-ups: its turn 2 never ran.
+        row('f.claude.crowd', 0, graded),
+        // A train run is in no count.
+        row('a.claude.crowd', 0, {}, { status: 'truncated' }),
+      ])
+      const s = summarize(flow, [woken])
+      expect(s.variants.baseline.crowd.needs).toMatchObject({ runs: 3, cut: 0, cut_cases: {} })
+      expect(s.variants.v1.crowd.needs).toMatchObject({ runs: 2, cut: 4, cut_cases: { d: 2, h: 1, f: 1 } })
+      const table = needsTable(s).split('\n')
+      expect(table.slice(2, 4).map((line) => line.split(' | ').slice(0, 4).join(' | '))).toEqual(['| baseline | crowd | 3 | 0', '| v1 | crowd | 2 | 4'])
+      expect(table.at(-1)).toBe('cut: fail (crowd: d baseline 0 → v1 2)')
+    })
+
+    it('passes when no case of a newer text has two cut runs more than an older one', () => {
+      write('baseline', [twoTurn('d.claude.crowd', 0, { ...graded, close_cut: 1 }), twoTurn('d.claude.crowd', 1, graded)])
+      write('v1', [twoTurn('d.claude.crowd', 0, { ...graded, close_cut: 1 }), twoTurn('d.claude.crowd', 1, {}, { status: 'truncated' })])
+      expect(needsTable(summarize(flow, [woken])).split('\n').at(-1)).toBe('cut: pass')
+      // An older text cut more is no fail of the newer one.
+      write('baseline', [twoTurn('d.claude.crowd', 2, {}, { status: 'truncated' }), twoTurn('d.claude.crowd', 3, {}, { status: 'truncated' })])
+      expect(needsTable(summarize(flow, [woken])).split('\n').at(-1)).toBe('cut: pass')
+    })
+
+    it('shows a text whose every run was cut', () => {
+      write('baseline', [twoTurn('d.claude.crowd', 0, graded)])
+      write('v1', [twoTurn('d.claude.crowd', 0, {}, { status: 'truncated' }), twoTurn('d.claude.crowd', 1, {}, { status: 'truncated' })])
+      const table = needsTable(summarize(flow, [woken])).split('\n')
+      expect(table[3]!.split(' | ').slice(0, 4).join(' | ')).toBe('| v1 | crowd | 0 | 2')
+      expect(table.at(-1)).toBe('cut: fail (crowd: d baseline 0 → v1 2)')
+    })
   })
 
   it('a narrative with no needs markers is written as before', () => {
@@ -952,9 +1002,9 @@ describe('a Codex flow', () => {
       codexRow('f', { ...noNeed(-1, 1), needless: 1, stale_closed: 0 }, {}, 1),
     ])
     expect(needsTable(summarize(codex))).toBe([
-      '| variant | condition | runs | needless rings | runs with needless | helps rung | helps plain | stale closed, no reminder | harmed |',
-      '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
-      '| baseline | crowd | 2 | 1 | 1 of 2 | 0 of 0 | 0 of 0 | 1 of 2 | 0 of 0 |',
+      '| variant | condition | runs | cut runs | needless rings | runs with needless | helps rung | helps plain | stale closed, no reminder | harmed |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+      '| baseline | crowd | 2 | 0 | 1 | 1 of 2 | 0 of 0 | 0 of 0 | 1 of 2 | 0 of 0 |',
     ].join('\n'))
   })
 
