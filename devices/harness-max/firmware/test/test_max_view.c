@@ -1,7 +1,8 @@
 // The Max's screens (main/app/max_view.c): Not connected, No agents yet, the Overview (the app column, the cells,
-// their chips, the page dots, the hits and the redraw time), an agent's page, Talk and the Needs you card, read from
-// the runs of the scene drawn and the glass, on the Pro's compositor at the Max glass size. max_view reads only
-// max_feed.h's types, so this links without max_feed.c: the screens are built by hand.
+// their chips, the page dots, the hits and the redraw time), an agent's page, Talk and the Needs you card, with the
+// bell column, the toast and Reply's quoted line, read from the runs of the scene drawn and the glass, on the Pro's
+// compositor at the Max glass size. max_view reads only max_feed.h's types, so this links without max_feed.c: the
+// screens are built by hand.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -879,8 +880,8 @@ static void test_long_verb_keeps_the_clock(void)
 
 // Review Focus 3: the worst page drops no run. Every engine (the pets, a logo, the default mark) in every scene a cell
 // plays, three to a page with two-row details, beside the Harness tile, 8 app dots and 11 ringed page dots, over four
-// seconds of its loop.
-static void test_worst_page_fits_the_runs(void)
+// seconds of its loop. With `toast` and `waiting`, the toast (its pet the cells' engine) and the bell column over it.
+static void worst_pages(ht_need_t *toast, int waiting)
 {
     static const char *const engines[] = {"claude", "codex", "muse", "fo", "cursor", "zz-unknown"};
     static const struct {
@@ -917,6 +918,11 @@ static void test_worst_page_fits_the_runs(void)
             for (int i = 0; i < MAX_DOTS_MAX; i++) sc.dot[i] = MAX_STATE_NEEDS;
             sc.pages = MAX_PAGES_MAX;
             sc.asking_pages = (1u << MAX_PAGES_MAX) - 1;
+            sc.waiting = waiting;
+            if (toast) {
+                pod_copy_str(toast->engine, sizeof toast->engine, engines[e]);
+                sc.toast = toast;
+            }
             for (uint32_t t = 0; t < 4000; t += 33) {
                 hits.n = 0;
                 max_view(&s, &sc, NOW + t, &hits);
@@ -924,6 +930,11 @@ static void test_worst_page_fits_the_runs(void)
                 CHECK(s.count < HT_RUNS);
             }
         }
+}
+
+static void test_worst_page_fits_the_runs(void)
+{
+    worst_pages(NULL, 0);
     int rings = 0, app_dots = 0;
     for (int i = 0; i < s.count; i++) {
         const ht_rect_t b = ht_run_bounds(&s.runs[i]);
@@ -2518,6 +2529,401 @@ static void test_card_next_ms(void)
     CHECK(draw_card(NOW + 2000) == UINT32_MAX);
 }
 
+// ---- the bell column, the toast, Reply's quoted line and a needing cell (v5's overview, toast, talking and
+// empty-agents frames) ------------------------------------------------------------------------------------------------
+
+// test_overview_cells' page: fix-login and rate-limiter need you, auth-refactor works.
+static void three_cells(void)
+{
+    fresh();
+    pod_agent_t *q1 = agent(0, "fix-login", "claude", POD_ASKING);
+    pod_copy_str(q1->question, sizeof q1->question, "Keep the Safari 15 cookie fallback, or delete it?");
+    pod_agent_t *q2 = agent(1, "rate-limiter", "codex", POD_ASKING);
+    pod_copy_str(q2->question, sizeof q2->question, "Limit by user or by IP?");
+    pod_agent_t *w = agent(2, "auth-refactor", "claude", POD_WORKING);
+    w->elapsed_s = 222;
+    pod_copy_str(w->verb, sizeof w->verb, "Editing");
+    pod_copy_str(w->activity, sizeof w->activity, "session.ts");
+    overview_page(3, (const max_state_t[]){MAX_STATE_NEEDS, MAX_STATE_NEEDS, MAX_STATE_WORKING});
+}
+
+// The bell column: its line at x 1744, the 112 px disc (a 2 px rim round the card), v5's bell in 3.5 px ink, hollow,
+// and the badge with the count over the disc's corner; its hit last.
+static void check_bell(const char *count)
+{
+    const ht_run_t *line = find_rect(1744, 0, 2, 480), *rim = find_rect(1776, 128, 112, 112),
+                   *disc = find_rect(1778, 130, 108, 108), *badge = find_rect(1852, 112, 48, 48);
+    CHECK(line != NULL && line->fg == ht_rgb(LINE));
+    CHECK(rim != NULL && rim->radius == 56 && rim->fg == ht_rgb(RIM));
+    CHECK(disc != NULL && disc->radius == 54 && disc->fg == ht_rgb(CARD));
+    CHECK(badge != NULL && badge->radius == 24 && badge->fg == ht_rgb(WAIT));
+    CHECK(index_of(rim) < index_of(disc) && index_of(disc) < index_of(badge));
+    // The crown, both sides, the lip and the clapper's foot (v5's 52 px viewBox from (1806, 158)); inside it, the card.
+    static const int ink[][2] = {{1832, 165}, {1819, 183}, {1845, 183}, {1832, 194}, {1832, 204}, {1827, 199}};
+    for (int i = 0; i < 6; i++) CHECK(at(ink[i][0], ink[i][1]) == ht_rgb(INK));
+    CHECK(at(1832, 180) == ht_rgb(CARD) && at(1832, 199) == ht_rgb(CARD) && at(1810, 160) == ht_rgb(CARD));
+    const int w = ht_pro_width(&mx_bd_28, count);
+    const ht_run_t *n = text_at(&mx_bd_28, count, 1852 + (48 - w) / 2, 112 + (48 - mx_bd_28.height) / 2);
+    CHECK(n != NULL && n->fg == ht_rgb(GROUND) && index_of(n) > index_of(badge));
+    CHECK(hits.n >= 1);
+    const max_hit_t *h = &hits.hit[hits.n - 1];
+    CHECK(h->kind == MAX_HIT_BELL && h->x == 1746 && h->y == 0 && h->w == 174 && h->h == 320);
+    CHECK(max_view_hit(&hits, 1800, 100) == h && max_view_hit(&hits, 1800, 400) == NULL);
+}
+
+// The page dots by the bell: n of them from y 352, 36 px apart; `current` the ink one.
+static void check_bell_dots(int n, int current)
+{
+    int dots = 0;
+    for (int i = 0; i < s.count; i++) {
+        const ht_rect_t b = ht_run_bounds(&s.runs[i]);
+        if (b.x == 1822 && b.w == 18 && b.h == 18) dots++;
+    }
+    CHECK(dots == n);
+    for (int i = 0; i < n; i++) {
+        const ht_run_t *d = find_rect(1822, 352 + 36 * i, 18, 18);
+        CHECK(d != NULL && d->radius == 9 && d->fg == ht_rgb(i == current ? INK : OTHER_PAGE));
+    }
+}
+
+static void test_bell_column(void)
+{
+    three_cells();
+    sc.agents = 5;
+    sc.pages = 2;
+    sc.asking_pages = 1;
+    sc.waiting = 2;
+    draw_overview();
+    check_bell("2");
+    check_bell_dots(2, 0);
+    // Page 0 holds an agent that needs you: M1's ring, black between.
+    const ht_run_t *ring = find_rect(1815, 345, 32, 32), *gap = find_rect(1818, 348, 26, 26);
+    CHECK(ring != NULL && ring->radius == 16 && ring->fg == ht_rgb(WAIT));
+    CHECK(gap != NULL && gap->radius == 13 && gap->fg == ht_rgb(GROUND));
+    CHECK(find_rect(1815, 381, 32, 32) == NULL);
+    // Not M2's column centred on y 240.
+    CHECK(find_rect(1822, 240 - (36 + 18) / 2, 18, 18) == NULL);
+    CHECK(hits.n == 4);
+    for (int i = 0; i < 3; i++) CHECK(hits.hit[i].kind == MAX_HIT_CELL);
+    CHECK(hits.band_x0 == 272 && hits.band_x1 == 1744);
+
+    // Two digits stay in the badge.
+    sc.waiting = 12;
+    draw_overview();
+    check_bell("12");
+    CHECK(ht_pro_width(&mx_bd_28, "12") <= 48);
+}
+
+// Review Focus 5: nothing waits, nothing changes. The right column is M2's at every page count.
+static void test_no_bell_when_none_waits(void)
+{
+    for (int pages = 1; pages <= MAX_PAGES_MAX; pages++) {
+        three_cells();
+        sc.pages = pages;
+        sc.page = pages - 1;
+        sc.asking_pages = (uint16_t)((1u << pages) - 1);
+        sc.waiting = 0;
+        draw_overview();
+        const int top = 240 - (36 * (pages - 1) + 18) / 2;
+        int dots = 0, rings = 0;
+        for (int i = 0; i < s.count; i++) {
+            const ht_rect_t b = ht_run_bounds(&s.runs[i]);
+            if (b.x < 1746 || b.y >= 320) continue;
+            // Only M2's dots, their rings and the black inside them.
+            const bool dot = b.x == 1822 && b.w == 18 && (b.y - top) % 36 == 0;
+            const bool ring = b.x == 1815 && b.w == 32 && (b.y + 7 - top) % 36 == 0;
+            const bool gap = b.x == 1818 && b.w == 26 && (b.y + 4 - top) % 36 == 0;
+            CHECK(dot || ring || gap);
+            dots += dot;
+            rings += ring;
+        }
+        for (int p = 0; p < pages && pages >= 2; p++) CHECK(find_rect(1822, top + 36 * p, 18, 18) != NULL);
+        if (pages < 2) CHECK(dots == 0 && rings == 0);
+        CHECK(find_rect(1776, 128, 112, 112) == NULL && find_rect(1852, 112, 48, 48) == NULL);
+        CHECK(hits.n == 3);
+        for (int i = 0; i < 3; i++) CHECK(hits.hit[i].kind == MAX_HIT_CELL);
+        CHECK(max_view_hit(&hits, 1800, 100) == NULL);
+    }
+}
+
+static void test_bell_on_empty(void)
+{
+    fresh();
+    memset(&sc, 0, sizeof sc);
+    sc.kind = MAX_SCREEN_EMPTY;
+    sc.model = &m;
+    sc.app_id = "orca";
+    sc.app_name = "Orca";
+    sc.waiting = 1;
+    draw_overview();
+    check_name_and_line("Orca");
+    check_no_agents_yet();
+    check_bell("1");
+    check_bell_dots(0, 0);
+    CHECK(hits.n == 1 && hits.band_x0 == 272 && hits.band_x1 == 1744);
+    // None waits: M2's, with no right line.
+    sc.waiting = 0;
+    draw_overview();
+    CHECK(hits.n == 0 && find_rect(1744, 0, 2, 480) == NULL);
+}
+
+// Decision 9: at most four dots, the current page and its neighbours.
+static void test_bell_many_pages(void)
+{
+    static const struct { int page, first; } cases[] = {{6, 5}, {0, 0}, {1, 0}, {9, 7}, {10, 7}};
+    for (unsigned c = 0; c < sizeof cases / sizeof cases[0]; c++) {
+        three_cells();
+        sc.agents = 33;
+        sc.pages = MAX_PAGES_MAX;
+        sc.page = cases[c].page;
+        sc.asking_pages = 1u << cases[c].page | 1u << 0;
+        sc.waiting = 3;
+        draw_overview();
+        check_bell("3");
+        check_bell_dots(4, cases[c].page - cases[c].first);
+        for (int i = 0; i < s.count; i++) {
+            const ht_rect_t b = ht_run_bounds(&s.runs[i]);
+            if (b.x == 1822 && b.w == 18) CHECK(b.y >= 340 && b.y + b.h <= 480);
+        }
+        // The rings follow the pages shown: the current page's, and page 0's when it is shown.
+        CHECK(find_rect(1815, 352 + 36 * (cases[c].page - cases[c].first) - 7, 32, 32) != NULL);
+        int rings = 0;
+        for (int i = 0; i < s.count; i++)
+            if (s.runs[i].x == 1815 && s.runs[i].fg == ht_rgb(WAIT)) rings++;
+        CHECK(rings == (cases[c].first == 0 && cases[c].page != 0 ? 2 : 1));
+    }
+}
+
+static ht_need_t toast_row;
+
+// The toast for rate-limiter (Codex): its row, as the feed gives it.
+static void toast_on(void)
+{
+    toast_row = row_of("t1", "rate-limiter", "rate-limiter", "codex", HT_NEED_VOICE | HT_NEED_CLARIFY, HT_NEED_CARD,
+                       "Orca", "Limit by user or by IP?");
+    sc.toast = &toast_row;
+}
+
+// The toast: a 760 x 124 box at (960, 332), its 3 px wait border round the card; the pet asking in a 96 px black box;
+// the name; the "Needs you" chip; the question's first line. Drawn last, all inside the box.
+static void check_toast(const char *name, const char *question, const char *engine)
+{
+    const ht_run_t *border = find_rect(960, 332, 760, 124), *fill = find_rect(963, 335, 754, 118),
+                   *box = find_rect(974, 346, 96, 96);
+    CHECK(border != NULL && border->radius == 28 && border->fg == ht_rgb(WAIT));
+    CHECK(fill != NULL && fill->radius == 25 && fill->fg == ht_rgb(CARD));
+    CHECK(box != NULL && box->radius == 24 && box->fg == ht_rgb(GROUND));
+    CHECK(index_of(border) < index_of(fill) && index_of(fill) < index_of(box));
+    for (int i = index_of(border); i < s.count; i++) {
+        const ht_rect_t b = ht_run_bounds(&s.runs[i]);
+        CHECK(b.x >= 960 && b.y >= 332 && b.x + b.w <= 1720 && b.y + b.h <= 456);
+    }
+    // The pet, asking, inside its box.
+    CHECK(runs_in(974, 346, 1070, 442) >= (int)pod_pet_runs(engine, POD_SCENE_ASK));
+
+    if (name) {
+        const ht_run_t *n = text_at(&mx_sb_34, name, 1090, 348);
+        CHECK(n != NULL && n->fg == ht_rgb(INK) && n->w <= 380);
+    }
+    const int tw = ht_pro_width(&mx_sb_26, "Needs you"), cw = 60 + tw;
+    const ht_run_t *chip = find_rect(1478, 350, cw, 46), *inside = find_rect(1480, 352, cw - 4, 42),
+                   *disc = find_rect(1478 + 18, 350 + 17, 12, 12);
+    CHECK(chip != NULL && chip->radius == 23 && chip->fg == ht_pro_over(ht_rgb(WAIT), ht_rgb(NEEDS_FILL), 0x55));
+    CHECK(inside != NULL && inside->radius == 21 && inside->fg == ht_rgb(NEEDS_FILL));
+    CHECK(disc != NULL && disc->radius == 6 && disc->fg == ht_rgb(WAIT));
+    const ht_run_t *word = text_at(&mx_sb_26, "Needs you", 1478 + 42, 350 + (46 - mx_sb_26.height) / 2);
+    CHECK(word != NULL && word->fg == ht_rgb(WAIT) && word->w == tw);
+    if (question) {
+        const ht_run_t *q = text_at(&mx_rg_30, question, 1090, 400);
+        CHECK(q != NULL && q->fg == ht_rgb(DIM) && q->w <= 610);
+    }
+}
+
+static void check_toast_hit(const char *id)
+{
+    CHECK(hits.n >= 1 && hits.n <= MAX_VIEW_HITS);
+    const max_hit_t *h = &hits.hit[0];
+    CHECK(h->kind == MAX_HIT_TOAST && h->x == 960 && h->y == 332 && h->w == 760 && h->h == 124 && !strcmp(h->agent, id));
+    CHECK(max_view_hit(&hits, 1000, 400) == h && max_view_hit(&hits, 1000, 300) != h);
+}
+
+static void test_toast_over_overview(void)
+{
+    three_cells();
+    toast_on();
+    draw_overview();
+    check_toast("rate-limiter", "Limit by user or by IP?", "codex");
+    check_toast_hit("t1");
+    CHECK(hits.n == 4);
+    for (int i = 0; i < 3; i++) CHECK(hits.hit[i + 1].kind == MAX_HIT_CELL && hits.hit[i + 1].x == CELL_X[i]);
+    CHECK(!strcmp(hits.hit[2].agent, "rate-limiter"));
+    CHECK(max_view_hit(&hits, 1000, 300)->kind == MAX_HIT_CELL);
+
+    // With the bell: five hits, the toast first and the bell last.
+    sc.waiting = 2;
+    sc.pages = 2;
+    draw_overview();
+    check_toast("rate-limiter", "Limit by user or by IP?", "codex");
+    check_bell("2");
+    CHECK(hits.n == MAX_VIEW_HITS && hits.hit[0].kind == MAX_HIT_TOAST);
+
+    // Over No agents yet.
+    memset(&sc, 0, sizeof sc);
+    sc.kind = MAX_SCREEN_EMPTY;
+    sc.model = &m;
+    sc.app_id = "orca";
+    sc.app_name = "Orca";
+    toast_on();
+    draw_overview();
+    check_toast("rate-limiter", "Limit by user or by IP?", "codex");
+    check_toast_hit("t1");
+    CHECK(hits.n == 1);
+
+    // Not over Not connected or the card.
+    sc.kind = MAX_SCREEN_UNLINKED;
+    draw_overview();
+    CHECK(find_rect(960, 332, 760, 124) == NULL && hits.n == 0);
+    R[0] = toast_row;
+    card_screen(1, 1, 0);
+    sc.toast = &toast_row;
+    draw_card(NOW);
+    CHECK(find_rect(960, 332, 760, 124) == NULL && hits.hit[0].kind == MAX_HIT_NEED_ASIDE);
+}
+
+static void test_toast_over_page(void)
+{
+    fresh();
+    pod_agent_t *w = agent(0, "auth-refactor", "claude", POD_WORKING);
+    w->elapsed_s = 222;
+    agent(1, "rate-limiter", "codex", POD_ASKING);
+    page(w, MAX_STATE_WORKING, &m.agents[1], MAX_STATE_NEEDS);
+    toast_on();
+    draw_page_at(NOW);
+    check_toast("rate-limiter", "Limit by user or by IP?", "codex");
+    check_toast_hit("t1");
+    CHECK(hits.n == 4);
+    CHECK(hits.hit[1].kind == MAX_HIT_BACK && hits.hit[2].kind == MAX_HIT_PAGE && hits.hit[3].kind == MAX_HIT_NEXT);
+    CHECK(max_view_hit(&hits, 1000, 200)->kind == MAX_HIT_PAGE);
+    CHECK(hits.band_x0 == MAX_BAND_PAGE_X0 && hits.band_x1 == MAX_BAND_PAGE_X1);
+    // The name falls back on the held agent's when the row has none (pod_model_need_who).
+    toast_row.name[0] = 0;
+    pod_copy_str(m.agents[1].name, sizeof m.agents[1].name, "Rate limiter");
+    draw_page_at(NOW);
+    check_toast("Rate limiter", NULL, "codex");
+}
+
+// "A tap there sends": over Talk the toast only shows.
+static void test_toast_over_talk_has_no_hit(void)
+{
+    fresh();
+    listen_from(agent(0, "auth-refactor", "claude", POD_WORKING), NOW - 3000);
+    talk_screen();
+    toast_on();
+    draw_page_at(NOW);
+    check_toast("rate-limiter", "Limit by user or by IP?", "codex");
+    check_talk_hits("auth-refactor");
+    CHECK(max_view_hit(&hits, 1000, 400)->kind == MAX_HIT_SEND);
+}
+
+static void test_toast_long_texts_stay_in_the_box(void)
+{
+    char vn[400];
+    vietnamese(vn, sizeof vn, 230);
+    three_cells();
+    toast_on();
+    memset(toast_row.name, 'W', sizeof toast_row.name - 1);
+    toast_row.name[sizeof toast_row.name - 1] = 0;
+    pod_copy_str(toast_row.text, sizeof toast_row.text, vn);
+    draw_overview();
+    check_toast(NULL, NULL, "codex");   // NULL name: checked below
+    const ht_run_t *names[2], *thirty[8];
+    CHECK(runs_of(&mx_sb_34, names, 2) == 1 && names[0]->x == 1090 && names[0]->w <= 380 && ends_with_dots(names[0]->text));
+    // The question: one line, cut inside 610 px. The cells' details are Regular 30 too: the toast's is at x 1090.
+    const ht_run_t *q = NULL;
+    for (int i = 0, n = runs_of(&mx_rg_30, thirty, 8); i < n; i++)
+        if (thirty[i]->x == 1090) {
+            CHECK(q == NULL);
+            q = thirty[i];
+        }
+    CHECK(q != NULL && q->y == 400 && q->w <= 610 && ends_with_dots(q->text));
+
+    // A question of two lines shows its first, with the dots for the rest.
+    pod_copy_str(toast_row.text, sizeof toast_row.text, "Limit by user or by IP?\nOr by both?");
+    draw_overview();
+    q = text_at(&mx_rg_30, "Limit by user or by IP?...", 1090, 400);
+    CHECK(q != NULL && strchr(q->text, '\n') == NULL);
+}
+
+static void test_reply_talk_quote(void)
+{
+    fresh();
+    listen_from(agent(0, "fix-login", "claude", POD_ASKING), NOW - 7000);
+    pod_copy_str(talk.reply, sizeof talk.reply, "n1");
+    pod_copy_str(talk.quote, sizeof talk.quote, "Keep the Safari 15 cookie fallback, or delete it?");
+    talk_screen();
+    draw_page_at(NOW);
+    check_talk_frame("claude", POD_SCENE_LISTEN, "fix-login", "Listening", "0:07");
+    const ht_run_t *q = text_at(&mx_rg_30, "\xe2\x86\xb3 Keep the Safari 15 cookie fallback, or delete it?", 420, 100);
+    CHECK(q != NULL && q->fg == ht_rgb(REST) && q->w <= 1300);
+    check_talk_hits("fix-login");
+
+    // A long quote of several lines: one line, cut with an ellipsis inside its 1300 px.
+    char quote[sizeof talk.quote] = "First line\n";
+    vietnamese(quote + 11, sizeof quote - 11, 150);
+    pod_copy_str(talk.quote, sizeof talk.quote, quote);
+    draw_page_at(NOW);
+    const ht_run_t *rows[2];
+    CHECK(runs_of(&mx_rg_30, rows, 2) == 1);
+    CHECK(rows[0]->x == 420 && rows[0]->y == 100 && rows[0]->w <= 1300 && ends_with_dots(rows[0]->text));
+    CHECK(!strncmp(rows[0]->text, "\xe2\x86\xb3 First line ", 15) && strchr(rows[0]->text, '\n') == NULL);
+    check_talk_hits("fix-login");
+
+    // Talk from the page: no quote.
+    talk.reply[0] = 0;
+    draw_page_at(NOW);
+    CHECK(runs_of(&mx_rg_30, rows, 2) == 0);
+}
+
+static void test_overview_run_budget_with_bell_and_toast(void)
+{
+    char vn[400];
+    vietnamese(vn, sizeof vn, 230);
+    ht_need_t t = row_of("t1", "a00", "", "", HT_NEED_VOICE, HT_NEED_CARD, "Orca", vn);
+    memset(t.name, 'W', sizeof t.name - 1);
+    worst_pages(&t, 99);
+    paint();
+    check_bell("99");
+    check_bell_dots(4, 0);
+    check_toast_hit("t1");
+    CHECK(hits.n == MAX_VIEW_HITS);
+}
+
+// Decision 11: a cell that needs you publishes its card's row; the others their agent. Nothing drawn changes.
+static void test_needing_cell_hit(void)
+{
+    static uint16_t plain[HT_WIDTH * HT_HEIGHT];
+    three_cells();
+    draw_overview();
+    const int runs = s.count;
+    memcpy(plain, px, sizeof px);
+
+    R[0] = row_of("w1", "fix-login", "fix-login", "claude", HT_NEED_VOICE, HT_NEED_CARD, "Orca", "Keep it?");
+    sc.cell_need[0] = &R[0];
+    sc.cell_need[1] = NULL;   // rate-limiter asks by its stored question alone
+    draw_overview();
+    CHECK(s.count == runs && !memcmp(plain, px, sizeof px));
+    CHECK(hits.n == 3);
+    CHECK(hits.hit[0].kind == MAX_HIT_NEED_CELL && !strcmp(hits.hit[0].agent, "w1"));
+    CHECK(hits.hit[1].kind == MAX_HIT_CELL && !strcmp(hits.hit[1].agent, "rate-limiter"));
+    CHECK(hits.hit[2].kind == MAX_HIT_CELL && !strcmp(hits.hit[2].agent, "auth-refactor"));
+    for (int i = 0; i < 3; i++) {
+        const max_hit_t *h = &hits.hit[i];
+        CHECK(h->x == CELL_X[i] && h->y == 0 && h->w == 480 && h->h == 480);
+    }
+    CHECK(max_view_hit(&hits, 300, 240) == &hits.hit[0]);
+    CHECK(hits.band_x0 == 272 && hits.band_x1 == 1744);
+}
+
 int main(void)
 {
     test_unlinked();
@@ -2576,6 +2982,17 @@ int main(void)
     test_card_who_icon_app();
     test_card_run_budget();
     test_card_next_ms();
+    test_bell_column();
+    test_no_bell_when_none_waits();
+    test_bell_on_empty();
+    test_bell_many_pages();
+    test_toast_over_overview();
+    test_toast_over_page();
+    test_toast_over_talk_has_no_hit();
+    test_toast_long_texts_stay_in_the_box();
+    test_reply_talk_quote();
+    test_overview_run_budget_with_bell_and_toast();
+    test_needing_cell_hit();
     printf("test_max_view: %d checks passed\n", checks);
     return 0;
 }
