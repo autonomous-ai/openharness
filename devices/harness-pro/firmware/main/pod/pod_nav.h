@@ -18,7 +18,7 @@ typedef struct {
                            // every model change (a tab inserted before this one moves it).
     char tab_id[SWARM_ID_MAX];   // the tab's swarm id, or the app id of an app's ring; empty for the Recent list
     char agent[ID_MAX];
-    int16_t scroll;        // the first row shown (the Tabs grid's rows of covers, a tab's agents, a recap's lines)
+    int16_t scroll;        // the first row shown (the Tabs grid's rows of covers, a tab's agents, a recap's px)
     int8_t at;             // agent frames: the agent's index in the frame's list as last seen, so an app's room whose
                            // agent leaves (Orca swaps a chat's id) moves to the agent now at that place (pod_nav_sync)
 } pod_frame_t;
@@ -78,7 +78,9 @@ typedef enum {
     POD_A_NEED,         // a Notices row: arg its index, the hit's id the row id
     POD_A_NEED_ASIDE,   // the card's ✕
     POD_A_NEED_REPLY, POD_A_NEED_CLARIFY,
-    POD_A_NEED_OPEN     // the letter or the name
+    POD_A_NEED_OPEN,    // the letter or the name
+    POD_A_RECAP_TEXT    // hit only: the Recap bubble when its text has more than 8 rows; arg the scroll end in px. The glue
+                        // scrolls the frame with it, pod_nav_act ignores it.
 } pod_action_t;
 
 typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_END, POD_FX_VOICE_ABORT, POD_FX_AGENT_OPEN,
