@@ -163,7 +163,13 @@ interface RunHookOpts {
  * of this file (#4910). So each is written once for the file.
  */
 const SHIMS = {
-  tmux: ['tmux', '#!/bin/sh\n[ -z "$HOOK_TEST_TMUX_DELAY" ] || sleep "$HOOK_TEST_TMUX_DELAY"\nprintf \'%s\\n\' "$HOOK_TEST_TMUX_REPLY"\n'],
+  // Logs each call to HOOK_TEST_TMUX_LOG when set; without HOOK_TEST_TMUX_REPLY it fails, as a tmux with no server.
+  tmux: ['tmux', `#!/bin/sh
+[ -z "$HOOK_TEST_TMUX_LOG" ] || echo "$*" >> "$HOOK_TEST_TMUX_LOG"
+[ -n "$HOOK_TEST_TMUX_REPLY" ] || exit 1
+[ -z "$HOOK_TEST_TMUX_DELAY" ] || sleep "$HOOK_TEST_TMUX_DELAY"
+printf '%s\\n' "$HOOK_TEST_TMUX_REPLY"
+`],
   // In macOS's legacy mode `ps -e` lists every process's environment; this one answers nothing in it instead.
   ps: ['ps', '#!/bin/sh\n[ -n "$HOOK_TEST_PS_ROWS" ] || exit 1\n[ "$COMMAND_MODE" = legacy ] && exit 1\nprintf \'%s\\n\' "$HOOK_TEST_PS_ROWS"\n'],
   sqlite3: ['sqlite3', '#!/bin/sh\n[ -z "$HOOK_TEST_SQLITE_DELAY" ] || sleep "$HOOK_TEST_SQLITE_DELAY"\nprintf \'%s\\n\' "$HOOK_TEST_SQLITE_ROWS"\n'],
@@ -1675,17 +1681,15 @@ syncBuiltinESMExports();\n`)
     const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-end-unknown-'))
     tmpDirs.push(dir)
     const dataDir = join(dir, 'data')
-    const binDir = join(dir, 'bin')
     mkdirSync(dataDir, { recursive: true })
-    mkdirSync(binDir, { recursive: true })
     writeFileSync(join(dataDir, 'registry.json'), JSON.stringify([{ sessionId: 'maybe-alive' }]))
-    writeFileSync(join(binDir, 'tmux'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
 
     await runHook({
       port: 9,
       tmuxPane: '%13',
       dataDir,
-      env: { PATH: `${binDir}:${process.env.PATH ?? ''}` },
+      // The shared tmux, given no answer: it fails.
+      env: { PATH: `${dirname(shim('tmux'))}:${process.env.PATH ?? ''}` },
       input: { hook_event_name: 'SessionEnd', session_id: 'maybe-alive', reason: 'logout' },
     })
 
@@ -3730,17 +3734,14 @@ describe('hook notify: a session outside a pane', () => {
 
   it('paneless never calls fallbackRegister or routeToPaneOwner', async () => {
     const dir = folder('adapter-hook-observed-')
-    // A tmux that leaves a mark when asked: the pane's routing and the offline fallback both ask it about the pane.
-    const bin = join(dir, 'bin')
-    mkdirSync(bin)
+    // The shared tmux leaves a mark when asked: the pane's routing and the offline fallback both ask it about the pane.
     const mark = join(dir, 'tmux-asked')
-    writeFileSync(join(bin, 'tmux'), `#!/bin/sh\ntouch '${mark}'\n`, { mode: 0o755 })
     const claudeProjectsDir = join(dir, 'claude-projects')
     mkdirSync(join(claudeProjectsDir, 'demo'), { recursive: true })
     const transcriptPath = join(claudeProjectsDir, 'demo', 'session-offline.jsonl')
     writeFileSync(transcriptPath, '{}\n')
     const input = { hook_event_name: 'SessionStart', session_id: 'session-offline', transcript_path: transcriptPath, cwd: '/tmp/demo', source: 'startup' }
-    const env = { PATH: `${bin}:${process.env.PATH ?? ''}` }
+    const env = { PATH: `${dirname(shim('tmux'))}:${process.env.PATH ?? ''}`, HOOK_TEST_TMUX_LOG: mark }
     const live = await collect()
     await runHook({ port: live.port, dataDir: join(dir, 'live'), claudeProjectsDir, env, input })
     await received(live.requests)
