@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PathToWatchDeps } from '../lib/pathToWatch.js'
 import type { InstalledDsh } from './installed.js'
+import { inChild } from '../testing/inChild.js'
 import { spawnDshCommand } from './shell.js'
 import { DshViewerManager, buildViewerUrl, freeLoopbackPort, resolveViewer, waitForLoopbackPort } from './viewer.js'
 
@@ -877,4 +878,67 @@ describe('DshViewerManager, the rest of a viewer\'s life', () => {
     await vi.waitFor(async () => { await expect(fetch(url)).rejects.toThrow() }, { timeout: 5_000 })
     expect(urls.at(-1)).toBeNull()
   }, 30_000)
+})
+
+/** With chokidar as it is, in a process of its own: a viewer watches a workspace of folders, then `heard` writes an
+ *  artifact in one and says whether it moved the URL, and `stopped` stops the viewer at once. Counts the folders and files
+ *  that reach fs.watch on this thread, and times the stop's call and the longest gap of a 10 ms ticker around it. */
+const WORKSPACE = `
+  const { default: fs } = await import('node:fs'), { syncBuiltinESMExports } = await import('node:module'), { join } = await import('node:path')
+  const { EventEmitter } = await import('node:events'), { default: chokidar } = await import('chokidar'), [ws, kind] = args
+  const opened = { folders: 0, files: 0 }, watch = fs.watch
+  fs.watch = (path, ...rest) => { opened[fs.statSync(path, { throwIfNoEntry: false })?.isDirectory() ? 'folders' : 'files']++; return watch(path, ...rest) }
+  syncBuiltinESMExports()
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+  const until = async (done) => { for (const end = Date.now() + 40_000; !done() && Date.now() < end;) await wait(20); return done() }
+  let ready
+  const made = chokidar.watch
+  chokidar.watch = (...given) => { const watcher = made(...given); ready = new Promise((done) => watcher.once('ready', done)); return watcher }
+  const { DshViewerManager } = await src('dsh/viewer.ts')
+  const urls = [], child = () => Object.assign(new EventEmitter(), { pid: undefined, stdout: new EventEmitter(), stderr: new EventEmitter() })
+  const manager = new DshViewerManager({ onUrl: (_, url) => urls.push(url), freePort: async () => 4790, waitForPort: async () => true, spawn: child })
+  const viewer = { command: 'v', url: 'http://127.0.0.1:\${port}/?file=\${artifact}', artifactExtensions: ['.step'] }
+  await manager.start('a', { id: 'acme/thing', dir: '/i', realDir: '/i', manifest: { spec: 1, id: 'acme/thing', name: 'Thing', engine: 'claude', viewer } }, ws)
+  await ready
+  if (kind === 'heard') {
+    fs.writeFileSync(join(ws, 'f1', 'g1', 'new.step'), 'step')
+    say({ ...opened, heard: await until(() => urls.at(-1)?.endsWith('new.step')) })
+  } else {
+    let last = performance.now(), gapMs = 0, ticks = 0
+    const ticker = setInterval(() => { const now = performance.now(); gapMs = Math.max(gapMs, now - last); last = now; ticks++ }, 10)
+    await until(() => ticks >= 3)
+    const at = performance.now()
+    const stopped = manager.stop('a')
+    const stopMs = performance.now() - at
+    await stopped
+    const after = ticks
+    await until(() => ticks >= after + 3)
+    clearInterval(ticker)
+    say({ ...opened, stopMs, gapMs })
+  }`
+
+describe('a viewer\'s workspace watch with chokidar as it is', () => {
+  let ws = ''
+  beforeEach(() => {
+    ws = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-viewer-watch-')))
+    for (let i = 0; i < 4; i++) {
+      mkdirSync(join(ws, `f${i % 2}`, `g${i}`), { recursive: true })
+      writeFileSync(join(ws, `f${i % 2}`, `g${i}`, 'notes.txt'), 'x')
+    }
+  })
+  afterEach(() => rmSync(ws, { recursive: true, force: true }))
+
+  // Closing a folder's watch while others stay open held the viewers' process 12-91 s a folder on a busy Mac (FSEvents),
+  // every stream and update in it waiting (#4917): no folder is watched on its thread, and a stop holds it for nothing.
+  it('hands no folder to fs.watch on this thread, and stops without holding the loop', () => {
+    const run = inChild(WORKSPACE, [ws, 'stopped'], 55_000)
+    expect(run).toMatchObject({ ended: true, said: { folders: 0 } })
+    expect(run.said.files).toBeGreaterThan(0)
+    expect(run.said.stopMs).toBeLessThan(250)
+    expect(run.said.gapMs).toBeLessThan(1_000)
+  }, 60_000)
+
+  it('hears a new artifact in a folder of the workspace, and shows it', () => {
+    expect(inChild(WORKSPACE, [ws, 'heard'], 55_000)).toMatchObject({ ended: true, said: { folders: 0, heard: true } })
+  }, 60_000)
 })

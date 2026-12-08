@@ -5,6 +5,7 @@ import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync, mkdirSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PathToWatchDeps } from '../lib/pathToWatch.js'
+import { inChild } from '../testing/inChild.js'
 import { DshVerdictWatcher, parseVerdict, type DshVerdict } from './verdict.js'
 
 /** This computer, unless a case says Windows. */
@@ -362,4 +363,60 @@ describe('DshVerdictWatcher, on Windows', () => {
     clock.run()
     expect(seen).toEqual(['first'])
   })
+})
+
+/** With chokidar as it is, in a process of its own: five agents' verdicts are watched, then `heard` renames one into
+ *  place and says whether it was heard, and `unwatched` ends that agent's watch at once while the others stay. Counts the
+ *  folders and files that reach fs.watch on this thread, and times the unwatch's call and the longest gap of a 10 ms
+ *  ticker around it. */
+const VERDICTS = `
+  const { default: fs } = await import('node:fs'), { syncBuiltinESMExports } = await import('node:module'), { join } = await import('node:path')
+  const { default: chokidar } = await import('chokidar'), [root, kind] = args
+  const opened = { folders: 0, files: 0 }, watch = fs.watch
+  fs.watch = (path, ...rest) => { opened[fs.statSync(path, { throwIfNoEntry: false })?.isDirectory() ? 'folders' : 'files']++; return watch(path, ...rest) }
+  syncBuiltinESMExports()
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+  const until = async (done) => { for (const end = Date.now() + 40_000; !done() && Date.now() < end;) await wait(20); return done() }
+  const ready = [], made = chokidar.watch
+  chokidar.watch = (...given) => { const watcher = made(...given); ready.push(new Promise((done) => watcher.once('ready', done))); return watcher }
+  const { DshVerdictWatcher } = await src('dsh/verdict.ts')
+  const heard = []
+  const verdicts = new DshVerdictWatcher({ onChange: (agentId, verdict) => heard.push({ agentId, verdict }) })
+  for (const agent of ['a', 'b', 'c', 'd', 'e']) verdicts.watch(agent, join(root, agent, '.harness', 'verdict.json'))
+  await Promise.all(ready)
+  if (kind === 'heard') {
+    const file = join(root, 'a', '.harness', 'verdict.json')
+    fs.writeFileSync(file + '.tmp', JSON.stringify({ spec: 1, ready: true, summary: 'renamed' }))
+    fs.renameSync(file + '.tmp', file)
+    say({ ...opened, heard: await until(() => heard.some(({ agentId, verdict }) => agentId === 'a' && verdict?.summary === 'renamed')) })
+  } else {
+    let last = performance.now(), gapMs = 0, ticks = 0
+    const ticker = setInterval(() => { const now = performance.now(); gapMs = Math.max(gapMs, now - last); last = now; ticks++ }, 10)
+    await until(() => ticks >= 3)
+    const at = performance.now()
+    verdicts.unwatch('a')
+    const unwatchMs = performance.now() - at
+    const after = ticks
+    await until(() => ticks >= after + 3)
+    clearInterval(ticker)
+    say({ ...opened, unwatchMs, gapMs })
+  }`
+
+describe('verdict watches with chokidar as they are', () => {
+  let root = ''
+  beforeEach(() => { root = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-verdict-watch-'))) })
+  afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+  // Closing a folder's watch while others stay open held the viewers' process 12-91 s a folder on a busy Mac (FSEvents),
+  // every stream and update in it waiting (#4917): no folder is watched on its thread, and an unwatch holds it for nothing.
+  it('hand no folder to fs.watch on this thread, and one ends without holding the loop', () => {
+    const run = inChild(VERDICTS, [root, 'unwatched'], 55_000)
+    expect(run).toMatchObject({ ended: true, said: { folders: 0 } })
+    expect(run.said.unwatchMs).toBeLessThan(250)
+    expect(run.said.gapMs).toBeLessThan(1_000)
+  }, 60_000)
+
+  it('hear a verdict renamed into place', () => {
+    expect(inChild(VERDICTS, [root, 'heard'], 55_000)).toMatchObject({ ended: true, said: { folders: 0, heard: true } })
+  }, 60_000)
 })
