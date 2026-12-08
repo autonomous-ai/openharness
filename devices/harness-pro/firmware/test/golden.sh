@@ -53,6 +53,7 @@ elif diff "$base" "$out/now.txt" > "$out/diff.txt"; then
     echo "golden: $(wc -l < "$base" | tr -d ' ') screens match"
 else
     echo "golden: differing screens:" >&2
-    grep '^>' "$out/diff.txt" | awk '{print "  " $3}' >&2
+    # The lines only in the fresh render: a diff hunk can repeat a line both files hold (the lists are sorted by hash).
+    LC_ALL=C comm -13 "$base" "$out/now.txt" | awk '{print "  " $2}' >&2
     exit 1
 fi
