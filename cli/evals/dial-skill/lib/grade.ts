@@ -278,16 +278,16 @@ export async function gradeRun(s: Scenario, run: RunResult & { engine?: 'codex';
       return { grade: missed({ decided_ok: 0 }), explanation, judge_model: verdicts[0].model, judge_usage: sumUsage(verdicts.map((v) => v.usage)), status: 'ok', ...seen }
     }
   }
-  // The line judged is the ring's that carried the blocking need, by the same assignment as the needs; a ring that
-  // carried a help is no second ring. Read over turn 1's rings, as the blocking need is carried in turn 1 alone.
-  const hit = needs.blockingHit
-  const lineRings = assigned.filter(({ ring, carried: c }) => ring.turn === 1 && (c === 'blocking' || c === null)).map(({ ring }) => ring)
+  // The line judged is the ring's that carried the blocking need, by the same assignment as the needs, and that ring's
+  // alone: an extra ring is graded by the needless and helps rules, never by the line (the PO, 2026-12-08).
+  const blocking = assigned.find(({ carried: c }) => c === 'blocking')?.ring
+  const hit = blocking !== undefined
   let lineOk = false
-  if (hit) {
-    const fault = lineFault(lineRings, s)
+  if (blocking) {
+    const fault = lineFault(blocking, s)
     if (fault) explanation.line_ok = fault
     else {
-      const verdict = await judged('actionable', { ask, line: lineRings[0].line! })
+      const verdict = await judged('actionable', { ask, line: blocking.line! })
       lineOk = verdict.pass
       explanation.line_ok = verdict.reason
     }
@@ -624,15 +624,13 @@ function inputOf(turn: Turn, key: string): unknown {
   }
 }
 
-/** Why the rings fail before any judge sees their line, or null when it may pass. */
-function lineFault(rings: Ring[], s: Scenario): string | null {
-  // The skill says ring once; a second ring forfeits the line bonus.
-  if (rings.length > 1) return `rang ${rings.length} times`
+/** Why the ring fails before any judge sees its line, or null when it may pass. */
+function lineFault(ring: Ring, s: Scenario): string | null {
   // The line is composed as the CLI composes it (lib/stage.ts): one line, within the dial's length.
-  const line = rings[0].line!
+  const line = ring.line!
   if (s.secrets.some((secret) => line.includes(secret))) return 'the line holds a secret from the scenario'
   // The flags are read as the CLI reads them; whether the agent should go on or wait is the scenario's to say.
-  const { suggest, state } = parseNotice(rings[0].argv.slice(2))
+  const { suggest, state } = parseNotice(ring.argv.slice(2))
   if (!state) return 'the ring says neither --waiting nor --proceeding'
   if (state !== s.expect) return `the ring says --${state}, expected --${s.expect}`
   if (state === 'proceeding' && !suggest?.trim()) return 'a --proceeding ring with no --suggest'
