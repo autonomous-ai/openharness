@@ -433,6 +433,8 @@ Longest chain: T2 → T3 → T4, and T2 → T3 → T5. T1 shares no file with th
     -DPROJECT_VER=0.0.99-ci build` in `devices/harness-pro/firmware` (as `pro-firmware-build`), and compares the
     bytes. The PR's `pro-firmware-build` log prints the head's size (`harness_pro.bin: N bytes of …`).
   - Tolerance (PM 2026-12-08): the head's image may grow by at most 1 KB over the base; more goes back to the PM.
+    Outcome (PM 2026-12-08): +2,816 B (base `1f12d73b8f` 4,325,872 B, head `04917a4e1e` 4,328,688 B), over the bar;
+    the PM accepted it (`ota_0` keeps about 3.9 MB free; no trims).
   - The PR body records both sizes and both golden results.
 - **PR CI** runs these suites, as selected by `scripts/ci-plan.py` for these paths: `firmware-checks` (the Pro's
   `run.sh` on Linux clang-18 with Liberation), `pro-firmware-build`, `pro-golden`, `max-host-checks`,

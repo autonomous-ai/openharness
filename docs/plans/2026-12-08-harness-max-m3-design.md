@@ -41,6 +41,8 @@ Done when:
    logic out of `pod_glue.c` changes that file's object code, so for this file the bar is: Pro goldens unchanged, Pro
    host tests unchanged and passing, and the Pro image grows by at most 1 KB (the PM builds IDF at the base and the head and records both sizes in the PR; more than 1 KB goes back to the PM). Reason: the logic must
    move to be shared at all, and these three checks prove the Pro behaves the same.
+   Outcome (PM, 2026-12-08): the PM's IDF build measured +2,816 B (base `1f12d73b8f` 4,325,872 B, head `04917a4e1e`
+   4,328,688 B), over the 1 KB bar. The PM accepted it: `ota_0` keeps about 3.9 MB free, so no trims.
 2. **Two pull requests.** (a) `chore/4887-pro-card-seam`: the Pro seam only, a move with no behaviour change, merged
    first. (b) `feat/4887-max-needs-you`: the Max's views on top of it.
 3. **Choices (tap to answer) are out of M3.** Nothing carries choices today (`ht_need_t` has no options; the daemon's
