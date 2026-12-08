@@ -13,7 +13,8 @@ export const WEIGHTS = [2, 4, 8]
 /** Rule 7.6 is armed when both audit judges agree with the shipped judge's fails under this (Decision 18). */
 export const LINE_GATE_AT = 0.7
 
-// Far over the float error of a mean of thirds, far under any gain the read can tell apart.
+// Far over the float error of a mean of thirds, far under any gain or drop the read can tell apart: a rule's bound is
+// read with it, as a mean exactly on the bound can come out a hair past it.
 const EPSILON = 1e-9
 
 // The verdict's own seed, so a read is the same each time it is made.
@@ -101,7 +102,8 @@ export function verdictOf(base: Side, best: Side, ids: string[], shapes: Map<str
   }
   const shapeRules = SHAPES.filter((s) => byShape.has(s)).map((shape) => {
     const diff = mean(byShape.get(shape)!)
-    return { shape, diff, pass: diff >= -SHAPE_DROP_MAX }
+    // A drop of exactly 0.5 (5/3 and -8/3) reads as -0.5000000000000001.
+    return { shape, diff, pass: diff + SHAPE_DROP_MAX > -EPSILON }
   })
 
   const baseRows = within(base.results, set)
