@@ -212,6 +212,10 @@ describe('grid_models_list', () => {
 
   it('pushes grid_models_changed when a read it did not wait for changes the list', async () => {
     await ask('grid_models_list')
+    // The first read changed the list too (empty to Small-Q4) and is pushed 250 ms later; wait it out,
+    // so the push read below is the second read's and the order does not race the held overview.
+    await vi.waitFor(() => expect(frames.some((f) => f.type === 'grid_models_changed')).toBe(true), { timeout: 5_000 })
+    frames = []
     clock += 20_000
     overview = { status: 200, body: { nodes: [{ name: 'mac', engine: 'llama.cpp', models: ['small-q4', 'big-q8'] }], models: [] } }
     overviewDelayMs = 400
