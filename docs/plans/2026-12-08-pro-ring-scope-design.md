@@ -26,13 +26,20 @@ copy.
    the ring never disagree.
 6. The round follows the same daemon source as the Pro, as Diego intends.
 7. With the window closed, the Harness card counts the last tab's live agents, the same rule as Orca's card (plan Q1).
-8. The front-tab fallback stays: Diego's Pro log of 2026-12-08 shows `[daemon] swarms too large for one frame — tiles
-   dropped, selected tab only` nine times (last 09:42:51Z), so a trimmed swarms frame is common there. A Harness agent
-   no tab names opens in the front tab's room when the frame was trimmed (plan Q2, Task 5).
+8. The front-tab fallback stays, for a frame that drops member ids (plan Q2, Task 5). Diego's Pro log of 2026-12-08
+   shows `[daemon] swarms too large for one frame — tiles dropped, selected tab only` nine times (last 09:42:51Z); the
+   planner found that this line is also logged for the empty frame sent with no window (a window close, a Pro
+   reconnect), so those nine lines are most likely not trims. Task 6 stops logging it for the empty frame.
 9. Orca in front on a worktree with no agents: its card says 0, and the Pro hides a card at 0 as it does today
    (plan Q3).
 10. With the window closed, a notice for a Harness agent outside the last tab opens in Recent as today: the Pro knows no
     tabs then (plan Q4, no task).
+11. A trimmed swarms frame must still let a swipe move through the agent's tab (PM, 2026-12-08: a room that holds one
+    agent is not acceptable). When the swarms frame is too large for one frame, the daemon drops the tiles before it
+    drops any tab's member ids (cheap), so the Pro places the agent in its tab (Task 4) and the room's list is that tab's
+    panes. No new field is needed: a tab sent with ids and no tiles already takes the firmware's ids path, so older
+    firmware and the round behave as today. The selected-tab-only fallback
+    remains only past that (about 134 agents over 24 tabs with UUID ids, the 480-token frame limit).
 
 ## What happens today (origin/main 140091a59b)
 
