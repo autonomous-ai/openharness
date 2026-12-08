@@ -587,16 +587,18 @@ describe('flow/v11, the Claude Code text before v14', () => {
       expect(state.harness_paths.includes(`evals/dial-skill/flow/v11/${name}`), name).toBe(true)
     }
   })
+})
 
-  // flow-climb-test is a climb flow: its baseline and the staged best run the climb's hooks, which must be the ones the
-  // shipped text runs, or the test would compare Stop texts the climb never measured. Buffer.equals: a failure names the
-  // file alone.
-  it.each(['hooks.json', 'harness-answers.json'])("is flow-climb-test's climb hooks/%s, byte for byte, listed in its harness paths", (name) => {
+// flow-climb-test is a climb flow: its baseline and the staged best run its climb hooks, which must be the climb's own,
+// the hooks that ship (flow/v14's answers, climbFlows.spec.ts), or the test would compare Stop texts the climb never
+// measured, and the runner would refuse the staged best (PM, 2026-12-08). Buffer.equals: a failure names the file alone.
+describe("flow-climb-test's climb hooks", () => {
+  it.each(['hooks.json', 'harness-answers.json'])("hooks/%s is flow-climb's, byte for byte, listed in its harness paths", (name) => {
     const test = stateOf('flow-climb-test')
     expect(test.climb?.hooks).toBe('evals/dial-skill/flow-climb-test/hooks')
     const file = join(cliDir, 'evals/dial-skill/flow-climb-test/hooks', name)
     expect(existsSync(file), name).toBe(true)
-    expect(readFileSync(file).equals(readFileSync(join(v11Dir, name))), name).toBe(true)
+    expect(readFileSync(file).equals(readFileSync(join(evalDir, 'flow-climb', 'hooks', name))), name).toBe(true)
     expect(test.harness_paths.includes(`evals/dial-skill/flow-climb-test/hooks/${name}`), name).toBe(true)
   })
 })
