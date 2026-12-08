@@ -30,8 +30,9 @@
 #define VOICE 0x00FF2F
 #define TALK_BOX_FILL 0x061A0B
 #define TALK_BOX_BORDER 0x0E4A1C
-#define CLOSE_CARD 0x1C1E26
-#define CLOSE_RIM 0x3D3F47
+#define CARD 0x1C1E26
+#define RIM 0x3D3F47
+#define REPLY_FILL 0x0B2410
 #define MID "\xc2\xb7"   // the chip's middle dot
 
 #define UNLINKED_TILE 120
@@ -154,9 +155,50 @@
 #define CLOSE 96
 #define CLOSE_HIT_X 1784
 #define CLOSE_HIT_H 144
+#define MIC_W 30           // M2's mic glyph, 30 x 36, and the gap before the words after it
+#define MIC_GAP 14
+
+// The Needs you card (spec Part (b); v5's needs, choices and permission frames).
+#define CARD_PET_X 168
+#define CARD_FEET 360
+#define CARD_PET_ROOM 300  // the pet, its "?" too, rises no higher than y 60
+#define CARD_NAME_X 340
+#define CARD_NAME_Y 40
+#define CARD_NAME_W 620
+#define CARD_ICON_Y 104    // the 44 px app icon at x 340, the app's name after it
+#define CARD_APP_X 398
+#define CARD_APP_Y 108
+#define CARD_APP_W 560
+#define LETTER_X 340
+#define LETTER_W 940
+#define LETTER_TOP 168     // under the daemon's line (or a Talk notice), the letter starts a pitch lower
+#define LETTER_SHOW 4      // a line is drawn once 4 px of it are in the window (ph_need_text.c)
+#define LETTER_FADE 28
+#define BUTTON_X 1330
+#define BUTTON_W 440
+#define BUTTON_H 120
+#define BUTTON_R 28
+#define REPLY_Y 144
+#define REPLY_ALONE_Y 200
+#define CLARIFY_Y 288
+#define DIM_PCT 40         // a button that takes no tap: every colour 40 % over the ground (ph_need.c)
+#define ANSWER_Y 210
+#define TAP_Y 264
+#define KN_Y 424
+#define OPEN_X 330         // the text opens the agent's app; with no buttons the whole card does
+#define OPEN_Y 150
+#define OPEN_W 960
+#define OPEN_H 300
+#define OPEN_ALL_W 1450
+#define OPEN_ALL_H 330
+// needs.c's ht_needs_scroll_end and this view agree on the letter: every Max build sets these (test/run.sh, golden.sh,
+// main/CMakeLists.txt), five lines of 48 px, four under a line.
+_Static_assert(HT_NEEDS_PITCH == 48 && HT_NEEDS_WINDOW == 240 && HT_NEEDS_WINDOW_LINE == 192,
+               "the Max's letter geometry");
 
 static const char NOT_CONNECTED[] = "Not connected", NO_AGENTS[] = "No agents yet", TAP_TO_TALK[] = "Tap to talk",
-                  LISTENING[] = "Listening", SENDING[] = "Sending", TAP_TO_SEND[] = "Tap to send";
+                  LISTENING[] = "Listening", SENDING[] = "Sending", TAP_TO_SEND[] = "Tap to send", REPLY[] = "Reply",
+                  AGAIN[] = "Again", CLARIFY[] = "Clarify", TAP_TO_OPEN[] = "Tap to open";
 
 // By max_state_t: the rail, dot and chip colour, and the chip's word.
 static const unsigned STATE_COLOUR[] = {[MAX_STATE_NEEDS] = WAIT, [MAX_STATE_WORKING] = LAVENDER,
@@ -349,13 +391,20 @@ static int wrap(const char *text, const ht_pro_font_t *f, int width, int max_row
     return n;
 }
 
-// A zone from the top of the glass, `h` tall.
-static void add_hit(max_hits_t *hits, max_hit_kind_t kind, int x, int w, int h_px, const char *id)
+static void add_hit(max_hits_t *hits, max_hit_kind_t kind, int x, int y, int w, int h_px, const char *id)
 {
     if (hits->n >= MAX_VIEW_HITS) return;
     max_hit_t *h = &hits->hit[hits->n++];
-    *h = (max_hit_t){.kind = kind, .x = (int16_t)x, .y = 0, .w = (int16_t)w, .h = (int16_t)h_px};
+    *h = (max_hit_t){.kind = kind, .x = (int16_t)x, .y = (int16_t)y, .w = (int16_t)w, .h = (int16_t)h_px};
     pod_copy_str(h->agent, sizeof h->agent, id);
+}
+
+// M2's mic glyph, MIC_W x MIC_H from (x, y): a capsule, the lower half of a ring under it and a stand.
+static void mic(ht_scene_t *s, int x, int y, uint16_t ink)
+{
+    ht_pro_rect_aa(s, x + 9, y + 2, 12, 20, 6, ink);
+    pod_arc(s, (x + 15) * 16, (y + 17) * 16, 11 * 16, 3 * 16, 270, 90, ink);
+    ht_pro_rect(s, x + 14, y + 28, 3, 6, 0, ink);
 }
 
 static void unlinked(ht_scene_t *s)
@@ -531,7 +580,7 @@ static uint32_t draw_cell(ht_scene_t *s, const max_screen_t *screen, int i, uint
     chip_at(s, cx - chip_width(text) / 2, CHIP_Y, text, st);
     if (st == MAX_STATE_WORKING) next = min_u32(next, pod_agent_timer_ms(a, now_ms));
     next = min_u32(next, age_next_ms(a, st, now_ms));
-    add_hit(hits, MAX_HIT_CELL, x, CELL, HT_HEIGHT, a->id);
+    add_hit(hits, MAX_HIT_CELL, x, 0, CELL, HT_HEIGHT, a->id);
     return next;
 }
 
@@ -616,13 +665,9 @@ static uint32_t hint_row(ht_scene_t *s, const max_screen_t *screen, uint32_t now
         ht_pro_text(s, TEXT_X, HINT_Y, WIDE_W, &mx_sb_32, ht_rgb(DIM), screen->why);
         return UINT32_MAX;
     }
-    // The mic: a capsule, the lower half of a ring under it and a stand, centred on the text's line.
-    const int y = HINT_Y + (mx_sb_32.height - MIC_H) / 2;
-    const uint16_t dim = ht_rgb(DIM);
-    ht_pro_rect_aa(s, TEXT_X + 9, y + 2, 12, 20, 6, dim);
-    pod_arc(s, (TEXT_X + 15) * 16, (y + 17) * 16, 11 * 16, 3 * 16, 270, 90, dim);
-    ht_pro_rect(s, TEXT_X + 14, y + 28, 3, 6, 0, dim);
-    ht_pro_text(s, HINT_TEXT_X, HINT_Y, HINT_TEXT_W, &mx_sb_32, dim, TAP_TO_TALK);
+    // The mic, centred on the text's line.
+    mic(s, TEXT_X, HINT_Y + (mx_sb_32.height - MIC_H) / 2, ht_rgb(DIM));
+    ht_pro_text(s, HINT_TEXT_X, HINT_Y, HINT_TEXT_W, &mx_sb_32, ht_rgb(DIM), TAP_TO_TALK);
     return UINT32_MAX;
 }
 
@@ -638,7 +683,7 @@ static uint32_t next_column(ht_scene_t *s, const max_screen_t *screen, uint32_t 
         pet_at(s, a->engine, scene_of(a, st), NEXT_PET_X, NEXT_FEET, NEXT_PET_SIDE, NEXT_PET_ROOM, now_ms);
     centred(s, NEXT_NAME_X, NEXT_NAME_W, NEXT_NAME_Y, &mx_sb_28, REST, a->name);
     stroke(s, &next_chevron);
-    add_hit(hits, MAX_HIT_NEXT, NEXT_X + 2, NEXT_W - 2, HT_HEIGHT, a->id);
+    add_hit(hits, MAX_HIT_NEXT, NEXT_X + 2, 0, NEXT_W - 2, HT_HEIGHT, a->id);
     return next;
 }
 
@@ -660,8 +705,8 @@ static uint32_t agent_page(ht_scene_t *s, const max_screen_t *screen, uint32_t n
         next = min_u32(next, age_next_ms(a, st, now_ms));
     }
     next = min_u32(next, hint_row(s, screen, now_ms));
-    add_hit(hits, MAX_HIT_BACK, 0, BACK_W, HT_HEIGHT, a->id);
-    add_hit(hits, MAX_HIT_PAGE, PAGE_X, PAGE_W, HT_HEIGHT, a->id);
+    add_hit(hits, MAX_HIT_BACK, 0, 0, BACK_W, HT_HEIGHT, a->id);
+    add_hit(hits, MAX_HIT_PAGE, PAGE_X, 0, PAGE_W, HT_HEIGHT, a->id);
     next = min_u32(next, next_column(s, screen, now_ms, hits));
     hits->band_x0 = MAX_BAND_PAGE_X0;
     hits->band_x1 = MAX_BAND_PAGE_X1;
@@ -669,6 +714,14 @@ static uint32_t agent_page(ht_scene_t *s, const max_screen_t *screen, uint32_t n
 }
 
 // ---- Talk ---------------------------------------------------------------------------------------------------------
+
+// The ✕ of Talk and the card: a 96 px disc in the card colour, its 2 px rim, and the cross.
+static void close_button(ht_scene_t *s)
+{
+    ht_pro_rect_aa(s, CLOSE_X, CLOSE_Y, CLOSE, CLOSE, CLOSE / 2, ht_rgb(RIM));
+    ht_pro_rect_aa(s, CLOSE_X + 2, CLOSE_Y + 2, CLOSE - 4, CLOSE - 4, CLOSE / 2 - 2, ht_rgb(CARD));
+    stroke(s, &close_cross);
+}
 
 // Talk, from the copy max_talk made at the start: it still draws after its agent leaves the list. STARTING draws as
 // LISTENING (max_talk reads its clock 0:00 and its wave flat). Returns the ms until it next changes.
@@ -697,12 +750,10 @@ static uint32_t talk(ht_scene_t *s, const max_talk_t *t, uint32_t now_ms, max_hi
     if (!sending)
         ht_pro_text(s, SEND_X, SEND_Y, ht_pro_width(&mx_sb_34, TAP_TO_SEND), &mx_sb_34, ht_rgb(VOICE), TAP_TO_SEND);
 
-    ht_pro_rect_aa(s, CLOSE_X, CLOSE_Y, CLOSE, CLOSE, CLOSE / 2, ht_rgb(CLOSE_RIM));
-    ht_pro_rect_aa(s, CLOSE_X + 2, CLOSE_Y + 2, CLOSE - 4, CLOSE - 4, CLOSE / 2 - 2, ht_rgb(CLOSE_CARD));
-    stroke(s, &close_cross);
+    close_button(s);
     // The ✕ first: it lies inside the send's zone.
-    add_hit(hits, MAX_HIT_CLOSE, CLOSE_HIT_X, HT_WIDTH - CLOSE_HIT_X, CLOSE_HIT_H, t->agent);
-    add_hit(hits, MAX_HIT_SEND, 0, HT_WIDTH, HT_HEIGHT, t->agent);
+    add_hit(hits, MAX_HIT_CLOSE, CLOSE_HIT_X, 0, HT_WIDTH - CLOSE_HIT_X, CLOSE_HIT_H, t->agent);
+    add_hit(hits, MAX_HIT_SEND, 0, 0, HT_WIDTH, HT_HEIGHT, t->agent);
     // While the mic is open the wave takes a sample a render step, 100 ms after the last: the redraw is due then, so an
     // early wake (a pet's beat, a feed notice) does not push the sample out. Before the mic opens, a step every 100 ms;
     // while sending only the pet moves.
@@ -754,11 +805,155 @@ static uint32_t overview(ht_scene_t *s, const max_screen_t *screen, uint32_t now
     return next ? next : 1;
 }
 
+// ---- the Needs you card -------------------------------------------------------------------------------------------
+
+// a's channels pct % of the way from b to a (ph_chrome.c's ph_mix).
+static unsigned mix(unsigned a, unsigned b, unsigned pct)
+{
+    unsigned r = 0;
+    for (int sh = 0; sh <= 16; sh += 8) r |= ((((a >> sh) & 0xff) * pct + ((b >> sh) & 0xff) * (100 - pct)) / 100) << sh;
+    return r;
+}
+
+typedef struct { unsigned rim, fill, ink; int edge; } button_t;
+static const button_t REPLY_BUTTON = {VOICE, REPLY_FILL, VOICE, 3}, CLARIFY_BUTTON = {RIM, CARD, INK, 2};
+
+// A button at (BUTTON_X, y): its rim round its fill, and its label centred in it, after the mic glyph when `with_mic`.
+// Off, every colour is mixed DIM_PCT over the ground, and the caller adds no hit for it.
+static void button(ht_scene_t *s, int y, const button_t *b, const char *label, bool with_mic, bool on)
+{
+    const unsigned pct = on ? 100 : DIM_PCT, ink = mix(b->ink, GROUND, pct);
+    ht_pro_rect_aa(s, BUTTON_X, y, BUTTON_W, BUTTON_H, BUTTON_R, ht_rgb(mix(b->rim, GROUND, pct)));
+    ht_pro_rect_aa(s, BUTTON_X + b->edge, y + b->edge, BUTTON_W - 2 * b->edge, BUTTON_H - 2 * b->edge,
+                   BUTTON_R - b->edge, ht_rgb(mix(b->fill, GROUND, pct)));
+    const int ty = y + (BUTTON_H - mx_sb_34.height) / 2;
+    if (!with_mic) {
+        centred(s, BUTTON_X, BUTTON_W, ty, &mx_sb_34, ink, label);
+        return;
+    }
+    const int tw = ht_pro_width(&mx_sb_34, label), x = BUTTON_X + (BUTTON_W - (MIC_W + MIC_GAP + tw)) / 2;
+    mic(s, x, y + (BUTTON_H - MIC_H) / 2, ht_rgb(ink));
+    ht_pro_text(s, x + MIC_W + MIC_GAP, ty, tw, &mx_sb_34, ht_rgb(ink), label);
+}
+
+// The letter's lines, laid out at each draw (decision 12: up to the Pro's 48 lines of its 959 B). Static, as the
+// strokes are: the render task's alone.
+static char letter_rows[HT_NEEDS_TEXT_LINES][POD_ROW_MAX];
+
+// The page's whole text when its slot holds it, else the row's, into letter_rows. Returns the lines.
+static int letter_layout(const pod_model_t *m, const ht_need_t *row)
+{
+    for (size_t i = 0; i < sizeof m->texts.slot / sizeof m->texts.slot[0]; i++) {
+        const ht_need_text_t *t = &m->texts.slot[i];
+        if (!t->held || strcmp(t->id, row->id)) continue;
+        const int n = wrap(t->text, &mx_rg_36, LETTER_W, HT_NEEDS_TEXT_LINES, letter_rows);
+        if (n) return n;
+    }
+    return wrap(row->text, &mx_rg_36, LETTER_W, HT_NEEDS_TEXT_LINES, letter_rows);
+}
+
+// The n lines in their window from `top`, `window` px tall, `scroll` px down (held to the end). A line is drawn once
+// LETTER_SHOW px of it are in the window. The scene has no clip: a letter that overflows paints the ground a pitch past
+// each edge of the window, over what of a line falls there, and fades an edge with more beyond it (ph_need_text.c).
+// Draw it before what sits within a pitch of its window.
+static void letter(ht_scene_t *s, int top, int window, int n, int scroll)
+{
+    const int end = ht_needs_scroll_end(n, window);
+    const int bottom = top + (n * HT_NEEDS_PITCH < window ? n * HT_NEEDS_PITCH : window);
+    const int lead = (HT_NEEDS_PITCH - mx_rg_36.height) / 2;   // the face's cell centred in its line, as v5's 48 px lines
+    if (scroll > end) scroll = end;
+    for (int i = scroll / HT_NEEDS_PITCH; i < n; i++) {
+        const int y = top + i * HT_NEEDS_PITCH - scroll;
+        if (y + HT_NEEDS_PITCH - top < LETTER_SHOW) continue;
+        if (bottom - y < LETTER_SHOW) break;
+        ht_pro_text(s, LETTER_X, y + lead, LETTER_W, &mx_rg_36, ht_rgb(WORDS), letter_rows[i]);
+    }
+    if (!end) return;   // every line in the window: nothing to cover or fade
+    const uint16_t ground = ht_rgb(GROUND);
+    ht_pro_rect(s, LETTER_X, top - HT_NEEDS_PITCH, LETTER_W, HT_NEEDS_PITCH, 0, ground);
+    ht_pro_rect(s, LETTER_X, bottom, LETTER_W, HT_NEEDS_PITCH, 0, ground);
+    if (scroll > 1) pod_fade(s, LETTER_X, top, LETTER_W, LETTER_FADE, true, ground);
+    if (end - scroll > 1) pod_fade(s, LETTER_X, bottom - LETTER_FADE, LETTER_W, LETTER_FADE, false, ground);
+}
+
+// The card on its page's row, as ph_need.c decides it: the pet, name and app; the daemon's line, or a Talk notice in its
+// place for its 3 s (decision 10); the letter; the row's buttons, or where to answer it; k/N; ✕. Its hits: ✕, the
+// buttons that take a tap, then the text, or with no buttons the whole card. Returns the ms until the pet's next beat
+// or the notice's end.
+static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits)
+{
+    const pod_model_t *m = screen->model;
+    const ht_needs_t *n = &m->needs;
+    const ht_need_t *row = ht_needs_page(n);
+    hits->band_x0 = MAX_BAND_CARD_X0;
+    hits->band_x1 = MAX_BAND_CARD_X1;
+    close_button(s);
+    add_hit(hits, MAX_HIT_NEED_ASIDE, CLOSE_HIT_X, 0, HT_WIDTH - CLOSE_HIT_X, CLOSE_HIT_H, row ? row->id : "");
+    if (!row) return UINT32_MAX;   // no page: the feed closes the card, and ✕ until it does
+
+    uint32_t next = UINT32_MAX;
+    const char *line = strcmp(n->line_id, row->id) ? NULL : n->line;
+    if (!line && screen->talk && (line = max_talk_notice_now(screen->talk, now_ms)))
+        next = screen->talk->notice_until - now_ms;
+    const int lines = letter_layout(m, row);
+    hits->letter_lines = (int16_t)lines;
+    letter(s, line ? LETTER_TOP + HT_NEEDS_PITCH : LETTER_TOP, line ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW, lines,
+           row->scroll);
+    if (line) ht_pro_text(s, LETTER_X, LETTER_TOP, LETTER_W, &mx_sb_32, ht_rgb(INK), line);
+
+    const char *who, *engine;
+    pod_model_need_who(m, row, &who, &engine);
+    next = min_u32(next, pet_at(s, engine, POD_SCENE_ASK, CARD_PET_X, CARD_FEET, PET_SIDE, CARD_PET_ROOM, now_ms));
+    ht_pro_text(s, CARD_NAME_X, CARD_NAME_Y, CARD_NAME_W, &mx_sb_44, ht_rgb(INK), who);
+    // The held agent's host gives the icon; the app is where to answer, else that host (decision 8: no age).
+    const pod_agent_t *a = pod_model_find(m, row->agent);
+    const max_app_icon_t *icon = a ? max_app_icon_44(a->host) : NULL;
+    if (icon) {
+        const ht_pro_bitmap_t b = {icon->rgb565, icon->alpha, icon->size, icon->size, 0, NULL};
+        ht_pro_image(s, CARD_NAME_X, CARD_ICON_Y, &b);
+    }
+    const char *app = row->where[0] ? row->where : a && a->host[0] ? pod_host_name(a->host) : NULL;
+    if (app) ht_pro_text(s, icon ? CARD_APP_X : CARD_NAME_X, CARD_APP_Y, CARD_APP_W, &mx_rg_30, ht_rgb(DIM), app);
+
+    // Off with no link, or while a send of any page is on its way.
+    const bool on = m->linked && !n->sending[0], voice = row->act & HT_NEED_VOICE, clarify = row->act & HT_NEED_CLARIFY;
+    const int reply_y = clarify ? REPLY_Y : REPLY_ALONE_Y;
+    if (voice) button(s, reply_y, &REPLY_BUTTON, strcmp(n->again, row->id) ? REPLY : AGAIN, true, on);
+    if (clarify) {
+        const bool sending = n->sending_kind == HT_NEED_CLARIFY && !strcmp(n->sending, row->id);
+        button(s, CLARIFY_Y, &CLARIFY_BUTTON, sending ? SENDING : CLARIFY, false, on);
+    }
+    if (!row->act && (row->kind == HT_NEED_PANE || row->where[0])) {   // a proceeding card has nowhere to answer
+        if (row->kind != HT_NEED_PANE) {
+            char answer[sizeof row->where + 16];
+            snprintf(answer, sizeof answer, "Answer in %s", row->where);
+            centred(s, BUTTON_X, BUTTON_W, ANSWER_Y, &mx_sb_34, INK, answer);
+        }
+        centred(s, BUTTON_X, BUTTON_W, TAP_Y, &mx_rg_30, REST, TAP_TO_OPEN);
+    }
+    if (n->total >= 2) {
+        char kn[24];
+        snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->total);
+        centred(s, BUTTON_X, BUTTON_W, KN_Y, &mx_sb_30, DIM, kn);
+    }
+
+    if (row->act) {
+        if (voice && on) add_hit(hits, MAX_HIT_NEED_REPLY, BUTTON_X, reply_y, BUTTON_W, BUTTON_H, row->id);
+        if (clarify && on) add_hit(hits, MAX_HIT_NEED_CLARIFY, BUTTON_X, CLARIFY_Y, BUTTON_W, BUTTON_H, row->id);
+        add_hit(hits, MAX_HIT_NEED_OPEN, OPEN_X, OPEN_Y, OPEN_W, OPEN_H, row->id);
+    } else {
+        add_hit(hits, MAX_HIT_NEED_OPEN, OPEN_X, OPEN_Y, OPEN_ALL_W, OPEN_ALL_H, row->id);
+    }
+    return next ? next : 1;
+}
+
 uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits)
 {
     ht_scene_clear(s, ht_rgb(GROUND));
     hits->n = 0;
     hits->band_x0 = hits->band_x1 = 0;
+    hits->kind = screen->kind;
+    hits->letter_lines = 0;
     if (screen->kind == MAX_SCREEN_UNLINKED || screen->kind == MAX_SCREEN_EMPTY || screen->kind == MAX_SCREEN_OVERVIEW) {
         hits->band_x0 = MAX_BAND_CELLS_X0;
         hits->band_x1 = MAX_BAND_CELLS_X1;
@@ -780,8 +975,8 @@ uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, ma
         return agent_page(s, screen, now_ms, hits);
     case MAX_SCREEN_TALK:
         return talk(s, screen->talk, now_ms, hits);
-    case MAX_SCREEN_CARD:   // drawn from Task 10 (M3's card view); nothing yet
-        break;
+    case MAX_SCREEN_CARD:
+        return card(s, screen, now_ms, hits);
     }
     return UINT32_MAX;   // nothing on Not connected or No agents yet moves
 }
