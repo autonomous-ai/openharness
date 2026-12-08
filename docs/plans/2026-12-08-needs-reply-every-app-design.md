@@ -60,8 +60,10 @@ agent's own entry on this computer's machine list, and its source's `takesCard`.
 - **Still no button**, as today, each listed in the PR for Diego: herdr's and cmux's own rows, an engine other than
   Claude Code whose hook was never heard, a Codex session its daemon serves with no queue, an app that only holds words
   (`held`), a question with choices (rule 9). They keep `Answer in <app>`.
-  A Codex session on an Orca account's Codex home (an Orca terminal or chat) has its queue: Orca's own CLI names that home,
-  now trusted for `codex queue` (Diego, 2026-12-08; replaces "Orca's Codex homes stay out" of the 2026-11-25 design).
+  A Codex session on an Orca account's Codex home has its queue where no pane types it (an Orca chat, a session its Codex
+  daemon serves): Orca's own CLI names that home, now trusted for `codex queue` (Diego, 2026-12-08; replaces "Orca's Codex
+  homes stay out" of the 2026-11-25 design). In an Orca terminal that types it, Orca types the words, a card's and plain
+  voice alike, as before (the PM's decision A, 2026-12-08: tier A's O10). A home not Orca's is still queued under first.
 - **A Harness tab's card**: Reply, Clarify (Claude Code and Codex; its turn is not held quiet there, for either) and
   plain voice to that agent's face go through the core's
   `turns.deliver`. Delivered or started: reached, the card goes (rules 4 and 6 now hold in a Harness pane). Still queued
