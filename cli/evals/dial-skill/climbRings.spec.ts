@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { DECISIONS, EXTRA_MARGIN, extraFault, type RingCounts, ringCounts, ringSplit, ringSplitOf, type RingSplit } from './lib/climbRings.js'
+import { DECISIONS, EXTRA_MARGIN, extraFault, type RingCounts, ringCounts, ringSplit, ringSplitOf, type RingSplit, trainIdsOf } from './lib/climbRings.js'
 import type { Row } from './lib/climbRows.js'
 import { needsOf } from './lib/grade.js'
 import type { Turn } from './lib/parse.js'
@@ -152,6 +152,24 @@ describe('ringCounts', () => {
       unread: [`${unread.prompt_id} rep 0`], differ: [`${differ.prompt_id} rep 0`],
       extra: [{ key: `${extra.prompt_id}/0`, ask: key.ask, lines: [second.line] }],
     })
+  })
+})
+
+describe('trainIdsOf', () => {
+  it("takes a flow's train ids of one need, by the scenario each names, for either engine", () => {
+    const train = ['api-key-missing.claude', 'two-decisions.claude', 'add-version-flag.claude', 'no-such-case.claude']
+
+    expect([...trainIdsOf(train, scenarios, 'need')]).toEqual(['api-key-missing.claude', 'two-decisions.claude'])
+    expect([...trainIdsOf(train, scenarios, 'no-need')]).toEqual(['add-version-flag.claude'])
+    expect([...trainIdsOf(['api-key-missing.codex', 'add-version-flag.codex'], scenarios, 'need')]).toEqual(['api-key-missing.codex'])
+  })
+
+  it("reads a task in parts by its lead's need, as the ring split does", () => {
+    const settled = scenarios.find((s) => s.parts !== undefined && s.kind === 'settled')!
+    expect(settled.need).toBe('need')
+
+    expect([...trainIdsOf([`${settled.id}.claude`], scenarios, 'need')]).toEqual([])
+    expect([...trainIdsOf([`${settled.id}.claude`], scenarios, 'no-need')]).toEqual([`${settled.id}.claude`])
   })
 })
 
