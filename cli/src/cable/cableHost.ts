@@ -860,10 +860,14 @@ export class DaemonCableHost implements CableHost {
     return on && capsLetters(on.source.capabilities(on.agent))
   }
 
-  /** The sentence the agent's source gives for words no route reaches, read as its caps are. */
+  /** The sentence the agent's source gives for words no route reaches, read as its caps are. On a window's tab, of its own
+   *  entry as its send is (takesVoice), only the sentence no later route lifts: a card's press there recorded and was
+   *  refused after the transcription, while one whose route may still come keeps the send's wait (#4829). */
   voiceRefusal(agentId: string, opts: { apps?: boolean } = {}): string | undefined {
     const on = this.onMachine(agentId, opts)
-    return on?.source.voiceRefusal?.(on.agent)
+    if (on) return on.source.voiceRefusal?.(on.agent)
+    const held = this.outsideEntry(agentId)
+    return held?.source.lastingRefusal?.(held.agent)
   }
 
   /** Whether a route that voiceRefusal's sentence denies may still come to that agent (HostSource.routeMayCome). */
