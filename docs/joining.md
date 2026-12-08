@@ -335,7 +335,9 @@ builder whose only step left is a merge held for the user tells the PM and waits
 
 The user works only in the PM and does not watch the builders. The PM and a builder talk only with
 `harness send <name> "<text>"` (`--text-file <file in the temporary folder>` for a long one), never by typing into the
-other's pane. A message to a working builder arrives at its next tool call; to an idle one, it starts its turn.
+other's pane. A message to a working builder arrives at once; to an idle one, it starts its turn. The PM sends every
+message plain, never `--fyi`: `--fyi` never starts a turn, so an idle builder or teammate does not see it. Only a
+builder's phase lines go `--fyi`.
 
 - **Only a PM.** It writes no spec, plan or code, dispatches no subagent, runs no phase, and never opens, closes,
   resumes or types into a harness. Every item, however small, goes to a builder.
