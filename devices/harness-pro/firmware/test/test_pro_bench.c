@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "pro_font_type.h"
+
 static ht_scene_t s_scene;
 
 static int cx(ht_rect_t r) { return r.x + r.w / 2; }
@@ -99,14 +101,44 @@ static void test_release_acts_only_inside_the_pressed_button(void)
     assert(b.running);
 }
 
+// Whether a glyph puts any ink down. The 32/42/56 atlases are sparse (scripts/gen_fonts.py SPARSE): all but a few marks
+// are a run of zeros there, so a word set in them is a run on the scene and blank on the glass.
+static bool inked(const ht_pro_font_t *f, unsigned char c)
+{
+    assert(c >= f->first && c <= f->last);
+    const ht_pro_glyph_t *g = &f->glyphs[c - f->first];
+    const size_t nibbles = (size_t)g->width * (g->rows ? g->rows : f->height);
+    for (size_t i = 0; i < (nibbles + 1) / 2; i++)
+        if (f->alpha[g->offset + i]) return true;
+    return false;
+}
+
+// Every letter of every word on the screen draws: the title, both labels and the status.
+static void assert_text_inked(const pro_bench_t *b)
+{
+    ht_scene_clear(&s_scene, 0);
+    pro_bench_draw(b, &s_scene);
+    int words = 0;
+    for (int i = 0; i < s_scene.count; i++) {
+        const ht_run_t *r = &s_scene.runs[i];
+        if (!r->pro_font) continue;
+        words++;
+        for (const char *p = r->text; *p; p++)
+            if (*p != ' ') assert(inked(r->pro_font, (unsigned char)*p));
+    }
+    assert(words == 4);
+}
+
 static void test_screen(void)
 {
     pro_bench_t b = {0};
     assert(drawn(&b, "Play") && drawn(&b, "Stop"));
     assert(drawn(&b, PRO_BENCH_STOPPED_TEXT) && !drawn(&b, PRO_BENCH_RUNNING_TEXT));
+    assert_text_inked(&b);
     b.running = true;
     assert(drawn(&b, "Play") && drawn(&b, "Stop"));
     assert(drawn(&b, PRO_BENCH_RUNNING_TEXT) && !drawn(&b, PRO_BENCH_STOPPED_TEXT));
+    assert_text_inked(&b);
 }
 
 int main(void)
