@@ -73,4 +73,6 @@ it(`src/${CORE_SPECS} is current: every spec that guards a file of src/${CORE_FI
     readPathList(join(SRC, CORE_SPECS)),
     `src/${CORE_SPECS} is out of date: run \`npx tsx scripts/gen-core-specs.ts\` in cli/ and commit it.`,
   ).toEqual(coreSpecs(SRC, readPathList(join(SRC, CORE_FILES))))
-})
+  // It parses every spec of the CLI, some 1,650: 2-3 s alone at a load of 20 (2026-12-09), seconds more on a busy
+  // machine, as the architecture spec's walk of the core (its WALK_TIMEOUT_MS).
+}, 60_000)
