@@ -2,6 +2,7 @@
 // and a world whose timers never let it reach its end stops with a name rather than spinning for good.
 import { pbkdf2 } from 'node:crypto'
 import { open, readFile } from 'node:fs/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -53,6 +54,35 @@ describe("tier A's clock", () => {
     } finally {
       land()
     }
+  })
+
+  // Two reads in flight at one virtual instant: which lands first in real time must not decide what the world does next.
+  // The first read's continuation takes several turns of microtasks, as a reader's nested awaits do: the second's waits
+  // for all of them.
+  const inCallOrder = async (first: () => Promise<string>, second: () => Promise<string>): Promise<string[]> => {
+    const seen: string[] = []
+    const after = async (read: Promise<string>): Promise<void> => {
+      const name = await read
+      seen.push(`${name} landed`)
+      for (let hop = 0; hop < 3; hop++) await Promise.resolve()
+      seen.push(`${name} done`)
+    }
+    await Promise.all([after(first()), after(second())])
+    return seen
+  }
+
+  it('two reads at one instant are released in the order they were called, the first slowed 5 ms of real time', async () => {
+    const fs = countFsCalls({ first: () => sleep(5).then(() => 'first'), second: async () => 'second' })
+    expect(await inCallOrder(fs.first, fs.second)).toEqual(['first landed', 'first done', 'second landed', 'second done'])
+  })
+
+  it("a file handle's read is released in call order too", async () => {
+    const fs = countFsCalls({
+      open: async () => ({ read: () => sleep(5).then(() => 'first'), close: async () => {} }),
+      second: async () => 'second',
+    })
+    const handle = await fs.open()
+    expect(await inCallOrder(() => handle.read(), fs.second)).toEqual(['first landed', 'first done', 'second landed', 'second done'])
   })
 
   it('settle stops at its limit, and as soon as until holds', async () => {
