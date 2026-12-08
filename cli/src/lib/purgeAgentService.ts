@@ -3,14 +3,14 @@ import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { existsSync, lstatSync, realpathSync, unlinkSync } from 'node:fs'
-import { basename, dirname, join, resolve, sep } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { env } from '../config/env.js'
 import { hermesDbPath } from '../engines/hermes/contract.js'
 import { OPENCLAW_STORE_KEPT } from '../engines/openclaw/contract.js'
 import { engineName } from './agentNames.js'
 import { AgentCreationReceiptError } from './agentCreationReceipt.js'
 import type { RegisteredSession } from './registry.js'
-import { engineKeepsTranscriptFile, transcriptEvidence } from '../engines/transcriptBindings.js'
+import { engineKeepsTranscriptFile, transcriptEvidence, transcriptLocations, transcriptNamedFor } from '../engines/transcriptBindings.js'
 import { nativeFileKey } from '../engines/kit/nativePaths.js'
 import { windowsShape } from '../engines/kit/transcriptOpen.js'
 import { nativeUnavailable } from '../engines/kit/nativeEvidence.js'
@@ -43,15 +43,26 @@ type History = { file?: File; missingFile?: string; database?: string; databaseF
   kept?: { what: 'engine-store'; reason: string } }
 const lit = (value: string) => "'" + value.replace(/'/g, "''") + "'"
 
-type KeptKind = 'refs' | 'dependents' | 'no-file'
+type KeptKind = 'refs' | 'dependents' | 'no-file' | 'rest'
 /** The engine's conversation Harness cannot safely erase is kept untouched, and the delete still takes the harness out
  *  of Harness, saying what stayed and where to delete it (Ken, 2026-12-08, #4901: refusing left 8 harnesses that could
- *  never be deleted). */
-function keptReason(s: Pick<RegisteredSession, 'engine'>, kind: KeptKind): NonNullable<History['kept']> {
+ *  never be deleted). `rest` names the folder where the engine's other files of an erased conversation stay. */
+function keptReason(s: Pick<RegisteredSession, 'engine'>, kind: KeptKind, where?: string): NonNullable<History['kept']> {
   const engine = engineName(s.engine)
+  if (kind === 'rest') return { what: 'engine-store', reason: `${engine}'s other files of this conversation are kept in ${where}.` }
   const why = { refs: `other ${engine} data refers to it`, dependents: `other ${engine} conversations depend on it`,
     'no-file': 'Harness does not know its file' }[kind]
   return { what: 'engine-store', reason: `${engine}'s conversation is kept: ${why}. Delete it in ${engine}.` }
+}
+
+/** Antigravity keeps a conversation in a folder of its own, `brain/<id>/`, with the transcript three folders below it
+ *  beside its other files (task.md and the like): only the transcript is Harness's to erase, and the delete names the
+ *  folder that stays (#4901). A layout whose transcript sits right in its conversation's folder says nothing. */
+function restOf(s: RegisteredSession, path: string): Pick<History, 'kept'> {
+  const rule = Object.hasOwn(transcriptLocations, s.engine) ? transcriptLocations[s.engine as keyof typeof transcriptLocations] : null
+  if (rule?.kind !== 'direct' || rule.file.length < 2) return {}
+  const folder = rule.file.reduce(at => dirname(at), path)
+  return existsSync(folder) ? { kept: keptReason(s, 'rest', folder) } : {}
 }
 
 function file(path: string): File {
@@ -74,12 +85,8 @@ export async function inspectNativeHistory(s: RegisteredSession, platform: NodeJ
   if (engineKeepsTranscriptFile(s.engine)) {
     const path = s.transcriptPath
     if (!path) return { bytes: 0, kept: keptReason(s, 'no-file') }
-    const engine = s.engine, profile = s.codexHome ?? undefined, cwd = s.cwd
-    const name = basename(path), id = s.sessionId
-    if (!(basename(dirname(path)) === id || name === id + '.jsonl' || name === id + '.json'
-      || name.endsWith('-' + id + '.jsonl') || name.endsWith('_' + id + '.jsonl'))) {
-      return fail('The conversation file does not match this harness. Nothing was deleted.')
-    }
+    const engine = s.engine, profile = s.codexHome ?? undefined, cwd = s.cwd, id = s.sessionId
+    if (!transcriptNamedFor(engine, id, path, platform)) return fail('The conversation file does not match this harness. Nothing was deleted.')
     // An interrupted deletion can leave checkpoints after the native file has gone, and the transcript's folder can
     // be gone too (#4901): absence is proven from the nearest folder that exists.
     // Review the remaining files again, but never delete a newly recreated native file.
@@ -96,12 +103,12 @@ export async function inspectNativeHistory(s: RegisteredSession, platform: NodeJ
       return { missingFile: before.path, bytes: 0, verify: () => {
         const after = missing()
         if (after.path !== before.path || after.anchor !== before.anchor) nativeUnavailable('the missing conversation parent changed since review')
-      } }
+      }, ...restOf(s, path) }
     }
     const proof = nativeHistoryEvidence(engine, id, path, profile, cwd)
     const target = nativeHistoryFile(proof.path)
     proof.verify(nativeFileKey(target))
-    return { file: target, bytes: target.bytes, verify: proof.verify, prepareWorkspaceRemoval: proof.prepareWorkspaceRemoval }
+    return { file: target, bytes: target.bytes, verify: proof.verify, prepareWorkspaceRemoval: proof.prepareWorkspaceRemoval, ...restOf(s, path) }
   }
   let database: string, sessionTable: string, children: [string, string][]
   const id = lit(s.sessionId)

@@ -7,7 +7,11 @@ import { engineHomeSnapshot, sessionRoots, type EngineHomeSnapshot } from '../li
 import { staysInside } from '../lib/pathContainment.js'
 import { controlIdentity as claudeIdentity } from './claude/sessionStore.js'
 import { PI_CONTROL_IDENTITY } from './pi/contract.js'
-import { cursorDataDir } from './cursor/contract.js'
+import { CURSOR_TRANSCRIPT, cursorDataDir } from './cursor/contract.js'
+import { GROK_TRANSCRIPT } from './grok/contract.js'
+import { AGY_TRANSCRIPT } from './agy/contract.js'
+import { COPILOT_TRANSCRIPT } from './copilot/contract.js'
+import { transcriptNamed } from './kit/sessionLocation.js'
 import { NativeFiles } from './kit/nativeFiles.js'
 import type { ControlIdentityRule } from './kit/controlIdentity.js'
 import { nativeFileKey } from './kit/nativePaths.js'
@@ -33,6 +37,22 @@ export const transcriptRoot: Readonly<Record<AgentEngine, (() => string) | 'stor
 export const engineKeepsTranscriptFile = (engine: AgentEngine): boolean => transcriptRoot[engine] !== null
 export const needsHomeCatalog = (engine: AgentEngine, profile?: string | null): boolean =>
   transcriptRoot[engine] === 'store' && !(sessionStoreOf(engine)?.sessions.profile && profile)
+
+/** The engines that declare where a conversation's transcript lies (their contracts' `*_TRANSCRIPT`). */
+export const transcriptLocations = { cursor: CURSOR_TRANSCRIPT, grok: GROK_TRANSCRIPT, agy: AGY_TRANSCRIPT, copilot: COPILOT_TRANSCRIPT }
+
+/** Whether `path` is named as `engine`'s transcript of conversation `id`: by the engine's declared layout where it has
+ *  one (#4901: Antigravity's sits three folders below its conversation's, which the id-in-name forms never took, so no
+ *  Antigravity harness could be deleted), else by the id in the file's name or its folder's. */
+export function transcriptNamedFor(engine: AgentEngine, id: string, path: string, platform: NodeJS.Platform = process.platform): boolean {
+  const windows = platform === 'win32'
+  if (Object.hasOwn(transcriptLocations, engine)) {
+    return transcriptNamed(transcriptLocations[engine as keyof typeof transcriptLocations], id, path, windows)
+  }
+  const [name, folder] = path.split(windows ? /[\\/]/ : '/').reverse()
+  return folder === id || name === `${id}.jsonl` || name === `${id}.json`
+    || name.endsWith(`-${id}.jsonl`) || name.endsWith(`_${id}.jsonl`)
+}
 
 /** One explicit load batch can reuse root ancestry, including absent roots, then fence it
  * once before publishing its dependent rows. This proof never survives the operation. */

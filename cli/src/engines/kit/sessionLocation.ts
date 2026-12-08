@@ -58,6 +58,16 @@ export async function transcriptGroups(home: string, rule: TranscriptLocation): 
   return groups
 }
 
+/** Whether `path` is named as the transcript of conversation `id` in this layout: its last steps are the ones
+ *  `locateTranscript` builds below a root. Windows separates steps with either slash; elsewhere `\` can be part of a name. */
+export function transcriptNamed(rule: TranscriptLocation, id: string, path: string, windows = false): boolean {
+  if (!rule.id.test(id)) return false
+  const named = rule.kind === 'direct' ? [id, ...rule.file]
+    : rule.kind === 'projects' ? [rule.folder, id, `${id}${rule.suffix}`] : [id, rule.file]
+  const steps = path.split(windows ? /[\\/]/ : '/'), at = steps.length - named.length
+  return at > 0 && named.every((step, index) => steps[at + index] === step)
+}
+
 /** One known id in a complete pool. Two different files cannot both be its authoritative transcript. */
 export async function locateTranscript(rule: TranscriptLocation, home: string, id: string,
   options: { cwd?: string; groups?: readonly string[]; valid?: (path: string) => boolean } = {},
