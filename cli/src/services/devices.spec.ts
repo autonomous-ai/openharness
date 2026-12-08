@@ -10768,6 +10768,15 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(noticeRule()).toEqual(Array(2).fill('[cable] notify · silent · rule:notice · notice · 0ms'))
       })
 
+      // The same need rung again is the earlier turn's card, answered with its id: nothing rang in this turn.
+      it('the same need rung again in this turn shows no new card, and its alert turn end rings', async () => {
+        const { port, listener } = await earlierCard()
+        starts(port)
+        expect(listener.notice({ text: ASK, engine: 'claude', sessionId: 's-h1' })).toEqual(SHOWN)
+        summary(port, 'h1', { tier: 'alert' })
+        await eventually(() => expect(tiers()).toEqual([['h1', 'silent'], ['h1', 'alert']]))
+      })
+
       // One ring a turn: a notice that showed no card rang nothing in its turn.
       it('a notice with no dial in this turn shows no card, and its alert turn end rings', async () => {
         const { port, listener } = await earlierCard()
