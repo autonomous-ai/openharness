@@ -1,12 +1,16 @@
 // Delete Harness as a person uses it: open the dialog, press Delete, read what
 // the daemon kept, press Close.
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/widgets/delete_harness_dialog.dart';
 
 import 'agent_purge_state_test.dart' show PurgeConnection;
+import 'keymap_host_test.dart' show key;
+import 'swarm_interactions_test.dart' show chord;
+import 'swarm_screen_test.dart' show mount;
 import 'swarm_state_test.dart' show createApp;
 
 const _kept =
@@ -86,5 +90,71 @@ void main() {
 
     expect(find.text('Delete Harness'), findsNothing);
     expect(app.stateOf('m')!.agents.any((a) => a.id == 'a0'), isFalse);
+  });
+
+  // A Terminal keeps no conversation, so Stop is all a running one needs; a
+  // stopped one has only Harness's record left, and Delete takes it out of
+  // Open Harness like any stopped harness.
+  Future<(AppNotifier, PurgeConnection)> openTerminalRow(
+    WidgetTester tester, {
+    required bool stopped,
+  }) async {
+    final connection = PurgeConnection();
+    final app = createApp(connectionForTest: (_) => connection, connected: true);
+    addTearDown(app.dispose);
+    app.stateOf('m')!.agents.add(
+      Agent(
+        id: 't0',
+        name: 'Old shell',
+        engine: 'terminal',
+        createdAt: DateTime.utc(2026, 9, 20),
+        status: stopped ? 'stopped' : 'active',
+        terminalAvailable: !stopped,
+      ),
+    );
+    await mount(tester, app);
+    await chord(tester, LogicalKeyboardKey.keyP);
+    await tester.enterText(
+      find.byKey(const ValueKey('swarm-search-input')),
+      'Old shell',
+    );
+    await tester.pump();
+    await key(tester, LogicalKeyboardKey.backspace, cmd: true, shift: true);
+    await tester.pumpAndSettle();
+    return (app, connection);
+  }
+
+  testWidgets('a stopped Terminal is deleted from Open Harness', (
+    tester,
+  ) async {
+    final (app, connection) = await openTerminalRow(tester, stopped: true);
+
+    expect(find.text('Delete Harness'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('agent-delete-confirm')));
+    await tester.pumpAndSettle();
+
+    expect(connection.purges.map((purge) => purge['mode']), [
+      'inspect',
+      'delete',
+    ]);
+    expect(connection.purges.first['agentId'], 't0');
+    expect(find.text('Delete Harness'), findsNothing);
+    expect(app.stateOf('m')!.agents.any((a) => a.id == 't0'), isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a running Terminal is not deleted: Stop it instead', (
+    tester,
+  ) async {
+    final (app, connection) = await openTerminalRow(tester, stopped: false);
+
+    expect(
+      find.text('A terminal keeps no conversation. Stop it instead.'),
+      findsOneWidget,
+    );
+    expect(find.text('Delete Harness'), findsNothing);
+    expect(connection.purges, isEmpty);
+    expect(app.stateOf('m')!.agents.any((a) => a.id == 't0'), isTrue);
+    await tester.pumpWidget(const SizedBox());
   });
 }
