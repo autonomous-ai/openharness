@@ -11,6 +11,8 @@ import 'dart:typed_data';
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart'
+    show BoxHitTestResult, PipelineOwner, RenderProxyBox;
 import 'package:xterm/xterm.dart';
 
 import 'window_chrome.dart';
@@ -477,24 +479,23 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
       sizes: app.activeSwarm.paneSizes,
     ).within(_maxColumns, viewport: viewport, minimum: _MinTile.of());
     final rect = geometry.rectangles[index];
+    // Scrolls the least that puts the offset between [low] and [high], the
+    // offsets at which the pane shows best.
     void reveal(
       ScrollController scroll,
-      double start,
-      double end,
+      double low,
+      double high,
       double viewportExtent,
       double canvasExtent,
     ) {
       if (!scroll.hasClients) return;
       final current = scroll.offset;
-      final offset = start < current || end - start > viewportExtent
-          ? start
-          : end > current + viewportExtent
-          ? end - viewportExtent
-          : current;
-      final target = offset.clamp(
-        0.0,
-        (canvasExtent - viewportExtent).clamp(0.0, double.infinity),
-      );
+      final target = current
+          .clamp(low, high)
+          .clamp(
+            0.0,
+            (canvasExtent - viewportExtent).clamp(0.0, double.infinity),
+          );
       if (target != current) {
         if (correctingLayout) {
           // Correct before the scroll view lays out, without notifying during
@@ -506,11 +507,21 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
       }
     }
 
-    reveal(_scroll, rect.top, rect.bottom, viewport.height, geometry.height);
+    // A pane taller than the area is drawn as tall as the area and whole at
+    // every offset across it (_StickyTile); a wider one shows its start.
+    final tall = rect.height > viewport.height;
+    final wide = rect.width > viewport.width;
+    reveal(
+      _scroll,
+      tall ? rect.top : rect.bottom - viewport.height,
+      tall ? rect.bottom - viewport.height : rect.top,
+      viewport.height,
+      geometry.height,
+    );
     reveal(
       _horizontalScroll,
+      wide ? rect.left : rect.right - viewport.width,
       rect.left,
-      rect.right,
       viewport.width,
       geometry.width,
     );
@@ -696,40 +707,52 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
                                     widget.empty ?? _EmptyGrid(notifier: app),
                               ),
                             for (final pane in app.allPanes)
-                              if (rectangles.containsKey(pane.id) ||
-                                  pane.lastViewSize != null)
+                              if (rectangles[pane.id] ??
+                                      (pane.lastViewSize == null
+                                          ? null
+                                          : Offset.zero & pane.lastViewSize!)
+                                  case final rect?)
                                 Positioned.fromRect(
                                   key: ValueKey(pane.id),
-                                  rect:
-                                      rectangles[pane.id] ??
-                                      Offset.zero & pane.lastViewSize!,
-                                  child: _PaneLayer(
-                                    key: _inputLayers.putIfAbsent(
-                                      pane.id,
-                                      () => GlobalKey<_PaneLayerState>(),
-                                    ),
-                                    session: pane.session,
-                                    visible: rectangles.containsKey(pane.id),
-                                    presentation: _presentation(
-                                      pane,
-                                      rectangles.containsKey(pane.id),
-                                    ),
-                                    child: _PaneCell(
-                                      key: pane.cellKey,
-                                      notifier: app,
-                                      pane: pane,
-                                      dragging: widget.dragging,
+                                  rect: rect,
+                                  // Every tile, so none is remounted when it
+                                  // grows taller than the area.
+                                  child: _StickyTile(
+                                    scroll: rect.height > constraints.maxHeight
+                                        ? _scroll
+                                        : null,
+                                    top: rect.top,
+                                    extent: constraints.maxHeight,
+                                    child: _PaneLayer(
+                                      key: _inputLayers.putIfAbsent(
+                                        pane.id,
+                                        () => GlobalKey<_PaneLayerState>(),
+                                      ),
+                                      session: pane.session,
                                       visible: rectangles.containsKey(pane.id),
-                                      swarmMode: true,
-                                      onOpenModels: widget.onOpenModels,
-                                      onSplitPane: widget.onSplitPane,
-                                      solo: widget.soloFocused,
-                                      companionViewer: widget.companionViewer,
-                                      companionConversation:
-                                          widget.companionConversation,
-                                      devicesViewer: widget.devicesViewer,
-                                      devicesConversation:
-                                          widget.devicesConversation,
+                                      presentation: _presentation(
+                                        pane,
+                                        rectangles.containsKey(pane.id),
+                                      ),
+                                      child: _PaneCell(
+                                        key: pane.cellKey,
+                                        notifier: app,
+                                        pane: pane,
+                                        dragging: widget.dragging,
+                                        visible: rectangles.containsKey(
+                                          pane.id,
+                                        ),
+                                        swarmMode: true,
+                                        onOpenModels: widget.onOpenModels,
+                                        onSplitPane: widget.onSplitPane,
+                                        solo: widget.soloFocused,
+                                        companionViewer: widget.companionViewer,
+                                        companionConversation:
+                                            widget.companionConversation,
+                                        devicesViewer: widget.devicesViewer,
+                                        devicesConversation:
+                                            widget.devicesConversation,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -1127,6 +1150,127 @@ class _PaneLayerState extends State<_PaneLayer> {
       ),
     ),
   );
+}
+
+/// A tile on the scrolling canvas (#4864). One taller than the area ([scroll]
+/// set) is drawn [extent] tall and kept in view while the canvas scrolls
+/// across it: its top follows the offset between its own top and bottom, so
+/// its header and its last rows are on screen together wherever the area is
+/// scrolled. Showing its end instead would hide its header.
+///
+/// Placed at paint, from the offset as it is then: a scroll repaints only this
+/// tile, never relays out the grid, and an offset the scroll view corrects in
+/// its own layout is still the one drawn.
+class _StickyTile extends SingleChildRenderObjectWidget {
+  const _StickyTile({
+    required this.scroll,
+    required this.top,
+    required this.extent,
+    required super.child,
+  });
+
+  /// The area's vertical scroll; null for a tile no taller than the area.
+  final ScrollController? scroll;
+
+  /// The tile's top on the canvas.
+  final double top;
+
+  /// The area's height.
+  final double extent;
+
+  @override
+  _RenderStickyTile createRenderObject(BuildContext context) =>
+      _RenderStickyTile(scroll, top, extent);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderStickyTile tile) {
+    tile
+      ..scroll = scroll
+      ..top = top
+      ..extent = extent;
+  }
+}
+
+class _RenderStickyTile extends RenderProxyBox {
+  _RenderStickyTile(this._scroll, this._top, this._extent);
+
+  ScrollController? _scroll;
+  set scroll(ScrollController? value) {
+    if (identical(value, _scroll)) return;
+    if (attached) _scroll?.removeListener(markNeedsPaint);
+    _scroll = value;
+    if (attached) _scroll?.addListener(markNeedsPaint);
+    markNeedsLayout();
+  }
+
+  double _top;
+  set top(double value) {
+    if (value == _top) return;
+    _top = value;
+    markNeedsPaint();
+  }
+
+  double _extent;
+  set extent(double value) {
+    if (value == _extent) return;
+    _extent = value;
+    markNeedsLayout();
+  }
+
+  /// How far down its own box the tile is drawn now.
+  double get _shift {
+    final scroll = _scroll;
+    if (scroll == null || !scroll.hasClients || !hasSize) return 0;
+    return scroll.offset.clamp(_top, _top + size.height - _extent) - _top;
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _scroll?.addListener(markNeedsPaint);
+  }
+
+  @override
+  void detach() {
+    _scroll?.removeListener(markNeedsPaint);
+    super.detach();
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => constraints.biggest;
+
+  @override
+  void performLayout() {
+    size = constraints.biggest;
+    child?.layout(
+      BoxConstraints.tightFor(
+        width: size.width,
+        height: _scroll == null ? size.height : math.min(size.height, _extent),
+      ),
+    );
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final child = this.child;
+    if (child != null) context.paintChild(child, offset.translate(0, _shift));
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    final child = this.child;
+    if (child == null) return false;
+    return result.addWithPaintOffset(
+      offset: Offset(0, _shift),
+      position: position,
+      hitTest: (result, transformed) =>
+          child.hitTest(result, position: transformed),
+    );
+  }
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) =>
+      transform.translateByDouble(0, _shift, 0, 1);
 }
 
 /// Five or more tiles: a grid, sized by what a terminal actually needs.
