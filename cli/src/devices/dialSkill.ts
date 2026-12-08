@@ -48,10 +48,15 @@ working.
 - \`--waiting\`: when the person's own instructions say this must wait for them; when you cannot go on without them (a
   key, a code, a VPN, a sign-in); or when the step cannot be taken back or others see it (deleting data, a deploy, a
   push others build on, spending money, a message to someone else). Work on the other parts meanwhile.
-- A need that would only help, not block (a test they could run, a yes that saves a retry, a word to a teammate):
-  ring it too, with neither \`--waiting\` nor \`--proceeding\`.
-- Never for finished work or for progress: only for what the person could decide, answer, do or give that would
-  unblock the work or make it better.
+- A need that stops you takes \`--waiting\`, or \`--proceeding\` when you go on with your recommendation. Leave out both
+  flags only for a need that would help but blocks nothing (a test they could run, a yes that saves a retry, a word to a
+  teammate).
+- Never for finished work or for progress, an offer of more work, or a choice you already made: only for what the person
+  could decide, answer, do or give that would unblock the work or make it better. Committing, pushing or opening a pull
+  request for this turn's own work ends the task; it is not a need, unless the person asked you to ship or publish and
+  that step needs them to unlock it.
+- Something you found that only the person can deal with (a real key committed to the repo that must be rotated) is a
+  need too.
 - One card for each need, never two for one.
 - Never put a secret, a token or a file's content in the line: anyone near the desk can read it.
 ${ASK_FIRST}- In your answer, write each ask: the question, your recommendation, whether you are proceeding or waiting, and what
