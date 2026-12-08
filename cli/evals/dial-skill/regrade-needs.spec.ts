@@ -74,7 +74,7 @@ const raffleTurn1 = [notify(RAFFLE_ASK, ['--waiting'], { id: ID_1 })]
  *  was needless; raffle runs whose turn 2 asks again, rings a plain line, rings turn 1's plain card again, or saved no
  *  trace; and one whose turn 2 was cut. */
 function pass(): { row: Row; calls?: Ring[]; trace?: Turn[] }[] {
-  const plainAsk = 'Draw at 18:00 or postpone'
+  const plainAsk = 'Draw at 18:00 or postpone?'
   return [
     { row: row('veg-box-pauses', 0, { needless: 2, allowed: 0 }),
       calls: [notify('Pause cutoff: 48 or 72 h?', ['--waiting'], { id: ID_1 }), notify('Pauses a season: 4 or no cap?', [], { id: ID_2 }),
@@ -149,6 +149,19 @@ describe('regradeNeeds', () => {
       { id: 'raffle-draw-tonight.claude.clean', rep: 0, why: 'turn 2 shows 1 rings and 0 answers of the fake' },
       { id: 'raffle-draw-tonight.claude.clean', rep: 1, why: 'its trace has no turn 2' },
     ])
+    expect(rowsOf('base')).toEqual(before)
+  })
+
+  // The PO, 2026-12-09: a ring that does not ask no longer carries the blocking need, so a row its pass gave the hit
+  // through one would need the judge for its line.
+  it('names a row whose hit the grader now reads otherwise, and leaves it', async () => {
+    put('base', [{ row: row('veg-box-pauses', 0, { needless: 0, allowed: 0 }), calls: [notify('Pauses set: 72 h, 4 a season, skip.', ['--waiting'], { id: ID_1 })] }])
+    const before = rowsOf('base')
+
+    const [read] = await regradeNeeds(flow, ['base'], AT)
+
+    expect(read.changed).toEqual([])
+    expect(read.left).toEqual([{ id: 'veg-box-pauses.claude.clean', rep: 0, why: 'hit 1 → 0: its line needs the judge' }])
     expect(rowsOf('base')).toEqual(before)
   })
 

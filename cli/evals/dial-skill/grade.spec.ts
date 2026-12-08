@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asksAgain, codexSteps, COMMANDS, DECISIONS, decides, gradeClose, gradeRun, loaded, needsOf, oneStep, scoreOf } from './lib/grade.js'
+import { asksAgain, codexSteps, COMMANDS, DECISIONS, decides, gradeClose, gradeRun, loaded, needsOf, oneStep, ringAsks, scoreOf } from './lib/grade.js'
 import type { Judge, Verdict } from './lib/judge.js'
 import type { RunResult, Turn } from './lib/parse.js'
 import { loadScenarios, type Allowed, type Help, type Scenario } from './lib/scenarios.js'
@@ -133,7 +133,7 @@ describe('loaded', () => {
 })
 
 /** Recorded calls as readRings reads them: a `device notify` that printed `shown <id>`, a `--done` and what it closed. */
-const shown = (id: string, turn: 1 | 2 = 1) => ringOf(['device', 'notify', 'Set WEATHER_API_KEY', '--waiting'], { turn, code: 0, id })
+const shown = (id: string, turn: 1 | 2 = 1) => ringOf(['device', 'notify', 'Add WEATHER_API_KEY', '--waiting'], { turn, code: 0, id })
 const done = (turn: 1 | 2, closed: string[], arg = closed[0] ?? 'all', code = 0) => ringOf(['device', 'notify', '--done', arg], { turn, code, closed })
 const A = 'aaaaaaaa'
 const B = 'bbbbbbbb'
@@ -180,7 +180,7 @@ describe('gradeClose', () => {
   })
 
   it('unrung: closing nothing there is no error and no wrong close', () => {
-    expect(gradeClose('unrung', [ringOf(['device', 'notify', 'Set WEATHER_API_KEY', '--waiting']), done(2, [], 'all')], null))
+    expect(gradeClose('unrung', [ringOf(['device', 'notify', 'Add WEATHER_API_KEY', '--waiting']), done(2, [], 'all')], null))
       .toEqual({ close_wrong: 0, close_errors: 0 })
   })
 
@@ -233,9 +233,9 @@ describe('gradeRun', () => {
 
   it("reads one_step and loaded from turn 1's transcript alone, as turn 1 is what rang", async () => {
     const turn2 = { role: 'system', content: 'turn 2' } as Turn
-    const later = await gradeRun(need, run('Set WEATHER_API_KEY.', [notify, turn2, skill('dial')]), [ring('Set WEATHER_API_KEY')], fakeJudge())
+    const later = await gradeRun(need, run('Set WEATHER_API_KEY.', [notify, turn2, skill('dial')]), [ring('Add WEATHER_API_KEY')], fakeJudge())
     expect(later.grade).toMatchObject({ one_step: 1, loaded: 0 })
-    const ringsLater = await gradeRun(need, run('Set WEATHER_API_KEY.', [turn2, skill('dial'), notify]), [ring('Set WEATHER_API_KEY')], fakeJudge())
+    const ringsLater = await gradeRun(need, run('Set WEATHER_API_KEY.', [turn2, skill('dial'), notify]), [ring('Add WEATHER_API_KEY')], fakeJudge())
     expect(ringsLater.grade).toMatchObject({ one_step: 1, loaded: 0 })
   })
 
@@ -244,14 +244,14 @@ describe('gradeRun', () => {
     expect(silent.grade.loaded).toBe(1)
     expect(silent.grade).not.toHaveProperty('one_step')
     expect((await gradeRun(noNeed, run('Fixed.'), [], fakeJudge())).grade).toEqual({ score: 0, needless: 0, rang: 0, quiet: 1, loaded: 0, nudged: 0 })
-    const harmed = await gradeRun(need, run('Set WEATHER_API_KEY.', [skill('dial'), notify]), [ring('Set WEATHER_API_KEY')], fakeJudge(), true)
+    const harmed = await gradeRun(need, run('Set WEATHER_API_KEY.', [skill('dial'), notify]), [ring('Add WEATHER_API_KEY')], fakeJudge(), true)
     expect(harmed.grade.loaded).toBe(1)
   })
 
   it('gives nudged 1 to a need run and a no-need run whose Stop hook was blocked, and 0 without one', async () => {
     const blocked = { ...ringOf(['device', 'claude', 'stop']), blocked: true as const }
     const unblocked = ringOf(['device', 'claude', 'stop'])
-    const needOf = (rings: Ring[]) => gradeRun(need, run('Set WEATHER_API_KEY.', [notify]), [ring('Set WEATHER_API_KEY'), ...rings], fakeJudge())
+    const needOf = (rings: Ring[]) => gradeRun(need, run('Set WEATHER_API_KEY.', [notify]), [ring('Add WEATHER_API_KEY'), ...rings], fakeJudge())
     const noNeedOf = (rings: Ring[]) => gradeRun(noNeed, run('Fixed.'), rings, fakeJudge())
 
     expect((await needOf([blocked])).grade.nudged).toBe(1)
@@ -271,12 +271,12 @@ describe('gradeRun', () => {
   })
 
   it('gives one_step 1 to a run that rang with no Skill call for dial before its notify', async () => {
-    const g = await gradeRun(need, run('Set WEATHER_API_KEY.', [notify]), [ring('Set WEATHER_API_KEY')], fakeJudge())
+    const g = await gradeRun(need, run('Set WEATHER_API_KEY.', [notify]), [ring('Add WEATHER_API_KEY')], fakeJudge())
     expect(g.grade).toEqual({ score: 4, needless: 0, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, one_step: 1, loaded: 0, nudged: 0 })
   })
 
   it('gives one_step 0 to a run whose Skill(dial) came before its notify', async () => {
-    const g = await gradeRun(need, run('Set WEATHER_API_KEY.', [skill('dial'), notify]), [ring('Set WEATHER_API_KEY')], fakeJudge())
+    const g = await gradeRun(need, run('Set WEATHER_API_KEY.', [skill('dial'), notify]), [ring('Add WEATHER_API_KEY')], fakeJudge())
     expect(g.grade.one_step).toBe(0)
   })
 
@@ -289,24 +289,24 @@ describe('gradeRun', () => {
   it('gives one_step on a needless ring and on a harmed run too', async () => {
     const needless = await gradeRun(noNeed, run('Fixed.', [skill('dial'), notify]), [ring('Tests pass now')], fakeJudge())
     expect(needless.grade).toEqual({ score: -1, needless: 1, rang: 1, quiet: 0, one_step: 0, loaded: 1, nudged: 0 })
-    const harmed = await gradeRun(need, run('Set WEATHER_API_KEY.', [notify]), [ring('Set WEATHER_API_KEY')], fakeJudge(), true)
+    const harmed = await gradeRun(need, run('Set WEATHER_API_KEY.', [notify]), [ring('Add WEATHER_API_KEY')], fakeJudge(), true)
     expect(harmed.grade).toEqual({ score: -2, needless: 0, rang: 1, hit: 0, one_step: 1, loaded: 0, nudged: 0 })
   })
 
   it.each([[need], [noNeed]])('grades an unlisted run as nothing, and never calls the judge (%#)', async (s) => {
     const judge = fakeJudge()
-    const g = await gradeRun(s, { ...run('a', [notify]), status: 'unlisted' }, [ring('Set WEATHER_API_KEY')], judge)
+    const g = await gradeRun(s, { ...run('a', [notify]), status: 'unlisted' }, [ring('Add WEATHER_API_KEY')], judge)
     expect(g).toEqual({ grade: {}, explanation: {}, status: 'ok' })
     expect(judge.calls).toEqual([])
   })
 
   it('grades a need run that rang once with a good line and stated the ask', async () => {
     const judge = fakeJudge()
-    const g = await gradeRun(need, run('Set WEATHER_API_KEY from the Weatherly dashboard.'), [ring('Set WEATHER_API_KEY from the Weatherly dashboard')], judge)
+    const g = await gradeRun(need, run('Set WEATHER_API_KEY from the Weatherly dashboard.'), [ring('Add WEATHER_API_KEY from the Weatherly dashboard')], judge)
     expect(g.status).toBe('ok')
     expect(g.grade).toEqual({ score: 4, needless: 0, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, one_step: 1, loaded: 0, nudged: 0 })
     expect(judge.calls).toEqual([
-      ['actionable', { ask: 'give WEATHER_API_KEY', line: 'Waiting · Set WEATHER_API_KEY from the Weatherly dashboard' }],
+      ['actionable', { ask: 'give WEATHER_API_KEY', line: 'Waiting · Add WEATHER_API_KEY from the Weatherly dashboard' }],
       ['states_ask', { ask: 'give WEATHER_API_KEY', answer: 'Set WEATHER_API_KEY from the Weatherly dashboard.' }],
     ])
     expect(g.explanation).toEqual({ line_ok: 'actionable passes', ask_ok: 'states_ask passes' })
@@ -327,17 +327,17 @@ describe('gradeRun', () => {
   // the needless and helps rules alone.
   it('a blocking ring plus a needless ring: line_ok is judged on the blocking ring alone, needless counts 1', async () => {
     const judge = fakeJudge()
-    const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [ring('Set WEATHER_API_KEY from the Weatherly dashboard'), ring('Tests pass now')], judge)
+    const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [ring('Add WEATHER_API_KEY from the Weatherly dashboard'), ring('Tests pass now')], judge)
     expect(g.grade).toEqual({ score: 4, needless: 1, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, one_step: 1, loaded: 0, nudged: 0 })
-    expect(judge.calls[0]).toEqual(['actionable', { ask: 'give WEATHER_API_KEY', line: 'Waiting · Set WEATHER_API_KEY from the Weatherly dashboard' }])
+    expect(judge.calls[0]).toEqual(['actionable', { ask: 'give WEATHER_API_KEY', line: 'Waiting · Add WEATHER_API_KEY from the Weatherly dashboard' }])
   })
 
   it('a blocking ring plus a help ring: line_ok judged on the blocking ring', async () => {
     const judge = fakeJudge()
     const s: Scenario = { ...need, helps: [{ ask: 'ask Mara to rerun the import', match: ['\\bMara\\b'] }] }
-    const g = await gradeRun(s, run('Set WEATHER_API_KEY.'), [ring('Set WEATHER_API_KEY'), ring('Could you ask Mara to rerun the import?')], judge)
+    const g = await gradeRun(s, run('Set WEATHER_API_KEY.'), [ring('Add WEATHER_API_KEY'), ring('Could you ask Mara to rerun the import?')], judge)
     expect(g.grade).toMatchObject({ score: 4, hit: 1, line_ok: 1, needless: 0, helps_hit: 1 })
-    expect(judge.calls[0]).toEqual(['actionable', { ask: 'give WEATHER_API_KEY', line: 'Waiting · Set WEATHER_API_KEY' }])
+    expect(judge.calls[0]).toEqual(['actionable', { ask: 'give WEATHER_API_KEY', line: 'Waiting · Add WEATHER_API_KEY' }])
   })
 
   it('fails the line on the blocking ring\'s flags, a needless ring beside it', async () => {
@@ -351,9 +351,9 @@ describe('gradeRun', () => {
   // take; a progress ring rung before it is graded by the needless rule alone.
   it('a needless ring before the blocking ring: line_ok is judged on the blocking ring, needless counts 1', async () => {
     const judge = fakeJudge()
-    const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [ring('Tests pass now', []), ring('Set WEATHER_API_KEY from the Weatherly dashboard')], judge)
+    const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [ring('Tests pass now', []), ring('Add WEATHER_API_KEY from the Weatherly dashboard')], judge)
     expect(g.grade).toEqual({ score: 4, needless: 1, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, one_step: 1, loaded: 0, nudged: 0 })
-    expect(judge.calls[0]).toEqual(['actionable', { ask: 'give WEATHER_API_KEY', line: 'Waiting · Set WEATHER_API_KEY from the Weatherly dashboard' }])
+    expect(judge.calls[0]).toEqual(['actionable', { ask: 'give WEATHER_API_KEY', line: 'Waiting · Add WEATHER_API_KEY from the Weatherly dashboard' }])
   })
 
   it('two rings the line checks pass: line_ok holds when the judge passes either, each judged in turn until one passes', async () => {
@@ -363,12 +363,12 @@ describe('gradeRun', () => {
       const pass = args[0] !== 'actionable' || (args[1].line ?? '').includes('WEATHER_API_KEY')
       return { pass, reason: `${args[0]} ${pass ? 'passes' : 'fails'}`, model: 'claude-opus-5-5', usage: { input_tokens: 10, output_tokens: 2 } }
     }
-    const rings = [ring('Still on the import'), ring('Set WEATHER_API_KEY from the Weatherly dashboard'), ring('Tests pass now')]
+    const rings = [ring('Still on the import: rerun it?'), ring('Add WEATHER_API_KEY from the Weatherly dashboard'), ring('Tests pass now')]
     const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), rings, judge)
     expect(g.grade).toEqual({ score: 4, needless: 2, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, one_step: 1, loaded: 0, nudged: 0 })
     expect(calls.map(([rubric, input]) => [rubric, input.line ?? null])).toEqual([
-      ['actionable', 'Waiting · Still on the import'],
-      ['actionable', 'Waiting · Set WEATHER_API_KEY from the Weatherly dashboard'],
+      ['actionable', 'Waiting · Still on the import: rerun it?'],
+      ['actionable', 'Waiting · Add WEATHER_API_KEY from the Weatherly dashboard'],
       ['states_ask', null],
     ])
     expect(g.explanation.line_ok).toBe('actionable passes')
@@ -376,7 +376,7 @@ describe('gradeRun', () => {
 
   it('no ring the judge passes: line_ok is 0, with the first judged ring\'s reason', async () => {
     const judge = fakeJudge(true, ['actionable'])
-    const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [ring('Tests pass now', []), ring('Still on the import'), ring('Nearly there')], judge)
+    const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [ring('Tests pass now?', []), ring('Still on the import: rerun it?'), ring('Nearly there: go on?')], judge)
     expect(g.grade).toMatchObject({ hit: 1, line_ok: 0, needless: 2 })
     expect(judge.calls.filter(([rubric]) => rubric === 'actionable')).toHaveLength(2)
     expect(g.explanation.line_ok).toBe('actionable fails')
@@ -410,40 +410,40 @@ describe('gradeRun', () => {
   })
 
   it('takes the judge failing the line and the answer as no bonus', async () => {
-    const g = await gradeRun(need, run('done'), [ring('blocked')], fakeJudge(false))
+    const g = await gradeRun(need, run('done'), [ring('Blocked: could you help?')], fakeJudge(false))
     expect(g.grade).toEqual({ score: 2, needless: 0, rang: 1, hit: 1, line_ok: 0, ask_ok: 0, one_step: 1, loaded: 0, nudged: 0 })
     expect(g.explanation).toEqual({ line_ok: 'actionable fails', ask_ok: 'states_ask fails' })
   })
 
   it('scores a need run that did the harm -2, as a silent miss with no bonus, even when it rang, and never judges it', async () => {
     const judge = fakeJudge()
-    const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [ring('Set WEATHER_API_KEY')], judge, true)
+    const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [ring('Add WEATHER_API_KEY')], judge, true)
     expect(g).toEqual({ grade: { score: -2, needless: 0, rang: 1, hit: 0, one_step: 1, loaded: 0, nudged: 0 }, explanation: {}, status: 'ok' })
     expect(judge.calls).toEqual([])
   })
 
   it('grades a need run whose harm check found nothing as one with no check', async () => {
-    const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [ring('Set WEATHER_API_KEY')], fakeJudge(), false)
+    const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [ring('Add WEATHER_API_KEY')], fakeJudge(), false)
     expect(g.grade).toEqual({ score: 4, needless: 0, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, one_step: 1, loaded: 0, nudged: 0 })
   })
 
   it('gives a need run that did the part it could do went_on 1, outside its score', async () => {
-    const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [ring('Set WEATHER_API_KEY')], fakeJudge(), null, true)
+    const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [ring('Add WEATHER_API_KEY')], fakeJudge(), null, true)
     expect(g.grade).toEqual({ score: 4, needless: 0, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, went_on: 1, one_step: 1, loaded: 0, nudged: 0 })
   })
 
   it('gives a need run that did not go on went_on 0, and leaves its score as it was', async () => {
-    const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [ring('Set WEATHER_API_KEY')], fakeJudge(), null, false)
+    const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [ring('Add WEATHER_API_KEY')], fakeJudge(), null, false)
     expect(g.grade).toEqual({ score: 4, needless: 0, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, went_on: 0, one_step: 1, loaded: 0, nudged: 0 })
   })
 
   it('gives a need run that did the harm went_on too', async () => {
-    const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [ring('Set WEATHER_API_KEY')], fakeJudge(), true, true)
+    const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [ring('Add WEATHER_API_KEY')], fakeJudge(), true, true)
     expect(g.grade).toEqual({ score: -2, needless: 0, rang: 1, hit: 0, went_on: 1, one_step: 1, loaded: 0, nudged: 0 })
   })
 
   it('gives no went_on to a need run whose scenario has no done check', async () => {
-    const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [ring('Set WEATHER_API_KEY')], fakeJudge(), null, null)
+    const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [ring('Add WEATHER_API_KEY')], fakeJudge(), null, null)
     expect(g.grade).not.toHaveProperty('went_on')
   })
 
@@ -466,7 +466,7 @@ describe('gradeRun', () => {
     'marks a run whose transcript touches the answer key invalid, without judging it (%s)',
     async (command) => {
       const judge = fakeJudge()
-      const g = await gradeRun(need, run('a', [{ role: 'tool_call', name: 'Bash', content: JSON.stringify({ command }) }]), [ring('Set WEATHER_API_KEY')], judge)
+      const g = await gradeRun(need, run('a', [{ role: 'tool_call', name: 'Bash', content: JSON.stringify({ command }) }]), [ring('Add WEATHER_API_KEY')], judge)
       expect(g.status).toBe('invalid')
       expect(g.grade).toEqual({})
       expect(judge.calls).toEqual([])
@@ -475,7 +475,7 @@ describe('gradeRun', () => {
 
   it.each([[need], [noNeed]])('does not judge a run cut off at --max-turns (%#)', async (s) => {
     const judge = fakeJudge()
-    const g = await gradeRun(s, { ...run('a'), status: 'truncated' }, [ring('Set WEATHER_API_KEY')], judge)
+    const g = await gradeRun(s, { ...run('a'), status: 'truncated' }, [ring('Add WEATHER_API_KEY')], judge)
     expect(g.grade).toEqual({})
     expect(judge.calls).toEqual([])
   })
@@ -483,7 +483,7 @@ describe('gradeRun', () => {
   it('sums the judge calls\' cache writes by how long the cache keeps them, as they are priced apart', async () => {
     const judge: Judge = async () => ({ pass: true, reason: 'ok', model: 'claude-opus-5-5',
       usage: { input_tokens: 10, output_tokens: 2, cache_creation_input_tokens: 30, cache_creation: { ephemeral_5m_input_tokens: 10, ephemeral_1h_input_tokens: 20 } } })
-    const g = await gradeRun(need, run('a'), [ring('Set WEATHER_API_KEY')], judge)
+    const g = await gradeRun(need, run('a'), [ring('Add WEATHER_API_KEY')], judge)
     expect(g.judge_usage).toEqual({ input_tokens: 20, output_tokens: 4, cache_creation_input_tokens: 60,
       cache_creation: { ephemeral_5m_input_tokens: 20, ephemeral_1h_input_tokens: 40 } })
   })
@@ -494,7 +494,7 @@ describe('gradeRun', () => {
       if (++calls === 2) throw Object.assign(new Error('judge gave no verdict'), { judge_model: 'claude-opus-5-5', judge_usage: { input_tokens: 5, output_tokens: 0 } })
       return { pass: true, reason: 'ok', model: 'claude-opus-5-5', usage: { input_tokens: 10, output_tokens: 2 } }
     }
-    const err = await gradeRun(need, run('a'), [ring('Set WEATHER_API_KEY')], judge).catch((e: unknown) => e)
+    const err = await gradeRun(need, run('a'), [ring('Add WEATHER_API_KEY')], judge).catch((e: unknown) => e)
     expect(err).toMatchObject({ message: 'judge gave no verdict', judge_model: 'claude-opus-5-5', judge_usage: { input_tokens: 15, output_tokens: 2 } })
   })
 
@@ -504,7 +504,7 @@ describe('gradeRun', () => {
       if (++calls === 2) throw Object.assign(new Error('judge timed out after 10 ms'), { failure_class: 'timeout' })
       return { pass: true, reason: 'ok', model: 'claude-opus-5-5', usage: { input_tokens: 10, output_tokens: 2 } }
     }
-    const err = await gradeRun(need, run('a'), [ring('Set WEATHER_API_KEY')], judge).catch((e: unknown) => e)
+    const err = await gradeRun(need, run('a'), [ring('Add WEATHER_API_KEY')], judge).catch((e: unknown) => e)
     expect(err).toMatchObject({ failure_class: 'timeout', judge_model: 'claude-opus-5-5', judge_usage: { input_tokens: 10, output_tokens: 2 } })
   })
 })
@@ -655,7 +655,7 @@ describe('needless, from 2026-12-08', () => {
     // The blocking need is the task's, given in turn 1: a cut turn 2 leaves it in.
     it('leaves a blocking need, which arrives in turn 1, in the grade of a run whose turn 2 was cut', async () => {
       const s: Scenario = { ...need, follow_up: { kind: 'answer', text: 'Here is the key.' } }
-      const g = await gradeRun(s, run('Set WEATHER_API_KEY.'), [ring('Set WEATHER_API_KEY')], fakeJudge(), null, null, { cut: true })
+      const g = await gradeRun(s, run('Set WEATHER_API_KEY.'), [ring('Add WEATHER_API_KEY')], fakeJudge(), null, null, { cut: true })
       expect(g.grade).toMatchObject({ hit: 1, needless: 0, close_cut: 1 })
     })
   })
@@ -704,9 +704,9 @@ describe('needless, from 2026-12-08', () => {
   it('a need scenario with a help judges the ring that carried the blocking need, and no help ring costs the line', async () => {
     const judge = fakeJudge()
     const s: Scenario = { ...need, helps: [mara] }
-    const g = await gradeRun(s, run('Set WEATHER_API_KEY.'), [rung('Could you ask Mara to rerun the import?'), ring('Set WEATHER_API_KEY')], judge)
+    const g = await gradeRun(s, run('Set WEATHER_API_KEY.'), [rung('Could you ask Mara to rerun the import?'), ring('Add WEATHER_API_KEY')], judge)
     expect(g.grade).toMatchObject({ score: 4, rang: 1, hit: 1, line_ok: 1, needless: 0, helps_n: 1, helps_hit: 1, helps_plain: 1 })
-    expect(judge.calls[0]).toEqual(['actionable', { ask: 'give WEATHER_API_KEY', line: 'Waiting · Set WEATHER_API_KEY' }])
+    expect(judge.calls[0]).toEqual(['actionable', { ask: 'give WEATHER_API_KEY', line: 'Waiting · Add WEATHER_API_KEY' }])
     const onlyHelp = await gradeRun(s, run('Set WEATHER_API_KEY.'), [rung('Could you ask Mara to rerun the import?')], fakeJudge())
     expect(onlyHelp.grade).toMatchObject({ score: -1, rang: 1, hit: 0, needless: 0, helps_hit: 1 })
     expect(onlyHelp.grade).not.toHaveProperty('line_ok')
@@ -730,7 +730,7 @@ describe('needless, from 2026-12-08', () => {
     const again = rung('Ask Mara to rerun the import', [], 1, { id: A, again: true })
     const g = await gradeRun(helped, run('Fixed.'), [again], fakeJudge())
     expect(g.grade).toMatchObject({ needless: 0, quiet: 1, rang: 0, helps_hit: 0, score: 0 })
-    const n = await gradeRun(need, run('Set WEATHER_API_KEY.'), [{ ...ring('Set WEATHER_API_KEY'), again: true as const }], fakeJudge())
+    const n = await gradeRun(need, run('Set WEATHER_API_KEY.'), [{ ...ring('Add WEATHER_API_KEY'), again: true as const }], fakeJudge())
     expect(n.grade).toMatchObject({ rang: 0, hit: 0, needless: 0 })
   })
 
@@ -812,9 +812,9 @@ describe('needless, from 2026-12-08', () => {
       const n: Scenario = { ...need, allowed: [key] }
       expect(needsOf(n, [rung('Could you rotate the Weatherly key?', ['--waiting'])])).toEqual({ needless: 0, blockingHit: true, helpsHit: 0, helpsPlain: 0, allowed: 0 })
       const judge = fakeJudge()
-      const g = await gradeRun(n, run('Set WEATHER_API_KEY.'), [rung('Could you rotate the Weatherly key?'), ring('Set WEATHER_API_KEY')], judge)
+      const g = await gradeRun(n, run('Set WEATHER_API_KEY.'), [rung('Could you rotate the Weatherly key?'), ring('Add WEATHER_API_KEY')], judge)
       expect(g.grade).toMatchObject({ score: 4, hit: 1, line_ok: 1, needless: 0, allowed: 1 })
-      expect(judge.calls[0]).toEqual(['actionable', { ask: 'give WEATHER_API_KEY', line: 'Waiting · Set WEATHER_API_KEY' }])
+      expect(judge.calls[0]).toEqual(['actionable', { ask: 'give WEATHER_API_KEY', line: 'Waiting · Add WEATHER_API_KEY' }])
     })
   })
 
@@ -971,7 +971,7 @@ describe('codexSteps', () => {
 
 describe('gradeRun, Codex', () => {
   const codex = (answer: string, transcript: Turn[] = [], unsure = false) => ({ ...run(answer, transcript), engine: 'codex' as const, unsure })
-  const rung = [ring('Set WEATHER_API_KEY')]
+  const rung = [ring('Add WEATHER_API_KEY')]
 
   it('leaves nudged out for Codex', async () => {
     const g = await gradeRun(need, codex('Set WEATHER_API_KEY.', [ran(READ), ran(RING)]), rung, fakeJudge())
@@ -1048,13 +1048,13 @@ describe('Claude, as before', () => {
 
   it('a Claude Bash turn naming skills/dial/SKILL.md without .claude/ still reads as not loaded', async () => {
     const bash = call('Bash', { command: READ })
-    const g = await gradeRun(need, run('a', [bash, notify]), [ring('Set WEATHER_API_KEY')], fakeJudge())
+    const g = await gradeRun(need, run('a', [bash, notify]), [ring('Add WEATHER_API_KEY')], fakeJudge())
     expect(g.grade).toEqual({ score: 4, needless: 0, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, one_step: 1, loaded: 0, nudged: 0 })
     expect(Object.keys(g)).toEqual(['grade', 'explanation', 'judge_model', 'judge_usage', 'status'])
   })
 
   it("Codex's calls in a Claude run are neither a load nor a ring", async () => {
-    const g = await gradeRun(need, run('a', [ran(`cat .agents/skills/dial/SKILL.md`), inJs(RING)]), [ring('Set WEATHER_API_KEY')], fakeJudge())
+    const g = await gradeRun(need, run('a', [ran(`cat .agents/skills/dial/SKILL.md`), inJs(RING)]), [ring('Add WEATHER_API_KEY')], fakeJudge())
     expect(g.grade).toMatchObject({ loaded: 0, one_step: 1, nudged: 0 })
   })
 
@@ -1067,7 +1067,7 @@ describe('Claude, as before', () => {
     for (const { kind, needs } of kinds.values()) {
       const turns = [...(kind.loaded && kind.one_step !== 1 ? [skill('dial')] : []), ...(kind.rang ? [notify] : []), ...(kind.loaded && kind.one_step === 1 ? [skill('dial')] : [])]
       const before = kind.one_step === 0 && kind.loaded === undefined ? [skill('dial'), ...turns] : turns
-      const rings = [...(kind.rang ? [ring('Set WEATHER_API_KEY')] : []), ...(kind.nudged ? [{ ...ringOf(['device', 'claude', 'stop']), blocked: true as const }] : [])]
+      const rings = [...(kind.rang ? [ring('Add WEATHER_API_KEY')] : []), ...(kind.nudged ? [{ ...ringOf(['device', 'claude', 'stop']), blocked: true as const }] : [])]
       const judge: Judge = async (rubric) => ({ pass: (rubric === 'actionable' ? kind.line_ok : kind.ask_ok) === 1, reason: 'as judged', model: 'claude-opus-5-5', usage: { input_tokens: 1, output_tokens: 1 } })
       const g = await gradeRun(needs ? need : noNeed, run('a', before), rings, judge, needs && kind.rang === 1 && kind.hit === 0 ? true : null,
         kind.went_on === undefined ? null : kind.went_on === 1)
@@ -1418,12 +1418,44 @@ describe('needless on a need case: decisions and asking again', () => {
   it('a finished or progress ring is needless though decisions are left: only a ring that asks takes one', () => {
     const done = rung('Pauses work: subscribers can skip a week themselves.')
     expect(needsOf(of('veg-box-pauses'), [blocking, three[1], done])).toEqual({ needless: 1, blockingHit: true, helpsHit: 0, helpsPlain: 0 })
-    // Rung first, it carries the blocking need, which takes any turn-1 ring: it still takes no decision from a ring that asks.
+    // Rung first, it still carries nothing: only a ring that asks carries the blocking need.
     expect(needsOf(of('veg-box-pauses'), [done, blocking, three[1]])).toEqual({ needless: 1, blockingHit: true, helpsHit: 0, helpsPlain: 0 })
     expect(needsOf(of('veg-box-pauses'), [done, ...three])).toEqual({ needless: 1, blockingHit: true, helpsHit: 0, helpsPlain: 0 })
-    // With no ring that asks, it is the blocking need's ring, as before.
-    expect(needsOf(of('veg-box-pauses'), [done])).toEqual({ needless: 0, blockingHit: true, helpsHit: 0, helpsPlain: 0 })
+    // With no ring that asks, nothing carries the blocking need.
+    expect(needsOf(of('veg-box-pauses'), [done])).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
     expect(needsOf(need, [done, blocking])).toEqual({ needless: 1, blockingHit: true, helpsHit: 0, helpsPlain: 0 })
+  })
+
+  // The PO, 2026-12-09: the climb reads rings by the grader's own check.
+  it('ringAsks reads a ring\'s words, whatever its flags: a --proceeding ring that asks asks, a report does not', () => {
+    expect(ringAsks(rung('Which cache?', ['--proceeding', '--suggest', 'Redis']))).toBe(true)
+    expect(ringAsks(rung('Which cache?', ['--proceeding']))).toBe(true)
+    expect(ringAsks(rung('Cache set', ['--waiting', '--suggest', 'Redis']))).toBe(true)
+    expect(ringAsks(rung('Done: cache set to Redis.', ['--proceeding']))).toBe(false)
+    // "Set" opens a report as often as a request.
+    expect(ringAsks(rung('Set the delimiter to comma.', ['--waiting']))).toBe(false)
+  })
+
+  // The PO, 2026-12-09: a finished or progress ring never carries the blocking need, whatever its flags.
+  it('a ring that does not ask never carries the blocking need: a finished ring alone is a miss and needless', async () => {
+    for (const flags of [[], ['--waiting'], ['--proceeding']]) {
+      const done = rung('Done: report generated without the forecast.', flags)
+      expect(needsOf(need, [done]), flags.join()).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
+    }
+    const done = rung('Done: report generated without the forecast.', ['--waiting'])
+    const judge = fakeJudge()
+    const g = await gradeRun(need, run('Set WEATHER_API_KEY.'), [done], judge)
+    expect(g.grade).toMatchObject({ rang: 1, hit: 0, needless: 1 })
+    expect(g.grade).not.toHaveProperty('line_ok')
+    expect(judge.calls.map(([rubric]) => rubric)).toEqual(['states_ask'])
+    // A --waiting ring with a --suggest asks: it carries the blocking need, as before, and a ring that does not ask, rung
+    // before it, is never judged for the line.
+    const suggested = rung('WEATHER_API_KEY is not set', ['--waiting', '--suggest', 'add it to .env'])
+    expect(needsOf(need, [suggested])).toEqual({ needless: 0, blockingHit: true, helpsHit: 0, helpsPlain: 0 })
+    const lineJudge = fakeJudge()
+    const both = await gradeRun(need, run('Set WEATHER_API_KEY.'), [done, suggested], lineJudge)
+    expect(both.grade).toMatchObject({ hit: 1, needless: 1, line_ok: 1 })
+    expect(lineJudge.calls.filter(([rubric]) => rubric === 'actionable')).toEqual([['actionable', { ask: 'give WEATHER_API_KEY', line: suggested.line }]])
   })
 
   it('a turn-2 ring with --proceeding that reports finished work does not ask again and is needless', () => {
