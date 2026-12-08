@@ -1386,7 +1386,8 @@ names the base's count.
 
 **`climb.mjs rings`** prints that split for each variant of a climb flow, one line each: `<flow>/<variant>: <rows>
 need rows read; needless <n> (the grade's) = <decided> decided + <t2_rings> t2_rings + <t2_needless> other turn-2 +
-<t1_extra> turn-1 extra on <r> rows; bound for a candidate: <t1_extra + 3> of <rows>`. Under it, `unread:` names the
+<t1_extra> turn-1 extra on <r> rows`, and on the base's line `; bound for a candidate: <t1_extra + 3> of <rows>`, as
+the climb bounds a candidate against round 0's base alone. Under it, `unread:` names the
 rows it cannot read and `differ:` the rows whose split does not sum to the grade's `needless`, each only when there is
 one; then the `needless` sum of the no-need train rows graded with `needless`. A row lands in `differ` when its turn 2
 sent an open card's text again: the grade counts no ring there (`again`), and the trace cannot tell. It reads the

@@ -136,7 +136,9 @@ function rings(args) {
     for (const variant of variantsOf(outer)) {
       const { results } = rowsOf(outer, variant);
       const c = ringCounts(join(outer, variant), results, needIds, (id) => byId.get(id));
-      console.log(`${name}/${variant}: ${c.rows} need rows read; needless ${c.needless} (the grade's) = ${c.decided} decided + ${c.t2_rings} t2_rings + ${c.t2_needless} other turn-2 + ${c.t1_extra} turn-1 extra on ${c.extra.length} rows; bound for a candidate: ${c.t1_extra + EXTRA_MARGIN} of ${c.rows}`);
+      // The climb bounds every candidate against round 0's base alone (lib/climbRound.ts), so only its line gives the bound.
+      const bound = variant === 'baseline' ? `; bound for a candidate: ${c.t1_extra + EXTRA_MARGIN} of ${c.rows}` : '';
+      console.log(`${name}/${variant}: ${c.rows} need rows read; needless ${c.needless} (the grade's) = ${c.decided} decided + ${c.t2_rings} t2_rings + ${c.t2_needless} other turn-2 + ${c.t1_extra} turn-1 extra on ${c.extra.length} rows${bound}`);
       if (c.unread.length) console.log(`  unread: ${c.unread.join(', ')}`);
       if (c.differ.length) console.log(`  differ: ${c.differ.join(', ')}`);
       // As the keep rule counts them: a row graded before needless was counted is in neither sum.
