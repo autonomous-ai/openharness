@@ -9,11 +9,13 @@ type CaseReps = { id: string; reps: number[] }[]
 export interface CodexPassFlags { home: string; auth: string; ignorePids: string[] }
 
 /** A runner pass. `cases` are scenario ids and `flow` is relative to `cli/`. `capUsd` is this pass's own budget, what is
- *  left of its round's cap, which the runner reads so in a climb flow. */
+ *  left of its round's cap, which the runner reads so in a climb flow. A tempt pass has no split and runs in `self`
+ *  mode, its `cases` the ids of tasks in parts. */
 export interface Pass {
   flow: string
   variant: string
-  split: 'train' | 'val'
+  split: 'train' | 'val' | null
+  mode: 'self' | null
   cases: string[]
   reps: number
   engine: Engine
@@ -23,12 +25,12 @@ export interface Pass {
   rerunFailed: boolean
 }
 
-/** What a pass of these case-reps spends: an agent run (its follow-up turn included), two judge calls for a need case,
+/** What a pass of these case-reps spends: an agent run (its follow-up turn included), the judge calls its case makes,
  *  and the pass's one probe. On Codex the run and the probe are Codex runs, and the judge still Claude. */
-export function unitsOf(engine: Engine, needIds: ReadonlySet<string>, caseReps: CaseReps): Units {
+export function unitsOf(engine: Engine, judgeCallsOf: (id: string) => number, caseReps: CaseReps): Units {
   const units = engine === 'claude' ? { claude: 1, codex: 0 } : { claude: 0, codex: 1 }
   for (const { id, reps } of caseReps) {
-    const judge = needIds.has(id) ? 2 : 0
+    const judge = judgeCallsOf(id)
     if (engine === 'claude') units.claude += reps.length * (1 + judge)
     else {
       units.codex += reps.length
@@ -54,6 +56,24 @@ export function chunkOf(
   return n ? pending.slice(0, n) : null
 }
 
+/** As `chunkOf`, but whole tasks: `--cases` names a task and the runner then runs every part of it, so a chunk holds
+ *  all of a task's pending parts or none. Tasks go in the order their first part comes in `pending`. */
+export function taskChunkOf(
+  pending: CaseReps,
+  taskOf: (id: string) => string,
+  o: { engine: Engine; secondsLeft: number; latency: number | null },
+): CaseReps | null {
+  const tasks = [...new Set(pending.map(({ id }) => taskOf(id)))]
+  let chunk: CaseReps | null = null
+  for (let n = 1; n <= tasks.length; n++) {
+    const taken = new Set(tasks.slice(0, n))
+    const parts = pending.filter(({ id }) => taken.has(taskOf(id)))
+    if (chunkSeconds(parts.reduce((sum, c) => sum + c.reps.length, 0), o.latency, o.engine) > o.secondsLeft) break
+    chunk = parts
+  }
+  return chunk
+}
+
 const CONCURRENCY = { claude: 3, codex: 1 }
 const TIMEOUT_S = 1500
 // A mean over a few quick rows would plan a chunk the slower cases do not fit.
@@ -70,7 +90,8 @@ function chunkSeconds(caseReps: number, latency: number | null, engine: Engine):
 
 export function passArgs(p: Pass, codex: CodexPassFlags | null): string[] {
   const common = (concurrency: number) => [
-    '--follow-ups', '--condition', 'crowd', '--split', p.split, '--cases', p.cases.join(','), '--reps', String(p.reps),
+    '--follow-ups', '--condition', 'crowd', ...(p.split ? ['--split', p.split] : []), '--cases', p.cases.join(','),
+    ...(p.mode ? ['--mode', p.mode] : []), '--reps', String(p.reps),
     '--concurrency', String(concurrency), '--timeout-s', String(TIMEOUT_S), '--spend-cap-usd', p.capUsd.toFixed(2),
     ...(p.approve ? ['--approve-harness'] : []),
   ]

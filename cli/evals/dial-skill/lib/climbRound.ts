@@ -259,7 +259,7 @@ async function passes(ctx: Ctx, variant: string, split: 'train' | 'val'): Promis
     if (capUsd < (engine === 'claude' ? RUN_RESERVE_USD : JUDGE_RESERVE_USD)) return stop(ctx, 'round spend cap')
     const failed = new Set(before.errors.map((row) => `${splitIdOf(row.prompt_id)}\0${row.rep}`))
     const pass: Pass = {
-      flow, variant, split, cases: chunk.map(({ id }) => scenarioOf(id)), reps, engine, capUsd,
+      flow, variant, split, mode: null, cases: chunk.map(({ id }) => scenarioOf(id)), reps, engine, capUsd,
       execCap: engine === 'codex' ? execCapOf(execsIn(dir), chunk.reduce((n, c) => n + c.reps.length, 0)) : null,
       approve: ctx.run.approve && !ctx.waited && !ctx.approved.has(flow),
       // A Codex pass leaves a case-rep it failed alone unless told to run it again.
@@ -267,7 +267,7 @@ async function passes(ctx: Ctx, variant: string, split: 'train' | 'val'): Promis
     }
     ctx.approved.add(flow)
     const id = randomUUID()
-    reserve(deps.ledgerFile, { id, who: `climb ${ctx.run.flow}`, ...unitsOf(engine, needIds, chunk) })
+    reserve(deps.ledgerFile, { id, who: `climb ${ctx.run.flow}`, ...unitsOf(engine, (id) => (needIds.has(id) ? 2 : 0), chunk) })
     // A runner that throws was killed or never started: its reservation stays unsettled.
     const code = await deps.runPass(pass)
     const after = rowsOf(dir, variant)
