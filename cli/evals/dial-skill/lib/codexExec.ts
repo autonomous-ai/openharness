@@ -112,9 +112,10 @@ export class CodexRunner {
     this.#stub = this.holdsLogin ? seam.stub : o.stub
     this.#ignored = o.ignored
     this.#out = (line) => o.out(line)
-    // A Codex can refresh the login only from the eval's home, the account's own, or the folder the login is in.
+    // A Codex can refresh the login only from the eval's home, the account's own, the folder the login is in, or a home that
+    // links it, as another pass's does.
     const homes = [o.home.dir, join(userInfo().homedir, '.codex'), ...o.home.auth === null ? [] : [dirname(o.home.auth)]]
-    this.#login = { homes, out: this.#out, told: new Set() }
+    this.#login = { homes, auth: o.home.auth, out: this.#out, told: new Set() }
   }
 
   /** Takes the home for this pass, until end(). Refused, with nothing touched, while the pass that has it or the Codex of an

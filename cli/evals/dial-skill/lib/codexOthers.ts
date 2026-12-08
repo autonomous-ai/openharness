@@ -25,9 +25,10 @@ export interface Proc {
   home?: string
 }
 
-/** Where a run's login is refreshed from: the homes a Codex that can refresh it has, by path. `out` says once of each codex*
- *  with another home, by its pid and start in `told`, that it is passed by. */
-export interface Login { homes: string[]; out(line: string): void; told: Set<string> }
+/** Where a run's login is refreshed from: the homes a Codex that can refresh it has, by path, and any home whose auth.json is
+ *  `auth`, the login's real path (null on a stub). `out` says once of each codex* with another home, by its pid and start in
+ *  `told`, that it is passed by. */
+export interface Login { homes: string[]; auth: string | null; out(line: string): void; told: Set<string> }
 
 /** A `codex app-server` the person told the pass to go on beside, as it was when the pass began. */
 export interface Ignored { pid: number; start: string; command: string }
@@ -180,17 +181,29 @@ export function blocking(table: Proc[], ignored: Ignored[], own: Pick<Proc, 'pid
     if (run && (p === run || (isCodex(p) && descends(table, p, run)))) return false
     // An ignored pid that is now another process blocks whatever its name is, and whatever its home.
     if (ignored.some((i) => i.pid === p.pid)) return true
-    const elsewhere = login && isCodex(p) ? homeFault(p, login.homes) : null
+    const elsewhere = login && isCodex(p) ? homeFault(p, login) : null
     if (elsewhere !== null) tell(login!, p, elsewhere)
     return isCodex(p) && elsewhere === null
   })
 }
 
-/** Why a codex* cannot refresh a login of these homes, or null: its home is one of them, or is not known. A spec's stand-in
- *  for Codex, its home a temp folder, stopped a pass (pid 46310). */
-function homeFault({ home }: Proc, homes: string[]): string | null {
+/** Why a codex* cannot refresh the login, or null: its home is one of the login's, holds the login, or is not known. A spec's
+ *  stand-in for Codex, its home a temp folder, stopped a pass (pid 46310). */
+function homeFault({ home }: Proc, { homes, auth }: Login): string | null {
   if (home === undefined || !isAbsolute(home)) return null
-  return homes.some((one) => sameFolder(home, one)) ? null : `its home is ${home}`
+  return homes.some((one) => sameFolder(home, one)) || holds(home, auth) ? null : `its home is ${home}`
+}
+
+/** Whether the home's auth.json is the login: each pass, probe and check has a home of its own that links it. Where that
+ *  cannot be told, it is. */
+function holds(home: string, auth: string | null): boolean {
+  if (auth === null) return false
+  try {
+    const [x, y] = [join(home, 'auth.json'), auth].map((path) => statSync(path, { throwIfNoEntry: false }))
+    return x !== undefined && (y === undefined || (x.dev === y.dev && x.ino === y.ino))
+  } catch {
+    return true
+  }
 }
 
 /** Whether two paths are one folder, through links and second names. Where one is not there they are told by their paths:

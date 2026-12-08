@@ -718,7 +718,7 @@ describe('readTable: what is a Codex, and its home', () => {
     expect(own).toMatchObject({ name: 'codex', command: expect.stringMatching(/^codex app-server/) })
     expect(own!.home).toBeUndefined()
     expect(ps.asked.map(({ args }) => args).at(-1)).toContain('-E')
-    expect(blocking([own!], [], null, { homes: [], out: () => {}, told: new Set() })).toEqual([own])
+    expect(blocking([own!], [], null, { homes: [], auth: null, out: () => {}, told: new Set() })).toEqual([own])
   })
 })
 
