@@ -1411,6 +1411,8 @@ async function pass(ctx) {
         model: e?.model ?? lastRun?.model, usage: e?.usage ?? lastRun?.usage, ...(cut ? { cut_usd: cut } : {}),
         judge_model: e?.judge_model ?? lastRun?.judge_model,
         judge_usage: e?.judge_usage ?? lastRun?.judge_usage,
+        // dial skill eval: a grading may judge a line a ring turn 1 showed, so the climb's ledger counts its calls by them.
+        ...(lastRun ? { rings: perfFrom(lastRun).rings } : {}),
         latency_s: (Date.now() - t0) / 1000,
         ...(codex ? { latency_s: (Date.now() - t0 - codex.waitedMs) / 1000, model: AGENT_CONFIG.codexModel, reason: e?.reason, served: e?.served, beside: e?.beside ?? lastRun?.beside, ...codex.mark, ...(codex.started ? {} : { unstarted: true }) } : {}), // dial skill eval
       });

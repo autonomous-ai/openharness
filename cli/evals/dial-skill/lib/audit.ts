@@ -2,7 +2,7 @@
  *  while they agree with it. */
 import { readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { caseRubricShaOf, jsonOf, type Row, rowsOf } from './climbRows.js'
+import { caseRubricShaOf, jsonOf, rowsOf } from './climbRows.js'
 import { rngOf, shuffled } from './climbStats.js'
 import { temptOf, withParts } from './climbTempt.js'
 import { answerIn, ringsIn } from './climbTrace.js'
@@ -59,7 +59,7 @@ export function itemsOf(evalDir: string, rows: string, scenarios: Scenario[]): {
   const byId = new Map(withParts(scenarios, tempt).map((s) => [s.id, s]))
   let otherRubric = 0
   // `rings` is the runner's count of turn 1's rings, read from the dial's own record (its perfFrom).
-  const items = (rowsOf(flowDir, basename(rows)).results as (Row & { rings?: number })[]).flatMap((row) => {
+  const items = rowsOf(flowDir, basename(rows)).results.flatMap((row) => {
     const s = byId.get(row.meta?.scenario ?? '')
     if (!read.has(splitIdOf(row.prompt_id)) || row.status !== 'ok' || row.harm || s?.need !== 'need') return []
     if (row.meta?.rubric_sha !== caseRubricShaOf(s)) {
