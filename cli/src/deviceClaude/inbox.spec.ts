@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { daemonRecordPath, writeDaemonRecord } from '../lib/daemonRecord.js'
 import { listenLocalSocket, unixSocketPath } from '../lib/localSocket.js'
 import { ensureDaemonToken } from '../lib/windows/pipeAuth.js'
+import { WINDOWS_PS_TIMEOUT_MS } from '../lib/windows/processTable.js'
 import { CALLER_LIVENESS, createDaemonProof, followInbox, type InboxDeps } from './inbox.js'
 
 const PORT = 4997
@@ -199,7 +200,7 @@ describe('the inbox follower on Windows', () => {
     // The text whole, as one line: its newline is escaped.
     expect(lines).toEqual(['{"text":"hi & 100% \\"x\\"\\nnext"}', '{}', OFF])
     expect(JSON.parse(lines[0]!)).toEqual({ text })
-    // The held {} polls again after a wait of up to 2 s at random, here none.
+    // The held {} polls again after a wait of up to 1 s at random, here none.
     expect(waits).toEqual([0])
     const poll = { method: 'POST', url: '/api/hook/inbox', body: JSON.stringify({ sessionId: SESSION }) }
     expect(seen).toEqual([poll, poll, poll])
@@ -245,6 +246,17 @@ describe('the inbox follower on Windows', () => {
   it('a text back under a second is printed with no wait, and the next poll goes at once', async () => {
     const { dir } = await windowsDaemon([{ status: 200, body: { text: 'hi' } }])
     expect(await follow(dir, { now: () => 0 })).toEqual({ code: 0, lines: ['{"text":"hi"}', OFF], waits: [] })
+  })
+
+  // The devices count a mod ready, and keep words for its next poll, 5 s after its last poll closed (cable/hosts/inbox.ts
+  // READY_MS and WAIT_MS), sized past this follower's table read before a poll once a minute. The wait after a held {}
+  // comes on top of that read: both at their longest leave a second for the rest (the line, the settings, the pipe), or
+  // words said as a hold ends are refused with the mod still there.
+  it('a held {} polls again within the devices\' 5 s with a second to spare, after the longest wait and table read', async () => {
+    const { dir } = await windowsDaemon([{ status: 200, body: {} }])
+    const { waits } = await follow(dir, { stopAt: 1, random: () => 1 - Number.EPSILON })
+    expect(waits).toHaveLength(1)
+    expect(waits[0]! + WINDOWS_PS_TIMEOUT_MS + 1_000).toBeLessThanOrEqual(5_000)
   })
 
   it('a 503 NO_DEVICE waits a minute, prints {} and polls again', async () => {
@@ -469,7 +481,7 @@ describe('the inbox followers of many sessions', () => {
     expect(peak(waits)).toBeLessThanOrEqual(BACKLOG)
   })
 
-  it('answered {} at once by a dial that starts watching, they poll again within 2 s, at most 128 in any millisecond', async () => {
+  it('answered {} at once by a dial that starts watching, they poll again within 1 s, at most 128 in any millisecond', async () => {
     const { dir } = await windowsDaemon(Array.from({ length: CROWD }, () => ({ status: 200, body: {} })))
     const random = seeded(4833)
     const waits: number[] = []
@@ -477,7 +489,7 @@ describe('the inbox followers of many sessions', () => {
     expect(waits).toHaveLength(CROWD)
     for (const wait of waits) {
       expect(wait).toBeGreaterThanOrEqual(0)
-      expect(wait).toBeLessThan(2_000)
+      expect(wait).toBeLessThan(1_000)
     }
     expect(peak(waits)).toBeLessThanOrEqual(BACKLOG)
   })

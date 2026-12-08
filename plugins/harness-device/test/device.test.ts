@@ -10,9 +10,9 @@ const DEVICES = '/tmp/harnessd/devices.sock'
 const SESSION = 'session-1'
 const MINUTE = 60_000
 // How much later than its wait the mod polls, at random, so polls refused or answered together do not come back
-// together: after a refusal up to 15 s past the minute, after a hold up to 2 s.
+// together: after a refusal up to 15 s past the minute, after a hold up to 1 s.
 const RETRY_SPREAD = 15_000
-const REPOLL_SPREAD = 2_000
+const REPOLL_SPREAD = 1_000
 
 type Answer = { status: number; text?: string } | 'reject' | ((clock: Clock) => Promise<{ status: number; text?: string }>)
 type Clock = MockClock
@@ -187,7 +187,7 @@ test('every poll is sent from a timer of its own, after a text and after a hold 
 
 // A dial that starts watching answers every held poll at once: polled again at once, they would all come back in one
 // moment.
-test('an empty 200 after a hold polls again within 2 s, at a moment of its own, and submits nothing', async ($, on) => {
+test('an empty 200 after a hold polls again within 1 s, at a moment of its own, and submits nothing', async ($, on) => {
   const w = world(on, { answers: [held(25_000)] })
   await start($, w)
   expect(w.polls).toHaveLength(1)
