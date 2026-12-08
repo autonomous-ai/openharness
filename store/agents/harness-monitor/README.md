@@ -23,9 +23,10 @@ Each row has **Stop Harness** and **Delete Harness** buttons:
   options start checked. Nothing is removed until the person confirms; neither option selected
   disables Delete. Main project folders and worktrees used by another harness cannot be selected.
 - **Session data** removes only this conversation's verified native history and Harness checkpoints,
-  search history, saved metadata and retained harness. Unchecked worktree files stay. Some native
-  stores have unsupported schemas or dependent conversations; their session option is unavailable.
-  Shared database space becomes reusable but its file may not shrink immediately. Engine-wide
+  search history, saved metadata and retained harness. Unchecked worktree files stay. A native
+  conversation Harness cannot prove safe to erase (data it does not know refers to it, another
+  conversation or harness uses it, it changed since the review) stays untouched, and the result says
+  what stayed and where. Shared database space becomes reusable but its file may not shrink immediately. Engine-wide
   caches and older conversations from `/clear` are not removed.
 - **Worktree data** removes the exact reviewed checkout folder, including ignored dependencies and
   build output. Dirty worktrees require explicit consent to discard uncommitted and untracked files.

@@ -744,6 +744,21 @@ enum AttachIntent { person, automatic }
 /// select there, or the first phone or app.
 typedef MachinesRequest = ({String? devicePub, bool phones});
 
+/// Delete Harness's answer ([AppNotifier.purgeAgent]): [error] when nothing was
+/// deleted; otherwise [kept] says, in the daemon's words, what stayed.
+typedef PurgeOutcome = ({String? error, List<String> kept});
+
+/// The daemon's `kept[].reason`s: at most three, each a non-empty string, so a
+/// reply of another shape still counts as deleted and never shows a raw map.
+List<String> _keptReasons(Object? kept) => kept is List
+    ? kept
+          .map((entry) => entry is Map ? entry['reason'] : null)
+          .whereType<String>()
+          .where((reason) => reason.isNotEmpty)
+          .take(3)
+          .toList()
+    : const [];
+
 class AppNotifier extends ChangeNotifier {
   final AuthSession session;
 
@@ -16437,28 +16452,43 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
+  /// Why Delete Harness refuses [agent] before asking its machine anything, or
+  /// null. A running terminal keeps no conversation, so Stop is all there is to
+  /// do; a stopped one is deleted as any stopped harness is.
+  static String? purgeRefusal(Agent agent) =>
+      isTerminalEngine(agent.engine) && !agent.isStopped
+      ? 'A terminal keeps no conversation. Stop it instead.'
+      : null;
+
   /// Delete Harness: unlike Stop, which keeps the conversation to reopen, this
-  /// stops a running harness and deletes its saved conversation for good, so it
-  /// leaves Open Harness too. The daemon's reviewed deletion (`agent_purge`):
-  /// reviewed first, then deleted under that review. Project files and
-  /// worktrees are kept. Null on success, or a message for the prompt.
-  Future<String?> purgeAgent(String machineId, String agentId) async {
+  /// stops a running harness and takes it out of Open Harness for good. The
+  /// daemon's reviewed deletion (`agent_purge`): reviewed first, then deleted
+  /// under that review. The engine's conversation goes only when the daemon can
+  /// prove it safe; otherwise it stays and `kept` says why. Project files and
+  /// worktrees are kept. [PurgeOutcome.error] is a message for the prompt, and
+  /// then nothing was deleted.
+  Future<PurgeOutcome> purgeAgent(String machineId, String agentId) async {
+    PurgeOutcome failed(String error) => (error: error, kept: const []);
     final machine = machineStates[machineId];
     final agent = machine?.agents
         .where((agent) => agent.id == agentId)
         .firstOrNull;
     final createdAt = agent?.createdAt;
     if (machine == null || agent == null || createdAt == null) {
-      return 'This harness is no longer listed. Refresh and try again.';
+      return failed('This harness is no longer listed. Refresh and try again.');
     }
+    // Asked again here: a terminal started from elsewhere while the prompt was up.
+    if (purgeRefusal(agent) case final refusal?) return failed(refusal);
     final sessionId = agent.sessionId;
     final target = {
       'agentId': agentId,
       'sessionId': sessionId == null || sessionId.isEmpty ? null : sessionId,
       'createdAt': createdAt.millisecondsSinceEpoch,
     };
-    String refused(Object? code, Object? detail) =>
-        'Delete failed: ${detail is String && detail.isNotEmpty ? detail : code}';
+    PurgeOutcome refused(Object? code, Object? detail) => failed(
+      'Delete failed: ${detail is String && detail.isNotEmpty ? detail : code}',
+    );
+    final List<String> kept;
     try {
       final review = await _conn(machineId).request(
         'agent_purge',
@@ -16469,8 +16499,9 @@ class AppNotifier extends ChangeNotifier {
         return refused(review['error'], review['detail']);
       }
       final reviewId = review['reviewId'];
-      if (reviewId is! String)
-        return 'Could not review this harness for deletion.';
+      if (reviewId is! String) {
+        return failed('Could not review this harness for deletion.');
+      }
       final result = await _conn(machineId).request(
         'agent_purge',
         payload: {...target, 'mode': 'delete', 'reviewId': reviewId},
@@ -16480,19 +16511,24 @@ class AppNotifier extends ChangeNotifier {
         return refused(result['error'], result['detail']);
       }
       if (result['deleted'] != true) {
-        return 'Could not confirm the deletion. Refresh harnesses to check.';
+        return failed(
+          'Could not confirm the deletion. Refresh harnesses to check.',
+        );
       }
+      kept = _keptReasons(result['kept']);
     } on WsRequestFailure catch (failure) {
       return refused(failure.code, failure.detail);
     } on WsRequestTimeout {
-      return 'Could not confirm the deletion. Refresh harnesses to check.';
+      return failed(
+        'Could not confirm the deletion. Refresh harnesses to check.',
+      );
     } catch (_) {
-      return 'Could not delete the harness. Try again.';
+      return failed('Could not delete the harness. Try again.');
     }
     await _removeAgent(machine, agentId);
     unawaited(_loadMachineData(machine, force: true));
     notifyListeners();
-    return null;
+    return (error: null, kept: kept);
   }
 
   bool _restartCurrent(AgentRestartAttempt attempt, {bool beforeSend = false}) {

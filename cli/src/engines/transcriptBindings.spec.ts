@@ -93,6 +93,68 @@ it('does not authorize a dangling leaf alias through its original parent', () =>
   fs.symlinkSync(join(root, 'outside-absent.jsonl'), path)
   expect(() => bindings.transcriptEvidence('codex', path, undefined, true)).toThrow('absent leaf')
 })
+// A Claude Code transcript whose project folder is gone too (#4901).
+const gone = () => join(root, 'claude', 'projects', 'gone-slug', `${A}.jsonl`)
+it('proves a gone transcript absent from its nearest folder inside a root, and holds it once a folder comes back', () => {
+  const G = gone(), projects = dirname(dirname(G)); fs.mkdirSync(projects, { recursive: true })
+  const info = fs.lstatSync(projects, { bigint: true })
+  const result = bindings.transcriptEvidence('claude', G, undefined, 'gone')
+  expect(result).toMatchObject({ valid: true, absent: { path: G, anchor: `${info.dev}:${info.ino}` } })
+  expect(() => result.verify()).not.toThrow()
+  fs.mkdirSync(dirname(G))
+  expect(() => result.verify()).toThrow('changed')
+})
+it('does not prove a gone transcript from a folder above every root', () => {
+  const G = gone(); fs.mkdirSync(join(root, 'claude'))
+  expect(bindings.transcriptEvidence('claude', G, undefined, 'gone')).toMatchObject({ valid: false, matchingRoots: [], absent: { path: G } })
+})
+it('requires an owned nearest folder', () => {
+  const projects = join(root, 'claude', 'projects'); fs.mkdirSync(projects, { recursive: true })
+  vi.mocked(fs.lstatSync).mockImplementation(((at: fs.PathLike, ...args: unknown[]) => {
+    const info = Reflect.apply(actual.lstatSync, actual, [at, ...args])
+    return String(at) === projects ? Object.assign(info, { uid: info.uid + 1n }) : info
+  }) as typeof fs.lstatSync)
+  expect(() => bindings.transcriptEvidence('claude', gone(), undefined, 'gone')).toThrow('owner')
+})
+it('proves a gone transcript absent from a folder inside a root', () => {
+  const G = gone(); fs.mkdirSync(dirname(G), { recursive: true })
+  const info = fs.lstatSync(dirname(G), { bigint: true })
+  expect(bindings.transcriptEvidence('claude', G, undefined, 'gone'))
+    .toMatchObject({ valid: true, absent: { path: G, anchor: `${info.dev}:${info.ino}` } })
+})
+it.each(['folder', 'file'])('never takes a dangling %s link for absence', kind => {
+  const G = gone(); fs.mkdirSync(dirname(dirname(G)), { recursive: true })
+  if (kind === 'file') fs.mkdirSync(dirname(G))
+  fs.symlinkSync(join(root, 'outside-absent'), kind === 'file' ? G : dirname(G))
+  expect(() => bindings.transcriptEvidence('claude', G, undefined, 'gone')).toThrow('absent leaf')
+})
+it('keeps Cursor\'s transcript shape for a gone transcript', () => {
+  vi.stubEnv('CURSOR_DATA_DIR', join(root, 'cursor')); fs.mkdirSync(join(root, 'cursor', 'projects'), { recursive: true })
+  const shaped = join(root, 'cursor', 'projects', 'p', 'agent-transcripts', A, `${A}.jsonl`)
+  expect(bindings.transcriptEvidence('cursor', shaped, undefined, 'gone').valid).toBe(true)
+  expect(bindings.transcriptEvidence('cursor', join(dirname(shaped), `${B}.jsonl`), undefined, 'gone').valid).toBe(false)
+})
+it('an announced file still needs its parent', () => {
+  expect(bindings.transcriptEvidence('codex', join(home, 'sessions', 'no-day', 'x.jsonl'), undefined, true).valid).toBe(false)
+})
+it('names each engine\'s transcript by its layout, else by its id', () => {
+  const named = (engine: Parameters<typeof bindings.transcriptNamedFor>[0], path: string, platform?: NodeJS.Platform) =>
+    bindings.transcriptNamedFor(engine, A, path, platform)
+  const agy = `/h/brain/${A}/.system_generated/logs/transcript_full.jsonl`
+  expect(named('agy', agy)).toBe(true)
+  // The id as a folder's name is no longer enough for an engine with a layout: the rest of the folder is not its transcript.
+  expect(named('agy', `/h/brain/${A}/transcript_full.jsonl`)).toBe(false)
+  expect(named('agy', `/h/brain/${A}/task.md`)).toBe(false)
+  expect(named('copilot', `/h/session-state/${A}/events.jsonl`)).toBe(true)
+  expect(named('copilot', `/h/session-state/${A}/workspace.yaml`)).toBe(false)
+  expect(named('agy', agy.replaceAll('/', '\\'), 'win32')).toBe(true)
+  expect(named('agy', agy.replaceAll('/', '\\'), 'linux')).toBe(false)
+  expect(named('claude', `/h/projects/p/${A}.jsonl`)).toBe(true)
+  expect(named('codex', `/h/sessions/2026/12/08/rollout-2026-12-08T00-00-00-${A}.jsonl`)).toBe(true)
+  expect(named('pi', `/h/agent/sessions/p/2026-12-08T00-00-00-000Z_${A}.jsonl`)).toBe(true)
+  expect(named('codex', '/h/sessions/2026/12/08/other.jsonl')).toBe(false)
+  expect(named('claude', `/h/projects/p/${B}.jsonl`)).toBe(false)
+})
 it.each([
   ['commandcode', 'commandcode/projects/project/session.jsonl'],
   ['grok', 'grok/sessions/project/session/updates.jsonl'],

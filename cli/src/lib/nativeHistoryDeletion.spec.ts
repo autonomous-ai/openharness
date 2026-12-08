@@ -16,7 +16,7 @@ const codex = (id = ID) => JSON.stringify({ type: 'session_meta', payload: { id,
 const write = (file: string, text: string) => { fs.mkdirSync(dirname(file), { recursive: true, mode: 0o700 }); fs.writeFileSync(file, text, { mode: 0o600 }) }
 beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'native-history-deletion-'))); cwd = join(root, 'project')
-  for (const key of ['HOME', 'ADAPTER_DATA_DIR', 'ADAPTER_RUNTIME_DIR', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'PI_HOME',
+  for (const key of ['HOME', 'ADAPTER_DATA_DIR', 'ADAPTER_RUNTIME_DIR', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'PI_HOME', 'AGY_HOME',
     'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME']) {
     vi.stubEnv(key, join(root, key)); fs.mkdirSync(join(root, key), { recursive: true, mode: 0o700 })
   }
@@ -62,7 +62,128 @@ it('cannot lend the reviewed inode to a pathname redirected only during realpath
   expect(fs.readFileSync(other, 'utf8')).toBe(codex()); expect(fs.existsSync(path)).toBe(false)
 })
 
-it('retains the same confirmation through a one-shot final native-target read failure', async () => {
+/** A stopped Claude Code harness whose transcript and its project folder are gone (#4901); its transcript's path. */
+async function goneClaude(over: Partial<PurgeDeps> = {}) {
+  const projects = join(root, 'CLAUDE_CONFIG_DIR', 'projects')
+  vi.stubEnv('CLAUDE_PROJECTS_DIR', projects); fs.mkdirSync(projects, { mode: 0o700 })
+  Object.assign(row, { engine: 'claude', transcriptPath: join(projects, 'gone-slug', `${ID}.jsonl`) })
+  const ctx = await setup(over, [])
+  ctx.saved.set(row.agentId, row)
+  return { ...ctx, transcript: row.transcriptPath! }
+}
+
+it('deletes a stopped Claude Code harness whose transcript and project folder are gone, with everything Harness keeps of it', async () => {
+  const checkpoint = join(root, 'checkpoint.json'); write(checkpoint, '{}')
+  const eraseFirst = vi.fn(async () => {}), eraseRecords = vi.fn(async () => {})
+  const ctx = await goneClaude({ eraseFirst, eraseRecords,
+    checkpoints: { deletionFiles: () => [checkpoint] } as unknown as PurgeDeps['checkpoints'] })
+  const plan = await ctx.service.request({ ...ctx.request, mode: 'inspect' })
+  expect(plan, String(plan.detail)).toHaveProperty('reviewId')
+  const result = await ctx.service.request({ ...ctx.request, mode: 'delete', reviewId: String(plan.reviewId) })
+  expect(result, String(result.detail)).toMatchObject({ deleted: true, sessionDeleted: true })
+  expect(result).not.toHaveProperty('kept')
+  expect(fs.existsSync(checkpoint)).toBe(false)
+  expect(eraseFirst).toHaveBeenCalledOnce(); expect(eraseRecords).toHaveBeenCalledOnce(); expect(ctx.deleted).toHaveBeenCalledOnce()
+  expect(ctx.saved.has(row.agentId)).toBe(false)
+})
+
+/** What a delete answers when the engine's part could not be proven again: kept, named by the record's path (#4901). */
+const unverified = (engine: string, at: string) => ({ what: 'engine-store', reason: `${engine}'s conversation is kept: Harness could not verify ${at}.` })
+
+// Delete takes the harness out of Harness; a proof that fails keeps the engine's part untouched (Ken, 2026-12-08).
+it.each(['transcript', 'project folder'])('a Claude Code %s recreated between review and delete is kept untouched, and the harness is deleted', async back => {
+  const ctx = await goneClaude()
+  const plan = await ctx.service.request({ ...ctx.request, mode: 'inspect' })
+  expect(plan, String(plan.detail)).toHaveProperty('reviewId')
+  fs.mkdirSync(dirname(ctx.transcript), { mode: 0o700 })
+  if (back === 'transcript') write(ctx.transcript, '{}\n')
+  const result = await ctx.service.request({ ...ctx.request, mode: 'delete', reviewId: String(plan.reviewId) })
+  expect(result, String(result.detail)).toMatchObject({ deleted: true, sessionDeleted: true, kept: [unverified('Claude Code', ctx.transcript)] })
+  expect(ctx.deleted).toHaveBeenCalledOnce(); expect(ctx.saved.has(row.agentId)).toBe(false)
+  if (back === 'transcript') expect(fs.readFileSync(ctx.transcript, 'utf8')).toBe('{}\n')
+  else expect(fs.readdirSync(dirname(ctx.transcript))).toEqual([])
+})
+
+it.each(['above every root', "not the user's"])('a nearest folder above every root, or not the user\'s, keeps the conversation and deletes the harness: %s', async where => {
+  const ctx = await goneClaude(), projects = join(root, 'CLAUDE_CONFIG_DIR', 'projects')
+  if (where === 'above every root') fs.rmdirSync(projects)
+  else {
+    const lstat = fs.lstatSync
+    vi.spyOn(fs, 'lstatSync').mockImplementation(((at: fs.PathLike, ...options: unknown[]) => {
+      const info = Reflect.apply(lstat, fs, [at, ...options])
+      if (String(at) !== projects) return info
+      return Object.assign(info, { uid: typeof info.uid === 'bigint' ? info.uid + 1n : info.uid + 1 })
+    }) as typeof fs.lstatSync)
+  }
+  const plan = await ctx.service.request({ ...ctx.request, mode: 'inspect' })
+  expect(plan, String(plan.detail)).toHaveProperty('reviewId')
+  const result = await ctx.service.request({ ...ctx.request, mode: 'delete', reviewId: String(plan.reviewId) })
+  expect(result, String(result.detail)).toMatchObject({ deleted: true, sessionDeleted: true, kept: [unverified('Claude Code', ctx.transcript)] })
+  expect(ctx.deleted).toHaveBeenCalledOnce(); expect(ctx.saved.has(row.agentId)).toBe(false)
+})
+
+// Antigravity keeps a conversation in `brain/<id>/`, its transcript two folders down; the rest of the folder is
+// Antigravity's (#4901).
+it('deletes an Antigravity harness: its transcript goes, the rest of its folder stays and is named', async () => {
+  const folder = join(root, 'AGY_HOME', 'brain', ID), transcript = join(folder, '.system_generated', 'logs', 'transcript_full.jsonl')
+  write(transcript, '{}\n'); write(join(folder, 'task.md'), 'plan')
+  Object.assign(row, { engine: 'agy', transcriptPath: transcript })
+  const ctx = await setup()
+  const plan = await ctx.service.request({ ...ctx.request, mode: 'inspect' })
+  expect(plan, String(plan.detail)).toHaveProperty('reviewId')
+  const result = await ctx.service.request({ ...ctx.request, mode: 'delete', reviewId: String(plan.reviewId) })
+  expect(result, String(result.detail)).toMatchObject({ deleted: true, sessionDeleted: true,
+    kept: [{ what: 'engine-store', reason: `Antigravity's other files of this conversation are kept in ${folder}.` }] })
+  expect(fs.existsSync(transcript)).toBe(false)
+  expect(fs.readFileSync(join(folder, 'task.md'), 'utf8')).toBe('plan')
+  expect(ctx.deleted).toHaveBeenCalledOnce()
+})
+
+// Antigravity's transcript names no conversation inside it: its folder's name is the proof, and the proof follows links.
+it("keeps an Antigravity conversation whose folder is a link to another conversation's, untouched, and deletes the harness", async () => {
+  const brain = join(root, 'AGY_HOME', 'brain'), logs = ['.system_generated', 'logs', 'transcript_full.jsonl']
+  const theirs = join(brain, OTHER, ...logs), transcript = join(brain, ID, ...logs)
+  write(theirs, 'their conversation\n'); fs.symlinkSync(join(brain, OTHER), join(brain, ID))
+  Object.assign(row, { engine: 'agy', transcriptPath: transcript })
+  const ctx = await setup()
+  const plan = await ctx.service.request({ ...ctx.request, mode: 'inspect' })
+  expect(plan, String(plan.detail)).toHaveProperty('reviewId')
+  const result = await ctx.service.request({ ...ctx.request, mode: 'delete', reviewId: String(plan.reviewId) })
+  expect(result, String(result.detail)).toMatchObject({ deleted: true, sessionDeleted: true, kept: [unverified('Antigravity', transcript)] })
+  expect(fs.readFileSync(theirs, 'utf8')).toBe('their conversation\n')
+  expect(ctx.deleted).toHaveBeenCalledOnce(); expect(ctx.saved.has(row.agentId)).toBe(false)
+})
+
+// A home reached through a link (dotfiles) still ends in this conversation's own name, spelled as recorded.
+it.each(['unlinked', 'in a linked home'])('erases a Claude Code transcript %s', async kind => {
+  const home = join(root, 'CLAUDE_CONFIG_DIR'), projects = join(kind === 'unlinked' ? home : join(root, 'linked-claude'), 'projects')
+  if (kind !== 'unlinked') fs.symlinkSync(home, dirname(projects))
+  const transcript = join(projects, 'project', `${ID}.jsonl`)
+  vi.stubEnv('CLAUDE_PROJECTS_DIR', projects)
+  write(transcript, JSON.stringify({ type: 'user', cwd, sessionId: ID, isSidechain: false }) + '\n')
+  Object.assign(row, { engine: 'claude', transcriptPath: transcript })
+  const ctx = await setup()
+  const plan = await ctx.service.request({ ...ctx.request, mode: 'inspect' })
+  expect(plan, String(plan.detail)).toHaveProperty('reviewId')
+  const result = await ctx.service.request({ ...ctx.request, mode: 'delete', reviewId: String(plan.reviewId) })
+  expect(result, String(result.detail)).toMatchObject({ deleted: true, sessionDeleted: true })
+  expect(result).not.toHaveProperty('kept')
+  expect(fs.existsSync(transcript)).toBe(false); expect(ctx.deleted).toHaveBeenCalledOnce()
+})
+
+it('names the rest of an Antigravity folder whose transcript is already gone, and nothing once the folder is gone', async () => {
+  const { inspectNativeHistory } = await import('./purgeAgentService.js')
+  const folder = join(root, 'AGY_HOME', 'brain', ID), transcript = join(folder, '.system_generated', 'logs', 'transcript_full.jsonl')
+  write(join(folder, 'task.md'), 'plan')
+  const agy = { ...row, engine: 'agy' as const, transcriptPath: transcript }
+  expect(await inspectNativeHistory(agy)).toMatchObject({ missingFile: transcript,
+    kept: { what: 'engine-store', reason: `Antigravity's other files of this conversation are kept in ${folder}.` } })
+  fs.rmSync(folder, { recursive: true })
+  expect(await inspectNativeHistory(agy)).not.toHaveProperty('kept')
+})
+
+// A passing read error (EIO) at the erase keeps the transcript for good: no retry (PM, 2026-12-08, #4901).
+it('a read failure at the erase keeps the transcript untouched and deletes the harness', async () => {
   const { eraseNativeHistory } = await import('./purgeAgentService.js')
   let armed = false, injected = false
   const lstat = fs.lstatSync
@@ -76,10 +197,10 @@ it('retains the same confirmation through a one-shot final native-target read fa
     try { return await eraseNativeHistory(history) } finally { history.verify = verify }
   } })
   const plan = await ctx.service.request({ ...ctx.request, mode: 'inspect' })
-  const remove = () => ctx.service.request({ ...ctx.request, mode: 'delete', reviewId: String(plan.reviewId) })
-  expect(await remove()).toMatchObject({ error: 'IDENTITY_UNAVAILABLE', retryable: true, stopped: true })
-  expect(injected).toBe(true); expect(fs.existsSync(path)).toBe(true); expect(ctx.deleted).not.toHaveBeenCalled()
-  expect(await remove()).toMatchObject({ deleted: true, sessionDeleted: true })
+  const result = await ctx.service.request({ ...ctx.request, mode: 'delete', reviewId: String(plan.reviewId) })
+  expect(result, String(result.detail)).toMatchObject({ deleted: true, sessionDeleted: true, kept: [unverified('Codex', path)] })
+  expect(injected).toBe(true); expect(fs.readFileSync(path, 'utf8')).toBe(codex())
+  expect(ctx.deleted).toHaveBeenCalledOnce(); expect(ctx.saved.has(row.agentId)).toBe(false)
   expect(ctx.stop).toHaveBeenCalledOnce()
 })
 
@@ -122,12 +243,15 @@ it.each(['shared conversation', 'saved binding'])('keeps history when %s changes
   const plan = await ctx.service.request({ ...ctx.request, mode: 'inspect', includeWorktree: true })
   const result = await ctx.service.request({ ...ctx.request, mode: 'delete', reviewId: String(plan.reviewId),
     choices: { sessionData: true, worktreeData: true }, path: tree.path })
-  expect(result, String(result.detail)).toMatchObject({ error: 'DELETE_REFUSED', worktreeDeleted: true, sessionDeleted: false })
-  expect(result.detail).toContain('worktree was deleted'); expect(fs.existsSync(path)).toBe(true)
-  expect(removeTree).toHaveBeenCalledOnce(); expect(ctx.deleted).not.toHaveBeenCalled()
+  // A harness that took the conversation meanwhile keeps it, and its key's records stay with it (#4901).
+  const shared = change === 'shared conversation'
+  expect(result, String(result.detail)).toMatchObject({ deleted: true, worktreeDeleted: true, sessionDeleted: true,
+    kept: [shared ? { what: 'engine-store', reason: "Codex's conversation is kept: another harness uses it." } : unverified('Codex', path)] })
+  expect(ctx.deleted).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: row.agentId }), shared ? [] : [ID])
+  expect(fs.readFileSync(path, 'utf8')).toBe(codex()); expect(removeTree).toHaveBeenCalledOnce()
 })
 
-it('keeps in-flight and held confirmations at capacity, refusing excess previews', async () => {
+it('keeps an in-flight confirmation at capacity, refusing excess previews, and frees it once its delete is done', async () => {
   const otherPath = join(dirname(path), `${OTHER}.jsonl`); write(otherPath, codex(OTHER))
   const other = { ...row, agentId: 'preview', sessionId: OTHER, transcriptPath: otherPath }
   const ctx = await setup({}, [row, other])
@@ -142,11 +266,12 @@ it('keeps in-flight and held confirmations at capacity, refusing excess previews
   for (let i = 0; i < 63; i++) expect(await preview()).toHaveProperty('reviewId')
   expect(await preview()).toMatchObject({ error: 'DELETE_REFUSED', detail: expect.stringContaining('too many unexpired') })
   finish()
-  expect(await pending).toMatchObject({ error: 'IDENTITY_UNAVAILABLE', retryable: true })
+  // The home catalog broke during the stop: the transcript is kept, and the harness still goes.
+  expect(await pending).toMatchObject({ deleted: true, sessionDeleted: true, kept: [unverified('Codex', path)] })
+  expect(fs.readFileSync(path, 'utf8')).toBe(codex()); expect(fs.existsSync(otherPath)).toBe(true)
   write(catalog, '{}')
-  expect(await preview()).toMatchObject({ error: 'DELETE_REFUSED' })
-  expect(await remove()).toMatchObject({ deleted: true, sessionDeleted: true })
-  expect(fs.existsSync(otherPath)).toBe(true)
+  expect(await preview()).toHaveProperty('reviewId')
+  expect(await preview()).toMatchObject({ error: 'DELETE_REFUSED', detail: expect.stringContaining('too many unexpired') })
 })
 
 const git = (directory: string, ...args: string[]) => execFileSync('git', ['-C', directory,
@@ -207,15 +332,15 @@ it.each(['failed removal', 'unavailable header'])('keeps Pi history through %s a
   const request = { ...ctx.request, mode: 'delete' as const, reviewId: String(plan.reviewId),
     choices: { sessionData: true, worktreeData: true }, path: tree }
   const result = await ctx.service.request(request)
-  expect(result).toMatchObject({ error: failure === 'failed removal' ? 'DELETE_REFUSED' : 'IDENTITY_UNAVAILABLE',
-    stopped: true, worktreeDeleted: failure !== 'failed removal', sessionDeleted: false })
-  expect(fs.existsSync(path)).toBe(true); expect(ctx.deleted).not.toHaveBeenCalled()
-  expect(fs.existsSync(tree)).toBe(failure === 'failed removal')
-  if (failure === 'unavailable header') {
-    write(path, originalHeader)
-    expect(await ctx.service.request(request)).toMatchObject({ deleted: true, worktreeDeleted: true, sessionDeleted: true })
-    expect(fs.existsSync(path)).toBe(false)
+  if (failure === 'failed removal') {
+    expect(result).toMatchObject({ error: 'DELETE_REFUSED', stopped: true, worktreeDeleted: false, sessionDeleted: false })
+    expect(fs.readFileSync(path, 'utf8')).toBe(originalHeader); expect(ctx.deleted).not.toHaveBeenCalled()
+  } else {
+    // Its header could not be read once the worktree went: the transcript is kept, the harness still goes.
+    expect(result, String(result.detail)).toMatchObject({ deleted: true, worktreeDeleted: true, sessionDeleted: true, kept: [unverified('Pi', path)] })
+    expect(fs.readFileSync(path, 'utf8')).toBe('{'); expect(ctx.deleted).toHaveBeenCalledOnce()
   }
+  expect(fs.existsSync(tree)).toBe(failure === 'failed removal')
   expect(removal).toHaveBeenCalledOnce(); expect(ctx.stop).toHaveBeenCalledOnce()
 })
 

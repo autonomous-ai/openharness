@@ -7,12 +7,15 @@ import '../state/app_state.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import 'desktop_chrome.dart';
 import 'desktop_prompt_surface.dart';
+import 'engine_identity.dart' show isTerminalEngine;
 import 'box_chrome.dart' show BoxAnnouncer;
 import 'terminal_prompt.dart';
 
-/// Delete Harness: a harness and its saved conversation, gone for good
-/// ([AppNotifier.purgeAgent]). Stop keeps the conversation to reopen; this is
-/// how a harness leaves Open Harness. Running or stopped alike.
+/// Delete Harness: a harness gone for good, with its saved conversation when
+/// the daemon can prove that safe ([AppNotifier.purgeAgent]); a conversation it
+/// keeps leaves the dialog open on `Deleted.` and why. Stop keeps the
+/// conversation to reopen; this is how a harness leaves Open Harness. Running
+/// or stopped alike.
 Future<void> confirmDeleteHarness(
   BuildContext context,
   AppNotifier notifier,
@@ -51,6 +54,8 @@ class _DeleteHarnessPromptState extends State<_DeleteHarnessPrompt> {
   final _announcer = BoxAnnouncer();
   bool _deleting = false;
   String? _error;
+  // Set once deleted with something kept: the dialog stays to say what.
+  String? _kept;
 
   @override
   void initState() {
@@ -91,25 +96,28 @@ class _DeleteHarnessPromptState extends State<_DeleteHarnessPrompt> {
       _deleting = true;
       _error = null;
     });
-    String? error;
+    PurgeOutcome outcome;
     try {
-      error = await widget.notifier.purgeAgent(
+      outcome = await widget.notifier.purgeAgent(
         widget.machineId,
         widget.agentId,
       );
     } catch (_) {
-      error = 'Could not delete the harness. Try again.';
+      outcome = (error: 'Could not delete the harness. Try again.', kept: []);
     }
     if (!mounted) return;
-    if (error == null) {
+    final error = outcome.error;
+    if (error == null && outcome.kept.isEmpty) {
       Navigator.pop(context);
       return;
     }
+    final kept = error == null ? 'Deleted. ${outcome.kept.join(' ')}' : null;
     setState(() {
       _deleting = false;
       _error = error;
+      _kept = kept;
     });
-    _announcer.row(context, error);
+    _announcer.row(context, error ?? kept);
     _focusCancel();
   }
 
@@ -117,7 +125,16 @@ class _DeleteHarnessPromptState extends State<_DeleteHarnessPrompt> {
   Widget build(BuildContext context) {
     grid.AppTheme.watch(context);
     final danger = Theme.of(context).colorScheme.error;
-    final closeLabel = _deleting ? 'Close' : 'Cancel';
+    final done = _kept != null;
+    final terminal = isTerminalEngine(
+      widget.notifier
+          .stateOf(widget.machineId)
+          ?.agents
+          .where((agent) => agent.id == widget.agentId)
+          .firstOrNull
+          ?.engine,
+    );
+    final closeLabel = _deleting || done ? 'Close' : 'Cancel';
     return TerminalPromptKeys(
       focusNode: _promptFocus,
       cancel: _close,
@@ -141,24 +158,37 @@ class _DeleteHarnessPromptState extends State<_DeleteHarnessPrompt> {
                 Text(machine, style: DesktopChrome.metadata()),
               ],
               const SizedBox(height: DesktopChrome.groupGap),
-              Text(
-                'Delete this harness and its saved conversation? It stops if '
-                'running, and it cannot be opened again. Project files are kept.',
-                style: DesktopChrome.text(size: 13),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'To keep the conversation to reopen later, use Stop Harness instead.',
-                style: DesktopChrome.text(size: 13, color: DesktopChrome.muted),
-              ),
+              // Only a stopped terminal gets here, and it keeps no
+              // conversation: neither line about one is true for it.
+              if (terminal)
+                Text(
+                  'Delete this terminal? It cannot be opened again. Project files are kept.',
+                  style: DesktopChrome.text(size: 13),
+                )
+              else ...[
+                Text(
+                  'Delete this harness and its saved conversation? It stops if '
+                  'running, and it cannot be opened again. Project files are kept, '
+                  'and so is a conversation Harness cannot safely erase.',
+                  style: DesktopChrome.text(size: 13),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'To keep the conversation to reopen later, use Stop Harness instead.',
+                  style: DesktopChrome.text(
+                    size: 13,
+                    color: DesktopChrome.muted,
+                  ),
+                ),
+              ],
             ],
           ),
         ),
-        footer: _error != null || _deleting
+        footer: _error != null || _deleting || done
             ? Semantics(
                 liveRegion: true,
                 child: DesktopPromptMessage(
-                  _error ?? 'Deleting…',
+                  _error ?? _kept ?? 'Deleting…',
                   color: _error == null ? DesktopChrome.muted : danger,
                 ),
               )
@@ -173,7 +203,7 @@ class _DeleteHarnessPromptState extends State<_DeleteHarnessPrompt> {
               child: Text(closeLabel),
             ),
           ),
-          if (!_deleting)
+          if (!_deleting && !done)
             Tooltip(
               message:
                   'Delete · ${terminalPromptHint(context, 'picker.accept', 'enter')}',

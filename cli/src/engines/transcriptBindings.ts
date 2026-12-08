@@ -1,4 +1,5 @@
 /** Eager native transcript authority shared by binding, Stop and resume preflight. */
+import type { BigIntStats } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { env } from '../config/env.js'
@@ -6,7 +7,11 @@ import { engineHomeSnapshot, sessionRoots, type EngineHomeSnapshot } from '../li
 import { staysInside } from '../lib/pathContainment.js'
 import { controlIdentity as claudeIdentity } from './claude/sessionStore.js'
 import { PI_CONTROL_IDENTITY } from './pi/contract.js'
-import { cursorDataDir } from './cursor/contract.js'
+import { CURSOR_TRANSCRIPT, cursorDataDir } from './cursor/contract.js'
+import { GROK_TRANSCRIPT } from './grok/contract.js'
+import { AGY_TRANSCRIPT } from './agy/contract.js'
+import { COPILOT_TRANSCRIPT } from './copilot/contract.js'
+import { transcriptNamed } from './kit/sessionLocation.js'
 import { NativeFiles } from './kit/nativeFiles.js'
 import type { ControlIdentityRule } from './kit/controlIdentity.js'
 import { nativeFileKey } from './kit/nativePaths.js'
@@ -33,6 +38,22 @@ export const engineKeepsTranscriptFile = (engine: AgentEngine): boolean => trans
 export const needsHomeCatalog = (engine: AgentEngine, profile?: string | null): boolean =>
   transcriptRoot[engine] === 'store' && !(sessionStoreOf(engine)?.sessions.profile && profile)
 
+/** The engines that declare where a conversation's transcript lies (their contracts' `*_TRANSCRIPT`). */
+export const transcriptLocations = { cursor: CURSOR_TRANSCRIPT, grok: GROK_TRANSCRIPT, agy: AGY_TRANSCRIPT, copilot: COPILOT_TRANSCRIPT }
+
+/** Whether `path` is named as `engine`'s transcript of conversation `id`: by the engine's declared layout where it has
+ *  one (#4901: Antigravity's sits two folders below its conversation's, which the id-in-name forms never took, so no
+ *  Antigravity harness could be deleted), else by the id in the file's name or its folder's. */
+export function transcriptNamedFor(engine: AgentEngine, id: string, path: string, platform: NodeJS.Platform = process.platform): boolean {
+  const windows = platform === 'win32'
+  if (Object.hasOwn(transcriptLocations, engine)) {
+    return transcriptNamed(transcriptLocations[engine as keyof typeof transcriptLocations], id, path, windows)
+  }
+  const [name, folder] = path.split(windows ? /[\\/]/ : '/').reverse()
+  return folder === id || name === `${id}.jsonl` || name === `${id}.json`
+    || name.endsWith(`-${id}.jsonl`) || name.endsWith(`_${id}.jsonl`)
+}
+
 /** One explicit load batch can reuse root ancestry, including absent roots, then fence it
  * once before publishing its dependent rows. This proof never survives the operation. */
 export function transcriptRootEvidence(engine: AgentEngine, profile?: string, snapshot?: EngineHomeSnapshot) {
@@ -49,8 +70,8 @@ export function transcriptRootEvidence(engine: AgentEngine, profile?: string, sn
 }
 
 /** A deterministic engine locator can precede its directories. Retain the first
- * missing component and its owned ancestor; a dangling alias is not absence. */
-function futureDirectory(files: NativeFiles, path: string): { path: string; present: boolean } {
+ * missing component and its owned ancestor (the anchor); a dangling alias is not absence. */
+function futureDirectory(files: NativeFiles, path: string): { path: string; present: boolean; anchor: { path: string; info: BigIntStats } } {
   if (path.split('/').includes('..')) return nativeUnavailable('an unwritten transcript has an unresolved parent step')
   const suffix: string[] = []
   for (let at = path;; at = dirname(at)) {
@@ -64,21 +85,40 @@ function futureDirectory(files: NativeFiles, path: string): { path: string; pres
       if (suffix.length && !files.paths.absentLeaf(join(location.path, suffix[0]))) {
         return nativeUnavailable('the announced transcript ancestor is not a proven absent leaf')
       }
-      return { path: join(location.path, ...suffix), present: !suffix.length }
+      return { path: join(location.path, ...suffix), present: !suffix.length, anchor: location }
     }
     if (suffix.length >= 64 || at === dirname(at)) return nativeUnavailable('the unwritten transcript ancestor limit was reached')
     suffix.unshift(basename(at))
   }
 }
 
+/** Cursor names a transcript `agent-transcripts/<id>/<id>.jsonl`. */
+const cursorShaped = (actual: string): boolean => !!basename(actual).replace(/\.jsonl$/, '')
+  && basename(dirname(actual)) === basename(actual).replace(/\.jsonl$/, '') && basename(dirname(dirname(actual))) === 'agent-transcripts'
+
 /** A caller can supply its explicit synchronous batch proofs and verify them before publication.
- * Only core-derived locators may name directories that the engine has not written yet. */
+ * Only core-derived locators may name directories that the engine has not written yet. `'gone'` proves a
+ * recorded transcript absent from its nearest existing folder, for deleting it (`absent`). */
 export function transcriptEvidence(engine: AgentEngine, path: string, profile?: string,
-  allowMissing: boolean | 'derived' = false, snapshot?: EngineHomeSnapshot, roots?: ReturnType<typeof transcriptRootEvidence>,
+  allowMissing: boolean | 'derived' | 'gone' = false, snapshot?: EngineHomeSnapshot, roots?: ReturnType<typeof transcriptRootEvidence>,
 ) {
   const files = new NativeFiles(), root = transcriptRoot[engine]
   const scope = roots ?? transcriptRootEvidence(engine, profile, snapshot)
   const location = root ? files.file(path, true) : null
+  if (!location && allowMissing === 'gone') {
+    // 102 stopped Claude Code harnesses on one Mac had lost their transcript and its project folder, and the
+    // parent-only proof below could not confirm the absence, so none could be deleted (#4901). The nearest folder
+    // that exists stands in for the parent: owned, a directory, a root or inside one, the first missing step below
+    // it a proven absent leaf (never a dangling link), and every step held unchanged until `verify`.
+    const missing = futureDirectory(files, dirname(path)), actual = join(missing.path, basename(path))
+    if (missing.present && !files.paths.absentLeaf(actual)) return nativeUnavailable('the announced transcript is not a proven absent leaf')
+    const { anchor } = missing, key = nativeFileKey(anchor.info)
+    const matchingRoots = scope.directories.filter(directory => nativeFileKey(directory.info) === key
+      || files.paths.within(anchor.path, [directory.info]))
+    return { valid: matchingRoots.length > 0 && (engine !== 'cursor' || cursorShaped(actual)), files, matchingRoots,
+      absent: { path: actual, anchor: key },
+      verify(selected = path): void { files.verify(selected); if (!roots) scope.verify() } }
+  }
   if (!location && allowMissing === 'derived') {
     if (typeof root !== 'function') return nativeUnavailable('the unwritten transcript has no deterministic root')
     const parent = futureDirectory(files, dirname(path)), declared = futureDirectory(files, root())
@@ -101,9 +141,7 @@ export function transcriptEvidence(engine: AgentEngine, path: string, profile?: 
   }
   const actual = location?.path ?? (parent ? join(parent.path, basename(path)) : null)
   const matchingRoots = actual ? scope.directories.filter(directory => files.paths.within(actual, [directory.info])) : []
-  const valid = !!actual && matchingRoots.length > 0 && (engine !== 'cursor'
-    || (!!basename(actual).replace(/\.jsonl$/, '') && basename(dirname(actual)) === basename(actual).replace(/\.jsonl$/, '')
-      && basename(dirname(dirname(actual))) === 'agent-transcripts'))
+  const valid = !!actual && matchingRoots.length > 0 && (engine !== 'cursor' || cursorShaped(actual))
   return {
     valid, files, matchingRoots,
     verify(selected = path): void { files.verify(selected); if (!roots) scope.verify() },

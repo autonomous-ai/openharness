@@ -1345,6 +1345,40 @@ describe('harness delete', () => {
     expect(requests('agent_purge').map((r) => r.sessionId)).toEqual([null, null])
   })
 
+  it('deletes a harness stopped 8 days ago, by name and by id; an agent that did not start it is refused', async () => {
+    const stoppedAt = new Date(NOW - 8 * 86_400_000).toISOString()
+    const old = { status: 'stopped', tmuxPane: null, createdAt: '2026-09-20T10:00:00Z', updatedAt: stoppedAt } as const
+    for (const asked of ['week-old', 'f3a1c2d4-0000-4000-8000-000000000001']) {
+      const { d, run, requests } = setupDelete()
+      d.frames.push(frame('f3a1c2d4-0000-4000-8000-000000000001', { ...old, name: 'week-old' }))
+      expect((await run([asked])).code).toBe(EXIT.ok)
+      expect(requests('agent_purge').map((r) => [r.agentId, r.mode])).toEqual([
+        ['f3a1c2d4-0000-4000-8000-000000000001', 'inspect'], ['f3a1c2d4-0000-4000-8000-000000000001', 'delete']])
+    }
+    const agent = setupDelete({ deleted: true }, {})
+    agent.d.frames.push(frame('f3a1c2d4-0000-4000-8000-000000000001', { ...old, name: 'week-old' }))
+    expect((await agent.run(['week-old'])).code).toBe(EXIT.refused)
+    expect(agent.requests('agent_purge')).toEqual([])
+  })
+
+  it('deletes a Terminal closed months ago, by its id, with no conversation; an agent may not', async () => {
+    // A person's terminals closed in September: `harness delete <id>` said "No harness named" (#4901).
+    const ID = 'd0b18619-a310-4ce9-a7ac-3fd3c6911fb9'
+    const shell = frame(ID, { engine: 'terminal', sessionId: '', name: '', status: 'stopped', tmuxPane: null,
+      createdAt: '2026-09-24T08:00:00Z', updatedAt: '2026-09-25T09:00:00Z' })
+    const { d, run, requests } = setupDelete()
+    d.frames.push(shell)
+    expect(await run([ID, '--json'])).toMatchObject({ code: EXIT.ok, out: [JSON.stringify({ name: 'd0b18619', id: ID, deleted: true, kept: [] })] })
+    expect(requests('agent_purge')).toEqual([
+      { agentId: ID, sessionId: null, createdAt: Date.parse('2026-09-24T08:00:00Z'), mode: 'inspect' },
+      { agentId: ID, sessionId: null, createdAt: Date.parse('2026-09-24T08:00:00Z'), mode: 'delete', reviewId: 'r1', choices: { sessionData: true, worktreeData: false } },
+    ])
+    const agent = setupDelete({ deleted: true }, {})
+    agent.d.frames.push(shell)
+    expect((await agent.run([ID])).code).toBe(EXIT.refused)
+    expect(agent.requests('agent_purge')).toEqual([])
+  })
+
   it('says what was kept and why', async () => {
     const { run } = setupDelete({ deleted: true, kept: [{ what: 'engine-store', reason: KEPT }] })
     expect((await run(['claw'])).out).toEqual(['claw on studio: deleted. Everything Harness kept of it is erased.', KEPT])

@@ -1,11 +1,10 @@
 /** Eager location facts for session control. Optional engine interpretation is never consulted. */
 import { lstat, realpath } from 'node:fs/promises'
-import { CURSOR_TRANSCRIPT } from './cursor/contract.js'
-import { GROK_TRANSCRIPT } from './grok/contract.js'
-import { AGY_PROCESS_SESSION, AGY_TRANSCRIPT } from './agy/contract.js'
-import { COPILOT_PROCESS_SESSION, COPILOT_TRANSCRIPT } from './copilot/contract.js'
+import { AGY_PROCESS_SESSION } from './agy/contract.js'
+import { COPILOT_PROCESS_SESSION } from './copilot/contract.js'
 import { homeShaped } from './kit/processFacts.js'
 import { locateProcessSession, locateTranscript } from './kit/sessionLocation.js'
+import { transcriptLocations } from './transcriptBindings.js'
 import { inspectTranscriptPath } from '../lib/registry.js'
 import { env } from '../config/env.js'
 import { heldHome } from '../lib/processHeldFiles.js'
@@ -17,11 +16,10 @@ import { isInteractiveSource, readStoreSessionSource } from './kit/storeSource.j
 import { IdentityReadUnavailable } from './kit/identityScan.js'
 import type { AgentEngine } from './types.js'
 
-const transcripts = { cursor: CURSOR_TRANSCRIPT, grok: GROK_TRANSCRIPT, agy: AGY_TRANSCRIPT, copilot: COPILOT_TRANSCRIPT }
-export type LocatedEngine = keyof typeof transcripts
+export type LocatedEngine = keyof typeof transcriptLocations
 
 export function transcriptOf(engine: LocatedEngine, home: string, id: string, cwd?: string): Promise<string | null> {
-  return locateTranscript(transcripts[engine], home, id, { cwd,
+  return locateTranscript(transcriptLocations[engine], home, id, { cwd,
     ...(engine === 'cursor' ? { valid: (path: string) => inspectTranscriptPath(engine, path) } : {}),
   })
 }

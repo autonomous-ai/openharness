@@ -121,3 +121,15 @@ test('worktree-only deletion forwards explicit choices and exact reviewed path',
   assert.equal((await deleteHarness(selected, { ...options, choices: { sessionData: false, worktreeData: false } })).ok, false)
   assert.equal(calls.length, 1)
 })
+
+test('a delete that kept the engine conversation carries its reasons, at most three', async () => {
+  const selected = row(), options = { reviewId: 'reviewed', choices: { sessionData: true, worktreeData: false } }
+  const reason = n => ({ what: 'engine-store', reason: `OpenCode's conversation is kept: reason ${n}.` })
+  const deleted = kept => deleteHarness(selected, { ...options, rpc: async () => ({ deleted: true, sessionDeleted: true, kept }) })
+  const result = await deleted([reason(1), {}, reason(2), reason(3), reason(4)])
+  assert.equal(result.ok, true); assert.equal(result.sessionDeleted, true)
+  assert.deepEqual(result.kept, [1, 2, 3].map(n => `OpenCode's conversation is kept: reason ${n}.`))
+  assert.deepEqual((await deleted('x')).kept, [])
+  assert.deepEqual((await deleted([{}])).kept, [])
+  assert.deepEqual((await deleted(undefined)).kept, [])
+})
