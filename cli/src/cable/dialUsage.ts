@@ -3,8 +3,8 @@
 // a name: the sink's file is read and sent by the gateway.
 
 import {
-  DIAL_FIRST_AGENT_BUCKETS, DIAL_USAGE_AGENTS_MAX, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_VOICE_OUTCOMES,
-  DIAL_WAIT_BUCKETS, DIAL_WAITING_CLARIFIED, DIAL_WAITING_HEARD, DIAL_WAITING_TIMES,
+  DIAL_FIRST_AGENT_BUCKETS, DIAL_NOTICE_OPEN_BUCKETS, DIAL_USAGE_AGENTS_MAX, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS,
+  DIAL_VOICE_OUTCOMES, DIAL_WAIT_BUCKETS, DIAL_WAITING_CLARIFIED, DIAL_WAITING_HEARD, DIAL_WAITING_TIMES,
   type DialCodexPluginState, type DialCodexVersion, type DialFileMetric, type DialNoNudge, type DialOpenEnd, type DialOtherApp,
   type DialRecognition, type DialSkillEngine, type DialUsageEngine, type DialUsageHost, type DialUsageSink,
   type DialValueCount, type DialVoiceEnd, type DialVoiceFailure, type DialWaitingAgent, type DialWaitingTime,
@@ -64,6 +64,14 @@ export interface DialUsage {
   /** Each notice the devices answer (cable/notices.ts `count`): `agent` is a notice naming no engine, counted `other`.
    *  One answered `not needed` is no use: the log's tally has it alone, as the backend's list of answers does not. */
   noticed(engine: 'claude' | 'codex' | 'agent', result: NoticeResult, kind: NoticeKind): void
+  /** The devices reminded an agent of its open cards at a stop (cable/noticeReminder.ts); then each card it closed in the
+   *  turn after, once a card, and each new card it rang there. No state, no dial needed. */
+  noticeReminded(): void
+  noticeReminderClosed(): void
+  noticeReminderRang(): void
+  /** [open]: the agent's open waiting and plain cards, told at each new card. The agent counts once a UTC day in each
+   *  bucket of DIAL_NOTICE_OPEN_BUCKETS it reaches, at the card that reaches it: no timer waits for the day's end. */
+  noticeOpen(agentId: string, open: number): void
   /** A waiting card was shown, and what one became (waitingOutcome). Neither asks for a dial attached: its agent may close
    *  it after an unplug. */
   waitingShown(agent: DialWaitingAgent): void
@@ -114,6 +122,9 @@ const ANNOUNCED_MAX = 16
 const WAITS_MAX = 64
 // Far above the agents one person runs in a day; past it a day's later agents go uncounted, never twice.
 const HOOKED_MAX = 256
+const OPEN_AGENTS_MAX = 256
+// The fewest open cards of each bucket of DIAL_NOTICE_OPEN_BUCKETS, in its order.
+const OPEN_EDGES = [1, 2, 4]
 
 export function dialEngine(engine: string): DialUsageEngine {
   return (DIAL_USAGE_ENGINES as readonly string[]).includes(engine) ? engine as DialUsageEngine : 'other'
@@ -175,6 +186,8 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
   const shownToday = new Set<string>()
   const agentCounts = new Map<DialFileMetric, number>()
   const hookedToday = new Set<string>()
+  // agent → how many open buckets it counted in today, the lowest first.
+  const openToday = new Map<string, number>()
   const today = () => {
     const current = utcDay(now())
     if (current === day) return
@@ -182,6 +195,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
     shownToday.clear()
     agentCounts.clear()
     hookedToday.clear()
+    openToday.clear()
   }
 
   const midnight = () => {
@@ -564,6 +578,31 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       add(`dial_notice_${e}_installation_days`)
       add(`dial_notice_${result === 'no dial' ? 'no_dial' : result}`)
       add(`dial_notice_${kind}`)
+      // From this CLI on, the devices refuse a card only at a full limit: an older CLI's `limited` was also its timing.
+      if (result === 'limited') add('dial_notice_limited_full')
+    },
+
+    noticeReminded() {
+      add('dial_notice_reminded')
+    },
+
+    noticeReminderClosed() {
+      add('dial_notice_reminder_closed')
+    },
+
+    noticeReminderRang() {
+      add('dial_notice_reminder_rang')
+    },
+
+    noticeOpen(agentId, open) {
+      today()
+      const counted = openToday.get(agentId) ?? 0
+      const reached = OPEN_EDGES.filter(edge => open >= edge).length
+      if (reached <= counted || (counted === 0 && openToday.size >= OPEN_AGENTS_MAX)) return
+      openToday.set(agentId, reached)
+      // A bucket reached counts those under it too, so cards that came at once (restored ones moved onto the agent)
+      // count as cards rung one by one would.
+      for (const b of DIAL_NOTICE_OPEN_BUCKETS.slice(counted, reached)) add(`dial_notice_open_max_${b}`)
     },
 
     waitingShown(agent) {
@@ -632,6 +671,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       shownToday.clear()
       agentCounts.clear()
       hookedToday.clear()
+      openToday.clear()
     },
   }
 }
