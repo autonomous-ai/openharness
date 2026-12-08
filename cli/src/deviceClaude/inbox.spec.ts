@@ -7,13 +7,15 @@
  * stand in for Claude Code's (`claude.exe` → `harness.exe` → this `node.exe`).
  */
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { READY_MS, WAIT_MS } from '../cable/hosts/inbox.js'
 import { daemonRecordPath, writeDaemonRecord } from '../lib/daemonRecord.js'
 import { listenLocalSocket, unixSocketPath } from '../lib/localSocket.js'
 import { ensureDaemonToken } from '../lib/windows/pipeAuth.js'
+import { WINDOWS_PS_TIMEOUT_MS } from '../lib/windows/processTable.js'
 import { CALLER_LIVENESS, createDaemonProof, followInbox, type InboxDeps } from './inbox.js'
 
 const PORT = 4997
@@ -149,7 +151,7 @@ function processes(...tables: Array<() => Row[] | null>) {
 /**
  * The follower started, with its lines and waits recorded; the write of line [stopAt] fails, as one to a closed stdout
  * does. Its clock moves a second at each read unless a test gives one: every poll was held, as a daemon with a dial
- * holds it.
+ * holds it. Its random source gives 0 unless a test gives one: each wait is the shortest it may be.
  */
 function start(dir: string, options: Partial<InboxDeps> & { id?: string; stopAt?: number } = {}) {
   const lines: string[] = []
@@ -164,7 +166,7 @@ function start(dir: string, options: Partial<InboxDeps> & { id?: string; stopAt?
     },
     wait: async (ms) => { waits.push(ms) },
     pid: NODE, ppid: HARNESS, liveness: processes(() => table()).liveness,
-    now: stepping(1_000),
+    now: stepping(1_000), random: () => 0,
     ...deps,
   }).then((code) => {
     ended.done = true
@@ -199,7 +201,8 @@ describe('the inbox follower on Windows', () => {
     // The text whole, as one line: its newline is escaped.
     expect(lines).toEqual(['{"text":"hi & 100% \\"x\\"\\nnext"}', '{}', OFF])
     expect(JSON.parse(lines[0]!)).toEqual({ text })
-    expect(waits).toEqual([])
+    // The held {} polls again after a wait of up to 1 s at random, here none.
+    expect(waits).toEqual([0])
     const poll = { method: 'POST', url: '/api/hook/inbox', body: JSON.stringify({ sessionId: SESSION }) }
     expect(seen).toEqual([poll, poll, poll])
   })
@@ -246,6 +249,22 @@ describe('the inbox follower on Windows', () => {
     expect(await follow(dir, { now: () => 0 })).toEqual({ code: 0, lines: ['{"text":"hi"}', OFF], waits: [] })
   })
 
+  // The devices count a mod ready, and keep words for its next poll, 5 s after its last poll closed (cable/hosts/inbox.ts
+  // READY_MS and WAIT_MS), sized past this follower's table read before a poll once a minute. The wait after a held {}
+  // comes on top of that read: both at their longest leave a second for the rest (the line, the settings, the pipe), or
+  // words said as a hold ends are refused with the mod still there.
+  // The Mac mod's spread is the same (plugins/harness-device/hooks/device.js REPOLL_SPREAD_MS), read from the file it
+  // ships, so neither client's bound moves without the other's.
+  it('a held {} polls again within the devices\' 5 s with a second to spare, after the longest wait and table read', async () => {
+    const { dir } = await windowsDaemon([{ status: 200, body: {} }])
+    const { waits } = await follow(dir, { stopAt: 1, random: () => 1 - Number.EPSILON })
+    expect(waits).toHaveLength(1)
+    expect(waits[0]! + WINDOWS_PS_TIMEOUT_MS + 1_000).toBeLessThanOrEqual(Math.min(READY_MS, WAIT_MS))
+    const mod = readFileSync(new URL('../../../plugins/harness-device/hooks/device.js', import.meta.url), 'utf8')
+    const macSpread = /^const REPOLL_SPREAD_MS = ([\d_]+)$/m.exec(mod)?.[1]
+    expect(waits[0]! + 1).toBe(Number(macSpread?.replaceAll('_', '')))
+  })
+
   it('a 503 NO_DEVICE waits a minute, prints {} and polls again', async () => {
     const { dir, seen } = await windowsDaemon([{ status: 503, body: { error: 'NO_DEVICE' } }])
     expect(await follow(dir)).toEqual({ code: 0, lines: ['{}', OFF], waits: [60_000] })
@@ -289,7 +308,7 @@ describe('the inbox follower on Windows', () => {
       { status: 200, body: null },
       { status: 200, body: { text: longest } },
     ])
-    expect(await follow(dir)).toEqual({ code: 0, lines: ['{}', '{}', '{}', '{}', JSON.stringify({ text: longest }), OFF], waits: [] })
+    expect(await follow(dir)).toEqual({ code: 0, lines: ['{}', '{}', '{}', '{}', JSON.stringify({ text: longest }), OFF], waits: [0, 0, 0, 0] })
   })
 
   // Review Focus 6: `harness.exe` starts this `node.exe` with no job object, and Windows kills no child.
@@ -399,7 +418,7 @@ describe('the inbox follower on Windows, once its caller is gone', () => {
     await vi.advanceTimersByTimeAsync(180_000)
     expect(follower.ended.done).toBe(false)
     first.answer({ status: 200, body: { text: 'hi' } })
-    expect(await follower.run).toEqual({ code: 0, lines: ['{"text":"hi"}', '{}', OFF], waits: [] })
+    expect(await follower.run).toEqual({ code: 0, lines: ['{"text":"hi"}', '{}', OFF], waits: [0] })
     expect(counts.rows).toBe(4)
   })
 
@@ -425,6 +444,63 @@ describe('the inbox follower on Windows, once its caller is gone', () => {
   })
 })
 
+/** A random source in [0, 1) that gives the same values each run (mulberry32). */
+function seeded(seed: number): () => number {
+  let state = seed
+  return () => {
+    state = (state + 0x6d2b79f5) | 0
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state)
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296
+  }
+}
+
+/** The most of [waits] that end in one millisecond, each counted from one moment. */
+const peak = (waits: number[]): number => {
+  const counts = new Map<number, number>()
+  for (const wait of waits) counts.set(Math.floor(wait), (counts.get(Math.floor(wait)) ?? 0) + 1)
+  return Math.max(...counts.values())
+}
+
+/**
+ * Many sessions' followers poll one daemon, whose accept queue holds 128 connections on macOS (SOMAXCONN): a burst of
+ * 1024 polls had 712 refused (#4833). Two moments line them up: a restart refuses every poll at once, and a dial that
+ * starts watching answers every held poll `{}` at once. Each follower here meets that moment alone and its next wait is
+ * kept: all of them counted from the one moment, none may come back with more than 128 others in one millisecond, and
+ * each must be polling again within 90 s.
+ */
+describe('the inbox followers of many sessions', () => {
+  const CROWD = 300
+  const BACKLOG = 128
+
+  it('refused at once by a restart, they poll again 60 to 75 s later, at most 128 in any millisecond', async () => {
+    const { dir } = await windowsDaemon([])
+    rmSync(daemonRecordPath(dir, PORT))
+    const random = seeded(4833)
+    const waits: number[] = []
+    for (let session = 0; session < CROWD; session++) waits.push(...(await follow(dir, { stopAt: 1, random })).waits)
+    expect(waits).toHaveLength(CROWD)
+    for (const wait of waits) {
+      expect(wait).toBeGreaterThanOrEqual(60_000)
+      expect(wait).toBeLessThan(75_000)
+    }
+    expect(peak(waits)).toBeLessThanOrEqual(BACKLOG)
+  })
+
+  it('answered {} at once by a dial that starts watching, they poll again within 1 s, at most 128 in any millisecond', async () => {
+    const { dir } = await windowsDaemon(Array.from({ length: CROWD }, () => ({ status: 200, body: {} })))
+    const random = seeded(4833)
+    const waits: number[] = []
+    for (let session = 0; session < CROWD; session++) waits.push(...(await follow(dir, { stopAt: 1, random })).waits)
+    expect(waits).toHaveLength(CROWD)
+    for (const wait of waits) {
+      expect(wait).toBeGreaterThanOrEqual(0)
+      expect(wait).toBeLessThan(1_000)
+    }
+    expect(peak(waits)).toBeLessThanOrEqual(BACKLOG)
+  })
+})
+
 describe('the inbox follower\'s caller watch', () => {
   it('counts a pid it may not signal as running: a live session\'s follower is never ended', () => {
     const denied = Object.assign(new Error('kill EPERM'), { code: 'EPERM' })
@@ -444,7 +520,7 @@ describe('the inbox follower on macOS', () => {
     const served = await listenLocalSocket(inboxHandler([{ status: 200, body: { text: 'hi' } }, { status: 200, body: {} }], seen), unixSocketPath(dir, PORT, 'darwin')!)
     cleanup.push(served.close)
     const { counts, proof } = tableProof()
-    expect(await follow(dir, { platform: 'darwin', proof })).toEqual({ code: 0, lines: ['{"text":"hi"}', '{}', OFF], waits: [] })
+    expect(await follow(dir, { platform: 'darwin', proof })).toEqual({ code: 0, lines: ['{"text":"hi"}', '{}', OFF], waits: [0] })
     expect(seen).toHaveLength(3)
     expect(counts.rows).toBe(0)
   })

@@ -147,8 +147,8 @@ describe('Inbox', () => {
     expect(forgotten.value).toBeUndefined()
   })
 
-  // The mod opens its next poll at once after one closes. Counted ready for 35 s, a mod waiting out its minute after a
-  // refused poll was offered words that then waited 5 s and were lost (Diego, CLI 0.6.90).
+  // The mod opens its next poll within a second of one closing. Counted ready for 35 s, a mod waiting out its minute
+  // after a refused poll was offered words that then waited 5 s and were lost (Diego, CLI 0.6.90).
   it('ready: open, closed 4,999 ms ago, not closed 5 s ago, never polled', () => {
     const t = setup()
     void t.inbox.poll('p1', 's1')
