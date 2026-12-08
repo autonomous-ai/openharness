@@ -3002,6 +3002,24 @@ describe('a delivery sent while the agent works', () => {
     t.controller.forget('s1')
   })
 
+  it('types the next one at once when the one ahead is refused before its paste, the turn still running', async () => {
+    vi.useFakeTimers()
+    let check!: (hold: string | null) => void
+    const t = setup('claude', { beforeTeamWrite: vi.fn((_session: unknown, deliveryId?: string) => deliveryId === 'team:service:messages:1'
+      ? new Promise<string | null>(resolve => { check = resolve }) : Promise.resolve(null)) })
+    t.controller.setTurnOpen('s1', true)
+    t.controller.submit('s1', 'one', 'team:service:messages:1')
+    t.controller.submit('s1', 'two', 'team:service:messages:2')
+    await vi.advanceTimersByTimeAsync(1)
+    // Its mailbox took "one" back for the hook meanwhile: refused, nothing typed. "two" waited only for it.
+    check('team_waiting_control')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(t.inject.mock.calls.map(([, text]) => text)).toEqual(['two'])
+    expect(t.events('team:service:messages:1')).toEqual(['queued', 'rejected team_waiting_control'])
+    expect(t.events('team:service:messages:2')).toEqual(['queued', 'delivered', 'unknown typed_mid_turn'])
+    t.controller.forget('s1')
+  })
+
   it('awaits its own turn when the running turn ends before it is typed', async () => {
     vi.useFakeTimers()
     let valid!: (ok: boolean) => void
