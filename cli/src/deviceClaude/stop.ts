@@ -36,12 +36,16 @@ export const DIAL_STOP_REASON = 'Harness: if your question needs the person, rin
  * [line] as what [engine] reads from a Stop hook to work on, on one line. Claude Code shows a block to the person as a
  * problem, and the hook's additional context as plain text, and goes on with either. Codex gets the block: its Stop
  * output schema allows no other property (codex-rs/hooks/schema/generated/stop.command.output.schema.json), so it would
- * reject hookSpecificOutput.
+ * reject hookSpecificOutput. Every non-ASCII code unit is a `\uXXXX` escape: a card head is the agent's own text, and
+ * on Windows both engines take the hook's output through PowerShell (`[Console]::Out.Write("$o")`, the plugin's
+ * hooks.json and codex.json), which decodes it in the console's code page, so a Vietnamese or Japanese head under CP932
+ * or CP936 would reach the agent garbled.
  */
 export function stopOutput(engine: 'claude' | 'codex', line: string): string {
-  return engine === 'claude'
+  const output = engine === 'claude'
     ? JSON.stringify({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: line } })
     : JSON.stringify({ decision: 'block', reason: line })
+  return output.replace(/[^\x00-\x7f]/g, (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`)
 }
 
 /** Code points of the answer's end looked at: a question asked earlier in a long answer is not the turn's ask. */
