@@ -588,24 +588,25 @@ export const NUDGE_PER_SECOND = 1
 /** The longest nudge, with a 128-character session id, is 203 bytes. */
 export const NUDGE_MAX_BYTES = 256
 
-/** [again]: the stop is the second look (`stop_hook_active`). */
-export interface NudgeAsk { engine: 'claude' | 'codex'; sessionId: string; ask: boolean; again: boolean }
+/** [again]: the stop is the second look (`stop_hook_active`); absent from a hook older than the reminder, which reads no
+ *  answer but `{ nudge }` (its `isYes` refuses another key, and its cap is 1 KiB). */
+export interface NudgeAsk { engine: 'claude' | 'codex'; sessionId: string; ask: boolean; again?: boolean }
 
 /** Whether the agent gets a second look, and, when it is reminded, its open cards (docs/plans/2026-12-08-dial-needs-list-design.md). */
 export interface NudgeAnswer { nudge: boolean; cards?: ReminderCard[] }
 
 /** A Stop hook's report, from `harness device claude stop` or `codex stop`: handed on as four typed fields, answered
  *  `{ nudge }`, or `{ nudge, cards }` when the agent is reminded of its open cards. It keeps nothing and logs nothing: the
- *  id names a person's session. A hook older than the reminder sends no `again`: its stop reads as a first look, as every
- *  stop of it did. */
+ *  id names a person's session. A hook older than the reminder sends no `again`, handed on absent: the devices answer it
+ *  `{ nudge }` alone. */
 export function nudgeHandler(nudge: (ask: NudgeAsk) => NudgeAnswer): ListenerHandler {
   return {
     maxBytes: NUDGE_MAX_BYTES,
     perSecond: NUDGE_PER_SECOND,
-    handle: ({ engine, sessionId, ask, again = false }) => {
+    handle: ({ engine, sessionId, ask, again }) => {
       if (!NOTICE_ENGINES.has(engine)) return REFUSED
       if (typeof sessionId !== 'string' || !NOTICE_SESSION.test(sessionId)) return REFUSED
-      if (typeof ask !== 'boolean' || typeof again !== 'boolean') return REFUSED
+      if (typeof ask !== 'boolean' || (again !== undefined && typeof again !== 'boolean')) return REFUSED
       return nudge({ engine: engine as NudgeAsk['engine'], sessionId, ask, again })
     },
   }
