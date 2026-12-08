@@ -315,6 +315,10 @@ describe('the viewers in their own process', () => {
     expect(viewers.port.stop).toHaveBeenCalledOnce()
   })
 
+  it('has its own process end by SIGKILL once stopped: Node would join the folder-watch worker, 37-126 s on a loaded Mac (#4917)', () => {
+    expect(setup().handle.exitsByKill).toBe(true)
+  })
+
   it('says so when its viewers fail to stop: its process goes all the same (services/process.ts)', async () => {
     const viewers = fakeViewers()
     viewers.port.stop.mockRejectedValue(new Error('a watch would not close'))
