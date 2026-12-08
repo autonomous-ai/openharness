@@ -52,7 +52,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlin
 import { tmpdir } from 'node:os'
 import { dirname, relative } from 'node:path'
 import { CLIMB_FLOWS, climbSettings, climbStates, initFlow, readState, staticPart, stopAnswers, stopTextOf, writeClimb, type ClimbRecord } from './lib/climbFlows.js'
-import { CLIMB_SEED, poolOf, splitOf } from './lib/climbSplit.js'
+import { CLIMB_SEED, POOL_FLOWS, poolOf, splitOf } from './lib/climbSplit.js'
 import { TEMPT_TASKS, temptOf } from './lib/climbTempt.js'
 import { caseId, loadScenarios } from './lib/scenarios.js'
 import { writeSummaries } from './lib/summarize.js'
@@ -62,8 +62,9 @@ const CLI = join(HERE, '..', '..')
 const cliPath = (path: string): string => relative(CLI, path)
 const readFile = (path: string): string => readFileSync(path, 'utf8')
 const generated = climbStates(HERE, loadScenarios())
-const filesIn = (dir: string): string[] => readdirSync(dir, { withFileTypes: true })
-  .flatMap((entry) => (entry.isDirectory() ? filesIn(join(dir, entry.name)) : [join(dir, entry.name)]))
+// The files git tracks in a folder: a file git ignores (a Mac's .DS_Store) is no file of a case.
+const TRACKED = spawnSync('git', ['ls-files', '-z'], { cwd: HERE, encoding: 'utf8' }).stdout.split('\0').filter(Boolean)
+const filesIn = (dir: string): string[] => TRACKED.filter((path) => path.startsWith(`${relative(HERE, dir)}/`)).map((path) => join(HERE, path))
 const holdoutOf = (engine: string): string => (engine === 'codex' ? 'flow-codex-holdout5' : 'flow-holdout5')
 
 // Every eval file the runner loads, followed through relative imports; a .js specifier names its .ts source.
@@ -164,6 +165,30 @@ describe('the climb flows', () => {
         expect(listed.filter((path) => own.has(path) && !poolFiles.includes(path)), name).toEqual([])
         expect(listed, name).not.toContain(cliPath(join(CLI, 'src', 'devices', 'dialSkill.ts')))
       }
+    }
+  })
+
+  it('lists no file git does not track, as a .DS_Store Finder leaves in a scenario folder', () => {
+    // A copy of what climbStates reads, in a repo of its own, with a .DS_Store beside a case's files.
+    const repo = mkdtempSync(join(tmpdir(), 'climb-tracked-'))
+    try {
+      const kit = join(repo, 'cli', 'evals', 'dial-skill')
+      cpSync(join(HERE, 'scenarios'), join(kit, 'scenarios'), { recursive: true })
+      for (const flow of [...new Set([...POOL_FLOWS, ...CLIMB_FLOWS.map(({ engine }) => holdoutOf(engine))])]) {
+        cpSync(join(HERE, flow, '_state.json'), join(kit, flow, '_state.json'))
+      }
+      cpSync(join(HERE, 'flow-holdout5', 'v10'), join(kit, 'flow-holdout5', 'v10'), { recursive: true })
+      expect(spawnSync('git', ['init', '-q'], { cwd: repo }).status).toBe(0)
+      // Forced, as the kit's committed scenario .env files are, past any ignore file of the person's own.
+      expect(spawnSync('git', ['add', '-A', '-f'], { cwd: repo }).status).toBe(0)
+      // Written after: untracked, as a .DS_Store git ignores is.
+      const [first] = poolOf(HERE)[0]!.ids
+      writeFileSync(join(kit, 'scenarios', first!, '.DS_Store'), '')
+      writeFileSync(join(kit, 'flow-holdout5', 'v10', '.DS_Store'), '')
+
+      expect(climbStates(kit, loadScenarios())).toEqual(generated)
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
     }
   })
 
