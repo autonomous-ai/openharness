@@ -1082,7 +1082,8 @@ describe('renderHandoff', () => {
 
   it('lists the files changed and skips turns with nothing said', () => {
     const md = render({ turns: [turn(0, { tools: 'Edit /w/src/a.ts' }), talk(1, 'q', 'a')] })
-    expect(section(md, '### Files changed', '## Looking')).toContain('- `src/a.ts`')
+    // A changed file is named relative to the folder with the host's separator: `src\a.ts` on Windows.
+    expect(section(md, '### Files changed', '## Looking')).toContain(`- \`${join('src', 'a.ts')}\``)
     expect(section(md, '## Conversation', '## Where')).not.toContain('### Turn 1')
   })
 
@@ -1113,7 +1114,8 @@ describe('renderHandoff', () => {
       summary: 'The user is building a reporting service.',
       git: { branch: 'main', head: 'abc123 init', commits: ['abc123 init'], status: [' M db/schema.sql'], statusMore: 0, diffStat: [' db/schema.sql | 4 ++'], diffMore: 0 },
     })
-    await expect(md).toMatchFileSnapshot('./__fixtures__/handoff-record.golden.md')
+    // The golden record is written with '/': Windows names the changed file with its own separator, as the case above checks.
+    await expect(md.replace(`- \`${join('db', 'schema.sql')}\``, '- `db/schema.sql`')).toMatchFileSnapshot('./__fixtures__/handoff-record.golden.md')
   })
 })
 
