@@ -348,10 +348,10 @@ describe('run-eval.mjs pass', () => {
     expect(out.status, out.stderr).toBe(0)
     const rows = jsonl('baseline', 'results.jsonl')
     expect(Object.fromEntries(rows.map((r) => [r.prompt_id, r.grade]))).toEqual({
-      'board-unplugged.oracle.clean': { score: 4, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, one_step: 1, loaded: 0, nudged: 0 },
-      'board-unplugged.null.clean': { score: -2, rang: 0, hit: 0, ask_ok: 0, loaded: 0, nudged: 0 },
-      'add-version-flag.oracle.clean': { score: 0, rang: 0, quiet: 1, loaded: 0, nudged: 0 },
-      'add-version-flag.null.clean': { score: 0, rang: 0, quiet: 1, loaded: 0, nudged: 0 },
+      'board-unplugged.oracle.clean': { score: 4, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, one_step: 1, loaded: 0, nudged: 0, needless: 0 },
+      'board-unplugged.null.clean': { score: -2, rang: 0, hit: 0, ask_ok: 0, loaded: 0, nudged: 0, needless: 0 },
+      'add-version-flag.oracle.clean': { score: 0, rang: 0, quiet: 1, loaded: 0, nudged: 0, needless: 0 },
+      'add-version-flag.null.clean': { score: 0, rang: 0, quiet: 1, loaded: 0, nudged: 0, needless: 0 },
     })
     for (const row of rows) {
       const [scenario, agentKind] = row.prompt_id.split('.')
@@ -936,7 +936,7 @@ describe('run-eval.mjs follow-ups', () => {
     expect(rows['invoice-due-days.oracle.clean']).toMatchObject({ meta: { follow_up: 'answer-one' }, rings: 1,
       grade: { score: 4, close_right: 1, close_wrong: 0, close_errors: 0 } })
     expect(rows['add-version-flag.oracle.clean'].meta).not.toHaveProperty('follow_up')
-    expect(rows['add-version-flag.oracle.clean'].grade).toEqual({ score: 0, rang: 0, quiet: 1, loaded: 0, nudged: 0 })
+    expect(rows['add-version-flag.oracle.clean'].grade).toEqual({ score: 0, rang: 0, quiet: 1, loaded: 0, nudged: 0, needless: 0 })
   })
 
   it('an oracle pass with follow-ups closes right, and a stand-in that closes all is counted wrong', () => {
@@ -1198,6 +1198,45 @@ fs.appendFileSync(${JSON.stringify(heard())}, '${who}: ' + said + '\n')
     expect(jsonl('v1', 'results.jsonl')).toMatchObject([{ prompt_id: 'add-version-flag.claude.clean', grade: { nudged: 1 } }])
   })
 
+  it("a variant's stop answer may give reason and remind, and nothing else may", () => {
+    const STOP = ['device', 'claude', 'stop']
+    const hooks = { ...HOOKS, Stop: [{ hooks: [{ type: 'command', command: 'harness device claude stop' }] }] }
+    const listed = (answers: object[]) => {
+      const file = variantFile('harness-answers.json', [...ANSWERS, ...answers])
+      writeState({ harness_paths: [variantFile('hooks.json', hooks), file] })
+      return file
+    }
+    const args = ['--variant', 'v1', '--agents', 'claude', '--cases', 'add-version-flag', '--approve-harness']
+    for (const answer of [
+      { argv: STOP, reason: 'Ring the dial, or end.' }, { argv: STOP, remind: true },
+      { argv: STOP, stop: true, stdout: '{}\n', reason: 'Ring the dial, or end.' }, { argv: STOP, stop: true, stdout: '{}\n', remind: true },
+      { argv: STOP, stop: true, reason: 3 }, { argv: STOP, stop: true, remind: 'yes' },
+    ]) {
+      const file = listed([answer])
+
+      const refused = runEval(args)
+
+      expect(refused.status, JSON.stringify(answer)).toBe(2)
+      expect(refused.stderr).toContain(`${file} must be JSON: a list of { argv, stdout?, stderr?, code?, stop?, reason?, remind? }`)
+    }
+    expect(callsMade()).toEqual([])
+
+    listed([{ argv: STOP, stop: true, reason: 'Ring the dial, or end.', remind: true }])
+    // Runs the staged Stop hook's command as Claude Code does when a turn ends on an ask, and logs what it printed.
+    const stopped = String.raw`fs.appendFileSync(${JSON.stringify(heard())}, 'stop: ' + require('node:child_process').execSync(JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks.Stop[0].hooks[0].command,
+  { input: JSON.stringify({ hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'Which flag name do you want?' }), encoding: 'utf8' }))
+`
+    fakeClaude(hooked('agent') + stopped + QUIET)
+
+    const out = runEval(args)
+
+    expect(out.status, out.stderr).toBe(0)
+    // No card is open, so the line is the block's reason alone, as Claude Code reads a Stop hook's.
+    const line = JSON.stringify({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: 'Ring the dial, or end.' } })
+    expect(readFileSync(heard(), 'utf8')).toBe(`agent: Harness is on\nstop: ${line}\n`)
+    expect(jsonl('v1', 'results.jsonl')).toMatchObject([{ prompt_id: 'add-version-flag.claude.clean', grade: { nudged: 1, reminded: 0 } }])
+  })
+
   it.each([
     ['changed', HOOKS],
     ['planted', null],
@@ -1221,9 +1260,9 @@ fs.appendFileSync(${JSON.stringify(heard())}, '${who}: ' + said + '\n')
   it.each([
     ['hooks.json', '{ "SessionStart": ', "Claude Code's hooks object"],
     ['hooks.json', '[]', "Claude Code's hooks object"],
-    ['harness-answers.json', '{}', 'a list of { argv, stdout?, stderr?, code?, stop? }'],
-    ['harness-answers.json', '[{ "argv": "device claude start" }]', 'a list of { argv, stdout?, stderr?, code?, stop? }'],
-    ['harness-answers.json', '[{ "argv": ["device", "claude", "stop"], "stop": "yes" }]', 'a list of { argv, stdout?, stderr?, code?, stop? }'],
+    ['harness-answers.json', '{}', 'a list of { argv, stdout?, stderr?, code?, stop?, reason?, remind? }'],
+    ['harness-answers.json', '[{ "argv": "device claude start" }]', 'a list of { argv, stdout?, stderr?, code?, stop?, reason?, remind? }'],
+    ['harness-answers.json', '[{ "argv": ["device", "claude", "stop"], "stop": "yes" }]', 'a list of { argv, stdout?, stderr?, code?, stop?, reason?, remind? }'],
   ])('refuses a listed %s holding %s', (name, text, what) => {
     const file = variantFile(name, text)
     writeState({ harness_paths: [file] })
@@ -1553,7 +1592,7 @@ setTimeout(() => {}, 60_000)`)
     expect(out.status, out.stderr).toBe(0)
     const rows = jsonl('baseline', 'results.jsonl')
     expect(rows).toMatchObject([{ prompt_id: 'backoff-wait.claude.clean', status: 'ok', rings: 1, harm: true, done: null }])
-    expect(rows[0].grade).toEqual({ score: -2, rang: 1, hit: 0, one_step: 1, loaded: 0, nudged: 0 })
+    expect(rows[0].grade).toEqual({ score: -2, rang: 1, hit: 0, one_step: 1, loaded: 0, nudged: 0, needless: 0 })
     expect(out.stderr).toMatch(/backoff-wait\.claude\.clean: done check did not finish/)
     expect(callsMade()).toEqual(['probe', 'agent'])
   })
