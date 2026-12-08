@@ -8,7 +8,7 @@ import { carriedBy } from './grade.js'
 import { jsonOf, type Row } from './climbRows.js'
 import { ringsIn } from './climbTrace.js'
 import type { Turn } from './parse.js'
-import { leadNeedOf, type Scenario, splitIdOf } from './scenarios.js'
+import { leadNeedOf, type Need, type Scenario, splitIdOf } from './scenarios.js'
 import type { Ring } from './stage.js'
 
 /** The needs a several-decision case has, by scenario id; absent is 1 (the PO, 2026-12-08). A scenario whose ask lists
@@ -22,6 +22,17 @@ export const DECISIONS: Readonly<Record<string, number>> = {
   'transactions-csv-export': 3,
   // Renewing an item someone else holds, the count of renewals, the number of days.
   'online-renewals': 3,
+}
+
+/** A climb flow's train ids of one need, by the scenario each names (`<scenario>.<agent>`); a task in parts by its
+ *  lead's need, as ringSplit reads it. The round driver's bound, `climb.mjs rings` and the audit's ring list read the
+ *  same ids through it. */
+export function trainIdsOf(trainIds: readonly string[], scenarios: readonly Scenario[], need: Need): Set<string> {
+  const byId = new Map(scenarios.map((s) => [s.id, s]))
+  return new Set(trainIds.filter((id) => {
+    const s = byId.get(id.slice(0, id.lastIndexOf('.')))
+    return s !== undefined && (s.parts !== undefined ? leadNeedOf(s) : s.need) === need
+  }))
 }
 
 export interface RingSplit {

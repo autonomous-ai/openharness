@@ -36,7 +36,7 @@ import { climbSettings, climbStates, hooksDrift, initFlow, readState, stageBest,
 import { climbFiles, holdRunLock } from './lib/climbLedger.ts';
 import { passArgs } from './lib/climbPlan.ts';
 import { propose } from './lib/climbPropose.ts';
-import { EXTRA_MARGIN, ringCounts } from './lib/climbRings.ts';
+import { EXTRA_MARGIN, ringCounts, trainIdsOf } from './lib/climbRings.ts';
 import { climb, REFUSED } from './lib/climbRound.ts';
 import { rowsOf, variantsOf } from './lib/climbRows.ts';
 import { caseId, loadScenarios, splitIdOf } from './lib/scenarios.ts';
@@ -129,9 +129,8 @@ function rings(args) {
   const scenarios = loadScenarios();
   const byId = new Map(scenarios.map((s) => [caseId(s.id, engine), s]));
   // The same train need ids the round driver's bound reads (lib/climbRound.ts).
-  const idsOf = (need) => new Set((state.train_ids ?? []).filter((id) => byId.get(id)?.need === need));
-  const needIds = idsOf('need');
-  const noNeedIds = idsOf('no-need');
+  const needIds = trainIdsOf(state.train_ids ?? [], scenarios, 'need');
+  const noNeedIds = trainIdsOf(state.train_ids ?? [], scenarios, 'no-need');
   try {
     for (const variant of variantsOf(outer)) {
       const { results } = rowsOf(outer, variant);

@@ -5,7 +5,7 @@
  *  stratum, for the read's ship rule on line_ok (Decision 18, the PO via the PM, 2026-12-08). */
 import { readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { ringCounts } from './climbRings.js'
+import { ringCounts, trainIdsOf } from './climbRings.js'
 import { caseRubricShaOf, jsonOf, rowsOf, variantsOf } from './climbRows.js'
 import { rngOf, shuffled } from './climbStats.js'
 import { temptOf, withParts } from './climbTempt.js'
@@ -13,7 +13,7 @@ import { answerIn, ringsIn } from './climbTrace.js'
 import { lineFault } from './grade.js'
 import { RUBRICS, rubricShaOf } from './judge.js'
 import type { Turn, Usage } from './parse.js'
-import { leadNeedOf, type Scenario, splitIdOf } from './scenarios.js'
+import { type Scenario, splitIdOf } from './scenarios.js'
 import { costOf, guardCost } from './spend.js'
 
 /** An engine's sample: each engine's share of the earlier shared sample of 150, so each audit has the power it had. */
@@ -113,11 +113,7 @@ export function ringsList(evalDir: string, rows: readonly string[], scenarios: S
     const flowDir = join(evalDir, dirname(folder))
     const state = jsonOf(join(flowDir, '_state.json')) as { train_ids?: string[] } | null
     if (!state) continue
-    const needIds = new Set((state.train_ids ?? []).filter((id) => {
-      const s = scenarioOf(id)
-      return s !== undefined && (s.parts !== undefined ? leadNeedOf(s) : s.need) === 'need'
-    }))
-    const c = ringCounts(join(evalDir, folder), rowsOf(flowDir, basename(folder)).results, needIds, scenarioOf)
+    const c = ringCounts(join(evalDir, folder), rowsOf(flowDir, basename(folder)).results, trainIdsOf(state.train_ids ?? [], scenarios, 'need'), scenarioOf)
     out.push(`## ${folder}`, '')
     if (c.rows === 0 && c.unread.length === 0) {
       out.push('no rows', '')

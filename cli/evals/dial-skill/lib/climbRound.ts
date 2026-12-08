@@ -12,7 +12,7 @@ import { keepOf, screenTop, valStats, winnerOf } from './climbKeep.js'
 import { reserve, settle } from './climbLedger.js'
 import { chunkOf, type Engine, execCapOf, exitAction, type Pass, taskChunkOf, unitsOf } from './climbPlan.js'
 import { type Candidate, candidateFault, type Proposal, type Staged, trainTerms } from './climbPropose.js'
-import { EXTRA_MARGIN, extraFault, type RingCounts, ringCounts } from './climbRings.js'
+import { EXTRA_MARGIN, extraFault, type RingCounts, ringCounts, trainIdsOf } from './climbRings.js'
 import { caseJudgeCalls, caseMeans, execsIn, meanLatency, pendingOf, readRows, type Row, rowsOf, spentIn, unitsUsed } from './climbRows.js'
 import { BASE_GATE_REPS, baseLevel, type BaseLevel, gateFault, GATE_REPS, readingsOf, type TemptTask, temptOf, withParts } from './climbTempt.js'
 import { rowFault, scrubFlow, supersedeFlow, type Who } from './flow-rows.js'
@@ -85,9 +85,8 @@ export async function climb(run: ClimbRun, deps: ClimbDeps): Promise<Outcome> {
   const tempt = temptOf(record.tempt ?? [], run.scenarios)
   const scenarios = withParts(run.scenarios, tempt)
   const judgeCalls = new Map(scenarios.map((s) => [caseId(s.id, engine), caseJudgeCalls(s)]))
-  const need = new Set(run.scenarios.filter((s) => s.need === 'need').map((s) => caseId(s.id, engine)))
   const ctx: Ctx = {
-    run, deps, engine, outer, val, valFlow, trainIds: state.train_ids, trainNeedIds: new Set(state.train_ids.filter((id: string) => need.has(id))),
+    run, deps, engine, outer, val, valFlow, trainIds: state.train_ids, trainNeedIds: trainIdsOf(state.train_ids, run.scenarios, 'need'),
     valIds: readState(val).val_ids, tempt, scenarios,
     judgeCallsOf: (id) => judgeCalls.get(id) ?? 0, approved: new Set(), waited: false,
   }
