@@ -266,6 +266,7 @@ void main() {
       'mac': '00:11:22:33:44:66',
       'fw': '0.1.21',
       'hw': 'harness-pro',
+      'board': 'pro',
       'settings': {...round.settings!.toJson(), 'face': 0, 'round': false},
     });
     report(dial, [round, pro]);
