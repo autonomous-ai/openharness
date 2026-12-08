@@ -182,6 +182,14 @@ describe('one anchor used many times', () => {
     expect(editPassthrough('terminal:\n  client_env_passthrough: &names []\nother: *names\n', HERMES_HOOK_SETTINGS.passthrough)).toBeNull()
     expect(editPassthrough('terminal: &terminal\n  client_env_passthrough: []\nother:\n  <<: *terminal\n', HERMES_HOOK_SETTINGS.passthrough)).toBeNull()
   })
+
+  // The comparison reads an alias by its name: a name of the list taken out, or a flow list written again without its
+  // anchor, left the key that referred to it naming an earlier anchor of the same name, and the edit was taken.
+  it('leaves a list one of whose names another key refers to unedited', () => {
+    const spec = HERMES_HOOK_SETTINGS.passthrough
+    expect(editPassthrough('x: &h OTHER\nterminal:\n  client_env_passthrough:\n    - &h HARNESS_PANE\n    - GEM_HOME\ny: *h\n', spec, true)).toBeNull()
+    expect(editPassthrough('x: &h OTHER\nterminal:\n  client_env_passthrough: [&h GEM_HOME]\ny: *h\n', spec)).toBeNull()
+  })
 })
 
 describe('a duplicate key', () => {
