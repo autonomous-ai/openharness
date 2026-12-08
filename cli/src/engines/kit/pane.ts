@@ -245,8 +245,10 @@ export function claudeWindowsComposer(lines: string[]): number {
 }
 
 /** Claude Code's prompt box's top rule over a draft it caps (`─── ↑ 12 more ───`, 2.1.339, #4815), read untrimmed: only
- *  Claude Code's own rule is drawn at the edge, a row the person typed is indented. */
-const CLAUDE_CAPPED_RULE = /^─{3,} ↑ \d+ more ─+$/
+ *  Claude Code's own rule is drawn at the edge, a row the person typed is indented. After `/rename` the rule ends in the
+ *  session's name (`──── harness-po ─`), as the uncapped one does (#2428): without room for it, a renamed agent's long
+ *  draft read as no prompt and its Enter was held (#4834). */
+const CLAUDE_CAPPED_RULE = /^─{3,} ↑ \d+ more ─+(?:.*─)?$/
 /** The line of Claude Code's capped top rule, or -1: where its prompt box starts when the box shows no `❯` row. Read on
  *  every screen, so a row is cleaned only when it holds the `↑`: cleaning each made a reading a quarter slower. */
 export function claudeCappedRule(lines: string[]): number {
