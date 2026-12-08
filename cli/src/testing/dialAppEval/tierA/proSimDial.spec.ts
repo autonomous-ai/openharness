@@ -331,6 +331,24 @@ describe("tier A's Pro on the Pro sim", () => {
     expect(dial.faces.at(-1)?.screen?.stack.at(-1)?.view).toBe('agent')
   })
 
+  // #4816: a Needs you card that waits on the person (a Voice or Clarify button, so not progress-only) and is set aside
+  // leaves the `Needs you · N` band hanging from the top edge's middle (ph_chrome.c ph_band); a tap on the band reopens
+  // the card, so the header tap must fall beside it.
+  it('taps the header beside the Needs you band once the card is set aside: its agent.open, and the card stays down', async (ctx) => {
+    const dial = pro(ctx)
+    const end = await inRoom(dial)
+    await end.tell({ ...NEED, items: [{ ...NEED.items[0], act: 'vc' }] })
+    await run(dial, CARD_WITHIN_MS, () => dial.faces.at(-1)?.screen?.card.up === true)
+    expect(dial.faces.at(-1)?.screen?.card.up).toBe(true)
+    await dial.tap('eval-a')
+    expect(opens(end)).toEqual([['eval-a', undefined]])
+    const screen = dial.faces.at(-1)?.screen
+    expect(screen?.card.up).toBe(false)
+    expect(screen?.hits.map((h) => h.action)).toContain('need_band')
+    const [x, y] = HEADER_TAP
+    expect(screen?.hits.filter((h) => x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h)).toEqual([])
+  })
+
   it("strokes the agent screen: the host's scroll, down, moves and up", async (ctx) => {
     const dial = pro(ctx)
     const end = await inRoom(dial)
