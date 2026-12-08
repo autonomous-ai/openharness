@@ -647,7 +647,8 @@ export class SessionInputController {
     this.deps.onWaitChanged?.(sessionId)
   }
 
-  /** Revoke queued work only; a paste already in progress cannot be recalled. */
+  /** Revoke queued work only, and a write waiting for its pane, typed nowhere ([waitingUntyped]); a paste already in
+   *  progress cannot be recalled. */
   cancelDelivery(deliveryId: string): boolean {
     for (const [sessionId, state] of this.states) {
       const held = state.held.findIndex((item) => item.deliveryId === deliveryId && !item.cancelled)
@@ -663,7 +664,10 @@ export class SessionInputController {
         this.delivery(sessionId, deliveryId, 'rejected', 'cancelled')
         return true
       }
-      if (state.deliveryId === deliveryId && !state.writing && !state.awaitingFingerprint && !state.deliveryFingerprint) {
+      // Waiting for a person's draft to leave the box, or for an OpenClaw pane, it holds the write chain up to minutes:
+      // taken back, its wait ends at its next read, which types nothing ([injectWhenLeased] `current`).
+      if (state.deliveryId === deliveryId && !state.deliveryFingerprint
+        && (waitingUntyped(state) || (!state.writing && !state.awaitingFingerprint))) {
         state.cancelled = true
         this.finishDelivery(sessionId, state, 'rejected', 'cancelled')
         return true
