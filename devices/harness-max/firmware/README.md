@@ -119,8 +119,9 @@ max: update offer refused (no update screen until M5)
 - The five talk numbers count from boot: `talk` talks started, `sent`, `cancel` (✕, or a tap before the mic opened),
   `silent` (closed by the 10 s rule) and `vfail` (a refused start, a voice error or a notice from the voice).
 - `ppa` is 1 while the PPA turns the strips and 0 once the CPU does: no PPA at boot, or a turn refused, late or lost.
-- `ppa_cpu` counts from boot the strips the CPU turned while the PPA was up: thin strips whose quarter turn ESP-IDF
-  5.5.4's PPA driver may never finish. They are expected, and `ppa` stays 1.
+- `ppa_cpu` counts from boot the strips the CPU turned while the PPA was up: strips of the sizes whose quarter turn
+  ESP-IDF 5.5.4's PPA driver may never finish, thin ones and some full 12-row ones. They are expected, and `ppa`
+  stays 1.
 - `PPA turn ... landed after` and `not landed in` are errors: a strip's turn did not land in 250 ms. Late (within a
   further 750 ms), it is on the glass; not landed, the CPU turns that strip again. Either way the CPU turns every later
   strip and the board does not reboot. The size and place are the strip's on the glass.

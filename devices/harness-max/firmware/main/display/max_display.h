@@ -1,4 +1,4 @@
-// Harness Max's one query beside the Pro's pro_display.h, which max_display.c implements for the turned panel.
+// Harness Max's queries beside the Pro's pro_display.h, which max_display.c implements for the turned panel.
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
@@ -7,5 +7,5 @@
 int max_display_touch_addr(void);
 // True while the PPA turns the strips; false once the CPU does (no PPA, or one turn refused, late or lost).
 bool max_display_ppa(void);
-// Strips from boot the CPU turned while the PPA was up, because the PPA could not safely (max_turn_ppa_safe).
+// Strips from boot the CPU turned while the PPA was up, because the PPA could not turn them safely (max_turn_ppa_safe).
 uint32_t max_display_ppa_cpu(void);

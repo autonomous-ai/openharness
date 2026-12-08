@@ -13,9 +13,10 @@
 // framebuffer's cache lines for the panel rows the turn writes, without writing them back. The CPU's copy (a memcpy:
 // max_panel.c turns the panel's 2D-DMA copies off) writes its rows back before draw_bitmap returns. pro_frame.c waits
 // for each strip to land before it submits the next, so one turn is in flight at a time, the CPU never writes while a
-// turn is landing, and no line the PPA drops holds pixels not yet written back. A lost turn breaks that: should it land
-// after all, it writes what its buffer then holds over that block once, wrong until the block is painted again. The PPA
-// never turns again, so it ends there.
+// turn is landing, and no line the PPA drops holds pixels not yet written back. A CPU strip right after a landed turn
+// (a strip the PPA cannot turn safely) reloads the lines it shares with that turn: the driver dropped them, and the CPU
+// has not touched the framebuffer since. A lost turn breaks that: should it land after all, it writes what its buffer
+// then holds over that block once, wrong until the block is painted again. The PPA never turns again, so it ends there.
 #include "max_display.h"
 #include "pro_display.h"
 
@@ -57,7 +58,7 @@ static uint16_t              *s_fb;
 static uint16_t              *s_strip[2];
 static uint16_t              *s_band;      // the CPU's turn of a strip, allocated when the CPU first turns one
 static bool                   s_ppa;       // false once the PPA is unavailable or has refused a turn
-static uint32_t               s_ppa_cpu;   // strips the CPU turned because the PPA could not safely
+static uint32_t               s_ppa_cpu;   // strips the CPU turned because the PPA could not turn them safely
 static SemaphoreHandle_t      s_turned;    // given when a PPA turn has landed
 static SemaphoreHandle_t      s_copied;    // given when draw_bitmap has copied the CPU's turn in
 static SemaphoreHandle_t      s_pending;   // the in-flight strip's semaphore, NULL when none is in flight
@@ -148,7 +149,7 @@ static void cpu_turn(max_rect_t glass, const uint16_t *buf)
 {
     const max_rect_t r = max_turn_rect(glass);
     if (!s_band) {
-        // PSRAM: the fallback is rare, and internal RAM is kept for the strips. Only the CPU touches the band.
+        // PSRAM: internal RAM is kept for the strips. Only the CPU touches the band.
         s_band = heap_caps_aligned_alloc(CACHE_LINE, PRO_STRIP_PX * sizeof *s_band, MALLOC_CAP_SPIRAM);
         if (!s_band) {
             ESP_LOGE(TAG, "no memory for the CPU turn");
