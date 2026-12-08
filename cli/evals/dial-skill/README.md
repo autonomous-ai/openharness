@@ -1382,8 +1382,8 @@ runs nothing until a person sets `climb.stopped` to `null`; the next run goes on
 rounds with no new best end the climb and are not cleared.
 - **Runner exit 4:** the pass met its spend cap, or on Codex its exec cap. Clear it once the cause is known; the next
   pass gets what is left of the round.
-- **Round spend cap:** what is left of the round does not cover one more run, so clearing it alone stops again at
-  once. The round goes on only once the PM raises `ROUND_CAP_USD` (`lib/climbRound.ts`) and the runner's per-pass
+- **Round spend cap:** what is left of the round does not cover one more run (before a proposer call, one more run
+  after the proposer's own reserve, a Claude run's), so clearing it alone stops again at once. The round goes on only once the PM raises `ROUND_CAP_USD` (`lib/climbRound.ts`) and the runner's per-pass
   ceiling with it.
 - **No new row** (`runner exit 0 and no new row for <variant> on <split>`): the runner ended a pass and wrote no row
   for the case-reps it was given, so the climb would give them to it again and again. Read the runner's output, fix

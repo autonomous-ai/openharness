@@ -196,8 +196,9 @@ async function roundStep(ctx: Ctx, best: string, round: Round, seed: string): Pr
  *  anything of them runs, so a restart proposes nothing again. */
 async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outcome | null> {
   const { deps } = ctx
-  // A round whose cap holds no case-rep would run none of what it proposes.
-  if (capLeft(ctx) === null) return stop(ctx, 'round spend cap')
+  // A round whose cap holds no case-rep once the proposer is paid would run none of what it proposes. The proposer is
+  // booked a Claude run's reserve, as the ledger holds it and as billed() counts one that failed with no usage.
+  if (capLeft(ctx, RUN_RESERVE_USD) === null) return stop(ctx, 'round spend cap')
   await windowOpen(ctx)
   // A Claude climb's Stop text is its hooks' stop answer; Codex's climb has no hooks, as `codex exec` runs no Stop hook.
   const { hooks: hooksPath } = climbOf(ctx)
@@ -446,11 +447,11 @@ async function passes(ctx: Ctx, variant: string, { split, ids, reps }: Call): Pr
   }
 }
 
-/** What is left of the round's cap, to the cent below; null when it holds no case-rep's reserve, a Claude run's or on
- *  Codex its judge's. */
-function capLeft(ctx: Ctx): number | null {
+/** What is left of the round's cap, to the cent below; null when, past `before`, it holds no case-rep's reserve, a
+ *  Claude run's or on Codex its judge's. */
+function capLeft(ctx: Ctx, before = 0): number | null {
   const left = Math.floor((ROUND_CAP_USD[ctx.engine] - roundSpent(ctx)) * 100) / 100
-  return left < (ctx.engine === 'claude' ? RUN_RESERVE_USD : JUDGE_RESERVE_USD) ? null : left
+  return left - before < (ctx.engine === 'claude' ? RUN_RESERVE_USD : JUDGE_RESERVE_USD) ? null : left
 }
 
 /** What the round has spent: both flows since it started, round 0 and the proposer included. */
