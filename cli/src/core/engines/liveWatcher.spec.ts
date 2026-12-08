@@ -214,6 +214,19 @@ describe('waiting for a followed transcript', () => {
     await p.watcher.stop()
   })
 
+  // The guard refuses what is no regular file once chokidar asks to watch it, and tells nobody: the watcher looks again.
+  it('a transcript found and gone again before chokidar watches it is waited for again', async () => {
+    const p = setup()
+    p.watcher.start()
+    p.deps.watch('/later')
+    await vi.waitFor(() => expect(wait).toHaveBeenCalledOnce())
+    onPresent('/later')()
+    await settled()
+    expect(wait).toHaveBeenCalledTimes(2)
+    expect(wait).toHaveBeenLastCalledWith('/later', expect.any(Function))
+    await p.watcher.stop()
+  })
+
   it('an unlink of a path no longer followed starts no wait', async () => {
     const p = setup()
     files.add('/x')
