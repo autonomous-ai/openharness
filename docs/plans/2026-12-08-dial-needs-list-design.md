@@ -176,3 +176,10 @@ one reminder costs each engine (a model round) and reports it before ship.
    rows of 4 is not read.
 4. **The reminder's cost on Codex:** `codex exec` runs no Stop hook, so the cost of a turn's last model round stands in
    for it, said plainly in the PR.
+
+## Decided (PO, 2026-12-08, Codex's stale cards)
+
+`codex exec` runs no Stop hook, so in the held-out pass a Codex run closes a stale card from the text alone. The kit
+reports that count apart, labelled `no reminder`. The ship rule for Codex's stale cards uses it as it stands, never as
+evidence that the reminder works. Codex's reminder is checked after release, outside the person's computer, through
+`dial_notice_reminder_closed`, which the measures contract carries.
