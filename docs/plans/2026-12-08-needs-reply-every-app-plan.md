@@ -4,6 +4,21 @@
 > test first (red commit, then green), tasks that share a file never at the same time. Steps use checkbox (`- [ ]`)
 > syntax for tracking.
 
+> **Changed during implementation (2026-12-08).** Where the tasks below say otherwise, this holds:
+> - Codex works like Claude Code (Diego): a Codex card is typed where its hook named a pane that pins its session, as
+>   Claude Code's is (`cardTyper`).
+> - A Codex queue that was tried is its card's only way, never followed by typing into the pane: a failed one answers the
+>   queue's own sentence, one that timed out `<name> did not answer.` (it may have queued the words). The test "a Codex
+>   card whose queue refused it is typed into its pane" is replaced by this.
+> - Clarify is Claude Code's and Codex's (`clarifies`), where its turn can be told: a Harness pane, or outside with a hook
+>   heard and Harness's plugin reporting its stops. The Global Constraint "Clarify stays Claude Code's alone" is replaced.
+> - `paneSpoken` is removed (review): plain words that reached a Harness pane by the delivery are told to the notices as
+>   they reach it (`paneSend`), and a `turn.send` frame's `spoke` keeps nothing for a later one.
+> - A card's press on a Claude Code no route reaches yet waits up to 5 s for its mod's poll before it answers
+>   `voiceRefusal`'s sentence (`ObservedSource.routeSoon`, `ReplySends.route`), as "Routes" in the prior design waits for
+>   words: after the devices restart a press before the mod polled again was told to enable a plugin that was on (the
+>   e2e). No wait while Harness's plugin is off in the session's home, where no mod polls.
+
 **Goal:** A Needs you card of a live agent in any app, and in a Harness tab, has Reply (and Clarify for Claude Code) on
 the round dial and the Pro; a card whose session is gone leaves the Needs you rows until it is listed again.
 
