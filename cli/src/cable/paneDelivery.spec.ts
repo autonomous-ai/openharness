@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentView, CoreApi, TurnDelivery } from '../core/api.js'
+import { TYPED_MID_TURN } from '../lib/sessionInput.js'
 import type { SendOutcome } from './cableSession.js'
 import { PANE_QUEUED_MS, PANE_WAIT_MS, PaneDelivery, paneAgent } from './paneDelivery.js'
 
@@ -71,8 +72,11 @@ function rig(inProcess = false) {
       queued.add(deliveryId)
       tell(deliveryId, 'queued')
     },
-    /** The pane takes [deliveryId] off the queue and starts writing it: nothing is said until it is written. */
+    /** The pane takes [deliveryId] off the queue and starts writing it: nothing is said until it is written. A delivery a
+     *  person's draft holds is written this way each second, as the core reads the pane again. */
     write(deliveryId: string): void { queued.delete(deliveryId) },
+    /** That read found the draft still in the box: [deliveryId] waits again untyped, for its cancel to take back. */
+    hold(deliveryId: string): void { queued.add(deliveryId) },
     set onDeliver(run: (deliveryId: string) => void) { onDeliver = run },
     /** Moves the clock to [at] ms from the start, running each timer due on the way, in order. */
     to(at: number): void {
@@ -151,6 +155,43 @@ describe('PaneDelivery', () => {
     r.tell(r.id(1), 'delivered')
     expect(await answered(answer)).toStrictEqual(REACHED)
     expect(r.logs).toStrictEqual(['[device] pane words · reached'])
+    // Asked again while nothing was heard, refused each time, as one being written is never taken back; none once reached.
+    const asked = r.cancels.length
+    r.to(PANE_WAIT_MS * 3)
+    expect(r.cancels.length).toBe(asked)
+  })
+
+  // A delivery a person's draft holds (#4843) waits untyped for an empty box, and the core reads the pane again each second
+  // (lib/sessionInput.ts PANE_RETRY_MS): a take-back that lands during a read is refused, and says nothing. Asked once, the
+  // words stayed on their way past the 65 s, the dial said its agent did not answer and kept the card, and once the
+  // person cleared the draft they were typed: a press again sent them twice.
+  it('a take-back the core refused during its read of a pane a draft holds is asked again until it takes it: busy, never typed later', async () => {
+    const r = rig(true)
+    const answer = r.pane.send('h', 'yes', 'docs')
+    r.queue(r.id(1))
+    r.write(r.id(1))
+    r.to(PANE_QUEUED_MS)
+    expect(r.cancels).toStrictEqual([[r.id(1), PANE_QUEUED_MS]])
+    expect(await answered(answer)).toBe(PENDING)
+    r.hold(r.id(1))
+    r.to(PANE_WAIT_MS - 1)
+    expect(await answered(answer)).toStrictEqual(BUSY)
+    expect(r.cancels).toHaveLength(2)
+    expect(r.logs).toStrictEqual(['[device] pane words · busy'])
+    expect(r.timers.size).toBe(0)
+  })
+
+  it('from the devices\' own process, a take-back the core said nothing of is asked again until it says it took it back', async () => {
+    const r = rig()
+    const answer = r.pane.send('h', 'yes', 'docs')
+    r.queue(r.id(1))
+    r.to(PANE_QUEUED_MS)
+    r.to(PANE_WAIT_MS - 1)
+    expect(r.cancels.length).toBeGreaterThan(1)
+    expect(r.cancels.every(([deliveryId, at]) => deliveryId === r.id(1) && at >= PANE_QUEUED_MS && at < PANE_WAIT_MS)).toBe(true)
+    r.tell(r.id(1), 'rejected', 'cancelled')
+    expect(await answered(answer)).toStrictEqual(BUSY)
+    expect(r.timers.size).toBe(0)
   })
 
   it('a rejected that is not its own taking back is not sent, before the 20 s and after them', async () => {
@@ -171,7 +212,10 @@ describe('PaneDelivery', () => {
     expect(await answered(answer)).toBe(PENDING)
     r.to(PANE_WAIT_MS)
     expect(await answered(answer)).toStrictEqual(NO_ANSWER)
-    expect(r.cancels).toStrictEqual([[r.id(1), PANE_QUEUED_MS]])
+    expect(r.cancels[0]).toStrictEqual([r.id(1), PANE_QUEUED_MS])
+    const asked = r.cancels.length
+    r.to(PANE_WAIT_MS * 3)
+    expect(r.cancels.length).toBe(asked)
     r.tell(r.id(1), 'delivered')
     expect(r.logs).toStrictEqual(['[device] pane words · unknown'])
     expect(r.timers.size).toBe(0)
@@ -185,12 +229,23 @@ describe('PaneDelivery', () => {
     expect(r.logs).toStrictEqual(['[device] pane words · refused'])
   })
 
-  it('unknown did not answer', async () => {
+  it.each(['The core did not confirm this delivery.', 'not_submitted', undefined])('unknown (%s) did not answer', async (reason) => {
     const r = rig()
     const answer = r.pane.send('h', 'yes', 'docs')
-    r.tell(r.id(1), 'unknown', 'The core did not confirm this delivery.')
+    r.tell(r.id(1), 'unknown', reason)
     expect(await answered(answer)).toStrictEqual(NO_ANSWER)
     expect(r.logs).toStrictEqual(['[device] pane words · unknown'])
+  })
+
+  // Typed into a working Claude Code's or Codex's turn, the words are that turn's follow-up and no turn of their own starts:
+  // the core settles them `unknown` for that reason (#4850). Told they did not answer, the person would press again, and the
+  // agent would get them twice.
+  it('unknown typed into a running turn is reached, and the card goes', async () => {
+    const r = rig()
+    const answer = r.pane.send('h', 'yes', 'docs')
+    r.tell(r.id(1), 'unknown', TYPED_MID_TURN)
+    expect(await answered(answer)).toStrictEqual(REACHED)
+    expect(r.logs).toStrictEqual(['[device] pane words · reached'])
   })
 
   it('an answer forgets its delivery: its timers go and a later event of it changes nothing', async () => {

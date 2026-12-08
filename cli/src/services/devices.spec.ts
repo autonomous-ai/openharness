@@ -73,6 +73,7 @@ import { OpenSessions } from '../lib/sessionSearch/external.js'
 import type { ExternalProvider, ProcessView, RunningProcess } from '../lib/sessionSearch/externals/types.js'
 import type { TierInput } from '../lib/notifyTier.js'
 import type { RegisteredSession } from '../lib/registry.js'
+import { TYPED_MID_TURN } from '../lib/sessionInput.js'
 import { claudeAppFixture } from '../testing/claudeAppFixture.js'
 import { codexAppFixture } from '../testing/codexAppFixture.js'
 import { cmuxEventLine, fakeCmux, fakeCmuxLog, touchStore } from '../testing/fakeCmux.js'
@@ -12758,6 +12759,20 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           })
           expect(core.turns.send).not.toHaveBeenCalled()
           expect(left(listener, 's-h1')).toEqual([ASK])
+          expect(ends()).toEqual(['[device] notice · voice'])
+        })
+
+        // Typed into its working turn, the words are that turn's follow-up, and the core settles them `unknown` for it (#4850).
+        it('plain voice typed into its running turn reached it: its plain card closes', async () => {
+          const { listener, delivered, tell } = paneRig({ transcribe: async () => 'run the tests' })
+          await plugged([NEEDS], async ([dial]) => {
+            ring(listener, LINE, 's-h1')
+            dial.voice({ agentId: 'h1' })
+            await eventually(() => expect(delivered()).toEqual(['h1', 'run the tests', DIAL_ID]))
+            tell('unknown', TYPED_MID_TURN)
+            await eventually(() => expect(framed(dial, 'voice.transcript')).toEqual([expect.objectContaining({ agentId: 'h1' })]))
+          })
+          expect(left(listener, 's-h1')).toEqual([])
           expect(ends()).toEqual(['[device] notice · voice'])
         })
 
