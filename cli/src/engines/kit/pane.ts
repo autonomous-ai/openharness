@@ -239,12 +239,13 @@ export function claudeWindowsComposer(lines: string[]): number {
   return top >= 0 && top + 1 < bottom && /^>(?:[\u00a0 ]|$)/.test(visible[top + 1]) ? top + 1 : -1
 }
 
-/** Claude Code's prompt box's top rule over a draft it caps (`\u2500\u2500\u2500 \u2191 12 more \u2500\u2500\u2500`, 2.1.339, #4815), read untrimmed: only
+/** Claude Code's prompt box's top rule over a draft it caps (`─── ↑ 12 more ───`, 2.1.339, #4815), read untrimmed: only
  *  Claude Code's own rule is drawn at the edge, a row the person typed is indented. */
-const CLAUDE_CAPPED_RULE = /^\u2500{3,} \u2191 \d+ more \u2500+$/
-/** The line of Claude Code's capped top rule, or -1: where its prompt box starts when the box shows no `\u276f` row. */
+const CLAUDE_CAPPED_RULE = /^─{3,} ↑ \d+ more ─+$/
+/** The line of Claude Code's capped top rule, or -1: where its prompt box starts when the box shows no `❯` row. Read on
+ *  every screen, so a row is cleaned only when it holds the `↑`: cleaning each made a reading a quarter slower. */
 export function claudeCappedRule(lines: string[]): number {
-  return lines.findLastIndex((line) => CLAUDE_CAPPED_RULE.test(stripAnsi(line).replace(/\u00a0/g, ' ').trimEnd()))
+  return lines.findLastIndex((line) => line.includes('↑') && CLAUDE_CAPPED_RULE.test(stripAnsi(line).replace(/\u00a0/g, ' ').trimEnd()))
 }
 
 export function inspectPane(engine: AgentEngine, capture: string, takeover: Takeover = () => null, planPattern = /\bplan mode on\b/i): PaneInspection {
