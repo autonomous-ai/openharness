@@ -27,7 +27,8 @@ export function createLiveWatcher(local: Watcher, deps: Omit<LiveSessionDeps, 'w
     }, 60))
   }
   /** A transcript waited for is a regular file now: chokidar, which dropped it as missing or deleted, watches it anew,
-   *  and the change it missed meanwhile is read. */
+   *  and the change it missed meanwhile is read. It is looked at once more, as one gone again by chokidar's ask is
+   *  refused by the guard, which tells nobody. */
   const present = (path: string): void => {
     let found = false
     for (const [watchedAs, given] of paths) {
@@ -35,6 +36,7 @@ export function createLiveWatcher(local: Watcher, deps: Omit<LiveSessionDeps, 'w
       found = true
       void signals?.unwatch(watchedAs)
       signals?.add(watchedAs)
+      check(watchedAs, given)
     }
     if (found) live.changed(path)
   }
