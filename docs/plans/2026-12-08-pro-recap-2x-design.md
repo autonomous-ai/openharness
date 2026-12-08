@@ -38,8 +38,9 @@ bubble, as they scroll the Needs you letter today.
   the overflow above and below the text window with the bubble's own fill over the padding bands and the ground colour beyond the
   bubble, then draws the fades. The tail and the who row are drawn after, so the covers never hide them.
 - The scroll limit is published for the glue: the view adds one drag-only hit over the bubble (a new action `POD_A_RECAP_TEXT`) only
-  when the text has more than 8 rows, carrying the scroll end in px. A recap of 8 rows or fewer adds no hit (today's
-  `recap_has_no_tap_and_reads` stays true for it).
+  when the text has more than 8 rows, carrying the scroll end in px, and as its id the number of the wrap it was drawn from (a new
+  text, or another agent's, is a new wrap). A recap of 8 rows or fewer adds no hit (today's `recap_has_no_tap_and_reads` stays true
+  for it).
 
 ### Scroll state
 
@@ -50,8 +51,11 @@ bubble, as they scroll the Needs you letter today.
 ### Touch (`pod_glue.c`)
 
 - On DOWN, a hit of `POD_A_RECAP_TEXT` marks the contact as a recap-text drag. Its vertical moves, past the tap slop and not a
-  sideways swipe, set the frame's scroll to `from + (start_y − y)` clamped to `0 .. end`; no `ht_scroll_begin/move/end`, no
-  `scroll_emit`, no `scroll_rows` for that contact. A contact that starts outside the hit behaves as today.
+  sideways swipe, set the frame's scroll to `from + (start_y − y)` clamped to `0 .. end` (`from` is the place drawn, the frame's
+  scroll clamped the same way); no `ht_scroll_begin/move/end`, no `scroll_emit`, no `scroll_rows` for that contact. A contact that
+  starts outside the hit behaves as today.
+- Once the last frame drawn no longer holds a bubble hit of the contact's wrap (a new text, A2, or another agent's in the frame), the
+  rest of the contact moves nothing (Q2), at any offset and even before the tap slop.
 - A tap (lift within the slop) on the hit does what a tap there does today: it talks to the agent. The hit action has no tap effect
   of its own.
 - The top band (y < 72) and the bottom edge (y ≥ 620) checks run first, as today; the bubble (78 .. 502) is clear of both.

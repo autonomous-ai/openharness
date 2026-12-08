@@ -112,7 +112,8 @@ on the toast over the bubble stays the toast's (the last hit added wins in `pod_
 **Interfaces:**
 - Consumes: `POD_A_RECAP_TEXT` (Task 1).
 - Produces: on a frame whose recap wraps to more than 8 rows, exactly one hit
-  `pod_hit_add(f, 60, by, 600, bh, POD_A_RECAP_TEXT, end)` with `end = (min(rows, 16) - 8) * 46`; none for 8 rows or
+  `pod_hit_add_id(f, 60, by, 600, bh, POD_A_RECAP_TEXT, end, wrap)` with `end = (min(rows, 16) - 8) * 46` and `wrap` the
+  number of the view's wrap the text came from (final review: the glue tells a new text by it); none for 8 rows or
   fewer. The view reads `nav->stack[nav->depth - 1].scroll` as px and clamps it to `0 .. end` for drawing.
 - A2: the wrap cache key becomes the agent id plus the story text (new `static char s_agent[ID_MAX]`). When the same
   agent's text changes, the view sets the top frame's `scroll` to 0 (a cast of `nav`; one comment says why: the nav is
@@ -177,9 +178,12 @@ path and order unchanged (tail, bubble, rows, who row).
   card block: `if (recap_drag(u, y, changed)) return none;`. Rules, in order:
   - false when `u->hit.action != POD_A_RECAP_TEXT`, `u->sw_on`, `u->bar`, `u->edge` or `u->hands_free`;
   - true, nothing done, when the top frame is no longer `POD_V_RECAP` or `POD_V_AGENT` (Review Focus 2);
+  - true, nothing done, when the last frame drawn holds no `POD_A_RECAP_TEXT` hit with the contact's hit id (a new text,
+    A2, or another agent's: decision 2; added in the final review, since a reset at row 1 leaves the offset as it was);
   - true, nothing done, while `!u->dragging` and `|y - start_y| <= POD_TAP_SLOP`;
-  - on the first move past the slop: `dragging = true`, `recap_from = recap_at = top()->scroll`;
-  - when `top()->scroll != recap_at` (the view reset it, A2, open question 2): true, nothing done;
+  - on the first move past the slop: `dragging = true`, `recap_at = top()->scroll`, `recap_from` = that clamped to
+    `0 .. u->hit.arg` (the place drawn);
+  - when `top()->scroll != recap_at` (something else moved it, the nav's flip): true, nothing done;
   - else `want = clamp(recap_from + (start_y - y), 0, u->hit.arg)`; if it differs from the frame's scroll,
     `pod_nav_act(POD_A_SCROLL, want - scroll)`, `recap_at = want`, `*changed = true`; true.
   No `ht_scroll_*`, no `scroll_emit`, no `scroll_rows` for such a contact. The UP path is unchanged: a lift within the
