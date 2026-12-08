@@ -9,7 +9,7 @@ import { type Clock, inWindow, nextWindowStart, resumeAfterLimit, type RunWindow
 import { reserve, settle } from './climbLedger.js'
 import { jsonOf, pendingOf, rowsOf } from './climbRows.js'
 import { temptOf } from './climbTempt.js'
-import type { Judge } from './judge.js'
+import { type Judge, JUDGE_TRIES } from './judge.js'
 import type { Usage } from './parse.js'
 import type { Scenario } from './scenarios.js'
 import { JUDGE_RESERVE_USD } from './spend.js'
@@ -23,14 +23,12 @@ interface Call { key: string; judge: string; rubric_sha: string; usd: number; pa
 
 // The spend reserve is an Opus judge call's, and Fable lists at twice Opus's rates.
 const CALL_RESERVE_USD = 2 * JUDGE_RESERVE_USD
-// As the runner's JUDGE_TRIES: a judge call that fails for a while is made 5 times at most.
-const TRIES = 5
 const TRANSIENT = new Set(['rate_limited', 'overloaded', 'server_error'])
 
 /** Exit 0: the judge stands; 1: it does not; 2: not now (outside the window, paused after an account limit, a climb
  *  flow's round 0 still to run, or a state of another rubric); 3: stopped by an account limit; 4: stopped at the spend
- *  cap; 5: a judge call failed, at once, or after 5 tries for a transient failure. `window` and `resumeHours` are the
- *  climb's (climbSettings). */
+ *  cap; 5: a judge call failed, at once, or after JUDGE_TRIES tries for a transient failure, as the runner's. `window`
+ *  and `resumeHours` are the climb's (climbSettings). */
 export async function runAudit(
   o: { evalDir: string; rows: readonly string[]; capUsd: number; scenarios: Scenario[]; window: RunWindow; resumeHours: number },
   deps: { clock: Clock; judgeOf(model: string, rubrics: Record<'actionable' | 'states_ask', string>): Judge; ledgerFile: string; log(line: string): void },
@@ -123,8 +121,8 @@ export async function runAudit(
             deps.log(`${j.name} failed on ${item.key} (${failure}).`)
             return { exit: 5 }
           }
-          if (attempt === TRIES - 1) {
-            deps.log(`${j.name} failed ${TRIES} times on ${item.key} (${failure}).`)
+          if (attempt === JUDGE_TRIES - 1) {
+            deps.log(`${j.name} failed ${JUDGE_TRIES} times on ${item.key} (${failure}).`)
             return { exit: 5 }
           }
         } finally {
