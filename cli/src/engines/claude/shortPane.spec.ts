@@ -82,4 +82,14 @@ describe('a Claude Code draft in a pane 8 rows tall', () => {
     expect(short.split('\n')).toHaveLength(8)
     expect(reading(short)).toEqual({ composer: 'ready', modal: null, messageHold: null, teamHold: 'team_waiting_idle', question: null, idle: false })
   })
+
+  // A draft taller than the pane, its top rule and `❯` row gone: only the footer under the bottom rule says it is the box
+  // (kit/pane.ts claudeTallDraftBottom). At 60 columns Claude Code 2.1.337 wraps a long mode's footer, the effort it runs
+  // at on a row of its own; read as no footer, a message typed into the box was never sent.
+  it('reads a draft taller than the pane over a wrapped footer as a box to type after', () => {
+    const capture = own('tall-draft-bypass-2.1.337-60x12.txt')
+    for (const pane of [capture, shortPane(capture)]) {
+      expect(reading(pane)).toEqual({ composer: 'ready', modal: null, messageHold: null, teamHold: 'team_waiting_idle', question: null, idle: false })
+    }
+  })
 })
