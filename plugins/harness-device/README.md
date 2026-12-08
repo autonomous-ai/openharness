@@ -78,7 +78,12 @@ Missed on purpose:
 
 ## At session start
 
-When a session starts, resumes, is cleared or compacts, the plugin adds this one line to its context:
+When a session starts, resumes, is cleared or compacts, the plugin adds one line to its context. Claude Code's:
+
+> The person has a Harness dial. Before you end a turn that leaves them something to decide, answer, do or give, load
+> the dial skill and follow it. Not for finished work or progress.
+
+Codex's, until its dial text changes:
 
 > The person has a Harness dial. Before you end a turn that leaves them something to decide, answer or do, load the
 > dial skill and follow it. Not for finished work or progress.
