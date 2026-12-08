@@ -1,15 +1,12 @@
 /** A managed YAML hook block and exact-command approvals, applied from eager engine declarations. */
-import { isAlias, isMap, isPair, isScalar, isSeq, Lexer, parseDocument, visit, type Document } from 'yaml'
+import { isAlias, isMap, isPair, isScalar, isSeq, parseDocument, visit, type Document } from 'yaml'
 import { join } from 'node:path'
 import { errorKind, fileTag } from '../../lib/log.js'
 import { HookPreparationHeld, inspectHookFile, type HookFilePublication, runHookPreparation, type HookPreparationAttempt, type HookPreparationOptions } from './nativeHookFiles.js'
 import { isManagedHookCommand } from './notifyHooks.js'
 import { nativeHookHomes, type NativeHookHomes } from './nativeHookHomes.js'
 import { failure, type HookFileRemoval } from './hookRemovalOutcome.js'
-
-/** The most YAML tokens a settings file may have. Hermes's own config of 134 KB, 2,438 lines, was over the 4,096 this was, so its
- *  hooks never installed and every Hermes agent stayed held (DESKTOP-0TFH0OJ, 2026-11-05). The 1 MiB file limit bounds the parse too. */
-const MAX_YAML_TOKENS = 256 * 1024
+import { withinYamlTokens } from './yamlSetting.js'
 
 export interface NativeYamlHooks {
   home: string
@@ -32,10 +29,7 @@ type Passthrough = NonNullable<NativeYamlHooks['passthrough']>
 /** Holds a [text] of more YAML tokens than the limit: the bound on every parse of it, on install and on removal. Removal
  *  had only the 1 MiB file limit, and a file of 1.4M tokens held the daemon's thread 7 s (#4896). */
 function boundTokens(text: string): void {
-  let tokens = 0
-  for (const _token of new Lexer().lex(text)) {
-    if (++tokens > MAX_YAML_TOKENS) throw new HookPreparationHeld('the YAML configuration exceeds its structure limit')
-  }
+  if (!withinYamlTokens(text)) throw new HookPreparationHeld('the YAML configuration exceeds its structure limit')
 }
 
 /** The keys that repeat an earlier key of their own mapping, at any depth: what yaml's `uniqueKeys: true` reports, by

@@ -2,15 +2,27 @@
  * One string setting of a YAML file an engine keeps (Hermes: `display.interface` of `<home>/config.yaml`), read
  * without trusting the file. It lives in the agent's home, which a sandbox controls: it may be a FIFO, a folder or
  * 10 MB. So it is opened without waiting for a writer, followed through a link as the engine reads its own config,
- * checked to be a regular file within the limit, and read no further than one byte past it. Nothing is ever written.
- * It names no engine.
+ * checked to be a regular file within the limit, read no further than one byte past it, and parsed only within the YAML
+ * token limit. Nothing is ever written. It names no engine.
  */
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
-import { isAlias, isMap, isScalar, isSeq, parseDocument, Scalar, visit, type Alias, type Node } from 'yaml'
+import { isAlias, isMap, isScalar, isSeq, Lexer, parseDocument, Scalar, visit, type Alias, type Node } from 'yaml'
 
 // Windows has no such flag, and no FIFO in a folder for the open to wait on.
 const READ_FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)
+
+/** The most YAML tokens a settings file may have. An engine's own config of 134 KB, 2,438 lines, was over the 4,096 this
+ *  was, so its hooks never installed and its every agent stayed held (DESKTOP-0TFH0OJ, 2026-11-05). */
+const MAX_YAML_TOKENS = 256 * 1024
+
+/** Whether [text] has no more YAML tokens than the limit, counted before any parse of it: parsed, a file of 1 MiB within
+ *  the byte limit held the thread over a second, and a file that is edited is parsed several times (#4896). */
+export function withinYamlTokens(text: string): boolean {
+  let tokens = 0
+  for (const _token of new Lexer().lex(text)) if (++tokens > MAX_YAML_TOKENS) return false
+  return true
+}
 
 /** The string at `<section>.<key>` of the YAML mapping in [file], as written; null for anything else. Never throws. */
 export async function readYamlSetting(file: string, section: string, key: string, maxBytes: number): Promise<string | null> {
@@ -39,6 +51,7 @@ export async function readYamlSetting(file: string, section: string, key: string
   // Read as the engines' YAML 1.1 readers (PyYAML's safe_load) read it: two equal keys are no error and the last
   // counts, aliases are followed and merge keys applied. Only along the setting's own path: the whole document
   // expanded refused a config that used one anchor 100 times, so a TUI home read as not TUI and lost its hooks (#4896).
+  if (!withinYamlTokens(text)) return null
   const document = parseDocument(text, { uniqueKeys: false, prettyErrors: false, merge: true })
   if (document.errors.length > 0) return null
   // Each alias's node as yaml finds it, the last node before it with its anchor, in one pass.
