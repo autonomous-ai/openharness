@@ -16,7 +16,8 @@ session" is a builder's own session and "the main checkout" its item's worktree.
 **Requires.** The user sets these up; a builder names what is missing when it checks in.
 - Agent Messages on (Settings ▸ Experimental), so `harness send` reaches the tab.
 - Builders opened with permissions that never ask: Claude Code `--dangerously-skip-permissions`, Codex
-  `--dangerously-bypass-approvals-and-sandbox`. Only the person answers a dialog on Harness.
+  `--dangerously-bypass-approvals-and-sandbox`. The person answers a dialog, or the PM by `harness keys` within its
+  rules below.
 - Builders on the main session's model: Claude Code `--model opus --effort high`; Codex the newest GPT model the
   account offers, `-c model_reasoning_effort=high`. Only the person changes a running harness's model.
 - The superpowers skills in every builder (Claude Code: the superpowers plugin; Codex: Superpowers from `/plugins`),
@@ -340,7 +341,8 @@ message plain, never `--fyi`: `--fyi` never starts a turn, so an idle builder or
 builder's phase lines go `--fyi`.
 
 - **Only a PM.** It writes no spec, plan or code, dispatches no subagent, runs no phase, and never opens, closes,
-  resumes or types into a harness. Every item, however small, goes to a builder.
+  resumes or types into a harness; it may press keys in a builder's pane with `harness keys`. Every item, however
+  small, goes to a builder.
 - **At start:** `harness send` with no arguments lists the tab: who leads (it must be the PM; if not, tell the user to
   make it the tab's leader) and each teammate's name, agent, machine and folder. The builders are the Claude Code and
   Codex teammates. None listed, or a send refused (Agent Messages off): tell the user what to turn on and stop. Check
@@ -425,12 +427,15 @@ builder's phase lines go `--fyi`.
   builder and the change, when one needs the person (a dialog, a sign-in, a usage limit), is held, stopped or failed,
   or its watch ended. Before each start, read each builder with `harness show <builder>`: a change it shows now is
   handled first, since the watcher reports only later ones. Then:
-  - **Needs the person or held:** Harness has already rung the person; only they answer. Tell the user in one line:
-    the builder, what it waits on, and for a permission dialog whether the action stays inside the item (recommend yes)
-    or not (production, secrets, real accounts, the user's own apps or services, deleting outside the worktree, pushing
-    to the base, a release or deploy: recommend no), and that the builder runs with permissions that ask, with the flag
-    it should have (Requires). Never answer a dialog or type into the builder; no 5-minute job. A dialog already told
-    still showing at the restart is not told again.
+  - **Needs the person or held:** Harness has already rung the person. A dialog whose action stays inside the item:
+    the PM answers it with `harness keys <builder> <key>...` (a digit for an option, Enter, Esc). One whose action does
+    not (production, secrets, real accounts, the user's own apps or services, deleting outside the worktree, pushing
+    to the base, a release or deploy), one the PM is not sure stays inside the item, and a question popup (a product
+    choice): the PM does not answer it, and tells the user in one line: the builder, what it waits on, and why it is
+    theirs. After a permission dialog, answered or not, the PM tells the user once per builder that it runs with
+    permissions that ask, with the flag it should have (Requires). A sign-in that needs a password or code stays with
+    the person: tell the user in one line. No 5-minute job. A dialog already told still showing at the restart is not
+    told again.
   - **A usage limit** (its words give the reset time): a one-shot CronCreate job just after it: "Team PM: send
     <builder> continue."; it sends `continue` with `harness send`.
   - **Stopped, failed, or the watch ended:** read it with `harness show`; a builder whose agent ended goes to the user,
@@ -438,6 +443,9 @@ builder's phase lines go `--fyi`.
 
   Start the watcher again after each end, and whenever a builder becomes busy or free (stop the old one first); stop
   it once no builder is busy.
+- **A held message** (a send to a builder that failed with "something opened over it first; press Enter in its
+  pane"): read it with `harness show <builder>` first. No dialog shows: `harness keys <builder> Enter`. A dialog
+  shows: the watcher's dialog rules apply.
 - **A silent builder**: nothing sent for 45 minutes, not waiting on an answer, and `harness show` shows it neither
   working nor running background commands: one `harness send` asking where it stands; no answer by the next board run:
   `harness show` again, then tell the user.

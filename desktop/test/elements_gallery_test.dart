@@ -5,6 +5,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/agent_messages/agent_messages.dart';
+import 'package:harness/agent_messages/pane_message_mark.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/browser/browser_panel.dart';
 import 'package:harness/browser/browser_settings.dart';
@@ -18,9 +20,12 @@ import 'package:harness/devices/device_app_offer.dart';
 import 'package:harness/devices/device_app_row.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/shared/theme/app_type.dart';
+import 'package:harness/shared/theme/workspace_bar_style.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/pane_arrangement.dart';
 import 'package:harness/state/pane_preset.dart';
+import 'package:harness/terminal/terminal_theme.dart';
+import 'package:harness/terminal/terminal_theme_store.dart';
 import 'package:harness/terminal/terminal_typography.dart';
 import 'package:harness/widgets/desktop_workspace_tab.dart';
 import 'package:harness/widgets/device_app_band.dart';
@@ -69,7 +74,7 @@ void main() {
     testWidgets(
       'every element matches its section\'s image in ${brightness.name}',
       (tester) async {
-        await _show(tester, brightness);
+        final paneMarks = await _show(tester, brightness);
         final sections = _sections();
         expect(sections, isNotEmpty);
         final words = _words(tester);
@@ -91,6 +96,7 @@ void main() {
           }
         }
         await tester.pumpWidget(const SizedBox());
+        paneMarks.dispose();
         expect(problems, isEmpty);
       },
     );
@@ -98,7 +104,7 @@ void main() {
 
   // A renamed or removed section would leave its old images behind, compared by nothing.
   testWidgets('the images are exactly the sections\' images', (tester) async {
-    await _show(tester, Brightness.light);
+    final paneMarks = await _show(tester, Brightness.light);
     final images = {
       for (final f in Directory('test/goldens/elements').listSync())
         if (f.path.endsWith('.png'))
@@ -109,6 +115,7 @@ void main() {
         for (final brightness in Brightness.values) _image(id, brightness),
     });
     await tester.pumpWidget(const SizedBox());
+    paneMarks.dispose();
   });
 }
 
@@ -124,7 +131,12 @@ List<String> _sections() => [
 String _image(String id, Brightness brightness) =>
     'goldens/elements/$id-${brightness.name}.png';
 
-Future<void> _show(WidgetTester tester, Brightness brightness) async {
+/// Shows the gallery; its pane marks' controller is the caller's to dispose
+/// before the test ends, which ends the marks' timers.
+Future<AgentMessagesController> _show(
+  WidgetTester tester,
+  Brightness brightness,
+) async {
   final old = grid.AppTheme.brightness.value;
   final oldPalette = grid.AppTheme.palette.value;
   // A palette carries its brightness, as the app's does: pane chrome reads it.
@@ -173,9 +185,39 @@ Future<void> _show(WidgetTester tester, Brightness brightness) async {
     '4:manual',
     PaneArrangement(PanePreset.quad.tilesFor(4)),
   );
+  // A message from lead to api, the leader's keys in web's pane, and ops
+  // stopped by the rate limit, each as its daemon's frame tells it. The marks
+  // last longer than the test.
+  final paneMarks = AgentMessagesController(
+    read: () async => null,
+    request: (_, _) async => const {},
+    nameOf: (_, agentId) => agentId,
+    markLife: const Duration(days: 1),
+  );
+  paneMarks
+    ..handleEvent({
+      'tabId': 'tab',
+      'messageId': 'm1',
+      'from': {'machineId': 'm', 'agentId': 'lead'},
+      'to': [
+        {'machineId': 'm', 'agentId': 'api', 'state': 'queued'},
+      ],
+    })
+    ..handleEvent({
+      'tabId': 'tab',
+      'messageId': 'm2',
+      'from': {'machineId': 'm', 'agentId': 'lead'},
+      'to': [
+        {'machineId': 'm', 'agentId': 'web', 'state': 'delivered'},
+      ],
+      'keys': ['2', 'Enter'],
+    })
+    ..handleEvent({
+      'limited': {'machineId': 'm', 'agentId': 'ops'},
+    });
   tester.view.devicePixelRatio = 1;
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 2800);
+  tester.view.physicalSize = const Size(760, 2900);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -189,6 +231,7 @@ Future<void> _show(WidgetTester tester, Brightness brightness) async {
           deviceAppBands: deviceAppBands,
           deviceAppRows: deviceAppRows,
           paneApp: paneApp,
+          paneMarks: paneMarks,
         ),
       ),
     ),
@@ -207,6 +250,7 @@ Future<void> _show(WidgetTester tester, Brightness brightness) async {
   );
   await tester.pump();
   expect(tester.takeException(), isNull);
+  return paneMarks;
 }
 
 /// Everything but words is drawn alike on every host (fills, pills, borders,
@@ -286,6 +330,7 @@ class _Gallery extends StatelessWidget {
     required this.deviceAppBands,
     required this.deviceAppRows,
     required this.paneApp,
+    required this.paneMarks,
   });
 
   /// Where Browser settings reads Faye's.
@@ -301,6 +346,10 @@ class _Gallery extends StatelessWidget {
   /// both ways.
   final AppNotifier paneApp;
 
+  /// lead's message to api, its keys in web's pane and ops' rate limit,
+  /// marking all four.
+  final AgentMessagesController paneMarks;
+
   /// Each section's boundary is keyed this prefix and its id, the name of its images.
   static const sectionPrefix = 'elements/';
   static ValueKey<String> section(String id) => ValueKey('$sectionPrefix$id');
@@ -313,6 +362,13 @@ class _Gallery extends StatelessWidget {
       child: Text(text, style: Theme.of(context).textTheme.labelLarge),
     );
     Widget gap() => const SizedBox(width: 16);
+    // The pane header's title style (TerminalPanel).
+    final headerTitle = workspaceBarTextStyle(
+      color: terminalThemeFor(
+        grid.AppTheme.palette.value,
+        terminalThemeStore.value,
+      ).foreground,
+    );
     // Each section is its own image, with its own ground, so a pull request that changes one element changes only
     // its section's images.
     Widget section(String id, String text, List<Widget> children) =>
@@ -482,6 +538,30 @@ class _Gallery extends StatelessWidget {
                 height: 300,
                 child: PaneGrid(notifier: paneApp, swarmMode: true),
               ),
+            ],
+          ),
+          section(
+            'pane-marks',
+            'Pane marks: a message out, a message in, the leader\'s keys, '
+                'the rate limit',
+            [
+              for (final agent in ['lead', 'api', 'web', 'ops'])
+                SizedBox(
+                  width: 300,
+                  height: 28,
+                  // A pane header's title, then its mark.
+                  child: Row(
+                    children: [
+                      Text(agent, style: headerTitle),
+                      PaneMessageMarkView(
+                        controller: paneMarks,
+                        machineId: 'm',
+                        agentId: agent,
+                        style: headerTitle,
+                      ),
+                    ],
+                  ),
+                ),
             ],
           ),
         ],

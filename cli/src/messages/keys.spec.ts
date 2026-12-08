@@ -1,0 +1,179 @@
+import { describe, expect, it } from 'vitest'
+import { LONG_ANSWERS, MESSAGES_REQUESTS } from '../core/api.js'
+import { createServiceLinks } from '../core/serviceLinks.js'
+import { terminalLogicalKey } from '../lib/terminalBackendCoordinator.js'
+import {
+  checkKeys, KEY_NAMES, KEYS_TIMES, KeyRate, keysLabel, keysLogLine, keysMessage, keysRefusal, parseKeyPress, parseKeysEntry,
+  terminalKey, type KeysCode,
+} from './keys.js'
+import { parseMessage } from './model.js'
+
+/* The keys `harness keys` sends, its limits and its words (docs/plans/2026-12-08-leader-sends-keys-design.md). */
+
+const LIST = 'Enter, Esc, Up, Down, Left, Right, Tab, 0-9, C-c'
+
+describe('checkKeys', () => {
+  it('takes the listed keys in any case and names them as listed', () => {
+    expect(checkKeys(['enter', 'ESC', 'c-C', 'tAb', '2'])).toEqual({ keys: ['Enter', 'Esc', 'C-c', 'Tab', '2'] })
+    expect(checkKeys(['ENTERR'])).toEqual({ code: 'BAD_KEY', key: 'ENTERR' })
+  })
+
+  it('refuses a key not listed, naming it', () => {
+    expect(checkKeys(['Enter', 'Space'])).toEqual({ code: 'BAD_KEY', key: 'Space' })
+    expect(keysRefusal('BAD_KEY', { key: 'Space' })).toBe(`Space is not a key harness keys sends: ${LIST}`)
+  })
+
+  it('one digit, at most 16, at least one', () => {
+    expect(checkKeys(['1', '2'])).toEqual({ code: 'ONE_DIGIT' })
+    expect(checkKeys(Array(17).fill('Down'))).toEqual({ code: 'TOO_MANY_KEYS' })
+    expect(checkKeys(Array(16).fill('Down'))).toEqual({ keys: Array(16).fill('Down') })
+    expect(checkKeys([])).toEqual({ code: 'USAGE' })
+    expect(checkKeys('Enter')).toEqual({ code: 'USAGE' })
+    expect(checkKeys([7])).toEqual({ code: 'USAGE' })
+  })
+})
+
+describe('terminalKey', () => {
+  it('every listed key is a key the core\'s door takes', () => {
+    for (const key of KEY_NAMES) expect(terminalLogicalKey(terminalKey(key)), key).not.toBeNull()
+    expect(terminalKey('Esc')).toBe('Escape')
+    expect(terminalKey('C-c')).toBe('C-c')
+  })
+})
+
+describe('keysRefusal', () => {
+  it('the spec\'s words, and the new ones', () => {
+    const name = 'api'
+    const words: Array<[KeysCode, { key?: string; retryIn?: number }, string]> = [
+      ['USAGE', {}, 'harness keys <teammate> <key> [<key>...]'],
+      ['BAD_KEY', { key: 'Space' }, `Space is not a key harness keys sends: ${LIST}`],
+      ['ONE_DIGIT', {}, 'one digit per command'],
+      ['TOO_MANY_KEYS', {}, 'at most 16 keys'],
+      ['RATE_LIMITED', { retryIn: 50 }, '60 keys a minute: try again in 50 s'],
+      ['NOT_LEADER', {}, 'not the tab\'s leader'],
+      ['NOT_IN_TAB', {}, 'api is not in this tab'],
+      ['NOT_YOURS', {}, 'api is on a computer shared with you, not yours'],
+      ['FOREIGN_TAB', {}, 'api is on another account\'s computer, not yours'],
+      ['THEIR_TAB', {}, 'api is in another account\'s tab, not yours'],
+      ['TOO_OLD', {}, 'api\'s Harness is too old for keys'],
+      ['CHANGED', {}, 'api changed, ask again'],
+      ['OFFLINE', {}, 'api\'s computer is offline'],
+      ['UNCONFIRMED', {}, 'api may have taken the keys: read it with harness show before pressing again'],
+      ['NOT_RUNNING', {}, 'api is not running'],
+      // One copy, here or on another computer: a key named after others went in would invite pressing them again.
+      ['KEY_NOT_TAKEN', { key: 'Up' }, 'api\'s terminal did not take the keys'],
+      ['KEY_NOT_TAKEN', {}, 'api\'s terminal did not take the keys'],
+      ['PANE_BUSY', {}, 'api\'s pane is busy: try again'],
+      ['TEAMMATE_OFF', {}, 'Agent Messages are off on api\'s computer'],
+      ['DIRECTORY_UNAVAILABLE', {}, 'Harness could not read who is in which tab. Try again in a moment.'],
+    ]
+    for (const [code, said, text] of words) expect(keysRefusal(code, { name, ...said }), code).toBe(text)
+  })
+})
+
+describe('KEYS_TIMES', () => {
+  it('each side answers before the one that asked it gives up', () => {
+    // The teammate's computer has its door's answer by press + door, inside the leader's ask, with the relay's way
+    // there and back to spare.
+    expect(KEYS_TIMES.press + KEYS_TIMES.door).toBeLessThan(KEYS_TIMES.ask)
+    // The leader's computer leaves the names and the tabs some of its own time, and the command line waits past it.
+    expect(KEYS_TIMES.send).toBeGreaterThan(KEYS_TIMES.ask)
+    expect(KEYS_TIMES.wait).toBeGreaterThan(KEYS_TIMES.send)
+  })
+
+  it('the leader\'s computer answers before its daemon stops waiting for Agent Messages', () => {
+    // The daemon routes `harness keys` to Agent Messages as every `agent_messages` request, with the waits core/main.ts
+    // gives its service links. Past that wait the command line hears SERVICE_UNAVAILABLE, which says retry, while the
+    // keys may still be pressed.
+    const token = 'a'.repeat(48)
+    const waits: number[] = []
+    const links = createServiceLinks({ token, owned: { messages: [...MESSAGES_REQUESTS] }, waits: LONG_ANSWERS, answer: () => ({}),
+      setTimer: (_run, ms) => { waits.push(ms); return 0 }, clearTimer: () => {}, log: () => {} })
+    links.accept('messages', token, { sendFrame: () => true }, () => {})
+    links.route('agent_messages', { action: 'keys' }, { local: true, owner: true }, () => {})
+    expect(waits).toHaveLength(1)
+    expect(KEYS_TIMES.send).toBeLessThan(waits[0]!)
+  })
+})
+
+describe('KeyRate', () => {
+  it('60 keys a minute per sender, with the seconds to wait', () => {
+    const rate = new KeyRate()
+    const t0 = 1_000_000
+    rate.take('lead', 48, t0)
+    expect(rate.wait('lead', 16, t0 + 10_000)).toBe(50)
+    expect(rate.wait('lead', 12, t0 + 10_000)).toBe(0)
+    expect(rate.wait('api', 16, t0 + 10_000)).toBe(0)
+    expect(rate.wait('lead', 16, t0 + 60_000)).toBe(0)
+  })
+
+  it('waits only for the keys that must leave the minute', () => {
+    const rate = new KeyRate()
+    const t0 = 1_000_000
+    rate.take('lead', 16, t0)
+    rate.take('lead', 16, t0 + 20_000)
+    rate.take('lead', 16, t0 + 40_000)
+    expect(rate.wait('lead', 16, t0 + 45_000)).toBe(15)
+    expect(rate.wait('lead', 12, t0 + 45_000)).toBe(0)
+  })
+})
+
+describe('labels and logs', () => {
+  it('labels and logs carry key names and counts only', () => {
+    expect(keysLabel(['2', 'Enter'])).toBe('keys: 2 Enter')
+    expect(keysLogLine('sent', 't1', ['2', 'Enter'], 'ok')).toBe('[agent-keys] tab t1 · 2 keys (digit, Enter) · sent')
+    expect(keysLogLine('pressed', 't1', ['Down', 'Down', 'Enter'], 'ok'))
+      .toBe('[agent-keys] tab t1 · 3 keys (Down, Enter) · pressed')
+    expect(keysLogLine('sent', 't1', ['Esc'], 'NOT_LEADER')).toBe('[agent-keys] tab t1 · 1 key (Esc) · not sent · NOT_LEADER')
+  })
+})
+
+describe('parseKeyPress', () => {
+  const good = {
+    id: 'm0abc123',
+    from: { machineId: 'm1', agentId: 'lead', name: 'lead', engine: 'claude', machine: 'studio' },
+    to: { machineId: 'm1', agentId: 'api', name: 'api' },
+    keys: ['2', 'Enter'],
+    engine: 'codex',
+  }
+
+  it('parses a press request field by field', () => {
+    expect(parseKeyPress(good)).toEqual(good)
+    const { engine: _engine, ...unnamed } = good
+    expect(parseKeyPress(unnamed)).toEqual(unnamed)
+    expect(parseKeyPress({ ...good, keys: ['enter'] })?.keys).toEqual(['Enter'])
+    expect(parseKeyPress({ ...good, to: { ...good.to, agentId: 'a'.repeat(161) } })).toBeNull()
+    const { engine: _fromEngine, ...noEngine } = good.from
+    expect(parseKeyPress({ ...good, from: noEngine })).toBeNull()
+    expect(parseKeyPress({ ...good, id: 'not-an-id' })).toBeNull()
+    expect(parseKeyPress({ ...good, keys: ['1', '2'] })).toBeNull()
+    expect(parseKeyPress({ ...good, keys: ['Space'] })).toBeNull()
+    expect(parseKeyPress({ ...good, engine: 'e'.repeat(41) })).toBeNull()
+    expect(parseKeyPress({ ...good, to: [good.to] })).toBeNull()
+  })
+})
+
+describe('a key command\'s entry in the tab\'s history (docs/plans/2026-12-08-leader-sends-keys-design.md)', () => {
+  const lead = { machineId: 'm1', agentId: 'lead', name: 'lead', engine: 'claude', machine: 'studio' }
+  const api = { machineId: 'm1', agentId: 'api', name: 'api' }
+  const entry = { id: 'm0000001', tabId: 'app', from: lead, to: [api], keys: ['2', 'Enter'], at: 5, text: '' }
+
+  it('reads a key command\'s entry', () => {
+    expect(parseKeysEntry(entry)).toEqual({ id: 'm0000001', tabId: 'app', from: lead, to: [api], text: '', at: 5, keys: ['2', 'Enter'] })
+    // One teammate a command, and only keys harness keys sends, as many as it sends.
+    expect(parseKeysEntry({ ...entry, to: [api, { ...api, agentId: 'web', name: 'web' }] })).toBeNull()
+    expect(parseKeysEntry({ ...entry, keys: undefined })).toBeNull()
+    expect(parseKeysEntry({ ...entry, keys: Array(17).fill('Down') })).toBeNull()
+    expect(parseKeysEntry({ ...entry, keys: ['Space'] })).toBeNull()
+    expect(parseKeysEntry({ ...entry, from: { ...lead, engine: undefined } })).toBeNull()
+    expect(parseKeysEntry(null)).toBeNull()
+    // Never a message to deliver.
+    expect(parseMessage(entry)).toBeNull()
+  })
+
+  it('is written as it is read back', () => {
+    const written = keysMessage({ id: 'm0000001', tabId: 'app', from: lead, to: api, keys: ['2', 'Enter'], at: 5 })
+    expect(written).toEqual({ id: 'm0000001', tabId: 'app', from: lead, to: [api], text: '', at: 5, keys: ['2', 'Enter'] })
+    expect(parseKeysEntry(JSON.parse(JSON.stringify(written)))).toEqual(written)
+  })
+})

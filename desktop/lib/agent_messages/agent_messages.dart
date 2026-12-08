@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show IconData;
 
+import '../shared/theme/app_icons.dart';
 import 'tab_settings.dart';
 
 /// Agent Messages (docs/design/2026-10-10-agent-messages.md) as this window
@@ -73,10 +75,15 @@ class AgentMessageStatus {
     required this.at,
     this.via,
     this.reason,
+    this.saidByRecipientComputer = false,
   });
 
   final String machineId, agentId;
   final AgentMessageState state;
+
+  /// Read from the recipient's own computer's log, the daemon that pressed a
+  /// key command's keys.
+  final bool saidByRecipientComputer;
 
   /// `hook` (at the agent's next tool call) or `prompt` (typed into an idle
   /// agent); null until it is delivered.
@@ -90,13 +97,21 @@ class AgentMessageStatus {
   /// knows its own side: the sender's may still say queued for a recipient
   /// another machine's daemon has delivered to, so a final state wins over a
   /// queued one, and between two of the same kind the later one does.
-  bool supersedes(AgentMessageStatus other) {
+  ///
+  /// For a key command ([keys]) the recipient's computer pressed the keys and
+  /// knows whether they went in: its word wins. The leader's may be a timeout
+  /// (UNCONFIRMED) recorded seconds after the keys went in.
+  bool supersedes(AgentMessageStatus other, {bool keys = false}) {
+    if (keys && saidByRecipientComputer != other.saidByRecipientComputer) {
+      return saidByRecipientComputer;
+    }
     final mine = state == AgentMessageState.queued ? 0 : 1;
     final theirs = other.state == AgentMessageState.queued ? 0 : 1;
     return mine != theirs ? mine > theirs : at > other.at;
   }
 
-  static AgentMessageStatus? fromJson(Object? json) {
+  /// [saidBy]: the machine whose log this status was read from, if any.
+  static AgentMessageStatus? fromJson(Object? json, {String? saidBy}) {
     if (json is! Map) return null;
     final party = AgentMessageParty.fromJson(json);
     final state = AgentMessageState.parse(json['state']);
@@ -109,11 +124,21 @@ class AgentMessageStatus {
       via: via is String ? via : null,
       reason: reason is String && reason.isNotEmpty ? reason : null,
       at: at is num ? at.toInt() : 0,
+      saidByRecipientComputer: saidBy == party.machineId,
     );
   }
 }
 
-/// One message in a tab's log, as a daemon's `history` answers it.
+/// The keys of a key command (`harness keys`), as a frame or a log row
+/// carries them: 1 to 16 key names. Null when [value] is not such a list.
+List<String>? agentMessageKeys(Object? value) {
+  if (value is! List || value.isEmpty || value.length > 16) return null;
+  if (value.any((key) => key is! String || key.isEmpty)) return null;
+  return List.unmodifiable(value.cast<String>());
+}
+
+/// One message in a tab's log, as a daemon's `history` answers it, or a key
+/// command: the tab's leader pressed [keys] in a teammate's pane.
 @immutable
 class AgentMessage {
   const AgentMessage({
@@ -124,6 +149,7 @@ class AgentMessage {
     required this.text,
     required this.at,
     this.statuses = const [],
+    this.keys = const [],
   });
 
   final String id, tabId, text;
@@ -131,6 +157,11 @@ class AgentMessage {
   final List<AgentMessageParty> to;
   final DateTime at;
   final List<AgentMessageStatus> statuses;
+
+  /// The keys a key command pressed; empty for a message.
+  final List<String> keys;
+
+  bool get isKeys => keys.isNotEmpty;
 
   /// What the log shows of the text: its first non-empty line.
   String get firstLine =>
@@ -155,7 +186,9 @@ class AgentMessage {
     };
     for (final status in other.statuses) {
       final known = best[status.key];
-      if (known == null || status.supersedes(known)) best[status.key] = status;
+      if (known == null || status.supersedes(known, keys: isKeys)) {
+        best[status.key] = status;
+      }
     }
     return AgentMessage(
       id: id,
@@ -165,12 +198,20 @@ class AgentMessage {
       text: text,
       at: at,
       statuses: best.values.toList(growable: false),
+      keys: keys,
     );
   }
 
-  static AgentMessage? fromJson(Object? json) {
+  /// [saidBy]: the machine whose log [json] was read from, if any.
+  static AgentMessage? fromJson(Object? json, {String? saidBy}) {
     if (json is! Map) return null;
-    final id = json['id'], tabId = json['tabId'], text = json['text'];
+    // A key command's row has keys and no text: key names are not content,
+    // so the log shows them as its line.
+    final rawKeys = json['keys'];
+    final keys = rawKeys == null ? null : agentMessageKeys(rawKeys);
+    if (rawKeys != null && keys == null) return null;
+    final id = json['id'], tabId = json['tabId'];
+    final text = keys == null ? json['text'] : 'keys: ${keys.join(' ')}';
     final at = json['at'];
     final from = AgentMessageParty.fromJson(json['from']);
     final to = [
@@ -191,8 +232,9 @@ class AgentMessage {
       statuses: [
         for (final row
             in json['statuses'] is List ? json['statuses'] as List : const [])
-          ?AgentMessageStatus.fromJson(row),
+          ?AgentMessageStatus.fromJson(row, saidBy: saidBy),
       ],
+      keys: keys ?? const [],
     );
   }
 }
@@ -212,16 +254,22 @@ typedef AgentMessageLog = ({
 typedef AgentMessagesRemoteTab = ({String tabId, List<String> machineIds});
 
 /// The short note a message leaves in a pane's header: `→ api` on the
-/// sender's, `← lead` on each recipient's.
+/// sender's, `← lead` on each recipient's, a keyboard and `lead` on a pane
+/// the tab's leader pressed keys in.
 @immutable
 class PaneMessageMark {
   const PaneMessageMark({
     required this.label,
+    this.icon,
     this.tooltip,
     this.warning = false,
   });
 
   final String label;
+
+  /// Drawn before [label]. An icon, not a character: Windows' header fonts
+  /// have no ⌨, so it would fall back to a colour emoji.
+  final IconData? icon;
   final String? tooltip;
 
   /// The rate limit stopped this pane's harness: the one time Agent Messages
@@ -377,14 +425,23 @@ class AgentMessagesController extends ChangeNotifier {
     _countTraffic(deskTabOf(tabId));
     final id = payload['messageId'];
     // Each status change says the message again; it marks its panes once.
-    if (id is String && _remember(id)) {
-      final from = AgentMessageParty.fromJson(payload['from']);
-      final to = [
-        for (final row
-            in payload['to'] is List ? payload['to'] as List : const [])
-          ?AgentMessageParty.fromJson(row),
-      ];
-      if (from != null) _markPanes(from, to);
+    final fresh = id is String && _remember(id);
+    final from = AgentMessageParty.fromJson(payload['from']);
+    if (id is String && from != null) {
+      final rows = payload['to'] is List ? payload['to'] as List : const [];
+      final rawKeys = payload['keys'];
+      if (rawKeys != null) {
+        // A key frame whose keys do not read marks nothing, never a message.
+        if (agentMessageKeys(rawKeys) case final keys?) {
+          _markKeys(id, from, [
+            for (final row in rows) ?AgentMessageStatus.fromJson(row),
+          ], keys);
+        }
+      } else if (fresh) {
+        _markPanes(from, [
+          for (final row in rows) ?AgentMessageParty.fromJson(row),
+        ]);
+      }
     }
     _notify();
   }
@@ -433,17 +490,26 @@ class AgentMessagesController extends ChangeNotifier {
         final messages = await _historyFrom(machineId, tabId, limit: 20);
         if (_disposed || account != _account) return;
         if (messages == null) continue;
-        var moved = false;
+        var moved = false, marked = false;
         for (final message in messages) {
-          if (!_remember(message.id)) continue;
+          final fresh = _remember(message.id);
           if (now().difference(message.at) >= remoteRecency) continue;
-          moved = true;
-          _markPanes(message.from, message.to);
+          if (message.isKeys) {
+            // Seen before, as the leader's refusal or wait, the teammate's
+            // computer may only now say its keys went in.
+            marked |= _markKeys(
+              message.id,
+              message.from,
+              message.statuses,
+              message.keys,
+            );
+          } else if (fresh) {
+            _markPanes(message.from, message.to);
+          }
+          moved |= fresh;
         }
-        if (moved) {
-          _countTraffic(tabId);
-          _notify();
-        }
+        if (moved) _countTraffic(tabId);
+        if (moved || marked) _notify();
       }
     } finally {
       _polling.remove(machineId);
@@ -481,6 +547,38 @@ class AgentMessagesController extends ChangeNotifier {
         ),
       );
     }
+  }
+
+  /// A key command marks only the panes its keys went into: the leader's own
+  /// pane sent no message, and a refused command pressed nothing. It marks
+  /// them once, on the first word that they went in, which may follow the
+  /// leader's computer saying they did not (a timeout after the keys were
+  /// pressed). Whether it marked.
+  bool _markKeys(
+    String id,
+    AgentMessageParty from,
+    Iterable<AgentMessageStatus> statuses,
+    List<String> keys,
+  ) {
+    final pressed = [
+      for (final status in statuses)
+        if (status.state == AgentMessageState.delivered) status,
+    ];
+    // Remembered apart from the id itself, which a first frame or poll
+    // remembers whatever it says.
+    if (pressed.isEmpty || !_remember('$id\u0000keys')) return false;
+    final leader = _name(from);
+    for (final status in pressed) {
+      _mark(
+        status.key,
+        PaneMessageMark(
+          label: leader,
+          icon: AppIcons.keyboard,
+          tooltip: 'Keys from $leader: ${keys.join(' ')}',
+        ),
+      );
+    }
+    return true;
   }
 
   /// The name the window shows for [party]: the app's agent list, then the
@@ -576,7 +674,7 @@ class AgentMessagesController extends ChangeNotifier {
       if (reply['error'] != null || rows is! List) return null;
       return [
         for (final row in rows)
-          if (AgentMessage.fromJson(row) case final message?
+          if (AgentMessage.fromJson(row, saidBy: machineId) case final message?
               when message.tabId == logTab)
             message,
       ];

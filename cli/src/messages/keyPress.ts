@@ -1,0 +1,164 @@
+/**
+ * The teammate's computer: a key command from the tab's leader (docs/plans/2026-12-08-leader-sends-keys-design.md, "Who
+ * may send", "The leader check, on the receiving computer"). Everything is judged here, on the computer that holds the
+ * teammate's pane, from its own Agent Messages directory read fresh: the sender's computer and its word (an account it
+ * names, a leader it says it is) decide nothing. Then the keys go through this computer's own local API as its owner's
+ * tool (`agent_keys`, core/input.ts), which presses them in the pane under its write lock and the control lease.
+ */
+import { AgentClientError, type Daemon, openDaemon, type Where } from '../agentClient/daemon.js'
+import type { Directory, DirectoryTab } from './directory.js'
+import { MessageError } from './model.js'
+import { KEYS_TIMES, keysLogLine, keysRefusal, terminalKey, type KeyPressRequest, type KeyPressResult, type KeysCode,
+  type KeysEntry } from './keys.js'
+
+/** The core's key door (`agent_keys`): these keys, by their terminal names, in the agent's pane while it still runs
+ *  `engine`, pressed only if the door is reached by `deadlineMs` (epoch ms). */
+export type KeyDoor = (agentId: string, keys: string[], by: { engine: string; deadlineMs: number }) => Promise<Record<string, unknown>>
+
+/** How many refusals judged before a command's tab is known (so never in the history) are kept, for the same command
+ *  arriving again: a relay's late copy comes within seconds, so the last ones are enough. */
+export const REFUSALS_KEPT = 200
+
+/** Said for a command under an id this computer keeps for another: answered as the same command, it would tell another
+ *  sender what became of that one. */
+export const ID_TAKEN = 'that message id is another message\'s'
+
+export interface KeyPressDeps {
+  self(): string
+  /** Agent Messages are on here. */
+  on(): boolean
+  /** The directory, fresh within 2 s (`MessageDirectory.refresh`); null when it cannot be read. */
+  refresh(): Promise<Directory | null>
+  /** One of this account's machines, as the directory just read lists them. */
+  ownMachine(machineId: string): boolean
+  /** The harness under that id here: registered, active, its terminal here. */
+  live(agentId: string): { engine: string } | null
+  /** `agent_keys`' answer. */
+  door: KeyDoor
+  /** What became of a command already pressed here, by its id. */
+  recorded(id: string): KeyPressResult | null
+  record(entry: KeysEntry, result: KeyPressResult, reason?: string): void
+  log(line: string): void
+  now(): number
+}
+
+const same = (a: { machineId: string; agentId: string }, b: { machineId: string; agentId: string }): boolean =>
+  a.machineId === b.machineId && a.agentId === b.agentId
+/** Listed in a tab as one of the person's own harnesses: a pane with an account is another account's, as a roster gives it. */
+const listsOwn = (tab: DirectoryTab, member: { machineId: string; agentId: string }): boolean =>
+  tab.panes.some((pane) => same(pane, member) && !pane.accountId)
+
+/**
+ * The door's answer (core/input.ts `agent_keys`: `{ ok: true, pressed }`, or `{ ok: false, code, pressed, key?,
+ * possibly? }`) as the sender reads it. A key that went in, or may have (`possibly`), makes any failure unconfirmed:
+ * told the keys were not taken, the leader would press them again, and they could answer the dialog that came next.
+ */
+function doorResult(answer: Record<string, unknown>): KeyPressResult {
+  if (answer.ok === true) return { state: 'sent' }
+  if ((typeof answer.pressed === 'number' && answer.pressed > 0) || answer.possibly === true) return { error: 'UNCONFIRMED' }
+  switch (answer.code) {
+    case 'UNSUPPORTED': return { error: 'TOO_OLD' }
+    case 'AGENT_NOT_FOUND': return { error: 'NOT_RUNNING' }
+    case 'AGENT_CHANGED': return { error: 'CHANGED' }
+    case 'PANE_BUSY': return { error: 'PANE_BUSY' }
+    default: return { error: 'KEY_NOT_TAKEN' }
+  }
+}
+
+export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest) => Promise<KeyPressResult> {
+  /** Commands being judged or pressed, by id, with their sender: the same command arriving again meanwhile (a relay ask
+   *  retried after a lost answer) waits for the first. Each leaves as it settles; what it became is then the history's
+   *  (`recorded`), or for one refused before its tab was known, `refused`'s, the last REFUSALS_KEPT of them. */
+  const pressing = new Map<string, { sender: string; result: Promise<KeyPressResult> }>()
+  const refused = new Map<string, { sender: string; result: KeyPressResult }>()
+  const senderOf = (request: KeyPressRequest): string => `${request.from.machineId}/${request.from.agentId}`
+
+  async function press(request: KeyPressRequest): Promise<KeyPressResult> {
+    const { id, to, keys } = request
+    // The sender's name, engine and machine only: an account it names is its own word, and only the person's own
+    // harnesses get this far.
+    const from = { machineId: request.from.machineId, agentId: request.from.agentId, name: request.from.name,
+      engine: request.from.engine, machine: request.from.machine }
+    const at = deps.now()
+    // One deadline from arrival: the leader's computer waits for this answer `KEYS_TIMES.ask`, and the tabs read from
+    // the backend can take longer than that.
+    const deadlineMs = at + KEYS_TIMES.press
+    let tabId: string | null = null
+    // Recorded in the tab's history once its tab is known. Logged here for a command from another computer: this
+    // computer's own leader's is logged once, where it was sent (keySend.ts).
+    const done = (result: KeyPressResult): KeyPressResult => {
+      if (from.machineId !== deps.self()) deps.log(keysLogLine('pressed', tabId ?? '-', keys, 'state' in result ? 'ok' : result.error))
+      if (tabId) {
+        const entry: KeysEntry = { id, tabId, from, to, keys, at }
+        if ('state' in result) deps.record(entry, result)
+        else deps.record(entry, result, keysRefusal(result.error, { name: to.name }))
+      } else {
+        refused.set(id, { sender: senderOf(request), result })
+        if (refused.size > REFUSALS_KEPT) refused.delete(refused.keys().next().value!)
+      }
+      return result
+    }
+    const refuse = (error: KeysCode): KeyPressResult => done({ error })
+
+    if (to.machineId !== deps.self()) return refuse('NOT_YOURS')
+    if (!deps.on()) return refuse('TEAMMATE_OFF')
+    const directory = await deps.refresh()
+    if (!directory) return refuse('DIRECTORY_UNAVAILABLE')
+    // After the read: a machine paired a moment ago is in the directory just read, not in the one before.
+    if (!deps.ownMachine(from.machineId)) return refuse('NOT_YOURS')
+    // A tab another account owns lists this account's harnesses too, but its leader is that account's to name.
+    const tabs = directory.tabs.filter((tab) => tab.id !== tab.sharedTabId && listsOwn(tab, from) && listsOwn(tab, to))
+    if (!tabs.length) return refuse('NOT_IN_TAB')
+    const led = tabs.find((tab) => tab.leader && same(tab.leader, from))
+    tabId = (led ?? tabs[0]!).id
+    if (!led) return refuse('NOT_LEADER')
+    const harness = deps.live(to.agentId)
+    if (!harness) return refuse('NOT_RUNNING')
+    // The same harness is the same agent id running the same engine: a "Change agent" to another engine is another
+    // harness, which the leader never saw; a restart of the same one is not.
+    if (request.engine !== undefined && request.engine !== harness.engine) return refuse('CHANGED')
+    // Nothing pressed, and said as what made it late: the read of the tabs.
+    if (deps.now() >= deadlineMs) return refuse('DIRECTORY_UNAVAILABLE')
+    let answer: Record<string, unknown>
+    try {
+      // The door checks the engine again, and the deadline, once the pane is its own.
+      answer = await deps.door(to.agentId, keys.map(terminalKey), { engine: harness.engine, deadlineMs })
+    } catch {
+      return refuse('KEY_NOT_TAKEN')
+    }
+    return done(doorResult(answer))
+  }
+
+  return (request) => {
+    const known = deps.recorded(request.id)
+    if (known) return Promise.resolve(known)
+    const before = pressing.get(request.id) ?? refused.get(request.id)
+    if (before) {
+      return before.sender === senderOf(request) ? Promise.resolve(before.result) : Promise.reject(new MessageError('REFUSED', ID_TAKEN))
+    }
+    const result = press(request).finally(() => pressing.delete(request.id))
+    pressing.set(request.id, { sender: senderOf(request), result })
+    return result
+  }
+}
+
+/** This computer's key door, through its local API as its owner's tool, as any other client reaches it. Answered as the
+ *  door answers (`doorResult`): what kept the request from the door, the daemon's own refusal included, pressed nothing;
+ *  a line that went quiet or closed after the request left may have come after a key went in. Waited for past its
+ *  deadline only as long as pressing takes (`KEYS_TIMES.door`): the door presses nothing it reaches later. */
+export function localDoor(where: Where, open: typeof openDaemon = openDaemon, now: () => number = Date.now): KeyDoor {
+  return async (agentId, keys, { engine, deadlineMs }) => {
+    let daemon: Daemon | null = null
+    try {
+      daemon = await open(where)
+      const answer = await daemon.request('agent_keys', { agentId, keys, engine, deadlineMs }, deadlineMs + KEYS_TIMES.door - now())
+      return answer.ok === undefined && typeof answer.error === 'string' ? { ok: false, code: answer.error, pressed: 0 } : answer
+    } catch (error) {
+      if (!(error instanceof AgentClientError)) throw error
+      const lost = error.code === 'TIMEOUT' || error.code === 'DISCONNECTED'
+      return { ok: false, code: error.code, pressed: 0, ...(lost ? { possibly: true } : {}) }
+    } finally {
+      daemon?.close()
+    }
+  }
+}

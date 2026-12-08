@@ -4,6 +4,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/agent_messages/agent_messages.dart';
+import 'package:harness/agent_messages/agent_messages_view.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
@@ -76,6 +77,54 @@ Map<String, dynamic> _row(
   'at': at,
   'statuses': statuses,
 };
+
+/// A key command's frame (`harness keys`): the leader pressed keys in one
+/// teammate's pane, and the daemon recorded whether they went in.
+Map<String, dynamic> _keys({
+  String id = 'm0000101',
+  String state = 'delivered',
+  List<String> keys = const ['2', 'Enter'],
+}) => {..._sent(id: id, state: state), 'keys': keys};
+
+/// A key command as a daemon's `history` lists it: keys, no text.
+Map<String, dynamic> _keysRow(
+  String id, {
+  required int at,
+  String state = 'delivered',
+}) => {
+  ..._row(
+    id,
+    at: at,
+    statuses: [
+      {'machineId': 'laptop', 'agentId': 'api', 'state': state, 'at': at},
+    ],
+  ),
+  'keys': ['2', 'Enter'],
+}..remove('text');
+
+/// A key command as one computer's `history` lists it, its status as that
+/// computer recorded it.
+Map<String, dynamic> _keysSaid(
+  String state, {
+  required int at,
+  int commandAt = 0,
+  String? reason,
+}) => {
+  ..._keysRow('m0000101', at: commandAt),
+  'statuses': [
+    {
+      'machineId': 'laptop',
+      'agentId': 'api',
+      'state': state,
+      'at': at,
+      'reason': ?reason,
+    },
+  ],
+};
+
+const _unconfirmed =
+    'API worker\'s computer did not answer: read it with harness show before '
+    'pressing again';
 
 void main() {
   late _Backend backend;
@@ -228,6 +277,41 @@ void main() {
       });
     });
 
+    test('a key command marks only its teammate\'s pane, for five seconds', () {
+      fakeAsync((async) {
+        final messages = controller();
+        messages.handleEvent(_keys());
+        expect(messages.trafficFor('tab'), 1);
+        expect(messages.markFor('studio', 'lead'), isNull);
+        final mark = messages.markFor('laptop', 'api')!;
+        expect(
+          mark.label,
+          'Lead',
+          reason: 'the keyboard is an icon, never text',
+        );
+        expect(mark.tooltip, 'Keys from Lead: 2 Enter');
+        expect(mark.warning, isFalse);
+        async.elapse(const Duration(seconds: 4));
+        expect(messages.markFor('laptop', 'api'), isNotNull);
+        async.elapse(const Duration(seconds: 1));
+        expect(messages.markFor('laptop', 'api'), isNull);
+        messages.dispose();
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+
+    test('a refused key command marks nothing', () {
+      fakeAsync((async) {
+        final messages = controller();
+        messages.handleEvent(_keys(state: 'failed'));
+        expect(messages.trafficFor('tab'), 1, reason: 'an open log reads');
+        expect(messages.markFor('studio', 'lead'), isNull);
+        expect(messages.markFor('laptop', 'api'), isNull);
+        messages.dispose();
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+
     test('frames without a tab or parties change nothing', () {
       final messages = controller();
       addTearDown(messages.dispose);
@@ -358,6 +442,72 @@ void main() {
       },
     );
 
+    test('a log\'s key entry reads keys: 2 Enter; a row with neither text '
+        'nor keys is skipped', () async {
+      final messages = controller(
+        request: (_, _) async => {
+          'messages': [
+            _keysRow('m0000101', at: 1000),
+            _row('m0000102', at: 2000)..remove('text'),
+            {..._keysRow('m0000103', at: 3000), 'keys': <String>[]},
+            {
+              ..._keysRow('m0000104', at: 4000),
+              'keys': List.filled(17, 'Down'),
+            },
+            {
+              ..._keysRow('m0000105', at: 5000),
+              'keys': ['Enter', 2],
+            },
+            _row('m0000106', at: 6000),
+          ],
+        },
+      );
+      addTearDown(messages.dispose);
+      final log = await messages.history('tab', ['laptop']);
+      expect(log.messages.map((m) => m.id), ['m0000101', 'm0000106']);
+      final keys = log.messages.first;
+      expect(keys.isKeys, isTrue);
+      expect(keys.keys, ['2', 'Enter']);
+      expect(keys.text, 'keys: 2 Enter');
+      expect(keys.firstLine, 'keys: 2 Enter');
+      expect(keys.stateOf(keys.to.single), AgentMessageState.delivered);
+      final message = log.messages.last;
+      expect(message.isKeys, isFalse);
+      expect(message.keys, isEmpty);
+      // Another daemon's word on the same command keeps it a key command.
+      final merged = keys.merge(keys);
+      expect(merged.isKeys, isTrue);
+      expect(merged.keys, ['2', 'Enter']);
+    });
+
+    test('the teammate\'s computer has the last word on its keys: its '
+        'delivered beats the leader\'s later timeout', () async {
+      for (final order in [
+        ['studio', 'laptop'],
+        ['laptop', 'studio'],
+      ]) {
+        final messages = controller(
+          request: (machineId, _) async => {
+            'messages': [
+              machineId == 'laptop'
+                  ? _keysSaid('delivered', at: 1000)
+                  : _keysSaid('failed', at: 16000, reason: _unconfirmed),
+            ],
+          },
+        );
+        addTearDown(messages.dispose);
+        final log = await messages.history('tab', order);
+        final keys = log.messages.single;
+        expect(
+          keys.stateOf(keys.to.single),
+          AgentMessageState.delivered,
+          reason: 'asked in the order $order',
+        );
+        expect(agentMessageStateLabel(keys, (p) => p.name).text, 'sent');
+        expect(agentMessageStateLabel(keys, (p) => p.name).reasons, isNull);
+      }
+    });
+
     test('a later final state wins, and failed says why', () {
       AgentMessage message(String state, int at, {String? reason}) =>
           AgentMessage.fromJson(
@@ -458,6 +608,86 @@ void main() {
         isNull,
         reason: 'its marks were due when it moved, not now',
       );
+    });
+
+    test('another machine\'s recent key entry marks the pane as its frame '
+        'would', () async {
+      int ago(int seconds) =>
+          now.subtract(Duration(seconds: seconds)).millisecondsSinceEpoch;
+      final messages = AgentMessagesController(
+        read: backend.read,
+        request: (_, _) async => {
+          'messages': [
+            _keysRow('m0000101', at: ago(10)),
+            {
+              ..._keysRow('m0000102', at: ago(5), state: 'failed'),
+              'to': [
+                {'machineId': 'laptop', 'agentId': 'web', 'name': 'web'},
+              ],
+            },
+          ],
+        },
+        nameOf: (_, agentId) => names[agentId],
+        now: () => now,
+      );
+      addTearDown(messages.dispose);
+      await messages.pollRemote([
+        (tabId: 'tab', machineIds: ['laptop']),
+      ]);
+      expect(messages.trafficFor('tab'), 1);
+      expect(messages.markFor('studio', 'lead'), isNull);
+      expect(messages.markFor('laptop', 'api')?.label, 'Lead');
+      expect(
+        messages.markFor('laptop', 'api')?.tooltip,
+        'Keys from Lead: 2 Enter',
+      );
+      expect(
+        messages.markFor('laptop', 'web'),
+        isNull,
+        reason: 'a refused key command marks nothing',
+      );
+    });
+
+    test('the leader\'s timeout first, then the teammate\'s delivered: the '
+        'pane shows the keys', () async {
+      final commandAt = now
+          .subtract(const Duration(seconds: 16))
+          .millisecondsSinceEpoch;
+      final messages = AgentMessagesController(
+        read: backend.read,
+        request: (_, _) async => {
+          'messages': [
+            _keysSaid('delivered', at: commandAt + 1000, commandAt: commandAt),
+          ],
+        },
+        nameOf: (_, agentId) => names[agentId],
+        now: () => now,
+      );
+      addTearDown(messages.dispose);
+      // This computer's daemon (the leader's) gave up waiting for an answer.
+      messages.handleEvent({
+        ..._keys(state: 'failed'),
+        'to': [
+          {
+            'machineId': 'laptop',
+            'agentId': 'api',
+            'state': 'failed',
+            'reason': _unconfirmed,
+          },
+        ],
+      });
+      expect(messages.markFor('laptop', 'api'), isNull);
+      await messages.pollRemote([
+        (tabId: 'tab', machineIds: ['laptop']),
+      ]);
+      expect(messages.markFor('laptop', 'api')?.label, 'Lead');
+      // A third word on the same command marks it no second time.
+      messages.seen('laptop', 'api');
+      await messages.pollRemote([
+        (tabId: 'tab', machineIds: ['laptop']),
+      ]);
+      messages.handleEvent(_keys());
+      expect(messages.markFor('laptop', 'api'), isNull);
     });
 
     test('one request at a time per machine', () async {

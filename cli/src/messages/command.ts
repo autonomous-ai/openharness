@@ -147,23 +147,37 @@ export function formatSent(reply: Record<string, unknown>): string {
   return [...lines, ...(typeof reply.advice === 'string' ? [reply.advice] : []), ...next].join('\n')
 }
 
-export async function sendCommand(argv: readonly string[], deps: {
+/** What a command run in an agent's pane is handed: a test's own daemon, pane and output. */
+export interface PaneCommandDeps {
   rpc?: Rpc
   pane?: string | undefined
   owner?: typeof paneOwner
   out?: (line: string) => void
   err?: (line: string) => void
-} = {}): Promise<number> {
+}
+
+/**
+ * A command an agent runs in its own pane, `harness send` or `harness keys`: its words read by [parse] (refused with its
+ * usage, exit 2), then one `agent_messages` request to the daemon that made the pane, which says who is asking. Prints
+ * the reply by [print], or the refusal (exit 1); with `--json`, either as an object.
+ */
+export async function paneCommand<A extends { json: boolean }>(argv: readonly string[], deps: PaneCommandDeps, command: {
+  name: string
+  parse(argv: readonly string[]): A
+  payload(args: A, pane: string): Record<string, unknown>
+  print(reply: Record<string, unknown>): string
+  timeoutMs: number
+}): Promise<number> {
   const out = deps.out ?? ((line) => console.log(line))
   const err = deps.err ?? ((line) => console.error(line))
-  let args: SendArgs
-  try { args = parseSendArgs(argv) } catch (error) {
+  let args: A
+  try { args = command.parse(argv) } catch (error) {
     err((error as Error).message)
     return 2
   }
   const pane = 'pane' in deps ? deps.pane : sendPane(process.env)
   if (!pane) {
-    err('Run harness send from a harness pane: it says who is sending.')
+    err(`Run harness ${command.name} from a harness pane: it says who is sending.`)
     return 1
   }
   const owner = (deps.owner ?? paneOwner)(pane)
@@ -171,12 +185,22 @@ export async function sendCommand(argv: readonly string[], deps: {
   if (!machineId) try { machineId = readFileSync(env.ADAPTER_COMPUTER_ID_FILE, 'utf8').trim() } catch { /* asked below */ }
   try {
     const reply = await (deps.rpc ?? messagesRpc)({ port: owner?.port ?? env.PORT, dataDir: owner?.dataDir ?? env.ADAPTER_DATA_DIR, machineId },
-      { action: 'send', pane, ...(args.names.length ? { to: args.names } : {}), ...(args.text ? { text: args.text } : {}), ...(args.fyi ? { fyi: true } : {}) }, 30_000)
-    out(args.json ? JSON.stringify(reply, null, 2) : formatSent(reply))
+      command.payload(args, pane), command.timeoutMs)
+    out(args.json ? JSON.stringify(reply, null, 2) : command.print(reply))
     return 0
   } catch (error) {
     if (args.json) out(JSON.stringify({ error: error instanceof MessageError ? error.code : 'FAILED', detail: (error as Error).message }))
     else err((error as Error).message)
     return 1
   }
+}
+
+export function sendCommand(argv: readonly string[], deps: PaneCommandDeps = {}): Promise<number> {
+  return paneCommand(argv, deps, {
+    name: 'send',
+    parse: (words) => parseSendArgs(words),
+    payload: (args, pane) => ({ action: 'send', pane, ...(args.names.length ? { to: args.names } : {}), ...(args.text ? { text: args.text } : {}), ...(args.fyi ? { fyi: true } : {}) }),
+    print: formatSent,
+    timeoutMs: 30_000,
+  })
 }

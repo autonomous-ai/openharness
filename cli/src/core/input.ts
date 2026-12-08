@@ -2,7 +2,9 @@
  * Input: everything the core writes into an agent's pane. Messages, delivered turns and keys go through one
  * controller (`SessionInputController`, a per-pane queue while a turn is busy); the Harness device's own
  * route (`AutonomousDeviceInput`) owns the pane writer lock, and every write from the controller takes it
- * first (`legacyWrite`), so a person answering on a device and the core never interleave in one pane.
+ * first (`legacyWrite`), so a person answering on a device and the core never interleave in one pane. The keys
+ * a client presses (`agent_keys`, `createKeyRequest`) take the pane alone under that lock (`exclusiveWrite`), but
+ * never the controller's queue: a message held there with its Enter unpressed is what they are often sent to press.
  *
  * Moved verbatim out of `runForeground` (the core boundary, step 5: docs/design/2026-10-03-harnessd.md);
  * what it reaches in the registry, the terminal, the deliveries and device features and the clients is passed
@@ -24,6 +26,7 @@ import type { ScreenReader } from '../lib/screenReader.js'
 import type { SubmissionReader } from '../lib/submissionReader.js'
 import type { ScreenReading } from '../engines/facets/screen.js'
 import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, type TerminalActionResult } from '../lib/terminalTypes.js'
+import { terminalLogicalKey } from '../lib/terminalBackendCoordinator.js'
 import type { TerminalControl } from './terminals/control.js'
 import { launchBound } from './engines/sessionBinding.js'
 import type { ShortTurnGuard } from './turns/shortTurnGuard.js'
@@ -314,6 +317,9 @@ export function createInput(deps: InputDeps) {
   const deviceInput: AutonomousDeviceInput = new AutonomousDeviceInput(deviceInputDeps(deps, () => input))
   const acquireTerminalControl = (id: string, opts?: { forAnswer?: boolean }): (() => void) | null => {
     const agentId = resolve(id)?.agentId ?? id
+    // Not while a client's keys hold the pane alone (`agent_keys`): a question's answer or the picker's keys would land
+    // between them, and their own keys would go through the lease pinned here, and a failed one undo it.
+    if (deviceInput.paneHeld(agentId)) return null
     const releaseInput = input.acquireControl(agentId, opts)
     if (!releaseInput) return null
     const releaseTerminal = pinTerminalControl(agentId)
@@ -380,6 +386,127 @@ export function createMessageRequest(submit: (id: string, content: string, recei
     // From the relay this is only reached sealed: text typed into an agent is never taken from the relay
     // in the clear.
     submit(target, content, receipt)
+  }
+}
+
+/** The most keys one request presses: the most one `harness keys` command sends. */
+const KEYS_PER_REQUEST = 16
+/** The most requests waiting for one pane, the one pressing included: one more is refused at once, never held. */
+const KEYS_WAITING_PER_PANE = 8
+/** The longest a request waits for its pane, from when it came, when its sender's own deadline is not sooner: pressed after
+ *  its sender gave up, its keys would land on whatever the pane shows by then, and a Device write can hold a pane for good.
+ *  Shorter than its first client gives the door to answer (Agent Messages' 10 s), so the answer is heard. */
+const KEYS_WAIT_MS = 8_000
+/** An agent id as the registry makes them; anything else is refused before it is looked up. */
+const AGENT_ID = /^[A-Za-z0-9_-]{1,160}$/
+
+export interface KeyRequestDeps {
+  /** The agent's record as it is now (the registry's `byAgent`): asked as a request comes, and again once it has the pane. */
+  resolve(agentId: string): RegisteredSession | undefined
+  /** Whether a caller holds the pane (`SessionInputController.controlHeld`): a question being answered, the model picker. */
+  held(agentId: string): boolean
+  /** The gate a move holds the agent's input in while it changes host (`lib/hostMove/gate.ts`), the one `acquireControl` asks. */
+  moveGate: Pick<MoveGate, 'holding' | 'touch'>
+  /** One key by its tmux name, under the pane's control lease (`terminals/control.ts` `keyTerminalAction`). */
+  key(agentId: string, key: string): Promise<TerminalActionResult>
+  /** The pane alone until [write] ends (`deviceInput.ts` `exclusiveWrite`), or null when it was not free by [until]. */
+  alone<T>(agentId: string, until: number, write: () => Promise<T>): Promise<T | null>
+}
+
+type KeyCode = 'INVALID_REQUEST' | 'AGENT_NOT_FOUND' | 'AGENT_CHANGED' | 'PANE_BUSY' | 'KEY_NOT_TAKEN'
+type KeyAnswer =
+  | { ok: true; pressed: number }
+  | { ok: false; code: KeyCode; pressed: number; key?: string; possibly?: true }
+
+const refused = (code: KeyCode): KeyAnswer => ({ ok: false, code, pressed: 0 })
+
+/**
+ * Answers `agent_keys`: 1 to 16 keys, by their tmux names (`LEGACY_KEYS`: `Enter`, `Escape`, `C-c`, `2`), pressed in
+ * order in one agent's pane, for a client of the local API: `{ ok: true, pressed }`, or `{ ok: false, code, pressed }`.
+ * The first key the terminal does not take ends the request, the rest unpressed: the answer names it, how many went in
+ * before it, and whether it may have gone in itself (`possibly`), so its client never presses it again as one not taken.
+ * A request may name the engine its sender saw (`engine`): the same harness is the same agent id running the same engine,
+ * and another is `AGENT_CHANGED`, as is an agent gone while the request waited.
+ *
+ * In the core, though Agent Messages (a tab's leader unsticking a teammate, #4886) is its first and only client: a key is
+ * input, the core's own work, and only the core presses one with its guards, the control lease and the pane's write
+ * lock. So it is one door for every client, never a list of components: the exception to the core audit's rule 5, for
+ * input (docs/design/2026-11-12-core-audit.md section 5; the repo owner, 2026-12-08). Who may press which keys in whose
+ * pane is the client's to decide; the core bounds only what one request may do.
+ *
+ * The whole request has the pane alone: its keys are one gesture (`Down Enter` picks an option), and a message's paste
+ * between them would land in the dialog, or their Enter in the message's composer. So the keys wait for every write in the
+ * pane to end, and every write that comes while they press, a Device's, a message's, its retry's or another request's,
+ * waits for them (#4886's review reproduced `paste, C-c, Down, Enter, Enter` under the lock every write takes, which runs
+ * them side by side). A caller holding the pane (a question being answered, the model picker) presses keys of its own
+ * under a lease it pinned, which no request may use or lose for it: the request is refused (`PANE_BUSY`), and none takes
+ * the pane while a request presses (`createInput` `acquireTerminalControl`). A request waits for its pane until its
+ * sender's deadline (`deadlineMs`, epoch ms) or KEYS_WAIT_MS, whichever is sooner, then is refused, nothing pressed.
+ */
+export function createKeyRequest({ resolve, held, moveGate, key, alone }: KeyRequestDeps) {
+  /** How many requests wait for each pane, the one pressing included. The entry goes once the last of them is answered. */
+  const waiting = new Map<string, number>()
+  const pressAll = async (agentId: string, keys: string[], engine: string | undefined): Promise<[KeyAnswer, string?]> => {
+    // The agent may have stopped, or another engine taken its pane, while this waited.
+    const session = resolve(agentId)
+    if (!session || (engine !== undefined && session.engine !== engine)) return [refused('AGENT_CHANGED')]
+    if (held(agentId)) return [refused('PANE_BUSY'), '· control held']
+    for (const [pressed, name] of keys.entries()) {
+      // Not while the agent changes host: the key would land in the pane being replaced. Asked before each key, as a move
+      // may begin between two; counted as in use, as `acquireControl` counts it, which gives back a move not yet stopping
+      // the engine. Before the first key it is a busy pane, asked again; after one, the rest are keys not taken.
+      if (moveGate.holding(agentId)) {
+        moveGate.touch(agentId)
+        if (pressed === 0) return [refused('PANE_BUSY'), '· moving']
+        return [{ ok: false, code: 'KEY_NOT_TAKEN', pressed, key: name }, `after ${pressed} · moving`]
+      }
+      let why: string, possibly: boolean
+      try {
+        const result = await key(agentId, name)
+        if (result.state === 'succeeded') continue
+        why = result.dispatch
+        possibly = result.dispatch === 'possibly_executed'
+      } catch (error) {
+        // Thrown on its way, the key may have reached the pane before.
+        why = errorKind(error)
+        possibly = true
+      }
+      // Nothing after it is pressed on a guess.
+      return [{ ok: false, code: 'KEY_NOT_TAKEN', pressed, key: name, ...(possibly ? { possibly: true as const } : {}) }, `after ${pressed} · ${why}`]
+    }
+    return [{ ok: true, pressed: keys.length }]
+  }
+  return (payload: Record<string, unknown>, answer: (result: Record<string, unknown>) => void): void => {
+    const { agentId, keys, engine, deadlineMs } = payload
+    const named = typeof agentId === 'string' && AGENT_ID.test(agentId)
+    const finish = (result: KeyAnswer, why?: string): void => {
+      // How many keys and what came of them, never a key or the agent's whole id.
+      const outcome = result.ok ? 'ok' : result.code
+      console.log(`[keys] ${named ? sid(agentId) : '-'} ${Array.isArray(keys) ? keys.length : 0} keys · ${outcome}${why ? ` ${why}` : ''}`)
+      answer(result)
+    }
+    if (!named || !Array.isArray(keys) || keys.length < 1 || keys.length > KEYS_PER_REQUEST
+      || !keys.every((name) => typeof name === 'string' && terminalLogicalKey(name) !== null)
+      || (engine !== undefined && typeof engine !== 'string')
+      || (deadlineMs !== undefined && !(typeof deadlineMs === 'number' && Number.isFinite(deadlineMs)))) {
+      finish(refused('INVALID_REQUEST'))
+      return
+    }
+    const session = resolve(agentId)
+    if (!session) { finish(refused('AGENT_NOT_FOUND')); return }
+    if (engine !== undefined && session.engine !== engine) { finish(refused('AGENT_CHANGED')); return }
+    const requests = waiting.get(agentId) ?? 0
+    if (requests >= KEYS_WAITING_PER_PANE) { finish(refused('PANE_BUSY')); return }
+    waiting.set(agentId, requests + 1)
+    const until = Math.min(deadlineMs ?? Infinity, Date.now() + KEYS_WAIT_MS)
+    // Never rejects: a key that throws is a key not taken. So one request's failure never holds the pane's count.
+    void alone(agentId, until, () => pressAll(agentId, keys, engine)).then((done) => {
+      const left = waiting.get(agentId)! - 1
+      if (left === 0) waiting.delete(agentId)
+      else waiting.set(agentId, left)
+      if (done) finish(...done)
+      else finish(refused('PANE_BUSY'), '· not free in time')
+    })
   }
 }
 

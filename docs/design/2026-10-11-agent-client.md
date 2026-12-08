@@ -277,7 +277,8 @@ spends the person's tokens. Every limit refuses with a clear error; nothing is d
   `startedBy: agent` for a harness another agent started, from another machine or from outside Harness too (the
   record is kept where the starter ran, and only `parentAgentId` was in the frame before; the review of #1234).
 - `new` per harness: 20 in 10 minutes.
-- An agent never answers a permission dialog, and never closes a harness it did not start.
+- An agent answers no dialog, but a tab's leader may in a teammate's pane, with `harness keys`; an agent never closes a
+  harness it did not start.
 - Agents start harnesses only while the account lets them (Settings ▸ Experimental, `harness settings
   agents-start-agents on`), off by default: otherwise every agent's `harness new` and `harness_start` is refused with
   where the person turns it on, and reading, waiting and closing what it started still work. The person is never

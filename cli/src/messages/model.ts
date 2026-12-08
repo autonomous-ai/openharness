@@ -6,6 +6,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { engineLabel } from '../lib/agentNames.js'
+import type { KeyName } from './keys.js'
 
 /** Who sent a message, as its header names them. */
 export interface Sender {
@@ -41,6 +42,9 @@ export interface Message {
    * minutes each woke an idle teammate for a turn that only said "noted" (2026-10-12).
    */
   fyi?: true
+  /** A key command's entry (`harness keys`), kept in the tab's history beside its messages and counted in its 2,000:
+   *  the keys the leader pressed in its one teammate's pane. Its `text` is `''`, so it is never a message to deliver. */
+  keys?: readonly KeyName[]
 }
 
 /** What became of a message for one recipient. A message never expires: it is queued until delivered, or

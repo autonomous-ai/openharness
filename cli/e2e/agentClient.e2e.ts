@@ -19,6 +19,7 @@ import { LocalClient } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
 import { FakeBackend, type FakeMachine } from './harness/fakeBackend.js'
 import { AGENTS_START_AGENTS_OFF } from '../src/agentClient/commands.js'
+import { HARNESS_SHELL_VERBS } from '../src/engines/facets/hooks.js'
 
 const HARNESS_INSTRUCTIONS = 'You are running in Harness, and the person can watch you. You can hand work to other agents (Claude Code, Codex) that run in their own harnesses: `harness new`, `harness wait`, `harness show`, `harness close` (see `harness --help`). Start one only for work that can run in parallel, needs another model, or takes long; do quick work yourself, and close each one once you have its answer. Only use or close harnesses you started.'
 const ME: FakeMachine = { machineId: 'b8'.repeat(16), computerId: 'e2e-computer-0000-0000-0000000000b8', name: 'studio', token: 'e2e-token-agent-client' }
@@ -490,8 +491,9 @@ describe('Harness for agents, end to end', () => {
     await until('Harness to allow its commands in Claude Code and Codex', () => existsSync(rules)
       && readFileSync(settings, 'utf8').includes('mcp__plugin_harness_harness__harness_send'), 30_000)
     const tools: Record<string, string> = { whoami: 'harness_whoami', ps: 'harness_list', search: 'harness_search', machines: 'harness_machines', show: 'harness_read', wait: 'harness_wait', new: 'harness_start', close: 'harness_close', send: 'harness_send', tell: 'harness_tell' }
-    // `browser` is a shell command only: its two `Bash` rules and no MCP tool.
-    const verbs = [...Object.keys(tools), 'browser'], launcher = join(d.env.HOME!, '.local', 'bin', 'harness')
+    // The shell-only verbs (`browser`, `keys`): their two `Bash` rules and no MCP tool. Read from the source, so a new
+    // one does not leave this test behind (#4886 added `keys` and this list, hard-coded, failed).
+    const verbs = [...Object.keys(tools), ...HARNESS_SHELL_VERBS], launcher = join(d.env.HOME!, '.local', 'bin', 'harness')
     // The person's deny of `harness close` is theirs: no allow for it in either spelling (Claude Code does not count the
     // launcher's path as the same command). Its MCP tool is another tool, and is allowed by name. `harness --help`,
     // which every harness reads as it starts, comes first: it names no verb (#1239, which left this list as it was,

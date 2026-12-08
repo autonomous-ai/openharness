@@ -34,23 +34,33 @@ class PaneMessageMarkView extends StatelessWidget {
     builder: (context, _) {
       final mark = controller.markFor(machineId, agentId);
       if (mark == null) return const SizedBox.shrink();
-      final ink = style.color ?? grid.AppPalette.textPrimary;
+      final base = style.color ?? grid.AppPalette.textPrimary;
+      final ink = mark.warning
+          ? grid.AppPalette.warn
+          : base.withValues(alpha: .7);
+      final text = Text(
+        mark.label,
+        key: const ValueKey('pane-message-mark'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style.copyWith(color: ink),
+      );
       return Flexible(
         child: Padding(
           padding: EdgeInsets.only(left: workspaceBarCellSizeOf(context).width),
           child: Tooltip(
             message: mark.tooltip ?? mark.label,
-            child: Text(
-              mark.label,
-              key: const ValueKey('pane-message-mark'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: style.copyWith(
-                color: mark.warning
-                    ? grid.AppPalette.warn
-                    : ink.withValues(alpha: .7),
+            child: switch (mark.icon) {
+              null => text,
+              final icon => Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 14, color: ink),
+                  const SizedBox(width: 4),
+                  Flexible(child: text),
+                ],
               ),
-            ),
+            },
           ),
         ),
       );

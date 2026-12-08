@@ -857,12 +857,15 @@ export const CLOUD_REQUESTS = ['cloud_transcript', 'cloud_send', 'cloud_agents']
  * written (`writable`); and shared tabs' keys, which the gateway holds (`tab_key`, one `TabKey` method a call,
  * lib/tabKeyWire.ts), and their relay, whose sockets the gateway holds too (`tab_relay`, one `TabRelay` method a call,
  * lib/tabRelayWire.ts); and that a shared tab's roster changed here (`observers`), which the core hands to Share as
- * `harness_share_rosters`, so that a member removed stops watching this computer's harnesses at once. It writes turns into agents (core/deliveries.ts, `TURN_DELIVERERS`) and hears the account's
+ * `harness_share_rosters`, so that a member removed stops watching this computer's harnesses at once; and its counters
+ * (`count`, only those of lib/serviceMetrics.ts `SERVICE_METRICS`), as every service hands them on: `harness keys`'
+ * commands, sent and refused, on the sending computer (an exception to the core audit's rule 5, for input, with the
+ * key door: docs/design/2026-11-12-core-audit.md section 5). It writes turns into agents (core/deliveries.ts, `TURN_DELIVERERS`) and hears the account's
  * `desk_changed`. The questions the experiment asked are answered as they were, so a core of either version answers
  * the process of the other (harnessd/services.ts); a core from before `account` answers it `UNKNOWN_QUERY`, and shared
  * tabs are then unavailable while the rest of Agent Messages runs on.
  */
-export const MESSAGES_QUERIES = ['writable', 'shown', 'daemon', 'account', 'backend', 'windows', 'tab_key', 'tab_relay', 'observers', 'activity'] as const
+export const MESSAGES_QUERIES = ['writable', 'shown', 'daemon', 'account', 'backend', 'windows', 'tab_key', 'tab_relay', 'observers', 'activity', 'count'] as const
 /** Each id as the backend makes it: a shared tab's (24 hex), a desk tab's, an invitation's (a UUID) and an account's. */
 const SHARED_TAB = '[a-f0-9]{24}', DESK_TAB = '[A-Za-z0-9_-]{1,64}', USER = '[A-Za-z0-9_-]{1,128}'
 /** A UUID as `randomUUID` and the backend write one: an invitation's id, a share's and a link's. */

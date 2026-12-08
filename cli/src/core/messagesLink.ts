@@ -15,13 +15,16 @@
  *   notice for the windows, and shared tabs' keys, which the
  *   gateway holds and it asks for one use at a time (`tab_key`), and their relay, whose sockets the gateway holds too
  *   (`tab_relay`); and that a shared tab's roster changed here, which the core hands to Share, starting it if it is off,
- *   for the observers it derives (`observers`). Writing turns into agents is core/deliveries.ts's to allow (`TURN_DELIVERERS`).
+ *   for the observers it derives (`observers`); and its counters, as every service hands them on (`count`, only those
+ *   of lib/serviceMetrics.ts `SERVICE_METRICS`): `harness keys` is counted on the sending computer, and Agent Messages
+ *   in its own process has no other way to the recorder. Writing turns into agents is core/deliveries.ts's to allow (`TURN_DELIVERERS`).
  * - The account's `desk_changed`, told as the backend announces it: its tabs are read again then.
  * - What a shared tab's relay said (`GatewayEvents.tabFrame`), told as the gateway hears it (`tab_frame`).
  * - That its switch changed here (`MessagesPort.settingsChanged`): the core's sync of the account's experiments tells
  *   it (core/experiments.ts `createAgentSettingsSync`), so that turning it on wakes it.
  */
 import { messagesBackendAllowed, MESSAGES_WINDOW_FRAMES, type BackendNotice, type CoreApi, type MessagesPort, type TabFrame } from './api.js'
+import { answerCount } from './agentQueries.js'
 import { daemonAddress, routeRefused, shownAgents } from './experimentQueries.js'
 import { answerTabKey } from '../lib/tabKeyWire.js'
 import { answerTabRelay } from '../lib/tabRelayWire.js'
@@ -29,7 +32,7 @@ import { answerTabRelay } from '../lib/tabRelayWire.js'
 type Payload = Record<string, unknown>
 
 export interface MessagesLinkDeps {
-  core: Pick<CoreApi, 'agents' | 'daemon' | 'account' | 'clients'>
+  core: Pick<CoreApi, 'agents' | 'daemon' | 'account' | 'clients' | 'count'>
   /** Tell the process something (core/serviceLinks.ts `notify`, for `messages`); false when it is not connected. */
   notify(frame: { type: string; payload: Payload }): boolean
   /** Ask Share (core/serviceLinks.ts `call`, for `sharing`, which asks the master for its process while it is off; or
@@ -104,6 +107,9 @@ export function createMessagesLink(deps: MessagesLinkDeps) {
         // Shared tabs' relay, whose sockets the gateway holds: `open`, `send` or `close`, and `UNKNOWN_METHOD` for any other.
         case 'tab_relay':
           return answerTabRelay(core.account.tabRelay, payload)
+        // A counter, by the same check every service's is (core/agentQueries.ts `answerCount`): a name of SERVICE_METRICS, no other.
+        case 'count':
+          return answerCount(core, payload)
         default:
           return { error: 'UNKNOWN_QUERY' }
       }

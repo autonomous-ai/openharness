@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/agent_messages/agent_messages.dart';
 import 'package:harness/agent_messages/agent_messages_view.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
+import 'package:harness/shared/theme/app_type.dart';
 import 'package:harness/widgets/terminal_prompt.dart';
 
 /// Show Agent Messages: a tab's log, newest last. Enter opens the recipient's
@@ -16,6 +18,7 @@ AgentMessage _message(
   List<String> to = const ['api'],
   String text = 'Review of 3f2a9c1\nmore detail',
   Map<String, (String, String?)> states = const {},
+  List<String> keys = const [],
 }) => AgentMessage(
   id: id,
   tabId: 'tab',
@@ -36,6 +39,7 @@ AgentMessage _message(
         at: at.millisecondsSinceEpoch,
       ),
   ],
+  keys: keys,
 );
 
 void main() {
@@ -136,6 +140,70 @@ void main() {
         tester.getTopLeft(find.text('lead → api')).dy,
         lessThan(tester.getTopLeft(find.text('api → lead, web')).dy),
         reason: 'newest last',
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final brightness in Brightness.values) {
+    testWidgets('a key command\'s row reads route, keys and sent; a refused '
+        'one its reason (${brightness.name})', (tester) async {
+      await open(
+        tester,
+        () async => (
+          reached: true,
+          complete: true,
+          messages: [
+            _message(
+              'k0000001',
+              today,
+              text: 'keys: 2 Enter',
+              keys: ['2', 'Enter'],
+              states: {'api': ('delivered', null)},
+            ),
+            _message(
+              'k0000002',
+              today,
+              text: 'keys: Esc',
+              keys: ['Esc'],
+              states: {'api': ('failed', 'not the tab\'s leader')},
+            ),
+          ],
+        ),
+        brightness: brightness,
+      );
+      expect(find.text('lead → api'), findsNWidgets(2));
+      expect(find.text('keys: 2 Enter'), findsOneWidget);
+      expect(find.text('sent'), findsOneWidget);
+      expect(find.text('delivered'), findsNothing);
+      expect(find.text('failed'), findsNothing);
+      // As a failed message: a short state, and the refusal on its own line.
+      final error = Theme.of(tester.element(find.text('sent')))
+          .colorScheme
+          .error;
+      final state = find.text('not sent');
+      expect(state, findsOneWidget);
+      expect(
+        tester.widget<Text>(state).key,
+        const ValueKey('agent-message-state'),
+      );
+      expect(tester.widget<Text>(state).style?.color, error);
+      final refused = find.text('not the tab\'s leader');
+      expect(refused, findsOneWidget);
+      expect(tester.widget<Text>(refused).style?.color, error);
+      expect(
+        tester.getTopLeft(refused).dy,
+        greaterThan(tester.getTopLeft(find.text('keys: Esc')).dy),
+      );
+      expect(
+        find.bySemanticsLabel('14:02, lead → api, keys: 2 Enter, sent'),
+        findsOneWidget,
+      );
+      expect(
+        find.bySemanticsLabel(
+          '14:02, lead → api, keys: Esc, not sent, not the tab\'s leader',
+        ),
+        findsOneWidget,
       );
       expect(tester.takeException(), isNull);
     });
@@ -298,6 +366,48 @@ void main() {
     await tester.pumpAndSettle();
     expect(reads, 2);
     expect(find.text('lead → api'), findsNWidgets(2));
+  });
+
+  group('at the app\'s width of text', () {
+    // The test font draws every letter an em wide; the bundled Roboto Mono
+    // is wider than the app's own sans, so what fits here fits there.
+    setUpAll(() async {
+      final mono = rootBundle.load('assets/fonts/roboto-mono/RobotoMono.ttf');
+      await (FontLoader(AppType.sansFamily)..addFont(mono)).load();
+    });
+
+    testWidgets('a long key refusal reads whole on the row\'s reason line', (
+      tester,
+    ) async {
+      const unconfirmed =
+          'API worker\'s computer did not answer: read it with harness show '
+          'before pressing again';
+      await open(
+        tester,
+        () async => (
+          reached: true,
+          complete: true,
+          messages: [
+            _message(
+              'k0000001',
+              today,
+              text: 'keys: Enter',
+              keys: ['Enter'],
+              states: {'api': ('failed', unconfirmed)},
+            ),
+          ],
+        ),
+      );
+      expect(find.text('not sent'), findsOneWidget);
+      final reason = find.text(unconfirmed);
+      expect(reason, findsOneWidget);
+      expect(
+        tester.renderObject<RenderParagraph>(reason).didExceedMaxLines,
+        isFalse,
+        reason: 'the whole refusal is shown',
+      );
+      expect(tester.takeException(), isNull);
+    });
   });
 
   test('times read as a clock today and with the day before', () {

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { keysMessage } from './keys.js'
 import { LIMITS, type Message } from './model.js'
 import { MessageStore } from './store.js'
 
@@ -121,6 +122,19 @@ describe('Agent Messages\' saved state', () => {
     expect(app).toHaveLength(LIMITS.history + 1)
     expect(app[0].message.id).toBe('m0000001')
     expect(store.record(message(1))).toBe(app[0])
+  })
+
+  it('keeps key entries across a restart, and counts them in the tab\'s 2,000', () => {
+    const store = new MessageStore(join(dir, 'state'))
+    const keys = (n: number) => keysMessage({ id: `m${String(n).padStart(7, '0')}`, tabId: 'app', at: n, keys: ['2', 'Enter'],
+      from: { machineId: 'm1', agentId: 'a', name: 'a', engine: 'claude', machine: 'studio' }, to: { machineId: 'm1', agentId: 'b', name: 'b' } })
+    store.record(message(1))
+    for (let n = 2; n <= LIMITS.history + 1; n++) store.record(keys(n))
+    store.save()
+    const again = new MessageStore(join(dir, 'state'))
+    expect(again.state.history).toHaveLength(LIMITS.history)
+    expect(again.state.history[0].message).toEqual(keys(2))
+    expect(again.state.history.at(-1)!.message).toEqual(keys(LIMITS.history + 1))
   })
 
   it('records what became of a message per recipient; a final state is final', () => {

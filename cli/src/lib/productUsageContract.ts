@@ -239,6 +239,13 @@ export const PRODUCT_USAGE_AGENT_BROWSER_METRICS = ['agent_browser_enabled', 'ag
   ...AGENT_BROWSER_CLOSE_REASONS.map(reason => `agent_browser_stream_closed_${reason}` as const), 'agent_browser_opened',
   'agent_browser_started', 'agent_browser_stopped', 'agent_browser_command_ok', 'agent_browser_command_failed',
   'agent_browser_notice_failed'] as const
+/** `harness keys`' commands (docs/plans/2026-12-08-leader-sends-keys-design.md, section 6): one counter per command that
+ * reaches the sending computer's Agent Messages, sent or refused by reason (a command line with no teammate or key is
+ * refused before it). Never a key, a name, a tab or an id. */
+export const AGENT_KEYS_REFUSALS = ['usage', 'bad_key', 'digits', 'too_many', 'rate', 'not_leader', 'not_in_tab',
+  'not_yours', 'too_old', 'changed', 'offline', 'unconfirmed', 'not_running', 'not_taken', 'busy', 'off', 'other'] as const
+export const PRODUCT_USAGE_AGENT_KEYS_METRICS = ['agent_keys_sent',
+  ...AGENT_KEYS_REFUSALS.map(reason => `agent_keys_refused_${reason}` as const)] as const
 /** Hachi's counters (docs/design/2026-11-12-hachi.md, Measures), named here before the App and the daemon send them.
  * Counts only, no goal text, harness, machine, project or id. A Hachi launch is a twin of the launch counters, by the
  * started harness's engine, so Hachi's share of all launches reads off them as the `launch_agent_*` twins' does. How soon a
@@ -294,6 +301,7 @@ export const PRODUCT_USAGE_METRICS = [
   ...PRODUCT_USAGE_ADD_PHONE_PAIRED_METRICS,
   'ui_phone_first_open',
   ...PRODUCT_USAGE_AGENT_BROWSER_METRICS,
+  ...PRODUCT_USAGE_AGENT_KEYS_METRICS,
   ...PRODUCT_USAGE_HACHI_METRICS,
   // Written by the backend itself: a report that named counters this backend does not know yet, which
   // it kept without them (routes/productUsage.ts). One per report, never the names.

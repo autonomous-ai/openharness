@@ -55,7 +55,9 @@ const MACHINE_REQUESTS = new Set([...SHELL_REQUESTS, 'agent_purge', 'agent_workt
   // An engine's sign-in from Chat UI (services/engineProbe.ts, lib/engineSignIn.ts): its page, its redirect and its code.
   'engine_sign_in',
   // Another of the owner's machines following harnesses here (gateway/harnessWatch.ts): their ids and what they do.
-  'harness_watch', ...ROUTE_COMMAND_TYPES])
+  'harness_watch',
+  // Keys pressed in an agent's pane (core/input.ts): the agent and its keys are the owner's, never the relay's to read.
+  'agent_keys', ...ROUTE_COMMAND_TYPES])
 const MACHINE_RESULTS = new Set([...MACHINE_REQUESTS].map(type => `${type}_result`))
 /** The pair brain, machine to machine (daemons/BRAIN.md). A watch carries question text and recaps; the
  * writes (answer, send, stop, start, pause, resume) act on a harness through the owning machine's floor

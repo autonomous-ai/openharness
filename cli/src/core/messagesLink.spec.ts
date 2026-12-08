@@ -139,7 +139,18 @@ describe('Agent Messages in its own process, as the core keeps it', () => {
     }
     expect(create).not.toHaveBeenCalled()
     expect(stop).not.toHaveBeenCalled()
-    expect([...MESSAGES_QUERIES].sort()).toEqual(['account', 'activity', 'backend', 'daemon', 'observers', 'shown', 'tab_key', 'tab_relay', 'windows', 'writable'])
+    expect([...MESSAGES_QUERIES].sort()).toEqual(['account', 'activity', 'backend', 'count', 'daemon', 'observers', 'shown', 'tab_key', 'tab_relay', 'windows', 'writable'])
+  })
+
+  it('counts a counter a service may count, and no other', () => {
+    const count = vi.fn()
+    const { link: l } = link({ count })
+    expect(l.answer('count', { metric: 'agent_keys_sent' })).toEqual({ ok: true })
+    expect(l.answer('count', { metric: 'agent_keys_refused_not_leader' })).toEqual({ ok: true })
+    for (const metric of ['hachi_person_turn_days', 'not_a_metric', 7]) {
+      expect(l.answer('count', { metric })).toEqual({ error: 'INVALID_REQUEST' })
+    }
+    expect(count.mock.calls).toEqual([['agent_keys_sent'], ['agent_keys_refused_not_leader']])
   })
 
   it('answers the working state of at most 64 agents', async () => {

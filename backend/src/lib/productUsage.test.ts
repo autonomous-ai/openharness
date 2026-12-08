@@ -145,6 +145,14 @@ it('names Hachi\'s counters, as its design lists them, before any client sends o
   expect(PRODUCT_USAGE_METRICS.filter(m => m.includes('hachi')).sort()).toEqual([...hachi].sort())
 })
 
+it('names harness keys\' counters, a busy pane among its refusals, before any CLI sends one', () => {
+  // docs/plans/2026-12-08-leader-sends-keys-design.md, section 6: one counter a command on the sending computer, sent or
+  // refused by reason. The backend deploys first: an older one keeps a report without a counter it does not know.
+  const keys = PRODUCT_USAGE_METRICS.filter(m => m.startsWith('agent_keys_'))
+  expect(keys).toEqual(['agent_keys_sent', ...['usage', 'bad_key', 'digits', 'too_many', 'rate', 'not_leader', 'not_in_tab', 'not_yours',
+    'too_old', 'changed', 'offline', 'unconfirmed', 'not_running', 'not_taken', 'busy', 'off', 'other'].map(reason => `agent_keys_refused_${reason}`)])
+})
+
 it('names the browser-from-chat counters', () => {
   const metrics = new Set<string>(PRODUCT_USAGE_METRICS)
   expect(metrics.size).toBe(PRODUCT_USAGE_METRICS.length)

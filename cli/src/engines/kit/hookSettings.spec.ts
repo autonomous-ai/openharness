@@ -16,7 +16,7 @@ import * as preparations from './nativeHookFiles.js'
 import { reviewHash, reviewRecords } from './hookReview.js'
 import * as hookReview from './hookReview.js'
 import { hashOf } from '../../lib/log.js'
-import { HARNESS_AGENT_TOOLS } from '../facets/hooks.js'
+import { HARNESS_AGENT_TOOLS, HARNESS_SHELL_VERBS } from '../facets/hooks.js'
 
 // How the watched path is changed: opened for writing in place, or a file renamed onto it.
 const disk = vi.hoisted(() => ({ watch: '', changes: [] as string[] }))
@@ -222,8 +222,9 @@ it('reports a held malformed file even when an engine declares no malformed-file
   expect(readFileSync(join(home, 'hooks.json'), 'utf8')).toBe('{not-json')
 })
 
-/** The agent verbs, in order: each with an MCP tool, then `browser`, a shell command only. */
-const AGENT_VERBS: string[] = [...Object.keys(HARNESS_AGENT_TOOLS), 'browser']
+/** The agent verbs, in order: each with an MCP tool, then the shell-only ones (`browser`, `keys`), read from the source
+ *  so a new shell verb does not leave this list behind. */
+const AGENT_VERBS: string[] = [...Object.keys(HARNESS_AGENT_TOOLS), ...HARNESS_SHELL_VERBS]
 const toolOf = (verb: string): string | undefined => (HARNESS_AGENT_TOOLS as Record<string, string>)[verb]
 
 /** The launcher as macOS and Linux have it, and as Windows does (lib/windows/installLayout.ts). */
@@ -308,6 +309,14 @@ it('allows harness browser in Claude Code by name and by the launcher\'s path, a
   expect(allow.filter((rule) => /undefined|\{tool\}|\{verb\}/.test(rule))).toEqual([])
 })
 
+it('allows harness keys in Claude Code by name and by the launcher\'s path, and no MCP tool for it', async () => {
+  const home = join(root, 'claude')
+  expect(await installHookSettings('claude', claude.settings, 19473, home)).toBe(true)
+  const allow: string[] = JSON.parse(readFileSync(join(home, claude.settings.fileName), 'utf8')).permissions.allow
+  // Exactly `harness keys …`, as `harness send`: what a leader may press is Harness's to decide.
+  expect(allow.filter((rule) => / keys:/.test(rule))).toEqual(['Bash(harness keys:*)', `Bash(${join(env.HARNESS_BIN_DIR, 'harness')} keys:*)`])
+})
+
 it('a deny or an ask for harness browser keeps its allow out in both spellings', async () => {
   const launcher = join(env.HARNESS_BIN_DIR, 'harness')
   for (const permissions of [{ deny: ['Bash(harness browser:*)'] }, { ask: [`Bash(${launcher} browser navigate:*)`] }]) {
@@ -382,8 +391,8 @@ it('harnessRules gives a command a group of its own', () => {
 
 /** Harness's Codex rules file on this computer, byte for byte. */
 const codexRulesFile = (): string => {
-  const verbs = '["whoami", "ps", "search", "machines", "show", "wait", "new", "close", "send", "tell", "browser"]'
-  return "# Written by Harness, which rewrites it: do not edit. Its agent commands (harness whoami, ps, search, machines, show, wait, new, close, send, tell, browser, device notify)\n"
+  const verbs = '["whoami", "ps", "search", "machines", "show", "wait", "new", "close", "send", "tell", "browser", "keys"]'
+  return "# Written by Harness, which rewrites it: do not edit. Its agent commands (harness whoami, ps, search, machines, show, wait, new, close, send, tell, browser, keys, device notify)\n"
     + "# need Harness's daemon, which Codex's sandbox cannot reach, so they run outside it without asking. What each\n"
     + '# may do is for Harness to decide: Settings > Experimental, and an agent gives work to and closes only what it started.\n'
     // Only the launcher's path counts as `harness` by its last part: not a `harness` an agent wrote elsewhere.

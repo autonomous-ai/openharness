@@ -19,6 +19,12 @@ describe('harness help agents', () => {
     const lines = agentsHelp().split('\n').filter((line) => line.includes('harness browser'))
     expect(lines).toEqual(['        harness browser --help   your browser, when your person has started it'])
   })
+  it('lists harness keys, and says the tab\'s leader may answer with it', () => {
+    const lines = agentsHelp().split('\n')
+    expect(lines).toContain('        harness keys <teammate> <key> [<key>...]')
+    expect(lines).toContain('When a harness needs the person, tell the person, or answer it with harness keys if you lead its tab.')
+    expect(agentsHelp()).not.toContain('only they answer it')
+  })
   it('uses placeholders, never a real name', () => {
     expect(agentsHelp()).not.toMatch(/--(machine|name) (?![<\[])/)
   })

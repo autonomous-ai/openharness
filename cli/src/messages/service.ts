@@ -3,6 +3,8 @@
  * send`, while the account has Agent Messages on (Settings ▸ Experimental, off by default). This is the whole service,
  * on the core's API, in the core's process or in its own (services/messages.ts, services/messagesProcess.ts):
  * - `send`: from `harness send` in an agent's pane, over this machine's socket. The pane names the sender.
+ * - `keys`: from `harness keys` in the tab's leader's pane, the same way (keySend.ts); and `press`, its keys for a
+ *   teammate here, from the owner's other machines over the paired relay (keyPress.ts).
  * - `deliver`, `status`, `who`: from the owner's other machines, over the paired relay; and from another account's
  *   machine in a tab shared with this one, through the tab's relay (sharedTabs.ts `request`, answered by `answerTab`),
  *   each checked against the tab's roster this computer holds (tabDelivery.ts).
@@ -42,6 +44,9 @@ import { type DirectoryTab, MessageDirectory, type Member } from './directory.js
 import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
 import { type DeliveryStatus, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, note, parseMessage, type Recipient, rendered, type TabNote, type Teammate } from './model.js'
+import { createKeyPress, ID_TAKEN, type KeyDoor, localDoor } from './keyPress.js'
+import { createKeySend } from './keySend.js'
+import { KeyRate, keysMessage, keysRefusal, parseKeyPress, type KeyPressRequest, type KeyPressResult, type KeysCode, type KeysEntry } from './keys.js'
 import { TOLD_TAB, tellRefusal, toldText } from './tell.js'
 import { PERSON_AGENT_ID, REPLIED_TAB, replyRefusal } from './replyLocal.js'
 import { HACHI_ID } from '../dsh/builtinIds.js'
@@ -90,6 +95,9 @@ export interface MessagesOptions {
   project?: (cwd: string) => Promise<{ branch: string | null } | null>
   /** The shared tabs' tasks (tasks.ts, which runs `gh`); a test's own, so no test starts the real one. */
   tasks?: TaskReader
+  /** This computer's key door: `agent_keys` through its own local API as its owner's tool (keyPress.ts `localDoor`), the
+   *  door every client presses keys by; a test's own. */
+  pressKeys?: KeyDoor
 
   now?: () => number
 }
@@ -161,6 +169,24 @@ const UNREAD_MAX = 20
 const cutShort = (name: string, wanted: string): boolean => {
   const stem = name.replace(/\s*(?:\.{3}|…)$/u, '')
   return stem !== name && stem.length >= 3 && wanted.startsWith(stem)
+}
+/**
+ * The teammates a name `harness send` or `harness keys` is given could be, among those `distinct` lists. The name as
+ * listed first; then another account's harness by its name with its account's prefix (`bob/web` for a `web` no one else
+ * has); then the start of a name as listed or of another account's harness's own name, together: a bare `api` taken
+ * whole before the start of the others picked Bob's `api` over this account's `api (abcd1234)`, where the sender meant
+ * either (review of B1), so a name both could be is AMBIGUOUS. Last, the start of a name with its account's prefix
+ * (`carol/w`); or the start of its id: a name is the session's title until someone names it, and a title can hold a
+ * comma, which the recipient list splits on.
+ */
+function matchMates<M extends { member: Member; name: string; qualified?: string; bare?: string }>(name: string, mates: readonly M[]): M[] {
+  const wanted = name.toLowerCase()
+  const starts = (n: string | undefined): boolean => n !== undefined && (n.startsWith(wanted) || cutShort(n, wanted))
+  const exact = mates.filter((m) => m.name.toLowerCase() === wanted)
+  const qualified = exact.length ? exact : mates.filter((m) => m.qualified === wanted)
+  const listed = qualified.length ? qualified : mates.filter((m) => starts(m.name.toLowerCase()) || starts(m.bare))
+  const prefix = listed.length ? listed : mates.filter((m) => starts(m.qualified))
+  return prefix.length || wanted.length < 6 ? prefix : mates.filter((m) => m.member.agentId.toLowerCase().startsWith(wanted))
 }
 const key = (m: Member): string => `${m.machineId}/${m.agentId}`
 /** The start of an id, as a name or a suffix shows it. A shared tab's roster is another account's word, and its ids may
@@ -387,6 +413,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         const status = entry.statuses.find((s) => s.machineId === r.machineId && s.agentId === r.agentId)
         return { machineId: r.machineId, agentId: r.agentId, state: status?.state ?? 'queued' }
       }),
+      // A key command's keys: Desktop marks the pane they went into `⌨ <leader>` (agent_messages.dart `_markKeys`).
+      ...(entry.message.keys ? { keys: entry.message.keys } : {}),
     } })
   }
 
@@ -851,20 +879,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (text.length > LIMITS.text) throw new MessageError('TOO_LONG', `A message holds at most ${LIMITS.text} characters.`)
     const recipients: Recipient[] = []
     for (const name of names) {
-      const wanted = name.toLowerCase()
-      // The name as listed first; then another account's harness by its name with its account's prefix (`bob/web` for
-      // a `web` no one else has); then the start of a name as listed or of another account's harness's own name, together:
-      // a bare `api` taken whole before the start of the others picked Bob's `api` over this account's `api (abcd1234)`,
-      // where the sender meant either (review of B1), so a name both could be is AMBIGUOUS. Last, the start of a name
-      // with its account's prefix (`carol/w`).
-      const starts = (n: string | undefined): boolean => n !== undefined && (n.startsWith(wanted) || cutShort(n, wanted))
-      const exact = mates.filter((m) => m.name.toLowerCase() === wanted)
-      const qualified = exact.length ? exact : mates.filter((m) => m.qualified === wanted)
-      const listed = qualified.length ? qualified : mates.filter((m) => starts(m.name.toLowerCase()) || starts(m.bare))
-      const prefix = listed.length ? listed : mates.filter((m) => starts(m.qualified))
-      // Or the start of its id: a name is the session's title until someone names it, and a title can hold a comma,
-      // which the recipient list splits on.
-      const found = prefix.length || wanted.length < 6 ? prefix : mates.filter((m) => m.member.agentId.toLowerCase().startsWith(wanted))
+      const found = matchMates(name, mates)
       const list = mates.map((m) => m.name).join(', ') || 'nobody yet'
       if (!found.length) throw new MessageError('UNKNOWN_RECIPIENT', `No teammate named "${name}" in this tab. Teammates: ${list}.`)
       if (found.length > 1) throw new MessageError('AMBIGUOUS_RECIPIENT', `"${name}" could be ${found.map((m) => m.name).join(' or ')}. Use more of the name.`)
@@ -941,7 +956,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    */
   function recentFor(me: Member, count = 5): Array<Record<string, unknown>> {
     const mine = (m: Member) => m.machineId === me.machineId && m.agentId === me.agentId
-    const involving = store.state.history.filter((e) => mine(e.message.from) || e.message.to.some(mine))
+    // A key command is no message: the leader's keys are the windows' to show, not words for an agent to read again.
+    const involving = store.state.history.filter((e) => !e.message.keys && (mine(e.message.from) || e.message.to.some(mine)))
     const waiting = involving.filter((e) => !mine(e.message.from) && e.statuses.find((s) => mine(s))?.state === 'queued').slice(-UNREAD_MAX)
     const read = new Set(mailbox.read(me.agentId, waiting.map((e) => e.message.id)))
     const shown = [...new Set([...waiting, ...involving.slice(-count)])].sort((a, b) => a.message.at - b.message.at)
@@ -1177,6 +1193,102 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     if (waiting.size || changed) saveQuietly()
   }
 
+  // ── keys from the tab's leader (`harness keys`) ──────────────────────────────────────────────────
+
+  /**
+   * A key command's entry in the tab's history, with what became of it for its one teammate, and the windows told once,
+   * already settled: Desktop marks a pane `⌨ <leader>` from the first frame of an id only. Kept by the computer that
+   * judged it, and by the leader's when it asked another of the person's computers.
+   */
+  function recordKeys(entry: KeysEntry, result: KeyPressResult, reason?: string): void {
+    store.record(keysMessage(entry))
+    store.status({ messageId: entry.id, machineId: entry.to.machineId, agentId: entry.to.agentId, at: now(),
+      ...('state' in result ? { state: 'delivered' as const } : { state: 'failed' as const, code: result.error, ...(reason ? { reason } : {}) }) })
+    saveQuietly()
+    tellWindows(entry.id)
+  }
+
+  /** What became of a key command judged here, as its history entry says; null for one not judged here. */
+  function keysResult(id: string): KeyPressResult | null {
+    const entry = store.entry(id)
+    const to = entry?.message.keys ? entry.message.to[0] : undefined
+    const status = to && entry!.statuses.find((s) => s.machineId === to.machineId && s.agentId === to.agentId)
+    if (status?.state === 'delivered') return { state: 'sent' }
+    return status?.state === 'failed' && status.code ? { error: status.code as KeysCode } : null
+  }
+
+  const keyPress = createKeyPress({
+    self,
+    on: () => directory.on(),
+    refresh: () => directory.refresh(),
+    ownMachine,
+    live: (agentId) => {
+      const session = localAgent(agentId)
+      return session?.active && core.agents.terminalAvailable(agentId) ? { engine: session.engine } : null
+    },
+    // The machine id read at each press: it is the sign-in's, which can change while this service runs.
+    door: options.pressKeys ?? ((agentId, keys, by) => localDoor(at(self()))(agentId, keys, by)),
+    recorded: keysResult,
+    record: recordKeys,
+    log: (line) => console.log(line),
+    now,
+  })
+
+  /**
+   * A key command pressed here, from the leader on this computer (`keys`) or on another of the person's (`press`). An id
+   * this computer keeps for anything else, a message or another sender's command, is refused before anything is judged:
+   * answered as the same command again, it would tell what became of that one (as `deliverFromTab` refuses a message).
+   */
+  function pressKeys(request: KeyPressRequest): Promise<KeyPressResult> {
+    const known = store.entry(request.id)?.message
+    if (known && !(known.keys && key(known.from) === key(request.from))) {
+      return Promise.reject(new MessageError('REFUSED', ID_TAKEN))
+    }
+    return keyPress(request)
+  }
+
+  const keySend = createKeySend({
+    self,
+    sender: (pane) => (PANE.test(pane) ? sessionForPaneId(live(), pane) ?? null : null),
+    on: () => directory.on(),
+    offText: MESSAGES_OFF_TEXT,
+    refresh: () => directory.refresh(),
+    mates: async (me) => {
+      const peers = directory.peers(me)
+      await learnNames(peers, true)
+      return distinct(me, peers)
+    },
+    ownName,
+    match: matchMates,
+    // Never a tab another account owns: its leader is that account's to name.
+    tabOf: (me, mate) => directory.tabsOf(me).find((t) => t.id !== t.sharedTabId && t.panes.some((p) => p.machineId === mate.machineId && p.agentId === mate.agentId)) ?? null,
+    // A machine neither this one nor the account's is one shared with this account: its owner's, never the person's.
+    way: (member) => (foreign(member) ? 'foreign' : member.machineId === self() ? 'here' : ownMachine(member.machineId) ? 'relay' : 'shared'),
+    pressHere: pressKeys,
+    ask: (machineId, payload, timeoutMs) => rpc(at(machineId), payload, timeoutMs),
+    rate: new KeyRate(),
+    forget: (member) => { who.delete(key(member)) },
+    record: recordKeys,
+    count: (metric) => core.count?.(metric),
+    log: (line) => console.log(line),
+    now,
+    newId: messageId,
+    machine: () => machineName(self()),
+  })
+
+  /** `press`: a key command from the leader on another of the person's computers, over the paired relay. A refusal is
+   *  answered in its own code, which the leader's computer says in its own words (keySend.ts): UNCONFIRMED stays
+   *  UNCONFIRMED, as the keys may be in. */
+  async function press(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const request = parseKeyPress(payload)
+    if (!request) throw new MessageError('INVALID_REQUEST', 'That is not a key command.')
+    // This machine's own harnesses press with `keys`, named by their pane: never as another machine's.
+    if (request.from.machineId === self()) throw new MessageError('NOT_FROM_THERE', 'A key command from this machine is pressed here, not handed over.')
+    const result = await pressKeys(request)
+    if ('error' in result) throw new MessageError(result.error, keysRefusal(result.error, { name: request.to.name }))
+    return { state: 'sent' }
+  }
+
   // ── another machine's requests ───────────────────────────────────────────────────────────────────
 
   /** A hand-over from another of the owner's machines, over the paired relay. */
@@ -1387,7 +1499,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const tabId = typeof payload.tabId === 'string' ? payload.tabId : null
     const limit = typeof payload.limit === 'number' && payload.limit > 0 ? Math.min(payload.limit, LIMITS.history) : 200
     const entries = store.state.history.filter((e) => !tabId || e.message.tabId === tabId)
-    return { messages: entries.slice(-limit).map((e) => ({ ...e.message, statuses: e.statuses })) }
+    // A key command's entry has no words: its keys are what the log shows (agent_messages.dart reads `keys` for its line).
+    return { messages: entries.slice(-limit).map(({ message: { text, ...rest }, statuses }) => ({ ...rest, ...(rest.keys ? {} : { text }), statuses })) }
   }
 
   /**
@@ -1725,8 +1838,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         if (!asker.owner) throw new MessageError('OWNER_REQUIRED', 'Agent Messages answer only the owner.')
         // A pane is only this machine's to name; a hand-over, its status and its names are another machine's
         // daemon's to ask, over the relay, never a process here's.
-        const fromHere = ['send', 'wake'].includes(String(payload.action))
-        if (['send', 'wake', 'deliver', 'status', 'who', 'started', 'handed', 'tab_pub', 'tab_pin', 'tab_pin_changed', 'tab_keychange'].includes(String(payload.action)) && asker.local !== fromHere) {
+        const fromHere = ['send', 'keys', 'wake'].includes(String(payload.action))
+        if (['send', 'keys', 'wake', 'deliver', 'press', 'status', 'who', 'started', 'handed', 'tab_pub', 'tab_pin', 'tab_pin_changed', 'tab_keychange'].includes(String(payload.action)) && asker.local !== fromHere) {
           throw new MessageError(fromHere ? 'LOCAL_ONLY' : 'REMOTE_ONLY', fromHere ? 'That is asked on this machine only.' : 'Only another of your machines hands messages over.')
         }
         // The person's own windows, here or over the relay, manage shared tabs; another of the owner's machines asks
@@ -1735,7 +1848,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         if (SHARE_ACTIONS.includes(String(payload.action))) return shareAction(payload)
         switch (payload.action) {
           case 'send': return send(payload)
+          // `harness keys` from the tab's leader's pane (keySend.ts); its keys for a teammate here, from another of the
+          // owner's machines (keyPress.ts).
+          case 'keys': return keySend(payload)
           case 'deliver': return deliver(payload)
+          case 'press': return press(payload)
           case 'status': return statusOf(payload)
           case 'who': return whoAre(payload)
           case 'started': return started(payload)

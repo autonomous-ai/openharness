@@ -102,6 +102,13 @@ describe('harness mcp', () => {
     expect(TOOLS.map((tool) => tool.argv({ name: 'x', names: ['x'], task: 't', to: 'x', text: 't' }, '/work')[0])).not.toContain('browser')
   })
 
+  it('keys is a shell verb, never an MCP tool', () => {
+    // A leader presses keys in a teammate's pane with `harness keys`, a shell command only, allowed as `send` is.
+    expect(HARNESS_AGENT_VERBS as string[]).toContain('keys')
+    expect(Object.keys(HARNESS_AGENT_TOOLS)).not.toContain('keys')
+    expect(TOOLS.map((tool) => tool.argv({ name: 'x', names: ['x'], task: 't', to: 'x', text: 't' }, '/work')[0])).not.toContain('keys')
+  })
+
   it('runs each tool as its verb', async () => {
     const r = runner()
     const d = deps({ run: r.run, inPane: true })

@@ -18,6 +18,9 @@
  * - Their relay (`core.account.tabRelay`), asked of the core the same way (`tab_relay`), and what it said, which the core
  *   tells as the gateway hears it (`service_event` kind `tab_frame`), handed to the service (`onTabFrame`).
  * - The account signed in here (`core.account.identity`), asked of the core (`account`), which reads it.
+ * - Its counters (`core.count`: `harness keys`' commands, sent and refused), handed to the core (`count`) as every
+ *   service's are (services/processCoreApi.ts), never waited on. Not connected, or a core from before Agent Messages
+ *   could count, the count is lost: counters are measures, never state.
  * A core from before shared tabs answers those four `UNKNOWN_QUERY`: this process is the master's build and the core may
  * not be (a master that cannot re-execute keeps an old core running, e2e/messagesSkew.e2e.ts). Every share action then
  * answers `DAEMON_TOO_OLD` with `CORE_TOO_OLD_TEXT`, the restart it needs, and the rest of Agent Messages runs on.
