@@ -199,8 +199,7 @@ void main() {
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   // A hidden view keeps its last size (_PaneLayer): a tab's pane hidden while
-  // the window gets shorter is not drawn to the shorter area, nor moved by
-  // the shown tab's scroll.
+  // the window gets shorter is not drawn to the shorter area.
   testWidgets('a hidden tab keeps its pane at its size as the window shrinks', (
     tester,
   ) async {
