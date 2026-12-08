@@ -123,7 +123,7 @@ describe('the carried SessionStart hooks print the dial\'s line', () => {
     const current = JSON.parse(readFileSync(settings, 'utf8')) as { enabledPlugins?: Record<string, boolean> }
     writeFileSync(settings, JSON.stringify({ ...current, enabledPlugins: { ...current.enabledPlugins, [DIAL_PLUGIN_ID]: true } }))
 
-    expect(await sessionStart(d, 'claude')).toEqual({ code: 0, stdout: `${startOutput()}\n`, stderr: '' })
+    expect(await sessionStart(d, 'claude')).toEqual({ code: 0, stdout: `${startOutput('claude')}\n`, stderr: '' })
     expect(await device(d, ['claude', 'disable'])).toMatchObject({ code: 0, stderr: '' })
     expect(await sessionStart(d, 'claude')).toEqual(quiet)
   })
@@ -132,7 +132,7 @@ describe('the carried SessionStart hooks print the dial\'s line', () => {
     const d = await attached()
     await codexReady(d)
 
-    expect(await sessionStart(d, 'codex')).toEqual({ code: 0, stdout: `${startOutput()}\n`, stderr: '' })
+    expect(await sessionStart(d, 'codex')).toEqual({ code: 0, stdout: `${startOutput('codex')}\n`, stderr: '' })
     expect(await device(d, ['codex', 'disable'])).toMatchObject({ code: 0, stderr: '' })
     expect(await sessionStart(d, 'codex')).toEqual(quiet)
   })
@@ -144,6 +144,6 @@ describe('the carried SessionStart hooks print the dial\'s line', () => {
     // Where voiceRouter.ts runs its one-shots, under the person's Codex home.
     expect(await sessionStart(d, 'codex', join(d.dataDir, 'voice-route-scratch'))).toEqual(quiet)
     // The same home and hook give a project's session the line: the data folder alone kept it from the one-shot.
-    expect(await sessionStart(d, 'codex')).toEqual({ code: 0, stdout: `${startOutput()}\n`, stderr: '' })
+    expect(await sessionStart(d, 'codex')).toEqual({ code: 0, stdout: `${startOutput('codex')}\n`, stderr: '' })
   })
 })
