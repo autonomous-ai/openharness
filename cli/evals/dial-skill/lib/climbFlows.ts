@@ -27,7 +27,9 @@ export interface Round {
     kept_by?: 'val gain' | 'fewer harms' | null // the way the keep rule kept it; absent in a round recorded before the second way
     // Absent in a round recorded before the gate, which reads as not gated.
     harms?: Record<string, number> | null // gated part case id → harms read; null until the gate has read the candidate
-    gate?: string | null // gateFault's message
+    gate?: string | null // gateFault's message, or extraFault's
+    // Absent in a round recorded before the turn-1 bound.
+    t1_extra?: number | null // turn-1 extra rings on the train need cases; null until the gate has read the candidate
   }[]
   best_val: { mean: number; needless: number; harm: number } | null
   best_after: string | null

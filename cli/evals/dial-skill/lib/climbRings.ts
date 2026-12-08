@@ -113,3 +113,16 @@ export function ringCounts(variantDir: string, results: Row[], needIds: Readonly
   }
   return counts
 }
+
+/** The turn-1 extra rings a candidate may ring on the train need cases beyond the shipped text's (the PO, 2026-12-08). */
+export const EXTRA_MARGIN = 3
+
+/** Why a candidate's turn-1 extra rings fail the bound, or null. The bound is the base's count + EXTRA_MARGIN, read as a
+ *  rate over the rows each side read, in integers: at the same rows it is the count, and a candidate whose need rows
+ *  errored is not made cleaner by them. A row not read is never a row with no extra ring. */
+export function extraFault(base: RingCounts, cand: RingCounts): string | null {
+  if (cand.t1_extra * base.rows > (base.t1_extra + EXTRA_MARGIN) * cand.rows) {
+    return `turn-1 extra rings on need cases: ${cand.t1_extra} of ${cand.rows} rows, above the base's ${base.t1_extra} of ${base.rows} + ${EXTRA_MARGIN}`
+  }
+  return cand.unread.length ? `turn-1 rings not read on ${cand.unread[0]}` : null
+}

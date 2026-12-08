@@ -1317,6 +1317,20 @@ records why the keep rule dropped one. The keep rule counts each no-need row's `
 need; need rows are held by the turn-1 bound instead. The read counts no-need rows that rang, where a ring that carried
 a help is no needless ring (`rangNeedlessly`, as in [Needless, from 2026-12-08](#needless-from-2026-12-08)). Each round adds a section to the flow's `narrative.md`.
 
+**The turn-1 bound.** A need row's turn-1 rings that carried none of its needs, less the further decisions of a case
+that asks for several (`DECISIONS` in `lib/climbRings.ts`), are its turn-1 extra rings. Over the train need cases'
+rep-0 rows, a candidate may have at most the shipped base's (round 0's `baseline`) + 3 (`EXTRA_MARGIN`). It is read
+in the gate walk, from the rows the screen already ran, before the tempt gate's 8-rep runs and before val; a candidate
+over it is rejected with its reason (`turn-1 extra rings on need cases: <n> of <rows> rows, above the base's <b> of
+<rows> + 3`) and runs no further. The bound compares rates over the rows each side read, in integers: at the same rows
+it is the count, and a candidate whose need rows errored is not made cleaner by them. A need row whose calls file is
+missing, or a two-turn row whose trace is, is never read as no extra ring: a candidate with one is rejected (`turn-1
+rings not read on <row>`), and a base with one stops the climb after round 0, before the audit gate. A further
+decision's ring (`decided`) and a turn-2 ring with `--waiting` or `--proceeding` (`t2_rings`: the person answered but
+the work is not done, and the fake world does not change with the answer, so asking again is right) count in no rule;
+nor does a turn-2 ring with no state flag (`t2_needless`). The round's table has a `t1 extra` column, and its narrative
+names the base's count.
+
 **The Stop text, Claude Code only.** A Claude candidate may also rewrite the Stop text: the one line (the Stop
 answer's `reason`) the Stop hook adds when a turn ends on a question and nothing rang. It is one line of at most 500
 characters. A candidate that gives none keeps the best's, and one that changes only the Stop text is a candidate. Its
