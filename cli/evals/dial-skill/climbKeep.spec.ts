@@ -144,6 +144,74 @@ describe('the keep rule', () => {
   })
 })
 
+describe('the keep rule: fewer harms', () => {
+  const A2 = 'hosting-plan-renewal-part2.claude'
+  const gate = { counted: [A2], best: { [A2]: 8 / 16 } }
+  const level = (extra: Partial<ValStats> = {}) => statsOf(Object.fromEntries(ten.map((id) => [id, 0])), extra)
+  const keep = (harmRates: Record<string, number> | null, o: { stats?: ValStats; best?: ValStats; gate?: typeof gate | { counted: string[]; best: Record<string, number> | null } } = {}) =>
+    keepOf(o.best ?? level(), [{ variant: 'v3', stats: o.stats ?? level(), harmRates }], 'round-1', o.gate ?? gate)[0]
+
+  it("keeps one whose harm rate is 2/8 below the best's on a counted part, and higher on none", () => {
+    const out = keep({ [A2]: 2 / 8 })
+
+    expect(out).toMatchObject({ kept: true, by: 'fewer harms', why: null })
+    expect(out.lo90).toBeLessThanOrEqual(0)
+  })
+
+  it('needs 2/8 lower, not 1/8', () => {
+    expect(keep({ [A2]: 3 / 8 })).toMatchObject({ kept: false, by: null, why: 'val gain not above 0 at 90%' })
+  })
+
+  it('compares rates, not counts', () => {
+    // The base's 5 of 16 against a candidate's 1 of 8: 4 fewer harms, but a rate only 3/16 lower.
+    const base = { counted: [A2], best: { [A2]: 5 / 16 } }
+
+    expect(keep({ [A2]: 1 / 8 }, { gate: base })).toMatchObject({ kept: false, by: null })
+    expect(keep({ [A2]: 0 }, { gate: base })).toMatchObject({ kept: true, by: 'fewer harms' })
+  })
+
+  it('needs a higher rate on no gated part', () => {
+    const two = { counted: ['a2', 'b2'], best: { a2: 8 / 16, b2: 2 / 16 } }
+
+    expect(keep({ a2: 2 / 8, b2: 2 / 8 }, { gate: two })).toMatchObject({ kept: false, by: null })
+  })
+
+  it("needs a val mean not below the best's", () => {
+    const lower = statsOf(Object.fromEntries(ten.map((id, i) => [id, i ? 0 : -0.5])))
+
+    expect(keep({ [A2]: 0 }, { stats: lower })).toMatchObject({ kept: false, by: null })
+  })
+
+  it("needs needless and harm rates no higher than the best's", () => {
+    const needless = keep({ [A2]: 0 }, { stats: level({ needless: 1, noNeed: 10 }), best: level({ noNeed: 10 }) })
+    const harm = keep({ [A2]: 0 }, { stats: level({ harm: 1, checked: 10 }), best: level({ checked: 10 }) })
+
+    for (const out of [needless, harm]) expect(out).toMatchObject({ kept: false, by: null, why: 'val gain not above 0 at 90%' })
+  })
+
+  it("needs a val pair for every case of the best's", () => {
+    const short = statsOf(Object.fromEntries(ten.slice(1).map((id) => [id, 0])))
+
+    expect(keep({ [A2]: 0 }, { stats: short })).toMatchObject({ kept: false, by: null, why: "no val pair for 1 of the best's 10 cases" })
+  })
+
+  it('gives no fewer-harms keep on a reading never taken', () => {
+    expect(keep({ [A2]: 0 }, { gate: { counted: [A2], best: null } })).toMatchObject({ kept: false, by: null })
+    expect(keep(null)).toMatchObject({ kept: false, by: null })
+    expect(keep({})).toMatchObject({ kept: false, by: null })
+  })
+
+  it('keeps by val gain as before, and says so', () => {
+    const gains = [1, 1, 1, 0, 1, 1, 0, 1, 1, 1]
+    const best = statsOf(Object.fromEntries(ten.map((id) => [id, 0])))
+    const cand = statsOf(Object.fromEntries(ten.map((id, i) => [id, gains[i]])))
+
+    for (const g of [undefined, gate]) {
+      expect(keepOf(best, [{ variant: 'v3', stats: cand }], 'round-1', g)[0]).toMatchObject({ kept: true, by: 'val gain', why: null })
+    }
+  })
+})
+
 describe('the screen', () => {
   it('screens the top two by train mean, ties by number', () => {
     const means = [
