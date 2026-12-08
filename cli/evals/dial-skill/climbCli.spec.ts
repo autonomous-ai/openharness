@@ -450,7 +450,8 @@ describe('climb.mjs rings', () => {
     expect(out.stdout).toBe([
       "flow-climb/baseline: 2 need rows read; needless 2 (the grade's) = 1 decided + 0 t2_rings + 0 other turn-2 + 1 turn-1 extra on 1 rows; bound for a candidate: 4 of 2",
       '  no-need rows: needless 2 on 1 rows',
-      "flow-climb/v1: 1 need rows read; needless 0 (the grade's) = 0 decided + 0 t2_rings + 0 other turn-2 + 0 turn-1 extra on 0 rows; bound for a candidate: 3 of 1",
+      // The climb bounds a candidate against round 0's base alone, so no other line gives a bound.
+      "flow-climb/v1: 1 need rows read; needless 0 (the grade's) = 0 decided + 0 t2_rings + 0 other turn-2 + 0 turn-1 extra on 0 rows",
       '  no-need rows: needless 0 on 0 rows',
       '',
     ].join('\n'))
