@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { stripVTControlCharacters } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
 import { composerState } from './composer.js'
-import { paneModal } from './screen.js'
+import { paneModal, screen } from './screen.js'
 
 /**
  * Issue #4820: a message to an idle Claude Code was held as `permission_open` with no dialog open, because a dialog's
@@ -100,6 +100,34 @@ describe("a dialog's words in a draft in Claude Code's prompt box", () => {
       for (const rows of [['  then it asks Do you want to proceed? before each step'], TRUST]) {
         expect(composerState(tall(rows))).toBe('ready')
         expect(paneModal(tall(rows))).toBeNull()
+      }
+    }
+  })
+
+  // A question dialog cut at its top has a tall draft's layout over its inner rule, so only the box's own footer under the
+  // rule says it is the box (#4872). A custom statusLine is not told apart from a dialog's rows: the box is not found, the
+  // pane is held, and a draft saying a dialog's words reads as that dialog.
+  it('holds a draft taller than the pane over a statusLine', () => {
+    for (const name of ['darwin', 'win32'] as const) {
+      on(name)
+      const statusLine = (rows: string[]) => tall(rows).replace(FOOTER, '  ~/repo main 42%')
+      expect(composerState(statusLine([]))).toBe('absent')
+      expect(paneModal(statusLine(['  then it asks Do you want to proceed? before each step']))).not.toBeNull()
+    }
+  })
+
+  // A question dialog's footer and its first row quoted in a draft are the draft's words: read as a dialog under the `❯`
+  // row, the draft was announced as a question and every message held as `question_open` (#4872 gave the footer the words
+  // of 2.1.339's multi-select).
+  it('reads no question in a draft quoting a dialog\'s rows and footer', () => {
+    for (const name of ['darwin', 'win32'] as const) {
+      on(name)
+      for (const footer of ['  Enter to select · ↑/↓ to navigate · Esc to cancel', '  ↑/↓ to navigate · Space to toggle · Esc to cancel']) {
+        const quoted = draftRows(multiline, ['  1. Redis', footer])
+        for (const capture of name === 'win32' ? [quoted, windowsBox(quoted, [])] : [quoted]) {
+          expect(composerState(capture)).toBe('ready')
+          expect(screen.inspect(capture)).toMatchObject({ question: null, messageHold: null })
+        }
       }
     }
   })

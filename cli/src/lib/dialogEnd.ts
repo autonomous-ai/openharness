@@ -20,8 +20,11 @@
  *  OpenCode rewords it per screen (`enter submit`, `enter toggle`, `enter confirm`); Codex's
  *  request_user_input says `enter to submit answer`. Hermes' batch panel says `Enter to lock, Tab next
  *  question…` — one question alone still gets that panel, and its footer was read as "no dialog" until
- *  `lock` was accepted here. */
-export const QUESTION_FOOTER_RE = /enter to (select|confirm|submit|lock)|enter\s+(submit|confirm|toggle)/i
+ *  `lock` was accepted here. Claude Code 2.1.339's multi-select says no Enter at all, `↑/↓ to navigate · Space to
+ *  toggle · Esc to cancel` (engines/claude/__fixtures__/question-multi-2.1.339-60x26.txt, #4872): only as a hint of its
+ *  own, between `·`s or the line's ends, since a list of steps says `Press Space to toggle the light`, and a step the
+ *  pane wraps starts a row with `Space to toggle the light`. */
+export const QUESTION_FOOTER_RE = /enter to (select|confirm|submit|lock)|enter\s+(submit|confirm|toggle)|(?:^|·)\s*space to toggle\s*(?:·|$)/i
 
 /** The key hints a permission dialog prints under its rows: claude `Esc to cancel · Tab to amend`,
  *  Command Code `↑/↓ navigate · enter select · ctrl+e explain`. Proximity to the rows is what makes this
@@ -38,15 +41,16 @@ const ENGINE_FOOTER_RE = /↵\s*(select|confirm)|enter\s*:\s*submit|\d+\/\d+\s*:
 
 /** How a key-hint line starts (`Esc to cancel`, `Enter to select`, `↑/↓ navigate`, `Press enter to confirm`,
  *  grok's `up/down navigate` and `1/3:select`), and prose that merely mentions a key does not. */
-const HINT_START_RE = /^\s*(esc\b|enter\b|tab\b|shift\+tab\b|ctrl\+|press enter\b|up\/down\b|\d+\/\d+\s*:\s*select\b|[↑↓⇆←→])/i
+export const HINT_START_RE = /^\s*(esc\b|enter\b|tab\b|shift\+tab\b|ctrl\+|press enter\b|up\/down\b|\d+\/\d+\s*:\s*select\b|[↑↓⇆←→])/i
 
 /** Kilo's and OpenCode's approval, whose options share their line with the key hints:
  *  `Allow once   Allow always   Reject      ctrl+f fullscreen  ⇆ select  enter confirm`. */
 const OPTIONS_AND_HINTS_RE = /^\s*[A-Z][^\s│┃|]*(?: \S+)*\s{2,}.*\benter\s+confirm\b/
 
-/** A row, in every engine's spelling: `❯ 1. Yes`, devin's `❭ 1 Xanh` / `□ 2 Đỏ`, grok's `2 (○) Yes, proceed`. */
+/** A row, in every engine's spelling: `❯ 1. Yes`, Claude Code 2.1.339's `↓ 2. Postgres` on a short pane, devin's
+ *  `❭ 1 Xanh` / `□ 2 Đỏ`, grok's `2 (○) Yes, proceed`. */
 const ROW_RES = [
-  /^\s*[❯›>]?\s*\d+\.\s+\S/,
+  /^\s*[❯›>↑↓]?\s*\d+\.\s+\S/,
   /^\s*[❭❯›>·□■☑✔]\s+\d+\s+\S/,
   /^\s*[❯›>]?\s*[0-9a-z]\s+\([^)]*\)\s+\S/i,
 ]

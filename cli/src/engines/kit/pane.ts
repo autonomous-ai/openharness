@@ -222,8 +222,11 @@ const ruled = (line: string) => /[─━]/.test(line) && COMPOSER_RULE.test(stri
  *  Code cuts the row at the pane's width, so its start is enough: a mode's `⏵⏵`/`⏸`, or `? for sh…`. A 42-column pane on
  *  DESKTOP-0TFH0OJ (2026-10-26) showed `⏵⏵ bypass permissions on (shift+tab to`, its composer read as absent, and every
  *  message typed into it was held before its Enter as `prompt_hidden`. After a long message is pasted, the footer is
- *  only `paste again to expand` (a real agent there, 2026-11-04). */
-const CLAUDE_FOOTER = /^\s+(?:\? for sh|[⏵⏸]+\s|paste again|.*\(shift\+tab to cycle\))/
+ *  only `paste again to expand` (a real agent there, 2026-11-04). It is also the one sign of the box under a draft taller
+ *  than the pane (claudeTallDraftBottom), where a dialog cut at its top looks the same above its rule (#4872): a row is
+ *  added here only as a real capture shows it, with the version. At 60 columns 2.1.337 wraps a long mode's row, the
+ *  effort it runs at (`◐ medium · /effort`) on a row of its own (engines/claude/__fixtures__/tall-draft-bypass-*). */
+const CLAUDE_FOOTER = /^\s+(?:\? for sh|[⏵⏸]+\s|paste again|.*\(shift\+tab to cycle\)|.*· \/effort\s*$)/
 /**
  * The line of Claude Code's composer when it draws `>` for its marker, or -1. In the Harness terminal on Windows it draws
  * `>` and a no-break space where it draws `❯` elsewhere, so the pane never read idle and every delivery to it
@@ -261,7 +264,7 @@ export function inspectPane(engine: AgentEngine, capture: string, takeover: Take
   if (engine === 'grok') return inspectGrokPane(capture)
   const rawLines = capture.split('\n')
   const boxed = engine === 'claude' ? claudeWindowsComposer(rawLines) : -1
-  const promptIndex = Math.max(latestPromptLine(rawLines, promptMarker(engine)), boxed)
+  const promptIndex = Math.max(latestPromptLine(rawLines, engine), boxed)
   // ANSI before a boxed `>` is not text, so the raw line is searched for the first `>`.
   const [marks, rawMarks] = promptIndex === boxed && boxed >= 0 ? [/^>/, />/] : [promptMarker(engine), promptMarker(engine)]
   const prompt = promptIndex >= 0 ? rawLines[promptIndex] : ''
@@ -288,12 +291,18 @@ export function inspectPane(engine: AgentEngine, capture: string, takeover: Take
  */
 const IDE_CONTEXT_CHIPS = /^(?:\[⧉ [^\]]+\]\s*)+$/u
 
-/** The latest composer prompt line; picker rows use the same glyphs, but numbered rows are not prompts. */
-function latestPromptLine(rawLines: string[], marks: RegExp): number {
+/**
+ * The latest composer prompt line; picker rows use the same glyphs, but numbered rows are not prompts. Claude Code draws
+ * its prompt's `❯` at the edge, as composer.ts and claudeBoxBottom read it, and its dialogs' `❯` indented: the Rewind
+ * list's ` ❯ (current)`, italic as a placeholder is, read as the empty prompt once a short pane cut the conversation's
+ * last message above it, and every message was typed into the list (#4872).
+ */
+function latestPromptLine(rawLines: string[], engine: AgentEngine): number {
+  const marks = promptMarker(engine)
   return rawLines.findLastIndex((line) => {
     const visible = stripAnsi(line)
     const marker = visible.search(marks)
-    return marker >= 0 && !/^\s*\d+\.\s/.test(visible.slice(marker + 1))
+    return marker >= 0 && (engine !== 'claude' || marker === 0) && !/^\s*\d+\.\s/.test(visible.slice(marker + 1))
   })
 }
 
@@ -310,12 +319,15 @@ export function paneModal(engine: AgentEngine, capture: string, readTakeover: Ta
   // Claude Code's dialogs are read from its prompt box's bottom rule. With no box, one is drawn in its place: read from the
   // latest prompt line, the person's last message.
   const box = engine === 'claude' ? claudeBoxBottom(rawLines) : -1
-  const currentUi = currentPaneUi(rawLines, box >= 0 ? box : latestPromptLine(rawLines, promptMarker(engine)))
+  const start = box >= 0 ? box : latestPromptLine(rawLines, engine)
+  const currentUi = currentPaneUi(rawLines, start)
   const takeover = readTakeover(capture, currentUi)
   if (takeover) return takeover
   // Below the prompt line: that line is the composer, or the echo of the last message, and either can
-  // hold anything a person typed. Claude Code's box's bottom rule holds nothing typed.
-  if (PERMISSION_UI.test(currentUi.slice(currentUi.indexOf('\n') + 1))) return 'permission'
+  // hold anything a person typed. Claude Code's box's bottom rule holds nothing typed. With neither, the first row is the
+  // dialog's own top: a short pane cut the rule over the plan prompt, and its question was dropped as if it were the
+  // prompt (#4872).
+  if (PERMISSION_UI.test(start >= 0 ? currentUi.slice(currentUi.indexOf('\n') + 1) : currentUi)) return 'permission'
   return DIALOG_UI.test(currentUi.replace(/Starting MCP servers?/gi, '')) ? 'menu' : null
 }
 
@@ -339,17 +351,47 @@ export function claudeBoxBottom(rawLines: string[]): number {
  * The bottom rule of Claude Code's prompt box under a draft taller than the pane, or -1. Before 2.1.339 the box outgrows
  * the pane: its top rule and `❯` row scroll off, and the screen shows the draft's further rows, indented or blank, down
  * to the bottom rule. Read as no box, the whole screen was read, and a draft saying "Do you want to proceed?" held every
- * message as a permission prompt (#4820). The layout composer.ts reads as the box: the first rule, every row above it
- * blank or indented two spaces; a dialog's rows are indented one column, the conversation's start at the edge. Rows are
- * cleaned from the top only until one is not the draft's, which on a screen with no box is its first few.
+ * message as a permission prompt (#4820). The box, here and in composer.ts: the first rule, indented or not (one the
+ * person typed is taken for it, and the real one under it then holds the message: cappedDraft.spec.ts), every row above
+ * it blank or indented two spaces (a dialog's rows are indented one column, the conversation's start at the edge), and
+ * under it only the box's own rows: blank, its footer (CLAUDE_FOOTER) or a `/` or `@` popup. A question taller than the
+ * pane in the fullscreen renderer of 2.1.327-2.1.337, which keeps no history, loses its question and `❯` row, and shows
+ * its options indented over its inner rule as a draft's rows are, then `Chat about this` and its keys: read as the box,
+ * a message was typed into the dialog's free-text row, and the person's next Enter sent it as the answer (#4872). A
+ * custom statusLine under the box is not told apart from a dialog's rows, so such a draft reads as no box and is held.
+ * Rows are cleaned from the top only until one is not the draft's, which on a screen with no box is its first few, and
+ * under the rule only once one is found.
  */
-function claudeTallDraftBottom(rawLines: string[]): number {
-  for (let index = 0; index < rawLines.length; index += 1) {
-    const line = stripAnsi(rawLines[index]).replace(/\u00a0/g, ' ')
-    if (COMPOSER_RULE.test(line)) return index > 0 ? index : -1
-    if (line.trim() && !line.startsWith('  ')) return -1
+export function claudeTallDraftBottom(lines: string[]): number {
+  const clean = (line: string) => stripAnsi(line).replace(/\u00a0/g, ' ')
+  let bottom = -1
+  for (let index = 0; index < lines.length && bottom < 0; index += 1) {
+    const line = clean(lines[index])
+    if (COMPOSER_RULE.test(line.trim())) bottom = index
+    else if (line.trim() && !line.startsWith('  ')) return -1
   }
-  return -1
+  if (bottom < 1) return -1
+  const below = lines.slice(bottom + 1).map(clean)
+  if (below.every((line) => !line.trim() || CLAUDE_FOOTER.test(line))) return bottom
+  return claudePopupOpen(lines.slice(0, bottom).map(clean), below) ? bottom : -1
+}
+
+/** The word being typed at the end of a draft, where a `/command` or an `@mention` opens its popup. */
+export function typedToken(draft: string): string {
+  return draft.split(/\s/).at(-1) ?? ''
+}
+
+/** Whether Claude Code's `/` command or `@` suggestion popup is open under its prompt box: [draft] is the box's rows, its
+ *  `❯` taken off, and [below] the rows under its bottom rule, both cleaned of escapes. */
+export function claudePopupOpen(draft: string[], below: string[]): boolean {
+  const token = typedToken(draft.map((line) => line.trim()).join(' ').trim())
+  const rows = below.map((line) => line.trim()).filter(Boolean)
+  if (token.startsWith('/') && rows.some((row) => /^\/[\w:.-]/.test(row))) return true
+  if (!token.startsWith('@')) return false
+  const typed = token.slice(1).toLowerCase()
+  // A file or agent suggestion, by what is typed after the `@`; with nothing typed yet, any row but the
+  // footer's own (its mode and its hints).
+  return rows.some((row) => typed ? row.replace(/^@/, '').toLowerCase().startsWith(typed) : !/^(?:\?|⏵|esc\b)/.test(row))
 }
 
 const DIALOG_UI = /Select Model(?: and Effort)?|Select Reasoning Level|Advanced Reasoning|(?<!between )Available models|Models matching|Edit Parameters|Type to filter.*Tab to edit|Esc to go back|Press enter to confirm|Do you want to proceed|Allow this action|permission required|Starting MCP servers?/i

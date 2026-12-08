@@ -1,0 +1,12 @@
+       [38;5;246mwrites are ordered and how long both names live 
+[39m       [38;5;246mside by side; it needs a check in every writer and 
+[39m       [38;5;246ma follow-up to remove the old name. this choice 
+[39m       [38;5;246mchanges how the writes are ordered and how long 
+[39m       [38;5;246mboth names live side by side; it needs a check in 
+[39m       [38;5;246mevery writer and a follow-up to remove the old [39m      
+       [38;5;246mname. this choice changes how the writes are [39m      
+       [38;5;246mordered and how long both names live side by side; 
+[39m       [38;5;246mit needs a check in every writer and a follow-up to[39m  
+       [38;5;246mremove the old name. [39m                                
+[38;5;220m ↑ 26 more lines [39m                                           
+  [38;5;246m↑/↓ to navigate · Enter to select · Esc to cancel[39m         

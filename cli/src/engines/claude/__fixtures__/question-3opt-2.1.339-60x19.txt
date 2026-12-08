@@ -1,0 +1,19 @@
+  Which cache should the session store use?
+  [38;5;153m❯[39m [38;5;246m1.[39m [38;5;153mRedis[39m                   
+       [38;5;246mKeep Redis as the cache and add a write-through 
+[39m       [38;5;246mlayer in the binder. It is already deployed and 
+[39m       [38;5;246mmonitored, so nothing new runs, but every writer 
+[39m       [38;5;246mneeds the new client and a retry on timeouts.
+[39m    [38;5;246m2.[39m Postgres                                             
+       [38;5;246mMove the cache into Postgres with an unlogged 
+[39m       [38;5;246mtable. One store fewer to run and back up; reads 
+[39m       [38;5;246mget slower under load and the table needs a nightly
+[39m       [38;5;246mvacuum to keep its size down.
+[39m    [38;5;246m3.[39m In-process
+       [38;5;246mUse an in-process LRU in each daemon and drop the [39m 
+       [38;5;246mshared cache. Fastest reads and no network hop; 
+[39m       [38;5;246mentries go stale across machines until their TTL [39m  
+       [38;5;246mends, which the relay must tolerate.[39m                 
+    [38;5;246m4. Type something else
+[38;5;220m ↑ 3 more lines [39m                                            
+  [38;5;246m↑/↓ to navigate · Enter to select · Esc to cancel[39m       

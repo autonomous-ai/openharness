@@ -808,6 +808,16 @@ describe('permission prompts vs the ask dialog', () => {
     const orphan = ['  1. Yes', '  2. No', '', '', '', '', '', ''].join('\n')
     expect(parseQuestionPane(orphan)).toBeNull()
   })
+
+  // Claude Code 2.1.339's multi-select footer says no Enter, `↑/↓ to navigate · Space to toggle · Esc to cancel` (#4872).
+  // Its words in a list of steps are not a footer: read as one, any engine's pane showing them held as a question.
+  it('does not read a list of steps that says to press Space as a question', () => {
+    const steps = ['To turn the lamp on:', '  1. Open the lamp menu', '  2. Press Space to toggle the light', ''].join('\n')
+    expect(parseQuestionPane(steps)).toBeNull()
+    // A step the pane wrapped starts its next row with the words, as a footer the pane wrapped does.
+    const wrapped = ['To turn the lamp on:', '  1. Open the lamp menu', '  2. Open the lamp settings, then press', '     Space to toggle the light', ''].join('\n')
+    expect(parseQuestionPane(wrapped)).toBeNull()
+  })
 })
 
 describe('answering a permission prompt from the device', () => {

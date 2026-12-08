@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { teamWriteHold } from './teamWriteHold.js'
+import { SHORT_PANE_ROWS, shortPane } from '../testing/shortPane.js'
 import { CLAUDE_REWIND_CONFIRM, CLAUDE_REWIND_EMPTY, CLAUDE_REWIND_LIST, CODEX_BROWSING_SCROLLBACK } from './__fixtures__/rewindPickers.js'
 
 it('holds multiline drafts with an empty first line', () => {
@@ -38,6 +39,23 @@ it('still holds a delivery to a working Claude Code or Codex for a dialog, a dra
   expect(teamWriteHold('claude', claudeWorking('❯ ').replace(`❯ \n${RULE}`, `❯ \n  a second line\n${RULE}`))).toBe('team_waiting_draft')
   expect(teamWriteHold('codex', codexWorking('› keep this draft'))).toBe('team_waiting_draft')
   expect(teamWriteHold('codex', '◦ Working (5s • esc to interrupt)\n\n  100% context left')).toBe('team_waiting_idle')
+})
+
+// A dialog taller than its pane loses its top in Claude Code's fullscreen renderer, which keeps no history (#4872); 8 rows
+// cuts every dialog the captures hold (Desktop's floor is 12): the working panes above, as a pane that short shows them.
+it('reads a working Claude Code or Codex in a pane 8 rows tall as at its full height', () => {
+  const panes: Array<['claude' | 'codex', string, string | null]> = [
+    ['claude', claudeWorking(), null],
+    ['claude', claudeWorking('❯ half a thought'), 'team_waiting_draft'],
+    ['claude', claudeWorking('❯ ').replace(`❯ \n${RULE}`, `❯ \n  a second line\n${RULE}`), 'team_waiting_draft'],
+    ['codex', codexWorking(), null],
+    ['codex', codexWorking('› keep this draft'), 'team_waiting_draft'],
+  ]
+  for (const [engine, pane, hold] of panes) {
+    expect(shortPane(pane).split('\n')).toHaveLength(SHORT_PANE_ROWS)
+    expect(teamWriteHold(engine, pane)).toBe(hold)
+    expect(teamWriteHold(engine, shortPane(pane))).toBe(hold)
+  }
 })
 
 it('keeps a delivery to a working engine that does not take typing mid-turn waiting for the turn to end', () => {
