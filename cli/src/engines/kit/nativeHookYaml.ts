@@ -109,7 +109,10 @@ export function editPassthrough(text: string, spec: Passthrough, remove = false)
     next = `${text.slice(0, start)}${indent}${spec.key}: ${flowList(expected)}${eol}${text.slice(start)}`
   } else {
     const value = pair.value
-    if ((isScalar(value) || isSeq(value)) && value.anchor) return null
+    // A list, or a name in it, another key refers to: an edit moves or drops its anchor, and that key would then name an
+    // earlier anchor of the same name, which the comparison below cannot tell from the one it named.
+    const anchored = (node: unknown) => (isScalar(node) || isSeq(node)) && !!node.anchor
+    if (anchored(value) || (isSeq(value) && value.items.some(anchored))) return null
     const empty = value === null || (isScalar(value) && (value.value === null || value.value === ''))
     if (!empty && !isSeq(value)) return null
     const items = isSeq(value) ? value.items : []
