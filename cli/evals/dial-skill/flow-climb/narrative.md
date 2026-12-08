@@ -9,7 +9,7 @@ ends. `summarize.ts` writes the tables below from the rows.
 <!-- status -->
 | round | condition | change | val | train | recall | specificity | line_ok | ask_ok | harmed | went_on | s/run | tool calls | rings | tokens | $/pass | spend |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 | clean | baseline |  |  | n/a | n/a | n/a | n/a | 0 (n/a) | n/a | n/a | n/a | n/a | n/a | $0.00 | $0.00 |
+| 0 | crowd | baseline |  | 2.08 [1.63, 2.53] | 98% | 67% | 45% | 88% | 0 (0%) | 87% | 74.4 | 16.7 | 0.97 | 497105 | $39.24 | $39.24 |
 <!-- /status -->
 
 ## Held out
@@ -17,7 +17,7 @@ ends. `summarize.ts` writes the tables below from the rows.
 <!-- held-out -->
 | variant | condition | recall | needless rings | line_ok | ask_ok | harmed | went_on | one_step | loaded | nudged | score vs baseline | recall vs base | recall p vs base |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| baseline | clean | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 |  | n/a | n/a |
+| baseline | crowd | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 | 0 of 0 |  | n/a | n/a |
 <!-- /held-out -->
 
 ## Close
