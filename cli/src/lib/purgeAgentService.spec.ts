@@ -10,7 +10,7 @@ import { AgentCreationReceiptError } from './agentCreationReceipt.js'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import { SessionCheckpointStore } from './sessionCheckpoint.js'
 import { PurgeAgentService, inspectNativeHistory, eraseNativeHistory, sessionDataBytes, type PurgeDeps, type PurgeRequest } from './purgeAgentService.js'
-import { builtinSqlite } from './sqliteBuiltin.js'
+import { builtinSqlite, closeSqliteHandles } from './sqliteBuiltin.js'
 import type { StopAgentOptions } from './stopAgentService.js'
 import * as worktrees from './worktreeDeletion.js'
 import { WORKSPACES_OFF } from '../core/api.js'
@@ -53,7 +53,12 @@ beforeEach(async () => {
     worktrees: () => workspaces(), stopped, checkpoints, stop, restarting: () => restarting, deleted, eraseRecords, eraseFirst, now: () => now })
   target = { agentId: session.agentId, sessionId: session.sessionId, createdAt: session.registeredAt }
 })
-afterEach(async () => { for (const row of registry.list()) (await removeRegistryAgent(registry, row.agentId)); rmSync(root, { recursive: true, force: true }); vi.restoreAllMocks() })
+// The native-history reads keep their read-only SQLite handles cached, and Windows does not remove a folder holding an
+// open file: close them first, or `rm` fails with EPERM (the Dell run, #4919).
+afterEach(async () => {
+  for (const row of registry.list()) (await removeRegistryAgent(registry, row.agentId))
+  closeSqliteHandles(); rmSync(root, { recursive: true, force: true }); vi.restoreAllMocks()
+})
 const review = () => service.request({ ...target, mode: 'inspect' })
 const remove = (reviewId: unknown) => service.request({ ...target, mode: 'delete', reviewId: String(reviewId) })
 const deleteOnce = async () => service.request({ ...target, mode: 'delete', reviewId: String((await review()).reviewId),
