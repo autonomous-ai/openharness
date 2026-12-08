@@ -12,6 +12,7 @@ checks and their commands.
 import argparse
 import codecs
 from fnmatch import fnmatchcase
+from functools import cache
 import json
 import os
 from pathlib import Path
@@ -35,10 +36,18 @@ _TIMEOUT, _WORKERS = r"--timeout [1-9][0-9]{2,4}", r"--workers [1-9][0-9]?"
 DESKTOP_RESOURCES = rf'(?: ARGS="(?:{_TIMEOUT}(?: {_WORKERS})?|{_WORKERS}(?: {_TIMEOUT})?)")?'
 
 
+# The core's list and the specs that guard its files: test:core runs and measures what they name, so a change to either
+# list or to a path in one needs cli-core (core_files).
+CORE_LISTS = ("cli/src/architecture.coreFiles.txt", "cli/src/architecture.coreSpecs.txt")
+
+
 # Keep coverage inputs aligned with cli/package.json and the coverage include
-# lists in cli/vitest.*.config.ts. Directory patterns also cover new files/tests.
+# lists in cli/vitest.*.config.ts. Directory patterns also cover new files/tests;
+# cli-core also takes every path the core's lists name (required_checks). Its
+# baseline is measured on macOS, so it takes a macOS receipt only.
 CHECKS = {
-    "cli-core": cli_gate("core", "cli/src/core/*", "cli/src/services/*"),
+    "cli-core": dict(cli_gate("core", "cli/src/core/*", "cli/src/services/*", *CORE_LISTS,
+                              "cli/coverage-baseline.core.json", "cli/src/testing/coreGate*"), platform="macos"),
     "cli-harnessd": cli_gate("harnessd", "cli/src/harnessd/*"),
     "cli-orchestrator": cli_gate("orchestrator", "cli/src/orchestrator/*"),
     "cli-sharing": cli_gate("sharing", "cli/src/sharing/*"),
@@ -83,12 +92,29 @@ TAIL_BYTES = 1 << 20
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
+def path_list(file):
+    """A path list's entries, as cli/src/testing/coreGate.ts's readPathList reads them: every non-empty line that is
+    not a "#" comment, in file order. splitlines drops the "\\r" a Windows checkout adds."""
+    return tuple(line for line in file.read_text(encoding="utf-8").splitlines() if line and not line.startswith("#"))
+
+
+@cache
+def core_files():
+    """cli/src/<path> for every entry of both core lists. Read beside this script on first use, never at import: make
+    merge-pr loads main's copy alone in a temporary folder and calls only verify_reuse."""
+    root = Path(__file__).resolve().parents[1]
+    return frozenset(f"cli/src/{path}" for name in CORE_LISTS for path in path_list(root / name))
+
+
 def required_checks(paths):
     selected = set()
     for path in paths:
         if not isinstance(path, str) or not path or path.startswith("/") or ".." in path.split("/"):
             raise ValueError("invalid local check input path")
         selected.update(name for name, check in CHECKS.items() if any(fnmatchcase(path, p) for p in check["paths"]))
+        # A set lookup: the lists name literal paths, and a diff can hold thousands.
+        if path in core_files():
+            selected.add("cli-core")
         if any(fnmatchcase(path, p) for p in CLI_SHARED):
             selected.update(name for name in CHECKS if name.startswith("cli-"))
     return sorted(selected)
