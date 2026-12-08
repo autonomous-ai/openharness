@@ -109,6 +109,22 @@ describe('a large settings file', () => {
     expect(readFileSync(join(home, 'config.yaml'), 'utf8')).toBe(huge)
   })
 
+  // Removal had only the 1 MiB file limit: a file of 1.4M tokens held the daemon's thread 7 s, and with a clock that
+  // let it finish, it was edited (#4896).
+  it('refuses removal from one past the limit, and leaves it and the approvals as they are', async () => {
+    testClock()
+    expect(await installNativeYamlHooks(rule(), command, home)).toBe(true)
+    const installed = readFileSync(join(home, 'config.yaml'), 'utf8')
+    const room = 1024 * 1024 - Buffer.byteLength(installed) - 32
+    const text = `big: [${Array(Math.floor(room / 3)).fill('1').join(', ')}]\n${installed}`
+    writeFileSync(join(home, 'config.yaml'), text)
+    const approvals = readFileSync(join(home, HERMES_HOOK_SETTINGS.allowlist), 'utf8')
+    expect(await removeNativeYamlHooks(rule(), [home])).toEqual([{ file: join(home, 'config.yaml'), removed: 0,
+      failed: 'the YAML configuration exceeds its structure limit', failedKind: 'the YAML configuration exceeds its structure limit' }])
+    expect(readFileSync(join(home, 'config.yaml'), 'utf8')).toBe(text)
+    expect(readFileSync(join(home, HERMES_HOOK_SETTINGS.allowlist), 'utf8')).toBe(approvals)
+  })
+
   // The lines of its `hooks` keys were counted again for each key: from the top of the file (a capped file of
   // `hooks:` keys held the daemon's thread 20 s), then from the start of the key's own line (a flow mapping of them on
   // one line read that line once per key) (#4889).
