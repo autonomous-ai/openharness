@@ -969,16 +969,16 @@ export class SessionInputController {
   /**
    * Remove Cursor's leftover copy of a just-submitted prompt from its composer.
    *
-   * Guarded by a pane read on purpose: it only sends the clear when the composer still holds the exact
-   * text we submitted. A blind C-u here would delete a follow-up the user had already started typing in
-   * the terminal during the turn — a small window, but their keystrokes, not ours.
+   * Guarded by a pane read on purpose: it only sends the clear when the composer holds the exact text we
+   * submitted and nothing else. A C-u over more would delete a follow-up the user had already started typing
+   * in the terminal during the turn, onto the echo or in its place: their keystrokes, not ours (#4850).
    */
   private async clearCursorEcho(sessionId: string, userMessage: string): Promise<void> {
     const session = this.controlSession(sessionId)
     if (session?.engine !== 'cursor' || !this.deps.capture) return
     try {
       const capture = await this.deps.capture(session.agentId)
-      if (!capture || !cursorComposerContains(capture, userMessage)) return
+      if (!capture || !cursorComposerEchoes(capture, userMessage)) return
       await this.deps.sendKey(session.agentId, 'C-u')
       console.log(`[inject] ${sid(sessionId)} cleared the echoed prompt from the Cursor composer`)
     } catch {
