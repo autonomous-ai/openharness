@@ -3735,6 +3735,120 @@ static void carried_contact_on_a_swapped_room(void) {
     CHECK(on_agent("a6"));
 }
 
+// ---- The Needs you band (#4816): a tap or a swipe down on it reopens the card at the first row that waits ----
+#define BAND_TAP 360, 20
+// a1's room (it works: a tap below talks) with c2 waiting in Notices, drawn with its band.
+static void band_room(void) {
+    needs_fresh();
+    to_agent(0, 0);
+    feed(1, (ht_need_t[]){C2}, 1000);
+    render(1000);
+    CHECK(find(POD_A_NEED_BAND));
+}
+static void band_tap_opens_card(void) {
+    band_room();
+    const pod_out_t o = tap_(BAND_TAP, 2000);
+    CHECK(o.fx == POD_FX_NONE && pod_ui_card_up(&U) && !strcmp(page_id(), "c2") && !pod_ui_talking(&U));
+    CHECK(!U.model.needs.by_itself && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1"));   // the room stays under it
+}
+static void band_swipe_down_opens_card(void) {
+    band_room();
+    t_(true, BAND_TAP, 2000);
+    t_(true, 360, 70, 2040);
+    t_(true, 360, 120, 2080);
+    CHECK(t_(false, 360, 120, 2100).fx == POD_FX_NONE);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2") && top()->view == POD_V_AGENT && U.nav.depth == 3);
+}
+static void band_other_moves_do_nothing(void) {
+    band_room();
+    t_(true, BAND_TAP, 2000);   // sideways, fast and far enough for a pane swipe anywhere else
+    t_(true, 420, 22, 2020);
+    CHECK(t_(false, 470, 24, 2050).fx == POD_FX_NONE);
+    CHECK(!pod_ui_card_up(&U) && U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1"));
+    t_(true, BAND_TAP, 3000);   // down, short of a swipe
+    t_(true, 360, 60, 3050);
+    CHECK(t_(false, 360, 60, 3100).fx == POD_FX_NONE);
+    CHECK(!pod_ui_card_up(&U) && U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1"));
+    CHECK(sc_events == 0 && !pod_ui_talking(&U));
+}
+static void top_edge_outside_band_opens_notices(void) {
+    band_room();
+    t_(true, 100, 20, 2000);
+    t_(true, 100, 70, 2040);
+    t_(false, 100, 120, 2080);
+    CHECK(top()->view == POD_V_INBOX && !pod_ui_card_up(&U));
+}
+static void band_on_overview(void) {
+    needs_fresh();
+    feed(2, (ht_need_t[]){C2, C1}, 1000);
+    render(1000);
+    CHECK(top()->view == POD_V_TABS && find(POD_A_NEED_BAND));
+    CHECK(tap_(BAND_TAP, 2000).fx == POD_FX_NONE && pod_ui_card_up(&U) && !strcmp(page_id(), "c2") && U.nav.depth == 1);
+}
+// Review Focus 2: a hands-free recording over the frame that still holds the band: the whole screen's send tap wins.
+static void band_under_hands_free_sends(void) {
+    band_room();
+    CHECK(tap_(MID_X, MID_Y, 2000).fx == POD_FX_VOICE_BEGIN && U.hands_free && find(POD_A_NEED_BAND));   // not drawn since
+    CHECK(tap_(BAND_TAP, 2200).fx == POD_FX_VOICE_END && !pod_ui_card_up(&U));
+}
+// Review Focus 3: the toast (y 24..142) covers the band's lower part; above it the band is still the band's.
+static void band_under_toast(void) {
+    for (int k = 0; k < 2; k++) {
+        band_room();
+        CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 1500));
+        render(1500);
+        CHECK(U.frame.banner && find(POD_A_NEED_BAND));
+        CHECK(tap_(360, k ? 10 : 30, 2000).fx == POD_FX_NONE);
+        if (k) CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2") && top()->view == POD_V_AGENT);
+        else CHECK(!pod_ui_card_up(&U) && top()->view == POD_V_INBOX);
+    }
+}
+// Review Focus 4: the rows change between the down and the lift. The hit names the row drawn: gone, nothing opens (a
+// redraw); still there, it opens, whatever N is now.
+static void band_rows_change_under_finger(void) {
+    band_room();
+    bool changed = false;
+    t_(true, BAND_TAP, 2000);
+    feed(1, (ht_need_t[]){C3}, 2020);
+    CHECK(pod_ui_touch(&U, false, BAND_TAP, 2050, &changed).fx == POD_FX_NONE && changed && !pod_ui_card_up(&U));
+    band_room();
+    t_(true, BAND_TAP, 2000);
+    feed(2, (ht_need_t[]){C1, C2}, 2020);
+    CHECK(pod_ui_touch(&U, false, BAND_TAP, 2050, &changed).fx == POD_FX_NONE && changed);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
+}
+// Review Focus 5: the card took the screen and ✕ closed it: the band counts every row that waits; answered on the
+// computer, N drops; none left, a link drop or the update: no band.
+static void band_everyday(void) {
+    needs_fresh();
+    feed(3, (ht_need_t[]){C1, C2, C3}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "c1"));
+    CHECK(pod_ui_card_aside(&U, 2000));
+    render(2000);
+    const pod_hit_t *h = find(POD_A_NEED_BAND);
+    CHECK(h && h->arg == 3 && !strcmp(h->id, "c1"));
+    feed(2, (ht_need_t[]){C2, C3}, 3000);
+    render(3000);
+    h = find(POD_A_NEED_BAND);
+    CHECK(h && h->arg == 2 && !strcmp(h->id, "c2"));
+    feed(0, NULL, 4000);
+    render(4000);
+    CHECK(!find(POD_A_NEED_BAND));
+    feed(2, (ht_need_t[]){C2, C3}, 5000);
+    render(5000);
+    CHECK(find(POD_A_NEED_BAND));
+    pod_ui_link(&U, false);
+    render(6000);
+    CHECK(!find(POD_A_NEED_BAND));
+    pod_ui_link(&U, true);
+    feed(2, (ht_need_t[]){C2, C3}, 7000);
+    render(7000);
+    CHECK(find(POD_A_NEED_BAND));
+    pod_ui_ota(&U, "0.1.1", "0.1.2", 10, false);
+    render(8000);
+    CHECK(!find(POD_A_NEED_BAND) && tap_(BAND_TAP, 8100).fx == POD_FX_NONE && !pod_ui_card_up(&U));
+}
+
 
 int main(void) {
     notify_while_looking();
@@ -3884,6 +3998,15 @@ int main(void) {
     card_under_finger();
     card_contact_over_a_moving_stack();
     carried_contact_on_a_swapped_room();
+    band_tap_opens_card();
+    band_swipe_down_opens_card();
+    band_other_moves_do_nothing();
+    top_edge_outside_band_opens_notices();
+    band_on_overview();
+    band_under_hands_free_sends();
+    band_under_toast();
+    band_rows_change_under_finger();
+    band_everyday();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }
