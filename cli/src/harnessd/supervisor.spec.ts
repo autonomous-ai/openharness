@@ -24,7 +24,7 @@ class FakeCore implements CoreHandle {
   ready(safeMode?: string): void { this.say(safeMode === undefined ? { type: 'harnessd:ready' } : { type: 'harnessd:ready', safeMode }) }
   /** Bound and ready: up, the way a healthy start-up ends. */
   up(): void { this.bind(); this.ready() }
-  beat(rssBytes = 100 * MIB, heapUsedBytes = rssBytes / 2): void { this.say({ type: 'harnessd:heartbeat', rssBytes, heapUsedBytes }) }
+  beat(rssBytes = 100 * MIB, heapUsedBytes = rssBytes / 2, externalBytes = 0): void { this.say({ type: 'harnessd:heartbeat', rssBytes, heapUsedBytes, externalBytes }) }
   exit(code: number | null, signal: NodeJS.Signals | null = null): void { for (const listener of this.exitListeners) listener(code, signal) }
 }
 
@@ -322,6 +322,18 @@ describe('Supervisor', () => {
       expect(lines.at(-1)).toBe('[harnessd] core its heap is at 769 MiB, past 75% of its 1024 MiB limit — restarting it')
       core().exit(0)
       expect(supervisor.status().lastExitReason).toBe('memory')
+    })
+
+    it('counts what a core holds outside its heap against its resident budget: a leak the OS took out of its RSS is still restarted', () => {
+      make().start()
+      core().up()
+      // Under the budget, however much of it is outside the heap: kept.
+      core().beat(300 * MIB, 50 * MIB, 1_900 * MIB)
+      expect(core().kills).toEqual([])
+      // macOS compresses and swaps a leak's untouched Buffers out of RSS (measured: 5 GB held at 240 MiB resident).
+      core().beat(200 * MIB, 10 * MIB, 2_100 * MIB)
+      expect(core().kills).toEqual(['SIGTERM'])
+      expect(lines.at(-1)).toBe('[harnessd] core it is using 2110 MiB in its heap and outside it, over its 2048 MiB budget — restarting it')
     })
 
     it('restarts a core over its resident budget, by SIGTERM, then SIGKILL if it lingers, backing off', () => {
