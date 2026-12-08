@@ -144,7 +144,7 @@ describe('runAudit', () => {
     const { exit, lines, judged } = await audit()
 
     expect(exit).toBe(0)
-    expect(auditStands(tmp)).toBe(true)
+    expect(auditStands(tmp, 'claude')).toBe(true)
     expect(judged).toEqual(AUDIT_JUDGES.map(({ model, rubrics }) => [model, rubrics]))
     const made = callsMade()
     expect(made).toHaveLength(FULL)
@@ -154,8 +154,12 @@ describe('runAudit', () => {
 
     const verdictText = readFileSync(verdictFile(tmp), 'utf8')
     const verdict = JSON.parse(verdictText)
-    expect(Object.keys(verdict).sort()).toEqual(['agreement', 'at', 'rubric_sha', 'stands'])
-    expect(verdict).toMatchObject({ stands: true, rubric_sha: AUDIT_RUBRIC_SHA, at: MON_2000.toISOString() })
+    expect(Object.keys(verdict).sort()).toEqual(['agreement', 'at', 'held', 'rows', 'rubric_sha', 'stands'])
+    // The rows it audited and the engines it held to the bar, so a climb stands on it only for an engine it held.
+    expect(verdict).toMatchObject({
+      stands: true, rubric_sha: AUDIT_RUBRIC_SHA, at: MON_2000.toISOString(), rows: ['flow-climb/baseline', 'flow-codex-climb/baseline'], held: ['claude', 'codex'],
+    })
+    expect(auditStands(tmp, 'codex')).toBe(true)
     expect(verdict.agreement['fable-same/all']).toBe(1)
     expect(verdict.agreement['opus-rewritten/codex']).toBe(1)
     expect(verdictText).not.toMatch(NO_TEXT)
@@ -180,7 +184,7 @@ describe('runAudit', () => {
     const { exit } = await audit({ env: { FAKE_FLIP_MODEL: 'claude-fable-5-2' } })
 
     expect(exit).toBe(1)
-    expect(auditStands(tmp)).toBe(false)
+    expect(auditStands(tmp, 'claude')).toBe(false)
     const verdict = JSON.parse(readFileSync(verdictFile(tmp), 'utf8'))
     expect(verdict.stands).toBe(false)
     expect(verdict.agreement['fable-same/all']).toBeCloseTo(120 / 150, 9)
