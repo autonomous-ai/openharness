@@ -1180,11 +1180,17 @@ async function main() {
   mkdirNoFollow(join(vdir, 'traces'));
   checkHarness(statePath, st, args.approveHarness);
   // dial skill eval: one variant measures one text, --skill-file's or the one dialSkill.ts holds for the flow's engine. It
-  // goes into a variant with none, and a variant that holds another is refused, so a resumed pass never mixes two texts'
-  // numbers. A pass with no skill stages no text.
+  // goes into a variant with none and no rows, and a variant that holds another is refused, so a resumed pass never mixes
+  // two texts' numbers. Rows with no SKILL.md (flow/baseline's) measured a text the folder does not name, so that variant
+  // is refused too: today's text written there would be false. A pass with no skill stages no text.
   if (args.skill) {
     const staged = args.dial?.text ?? DIAL_SKILLS[codex ? 'codex' : 'claude'];
     const variantSkill = readIfPresent(join(vdir, 'SKILL.md'));
+    const rows = ['results.jsonl', 'errors.jsonl', 'probes.jsonl', 'execs.jsonl'].some(file => lstatOrNull(join(vdir, file))?.size > 0);
+    if (variantSkill === null && rows) {
+      eprint(`${args.variant} holds rows but no SKILL.md: put the text they measured there, or run this text as another --variant`);
+      process.exit(2);
+    }
     if (variantSkill === null) writeFileNoFollow(join(vdir, 'SKILL.md'), staged);
     else if (variantSkill !== staged) {
       eprint(`${args.variant}/SKILL.md is not the text this pass stages: run that text as another --variant`);

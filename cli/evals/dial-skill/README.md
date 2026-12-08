@@ -192,8 +192,9 @@ The runner stages the text `cli/src/devices/dialSkill.ts` ships for the flow's e
 with its front matter's `name: dial` and `description` on one line, quoted as JSON or a plain YAML scalar with no `: `
 or ` #`; a file without them is refused with exit 2. Harness's own writer stages the skill's folder, then that text
 over Harness's, and the listing probe reads the dial `full` only at that text's description. One variant measures one
-text: the runner writes the text it stages into a variant with no `SKILL.md`, and refuses with exit 2, before any probe
-or case, a variant whose `SKILL.md` is another, so a resumed pass never mixes two texts' numbers. Set
+text: the runner writes the text it stages into a variant with no `SKILL.md` and no rows, and refuses with exit 2,
+before any probe or case, a variant whose `SKILL.md` is another, so a resumed pass never mixes two texts' numbers. A
+variant with rows and no `SKILL.md` (`flow/baseline/`) is refused too: put the text its rows measured there first. Set
 `CLAUDE_CONFIG_DIR` to the session's profile (never `~/.claude`) and take `marker=$(mktemp)`. From `cli/`:
 
 ```sh

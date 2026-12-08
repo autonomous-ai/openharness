@@ -707,6 +707,7 @@ describe.concurrent('a pass on a stub', () => {
   it('a torn line is kept apart from the next, and counted as the run it was written for', on(async (b) => {
     plan(b, {})
     mkdirSync(join(b.flow, 'baseline'))
+    writeFileSync(join(b.flow, 'baseline', 'SKILL.md'), DIAL_SKILLS.codex)
     writeFileSync(join(b.flow, 'baseline', 'execs.jsonl'), '{"kind":"case","ca')
     expect((await b.run(onStub(b, { ...cases('add-version-flag'), '--codex-exec-cap': '3' }))).code).toBe(0)
     expect(log(b).split('\n').slice(0, 2)).toEqual(['{"kind":"case","ca', expect.stringMatching(/^\{"kind":"probe"/)])

@@ -815,6 +815,7 @@ describe('run-eval.mjs spend cap', () => {
     // A model with no price is billed at the highest known.
     plant('v1', 'errors.jsonl', { prompt_id: 'add-version-flag.claude.clean', rep: 0, failure_class: 'error', model: 'claude-sonnet-5', usage: dollar })
     plant('v2', 'probes.jsonl', { condition: 'clean', model: 'claude-opus-5-5', usage: dollar, failure: null })
+    writeFileSync(join(flow, 'v2', 'SKILL.md'), DIAL_SKILLS.claude)
 
     // $3.50 spent and a $1.50 reserve pass $4.99; without any one of the four calls, a case would fit.
     const out = runEval(['--variant', 'v2', '--agents', 'claude', '--cases', 'add-version-flag', '--approve-harness'], {}, 4.99)
