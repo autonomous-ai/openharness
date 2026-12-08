@@ -951,6 +951,14 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue((REPOSITORY / path).is_file())
 
+    def test_the_dial_card_e2e_files_and_what_decides_them_are_in_the_checkout(self):
+        full_checkout(self, "cli/e2e", "cli/src/cable", "cli/src/services")
+        for path in (*planner.LINUX_E2E_DIAL_CARD_FILES, *planner.LINUX_E2E_DIAL_CARD_PATHS,
+                     *planner.LINUX_E2E_DIAL_NEEDS_FILES, *planner.LINUX_E2E_DIAL_NEEDS_PATHS,
+                     *planner.LINUX_E2E_DIAL_USAGE_FILES, *planner.LINUX_E2E_DIAL_USAGE_PATHS):
+            with self.subTest(path=path):
+                self.assertTrue((REPOSITORY / path).is_file())
+
     def test_the_planner_its_tables_and_every_suites_own_files_run_the_cross_read_scan(self):
         # process-checks' checkout is sparse, where the repository-wide scan skips: two undeclared reads slipped in so.
         for path in ("scripts/ci-plan.py", "scripts/tests/test_ci_plan.py", "scripts/record-ci-validation.py"):
@@ -1622,6 +1630,57 @@ class GitPlanTests(unittest.TestCase):
         self.commit()
         with self.assertRaisesRegex(ValueError, re.escape(test)):
             self.plan()
+
+    def test_a_change_to_what_decides_the_dials_cards_runs_their_e2e_files(self):
+        notices, needs, devices = "cli/src/cable/notices.ts", "cli/src/cable/needs.ts", "cli/src/services/devices.ts"
+        # A cable file no group covers.
+        other = "cli/src/cable/dialText.ts"
+        adapter = "cli/src/cable/hosts/orca.ts"
+        notify, rows, usage = "cli/e2e/deviceNotify.e2e.ts", "cli/e2e/dialNeeds.e2e.ts", "cli/e2e/dialUsage.e2e.ts"
+        for path in (planner.LINUX_E2E_CANARY, notify, rows, usage, *planner.LINUX_E2E_ORCA_FILES, *APP_EVAL_FILES,
+                     notices, needs, devices, other, adapter):
+            self.write(path)
+        self.hints({})
+        self.base = self.commit()
+
+        def cli(*paths):
+            return sorted({path.removeprefix("cli/") for path in paths})
+        # needs.ts draws the rows of a dial that says `needs` alone: deviceNotify's dials do not. The devices process
+        # runs the dial app eval's files too: the app eval's test has it.
+        cases = [(changed, deleted, files)
+                 for path, files in ((notices, cli(notify, rows)), (needs, cli(rows)),
+                                     (devices, cli(notify, rows, usage, *APP_EVAL_FILES)))
+                 for changed, deleted in (((path,), ()), ((), (path,)))]
+        # Beside the PR's own files; deviceNotify, an Orca file too, once.
+        cases += [((needs, "cli/e2e/a.e2e.ts"), (), cli(rows, "cli/e2e/a.e2e.ts")),
+                  ((notices, adapter), (), cli(notify, rows, *planner.LINUX_E2E_ORCA_FILES, *APP_EVAL_FILES))]
+        for changed, deleted, files in cases:
+            with self.subTest(changed=changed, deleted=deleted):
+                self.git("checkout", "-q", "--detach", self.base)
+                for path in changed:
+                    self.write(path, "changed")
+                for path in deleted:
+                    (self.root / path).unlink()
+                self.commit()
+                plan = self.plan()
+                self.assertIn("linux-e2e", plan["reasons"][(changed or deleted)[0]])
+                self.assertEqual(plan["e2e"]["linux_files"], files)
+        # Another cable file runs none of them.
+        self.git("checkout", "-q", "--detach", self.base)
+        self.write(other, "changed")
+        self.commit()
+        plan = self.plan()
+        self.assertNotIn("linux-e2e", plan["suites"])
+        self.assertEqual(plan["e2e"]["linux_files"], [])
+        # A head without one of them fails the plan, naming it: a PR that renames or deletes one updates the list.
+        for missing in (notify, rows, usage):
+            with self.subTest(missing=missing):
+                self.git("checkout", "-q", "--detach", self.base)
+                self.write(devices, "changed")
+                (self.root / missing).unlink()
+                self.commit()
+                with self.assertRaisesRegex(ValueError, re.escape(missing)):
+                    self.plan()
 
     def test_a_change_the_app_eval_covers_runs_its_e2e_files(self):
         hosts, catalog, carousel, driver = ("cli/src/cable/hosts/scannedApp.ts", "cli/src/testing/dialAppEval/catalog.ts",
@@ -2721,6 +2780,7 @@ class FullCheckoutTests(unittest.TestCase):
              "SelectionTests.test_the_dial_host_files_are_the_ones_cli_e2e_leaves_out",
              "SelectionTests.test_the_orca_e2e_files_are_every_linux_one_through_the_stand_in",
              "SelectionTests.test_the_hook_wait_e2e_file_and_what_it_covers_are_in_the_checkout",
+             "SelectionTests.test_the_dial_card_e2e_files_and_what_decides_them_are_in_the_checkout",
              "SelectionTests.test_every_path_the_app_eval_covers_is_in_the_checkout",
              "SelectionTests.test_the_harness_the_app_eval_files_run_runs_them",
              "SelectionTests.test_what_the_windows_e2e_harness_imports_is_listed",
