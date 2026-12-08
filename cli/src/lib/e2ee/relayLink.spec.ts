@@ -5,28 +5,35 @@ import { join } from 'path'
 import { WebSocketServer } from 'ws'
 import type { AddressInfo } from 'net'
 
-// The one module here imported statically rather than in beforeAll: a test timeout is needed when
-// `it()` is DEFINED, long before beforeAll runs. Safe because passwordPake.js is pure crypto —
+// The one module here imported statically rather than in beforeAll: a hook's timeout is needed when
+// the hook is DEFINED, long before beforeAll runs. Safe because passwordPake.js is pure crypto —
 // noble plus core.js — and reaches config/env.js by no path, which is the only thing the deferral
 // above exists to keep out until ADAPTER_DATA_DIR is set.
-import { PW_SCRYPT_TEST_TIMEOUT_MS } from './passwordPake.js'
+import { PW_SCRYPT_TEST_TIMEOUT_MS, stretchPassword } from './passwordPake.js'
 
-// Every scrypt `stretchPassword` runs, the manager's (store.ts) and the joiner's, passes through here,
-// so a case that runs its own is caught by the guard below.
-const scrypts = vi.hoisted(() => ({ realScrypts: 0 }))
+// Every `stretchPassword`, the manager's (store.ts) and the joiner's (relayClient.ts), passes through
+// here. Each is a real scrypt (N=2^17, ~128 MB; a security control, never lowered for a test), run once
+// per password and machine for the whole file: under load one took ~7 s, and every password case ran
+// two or more inside itself. Deterministic for a password and machine, so the memo changes no answer.
+// Each caller gets its own copy of the bytes, as from the real function.
+const scrypts = vi.hoisted(() => ({ realScrypts: 0, memo: new Map<string, Promise<Uint8Array>>() }))
 vi.mock('./passwordPake.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('./passwordPake.js')>()
   return {
     ...real,
     stretchPassword: async (password: string, machineId: string): Promise<Uint8Array> => {
-      scrypts.realScrypts++
-      return real.stretchPassword(password, machineId)
+      const key = JSON.stringify([password, machineId])
+      let stretched = scrypts.memo.get(key)
+      if (!stretched) {
+        scrypts.realScrypts++
+        scrypts.memo.set(key, stretched = real.stretchPassword(password, machineId))
+      }
+      return (await stretched).slice()
     },
   }
 })
 
-/** How long a joiner waits for its claim: its own scrypt and the manager's both run inside it. No case is
- *  about this deadline; at 5 s the two scrypts ran past it under load. Inside each case's budget. */
+/** How long a joiner waits for its claim. No case is about this deadline. */
 const CLAIM_TIMEOUT_MS = 20_000
 
 // Same reason as manager.test.ts: ADAPTER_DATA_DIR must be set before any transitive import of
@@ -41,6 +48,9 @@ let RemoteRelayPool: typeof import('../remoteRelay.js')['RemoteRelayPool']
 
 const MACHINE_ID = 'f2e0383771b734e4fc00f0bc8ccf060f'
 const REMOTE_PASSWORD = 'correct horse battery staple'
+// The lockout counts attempts, not distinct passwords: one wrong password serves every wrong attempt.
+const WRONG = 'definitely the wrong password'
+const NEW_PASSWORD = 'a brand new remote password'
 
 beforeAll(async () => {
   process.env.ADAPTER_DATA_DIR = mkdtempSync(join(tmpdir(), 'e2ee-link-'))
@@ -52,6 +62,11 @@ beforeAll(async () => {
   MachinePeerStore = (await import('./machinePeers.js')).MachinePeerStore
   RemoteRelayPool = (await import('../remoteRelay.js')).RemoteRelayPool
 })
+
+// Each password's one real scrypt, here rather than inside a case (the guard below holds that).
+for (const password of [REMOTE_PASSWORD, WRONG, NEW_PASSWORD]) {
+  beforeAll(async () => { await stretchPassword(password, MACHINE_ID) }, PW_SCRYPT_TEST_TIMEOUT_MS)
+}
 
 beforeEach(() => {
   scrypts.realScrypts = 0
@@ -80,10 +95,7 @@ describe('MachinePeerStore', () => {
   })
 })
 
-// Every password case runs at least two real scrypts, the manager's (`setRemotePassword`) and the joiner's
-// (`connectWithPassword`): PW_SCRYPT_TEST_TIMEOUT_MS for all of them, as manager.test.ts gives its own.
-// The ones without it timed out at vitest's 5 s under load (the full unit suite at load 36 and 100).
-describe('remote-password link + relay session crypto (interop with the real E2eeManager)', { timeout: PW_SCRYPT_TEST_TIMEOUT_MS }, () => {
+describe('remote-password link + relay session crypto (interop with the real E2eeManager)', () => {
   it('connectWithPassword pins the correct adapter pubkey, then hello/welcome + frame/terminal round-trip succeed', async () => {
     const inbox: Frame[] = []
     // Fakes just enough of backend's `/api/web-ws` (machine_select -> connected, then generic e2e_*
@@ -343,7 +355,7 @@ describe('remote-password link + relay session crypto (interop with the real E2e
     } finally {
       await close()
     }
-  }, PW_SCRYPT_TEST_TIMEOUT_MS)
+  })
 
   it('an older joiner (no self description) still links one-way under the default label', async () => {
     const linked: Array<import('./manager.js').LinkedPeer> = []
@@ -368,7 +380,7 @@ describe('remote-password link + relay session crypto (interop with the real E2e
     } finally {
       await close()
     }
-  }, PW_SCRYPT_TEST_TIMEOUT_MS)
+  })
 
   it('a machine joiner with a malformed machineId is not taken for a machine', async () => {
     const linked: Array<import('./manager.js').LinkedPeer> = []
@@ -391,7 +403,7 @@ describe('remote-password link + relay session crypto (interop with the real E2e
     } finally {
       await close()
     }
-  }, PW_SCRYPT_TEST_TIMEOUT_MS)
+  })
 
   it('trustPeer makes a linked machine able to open a session here (the mutual half)', async () => {
     const other = C.newIdentity()
@@ -465,7 +477,7 @@ describe('remote-password link + relay session crypto (interop with the real E2e
       await manager.setRemotePassword(REMOTE_PASSWORD)
       const result = await connectWithPassword({
         targetMachineId: MACHINE_ID,
-        password: 'definitely the wrong password',
+        password: WRONG,
         selfIdentity: C.newIdentity(),
         accessToken: 'unused',
         backendWsBase: await wsBase,
@@ -489,7 +501,7 @@ describe('remote-password link + relay session crypto (interop with the real E2e
       for (let i = 0; i < 5; i++) {
         const attempt = await connectWithPassword({
           targetMachineId: MACHINE_ID,
-          password: `wrong-${i}`,
+          password: WRONG,
           selfIdentity: C.newIdentity(),
           accessToken: 'unused',
           backendWsBase: base,
@@ -515,8 +527,7 @@ describe('remote-password link + relay session crypto (interop with the real E2e
     } finally {
       await close()
     }
-    // One scrypt per wrong-password attempt — see PW_SCRYPT_TEST_TIMEOUT_MS.
-  }, PW_SCRYPT_TEST_TIMEOUT_MS)
+  })
 
   it('setting a new password clears an existing lockout', async () => {
     const { manager, wsBase, close } = fakeMachine()
@@ -526,7 +537,7 @@ describe('remote-password link + relay session crypto (interop with the real E2e
       for (let i = 0; i < 5; i++) {
         await connectWithPassword({
           targetMachineId: MACHINE_ID,
-          password: `wrong-${i}`,
+          password: WRONG,
           selfIdentity: C.newIdentity(),
           accessToken: 'unused',
           backendWsBase: base,
@@ -541,7 +552,6 @@ describe('remote-password link + relay session crypto (interop with the real E2e
       expect(stillLocked.ok).toBe(false)
       expect((stillLocked as { error: string }).error).toBe('RATE_LIMITED')
 
-      const NEW_PASSWORD = 'a brand new remote password'
       await manager.setRemotePassword(NEW_PASSWORD)
       const result = await connectWithPassword({
         targetMachineId: MACHINE_ID, password: NEW_PASSWORD, selfIdentity: C.newIdentity(),
@@ -551,11 +561,10 @@ describe('remote-password link + relay session crypto (interop with the real E2e
     } finally {
       await close()
     }
-    // One scrypt per wrong-password attempt — see PW_SCRYPT_TEST_TIMEOUT_MS.
-  }, PW_SCRYPT_TEST_TIMEOUT_MS)
+  })
 })
 
-describe('RemoteRelayPool drops a peer the responder no longer trusts', { timeout: PW_SCRYPT_TEST_TIMEOUT_MS }, () => {
+describe('RemoteRelayPool drops a peer the responder no longer trusts', () => {
   // A fake AuthSessionManager — RemoteRelayPool only ever calls .accessToken({force}).
   const fakeAuth = { accessToken: async () => 'unused-in-this-fake' } as unknown as import('../authRefresh.js').AuthSessionManager
 
@@ -608,7 +617,7 @@ describe('RemoteRelayPool drops a peer the responder no longer trusts', { timeou
       for (const ws of wss.clients) ws.terminate()
       await new Promise<void>(resolve => wss.close(() => resolve()))
     }
-  }, PW_SCRYPT_TEST_TIMEOUT_MS)
+  })
 
   it('e2e_denied during the handshake unlinks the peer and surfaces NO_PEER_LINK', async () => {
     const wss = new WebSocketServer({ port: 0 })
