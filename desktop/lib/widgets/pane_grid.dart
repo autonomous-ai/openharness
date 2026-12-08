@@ -1201,8 +1201,7 @@ class _RenderStickyTile extends RenderProxyBox {
   set scroll(ScrollController? value) {
     if (identical(value, _scroll)) return;
     if (attached) _scroll?.removeListener(markNeedsPaint);
-    final following = value != null;
-    if (following != isRepaintBoundary) markNeedsCompositingBitsUpdate();
+    if ((value != null) != isRepaintBoundary) markNeedsCompositingBitsUpdate();
     _scroll = value;
     if (attached) _scroll?.addListener(markNeedsPaint);
     markNeedsLayout();
@@ -1468,8 +1467,8 @@ class _MinTile {
 /// Pane gaps share the outer workspace inset in both directions.
 double get kPaneGap => kPaneInset;
 
-/// A pane's rim, all round. Compact panes touch and share one line: each
-/// draws only its right and bottom, so two neighbours make one line, not two.
+/// A pane's rim: all round, or in the Compact style, where panes touch, only
+/// on its right and bottom, so two neighbours share one line.
 Border _paneRim(BorderSide side, {required bool compact}) =>
     compact ? Border(right: side, bottom: side) : Border.fromBorderSide(side);
 
