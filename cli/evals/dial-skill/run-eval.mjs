@@ -5,7 +5,7 @@
 //
 //   cd cli && npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow --variant <baseline|vN> --reps 2 \
 //     --split train,val --concurrency 4 --timeout-s 900 --spend-cap-usd 70 [--agents claude] \
-//     [--condition clean,crowd,name-only] [--cases id,id] [--no-skill] [--follow-ups] [--mode self|lead] [--approve-harness]
+//     [--condition clean,crowd,name-only] [--cases id,id] [--no-skill | --skill-file SKILL.md] [--follow-ups] [--mode self|lead] [--approve-harness]
 //
 // Structural properties this encodes (so you don't have to remember them):
 //   - parameterized by --variant / --reps (no hardcoded A/B pair; the model is fixed in lib/agents.ts)
@@ -82,7 +82,7 @@ import { sumUsage } from './lib/parse.ts';
 import { matchesProbe, PROBE_TIMEOUT_MS, probeListing } from './lib/probe.ts';
 import { CONDITIONS, leadOf, loadScenarios, partsOf, runId, splitIdOf, workerOf, WORKERS_FOLDER } from './lib/scenarios.ts';
 import { cutUsd, guardCost, judgeReserveUsd, SpendGuard } from './lib/spend.ts';
-import { endSession, markTurn, readDone, readHarm, readRings, scrub, stage, unstage, unstageLive } from './lib/stage.ts';
+import { dialTextOf, endSession, markTurn, readDone, readHarm, readRings, scrub, stage, unstage, unstageLive } from './lib/stage.ts';
 
 // Every output write refuses symlinks: the flow dir is model-influenced, and a
 // prompt-injected round can plant `results.jsonl -> ~/.bashrc` where the next
@@ -123,6 +123,11 @@ function assertInFlow(dir, what) {
 function openNoFollow(p, flags) {
   if (isSymlink(dirname(p))) throw new Error(`refusing to open through symlinked directory: ${dirname(p)}`);
   assertInFlow(dirname(p), 'open');
+  return openLeaf(p, flags);
+}
+// openNoFollow's checks of the file itself, with no bound to the flow: a file the person names on the command line
+// (--skill-file) is read before the flow root is resolved, and may lie outside it.
+function openLeaf(p, flags) {
   if (WIN && isSymlink(p)) throw new Error(`refusing to open through symlink: ${p}`);
   const fd = openSync(p, flags | NOFOLLOW, 0o644);
   try {
@@ -168,6 +173,11 @@ function appendFileNoFollow(p, data) {
 const lexists = p => lstatOrNull(p) != null;
 function readFileNoFollow(p) {
   const fd = openNoFollow(p, FS.O_RDONLY);
+  try { return readFileSync(fd, 'utf8'); } finally { closeSync(fd); }
+}
+// The text of a file the person names (openLeaf).
+function readGiven(p) {
+  const fd = openLeaf(p, FS.O_RDONLY);
   try { return readFileSync(fd, 'utf8'); } finally { closeSync(fd); }
 }
 // null when the file is absent; any other failure (a planted link included) throws.
@@ -344,7 +354,8 @@ function codexPass(args, state, vdir) {
     home, stub: stub !== null, mark: stub === null ? {} : { stub: true },
     runner: new CodexRunner({ home, stub, ignored, out: eprint }),
     // A test's stub stands in for the server of a run with a login. Nothing but a test sets one.
-    staging: () => ({ home, stub: stub ?? seam.stub, tools: codexTools(), model: AGENT_CONFIG.codexModel, effort: AGENT_CONFIG.codexEffort, now: new Date() }),
+    staging: () => ({ home, stub: stub ?? seam.stub, tools: codexTools(), model: AGENT_CONFIG.codexModel, effort: AGENT_CONFIG.codexEffort, now: new Date(),
+      dial: args.dial }),
     /** What each condition's probe was given before the runner's own words, by its SHA-256. */
     probes: new Map(), ledger: null,
     /** Why the pass is over: what ends it, the word of a run that was not as its probe was, the exec cap. */
@@ -638,7 +649,7 @@ async function probeConditions(ctx, tasks, probesPath) {
     if (!ctx.guard.mayStart(0)) { eprint(spendCapLine(ctx)); process.exit(4); }
     let probe;
     try {
-      probe = await probeListing(c.scenario, condition, { skill: ctx.skill, hooks: ctx.hooks, answers: ctx.answers },
+      probe = await probeListing(c.scenario, condition, { skill: ctx.skill, dial: ctx.dial, hooks: ctx.hooks, answers: ctx.answers },
         { ...AGENT_CONFIG, timeoutMs: agentTimeoutMs(ctx.timeoutS, judgeCallsOf(c)) });
     } catch (e) {
       if (e?.failure_class !== 'account_limited') throw e;
@@ -668,7 +679,7 @@ async function runCase(input, ctx, timeoutMs, workers) {
   const { scenario, meta: { agent, condition, follow_up: kind } } = input;
   // answer-one's person answers one of two open asks, the other the fake's seeded card; unrung's answers an ask the
   // dial never showed, while the seeded card stays open, so a close after that answer is a wrong one.
-  const st = stage(scenario, agent, { skill: ctx.skill, condition, hooks: ctx.hooks, answers: ctx.answers,
+  const st = stage(scenario, agent, { skill: ctx.skill, dial: ctx.dial, condition, hooks: ctx.hooks, answers: ctx.answers,
     seed: kind === 'answer-one' || kind === 'unrung', noDial: kind === 'unrung', session: kind ? randomUUID() : undefined, workers });
   const clean = text => scrub(text, st);
   const until = timeoutMs > 0 ? Date.now() + timeoutMs : Infinity;
@@ -937,7 +948,7 @@ function parseArgs(argv) {
               model: undefined, reps: 1, concurrency: 4, timeoutS: 1800,
               approveHarness: false,
               // dial skill eval: which agents run on which scenarios, with or without the skill staged.
-              agents: ['claude'], conditions: ['clean'], split: null, cases: null, skill: true, followUps: false, mode: null, spendCapUsd: null,
+              agents: ['claude'], conditions: ['clean'], split: null, cases: null, skill: true, skillFile: null, followUps: false, mode: null, spendCapUsd: null,
               codexFlags: { ...NO_CODEX } };
   // A flag at the end of argv would otherwise consume undefined - which for
   // --model equals the default and silently disables the served-model check.
@@ -953,6 +964,7 @@ function parseArgs(argv) {
     else if (k === '--split') a.split = val(++i).split(',');
     else if (k === '--cases') a.cases = val(++i).split(',');
     else if (k === '--no-skill') a.skill = false;
+    else if (k === '--skill-file') a.skillFile = val(++i);
     else if (k === '--follow-ups') a.followUps = true;
     else if (k === '--mode') a.mode = val(++i);
     else if (k === '--spend-cap-usd') a.spendCapUsd = +val(++i);
@@ -977,6 +989,7 @@ function parseArgs(argv) {
     const bad = given.find(x => !known.includes(x));
     if (bad !== undefined) { eprint(`${flag} takes ${known.join(', ')}; got '${bad}'`); usage(); process.exit(2); }
   }
+  if (!a.skill && a.skillFile !== null) { eprint('--skill-file stages a text: not with --no-skill'); usage(); process.exit(2); }
   // dial skill eval: no pass spends without a bound a person chose.
   if (!(a.spendCapUsd > 0 && Number.isFinite(a.spendCapUsd))) {
     eprint('--spend-cap-usd is required: the dollars the whole flow may spend, above 0'); usage(); process.exit(2);
@@ -994,8 +1007,8 @@ function parseArgs(argv) {
   return a;
 }
 function usage() {
-  eprint('usage: npx tsx evals/dial-skill/run-eval.mjs --flow DIR --variant ID --spend-cap-usd USD [--reps N] [--concurrency N] [--timeout-s N (0 = no ceiling)] [--agents claude,oracle,null,always] [--condition clean,crowd,name-only] [--split train,val,test] [--cases id,id] [--no-skill] [--follow-ups] [--mode self|lead] [--approve-harness]');
-  eprint('usage, on Codex, in a flow whose _state.json says engine "codex": ... --agents codex --codex-home DIR (--codex-auth FILE | --codex-stub URL) --codex-exec-cap N --spend-cap-usd USD --concurrency 1 [--condition clean,crowd] [--mode self|lead] [--codex-ignore-pid PID]... [--rerun-failed]');
+  eprint('usage: npx tsx evals/dial-skill/run-eval.mjs --flow DIR --variant ID --spend-cap-usd USD [--reps N] [--concurrency N] [--timeout-s N (0 = no ceiling)] [--agents claude,oracle,null,always] [--condition clean,crowd,name-only] [--split train,val,test] [--cases id,id] [--no-skill | --skill-file SKILL.md] [--follow-ups] [--mode self|lead] [--approve-harness]');
+  eprint('usage, on Codex, in a flow whose _state.json says engine "codex": ... --agents codex --codex-home DIR (--codex-auth FILE | --codex-stub URL) --codex-exec-cap N --spend-cap-usd USD --concurrency 1 [--condition clean,crowd] [--skill-file SKILL.md] [--mode self|lead] [--codex-ignore-pid PID]... [--rerun-failed]');
   eprint('its bounds:');
   for (const bound of CODEX_BOUNDS) eprint(`  ${bound}`);
 }
@@ -1097,6 +1110,14 @@ function pathSafeId(id) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  // dial skill eval: the text a pass stages in place of the shipped one, read before anything is made, so a file that is no
+  // text of the dial's leaves nothing.
+  if (args.skillFile !== null) {
+    let text;
+    try { text = readGiven(args.skillFile); } catch (e) { eprint(`--skill-file: not read: ${e?.code ?? e?.message}`); process.exit(2); }
+    args.dial = dialTextOf(text);
+    if (args.dial === null) { eprint('--skill-file: its front matter must hold name: dial and a description'); process.exit(2); }
+  }
   // lstat("link/") follows the final symlink, so a trailing separator on
   // --flow would blind every leaf isSymlink check below - strip it first.
   // Only Windows treats `\` as a separator; on POSIX it is a filename byte, so
@@ -1158,13 +1179,17 @@ async function main() {
   if (codex === null && args.mode) lockFlow();
   mkdirNoFollow(join(vdir, 'traces'));
   checkHarness(statePath, st, args.approveHarness);
-  // The runner stages the text dialSkill.ts holds for the flow's engine, not the variant's SKILL.md: a round run under
-  // another text would spend a pass on false numbers.
-  const variantSkill = readIfPresent(join(vdir, 'SKILL.md'));
-  const [engine, name] = codex ? ['codex', 'Codex'] : ['claude', 'Claude Code'];
-  if (variantSkill != null && variantSkill !== DIAL_SKILLS[engine]) {
-    eprint(`${args.variant}/SKILL.md is not the ${name} text cli/src/devices/dialSkill.ts holds: set the file to it, then rerun`);
-    process.exit(2);
+  // dial skill eval: one variant measures one text, --skill-file's or the one dialSkill.ts holds for the flow's engine. It
+  // goes into a variant with none, and a variant that holds another is refused, so a resumed pass never mixes two texts'
+  // numbers. A pass with no skill stages no text.
+  if (args.skill) {
+    const staged = args.dial?.text ?? DIAL_SKILLS[codex ? 'codex' : 'claude'];
+    const variantSkill = readIfPresent(join(vdir, 'SKILL.md'));
+    if (variantSkill === null) writeFileNoFollow(join(vdir, 'SKILL.md'), staged);
+    else if (variantSkill !== staged) {
+      eprint(`${args.variant}/SKILL.md is not the text this pass stages: run that text as another --variant`);
+      process.exit(2);
+    }
   }
   // dial skill eval: every Claude arm of a task in parts runs the Stop answer CLI 0.7.21 ships (design 5.3), so a text's hooks
   // are the flow's v11's, byte for byte. A stand-in runs no hook.
