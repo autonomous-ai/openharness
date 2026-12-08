@@ -16452,6 +16452,14 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
+  /// Why Delete Harness refuses [agent] before asking its machine anything, or
+  /// null. A running terminal keeps no conversation, so Stop is all there is to
+  /// do; a stopped one is deleted as any stopped harness is.
+  static String? purgeRefusal(Agent agent) =>
+      isTerminalEngine(agent.engine) && !agent.isStopped
+      ? 'A terminal keeps no conversation. Stop it instead.'
+      : null;
+
   /// Delete Harness: unlike Stop, which keeps the conversation to reopen, this
   /// stops a running harness and takes it out of Open Harness for good. The
   /// daemon's reviewed deletion (`agent_purge`): reviewed first, then deleted
@@ -16469,6 +16477,8 @@ class AppNotifier extends ChangeNotifier {
     if (machine == null || agent == null || createdAt == null) {
       return failed('This harness is no longer listed. Refresh and try again.');
     }
+    // Asked again here: a terminal started from elsewhere while the prompt was up.
+    if (purgeRefusal(agent) case final refusal?) return failed(refusal);
     final sessionId = agent.sessionId;
     final target = {
       'agentId': agentId,

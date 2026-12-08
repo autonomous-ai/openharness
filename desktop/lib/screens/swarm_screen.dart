@@ -3172,10 +3172,8 @@ class _SwarmScreenState extends State<SwarmScreen> {
             .where((agent) => agent.id == agentId)
             .firstOrNull;
         if (agent == null || machine!.machine.isShared) return;
-        if (isTerminalEngine(agent.engine) && !agent.isStopped) {
-          _showPaneActionHint(
-            'A terminal keeps no conversation. Stop it instead.',
-          );
+        if (AppNotifier.purgeRefusal(agent) case final refusal?) {
+          _showPaneActionHint(refusal);
           return;
         }
         await confirmDeleteHarness(
