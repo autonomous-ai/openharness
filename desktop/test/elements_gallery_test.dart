@@ -19,13 +19,18 @@ import 'package:harness/devices/device_app_row.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/shared/theme/app_type.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/pane_arrangement.dart';
+import 'package:harness/state/pane_preset.dart';
 import 'package:harness/terminal/terminal_typography.dart';
 import 'package:harness/widgets/desktop_workspace_tab.dart';
 import 'package:harness/widgets/device_app_band.dart';
+import 'package:harness/widgets/pane_grid.dart';
 import 'package:harness/widgets/web_pane_panel.dart';
 
 import 'support/device_app.dart';
 import 'support/fake_browser_view.dart';
+import 'swarm_screen_test.dart' show terminal;
+import 'swarm_state_test.dart' show createApp;
 
 /// The elements gallery (desktop-design-system.md, Elements gallery): each
 /// element drawn in light and dark, each section against its own checked-in
@@ -156,9 +161,21 @@ Future<void> _show(WidgetTester tester, Brightness brightness) async {
     await offer(DeviceAppOfferState.failed, DeviceAppInstallStep.open),
     await offer(DeviceAppOfferState.notRunning),
   ];
+  final paneApp = createApp();
+  addTearDown(paneApp.dispose);
+  paneApp.machineStates['m']!.nodeOnline = true;
+  for (var i = 0; i < 4; i++) {
+    paneApp.adoptSessionForTest(terminal('a$i', []));
+  }
+  paneApp.setPreset(4, PanePreset.quad);
+  // Sized by hand, so the area keeps its tiles' floor across as well as down.
+  paneApp.activeSwarm.savePaneSizes(
+    '4:manual',
+    PaneArrangement(PanePreset.quad.tilesFor(4)),
+  );
   tester.view.devicePixelRatio = 1;
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 2400);
+  tester.view.physicalSize = const Size(760, 2800);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -171,12 +188,16 @@ Future<void> _show(WidgetTester tester, Brightness brightness) async {
           browserApp: browserApp,
           deviceAppBands: deviceAppBands,
           deviceAppRows: deviceAppRows,
+          paneApp: paneApp,
         ),
       ),
     ),
   );
   await tester.pump();
   await tester.pump();
+  // The pane area's scrollbar thumbs fade in once their area overflows;
+  // before the Stop below, so its spinner holds its first frame.
+  await tester.pump(const Duration(milliseconds: 300));
   // One browser is being stopped, as a person presses its Stop.
   await tester.tap(
     find.descendant(
@@ -264,6 +285,7 @@ class _Gallery extends StatelessWidget {
     required this.browserApp,
     required this.deviceAppBands,
     required this.deviceAppRows,
+    required this.paneApp,
   });
 
   /// Where Browser settings reads Faye's.
@@ -274,6 +296,10 @@ class _Gallery extends StatelessWidget {
 
   /// The offers its Devices rows draw: offered, installing, failed, not opened, not running.
   final List<DeviceAppOffer> deviceAppRows;
+
+  /// Four harnesses in the quad layout, whose pane area overflows its box
+  /// both ways.
+  final AppNotifier paneApp;
 
   /// Each section's boundary is keyed this prefix and its id, the name of its images.
   static const sectionPrefix = 'elements/';
@@ -444,6 +470,17 @@ class _Gallery extends StatelessWidget {
                     ),
                   ),
                 ],
+              ),
+            ],
+          ),
+          section(
+            'pane-area',
+            'The pane area\'s scrollbars, while four panes overflow it both ways',
+            [
+              SizedBox(
+                width: 400,
+                height: 300,
+                child: PaneGrid(notifier: paneApp, swarmMode: true),
               ),
             ],
           ),

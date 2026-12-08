@@ -306,8 +306,13 @@ class _SwarmCanvas extends StatefulWidget {
 
 class _SwarmCanvasState extends State<_SwarmCanvas> {
   final _scroll = ScrollController(keepScrollOffset: false);
-  final _horizontalScroll = ScrollController(keepScrollOffset: false);
-  final _offsets = <String, Offset>{};
+  late final _horizontalScroll = ScrollController(
+    keepScrollOffset: false,
+    onAttach: _onAreaAttached,
+  );
+
+  /// Each hidden tab's scroll offsets and the viewport it was left at.
+  final _offsets = <String, ({Offset offset, Size? viewport})>{};
   final _inputLayers = <int, GlobalKey<_PaneLayerState>>{};
   final _idleFocus = FocusNode(
     debugLabel: 'Tab navigation',
@@ -328,7 +333,18 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
   late String _activeId;
   late int _focusRequest;
   Size? _viewportSize;
-  bool _focusRevealPending = false;
+
+  /// Set by the first layout, which reads the viewport before either scroll
+  /// view exists: the reveal waits for the inner one to attach (#4811).
+  bool _revealOnAttach = false;
+
+  /// Inside the first layout, before the scroll views lay out, so the first
+  /// frame is already painted with the focused pane in view.
+  void _onAreaAttached(ScrollPosition _) {
+    if (!_revealOnAttach) return;
+    _revealOnAttach = false;
+    _revealFocusedPane(correctingLayout: true);
+  }
 
   /// The most columns the host draws at this window's width, read at build.
   int? _maxColumns;
@@ -388,22 +404,31 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
     }
     if (_activeId != app.activeSwarmId) {
       _hideResizeHelp();
-      _offsets[_activeId] = Offset(
-        _horizontalScroll.hasClients ? _horizontalScroll.offset : 0,
-        _scroll.hasClients ? _scroll.offset : 0,
+      _offsets[_activeId] = (
+        offset: Offset(
+          _horizontalScroll.hasClients ? _horizontalScroll.offset : 0,
+          _scroll.hasClients ? _scroll.offset : 0,
+        ),
+        viewport: _viewportSize,
       );
       _activeId = app.activeSwarmId;
       // The notification precedes the frame. Restore before layout/paint so
       // switching never briefly displays the previous tab's scroll offset.
-      final offset = _offsets[_activeId] ?? Offset.zero;
+      final saved = _offsets[_activeId];
+      final offset = saved?.offset ?? Offset.zero;
       if (_scroll.hasClients) _scroll.jumpTo(offset.dy);
       if (_horizontalScroll.hasClients) _horizontalScroll.jumpTo(offset.dx);
+      // A tab shown for the first time, or after the window changed size
+      // while it was hidden: its focused pane comes into view, as on a
+      // resize (#4811).
+      if (saved == null || saved.viewport != _viewportSize) {
+        _revealFocusedPane();
+      }
       final open = app.swarms.map((s) => s.id).toSet();
       _offsets.removeWhere((id, _) => !open.contains(id));
     }
     if (_focusRequest != app.paneFocusRequest) {
       _focusRequest = app.paneFocusRequest;
-      _focusRevealPending = true;
       _revealFocusedPane();
     }
     setState(() {});
@@ -578,10 +603,18 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         final app = widget.notifier;
         final viewportChanged = _viewportSize != constraints.biggest;
         _viewportSize = constraints.biggest;
-        if (_focusRevealPending && viewportChanged) {
-          _revealFocusedPane(correctingLayout: true);
+        // Before the reveal: a resize can cross the host's column line.
+        _maxColumns = WorkspaceChrome.of(context)
+            .maxPaneColumnsAt(MediaQuery.sizeOf(context).width);
+        // A shorter window must not leave the focused pane under the footer:
+        // its strip starts where this viewport ends (#4811).
+        if (viewportChanged) {
+          if (_scroll.hasClients) {
+            _revealFocusedPane(correctingLayout: true);
+          } else {
+            _revealOnAttach = true;
+          }
         }
-        _focusRevealPending = false;
         final visible = [
           for (final pane in app.panes)
             if (_shownZoom == null || pane.id == _shownZoom) pane,
@@ -604,8 +637,6 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
           );
         }
         if (layout.columns != null) app.gridColumns = layout.columns;
-        _maxColumns = WorkspaceChrome.of(context)
-            .maxPaneColumnsAt(MediaQuery.sizeOf(context).width);
         final drawn = layout.within(
           _maxColumns,
           viewport: constraints.biggest,
@@ -632,80 +663,85 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         return Focus(
           focusNode: _idleFocus,
           includeSemantics: false,
-          child: Scrollbar(
-            key: const ValueKey('swarm-horizontal-scrollbar'),
-            controller: _horizontalScroll,
-            thumbVisibility: drawn.width > constraints.maxWidth,
-            scrollbarOrientation: ScrollbarOrientation.bottom,
-            notificationPredicate: (notification) =>
-                notification.depth == 1 &&
-                notification.metrics.axis == Axis.horizontal,
-            // Keep the horizontal thumb at the viewport's bottom even when the
-            // workspace also scrolls vertically. Terminals retain their bars.
-            child: SingleChildScrollView(
-              controller: _scroll,
+          child: _areaScrollbar(
+            axis: Axis.vertical,
+            controller: _scroll,
+            overflows: drawn.height > constraints.maxHeight,
+            depth: 0,
+            child: _areaScrollbar(
+              axis: Axis.horizontal,
+              controller: _horizontalScroll,
+              overflows: drawn.width > constraints.maxWidth,
+              depth: 1,
+              // Both bars stay at the viewport's edges whatever the other
+              // axis' offset; the behavior's own would scroll away with the
+              // area. Terminals retain their bars.
               child: ScrollConfiguration(
                 behavior: scrollBehavior.copyWith(scrollbars: false),
                 child: SingleChildScrollView(
-                  controller: _horizontalScroll,
-                  scrollDirection: Axis.horizontal,
-                  child: ScrollConfiguration(
-                    behavior: scrollBehavior,
-                    child: SizedBox(
-                      width: drawn.width,
-                      height: drawn.height,
-                      child: Stack(
-                        children: [
-                          if (visible.isEmpty)
-                            Positioned.fill(
-                              child: widget.empty ?? _EmptyGrid(notifier: app),
-                            ),
-                          for (final pane in app.allPanes)
-                            if (rectangles.containsKey(pane.id) ||
-                                pane.lastViewSize != null)
-                              Positioned.fromRect(
-                                key: ValueKey(pane.id),
-                                rect:
-                                    rectangles[pane.id] ??
-                                    Offset.zero & pane.lastViewSize!,
-                                child: _PaneLayer(
-                                  key: _inputLayers.putIfAbsent(
-                                    pane.id,
-                                    () => GlobalKey<_PaneLayerState>(),
-                                  ),
-                                  session: pane.session,
-                                  visible: rectangles.containsKey(pane.id),
-                                  presentation: _presentation(
-                                    pane,
-                                    rectangles.containsKey(pane.id),
-                                  ),
-                                  child: _PaneCell(
-                                    key: pane.cellKey,
-                                    notifier: app,
-                                    pane: pane,
-                                    dragging: widget.dragging,
+                  controller: _scroll,
+                  child: SingleChildScrollView(
+                    controller: _horizontalScroll,
+                    scrollDirection: Axis.horizontal,
+                    child: ScrollConfiguration(
+                      behavior: scrollBehavior,
+                      child: SizedBox(
+                        width: drawn.width,
+                        height: drawn.height,
+                        child: Stack(
+                          children: [
+                            if (visible.isEmpty)
+                              Positioned.fill(
+                                child:
+                                    widget.empty ?? _EmptyGrid(notifier: app),
+                              ),
+                            for (final pane in app.allPanes)
+                              if (rectangles.containsKey(pane.id) ||
+                                  pane.lastViewSize != null)
+                                Positioned.fromRect(
+                                  key: ValueKey(pane.id),
+                                  rect:
+                                      rectangles[pane.id] ??
+                                      Offset.zero & pane.lastViewSize!,
+                                  child: _PaneLayer(
+                                    key: _inputLayers.putIfAbsent(
+                                      pane.id,
+                                      () => GlobalKey<_PaneLayerState>(),
+                                    ),
+                                    session: pane.session,
                                     visible: rectangles.containsKey(pane.id),
-                                    swarmMode: true,
-                                    onOpenModels: widget.onOpenModels,
-                                    onSplitPane: widget.onSplitPane,
-                                    solo: widget.soloFocused,
-                                    companionViewer: widget.companionViewer,
-                                    companionConversation:
-                                        widget.companionConversation,
-                                    devicesViewer: widget.devicesViewer,
-                                    devicesConversation:
-                                        widget.devicesConversation,
+                                    presentation: _presentation(
+                                      pane,
+                                      rectangles.containsKey(pane.id),
+                                    ),
+                                    child: _PaneCell(
+                                      key: pane.cellKey,
+                                      notifier: app,
+                                      pane: pane,
+                                      dragging: widget.dragging,
+                                      visible: rectangles.containsKey(pane.id),
+                                      swarmMode: true,
+                                      onOpenModels: widget.onOpenModels,
+                                      onSplitPane: widget.onSplitPane,
+                                      solo: widget.soloFocused,
+                                      companionViewer: widget.companionViewer,
+                                      companionConversation:
+                                          widget.companionConversation,
+                                      devicesViewer: widget.devicesViewer,
+                                      devicesConversation:
+                                          widget.devicesConversation,
+                                    ),
                                   ),
                                 ),
-                              ),
-                          // Dividers resize the recorded layout, so none
-                          // while a narrower drawing stands in for it.
-                          if (_shownZoom == null &&
-                              pinned == null &&
-                              identical(drawn, layout) &&
-                              layout.arrangement?.dividers.isNotEmpty == true)
-                            Positioned.fill(child: _resizeLayer(layout)),
-                        ],
+                            // Dividers resize the recorded layout, so none
+                            // while a narrower drawing stands in for it.
+                            if (_shownZoom == null &&
+                                pinned == null &&
+                                identical(drawn, layout) &&
+                                layout.arrangement?.dividers.isNotEmpty == true)
+                              Positioned.fill(child: _resizeLayer(layout)),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -717,6 +753,27 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
       },
     );
   }
+
+  /// The pane area's scrollbar along [axis], drawn while the area overflows
+  /// the viewport that way. [depth] counts the scroll views between this bar
+  /// and the one [controller] drives.
+  Widget _areaScrollbar({
+    required Axis axis,
+    required ScrollController controller,
+    required bool overflows,
+    required int depth,
+    required Widget child,
+  }) => Scrollbar(
+    key: ValueKey('swarm-${axis.name}-scrollbar'),
+    controller: controller,
+    thumbVisibility: overflows,
+    scrollbarOrientation: axis == Axis.horizontal
+        ? ScrollbarOrientation.bottom
+        : ScrollbarOrientation.right,
+    notificationPredicate: (notification) =>
+        notification.depth == depth && notification.metrics.axis == axis,
+    child: child,
+  );
 
   Widget _resizeLayer(_SwarmGeometry layout) {
     final app = widget.notifier;
