@@ -4,7 +4,8 @@ import { bounded, isRecord, minuteCounts } from './observedHook.js'
  * The mod's inbox call, checked and bounded here and then handed to the devices process, which owns the voice inbox; with
  * no dial watching, held here until one does, so the mod's next poll, within a second (at random, so the held polls do
  * not all come back together), reaches the devices. The core keeps only the open polls themselves, so a forged or
- * flooding hook costs it a small parse and a bounded map, never state that outlives the call. Nothing here answers a prompt: the dial only shows one.
+ * flooding hook costs it a small parse and a bounded map, never state that outlives the call. Nothing here answers a
+ * prompt: the dial only shows one.
  */
 export interface InboxPoll {
   pollId: string
