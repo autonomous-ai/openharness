@@ -24465,6 +24465,27 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         expect(Object.keys(counts).filter((name) => name.startsWith('dial_nudge_'))).toEqual([])
       })
 
+      // Within the 10 minutes of an earlier yes, whose continuation is over: the hold a reminder alone starts is still the
+      // reminder's.
+      it('a ring in a reminder\'s hold after an earlier yes\'s continuation counts no rang of that yes', async () => {
+        const { port, listener } = withNotices()
+        await heldYes(port, listener)
+        const id = ringed(listener, HELP)
+        port.observed(hook('turn-stop'))
+        await vi.advanceTimersByTimeAsync(300)
+        expect(listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: false, again: true })).toEqual({ nudge: false })
+        await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+        // Another session's message starts its next turn, which neither rings nor closes: its stop is reminded alone.
+        port.observed(hook('turn-start', { relayed: true }))
+        port.observed(hook('turn-stop'))
+        await vi.advanceTimersByTimeAsync(300)
+        expect(remind(listener, 'sess-1')).toEqual({ nudge: false, cards: [{ id, head: HELP }] })
+        ringed(listener, LATER)
+        // Held by the reminder: the earlier turn's end and the yes's were told, not this one's.
+        expect(calls('turnDone')).toEqual([[ID], [ID]])
+        expect(await counted(port)).toMatchObject({ dial_nudge_claude: 1, dial_nudge_claude_rang: 1, dial_notice_reminder_rang: 1 })
+      })
+
       it('the same text again opens no second wait and counts nothing: no shown, no waiting shown, no open bucket, no reminder rang', async () => {
         const { port, listener } = withNotices()
         await attach(port)
