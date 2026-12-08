@@ -187,11 +187,15 @@ not rung; otherwise it prints nothing. It always exits 0 and records whether it 
 
 ## Run
 
-The runner stages whatever `cli/src/devices/dialSkill.ts` holds, not the variant's folder: before a pass, set that
-file to round k's text, `flow/v<k>/SKILL.md` (`flow/v<k>/SKILL.before.md` is the text round k started from). A
-variant whose `SKILL.md` is not that file's text is refused with exit 2 before any probe or case. The baseline, which
-has no `SKILL.md`, is the text the file holds as checked in. Set `CLAUDE_CONFIG_DIR` to the session's profile
-(never `~/.claude`) and take `marker=$(mktemp)`. From `cli/`:
+The runner stages the text `cli/src/devices/dialSkill.ts` ships for the flow's engine, or the one `--skill-file
+<SKILL.md>` names: round k's text, `flow/v<k>/SKILL.md` (`flow/v<k>/SKILL.before.md` is the text round k started from),
+with its front matter's `name: dial` and `description` on one line, quoted as JSON or a plain YAML scalar with no `: `
+or ` #`, and no key twice; a file without them, or past 64 KiB, is refused with exit 2. Harness's own writer stages the skill's folder,
+then that text over Harness's, and the listing probe reads the dial `full` only at that text's description. One variant
+measures one text: the runner writes the text it stages into a variant with no `SKILL.md` and no rows, and refuses
+with exit 2, before any probe or case, a variant whose `SKILL.md` is another, so a resumed pass never mixes two texts'
+numbers. A variant with rows and no `SKILL.md` (`flow/baseline/`) is refused too: put the text its rows measured there
+first. Set `CLAUDE_CONFIG_DIR` to the session's profile (never `~/.claude`) and take `marker=$(mktemp)`. From `cli/`:
 
 ```sh
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow --variant baseline --condition clean,crowd --split train,val,test --reps 2 --concurrency 3 --timeout-s 900 --spend-cap-usd 69.42

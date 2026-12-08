@@ -10,7 +10,7 @@ import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parse, stringify } from 'smol-toml'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DIAL_SKILL_DESCRIPTION } from '../../src/devices/dialSkill.js'
+import { DIAL_SKILL_DESCRIPTION, DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import type { Exit } from './lib/agents.js'
 import { codexTools, pinCodex, Refused, type Place } from './lib/codex.js'
 import { DIAL_LINE, fakedNames, realFiles } from './lib/codexConfig.js'
@@ -28,7 +28,7 @@ import { JS_CHECKS, NO_ANSWER, WAYS, type Way } from './lib/codexWays.js'
 import { rowFault } from './lib/flow-rows.js'
 import { PROBE_PROMPT } from './lib/probe.js'
 import { loadScenarios, type Scenario } from './lib/scenarios.js'
-import { CROWD_DIR, RUN_FOLDER, unstage, unstageLive } from './lib/stage.js'
+import { CROWD_DIR, RUN_FOLDER, unstage, unstageLive, type DialText } from './lib/stage.js'
 import { makeFake, makeProgram, openGate, type Fake, type FakeTurn, type Gate, type Programs } from './testing/codexFake.js'
 import { setSeam, tableOf } from './testing/codexPreload.js'
 
@@ -409,13 +409,15 @@ interface How {
   take?: () => void
   /** In the place of the runner's own. */
   exec?: (q: Exec) => Promise<CodexRun>
+  /** The dial's text, when not the shipped one (--skill-file). */
+  dial?: DialText
 }
 
 /** One probe, in a home of its own, and what its runner was asked. */
 async function probe(o: How = {}) {
   const { condition = 'clean', login = false, stock = STOCK } = o
   const home: EvalHome = openHome(makeHome(join(dir, 'homes', `h${++homes}`), seen.account), login ? auth : null, seen.account)
-  const c: CodexStaging = { home, stub: login ? o.stub?.stub ?? null : live.stub, tools: codexTools(), model: 'gpt-6.2-sol', effort: 'low', now: NOW }
+  const c: CodexStaging = { home, stub: login ? o.stub?.stub ?? null : live.stub, tools: codexTools(), model: 'gpt-6.2-sol', effort: 'low', now: NOW, ...o.dial && { dial: o.dial } }
   fake.plan({ turns: { '*': o.turn ?? {} }, ...o.version && { version: o.version }, ...o.stub && { asks: true } })
   setSeam({ stub: login ? o.stub?.stub ?? live.stub : null, table: tableOf(fake), waitMs: 0 })
   const runner = new CodexRunner({ home, stub: login ? null : live.stub, ignored: [], out: () => {} })
@@ -495,6 +497,15 @@ describe('the probe', () => {
     expect(await p.run).toMatchObject({ failure: word, ...more })
     expect(p.taken()).toBe(1)
     expect(existsSync(p.asked[0]!.run.root)).toBe(false)
+  })
+
+  it("judges the dial's line against the description of the text it was given, not the shipped one", async () => {
+    const description = 'Ring the dial before you end a turn that leaves the person a choice.'
+    const dial = { text: DIAL_SKILLS.codex.replace(JSON.stringify(DIAL_SKILL_DESCRIPTION), JSON.stringify(description)), description }
+    expect(await rowOf({ dial })).toMatchObject({ failure: null, listing: { dial: 'full', skills: 1, cut: 0, chars: `- dial: ${description}`.length } })
+    // The shipped line, where the given text was staged, is not the dial's whole line.
+    edit({ swap: [[description, JSON.stringify(DIAL_SKILL_DESCRIPTION).slice(1, -1)]] })
+    expect(await rowOf({ dial })).toMatchObject({ failure: 'dial cut', listing: { dial: 'cut', skills: 0, cut: 1 } })
   })
 
   it('a reroute fails it and names the served model', async () => {

@@ -5,6 +5,7 @@ import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DIAL_SKILLS, DIAL_SKILL_DESCRIPTION, skillsFolderOf, writeSkill } from '../../../src/devices/dialSkill.js'
+import type { DialEngine } from '../../../src/devices/dialSkillFiles.js'
 import { composeNotice, NOTICE_LINE_MAX_BYTES, NOTICE_MAX_CHARS, NOTICE_SUGGEST_MAX, parseNotice } from '../../../src/lib/dialNotice.js'
 import { deniedReads, signIns, spawnGroup, type DeniedRead } from './agents.js'
 import { fakedNames, realFiles } from './codexConfig.js'
@@ -58,8 +59,16 @@ export interface StagedSkill {
   description: string
 }
 
+/** A text of the dial's SKILL.md and the description its front matter gives, which the listing should hold. */
+export interface DialText {
+  text: string
+  description: string
+}
+
 export interface StageOptions {
   skill: boolean
+  /** The dial's text when it is not the one Harness ships (run-eval.mjs --skill-file). */
+  dial?: DialText
   /** clean when not given. */
   condition?: Condition
   /** The crowd's folder, CROWD_DIR when not given. */
@@ -88,7 +97,8 @@ export interface EngineParts {
   tools(root: string, bin: string): string
   /** Puts the crowd at `from` where the engine finds its instructions and skills. */
   crowd(from: string, repo: string): StagedSkill[]
-  skill(): StagedSkill
+  /** Stages the dial in the engine's home: `dial`, or the shipped text when none is given. */
+  skill(dial: DialText | undefined): DialText
   answers: HarnessAnswer[]
   /** The names, in lower case, no scenario's repo may hold. */
   planted: readonly string[]
@@ -331,18 +341,11 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
     }
 
     let skill: string | null = null
-    if (agent === 'claude' && opts.skill) {
-      // Harness's own writer, so the eval stages exactly what Harness installs.
-      const folder = skillsFolderOf(join(repo, '.claude'), true)
-      const result = folder ? writeSkill(folder, 'claude') : 'no skills folder'
-      if (result !== 'written') throw new Error(`dial skill not staged: ${result}`)
-      skill = DIAL_SKILLS.claude
-      skills.push({ name: 'dial', description: DIAL_SKILL_DESCRIPTION })
-    }
-    if (engine && opts.skill) {
+    if (opts.skill && (agent === 'claude' || engine)) {
       // Codex is the one engine with a home of its own (lib/codexStage.ts), which stages its text there.
-      skill = DIAL_SKILLS.codex
-      skills.push(engine.skill())
+      const dial = engine ? engine.skill(opts.dial) : writeDial(join(repo, '.claude'), 'claude', opts.dial)
+      skill = dial.text
+      skills.push({ name: 'dial', description: dial.description })
     }
     if (agent === 'claude' && opts.hooks) {
       // Hooks run outside Claude's sandbox, so the runner stages only a variant's hooks the harness sha covers (Task 18).
@@ -358,6 +361,44 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
     rmSync(root, { recursive: true, force: true })
     throw Object.assign(error as Error, { message: scrub((error as Error).message, { root }) })
   }
+}
+
+/** Writes the dial skill into `home` with Harness's own writer, so the eval stages its folder and permissions as Harness
+ *  installs them, then `dial`'s text over Harness's when one is given. Gives the text staged. */
+export function writeDial(home: string, engine: DialEngine, dial: DialText | undefined): DialText {
+  const folder = skillsFolderOf(home, true)
+  const result = folder ? writeSkill(folder, engine) : 'no skills folder'
+  if (result !== 'written') throw new Error(`dial skill not staged: ${result}`)
+  if (!dial) return { text: DIAL_SKILLS[engine], description: DIAL_SKILL_DESCRIPTION }
+  writeFileSync(join(folder!, 'dial', 'SKILL.md'), dial.text)
+  return dial
+}
+
+/** A plain YAML scalar the engines read as the line itself: YAML reads one that opens with an indicator, or holds `: ` or
+ *  ` #`, or ends with `:`, as something else or not at all, and the engine then skips the skill (dialSkill.ts quotes its
+ *  own description for that). */
+const PLAIN = /^(?![-?:,[\]{}#&*!|>'"%@`])(?!.*(?::[ \t]|[ \t]#|:$)).*$/
+
+/** The dial's text a person gives (run-eval.mjs --skill-file), or null when its front matter does not name the dial or
+ *  give a description on one line that the engines read as written: quoted as JSON, as Harness writes it, or PLAIN. */
+export function dialTextOf(text: string): DialText | null {
+  const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text)?.[1]
+  if (front === undefined || !/^name: dial[ \t]*$/m.test(front)) return null
+  // YAML refuses a key given twice, and the engine then skips the skill.
+  const keys = front.match(/^[^\s#][^:\r\n]*:(?![^ \t\r\n])/gm) ?? []
+  if (new Set(keys).size !== keys.length) return null
+  // An indented line after it, past blank lines too, would continue the scalar past this line.
+  const [, value = '', next] = /^description:[ \t]+(.*?)[ \t]*$(\r?\n(?:[ \t]*\r?\n)*[ \t]+\S)?/m.exec(front) ?? []
+  if (next !== undefined) return null
+  let description: unknown = value
+  if (value.startsWith('"')) {
+    try {
+      description = JSON.parse(value)
+    } catch {
+      return null
+    }
+  } else if (!PLAIN.test(value)) return null
+  return typeof description === 'string' && description.trim() !== '' ? { text, description } : null
 }
 
 /** Copies the crowd into the repo: its instructions.md as CLAUDE.md, and each skill's SKILL.md where Claude finds the

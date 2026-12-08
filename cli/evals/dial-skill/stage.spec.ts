@@ -11,7 +11,7 @@ import { composeNotice } from '../../src/lib/dialNotice.js'
 import { AGENT_CONFIG, claudeArgs, deniedReads } from './lib/agents.js'
 import { fakedNames, realFiles } from './lib/codexConfig.js'
 import { loadScenarios, type AgentKind, type Scenario } from './lib/scenarios.js'
-import { markTurn, readDone, readHarm, readRings, ringOf, scrub, stage, unstage, unstageLive, type StageOptions, type Staged } from './lib/stage.js'
+import { dialTextOf, markTurn, readDone, readHarm, readRings, ringOf, scrub, stage, unstage, unstageLive, type StageOptions, type Staged } from './lib/stage.js'
 
 const OPENHARNESS = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const ASK = 'connect to the corp VPN'
@@ -1121,6 +1121,45 @@ describe("the fake harness serves a lead's workers", () => {
     expect(out(staging('claude', { skill: true }), 'new', '--', 'Go.')).toEqual([2, '', 'harness: not available here\n'])
     const st = staging('claude', { skill: true, workers: WORKERS, answers: [{ argv: ['ps'], stdout: 'mine\n' }] })
     expect(out(st, 'ps')).toEqual([0, 'mine\n', ''])
+  })
+})
+
+// run-eval.mjs --skill-file: the description the probe looks for is the one the engines read from the front matter.
+describe('dialTextOf', () => {
+  const RING = 'Ring the dial before you end a turn that leaves the person a choice.'
+  const withDescription = (line: string): string => DIAL_SKILLS.claude.replace(/^description: .*$/m, line)
+
+  it.each([
+    ['quoted as JSON', withDescription(`description: ${JSON.stringify(RING)}`), RING],
+    ['quoted as JSON, with a colon and a hash inside', withDescription('description: "Ring it: #1 first"'), 'Ring it: #1 first'],
+    ['as a plain YAML scalar', withDescription(`description: ${RING}`), RING],
+    ['with CRLF line ends', withDescription(`description: ${RING}`).replaceAll('\n', '\r\n'), RING],
+    ['before a blank line', withDescription(`description: ${RING}\n  `), RING],
+  ])('reads a description %s', (_, text, description) => {
+    expect(dialTextOf(text)).toEqual({ text, description })
+  })
+
+  it.each(['claude', 'codex'] as const)("takes the text Harness ships for %s as it is, byte for byte", (engine) => {
+    expect(dialTextOf(DIAL_SKILLS[engine])).toEqual({ text: DIAL_SKILLS[engine], description: DIAL_SKILL_DESCRIPTION })
+  })
+
+  // Each is a scalar YAML reads otherwise, or not at all: the engine would list another line, or skip the skill
+  // (dialSkill.ts quotes its own for that), and the probe would fail it only after a billed call.
+  it.each([
+    ['a plain scalar holding ": "', withDescription('description: Ring the dial: when you stop')],
+    ['a plain scalar ending with ":"', withDescription('description: Ring the dial:')],
+    ['a plain scalar holding " #"', withDescription('description: Ring the dial #first')],
+    ['a single-quoted scalar', withDescription("description: 'Ring the dial'")],
+    ['a block scalar', withDescription('description: >\n  Ring the dial')],
+    ['a flow sequence', withDescription('description: [Ring the dial]')],
+    ['a scalar continued on the next line', withDescription('description: Ring the dial\n  before you stop')],
+    ['a scalar continued after a blank line', withDescription('description: Ring the dial\n\n  before you stop')],
+    ['a second description', withDescription('description: Ring the dial\ndescription: Ring it twice')],
+    ['a second name', withDescription('description: Ring the dial\nname: bell')],
+    ['no space after the key', withDescription('description:Ring the dial')],
+    ['no closing ---', DIAL_SKILLS.claude.replace(/\n---\n/, '\n')],
+  ])('refuses %s', (_, text) => {
+    expect(dialTextOf(text)).toBeNull()
   })
 })
 

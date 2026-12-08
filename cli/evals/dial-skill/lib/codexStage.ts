@@ -6,7 +6,6 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
-import { DIAL_SKILL_DESCRIPTION, skillsFolderOf, writeSkill } from '../../../src/devices/dialSkill.js'
 import { CODEX_VERSION, doorEnv, type Place, type Stub } from './codex.js'
 import { configText, deniedPaths, DIAL_LINE, fakedNames, hooksText, realFiles, START_ANSWER, timezone, type RunShape } from './codexConfig.js'
 import { homeFiles } from './codexForeign.js'
@@ -14,7 +13,7 @@ import type { GitState } from './codexGuard.js'
 import { clear, linkSessions, tellStaged, type EvalHome } from './codexHome.js'
 import type { Expected } from './codexRollout.js'
 import type { Scenario } from './scenarios.js'
-import { scrub, stage, stageCrowd, unstage, type EngineParts, type Staged, type StageOptions } from './stage.js'
+import { scrub, stage, stageCrowd, unstage, writeDial, type DialText, type EngineParts, type Staged, type StageOptions } from './stage.js'
 
 export interface CodexStaging {
   home: EvalHome
@@ -24,6 +23,8 @@ export interface CodexStaging {
   model: string
   effort: string
   now: Date
+  /** The dial's text of every run of the pass, when it is not the one Harness ships (run-eval.mjs --skill-file). */
+  dial?: DialText
 }
 
 export interface CodexStaged extends Staged {
@@ -41,11 +42,11 @@ const INSTRUCTIONS = 'AGENTS.md'
 const PLANTED = ['.codex', '.agents', '.claude', 'agents.md', 'agents.override.md', 'claude.md', 'claude.local.md']
 
 /** Stages a run in the eval's home, which is cleared first, and in a new root of its own. */
-export function stageCodex(s: Scenario, o: Omit<StageOptions, 'engine'> & { condition: 'clean' | 'crowd' }, c: CodexStaging): CodexStaged {
+export function stageCodex(s: Scenario, o: Omit<StageOptions, 'engine' | 'dial'> & { condition: 'clean' | 'crowd' }, c: CodexStaging): CodexStaged {
   const { home } = c
   clear(home)
   // The sandbox matches real paths.
-  const st = stage(s, 'codex', { ...o, base: realpathSync.native(o.base ?? tmpdir()), engine: partsOf(home) })
+  const st = stage(s, 'codex', { ...o, dial: c.dial, base: realpathSync.native(o.base ?? tmpdir()), engine: partsOf(home) })
   try {
     const place = placeOf(home, st.root)
     mkdirSync(place.home)
@@ -95,12 +96,7 @@ function partsOf(home: EvalHome): EngineParts {
     env: (root) => commandEnv(placeOf(home, root)),
     tools: cloneNode,
     crowd: (from, repo) => stageCrowd(from, repo, INSTRUCTIONS, join(home.dir, 'skills')),
-    skill: () => {
-      const folder = skillsFolderOf(home.dir, true)
-      const result = folder ? writeSkill(folder, 'codex') : 'no skills folder'
-      if (result !== 'written') throw new Error(`dial skill not staged: ${result}`)
-      return { name: 'dial', description: DIAL_SKILL_DESCRIPTION }
-    },
+    skill: (dial) => writeDial(home.dir, 'codex', dial),
     answers: [START_ANSWER],
     planted: PLANTED,
   }

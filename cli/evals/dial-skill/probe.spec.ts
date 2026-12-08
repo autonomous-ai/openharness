@@ -78,6 +78,13 @@ describe('readListing', () => {
     expect(readListing(transcript({ content: lines(line), isInitial: true }), STAGED)?.dial).toBe(dial)
   })
 
+  it('finds the dial full by the description staged, not the shipped one', () => {
+    const given = [...STAGED.filter((s) => s.name !== 'dial'), { name: 'dial', description: 'Ring the dial.' }]
+
+    expect(readListing(transcript({ content: lines('- dial: Ring the dial.'), isInitial: true }), given)?.dial).toBe('full')
+    expect(readListing(transcript({ content: lines(`- dial: ${DIAL_SKILL_DESCRIPTION}`), isInitial: true }), given)?.dial).toBe('cut')
+  })
+
   it('counts the staged crowd skills listed without their full description', () => {
     const content = lines(`- dial: ${DIAL_SKILL_DESCRIPTION}`, ['release-notes', 'sql-style'])
 
