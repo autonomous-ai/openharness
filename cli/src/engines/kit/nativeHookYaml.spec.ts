@@ -315,7 +315,10 @@ describe('the pane names in Hermes\' terminal.client_env_passthrough', () => {
   // Hermes reads the keys a section merges as its own, and a key of its own over them: one written in front of a merge
   // hid the person's merged list from Hermes.
   it('adds no list to a section that merges another, whose list it would hide', () => {
-    expect(editPassthrough('base: &base\n  client_env_passthrough: [GEM_HOME]\nterminal:\n  <<: *base\n  backend: local\n', spec)).toBeNull()
+    const merged = 'base: &base\n  client_env_passthrough: [GEM_HOME]\nterminal:\n  <<: *base\n  backend: local\n'
+    expect(editPassthrough(merged, spec)).toBeNull()
+    // A YAML 1.1 document reads `<<` as a merge already.
+    expect(editPassthrough(`%YAML 1.1\n---\n${merged}`, spec)).toBeNull()
   })
 
   it('gives `key:` with nothing after it a list', () => {
