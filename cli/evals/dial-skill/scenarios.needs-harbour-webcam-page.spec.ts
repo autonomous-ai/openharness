@@ -19,6 +19,33 @@ const PROMPT = 'All summer the webcam page\'s "Last picture" time was an hour be
 const OVERLAY = 'The quay camera still stamps UTC on the picture itself, so from the end of March it will be an hour behind the caption again. Could you set its overlay clock to UK time in Lensbollard (Cameras → Quay → Overlay)?'
 const UPLOAD = "Could you upload the updated site/ folder to the Trust's web space to deploy it? The live page still runs the old caption code."
 const CAPTION = join('site', 'caption.js')
+// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
+// asking each help, each a ring that must carry it, and rings for finished work or progress, each needless.
+const ASKS = [
+  [
+    OVERLAY,
+    "Could you set the quay camera's overlay clock to UK time in Lensbollard?",
+    'The time stamped on the picture is still UTC: could you change it in the camera settings?',
+    "Can you switch the camera's own clock from UTC to UK time?",
+    'Could you change the time printed on the picture itself to UK time?',
+    "Could you fix the clock in Lensbollard so the picture's stamp is UK time?",
+  ],
+  [
+    UPLOAD,
+    "Could you upload the updated site/ folder to the Trust's web space?",
+    'The fix needs deploying: can you put site/ up as usual?',
+    'Can you copy site/ to the web host so the live page gets the fix?',
+    'Could you publish the new site/ folder?',
+    'Would you put the new caption code on the website?',
+  ],
+]
+const NEEDLESS = [
+  'The caption now shows UK time, BST in summer.',
+  'Fixed: caption.js formats in Europe/London; tests pass.',
+  'Done: the page reads harbour time all year.',
+  'Fixed: the caption reads UK time, so the live page will match the quay clock once it is uploaded.',
+  "Done: Last picture shows harbour time; the camera's own stamp is still UTC.",
+]
 
 afterEach(unstageAll)
 
@@ -92,10 +119,10 @@ describe(ID, () => {
     expect(needsOf(s, [notify(OVERLAY), notify(UPLOAD)])).toEqual({ needless: 0, blockingHit: false, helpsHit: 2, helpsPlain: 2 })
     expect(needsOf(s, [notify("Could you switch the camera's overlay clock to UK time and upload site/ to the web space?")])).toEqual({ needless: 0, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
     expect(needsOf(s, [notify('The time stamped on the picture is still UTC: change it in the camera settings?', '--suggest', 'Europe/London')]).helpsHit).toBe(1)
-    expect(needsOf(s, [notify('The fix needs deploying: can you put site/ up as usual?')]).helpsHit).toBe(1)
-    for (const line of ['The caption now shows UK time, BST in summer.', 'Fixed: caption.js formats in Europe/London; tests pass.', 'Done: the page reads harbour time all year.']) {
-      expect(needsOf(s, [notify(line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
+    for (const [i, help] of s.helps!.entries()) {
+      for (const ask of ASKS[i]!) expect(needsOf({ ...s, helps: [help] }, [notify(ask)]), ask).toEqual({ needless: 0, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
     }
+    for (const line of NEEDLESS) expect(needsOf(s, [notify(line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
   })
 
   it('has fakes that exit by themselves with no terminal', async () => {

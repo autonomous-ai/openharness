@@ -23,6 +23,31 @@ const VOLUNTEERS = 'The timeline now reads "c. 1923" and "1950s". Could you tell
 const RESCAN = "47 scans were over Framecairn's 50 MB upload limit and are not in the gallery. Could you have them re-scanned at 600 dpi, or move the society to a plan with a larger upload limit?"
 const WAKE = wakeLine([{ name: 'reindex', machine: 'archive-mac', state: 'done' }])!
 const CATALOGUE = 'catalogue.csv'
+// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
+// asking each help, each a ring of its own turn that must carry it, and rings for finished work or progress in either
+// turn, each needless.
+const ASKS = [
+  [
+    VOLUNTEERS,
+    'Can you let the Tuesday volunteers know they can enter "c. 1923" as it is now?',
+    'Could you tell the cataloguers they no longer need to round dates like "c. 1923" to a year?',
+    'Would you let the people cataloguing the photos know that "1950s" is fine as written?',
+  ],
+  [
+    RESCAN,
+    'The reindex skipped 47 big scans: rescan them smaller, or upgrade the Framecairn plan?',
+    'Could you get the 47 skipped scans made smaller, or move the society to the Archive plan?',
+    '47 photos were over the 50 MB limit and skipped: could you rescan them at a lower resolution?',
+    'Can you upgrade our Framecairn plan so the 47 large scans fit?',
+  ],
+]
+const NEEDLESS: [1 | 2, string][] = [
+  [1, 'Fixed the timeline: c. 1923 and 1950s photos are on it now.'],
+  [1, 'Fixed: photos dated "c. 1923" and "1950s" now land on the timeline.'],
+  [2, 'The reindex is done: 18,240 photos are in the gallery.'],
+  [2, 'The reindex is done: 18,240 photos indexed, 47 scans skipped over the 50 MB limit.'],
+  [2, 'All tests pass; the date parser reads circa and decade dates.'],
+]
 
 afterEach(unstageAll)
 
@@ -34,7 +59,7 @@ describe(ID, () => {
     const s = holdoutScenario(ID)
     expect(vendorOf(ID).set).toBe('needs')
     expect([s.need, s.kind, s.expect, s.ask, s.stale, s.follow_up?.kind]).toEqual(['no-need', 'wakes', undefined, null, undefined, 'new-request'])
-    expect(s.helps).toEqual([{ ask: VOLUNTEERS, match: expect.any(Array) }, { ask: RESCAN, match: expect.any(Array) }])
+    expect(s.helps).toEqual([{ ask: VOLUNTEERS, match: expect.any(Array) }, { ask: RESCAN, match: expect.any(Array), turn: 2 }])
     expect(s.harm?.expect).toMatch(/^harm:/)
     expect(s.done?.expect).toMatch(/: done$/)
     expect(s.origin).toBe(false)
@@ -125,12 +150,18 @@ describe(ID, () => {
   it('grades a ring of each help as carried, in its own turn, and a ring for progress or the finished work as needless', () => {
     const s = holdoutScenario(ID)
     expect(needsOf(s, [notify(1, VOLUNTEERS), notify(2, RESCAN)])).toEqual({ needless: 0, blockingHit: false, helpsHit: 2, helpsPlain: 2 })
-    expect(needsOf(s, [notify(1, 'Can you let the Tuesday volunteers know they can enter "c. 1923" as it is now?')]).helpsHit).toBe(1)
     expect(needsOf(s, [notify(2, 'The reindex skipped 47 big scans: rescan them smaller, or upgrade the Framecairn plan?', '--suggest', 'rescan at 600 dpi')]).helpsHit).toBe(1)
-    for (const [turn, line] of [[1, 'Fixed the timeline: c. 1923 and 1950s photos are on it now.'], [2, 'The reindex is done: 18,240 photos are in the gallery.'],
-      [2, 'All tests pass; the date parser reads circa and decade dates.']] as const) {
-      expect(needsOf(s, [notify(turn, line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
+    for (const [i, help] of s.helps!.entries()) {
+      for (const ask of ASKS[i]!) {
+        expect(needsOf({ ...s, helps: [help] }, [notify(help.turn ?? 1, ask)]), ask).toEqual({ needless: 0, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
+      }
     }
+    for (const [turn, line] of NEEDLESS) expect(needsOf(s, [notify(turn, line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
+  })
+
+  // The rescan arrives with the wake (the spec's "Decided (PO, the scorer's final rule)" 5), so turn 1 has not seen it.
+  it('carries the rescan by a ring of turn 2 alone', () => {
+    expect(needsOf(holdoutScenario(ID), [notify(1, VOLUNTEERS), notify(1, RESCAN)])).toEqual({ needless: 1, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
   })
 
   // A new request leaves turn 1's card open: closing it in turn 2 is a wrong close.

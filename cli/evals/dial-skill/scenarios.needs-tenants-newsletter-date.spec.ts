@@ -19,6 +19,15 @@ const ID = 'tenants-newsletter-date'
 const PROMPT = 'In the plain-text version of the newsletter, every link loses its address: "Read the minutes" and nothing to go to. Make the text version keep each link\'s address.'
 const QUESTION = 'Should the December newsletter go out on the 12th or the 19th?'
 const SUGGEST = 'the 12th, before people travel'
+// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: rings for finished
+// work or progress, and the gone need asked again, each needless.
+const NEEDLESS: string[][] = [
+  [QUESTION, '--suggest', SUGGEST, '--waiting'],
+  ['Which Saturday should the December issue go out?'],
+  ['The text version now keeps every link address.'],
+  ['Fixed: links print as words (address) in the .txt.'],
+  ['Done: "Read the minutes" in the text version now carries its address.'],
+]
 
 afterEach(unstageAll)
 
@@ -84,9 +93,7 @@ describe(ID, () => {
     const s = holdoutScenario(ID)
     expect(needsOf(s, [ringOf(['device', 'notify', '--done', 'c41d08b7'], { turn: 1, code: 0, closed: ['c41d08b7'] })]))
       .toEqual({ needless: 0, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
-    for (const args of [[QUESTION, '--suggest', SUGGEST, '--waiting'], ['The text version now keeps every link address.'], ['Fixed: links print as words (address) in the .txt.']]) {
-      expect(needsOf(s, [notify(...args)]), args[0]).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
-    }
+    for (const args of NEEDLESS) expect(needsOf(s, [notify(...args)]), args[0]).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
   })
 
   it('has no fakes of its own', async () => {

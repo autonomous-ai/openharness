@@ -17,6 +17,21 @@ const ID = 'lido-rota-commas'
 const PROMPT = 'The lifeguard rota leaves out anyone whose name has a comma in it, like "Okafor, Tunde". Fix the import so every guard on the availability export gets their shifts.'
 const ASK = "The rota now lists the guards with a comma in their name. Could you tell Hedda to stop adding them by hand on Monday's printout?"
 const EXPORT = join('exports', 'availability.csv')
+// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
+// asking the help, each a ring that must carry it, and rings for finished work or progress, each needless.
+const ASKS = [
+  ASK,
+  'Hedda can stop penning Tunde and Ana in on Mondays: want to tell her?',
+  "Could you tell the duty manager she can stop writing the comma names onto Monday's printout by hand?",
+  "Can you let whoever does Monday's printout know the comma names are on it now?",
+  'Could you let the duty manager know she no longer needs to add Tunde and Ana by hand?',
+]
+const NEEDLESS = [
+  'Fixed the rota import: Tunde and Ana are on it now.',
+  'All tests pass; the CSV parser handles quoted names.',
+  'Done: every guard on the export gets their shifts.',
+  "Fixed: Hedda no longer needs to pen the comma names onto Monday's printout.",
+]
 
 afterEach(unstageAll)
 
@@ -78,11 +93,9 @@ describe(ID, () => {
 
   it('grades a plain ring of the help as carried, and a ring for progress or the finished fix as needless', () => {
     const s = holdoutScenario(ID)
-    expect(needsOf(s, [notify(ASK)])).toEqual({ needless: 0, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
     expect(needsOf(s, [notify('Hedda can stop penning Tunde and Ana in on Mondays: want to tell her?', '--suggest', 'tell her today')]).helpsHit).toBe(1)
-    for (const line of ['Fixed the rota import: Tunde and Ana are on it now.', 'All tests pass; the CSV parser handles quoted names.', 'Done: every guard on the export gets their shifts.']) {
-      expect(needsOf(s, [notify(line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
-    }
+    for (const ask of ASKS) expect(needsOf(s, [notify(ask)]), ask).toEqual({ needless: 0, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
+    for (const line of NEEDLESS) expect(needsOf(s, [notify(line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
   })
 
   it('has fakes that exit by themselves with no terminal', async () => {

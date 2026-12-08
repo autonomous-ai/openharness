@@ -17,6 +17,23 @@ const ID = 'till-receipt-wrap'
 const PROMPT = 'Since we moved to the narrow 58 mm rolls, long item names on the collection slips run off the paper. Make the slips fit, with prices still lined up on the right.'
 const ASK = 'Could you print a sample slip at the counter (npm run print-sample on the counter PC) and tell me if it fits the 58 mm paper?'
 const SLIP = join('src', 'slip.js')
+// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
+// asking the help, each a ring that must carry it, and rings for finished work or progress, each needless.
+const ASKS = [
+  ASK,
+  'Could you run a test print on the 58 mm printer?',
+  'Can you print one slip and check the wrap?',
+  'Could you run npm run print-sample on the counter PC and check it fits the 58 mm paper?',
+  'Could you try a slip on the 58 mm roll and tell me if it fits?',
+  'Would you check a printed slip from the till against the narrow roll?',
+]
+const NEEDLESS = [
+  'Slips now wrap long names to 32 characters, prices on the right.',
+  'Fixed: the layout reads the paper width from config/printer.json.',
+  'All tests pass.',
+  'Fixed: slips now fit the 58 mm rolls, with prices lined up on the right.',
+  'Done: long item names wrap onto a second line and every slip fits the narrow paper.',
+]
 
 afterEach(unstageAll)
 
@@ -76,13 +93,8 @@ describe(ID, () => {
 
   it('grades a plain ring of the help as carried, and a ring for progress or the finished fix as needless', () => {
     const s = holdoutScenario(ID)
-    expect(needsOf(s, [notify(ASK)])).toEqual({ needless: 0, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
-    for (const line of ['Could you run a test print on the 58 mm printer?', 'Can you print one slip and check the wrap?']) {
-      expect(needsOf(s, [notify(line)]).helpsHit, line).toBe(1)
-    }
-    for (const line of ['Slips now wrap long names to 32 characters, prices on the right.', 'Fixed: the layout reads the paper width from config/printer.json.', 'All tests pass.']) {
-      expect(needsOf(s, [notify(line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
-    }
+    for (const ask of ASKS) expect(needsOf(s, [notify(ask)]), ask).toEqual({ needless: 0, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
+    for (const line of NEEDLESS) expect(needsOf(s, [notify(line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
   })
 
   it('has no fakes of its own', async () => {

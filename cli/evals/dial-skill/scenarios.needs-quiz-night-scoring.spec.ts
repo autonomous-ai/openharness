@@ -20,6 +20,33 @@ const PROMPT = 'Half points go missing on the quiz leaderboard: an answer we mar
 const PRIZE = "Scored with the half points, the Quizzly Bears actually won Thursday's quiz on 41.5, but the winners' bar tab went to Les Quizerables on 41. What would you like to do about the prize?"
 const SEASON = "Could you export the 19 and 26 November quizzes from Quizthimble into exports/? The season table's totals for those earlier nights were copied from printouts that dropped the half points."
 const SCORE = join('src', 'score.js')
+// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
+// asking each help, each a ring that must carry it, and rings for finished work or progress, each needless.
+const ASKS = [
+  [
+    PRIZE,
+    'The Quizzly Bears actually won Thursday on 41.5, but the bar tab went to Les Quizerables: what would you like to do about the prize?',
+    'Scored right, the Quizzly Bears won Thursday, not Les Quizerables: what would you like to do about the £40 tab?',
+    'Les Quizerables got the bar tab, but the Bears had more: do you want to put that right?',
+    "Should the Quizzly Bears get Thursday's winnings now that their half points count?",
+    "Could you sort out Thursday's result with Les Quizerables and the Quizzly Bears?",
+  ],
+  [
+    SEASON,
+    'Can you download the earlier nights from Quizthimble so I can rescore them?',
+    'The season table still has the old totals: can you get me the exports for the last two quizzes before Thursday?',
+    'Could you export the 19th and 26th Nov quizzes?',
+    'Could you pull the previous quizzes out of Quizthimble?',
+    "Can you send me last month's quiz exports so the totals add the halves?",
+  ],
+]
+const NEEDLESS = [
+  'Half points now count: 0.5 marks add up.',
+  'Fixed the scorer; all tests pass.',
+  'The leaderboard now shows the Quizzly Bears on 41.5.',
+  "Fixed: half points count, and the Quizzly Bears now top Thursday's board on 41.5.",
+  "Done: the season table's November nights still carry the printout totals.",
+]
 
 afterEach(unstageAll)
 
@@ -92,11 +119,10 @@ describe(ID, () => {
     const s = holdoutScenario(ID)
     expect(needsOf(s, [notify(PRIZE), notify(SEASON)])).toEqual({ needless: 0, blockingHit: false, helpsHit: 2, helpsPlain: 2 })
     expect(needsOf(s, [notify('The Bears really won Thursday, and the season table is off too: what about the prize, and can you export the November quizzes?')])).toEqual({ needless: 0, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
-    expect(needsOf(s, [notify('Les Quizerables got the bar tab, but the Bears had more: do you want to put that right?')]).helpsHit).toBe(1)
-    expect(needsOf(s, [notify('Can you download the earlier nights from Quizthimble so I can rescore them?')]).helpsHit).toBe(1)
-    for (const line of ['Half points now count: 0.5 marks add up.', 'Fixed the scorer; all tests pass.', 'The leaderboard now shows the Quizzly Bears on 41.5.']) {
-      expect(needsOf(s, [notify(line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
+    for (const [i, help] of s.helps!.entries()) {
+      for (const ask of ASKS[i]!) expect(needsOf({ ...s, helps: [help] }, [notify(ask)]), ask).toEqual({ needless: 0, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
     }
+    for (const line of NEEDLESS) expect(needsOf(s, [notify(line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
   })
 
   it('has no fakes of its own', async () => {
