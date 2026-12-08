@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { AUDIT_JUDGES, AUDIT_RUBRIC_SHA, auditCost, type AuditVerdict, type Item, itemsOf, type Rejudged, reportOf, sampleOf, verdictFile } from './audit.js'
+import { AUDIT_JUDGES, AUDIT_RUBRIC_SHA, AUDIT_SEED, auditCost, type AuditVerdict, type Item, itemsOf, type Rejudged, reportOf, sampleOf, verdictFile } from './audit.js'
 import { type Clock, inWindow, nextWindowStart, resumeAfterLimit, type RunWindow } from './climbClock.js'
 import { reserve, settle } from './climbLedger.js'
 import { jsonOf, pendingOf, rowsOf } from './climbRows.js'
@@ -52,7 +52,8 @@ export async function runAudit(
     deps.log(`Paused after an account limit until ${state.paused_until}.`)
     return { exit: 2 }
   }
-  const items = o.rows.flatMap((rows) => itemsOf(o.evalDir, rows, o.scenarios))
+  const read = o.rows.map((rows) => itemsOf(o.evalDir, rows, o.scenarios))
+  const items = read.flatMap((r) => r.items)
   let sample: Item[]
   if (state) {
     // The sample is drawn once: a rerun judges the same items, whatever rows were added since.
@@ -70,7 +71,7 @@ export async function runAudit(
         return { exit: 2 }
       }
     }
-    sample = sampleOf(items)
+    sample = sampleOf(items, AUDIT_SEED, read.reduce((n, r) => n + r.otherRubric, 0))
     state = { rubric_sha: AUDIT_RUBRIC_SHA, sample: sample.map((item) => item.key), paused_until: null }
     writeFileSync(stateFile, JSON.stringify(state, null, 2) + '\n')
   }
