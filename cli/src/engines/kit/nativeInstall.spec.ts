@@ -8,7 +8,8 @@ import type { EngineInstallRecipe } from '../../lib/engineInstall.js'
 import { ENUMERATION_ATTEMPTS } from './nativeFiles.js'
 import { createNativeInstallations, NATIVE_INSTALL_WORKER } from './nativeInstall.js'
 
-const fixture = vi.hoisted(() => ({ failSync: false, argv: [] as string[], onSync: undefined as undefined | (() => number | void), onDirectoryOpen: undefined as undefined | (() => void) }))
+const fixture = vi.hoisted(() => ({ failSync: false, argv: [] as string[], onSync: undefined as undefined | (() => number | void),
+  onDirectoryOpen: undefined as undefined | (() => void), onLstat: undefined as undefined | ((path: string) => void) }))
 vi.mock('../../lib/engineLaunch.js', () => ({ buildEngineInstallationArgv: () => fixture.argv }))
 vi.mock('node:fs', async original => {
   const actual = await original<typeof import('node:fs')>()
@@ -18,6 +19,10 @@ vi.mock('node:fs', async original => {
       fixture.onDirectoryOpen?.()
       return directory
     },
+    lstatSync: ((...args: Parameters<typeof actual.lstatSync>) => {
+      fixture.onLstat?.(String(args[0]))
+      return actual.lstatSync(...args)
+    }) as typeof actual.lstatSync,
     fsync: (_fd: number, done: (error: Error | null) => void) => {
       const delay = fixture.onSync?.()
       const finish = () => done(fixture.failSync ? Error('fixture unavailable disk') : null)
@@ -33,7 +38,7 @@ beforeEach(() => {
   directory = join(root, 'claims')
   const home = join(root, 'home'); mkdirSync(home, { mode: 0o700 })
   environment = { HOME: home, PATH: '/usr/bin:/bin' }
-  fixture.failSync = false; fixture.onSync = undefined; fixture.onDirectoryOpen = undefined
+  fixture.failSync = false; fixture.onSync = undefined; fixture.onDirectoryOpen = undefined; fixture.onLstat = undefined
   fixture.argv = [process.execPath, '-e', `require('node:fs').appendFileSync(${JSON.stringify(join(root, 'installed'))}, 'one\\n')`]
 })
 afterEach(() => { rmSync(root, { recursive: true, force: true }); vi.restoreAllMocks() })
@@ -486,4 +491,49 @@ it('holds oversized installation history without replaying or changing saved rec
   expect(result).toMatchObject({ complete: false, detail: expect.stringContaining('automatic recovery limit') })
   expect(install.dispatch).not.toHaveBeenCalled()
   expect(readFileSync(join(directory, '00000000.json'), 'utf8')).toBe(original)
+})
+
+/** Reads once per lstat of the history's authority record, that one lstat taking 21 ms of the clock: the process losing
+ *  the CPU there on a busy machine. Every launch whose executable is there reads `status`, so one such stall held it. */
+async function eachAuthorityStall<T>(read: () => Promise<T>): Promise<T[]> {
+  const now = performance.now.bind(performance)
+  let lost = 0, lstats = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => now() + lost)
+  fixture.onLstat = path => { if (path === `${directory}.authority`) lstats++ }
+  await read()
+  const results: T[] = []
+  for (let stalled = 1; stalled <= lstats; stalled++) {
+    let seen = 0
+    fixture.onLstat = path => { if (path === `${directory}.authority` && ++seen === stalled) lost += 21 }
+    results.push(await read())
+  }
+  // The history's own check and the one inside the result's confirmation both read it.
+  expect(lstats).toBeGreaterThan(12)
+  return results
+}
+
+it('confirms a completed installation when the process loses the CPU while checking its history', async () => {
+  const physical = join(root, 'physical'), alias = join(root, 'alias')
+  mkdirSync(physical, { mode: 0o700 }); symlinkSync(physical, alias)
+  directory = join(alias, 'claims')
+  await controller().ensure('opencode', recipe, environment, 'request', () => true)
+  complete()
+  const results = await eachAuthorityStall(() => controller().status('opencode', 'request', () => true))
+  expect(results.filter(result => !result?.complete)).toEqual([])
+})
+
+it('finds no installation for another engine when the process loses the CPU while checking the history', async () => {
+  await controller().ensure('opencode', recipe, environment, 'failed-request', () => true)
+  complete(undefined, 1)
+  const results = await eachAuthorityStall(() => controller().status('codex', 'unrelated-request', () => true))
+  expect(results.filter(result => result !== null)).toEqual([])
+})
+
+it('holds when a history record changes while its ownership is confirmed', async () => {
+  await controller().ensure('opencode', recipe, environment, 'failed-request', () => true)
+  complete(undefined, 1)
+  const later = new Date(Date.now() + 60_000)
+  fixture.onSync = () => { utimesSync(`${directory}.authority`, later, later) }
+  expect(await controller().status('codex', 'unrelated-request', () => true))
+    .toMatchObject({ complete: false, detail: expect.stringContaining('installation ownership') })
 })
