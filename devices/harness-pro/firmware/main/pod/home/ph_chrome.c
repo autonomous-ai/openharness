@@ -61,13 +61,6 @@ pod_scene_t ph_room_scene(const pod_model_t *m, const pod_agent_t *a)
     return ph_has_recap(a) || (u && u->kind == POD_UNREAD_FINISHED) ? POD_SCENE_RELAX : POD_SCENE_REST;
 }
 
-void ph_room_floor(ht_scene_t *s, int cx, int foot, int w)
-{
-    uint16_t shade = C(ph_mix(0x000000, PH_ROOM_BG, 12));
-    int sw = w * 3 / 4;
-    pod_grad_aa(s, cx - sw / 2, foot - 14, sw, 28, 14, shade, shade);
-}
-
 enum { NAME_MAX_W = 640 };
 
 // A title centred on x = 360 and on y = cy (the room's name), cut with an ellipsis at NAME_MAX_W.
@@ -90,7 +83,7 @@ void ph_title(ht_scene_t *s, const char *t, int cy)
 
 void ph_room_chrome(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, const pod_agent_t *a)
 {
-    f->scene->background = C(PH_ROOM_BG);
+    f->scene->background = C(PH_AGENT_BG);
     ph_title(f->scene, a->name, ph_band_count(nav, m, NULL) > 0 ? PH_NAME_CY_BAND : PH_NAME_CY);
 }
 

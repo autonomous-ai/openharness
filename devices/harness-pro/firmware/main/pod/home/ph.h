@@ -13,6 +13,8 @@ enum { PH_GROUND = 0x221F1D, PH_RAISED = 0x2C2826, PH_BORDER = 0x47413C, PH_EDGE
        PH_RUN = 0x3EE05B, PH_FOCUS = 0x3EE05B };
 // The room's dark tokens (Pets design, "Look (dark)"): the scene ground, ink, muted ink, and the working green.
 enum { PH_ROOM_BG = 0x221F1D, PH_ROOM_INK = 0xEFE7DE, PH_ROOM_MUTED = 0x8F8790, PH_ROOM_GREEN = 0x3EE05B };
+// The ground of the agent room, Recap and Talk: the Harness Max's black (its GROUND, #4900). Other screens keep PH_ROOM_BG.
+enum { PH_AGENT_BG = 0x000000 };
 // Home's cover cards (gradient top, bottom per main engine), the name and numeral ink on them, and the status tints.
 enum { PH_HOME_BG = 0x151413,
        PH_TINT_CODEX1 = 0x4F6CF2, PH_TINT_CODEX2 = 0x1C2A78, PH_TINT_CLAUDE1 = 0xE0805A, PH_TINT_CLAUDE2 = 0x7A3420,
@@ -88,7 +90,7 @@ void ph_card_art(ht_scene_t *, int cx, int cy, int side, const pod_model_t *, co
 // ---- Agent, Recap, Talk, Notices, Update (ph_agent.c, ph_recap.c, ph_talk.c, ph_inbox.c, ph_ota.c) ----
 // Agent and Recap draw the pet's room (ph_room, below): no bar, the agent's name, its pet and its bubble.
 void ph_view_agent(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
-// Recap (mockup "the pet signs it", group centred): a finished or failed agent's recap on a navy ground, no title: a speech bubble (x 60, 600 wide, only as
+// Recap (mockup "the pet signs it", group centred): a finished or failed agent's recap on the Max's black (PH_AGENT_BG), no title: a speech bubble (x 60, 600 wide, only as
 // tall as its text: 28 px above and below, 34 at the sides, at most 8 ph_rg_36 rows 46 px apart; failed: pink). A tail under its bottom left, then the who
 // row: the pet (RELAX, REST when failed) in a 150 px box at x 16 and the agent's name (ph_sb_34) beside it, centred on the pet. The group is centred
 // vertically (40 px clear at least). 8 rows or fewer: no hit, no scroll, a vertical drag scrolls the host's pane. Longer: up to 16 rows (row 16 lighter and
@@ -102,7 +104,7 @@ void ph_view_talk(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t 
 // Ms to its next change: the pet's next step, never sooner than the 66 ms beat (the listening scene costs a frame each).
 uint32_t ph_talk_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
 // Today's listening (sending) screen for that name and engine, for a voice reply to any agent; started_ms is the recording's (the send's) start. Adds the
-// full-screen POD_A_TALK hit while not sending, last. name NULL or "": the room's ground alone. ph_view_talk and ph_talk_next_ms call these with the frame's agent.
+// full-screen POD_A_TALK hit while not sending, last. name NULL or "": the black ground (PH_AGENT_BG) alone. ph_view_talk and ph_talk_next_ms call these with the frame's agent.
 void ph_talk_scene(pod_out_frame_t *, const char *engine, const char *name, bool sending, uint32_t started_ms, uint32_t now_ms);
 uint32_t ph_talk_scene_next_ms(const char *engine, const char *name, bool sending, uint32_t started_ms, uint32_t now_ms);
 // Notices: "Notices" at the left with "N new" after it, then rows from y 120, 170 px apart, three visible, scrolled by rows: the asking agents
@@ -159,7 +161,7 @@ int ph_toast(pod_out_frame_t *, const pod_model_t *, const pod_unread_t *u, uint
 // ---- Bubbles (ph_bubble.c): the speech, thought and "you" bubbles of the pet's room (mockup .sp .th .yo, .td, .bell) ----
 typedef enum { PH_SPEECH, PH_SPEECH_BAD, PH_THOUGHT, PH_YOU } ph_bubble_kind_t;
 // A bubble with its top-left at (x, y), w wide. SPEECH fill #F7F2EA / ink #1B1918 / muted #7B746C; SPEECH_BAD #F3D9DA / #9B5A5F;
-// THOUGHT fill #2C2826 with a 2 px #47413C edge, ink #EFE7DE, muted #ADA6AD; YOU #C6AAEF / #1D1426. Corner radius 30 (THOUGHT 40),
+// THOUGHT fill #2C2826 with a 2 px #6A625B edge (3.5:1 on the room's black, #4900), ink #EFE7DE, muted #ADA6AD; YOU #C6AAEF / #1D1426. Corner radius 30 (THOUGHT 40),
 // padding 22 px above and below, 28 px left and right; rows are f->height apart.
 // Tail: a 36 px square turned 45 degrees (the part that shows is one anti-aliased triangle, ~42 px wide, 22 px proud).
 //   tail_dir 0: points DOWN from the bottom edge, its middle at x = tail_x (absolute screen x).
@@ -187,7 +189,7 @@ void ph_thought_dots(ht_scene_t *, int x0, int y0, int x1, int y1);
 // A bell glyph (18 x 22 px, top-left (x, y)) and `count` after it (ph_sb_26), both #006FFF.
 void ph_bell(ht_scene_t *, int x, int y, int count);
 
-// ---- The room (ph_chrome.c, ph_agent.c): one pet at a time on its floor, thinking or speaking in a bubble ---------------------
+// ---- The room (ph_chrome.c, ph_agent.c): one pet at a time, thinking or speaking in a bubble ---------------------
 // The scene the room plays for the agent: WORK while working, ASK while asking, RELAX when it has a recap (or an unread FINISHED entry) and did not fail, else REST (failed, offline, nothing to say).
 pod_scene_t ph_room_scene(const pod_model_t *, const pod_agent_t *);
 // A working agent's scene, for the room and the Home card alike: the builder (WORK_ALT) when its turn drew it and its pet
@@ -195,12 +197,10 @@ pod_scene_t ph_room_scene(const pod_model_t *, const pod_agent_t *);
 pod_scene_t ph_work_scene(const pod_agent_t *);
 // The agent's pet in `scene`, 2x, its feet on `foot`, centred on cx (an engine with no pet: its 72 px logo or the ">_" outline). Returns the top of what is drawn.
 int ph_room_pet(ht_scene_t *, const pod_model_t *, const pod_agent_t *, pod_scene_t scene, int cx, int foot, uint32_t now_ms, uint32_t started_ms);
-// The room's frame: the scene ground (PH_ROOM_BG), no glow (a flat block bands and shows its edge), the agent's name centred on x 360 (ph_title:
+// The room's frame: the scene ground (PH_AGENT_BG), no glow (a flat block bands and shows its edge), the agent's name centred on x 360 (ph_title:
 // ph_sb_26, cut with an ellipsis at 640 px) on y PH_NAME_CY, PH_NAME_CY_BAND while the band shows (ph_band_count). No dots.
 void ph_room_chrome(pod_out_frame_t *, const pod_nav_t *, const pod_model_t *, const pod_agent_t *);
-// A faint floor shadow (one pod_grad_aa, 12 % black, a 28 px pill 3/4 of w wide), centred on x = cx and on y = foot.
-void ph_room_floor(ht_scene_t *, int cx, int foot, int w);
-// The room itself (the Agent screen): chrome, floor, the pet (2x, feet on y = foot) and the state's bubble and line.
+// The room itself (the Agent screen): chrome, the pet (2x, feet on y = foot) and the state's bubble and line.
 void ph_room(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // Ms to the room's next change: the pet scene's next step (never sooner than POD_PH_ANIM_MS: a 2x pet redraws a lot), and the status line's second.
 uint32_t ph_room_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);

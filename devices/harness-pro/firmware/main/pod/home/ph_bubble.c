@@ -15,7 +15,7 @@ enum { PAD_Y = 22, PAD_X = 28, MAX_ROWS = 6, MUTED_GAP = 6, TAIL_W = 21, TAIL_H 
 static const struct { unsigned fill, edge, ink, muted; } LOOK[] = {
     [PH_SPEECH]     = {0xF7F2EA, 0, 0x1B1918, 0x7B746C},
     [PH_SPEECH_BAD] = {0xF3D9DA, 0, 0x9B5A5F, 0x9B5A5F},
-    [PH_THOUGHT]    = {0x2C2826, 0x47413C, 0xEFE7DE, 0xADA6AD},
+    [PH_THOUGHT]    = {0x2C2826, 0x6A625B, 0xEFE7DE, 0xADA6AD},   // edge lifted to 3.5:1 on the room's black (#4900); only the room draws it
     [PH_YOU]        = {0xC6AAEF, 0, 0x1D1426, 0x1D1426},
 };
 

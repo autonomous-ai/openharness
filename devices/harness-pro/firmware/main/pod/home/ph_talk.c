@@ -67,7 +67,7 @@ static talk_who_t talk_who(const pod_nav_t *nav, const pod_model_t *m)
 void ph_talk_scene(pod_out_frame_t *f, const char *engine, const char *name, bool sending, uint32_t started_ms, uint32_t now_ms)
 {
     ht_scene_t *s = f->scene;
-    s->background = C(PH_ROOM_BG);
+    s->background = C(PH_AGENT_BG);
     if (!name || !*name) return;
     ph_title(s, name, PH_NAME_CY);   // Talk shows no band: the name stays at the top
     if (!pod_pet_for(engine)) {   // no pet: the effect alone
@@ -76,7 +76,6 @@ void ph_talk_scene(pod_out_frame_t *f, const char *engine, const char *name, boo
         return;
     }
     const int cx = 360, foot = PET_FOOT;
-    ph_room_floor(s, cx, foot, 420);
     const pod_scene_t scene = sending ? POD_SCENE_SEND : POD_SCENE_LISTEN;
     const int side = 260, h = pod_pet_ink_h(engine, scene, side, 16);   // ph_room_pet's own pet, at 2x
     if (h) pod_pet_draw(s, cx - side / 2, foot - h / 2 - side / 2, side, engine, scene, now_ms, started_ms, 16);

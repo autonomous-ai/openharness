@@ -1,4 +1,4 @@
-// Pets room (the Agent screen): one pet at a time on its floor, 2x, thinking or speaking in a bubble (pro-edge2 "Room"). No command bar: the
+// Pets room (the Agent screen): one pet at a time on the Max's black (no floor shadow), 2x, thinking or speaking in a bubble (pro-edge2 "Room"). No command bar: the
 // name centred on top (ph_room_chrome), no dots. A finished or failed agent is not here: its RECAP frame draws the recap (ph_recap.c).
 //   working   WORK scene, a thought with the activity sentence (else the verb) and "<Verb>... m:ss" in green at y 612.
 //   resting   nothing to tell: REST scene and the thought "z z z".
@@ -26,7 +26,7 @@ int ph_room_pet(ht_scene_t *s, const pod_model_t *m, const pod_agent_t *a, pod_s
     const int side = scene == POD_SCENE_WORK_ALT ? ALT_SIDE : PET_SIDE;
     int h = pod_pet_ink_h(a->engine, scene, side, 16);
     if (!h) {
-        ph_card_art(s, cx, foot - 40, 72, m, a, PH_ROOM_BG, now_ms);
+        ph_card_art(s, cx, foot - 40, 72, m, a, PH_AGENT_BG, now_ms);
         return foot - 80;
     }
     int cy = foot - h / 2;
@@ -70,14 +70,13 @@ void ph_room(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t 
 {
     ht_scene_t *s = f->scene;
     const pod_agent_t *a = pod_view_agent_of(nav, m);
-    if (!a) { s->background = C(PH_ROOM_BG); return; }
+    if (!a) { s->background = C(PH_AGENT_BG); return; }
     pod_state_t st = pod_model_eff(m, a);
         pod_scene_t scene = ph_room_scene(m, a);
     ph_room_chrome(f, nav, m, a);
 
     if (st == POD_WORKING) {
         const int cx = 380, foot = 566;
-        ph_room_floor(s, cx - 40, foot, 400);
         int top = ph_room_pet(s, m, a, scene, cx, foot, now_ms, 0);
         char verb[POD_VERB_BYTES + 4], line[POD_VERB_BYTES + 24], t[12];
         capitalise(verb, sizeof verb, a->verb[0] ? a->verb : "Working");
@@ -90,14 +89,12 @@ void ph_room(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t 
     }
     if (st == POD_ASKING) {
         const int cx = 190, foot = 660;
-        ph_room_floor(s, cx, foot, 280);
         int top = ph_room_pet(s, m, a, scene, cx, foot, now_ms, 0);
         int h;
         speech(s, PH_SPEECH, pod_model_asks(m, a), 3, NULL, 40, 640, cx, top, &h);   // POD_ASKING: never NULL
         return;
     }
     const int cx = 360, foot = 566;
-    ph_room_floor(s, cx, foot, 320);
     int top = ph_room_pet(s, m, a, scene, cx, foot, now_ms, 0);
     if (st == POD_OFFLINE) thought(s, "My machine is offline.", &ph_sb_32, 60, 480, 2, cx, top);
     else thought(s, "z z z", &ph_sb_32, 120, 190, 1, cx, top);
