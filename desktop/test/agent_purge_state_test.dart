@@ -51,6 +51,19 @@ void main() {
     expect(app.allPanes, isNot(contains(pane)));
   });
 
+  // The dialog opens for a stopped terminal; one started again from elsewhere while it was up is
+  // still Stop's, not Delete's, so its machine is never asked.
+  test('a running terminal is refused without asking its machine; a stopped one is deleted', () async {
+    app.stateOf('m')!.agents = [Agent(id: 't0', name: 'Terminal', engine: 'terminal', createdAt: created, status: 'running')];
+    expect((await app.purgeAgent('m', 't0')).error, 'A terminal keeps no conversation. Stop it instead.');
+    expect(connection.purges, isEmpty);
+    expect(app.stateOf('m')!.agents.any((a) => a.id == 't0'), isTrue);
+    app.stateOf('m')!.agents = [Agent(id: 't0', name: 'Terminal', engine: 'terminal', createdAt: created, status: 'stopped')];
+    expect((await app.purgeAgent('m', 't0')).error, isNull);
+    expect(connection.purges.map((p) => p['mode']), ['inspect', 'delete']);
+    expect(app.stateOf('m')!.agents.any((a) => a.id == 't0'), isFalse);
+  });
+
   test('a harness that never bound a conversation is named by no session', () async {
     app.stateOf('m')!.agents = [Agent(id: 'a0', name: 'Codex', engine: 'codex', createdAt: created)];
     expect((await app.purgeAgent('m', 'a0')).error, isNull);
