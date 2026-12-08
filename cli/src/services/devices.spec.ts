@@ -12736,7 +12736,11 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             return { listener, transcribe }
           }
 
-          it('records, waits for its poll, then the words go to it and the card closes', async () => {
+          // On a window's tab too, where the press asks only for a sentence no later route lifts (cableHost.ts voiceRefusal).
+          it.each<[string, typeof TAB | null]>([
+            ['with no window', null],
+            ['with a window on its tab', TAB],
+          ])('records, waits for its poll, then the words go to it and the card closes, %s', async (_, swarms) => {
             const { listener } = await pressing(async (dial, id, port) => {
               dial.voice({ agentId: ID, replyId: id })
               await vi.advanceTimersByTimeAsync(1_000)
@@ -12745,7 +12749,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
               await eventually(() => expect(framed(dial, 'voice.transcript'))
                 .toEqual([expect.objectContaining({ agentId: ID, text: WORDS })]))
               expect(await poll).toEqual({ text: reply(id, ASK) })
-            })
+            }, undefined, swarms)
             expect(left(listener)).toEqual([])
           })
 

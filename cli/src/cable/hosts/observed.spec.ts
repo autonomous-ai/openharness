@@ -3431,6 +3431,27 @@ describe('ObservedSource actions', () => {
       }
     })
 
+    // A press is refused only where its send would be at once (replySends.ts route: voiceRefusal's sentence, no routeSoon),
+    // and with the same words: an Orca chat's app's sentence comes first there too.
+    it('the sentence that no later route lifts is the one its send says at once, in a terminal and an Orca chat, in every state', () => {
+      const chats = createOrcaChatAdapter({ run: async () => ({ code: 0, stdout: '' }), onPath: () => null, exists: () => false,
+        platform: 'darwin', worktreeOf: () => undefined, log: () => {} })
+      const places = [['ghostty', { TERM_PROGRAM: 'ghostty' }, CLAUDE_PLUGIN_OFF],
+        ['an Orca chat', { ORCA_AGENT_SESSION_ID: '6f1d2c3b-4a5e-4f60-8172-93a4b5c6d7e8' }, 'Type in Orca for chats.']] as const
+      for (const [place, hostHints, sentence] of places) {
+        for (const state of ['off', 'unknown', 'on'] as const) {
+          const { actions, plugin } = fakeActions()
+          plugin.set(SETTINGS, state)
+          const { src, ev } = setup({ actions: { ...actions, adapters: [...actions.adapters, chats] }, claudeRoots })
+          src.ingest(ev('session-start', { transcriptPath: IN_HOME, hostHints }))
+          const [agent] = src.list()
+          const lasting = src.lastingRefusal(agent)
+          expect(lasting, `${place}, ${state}`).toBe(state === 'off' ? sentence : undefined)
+          expect(lasting, `${place}, ${state}`).toBe(src.routeSoon(agent) === undefined ? src.voiceRefusal(agent) : undefined)
+        }
+      }
+    })
+
     it('no lasting sentence, and no settings read, for an agent a route reaches, an ended one or a Codex one', () => {
       const { actions, ready } = fakeActions()
       const { src, ev } = setup({ actions })
