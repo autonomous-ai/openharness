@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AutonomousDeviceInput, type DeviceInputDeps } from './deviceInput.js'
 import { deviceErrorText } from './cardText.js'
+import { MoveGate } from '../lib/hostMove/gate.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { SessionInputDelivery } from '../lib/sessionInput.js'
 import { TERMINAL_LEASE_REFUSED, type ProcessIdentity, type TerminalActionResult } from '../lib/terminalTypes.js'
@@ -998,6 +999,7 @@ describe('keys a client presses (agent_keys)', () => {
   function door(over: {
     resolve?: KeyRequestDeps['resolve']
     held?: KeyRequestDeps['held']
+    moveGate?: MoveGate
     taken?: (agentId: string, key: string) => TerminalActionResult | Promise<TerminalActionResult>
     lock?: AutonomousDeviceInput
     writes?: string[]
@@ -1007,6 +1009,7 @@ describe('keys a client presses (agent_keys)', () => {
     const press = createKeyRequest({
       resolve: over.resolve ?? here,
       held: over.held ?? (() => false),
+      moveGate: over.moveGate ?? new MoveGate(),
       key: async (agentId, key) => {
         writes.push(`${agentId} ${key}`)
         return await over.taken?.(agentId, key) ?? ok
@@ -1177,6 +1180,27 @@ describe('keys a client presses (agent_keys)', () => {
     expect(await t.ask({ agentId: 'h1', keys: ['Down', 'Enter'] })).toEqual({ ok: true, pressed: 2 })
   })
 
+  // A move holds what reaches the agent while its engine stops in one pane and starts in another (lib/hostMove/gate.ts):
+  // a key pressed then lands in the pane being replaced.
+  it('presses nothing while the agent changes host, PANE_BUSY, counted as in use, and presses once the move lets it go', async () => {
+    const moveGate = new MoveGate()
+    const t = door({ moveGate })
+    moveGate.hold('h1')
+    expect(await t.ask({ agentId: 'h1', keys: ['Down', 'Enter'] })).toEqual(busy)
+    expect(t.writes).toEqual([])
+    expect(moveGate.touched('h1')).toBe(true)
+    await moveGate.release('h1')
+    expect(await t.ask({ agentId: 'h1', keys: ['Down', 'Enter'] })).toEqual({ ok: true, pressed: 2 })
+    expect(t.writes).toEqual(['h1 Down', 'h1 Enter'])
+  })
+
+  it('stops at the key a move began before, the keys before it pressed, it and the rest not', async () => {
+    const moveGate = new MoveGate()
+    const t = door({ moveGate, taken: (id, key) => { if (key === 'Down') moveGate.hold(id); return ok } })
+    expect(await t.ask({ agentId: 'h1', keys: ['Down', 'Enter', 'Enter'] })).toEqual({ ok: false, code: 'KEY_NOT_TAKEN', key: 'Enter', pressed: 1 })
+    expect(t.writes).toEqual(['h1 Down'])
+  })
+
   it('as the core wires it: a message goes whole before the keys, a held control refuses them, and none is taken while they press', async () => {
     vi.useFakeTimers()
     vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -1187,7 +1211,7 @@ describe('keys a client presses (agent_keys)', () => {
     })
     const inputs = createInput(run.deps)
     const press = createKeyRequest({
-      resolve: (id) => agents.get(id), held: (id) => inputs.input.controlHeld(id),
+      resolve: (id) => agents.get(id), held: (id) => inputs.input.controlHeld(id), moveGate: new MoveGate(),
       key: (id, key) => run.deps.terminal.keyTerminalAction(id, key),
       alone: (id, until, write) => inputs.deviceInput.exclusiveWrite(id, until, write),
     })
