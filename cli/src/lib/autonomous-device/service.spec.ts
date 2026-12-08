@@ -243,6 +243,24 @@ describe('Autonomous device local-agent service', () => {
     expect((await f.service.request('device', f.send())).receipt).toMatchObject({ state: 'unknown' })
     expect(f.submit).toHaveBeenCalledTimes(1)
   })
+  // Typed into a running turn, which holds it as its follow-up (lib/sessionInput.ts TYPED_MID_TURN): written, no turn of its
+  // own to come. The lamp's receipt has no `taken`, and `started` would tie it to that turn, usually the person's.
+  it('keeps a delivery typed into a running turn delivered, with no error', async () => {
+    const f = fixture(); await f.service.request('device', f.send())
+    const deliveryId = f.submit.mock.calls[0][2]
+    f.service.delivery({ deliveryId, sessionId: 'agent', state: 'delivered' })
+    f.service.delivery({ deliveryId, sessionId: 'agent', state: 'unknown', reason: 'typed_mid_turn' })
+    expect(f.service.receipt('device', 'intent1')).toMatchObject({ state: 'delivered', error: null })
+    f.service.turnEnded('agent')
+    expect(f.service.receipt('device', 'intent1')).toMatchObject({ state: 'delivered', error: null })
+  })
+  it('settles any other unknown delivery unknown', async () => {
+    const f = fixture(); await f.service.request('device', f.send())
+    const deliveryId = f.submit.mock.calls[0][2]
+    f.service.delivery({ deliveryId, sessionId: 'agent', state: 'delivered' })
+    f.service.delivery({ deliveryId, sessionId: 'agent', state: 'unknown', reason: 'prompt_mismatch' })
+    expect(f.service.receipt('device', 'intent1')).toMatchObject({ state: 'unknown', error: { code: 'prompt_mismatch' } })
+  })
   it('correlates completion only to the delivery whose start was observed', async () => {
     const f = fixture(); await f.service.request('device', f.send())
     f.service.turnEnded('agent')
