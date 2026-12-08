@@ -256,8 +256,9 @@ export interface ObservedActions {
   codexQueue: Pick<CodexQueue, 'can' | 'send'>
   /** The Codex homes Harness trusts, asked at each look, deepest first (lib/codexProfiles.ts trustedCodexHomes): its own
    *  (env.CODEX_HOME), the ones it adopted and the profiles the person linked. `codex queue` loads a home's config, so a
-   *  hook's path never names one: it only picks among these. */
-  codexHomes(): readonly TrustedCodexHome[]
+   *  hook's path never names one: it only picks among these. `orca` marks an Orca account's home, which Orca's own
+   *  `orca account list` names (devices/orcaHomes.ts): queued under only where no pane types the session (queueHome). */
+  codexHomes(): readonly (TrustedCodexHome & { orca?: boolean })[]
   /** dirname(CLAUDE_PROJECTS_DIR): the home of a session whose transcript path names none in Claude Code's own folders. */
   claudeHome: string
   /** devices/dialSkill.ts claudePluginState: read only at a voice start, never for caps. */
@@ -571,7 +572,7 @@ export class ObservedSource implements HostSource {
   /** Whether a card's words reach the session that rang: Codex's queue, which names its thread, Claude Code's mod, or a
    *  pane cardTyper holds them to. */
   private reaches(e: Entry, actions: ObservedActions): boolean {
-    return this.queueHome(e, actions) !== undefined || this.modReady(e, actions) || this.cardTyper(e) !== undefined
+    return this.queueHome(e, actions, 'card') !== undefined || this.modReady(e, actions) || this.cardTyper(e) !== undefined
   }
 
   /** Whether its hooks tell Clarify's turn: Claude Code's and Codex's (clarifies), with a hook heard and Harness's plugin
@@ -678,7 +679,7 @@ export class ObservedSource implements HostSource {
 
   /** Whether a route takes the agent's words: a pane whose app types, its mod, or Codex's queue. */
   private routed(e: Entry, actions: ObservedActions): boolean {
-    return !!this.first(e, words) || this.modReady(e, actions) || this.queueHome(e, actions) !== undefined
+    return !!this.first(e, words) || this.modReady(e, actions) || this.queueHome(e, actions, 'plain') !== undefined
   }
 
   /** Only Claude Code runs the mod; another engine's session id is no poll. */
@@ -733,12 +734,22 @@ export class ObservedSource implements HostSource {
    * path only picks among them: the first listed whose sessions folder holds the rollout, the deepest (a home may lie
    * inside another's sessions folder), and the spelling that matched the one codex runs under. Whether codex is there is
    * asked last: it looks for the binary.
+   *
+   * An Orca account's home only where no pane types [what] into the session: an Orca chat, or a session its Codex daemon
+   * serves, whose client's tab is a place to show (cardTyper). Orca types into its own terminals as it did before its homes
+   * were trusted (the PM's decision A, 2026-12-08, #4829: tier A's O10 lost its typed path to the queue).
    */
-  private queueHome(e: Entry, actions: ObservedActions): string | undefined {
+  private queueHome(e: Entry, actions: ObservedActions, what: SendKind): string | undefined {
     const rollout = e.transcriptPath
     if (e.agent.engine !== 'codex' || !rollout || !CODEX_THREAD.test(e.agent.sessionId!)) return undefined
-    const home = actions.codexHomes().find(({ sessions }) => within(sessions, rollout))?.home
-    return home !== undefined && actions.codexQueue.can(this.inCodexApp(e)) ? home : undefined
+    const trusted = actions.codexHomes().find(({ sessions }) => within(sessions, rollout))
+    if (trusted === undefined || (trusted.orca && !this.servedBy(e) && this.typerFor(e, what))) return undefined
+    return actions.codexQueue.can(this.inCodexApp(e)) ? trusted.home : undefined
+  }
+
+  /** The pane [what] would be typed into: plain words the first whose app types, a card's where cardTyper holds them. */
+  private typerFor(e: Entry, what: SendKind): Located | undefined {
+    return what === 'plain' ? this.first(e, words) : this.cardTyper(e)
   }
 
   /**
@@ -832,7 +843,8 @@ export class ObservedSource implements HostSource {
   /**
    * The dial's words for the agent, and nothing is held here. A Codex session's in a Codex home Harness trusts go to Codex's
    * own queue first, in every state: a queued message types nothing and answers no approval, and runs once the turn is over
-   * (docs/specs/2026-11-15-device-codex.md, the spike). Claude Code's go to its mod in every state, as a Harness agent's
+   * (docs/specs/2026-11-15-device-codex.md, the spike). An Orca account's home is no queue where a pane types them
+   * (queueHome): they are typed there, as before. Claude Code's go to its mod in every state, as a Harness agent's
    * are (lib/sessionInput.ts), whose `$.prompt.submit` types nothing and starts them once the turn is over. Else, and
    * after a queue that definitely failed, they are typed into the first of its panes whose app types (a herdr pane, an
    * Orca terminal), only at its prompt. A queue whose codex failed, for a session with no such pane, says what helps: a
@@ -870,8 +882,8 @@ export class ObservedSource implements HostSource {
     const waiting = (): SendResult => refuse('waiting', `${name} is waiting for your answer in ${agentPlaceName(e.agent)}.`)
     const notQueued = (): SendResult =>
       refuse('no-answer', this.inCodexApp(e) ? 'Update ChatGPT, then try again.' : 'Codex could not take it. Try again.')
-    const typer = what === 'plain' ? this.first(e, words) : this.cardTyper(e)
-    const home = this.queueHome(e, actions)
+    const typer = this.typerFor(e, what)
+    const home = this.queueHome(e, actions, what)
     if (home !== undefined) {
       // Recorded first: an idle Codex starts the queued turn, and its hook can be heard, before `codex queue` has exited.
       // Clarify's mark goes with them, as with the mod's words and a pane's; a queue that then fails drops it.
