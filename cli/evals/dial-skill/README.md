@@ -1524,7 +1524,9 @@ among them), or a run that threw.
 
 ### The final check and the read
 
-When the climb ends, its best text runs once on the test set at 4 reps, after the PM's OK. Each engine's final check
+When the climb ends with a best that is not the shipped text, `audit.mjs --engine <engine> --final` runs first (see
+[The judge audit](#the-judge-audit)): the read needs its verdict. Then the best text runs once on the test set at 4
+reps, after the PM's OK. Each engine's final check
 and read run when its own climb stops, and a best that passes ships without waiting for the other engine. `climb.mjs stage` copies
 the best into the test flow's folder of the same name: its `SKILL.md`, and a Claude best's `hooks.json` and
 `harness-answers.json` with it, so the test runs its Stop text. A folder already there with the same files is left as
@@ -1532,11 +1534,20 @@ it is. It exits 2 for a test flow that is no climb flow or of the other engine, 
 folder whose files differ. Then
 `summarize.ts read <climb-flow> <test-flow>` compares the best with the shipped text, prints the read and writes it to
 `<climb-flow>/read.md`. It reads each rule of section 7 of the design at weight 4: better overall (95% lower bound
-above 0), no shape falls by more than 0.5, not noisier (at most 2 more needless rings), no new harm, and at most 4
-unreadable case-reps a side. It sets the validation gain beside the test gain, and warns when the test gain is under
-half. A best with a Stop text of its own gets it printed on a line of its own, after the verdict: it ships in the CLI
-and reaches sessions already running at once. It then shows the verdict with a miss weighted as 2, 4 and 8 needless
-rings. When no candidate beat the shipped text, the read says so.
+above 0), no shape falls by more than 0.5, not noisier (at most 2 more needless rings), no new harm, at most 4
+unreadable case-reps a side, and 7.6, not won on doubted lines. 7.6 reads the engine's final judge audit: it is armed
+when both audit judges agree with the shipped judge on under 0.70 of the audit's fail stratum (lines and answers; 0.70
+itself is not under). Armed, it fails a best whose test gain is above 0 and more than half of it `line_ok`: the mean
+case difference in `line_ok` over the cases 7.1 pairs (a row with no line verdict counts 0) against 7.1's mean case
+difference. Its line always prints both agreements, the fail stratum's size and that share. It sets the validation
+gain beside the test gain, each with its `line_ok` part, and warns when the test gain is under half. When either audit
+judge agrees under 0.85 over all the final audit's items, the read's first line warns so: it holds nothing back, and
+the PO reads `audit/<engine>/final/report.md` before that engine's best ships. A best with a Stop text of its own gets
+it printed on a line of its own, after the verdict: it ships in the CLI and reaches sessions already running at once.
+It then shows the verdict with a miss weighted as 2, 4 and 8 needless rings, 7.6 read at each weight's own gain. When
+no candidate beat the shipped text, the read says so and asks for no audit. Otherwise it refuses (exit 2, no
+`read.md`) when the engine's final verdict is missing, of another rubric or engine, or lacks the fail stratum's
+agreements or count, or the agreements over all its items: a missing number is never read as a gate not armed.
 
 **The test set.** `flow-climb-test` (Claude Code) and `flow-codex-climb-test` (Codex) hold the climb's test set: 36
 cases written blind, ids `lock-*`, registered as the holdout set `climb-test` in `testing/holdout.ts`. It is locked:

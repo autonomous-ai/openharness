@@ -5,7 +5,7 @@
 // npx tsx evals/dial-skill/summarize.ts read <climb-flow> <test-flow>: once the climb stopped, the climb's best against
 // the shipped text on the test set, beside validation; prints the read and writes it to <climb-flow>/read.md.
 import { readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { writeSummaries } from './lib/summarize.js'
 
 if (process.argv[2] === 'read') {
@@ -30,9 +30,26 @@ if (process.argv[2] === 'read') {
   if (best !== 'baseline') {
     // Loaded here, so the plain summary loads none of the climb's code: climbRows reaches lib/agents.ts, which looks
     // claude up on PATH as it loads.
-    const [{ readOf }, { rowsOf }, { loadScenarios, shapeOf, splitIdOf }, { stopTextOf }] = await Promise.all([
+    const [{ readOf }, { rowsOf }, { loadScenarios, shapeOf, splitIdOf }, { stopTextOf }, audit] = await Promise.all([
       import('./lib/climbRead.js'), import('./lib/climbRows.js'), import('./lib/scenarios.js'), import('./lib/climbFlows.js'),
+      import('./lib/audit.js'),
     ])
+    // Rule 7.6 reads the engine's final judge audit. A number missing from it is no reading: `undefined < 0.7` is false,
+    // so it would read as a gate not armed (Decision 18).
+    const refuse = (why: string): never => {
+      console.error(`${climbFlow}: ${why}`)
+      process.exit(2)
+    }
+    const engine = audit.engineOf(climb)
+    const verdict = audit.finalVerdict(dirname(resolve(climbFlow)), engine)
+      ?? refuse(`no final judge audit of ${audit.ENGINE_NAMES[engine]}; run audit.mjs --engine ${engine} --final first.`)
+    if (verdict.rubric_sha !== audit.AUDIT_RUBRIC_SHA || verdict.engine !== engine) refuse('the final judge audit is of another rubric or engine; run it again.')
+    const group = (name: string) => {
+      const [fable, opus, items]: unknown[] = [verdict.agreement?.[`fable-same/${name}`], verdict.agreement?.[`opus-rewritten/${name}`], verdict.counts?.[name]]
+      return typeof fable === 'number' && typeof opus === 'number' && typeof items === 'number' ? { fable, opus, items } : null
+    }
+    const failed = group(`${engine}-fail`) ?? refuse('the final judge audit has no fail stratum to read 7.6 from.')
+    const overall = group('all') ?? refuse('the final judge audit has no agreement over all its items.')
     const testIds: string[] = stateOf(testFlow).test_ids
     const byScenario = new Map(loadScenarios().map((s) => [s.id, shapeOf(s)]))
     // Split ids name the engine after the scenario: `<scenario>.<agent>`.
@@ -53,6 +70,8 @@ if (process.argv[2] === 'read') {
       shapes,
       best,
       stopText,
+      failed,
+      overall,
     }).text
   }
   writeFileSync(join(climbFlow, 'read.md'), text + '\n')

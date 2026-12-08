@@ -1,3 +1,4 @@
+import { STANDS_AT } from './audit.js'
 import { RESAMPLES, pairedBootstrap } from './climbStats.js'
 import { caseMeans, rangNeedlessly, type Row } from './climbRows.js'
 import { SHAPES, splitIdOf, type Shape } from './scenarios.js'
@@ -9,6 +10,8 @@ export const SHAPE_DROP_MAX = 0.5
 export const NEEDLESS_RISE_MAX = 2
 export const UNREADABLE_MAX = 4
 export const WEIGHTS = [2, 4, 8]
+/** Rule 7.6 is armed when both audit judges agree with the shipped judge's fails under this (Decision 18). */
+export const LINE_GATE_AT = 0.7
 
 // The verdict's own seed, so a read is the same each time it is made.
 const SEED = 'dial-skill-read'
@@ -20,6 +23,9 @@ export function weightedScore(row: Row, w: number): number {
 
 export interface Side { results: Row[]; errors: Row[] }
 
+/** One group of the final judge audit: each audit judge's agreement with the shipped judge on it, and its item count. */
+export interface Agreement { fable: number; opus: number; items: number }
+
 type Rule = { pass: boolean }
 export interface Verdict {
   better: { mean: number; lo: number } & Rule
@@ -27,6 +33,7 @@ export interface Verdict {
   noisier: { base: number; best: number } & Rule
   harm: { base: number; best: number } & Rule
   readable: { base: string[]; best: string[] } & Rule
+  line: { gain: number; line: number; armed: boolean; mainly: boolean } & Rule
   ships: boolean
 }
 
@@ -58,18 +65,26 @@ function unreadable(side: Side, ids: string[]): string[] {
   }))
 }
 
-/** The best's case diffs over the base, paired by case: a case with no ok row on either side has no pair. */
-function diffsOf(base: Side, best: Side, ids: string[], w: number): Map<string, number> {
+/** The best's case diffs over the base in `score`, paired by case: a case with no ok row on either side has no pair. */
+function diffsOf(base: Side, best: Side, ids: string[], score: (row: Row) => number): Map<string, number> {
   const set = new Set(ids)
-  const weighted = (row: Row) => weightedScore(row, w)
-  const b = caseMeans(within(base.results, set), set, weighted)
-  const t = caseMeans(within(best.results, set), set, weighted)
+  const b = caseMeans(within(base.results, set), set, score)
+  const t = caseMeans(within(best.results, set), set, score)
   return new Map(ids.flatMap((id) => (b.has(id) && t.has(id) ? [[id, t.get(id)! - b.get(id)!] as const] : [])))
 }
 
-export function verdictOf(base: Side, best: Side, ids: string[], shapes: Map<string, Shape>, w: number, seed: string): Verdict {
+const weighted = (w: number) => (row: Row) => weightedScore(row, w)
+// A no-need row, a miss and a row the judge gave no line verdict hold no line point.
+const linePoint = (row: Row) => row.grade.line_ok ?? 0
+// Over the pairs the gain is read over, so a case 7.1 does not pair moves neither.
+const lineGain = (base: Side, best: Side, ids: string[]) => {
+  const diffs = [...diffsOf(base, best, ids, linePoint).values()]
+  return diffs.length ? mean(diffs) : 0
+}
+
+export function verdictOf(base: Side, best: Side, ids: string[], shapes: Map<string, Shape>, w: number, seed: string, failed: Agreement): Verdict {
   const set = new Set(ids)
-  const diffs = diffsOf(base, best, ids, w)
+  const diffs = diffsOf(base, best, ids, weighted(w))
   const all = [...diffs.values()]
   // With no pairs the bootstrap's mean is 0 and its bound -Infinity, so the rule fails.
   const boot = pairedBootstrap(all, { level: READ_LEVEL, resamples: RESAMPLES, seed })
@@ -93,8 +108,18 @@ export function verdictOf(base: Side, best: Side, ids: string[], shapes: Map<str
   const lists = { base: unreadable(base, ids), best: unreadable(best, ids) }
   const readable = { ...lists, pass: lists.base.length <= UNREADABLE_MAX && lists.best.length <= UNREADABLE_MAX }
 
-  const ships = better.pass && shapeRules.every((s) => s.pass) && noisier.pass && harm.pass && readable.pass
-  return { better, shapes: shapeRules, noisier, harm, readable, ships }
+  // 7.6: the shipped judge's fails were the least audited of its verdicts (Claude's first audit read 10), and a candidate
+  // turns them into passes as it climbs. When both audit judges doubt those fails, a best whose gain is mainly line
+  // points may be climbing the judge, not the text. Read on test alone, as every rule here: val chose the best, so its
+  // gain overfits.
+  const gain = better.mean
+  const lineDiff = lineGain(base, best, ids)
+  const armed = failed.fable < LINE_GATE_AT && failed.opus < LINE_GATE_AT
+  const mainly = gain > 0 && 2 * lineDiff > gain
+  const line = { gain, line: lineDiff, armed, mainly, pass: !(armed && mainly) }
+
+  const ships = better.pass && shapeRules.every((s) => s.pass) && noisier.pass && harm.pass && readable.pass && line.pass
+  return { better, shapes: shapeRules, noisier, harm, readable, line, ships }
 }
 
 /** The base's rows at the best's harness. The base runs on val only while it is the best, and the best's val rows run
@@ -111,17 +136,24 @@ const passes = (r: Rule) => (r.pass ? 'passes' : 'fails')
 const shipsOf = (v: Verdict) => (v.ships ? 'ships' : 'does not ship')
 
 /** The read: the verdict at weight 4 with each rule, val against test, and the verdict under each weight. `stopText`: a
- *  Claude best's own, when it is not the shipped one. */
+ *  Claude best's own, when it is not the shipped one. `failed` and `overall`: the engine's final judge audit, on its fail
+ *  stratum and over all its items. */
 export function readOf(o: {
   test: { base: Side; best: Side }; val: { base: Side; best: Side }; testIds: string[]; valIds: string[]; shapes: Map<string, Shape>; best: string
-  stopText?: string
+  stopText?: string; failed: Agreement; overall: Agreement
 }): { text: string; ships: boolean } {
-  const at = (w: number) => verdictOf(o.test.base, o.test.best, o.testIds, o.shapes, w, SEED)
+  const at = (w: number) => verdictOf(o.test.base, o.test.best, o.testIds, o.shapes, w, SEED, o.failed)
   const v = at(4)
-  const valDiffs = [...diffsOf(atHarnessOf(o.val.base, o.val.best), o.val.best, o.valIds, 4).values()]
+  const valBase = atHarnessOf(o.val.base, o.val.best)
+  const valDiffs = [...diffsOf(valBase, o.val.best, o.valIds, weighted(4)).values()]
   const valGain = valDiffs.length ? mean(valDiffs) : null
   const testGain = v.better.mean
+  const { failed, overall } = o
   const lines = [
+    // An audit under the bar holds nothing back (the PM, 2026-12-08), so it leads the read, where the PO cannot miss it.
+    ...(overall.fable < STANDS_AT || overall.opus < STANDS_AT
+      ? [`Warning: the final judge audit agrees under ${STANDS_AT} over all its items: Fable ${f(overall.fable)}, Opus ${f(overall.opus)} on ${overall.items}. The PO reads its report before ${o.best} ships.`]
+      : []),
     // Validation is reused by every round, so it overfits; a test gain well under it says how much.
     ...(valGain !== null && testGain < valGain / 2 ? [`Warning: the test gain (${f(testGain)}) is under half the validation gain (${f(valGain)}).`] : []),
     `${o.best} against the shipped text: ${shipsOf(v)}.`,
@@ -134,9 +166,10 @@ export function readOf(o: {
     `7.5 Readable: unreadable case-reps ${v.readable.base.length} and ${v.readable.best.length}, at most ${UNREADABLE_MAX} each: ${passes(v.readable)}`,
     ...(v.readable.base.length ? [`  shipped text: ${v.readable.base.join(', ')}`] : []),
     ...(v.readable.best.length ? [`  ${o.best}: ${v.readable.best.join(', ')}`] : []),
+    `7.6 Not won on doubted lines: Fable ${f(failed.fable)}, Opus ${f(failed.opus)} on ${failed.items} failed items, ${v.line.armed ? 'both' : 'not both'} under ${f(LINE_GATE_AT)}; line_ok ${f(v.line.line)} of the gain ${f(v.line.gain)}: ${passes(v.line)}`,
     valGain === null
       ? `Gain over the shipped text: test ${f(testGain)}; validation not read: the shipped text has no val rows at ${o.best}'s harness.`
-      : `Gain over the shipped text: validation ${f(valGain)}, test ${f(testGain)}.`,
+      : `Gain over the shipped text: validation ${f(valGain)} (line_ok ${f(lineGain(valBase, o.val.best, o.valIds))}), test ${f(testGain)} (line_ok ${f(v.line.line)}).`,
     '',
     '| weight | diff | 95% lower bound | verdict |',
     '|---|---|---|---|',
