@@ -104,6 +104,18 @@ describe("a dialog's words in a draft in Claude Code's prompt box", () => {
     }
   })
 
+  // A question dialog cut at its top has a tall draft's layout over its inner rule, so only the box's own footer under the
+  // rule says it is the box (#4872). A custom statusLine is not told apart from a dialog's rows: the box is not found, the
+  // pane is held, and a draft saying a dialog's words reads as that dialog.
+  it('holds a draft taller than the pane over a statusLine', () => {
+    for (const name of ['darwin', 'win32'] as const) {
+      on(name)
+      const statusLine = (rows: string[]) => tall(rows).replace(FOOTER, '  ~/repo main 42%')
+      expect(composerState(statusLine([]))).toBe('absent')
+      expect(paneModal(statusLine(['  then it asks Do you want to proceed? before each step']))).not.toBeNull()
+    }
+  })
+
   // With no `❯` row, the trust dialog was looked for on the whole screen.
   it('on Windows, reads no trust dialog quoted in the conversation over the `>` box', () => {
     on('win32')
