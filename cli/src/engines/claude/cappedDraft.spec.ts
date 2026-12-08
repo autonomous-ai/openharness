@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { stripVTControlCharacters } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
+import { claudeCappedRule } from '../kit/pane.js'
 import { composerState } from './composer.js'
 import { screen } from './screen.js'
 
@@ -145,5 +146,58 @@ describe('a draft row the person typed with `↑ 3 more` in it', () => {
     // The conversation at the edge above the row: no box.
     expect(composerState(tall('⏺ answer', words))).toBe('absent')
     expect(composerState(tall('⏺ answer', rule))).toBe('absent')
+  })
+})
+
+/**
+ * Issue #4834: after `/rename`, Claude Code 2.1.339 draws the session's name at the end of the box's top rule, the capped
+ * one too: `─── ↑ 8 more ────…──── harness-po ─`. These are real panes of Claude Code 2.1.339 after `/rename harness-po`,
+ * with a draft of about 1500 characters typed and no Enter, read as above at 100x27 and 60x40.
+ */
+describe('a capped Claude Code 2.1.339 prompt box after `/rename`', () => {
+  const renamedFixture = (size: string) =>
+    readFileSync(new URL(`./__fixtures__/capped-draft-renamed-2.1.339-${size}.txt`, import.meta.url), 'utf8')
+  const renamed = [renamedFixture('100x27'), renamedFixture('60x40')]
+  const NAMED_RULE = /^─{3,} ↑ \d+ more ─+ harness-po ─$/
+
+  it('the captures show the capped rule ending in the name, and no `❯` row under it', () => {
+    for (const capture of renamed) {
+      const lines = stripVTControlCharacters(capture).split('\n')
+      const top = lines.findIndex(line => NAMED_RULE.test(line))
+      expect(top).toBeGreaterThan(0)
+      expect(lines.slice(top).some(line => /^[❯>]/.test(line))).toBe(false)
+    }
+  })
+
+  it('takes the Enter: the box is found, nothing holds the delivery', () => {
+    for (const name of ['darwin', 'win32'] as const) {
+      on(name)
+      for (const capture of renamed) {
+        expect(composerState(capture)).toBe('ready')
+        expect(screen.inspect(capture)).toMatchObject({ messageHold: null, question: null })
+      }
+    }
+  })
+
+  it('never reads a draft row the person typed as the top rule', () => {
+    for (const capture of renamed) {
+      const typed = lastDraftRow(capture, '  ─── ↑ 3 more ─── harness-po ─')
+      const lines = typed.split('\n')
+      expect(claudeCappedRule(lines)).toBe(lines.findIndex(line => NAMED_RULE.test(stripVTControlCharacters(line))))
+      expect(composerState(typed)).toBe('absent')
+    }
+  })
+
+  it('a dialog under the renamed capped rule still holds the Enter', () => {
+    for (const capture of renamed) {
+      // Its rows right under the rule, indented one column or at the edge, are not a draft's.
+      for (const row of [' Do you want to proceed?', 'Do you want to proceed?']) {
+        expect(composerState(lastDraftRow(capture, row))).toBe('absent')
+        expect(screen.inspect(lastDraftRow(capture, row)).messageHold).not.toBeNull()
+      }
+      const ruled = withFooter(capture, `${RULE}\n Do you want to proceed?\n ❯ 1. Yes\n   2. No`)
+      expect(composerState(ruled)).toBe('absent')
+      expect(screen.inspect(ruled).messageHold).not.toBeNull()
+    }
   })
 })
