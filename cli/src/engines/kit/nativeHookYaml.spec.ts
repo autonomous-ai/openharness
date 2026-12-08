@@ -353,3 +353,29 @@ describe('the pane names in Hermes\' terminal.client_env_passthrough', () => {
       + ' sessions from a shared Hermes gateway (Hermes 0.22+) will not bind to their harness')
   })
 })
+
+// The preparation's deadline bounds the disk, not the read: a config near the token limit takes 1.2 s to read on an
+// M-series Mac, and a machine four times slower or busier lost a healthy install to it (#4896).
+describe('a slow read of the settings', () => {
+  const rule = () => ({ ...HERMES_HOOK_SETTINGS, home })
+  const command = (at: string) => `node /fixture/notify.mjs --port 4242 --data-dir /fixture/data --hermes-home ${at} --engine hermes`
+  beforeEach(() => { vi.spyOn(console, 'log').mockImplementation(() => {}); vi.spyOn(console, 'error').mockImplementation(() => {}) })
+
+  it('takes the hooks when reading the config takes 6 s of the clock and the disk answers at once', async () => {
+    const clock = testClock()
+    const text = Array.from({ length: 6_000 }, (_, at) => `key_${at}: value # a note`).join('\n') + '\n'
+    const lex = Lexer.prototype.lex
+    let read = false
+    vi.spyOn(Lexer.prototype, 'lex').mockImplementation(function* (this: Lexer, ...args: Parameters<Lexer['lex']>) {
+      const first = !read && args[0] === text
+      yield* lex.apply(this, args)
+      if (first) { read = true; clock.now += 6_000 }
+    })
+    writeFileSync(join(home, 'config.yaml'), text)
+    const installed = await installNativeYamlHooks(rule(), command, home)
+    expect(vi.mocked(console.error).mock.calls).toEqual([])
+    expect(installed).toBe(true)
+    expect(read).toBe(true)
+    expect(readFileSync(join(home, 'config.yaml'), 'utf8')).toContain(`--hermes-home ${home}`)
+  })
+})
