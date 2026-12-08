@@ -1552,7 +1552,8 @@ ${agent('claude-opus-5-5')}
 
     expect(out.status).toBe(3)
     expect(out.stderr).toContain('account limit reached: pass stopped; report it, do not switch accounts')
-    expect(jsonl('baseline', 'errors.jsonl')).toMatchObject([{ failure_class: 'account_limited', judge_retries: 0 }])
+    // The rings its run showed in turn 1, which bound the line calls its grading may have made (lib/climbRows.ts).
+    expect(jsonl('baseline', 'errors.jsonl')).toMatchObject([{ failure_class: 'account_limited', judge_retries: 0, rings: 1 }])
     expect(jsonl('baseline', 'errors.jsonl')).toHaveLength(1)
     expect(jsonl('baseline', 'results.jsonl')).toEqual([])
     expect(callsMade()).toEqual(['judge'])
