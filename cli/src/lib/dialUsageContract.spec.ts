@@ -60,14 +60,17 @@ describe('the dial usage vocabulary', () => {
     expect(DIAL_DERIVED_METRICS).toEqual(expect.arrayContaining(['dial_value_week_installations', 'dial_value_28d_installations']))
   })
 
-  // The names sent to the PM for the dial skill's use (docs/plans/2026-11-26-dial-skill-usage-design.md).
-  it('names the dial skill\'s use: seventeen names, six of them computer flags', () => {
+  // The names sent to the PM for the dial skill's use (docs/plans/2026-11-26-dial-skill-usage-design.md), and those of
+  // the open cards an agent keeps (docs/plans/2026-12-08-dial-needs-list-design.md, "Measures").
+  it('names the dial skill\'s use: twenty-four names, six of them computer flags', () => {
     expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_(skill|notice)_(?!waiting_)/.test(m)).sort()).toEqual([
       'dial_skill_claude_installation_days', 'dial_skill_codex_installation_days', 'dial_notice_installation_days',
       'dial_notice_claude', 'dial_notice_codex', 'dial_notice_other', 'dial_notice_claude_installation_days',
       'dial_notice_codex_installation_days', 'dial_notice_other_installation_days', 'dial_notice_shown',
       'dial_notice_no_dial', 'dial_notice_limited', 'dial_notice_proceeding', 'dial_notice_waiting', 'dial_notice_plain',
       'dial_notice_present', 'dial_notice_present_roused',
+      'dial_notice_reminded', 'dial_notice_reminder_closed', 'dial_notice_reminder_rang', 'dial_notice_open_max_1',
+      'dial_notice_open_max_2_3', 'dial_notice_open_max_4_10', 'dial_notice_limited_full',
     ].sort())
     expect(DIAL_FLAG_METRICS.filter((m) => /^dial_(skill|notice)_(?!waiting_)/.test(m)).sort()).toEqual([
       'dial_skill_claude_installation_days', 'dial_skill_codex_installation_days', 'dial_notice_installation_days',

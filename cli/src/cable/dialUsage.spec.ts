@@ -831,6 +831,7 @@ describe('createDialUsage', () => {
       usage.turnEnded(id)
       usage.turnAnnounced(id)
       usage.turnStarted(id, true)
+      usage.noticeOpen(id, 4)
     }
     usage.voiceEnded({ outcome: 'sent', agentId: 'a', since: Date.now(), spoken: Date.now() })
     vi.advanceTimersByTime(DAY_MS)
@@ -1514,6 +1515,20 @@ describe('the dial skill\'s use', () => {
     for (const name of DIAL_RETIRED_METRICS) expect(added).not.toContain(name)
   })
 
+  // From this CLI on the devices answer `limited` only at a full limit (docs/plans/2026-12-08-dial-needs-list-design.md):
+  // its own name tells those from an older CLI's, whose limits also refused a card for its timing.
+  it('limited counts limited_full', () => {
+    const { usage, count } = rig()
+    usage.noticed('claude', 'shown', 'waiting')
+    usage.noticed('codex', 'no dial', 'plain')
+    usage.noticed('agent', 'not needed', 'plain')
+    expect(count('dial_notice_limited_full')).toBe(0)
+    usage.noticed('codex', 'limited', 'plain')
+    usage.noticed('agent', 'limited', 'waiting')
+    expect(count('dial_notice_limited_full')).toBe(2)
+    expect(count('dial_notice_limited')).toBe(2)
+  })
+
   // Each notice's wait is its own (services/devices.ts noticeWait). An answer not from the dial is held 10 s for its words.
   it('a notice its agent closed within 10 minutes is a ring answered, once', () => {
     const { usage, count, prefixed } = rig()
@@ -1656,6 +1671,73 @@ describe('the dial skill\'s use', () => {
     usage.stopNotNudged('codex', 'cooldown')
     expect(added).toEqual(['dial_stop_claude_no_nudge_no_dial', 'dial_stop_codex_no_nudge_cooldown'])
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('a reminder, the cards closed and rung after it are counted', () => {
+    const { usage, added } = rig()
+    usage.noticeReminded()
+    usage.noticeReminderClosed()
+    usage.noticeReminderClosed()
+    usage.noticeReminderRang()
+    usage.noticeReminded()
+    expect(added).toEqual(['dial_notice_reminded', 'dial_notice_reminder_closed', 'dial_notice_reminder_closed',
+      'dial_notice_reminder_rang', 'dial_notice_reminded'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  // docs/plans/2026-12-08-dial-needs-list-design.md, "Decided (PO and PM ...)" 4: an agent counts in every bucket it
+  // reaches, at once, with no end-of-day timer. A bucket reached counts the ones under it too, so an agent whose open
+  // cards came all at once (restored cards moved onto it) counts as one that rang them one by one.
+  it('an agent counts once a day in each open bucket it reaches, at the card that reaches it', () => {
+    const { usage, prefixed } = rig()
+    const open = () => prefixed('dial_notice_open_max_')
+    usage.noticeOpen('a', 0)
+    expect(open()).toEqual([])
+    usage.noticeOpen('a', 1)
+    expect(open()).toEqual(['dial_notice_open_max_1'])
+    usage.noticeOpen('a', 1)
+    usage.noticeOpen('a', 2)
+    expect(open()).toEqual(['dial_notice_open_max_1', 'dial_notice_open_max_2_3'])
+    usage.noticeOpen('a', 3)
+    usage.noticeOpen('a', 1)
+    usage.noticeOpen('a', 2)
+    expect(open()).toEqual(['dial_notice_open_max_1', 'dial_notice_open_max_2_3'])
+    usage.noticeOpen('a', 4)
+    expect(open()).toEqual(['dial_notice_open_max_1', 'dial_notice_open_max_2_3', 'dial_notice_open_max_4_10'])
+    // Past ten by a move of restored cards: still the top bucket, counted once.
+    usage.noticeOpen('a', 12)
+    usage.noticeOpen('b', 5)
+    expect(open()).toEqual(['dial_notice_open_max_1', 'dial_notice_open_max_2_3', 'dial_notice_open_max_4_10',
+      'dial_notice_open_max_1', 'dial_notice_open_max_2_3', 'dial_notice_open_max_4_10'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('the open counts start again at the UTC day\'s turn', () => {
+    const { usage, prefixed } = rig()
+    const open = () => prefixed('dial_notice_open_max_')
+    usage.noticeOpen('a', 2)
+    // No timer turns the day: the next card after midnight does.
+    vi.setSystemTime(T0 + DAY_MS)
+    usage.noticeOpen('a', 1)
+    expect(open()).toEqual(['dial_notice_open_max_1', 'dial_notice_open_max_2_3', 'dial_notice_open_max_1'])
+    usage.noticeOpen('a', 2)
+    expect(open()).toEqual(['dial_notice_open_max_1', 'dial_notice_open_max_2_3', 'dial_notice_open_max_1',
+      'dial_notice_open_max_2_3'])
+  })
+
+  it('at most 256 open agents a day: later ones go uncounted, those held count as they grow; a stop forgets them', () => {
+    const { usage, count } = rig()
+    for (let i = 0; i < 260; i++) usage.noticeOpen(`n${i}`, 1)
+    expect(count('dial_notice_open_max_1')).toBe(256)
+    usage.noticeOpen('n0', 2)
+    usage.noticeOpen('n259', 2)
+    expect(count('dial_notice_open_max_2_3')).toBe(1)
+    vi.setSystemTime(T0 + DAY_MS)
+    usage.noticeOpen('n259', 1)
+    expect(count('dial_notice_open_max_1')).toBe(257)
+    usage.stop()
+    usage.noticeOpen('n259', 1)
+    expect(count('dial_notice_open_max_1')).toBe(258)
   })
 
   it('sets the Codex plugin\'s state flag, with no dial attached', () => {
