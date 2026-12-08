@@ -9899,15 +9899,16 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(calls('questionClose')).toEqual([[ID, id]])
     })
 
-    // Rule 8: with cards outliving turns, a turn's end stays silent until the agent closes its waiting card.
-    it('an agent\'s ordinary turn end stays silent while its waiting card from an earlier turn is open; a failed one rings', async () => {
+    // Cards outlive turns, and a card from an earlier turn no longer silences an alert turn end (#4825): one ring a turn.
+    it('an agent\'s alert turn end rings while its waiting card from an earlier turn is open; a failed one too', async () => {
       const { port, listener } = devices({ core: bound(), decideTier: null })
       listener.notice({ text: ASK, engine: 'claude', sessionId: 's-h1' })
       port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+      port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'processing', text: 'Working' } })
       port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'summary', text: 'done', recap: 'Built.' } })
       port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'summary', text: 'done', recap: 'Broke.', failed: true } })
-      await eventually(() => expect(calls('summary').map(([agentId, , , tier]) => [agentId, tier])).toEqual([['h1', 'silent'], ['h1', 'alert']]))
-      expect(logs).toContain('[cable] notify · silent · rule:notice · notice · 0ms')
+      await eventually(() => expect(calls('summary').map(([agentId, , , tier]) => [agentId, tier])).toEqual([['h1', 'alert'], ['h1', 'alert']]))
+      expect(logs.filter((line) => line.includes('rule:notice'))).toEqual([])
     })
 
     // Rule 8 (the PM, 2026-11-27): any open card keeps its agent's turn ends silent, a proceeding or plain one too, so a
@@ -10656,6 +10657,61 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       listener.notice({ text: LINE, engine: 'claude', sessionId: 's-h1' })
       summary(port, 'a2')
       await eventually(() => expect(tiers()).toEqual([['a2', 'alert']]))
+    })
+
+    // A card from an earlier turn rang in that turn, not this one (#4825): an agent that held one went silent for hours.
+    describe('with a waiting card from an earlier turn', () => {
+      const turn = (port: DevicesPort, kind: string) => port.card({ type: 'commander_event', agentId: 'h1', payload: { kind, text: 'Working' } })
+      /** A Harness agent's turn starts: its first card is the turn's mark. */
+      const starts = (port: DevicesPort) => { turn(port, 'turn_started'); turn(port, 'processing') }
+      /** Turn 1 rings a waiting card and ends silent under rule:notice; turn 2 runs to its done. */
+      const earlierCard = async (decideTier: DevicesDeps['decideTier'] | null = null) => {
+        const made = devices({ core: bound(), decideTier, now: () => Date.now() })
+        starts(made.port)
+        expect(made.listener.notice({ text: ASK, engine: 'claude', sessionId: 's-h1' })).toEqual(SHOWN)
+        turn(made.port, 'done')
+        summary(made.port, 'h1', { tier: 'alert' })
+        await eventually(() => expect(tiers()).toEqual([['h1', 'silent']]))
+        starts(made.port)
+        turn(made.port, 'done')
+        return made
+      }
+      const noticeRule = () => logs.filter((line) => line.includes('rule:notice'))
+
+      it.each([['upstream', { tier: 'alert' }], ['here', {}]])('an alert turn end, decided %s, rings, and the card\'s row comes back', async (_, payload) => {
+        const { port } = await earlierCard()
+        summary(port, 'h1', payload)
+        await eventually(() => expect(tiers()).toEqual([['h1', 'silent'], ['h1', 'alert']]))
+        await eventually(() => expect(calls('replaceNotifications')).toEqual([[[{ agentId: 'h1', machineId: 'machine-1', question: true, text: ASK }]]]))
+        expect(noticeRule()).toEqual(['[cable] notify · silent · rule:notice · notice · 0ms'])
+        expect(calls('questionClose')).toEqual([])
+      })
+
+      it.each(['list', 'silent'])('a turn end at tier %s stays silent under rule:notice', async (tier) => {
+        const { port } = await earlierCard()
+        summary(port, 'h1', { tier })
+        await eventually(() => expect(tiers()).toEqual([['h1', 'silent'], ['h1', 'silent']]))
+        expect(noticeRule()).toEqual(Array(2).fill('[cable] notify · silent · rule:notice · notice · 0ms'))
+        expect(calls('replaceNotifications')).toEqual([])
+      })
+
+      it('a turn end decided here at tier list stays silent under rule:notice', async () => {
+        const { port } = await earlierCard(async () => ({ tier: 'list', by: 'test', detail: '', ms: 0 }))
+        summary(port, 'h1')
+        await eventually(() => expect(tiers()).toEqual([['h1', 'silent'], ['h1', 'silent']]))
+        expect(noticeRule()).toEqual(Array(2).fill('[cable] notify · silent · rule:notice · notice · 0ms'))
+      })
+
+      it('a new card rung in this turn keeps its alert turn end silent: one ring a turn', async () => {
+        vi.useFakeTimers()
+        const { port, listener } = await earlierCard()
+        await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
+        starts(port)
+        expect(listener.notice({ text: 'Waiting · Approve the deploy', engine: 'claude', sessionId: 's-h1' })).toEqual(SHOWN)
+        summary(port, 'h1', { tier: 'alert' })
+        await eventually(() => expect(tiers()).toEqual([['h1', 'silent'], ['h1', 'silent']]))
+        expect(noticeRule()).toEqual(Array(2).fill('[cable] notify · silent · rule:notice · notice · 0ms'))
+      })
     })
   })
 
@@ -14195,7 +14251,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             }, { over: decideTier })
           })
 
-          it('with a card of its agent open is silent by that, as any turn\'s', async () => {
+          // A card rung before the press is from an earlier turn, which no longer silences its end (#4825): Clarify's does.
+          it('with a card of its agent from before it open is silent by Clarify\'s turn', async () => {
             await onThree(async (all) => {
               const first = ring(all.listener, ASK)
               await advance(NOTICE_AGENT_MS)
@@ -14203,8 +14260,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
               await pressedOn(all, first, ASK)
               await ends(all)
               expect(tiers()).toEqual([[ID, 'silent']])
-              expect(silent()).toEqual([])
-              expect(logs).toContain('[cable] notify · silent · rule:notice · notice · 0ms')
+              expect(silent()).toHaveLength(1)
+              expect(logs.filter((line) => line.includes('rule:notice'))).toEqual([])
             })
           })
 
