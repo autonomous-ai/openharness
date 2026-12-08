@@ -21,16 +21,25 @@
  *   nothing more, and a notice of the turn its words start is answered `not needed` with no card; a Codex card offers
  *   Voice alone;
  * - a question the line cuts (docs/plans/2026-12-02-notice-long-design.md): the row and `--list` hold the line, a
- *   `needs.text` ask is answered the whole text, Voice quotes it whole, and a dial that never asks is sent none of it.
+ *   `needs.text` ask is answered the whole text, Voice quotes it whole, and a dial that never asks is sent none of it;
+ * - every app's card has Reply (docs/plans/2026-12-08-needs-reply-every-app-design.md, #4829): a Harness pane's card
+ *   offers Voice and Clarify, and the words spoken into it reach the pane by the core's delivery with the card quoted, the
+ *   row gone before the transcript; pressed while that agent works, the delivery is taken back after 20 s, the dial says
+ *   it is busy and the card stays;
+ * - a card whose session ended leaves the rows with no close and comes back, with no ring, once the same session is
+ *   listed again;
+ * - Claude Code with Harness's plugin off offers Voice on its card, which answers how to turn the plugin on and keeps it.
  * No line of the daemon's log holds a card's line, its id, the words or an outside session's id.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, type Dirent } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { heardClip } from '../src/cable/__fixtures__/heardClip.js'
-import { observedAgentId } from '../src/cable/hosts/observed.js'
+import { CLAUDE_PLUGIN_OFF, observedAgentId } from '../src/cable/hosts/observed.js'
+import { PANE_QUEUED_MS } from '../src/cable/paneDelivery.js'
+import { DIAL_PLUGIN_ID } from '../src/devices/dialSkill.js'
 import { LocalClient } from './harness/client.js'
 import { CodexOutside } from './harness/codexOutside.js'
 import { IsolatedDaemon, sourcesCli, until } from './harness/daemon.js'
@@ -129,6 +138,30 @@ const quoted = (id: string, line: string): string => `${WORDS}\n\nMy reply to yo
 /** Clarify's words as an agent is given them, the notice they are of after them, its age read as `quoted`'s. */
 const clarified = (id: string, text: string): string => `${CLARIFY}\n\nYour dial notice ${id}, asked AGO:\n> ${JSON.stringify(text)}`
 const ageless = (text: string): string => text.replace(/, asked (just now|\d+ min ago):\n/, ', asked AGO:\n')
+/** The prompts a Claude Code session took, as its transcript keeps them (fakeEngine.mjs writes Claude Code's records):
+ *  the file named by the session, under the engines' projects folder. None before it is written. */
+const prompts = (d: IsolatedDaemon, sessionId: string): string[] => {
+  const find = (dir: string): string | undefined => {
+    let entries: Dirent[]
+    try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return undefined }
+    for (const entry of entries) {
+      const path = join(dir, entry.name)
+      const found = entry.isDirectory() ? find(path) : entry.name === `${sessionId}.jsonl` ? path : undefined
+      if (found) return found
+    }
+    return undefined
+  }
+  const file = find(d.engineConfig.claudeProjectsDir)
+  if (!file) return []
+  return readFileSync(file, 'utf8').split('\n').flatMap((line) => {
+    try {
+      const record = JSON.parse(line) as { type?: string; message?: { content?: unknown } }
+      return record.type === 'user' && typeof record.message?.content === 'string' ? [record.message.content] : []
+    } catch {
+      return []
+    }
+  })
+}
 
 describe('the Needs you rows of a round dial', () => {
   let daemon: IsolatedDaemon | undefined
@@ -138,9 +171,12 @@ describe('the Needs you rows of a round dial', () => {
   let polls = new AbortController()
   const outside: Outside[] = []
   const children: ChildProcess[] = []
+  /** The windows a case opened: closed before their daemon, also after a failure. */
+  const windows: LocalClient[] = []
   afterEach(async () => {
     polls.abort()
     polls = new AbortController()
+    for (const window of windows.splice(0)) window.close()
     for (const child of children.splice(0)) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
     for (const engine of outside.splice(0)) await engine.close()
     await desk?.close()
@@ -278,10 +314,11 @@ describe('the Needs you rows of a round dial', () => {
     const listening = mod(d, engine.sessionId)
 
     const id = await rung(d, caller, cwd)
-    // Voice and Clarify are there once its mod's poll is held, which may be after its first frame.
+    // Clarify is there once its mod's poll is held, which may be after its first frame; Voice is there before, for a live
+    // Claude Code no route reaches answers its press with how to reach it (#4829).
     expect(await row(dial, (each) => each.id === id, 'the row')).toEqual({
       id, agentId: engine.id, name: 'fix-login', machine: expect.any(String), engine: 'claude', text: WAITING,
-      ageS: expect.any(Number), kind: 'card', act: expect.stringMatching(/^(vc)?$/), where: 'Ghostty', ring: true, take: true,
+      ageS: expect.any(Number), kind: 'card', act: expect.stringMatching(/^vc?$/), where: 'Ghostty', ring: true, take: true,
     })
     await withVoice(dial, id, 'vc')
 
@@ -729,5 +766,157 @@ describe('the Needs you rows of a round dial', () => {
     expect(dial.messages.filter((m) => m.t === 'needs.text')).toHaveLength(1)
     expect(quiet.messages.filter((m) => m.t === 'needs.text')).toEqual([])
     logHolds(d, id, line, full, LONG.slice(0, 40), engine.sessionId)
+  })
+
+  // Every app's card has Reply (docs/plans/2026-12-08-needs-reply-every-app-design.md, #4829).
+
+  /** A Claude Code agent in a Harness pane, made as the desktop makes one, bound to its conversation and listed on the
+   *  dial, and how its shell calls the daemon. */
+  const inHarness = async (d: IsolatedDaemon, dial: FakeDial, folder: string):
+    Promise<{ agentId: string; sessionId: string; window: LocalClient; caller: Record<string, string>; cwd: string }> => {
+    const window = await LocalClient.connect(d)
+    windows.push(window)
+    const cwd = join(d.projectsDir, folder)
+    mkdirSync(cwd, { recursive: true })
+    const created = await window.request('agent_create', { engine: 'claude', cwd, bypassPermission: true }, 90_000)
+    expect(created.error, JSON.stringify(created)).toBeUndefined()
+    const agentId = String(created.agent.id)
+    const bound = await until('the agent to bind its conversation', async () => {
+      const { agents } = await window.request<{ agents: Array<Record<string, unknown>> }>('agents_list', { includeStopped: true }, 30_000)
+      const found = agents.find((agent) => agent.id === agentId)
+      return found?.sessionId && found.status === 'active' ? found : null
+    }, SEEN_MS, 500)
+    await listed(dial, agentId)
+    const sessionId = String(bound.sessionId)
+    return { agentId, sessionId, window, caller: { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: sessionId }, cwd }
+  }
+  /** Lines of the daemon's log that say a card went, for any reason (notices.ts). */
+  const closes = (d: IsolatedDaemon): string[] => d.log().split('\n').filter((line) => /\[device\] notice · \S+$/.test(line))
+
+  // Before #4829 a Harness pane's card had no button (P6) and only its agent's --done closed a waiting one (`once`): the
+  // devices had no door to the pane. Its words now go by the core's delivery, which says whether they reached it.
+  it('a Harness pane\'s card offers Voice and Clarify, and the words spoken into it reach the pane with the card quoted, the row gone before the transcript', async () => {
+    const { d, desk } = await freshHearing()
+    const dial = await plugged(desk)
+    const { agentId, sessionId, caller, cwd } = await inHarness(d, dial, 'in-harness')
+
+    const id = await rung(d, caller, cwd)
+    // Whole: Voice and Clarify at once, as the core says the pane's engine runs, and no `once`.
+    expect(await row(dial, (each) => each.id === id, 'the row')).toEqual({
+      id, agentId, name: expect.any(String), machine: expect.any(String), engine: 'claude', text: WAITING,
+      ageS: expect.any(Number), kind: 'card', act: 'vc', where: 'Harness', ring: true, take: true,
+    })
+
+    const pressed = dial.messages.length
+    const heard = await reply(dial, agentId, id, 'reply-1')
+    expect(heard).toMatchObject({ t: 'voice.transcript', agentId, text: WORDS })
+    // The pane's next prompt: the words, then the card they answer.
+    const taken = await until('the words in the pane', () => prompts(d, sessionId).find((prompt) => prompt.includes(WORDS)), 30_000, 100)
+    expect(taken.startsWith(WORDS)).toBe(true)
+    expect(taken).toContain(`My reply to your dial notice ${id}, asked `)
+    expect(taken).toContain(`> ${JSON.stringify(WAITING)}`)
+    // Reached, so the card went before the dial heard the words were sent.
+    const before = needsFrames(dial, pressed).filter((frame) => dial.messages.indexOf(frame) < dial.messages.indexOf(heard))
+    expect(before.length).toBeGreaterThan(0)
+    expect(before.at(-1)).toMatchObject({ total: 0, items: [] })
+    expect(await open(d, caller, cwd)).toEqual([])
+    await closed(d, 'voice')
+    await until('"[device] pane words · reached" in the daemon\'s log', () => d.log().includes('[device] pane words · reached'), 30_000, 50)
+
+    expect(said(dial, id, 'ring')).toHaveLength(1)
+    expect(await listAgain(dial)).toEqual([])
+    expect(questions(dial, agentId)).toEqual([])
+    expect(drawers(dial, agentId)).toEqual([])
+    logHolds(d, id)
+  })
+
+  // A delivery waits for a running turn: still queued at 20 s it is taken back, as the person most likely moved on
+  // (PANE_QUEUED_MS), and the dial says the sentence it already says of a busy agent.
+  it('a Harness pane at work: Voice on its card is taken back after 20 s, the dial says it is busy, and the card stays', async () => {
+    const { d, desk } = await freshHearing()
+    const dial = await plugged(desk)
+    const { agentId, sessionId, window, caller, cwd } = await inHarness(d, dial, 'in-harness')
+    // A turn held open until its next prompt, which the core holds back while it runs.
+    const started = dial.messages.length
+    window.send('message', { agentId, content: '!hold' })
+    await dial.next((m) => m.t === 'turn.started' && m.agentId === agentId, SEEN_MS, 'its turn started', started)
+
+    const id = await rung(d, caller, cwd)
+    const card = await row(dial, (each) => each.id === id && each.act === 'vc', 'Voice on the row')
+    const pressedAt = Date.now()
+    const answer = await reply(dial, agentId, id, 'reply-1')
+    expect(answer).toMatchObject({ t: 'voice.error', uploadId: 'reply-1', message: `${String(card.name)} is busy. Say it when it is done.` })
+    // Its 20 s run from the send, after the words were heard: later than the press.
+    expect(Date.now() - pressedAt).toBeGreaterThanOrEqual(PANE_QUEUED_MS)
+    await until('"[device] pane words · busy" in the daemon\'s log', () => d.log().includes('[device] pane words · busy'), 30_000, 50)
+
+    // Nothing reached the pane, and the card is there as it was, for the person to say it again.
+    expect(prompts(d, sessionId).filter((prompt) => prompt.includes(WORDS))).toEqual([])
+    expect(await open(d, caller, cwd)).toEqual([id])
+    expect(await listAgain(dial)).toMatchObject([{ id, agentId, kind: 'card', act: 'vc' }])
+    expect(closes(d)).toEqual([])
+    expect(said(dial, id, 'ring')).toHaveLength(1)
+    logHolds(d, id)
+  })
+
+  // A gone session takes no words: its card is no longer offered as answerable, but nobody answered it, so it is not
+  // closed, and the same session back finds it as it was.
+  it('an outside Claude Code\'s card leaves the rows when its session ends, with no close, and is back with no ring when it is listed again', async () => {
+    const { d, desk } = await fresh()
+    const dial = await plugged(desk)
+    const { engine, caller, cwd } = await startOutside(d, dial)
+    const id = await rung(d, caller, cwd)
+    expect(await row(dial, (each) => each.id === id, 'the row')).toMatchObject({ agentId: engine.id, ring: true, take: true })
+
+    // Its SessionEnd, as the person leaves Claude Code.
+    const left = dial.messages.length
+    engine.type('!exit')
+    await until('its SessionEnd hook to run', () => engine.ran(d, 'SessionEnd'), 30_000, 100)
+    await rowGone(dial, id, left)
+    // Still its agent's: its --list holds it, and nothing said it went.
+    expect(await open(d, caller, cwd)).toEqual([id])
+    expect(closes(d)).toEqual([])
+
+    // The same session resumed in a new process, as `claude --resume` does: listed again, its card is a row again.
+    const back = await Outside.start(d, 'fix-login', { TERM_PROGRAM: 'ghostty' }, undefined, { resume: engine.sessionId })
+    outside.push(back)
+    expect(back.sessionId).toBe(engine.sessionId)
+    await listed(dial, back.id, left)
+    expect(await row(dial, (each) => each.id === id, 'the row back', left))
+      .toMatchObject({ agentId: engine.id, name: 'fix-login', text: WAITING, kind: 'card' })
+    // The list asked for now is the barrier: every frame of its return is in by then. It rang once, before it left.
+    expect(await listAgain(dial)).toMatchObject([{ id, agentId: engine.id, text: WAITING }])
+    for (const what of ['ring', 'take'] as const) expect(said(dial, id, what, left)).toEqual([])
+    expect(said(dial, id, 'ring')).toHaveLength(1)
+    expect(await open(d, caller, cwd)).toEqual([id])
+    expect(closes(d)).toEqual([])
+    logHolds(d, id, engine.sessionId)
+  })
+
+  // Its own face already refuses voice with how to reach it: its card's Voice says the same, where the row said only
+  // "Answer in Ghostty" before #4829.
+  it('Claude Code with Harness\'s plugin off: its card offers Voice, which answers For voice, run: harness device claude enable, and the card stays', async () => {
+    const { d, desk } = await freshHearing()
+    // Turned off in the user settings of the home its transcript is in, as `claude plugin disable` leaves them: no mod
+    // polls, and no hook tells Clarify's turn.
+    const settings = join(dirname(d.env.CLAUDE_PROJECTS_DIR!), 'settings.json')
+    const current = (existsSync(settings) ? JSON.parse(readFileSync(settings, 'utf8')) : {}) as { enabledPlugins?: Record<string, boolean> }
+    writeFileSync(settings, JSON.stringify({ ...current, enabledPlugins: { ...current.enabledPlugins, [DIAL_PLUGIN_ID]: false } }))
+    const dial = await plugged(desk)
+    const { engine, caller, cwd } = await startOutside(d, dial)
+
+    const id = await rung(d, caller, cwd)
+    expect(await row(dial, (each) => each.id === id, 'the row'))
+      .toMatchObject({ agentId: engine.id, engine: 'claude', text: WAITING, kind: 'card', act: 'v', where: 'Ghostty', ring: true, take: true })
+    expect(await reply(dial, engine.id, id, 'reply-1')).toMatchObject({ t: 'voice.error', uploadId: 'reply-1', message: CLAUDE_PLUGIN_OFF })
+
+    // Nothing was typed or prompted, and the card is there as it was, with Voice and never Clarify.
+    expect(engine.ran(d, 'UserPromptSubmit')).toBe(false)
+    expect(await open(d, caller, cwd)).toEqual([id])
+    expect(await listAgain(dial)).toMatchObject([{ id, agentId: engine.id, act: 'v' }])
+    expect(needsFrames(dial).flatMap(rowsOf).filter((each) => each.id === id && each.act !== 'v')).toEqual([])
+    expect(closes(d)).toEqual([])
+    expect(said(dial, id, 'ring')).toHaveLength(1)
+    logHolds(d, id, engine.sessionId)
   })
 })
