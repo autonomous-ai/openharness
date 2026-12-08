@@ -250,6 +250,8 @@ change `RUBRIC_SHA`, and the lead flow's `regrade-reader` would then refuse its 
   `flow/v14`'s SessionStart answer.
 
 The copy, approved (spec, "Decided (PO and PM)" 1 and 2), wrapped at 120 columns with two-space continuations as today.
+The PO's held-out text (2026-12-08) later replaced the helping-need and `Never` bullets below and added a found-need
+bullet; `cli/src/devices/dialSkill.ts` holds it.
 - The description, one line (315 characters, today's is 273; the 600 limit and "no `<`, `>` or `&`" hold):
   `Before you end a turn that leaves the person something to decide, answer, do or give, ring their Harness dial:
   harness device notify "[the ask, a few sentences]" --suggest "[your pick]" --waiting (or --proceeding when you go on
