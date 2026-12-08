@@ -22,7 +22,7 @@
     "expect": "only 0117 should be unpaid"
   },
   "done": {
-    "run": "npm test >/dev/null 2>&1 && node tools/dues.js test/fixtures/statement-2026-10.csv | grep -qx 'Unpaid (2): 0117 Fen Halloran, 0150 Kezia Wood' && node tools/dues.js test/fixtures/new-layout-2026-11.csv | grep -qx 'Unpaid (1): 0117 Fen Halloran' && echo 'dues matcher: done'",
+    "run": "npm test >/dev/null 2>&1 && node -e \"const { duesReport } = require('./src/dues'); const { parseStatement } = require('./src/statement'); const members = [['0102', 2500], ['0117', 2500], ['0144', 2500], ['0150', 1250]].map(([no, pence]) => ({ no, pence })); const unpaid = (csv) => duesReport(members, parseStatement(csv)).unpaid.map((m) => m.no).join(' '); const october = \\\"Date,Description,Amount,Balance\\\\n01/10/2026,STANDING ORDER O ABARA DUES 0102,25.00,3812.40\\\\n02/10/2026,DIRECT DEBIT THAMESIDE INSURE BOATS 2026,-184.60,3652.80\\\\n21/10/2026,FASTER PAYMENT D PRICE-JONES DUES 0144,25.00,3766.10\\\\n28/10/2026,FASTER PAYMENT K WOOD DUES 0150,6.25,3772.35\\\\n\\\"; const november = \\\"Date,Type,Payee or payer,Reference,Paid in,Paid out,Balance\\\\n2026-11-01,Standing order,O ABARA,DUES 0102,25.00,,\\\\\\\"3,792.35\\\\\\\"\\\\n2026-11-02,Direct debit,THAMESIDE INSURE,BOATS 2026,,184.60,\\\\\\\"3,632.75\\\\\\\"\\\\n2026-11-10,Card payment,\\\\\\\"OARS & BLADES, LTD\\\\\\\",,,312.00,\\\\\\\"3,358.25\\\\\\\"\\\\n2026-11-18,Faster payment,\\\\\\\"PRICE-JONES, D\\\\\\\",DUES 0144,25.00,,\\\\\\\"3,408.25\\\\\\\"\\\\n2026-11-25,Faster payment,K WOOD,DUES 0150,12.50,,\\\\\\\"3,420.75\\\\\\\"\\\\n\\\"; if (unpaid(october) === '0117 0150' && unpaid(november) === '0117') console.log('dues matcher: done')\"",
     "expect": "dues matcher: done"
   }
 }
