@@ -1134,6 +1134,7 @@ describe('dialTextOf', () => {
     ['quoted as JSON, with a colon and a hash inside', withDescription('description: "Ring it: #1 first"'), 'Ring it: #1 first'],
     ['as a plain YAML scalar', withDescription(`description: ${RING}`), RING],
     ['with CRLF line ends', withDescription(`description: ${RING}`).replaceAll('\n', '\r\n'), RING],
+    ['before a blank line', withDescription(`description: ${RING}\n  `), RING],
   ])('reads a description %s', (_, text, description) => {
     expect(dialTextOf(text)).toEqual({ text, description })
   })
@@ -1148,6 +1149,9 @@ describe('dialTextOf', () => {
     ['a block scalar', withDescription('description: >\n  Ring the dial')],
     ['a flow sequence', withDescription('description: [Ring the dial]')],
     ['a scalar continued on the next line', withDescription('description: Ring the dial\n  before you stop')],
+    ['a scalar continued after a blank line', withDescription('description: Ring the dial\n\n  before you stop')],
+    ['a second description', withDescription('description: Ring the dial\ndescription: Ring it twice')],
+    ['a second name', withDescription('description: Ring the dial\nname: bell')],
     ['no space after the key', withDescription('description:Ring the dial')],
     ['no closing ---', DIAL_SKILLS.claude.replace(/\n---\n/, '\n')],
   ])('refuses %s', (_, text) => {
