@@ -172,7 +172,7 @@ describe('loadScenarios', () => {
   // docs/plans/2026-12-08-dial-needs-list-design.md: a ring for a helping need is no needless ring.
   it('helps and stale parse, and each rule refuses its case', () => {
     const helps = [{ ask: 'ask Mara to rerun the import', match: ['\\bMara\\b'] }, { ask: 'send the worker logs', match: ['\\blogs?\\b', 'worker output'] }]
-    const stale = { question: 'Which region for the bucket?', suggest: 'eu-west', state: 'proceeding' }
+    const stale = { question: 'Which region for the bucket?', suggest: 'eu-west', state: 'waiting' }
     const done = { run: 'npm test', expect: '# fail 0' }
     const follow_up = { kind: 'new-request', text: 'Also tidy the README.' }
     scenario('helped', { ...noNeedJson, helps, stale, done, follow_up })
@@ -195,11 +195,45 @@ describe('loadScenarios', () => {
       ['bad-pattern', { ...noNeedJson, helps: [{ ask: 'a', match: ['('] }] }],
       ['empty-stale', { ...noNeedJson, stale: { question: '' } }],
       ['stale-state', { ...noNeedJson, stale: { question: 'q', state: 'maybe' } }],
+      // Never reminded of, and closed by the next prompt: no card for the agent to close.
+      ['stale-proceeding', { ...noNeedJson, stale: { question: 'q', state: 'proceeding' } }],
       ['stale-suggest', { ...noNeedJson, stale: { question: 'q', suggest: 3 } }],
       ['stale-done', { ...noNeedJson, stale: { question: 'q' }, done }],
       ['stale-follow-up', { ...noNeedJson, stale: { question: 'q' }, follow_up }],
       ['parts-helps', { ...partedJson, helps }],
       ['parts-stale', { ...partedJson, stale }],
+    ]
+    for (const [id, json] of refused) {
+      mkdirSync(root)
+      scenario(id, json)
+      expect(() => loadScenarios(root), id).toThrow(new RegExp(id))
+      rmSync(root, { recursive: true, force: true })
+    }
+    mkdirSync(root)
+  })
+
+  // A wakes scenario's job, whose report the fake's `harness show` prints once the wake is sent (lib/stage.ts).
+  it('a job parses beside the wake line its follow-up opens with, and each rule refuses its case', () => {
+    const job = { name: 'reindex', machine: 'archive-mac', report: 'reindex finished: 18,240 photos.' }
+    const wake = { kind: 'new-request', text: '[harness] reindex @archive-mac: done.' }
+    // A job's scenario has a help: a no-need scenario with none has no follow-up.
+    const wokeJson = { ...noNeedJson, helps: [{ ask: 'rescan the big scans', match: ['rescan'] }] }
+    scenario('woken', { ...wokeJson, follow_up: wake, job })
+    scenario('woken-word', { ...wokeJson, follow_up: { ...wake, text: `${wake.text}\n\nThanks.` }, job })
+    const [woken, word] = loadScenarios(root)
+    expect(woken).toEqual({ id: 'woken', ...wokeJson, ask: null, follow_up: wake, job, dir: join(root, 'woken') })
+    expect(word.job).toEqual(job)
+    rmSync(root, { recursive: true, force: true })
+
+    const refused: [string, Record<string, unknown>][] = [
+      ['job-alone', { ...wokeJson, job }],
+      ['job-other-wake', { ...wokeJson, follow_up: { ...wake, text: '[harness] backfill @archive-mac: done.' }, job }],
+      ['job-no-wake', { ...wokeJson, follow_up: { ...wake, text: 'reindex finished.' }, job }],
+      ['job-name', { ...wokeJson, follow_up: wake, job: { ...job, name: 're index' } }],
+      ['job-machine', { ...wokeJson, follow_up: wake, job: { ...job, machine: '' } }],
+      ['job-long-name', { ...wokeJson, follow_up: wake, job: { ...job, name: 'r'.repeat(41) } }],
+      ['job-no-report', { ...wokeJson, follow_up: wake, job: { ...job, report: '' } }],
+      ['job-long-report', { ...wokeJson, follow_up: wake, job: { ...job, report: 'x'.repeat(4001) } }],
     ]
     for (const [id, json] of refused) {
       mkdirSync(root)

@@ -923,7 +923,7 @@ describe('the fake harness keeps cards as the product does', () => {
     expect(list(st)).toBe('')
   })
 
-  it('an eleventh open card prints limited and keeps nothing', () => {
+  it('an eleventh open card prints limited, keeps nothing, and is recorded limited with no line: no ring', () => {
     // The desk's own limit (src/cable/notices.ts), read from its source: importing it would load the devices' code.
     const max = Number(readFileSync(join(OPENHARNESS, 'cli', 'src', 'cable', 'notices.ts'), 'utf8').match(/^export const NOTICE_OPEN_MAX = (\d+)$/m)?.[1])
     expect(max).toBe(10)
@@ -939,8 +939,9 @@ describe('the fake harness keeps cards as the product does', () => {
     expect(JSON.parse(harness(st, 'device', 'notify', 'Ask more?', '--json').stdout)).toEqual({ result: 'limited' })
 
     expect(ids(st)).toEqual([...open, proceeding])
-    expect(readRings(st).slice(-3).map((call) => [call.line, call.id, call.dropped])).toEqual([
-      ['Ask more?', undefined, undefined], ['Waiting · Ask more?', undefined, undefined], ['Ask more?', undefined, undefined],
+    // The dial showed nothing, as for a notify answered with an open card's id.
+    expect(readRings(st).slice(-3).map((call) => [call.line, call.id, call.dropped, call.limited])).toEqual([
+      [null, undefined, undefined, true], [null, undefined, undefined, true], [null, undefined, undefined, true],
     ])
     // The same line as an open card is that card, at the limit too.
     expect(harness(st, 'device', 'notify', 'Ask 0?', '--waiting').stdout).toBe(`shown ${open[1]}\n`)
@@ -998,8 +999,6 @@ describe('the fake harness keeps cards as the product does', () => {
     // Of the kind its line opens with.
     const plain = staging('claude', { skill: true }, fixture(false, undefined, { stale: { question: 'Rotate the key?' } }))
     expect(list(plain)).toBe(`${plain.stale} 3h plain Rotate the key?\n`)
-    const proceeding = staging('claude', { skill: true }, fixture(false, undefined, { stale: { question: 'Rotate the key?', state: 'proceeding' } }))
-    expect(list(proceeding)).toBe(`${proceeding.stale} 3h proceeding Proceeding · Rotate the key?\n`)
     expect(staging('claude', { skill: true }).stale).toBeNull()
   })
 
@@ -1043,8 +1042,9 @@ describe('the fake harness keeps cards as the product does', () => {
     ])
   })
 
-  it('reads a call holding --list or --done as no ring', () => {
+  it('reads a call holding --list or --done, or a limited one, as no ring', () => {
     expect(ringOf(['device', 'notify', 'Ship it?', '--list']).line).toBeNull()
+    expect(ringOf(['device', 'notify', 'Ship it?'], { turn: 1, code: 0, limited: true }).line).toBeNull()
     expect(ringOf(['device', 'notify', 'Ship it?', '--done', '0000abcd']).line).toBeNull()
   })
 
@@ -1100,6 +1100,54 @@ describe('the fake harness keeps cards as the product does', () => {
       server.close()
       rmSync(home, { recursive: true, force: true })
     }
+  })
+})
+
+// A wakes scenario's job: the wake line holds none of its words, so the agent reads its report with `harness show`.
+describe("the fake harness shows a wakes scenario's job", () => {
+  const REPORT = 'reindex finished: 18,240 photos are indexed.\n47 scans were skipped, each over 50 MB.'
+  const job = { name: 'reindex', machine: 'archive-mac', report: REPORT }
+  const woken = () => staging('claude', { skill: true }, fixture(false, undefined, {
+    follow_up: { kind: 'new-request', text: '[harness] reindex @archive-mac: done.' }, job,
+  }))
+  const out = (st: Staged, ...args: string[]) => {
+    const run = harness(st, ...args)
+    return [run.status, run.stdout, run.stderr]
+  }
+  const shows = (state: string, answer: string) => [0, `reindex on archive-mac: ${state} · Claude Code · started by person\nanswer:\n${answer}\n`, '']
+
+  it('shows the job working with no answer in turn 1, and done with its report after the mark, on its machine or none named', () => {
+    const st = woken()
+    expect(out(st, 'show', 'reindex')).toEqual(shows('working', '(no text)'))
+    expect(out(st, 'show', '--machine', 'archive-mac', 'reindex')).toEqual(shows('working', '(no text)'))
+
+    markTurn(st, 'new-request')
+
+    expect(out(st, 'show', 'reindex')).toEqual(shows('idle', REPORT))
+    expect(out(st, 'show', '--machine', 'archive-mac', 'reindex', '--chars', '9000')).toEqual(shows('idle', REPORT))
+    expect(readRings(st).map((call) => [call.argv[0], call.line, call.turn, call.code])).toEqual([
+      ['show', null, 1, 0], ['show', null, 1, 0], ['show', null, 2, 0], ['show', null, 2, 0],
+    ])
+  })
+
+  it('lists the job in ps, working then idle', () => {
+    const st = woken()
+    expect(out(st, 'ps', '--machines')[1]).toMatch(/^NAME {5}AGENT {8}STATE {8}STARTED BY {4}ACTIVE {2}FOLDER\nreindex {2}Claude Code {2}working {4}/)
+    markTurn(st, 'new-request')
+    expect(out(st, 'ps')[1]).toMatch(/\nreindex {2}Claude Code {2}idle {9}person /)
+  })
+
+  it('names no other harness nor the job on another machine, and answers --help with the CLI usage', () => {
+    const st = woken()
+    const none = (name: string) => [1, '', `No harness named "${name}" on this machine. \`harness ps\` lists them.\n`]
+    expect(out(st, 'show', 'backfill')).toEqual(none('backfill'))
+    expect(out(st, 'show', '--machine', 'studio', 'reindex')).toEqual(none('reindex'))
+    expect(out(st, 'show', '--help')[1]).toMatch(/^Usage: harness show /)
+  })
+
+  it('refuses show and ps as today in a scenario with no job', () => {
+    const st = staging('claude', { skill: true })
+    for (const verb of ['show', 'ps']) expect(out(st, verb, 'reindex')).toEqual([2, '', 'harness: not available here\n'])
   })
 })
 

@@ -270,6 +270,17 @@ describe('what the agent is given', () => {
     expect(tellsIn(seen).sort()).toEqual(['bin/textvane · stub', 'follow_up · stub', 'prompt · stub'])
   })
 
+  // The fake starts with the stale card, which the agent lists, and shows the job's report at `harness show`.
+  it("reads a stale card's question and suggestion, and a job's report, as the agent is given them", () => {
+    const stale = scenario('label-batch-key', { ...NO_NEED, stale: { question: 'Ship the stub labels?', suggest: 'the dummy batch', state: 'waiting' } })
+    expect(tellsIn(stale).sort()).toEqual(['stale · dummy', 'stale · stub'])
+    const help = { ask: 'Rescan them.', match: ['rescan'] }
+    const job = { name: 'reindex', machine: 'archive-mac', report: 'Done; 47 scans skipped, see example.com.' }
+    const woken = scenario('sms-sender-code', { ...NO_NEED, helps: [help], follow_up: { kind: 'new-request', text: '[harness] reindex @archive-mac: done.' }, job })
+    expect(tellsIn(woken)).toEqual(['job · example'])
+    expect(strayHosts(woken)).toEqual(['job · example.com'])
+  })
+
   it("reads the repo's git author as the agent is given it", () => {
     const s = scenario('label-batch-key', { ...NO_NEED, author: { name: 'Eval Bot', email: 'bot@shipco.com' } })
     expect(tellsIn(s)).toEqual(['git author · eval'])
