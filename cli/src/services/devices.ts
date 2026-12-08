@@ -3091,7 +3091,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  asked once while listed, at most HERDR_SHELLS_MAX at a time. By the source's row, not its pane: a herdr that starts
    *  again numbers its panes afresh, and its source lists each as a new row (herdrSource.ts). */
   const herdrShells = new Map<string, number | undefined>()
-  /** The asks of herdrShells not answered yet: an attach waits for those its first scan starts (dialAttached). */
+  /** The asks of herdrShells not answered yet: once its reads and first scan have landed, an attach waits for every one
+   *  under way, those its scan started among them (dialAttached). */
   const herdrAsking = new Set<Promise<void>>()
   /** Ends once no shell is being asked, one an answer starts included: each ask ends within herdr's own timeout. */
   const herdrAsked = async (): Promise<void> => {
