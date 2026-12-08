@@ -320,15 +320,32 @@ export function paneModal(engine: AgentEngine, capture: string, readTakeover: Ta
  * only the footer and what it draws under the box are (#4815's ruled dialog under a capped box). Read from the `❯` row
  * down, a draft's own rows said "Do you want to proceed?" and held every message to that agent as a permission prompt;
  * on Windows, where the box's marker is `>`, no prompt row was found and a question anywhere in the conversation held
- * them (#4820). The box is the latest `❯` at the edge under a rule, the `>` box on Windows, or the capped top rule over a
- * tall draft, which shows no `❯` row. Only rows that hold a `❯` are cleaned: cleaning each made a reading slower
- * (claudeCappedRule).
+ * them (#4820). The box is the latest `❯` at the edge under a rule, the `>` box on Windows, the capped top rule over a
+ * tall draft, which shows no `❯` row, or a draft taller than the pane (claudeTallDraftBottom). Only rows that hold a `❯`
+ * are cleaned: cleaning each made a reading slower (claudeCappedRule).
  */
 export function claudeBoxBottom(rawLines: string[]): number {
   const boxed = rawLines.findLastIndex((line, index) => index > 0 && line.includes('❯')
     && /^❯(?:\s|$)/.test(stripAnsi(line)) && COMPOSER_RULE.test(stripAnsi(rawLines[index - 1])))
   const top = Math.max(boxed, claudeWindowsComposer(rawLines), claudeCappedRule(rawLines))
-  return top < 0 ? -1 : rawLines.findIndex((line, index) => index > top && COMPOSER_RULE.test(stripAnsi(line)))
+  return top < 0 ? claudeTallDraftBottom(rawLines) : rawLines.findIndex((line, index) => index > top && COMPOSER_RULE.test(stripAnsi(line)))
+}
+
+/**
+ * The bottom rule of Claude Code's prompt box under a draft taller than the pane, or -1. Before 2.1.339 the box outgrows
+ * the pane: its top rule and `❯` row scroll off, and the screen shows the draft's further rows, indented or blank, down
+ * to the bottom rule. Read as no box, the whole screen was read, and a draft saying "Do you want to proceed?" held every
+ * message as a permission prompt (#4820). The layout composer.ts reads as the box: the first rule, every row above it
+ * blank or indented two spaces; a dialog's rows are indented one column, the conversation's start at the edge. Rows are
+ * cleaned from the top only until one is not the draft's, which on a screen with no box is its first few.
+ */
+function claudeTallDraftBottom(rawLines: string[]): number {
+  for (let index = 0; index < rawLines.length; index += 1) {
+    const line = stripAnsi(rawLines[index]).replace(/ /g, ' ')
+    if (COMPOSER_RULE.test(line)) return index > 0 ? index : -1
+    if (line.trim() && !line.startsWith('  ')) return -1
+  }
+  return -1
 }
 
 const DIALOG_UI = /Select Model(?: and Effort)?|Select Reasoning Level|Advanced Reasoning|(?<!between )Available models|Models matching|Edit Parameters|Type to filter.*Tab to edit|Esc to go back|Press enter to confirm|Do you want to proceed|Allow this action|permission required|Starting MCP servers?/i
