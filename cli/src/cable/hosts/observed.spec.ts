@@ -9100,11 +9100,12 @@ describe('ObservedSource and a card\'s words typed into a terminal', () => {
     expect(calls).toEqual([[pane, 'yes', 'claude', expect.any(Function), 's1'], [pane, 'run the tests', 'claude', expect.any(Function)]])
   })
 
+  // Claude Code's press is answered with how to reach it by its mod (#4829).
   it.each(CARDS)('are not given to an adapter that does not (%s); plain ones are', async (what) => {
     const { calls, adapter } = typing({})
     const { src, agent } = rung(adapter)
-    expect(src.takesCard(agent())).toBe(false)
-    expect(await src.send(agent(), 'yes', what)).toEqual(SILENT)
+    expect(src.takesCard(agent())).toBe(true)
+    expect(await src.send(agent(), 'yes', what)).toEqual({ ok: false, reason: CLAUDE_PLUGIN_OFF })
     expect(calls).toEqual([])
     expect(await src.send(agent(), 'run the tests')).toEqual({ ok: true })
     expect(calls).toHaveLength(1)
@@ -9124,9 +9125,10 @@ describe('ObservedSource and a card\'s words typed into a terminal', () => {
   })
 
   // Its hooks may not be installed, or it started before they were: nothing would say that it was cleared, or which
-  // conversation the pane holds. Codex with no queue as Claude Code (Diego, 2026-12-08).
-  it.each([['claude', SILENT], ['codex', { ok: false, reason: 'Codex could not take it. Try again.' }]] as const)(
-    'are not for a session the scan found, until its first hook (%s)', async (engine, refused) => {
+  // conversation the pane holds. Codex with no queue as Claude Code (Diego, 2026-12-08). Claude Code's press is answered
+  // with how to reach it, as in a pane that does not type (below).
+  it.each([['claude', true, { ok: false, reason: CLAUDE_PLUGIN_OFF }], ['codex', false, { ok: false, reason: 'Codex could not take it. Try again.' }]] as const)(
+    'are not typed for a session the scan found, until its first hook (%s)', async (engine, takes, refused) => {
       const { calls, adapter } = typing({ pins: true, paneOf: () => ({ adapter: 'term', id: HANDLE }) })
       const { src, open, owners, externals, working, ev, agent } = rung(adapter, [])
       open.set('s1', 'terminal')
@@ -9135,7 +9137,7 @@ describe('ObservedSource and a card\'s words typed into a terminal', () => {
       externals.set('s1', { cwd: '/work/proj', transcriptPath: '/t/s1.jsonl' })
       await src.scanOpen()
       expect(agent().engine).toBe(engine)
-      expect(src.takesCard(agent())).toBe(false)
+      expect(src.takesCard(agent())).toBe(takes)
       expect(await src.send(agent(), 'yes', 'card')).toEqual(refused)
       expect(await src.send(agent(), 'run the tests')).toEqual({ ok: true })
       src.ingest(ev('session-start', at(HANDLE, { engine })))
@@ -9143,6 +9145,76 @@ describe('ObservedSource and a card\'s words typed into a terminal', () => {
       expect(await src.send(agent(), 'yes', 'card')).toEqual({ ok: true })
       expect(calls.map(([, text, , , session]) => [text, session])).toEqual([['run the tests', undefined], ['yes', 's1']])
     })
+
+  // A Claude Code the scan found in a pane that types (Ghostty through Harness Device, an Orca terminal, a VS Code or Cursor
+  // terminal), no hook of it heard: nothing ties that pane to the conversation that rang, so a card's words are never typed
+  // there. Its Reply is answered as one in a pane that does not type (Terminal, iTerm2): by its mod, waited for up to 5 s,
+  // else with the sentence that says how to reach it, the card kept (Diego, 2026-12-08, #4829). Plain voice to its face
+  // is typed there as before.
+  describe('of a Claude Code the scan found in a pane that types, before its first hook', () => {
+    const APPS = ['tabs', 'orca', 'vscode'] as const
+    /** s1 found open and idle in [app]'s pane, which types and holds a card's words to the session a hook named; Harness's
+     *  plugin [state] in the default home. */
+    const found = async (app: string, state: 'on' | 'off' | 'unknown' = 'on') => {
+      const { calls, adapter } = typing({ id: app, pins: true, paneOf: () => ({ adapter: app, id: HANDLE }) })
+      const { actions, ready, plugin } = fakeActions()
+      plugin.set(join(actions.claudeHome, 'settings.json'), state)
+      const t = setup({ actions: { ...actions, adapters: [adapter] } })
+      t.open.set('s1', 'terminal')
+      t.working.set('s1', false)
+      t.owners.set('s1', { pid: 100, engine: 'claude' })
+      t.externals.set('s1', { cwd: '/work/proj', transcriptPath: '/t/s1.jsonl' })
+      await t.src.scanOpen()
+      t.clock.t += 2_000
+      return { ...t, actions, ready, calls, agent: () => t.src.list()[0] }
+    }
+
+    it.each(APPS)('has Reply, and plain voice to it is typed as before (%s)', async (app) => {
+      const { src, agent, calls, actions } = await found(app)
+      expect(src.takesCard(agent())).toBe(true)
+      expect(src.takesClarify(agent())).toBe(false)
+      expect(src.capabilities(agent()).voice).toBe(true)
+      expect(src.voiceRefusal(agent())).toBeUndefined()
+      expect(await src.send(agent(), 'run the tests')).toEqual({ ok: true })
+      expect(calls).toEqual([[{ adapter: app, id: HANDLE }, 'run the tests', 'claude', expect.any(Function)]])
+      expect(actions.modPolled).not.toHaveBeenCalled()
+    })
+
+    it.each(APPS)('a press waits up to 5 s for its mod, and its words go to it once it polls (%s)', async (app) => {
+      const { src, agent, calls, actions, ready } = await found(app)
+      actions.modPolled.mockImplementationOnce(async (sessionId) => {
+        ready.add(sessionId)
+        return true
+      })
+      expect(await src.send(agent(), 'yes', 'card')).toEqual({ ok: true })
+      expect(actions.modPolled.mock.calls).toEqual([['s1', 5_000]])
+      expect(actions.toMod.mock.calls).toEqual([['s1', 'yes']])
+      expect(calls).toEqual([])
+    })
+
+    it.each(APPS)('with no poll, a press is told how to reach it, and nothing is typed (%s)', async (app) => {
+      for (const [state, sentence, waits] of [['on', CLAUDE_RESTART, true], ['unknown', CLAUDE_PLUGIN_OFF, true],
+        ['off', CLAUDE_PLUGIN_OFF, false]] as const) {
+        const { src, agent, calls, actions } = await found(app, state)
+        for (const what of CARDS) expect(await src.send(agent(), 'yes', what), `${state} ${what}`).toEqual({ ok: false, reason: sentence })
+        // The mod asks the same entry before it polls (deviceClaude/plugin.ts claudePluginOn): with it off none will.
+        expect(actions.modPolled.mock.calls, state).toEqual(waits ? [['s1', 5_000], ['s1', 5_000]] : [])
+        expect(actions.toMod, state).not.toHaveBeenCalled()
+        expect(calls, state).toEqual([])
+      }
+    })
+
+    it('a press whose session ended in that wait is not answered', async () => {
+      const { src, ev, agent, calls, actions } = await found('tabs')
+      const before = agent()
+      actions.modPolled.mockImplementationOnce(async () => {
+        src.ingest(ev('session-end'))
+        return false
+      })
+      expect(await src.send(before, 'yes', 'card')).toEqual(SILENT)
+      expect(calls).toEqual([])
+    })
+  })
 
   // No end of s1 was heard: lost, or a hook that is late (on Windows, seconds).
   const REPLACED: Array<[string, Partial<ObservedHookEvent>, ObservedHookEvent['event']]> = [
@@ -9274,23 +9346,24 @@ describe('ObservedSource and a card\'s words typed into a terminal', () => {
     expect(await src.send(agent('s1'), 'run the tests')).toEqual({ ok: true })
     expect(herdrPrompt.mock.calls).toEqual([['w2:pE', 'claude', 'yes', 's1'], ['w2:pE', 'claude', 'run the tests']])
     expect(src.paneOf(agent('hc').id, 'herdr-app')).toBe('t7')
-    expect([src.takesCard(agent('s1')), src.takesCard(agent('hc'))]).toEqual([true, false])
-    expect(await src.send(agent('hc'), 'yes', 'card')).toEqual(SILENT)
+    // Its Reply is answered with how to reach it by its mod (#4829).
+    expect([src.takesCard(agent('s1')), src.takesCard(agent('hc'))]).toEqual([true, true])
+    expect(await src.send(agent('hc'), 'yes', 'card')).toEqual({ ok: false, reason: CLAUDE_PLUGIN_OFF })
     expect(actions.hcPrompt).not.toHaveBeenCalled()
     expect(await src.send(agent('hc'), 'run the tests')).toEqual({ ok: true })
   })
 
-  // Without herdr's Claude Code integration its read of the pane names no session, and refuses each of them: no button then,
-  // as on herdr's own row.
+  // Without herdr's Claude Code integration its read of the pane names no session, and refuses each of them: its Reply is
+  // answered with how to reach it by its mod (#4829).
   it('have no route to a herdr pane whose session herdr\'s list does not name, but by the mod; plain ones do', async () => {
     const herdrNames = vi.fn((_pane: string) => false)
     const { actions, ready } = fakeActions({ herdrNames })
     const { src, ev } = setup({ actions })
     src.ingest(ev('session-start', { hostHints: { HERDR_PANE_ID: 'w2:pE' } }))
     const [agent] = src.list()
-    expect(src.takesCard(agent)).toBe(false)
+    expect(src.takesCard(agent)).toBe(true)
     expect(herdrNames).toHaveBeenLastCalledWith('w2:pE')
-    expect(await src.send(agent, 'yes', 'card')).toEqual(SILENT)
+    expect(await src.send(agent, 'yes', 'card')).toEqual({ ok: false, reason: CLAUDE_PLUGIN_OFF })
     expect(actions.herdrPrompt).not.toHaveBeenCalled()
     expect(await src.send(agent, 'run the tests')).toEqual({ ok: true })
     ready.add('s1')
