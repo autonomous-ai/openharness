@@ -11656,14 +11656,15 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       ])
     })
 
-    // Its words go by the core's delivery, which tells whether they reached it (#4829). Clarify stays Claude Code's.
-    it('a Harness agent\'s card in its pane is a row with Voice and Clarify, and no once; a Codex one\'s with Voice', () => {
+    // Its words go by the core's delivery, which tells whether they reached it (#4829). Codex as Claude Code (Diego,
+    // 2026-12-08), whose turn in a pane is not held quiet, as Claude Code's is not (PM, 2026-12-08).
+    it('a Harness agent\'s card in its pane is a row with Voice and Clarify, and no once, a Codex one\'s too', () => {
       const view = [...bound().agents.advertised(), { agentId: 'h2', registeredAt: 1, engine: 'codex', sessionId: 't-h2' } as RegisteredSession]
       const { listener } = withNeeds({ core: paned(() => view) })
       ring(listener, LINE, 's-h1')
       ring(listener, LINE, 't-h2', 'codex')
       expect(Object.fromEntries(rows().map(({ agentId, act, where }) => [agentId, [act, where]])))
-        .toEqual({ h1: ['vc', 'Harness'], h2: ['v', 'Harness'] })
+        .toEqual({ h1: ['vc', 'Harness'], h2: ['vc', 'Harness'] })
       expect(rows().filter((row) => 'once' in row)).toEqual([])
     })
 
@@ -12612,6 +12613,22 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(ends()).toEqual(['[device] notice · clarify'])
         })
 
+        // Codex as Claude Code (Diego, 2026-12-08): a pane's turn is not held quiet, for either (PM, 2026-12-08).
+        it('Clarify on a Codex card delivers Clarify\'s text, and the card goes', async () => {
+          const { listener, core, delivered, tell } = paneRig({}, 'codex')
+          await plugged([NEEDS], async ([dial]) => {
+            const id = ring(listener, ASK, 's-h1', 'codex')
+            await eventually(() => expect(items(framed(dial, 'needs').at(-1))).toEqual([expect.objectContaining({ id, act: 'vc' })]))
+            dial.say({ t: 'clarify', id, requestId: 'press-1' })
+            await eventually(() => expect(delivered()).toEqual(['h1', clarify(id, ASK), DIAL_ID]))
+            tell('started')
+            await eventually(() => expect(framed(dial, 'clarify.result')).toEqual([{ t: 'clarify.result', id, requestId: 'press-1', ok: true }]))
+          })
+          expect(core.turns.send).not.toHaveBeenCalled()
+          expect(left(listener, 's-h1', 'codex')).toEqual([])
+          expect(ends()).toEqual(['[device] notice · clarify'])
+        })
+
         it('still queued after 20 s is taken back, the dial says it is busy, and the card stays', async () => {
           const { listener, core, delivered, tell } = paneRig()
           const id = ring(listener, ASK, 's-h1')
@@ -12847,7 +12864,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         })
       })
 
-      it('on, is for Claude Code\'s cards alone, and one no route reaches is answered with what its route says', async () => {
+      // Codex's as Claude Code's (Diego, 2026-12-08): one whose turn its route cannot tell is sent nothing.
+      it('on, is for Claude Code\'s and Codex\'s cards alone, and one no route reaches is answered with what its route says', async () => {
         const { listener } = listed()
         await plugged([NEEDS], async ([dial]) => {
           const cards = await rungAll(listener)
@@ -12860,8 +12878,10 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           // sess-1's plugin asks for no words here, so nothing takes its own two: they are told what its face says to voice,
           // Orca's sentence for a session in no Orca terminal (voiceRefusal, #4829).
           const refused = { ok: false, message: 'Type in Orca for chats.' }
+          // Nothing of Harness's plugin was heard of the Codex session: its turn could not be told.
+          const untold = { ok: false, message: 'Not sent. Try again.' }
           expect(framed(dial, 'clarify.result')).toEqual(
-            [refused, none, none, none, none, refused].map((over, n) => answer(cards[n], `press-${n}`, over)))
+            [refused, none, untold, none, none, refused].map((over, n) => answer(cards[n], `press-${n}`, over)))
           expect(codexRuns).toEqual([])
           expect(rows().map(({ id }) => id)).toEqual(stored)
           expect(ends()).toEqual([])

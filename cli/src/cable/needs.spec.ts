@@ -163,8 +163,8 @@ describe("a card's button", () => {
   })
 
   // P6 went: a Harness pane's words go by the core's delivery, which tells whether they reached it (#4829).
-  it("a Harness pane's card has Voice, and Clarify for Claude Code where its turn can be told", () => {
-    const harness = card({ host: 'harness', engine: 'claude', session: 'claude:s1' })
+  it.each(['claude', 'codex'])("a Harness pane's card has Voice, and Clarify where its turn can be told (%s)", (engine) => {
+    const harness = card({ host: 'harness', engine, session: `${engine}:s1` })
     expect(desk([harness], ON).row().act).toBe('vc')
     const quiet = desk([harness], ON)
     quiet.state.clarify.delete('a1')
@@ -188,18 +188,21 @@ describe("a card's button", () => {
     }
   })
 
-  it.each(['waiting', 'plain'] as const)('is Voice and Clarify on a Claude Code %s card once it is on, Voice alone on a Codex one', (kind) => {
+  // Codex as Claude Code (Diego, 2026-12-08).
+  it.each(['waiting', 'plain'] as const)('is Voice and Clarify on a Claude Code or Codex %s card once it is on', (kind) => {
     expect(act({ ...CLAUDE, kind }, true, ON)).toBe('vc')
-    expect(act({ ...CODEX, kind }, true, ON)).toBe('v')
+    expect(act({ ...CODEX, kind }, true, ON)).toBe('vc')
   })
 
   // Its turn could not be held quiet there, so it might ring (C6).
-  it.each(['waiting', 'plain'] as const)('is Voice alone on a Claude Code %s card whose agent\'s Clarify turn could not be told', (kind) => {
+  it.each(['waiting', 'plain'] as const)('is Voice alone on a Claude Code or Codex %s card whose agent\'s Clarify turn could not be told', (kind) => {
     expect(act({ ...CLAUDE, kind }, true, ON, false)).toBe('v')
+    expect(act({ ...CODEX, kind }, true, ON, false)).toBe('v')
   })
 
   it.each<[string, Partial<NeedCard>, boolean, NoticeRules]>([
-    ['with Clarify off', CLAUDE, true, OFF], ['of Codex', CODEX, true, ON], ['no route takes words for', CLAUDE, false, ON],
+    ['with Clarify off', CLAUDE, true, OFF], ['of another engine', { engine: 'cursor', session: 'cursor:S1' }, true, ON],
+    ['no route takes words for', CLAUDE, false, ON],
   ])('asks nothing of the turn of an agent %s', (_, caller, voice, rules) => {
     const clarify = vi.fn(() => true)
     cardAct(card(caller), { voice: () => voice, clarify, rules })
@@ -226,13 +229,13 @@ describe("a card's button", () => {
     const cards = [card(), card({ id: 'bbbbbbbb', agentId: 'a2', ...CODEX }), card({ id: 'cccccccc', kind: 'proceeding' })]
     const acts = (rules: NoticeRules) => desk(cards, rules).needs.rows().map((each) => each.act)
     expect(acts(OFF)).toEqual(['v', 'v', ''])
-    expect(acts(ON)).toEqual(['vc', 'v', ''])
+    expect(acts(ON)).toEqual(['vc', 'vc', ''])
   })
 
-  // Diego, 2026-12-02: Clarify is on.
-  it('is Voice and Clarify on a Claude Code card by the rules as they ship, Voice alone on a Codex one', () => {
+  // Diego, 2026-12-02: Clarify is on. Codex's as Claude Code's (Diego, 2026-12-08).
+  it('is Voice and Clarify on a Claude Code card and a Codex one by the rules as they ship', () => {
     const cards = [card(), card({ id: 'bbbbbbbb', agentId: 'a2', ...CODEX })]
-    expect(desk(cards, NOTICE_RULES).needs.rows().map(({ act }) => act)).toEqual(['vc', 'v'])
+    expect(desk(cards, NOTICE_RULES).needs.rows().map(({ act }) => act)).toEqual(['vc', 'vc'])
   })
 
   it('asks for a route at most once a second an agent, over all its cards and all the dials', () => {

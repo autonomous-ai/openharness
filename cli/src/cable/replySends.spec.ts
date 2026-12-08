@@ -541,8 +541,20 @@ describe('a Clarify on a card', () => {
       expect(await sends.voice(pin(ring('a', 'Waiting · Announce it?')), 'Yes')).toStrictEqual({ ok: true })
     })
 
+    // Codex as Claude Code (Diego, 2026-12-08): whether its turn can be told is its route's to say.
+    it('a Codex card has it: its Clarify goes to the route, and takes its card', async () => {
+      const { sends, ring, steps, sent, ends, cards, routed } = rig(ON)
+      routed(() => ({ ok: true }))
+      const id = ring('b')
+      expect(await sends.clarify(id)).toStrictEqual({ ok: true, agentId: 'b' })
+      expect(steps).toEqual(['used', 'claim', 'listed', 'takes b', 'send', 'clarified', 'release'])
+      expect(sent.map(([agentId, , what]) => [agentId, what])).toEqual([['b', 'clarify']])
+      expect(sent[0][1]).toContain(CLARIFY)
+      expect([ends, cards('b')]).toEqual([[['b', id, 'clarified']], []])
+    })
+
     it.each<[string, string, string]>([
-      ['a proceeding', 'a', PROCEEDING], ['a Codex', 'b', ASK], ['a sessionless', 'n', ASK],
+      ['a proceeding', 'a', PROCEEDING], ['a sessionless', 'n', ASK],
     ])('%s card has none: nothing is sent, and the card stays', async (_, agentId, line) => {
       const { sends, ring, steps, sent, ends, cards } = rig(ON)
       const id = ring(agentId, line)
