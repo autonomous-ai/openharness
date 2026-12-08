@@ -7,21 +7,32 @@ const HOLDS: Record<NonNullable<PaneModal>, MessageHold> = {
   rewind: 'rewind_picker_open', transcript: 'transcript_open', search: 'search_open', trust: 'trust_open',
   update: 'update_prompt_open', model: 'model_prompt_open', sign_in: 'sign_in_open', permission: 'permission_open', menu: 'menu_open',
 }
+/** What a TUI at work shows under its spinner or in its footer. */
+const ESC_TO_INTERRUPT = /esc(?:ape)? to (?:interrupt|cancel|stop)/i
 export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneInspection, question: PaneView,
-  modal: PaneModal = null, composer?: ComposerState, activity: ScreenReading['activity'] = null, stoppedGoal = false): ScreenReading {
+  modal: PaneModal = null, composer?: ComposerState, activity: ScreenReading['activity'] = null, stoppedGoal = false,
+  typesWhileBusy = false): ScreenReading {
   const messageHold = question ? question.kind === 'question' && isApprovalDialog(question) ? 'permission_open' : 'question_open'
     : modal ? HOLDS[modal] : composer === undefined || composer === 'ready' ? null : composer === 'popup' ? 'popup_open' : 'prompt_hidden'
   const footer = stripVTControlCharacters(capture).split('\n').slice(-16).join('\n')
+  // An engine whose submission policy says it takes typing while its turn runs (Claude Code, Codex) is typed into at
+  // work, as a person types (#4836): a delivery waited for the turn's end, or the hook's next tool call, up to the
+  // mailbox's 30 s retry. Its dialog, draft and missing composer still hold one. Its `esc to interrupt` over an empty
+  // prompt, which the team hold no longer reads, is read as work here: the close and purge checks read `busy`, and a
+  // spinner the engine's reader does not know (pushed up by a long todo list, say) left a working pane idle to them. A
+  // dialog's `Esc to cancel` stays the person's to answer.
   const busy = !!activity || /\bgoal\s+active\b|\bpursuing goal\b|\b[1-9]\d*\s+background\s+(?:tasks?|agents?)\b/i.test(footer)
-  return { pane, question, messageHold, teamHold: teamHold(engine, capture, pane, question), activity, busy, stoppedGoal }
+    || (typesWhileBusy && pane.idle && !question && ESC_TO_INTERRUPT.test(footer))
+  return { pane, question, messageHold, teamHold: teamHold(engine, capture, pane, question, typesWhileBusy), activity, busy, stoppedGoal }
 }
 export function teamHold(engine: AgentEngine, capture: string, pane: PaneInspection, question: PaneView, allowBusy = false): string | null {
   if (!capture) return 'team_waiting_unavailable'
   if (pane.dialog || question) return 'team_waiting_user'
   if (pane.draft) return 'team_waiting_draft'
-  if (!allowBusy && !pane.idle) return 'team_waiting_idle'
+  // Past a dialog and a draft, a pane not idle shows no prompt to type into.
+  if (!pane.idle) return 'team_waiting_idle'
   const lines = capture.split('\n').map(stripVTControlCharacters)
-  if (!allowBusy && /esc(?:ape)? to (?:interrupt|cancel|stop)/i.test(lines.slice(-15).join('\n'))) return 'team_waiting_idle'
+  if (!allowBusy && ESC_TO_INTERRUPT.test(lines.slice(-15).join('\n'))) return 'team_waiting_idle'
   // These composers permit an empty first line followed by a multiline human draft.
   // The general profile inspector only needs the first line; team delivery needs every line.
   if (['claude', 'codex', 'cursor', 'hermes'].includes(engine)) {

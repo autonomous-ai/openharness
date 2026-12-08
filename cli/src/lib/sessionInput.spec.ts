@@ -122,23 +122,6 @@ describe('SessionInputController', () => {
     expect(promises).toBeLessThanOrEqual(1_802)
   })
 
-  it('holds a delivery while the agent works, and types it once the turn ends', async () => {
-    vi.useFakeTimers()
-    const typed: string[] = []
-    const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
-      getSession: () => session('claude'), validateRuntime: async () => true,
-      inject: async (_id, text) => { typed.push(text); return true },
-      sendKey: async () => true, capture: async () => claudeBox(''), beforeTeamWrite: async () => null, onError: vi.fn() })
-    controller.setTurnOpen('s1', true)
-    controller.submit('s1', 'A', 'team:service:messages:A')
-    await vi.advanceTimersByTimeAsync(3_001)
-    expect(typed).toEqual([])
-    controller.onTurnEnded('s1')
-    await vi.advanceTimersByTimeAsync(1)
-    expect(typed).toEqual(['A'])
-    controller.forget('s1')
-  })
-
   describe('a message not typed because of what its pane shows', () => {
     const held = (reason: string): TerminalActionResult => ({ state: 'failed', dispatch: 'not_started', reason })
 
@@ -439,7 +422,7 @@ describe('SessionInputController', () => {
 
   it('rechecks a queued team message at the actual write boundary', async () => {
     const beforeTeamWrite = vi.fn(async () => 'team_waiting_draft'), inject = vi.fn(async () => true), onDelivery = vi.fn()
-    const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => session(), validateRuntime: async () => true,
+    const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => session('commandcode'), validateRuntime: async () => true,
       inject, sendKey: async () => true, onError: vi.fn(), onDelivery, beforeTeamWrite })
     controller.setTurnOpen('s1', true)
     controller.submit('s1', 'peer question', 'team:fixture')
@@ -2848,7 +2831,7 @@ describe('delivery correlation', () => {
   })
 
   it('revokes a queued delivery without touching the terminal', () => {
-    const { controller, onDelivery, inject } = setup()
+    const { controller, onDelivery, inject } = setup({ getSession: () => session('commandcode') })
     controller.setTurnOpen('s1', true)
     controller.submit('s1', 'hello', 'delivery-1')
     expect(controller.cancelDelivery('delivery-1')).toBe(true)
@@ -2872,7 +2855,7 @@ describe('delivery correlation', () => {
 
   it('reports queue saturation and expiration without pasting', () => {
     vi.useFakeTimers()
-    const { controller, onDelivery, inject } = setup()
+    const { controller, onDelivery, inject } = setup({ getSession: () => session('commandcode') })
     controller.setTurnOpen('s1', true)
     for (let i = 0; i < 9; i++) controller.submit('s1', 'hello', `delivery-${i}`)
     expect(onDelivery).toHaveBeenLastCalledWith({ sessionId: 's1', deliveryId: 'delivery-8', state: 'rejected', reason: 'queue_full' })
@@ -2925,6 +2908,233 @@ describe('delivery correlation', () => {
   })
 })
 
+// #4836: builders' `harness send` messages sat `[inject] queued` for many minutes while the agent worked, though Claude Code
+// and Codex take typing mid-turn as a person's message does. A delivery to them goes at once; the holds that stay are a
+// delivery's paste under way, a control held, a cancel pressing, and a dialog on the pane. One typed into a running turn is
+// written, and its own turn is never seen (Codex steers the running turn with it): `unknown`, never `started`, which says
+// the turn running is its own. Said `started`, a quiet line (an agent browser's ready, Hachi's wake) made that turn, the
+// person's, end with no recap and no notification (core/deliveries.ts `quietStarted`).
+describe('a delivery sent while the agent works', () => {
+  afterEach(() => vi.useRealTimers())
+
+  const held = (reason: string): TerminalActionResult => ({ state: 'failed', dispatch: 'not_started', reason })
+
+  function setup(engine: 'claude' | 'codex' | 'commandcode', overrides: Partial<ConstructorParameters<typeof SessionInputController>[0]> = {}) {
+    const onDelivery = vi.fn(), onError = vi.fn(), sendKey = vi.fn(async () => true)
+    const inject = vi.fn(async (_target: string, _text: string): Promise<boolean | TerminalActionResult> => true)
+    const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+      getSession: () => session(engine), validateRuntime: async () => true, inject, sendKey,
+      capture: async () => claudeBox(''), beforeTeamWrite: async () => null, onError, onDelivery, ...overrides })
+    const events = (deliveryId: string) => onDelivery.mock.calls.map(([event]) => event)
+      .filter(event => event.deliveryId === deliveryId).map(event => event.reason ? `${event.state} ${event.reason}` : event.state)
+    // The mocks the controller was given: an override's own when the case passes one.
+    return { controller, onDelivery, onError, events,
+      sendKey: (overrides.sendKey ?? sendKey) as typeof sendKey, inject: (overrides.inject ?? inject) as typeof inject }
+  }
+
+  it.each(['claude', 'codex'] as const)('%s: types it at once, queues nothing, and settles it as the turn\'s follow-up', async engine => {
+    vi.useFakeTimers()
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      const t = setup(engine)
+      t.controller.setTurnOpen('s1', true)
+      t.controller.submit('s1', 'from a builder', 'team:service:messages:A')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from a builder')
+      expect(t.events('team:service:messages:A')).toEqual(['queued', 'delivered', 'unknown typed_mid_turn'])
+      expect(log.mock.calls.some(([line]) => String(line).includes(' queued · '))).toBe(false)
+      // Nothing awaits it: no Enter is pressed again while the turn runs, nor once it ends, and the turn's end
+      // settles nothing more.
+      await vi.advanceTimersByTimeAsync(30_000)
+      t.controller.onTurnEnded('s1')
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(t.sendKey).not.toHaveBeenCalled()
+      expect(t.events('team:service:messages:A')).toEqual(['queued', 'delivered', 'unknown typed_mid_turn'])
+      t.controller.forget('s1')
+    } finally { log.mockRestore() }
+  })
+
+  it('types two in a row at once, in order, the second\'s write after the first\'s', async () => {
+    vi.useFakeTimers()
+    const order: string[] = [], written: Array<() => void> = []
+    const t = setup('claude', { inject: vi.fn((_target: string, text: string) => {
+      order.push(`start ${text}`)
+      return new Promise<boolean>(resolve => written.push(() => { order.push(`end ${text}`); resolve(true) }))
+    }) })
+    t.controller.setTurnOpen('s1', true)
+    t.controller.submit('s1', 'one', 'team:service:messages:1')
+    t.controller.submit('s1', 'two', 'team:service:messages:2')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(order).toEqual(['start one'])
+    written[0]()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(order).toEqual(['start one', 'end one', 'start two'])
+    written[1]()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(order).toEqual(['start one', 'end one', 'start two', 'end two'])
+    expect(t.events('team:service:messages:1')).toEqual(['queued', 'delivered', 'unknown typed_mid_turn'])
+    expect(t.events('team:service:messages:2')).toEqual(['queued', 'delivered', 'unknown typed_mid_turn'])
+    t.controller.forget('s1')
+  })
+
+  it('keeps one delivery awaiting its turn at a time when the turn ends before two waiting writes are typed', async () => {
+    vi.useFakeTimers()
+    let personWritten!: (ok: boolean) => void
+    const t = setup('claude', { inject: vi.fn((_target: string, text: string) => text === 'person'
+      ? new Promise<boolean>(resolve => { personWritten = resolve }) : Promise.resolve(true)) })
+    t.controller.setTurnOpen('s1', true)
+    t.controller.submit('s1', 'person')
+    t.controller.submit('s1', 'one', 'team:service:messages:1')
+    t.controller.submit('s1', 'two', 'team:service:messages:2')
+    await vi.advanceTimersByTimeAsync(1)
+    // The turn ends while the person's paste is under way: "one" is typed into an idle pane and awaits its own turn,
+    // and "two" waits for it, never taking its place.
+    t.controller.onTurnEnded('s1')
+    personWritten(true)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(t.inject.mock.calls.map(([, text]) => text)).toEqual(['person', 'one'])
+    expect(t.events('team:service:messages:1')).toEqual(['queued', 'delivered'])
+    t.controller.onTurnStarted('s1', 'one')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(t.inject.mock.calls.map(([, text]) => text)).toEqual(['person', 'one', 'two'])
+    expect(t.events('team:service:messages:1')).toEqual(['queued', 'delivered', 'started'])
+    expect(t.events('team:service:messages:2')).toEqual(['queued', 'delivered', 'unknown typed_mid_turn'])
+    t.controller.forget('s1')
+  })
+
+  it('types the next one at once when the one ahead is refused before its paste, the turn still running', async () => {
+    vi.useFakeTimers()
+    let check!: (hold: string | null) => void
+    const t = setup('claude', { beforeTeamWrite: vi.fn((_session: unknown, deliveryId?: string) => deliveryId === 'team:service:messages:1'
+      ? new Promise<string | null>(resolve => { check = resolve }) : Promise.resolve(null)) })
+    t.controller.setTurnOpen('s1', true)
+    t.controller.submit('s1', 'one', 'team:service:messages:1')
+    t.controller.submit('s1', 'two', 'team:service:messages:2')
+    await vi.advanceTimersByTimeAsync(1)
+    // Its mailbox took "one" back for the hook meanwhile: refused, nothing typed. "two" waited only for it.
+    check('team_waiting_control')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(t.inject.mock.calls.map(([, text]) => text)).toEqual(['two'])
+    expect(t.events('team:service:messages:1')).toEqual(['queued', 'rejected team_waiting_control'])
+    expect(t.events('team:service:messages:2')).toEqual(['queued', 'delivered', 'unknown typed_mid_turn'])
+    t.controller.forget('s1')
+  })
+
+  it('settles a person\'s message typed just before it, awaiting its turn, as taken', async () => {
+    vi.useFakeTimers()
+    const said: string[] = []
+    const t = setup('claude')
+    t.controller.submit('s1', 'from the person', undefined, outcome => said.push(outcome))
+    await vi.advanceTimersByTimeAsync(1)
+    // Typed before the person's turn is seen to start: the pane took the person's message, its composer empty again.
+    t.controller.submit('s1', 'from a builder', 'team:service:messages:A')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(t.inject.mock.calls.map(([, text]) => text)).toEqual(['from the person', 'from a builder'])
+    t.controller.onTurnStarted('s1', 'from the person')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(said).toEqual(['taken'])
+    t.controller.forget('s1')
+  })
+
+  it('awaits its own turn when the running turn ends before it is typed', async () => {
+    vi.useFakeTimers()
+    let valid!: (ok: boolean) => void
+    const t = setup('claude', { validateRuntime: vi.fn(() => new Promise<boolean>(resolve => { valid = resolve })) })
+    t.controller.setTurnOpen('s1', true)
+    t.controller.submit('s1', 'from a builder', 'team:service:messages:A')
+    await vi.advanceTimersByTimeAsync(1)
+    t.controller.onTurnEnded('s1')
+    valid(true)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(t.inject).toHaveBeenCalledOnce()
+    expect(t.events('team:service:messages:A')).toEqual(['queued', 'delivered'])
+    t.controller.onTurnStarted('s1', 'from a builder')
+    expect(t.events('team:service:messages:A')).toEqual(['queued', 'delivered', 'started'])
+    t.controller.forget('s1')
+  })
+
+  it('is settled by the turn that starts while it is typed, not as the ended turn\'s follow-up', async () => {
+    vi.useFakeTimers()
+    let written!: (ok: boolean) => void
+    const t = setup('claude', { inject: vi.fn(() => new Promise<boolean>(resolve => { written = resolve })) })
+    t.controller.setTurnOpen('s1', true)
+    t.controller.submit('s1', 'from a builder', 'team:service:messages:A')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(t.inject).toHaveBeenCalledOnce()
+    t.controller.onTurnEnded('s1')
+    t.controller.onTurnStarted('s1', 'someone else\'s prompt')
+    written(true)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(t.events('team:service:messages:A')).toEqual(['queued', 'delivered', 'unknown prompt_mismatch'])
+    t.controller.forget('s1')
+  })
+
+  it('still queues one for an engine that does not take typing mid-turn, and types it once the turn ends', async () => {
+    vi.useFakeTimers()
+    const t = setup('commandcode')
+    t.controller.setTurnOpen('s1', true)
+    t.controller.submit('s1', 'from a builder', 'team:service:messages:A')
+    await vi.advanceTimersByTimeAsync(3_001)
+    expect(t.inject).not.toHaveBeenCalled()
+    t.controller.onTurnEnded('s1')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from a builder')
+    t.controller.forget('s1')
+  })
+
+  it('waits while a control is held, and goes once it is given back, the turn still running', async () => {
+    vi.useFakeTimers()
+    const t = setup('claude')
+    t.controller.setTurnOpen('s1', true)
+    const release = t.controller.acquireControl('s1', { forAnswer: true })
+    expect(release).not.toBeNull()
+    t.controller.submit('s1', 'from a builder', 'team:service:messages:A')
+    await vi.advanceTimersByTimeAsync(3_001)
+    expect(t.inject).not.toHaveBeenCalled()
+    release!()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from a builder')
+    expect(t.events('team:service:messages:A')).toEqual(['queued', 'delivered', 'unknown typed_mid_turn'])
+    t.controller.forget('s1')
+  })
+
+  it('waits while a cancel presses Ctrl-C, and goes after it', async () => {
+    vi.useFakeTimers()
+    let pressed!: (ok: boolean) => void
+    const keys: string[] = []
+    const t = setup('claude', { sendKey: vi.fn((_target: string, key: string) => {
+      keys.push(key)
+      return key === 'C-c' ? new Promise<boolean>(resolve => { pressed = resolve }) : Promise.resolve(true)
+    }) })
+    t.controller.setTurnOpen('s1', true)
+    t.controller.cancel('s1')
+    await vi.advanceTimersByTimeAsync(1)
+    t.controller.submit('s1', 'from a builder', 'team:service:messages:A')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(t.inject).not.toHaveBeenCalled()
+    pressed(true)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(keys).toEqual(['C-c'])
+    expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'from a builder')
+    t.controller.forget('s1')
+  })
+
+  it.each(['permission_open', 'popup_open'])('is refused, never typed, while Claude Code shows %s mid-turn', async reason => {
+    vi.useFakeTimers()
+    const t = setup('claude', { inject: vi.fn(async () => held(reason)) })
+    t.controller.setTurnOpen('s1', true)
+    t.controller.submit('s1', 'from a builder', 'team:service:messages:A')
+    await vi.advanceTimersByTimeAsync(10_000)
+    // The host read the dialog and wrote nothing; no Enter follows into it.
+    expect(t.inject).toHaveBeenCalledOnce()
+    expect(t.sendKey).not.toHaveBeenCalled()
+    expect(t.events('team:service:messages:A')).toEqual(['queued', `rejected ${reason}`])
+    // An Agent Messages turn is automatic: its mailbox hears of the refusal, no person is told.
+    expect(t.onError).not.toHaveBeenCalled()
+    t.controller.forget('s1')
+  })
+})
+
 describe('optional lamp delivery preserves legacy behavior', () => {
   afterEach(() => vi.useRealTimers())
 
@@ -2932,8 +3142,9 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     'keeps a drained %s ahead of a new person message through the entire write', async kind => {
       const checks: Array<(valid: boolean) => void> = []
       const typed: string[] = []
+      // A delivery waits for a turn only on an engine that does not take typing mid-turn (#4836).
       const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
-        getSession: () => session('claude'),
+        getSession: () => session(kind === 'turn delivery' ? 'commandcode' : 'claude'),
         validateRuntime: () => new Promise<boolean>(resolve => checks.push(resolve)),
         inject: async (_target, text) => { typed.push(text); return true },
         sendKey: async () => true, onError: vi.fn(),
@@ -3199,7 +3410,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     let resolve!: (valid: boolean) => void
     const onDelivery = vi.fn()
     const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
-      getSession: () => session('claude'),
+      getSession: () => session('commandcode'),
       validateRuntime: () => new Promise<boolean>(done => { resolve = done }),
       inject: async () => true, sendKey: async () => true, onError: vi.fn(), onDelivery,
     })
@@ -3209,6 +3420,23 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     await vi.waitFor(() => expect(onDelivery.mock.calls.map(([event]) => event.state)).toEqual(['queued', 'delivered']))
     controller.onTurnStarted('s1', 'lamp followup')
     expect(onDelivery).toHaveBeenLastCalledWith({ sessionId: 's1', deliveryId: 'delivery-followup', state: 'started' })
+    controller.forget('s1')
+  })
+
+  it('settles a Claude Code delivery as the follow-up of a turn that began during its pre-paste validation', async () => {
+    let resolve!: (valid: boolean) => void
+    const onDelivery = vi.fn()
+    const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+      getSession: () => session('claude'),
+      validateRuntime: () => new Promise<boolean>(done => { resolve = done }),
+      inject: async () => true, sendKey: async () => true, onError: vi.fn(), onDelivery,
+    })
+    controller.submit('s1', 'lamp followup', 'delivery-followup')
+    controller.onTurnStarted('s1', 'a different local turn')
+    resolve(true)
+    // Typed into that running turn, Claude Code holds it as the turn's follow-up: written, its own turn never seen.
+    await vi.waitFor(() => expect(onDelivery.mock.calls.map(([event]) => event.state)).toEqual(['queued', 'delivered', 'unknown']))
+    expect(onDelivery).toHaveBeenLastCalledWith({ sessionId: 's1', deliveryId: 'delivery-followup', state: 'unknown', reason: 'typed_mid_turn' })
     controller.forget('s1')
   })
 })

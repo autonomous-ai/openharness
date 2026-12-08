@@ -3,9 +3,10 @@
 `turn.send` uses the same session for follow-up requests. A `deliveryId` no longer makes
 Claude/Codex wait for the previous task to finish. The Device-only input adapter owns a short write lock
 (runtime validation, paste, Enter, and acceptance verification), not a lock over model
-reasoning or tool execution. Device messages preserve FIFO order. Existing local/orchestrator scheduling stays unchanged;
-CLI wiring excludes simultaneous terminal writes only while Device owns the same pane.
-The shared SessionInputController and Claude/Codex normalizers are unchanged.
+reasoning or tool execution. Device messages preserve FIFO order. Agent Messages' and the orchestrator's deliveries go
+into Claude/Codex at once too, through the shared SessionInputController (#4836): one typed into a running turn is
+settled `unknown` (`typed_mid_turn`), its own turn never seen. CLI wiring excludes simultaneous terminal writes only
+while Device owns the same pane. The Claude/Codex normalizers are unchanged.
 
 ## Engine behavior
 

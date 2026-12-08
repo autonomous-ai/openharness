@@ -142,6 +142,9 @@ interface HeldInput {
   receipt?: MessageReceipt
   bytes: number
   cancelled: boolean
+  /** A write waiting behind another one ([scheduleWrite]), not a move or a cancel: a delivery's is on its way
+   *  ([deliveryOnItsWay]). */
+  write?: true
 }
 
 /** Burst profiling found discarded splice results on every consumed ticket. Preserve order without that allocation. */
@@ -304,6 +307,16 @@ function heldBehindFirstTask(state: InputState): boolean {
   return state.firstTaskAhead && !state.queue[0]?.first
 }
 
+/**
+ * Whether a delivery is on its way into the pane: its write waiting behind another, under way, or typed and awaiting the
+ * turn that settles it. The pane follows one delivery at a time ([InputState.deliveryId]): a second typed meanwhile would
+ * take the first's place, and the first would never be settled.
+ */
+function deliveryOnItsWay(state: InputState): boolean {
+  return state.deliveryId !== undefined || state.dispatching === true
+    || state.held.some(item => item.write && item.deliveryId !== undefined && !item.cancelled)
+}
+
 function fingerprint(content: string): string {
   return createHash('sha256').update(content.replace(/\r\n/g, '\n').trim()).digest('hex')
 }
@@ -329,7 +342,9 @@ export class SessionInputController {
    * An engine whose own TUI queues a message typed while a turn is running, and runs it when the turn ends,
    * says so in its submission policy (`typesWhileBusy`: Claude Code and Codex). For those the daemon types
    * immediately — the follow-up appears in the pane the moment it is spoken, and the TUI's queue is the one
-   * the user can see and edit. Every other engine gets this file's FIFO, pasted only once the pane is idle.
+   * the user can see and edit. A delivery (`harness send`) goes at once too, waiting only for another delivery
+   * on its way ([deliveryOnItsWay]): held for the turn, builders' messages sat queued for many minutes (#4836).
+   * Every other engine gets this file's FIFO, pasted only once the pane is idle.
    */
   private typesWhileBusy(engine: string): boolean {
     return this.deps.submission.policy(engine)?.typesWhileBusy === true
@@ -690,8 +705,10 @@ export class SessionInputController {
       return Promise.resolve()
     }
     this.dropExpired(sessionId, state)
+    // A delivery waits for another on its way, whatever the engine: the pane follows one at a time. An engine that takes
+    // typing mid-turn takes a delivery then as it takes a person's message (#4836); every other waits for an idle pane.
     if (state.controlLocked || state.firstTaskAhead
-      || (deliveryId && (state.deliveryId || state.dispatching || state.awaitingFingerprint || state.turnOpen || state.settling))
+      || (deliveryId && deliveryOnItsWay(state))
       || (!this.typesWhileBusy(session.engine) && (state.turnOpen || state.awaitingFingerprint || state.settling))) {
       console.log(`[inject] ${sid(sessionId)} queued · engine=${session.engine} · depth=${state.queue.length + 1}`)
       this.enqueue(sessionId, state, content, deliveryId, said)
@@ -721,7 +738,7 @@ export class SessionInputController {
     const state = this.state(sessionId)
     let pending: HeldInput | undefined
     if (state.writes) {
-      pending = { deliveryId, receipt, bytes: Buffer.byteLength(content, 'utf8'), cancelled: false }
+      pending = { deliveryId, receipt, bytes: Buffer.byteLength(content, 'utf8'), cancelled: false, write: true }
       state.held.push(pending)
     }
     const write = (): Promise<void> => {
@@ -1249,6 +1266,11 @@ export class SessionInputController {
         await this.deps.sendKey(session.agentId, 'C-u')
       }
       if (state.cancelled || this.states.get(sessionId) !== state) return
+      // Typed into a turn already running, an engine that takes typing mid-turn holds it as that turn's follow-up (#4836).
+      // A turn that ends during the paste leaves it typed into an idle pane, and one that starts during it is read from
+      // [observedStart]: either way its own turn settles it. A start seen during an earlier write belongs to no delivery.
+      const intoRunningTurn = this.typesWhileBusy(session.engine) && state.turnOpen
+      state.observedStart = undefined
       state.writing = true
       const delivery = await this.injectWhenLeased(state, () => (deliveryId.startsWith('team:') && this.deps.injectTeam
         ? this.deps.injectTeam(session.agentId, content, deliveryId) : this.deps.inject(session.agentId, content)),
@@ -1299,6 +1321,21 @@ export class SessionInputController {
         return
       }
       console.log(`[inject] ${sid(sessionId)} paste ok · engine=${session.engine} · target=${session.agentId} · len=${content.length}`)
+      if (intoRunningTurn && state.turnOpen && state.observedStart === undefined && (typeof delivery === 'boolean' || delivery.state === 'succeeded')) {
+        // The same turn ran from before the paste to after it: the engine holds the message as its follow-up, as a person's
+        // typed mid-turn is settled `taken`. No turn of its own may come to say so (Codex steers the running turn), so it
+        // is settled now, nothing awaits it, no Enter is pressed again, and the next delivery goes at once. Written, and
+        // `unknown`, never `started`, which says the turn running is its own: a quiet line (an agent browser's ready,
+        // Hachi's wake) said so made that turn, the person's, end with no recap and no notification (core/deliveries.ts).
+        state.dispatching = false
+        this.delivery(sessionId, state.deliveryId, 'delivered')
+        this.finishDelivery(sessionId, state, 'unknown', 'typed_mid_turn')
+        this.deps.onSubmitted?.(sessionId, content)
+        return
+      }
+      // A person's message typed before it, into an engine that takes typing mid-turn, was taken as the message before this
+      // one, as [injectLegacy] settles it: the turn that starts next is read against this one's text.
+      this.settle(state, 'taken')
       state.awaitingFingerprint = fingerprint(content)
       state.deliveryFingerprint = state.awaitingFingerprint
       state.awaitingContent = content
@@ -1321,7 +1358,9 @@ export class SessionInputController {
     } finally {
       state.writing = false
       state.dispatching = false
-      if (!state.awaitingFingerprint && !state.turnOpen) this.drainOne(sessionId, state)
+      // What waits goes as [drainNow] allows: for an engine that takes typing mid-turn, a delivery behind this one goes
+      // while the turn runs, whether this one was typed, refused or given up.
+      this.drainOne(sessionId, state)
     }
   }
 
@@ -1780,11 +1819,15 @@ export class SessionInputController {
     const agentId = this.controlSession(sessionId)?.agentId
     if (agentId && this.deps.moveGate?.refused(agentId)) { this.rejectHeldQueue(sessionId, state); return }
     this.dropExpired(sessionId, state)
-    if (state.controlLocked || state.cancelling || state.turnOpen || state.settling || state.awaitingFingerprint || heldBehindFirstTask(state)) return
-    if (state.queue[0]?.deliveryId && (state.dispatching || state.deliveryId)) return
+    if (state.controlLocked || state.cancelling || heldBehindFirstTask(state)) return
+    const session = this.controlSession(sessionId)
+    const head = state.queue[0]
+    // A delivery to an engine that takes typing mid-turn goes as one sent now would ([submitNow], #4836).
+    const busyTyping = !!head?.deliveryId && !!session && this.typesWhileBusy(session.engine)
+    if (!busyTyping && (state.turnOpen || state.settling || state.awaitingFingerprint)) return
+    if (head?.deliveryId && deliveryOnItsWay(state)) return
     const next = state.queue.shift()
     if (!next) return
-    const session = this.controlSession(sessionId)
     if (!session) {
       this.delivery(sessionId, next.deliveryId, 'rejected', 'agent_gone')
       next.receipt?.('agent_gone')
