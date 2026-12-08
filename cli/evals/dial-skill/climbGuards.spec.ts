@@ -84,7 +84,7 @@ describe('a climb-test case put in each path', () => {
 
     const input = handoffOf({
       flowDir: join(tmp, 'flow-climb'), best: 'baseline', bestText: 'TEXT', trainIds: split.train.map((id) => caseId(id, 'claude')),
-      scenarios: withLock,
+      valIds: split.val.map((id) => caseId(id, 'claude')), scenarios: withLock,
     })
     expect(input).toContain(`RUN ${bare(trainId)} rep 0`)
     expect(input).not.toMatch(/lock-|REASON-lock|ANSWER-lock|PROMPT-lock/)
