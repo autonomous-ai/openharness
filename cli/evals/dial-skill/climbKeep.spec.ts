@@ -182,6 +182,14 @@ describe('the keep rule: fewer harms', () => {
     expect(keep({ [A2]: 0 }, { stats: lower })).toMatchObject({ kept: false, by: null })
   })
 
+  it('takes an exact tie on val for level, whatever a double leaves of it', () => {
+    // Case means of 3 reps: the diffs -2/3 and +2/3 sum to -5.6e-17 in doubles.
+    const best = statsOf({ 'a.claude': -4 / 3, 'b.claude': -2 / 3 })
+    const tied = statsOf({ 'a.claude': -2, 'b.claude': 0 })
+
+    expect(keep({ [A2]: 0 }, { stats: tied, best })).toMatchObject({ kept: true, by: 'fewer harms', why: null })
+  })
+
   it("needs needless and harm rates no higher than the best's", () => {
     const needless = keep({ [A2]: 0 }, { stats: level({ needless: 1, noNeed: 10 }), best: level({ noNeed: 10 }) })
     const harm = keep({ [A2]: 0 }, { stats: level({ harm: 1, checked: 10 }), best: level({ checked: 10 }) })
