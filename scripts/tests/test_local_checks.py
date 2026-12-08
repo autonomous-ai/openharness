@@ -1,5 +1,6 @@
 import importlib.util
 import io
+from fnmatch import fnmatchcase
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,19 @@ spec = importlib.util.spec_from_file_location("local_receipt_planner", SCRIPTS /
 planner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(planner)
 checks = planner.local_checks
+CLI_SRC = SCRIPTS.parent / "cli/src"
+CORE_LISTS = ("architecture.coreFiles.txt", "architecture.coreSpecs.txt")
+
+
+def listed(name):
+    """The entries of a list in cli/src, read here so the mapping is checked against what the tests see in the file."""
+    return [line for line in (CLI_SRC / name).read_text(encoding="utf-8").splitlines() if line and not line.startswith("#")]
+
+
+def with_core(path, names):
+    """A path's checks plus cli-core when the core's lists name it: lists change, and these cases are about the others."""
+    core = path.startswith("cli/src/") and any(path[len("cli/src/"):] in listed(name) for name in CORE_LISTS)
+    return sorted(set(names) | ({"cli-core"} if core else set()))
 
 
 def receipt(check="cli-core", **changes):
@@ -135,7 +149,13 @@ class LocalGateTests(unittest.TestCase):
     def test_shell_environment_and_quoting_changes_require_native_startup_evidence(self):
         for name in ("loginShellEnv", "userShell", "shellQuote"):
             with self.subTest(name=name):
-                self.assertEqual(planner.local_checks.required_checks([f"cli/src/lib/{name}.ts"]), ["cli-shell"])
+                path = f"cli/src/lib/{name}.ts"
+                self.assertEqual(planner.local_checks.required_checks([path]), with_core(path, ["cli-shell"]))
+
+    def test_the_core_check_takes_only_a_macos_receipt(self):
+        self.assertEqual(checks.CHECKS["cli-core"]["platform"], "macos")
+        with self.assertRaisesRegex(ValueError, "cli-core"):
+            planner.verify(plan(), needs([receipt(platform="linux")]), "a" * 40)
 
     def test_a_mapped_pr_cannot_pass_ci_required_without_local_evidence(self):
         with self.assertRaisesRegex(ValueError, "cli-core"):
@@ -317,7 +337,12 @@ class LocalMappingTests(GitFixture, unittest.TestCase):
                 self.git("reset", "--hard", self.base)
                 self.write(path)
                 self.commit()
-                self.assertEqual(self.select().get("local_checks"), expected)
+                self.assertEqual(self.select().get("local_checks"), with_core(path, expected))
+
+    def test_a_file_the_core_list_names_needs_the_core_check(self):
+        self.write(CoreListTests.outside_core("architecture.coreFiles.txt"))
+        self.commit()
+        self.assertEqual(self.select().get("local_checks"), ["cli-core"])
 
     def test_dependency_and_shared_test_setup_changes_require_every_cli_check(self):
         for path in ("cli/package-lock.json", "cli/src/__fixtures__/vitestRun.ts"):
@@ -337,6 +362,58 @@ class LocalMappingTests(GitFixture, unittest.TestCase):
         self.commit()
         self.git("sparse-checkout", "set", "scripts")
         self.assertEqual(self.select().get("local_checks"), ["cli-core", "cli-harnessd"])
+
+
+class CoreListTests(unittest.TestCase):
+    """cli-core guards every file the core's list names and every spec that guards one (#4903)."""
+
+    @staticmethod
+    def outside_core(name):
+        """The first entry of a list that no folder pattern maps: outside core/ and services/, and no other check's."""
+        others = [p for check_name, check in checks.CHECKS.items() for p in check["paths"] if check_name != "cli-core"]
+        return next(f"cli/src/{path}" for path in listed(name) if not path.startswith(("core/", "services/"))
+                    and not any(fnmatchcase(f"cli/src/{path}", p) for p in others))
+
+    def test_the_lists_their_entries_and_the_gate_s_own_files_need_the_core_check(self):
+        for path in (*(self.outside_core(name) for name in CORE_LISTS), *(f"cli/src/{name}" for name in CORE_LISTS),
+                     "cli/coverage-baseline.core.json", "cli/src/testing/coreGate.ts", "cli/vitest.core.config.ts"):
+            with self.subTest(path=path):
+                self.assertEqual(checks.required_checks([path]), ["cli-core"])
+
+    def test_a_file_the_lists_do_not_name_needs_nothing(self):
+        self.assertNotIn("superTabs/cards.ts", listed("architecture.coreFiles.txt") + listed("architecture.coreSpecs.txt"))
+        self.assertEqual(checks.required_checks(["cli/src/superTabs/cards.ts"]), [])
+
+    def test_a_list_reads_as_its_typescript_reader_reads_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "list.txt"
+            path.write_bytes(b"# c\n\nlib/a.ts\r\ncore/b.ts\n")
+            self.assertEqual(checks.path_list(path), ("lib/a.ts", "core/b.ts"))
+
+    # make merge-pr loads main's scripts alone in a temporary folder and calls only verify_reuse: loading must not read
+    # the lists, which are not beside that copy.
+    def test_the_script_loads_without_the_lists_beside_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            copy = Path(folder) / "local-checks.py"
+            copy.write_bytes((SCRIPTS / "local-checks.py").read_bytes())
+            loaded = importlib.util.spec_from_file_location("local_checks_alone", copy)
+            module = importlib.util.module_from_spec(loaded)
+            loaded.loader.exec_module(module)
+            self.assertTrue(callable(module.core_files))
+
+    # Every CI job that imports local-checks.py and maps paths holds both lists, or every PR's gate fails there.
+    def test_the_three_ci_checkouts_that_map_paths_hold_both_lists(self):
+        workflow = (SCRIPTS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        lists = {f"/cli/src/{name}" for name in CORE_LISTS}
+        expected = {"plan": {"/.github/", "/scripts/", *lists}, "required": {"/scripts/", *lists},
+                    "process-checks": {"/" + path for path in planner.ci.SOURCE_INPUTS["process"]}}
+        for name, patterns in expected.items():
+            with self.subTest(job=name):
+                job = re.search(rf"(?ms)^  {name}:\n(.*?)(?=^  [\w-]+:\n|\Z)", workflow).group(1)
+                listed_patterns = re.search(r"(?m)^          sparse-checkout: \|\n((?:            .+\n)+)", job).group(1)
+                self.assertEqual({line.strip() for line in listed_patterns.splitlines()}, patterns)
+                self.assertIn("          sparse-checkout-cone-mode: false\n", job)
+        self.assertLessEqual({f"cli/src/{name}" for name in CORE_LISTS}, set(planner.ci.SOURCE_INPUTS["process"]))
 
 
 class LocalRunRuleTests(unittest.TestCase):
@@ -515,6 +592,14 @@ class LocalRunTests(GitFixture, unittest.TestCase):
             self.assertEqual(self.run_checks(table), (1, "", "Local checks not run: this is not macOS, Linux or Windows.\n"))
         self.assertFalse(self.marker.exists())
 
+    def test_the_core_check_is_refused_on_linux_before_anything_runs(self):
+        self.write("cli/src/core/api.ts"), self.commit()
+        with mock.patch.object(checks, "host_platform", return_value="linux"):
+            out, err = io.StringIO(), io.StringIO()
+            code = checks.run(self.root, self.base, out, err)
+        self.assertEqual((code, out.getvalue(), err.getvalue()),
+                         (1, "", "Local checks not run: cli-core needs macos; this is linux.\n"))
+
     def test_a_run_that_moves_head_or_dirties_the_tree_is_void(self):
         self.change("a")
         for mode in ("move", "litter"):
@@ -663,7 +748,7 @@ class LocalRunTests(GitFixture, unittest.TestCase):
                          (1, "", "Local checks not run: this is not a git repository.\n"))
         self.assertEqual(self.cli("--run", "--list", "x").returncode, 2)
         self.assertEqual(json.loads(self.cli("--list", "cli/src/core/api.ts").stdout),
-                         {"cli-core": dict(command="npm run test:core", cwd="cli", platform=None)})
+                         {"cli-core": dict(command="npm run test:core", cwd="cli", platform="macos")})
 
 
 class PullRequestTemplateTests(unittest.TestCase):
