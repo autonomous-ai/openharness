@@ -114,14 +114,15 @@ void pod_nav_unsend(pod_nav_t *);
 // The list the top frame's agents come from (a TAB frame or an agent view): the tab in pane order, skipping
 // unknown slots, or the Recent list. An agent open from the Recent list stays in it (at the end if it has fallen
 // off the newest 8), so watching an agent finish never throws the user out of it. An agent open in a tab that
-// names it by the swarms frame's member id but has not placed it by roster index stays in it too (at the end).
-// Returns the count; 0 on the TABS frame.
+// names it by the swarms frame's member id but has not placed it by roster index stays in it too (at the end), and
+// so does a Harness agent no tab names while the frame left some tab's ids out. Returns the count; 0 on the TABS frame.
 int pod_nav_list(const pod_nav_t *, const pod_model_t *, const pod_agent_t *out[], int max);
 // Opening an agent (a tap on a row, PREV/NEXT, follow) marks its unread entry read here: pod_model_unread_read.
 // The host's surface moved to this agent (cable `focus`): replace the stack with TABS -> TAB -> AGENT or RECAP (the usual
 // opens-on-recap rule). The tab is the window's selected one when it names the agent (by roster index or by the swarms
-// frame's member id), else the first that does, else the app's ring when it is one of the app shown's agents, else
-// Recent (the one choice OPEN_NOTIF and FOLLOW make too);
+// frame's member id), else the first that does, else the app's ring when it is one of the app shown's agents, else the
+// selected tab for a Harness agent no tab names while the frame left some tab's ids out, else Recent (the one choice
+// OPEN_NOTIF and FOLLOW make too);
 // the TAB frame's scroll shows the agent's row. Not a task: Recent does not change. Emits no AGENT_OPEN: the
 // host already is there. Does nothing for an unknown agent, while TALK is on top, or when the agent is already open.
 // Returns true when the stack changed.

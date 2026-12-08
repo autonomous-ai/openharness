@@ -88,7 +88,8 @@ static bool is_agent_view(pod_view_t v) { return v == POD_V_AGENT || v == POD_V_
 // A tab's room holds, at the end, its open agent that the tab names by the swarms frame's member id but has not placed
 // by roster index (no tile, or a feed before the tabs' rebuild), so the room opens on one of its own list; once the
 // person swipes off it, it is no longer held. A frame that moves it to another tab closes the room (pod_nav_sync).
-// The window's selected tab holds its open agent the same way while that agent is unplaced (list_of's rule).
+// A tab's room holds its open agent the same way while that agent is unplaced (list_of opens it in the front tab):
+// the window moving to another tab while the person is busy must not close the room under them.
 // An app's ring keeps nobody: a room whose agent leaves it moves to the agent at its place (pod_nav_sync).
 static int frame_list(const pod_model_t *m, const pod_frame_t *f, const pod_agent_t *out[], int max) {
     if (f->tab == POD_TAB_APP) return pod_app_agents(m, f->tab_id, out, max);
@@ -98,7 +99,7 @@ static int frame_list(const pod_model_t *m, const pod_frame_t *f, const pod_agen
     if (!a) return n;
     if (f->tab >= 0) {
         for (int i = 0; i < n; i++) if (out[i] == a) return n;
-        if (n < max && (pod_model_tab_names(m, f->tab, a->id) || (f->tab == m->selected && unplaced(m, a)))) out[n++] = a;
+        if (n < max && (pod_model_tab_names(m, f->tab, a->id) || unplaced(m, a))) out[n++] = a;
         return n;
     }
     if (f->tab != POD_TAB_RECENT) return n;
@@ -576,8 +577,9 @@ bool pod_nav_follow(pod_nav_t *n, pod_model_t *m, const char *agent_id, uint32_t
 }
 
 // The app window's selected tab changed (the model's `selected`). Device-local, so no effect is emitted. On Home the card follows. In a room
-// of another tab the device moves with the app: the same agent when the new tab names it (by roster index or member id; only the frames' tab is
-// updated, so sideways stays inside it), else the new tab's first agent (TABS -> TAB -> room). A room on Recent (an agent no tab holds) keeps its list, a tab with no agents
+// of another tab the device moves with the app: the same agent when the new tab names it (by roster index or member id), or when no tab does
+// while the frame left some tab's ids out (unplaced: the front tab is its room) — only the frames' tab is updated, so sideways stays inside
+// it — else the new tab's first agent (TABS -> TAB -> room). A room on Recent (an agent no tab holds) keeps its list, a tab with no agents
 // and a selection that is not a model tab (hidden) leave the screen alone. Returns whether the stack changed.
 bool pod_nav_follow_tab(pod_nav_t *n, pod_model_t *m) {
     if (n->depth < 1 || m->selected < 0 || m->selected >= m->tab_count) return false;
@@ -592,7 +594,8 @@ bool pod_nav_follow_tab(pod_nav_t *n, pod_model_t *m) {
     if (cur->view != POD_V_AGENT && cur->view != POD_V_RECAP) return false;
     if (cur->tab < 0 || n->depth < 2) return false;   // Recent (an agent no tab holds): its own list
     if (!strcmp(cur->tab_id, m->tabs[sel].id)) return false;
-    if (names(m, sel, cur->agent)) {
+    const pod_agent_t *open = pod_model_find(m, cur->agent);
+    if (names(m, sel, cur->agent) || (open && unplaced(m, open))) {
         for (int i = 1; i < n->depth; i++) {
             if (n->stack[i].view != POD_V_TAB && n->stack[i].view != POD_V_AGENT && n->stack[i].view != POD_V_RECAP) continue;
             n->stack[i].tab = (int8_t)sel;
