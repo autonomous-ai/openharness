@@ -50,7 +50,8 @@ it('rejects a different opened inode even when the original pathname is restored
   expect(fs.readFileSync(path, 'utf8')).toBe('A complete retained receipt')
 })
 
-it('opens special files without blocking and refuses them before reading', () => {
+// Windows has no FIFO (mkfifo) to open.
+it.skipIf(process.platform === 'win32')('opens special files without blocking and refuses them before reading', () => {
   const fifo = join(root, 'fifo')
   execFileSync('mkfifo', [fifo])
   const open = vi.spyOn(fs, 'openSync'), read = vi.spyOn(fs, 'readSync'), close = vi.spyOn(fs, 'closeSync')
