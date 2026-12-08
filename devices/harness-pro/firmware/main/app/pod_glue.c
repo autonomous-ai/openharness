@@ -103,7 +103,7 @@ pod_out_t pod_ui_link(pod_ui_t *u, bool up)
         card_close(u, u->model.clock_ms);
         // The glass moved by itself, which ends the toast and the notice pill as any view move ends the round's toast;
         // the entry stays unread in Notices.
-        u->ban_on = u->ban_touch = u->notice_on = false;
+        u->ban_on = u->ban_touch = u->band_touch = u->notice_on = false;
     }
     if (up && !u->model.linked) {   // a real down -> up transition: the start runs again on this link on swarms this link brings
         u->started = u->room_lost;   // unless the drop closed a room: the person was somewhere, and the link back lands on Home
@@ -640,7 +640,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         u->last_touch_ms = now_ms;
         u->nav.card.clarify_shut = false;   // since a Clarify's row went: its answer moves nothing from under the person
         u->landing[0] = u->landed[0] = 0;   // the person is driving: a ring that lands now opens nothing over them, a focus waits out the quiet
-        u->cancelled = u->dragging = u->hit_valid = u->ban_touch = false;
+        u->cancelled = u->dragging = u->hit_valid = u->ban_touch = u->band_touch = false;
         memset(&u->hit, 0, sizeof u->hit);   // a DOWN on nothing carries nothing over from the last contact
         if (u->hands_free && !pod_ui_talking(u)) u->hands_free = false;   // Talk ended some other way
         u->talk_armed = false;
@@ -681,6 +681,9 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         if (u->hit_valid && u->hit.action == POD_A_BANNER) {   // the toast takes the whole contact: no scroll, no swipe, no tap through it
             u->ban_touch = true;
             u->sw_ok = false;
+        } else if (u->hit_valid && u->hit.action == POD_A_NEED_BAND) {   // so does the band: its swipe down is not the bar's Notices
+            u->band_touch = true;
+            u->bar = u->sw_ok = false;
         }
         // A header tap is armed the same way (its lift opens instead of talking): talk_target never takes the band.
         const char *target = talk_target(u);
@@ -695,7 +698,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     }
     if (!same_screen(u)) contact_drop(u);   // a feed replaced the screen under the finger: the rest of the contact is for nobody
     if (down) {
-        if (!u->down || u->cancelled || u->ban_touch) return none;
+        if (!u->down || u->cancelled || u->ban_touch || u->band_touch) return none;
         if (iabs(x - u->start_x) > POD_TAP_SLOP || iabs(y - u->start_y) > POD_TAP_SLOP) u->talk_armed = false;
         if (iabs(x - u->start_x) > POD_TAP_SLOP || iabs(y - u->start_y) > POD_TAP_SLOP) u->hit_valid = false;
         if (u->sw_ok) {
@@ -750,6 +753,16 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         if (u->ban_on && iabs(dx) <= POD_TAP_SLOP && iabs(dy) <= POD_TAP_SLOP && inside(&u->hit, x, y)) {
             return banner_open(u, now_ms);
         }
+        return none;
+    }
+    if (u->band_touch) {   // a contact that began on the Needs you band: a tap or a swipe down opens the card at the row drawn
+        u->band_touch = false;
+        if (!was) return none;
+        const int dx = x - u->start_x, dy = y - u->start_y;
+        const bool tap = iabs(dx) <= POD_TAP_SLOP && iabs(dy) <= POD_TAP_SLOP && inside(&u->hit, x, y);
+        if (!tap && !(dy >= POD_BAR_SWIPE && iabs(dy) * 2 > iabs(dx) * 3)) return none;
+        *changed = true;
+        card_open(u, u->hit.id, now_ms);   // a row gone since the draw opens nothing: the redraw shows what is left
         return none;
     }
     // A swipe down from the top band opens the Inbox; on the Inbox, nothing. Unlinked, nothing either: Home is the first
@@ -867,7 +880,7 @@ pod_out_t pod_ui_touch_cancel(pod_ui_t *u)
     u->down = false;
     u->cancelled = true;
     u->hit_valid = false;
-    u->ban_touch = false;
+    u->ban_touch = u->band_touch = false;
     // A recording a tap started does not depend on this contact: it stays open, and the next tap sends it.
     u->talk_armed = u->bar = false;
     if (!pod_ui_talking(u)) u->hands_free = false;

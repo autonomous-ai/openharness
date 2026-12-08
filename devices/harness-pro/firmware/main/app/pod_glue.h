@@ -58,6 +58,7 @@ typedef struct {
     char ban_agent[ID_MAX];
     uint32_t ban_until;
     bool ban_on, ban_touch;
+    bool band_touch;             // a contact that began on the Needs you band (POD_A_NEED_BAND): a tap or a swipe down opens its card
     // player.library sweep: see pod_ui_sweep_*.
     struct {
         bool active, restart, ever;
