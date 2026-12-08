@@ -1913,7 +1913,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // agents whose end a card can silence are hooked ones: an end with an answer comes only from the hooks' source and
   // opencode's, whose agents never ring, and an Orca chat names its session only once a hook did.
   /** The agents shown a card since their turn's start, at most RANG_MAX, the oldest out first: one id each, no time and no
-   *  text. A limited or no dial notice showed none: its turn's end may ring. */
+   *  text. A limited or no dial notice showed none, and a quiet card sounded none: its turn's end may ring. */
   const cardThisTurn = new Set<string>()
   const noteCard = (agentId: string): void => { markNewest(cardThisTurn, agentId) }
   /** Its turn's start, or it left (session-end, agent_deleted): its card was an earlier turn's ring. */
@@ -3824,7 +3824,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         // too, yet no need: never what a reminder is about, nor its outcome.
         if (stops) reminder.rang(caller.agentId, card !== undefined && !same && card.kind !== 'proceeding')
         if (card && !same) {
-          noteCard(caller.agentId)
+          // A card the limits made quiet is shown but never sounded, so it rang nothing in this turn: its alert end
+          // still rings, and the person hears one sound (#4830).
+          if (!card.quiet) noteCard(caller.agentId)
           noticeShown(caller, card, notices.list(caller).filter(({ kind }) => kind !== 'proceeding').length)
         }
       })
