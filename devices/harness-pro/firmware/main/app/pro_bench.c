@@ -88,6 +88,7 @@ void pro_bench_draw(const pro_bench_t *b, ht_scene_t *scene)
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "sys/fw_update.h"
 #include "task_stacks.h"
 
 static const char *TAG = "bench";
@@ -108,7 +109,9 @@ static void bench_task(void *arg)
         ESP_LOGI(TAG, "bench: start");
         power_report_now();   // the AXP2101's power line before the first step
         while (atomic_load(&s_run)) {
-            audio_bench_beep();
+            // Quiet while an image is written, as the product's chime is: Stop is under the update screen then, and a
+            // hang would cost the transfer. A failed update brings the bench screen, and the beeps, back.
+            if (!fw_update_active()) audio_bench_beep();
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(BENCH_GAP_MS));   // a Stop wakes it at once
         }
         ESP_LOGI(TAG, "bench: stopped");
