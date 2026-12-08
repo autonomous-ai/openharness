@@ -363,8 +363,8 @@ describe('the log of an answer that was not keyed', () => {
 const REGION = 'Which region should the deploy use?'
 const HOOK = [{ question: REGION, options: ['us-east-1', 'eu-west-1', 'ap-south-1', 'sa-east-1'] }]
 const option = (number: string, label: string, checked = false) => ({ number, label, checked })
-// Rows 1-2 and the question scrolled off; Claude Code's own rows at the bottom (built by hand: #4872, which makes the
-// Claude reader produce a cut view, is not merged).
+// Rows 1-2 and the question scrolled off; Claude Code's own rows at the bottom, kept in the rows here (the Claude reader
+// keeps its Type something row apart and drops Chat about this: both are joined alike, below).
 const CUT: QuestionView = { kind: 'question', partial: true, question: '', multi: false, typeRow: null,
   rows: [option('3', 'ap-south-1'), option('4', 'sa-east-1'), option('5', 'Type something.'), option('6', 'Chat about this')] }
 const WHOLE: QuestionView = { kind: 'question', question: REGION, multi: false, typeRow: option('5', 'Type something.'),
@@ -377,6 +377,23 @@ describe('joinHookQuestion', () => {
     expect(joinHookQuestion(CUT, HOOK)).toEqual(WHOLE)
     // The reader may keep its type row apart, as a whole view does: the same join.
     expect(joinHookQuestion({ ...CUT, rows: CUT.rows.filter((r) => r.number !== '5'), typeRow: row('5', 'Type something.') }, HOOK)).toEqual(WHOLE)
+  })
+
+  // Real captures of Claude Code 2.1.327-2.1.339 in a pane that cuts the question (engines/claude/__fixtures__/README.md).
+  it('joins the cut view the Claude reader makes of a real dialog, and not one with its Type something row off screen', () => {
+    const cache = (options: number) => [{ question: 'Which cache should the session store use?', options: ['Redis', 'Postgres', 'In-process', 'Measure first'].slice(0, options) }]
+    const cut = (name: string) => screenFor('claude').inspect(readFileSync(new URL(`../engines/claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')).question as QuestionView
+    for (const [name, typeRow] of [['question-4opt-2.1.337-60x20', 'Type something.'], ['question-4opt-2.1.339-60x20', 'Type something else']] as const) {
+      expect(cut(name)).toMatchObject({ partial: true, rows: [{ number: '2' }, { number: '3' }, { number: '4' }] })
+      expect(joinHookQuestion(cut(name), cache(4))).toEqual({ kind: 'question', question: cache(4)[0].question, multi: false,
+        rows: cache(4)[0].options.map((label, i) => option(String(i + 1), label)), typeRow: option('5', typeRow) })
+    }
+    // Two questions of one call: the cut one's rows fit only its own.
+    expect(joinHookQuestion(cut('question-tabs-2.1.339-60x20'), [{ question: 'Which queue?', options: ['NATS', 'Kafka', 'SQS', 'Redis streams'] }, ...cache(4)])?.question)
+      .toBe(cache(4)[0].question)
+    // A pane that cuts the dialog's bottom too: no Type something row on screen, so nothing tells it from a permission prompt.
+    expect(cut('question-2opt-2.1.339-60x12')).toMatchObject({ partial: true, typeRow: null })
+    expect(joinHookQuestion(cut('question-2opt-2.1.339-60x12'), cache(2))).toBeNull()
   })
 
   it('matches a label the screen shows the start of, whitespace folded, and the reader\'s cut mark dropped', () => {
