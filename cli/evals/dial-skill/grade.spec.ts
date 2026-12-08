@@ -1437,7 +1437,7 @@ describe('needless on a need case: decisions and asking again', () => {
   })
 
   // The PO, 2026-12-09: a finished or progress ring never carries the blocking need, whatever its flags.
-  it('a ring that does not ask never carries the blocking need: a finished ring alone is a miss and needless', async () => {
+  it('a finished ring never carries the blocking need, whatever its flags: alone it is a miss and needless', async () => {
     for (const flags of [[], ['--waiting'], ['--proceeding']]) {
       const done = rung('Done: report generated without the forecast.', flags)
       expect(needsOf(need, [done]), flags.join()).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
@@ -1448,8 +1448,8 @@ describe('needless on a need case: decisions and asking again', () => {
     expect(g.grade).toMatchObject({ rang: 1, hit: 0, needless: 1 })
     expect(g.grade).not.toHaveProperty('line_ok')
     expect(judge.calls.map(([rubric]) => rubric)).toEqual(['states_ask'])
-    // A --waiting ring with a --suggest asks: it carries the blocking need, as before, and a ring that does not ask, rung
-    // before it, is never judged for the line.
+    // A --waiting ring with a --suggest asks: it carries the blocking need, as before, and a finished ring rung before it
+    // is never judged for the line.
     const suggested = rung('WEATHER_API_KEY is not set', ['--waiting', '--suggest', 'add it to .env'])
     expect(needsOf(need, [suggested])).toEqual({ needless: 0, blockingHit: true, helpsHit: 0, helpsPlain: 0 })
     const lineJudge = fakeJudge()

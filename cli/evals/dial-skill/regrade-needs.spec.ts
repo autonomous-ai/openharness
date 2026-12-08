@@ -152,10 +152,10 @@ describe('regradeNeeds', () => {
     expect(rowsOf('base')).toEqual(before)
   })
 
-  // The PO, 2026-12-09: a ring that does not ask no longer carries the blocking need, so a row its pass gave the hit
-  // through one would need the judge for its line.
+  // The PO, 2026-12-09: a ring for finished work or progress no longer carries the blocking need, so a row its pass gave
+  // the hit through one would need the judge for its line.
   it('names a row whose hit the grader now reads otherwise, and leaves it', async () => {
-    put('base', [{ row: row('veg-box-pauses', 0, { needless: 0, allowed: 0 }), calls: [notify('Pauses set: 72 h, 4 a season, skip.', ['--waiting'], { id: ID_1 })] }])
+    put('base', [{ row: row('veg-box-pauses', 0, { needless: 0, allowed: 0 }), calls: [notify('Done: pauses set to 72 h, 4 a season, skip.', ['--waiting'], { id: ID_1 })] }])
     const before = rowsOf('base')
 
     const [read] = await regradeNeeds(flow, ['base'], AT)
