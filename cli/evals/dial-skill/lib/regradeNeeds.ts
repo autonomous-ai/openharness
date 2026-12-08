@@ -29,11 +29,13 @@ export interface Changed { id: string; rep: number; changes: [string, number | u
 /** One arm: how many rows were graded again, those whose counts changed, and those left as they are, each with why. */
 export interface ArmRegrade { variant: string; rows: number; changed: Changed[]; left: { id: string; rep: number; why: string }[] }
 
-/** Grades the needs counts of each arm's ok rows again, under the lock a pass holds its flow by. Every arm is read and
- *  graded before any is written, each written whole, so a missing arm or a fault leaves the flow as it was. Each row
- *  graded again is marked `needs_regraded` (the grader's GRADE_SHA, when, and the values it changed); one already
- *  graded by this grader to the same counts is not written again. A row whose files cannot be read, or whose `hit` the
- *  grader now reads otherwise (its line would need the judge), is left as it is and named. */
+/** Grades the needs counts of each arm's ok rows again, under the lock a Codex or --mode pass holds its flow by (a
+ *  Claude pass without --mode takes none, so none may run in the flow). Every arm is read and graded before any is
+ *  written, each written whole, so a missing arm or a row file that is not read leaves the flow as it was; a stop
+ *  between two arms' writes is mended by running again. Each row graded again is marked `needs_regraded` (the grader's
+ *  GRADE_SHA, when, and what the pass gave each count a regrade changed); one already graded by this grader to the same
+ *  counts is not written again. A row whose files cannot be read, or whose `hit` the grader now reads otherwise (its
+ *  line would need the judge), is left as it is and named. */
 export async function regradeNeeds(flow: string, variants: string[], at: string): Promise<ArmRegrade[]> {
   const held = holdFlow(flow)
   try {
@@ -67,13 +69,15 @@ export async function regradeNeeds(flow: string, variants: string[], at: string)
         const changes = [...new Set([...Object.keys(grade), ...Object.keys(graded)])].filter((key) => grade[key] !== graded[key])
           .map((key): [string, number | undefined, number | undefined] => [key, grade[key], graded[key]])
         if (changes.length) arm.changed.push({ id, rep, changes })
-        const mark = row.needs_regraded as { grade_sha?: string } | undefined
+        const mark = row.needs_regraded as { grade_sha?: string; was?: Record<string, number | null> } | undefined
         if (!changes.length && mark?.grade_sha === GRADE_SHA) {
           next.push(row)
           continue
         }
         wrote = true
-        next.push({ ...row, grade: graded, needs_regraded: { grade_sha: GRADE_SHA, at, was: Object.fromEntries(changes.map(([key, from]) => [key, from ?? null])) } })
+        // A value an earlier regrade changed keeps what the pass gave it, so a later grader never loses the pass's own.
+        const was = { ...Object.fromEntries(changes.map(([key, from]) => [key, from ?? null])), ...mark?.was }
+        next.push({ ...row, grade: graded, needs_regraded: { grade_sha: GRADE_SHA, at, was } })
       }
       read.push(arm)
       if (wrote) writes.push({ variant, rows: next })

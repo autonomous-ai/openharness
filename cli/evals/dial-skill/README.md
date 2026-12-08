@@ -603,10 +603,11 @@ for it (an id it printed before is an open card's, `again`, no ring). It then gr
 `helps_hit`, `helps_plain` and `allowed` again by `gradeRun` itself, a no-need run's `quiet` and `score` with them, and
 a cut turn 2 by turn 1 alone, as the grade did. Every judge field, `stale_closed` (the stale card's id is saved nowhere)
 and `reminded` stay as the row has them. Each row graded again is marked `needs_regraded` (the grader's `GRADE_SHA`,
-when, and the values it changed), and the rows are written whole under the lock a pass holds. It prints, per variant,
-each change. A row it cannot read (no calls or trace saved, turn 2's rings and the fake's answers that do not pair, a
-`hit` the grader now reads otherwise, whose line needs the judge) is named and left as it is, and the command exits 1:
-do not read that pass as one. Run again by the same grader, it writes nothing.
+when, and what the pass gave each count a regrade changed, kept through later regrades), and the rows are written whole
+under the lock a Codex or `--mode` pass holds; a Claude pass without `--mode` takes none, so run it with no pass in the
+flow. It prints, per variant, each change. A row it cannot read (no calls or trace saved, turn 2's rings and the
+fake's answers that do not pair, a `hit` the grader now reads otherwise, whose line needs the judge) is named and left
+as it is, and the command exits 1: do not read that pass as one. Run again by the same grader, it writes nothing.
 
 ## Isolation
 
