@@ -9505,6 +9505,7 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
           actions: {
             adapters: [createTmuxAdapter({ ...tmuxDeps, front: () => host().latestFront() })],
             modReady: () => false,
+            modPolled: async () => false,
             toMod: async () => 'busy',
             canOpen: () => true,
             // As open.ts: only a known app is brought. Terminal, in front already, reports nothing.

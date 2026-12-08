@@ -18,6 +18,8 @@ export interface ReplySendsDeps {
   /** The sentence the agent's source answers its voice with (`voiceRefusal`), or none. Claude Code with no route has Reply
    *  on its card so that the press says what to do, as its voice would (#4829). */
   refusal(agentId: string): string | undefined
+  /** The wait for a route that may still come to an agent `refusal` refuses (`HostSource.routeSoon`), or none. */
+  routeSoon(agentId: string): Promise<unknown> | undefined
   /** The agent's own route, never the window's selection. */
   send(agentId: string, text: string, what: SendKind): SendOutcome | Promise<SendOutcome>
   clock(): number                  // wall-clock ms
@@ -79,13 +81,21 @@ export class ReplySends {
   }
 
   /** [text] to the session that rang, or to none. Nothing is awaited from this check to the route: another session may
-   *  stand behind the agent's id by the next tick. */
-  private async route(pin: ReplyPin, text: string, what: SendKind): Promise<SendOutcome> {
+   *  stand behind the agent's id by the next tick. A wait for a route that may still come is before it, and every check
+   *  is made again after it. */
+  private async route(pin: ReplyPin, text: string, what: SendKind, waited = false): Promise<SendOutcome> {
     const agent = this.deps.listed(pin.agentId)
     if (!agent?.live || agent.session !== pin.session) return refused('Not sent. Its session changed.')
     // A route that would not take the words is told before Clarify's turn, whose refusal would hide what to do.
     const sentence = this.deps.refusal(pin.agentId)
-    if (sentence) return refused(sentence)
+    if (sentence) {
+      // Asked only here, so a press a route reaches waits for nothing: Claude Code's mod polls within moments of the devices'
+      // start, and a press before it was told to enable a plugin that was on (#4829). Waited for once.
+      const soon = waited ? undefined : this.deps.routeSoon(pin.agentId)
+      if (!soon) return refused(sentence)
+      await soon
+      return this.route(pin, text, what, true)
+    }
     if (what === 'clarify' && !this.deps.takesClarify(pin.agentId)) return refused(NOT_SENT)
     return this.deps.send(pin.agentId, text, what)
   }

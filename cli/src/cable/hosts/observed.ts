@@ -87,6 +87,8 @@ export const OUTER_FRESH_WAIT_MS = 700
 export const CLAUDE_PLUGIN_OFF = 'For voice, run: harness device claude enable'
 /** The same with the plugin on: the session's mod does not poll, as in a session started before the plugin was. */
 export const CLAUDE_RESTART = 'Restart Claude Code for voice.'
+/** How long a card's press waits for a mod that may still poll (routeSoon), as words wait for its next poll (inbox.ts). */
+const MOD_WAIT_MS = 5_000
 
 /** What a turn's start was: a prompt a person typed, one another session sent or the engine submitted itself, the dial's
  *  own words, or its Clarify, which is not the person there and answers nothing (Diego, 2026-11-30): each start that takes a
@@ -240,6 +242,8 @@ export interface ObservedActions {
   adapters: readonly HostAdapter[]
   /** The session's mod has a poll open, or closed one moments ago, or the Claude app's wake waits for its first. */
   modReady(sessionId: string): boolean
+  /** Whether the session's mod polls within [ms], at once while it is ready (hosts/inbox.ts `polled`). */
+  modPolled(sessionId: string, ms: number): Promise<boolean>
   toMod(sessionId: string, text: string): Promise<Delivery>
   /** Whether a tap can open the target here (open.ts can): a pane its adapter brings forward, its app by bundle on macOS
    *  and Windows, or on Linux the agent's window, found by [agentId] (windowOf), as a target names no window. */
@@ -619,6 +623,24 @@ export class ObservedSource implements HostSource {
     if (e.agent.engine !== 'claude') return undefined
     const settings = join(this.claudeHomeOf(e, actions), 'settings.json')
     return actions.claudePluginState(settings) !== 'on' ? CLAUDE_PLUGIN_OFF : CLAUDE_RESTART
+  }
+
+  /**
+   * For a live Claude Code agent no route reaches, whose mod may still poll: whether it does within 5 s. Its first poll after
+   * the devices started, or its session's first, comes within moments, and a card's press before it was told the enable
+   * sentence for a plugin that was on (#4829, the e2e's restart: 135 ms). The press waits, as words wait for the mod's next
+   * poll (docs/plans/2026-11-30-notice-reply-design.md, "Routes"), and only then says voiceRefusal's sentence, an Orca
+   * chat's too, whose Claude Code runs the mod. None while Harness's plugin is off in the session's home: the mod asks that
+   * same entry before each poll (deviceClaude/plugin.ts claudePluginOn), so none comes, heard of before or not, and the
+   * press is told at once how to turn it on. Asked only of a press refused, so the settings are read at a press alone.
+   * Codex has no route that comes later: its queue is known at once (queueHome).
+   */
+  routeSoon(agent: HostAgent): Promise<boolean> | undefined {
+    const e = this.entries.get(agent.id)
+    const actions = this.deps.actions
+    if (!e || !actions || !this.live(e) || e.agent.engine !== 'claude' || this.routed(e, actions)) return undefined
+    if (actions.claudePluginState(join(this.claudeHomeOf(e, actions), 'settings.json')) === 'off') return undefined
+    return actions.modPolled(e.agent.sessionId!, MOD_WAIT_MS)
   }
 
   /**

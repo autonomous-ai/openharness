@@ -90,6 +90,21 @@ export class Inbox {
     return this.polls.has(sessionId) || this.recent(sessionId)
   }
 
+  /** Whether the session's mod polls within [ms]: true at once while it is ready, else as its next poll is held. A press on
+   *  a card waits so for a mod that has not asked yet, as right after the devices started (observed.ts routeSoon). */
+  polled(sessionId: string, ms: number): Promise<boolean> {
+    if (this.ready(sessionId)) return Promise.resolve(true)
+    return new Promise((resolve) => {
+      const end = (came: boolean): void => {
+        stop()
+        cancel()
+        resolve(came)
+      }
+      const stop = this.onPoll((id) => { if (id === sessionId) end(true) })
+      const cancel = this.deps.after(ms, () => end(false))
+    })
+  }
+
   /** Taken when a poll took the text. The mod sends no acknowledgement: that is all "sent" can mean. */
   deliver(sessionId: string, text: string): Promise<Delivery> {
     const open = this.polls.get(sessionId)

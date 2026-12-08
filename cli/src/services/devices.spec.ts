@@ -12604,6 +12604,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           await eventually(() => expect(rows()).toEqual([expect.objectContaining({ id, act: 'v' })]))
           const sends = vi.spyOn(host(), 'sendReply')
           dial.voice({ agentId: ID, replyId: id })
+          // By its route, its mod is waited for first: 5 s (observed.ts routeSoon).
+          await vi.advanceTimersByTimeAsync(5_000)
           await eventually(() => expect(framed(dial, 'voice.error'))
             .toEqual([expect.objectContaining({ message: 'For voice, run: harness device claude enable' })]))
           expect(sends).toHaveBeenCalledTimes(routed)
@@ -12947,7 +12949,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           const stored = rows().map(({ id }) => id)
           for (const [n, id] of cards.entries()) {
             await press(dial, id, `press-${n}`)
-            await vi.advanceTimersByTimeAsync(1_000)
+            // A press no route reaches waits 5 s for sess-1's mod first (observed.ts routeSoon).
+            await vi.advanceTimersByTimeAsync(5_000)
           }
           const none = { ok: false, message: 'Answered elsewhere.' }
           // sess-1's plugin asks for no words here, so nothing takes its own two: they are told what its face says to voice,
@@ -15156,7 +15159,10 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       it('a Voice on a card that its route did not take answers nothing', async () => {
         const { port, listener } = attached()
         const id = ring(listener, ASK)
-        expect(await host().sendReply(pinned(id, ID), 'Yes, merge it')).toMatchObject({ ok: false, message: expect.any(String) })
+        const answer = host().sendReply(pinned(id, ID), 'Yes, merge it')
+        // Its mod is waited for 5 s first (observed.ts routeSoon).
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect(await answer).toMatchObject({ ok: false, message: expect.any(String) })
         seen.host.voiceEnded!({ outcome: 'failed', code: 'refused', agentId: ID })
         done(listener, id)
         expect(waits(await counted(port))).toEqual({ dial_wait_elsewhere_under_30s: 1 })
@@ -15234,7 +15240,10 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       it('a Clarify, on, that its route did not take is use, and answers and ends nothing', async () => {
         const { port, listener } = attached()
         const id = ring(listener, ASK)
-        expect(await host().clarify(id)).toMatchObject({ ok: false, message: expect.any(String) })
+        const answer = host().clarify(id)
+        // Its mod is waited for 5 s first (observed.ts routeSoon).
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect(await answer).toMatchObject({ ok: false, message: expect.any(String) })
         done(listener, id)
         const counts = await counted(port)
         expect(counts).toMatchObject({ dial_used_installation_days: 1 })
@@ -24005,8 +24014,10 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         it('its route did not take counts nothing', async () => {
           const all = await four()
           const [id] = await rings(all, 'claude', ASK)
-          // Nobody asks for the words, and no terminal takes them.
-          expect(await host().sendReply(pinned(id, ID), WORDS)).toMatchObject({ ok: false })
+          // Nobody asks for the words, and no terminal takes them: its mod is waited for 5 s first (observed.ts routeSoon).
+          const answer = host().sendReply(pinned(id, ID), WORDS)
+          await vi.advanceTimersByTimeAsync(5_000)
+          expect(await answer).toMatchObject({ ok: false })
           expect(await waiting(all.port)).toEqual(said('claude', { shown: 1 }))
         })
 
@@ -24178,7 +24189,10 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
 
         it('on, a press its route did not take counts nothing, and its agent\'s close is its outcome', async () => {
           const all = await resting(ASK)
-          expect(await host().clarify(all.ids[0])).toMatchObject({ ok: false })
+          // Its mod is waited for 5 s first (observed.ts routeSoon).
+          const answer = host().clarify(all.ids[0])
+          await vi.advanceTimersByTimeAsync(5_000)
+          expect(await answer).toMatchObject({ ok: false })
           closeOne(all, 'claude', all.ids[0])
           expect(await waiting(all.port)).toEqual(said('claude', { shown: 1, unprompted: 1 }))
         })
