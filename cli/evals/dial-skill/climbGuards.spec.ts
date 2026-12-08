@@ -108,13 +108,15 @@ describe('a climb-test case put in each path', () => {
     }
     const splitState = (engine: 'claude' | 'codex') =>
       ({ engine, train_ids: split.train.map((id) => caseId(id, engine)), val_ids: split.val.map((id) => caseId(id, engine)), test_ids: [] })
-    // 160 train items, enough for the sample alone; the climb-test rows would be all of the Codex fails, all sampled.
+    // 160 train items, enough for Claude's sample; the climb-test rows would be all of Codex's items.
     rowsAt('flow-climb/baseline', splitState('claude'), [...Array.from({ length: 160 }, () => caseId(need, 'claude')), 'lock-spread-a.claude'], 1)
     rowsAt('flow-codex-climb/baseline', splitState('codex'), Array.from({ length: 10 }, () => 'lock-spread-a.codex'), 0)
     rowsAt('flow-climb-test/baseline', { train_ids: [], val_ids: [], test_ids: ['lock-spread-a.claude'] }, ['lock-spread-a.claude'], 1)
 
-    const sample = sampleOf(['flow-climb/baseline', 'flow-codex-climb/baseline'].flatMap((rows) => itemsOf(tmp, rows, withLock).items))
+    // The audit samples each engine's items apart.
+    const sample = sampleOf(itemsOf(tmp, 'flow-climb/baseline', withLock).items, 'claude')
     expect(sample.filter((item) => item.key.includes('lock-'))).toEqual([])
+    expect(itemsOf(tmp, 'flow-codex-climb/baseline', withLock).items).toEqual([])
     expect(itemsOf(tmp, 'flow-climb-test/baseline', withLock).items).toEqual([])
   })
 })

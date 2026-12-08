@@ -228,9 +228,10 @@ describe('climb.mjs run', () => {
     expect(existsSync(lockFile())).toBe(false)
   })
 
-  it("goes on past the audit once its verdict holds for the flow's engine", () => {
+  /** A Claude climb flow at a round with no candidates yet past round 0: the next step is the audit's, then the
+   *  proposer's. */
+  function atProposal(): string {
     const flow = climbFlow()
-    // A round with no candidates yet past round 0: the next step is the audit's, then the proposer's.
     const state = JSON.parse(readFileSync(join(flow, '_state.json'), 'utf8'))
     // As startRound records it: the proposer step checks the round's cap from its spend_start before it reads the best.
     const round: Round = {
@@ -238,14 +239,32 @@ describe('climb.mjs run', () => {
       candidates: [], best_val: null, best_after: null, spend_usd: 0, ended_at: null, narrated: false,
     }
     writeFileSync(join(flow, '_state.json'), JSON.stringify({ ...state, climb: { ...state.climb, rounds: [round] } }))
-    mkdirSync(join(kit, 'audit'))
-    writeFileSync(join(kit, 'audit', 'verdict.json'), JSON.stringify({ stands: true, rubric_sha: AUDIT_RUBRIC_SHA, held: ['claude'] }))
+    return flow
+  }
+  const standing = (engine: 'claude' | 'codex') => {
+    mkdirSync(join(kit, 'audit', engine), { recursive: true })
+    writeFileSync(join(kit, 'audit', engine, 'verdict.json'), JSON.stringify({ stands: true, rubric_sha: AUDIT_RUBRIC_SHA, engine }))
+  }
+
+  it("goes on past the audit once its verdict holds for the flow's engine", () => {
+    const flow = atProposal()
+    standing('claude')
 
     const out = run('--flow', flow)
 
     expect(out.stdout).not.toContain(WAITING_FOR_AUDIT)
     // The proposer reads the best's text first; the temp kit has none, so it ends there, before any model call.
     expect(out.stderr).toContain(join('baseline', 'SKILL.md'))
+  })
+
+  it("waits for the audit when only the other engine's verdict stands", () => {
+    const flow = atProposal()
+    standing('codex')
+
+    const out = run('--flow', flow)
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(out.stdout).toContain(WAITING_FOR_AUDIT)
   })
 
   it('refuses while another climb holds the lock', () => {

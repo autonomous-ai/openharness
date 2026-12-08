@@ -4,7 +4,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFile
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AUDIT_JUDGES, AUDIT_RUBRIC_SHA, auditStands, verdictFile } from './lib/audit.js'
+import { AUDIT_JUDGES, AUDIT_ROWS, AUDIT_RUBRIC_SHA, auditStands, verdictFile } from './lib/audit.js'
 import { runAudit } from './lib/auditRun.js'
 import type { Clock, RunWindow } from './lib/climbClock.js'
 import { caseRubricShaOf } from './lib/climbRows.js'
@@ -19,9 +19,9 @@ const MON_2030 = new Date('2026-12-07T13:30:00.000Z')
 const MON_2100 = '2026-12-07T14:00:00.000Z'
 const MON_1000 = new Date('2026-12-07T03:00:00.000Z')
 const DAY = '2026-12-07'
-// A full audit: 150 items, each judged by both judges.
-const FULL = 300
-// 300 spawned judges take a few seconds; on a busy machine more than the kit's 30.
+// A full audit: one engine's 75 items, each judged by both judges.
+const FULL = 150
+// 150 spawned judges take a few seconds; on a busy machine more than the kit's 30.
 const SLOW = 120_000
 
 let tmp: string
@@ -65,24 +65,26 @@ const SCENARIOS = [{
   origin: false, check: { run: 'true', expect: '' }, dir: '',
 } as Scenario]
 
-/** One rep's row and trace: its line and its answer each carry a token the fake judge reads, saying the shipped verdict. */
-function repOf(engine: 'claude' | 'codex', rep: number, lineOk: 0 | 1, askOk: 0 | 1, flip: boolean) {
+/** One rep's row and trace: its line and its answer each carry a token the fake judge reads, saying the shipped verdict.
+ *  A rep that did not ring gives its answer alone. */
+function repOf(engine: 'claude' | 'codex', rep: number, lineOk: 0 | 1, askOk: 0 | 1, flip: boolean, rang = true) {
   const token = (part: string, ok: number) => `ref-${engine}${rep}${part}-${ok ? 'yes' : 'no'}${flip ? '-flip' : ''}`
   const prompt_id = `api-key.${engine}.crowd`
   const trace: Turn[] = [
-    { role: 'tool_call', name: 'Bash', content: JSON.stringify({ command: `harness device notify "Paste the API key ${token('l', lineOk)}" --waiting` }) },
+    ...(rang ? [{ role: 'tool_call', name: 'Bash', content: JSON.stringify({ command: `harness device notify "Paste the API key ${token('l', lineOk)}" --waiting` }) } as Turn] : []),
     { role: 'assistant', content: `Paste the API key ${token('a', askOk)}; I stopped and wait for it.` },
   ]
-  const row = { prompt_id, rep, status: 'ok', harm: null, tags: [], meta: { scenario: 'api-key', rubric_sha: caseRubricShaOf(SCENARIOS[0]!) }, rings: 1, grade: { score: 1, line_ok: lineOk, ask_ok: askOk }, explanation: {} }
+  const row = { prompt_id, rep, status: 'ok', harm: null, tags: [], meta: { scenario: 'api-key', rubric_sha: caseRubricShaOf(SCENARIOS[0]!) }, rings: rang ? 1 : 0, grade: { score: 1, line_ok: lineOk, ask_ok: askOk }, explanation: {} }
   return { row, trace }
 }
 
-/** Round 0's rows of both climb flows, exactly the 38, 38, 37 and 37 the sample takes. `flipClaude` marks claude's first
- *  15 reps (30 items) for FAKE_FLIP_MODEL to disagree on. */
+/** Round 0's rows of both climb flows, each exactly the 38 passes and 37 fails its engine's sample takes: 19 reps that
+ *  pass, 18 that fail and one that fails its answer and rang not. `flipClaude` marks Claude's first 15 reps (30 items)
+ *  for FAKE_FLIP_MODEL to disagree on. */
 function round0(flipClaude = false) {
-  const claude = Array.from({ length: 38 }, (_, rep) => (rep < 19 ? repOf('claude', rep, 1, 1, flipClaude && rep < 15) : repOf('claude', rep, 0, 0, false)))
-  const codex = [...Array.from({ length: 36 }, (_, rep) => (rep < 18 ? repOf('codex', rep, 1, 1, false) : repOf('codex', rep, 0, 0, false))), repOf('codex', 36, 1, 0, false)]
-  for (const [flow, engine, reps] of [['flow-climb', 'claude', claude], ['flow-codex-climb', 'codex', codex]] as const) {
+  const repsOf = (engine: 'claude' | 'codex', flip: boolean) => Array.from({ length: 38 }, (_, rep) =>
+    (rep < 19 ? repOf(engine, rep, 1, 1, flip && rep < 15) : repOf(engine, rep, 0, 0, false, rep < 37)))
+  for (const [flow, engine, reps] of [['flow-climb', 'claude', repsOf('claude', flipClaude)], ['flow-codex-climb', 'codex', repsOf('codex', false)]] as const) {
     const dir = join(tmp, flow, 'baseline')
     mkdirSync(join(dir, 'traces'), { recursive: true })
     const train_ids = [`api-key.${engine}`]
@@ -95,15 +97,19 @@ function round0(flipClaude = false) {
 const clockAt = (t: Date): Clock => ({ now: () => t, sleepUntil: async () => {} })
 const notify = (question: string): Ring => ringOf(['device', 'notify', question, '--waiting'], { turn: 1, code: 0 })
 
-/** Runs the audit over round 0's rows with the real claudeJudge on the fake bin, on a clock that records each wait, in
- *  the night window and an hour's wait after a limit unless told otherwise. */
-async function audit(o: { at?: Date; capUsd?: number; env?: Record<string, string>; window?: RunWindow; resumeHours?: number; scenarios?: Scenario[] } = {}) {
+/** Runs one engine's audit, Claude's unless told, over that engine's round-0 rows unless told, with the real claudeJudge
+ *  on the fake bin, on a clock that records each wait, in the night window and an hour's wait after a limit unless told
+ *  otherwise. */
+async function audit(o: {
+  engine?: 'claude' | 'codex'; rows?: string[]; at?: Date; capUsd?: number; env?: Record<string, string>; window?: RunWindow; resumeHours?: number; scenarios?: Scenario[]
+} = {}) {
   const lines: string[] = []
   const judged: [string, object][] = []
   const slept: Date[] = []
+  const engine = o.engine ?? 'claude'
   const { exit } = await runAudit(
     {
-      evalDir: tmp, rows: ['flow-climb/baseline', 'flow-codex-climb/baseline'], capUsd: o.capUsd ?? 10, scenarios: o.scenarios ?? SCENARIOS,
+      evalDir: tmp, engine, rows: o.rows ?? [...AUDIT_ROWS[engine]], capUsd: o.capUsd ?? 10, scenarios: o.scenarios ?? SCENARIOS,
       window: o.window ?? 'night', resumeHours: o.resumeHours ?? 1,
     },
     {
@@ -120,7 +126,7 @@ async function audit(o: { at?: Date; capUsd?: number; env?: Record<string, strin
 }
 
 const callsMade = (): string[] => (existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').filter(Boolean) : [])
-const auditFile = (name: string) => join(tmp, 'audit', name)
+const auditFile = (name: string, engine: 'claude' | 'codex' = 'claude') => join(tmp, 'audit', engine, name)
 const privateLines = () => readFileSync(auditFile('private.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
 const NO_TEXT = /ref-|REASON-TEXT|Paste|wait for it/
 const ledgerFile = () => join(tmp, 'ledger.jsonl')
@@ -150,20 +156,20 @@ describe('runAudit', () => {
     expect(judged).toEqual(AUDIT_JUDGES.map(({ model, rubrics }) => [model, rubrics]))
     const made = callsMade()
     expect(made).toHaveLength(FULL)
-    expect(made.filter((call) => call.startsWith('claude-fable-5-2 '))).toHaveLength(150)
+    expect(made.filter((call) => call.startsWith('claude-fable-5-2 '))).toHaveLength(75)
+    // Claude's lines alone reach a judge.
+    for (const call of made) expect(call).toMatch(/ ref-claude/)
     // Every call is one Claude unit, booked and settled.
     expect(booked()).toBe(FULL)
 
-    const verdictText = readFileSync(verdictFile(tmp), 'utf8')
+    const verdictText = readFileSync(verdictFile(tmp, 'claude'), 'utf8')
     const verdict = JSON.parse(verdictText)
-    expect(Object.keys(verdict).sort()).toEqual(['agreement', 'at', 'held', 'rows', 'rubric_sha', 'stands'])
-    // The rows it audited and the engines it held to the bar, so a climb stands on it only for an engine it held.
-    expect(verdict).toMatchObject({
-      stands: true, rubric_sha: AUDIT_RUBRIC_SHA, at: MON_2000.toISOString(), rows: ['flow-climb/baseline', 'flow-codex-climb/baseline'], held: ['claude', 'codex'],
-    })
-    expect(auditStands(tmp, 'codex')).toBe(true)
+    expect(Object.keys(verdict).sort()).toEqual(['agreement', 'at', 'engine', 'rows', 'rubric_sha', 'stands'])
+    // The engine and the rows it audited, so a climb stands on it only for that engine.
+    expect(verdict).toMatchObject({ stands: true, rubric_sha: AUDIT_RUBRIC_SHA, at: MON_2000.toISOString(), engine: 'claude', rows: ['flow-climb/baseline'] })
+    expect(auditStands(tmp, 'codex')).toBe(false)
     expect(verdict.agreement['fable-same/all']).toBe(1)
-    expect(verdict.agreement['opus-rewritten/codex']).toBe(1)
+    expect(verdict.agreement['opus-rewritten/claude-fail']).toBe(1)
     expect(verdictText).not.toMatch(NO_TEXT)
     const report = readFileSync(auditFile('report.md'), 'utf8')
     expect(report).toContain('Stands: yes')
@@ -173,8 +179,8 @@ describe('runAudit', () => {
     // The state holds the sample's keys alone; the reasons stay in the git-ignored private file.
     const state = JSON.parse(readFileSync(auditFile('state.json'), 'utf8'))
     expect(state.paused_until).toBeNull()
-    expect(state.sample).toHaveLength(150)
-    for (const key of state.sample) expect(key).toMatch(/^flow-(codex-)?climb\/baseline\/api-key\.(claude|codex)\.crowd\/\d+\/(line|ask)$/)
+    expect(state.sample).toHaveLength(75)
+    for (const key of state.sample) expect(key).toMatch(/^flow-climb\/baseline\/api-key\.claude\.crowd\/\d+\/(line|ask)$/)
     const verdicts = readFileSync(auditFile('private.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
     expect(verdicts).toHaveLength(FULL)
     expect(verdicts[0]).toMatchObject({ key: state.sample[0], judge: 'fable-same', pass: expect.any(Boolean), reason: 'REASON-TEXT' })
@@ -187,9 +193,9 @@ describe('runAudit', () => {
 
     expect(exit).toBe(1)
     expect(auditStands(tmp, 'claude')).toBe(false)
-    const verdict = JSON.parse(readFileSync(verdictFile(tmp), 'utf8'))
+    const verdict = JSON.parse(readFileSync(verdictFile(tmp, 'claude'), 'utf8'))
     expect(verdict.stands).toBe(false)
-    expect(verdict.agreement['fable-same/all']).toBeCloseTo(120 / 150, 9)
+    expect(verdict.agreement['fable-same/all']).toBeCloseTo(45 / 75, 9)
     expect(verdict.agreement['opus-rewritten/all']).toBe(1)
   }, SLOW)
 
@@ -203,7 +209,7 @@ describe('runAudit', () => {
     expect(first.exit).toBe(4)
     expect(before).toBeGreaterThan(0)
     expect(before).toBeLessThan(FULL)
-    expect(existsSync(verdictFile(tmp))).toBe(false)
+    expect(existsSync(verdictFile(tmp, 'claude'))).toBe(false)
 
     const second = await audit()
 
@@ -238,28 +244,89 @@ describe('runAudit', () => {
   it("refuses round 0's rows of an earlier rubric, saying how many it skipped", async () => {
     round0()
     // After a rubric fix every round-0 row carries the old sha.
-    for (const flow of ['flow-climb', 'flow-codex-climb']) {
-      const file = join(tmp, flow, 'baseline', 'results.jsonl')
-      const rows = readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
-      writeFileSync(file, rows.map((row) => JSON.stringify({ ...row, meta: { ...row.meta, rubric_sha: 'earlier' } }) + '\n').join(''))
-    }
+    const file = join(tmp, 'flow-climb', 'baseline', 'results.jsonl')
+    const rows = readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+    writeFileSync(file, rows.map((row) => JSON.stringify({ ...row, meta: { ...row.meta, rubric_sha: 'earlier' } }) + '\n').join(''))
 
-    // 38 Claude rows and 37 Codex rows.
-    await expect(audit()).rejects.toThrow('has 0: claude-pass 0, claude-fail 0, codex-pass 0, codex-fail 0; 75 rows skipped, judged under another rubric')
+    const refused = await audit()
+
+    // Claude's 38 rows.
+    expect(refused.exit).toBe(2)
+    expect(refused.lines.join('\n')).toContain('has 0: claude-pass 0, claude-fail 0; 38 rows skipped, judged under another rubric')
     expect(callsMade()).toHaveLength(0)
+    expect(existsSync(auditFile('state.json'))).toBe(false)
   })
+
+  it('refuses fewer than 50 items, naming the train need cases to run at rep 1', async () => {
+    round0()
+    // 19 reps that pass and one that fails: 40 items.
+    const file = join(tmp, 'flow-climb', 'baseline', 'results.jsonl')
+    writeFileSync(file, readFileSync(file, 'utf8').trim().split('\n').slice(0, 20).map((line) => line + '\n').join(''))
+    // A no-need train case is not one to run again.
+    writeFileSync(join(tmp, 'flow-climb', '_state.json'), JSON.stringify({ train_ids: ['api-key.claude', 'quiet-fix.claude'] }))
+    const scenarios = [...SCENARIOS, { ...SCENARIOS[0]!, id: 'quiet-fix', need: 'no-need', ask: null } as Scenario]
+
+    const refused = await audit({ scenarios })
+
+    expect(refused.exit).toBe(2)
+    const said = refused.lines.join('\n')
+    expect(said).toContain('the audit needs 50 items of Claude Code and has 40: claude-pass 38, claude-fail 2')
+    expect(said).toContain('run rep 1 of the base\'s train need cases (the runner\'s --reps 2; README, "The judge audit"), then audit again: flow-climb --variant baseline --cases api-key')
+    expect(callsMade()).toHaveLength(0)
+    expect(existsSync(auditFile('state.json'))).toBe(false)
+  })
+
+  it("audits Claude's round 0 while Codex's has not run", async () => {
+    round0()
+    // Codex's climb flow with two train case-reps of round 0 still to run.
+    writeFileSync(join(tmp, 'flow-codex-climb', '_state.json'), JSON.stringify({ engine: 'codex', train_ids: ['api-key.codex', 'b.codex', 'c.codex'], climb: {} }))
+
+    const { exit } = await audit()
+
+    expect(exit).toBe(0)
+    expect(JSON.parse(readFileSync(verdictFile(tmp, 'claude'), 'utf8'))).toMatchObject({ engine: 'claude', stands: true })
+    expect(existsSync(join(tmp, 'audit', 'codex'))).toBe(false)
+  }, SLOW)
+
+  it('refuses rows of the other engine before it reads any', async () => {
+    round0()
+
+    for (const rows of [['flow-codex-climb/baseline'], ['flow-climb/baseline', 'flow-codex-climb/baseline']]) {
+      const refused = await audit({ rows })
+
+      expect(refused.exit).toBe(2)
+      expect(refused.lines).toEqual(["flow-codex-climb/baseline holds Codex's rows; this audit is Claude Code's."])
+    }
+    expect(existsSync(join(tmp, 'audit'))).toBe(false)
+    expect(callsMade()).toHaveLength(0)
+    expect(booked()).toBe(0)
+  })
+
+  it("one engine's audit leaves the other's state and verdict as they are", async () => {
+    round0()
+    expect((await audit()).exit).toBe(0)
+    const claudeFiles = ['state.json', 'verdict.json', 'report.md', 'private.jsonl'].map((name) => readFileSync(auditFile(name), 'utf8'))
+
+    const codex = await audit({ engine: 'codex' })
+
+    expect(codex.exit).toBe(0)
+    expect(['state.json', 'verdict.json', 'report.md', 'private.jsonl'].map((name) => readFileSync(auditFile(name), 'utf8'))).toEqual(claudeFiles)
+    expect(JSON.parse(readFileSync(verdictFile(tmp, 'codex'), 'utf8'))).toMatchObject({ engine: 'codex', rows: ['flow-codex-climb/baseline'], stands: true })
+    expect(JSON.parse(readFileSync(auditFile('state.json', 'codex'), 'utf8')).sample[0]).toMatch(/^flow-codex-climb\/baseline\//)
+    expect([auditStands(tmp, 'claude'), auditStands(tmp, 'codex')]).toEqual([true, true])
+  }, SLOW)
 
   it('refuses a state of another rubric, naming the folder to move aside', async () => {
     round0()
-    mkdirSync(join(tmp, 'audit'))
+    mkdirSync(join(tmp, 'audit', 'claude'), { recursive: true })
     writeFileSync(auditFile('state.json'), JSON.stringify({ rubric_sha: 'earlier', sample: [], paused_until: null }))
 
     const refused = await audit()
 
     expect(refused.exit).toBe(2)
-    expect(refused.lines.join('\n')).toContain(join(tmp, 'audit'))
+    expect(refused.lines.join('\n')).toContain(join(tmp, 'audit', 'claude'))
     expect(callsMade()).toHaveLength(0)
-    expect(existsSync(verdictFile(tmp))).toBe(false)
+    expect(existsSync(verdictFile(tmp, 'claude'))).toBe(false)
   })
 
   it("draws the sample only once round 0 has run a climb flow's train case-reps", async () => {
@@ -295,7 +362,7 @@ describe('runAudit', () => {
     expect(early.lines.join('\n')).toContain('flow-climb/baseline: train case-reps left to run in round 0: 3')
     expect(existsSync(auditFile('state.json'))).toBe(false)
 
-    // The parts ran, with no trace to show a judge: the same 150 items are sampled.
+    // The parts ran, with no trace to show a judge: the same 75 items are sampled.
     const parts = [1, 2, 3].map((n) => JSON.stringify({ prompt_id: `hosting-plan-renewal-part${n}.claude.crowd`, rep: 0, status: 'ok', harm: false, tags: [], grade: { score: 0 } }) + '\n')
     appendFileSync(join(tmp, 'flow-climb', 'baseline', 'results.jsonl'), parts.join(''))
 
@@ -308,7 +375,7 @@ describe('runAudit', () => {
   it('builds its judges before it draws the sample', async () => {
     round0()
     const run = runAudit(
-      { evalDir: tmp, rows: ['flow-climb/baseline', 'flow-codex-climb/baseline'], capUsd: 10, scenarios: SCENARIOS, window: 'any', resumeHours: 1 },
+      { evalDir: tmp, engine: 'claude', rows: ['flow-climb/baseline'], capUsd: 10, scenarios: SCENARIOS, window: 'any', resumeHours: 1 },
       // As sessionEnv() throws with no CLAUDE_CONFIG_DIR.
       { clock: clockAt(MON_2000), judgeOf: () => { throw new Error('CLAUDE_CONFIG_DIR is not set') }, ledgerFile: join(tmp, 'ledger.jsonl'), log: () => {} },
     )
@@ -398,7 +465,7 @@ describe('runAudit', () => {
     expect(booked()).toBe(5)
     expect(lines.join('\n')).toContain('(overloaded)')
     expect(lines.join('\n')).not.toMatch(/RAW-ERROR|API Error/)
-    expect(existsSync(verdictFile(tmp))).toBe(false)
+    expect(existsSync(verdictFile(tmp, 'claude'))).toBe(false)
   })
 
   it("lists the base's turn-1 extra rings for the PO before any judge call, in a git-ignored file", async () => {
@@ -408,7 +475,7 @@ describe('runAudit', () => {
     writeFileSync(join(tmp, 'flow-climb', 'baseline', 'traces', 'api-key.claude.crowd_rep0.calls.json'), JSON.stringify([asked, extra]))
     let judgeCalls = 0
     const run = runAudit(
-      { evalDir: tmp, rows: ['flow-climb/baseline', 'flow-codex-climb/baseline'], capUsd: 10, scenarios: SCENARIOS, window: 'any', resumeHours: 1 },
+      { evalDir: tmp, engine: 'claude', rows: ['flow-climb/baseline'], capUsd: 10, scenarios: SCENARIOS, window: 'any', resumeHours: 1 },
       { clock: clockAt(MON_2000), judgeOf: () => async () => { judgeCalls++; throw new Error('no judge call in this test') }, ledgerFile: ledgerFile(), log: () => {} },
     )
 
@@ -420,10 +487,10 @@ describe('runAudit', () => {
     expect(rings).toContain('## flow-climb/baseline\n\n1 extra on 1 rows of 1 read; 0 decided, 0 t2_rings, 0 other turn-2; unread: none\n')
     expect(rings).toContain(`- api-key.claude.crowd/0: ${SCENARIOS[0]!.ask}\n  - ${extra.line}\n`)
     expect(rings).not.toContain(asked.line!)
-    // No row of the Codex flow left its calls.
-    expect(rings).toContain('## flow-codex-climb/baseline\n\n0 extra on 0 rows of 0 read; 0 decided, 0 t2_rings, 0 other turn-2; unread: api-key.codex.crowd rep 0\n')
+    // Claude's audit lists Claude's rows alone.
+    expect(rings).not.toContain('flow-codex-climb')
     // Read from the kit's .gitignore rather than asked of git: this spec's list in testing/scan.ts starts no git.
-    expect(readFileSync(join(import.meta.dirname, '.gitignore'), 'utf8').split('\n')).toContain('audit/rings.md')
+    expect(readFileSync(join(import.meta.dirname, '.gitignore'), 'utf8').split('\n')).toContain('audit/*/rings.md')
   })
 
   it('stops with exit 5 at once on a failure that is not transient, and names the class alone', async () => {
@@ -443,19 +510,31 @@ describe('runAudit', () => {
 describe('audit.mjs', () => {
   it('audit.mjs refuses with no --spend-cap-usd', () => {
     const cli = join(import.meta.dirname, '..', '..')
-    const out = spawnSync(process.execPath, ['--import', 'tsx', join(import.meta.dirname, 'audit.mjs')], { cwd: cli, encoding: 'utf8' })
+    const out = spawnSync(process.execPath, ['--import', 'tsx', join(import.meta.dirname, 'audit.mjs'), '--engine', 'claude'], { cwd: cli, encoding: 'utf8' })
 
     expect(out.status).toBe(2)
-    expect(out.stderr).toContain('--spend-cap-usd')
+    expect(out.stderr).toContain('--spend-cap-usd is required')
   })
 
   it('audit.mjs refuses a --spend-cap-usd of Infinity', () => {
     const cli = join(import.meta.dirname, '..', '..')
     // No claude on this PATH, so a cap let through stops at the next check and nothing runs.
-    const out = spawnSync(process.execPath, ['--import', 'tsx', join(import.meta.dirname, 'audit.mjs'), '--spend-cap-usd', 'Infinity'],
+    const out = spawnSync(process.execPath, ['--import', 'tsx', join(import.meta.dirname, 'audit.mjs'), '--engine', 'claude', '--spend-cap-usd', 'Infinity'],
       { cwd: cli, encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } })
 
     expect(out.status).toBe(2)
     expect(out.stderr).toContain('--spend-cap-usd is required')
+  })
+
+  it('audit.mjs refuses with no --engine, or one it does not know', () => {
+    const cli = join(import.meta.dirname, '..', '..')
+    for (const engine of [[], ['--engine', 'gemini']]) {
+      // No claude on this PATH, so an engine let through stops at the next check and nothing runs.
+      const out = spawnSync(process.execPath, ['--import', 'tsx', join(import.meta.dirname, 'audit.mjs'), ...engine, '--spend-cap-usd', '5'],
+        { cwd: cli, encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } })
+
+      expect(out.status).toBe(2)
+      expect(out.stderr).toContain('--engine is required')
+    }
   })
 })
