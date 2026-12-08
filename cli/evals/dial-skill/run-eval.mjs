@@ -1254,7 +1254,8 @@ async function main() {
   checkHarness(statePath, st, args.approveHarness);
   // dial skill eval: every Claude arm of a task in parts runs the Stop answer CLI 0.7.21 ships (design 5.3), so a text's hooks
   // are the flow's v11's, byte for byte. A stand-in runs no hook. A climb flow's v11 is a candidate, and its hooks are held
-  // to the climb's own below, which are flow/v11's; a climb flow with none would run its parts with no Stop answer at all.
+  // to the climb's own below, the shipped SessionStart line and Stop answer (climbFlows.spec.ts); a climb flow with none
+  // would run its parts with no Stop answer at all.
   if (args.mode && !codex && st.climb && !st.climb.hooks && args.agents.includes('claude')) {
     eprint("a Claude climb flow's --mode pass needs climb.hooks"); process.exit(2);
   }
