@@ -11,8 +11,8 @@ gated on the judge audit), the judge audit on round 0's rows and the section 7 r
 
 **Architecture:** New modules `lib/climb*.ts`, `lib/audit*.ts`, `climb.mjs` and `audit.mjs` drive the existing runner
 (`run-eval.mjs`) as a child process, one chunk of cases at a time, and read its rows. The climb runs round 0 (the
-shipped base on train), then stops until `audit.mjs`, reading those rows, writes `audit/verdict.json` saying the judge
-stands. The runner, staging and judge change only where a climb flow must differ (a `climb` object in `_state.json`).
+shipped base on train), then stops until `audit.mjs`, reading that engine's rows, writes `audit/<engine>/verdict.json`
+saying the judge stands for that engine (Decision 17: each engine climbs, reads and ships on its own). The runner, staging and judge change only where a climb flow must differ (a `climb` object in `_state.json`).
 Each of those changes is a small task and a commit of its own. Clock, runner, proposer and the audit verdict are
 injected, so specs make no model call.
 
@@ -114,7 +114,8 @@ PM constraints, and the file lists every task below follows:
    A spec file of the lead's that gains an end block takes its new imports as their own `import` lines at the top of
    that block (legal ESM), so no existing import line changes.
 4. **One eval run of ours on this Mac at a time, and no pass without PM OK.** `climb.mjs` and `audit.mjs` hold one
-   kit-wide lock (Task 6), so a second climb or audit process is refused. No task in this plan runs a pass with a
+   kit-wide lock (Task 6), so a second climb or audit process is refused. Task 54 makes it one lock per engine, only if
+   the PM so answers Decision 17's question 3. No task in this plan runs a pass with a
    login.
 5. **The climb-flow interface for the test set** (item 1, the other session), to relay:
    - `flow-climb-test/_state.json` carries `"climb": {"hooks": "evals/dial-skill/flow-climb-test/hooks"}`. That
@@ -131,9 +132,12 @@ PM constraints, and the file lists every task below follows:
 8. **The day ledger counts this kit's climb and audit only.** The lead-vs-self passes are outside it.
 9. **The climb-test README paragraph (Task 26) waits** until the climb-test set lands. Its builder works blind and
    cannot read the README.
-10. **The order of the first real runs** (harness-po's, after the PM's OK, not part of this plan): `climb.mjs run` on
-    each climb flow runs round 0 and stops, saying it waits for the audit; `audit.mjs` reads both round-0 base rows
-    and writes its verdict; `climb.mjs run` again on each flow proposes round 1 only when the verdict stands.
+10. **The order of the first real runs** (harness-po's, after the PM's OK, not part of this plan), per engine and
+    neither waiting for the other (Decision 17): `climb.mjs run` on the engine's climb flow runs round 0 and stops,
+    saying it waits for the audit; `audit.mjs --engine <engine>` reads that round-0 base's rows and writes
+    `audit/<engine>/verdict.json`; `climb.mjs run` again proposes round 1 only when that verdict stands. When the
+    climb stops, its final check and read run at once, and a best that passes section 7 ships without waiting for the
+    other engine.
 
 ## Decisions (PM, 2026-12-07)
 
@@ -377,6 +381,85 @@ PM constraints, and the file lists every task below follows:
          the keep rule on val rows (val has 14 need cases at 4 reps, not the 50 rows the PO named). And as rates over
          the rows read, equal to the PO's count at 50 rows each. Planned so.
 
+17. **Each engine climbs, reads and ships on its own (Ken via the PM, 2026-12-08).** The skill text ships per engine.
+    The climb reads, selects and reports its result separately for Claude Code and for Codex, so the engine whose best
+    passes the ship gate (section 7 on the locked test set) first ships first. And a text ships as soon as it passes:
+    the date "nothing ships before 2026-12-11" (the 7-day field read) is dropped (Ken, 2026-12-08).
+    - **Already per engine (no change):** one climb flow per engine (`flow-climb`, `flow-codex-climb`), each with its
+      own `val/`, `best`, rounds, stop, round cap (`ROUND_CAP_USD`), proposer call, handoff, harm gate and turn-1 bound
+      (`lib/climbRound.ts` reads its own flow alone and asks only `auditStands(evalDir, engine)`); one test flow per
+      engine (`flow-climb-test`, `flow-codex-climb-test`); the stager (`climb.mjs stage`, `stageBest`) refuses a test
+      flow of the other engine and needs only its own climb stopped; the read (`summarize.ts read <climb-flow>
+      <test-flow>`, `lib/climbRead.ts`) reads one climb flow against its own test flow, and section 7 was already "per
+      engine". None of these waits for the other engine.
+    - **What couples them today, and holds one engine back for the other** (read at `48e9026d07`):
+      1. **The audit is one sample over both engines.** `AUDIT_ROWS` is both round-0 folders; `runAudit` refuses (exit
+         2) until every rows folder's round 0 has run (`trainLeft`); `AUDIT_SIZE` is 150, drawn 38/38/37/37 over
+         `claude-pass`, `claude-fail`, `codex-pass`, `codex-fail`. Claude's round 0 (`e26089d554`) gives 86 items
+         (`claude-pass` 76, `claude-fail` 10), so a Claude-only audit (`--rows flow-climb/baseline`) refuses for too
+         few items. So Claude's round 1 cannot propose until Codex's round 0 has ended.
+      2. **One verdict for both.** `audit/verdict.json` is one file and `audit/state.json` one sample: a second audit
+         for the other engine refuses (`the sample's <key> is no longer in the rows`), or, from an empty folder,
+         replaces the first engine's verdict. `stands` also needs the `all` group (both engines pooled) at 85%, so a
+         judge that disagrees on Codex's items fails Claude's verdict too, and the reverse.
+      3. **One run lock for the kit** (`climbFiles(...).lock`, `holdRunLock`, Coordination 4): one climb or audit at a
+         time on this Mac. A climb holds it while it sleeps through an account-limit pause or a closed window
+         (`waitOut`, `sleepUntil` in `lib/climbRound.ts`). At the time of reading, the Codex climb (pid 99573,
+         `paused_until` 15:43Z) holds it, so no Claude climb or audit can start until that process ends. The design's
+         5.5 says "one Claude Code pass and one Codex pass run at a time"; the code and Coordination 4 allow one pass in
+         all. A real choice: question 3.
+    - **What changes** (Tasks 53 and 54):
+      1. **The audit runs per engine** (Task 53). `audit.mjs --engine claude|codex` audits that engine's round-0 rows
+         alone (by default `flow-climb/baseline` or `flow-codex-climb/baseline`; `--rows` of the other engine is
+         refused, exit 2), in its own folder `audit/<engine>/` (state, private calls, rings list, report, verdict).
+         The sample is 75 items of that engine, 38 `pass` and 37 `fail`: the share each engine has in today's 150, so
+         each engine's audit has the power it had. The bar is 85% for each judge on that sample, as today's per-engine
+         bar; the pooled `all` group goes, and so does `held` (one engine per verdict). `auditStands(evalDir, engine)`
+         reads `audit/<engine>/verdict.json` alone. It waits only for its own engine's round 0. No `audit/` folder
+         exists yet, so nothing migrates. Questions 1 and 2.
+      2. **The run lock per engine** (Task 54, only if the PM answers question 3 so): `climb-claude.lock` and
+         `climb-codex.lock` in the shared `dial-climb/` folder; a climb takes its flow's engine's, an audit its
+         `--engine`'s (an audit and its own engine's climb never need to run together: that climb waits for it). The
+         ledger stays one file.
+    - **What stays shared on purpose:**
+      - **The judge and its rubrics.** One judge model and one set of rubrics grade both engines, so `AUDIT_RUBRIC_SHA`
+        is one: a rubric fix after either engine's audit fails moves both engines' verdicts and both round-0 rows'
+        `rubric_sha`, and both audit again. Each engine's audit still reads only its own rows, so the order of the
+        two audits does not matter. A judge is judged per engine because each engine's lines differ, not because each
+        has its own judge.
+      - **The harness.** The runner and its libs are one harness sha for every flow: a change to a harness path waits
+        for any running pass of either engine to end (as Decision 16's landing note), and each flow's next pass needs
+        `--approve-harness`. Tasks 53 and 54 touch no harness path (`lib/audit.ts`, `lib/auditRun.ts`, `audit.mjs`,
+        `lib/climbLedger.ts`, `climb.mjs` are in no `harness_paths`).
+      - **The pool and split** (the 74/24 seed), the spend ledger (a record only), the Claude login (every Codex pass's
+        judge calls and the proposer run on it) and `cli/src/devices/dialSkill.ts`, which holds both texts: each
+        engine's winning text gets a PR of its own that changes its engine's text alone.
+      - **The locked test set** is read once per engine, each from its own test flow. One engine's read feeds nothing
+        to the other's climb: the proposer reads train alone.
+    - **Scheduling (PM, 2026-12-08), not a code rule:** the Claude audit runs only once the Codex pass another builder
+      runs in `flow-codex-climb` has ended. Nothing in the kit encodes this.
+    - **Supersedes:** Decision 1's "samples the round-0 base rows of both climb flows" and Decision 11's "overall and per
+      engine" (now per engine alone), and Coordination 10's order (rewritten). The design's 5.2, 5.4, 6 and 7 follow.
+    - **README lines naming the dropped date:** none. `cli/evals/dial-skill/README.md` names neither 12-11 nor
+      "nothing ships before" (checked at `48e9026d07`); the date stood only in the design (its status line, the
+      non-goal "Nothing ships before the 7-day field read ends (2026-12-11)" and section 6 step 5), removed there. The
+      2026-12-11 dates in `climbClock.spec.ts`, `climbRound.spec.ts` and Task 5's examples are clock fixtures, not the
+      ship date. The holdout3 and holdout4 designs' "the 7-day field read runs (to 2026-12-11)" describe why those
+      sets were measured first, history, not a ship rule; left as they are.
+    - **Open, questions to the PM:**
+      1. The audit per engine, 75 items each (38 pass, 37 fail), 85% per judge on that engine's sample (planned), or
+         the shared 150 kept (then Claude's round 1 waits for Codex's round 0, and a Codex disagreement can fail
+         Claude's verdict through the pooled group)?
+      2. An engine with fewer than 75 items: Claude's round 0 gives 86, of them only 10 fails; Codex's pass was
+         running at the time of reading (7 items so far), and its recall and line rate are lower, so it may give fewer
+         than 75. Planned: refuse, as today's audit refuses under 150, naming each stratum's count. Or: take every item
+         when there are at least N (say 50, where one disagreement moves agreement by 2 points)? Or run the engine's
+         train need cases at a second rep for the audit (about 50 runs)?
+      3. The run lock: per engine (Task 54; matches the design's 5.5 "one Claude Code pass and one Codex pass run at
+         a time", and lets the engine that is ahead go on while the other sleeps through a limit), or kept kit-wide
+         (Coordination 4's "one eval run of ours on this Mac at a time"; no task)? Per engine, the Claude climb and the
+         Codex climb's judge calls draw on the Claude login at once.
+
 ## File map
 
 | File | Responsibility | Task |
@@ -428,6 +511,8 @@ PM constraints, and the file lists every task below follows:
 | `lib/climbRings.ts` (`extraFault`), `lib/climbRound.ts`, `lib/climbFlows.ts` (`t1_extra`), `lib/climbPropose.ts`, their specs, `README.md` | the turn-1 bound in the gate walk, the narrative, the proposer's text | 50 |
 | `lib/audit.ts`, `lib/auditRun.ts`, `.gitignore`, `auditRun.spec.ts` | `audit/rings.md`, the base's turn-1 extra rings for the PO | 51 |
 | `climb.mjs` (`rings`), `climbCli.spec.ts`, `README.md` | the regrade's report: each variant's ring split | 52 |
+| `lib/audit.ts`, `lib/auditRun.ts`, `audit.mjs`, `.gitignore`, `audit.spec.ts`, `auditRun.spec.ts`, `climbCli.spec.ts` (verdict fixture), `README.md` | the audit per engine: `audit/<engine>/`, 75 items, one verdict per engine | 53 |
+| `lib/climbLedger.ts`, `climb.mjs`, `audit.mjs`, `climbLedger.spec.ts`, `climbCli.spec.ts`, `README.md` | the run lock per engine (only on the PM's answer to Decision 17's question 3) | 54 |
 
 ## Review Focus
 
@@ -482,6 +567,14 @@ PM constraints, and the file lists every task below follows:
     against a bound of 0.22: rejected, though 10 ≤ 11. Test in Task 50.
 20. **A two-turn row whose turn 2 re-sent an open card's text.** The grade counts no ring (`again`), the trace one: a
     person expects `rings` to name the row (`differ`), not to count it silently. Test in Task 52.
+21. **One engine's verdict read for the other.** Codex's audit stands and Claude's does not (or the reverse, or only
+    one has run). A person expects the engine whose audit failed or never ran to keep waiting, and the other to
+    propose. Test in Task 53.
+22. **An audit pointed at the other engine's rows, or at both** (`--engine claude --rows flow-codex-climb/baseline`).
+    A person expects a refusal before any sample is drawn or any judge is asked, never a Claude verdict built on Codex
+    lines. Test in Task 53.
+23. **A climb of one engine sleeping through an account-limit pause** while the other engine's climb is started. A
+    person expects the other engine to run, and a second climb of the same engine refused. Test in Task 54.
 
 ---
 
@@ -2816,6 +2909,120 @@ decided + 7 t2_rings + 3 other turn-2 + 8 turn-1 extra on 7 rows; bound for a ca
 differ; no-need rows' needless 3. No model call, no judge call, $0; nothing to commit. The Codex numbers are
 reported when its pass has ended. Then the audit (`audit.mjs`) writes `audit/rings.md` for the PO.
 
+### Decision 17 (Ken via the PM, 2026-12-08): Tasks 53-54
+
+Before these tasks, the main session commits the design and this plan together: `dial eval docs: Decision 17 (Ken via
+the PM, 2026-12-08): each engine climbs, audits, reads and ships on its own; no ship date`. Task 53 waits for the PM's
+answers to questions 1 and 2, Task 54 for question 3 (no task if the lock stays kit-wide). Neither task touches a
+harness path, runs a pass, a judge or the audit, or writes in `flow-codex-climb/`; both may enter the main checkout
+while the Codex pass runs, except as Task 54's landing says. Test command as in Decision 15.
+
+### Task 53: The judge audit per engine
+
+**Files:**
+- Modify: `lib/audit.ts`, `lib/auditRun.ts`, `audit.mjs` (header comment, usage, `--engine`), `.gitignore` (our two
+  audit lines become `audit/*/private.jsonl` and `audit/*/rings.md`).
+- Modify: `README.md`, our section: the command block's audit line, "The order" (per engine, neither waits), "The
+  judge audit" (per engine, 75 items, `audit/<engine>/`, no `held`), and one sentence in "The final check and the
+  read": each engine's final check and read run when its own climb stops, and a best that passes ships without waiting
+  for the other engine.
+- Test: `audit.spec.ts`, `auditRun.spec.ts`, `climbCli.spec.ts` (its verdict fixture at the `audit/verdict.json` line).
+
+**Depends on:** the PM's answers to Decision 17's questions 1 and 2. **Effort:** high.
+
+**Interfaces:**
+- `AUDIT_SIZE = 75`: an engine's sample. `AUDIT_ROWS: Record<Engine, readonly string[]>` =
+  `{ claude: ['flow-climb/baseline'], codex: ['flow-codex-climb/baseline'] }`.
+- Strata per engine: `<engine>-pass` 38, `<engine>-fail` 37 (each stratum's draw keeps its seed `${seed}/${name}`, so
+  Claude's draw is the one today's code would make of Claude's strata).
+- `auditDir(evalDir: string, engine: Engine): string` = `join(evalDir, 'audit', engine)`; `verdictFile(evalDir,
+  engine)` = `join(auditDir(evalDir, engine), 'verdict.json')`; `auditVerdict(evalDir, engine)`.
+- `AuditVerdict = { stands; rubric_sha; at; engine: Engine; rows: string[]; agreement }`: `held` goes (one engine per
+  verdict).
+- `auditStands(evalDir, engine)`: `stands === true`, `rubric_sha === AUDIT_RUBRIC_SHA` and `engine` equal to the asked
+  engine, read from that engine's file alone. Callers unchanged (`climb.mjs` passes the flow's engine).
+- `sampleOf(items: Item[], engine: Engine, seed = AUDIT_SEED, otherRubric = 0): Item[]`: throws on an item of another
+  engine; under 75 items throws `the audit needs 75 items of <Engine name> and has <n>: <engine>-pass <a>, <engine>-fail
+  <b>[; <k> rows skipped, judged under another rubric]` (or as question 2 is answered).
+- `reportOf(sample, rejudged, engine)`: groups `all` (the sample, judged at 0.85), each stratum and each kind (shown,
+  flagged thin under 20, not judged); `stands` is `all` per judge. `shortOf(items, engine)`.
+- `runAudit({ evalDir, engine, rows, capUsd, scenarios, window, resumeHours }, deps)`: everything under
+  `auditDir(evalDir, engine)`. Before anything is read or written, a `rows` folder whose flow's `engine` differs
+  (`_state.json`, absent meaning Claude Code, as `itemsOf` reads it) exits 2 with
+  `<rows> holds <Engine name>'s rows; this audit is <Engine name>'s.` `trainLeft` is unchanged: it now sees only the
+  engine's own rows, so it waits for that engine's round 0 alone.
+- `audit.mjs --engine claude|codex [--rows ...] --spend-cap-usd N`: `--engine` required (exit 2 without it, or with
+  another value); `--rows` defaults to `AUDIT_ROWS[engine]`; window and `resume_hours` from that engine's climb flow
+  (`flow-climb` or `flow-codex-climb`).
+
+- [ ] **Step 1: Failing tests.**
+  - `audit.spec.ts`:
+    - `'samples 38 and 37 of one engine's passes and fails, the same each time'` (`fullPool()`'s Claude items: 75,
+      `{ 'claude-pass': 38, 'claude-fail': 37 }`, the same on the reversed pool, another seed differs);
+    - `'fills a short stratum from the other, and the report states it with its count'` (claude-pass 76, claude-fail
+      10, as Claude's round 0: 65 and 10, `- claude-fail: 10 of 37`);
+    - `'refuses fewer than 75 items of the engine and says both counts'`;
+    - `'refuses an item of the other engine'`;
+    - `reportOf`: `'stands at 64 of 75 and not at 63'` (replaces 128 of 150), `'flags a stratum under 20 thin and
+      does not judge it'` (replaces the two per-engine tests);
+    - `auditStands`: `'stands for an engine only on its own verdict'` (Review Focus 21: Codex's verdict standing,
+      Claude's absent, then failing, then standing: `auditStands(tmp, 'claude')` false, false, true, and Codex true
+      throughout; a verdict file of Codex's engine copied into `audit/claude/` does not stand for Claude), and the two
+      existing tests on the rubric sha, on `audit/<engine>/verdict.json`;
+    - `itemsOf`: `"reads its engine's round 0 base rows by default"` (`AUDIT_ROWS` as above).
+  - `auditRun.spec.ts`: `audit()` takes `engine` (default `'claude'`) and its rows default to that engine's; `round0()`
+    writes exactly 38 pass and 37 fail items for each engine (a rep gives a line and an ask item; one rep gives an
+    ask alone); `auditFile` reads `audit/<engine>/`. New:
+    - `"audits Claude's round 0 while Codex's has not run"` (Codex's flow with its train case-reps left: Claude's
+      audit exits 0 and writes `audit/claude/verdict.json` with `engine: 'claude'`; no `audit/codex/`);
+    - `"refuses rows of the other engine before it reads any"` (Review Focus 22: `--engine claude` with
+      `flow-codex-climb/baseline`, and with both folders: exit 2, the log line, no `audit/claude/state.json`, no judge
+      call);
+    - `"one engine's audit leaves the other's state and verdict as they are"` (a Codex audit run after Claude's: Claude's
+      `state.json` and `verdict.json` byte for byte the same).
+    The existing tests keep their meaning on one engine's rows; the refusal message test reads
+    `has 0: claude-pass 0, claude-fail 0; 75 rows skipped, judged under another rubric`.
+  - `climbCli.spec.ts`: the proposing test's fixture writes `audit/claude/verdict.json` with `engine: 'claude'` and no
+    `held`; new `'waits for the audit when only the other engine's verdict stands'` (a standing Codex verdict: the
+    Claude climb prints `WAITING_FOR_AUDIT`).
+- [ ] **Step 2:** run the three spec files. Expected: FAIL (`sampleOf` takes no engine, the verdict path, `--engine`).
+- [ ] **Step 3: Implement** in `lib/audit.ts`, `lib/auditRun.ts`, `audit.mjs`, then `.gitignore`. No other file reads
+  `held` or `AUDIT_ROWS` (checked: `grep -n "held\|AUDIT_ROWS\|verdictFile"` over `lib/`, `*.mjs`).
+- [ ] **Step 4:** run the three spec files, then `climbRound.spec.ts` (its `auditStands` is injected). Expected: PASS.
+- [ ] **Step 5:** README, then the red commit, then `dial eval: the judge audit runs per engine, so neither engine's
+  climb waits for the other's round 0 or verdict (Decision 17)`.
+
+### Task 54: The run lock per engine (only if the PM answers Decision 17's question 3 so)
+
+**Files:**
+- Modify: `lib/climbLedger.ts` (`climbFiles(dir, engine)`: `lock` is `dial-climb/climb-<engine>.lock`, the ledger
+  unchanged; the busy message `another <Engine name> climb or audit runs here (pid <n>); if none does, remove <file>`),
+  `climb.mjs` (passes the flow's engine; the comment "One climb or audit at a time" says per engine), `audit.mjs`
+  (passes `--engine`).
+- Modify: `README.md`: the `climb.lock` sentence in "Caps, window and lock".
+- Test: `climbLedger.spec.ts`, `climbCli.spec.ts`.
+
+**Depends on:** Task 53 (`audit.mjs`, `README.md`), the PM's answer to question 3. **Effort:** xhigh (a lock between
+processes).
+
+- [ ] **Step 1: Failing tests.**
+  - `climbLedger.spec.ts`: `'a Claude Code lock and a Codex lock are held at once; a second of one engine is
+    refused'` (two child processes holding `climb-claude.lock` and `climb-codex.lock`, a third asking for
+    `climb-claude.lock` refused with the holder's pid); `climbFiles` names both lock files and one ledger.
+  - `climbCli.spec.ts`: `'refuses while another climb of its engine holds the lock'` (the existing test, on its
+    engine's lock) and `'runs while the other engine's climb holds its lock'` (Review Focus 23: a held
+    `climb-codex.lock`; the Claude climb goes past the lock and ends where the proposing test ends, at the missing
+    `baseline/SKILL.md`); the stopped-climb test unchanged.
+- [ ] **Step 2:** run both. Expected: FAIL (`climbFiles` takes no engine; the Claude climb refused).
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** run both, then `auditRun.spec.ts`. Expected: PASS.
+- [ ] **Step 5:** README, then the red commit, then `dial eval: one run lock per engine, so one engine's climb runs
+  while the other's sleeps through a limit (Decision 17)`.
+
+**Landing.** The running Codex climb holds today's `climb.lock`, which the new code no longer reads: once Task 54 is
+in the main checkout, a second Codex climb would take `climb-codex.lock` beside it. So Task 54 enters the main checkout
+only when no process holds `dial-climb/climb.lock` (its pid not alive, or the file gone).
+
 ## PR body notes
 
 - Every flow's harness sha changes when this lands, the lead's flows too, so each flow's next pass needs a person's
@@ -2859,6 +3066,15 @@ reported when its pass has ended. Then the audit (`audit.mjs`) writes `audit/rin
   tempt gate and val (Task 50). `lib/grade.ts` gains one `export` (`carriedBy`, Task 47), no behavior change. Claude
   round 0, read by `climb.mjs rings` with no model call: 21 needless rings on 50 need rows = 3 decided + 7 t2_rings +
   3 other turn-2 + 8 turn-1 extra; a candidate's bound is 11 of 50. Codex: (fill in from `climb.mjs rings`).
+- **Each engine on its own (Ken via the PM, 2026-12-08, Decision 17).** The skill text ships per engine: the climb
+  reads, selects and reports Claude Code and Codex apart, and the engine whose best passes section 7 on the locked
+  test set first ships first, in a PR of its own that changes only its engine's text in `dialSkill.ts`. The date
+  "nothing ships before 2026-12-11" is dropped: a text ships as soon as it passes. Already per engine: the climb flows,
+  their rounds and bests, the test flows, the stager and the read. Changed: the judge audit runs per engine
+  (`audit.mjs --engine`, `audit/<engine>/`, 75 items each, 85% per judge), so neither engine's round 1 waits for the
+  other's round 0 or is failed by the judge's agreement on the other's lines (Task 53); if Task 54 runs, the run lock is
+  one per engine (drop this clause if it does not). Shared on purpose: one judge and rubric sha (a rubric fix re-audits both), one harness sha, the
+  split, the spend ledger and the Claude login.
 
 - Open risks, low:
   - The lock takeover has a narrow race: two processes that find the same dead holder at once can both take it.
@@ -2948,13 +3164,24 @@ below runs locally on this Mac, and none is proposed as a workflow. Isolation ev
     Task 52's expected line for `flow-climb/baseline` (50, 21 = 3 + 7 + 3 + 8 on 7 rows, bound 11), no unread, no
     differ, and `git status --short cli/evals/dial-skill` unchanged. The same for `flow-codex-climb` once its round 0
     pass has ended, never while it runs.
+19. **The audit per engine (Task 53):**
+    `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/audit.spec.ts evals/dial-skill/auditRun.spec.ts evals/dial-skill/climbCli.spec.ts evals/dial-skill/climbRound.spec.ts`.
+    A person sees Claude's audit run and stand with Codex's round 0 unrun, rows of the other engine refused before any
+    judge call, one engine's audit leaving the other's files as they were, and a Claude climb still waiting when only
+    Codex's verdict stands. Then, with no judge call: `cd cli && npx tsx evals/dial-skill/audit.mjs --spend-cap-usd 1`
+    exits 2 asking for `--engine`, and `git status --short cli/evals/dial-skill` shows no `audit/` file.
+20. **The run lock per engine (Task 54, if it runs):**
+    `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/climbLedger.spec.ts evals/dial-skill/climbCli.spec.ts`.
+    A person sees a Claude climb get past the lock while a Codex lock is held, and a second climb of one engine
+    refused with the holder's pid.
 
 Local gates for the paths Tasks 44b-52 touch: `python3 scripts/local-checks.py --list cli/evals/dial-skill/lib/audit.ts
 cli/evals/dial-skill/lib/climbRows.ts cli/evals/dial-skill/lib/flow-rows.ts cli/evals/dial-skill/flow-rows.ts
 cli/evals/dial-skill/lib/climbKeep.ts cli/evals/dial-skill/lib/climbRound.ts cli/evals/dial-skill/README.md
 cli/evals/dial-skill/lib/grade.ts cli/evals/dial-skill/lib/climbRings.ts cli/evals/dial-skill/lib/climbFlows.ts
 cli/evals/dial-skill/lib/climbPropose.ts cli/evals/dial-skill/lib/auditRun.ts cli/evals/dial-skill/climb.mjs
-cli/evals/dial-skill/.gitignore` gives `{}` (none, 2026-12-08); the kit's own specs are item 1 (no CI job runs them). Task 44's rebase brings #4830's paths
+cli/evals/dial-skill/.gitignore` gives `{}` (none, 2026-12-08; with Tasks 53-54's
+`cli/evals/dial-skill/audit.mjs` and `cli/evals/dial-skill/lib/climbLedger.ts` added, still `{}`); the kit's own specs are item 1 (no CI job runs them). Task 44's rebase brings #4830's paths
 (`cli/src/**`, `plugins/`, `pty/`, `devices/`, `scripts/`): their gates and CI are #4830's, checked on its head; list
 them again on the rebased head before the pull request.
 

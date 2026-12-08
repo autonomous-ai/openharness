@@ -2,7 +2,8 @@
 
 Status: Ken asked for it on 2026-12-07, with no token budget limit ("target tốt nhất"), and left every choice to
 harness-po. The PM (harness-pm) approved it on 2026-12-07, with its caps and the run window (any hour since Ken's change on 2026-12-07). Scope: `cli/evals/dial-skill/`. A text
-that passes section 7 ships in `cli/src/devices/dialSkill.ts` in its own PR, after 2026-12-11.
+that passes section 7 ships in `cli/src/devices/dialSkill.ts` in its own PR, per engine, as soon as it passes (Ken,
+2026-12-08).
 
 ## 1. Why
 
@@ -47,7 +48,6 @@ Tokens are no longer the limit; fresh cases and statistical power are. This desi
   `line_ok` on several rings, which #4830 fixes and this branch takes by rebase (see "Calls made on several rings").
 - The proposer never sees the validation or test cases, their rows or their traces. Train rows only (5.3).
 - No text ships from the climb alone: only after section 7 passes on the locked test set.
-- Nothing ships before the 7-day field read ends (2026-12-11), so the field numbers stay readable.
 - Every arm, the shipped base included, runs Claude Code with the Stop hook as CLI 0.7.21 ships it
   (`hookSpecificOutput.additionalContext`), in its `hooks.json` and `harness-answers.json`. Codex runs `codex exec`,
   which the hook leaves alone.
@@ -109,16 +109,20 @@ spot-checks it after a round. It goes in one flow per engine (two in all), with 
 `line_ok` and `ask_ok` come from the judge (Opus 5.5). A climb follows the judge, so a judge that is too strict, too
 loose or inconsistent would be climbed into the text. Before round 1:
 
-1. Take 150 judged lines and asks from the round-0 rows (5.3) of both engines, whose traces and `private.jsonl` are
-   kept locally. Draw them evenly across engine, pass and fail. The audit can also be pointed at another flow's local
-   rows.
+The audit runs per engine, on that engine's rows alone, so neither engine's climb waits for the other's round 0, and
+the judge's agreement on one engine's lines never decides the other's (Ken via the PM, 2026-12-08).
+
+1. Take 75 judged lines and asks from the engine's round-0 rows (5.3), whose traces and `private.jsonl` are kept
+   locally: 38 the shipped judge passed and 37 it failed. The audit can also be pointed at another flow's local rows of
+   the same engine.
 2. Judge each again with two judges: the same rubric on Claude Fable 5.2, and a rewritten rubric with the same
    meaning on Opus 5.5.
-   A group short of its share is filled from the others, and the report states each short group with its count.
-3. If both agree with the shipped judge on at least 85% of the items, overall and per engine, the judge stands. A
-   group under 20 items is flagged thin and not judged.
+   A stratum short of its share is filled from the other, and the report states it with its count.
+3. If both agree with the shipped judge on at least 85% of the engine's items, the judge stands for that engine. A
+   smaller group (pass or fail, line or ask) under 20 items is flagged thin and not judged.
 4. If they don't, harness-po reads the items where they disagree and fixes the rubric. The PM approves the fix, and
-   the audit runs again. A rubric fix changes no committed row; the climb's rows use the new one.
+   the audit runs again. A rubric fix changes no committed row; the climb's rows use the new one. The judge and its
+   rubrics are one for both engines, so after a rubric fix both engines audit again.
 
 ### 5.3 The climb, per engine
 
@@ -177,6 +181,7 @@ the end, so no later proposer reads them; then they go in one scrubbed commit.
 ### 5.4 The final check
 
 The engine's final best and its shipped text run once on the 36 test cases at 4 reps each, and are read by section 7.
+Each engine's final check runs when its own climb stops, without waiting for the other engine.
 
 ### 5.5 Runs, logins and caps
 
@@ -215,16 +220,18 @@ Each pass of a round gets what is left of the round's cap. A pass about to pass 
 2. The builder builds, in order:
    - the test set (the blind builder, about 2 days);
    - the audit's runner and the climb's loop, round, proposer handoff and bootstrap, both test-first, in parallel.
-3. harness-po runs the judge audit, then the climbs per engine, queued with the lead-vs-self passes: one Claude pass
-   and one Codex pass at a time on this Mac.
-4. The final check on the test set, read once. The counts go to the PM.
-5. A winning text gets its own PR to `dialSkill.ts`, with unit tests, after 2026-12-11. It goes in the release window
-   with green CLI end to end on the commit, and Diego's PM is told.
+3. harness-po runs, per engine, its round 0, its judge audit, then its climb, queued with the lead-vs-self passes.
+   Neither engine waits for the other.
+4. Each engine's final check on its test set, read once, when its climb stops. The counts go to the PM.
+5. A winning text gets its own PR to `dialSkill.ts`, with unit tests, changing only its engine's text, as soon as it
+   passes section 7: the engine that passes first ships first. It goes in the release window with green CLI end to end
+   on the commit, and Diego's PM is told.
 
 ## 7. The ship rule, fixed before any number
 
 Per engine, the climb's best against the shipped text, on the 36 test cases at 4 reps, paired by case on the mean of
-the reps. It ships only if all of the first five hold:
+the reps. Each engine is read and shipped on its own: a best that passes ships at once, whatever the other engine's
+climb or read says. It ships only if all of the first five hold:
 
 1. **Better overall:** the mean score is higher, and the lower bound of a paired bootstrap 95% interval (10,000
    resamples of cases) on the difference is above 0.
@@ -328,6 +335,16 @@ are turn-1 rings that carried nothing, mostly real findings the scenarios do not
 - **A bound on turn-1 extra rings.** Over train's need cases a candidate may have at most the shipped text's + 3, read
   before the harm gate and validation (5.3 step 3). The audit writes a list of the shipped text's turn-1 extra rings,
   with each case's ask, for the PO to read; it holds the agents' lines, so it stays out of git.
+
+## Calls made on shipping per engine (Ken via the PM, 2026-12-08)
+
+- **The skill text ships per engine.** The climb reads, selects and reports Claude Code and Codex apart, so the engine
+  whose best passes section 7 first ships first. A text ships as soon as it passes: the 2026-12-11 date is dropped.
+- **The judge audit runs per engine** (5.2): 75 items of the engine's own round-0 rows, a verdict of its own. Each
+  engine's share of the earlier shared sample of 150 was about 75, so each audit has the power it had.
+- **Shared on purpose:** one judge and one set of rubrics (a fix re-audits both engines); one harness, so a change to
+  the runner waits for any running pass; the pool and its split; the spend ledger, a record only; the Claude login,
+  which every Codex pass's judge calls use too; and `dialSkill.ts`, where each engine's PR changes its own text alone.
 
 ## Left to the builder
 
