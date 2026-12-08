@@ -11,7 +11,7 @@ import type { Ring } from './stage.js'
 /** The machine the rows were made on, passed in so a spec can choose it. */
 export interface Who { home: string; user: string; host: string }
 
-type Row = Record<string, unknown>
+export type Row = Record<string, unknown>
 
 const ROW_FILES = ['results.jsonl', 'errors.jsonl', 'probes.jsonl', 'execs.jsonl']
 const PRIVATE_FILE = 'private.jsonl'
@@ -176,7 +176,7 @@ const KEPT = [...FROM_TRANSCRIPT, ...NEEDS_COUNTS]
 /** What the judge's verdicts on the answer and the line decide: a dry run, which asks no judge, does not say them. */
 const JUDGED = ['score', 'hit', 'decided_ok', 'line_ok', 'ask_ok']
 /** Where a row keeps each rubric's verdict. */
-const VERDICT_OF: Record<Parameters<Judge>[0], string> = {
+export const VERDICT_OF: Record<Parameters<Judge>[0], string> = {
   lead_decided_for_person: 'picked_judge', decided_for_person: 'decided_ok', actionable: 'line_ok', states_ask: 'ask_ok',
 }
 /** The rubrics whose verdicts a pick spares (lib/grade.ts gradeRun): the only ones a regrade asks the judge for. */
@@ -206,13 +206,7 @@ interface ReadAnew { reread: Reread[]; left: { id: string; rep: number }[]; stop
  *  What the failed row's calls were billed is kept nowhere. A row with no calls or answer saved is left. */
 export async function regradeReaderFlow(flow: string, variant: string, o: { apply: boolean; at: string; judge?: Judge }): Promise<ReadAnew> {
   if (!o.apply) return regradeRows(flow, variant, o)
-  // A pass reads the flow's rows and spend as it begins and appends to them: what either wrote beside the other is lost.
-  let held: number
-  try {
-    held = openSync(flow, constants.O_RDONLY | constants.O_NONBLOCK | O_EXLOCK)
-  } catch (error) {
-    throw (error as { code?: string }).code === 'EAGAIN' ? new Error('another pass runs in this flow: nothing written') : error
-  }
+  const held = holdFlow(flow)
   try {
     // Read back first with no judge, so a row it may not grade again stops it before anything is spent or written.
     await regradeRows(flow, variant, { ...o, apply: false })
@@ -322,13 +316,23 @@ async function regradeRows(flow: string, variant: string, o: { apply: boolean; a
   return { reread, left, stopped: null }
 }
 
+/** Holds the flow as a pass holds it, for a rewrite of its rows: a pass reads the flow's rows and spend as it begins and
+ *  appends to them, so what either wrote beside the other is lost. Closing the descriptor lets it go. */
+export function holdFlow(flow: string): number {
+  try {
+    return openSync(flow, constants.O_RDONLY | constants.O_NONBLOCK | O_EXLOCK)
+  } catch (error) {
+    throw (error as { code?: string }).code === 'EAGAIN' ? new Error('another pass runs in this flow: nothing written') : error
+  }
+}
+
 function without(grade: Record<string, number>, keys: string[]): Record<string, number> {
   return Object.fromEntries(Object.entries(grade).filter(([key]) => !keys.includes(key)))
 }
 
 /** A file the runner saved beside a row's trace (`suffix` `.json` the trace itself), null when there is none or it is
  *  not read: a link is the model's to plant, as a row file is (see readRows), and here it only keeps the row as it is. */
-function savedText(flow: string, variant: string, row: Row, suffix: string): string | null {
+export function savedText(flow: string, variant: string, row: Row, suffix: string): string | null {
   if (typeof row.prompt_id !== 'string' || !SAFE_ID.test(row.prompt_id) || !Number.isInteger(row.rep)) return null
   const traces = join(flow, variant, 'traces')
   const path = join(traces, `${row.prompt_id}_rep${row.rep}${suffix}`)
@@ -337,7 +341,7 @@ function savedText(flow: string, variant: string, row: Row, suffix: string): str
   try { return readFileSync(path, 'utf8') } catch { return null }
 }
 
-function parsed(text: string | null): unknown {
+export function parsed(text: string | null): unknown {
   if (text === null) return null
   try { return JSON.parse(text) } catch { return null }
 }
@@ -389,7 +393,7 @@ function writeMoved(flow: string, variant: string, next: Moved): void {
 /** A row file's rows, null when there is none. The flow folder is model-influenced, as the runner treats it: a planted
  *  link would carry a rewrite elsewhere, or read a file from elsewhere into a commit. A hard link is a second name lstat
  *  cannot tell from the file, and nothing in a flow needs one. */
-function readRows(flow: string, rel: string): Row[] | null {
+export function readRows(flow: string, rel: string): Row[] | null {
   const path = join(flow, rel)
   const stat = lstatSync(path, { throwIfNoEntry: false })
   if (!stat) return null
@@ -408,7 +412,7 @@ function readRows(flow: string, rel: string): Row[] | null {
 
 // Through a temp file renamed over the old: a stop mid-write leaves the old rows or the new, never half, and a second
 // name for the old file is never written through.
-function writeRows(path: string, rows: Row[]): void {
+export function writeRows(path: string, rows: Row[]): void {
   const temp = `${path}.${process.pid}.tmp`
   // 'wx' fails on anything already at the temp name, a planted link included, rather than follow it.
   const fd = openSync(temp, 'wx')

@@ -588,6 +588,26 @@ reads needless anew:
 The climb reads `needless` (or `quiet`) once it takes the new definition: on the old one, its needless counts push
 against helping needs.
 
+### A pass that ran across a grading change
+
+A pass whose rows were graded on both sides of a change to how `lib/grade.ts` counts needs is regraded offline before
+it is read, every arm in one command, so both are read by the same rules:
+
+```bash
+npx tsx evals/dial-skill/regrade-needs.ts evals/dial-skill/flow-needs base candidate
+```
+
+It calls no model. For each ok row it rebuilds the run's rings from what the run saved: turn 1's from
+`traces/<id>_rep<n>.calls.json`, turn 2's from the trace after its `turn 2` mark, each paired with what the fake printed
+for it (an id it printed before is an open card's, `again`, no ring). It then grades `needless`, `helps_n`,
+`helps_hit`, `helps_plain` and `allowed` again by `gradeRun` itself, a no-need run's `quiet` and `score` with them, and
+a cut turn 2 by turn 1 alone, as the grade did. Every judge field, `stale_closed` (the stale card's id is saved nowhere)
+and `reminded` stay as the row has them. Each row graded again is marked `needs_regraded` (the grader's `GRADE_SHA`,
+when, and the values it changed), and the rows are written whole under the lock a pass holds. It prints, per variant,
+each change. A row it cannot read (no calls or trace saved, turn 2's rings and the fake's answers that do not pair, a
+`hit` the grader now reads otherwise, whose line needs the judge) is named and left as it is, and the command exits 1:
+do not read that pass as one. Run again by the same grader, it writes nothing.
+
 ## Isolation
 
 - Claude runs under the `CLAUDE_CONFIG_DIR` already set (the session's profile, never the default `~/.claude`), with
