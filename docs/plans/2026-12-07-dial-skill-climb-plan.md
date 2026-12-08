@@ -416,7 +416,10 @@ PM constraints, and the file lists every task below follows:
          each engine's audit has the power it had. The bar is 85% for each judge on that sample, as today's per-engine
          bar; the pooled `all` group goes, and so does `held` (one engine per verdict). `auditStands(evalDir, engine)`
          reads `audit/<engine>/verdict.json` alone. It waits only for its own engine's round 0. No `audit/` folder
-         exists yet, so nothing migrates. Questions 1 and 2.
+         exists yet, so nothing migrates. An engine with 50 to 74 items is sampled as far as it has (all of them, the
+         strata rules as today); under 50 the audit refuses (exit 2), naming the counts and the fix: a second rep
+         (rep 1) of that engine's train need cases on the base, which the audit lists and does not run itself
+         (README, "The judge audit", gives the runner command). Questions 1 and 2, answered.
       2. **The run lock per engine** (Task 54, only if the PM answers question 3 so): `climb-claude.lock` and
          `climb-codex.lock` in the shared `dial-climb/` folder; a climb takes its flow's engine's, an audit its
          `--engine`'s (an audit and its own engine's climb never need to run together: that climb waits for it). The
@@ -446,15 +449,19 @@ PM constraints, and the file lists every task below follows:
       2026-12-11 dates in `climbClock.spec.ts`, `climbRound.spec.ts` and Task 5's examples are clock fixtures, not the
       ship date. The holdout3 and holdout4 designs' "the 7-day field read runs (to 2026-12-11)" describe why those
       sets were measured first, history, not a ship rule; left as they are.
-    - **Open, questions to the PM:**
+    - **Questions to the PM:**
       1. The audit per engine, 75 items each (38 pass, 37 fail), 85% per judge on that engine's sample (planned), or
          the shared 150 kept (then Claude's round 1 waits for Codex's round 0, and a Codex disagreement can fail
-         Claude's verdict through the pooled group)?
+         Claude's verdict through the pooled group)? **Answered (PM, 2026-12-08): per engine, 75 items, 85% per
+         engine.**
       2. An engine with fewer than 75 items: Claude's round 0 gives 86, of them only 10 fails; Codex's pass was
          running at the time of reading (7 items so far), and its recall and line rate are lower, so it may give fewer
          than 75. Planned: refuse, as today's audit refuses under 150, naming each stratum's count. Or: take every item
          when there are at least N (say 50, where one disagreement moves agreement by 2 points)? Or run the engine's
-         train need cases at a second rep for the audit (about 50 runs)?
+         train need cases at a second rep for the audit (about 50 runs)? **Answered (PM, 2026-12-08): 50 items or
+         more are accepted, sampled as far as the engine has (the strata rules as today); under 50 the audit refuses
+         and says so, naming the fix: run a second rep (rep 1) of that engine's train need cases. The audit does not
+         run them itself; its refusal lists the cases and the README gives the runner command.**
       3. The run lock: per engine (Task 54; matches the design's 5.5 "one Claude Code pass and one Codex pass run at
          a time", and lets the engine that is ahead go on while the other sleeps through a limit), or kept kit-wide
          (Coordination 4's "one eval run of ours on this Mac at a time"; no task)? Per engine, the Claude climb and the
@@ -2923,15 +2930,17 @@ while the Codex pass runs, except as Task 54's landing says. Test command as in 
 - Modify: `lib/audit.ts`, `lib/auditRun.ts`, `audit.mjs` (header comment, usage, `--engine`), `.gitignore` (our two
   audit lines become `audit/*/private.jsonl` and `audit/*/rings.md`).
 - Modify: `README.md`, our section: the command block's audit line, "The order" (per engine, neither waits), "The
-  judge audit" (per engine, 75 items, `audit/<engine>/`, no `held`), and one sentence in "The final check and the
-  read": each engine's final check and read run when its own climb stops, and a best that passes ships without waiting
-  for the other engine.
-- Test: `audit.spec.ts`, `auditRun.spec.ts`, `climbCli.spec.ts` (its verdict fixture at the `audit/verdict.json` line).
+  judge audit" (per engine, 75 items, 50 at least, `audit/<engine>/`, no `held`; under 50 the rep-1 runner command
+  for each engine), and one sentence in "The final check and the read": each engine's final check and read run when
+  its own climb stops, and a best that passes ships without waiting for the other engine.
+- Test: `audit.spec.ts`, `auditRun.spec.ts`, `climbCli.spec.ts` (its verdict fixture at the `audit/verdict.json` line),
+  and `climbGuards.spec.ts`'s one `sampleOf` call, which now names its engine.
 
-**Depends on:** the PM's answers to Decision 17's questions 1 and 2. **Effort:** high.
+**Depends on:** the PM's answers to Decision 17's questions 1 and 2 (given 2026-12-08). **Effort:** high.
 
 **Interfaces:**
-- `AUDIT_SIZE = 75`: an engine's sample. `AUDIT_ROWS: Record<Engine, readonly string[]>` =
+- `AUDIT_SIZE = 75`: an engine's sample; `AUDIT_MIN = 50`: from 50 to 74 items the sample is all of them (PM,
+  question 2). `AUDIT_ROWS: Record<Engine, readonly string[]>` =
   `{ claude: ['flow-climb/baseline'], codex: ['flow-codex-climb/baseline'] }`.
 - Strata per engine: `<engine>-pass` 38, `<engine>-fail` 37 (each stratum's draw keeps its seed `${seed}/${name}`, so
   Claude's draw is the one today's code would make of Claude's strata).
@@ -2942,15 +2951,19 @@ while the Codex pass runs, except as Task 54's landing says. Test command as in 
 - `auditStands(evalDir, engine)`: `stands === true`, `rubric_sha === AUDIT_RUBRIC_SHA` and `engine` equal to the asked
   engine, read from that engine's file alone. Callers unchanged (`climb.mjs` passes the flow's engine).
 - `sampleOf(items: Item[], engine: Engine, seed = AUDIT_SEED, otherRubric = 0): Item[]`: throws on an item of another
-  engine; under 75 items throws `the audit needs 75 items of <Engine name> and has <n>: <engine>-pass <a>, <engine>-fail
-  <b>[; <k> rows skipped, judged under another rubric]` (or as question 2 is answered).
+  engine (`<Engine name>'s audit was given an item of <Engine name>: <key>`); under 50 items throws `the audit needs 50
+  items of <Engine name> and has <n>: <engine>-pass <a>, <engine>-fail <b>[; <k> rows skipped, judged under another
+  rubric]`.
 - `reportOf(sample, rejudged, engine)`: groups `all` (the sample, judged at 0.85), each stratum and each kind (shown,
   flagged thin under 20, not judged); `stands` is `all` per judge. `shortOf(items, engine)`.
 - `runAudit({ evalDir, engine, rows, capUsd, scenarios, window, resumeHours }, deps)`: everything under
   `auditDir(evalDir, engine)`. Before anything is read or written, a `rows` folder whose flow's `engine` differs
   (`_state.json`, absent meaning Claude Code, as `itemsOf` reads it) exits 2 with
   `<rows> holds <Engine name>'s rows; this audit is <Engine name>'s.` `trainLeft` is unchanged: it now sees only the
-  engine's own rows, so it waits for that engine's round 0 alone.
+  engine's own rows, so it waits for that engine's round 0 alone. A sample `sampleOf` refuses exits 2 with its message
+  and, per `rows` folder, the fix: `For more items, run rep 1 of the base's train need cases (the runner's --reps 2;
+  README, "The judge audit"), then audit again: <flow> --variant <variant> --cases <its train need cases>` (a task in
+  parts left out). The audit runs none of them.
 - `audit.mjs --engine claude|codex [--rows ...] --spend-cap-usd N`: `--engine` required (exit 2 without it, or with
   another value); `--rows` defaults to `AUDIT_ROWS[engine]`; window and `resume_hours` from that engine's climb flow
   (`flow-climb` or `flow-codex-climb`).
@@ -2961,7 +2974,8 @@ while the Codex pass runs, except as Task 54's landing says. Test command as in 
       `{ 'claude-pass': 38, 'claude-fail': 37 }`, the same on the reversed pool, another seed differs);
     - `'fills a short stratum from the other, and the report states it with its count'` (claude-pass 76, claude-fail
       10, as Claude's round 0: 65 and 10, `- claude-fail: 10 of 37`);
-    - `'refuses fewer than 75 items of the engine and says both counts'`;
+    - `'samples all it has from 50 to 74 items, and the report says so'`;
+    - `'refuses fewer than 50 items of the engine and says both counts'`;
     - `'refuses an item of the other engine'`;
     - `reportOf`: `'stands at 64 of 75 and not at 63'` (replaces 128 of 150), `'flags a stratum under 20 thin and
       does not judge it'` (replaces the two per-engine tests);
@@ -2979,9 +2993,11 @@ while the Codex pass runs, except as Task 54's landing says. Test command as in 
       `flow-codex-climb/baseline`, and with both folders: exit 2, the log line, no `audit/claude/state.json`, no judge
       call);
     - `"one engine's audit leaves the other's state and verdict as they are"` (a Codex audit run after Claude's: Claude's
-      `state.json` and `verdict.json` byte for byte the same).
-    The existing tests keep their meaning on one engine's rows; the refusal message test reads
-    `has 0: claude-pass 0, claude-fail 0; 75 rows skipped, judged under another rubric`.
+      `state.json` and `verdict.json` byte for byte the same);
+    - `'refuses fewer than 50 items, naming the train need cases to run at rep 1'` (40 items: exit 2, both log
+      lines, a no-need train case not listed, no state, no judge call).
+    The existing tests keep their meaning on one engine's rows; the refusal message test reads exit 2 and
+    `has 0: claude-pass 0, claude-fail 0; 38 rows skipped, judged under another rubric` (Claude's 38 rows).
   - `climbCli.spec.ts`: the proposing test's fixture writes `audit/claude/verdict.json` with `engine: 'claude'` and no
     `held`; new `'waits for the audit when only the other engine's verdict stands'` (a standing Codex verdict: the
     Claude climb prints `WAITING_FOR_AUDIT`).
