@@ -1948,19 +1948,21 @@ function cursorComposerContains(capture: string, content: string): boolean {
 }
 
 /** Cursor's composer holds [content] and nothing else, as its "→" line echoes a prompt it took: a draft beside the echo,
- *  on its line or wrapped onto the next, is not the echo. Whatever follows on later lines is its footer. */
+ *  on its line or wrapped onto the next, is not the echo. Whatever follows on later lines is its footer. Compared without
+ *  whitespace: a prompt wraps at the row's end, inside a word too, and the pane read drops the row's trailing spaces. */
 function cursorComposerEchoes(capture: string, content: string): boolean {
+  const bare = (text: string): string => visibleTerminal(text).replace(/\s+/g, '')
   const lines = visibleTerminal(capture).split('\n')
   const marker = lines.findLastIndex((line) => line.includes('→'))
-  const expected = normalizedTerminalText(content)
+  const expected = bare(content)
   if (marker < 0 || !expected) return false
-  let composer = lines[marker].slice(lines[marker].lastIndexOf('→') + 1)
+  let composer = bare(lines[marker].slice(lines[marker].lastIndexOf('→') + 1))
   for (const line of lines.slice(marker + 1)) {
-    if (normalizedTerminalText(composer) === expected) return true
-    if (!expected.startsWith(normalizedTerminalText(composer))) return false
-    composer += `\n${line}`
+    if (composer === expected) return true
+    if (!expected.startsWith(composer)) return false
+    composer += bare(line)
   }
-  return normalizedTerminalText(composer) === expected
+  return composer === expected
 }
 
 function cursorSubmissionAccepted(capture: string, content: string): boolean {
