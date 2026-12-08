@@ -962,9 +962,11 @@ export const experimentBackendAllowed = (service: string, method: unknown, path:
 
 /** The services that may write turns into agents from a process of their own (core/deliveries.ts): the experiments,
  *  Agent Messages, which left them for the edge host and still types a message into an idle agent, and the agent
- *  browser, which types its two lines into an agent when its person starts and stops its browser. No other process
- *  may: writing into a pane is no other service's to ask. */
-export const TURN_DELIVERERS: readonly string[] = [...Object.keys(EXPERIMENTS), 'messages', 'agentBrowser']
+ *  browser, which types its two lines into an agent when its person starts and stops its browser, and the devices,
+ *  which type a Needs you card's words, and plain words to an agent with a card, into a Harness pane and must hear
+ *  whether they reached it, so the dial can say the agent is busy or did not answer (#4829). No other process may:
+ *  writing into a pane is no other service's to ask. */
+export const TURN_DELIVERERS: readonly string[] = [...Object.keys(EXPERIMENTS), 'messages', 'agentBrowser', 'devices']
 
 /** The core's calls into Share: an observer's frame as the relay handed it over, the relay gone (every observer
  *  with it), and stopping it. */
