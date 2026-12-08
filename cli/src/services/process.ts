@@ -144,7 +144,7 @@ export function hostServices(options: ServiceHostOptions): ServiceHost {
   // process as a whole. A host's services share its heap: one leaking costs every one of them a restart.
   const beat = (): void => {
     const memory = channel.memoryUsage()
-    channel.send?.({ type: 'harnessd:heartbeat', rssBytes: memory.rss, heapUsedBytes: memory.heapUsed })
+    channel.send?.({ type: 'harnessd:heartbeat', rssBytes: memory.rss, heapUsedBytes: memory.heapUsed, externalBytes: memory.external })
   }
   const beating = channel.send ? setInterval(beat, heartbeatInterval(env)) : null
   if (channel.send) beat()

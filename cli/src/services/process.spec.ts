@@ -37,7 +37,7 @@ class FakeChannel extends EventEmitter implements MasterChannel {
   readonly beats: unknown[] = []
   readonly parentPid = 1
   send = (message: unknown) => { this.beats.push(message) }
-  memoryUsage() { return { rss: 10, heapUsed: 5 } }
+  memoryUsage() { return { rss: 10, heapUsed: 5, external: 3 } }
 }
 
 describe('the process the services run in', () => {
@@ -61,7 +61,7 @@ describe('the process the services run in', () => {
     const channel = new FakeChannel()
     host({ channel, env: {} }).leave(0)
     expect(loopMonitors.started).toBe(0)
-    expect(channel.beats).toEqual([{ type: 'harnessd:heartbeat', rssBytes: 10, heapUsedBytes: 5 }])
+    expect(channel.beats).toEqual([{ type: 'harnessd:heartbeat', rssBytes: 10, heapUsedBytes: 5, externalBytes: 3 }])
   })
 
   it('beats to the master as the core does, one beat for all it runs, and exits when the master goes', async () => {
@@ -69,7 +69,7 @@ describe('the process the services run in', () => {
     const running = host({ channel, env: { HARNESSD_WATCHDOG_MS: '3000' } })
     const stops = [vi.fn(), vi.fn()]
     for (const stop of stops) running.add({ stop })
-    expect(channel.beats).toEqual([{ type: 'harnessd:heartbeat', rssBytes: 10, heapUsedBytes: 5 }])
+    expect(channel.beats).toEqual([{ type: 'harnessd:heartbeat', rssBytes: 10, heapUsedBytes: 5, externalBytes: 3 }])
     vi.advanceTimersByTime(1_000)
     expect(channel.beats).toHaveLength(2)
     channel.emit('disconnect')

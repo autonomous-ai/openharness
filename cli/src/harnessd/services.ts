@@ -25,7 +25,8 @@ export interface ServiceSpec {
   services: readonly string[]
   /** The V8 heap limit it runs with, MiB; its budget is a share of it. */
   heapLimitMiB: number
-  /** Resident memory past which it is restarted, MiB; 0: off. */
+  /** Memory past which it is restarted, MiB: its resident memory, or its heap and the buffers V8 keeps outside it
+   *  when that is more (./supervisor.ts `overResidentBudget`); 0: off. */
   rssLimitMiB: number
   /** A process on demand (an experiment's, the devices', the viewers'): not started with the others, only once
    *  the core asks for one of its services (`want`), and then kept running like any other. */
