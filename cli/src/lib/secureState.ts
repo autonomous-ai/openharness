@@ -191,10 +191,19 @@ export function directorySyncSupported(): boolean {
   return process.platform !== 'win32'
 }
 
+/**
+ * Windows: a state folder is trusted by where it is, as a state file is (#4919): resolved through junctions and links,
+ * it must be one of the state roots or below one. Throws otherwise; a realpath failure (ENOENT) is thrown as it is.
+ * A folder that is itself a link is not refused here: each caller's lstat type check does that.
+ */
+export function requireWindowsStateDirectory(directory: string): void {
+  requireInsideWindowsRoots(directory, 'directory')
+}
+
 function secureWindowsStateDirectory(directory: string, create: boolean): void {
   if (create) mkdirSync(directory, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   if (!statSync(directory).isDirectory()) throw new Error('state directory has unsafe owner or type')
-  requireInsideWindowsRoots(directory, 'directory')
+  requireWindowsStateDirectory(directory)
 }
 
 export function secureStateDirectory(directory: string, create = true): void {
