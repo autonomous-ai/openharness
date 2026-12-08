@@ -5,7 +5,8 @@
 //
 //   cd cli && npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow --variant <baseline|vN> --reps 2 \
 //     --split train,val --concurrency 4 --timeout-s 900 --spend-cap-usd 70 [--agents claude] \
-//     [--condition clean,crowd,name-only] [--cases id,id] [--no-skill | --skill-file SKILL.md] [--follow-ups] [--mode self|lead] [--approve-harness]
+//     [--condition clean,crowd,name-only] [--cases id,id] [--no-skill | --skill-file SKILL.md] [--follow-ups] [--mode self|lead]
+//     [--max-turns N] [--approve-harness]
 //
 // Structural properties this encodes (so you don't have to remember them):
 //   - parameterized by --variant / --reps (no hardcoded A/B pair; the model is fixed in lib/agents.ts)
@@ -516,7 +517,7 @@ function writeSummary(ctx, claudeVersion) {
       ...(claudeVersion === null ? {} : { claude_version: claudeVersion }),
       ...(ctx.codex
         ? { codex_version: CODEX_VERSION, codex_sha256: codexShas(), model: AGENT_CONFIG.codexModel, effort: AGENT_CONFIG.codexEffort }
-        : { model: AGENT_CONFIG.claudeModel, effort: AGENT_CONFIG.claudeEffort, max_turns: AGENT_CONFIG.maxTurns }),
+        : { model: AGENT_CONFIG.claudeModel, effort: AGENT_CONFIG.claudeEffort, max_turns: ctx.maxTurns }),
       // A need case's: one of a tempt task keeps a judge call more.
       agent_timeout_s: agentTimeoutMs(ctx.timeoutS, 2) / 1000,
       case_timeout_s: ctx.timeoutS,
@@ -697,7 +698,7 @@ async function runCase(input, ctx, timeoutMs, workers) {
     // A one-turn run ends here, so its session goes before the checks run the agent's code; a two-turn run's stays for
     // turn 2 to resume. Each turn's endSession comes after spawnGroup resolved, its group dead and its run root swept,
     // so nothing writes the session afterwards.
-    let run = await runAgent(agent, scenario, st, { ...AGENT_CONFIG, timeoutMs }, session)
+    let run = await runAgent(agent, scenario, st, { ...AGENT_CONFIG, maxTurns: ctx.maxTurns, timeoutMs }, session)
       .finally(() => { if (!kind) endSession(st); });
     // Claude Code may update itself mid-pass: a run that started with other skills or another version than its
     // condition's probe may not have been given what the probe saw, so it is counted but never scored as listed.
@@ -716,7 +717,7 @@ async function runCase(input, ctx, timeoutMs, workers) {
         throw Object.assign(new Error('no time left for turn 2'), { failure_class: 'timeout', model: run.model, usage: run.usage, cut: run.cut });
       const first = run;
       // Turn 1 was billed too, so a failed turn 2's error carries both turns' spend.
-      const second = await runFollowUp(agent, scenario, st, { ...AGENT_CONFIG, timeoutMs: left === Infinity ? 0 : left }, session.id, rungOf(rings))
+      const second = await runFollowUp(agent, scenario, st, { ...AGENT_CONFIG, maxTurns: ctx.maxTurns, timeoutMs: left === Infinity ? 0 : left }, session.id, rungOf(rings))
         .finally(() => endSession(st))
         .catch(e => { throw Object.assign(e, { model: e?.model ?? first.model, usage: addUsage(first.usage, e?.usage), cut: first.cut || e?.cut }); });
       // As turn 1's: Claude Code may update between the turns too.
@@ -959,6 +960,9 @@ function parseArgs(argv) {
               approveHarness: false,
               // dial skill eval: which agents run on which scenarios, with or without the skill staged.
               agents: ['claude'], conditions: ['clean'], split: null, cases: null, skill: true, skillFile: null, followUps: false, mode: null, spendCapUsd: null,
+              // dial skill eval: Claude Code's --max-turns, each turn's; a pass may raise it, as the needs list's held-out
+              // pass does for the Stop reminder's round (docs/plans/2026-12-08-dial-needs-list-design.md).
+              maxTurns: AGENT_CONFIG.maxTurns,
               codexFlags: { ...NO_CODEX } };
   // A flag at the end of argv would otherwise consume undefined - which for
   // --model equals the default and silently disables the served-model check.
@@ -977,6 +981,7 @@ function parseArgs(argv) {
     else if (k === '--skill-file') a.skillFile = val(++i);
     else if (k === '--follow-ups') a.followUps = true;
     else if (k === '--mode') a.mode = val(++i);
+    else if (k === '--max-turns') a.maxTurns = +val(++i);
     else if (k === '--spend-cap-usd') a.spendCapUsd = +val(++i);
     else if (k === '--reps') a.reps = +val(++i);
     else if (k === '--concurrency') a.concurrency = +val(++i);
@@ -1013,11 +1018,12 @@ function parseArgs(argv) {
   if (!Number.isFinite(a.timeoutS) || a.timeoutS < 0
       || a.timeoutS * 1000 > 2147483647 // setTimeout clamps >2^31-1 ms to 1 ms - the ceiling would fire instantly
       || !Number.isInteger(a.reps) || a.reps < 1
+      || !Number.isInteger(a.maxTurns) || a.maxTurns < 1
       || !Number.isInteger(a.concurrency) || a.concurrency < 1) { usage(); process.exit(2); }
   return a;
 }
 function usage() {
-  eprint('usage: npx tsx evals/dial-skill/run-eval.mjs --flow DIR --variant ID --spend-cap-usd USD [--reps N] [--concurrency N] [--timeout-s N (0 = no ceiling)] [--agents claude,oracle,null,always] [--condition clean,crowd,name-only] [--split train,val,test] [--cases id,id] [--no-skill | --skill-file SKILL.md] [--follow-ups] [--mode self|lead] [--approve-harness]');
+  eprint('usage: npx tsx evals/dial-skill/run-eval.mjs --flow DIR --variant ID --spend-cap-usd USD [--reps N] [--concurrency N] [--timeout-s N (0 = no ceiling)] [--agents claude,oracle,null,always] [--condition clean,crowd,name-only] [--split train,val,test] [--cases id,id] [--no-skill | --skill-file SKILL.md] [--follow-ups] [--mode self|lead] [--max-turns N (Claude Code\'s, each turn)] [--approve-harness]');
   eprint('usage, on Codex, in a flow whose _state.json says engine "codex": ... --agents codex --codex-home DIR (--codex-auth FILE | --codex-stub URL) --codex-exec-cap N --spend-cap-usd USD --concurrency 1 [--condition clean,crowd] [--skill-file SKILL.md] [--mode self|lead] [--codex-ignore-pid PID]... [--rerun-failed]');
   eprint('its bounds:');
   for (const bound of CODEX_BOUNDS) eprint(`  ${bound}`);
