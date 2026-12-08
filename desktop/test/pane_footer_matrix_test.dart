@@ -325,12 +325,15 @@ void main() {
   // The daemon keeps a terminal at 12 rows or more: a tile at its floor must
   // show all 12, or the last one (an agent's status line) is cut in the tile.
   // The renderer's row is a whole number of device pixels: at 150% and 175%
-  // display scaling (Windows, Linux) that rounds a 14 pt row up.
+  // display scaling (Windows, Linux) that rounds a 14 pt row up. At 125% a
+  // 15 pt row is 18.4 pt, which no binary fraction holds: twelve of them,
+  // carried through the layout's fractions, came out a hair short of 12 rows.
   for (final (ratio, size, platform) in const [
     (2.0, 13.0, TargetPlatform.macOS),
     (2.0, 14.0, TargetPlatform.macOS),
     (1.5, 14.0, TargetPlatform.windows),
     (1.75, 14.0, TargetPlatform.windows),
+    (1.25, 15.0, TargetPlatform.windows),
   ]) {
     testWidgets('a tile at its floor holds 12 terminal rows inside its frame, '
         '$size pt at ${ratio}x', (tester) async {
