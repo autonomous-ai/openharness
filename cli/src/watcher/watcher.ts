@@ -11,7 +11,7 @@ import { openTranscript, TranscriptRefused, transcriptStat } from '../engines/ki
 import type { AgentEngine } from '../engines/types.js'
 import { errorKind } from '../lib/log.js'
 import { guardTranscripts, pathToWatch } from '../lib/pathToWatch.js'
-import { transcriptWaits } from '../lib/transcriptWaits.js'
+import { isTranscriptFile, transcriptWaits } from '../lib/transcriptWaits.js'
 
 export interface WatchedSession {
   sessionId: string
@@ -151,8 +151,7 @@ export class Watcher extends EventEmitter {
         this.waitFor(state)
       })
       .on('error', (err: unknown) => console.error('[watcher] error:', errorKind(err)))
-    // One not there is refused by the guard; its wait runs from its add.
-    if (this.watched.size) this.watcher.add([...this.watched.keys()])
+    for (const state of this.files.values()) this.watch(state)
   }
 
   /** Attach one trusted transcript. Runtime hydration is handled by cli.ts; the tail starts at EOF, or at
@@ -224,7 +223,7 @@ export class Watcher extends EventEmitter {
       this.watched.set(watchedAs, session.transcriptPath)
       // One not there yet is waited for (lib/transcriptWaits.ts): chokidar, handed only regular files, would not tell
       // when it appears.
-      if (present) this.watcher?.add(watchedAs)
+      if (present) this.watch(state)
       else this.waitFor(state)
     }
     if (opts.fromStart || offset < size) this.schedule(session.transcriptPath)
@@ -511,7 +510,18 @@ export class Watcher extends EventEmitter {
     state.unwatched = false
     if (state.watchedAs === undefined) return
     void this.watcher?.unwatch(state.watchedAs)
-    this.watcher?.add(state.watchedAs)
+    this.watch(state)
+  }
+
+  /** Hands chokidar a tailed transcript, then looks at it once more: one that is no regular file by then (deleted since
+   *  its look, or before the start) the guard refused, telling nobody (lib/pathToWatch.ts), so it is waited for. A look
+   *  that settles once its session left, or the watcher stopped, does nothing. */
+  private watch(state: FileState): void {
+    if (state.watchedAs === undefined || !this.watcher) return
+    this.watcher.add(state.watchedAs)
+    void isTranscriptFile(state.transcriptPath).then((file) => {
+      if (!file && this.files.get(state.transcriptPath) === state) this.waitFor(state)
+    })
   }
 
   /** Waits for a tailed transcript not there (yet, or since a delete) to be a file, then watches it as one and reads it.
