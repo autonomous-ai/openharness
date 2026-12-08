@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { DIAL_SKILLS, DIAL_SKILL_DESCRIPTION, skillsFolderOf, writeSkill } from '../devices/dialSkill.js'
 import { DIAL_START_LINE, ownSkillIn, runStart, startOutput } from './start.js'
 
-const LINE = 'The person has a Harness dial. Before you end a turn that leaves them something to decide, answer or do, load the dial skill and follow it. Not for finished work or progress.'
+const LINE = 'The person has a Harness dial. Before you end a turn that leaves them something to decide, answer, do or give, load the dial skill and follow it. Not for finished work or progress.'
 /** The skill 0.6.58 wrote, with its marker line: homes still hold it. */
 const OLD_SKILL = '---\nname: dial\ndescription: older\n# Written by Harness. Turn off the agent in Harness Device to remove it.\n---\n\nOlder.\n'
 /** A person's own dial skill: no marker line. */
@@ -47,13 +47,13 @@ describe('the line', () => {
     expect(DIAL_START_LINE.length).toBeLessThanOrEqual(300)
     expect(DIAL_START_LINE).toMatch(/^[\x20-\x7e]+$/)
     expect(DIAL_START_LINE).not.toMatch(/[<>]/)
-    expect(DIAL_START_LINE).toContain('decide, answer or do')
+    expect(DIAL_START_LINE).toContain('decide, answer, do or give')
     expect(DIAL_START_LINE).toContain('dial skill')
     for (const word of ['harness device notify', '--suggest', '--waiting', '--proceeding']) expect(DIAL_START_LINE).not.toContain(word)
   })
 
   it('the line and the dial skill\'s description agree on the moment', () => {
-    for (const part of ['decide, answer or do', 'Not for finished work or progress.']) {
+    for (const part of ['decide, answer, do or give', 'Not for finished work or progress.']) {
       expect(DIAL_SKILL_DESCRIPTION).toContain(part)
       expect(DIAL_START_LINE).toContain(part)
     }
