@@ -30,7 +30,7 @@ import { constants } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { AGENT_CONFIG, profileFault, sessionEnv } from './lib/agents.ts';
-import { auditStands } from './lib/audit.ts';
+import { auditStands, ENGINE_NAMES } from './lib/audit.ts';
 import { realClock } from './lib/climbClock.ts';
 import { climbSettings, climbStates, hooksDrift, initFlow, readState, stageBest, stateDrift } from './lib/climbFlows.ts';
 import { climbFiles, holdRunLock } from './lib/climbLedger.ts';
@@ -231,9 +231,9 @@ async function run(args) {
   let files;
   let release;
   try {
-    files = climbFiles(evalDir);
-    // One climb or audit at a time: they draw on the same logins.
-    release = holdRunLock(files.lock);
+    files = climbFiles(evalDir, engine);
+    // One climb or audit of this engine at a time; the other engine's runs beside it (Decision 17).
+    release = holdRunLock(files.lock, ENGINE_NAMES[engine]);
   } catch (error) {
     refuse(error.message);
   }
