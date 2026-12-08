@@ -44,14 +44,17 @@ unsigned ph_mix(unsigned a, unsigned b, unsigned pct);
 // engine logos (asking, working, done; the done ones faded; a state dot under each; more than five: four and "+N"). The previous and next tabs
 // peek at the sides at 86 %, faded 45 % toward the ground (their gradient and name). Ground PH_HOME_BG. No dots, bell, title or pets.
 // One POD_A_ENTER_TAB hit (arg = the tab index, id = the tab's id) over the card; none for a tab with 0 agents. No page (unlinked, or no card at all): the "Harness" wordmark (ph_bd_84, as the round dial's), centred, no hits but the pill's two while it shows.
-// While pod_home_switch (a window and another app with agents), every page, the wordmark too, has the Tabs | Apps pill at its foot: 252 x 46 at (234, 640),
-// the cell of the list Home shows (pod_home_apps) filled, and two hits, POD_A_HOME_TABS over x 180..360 and POD_A_HOME_APPS over x 360..540, y 624..720 (arg 0).
+// While pod_home_switch (a window and another app with agents), Home has two levels. Level 1 (pod_home_apps) lists the Harness card (POD_HOME_HARNESS)
+// then the other apps' cards, with no pill. The Harness card is made from the tabs: PH_RAISED -> PH_GROUND, no icon, "Harness", every tab agent once
+// with "agents" and their "N working" / "N asking" pills, no "All done", no marks (also with 0 agents); one POD_A_HOME_TABS hit over it (arg 0, id
+// POD_APP_HARNESS) leads to level 2. Level 2 lists the tabs, and every page, the wordmark too, has the Tabs | Apps pill at its foot: 252 x 46 at
+// (234, 640), the Tabs cell filled, and two hits, POD_A_HOME_TABS over x 180..360 and POD_A_HOME_APPS over x 360..540, y 624..720 (arg 0, no id).
 // While Home lists apps, each page POD_HOME_APP0 + k is an app card: the tab card's body from the app's m->apps row (name, count, working, waiting
 // as "N asking"; never "All done"), in pod_app_style's card_top -> card_bottom (else PH_RAISED -> PH_GROUND), its icon72 44 px in from the right
 // edge on the name's line (the name cut LABEL_GAP short of it), marks only for the app shown's agents (pod_app_agents). Neighbours: gradient and
 // name, no icon. One POD_A_PICK_APP hit over the card (arg = the row in m->apps, id = the app id).
 void ph_view_home(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
-// Whether Home has something that moves (a working agent's equaliser, an asking agent's pulse; on an app card its row's working or waiting, or a ring agent of it working or asking) and the ms to its next step (the 66 ms beat, else 1000).
+// Whether Home has something that moves (a working agent's equaliser, an asking agent's pulse; on the Harness card a tab agent working or asking; on an app card its row's working or waiting, or a ring agent of it working or asking) and the ms to its next step (the 66 ms beat, else 1000).
 bool ph_home_moves(const pod_nav_t *, const pod_model_t *);
 bool ph_home_brand(const pod_nav_t *, const pod_model_t *);   // Home shows the first screen (the wordmark): no page, as while unlinked
 uint32_t ph_home_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);

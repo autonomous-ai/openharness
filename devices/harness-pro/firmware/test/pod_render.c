@@ -4,7 +4,7 @@
 //   agent:<id>, recap:<id>, talk:<id> (ids: fw ota be cli web desk docs vault site cur notes2 kilo; suffixes :long :offline :unread :viet ...),
 //   talk:listen|send, inbox[:viet|:quiet|:failed], ota:<pct>|ota:restart (the update screen), notice:updated|notice:failed (the Home screen with that pill),
 //   <room>:toast[@<ms after it showed>] (the notice toast), ":bell" / ":banner" on a screen (unread entries; banner adds the toast), and the other
-//   apps' screens: tabs:switch, tabs:notices:switch, apps, apps:noicon, apps:nowindow, agent:chatgpt:seeit (apps_fixture), and the Needs you
+//   apps' screens: tabs:switch, tabs:notices:switch, apps, apps:harness, apps:noicon, apps:nowindow, agent:chatgpt:seeit (apps_fixture), and the Needs you
 //   rows (needs_fixture): need:short|long|long:mid|long:end|one|answerin|pane|proceed|line|offline|again|sending|reply (the card over fw),
 //   inbox:needs, agent:fw:need, tabs:notices:needs. The demo is the
 //   HTML mockup's: the same agents, tabs and times. `--skin pets` is accepted and ignored (Pets is the only interface).
@@ -196,11 +196,12 @@ static void cover_tabs(bool seven)
 }
 
 // The other apps' screens, apps.switch on: Harness (the demo's window), ChatGPT and VS Code. Their hosts, apps and the ChatGPT thread are
-// set only here, so the demo every older screen draws (and its golden) stays as it was.
-//   tabs:switch            Home on tab 0, the pill on Tabs
-//   tabs:notices:switch    Home on the Notices card, the pill on Tabs under its back sheet
-//   apps                   ChatGPT's ring shown (be and docs live in it): Apps chosen, on its card, VS Code peeking
-//   apps:noicon            Rex, an app with no style, in ChatGPT's place: Apps on its card, the Pro's own dark
+// set only here, so the demo every older screen draws (and its golden) stays as it was. The sync leaves Home on level 1, on the Harness card.
+//   tabs:switch            Tabs chosen (level 2), Home on tab 0, the pill on Tabs
+//   tabs:notices:switch    Tabs chosen, Home on the Notices card, the pill on Tabs under its back sheet
+//   apps                   ChatGPT's ring shown (be and docs live in it): level 1 on its card, the Harness card peeking left, VS Code right, no pill
+//   apps:harness           level 1 on the Harness card, as the sync leaves it: the Working card peeking left, ChatGPT right
+//   apps:noicon            Rex, an app with no style, in ChatGPT's place: level 1 on its card, the Pro's own dark
 //   apps:nowindow          no window (the view is the machine): Home lists the app cards itself, Harness first, no pill
 //   agent:chatgpt:seeit    a ChatGPT thread without v, followed into ChatGPT's ring; main() adds the "See it in ChatGPT" notice
 static void apps_fixture(const char *screen)
@@ -219,7 +220,12 @@ static void apps_fixture(const char *screen)
         pod_model_view(&M, true, false);
     }
     pod_nav_sync(&N, &M);   // as the glue does after every feed: Home's page follows its list
-    if (!strcmp(screen, "apps") || noicon) pod_nav_act(&N, &M, POD_A_HOME_APPS, 0, T0);
+    pod_frame_t *home = &N.stack[0];
+    if (!strncmp(screen, "tabs:", 5)) {   // the pill's Tabs cell lands on the selected tab: scroll back to tab 0
+        pod_nav_act(&N, &M, POD_A_HOME_TABS, 0, T0);
+        pod_nav_act(&N, &M, POD_A_SCROLL, -home->scroll, T0);
+    }
+    if (!strcmp(screen, "apps") || noicon) pod_nav_act(&N, &M, POD_A_SCROLL, POD_HOME_APP0 - home->scroll, T0);
     if (!strcmp(screen, "agent:chatgpt:seeit")) {
         pod_model_agent(&M, "chatgpt", "Launch email", "codex", "MacBook Pro");
         pod_model_agent_app(&M, "chatgpt", "codex", POD_CAP_S | POD_CAP_F);

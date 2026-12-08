@@ -1056,13 +1056,15 @@ static void nav_test_working_card_room(void) {
     CHECK(pod_nav_follow_tab(&N, &M) && N.depth == 3 && !strcmp(top()->agent, "a4") && N.stack[0].scroll == 1);
 }
 
-// ---- Home's list knows the apps: with a window and another app the Tabs | Apps pill picks the list, with no window it is the app cards ----
+// ---- Home's list knows the apps: with a window and another app Home's level picks the list, with no window it is the app cards ----
 static const pod_app_t k_apps[3] = {{"harness", "Harness", 4, 1, 1}, {"codex", "ChatGPT", 2, 0, 1}, {"vscode", "VS Code", 3, 1, 0}};
-// fresh() with the daemon's app list (count / waiting / working), Harness's ring shown.
+// fresh() with the daemon's app list (count / waiting / working), Harness's ring shown, synced as the glue syncs after
+// every feed.
 static void fresh_apps(void) {
     fresh();
     pod_model_apps_switch(&M, true);
     pod_model_apps(&M, k_apps, 3, "harness");
+    pod_nav_sync(&N, &M);
 }
 // The window closes: the swarms list no tab and agents.end names none.
 static void no_window(void) {
@@ -1118,7 +1120,7 @@ static void nav_test_home_switch(void) {
 }
 static void nav_test_home_app_cards(void) {
     fresh_apps();
-    CHECK(!strcmp(cards(), "{1,2}") && pod_home_app_cards(&M, NULL, 0) == 2);   // the pill shows: Harness is the Tabs list
+    CHECK(!strcmp(cards(), "{1,2}") && pod_home_app_cards(&M, NULL, 0) == 2);   // the pill condition holds: the Harness card stands for Harness
     no_window();
     CHECK(!strcmp(cards(), "{0,1,2}"));
     pod_app_t r[3];
@@ -1128,44 +1130,50 @@ static void nav_test_home_app_cards(void) {
     CHECK(!strcmp(cards(), "{0,1}"));
 }
 static void nav_test_home_pages_with_apps(void) {
-    fresh_apps();   // a1 works, a4 asks
-    CHECK(!strcmp(pages(), "{-2,-1,0,1}") && !pod_home_apps(&N, &M));
-    act(POD_A_HOME_APPS, 0, 0);
-    CHECK(!strcmp(pages(), "{-2,-1,32,33}") && pod_home_apps(&N, &M) && pod_tabs_pages_of(&N, &M) == 4);
+    fresh_apps();   // a1 works, a4 asks: level 1
+    CHECK(!strcmp(pages(), "{-2,-1,31,32,33}") && pod_home_apps(&N, &M) && pod_tabs_pages_of(&N, &M) == 5);
     CHECK(has_page(33) && !has_page(34) && !has_page(0));
+    act(POD_A_HOME_TABS, 0, 0);
+    CHECK(!strcmp(pages(), "{-2,-1,0,1}") && !pod_home_apps(&N, &M));
     no_window();
     pod_nav_sync(&N, &M);
-    CHECK(!strcmp(pages(), "{-2,-1,32,33,34}") && !N.home_apps && pod_home_apps(&N, &M));
+    CHECK(!strcmp(pages(), "{-2,-1,32,33,34}") && N.home_tabs && pod_home_apps(&N, &M));   // the level kept
     pod_model_apps(&M, NULL, 0, "");
     CHECK(!strcmp(pages(), "{-2,-1}") && !pod_home_apps(&N, &M));
 }
-static void nav_test_home_tabs_apps_cells(void) {
-    fresh_apps();
+// ---- Home's two levels (#4813): level 1 the Harness card then the other apps, level 2 Harness's tabs with the pill ----
+static void nav_test_home_levels(void) {
+    fresh_apps();   // a fresh nav, synced: level 1 on the Harness card
     M.selected = 1;
-    pod_out_t o = act(POD_A_HOME_APPS, 0, 0);
-    CHECK(o.fx == POD_FX_NONE && N.home_apps && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
-    o = act(POD_A_HOME_APPS, 0, 0);   // the filled cell does nothing
-    CHECK(o.fx == POD_FX_NONE && N.home_apps && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
-    o = act(POD_A_HOME_TABS, 0, 0);   // the desktop's selected tab
-    CHECK(o.fx == POD_FX_NONE && !N.home_apps && top()->scroll == 1 && !N.home_app[0]);
+    CHECK(!N.home_tabs && pod_home_apps(&N, &M) && top()->scroll == POD_HOME_HARNESS && !strcmp(pages(), "{-2,-1,31,32,33}"));
+    pod_out_t o = act(POD_A_HOME_APPS, 0, 0);   // level 1 has no Apps cell
+    CHECK(o.fx == POD_FX_NONE && !N.home_tabs && top()->scroll == POD_HOME_HARNESS);
+    o = act(POD_A_HOME_TABS, 0, 0);   // the Harness card: level 2, on the window's selected tab
+    CHECK(o.fx == POD_FX_NONE && N.home_tabs && top()->scroll == 1 && !N.home_app[0] && !strcmp(pages(), "{-2,-1,0,1}"));
+    act(POD_A_HOME_TABS, 0, 0);   // the filled Tabs cell does nothing
+    CHECK(N.home_tabs && top()->scroll == 1);
+    o = act(POD_A_HOME_APPS, 0, 0);   // Apps: level 1, on the Harness card
+    CHECK(o.fx == POD_FX_NONE && !N.home_tabs && top()->scroll == POD_HOME_HARNESS && !N.home_app[0]);
+    M.selected = M.tab_count;   // no tab selected: the first
     act(POD_A_HOME_TABS, 0, 0);
-    CHECK(!N.home_apps && top()->scroll == 1 && !N.home_app[0]);
-    M.selected = M.tab_count;   // no tab selected: the first tab
+    CHECK(N.home_tabs && top()->scroll == 0);
     act(POD_A_HOME_APPS, 0, 0);
+    pod_model_apps_switch(&M, false);   // no pill condition: a stale Harness card's tap does nothing
     act(POD_A_HOME_TABS, 0, 0);
-    CHECK(!N.home_apps && top()->scroll == 0);
-    pod_model_apps_switch(&M, false);   // no pill: no cell to tap
-    act(POD_A_HOME_APPS, 0, 0);
-    CHECK(!N.home_apps && top()->scroll == 0);
+    CHECK(!N.home_tabs);
     pod_model_apps_switch(&M, true);
-    to_agent(0, 0);
-    act(POD_A_HOME_APPS, 0, 0);   // only Home has the pill
-    CHECK(!N.home_apps && N.depth == 3 && N.stack[0].scroll == 0 && !N.home_app[0]);
+    to_agent(0, 0);   // only Home has them
+    act(POD_A_HOME_TABS, 0, 0);
+    CHECK(!N.home_tabs && N.depth == 3);
+    fresh_apps();
+    act(POD_A_SCROLL, 1, 0);   // a swipe on level 1 keeps level 1
+    CHECK(!N.home_tabs && top()->scroll == POD_HOME_APP0 && !strcmp(N.home_app, "codex"));
+    act(POD_A_SCROLL, -1, 0);   // the Harness card is no app card
+    CHECK(top()->scroll == POD_HOME_HARNESS && !N.home_app[0]);
 }
 static void nav_test_home_app_kept_by_id(void) {
     fresh_apps();
-    act(POD_A_HOME_APPS, 0, 0);
-    act(POD_A_SCROLL, 1, 0);
+    act(POD_A_SCROLL, 2, 0);
     CHECK(top()->scroll == 33 && !strcmp(N.home_app, "vscode"));
     apps_of("vscode", "harness", "codex");   // reordered: the person stays on VS Code
     pod_nav_sync(&N, &M);
@@ -1174,39 +1182,108 @@ static void nav_test_home_app_kept_by_id(void) {
     pod_nav_sync(&N, &M);
     CHECK(top()->scroll == 32 && !strcmp(N.home_app, "vscode"));
     fresh_apps();
-    act(POD_A_HOME_APPS, 0, 0);
-    act(POD_A_SCROLL, 1, 0);
+    act(POD_A_SCROLL, 2, 0);
     apps_of("harness", "codex", "cursor");   // VS Code goes, Cursor takes its place
     pod_nav_sync(&N, &M);
     CHECK(top()->scroll == 33 && !strcmp(N.home_app, "cursor"));
     act(POD_A_SCROLL, POD_HOME_WORKING - top()->scroll, 0);   // to the Working card, as the glue's swipe does: it is not an app
     CHECK(top()->scroll == -1 && !N.home_app[0]);
 }
-static void nav_test_home_pill_goes(void) {
+static void nav_test_home_level_kept(void) {
     fresh_apps();
-    act(POD_A_HOME_APPS, 0, 0);
-    apps_of("harness", NULL, NULL);   // the last other app goes: Tabs, on the selected tab (s1: the clamp alone would reach the last)
+    act(POD_A_HOME_TABS, 0, 0);   // level 2, tab 0 (s1)
+    apps_of("harness", NULL, NULL);   // the other apps go: tabs, no pill, the level kept
     pod_nav_sync(&N, &M);
-    CHECK(!N.home_apps && top()->scroll == 0 && !pod_home_apps(&N, &M));
+    CHECK(N.home_tabs && !pod_home_apps(&N, &M) && top()->scroll == 0);
+    pod_model_apps(&M, k_apps, 3, "harness");   // they come back: still the tabs
+    pod_nav_sync(&N, &M);
+    CHECK(pod_home_switch(&M) && N.home_tabs && !pod_home_apps(&N, &M) && top()->scroll == 0);
+    pod_model_apps_switch(&M, false);   // apps.switch off and on: the same
+    pod_nav_sync(&N, &M);
+    pod_model_apps_switch(&M, true);
+    pod_nav_sync(&N, &M);
+    CHECK(N.home_tabs && top()->scroll == 0);
+    fresh_apps();   // level 1 when the pill goes: the tabs (no pill); when it comes back, level 1 on the Harness card
+    apps_of("harness", NULL, NULL);
+    pod_nav_sync(&N, &M);
+    CHECK(!N.home_tabs && !pod_home_apps(&N, &M) && top()->scroll == 0);
     pod_model_apps(&M, k_apps, 3, "harness");
     pod_nav_sync(&N, &M);
-    CHECK(pod_home_switch(&M) && !pod_home_apps(&N, &M) && top()->scroll == 0);
-}
-static void nav_test_home_window_returns(void) {   // the PM's open question 3: Tabs, on the selected tab
+    CHECK(!N.home_tabs && pod_home_apps(&N, &M) && top()->scroll == POD_HOME_HARNESS);
+    // only Harness has agents and the person swipes across the tabs: the tabs stay when another app comes
+    fresh();
+    pod_model_apps_switch(&M, true);
+    apps_of("harness", NULL, NULL);
+    pod_nav_sync(&N, &M);
+    act(POD_A_SCROLL, 1, 0);
+    CHECK(N.home_tabs && top()->scroll == 1);
+    pod_model_apps(&M, k_apps, 3, "harness");
+    pod_nav_sync(&N, &M);
+    CHECK(N.home_tabs && !pod_home_apps(&N, &M) && top()->scroll == 1);
+    // only Harness, Home from a tab's room: the same
+    fresh();
+    pod_model_apps_switch(&M, true);
+    apps_of("harness", NULL, NULL);
+    pod_nav_sync(&N, &M);
+    act(POD_A_ENTER_TAB, 1, 0);
+    act(POD_A_BACK, 0, 0);
+    CHECK(N.depth == 1 && N.home_tabs && top()->scroll == 1);
+    pod_model_apps(&M, k_apps, 3, "harness");
+    pod_nav_sync(&N, &M);
+    CHECK(N.home_tabs && !pod_home_apps(&N, &M) && top()->scroll == 1);
+    // with no window a swipe lists no tabs: the level is not set
     fresh_apps();
     no_window();
     pod_nav_sync(&N, &M);
     act(POD_A_SCROLL, 1, 0);
-    CHECK(top()->scroll == 33 && !strcmp(N.home_app, "codex"));
-    window_back("s1");   // the first tab: the clamp alone would reach the last
+    CHECK(!N.home_tabs);
+}
+static void nav_test_home_level_sync(void) {
+    fresh_apps();   // page 0 (a tab index) became the Harness card
+    act(POD_A_SCROLL, POD_HOME_WORKING - top()->scroll, 0);   // level 1, on the Working card: no tab index, it stays
     pod_nav_sync(&N, &M);
-    CHECK(!pod_home_apps(&N, &M) && top()->scroll == 0 && !N.home_app[0]);
+    CHECK(!N.home_tabs && top()->scroll == POD_HOME_WORKING);
+    act(POD_A_FOLLOW, (int)(pod_model_find(&M, "a1") - M.agents), 0);   // a pet's room from the Working card
+    act(POD_A_BACK, 0, 0);   // Home stays on the Working card, on the level it was on
+    CHECK(N.depth == 1 && !N.home_tabs && top()->scroll == POD_HOME_WORKING);
+    act(POD_A_SCROLL, POD_HOME_HARNESS - top()->scroll, 0);   // a swipe right: the Harness card
+    CHECK(top()->scroll == POD_HOME_HARNESS);
+    act(POD_A_HOME_TABS, 0, 0);
+    N.stack[0].scroll = POD_HOME_APP0 + 1;   // level 2 under an app page (the list turned under it)
+    pod_nav_sync(&N, &M);
+    CHECK(N.home_tabs && top()->scroll == 0);   // the selected tab (s1)
+    N.stack[0].scroll = POD_HOME_HARNESS;
+    pod_nav_sync(&N, &M);
+    CHECK(top()->scroll == 0);
+}
+static void nav_test_home_window_returns(void) {   // Q1, answer A: the remembered level; Harness's pick means its tabs
+    fresh_apps();
+    no_window();
+    pod_nav_sync(&N, &M);
+    act(POD_A_SCROLL, 1, 0);   // no window: ChatGPT's row (33)
+    CHECK(top()->scroll == 33 && !strcmp(N.home_app, "codex"));
+    window_back("s1");
+    pod_nav_sync(&N, &M);   // level 1, the same app's card
+    CHECK(!N.home_tabs && pod_home_apps(&N, &M) && top()->scroll == POD_HOME_APP0 && !strcmp(N.home_app, "codex"));
+    no_window();
+    pod_nav_sync(&N, &M);
+    act(POD_A_SCROLL, POD_HOME_APP0 - top()->scroll, 0);   // Harness's row
+    CHECK(!strcmp(N.home_app, "harness"));
+    window_back("s1");
+    pod_nav_sync(&N, &M);   // its row becomes the Harness card
+    CHECK(!N.home_tabs && top()->scroll == POD_HOME_HARNESS && !N.home_app[0]);
+    no_window();
+    pod_nav_sync(&N, &M);
+    act(POD_A_SCROLL, POD_HOME_APP0 - top()->scroll, 0);
+    CHECK(act(POD_A_PICK_APP, 0, 0).fx == POD_FX_APP_PICK && N.home_tabs);   // Harness picked: its tabs when the window opens
+    window_back("s2");
+    pod_nav_sync(&N, &M);
+    CHECK(!pod_home_apps(&N, &M) && top()->scroll == 1);
 }
 static void nav_test_follow_tab_leaves_apps(void) {
     fresh_apps();
-    act(POD_A_HOME_APPS, 0, 0);
     M.selected = 1;
-    CHECK(!pod_nav_follow_tab(&N, &M) && top()->scroll == 32);
+    CHECK(!pod_nav_follow_tab(&N, &M) && top()->scroll == POD_HOME_HARNESS);
 }
 static void nav_test_app_agents(void) {
     fresh_apps();
@@ -1290,10 +1367,21 @@ static void nav_test_home_sixteen_apps(void) {
     act(POD_A_SCROLL, 1, 0);
     CHECK(top()->scroll == 47);
 }
+static void nav_test_home_sixteen_apps_window(void) {
+    fresh_apps();
+    pod_app_t r[POD_APPS_MAX];
+    memset(r, 0, sizeof r);
+    for (int i = 0; i < POD_APPS_MAX; i++) { snprintf(r[i].id, sizeof r[i].id, "app%d", i); r[i].count = 1; }
+    pod_model_apps(&M, r, POD_APPS_MAX, "");
+    pod_nav_sync(&N, &M);
+    CHECK(pod_tabs_pages_of(&N, &M) == 19 && !strcmp(pages(), "{-2,-1,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47}"));
+    act(POD_A_SCROLL, 47 - top()->scroll, 0);
+    CHECK(top()->scroll == 47 && !strcmp(N.home_app, "app15"));
+}
 // A tap on an app card asks the Mac for that app's ring (app.pick) and stays on Home: the room opens when the ring lands.
 static void nav_test_pick_app(void) {
     fresh_apps();
-    act(POD_A_HOME_APPS, 0, 0);
+    act(POD_A_SCROLL, 1, 0);
     pod_out_t o = act(POD_A_PICK_APP, 1, 0);
     CHECK(o.fx == POD_FX_APP_PICK && !strcmp(o.agent, "codex") && N.depth == 1 && top()->scroll == 32);
     CHECK(act(POD_A_PICK_APP, 7, 0).fx == POD_FX_NONE && act(POD_A_PICK_APP, -1, 0).fx == POD_FX_NONE);   // no such row
@@ -1372,20 +1460,20 @@ static void nav_test_app_room_up_to_its_card(void) {
     ring();
     pod_nav_follow(&N, &M, "a5", 0);
     act(POD_A_TABS, 0, 0);
-    CHECK(N.depth == 1 && N.home_apps && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
+    CHECK(N.depth == 1 && !N.home_tabs && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
     ring();
     no_window();
     pod_nav_sync(&N, &M);
     pod_nav_follow(&N, &M, "a5", 0);
     act(POD_A_TABS, 0, 0);   // no pill: Harness is card 0
-    CHECK(N.depth == 1 && !N.home_apps && top()->scroll == 33 && !strcmp(N.home_app, "codex"));
+    CHECK(N.depth == 1 && !N.home_tabs && top()->scroll == 33 && !strcmp(N.home_app, "codex"));
 }
 static void nav_test_app_ring_goes(void) {
     ring();
     pod_nav_follow(&N, &M, "a5", 0);   // from Home on tab 0
     pod_model_apps(&M, k_apps, 3, "harness");   // the daemon turns back to Harness's tabs
     pod_nav_sync(&N, &M);
-    CHECK(N.depth == 1 && N.home_apps && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
+    CHECK(N.depth == 1 && !N.home_tabs && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
     ring();
     pod_nav_follow(&N, &M, "a5", 0);
     pod_model_agents_begin(&M);   // the app's agents leave
@@ -1395,61 +1483,58 @@ static void nav_test_app_ring_goes(void) {
     pod_model_agent(&M, "a4", "Delta", "claude", "box");
     pod_model_agents_end(&M);
     pod_nav_sync(&N, &M);
-    CHECK(!pod_model_find(&M, "a5") && N.depth == 1 && N.home_apps && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
+    CHECK(!pod_model_find(&M, "a5") && N.depth == 1 && !N.home_tabs && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
     ring();
     pod_nav_follow(&N, &M, "a5", 0);
-    apps_of("harness", "vscode", NULL);   // ChatGPT is no longer listed: Home's page by today's clamp
+    apps_of("harness", "vscode", NULL);   // ChatGPT is no longer listed: level 1 on the page pod_nav_follow left Home on
     pod_nav_sync(&N, &M);
-    CHECK(N.depth == 1 && !N.home_apps && top()->scroll == 0);
+    CHECK(N.depth == 1 && !N.home_tabs && top()->scroll == POD_HOME_HARNESS);
 }
-// Up from a tab's room shows Tabs on that tab, whatever Home listed: the mirror of an app's room landing on Apps.
+// Up from a tab's room shows level 2 on that tab, whatever Home listed: the mirror of an app's room landing on level 1.
 static void nav_test_tab_room_up_from_apps(void) {
     fresh_apps();
-    act(POD_A_HOME_APPS, 0, 0);
-    act(POD_A_SCROLL, 1, 0);   // Apps, on VS Code
+    act(POD_A_SCROLL, 2, 0);   // level 1, on VS Code
     pod_nav_follow(&N, &M, "a1", 0);   // the Mac focuses a1 in Build
     act(POD_A_TABS, 0, 0);
-    CHECK(N.depth == 1 && !N.home_apps && top()->scroll == 0 && !N.home_app[0]);
+    CHECK(N.depth == 1 && N.home_tabs && top()->scroll == 0 && !N.home_app[0]);
     pod_nav_sync(&N, &M);
     CHECK(!pod_home_apps(&N, &M) && top()->scroll == 0);
-    act(POD_A_HOME_APPS, 0, 0);
+    act(POD_A_HOME_APPS, 0, 0);   // level 1, on the Harness card
     pod_nav_follow(&N, &M, "a4", 0);   // Docs
     act(POD_A_BACK, 0, 0);
     pod_nav_sync(&N, &M);
     CHECK(N.depth == 1 && !pod_home_apps(&N, &M) && top()->scroll == 1 && !N.home_app[0]);
 }
 // The window's selected tab moves the room while Home lists apps: Home stays on its card (follow_tab moves Home only
-// while it lists tabs), and up from the room shows Tabs on that tab.
+// while it lists tabs), and up from the room shows level 2 on that tab.
 static void nav_test_follow_tab_room_from_apps(void) {
     fresh_apps();
-    act(POD_A_HOME_APPS, 0, 0);
-    act(POD_A_SCROLL, 1, 0);   // Apps, on VS Code
+    act(POD_A_SCROLL, 2, 0);   // level 1, on VS Code
     pod_nav_follow(&N, &M, "a1", 0);
     M.selected = 1;   // a1 is not in Docs: the room moves to a4
     CHECK(pod_nav_follow_tab(&N, &M) && !strcmp(top()->agent, "a4"));
     pod_nav_sync(&N, &M);
-    CHECK(N.home_apps && N.stack[0].scroll == 33 && !strcmp(N.home_app, "vscode"));
+    CHECK(!N.home_tabs && N.stack[0].scroll == 33 && !strcmp(N.home_app, "vscode"));
     act(POD_A_TABS, 0, 0);
-    CHECK(N.depth == 1 && !N.home_apps && top()->scroll == 1 && !N.home_app[0]);
+    CHECK(N.depth == 1 && N.home_tabs && top()->scroll == 1 && !N.home_app[0]);
     fresh_apps();
     static const char *x[] = {"a1", "a2", "a3"}, *y[] = {"a4", "a1"};   // a1 in both tabs
     const char *const *ids[2] = {x, y};
     uint8_t cnt[2] = {3, 2};
     cable_swarm_t it[2] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 2, 2}};
     pod_model_swarms(&M, it, ids, cnt, 2, "s1", NULL, 0);
-    act(POD_A_HOME_APPS, 0, 0);
-    act(POD_A_SCROLL, 1, 0);
+    act(POD_A_SCROLL, 2, 0);
     pod_nav_follow(&N, &M, "a1", 0);
     M.selected = 1;   // the same agent, now in Docs
     CHECK(pod_nav_follow_tab(&N, &M) && !strcmp(top()->agent, "a1") && top()->tab == 1);
     pod_nav_sync(&N, &M);
-    CHECK(N.home_apps && N.stack[0].scroll == 33 && !strcmp(N.home_app, "vscode"));
+    CHECK(!N.home_tabs && N.stack[0].scroll == 33 && !strcmp(N.home_app, "vscode"));
     act(POD_A_BACK, 0, 0);
-    CHECK(N.depth == 1 && !N.home_apps && top()->scroll == 1 && !N.home_app[0]);
-    // The room opened from the Inbox over Home on Apps: back through the Inbox lands where the person left Home.
+    CHECK(N.depth == 1 && N.home_tabs && top()->scroll == 1 && !N.home_app[0]);
+    // The room opened from the Inbox over Home on level 1: back through the Inbox lands where the person left Home.
     pod_model_swarms(&M, it, ids, cnt, 2, "s1", NULL, 0);
-    act(POD_A_HOME_APPS, 0, 0);
-    act(POD_A_SCROLL, 1, 0);
+    act(POD_A_HOME_APPS, 0, 0);   // level 1, on the Harness card
+    act(POD_A_SCROLL, 2, 0);
     pod_model_unread_append(&M, "a1", "Alpha", "", "more", 100);
     act(POD_A_INBOX, 0, 0);
     act(POD_A_OPEN_NOTIF, 0, 0);
@@ -1461,7 +1546,7 @@ static void nav_test_follow_tab_room_from_apps(void) {
     CHECK(N.depth == 2 && top()->view == POD_V_INBOX);
     act(POD_A_BACK, 0, 0);
     pod_nav_sync(&N, &M);
-    CHECK(N.depth == 1 && N.home_apps && top()->scroll == 33 && !strcmp(N.home_app, "vscode"));
+    CHECK(N.depth == 1 && !N.home_tabs && top()->scroll == 33 && !strcmp(N.home_app, "vscode"));
 }
 // The ring goes while the Inbox is open over an app's room: Home lands on the app's card, as with no Inbox.
 static void nav_test_app_ring_goes_under_inbox(void) {
@@ -1471,7 +1556,7 @@ static void nav_test_app_ring_goes_under_inbox(void) {
     CHECK(N.depth == 4);
     pod_model_apps(&M, k_apps, 3, "harness");
     pod_nav_sync(&N, &M);
-    CHECK(N.depth == 1 && N.home_apps && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
+    CHECK(N.depth == 1 && !N.home_tabs && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
 }
 // ---- the open agent leaves an app's room (Orca swaps a chat's id when Claude Code starts in it): the room slides to the
 // agent at the same place, clamped to its last, as the round dial does; only an empty room goes Home ----
@@ -1511,7 +1596,7 @@ static void nav_test_app_room_empty_goes_home(void) {
     codex_room_on("x1", "x1");
     codex_ring("");
     CHECK(pod_nav_sync(&N, &M).fx == POD_FX_NONE);
-    CHECK(N.depth == 1 && N.home_apps && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
+    CHECK(N.depth == 1 && !N.home_tabs && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
 }
 static void nav_test_app_room_talk_slides(void) {
     codex_room_on("x1 x2 x3", "x2");
@@ -1567,7 +1652,7 @@ static void nav_test_app_room_survives_window_change(void) {
     pod_nav_sync(&N, &M);
     CHECK(N.depth == 3 && !strcmp(top()->agent, "a5"));
     act(POD_A_TABS, 0, 0);
-    CHECK(N.depth == 1 && N.home_apps && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
+    CHECK(N.depth == 1 && !N.home_tabs && top()->scroll == 32 && !strcmp(N.home_app, "codex"));
 }
 static void nav_test_one_list_choice(void) {
     ring();
@@ -1596,10 +1681,9 @@ static void nav_test_one_list_choice(void) {
 // A pick of the app already shown opens its first agent's room at once; the pick still goes to the Mac.
 static void nav_test_pick_shown_app_opens(void) {
     ring();
-    act(POD_A_HOME_APPS, 0, 0);
     pod_out_t o = act(POD_A_PICK_APP, 1, 0);
     CHECK(o.fx == POD_FX_APP_PICK && !strcmp(o.agent, "codex") && N.depth == 3 && !strcmp(top()->agent, "a5"));
-    CHECK(N.stack[1].tab == POD_TAB_APP && N.stack[0].scroll == 32 && N.home_apps);
+    CHECK(N.stack[1].tab == POD_TAB_APP && N.stack[0].scroll == 32 && !N.home_tabs);
     CHECK(!pod_nav_open_app(&N, &M, "vscode") && N.depth == 3 && !strcmp(top()->agent, "a5"));   // not the app shown
     act(POD_A_TABS, 0, 0);
     pod_model_apps(&M, k_apps, 3, "vscode");   // shown, but none of its agents on the roster
@@ -1663,7 +1747,6 @@ static void nav_test_out_row_empty(void) {
     o = act(POD_A_BACK, 0, 4);
     CHECK(o.fx == POD_FX_VOICE_ABORT && o.row[0] == 0);
     ring();
-    act(POD_A_HOME_APPS, 0, 0);
     o = act(POD_A_PICK_APP, 1, 0);
     CHECK(o.fx == POD_FX_APP_PICK && o.row[0] == 0);
 }
@@ -1705,9 +1788,10 @@ int main(void) {
     nav_test_home_switch();
     nav_test_home_app_cards();
     nav_test_home_pages_with_apps();
-    nav_test_home_tabs_apps_cells();
+    nav_test_home_levels();
     nav_test_home_app_kept_by_id();
-    nav_test_home_pill_goes();
+    nav_test_home_level_kept();
+    nav_test_home_level_sync();
     nav_test_home_window_returns();
     nav_test_follow_tab_leaves_apps();
     nav_test_app_agents();
@@ -1715,6 +1799,7 @@ int main(void) {
     nav_test_app_agents_left_ring();
     nav_test_app_agents_asking_keeps_place();
     nav_test_home_sixteen_apps();
+    nav_test_home_sixteen_apps_window();
     nav_test_pick_app();
     nav_test_follow_into_app_ring();
     nav_test_app_ring_wraps();

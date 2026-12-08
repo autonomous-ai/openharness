@@ -31,6 +31,9 @@ const LANDING_MS = 5_000
 const NAV_DEPTH = 4
 /** A Needs you card that came by itself takes no touch this long (pod/needs.h HT_NEEDS_DEAD_MS). */
 const CARD_DEAD_MS = 700
+/** Home's pages before the app cards (pod_view.h): the Notices card, the Working card and, on the app list with a
+ *  Harness window, the Harness card. */
+const HOME_LEAD = 3
 /** The texts a gesture that cannot reach its target names: the top of the screen says where the Pro is. */
 const LOST_TEXTS = 6
 
@@ -163,8 +166,9 @@ export class ProSimDial implements TierADial {
     }
   }
 
-  /** As the person picks an app: Home, the Apps pill, one swipe at a time to the app's card, then a tap on it
-   *  (ph_overview.c). The room opens once the daemon sends the app's ring. */
+  /** As the person picks an app: Home, Apps on the pill when Home shows Harness's tabs, then a swipe at a time past the
+   *  Notices, Working and Harness cards to the app's card, then a tap on it (ph_overview.c). The room opens once the
+   *  daemon sends the app's ring. */
   async pick(app: string): Promise<void> {
     let screen = await this.toHome('pick')
     if (!screen.hits.some((h) => h.action === 'pick_app')) {
@@ -178,7 +182,7 @@ export class ProSimDial implements TierADial {
     for (let swipes = 0; ; swipes++) {
       const card = screen.hits.find((h) => h.action === 'pick_app')
       if (card?.id === app) return this.contact(tapOn(card), 'pick')
-      if (swipes === order.length) throw await this.lost(`pick ${app}: Home shows no card of it`, screen)
+      if (swipes === order.length + HOME_LEAD) throw await this.lost(`pick ${app}: Home shows no card of it`, screen)
       await this.contact(card && order.indexOf(card.id) > order.indexOf(app) ? PREV : NEXT, 'pick')
       screen = await this.screen('pick')
     }

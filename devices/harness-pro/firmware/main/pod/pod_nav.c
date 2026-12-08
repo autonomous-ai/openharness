@@ -38,28 +38,28 @@ static void home_app_follows(pod_nav_t *n, const pod_model_t *m)
     const int a = home_card(n, m, n->stack[0].scroll);
     pod_copy_str(n->home_app, sizeof n->home_app, a >= 0 ? m->apps[a].id : "");
 }
-// Home on the app's card, Apps chosen when the pill shows; an app that is not a card leaves Home's page to the clamp.
+// Home on the app's card, on level 1 while the pill condition holds; an app that is not a card leaves Home's page to the clamp.
 static void home_on_app(pod_nav_t *n, const pod_model_t *m, const char *id)
 {
     uint8_t c[POD_APPS_MAX];
     const int cn = pod_home_app_cards(m, c, POD_APPS_MAX);
     int k = 0;
     while (k < cn && strcmp(m->apps[c[k]].id, id)) k++;
-    if (k < cn && pod_home_switch(m)) n->home_apps = true;
+    if (k < cn && pod_home_switch(m)) n->home_tabs = false;
     pod_frame_t *h = &n->stack[0];
     h->scroll = (int16_t)pod_home_clamp(n, m, k < cn && pod_home_apps(n, m) ? POD_HOME_APP0 + k : h->scroll);
     home_app_follows(n, m);
 }
-// Home on a tab's card lists Tabs (the mirror of home_on_app): left on Apps, Home would draw the first card and the next sync jump to home_app.
-// Only leaving a room lands it (land_on_tab): the window's tab moving the room leaves Home on Apps (pod_nav_follow_tab).
+// Home on a tab's card is level 2 (the mirror of home_on_app): left on level 1, Home would draw the first card and the next sync jump to
+// home_app. Only leaving a room lands it (land_on_tab): the window's tab moving the room leaves Home on level 1 (pod_nav_follow_tab).
 static void home_on_tab(pod_nav_t *n, int tab)
 {
     n->stack[0].scroll = (int16_t)tab;
-    n->home_apps = false;
+    n->home_tabs = true;
     n->home_app[0] = 0;
 }
 
-// Home pages: the TABS frame's scroll is a page of pod_home_pages: the tab index (or POD_HOME_APP0 + k for an app card), or POD_HOME_NOTICES / POD_HOME_WORKING, which exist only while there
+// Home pages: the TABS frame's scroll is a page of pod_home_pages: the tab index (on the app list, POD_HOME_HARNESS for the Harness card and POD_HOME_APP0 + k for an app card), or POD_HOME_NOTICES / POD_HOME_WORKING, which exist only while there
 // are notices / working agents, so they are positions that do not move when they come or go: the tab under the person stays the tab under the person.
 // Leaving a room for Home lands on that room's tab card (an app's ring: its app card), never on the Notices or Working card.
 static void land_on_tab(pod_nav_t *n, const pod_model_t *m, const pod_frame_t *from)
@@ -325,6 +325,8 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
     case POD_A_SCROLL: {
         long s = (long)f->scroll + arg;
         if (f->view == POD_V_TABS) {
+            // A swipe across the tabs (only Harness has agents, or level 2) keeps them when another app comes.
+            if (m->has_window && !pod_home_apps(n, m)) n->home_tabs = true;
             f->scroll = (int16_t)pod_home_clamp(n, m, s < -32768 ? -32768 : s > 32767 ? 32767 : (int)s);
             n->work_page = 0;
             home_app_follows(n, m);
@@ -333,21 +335,23 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
         f->scroll = (int16_t)(s < 0 ? 0 : s > 32767 ? 32767 : s);
         break;
     }
+    // Both need the pill condition: a Harness card or pill cell drawn just before the other apps went moves nothing.
     case POD_A_HOME_APPS:
-        if (n->depth != 1 || f->view != POD_V_TABS || !pod_home_switch(m) || n->home_apps) break;
-        n->home_apps = true;
-        f->scroll = POD_HOME_APP0;
+        if (n->depth != 1 || f->view != POD_V_TABS || !pod_home_switch(m) || !n->home_tabs) break;
+        n->home_tabs = false;
+        f->scroll = POD_HOME_HARNESS;
         home_app_follows(n, m);
         break;
     case POD_A_HOME_TABS:
-        if (n->depth != 1 || f->view != POD_V_TABS || !n->home_apps) break;
-        n->home_apps = false;
+        if (n->depth != 1 || f->view != POD_V_TABS || !pod_home_switch(m) || n->home_tabs) break;
+        n->home_tabs = true;   // before the clamp: it reads level 2's pages
         f->scroll = (int16_t)(m->selected < m->tab_count ? m->selected : pod_home_clamp(n, m, 0));
         n->home_app[0] = 0;
         break;
     case POD_A_PICK_APP:   // the Mac shows that app's ring; the room opens when the ring lands, at once when it is already here
         if (n->depth != 1 || f->view != POD_V_TABS || arg < 0 || arg >= m->app_count || !m->apps[arg].count) break;
-        if (strcmp(m->apps[arg].id, POD_APP_HARNESS)) pod_nav_open_app(n, m, m->apps[arg].id);   // Harness's agents are the tabs
+        if (strcmp(m->apps[arg].id, POD_APP_HARNESS)) pod_nav_open_app(n, m, m->apps[arg].id);
+        else n->home_tabs = true;   // Harness's agents are the tabs: they show when its window opens, as its card's tap does
         return out_fx(POD_FX_APP_PICK, m->apps[arg].id);
     case POD_A_NONE:
     case POD_A_BANNER:
@@ -420,13 +424,15 @@ pod_out_t pod_nav_sync(pod_nav_t *n, pod_model_t *m) {
     if (!n->depth) { pod_nav_init(n); return out_none(); }
     if (n->stack[0].view == POD_V_TABS) {   // tabs that went away take their pages with them
         pod_frame_t *h = &n->stack[0];
-        if (!pod_home_switch(m)) n->home_apps = false;   // the pill went: Apps is no longer a choice
         if (pod_home_apps(n, m)) {   // the card under the person, found again by id (the list can reorder)
+            // Level 1 with a window: a tab index, or Harness's row of the no-window list, is the Harness card now.
+            if (m->has_window && ((h->scroll >= 0 && h->scroll < POD_HOME_HARNESS) || !strcmp(n->home_app, POD_APP_HARNESS)))
+                h->scroll = POD_HOME_HARNESS;
             uint8_t c[POD_APPS_MAX];
             const int cn = pod_home_app_cards(m, c, POD_APPS_MAX);
             for (int k = 0; k < cn && n->home_app[0]; k++)
                 if (!strcmp(m->apps[c[k]].id, n->home_app)) { h->scroll = (int16_t)(POD_HOME_APP0 + k); break; }
-        } else if (h->scroll >= POD_HOME_APP0) {   // the list turned from apps to tabs: the selected tab (the PM's rule), else the first
+        } else if (h->scroll >= POD_HOME_HARNESS) {   // the list turned from apps to tabs: the selected tab (the PM's rule), else the first
             h->scroll = (int16_t)(m->selected < m->tab_count ? m->selected : 0);
         }
         h->scroll = (int16_t)pod_home_clamp(n, m, h->scroll);   // Home: the scroll is a page of the list

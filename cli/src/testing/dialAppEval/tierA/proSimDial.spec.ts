@@ -156,6 +156,35 @@ describe("tier A's Pro on the Pro sim", () => {
     expect(dial.faces.at(-1)?.screen?.stack.at(-1)).toEqual({ view: 'agent', tab: 'app', tabId: 'claude', agent: 'eval-a' })
   })
 
+  it('picks the last app from the Working card, past the Harness card', async (ctx) => {
+    const dial = pro(ctx)
+    const end = await plugged(dial)
+    await run(dial, HELLO_WITHIN_MS, () => end.said('hello').length > 0)
+    // The agents and a turn before the apps frame: Home's only page is the Working card, and level 1 keeps it there.
+    await end.tell(WELCOME, SWARMS, ...RING, { t: 'turn.started', agentId: 'eval-a' }, APPS)
+    await quiet(() => dial.pending())
+    const hits = dial.faces.at(-1)?.screen?.hits.map((h) => h.action) ?? []
+    expect(hits).toContain('follow')
+    expect(hits).not.toContain('pick_app')
+    await dial.pick('claude')
+    expect(end.said('app.pick')).toEqual([expect.objectContaining({ app: 'claude' })])
+  })
+
+  it("from Harness's tabs taps Apps, then swipes past the Harness card", async (ctx) => {
+    const dial = pro(ctx)
+    const end = await plugged(dial)
+    await run(dial, HELLO_WITHIN_MS, () => end.said('hello').length > 0)
+    // The window's tab holds eval-a, so Harness has a window and Home has its two levels.
+    await end.tell(WELCOME, { ...SWARMS, items: [{ ...SWARMS.items[0], agents: 1, panes: 1, agentIds: ['eval-a'] }] }, ...RING, APPS)
+    // pod_nav_follow opens the tab's room; up from it, Home lands on level 2 on that tab.
+    await end.tell({ t: 'focus', agentId: 'eval-a' })
+    await quiet(() => dial.pending())
+    await dial.home()
+    expect(dial.faces.at(-1)?.screen?.hits.map((h) => h.action)).toContain('home_apps')
+    await dial.pick('codex')
+    expect(end.said('app.pick')).toEqual([expect.objectContaining({ app: 'codex' })])
+  })
+
   it('records each face from the answer that drew it: a daemon write already queued behind that answer is not in it', async (ctx) => {
     const dial = pro(ctx)
     const end = await inRoom(dial)
