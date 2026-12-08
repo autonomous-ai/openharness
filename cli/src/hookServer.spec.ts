@@ -739,6 +739,10 @@ describe('process-owned hook server', () => {
       const hinted = await ask(base, headers, { ...paneless, runtimeHints: [{ backend: 'ptyhost', instance: 'p1', paneId: '%3' }] })
       expect(hinted.status).toBe(200)
       expect(onHookQuestion).toHaveBeenCalledTimes(2)
+      // Any line the hook folds and masks: other scripts, a mask, a number put in front.
+      const questions = [{ question: 'Café, 東京 or Zürich? 😀', options: ['Use [secret] now', '(2) Use [secret]'] }]
+      expect((await ask(base, headers, { ...asked, questions })).status).toBe(200)
+      expect(onHookQuestion).toHaveBeenLastCalledWith({ sessionId: 'real-session', questions })
     })
 
     it('refuses every other shape, before it asks who sent it, and says so without the words', async () => {
@@ -768,6 +772,14 @@ describe('process-owned hook server', () => {
         { ...asked, questions: [{ question: 'Q', options: [{ label: 'a', description: 'b' }] }] },
         { ...asked, questions: [{ question: 'Q\nnext', options: ['a'] }] }, { ...asked, questions: [{ question: 'Q\u001b[2J', options: ['a'] }] },
         { ...asked, questions: [{ question: 'Q', options: ['a\u007f'] }] }, { ...asked, questions: [{ question: 'Q', options: ['a\tb'] }] },
+        // Text no screen shows, which a reader may act on or fail to read: a C1 control (U+009B is a terminal's CSI,
+        // U+0085 a line break), half of a surrogate pair (the dial's JSON parser refuses the whole frame).
+        { ...asked, questions: [{ question: 'Q\u009b2J', options: ['a'] }] }, { ...asked, questions: [{ question: 'Q', options: ['a\u0085b'] }] },
+        { ...asked, questions: [{ question: 'Q\ud800', options: ['a'] }] }, { ...asked, questions: [{ question: 'Q', options: ['\udc00a'] }] },
+        // One line as the hook folds it: no other line break, no white space at its ends or doubled.
+        { ...asked, questions: [{ question: 'Q next', options: ['a'] }] }, { ...asked, questions: [{ question: 'Q', options: [' a'] }] },
+        { ...asked, questions: [{ question: 'Q ', options: ['a'] }] }, { ...asked, questions: [{ question: 'Q', options: ['a  b'] }] },
+        { ...asked, questions: [{ question: 'Q', options: ['a b'] }] }, { ...asked, questions: [{ question: ' ', options: ['a'] }] },
       ].map((shape) => JSON.stringify(shape))
       // JSON.parse makes `__proto__` a field of its own, which is no field of the shape.
       shapes.push(
