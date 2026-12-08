@@ -9,6 +9,7 @@ import {
   CORE_BASELINE,
   CORE_FILES,
   CORE_SPECS,
+  checkBaseline,
   coreThresholds,
   readBaseline,
   readPathList,
@@ -112,6 +113,44 @@ describe('readBaseline', () => {
     ['a fraction', '{"lib/a.ts": {"statements": 1.5, "branches": 1, "functions": 0, "lines": 2}}'],
   ])('refuses %s, naming the file', (_, json) => {
     expect(() => read(json)).toThrow(name)
+  })
+})
+
+describe('checkBaseline', () => {
+  const gap: Gap = { statements: 1, branches: 1, functions: 0, lines: 1 }
+  const listed = ['core/x.ts', 'lib/a.ts', 'lib/b.ts', 'services/y.ts']
+
+  it('takes listed files outside core/ and services/, in order, each with something uncovered', () => {
+    expect(checkBaseline(listed, { 'lib/a.ts': gap, 'lib/b.ts': gap })).toEqual([])
+  })
+
+  it('refuses a file the list does not hold', () => {
+    expect(checkBaseline(listed, { 'lib/a.ts': gap, 'lib/z.ts': gap })).toEqual([
+      'lib/z.ts is not in architecture.coreFiles.txt: delete its entry.',
+    ])
+  })
+
+  it('refuses a file under core/ or services/', () => {
+    expect(checkBaseline(listed, { 'core/x.ts': gap, 'services/y.ts': gap })).toEqual([
+      'core/x.ts stays at 100%: delete its entry.',
+      'services/y.ts stays at 100%: delete its entry.',
+    ])
+  })
+
+  it('refuses an entry with nothing uncovered', () => {
+    expect(checkBaseline(listed, { 'lib/a.ts': { statements: 0, branches: 0, functions: 0, lines: 0 } })).toEqual([
+      'lib/a.ts has full coverage: delete its entry.',
+    ])
+  })
+
+  it('refuses entries out of order', () => {
+    expect(checkBaseline(listed, { 'lib/b.ts': gap, 'lib/a.ts': gap })).toEqual([
+      'Keep coverage-baseline.core.json in order, each file once.',
+    ])
+  })
+
+  it('takes the real list and baseline', () => {
+    expect(checkBaseline(readPathList(join(srcDir, CORE_FILES)), readBaseline(join(cliDir, CORE_BASELINE)))).toEqual([])
   })
 })
 
