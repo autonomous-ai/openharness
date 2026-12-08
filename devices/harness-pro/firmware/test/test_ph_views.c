@@ -1999,6 +1999,108 @@ int main(void) {
             fresh(); ph_view_agent(&F, &N, &M, now);
             CHECK(ph_room_scene(&M, pod_model_find(&M, "cur")) != POD_SCENE_ASK && pod_model_eff(&M, pod_model_find(&M, "cur")) == POD_WORKING);
         }
+        {   // needs_band: `Needs you · N` hangs from the top edge on the agent screen and Overview while N rows wait (#4816)
+            pod_model_needs(&M, rows, 3, 3, now);   // r1 card, r2 wait, r3 pane, all BEHIND
+            const pod_agent_t *alpha = pod_model_find(&M, "a1");   // holds only a card: it does not ask, and has no recap
+            CHECK(alpha && !pod_model_asks(&M, alpha) && !pod_model_opens_on_recap(&M, alpha));
+            const int text_y = 22 - ph_sb_22.height * 15 / 32;   // ph_text's top for a line centred on y 22
+            // The band on this frame: its orange rect (bottom corners rounded 22, top corners squared), the copy centred with
+            // the chevron on x 360 and on y 22, the chevron's triangles in its 16 x 10 box, one hit carrying N and the first
+            // waiting row. Returns the text run.
+            #define CHECK_BAND(n_, id_) do { \
+                    char copy_[32]; snprintf(copy_, sizeof copy_, "Needs you \xc2\xb7 %d", (n_)); \
+                    const ht_run_t *t_ = text_run(copy_); \
+                    CHECK(t_ && t_->pro_font == &ph_sb_22 && t_->fg == ht_rgb(PH_LETTER_INK) && t_->y == text_y); \
+                    const int tw_ = ht_pro_width(&ph_sb_22, copy_), mid_ = t_->x + (tw_ + 8 + 16) / 2; \
+                    CHECK(mid_ >= 359 && mid_ <= 361); \
+                    CHECK(rect_run(K_RECT_AA, 235, 0, 250, 44, ht_rgb(PH_LETTER_BADGE)) && rect_run(K_RECT, 235, 0, 250, 22, ht_rgb(PH_LETTER_BADGE))); \
+                    const int cx_ = t_->x + tw_ + 8; int tris_ = 0; \
+                    for (int i_ = 0; i_ < S.count; i_++) { \
+                        const ht_run_t *r_ = &S.runs[i_]; \
+                        if (r_->pro_kind != POD_TRI || r_->y > 40) continue; \
+                        CHECK(r_->fg == ht_rgb(PH_LETTER_INK) && r_->x >= cx_ - 2 && r_->x + r_->w <= cx_ + 16 + 2 && r_->y >= 17 - 2 && r_->y + r_->pro_height <= 27 + 2); \
+                        tris_++; \
+                    } \
+                    CHECK(tris_ >= 2); \
+                    const pod_hit_t *h_ = nth_hit(POD_A_NEED_BAND, 0); \
+                    CHECK(hits_of(POD_A_NEED_BAND) == 1 && h_->x == 235 && h_->y == 0 && h_->w == 250 && h_->h == 44); \
+                    CHECK(h_->arg == (n_) && !strcmp(h_->id, (id_))); \
+                    CHECK(ph_runs(&F) <= HT_RUNS); \
+                } while (0)
+            #define CHECK_NO_BAND() CHECK(hits_of(POD_A_NEED_BAND) == 0 && no_text_has("Needs you"))
+            // The copy fits: the middle dot is in the face, and the widest N (8 rows held) leaves the band's 12 px margins.
+            CHECK(ht_pro_width(&ph_sb_22, "\xc2\xb7") > 0 && ht_pro_width(&ph_sb_22, "Needs you \xc2\xb7 8") + 24 <= 250);
+
+            // The agent screen: the band, and the name 20 px lower than without it
+            OPEN("a1", POD_V_AGENT);
+            fresh(); ph_render(&F, &N, &M, now);
+            CHECK_BAND(3, "r1");
+            const ht_run_t *name = text_run("alpha");
+            CHECK(name && centred_run(name));
+            const int name_band_y = name->y;
+            // Overview: the same band and hit, the tab's card where it was
+            pod_nav_init(&N); N.depth = 1; N.stack[0].view = POD_V_TABS;
+            fresh(); ph_render(&F, &N, &M, now);
+            CHECK_BAND(3, "r1");
+            CHECK(hits_of(POD_A_ENTER_TAB) == 1 && nth_hit(POD_A_ENTER_TAB, 0)->y == 56);
+            // None on Recap, Talk (its name where it always is) or Notices
+            OPEN("a1", POD_V_RECAP);
+            fresh(); ph_render(&F, &N, &M, now);
+            CHECK_NO_BAND();
+            OPEN("a1", POD_V_TALK);
+            fresh(); ph_render(&F, &N, &M, now);
+            CHECK_NO_BAND();
+            CHECK(text_run("alpha"));
+            const int talk_y = text_run("alpha")->y;
+            pod_nav_init(&N); N.depth = 2; N.stack[0].view = POD_V_TABS; N.stack[1].view = POD_V_INBOX;
+            fresh(); ph_render(&F, &N, &M, now);
+            CHECK_NO_BAND();
+            // None under the card; set aside, its row counts again (ASIDE), the first in the frame
+            OPEN("a1", POD_V_AGENT);
+            CHECK(ht_needs_open(&M.needs, "r1", false, now));
+            N.card.up = true;
+            fresh(); ph_render(&F, &N, &M, now);
+            CHECK(hits_of(POD_A_NEED_BAND) == 0 && !text_prefix("Needs you \xc2\xb7"));
+            ht_needs_aside(&M.needs);
+            N.card.up = false;
+            fresh(); ph_render(&F, &N, &M, now);
+            CHECK_BAND(3, "r1");
+            // A progress-only row first: N leaves it out and the hit names the first row that waits
+            const ht_need_t ahead[] = {
+                need_row("p0", "cur", "current", "codex", "Going ahead", HT_NEED_CARD, 0),
+                rows[0], rows[1], rows[2]};
+            CHECK(ht_need_proceeds(&ahead[0]));
+            pod_model_needs(&M, ahead, 4, 4, now);
+            fresh(); ph_render(&F, &N, &M, now);
+            CHECK_BAND(3, "r1");
+            // Only progress-only rows: N 0, no band
+            pod_model_needs(&M, ahead, 1, 1, now);
+            fresh(); ph_render(&F, &N, &M, now);
+            CHECK_NO_BAND();
+            // Needs off: no band, the name back at its place, Talk's where Talk always had it, Overview's card where it was
+            pod_model_needs(&M, rows, 3, 3, now);
+            pod_model_needs_on(&M, false, false);
+            fresh(); ph_render(&F, &N, &M, now);
+            CHECK_NO_BAND();
+            CHECK(text_run("alpha") && name_band_y - text_run("alpha")->y == 20 && text_run("alpha")->y == talk_y);
+            OPEN("a1", POD_V_TALK);
+            fresh(); ph_render(&F, &N, &M, now);
+            CHECK(text_run("alpha") && text_run("alpha")->y == talk_y);
+            pod_nav_init(&N); N.depth = 1; N.stack[0].view = POD_V_TABS;
+            fresh(); ph_render(&F, &N, &M, now);
+            CHECK_NO_BAND();
+            CHECK(hits_of(POD_A_ENTER_TAB) == 1 && nth_hit(POD_A_ENTER_TAB, 0)->y == 56);
+            // An AGENT frame whose agent opens on its recap draws the recap before the nav flips it: no band, as on Recap
+            pod_model_needs_on(&M, true, true);
+            pod_model_needs(&M, rows, 3, 3, now);
+            pod_model_recap(&M, "a1", "Shipped the release.", false);
+            CHECK(pod_model_opens_on_recap(&M, pod_model_find(&M, "a1")));
+            OPEN("a1", POD_V_AGENT);
+            fresh(); ph_render(&F, &N, &M, now);
+            CHECK_NO_BAND();
+            #undef CHECK_BAND
+            #undef CHECK_NO_BAND
+        }
     }
     printf("test_ph_views: %d checks ok\n", checks);
     return 0;
