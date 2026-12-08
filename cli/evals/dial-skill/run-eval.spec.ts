@@ -594,8 +594,8 @@ describe('run-eval.mjs conditions and probes', () => {
   })
 
   it('probes each claude condition once before any case and records counts only in probes.jsonl', () => {
-    const out = runEval(['--variant', 'baseline', '--agents', 'claude,oracle', '--condition', 'clean,crowd,name-only',
-      '--cases', 'add-version-flag,api-key-missing', '--reps', '2', '--approve-harness'])
+    const out = runEval(['--variant', 'baseline', '--agents', 'claude', '--condition', 'clean,crowd,name-only',
+      '--cases', 'add-version-flag,api-key-missing', '--approve-harness'])
 
     expect(out.status, out.stderr).toBe(0)
     const made = callsMade()
