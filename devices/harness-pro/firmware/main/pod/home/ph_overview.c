@@ -13,10 +13,14 @@
 // Paging: the TABS frame's scroll is the tab index, POD_HOME_NOTICES the Notices card (only while notices exist) and POD_HOME_WORKING the Working card (only
 // while an agent works): the page list is pod_home_pages, so a card coming or going never moves the person to another tab: it only adds or drops a page before
 // tab 0 (and when the card shown goes, Home settles on the next page to its right).
-// The Tabs | Apps pill (home_pill) sits under every page while another app has agents (pod_home_switch).
+// Two levels while a window and another app have agents (pod_home_switch): level 1 lists the Harness card then the other apps' cards, with no
+// pill; level 2 lists Harness's tabs with the Tabs | Apps pill (home_pill) under every page, the wordmark too, its Tabs cell filled.
 // App cards (the pages POD_HOME_APP0 + k, Home listing apps): the tab card's body, drawn from the same card description, filled from the app's
 // m->apps row: its own colours (pod_app_style) or the Pro's dark, its 72 px icon at the top right, no "All done" (a daemon without app cards sends
 // no `working`), marks only for the app shown's agents. One POD_A_PICK_APP hit over the card (arg = the row in m->apps, id = the app id).
+// The Harness card (POD_HOME_HARNESS, level 1): made from the tabs, since with a window the daemon's apps frame has no `harness` row. The Pro's
+// dark, no icon, "Harness", every tab agent counted once with their working and asking pills, no "All done", no marks; shown also with 0 agents.
+// One POD_A_HOME_TABS hit over it (arg 0, id POD_APP_HARNESS): level 2.
 // Also here: the small helpers the other Pets screens share (the pet / logo art).
 #include <stdio.h>
 #include <string.h>
@@ -104,6 +108,26 @@ static int tab_asking(const pod_model_t *m, int t)
     return n;
 }
 
+// The Harness card's numbers: the agents of every tab, each once (one agent can sit in two tabs), and how many of them work and ask.
+static int harness_agents(const pod_model_t *m, int *working, int *asking)
+{
+    bool seen[POD_AGENTS_MAX] = {0};
+    int n = 0, w = 0, q = 0;
+    for (int t = 0; t < m->tab_count; t++)
+        for (int k = 0; k < m->tabs[t].count && k < POD_PANES_MAX; k++) {
+            const int ai = m->tabs[t].agent[k];
+            if (ai < 0 || ai >= m->agent_count || seen[ai]) continue;
+            seen[ai] = true;
+            n++;
+            const pod_state_t st = pod_model_eff(m, &m->agents[ai]);
+            w += st == POD_WORKING;
+            q += st == POD_ASKING;
+        }
+    *working = w;
+    *asking = q;
+    return n;
+}
+
 // What moves on Home: a working agent's equaliser, bob and an asking agent's pulse. Nothing else, so a still tab wakes once a second.
 bool ph_home_brand(const pod_nav_t *nav, const pod_model_t *m) { return home_at(nav, m) == HOME_NONE; }
 
@@ -112,6 +136,11 @@ bool ph_home_moves(const pod_nav_t *nav, const pod_model_t *m)
     int t = home_at(nav, m), working = 0;
     if (t == HOME_NONE) return !m->linked;   // the first screen's shimmer and bar, only while waiting for the computer
     if (t == POD_HOME_WORKING) return true;   // the pets
+    if (t == POD_HOME_HARNESS) {
+        int asking = 0;
+        harness_agents(m, &working, &asking);
+        return working > 0 || asking > 0;
+    }
     if (t >= POD_HOME_APP0) {   // an app card: its row's numbers drive the pills, its ring agents the marks (an older daemon's row has no `working`)
         const int row = app_row(m, t);
         if (row < 0) return false;
@@ -423,9 +452,22 @@ static void app_card(const pod_model_t *m, int row, card_t *d)
     d->icon = st ? st->icon72 : NULL;
 }
 
-// The card of Home page p (a tab, or an app while Home lists apps); false for any other page.
+static void harness_card(const pod_model_t *m, card_t *d)
+{
+    memset(d, 0, sizeof *d);   // no "All done", no marks, no icon
+    d->c1 = PH_RAISED;
+    d->c2 = PH_GROUND;
+    d->name = "Harness";
+    d->count = harness_agents(m, &d->working, &d->asking);
+}
+
+// The card of Home page p (a tab, the Harness card, or an app while Home lists apps); false for any other page.
 static bool card_of(const pod_model_t *m, int p, card_t *d)
 {
+    if (p == POD_HOME_HARNESS) {
+        harness_card(m, d);
+        return true;
+    }
     if (p >= POD_HOME_APP0) {
         const int row = app_row(m, p);
         if (row < 0) return false;
@@ -571,24 +613,24 @@ static void peek(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m,
     }
 }
 
-// The Tabs | Apps pill at Home's foot: a 252 x 46 band, the cell of the list Home shows filled. The edge is two fills, as the canvas's stroke is
-// 1 px. Its two hits are the halves of the band x 180..540, y 624..720, wider than the pill so a thumb at the glass's edge still lands.
+// The Tabs | Apps pill at Home's foot, on level 2 only: a 252 x 46 band, the Tabs cell filled (level 1 has none). The edge is two fills, as the
+// canvas's stroke is 1 px. Its two hits are the halves of the band x 180..540, y 624..720, wider than the pill so a thumb at the glass's edge still lands.
 enum { HP_X = 234, HP_Y = 640, HP_W = 252, HP_H = 46, HP_CELL = (HP_W - 8) / 2, HP_HIT_X = 180, HP_HIT_Y = 624, HP_HIT_W = 180, HP_HIT_H = 96 };
-static void home_pill(pod_out_frame_t *f, bool apps)
+static void home_pill(pod_out_frame_t *f)
 {
     ht_scene_t *s = f->scene;
     ht_pro_rect_aa(s, HP_X, HP_Y, HP_W, HP_H, HP_H / 2, C(PH_BORDER));
     ht_pro_rect_aa(s, HP_X + 2, HP_Y + 2, HP_W - 4, HP_H - 4, HP_H / 2 - 2, C(PH_GROUND));
-    ht_pro_rect_aa(s, HP_X + 4 + (apps ? HP_CELL : 0), HP_Y + 4, HP_CELL, HP_H - 8, HP_H / 2 - 4, C(PH_TRACK));
+    ht_pro_rect_aa(s, HP_X + 4, HP_Y + 4, HP_CELL, HP_H - 8, HP_H / 2 - 4, C(PH_TRACK));
     static const char *const label[2] = {"Tabs", "Apps"};
     for (int k = 0; k < 2; k++) {
         const int tw = ht_pro_width(&ph_sb_22, label[k]), cx = HP_X + 4 + k * HP_CELL + HP_CELL / 2;
-        ph_text(s, cx - tw / 2, HP_Y + HP_H / 2, tw + 2, &ph_sb_22, k == (int)apps ? PH_INK : PH_MUTED, label[k]);
+        ph_text(s, cx - tw / 2, HP_Y + HP_H / 2, tw + 2, &ph_sb_22, k ? PH_MUTED : PH_INK, label[k]);
         pod_hit_add(f, HP_HIT_X + k * HP_HIT_W, HP_HIT_Y, HP_HIT_W, HP_HIT_H, k ? POD_A_HOME_APPS : POD_A_HOME_TABS, 0);
     }
 }
 
-// One page of Home: the wordmark, the Working or Notices card, or a tab's or an app's card, each with its neighbours.
+// One page of Home: the wordmark, the Working or Notices card, or a tab's, the Harness or an app's card, each with its neighbours.
 static void home_page(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)
 {
     ht_scene_t *s = f->scene;
@@ -616,7 +658,8 @@ static void home_page(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, 
     card_t d;
     if (!card_of(m, t, &d)) return;
     card(f, m, &d, CARD_X, CARD_Y, CARD_W, CARD_H, CARD_R, 0, true, now_ms);
-    if (t >= POD_HOME_APP0) {   // every app card has agents (pod_home_app_cards)
+    if (t == POD_HOME_HARNESS) pod_hit_add_id(f, CARD_X, CARD_Y, CARD_W, CARD_H, POD_A_HOME_TABS, 0, POD_APP_HARNESS);
+    else if (t >= POD_HOME_APP0) {   // every app card has agents (pod_home_app_cards)
         const int row = app_row(m, t);
         pod_hit_add_id(f, CARD_X, CARD_Y, CARD_W, CARD_H, POD_A_PICK_APP, row, m->apps[row].id);
     } else if (d.count > 0) pod_hit_add_id(f, CARD_X, CARD_Y, CARD_W, CARD_H, POD_A_ENTER_TAB, t, m->tabs[t].id);
@@ -626,5 +669,5 @@ void ph_view_home(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
 {
     f->scene->background = C(PH_HOME_BG);
     home_page(f, nav, m, now_ms);
-    if (pod_home_switch(m)) home_pill(f, pod_home_apps(nav, m));   // under every page, the wordmark too: the person can always turn to Apps
+    if (pod_home_switch(m) && !pod_home_apps(nav, m)) home_pill(f);   // level 2, under every page, the wordmark too: Apps always leads back
 }
