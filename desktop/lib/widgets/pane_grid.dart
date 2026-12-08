@@ -352,8 +352,9 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
   /// The most columns the host draws at this window's width, read at build.
   int? _maxColumns;
 
-  /// The panes the last build drew, by id, and the tab they are in.
-  ({String tab, Map<int, Rect> tiles})? _drawn;
+  /// The panes each open tab was last drawn with, by id: a tab whose panes
+  /// moved while hidden shows its focused pane when shown again.
+  final Map<String, Map<int, Rect>> _drawn = {};
 
   /// A divider moved the panes since the last build: the area stays where it
   /// is under the person's pointer.
@@ -391,6 +392,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
       oldWidget.notifier.removeListener(_onAppChanged);
       widget.notifier.addListener(_onAppChanged);
       _offsets.clear();
+      _drawn.clear();
       _activeId = widget.notifier.activeSwarmId;
       _focusRequest = widget.notifier.paneFocusRequest;
       _resizeRequest = widget.notifier.paneResizeRequest;
@@ -436,6 +438,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
       }
       final open = app.swarms.map((s) => s.id).toSet();
       _offsets.removeWhere((id, _) => !open.contains(id));
+      _drawn.removeWhere((id, _) => !open.contains(id));
     }
     if (_focusRequest != app.paneFocusRequest) {
       _focusRequest = app.paneFocusRequest;
@@ -668,14 +671,11 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
         // A shorter window, a zoom on or off, a layout picked, a pane opened
         // or closed must not leave the focused pane under the footer: its
         // strip starts where this viewport ends (#4811, #4864). A tab shown
-        // again keeps its own offset (_onAppChanged).
-        final before = _drawn;
-        _drawn = (tab: app.activeSwarmId, tiles: rectangles);
+        // again keeps its own offset (_onAppChanged) unless its panes moved.
+        final before = _drawn[app.activeSwarmId];
+        _drawn[app.activeSwarmId] = rectangles;
         final rearranged =
-            before != null &&
-            before.tab == app.activeSwarmId &&
-            !_sizedByHand &&
-            !mapEquals(before.tiles, rectangles);
+            before != null && !_sizedByHand && !mapEquals(before, rectangles);
         _sizedByHand = false;
         if (viewportChanged || rearranged) {
           if (_scroll.hasClients) {
