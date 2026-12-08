@@ -70,9 +70,9 @@ export interface LifecycleDeps {
    *  (core/agentLife.ts `stopped`): the harnesses it started close with it (services/agentCleanup.ts). Its browser hears
    *  that it ended from the forget the stop ends with, as for every other way an agent ends. */
   stopped?: (agentId: string) => void
-  /** An agent was purged, with [sessionIds], every conversation it had: gone for good, and the services that follow
-   *  agents hear it (core/agentLife.ts `purged`): its search entries go, and so do its agent browser's profile. A stop
-   *  keeps the profile, so the login survives a resume. */
+  /** An agent was purged, with [sessionIds], every conversation it had that no other harness has: gone for good, and
+   *  the services that follow agents hear it (core/agentLife.ts `purged`): its search entries go, and so do its agent
+   *  browser's profile. A stop keeps the profile, so the login survives a resume. */
   purged?: (agentId: string, sessionIds: string[]) => void
   /** An agent a move a dead daemon left may still run beside (main.ts `moveHeld`): no engine of it starts this start. */
   moveHeld?: (agentId: string) => boolean
@@ -116,13 +116,13 @@ export function createAgentLifecycle({
     // The person reads what was not erased; the cleanup's log has why (services/agentCleanup.ts).
     eraseFirst: async (s) => { if (!await forgetTold(s.agentId)) throw new Error(TOLD_NOT_ERASED) },
     eraseRecords: async (s) => { await scrubCreated(s.agentId) },
-    deleted: async s => {
-      // Every conversation the harness had: a run that moved on (`/new`) leaves nothing under its earlier keys.
-      const keys = [s.sessionId, ...(s.earlierSessionIds ?? [])].filter(Boolean)
-      for (const key of keys) mirror.deleteHistory(key)
-      await registry.deleteSavedNames([s.agentId, ...keys])
+    deleted: async (s, conversations) => {
+      // Every conversation the harness had that no other harness here has: a run that moved on (`/new`) leaves nothing
+      // under its earlier keys, and a harness on the same conversation keeps its recaps, names and search entries (#4901).
+      for (const key of conversations) mirror.deleteHistory(key)
+      await registry.deleteSavedNames([s.agentId, ...conversations])
       send({ type: 'agent_deleted', payload: { agentId: s.agentId, retained: false } })
-      purged?.(s.agentId, keys)
+      purged?.(s.agentId, conversations)
     },
   })
 

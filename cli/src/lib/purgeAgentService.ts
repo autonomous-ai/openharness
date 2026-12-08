@@ -44,15 +44,17 @@ type History = { file?: File; missingFile?: string; database?: string; databaseF
   kept?: { what: 'engine-store'; reason: string } }
 const lit = (value: string) => "'" + value.replace(/'/g, "''") + "'"
 
-type KeptKind = 'refs' | 'dependents' | 'no-file' | 'rest' | 'unverified'
+type KeptKind = 'refs' | 'dependents' | 'no-file' | 'rest' | 'unverified' | 'shared'
 /** The engine's conversation Harness cannot safely erase is kept untouched, and the delete still takes the harness out
  *  of Harness, saying what stayed and where to delete it (Ken, 2026-12-08, #4901: refusing left 8 harnesses that could
  *  never be deleted). `rest` names the folder where the engine's other files of an erased conversation stay;
- *  `unverified`, a proof that could not be made, names the transcript where the record has one. */
+ *  `unverified`, a proof that could not be made, names the transcript where the record has one; `shared` is still
+ *  another harness's, so it is deleted with that one, not here. */
 function keptReason(s: Pick<RegisteredSession, 'engine'>, kind: KeptKind, where?: string): NonNullable<History['kept']> {
   const engine = engineName(s.engine)
   if (kind === 'rest') return { what: 'engine-store', reason: `${engine}'s other files of this conversation are kept in ${where}.` }
   if (kind === 'unverified' && where) return { what: 'engine-store', reason: `${engine}'s conversation is kept: Harness could not verify ${where}.` }
+  if (kind === 'shared') return { what: 'engine-store', reason: `${engine}'s conversation is kept: another harness uses it.` }
   const why = { refs: `other ${engine} data refers to it`, dependents: `other ${engine} conversations depend on it`,
     'no-file': 'Harness does not know its file', unverified: 'Harness could not verify it' }[kind]
   return { what: 'engine-store', reason: `${engine}'s conversation is kept: ${why}. Delete it in ${engine}.` }
@@ -76,9 +78,11 @@ function file(path: string): File {
     bytes: Number.isFinite(Number(info.blocks)) ? Number(info.blocks) * 512 : Number(info.size) }
 }
 
-/** The checkpoints of every conversation the harness had: its current session key and each it moved off (`/new`). */
+/** Every conversation the harness had: its current session key and each it moved off (`/new`). */
+const keysOf = (s: RegisteredSession): string[] => [s.sessionId, ...(s.earlierSessionIds ?? [])]
+/** The checkpoints of every conversation the harness had. */
 const checkpointsOf = (s: RegisteredSession, checkpoints: SessionCheckpointStore): string[] =>
-  [s.sessionId, ...(s.earlierSessionIds ?? [])].flatMap(sessionId => checkpoints.deletionFiles({ ...s, sessionId }))
+  keysOf(s).flatMap(sessionId => checkpoints.deletionFiles({ ...s, sessionId }))
 
 /** Known native history layouts only. A shared database is never removed or vacuumed. */
 export async function inspectNativeHistory(s: RegisteredSession, platform: NodeJS.Platform = process.platform): Promise<History> {
@@ -246,7 +250,9 @@ export interface PurgeDeps {
   checkpoints: SessionCheckpointStore
   stop(id: string, options: StopAgentOptions): Promise<void>
   restarting(id: string): boolean
-  deleted(session: RegisteredSession): void | Promise<void>
+  /** The harness is gone from Harness. [conversations]: its session keys no other harness here has as its own or as one
+   *  it moved off, whose recaps, saved names and search entries go with it; another harness's stay with that one. */
+  deleted(session: RegisteredSession, conversations: string[]): void | Promise<void>
   /** Erases what another process keeps of the harness (its told lines, which the agent cleanup holds), before anything
    *  of it is deleted here: that process may be down, and a delete refused for it after the conversation had gone left a
    *  harness with no conversation that would not delete (the review of 2026-11-13). Rejecting refuses the delete with
@@ -300,17 +306,17 @@ export class PurgeAgentService {
       if (this.busy(request.agentId)) throw new Error('Wait for the current harness operation to finish.')
       const now = this.deps.now?.() ?? Date.now()
       for (const [id, review] of this.worktreeReviews) if (review.expires <= now) this.worktreeReviews.delete(id)
-      const current = this.current(request, false)
+      const current = this.current(request)
       if (request.mode === 'describe') {
         const signature = identity(current)
         const workspace = await this.deps.worktrees().describeWorkspace(targetOf(current), this.others(current))
           ?? { kind: 'unavailable', path: current.cwd ?? null, canDelete: false, reason: 'The working folder could not be verified. Reopen Inspect to try again.' }
-        if (identity(this.current(request, false)) !== signature) throw new Error('The harness changed. Reopen Inspect to check its workspace again.')
+        if (identity(this.current(request)) !== signature) throw new Error('The harness changed. Reopen Inspect to check its workspace again.')
         return { workspace }
       }
       if (request.mode === 'inspect') {
         const signature = identity(current), worktree = await this.review(current)
-        if (identity(this.current(request, false)) !== signature) throw new Error('The harness changed. Review its worktree again.')
+        if (identity(this.current(request)) !== signature) throw new Error('The harness changed. Review its worktree again.')
         const reviewId = randomUUID()
         if (this.worktreeReviews.size >= 64) this.worktreeReviews.delete(this.worktreeReviews.keys().next().value!)
         this.worktreeReviews.set(reviewId, { session: { ...current }, signature, worktree, expires: now + 120_000 })
@@ -334,7 +340,7 @@ export class PurgeAgentService {
         } })
         if (this.deps.live(request.agentId)) throw new Error('The harness did not stop. Its worktree was kept.')
         stopped = true
-        const saved = this.current(request, false), reservation = this.deps.stopped.beginResume(request.agentId)
+        const saved = this.current(request), reservation = this.deps.stopped.beginResume(request.agentId)
         if (!reservation) throw new Error('Another operation is using this harness. Its worktree was kept.')
         try { await this.remove(review.worktree, saved, request.discardChanges === true) }
         finally { this.deps.stopped.finishResume(request.agentId, reservation) }
@@ -390,15 +396,23 @@ export class PurgeAgentService {
     return restoredWithoutConversation(session) && await this.deps.atEmptyComposer?.(session) === true
   }
 
-  private current(request: Pick<PurgeRequest, 'agentId' | 'sessionId' | 'createdAt'>, deletingHistory = true): RegisteredSession {
+  private current(request: Pick<PurgeRequest, 'agentId' | 'sessionId' | 'createdAt'>): RegisteredSession {
     const s = this.deps.live(request.agentId) ?? this.deps.stopped.get(request.agentId)
     if (!s || (s.sessionId || null) !== request.sessionId || s.registeredAt !== request.createdAt) return fail('This harness changed. Refresh and review deletion again.')
     if (s.dsh === 'autonomous/harness-monitor') return fail('This harness cannot be deleted from this monitor.')
     if (this.deps.restarting(s.agentId)) return fail('Wait for the current harness operation to finish, then try again.')
-    if (deletingHistory && s.sessionId && this.deps.sessions().some(other => other.agentId !== s.agentId && other.sessionId === s.sessionId)) {
-      return fail('Another harness uses this conversation. Its shared history cannot be deleted here.')
-    }
     return s
+  }
+
+  /** The session keys every other harness here has, live or stopped, as its own or as one it moved off (`/new`). */
+  private sharedKeys(s: RegisteredSession): Set<string> {
+    return new Set(this.deps.sessions().flatMap(other => other.agentId === s.agentId ? [] : keysOf(other)))
+  }
+
+  /** The engine's part, kept when another harness here has this conversation: erasing it would take that harness's
+   *  conversation too. The delete still takes this harness out of Harness (#4901: refusing it left it there for good). */
+  private shared(s: RegisteredSession): History | null {
+    return s.sessionId && this.sharedKeys(s).has(s.sessionId) ? { bytes: 0, kept: keptReason(s, 'shared') } : null
   }
 
   /** The engine's review of its conversation. A proof it cannot make keeps that conversation instead of refusing the
@@ -431,14 +445,13 @@ export class PurgeAgentService {
       if (this.busy(request.agentId)) return { error: 'DELETE_IN_PROGRESS', detail: 'This harness is already being deleted.' }
       const now = this.deps.now?.() ?? Date.now()
       for (const [id, review] of this.reviews) if (review.expires <= now) this.reviews.delete(id)
-      const current = this.current(request, request.mode === 'inspect' ? !request.includeWorktree : sessionData)
+      const current = this.current(request)
       if (request.mode === 'inspect') {
         if (this.reviews.size >= 64) return fail('There are too many unexpired deletion reviews. Wait for one to finish or expire before reviewing another.')
         const signature = identity(current)
-        // The engine's review never refuses (engineHistory): only Harness's own part can make session data unavailable.
-        let history: History | null = await this.engineHistory(current), checkpointFiles: File[] = [], historyReason = ''
+        // The engine's review never refuses (engineHistory, shared): only Harness's own part can make session data unavailable.
+        let history: History | null = this.shared(current) ?? await this.engineHistory(current), checkpointFiles: File[] = [], historyReason = ''
         try {
-          this.current(request)
           checkpointFiles = checkpointsOf(current, this.deps.checkpoints).map(file)
         } catch (error) {
           if (!request.includeWorktree) throw error
@@ -450,7 +463,7 @@ export class PurgeAgentService {
           try { worktree = await this.review(current) }
           catch (error) { worktreeReason = error instanceof Error ? error.message : 'The worktree could not be verified.' }
         }
-        if (identity(this.current(request, !request.includeWorktree), !!current.processIdentity) !== signature) return fail('The harness changed while checking its data. Try again.')
+        if (identity(this.current(request), !!current.processIdentity) !== signature) return fail('The harness changed while checking its data. Try again.')
         const sessionBytes = history?.bytes == null ? null : history.bytes + checkpointFiles.reduce((n, f) => n + f.bytes, 0)
         const paths = history ? [history.file?.path ?? history.missingFile ?? history.database, ...checkpointFiles.map(f => f.path)].filter(Boolean) : []
         const reviewId = randomUUID()
@@ -498,7 +511,7 @@ export class PurgeAgentService {
         }
         if (this.deps.live(request.agentId)) return fail('The harness did not stop. No session data was deleted.')
         stopped = true
-        const saved = this.current(request, sessionData)
+        const saved = this.current(request)
         const savedIdentity = identity(saved)
         if (engine && (conversation(saved) !== conversation(review.session) || saved.transcriptPath !== review.session.transcriptPath)) {
           engine = this.keptInstead(saved, 'changed')
@@ -520,7 +533,10 @@ export class PurgeAgentService {
           }
           let freedBytes = 0
           if (engine) {
-            if (identity(this.current(request, true)) !== savedIdentity) engine = this.keptInstead(saved, 'changed')
+            if (identity(this.current(request)) !== savedIdentity) engine = this.keptInstead(saved, 'changed')
+            // Asked again right before the erase, the first step that touches the engine's part: another harness may
+            // have taken the conversation since the review, during the stop or the worktree's removal.
+            engine = this.shared(saved) ?? engine
             // A throw from the unlink or the store's transaction changes nothing: the conversation stays as it is.
             try { freedBytes = await (this.deps.erase ?? eraseNativeHistory)(engine) }
             catch (error) { engine = this.keptInstead(saved, errorKind(error)) }
@@ -535,7 +551,9 @@ export class PurgeAgentService {
               if (!(error instanceof AgentCreationReceiptError)) throw error
               fail(`Harness could not erase this harness's saved launch request.${error.detail ? ` ${error.detail}` : ''} Try deleting it again.`)
             })
-            await this.deps.deleted(saved)
+            // Read last, so a harness that took one of its conversations meanwhile keeps that one's records.
+            const others = this.sharedKeys(saved)
+            await this.deps.deleted(saved, keysOf(saved).filter(key => key && !others.has(key)))
             this.deps.stopped.remove(request.agentId)
             sessionDeleted = true
           }
