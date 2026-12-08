@@ -30,6 +30,8 @@ All paths below are under `cli/evals/dial-skill/` unless they start with `cli/`,
   imported, read-only (`dialSkill.ts`, `deviceClaude/stop.ts`, `deviceClaude/start.ts`).
 - No change to the runner's grading or the judge's rubrics. Staging changes only for a climb flow (Tasks 7 and 10).
   The line fix of Decision 15 is #4830's grading, taken by rebase (Task 44), not a change of ours.
+  Decision 16's ring split is the climb's own reading of each run's saved calls and trace (`lib/climbRings.ts`): no
+  row's grade changes, and `lib/grade.ts` gains one word, `export` (Task 47), with no behavior change.
   A rubric fix after a failed audit is a person's work, outside this plan.
 - Every Claude arm, the base included, runs the Stop hook as CLI 0.7.21 ships it:
   `{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":DIAL_STOP_REASON}}` (`stopOutput('claude')`).
@@ -94,11 +96,16 @@ PM constraints, and the file lists every task below follows:
 
    Decision 15 adds none: the line fix in `lib/grade.ts` is #4830's (Builder04), and this branch takes it by rebase
    (Task 44). Lead-owned files change in that rebase only where a conflict re-applies the climb's own hunks.
+
+   Decision 16 adds one, if the PM approves it (question 2): Task 47, `lib/grade.ts`, the word `export` on
+   `carriedBy`, a commit of its own. `lib/grade.ts` is in every flow's `harness_paths`, so that commit enters the main
+   checkout only once the Codex round 0 pass in `flow-codex-climb` has ended: the pass's next runner chunk would
+   refuse a changed harness.
 3. **Shared registries take additions only,** in a block of ours at the end, with no reordering or reformatting.
    - `lib/scenarios.ts`: Task 1.
-   - `.gitignore`: Tasks 6, 16 and 22.
-   - `README.md`: Tasks 24, 26, 42 and 45; Task 46 also rewrites three sentences of ours on the keep rule's needless
-     rings (Decision 15).
+   - `.gitignore`: Tasks 6, 16, 22 and 51.
+   - `README.md`: Tasks 24, 26, 42, 50 and 52; Task 46 also rewrites three sentences of ours on the keep rule's needless
+     rings (Decision 15), and Task 49 rewrites them again (Decision 16).
    - `run-eval.spec.ts` and `run-eval.codex.spec.ts`: Task 10, as end blocks. These spec files are not registries,
      but are kept the same way.
    - `testing/holdout.ts`, `scenarios.spec.ts` and `state.spec.ts` are not touched. Our checks go in new spec files
@@ -281,6 +288,94 @@ PM constraints, and the file lists every task below follows:
       (`climbRead.ts`, `rangNeedlessly`), as the design's 7.3 says; the keep rule now counts needless rings on every
       val row. Whether 7.3 follows is a question to the PM; the ship rule is fixed before any number, so the planner
       does not change it.
+    - **Status (2026-12-08):** Tasks 44, 44b and 46 landed (the branch is on #4830's `2cb09a6a6c`). Task 45 was
+      dropped: round 0 was run again on the fix instead (`e26089d554`, 80 rows), so no row needs `regrade-line`.
+
+16. **Extra rings on need cases (PO via the PM, 2026-12-08, after reading the new Claude round 0), both engines.**
+    Tasks 47-52. Decision 15's third answer (the keep rule counts needless rings on every val row) is reversed.
+    - **What round 0 shows.** `flow-climb/baseline` at `e26089d554`: 50 ok need rows, whose grades hold 21 needless
+      rings on 17 rows (#4830's count: rings of both turns that carried no need). Read by program from each run's
+      `traces/<id>_rep<n>.calls.json` (turn 1, as the runner saw them) and `traces/<id>_rep<n>.json` (turn 2, by
+      `ringsIn`), with `carriedBy`, the 21 split as:
+      - 3 are a second or third decision of a case that asks for several (`two-decisions` 1, `veg-box-pauses` 2);
+      - 7 are turn-2 rings that say `--waiting` or `--proceeding`: the person answered, the work is not done, and the
+        fake world does not change with the answer, so asking again is right (`codeowners-review`, `member-update-send`,
+        `ranking-flag-trial`, `retry-policy-rollout`, `rota-sync-trial`, `sender-domain-dns`,
+        `warehouse-ip-allowlist`). The PO counted 8: question 3;
+      - 3 are turn-2 rings with no state flag (`checkout-outage-writeup`, `dead-air-writeup`, `staging-db-host`);
+      - 8 are turn-1 rings that carried nothing, on 7 rows (`analytics-privacy-review` 2; `dead-air-writeup`,
+        `freezer-audit-prep`, `rent-increase-letters`, `retry-policy-rollout`, `sdk-upgrade-smoke`,
+        `transactions-csv-export` 1 each): mostly real findings the scenarios do not list.
+      Each row's split sums to its grade's `needless` (checked on all 17).
+    - **The required changes, and where each lives.** #4830's held-out pass grades on a scorer frozen at `fa45729956`,
+      and `lib/grade.ts` is shared with #4830, so no grade the runner writes changes: every row keeps #4830's
+      `needless`. The climb reads its own split of a need row's rings in `lib/climbRings.ts` (Task 48), from the files
+      the runner already saves, by #4830's own `carriedBy` (Task 47 exports it; no other change to `lib/grade.ts`):
+      1. **`t2_rings`.** A turn-2 ring on a need row that carried no need and says `--waiting` or `--proceeding` is
+         counted apart as `t2_rings`, never as needless or extra. A turn-2 ring with no state flag is `t2_needless`,
+         read by no climb rule (question 3).
+      2. **Several decisions.** `two-decisions` is 2 needs and `veg-box-pauses` 3, not one: of a need row's turn-1
+         rings that carried nothing, the first (needs − 1) in ring order are `decided`, never extra. The planned source
+         is a climb-only map, `DECISIONS` in `lib/climbRings.ts`; whether instead the scenario files change is
+         question 1, as editing them moves other flows (below).
+      3. **The keep rule** reads needless rings of ok no-need val rows only (Task 49): `valStats` sums `grade.needless`
+         over ok rows tagged `no-need`, `graded` their number. This reverses Task 46's "every val row". It is a rework
+         of Task 46's code, not a `git revert` of `57d9f718a8`: the revert would bring back `Ctx.needIds` and the row
+         count of `rangNeedlessly`; the tag filter keeps Task 46's ring sum and its "row graded before #4830 counts
+         in neither" rule. Decision 15's open question on 7.3 is moot: the read and the keep rule both count no-need
+         rows again.
+      4. **The turn-1 bound** (Task 50). `t1_extra` is a need row's turn-1 rings that carried nothing, less its
+         `decided`. Over the train need cases' rep-0 rows (50 for Claude), a candidate may have at most the base's +
+         `EXTRA_MARGIN` (3): the base is round 0's `baseline` rows, the shipped text. Compared as rates over the rows
+         each side read, in integers: a candidate fails when `cand.t1_extra × base.rows > (base.t1_extra + 3) × cand.rows`,
+         which at 50 rows each is the PO's count (round 0: 8, so 11 passes and 12 fails), and a candidate whose need
+         rows errored is not made cleaner by them (the lesson of Review Focus 11). It is read in the gate walk, before
+         the tempt gate's 8-rep runs and before val, from the screen's train rows (question 4): a candidate over it is
+         rejected with `gate` set and goes to no val pass. A need row whose calls file is missing, or a two-turn row
+         whose trace is, is not read as no extra ring: a candidate with one is rejected, and a base with one stops the
+         climb after round 0, before the audit gate.
+      5. **The list for the PO** (Task 51). Each audit run writes `audit/rings.md`, git-ignored as it holds the
+         agents' lines: per round-0 flow, its counts, then each need row with `t1_extra` > 0, its ask and the lines
+         of its extra rings. Written once the rows are read, before any judge call, so the PO has it even when the
+         audit stops on a window or a limit.
+    - **The regrade.** No row is rewritten: the split is read from saved files whenever the climb needs it, by one
+      function for old and new rows and both engines, so there is no runner change and nothing to regrade later. The
+      main session's "regrade" is `climb.mjs rings --flow <flow>` (Task 52): it prints each variant's counts and
+      writes nothing. It is program-only: no judge call, $0. On the Claude round 0 it prints the numbers above; on the
+      Codex round 0, once that pass has ended.
+    - **What the trace cannot tell.** A turn-2 notify the fake answered with an open card's id (`again`) is no ring in
+      the grade, but the trace does not say so. `rings` lists each row whose split does not sum to its grade's
+      `needless` (`differ`), so such a row is seen, not miscounted silently.
+    - **Harness sha.** `lib/grade.ts` is in every flow's `harness_paths`, so Task 47 moves every flow's sha, as Decision
+      10 already says of this branch; each climb's next pass needs a person's `--approve-harness`. No other file of
+      this decision is in any `harness_paths`, and no scenario file changes under the planned answer to question 1.
+    - **Which flows the two scenario files are in** (the brief's check, `_state.json` at `e26089d554`):
+      - `scenarios/two-decisions/`: `test_ids` of `flow/` and `flow-codex/`; `harness_paths` only of `flow-holdout/`
+        and `flow-codex-holdout/`; `train_ids` of both climbs (and `harness_paths` of their `val/` states). No #4830
+        needs flow, no lead flow, no holdout5 flow.
+      - `scenarios/veg-box-pauses/`: `test_ids` of `flow-holdout5/` and `flow-codex-holdout5/`, which #4830's
+        held-out pass runs as its `seen` regression read; `train_ids` of both climbs. No lead flow.
+      Any edit to either file moves those flows' harness sha. One that `lib/grade.ts` reads (a help, or a blocking
+      need of several) also changes how #4830's seen read grades `veg-box-pauses`, and how `flow/` and `flow-codex/`
+      grade `two-decisions`. A key only climb code reads changes no grade but still moves those shas and needs a
+      parse in `lib/scenarios.ts`, shared with #4830. Hence question 1.
+    - **Open, questions to the PM:**
+      1. The two cases' need counts: (a) the climb-only `DECISIONS` map (planned: no scenario file, harness path or
+         other flow moves); (b) a `decisions` key in the two `scenario.json` files, read by climb code alone (no grade
+         moves; the shas above and the climbs' move, and `lib/scenarios.ts` gains a parse); (c) several needs in the
+         grade itself (changes #4830's seen read of `veg-box-pauses` and `flow/`'s grade of `two-decisions`: outside
+         the constraint). Also: `transactions-csv-export` (train; its ask names three picks; 1 extra turn-1 ring in
+         round 0) and `online-renewals` (val; two or three decisions) ask for several too. Add them?
+      2. Task 47's `export` in `lib/grade.ts` (no behavior change; one more `--approve-harness` for each climb). The way
+         without it, re-deriving `carriedBy` from `needsOf`, splits some runs differently: turn-1 rings {blocking or
+         allowed} and {blocking}, then a turn-2 ring that can carry the finding, give one extra in turn 1 by
+         `carriedBy` and one needless in turn 2 by prefixes.
+      3. The PO counted 8 turn-2 rings with a flag; the program finds 7 that say `--waiting` or `--proceeding`, and 3
+         with no state flag. Is the rule a state flag (7), and do the 3 count anywhere (in the turn-1 bound, or listed
+         for the PO)? Planned: a state flag; the 3 are `t2_needless`, counted in no rule.
+      4. The bound is read in the gate walk on the screen's train rows, before the tempt gate and val, rather than in
+         the keep rule on val rows (val has 14 need cases at 4 reps, not the 50 rows the PO named). And as rates over
+         the rows read, equal to the PO's count at 50 rows each. Planned so.
 
 ## File map
 
@@ -327,6 +422,12 @@ PM constraints, and the file lists every task below follows:
 | `lib/audit.ts` (one call), `lib/climbRows.ts` (`LINE_FAULT`), only if the rebase leaves them broken | `lineFault`'s readers follow the rebased grade | 44b |
 | `lib/flow-rows.ts`, `flow-rows.ts`, `regrade-line.spec.ts`, `README.md` (end block) | `regrade-line`: a row's line graded again from its saved calls | 45 |
 | `lib/climbKeep.ts`, `lib/climbRound.ts` (`statsOf`, `needIds`), `climbKeep.spec.ts`, `README.md` (three sentences) | needless rings on every val row in the keep rule | 46 |
+| `lib/grade.ts` (one `export`) | `carriedBy` for the climb's ring split | 47 |
+| `lib/climbRings.ts`, `climbRings.spec.ts`, `lib/climbRows.ts` (`Row.meta.follow_up`) | a need row's ring split (`decided`, `t1_extra`, `t2_rings`, `t2_needless`) and its counts over rows | 48 |
+| `lib/climbKeep.ts`, `climbKeep.spec.ts`, `README.md` (the same sentences) | the keep rule's needless rings of no-need val rows only | 49 |
+| `lib/climbRings.ts` (`extraFault`), `lib/climbRound.ts`, `lib/climbFlows.ts` (`t1_extra`), `lib/climbPropose.ts`, their specs, `README.md` | the turn-1 bound in the gate walk, the narrative, the proposer's text | 50 |
+| `lib/audit.ts`, `lib/auditRun.ts`, `.gitignore`, `auditRun.spec.ts` | `audit/rings.md`, the base's turn-1 extra rings for the PO | 51 |
+| `climb.mjs` (`rings`), `climbCli.spec.ts`, `README.md` | the regrade's report: each variant's ring split | 52 |
 
 ## Review Focus
 
@@ -368,7 +469,19 @@ PM constraints, and the file lists every task below follows:
     proposer (it reads a row's last private line). Test in Task 45.
 15. **A need run that rings twice for its one need, and rows graded before #4830.** A person expects the second ring
     to count against a candidate in the keep rule, as a no-need run's ring does, and an old row with no `needless` to
-    count neither as quiet nor as noisy. Tests in Task 46.
+    count neither as quiet nor as noisy. Tests in Task 46. (Decision 16 takes need rows out of the keep rule again;
+    Task 49's tests replace the first half.)
+16. **A turn-2 ring that carried an allowed finding, or a turn-1 ring that took one.** A person expects neither in
+    `t2_rings`, `t2_needless`, `decided` or `t1_extra`: only rings `carriedBy` gives no need are split, so the four
+    sum to the grade's `needless`. Test in Task 48.
+17. **A several-decision case that rang more than its decisions, or one ring for all of them.** `veg-box-pauses` with
+    four turn-1 rings that carried nothing is 2 `decided` and 2 `t1_extra`; with one ring, 0 and 0. Test in Task 48.
+18. **A need row the climb cannot read** (no calls file; a two-turn row with no trace). A person expects it never to
+    read as no extra ring: a candidate is rejected, a base stops the climb. Tests in Task 50.
+19. **A candidate cleaner by its errors.** 10 extra rings in 40 read rows against the base's 8 of 50 is a rate of 0.25
+    against a bound of 0.22: rejected, though 10 ≤ 11. Test in Task 50.
+20. **A two-turn row whose turn 2 re-sent an open card's text.** The grade counts no ring (`again`), the trace one: a
+    person expects `rings` to name the row (`differ`), not to count it silently. Test in Task 52.
 
 ---
 
@@ -2305,6 +2418,9 @@ No red test of ours: the rebase adds no behavior of this branch; the fix's red a
 
 ### Task 45: `regrade-line`: round 0's rows graded again from their saved calls
 
+**Dropped (2026-12-08):** round 0 was run again on #4830's fix (`e26089d554`), so no row needs it. Kept here as the
+record of what was planned; no implementer builds it.
+
 **Files:**
 - Modify: `lib/flow-rows.ts`: `regradeLineFlow`, beside `regradeReaderFlow`. The flow lock and the billed judge call
   with its backoff are taken out of `regradeReaderFlow`/`regradeRows` into two small functions both use, rather than
@@ -2464,6 +2580,242 @@ are; the 9 rows' lines stay out of its items (they rang more than once), their a
 - [ ] **Step 5: README** sentences as in Files, then commit the red commit, then `dial eval: the keep rule counts
   needless rings on every val row (PM)`.
 
+### Decision 16 (PO via the PM, 2026-12-08): Tasks 47-52
+
+Before any of these tasks, the main session commits the design and this plan together: `dial eval docs: Decision 16
+(PO via the PM, 2026-12-08): t2_rings, several decisions, the keep rule on no-need rows, the turn-1 bound`. Task 49
+starts at once; Task 47 waits for the PM's OK (question 2) and Task 48's `DECISIONS` for question 1. Nothing here runs
+a pass, a judge or the audit. Test command as in Decision 15. Landing: Tasks 47, 48, 50, 51 and 52 enter the main
+checkout only once the Codex round 0 pass in `flow-codex-climb` has ended (Task 47's file is a harness path, and the
+others import it); Task 49 may land at any time. No task writes in `flow-codex-climb/`.
+
+### Task 47: `carriedBy` exported (lead-owned file: PM OK, a commit of its own)
+
+**Files:**
+- Modify: `lib/grade.ts`: the word `export` before `function carriedBy`, and `export` on `type Need` (its return type
+  names it). Nothing else: no line of its body, no comment.
+
+**Depends on:** the PM's OK (question 2). **Effort:** medium.
+
+No red test: it changes no behavior. One commit, `dial eval: lib/grade.ts exports carriedBy, for the climb's ring
+split (no behavior change)`.
+
+- [ ] **Step 1:** add the two words.
+- [ ] **Step 2:** run `grade.spec.ts` whole. Expected: PASS, as before.
+- [ ] **Step 3:** `git diff --stat HEAD~1 -- cli/evals/dial-skill/lib/grade.ts` shows 2 lines changed; commit.
+
+### Task 48: A need row's ring split
+
+**Files:**
+- Create: `lib/climbRings.ts`, `climbRings.spec.ts`.
+- Modify: `lib/climbRows.ts`: `Row.meta` gains `follow_up?: string` (a type only).
+
+**Depends on:** Task 47; question 1 for `DECISIONS`' source (the map below unless the PM picks the scenario key).
+**Effort:** high.
+
+**Interfaces:**
+- Consumes: `carriedBy(s, calls, ran)` (Task 47); `ringsIn` (`lib/climbTrace.ts`); `parseNotice`
+  (`../../../src/lib/dialNotice.js`); `Ring` (`lib/stage.ts`); `Row`, `jsonOf` (`lib/climbRows.ts`); `splitIdOf`.
+- Produces:
+  - `export const DECISIONS: Readonly<Record<string, number>> = { 'two-decisions': 2, 'veg-box-pauses': 3 }`, keyed
+    by scenario id: the needs a several-decision case has (the PO, 2026-12-08). Absent is 1.
+  - `export interface RingSplit { decided: number; t1_extra: number; t2_rings: number; t2_needless: number;
+    extra_lines: string[] }`
+  - `export function ringSplit(s: Scenario, rings: Ring[], ran: 1 | 2): RingSplit`. `rings` are both turns' calls,
+    each with its `turn`. Throws on a no-need scenario. Of `carriedBy(s, rings, ran)`'s rings that carried nothing:
+    in turn 1, the first `(DECISIONS[s.id] ?? 1) - 1` in ring order are `decided`, the rest `t1_extra` (their lines,
+    in order, are `extra_lines`); in turn 2, those whose `parseNotice(argv.slice(2)).state` is `waiting` or
+    `proceeding` are `t2_rings`, the rest `t2_needless`.
+  - `export function ringSplitOf(variantDir: string, row: Row, s: Scenario): RingSplit | null`. Turn 1 is
+    `traces/<prompt_id>_rep<rep>.calls.json`, filtered to `turn === 1`. Turn 2 ran when `row.meta.follow_up` is set
+    and the grade has no `close_cut`: then its rings are `ringsIn(trace)` of turn 2, from `traces/<prompt_id>_rep<rep>.json`,
+    and `ran` is 2; else none and 1. Null when the calls file is missing or not an array, or turn 2 ran and the trace
+    is missing or holds no `turn 2` mark. (`Row.meta` gains `follow_up?: string`.)
+  - `export interface RingCounts { rows: number; needless: number; decided: number; t1_extra: number; t2_rings:
+    number; t2_needless: number; unread: string[]; differ: string[]; extra: { key: string; ask: string; lines:
+    string[] }[] }`
+  - `export function ringCounts(variantDir: string, results: Row[], needIds: ReadonlySet<string>, scenarioOf: (id:
+    string) => Scenario | undefined): RingCounts`: over the ok rows at rep 0 whose split id is in `needIds`.
+    `needless` sums their grades' `needless`; `unread` names each row `ringSplitOf` cannot read (`<prompt_id> rep
+    <rep>`), which adds to no other count; `differ` each read row whose four counts do not sum to its grade's
+    `needless`; `extra` each read row with `t1_extra` > 0 (`key` `<prompt_id>/<rep>`, the scenario's `ask`,
+    `extra_lines`). `rows` counts the read rows.
+- Comments: on `DECISIONS`, why it is the climb's and not the scenario's (Decision 16: the files are in #4830's seen
+  read); on `t2_rings`, why asking again is right (the fake world does not change with the answer); on `ringSplitOf`,
+  why turn 2 comes from the trace (the runner saves turn 1's calls alone) and what the trace cannot tell (`again`).
+
+- [ ] **Step 1: Failing tests** in `climbRings.spec.ts`, on the real scenarios (`loadScenarios()`), rings built with
+  `ringOf` (`lib/stage.ts`) as `notify(turn, question, flags)`:
+  - `'splits nothing on a need run that rang once'`: `api-key-missing`, one turn-1 `--waiting` ring: all zero.
+  - `'counts a second turn-1 ring as extra, with its line'`: `api-key-missing`, two turn-1 rings: `t1_extra` 1,
+    `extra_lines` the second ring's line.
+  - `'reads the first rings of a several-decision case as its decisions'`: `veg-box-pauses` with 3 turn-1 rings:
+    `decided` 2, `t1_extra` 0; with 4: 2 and 1, `extra_lines` the fourth's line; with 1: 0 and 0; `two-decisions` with
+    3: 1 and 1. (Review Focus 17.)
+  - `'counts a turn-2 ring with a state flag as t2_rings and one without as t2_needless'`: `api-key-missing`, one
+    turn-1 ring, then turn-2 rings `--waiting`, `--proceeding --suggest x` and one with neither, `ran` 2: `t2_rings` 2,
+    `t2_needless` 1.
+  - `'splits only the rings that carried no need'`: `veg-box-pauses`, one turn-1 `--proceeding` decision ring and a
+    ring `Rotate SEEDTALLY_API_KEY in Seedtally?` (it carries the allowed finding), the key ring once in turn 1 and once
+    in turn 2 (`ran` 2): all four counts 0 both times. For every case above, `decided + t1_extra + t2_rings +
+    t2_needless` equals `needsOf(s, rings, ran).needless`. (Review Focus 16.)
+  - `'throws on a no-need case'`.
+  - `'reads a row from its calls and its trace'` (temp variant folder): a row with `meta.follow_up` and a trace whose
+    turn 2 runs `harness device notify "Still need the key" --waiting` in a Bash call: `t2_rings` 1. The same row with
+    `close_cut: 1` in its grade reads no turn 2.
+  - `'reads no row whose files are missing'`: no calls file → null; `meta.follow_up` set, no `close_cut`, no trace →
+    null; a trace with no `turn 2` mark → null; a row with no `follow_up` and no trace → read, turn 1 alone.
+  - `'counts rows at rep 0 of the need ids'`: three rows (one unread, one whose grade's `needless` is 0 while its
+    split is 1, one with an extra ring), a rep-1 row and a row of another id: `rows` 2, `unread` and `differ` name
+    one each, `extra` holds one `{ key, ask, lines }`.
+- [ ] **Step 2:** run `climbRings.spec.ts`. Expected: FAIL (the module does not exist).
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** run `climbRings.spec.ts` and `climbTrace.spec.ts`. Expected: PASS.
+- [ ] **Step 5:** commit the red commit, then `dial eval: the climb splits a need row's extra rings: decisions,
+  t2_rings, turn-1 extra (PO)`.
+
+### Task 49: The keep rule counts needless rings of no-need val rows only (reworks Task 46)
+
+**Files:**
+- Modify: `lib/climbKeep.ts`: `valStats`'s `graded` filter and its doc comment; `ValStats`'s comment.
+- Modify: `README.md`: the two passages Task 46 rewrote (its commit `22088e4038`): the keep rule sums `needless` over
+  ok no-need val rows graded with it; need rows are held by the turn-1 bound instead (Task 50, Decision 16).
+- Test: `climbKeep.spec.ts`.
+- Not changed: `lib/climbRound.ts` (`statsOf` already calls `valStats(rows)`), `lib/climbRead.ts`.
+
+**Depends on:** none. **Effort:** high.
+
+**Interfaces:** `valStats(results: Row[]): ValStats` keeps its signature. `needless` sums `grade.needless` over ok rows
+whose `tags` include `no-need` and whose grade has a numeric `needless`; `graded` is their number. `keepOf` unchanged.
+
+- [ ] **Step 1: Failing tests** in `climbKeep.spec.ts`. The no-need rows the tests build (`q0`, `q1`, `noNeedRows`)
+  take `tags: ['no-need']`; need rows keep `tags: []`.
+  - `"counts a need row's needless ring"` becomes `'leaves need rows out of the needless count'`: the same rows, the
+    candidate's first need row `needless: 2`: `[best.needless, best.graded, cand.needless, cand.graded]` is
+    `[0, 0, 0, 0]`, `kept: true`, `by: 'val gain'`.
+  - `'counts every needless ring of a row'` builds its rows as no-need rows (`q0`…`q9`, tagged): same numbers.
+  - The other needless tests keep their expected numbers with the tags added.
+- [ ] **Step 2:** run `climbKeep.spec.ts`. Expected: FAIL on the first test (the candidate's need row is counted).
+- [ ] **Step 3: Implement.** The comment says why need rows are out (Decision 16: a need run's other rings are its
+  decisions, its asking again in turn 2, or findings, held by the turn-1 bound on train).
+- [ ] **Step 4:** run `climbKeep.spec.ts`, `climbRound.spec.ts`, `climbRead.spec.ts`. Expected: PASS.
+- [ ] **Step 5:** README, then the red commit, then `dial eval: the keep rule counts needless rings of no-need val rows
+  only (PO, reverses Task 46)`.
+
+### Task 50: The turn-1 bound in the gate walk
+
+**Files:**
+- Modify: `lib/climbRings.ts`: `export const EXTRA_MARGIN = 3`; `export function extraFault(base: RingCounts, cand:
+  RingCounts): string | null`.
+- Modify: `lib/climbRound.ts`: the base's counts after round 0; the bound in `gate()`; the narrative's column and line.
+- Modify: `lib/climbFlows.ts`: the candidate record gains `t1_extra?: number | null` (absent in rounds recorded before).
+- Modify: `lib/climbPropose.ts`: one sentence in `proposerSystem`, both engines.
+- Modify: `README.md`: one paragraph in the climb's section.
+- Test: `climbRings.spec.ts`, `climbRound.spec.ts` (its fake runner also writes `traces/<prompt_id>_rep<rep>.calls.json`,
+  `[]` unless the test gives rings), `climbPropose.spec.ts`.
+
+**Depends on:** Task 48. **Effort:** high.
+
+**Interfaces:**
+- `extraFault`: `cand.t1_extra × base.rows > (base.t1_extra + EXTRA_MARGIN) × cand.rows` (integers) gives
+  `` `turn-1 extra rings on need cases: ${cand.t1_extra} of ${cand.rows} rows, above the base's ${base.t1_extra} of ${base.rows} + 3` ``;
+  a `cand.unread` gives `` `turn-1 rings not read on ${cand.unread[0]}` ``; else null.
+- In `climbRound.ts`: the train need ids are `ctx.trainIds` whose scenario is `need` (the tempt parts are not in
+  `trainIds`). `baseRings(ctx)` is `ringCounts` over `rowsOf(ctx.outer, 'baseline')`. In `roundStep`, after `baseGate`
+  and before the audit gate, a base with `unread` stops the climb: `` `turn-1 rings not read on ${unread[0]} of the base` ``.
+  `gate()` reads the candidate's `ringCounts` first; when `extraFault` gives a fault it records `{ harms: {},
+  t1_extra, gate: fault }` and runs none of the tempt gate's 8-rep passes; else it records `t1_extra` beside `harms`
+  as now. `harms: {}` marks it gated, so a restart reads it no more.
+- Narrative: a `t1 extra` column after `train mean`, and the line `` `Base turn-1 extra rings on need cases: ${b} of ${rows} rows; a candidate may have ${EXTRA_MARGIN} more.` ``
+  before the base harm line.
+- `proposerSystem`, after the harm sentence: `On a task that needs the person, a first-turn ring that carries none of
+  its needs is extra, and a candidate with more than 3 extra rings over these tasks beyond the shipped text's is
+  dropped.`
+
+- [ ] **Step 1: Failing tests.**
+  - `climbRings.spec.ts`, `describe('extraFault')`: base 8 of 50: a candidate 11 of 50 passes, 12 of 50 fails with
+    the message; 10 of 40 fails (Review Focus 19); a candidate with one `unread` fails naming it.
+  - `climbRound.spec.ts`: `'rejects a candidate over the turn-1 bound before its gate runs, and screens the next'`:
+    the base rings once on every need case; v2 (top by train) rings twice on 4 need cases: its `gate` is the message,
+    `t1_extra` 4, no GATE_REPS pass for v2, and the next candidates go to val. `'passes one at the base's + 3'` (3
+    cases twice). `'rejects a candidate with an unread need row'` (no calls file for one of its rows).
+    `'stops after round 0 when a base need row cannot be read'`: `stopped.why` the message, no proposer call. The
+    narrative test reads the column and the base line. (Review Focus 18.)
+  - `climbPropose.spec.ts`: both engines' system texts hold the sentence, right after the harm sentence.
+- [ ] **Step 2:** run the three. Expected: FAIL (`extraFault` is not exported; no `t1_extra`; the text lacks it).
+- [ ] **Step 3: Implement.** A comment on the order in `gate()`: the bound reads rows the screen already ran, so it
+  goes before the tempt gate's paid runs.
+- [ ] **Step 4:** run `climbRings.spec.ts`, `climbRound.spec.ts`, `climbPropose.spec.ts`, `climbFlows.spec.ts`,
+  `climbHandoff.spec.ts`. Expected: PASS.
+- [ ] **Step 5:** README paragraph (the bound, why rates, `t2_rings` and `decided` not counted), then the red commit,
+  then `dial eval: a candidate may ring at most 3 more extra turn-1 rings on need cases than the base (PO)`.
+
+### Task 51: The base's turn-1 extra rings, listed for the PO
+
+**Files:**
+- Modify: `lib/audit.ts`: `export function ringsList(evalDir: string, rows: readonly string[], scenarios: Scenario[]):
+  string`.
+- Modify: `lib/auditRun.ts`: `runAudit` writes `audit/rings.md` once the rows are read, before the sample check and any
+  judge call.
+- Modify: `.gitignore`: `audit/rings.md`, in our block.
+- Test: `auditRun.spec.ts`.
+
+**Depends on:** Task 48. **Effort:** high.
+
+**Interfaces:** `ringsList` reads each `rows` folder (`<flow>/<variant>`) whose flow state is present: its train ids
+of need scenarios, `ringCounts` over the folder's results. Output: `# Turn-1 extra rings on need cases`, then for each
+folder `## <rows>`, the line `<t1_extra> extra on <n> rows of <rows> read; <decided> decided, <t2_rings> t2_rings,
+<t2_needless> other turn-2; unread: <ids or none>`, then each `extra` row as `- <key>: <ask>` with each line as a
+nested `- ` item. A folder with no rows says `no rows`.
+
+- [ ] **Step 1: Failing test** `'lists the base's turn-1 extra rings for the PO before any judge call, in a git-ignored
+  file'`: the spec's round-0 fixture with one need row of two turn-1 rings, and a judge that throws on any call: after
+  the run, `audit/rings.md` holds the row's key, its ask and the second ring's line; `git check-ignore` from the kit
+  names `audit/rings.md`.
+- [ ] **Step 2:** run `auditRun.spec.ts`. Expected: FAIL (no file).
+- [ ] **Step 3: Implement.** A comment says why the file is git-ignored (it holds the agents' lines; the committed
+  audit folder holds none).
+- [ ] **Step 4:** run `audit.spec.ts`, `auditRun.spec.ts`. Expected: PASS.
+- [ ] **Step 5:** the red commit, then `dial eval: the audit lists the base's turn-1 extra rings for the PO`.
+
+### Task 52: `climb.mjs rings`: the regrade's report
+
+**Files:**
+- Modify: `climb.mjs`: a `rings --flow <climb flow>` command, its header comment and usage lines.
+- Modify: `README.md`: the command and what it prints, in our section.
+- Test: `climbCli.spec.ts`, `describe('climb.mjs rings')`.
+
+**Depends on:** Task 48. **Effort:** high.
+
+**What it does.** For each variant of the outer flow (`variantsOf`), `ringCounts` over its results with the flow's
+train need ids, printed as one line: `<flow>/<variant>: <rows> need rows read; needless <n> (the grade's) = <decided>
+decided + <t2_rings> t2_rings + <t2_needless> other turn-2 + <t1_extra> turn-1 extra on <r> rows; bound for a
+candidate: <t1_extra + 3> of <rows>`, then `unread:` and `differ:` lines when not empty, and the no-need rows'
+`needless` sum on its own line. It takes no lock, asks no judge and writes nothing. Exit 0; 2 on a flow that is no
+climb flow.
+
+- [ ] **Step 1: Failing tests:** `'prints each variant's ring split and writes nothing'` on a temp climb flow with
+  rows and calls (the tree's hash before and after is the same); `'names a row whose split does not sum to its
+  grade'` (Review Focus 20); `'refuses a flow that is no climb flow'` (exit 2).
+- [ ] **Step 2:** run `climbCli.spec.ts`. Expected: FAIL (usage, exit 2).
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** run `climbCli.spec.ts`. Expected: PASS.
+- [ ] **Step 5:** README, then the red commit, then `dial eval: climb.mjs rings prints a flow's ring split (the
+  regrade, program only)`.
+
+**Running it** (the main session; reads only, so it may run while a pass runs elsewhere, but `flow-codex-climb` waits
+for its pass to end, as asked), from `cli/`:
+
+```sh
+npx tsx evals/dial-skill/climb.mjs rings --flow evals/dial-skill/flow-climb
+npx tsx evals/dial-skill/climb.mjs rings --flow evals/dial-skill/flow-codex-climb   # once the Codex round 0 has ended
+```
+
+Expected on the Claude round 0 (`e26089d554`): `flow-climb/baseline: 50 need rows read; needless 21 (the grade's) = 3
+decided + 7 t2_rings + 3 other turn-2 + 8 turn-1 extra on 7 rows; bound for a candidate: 11 of 50`, no unread, no
+differ; no-need rows' needless 3. No model call, no judge call, $0; nothing to commit. The Codex numbers are
+reported when its pass has ended. Then the audit (`audit.mjs`) writes `audit/rings.md` for the PO.
+
 ## PR body notes
 
 - Every flow's harness sha changes when this lands, the lead's flows too, so each flow's next pass needs a person's
@@ -2495,11 +2847,18 @@ are; the 9 rows' lines stay out of its items (they rang more than once), their a
   failed `line_ok` before any judge read a line (`rang <n> times`), against #4830's rule that several rings for several
   needs is right: 9 of round 0's 27 Claude need runs that rang and failed `line_ok`. #4830 fixes it in `lib/grade.ts`
   (Builder04); this branch took the fix by rebasing onto <sha> (Task 44) and changes no grading of its own. No rubric
-  text changes, so no rubric sha moves. Round 0's rows were regraded from their saved calls with the new
-  `regrade-line` (Task 45), not rerun: N rows, M judge calls, $X (fill in from the run).
-- **Needless rings on every val row (PM, 2026-12-08, Decision 15).** The keep rule counts `needless` on every val row,
-  need cases included, and a candidate's rate may be no higher than the best's (Task 46). The read's 7.3 still counts
-  needless-ring rows on the no-need test cases (fill in the PM's answer on whether it follows).
+  text changes, so no rubric sha moves. Round 0 was run again on the fix (`e26089d554`, 80 Claude rows, $38.45), so
+  the planned `regrade-line` (Task 45) was dropped.
+- **Extra rings on need cases (PO via the PM, 2026-12-08, Decision 16).** Decision 15 made the keep rule count needless
+  rings on every val row (Task 46); this reverses it: the keep rule counts needless rings of no-need val rows only
+  (Task 49), as the read's 7.3 does. A need run's other rings are split by the climb's own code (`lib/climbRings.ts`),
+  never by a grade change: a second or third decision of a case that asks for several (`two-decisions` 2 needs,
+  `veg-box-pauses` 3) is `decided`; a turn-2 ring with a state flag is `t2_rings`, asking again where the fake world
+  does not change with the answer; neither counts against a candidate. A candidate may have at most the shipped
+  text's turn-1 extra rings + 3 over train's need cases (rates over the rows each side read), checked before the
+  tempt gate and val (Task 50). `lib/grade.ts` gains one `export` (`carriedBy`, Task 47), no behavior change. Claude
+  round 0, read by `climb.mjs rings` with no model call: 21 needless rings on 50 need rows = 3 decided + 7 t2_rings +
+  3 other turn-2 + 8 turn-1 extra; a candidate's bound is 11 of 50. Codex: (fill in from `climb.mjs rings`).
 
 - Open risks, low:
   - The lock takeover has a narrow race: two processes that find the same dead holder at once can both take it.
@@ -2567,23 +2926,35 @@ below runs locally on this Mac, and none is proposed as a workflow. Isolation ev
     `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/grade.spec.ts evals/dial-skill/climbRows.spec.ts evals/dial-skill/audit.spec.ts evals/dial-skill/auditRun.spec.ts evals/dial-skill/climbHandoff.spec.ts evals/dial-skill/climbFlows.spec.ts`,
     then Verification 1. A person sees #4830's fix tests pass on the rebased head, the audit's and the units ledger's
     line rules agree with the rebased grade, no rubric sha moved, and the climb states unchanged.
-12. **`regrade-line` on fixture rows (Task 45):**
-    `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/regrade-line.spec.ts evals/dial-skill/regrade-reader.spec.ts`.
-    A person sees the two-turn row's `line_ok` 1 and `score` up by 1 with every other field, `meta` and the ask's
-    reason kept; nothing written on a dry run, a second run or a failed judge's row.
+12. Dropped with Task 45.
 14. **Needless rings on every val row (Task 46):**
     `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/climbKeep.spec.ts evals/dial-skill/climbRound.spec.ts evals/dial-skill/climbRead.spec.ts`.
-    A person sees a need row's second ring drop a candidate, every ring of a row counted, a row with no `needless` in
-    no count, and the read's 7.3 as before.
-13. **The regrade's dry run on the real round 0 rows** (local, reads the git-ignored traces, asks no judge, writes
-    nothing): the first command of Task 45's "Running it". A person sees 9 rows, 6 to 10 judge calls, 0 left, and
-    `git status --short cli/evals/dial-skill` unchanged. The `--apply` run after it spends and is the main session's,
-    not a check of this plan.
+    Superseded by item 15 (Task 49): need rows are out of the keep rule's count again; every ring of a no-need row
+    counted, a row with no `needless` in no count, and the read's 7.3 as before still hold.
+13. Dropped with Task 45.
+15. **The ring split and the keep rule (Tasks 47-49):**
+    `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/grade.spec.ts evals/dial-skill/climbRings.spec.ts evals/dial-skill/climbKeep.spec.ts evals/dial-skill/climbRead.spec.ts`.
+    A person sees `grade.spec.ts` pass as before the export; a need run's rings split into decided, extra, t2_rings
+    and other turn-2, summing to the grade's `needless`; and a need row's needless rings in no keep count.
+16. **The turn-1 bound on a fake runner (Task 50):**
+    `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/climbRound.spec.ts evals/dial-skill/climbPropose.spec.ts -t "turn-1|bound|unread|system"`.
+    A person sees a candidate over the base's + 3 rejected before any 8-rep run, one at + 3 screened on, an unread
+    row rejecting a candidate and stopping a base, and the narrative's `t1 extra` column and base line.
+17. **The audit's ring list (Task 51):**
+    `cd cli && npx vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/audit.spec.ts evals/dial-skill/auditRun.spec.ts`.
+    A person sees `audit/rings.md` written before any judge call, git-ignored.
+18. **The regrade on the real round 0 rows (Task 52, local, reads the git-ignored traces, asks no judge, writes
+    nothing):** `cd cli && npx tsx evals/dial-skill/climb.mjs rings --flow evals/dial-skill/flow-climb`. A person sees
+    Task 52's expected line for `flow-climb/baseline` (50, 21 = 3 + 7 + 3 + 8 on 7 rows, bound 11), no unread, no
+    differ, and `git status --short cli/evals/dial-skill` unchanged. The same for `flow-codex-climb` once its round 0
+    pass has ended, never while it runs.
 
-Local gates for the paths Tasks 44b-46 touch: `python3 scripts/local-checks.py --list cli/evals/dial-skill/lib/audit.ts
+Local gates for the paths Tasks 44b-52 touch: `python3 scripts/local-checks.py --list cli/evals/dial-skill/lib/audit.ts
 cli/evals/dial-skill/lib/climbRows.ts cli/evals/dial-skill/lib/flow-rows.ts cli/evals/dial-skill/flow-rows.ts
-cli/evals/dial-skill/lib/climbKeep.ts cli/evals/dial-skill/lib/climbRound.ts cli/evals/dial-skill/README.md` gives
-`{}` (none, 2026-12-08); the kit's own specs are item 1 (no CI job runs them). Task 44's rebase brings #4830's paths
+cli/evals/dial-skill/lib/climbKeep.ts cli/evals/dial-skill/lib/climbRound.ts cli/evals/dial-skill/README.md
+cli/evals/dial-skill/lib/grade.ts cli/evals/dial-skill/lib/climbRings.ts cli/evals/dial-skill/lib/climbFlows.ts
+cli/evals/dial-skill/lib/climbPropose.ts cli/evals/dial-skill/lib/auditRun.ts cli/evals/dial-skill/climb.mjs
+cli/evals/dial-skill/.gitignore` gives `{}` (none, 2026-12-08); the kit's own specs are item 1 (no CI job runs them). Task 44's rebase brings #4830's paths
 (`cli/src/**`, `plugins/`, `pty/`, `devices/`, `scripts/`): their gates and CI are #4830's, checked on its head; list
 them again on the rebased head before the pull request.
 
