@@ -116,9 +116,10 @@ export type NoticeEnd = 'done' | 'prompted' | 'said' | 'turned' | 'replied' | 'c
   | 'gone' | 'cleared' | 'expired'
 
 /** A notice's answer and, when shown, its card: `id` the agent closes it by. A card shown rings as it comes unless the
- *  limits made it quiet. `same`: an open card of the caller had the same line and whole text, and is the card answered,
- *  with nothing new shown, rung or counted (docs/plans/2026-12-08-dial-needs-list-design.md). */
-export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind: NoticeKind }; same?: true }
+ *  limits made it `quiet`, so its answer is no ring answered (dialUsage.ts). `same`: an open card of the caller had the
+ *  same line and whole text, and is the card answered, with nothing new shown, rung or counted
+ *  (docs/plans/2026-12-08-dial-needs-list-design.md). */
+export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind: NoticeKind; quiet?: true }; same?: true }
 
 /** Every close keeps its reason (Diego, 2026-11-30): what is logged and counted of it, in fixed words, never a line, an
  *  id or a session. */
@@ -313,7 +314,7 @@ export class Notices {
       this.deps.changed()
       this.fit(caller.agentId)
     })
-    return answer('shown', { id: cardId(card.id), kind: card.kind })
+    return answer('shown', { id: cardId(card.id), kind: card.kind, ...(card.quiet && { quiet: true as const }) })
   }
 
   /** The agent closed that card of its own, by its id, or every one by `all`: how many went. Another agent's id, or one

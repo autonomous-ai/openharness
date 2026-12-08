@@ -2400,10 +2400,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const endNotice = (agentId: string): void => {
     if (!stopped) part.call('notices', () => notices.ended(agentId))
   }
-  /** A new card shown rings, so it is a wait on the person of its own, unless its agent says it proceeds (Decision 8). A
-   *  proceeding card ends no other card's wait: it no longer takes a plain card's place
-   *  (docs/plans/2026-12-08-dial-needs-list-design.md). [open]: the caller's waiting and plain cards with it, for the day's
-   *  peak. */
+  /** A new card shown is a wait on the person of its own, unless its agent says it proceeds (Decision 8); one the limits
+   *  made quiet never rang, so its answer is no ring answered. A proceeding card ends no other card's wait: it no longer
+   *  takes a plain card's place (docs/plans/2026-12-08-dial-needs-list-design.md). [open]: the caller's waiting and plain
+   *  cards with it, for the day's peak. */
   const noticeShown = (caller: NoticeCaller, card: NonNullable<NoticeOutcome['card']>, open: number): void => count((usage) => {
     const { agentId, host } = caller
     if (card.kind === 'waiting') countWaiting((counts) => counts.waitingShown(waitingAgent(caller)))
@@ -2413,7 +2413,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const rang = host === 'harness' ? rangInContinuation(agentId) : nudgeOf(agentId) && observed?.rangInHold(agentId)
     if (rang) usage.nudgeRang(rang)
     usage.noticeOpen(agentId, open)
-    if (card.kind !== 'proceeding') usage.waitOpened(noticeWait(agentId, card), agentId, true)
+    if (card.kind !== 'proceeding') usage.waitOpened(noticeWait(agentId, card), agentId, true, card.quiet)
   })
   /** A tap that names its row answers what that one waits on, from the dial: a card's wait ends by it, as the shown one's
    *  does by a tap that names none; a prompt's and a pane question's end as they are answered where they are asked. A card
