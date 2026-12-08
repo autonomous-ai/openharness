@@ -3417,6 +3417,35 @@ describe('ObservedSource actions', () => {
       expect(actions.modPolled).not.toHaveBeenCalled()
     })
 
+    // A dial on a window's tab is not asked voiceRefusal (cableHost.ts onMachine), so its card's press recorded and was told
+    // the enable sentence only after transcription: refused at once, with no audio, only where no route will come.
+    it('the sentence that no later route lifts: the enable sentence with Harness\'s plugin off in its home, none while it may be on', () => {
+      for (const [state, sentence] of [['off', CLAUDE_PLUGIN_OFF], ['unknown', undefined], ['on', undefined]] as const) {
+        const { actions, plugin } = fakeActions()
+        plugin.set(SETTINGS, state)
+        const { src, ev } = setup({ actions, claudeRoots })
+        src.ingest(ev('session-start', { transcriptPath: IN_HOME }))
+        expect(src.lastingRefusal(src.list()[0]), state).toBe(sentence)
+        expect(actions.claudePluginState.mock.calls, state).toEqual([[SETTINGS]])
+        expect(actions.modPolled, state).not.toHaveBeenCalled()
+      }
+    })
+
+    it('no lasting sentence, and no settings read, for an agent a route reaches, an ended one or a Codex one', () => {
+      const { actions, ready } = fakeActions()
+      const { src, ev } = setup({ actions })
+      const agent = (sessionId: string) => src.list().find((a) => a.sessionId === sessionId)!
+      src.ingest(ev('session-start', { sessionId: 'mod', callerPid: 101 }))
+      ready.add('mod')
+      src.ingest(ev('session-start', { sessionId: 'pane', callerPid: 102, ...withHandle }))
+      src.ingest(ev('session-start', { sessionId: 'ended', callerPid: 103 }))
+      src.ingest(ev('session-end', { sessionId: 'ended', callerPid: 103 }))
+      src.ingest(ev('session-start', { sessionId: 'cx', callerPid: 104, engine: 'codex' }))
+      for (const sessionId of ['mod', 'pane', 'ended', 'cx']) expect(src.lastingRefusal(agent(sessionId)), sessionId).toBeUndefined()
+      expect(src.lastingRefusal({ ...agent('mod'), id: 'nobody' })).toBeUndefined()
+      expect(actions.claudePluginState).not.toHaveBeenCalled()
+    })
+
     // Codex's queue is known at once (queueHome): no route of it comes later. An Orca chat's Claude Code runs the mod too, so
     // its app's sentence ("Type in Orca for chats.") waits for it as the enable sentence does.
     it('no wait, and no settings read, for an agent a route reaches, an ended one or a Codex one', () => {
