@@ -8,7 +8,7 @@ import { MAX_CATALOG_HOMES, readHomeCatalog, type HomeCatalog, type HomeCatalogR
 import { IdentityReadUnavailable } from './identityScan.js'
 import { NATIVE_EVIDENCE_MS } from './nativeEvidence.js'
 import { removeQuietly } from '../../lib/removePath.js'
-import { directorySyncSupported, requireWindowsStateDirectory, requireWindowsStateFile } from '../../lib/secureState.js'
+import { directorySyncSupported, realWindowsStateRoots, requireWindowsStateDirectory, requireWindowsStateFile } from '../../lib/secureState.js'
 import { hostPlatform, journalFlushFlags } from './windowsFiles.js'
 
 const MAX_RECORDS = MAX_CATALOG_HOMES * 2 + 2
@@ -18,6 +18,8 @@ type FileRead = { text: string; version: string }
 type RecordValue = { version: 1; previous: string | null; legacyRequired: boolean; homes: HomeCatalog }
 type Entry = { path: string; digest: string; value: RecordValue; sealed: boolean }
 type State = { homes: HomeCatalog; legacy: HomeCatalogRead; entries: Entry[]; directory: string; initialized: boolean; confirmations: string; marker: string; version: string }
+/** An operation's deadline check; a read's also carries the Windows state roots it resolved for its entry checks. */
+type Check = (() => void) & { roots?: readonly string[] }
 const unavailable = (reason: string) => new IdentityReadUnavailable(`the saved engine-home adoption journal ${reason}`)
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -33,18 +35,21 @@ const deadline = () => {
  * entry is trusted by where it is instead, as Harness's other state is (#4919): its real path must be inside the profile
  * or the data folder (secureState.ts `windowsStateRoots`), whose ACLs protect it. A link or junction is neither a file
  * nor a folder to lstat, so the type check still refuses it. A refusal names no path: the journal's own words.
+ * [roots]: the real state roots, resolved once by the read the entry is part of; resolved by the check otherwise.
  */
-export function inspectJournalEntry(path: string, info: BigIntStats, directory = false, platform: NodeJS.Platform = hostPlatform()): void {
+export function inspectJournalEntry(path: string, info: BigIntStats, directory = false, platform: NodeJS.Platform = hostPlatform(),
+  roots?: readonly string[]): void {
   if (!(directory ? info.isDirectory() : info.isFile())) throw unavailable('has an unsafe owner, type or write permission')
   if (platform === 'win32') {
-    try { if (directory) requireWindowsStateDirectory(path); else requireWindowsStateFile(path) }
+    try { if (directory) requireWindowsStateDirectory(path, roots); else requireWindowsStateFile(path, roots) }
     catch { throw unavailable('has an unsafe owner, type or write permission') }
     return
   }
   if ((typeof process.getuid === 'function' && info.uid !== BigInt(process.getuid()))
     || (info.mode & 0o022n)) throw unavailable('has an unsafe owner, type or write permission')
 }
-const inspect = (path: string, info: BigIntStats, directory = false): void => inspectJournalEntry(path, info, directory)
+const inspect = (path: string, info: BigIntStats, directory = false, roots?: readonly string[]): void =>
+  inspectJournalEntry(path, info, directory, hostPlatform(), roots)
 
 /** A home folder as the catalog stores it: absolute, as this platform spells one. */
 export function homeIsAbsolute(home: string, platform: NodeJS.Platform = hostPlatform()): boolean {
@@ -63,12 +68,12 @@ export function networkHomeSentence(variable: string, profile: string): string {
   return `${variable} names a network or device path, which Harness does not use for an engine home on Windows. `
     + `Set it to a folder on this computer's drive${folder ? `, such as ${winPath.join(profile, folder)}` : ''}.`
 }
-function read(file: string, check: () => void, max = MAX_BYTES + 1024): FileRead | null {
+function read(file: string, check: Check, max = MAX_BYTES + 1024): FileRead | null {
   check()
   let before: BigIntStats
   try { before = lstatSync(file, { bigint: true }) }
   catch (error) { if (missing(error)) return null; throw unavailable('could not be inspected') }
-  inspect(file, before)
+  inspect(file, before, false, check.roots)
   if (before.size > max) throw unavailable('exceeds its byte limit')
   let fd: number | undefined
   try {
@@ -134,12 +139,12 @@ function parse(text: string, previous: string | null): RecordValue {
   }
   return value
 }
-function names(directory: string, check: () => void, confirmations = false): string[] | null {
+function names(directory: string, check: Check, confirmations = false): string[] | null {
   check()
   let info: BigIntStats
   try { info = lstatSync(directory, { bigint: true }) }
   catch (error) { if (missing(error)) return null; throw unavailable('could not inspect its directory') }
-  inspect(directory, info, true)
+  inspect(directory, info, true, check.roots)
   const dir = opendirSync(directory)
   const result: string[] = []
   try {
@@ -152,7 +157,7 @@ function names(directory: string, check: () => void, confirmations = false): str
         : entry.name !== '.staging' && !/^\d{3}\.json$/.test(entry.name)) throw unavailable('contains an unknown entry')
       if (entry.name === '.staging') {
         const staging = join(directory, entry.name)
-        inspect(staging, lstatSync(staging, { bigint: true }), true)
+        inspect(staging, lstatSync(staging, { bigint: true }), true, check.roots)
       }
       result.push(entry.name)
     }
@@ -172,12 +177,15 @@ function names(directory: string, check: () => void, confirmations = false): str
   if (stamp(after) !== stamp(info)) throw unavailable('changed its directory during enumeration')
   return result.sort()
 }
-function state(file: string, check: () => void, recover = false): State {
+function state(file: string, operation: () => void, recover = false): State {
+  // A read resolves the Windows state roots once, for every entry it checks (36 realpaths of a 3-record read were 24 of
+  // the same two roots, Dell 2026-12-09); the next read resolves them again, as the profile or data folder may change.
+  const check: Check = Object.assign(() => operation(), { roots: hostPlatform() === 'win32' ? realWindowsStateRoots() : undefined })
   check()
-  const legacy = readHomeCatalog(file), directory = file + '.adoptions', marker = file + '.adopted', confirmations = file + '.confirmations'
+  const legacy = readHomeCatalog(file, hostPlatform(), check.roots), directory = file + '.adoptions', marker = file + '.adopted', confirmations = file + '.confirmations'
   const initialNames = names(directory, check), initialConfirmations = names(confirmations, check, true), genesis = read(marker, check, 128)
   const frontier = (): void => {
-    if (readHomeCatalog(file).version !== legacy.version
+    if (readHomeCatalog(file, hostPlatform(), check.roots).version !== legacy.version
       || names(confirmations, check, true)?.join(',') !== initialConfirmations?.join(',')
       || names(directory, check)?.join(',') !== initialNames?.join(',')) throw unavailable('changed during its catalog read')
   }

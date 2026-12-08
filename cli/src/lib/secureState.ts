@@ -138,21 +138,37 @@ async function runAsync<T>(steps: Steps<T>): Promise<T> {
   return next.value
 }
 
-/** The Windows check for a state path: resolved through junctions and links, it must be inside the roots. */
-function* insideWindowsRootsSteps(path: string, kind: 'directory' | 'file'): Steps<void> {
-  const real = yield* step<string>({ call: 'realpath', path })
+function* realRootsSteps(): Steps<string[]> {
   const roots: string[] = []
   for (const root of windowsStateRoots()) {
     try { roots.push(yield* step<string>({ call: 'realpath', path: root })) } catch { /* a root that is not there holds nothing */ }
   }
-  if (!insideWindowsRoots(real, roots)) {
+  return roots
+}
+
+/**
+ * The state roots resolved through junctions and links, for a caller that checks many entries in one operation (the
+ * adoption journal's read): it resolves them once and passes them to each check. Never kept across operations: the
+ * profile or the data folder may change between them.
+ */
+export function realWindowsStateRoots(): string[] {
+  return runSync(realRootsSteps())
+}
+
+/**
+ * The Windows check for a state path: resolved through junctions and links, it must be inside the roots: [roots] from
+ * `realWindowsStateRoots`, or resolved here.
+ */
+function* insideWindowsRootsSteps(path: string, kind: 'directory' | 'file', roots?: readonly string[]): Steps<void> {
+  const real = yield* step<string>({ call: 'realpath', path })
+  if (!insideWindowsRoots(real, roots ?? (yield* realRootsSteps()))) {
     throw new Error(`state ${kind} ${path} is outside your user profile (${homedir()}), so its contents cannot be`
       + ' trusted. Keep Harness state in your profile, or set ADAPTER_DATA_DIR to the folder you want it in.')
   }
 }
 
-function requireInsideWindowsRoots(path: string, kind: 'directory' | 'file'): void {
-  runSync(insideWindowsRootsSteps(path, kind))
+function requireInsideWindowsRoots(path: string, kind: 'directory' | 'file', roots?: readonly string[]): void {
+  runSync(insideWindowsRootsSteps(path, kind, roots))
 }
 
 /**
@@ -160,12 +176,13 @@ function requireInsideWindowsRoots(path: string, kind: 'directory' | 'file'): vo
  * The file must not be a link or junction itself (Node's lstat reports both as symbolic links), and resolved, it
  * must be inside the state roots. Windows' open has no O_NOFOLLOW (the constant is undefined there). So this check
  * is what keeps a link planted in the data folder from handing the daemon another file. Throws otherwise.
+ * [roots]: from `realWindowsStateRoots`, when one operation checks many files; resolved here otherwise.
  */
-export function requireWindowsStateFile(file: string): void {
+export function requireWindowsStateFile(file: string, roots?: readonly string[]): void {
   if (lstatSync(file).isSymbolicLink()) {
     throw new Error(`state file ${file} is a link or junction; a credential is never read through one`)
   }
-  requireInsideWindowsRoots(file, 'file')
+  requireInsideWindowsRoots(file, 'file', roots)
 }
 
 /**
@@ -194,10 +211,11 @@ export function directorySyncSupported(): boolean {
 /**
  * Windows: a state folder is trusted by where it is, as a state file is (#4919): resolved through junctions and links,
  * it must be one of the state roots or below one. Throws otherwise; a realpath failure (ENOENT) is thrown as it is.
- * A folder that is itself a link is not refused here: each caller's lstat type check does that.
+ * A folder that is itself a link is not refused here: each caller's lstat type check does that. [roots]: as for
+ * `requireWindowsStateFile`.
  */
-export function requireWindowsStateDirectory(directory: string): void {
-  requireInsideWindowsRoots(directory, 'directory')
+export function requireWindowsStateDirectory(directory: string, roots?: readonly string[]): void {
+  requireInsideWindowsRoots(directory, 'directory', roots)
 }
 
 function secureWindowsStateDirectory(directory: string, create: boolean): void {

@@ -80,8 +80,11 @@ function parse(text: string): HomeCatalog {
   return result
 }
 
-/** Fresh, bounded bytes tied to their opened descriptor and current pathname. No stamp cache. */
-export function readHomeCatalog(file: string, platform: NodeJS.Platform = hostPlatform()): HomeCatalogRead {
+/**
+ * Fresh, bounded bytes tied to their opened descriptor and current pathname. No stamp cache. [roots]: on Windows, the
+ * state roots resolved by the read this one is part of (secureState.ts `realWindowsStateRoots`); resolved here otherwise.
+ */
+export function readHomeCatalog(file: string, platform: NodeJS.Platform = hostPlatform(), roots?: readonly string[]): HomeCatalogRead {
   const started = performance.now()
   const deadline = () => { if (performance.now() - started > NATIVE_EVIDENCE_MS) throw unavailable('exceeded its read deadline') }
   let info: Stats
@@ -95,7 +98,7 @@ export function readHomeCatalog(file: string, platform: NodeJS.Platform = hostPl
     // Windows trusts the catalog by where it is, as the rest of Harness's state (secureState.ts windowsStateRoots):
     // not a link, and its real path in the profile or the data folder, whose ACL is what protects it. The refusal is
     // this check's own words, never a path. The stamps below still tie the opened file to the one checked here.
-    try { requireWindowsStateFile(file) } catch { throw unavailable('has an unsafe owner, type or write permission') }
+    try { requireWindowsStateFile(file, roots) } catch { throw unavailable('has an unsafe owner, type or write permission') }
   }
   let fd: number | undefined
   try {
