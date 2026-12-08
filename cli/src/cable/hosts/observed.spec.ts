@@ -3363,8 +3363,21 @@ describe('ObservedSource actions', () => {
       expect(actions.claudePluginState).not.toHaveBeenCalled()
     })
 
+    // Its Reply is answered with the sentence its own face says for voice, the card kept (replySends.ts `refusal`), as a
+    // card with no button would say only "Answer in <app>" (#4829).
+    it('Claude Code no route reaches takes a card\'s press, for voiceRefusal to answer', () => {
+      const { actions } = fakeActions()
+      const { src, ev } = setup({ actions })
+      src.ingest(ev('session-start'))
+      const [agent] = src.list()
+      expect(src.takesCard(agent)).toBe(true)
+      expect(src.takesClarify(agent)).toBe(false)
+      expect(src.voiceRefusal(agent)).toBe(CLAUDE_PLUGIN_OFF)
+      expect(src.capabilities(agent).voice).toBe(true)
+    })
+
     // A card's row asks it every second for as long as the card stands.
-    it('whether a card\'s words have a route is answered with no sentence, and no settings read', () => {
+    it('whether a card\'s press is taken is answered with no sentence, and no settings read', () => {
       const { actions, ready } = fakeActions()
       const { src, ev } = setup({ actions, claudeRoots })
       const takes = (sessionId: string) => src.takesCard(src.list().find((a) => a.sessionId === sessionId)!)
@@ -3374,7 +3387,7 @@ describe('ObservedSource actions', () => {
       src.ingest(ev('session-end', { sessionId: 'ended', callerPid: 103 }))
       for (const sessionId of ['mod', 'ended']) ready.add(sessionId)
       src.ingest(ev('session-start', { sessionId: 'pane', callerPid: 104, ...withHandle }))
-      expect(['none', 'mod', 'ended', 'pane'].map(takes)).toEqual([false, true, false, true])
+      expect(['none', 'mod', 'ended', 'pane'].map(takes)).toEqual([true, true, false, true])
       expect(src.takesCard({ ...src.list()[0], id: 'nobody' })).toBe(false)
       const bare = setup()
       bare.src.ingest(bare.ev('session-start'))
@@ -3964,19 +3977,60 @@ describe('ObservedSource and codex queue', () => {
     }
   })
 
-  // Codex sends no word of `/new` until the new thread's first turn: what a terminal holds then is not known, while its
-  // queue takes words for the thread by its id alone.
+  // Its queue takes words for the thread by its id alone, so it goes first. Else a pane whose app holds them to the session
+  // takes them, as its hook named its caller there (#4829).
   describe('a card\'s words', () => {
     const ELSEWHERE = `/other/.codex/sessions/2026/11/15/rollout-2026-11-15T16-07-59-${THREAD}.jsonl`
     const inApp = { ...cx, hostHints: { __CFBundleIdentifier: 'com.openai.codex' } }
+    const inHerdr = { ...cx, transcriptPath: ELSEWHERE, hostHints: { HERDR_PANE_ID: 'w1:p2' } }
     const TAKE = 'Codex could not take it. Try again.'
+    const NO_QUEUE: Partial<Fakes> = { codexQueue: { can: () => false, send: async () => ({ outcome: 'queued' }) } }
+    const REFUSED: Partial<Fakes> = { codexQueue: { can: () => true, send: async () => ({ outcome: 'failed', reason: 'refused' }) } }
+    const typedAfter: Array<[string, Partial<ObservedHookEvent>, Partial<Fakes>, string[]]> = [
+      ['its queue fails', inOrca, { codexQueue: { can: () => true, send: async () => FAILED } }, ['codex-failed (exit 1 · path)', 'orca']],
+      ['its queue refused it', inOrca, REFUSED, ['codex-failed (refused)', 'orca']],
+      ['there is no queue', inOrca, NO_QUEUE, ['orca']],
+      ['its home is none Harness trusts', { ...inOrca, transcriptPath: ELSEWHERE }, {}, ['orca']],
+      ['its home is none Harness trusts, in herdr', inHerdr, {}, ['herdr']],
+    ]
+
+    it.each(typedAfter)('a Codex card is typed into its pane, which holds it to its thread, when %s', async (_why, session, fakes, counts) => {
+      const { actions } = fakeActions(fakes)
+      const { src, ev } = setup({ actions })
+      src.ingest(ev('session-start', session))
+      expect(src.takesCard(src.list()[0])).toBe(true)
+      expect(await src.send(src.list()[0], 'next', 'card')).toEqual({ ok: true })
+      expect([...actions.orcaSend.mock.calls, ...actions.herdrPrompt.mock.calls])
+        .toEqual([session === inHerdr ? ['w1:p2', 'codex', 'next', THREAD] : [HANDLE, 'next']])
+      expect(counted(actions.count)).toEqual(counts)
+    })
+
+    it.each(typedAfter)('plain voice is typed as it was when %s', async (_why, session, fakes) => {
+      const { actions } = fakeActions(fakes)
+      const { src, ev } = setup({ actions })
+      src.ingest(ev('session-start', session))
+      expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true })
+      expect([...actions.orcaSend.mock.calls, ...actions.herdrPrompt.mock.calls]).toHaveLength(1)
+    })
+
+    it('a Codex session with no queue, hooked in a pane that pins: Reply types its words there, no Clarify', async () => {
+      const { actions } = fakeActions(NO_QUEUE)
+      const { src, ev } = setup({ actions })
+      src.ingest(ev('session-start', inOrca))
+      const [agent] = src.list()
+      expect(src.takesCard(agent)).toBe(true)
+      expect(src.takesClarify(agent)).toBe(false)
+      expect(await src.send(agent, 'next', 'card')).toEqual({ ok: true })
+      expect(actions.orcaSend.mock.calls).toEqual([[HANDLE, 'next']])
+    })
+
+    // Nothing ties a terminal that does not type, or a herdr pane whose session herdr's list does not name, to the thread.
     const refusals: Array<[string, Partial<ObservedHookEvent>, Partial<Fakes>, string[]]> = [
-      ['its queue fails', inOrca, { codexQueue: { can: () => true, send: async () => FAILED } }, ['codex-failed (exit 1 · path)', 'no-answer']],
-      ['its queue refuses', inOrca, { codexQueue: { can: () => true, send: async () => ({ outcome: 'failed', reason: 'refused' }) } },
-        ['codex-failed (refused)', 'no-answer']],
-      ['there is no queue', inOrca, { codexQueue: { can: () => false, send: async () => ({ outcome: 'queued' }) } }, ['no-answer']],
-      ['its home is none Harness trusts', { ...inOrca, transcriptPath: ELSEWHERE }, {}, ['no-answer']],
-      ['its home is none Harness trusts, in herdr', { ...cx, transcriptPath: ELSEWHERE, hostHints: { HERDR_PANE_ID: 'w1:p2' } }, {}, ['no-answer']],
+      ['its queue fails, in a terminal that does not type', cx, { codexQueue: { can: () => true, send: async () => FAILED } },
+        ['codex-failed (exit 1 · path)', 'no-answer']],
+      ['its queue refused it, in a terminal that does not type', cx, REFUSED, ['codex-failed (refused)', 'no-answer']],
+      ['there is no queue, in a terminal that does not type', cx, NO_QUEUE, ['no-answer']],
+      ['there is no queue, in a herdr pane whose session herdr does not name', inHerdr, { herdrNames: () => false }, ['no-answer']],
     ]
 
     it.each(refusals.flatMap((row) => (['card', 'clarify'] as const).map((what) => [...row, what] as const)))(
@@ -3988,14 +4042,6 @@ describe('ObservedSource and codex queue', () => {
         expect([...actions.orcaSend.mock.calls, ...actions.herdrPrompt.mock.calls]).toEqual([])
         expect(counted(actions.count)).toEqual(counts)
       })
-
-    it.each(refusals)('plain voice is typed as it was when %s', async (_why, session, fakes) => {
-      const { actions } = fakeActions(fakes)
-      const { src, ev } = setup({ actions })
-      src.ingest(ev('session-start', session))
-      expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true })
-      expect([...actions.orcaSend.mock.calls, ...actions.herdrPrompt.mock.calls]).toHaveLength(1)
-    })
 
     it('are told to update ChatGPT when its queue fails in the app', async () => {
       const { src, actions } = given(inApp)
@@ -4013,14 +4059,17 @@ describe('ObservedSource and codex queue', () => {
       }
     })
 
-    it('have a route where its queue does, whatever types into its terminal', () => {
-      const takes = (session: Partial<ObservedHookEvent>, can = true) => {
+    it('have a route where its queue does, or a pane that holds them to its thread', () => {
+      const takes = (session: Partial<ObservedHookEvent>, can = true, names = true) => {
         const { src, actions } = given(session)
         actions.codexQueue.can.mockReturnValue(can)
+        actions.herdrNames.mockReturnValue(names)
         return src.takesCard(src.list()[0])
       }
       expect([takes(cx), takes(inOrca), takes(inApp)]).toEqual([true, true, true])
-      expect([takes({ ...inOrca, transcriptPath: ELSEWHERE }), takes(inOrca, false), takes(cx, false)]).toEqual([false, false, false])
+      expect([takes({ ...inOrca, transcriptPath: ELSEWHERE }), takes(inOrca, false), takes(inHerdr)]).toEqual([true, true, true])
+      expect([takes({ ...cx, transcriptPath: ELSEWHERE }), takes(cx, false), takes(inApp, false), takes(inHerdr, true, false)])
+        .toEqual([false, false, false, false])
     })
   })
 
@@ -8389,6 +8438,32 @@ describe('ObservedSource and a Codex session its own server runs', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
+  // Its caller is the daemon, and its client is a Codex TUI found by its folder: that TUI's tab may hold another thread.
+  // Only the queue names its thread (#4829, the plan's review focus 4).
+  it('a Codex session its daemon serves gets no typed card words: no queue, no button', async () => {
+    const typed: unknown[] = []
+    // A tab that types and holds a card's words to their session, by its tty alone.
+    const term: HostAdapter = { id: 'term', tap: 'instead', canFocus: () => true, focus: async () => true, pins: true,
+      paneOf: ({ tty }) => (tty ? { adapter: 'term', id: tty } : undefined),
+      type: async (...call) => {
+        typed.push(call)
+        return true
+      } }
+    const { actions } = fakeActions({ codexQueue: { can: vi.fn(() => false), send: vi.fn() } })
+    for (const answer of [{ client: CLIENT }, undefined]) {
+      const t = served({}, { actions: { ...actions, adapters: [term] } })
+      t.src.ingest(t.codex('session-start'))
+      await t.asks[0].answer([answer])
+      const what = answer ? 'served' : 'no server'
+      // Its tab, the client's or, for a caller the lookup says is no server, its own.
+      expect(t.src.paneOf(t.agent().id, 'term'), what).toBe(answer ? CLIENT.tty : '/dev/ttys031')
+      // Such a caller holds its own thread in its own tab.
+      expect(t.src.takesCard(t.agent()), what).toBe(answer === undefined)
+      if (answer) expect(await t.src.send(t.agent(), 'next', 'card')).toEqual({ ok: false, reason: 'Codex could not take it. Try again.' })
+    }
+    expect(typed).toEqual([])
+  })
+
   it('a caller that is no server is placed by its hints once the lookup says so, and is not asked again', async () => {
     const t = served()
     t.src.ingest(t.codex('session-start'))
@@ -8971,34 +9046,38 @@ describe('ObservedSource and a card\'s words typed into a terminal', () => {
     expect(calls).toHaveLength(1)
   })
 
-  it('are for Claude Code\'s terminal alone: another engine\'s hooks tell of no conversation', async () => {
+  // The hook's caller ties the pane to the conversation that rang, whatever the engine (#4829): Clarify stays Claude Code's.
+  it('are typed for another engine whose hook named its caller', async () => {
     const { calls, adapter } = typing()
     const { src, ev } = rung(adapter, [])
     for (const event of ['session-start', 'turn-start', 'turn-error'] as const) src.ingest(ev(event, at(HANDLE, { engine: 'cursor' })))
     const [agent] = src.list()
-    expect(src.takesCard(agent)).toBe(false)
-    expect(await src.send(agent, 'yes', 'card')).toEqual(SILENT)
-    expect(calls).toEqual([])
-    expect(await src.send(agent, 'run the tests')).toEqual({ ok: true })
+    expect(src.takesCard(agent)).toBe(true)
+    expect(src.takesClarify(agent)).toBe(false)
+    expect(await src.send(agent, 'yes', 'card')).toEqual({ ok: true })
+    expect(calls).toEqual([[{ adapter: 'term', id: HANDLE }, 'yes', 'cursor', expect.any(Function), 's1']])
   })
 
-  // Its hooks may not be installed, or it started before they were: nothing would say that it was cleared.
-  it('are not for a session the scan found, until its first hook', async () => {
-    const { calls, adapter } = typing({ pins: true, paneOf: () => ({ adapter: 'term', id: HANDLE }) })
-    const { src, open, owners, externals, working, ev, agent } = rung(adapter, [])
-    open.set('s1', 'terminal')
-    working.set('s1', false)
-    owners.set('s1', { pid: 100, engine: 'claude' })
-    externals.set('s1', { cwd: '/work/proj', transcriptPath: '/t/s1.jsonl' })
-    await src.scanOpen()
-    expect(src.takesCard(agent())).toBe(false)
-    expect(await src.send(agent(), 'yes', 'card')).toEqual(SILENT)
-    expect(await src.send(agent(), 'run the tests')).toEqual({ ok: true })
-    src.ingest(ev('session-start', at(HANDLE)))
-    expect(src.takesCard(agent())).toBe(true)
-    expect(await src.send(agent(), 'yes', 'card')).toEqual({ ok: true })
-    expect(calls.map(([, text]) => text)).toEqual(['run the tests', 'yes'])
-  })
+  // Its hooks may not be installed, or it started before they were: nothing would say that it was cleared, or which
+  // conversation the pane holds.
+  it.each([['claude', SILENT], ['codex', { ok: false, reason: 'Codex could not take it. Try again.' }]] as const)(
+    'are not for a session the scan found, until its first hook (%s)', async (engine, refused) => {
+      const { calls, adapter } = typing({ pins: true, paneOf: () => ({ adapter: 'term', id: HANDLE }) })
+      const { src, open, owners, externals, working, ev, agent } = rung(adapter, [])
+      open.set('s1', 'terminal')
+      working.set('s1', false)
+      owners.set('s1', { pid: 100, engine })
+      externals.set('s1', { cwd: '/work/proj', transcriptPath: '/t/s1.jsonl' })
+      await src.scanOpen()
+      expect(agent().engine).toBe(engine)
+      expect(src.takesCard(agent())).toBe(false)
+      expect(await src.send(agent(), 'yes', 'card')).toEqual(refused)
+      expect(await src.send(agent(), 'run the tests')).toEqual({ ok: true })
+      src.ingest(ev('session-start', at(HANDLE, { engine })))
+      expect(src.takesCard(agent())).toBe(true)
+      expect(await src.send(agent(), 'yes', 'card')).toEqual({ ok: true })
+      expect(calls.map(([, text, , , session]) => [text, session])).toEqual([['run the tests', undefined], ['yes', 's1']])
+    })
 
   // No end of s1 was heard: lost, or a hook that is late (on Windows, seconds).
   const REPLACED: Array<[string, Partial<ObservedHookEvent>, ObservedHookEvent['event']]> = [
