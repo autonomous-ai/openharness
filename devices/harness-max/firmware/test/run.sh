@@ -25,7 +25,7 @@ python3 "$pro/scripts/gen_fonts.py" --max --out "$out/max_fonts.c"
 cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" \
    -c -o "$out/max_view.o" "$fw/main/app/max_view.c"
 cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -c -o "$out/max_beat.o" "$fw/main/app/max_beat.c"
-cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main" -I"$pro/main/pod" \
+cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" \
    -c -o "$out/max_feed.o" "$fw/main/app/max_feed.c"
 cc "${cflags[@]}" -Wframe-larger-than=4096 -I"$fw/main/app" -I"$pro/main/display" \
    -c -o "$out/max_gesture.o" "$fw/main/app/max_gesture.c"
@@ -69,8 +69,9 @@ cc "${cflags[@]}" -Wframe-larger-than=1024 -I"$pro/main" -I"$pro/main/pod" -c -o
 
 # The cable's callbacks into the Pod model, the order by need, the pages and the library sweep. pod_card.o is linked
 # with the Pod model and needs.c alone, all it may use; M3's card drives it.
-cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main" -I"$pro/main/pod" -o "$out/test_max_feed" "$here/test_max_feed.c" \
-   "$out/max_feed.o" "$out/max_talk.o" "$out/pod_card.o" "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c"
+cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/main/pod" -o "$out/test_max_feed" \
+   "$here/test_max_feed.c" "$out/max_feed.o" "$out/max_talk.o" "$out/pod_card.o" "$pro/main/pod/pod_model.c" \
+   "$pro/main/pod/needs.c"
 "$out/test_max_feed"
 
 # Talk's rules alone: start, the mic opening, silence, send, cancel, the reply and orphans.

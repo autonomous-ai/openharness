@@ -5,6 +5,8 @@
 
 #include <string.h>
 
+#include "pod/pod_view.h"   // POD_TOAST_MS
+
 // recap_preview, activity_text, generic_label, held, id_ok, set_find, set_add and set_remove: copied from
 // PRO/main/app/pro_app.c (held and set_add take the feed, where the Pro reads its own model).
 // TODO(harness-max): share with pro_app.c once the Pro has shipped (PM, 2026-12-07)
@@ -130,9 +132,6 @@ static void close_page(max_feed_t *f)
 
 // Every timer compares this difference, so it holds across the uint32 clock's wrap.
 static int32_t since(uint32_t now_ms, uint32_t then_ms) { return (int32_t)(now_ms - then_ms); }
-
-// POD_TOAST_MS (pod/pod_view.h): that header reaches the Pro's display tree, which the feed's host build does not.
-#define TOAST_MS 5000u
 
 // What pod_card.c says, applied as pod_glue.c's card_apply: a contact under way reaches nothing, and a redraw the
 // revision would not show moves it (max_app.c wakes the render task on the revision). A card on the glass ends the
@@ -415,7 +414,7 @@ void max_feed_touch(max_feed_t *f, bool down, uint32_t now_ms)
 bool max_feed_card_tick(max_feed_t *f, uint32_t now_ms)
 {
     const bool unanswered = ht_needs_tick(&f->model->needs, now_ms);   // its row says so
-    const bool toast_over = f->toast[0] && since(now_ms, f->toast_ms) >= (int32_t)TOAST_MS;
+    const bool toast_over = f->toast[0] && since(now_ms, f->toast_ms) >= (int32_t)POD_TOAST_MS;
     if (toast_over) f->toast[0] = 0;
     if (unanswered || toast_over) f->model->revision++;
     const ht_needs_guard_t guard = card_guard(f, now_ms);
@@ -435,7 +434,7 @@ uint32_t max_feed_edge(const max_feed_t *f, uint32_t now_ms)
     const ht_needs_guard_t guard = card_guard(f, now_ms);
     uint32_t edge = UINT32_MAX;
     if (f->toast[0]) {
-        const int32_t left = (int32_t)TOAST_MS - since(now_ms, f->toast_ms);
+        const int32_t left = (int32_t)POD_TOAST_MS - since(now_ms, f->toast_ms);
         edge = left < 1 ? 1 : (uint32_t)left;
     }
     return pod_card_edge(f->model, &f->card, &guard, now_ms, edge);
