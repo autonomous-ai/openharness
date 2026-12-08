@@ -7131,6 +7131,23 @@ describe('codex queue, for Codex outside a pane (docs/specs/2026-11-15-device-co
     expect(logs.filter((line) => sessions.some(({ home }) => line.includes(home)))).toEqual([])
   })
 
+  // Orca types into its own terminals (the PM's decision A, 2026-12-08): its account's home, by the path Orca names or its
+  // real one, is no queue for a session one of them types.
+  it('a session on an Orca account\'s Codex home in an Orca terminal is typed there, by either spelling, and no queue runs', async () => {
+    const homes = realpathSync(mkdtempSync(join(tmpdir(), 'devices-orca-codex-')))
+    onTestFinished(() => rmSync(homes, { recursive: true, force: true }))
+    const [real, named] = ['real', 'named'].map((name) => join(homes, name))
+    mkdirSync(real)
+    symlinkSync(real, named)
+    madeBy('orca-agents')
+    started({ orcaHomes: fakeOrcaHomes({ claude: [], codex: [named] }) }, { hostHints: { ORCA_TERMINAL_HANDLE: HANDLE },
+      transcriptPath: join(real, 'sessions', '2026', '11', '15', `rollout-2026-11-15T16-07-59-${THREAD}.jsonl`) })
+    await landed()
+    expect(await host().sendTurn(ID, 'run the tests')).toEqual({ ok: true })
+    expect(codexRuns).toEqual([])
+    expect(orcaRuns.map(([, args]) => args.slice(0, 2))).toContainEqual(['terminal', 'send'])
+  })
+
   it('a failed queue is said in one line with its exit code, then today\'s route answers', async () => {
     started({ codex: ending(1) })
     expect(await host().sendTurn(ID, 'run the tests')).toMatchObject({ ok: false, message: 'Codex could not take it. Try again.' })
