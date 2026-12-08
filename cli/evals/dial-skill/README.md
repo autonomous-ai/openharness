@@ -1324,6 +1324,7 @@ npx tsx evals/dial-skill/climb.mjs run --flow evals/dial-skill/flow-codex-climb 
   --codex-home DIR --codex-auth FILE [--codex-ignore-pid PID]...
 npx tsx evals/dial-skill/audit.mjs --spend-cap-usd N [--rows flow-climb/baseline,flow-codex-climb/baseline]
 npx tsx evals/dial-skill/climb.mjs stage --flow <climb-flow> --test-flow <test-flow>
+npx tsx evals/dial-skill/climb.mjs rings --flow <climb-flow>
 npx tsx evals/dial-skill/summarize.ts read <climb-flow> <test-flow>
 ```
 
@@ -1376,6 +1377,15 @@ decision's ring (`decided`) and a turn-2 ring with `--waiting` or `--proceeding`
 the work is not done, and the fake world does not change with the answer, so asking again is right) count in no rule;
 nor does a turn-2 ring with no state flag (`t2_needless`). The round's table has a `t1 extra` column, and its narrative
 names the base's count.
+
+**`climb.mjs rings`** prints that split for each variant of a climb flow, one line each: `<flow>/<variant>: <rows>
+need rows read; needless <n> (the grade's) = <decided> decided + <t2_rings> t2_rings + <t2_needless> other turn-2 +
+<t1_extra> turn-1 extra on <r> rows; bound for a candidate: <t1_extra + 3> of <rows>`. Under it, `unread:` names the
+rows it cannot read and `differ:` the rows whose split does not sum to the grade's `needless`, each only when there is
+one; then the `needless` sum of the no-need train rows graded with `needless`. A row lands in `differ` when its turn 2
+sent an open card's text again: the grade counts no ring there (`again`), and the trace cannot tell. It reads the
+saved rows, calls and traces only: it takes no lock, asks no judge and writes nothing, so it may run beside a pass,
+and it costs nothing. It exits 2 for a flow that is no climb flow.
 
 **The Stop text, Claude Code only.** A Claude candidate may also rewrite the Stop text: the one line (the Stop
 answer's `reason`) the Stop hook adds when a turn ends on a question and nothing rang. It is one line of at most 500
