@@ -23,6 +23,9 @@ class _Conn extends WsConn {
 
   final calls = <(String, Map<String, dynamic>)>[];
 
+  /// What the machine answers the delete step with.
+  Map<String, dynamic> deleteReply = {'deleted': true};
+
   @override
   Future<Map<String, dynamic>> request(
     String type, {
@@ -34,7 +37,7 @@ class _Conn extends WsConn {
     if (type == 'agent_purge') {
       return payload['mode'] == 'inspect'
           ? {'reviewId': 'review-1'}
-          : {'deleted': true};
+          : deleteReply;
     }
     return {};
   }
@@ -233,5 +236,40 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Stop Harness…'), findsOneWidget);
     expect(find.text('Delete Harness…'), findsNothing);
+  });
+
+  testWidgets('Delete Harness answered with kept says what stayed', (
+    tester,
+  ) async {
+    const reason =
+        "OpenCode's conversation is kept: other OpenCode data refers to it. "
+        'Delete it in OpenCode.';
+    final conn = _Conn()
+      ..deleteReply = {
+        'deleted': true,
+        'sessionDeleted': true,
+        'kept': [
+          {'what': 'engine-store', 'reason': reason},
+        ],
+      };
+    final app = _app(conn);
+    addTearDown(app.dispose);
+    await _pump(tester, app);
+
+    await tester.longPress(find.byType(AgentTile).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete Harness…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.descendant(
+        of: find.byType(SnackBar),
+        matching: find.text('Deleted. $reason'),
+      ),
+      findsOneWidget,
+    );
+    expect(app.machineStates['m']!.agents.map((agent) => agent.id), ['a1']);
   });
 }
