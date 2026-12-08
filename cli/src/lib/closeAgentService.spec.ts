@@ -394,6 +394,15 @@ it('uses a known empty composer, not inactivity, to establish idle', () => {
   expect(inspectCloseActivity({ ...row, engine: 'claude' }, '❯\n  2 background tasks', false, false)).toBe('working')
 })
 
+// #4836: the team hold reads a Claude Code or Codex at work as open to typing, which is how it read `esc to interrupt`
+// under a spinner it does not recognise. That line still says the pane works, here and in the purge's check.
+it('reads a Claude Code or Codex showing esc to interrupt as working, its spinner not recognised', () => {
+  expect(inspectCloseActivity(row, 'Working (esc to interrupt)\n›\n  100% context left', false, false)).toBe('working')
+  const rule = '─'.repeat(60)
+  expect(inspectCloseActivity({ ...row, engine: 'claude' }, [rule, '❯ ', rule,
+    '  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt', ''].join('\n'), false, false)).toBe('working')
+})
+
 // Found end to end (e2e/openclawShow.e2e.ts row 5): an OpenClaw whose launch failed, its first task never taken over a
 // history that never loaded, could be closed only with --now, though the person is told to close it and start again.
 it('reads an OpenClaw whose first task was never taken as idle, unless a run shows on its screen or a turn is open', () => {
