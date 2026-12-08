@@ -532,6 +532,8 @@ export function startHookServer(
   const peerAccount: PeerAccount = options.peerAccount ?? peerIsThisAccount
   const admissions = createPendingAdmissions({ isProcessCurrent: (key, scope) => admissionProcessScope(registry.byAgent(key)) === scope })
   const waits = createSessionHookWait(options.hookWait)
+  // Per hook delivery, its wait still in its handler: the question route takes that call's words only after it.
+  const waitsRunning = new Map<string, Promise<void>>()
   // Per agent and delivery, the end of its latest admission job's ticket, and the job whose end that is.
   // `admissions.submit` drops an older job of a delivery for a newer request of it, or keeps the older one and drops the
   // newer request, whose callbacks then never run (`kept`, pendingAdmission.ts). So the job still queued decides,
@@ -635,7 +637,7 @@ export function startHookServer(
     // A session-start's admission once its body is read: unsettled until this request's route returns, by whichever
     // return, the process-record wait included (core/engines/sessionHookWait.ts).
     let admission: AdmissionTicket | undefined
-    void (async () => {
+    const handled = (async () => {
       const url = (req.url ?? '').split('?')[0]
       const json = (code: number, body: unknown): void => {
         res.writeHead(code, { 'Content-Type': 'application/json' })
@@ -1192,9 +1194,13 @@ export function startHookServer(
           handlers.onHookQuestion?.({ sessionId: owner.sessionId, questions: asked.questions })
           return { status: 200, body: { ok: true } }
         }
-        // Behind its session's hooks still waiting or running, as a follow-up is: the hook posts this once the daemon
-        // took the call's wait, held too, and that wait drops the last call's words when it runs. Held as bound, so it
-        // never waits for an admission on its own.
+        // The hook posts this once the daemon has the call's wait, which drops the last call's words when it runs: taken
+        // first, these went with them. That wait may still be in its handler (answered after the hook's 500 ms, a busy
+        // daemon still asking who sent it, hook/notify.mjs), found by the hook's delivery id, which both posts carry.
+        const call = req.headers['x-harness-hook-delivery-id']
+        if (typeof call === 'string') await waitsRunning.get(call)
+        // Then behind its session's hooks still waiting or running, as a follow-up is: a held wait is answered before it
+        // runs. Held as bound, so it never waits for an admission on its own.
         const sessionId = asked.body.sessionId!
         if (waits.hold(sessionKey('claude', sessionId), { route: 'question', sessionId, bytes, bound: true,
           run: async () => { await take() } })) { json(200, { pending: true }); return }
@@ -1290,6 +1296,13 @@ export function startHookServer(
         res.end(JSON.stringify({ error: 'INTERNAL' }))
       } else if (!res.writableEnded) res.end()
     }).finally(() => admission?.requestDone())
+    // Kept from the request's arrival, before the handler's first await, to its end: a question that comes while it is
+    // still read or checked finds it.
+    const delivery = req.headers['x-harness-hook-delivery-id']
+    if (typeof delivery === 'string' && (req.url ?? '').split('?')[0] === '/api/hook/wait') {
+      waitsRunning.set(delivery, handled)
+      void handled.finally(() => { if (waitsRunning.get(delivery) === handled) waitsRunning.delete(delivery) })
+    }
   }
   const server = http.createServer(handle)
   server.once('close', () => { admissions.close(); waits.close() })

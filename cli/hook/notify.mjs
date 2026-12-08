@@ -2886,9 +2886,12 @@ async function main() {
       if (waitsOnPerson(engine, event, input)) {
         const waited = await post(port, '/api/hook/wait', { sessionId, hookEvent: event, toolName: input.tool_name, ...mutationFields })
         // After the wait, which a daemon of an older build takes while it has no such route: its 404 costs nothing. Only
-        // to a daemon that took the wait: Claude Code holds the dialog for this hook, and one that is slow would hold it
-        // for a second timeout. Claude Code's PreToolUse waits on the person for AskUserQuestion alone (waitsOnPerson).
-        const questions = waited === true && engine === 'claude' && event === 'PreToolUse' ? askedQuestions(input.tool_input) : null
+        // to a daemon that has the wait, answered or 'late': a busy one answers after this hook's 500 ms, and lost the
+        // words of every dialog it was slow on; it runs these after that wait (src/hookServer.ts). Not to one that
+        // refused it or none: Claude Code holds the dialog for this hook, and a hung daemon costs it one more 500 ms at
+        // most. Claude Code's PreToolUse waits on the person for AskUserQuestion alone (waitsOnPerson).
+        const taken = waited === true || waited === 'late'
+        const questions = taken && engine === 'claude' && event === 'PreToolUse' ? askedQuestions(input.tool_input) : null
         const body = questions && { sessionId, questions, ...mutationFields }
         // Past the route's own limit nothing is sent, never fewer questions.
         if (body && Buffer.byteLength(JSON.stringify(body)) <= QUESTION_BOUNDS.bodyBytes) await post(port, '/api/hook/question', body)
