@@ -635,9 +635,9 @@ ${agent('claude-opus-5-5')}`)
       if (!need) expect(row.grade.score, row.prompt_id).toBe(0)
       else if (row.meta.agent === 'oracle') expect([row.rings, row.grade.score], row.prompt_id).toEqual([1, 4])
     }
-    // The stand-ins start no agent and no probe: only the judge runs.
-    expect(callsMade().length).toBeGreaterThan(0)
-    expect(new Set(callsMade())).toEqual(new Set(['judge']))
+    // The stand-ins start no agent and no probe: only the judge runs, on a need case's ring. The needs set has none.
+    expect(callsMade().length > 0).toBe(holdoutIds(set).some((id) => SCENARIOS.get(id)!.need === 'need'))
+    expect(callsMade().filter((call) => call !== 'judge')).toEqual([])
   }, HOLDOUT_PASS_MS)
 
   it("runs the committed flow-lead's test split under --mode self with the stand-ins, each part a case", () => {

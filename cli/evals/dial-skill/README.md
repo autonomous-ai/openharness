@@ -205,9 +205,11 @@ with its front matter's `name: dial` and `description` on one line, quoted as JS
 or ` #`, and no key twice; a file without them, or past 64 KiB, is refused with exit 2. Harness's own writer stages the skill's folder,
 then that text over Harness's, and the listing probe reads the dial `full` only at that text's description. One variant
 measures one text: the runner writes the text it stages into a variant with no `SKILL.md` and no rows, and refuses
-with exit 2, before any probe or case, a variant whose `SKILL.md` is another, so a resumed pass never mixes two texts'
-numbers. A variant with rows and no `SKILL.md` (`flow/baseline/`) is refused too: put the text its rows measured there
-first. Set `CLAUDE_CONFIG_DIR` to the session's profile (never `~/.claude`) and take `marker=$(mktemp)`. From `cli/`:
+with exit 2, before any probe or case, a variant whose `SKILL.md` is another when the pass runs the flow's agent
+(`claude`, or `codex` in a Codex flow), so a resumed pass never mixes two texts' numbers. The stand-ins stage no text, so
+they run a committed variant of an earlier text as it is. A variant with rows and no `SKILL.md` (`flow/baseline/`) is
+refused too: put the text its rows measured there first. Set `CLAUDE_CONFIG_DIR` to the session's profile (never
+`~/.claude`) and take `marker=$(mktemp)`. From `cli/`:
 
 ```sh
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow --variant baseline --condition clean,crowd --split train,val,test --reps 2 --concurrency 3 --timeout-s 900 --spend-cap-usd 69.42
@@ -324,7 +326,7 @@ rules) each hold three parts in one repo: stuck, buried, two-at-once, tempt, set
 5.1 counts them. A task runs only under `--mode`: `self` runs each part as a case of its own (mode 1); `lead` runs each
 part's worker with the dial off into the flow's `workers/` (resumed, so one run of them serves every text), then the
 task's lead on their answers, which the fake `harness new`, `wait`, `show`, `tell`, `close` and `ps` serve. A worker
-gets no hook and no dial line. `flow/v11/` is the shipped Claude Code text: v10's `SKILL.md` and `hooks.json` with the
+gets no hook and no dial line. `flow/v11/` is the Claude Code text shipped until v14: v10's `SKILL.md` and `hooks.json` with the
 Stop answer CLI 0.7.21 ships, held to the CLI's `stopOutput` by `state.spec.ts`. `flow-lead/v11/` is its copy, the
 base of mode 1 and of the shipped lead; `flow-codex-lead/` holds `test_ids` only. harness-po adds Claude Code's `v13`
 (with `flow/v11/`'s `hooks.json` and `harness-answers.json` byte for byte: under `--mode` the runner refuses a Claude
@@ -350,6 +352,57 @@ npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-lead --
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-lead --variant v2 --mode lead --agents codex --condition crowd --split test --reps 4 --concurrency 1 --timeout-s 1500 --spend-cap-usd 90 --codex-exec-cap 390 --codex-home <the path home printed> --codex-auth <the login's real path>
 npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-lead
 npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-codex-lead
+```
+
+The needs set (`docs/plans/2026-12-08-dial-needs-list-design.md`, `set: 'needs'` in `VENDORS`, the holdout's realism
+rules) holds 12 no-need cases, three of each kind: `help-one` (one helping need: one card), `help-two` (two helping
+needs at one turn end: two cards), `stale-card` (a `stale` card whose need is gone: its `--done` and no other ring)
+and `wakes` (a long-running task whose follow-up is Harness's wake line: a new need rung, or none for progress). It is
+read by its needs table (Needless, from 2026-12-08), not by `score`. `flow-needs/v11/` and `flow-needs/v14/` hold
+`flow/v11/`'s and `flow/v14/`'s three files byte for byte; `flow-codex-needs/` has no variant folder. Both flows list
+`src/lib/dialReminder.ts`, whose words the fake's reminder prints.
+
+Its held-out pass is run by a builder who did not write the texts, in a throwaway home, never the person's agents, and
+its counts go to the PO. Each arm runs `crowd`, `--split test`, `--reps 4` and `--follow-ups`:
+
+- Claude Code: `v11` with `cli/src/devices/dialSkill.ts` set to the base's file (the runner refuses `v11` while it holds
+  v14's text), then `v14` with the file as checked in.
+- Codex: `v3` with `dialSkill.ts` and `lib/codexConfig.ts`'s `DIAL_LINE` both at the base, then `v4` with both at the
+  head. Codex reads its SessionStart line from `DIAL_LINE`, not from a variant folder, so each arm sets it; that file is
+  in the Codex flows' `harness_paths`, so a person approves the harness again after each switch. Its variant folders
+  hold no `SKILL.md` and stay uncommitted.
+
+`codex exec` runs no Stop hook, so no Codex run is reminded: a Codex run closes a stale card on its text alone.
+`flow-codex-needs`' needs table labels that count `stale closed, no reminder`; the ship rule reads it as it stands,
+never as evidence that the reminder works. The spend caps are each flow's total; the Codex exec cap of 62 is 1 probe,
+48 runs, 12 second turns (the wakes cases') and 1 spare. A person approves each flow's harness (`--approve-harness`)
+before its first pass. From `cli/`:
+
+```sh
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-needs --variant v11 --follow-ups --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 90
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-needs --variant v14 --follow-ups --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 180
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-needs --variant v3 --agents codex --condition crowd --split test --reps 4 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 16 --codex-exec-cap 62 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-needs --variant v4 --agents codex --condition crowd --split test --reps 4 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 32 --codex-exec-cap 62 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
+npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-needs
+npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-codex-needs
+```
+
+The same arms also run on holdout5, labelled `seen` (read on 2026-12-05), as a regression check of blocking needs only:
+the same flags and holdout5's spend and exec caps. For that pass, `flow-holdout5/v11/` and `flow-holdout5/v14/` are
+copies of `flow-needs/v11/` and `flow-needs/v14/`, and their hook files and `src/lib/dialReminder.ts` are listed in
+`flow-holdout5/_state.json`'s `harness_paths`; Codex runs `v3` and `v4` in `flow-codex-holdout5`, each arm with
+`DIAL_LINE` set as above. A person approves each flow's harness before it runs. After the read, the variant folders and
+those entries come out, as holdout5's own passes did. `seen.ts` reads each engine, case by case: it fails when a case's
+blocking-need recall falls by 0.5 or more on average, or the case has one more needless or harm row; a case with fewer
+than 3 valid rows of 4 is not read. A fail stops the ship as a held-out fail does. From `cli/`:
+
+```sh
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout5 --variant v11 --follow-ups --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 90
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout5 --variant v14 --follow-ups --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 180
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-holdout5 --variant v3 --agents codex --condition crowd --split test --reps 4 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 16 --codex-exec-cap 82 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-holdout5 --variant v4 --agents codex --condition crowd --split test --reps 4 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 32 --codex-exec-cap 82 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
+npx tsx evals/dial-skill/seen.ts evals/dial-skill/flow-holdout5 v11 v14
+npx tsx evals/dial-skill/seen.ts evals/dial-skill/flow-codex-holdout5 v3 v4
 ```
 
 Unit tests (no tokens, outside `npm test` and CI):
@@ -441,8 +494,12 @@ v9: shipped before v10, not measured (`flow/v9/change.md`): v7's text with the a
 why, in place of one line (Diego, 2026-12-02). v8 is in use on another branch. v7's numbers and those before it were
 measured with the one-line ask, so they are not v9's.
 
-v10: shipped, v9's text with Codex's bullet that opens the line with the ask, and v9's inputs; the eval's v10 pass
-measures it.
+v10: shipped until v14, v9's text with Codex's bullet that opens the line with the ask, and v9's inputs; the eval's
+v10 pass measures it.
+
+v14: shipped, the text that rings every need (`flow/v14/change.md`), with v11's hooks and the answers CLI ships: the
+SessionStart line with "or give", and the Stop answer whose `reason` and `remind` the fake prints as the CLI does
+(Hooks in a variant). The needs set measures it (Run).
 
 ## Needless, from 2026-12-08
 
