@@ -88,8 +88,9 @@ export function caseMeans(results: Row[], ids: ReadonlySet<string>, score = (row
 export const RETRIES = 2
 
 // An account limit is the login's, not the case's; a superseded row was a run a person asked to be run again; a runner
-// that died, or a model the service swapped in, says nothing of the case either.
-const UNCOUNTED = new Set(['account_limited', 'superseded', 'runner_died', 'serving_substitution'])
+// that died says nothing of the case either. A model the service swapped in counts: while it lasts every case-rep fails
+// so, and uncounted they would all run again until the round's cap.
+const UNCOUNTED = new Set(['account_limited', 'superseded', 'runner_died'])
 
 /** The case-reps of `ids` (split ids, as caseMeans keys them) still to run, reps counted from 0 as the runner counts them. */
 export function pendingOf(results: Row[], errors: Row[], ids: readonly string[], reps: number): { id: string; reps: number[] }[] {
@@ -155,10 +156,11 @@ export function judgeCalls(row: Row): number {
 
 /** The units a pass used (lib/climbLedger.ts), read back from the rows it added: each agent run, its follow-up turn and
  *  its retries included, on its engine's side; each probe there too; and each judge call made, on Claude's. An error row
- *  that holds a judge's usage failed while grading, so each of its attempts may have made both calls. */
-export function unitsUsed(engine: 'claude' | 'codex', o: { results: Row[]; errors: Row[]; probes: number }): Units {
+ *  that holds a judge's usage failed while grading, so each of its attempts may have made every call its case makes
+ *  (`judgeCallsOf`, by split id, as unitsOf reserves them). */
+export function unitsUsed(engine: 'claude' | 'codex', judgeCallsOf: (id: string) => number, o: { results: Row[]; errors: Row[]; probes: number }): Units {
   const runs = o.results.reduce((n, row) => n + 1 + (row.meta?.retries ?? 0), 0) + o.errors.reduce((n, row) => n + 1 + (row.retries ?? 0), 0)
   const judge = o.results.reduce((n, row) => n + judgeCalls(row), 0)
-    + o.errors.reduce((n, row) => n + (row.judge_usage ? 2 * (1 + (row.judge_retries ?? 0)) : 0), 0)
+    + o.errors.reduce((n, row) => n + (row.judge_usage ? judgeCallsOf(splitIdOf(row.prompt_id)) * (1 + (row.judge_retries ?? 0)) : 0), 0)
   return engine === 'claude' ? { claude: runs + o.probes + judge, codex: 0 } : { claude: judge, codex: runs + o.probes }
 }
