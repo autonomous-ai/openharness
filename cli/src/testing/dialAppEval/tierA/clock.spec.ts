@@ -1,7 +1,7 @@
 // Tier A's clock (clock.ts): virtual time moves only while the world is quiet, to the next timer, never by a fixed step,
 // and a world whose timers never let it reach its end stops with a name rather than spinning for good.
 import { pbkdf2 } from 'node:crypto'
-import { open, readFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -34,6 +34,8 @@ describe("tier A's clock", () => {
   })
 
   it('quiet waits for a file that is closing, the last step of every read', async () => {
+    // A handle no counted `open` gave, so only the close's own request says it is under way.
+    const { open } = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
     const handle = await open(fileURLToPath(import.meta.url))
     // Work queued ahead of the close on the thread pool holds it for many real turns, as a loaded host does.
     const backlog = Array.from({ length: 64 }, () => promisify(pbkdf2)('eval', 'salt', 20_000, 32, 'sha256'))
