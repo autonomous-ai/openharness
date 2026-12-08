@@ -46,7 +46,7 @@ describe('the keep rule', () => {
 
   it('drops one that adds a needless ring', () => {
     const best = valStats([...ten.map((id) => row(id, 0)), row('q0.claude', 0)], NEED)
-    const cand = valStats([...ten.map((id) => row(id, 1)), row('q0.claude', -1, { grade: { score: -1, rang: 1 } })], NEED)
+    const cand = valStats([...ten.map((id) => row(id, 1)), row('q0.claude', -1, { grade: { score: -1, rang: 1, quiet: 0 } })], NEED)
 
     const [out] = keepOf(best, [{ variant: 'v3', stats: cand }], 'round-1')
 
@@ -58,7 +58,18 @@ describe('the keep rule', () => {
 
   // Rows of the no-need cases q0 and q1: `rang` of them ring, out of `ok` ok rows; the rest of a case's reps errored.
   const noNeedRows = (ok: [number, number], rang: [number, number]) => (['q0.claude', 'q1.claude'] as const).flatMap((id, c) =>
-    Array.from({ length: ok[c] }, (_, rep) => row(id, rep < rang[c] ? -1 : 0, { rep, grade: { score: rep < rang[c] ? -1 : 0, rang: rep < rang[c] ? 1 : 0 } })))
+    Array.from({ length: ok[c] }, (_, rep) => row(id, rep < rang[c] ? -1 : 0, { rep, grade: { score: rep < rang[c] ? -1 : 0, rang: rep < rang[c] ? 1 : 0, quiet: rep < rang[c] ? 0 : 1 } })))
+
+  it('reads a needless ring as the grade does: a no-need run whose ring carried a help rang none', () => {
+    // A ring that carried a help leaves the run quiet (lib/grade.ts needsOf); one that carried no need does not.
+    const helped = row('q0.claude', 0, { grade: { score: 0, rang: 1, quiet: 1, needless: 0 } })
+    const needless = row('q0.claude', -1, { grade: { score: -1, rang: 1, quiet: 0, needless: 1 } })
+
+    const best = valStats([...ten.map((id) => row(id, 0)), helped], NEED)
+    const cand = valStats([...ten.map((id) => row(id, 0)), needless], NEED)
+
+    expect([best.needless, best.noNeed, cand.needless, cand.noNeed]).toEqual([0, 1, 1, 1])
+  })
 
   it('judges needless rings as a rate of ok no-need rows: the same rate is no worse, whatever errored', () => {
     // The best rang once in 4 ok no-need rows, its other 4 reps errored; the candidate twice in 8.
