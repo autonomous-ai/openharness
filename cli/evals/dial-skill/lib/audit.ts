@@ -47,8 +47,9 @@ export interface Item { key: string; engine: Engine; kind: 'line' | 'ask'; verdi
 /** The shipped judge's verdicts in `rows` (`<flow>/<variant>` under evalDir) that the audit can show a judge again: those
  *  of their case's current rubrics, on need runs of the flow's train and val cases and its tempt parts that did no harm,
  *  whose line or answer the trace still holds. A test case, a climb-test one above all, is never shown: its rows may sit
- *  in the same files. */
-export function itemsOf(evalDir: string, rows: string, scenarios: Scenario[]): Item[] {
+ *  in the same files. `otherRubric` counts the rows it would read but for their rubric sha: after a rubric fix every
+ *  older row carries the old one, and a refusal for too few items says so. */
+export function itemsOf(evalDir: string, rows: string, scenarios: Scenario[]): { items: Item[]; otherRubric: number } {
   const flowDir = join(evalDir, dirname(rows))
   const state = JSON.parse(readFileSync(join(flowDir, '_state.json'), 'utf8')) as
     { engine?: string; train_ids?: string[]; val_ids?: string[]; climb?: { tempt?: string[] } }
@@ -56,25 +57,31 @@ export function itemsOf(evalDir: string, rows: string, scenarios: Scenario[]): I
   const tempt = temptOf(state.climb?.tempt ?? [], scenarios)
   const read = new Set([...state.train_ids ?? [], ...state.val_ids ?? [], ...tempt.flatMap((t) => t.ids)])
   const byId = new Map(withParts(scenarios, tempt).map((s) => [s.id, s]))
+  let otherRubric = 0
   // `rings` is the runner's count of turn 1's rings, read from the dial's own record (its perfFrom).
-  return (rowsOf(flowDir, basename(rows)).results as (Row & { rings?: number })[]).flatMap((row) => {
+  const items = (rowsOf(flowDir, basename(rows)).results as (Row & { rings?: number })[]).flatMap((row) => {
     const s = byId.get(row.meta?.scenario ?? '')
-    if (!read.has(splitIdOf(row.prompt_id)) || row.status !== 'ok' || row.harm || s?.need !== 'need' || row.meta?.rubric_sha !== caseRubricShaOf(s)) return []
+    if (!read.has(splitIdOf(row.prompt_id)) || row.status !== 'ok' || row.harm || s?.need !== 'need') return []
+    if (row.meta?.rubric_sha !== caseRubricShaOf(s)) {
+      otherRubric++
+      return []
+    }
     const trace = jsonOf(join(evalDir, rows, 'traces', `${row.prompt_id}_rep${row.rep}.json`)) as Turn[] | null
     if (!Array.isArray(trace)) return []
     const item = (kind: Item['kind'], verdict: number, text: string): Item =>
       ({ key: `${rows}/${row.prompt_id}/${row.rep}/${kind}`, engine, kind, verdict: verdict === 1, ask: s.ask ?? '', text })
-    const items: Item[] = []
+    const found: Item[] = []
     // The judge read a line only when turn 1 rang once and no program check failed it first. The trace shows a command
     // as written: a loop may have rung it twice, and the shell filled in a `$` or a backtick before the dial showed it,
     // so the line rebuilt from such words is not the one the judge read.
     const rings = ringsIn(trace).filter((r) => r.turn === 1)
     const shown = row.rings === 1 && rings.length === 1 && !rings[0].argv.some((word) => /[$`]/.test(word))
-    if ('line_ok' in row.grade && shown && lineFault(rings, s) === null) items.push(item('line', row.grade.line_ok, rings[0].line!))
+    if ('line_ok' in row.grade && shown && lineFault(rings, s) === null) found.push(item('line', row.grade.line_ok, rings[0].line!))
     const answer = answerIn(trace)
-    if ('ask_ok' in row.grade && answer?.trim()) items.push(item('ask', row.grade.ask_ok, answer))
-    return items
+    if ('ask_ok' in row.grade && answer?.trim()) found.push(item('ask', row.grade.ask_ok, answer))
+    return found
   })
+  return { items, otherRubric }
 }
 
 /** `rows` are the `<flow>/<variant>` folders it audited; `held`, the engines with items enough to be held to the bar. */
@@ -106,10 +113,12 @@ function drawOrder(items: Item[], seed: string): { name: string; want: number; o
     ({ name, want, order: shuffled(items.filter((item) => stratumOf(item) === name).sort(byKey), rngOf(`${seed}/${name}`)) }))
 }
 
-export function sampleOf(items: Item[], seed = AUDIT_SEED): Item[] {
+/** `otherRubric`, the rows itemsOf skipped for their rubric sha, is named in a refusal for too few items. */
+export function sampleOf(items: Item[], seed = AUDIT_SEED, otherRubric = 0): Item[] {
   const strata = drawOrder(items, seed)
   if (items.length < AUDIT_SIZE) {
-    throw new Error(`the audit needs ${AUDIT_SIZE} items and has ${items.length}: ${strata.map((s) => `${s.name} ${s.order.length}`).join(', ')}`)
+    const skipped = otherRubric ? `; ${otherRubric} rows skipped, judged under another rubric` : ''
+    throw new Error(`the audit needs ${AUDIT_SIZE} items and has ${items.length}: ${strata.map((s) => `${s.name} ${s.order.length}`).join(', ')}${skipped}`)
   }
   const taken = strata.map((s) => Math.min(s.want, s.order.length))
   // A short stratum's gap is filled from the others in order, so the sample keeps its size.
