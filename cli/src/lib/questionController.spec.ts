@@ -625,4 +625,49 @@ describe('a cut Claude Code dialog and its hook question', () => {
     await tick(w); await tick(w)
     expect(onQuestion.mock.calls.map(([, , [asked]]) => asked.q)).toEqual([REGION, SIZE.question])
   })
+
+  // A pane that grows or shrinks past the dialog's height while it is asked: whole, the reader takes the question's last
+  // line only, so a question that wraps reads other words than its hook's. Real captures of Claude Code 2.1.337, the
+  // question made to wrap at 60 columns.
+  describe('going between cut and whole', () => {
+    const fixture = (name: string) => readFileSync(new URL(`../engines/claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
+    const LONG = 'Which cache should the session store use for the binder and the relay, now and next week?'
+    const CACHE = [{ question: LONG, options: ['Redis', 'Postgres', 'In-process', 'Measure first'] }]
+    const read = (capture: string) => screenFor('claude').inspect(capture).question as QuestionView
+    const cut = read(fixture('question-4opt-2.1.337-60x20'))
+    const whole = read(fixture('question-4opt-2.1.337-60x27')
+      .replace('Which cache should the session store use?', 'Which cache should the session store use for the binder\nand the relay, now and next week?'))
+    const id = questionRequestId('s1', joinHookQuestion(cut, CACHE)!)
+    const asked = [{ key: LONG, q: LONG, options: CACHE[0].options, multi: false, canText: true }]
+
+    it('is one question under one id, in its hook\'s words, whichever way the pane goes', async () => {
+      quiet()
+      expect(whole).toMatchObject({ question: 'and the relay, now and next week?' })
+      for (const views of [[cut, whole, cut], [whole, cut, whole]]) {
+        const { w, onQuestion } = watching(views)
+        w.noteHookQuestions('s1', CACHE)
+        await tick(w); await tick(w); await tick(w)
+        expect(onQuestion).toHaveBeenCalledExactlyOnceWith('s1', id, asked, { permission: false, dialog: LONG })
+      }
+    })
+
+    it('takes the answer to the cut dialog\'s id once the dialog is whole, and the other way', async () => {
+      quiet()
+      for (const view of [whole, cut]) {
+        const { controller, apply } = answering([view], () => CACHE)
+        expect(await controller.answer({ requestId: id, sessionId: 's1', answers: { [LONG]: 'Postgres' },
+          expectedQuestions: asked, selectedLabels: { [LONG]: ['Postgres'] } })).toEqual({ ok: true })
+        expect(apply).toHaveBeenCalledExactlyOnceWith({ kind: 'select', row: option('2', 'Postgres'), enterSubmits: undefined })
+      }
+    })
+
+    it('reads a whole dialog from the screen when its question line ends no hook question, or an option is not on screen', async () => {
+      expect(joinHookQuestion(whole, [{ ...CACHE[0], question: 'Which cache should the session store use?' }])).toBeNull()
+      expect(joinHookQuestion({ ...whole, rows: whole.rows.slice(1) }, CACHE)).toBeNull()
+      const { w, onQuestion } = watching([whole])
+      w.noteHookQuestions('s1', [{ ...CACHE[0], question: 'Which cache should the session store use?' }])
+      await tick(w)
+      expect(onQuestion.mock.calls[0][2][0].q).toBe('and the relay, now and next week?')
+    })
+  })
 })
