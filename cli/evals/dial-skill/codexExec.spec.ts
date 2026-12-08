@@ -525,6 +525,32 @@ describe('before an exec', () => {
     }
   })
 
+  // pid 46310 stopped a climb pass while other sessions ran the cli's specs: a stand-in for Codex that a spec started, in the
+  // system's temp folder, its home a folder there too. It cannot refresh the run's login.
+  it('goes on beside a Codex of another login, before the run, while it goes on and at its end, and says so once', async () => {
+    const stubAt = join(dir, 'engine-process-Q1', 'codex')
+    const stub = proc(46310, 'codex', { path: stubAt, command: `${stubAt} wait`, home: join(dir, 'adapter-test-home-x', '.codex') })
+    const b = await bench({ more: () => [stub] })
+    b.runner.begin()
+    expect(await b.exec()).toMatchObject({ status: 'ok' })
+    expect([fake.starts().length, b.taken()]).toEqual([1, 'line\n'])
+    expect(b.lines).toEqual([`Codex passed by · pid 46310 · ${stubAt} · its home is ${stub.home}`])
+  })
+
+  it.each<[string, (b: Bench) => string | undefined]>([
+    ["the account's ~/.codex", () => join(account, '.codex')],
+    ["the eval's home", (b) => b.home.dir],
+    ["the login's own folder", () => dirname(auth)],
+    ['not known', () => undefined],
+  ])('stops for a Codex whose home is %s, as before', async (_, home) => {
+    let b: Bench | undefined
+    const other = (): Proc[] => b ? [proc(77, 'codex', { path: '/opt/homebrew/bin/codex', command: 'codex app-server', ...home(b) === undefined ? {} : { home: home(b) } })] : []
+    b = await bench({ more: other })
+    b.runner.begin()
+    expect(await failure(b.exec())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex', message: 'Codex still runs · pid 77: pass stopped' })
+    expect([fake.starts(), b.lines]).toEqual([[], ['waiting for Codex · pid 77 · up to 10 min']])
+  })
+
   describe('another Codex that comes while the home and the pinned files are looked at', () => {
     /** A bench whose list has it at these looks, the first of all being 1. */
     async function coming(at: (look: number) => boolean, name = 'codex') {
