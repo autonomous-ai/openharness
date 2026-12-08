@@ -50,6 +50,13 @@ const windowsBox = (capture: string, rows: string[]) => {
 
 const TRUST = ['  Quick safety check: Is this a project you created or one you trust?', '  Yes, I trust this folder']
 const MCP = ['  New MCP server found in this project: argent', '  Continue without using this MCP server']
+const FOOTER = '  ⏵⏵ auto mode on (shift+tab to cycle)'
+
+/** A draft taller than the pane before 2.1.339, [rows] among its rows: the box's top rule and `❯` row have scrolled off, and
+ *  the screen shows only the draft's further rows, indented, down to the bottom rule (composer.ts, composerScreen.spec.ts). */
+const tall = (rows: string[]) => [
+  ...Array.from({ length: 18 }, (_, index) => `  line ${index + 2} of a long draft`), ...rows, '  the last line', RULE, '', FOOTER,
+].join('\n')
 
 describe("a dialog's words in a draft in Claude Code's prompt box", () => {
   it('the capture holds them from the draft\'s second row, inside the box', () => {
@@ -86,6 +93,17 @@ describe("a dialog's words in a draft in Claude Code's prompt box", () => {
     }
   })
 
+  // With no box found, the whole screen was read, the draft's rows among it.
+  it('reads no dialog in the rows of a draft taller than the pane', () => {
+    for (const name of ['darwin', 'win32'] as const) {
+      on(name)
+      for (const rows of [['  then it asks Do you want to proceed? before each step'], TRUST]) {
+        expect(composerState(tall(rows))).toBe('ready')
+        expect(paneModal(tall(rows))).toBeNull()
+      }
+    }
+  })
+
   // With no `❯` row, the trust dialog was looked for on the whole screen.
   it('on Windows, reads no trust dialog quoted in the conversation over the `>` box', () => {
     on('win32')
@@ -111,6 +129,13 @@ describe('a dialog Claude Code draws in place of its prompt box', () => {
       const footer = lines.findIndex(line => /^ {2}⏵⏵ auto mode on/.test(stripVTControlCharacters(line)))
       lines[footer] = `${RULE}\n Do you want to proceed?\n ❯ 1. Yes\n   2. No`
       expect(paneModal(lines.join('\n'))).toBe('permission')
+    }
+  })
+
+  it('still reads a ruled dialog under a draft taller than the pane', () => {
+    for (const name of ['darwin', 'win32'] as const) {
+      on(name)
+      expect(paneModal(tall([]).replace(FOOTER, `${RULE}\n Do you want to proceed?\n ❯ 1. Yes\n   2. No`))).toBe('permission')
     }
   })
 
