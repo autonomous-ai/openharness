@@ -63,10 +63,9 @@ const isStoredNotice = (card: unknown): card is StoredNotice => {
 const distinct = (cards: readonly StoredNotice[]): boolean => new Set(cards.map(({ id }) => cardId(id))).size === cards.length
 
 /** The cards as the desk keeps them: an agent's newest proceeding card alone, its last in the file, which is oldest
- *  first (notices.ts fit). A file with more, as a build before 2026-12-08 could write after the same text took restored
- *  cards, loses only the older ones, never every agent's cards. Its waiting and plain cards are not held to the desk's
- *  ten here: a look can move more onto one agent, and the desk keeps every one (notices.ts look), so they all read
- *  back. */
+ *  first (notices.ts fit). A file with more, which the desk never writes, loses only the older ones, never every agent's
+ *  cards, as a refusal of the whole file would. Its waiting and plain cards are not held to the desk's ten here: a look
+ *  can move more onto one agent, and the desk keeps every one (notices.ts look), so they all read back. */
 const fitted = (cards: readonly StoredNotice[]): StoredNotice[] => {
   const newest = new Map<string, StoredNotice>()
   for (const card of cards) if (noticeKind(card.line) === 'proceeding') newest.set(card.agentId, card)

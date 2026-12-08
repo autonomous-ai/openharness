@@ -2549,8 +2549,8 @@ describe('the limits gate the sound, and the same text is the open card', () => 
   })
 
   // Two restored proceeding cards of one session, under two agents' ids: the same text of one makes both the caller's,
-  // which then holds one proceeding card, the one it said again, whose id it was answered. Two would make the file
-  // unreadable to a build that keeps one an agent, and every card in it lost at the next start.
+  // which then holds one proceeding card, the one it said again, whose id it was answered, as its file keeps one an
+  // agent.
   it('the same text that finds a restored proceeding card leaves one proceeding card, and the file reads back', () => {
     const restored: StoredNotice[] = [
       { agentId: 'x', keys: ['claude:S'], id: qid(91), line: P(1), host: 'orca', at: NOW - 2 * MIN },

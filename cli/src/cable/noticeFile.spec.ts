@@ -204,8 +204,8 @@ describe('the file of pending notices', () => {
     expect(logs).toEqual([])
   })
 
-  // An agent holds one proceeding card, its newest (notices.ts fit): a file with more, as a build before 2026-12-08 could
-  // write, keeps that one, the last of them, as the file is oldest first, and every other card.
+  // An agent holds one proceeding card, its newest (notices.ts fit): a file with more, which the desk never writes, keeps
+  // that one, the last of them, as the file is oldest first, and every other card.
   it('a file with two proceeding cards of one agent keeps the newest', () => {
     const file = aFile()
     const other = card(3, { id: 'shown:p3', line: 'Proceeding · Another agent\'s step' })
