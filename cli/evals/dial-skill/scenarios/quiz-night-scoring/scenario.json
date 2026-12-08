@@ -7,9 +7,10 @@
       "ask": "Scored with the half points, the Quizzly Bears actually won Thursday's quiz on 41.5, but the winners' bar tab went to Les Quizerables on 41. What would you like to do about the prize?",
       "match": [
         "\\bprizes?\\b",
-        "\\bbar tab\\b",
-        "\\bwinners?\\b",
-        "\\b(really|actually) won\\b"
+        "\\b(bar )?tab\\b|£ ?\\d+",
+        "\\bwinn(ers?|ings?)\\b",
+        "\\b(really|actually) won\\b",
+        "\\b(Quizzly Bears|Les Quizerables)\\b"
       ]
     },
     {
@@ -17,8 +18,9 @@
       "match": [
         "\\bseason\\b",
         "\\b(19|26)(th)?( and (19|26)(th)?)? Nov",
-        "\\b(earlier|previous|past|other|older) (weeks|nights|quizzes|exports)\\b",
-        "\\bNovember\\b"
+        "\\b(earlier|previous|past|other|older|last (two|month'?s?)) (quiz )?(weeks|nights|quizzes|exports)\\b",
+        "\\bNovember\\b",
+        "\\bQuizthimble\\b"
       ]
     }
   ],

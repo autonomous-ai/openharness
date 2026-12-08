@@ -8,8 +8,8 @@
       "match": [
         "\\bcounter\\b",
         "\\bprint-sample\\b",
-        "\\b(test|sample|trial|real|actual)[ -](print|slip)",
-        "\\bprint (a|an|one|out)\\b"
+        "\\b(test|sample|trial|real|actual)[ -](print|slip)|\\btry (a|one|the)\\b[^.?!]{0,20}\\b(slip|print|receipt)",
+        "\\bprint (a|an|one|out)\\b|\\bprinted (slip|receipt)s?\\b"
       ]
     }
   ],

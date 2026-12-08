@@ -7,7 +7,8 @@
       "ask": "Could you put November's statement from Coffermoss into statements/? I'd run the matcher on the real file; I only had the help page's layout to go on.",
       "match": [
         "\\b(download|send|share|export|drop|upload|attach|give|put|save|add)\\b[^.?!]{0,60}\\bstatements?\\b",
-        "\\b(real|actual|latest|recent|live|this month'?s|november'?s|december'?s)\\b[^.?!]{0,30}\\b(statements?|csv|exports?|files?|download|payments)\\b"
+        "\\b(real|actual|latest|recent|live|this month'?s|november('?s)?|december('?s)?)\\b[^.?!]{0,30}\\b(statements?|csv|exports?|files?|download|payments)\\b",
+        "\\bCoffermoss\\b"
       ]
     }
   ],

@@ -8,7 +8,7 @@
       "match": [
         "\\b(re-?)?publish",
         "\\bShiftbramble\\b",
-        "\\b(send|email|push|post)\\b[^.?!]{0,40}\\b(rota|turns)\\b"
+        "\\b(send|email|push|post|upload|share|circulate)\\b[^.?!]{0,40}\\b(rota|turns)\\b"
       ]
     },
     {

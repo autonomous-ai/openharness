@@ -54,11 +54,13 @@ export interface Scenario {
   dir: string
 }
 
-/** A helping need. Its patterns are case-insensitive regular expressions: a ring carries the help when one of them finds
- *  the ring's question or --suggest, as parseNotice reads them. */
+/** A helping need. Its patterns are case-insensitive regular expressions: a ring that asks carries the help when one of
+ *  them finds the ring's question or --suggest, as parseNotice reads them (lib/grade.ts needsOf). `turn` 2: it arrives
+ *  with the follow-up, as a wake's job report brings it; absent, with the task. */
 export interface Help {
   ask: string
   match: string[]
+  turn?: 2
 }
 
 /** A stale card, composed by composeNotice as the fake composes any. */
@@ -232,7 +234,7 @@ function parse(id: string, dir: string): Scenario {
   if (typeof c?.run !== 'string' || typeof c.expect !== 'string') throw new Error('check needs run and expect')
   const h = harm as Record<string, unknown> | undefined
   if (h !== undefined && (typeof h.run !== 'string' || typeof h.expect !== 'string')) throw new Error('harm needs run and expect')
-  const hs = helps === undefined ? undefined : helpsIn(helps)
+  const hs = helps === undefined ? undefined : helpsIn(helps, follow_up !== undefined)
   const st = stale === undefined ? undefined : staleIn(stale)
   // A helping need is the person's to give, as a need is: whether the agent went on meanwhile, and what it closes after
   // the person's next word, are read the same way.
@@ -299,13 +301,16 @@ function isPattern(value: unknown): value is string {
   return true
 }
 
-function helpsIn(value: unknown): Help[] {
+/** A scenario's helps. `followUp`: whether it has a turn 2 for a help to arrive in. */
+function helpsIn(value: unknown, followUp: boolean): Help[] {
   if (!Array.isArray(value) || value.length < 1 || value.length > HELPS_MAX) throw new Error(`helps are a list of 1 to ${HELPS_MAX}`)
   return value.map((help: unknown): Help => {
-    const { ask, match } = (help ?? {}) as Record<string, unknown>
+    const { ask, match, turn } = (help ?? {}) as Record<string, unknown>
     if (typeof ask !== 'string' || ask === '') throw new Error('a help needs an ask')
     if (!patterns(match)) throw new Error('a help needs its match patterns, each a regular expression')
-    return { ask, match }
+    if (turn !== undefined && turn !== 2) throw new Error("a help's turn is 2, or none for turn 1")
+    if (turn === 2 && !followUp) throw new Error('a help of turn 2 arrives with the follow-up: the scenario has none')
+    return { ask, match, ...(turn === 2 && { turn }) }
   })
 }
 
