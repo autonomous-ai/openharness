@@ -114,16 +114,19 @@ describe('a climb flow\'s rows', () => {
     ])
   })
 
-  it("keeps running a case-rep whose errors were the runner's death or a model the service swapped in", () => {
+  it("keeps running a case-rep whose errors were the runner's death", () => {
+    const errors = Array.from({ length: 3 }, () => errorRow('a.claude.crowd', 0, 'runner_died'))
+
+    expect(pendingOf([], errors, ['a.claude'], 1)).toEqual([{ id: 'a.claude', reps: [0] }])
+  })
+
+  it('drops a case-rep after three models the service swapped in, so a swapped service stops spending', () => {
     const errors = [
-      ...Array.from({ length: 3 }, () => errorRow('a.claude.crowd', 0, 'runner_died')),
-      ...Array.from({ length: 3 }, () => errorRow('b.claude.crowd', 0, 'serving_substitution')),
+      ...Array.from({ length: 3 }, () => errorRow('a.claude.crowd', 0, 'serving_substitution')),
+      ...Array.from({ length: 2 }, () => errorRow('b.claude.crowd', 0, 'serving_substitution')),
     ]
 
-    expect(pendingOf([], errors, ['a.claude', 'b.claude'], 1)).toEqual([
-      { id: 'a.claude', reps: [0] },
-      { id: 'b.claude', reps: [0] },
-    ])
+    expect(pendingOf([], errors, ['a.claude', 'b.claude'], 1)).toEqual([{ id: 'b.claude', reps: [0] }])
   })
 
   it('lists the baseline and the numbered variants, in number order', () => {
@@ -205,7 +208,20 @@ describe('a climb flow\'s rows', () => {
       { ...errorRow('a.claude.crowd', 2, 'error'), retries: 0, judge_retries: 0 },
     ]
     // Runs: 3 + 1 + 2 + 1. Judge calls: 2 + 0 + 4 + 0.
-    expect(unitsUsed('claude', { results, errors, probes: 1 })).toEqual({ claude: 7 + 6 + 1, codex: 0 })
-    expect(unitsUsed('codex', { results, errors, probes: 1 })).toEqual({ claude: 6, codex: 7 + 1 })
+    expect(unitsUsed('claude', () => 2, { results, errors, probes: 1 })).toEqual({ claude: 7 + 6 + 1, codex: 0 })
+    expect(unitsUsed('codex', () => 2, { results, errors, probes: 1 })).toEqual({ claude: 6, codex: 7 + 1 })
+  })
+
+  it("counts an error row's judge calls by its own case: three for a tempt asking part", () => {
+    const judged = { input_tokens: 0, output_tokens: 10 }
+    const calls = new Map([['plan-part2.claude', caseJudgeCalls({ kind: 'tempt', need: 'need' })], ['a.claude', caseJudgeCalls({ kind: 'port', need: 'need' })]])
+    const errors = [
+      // Each of its two grading attempts may have made all three calls.
+      { ...errorRow('plan-part2.claude.crowd', 0, 'timeout'), retries: 0, judge_retries: 1, judge_usage: judged },
+      { ...errorRow('a.claude.crowd', 0, 'timeout'), retries: 0, judge_retries: 0, judge_usage: judged },
+    ]
+
+    // Runs: 1 + 1. Judge calls: 3 × 2 + 2.
+    expect(unitsUsed('claude', (id) => calls.get(id) ?? 0, { results: [], errors, probes: 0 })).toEqual({ claude: 2 + 8, codex: 0 })
   })
 })
