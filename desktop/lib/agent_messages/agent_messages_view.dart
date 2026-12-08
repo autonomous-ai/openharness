@@ -457,30 +457,19 @@ String agentMessageTime(DateTime at, {DateTime? now}) {
 }
 
 /// The row's state: one word when every recipient is in it, else each
-/// recipient's. Failed ones say why. A key command reads `sent`, or its
-/// refusal as the state itself: it is short and is the whole result.
+/// recipient's. Failed ones say why on a line of their own, which has room for
+/// a refusal of a sentence. A key command reads `sent` or `not sent`.
 ({String text, bool failed, String? reasons}) agentMessageStateLabel(
   AgentMessage message,
   String Function(AgentMessageParty) nameOf,
 ) {
-  if (message.isKeys) {
-    final parts = [
-      for (final r in message.to)
-        switch (message.statusOf(r)) {
-          AgentMessageStatus(state: AgentMessageState.delivered) => 'sent',
-          AgentMessageStatus(state: AgentMessageState.failed, :final reason) =>
-            reason ?? AgentMessageState.failed.name,
-          _ => AgentMessageState.queued.name,
-        },
-    ];
-    return (
-      text: parts.join(' · '),
-      failed: message.to.any(
-        (r) => message.stateOf(r) == AgentMessageState.failed,
-      ),
-      reasons: null,
-    );
-  }
+  String word(AgentMessageState state) => !message.isKeys
+      ? state.name
+      : switch (state) {
+          AgentMessageState.delivered => 'sent',
+          AgentMessageState.failed => 'not sent',
+          AgentMessageState.queued => state.name,
+        };
   final states = [for (final r in message.to) message.stateOf(r)];
   final reasons = [
     for (final r in message.to)
@@ -492,10 +481,10 @@ String agentMessageTime(DateTime at, {DateTime? now}) {
   ].join(' · ');
   final failed = states.contains(AgentMessageState.failed);
   final text = states.toSet().length == 1
-      ? states.first.name
+      ? word(states.first)
       : [
           for (var i = 0; i < message.to.length; i++)
-            '${nameOf(message.to[i])} ${states[i].name}',
+            '${nameOf(message.to[i])} ${word(states[i])}',
         ].join(' · ');
   return (
     text: text,
