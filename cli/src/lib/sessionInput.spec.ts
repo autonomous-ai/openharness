@@ -3352,6 +3352,19 @@ describe('a delivery never typed into a person\'s draft', () => {
       expect(t.order).toEqual([])
       t.controller.forget('s1')
     })
+
+  // A prompt longer than the pane's row wraps onto the next; inside a word (a long path or link), the pane read put a space
+  // there, so the exact check never matched its own echo and the next message was typed onto it.
+  it.each([['at a space', 'hello\nworld'], ['inside a word', 'hello wo\nrld']])(
+    'Cursor: a turn\'s start clears its prompt\'s echo wrapped %s', async (_where, echo) => {
+      vi.useFakeTimers()
+      const t = setup('cursor')
+      t.run.screen = `⠰ Working\n\n→ ${echo}\nAuto`
+      t.controller.onTurnStarted('s1', 'hello world')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(t.order).toEqual(['key C-u'])
+      t.controller.forget('s1')
+    })
 })
 
 describe('optional lamp delivery preserves legacy behavior', () => {
