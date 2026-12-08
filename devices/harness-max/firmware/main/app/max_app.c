@@ -23,6 +23,7 @@
 #include "app/pro_voice.h"
 #include "audio/pro_recorder.h"
 #include "board/board.h"
+#include "board/power.h"
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
 #include "max_beat.h"
@@ -272,6 +273,9 @@ void pro_app_notice(const char *text)
 // The hello's hw (pro_cable.c reads only the name).
 static const board_t s_board = {.name = "harness-max"};
 const board_t *board(void) { return &s_board; }
+
+// pro_cable.c reports the Pro's AXP2101 power line at session up; the Max has no AXP2101, so nothing to report.
+void power_report(void) {}
 
 // sys/fw_update.c's glass hooks: numbers only, never reached while the gate refuses every offer.
 void fw_update_ui_begin(const char *from, const char *to)
