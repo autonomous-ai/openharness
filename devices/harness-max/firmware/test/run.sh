@@ -12,7 +12,9 @@ trap 'rm -rf "$out"' EXIT
 # -D_DEFAULT_SOURCE: glibc hides POSIX calls under a strict -std=c11; newlib and macOS do not.
 # -fno-sanitize-recover=all: a sanitizer report aborts the test; by default UBSan prints it and exits 0.
 cflags=(-std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}"
-        -fno-sanitize-recover=all -DHT_WIDTH=1920 -DHT_HEIGHT=480 -DPRO_STRIP_LINES=12)
+        -fno-sanitize-recover=all -DHT_WIDTH=1920 -DHT_HEIGHT=480 -DPRO_STRIP_LINES=12
+        # needs.c and the card view agree on the letter (needs.h)
+        -DHT_NEEDS_PITCH=48 -DHT_NEEDS_WINDOW=240 -DHT_NEEDS_WINDOW_LINE=192)
 python3 "$pro/scripts/gen_fonts.py" --font "$pro/fonts/LiberationSans-Regular.ttf" --out "$out/pro_fonts.c"
 python3 "$pro/scripts/gen_fonts.py" --max --out "$out/max_fonts.c"
 
