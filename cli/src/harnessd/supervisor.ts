@@ -228,6 +228,20 @@ export function namesTheDisk(reason: string): boolean {
 }
 const MIB = 1024 * 1024
 
+/**
+ * Why a process whose heartbeat this is is over its resident budget, or null when it is not (or has none).
+ * RSS alone misses what the OS took out of it: under memory pressure macOS compresses and swaps a leak's
+ * untouched Buffers out of RSS (measured: 5 GB held at 240 MiB resident), and the leak was never restarted.
+ * What the process holds itself, its heap and the memory outside it, counts as well.
+ */
+export function overResidentBudget(beat: Extract<CoreMessage, { type: 'harnessd:heartbeat' }>, limitMiB: number): string | null {
+  const limit = limitMiB * MIB
+  const held = beat.heapUsedBytes + (beat.externalBytes ?? 0)
+  if (!limit || Math.max(beat.rssBytes, held) <= limit) return null
+  const what = beat.rssBytes >= held ? `${Math.round(beat.rssBytes / MIB)} MiB resident` : `${Math.round(held / MIB)} MiB in its heap and outside it`
+  return `it is using ${what}, over its ${limitMiB} MiB budget`
+}
+
 export class Supervisor {
   private state: SupervisorState = 'idle'
   private since: number
@@ -501,10 +515,11 @@ export class Supervisor {
         this.watchHeartbeat()
         if (this.ending) return
         const heapBudget = this.options.heapLimitMiB * MIB * this.options.heapRestartPercent / 100
+        const overBudget = overResidentBudget(message, this.options.rssLimitMiB)
         if (heapBudget && message.heapUsedBytes > heapBudget) {
           this.restartForMemory(`its heap is at ${Math.round(message.heapUsedBytes / MIB)} MiB, past ${this.options.heapRestartPercent}% of its ${this.options.heapLimitMiB} MiB limit`)
-        } else if (this.options.rssLimitMiB && message.rssBytes > this.options.rssLimitMiB * MIB) {
-          this.restartForMemory(`it is using ${Math.round(message.rssBytes / MIB)} MiB, over its ${this.options.rssLimitMiB} MiB budget`)
+        } else if (overBudget) {
+          this.restartForMemory(overBudget)
         }
         return
       }
