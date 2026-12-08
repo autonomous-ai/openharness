@@ -279,11 +279,10 @@ export function createNativeInstallations({ directory, node = managedNodePath, d
       }
       const historyOwner = () => {
         try {
-          const began = performance.now()
           verifyNativePathFacts([...routesByPath.values()])
-          for (const [file, stamp] of leaves) {
-            if (performance.now() - began > 20 || version(lstatSync(file, { bigint: true })) !== stamp) return false
-          }
+          // No clock here: MAX_INSTALLATIONS bounds this loop, and a time window only misread a process that lost
+          // the CPU for 21 ms on a busy machine as a change of owner, which held every launch of the engine (#4889).
+          for (const [file, stamp] of leaves) if (version(lstatSync(file, { bigint: true })) !== stamp) return false
           return physical()
         } catch { return false }
       }
