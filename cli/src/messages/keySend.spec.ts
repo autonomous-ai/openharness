@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { PRODUCT_USAGE_AGENT_KEYS_METRICS } from '../lib/productUsageContract.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { Directory, DirectoryTab, Member } from './directory.js'
-import { KeyRate, keysLogLine, type KeyPressRequest, type KeyPressResult, type KeysCode } from './keys.js'
+import { KEYS_TIMES, KeyRate, keysLogLine, type KeyPressRequest, type KeyPressResult, type KeysCode } from './keys.js'
 import { createKeySend, metricOf, type KeySendDeps, type Mate } from './keySend.js'
 import { MessageError } from './model.js'
 import { NotSentError, RefusedError } from './rpc.js'
@@ -26,7 +26,7 @@ function setup(over: Partial<KeySendDeps> = {}) {
   const rate = new KeyRate()
   const take = vi.spyOn(rate, 'take')
   const pressHere = vi.fn(async (_request: KeyPressRequest): Promise<KeyPressResult> => ({ state: 'sent' }))
-  const ask = vi.fn(async (_machineId: string, _payload: Record<string, unknown>): Promise<Record<string, unknown>> => ({ state: 'sent' }))
+  const ask = vi.fn(async (_machineId: string, _payload: Record<string, unknown>, _timeoutMs: number): Promise<Record<string, unknown>> => ({ state: 'sent' }))
   const refresh = vi.fn(async (): Promise<Directory | null> => directory)
   const record = vi.fn(), count = vi.fn(), log = vi.fn()
   const deps: KeySendDeps = {
@@ -78,7 +78,7 @@ describe('createKeySend', () => {
     await expect(t.send({ pane: '%1', to: 'phone', keys: ['Esc'] })).resolves.toEqual({ id: 'm0000001', state: 'sent' })
     const to = { machineId: 'm2', agentId: 'phone', name: 'phone' }
     // No engine: this computer does not know the teammate's, so its own computer does not check it.
-    expect(t.ask.mock.calls).toEqual([['m2', { action: 'press', id: 'm0000001', from, to, keys: ['Esc'] }]])
+    expect(t.ask.mock.calls).toEqual([['m2', { action: 'press', id: 'm0000001', from, to, keys: ['Esc'] }, KEYS_TIMES.ask]])
     expect(t.pressHere).not.toHaveBeenCalled()
     expect(t.record.mock.calls).toEqual([[{ id: 'm0000001', tabId: 'app', from, to, keys: ['Esc'], at: T0 }, { state: 'sent' }]])
     expect(t.count.mock.calls).toEqual([['agent_keys_sent']])
@@ -122,6 +122,23 @@ describe('createKeySend', () => {
     await expect(t.send({ pane: '%1', to: 'api', keys: ['Enter'] })).rejects.toMatchObject({ code: 'MESSAGES_OFF', message: 'Agent Messages are off.' })
     expect(t.count.mock.calls).toEqual([['agent_keys_refused_off']])
     expect(t.refresh).not.toHaveBeenCalled()
+  })
+
+  it('asks the teammate\'s computer only while the command has its whole time left', async () => {
+    const spare = KEYS_TIMES.send - KEYS_TIMES.ask
+    for (const [to, slow, sent] of [['api', spare, true], ['phone', spare, true], ['api', spare + 1, false], ['phone', spare + 1, false]] as const) {
+      let clock = T0
+      // The tabs and the names read slowly: the backend, or a teammate's computer asked for its names.
+      const t = setup({ now: () => clock, mates: async () => { clock += slow; return [api, phone] } })
+      const sending = t.send({ pane: '%1', to, keys: ['Enter'] })
+      if (sent) {
+        await expect(sending).resolves.toMatchObject({ state: 'sent' })
+        continue
+      }
+      await expect(sending).rejects.toMatchObject({ code: 'DIRECTORY_UNAVAILABLE', message: 'Harness could not read who is in which tab. Try again in a moment.' })
+      for (const spy of [t.pressHere, t.ask, t.record, t.take]) expect(spy).not.toHaveBeenCalled()
+      expect(t.count.mock.calls).toEqual([['agent_keys_refused_other']])
+    }
   })
 
   it('refuses when the tabs cannot be read', async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { KEYS_USAGE, keysCommand, parseKeysArgs } from './keysCommand.js'
-import { KEYS_LIST } from './keys.js'
+import { KEYS_LIST, KEYS_TIMES } from './keys.js'
 import { MessageError } from './model.js'
 import { RefusedError, type Rpc } from './rpc.js'
 
@@ -44,7 +44,8 @@ describe('harness keys', () => {
   it('asks the pane\'s daemon and prints sent', async () => {
     const { out, err, asked, io } = setup(async () => ({ id: 'k1234567', state: 'sent' }))
     expect(await keysCommand(['api', '2', 'Enter'], io)).toBe(0)
-    expect(asked).toEqual([{ action: 'keys', pane: '%3', to: 'api', keys: ['2', 'Enter'], port: 19000, dataDir: '/d', timeoutMs: 30_000 }])
+    // Past the daemon's own time for a command: never the generic timeout while a press may still happen.
+    expect(asked).toEqual([{ action: 'keys', pane: '%3', to: 'api', keys: ['2', 'Enter'], port: 19000, dataDir: '/d', timeoutMs: KEYS_TIMES.wait }])
     expect(out).toEqual(['sent'])
     expect(err).toEqual([])
     expect(await keysCommand(['api', 'Esc', '--json'], io)).toBe(0)

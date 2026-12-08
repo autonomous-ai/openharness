@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { terminalLogicalKey } from '../lib/terminalBackendCoordinator.js'
 import {
-  checkKeys, KEY_NAMES, KeyRate, keysLabel, keysLogLine, keysMessage, keysRefusal, parseKeyPress, parseKeysEntry, terminalKey,
-  type KeysCode,
+  checkKeys, KEY_NAMES, KEYS_TIMES, KeyRate, keysLabel, keysLogLine, keysMessage, keysRefusal, parseKeyPress, parseKeysEntry,
+  terminalKey, type KeysCode,
 } from './keys.js'
 import { parseMessage } from './model.js'
 
@@ -65,6 +65,17 @@ describe('keysRefusal', () => {
       ['DIRECTORY_UNAVAILABLE', {}, 'Harness could not read who is in which tab. Try again in a moment.'],
     ]
     for (const [code, said, text] of words) expect(keysRefusal(code, { name, ...said }), code).toBe(text)
+  })
+})
+
+describe('KEYS_TIMES', () => {
+  it('each side answers before the one that asked it gives up', () => {
+    // The teammate's computer has its door's answer by press + door, inside the leader's ask, with the relay's way
+    // there and back to spare.
+    expect(KEYS_TIMES.press + KEYS_TIMES.door).toBeLessThan(KEYS_TIMES.ask)
+    // The leader's computer leaves the names and the tabs some of its own time, and the command line waits past it.
+    expect(KEYS_TIMES.send).toBeGreaterThan(KEYS_TIMES.ask)
+    expect(KEYS_TIMES.wait).toBeGreaterThan(KEYS_TIMES.send)
   })
 })
 

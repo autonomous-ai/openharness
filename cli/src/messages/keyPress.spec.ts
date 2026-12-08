@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { AgentClientError, type Daemon, type Where } from '../agentClient/daemon.js'
 import type { Directory, DirectoryTab, Member } from './directory.js'
-import { keysLogLine, type KeyPressRequest, type KeyPressResult, type KeysEntry } from './keys.js'
+import { KEYS_TIMES, keysLogLine, type KeyPressRequest, type KeyPressResult, type KeysEntry } from './keys.js'
 import { createKeyPress, localDoor, type KeyPressDeps } from './keyPress.js'
 
 /* The teammate's computer: it checks the tab's leader from its own directory, then presses the keys through its own
@@ -52,12 +52,13 @@ describe('createKeyPress', () => {
   it('presses for the tab\'s leader into a teammate in the tab, and records sent', async () => {
     const { press, deps, records } = setup()
     expect(await press(request())).toEqual({ state: 'sent' })
-    expect(deps.door).toHaveBeenCalledWith('api', ['2', 'Enter'])
+    // The engine the pane holds and when its door must have them by: past it, the door presses nothing.
+    expect(deps.door).toHaveBeenCalledWith('api', ['2', 'Enter'], { engine: 'claude', deadlineMs: 1_000 + KEYS_TIMES.press })
     expect(records).toEqual([{ entry: { id: 'm0abc123', tabId: 'app', from: fromLead, to: toApi, keys: ['2', 'Enter'], at: 1_000 },
       result: { state: 'sent' } }])
     // The door takes the terminal's names: Esc is tmux's Escape.
     expect(await press(request({ id: 'm0abc124', keys: ['Esc', 'C-c'] }))).toEqual({ state: 'sent' })
-    expect(deps.door).toHaveBeenLastCalledWith('api', ['Escape', 'C-c'])
+    expect(deps.door).toHaveBeenLastCalledWith('api', ['Escape', 'C-c'], expect.anything())
   })
 
   it('takes no account from the sender\'s word', async () => {
@@ -174,6 +175,18 @@ describe('createKeyPress', () => {
     expect(waiting.deps.door).toHaveBeenCalledTimes(1)
   })
 
+  it('presses nothing once its time to reach the door has passed', async () => {
+    for (const [slow, door] of [[KEYS_TIMES.press - 1, 1], [KEYS_TIMES.press, 0]] as const) {
+      let clock = 1_000
+      // The tabs read from the backend slowly: the leader's computer may give up on this one before the door answers.
+      const { press, deps, records } = setup({ now: () => clock, refresh: async () => { clock += slow; return directoryOf(app) } })
+      expect(await press(request())).toEqual(door ? { state: 'sent' } : { error: 'DIRECTORY_UNAVAILABLE' })
+      expect(deps.door).toHaveBeenCalledTimes(door)
+      if (!door) expect(records).toEqual([{ entry: expect.objectContaining({ tabId: 'app' }), result: { error: 'DIRECTORY_UNAVAILABLE' },
+        reason: 'Harness could not read who is in which tab. Try again in a moment.' }])
+    }
+  })
+
   it('presses once for a command that arrives twice', async () => {
     let open!: () => void
     const door = vi.fn(() => new Promise<Record<string, unknown>>((resolve) => { open = () => resolve({ ok: true }) }))
@@ -247,33 +260,36 @@ describe('createKeyPress', () => {
 describe('localDoor', () => {
   const where: Where = { port: 7400, dataDir: '/data', machineId: 'm1' }
 
-  it('localDoor asks agent_keys as the owner\'s tool', async () => {
+  const by = { engine: 'claude', deadlineMs: 50_000 }
+
+  it('localDoor asks agent_keys as the owner\'s tool, waiting for it past its deadline only as long as pressing takes', async () => {
     const request = vi.fn(async (): Promise<Record<string, unknown>> => ({ requestId: 'r1', ok: true }))
     const close = vi.fn()
     const open = vi.fn(async (): Promise<Daemon> => ({ machineId: 'm1', request, close }))
-    expect(await localDoor(where, open)('api', ['Escape'])).toEqual({ requestId: 'r1', ok: true })
+    expect(await localDoor(where, open, () => 42_000)('api', ['Escape'], by)).toEqual({ requestId: 'r1', ok: true })
     expect(open).toHaveBeenCalledWith(where)
-    expect(request).toHaveBeenCalledWith('agent_keys', { agentId: 'api', keys: ['Escape'] }, 10_000)
+    expect(request).toHaveBeenCalledWith('agent_keys', { agentId: 'api', keys: ['Escape'], engine: 'claude', deadlineMs: 50_000 },
+      50_000 + KEYS_TIMES.door - 42_000)
     expect(close).toHaveBeenCalledTimes(1)
   })
 
   it('answers what kept the door from answering as the door answers, and closes the line', async () => {
     const down = vi.fn(async (): Promise<Daemon> => { throw new AgentClientError('DAEMON_UNREACHABLE', 'Harness is not running.') })
-    expect(await localDoor(where, down)('api', ['Escape'])).toEqual({ ok: false, code: 'DAEMON_UNREACHABLE', pressed: 0 })
+    expect(await localDoor(where, down)('api', ['Escape'], by)).toEqual({ ok: false, code: 'DAEMON_UNREACHABLE', pressed: 0 })
     // The line went quiet or closed after the request left: the door may have pressed.
     for (const code of ['TIMEOUT', 'DISCONNECTED']) {
       const close = vi.fn()
       const lost = vi.fn(async (): Promise<Daemon> => ({ machineId: 'm1', close,
         request: async () => { throw new AgentClientError(code, 'Harness did not answer agent_keys in time. Try again.') } }))
-      expect(await localDoor(where, lost)('api', ['Enter']), code).toEqual({ ok: false, code, pressed: 0, possibly: true })
+      expect(await localDoor(where, lost)('api', ['Enter'], by), code).toEqual({ ok: false, code, pressed: 0, possibly: true })
       expect(close).toHaveBeenCalledTimes(1)
     }
     // The daemon's own refusal, before any door: a daemon without one, or a caller that is not its owner.
     const refused = vi.fn(async (): Promise<Daemon> => ({ machineId: 'm1', close: vi.fn(), request: async () => ({ requestId: 'r1', error: 'UNSUPPORTED' }) }))
-    expect(await localDoor(where, refused)('api', ['Enter'])).toEqual({ ok: false, code: 'UNSUPPORTED', pressed: 0 })
+    expect(await localDoor(where, refused)('api', ['Enter'], by)).toEqual({ ok: false, code: 'UNSUPPORTED', pressed: 0 })
     // The door's own answer, as it gave it.
     const busy = { requestId: 'r1', ok: false, code: 'PANE_BUSY', pressed: 0 }
     const held = vi.fn(async (): Promise<Daemon> => ({ machineId: 'm1', close: vi.fn(), request: async () => busy }))
-    expect(await localDoor(where, held)('api', ['Enter'])).toEqual(busy)
+    expect(await localDoor(where, held)('api', ['Enter'], by)).toEqual(busy)
   })
 })

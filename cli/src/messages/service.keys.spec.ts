@@ -8,7 +8,7 @@ import type { RegisteredSession } from '../lib/registry.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import type { Member } from './directory.js'
-import { keysLogLine } from './keys.js'
+import { KEYS_TIMES, keysLogLine } from './keys.js'
 import { MessageError } from './model.js'
 import { RosterStore } from './rosterStore.js'
 import { RefusedError, type Rpc } from './rpc.js'
@@ -88,15 +88,17 @@ function setup(over: Setup = {}) {
     : path === '/api/agent-messages/shares' ? ok({ shares }) : path === '/api/agent-messages/invites' ? ok({ invites: [] })
       : { status: 404, body: { success: false, error: { code: 'NOT_FOUND', message: 'no' } } })
   const rpcCalls: Array<[string, Record<string, unknown>]> = []
-  const rpc: Rpc = async (target, payload) => {
+  const pressTimes: Array<number | undefined> = []
+  const rpc: Rpc = async (target, payload, timeoutMs) => {
     rpcCalls.push([target.machineId, payload])
+    if (payload.action === 'press') pressTimes.push(timeoutMs)
     if (over.rpc) return over.rpc(target, payload)
     if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude', project: 'app' }] }
     if (payload.action === 'press') return { state: 'sent' }
     return {}
   }
   /** This computer's key door (`agent_keys`), as keyPress.ts `localDoor` answers it. */
-  const pressKeys = vi.fn(async (_agentId: string, _keys: string[]): Promise<Record<string, unknown>> => ({ ok: true }))
+  const pressKeys = vi.fn(async (_agentId: string, _keys: string[], _by: { engine: string; deadlineMs: number }): Promise<Record<string, unknown>> => ({ ok: true }))
   const count = vi.fn()
   const windows: Array<{ type: string; payload: Record<string, unknown> }> = []
   const core = fakeCore({
@@ -112,8 +114,11 @@ function setup(over: Setup = {}) {
   const ask = (payload: Record<string, unknown>, asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
   const history = async () => (await ask({ action: 'history', tabId: 'app' })).messages as Array<Record<string, unknown>>
   const frames = () => windows.filter((f) => f.type === 'messages_changed').map((f) => f.payload)
-  return { service, ask, history, frames, pressKeys, count, rpcCalls, tabs, stateDir, tick: (ms: number) => { clock += ms } }
+  return { service, ask, history, frames, pressKeys, count, rpcCalls, pressTimes, tabs, stateDir, tick: (ms: number) => { clock += ms } }
 }
+
+/** What the door is given beside the keys: the pane's engine, and when its keys must be pressed by. */
+const by = (engine = 'claude') => ({ engine, deadlineMs: expect.any(Number) })
 
 /** A press another of the person's computers hands over: the leader `phone@m2` to `api` here. */
 const pressOf = (over: Record<string, unknown> = {}) => ({ action: 'press', id: 'm0000001', from: fromPhone, to: toApi, keys: ['2', 'Enter'], engine: 'claude', ...over })
@@ -124,7 +129,7 @@ describe('harness keys, on the leader\'s computer', () => {
     const reply = await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['2', 'enter'] })
     expect(reply).toEqual({ id: expect.stringMatching(ID), state: 'sent' })
     const id = reply.id as string
-    expect(t.pressKeys.mock.calls).toEqual([['api', ['2', 'Enter']]])
+    expect(t.pressKeys.mock.calls).toEqual([['api', ['2', 'Enter'], by()]])
     // The tab's history keeps it as a key command: no text, the keys, and what became of them.
     const history = await t.history()
     expect(history).toEqual([{ id, tabId: 'app', at: expect.any(Number), from: fromLead, to: [toApi], keys: ['2', 'Enter'],
@@ -141,7 +146,7 @@ describe('harness keys, on the leader\'s computer', () => {
     expect(new MessageStore(t.stateDir).entry(id)?.message.keys).toEqual(['2', 'Enter'])
     // The door takes the terminal's names: Esc is tmux's Escape.
     expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Esc'] })).toMatchObject({ state: 'sent' })
-    expect(t.pressKeys).toHaveBeenLastCalledWith('api', ['Escape'])
+    expect(t.pressKeys).toHaveBeenLastCalledWith('api', ['Escape'], by())
   })
 
   it('a teammate that is not the leader is refused, nothing pressed', async () => {
@@ -161,6 +166,8 @@ describe('harness keys, on the leader\'s computer', () => {
     expect(reply).toEqual({ id: expect.stringMatching(ID), state: 'sent' })
     const to = { ...phone, name: 'phone' }
     expect(t.rpcCalls.filter(([, p]) => p.action === 'press')).toEqual([['m2', { action: 'press', id: reply.id, from: fromLead, to, keys: ['Esc'], engine: 'claude' }]])
+    // Longer than the teammate's computer takes to answer, door included.
+    expect(t.pressTimes).toEqual([KEYS_TIMES.ask])
     expect(t.pressKeys).not.toHaveBeenCalled()
     // Kept here too, by this computer: the other one keeps its own.
     expect(await t.history()).toEqual([expect.objectContaining({ id: reply.id, to: [to], keys: ['Esc'], statuses: [expect.objectContaining({ machineId: 'm2', state: 'delivered' })] })])
@@ -188,7 +195,7 @@ describe('harness keys, on the leader\'s computer', () => {
     // The start of one name, the start of its id, the start of another name: that one, as send takes it.
     for (const [name, agentId] of [['API (b2', 'b2b2b2b2-y'], ['a1a1a1', 'a1a1a1a1-x'], ['we', 'web']]) {
       expect(await keys(name)).toMatchObject({ state: 'sent' })
-      expect(t.pressKeys).toHaveBeenLastCalledWith(agentId, ['Enter'])
+      expect(t.pressKeys).toHaveBeenLastCalledWith(agentId, ['Enter'], by())
       expect((await send(name)).recipients).toEqual([expect.objectContaining({ name: agentId === 'web' ? 'web' : `api (${agentId.slice(0, 8)})` })])
     }
     // No one of that name: the spec's words, where send says its own.
@@ -215,7 +222,7 @@ describe('harness keys, on the leader\'s computer', () => {
     // The tabs read again with the shared tab merged in, Bob's harness among them.
     t.tick(FRESH_MS)
     expect(await t.ask({ action: 'keys', pane: '%1', to: 'api', keys: ['Enter'] })).toMatchObject({ state: 'sent' })
-    expect(t.pressKeys.mock.calls).toEqual([['api', ['Enter']]])
+    expect(t.pressKeys.mock.calls).toEqual([['api', ['Enter'], by()]])
     expect(await t.ask({ action: 'keys', pane: '%1', to: 'bob', keys: ['Enter'] })).toEqual({ error: 'FOREIGN_TAB', detail: 'bob is in another account\'s tab, not yours' })
     expect(t.rpcCalls.filter(([, p]) => p.action === 'press')).toEqual([])
     expect(t.pressKeys).toHaveBeenCalledTimes(1)
@@ -245,7 +252,7 @@ describe('harness keys, on the teammate\'s computer', () => {
   it('press from the relay presses for the leader on another machine, once for a command that arrives twice', async () => {
     const t = setup({ leader: phone })
     expect(await t.ask(pressOf(), OWNER_REMOTE)).toEqual({ state: 'sent' })
-    expect(t.pressKeys.mock.calls).toEqual([['api', ['2', 'Enter']]])
+    expect(t.pressKeys.mock.calls).toEqual([['api', ['2', 'Enter'], by()]])
     expect(await t.history()).toEqual([{ id: 'm0000001', tabId: 'app', at: expect.any(Number), from: fromPhone, to: [toApi], keys: ['2', 'Enter'],
       statuses: [expect.objectContaining({ machineId: 'm1', agentId: 'api', state: 'delivered' })] }])
     expect(t.frames().at(-1)).toMatchObject({ messageId: 'm0000001', from: phone, to: [{ agentId: 'api', state: 'delivered' }], keys: ['2', 'Enter'] })
@@ -282,7 +289,7 @@ describe('harness keys, on the teammate\'s computer', () => {
       return answer
     } })
     expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['2', 'Enter'] })).toMatchObject({ state: 'sent' })
-    expect(m2.pressKeys.mock.calls).toEqual([['phone', ['2', 'Enter']]])
+    expect(m2.pressKeys.mock.calls).toEqual([['phone', ['2', 'Enter'], by()]])
     // Enter went in, Esc did not: the leader is not told to press them again.
     m2.pressKeys.mockResolvedValueOnce({ ok: false, code: 'KEY_NOT_TAKEN', pressed: 1, key: 'Escape' })
     expect(await m1.ask({ action: 'keys', pane: '%1', to: 'phone', keys: ['Enter', 'Esc'] })).toEqual({ error: 'UNCONFIRMED',
