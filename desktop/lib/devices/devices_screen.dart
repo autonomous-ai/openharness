@@ -905,8 +905,9 @@ class _DeviceFacts extends StatelessWidget {
       Text(
         [
           if (device.status.fw != null) 'Firmware ${device.status.fw}',
-          if (device.status.settings != null)
-            '${device.status.settings!.face} px display',
+          // Older Pro and Max firmware reports face 0: there is no size to show.
+          if (device.status.settings?.face case final face? when face > 0)
+            '$face px display',
         ].join(' · '),
         style: DesktopChrome.metadata(),
       ),
