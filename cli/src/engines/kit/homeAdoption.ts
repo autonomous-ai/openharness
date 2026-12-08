@@ -8,7 +8,7 @@ import { MAX_CATALOG_HOMES, readHomeCatalog, type HomeCatalog, type HomeCatalogR
 import { IdentityReadUnavailable } from './identityScan.js'
 import { NATIVE_EVIDENCE_MS } from './nativeEvidence.js'
 import { removeQuietly } from '../../lib/removePath.js'
-import { directorySyncSupported } from '../../lib/secureState.js'
+import { directorySyncSupported, requireWindowsStateDirectory, requireWindowsStateFile } from '../../lib/secureState.js'
 import { hostPlatform, journalFlushFlags } from './windowsFiles.js'
 
 const MAX_RECORDS = MAX_CATALOG_HOMES * 2 + 2
@@ -28,18 +28,23 @@ const deadline = () => {
   return () => { if (performance.now() > until) throw unavailable('exceeded its work deadline') }
 }
 /**
- * A journal entry is a plain file or folder of this account's that no one else can write. Windows: NTFS gives Node no
- * owner (uid 0) and reports every file 0o100666 and folder 0o40666, so only the type is checked. The data folder's place in
- * the profile (secureState.ts `windowsStateRoots`) is what protects it there. A link or junction is neither to lstat,
- * so it is still refused.
+ * A journal entry at [path] is a plain file or folder of this account's that no one else can write. Windows: NTFS gives
+ * Node no owner (uid 0) and reports every file 0o100666 and folder 0o40666, so the owner and mode say nothing there. The
+ * entry is trusted by where it is instead, as Harness's other state is (#4919): its real path must be inside the profile
+ * or the data folder (secureState.ts `windowsStateRoots`), whose ACLs protect it. A link or junction is neither a file
+ * nor a folder to lstat, so the type check still refuses it. A refusal names no path: the journal's own words.
  */
-export function inspectJournalEntry(info: BigIntStats, directory = false, platform: NodeJS.Platform = hostPlatform()): void {
+export function inspectJournalEntry(path: string, info: BigIntStats, directory = false, platform: NodeJS.Platform = hostPlatform()): void {
   if (!(directory ? info.isDirectory() : info.isFile())) throw unavailable('has an unsafe owner, type or write permission')
-  if (platform === 'win32') return
+  if (platform === 'win32') {
+    try { if (directory) requireWindowsStateDirectory(path); else requireWindowsStateFile(path) }
+    catch { throw unavailable('has an unsafe owner, type or write permission') }
+    return
+  }
   if ((typeof process.getuid === 'function' && info.uid !== BigInt(process.getuid()))
     || (info.mode & 0o022n)) throw unavailable('has an unsafe owner, type or write permission')
 }
-const inspect = (info: BigIntStats, directory = false): void => inspectJournalEntry(info, directory)
+const inspect = (path: string, info: BigIntStats, directory = false): void => inspectJournalEntry(path, info, directory)
 
 /** A home folder as the catalog stores it: absolute, as this platform spells one. */
 export function homeIsAbsolute(home: string, platform: NodeJS.Platform = hostPlatform()): boolean {
@@ -63,7 +68,7 @@ function read(file: string, check: () => void, max = MAX_BYTES + 1024): FileRead
   let before: BigIntStats
   try { before = lstatSync(file, { bigint: true }) }
   catch (error) { if (missing(error)) return null; throw unavailable('could not be inspected') }
-  inspect(before)
+  inspect(file, before)
   if (before.size > max) throw unavailable('exceeds its byte limit')
   let fd: number | undefined
   try {
@@ -134,7 +139,7 @@ function names(directory: string, check: () => void, confirmations = false): str
   let info: BigIntStats
   try { info = lstatSync(directory, { bigint: true }) }
   catch (error) { if (missing(error)) return null; throw unavailable('could not inspect its directory') }
-  inspect(info, true)
+  inspect(directory, info, true)
   const dir = opendirSync(directory)
   const result: string[] = []
   try {
@@ -145,7 +150,10 @@ function names(directory: string, check: () => void, confirmations = false): str
       if (result.length >= MAX_RECORDS * 2 + 1) throw unavailable('exceeded its entry limit')
       if (confirmations ? !/^\d{3}\.committed$/.test(entry.name)
         : entry.name !== '.staging' && !/^\d{3}\.json$/.test(entry.name)) throw unavailable('contains an unknown entry')
-      if (entry.name === '.staging') inspect(lstatSync(join(directory, entry.name), { bigint: true }), true)
+      if (entry.name === '.staging') {
+        const staging = join(directory, entry.name)
+        inspect(staging, lstatSync(staging, { bigint: true }), true)
+      }
       result.push(entry.name)
     }
     // Directory iterators have no public descriptor in Node. Validate every possible numbered
@@ -236,7 +244,7 @@ function syncDirectory(directory: string, check: () => void, ancestor = false): 
   try {
     const info = fstatSync(fd, { bigint: true })
     if (ancestor) { if (!info.isDirectory()) throw unavailable('has an unavailable ancestor directory') }
-    else inspect(info, true)
+    else inspect(directory, info, true)
     // Windows cannot flush a directory handle (secureState.ts `syncStateDirectory`); NTFS journals the names.
     if (directorySyncSupported()) fsyncSync(fd)
     check()
@@ -246,14 +254,14 @@ function syncDirectory(directory: string, check: () => void, ancestor = false): 
 function directory(path: string, check: () => void, depth = 0): void {
   check()
   if (depth > 32) throw unavailable('exceeded its parent-directory limit')
-  try { inspect(lstatSync(path, { bigint: true }), true) }
+  try { inspect(path, lstatSync(path, { bigint: true }), true) }
   catch (error) {
     if (!missing(error)) throw error
     directory(dirname(path), check, depth + 1)
     try { mkdirSync(path, { mode: 0o700 }) }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
   }
-  inspect(lstatSync(path, { bigint: true }), true)
+  inspect(path, lstatSync(path, { bigint: true }), true)
   // Flush each newly created name before creating anything beneath it. A retry also completes a failed parent flush.
   syncDirectory(dirname(path), check, true)
 }
