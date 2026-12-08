@@ -1,0 +1,150 @@
+import { readFileSync } from 'node:fs'
+import { stripVTControlCharacters } from 'node:util'
+import { afterEach, describe, expect, it } from 'vitest'
+import { composerState } from './composer.js'
+import { paneModal } from './screen.js'
+
+/**
+ * Issue #4820: a message to an idle Claude Code was held as `permission_open` with no dialog open, because a dialog's
+ * words were read in every row under the latest `❯` row, the draft's own rows in the prompt box among them.
+ * multiline-draft-dialog-words is a real pane of Claude Code 2.1.339 at 100x30, a three-line draft pasted and no Enter,
+ * read with `tmux capture-pane -e -p`; the capped ones are #4815's (cappedDraft.spec.ts).
+ */
+const fixture = (name: string) => readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), 'utf8')
+const permission = (name: string) => readFileSync(new URL(`../../lib/__fixtures__/${name}`, import.meta.url), 'utf8')
+const multiline = fixture('multiline-draft-dialog-words-2.1.339-100x30.txt')
+const capped = [fixture('capped-draft-2.1.339-100x27.txt'), fixture('capped-draft-2.1.339-60x40.txt')]
+
+const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+const on = (name: NodeJS.Platform) => Object.defineProperty(process, 'platform', { ...platform, value: name })
+afterEach(() => { Object.defineProperty(process, 'platform', platform) })
+
+const RULE = '─'.repeat(40)
+
+/** [capture] with its last draft row, the one above the box's bottom rule, replaced by [row]. */
+const lastDraftRow = (capture: string, row: string) => {
+  const lines = capture.split('\n')
+  const bottom = lines.findLastIndex(line => /^─{3,}$/.test(stripVTControlCharacters(line)))
+  lines[bottom - 1] = row
+  return lines.join('\n')
+}
+
+const promptRow = (lines: string[]) => lines.findIndex(line => /^❯\s/.test(stripVTControlCharacters(line)))
+
+/** [capture] with the draft's rows under its `❯` row replaced by [rows]. */
+const draftRows = (capture: string, rows: string[]) => {
+  const lines = capture.split('\n')
+  lines.splice(promptRow(lines) + 1, rows.length, ...rows)
+  return lines.join('\n')
+}
+
+/** [capture] with its `❯` drawn `>`, as Claude Code draws it in the Harness terminal on Windows (kit/pane.ts
+ *  `claudeWindowsComposer`), and [rows] of a conversation in the blank rows under Claude Code's header, over the box. */
+const windowsBox = (capture: string, rows: string[]) => {
+  const lines = capture.split('\n')
+  const prompt = promptRow(lines)
+  lines[prompt] = lines[prompt].replace('❯', '>')
+  lines.splice(5, rows.length, ...rows)
+  return lines.join('\n')
+}
+
+const TRUST = ['  Quick safety check: Is this a project you created or one you trust?', '  Yes, I trust this folder']
+const MCP = ['  New MCP server found in this project: argent', '  Continue without using this MCP server']
+const FOOTER = '  ⏵⏵ auto mode on (shift+tab to cycle)'
+
+/** A draft taller than the pane before 2.1.339, [rows] among its rows: the box's top rule and `❯` row have scrolled off, and
+ *  the screen shows only the draft's further rows, indented, down to the bottom rule (composer.ts, composerScreen.spec.ts). */
+const tall = (rows: string[]) => [
+  ...Array.from({ length: 18 }, (_, index) => `  line ${index + 2} of a long draft`), ...rows, '  the last line', RULE, '', FOOTER,
+].join('\n')
+
+describe("a dialog's words in a draft in Claude Code's prompt box", () => {
+  it('the capture holds them from the draft\'s second row, inside the box', () => {
+    const lines = stripVTControlCharacters(multiline).split('\n')
+    // Claude Code draws a no-break space after its `❯`.
+    const prompt = lines.findIndex(line => /^❯\s+please look/.test(line))
+    expect(lines[prompt - 1]).toMatch(/^─{3,}$/)
+    expect(lines[prompt + 1]).toContain('Do you want to proceed?')
+    expect(lines[prompt + 3]).toMatch(/^─{3,}$/)
+  })
+
+  it('reads no dialog in a multi-line draft', () => {
+    for (const name of ['darwin', 'win32'] as const) {
+      on(name)
+      expect(paneModal(multiline)).toBeNull()
+    }
+  })
+
+  it('reads no dialog in the rows of a capped draft', () => {
+    for (const name of ['darwin', 'win32'] as const) {
+      on(name)
+      for (const capture of capped) {
+        expect(paneModal(lastDraftRow(capture, '  then it asks Do you want to proceed? before each step'))).toBeNull()
+      }
+    }
+  })
+
+  // The trust and MCP dialogs are read apart (screen.ts `takeover`), from the `❯` row down: a draft quoting either held
+  // every message to that agent as `trust_open`.
+  it('reads no trust or MCP dialog in a draft quoting one', () => {
+    for (const name of ['darwin', 'win32'] as const) {
+      on(name)
+      for (const rows of [TRUST, MCP]) expect(paneModal(draftRows(multiline, rows))).toBeNull()
+    }
+  })
+
+  // With no box found, the whole screen was read, the draft's rows among it.
+  it('reads no dialog in the rows of a draft taller than the pane', () => {
+    for (const name of ['darwin', 'win32'] as const) {
+      on(name)
+      for (const rows of [['  then it asks Do you want to proceed? before each step'], TRUST]) {
+        expect(composerState(tall(rows))).toBe('ready')
+        expect(paneModal(tall(rows))).toBeNull()
+      }
+    }
+  })
+
+  // With no `❯` row, the trust dialog was looked for on the whole screen.
+  it('on Windows, reads no trust dialog quoted in the conversation over the `>` box', () => {
+    on('win32')
+    const quoted = windowsBox(multiline, ['⏺ The first screen asked:', TRUST[0], '  ❯ No, exit', TRUST[1]])
+    expect(composerState(quoted)).toBe('ready')
+    expect(paneModal(quoted)).toBeNull()
+  })
+})
+
+describe('a dialog Claude Code draws in place of its prompt box', () => {
+  it('still reads the real permission prompts', () => {
+    for (const name of ['darwin', 'win32'] as const) {
+      on(name)
+      for (const file of ['permission-claude.txt', 'permission-claude-edit.txt', 'permission-claude-plan.txt']) {
+        expect(paneModal(permission(file))).toBe('permission')
+      }
+    }
+  })
+
+  it('still reads a ruled dialog under a capped box', () => {
+    for (const capture of capped) {
+      const lines = capture.split('\n')
+      const footer = lines.findIndex(line => /^ {2}⏵⏵ auto mode on/.test(stripVTControlCharacters(line)))
+      lines[footer] = `${RULE}\n Do you want to proceed?\n ❯ 1. Yes\n   2. No`
+      expect(paneModal(lines.join('\n'))).toBe('permission')
+    }
+  })
+
+  it('still reads a ruled dialog under a draft taller than the pane', () => {
+    for (const name of ['darwin', 'win32'] as const) {
+      on(name)
+      expect(paneModal(tall([]).replace(FOOTER, `${RULE}\n Do you want to proceed?\n ❯ 1. Yes\n   2. No`))).toBe('permission')
+    }
+  })
+
+  // A box left in the scrollback over the dialog, its draft saying the dialog's words too, is not the prompt box now:
+  // the dialog under it still holds.
+  it('still reads the dialog under a box left in the scrollback', () => {
+    const lines = permission('permission-claude.txt').split('\n')
+    const echo = lines.findIndex(line => stripVTControlCharacters(line).startsWith('❯ Run this exact command'))
+    lines.splice(echo - 1, 3, RULE, '❯ check it, Do you want to proceed?', RULE)
+    expect(paneModal(lines.join('\n'))).toBe('permission')
+  })
+})

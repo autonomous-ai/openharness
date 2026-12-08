@@ -215,6 +215,9 @@ function promptMarker(engine: AgentEngine): RegExp {
 
 /** One `─` may end it: Claude Code's top rule after `/rename` is `───…─── name ─` (claude/composer.ts, task #2428). */
 const COMPOSER_RULE = /^[─━]{3,}(?:.*[─━])?\s*$/
+/** A row of a rule, cleaned only when it holds a rule's character: rows are read from the edge of the screen many times a
+ *  reading, and cleaning each made a reading on Windows a tenth slower (#4820). */
+const ruled = (line: string) => /[─━]/.test(line) && COMPOSER_RULE.test(stripAnsi(line))
 /** A row only Claude Code's own footer draws: its shortcut hint, or its permission mode with the key that cycles it. Claude
  *  Code cuts the row at the pane's width, so its start is enough: a mode's `⏵⏵`/`⏸`, or `? for sh…`. A 42-column pane on
  *  DESKTOP-0TFH0OJ (2026-10-26) showed `⏵⏵ bypass permissions on (shift+tab to`, its composer read as absent, and every
@@ -231,12 +234,14 @@ const CLAUDE_FOOTER = /^\s+(?:\? for sh|[⏵⏸]+\s|paste again|.*\(shift\+tab t
  */
 export function claudeWindowsComposer(lines: string[]): number {
   if (process.platform !== 'win32') return -1
-  const visible = lines.map(stripAnsi)
-  const bottom = visible.findLastIndex((line) => COMPOSER_RULE.test(line))
-  const below = visible.slice(bottom + 1)
-  if (bottom < 2 || below.some((line) => line.trim() && !/^\s/.test(line)) || !below.some((line) => CLAUDE_FOOTER.test(line))) return -1
-  const top = visible.slice(0, bottom).findLastIndex((line) => COMPOSER_RULE.test(line))
-  return top >= 0 && top + 1 < bottom && /^>(?:[\u00a0 ]|$)/.test(visible[top + 1]) ? top + 1 : -1
+  // Rows are cleaned from the bottom up, only as far as the box: every screen read calls this several times, the dialog
+  // readers' among them (#4820), and cleaning every row of each made a reading slower.
+  const bottom = lines.findLastIndex(ruled)
+  if (bottom < 2) return -1
+  const below = lines.slice(bottom + 1).map(stripAnsi)
+  if (below.some((line) => line.trim() && !/^\s/.test(line)) || !below.some((line) => CLAUDE_FOOTER.test(line))) return -1
+  const top = lines.findLastIndex((line, index) => index < bottom && ruled(line))
+  return top >= 0 && top + 1 < bottom && /^>(?:[\u00a0 ]|$)/.test(stripAnsi(lines[top + 1])) ? top + 1 : -1
 }
 
 /** Claude Code's prompt box's top rule over a draft it caps (`─── ↑ 12 more ───`, 2.1.339, #4815), read untrimmed: only
@@ -300,16 +305,49 @@ function currentPaneUi(rawLines: string[], promptIndex: number): string {
 
 export function paneModal(engine: AgentEngine, capture: string, readTakeover: Takeover = () => null): PaneTakeover | 'permission' | 'menu' | null {
   const rawLines = capture.split('\n')
-  // Claude Code's box capped over a tall draft shows no `❯` row: read from the person's last message, the reply above the
-  // box held the Enter as a dialog's (#4815).
-  const prompt = latestPromptLine(rawLines, promptMarker(engine))
-  const currentUi = currentPaneUi(rawLines, engine === 'claude' ? Math.max(prompt, claudeCappedRule(rawLines)) : prompt)
+  // Claude Code's dialogs are read from its prompt box's bottom rule. With no box, one is drawn in its place: read from the
+  // latest prompt line, the person's last message.
+  const box = engine === 'claude' ? claudeBoxBottom(rawLines) : -1
+  const currentUi = currentPaneUi(rawLines, box >= 0 ? box : latestPromptLine(rawLines, promptMarker(engine)))
   const takeover = readTakeover(capture, currentUi)
   if (takeover) return takeover
   // Below the prompt line: that line is the composer, or the echo of the last message, and either can
-  // hold anything a person typed.
+  // hold anything a person typed. Claude Code's box's bottom rule holds nothing typed.
   if (PERMISSION_UI.test(currentUi.slice(currentUi.indexOf('\n') + 1))) return 'permission'
   return DIALOG_UI.test(currentUi.replace(/Starting MCP servers?/gi, '')) ? 'menu' : null
+}
+
+/**
+ * The line of Claude Code's prompt box's bottom rule, or -1 with no box on screen: its dialogs are read below it, where
+ * only the footer and what it draws under the box are (#4815's ruled dialog under a capped box). Read from the `❯` row
+ * down, a draft's own rows said "Do you want to proceed?" and held every message to that agent as a permission prompt;
+ * on Windows, where the box's marker is `>`, no prompt row was found and a question anywhere in the conversation held
+ * them (#4820). The box is the latest `❯` at the edge under a rule, the `>` box on Windows, the capped top rule over a
+ * tall draft, which shows no `❯` row, or a draft taller than the pane (claudeTallDraftBottom). Only rows that hold a `❯`
+ * are cleaned: cleaning each made a reading slower (claudeCappedRule).
+ */
+export function claudeBoxBottom(rawLines: string[]): number {
+  const boxed = rawLines.findLastIndex((line, index) => index > 0 && line.includes('❯')
+    && /^❯(?:\s|$)/.test(stripAnsi(line)) && COMPOSER_RULE.test(stripAnsi(rawLines[index - 1])))
+  const top = Math.max(boxed, claudeWindowsComposer(rawLines), claudeCappedRule(rawLines))
+  return top < 0 ? claudeTallDraftBottom(rawLines) : rawLines.findIndex((line, index) => index > top && ruled(line))
+}
+
+/**
+ * The bottom rule of Claude Code's prompt box under a draft taller than the pane, or -1. Before 2.1.339 the box outgrows
+ * the pane: its top rule and `❯` row scroll off, and the screen shows the draft's further rows, indented or blank, down
+ * to the bottom rule. Read as no box, the whole screen was read, and a draft saying "Do you want to proceed?" held every
+ * message as a permission prompt (#4820). The layout composer.ts reads as the box: the first rule, every row above it
+ * blank or indented two spaces; a dialog's rows are indented one column, the conversation's start at the edge. Rows are
+ * cleaned from the top only until one is not the draft's, which on a screen with no box is its first few.
+ */
+function claudeTallDraftBottom(rawLines: string[]): number {
+  for (let index = 0; index < rawLines.length; index += 1) {
+    const line = stripAnsi(rawLines[index]).replace(/\u00a0/g, ' ')
+    if (COMPOSER_RULE.test(line)) return index > 0 ? index : -1
+    if (line.trim() && !line.startsWith('  ')) return -1
+  }
+  return -1
 }
 
 const DIALOG_UI = /Select Model(?: and Effort)?|Select Reasoning Level|Advanced Reasoning|(?<!between )Available models|Models matching|Edit Parameters|Type to filter.*Tab to edit|Esc to go back|Press enter to confirm|Do you want to proceed|Allow this action|permission required|Starting MCP servers?/i

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { composerState } from '../claude/composer.js'
-import { inspectPane } from './pane.js'
+import { inspectPane, paneModal } from './pane.js'
 import { teamHold } from './screen.js'
 
 const rule = '─'.repeat(60)
@@ -86,6 +86,15 @@ describe("Claude Code's composer on Windows", () => {
     // What it holds a new message for: the box has a message in it. The Enter for that message looks at the composer alone.
     expect(read(screen).pane).toMatchObject({ idle: false, draft: true })
     expect(composerState(screen.replace('paste again to expand', 'paste again t…'))).toBe('ready')
+  })
+
+  // #4820: with no `❯` row found, the dialog readers read the whole screen, and a reply above the box that asked "Do you
+  // want to proceed?" held every message to that agent as a permission prompt.
+  it('reads no dialog in the conversation above the `>` box', () => {
+    on('win32')
+    const asked = ['⏺ The migration is ready. Do you want to proceed?', '', claudeScreen('>')].join('\n')
+    expect(paneModal('claude', asked)).toBeNull()
+    expect(paneModal('claude', ['⏺ The migration is ready.', '', claudeScreen('>', 'Do you want to proceed?')].join('\n'))).toBeNull()
   })
 
   it('reads Mac and Linux screens as before', () => {

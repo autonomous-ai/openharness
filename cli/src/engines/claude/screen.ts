@@ -1,12 +1,12 @@
 import { activity } from './activity.js'
 import type { EngineScreen, PaneTakeover, PaneView } from '../facets/screen.js'
-import { claudeCappedRule, inspectPane, paneModal as readModal, stripAnsi } from '../kit/pane.js'
+import { claudeBoxBottom, inspectPane, paneModal as readModal, stripAnsi } from '../kit/pane.js'
 import { locateQuestionPane } from '../kit/questionPane.js'
 import { assembleScreen } from '../kit/screen.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
 import { maskPaneView } from '../../lib/paneQuestionMask.js'
 import { SgrCarry } from '../../lib/sgrCarry.js'
-import { CLAUDE_RULE, composerState } from './composer.js'
+import { composerState } from './composer.js'
 
 export function questionPane(capture: string): PaneView {
   const found = locateQuestionPane(capture)
@@ -61,11 +61,11 @@ export const screen: EngineScreen = {
 function takeover(capture: string): PaneTakeover | null {
   const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
   const bottom = lines.filter(line => line.trim()).slice(-3)
-  // Under a titled rule too (a session renamed with `/rename`, composer.ts): with no composer found, every dialog's words
-  // were looked for anywhere on the screen, the transcript above the prompt included (task #2428). And a box capped over
-  // a tall draft, from its top rule: it shows no `❯` row (#4815).
-  const composer = Math.max(lines.findLastIndex((line, index) => /^\s*❯/.test(line) && index > 0
-    && (/^\s*[─━]{8,}\s*$/.test(lines[index - 1]) || CLAUDE_RULE.test(lines[index - 1].trim()))), claudeCappedRule(lines))
+  // Below the prompt box's bottom rule, as kit/pane.ts reads Claude Code's other dialogs: with the box not found, under a
+  // titled rule (`/rename`, task #2428) or on Windows under its `>` box, the trust question quoted in the transcript read
+  // as the trust dialog open, and read from the `❯` row down, a draft quoting it did (#4820). With no box, a dialog is
+  // drawn in its place: looked for anywhere on the screen.
+  const composer = claudeBoxBottom(lines)
   const shown = (...patterns: RegExp[]) => patterns.every(pattern => lines.findLastIndex(line => pattern.test(line)) > composer)
   if (claudeRewindMenuOpen(capture)) return 'rewind'
   if (bottom.some((line) => CLAUDE_TRANSCRIPT_FOOTER.test(line))) return 'transcript'
