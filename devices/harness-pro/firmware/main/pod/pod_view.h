@@ -38,18 +38,22 @@ int pod_scroll_max(const pod_nav_t *, const pod_model_t *);
 bool pod_hit_add(pod_out_frame_t *, int x, int y, int w, int h, pod_action_t action, int arg);
 bool pod_hit_add_id(pod_out_frame_t *, int x, int y, int w, int h, pod_action_t action, int arg, const char *id);
 // Home's pages in order: the Notices card (POD_HOME_NOTICES) while there are notices, the Working card (POD_HOME_WORKING) while an agent works,
-// then the list: the tabs 0..n-1, or the app cards POD_HOME_APP0 + k (pod_home_apps). The TABS frame's scroll is one of these values.
-enum { POD_HOME_NOTICES = -2, POD_HOME_WORKING = -1, POD_HOME_APP0 = 32, POD_HOME_PAGES_MAX = POD_TABS_MAX + 2 };
-_Static_assert(POD_HOME_APP0 >= POD_TABS_MAX, "an app page is never a tab index");
-_Static_assert(POD_HOME_PAGES_MAX >= POD_APPS_MAX + 2, "Notices, Working and every app card fit the page list");
+// then the list: the tabs 0..n-1, or the app cards POD_HOME_APP0 + k (pod_home_apps), led by the Harness card (POD_HOME_HARNESS) on
+// level 1. The TABS frame's scroll is one of these values.
+enum { POD_HOME_NOTICES = -2, POD_HOME_WORKING = -1, POD_HOME_APP0 = 32, POD_HOME_HARNESS = POD_HOME_APP0 - 1,
+       POD_HOME_PAGES_MAX = POD_TABS_MAX + 2 };
+_Static_assert(POD_HOME_HARNESS >= POD_TABS_MAX, "the Harness card and the app pages are never a tab index");
+_Static_assert(POD_HOME_PAGES_MAX >= POD_APPS_MAX + 3, "Notices, Working, the Harness card and every app card fit the page list");
 #define POD_APP_HARNESS "harness"   // the app id of Harness itself: its agents are the tabs
 int pod_home_working(const pod_model_t *);                           // agents working now (pod_model_eff)
-// The Tabs | Apps pill: a window, the daemon's apps.switch, and another app (an app row with agents that is not Harness).
+// The pill condition: a window, the daemon's apps.switch, and another app (an app row with agents that is not Harness). While it
+// holds, Home has two levels: level 1 the app list (the Harness card, then the other apps' cards), level 2 Harness's tabs with
+// the Tabs | Apps pill.
 bool pod_home_switch(const pod_model_t *);
-// The app cards: indices into m->apps in the daemon's order, the rows with agents, minus Harness while the pill shows (its tabs are
-// the other list). Returns how many (out may be NULL).
+// The app cards: indices into m->apps in the daemon's order, the rows with agents, minus Harness while the pill condition holds
+// (the Harness card stands for it). Returns how many (out may be NULL).
 int pod_home_app_cards(const pod_model_t *, uint8_t *out, int cap);
-// Home lists the app cards: with no window, whenever there is one; with the pill, when the person chose Apps (nav->home_apps).
+// Home lists the app cards: with no window, whenever there is one; with the pill condition, on level 1 (!nav->home_tabs).
 bool pod_home_apps(const pod_nav_t *, const pod_model_t *);
 // The agents of an app's ring, in the order of the latest agents.* list (the daemon's, as the round dial shows it; never
 // sorted by state here): the agents on that list whose host is app_id, only while it is the app shown (the daemon sends

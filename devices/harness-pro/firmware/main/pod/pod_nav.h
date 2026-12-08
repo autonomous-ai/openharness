@@ -45,7 +45,8 @@ typedef struct {
     bool sent_seen;        // the model has marked sent_agent's optimistic Working (pod_model_sent) since the stop tap
     char seen_agent[ID_MAX];   // the open agent as pod_nav_flip_recaps last saw it (empty: none), and whether it was
     bool seen_active;          // WORKING or ASKING then: the Recap -> Agent flip fires on that edge, not on the level
-    bool home_apps;            // the pill's Apps cell is chosen (pod_home_apps); cleared when the pill goes
+    bool home_tabs;            // Home's level 2, Harness's tabs (false, the zeroed nav, is level 1: pod_home_apps). Set by the Harness
+                               // card, the pill's cells, a swipe across the tabs and Home from a tab's room; kept when the pill goes
     char home_app[CABLE_APP_ID_MAX];   // the app card Home is on, by id ("" none): an apps frame that reorders the list never moves the person
     pod_card_t card;
 } pod_nav_t;
@@ -65,11 +66,13 @@ typedef enum {
     POD_A_FOLLOW,       // arg: index into model->agents: open that agent from anywhere (Inbox rows with no unread entry); the glue resolves the id
     POD_A_SCROLL,       // arg: signed delta added to the top frame's scroll (clamped to >= 0): rows, whatever the screen draws as one.
     POD_A_ENTER_TAB,    // arg: tab index, only from the TABS frame: push the TAB frame and the tab's first agent (AGENT_OPEN). An empty or unknown tab: nothing.
-    // The pill's two cells, on Home only (depth 1, while the pill shows). Device-local: no effect. Apps lands on the first app card,
-    // Tabs on the window's selected tab (else the first). A tap on the cell already chosen does nothing.
+    // On Home only (depth 1, while the pill condition holds). Device-local: no effect. TABS (the Harness card, or the pill's Tabs
+    // cell) goes from level 1 to level 2, on the window's selected tab (else the first); APPS (the pill's Apps cell) from level 2 to
+    // level 1, on the Harness card. A tap from the other level does nothing.
     POD_A_HOME_TABS, POD_A_HOME_APPS,
     POD_A_PICK_APP,     // arg: index into model->apps (the hit's id: the app id), on Home only: APP_PICK for a row with agents. When the
-                        // ring is already here (pod_nav_open_app) its room opens at once, else the stack stays; Harness never opens one
+                        // ring is already here (pod_nav_open_app) its room opens at once, else the stack stays; Harness never opens one,
+                        // it sets level 2 (its tabs show when the window opens)
     // The card screen's hits: the glue handles them, pod_nav_act ignores them.
     POD_A_NEED,         // a Notices row: arg its index, the hit's id the row id
     POD_A_NEED_ASIDE,   // the card's ✕
@@ -119,7 +122,7 @@ int pod_nav_list(const pod_nav_t *, const pod_model_t *, const pod_agent_t *out[
 const char *pod_nav_origin(const pod_nav_t *, const pod_model_t *);
 bool pod_nav_follow(pod_nav_t *, pod_model_t *, const char *agent_id, uint32_t now_ms);
 bool pod_nav_follow_tab(pod_nav_t *, pod_model_t *);   // The app window's selected tab changed: Home's card or the room follows (device-local)
-// The app's ring is here: Home on the app's card (Apps chosen when the pill shows), then TAB (POD_TAB_APP, the app id) and the
+// The app's ring is here: Home on the app's card (level 1 while the pill condition holds), then TAB (POD_TAB_APP, the app id) and the
 // room of the app's first agent (on its recap by the usual rule). No effect: the pick already brought the app forward. False,
 // the stack untouched, when the app is not the app shown, has no agents, or TALK is on top.
 bool pod_nav_open_app(pod_nav_t *, pod_model_t *, const char *app_id);

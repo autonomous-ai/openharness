@@ -50,7 +50,7 @@ int pod_home_app_cards(const pod_model_t *m, uint8_t *out, int cap)
 bool pod_home_apps(const pod_nav_t *nav, const pod_model_t *m)
 {
     if (!m->has_window) return pod_home_app_cards(m, NULL, 0) > 0;
-    return pod_home_switch(m) && nav->home_apps;
+    return pod_home_switch(m) && !nav->home_tabs;
 }
 int pod_app_agents(const pod_model_t *m, const char *app_id, const pod_agent_t *out[], int max)
 {
@@ -68,11 +68,11 @@ int pod_app_agents(const pod_model_t *m, const char *app_id, const pod_agent_t *
     for (; got < n && got < max; got++) out[got] = ring[got];
     return got;
 }
-// The list's first page and its end: the tabs, or the app cards.
+// The list's first page and its end: the tabs, or the app cards, led on level 1 by the Harness card (the page just before them).
 static int list_end(const pod_nav_t *nav, const pod_model_t *m, int *first)
 {
     if (!pod_home_apps(nav, m)) { *first = 0; return m->tab_count; }
-    *first = POD_HOME_APP0;
+    *first = m->has_window ? POD_HOME_HARNESS : POD_HOME_APP0;
     return POD_HOME_APP0 + pod_home_app_cards(m, NULL, 0);
 }
 static void put(int16_t *out, int cap, int *n, int page) { if (out && *n < cap) out[*n] = (int16_t)page; (*n)++; }
