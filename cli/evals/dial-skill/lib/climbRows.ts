@@ -32,7 +32,7 @@ export interface Row {
   status: string
   tags: string[]
   /** A result row's agent and judge retries, when there were any. */
-  meta?: { harness_sha?: string; rubric_sha?: string; scenario?: string; retries?: number; judge_retries?: number }
+  meta?: { harness_sha?: string; rubric_sha?: string; scenario?: string; retries?: number; judge_retries?: number; follow_up?: string }
   grade: Record<string, number>
   /** The judge's reasons, until a scrub moves them to private.jsonl. */
   explanation?: Record<string, string>
