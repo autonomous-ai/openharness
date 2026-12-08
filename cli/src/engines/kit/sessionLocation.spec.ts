@@ -77,7 +77,7 @@ it('holds duplicate transcripts instead of accepting the first project', async (
 })
 it('allows two project links to name the same native file', async () => {
   cursor('p'); symlinkSync(join(root, 'projects', 'p'), join(root, 'projects', 'alias'))
-  await expect(lookup()).resolves.toMatch(/\/(p|alias)\/agent-transcripts\//)
+  await expect(lookup()).resolves.toMatch(/[\\/](p|alias)[\\/]agent-transcripts[\\/]/)
 })
 it('holds an unreadable competitor after finding a usable transcript', async () => {
   cursor('first'); const second = cursor('second')
