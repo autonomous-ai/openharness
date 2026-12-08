@@ -147,6 +147,42 @@ static ht_need_t need_row(const char *id, const char *agent, const char *name, c
     r.act = act;
     return r;
 }
+static int count_kind(int kind) { int n = 0; for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == kind; return n; }
+static const ht_run_t *fade_run(bool solid_top)
+{
+    for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == POD_FADE && (bool)S.runs[i].text[0] == solid_top) return &S.runs[i];
+    return NULL;
+}
+static bool rect_run(int kind, int x, int y, int w, int h, uint16_t fg)
+{
+    for (int i = 0; i < S.count; i++) {
+        const ht_run_t *r = &S.runs[i];
+        if (r->pro_kind == kind && r->x == x && r->y == y && r->w == w && r->pro_height == h && r->fg == fg) return true;
+    }
+    return false;
+}
+// The recap's text rows (the ph_rg_36 runs) in drawing order; returns how many there are.
+static int recap_texts(const ht_run_t **out, int cap)
+{
+    int n = 0;
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == K_TEXT && S.runs[i].pro_font == &ph_rg_36) { if (n < cap) out[n] = &S.runs[i]; n++; }
+    return n;
+}
+// A recap that wraps to exactly n rows under either font: n words, each wider than half a row and no wider than a row.
+static void recap_rows(char *out, size_t cap, int n)
+{
+    size_t pos = 0;
+    out[0] = 0;
+    for (int i = 0; i < n; i++) {
+        char w[32];
+        snprintf(w, sizeof w, "Row%02d-of-the-long-recap", i + 1);
+        CHECK(ht_pro_width(&ph_rg_36, w) > 266 && ht_pro_width(&ph_rg_36, w) <= 532);
+        pos += (size_t)snprintf(out + pos, cap - pos, "%s%s", i ? " " : "", w);
+        CHECK(pos < cap);
+    }
+}
+static bool ends_with_ellipsis(const ht_run_t *r) { const size_t n = strlen(r->text); return n >= 3 && !strcmp(r->text + n - 3, "\xe2\x80\xa6"); }
 
 int main(void) {
     {   // Home's equaliser: four 8 px bars 5 px apart, anchored at the bottom of a 36 px box, 40..100 % tall, moving with the clock
@@ -803,7 +839,7 @@ int main(void) {
                 fresh(); ph_view_recap(&F, &RN, &R, r0);
                 check_baked();
                 CHECK(pod_scroll_max(&RN, &R) == 0 && pod_scroll_pitch(&RN) == 0);
-                // a long recap is fitted into the bubble: wrapped, the last visible row cut with an ellipsis, no scrolling
+                // a long recap keeps the full bubble and scrolls inside it: row 8 whole, a bottom fade, the bubble's drag hit (no nav scroll)
                 char big[1000];
                 big[0] = 0;
                 for (int i = 0; strlen(big) < 900; i++) { char t[40]; snprintf(t, sizeof t, "Sentence %d is here. ", i + 1); strcat(big, t); }
@@ -815,7 +851,8 @@ int main(void) {
                     int rows = 0;
                     const ht_run_t *last = NULL;
                     for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == K_TEXT && S.runs[i].pro_font == &ph_rg_36) { rows++; last = &S.runs[i]; }
-                    CHECK(rows >= 5 && last && last->w <= 532 + 2 && last->fg == ht_rgb(PH_LETTER_MORE) && !strcmp(last->text + strlen(last->text) - 3, "\xe2\x80\xa6"));
+                    CHECK(rows == 8 && last && last->w <= 532 + 2 && last->fg == ht_rgb(PH_LETTER_INK) && !ends_with_ellipsis(last));
+                    CHECK(count_kind(POD_FADE) == 1 && fade_run(false) && hits_of(POD_A_RECAP_TEXT) == 1 && F.hit_count == 1);
                     CHECK(text_prefix("Sentence 1 ") && !text_prefix("Sentence 40") && ph_runs(&F) <= HT_RUNS);
                     printf("runs recap-long %d\n", ph_runs(&F));
                 }
@@ -889,11 +926,11 @@ int main(void) {
                     const ht_run_t *nm = text_run("backend");
                     CHECK(nm && nm->x == 160 && nm->fg == ht_rgb(PH_ROOM_INK));
                     CHECK(nm->y > by + bh + 18 && nm->y < by + gh);
-                    CHECK(!text_prefix("\xe2\x9c\x93") && !text_prefix("\xc3\x97") && F.hit_count == 0 && ph_runs(&F) <= HT_RUNS);
+                    CHECK(!text_prefix("\xe2\x9c\x93") && !text_prefix("\xc3\x97") && ph_runs(&F) <= HT_RUNS);
+                    CHECK(F.hit_count == (c == 2) && hits_of(POD_A_RECAP_TEXT) == (c == 2));   // only the long recap scrolls in its bubble
                     const ht_run_t *last = NULL;
                     for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == K_TEXT && S.runs[i].pro_font == &ph_rg_36) last = &S.runs[i];
-                    if (c == 2) CHECK(last && last->fg == ht_rgb(PH_LETTER_MORE) && !strcmp(last->text + strlen(last->text) - 3, "\xe2\x80\xa6"));
-                    else CHECK(last && last->fg == ht_rgb(PH_LETTER_INK));
+                    CHECK(last && last->fg == ht_rgb(PH_LETTER_INK) && !ends_with_ellipsis(last));
                 }
                 pod_model_recap(&R, "b", "Done! The checkout test is fixed. I also tidied the fixtures.", false);
             }
@@ -909,6 +946,128 @@ int main(void) {
             CHECK(!text_prefix("\xc3\x97"));
             CHECK(ph_runs(&F) <= HT_RUNS);
             printf("runs recap-failed %d\n", ph_runs(&F));
+
+            // a recap of more than 8 rows: up to 16 kept, a window of 8 scrolled by the frame's px, fades at the edges with more, the
+            // bubble's drag hit carrying the scroll end. The view's wrap cache lives across this whole binary: a case that presets an
+            // offset renders its text at 0 first (a changed text of the same agent starts at row 1, A2).
+#define RECAP_AT(off) do { RN.stack[2].scroll = (int16_t)(off); fresh(); ph_view_recap(&F, &RN, &R, r0); } while (0)
+            {
+                static char lr[1200];
+                const ht_run_t *t[24];
+                const uint16_t paper = ht_rgb(PH_LETTER), ground = ht_rgb(PH_ROOM_BG);
+
+                // 8 rows: as today, no fade, no hit, the last row whole
+                recap_rows(lr, sizeof lr, 8);
+                pod_model_recap(&R, "b", lr, false);
+                ROOM("b", POD_V_RECAP);
+                RECAP_AT(0);
+                CHECK(rect_run(K_RECT_AA, 60, 78, 600, 424, paper) && recap_texts(t, 24) == 8 && count_kind(POD_FADE) == 0);
+                CHECK(hits_of(POD_A_RECAP_TEXT) == 0 && F.hit_count == 0 && t[7]->fg == ht_rgb(PH_LETTER_INK) && !ends_with_ellipsis(t[7]));
+
+                // 12 rows at 0: rows 1..8, row 8 whole in ink, the bottom fade, the hit over the bubble, end (12 - 8) * 46
+                recap_rows(lr, sizeof lr, 12);
+                pod_model_recap(&R, "b", lr, false);
+                RECAP_AT(0);
+                CHECK(rect_run(K_RECT_AA, 60, 78, 600, 424, paper) && recap_texts(t, 24) == 8);
+                CHECK(!strcmp(t[0]->text, "Row01-of-the-long-recap") && !strcmp(t[7]->text, "Row08-of-the-long-recap") && t[7]->fg == ht_rgb(PH_LETTER_INK));
+                CHECK(count_kind(POD_FADE) == 1 && fade_run(false) && fade_run(false)->x == 94 && fade_run(false)->y == 446 && fade_run(false)->w == 532 && fade_run(false)->pro_height == 28);
+                {
+                    const pod_hit_t *h = nth_hit(POD_A_RECAP_TEXT, 0);
+                    CHECK(F.hit_count == 1 && h && h->x == 60 && h->y == 78 && h->w == 600 && h->h == 424 && h->arg == 184);
+                }
+                CHECK(ph_runs(&F) <= HT_RUNS);
+
+                // 12 rows at 69: rows 2..10 (a row shows once 4 px of it are in the window), both fades, the overflow covered
+                RECAP_AT(69);
+                CHECK(recap_texts(t, 24) == 9 && !strcmp(t[0]->text, "Row02-of-the-long-recap") && !strcmp(t[8]->text, "Row10-of-the-long-recap"));
+                CHECK(count_kind(POD_FADE) == 2 && fade_run(true)->y == 106 && fade_run(false)->y == 446);
+                CHECK(rect_run(K_RECT, 94, 60, 532, 18, ground) && rect_run(K_RECT, 94, 78, 532, 28, paper));
+                CHECK(rect_run(K_RECT, 94, 474, 532, 28, paper) && rect_run(K_RECT, 94, 502, 532, 18, ground));
+                printf("runs recap-scroll %d\n", ph_runs(&F));
+                CHECK(ph_runs(&F) <= HT_RUNS);
+
+                // the end and past it: rows 5..12 with the top fade only; below 0 draws as 0
+                const int ends[2] = {184, 9999};
+                for (int k = 0; k < 2; k++) {
+                    RECAP_AT(ends[k]);
+                    CHECK(recap_texts(t, 24) == 8 && !strcmp(t[0]->text, "Row05-of-the-long-recap") && !strcmp(t[7]->text, "Row12-of-the-long-recap"));
+                    CHECK(count_kind(POD_FADE) == 1 && fade_run(true) && hits_of(POD_A_RECAP_TEXT) == 1 && nth_hit(POD_A_RECAP_TEXT, 0)->arg == 184);
+                }
+                RECAP_AT(-40);
+                CHECK(recap_texts(t, 24) == 8 && !strcmp(t[0]->text, "Row01-of-the-long-recap") && count_kind(POD_FADE) == 1 && fade_run(false));
+
+                // 20 rows: 16 kept, end 368; row 16 lighter and cut with an ellipsis, row 17 never drawn
+                recap_rows(lr, sizeof lr, 20);
+                pod_model_recap(&R, "b", lr, false);
+                RECAP_AT(0);
+                CHECK(nth_hit(POD_A_RECAP_TEXT, 0) && nth_hit(POD_A_RECAP_TEXT, 0)->arg == 368);
+                CHECK(recap_texts(t, 24) == 8 && !strcmp(t[7]->text, "Row08-of-the-long-recap") && t[7]->fg == ht_rgb(PH_LETTER_INK));
+                RECAP_AT(368);
+                {
+                    const int n = recap_texts(t, 24);
+                    CHECK(n == 8 && !strncmp(t[n - 1]->text, "Row16", 5) && ends_with_ellipsis(t[n - 1]) && t[n - 1]->fg == ht_rgb(PH_LETTER_MORE));
+                    CHECK(!text_prefix("Row17") && count_kind(POD_FADE) == 1 && fade_run(true) && ph_runs(&F) <= HT_RUNS);
+                }
+
+                // A2: the same text keeps its place; a new text of the same agent starts at row 1
+                recap_rows(lr, sizeof lr, 12);
+                pod_model_recap(&R, "b", lr, false);
+                RECAP_AT(0);
+                RECAP_AT(100);
+                CHECK(RN.stack[2].scroll == 100 && recap_texts(t, 24) >= 1 && !strcmp(t[0]->text, "Row03-of-the-long-recap"));
+                recap_rows(lr, sizeof lr, 14);
+                pod_model_recap(&R, "b", lr, false);
+                fresh(); ph_view_recap(&F, &RN, &R, r0);
+                CHECK(RN.stack[2].scroll == 0 && recap_texts(t, 24) == 8 && !strcmp(t[0]->text, "Row01-of-the-long-recap"));
+                // another agent's recap, its frame preset: its first render keeps the offset
+                pod_model_recap(&R, "d", lr, false);
+                ROOM("d", POD_V_RECAP);
+                RECAP_AT(100);
+                CHECK(RN.stack[2].scroll == 100 && recap_texts(t, 24) >= 1 && !strcmp(t[0]->text, "Row03-of-the-long-recap"));
+                pod_model_recap(&R, "d", NULL, false);
+
+                // the Agent frame of an idle agent with a long recap (a render before the nav's flip): the same rows and hit
+                recap_rows(lr, sizeof lr, 12);
+                pod_model_recap(&R, "b", lr, false);
+                ROOM("b", POD_V_AGENT);
+                fresh(); ph_view_agent(&F, &RN, &R, r0);
+                CHECK(recap_texts(t, 24) == 8 && !strcmp(t[0]->text, "Row01-of-the-long-recap") && count_kind(POD_FADE) == 1);
+                CHECK(F.hit_count == 1 && nth_hit(POD_A_RECAP_TEXT, 0) && nth_hit(POD_A_RECAP_TEXT, 0)->y == 78 && nth_hit(POD_A_RECAP_TEXT, 0)->arg == 184);
+
+                // failed and long: the covers and both fades in the pink fill, never the blue letter's
+                pod_model_recap(&R, "f", lr, false);
+                ROOM("f", POD_V_RECAP);
+                RECAP_AT(0);
+                RECAP_AT(69);
+                {
+                    const uint16_t pink = ht_rgb(0xF3D9DA);
+                    CHECK(count_kind(POD_FADE) == 2 && fade_run(true)->fg == pink && fade_run(false)->fg == pink);
+                    CHECK(rect_run(K_RECT, 94, 78, 532, 28, pink) && rect_run(K_RECT, 94, 474, 532, 28, pink));
+                    for (int i = 0; i < S.count; i++) CHECK(S.runs[i].fg != paper || S.runs[i].pro_kind == K_TEXT);
+                }
+                pod_model_recap(&R, "f", NULL, false);
+
+                // malformed text far over 16 rows (stray continuation bytes, words wider than a row): rows never empty, end 368
+                {
+                    static char bad[2001];
+                    char part[400];
+                    memset(part, 'W', sizeof part);
+                    part[0] = (char)0xbf; part[1] = (char)0x80; part[5] = ' '; part[6] = (char)0xe2; part[7] = (char)0x82;
+                    for (int k = 0; k < 5; k++) memcpy(bad + k * 400, part, 400);
+                    bad[2000] = 0;
+                    pod_model_recap(&R, "b", bad, false);
+                    ROOM("b", POD_V_RECAP);
+                    RECAP_AT(0);
+                    const int offs[3] = {0, 100, 368};
+                    for (int k = 0; k < 3; k++) {
+                        RECAP_AT(offs[k]);
+                        for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == K_TEXT) CHECK(S.runs[i].text[0]);
+                        CHECK(nth_hit(POD_A_RECAP_TEXT, 0) && nth_hit(POD_A_RECAP_TEXT, 0)->arg == 368 && ph_runs(&F) <= HT_RUNS);
+                    }
+                }
+                pod_model_recap(&R, "b", "Done! The checkout test is fixed. I also tidied the fixtures.", false);
+            }
+#undef RECAP_AT
 
             // question: the ASK scene, the question in a speech bubble, no answers, no mic, no YOU bubble
             ROOM("q", POD_V_AGENT);
