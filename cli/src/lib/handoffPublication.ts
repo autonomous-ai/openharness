@@ -64,8 +64,12 @@ async function sync(flushes: Flushes, path: string, directory = false): Promise<
     // A successful disk flush may outlive one inspection budget. Retain the original
     // identity and bound its fresh verification; the request's deadline is never renewed.
     const route = files.paths.snapshot()
-    // Windows cannot flush a directory handle (secureState.ts `syncStateDirectory`); NTFS journals the names.
-    if (!directory || directorySyncSupported()) await flushes.flush(fd, info)
+    // Windows flushes only a handle open for writing, and this one is read-only: its fsync is EPERM there, a file's as a
+    // directory's (secureState.ts `syncStateDirectory`; NTFS journals the names), which held every second handoff in a
+    // project (#4919). Nor is a file reopened for writing: that changes its ctime on some machines, which the receipt's
+    // and the exclusion's versions compare (windowsFiles.ts `unchangedFlushFlags`). `createFile` flushed each file this
+    // publication relies on through the handle that wrote it, before its link or rename.
+    if (directorySyncSupported()) await flushes.flush(fd, info)
     verifyNativePathFacts(route)
   } finally { closeSync(fd) }
 }
