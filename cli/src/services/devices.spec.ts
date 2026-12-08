@@ -9003,6 +9003,21 @@ describe('herdr\'s agents, over its socket (docs/specs/2026-11-16-device-herdr.m
     expect(host().needRows()).toEqual([expect.objectContaining({ agentId: ID, act, where: 'herdr' })])
   })
 
+  // With no mod polling, herdr's list naming the session in that pane is what lets the card's words be typed there: its read
+  // of the pane checks that session right before them (herdr.ts `pins`).
+  it('a Voice on the card of an agent heard by its hooks, in a pane herdr\'s list names its session in, is typed there by herdr with the card quoted', async () => {
+    const listener = fakeListener()
+    const { herdr, live, port } = withHerdr({ listen: listener.listen })
+    await live([listing({ agent_session: { kind: 'id', agent: 'claude', value: 'sess-1' } })])
+    port.observed(hook('session-start'))
+    await vi.advanceTimersByTimeAsync(0)
+    const { id } = listener.notice({ text: 'Waiting · Merge it?', engine: 'claude', sessionId: 'sess-1' }) as { id: string }
+    expect(await host().sendReply(pinned(id, ID), 'Yes')).toEqual({ ok: true })
+    expect(herdr.asked.filter(([what]) => what === 'prompt')).toEqual([['prompt', PANE, 'claude',
+      `Yes\n\nMy reply to your dial notice ${id}, asked just now:\n> "Waiting · Merge it?"`, 'sess-1']])
+    expect(host().needRows()).toEqual([])
+  })
+
   // herdr types them, and the start they begin reads as the person's: a prompt hook ends no card of that session until it
   // rested, as for the words the observed source sends itself (Diego, 2026-11-30).
   it('a Voice on a card of an agent herdr alone lists is on its way to its session until that rested', async () => {
