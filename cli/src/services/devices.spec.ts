@@ -11307,6 +11307,18 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(reminds()).toEqual(['claude · looked', 'claude · looked', 'claude · looked', 'claude · yes'])
     })
 
+    // Another session's message, a background command's end, a wake or /loop starts a turn too: the person's prompt is no
+    // turn's only start, and an agent that rang once is reminded again.
+    it('a relayed turn after a ring is reminded at its stop', () => {
+      const { port, listener } = devices({ now: () => Date.now() })
+      port.observed(hook('turn-start'))
+      const help = ring(listener, HELP)
+      expect(stop(listener, 'sess-1')).toEqual({ nudge: false })
+      port.observed(hook('turn-start', { relayed: true }))
+      expect(stop(listener, 'sess-1')).toEqual({ nudge: false, cards: [{ id: help, head: HELP }] })
+      expect(reminds()).toEqual(['claude · looked', 'claude · yes'])
+    })
+
     it('the reminder lists only the caller\'s own cards', () => {
       // A card back from a restart, its agent not found yet, of sess-1's session, and one of sess-2's.
       const at = Date.now()
