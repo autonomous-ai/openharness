@@ -8,6 +8,7 @@ import { env } from '../config/env.js'
 import { hermesDbPath } from '../engines/hermes/contract.js'
 import { OPENCLAW_STORE_KEPT } from '../engines/openclaw/contract.js'
 import { engineName } from './agentNames.js'
+import { errorKind } from './log.js'
 import { AgentCreationReceiptError } from './agentCreationReceipt.js'
 import type { RegisteredSession } from './registry.js'
 import { engineKeepsTranscriptFile, transcriptEvidence, transcriptLocations, transcriptNamedFor } from '../engines/transcriptBindings.js'
@@ -43,15 +44,17 @@ type History = { file?: File; missingFile?: string; database?: string; databaseF
   kept?: { what: 'engine-store'; reason: string } }
 const lit = (value: string) => "'" + value.replace(/'/g, "''") + "'"
 
-type KeptKind = 'refs' | 'dependents' | 'no-file' | 'rest'
+type KeptKind = 'refs' | 'dependents' | 'no-file' | 'rest' | 'unverified'
 /** The engine's conversation Harness cannot safely erase is kept untouched, and the delete still takes the harness out
  *  of Harness, saying what stayed and where to delete it (Ken, 2026-12-08, #4901: refusing left 8 harnesses that could
- *  never be deleted). `rest` names the folder where the engine's other files of an erased conversation stay. */
+ *  never be deleted). `rest` names the folder where the engine's other files of an erased conversation stay;
+ *  `unverified`, a proof that could not be made, names the transcript where the record has one. */
 function keptReason(s: Pick<RegisteredSession, 'engine'>, kind: KeptKind, where?: string): NonNullable<History['kept']> {
   const engine = engineName(s.engine)
   if (kind === 'rest') return { what: 'engine-store', reason: `${engine}'s other files of this conversation are kept in ${where}.` }
+  if (kind === 'unverified' && where) return { what: 'engine-store', reason: `${engine}'s conversation is kept: Harness could not verify ${where}.` }
   const why = { refs: `other ${engine} data refers to it`, dependents: `other ${engine} conversations depend on it`,
-    'no-file': 'Harness does not know its file' }[kind]
+    'no-file': 'Harness does not know its file', unverified: 'Harness could not verify it' }[kind]
   return { what: 'engine-store', reason: `${engine}'s conversation is kept: ${why}. Delete it in ${engine}.` }
 }
 
@@ -277,7 +280,7 @@ export function restoredWithoutConversation(s: RegisteredSession): boolean {
 
 export class PurgeAgentService {
   private readonly reviews = new Map<string, { session: RegisteredSession; signature: string; expires: number;
-    history: History | null; worktree?: WorktreeReview; includesWorktree: boolean; worktreeDeleted?: boolean }>()
+    history: History | null; worktree?: WorktreeReview; includesWorktree: boolean }>()
   private readonly jobs = new Set<string>()
   private readonly worktreeJobs = new Map<string, string>()
   private readonly worktreeReviews = new Map<string, { session: RegisteredSession; signature: string; expires: number; worktree: WorktreeReview }>()
@@ -398,6 +401,27 @@ export class PurgeAgentService {
     return s
   }
 
+  /** The engine's review of its conversation. A proof it cannot make keeps that conversation instead of refusing the
+   *  delete, which takes the harness out of Harness all the same (Ken, 2026-12-08, #4901). */
+  private async engineHistory(s: RegisteredSession): Promise<History> {
+    try { return await (this.deps.inspect ?? inspectNativeHistory)(s) }
+    catch (error) { return this.keptInstead(s, errorKind(error)) }
+  }
+
+  /** The engine's part, kept untouched for the rest of this delete: a proof of it failed, or its record changed
+   *  (`kind`: the failure's kind, or `changed`). */
+  private keptInstead(s: RegisteredSession, kind: string): History {
+    console.warn(`[purge] ${s.engine} conversation kept · ${kind}`)
+    return { bytes: 0, kept: keptReason(s, 'unverified', engineKeepsTranscriptFile(s.engine) ? s.transcriptPath ?? undefined : undefined) }
+  }
+
+  /** [history] while [proof], by default its own, still holds; otherwise kept. A passing failure (an EIO, the
+   *  engine-homes catalog rewritten) keeps it too: a doubtful proof never erases, and nothing is held for a retry
+   *  (PM, 2026-12-08). */
+  private proven(s: RegisteredSession, history: History, proof: () => void = () => history.verify?.()): History {
+    try { proof(); return history } catch (error) { return this.keptInstead(s, errorKind(error)) }
+  }
+
   async request(request: PurgeRequest): Promise<Record<string, unknown>> {
     let stopped = false, worktreeDeleted = false, sessionDeleted = false
     let reviewedId: string | undefined, retainReview = false, historyErased = false
@@ -411,10 +435,10 @@ export class PurgeAgentService {
       if (request.mode === 'inspect') {
         if (this.reviews.size >= 64) return fail('There are too many unexpired deletion reviews. Wait for one to finish or expire before reviewing another.')
         const signature = identity(current)
-        let history: History | null = null, checkpointFiles: File[] = [], historyReason = ''
+        // The engine's review never refuses (engineHistory): only Harness's own part can make session data unavailable.
+        let history: History | null = await this.engineHistory(current), checkpointFiles: File[] = [], historyReason = ''
         try {
           this.current(request)
-          history = await (this.deps.inspect ?? inspectNativeHistory)(current)
           checkpointFiles = checkpointsOf(current, this.deps.checkpoints).map(file)
         } catch (error) {
           if (!request.includeWorktree) throw error
@@ -444,21 +468,22 @@ export class PurgeAgentService {
       const withProcess = !!review?.session.processIdentity
       if (!review || review.signature !== identity(current, withProcess)) return fail('The deletion review expired or changed. Review this harness again.')
       reviewedId = request.reviewId
-      worktreeDeleted = review.worktreeDeleted === true
       if (!sessionData && !worktreeData) return fail('Select session data, worktree data, or both.')
       if (sessionData && !review.history) return fail('Session data was not verified. Review this harness again.')
       if (worktreeData && (!review.includesWorktree || !review.worktree || request.path !== review.worktree.path)) {
         return fail('Only the reviewed worktree folder can be deleted. Review it again.')
       }
       if (worktreeData && review.worktree?.dirty && !request.discardChanges) return fail('Confirm discarding the listed uncommitted files before deleting this worktree.')
-      // Native evidence can recover while this exact, unexpired confirmation remains valid. Do not
-      // consume it or stop the pane until every selected native history proof is available again.
-      if (sessionData) review.history!.verify?.()
+      // The engine's part of this delete, null when the person keeps the session data: the review's, proven again before
+      // the stop, after the reservation and at the erase. A proof that fails, or a saved record that changed, keeps it
+      // untouched for the rest of the delete, which still takes the harness out of Harness (Ken, 2026-12-08, #4901:
+      // holding the delete until a proof came back left 102 Claude Code harnesses that could never be deleted).
+      let engine = sessionData ? this.proven(current, review.history!) : null
       this.jobs.add(request.agentId)
       if (worktreeData) this.worktreeJobs.set(request.agentId, review.worktree!.path)
       try {
         // Before anything changes, as for a worktree alone (`worktreeRequest`).
-        if (worktreeData && !worktreeDeleted) await this.unchanged(review.worktree!, current)
+        if (worktreeData) await this.unchanged(review.worktree!, current)
         if (this.deps.live(request.agentId)) {
           await this.deps.stop(request.agentId, { current: () => {
             const live = this.deps.live(request.agentId)
@@ -475,27 +500,30 @@ export class PurgeAgentService {
         stopped = true
         const saved = this.current(request, sessionData)
         const savedIdentity = identity(saved)
-        if (sessionData && (conversation(saved) !== conversation(review.session) || saved.transcriptPath !== review.session.transcriptPath)) {
-          return fail('The saved conversation changed while stopping. Review it before deleting.')
+        if (engine && (conversation(saved) !== conversation(review.session) || saved.transcriptPath !== review.session.transcriptPath)) {
+          engine = this.keptInstead(saved, 'changed')
         }
         // Stop has saved its final archive. Reserve it while asynchronous native DB deletion runs.
         const reservation = this.deps.stopped.beginResume(request.agentId)
         if (!reservation) return fail('Another operation is using this saved harness. Nothing was deleted.')
         try {
           const files = sessionData ? checkpointsOf(saved, this.deps.checkpoints).map(file) : []
-          if (sessionData) review.history!.verify?.()
+          if (engine) engine = this.proven(saved, engine)
           if (sessionData) await this.deps.eraseFirst?.(saved)
-          if (worktreeData && !worktreeDeleted) {
-            const removedWorkspace = sessionData ? review.history!.prepareWorkspaceRemoval?.(review.worktree!) : undefined
+          if (worktreeData) {
+            let removedWorkspace: (() => void) | undefined
+            try { removedWorkspace = engine?.prepareWorkspaceRemoval?.(review.worktree!) }
+            catch (error) { engine = this.keptInstead(saved, errorKind(error)) }
             await this.remove(review.worktree!, saved, request.discardChanges === true)
             worktreeDeleted = true
-            review.worktreeDeleted = true
-            removedWorkspace?.()
+            if (engine && removedWorkspace) engine = this.proven(saved, engine, removedWorkspace)
           }
           let freedBytes = 0
-          if (sessionData) {
-            if (identity(this.current(request, true)) !== savedIdentity) return fail('The saved harness changed while deleting its worktree. Its native history was kept.')
-            freedBytes = await (this.deps.erase ?? eraseNativeHistory)(review.history!)
+          if (engine) {
+            if (identity(this.current(request, true)) !== savedIdentity) engine = this.keptInstead(saved, 'changed')
+            // A throw from the unlink or the store's transaction changes nothing: the conversation stays as it is.
+            try { freedBytes = await (this.deps.erase ?? eraseNativeHistory)(engine) }
+            catch (error) { engine = this.keptInstead(saved, errorKind(error)) }
             historyErased = true
             for (const target of files) {
               const current = file(target.path)
@@ -512,15 +540,14 @@ export class PurgeAgentService {
             sessionDeleted = true
           }
           return { deleted: true, sessionDeleted, worktreeDeleted, freedBytes,
-            sharedStore: sessionData && !!review.history?.database, workspaceKept: !worktreeDeleted, historyKept: !sessionData, branchKept: true,
-            ...(sessionDeleted && review.history?.kept ? { kept: [review.history.kept] } : {}) }
+            sharedStore: !!engine?.database, workspaceKept: !worktreeDeleted, historyKept: !sessionData, branchKept: true,
+            ...(sessionDeleted && engine?.kept ? { kept: [engine.kept] } : {}) }
         } finally { this.deps.stopped.finishResume(request.agentId, reservation) }
       } finally { this.jobs.delete(request.agentId); this.worktreeJobs.delete(request.agentId) }
     } catch (error) {
       if (error instanceof IdentityReadUnavailable && !historyErased) {
         retainReview = true
-        return { error: 'IDENTITY_UNAVAILABLE', retryable: true, stopped, worktreeDeleted, sessionDeleted,
-          detail: error.message + (worktreeDeleted ? ' The reviewed worktree was deleted; its history is still held.' : '') }
+        return { error: 'IDENTITY_UNAVAILABLE', retryable: true, stopped, worktreeDeleted, sessionDeleted, detail: error.message }
       }
       return { error: 'DELETE_REFUSED', stopped, worktreeDeleted, sessionDeleted,
         detail: (error instanceof Error ? error.message : 'Could not delete this harness.')
