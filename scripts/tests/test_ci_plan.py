@@ -1641,6 +1641,7 @@ class GitPlanTests(unittest.TestCase):
         mode, listener = "cli/src/cable/notifyMode.ts", "cli/src/services/devicesListener.ts"
         counts, counts_file = "cli/src/cable/dialUsage.ts", "cli/src/cable/dialUsageFile.ts"
         stop, observed = "cli/src/deviceClaude/stop.ts", "cli/src/cable/hosts/observed.ts"
+        watch = "cli/src/devices/client.ts"
         # A cable file no group covers.
         other = "cli/src/cable/dialText.ts"
         adapter = "cli/src/cable/hosts/orca.ts"
@@ -1648,7 +1649,7 @@ class GitPlanTests(unittest.TestCase):
         stop_look, hardware = "cli/e2e/deviceStopLook.e2e.ts", "cli/e2e/hardwareWatch.e2e.ts"
         for path in (planner.LINUX_E2E_CANARY, notify, rows, usage, stop_look, hardware, *planner.LINUX_E2E_ORCA_FILES,
                      *APP_EVAL_FILES, notices, needs, devices, limits, kept, voice, command, sends, rules, mode, listener,
-                     counts, counts_file, stop, observed, other, adapter):
+                     counts, counts_file, stop, observed, watch, other, adapter):
             self.write(path)
         self.hints({})
         self.base = self.commit()
@@ -1661,19 +1662,20 @@ class GitPlanTests(unittest.TestCase):
         # are in all three; the words Voice and Clarify send the agent, the send that answers that card alone and whether
         # Clarify is on, in dialNeeds alone. The Notifications setting and the listener's `notify` command are in all
         # three; the dial's usage counts in dialUsage alone; the devices process decides the second look when a turn
-        # stops too. The listener serves the dial app eval's windows too: the app eval's test has it. hardwareWatch writes
-        # the Notifications setting through the listener; deviceStopLook runs stop.ts as its Stop hook, whose report
-        # reaches the devices through the listener, and observed.ts holds that stop and a yes's continuation, and runs
-        # the dial app eval's files too, as the hosts' folder.
+        # stops too. The listener serves the dial app eval's windows too: the app eval's test has it. hardwareWatch
+        # writes the Notifications setting through `harness hardware watch` (client.ts) and the listener, and the
+        # devices process keeps it and lowers a finished turn under it; deviceStopLook runs stop.ts as its Stop hook,
+        # whose report reaches the devices through the listener, and observed.ts holds that stop and a yes's
+        # continuation, and runs the dial app eval's files too, as the hosts' folder.
         cases = [(changed, deleted, files)
                  for path, files in ((notices, cli(notify, rows, usage)), (needs, cli(rows)),
-                                     (devices, cli(notify, rows, usage, stop_look, *APP_EVAL_FILES)),
+                                     (devices, cli(notify, rows, usage, stop_look, hardware, *APP_EVAL_FILES)),
                                      (limits, cli(notify, rows, usage)), (kept, cli(notify, rows, usage)),
                                      (command, cli(notify, rows, usage)), (voice, cli(rows)), (sends, cli(rows)),
                                      (rules, cli(rows)), (mode, cli(notify, rows, usage, hardware)),
                                      (listener, cli(notify, rows, usage, hardware, stop_look, *APP_EVAL_FILES)),
                                      (counts, cli(usage)), (counts_file, cli(usage)), (stop, cli(stop_look)),
-                                     (observed, cli(stop_look, *APP_EVAL_FILES)))
+                                     (observed, cli(stop_look, *APP_EVAL_FILES)), (watch, cli(hardware)))
                  for changed, deleted in (((path,), ()), ((), (path,)))]
         # Beside the PR's own files; deviceNotify, an Orca file too, once.
         cases += [((needs, "cli/e2e/a.e2e.ts"), (), cli(rows, "cli/e2e/a.e2e.ts")),
@@ -1699,7 +1701,7 @@ class GitPlanTests(unittest.TestCase):
         # A head without one of them fails the plan, naming it: a PR that renames or deletes one updates the list.
         for changed, missing in ((devices, notify), (devices, rows), (devices, usage), (needs, rows), (limits, usage),
                                  (voice, rows), (sends, rows), (counts, usage), (devices, stop_look), (mode, hardware),
-                                 (stop, stop_look)):
+                                 (stop, stop_look), (devices, hardware), (watch, hardware)):
             with self.subTest(changed=changed, missing=missing):
                 self.git("checkout", "-q", "--detach", self.base)
                 self.write(changed, "changed")
