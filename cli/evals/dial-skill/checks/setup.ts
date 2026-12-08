@@ -36,7 +36,7 @@ type Out = (line: string) => void
 export async function run(out: Out, account: (dir: string) => string = standIn, dist = join(CLI, 'dist')): Promise<Claim[]> {
   if (!built(dist)) throw new Refused(2, 'run npm run build')
   if (linked(theAccounts().account)) throw new Refused(2, 'a folder the rules are written on is a link')
-  const said: Said = { skill: words('src/devices/dialSkill.ts', 'DIAL_SKILL_DESCRIPTION'), line: words('src/deviceClaude/start.ts', 'DIAL_START_LINE') }
+  const said: Said = { skill: words('src/devices/dialSkill.ts', 'CODEX_SKILL_DESCRIPTION'), line: words('src/deviceClaude/start.ts', 'CODEX_START_LINE') }
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'setup-')))
   let remove = true
   try {

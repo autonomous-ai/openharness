@@ -193,7 +193,7 @@ export async function runDeviceCommand(argv: string[], deps: DeviceDeps): Promis
       return runAsked({ stdin: deps.stdin, post })
     }
     case 'start':
-      return runStart({ stdin: deps.stdin, dataDir: deps.dataDir, acts: () => claudeSkillOn(deps.dataDir), out: deps.out })
+      return runStart({ stdin: deps.stdin, engine: 'claude', dataDir: deps.dataDir, acts: () => claudeSkillOn(deps.dataDir), out: deps.out })
     case 'stop':
       return runStop({
         stdin: deps.stdin, dataDir: deps.dataDir, engine: 'claude', out: deps.out, ask: nudge(deps),
@@ -250,7 +250,7 @@ async function codexCommand(verb: string, json: boolean, deps: DeviceDeps): Prom
       return runCodexAsked({ stdin: deps.stdin, post, codexHome: deps.codexHome })
     }
     case 'start':
-      return runStart({ stdin: deps.stdin, dataDir: deps.dataDir, out: deps.out, acts: () => codexSkillOn(deps) })
+      return runStart({ stdin: deps.stdin, engine: 'codex', dataDir: deps.dataDir, out: deps.out, acts: () => codexSkillOn(deps) })
     case 'stop':
       return runStop({
         stdin: deps.stdin, dataDir: deps.dataDir, engine: 'codex', out: deps.out, ask: nudge(deps),

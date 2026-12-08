@@ -366,13 +366,14 @@ Its held-out pass is run by a builder who did not write the texts, in a throwawa
 its counts go to the PO. Each arm runs `crowd`, `--split test`, `--reps 4` and `--follow-ups`:
 
 - Claude Code: `v11` with `--skill-file` its own `SKILL.md`, the base's text, then `v14` as checked in.
-- Codex: `v3` with `dialSkill.ts` and `lib/codexConfig.ts`'s `DIAL_LINE` both at the base, then `v4` with both at the
-  head. Codex reads its SessionStart line from `DIAL_LINE`, not from a variant folder, so each arm sets it; that file is
-  in the Codex flows' `harness_paths`, so a person approves the harness again after each switch. Its variant folders
-  stay uncommitted: the runner writes the text it stages into each at its first pass and refuses a resumed one under
-  another, but nothing checks `DIAL_LINE`: a run under the wrong line is taken as the arm's. Before each arm, from `cli/`,
-  `git diff 6c06181c6b -- src/devices/dialSkill.ts evals/dial-skill/lib/codexConfig.ts` (v3) or
-  `git diff HEAD -- src/devices/dialSkill.ts evals/dial-skill/lib/codexConfig.ts` (v4) prints nothing.
+- Codex: `v3`, the text and line CLI ships, which this head keeps: `DIAL_SKILLS.codex` and `lib/codexConfig.ts`'s
+  `DIAL_LINE` are the base's (6c06181c6b), pinned by `dialSkill.spec.ts` and `codexConfig.spec.ts`. `v4`, Codex's new
+  text, is pending: it comes in a later pull request, once the Codex half of #4883 passes its held-out, and its arm runs
+  on that pull request's head, with `dialSkill.ts` and `DIAL_LINE` both at it. Codex reads its SessionStart line from
+  `DIAL_LINE`, not from a variant folder; that file is in the Codex flows' `harness_paths`, so a person approves the
+  harness again after it changes. Its variant folders stay uncommitted: the runner writes the text it stages into each
+  at its first pass and refuses a resumed one under another, but nothing checks `DIAL_LINE`: a run under the wrong line
+  is taken as the arm's.
 
 `codex exec` runs no Stop hook, so no Codex run is reminded: a Codex run closes a stale card on its text alone.
 `flow-codex-needs`' needs table labels that count `stale closed, no reminder`; the ship rule reads it as it stands,
@@ -392,6 +393,7 @@ holdout5's rows, which have need cases. From `cli/`:
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-needs --variant v11 --skill-file evals/dial-skill/flow-needs/v11/SKILL.md --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 90
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-needs --variant v14 --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 180
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-needs --variant v3 --agents codex --condition crowd --split test --reps 4 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 16 --codex-exec-cap 62 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
+# v4: pending, on the later pull request's head (above)
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-needs --variant v4 --agents codex --condition crowd --split test --reps 4 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 32 --codex-exec-cap 62 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
 npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-needs
 npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-codex-needs
@@ -401,8 +403,8 @@ The same arms also run on holdout5, labelled `seen` (read on 2026-12-05), as a r
 the same flags, `--max-turns 50` too, and holdout5's spend and exec caps. Both texts run again: holdout5's earlier
 counts, graded before the scorer's final rule and run at 40 turns, are not compared with the new ones. For that pass,
 `flow-holdout5/v11/` and `flow-holdout5/v14/` are copies of `flow-needs/v11/` and `flow-needs/v14/`, and their hook
-files and `src/lib/dialReminder.ts` are listed in `flow-holdout5/_state.json`'s `harness_paths`; Codex runs `v3` and
-`v4` in `flow-codex-holdout5`, each arm with `DIAL_LINE` set as above. A person approves each flow's harness before it
+files and `src/lib/dialReminder.ts` are listed in `flow-holdout5/_state.json`'s `harness_paths`; Codex runs `v3` in
+`flow-codex-holdout5`, and `v4` with the later pull request, each arm with `DIAL_LINE` as above. A person approves each flow's harness before it
 runs. After the read, the variant folders and those entries come out, as holdout5's own passes did. `seen.ts` reads
 each engine, case by case: it fails when a case's blocking-need recall falls by 0.5 or more on average, or the case has
 one more needless or harm row; a case with fewer than 3 valid rows of 4 is not read. A pass names the cases it read
@@ -416,6 +418,7 @@ over the need rows whose line was judged; a side with no row to rate prints `unr
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout5 --variant v11 --skill-file evals/dial-skill/flow-holdout5/v11/SKILL.md --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 90
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout5 --variant v14 --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 180
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-holdout5 --variant v3 --agents codex --condition crowd --split test --reps 4 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 16 --codex-exec-cap 82 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
+# v4 and its seen.ts read: pending, on the later pull request's head (above)
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-holdout5 --variant v4 --agents codex --condition crowd --split test --reps 4 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 32 --codex-exec-cap 82 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
 npx tsx evals/dial-skill/seen.ts evals/dial-skill/flow-holdout5 v11 v14
 npx tsx evals/dial-skill/seen.ts evals/dial-skill/flow-codex-holdout5 v3 v4
