@@ -1646,7 +1646,7 @@ describe('the dial that shows one app at a time', () => {
     }
     const orcas = (n: number): HostAgent[] => Array.from({ length: n }, (_, i) => agent(`o${i + 1}`, 'orca'))
 
-    it('with Orca settled in front and a scope, the list is the in-scope agents in rank order, total is their count, and the app list is as it was', async () => {
+    it('with Orca settled in front and a scope, the list is the in-scope agents in rank order, total is their count, and Orca\'s card counts the scope', async () => {
       const { host, settle } = settling(mixed())
       settle('orca')
       host.setRank('orca', new Map([['o3', 0], ['o1', 1], ['o2', 2]]))
@@ -1656,10 +1656,44 @@ describe('the dial that shows one app at a time', () => {
       const scoped = await host.listAgentSnapshot({ apps: true })
       expect(ids(scoped)).toEqual(['o3', 'o1'])
       expect(scoped.total).toBe(2)
-      expect(scoped.apps?.apps).toEqual(before)
+      // The card says what a swipe moves through; the other apps' rows are as they were.
+      expect(scoped.apps?.apps).toEqual(before?.map((a) => a.id === 'orca' ? { ...a, count: 2 } : a))
     })
 
-    it('a scope that holds nobody gives an empty list and total 0', async () => {
+    it('Orca\'s card counts waiting and working over the scope', async () => {
+      const { host, settle } = settling([
+        agent('o1', 'orca', { state: 'working' }), agent('g1', 'ghostty'), agent('o2', 'orca', { state: 'needs-you' }),
+        agent('o3', 'orca'), agent('g2', 'ghostty'),
+      ])
+      settle('orca')
+      host.setScope('orca', without('o2'))
+      expect((await host.listAgentSnapshot({ apps: true })).apps?.apps)
+        .toContainEqual({ id: 'orca', name: 'Orca', count: 2, waiting: 0, working: 1 })
+    })
+
+    it('the card counts every Orca agent while the scope does not apply', async () => {
+      const { host, settle } = settling(mixed())
+      host.setScope('orca', without('o2'))
+      const orcaRow = async (): Promise<unknown> =>
+        (await host.listAgentSnapshot({ apps: true })).apps?.apps.find((a) => a.id === 'orca')
+      // Not settled yet.
+      expect(await orcaRow()).toEqual({ id: 'orca', name: 'Orca', count: 3, waiting: 0, working: 0 })
+      settle('ghostty')
+      expect(await orcaRow()).toEqual({ id: 'orca', name: 'Orca', count: 3, waiting: 0, working: 0 })
+    })
+
+    it('on the window\'s tab, the other apps\' cards count Orca\'s scope', async () => {
+      const { host, settle } = settling(mixed(), { sessions })
+      await host.listAgentSnapshot({ apps: true })
+      onTab(host, ['h1'])
+      settle('orca')
+      host.setScope('orca', without('o2'))
+      expect(host.pickApp('harness')).toBe('tabs')
+      expect((await host.listAgentSnapshot({ apps: true })).apps?.apps)
+        .toContainEqual({ id: 'orca', name: 'Orca', count: 2, waiting: 0, working: 0 })
+    })
+
+    it('a scope that holds nobody gives an empty list, total 0 and a card of 0, and Orca stays shown', async () => {
       const { host, settle } = settling(mixed())
       settle('orca')
       host.setScope('orca', without('o1', 'o2', 'o3'))
@@ -1667,6 +1701,7 @@ describe('the dial that shows one app at a time', () => {
       expect(ids(scoped)).toEqual([])
       expect(scoped.total).toBe(0)
       expect(scoped.apps?.shown).toBe('orca')
+      expect(scoped.apps?.apps).toContainEqual({ id: 'orca', name: 'Orca', count: 0, waiting: 0, working: 0 })
     })
 
     it('the scope waits for Orca to settle in front: nothing settled, another app settled and none settled give today\'s list', async () => {
@@ -1774,6 +1809,8 @@ describe('the dial that shows one app at a time', () => {
         const after = await host.listAgentSnapshot({ apps: true })
         expect(ids(after)).toEqual(narrowed)
         expect(after.total).toBe(2)
+        // The card and the ring agree.
+        expect(after.agents.length).toBe(after.apps!.apps.find((a) => a.id === 'orca')!.count)
       })
 
       it('a pick answered same lists the scope', async () => {
