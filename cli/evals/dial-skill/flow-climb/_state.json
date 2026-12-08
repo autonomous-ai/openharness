@@ -2047,8 +2047,26 @@
     "window": "any",
     "resume_hours": 1,
     "best": "baseline",
-    "rounds": [],
+    "rounds": [
+      {
+        "round": 1,
+        "started_at": "2026-12-08T12:06:10.534Z",
+        "best_before": "baseline",
+        "spend_start": {
+          "flow": 0,
+          "val": 0
+        },
+        "proposal": null,
+        "candidates": [],
+        "best_val": null,
+        "best_after": null,
+        "spend_usd": 0,
+        "ended_at": null,
+        "narrated": false
+      }
+    ],
     "stopped": null,
     "paused_until": null
-  }
+  },
+  "harness_sha": "2d45196bee15ae7159e8a42f465be45ea852ff41b8f999073a6812b27bb66ca4"
 }
