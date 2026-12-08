@@ -141,6 +141,21 @@ describe('the core reader port', () => {
     expect((await Promise.allSettled(busy.slice(1))).every(r => r.status === 'rejected')).toBe(true)
   })
 
+  // The worker holds its history and last-turn reads to one bound (engines/worker/process.ts), so the core lines them up together.
+  it('lines a last-turn read up behind its engine\'s history reads', async () => {
+    const p = setup(); p.connected('engine-claude')
+    const busy = Array.from({ length: READER_IN_FLIGHT }, () => p.history())
+    const recap = p.forEngine('claude')!.lastTurnText(session)
+    expect(p.call).toHaveBeenCalledTimes(READER_IN_FLIGHT)
+    p.replies[0].resolve({ version: READER_VERSION, answer: page })
+    await settle()
+    expect(p.call).toHaveBeenLastCalledWith('engine-claude', READER_LAST_TURN, { version: READER_VERSION, session }, expect.any(Number))
+    p.replies[READER_IN_FLIGHT].resolve({ version: READER_VERSION, answer: turn })
+    expect(await recap).toEqual(turn)
+    for (const reply of p.replies.slice(1, READER_IN_FLIGHT)) reply.resolve({ version: READER_VERSION, answer: page })
+    expect(await Promise.all(busy)).toEqual(Array(READER_IN_FLIGHT).fill(page))
+  })
+
   it.each(['disconnect', 'replacement', 'reconnect'] as const)('rejects an old connection after %s without replaying the read', async (kind) => {
     const p = setup()
     p.connected('engine-claude')
