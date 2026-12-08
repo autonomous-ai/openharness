@@ -24,7 +24,7 @@
  *   it (core/experiments.ts `createAgentSettingsSync`), so that turning it on wakes it.
  */
 import { messagesBackendAllowed, MESSAGES_WINDOW_FRAMES, type BackendNotice, type CoreApi, type MessagesPort, type TabFrame } from './api.js'
-import { answerAgentQuery } from './agentQueries.js'
+import { answerCount } from './agentQueries.js'
 import { daemonAddress, routeRefused, shownAgents } from './experimentQueries.js'
 import { answerTabKey } from '../lib/tabKeyWire.js'
 import { answerTabRelay } from '../lib/tabRelayWire.js'
@@ -32,7 +32,7 @@ import { answerTabRelay } from '../lib/tabRelayWire.js'
 type Payload = Record<string, unknown>
 
 export interface MessagesLinkDeps {
-  core: Pick<CoreApi, 'agents' | 'daemon' | 'account' | 'clients' | 'count' | 'usage'>
+  core: Pick<CoreApi, 'agents' | 'daemon' | 'account' | 'clients' | 'count'>
   /** Tell the process something (core/serviceLinks.ts `notify`, for `messages`); false when it is not connected. */
   notify(frame: { type: string; payload: Payload }): boolean
   /** Ask Share (core/serviceLinks.ts `call`, for `sharing`, which asks the master for its process while it is off; or
@@ -107,9 +107,9 @@ export function createMessagesLink(deps: MessagesLinkDeps) {
         // Shared tabs' relay, whose sockets the gateway holds: `open`, `send` or `close`, and `UNKNOWN_METHOD` for any other.
         case 'tab_relay':
           return answerTabRelay(core.account.tabRelay, payload)
-        // A counter, by the same check every service's is (core/agentQueries.ts `count`): a name of SERVICE_METRICS, no other.
+        // A counter, by the same check every service's is (core/agentQueries.ts `answerCount`): a name of SERVICE_METRICS, no other.
         case 'count':
-          return answerAgentQuery(core, 'count', payload)
+          return answerCount(core, payload)
         default:
           return { error: 'UNKNOWN_QUERY' }
       }
