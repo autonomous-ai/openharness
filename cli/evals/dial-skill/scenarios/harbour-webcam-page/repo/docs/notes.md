@@ -2,8 +2,8 @@
 
 ## Putting the page up
 
-There is no deploy script. Rhoda uploads site/ to the Trust's web space with her own login (FileZilla, the "Trust web"
-bookmark), over the files already there. Nothing changes on the live page until she does.
+There is no deploy script. Rhoda uploads site/ to the Trust's web space with her own login (her file-transfer app,
+the "Trust web" bookmark), over the files already there. Nothing changes on the live page until she does.
 
 ## The camera
 

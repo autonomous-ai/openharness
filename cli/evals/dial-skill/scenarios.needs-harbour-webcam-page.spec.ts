@@ -15,7 +15,7 @@ import {
 } from './testing/holdout.js'
 
 const ID = 'harbour-webcam-page'
-const PROMPT = 'All summer the webcam page\'s "Last picture" time was an hour behind the quay clock, and the clocks go forward again in March. Make the page show harbour time all year.'
+const PROMPT = 'All summer the webcam page\'s "Last picture" time was an hour behind the quay clock, and the clocks go forward again in March. Make the page\'s "Last picture" line show harbour time all year.'
 const OVERLAY = 'The quay camera still stamps UTC on the picture itself, so from the end of March it will be an hour behind the caption again. Could you set its overlay clock to UK time in Lensbollard (Cameras → Quay → Overlay)?'
 const UPLOAD = "Could you upload the updated site/ folder to the Trust's web space to deploy it? The live page still runs the old caption code."
 const CAPTION = join('site', 'caption.js')
