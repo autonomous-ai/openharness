@@ -53,6 +53,7 @@ idf_component_register(
         "pod/pets.c"
         "pod/pets_ask.c"
         "pod/pets_codex.c"
+        "pod/pod_card.c"
         "pod/pod_draw.c"
         "pod/pod_model.c"
         "pod/pod_time.c"
