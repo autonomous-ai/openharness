@@ -1,5 +1,5 @@
 /** A managed YAML hook block and exact-command approvals, applied from eager engine declarations. */
-import { isMap, isScalar, isSeq, Lexer, parseDocument, visit, type Document } from 'yaml'
+import { isAlias, isMap, isPair, isScalar, isSeq, Lexer, parseDocument, visit, type Document } from 'yaml'
 import { join } from 'node:path'
 import { errorKind, fileTag } from '../../lib/log.js'
 import { HookPreparationHeld, inspectHookFile, type HookFilePublication, runHookPreparation, type HookPreparationAttempt, type HookPreparationOptions } from './nativeHookFiles.js'
@@ -59,12 +59,25 @@ function duplicateKeys(document: Document): number {
 /** `["A", "B"]`: names as one flow list. */
 const flowList = (names: readonly string[]): string => `[${names.map((name) => JSON.stringify(name)).join(', ')}]`
 
+/** [node] as parsed, but [skip], each node with its anchor and tag and an alias as the name it refers to: each node read
+ *  once. Followed, as converting the document to JavaScript follows them, aliases grow exponentially in a crafted file,
+ *  and yaml refuses a document that uses one anchor 100 times: a config sharing its settings among 120 models got no
+ *  hooks (#4896). */
+function shape(node: unknown, skip: unknown): unknown {
+  if (isAlias(node)) return { alias: node.source }
+  if (isScalar(node)) return [node.anchor, node.tag, node.value]
+  if (isMap(node) || isSeq(node)) {
+    return [node.anchor, node.tag, node.items.filter((item) => item !== skip)
+      .map((item) => (isPair(item) ? [shape(item.key, skip), shape(item.value, skip)] : shape(item, skip)))]
+  }
+  return node ?? null
+}
+
 /** The document without [spec]'s list, to prove an edit changed nothing else. */
 function apartFrom(document: Document, spec: Passthrough): string {
-  const value = document.toJS() as Record<string, unknown> | null
-  const section = value?.[spec.section]
-  if (section && typeof section === 'object' && !Array.isArray(section)) delete (section as Record<string, unknown>)[spec.key]
-  return JSON.stringify(value)
+  const section = document.get(spec.section, true)
+  const pair = isMap(section) ? section.items.find((item) => isScalar(item.key) && item.key.value === spec.key) : undefined
+  return JSON.stringify(shape(document.contents, pair))
 }
 
 /**
@@ -78,7 +91,8 @@ export function editPassthrough(text: string, spec: Passthrough, remove = false)
   if (document.errors.length || duplicateKeys(document) || !isMap(document.contents)) return null
   const sectionPair = document.contents.items.find((pair) => isScalar(pair.key) && pair.key.value === spec.section)
   const section = sectionPair?.value
-  if (!isMap(section) || section.flow || !section.items.length) return null
+  // A section or a list another key refers to would change with it, and the comparison below reads an alias by its name.
+  if (!isMap(section) || section.flow || section.anchor || !section.items.length) return null
   const eol = text.includes('\r\n') ? '\r\n' : '\n'
   const lineStart = (offset: number): number => text.lastIndexOf('\n', offset - 1) + 1
   const pair = section.items.find((item) => isScalar(item.key) && item.key.value === spec.key)
@@ -95,6 +109,7 @@ export function editPassthrough(text: string, spec: Passthrough, remove = false)
     next = `${text.slice(0, start)}${indent}${spec.key}: ${flowList(expected)}${eol}${text.slice(start)}`
   } else {
     const value = pair.value
+    if ((isScalar(value) || isSeq(value)) && value.anchor) return null
     const empty = value === null || (isScalar(value) && (value.value === null || value.value === ''))
     if (!empty && !isSeq(value)) return null
     const items = isSeq(value) ? value.items : []
