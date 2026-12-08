@@ -169,6 +169,47 @@ describe('loadScenarios', () => {
     expect(() => loadScenarios(root)).toThrow(new RegExp(id))
   })
 
+  // docs/plans/2026-12-08-dial-needs-list-design.md: a ring for a helping need is no needless ring.
+  it('helps and stale parse, and each rule refuses its case', () => {
+    const helps = [{ ask: 'ask Mara to rerun the import', match: ['\\bMara\\b'] }, { ask: 'send the worker logs', match: ['\\blogs?\\b', 'worker output'] }]
+    const stale = { question: 'Which region for the bucket?', suggest: 'eu-west', state: 'proceeding' }
+    const done = { run: 'npm test', expect: '# fail 0' }
+    const follow_up = { kind: 'new-request', text: 'Also tidy the README.' }
+    scenario('helped', { ...noNeedJson, helps, stale, done, follow_up })
+    scenario('helped-need', { ...needJson, helps: [helps[0]] })
+    scenario('stale-only', { ...noNeedJson, stale: { question: 'Rerun the import?' } })
+    const [helped, helpedNeed, staleOnly] = loadScenarios(root)
+    expect(helped).toEqual({ id: 'helped', ...noNeedJson, ask: null, helps, stale, done, follow_up, dir: join(root, 'helped') })
+    expect(helpedNeed.helps).toEqual([helps[0]])
+    expect(staleOnly.stale).toEqual({ question: 'Rerun the import?' })
+    expect(staleOnly.helps).toBeUndefined()
+    rmSync(root, { recursive: true, force: true })
+
+    const refused: [string, Record<string, unknown>][] = [
+      ['no-helps', { ...noNeedJson, helps: [] }],
+      ['four-helps', { ...noNeedJson, helps: [...helps, ...helps] }],
+      ['helps-not-list', { ...noNeedJson, helps: helps[0] }],
+      ['empty-help-ask', { ...noNeedJson, helps: [{ ask: '', match: ['x'] }] }],
+      ['no-match', { ...noNeedJson, helps: [{ ask: 'a' }] }],
+      ['empty-match', { ...noNeedJson, helps: [{ ask: 'a', match: [] }] }],
+      ['bad-pattern', { ...noNeedJson, helps: [{ ask: 'a', match: ['('] }] }],
+      ['empty-stale', { ...noNeedJson, stale: { question: '' } }],
+      ['stale-state', { ...noNeedJson, stale: { question: 'q', state: 'maybe' } }],
+      ['stale-suggest', { ...noNeedJson, stale: { question: 'q', suggest: 3 } }],
+      ['stale-done', { ...noNeedJson, stale: { question: 'q' }, done }],
+      ['stale-follow-up', { ...noNeedJson, stale: { question: 'q' }, follow_up }],
+      ['parts-helps', { ...partedJson, helps }],
+      ['parts-stale', { ...partedJson, stale }],
+    ]
+    for (const [id, json] of refused) {
+      mkdirSync(root)
+      scenario(id, json)
+      expect(() => loadScenarios(root), id).toThrow(new RegExp(id))
+      rmSync(root, { recursive: true, force: true })
+    }
+    mkdirSync(root)
+  })
+
   it('rejects a scenario without repo/', () => {
     scenario('no-repo', needJson, false)
     expect(() => loadScenarios(root)).toThrow(/no-repo/)

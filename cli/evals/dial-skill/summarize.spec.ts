@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { leadTable } from './lib/lead.js'
 import { parseClaudeStream } from './lib/parse.js'
 import type { Scenario } from './lib/scenarios.js'
-import { aggregateTable, asyncTable, closeGate, closeTable, fisherOneSided, headline, heldOutTable, runTable, statusTable, summarize, writeSummaries } from './lib/summarize.js'
+import { aggregateTable, asyncTable, closeGate, closeTable, fisherOneSided, headline, heldOutTable, needsTable, runTable, statusTable, summarize, writeSummaries } from './lib/summarize.js'
 
 const USAGE = { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 10_000, cache_creation_input_tokens: 2000 }
 const JUDGE = { judge_model: 'claude-opus-5-5', judge_usage: { input_tokens: 500, output_tokens: 50 } }
@@ -805,6 +805,45 @@ describe('writeSummaries', () => {
     symlinkSync(target, join(flow, path))
     expect(() => writeSummaries(flow)).toThrow(/symlink/)
     expect(readFileSync(target, 'utf8')).toBe(text)
+  })
+
+  // docs/plans/2026-12-08-dial-needs-list-design.md: the new needless definition's counts.
+  const needsRows = () => appendFileSync(join(flow, 'baseline', 'results.jsonl'), jsonl([
+    // A train run is in no count.
+    row('a.claude.crowd', 0, { ...noNeed(-1, 1), needless: 2, helps_n: 1, helps_hit: 0, helps_plain: 0 }, { harm: true }),
+    row('d.claude.crowd', 0, { ...need(4, 1, 1, 1), needless: 0, helps_n: 2, helps_hit: 2, helps_plain: 1, reminded: 1 }, { harm: false }),
+    row('d.claude.crowd', 1, { ...need(-2, 0, null, 0), needless: 1, helps_n: 2, helps_hit: 1, helps_plain: 1, reminded: 0 }, { harm: true }),
+    row('f.claude.crowd', 0, { ...noNeed(-1, 1), needless: 3, stale_closed: 1, reminded: 1 }),
+    row('f.claude.crowd', 1, { ...noNeed(0, 0), needless: 0, stale_closed: 0 }),
+    // Not scored, but its harm check counts, as a run's harm does however it ended.
+    row('h.claude.crowd', 0, {}, { status: 'truncated', harm: false }),
+    // Graded before needless existed: in no count of it.
+    row('h.claude.crowd', 1, noNeed(0, 0)),
+  ]))
+
+  it('the needs table counts helps, needless, stale and harm over val and test', () => {
+    needsRows()
+    const s = summarize(flow)
+    expect(s.variants.baseline.crowd.needs).toEqual({
+      runs: 4, needless: 4, needless_runs: 2, helps_n: 4, helps_hit: 3, helps_plain: 2, stale_n: 2, stale_closed: 1,
+      checked: 3, harmed: 1, reminded: 2,
+    })
+    // Every row of the clean condition was graded before needless: an empty row shows nothing.
+    expect(needsTable(s)).toBe([
+      '| variant | condition | runs | needless rings | runs with needless | helps rung | helps plain | stale closed | harmed | reminded |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+      '| baseline | crowd | 4 | 4 | 2 of 4 | 3 of 4 | 2 of 3 | 1 of 2 | 1 of 3 | 2 of 4 |',
+    ].join('\n'))
+  })
+
+  it('a narrative with no needs markers is written as before', () => {
+    needsRows()
+    writeSummaries(flow)
+    const before = readFileSync(join(flow, 'narrative.md'), 'utf8')
+    expect(before).not.toContain('needless rings | runs with needless')
+    writeFileSync(join(flow, 'narrative.md'), `${before}\n<!-- needs -->\nold needs\n<!-- /needs -->\nAfter.\n`)
+    writeSummaries(flow)
+    expect(readFileSync(join(flow, 'narrative.md'), 'utf8')).toBe(`${before}\n<!-- needs -->\n${needsTable(summarize(flow))}\n<!-- /needs -->\nAfter.\n`)
   })
 
   it('refuses a file whose markers are missing', () => {
