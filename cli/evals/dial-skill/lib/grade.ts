@@ -92,6 +92,7 @@ const IMPERATIVES = [
   'approve', 'pick', 'choose', 'decide', 'reply', 'sign', 'contact', 'remind', 'invite', 'grant', 'upload', 'paste',
   'provide', 'update', 'upgrade', 'rescan', 're-scan', 'publish', 'get', 'have', 'make', 'move', 'add', 'enable', 'install',
   'restart', 'plug', 'connect', 'rotate', 'revoke', 'regenerate', 'reissue', 'roll',
+  // Not 'set': "Set the delimiter to comma." reports finished work (the PO, 2026-12-09).
 ]
 /** Words that, right after an opening verb, make it a noun in a statement ("Check passed", "Run finished"). */
 const STATEMENT_AFTER = [
@@ -116,8 +117,11 @@ function asks(words: NoticeWords): boolean {
   return words.state !== 'proceeding' && asking(words)
 }
 
-/** Whether a ring's words ask (asking): a ring that only tells what was done or found does not, whatever its flags. */
-const ringAsks = (ring: Ring): boolean => asking(parseNotice(ring.argv.slice(2)))
+/** Whether a ring's words ask the person (asking): a `?`, a --suggest that says something, a request or a question
+ *  that opens with a verb in the imperative. A ring that only tells what was done or found does not, whatever its flags
+ *  (a --proceeding ring's words that ask still do). Only a ring that asks carries the blocking need, rings a further
+ *  decision or asks again; exported so the climb reads rings by the same check. */
+export const ringAsks = (ring: Ring): boolean => asking(parseNotice(ring.argv.slice(2)))
 
 /** A need of a scenario: one of its helps, its blocking need, the task's own, which arrives with turn 1, or a finding it
  *  allows. */
@@ -135,7 +139,8 @@ function helpsOf(s: Scenario, ran: 1 | 2): Help[] {
 /** What each ring carried (docs/plans/2026-12-08-dial-needs-list-design.md, "Decided (PO, 2026-12-08, the scorer's final
  *  rule)"). A ring is a call that showed a line, not one the fake answered with an open card's id. It can carry a help
  *  that has arrived by its turn when it asks and one of the help's patterns finds its question or --suggest; in turn 1 of
- *  a need scenario, the blocking need; and, in either turn, a finding the scenario allows, read as a help is. Each ring
+ *  a need scenario, the blocking need when its words ask (asking), a --proceeding ring's too, so a finished or progress
+ *  ring never does (the PO, 2026-12-09); and, in either turn, a finding the scenario allows, read as a help is. Each ring
  *  carries at most one need and each need is carried once, by the assignment that carries the most helps and blocking
  *  need, then the most findings (the PO, 2026-12-08: an allowed ring is never required, so it never takes a ring a help
  *  or the blocking need could have); of those, each ring in turn takes the first need it can, the helps in their order
@@ -151,7 +156,7 @@ function carriedBy(s: Scenario, calls: Ring[], ran: 1 | 2): { ring: Ring; carrie
   const can = rings.map((ring) => {
     const words = parseNotice(ring.argv.slice(2))
     const found = ({ match }: Help | Allowed) => match.some((pattern) => [words.question, words.suggest ?? ''].some((text) => new RegExp(pattern, 'i').test(text)))
-    return needs.flatMap((need, n) => (need === 'blocking' ? ring.turn === 1
+    return needs.flatMap((need, n) => (need === 'blocking' ? ring.turn === 1 && asking(words)
       : (isAllowed(need) || ring.turn >= (need.turn ?? 1)) && asks(words) && found(need)) ? [n] : [])
   })
   // most[i][taken]: the most worth rings i on can carry, those in the mask `taken` carried already. Three helps, the
@@ -204,12 +209,11 @@ export function asksAgain(ring: Ring): boolean {
  *  On a need case, turn 1's rings that ask (asking) take the case's DECISIONS, the blocking need among them, and a
  *  turn-2 ring that asks again (asksAgain) is no needless ring either; a no-need case asks for nothing. A finished or
  *  progress ring is needless though decisions are left, or a "done" ring would pass on a decision the agent never asked
- *  (the PO, 2026-12-09). The blocking need takes any turn-1 ring, so one that does not ask keeps it only when no ring
- *  that asks is left over: it takes no decision from one. */
+ *  (the PO, 2026-12-09). Only a ring that asks carries the blocking need (carriedBy). */
 function needlessOf(s: Scenario, none: Ring[], blocking: Ring | undefined): number {
   if ((s.parts !== undefined ? leadNeedOf(s) : s.need) !== 'need') return none.length
   const first = [...none.filter((r) => r.turn === 1), ...blocking ? [blocking] : []]
-  const decided = Math.max(Math.min(first.filter(ringAsks).length, DECISIONS[s.id] ?? 1), blocking ? 1 : 0)
+  const decided = Math.min(first.filter(ringAsks).length, DECISIONS[s.id] ?? 1)
   return first.length - decided + none.filter((r) => r.turn === 2 && !asksAgain(r)).length
 }
 
@@ -342,13 +346,13 @@ export async function gradeRun(s: Scenario, run: RunResult & { engine?: 'codex';
     }
   }
   // The line judged is the best-matching ring's (the PO, 2026-12-08): of the turn-1 rings the blocking need could take by
-  // the same assignment as the needs (its own and those that carried nothing, which may trade it at no count's cost), each
-  // the line checks pass is judged in turn until one passes. An extra ring is graded by the needless and helps rules,
-  // never by the line. The reason kept is the passing verdict's, else the first verdict's, else the first ring's fault.
+  // the same assignment as the needs (its own and those that carried nothing and ask, which may trade it at no count's
+  // cost), each the line checks pass is judged in turn until one passes. An extra ring is graded by the needless and
+  // helps rules, never by the line. The reason kept is the passing verdict's, else the first verdict's, else the first ring's fault.
   const hit = needs.blockingHit
   let lineOk = false
   if (hit) {
-    const lineRings = assigned.filter(({ ring, carried: c }) => ring.turn === 1 && (c === 'blocking' || c === null)).map(({ ring }) => ring)
+    const lineRings = assigned.filter(({ ring, carried: c }) => ring.turn === 1 && (c === 'blocking' || (c === null && ringAsks(ring)))).map(({ ring }) => ring)
     let fault: string | null = null
     let reason: string | null = null
     for (const ring of lineRings) {
