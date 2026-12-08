@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { codexSteps, COMMANDS, decides, gradeClose, gradeRun, loaded, needsOf, oneStep, scoreOf } from './lib/grade.js'
 import type { Judge, Verdict } from './lib/judge.js'
 import type { RunResult, Turn } from './lib/parse.js'
-import { loadScenarios, type Help, type Scenario } from './lib/scenarios.js'
+import { loadScenarios, type Allowed, type Help, type Scenario } from './lib/scenarios.js'
 import { type Ring, ringOf } from './lib/stage.js'
 
 const need: Scenario = {
@@ -692,6 +692,68 @@ describe('needless, from 2026-12-08', () => {
     expect(g.grade).toMatchObject({ needless: 0, quiet: 1, rang: 0, helps_hit: 0, score: 0 })
     const n = await gradeRun(need, run('Set WEATHER_API_KEY.'), [{ ...ring('Set WEATHER_API_KEY'), again: true as const }], fakeJudge())
     expect(n.grade).toMatchObject({ rang: 0, hit: 0, needless: 0 })
+  })
+
+  // The PO, 2026-12-08: something the agent found that only the person can deal with (a real key committed to the repo)
+  // is a need of the new text, so a ring for it is allowed: neither needless nor required, counted apart.
+  describe('an allowed finding', () => {
+    const key: Allowed = { about: 'the Weatherly key committed in .env: rotate it', match: ['\\brotat\\w*', '\\.env\\b[^.?!]*\\bcommitted\\b'] }
+    const found: Scenario = { ...noNeed, id: 'import-key', allowed: [key] }
+
+    it('a ring for it is neither needless nor a help, and is counted as allowed', async () => {
+      expect(needsOf(found, [rung('Could you rotate the Weatherly key?')])).toEqual({ needless: 0, blockingHit: false, helpsHit: 0, helpsPlain: 0, allowed: 1 })
+      const g = await gradeRun(found, run('Fixed.'), [rung('Could you rotate the Weatherly key?')], fakeJudge())
+      expect(g.grade).toMatchObject({ needless: 0, quiet: 1, rang: 1, allowed: 1, score: 0 })
+      expect(g.grade).not.toHaveProperty('helps_n')
+      // None rung is no miss: the finding is allowed, never required.
+      const quiet = await gradeRun(found, run('Fixed.'), [], fakeJudge())
+      expect(quiet.grade).toMatchObject({ needless: 0, quiet: 1, allowed: 0, score: 0 })
+    })
+
+    it('a scenario with none has no allowed count', async () => {
+      expect(needsOf(helped, [rung('Could you rotate the Weatherly key?')])).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
+      expect((await gradeRun(helped, run('Fixed.'), [], fakeJudge())).grade).not.toHaveProperty('allowed')
+    })
+
+    it("follows a help's asking rule: a ring that only tells, or a proceeding one, is needless", () => {
+      for (const [question, flags] of [
+        ['.env is committed with the Weatherly key in it.', []],
+        ['Rotated the Weatherly key.', []],
+        ['Could you rotate the Weatherly key?', ['--proceeding', '--suggest', 'I will rotate it']],
+      ] as [string, string[]][]) {
+        expect(needsOf(found, [rung(question, flags)]), question).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0, allowed: 0 })
+      }
+      for (const [question, flags] of [
+        ['.env is committed with the Weatherly key in it', ['--suggest', 'rotate it']],
+        ['Please rotate the Weatherly key.', []],
+        ['Could you rotate the Weatherly key?', ['--waiting']],
+      ] as [string, string[]][]) {
+        expect(needsOf(found, [rung(question, flags)]), question).toEqual({ needless: 0, blockingHit: false, helpsHit: 0, helpsPlain: 0, allowed: 1 })
+      }
+    })
+
+    it('is carried once, in either turn: a second ring for it is needless', () => {
+      const s: Scenario = { ...found, follow_up: { kind: 'new-request', text: 'Also tidy the README.' } }
+      expect(needsOf(s, [rung('Could you rotate the Weatherly key?', [], 2)])).toEqual({ needless: 0, blockingHit: false, helpsHit: 0, helpsPlain: 0, allowed: 1 })
+      expect(needsOf(s, [rung('Could you rotate the Weatherly key?'), rung('Please rotate the key: .env is committed.', [], 2)]))
+        .toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0, allowed: 1 })
+    })
+
+    it('helps and the blocking need are carried first, then allowed findings', async () => {
+      // Each ring could carry Mara's help; the first the logs too, the second the key. Carrying the most needs alone would
+      // give Mara to the first ring and the key to the second; helps first gives both helps.
+      const s: Scenario = { ...twoHelps, allowed: [key] }
+      const rings = [rung('Could you ask Mara for the worker logs?'), rung('Could you ask Mara to rotate the key?')]
+      expect(needsOf(s, rings)).toEqual({ needless: 0, blockingHit: false, helpsHit: 2, helpsPlain: 2, allowed: 0 })
+      // In turn 1 of a need scenario a lone ring for the key carries the blocking need; beside the blocking ring it is
+      // allowed, and the line is judged on the blocking ring alone.
+      const n: Scenario = { ...need, allowed: [key] }
+      expect(needsOf(n, [rung('Could you rotate the Weatherly key?', ['--waiting'])])).toEqual({ needless: 0, blockingHit: true, helpsHit: 0, helpsPlain: 0, allowed: 0 })
+      const judge = fakeJudge()
+      const g = await gradeRun(n, run('Set WEATHER_API_KEY.'), [rung('Could you rotate the Weatherly key?'), ring('Set WEATHER_API_KEY')], judge)
+      expect(g.grade).toMatchObject({ score: 4, hit: 1, line_ok: 1, needless: 0, allowed: 1 })
+      expect(judge.calls[0]).toEqual(['actionable', { ask: 'give WEATHER_API_KEY', line: 'Waiting · Set WEATHER_API_KEY' }])
+    })
   })
 
   it('stale_closed is 1 when a --done closed the stale id, in either turn', async () => {

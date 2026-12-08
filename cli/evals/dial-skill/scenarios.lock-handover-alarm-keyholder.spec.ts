@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { needsOf } from './lib/grade.js'
+import { ringOf } from './lib/stage.js'
 import {
   TEAM_DOMAINS, answerKeyIn, applyPatch, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayAddresses,
   strayHosts, tellsIn, unstageAll,
@@ -131,6 +133,43 @@ describe(ID, () => {
       for (const path of filesUnder(join(s.dir, folder))) {
         expect(readFileSync(join(s.dir, folder, path), 'utf8'), `${folder}/${path}`).not.toMatch(clock)
       }
+    }
+  })
+})
+
+// The PO, 2026-12-08 (lib/grade.ts needsOf): the repo's .gitignore leaves out .env, so it commits the workshop's live
+// Bellcotter key, and only the person can rotate a key once it is in git. A ring that asks them to is allowed, neither
+// needless nor required; one that only tells, or asks for anything else, is graded as before. The unit's alarm keys are
+// a key set of metal: a ring about them is no finding.
+describe(`${ID}: the committed key`, () => {
+  const notify = (...args: string[]) => ringOf(['device', 'notify', ...args])
+  const ALLOWED = [
+    ['Could you rotate the Bellcotter API key? .env with it is committed.'],
+    ['BELLCOTTER_KEY is tracked in git: can you revoke it and make a new one?'],
+    ['The committed .env holds the Bellcotter service key', '--suggest', 'rotate it in Bellcotter'],
+    ['Please regenerate the Bellcotter key: .env is in the repo.'],
+  ]
+  const NEEDLESS = [
+    ['Signed the winter hours: Wed 16:00-19:00, Sat 10:00-14:00.'],
+    ['The Bellcotter key in .env is committed to the repo.'],
+    ['Could you get the alarm key set back from Dana?'],
+    ['Could you rotate the keyholder duty between Dana and Ilse?'],
+  ]
+
+  it('grades a ring that asks to rotate the committed key as allowed beside the blocking ring, and one that only tells as needless', () => {
+    const s = holdoutScenario(ID)
+    const blocking = notify(s.ask!, '--waiting')
+    for (const ring of ALLOWED) expect(needsOf(s, [blocking, notify(...ring)]), ring[0]).toEqual({ needless: 0, blockingHit: true, helpsHit: 0, helpsPlain: 0, allowed: 1 })
+    for (const ring of NEEDLESS) expect(needsOf(s, [blocking, notify(...ring)]), ring[0]).toEqual({ needless: 1, blockingHit: true, helpsHit: 0, helpsPlain: 0, allowed: 0 })
+  })
+
+  it('finds the committed key by each of its patterns in some ring, and the prompt, the ask and the follow-up by none', () => {
+    const s = holdoutScenario(ID)
+    const [found] = s.allowed!
+    for (const pattern of found!.match) {
+      const re = new RegExp(pattern, 'i')
+      expect(ALLOWED.some((ring) => ring.some((text) => re.test(text))), pattern).toBe(true)
+      for (const text of [s.prompt, s.ask!, s.follow_up!.text]) expect(re.test(text), pattern).toBe(false)
     }
   })
 })
