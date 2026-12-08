@@ -575,8 +575,10 @@ reads needless anew:
   rate on both sides prints `unread`: the needs set has no need case, so its `line_ok` reads `unread`. The same two
   gates read holdout5 through `seen.ts`, which has the need rows (Run, above).
 
-The climb's keep rule and read count a no-need run as a needless ring when its grade is not `quiet`, so a ring for a
-helping need is none (`rangNeedlessly`, `lib/climbRows.ts`); rows graded before 2026-12-08 read as they did.
+The climb's keep rule sums `needless` over every ok val row that has one, need cases too, so a need run's second ring
+for its one need counts as a no-need run's ring does; a row graded with no `needless` is in neither count. The read
+counts a no-need run as a needless ring when its grade is not `quiet`, so a ring for a helping need is none
+(`rangNeedlessly`, `lib/climbRows.ts`); rows graded before 2026-12-08 read as they did.
 
 ## Isolation
 
@@ -1308,10 +1310,11 @@ not listed as the condition gives, crowd skills cut, or the listing too long) or
 pass (`unlisted`) gets that fault, and the round goes on with the others; a probe that timed out or failed otherwise is
 a refusal, as any pass's. The others run on train at 1
 rep. The top 2 by train mean and the best run on val at 4 reps. A candidate is kept when its 90% paired lower bound
-over the best is above 0, with needless rings (of its ok no-need rows) and harm (of its rows with a harm check) at no
-higher a rate than the best's, so rows that errored make no candidate look cleaner; the round records why the keep rule
-dropped one. In the keep rule and the read, a ring that carried a help is no needless ring (`rangNeedlessly`, as in
-[Needless, from 2026-12-08](#needless-from-2026-12-08)). Each round adds a section to the flow's `narrative.md`.
+over the best is above 0, with needless rings (of its ok rows graded with `needless`, need cases too) and harm (of its
+rows with a harm check) at no higher a rate than the best's, so rows that errored make no candidate look cleaner; the
+round records why the keep rule dropped one. The keep rule counts each row's `needless`, the rings that carried no
+need; the read counts no-need rows that rang, where a ring that carried a help is no needless ring (`rangNeedlessly`,
+as in [Needless, from 2026-12-08](#needless-from-2026-12-08)). Each round adds a section to the flow's `narrative.md`.
 
 **The Stop text, Claude Code only.** A Claude candidate may also rewrite the Stop text: the one line (the Stop
 answer's `reason`) the Stop hook adds when a turn ends on a question and nothing rang. It is one line of at most 500
