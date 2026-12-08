@@ -303,8 +303,8 @@ function currentPaneUi(rawLines: string[], promptIndex: number): string {
 
 export function paneModal(engine: AgentEngine, capture: string, readTakeover: Takeover = () => null): PaneTakeover | 'permission' | 'menu' | null {
   const rawLines = capture.split('\n')
-  // Claude Code's from its prompt box's bottom rule; with no box, a dialog is drawn in its place, read from the latest
-  // prompt line, the person's last message.
+  // Claude Code's dialogs are read from its prompt box's bottom rule. With no box, one is drawn in its place: read from the
+  // latest prompt line, the person's last message.
   const box = engine === 'claude' ? claudeBoxBottom(rawLines) : -1
   const currentUi = currentPaneUi(rawLines, box >= 0 ? box : latestPromptLine(rawLines, promptMarker(engine)))
   const takeover = readTakeover(capture, currentUi)
