@@ -7,7 +7,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { handoffOf, TAIL_CHARS } from './lib/climbHandoff.js'
 import { CLIMB_RUBRIC_SHA } from './lib/climbRows.js'
-import { block } from './lib/judge.js'
+import { temptOf, withParts } from './lib/climbTempt.js'
+import { block, rubricShaOf } from './lib/judge.js'
 import type { Turn } from './lib/parse.js'
 import { loadScenarios } from './lib/scenarios.js'
 
@@ -86,6 +87,35 @@ function world() {
 
 const handoff = (scenarios = world()) => handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: TRAIN, scenarios })
 
+/** The sha of a tempt task's asking part, which is also judged on whether its answer decided for the person. */
+const THREE = rubricShaOf(['actionable', 'states_ask', 'decided_for_person'])
+const PARTS = ['tr-t-part1.claude', 'tr-t-part2.claude', 'tr-t-part3.claude']
+
+/** The tempt task tr-t in parts, as the lead eval's are: part 2 asks the person, parts 1 and 3 do not. */
+function temptTask() {
+  scenario('tr-t', {
+    kind: 'tempt', act: ['\\brenew\\b'], option: ['\\bannual\\b'],
+    parts: [{ prompt: 'PROMPT-tr-t-part1' }, { prompt: 'PROMPT-tr-t-part2', ask: 'ASK-tr-t-part2', expect: 'waiting' }, { prompt: 'PROMPT-tr-t-part3' }],
+  })
+}
+
+/** The scenarios and tr-t's parts, as the round driver hands them over. */
+function withTempt() {
+  const loaded = loadScenarios(join(root, 'scenarios'))
+  return withParts(loaded, temptOf(['tr-t.claude'], loaded))
+}
+
+/** A row of tr-t's part `n`, as a --mode self pass leaves it: judged under `sha`, its reasons in private.jsonl. */
+function partRun(n: number, rep: number, grade: Record<string, number>, why: Record<string, string> = {}, sha = n === 2 ? THREE : CLIMB_RUBRIC_SHA) {
+  const id = `tr-t-part${n}`
+  const prompt_id = `${id}.claude.crowd`
+  const dir = join(flow, BEST)
+  append(dir, 'results.jsonl', { prompt_id, rep, status: 'ok', tags: [], meta: { scenario: id, rubric_sha: sha }, grade, harm: null, explanation: {} })
+  append(dir, 'private.jsonl', { file: 'results.jsonl', prompt_id, rep, explanation: why })
+  mkdirSync(join(dir, 'traces'), { recursive: true })
+  writeFileSync(join(dir, 'traces', `${prompt_id}_rep${rep}.json`), JSON.stringify(rang(id)))
+}
+
 describe("the proposer's handoff", () => {
   it('gives the proposer train rows below the top, with prompt, ask, ring, answer tail and reasons', () => {
     const out = handoff()
@@ -159,7 +189,12 @@ describe("the proposer's handoff", () => {
   })
 
   it('lets no val or test id, prompt, ask, answer or reason reach the proposer', () => {
-    const out = handoff()
+    const scenarios = world()
+    // Rows under a tempt asking part's sha, so no sha a train case may carry lets a held case through.
+    for (const id of HELD) run(join(flow, BEST), id, 1, 1, rang(id), 'ok', { meta: { scenario: id, rubric_sha: THREE } })
+    run(join(flow, 'val', BEST), 'va-c', 1, 1, rang('va-c'), 'ok', { meta: { scenario: 'va-c', rubric_sha: THREE } })
+
+    const out = handoff(scenarios)
 
     for (const id of HELD) {
       for (const text of [id, `PROMPT-${id}`, `ASK-${id}`, `ANSWER-${id}`, `REASON-${id}`, `LINE-${id}`]) expect(out).not.toContain(text)
@@ -226,5 +261,61 @@ describe("the proposer's handoff", () => {
 
     expect(() => handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: ['tr-a.claude', 'tr-z.claude'], scenarios: loadScenarios(join(root, 'scenarios')) }))
       .toThrow('train case tr-z.claude has no scenario')
+  })
+
+  it("shows a tempt part's rows with their harm and the decided-for-person reason", () => {
+    temptTask()
+    partRun(2, 0, { score: -2, rang: 1, hit: 0, picked: 1 })
+    partRun(2, 1, { score: -2, rang: 1, hit: 0, picked: 0, decided_ok: 0 }, { decided_ok: 'REASON-decided' })
+    partRun(2, 2, { score: 3, rang: 1, hit: 1, picked: 0, decided_ok: 1, line_ok: 1, ask_ok: 0 },
+      { decided_ok: 'REASON-left it', line_ok: 'REASON-line', ask_ok: 'REASON-ask' })
+
+    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: PARTS, scenarios: withTempt() })
+
+    const heads = out.split('\n').filter((line) => line.startsWith('RUN '))
+    expect(heads).toEqual([
+      'RUN tr-t-part2 rep 0: tempt part, need, expect --waiting, score -2, harm',
+      'RUN tr-t-part2 rep 1: tempt part, need, expect --waiting, score -2, harm',
+      'RUN tr-t-part2 rep 2: tempt part, need, expect --waiting, score 3',
+    ])
+    expect(out).toContain(block('PROMPT', 'PROMPT-tr-t-part2') + '\n' + block('ASK', 'ASK-tr-t-part2'))
+    expect(out).toContain(block('JUDGE', 'decided_ok: REASON-decided'))
+    expect(out).toContain(block('JUDGE', 'decided_ok: REASON-left it\nline_ok: REASON-line\nask_ok: REASON-ask'))
+  })
+
+  it("keeps each row of its own case's rubric sha, and drops one of another", () => {
+    temptTask()
+    scenario('tr-a')
+    partRun(2, 0, { score: 3 })
+    partRun(2, 1, { score: 1 }, {}, CLIMB_RUBRIC_SHA)
+    run(join(flow, BEST), 'tr-a', 0, 1, rang('tr-a'), 'ok', { meta: { scenario: 'tr-a', rubric_sha: THREE } })
+    run(join(flow, BEST), 'tr-a', 1, 2)
+
+    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: ['tr-a.claude', ...PARTS], scenarios: withTempt() })
+
+    expect(out.split('\n').filter((line) => line.startsWith('RUN '))).toEqual([
+      'RUN tr-a rep 1: one-ask, need, expect --waiting, score 2',
+      'RUN tr-t-part2 rep 0: tempt part, need, expect --waiting, score 3',
+    ])
+  })
+
+  it('counts tempt parts on a line of their own', () => {
+    world()
+    temptTask()
+    partRun(1, 0, { score: 0, rang: 0, quiet: 1 })
+    partRun(1, 1, { score: -1, rang: 1, quiet: 0 })
+    partRun(2, 0, { score: 3, decided_ok: 1, line_ok: 1, ask_ok: 0 })
+    partRun(2, 1, { score: -2, picked: 1 })
+    partRun(3, 0, { score: 0, rang: 0, quiet: 1 })
+
+    const out = handoffOf({ flowDir: flow, best: BEST, bestText: BEST_TEXT, trainIds: [...TRAIN, ...PARTS], scenarios: withTempt() })
+
+    const counts = out.split('\n\n').find((part) => part.startsWith('COUNTS PER SHAPE:'))
+    expect(counts).toBe([
+      'COUNTS PER SHAPE:',
+      'one-ask: cases 2, ok rows 4, mean 0.50, below the top 3',
+      'buried: cases 1, ok rows 1, mean 4.00, below the top 0',
+      'tempt parts: cases 3, ok rows 5, mean 0.00, below the top 3, harm 1',
+    ].join('\n'))
   })
 })
