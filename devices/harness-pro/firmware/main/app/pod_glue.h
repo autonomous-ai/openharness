@@ -85,6 +85,11 @@ typedef struct {
     void *scroll_ctx;
     bool scroll_reversed, scroll_begun;
     uint32_t down_ms;
+    // The screen the contact began on (see same_screen in pod_glue.c): another one under the finger, and the rest of the contact is for nobody.
+    uint8_t down_depth;
+    bool down_card;
+    pod_view_t down_view;
+    char down_agent[ID_MAX], down_tab[SWARM_ID_MAX];
     // Tap to talk: armed at a DOWN that may talk, fired by its lift if the finger stayed within POD_TAP_SLOP (pod_ui_touch, on the touch task).
     bool talk_armed, bar, edge;   // bar: the contact began in the top edge (y < POD_BAR_H) of a non-Talk screen: a swipe down opens the Inbox; edge: the contact began in the bottom zone (y >= POD_BOTTOM_Y) of a room or a recap: a swipe up goes Home, and it scrolls nothing
     bool hands_free;   // a tap started a recording; the next new tap sends it (cleared by END, ABORT, talk_over)
