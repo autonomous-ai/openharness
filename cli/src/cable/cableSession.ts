@@ -3756,7 +3756,9 @@ export class CableSession {
   /**
    * Build the swarms frame, member ids only for a device that asked for them and only as many as fit.
    * `encodeCableFrame` throws over 8192 bytes, `send` treats that as a dead link and closes it, and the
-   * reconnect would send the same frame again: one oversized frame is a loop.
+   * reconnect would send the same frame again: one oversized frame is a loop. For such a device the frame shrinks in
+   * this order, each tried at every tab count before a tab is left out: every tab's ids and member names, every tab's
+   * ids, every tab's ids without the tiles, the selected tab's ids, no ids.
    */
   private swarmsMessage(selected: string, swarms: CableSwarm[], tiles: CableTile[], key: string,
                         meta: Map<string, SwarmMemberMeta>): Message {
@@ -3776,22 +3778,32 @@ export class CableSession {
       tiles: withTiles ? flatTiles : [],
     })
     if (!this.swarmMembers) return build(swarms, () => false)
+    // No window: the empty list is the whole answer, not a trim. Falling through to the guard below logged "too large"
+    // at every window close and every Pro reconnect with the window closed (Diego's nine lines, 2026-12-08).
+    if (!swarms.length) return build([], () => false)
     // Both of the device's limits (fitsFrame): a frame over the JSON guard is refused WHOLE, leaving the Tabs screen empty.
     const selectedRow = swarms.find((s) => s.id === selected)
     const capped = swarms.length <= SWARMS_MAX ? swarms
       : swarms.slice(0, SWARMS_MAX).some((s) => s === selectedRow) || !selectedRow ? swarms.slice(0, SWARMS_MAX)
       : [...swarms.slice(0, SWARMS_MAX - 1), selectedRow]
     // Fewer tabs only once nothing smaller per tab fits. Names go first: ids are what the device lists,
-    // names only cover the ones it cannot find elsewhere.
+    // names only cover the ones it cannot find elsewhere. The tiles go before the other tabs' ids (decision 11,
+    // #4860): without its tab's ids the Pro opens a back tab's agent on Recent, while a selected tab with ids and
+    // no tiles only draws its grid from the count, as for a window that predates tiles.
+    const labels = ['', 'member names', 'tiles', 'ids of the other tabs', 'member ids']
     for (let n = capped.length; n >= 1; n--) {
       const others = capped.filter((s) => s !== selectedRow).slice(0, selectedRow ? n - 1 : n)
       const list = capped.filter((s) => s === selectedRow || others.includes(s))
-      const attempts = [build(list, () => true, true), build(list, () => true), build(list, (s) => s.id === selected), build(list, () => false)]
+      const attempts = [build(list, () => true, true), build(list, () => true), build(list, () => true, false, false),
+        build(list, (s) => s.id === selected), build(list, () => false)]
       const at = attempts.findIndex(fitsFrame)
       if (at < 0) continue
-      if (at > 0 || n < capped.length) this.noteTrimmed(key, `${at === 1 ? 'member names' : at === 2 ? 'ids of the other tabs' : at === 3 ? 'member ids' : ''} dropped${n < capped.length ? `, ${capped.length - n} tab(s) left out` : ''}`)
+      const parts = [...(at > 0 ? [`${labels[at]} dropped`] : []), ...(n < capped.length ? [`${capped.length - n} tab(s) left out`] : [])]
+      if (parts.length) this.noteTrimmed(key, parts.join(', '))
       return attempts[at]
     }
+    // A guard: a listed tab never reaches it under the window's ceilings. At n = 1 the selected tab with no ids and
+    // its tiles is at most 9 + 9 + 24 × 11 tokens and about 2.6 KB (the window sends 24 tiles at most).
     this.noteTrimmed(key, 'tiles dropped, selected tab only')
     return build(selectedRow ? [selectedRow] : capped.slice(0, 1), () => false, false, false)
   }
