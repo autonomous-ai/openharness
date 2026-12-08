@@ -2,6 +2,7 @@
  *  while they agree with it. */
 import { readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+import { ringCounts } from './climbRings.js'
 import { caseRubricShaOf, jsonOf, rowsOf } from './climbRows.js'
 import { rngOf, shuffled } from './climbStats.js'
 import { temptOf, withParts } from './climbTempt.js'
@@ -9,7 +10,7 @@ import { answerIn, ringsIn } from './climbTrace.js'
 import { lineFault } from './grade.js'
 import { RUBRICS, rubricShaOf } from './judge.js'
 import type { Turn, Usage } from './parse.js'
-import { type Scenario, splitIdOf } from './scenarios.js'
+import { leadNeedOf, type Scenario, splitIdOf } from './scenarios.js'
 import { costOf, guardCost } from './spend.js'
 
 export const AUDIT_SIZE = 150
@@ -83,6 +84,34 @@ export function itemsOf(evalDir: string, rows: string, scenarios: Scenario[]): {
     return found
   })
   return { items, otherRubric }
+}
+
+/** The turn-1 extra rings (lib/climbRings.ts) of each `rows` folder whose flow has a state, over its train need cases,
+ *  with each such row's ask and lines, for the PO to read what the base rings beyond a case's needs. */
+export function ringsList(evalDir: string, rows: readonly string[], scenarios: Scenario[]): string {
+  const byId = new Map(scenarios.map((s) => [s.id, s]))
+  // A train id is `<scenario>.<agent>`.
+  const scenarioOf = (id: string) => byId.get(id.slice(0, id.lastIndexOf('.')))
+  const out = ['# Turn-1 extra rings on need cases', '']
+  for (const folder of rows) {
+    const flowDir = join(evalDir, dirname(folder))
+    const state = jsonOf(join(flowDir, '_state.json')) as { train_ids?: string[] } | null
+    if (!state) continue
+    const needIds = new Set((state.train_ids ?? []).filter((id) => {
+      const s = scenarioOf(id)
+      return s !== undefined && (s.parts !== undefined ? leadNeedOf(s) : s.need) === 'need'
+    }))
+    const c = ringCounts(join(evalDir, folder), rowsOf(flowDir, basename(folder)).results, needIds, scenarioOf)
+    out.push(`## ${folder}`, '')
+    if (c.rows === 0 && c.unread.length === 0) {
+      out.push('no rows', '')
+      continue
+    }
+    out.push(`${c.t1_extra} extra on ${c.extra.length} rows of ${c.rows} read; ${c.decided} decided, ${c.t2_rings} t2_rings, ${c.t2_needless} other turn-2; unread: ${c.unread.join(', ') || 'none'}`, '')
+    for (const row of c.extra) out.push(`- ${row.key}: ${row.ask}`, ...row.lines.map((line) => `  - ${line}`))
+    if (c.extra.length) out.push('')
+  }
+  return out.join('\n')
 }
 
 /** `rows` are the `<flow>/<variant>` folders it audited; `held`, the engines with items enough to be held to the bar. */
