@@ -148,7 +148,8 @@ export interface SupervisorOptions {
   heapLimitMiB: number
   /** Past this share of `heapLimitMiB` the core is restarted cleanly, before V8 aborts it. */
   heapRestartPercent: number
-  /** Resident memory past which a core is restarted, MiB — buffers V8 does not count included; 0: off. */
+  /** Memory past which a core is restarted, MiB: its resident memory, or its heap and the buffers V8 keeps
+   *  outside it when that is more (`overResidentBudget`); 0: off. */
   rssLimitMiB: number
   /** How long a core started on a new bundle must stay up, from ready, before the update is kept. */
   updateProbationMs: number
@@ -229,10 +230,12 @@ export function namesTheDisk(reason: string): boolean {
 const MIB = 1024 * 1024
 
 /**
- * Why a process whose heartbeat this is is over its resident budget, or null when it is not (or has none).
+ * Why the process that sent this beat is over its resident budget, or null when it is not (or has none).
  * RSS alone misses what the OS took out of it: under memory pressure macOS compresses and swaps a leak's
  * untouched Buffers out of RSS (measured: 5 GB held at 240 MiB resident), and the leak was never restarted.
- * What the process holds itself, its heap and the memory outside it, counts as well.
+ * So what the process holds itself, its heap and the memory outside it, is judged too: the larger of the two
+ * figures, never their sum, as a Buffer in use counts in both. A child from before `externalBytes` is judged
+ * by its RSS and its heap.
  */
 export function overResidentBudget(beat: Extract<CoreMessage, { type: 'harnessd:heartbeat' }>, limitMiB: number): string | null {
   const limit = limitMiB * MIB
