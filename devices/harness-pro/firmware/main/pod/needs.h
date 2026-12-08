@@ -75,6 +75,10 @@ bool ht_needs_dead(const ht_needs_t *, uint32_t touch_began, uint32_t now);
 // agent's face, which keeps the agent's last recap: it is in Notices and on its own page, as on the round dial (Diego,
 // 2026-12-08).
 const ht_need_t *ht_needs_of(const ht_needs_t *, const char *agent);
+// The rows held that wait on the person and are not on the glass (any state but OPENED), and in `first` (may be NULL)
+// the index of the first, -1: none. Not the daemon's `total`, which also counts progress-only rows and rows the device
+// does not hold: the band's N must match what a tap on it can open (Diego, 2026-12-08).
+int ht_needs_waiting(const ht_needs_t *, int *first);
 // One at a time, over every page. A Clarify has a request and ends at its result, with its row or after 80 s. A Voice
 // has none and ends at its result or with its row: a recording and its upload have limits of their own.
 bool ht_needs_send(ht_needs_t *, const char *id, uint8_t kind, const char *request, uint32_t now);
