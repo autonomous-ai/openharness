@@ -1034,6 +1034,18 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       nested: (found, opts) => lookups[found.host](found, opts),
     }
   }
+  // Harness's own records and Orca's own CLI alone, never a hook's path: its CODEX_HOME and the homes it adopted, and
+  // Orca's Codex account homes as its last `orca account list` gave them, held 1 s, and the profiles the person linked.
+  // Orca's are in since Reply | Clarify in every app (Diego, 2026-12-08): an Orca chat has no pane, and Codex 0.167+'s
+  // managed daemon is never typed into, so Codex's queue is the one way to a Codex session there.
+  const trustedHomes = trustedCodexHomes(() => [...codexHomeRoots(env.CODEX_HOME), ...orcaHomes.get().codex], monotonic)
+  // Orca's alone, each by its real path too as the list above holds it, and no linked profile: the ones marked `orca`,
+  // which a pane that types the session takes before the queue (observed.ts queueHome; the PM's decision A, 2026-12-08).
+  const orcaCodexHomes = trustedCodexHomes(() => orcaHomes.get().codex, monotonic, () => [])
+  const codexHomes = () => {
+    const orca = new Set(orcaCodexHomes().map(({ home }) => home))
+    return trustedHomes().map((trusted) => (orca.has(trusted.home) ? { ...trusted, orca: true } : trusted))
+  }
   const observed = env.HARNESS_DEVICE_OBSERVED ? observedSource(core.dataDir, apps.platform, log, orcaHomes, {
     adapters,
     // A session the Claude app's wake still waits for is its mod's too: its copy is listed at its SessionStart, before its
@@ -1062,11 +1074,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       send: (threadId, text, isApp, home) =>
         appWake!.waitsFor(threadId) ? Promise.resolve({ outcome: 'busy' as const }) : codexQueue.send(threadId, text, isApp, home),
     },
-    // Harness's own records and Orca's own CLI alone, never a hook's path: its CODEX_HOME and the homes it adopted, and
-    // Orca's Codex account homes as its last `orca account list` gave them, held 1 s, and the profiles the person linked.
-    // Orca's are in since Reply | Clarify in every app (Diego, 2026-12-08): an Orca chat has no pane, and Codex 0.167+'s
-    // managed daemon is never typed into, so Codex's queue is the one way to a Codex session there.
-    codexHomes: trustedCodexHomes(() => [...codexHomeRoots(env.CODEX_HOME), ...orcaHomes.get().codex], monotonic),
+    codexHomes,
     claudeHome,
     claudePluginState,
     count: (what) => voiced(countWord(what)),
