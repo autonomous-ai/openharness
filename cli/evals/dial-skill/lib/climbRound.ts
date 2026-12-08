@@ -1,15 +1,15 @@
 /** The climb's round driver: round 0, the audit gate, then each round's propose, screen, validate and keep, under the
- *  day's units, the flow's window and the round's spend cap. Every step is read back from the state and the rows, so a
+ *  flow's window and the round's spend cap. Every step is read back from the state and the rows, so a
  *  climb stopped anywhere goes on where it stopped. */
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, hostname, userInfo } from 'node:os'
 import { join } from 'node:path'
-import { type Clock, climbDay, inWindow, nextDayStart, nextWindowStart, resumeAfterLimit } from './climbClock.js'
+import { type Clock, inWindow, nextWindowStart, resumeAfterLimit, windowEnd } from './climbClock.js'
 import { type ClimbRecord, climbSettings, HOOK_FILES, readState, type Round, stopAnswers, stopTextOf, writeClimb } from './climbFlows.js'
 import { handoffOf } from './climbHandoff.js'
 import { keepOf, screenTop, valStats, winnerOf } from './climbKeep.js'
-import { DAY_CAPS, reserve, settle, usedOn } from './climbLedger.js'
+import { reserve, settle } from './climbLedger.js'
 import { chunkOf, type Engine, execCapOf, exitAction, type Pass, unitsOf } from './climbPlan.js'
 import { type Candidate, candidateFault, type Proposal, type Staged, trainTerms } from './climbPropose.js'
 import { caseMeans, execsIn, meanLatency, pendingOf, readRows, rowsOf, spentIn, unitsUsed } from './climbRows.js'
@@ -173,12 +173,7 @@ async function roundStep(ctx: Ctx, best: string, round: Round, seed: string): Pr
  *  anything of them runs, so a restart proposes nothing again. */
 async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outcome | null> {
   const { deps } = ctx
-  const now = await windowOpen(ctx)
-  const day = climbDay(now)
-  if (usedOn(deps.ledgerFile, day).claude >= DAY_CAPS.claude) {
-    await sleep(ctx, nextDayStart(now), "the day's units are used")
-    return null
-  }
+  await windowOpen(ctx)
   // A Claude climb's Stop text is its hooks' stop answer; Codex's climb has no hooks, as `codex exec` runs no Stop hook.
   const { hooks: hooksPath } = climbOf(ctx)
   const hooks = hooksPath ? join(ctx.run.cliDir, hooksPath) : null
@@ -188,14 +183,14 @@ async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outco
     flowDir: ctx.outer, best, bestText: bestStaged.text, stopText: bestStaged.stop, trainIds: ctx.trainIds, scenarios: ctx.run.scenarios,
   })
   const id = randomUUID()
-  reserve(deps.ledgerFile, { id, day, who: `climb ${ctx.run.flow}`, claude: 1, codex: 0 })
+  reserve(deps.ledgerFile, { id, who: `climb ${ctx.run.flow}`, claude: 1, codex: 0 })
   let proposal: Proposal
   try {
     proposal = await deps.propose(input)
   } catch (error) {
     const { failure_class, model, usage } = error as { failure_class?: string; model?: string; usage?: Usage }
-    // A call that failed was billed all the same, so the round's cap and the day count it. One that says no usage was
-    // killed or never answered: its reservation stays, counted in full, as a killed pass's does.
+    // A call that failed was billed all the same, so the round's cap and the ledger count it. One that says no usage was
+    // killed or never answered: its reservation stays unsettled, as a killed pass's does.
     if (usage) {
       settle(deps.ledgerFile, { id, claude: 1, codex: 0 })
       setRound(ctx, { proposal: billed(round.proposal, model ?? '', usage) })
@@ -252,16 +247,12 @@ async function passes(ctx: Ctx, variant: string, split: 'train' | 'val'): Promis
     const pending = pendingOf(before.results, before.errors, ids, reps)
     if (!pending.length) return null
     const now = await windowOpen(ctx)
-    const used = usedOn(deps.ledgerFile, climbDay(now))
-    const left = { claude: DAY_CAPS.claude - used.claude, codex: DAY_CAPS.codex - used.codex }
-    // A chunk ends by the next 07:00, where the window ends too when it is the night's: a pass booked on one day spends
-    // none of the next day's units.
-    const secondsLeft = (nextDayStart(now).getTime() - now.getTime()) / 1000
-    const chunk = chunkOf(pending, { engine, needIds, left, secondsLeft, latency: meanLatency(dir) })
+    // A chunk ends by the window's end, so a night's work stops at 07:00 on a weekday.
+    const end = windowEnd(now, climbSettings(climbOf(ctx)).window)
+    const secondsLeft = end === null ? Infinity : (end.getTime() - now.getTime()) / 1000
+    const chunk = chunkOf(pending, { engine, secondsLeft, latency: meanLatency(dir) })
     if (!chunk) {
-      const first = unitsOf(engine, needIds, pending.slice(0, 1))
-      const short = first.claude > left.claude || first.codex > left.codex
-      await sleep(ctx, nextDayStart(now), short ? "the day's units are used" : 'the day ends before a case would')
+      await sleep(ctx, end!, 'the window ends before a case would')
       continue
     }
     const capUsd = Math.floor((ROUND_CAP_USD[engine] - roundSpent(ctx)) * 100) / 100
@@ -276,8 +267,8 @@ async function passes(ctx: Ctx, variant: string, split: 'train' | 'val'): Promis
     }
     ctx.approved.add(flow)
     const id = randomUUID()
-    reserve(deps.ledgerFile, { id, day: climbDay(now), who: `climb ${ctx.run.flow}`, ...unitsOf(engine, needIds, chunk) })
-    // A runner that throws was killed or never started: its reservation stays, counted in full.
+    reserve(deps.ledgerFile, { id, who: `climb ${ctx.run.flow}`, ...unitsOf(engine, needIds, chunk) })
+    // A runner that throws was killed or never started: its reservation stays unsettled.
     const code = await deps.runPass(pass)
     const after = rowsOf(dir, variant)
     const results = after.results.slice(before.results.length)

@@ -2,14 +2,11 @@ import { execFileSync } from 'node:child_process'
 import { appendFileSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-/** The climb and the audit run on a person's own logins, whose usage windows they share with that person's work. */
-export const DAY_CAPS = { claude: 600, codex: 300 } as const
-
 /** Claude Code units (agent runs, probes, judge, proposer and audit calls) and Codex runs. */
 export interface Units { claude: number; codex: number }
 
-/** The day ledger and the run lock of the repo `dir` is in, in a folder of git's common dir: every worktree of the repo
- *  shares it, so a climb in one checkout and an audit in another count one day's units and take one lock. */
+/** The ledger and the run lock of the repo `dir` is in, in a folder of git's common dir: every worktree of the repo
+ *  shares it, so a climb in one checkout and an audit in another book to one ledger and take one lock. */
 export function climbFiles(dir: string): { ledger: string; lock: string } {
   const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: dir, encoding: 'utf8', stdio: 'pipe', timeout: 10_000 }).trim()
   const shared = join(common, 'dial-climb')
@@ -17,29 +14,9 @@ export function climbFiles(dir: string): { ledger: string; lock: string } {
   return { ledger: join(shared, 'climb-ledger.jsonl'), lock: join(shared, 'climb.lock') }
 }
 
-type Line = ({ kind: 'reserve'; day: string } | { kind: 'settle' }) & { id: string } & Units
-
-/** What a day used: each settled pass as it settled, and each reservation with no settle in full, since a pass that was killed
- *  spent what it spent and never said so. A settle counts on its reservation's day, so a pass that ran past 07:00 counts once. */
-export function usedOn(file: string, day: string): Units {
-  const reserved = new Map<string, Units & { day: string }>()
-  const settled = new Map<string, Units>()
-  for (const line of linesOf(file)) {
-    if (line.kind === 'reserve') reserved.set(line.id, line)
-    else settled.set(line.id, line)
-  }
-  const used = { claude: 0, codex: 0 }
-  for (const [id, reservation] of reserved) {
-    if (reservation.day !== day) continue
-    const { claude, codex } = settled.get(id) ?? reservation
-    used.claude += claude
-    used.codex += codex
-  }
-  return used
-}
-
-/** Books a pass's units before it starts. */
-export function reserve(file: string, e: { id: string; day: string; who: string } & Units): void {
+/** Books a pass's units before it starts: a record of spend, which caps nothing. A pass that was killed leaves its
+ *  reservation with no settle. */
+export function reserve(file: string, e: { id: string; who: string } & Units): void {
   append(file, { kind: 'reserve', at: new Date().toISOString(), ...e })
 }
 
@@ -55,19 +32,6 @@ function append(file: string, line: object): void {
   appendFileSync(file, `${apart}${JSON.stringify(line)}\n`)
 }
 
-/** The ledger's lines. One that does not read, as a torn last line, is skipped. */
-function linesOf(file: string): Line[] {
-  return readOrEmpty(file).split('\n').flatMap((text): Line[] => {
-    let line: Record<string, unknown>
-    try { line = JSON.parse(text) as Record<string, unknown> } catch { return [] }
-    const { kind, id, day, claude, codex } = line ?? {}
-    const counts = typeof id === 'string' && typeof claude === 'number' && typeof codex === 'number'
-    if (counts && kind === 'reserve' && typeof day === 'string') return [{ kind, id, day, claude, codex }]
-    if (counts && kind === 'settle') return [{ kind, id, claude, codex }]
-    return []
-  })
-}
-
 function readOrEmpty(file: string): string {
   try {
     return readFileSync(file, 'utf8')
@@ -77,7 +41,7 @@ function readOrEmpty(file: string): string {
   }
 }
 
-/** One climb or audit at a time on this computer, as two would spend the same day's units twice over. The returned function
+/** One climb or audit at a time on this computer, as two would draw on the same logins at once. The returned function
  *  releases the lock. */
 export function holdRunLock(file: string): () => void {
   take(file)

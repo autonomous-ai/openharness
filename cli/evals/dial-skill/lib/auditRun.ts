@@ -1,12 +1,12 @@
 /** The judge audit's run: both audit judges grade the sample again, one call at a time, inside the climb's window and
- *  caps, and after an account limit waits as the climb does. Every verdict is written as it comes, so a run stopped
+ *  its own spend cap, and after an account limit waits as the climb does. Every verdict is written as it comes, so a run stopped
  *  anywhere goes on where it stopped. */
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { AUDIT_JUDGES, auditCost, type AuditVerdict, type Item, itemsOf, type Rejudged, reportOf, sampleOf, verdictFile } from './audit.js'
-import { type Clock, climbDay, inWindow, nextWindowStart, resumeAfterLimit, type RunWindow } from './climbClock.js'
-import { DAY_CAPS, reserve, settle, usedOn } from './climbLedger.js'
+import { type Clock, inWindow, nextWindowStart, resumeAfterLimit, type RunWindow } from './climbClock.js'
+import { reserve, settle } from './climbLedger.js'
 import { CLIMB_RUBRIC_SHA, jsonOf, pendingOf, rowsOf } from './climbRows.js'
 import type { Judge } from './judge.js'
 import type { Usage } from './parse.js'
@@ -27,9 +27,9 @@ const TRIES = 5
 const TRANSIENT = new Set(['rate_limited', 'overloaded', 'server_error'])
 
 /** Exit 0: the judge stands; 1: it does not; 2: not now (outside the window, paused after an account limit, a climb
- *  flow's round 0 still to run, or a state of another rubric); 3: stopped by an account limit; 4: stopped at the day's
- *  Claude units or the spend cap; 5: a judge call failed, at once, or after 5 tries for a transient failure. `window`
- *  and `resumeHours` are the climb's (climbSettings). */
+ *  flow's round 0 still to run, or a state of another rubric); 3: stopped by an account limit; 4: stopped at the spend
+ *  cap; 5: a judge call failed, at once, or after 5 tries for a transient failure. `window` and `resumeHours` are the
+ *  climb's (climbSettings). */
 export async function runAudit(
   o: { evalDir: string; rows: readonly string[]; capUsd: number; scenarios: Scenario[]; window: RunWindow; resumeHours: number },
   deps: { clock: Clock; judgeOf(model: string, rubrics: Record<'actionable' | 'states_ask', string>): Judge; ledgerFile: string; log(line: string): void },
@@ -83,24 +83,19 @@ export async function runAudit(
   for (const item of sample) {
     for (const j of judges) {
       if (done.has(`${item.key}\0${j.name}`)) continue
-      // Every try is held to the window and the caps, and is a unit of the day, as any call is.
+      // Every try is held to the window and the spend cap, and is a unit booked in the ledger, as any call is.
       for (let attempt = 0; ; attempt++) {
         const now = deps.clock.now()
         if (!inWindow(now, o.window)) {
           deps.log(`Outside the window; it opens at ${nextWindowStart(now, o.window).toISOString()}.`)
           return { exit: 2 }
         }
-        const day = climbDay(now)
-        if (usedOn(deps.ledgerFile, day).claude >= DAY_CAPS.claude) {
-          deps.log(`All ${DAY_CAPS.claude} Claude units of ${day} are used.`)
-          return { exit: 4 }
-        }
         if (spent + CALL_RESERVE_USD > o.capUsd) {
           deps.log(`$${spent.toFixed(3)} spent: another call could pass --spend-cap-usd ${o.capUsd}.`)
           return { exit: 4 }
         }
         const id = `audit-${randomUUID()}`
-        reserve(deps.ledgerFile, { id, day, who: 'audit', claude: 1, codex: 0 })
+        reserve(deps.ledgerFile, { id, who: 'audit', claude: 1, codex: 0 })
         try {
           const verdict = await j.judge(item.kind === 'line' ? 'actionable' : 'states_ask', item.kind === 'line' ? { ask: item.ask, line: item.text } : { ask: item.ask, answer: item.text })
           const usd = auditCost(j.model, verdict.usage)
@@ -120,7 +115,7 @@ export async function runAudit(
             deps.log(`The Claude account limit is reached: paused until ${state.paused_until}.`)
             return { exit: 3 }
           }
-          // Any other failure stops the run, so a signed-out judge does not spend the night's units on nothing; a rerun
+          // Any other failure stops the run, so a signed-out judge does not spend calls on nothing; a rerun
           // asks again. Its class is logged, never its message.
           if (!TRANSIENT.has(failure)) {
             deps.log(`${j.name} failed on ${item.key} (${failure}).`)

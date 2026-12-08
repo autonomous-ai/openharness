@@ -49,7 +49,7 @@ try {
 let exit = 2;
 try {
   const files = climbFiles(import.meta.dirname);
-  // One climb or audit at a time: they spend the same day's units.
+  // One climb or audit at a time: they draw on the same logins.
   const release = holdRunLock(files.lock);
   try {
     ({ exit } = await runAudit({ evalDir: import.meta.dirname, rows, capUsd, scenarios: loadScenarios(), ...settings }, {
