@@ -103,6 +103,13 @@ const machineOf = (value: unknown): { machineId: string; label: string | null } 
 /** A service running in this process. Its stop may take a moment (the viewers stop their servers). */
 export interface ServiceProcess {
   stop(): void | Promise<void>
+  /**
+   * Its process ends by SIGKILL once every service in it has stopped, rather than by exit: the viewers', whose folder
+   * watches run on a worker thread (lib/folderWatches.ts). Node joins every worker as the process exits, and the
+   * worker's last act closes each FSEvents folder watch at full cost: the viewers' process took 37-126 s to exit on a
+   * loaded Mac, lingering wherever no master was left to kill it (#4917).
+   */
+  exitsByKill?: boolean
 }
 
 export interface ServiceHostOptions {
@@ -114,6 +121,8 @@ export interface ServiceHostOptions {
   channel?: MasterChannel
   env?: NodeJS.ProcessEnv
   exit?: (code: number) => void
+  /** How it ends itself by SIGKILL (`ServiceProcess.exitsByKill`); this process's own when absent. */
+  kill?: () => void
   /** How the master's stop (SIGTERM) reaches this process; this process's own signal when absent. */
   onSignal?: (signal: NodeJS.Signals, handler: () => void) => void
   /** How long its services get to stop before it exits all the same. */
@@ -136,6 +145,7 @@ export function hostServices(options: ServiceHostOptions): ServiceHost {
   const channel: MasterChannel = options.channel ?? (process as unknown as MasterChannel)
   const env = options.env ?? harnessdEnv()
   const exit = options.exit ?? ((code: number) => process.exit(code))
+  const kill = options.kill ?? (() => { process.kill(process.pid, 'SIGKILL') })
   const faults = [options.name, ...options.services].map((name) => serviceFaults(env, name))
   const services: ServiceProcess[] = []
   let leaving = false
@@ -163,8 +173,14 @@ export function hostServices(options: ServiceHostOptions): ServiceHost {
     // holding their ports until the next viewers process reaped them. Bounded, so one that never finishes
     // stopping cannot keep an orphan alive once its master is gone.
     const late = setTimeout(() => exit(code), options.leaveGraceMs ?? LEAVE_GRACE_MS)
+    // Only an orderly leave, once every stop settled, ends by SIGKILL: a crash keeps its code for the master, and a
+    // stop past its grace exits as before.
     void Promise.allSettled(services.map((service) => Promise.resolve().then(() => service.stop())))
-      .then(() => { clearTimeout(late); exit(code) })
+      .then(() => {
+        clearTimeout(late)
+        if (code === 0 && services.some((service) => service.exitsByKill)) kill()
+        else exit(code)
+      })
   }
   if (faults.some((fault) => fault.crash)) setTimeout(() => leave(1), 200)
   // The master is gone: so is this process, rather than an orphan holding what it holds.
