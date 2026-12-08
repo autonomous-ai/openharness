@@ -84,12 +84,13 @@ const REQUEST = new RegExp(`(?<![\\p{L}\\p{N}])(?:${REQUESTS.map((words) => word
 
 /** The verbs whose imperative, opening a ring's question, asks the person to do something (the PO's addition to the
  *  scorer's final rule): "Ask Mara to rerun the import" asks, "Asking Mara…", "Asked Mara…" and "Checked the build" do
- *  not, as each is read as a whole word. A plain verb an agent asks a person with, never one only an agent does. */
+ *  not, as each is read as a whole word. A plain verb an agent asks a person with, never one only an agent does; rotate,
+ *  revoke and regenerate are the new skill text's own example, a committed key the person must rotate. */
 const IMPERATIVES = [
   'ask', 'tell', 'let', 'send', 'share', 'forward', 'give', 'check', 'confirm', 'run', 'rerun', 're-run', 'try', 'review',
   'approve', 'pick', 'choose', 'decide', 'reply', 'sign', 'contact', 'remind', 'invite', 'grant', 'upload', 'paste',
   'provide', 'update', 'upgrade', 'rescan', 're-scan', 'publish', 'get', 'have', 'make', 'move', 'add', 'enable', 'install',
-  'restart', 'plug', 'connect',
+  'restart', 'plug', 'connect', 'rotate', 'revoke', 'regenerate',
 ]
 /** Words that, right after an opening verb, make it a noun in a statement ("Check passed", "Run finished"). */
 const STATEMENT_AFTER = [
