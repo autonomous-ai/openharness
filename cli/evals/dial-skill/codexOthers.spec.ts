@@ -1,9 +1,11 @@
 /** Other Codex processes, on lists the tests wrote. Nothing here starts but ps, and it is asked of this process alone. */
 import type { SpawnSyncReturns } from 'node:child_process'
-import { basename } from 'node:path'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  blocking, commandPids, isBrief, ofOrca, OTHERS_WAIT_MS, pinIgnored, readTable, startedAt, waitForOthers, type Ignored, type Proc,
+  blocking, commandPids, isBrief, ofOrca, OTHERS_WAIT_MS, pinIgnored, readTable, startedAt, waitForOthers, type Ignored, type Login, type Proc,
 } from './lib/codexOthers.js'
 import { seam } from './lib/codexSeam.js'
 
@@ -27,7 +29,7 @@ vi.mock('node:child_process', async (original) => {
     const real = (): Said => {
       const pid = `${process.pid}`
       const own = args.flatMap((arg) => arg === '-A' ? ['-p', pid] : [arg])
-      if (!own.includes('-p') || !own.every((arg) => ['-ww', '-p', pid, `${pid},${pid}`, '-o', 'pid=', 'ppid=', 'lstart=', 'stat=', 'comm=', 'args='].includes(arg))) none()
+      if (!own.includes('-p') || !own.every((arg) => ['-ww', '-E', '-p', pid, `${pid},${pid}`, '-o', 'pid=', 'ppid=', 'lstart=', 'stat=', 'comm=', 'ucomm=', 'args='].includes(arg))) none()
       return actual.spawnSync(file, own, { ...options, encoding: 'utf8' })
     }
     return ps.says ? ps.says(args, real) : real()
@@ -210,6 +212,121 @@ describe("blocking: the run's own processes", () => {
   })
 })
 
+describe('blocking: a Codex of another login', () => {
+  // The run's login is refreshed from the eval's home, the account's ~/.codex and the login's own folder: here folders of
+  // the test's. A Codex that can refresh it is told by the folder its home is, or by the login being its auth.json.
+  let root = ''
+  let lines: string[] = []
+  const at = (...names: string[]): string => join(root, ...names)
+  const login = (): Login => ({
+    homes: [at('eval-home'), at('account', '.codex'), at('store')], auth: at('store', 'auth.json'), out: (line) => lines.push(line), told: new Set(),
+  })
+  beforeEach(() => {
+    root = realpathSync.native(mkdtempSync(join(tmpdir(), 'codex-others-')))
+    lines = []
+    for (const folder of ['eval-home', 'account/.codex', 'store', 'adapter-test-home-x/.codex', 'other-home']) mkdirSync(at(folder), { recursive: true })
+    // The login, and another of a home that is passed by.
+    for (const file of ['store/auth.json', 'other-home/auth.json']) writeFileSync(at(file), '{}\n')
+  })
+  afterEach(() => { rmSync(root, { recursive: true, force: true }) })
+
+  /** A codex* as ps has it, and its home as its environment names it. */
+  const codex = (pid: number, path: string, home: string | undefined, o: Partial<Proc> = {}): Proc =>
+    proc(pid, basename(path), { path, command: `${path} app-server`, ...home === undefined ? {} : { home }, ...o })
+  const passed = (p: Proc): string => `Codex passed by · pid ${p.pid} · ${p.path} · its home is ${p.home}`
+
+  // pid 46310 stopped a climb pass at 12:41 UTC while other sessions ran the cli's specs: a stand-in for Codex that a spec
+  // starts, in the system's temp folder, its CODEX_HOME a folder there too, or its HOME, which vitest.setup.ts makes one.
+  it('passes by a stand-in that a spec started, its home a temp folder, and says so once of each', () => {
+    const stub = codex(46310, at('engine-process-Q1', 'codex'), at('other-home'))
+    const standIn = codex(46311, 'codex', at('adapter-test-home-x', '.codex'))
+    const nowhere = codex(46312, at('engine-process-Q2', 'codex'), at('no-home', '.codex'))
+    const l = login()
+    for (let look = 0; look < 3; look++) expect(blocking([proc(6, 'zsh'), stub, standIn, nowhere], [], null, l)).toEqual([])
+    expect(lines).toEqual([passed(stub), passed(standIn), passed(nowhere)])
+    const again = { ...stub, start: LATER }
+    expect(blocking([again], [], null, l)).toEqual([])
+    expect(lines.at(-1), 'a pid that is now another process').toBe(passed(again))
+  })
+
+  it.each<[string, () => string | undefined]>([
+    ["the eval's home", () => at('eval-home')],
+    ["the account's ~/.codex", () => at('account', '.codex')],
+    ["the login's own folder", () => at('store')],
+    ['~/.codex by another path', () => `${at('account', '.codex', '..', '.codex')}/`],
+    ['~/.codex through a link', () => {
+      symlinkSync(at('account', '.codex'), at('to-codex'))
+      return at('to-codex')
+    }],
+    ['not known: its environment is not read', () => undefined],
+    ['relative to where it works', () => 'account/.codex'],
+    // Each pass, probe and check has a home of its own, whose auth.json is the link to the login.
+    ["another pass's, its auth.json the link to the login", () => {
+      mkdirSync(at('another-pass'))
+      symlinkSync(at('store', 'auth.json'), at('another-pass', 'auth.json'))
+      return at('another-pass')
+    }],
+    // Where whether its auth.json is the login cannot be told, it is.
+    ['a folder whose auth.json cannot be looked at', () => {
+      mkdirSync(at('loop'))
+      symlinkSync('auth.json', at('loop', 'auth.json'))
+      return at('loop')
+    }],
+    ['a folder with an auth.json, where the login is not there', () => {
+      rmSync(at('store', 'auth.json'))
+      return at('other-home')
+    }],
+  ])('still blocks on one whose home is %s, in a temp folder or not', (_, home) => {
+    const there = home()
+    const both = [codex(70, at('engine-process-Q1', 'codex'), there), codex(71, '/opt/homebrew/bin/codex', there)]
+    expect(blocking(both, [], null, login())).toEqual(both)
+    expect(lines).toEqual([])
+  })
+
+  it('blocks on ~/.codex where it is not there yet: Codex makes it', () => {
+    rmSync(at('account', '.codex'), { recursive: true })
+    const one = codex(70, '/opt/homebrew/bin/codex', at('account', '.codex'))
+    expect(blocking([one], [], null, login())).toEqual([one])
+  })
+
+  it('keeps --codex-ignore-pid: the app-server under ~/.codex blocks unless it is ignored, and an ignored pid now another process blocks, whatever its home', () => {
+    const server = { ...SERVER, path: '/Applications/ChatGPT.app/Contents/Resources/codex', home: at('account', '.codex') }
+    expect(blocking([server], [], null, login())).toEqual([server])
+    expect(blocking([server], [IGNORED], null, login())).toEqual([])
+    const now = { ...server, start: LATER, home: at('other-home') }
+    expect(blocking([now], [IGNORED], null, login())).toEqual([now])
+    expect(lines).toEqual([])
+  })
+
+  it("keeps the run's own out, and Orca's as before", () => {
+    const own = codex(100, '/opt/homebrew/bin/codex', at('eval-home'))
+    const host = codex(101, '/opt/homebrew/bin/codex-code-mode-host', at('eval-home'), { ppid: 100 })
+    const app = proc(50, 'Orca', { orca: true })
+    const orcas = codex(51, '/Applications/Orca.app/x/codex', at('account', '.codex'), { ppid: 50 })
+    expect(blocking([own, host, app, orcas], [], own, login())).toEqual([orcas])
+    expect(ofOrca([own, host, app, orcas], orcas, [])).toBe(true)
+  })
+
+  it('reads its home from ps, and passes it by', () => {
+    const path = at('engine-process-Q1', 'codex')
+    answering({
+      all: said(`46310     1 ${START}     ${path}\n${OWN}`),
+      args: said(`46310 ${path} wait\n${OWN_ARGS}`),
+      env: said(`46310 ${path} wait HOME=${at('adapter-test-home-x')} TMPDIR=${root}\n${OWN_ARGS}`),
+    })
+    const table = readTable()
+    expect(table[0]).toMatchObject({ pid: 46310, name: 'codex', home: at('adapter-test-home-x', '.codex') })
+    expect(blocking(table, [], null, login())).toEqual([])
+  })
+
+  it('a wait goes on at once beside one, and says so once', async () => {
+    const stub = codex(46310, at('engine-process-Q1', 'codex'), at('other-home'))
+    const clock = { now: () => 0, sleep: () => Promise.reject(new Error('it waited')) }
+    await waitForOthers([], (line) => lines.push(line), login(), clock, { stub: null, table: () => [stub], waitMs: null })
+    expect(lines).toEqual([passed(stub)])
+  })
+})
+
 describe('ofOrca', () => {
   const app = proc(50, 'Orca', { orca: true })
   const codex = proc(51, 'codex', { ppid: 50 })
@@ -345,9 +462,13 @@ const OTHERS = `  501     1 ${START}     /Applications/VMware Fusion.app/Content
 const COMMANDS = `  640 /Applications/ChatGPT.app/Contents/Resources/codex app-server --a "b  c"
 12345 /Volumes/My Tools/bin/codex-exec-server --listen x\n${OWN_ARGS}`
 const said = (stdout: string, status: number | null = 0): Said => ({ stdout, status })
-/** ps answering with these columns, then these command lines. */
+/** ps answering with these columns, then these command lines, and with no kernel's name. */
 const listing = (first: Said, second: Said = said('', 1)) => {
-  ps.says = (args) => args.includes('-A') ? first : second
+  ps.says = (args) => args.includes('-A') ? first : args.includes('ucomm=') ? said('', 1) : second
+}
+/** ps answering each read of its own: the columns, the kernel's names, the command lines and the environments. */
+const answering = (o: { all: Said; kernel?: Said; args?: Said; env?: Said }) => {
+  ps.says = (args) => (args.includes('-A') ? o.all : args.includes('ucomm=') ? o.kernel : args.includes('-E') ? o.env : o.args) ?? said('', 1)
 }
 
 describe('readTable', () => {
@@ -376,7 +497,7 @@ describe('readTable', () => {
     // In the test's own line alone, this process is a Codex; no process has the name.
     ps.says = (args, real) => {
       const { status, stdout } = real()
-      return { status, stdout: args.includes('-A') ? stdout.replace(/(:\d\d \d{4} +).*/, '$1/A B.app/codex') : stdout }
+      return { status, stdout: args.includes('-A') ? stdout.replace(/(:\d\d \d{4} +).*/, '$1/AB.app/codex') : stdout }
     }
     const [own] = readTable()
     expect(own).toMatchObject({ pid: process.pid, name: 'codex' })
@@ -384,16 +505,19 @@ describe('readTable', () => {
     expect(own!.command).not.toContain(process.env.PATH)
   })
 
-  it('reads no environment: the columns it asks for, no e or E option, an environment of its own', () => {
+  it("reads the environment of a Codex alone: the columns it asks for, an environment of its own", () => {
     listing(said(OTHERS + OWN), said(COMMANDS))
     readTable()
     expect(ps.asked.map(({ args }) => args)).toEqual([
       ['-ww', '-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'lstart=', '-o', 'comm='],
-      // A command line may hold another program's secrets: only a Codex is asked for its own.
+      // Its path holds a space, as a title does.
+      ['-ww', '-p', `12345,${process.pid}`, '-o', 'pid=', '-o', 'ucomm='],
+      // A command line, or an environment, may hold another program's secrets: only a Codex is asked for its own.
       ['-ww', '-p', `640,12345,${process.pid}`, '-o', 'pid=', '-o', 'args='],
+      ['-ww', '-E', '-p', `640,12345,${process.pid}`, '-o', 'pid=', '-o', 'args='],
     ])
     for (const { args, options } of ps.asked) {
-      expect(args.filter((arg, i) => /^-?[a-z]*e[a-z]*$/i.test(arg) && args[i - 1] !== '-o')).toEqual([])
+      expect(args.filter((arg, i) => /^-?[a-z]*e[a-z]*$/i.test(arg) && args[i - 1] !== '-o')).toEqual(args.includes('-E') ? ['-E'] : [])
       // A start must read the same in a later pass, in any zone or language; and nothing of the runner's reaches ps.
       expect(options).toMatchObject({ env: { LC_ALL: 'C', TZ: 'UTC' } })
       expect(Object.keys(options.env as object)).toHaveLength(2)
@@ -403,7 +527,7 @@ describe('readTable', () => {
   it('bounds each ps, with room for a list past the 1 MiB Node takes', () => {
     listing(said(OTHERS + OWN), said(COMMANDS))
     readTable()
-    expect(ps.asked).toHaveLength(2)
+    expect(ps.asked).toHaveLength(4)
     for (const { options } of ps.asked) {
       expect(options.timeout).toBe(10_000)
       expect(options.maxBuffer).toBeGreaterThanOrEqual(16 << 20)
@@ -471,8 +595,10 @@ describe('readTable', () => {
     const table = readTable()
     const codex = table.find(({ pid }) => pid === 701)!
     expect([table.find(({ pid }) => pid === 700)?.orca, codex.orca, ofOrca(table, codex, [])]).toEqual([is, undefined, is === true])
-    // It is read from the one list, and what Orca was started with is asked for by nobody.
-    expect(ps.asked.map(({ args }) => args)).toEqual([expect.arrayContaining(['-A']), ['-ww', '-p', `701,${process.pid}`, '-o', 'pid=', '-o', 'args=']])
+    // It is read from the one list, and what Orca was started with, or has for its environment, is asked for by nobody.
+    expect(ps.asked.map(({ args }) => args)).toEqual([
+      expect.arrayContaining(['-A']), ['-ww', '-p', `701,${process.pid}`, '-o', 'pid=', '-o', 'args='], ['-ww', '-E', '-p', `701,${process.pid}`, '-o', 'pid=', '-o', 'args='],
+    ])
     expect(table.filter(({ command }) => command !== '')).toEqual([codex])
   })
 
@@ -520,6 +646,92 @@ describe('readTable', () => {
     expect(readTable({ stub: null, table: () => [SERVER], waitMs: null })).toEqual([SERVER])
     expect(readTable({ stub: null, table: () => [], waitMs: null })).toEqual([])
     expect(ps.asked).toEqual([])
+  })
+})
+
+describe('readTable: what is a Codex, and its home', () => {
+  // pid 71336 stopped a climb pass as "another Codex": a node whose title npm made of its command line, which ends in a spec
+  // whose name begins with codex. ps gives a title for the path, spaces and slashes and all.
+  const TITLE = 'npm exec vitest run --config evals/dial-skill/vitest.config.ts evals/dial-skill/audit.spec.ts '
+    + 'evals/dial-skill/auditRun.spec.ts evals/dial-skill/climbRings.spec.ts evals/dial-skill/codex-scan.spec.ts'
+
+  it('takes no process for a Codex by a title that ends in a codex* name: the kernel names it', () => {
+    answering({ all: said(`71336 71300 ${START}     ${TITLE}\n${OWN}`), kernel: said(`71336 node            \n${process.pid} node\n`) })
+    const table = readTable()
+    expect(table[0]).toEqual({ pid: 71336, ppid: 71300, start: START, name: 'node', command: '' })
+    expect(blocking(table, [])).toEqual([])
+    // That is asked of it alone, and no command line or environment is.
+    expect(ps.asked.map(({ args }) => args)).toEqual([expect.arrayContaining(['-A']), ['-ww', '-p', `71336,${process.pid}`, '-o', 'pid=', '-o', 'ucomm=']])
+  })
+
+  it('the real ps names this process node, though its title ends in a codex* name', () => {
+    process.title = TITLE
+    const [own] = readTable()
+    expect(own).toMatchObject({ pid: process.pid, name: 'node', command: '' })
+    expect(blocking([own!], [])).toEqual([])
+  })
+
+  it.each<[string, Said]>([
+    ['the kernel names codex*', said(`  640 codex-aarch64-a\n${process.pid} node\n`)],
+    ['the kernel name cannot be read', said('', 1)],
+    ['the kernel name has no whole answer', said('  640 node\n')],
+  ])('takes a Codex at a path with spaces where %s', (_, kernel) => {
+    const path = '/Applications/Some App.app/Contents/Resources/codex'
+    answering({ all: said(`  640     1 ${START}     ${path}\n${OWN}`), kernel, args: said(`  640 ${path} app-server\n${OWN_ARGS}`) })
+    const table = readTable()
+    expect(table[0]).toMatchObject({ name: 'codex', path, command: `${path} app-server` })
+    expect(blocking(table, [])).toEqual([table[0]])
+  })
+
+  const CODEX = `  640     1 ${START}     /opt/x/codex\n  641     1 ${START}     /bin/zsh\n${OWN}`
+  const COMMAND = '/opt/x/codex app-server'
+  /** The home readTable gives the Codex at 640, with this environment, as ps -E prints it after its command line. */
+  const homeOf = (env: Said): string | undefined => {
+    answering({ all: said(CODEX), args: said(`  640 ${COMMAND}\n${OWN_ARGS}`), env })
+    return readTable()[0]!.home
+  }
+
+  it.each<[string, string, string | undefined]>([
+    ['its CODEX_HOME', 'HOME=/Users/a b CODEX_HOME=/tmp/c d TERM=x', '/tmp/c d'],
+    ['its HOME, with no CODEX_HOME', 'TERM=x HOME=/var/folders/t/T/adapter-test-home-x', '/var/folders/t/T/adapter-test-home-x/.codex'],
+    ['its HOME, with an empty CODEX_HOME', 'CODEX_HOME= HOME=/h', '/h/.codex'],
+    ['none, with neither', 'TERM=x', undefined],
+    ['none, with CODEX_HOME twice', 'CODEX_HOME=/a X=1 CODEX_HOME=/b', undefined],
+    ['none, with HOME twice and no CODEX_HOME', 'HOME=/a LESS=-R HOME=/b', undefined],
+    // A name may hold any character but =, as ps -E prints them: one is not taken into the value before it.
+    ['its HOME, before a name with a dash', 'HOME=/h weird-name=x B=2', '/h/.codex'],
+    ['its CODEX_HOME, before a function bash exported', 'CODEX_HOME=/c BASH_FUNC_f%%=() {  echo hi\\012} B=2', '/c'],
+  ])('a Codex has %s for its home', (_, env, home) => {
+    expect(homeOf(said(`  640 ${COMMAND} ${env}\n${OWN_ARGS}`))).toBe(home)
+  })
+
+  it.each<[string, Said]>([
+    ['no environment after its command line', said(`  640 ${COMMAND}\n${OWN_ARGS}`)],
+    ['another command line', said(`  640 /opt/x/codex exec CODEX_HOME=/tmp/c\n${OWN_ARGS}`)],
+    ['no line', said(OWN_ARGS)],
+    ['no whole answer', said(`  640 ${COMMAND} CODEX_HOME=/tmp/c\n`)],
+    ['a failure', said(`  640 ${COMMAND} CODEX_HOME=/tmp/c\n${OWN_ARGS}`, 1)],
+  ])('a Codex has no home where ps -E gives %s', (_, env) => {
+    expect(homeOf(env)).toBeUndefined()
+  })
+
+  it('asks the environment of a Codex alone, and keeps nothing of it but the home', () => {
+    expect(homeOf(said(`  640 ${COMMAND} CODEX_HOME=/tmp/c SECRET=x\n${OWN_ARGS}`))).toBe('/tmp/c')
+    expect(ps.asked.map(({ args }) => args).at(-1)).toEqual(['-ww', '-E', '-p', `640,${process.pid}`, '-o', 'pid=', '-o', 'args='])
+    expect(JSON.stringify(readTable())).not.toContain('SECRET')
+  })
+
+  it('a Codex whose environment the real ps does not print, as once a process titled itself, has no home and blocks', () => {
+    process.title = 'codex app-server'
+    ps.says = (args, real) => {
+      const { status, stdout } = real()
+      return { status, stdout: args.includes('-A') ? stdout.replace(/(:\d\d \d{4} +).*/, '$1/opt/x/codex') : stdout }
+    }
+    const [own] = readTable()
+    expect(own).toMatchObject({ name: 'codex', command: expect.stringMatching(/^codex app-server/) })
+    expect(own!.home).toBeUndefined()
+    expect(ps.asked.map(({ args }) => args).at(-1)).toContain('-E')
+    expect(blocking([own!], [], null, { homes: [], auth: null, out: () => {}, told: new Set() })).toEqual([own])
   })
 })
 
@@ -581,7 +793,7 @@ function wait(listed: (ms: number) => Proc[], ignored: Ignored[] = [], waitMs: n
     looks.push(ms)
     return listed(ms)
   }
-  return { done: waitForOthers(ignored, (line) => lines.push(line), clock, { stub: null, table, waitMs }), lines, looks }
+  return { done: waitForOthers(ignored, (line) => lines.push(line), null, clock, { stub: null, table, waitMs }), lines, looks }
 }
 
 describe('waitForOthers', () => {

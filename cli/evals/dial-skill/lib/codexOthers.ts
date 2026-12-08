@@ -1,9 +1,11 @@
 /**
  * The other Codex processes on this Mac, while a run holds a login: two that refresh it at once can end it. They are read
- * from the process list and waited for, and none is ever signalled.
+ * from the process list and waited for, and none is ever signalled. One whose home is none the login is refreshed from
+ * cannot refresh it, and is passed by.
  */
 import { spawnSync } from 'node:child_process'
-import { basename } from 'node:path'
+import { statSync } from 'node:fs'
+import { basename, isAbsolute, join, resolve } from 'node:path'
 import { Refused } from './codex.js'
 import { seam, type Seam } from './codexSeam.js'
 
@@ -11,7 +13,7 @@ export interface Proc {
   pid: number
   ppid: number
   start: string
-  /** The last part of the path ps has for it, which may hold spaces. */
+  /** The last part of the path ps has for it, which may hold spaces; for one that titled itself, the kernel's name for it. */
   name: string
   /** A codex*'s whole path as ps has it: argv[0] as it was started, a symlink's own. None for any other process. */
   path?: string
@@ -19,7 +21,14 @@ export interface Proc {
   command: string
   /** It is Orca's app itself, by the whole path ps has for it. */
   orca?: true
+  /** A codex*'s home as its environment names it: its CODEX_HOME, else its HOME's .codex. None where that cannot be told. */
+  home?: string
 }
+
+/** Where a run's login is refreshed from: the homes a Codex that can refresh it has, by path, and any home whose auth.json is
+ *  `auth`, the login's real path (null on a stub). `out` says once of each codex* with another home, by its pid and start in
+ *  `told`, that it is passed by. */
+export interface Login { homes: string[]; auth: string | null; out(line: string): void; told: Set<string> }
 
 /** A `codex app-server` the person told the pass to go on beside, as it was when the pass began. */
 export interface Ignored { pid: number; start: string; command: string }
@@ -50,13 +59,20 @@ const CLOCK: Clock = {
 /** Every process on this Mac, or a test's list. Throws rather than give a list a Codex could be missing from. */
 export function readTable(from: Seam = seam): Proc[] {
   if (from.table) return from.table()
-  const table = whole(LINE, ps('-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'lstart=', '-o', 'comm=')).flatMap(([, pid, ppid, start, comm]): Proc[] => {
+  const rows = whole(LINE, ps('-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'lstart=', '-o', 'comm=')).flatMap(([, pid, ppid, start, comm]): [Proc, string][] => {
     // It has ended, and its parent has not asked how: it does nothing, and no signal reaches it.
     if (comm === '<defunct>') return []
     // ps puts the name in brackets where it cannot read how a process was started.
     const name = basename(comm!.replace(/^\((.*)\)$/, '$1'))
-    const p: Proc = { pid: Number(pid), ppid: Number(ppid), start: start!, name, command: '', ...(comm === ORCA && { orca: true }) }
-    return [isCodex(p) ? { ...p, path: comm! } : p]
+    return [[{ pid: Number(pid), ppid: Number(ppid), start: start!, name, command: '', ...(comm === ORCA && { orca: true }) }, comm!]]
+  })
+  // ps gives a process's title for its path: npm's is its command line, and one that ended in a spec named codex* stopped a
+  // pass as another Codex (pid 71336). A title holds spaces, so where a codex*'s path does, the kernel's name for it says.
+  const kernel = kernelNames(rows.flatMap(([p, comm]) => isCodex(p) && comm.includes(' ') ? [p.pid] : []))
+  const table = rows.map(([p, comm]): Proc => {
+    const named = kernel.get(p.pid)
+    const q = named === undefined || named.startsWith('codex') ? p : { ...p, name: named }
+    return isCodex(q) ? { ...q, path: comm } : q
   })
   const codex = table.filter(isCodex)
   if (codex.length === 0) return table
@@ -70,7 +86,52 @@ export function readTable(from: Seam = seam): Proc[] {
   const commands = new Map(lines.map(([, pid, command]) => [Number(pid), command!]))
   // One that a whole answer has not, or has ended, ended between the two reads: a brief one often does.
   const ended = (p: Proc): boolean => lines.length > 0 && (commands.get(p.pid) ?? '<defunct>') === '<defunct>'
-  return table.flatMap((p) => !isCodex(p) ? [p] : ended(p) ? [] : [{ ...p, command: commands.get(p.pid) ?? '' }])
+  const read = table.flatMap((p) => !isCodex(p) ? [p] : ended(p) ? [] : [{ ...p, command: commands.get(p.pid) ?? '' }])
+  const homes = homesOf(read.filter((p) => isCodex(p) && p.command !== ''))
+  return read.map((p) => homes.has(p.pid) ? { ...p, home: homes.get(p.pid)! } : p)
+}
+
+/** The kernel's name for each of these, by its pid: the start of the name of the file it runs, which no title changes. None
+ *  where it cannot be read, and each stays as ps named it. */
+function kernelNames(pids: number[]): Map<number, string> {
+  if (pids.length === 0) return new Map()
+  try {
+    const lines = whole(COMMAND, ps('-p', `${pids.join()},${process.pid}`, '-o', 'pid=', '-o', 'ucomm='))
+    return new Map(lines.flatMap(([, pid, name]) => pids.includes(Number(pid)) ? [[Number(pid), name!.trimEnd()] as const] : []))
+  } catch {
+    return new Map()
+  }
+}
+
+/** The home each of these Codex has, by its pid, from its environment, which ps -E prints after its command line. Asked of
+ *  these alone, as their command lines are: another's environment may hold a secret. Nothing of it is kept but the home. */
+function homesOf(codex: Proc[]): Map<number, string> {
+  if (codex.length === 0) return new Map()
+  let lines: RegExpExecArray[] = []
+  try {
+    lines = whole(COMMAND, ps('-E', '-p', `${codex.map(({ pid }) => pid).join()},${process.pid}`, '-o', 'pid=', '-o', 'args='))
+  } catch {
+    // Each is kept with no home, and blocks.
+  }
+  const printed = new Map(lines.map(([, pid, line]) => [Number(pid), line!]))
+  return new Map(codex.flatMap(({ pid, command }) => {
+    const home = homeIn(printed.get(pid), command)
+    return home === undefined ? [] : [[pid, home] as const]
+  }))
+}
+
+/** CODEX_HOME, else HOME's .codex, as Codex takes its home, from an environment as ps prints it after `command`: each name=
+ *  begins a variable, whose value runs to the next, spaces and all. A name is any but a space and =: one with a dash, or a
+ *  function bash exported, was read into the value before it, a folder that is not there. None where it is not after that
+ *  command line, where a name is there twice (a value may hold another), or where ps wrote a character as an escape: that
+ *  path is not the folder's. */
+function homeIn(printed: string | undefined, command: string): string | undefined {
+  if (printed === undefined || !printed.startsWith(`${command} `)) return undefined
+  const values = (name: string): string[] => printed.slice(command.length + 1).split(/ (?=[^ =]+=)/)
+    .flatMap((one) => one.startsWith(`${name}=`) ? [one.slice(name.length + 1)] : [])
+  const [codexHome, home] = [values('CODEX_HOME'), values('HOME')]
+  const at = codexHome.length > 1 ? undefined : codexHome[0] || (home.length === 1 && home[0] ? join(home[0], '.codex') : undefined)
+  return at?.includes('\\') ? undefined : at
 }
 
 /** When the process that has this pid was started, or null: nobody has it, or it has ended. Asked of it alone. Throws where that
@@ -111,17 +172,59 @@ export function pinIgnored(pids: number[], table: Proc[]): Ignored[] {
 }
 
 /** The processes no run that holds a login may start beside. `own` is the run's Codex, while one runs: neither it nor a
- *  codex* that its parents lead to it is another Codex. It runs some itself, its patches too, in its shell and sandbox. */
-export function blocking(table: Proc[], ignored: Ignored[], own: Pick<Proc, 'pid' | 'start'> | null = null): Proc[] {
+ *  codex* that its parents lead to it is another Codex. It runs some itself, its patches too, in its shell and sandbox. With
+ *  the `login`, a codex* whose home is none of its homes is passed by, and said so of. */
+export function blocking(table: Proc[], ignored: Ignored[], own: Pick<Proc, 'pid' | 'start'> | null = null, login: Login | null = null): Proc[] {
   const passed = new Set(table.filter((p) => ignored.some((i) => same(i, p) && i.command === p.command && p.name === 'codex')))
   const run = own && table.find((p) => same(own, p))
   return table.filter((p) => {
     // A child not ignored itself: someone works through it.
     if (passed.has(p)) return table.some((child) => child.ppid === p.pid && !passed.has(child))
     if (run && (p === run || (isCodex(p) && descends(table, p, run)))) return false
-    // An ignored pid that is now another process blocks whatever its name is.
-    return isCodex(p) || ignored.some((i) => i.pid === p.pid)
+    // An ignored pid that is now another process blocks whatever its name is, and whatever its home.
+    if (ignored.some((i) => i.pid === p.pid)) return true
+    const elsewhere = login && isCodex(p) ? homeFault(p, login) : null
+    if (elsewhere !== null) tell(login!, p, elsewhere)
+    return isCodex(p) && elsewhere === null
   })
+}
+
+/** Why a codex* cannot refresh the login, or null: its home is one of the login's, holds the login, or is not known. A spec's
+ *  stand-in for Codex, its home a temp folder, stopped a pass (pid 46310). */
+function homeFault({ home }: Proc, { homes, auth }: Login): string | null {
+  if (home === undefined || !isAbsolute(home)) return null
+  return homes.some((one) => sameFolder(home, one)) || holds(home, auth) ? null : `its home is ${home}`
+}
+
+/** Whether the home's auth.json is the login: each pass, probe and check has a home of its own that links it. Where that
+ *  cannot be told, it is. */
+function holds(home: string, auth: string | null): boolean {
+  if (auth === null) return false
+  try {
+    const [x, y] = [join(home, 'auth.json'), auth].map((path) => statSync(path, { throwIfNoEntry: false }))
+    return x !== undefined && (y === undefined || (x.dev === y.dev && x.ino === y.ino))
+  } catch {
+    return true
+  }
+}
+
+/** Whether two paths are one folder, through links and second names. Where one is not there they are told by their paths:
+ *  Codex makes its home. Where one cannot be looked at they are the same. */
+function sameFolder(a: string, b: string): boolean {
+  let stats
+  try {
+    stats = [a, b].map((path) => statSync(path, { throwIfNoEntry: false }))
+  } catch {
+    return true
+  }
+  const [x, y] = stats
+  return x && y ? x.dev === y.dev && x.ino === y.ino : resolve(a) === resolve(b)
+}
+
+function tell(login: Login, p: Proc, why: string): void {
+  if (login.told.has(`${p.pid} ${p.start}`)) return
+  login.told.add(`${p.pid} ${p.start}`)
+  login.out(`Codex passed by · pid ${p.pid} · ${p.path ?? p.name} · ${why}`)
 }
 
 /** Whether `p` is a codex* that Orca's app itself started: it starts one for a second or two now and then. One whose parent
@@ -143,12 +246,12 @@ export function isBrief({ path, command }: Proc): boolean {
 
 /** Waits until no other Codex runs, or throws. The list, and each ignored process with it, is read again at every look. */
 export async function waitForOthers(
-  ignored: Ignored[], out: (line: string) => void, clock: Clock = CLOCK, from: Seam = seam,
+  ignored: Ignored[], out: (line: string) => void, login: Login | null = null, clock: Clock = CLOCK, from: Seam = seam,
 ): Promise<void> {
   const until = clock.now() + (from.waitMs ?? OTHERS_WAIT_MS)
   const said = new Set<string>()
   for (;;) {
-    const others = blocking(readTable(from), ignored)
+    const others = blocking(readTable(from), ignored, null, login)
     if (others.length === 0) return
     for (const { pid, start } of others) {
       if (said.has(`${pid} ${start}`)) continue

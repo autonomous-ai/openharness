@@ -6,7 +6,7 @@
 import { execFile, execFileSync } from 'node:child_process'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { hostname, userInfo } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { killWorkingIn, type Exit } from './agents.js'
 import { checkPin, CodexChanged, execArgs, Refused, runCut, startHeld, type Held, type Place, type Stub } from './codex.js'
 import { foreignFault, isChanged, rolloutOf } from './codexForeign.js'
@@ -14,7 +14,7 @@ import {
   beside, clear, foreignIn, isRetired, leaveHome, link, linked, loginsFault, newTemps, notLinked, ownerOf, passFault, retire, running, setRunning, startFault,
   takeHome, unlinkAuth, type EvalHome, type Owner, type Running,
 } from './codexHome.js'
-import { blocking, commandPids, isBrief, ofOrca, readTable, startedAt, startOf, waitForOthers, type Ignored, type Proc } from './codexOthers.js'
+import { blocking, commandPids, isBrief, ofOrca, readTable, startedAt, startOf, waitForOthers, type Ignored, type Login, type Proc } from './codexOthers.js'
 import { codexRun, readExec, type CodexRun, type ExecRead, type Expected } from './codexRollout.js'
 import { seam } from './codexSeam.js'
 import { accessSha, carried, LOGIN_SOURCE, sinceNow, tokensOf, type Since } from './codexStub.js'
@@ -96,6 +96,7 @@ export class CodexRunner {
   readonly #home: EvalHome
   readonly #stub: Stub | null
   readonly #ignored: Ignored[]
+  readonly #login: Login
   readonly #out: (line: string) => void
   #begun = false
   #retired = false
@@ -111,6 +112,10 @@ export class CodexRunner {
     this.#stub = this.holdsLogin ? seam.stub : o.stub
     this.#ignored = o.ignored
     this.#out = (line) => o.out(line)
+    // A Codex can refresh the login only from the eval's home, the account's own, the folder the login is in, or a home that
+    // links it, as another pass's does.
+    const homes = [o.home.dir, join(userInfo().homedir, '.codex'), ...o.home.auth === null ? [] : [dirname(o.home.auth)]]
+    this.#login = { homes, auth: o.home.auth, out: this.#out, told: new Set() }
   }
 
   /** Takes the home for this pass, until end(). Refused, with nothing touched, while the pass that has it or the Codex of an
@@ -217,17 +222,17 @@ export class CodexRunner {
   #alive({ pid, start, root }: Running): number | null {
     const table = readTable()
     if (start !== '') return table.find((p) => p.pid === pid && p.start === start)?.pid ?? null
-    return blocking(table, this.#ignored)[0]?.pid ?? workingLeft(root)[0] ?? null
+    return blocking(table, this.#ignored, null, this.#login)[0]?.pid ?? workingLeft(root)[0] ?? null
   }
 
   /** Waits until no other Codex runs, and asks all a start rests on, which takes a moment. Another that came in it is waited for
    *  too, and all is asked again. */
   async #ready(run: Run, asked: string | null): Promise<Since | null> {
     for (let looks = LOOKS_MAX; ; looks--) {
-      await this.#alone(() => waitForOthers(this.#ignored, this.#out))
+      await this.#alone(() => waitForOthers(this.#ignored, this.#out, this.#login))
       const since = asked === null ? null : await this.#since(asked)
       this.#check(run)
-      const other = await this.#alone(() => blocking(readTable(), this.#ignored)[0])
+      const other = await this.#alone(() => blocking(readTable(), this.#ignored, null, this.#login)[0])
       if (!other) return since
       if (looks === 1) throw new Stop(6, `Codex still runs · pid ${other.pid}: pass stopped`, 'other_codex')
     }
@@ -329,7 +334,7 @@ export class CodexRunner {
    *  mark has it. */
   #mayRun(): number | null {
     try {
-      return blocking(readTable(), this.#ignored)[0]?.pid ?? null
+      return blocking(readTable(), this.#ignored, null, this.#login)[0]?.pid ?? null
     } catch {
       return process.pid
     }
@@ -343,12 +348,12 @@ export class CodexRunner {
     const orcas = (p: Proc): boolean => ofOrca(table!, p, this.#ignored) || young(live, p, Date.now())
     const stayed = new Set<string>()
     for (let look = 0; look < LOOKS_MAX; look++) {
-      const waited = blocking(table ?? [], this.#ignored).filter((p) => orcas(p) ? !stayed.has(keyOf(p)) : look === 0 && p.name === HOST)
+      const waited = blocking(table ?? [], this.#ignored, null, this.#login).filter((p) => orcas(p) ? !stayed.has(keyOf(p)) : look === 0 && p.name === HOST)
       if (waited.length === 0) break
       await Promise.all(waited.map(async (p) => { if (!await gone(p.pid)) stayed.add(keyOf(p)) }))
       table = this.#look(live)
     }
-    if (table === null || blocking(table, this.#ignored).length > 0) return true
+    if (table === null || blocking(table, this.#ignored, null, this.#login).length > 0) return true
     try {
       killWorkingIn(live.root)
       return false
@@ -468,7 +473,7 @@ export class CodexRunner {
     }
     live.own ??= table.find(({ pid }) => pid === live.pid) ?? null
     const runs = table.some(({ pid, start }) => pid === live.own?.pid && start === live.own.start)
-    const others = blocking(table, this.#ignored, live.own)
+    const others = blocking(table, this.#ignored, live.own, this.#login)
     const now = Date.now()
     live.brief = new Map(others.filter(isBrief).map((p) => [keyOf(p), live.brief.get(keyOf(p)) ?? now]))
     const orcas = others.filter((p) => ofOrca(table, p, this.#ignored) || young(live, p, now))
