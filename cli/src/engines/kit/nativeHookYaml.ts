@@ -29,6 +29,15 @@ export interface NativeYamlHooks {
 
 type Passthrough = NonNullable<NativeYamlHooks['passthrough']>
 
+/** Holds a [text] of more YAML tokens than the limit: the bound on every parse of it, on install and on removal. Removal
+ *  had only the 1 MiB file limit, and a file of 1.4M tokens held the daemon's thread 7 s (#4896). */
+function boundTokens(text: string): void {
+  let tokens = 0
+  for (const _token of new Lexer().lex(text)) {
+    if (++tokens > MAX_YAML_TOKENS) throw new HookPreparationHeld('the YAML configuration exceeds its structure limit')
+  }
+}
+
 /** The keys that repeat an earlier key of their own mapping, at any depth: what yaml's `uniqueKeys: true` reports, by
  *  its own rule (equal scalar values, else the same node), in one pass. Its check compares each key with every key
  *  before it: 12,000 keys, inside the token limit, took over 3 s on a near-idle Mac (#4889). */
@@ -360,6 +369,7 @@ export async function removeNativeYamlHooks(rule: NativeYamlHooks, homes: readon
         if (observed.content !== null) {
           const crlf = observed.content.includes('\r\n') && !/(?:^|[^\r])\n/.test(observed.content)
           const text = crlf ? observed.content.replace(/\r\n/g, '\n') : observed.content
+          boundTokens(text)
           const original = parseDocument(text, { strict: true, uniqueKeys: false, prettyErrors: false })
           if (original.errors.length || (original.contents !== null && !isMap(original.contents))) {
             throw new HookPreparationHeld('the YAML configuration is not a complete mapping')
@@ -437,10 +447,7 @@ async function installIn(rule: NativeYamlHooks, cmd: string, home: string, optio
     // The token count bounds the work below; a clock would not. The parses run without a pause, so a deadline checked
     // between them never cut one short: it only failed a healthy install after the parse it meant to bound, on a
     // loaded machine (#4889).
-    let tokens = 0
-    for (const _token of new Lexer().lex(config)) {
-      if (++tokens > MAX_YAML_TOKENS) throw new HookPreparationHeld('the YAML configuration exceeds its structure limit')
-    }
+    boundTokens(config)
     // Parse before examining markers: marker-like text inside a quoted scalar
     // is somebody else's configuration. Duplicate managed mappings from older
     // installs are removable, but every remaining key must be unique.
