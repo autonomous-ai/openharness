@@ -11624,7 +11624,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     const rang = (dial: Dial) => framed(dial, 'needs').flatMap((frame) => items(frame)!)
       .filter((item) => item.ring).map(({ id, take }) => `${id}${take ? ' take' : ''}`)
 
-    it('an outside agent\'s waiting and plain cards are a row each, in its app, with no button where no words reach it', async () => {
+    // No words reach it, and its Voice says how they would (voiceRefusal, #4829).
+    it('an outside agent\'s waiting and plain cards are a row each, in its app, with Voice where no words reach a Claude Code', async () => {
       const { port, listener } = withNeeds()
       port.observed(hook('turn-start'))
       const at = Date.now()
@@ -11632,7 +11633,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       const first = ring(listener, ASK)
       await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
       const second = ring(listener, LINE)
-      const row = { agentId: ID, engine: 'claude', kind: 'card', act: '', where: 'Orca', takes: true }
+      const row = { agentId: ID, engine: 'claude', kind: 'card', act: 'v', where: 'Orca', takes: true }
       expect(rows()).toEqual([
         { ...row, id: first, text: ASK, at, newAt },
         { ...row, id: second, text: LINE, at: at + NOTICE_AGENT_MS, newAt: newAt + NOTICE_AGENT_MS },
@@ -12211,7 +12212,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         return { port, listener, cards, poll: polls(port) }
       }
 
-      it('is there for an agent outside a pane its words reach, on a window\'s tab too, and for no other card', async () => {
+      it('is there for an agent outside a pane its words reach, or a Claude Code it tells how, on a window\'s tab too, and for no other card', async () => {
         const HERE = '00000001-a3b7-7270-b39e-1245893274c1'
         const ELSEWHERE = '00000002-a3b7-7270-b39e-1245893274c1'
         const { port, listener } = withNeeds()
@@ -12221,7 +12222,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         port.observed(codexHook('session-start', ELSEWHERE, '/elsewhere/.codex'))
         const waiting = ring(listener, ASK)
         const own = ring(listener, ASK, 's-h1')
-        // Its plugin asks for no words, and no terminal takes them.
+        // Its plugin asks for no words, and no terminal takes them: its Voice says how they would (voiceRefusal).
         const unheard = ring(listener, ASK, 'sess-2')
         const queues = ring(listener, LINE, HERE, 'codex')
         const unqueued = ring(listener, LINE, ELSEWHERE, 'codex')
@@ -12231,7 +12232,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         const proceeding = ring(listener, PROCEEDING)
         void polls(port)
         // A Harness pane's takes them by the core's delivery (#4829).
-        const all = { [waiting]: 'vc', [queues]: 'v', [own]: 'vc', [unheard]: '', [unqueued]: '', [unlisted]: '', [folder]: '', [proceeding]: '' }
+        const all = { [waiting]: 'vc', [queues]: 'v', [own]: 'vc', [unheard]: 'v', [unqueued]: '', [unlisted]: '', [folder]: '', [proceeding]: '' }
         expect(acts()).toEqual(all)
         port.swarms(TAB)
         // Asked at most once a second an agent.
@@ -12251,7 +12252,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         for (const n of [1, 2, 3]) {
           await vi.advanceTimersByTimeAsync(1_000)
           merge.mockClear()
-          expect(acts(), `${n}`).toEqual({ [first]: '', [second]: '' })
+          // Voice on both, whose press alone reads the settings (voiceRefusal).
+          expect(acts(), `${n}`).toEqual({ [first]: 'v', [second]: 'v' })
           expect(merge).toHaveBeenCalledTimes(1)
         }
         expect(sentence).not.toHaveBeenCalled()
