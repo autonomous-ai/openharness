@@ -1900,7 +1900,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const NUDGE_ONCE_MS = 600_000
   /** The agents said yes to: when (monotonic), how far a Harness agent's continuation has come, when it was last heard of
    *  while asked (its yes, or a done since), the engine said yes to, and whether that yes may still count a notice rung as
-   *  its ring (rangInContinuation). */
+   *  its ring (rangInContinuation, noticeShown): its agent's next stop that gets no yes ends that, so a hold its reminder
+   *  alone starts within the 10 minutes is the reminder's (nudged). */
   const nudgedAgents = new Map<string, { at: number; phase: 'asked' | 'continuing' | 'over'; heard: number; engine: NudgeAsk['engine']; counts: boolean }>()
   /** Its yes while the once rule holds, its phase as far as its bounds let it come. */
   const nudgeOf = (agentId: string) => {
@@ -2412,7 +2413,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A ring after a yes, once a yes (Part 5's counts): an outside agent's while the hold its yes started lasts, never one a
     // reminder alone started, whose ring the reminder counts; a Harness agent's while its continuation runs, till that
     // one's done, as the devices hold no stop of its: its reader continues the turn (rangInContinuation).
-    const rang = host === 'harness' ? rangInContinuation(agentId) : nudgeOf(agentId) && observed?.rangInHold(agentId)
+    const rang = host === 'harness' ? rangInContinuation(agentId) : nudgeOf(agentId)?.counts && observed?.rangInHold(agentId)
     if (rang) usage.nudgeRang(rang)
     usage.noticeOpen(agentId, open)
     if (card.kind !== 'proceeding') usage.waitOpened(noticeWait(agentId, card), agentId, true, card.quiet)
@@ -2528,6 +2529,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       count((usage) => usage.stopHeard(engine, false, false))
     }
     const cards = again === undefined ? undefined : remindAtStop(engine, caller, again)
+    // A stop with no yes: what holds its turn from here, a reminder's hold or none, is no yes's.
+    const said = nudgedAgents.get(caller.agentId)
+    if (!yes && said) said.counts = false
     observed?.stopReported(observedAgentId(engine, sessionId), yes || cards !== undefined)
     return cards ? { nudge: yes, cards } : { nudge: yes }
   }
