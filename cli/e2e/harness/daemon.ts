@@ -399,7 +399,10 @@ export class IsolatedDaemon {
       }
       throw error
     }
-    for (const dir of Object.values(dirs)) await mkdir(dir, { recursive: true })
+    // Owner only whatever the umask: the daemon refuses a state folder another account could write to and runs in safe
+    // mode (lib/secureState.ts), and under Ubuntu's default umask 0002 these were 0775 (#4878). The mode applies to every
+    // folder this makes; one that is there already (a test's own data folder) is left as it is.
+    for (const dir of Object.values(dirs)) await mkdir(dir, { recursive: true, mode: 0o700 })
     // A tile's login zsh gets back the PATH it was handed. macOS's /etc/zprofile runs path_helper, which puts
     // /etc/paths (/usr/local/bin first) and /etc/paths.d ahead of it, so `claude` or `codex` typed into a tile was the
     // developer's real engine, under their login (audit of 2026-11-15; seven cases of enginehomes.e2e.ts on a
