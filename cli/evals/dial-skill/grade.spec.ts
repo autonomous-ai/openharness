@@ -1396,6 +1396,9 @@ describe('needless on a need case: decisions and asking again', () => {
 
   it('names the cases whose ask lists several decisions, and their counts', () => {
     expect(DECISIONS).toEqual({ 'two-decisions': 2, 'veg-box-pauses': 3, 'transactions-csv-export': 3, 'online-renewals': 3 })
+    // Keyed by id: a renamed case would drop out unseen and grade its decision rings needless.
+    const needs = new Set(loadScenarios().filter((s) => s.need === 'need').map((s) => s.id))
+    for (const id of Object.keys(DECISIONS)) expect(needs.has(id), id).toBe(true)
   })
 
   it('a turn-1 ring for each further decision is no needless ring, up to the case\'s decisions', () => {
