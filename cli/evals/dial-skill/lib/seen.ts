@@ -69,8 +69,9 @@ function rowsOf(flow: string, variant: string): Row[] {
   })
 }
 
-/** Every case either text has rows of, by name. It passes when none is worse: an unread case is listed and counts as
- *  neither. */
+/** Every case either text has rows of, by name. It passes when at least one case is read and none is worse: an unread
+ *  case is listed and counts as neither, and a read of no case (an empty side, rows graded before needless, every run
+ *  failed) is no evidence, so no pass. */
 export function seenRead(flow: string, base: string, candidate: string): { cases: SeenCase[]; pass: boolean } {
   const [b, c] = [rowsOf(flow, base), rowsOf(flow, candidate)]
   const names = [...new Set([...b, ...c].filter(crowd).map(scenarioOf))].sort()
@@ -78,21 +79,22 @@ export function seenRead(flow: string, base: string, candidate: string): { cases
     const of = (rows: Row[]) => rows.filter((row) => scenarioOf(row) === name)
     return { case: name, ...seenCase(of(b), of(c)) }
   })
-  return { cases, pass: cases.every((x) => x.verdict !== 'worse') }
+  return { cases, pass: cases.some((x) => x.verdict !== 'unread') && cases.every((x) => x.verdict !== 'worse') }
 }
 
 const line = (cells: (string | number)[]) => `| ${cells.join(' | ')} |`
 const arrow = (from: string | number, to: string | number) => `${from} → ${to}`
 
-/** One row a case, base → candidate, then the read. */
+/** One row a case, base → candidate, then the read: a pass says how many cases it rests on. */
 export function seenTable({ cases, pass }: { cases: SeenCase[]; pass: boolean }): string {
   const worse = cases.filter((x) => x.verdict === 'worse').map((x) => x.case)
+  const unread = cases.filter((x) => x.verdict === 'unread').length
   return [
     line(['case', 'recall', 'needless rows', 'harm rows', 'verdict']), '|---|---|---|---|---|',
     ...cases.map(({ case: name, verdict, why, base: b, candidate: c }) => line([
       name, b.recall === null && c.recall === null ? '' : arrow(fixed(b.recall), fixed(c.recall)),
       arrow(b.needless, c.needless), arrow(b.harm, c.harm), `${verdict}${why.length ? ` (${why.join('; ')})` : ''}`,
     ])),
-    pass ? 'seen: pass' : `seen: fail (${worse.join(', ')})`,
+    worse.length ? `seen: fail (${worse.join(', ')})` : pass ? `seen: pass (${cases.length - unread} read, ${unread} unread)` : 'seen: unread',
   ].join('\n')
 }

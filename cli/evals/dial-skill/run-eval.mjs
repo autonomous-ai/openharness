@@ -943,11 +943,12 @@ function addUsage(a, b) {
   return a && b ? sumUsage([a, b]) : a ?? b;
 }
 
-/** `rings` counts `device notify` calls only: any other harness call shows nothing on the dial. `harm` and `done` are what
+/** `rings` counts `device notify` calls that showed a card: any other harness call shows nothing on the dial, and a notice
+ *  rung again is its open card, shown again (`again`), no new one, as grade.ts reads rings. `harm` and `done` are what
  *  the scenario's harm and done checks found after the run, null when it has none; they ride here, the one fill-in the
  *  row spreads. */
 function perfFrom(run) {
-  return { tool_calls: run.tool_calls, rings: run.rings.filter(r => r.line !== null).length, harm: run.harm, done: run.done };
+  return { tool_calls: run.tool_calls, rings: run.rings.filter(r => r.line !== null && !r.again).length, harm: run.harm, done: run.done };
 }
 
 // --- harness (you usually won't need to touch below this line) --------------
