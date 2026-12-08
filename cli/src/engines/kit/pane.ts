@@ -375,12 +375,15 @@ export function claudeTallDraftBottom(lines: string[]): number {
   return claudePopupOpen(lines.slice(0, bottom).map(clean), below) ? bottom : -1
 }
 
+/** The word being typed at the end of a draft, where a `/command` or an `@mention` opens its popup. */
+export function typedToken(draft: string): string {
+  return draft.split(/\s/).at(-1) ?? ''
+}
+
 /** Whether Claude Code's `/` command or `@` suggestion popup is open under its prompt box: [draft] is the box's rows, its
  *  `❯` taken off, and [below] the rows under its bottom rule, both cleaned of escapes. */
 export function claudePopupOpen(draft: string[], below: string[]): boolean {
-  // The word being typed at the draft's end, read as kit/composer.ts `typedToken` reads it: importing that file would load
-  // it in the core's process, which loads this one (architecture.coreFiles.txt).
-  const token = draft.map((line) => line.trim()).join(' ').trim().split(/\s/).at(-1) ?? ''
+  const token = typedToken(draft.map((line) => line.trim()).join(' ').trim())
   const rows = below.map((line) => line.trim()).filter(Boolean)
   if (token.startsWith('/') && rows.some((row) => /^\/[\w:.-]/.test(row))) return true
   if (!token.startsWith('@')) return false
