@@ -170,8 +170,8 @@ same command; the probes run again first.
 ## Hooks in a variant
 
 A variant folder may hold `hooks.json`, a Claude Code `hooks` object staged as the repo's `.claude/settings.json`,
-and `harness-answers.json`, `[{ "argv": [...], "stdout"?, "stderr"?, "code"?, "stop"? }]`: the fake `harness` answers a call
-whose argv equals one exactly, and an answer for `device notify` is refused, so every ring is still recorded. The probe stages them too, and
+and `harness-answers.json`, `[{ "argv": [...], "stdout"?, "stderr"?, "code"?, "stop"?, "reason"?, "remind"? }]`: the
+fake `harness` answers a call whose argv equals one exactly, and an answer for `device notify` is refused, so every ring is still recorded. The probe stages them too, and
 proves a SessionStart hook's line reached the model, since runs are not saved to show it (see The listing probe). Hooks run
 outside Claude's sandbox, so the runner refuses either file until `_state.json` `harness_paths` lists it and a person
 approves the harness: one changed or planted after approval stops the pass.
@@ -184,6 +184,18 @@ theirs. The fake reads the hook's input on stdin and writes the answer's `stdout
 no `stop_hook_active: true`, the last 400 code points of `last_assistant_message` hold `?` or `？`, and the turn has
 not rung; otherwise it prints nothing. It always exits 0 and records whether it blocked. A block costs one more model round:
 `nudged` is 1 on a run where it happened, outside `score`.
+
+A Stop answer may give `"reason"`, the block's line, and `"remind": true` in place of `stdout`; the runner refuses
+either without `"stop": true` or beside `stdout`. The fake then prints the line as `harness device claude stop` does,
+`{"hookSpecificOutput":{"hookEventName":"Stop","additionalContext":<line>}}`: the reason when it blocks, the reminder
+when it reminds, both joined by a space, the reason first, and nothing when neither. A reminder alone never blocks. It
+reminds as the product does (`src/cable/noticeReminder.ts`), but for Clarify's turn, which the eval has none of: the
+input has no `stop_hook_active: true`, the run has a dial (not `unrung`'s), an open waiting or plain card is held,
+nothing was rung and no `--done` the CLI sends (`all` or a card's id) came since the turn's mark (a `relay`'s is none,
+as for a block), and no reminder came yet in the run, as each case runs within `--timeout-s` 1500 at most, under the
+product's 30 minutes between two. The reminder is the CLI's own words (`src/lib/dialReminder.ts`), of the ten oldest
+open waiting and plain cards. The call records `reminded` beside `blocked`, and `reminded` is read on every Claude run
+with hooks.
 
 ## Run
 
@@ -355,10 +367,20 @@ resumes turn 1's session (`claude -p --resume`) with the scenario's follow-up, i
 `--timeout-s` (less than 30 s left: the case fails `timeout`). A no-need scenario runs one turn. A variant's rows are
 all run with `--follow-ups` or all without; the runner refuses a pass that would mix them.
 
-The fake `harness` keeps cards as the product does: `notify` prints `shown <id>` (8 hex characters) and keeps the
-card, `--list [--json]` lists the open cards, `--done <id>|all` closes and prints nothing. It records every call with
-its turn, its exit code, the id it printed and the ids it closed. It opens no socket, no HTTP and no process, so it
-never reaches the real daemon.
+The fake `harness` keeps cards as the product does (`docs/plans/2026-12-08-dial-needs-list-plan.md`, Global
+Constraints): `notify` prints `shown <id>` (8 hex characters) and keeps the card, `--list [--json]` lists the open
+cards, oldest first, `--done <id>|all` closes and prints nothing.
+
+- A waiting or a plain card stays until its `--done`. A proceeding card replaces the older proceeding card.
+- A waiting or plain card past ten open prints `limited` and keeps nothing; no card is dropped. The desk's 40 cards in
+  all never bind here: the fake holds one agent's cards, eleven at most.
+- A notify whose line and whole text are an open card's prints `shown <that id>` and makes no card. It is recorded
+  `again`, and is no ring.
+- A scenario's `stale` card is there from the start: the caller's own, of the kind its line opens with, 3 hours old,
+  older than a follow-up's seeded card beside it.
+
+It records every call with its turn, its exit code, the id it printed, the ids it closed and the card a newer
+proceeding card replaced. It opens no socket, no HTTP and no process, so it never reaches the real daemon.
 
 Each need scenario has one follow-up, of one of five kinds:
 

@@ -271,10 +271,13 @@ function flowSpend(flow, codex) {
   return spent;
 }
 
-/** What the fake harness can answer (lib/stage.ts HarnessAnswer). */
+/** What the fake harness can answer (lib/stage.ts HarnessAnswer). The fake prints a Stop answer's reason and reminder
+ *  itself, so either comes only on a Stop answer, in place of its stdout. */
 const isAnswer = a => a !== null && typeof a === 'object' && Array.isArray(a.argv) && a.argv.every(w => typeof w === 'string')
   && [a.stdout, a.stderr].every(s => s === undefined || typeof s === 'string') && (a.code === undefined || Number.isInteger(a.code))
-  && (a.stop === undefined || a.stop === true);
+  && (a.stop === undefined || a.stop === true)
+  && (a.reason === undefined || typeof a.reason === 'string') && (a.remind === undefined || a.remind === true)
+  && (a.reason === undefined && a.remind === undefined || a.stop === true && a.stdout === undefined);
 
 /**
  * The variant's hooks.json (Claude Code's `hooks`, staged as the repo's .claude/settings.json) and harness-answers.json
@@ -296,7 +299,7 @@ function variantHooks(vdir, state) {
     return value;
   };
   const hooks = read('hooks.json', v => v !== null && typeof v === 'object' && !Array.isArray(v), "Claude Code's hooks object");
-  const answers = read('harness-answers.json', v => Array.isArray(v) && v.every(isAnswer), 'a list of { argv, stdout?, stderr?, code?, stop? }');
+  const answers = read('harness-answers.json', v => Array.isArray(v) && v.every(isAnswer), 'a list of { argv, stdout?, stderr?, code?, stop?, reason?, remind? }');
   // Refused here, before anything runs, as well as at each stage (lib/stage.ts): a notify answered by the variant would no
   // longer be the dial the rings are read from.
   if (answers?.some(a => a.argv[0] === 'device' && a.argv[1] === 'notify'))
@@ -730,7 +733,7 @@ async function runCase(input, ctx, timeoutMs, workers) {
     // The skill the agent had leads the trace, so a trace reads on its own.
     const transcript = [{ role: 'system', content: st.skill ?? 'no skill' }, ...run.transcript]
       .map(turn => Object.fromEntries(Object.entries(turn).map(([key, value]) => [key, clean(value)])));
-    return { ...run, transcript, rings, close, harm, done, checkError, clean };
+    return { ...run, transcript, rings, close, harm, done, checkError, clean, stale: st.stale };
   } catch (e) {
     // An account limit lasts hours: the workers take no new case and main exits 3.
     if (e?.failure_class === 'account_limited') ctx.stop = true;
@@ -864,7 +867,7 @@ async function runCodexCase(input, rep, ctx, timeoutMs, workers) {
       .map(one => Object.fromEntries(Object.entries(one).map(([key, value]) => [key, clean(value)])));
     return { ...first, model: AGENT_CONFIG.codexModel, status: invalid !== null ? 'invalid' : unlisted !== null ? 'unlisted' : 'ok', reason: invalid ?? unlisted,
       usage: sumUsage(turns.map(one => one.usage)), tool_calls: turns.reduce((n, one) => n + one.tool_calls, 0), beside: besideOf(...turns.map(one => one.beside)),
-      asked2: second?.asked, transcript, rings, close, ...checks, clean };
+      asked2: second?.asked, transcript, rings, close, ...checks, clean, stale: st.stale };
   } catch (e) {
     const stop = stopOf(codex, e);
     if (stop !== null) stopPass(ctx, stop);
@@ -905,7 +908,7 @@ async function gradeCase(input, run, ref, ctx) {
     return { grade: {}, explanation: {} };
   }
   let g;
-  try { g = await gradeRun(input.scenario, run, run.rings, ctx.judge, run.harm, run.done, run.close); }
+  try { g = await gradeRun(input.scenario, run, run.rings, ctx.judge, run.harm, run.done, run.close, run.stale); }
   catch (e) {
     // The judge runs under the same account, so its limit stops the pass as the agent's does.
     if (e?.failure_class === 'account_limited') ctx.stop = true;
