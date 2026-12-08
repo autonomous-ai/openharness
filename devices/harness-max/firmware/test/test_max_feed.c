@@ -1538,6 +1538,241 @@ static void test_cell_open_row_gone(void)
     CHECK(!s_feed.card.up && screen().kind == MAX_SCREEN_OVERVIEW && s_model.revision == rev);
 }
 
+// ---- M3: the card's taps, k/N, the letter's scroll and Clarify (test_pod_card.c's cases through the feed) ------
+
+#define REQ "c-0000000100000001"
+#define REQ2 "c-0000000100000002"
+#define T_TAKE 5000u   // the card takes the glass by itself here; its dead time ends at T_TAKE + 700
+
+static pod_out_t s_out;
+static bool act(pod_action_t a, const char *row, uint32_t t) { return max_feed_card_act(&s_feed, a, row, t, &s_out); }
+static bool out_is(pod_effect_t fx, const char *agent, const char *row)
+{
+    return s_out.fx == fx && !strcmp(s_out.agent, agent) && !strcmp(s_out.row, row);
+}
+// c1's page up by itself at T_TAKE (card_short); with c3's next (card_two).
+static void card_short(void)
+{
+    needs_fresh();
+    feed(1, (ht_need_t[]){C1}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up() && !strcmp(page_id(), "c1"));
+}
+static void card_two(void)
+{
+    needs_fresh();
+    feed(2, (ht_need_t[]){C1, C3}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up() && !strcmp(page_id(), "c1"));
+}
+// c1's Clarify pressed at t, and its press marked before it goes out (max_app.c: mark, unlock, send).
+static void clarify_out(uint32_t t, const char *request)
+{
+    CHECK(act(POD_A_NEED_CLARIFY, "c1", t) && out_is(POD_FX_CLARIFY, "a2", "c1"));
+    CHECK(max_feed_clarify(&s_feed, "c1", "a2", request, t + 60));
+}
+static bool agent_page(const char *id)
+{
+    const max_screen_t sc = screen();
+    return sc.kind == MAX_SCREEN_AGENT && sc.cell[0] == agent(id) && !s_feed.card.up;
+}
+
+// x_aside: ✕ closes the card to what was under it, and its row waits again for the bell; not in the dead time.
+static void test_card_x_aside(void)
+{
+    needs_fresh();
+    CHECK(max_feed_open(&s_feed, "a3"));
+    feed(1, (ht_need_t[]){C1}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up());
+    CHECK(!act(POD_A_NEED_ASIDE, "c1", T_TAKE + 699) && card_up() && s_out.fx == POD_FX_NONE);
+    const uint32_t rev = s_model.revision;
+    CHECK(act(POD_A_NEED_ASIDE, "c1", T_TAKE + 700) && s_out.fx == POD_FX_NONE && s_model.revision != rev);
+    CHECK(agent_page("a3") && s_model.needs.row[0].state == HT_NEED_ASIDE);
+    max_feed_back(&s_feed);
+    const max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_OVERVIEW && sc.waiting == 1);
+}
+
+// tap_letter_opens: the letter's tap opens the agent's app with the row's id (its focus does not move), and the card
+// stays.
+static void test_card_tap_letter_opens(void)
+{
+    card_short();
+    CHECK(act(POD_A_NEED_OPEN, "c1", T_TAKE + 700) && out_is(POD_FX_AGENT_OPEN, "a2", "c1"));
+    CHECK(card_up() && !strcmp(page_id(), "c1"));
+}
+
+// tap_pane_row: a pane question's tap closes the card over its agent's page (res.face), whatever page was under it, and
+// still opens the agent on the computer.
+static void test_card_tap_pane_row(void)
+{
+    for (int under = 0; under < 2; under++) {
+        needs_fresh();
+        if (under) CHECK(max_feed_open(&s_feed, "a3"));
+        feed(1, (ht_need_t[]){need_("p1", "a1", HT_NEED_PANE, 0, true)}, T_TAKE);
+        CHECK(tick(T_TAKE) && card_up());
+        CHECK(act(POD_A_NEED_OPEN, "p1", T_TAKE + 700) && out_is(POD_FX_AGENT_OPEN, "a1", ""));
+        CHECK(agent_page("a1") && !strcmp(s_feed.page_agent, "a1"));
+    }
+    // An agent the list does not hold: the page stays, and the computer opens it by the row.
+    needs_fresh();
+    feed(1, (ht_need_t[]){need_("p2", "zz", HT_NEED_PANE, 0, true)}, T_TAKE);
+    CHECK(tick(T_TAKE));
+    CHECK(act(POD_A_NEED_OPEN, "p2", T_TAKE + 700) && out_is(POD_FX_AGENT_OPEN, "zz", "p2"));
+    CHECK(card_up() && !s_feed.page_open);
+}
+
+// card_two: k/N turns to the next page and back; past either end nothing moves. A closed card turns nothing.
+static void test_card_turn(void)
+{
+    card_two();
+    CHECK(max_feed_card_turn(&s_feed, +1, T_TAKE + 1000));
+    CHECK(card_up() && !strcmp(page_id(), "c3") && s_model.needs.index == 1 && s_model.needs.total == 2);
+    const uint32_t rev = s_model.revision;
+    CHECK(!max_feed_card_turn(&s_feed, +1, T_TAKE + 1100) && !strcmp(page_id(), "c3") && s_model.revision == rev);
+    CHECK(max_feed_card_turn(&s_feed, -1, T_TAKE + 1200) && !strcmp(page_id(), "c1"));
+    CHECK(act(POD_A_NEED_ASIDE, "c1", T_TAKE + 1300) && !s_feed.card.up);
+    CHECK(!max_feed_card_turn(&s_feed, +1, T_TAKE + 1400) && screen().kind == MAX_SCREEN_OVERVIEW);
+}
+
+// drag_scrolls: the letter follows the finger from where the drag began, held to its end: 10 lines of 48 px in the
+// 240 px window, or the 192 px one under the card's line.
+static void test_card_drag_scrolls(void)
+{
+    card_short();
+    const ht_need_t *p = ht_needs_page(&s_model.needs);
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, 100, 10) && p->scroll == 100);
+    CHECK(max_feed_card_drag(&s_feed, "c1", false, 1000, 10) && p->scroll == 240);
+    CHECK(max_feed_card_drag(&s_feed, "c1", false, -1000, 10) && p->scroll == 0);
+    CHECK(max_feed_card_drag(&s_feed, "c1", false, 60, 10) && p->scroll == 60);   // from the drag's start, not the last move
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, -10, 10) && p->scroll == 50);   // a new drag starts where it stopped
+    strcpy(s_model.needs.line_id, "c1");
+    CHECK(max_feed_card_drag(&s_feed, "c1", true, 1000, 10) && p->scroll == 288);
+    // A row that is not the page any more scrolls nothing.
+    card_two();
+    CHECK(!max_feed_card_drag(&s_feed, "c3", true, 100, 10));
+    CHECK(s_model.needs.row[0].scroll == 0 && s_model.needs.row[1].scroll == 0);
+}
+
+// Review Focus 3: a hit drawn for a row that is no longer the page does nothing at the lift.
+static void test_card_stale_hit(void)
+{
+    card_two();
+    const uint32_t rev = s_model.revision;
+    CHECK(!act(POD_A_NEED_CLARIFY, "c3", T_TAKE + 700) && s_out.fx == POD_FX_NONE);
+    CHECK(!act(POD_A_NEED_OPEN, "c3", T_TAKE + 700) && s_out.fx == POD_FX_NONE);
+    CHECK(!act(POD_A_NEED_ASIDE, "c3", T_TAKE + 700) && s_out.fx == POD_FX_NONE);
+    CHECK(card_up() && !strcmp(page_id(), "c1") && !s_model.needs.sending[0] && s_model.revision == rev);
+}
+
+// The card's Reply goes through max_feed_reply (Task 9): this entry refuses it.
+static void test_card_act_refuses_reply(void)
+{
+    card_short();
+    CHECK(!act(POD_A_NEED_REPLY, "c1", T_TAKE + 700) && s_out.fx == POD_FX_NONE);
+    CHECK(!s_feed.card.replying && !s_model.needs.sending[0] && card_up());
+}
+
+// clarify_sending, clarify_perform: the press gives the effect; the mark before the send dims the buttons, once.
+static void test_clarify_sending(void)
+{
+    card_short();
+    CHECK(act(POD_A_NEED_CLARIFY, "c1", T_TAKE + 700) && out_is(POD_FX_CLARIFY, "a2", "c1"));
+    CHECK(!s_model.needs.sending[0]);   // nothing marked until the app marks it
+    const uint32_t rev = s_model.revision;
+    CHECK(max_feed_clarify(&s_feed, "c1", "a2", REQ, T_TAKE + 760));
+    CHECK(!strcmp(s_model.needs.sending, "c1") && s_model.needs.sending_kind == HT_NEED_CLARIFY);
+    CHECK(s_model.revision != rev && card_up());
+    CHECK(!max_feed_clarify(&s_feed, "c1", "a2", REQ2, T_TAKE + 800) && !strcmp(s_model.needs.request, REQ));
+    CHECK(act(POD_A_NEED_CLARIFY, "c1", T_TAKE + 900) && s_out.fx == POD_FX_NONE);   // dimmed since the draw
+}
+
+// clarify_ok_face, clarify_result_face: the answer's ok shows its agent's page, the card closed over it.
+static void test_clarify_ok_face(void)
+{
+    card_short();
+    clarify_out(T_TAKE + 700, REQ);
+    max_feed_clarify_result(&s_feed, "c1", REQ, true, NULL, T_TAKE + 2000);
+    CHECK(agent_page("a2") && !s_model.needs.sending[0]);
+}
+
+// clarify_failed_line: not sent, with no words of the agent's: ours on the card's line, and the buttons on again.
+static void test_clarify_failed_line(void)
+{
+    card_short();
+    clarify_out(T_TAKE + 700, REQ);
+    max_feed_clarify_result(&s_feed, "c1", REQ, false, NULL, T_TAKE + 2000);
+    CHECK(card_up() && !strcmp(page_id(), "c1") && s_model.needs.sending[0] == 0);
+    CHECK(!strcmp(s_model.needs.line_id, "c1") && !strcmp(s_model.needs.line, "Not sent. Try again."));
+}
+
+// clarify_timeout: no answer in 80 s says so on the card's line at the tick.
+static void test_clarify_timeout(void)
+{
+    card_short();
+    clarify_out(T_TAKE + 700, REQ);
+    CHECK(!tick(T_TAKE + 760 + HT_NEEDS_CLARIFY_MS - 1) && !strcmp(s_model.needs.sending, "c1"));
+    CHECK(tick(T_TAKE + 760 + HT_NEEDS_CLARIFY_MS) && !s_model.needs.sending[0] && card_up());
+    CHECK(!strcmp(s_model.needs.line_id, "c1") && !strcmp(s_model.needs.line, "No answer. Check your computer."));
+}
+
+// The press did not go out: no send, no line, the buttons on again.
+static void test_clarify_unsent(void)
+{
+    card_short();
+    clarify_out(T_TAKE + 700, REQ);
+    const uint32_t rev = s_model.revision;
+    max_feed_clarify_unsent(&s_feed, "c1", REQ);
+    CHECK(!s_model.needs.sending[0] && !s_model.needs.line_id[0] && s_model.revision != rev && card_up());
+}
+
+// clarify_fast_answer: the answer lands before the send returns; the late unsent changes nothing.
+static void test_clarify_fast_answer(void)
+{
+    card_short();
+    clarify_out(T_TAKE + 700, REQ);
+    max_feed_clarify_result(&s_feed, "c1", REQ, true, NULL, T_TAKE + 800);
+    CHECK(agent_page("a2"));
+    const uint32_t rev = s_model.revision;
+    max_feed_clarify_unsent(&s_feed, "c1", REQ);
+    CHECK(agent_page("a2") && s_model.revision == rev && !s_model.needs.line_id[0]);
+}
+
+// clarify_focus_moves_nothing: the row goes and the card closes with it; the answer still shows the agent, unless the
+// person touched the glass since.
+static void test_clarify_after_glass_moved(void)
+{
+    for (int touched = 0; touched < 2; touched++) {
+        card_short();
+        clarify_out(T_TAKE + 700, REQ);
+        feed(0, NULL, T_TAKE + 1000);
+        CHECK(screen().kind == MAX_SCREEN_OVERVIEW && s_feed.card.clarify_shut);
+        if (touched) {
+            max_feed_touch(&s_feed, true, T_TAKE + 2000);
+            max_feed_touch(&s_feed, false, T_TAKE + 2050);
+        }
+        max_feed_clarify_result(&s_feed, "c1", REQ, true, NULL, T_TAKE + 3000);
+        CHECK(touched ? screen().kind == MAX_SCREEN_OVERVIEW && !s_feed.page_open : agent_page("a2"));
+    }
+}
+
+// link_down_ends_the_clarify (Review Focus 4): the drop ends the Clarify with the card; its answer after the link is
+// back moves nothing, and its late unsent neither.
+static void test_link_down_ends_the_clarify(void)
+{
+    card_short();
+    clarify_out(T_TAKE + 700, REQ);
+    max_feed_link(&s_feed, false);
+    CHECK(screen().kind == MAX_SCREEN_UNLINKED && !s_feed.card.up && !s_feed.card.clarify_request[0]);
+    CHECK(!s_model.needs.sending[0]);
+    max_feed_needs_on(&s_feed, true, true);
+    max_feed_link(&s_feed, true);
+    listed(s_a1_a4, 4, T_TAKE + 1000);
+    feed(1, (ht_need_t[]){C2}, T_TAKE + 1000);
+    max_feed_clarify_result(&s_feed, "c1", REQ, true, NULL, T_TAKE + 2000);
+    max_feed_clarify_unsent(&s_feed, "c1", REQ);
+    const max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_OVERVIEW && !s_feed.page_open && !s_feed.card.up && !s_model.needs.line_id[0]);
+}
+
 int main(void)
 {
     test_agents();
@@ -1611,6 +1846,21 @@ int main(void)
     test_cell_need_row();
     test_cell_open();
     test_cell_open_row_gone();
+    test_card_x_aside();
+    test_card_tap_letter_opens();
+    test_card_tap_pane_row();
+    test_card_turn();
+    test_card_drag_scrolls();
+    test_card_stale_hit();
+    test_card_act_refuses_reply();
+    test_clarify_sending();
+    test_clarify_ok_face();
+    test_clarify_failed_line();
+    test_clarify_timeout();
+    test_clarify_unsent();
+    test_clarify_fast_answer();
+    test_clarify_after_glass_moved();
+    test_link_down_ends_the_clarify();
     printf("test_max_feed: %d checks passed\n", checks);
     return 0;
 }
