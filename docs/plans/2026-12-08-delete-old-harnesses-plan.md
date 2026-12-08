@@ -491,3 +491,13 @@ this PR's checks), the PM deletes the remaining 112 harnesses on the Mac where t
    has no age window; only `ps --all` (`rowsOf`, `model.ts:237`) has the 7 days. T7 adds the spec's tests as guards
    with no code change. If the run's log shows `UNKNOWN_HARNESS` for a name, the PM's exact command would say where it
    came from.
+
+## PM answers (2026-12-08)
+
+1. As planned. 2. Request-validity refusals stay as today. 3. Antigravity only. 4. Yes: Task 10, the Harness Monitor
+says what was kept (store/agents/harness-monitor: relay `kept` and show `Deleted. <reasons>` in its existing message),
+with its test. 5. The PM's failing command: `harness delete <id> --json` outside a pane, for three Terminal harnesses
+(engine `terminal`, no sessionId) stopped about 2.5 months: `UNKNOWN_HARNESS`. Task 7 reproduces that case and fixes
+it with a red test if it can; otherwise it stays guard tests. T8 and T9 tests click through as a person does.
+Windows check: on the Dell x64 tester (ask the PM first, one tester at a time).
+
