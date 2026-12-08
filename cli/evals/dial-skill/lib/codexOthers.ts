@@ -120,12 +120,14 @@ function homesOf(codex: Proc[]): Map<number, string> {
   }))
 }
 
-/** CODEX_HOME, else HOME's .codex, as Codex takes its home, from an environment as ps prints it after `command`: each NAME=
- *  begins a variable, whose value runs to the next, spaces and all. None where it is not after that command line, where a
- *  name is there twice (a value may hold another), or where ps wrote a character as an escape: that path is not the folder's. */
+/** CODEX_HOME, else HOME's .codex, as Codex takes its home, from an environment as ps prints it after `command`: each name=
+ *  begins a variable, whose value runs to the next, spaces and all. A name is any but a space and =: one with a dash, or a
+ *  function bash exported, was read into the value before it, a folder that is not there. None where it is not after that
+ *  command line, where a name is there twice (a value may hold another), or where ps wrote a character as an escape: that
+ *  path is not the folder's. */
 function homeIn(printed: string | undefined, command: string): string | undefined {
   if (printed === undefined || !printed.startsWith(`${command} `)) return undefined
-  const values = (name: string): string[] => printed.slice(command.length + 1).split(/ (?=[A-Za-z_]\w*=)/)
+  const values = (name: string): string[] => printed.slice(command.length + 1).split(/ (?=[^ =]+=)/)
     .flatMap((one) => one.startsWith(`${name}=`) ? [one.slice(name.length + 1)] : [])
   const [codexHome, home] = [values('CODEX_HOME'), values('HOME')]
   const at = codexHome.length > 1 ? undefined : codexHome[0] || (home.length === 1 && home[0] ? join(home[0], '.codex') : undefined)
