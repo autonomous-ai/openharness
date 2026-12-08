@@ -196,6 +196,8 @@ async function roundStep(ctx: Ctx, best: string, round: Round, seed: string): Pr
  *  anything of them runs, so a restart proposes nothing again. */
 async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outcome | null> {
   const { deps } = ctx
+  // A round whose cap holds no case-rep would run none of what it proposes.
+  if (capLeft(ctx) === null) return stop(ctx, 'round spend cap')
   await windowOpen(ctx)
   // A Claude climb's Stop text is its hooks' stop answer; Codex's climb has no hooks, as `codex exec` runs no Stop hook.
   const { hooks: hooksPath } = climbOf(ctx)
@@ -214,11 +216,10 @@ async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outco
   } catch (error) {
     const { failure_class, model, usage } = error as { failure_class?: string; model?: string; usage?: Usage }
     // A call that failed was billed all the same, so the round's cap and the ledger count it. One that says no usage was
-    // killed or never answered: its reservation stays unsettled, as a killed pass's does.
-    if (usage) {
-      settle(deps.ledgerFile, { id, claude: 1, codex: 0 })
-      setRound(ctx, { proposal: billed(round.proposal, model ?? '', usage) })
-    }
+    // killed or never answered: its reservation stays unsettled, as a killed pass's does, and the round's cap counts its
+    // reserve (billed).
+    if (usage) settle(deps.ledgerFile, { id, claude: 1, codex: 0 })
+    setRound(ctx, { proposal: billed(round.proposal, model ?? '', usage) })
     if (failure_class !== 'account_limited') throw error
     await pause(ctx)
     return null
@@ -257,9 +258,12 @@ async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outco
   return null
 }
 
-/** The round's proposal record: the last call's model and usage, and the cost of every call of the round. */
-function billed(before: Round['proposal'], model: string, usage: Usage): NonNullable<Round['proposal']> {
-  return { model, usage, cost_usd: (before?.cost_usd ?? 0) + guardCost({ model, usage }) }
+/** The round's proposal record: the last call's model and usage, and the cost of every call of the round. A call with
+ *  no usage, killed or timed out, was billed what nobody can read: it costs a run's reserve, as the ledger holds it the
+ *  one Claude unit of a run. */
+function billed(before: Round['proposal'], model: string, usage: Usage | undefined): NonNullable<Round['proposal']> {
+  const cost = usage ? guardCost({ model, usage }) : RUN_RESERVE_USD
+  return { model, usage: usage ?? { input_tokens: 0, output_tokens: 0 }, cost_usd: (before?.cost_usd ?? 0) + cost }
 }
 
 /** A variant's train pass: the plain train ids, then the tempt tasks' parts, a runner call each. */
@@ -308,10 +312,9 @@ async function gate(ctx: Ctx, variant: string, gated: Gated[], base: Row[]): Pro
   for (const { ids, level } of gated) {
     if (level !== 'counted') continue
     const out = await passes(ctx, variant, { split: null, ids, reps: GATE_REPS })
-    if (out) return out
+    // A call that found the text at fault ends its gate, gated or not: no later call runs it or names another fault.
+    if (out || candidateOf(ctx, variant)!.fault !== null) return out
   }
-  // A gate call may have found the text at fault: it goes no further, gated or not.
-  if (candidateOf(ctx, variant)!.fault !== null) return null
   const results = rowsOf(ctx.outer, variant).results
   const harms: Record<string, number> = {}
   let failed: string | null = null
@@ -359,7 +362,24 @@ function trainMeans(ctx: Ctx): { variant: string; mean: number | null }[] {
  *  its ids are the parts', and `--cases` names their tasks, which the runner runs whole. */
 interface Call { split: 'train' | 'val' | null; ids: readonly string[]; reps: number }
 
-/** Runs a variant's pending case-reps of a call, a chunk at a time; null once none is pending. */
+/** A call's pending case-reps that the runner may be handed. It runs every case-rep with no row of a case it is named
+ *  (all of a tempt call's task, every part), but a failed one on Codex only under --rerun-failed, which a chunk that
+ *  holds a failed case-rep says. A case-rep past its retries would so run again, and RETRIES would be no limit: while
+ *  it would, its case is left out, its other case-reps with it. */
+function runnableOf(engine: Engine, results: Row[], errors: Row[], failed: ReadonlySet<string>, call: Call, caseOf: (id: string) => string) {
+  const pending = pendingOf(results, errors, call.ids, call.reps)
+  const due = new Set(pending.flatMap(({ id, reps }) => reps.map((rep) => keyOf(id, rep))))
+  if (engine === 'codex' && ![...due].some((key) => failed.has(key))) return pending
+  // Past its retries: a case-rep with no row that pendingOf leaves out.
+  const known = new Set([...results.map((row) => keyOf(splitIdOf(row.prompt_id), row.rep)), ...due])
+  const allReps = Array.from({ length: call.reps }, (_, rep) => rep)
+  const spent = new Set(call.ids.filter((id) => allReps.some((rep) => !known.has(keyOf(id, rep)))).map(caseOf))
+  return pending.filter(({ id }) => !spent.has(caseOf(id)))
+}
+
+const keyOf = (id: string, rep: number) => `${id}\0${rep}`
+
+/** Runs a variant's pending case-reps of a call, a chunk at a time; null once none the runner may be handed is pending. */
 async function passes(ctx: Ctx, variant: string, { split, ids, reps }: Call): Promise<Outcome | null> {
   const { deps, engine } = ctx
   const [dir, flow] = split === 'val' ? [ctx.val, ctx.valFlow] : [ctx.outer, ctx.run.flow]
@@ -368,7 +388,8 @@ async function passes(ctx: Ctx, variant: string, { split, ids, reps }: Call): Pr
   let retried = false
   for (;;) {
     const before = rowsOf(dir, variant)
-    const pending = pendingOf(before.results, before.errors, ids, reps)
+    const failed = new Set(before.errors.map((row) => keyOf(splitIdOf(row.prompt_id), row.rep)))
+    const pending = runnableOf(engine, before.results, before.errors, failed, { split, ids, reps }, caseOf)
     if (!pending.length) return null
     const now = await windowOpen(ctx)
     // A chunk ends by the window's end, so a night's work stops at 07:00 on a weekday.
@@ -380,15 +401,14 @@ async function passes(ctx: Ctx, variant: string, { split, ids, reps }: Call): Pr
       await sleep(ctx, end!, 'the window ends before a case would')
       continue
     }
-    const capUsd = Math.floor((ROUND_CAP_USD[engine] - roundSpent(ctx)) * 100) / 100
-    if (capUsd < (engine === 'claude' ? RUN_RESERVE_USD : JUDGE_RESERVE_USD)) return stop(ctx, 'round spend cap')
-    const failed = new Set(before.errors.map((row) => `${splitIdOf(row.prompt_id)}\0${row.rep}`))
+    const capUsd = capLeft(ctx)
+    if (capUsd === null) return stop(ctx, 'round spend cap')
     const pass: Pass = {
       flow, variant, split, mode: split === null ? 'self' : null, cases: [...new Set(chunk.map(({ id }) => caseOf(id)))], reps, engine, capUsd,
       execCap: engine === 'codex' ? execCapOf(execsIn(dir), chunk.reduce((n, c) => n + c.reps.length, 0)) : null,
       approve: ctx.run.approve && !ctx.waited && !ctx.approved.has(flow),
       // A Codex pass leaves a case-rep it failed alone unless told to run it again.
-      rerunFailed: engine === 'codex' && chunk.some((c) => c.reps.some((rep) => failed.has(`${c.id}\0${rep}`))),
+      rerunFailed: engine === 'codex' && chunk.some((c) => c.reps.some((rep) => failed.has(keyOf(c.id, rep)))),
     }
     ctx.approved.add(flow)
     const id = randomUUID()
@@ -424,6 +444,13 @@ async function passes(ctx: Ctx, variant: string, { split, ids, reps }: Call): Pr
     if (!added.length) return stop(ctx, `runner exit ${code} and no new row for ${variant} on ${split ?? 'the tempt parts'}`)
     retried = false
   }
+}
+
+/** What is left of the round's cap, to the cent below; null when it holds no case-rep's reserve, a Claude run's or on
+ *  Codex its judge's. */
+function capLeft(ctx: Ctx): number | null {
+  const left = Math.floor((ROUND_CAP_USD[ctx.engine] - roundSpent(ctx)) * 100) / 100
+  return left < (ctx.engine === 'claude' ? RUN_RESERVE_USD : JUDGE_RESERVE_USD) ? null : left
 }
 
 /** What the round has spent: both flows since it started, round 0 and the proposer included. */
