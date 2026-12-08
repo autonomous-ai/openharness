@@ -87,6 +87,13 @@ describe("tier A's clock", () => {
     expect(await inCallOrder(() => handle.read(), fs.second)).toEqual(['first landed', 'first done', 'second landed', 'second done'])
   })
 
+  // A read that fails, as the lstat of a store not made yet does, waits its turn as one that lands does.
+  it('a read that fails is released in call order too', async () => {
+    const fs = countFsCalls({ first: () => sleep(5).then(() => 'first'), second: async () => { throw new Error('second') } })
+    const failed = (): Promise<string> => fs.second().catch((error: Error) => error.message)
+    expect(await inCallOrder(fs.first, failed)).toEqual(['first landed', 'first done', 'second landed', 'second done'])
+  })
+
   it('settle stops at its limit, and as soon as until holds', async () => {
     installClock()
     let ticks = 0
