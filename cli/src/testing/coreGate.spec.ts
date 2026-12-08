@@ -1,3 +1,4 @@
+import * as fs from 'node:fs'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, matchesGlob } from 'node:path'
@@ -17,6 +18,8 @@ import {
 const cliDir = fileURLToPath(new URL('../..', import.meta.url))
 const srcDir = join(cliDir, 'src')
 const FULL = { statements: 100, branches: 100, functions: 100, lines: 100 }
+// Node 22, the CLI's floor, has fs.globSync; the @types/node the CLI builds with (20) does not name it.
+const { globSync } = fs as typeof fs & { globSync(pattern: string, options: { cwd: string }): string[] }
 
 function inTempDir<T>(run: (dir: string) => T): T {
   const dir = mkdtempSync(join(tmpdir(), 'core-gate-'))
@@ -124,25 +127,30 @@ describe('the core gate\'s config', () => {
     const listed = readPathList(join(srcDir, CORE_FILES))
     const specs = readPathList(join(srcDir, CORE_SPECS))
     const baseline = readBaseline(join(cliDir, CORE_BASELINE))
-    const matchesAny = (file: string, globs: readonly string[]) => globs.some((glob) => matchesGlob(file, glob))
     const percentGlobs = Object.keys(coverage.thresholds).filter((key) => key !== 'perFile')
+    // The files each glob matches on disk, walked once: matchesGlob expands a brace of hundreds of paths at each call,
+    // 18 s for this case. fs.globSync's matching is matchesGlob's.
+    const matched = (globs: readonly string[]) =>
+      new Set(globs.flatMap((glob) => globSync(glob, { cwd: cliDir })).map((file) => file.replaceAll('\\', '/')))
+    const excluded = matched(coverage.exclude)
+    const measured = new Set([...matched(coverage.include)].filter((file) => !excluded.has(file)))
+    const atFull = matched(percentGlobs)
 
     const outsideCore = listed.find((path) => !path.startsWith('core/') && !path.startsWith('services/'))
     expect(outsideCore).toBeDefined()
     for (const path of listed) {
       const file = `src/${path}`
-      const measured = matchesAny(file, coverage.include) && !matchesAny(file, coverage.exclude)
-      expect(measured, `${file} is measured`).toBe(path !== 'core/main.ts')
+      expect(measured.has(file), `${file} is measured`).toBe(path !== 'core/main.ts')
       if (path === 'core/main.ts') continue
-      expect(matchesAny(file, percentGlobs), `${file} has a 100% threshold`).toBe(!(path in baseline))
+      expect(atFull.has(file), `${file} has a 100% threshold`).toBe(!(path in baseline))
     }
     for (const key of Object.keys(baseline)) {
-      expect(matchesAny(`src/${key}`, coverage.include), `src/${key} is measured`).toBe(true)
+      expect(measured.has(`src/${key}`), `src/${key} is measured`).toBe(true)
     }
 
-    for (const path of [...specs, 'core/x.spec.ts']) {
-      expect(matchesAny(`src/${path}`, specGlobs), `src/${path} runs`).toBe(true)
-    }
+    const run = matched(specGlobs)
+    for (const path of specs) expect(run.has(`src/${path}`), `src/${path} runs`).toBe(true)
+    expect(specGlobs.some((glob) => matchesGlob('src/core/x.spec.ts', glob))).toBe(true)
 
     expect(coverage.thresholds.perFile).toBe(true)
     for (const metric of ['statements', 'branches', 'functions', 'lines']) {

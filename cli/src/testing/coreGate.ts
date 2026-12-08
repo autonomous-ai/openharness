@@ -1,10 +1,12 @@
 /**
  * The core's gate reads two path lists beside the core's code: the files the core's process loads, and the specs
  * that guard them (#4903). One reader for both, so the architecture spec, the generator and the gate's config read
- * them alike. It imports no compiler: vitest.core.config.ts loads this file, and the TypeScript compiler would cost
- * every run its load (the generator's parsing is in coreSpecs.ts).
+ * them alike; and the baseline of the listed files not yet at 100%. It imports no compiler: vitest.core.config.ts
+ * loads this file, and the TypeScript compiler would cost every run its load (the generator's parsing is in
+ * coreSpecs.ts).
  */
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 /**
  * Every file the core's process loads, one a line and in order, relative to cli/src: the walk from `core/main.ts` with
@@ -19,4 +21,82 @@ export const CORE_SPECS = 'architecture.coreSpecs.txt'
 /** A path list's paths, in file order: its `#` comments and blank lines left out, and a Windows checkout's `\r` too. */
 export function readPathList(file: string): string[] {
   return readFileSync(file, 'utf8').split(/\r?\n/).filter((line) => line !== '' && !line.startsWith('#'))
+}
+
+/**
+ * Each listed file outside core/ and services/ not yet at 100%, keyed relative to cli/src, with its uncovered counts.
+ * Counts, not percentages: a percentage lets a file take in more uncovered code while it holds or rises. The file
+ * only shrinks (lower a count, delete an entry at 0); the run's reporter, not a vitest threshold, holds each file to
+ * its entry. Relative to cli/.
+ */
+export const CORE_BASELINE = 'coverage-baseline.core.json'
+
+/** A file's uncovered counts: what coverage measured minus what the tests ran. */
+export type Gap = { statements: number; branches: number; functions: number; lines: number }
+
+const METRICS = ['statements', 'branches', 'functions', 'lines'] as const
+const FULL = { statements: 100, branches: 100, functions: 100, lines: 100 }
+/** Held at 100% per file whole, as they were before the gate followed the list. */
+const CORE_GLOBS = ['src/core/**/*.ts', 'src/services/**/*.ts']
+
+function isGap(value: unknown): value is Gap {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const counts = value as Record<string, unknown>
+  return Object.keys(counts).length === METRICS.length
+    && METRICS.every((metric) => Number.isInteger(counts[metric]) && (counts[metric] as number) >= 0)
+}
+
+/** The baseline's entries; an error naming the file when it is not an object of four whole uncovered counts a key. */
+export function readBaseline(file: string): Record<string, Gap> {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8'))
+  } catch (error) {
+    throw new Error(`${file} is not JSON: ${(error as Error).message}`)
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed) || !Object.values(parsed).every(isGap)) {
+    throw new Error(`${file} must give each file its uncovered ${METRICS.join(', ')}: whole counts, 0 or more.`)
+  }
+  return parsed as Record<string, Gap>
+}
+
+/**
+ * One glob for the paths (relative to cli/src): a brace, as vitest takes hundreds of literal paths in about 6,100 s.
+ * picomatch matches nothing with a one-item brace (`src/{a.ts}`), so one path is its plain path, and none no glob.
+ */
+export function braceGlob(paths: readonly string[]): string[] {
+  if (paths.length === 0) return []
+  if (paths.length === 1) return [`src/${paths[0]}`]
+  return [`src/{${paths.join(',')}}`]
+}
+
+/** core/ and services/ have globs of their own. */
+function outsideCore(listed: readonly string[]): string[] {
+  return listed.filter((path) => !path.startsWith('core/') && !path.startsWith('services/'))
+}
+
+/**
+ * vitest's per-file thresholds: 100% for core/, services/ and every listed file outside the baseline, with no global
+ * key: vitest holds every measured file to the global thresholds, so a baselined file must match no key at all.
+ */
+export function coreThresholds(listed: readonly string[], baseline: Record<string, Gap>): Record<string, typeof FULL> {
+  const globs = [...CORE_GLOBS, ...braceGlob(outsideCore(listed).filter((path) => !Object.hasOwn(baseline, path)))]
+  return Object.fromEntries(globs.map((glob) => [glob, FULL]))
+}
+
+/** What vitest.core.config.ts needs, read from the core's list, its spec set and the baseline under `cliDir`. */
+export function coreGate(cliDir: string): {
+  specs: string[]
+  files: string[]
+  thresholds: Record<string, typeof FULL>
+  baseline: Record<string, Gap>
+} {
+  const listed = readPathList(join(cliDir, 'src', CORE_FILES))
+  const baseline = readBaseline(join(cliDir, CORE_BASELINE))
+  return {
+    specs: braceGlob(readPathList(join(cliDir, 'src', CORE_SPECS))),
+    files: braceGlob(outsideCore(listed)),
+    thresholds: coreThresholds(listed, baseline),
+    baseline,
+  }
 }
