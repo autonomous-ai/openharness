@@ -161,36 +161,44 @@ describe('itemsOf', () => {
 })
 
 describe('auditStands', () => {
-  it('stands only on a standing verdict of the current rubric', () => {
-    const write = (verdict: object | string) => {
-      mkdirSync(join(tmp, 'audit'), { recursive: true })
-      writeFileSync(verdictFile(tmp), typeof verdict === 'string' ? verdict : JSON.stringify(verdict))
-    }
-    const at = '2026-12-07T00:00:00.000Z'
+  const write = (verdict: object | string) => {
+    mkdirSync(join(tmp, 'audit'), { recursive: true })
+    writeFileSync(verdictFile(tmp), typeof verdict === 'string' ? verdict : JSON.stringify(verdict))
+  }
+  const at = '2026-12-07T00:00:00.000Z'
+  const rows = [...AUDIT_ROWS]
 
+  it('stands only on a standing verdict of the current rubric', () => {
     expect(verdictFile(tmp)).toBe(join(tmp, 'audit', 'verdict.json'))
-    expect(auditStands(tmp)).toBe(false)
+    expect(auditStands(tmp, 'claude')).toBe(false)
     write('{"stands": tr')
-    expect(auditStands(tmp)).toBe(false)
-    write({ stands: false, rubric_sha: AUDIT_RUBRIC_SHA, at, agreement: {} })
-    expect(auditStands(tmp)).toBe(false)
-    write({ stands: true, rubric_sha: 'another', at, agreement: {} })
-    expect(auditStands(tmp)).toBe(false)
-    write({ stands: true, rubric_sha: AUDIT_RUBRIC_SHA, at, agreement: {} })
-    expect(auditStands(tmp)).toBe(true)
+    expect(auditStands(tmp, 'claude')).toBe(false)
+    write({ stands: false, rubric_sha: AUDIT_RUBRIC_SHA, at, rows, held: ['claude', 'codex'], agreement: {} })
+    expect(auditStands(tmp, 'claude')).toBe(false)
+    write({ stands: true, rubric_sha: 'another', at, rows, held: ['claude', 'codex'], agreement: {} })
+    expect(auditStands(tmp, 'claude')).toBe(false)
+    write({ stands: true, rubric_sha: AUDIT_RUBRIC_SHA, at, rows, held: ['claude', 'codex'], agreement: {} })
+    expect(auditStands(tmp, 'claude')).toBe(true)
   })
 
   it('stands on a verdict of the rubrics it rejudges', () => {
-    const write = (rubric_sha: string) => {
-      mkdirSync(join(tmp, 'audit'), { recursive: true })
-      writeFileSync(verdictFile(tmp), JSON.stringify({ stands: true, rubric_sha, at: '2026-12-08T00:00:00.000Z', agreement: {} }))
-    }
+    const writeSha = (rubric_sha: string) => write({ stands: true, rubric_sha, at, rows, held: ['claude', 'codex'], agreement: {} })
 
     expect(AUDIT_RUBRIC_SHA).toBe(rubricShaOf(['actionable', 'states_ask']))
-    write(AUDIT_RUBRIC_SHA)
-    expect(auditStands(tmp)).toBe(true)
-    write(rubricShaOf(['actionable', 'states_ask', 'decided_for_person']))
-    expect(auditStands(tmp)).toBe(false)
+    writeSha(AUDIT_RUBRIC_SHA)
+    expect(auditStands(tmp, 'codex')).toBe(true)
+    writeSha(rubricShaOf(['actionable', 'states_ask', 'decided_for_person']))
+    expect(auditStands(tmp, 'codex')).toBe(false)
+  })
+
+  it('stands for an engine only when the verdict held that engine to the bar', () => {
+    // An audit of Claude's rows alone says nothing of the judge on Codex's.
+    write({ stands: true, rubric_sha: AUDIT_RUBRIC_SHA, at, rows: ['flow-climb/baseline'], held: ['claude'], agreement: {} })
+    expect(auditStands(tmp, 'claude')).toBe(true)
+    expect(auditStands(tmp, 'codex')).toBe(false)
+    // A verdict written before it named its engines held none.
+    write({ stands: true, rubric_sha: AUDIT_RUBRIC_SHA, at, agreement: {} })
+    expect(auditStands(tmp, 'claude')).toBe(false)
   })
 })
 
@@ -247,6 +255,19 @@ describe('reportOf', () => {
     expect(report.stands).toBe(true)
     expect(report.text).toMatch(/\| codex \|.*thin/)
     expect(report.text).not.toMatch(/\| claude \|.*thin/)
+    expect(report.held).toEqual(['claude'])
+    expect(reportOf(sample, rejudge(sample)).held).toEqual(['claude', 'codex'])
+  })
+
+  it('shows an engine with no item as thin, and does not hold it', () => {
+    const sample = sampleOf([...pool('claude', true, 75), ...pool('claude', false, 75)])
+
+    const report = reportOf(sample, rejudge(sample))
+
+    expect(report.stands).toBe(true)
+    expect(report.held).toEqual(['claude'])
+    for (const { name } of AUDIT_JUDGES) expect(report.text).toContain(`| ${name} | codex | 0 | 0 | - | thin |`)
+    expect(Object.keys(report.agreement).filter((key) => key.endsWith('/codex'))).toEqual([])
   })
 
   it('stands at 128 of 150 and not at 127', () => {
