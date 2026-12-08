@@ -4,14 +4,13 @@
 //
 // A table: add a layout to [_layouts], a way of reaching it to [_Reached], a
 // window to [_heights] or a footer to [_footers].
-import 'dart:ui' show Rect;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/pane_arrangement.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/widgets/pane_grid.dart';
+import 'package:xterm/xterm.dart';
 
 import 'swarm_screen_test.dart' show terminal;
 import 'swarm_state_test.dart' show createApp;
@@ -161,6 +160,60 @@ void main() {
       await area.close();
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  // The daemon keeps a terminal at 12 rows or more: a tile at its floor must
+  // show all 12, or the last one (an agent's status line) is cut in the tile.
+  testWidgets('a tile at its floor holds 12 terminal rows inside its frame', (
+    tester,
+  ) async {
+    for (final window in ['screenshot', 'short']) {
+      final area = await _show(
+        tester,
+        _layouts.firstWhere((l) => l.name == 'mainAndGrid 8'),
+        _Reached.mount,
+        height: _heights[window]!,
+        footer: 37.5,
+        focus: 1,
+      );
+      expect(area.scroll.position.maxScrollExtent, greaterThan(0));
+      final screen = area.screenOf(1);
+      final frame = area.frameOf(1)!;
+      final drawn = screen.drawn;
+      expect(screen.rows, 12, reason: '$window: a ${frame.height} tall tile');
+      expect(
+        drawn.top >= frame.top && drawn.bottom <= frame.bottom,
+        isTrue,
+        reason: '$window: terminal $drawn in frame $frame',
+      );
+      await area.close();
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  // And at 40 columns or more: a narrower tile cuts its right-hand column.
+  testWidgets(
+    'a tile at its floor holds 40 terminal columns inside its frame',
+    (tester) async {
+      final area = await _show(
+        tester,
+        _layouts.firstWhere((l) => l.name == 'hand-sized widths'),
+        _Reached.mount,
+        height: _heights['screenshot']!,
+        footer: 37.5,
+        focus: 0,
+      );
+      final screen = area.screenOf(0);
+      final frame = area.frameOf(0)!;
+      final drawn = screen.drawn;
+      expect(screen.columns, 40, reason: 'a ${frame.width} wide tile');
+      expect(
+        drawn.left >= frame.left && drawn.right <= frame.right,
+        isTrue,
+        reason: 'terminal $drawn in frame $frame',
+      );
+      await area.close();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 }
 
 /// One drawn pane area and what the rule reads from it.
@@ -192,6 +245,21 @@ class _Area {
     if (app.zoomedPaneId != null && pane.id != app.zoomedPaneId) return null;
     final frame = find.byKey(ValueKey('pane-frame:${pane.id}'));
     return frame.evaluate().isEmpty ? null : tester.getRect(frame);
+  }
+
+  /// The pane's terminal as the renderer lays it out, inside the view's own
+  /// padding: its size is what the terminal reports.
+  ({Rect drawn, int rows, int columns}) screenOf(int index) {
+    final terminal = app.panes[index].session!.terminal;
+    final view = find.byWidgetPredicate(
+      (w) => w is TerminalView && identical(w.terminal, terminal),
+    );
+    final screen = tester.state<TerminalViewState>(view).renderTerminal;
+    return (
+      drawn: screen.localToGlobal(Offset.zero) & screen.size,
+      rows: screen.size.height ~/ screen.cellSize.height,
+      columns: screen.size.width ~/ screen.cellSize.width,
+    );
   }
 
   List<String> problems() {
