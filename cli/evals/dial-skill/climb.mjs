@@ -15,7 +15,7 @@
 // pass that runs, releases the lock and exits 128 plus the signal's number. The flow's climb.window ('any', or 'night')
 // says when passes run, and climb.resume_hours (at least 1) how long it waits after an account limit.
 //
-// stage copies the climb's best into the test flow's folder of the same name, for the final check: its SKILL.md, and a
+// stage copies a stopped climb's best into the test flow's folder of the same name, for the final check: its SKILL.md, and a
 // Claude best's hooks.json and harness-answers.json with it. A folder already there with the same files is left as it is;
 // a refusal exits 2.
 
@@ -83,10 +83,13 @@ function stage(args) {
   if (!values.flow || !values['test-flow']) refuse('--flow and --test-flow are required');
   // Named from cli/, as run takes its flow.
   const fromCli = (path) => relative(cliDir, resolve(cliDir, path));
+  const flow = fromCli(values.flow);
   const testFlow = fromCli(values['test-flow']);
   let staged;
   try {
-    staged = stageBest(cliDir, fromCli(values.flow), testFlow);
+    // The test set is read once, for the final text only (design 5.1): a best staged before the climb stopped may not be it.
+    if (!readState(join(cliDir, flow)).climb?.stopped) refuse(`${flow}: the climb has not stopped; the test set is read only after it stops.`);
+    staged = stageBest(cliDir, flow, testFlow);
   } catch (error) {
     refuse(error.message);
   }
