@@ -226,7 +226,8 @@ describe('fresh complete native home evidence', () => {
     expect(fs.closeSync).toHaveBeenCalledTimes(1)
   })
 
-  it.each(['append', 'rename', 'ancestor replacement'])('rejects a catalog changed by %s during its descriptor read', kind => {
+  const changed = 'rejects a catalog changed by %s during its descriptor read'
+  function rejectsChangedCatalog(kind: 'append' | 'rename' | 'ancestor replacement'): void {
     write({ codex: [path('a')] })
     vi.mocked(fs.readSync).mockImplementationOnce((fd, buffer, options) => {
       const count = actual.readSync(fd, buffer, options)
@@ -241,7 +242,11 @@ describe('fresh complete native home evidence', () => {
     })
     expect(() => readHomeCatalog(catalog())).toThrow('changed during its read')
     expect(fs.closeSync).toHaveBeenCalledTimes(1)
-  })
+  }
+  it.each(['append'] as const)(changed, rejectsChangedCatalog)
+  // POSIX only: Windows refuses to rename a file over one that is open, or to rename the folder of an open file (EPERM:
+  // windowsFiles.ts, handoffPublication.spec.ts), so the catalog cannot change these ways while its descriptor reads it.
+  it.skipIf(process.platform === 'win32').each(['rename', 'ancestor replacement'] as const)(changed, rejectsChangedCatalog)
 
   it('ties an opened descriptor to the inspected inode even when the pathname returns before fstat', () => {
     write({ codex: [path('a')] }); actual.writeFileSync(path('other'), '{}', { mode: 0o600 })
@@ -265,6 +270,8 @@ describe('fresh complete native home evidence', () => {
 // The data folder is path('data') and the profile path('home'): a data folder outside the profile, as
 // ADAPTER_DATA_DIR=D:\harness is (#4919).
 describe('the catalog on Windows', () => {
+  // The profile is path('home') on Windows too, where os.homedir() reads USERPROFILE, not HOME.
+  beforeEach(() => { vi.stubEnv('USERPROFILE', path('home')) })
   // The check's own words, whole: a Windows refusal names no path.
   const REFUSED = 'Conversation identity is held: the saved engine-home catalog has an unsafe owner, type or write permission.'
   /** What NTFS gives Node for the real file: no owner (uid 0) and every write bit, or [bits] (0o444 read-only). */
