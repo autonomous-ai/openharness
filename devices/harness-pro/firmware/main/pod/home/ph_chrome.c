@@ -92,12 +92,14 @@ void ph_room_chrome(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t 
 int ph_band_count(const pod_nav_t *nav, const pod_model_t *m, int *first)
 {
     if (first) *first = -1;
-    if (!m->needs_on || nav->card.up) return 0;
+    if (!m->needs_on || nav->card.up || nav->listen.on) return 0;
     const pod_frame_t *top = nav->depth ? &nav->stack[nav->depth - 1] : NULL;
     const bool home = !top || top->view == POD_V_TABS || top->view == POD_V_TAB;
     // The agent's own screens: the room and its recap (#4933), so also an AGENT frame that draws the recap before the nav flips it.
     const bool room = top && (top->view == POD_V_AGENT || top->view == POD_V_RECAP);
-    return home || room ? ht_needs_waiting(&m->needs, first) : 0;
+    // The Needs mode's Talk lists: the way back to the Inbox.
+    const bool talk = top && (top->view == POD_V_TALK_LIST || top->view == POD_V_TABS_LIST || top->view == POD_V_AGENTS_LIST);
+    return home || room || talk ? ht_needs_waiting(&m->needs, first) : 0;
 }
 
 enum { BAND_CY = PH_BAND_H / 2, CHEV_GAP = 8, CHEV_W = 16, CHEV_H = 10 };

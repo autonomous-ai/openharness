@@ -914,7 +914,7 @@ static bool band_on_top(int n, const char *first)
     return text_run(copy) && hits_of(POD_A_NEED_BAND) == 1 && h && h->action == POD_A_NEED_BAND && h->arg == n && !strcmp(h->id, first) &&
            h->x == PH_BAND_X && h->y == 0 && h->w == PH_BAND_W && h->h == PH_BAND_H;
 }
-static bool no_band(void) { return hits_of(POD_A_NEED_BAND) == 0 && !text_prefix("Needs you"); }
+static bool no_band(void) { return hits_of(POD_A_NEED_BAND) == 0 && !text_prefix("Needs you \xc2\xb7"); }   // an agents row says "Needs you" itself
 
 static void views_test_needs_render(void)
 {

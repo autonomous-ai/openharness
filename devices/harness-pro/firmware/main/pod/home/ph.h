@@ -3,7 +3,9 @@
 #include "pod/needs.h"
 #include "pod/pod_view.h"
 
-// The card while nav->card.up, else the top frame's view, then the Needs you band over it (ph_band).
+// The card while nav->card.up, else the top frame's view, then the Needs you band over it (ph_band). In the Needs mode: listening
+// (ph_talk_scene for nav->listen, or ph_needs_sent once checked), else the card's Inbox page (ph_needs_page), else the top frame's
+// calm scene or Talk list, then the band.
 void ph_render(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms);
 
 // ---- chrome (ph_chrome.c): the Update screen's bar and the equaliser ------------------------------------
@@ -44,8 +46,8 @@ enum { PH_HEAD_END_BAND = 92 };
 // A title centred on x 360 and on y cy (ph_sb_26, PH_ROOM_INK), control characters as spaces, cut with an ellipsis at 640 px: the room's name.
 void ph_title(ht_scene_t *, const char *, int cy);
 // N, the Needs you rows that wait (ht_needs_waiting), when the band shows on this frame, else 0; `first` (may be NULL) the first such row,
-// -1 when none. It shows with needs on, the card down, and the top frame Home (none, TABS or TAB), AGENT or RECAP (#4933; an AGENT frame
-// may draw the recap until the nav flips it). Talk and Notices have none.
+// -1 when none. It shows with needs on, the card down, nobody listening, and the top frame Home (none, TABS or TAB), AGENT or RECAP (#4933;
+// an AGENT frame may draw the recap until the nav flips it), or one of the Needs mode's Talk lists. Talk, Notices and the calm screen have none.
 int ph_band_count(const pod_nav_t *, const pod_model_t *, int *first);
 // The band, when ph_band_count > 0: PH_LETTER_BADGE, its bottom corners rounded 22 px and its top ones square, `Needs you · N` in ph_sb_22 and
 // PH_LETTER_INK with a 16 x 10 down chevron 8 px after it (pod_tri), the two centred on x 360 and y 22. One POD_A_NEED_BAND hit over it,

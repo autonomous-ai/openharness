@@ -353,6 +353,7 @@ static bool calm_screen(const char *screen)
     size_t i = 0;
     while (i < sizeof SCENES / sizeof SCENES[0] && strcmp(scene, SCENES[i].name)) i++;
     if (i == sizeof SCENES / sizeof SCENES[0]) return false;
+    pod_nav_init_needs(&N, &M);
     N.calm = SCENES[i].calm;
     const bool h12 = !strcmp(scene, "standby:h12");
     pod_model_wall(&M, 1796812920u, h12 ? 420 : 0, !h12, 0);
@@ -409,12 +410,13 @@ static bool page_screen(const char *screen)
     }
     if (!strcmp(v, "off")) pod_model_link(&M, false);
     if (!strcmp(v, "noapp")) M.needs.row[M.needs.index].app[0] = 0;
+    N.card.up = true;
     return true;
 }
 // needs:talk[:<variant>], needs:tabs, needs:agents:<variant>: the Needs mode's Talk lists over the demo, the apps frame listing Harness,
 // Terminal, VS Code (its ring shown: be, cli and web), Cursor, Claude and ChatGPT, and a recents frame of ten (vault's app unnamed).
 // scrolled: Talk 8 rows down, at Apps; norecents: no recents frame (an old daemon); band: the Needs you rows wait, so the content sits
-// 20 px lower (the band itself is ph_render's, B8). tabs: Harness's tabs; agents:tab the Harness repo tab's six; agents:offline the
+// 20 px lower, under the band. tabs: Harness's tabs; agents:tab the Harness repo tab's six; agents:offline the
 // Backend tab with a member whose machine is offline; agents:app VS Code's ring.
 static bool talk_screen(const char *screen)
 {
@@ -467,18 +469,6 @@ static bool talk_screen(const char *screen)
         f->view = POD_V_AGENTS_LIST; f->tab = 1; snprintf(f->tab_id, sizeof f->tab_id, "s1");
     } else return false;
     return true;
-}
-static bool s_calm, s_page, s_sent, s_talk;   // a needs: screen: the view is drawn directly (B8 brings the Needs mode's dispatch to pod_render)
-static void render(uint32_t now)
-{
-    const pod_view_t top = N.stack[N.depth - 1].view;
-    if (s_calm) ph_needs_calm(&F, &N, &M, now);
-    else if (s_page) ph_needs_page(&F, &N, &M, now);
-    else if (s_sent) ph_needs_sent(&F);
-    else if (s_talk && top == POD_V_TALK_LIST) ph_needs_talk_list(&F, &N, &M, now);
-    else if (s_talk && top == POD_V_TABS_LIST) ph_needs_tabs_list(&F, &N, &M, now);
-    else if (s_talk) ph_needs_agents_list(&F, &N, &M, now);
-    else pod_render(&F, &N, &M, now);
 }
 
 // --spec <out.json>: every run of the finished scene and every hit rect, for the design-spec export (dev only).
@@ -608,18 +598,18 @@ int main(int argc, char **argv)
         snprintf(((pod_unread_t *)pod_model_unread_find(&M, "be"))->text, POD_UNREAD_TEXT, "Đã sửa lỗi đồng bộ cáp. Mọi bài kiểm thử đều xanh trên máy chủ và thiết bị.");
         snprintf(((pod_unread_t *)pod_model_unread_find(&M, "ota"))->text, POD_UNREAD_TEXT, "Đã nạp mặt mới cho núm xoay, kênh cập nhật không đổi và mọi thứ vẫn chạy ổn định như trước đó.");
     }
-    s_calm = !strncmp(screen, "needs:calm:", 11);
-    s_talk = !strncmp(screen, "needs:talk", 10) || !strcmp(screen, "needs:tabs") || !strncmp(screen, "needs:agents:", 13);
+    const bool calm = !strncmp(screen, "needs:calm:", 11), page = !strncmp(screen, "needs:page", 10), sent = !strcmp(screen, "needs:sent");
+    const bool talk = !strncmp(screen, "needs:talk", 10) || !strcmp(screen, "needs:tabs") || !strncmp(screen, "needs:agents:", 13);
     // only the screens that read it: the older goldens keep needs off; nothing waits on a calm one, or on a Talk list but :band
-    if (strstr(screen, "need") && !s_calm && (!s_talk || !strcmp(screen, "needs:talk:band"))) needs_fixture();
-    s_page = !strncmp(screen, "needs:page", 10);
-    s_sent = !strcmp(screen, "needs:sent");
-    if (s_calm) {
+    if (strstr(screen, "need") && !calm && (!talk || !strcmp(screen, "needs:talk:band"))) needs_fixture();
+    if (!strncmp(screen, "needs:", 6)) pod_model_mode(&M, POD_MODE_NEEDS);   // the Inbox mode: ph_render's Needs dispatch draws them
+    if (calm) {
         if (!calm_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
-    } else if (s_page) {
+    } else if (page) {
         if (!page_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
-    } else if (s_sent) {   // the check alone: nothing of the model shows
-    } else if (s_talk) {
+    } else if (sent) {   // the check alone, after a send: nothing of the model shows
+        N.listen.on = N.listen.checked = true;
+    } else if (talk) {
         if (!talk_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
     } else if (!strncmp(screen, "need:", 5)) {
         if (!need_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
@@ -704,7 +694,7 @@ int main(int argc, char **argv)
     if (ota_pct != -1) {
         ph_view_ota(&F, "0.1.1", "0.1.2", ota_pct < 0 ? 100 : ota_pct, ota_pct == -2);
     } else {
-        render(now);
+        pod_render(&F, &N, &M, now);
     }
     overlay(banner, toast, now);   // the glue draws it after pod_render, and only while the entry is unread (pod_glue.c)
     if (notice) {   // the glue's pill (pod_glue.c pod_ui_render), repeated here: this tool does not link the glue
@@ -727,7 +717,7 @@ int main(int argc, char **argv)
         for (int i = 0; i < REPS; i++) {
             clock_gettime(CLOCK_MONOTONIC, &a);
             ht_scene_clear(&S, ht_rgb(0xffffffu));
-            render(now);
+            pod_render(&F, &N, &M, now);
             overlay(banner, toast, now);   // the glue draws it after pod_render: time it too
             clock_gettime(CLOCK_MONOTONIC, &b);
             build += (double)(b.tv_sec - a.tv_sec) * 1e6 + (double)(b.tv_nsec - a.tv_nsec) / 1e3;
