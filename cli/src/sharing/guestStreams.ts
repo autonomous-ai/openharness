@@ -13,8 +13,8 @@ import { AgentClientError } from '../agentClient/daemon.js'
 import type { ControlEnd } from './controlHistory.js'
 import { INPUT_PIECE_BYTES, inputKind, inputPiece } from './input.js'
 import type { ShareToolLink, ToolLinkHandlers } from './toolLink.js'
-import { decodeTerminalLocal, encodeTerminalLocal, TERMINAL_LOCAL_PASTE_FILE_MAX_PAYLOAD_BYTES, TerminalBinaryKind,
-  type TerminalBinaryClear } from '../lib/terminalBinary.js'
+import { decodeTerminalLocal, encodeTerminalLocal, TERMINAL_LOCAL_HEADER_BYTES, TERMINAL_LOCAL_PASTE_FILE_MAX_PAYLOAD_BYTES,
+  TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
 import { clientDescriptorFrom, UPLOAD_CHUNK_BYTES } from '../lib/terminalStreamManager.js'
 
 type Payload = Record<string, unknown>
@@ -161,11 +161,13 @@ export class GuestStreams {
    * A piece of a guest's binary frame (input.ts `inputPiece`). The guest's relay cuts every frame into pieces to cross
    * the guest path (relay.ts) and sends them in order, nothing between them; here one frame a guest is joined at a time
    * into the frame it cut, and goes on whole (`forward`). A piece out of turn, or not a piece, drops the guest's frame:
-   * only a broken or forged guest sends one.
+   * only a broken or forged guest sends one. A frame dropped or refused is told to its guest (`refuse`).
    */
   async piece(connId: string, payload: Payload): Promise<void> {
     const piece = inputPiece(payload), frame = this.joining.get(connId)
     if (!piece || piece.piece !== (frame?.next ?? 0) || (frame && piece.pieces !== frame.pieces)) {
+      // A frame refused or let go holds no parts: its guest was told, or its stream is gone.
+      if (frame?.parts) this.refuse(connId, frame.parts[0])
       this.drop(connId)
       this.deps.measure('input_refused_piece')
       return
@@ -174,7 +176,7 @@ export class GuestStreams {
     if (piece.pieces === 1) { this.forward(connId, piece.bytes); return }
     if (!frame) {
       const most = piece.pieces * INPUT_PIECE_BYTES, refused = this.held + most > JOINING_MAX_BYTES
-      if (refused) this.deps.measure('input_refused_busy')
+      if (refused) { this.deps.measure('input_refused_busy'); this.refuse(connId, piece.bytes) }
       else this.held += most
       this.joining.set(connId, { parts: refused ? null : [piece.bytes], next: 1, pieces: piece.pieces })
       return
@@ -263,6 +265,16 @@ export class GuestStreams {
     if (chunk && frame.bytes.length > UPLOAD_CHUNK_BYTES) return
     // decodeTerminalLocal checked the whole frame, to its exact length: the bytes go on as they came.
     this.live!.sendBinary(bytes)
+  }
+
+  /** The guest is told that its frame went nowhere, on the frame's stream, as its relay tells of a frame it cannot queue
+   *  (relay.ts `post`): its window fails an upload at once rather than at its stall. A frame's stream is in its first
+   *  piece, after its header (terminalBinary.ts), formatted as the core formats it; one too short names no stream, and a
+   *  stream not the guest's own is told of to nobody. */
+  private refuse(connId: string, first: Buffer): void {
+    const hex = first.toString('hex', TERMINAL_LOCAL_HEADER_BYTES, TERMINAL_LOCAL_HEADER_BYTES + 16)
+    const streamId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+    if (this.owns(connId, streamId)) this.deps.toGuest(connId, 'terminal_error', { streamId, code: 'TERMINAL_INPUT_FAILED' })
   }
 
   /** The guest's half-joined frame goes, and what it held with it. */
