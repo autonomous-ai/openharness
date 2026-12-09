@@ -3173,6 +3173,21 @@ describe('agents outside a pane, from their hooks and the open sessions (cable/h
       expect(seen.host.recents!()[0]).toEqual(expect.objectContaining({ id: 'h2', engine: 'codex', host: 'harness', state: 'idle', ageS: 0 }))
       expect(recents()).toEqual(['h2', ID, 'h1'])
     })
+
+    // Recents read between the tab's list and the library's read of last activity (a stamp's push, a resync, another
+    // dial's tick) listed a new agent with no activity, a day old; the frame's key leaves the age out, so the Pro kept it.
+    it('with a window open, an agent listed since the library last read its activity waits for that read', async () => {
+      const sessions = [{ agentId: 'h1', registeredAt: 1, engine: 'claude' }] as RegisteredSession[]
+      const { port } = start({ core: fakeCore({ dataDir, agents: { advertised: vi.fn(() => sessions) } }), faults: ['fleet'] })
+      await host().listAgentSnapshot()
+      port.observed(hook('session-start'))
+      port.swarms({ active: 't1', swarms: [{ id: 't1', name: 'Tab', agentIds: ['h1', 'h2'], panes: 2 }], tiles: [] })
+      sessions.push({ agentId: 'h2', registeredAt: 2, engine: 'codex', lastHookAt: Date.now() } as RegisteredSession)
+      await host().listAgentSnapshot()
+      expect(recents()).toEqual([ID, 'h1'])
+      await host().playerLibrary()
+      expect(seen.host.recents!()[0]).toEqual(expect.objectContaining({ id: 'h2', ageS: 0 }))
+    })
   })
 
   describe('the app a dial that says appFilter shows (cable/hosts/appFilter.ts)', () => {
