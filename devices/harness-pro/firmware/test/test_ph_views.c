@@ -461,6 +461,22 @@ static bool centred_text(const char *t, const ht_pro_font_t *f, unsigned rgb)
     const ht_run_t *r = text_run(t);
     return r && r->pro_font == f && r->fg == ht_rgb(rgb) && abs(r->x + ht_pro_width(f, t) / 2 - 360) <= 2;
 }
+// Ripple's core (a #2c2c2e disc 131..146 px across centred on (360, 320)) and its check's strokes (#d1d1d6 triangles).
+static int ripple_core(void)
+{
+    int n = 0;
+    for (int i = 0; i < S.count; i++) {
+        const ht_run_t *q = &S.runs[i];
+        n += q->pro_kind == K_RECT_AA && q->fg == ht_rgb(0x2C2C2E) && q->w == q->pro_height && q->w >= 131 && q->w <= 146 && abs(q->x + q->w / 2 - 360) <= 1 && abs(q->y + q->w / 2 - 320) <= 1;
+    }
+    return n;
+}
+static int ripple_check(void)
+{
+    int n = 0;
+    for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == POD_TRI && S.runs[i].fg == ht_rgb(0xD1D1D6);
+    return n;
+}
 // A text run's cell centred on cy within 2 px of its lowercase band (ph_text's rule).
 static bool text_on(const char *t, int cy) { const ht_run_t *r = text_run(t); return r && abs(r->y + r->pro_font->height * 15 / 32 - cy) <= 2; }
 
@@ -541,14 +557,7 @@ static void views_test_needs_calm(void)
         const int n = rings_at(360, 320, &r);
         CHECK(n >= 2 && n <= 3 && r <= 230 && ph_runs(&F) <= HT_RUNS && S.background == ht_rgb(0x000000) && F.hit_count == 0);
         CHECK(centred_text("All clear", &ph_sb_48, 0xFFFFFF) && text_on("All clear", 586) && text_runs() == 1);
-        int core = 0;
-        for (int i = 0; i < S.count; i++) {
-            const ht_run_t *q = &S.runs[i];
-            core += q->pro_kind == K_RECT_AA && q->fg == ht_rgb(0x2C2C2E) && q->w == q->pro_height && q->w >= 131 && q->w <= 146 && abs(q->x + q->w / 2 - 360) <= 1 && abs(q->y + q->w / 2 - 320) <= 1;
-        }
-        int check = 0;
-        for (int i = 0; i < S.count; i++) check += S.runs[i].pro_kind == POD_TRI && S.runs[i].fg == ht_rgb(0xD1D1D6);
-        CHECK(core == 1 && check == 4);
+        CHECK(ripple_core() == 1 && ripple_check() == 4);
     }
     {   // each ring grows from 0.3 to 1.0 of 460 px over 4.8 s; its ink rises to 0.9 at 15 % of the cycle, then fades out
         uint16_t grey90 = ht_rgb(ph_mix(0x8E8E93, 0x000000, 90));
@@ -602,10 +611,13 @@ static void views_test_needs_calm(void)
             CHECK(rings_at(360, scene ? 300 : 320, NULL) >= 2);   // the scene stays as picked
             // unlinked_orbit_draws_no_dots_or_count (D23): its two rings only, no dot, no count, no "working"
             if (scene) CHECK(rings_at(360, 300, NULL) == 2 && orbit_dots(NULL) == 0 && count_kind(K_RECT_AA) == 0 && !text_run("4") && no_text_has("working"));
+            // unlinked_ripple_draws_no_check (D26): its rings and core, no ✓ (it says "All clear" in a picture)
+            else CHECK(ripple_core() == 1 && ripple_check() == 0);
             // linking_brings_all_clear_back: the next frame says it
             pod_model_link(&CM, true);
             calm_at(1234);
             CHECK(text_run("All clear") && no_text_has("Check") && no_text_has("Open"));
+            if (!scene) CHECK(ripple_core() == 1 && ripple_check() == 4);
             if (scene) CHECK(orbit_dots(NULL) == 5 && text_run("5") && text_run("working"));   // a1's question closed with the drop: it works on
         }
     // an unlinked Orbit holds still: it wakes once a second, not on the beat
