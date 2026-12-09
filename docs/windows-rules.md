@@ -266,6 +266,8 @@ Claude Code's plugins on Windows (Claude Code 2.1.328 and 2.1.329, VM, 2026-11-2
   programs expect when they are missing (`TEMP`, `USERPROFILE`, `SystemDrive` and a few more): `read-file` reads none
   of them, and sets its own `SystemRoot` and `SystemDrive` before it names the folder. A host that cannot do the read
   fails closed (`FILE_READER_OLD`, with its cause).
+  `harness send` runs only the installed terminal host, as every command's process table does
+  (`cli/src/lib/windows/installedHost.ts`), and on Windows it runs no program it finds by name.
   Tests: `pty/tests/read_file.rs`, `cli/src/lib/windows/hostReadFile.spec.ts`, the Windows cases of
   `cli/src/messages/command.windows.spec.ts`.
 - **What Git Bash runs has a parent that has gone.** Walking Windows' parent links does not reach it (`lib/windows/gitBashTree.ts`).

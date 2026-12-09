@@ -140,6 +140,8 @@ back.
   `windows/processTable.ts`. The binary is found as `callerPane` finds it:
   `ptyHostBinary({ env: {}, runtimeDir: harnessPath('runtime', accountHome()) })`. A binary that the command's
   environment names is never run.
+- harness send runs only the installed terminal host, and on Windows runs no program it finds by name: the process
+  table that proves its daemon is the installed host's (`lib/windows/installedHost.ts`), and a `TMUX_PANE` names no pane.
 - The call is `execFile` with `windowsHide`, a 10 s timeout and `maxBuffer` of the header plus `--max`, and never less
   than the longest refusal line: its folder is at most 32,767 UTF-16 units, each at most 6 bytes once JSON-escaped.
   - `--max` is `LIMITS.fileBytes + 1`, as today.
