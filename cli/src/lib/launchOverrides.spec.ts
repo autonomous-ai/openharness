@@ -15,6 +15,7 @@ import { writeMachineMcp } from './machineMcp.js'
 import { missingHookScript } from '../engines/kit/notifyHooks.js'
 import type { NativeLaunch } from '../engines/nativeLaunch.js'
 import { WindowsLaunchRefused } from './windows/launch.js'
+import { HookPreparationHeld } from '../engines/kit/hookHeld.js'
 
 const GRID: GridLaunchOverride = {
   networkId: 'grid-abc',
@@ -210,6 +211,10 @@ describe('buildLaunchOverrides — a relaunch comes back where the agent was', (
     const publishConfig = async () => { throw new WindowsLaunchRefused('Grok on a grid model does not run on Windows.') }
     expect(await buildLaunchOverrides(deps({ native: async () => ({ ok: true, launch }), publishConfig }).d, 'grok', { gridLaunch: GRID }, 'a'))
       .toEqual({ ok: false, error: 'GRID_CONFIG_FAILED', detail: "could not write grok's grid configuration · Grok on a grid model does not run on Windows." })
+    // A held publication still holds: its retry can succeed.
+    const held = async () => { throw new HookPreparationHeld('the publication manifest changed') }
+    expect(await buildLaunchOverrides(deps({ native: async () => ({ ok: true, launch }), publishConfig: held }).d, 'grok', { gridLaunch: GRID }, 'a'))
+      .toMatchObject({ ok: false, error: 'GRID_CONFIG_FAILED', unavailable: 'native' })
   })
 
   it('validation refuses the same launches without writing anything', async () => {
