@@ -155,13 +155,16 @@ try {
   const log = createWriteStream(join(root, 'daemon.log'), { flags: 'wx', mode: 0o600 })
   daemon.stdout.pipe(log); daemon.stderr.pipe(log)
   const deadline = Date.now() + 30_000
-  let status
+  // Without the daemon's local credential, /api/status answers only its public fields
+  // (cli/src/hookServer.ts publicStatus). The private daemon writes it into this run's data folder.
+  let status, credential
   while (Date.now() < deadline) {
     assert(!shuttingDown, 'Fixture stopped during startup')
     assert(daemon.exitCode === null && daemon.signalCode === null, 'Fixture daemon exited during startup')
     try {
+      credential ??= (await readFile(join(root, 'data', 'hook-credential'), 'utf8')).trim()
       const response = await fetch(`http://127.0.0.1:${port}/api/status`, {
-        headers: { 'x-adapter-local': '1' }, signal: AbortSignal.timeout(1000),
+        headers: { 'X-Harness-Local': credential }, signal: AbortSignal.timeout(1000),
       })
       status = await response.json()
       if (status.discoveryReady === true) break
@@ -170,8 +173,9 @@ try {
   }
   assert(status?.discoveryReady === true && status.machineId === machineId, 'Private daemon did not become ready with its own identity')
   assert(!shuttingDown, 'Fixture stopped during startup')
-  assert(status.pid === daemon.pid, 'Daemon port belongs to another process')
-  connection = new WebSocket(`ws://127.0.0.1:${port}/api/local-ws`)
+  // The process serving the port is the core; `pid` is its master's when one supervises it.
+  assert(status.corePid === daemon.pid, 'Daemon port belongs to another process')
+  connection = new WebSocket(`ws://127.0.0.1:${port}/api/local-ws`, { headers: { 'X-Harness-Local': credential } })
   connection.on('message', (raw, binary) => {
     if (binary) return
     const frame = JSON.parse(raw.toString()), reply = pending.get(frame.payload?.requestId)
@@ -202,7 +206,7 @@ try {
   assert.equal(observed.agents?.length, count, 'The isolated inventory contains unexpected agents')
   const { stdout } = await exec(tmux, ['-S', socket, 'display-message', '-p', '#{pid}'], { env })
   const manifest = { schema: 1, ready: true, root, machineId, port, agents,
-    daemonPid: daemon.pid, tmuxPid: Number(stdout.trim()),
+    daemonPid: daemon.pid, corePid: status.corePid, tmuxPid: Number(stdout.trim()),
     bundleSha256: createHash('sha256').update(await readFile(bundle)).digest('hex'),
     sourceRevision: (await exec('git', ['rev-parse', 'HEAD'], { cwd: dirname(bundle) })).stdout.trim(),
     sourceDiffSha256: createHash('sha256').update((await exec('git',
