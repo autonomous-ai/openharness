@@ -106,8 +106,12 @@ pub fn namespaced(path: &str) -> bool {
 }
 
 /// A whole path in the `\\?\` namespace, where Windows takes each name as given: a path past
-/// 260 characters opens, and a device's name in the folder is a plain name.
+/// 260 characters opens, and a device's name in the folder is a plain name. A path already in a
+/// device or raw namespace is kept as it is given.
 pub fn verbatim(full: &str) -> String {
+    if namespaced(full) {
+        return full.to_owned();
+    }
     match full.strip_prefix(r"\\") {
         Some(share) => format!(r"\\?\UNC\{share}"),
         None => format!(r"\\?\{full}"),
@@ -321,7 +325,8 @@ mod windows {
             return None;
         }
         let typed = full_path(&temp).ok()?;
-        let folder = open(&typed).ok()?;
+        // Through `\\?\`, so a folder named past 260 characters opens.
+        let folder = open(&verbatim(&typed)).ok()?;
         let named = final_path(folder.as_raw_handle() as HANDLE).ok()??;
         Some(Folder { typed, named })
     }
@@ -374,7 +379,6 @@ mod windows {
             len => String::from_utf16(&full[..len]).map_err(|_| ERROR_INVALID_NAME),
         }
     }
-
 
     /// Shared for reading, writing and deletion, so no other program waits on a read.
     const SHARE: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
