@@ -329,12 +329,16 @@ describe('redactHandoffSecrets', () => {
   })
 
   it('does not spend quadratic time on a line of leading spaces', () => {
-    const started = performance.now()
+    // This process's CPU time, not the wall clock, which counts the time a loaded Mac keeps it waiting (101 ms at load
+    // 13-31, #4961). The two linear passes spend 3-12 ms of it; a backtracking regex quadratic in the run, as
+    // `/[ \t]+$/` on these 200,000 spaces, spends about 24 s (1.5 s at 50,000, on the same Mac): 1 s lies between.
+    const started = process.cpuUsage()
     redactHandoffSecrets(`${' '.repeat(200_000)}!\n-----END X-----`)
-    // The process is off the CPU for 100 ms between the passes, as on a loaded Mac (101 ms at load 13-31, #4961).
+    // The process is off the CPU for 100 ms between the passes, as on a loaded Mac.
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
     redactHandoffSecrets(`${' '.repeat(200_000)}-----END X-----`)
-    expect(performance.now() - started).toBeLessThan(100)
+    const spent = process.cpuUsage(started)
+    expect((spent.user + spent.system) / 1_000).toBeLessThan(1_000)
   })
 
   it('secureText also applies the shared redaction', () => {
