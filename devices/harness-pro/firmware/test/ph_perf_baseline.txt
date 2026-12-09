@@ -54,3 +54,7 @@ needs:talk 266
 # builders' work on it (load 10-13 of 24 cores): 226 and 149 host us; each number is 1.25 x that, as above.
 needs:agents:tab 283
 needs:tabs 186
+# 2026-12-09 #4962 pod_arc: a whole ring skips its slice test and the band's solid core its square root, pixel for pixel the same
+# (golden.sh, Pro and Max). Ripple measured 163..174 host us (was 247..266, at its 266 us limit under other builders' load: load
+# 7-15 of 24 cores), Orbit 89..96 (was 129..134), page 184..196 (was 189..198). Their baselines stay, as agent:be's and talk:be's
+# did when those got faster: 1.25 x Orbit's 91 would put its limit at 96, which a loaded run reaches.
