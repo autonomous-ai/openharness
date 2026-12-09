@@ -4,6 +4,7 @@ Checked against the compiled icon, not the generator: CI's firmware contracts ru
 none. test/run.sh runs the generator's --check, so a stale needs_bubble.c cannot pass there.
 """
 from pathlib import Path
+import hashlib
 import os
 import subprocess
 import tempfile
@@ -68,3 +69,10 @@ with tempfile.TemporaryDirectory(prefix='harness-needs-bubble-') as directory:
     subprocess.run([str(out / 'test')], check=True)
 
 assert 'gen_needs_bubble.py" --check' in (here / 'run.sh').read_text(), 'run.sh must check the bubble is not stale'
+
+# The "?"'s font is the Pro's Inter 4.1 Bold, the file the round's count face pins (gen_focus_faces.py COUNT_SHA256).
+FONT_SHA256 = '288316099b1e0a47a4716d159098005eef7c0066921f34e3200393dbdb01947f'
+font = here.parents[2] / 'harness-pro/firmware/fonts/Inter-Bold.ttf'
+assert hashlib.sha256(font.read_bytes()).hexdigest() == FONT_SHA256, f'{font}: not Inter 4.1 Bold'
+generator = (here.parent / 'scripts/gen_needs_bubble.py').read_text()
+assert f"FONT_SHA256 = '{FONT_SHA256}'" in generator, 'gen_needs_bubble.py must pin the same font'

@@ -15,7 +15,8 @@ column: k = 1.5, ih = 14k = 21, bw = 1.3 ih), with the body's top-left at the ic
 - fill #1b1206;
 - "?" in Inter-Bold.ttf (devices/harness-pro/firmware/fonts, read in place: Inter 4.1 wght 700, OFL 1.1 in that
   folder's LICENSE-Inter.txt; the mockup asks 800, the round's count face is the same 700), 16.8 px (0.8 h), its
-  advance centred on x 13.65 (w / 2), baseline at y 16.38 (0.78 h), #ff9f1c.
+  advance centred on x 13.65 (w / 2), baseline at y 16.38 (0.78 h), #ff9f1c. The run stops when the font's sha256
+  is not FONT_SHA256, gen_focus_faces.py's COUNT_SHA256 for the same file.
 The pill places it at (pill_x + 19, pill_top + 11).
 
 Drawn at 8x and reduced with a box filter: the body is sampled at each subpixel's centre (64 per pixel), the "?" is
@@ -23,6 +24,7 @@ Pillow's coverage at 8x. A pixel's alpha is its body coverage, so outside the sh
 through with no seam; its colour is the ink and the orange mixed in RGB565 by the "?"'s share of that coverage, so a
 pixel wholly in the ink or in the "?" is exactly ht_rgb() of that colour.
 """
+import hashlib
 import sys
 from pathlib import Path
 
@@ -30,6 +32,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 root = Path(__file__).resolve().parents[1]
 FONT = root.parents[1] / 'harness-pro/firmware/fonts/Inter-Bold.ttf'
+FONT_SHA256 = '288316099b1e0a47a4716d159098005eef7c0066921f34e3200393dbdb01947f'
 SS = 8
 SIZE = 28
 INK, ORANGE = 0x1b1206, 0xff9f1c
@@ -144,6 +147,9 @@ def generate():
 
 
 def main():
+    sha = hashlib.sha256(FONT.read_bytes()).hexdigest()
+    if sha != FONT_SHA256:
+        sys.exit(f'{FONT}: sha256 {sha}, expected {FONT_SHA256} (Inter 4.1 Bold)')
     files = generate()
     out = root / 'main/ui/habitat'
     if '--check' in sys.argv[1:]:
