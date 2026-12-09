@@ -7,7 +7,7 @@ import { TerminalStreamManager } from '../lib/terminalStreamManager.js'
 import { HarnessGrantStore, inviteSchema, writable, type HarnessGrant } from './grants.js'
 import { ownerHandshake, signedOwnerHandshake, type ObserverCipher, type OwnerKey } from './crypto.js'
 import { HarnessCollaborationStore, linkVisibility, type CommentAuthor } from './collaboration.js'
-import type { ControlEnd } from './controlHistory.js'
+import type { ControlEnd, ControlHistoryStore } from './controlHistory.js'
 import { GuestStreams, type ShareMeasure } from './guestStreams.js'
 import { inputFrame } from './input.js'
 import { rosterGrants } from './rosterGrants.js'
@@ -55,6 +55,8 @@ export interface ShareOwnerDeps {
   /** Opens a tool connection to this daemon, which write guests' streams ride (guestStreams.ts). Without one, every
    *  invitation is read. */
   toolLink?: (handlers: ToolLinkHandlers) => Promise<Pick<ShareToolLink, 'send' | 'sendBinary' | 'close'>>
+  /** Who held control under each invitation, for its owner (`harness_share_list` with `history`). */
+  history?: ControlHistoryStore
   measure?: (name: ShareMeasure) => void
   now?: () => number
 }
@@ -90,11 +92,18 @@ export class HarnessShareOwner {
       },
     })
     this.measure = deps.measure ?? ignore
+    const history = deps.history
     this.guests = new GuestStreams({
       // Only a guest who writes reaches the connection, and nobody writes without one (`writes`).
       connect: (handlers) => deps.toolLink!(handlers),
       toGuest: (id, type, payload) => { this.send(id, { type, payload }) },
-      control: ignore,
+      // A hold goes into the history of the guest's invitation. GuestStreams forgets a guest before its observer goes
+      // (`close` calls `closeGuest` first), so each hold or end it tells comes while that observer is still here.
+      control: history ? (event) => {
+        const id = this.observers.get(event.connId)!.grant.id
+        if (event.held) history.began(id)
+        else history.ended(id, event.end, event.by)
+      } : ignore,
       measure: this.measure,
     })
     let ticks = 0
@@ -103,10 +112,13 @@ export class HarnessShareOwner {
         if (!this.authorized(observer)) this.close(id, 'Sharing ended or invitation expired', false, this.lapsed(observer))
         else if (!this.writes(observer)) void this.guests.closeGuest(id, 'removed')
       }
-      // Derived again every 30 s: the renewals fall due, and a roster change whose nudge never came is caught here. A
-      // refused grant is tried again at most hourly from here: up to 256 of them every 30 s would hammer the backend.
-      // One already waiting to run makes another pointless; it publishes what waits as it ends.
-      if (++ticks % 30 === 0 && this.derivesQueued === 0) void this.derive(this.now() - HOUR).catch(ignore)
+      if (++ticks % 30 === 0) {
+        if (history) this.keepHistory(history)
+        // Derived again every 30 s: the renewals fall due, and a roster change whose nudge never came is caught here. A
+        // refused grant is tried again at most hourly from here: up to 256 of them every 30 s would hammer the backend.
+        // One already waiting to run makes another pointless; it publishes what waits as it ends.
+        if (this.derivesQueued === 0) void this.derive(this.now() - HOUR).catch(ignore)
+      }
     }, 1000)
     this.timer.unref()
     // Once as it starts: a member removed while Share was off loses the view now, and a refused grant is tried again.
@@ -141,6 +153,18 @@ export class HarnessShareOwner {
   }
   private recheck(): void {
     for (const [id, observer] of this.observers) if (!this.authorized(observer)) this.close(id, 'Access removed', false, 'removed')
+  }
+  /** An invitation's history is kept 30 days from its end: its expiry, or its revoke. The owner's controls end it as they
+   *  revoke; this finds an expiry, and a revoke whose end was never written (Share stopped between the two files). An
+   *  invitation with no history is left alone (`invitationEnded`). */
+  private keepHistory(history: ControlHistoryStore): void {
+    const now = this.now()
+    for (const grant of this.deps.grants.all()) {
+      const expiry = Date.parse(grant.expiresAt)
+      if (expiry <= now) history.invitationEnded(grant.id, expiry)
+      else if (grant.revoked) history.invitationEnded(grant.id, now)
+    }
+    history.prune()
   }
   private send(connId: string, frame: Payload): boolean {
     const observer = this.observers.get(connId)
@@ -302,7 +326,10 @@ export class HarnessShareOwner {
       this.deps.collaboration.set({ machineId, agentId, visibility: visibility.data,
         name: projectDisplayName(session), engine: session.engine, ownerPublicKey: await this.ownerPublicKey() })
       if (visibility.data === 'off') {
-        for (const grant of this.deps.grants.list(machineId, agentId)) this.deps.grants.revoke(grant.id, machineId, agentId)
+        for (const grant of this.deps.grants.list(machineId, agentId)) {
+          this.deps.grants.revoke(grant.id, machineId, agentId)
+          this.deps.history?.invitationEnded(grant.id, this.now())
+        }
       }
       this.recheck()
       await this.syncing
@@ -315,10 +342,12 @@ export class HarnessShareOwner {
         // A switch of permission is the invitation given again with no expiry: a live one keeps its own.
         const live = days === undefined ? this.deps.grants.list(machineId, agentId)
           .find(g => g.recipientEmail === email && Date.parse(g.expiresAt) > this.now()) : undefined
-        this.deps.grants.invite({ machineId, agentId, recipientEmail: email,
+        const grant = this.deps.grants.invite({ machineId, agentId, recipientEmail: email,
           name: projectDisplayName(session), engine: session.engine,
           ownerPublicKey: await this.ownerPublicKey(), permission,
           expiresAt: live?.expiresAt ?? new Date(this.now() + (days ?? 30) * DAY).toISOString() })
+        // The same email keeps its invitation's id, removed or expired: given again, its history goes on.
+        this.deps.history?.invitationRenewed(grant.id)
       }
       await this.syncing
       await this.sync()
@@ -326,6 +355,7 @@ export class HarnessShareOwner {
       if (typeof payload.id !== 'string' || !this.deps.grants.revoke(payload.id, machineId, agentId)) {
         return { error: 'INVITATION_NOT_FOUND', detail: 'This invitation is no longer available.' }
       }
+      this.deps.history?.invitationEnded(payload.id, this.now())
       for (const [id, observer] of this.observers) if (observer.grant.id === payload.id) this.close(id, 'Access removed', false, 'removed')
       this.recheck()
       await this.syncing
@@ -339,13 +369,23 @@ export class HarnessShareOwner {
       address.hash = new URLSearchParams({ key: link.ownerPublicKey }).toString()
       url = address.toString()
     }
+    const history = this.deps.history
+    const row = (grant: HarnessGrant) => ({ id: grant.id, email: grant.recipientEmail, expiresAt: grant.expiresAt,
+      permission: grant.permission, expired: Date.parse(grant.expiresAt) <= this.now(), hasHistory: !!history?.has(grant.id) })
+    const shares = [
+      ...this.deps.grants.list(machineId, agentId).map(grant => ({ ...row(grant), pending: grant.pending,
+        error: grant.publicationError,
+        watching: [...this.observers.values()].filter(o => o.grant.agentId === agentId && o.grant.recipientEmail === grant.recipientEmail).length,
+      })),
+      // A removed invitation stays while its history is kept, so its owner can still read who held control under it.
+      ...this.deps.grants.all().filter(g => g.revoked && g.tab === null && g.machineId === machineId && g.agentId === agentId
+        && !!history?.has(g.id)).map(grant => ({ ...row(grant), pending: false, error: null, watching: 0, removed: true })),
+    ]
+    // Only an invitation on the list, this harness's on this machine, opens its history: never another's by its id.
+    const shown = shares.find(share => share.id === payload.history)
     return { ...(this.deps.collaboration ? { link: link ? { id: link.id, visibility: link.visibility,
-      pending: link.pending, error: link.error, url } : null, collaboration: true } : {}),
-      shares: this.deps.grants.list(machineId, agentId).map(grant => ({
-      id: grant.id, email: grant.recipientEmail, expiresAt: grant.expiresAt, permission: grant.permission,
-      expired: Date.parse(grant.expiresAt) <= this.now(), pending: grant.pending, error: grant.publicationError,
-      watching: [...this.observers.values()].filter(o => o.grant.agentId === agentId && o.grant.recipientEmail === grant.recipientEmail).length,
-    })) }
+      pending: link.pending, error: link.error, url } : null, collaboration: true } : {}), shares,
+      ...(payload.history === undefined ? {} : { history: shown ? { id: shown.id, spans: history?.spans(shown.id) ?? [] } : null }) }
   }
   /**
    * The observers the shared tabs want for this machine's harnesses, as ordinary grants tagged by tab: invited,
