@@ -18,7 +18,9 @@ vi.mock('node:child_process', () => {
 let root: string, cwd: string, data: string, row: RegisteredSession
 const CHANGE = '1'.repeat(32)
 beforeEach(() => {
-  root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'handoff-publication-')))
+  // The temp folder by its long name, as the publication's path checks name it: a runner's TEMP can be 8.3 (RUNNER~1),
+  // which JS realpathSync keeps.
+  root = fs.realpathSync.native(fs.mkdtempSync(join(tmpdir(), 'handoff-publication-')))
   cwd = join(root, 'project'); data = join(root, 'data')
   fs.mkdirSync(cwd, { mode: 0o700 }); fs.mkdirSync(data, { mode: 0o700 })
   row = { agentId: 'selected', engine: 'opencode', sessionId: 'ses-fixture', cwd, transcriptPath: null,

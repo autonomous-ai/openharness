@@ -100,7 +100,8 @@ let root: string
 let ws: string
 let outside: string
 beforeEach(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), 'agent-handoff-')))
+  // The temp folder as git and the review name it: a runner's TEMP can be 8.3 (RUNNER~1), which JS realpathSync keeps.
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), 'agent-handoff-')))
   ws = join(root, 'ws')
   outside = join(root, 'outside')
   mkdirSync(ws)
