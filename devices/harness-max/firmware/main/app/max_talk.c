@@ -17,6 +17,9 @@ static max_talk_do_t start(max_talk_t *t, const char *agent, const char *name, c
                            const char *quote, bool voice_open, uint32_t now_ms)
 {
     if (t->phase != MAX_TALK_IDLE || t->begin_pending) return MAX_TALK_DO_NOTHING;
+    // Named before the refusal below too: a notice belongs to the card whose row this is (max_feed_card_line), and a
+    // page Talk's to no card.
+    pod_copy_str(t->reply, sizeof t->reply, row);
     if (voice_open) {   // the last talk's clip is still out: pro_voice_begin would leave it and start nothing
         show(t, "Still sending the last message", now_ms);
         t->vfail++;
@@ -25,7 +28,6 @@ static max_talk_do_t start(max_talk_t *t, const char *agent, const char *name, c
     pod_copy_str(t->agent, sizeof t->agent, agent);
     pod_copy_str(t->name, sizeof t->name, name);
     pod_copy_str(t->engine, sizeof t->engine, engine);
-    pod_copy_str(t->reply, sizeof t->reply, row);
     pod_copy_str(t->quote, sizeof t->quote, quote);
     t->phase = MAX_TALK_STARTING;
     t->begin_pending = true;

@@ -1,7 +1,8 @@
 // The Max's screens (spec sections 4, 5 and 6; M3's Part (b)): Not connected, No agents yet, the Overview, an agent's
 // page, Talk (a card's Reply with its quoted line) and the Needs you card, with the toast over them and the bell
-// column, drawn into an ht_scene_t, with their hits. Pure C11: reads max_feed.h's types and calls no max_feed_*
-// function; of max_talk it calls the readers alone (max_talk_notice_now, max_talk_clock_s, max_talk_bar).
+// column, drawn into an ht_scene_t, with their hits. Pure C11: reads max_feed.h's types and calls no max_feed.c
+// function (max_feed_card_line is inline); of max_talk it calls the readers alone (max_talk_notice_now,
+// max_talk_clock_s, max_talk_bar).
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>

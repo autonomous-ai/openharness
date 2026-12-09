@@ -543,14 +543,15 @@ bool max_feed_card_turn(max_feed_t *f, int delta, uint32_t now_ms)
 }
 
 // pod_glue.c card_drag: the letter follows the finger from where the drag began, held to its end in the window the
-// card's line leaves. The touch task wakes the render task itself, so the revision stays.
-bool max_feed_card_drag(max_feed_t *f, const char *row, bool first, int travel, int lines)
+// card's line leaves (max_feed_card_line, as the view draws it). The touch task wakes the render task itself, so the
+// revision stays.
+bool max_feed_card_drag(max_feed_t *f, const char *row, bool first, int travel, int lines, uint32_t now_ms)
 {
     ht_needs_t *n = &f->model->needs;
     const ht_need_t *page = pod_card_hit_page(f->model, row);
     if (!page) return false;   // another page is up now: the rest of the drag scrolls nothing
     if (first) f->drag_from = (int16_t)page->scroll;
-    const int window = strcmp(n->line_id, page->id) ? HT_NEEDS_WINDOW : HT_NEEDS_WINDOW_LINE;
+    const int window = max_feed_card_line(n, page, &f->talk, now_ms) ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW;
     ht_needs_scroll(n, f->drag_from, travel, lines, window);
     return true;
 }

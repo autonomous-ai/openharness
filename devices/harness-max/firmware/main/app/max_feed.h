@@ -4,6 +4,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "max_talk.h"
 #include "pod/pod_card.h"
@@ -115,7 +116,17 @@ bool max_feed_cell_open(max_feed_t *f, const char *row, uint32_t now_ms);   // f
 // max_feed_talk_tap).
 bool max_feed_card_act(max_feed_t *f, pod_action_t action, const char *row, uint32_t now_ms, pod_out_t *out);
 bool max_feed_card_turn(max_feed_t *f, int delta, uint32_t now_ms);           // +1: finger left
-bool max_feed_card_drag(max_feed_t *f, const char *row, bool first, int travel, int lines);
+// `lines`: the letter's lines as last drawn; the window is the one the card's line leaves at now_ms.
+bool max_feed_card_drag(max_feed_t *f, const char *row, bool first, int travel, int lines, uint32_t now_ms);
+// The card's line on its page (decision 10): the daemon's, else for its 3 s the notice of a Talk that was this row's
+// Reply (talk->reply names the row until the next max_talk_start), never a page Talk's; NULL: none, and the letter has
+// the whole window. The view draws by it and the drag clamps by it. Inline: the view links no max_feed.c.
+static inline const char *max_feed_card_line(const ht_needs_t *n, const ht_need_t *page, const max_talk_t *talk,
+                                             uint32_t now_ms)
+{
+    if (!strcmp(n->line_id, page->id)) return n->line;
+    return talk && !strcmp(talk->reply, page->id) ? max_talk_notice_now(talk, now_ms) : NULL;
+}
 bool max_feed_clarify(max_feed_t *f, const char *row, const char *agent, const char *request, uint32_t now_ms);
 void max_feed_clarify_unsent(max_feed_t *f, const char *row, const char *request);
 void max_feed_clarify_result(max_feed_t *f, const char *id, const char *request, bool ok, const char *message,
