@@ -27,6 +27,7 @@ code = r'''
 
 #include <assert.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <sys/wait.h>
@@ -93,6 +94,21 @@ size_t heap_caps_get_free_size(unsigned c) { (void)c; return 0; }
 size_t heap_caps_get_largest_free_block(unsigned c) { (void)c; return 0; }
 uint8_t config_load_brightness(void) { return 220; }
 bool config_load_muted(void) { return true; }
+// pro_app's ESP_LOGI lines (built with HOST_ESP_LOG_HOOK), in order: the mode switch's measure. Each is logged with no lock held.
+static struct { int n; char line[16][96]; } LOG;
+void host_esp_logi(const char *tag, const char *fmt, ...) {
+    (void)tag;
+    CHECK(LOCK_DEPTH == 0);
+    if (LOG.n >= 16) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(LOG.line[LOG.n++], sizeof LOG.line[0], fmt, ap);
+    va_end(ap);
+}
+static bool logged(const char *line) {
+    for (int i = 0; i < LOG.n; i++) if (!strcmp(LOG.line[i], line)) return true;
+    return false;
+}
 static bool MUTED = false;   // the Sound setting the beep reads
 static int BEEPS, READS;
 static char READ_AGENT[ID_MAX], READ_TOKEN[64];
@@ -153,6 +169,7 @@ bool pro_cable_clarify(const char *id, const char *request) {
 uint32_t esp_random(void) { static uint32_t n = 0x1000; return n++; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }
+uint32_t pro_cable_seq_gaps(void) { return 0; }   // the heartbeat's, whose line the log hook compiles in
 static bool GATE_IN_BEGIN;   // the race: an offer's gate lands while a voice start is between its gate check and its begin
 void pro_voice_begin(const char *agent, const char *reply) {
     CHECK(LOCK_DEPTH == 0);
@@ -3482,6 +3499,119 @@ static void pets_gestures_unchanged(void) {
     journey_from_home();
 }
 
+// ---- switching modes (D11, D19): at once, or held while a voice is open and applied where it ends ------------------------
+// The switch opens the mode's first screen at once: the Inbox's root (its page while a row waits), or Pets Home, from wherever
+// the other mode stood, the card closed in Pets; the glass is redrawn at once.
+static void screen_switch_applies_at_once(void) {
+    setup();
+    tap(POD_A_OPEN_TAB, 0);
+    tap(POD_A_OPEN_AGENT, 0);
+    CHECK(top() == POD_V_AGENT && U.nav.depth == 3);
+    memset(&LOG, 0, sizeof LOG);
+    (void)pro_app_test_take_dirty();
+    pro_app_screen(true);
+    CHECK(LOCK_DEPTH == 0 && U.model.mode == POD_MODE_NEEDS && top() == POD_V_CALM && U.nav.depth == 1);
+    CHECK(pro_app_test_take_dirty() && LOG.n == 1 && logged("screen inbox applied"));
+    pro_app_needs_on(true, true);
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    pro_app_needs(&c1, 1, 1);
+    CHECK(pod_ui_card_up(&U));
+    pro_app_screen(false);
+    CHECK(LOCK_DEPTH == 0 && U.model.mode == POD_MODE_PETS && top() == POD_V_TABS && U.nav.depth == 1 && !pod_ui_card_up(&U));
+    CHECK(pro_app_test_take_dirty() && LOG.n == 2 && logged("screen pets applied"));
+    pro_app_tick();   // Pets Home stays: no start over it
+    CHECK(top() == POD_V_TABS && U.nav.depth == 1);
+    pro_app_screen(true);   // the row still waits: its page is the Inbox's root
+    CHECK(LOCK_DEPTH == 0 && U.model.mode == POD_MODE_NEEDS && U.nav.depth == 1 && pod_ui_card_up(&U));
+    pro_app_screen(true);   // the mode it is in: nothing moves, nothing is logged
+    CHECK(LOG.n == 3 && pod_ui_card_up(&U));
+}
+
+// Pets Talk records when the switch lands: the voice goes on (no abort), its send goes, and the switch applies at its result.
+static void screen_switch_waits_for_talk_voice(void) {
+    to_talk();
+    memset(&LOG, 0, sizeof LOG);
+    pro_app_screen(true);
+    CHECK(LOCK_DEPTH == 0 && U.model.mode == POD_MODE_PETS && top() == POD_V_TALK && V.open && R.end_abort == 0);
+    CHECK(LOG.n == 1 && logged("screen inbox held for voice"));
+    pro_app_tick();
+    CHECK(U.model.mode == POD_MODE_PETS && top() == POD_V_TALK);
+    expect(tap(POD_A_TALK, 0), POD_FX_VOICE_END, "a1");
+    CHECK(R.end_send == 1 && R.end_abort == 0 && U.model.mode == POD_MODE_PETS);
+    pro_app_tick();
+    CHECK(U.model.mode == POD_MODE_PETS);
+    pro_app_voice_result(PRO_VOICE_OK, "a1");
+    CHECK(LOCK_DEPTH == 0 && U.model.mode == POD_MODE_NEEDS && top() == POD_V_CALM && U.nav.depth == 1 && !pod_ui_talking(&U));
+    CHECK(LOG.n == 2 && logged("screen inbox applied"));
+}
+
+// A card's Reply records, then sends: the switch waits for its result too, and the Reply's words reach their agent first.
+static void screen_switch_waits_for_reply(void) {
+    card_c1();
+    now += HT_NEEDS_DEAD_MS;
+    tap(POD_A_NEED_REPLY, 0);
+    CHECK(pod_ui_replying(&U) && V.open);
+    memset(&LOG, 0, sizeof LOG);
+    pro_app_screen(true);
+    CHECK(LOCK_DEPTH == 0 && U.model.mode == POD_MODE_PETS && pod_ui_replying(&U) && V.open && R.end_abort == 0);
+    tap(POD_A_TALK, 0);
+    CHECK(R.end_send == 1 && pod_ui_replying(&U) && U.model.mode == POD_MODE_PETS);
+    pro_app_voice_result(PRO_VOICE_OK, "a2");
+    CHECK(LOCK_DEPTH == 0 && U.model.mode == POD_MODE_NEEDS && U.nav.depth == 1 && !pod_ui_replying(&U));
+    CHECK(LOG.n == 2 && logged("screen inbox held for voice") && logged("screen inbox applied"));
+    // The side button's end applies it as well.
+    card_c1();
+    now += HT_NEEDS_DEAD_MS;
+    tap(POD_A_NEED_REPLY, 0);
+    memset(&LOG, 0, sizeof LOG);
+    pro_app_screen(true);
+    CHECK(U.model.mode == POD_MODE_PETS && pod_ui_replying(&U));
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && !V.open && U.model.mode == POD_MODE_NEEDS && U.nav.depth == 1 && logged("screen inbox applied"));
+}
+
+// At most one switch waits: a later one replaces it, so inbox then pets during a voice leaves Pets as it is.
+static void second_switch_replaces_held(void) {
+    to_talk();
+    memset(&LOG, 0, sizeof LOG);
+    pro_app_screen(true);
+    pro_app_screen(false);
+    CHECK(LOCK_DEPTH == 0 && U.model.mode == POD_MODE_PETS && top() == POD_V_TALK && V.open);
+    CHECK(LOG.n == 2 && logged("screen inbox held for voice") && logged("screen held replaced"));
+    tap(POD_A_TALK, 0);
+    pro_app_voice_result(PRO_VOICE_OK, "a1");
+    CHECK(LOCK_DEPTH == 0 && U.model.mode == POD_MODE_PETS && LOG.n == 2);
+    // The Inbox mode's listening holds a switch to Pets the same way, and its result applies it.
+    inbox_setup();
+    to_backend();
+    expect(tap(POD_A_TALK_TO, 1), POD_FX_VOICE_BEGIN, "a2");
+    memset(&LOG, 0, sizeof LOG);
+    pro_app_screen(false);
+    CHECK(U.model.mode == POD_MODE_NEEDS && U.nav.listen.on && logged("screen pets held for voice"));
+    pro_app_voice_result(PRO_VOICE_ERROR, "Quota");
+    CHECK(LOCK_DEPTH == 0 && U.model.mode == POD_MODE_PETS && top() == POD_V_TABS && U.nav.depth == 1 && !U.nav.listen.on);
+    CHECK(logged("screen pets applied"));
+}
+
+// The measure says only what happened to the switch: no agent's id or name, no words.
+static void screen_measures_hold_no_id(void) {
+    to_talk();
+    memset(&LOG, 0, sizeof LOG);
+    pro_app_screen(true);
+    pro_app_screen(false);
+    pro_app_screen(true);
+    tap(POD_A_TALK, 0);
+    pro_app_voice_result(PRO_VOICE_OK, "a1");
+    pro_app_screen(false);
+    CHECK(LOG.n == 5);
+    for (int i = 0; i < LOG.n; i++) {
+        const char *l = LOG.line[i];
+        CHECK(!strcmp(l, "screen pets applied") || !strcmp(l, "screen inbox applied") || !strcmp(l, "screen pets held for voice") ||
+              !strcmp(l, "screen inbox held for voice") || !strcmp(l, "screen held replaced"));
+        CHECK(!strstr(l, "a1") && !strstr(l, "Alpha") && !strstr(l, "Backend"));
+    }
+}
+
 int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } tests[] = {
         {"journey", journey}, {"tabs_button_from_everywhere", tabs_button_from_everywhere}, 
@@ -3550,6 +3680,10 @@ int main(int argc, char **argv) {
         {"needs_row_takes_screen_from_talk", needs_row_takes_screen_from_talk}, {"pets_gestures_unchanged", pets_gestures_unchanged},
         {"needs_reply_on_a_page", needs_reply_on_a_page}, {"needs_talk_send_returns_to_the_inbox", needs_talk_send_returns_to_the_inbox},
         {"needs_clarify_on_a_page", needs_clarify_on_a_page},
+        {"screen_switch_applies_at_once", screen_switch_applies_at_once},
+        {"screen_switch_waits_for_talk_voice", screen_switch_waits_for_talk_voice},
+        {"screen_switch_waits_for_reply", screen_switch_waits_for_reply},
+        {"second_switch_replaces_held", second_switch_replaces_held}, {"screen_measures_hold_no_id", screen_measures_hold_no_id},
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first
         int failed = 0;
@@ -3606,6 +3740,7 @@ with tempfile.TemporaryDirectory(prefix="harness-pro-app-") as directory:
                             *extra, *include, "-c", str(guarded), "-o", os.devnull], check=True)
         executable = directory / ("pro_app_" + label.split()[0])
         command = [cc, "-std=c11", "-D_DEFAULT_SOURCE", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-O1", "-g", sanitize, recover,
+                   "-DHOST_ESP_LOG_HOOK",   # pro_app's measures reach the replays' LOG
                    *extra, *include, str(source), *map(str, modules), "-lpthread", "-o", str(executable)]
         subprocess.run(command, check=True)
         only = [os.environ["PRO_APP_TEST"]] if os.environ.get("PRO_APP_TEST") else []   # one replay by name, for debugging
