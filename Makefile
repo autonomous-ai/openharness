@@ -113,8 +113,8 @@ remote-machine:
 ## a board attached to check the result. See devices/harness-device/firmware/RELEASE.md.
 ##
 ## No --dry-run here: it stops as an unknown flag. ARGS="X.Y.Z" for an explicit version, ARGS="--no-bump" to
-## rebuild and upload as the version already published in metadata.json (version.txt's when metadata.json cannot
-## be read); it stops unless the built image carries that version.
+## rebuild and upload as the version already published in metadata.json; it stops unless the built image carries
+## that version. A failed read of metadata.json stops the upload, whatever the ARGS.
 upload-circle:
 	bash devices/harness-device/firmware/scripts/upload-firmware.sh $(ARGS)
 

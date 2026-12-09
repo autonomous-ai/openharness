@@ -13,7 +13,8 @@
 #
 # The CURRENT version is read from the remote metadata.json on GCS (single source of truth) and the
 # patch is bumped from there — the local version.txt is NOT committed/pushed (only written so the
-# build can stamp the firmware). Steps: (1) resolve+bump version, (2) idf.py build, (3) upload .bin +
+# build can stamp the firmware). A failed read of metadata.json stops the upload, with any arguments; only a
+# readable one with no commander entry yet starts from version.txt. Steps: (1) resolve+bump version, (2) idf.py build, (3) upload .bin +
 # merge metadata.json to GCS. Built or --no-build, the upload stops unless the image's app version is the
 # one published.
 # Prereqs: `gcloud storage` authenticated (gcloud auth) with WRITE access to the bucket; the bucket/objects
@@ -110,21 +111,33 @@ trap cleanup EXIT
 
 # --- Step 1: resolve + write the version ---
 # Source of truth for the CURRENT version = the one already published in the remote metadata.json on
-# GCS (public, no auth), NOT the local version.txt (which drifts / isn't committed). Falls back to
-# version.txt then 0.0.0 if the fetch/parse fails.
+# GCS (public, no auth), NOT the local version.txt (which drifts / isn't committed).
+#
+# A FAILED READ STOPS THE UPLOAD (#5068, #5069), as a failed read of the manifest does in step 3 (#5051).
+# Falling back to version.txt let a stale one be bumped, or published as it is, below the version already
+# out. So a curl or HTTP error, invalid JSON, a manifest that is not an object, or an OTA_KEY entry whose
+# version is not X.Y.Z (as devices/harness-pro's script refuses it) stops here, before the build and any
+# bucket call, with version.txt untouched, whatever the arguments: an explicit version still needs the read.
+# Only a readable manifest with no OTA_KEY entry (the first release of this key) starts from version.txt.
+# CUR_PY KEY URL < manifest: the entry's version, nothing when the key is absent; anything else exits non-zero.
+CUR_PY='import json,re,sys
+key,url=sys.argv[1:3]
+try: d=json.load(sys.stdin)
+except ValueError as e: sys.exit("abort: cannot read %s: manifest is not valid JSON: %s" % (url, e))
+if not isinstance(d,dict): sys.exit("abort: cannot read %s: manifest is not a JSON object" % url)
+if d.get(key) is None: sys.exit(0)
+cur=d[key].get("version") if isinstance(d[key],dict) else None
+if not isinstance(cur,str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",cur):
+    sys.exit("abort: cannot read %s: %s version %r is not X.Y.Z" % (url, key, cur))
+print(cur)'
 META_URL="${GCS_PUBLIC_BASE_URL%/}/${METADATA_PATH#/}"
-CUR="$(curl -fsSL "$META_URL" 2>/dev/null | python3 -c '
-import json, sys
-try:
-    print(json.load(sys.stdin).get(sys.argv[1], {}).get("version", ""))
-except Exception:
-    print("")
-' "$OTA_KEY" 2>/dev/null || true)"
+MANIFEST="$(curl -fsSL "$META_URL" 2>&1)" || { echo "abort: cannot read $META_URL: $MANIFEST" >&2; exit 1; }
+CUR="$(printf '%s' "$MANIFEST" | python3 -I -c "$CUR_PY" "$OTA_KEY" "$META_URL")" || exit 1
 if [ -n "$CUR" ]; then
   echo ">> current published version (from metadata.json): $CUR"
 else
   CUR="$(tr -d ' \t\r\n' < "$VER_FILE" 2>/dev/null || echo '0.0.0')"
-  echo ">> could not read remote metadata — falling back to local version.txt: $CUR" >&2
+  echo ">> metadata.json has no $OTA_KEY entry yet (first release of this key) — starting from local version.txt: $CUR"
 fi
 if [ -n "$NEW_VER" ]; then
   VER="$NEW_VER"                                   # explicit version wins
