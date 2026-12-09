@@ -3,6 +3,7 @@
 // column, drawn into an ht_scene_t, with their hits. Pure C11: reads max_feed.h's types and calls no max_feed_*
 // function; of max_talk it calls the readers alone (max_talk_notice_now, max_talk_clock_s, max_talk_bar).
 #pragma once
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -39,5 +40,10 @@ typedef struct { max_hit_t hit[MAX_VIEW_HITS]; int n; int16_t band_x0, band_x1;
 uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits);
 // The first hit holding (x, y), or NULL: read from the frame drawn, never the list now.
 const max_hit_t *max_view_hit(const max_hits_t *hits, int x, int y);
+// A contact's touch-down at (x, y) on the frame drawn: its hit (max_view_hit's), the swipe band it may page in (0, 0:
+// none) and whether a vertical drag scrolls (the card's letter). A contact that starts on the toast belongs to it, as
+// the Pro's toast takes the whole contact: it only taps, and its swipe or drag reaches nothing under it.
+typedef struct { const max_hit_t *hit; int16_t band_x0, band_x1; bool drag_ok; } max_touch_t;
+max_touch_t max_view_touch(const max_hits_t *hits, int x, int y);
 // The chip's words for the screen's cell at now_ms (spec section 4, Copy), as max_view draws them; declared for the test.
 void max_view_chip_text(const max_screen_t *screen, int cell, uint32_t now_ms, char *out, size_t n);

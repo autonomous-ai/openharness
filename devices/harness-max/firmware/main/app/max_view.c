@@ -1189,3 +1189,13 @@ const max_hit_t *max_view_hit(const max_hits_t *hits, int x, int y)
     }
     return NULL;
 }
+
+max_touch_t max_view_touch(const max_hits_t *hits, int x, int y)
+{
+    max_touch_t t = {max_view_hit(hits, x, y), 0, 0, false};
+    if (t.hit && t.hit->kind == MAX_HIT_TOAST) return t;
+    t.band_x0 = hits->band_x0;
+    t.band_x1 = hits->band_x1;
+    t.drag_ok = hits->kind == MAX_SCREEN_CARD && t.hit && t.hit->kind == MAX_HIT_NEED_OPEN;
+    return t;
+}
