@@ -429,7 +429,7 @@ typedef struct {
     max_hit_t hit;             // the hit drawn under the finger: every TAP and DRAG follows its contact's DOWN
     bool on_hit;               // false: nothing was drawn there
     max_screen_kind_t kind;    // the frame drawn: an agent's page swipes to the next agent, the card turns k/N
-    int16_t lines;             // the card's letter's lines as drawn: the drag's clamp
+    int16_t lines;             // the card's letter's lines in the latest card frame: the drag's clamp
     bool first_drag;           // no DRAG has scrolled the letter yet: the next one records where it was
 } touch_t;
 
@@ -655,10 +655,12 @@ static void tap(const max_hit_t *hit)
 }
 
 // A drag on the card's letter follows the finger from where its first scrolling sample found the letter (pod_glue.c
-// card_drag). The feed moves no revision for it, so the render task is woken here.
+// card_drag). Its clamp is the letter as last drawn, as the Pro's needs_lines: the whole text (needs.text) can land
+// mid-drag and lengthen it. The feed moves no revision for it, so the render task is woken here.
 static void drag(touch_t *t, int travel)
 {
     lock();
+    if (s_hits.kind == MAX_SCREEN_CARD) t->lines = s_hits.letter_lines;
     const bool moved = !s_feed.dropped && max_feed_card_drag(&s_feed, t->hit.agent, t->first_drag, travel, t->lines);
     unlock();
     if (!moved) return;
