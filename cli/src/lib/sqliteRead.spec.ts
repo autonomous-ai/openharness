@@ -1,11 +1,19 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync, spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { builtinSqlite, closeSqliteHandles, overrideBuiltinSqlite, readBuiltin, type DatabaseConstructor } from './sqliteBuiltin.js'
 import { idleWalStore, inlineSqlParams, sqliteReadAll } from './sqliteRead.js'
 import { enableOffThreadSqlite, resetOffThreadSqlite } from './sqliteThread.js'
+import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
+
+// Passed through, so a case can give one store another file id.
+vi.mock('node:fs', async original => {
+  const actual = await original<typeof import('node:fs')>()
+  return { ...actual, statSync: vi.fn(actual.statSync) }
+})
+const actual = await vi.importActual<typeof import('node:fs')>('node:fs')
 
 const hasCli = (() => {
   try { execFileSync('sqlite3', ['-version'], { stdio: 'ignore' }); return true } catch { return false }
@@ -281,5 +289,40 @@ withCli('sqliteReadAll', () => {
       process.env.PATH = realPath
       rmSync(shim, { recursive: true, force: true })
     }
+  })
+})
+
+// NTFS gives file ids above 2^53, which a Number stat rounds: a store rebuilt with a near id read as the old file, and its
+// cached handle kept answering from a database nobody writes to. Needs no CLI, so it runs on Windows, where it matters.
+;(hasBuiltin ? describe : describe.skip)('the native handle cache', () => {
+  let dir = ''
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'sqlite-ids-')) })
+  afterEach(() => {
+    vi.mocked(statSync).mockImplementation(actual.statSync)
+    closeSqliteHandles()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  })
+
+  // In the older journal mode, never opened immutable, so the cache is decided by the file id alone.
+  function journalStore(folder: string): string {
+    const path = join(folder, 'store.db')
+    const store = new (builtinSqlite()!)(path, { readOnly: false })
+    store.exec('CREATE TABLE message (id TEXT PRIMARY KEY);')
+    store.close()
+    return path
+  }
+
+  it('opens a store again when its id changed, though both ids round to one Number (#5007)', () => {
+    const db = journalStore(dir)
+    const opened: string[] = []
+    const Recording = class extends builtinSqlite()! {
+      constructor(...args: ConstructorParameters<DatabaseConstructor>) { super(...args); opened.push(String(args[0])) }
+    } as DatabaseConstructor
+    const ids = [LARGE_INO, NEAR_INO]
+    vi.mocked(statSync).mockImplementation(((path, options) => String(path) === db
+      ? withIno(actual.statSync(path, options)!, ids.shift() ?? NEAR_INO) : actual.statSync(path, options)) as typeof statSync)
+    expect(readBuiltin(Recording, db, 'SELECT 1;', [], 0)).toMatchObject({ ok: true })
+    expect(readBuiltin(Recording, db, 'SELECT 1;', [], 0)).toMatchObject({ ok: true })
+    expect(opened).toHaveLength(2)
   })
 })
