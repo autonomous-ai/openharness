@@ -311,6 +311,9 @@ bool config_load_muted(void) { return g_muted; }
 bool config_save_muted(bool muted) { g_muted = muted; return true; }
 void config_load_voicelang(char *out, size_t cap) { snprintf(out, cap, "%s", g_voicelang); }
 bool config_save_voicelang(const char *lang) { snprintf(g_voicelang, sizeof g_voicelang, "%s", lang); return true; }
+static uint8_t g_screen;   // no key: Pets
+uint8_t config_load_screen(void) { return g_screen; }
+bool config_save_screen(uint8_t screen) { g_screen = screen; return true; }
 
 // No image is written here: an offer is refused with the error the receiver sends for one it cannot take.
 bool fw_update_offer(const char *version, int size, const char *sha256_hex, bool busy)

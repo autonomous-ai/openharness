@@ -12,7 +12,7 @@
 #include "cable/cable_machines.h"   // cable_machine_t
 #include "cable/cable_types.h"      // cable_app_t, cable_swarm_t, cable_swarm_members_t, cable_tile_t
 #include "pod/needs.h"              // ht_need_t
-#include "pod/pod_model.h"          // pod_link_hint_t
+#include "pod/pod_model.h"          // pod_link_hint_t, pod_talked_t
 
 // ---- caps (bytes, NUL included) ----
 #define PRO_VERB_BYTES     128   // turn.started / turn.activity `text`
@@ -121,6 +121,16 @@ void pro_app_needs(const ht_need_t *rows, int count, int total);
 void pro_app_needs_text(const char *id, const char *text);
 // `clarify.result`: id 1..15 B, request 1..23 B. message NULL: none, or one too long for the page's line (120 B).
 void pro_app_clarify_result(const char *id, const char *request, bool ok, const char *message);
+
+// ---- the Inbox mode (`clock` and `recents` in the hello, `screen` in the settings: cable.md sections 1 and 2) ----
+// Only a build with CABLE_SCREEN_MODES 1 (the Pro's) calls these; the Max's compiles their callers out.
+// settings.set `screen`, already saved: true Inbox, false Pets.
+void pro_app_screen(bool inbox);
+// A `clock` frame, checked whole: epoch_s is UTC seconds, offset_min is -720..840 minutes east of UTC.
+void pro_app_wall(uint32_t epoch_s, int offset_min, bool h24);
+// A `recents` frame's whole list, newest first, replacing the last one: 0..POD_TALKED_MAX rows, each with a non-empty id
+// kept whole, app "" when the daemon's did not fit. A frame whose list is not an array is not delivered.
+void pro_app_talked(const pod_talked_t *rows, int n);
 
 // ---- voice ----
 enum { PRO_VOICE_OK = 0, PRO_VOICE_ERROR = 1 };

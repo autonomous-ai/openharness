@@ -738,6 +738,32 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
     leave();
 }
 
+// ---- the Inbox mode: the screen setting, the wall clock, Recents ------------------------------------------
+
+void pro_app_screen(bool inbox)
+{
+    pro_app_lock();
+    pod_model_mode(&s_pod.model, inbox ? POD_MODE_NEEDS : POD_MODE_PETS);
+    settle((pod_out_t){0});
+    leave();
+}
+
+void pro_app_wall(uint32_t epoch_s, int offset_min, bool h24)
+{
+    pro_app_lock();
+    pod_model_wall(&s_pod.model, epoch_s, offset_min, h24, ms());
+    settle((pod_out_t){0});
+    leave();
+}
+
+void pro_app_talked(const pod_talked_t *rows, int n)
+{
+    pro_app_lock();
+    pod_model_talked(&s_pod.model, rows, n);
+    settle((pod_out_t){0});
+    leave();
+}
+
 // ---- voice ----------------------------------------------------------------------------------------------
 
 void pro_app_notice(const char *text)
