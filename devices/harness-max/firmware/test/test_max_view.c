@@ -1856,6 +1856,70 @@ static void test_hit(void)
     CHECK(max_view_hit(&h, 300, 480) == NULL);
 }
 
+// #4912: the Max's glass is black, so Codex draws its black twin there (no warm rim): the twin's palette in every cell, relax (re-baked over black in
+// place, no twin) on a done agent's page, and never a warm small-pet, work or ask frame.
+static bool codex_twin_palette(const uint16_t *p)
+{
+    return p == pod_codex_pet_black.cells[0].palette || p == pod_codex_pet_black.working_scene->frames[0].palette ||
+           p == pod_codex_ask_black.frames[0].palette;
+}
+static int codex_warm_cells(void)
+{
+    int n = 0;
+    for (int i = 0; i < s.count; i++) {
+        if (s.runs[i].pro_kind != POD_CELL) continue;
+        const uint16_t *p = ((const ht_cell_frame_t *)s.runs[i].bitmap.asset)->palette;
+        n += p == pod_codex_pet.cells[0].palette || p == pod_codex_pet.working_scene->frames[0].palette || p == pod_codex_ask.frames[0].palette;
+    }
+    return n;
+}
+static void test_codex_black_twin(void)
+{
+    fresh();
+    pod_agent_t *q = agent(0, "rate-limiter", "codex", POD_ASKING);
+    pod_copy_str(q->question, sizeof q->question, "Limit by user or by IP?");
+    pod_agent_t *w = agent(1, "migrate-db", "codex", POD_WORKING);
+    pod_copy_str(w->verb, sizeof w->verb, "Editing");
+    agent(2, "docs-pass", "codex", POD_IDLE);
+    overview_page(3, (const max_state_t[]){MAX_STATE_NEEDS, MAX_STATE_WORKING, MAX_STATE_RESTING});
+    draw_overview();
+    for (int c = 0; c < 3; c++) {
+        unsigned pets = 0;
+        for (int i = 0; i < s.count; i++) {
+            const ht_run_t *r = &s.runs[i];
+            if (r->pro_kind != POD_CELL || r->bitmap.asset == &pod_ask_bubble || r->x < CELL_X[c] || r->x >= CELL_X[c] + 480) continue;
+            CHECK(codex_twin_palette(((const ht_cell_frame_t *)r->bitmap.asset)->palette));
+            pets++;
+        }
+        CHECK(pets >= 1);
+    }
+    CHECK(codex_warm_cells() == 0);
+
+    fresh();
+    pod_agent_t *d = agent(0, "rate-limiter", "codex", POD_DONE);
+    recap(d, "Limited by user.", "Second line.");
+    page(d, MAX_STATE_DONE, NULL, MAX_STATE_RESTING);
+    const ht_pet_scene_t *relax = pod_codex_pet.relaxing_scene;
+    for (uint32_t t = NOW; t < NOW + 3000; t += 333) {
+        draw_page_at(t);
+        unsigned in_relax = 0;
+        for (int i = 0; i < s.count; i++)
+            for (unsigned k = 0; k < relax->steps; k++) in_relax += s.runs[i].bitmap.asset == &relax->frames[relax->loop[k]];
+        CHECK(in_relax >= 1 && codex_warm_cells() == 0);
+    }
+    for (int k = 0; k < 2; k++) {   // the page's own pet, asking and working
+        pod_agent_t *a = agent(0, "rate-limiter", "codex", k ? POD_WORKING : POD_ASKING);
+        if (!k) pod_copy_str(a->question, sizeof a->question, "Limit by user or by IP?");
+        page(a, k ? MAX_STATE_WORKING : MAX_STATE_NEEDS, NULL, MAX_STATE_RESTING);
+        draw_page_at(NOW);
+        CHECK(codex_warm_cells() == 0);
+        int twin = 0;
+        for (int i = 0; i < s.count; i++)
+            twin += s.runs[i].pro_kind == POD_CELL && codex_twin_palette(((const ht_cell_frame_t *)s.runs[i].bitmap.asset)->palette);
+        CHECK(twin >= 1);
+    }
+}
+
 int main(void)
 {
     test_unlinked();
@@ -1899,6 +1963,7 @@ int main(void)
     test_talk_agent_gone();
     test_talk_cap_clock();
     test_talk_run_budget();
+    test_codex_black_twin();
     printf("test_max_view: %d checks passed\n", checks);
     return 0;
 }
