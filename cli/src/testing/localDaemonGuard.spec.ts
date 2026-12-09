@@ -14,9 +14,40 @@ import { sourceFiles } from './sourceFiles.js'
 
 interface Finding { file: string; line: number; url: string }
 
+/** Scheme, a loopback host, a port as digits or `${…}`, then an `/api/` path or a path from `${…}`. */
+const DAEMON_URL = /(?:https?|wss?):\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(?:\d+|\$\{[^}]*\})(\/api\/[\w\-/]*|\$\{[^}]*\})/g
+/** A call that sends one of these reaches the port as it may. `x-adapter-local` alone is no credential. */
+const CREDENTIAL = /localHeaders\(|authorization|bearer|x-harness-local|x-harness-hook-token/i
+/** Open on TCP (`/api/health`, hookServer.ts), or the backend's routes, which the daemon does not serve. */
+const OPEN_PATHS = new Set(['/api/health', '/api/ready', '/api/web-ws'])
+/** `fetch(` that is no method or longer name (`local.api(`, `this.fetch(`, `localDaemonFetch(…)(`), or a WebSocket. */
+const CALL = /(?<![\w.$])fetch\(|new WebSocket\(/g
+/** A call's text ends at its matching `)`, or here: a call can span lines, never a file. */
+const CALL_TEXT_LIMIT = 2000
+
+/** The text of the call whose `(` is at [open], to its matching `)`, at most `CALL_TEXT_LIMIT` characters. */
+function callText(source: string, open: number): string {
+  const end = Math.min(source.length, open + CALL_TEXT_LIMIT)
+  let depth = 0
+  for (let at = open; at < end; at++) {
+    if (source[at] === '(') depth++
+    else if (source[at] === ')' && --depth === 0) return source.slice(open, at + 1)
+  }
+  return source.slice(open, end)
+}
+
 /** Each call in [source] that reaches a daemon over its TCP port with no credential: one finding a URL. */
-function bareDaemonCalls(_file: string, _source: string): Finding[] {
-  return []
+function bareDaemonCalls(file: string, source: string): Finding[] {
+  const findings: Finding[] = []
+  for (const call of source.matchAll(CALL)) {
+    const text = callText(source, call.index + call[0].length - 1)
+    if (CREDENTIAL.test(text)) continue
+    const line = source.slice(0, call.index).split('\n').length
+    for (const [url, path] of text.matchAll(DAEMON_URL)) {
+      if (!OPEN_PATHS.has(path)) findings.push({ file, line, url })
+    }
+  }
+  return findings
 }
 
 /** What the scan must accept, each with its reason: a read of public fields, a refusal on purpose, or no daemon. */
