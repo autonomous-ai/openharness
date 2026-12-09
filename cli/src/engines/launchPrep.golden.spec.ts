@@ -135,10 +135,17 @@ const write = (path: string, text: string | Buffer, mode = 0o644): void => {
   chmodSync(path, mode)
 }
 
+/** The folder of the case running, which the next case's `fresh` removes: every case has recorded its files by then. */
+let lastCase = ''
+
 /** A fresh folder for one case, named by the case alone: a case left out (root skips the permission cases)
  *  changes no other case's paths. */
 const fresh = (name: string): string => {
-  const dir = join(root, `case-${createHash('sha256').update(name).digest('hex').slice(0, 10)}`)
+  if (lastCase) {
+    chmodTree(lastCase)
+    rmSync(lastCase, { recursive: true, force: true })
+  }
+  const dir = lastCase = join(root, `case-${createHash('sha256').update(name).digest('hex').slice(0, 10)}`)
   mkdirSync(dir, { recursive: true })
   return dir
 }
