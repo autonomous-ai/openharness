@@ -93,7 +93,8 @@ class ConnectedStackTests(unittest.TestCase):
         path = self.root / name
         deadline = time.monotonic() + 45
         while not path.exists():
-            self.assertIsNone(child.poll(), f'Fixture exited before {name}')
+            if child.poll() is not None:
+                self.fail(f'Fixture exited before {name}: {child.stderr.read()}')
             self.assertLess(time.monotonic(), deadline, f'Waiting for {name}')
             time.sleep(0.05)
         return path
@@ -121,6 +122,9 @@ class ConnectedStackTests(unittest.TestCase):
         stack = json.loads(self.wait_for('stack.json', child).read_text())
         self.assertEqual(len(stack['agents']), 1)
         env = json.loads((self.root / 'environment.json').read_text())
+        # The stack proved its own daemon: the computer it named and the process it started serve the port.
+        self.assertEqual(stack['machineId'], env['ADAPTER_COMPUTER_ID'])
+        self.assertEqual(stack['corePid'], stack['daemonPid'])
         self.assertNotIn('HARNESS_FIXTURE_SECRET_SENTINEL', env)
         self.assertEqual(env['HOME'], str(self.root / 'home'))
         self.assertEqual(env['CODEX_HOME'], str(self.root / 'codex_home'))
