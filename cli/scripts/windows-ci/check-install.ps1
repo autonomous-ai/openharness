@@ -5,28 +5,16 @@ param([Parameter(Mandatory)][string]$Version, [string]$Project = (Join-Path $env
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:USERPROFILE '.harness'
 $harness = Join-Path $root 'bin\harness.exe'
-# On a FAIL, what says why, in the job's own output: the daemon's status, what its local API says of the terminal backend
-# and the sessions, the Harness processes, the terminal host's discovery file, and each log's tail. Run 39083518767 failed
-# with none of it: its log artifact came out empty, and the FAIL line alone could not tell a host that never started from
-# one the check did not count. Nothing here may end the script or call Processes/Fail (whose WMI failure calls Fail).
+# On a FAIL, what says why, in the job's own output: the daemon's status, the Harness processes, the terminal host's
+# discovery file, each log's tail, then the harnesses. Run 39083518767 failed with none of it: its log artifact came out
+# empty, and the FAIL line alone could not tell a host that never started from one the check did not count. The
+# harnesses come from harness ps, a CLI command, which goes over the daemon's pipe: the daemon's TCP port wants the
+# local credential (audit H1) and without it answers a cut-down status. Nothing here may end the script or call
+# Processes/Fail (whose WMI failure calls Fail).
 function Show-Diagnosis {
   $ErrorActionPreference = 'Continue'
   Write-Host '--- diagnosis: harness status'
-  $text = ''
-  try { $text = (& $harness status 2>&1 | Out-String); Write-Host $text } catch { Write-Host "harness status: $($_.Exception.Message)" }
-  Write-Host '--- diagnosis: the local API /api/status (terminal backend, sessions)'
-  # The address status names, never a guessed port: a daemon there may be another one's.
-  $api = if ($text -match '(?m)^\s*local api\s+(http://\S+)') { $Matches[1] } else { $null }
-  if (-not $api) { Write-Host 'harness status names no local api' }
-  else { try {
-    $s = Invoke-RestMethod -UseBasicParsing -TimeoutSec 5 "$api/api/status"
-    $s | Select-Object version, pid, discoveryReady, discoveryError, harnessd, @{ n = 'terminalTargets'; e = { $_.config.terminalTargets } } |
-      ConvertTo-Json -Depth 6 | Write-Host
-    $sessions = @($s.sessions)
-    Write-Host "$($sessions.Count) session(s)"
-    foreach ($one in $sessions) { $one | Select-Object id, engine, cwd, terminal | ConvertTo-Json -Depth 6 -Compress | Write-Host }
-    if ($script:created) { Write-Host "the terminal created here, $($script:created.agent.id): $(if ($sessions.id -contains $script:created.agent.id) { 'listed' } else { 'NOT listed' })" }
-  } catch { Write-Host "$api/api/status: $($_.Exception.Message)" } }
+  try { & $harness status 2>&1 | Out-String | Write-Host } catch { Write-Host "harness status: $($_.Exception.Message)" }
   Write-Host '--- diagnosis: processes'
   Get-Process -Name 'harness*', 'node', 'OpenConsole', 'conhost', 'powershell', 'pwsh' -ErrorAction SilentlyContinue |
     Format-Table Id, ProcessName, SessionId, StartTime, Path -AutoSize | Out-String -Width 300 | Write-Host
@@ -54,6 +42,20 @@ function Show-Diagnosis {
       try { Get-Content $file.FullName -Tail 80 -ErrorAction Stop | Write-Host } catch { Write-Host "  $($_.Exception.Message)" }
     }
   }
+  # Last, as only this can hang: harness ps waits for the daemon with no bound of its own. Past 20 s its whole tree ends.
+  Write-Host '--- diagnosis: harness ps --all --json'
+  $out = $null; $err = $null
+  try {
+    $out = [IO.Path]::GetTempFileName(); $err = [IO.Path]::GetTempFileName()
+    $p = Start-Process -FilePath $harness -ArgumentList 'ps', '--all', '--json' -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+    if (-not $p.WaitForExit(20000)) {
+      & taskkill.exe /PID $p.Id /T /F 2>&1 | Out-Null
+      $null = $p.WaitForExit(5000)
+      Write-Host 'harness ps --all --json: killed after 20 s with no answer'
+    }
+    Get-Content $out, $err -Raw -ErrorAction SilentlyContinue | Write-Host
+  } catch { Write-Host "harness ps --all --json: $($_.Exception.Message)" }
+  finally { if ($out) { Remove-Item $out, $err -Force -ErrorAction SilentlyContinue } }
 }
 function Fail([string]$message) { Write-Host "FAIL $message"; Show-Diagnosis; exit 1 }
 
