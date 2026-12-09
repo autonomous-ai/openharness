@@ -557,7 +557,7 @@ describe('DaemonCableHost.listAgentsFlat across machines, and the tab the dial g
 
     expect(host.describe('r9')).toBeUndefined()
     host.noteAgent('other', 'r9')
-    expect(host.describe('r9')).toEqual({ name: '', engine: '', machine: 'office-imac' })
+    expect(host.describe('r9')).toEqual({ name: '', engine: '', machine: 'office-imac', app: '' })
     host.openAgent('r9')
     expect(opened).toHaveBeenCalledWith('other', 'r9', undefined)
     // A question screen's own open says so, and the window hears it.
@@ -636,9 +636,24 @@ describe('DaemonCableHost.listAgentsFlat across machines, and the tab the dial g
     onTab(host, ['a1'])
 
     // r1 is off the tab — the dial has no row for it — and the frame has to carry who it is.
-    expect(host.describe('r1')).toEqual({ name: 'api', engine: '', machine: 'office-imac' })
+    expect(host.describe('r1')).toEqual({ name: 'api', engine: '', machine: 'office-imac', app: '' })
     expect(host.describe('a1')).toMatchObject({ name: 'a1', engine: 'codex', machine: 'MacbookPro.local' })
     expect(host.describe('ghost')).toBeUndefined()
+  })
+
+  // A P4 board's Needs you row shows no app for one of these (D15).
+  it("describe gives '' for an agent known only by name", async () => {
+    AGENTS.length = 0
+    const noticeFrom = vi.fn((id: string) => id === 'n1' ? { name: 'api', engine: 'codex', machine: 'Mac' } : undefined)
+    const host = new DaemonCableHost(wiring({ noticeFrom }), crossFleet({ other: [{ id: 'r1', name: 'api' }] }))
+    await settled(host)
+    host.noteAgent('other', 'r9')
+    // Another machine's, listed or only heard from, and one that ended, known by its notice.
+    expect(['r1', 'r9', 'n1'].map((id) => host.describe(id))).toEqual([
+      { name: 'api', engine: '', machine: 'office-imac', app: '' },
+      { name: '', engine: '', machine: 'office-imac', app: '' },
+      { name: 'api', engine: 'codex', machine: 'Mac', app: '' },
+    ])
   })
 
   it('does not resurrect an agent that has no tile', async () => {
@@ -994,7 +1009,7 @@ describe('the dial with no window: this computer\'s agents', () => {
   it('describes an agent the fleet never listed from the registry, so its summary and question carry a name', () => {
     const host = new DaemonCableHost(wiring({ sessions }), fleetOf([]))
     host.setRegistry(new HostRegistry([host.harness, observed([observedAgent({ id: 'o1', engine: 'codex' })])]))
-    expect(host.describe('o1')).toEqual({ name: 'scratch', engine: 'codex', machine: 'MacbookPro.local' })
+    expect(host.describe('o1')).toEqual({ name: 'scratch', engine: 'codex', machine: 'MacbookPro.local', app: 'ghostty' })
     expect(host.describe('nobody')).toBeUndefined()
   })
 
@@ -1096,12 +1111,32 @@ describe('the dial with no window: this computer\'s agents', () => {
     host.setRegistry(new HostRegistry([host.harness, observed([observedAgent({ id: 'o1', engine: 'codex' })])]))
     onTab(host, ['h1'])
     await host.listAgentSnapshot()
-    expect(host.describe('n1')).toEqual({ name: 'api', engine: 'codex', machine: 'Mac' })
+    expect(host.describe('n1')).toEqual({ name: 'api', engine: 'codex', machine: 'Mac', app: '' })
     noticeFrom.mockClear()
     expect(host.describe('h1')).toMatchObject({ name: 'h1', engine: 'claude', machine: 'MacbookPro.local' })
-    expect(host.describe('o1')).toEqual({ name: 'scratch', engine: 'codex', machine: 'MacbookPro.local' })
+    expect(host.describe('o1')).toEqual({ name: 'scratch', engine: 'codex', machine: 'MacbookPro.local', app: 'ghostty' })
     expect(noticeFrom).not.toHaveBeenCalled()
     expect(new DaemonCableHost(wiring({ sessions }), fleetOf([])).describe('n1')).toBeUndefined()
+  })
+
+  // The app a P4 board's Needs you row shows (D15): the first page the `apps` frame lists the agent on.
+  it('describe gives an outside agent its first page as app', () => {
+    const host = new DaemonCableHost(wiring({ sessions }), fleetOf([]))
+    host.setRegistry(new HostRegistry([host.harness, observed([
+      observedAgent({ id: 'o1', host: 'orca', app: 'orca' }),
+      observedAgent({ id: 'o2', app: 'cursor', nest: 'tmux' }),
+      observedAgent({ id: 'o3', app: 'an-app-no-page-names', nest: 'tmux' }),
+    ])]))
+    expect(['o1', 'o2', 'o3'].map((id) => host.describe(id)?.app)).toEqual(['orca', 'cursor', 'tmux'])
+  })
+
+  // With a window on its tab too, where no machine list feeds the Harness source.
+  it('describe gives a local Harness agent the Harness page as app', async () => {
+    const host = new DaemonCableHost(wiring({ sessions }), fleetOf([]))
+    host.setRegistry(new HostRegistry([host.harness, observed([])]))
+    onTab(host, ['h1'])
+    await host.listAgentSnapshot()
+    expect(host.describe('h1')).toMatchObject({ name: 'h1', app: 'harness' })
   })
 
   describe('a tap on a Harness agent with no window', () => {
@@ -3650,7 +3685,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     expect((await host.listMachines()).machines.map((m) => m.id)).toEqual(['mine', 'other'])
     expect((await host.listAgentsFlat()).map((a) => a.id)).toEqual(['r1'])
     expect(host.agentTotal()).toBe(7)
-    expect(host.describe('r1')).toEqual({ name: 'api', engine: 'claude', machine: 'office-imac' })
+    expect(host.describe('r1')).toEqual({ name: 'api', engine: 'claude', machine: 'office-imac', app: '' })
     host.noteAgent('other', 'r9')
     expect(fleet.noteAgent).toHaveBeenCalledWith('other', 'r9')
     expect(host.knows('r1')).toBe(true)
@@ -3796,7 +3831,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     // Its answer, as heard: one entry, which an attach restores without a beep.
     expect(await host.recentSummaries('outside-1')).toEqual([{ recap: 'Fixed the login.', text: 'Fixed the login.', ask: '', fullText: 'Fixed the login.' }])
     // What rides on each of its cards, and its line while it waits, every refresh: read here too.
-    expect(host.describe('outside-1')).toEqual({ name: 'scratch', engine: 'claude', machine: 'MacbookPro.local' })
+    expect(host.describe('outside-1')).toEqual({ name: 'scratch', engine: 'claude', machine: 'MacbookPro.local', app: 'orca' })
     expect(await host.activityText('outside-1')).toBe('Waiting for you · Orca')
     expect(await host.activitySnapshot('outside-1')).toEqual({ text: 'Waiting for you · Orca' })
     // Not one call to the fleet's router, or to the core's doors this host holds, names it.

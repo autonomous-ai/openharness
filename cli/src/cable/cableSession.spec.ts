@@ -8461,6 +8461,60 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
     })
   })
 
+  // A P4 board's header names each row's app; the round dial is told what it was (docs/plans/2026-12-09-pro-inbox-mode-design.md, D15).
+  describe("each row's app", () => {
+    const P4: Array<[string, Record<string, unknown>]> = [
+      ['a Pro', { ...POD, needs: 'v1' }], ['a Max', { ...POD, board: 'max', hw: 'harness-max', needs: 'v1' }],
+    ]
+    /** A dial greeted with [says] and the first needs frame it was sent, each agent of THREE on the page [apps] names. */
+    async function told(says: Record<string, unknown>, rows: NeedRow[], apps: Record<string, string>) {
+      const { host, state } = desk({ describe: (id) => {
+        const agent = THREE.find((a) => a.id === id)
+        return agent && { name: agent.name, engine: agent.engine ?? '', machine: 'Mac', app: apps[id] ?? '' }
+      } })
+      state.rows = rows
+      const { session, port } = await greeted(host, says)
+      return { session, port, needs: ofType(port, 'needs')[0] }
+    }
+
+    it.each(P4)("a P4 board's needs items carry app: %s", async (_, says) => {
+      const { needs } = await told(says, [needRow({ newAt: undefined })], { a1: 'orca' })
+      expect(needs.items).toEqual([{
+        id: '0a1b2c3d', agentId: 'a1', name: 'Fix login screen', machine: 'Mac', engine: 'claude', text: 'Waiting · Merge it?', ageS: 0,
+        kind: 'card', act: '', where: 'Orca', app: 'orca',
+      }])
+    })
+
+    it("an unknown agent's row carries app ''", async () => {
+      const { needs } = await told(P4[0][1], [needRow({ agentId: 'gone', newAt: undefined })], { gone: 'orca' })
+      expect(needs.items).toMatchObject([{ agentId: 'gone', name: '', machine: '', app: '' }])
+    })
+
+    it("an app id of 16 bytes is sent as ''", async () => {
+      const rows = [needRow({ newAt: undefined }), needRow({ id: '1b2c3d4e', agentId: 'a2', newAt: undefined })]
+      const { needs } = await told(P4[0][1], rows, { a1: 'x'.repeat(16), a2: 'y'.repeat(15) })
+      expect(needs.items).toMatchObject([{ agentId: 'a2', app: 'y'.repeat(15) }, { agentId: 'a1', app: '' }])
+    })
+
+    it("a round dial's frame is byte for byte as before", async () => {
+      const { needs } = await told(NEEDS, [needRow({ newAt: undefined })], { a1: 'orca' })
+      expect(JSON.stringify(needs)).toBe('{"t":"needs","total":1,"items":[{"id":"0a1b2c3d","agentId":"a1","name":"Fix login screen",'
+        + '"machine":"Mac","engine":"claude","text":"Waiting · Merge it?","ageS":0,"kind":"card","act":"","where":"Orca"}]}')
+    })
+
+    // The app is the Needs you rows' alone: a card's frames to the same board are what they were.
+    it("a Pro's question and summary carry no app", async () => {
+      const { session, port } = await told(P4[0][1], [], { a1: 'orca' })
+      await session.question('a1', CARD, notice)
+      port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
+      await settled()
+      await session.summary('a1', 'Done.', 'Done. All checks passed.')
+      const cards = port.sent.filter(({ t }) => t === 'question.state' || t === 'summary')
+      expect(cards.map(({ t }) => t)).toEqual(['question.state', 'summary'])
+      for (const card of cards) expect(card).not.toHaveProperty('app')
+    })
+  })
+
   describe('the list', () => {
     it('comes at the attach after the lists and the drawer, and before the questions asked meanwhile', async () => {
       const { host, state } = desk()
