@@ -259,9 +259,10 @@ void main() {
         ],
       ),
     );
-    final fileLine = find.text('build.zip · 18.4 MB');
+    final fileLine = find.byKey(const ValueKey('agent-message-file'));
     expect(fileLine, findsOneWidget);
-    expect(find.byKey(const ValueKey('agent-message-file')), findsOneWidget);
+    expect(_drawn(tester, 'build.zip'), isNotNull);
+    expect(_drawn(tester, ' · 18.4 MB'), isNotNull);
     expect(
       find.descendant(
         of: find.ancestor(

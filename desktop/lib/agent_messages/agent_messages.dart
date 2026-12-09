@@ -161,14 +161,14 @@ class AgentMessageFile {
   }
 }
 
-/// `build.zip · 18.4 MB`: the file's line in the log.
-String agentMessageFileText(AgentMessageFile file) {
-  // formatDownloadSize reads under 1 KB as nothing or `0 KB`.
-  final size = file.size < 1024
-      ? '${file.size} B'
-      : formatDownloadSize(file.size);
-  return '${file.name} · $size';
-}
+/// `build.zip · 18.4 MB`: the file's line in the log, as its label reads it.
+String agentMessageFileText(AgentMessageFile file) =>
+    '${file.name} · ${agentMessageFileSize(file)}';
+
+/// `18.4 MB`, or `300 B` under 1 KB.
+String agentMessageFileSize(AgentMessageFile file) =>
+    // formatDownloadSize reads under 1 KB as nothing or `0 KB`.
+    file.size < 1024 ? '${file.size} B' : formatDownloadSize(file.size);
 
 /// One message in a tab's log, as a daemon's `history` answers it, or a key
 /// command: the tab's leader pressed [keys] in a teammate's pane.

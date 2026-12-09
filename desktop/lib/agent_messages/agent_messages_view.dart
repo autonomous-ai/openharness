@@ -515,14 +515,12 @@ class _MessageRow extends StatelessWidget {
     final state = agentMessageStateLabel(message, nameOf);
     final error = Theme.of(context).colorScheme.error;
     final time = agentMessageTime(message.at);
-    final file = switch (message.file) {
-      final f? => agentMessageFileText(f),
-      null => null,
-    };
+    final file = message.file;
     return Semantics(
       label:
           '$time, $route, ${message.firstLine}, '
-          '${file == null ? '' : '$file, '}${state.text}'
+          '${file == null ? '' : '${agentMessageFileText(file)}, '}'
+          '${state.text}'
           '${state.reasons == null ? '' : ', ${state.reasons}'}',
       excludeSemantics: true,
       button: true,
@@ -617,7 +615,10 @@ class _MessageRow extends StatelessWidget {
                   if (file != null) ...[
                     const SizedBox(height: 2),
                     Text(
-                      file,
+                      // Isolated (FSI … PDI), a name of right-to-left
+                      // letters keeps the size's digits out of its run: else
+                      // `דוח · 18.4 MB` draws as `18.4 · דוח MB`.
+                      '⁨${file.name}⁩ · ${agentMessageFileSize(file)}',
                       key: const ValueKey('agent-message-file'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
