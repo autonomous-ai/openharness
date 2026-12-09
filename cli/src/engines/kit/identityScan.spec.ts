@@ -3,7 +3,7 @@ import * as fsp from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { outsideRacyWindow, RACY_WINDOW_MS, sameListing, sameListingSync } from './identityScan.js'
+import { listingHeld, listingHeldSync, outsideRacyWindow, RACY_WINDOW_MS, sameListing, sameListingSync } from './identityScan.js'
 
 vi.mock('node:fs', async original => {
   const actual = await original<typeof import('node:fs')>()
@@ -118,4 +118,33 @@ it('keeps only a folder time at least RACY_WINDOW_MS before its listing, never o
   expect(outsideRacyWindow(1000, 3000)).toBe(true)
   expect(outsideRacyWindow(1001, 3000)).toBe(false)
   expect(outsideRacyWindow(5000, 3000)).toBe(false)
+})
+
+describe.each([
+  {
+    name: 'listingHeld',
+    held: listingHeld,
+    opened: () => vi.mocked(fsp.opendir).mock.calls.filter(([path]) => path === root).length,
+  },
+  {
+    name: 'listingHeldSync',
+    held: async (...args: Parameters<typeof listingHeldSync>) => listingHeldSync(...args),
+    opened: () => vi.mocked(fs.opendirSync).mock.calls.filter(([path]) => path === root).length,
+  },
+])('$name', ({ held, opened }) => {
+  it('holds a listing without opening a folder whose time is outside the racy window', async () => {
+    const now = Date.now()
+    // Wrong names, so a true answer means no listing was read.
+    expect(await held(root, ['x'], now - RACY_WINDOW_MS, now)).toBe(true)
+    expect(opened()).toBe(0)
+  })
+
+  it('lists again a folder whose time is inside the window, ahead of the clock or unknown', async () => {
+    const now = Date.now()
+    for (const mtime of [now - RACY_WINDOW_MS + 1, now + 60_000, null]) {
+      expect(await held(root, ['x'], mtime, now)).toBe(false)
+      expect(await held(root, ['a', 'b', 'c'], mtime, now)).toBe(true)
+    }
+    expect(opened()).toBe(6)
+  })
 })
