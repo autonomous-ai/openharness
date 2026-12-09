@@ -7,7 +7,9 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/sharing/share_control_history.dart';
 import 'package:harness/sharing/share_harness_dialog.dart';
+import 'package:harness/core/models.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/ws/ws_conn.dart';
 import 'package:harness/auth/auth_session.dart';
@@ -73,6 +75,8 @@ void main() {
     Brightness brightness = Brightness.dark,
     double scale = 1,
     Future<String> Function()? publish,
+    String? engine,
+    bool tabMode = false,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -105,6 +109,8 @@ void main() {
                         name: 'Climate dashboard',
                         manage: manage,
                         publish: publish,
+                        engine: engine,
+                        tabMode: tabMode,
                       ),
                     ),
                   );
@@ -127,6 +133,9 @@ void main() {
     bool pending = false,
     bool expired = false,
     int watching = 0,
+    String permission = 'read',
+    bool hasHistory = false,
+    bool removed = false,
   }) => {
     'id': email,
     'email': email,
@@ -135,6 +144,9 @@ void main() {
     'pending': pending,
     'expired': expired,
     'watching': watching,
+    'permission': permission,
+    'hasHistory': hasHistory,
+    if (removed) 'removed': true,
   };
   final submit = find.byKey(const ValueKey('share-choice-1'));
 
@@ -361,8 +373,10 @@ void main() {
       }, size: const Size(1600, 900));
       await field(tester, 'people');
       await tester.enterText(find.byType(TextField), 'next@example.com');
-      await key(tester, LogicalKeyboardKey.arrowDown);
-      await key(tester, LogicalKeyboardKey.arrowDown);
+      // Add people, then the first recipient's Permission, then its Remove.
+      for (var i = 0; i < 3; i++) {
+        await key(tester, LogicalKeyboardKey.arrowDown);
+      }
       recipients = recipients.reversed.toList();
       await tester.pump(const Duration(seconds: 5));
       await key(tester, LogicalKeyboardKey.enter);
@@ -516,6 +530,13 @@ void main() {
     tester,
   ) async {
     final app = SharingApp();
+    app.machineStates['machine'] = MachineState(
+      const Machine(
+        machineId: 'machine',
+        authMode: MachineAuthMode.remote,
+        name: 'Studio',
+      ),
+    )..agents = [const Agent(id: 'agent', name: 'Dashboard', engine: 'claude')];
     await tester.pumpWidget(
       MaterialApp(
         theme: grid.buildAppTheme(brightness: Brightness.dark),
@@ -540,6 +561,14 @@ void main() {
     expect(app.calls, [('machine', 'agent', 'list')]);
     expect(find.text('Share harness'), findsOneWidget);
     expect(find.text('Climate dashboard'), findsOneWidget);
+    await field(tester, 'options');
+    await field(tester, 'permission');
+    await tester.tap(find.byKey(const ValueKey('share-choice-1')));
+    await tester.pump();
+    expect(
+      find.text('They type into your own Claude Code login.'),
+      findsOneWidget,
+    );
     await close(tester);
     await tester.pumpAndSettle();
     app.dispose();
@@ -864,5 +893,262 @@ void main() {
     );
     expect(find.textContaining('Review your files'), findsNothing);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('invites with Can control', (tester) async {
+    final calls = <(String, Map<String, dynamic>)>[];
+    await show(
+      tester,
+      (action, payload) async {
+        calls.add((action, payload));
+        return {'collaboration': true, 'shares': []};
+      },
+      size: const Size(1600, 900),
+      engine: 'Claude Code',
+    );
+    const notice = 'They type into your own Claude Code login.';
+    await field(tester, 'options');
+    expect(find.text('Permission'), findsOneWidget);
+    expect(find.text('Can view'), findsOneWidget);
+    expect(find.text(notice), findsNothing);
+    await field(tester, 'permission');
+    expect(find.text('Can control'), findsOneWidget);
+    expect(find.text(notice), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('share-choice-1')));
+    await tester.pump();
+    expect(find.text('Can control'), findsOneWidget);
+    expect(find.text(notice), findsOneWidget);
+    await field(tester, 'people');
+    await tester.enterText(find.byType(TextField), 'ken@example.com');
+    await tester.pump();
+    await tester.tap(submit);
+    await tester.pump();
+    expect(calls.last.$1, 'invite');
+    expect(calls.last.$2, {
+      'emails': ['ken@example.com'],
+      'days': 30,
+      'permission': 'write',
+    });
+    await field(tester, 'permission');
+    await tester.tap(find.byKey(const ValueKey('share-choice-0')));
+    await tester.pump();
+    expect(find.text(notice), findsNothing);
+    await field(tester, 'people');
+    await tester.enterText(find.byType(TextField), 'diego@example.com');
+    await tester.pump();
+    await tester.tap(submit);
+    await tester.pump();
+    expect(calls.last.$2, {
+      'emails': ['diego@example.com'],
+      'days': 30,
+    });
+    await tester.pumpWidget(const SizedBox());
+
+    await show(
+      tester,
+      (_, _) async => {'shares': []},
+      size: const Size(1600, 900),
+    );
+    await field(tester, 'options');
+    await field(tester, 'permission');
+    await tester.tap(find.byKey(const ValueKey('share-choice-1')));
+    await tester.pump();
+    expect(find.text('They type into your own agent login.'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+
+    await show(tester, (_, _) async => {'shares': []}, tabMode: true);
+    await field(tester, 'options');
+    expect(find.text('Invite for'), findsOneWidget);
+    expect(find.text('Permission'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('switches a row', (tester) async {
+    final calls = <(String, Map<String, dynamic>)>[];
+    var permission = 'write';
+    await show(tester, (action, payload) async {
+      calls.add((action, payload));
+      if (action == 'invite') permission = payload['permission'] as String;
+      return {
+        'shares': [person('ken@example.com', permission: permission)],
+      };
+    }, size: const Size(1600, 900));
+    await field(tester, 'people');
+    expect(find.textContaining('Can control · Until '), findsOneWidget);
+    const note = 'Viewers can comment; they cannot control your agent.';
+    expect(find.text(note), findsNothing);
+    // The recipient's Permission control, after the field and Add people.
+    await tester.tap(find.byKey(const ValueKey('share-choice-2')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Can view').last);
+    await tester.pumpAndSettle();
+    expect(calls.last.$1, 'invite');
+    expect(calls.last.$2, {
+      'emails': ['ken@example.com'],
+      'permission': 'read',
+    });
+    expect(find.textContaining('Can view · Until '), findsOneWidget);
+    expect(find.text(note), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('opens History', (tester) async {
+    final now = DateTime.now();
+    int at(int dayOffset, int hour, int minute) => DateTime(
+      now.year,
+      now.month,
+      now.day + dayOffset,
+      hour,
+      minute,
+    ).millisecondsSinceEpoch;
+    final yesterday = DateTime(now.year, now.month, now.day - 1);
+    final calls = <(String, Map<String, dynamic>)>[];
+    await show(tester, (action, payload) async {
+      calls.add((action, payload));
+      return {
+        'shares': [
+          person('ken@example.com', permission: 'write'),
+          person('diego@example.com'),
+        ],
+        if (payload['history'] == 'ken@example.com')
+          'history': {
+            'id': 'ken@example.com',
+            'spans': [
+              {'at': at(0, 15, 1), 'until': null, 'end': null},
+              {
+                'at': at(0, 14, 2),
+                'until': at(0, 14, 30),
+                'end': 'taken',
+                'by': 'MacBook Pro',
+              },
+              {'at': at(-1, 9, 5), 'until': at(-1, 9, 40), 'end': 'released'},
+            ],
+          },
+      };
+    }, size: const Size(1600, 900));
+    await field(tester, 'people');
+    // Only the Can control row offers History.
+    expect(find.text('History'), findsOneWidget);
+    await tester.tap(find.text('History'));
+    await tester.pump();
+    expect(calls.last.$1, 'list');
+    expect(calls.last.$2, {'history': 'ken@example.com'});
+    expect(find.text('Took control 15:01 – now'), findsOneWidget);
+    expect(
+      find.text('Took control 14:02 – 14:30 · Taken by MacBook Pro'),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        '${yesterday.month}/${yesterday.day} Took control 09:05 – 09:40 · Released',
+      ),
+      findsOneWidget,
+    );
+    // The list stays fresh while it is open.
+    await tester.pump(const Duration(seconds: 5));
+    expect(calls.last.$1, 'list');
+    expect(calls.last.$2, {'history': 'ken@example.com'});
+    await tester.tap(find.text('History'));
+    await tester.pump();
+    expect(find.text('Took control 15:01 – now'), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+    expect(calls.last.$1, 'list');
+    expect(calls.last.$2, isEmpty);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('lists a removed invitation with its history', (tester) async {
+    final calls = <(String, Map<String, dynamic>)>[];
+    await show(tester, (action, payload) async {
+      calls.add((action, payload));
+      return {
+        'shares': [person('old@example.com', removed: true, hasHistory: true)],
+      };
+    }, size: const Size(1600, 900));
+    expect(find.text('Only you'), findsOneWidget);
+    await field(tester, 'people');
+    expect(find.text('Removed'), findsOneWidget);
+    expect(find.text('Remove old@example.com'), findsNothing);
+    expect(find.text('Permission'), findsNothing);
+    await tester.tap(find.text('History'));
+    await tester.pump();
+    expect(calls.last.$1, 'list');
+    expect(calls.last.$2, {'history': 'old@example.com'});
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  group('control history', () {
+    final now = DateTime(2026, 12, 9, 16);
+    Map<String, dynamic> span(
+      DateTime at,
+      DateTime? until,
+      String? end, [
+      String? by,
+    ]) => {
+      'at': at.millisecondsSinceEpoch,
+      'until': until?.millisecondsSinceEpoch,
+      'end': end,
+      'by': ?by,
+    };
+    final start = DateTime(2026, 12, 9, 14, 2);
+    final stop = DateTime(2026, 12, 9, 14, 30);
+
+    test('labels each way a span ends', () {
+      for (final (end, by, words) in [
+        ('taken', 'MacBook Pro', 'Taken by MacBook Pro'),
+        ('taken', null, 'Taken'),
+        ('released', null, 'Released'),
+        ('disconnected', null, 'Disconnected'),
+        ('removed', null, 'Removed'),
+        ('expired', null, 'Expired'),
+        ('owner offline', null, 'Owner offline'),
+      ]) {
+        expect(
+          shareSpanLabel(span(start, stop, end, by), now),
+          'Took control 14:02 – 14:30 · $words',
+        );
+      }
+      expect(
+        shareSpanLabel(span(start, null, null), now),
+        'Took control 14:02 – now',
+      );
+      expect(
+        shareSpanLabel(
+          span(
+            DateTime(2026, 12, 8, 23, 50),
+            DateTime(2026, 12, 9, 0, 10),
+            'released',
+          ),
+          now,
+        ),
+        '12/8 Took control 23:50 – 00:10 · Released',
+      );
+    });
+
+    testWidgets('an empty list shows nothing', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ShareControlHistoryList(spans: const [], now: now),
+        ),
+      );
+      expect(find.byType(Text), findsNothing);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Material(
+            child: ShareControlHistoryList(
+              spans: [span(start, stop, 'released')],
+              now: now,
+            ),
+          ),
+        ),
+      );
+      expect(
+        find.text('Took control 14:02 – 14:30 · Released'),
+        findsOneWidget,
+      );
+    });
   });
 }
