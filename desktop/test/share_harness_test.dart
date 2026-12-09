@@ -1115,6 +1115,45 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('an owner daemon from before Can control', (tester) async {
+    // Another of the owner's machines on an older Harness: it ignores the
+    // invitation's permission and answers rows with none.
+    Map<String, dynamic> old(String email) =>
+        person(email)..remove('permission');
+    var shares = <Map<String, dynamic>>[];
+    final calls = <(String, Map<String, dynamic>)>[];
+    await show(tester, (action, payload) async {
+      calls.add((action, payload));
+      if (action == 'invite') {
+        shares = [for (final email in payload['emails'] as List) old('$email')];
+      }
+      return {'shares': shares};
+    }, size: const Size(1600, 900));
+    await field(tester, 'options');
+    await field(tester, 'permission');
+    await tester.tap(find.byKey(const ValueKey('share-choice-1')));
+    await tester.pump();
+    await field(tester, 'people');
+    await tester.enterText(find.byType(TextField), 'ken@example.com');
+    await tester.pump();
+    await tester.tap(submit);
+    await tester.pump();
+    expect(calls.last.$2['permission'], 'write');
+    // What the daemon answered, not what was asked.
+    expect(find.text('1 person now has view-only access.'), findsOneWidget);
+    expect(find.textContaining('can now control'), findsNothing);
+    // Its switch would reset the expiry and change nothing.
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('share-choices-surface')),
+        matching: find.text('Permission'),
+      ),
+      findsNothing,
+    );
+    expect(find.text('Remove ken@example.com'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   group('control history', () {
     final now = DateTime(2026, 12, 9, 16);
     Map<String, dynamic> span(
