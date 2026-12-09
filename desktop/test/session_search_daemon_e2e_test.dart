@@ -77,8 +77,8 @@ void main() {
         environment: {'HOME': home},
       ),
     );
-    // Closed after every test, and only once made: a missing socket fails
-    // above, before there is a connection to close.
+    // Registered in setUpAll, so it closes once all tests have run; and only
+    // once made: a missing socket fails above, with no connection to close.
     addTearDown(connection.close);
     await connection.connect();
     await until('connected', () => connected);
