@@ -13,7 +13,7 @@ SCRIPT = ROOT / "scripts/watch-builders.sh"
 # `harness watch [--machine M] NAME --json` as Harness answers it: records its arguments and pid; refuses NAME when
 # $STATE/NAME.refuse exists (prints its content, exits 1); else prints the lines in $STATE/NAME.lines, then, when
 # $STATE/NAME.later exists, waits for $STATE/NAME.go and prints those lines too; then keeps following (sleeps until
-# killed) when $STATE/NAME.hang exists, else ends.
+# killed) when $STATE/NAME.hang exists, else ends, with the exit code in $STATE/NAME.exit (0 without it).
 FAKE_HARNESS = """#!/bin/sh
 echo "$*" >> "$STATE/calls"
 name=$2; [ "$2" = --machine ] && name=$4
@@ -25,7 +25,7 @@ if [ -e "$STATE/$name.later" ]; then
   cat "$STATE/$name.later"
 fi
 [ -e "$STATE/$name.hang" ] && exec sleep 60
-exit 0
+exit "$(cat "$STATE/$name.exit" 2>/dev/null || echo 0)"
 """
 
 
@@ -35,10 +35,11 @@ def line(event, **words):
 
 
 class WatchBuildersTests(unittest.TestCase):
-    def fake_harness(self, state, follows, ends, refuses=None):
+    def fake_harness(self, state, follows, ends, refuses=None, exits=None):
         """The environment the watcher runs in, with the fake harness first on PATH and its own temporary folder;
         [follows] maps a builder's name to its watch lines, [ends] names the builders whose watch ends after them (the
-        rest keep following), [refuses] maps a builder's name to what its refused watch prints."""
+        rest keep following), [refuses] maps a builder's name to what its refused watch prints, [exits] to the code its
+        ended watch exits with."""
         bin_dir = state / "bin"
         bin_dir.mkdir()
         (state / "tmp").mkdir()
@@ -50,6 +51,8 @@ class WatchBuildersTests(unittest.TestCase):
                 (state / f"{name}.hang").touch()
         for name, text in (refuses or {}).items():
             (state / f"{name}.refuse").write_text(text)
+        for name, code in (exits or {}).items():
+            (state / f"{name}.exit").write_text(str(code))
         return {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "STATE": str(state),
                 "TMPDIR": str(state / "tmp")}
 
@@ -59,11 +62,12 @@ class WatchBuildersTests(unittest.TestCase):
         pids = [int(pid) for pid in (state / "pids").read_text().split()] if (state / "pids").exists() else []
         return calls, pids
 
-    def watch(self, *builders, follows=None, ends=(), refuses=None):
-        """Runs the watcher on [builders] to its end (fake_harness says what [follows], [ends] and [refuses] are)."""
+    def watch(self, *builders, follows=None, ends=(), refuses=None, exits=None):
+        """Runs the watcher on [builders] to its end (fake_harness says what [follows], [ends], [refuses] and [exits]
+        are)."""
         with tempfile.TemporaryDirectory() as state:
             state = Path(state).resolve()
-            env = self.fake_harness(state, follows, ends, refuses)
+            env = self.fake_harness(state, follows, ends, refuses, exits)
             done = subprocess.run(["bash", str(SCRIPT), *builders], cwd=state, env=env, stdin=subprocess.DEVNULL,
                                   capture_output=True, text=True, timeout=30)
             self.assertEqual(list((state / "tmp").iterdir()), [], "the watcher left its fifo")
@@ -111,6 +115,13 @@ class WatchBuildersTests(unittest.TestCase):
     def test_a_watch_that_ends_says_so(self):
         done, _, _ = self.watch("ann", follows={"ann": [line("idle"), line("done")]}, ends={"ann"})
         self.assertEqual(done.stdout, 'ann\t{"event":"watch_ended"}\n')
+
+    def test_a_watch_that_fails_after_it_started_says_it_ended(self):
+        # A teammate already stopped: Harness says so and exits 4. A daemon lost while following: its error line comes
+        # after the lines already followed, exit 1. Each watch had started, so the leader is told to look.
+        for lines, code in (([line("stopped")], 4), ([line("idle"), '{"error":"FAILED","detail":"gone"}'], 1)):
+            done, _, _ = self.watch("ann", follows={"ann": lines}, ends={"ann"}, exits={"ann": code})
+            self.assertEqual((done.stdout, done.returncode), ('ann\t{"event":"watch_ended"}\n', 0), done.stderr)
 
     def test_a_refused_name_is_named_and_the_others_are_still_followed(self):
         # Harness refuses a name it does not know with one JSON error line and a non-zero exit (UNKNOWN_HARNESS).
