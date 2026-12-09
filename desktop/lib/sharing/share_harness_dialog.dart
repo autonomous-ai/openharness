@@ -1413,7 +1413,11 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
                         const SizedBox(height: 4),
                         note(
                           _recipientStatus(share),
-                          color: share['error'] != null
+                          // A removed row is kept past its expiry for its
+                          // history, and says only Removed.
+                          color: _removed(share)
+                              ? DesktopChrome.muted
+                              : share['error'] != null
                               ? Theme.of(context).colorScheme.error
                               : share['pending'] == true ||
                                     share['expired'] == true
