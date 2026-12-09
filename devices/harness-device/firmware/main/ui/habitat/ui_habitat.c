@@ -697,11 +697,6 @@ static int workspace_index(const char *id)
     for (int i=0;i<s.tab_count;i++) if (!strcmp(id,s.tabs[i].id)) return i;
     return -1;
 }
-// Whose news the face already shows: the pane's.
-static const char *face_id(void)
-{
-    return active() ? active()->id : NULL;
-}
 // TABS lists exactly the desk tabs, as the desktop shows them (Diego, 2026-10-27).
 static const char *tab_id_at(int i)
 {

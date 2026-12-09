@@ -294,7 +294,7 @@ code += function('settings_item') + function('settings_count') + function('hit_c
 code += function('find')
 code += 'static void notice_expire(uint32_t now);\n'
 code += 'static void dispatch(action_t a);\n'
-for name in ['copy', 'recap_preview', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'needs_texts_ask', 'needs_texts_sync', 'view', 'power', 'needs_closed', 'needs_glow_note', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'face_id', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_face', 'needs_clarify', 'needs_clarified', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'open_asked', 'render_updated', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
+for name in ['copy', 'recap_preview', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'needs_texts_ask', 'needs_texts_sync', 'view', 'power', 'needs_closed', 'needs_glow_note', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_face', 'needs_clarify', 'needs_clarified', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'open_asked', 'render_updated', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
     code += function(name)
 code += function('render_settings') + function('ui_visit_state')
 code += function('ui_project_known') + function('ui_focus_project') + function('ui_apply_pending_focus')
@@ -2632,7 +2632,7 @@ static void needs_take_checks(void) {
 static void needs_own_face_checks(void) {
     static const int faces[]={HOME,AGENT};
     for(int k=0;k<2;k++) {
-        needs_at(faces[k]); assert(!strcmp(face_id(),"a"));
+        needs_at(faces[k]); assert(active() && !strcmp(active()->id,"a"));
         assert(!needs_rows("A",10000) && s.view==faces[k] && !wakes);   // no beep
         scene_take(); assert(!is_question("a") && pill_says("1"));   // its card is on the pill, not the face
         needs_tick(10000);
@@ -2650,7 +2650,7 @@ static void needs_card_face_checks(void) {
         needs_at(HOME); ui_project_emit("a","s","summary","Finished X","Finished X");
         card.take=took; ui_needs_replace(&card,1,1); scene_take();
         if(took) { needs_tick(12000); scene_take(); assert(needs_page_is("3fa91c2e")); needs_put_aside(BY_CROSS,13000); }
-        assert(s.view==HOME && !strcmp(face_id(),"a"));
+        assert(s.view==HOME && active() && !strcmp(active()->id,"a"));
         assert(!is_question("a") && !question_prompt("a") && pill_says("1"));
         assert(drawn_anywhere("Finished X") && !drawn_anywhere("Merge it?") && !drawn_anywhere("Needs your answer"));
     }
