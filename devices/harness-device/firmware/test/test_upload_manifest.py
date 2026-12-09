@@ -25,7 +25,7 @@ NOCACHE = '--cache-control=no-cache, no-store, must-revalidate'
 # The fake gcloud: objects live under FAKE_GCS_ROOT (so curl can read them over file://), generations
 # and upload headers in FAKE_GCS_STATE, every call is appended to FAKE_GCS_LOG.
 FAKE_GCLOUD = r'''
-import json, os, sys
+import json, os, sys, urllib.parse
 root, state_path, log = os.environ['FAKE_GCS_ROOT'], os.environ['FAKE_GCS_STATE'], os.environ['FAKE_GCS_LOG']
 args = sys.argv[1:]
 with open(log, 'a') as f:
@@ -53,7 +53,8 @@ if args[:3] == ['storage', 'objects', 'describe']:
     assert flags == ['--format=value(generation)'], flags
     path, _ = obj(pos[0])
     if path == os.environ.get('FAKE_FAIL_DESCRIBE'):
-        die('ERROR: (gcloud.storage.objects.describe) HTTPError 403: caller does not have storage.objects.get access')
+        die(os.environ.get('FAKE_DESCRIBE_ERROR') or
+            'ERROR: (gcloud.storage.objects.describe) HTTPError 403: caller does not have storage.objects.get access')
     gen = state['gens'].get(path)
     if gen is None and path == os.environ.get('FAKE_RACE_AFTER_DESCRIBE'):
         # Someone else uploads this object right after we saw it missing.
@@ -64,7 +65,8 @@ if args[:3] == ['storage', 'objects', 'describe']:
         state['gens'][path] = state['counter']
         save()
     if gen is None:
-        die('ERROR: (gcloud.storage.objects.describe) gs://fake/%s not found: 404.' % path)
+        # gcloud names the object as its request URL does, '/' as %2F (googlecloudsdk api_lib/storage/errors.py).
+        die('ERROR: (gcloud.storage.objects.describe) gs://fake/%s not found: 404.' % urllib.parse.quote(path, safe=''))
     print(gen)
     sys.exit(0)
 if args[:2] == ['storage', 'cp'] and len(pos) == 2:
@@ -207,6 +209,17 @@ class UploadCircle(unittest.TestCase):
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
         self.assert_aborted_untouched((self.root / META).read_bytes(), self.gen(META),
                                       f'abort: cannot describe gs://fake/{META}', FAKE_FAIL_DESCRIBE=META)
+
+    def test_describe_errors_that_only_mention_not_found_stop(self):  # (a)
+        # Only gcloud's own 404 means "no manifest yet"; other errors that say "not found" or "404" stop the upload.
+        self.seed(META, {'harness-pro': {'version': '0.1.25'}})
+        for err in ('ERROR: (gcloud.storage.objects.describe) Unable to read file [/creds/wif.json]: file not found',
+                    'ERROR: (gcloud.storage.objects.describe) HTTPError 503: backend error (request 404b7e)'):
+            with self.subTest(err=err):
+                self.log.write_text('')
+                self.assert_aborted_untouched((self.root / META).read_bytes(), self.gen(META),
+                                              f'abort: cannot describe gs://fake/{META}',
+                                              FAKE_FAIL_DESCRIBE=META, FAKE_DESCRIBE_ERROR=err)
 
     def test_failed_manifest_download_stops(self):  # (a)
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
