@@ -398,25 +398,30 @@ jobs:
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File cli\scripts\windows-ci\check-install.ps1 -Version $env:CLI_VERSION
       # Whether OpenCode's plugin binds a pane's conversation (B4.15 handed this to x64). Not gating: nothing signs in, so
       # OpenCode may have no model provider here. The step prints bound, or not bound and why.
+      # Both OpenCode steps run opencode.mts through bounded.ps1, 480 s. The runner ends a step only once the shell's
+      # pipes close, and esbuild's service, which `node --import tsx` starts, holds a copy of stderr: in run 48392824396
+      # that held this step to the job's limit, past its own timeout. bounded.ps1 hands opencode.mts files instead and
+      # ends its tree on the bound. opencode.mts bounds itself to about 7 minutes (open 15 s, connected 15 s, create
+      # 120 s, bind 180 s, delete 60 s, exit 15 s); each step's timeout-minutes stays as the backstop.
       - name: OpenCode binds its session through the installed daemon (x64, not gating)
         if: matrix.arch == 'x64'
         continue-on-error: true
-        # opencode.mts bounds itself to about 7 minutes: its pipe's open, each request, and its exit.
         timeout-minutes: 10
         # From cli/, through the tsx its npm ci installed above: the script imports the CLI's own pipe client.
         working-directory: cli
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\oc-proj" | Out-Null
-          node --import tsx scripts/windows-ci/opencode.mts bind "$env:RUNNER_TEMP\oc-proj"
+          & .\scripts\windows-ci\bounded.ps1 -Seconds 480 -Name 'opencode.mts bind' -FilePath (Get-Command node).Source -ArgumentList '--import', 'tsx', 'scripts/windows-ci/opencode.mts', 'bind', "$env:RUNNER_TEMP\oc-proj"
           if ($LASTEXITCODE -ne 0) { Write-Host '::warning::OpenCode did not bind its session on this runner (the reason is in the log above)'; exit 1 }
       - name: OpenCode is refused on Windows on Arm before a pane opens (B4.12)
         if: matrix.arch == 'arm64'
+        timeout-minutes: 10
         working-directory: cli
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\oc-proj" | Out-Null
-          node --import tsx scripts/windows-ci/opencode.mts refused "$env:RUNNER_TEMP\oc-proj"
+          & .\scripts\windows-ci\bounded.ps1 -Seconds 480 -Name 'opencode.mts refused' -FilePath (Get-Command node).Source -ArgumentList '--import', 'tsx', 'scripts/windows-ci/opencode.mts', 'refused', "$env:RUNNER_TEMP\oc-proj"
           if ($LASTEXITCODE -ne 0) { throw 'OpenCode was not refused the way B4.12 says' }
       # Not gating: in run 46889845591 pwsh itself crashed here ("Releasing the double mapped memory failed") before it
       # copied a file, and failed the job; the step after it says so instead, as a crashed pwsh runs no catch.

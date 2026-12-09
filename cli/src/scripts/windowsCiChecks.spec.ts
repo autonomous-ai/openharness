@@ -1,12 +1,13 @@
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { windowsRunnerSpecs } from '../testing/windowsRunnerSpecs.js'
 
 const checkInstall = readFileSync(join(process.cwd(), 'scripts', 'windows-ci', 'check-install.ps1'), 'utf8')
+const boundedPs1 = join(process.cwd(), 'scripts', 'windows-ci', 'bounded.ps1')
 const windowsYml = readFileSync(join(process.cwd(), '..', '.github', 'workflows', 'windows.yml'), 'utf8')
 const diagnosis = checkInstall.match(/^function Show-Diagnosis[\s\S]*?^}\n/m)?.[0] ?? ''
 const watchPowerShell = process.platform === 'win32' ? 'powershell.exe' : process.env.HARNESS_TEST_POWERSHELL
@@ -181,42 +182,23 @@ Write-Output ([pscustomobject]@{ Count = $watch.Count; IsArray = ($watch -is [ar
     })
 
     // harness ps waits for the daemon with no bound of its own: a daemon that takes the pipe and never answers would
-    // hold the job to its 30-minute timeout, so it runs after everything else and its whole tree ends past 20 s.
-    it('asks for the harnesses last, bounded to 20 s, and ends its whole tree past it', () => {
-      expect(diagnosis.indexOf("'ps', '--all', '--json'")).toBeGreaterThan(diagnosis.lastIndexOf('-Tail 80'))
-      expect(diagnosis).toContain('WaitForExit(20000)')
-      expect(diagnosis).toContain('taskkill.exe /PID $p.Id /T /F')
-      expect(diagnosis).toContain('killed after 20 s')
+    // hold the job to its 30-minute timeout, so it runs after everything else, through bounded.ps1, which ends its
+    // whole tree past 20 s. One way to bound a command: no copy of bounded.ps1's own pattern here.
+    it('asks for the harnesses last, only through bounded.ps1, bounded to 20 s', () => {
+      expect(checkInstall).toMatch(/^\$bounded = Join-Path \$PSScriptRoot 'bounded\.ps1'\r?$/m)
+      const call = diagnosis.split('\n').find((line) => line.includes("'ps', '--all', '--json'")) ?? ''
+      expect(call).toMatch(/& \$bounded -Seconds 20 -Name 'harness ps --all --json' -FilePath \$harness -ArgumentList 'ps', '--all', '--json'/)
+      expect(diagnosis.indexOf(call)).toBeGreaterThan(diagnosis.lastIndexOf('-Tail 80'))
+      expect(diagnosis).not.toMatch(/Start-Process|taskkill|WaitForExit/)
     })
 
-    // Over SSH a standard user is refused taskkill (docs/windows-rules.md: "Access denied", nothing ended): harness ps
-    // runs on, so "killed" is said only once it has ended, and otherwise the line says so with taskkill's own words.
-    it('says harness ps was killed only when it ended, and otherwise what taskkill said', () => {
-      const lines = diagnosis.split('\n')
-      const kill = lines.find((line) => line.includes('taskkill.exe')) ?? ''
-      expect(kill).not.toContain('Out-Null')
-      const said = kill.match(/^\s*(\$\w+) = /)?.[1]
-      expect(said, kill).toBeTruthy()
-      expect(lines.find((line) => line.includes('killed after 20 s'))).toMatch(/^\s*if \(\$p\.WaitForExit\(5000\)\) \{ Write-Host /)
-      const notEnded = lines.find((line) => line.includes('could not be ended')) ?? ''
-      expect(notEnded).toMatch(/^\s*else \{ Write-Host "/)
-      expect(notEnded).toContain(said ?? '$said')
-    })
-
-    // taskkill /T can end harness ps and be refused a child (it then exits non-zero): that child runs on, so the
-    // "killed" line names taskkill's words too.
-    it('says what taskkill said when harness ps ended but taskkill failed for part of its tree', () => {
-      const lines = diagnosis.split('\n')
-      const said = (lines.find((line) => line.includes('taskkill.exe')) ?? '').match(/^\s*(\$\w+) = /)?.[1] ?? '$said'
-      const killed = lines.find((line) => line.includes('killed after 20 s')) ?? ''
-      expect(killed).toMatch(/\$LASTEXITCODE\b/)
-      expect(killed).toContain(said)
-    })
-
-    /** Runs Show-Diagnosis under Windows PowerShell with nothing installed under [home] but what [harness] names. */
+    /**
+     * Runs Show-Diagnosis under Windows PowerShell with nothing installed under [home] but what [harness] names. 80 s:
+     * the 20 s bound and the first command's module autoload (up to 29 s on windows-11-arm, windowsPowerShell.ts).
+     */
     const runDiagnosis = (home: string, harness: string) => {
-      const script = `$root = '${home}'\n$harness = '${harness}'\n${diagnosis}\nShow-Diagnosis\nWrite-Output 'diagnosis done'`
-      return execFileSync('powershell.exe', ['-NoProfile', '-Command', script], { encoding: 'utf8', timeout: 50_000 })
+      const script = `$root = '${home}'\n$harness = '${harness}'\n$bounded = '${boundedPs1}'\n${diagnosis}\nShow-Diagnosis\nWrite-Output 'diagnosis done'`
+      return execFileSync('powershell.exe', ['-NoProfile', '-Command', script], { encoding: 'utf8', timeout: 80_000 })
     }
 
     it.runIf(process.platform === 'win32')('runs to its end with nothing installed, under Windows PowerShell', () => {
@@ -232,7 +214,7 @@ Write-Output ([pscustomobject]@{ Count = $watch.Count; IsArray = ($watch -is [ar
       } finally {
         rmSync(home, { recursive: true, force: true })
       }
-    }, 30_000)
+    }, 90_000)
 
     it.runIf(process.platform === 'win32')('ends a harness ps that never answers after 20 s, its children too', () => {
       const home = mkdtempSync(join(tmpdir(), 'check-install-'))
@@ -243,7 +225,7 @@ Write-Output ([pscustomobject]@{ Count = $watch.Count; IsArray = ($watch -is [ar
         // outlives a kill of cmd.exe alone.
         writeFileSync(harness, '@if "%~1"=="ps" ping -n 119 127.0.0.1 >nul\r\n')
         const out = runDiagnosis(home, harness)
-        expect(out).toContain('harness ps --all --json: killed after 20 s with no answer')
+        expect(out).toContain('harness ps --all --json: killed after 20 s')
         expect(out).toContain('diagnosis done')
         const left = execFileSync('powershell.exe', ['-NoProfile', '-Command',
           "@(Get-CimInstance Win32_Process -Filter \"Name = 'PING.EXE'\" | Where-Object { $_.CommandLine -like '*-n 119 127.0.0.1*' }).Count"], { encoding: 'utf8' })
@@ -251,11 +233,203 @@ Write-Output ([pscustomobject]@{ Count = $watch.Count; IsArray = ($watch -is [ar
       } finally {
         rmSync(home, { recursive: true, force: true })
       }
-    }, 60_000)
+    }, 90_000)
   })
 })
 
+// Run 48392824396: the install job's OpenCode step hung from 20:28 to the job's 30-minute limit, past its own 10. The
+// runner ends a step once the shell's stdout and stderr pipes close, and its kill reaches only the shell's tree, so a
+// process holding an inherited copy of those pipes outside that tree holds the step past every timeout: `node --import
+// tsx` starts esbuild's service with stderr inherited. bounded.ps1 starts a command with none of its handles, its
+// output in files, and ends on its bound.
+describe('bounded.ps1', () => {
+  const text = () => readFileSync(boundedPs1, 'utf8')
+
+  it('stays ASCII, which Windows PowerShell reads a .ps1 without a BOM in', () => {
+    expect(text()).toMatch(/^[\x00-\x7f]*$/)
+  })
+
+  // Run 48413282406: with -NoNewWindow or -RedirectStandard*, Start-Process calls CreateProcess with every inheritable
+  // handle of the shell, and under Windows PowerShell 5.1 one of them was the runner's pipe even with the standard
+  // handles made non-inheritable: an orphan of the command held the step past the bound. Without both, Start-Process
+  // goes through ShellExecuteEx, which hands the new process no handle at all, in both PowerShells.
+  it('starts the command through ShellExecute, which hands it none of this shell\'s handles', () => {
+    const script = text()
+    const start = script.split('\n').find((line) => line.includes('$p = Start-Process ')) ?? ''
+    expect(start).toContain('-FilePath $env:ComSpec')
+    expect(start).toContain('-WindowStyle Hidden')
+    expect(start).toContain('-PassThru')
+    const code = script.split('\n').filter((line) => !/^\s*#/.test(line)).join('\n')
+    expect(code).not.toMatch(/NoNewWindow|RedirectStandard|UseShellExecute|Add-Type|SetHandleInformation/)
+  })
+
+  // cmd.exe, so started, writes the command's stdout and stderr to the files itself.
+  it('sends what the command writes to the files through cmd\'s own redirection', () => {
+    const start = text().split('\n').find((line) => line.includes('$p = Start-Process ')) ?? ''
+    expect(start).toMatch(/-ArgumentList "\/d \/v:off \/s \/c `"\$line > \$\(Quote \$out\) 2> \$\(Quote \$err\)`""/)
+  })
+
+  // Inside quotes cmd.exe still expands %VAR% and ends a command at a line break, and a double quote would leave the
+  // rest of a line outside quotes, where & | < > ( ) ^ act: such a part is refused, never escaped, and nothing runs.
+  it('refuses a part of the command line cmd would read as its own, before anything starts', () => {
+    const script = text()
+    const refused = script.split('\n').find((line) => line.includes("-match '[\"%\\r\\n]'")) ?? ''
+    expect(refused).toContain('@($FilePath) + $ArgumentList + @($out, $err)')
+    expect(script.indexOf(refused)).toBeLessThan(script.indexOf('$p = Start-Process '))
+    const verdict = script.split('\n').find((line) => line.includes('not started:')) ?? ''
+    expect(verdict).toContain('$code = 127')
+  })
+
+  // The reason a command failed is in what it wrote: printed on both paths, after the kill, at the top level.
+  it('prints what the command wrote whether it exited or the bound fired', () => {
+    const script = text()
+    const print = script.search(/^foreach \(\$file in @\(\$out, \$err\)\) \{/m)
+    expect(print).toBeGreaterThan(script.indexOf('taskkill.exe'))
+    expect(script.slice(print)).toContain("[IO.File]::Open($file, 'Open', 'Read', 'ReadWrite, Delete')")
+  })
+
+  // Windows PowerShell 5.1 leaves ExitCode empty unless the handle was read while the process ran; a bound that fired
+  // exits 124, as GNU timeout does.
+  it('exits with the command\'s exit code, or 124 when the bound fired', () => {
+    const script = text()
+    expect(script.indexOf('$null = $p.Handle')).toBeGreaterThan(-1)
+    expect(script.indexOf('$null = $p.Handle')).toBeLessThan(script.indexOf('$p.WaitForExit($Seconds * 1000)'))
+    expect(script).toContain('$code = $p.ExitCode')
+    expect(script).toContain('$code = 124')
+    expect(script.trimEnd().split('\n').at(-1)).toBe('exit $code')
+  })
+
+  // Over SSH a standard user is refused taskkill (docs/windows-rules.md: "Access denied", nothing ended): the command
+  // runs on, so "killed" is said only once it has ended, and otherwise the line says so with taskkill's own words.
+  // taskkill /T can end the command and be refused a child (it then exits non-zero): the "killed" line says that too.
+  it('says the command was killed only when it ended, and otherwise what taskkill said', () => {
+    const lines = text().split('\n')
+    const at = lines.findIndex((line) => line.includes('taskkill.exe'))
+    expect(lines[at]).toContain('/PID $p.Id /T /F')
+    expect(lines[at]).not.toContain('Out-Null')
+    const said = lines[at].match(/^\s*(\$\w+) = /)?.[1] ?? '$said'
+    const refused = lines[at + 1].match(/^\s*(\$\w+) = \$LASTEXITCODE\b/)?.[1]
+    expect(refused, lines[at + 1]).toBeTruthy()
+    const killed = lines.find((line) => line.includes('killed after $Seconds s')) ?? ''
+    expect(killed).toMatch(/^\s*if \(\$p\.WaitForExit\(5000\)\) \{ \$verdict \+= /)
+    expect(killed).toContain(refused ?? '$refused')
+    expect(killed).toContain(said)
+    const notEnded = lines.find((line) => line.includes('could not be ended')) ?? ''
+    expect(notEnded).toMatch(/^\s*else \{ \$verdict \+= "/)
+    expect(notEnded).toContain(said)
+  })
+
+  // A process of the command's tree that taskkill /T left running is named, not silent: the tree is listed before the
+  // kill, which leaves nothing to list.
+  it('names each process of the command\'s tree still running after taskkill', () => {
+    const script = text()
+    const listed = script.indexOf('Get-CimInstance Win32_Process')
+    expect(listed).toBeGreaterThan(-1)
+    expect(listed).toBeLessThan(script.indexOf('taskkill.exe'))
+    expect(script).toContain('$_.ParentProcessId -eq $parent.ProcessId')
+    const named = script.split('\n').find((line) => line.includes('still running after taskkill')) ?? ''
+    expect(named).toContain('$($_.Name) (pid $($_.ProcessId))')
+  })
+
+  // Start-Process joins -ArgumentList with spaces, unquoted: "C:\a b" would be two arguments. Every part is quoted, so
+  // cmd.exe takes none of its characters for its own.
+  it('quotes the program and each argument as the command line is read back', () => {
+    expect(text()).toMatch(/^ *\$line = @\(@\(\$FilePath\) \+ \$ArgumentList \| ForEach-Object \{ Quote \$_ \}\) -join ' '\r?$/m)
+  })
+
+  /** Runs bounded.ps1 as a step calls it, with `&` and its exit code passed on, under [shell]. */
+  const runBounded = (shell: string, seconds: number, args: string[], limitMs: number) => new Promise<{ code: number | null; stdout: string; ms: number }>((resolve) => {
+    const quote = (value: string) => `'${value.replace(/'/g, "''")}'`
+    const script = `& ${quote(boundedPs1)} -Seconds ${seconds} -Name 'bounded test' -FilePath ${quote(process.execPath)} -ArgumentList @(${args.map(quote).join(', ')})\nexit $LASTEXITCODE`
+    const started = Date.now()
+    const child = spawn(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { stdio: ['ignore', 'pipe', 'pipe'] })
+    let stdout = '', code: number | null = null, exited = false, ms = Infinity
+    const timer = setTimeout(() => { child.kill(); resolve({ code, stdout, ms }) }, limitMs)
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk })
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk })
+    const done = () => { if (exited && ms !== Infinity) { clearTimeout(timer); resolve({ code, stdout, ms }) } }
+    child.on('exit', (status) => { code = status; exited = true; done() })
+    // The stdout's end, not the exit: what holds a step is a process holding a copy of the pipe, after the exit.
+    child.stdout.on('end', () => { ms = Date.now() - started; done() })
+  })
+
+  // Both: check-install.ps1 runs it under Windows PowerShell 5.1, the OpenCode steps under pwsh 7 (`shell: pwsh`), and
+  // each PowerShell has its own Start-Process.
+  for (const shell of ['powershell.exe', 'pwsh.exe']) {
+    it.runIf(process.platform === 'win32')(`ends on its bound while an orphan of the command holds its output, and prints it, under ${shell}`, async () => {
+      const scratch = mkdtempSync(join(tmpdir(), 'bounded-'))
+      const pidFile = join(scratch, 'sleeper.pid')
+      // The sleeper is detached and its parent exits at once, so no tree from the command reaches it, and it holds the
+      // command's stdout and stderr as esbuild's service holds node's. The command itself never exits.
+      const sleeper = `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 600000)`
+      const intermediate = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(sleeper)}], { detached: true, stdio: 'inherit' }).unref()`
+      const command = join(scratch, 'command.cjs')
+      writeFileSync(command, `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(intermediate)}], { stdio: 'inherit' })\nprocess.stdout.write('written before the bound\\n')\nsetInterval(() => {}, 1000)\n`)
+      try {
+        // Slack for Windows PowerShell's first command, which costs up to 29 s on windows-11-arm (windowsPowerShell.ts).
+        const run = await runBounded(shell, 10, [command], 90_000)
+        expect(run.ms, run.stdout).toBeLessThan(90_000)
+        expect(run.code, run.stdout).toBe(124)
+        expect(run.stdout).toContain('written before the bound')
+        expect(run.stdout).toContain('bounded test: killed after 10 s')
+        // The case is the one it says: the orphan still runs, holding the command's output.
+        expect(() => process.kill(Number(readFileSync(pidFile, 'utf8')), 0)).not.toThrow()
+      } finally {
+        if (existsSync(pidFile)) try { process.kill(Number(readFileSync(pidFile, 'utf8'))) } catch { /* already gone */ }
+        rmSync(scratch, { recursive: true, force: true })
+      }
+    }, 120_000)
+
+    it.runIf(process.platform === 'win32')(`passes on the exit code of a command that exits, its arguments whole and its output printed, under ${shell}`, async () => {
+      const scratch = mkdtempSync(join(tmpdir(), 'bounded-'))
+      mkdirSync(join(scratch, 'a folder'))
+      const command = join(scratch, 'a folder', 'command.cjs')
+      writeFileSync(command, 'process.stdout.write(JSON.stringify(process.argv.slice(2)) + "\\n"); process.stderr.write("err-line\\n"); process.exitCode = 3\n')
+      // A space, backslashes before a space and at the end, an empty one, and what cmd.exe acts on outside quotes.
+      const args = ['a b', 'c\\ d\\', 'e\\', '', 'f&(g)^h|i<j>k!l!']
+      try {
+        const run = await runBounded(shell, 60, [command, ...args], 110_000)
+        expect(run.code, run.stdout).toBe(3)
+        expect(run.stdout).toContain(JSON.stringify(args))
+        expect(run.stdout).toContain('err-line')
+        expect(run.stdout).not.toContain('killed after')
+      } finally {
+        rmSync(scratch, { recursive: true, force: true })
+      }
+    }, 120_000)
+
+    it.runIf(process.platform === 'win32')(`refuses an argument cmd would expand, and runs nothing, under ${shell}`, async () => {
+      const scratch = mkdtempSync(join(tmpdir(), 'bounded-'))
+      const command = join(scratch, 'command.cjs')
+      writeFileSync(command, 'process.stdout.write("the command ran\\n")\n')
+      try {
+        const run = await runBounded(shell, 60, [command, '%PATH%'], 110_000)
+        expect(run.code, run.stdout).toBe(127)
+        expect(run.stdout).toMatch(/^bounded test: not started: .*%PATH%/m)
+        expect(run.stdout).not.toContain('the command ran')
+      } finally {
+        rmSync(scratch, { recursive: true, force: true })
+      }
+    }, 120_000)
+  }
+})
+
 describe('the install job', () => {
+  // Run 48392824396 (bounded.ps1 above): each OpenCode step runs opencode.mts through bounded.ps1, ended before the
+  // step's own timeout, which stays as the backstop.
+  it('runs opencode.mts only through bounded.ps1, bounded below each step\'s timeout', () => {
+    // Each step to the next line indented less than its keys; `\r?` for a CRLF checkout.
+    const steps = windowsYml.match(/^ {6}- name: OpenCode[^\n]*\n(?: {8}[^\n]*\n)+/gm) ?? []
+    expect(steps).toHaveLength(2)
+    for (const step of steps) {
+      const minutes = Number(/^ {8}timeout-minutes: (\d+)\r?$/m.exec(step)?.[1])
+      const seconds = Number(/^ {10}& \.\\scripts\\windows-ci\\bounded\.ps1 -Seconds (\d+) [^\n]*opencode\.mts/m.exec(step)?.[1])
+      expect(seconds, step).toBeGreaterThan(0)
+      expect(seconds, step).toBeLessThan(minutes * 60)
+      expect(step).not.toMatch(/^ {10}node /m)
+    }
+  })
+
   // Every tree it keeps is under a dot folder (.harness, .local), which upload-artifact v4 takes for hidden and leaves
   // out by default: run 39083518767 copied the logs and uploaded "No files were found".
   it('uploads the logs it kept, dot folders and all', () => {
