@@ -129,14 +129,23 @@ export class GuestStreams {
     const guest = this.guests.get(connId)
     if (!guest) return
     this.guests.delete(connId)
-    for (const [tagged, request] of this.requests) if (request.connId === connId) this.requests.delete(tagged)
+    const opening: unknown[] = []
+    for (const [tagged, request] of this.requests) {
+      if (request.connId !== connId) continue
+      this.requests.delete(tagged)
+      if (request.open) opening.push(request.requestId)
+    }
     const own = [...this.streams].filter(([, stream]) => stream.connId === connId).map(([streamId]) => streamId)
     for (const streamId of own) {
       this.streams.delete(streamId)
       this.live!.send('terminal_close', { streamId })
     }
     const revoked = end === 'removed' || end === 'expired'
-    if (revoked) for (const streamId of own) this.deps.toGuest(connId, 'terminal_closed', { streamId, code: 'WRITE_REMOVED' })
+    if (revoked) {
+      for (const streamId of own) this.deps.toGuest(connId, 'terminal_closed', { streamId, code: 'WRITE_REMOVED' })
+      // An open on its way gets no answer from the core now (`answered`): the guest is told, so it waits for nothing.
+      for (const requestId of opening) this.deps.toGuest(connId, 'terminal_error', { requestId, code: 'WRITE_REMOVED' })
+    }
     if (guest.held) {
       this.deps.control({ connId, held: false, end })
       if (revoked) this.deps.measure('revoke_closed_control')
