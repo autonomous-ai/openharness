@@ -63,6 +63,20 @@ describe.skipIf(process.platform === 'win32')('stackDaemonEnv', () => {
     expect(env.CLAUDE_CONFIG_DIR).toBe(join(root, 'claude'))
   })
 
+  // What a daemon binds or claims on the whole computer, not in its home: the developer's daemon's bridge port (51793),
+  // its PORT (18473) and the default tmux server (/tmp/tmux-<uid>/default).
+  it('takes none of the developer\'s daemon\'s ports or tmux server, unless the script names its own', async () => {
+    const env = await stackDaemonEnv(root, {})
+    expect(env.HARNESS_CONNECTIONS_PORT).toBe('0')
+    expect(Number(env.PORT)).toBeGreaterThan(0)
+    expect(env.PORT).not.toBe('18473')
+    expect(env.TMUX_TMPDIR).toBe(root)
+    const second = join(root, 'second')
+    mkdirSync(second)
+    const own = await stackDaemonEnv(second, { HARNESS_CONNECTIONS_PORT: '51999', PORT: '18999', TMUX_TMPDIR: join(second, 'tmux') })
+    expect([own.HARNESS_CONNECTIONS_PORT, own.PORT, own.TMUX_TMPDIR]).toEqual(['51999', '18999', join(second, 'tmux')])
+  })
+
   it('finds no program of the developer\'s: its stubs first on PATH, then the root\'s tools and the system\'s', async () => {
     const env = await stackDaemonEnv(root, {})
     const [stubs, ...rest] = env.PATH!.split(':')
