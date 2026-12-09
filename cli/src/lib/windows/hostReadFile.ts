@@ -34,7 +34,7 @@ export type HostRead =
 /** What `spawnSync` gives back, as much as the read uses. */
 export interface HostRunResult { status: number | null; stdout: Buffer; error?: Error }
 export type HostRun = (file: string, args: readonly string[],
-  options: { cwd: string; timeout: number; maxBuffer: number; windowsHide: boolean }) => HostRunResult
+  options: { cwd: string; env: Record<string, string>; timeout: number; maxBuffer: number; windowsHide: boolean }) => HostRunResult
 export interface HostReadOptions { binary?: () => string | null; run?: HostRun }
 
 const readerOld = (cause: ReaderOldCause): HostRead => ({ refused: 'reader_old', cause })
@@ -63,8 +63,12 @@ export function hostReadFile(path: string, max: number, options: HostReadOptions
     // The host runs from its own folder.
     // Room for a read's answer or a refusal's, whichever is longer: a read past max is still refused below.
     const maxBuffer = Math.max(max + HOST_READ_HEADER_BYTES, HOST_READ_REFUSAL_BYTES)
+    // None of the caller's variables but SystemRoot, which Windows' own libraries need: nothing the command set changes
+    // how the host that judges its file starts. libuv still copies a few that Windows programs expect (PATH, TEMP,
+    // USERPROFILE and others) from this process when they are missing; the host reads none of them.
+    const env = { SystemRoot: process.env.SystemRoot ?? 'C:\\Windows' }
     result = (options.run ?? defaultRun)(binary, ['read-file', '--max', String(max), '--', path],
-      { cwd: dirname(binary), timeout: HOST_READ_TIMEOUT_MS, maxBuffer, windowsHide: true })
+      { cwd: dirname(binary), env, timeout: HOST_READ_TIMEOUT_MS, maxBuffer, windowsHide: true })
   } catch {
     return BAD_ANSWER
   }
