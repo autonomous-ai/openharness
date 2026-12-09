@@ -7,6 +7,13 @@ Each component has its own AGENTS.md (`cli/`, `desktop/`, `backend/`, `mobile/`,
 
 A PM, leader or builder in a Harness team tab reads [docs/joining.md](docs/joining.md) first.
 
+No longer maintained: the web app (`desktop/web`, `desktop/lib/web`), the TUI (`tui/`), the grid model feature
+(`cli/src/lib/grid*`, the models service), Harness OS (`os/`), the provider path (`provider/`), the Store folder
+(`store/`), the studio harnesses (`store/agents/*-studio`, `store/viewers/studio-viewer`, the Desktop's web-studio
+pane) and the Swarm (its chat, Lead and orchestrator: `desktop/lib/screens/swarm_screen.dart`,
+`cli/src/services/orchestrator*`; not the Harness tabs, which share its state). No task, fix or proposal for them;
+change them only to remove them, or where a change elsewhere would otherwise break their build.
+
 # Scope
 
 - Build only what your task asks. An idea beyond it goes to the maintainers as a proposal.
