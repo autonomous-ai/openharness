@@ -278,14 +278,15 @@ mod tests {
         );
     }
 
-    /// Every CliState × Daemon × dial (none, attached, with Sound and Notifications, with Voice language too) ×
-    /// signed_in.
+    /// Every CliState × Daemon × dial (none, attached, with Sound and Notifications, with Voice language too, a Pro
+    /// with Screen too) × signed_in.
     fn states() -> Vec<AppState> {
         let dials = [
             None,
             Some(dial(true, Some("0.0.95"))),
             Some(notifying(NotifyMode::Full)),
             Some(voicing(Some(Some(VoiceLang::Ja)))),
+            Some(pro(Some(ScreenMode::Inbox))),
         ];
         let mut states = Vec::new();
         for cli in [CliState::Found, CliState::Installing, CliState::InstallFailed, CliState::Removed] {
