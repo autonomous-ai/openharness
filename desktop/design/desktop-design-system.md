@@ -293,7 +293,7 @@ The gallery (`test/elements_gallery_test.dart`) draws these elements in light
 and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `browser-setup`,
-`browser-settings`, `browser-pane`, `hachi-tab`, `device-app`, `pane-area`, `pane-marks` and
+`browser-settings`, `browser-pane`, `hachi-tab`, `desk-sync`, `device-app`, `pane-area`, `pane-marks` and
 `agent-messages`. Words are left out of the
 comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
@@ -807,6 +807,12 @@ Off (Settings ▸ Experimental ▸ Hachi), none of them is drawn and ⇧⌘H is 
 | Asleep home | the pane's status, `Asleep` | `Hachi is on studio, which is asleep.` with the offline icon, as any offline harness. Nothing to click: no second Hachi is made here. |
 | Goal done | the agent banner, sound and system notice | Title `Hachi: flaky login test is done`, then `Finished`. One per goal, none for the pane in view, at most one in two minutes, under Settings ▸ Notifications' three switches. |
 | Off | the pane's one-line snackbar | `Hachi is off. Its 2 harnesses keep running.` (`Its harness keeps running.`, or `Hachi is off.` alone), once, with nothing to click. |
+
+## Desk sync
+
+| Element | Where | Rule |
+|---|---|---|
+| Not synced | the workspace's one-line snackbar (`deskSyncSnackBar`); gallery `desk-sync` | `A tab change did not sync.` when the desk refuses a tab change for good. At most once a minute, with nothing to click: the tab already shows the desk's state again. |
 
 ## Harness Device
 

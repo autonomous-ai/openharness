@@ -28,6 +28,7 @@ import 'package:harness/state/pane_preset.dart';
 import 'package:harness/terminal/terminal_theme.dart';
 import 'package:harness/terminal/terminal_theme_store.dart';
 import 'package:harness/terminal/terminal_typography.dart';
+import 'package:harness/widgets/desk_sync_snack_bar.dart';
 import 'package:harness/widgets/desktop_workspace_tab.dart';
 import 'package:harness/widgets/device_app_band.dart';
 import 'package:harness/widgets/pane_grid.dart';
@@ -218,7 +219,7 @@ Future<AgentMessagesController> _show(
     });
   tester.view.devicePixelRatio = 1;
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 3300);
+  tester.view.physicalSize = const Size(760, 3400);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -484,6 +485,16 @@ class _Gallery extends StatelessWidget {
               ),
             ),
           ]),
+          section(
+            'desk-sync',
+            'The workspace\'s line when the desk refuses a tab change',
+            [
+              SizedBox(
+                width: 560,
+                child: deskSyncSnackBar.withAnimation(kAlwaysCompleteAnimation),
+              ),
+            ],
+          ),
           section(
             'device-app',
             'The device app: its band offered, installing and failed; its Devices row offered, installing, failed, not opened and not running; on Windows and Linux, its band and row offered',
