@@ -71,8 +71,12 @@ afterAll(() => {
   }
   resetEngineHomes()
   if (savedUmask !== null) process.umask(savedUmask)
+  // A hook removing every case's folder at once, about 1,900 entries in one synchronous call, took 1.5 s alone at load
+  // 25 and past the hook's 10 s in a full core gate (#4961): each case's folder goes when the next case starts.
+  const left = readdirSync(root).filter((name) => name.startsWith('case-'))
   chmodTree(root)
   rmSync(root, { recursive: true, force: true })
+  if (left.length > 1) throw new Error(`${left.length} case folders were left for the end, not the last case's alone`)
 })
 
 /** Undo the permission cases, so the folder can be read and removed. */
