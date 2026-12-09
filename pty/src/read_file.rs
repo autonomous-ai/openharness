@@ -5,7 +5,8 @@
 //! links nor name the file a handle holds, so the CLI asks this: it reads through the one handle
 //! whose own final path it has judged (docs/plans/2026-12-09-windows-send-read-design.md).
 //!
-//! Here: its answers and its path rules, which every OS tests.
+//! Its answers and path rules are every OS's code, so every OS tests them; the read is Windows'
+//! (`run`).
 
 use serde::Serialize;
 
@@ -106,8 +107,13 @@ pub fn namespaced(path: &str) -> bool {
 /// The temporary folder an environment's `NAME=value` entries name: `TEMP`, else `TMP`, each name
 /// in any A-Z case. An entry for a drive's working folder (`=C:=…`) names neither.
 pub fn temp_folder<'a>(entries: &[&'a str]) -> Option<&'a str> {
-    let _ = entries;
-    unimplemented!()
+    let value = |name: &str| {
+        entries.iter().find_map(|entry| {
+            let (key, value) = entry.split_once('=')?;
+            key.eq_ignore_ascii_case(name).then_some(value)
+        })
+    };
+    value("TEMP").or_else(|| value("TMP"))
 }
 
 /// Whether `path` is inside `folder`, both named in full: the folder (its trailing separators
@@ -122,6 +128,248 @@ pub fn inside(folder: &str, path: &str) -> bool {
         && path.len() > folder.len() + 1
         && path[..folder.len()].eq_ignore_ascii_case(folder)
         && path[folder.len()] == b'\\'
+}
+
+#[cfg(windows)]
+pub use windows::run;
+
+#[cfg(windows)]
+mod windows {
+    use std::io::{Read, Write};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::ptr::{null, null_mut};
+
+    use windows_sys::Win32::Foundation::{
+        ERROR_FILENAME_EXCED_RANGE, ERROR_INVALID_NAME, GENERIC_READ, GetLastError, HANDLE,
+        INVALID_HANDLE_VALUE,
+    };
+    use windows_sys::Win32::Security::{TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_QUERY};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_SEQUENTIAL_SCAN, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_TYPE_DISK,
+        FileStandardInfo, GetFileInformationByHandleEx, GetFileType, GetFinalPathNameByHandleW,
+        GetFullPathNameW, OPEN_EXISTING, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
+        VOLUME_NAME_DOS,
+    };
+    use windows_sys::Win32::System::Environment::{
+        CreateEnvironmentBlock, DestroyEnvironmentBlock,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    use super::{Answer, Why, inside, namespaced, temp_folder, windows_absolute};
+    use crate::open_files::{MAX_PATH_UNITS, dos_path};
+
+    /// The account's temporary folder: as its `TEMP` gives it, made whole, and as Windows names it.
+    struct Folder {
+        typed: String,
+        named: String,
+    }
+
+    /// Write [path]'s answer on stdout: its size and at most [max] of its bytes, or why it is not
+    /// read. The exit code: 0 when it is read and written, else 1.
+    pub fn run(max: u64, path: &str) -> i32 {
+        let (answer, bytes) = match read(max, path) {
+            Ok((size, bytes)) => (Answer::Size(size), bytes),
+            Err(refused) => (refused, Vec::new()),
+        };
+        let mut out = std::io::stdout().lock();
+        let written = out
+            .write_all(answer.line().as_bytes())
+            .and_then(|()| out.write_all(&bytes))
+            .and_then(|()| out.flush());
+        match (answer, written) {
+            (Answer::Size(_), Ok(())) => 0,
+            _ => 1,
+        }
+    }
+
+    /// [path]'s size when it was opened and at most [max] of its bytes, read through the handle
+    /// whose own final path was judged; or the answer that refuses it.
+    fn read(max: u64, path: &str) -> Result<(u64, Vec<u8>), Answer> {
+        let Some(folder) = account_folder() else {
+            return Err(Answer::Refused {
+                why: Why::Outside,
+                folder: None,
+            });
+        };
+        let refused = |why| Answer::Refused {
+            why,
+            folder: Some(folder.named.clone()),
+        };
+        // Before anything is opened: a device or raw path, or one typed outside the folder, is
+        // never a file in it.
+        if namespaced(path) {
+            return Err(refused(Why::Outside));
+        }
+        let full = full_path(path).map_err(Answer::Missing)?;
+        if namespaced(&full) || !(inside(&folder.typed, &full) || inside(&folder.named, &full)) {
+            return Err(refused(Why::Outside));
+        }
+        // A link as the last name is followed, as on a Mac: what was opened is judged next.
+        let file = open(&verbatim(&full), GENERIC_READ, FILE_FLAG_SEQUENTIAL_SCAN)
+            .map_err(Answer::Missing)?;
+        let handle = file.as_raw_handle() as HANDLE;
+        if unsafe { GetFileType(handle) } != FILE_TYPE_DISK {
+            return Err(refused(Why::NotAFile));
+        }
+        let info = standard_info(handle).map_err(Answer::Missing)?;
+        if info.Directory != 0 {
+            return Err(refused(Why::NotAFile));
+        }
+        if info.NumberOfLinks != 1 {
+            return Err(refused(Why::Linked));
+        }
+        match final_path(handle).map_err(Answer::Missing)? {
+            Some(named) if inside(&folder.named, &named) => {}
+            _ => return Err(refused(Why::Outside)),
+        }
+        let size = info.EndOfFile as u64;
+        // Into memory before anything is written: a read that fails midway answers `missing`,
+        // never a short file.
+        let mut bytes = Vec::with_capacity(size.min(max) as usize);
+        std::fs::File::from(file)
+            .take(max)
+            .read_to_end(&mut bytes)
+            .map_err(|err| Answer::Missing(err.raw_os_error().unwrap_or_default() as u32))?;
+        Ok((size, bytes))
+    }
+
+    /// The account's own temporary folder: `TEMP` (else `TMP`) as its environment holds it, which
+    /// Windows builds from the registry for this process's user (`bInherit` FALSE). Never this
+    /// process's environment, which whoever started it chose. `None` when any step fails.
+    fn account_folder() -> Option<Folder> {
+        let temp = account_temp()?;
+        if !windows_absolute(&temp) {
+            return None;
+        }
+        let typed = full_path(&temp).ok()?;
+        let folder = open(&typed, FILE_READ_ATTRIBUTES, 0).ok()?;
+        let named = final_path(folder.as_raw_handle() as HANDLE).ok()??;
+        Some(Folder { typed, named })
+    }
+
+    fn account_temp() -> Option<String> {
+        let rights = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_IMPERSONATE;
+        let mut token: HANDLE = null_mut();
+        if unsafe { OpenProcessToken(GetCurrentProcess(), rights, &mut token) } == 0 {
+            return None;
+        }
+        let token = unsafe { OwnedHandle::from_raw_handle(token as _) };
+        let mut block = null_mut();
+        if unsafe { CreateEnvironmentBlock(&mut block, token.as_raw_handle() as HANDLE, 0) } == 0 {
+            return None;
+        }
+        // `NAME=value` strings, each ended by a NUL, and an empty one last.
+        let mut entries = Vec::new();
+        let mut at = block.cast::<u16>().cast_const();
+        loop {
+            let len = (0..).take_while(|&i| unsafe { *at.add(i) } != 0).count();
+            if len == 0 {
+                break;
+            }
+            let entry = unsafe { std::slice::from_raw_parts(at, len) };
+            entries.push(String::from_utf16_lossy(entry));
+            at = unsafe { at.add(len + 1) };
+        }
+        unsafe { DestroyEnvironmentBlock(block) };
+        let entries: Vec<&str> = entries.iter().map(String::as_str).collect();
+        temp_folder(&entries).map(str::to_owned)
+    }
+
+    /// [path] made whole by `GetFullPathNameW`, a string alone: nothing is opened. The error is
+    /// Windows' code.
+    fn full_path(path: &str) -> Result<String, u32> {
+        let name = wide(path);
+        let mut full = vec![0u16; MAX_PATH_UNITS + 1];
+        let len = unsafe {
+            GetFullPathNameW(
+                name.as_ptr(),
+                full.len() as u32,
+                full.as_mut_ptr(),
+                null_mut(),
+            )
+        } as usize;
+        match len {
+            0 => Err(unsafe { GetLastError() }),
+            // Too small: the length it needs.
+            len if len >= full.len() => Err(ERROR_FILENAME_EXCED_RANGE),
+            len => String::from_utf16(&full[..len]).map_err(|_| ERROR_INVALID_NAME),
+        }
+    }
+
+    /// A whole path in the `\\?\` namespace, where Windows takes each name as given: a path past
+    /// 260 characters opens, and a device's name in the folder is a plain name.
+    fn verbatim(full: &str) -> String {
+        match full.strip_prefix(r"\\") {
+            Some(share) => format!(r"\\?\UNC\{share}"),
+            None => format!(r"\\?\{full}"),
+        }
+    }
+
+    /// [path] opened for [access], shared for reading, writing and deletion so no other program
+    /// waits on it. A folder opens too (`FILE_FLAG_BACKUP_SEMANTICS`), so it is told apart from a
+    /// file, and a pipe may identify this process, never act as it.
+    fn open(path: &str, access: u32, flags: u32) -> Result<OwnedHandle, u32> {
+        let name = wide(path);
+        let handle = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                access,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                null(),
+                OPEN_EXISTING,
+                flags
+                    | FILE_FLAG_BACKUP_SEMANTICS
+                    | SECURITY_SQOS_PRESENT
+                    | SECURITY_IDENTIFICATION,
+                null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(unsafe { GetLastError() });
+        }
+        Ok(unsafe { OwnedHandle::from_raw_handle(handle as _) })
+    }
+
+    fn standard_info(handle: HANDLE) -> Result<FILE_STANDARD_INFO, u32> {
+        let mut info: FILE_STANDARD_INFO = unsafe { std::mem::zeroed() };
+        let told = unsafe {
+            GetFileInformationByHandleEx(
+                handle,
+                FileStandardInfo,
+                (&mut info as *mut FILE_STANDARD_INFO).cast(),
+                size_of::<FILE_STANDARD_INFO>() as u32,
+            )
+        };
+        if told == 0 {
+            return Err(unsafe { GetLastError() });
+        }
+        Ok(info)
+    }
+
+    /// The path Windows names [handle]'s file by, every link and junction on it resolved, as
+    /// `dos_path` gives it; `None` when it is no valid UTF-16, so it cannot be judged.
+    fn final_path(handle: HANDLE) -> Result<Option<String>, u32> {
+        let mut path = vec![0u16; MAX_PATH_UNITS + 1];
+        let len = unsafe {
+            GetFinalPathNameByHandleW(
+                handle,
+                path.as_mut_ptr(),
+                path.len() as u32,
+                VOLUME_NAME_DOS,
+            )
+        } as usize;
+        match len {
+            0 => Err(unsafe { GetLastError() }),
+            // Too small: the length it needs.
+            len if len >= path.len() => Err(ERROR_FILENAME_EXCED_RANGE),
+            len => Ok(dos_path(&path[..len])),
+        }
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain([0]).collect()
+    }
 }
 
 #[cfg(test)]
