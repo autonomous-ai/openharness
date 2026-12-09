@@ -71,12 +71,15 @@ async function daemonPort(label: string, env: NodeJS.ProcessEnv) {
 // steps still under way, so a daemon started then was not in the list the teardown read, and a command still running,
 // a browser check for minutes, outlived a SIGTERM to the script (#5011).
 const halted = new AbortController()
+// The abort only sends each its SIGTERM: the teardown waits for them, then SIGKILLs and names one still there.
+const commands: ChildProcess[] = []
 function starting() {
   if (ending) throw new Error('The run is ending: nothing more starts.')
 }
 function command(file: string, args: string[], options: ExecFileOptions = {}) {
   starting()
-  return exec(file, args, { ...options, signal: halted.signal })
+  const pending = exec(file, args, { ...options, signal: halted.signal })
+  commands.push(pending.child); return pending
 }
 function run(name: string, cwd: string, args: string[], env: NodeJS.ProcessEnv) {
   starting()
@@ -178,7 +181,7 @@ function endRun(): Promise<void> {
   return ending ??= (async () => {
     halted.abort()
     for (const ws of sockets) ws.terminate()
-    const leftover = await teardownStack(children, pids).then(() => null, (error: unknown) => error)
+    const leftover = await teardownStack(children, pids, { commands }).then(() => null, (error: unknown) => error)
     for (const socket of tmuxSockets) await exec('tmux', ['-S', socket, 'kill-server'], { timeout: 3000 }).catch(() => {})
     sso.closeAllConnections()
     await new Promise<void>(resolve => sso.close(() => resolve()))

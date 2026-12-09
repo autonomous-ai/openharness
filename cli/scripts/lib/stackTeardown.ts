@@ -23,6 +23,12 @@ export interface TeardownOptions {
   graceMs?: number
   /** How long the last check waits for every known pid to be gone. */
   settleMs?: number
+  /**
+   * Children in the caller's own process group, as execFile starts them, each ended by its pid alone: its pid leads
+   * no group. An interrupt aborts a command still running, a browser check for minutes, and nothing else waited for
+   * it to end (#5011).
+   */
+  commands?: readonly ChildProcess[]
 }
 
 /** A process this teardown ends, then checks for. */
@@ -88,13 +94,15 @@ function recorded(pidsDir: string): Known[] {
 }
 
 /**
- * Stop `children` by their groups, then the fixtures recorded in `pidsDir` that still answer, then check that none of
+ * Stop `children` by their groups and `options.commands` by their pids, then the fixtures recorded in `pidsDir` that still answer, then check that none of
  * them is left. Throws, naming each one still there.
  */
 export async function teardownStack(children: readonly ChildProcess[], pidsDir: string, options: TeardownOptions = {}): Promise<void> {
   const graceMs = options.graceMs ?? 5_000
-  const known: Known[] = [...children].reverse().flatMap(child => child.pid
-    ? [{ pid: child.pid, label: 'child', group: true, gone: async () => exited(child) || !alive(child.pid!) }] : [])
+  const own = (child: ChildProcess, label: string, group: boolean): Known[] => child.pid
+    ? [{ pid: child.pid, label, group, gone: async () => exited(child) || !alive(child.pid!) }] : []
+  const known: Known[] = [...[...children].reverse().flatMap(child => own(child, 'child', true)),
+    ...(options.commands ?? []).flatMap(command => own(command, 'command', false))]
   await Promise.all(known.map(each => stop(each, graceMs)))
   // After the children: a daemon still running could start a viewer after the folder was read.
   const fixtures = recorded(pidsDir)
