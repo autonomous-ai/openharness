@@ -47,8 +47,8 @@ The leader's answers (7546604274, and 7546738924 after the builder check):
    says (`accountTempFolders`, `command.ts`): `TMPDIR` is a setting the command picks, so it would choose the folder the
    rule allows. On macOS it is the account's own folder as the OS names it (`/usr/bin/getconf DARWIN_USER_TEMP_DIR`;
    a failed answer counts none) and `/tmp`; on Linux `/tmp` alone. Claude Code's sandbox gives its agents a `TMPDIR`
-   under `/tmp`, so their copy counts. On Windows it is the account's `TEMP` from `CreateEnvironmentBlock`, never the
-   command's own, and the file is read through `harness-pty read-file`, which judges the handle it opened by its final
+   under `/tmp`, so their copy counts. On Windows it is the profile's `AppData\Local\Temp` (`GetUserProfileDirectoryW`),
+   never the command's own, and the file is read through `harness-pty read-file`, which judges the handle it opened by its final
    path; a host too old to read refuses `FILE_READER_OLD` (#5036, `docs/plans/2026-12-09-windows-send-read-design.md`).
    The refusal names the folders: `Copy the file to the temporary folder (<account temp> or /tmp) first; <path> is not
    in it.` (on Windows the one folder `read-file` named). The CLI checks the size and type, then streams the bytes to

@@ -3,6 +3,10 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: docs/joining.md phase 3 (implement from a queue). Steps use checkbox
 > (`- [ ]`) syntax for tracking.
 
+> **Changed after the security reviews:** the folder is the profile's `AppData\Local\Temp`
+> (`GetUserProfileDirectoryW`), not `TEMP` from `CreateEnvironmentBlock`; `read-file` judges again on the handle it
+> reads through and follows no junction a non-administrator made. The design is the truth where the tasks below differ.
+
 **Goal:** On Windows, `harness send --file` and `--text-file` send only bytes read through a handle whose own final path
 is inside the account's temporary folder, and fail closed when the installed terminal host cannot do that read.
 

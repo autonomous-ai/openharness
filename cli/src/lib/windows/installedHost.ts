@@ -7,8 +7,9 @@ import { harnessPath } from '../../config/harnessHome.js'
 import { ptyHostBinary } from '../ptyHost/launch.js'
 
 /**
- * The host this account installed; never one the command's environment names. The home is the user database's, not
- * `HOME`, and `HARNESS_PTY_BIN` is not read: a host the command chose could answer with any bytes it likes.
+ * The host this account installed, the one `harness send` and callerPane.ts run. On Windows and macOS nothing in the
+ * command's environment chooses it: the home is the user database's, not `HOME`, and `HARNESS_PTY_BIN` is not read, since
+ * a host the command chose could answer with any bytes it likes. On Linux the XDG variables still place the runtime folder.
  */
 export function installedPtyHost(runtimeDir: string = harnessPath('runtime', userInfo().homedir)): string | null {
   return ptyHostBinary({ env: {}, runtimeDir })
