@@ -12,6 +12,7 @@ import 'package:harness/state/pane_arrangement.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/swarm.dart';
 import 'package:harness/state/swarm_navigation.dart';
+import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 import 'support/desk_api.dart';
@@ -35,6 +36,10 @@ class _Machine extends WsConn {
 
   final calls = <String>[];
 
+  /// Whether it says it streams terminals. Off by default: an attach would
+  /// then wait on a handshake this machine never answers.
+  bool terminals = false;
+
   @override
   Future<void> waitUntilReady({required Duration timeout}) async {}
 
@@ -53,6 +58,12 @@ class _Machine extends WsConn {
         'agents': [for (var i = 0; i < 48; i++) _agent('a$i')],
       },
       'agent_fork' => {'agent': _agent('fork'), 'level': 'native'},
+      'terminal_capabilities' when terminals => {
+        'protocolVersion': TerminalSession.protocolVersion,
+        'backend': 'tmux',
+        'available': true,
+        'features': {'noTakeover': true},
+      },
       _ => {},
     };
   }
@@ -377,6 +388,54 @@ void main() {
     expect(f.shows('a20'), isFalse);
     f.holdsTwenty();
   });
+
+  test(
+    'a device turning to a harness from a full tab opens a new tab',
+    () async {
+      final f = await _tab();
+      final app = f.app;
+      app.selectSwarm(f.full.id);
+
+      await app.focusAgentFromDevice('m', 'a20');
+
+      expect(app.activeSwarm, isNot(same(f.full)));
+      expect(app.activeSwarm.panes.map((p) => p.agentId), ['a20']);
+      expect(f.shows('a20'), isFalse);
+      f.holdsTwenty();
+    },
+  );
+
+  test(
+    'a harness its machine brings back to a full tab opens in a new tab',
+    () async {
+      final f = await _tab();
+      final app = f.app;
+      app.selectSwarm(f.full.id);
+      app.selectedMachineId = 'm';
+      final machine = app.machineStates['m']!;
+      await app.handleEventForTest('m', {
+        'type': 'node_status',
+        'payload': {'online': false},
+      });
+      // Selected while the machine was away, and shown in no tab yet.
+      machine.pendingOfflineAgentId = 'a20';
+      f.machine.terminals = true;
+
+      await app.handleEventForTest('m', {
+        'type': 'node_status',
+        'payload': {'online': true},
+      });
+      for (var i = 0; i < 100 && machine.pendingOfflineAgentId != null; i++) {
+        await pumpEventQueue();
+      }
+
+      expect(machine.pendingOfflineAgentId, isNull);
+      expect(app.activeSwarm, isNot(same(f.full)));
+      expect(app.activeSwarm.panes.map((p) => p.agentId), ['a20']);
+      expect(f.shows('a20'), isFalse);
+      f.holdsTwenty();
+    },
+  );
 
   test(
     'twenty harnesses and a viewer: the viewer opens, a 21st harness does not',
