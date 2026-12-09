@@ -14349,6 +14349,16 @@ describe('the recents frame (docs/plans/2026-12-09-pro-inbox-mode-plan.md, Task 
     expect(frames(port).map((m) => m.items)).toEqual([state.items])
   })
 
+  // It asks for its list at every session it starts, a new greeting's too, which has sent it already.
+  it("a new greeting's ask for the list sends it not again", async () => {
+    const { port } = await greeted()
+    port.sent.length = 0
+    port.say({ t: 'agents.list' })
+    await settled()
+    expect(port.types()).toContain('agents.end')
+    expect(frames(port)).toEqual([])
+  })
+
   it("a P4 board's recents frame carries seq", async () => {
     const pro = await greeted()
     expect(typeof JSON.parse(written(pro.port)[0]).seq).toBe('number')
@@ -14464,6 +14474,16 @@ describe('the clock frame (docs/plans/2026-12-09-pro-inbox-mode-plan.md, Task A3
     await settled()
     expect(frames(port)).toEqual([{ t: 'clock', epochS: 1_700_000_000, offsetMin: 60, h24: true }])
     expect(lines).toContain('cable: clock · session')
+  })
+
+  // It asks for its list at every session it starts, a new greeting's too, which has sent it already.
+  it("a new greeting's ask for the list sends it not again", async () => {
+    const { port } = await greeted()
+    port.sent.length = 0
+    port.say({ t: 'agents.list' })
+    await settled()
+    expect(port.types()).toContain('agents.end')
+    expect(frames(port)).toEqual([])
   })
 
   // A lost frame may have been the clock: with the first one lost, the Pro would show no time for ten minutes.
