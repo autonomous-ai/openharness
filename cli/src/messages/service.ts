@@ -5,6 +5,8 @@
  * - `send`: from `harness send` in an agent's pane, over this machine's socket. The pane names the sender.
  * - `keys`: from `harness keys` in the tab's leader's pane, the same way (keySend.ts); and `press`, its keys for a
  *   teammate here, from the owner's other machines over the paired relay (keyPress.ts).
+ * - `file_begin`, `file_chunk`: a file sent with a message (docs/plans/2026-12-09-send-file-design.md), from
+ *   `harness send --file` in a pane here before its `send`, and from the owner's other machines before its `deliver`.
  * - `deliver`, `status`, `who`: from the owner's other machines, over the paired relay; and from another account's
  *   machine in a tab shared with this one, through the tab's relay (sharedTabs.ts `request`, answered by `answerTab`),
  *   each checked against the tab's roster this computer holds (tabDelivery.ts).
@@ -45,7 +47,7 @@ import { PaneInbox } from './inbox.js'
 import { Mailbox, type MailboxAgent } from './mailbox.js'
 import { type DeliveryStatus, type FileHeader, fileLine, LIMITS, LONG_TEXT, longAdvice, type Message, MessageError, messageId, note, parseFileHeader, parseMessage, type Recipient, rendered, type TabNote, type Teammate } from './model.js'
 import { FileSpool } from './fileSpool.js'
-import { ReceivedFiles, receivedRoot } from './fileReceive.js'
+import { type FileFrom, type FileProgress, ReceivedFiles, receivedRoot } from './fileReceive.js'
 import { ByteBudget, FILE_REASONS, fileLog } from './files.js'
 import { createKeyPress, ID_TAKEN, type KeyDoor, localDoor } from './keyPress.js'
 import { createKeySend } from './keySend.js'
@@ -220,6 +222,14 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /** Whether a received file may go to make room for another: its message is kept here and reached every recipient
    *  here that it will reach, so no agent is still to be told where the file is. */
   const evictable = (messageId: string): boolean => !!store.entry(messageId) && !store.state.local.some((d) => d.messageId === messageId && d.state === 'queued')
+  /**
+   * The files other machines of this account are sending here, by message id: from whom, the header each was begun
+   * with, which its message must carry (fileReceive.ts takes a begin again without comparing headers, and names the
+   * file by the header it is given), and when it began, for its `received` line. Each is a message about to wait here,
+   * and no more may wait than LIMITS.waiting: one begun past that forgets the oldest, a file its sender never finished,
+   * which that sender begins again if it still means to send it.
+   */
+  const arriving = new Map<string, { from: FileFrom; file: FileHeader; at: number }>()
   // Who started which harness is the agent client's (limits, depth, who may close what), never a way to message: a
   // harness started by another reaches it only through a tab they share, like any teammate (owner, 2026-10-11, on
   // finding agents messaging each other with no tab turned on). The one use beyond that is `harness tell` (tell.ts):
@@ -1414,9 +1424,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
 
   // ── another machine's requests ───────────────────────────────────────────────────────────────────
 
-  /** A hand-over from another of the owner's machines, over the paired relay. */
-  async function deliver(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const parsed = parseMessage(payload.message)
+  /** A message another of the owner's machines hands over (`deliver`, a file's `file_begin`), its sender checked to be a
+   *  harness of that machine. */
+  function handedOver(value: unknown): Message {
+    const parsed = parseMessage(value)
     if (!parsed) throw new MessageError('INVALID_MESSAGE', 'That is not a message.')
     // This machine's own harnesses send through `send`, which names them by their pane: never as another's.
     if (parsed.from.machineId === self()) throw new MessageError('NOT_FROM_THERE', 'A message from this machine is sent here, not handed over.')
@@ -1424,10 +1435,109 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // account's relay it would pass for one of this account's, its header naming whatever account it wrote.
     if (tabsWith(parsed.from.machineId).length) throw new MessageError('NOT_FROM_THERE', 'A message from another account\'s harness comes through its shared tab.')
     const { accountId: _id, account: _name, ...from } = parsed.from
-    const message = { ...parsed, from }
+    return { ...parsed, from }
+  }
+
+  /**
+   * A hand-over from another of the owner's machines, over the paired relay. A message with a file reaches its panes
+   * only once that file is whole and checked here (`receiveFile`), under the header it was begun with: its text never
+   * goes alone (call 8), and its `File:` line names the file its header does.
+   */
+  async function deliver(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const message = handedOver(payload.message)
     // Off here, it fails below whatever the tabs say: they are not read for it.
     if (directory.on() && !await directory.refresh()) throw new MessageError('DIRECTORY_UNAVAILABLE', 'Harness could not read who is in which tab. It is handed over again later.')
-    return acceptHandedOver(message)
+    // Checked after the last wait, so that nothing changes the file between the check and the message's acceptance.
+    if (message.file && !store.entry(message.id)) {
+      const begun = arriving.get(message.id)
+      if (!begun || !sameFile(begun.file, message.file) || !received.whole(message.id, message.from)) {
+        throw new MessageError('FILE_INCOMPLETE', 'That message\'s file is not whole here yet. It is handed over again once it is.')
+      }
+    }
+    const answer = acceptHandedOver(message)
+    // Taken: the file stays for its agents, and nothing more of it is awaited.
+    if (message.file) {
+      received.forget(message.id)
+      arriving.delete(message.id)
+    }
+    return answer
+  }
+
+  const sameFile = (a: FileHeader, b: FileHeader): boolean => a.name === b.name && a.size === b.size && a.sha256 === b.sha256
+
+  /** A file's `received` line as it ends here, whole or refused (`error`): its bytes, seconds and code alone, since an
+   *  error's own words can carry a path (files.ts `fileLog`). */
+  function arrived(bytes: number, since: number, error?: unknown): void {
+    const code = error === undefined ? null : error instanceof MessageError ? error.code : String((error as NodeJS.ErrnoException | null)?.code ?? 'ERROR')
+    console.log(fileLog({ kind: 'received', bytes, way: 'relay', ms: now() - since, code }))
+  }
+
+  /**
+   * A file another of the owner's machines sends with its message (`file_begin`, before its chunks and its `deliver`):
+   * the message, with the file's header. Answers how much of the file is here, which its sender goes on from: the
+   * highest chunk held in order (`{ have }`), or `{ whole: true }`, as for a message from that sender already here.
+   * Refused before anything is written: a header it cannot take, a sender that is not that machine's harness, a message
+   * for no harness here, an id another sender's message or file holds, a header other than the one its file was begun
+   * with; then by the received folder's room (`RECEIVED_FULL`, fileReceive.ts).
+   */
+  function receiveFile(payload: Record<string, unknown>): FileProgress {
+    const header = (payload.message as { file?: { size?: unknown } } | null | undefined)?.file
+    if (typeof header?.size === 'number' && header.size > LIMITS.fileBytes) throw new MessageError('FILE_TOO_LARGE', `A file sent holds at most ${LIMITS.fileBytes / MiB} MB.`)
+    if (!parseFileHeader(header)) throw new MessageError('INVALID_FILE', 'That is not a file\'s name, size and SHA-256.')
+    const message = handedOver(payload.message)
+    const file = message.file!
+    if (!message.to.some((r) => r.machineId === self())) throw new MessageError('REFUSED', 'That message is for no harness here.')
+    const from: FileFrom = { machineId: message.from.machineId, agentId: message.from.agentId }
+    const known = store.entry(message.id)
+    if (known) {
+      if (key(known.message.from) === key(from)) return { whole: true }
+      throw new MessageError('REFUSED', 'that message id is another message\'s')
+    }
+    const begun = arriving.get(message.id)
+    if (begun && key(begun.from) !== key(from)) throw new MessageError('REFUSED', 'That message\'s file comes from another harness.')
+    if (begun && !sameFile(begun.file, file)) throw new MessageError('REFUSED', 'That message\'s file was begun as another file.')
+    const whole = received.whole(message.id, from)
+    let answer: FileProgress
+    try {
+      answer = received.begin(message.id, from, file, evictable, now())
+    } catch (error) {
+      // Nothing of it is kept (fileReceive.ts): its sender begins it again, or fails it on a final code.
+      arriving.delete(message.id)
+      arrived(file.size, now(), error)
+      throw error
+    }
+    if (!begun) {
+      if (arriving.size >= LIMITS.waiting) {
+        const [oldest] = arriving.keys()
+        arriving.delete(oldest)
+        received.forget(oldest)
+      }
+      arriving.set(message.id, { from, file, at: now() })
+    }
+    if ('whole' in answer && !whole) arrived(file.size, arriving.get(message.id)!.at)
+    return answer
+  }
+
+  /** The next chunk of a file another of the owner's machines began here (`receiveFile`), from that file's sender:
+   *  written in order and checked at the last against its header (fileReceive.ts). Answered as `file_begin` is. */
+  function receiveChunk(payload: Record<string, unknown>): FileProgress {
+    const id = typeof payload.messageId === 'string' ? payload.messageId : ''
+    const begun = arriving.get(id)
+    if (!begun) throw new MessageError('FILE_NOT_BEGUN', 'That file was not begun here.')
+    const whole = received.whole(id, begun.from)
+    const data = Buffer.from(typeof payload.data === 'string' ? payload.data : '', 'base64')
+    let answer: FileProgress
+    try {
+      answer = received.chunk(id, begun.from, typeof payload.index === 'number' ? payload.index : -1, data, now())
+    } catch (error) {
+      // A chunk that does not fit its header, or a disk that failed, drops the file here (fileReceive.ts): its sender
+      // sends it again from chunk 0. One fileReceive.ts no longer held had ended before.
+      arriving.delete(id)
+      if (!(error instanceof MessageError && error.code === 'FILE_NOT_BEGUN')) arrived(begun.file.size, begun.at, error)
+      throw error
+    }
+    if ('whole' in answer && !whole) arrived(begun.file.size, begun.at)
+    return answer
   }
 
   /**
@@ -1982,10 +2092,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           case 'handed': return handed(payload)
           // From a pane here, or another of the owner's machines over the relay: `tell` tells them apart.
           case 'tell': return tell(payload, asker.local)
-          // A file `harness send --file` streams from a pane here before its `send` (command.ts). Another machine's file
-          // is not taken here yet: refused as by a daemon from before files, so its sender hands nothing more over.
-          case 'file_begin': return asker.local ? fileBegin(payload) : unknownAction()
-          case 'file_chunk': return asker.local ? fileChunk(payload) : unknownAction()
+          // A file sent with a message: from `harness send --file` in a pane here before its `send` (command.ts), or from
+          // another of the owner's machines before its `deliver`, over the paired relay.
+          case 'file_begin': return asker.local ? fileBegin(payload) : receiveFile(payload)
+          case 'file_chunk': return asker.local ? fileChunk(payload) : receiveChunk(payload)
           // A program acting for the person, here or on another of the owner's machines (replyLocal.ts).
           case 'reply_local': return replyLocal(payload)
           // The daemon's wake for Hachi (services/hachi.ts): a line built here from names and states.
