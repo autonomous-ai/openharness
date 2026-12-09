@@ -45,9 +45,10 @@ export interface SendArgs { names: string[]; text: string; json: boolean; fyi?: 
 /** Runs `/usr/bin/getconf <name>`; a test's own stands in for it, on any OS. */
 export type Getconf = (name: string) => string
 
-// By its absolute path: a command's PATH could name another getconf.
+// By its absolute path and with no environment: the folder is the account's, so nothing the command sets (its PATH, or
+// a variable a future macOS or a loader reads) may shape the answer.
 const runGetconf: Getconf = (name) =>
-  execFileSync('/usr/bin/getconf', [name], { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] })
+  execFileSync('/usr/bin/getconf', [name], { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'], env: {} })
 
 /**
  * The temporary folders, the one place `harness send` reads a file from: the account's, never what the command's own
