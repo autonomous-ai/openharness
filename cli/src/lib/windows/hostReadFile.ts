@@ -10,6 +10,7 @@
  * timeout and output that does not parse are the same. Each names its cause, which the refusal's copy says.
  */
 import { spawnSync } from 'node:child_process'
+import { dirname } from 'node:path'
 import { installedPtyHost } from '../ptyHost/launch.js'
 
 export const HOST_READ_TIMEOUT_MS = 10_000
@@ -28,7 +29,7 @@ export type HostRead =
 /** What `spawnSync` gives back, as much as the read uses. */
 export interface HostRunResult { status: number | null; stdout: Buffer; error?: Error }
 export type HostRun = (file: string, args: readonly string[],
-  options: { timeout: number; maxBuffer: number; windowsHide: boolean }) => HostRunResult
+  options: { cwd: string; timeout: number; maxBuffer: number; windowsHide: boolean }) => HostRunResult
 export interface HostReadOptions { binary?: () => string | null; run?: HostRun }
 
 const readerOld = (cause: ReaderOldCause): HostRead => ({ refused: 'reader_old', cause })
@@ -54,8 +55,9 @@ export function hostReadFile(path: string, max: number, options: HostReadOptions
   if (!binary) return readerOld('not found')
   let result: HostRunResult
   try {
+    // The host runs from its own folder.
     result = (options.run ?? defaultRun)(binary, ['read-file', '--max', String(max), '--', path],
-      { timeout: HOST_READ_TIMEOUT_MS, maxBuffer: max + HOST_READ_HEADER_BYTES, windowsHide: true })
+      { cwd: dirname(binary), timeout: HOST_READ_TIMEOUT_MS, maxBuffer: max + HOST_READ_HEADER_BYTES, windowsHide: true })
   } catch {
     return BAD_ANSWER
   }
