@@ -4,8 +4,9 @@
 // over app/pro_voice.h), the chime, brightness and the heartbeat (max_beat.c). Every decision is in those pure,
 // host-tested files; this one locks, waits, sends, presents, chimes and logs.
 //
-// THREADS: three tasks meet here. The cable_link task calls the pro_app_* callbacks, the render task draws, the touch
-// task polls the glass. One mutex guards s_model, s_feed (and the max_talk_t and pod_card_t inside it) and s_hits, and
+// THREADS: four tasks meet here. The cable_link task calls the pro_app_* callbacks, the render task draws, the touch
+// task polls the glass, and the app_main task, once an update is confirmed, calls pro_app_note_update, which takes the
+// lock and wakes the render task. One mutex guards s_model, s_feed (and the max_talk_t and pod_card_t inside it) and s_hits, and
 // nothing is sent, logged, chimed or waited on while it is held: a tap's agent.open, a Clarify, a needs.text ask, a
 // library request and a chime are taken under it and sent or played after it is released. So the lock is never held
 // across another one, and the cable_link task waits on it only for a feed or a scene, never on a send or the panel.
