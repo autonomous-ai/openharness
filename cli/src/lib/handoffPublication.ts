@@ -105,37 +105,26 @@ export function handoffDirectoryTrusted(path: string, info: Stats, kind: 'state'
 }
 /** A stage's name: the publication's id (a SHA-256, in hex), then a random UUID. */
 const STAGE_NAME = /^\.([0-9a-f]{64})\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.stage$/
-/** The most stage names of earlier handoffs one publication removes: a folder an earlier release filled empties over a
- *  few handoffs, and a publication's work stays bounded (#4959). */
-const EARLIER_STAGES_REMOVED = 64
 /** Removes [path] when lstat shows a regular file with another name (nlink >= 2), so no bytes go with it, wherever its
- *  route leads; returns whether it tried. Never throws: a name gone already (ENOENT) is done, and one Windows refuses
- *  while another process holds it (EBUSY, EPERM, EACCES), as any other failure, is left for the next sweep. */
-function removeExtraName(path: string): boolean {
+ *  route leads. Never throws: a name gone already (ENOENT) is done, and one Windows refuses while another process holds
+ *  it (EBUSY, EPERM, EACCES), as any other failure, stays, a name with another. */
+function removeExtraName(path: string): void {
   let info: Stats
-  try { info = lstatSync(path) } catch { return false }
-  if (!info.isFile() || info.nlink < 2) return false
-  try { unlinkSync(path) } catch { /* left for the next sweep */ }
-  return true
+  try { info = lstatSync(path) } catch { return }
+  if (!info.isFile() || info.nlink < 2) return
+  try { unlinkSync(path) } catch { /* stays, a name with another */ }
 }
 /**
- * Once a handoff is durable, removes from the project's handoff folder [folder] the stages of this publication's [id]
- * and at most EARLIER_STAGES_REMOVED of earlier handoffs'. Each stage was linked to a public file and is never read
- * after; every handoff left its own, so the folder grew without bound, and Windows' icacls walks all of it on each
- * handoff (#4959). A stage with one name stays: it may be an uncommitted receipt's, which a retry links. No flush: a
- * lost unlink leaves a name with another, which the next sweep removes.
+ * Once a handoff is durable, removes from the project's handoff folder [folder] the stages of this publication's [id]:
+ * each was linked to a public file, and no retry of a committed receipt reads one. Every handoff left its own, so the
+ * folder grew without bound, and Windows' icacls walks all of it on each handoff (#4959). Only this id's: another
+ * handoff's stage with another name may be one its uncommitted receipt records, which its retry links again once the
+ * public file is gone. No flush: a lost unlink leaves a name with another, which this handoff's retry removes.
  */
 function removeStages(folder: string, id: string): void {
   let names: string[]
   try { names = readdirSync(folder) } catch { return }
-  let earlier = 0
-  for (const name of names) {
-    const stage = STAGE_NAME.exec(name)
-    if (!stage) continue
-    const own = stage[1] === id
-    if (!own && earlier >= EARLIER_STAGES_REMOVED) continue
-    if (removeExtraName(join(folder, name)) && !own) earlier++
-  }
+  for (const name of names) if (STAGE_NAME.exec(name)?.[1] === id) removeExtraName(join(folder, name))
 }
 async function directory(flushes: Flushes, path: string, kind: 'state' | 'project'): Promise<void> {
   try { mkdirSync(path, { mode: 0o700 }) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
