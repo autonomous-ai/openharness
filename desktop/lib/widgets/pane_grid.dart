@@ -2656,7 +2656,44 @@ typedef _DropReach = ({bool local, bool images, bool files});
 class _PaneFileDropState extends State<PaneFileDrop> {
   bool _hovering = false;
 
+  /// Whether the last build took input and a drop. Taking input changes
+  /// with no rebuild of the grid (a first open answered late, Take control,
+  /// the terminal taken), so the drop follows its terminal itself.
+  bool _accepts = false, _enabled = false;
+  TerminalSession? _listened;
+
   TerminalSession? get _session => widget.session ?? widget.pane.session;
+
+  @override
+  void initState() {
+    super.initState();
+    _listen();
+  }
+
+  @override
+  void didUpdateWidget(PaneFileDrop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _listen();
+  }
+
+  @override
+  void dispose() {
+    _listened?.removeListener(_onSession);
+    super.dispose();
+  }
+
+  void _listen() {
+    final session = _session;
+    if (identical(session, _listened)) return;
+    _listened?.removeListener(_onSession);
+    _listened = session?..addListener(_onSession);
+  }
+
+  /// Sessions notify on state changes, not on output: a rebuild only when
+  /// taking input flips.
+  void _onSession() {
+    if ((_session?.acceptsInput ?? false) != _accepts) setState(() {});
+  }
 
   bool get _active =>
       mounted && widget.visible && widget.notifier.panes.contains(widget.pane);
@@ -2670,11 +2707,18 @@ class _PaneFileDropState extends State<PaneFileDrop> {
   @override
   Widget build(BuildContext context) {
     grid.AppTheme.watch(context);
+    _accepts = _session?.acceptsInput ?? false;
+    final enabled = _enabled = widget.visible && _accepts;
     return DropTarget(
       key: ValueKey('pane-file-drop-${widget.pane.id}'),
-      enable: widget.visible && (_session?.acceptsInput ?? false),
+      enable: enabled,
       onDragEntered: (_) => setState(() => _hovering = true),
-      onDragExited: (_) => setState(() => _hovering = false),
+      onDragExited: (_) {
+        _hovering = false;
+        // A drag the drop ends by turning off is told while this builds,
+        // and that build already drew no overlay.
+        if (_enabled) setState(() {});
+      },
       onDragDone: (details) async {
         setState(() => _hovering = false);
         await _handleDrop(details.files);
@@ -2683,7 +2727,7 @@ class _PaneFileDropState extends State<PaneFileDrop> {
         fit: StackFit.expand,
         children: [
           widget.child,
-          if (_hovering)
+          if (_hovering && enabled)
             Positioned.fill(
               child: IgnorePointer(
                 child: Container(
