@@ -134,6 +134,8 @@ it('finds a directory created after a negative lookup', async () => {
 
 it('stops a huge PATH directory at its bound and uses fixed command probes instead', async () => {
  const { root, file } = fixture(); reads.large = root
+ // A fresh folder sits inside the racy window and is listed at every pass (#4924); dated in the past, it is cached.
+ const past = new Date(Date.now() - 60_000); utimesSync(root, past, past)
  expect((await engineBin.agentCommandOwnershipSnapshotAsync()).engineCandidates?.get('codex')?.[0]?.path).toBe(file)
  expect(reads.entries).toBe(16_385)
  reads.entries = 0
