@@ -38,7 +38,9 @@ describe('explicit worktree deletion', { timeout: 30_000 }, () => {
   const exists = (path: string) => stat(path).then(() => true, () => false)
   beforeEach(async () => {
     root = await realpath(await mkdtemp(join(tmpdir(), 'harness-worktree-delete-')))
-    repo = join(root, 'project'); tree = join(root, 'temporary worktree ')
+    // The trailing space catches a trim of git's output (worktreeDeletion.ts `git`), which would name another folder.
+    // Windows refuses a name ending in a space, so there the worktree has a plain one.
+    repo = join(root, 'project'); tree = join(root, process.platform === 'win32' ? 'temporary worktree' : 'temporary worktree ')
     await mkdir(repo)
     await git(repo, 'init', '--quiet', '-b', 'main')
     await writeFile(join(repo, 'source'), 'keep main')
