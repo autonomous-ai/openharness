@@ -165,6 +165,16 @@ mod windows {
         named: String,
     }
 
+    impl Folder {
+        /// Whether [full], a path made whole, may name a file in the folder: it is in no device or
+        /// raw namespace, and it begins with the folder as `TEMP` gives it or as Windows names it.
+        /// A check before the open only, so a path outside is never opened; the opened file's own
+        /// final path decides.
+        fn may_hold(&self, full: &str) -> bool {
+            !namespaced(full) && (inside(&self.typed, full) || inside(&self.named, full))
+        }
+    }
+
     /// Write [path]'s answer on stdout: its size and at most [max] of its bytes, or why it is not
     /// read. The exit code: 0 when it is read and written, else 1.
     pub fn run(max: u64, path: &str) -> i32 {
@@ -202,7 +212,7 @@ mod windows {
             return Err(refused(Why::Outside));
         }
         let full = full_path(path).map_err(Answer::Missing)?;
-        if namespaced(&full) || !(inside(&folder.typed, &full) || inside(&folder.named, &full)) {
+        if !folder.may_hold(&full) {
             return Err(refused(Why::Outside));
         }
         // A link as the last name is followed, as on a Mac: what was opened is judged next.
