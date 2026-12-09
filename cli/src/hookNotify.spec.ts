@@ -19,6 +19,7 @@ import { hookRouteFile, publishHookRoute } from './lib/hookRoutes.js'
 import { hookTokenPath } from './lib/hookAuth.js'
 import { isTrustedLocal, listenLocalSocket, localSocketName, socketPathIn } from './lib/localSocket.js'
 import { writeExecutable } from './testing/executableFixture.js'
+import { LARGE_INO, NEAR_INO } from './testing/largeFileId.js'
 import { notAFile } from './testing/notAFile.js'
 
 // Every case here spawns the real hook as a child process, and several spawn shell shims for tmux, ps
@@ -106,6 +107,9 @@ interface RunHookOpts {
   /** Override the fixture's ps `comm` and full argv to exercise install-root-independent matching. */
   processExecutable?: string
   processArgs?: string
+  /** Beside Grok, a separate cursor-agent whose file id rounds to the same Number as Grok's, as NTFS ids above 2^53
+   *  do in a Number stat (#5007). */
+  idsRoundAlike?: boolean
   /** The hook's parent is Hermes' shared gateway (a child of the pane's Hermes), as every hook is from Hermes 0.22. */
   viaHermesGateway?: boolean
   /** Kernel birth evidence for the synthetic process; never read an unrelated host pid. */
@@ -366,6 +370,22 @@ fs.readFileSync = (path, ...args) => {
         writeFileSync(target, '#!/bin/sh\n', { mode: 0o755 })
         symlinkSync(target, join(binDir, 'agent'))
         symlinkSync(target, join(binDir, 'grok'))
+        if (opts.idsRoundAlike) {
+          const cursorTarget = join(binDir, 'cursor-agent-target')
+          writeFileSync(cursorTarget, '#!/bin/sh\n', { mode: 0o755 })
+          symlinkSync(cursorTarget, join(binDir, 'cursor-agent'))
+          const ids = { [realpathSync(target)]: String(LARGE_INO), [realpathSync(cursorTarget)]: String(NEAR_INO) }
+          const idsFixture = join(binDir, 'file-ids.mjs')
+          // As testing/largeFileId.ts withIno: exact in a bigint stat, rounded as Node rounds it in a Number one.
+          writeFileSync(idsFixture, `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
+const original = fs.statSync, ids = ${JSON.stringify(ids)};
+fs.statSync = (path, ...args) => {
+  const s = original(path, ...args), id = ids[String(path)];
+  if (!s || id === undefined) return s;
+  return Object.setPrototypeOf({ ...s, ino: typeof s.ino === 'bigint' ? BigInt(id) : Number(BigInt(id)) }, Object.getPrototypeOf(s));
+}; syncBuiltinESMExports();\n`)
+          env.NODE_OPTIONS = `${env.NODE_OPTIONS} --import ${idsFixture}`
+        }
       }
       if (opts.hermesSource !== undefined) {
         const rows = opts.hermesSource === null ? '[]'
@@ -2202,6 +2222,22 @@ describe('hook notify Grok lifecycle', () => {
     })
     expect(() => readFileSync(join(rejectedDataDir, 'registry.json'), 'utf8')).toThrow()
   }, hookCase(2))
+
+  it('owns a Grok `agent` though a separate cursor-agent\'s file id rounds to the same Number (#5007)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-grok-ids-'))
+    tmpDirs.push(dir)
+    const grokHome = join(dir, 'grok'), dataDir = join(dir, 'data'), cwd = '/tmp/grok-ids'
+    const sessionId = '5d1c7a52-8f0e-4b8b-9a51-3f6f0c2b7e10'
+    const transcript = join(grokHome, 'sessions', encodeURIComponent(cwd), sessionId, 'updates.jsonl')
+    mkdirSync(join(transcript, '..'), { recursive: true })
+    writeFileSync(transcript, '{}\n')
+    await runHook({
+      port: 9, tmuxPane: '%47', engine: 'grok', processEngine: 'grok', idsRoundAlike: true,
+      processExecutable: 'agent', processArgs: 'agent', grokHome, dataDir,
+      input: { hookEventName: 'session_start', sessionId, cwd },
+    })
+    expect(JSON.parse(readFileSync(join(dataDir, 'registry.json'), 'utf8'))).toMatchObject([{ sessionId, engine: 'grok' }])
+  }, hookCase(1))
 })
 
 /**
