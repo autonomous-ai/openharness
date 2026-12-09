@@ -2291,6 +2291,14 @@ static void nav_test_needs_listening_ends(void) {
     N.listen.checked = true;
     o = act(POD_A_NEEDS_HOME, 0, 1400);
     CHECK(o.fx == POD_FX_NONE && !N.listen.on && N.depth == 1);
+    // Back under the check is the Inbox as well (D18): its words went, so not the list it began on
+    act(POD_A_NEEDS_TALK, 0, 1450);
+    act(POD_A_TABS_LIST, 0, 1450);
+    act(POD_A_TAB_AGENTS, 0, 1450);
+    act(POD_A_TALK_TO, 1, 1450);
+    N.listen.checked = true;
+    o = act(POD_A_BACK, 1, 1460);
+    CHECK(o.fx == POD_FX_NONE && !N.listen.on && N.depth == 1 && top()->view == POD_V_CALM);
     act(POD_A_NEEDS_TALK, 0, 1500);
     act(POD_A_TALK_TO, 1, 1500);                                          // a2, from Recents
     pod_nav_talk_over(&N);

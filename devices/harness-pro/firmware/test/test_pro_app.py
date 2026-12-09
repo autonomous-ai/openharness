@@ -3475,6 +3475,19 @@ static void needs_talk_send_returns_to_the_inbox(void) {
     CHECK(LOCK_DEPTH == 0 && !U.nav.listen.on && U.nav.depth == 1 && top() == POD_V_CALM);
 }
 
+// The side button under that check (D18): the Inbox's root at once, as the check's end would be, not the list the send began on;
+// nothing is aborted, its words went.
+static void needs_check_side_button_goes_to_the_inbox(void) {
+    inbox_setup();
+    to_backend();
+    expect(tap(POD_A_TALK_TO, 1), POD_FX_VOICE_BEGIN, "a2");
+    tap(POD_A_TALK, 0);
+    pro_app_voice_result(PRO_VOICE_OK, "a2");
+    CHECK(LOCK_DEPTH == 0 && U.nav.listen.checked && U.nav.depth == 4);
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && !U.nav.listen.on && U.nav.depth == 1 && top() == POD_V_CALM && R.end_abort == 0);
+}
+
 // A Clarify on a page: Sending on its pill, then, reached, the next page; no agent's screen, which the Inbox mode has not.
 static void needs_clarify_on_a_page(void) {
     inbox_setup();
@@ -3720,6 +3733,7 @@ int main(int argc, char **argv) {
         {"needs_app_pick_lists_agents", needs_app_pick_lists_agents}, {"needs_side_button_backs_one_level", needs_side_button_backs_one_level},
         {"needs_row_takes_screen_from_talk", needs_row_takes_screen_from_talk}, {"pets_gestures_unchanged", pets_gestures_unchanged},
         {"needs_reply_on_a_page", needs_reply_on_a_page}, {"needs_talk_send_returns_to_the_inbox", needs_talk_send_returns_to_the_inbox},
+        {"needs_check_side_button_goes_to_the_inbox", needs_check_side_button_goes_to_the_inbox},
         {"needs_clarify_on_a_page", needs_clarify_on_a_page},
         {"screen_switch_applies_at_once", screen_switch_applies_at_once},
         {"screen_switch_waits_for_talk_voice", screen_switch_waits_for_talk_voice},
