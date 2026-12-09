@@ -120,9 +120,9 @@ static void ripple(ht_scene_t *s, const pod_model_t *m, uint32_t now_ms)
     }
     const int core = CORE_D * (94 + 10 * tri(now_ms, RP_MS) / 100) / 100;   // 0.94 -> 1.04 -> 0.94
     ht_pro_rect_aa(s, CX - core / 2, RP_CY - core / 2, core, core, core / 2, C(SURF2));
+    if (!m->linked) { hint(s, m, LINE_CY); return; }   // D26: the check says "All clear" in a picture, which may be untrue
     ph_check(s, CX, RP_CY, CHECK_D, LIGHT);
-    if (m->linked) centred(s, LINE_CY, &ph_sb_48, INK, "All clear");
-    else hint(s, m, LINE_CY);
+    centred(s, LINE_CY, &ph_sb_48, INK, "All clear");
 }
 
 // sin of whole degrees in thousandths (Bhaskara I's rational form, within 0.0017: a third of a px on Orbit's 199 px radius); no floats.

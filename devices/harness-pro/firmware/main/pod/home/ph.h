@@ -208,9 +208,9 @@ void ph_needs_sent(pod_out_frame_t *);
 // - Orbit: 2 px rings 400 (#2c2c2e) and 260 (#1c1c1e) across centred on (360, 300); a dot per working agent (model order) in its engine's
 //   colour (ph_engine_tint's first), 22, 18, 20, 16 px across in turn, evenly spaced on the outer ring and going round clockwise once in 24 s
 //   from 12 o'clock; the count in ph_num_96 white (baseline y 296) over "working" in ph_sb_26 #8e8e93 (y 330); "All clear" as Ripple's.
-// Unlinked (D22c, D23), nothing that may be untrue: Ripple and Orbit draw ph_link_hint_line in ph_rg_28 PH_MUTED on y 586 in place of
-// "All clear" (nothing there without a hint), Orbit only its two rings besides; StandBy keeps the time and date and draws the hint on y 516 in
-// place of the equaliser and "N working". The next frame after the link is back draws them all again.
+// Unlinked (D22c, D23, D26), nothing that may be untrue: Ripple and Orbit draw ph_link_hint_line in ph_rg_28 PH_MUTED on y 586 in place of
+// "All clear" (nothing there without a hint), Ripple its rings and core with no check, Orbit only its two rings; StandBy keeps the time
+// and date and draws the hint on y 516 in place of the equaliser and "N working". The next frame after the link is back draws them all again.
 void ph_needs_calm(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // Ms to the scene's next change: the 66 ms beat (POD_PH_ANIM_MS) while something moves, 1000 for an Orbit with no dot (unlinked, or nobody
 // working), which holds still.
