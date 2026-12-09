@@ -399,6 +399,46 @@ describe('recipient relay', () => {
       expect(most).toBeLessThanOrEqual(120)
     })
 
+    // Review of #5035: at 100 a second, what a network pause of 500 ms held back landed at once, and a second of the
+    // server's that began with it held 150; and scrolls and resizes, which never merged, filled the queue until the
+    // window's input was refused.
+    it('keeps a sustained burst of acks, scrolls and resizes under the server\'s bound, through a network pause', async () => {
+      invitedToWrite()
+      const { session, ws, sent } = await ready()
+      const times: number[] = []
+      ws.send.mockImplementation(() => { times.push(Date.now()) })
+      const start = Date.now()
+      // Four seconds of a trackpad and a window's edge dragged at once: every 8 ms an ack, a scroll and a resize. The
+      // scroll turns each second.
+      const turns = ['up', 'down', 'up', 'down']
+      for (let tick = 0; tick < 500; tick++) {
+        void session.send({ type: 'terminal_ack', payload: { streamId: STREAM, seq: tick } })
+        void session.send({ type: 'terminal_scroll', payload: { streamId: STREAM, direction: turns[Math.floor(tick / 125)], lines: 1 } })
+        void session.send({ type: 'terminal_resize', payload: { streamId: STREAM, resizeSeq: tick, cols: 80 + tick, rows: 24 } })
+        await vi.advanceTimersByTimeAsync(8)
+      }
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(sink.sendFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'terminal_error' }))
+      const out = sent().map(({ frame }) => frame)
+      // Every line still goes, each turn of the scroll in its place, and the last size and the last ack go.
+      const runs: { direction: string; lines: number }[] = []
+      for (const { payload } of out.filter(frame => frame.type === 'terminal_scroll')) {
+        if (runs.at(-1)?.direction === payload.direction) runs.at(-1)!.lines += payload.lines
+        else runs.push({ direction: payload.direction, lines: payload.lines })
+      }
+      expect(runs).toEqual(turns.map(direction => ({ direction, lines: 125 })))
+      expect(out.filter(frame => frame.type === 'terminal_resize').at(-1).payload).toMatchObject({ resizeSeq: 499, cols: 579 })
+      expect(out.filter(frame => frame.type === 'terminal_ack').at(-1).payload.seq).toBe(499)
+      // The network holds back what leaves during a 500 ms pause and hands it over at once at its end. The server counts
+      // a second from the first message it takes after its last second ended (backend observerWs.ts), so any message
+      // may begin one: wherever the pause falls, no second that begins with a message holds more than 120.
+      for (let pause = 0; pause < 4000; pause += 100) {
+        const arrived = times.map(at => at >= start + pause && at < start + pause + 500 ? start + pause + 500 : at)
+        const most = Math.max(...arrived.map(from => arrived.filter(at => at >= from && at < from + 1000).length))
+        expect(most, `a pause at ${pause} ms`).toBeLessThanOrEqual(120)
+      }
+    })
+
     it('refuses input past 256 queued, and an ack still takes the place of its stream\'s', async () => {
       invitedToWrite()
       const { session, sent } = await ready()
