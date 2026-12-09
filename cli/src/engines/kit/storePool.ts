@@ -4,10 +4,13 @@ import { lstat, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { sqliteReadAll, type SqliteParam, type SqliteRow } from '../../lib/sqliteRead.js'
-import { identityEntries, IdentityReadUnavailable, sameListingSync } from './identityScan.js'
+import { identityEntries, IdentityReadUnavailable, listingHeldSync } from './identityScan.js'
 import type { StoreHomes } from './storeHomes.js'
 
-interface Evidence { path: string; stamp: string | null; file: boolean; names?: readonly string[] }
+interface Evidence {
+  path: string; stamp: string | null; file: boolean
+  listing?: { names: readonly string[]; mtimeMs: number | null; stampedAt: number }
+}
 interface Store { home: string; aliases: string[]; path: string; files: Evidence[] }
 export interface StorePoolRow { home: string; aliases: readonly string[]; row: SqliteRow }
 const MAX_POOL_BYTES = 64 * 1024 * 1024
@@ -29,8 +32,11 @@ function verify(evidence: readonly Evidence[]): void {
       current = null
     }
     // A folder's stamp cannot prove no entry was added: on Windows its size is 0 and its times move per ~15.6 ms
-    // tick, so a new profile can leave it unchanged (#4924). Only the profiles folder carries names.
-    if (current !== item.stamp || (item.names && !sameListingSync(item.path, item.names))) {
+    // tick, so a new profile can leave it unchanged (#4924). Only the profiles folder carries a listing, listed again
+    // only while its stamp is inside the racy window.
+    const { listing } = item
+    if (current !== item.stamp
+      || (listing && !listingHeldSync(item.path, listing.names, listing.mtimeMs, listing.stampedAt))) {
       unavailable('the native store pool changed during lookup')
     }
   }
@@ -79,12 +85,14 @@ export async function readStorePool(
   }
   await inspect(defaultHome, 'directory')
   const profiles = join(defaultHome, declared.profiles)
-  await inspect(profiles, 'directory')
+  // The stamp's own time, taken just before the stat that makes it (#4924).
+  const stampedAt = Date.now()
+  const profilesInfo = await inspect(profiles, 'directory')
   const profilesEvidence = evidence[evidence.length - 1]
   const homes = [defaultHome]
   const entries = []
   for await (const entry of identityEntries(profiles, { remaining: declared.max + 1 })) entries.push(entry)
-  profilesEvidence.names = entries.map(entry => entry.name)
+  profilesEvidence.listing = { names: entries.map(entry => entry.name), mtimeMs: profilesInfo?.mtimeMs ?? null, stampedAt }
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     const home = join(profiles, entry.name)
     const info = await inspect(home, 'entry')
