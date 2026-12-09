@@ -19,6 +19,7 @@ import 'viewer_app_fixture.dart' as viewer;
 /// The phone now refuses the 21st itself, in the desktop's words.
 void main() {
   const refusal = 'This tab holds 20 harnesses. Close one, then try again.';
+  const refusalForNew = 'This tab is full. Open a new tab to start a harness.';
 
   /// `m`'s four running agents, then sixteen more: a tab at the cap.
   final fullIds = [...pagerAgentIds, for (var i = 0; i < 16; i++) 'p$i'];
@@ -117,7 +118,7 @@ void main() {
     );
     await pumpEventQueue();
 
-    expect(error, refusal);
+    expect(error, refusalForNew);
     expect(conn.asked, isNot(contains('agent_create')));
     expect(agentsOf(app.deskTabs, 'full'), fullIds);
     expect(deskApiOf(app).written, isEmpty);
@@ -132,7 +133,7 @@ void main() {
     final error = await app.createAgent('m', engine: 'claude', folder: '/work');
     await pumpEventQueue();
 
-    expect(error, refusal);
+    expect(error, refusalForNew);
     expect(conn.asked, isNot(contains('agent_create')));
   });
 
@@ -308,7 +309,7 @@ void main() {
     }
 
     // Under the task, on the form: nothing was made.
-    expect(find.text('✗ $refusal'), findsOneWidget);
+    expect(find.text('✗ $refusalForNew'), findsOneWidget);
     expect(agentsOf(app.deskTabs, 'full'), fullIds);
     expect(deskApiOf(app).written, isEmpty);
 

@@ -6932,7 +6932,7 @@ class AppNotifier extends ChangeNotifier {
     final target = swarms.where((s) => s.id == targetId).firstOrNull;
     if (target == null) return 'This tab was closed';
     if (target.panes.length >= maxPanes) {
-      return 'This tab is full. Open a new tab to create a harness.';
+      return PhoneDesk.tabFullForNewText;
     }
     return null;
   }

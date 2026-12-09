@@ -70,6 +70,12 @@ class PhoneDesk {
   static const String tabFullText =
       'This tab holds $deskMaxPanes harnesses. Close one, then try again.';
 
+  /// What New Harness is told before it makes anything for a full tab — the
+  /// desktop's pre-creation words: nothing exists yet to close, so it points
+  /// to a new tab instead.
+  static const String tabFullForNewText =
+      'This tab is full. Open a new tab to start a harness.';
+
   final DeskSyncState _state = DeskSyncState();
   Timer? _retry;
   Timer? _poll;
@@ -277,13 +283,15 @@ class PhoneDesk {
     return _add(tab, pane);
   }
 
-  /// [tabFullText] when a harness asked for now would join a full tab
+  /// [tabFullForNewText] when a harness asked for now would join a full tab
   /// ([adopt] with the same [tabId] and [newTab]), for New Harness to refuse
   /// before anything is made — the desktop's rule. Changes nothing.
   String? refusalForNewAgent({String? tabId, bool newTab = false}) {
     if (!_state.enabled || newTab || _newTabForNextAgent) return null;
     final tab = _adoptingTab(tabId).tab;
-    return tab != null && tab.panes.length >= deskMaxPanes ? tabFullText : null;
+    return tab != null && tab.panes.length >= deskMaxPanes
+        ? tabFullForNewText
+        : null;
   }
 
   /// The tab [adopt] puts an agent in: the one picked, when it is still on the
