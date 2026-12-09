@@ -364,6 +364,8 @@ export class CommanderMirror {
   private readonly unread = new Set<string>()
   /** Sessions deleted while a file was unread: once it can be read, its rows for them stay deleted. */
   private readonly deleted = new Set<string>()
+  /** The controllers of the catch-ups (`catchUp`), to tell one still reading from a turn's recap. */
+  private readonly catchUps = new WeakSet<AbortController>()
   private saveTimer: NodeJS.Timeout | null = null
 
   constructor(private opts: CommanderMirrorOpts) {
@@ -955,15 +957,19 @@ export class CommanderMirror {
    *
    * Recapped here, as history: stored like any recap and drawn on the tile, but no notification, no beep and
    * no drawer entry (`restored`) — the person was not waiting on a turn they never saw end. Nothing when the
-   * newest stored turn already is this one, so every attach can ask.
+   * newest stored turn already is this one, so every attach can ask. Nor while one is still reading: the
+   * recaps' process hears every attach held for it back to back as it connects (core/recapsLink.ts), and a
+   * second catch-up beside the first recapped the turn twice, and outlived a purge that aborted only it.
    */
   catchUp(sessionId: string): void {
     const st = this.stateFor(sessionId)
     if (st.turnOpen || st.summarizing || !this.opts.readLastTurn) return
+    if (st.abort && this.catchUps.has(st.abort)) return
     const alwaysGenerate = typeof this.opts.alwaysGenerate === 'function' ? this.opts.alwaysGenerate() : this.opts.alwaysGenerate
     if (!this.opts.summarizeIsLocal && !this.opts.hasDevice() && !this.opts.recapForce && !alwaysGenerate) return
     const sid = sessionId.slice(0, 8)
     const ac = new AbortController()
+    this.catchUps.add(ac)
     st.abort = ac
     void this.opts.readLastTurn(sessionId)
       .then(async (turn) => {

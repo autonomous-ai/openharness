@@ -6,8 +6,11 @@
  * on: it never waits for an answer, and one the process misses — down, hung, restarting — costs that turn
  * its recap and its card, nothing else. A hung process reads nothing, so what would pile up on the socket
  * to it is dropped past RECAPS_BUFFER_LIMIT and said once a minute, rather than kept in the core's memory.
- * Two notifications are held until the process hears them, as a purge's is for search: a purge's
- * forgetting, and a conversation's recaps moving to its new session.
+ * Three notifications are held until the process hears them, as a purge's is for search: a purge's
+ * forgetting, a conversation's recaps moving to its new session, and a turn settled. A restored session's
+ * attach often comes before the process connects (#4895), and its settled turn, sent unheld, was dropped
+ * and never sent again: that session had no caught-up recap. Hearing a settled turn twice is harmless, as
+ * the process's catch-up does nothing when the newest turn it holds already is this one.
  *
  * What the core reads back in line (an agent's last turns and asks, whether its card is busy) it answers
  * from what the process last said of each session (`service_notice recaps`), which the process says again
@@ -64,7 +67,7 @@ export function createRecapsLink(deps: RecapsLinkDeps) {
   const port: RecapsPort = {
     lifecycle: (event, watchers) => {
       if (event.kind === 'purged') known.delete(event.sessionId)
-      const held = event.kind === 'purged' || event.kind === 'rebound'
+      const held = event.kind === 'purged' || event.kind === 'rebound' || event.kind === 'settled'
       if (!held && deps.buffered() > RECAPS_BUFFER_LIMIT) {
         dropped++
         if (now() - saidAt >= 60_000) {
