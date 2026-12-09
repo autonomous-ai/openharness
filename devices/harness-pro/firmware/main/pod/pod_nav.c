@@ -136,8 +136,8 @@ void pod_nav_init_needs(pod_nav_t *n, pod_model_t *m) {
     n->calm = pod_model_calm_pick(m);
 }
 
-// The Needs mode's stack is rooted at its calm screen (pod_nav_init_needs), Pets' at Home.
-static bool needs_mode(const pod_nav_t *n) { return n->depth && n->stack[0].view == POD_V_CALM; }
+// The model's mode, the one the glue and the views read; pod_nav_init_needs roots the Needs mode's stack at its calm screen.
+static bool needs_mode(const pod_model_t *m) { return m->mode == POD_MODE_NEEDS; }
 
 int pod_nav_list(const pod_nav_t *n, const pod_model_t *m, const pod_agent_t *out[], int max) {
     if (!n->depth) return 0;
@@ -353,7 +353,7 @@ static pod_out_t needs_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg
 
 static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, uint32_t now_ms) {
     if (!n->depth) pod_nav_init(n);
-    if (needs_mode(n)) return needs_act(n, m, a, arg, now_ms);
+    if (needs_mode(m)) return needs_act(n, m, a, arg, now_ms);
     pod_frame_t *f = &n->stack[n->depth - 1];
     switch (a) {
     case POD_A_OPEN_TAB:
@@ -608,7 +608,7 @@ static void needs_sync(pod_nav_t *n, const pod_model_t *m)
 
 pod_out_t pod_nav_sync(pod_nav_t *n, pod_model_t *m) {
     if (!n->depth) { pod_nav_init(n); return out_none(); }
-    if (needs_mode(n)) { needs_sync(n, m); return out_none(); }
+    if (needs_mode(m)) { needs_sync(n, m); return out_none(); }
     if (n->stack[0].view == POD_V_TABS) {   // tabs that went away take their pages with them
         pod_frame_t *h = &n->stack[0];
         if (pod_home_apps(n, m)) {   // the card under the person, found again by id (the list can reorder)
@@ -695,7 +695,7 @@ bool pod_nav_follow(pod_nav_t *n, pod_model_t *m, const char *agent_id, uint32_t
     (void)now_ms;
     if (!agent_id || !*agent_id) return false;
     if (!n->depth) pod_nav_init(n);
-    if (needs_mode(n)) return false;   // the Needs mode has no room to open
+    if (needs_mode(m)) return false;   // the Needs mode has no room to open
     const pod_agent_t *a = pod_model_find(m, agent_id);
     if (!a) return false;
     const pod_frame_t *cur = &n->stack[n->depth - 1];
@@ -777,7 +777,7 @@ bool pod_nav_follow_tab(pod_nav_t *n, pod_model_t *m) {
 
 bool pod_nav_open_app(pod_nav_t *n, pod_model_t *m, const char *app_id) {
     if (!n->depth) pod_nav_init(n);
-    if (needs_mode(n)) return false;   // its agents list shows the ring as it lands (TALK_APP)
+    if (needs_mode(m)) return false;   // its agents list shows the ring as it lands (TALK_APP)
     if (n->stack[n->depth - 1].view == POD_V_TALK) return false;
     const pod_agent_t *l[POD_AGENTS_MAX];
     if (pod_app_agents(m, app_id, l, POD_AGENTS_MAX) < 1) return false;

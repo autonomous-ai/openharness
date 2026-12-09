@@ -114,15 +114,16 @@ typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_END, POD_FX_VOICE_A
 typedef struct { pod_effect_t fx; char agent[ID_MAX]; char row[16]; bool swipe; } pod_out_t;
 
 void pod_nav_init(pod_nav_t *);
-// The Needs mode (the Inbox mode; pod_nav_init gives Pets back): the stack is [CALM], its scene drawn by pod_model_calm_pick, and
-// the card and listening are cleared. In it pod_nav_act takes only the Needs actions, BACK, SCROLL and, while listening, TALK:
+// The Needs mode's first screen (the Inbox mode; pod_nav_init is Pets'): the stack is [CALM], its scene drawn by pod_model_calm_pick,
+// and the card and listening are cleared. The model's mode says which mode the nav is in (pod_model_mode, set with it). In the Needs
+// mode pod_nav_act takes only the Needs actions, BACK, SCROLL and, while listening, TALK:
 // NEEDS_TALK pops to the root and pushes TALK_LIST; NEEDS_HOME pops to the root and draws the scene again, as BACK from
 // TALK_LIST does (BACK pops one list); TABS_LIST (from TALK_LIST) and TAB_AGENTS (from TABS_LIST, arg the tab) push their lists;
 // TALK_APP (arg the row of model->apps) pushes the app's AGENTS_LIST and emits APP_PICK; TALK_TO (arg a row of Recents or of
 // the agents list) opens listening and emits VOICE_BEGIN. While listening nothing under it moves: TALK sends (VOICE_END), BACK
 // ends it on its list and NEEDS_HOME at the root (VOICE_ABORT); under the check, its words sent, both end it at the root with no
-// effect (D18). pod_nav_sync leaves listening
-// alone and pops an agents list whose tab or app went to TALK_LIST; pod_nav_follow and pod_nav_open_app do nothing.
+// effect (D18). pod_nav_sync leaves listening alone and pops an agents list whose tab or app went to TALK_LIST; pod_nav_follow and
+// pod_nav_open_app do nothing.
 void pod_nav_init_needs(pod_nav_t *, pod_model_t *);
 // One effect per call. PREV/NEXT also emit AGENT_OPEN for the neighbour, marked swipe (except from TALK, which emits
 // the ABORT).
