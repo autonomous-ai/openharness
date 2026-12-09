@@ -52,7 +52,7 @@ describe('hostReadFile', () => {
     expect(readWith(run)).toEqual({ bytes: Buffer.from('the build'), size: 9 })
     expect(run).toHaveBeenCalledTimes(1)
     expect(run).toHaveBeenCalledWith(HOST, ['read-file', '--max', '21', '--', FILE],
-      { cwd: HOST_FOLDER, timeout: 10_000, maxBuffer: 196_666, windowsHide: true })
+      { cwd: HOST_FOLDER, env: expect.any(Object), timeout: 10_000, maxBuffer: 196_666, windowsHide: true })
     expect(HOST_READ_TIMEOUT_MS).toBe(10_000)
     expect(HOST_READ_HEADER_BYTES).toBe(64)
     expect(HOST_READ_REFUSAL_BYTES).toBe(196_666)
@@ -60,6 +60,19 @@ describe('hostReadFile', () => {
     const send = answering(0, HEADER_AND_BYTES)
     hostReadFile(FILE, 20 * 1024 * 1024 + 1, { binary: () => HOST, run: send })
     expect(send.mock.calls[0]![2].maxBuffer).toBe(20 * 1024 * 1024 + 65)
+  })
+
+  it('runs the host with no variable of the caller\'s but SystemRoot', () => {
+    vi.stubEnv('NODE_OPTIONS', '--require ./x.js')
+    vi.stubEnv('__COMPAT_LAYER', 'RunAsInvoker')
+    vi.stubEnv('TEMP', 'C:\\Elsewhere')
+    vi.stubEnv('SystemRoot', 'D:\\Windows')
+    const run = answering(0, HEADER_AND_BYTES)
+    readWith(run)
+    // With none, Windows' own folder.
+    vi.stubEnv('SystemRoot', undefined)
+    readWith(run)
+    expect(run.mock.calls.map((call) => call[2].env)).toEqual([{ SystemRoot: 'D:\\Windows' }, { SystemRoot: 'C:\\Windows' }])
   })
 
   it('reads an empty file, and a read of exactly max bytes with the whole file\'s size', () => {
