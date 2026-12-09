@@ -63,10 +63,15 @@ export async function attachObserver(ws: WebSocket, user: AuthUser | null,
   // it ends.
   let expiry: NodeJS.Timeout | undefined
   disposers.push(() => clearTimeout(expiry))
+  let writable = false, asked = 0
   const check = async () => {
+    const ask = ++asked
     try {
       const allowed = linkEnv ? await recipientLink(share.id, user, linkEnv) : await recipientShare(share.id, user!)
       if (!allowed) { ws.close(4403, 'Sharing ended or invitation expired'); return }
+      // Input passes only while the newest answer is an email invitation that says write: a switch to read stops it at
+      // once, an older answer landing late changes nothing, and a link never passes it.
+      if (ask === asked) writable = !linkEnv && 'permission' in allowed && allowed.permission === 'write'
       if (closed || !('expiresAt' in allowed)) return
       clearTimeout(expiry)
       // Later ends are armed by a later minute's check (a timer past 24.8 days would fire at once).
@@ -109,8 +114,12 @@ export async function attachObserver(ws: WebSocket, user: AuthUser | null,
         email: user?.email.trim().toLowerCase() ?? '',
         ...(user ? { authorId: user.sub, authorName: profile?.name || user.email.trim().split('@')[0], owner: user.sub === share.ownerId } : {}),
         ephemeral: frame.payload.ephemeral }).catch(() => ws.close(1013, 'Owner unavailable'))
-    } else if (opened && frame.type === 'observer_frame' && frame.payload?.__e2e) {
-      await down('observer_frame', frame.payload).catch(() => ws.close(1013, 'Owner unavailable'))
+    } else if (opened && (frame.type === 'observer_frame' || frame.type === 'observer_input') && frame.payload?.__e2e) {
+      // Input the share does not allow is dropped, not closed: the guest keeps watching, and the owner's daemon, which
+      // checks the share again, tells it control ended.
+      if (frame.type === 'observer_frame' || writable) {
+        await down(frame.type, frame.payload).catch(() => ws.close(1013, 'Owner unavailable'))
+      }
     } else ws.close(1008, 'Observer connections are view only')
   }, () => ws.close(1013, 'Sharing temporarily unavailable'), () => ws.close(1008, 'Too many observer messages'))
   ws.on('message', (raw, binary) => { markCpuKind('observer-ws'); inbox.enqueue({ raw, binary }) })
