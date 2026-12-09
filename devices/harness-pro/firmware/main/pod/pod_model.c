@@ -45,11 +45,21 @@ uint32_t pod_model_rand(void) { return s_random ? s_random() : 0; }
 static void unread_expire(pod_model_t *m);
 static int unread_idx(const pod_model_t *m, const char *agent);
 static void unread_drop(pod_model_t *m, int i);
+// The wall runs on from at_ms by an unsigned difference, which wraps 49.7 days after the last `clock` frame. Past a day,
+// the whole seconds gone move into epoch_s, so the difference stays under a day however long no frame comes.
+static void wall_roll(pod_wall_t *w, uint32_t now_ms) {
+    const uint32_t gone_s = (now_ms - w->at_ms) / 1000u;
+    if (!w->set || gone_s < 86400u) return;
+    w->epoch_s += gone_s;
+    w->at_ms += gone_s * 1000u;
+}
+
 void pod_model_clock(pod_model_t *m, uint32_t now_ms) {
     if (!m->clock_set || (int32_t)(now_ms - m->clock_ms) > 0) {
         m->clock_ms = now_ms;
         m->clock_set = true;
         unread_expire(m);   // every tick that moves the clock
+        wall_roll(&m->wall, now_ms);
     }
 }
 

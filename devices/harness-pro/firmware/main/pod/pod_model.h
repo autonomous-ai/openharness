@@ -122,7 +122,8 @@ typedef enum { POD_HINT_NONE, POD_HINT_NO_COMPUTER, POD_HINT_OPEN_APP } pod_link
 typedef enum { POD_MODE_PETS, POD_MODE_NEEDS } pod_mode_t;
 
 // The wall clock from the daemon's `clock` frame: epoch_s (UTC) was true at the device's at_ms; local time is
-// epoch_s + (now_ms - at_ms) / 1000 + offset_min * 60 (pod_clock.h reads it). Unset until the first frame.
+// epoch_s + (now_ms - at_ms) / 1000 + offset_min * 60 (pod_clock.h reads it). Unset until the first frame. pod_model_clock
+// moves at_ms on past a day, so the difference never wraps however long no frame comes.
 typedef struct { bool set, h24; uint32_t epoch_s, at_ms; int16_t offset_min; } pod_wall_t;
 
 // Talk's Recents: the agents the person talked to, from the daemon's `recents` frame, newest first. Their own rows, not
@@ -275,7 +276,8 @@ pod_state_t pod_model_eff(const pod_model_t *, const pod_agent_t *);
 // frame), else NULL. Without: its stored question until the daemon closes it or the link drops, else "" while a status
 // alone says POD_ASKING, else NULL.
 const char *pod_model_asks(const pod_model_t *, const pod_agent_t *);
-// Advance the model's clock (never backwards). Feeds that carry now_ms do it themselves; the renderer calls it.
+// Advance the model's clock (never backwards), and the wall clock's base with it. Feeds that carry now_ms do it
+// themselves; the renderer calls it.
 void pod_model_clock(pod_model_t *, uint32_t now_ms);
 bool pod_model_opens_on_recap(const pod_model_t *, const pod_agent_t *);
 
