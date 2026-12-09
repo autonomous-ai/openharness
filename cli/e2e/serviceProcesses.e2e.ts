@@ -277,7 +277,9 @@ describe('the edge host: several services in one process of their own', () => {
     // connection closes, by design: one already sent is never sent again, so a command never does its work twice.
     await until('the core to see the engine probe gone', () => d.log().includes('[services] engineProbe disconnected') || null, 30_000, 50)
     const asked = probe()
-    await until('the master to restart the edge host', () => restarts(d) >= 1 || null, 30_000, 200)
+    // The host back with every other service, the probe still held: the ask waits for the probe itself. Released at the
+    // master's restart, the hold was gone before the new host first dialed, and held nothing.
+    await until('the restarted edge host\'s other services to connect', () => edgeConnections(d) >= 2 || null, 30_000, 200)
     expect(connected()).toBe(1)
     rmSync(hold)
     expect(installed(await asked)).toEqual([['claude', true, true], ['codex', true, true]])
