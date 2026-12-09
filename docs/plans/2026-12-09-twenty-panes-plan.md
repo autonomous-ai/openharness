@@ -430,3 +430,17 @@ the cap. A device run would need a phone signed in to a local backend it can rea
 4. **Q4 — backend/AGENTS.md rule 5.** It asks for read-only production numbers before and after a change to what a
    collection stores (here `desks`: count, data size, largest document). Testers never touch production. Wanted for this
    PR? If so, the PM or the user runs it.
+
+## PM answers (2026-12-09)
+
+1. **Every path refuses a full tab (D2).** Every path that puts a harness into a full tab (add, move, opening a group,
+   reopening closed work, starters) refuses it plainly, with the existing copy; nothing is lost silently. Today's silent
+   loss in an unshared tab is the same cause and is fixed here, one test per path.
+2. **A cap never blocks the write queue (B2).** The backend takes a `tab.layout` with an entry over the cap by dropping
+   that entry, never a 400 for the whole batch; `seed` follows the lenient read rule (it records what a computer already
+   has, up to 64 panes a tab, and adds nothing); only `pane.add` is held at 20. The general "Desktop retries a 400 batch
+   for good" is the PM's own issue.
+3. **Desk size (B2).** `DESK_MAX_SIZES` stays 16; a test asserts the worst case under 1.1 MB, and the PR gives the time
+   to read and to write the desk at that size on a local backend, beside a 9-pane desk and a heavy real-sized one (~175 KB).
+4. **Production numbers:** the PM takes read-only numbers of the `desks` collection (documents, data size, largest
+   document) before merge and after release, for the PR. Testers never touch production.
