@@ -57,7 +57,7 @@ import { TOLD_TAB, tellRefusal, toldText } from './tell.js'
 import { PERSON_AGENT_ID, REPLIED_TAB, replyRefusal } from './replyLocal.js'
 import { HACHI_ID } from '../dsh/builtinIds.js'
 import { wakeItems, wakeLine } from '../lib/hachiWake.js'
-import { messagesRpc, RefusedError, type Rpc } from './rpc.js'
+import { type MessagesLine, messagesRpc, openMessagesLine, RefusedError, type Rpc } from './rpc.js'
 import { RequestStore } from './requestStore.js'
 import { cleanName, type Roster } from './roster.js'
 import { consentKey, ConsentStore } from './consentStore.js'
@@ -82,6 +82,8 @@ export interface MessagesOptions {
   /** The pane inboxes the messages hook reads (env.HARNESS_AGENT_MESSAGES_DIR); an isolated fixture's own. */
   inboxRoot?: string
   rpc?: Rpc
+  /** How a file's push opens its one line to another machine of this account (rpc.ts `openMessagesLine`); a test's own. */
+  openLine?: typeof openMessagesLine
   /** The local socket's folder (`ADAPTER_DATA_DIR`) the other machines are reached through. */
   dataDir?: string
   /** Where files sent to this machine's harnesses are written (fileReceive.ts `receivedRoot`); an isolated fixture's own. */
@@ -231,6 +233,7 @@ const progressOf = (answer: Record<string, unknown>, total: number): FileProgres
 export function startAgentMessages(core: CoreApi, options: MessagesOptions = {}): AgentMessages {
   const now = options.now ?? Date.now
   const rpc = options.rpc ?? messagesRpc
+  const openLine = options.openLine ?? openMessagesLine
   const self = (): string => core.daemon.machineId()
   const at = (machineId: string) => ({ port: core.daemon.port, machineId, dataDir: options.dataDir ?? core.dataDir })
   const stateDir = options.stateDir ?? join(core.dataDir, 'agent-messages')
@@ -1376,9 +1379,17 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const measure = { chunks: 0, resent: 0 }
     const sentChunks = new Set<number>()
     let progressed = false
-    const ask = (payload: Record<string, unknown>): Promise<Record<string, unknown>> => (signal.aborted
-      ? Promise.reject(new MessageError('CANCELLED', 'Cancelled.'))
-      : tab ? askTab(tab, machineId, payload, FILE_REQUEST_MS) : rpc({ ...at(machineId), signal }, payload, FILE_REQUEST_MS))
+    /** Over the relay, every request of this try goes on one line, opened at its first: a connection for each was
+     *  hundreds for one file, and its chunks overtook each other on the way and were sent again. Closed as the push
+     *  ends; a stop ends it at once. One that ends mid-push fails what waits on it, which ends this try; the next try
+     *  opens its own. */
+    let line = null as Promise<MessagesLine> | null
+    const ask = (payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
+      if (signal.aborted) return Promise.reject(new MessageError('CANCELLED', 'Cancelled.'))
+      if (tab) return askTab(tab, machineId, payload, FILE_REQUEST_MS)
+      line ??= openLine({ ...at(machineId), signal }, FILE_REQUEST_MS)
+      return line.then((open) => open.request(payload, FILE_REQUEST_MS))
+    }
     /** A request of the file's, in its turn among every file's to that machine, or into that tab, its payload made once
      *  its turn comes. */
     const paced = async (payload: () => Record<string, unknown>): Promise<Record<string, unknown>> => {
@@ -1473,6 +1484,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         console.log(fileLog({ kind: 'handed over', bytes: file.size, way: by, ...measure, ms: now() - started, code }))
       } else tryLater(outgoing, entry, way, error, progressed)
       saveQuietly()
+    } finally {
+      void line?.then((open) => open.close(), () => {})
     }
   }
 
