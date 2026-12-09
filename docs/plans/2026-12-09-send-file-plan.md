@@ -38,7 +38,9 @@ reopened here).
   swept after **1 hour**; the sweep runs **at the service's start and hourly**; a corrupt file is resent from chunk 0
   **once**, then fails `FILE_CORRUPT`.
 - `--file` takes `--text-file`'s rule through **one shared check**: the real path inside the temporary folder, one hard
-  link. Refusal copy, verbatim: `Copy the file to the temporary folder (<tmp>) first; <path> is not in it.`
+  link. The temporary folder is the account's, never the command's `TMPDIR` (design call 1): on macOS
+  `getconf DARWIN_USER_TEMP_DIR` and `/tmp`, on Linux `/tmp`, on Windows still `os.tmpdir()` until #5036. Refusal copy,
+  verbatim: `Copy the file to the temporary folder (<folders, joined by " or ">) first; <path> is not in it.`
 - The service never opens a path it is given. The MCP `harness_send` tool gets no file parameter. The phone neither
   sends nor receives files. No engine setting or permission rule changes.
 - Received folder `~/.harness/cli/data/received/<message id>/<name>` (the daemon's own data folder): folder 0700, file

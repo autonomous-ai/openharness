@@ -10,6 +10,7 @@ import { randomBytes } from 'node:crypto'
 import { linkSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
+import { accountTempFolders } from '../src/messages/command.js'
 import { LocalClient, type Frame } from './harness/client.js'
 import { CLI_ROOT, until, type IsolatedDaemon } from './harness/daemon.js'
 import { startFleet, type Fleet } from './harness/fleet.js'
@@ -89,7 +90,10 @@ describe('harness send --file on one account, end to end', () => {
   }))
 
   const send = (args: string[]) => harness(fleet.a.daemon, String(lead.tmuxPane), ['send', ...args])
-  /** A fresh 1 MiB of random bytes in A's temporary folder, the lead's TMPDIR. */
+  /**
+   * A fresh 1 MiB of random bytes in A's temporary folder, the lead's TMPDIR: inside the account's own only while the run's
+   * TMPDIR is (on macOS its default or /tmp, elsewhere /tmp), as `harness send` never takes the folder from TMPDIR.
+   */
   const tmpFile = (): { path: string; bytes: Buffer } => {
     const path = join(fleet.a.daemon.env.TMPDIR!, 'build.bin')
     const bytes = randomBytes(1024 * 1024)
@@ -150,7 +154,9 @@ describe('harness send --file on one account, end to end', () => {
       const before = (await history(onA)).length
       const sent = await send(['builder', 'the build', '--file', path])
       expect(sent.code, JSON.stringify(sent)).toBe(1)
-      expect(sent.err).toContain(`Copy the file to the temporary folder (${fleet.a.daemon.env.TMPDIR}) first; ${path} is not in it.`)
+      // The account's folders, never the pane's TMPDIR, off Windows (accountTempFolders).
+      const named = process.platform === 'win32' ? fleet.a.daemon.env.TMPDIR : accountTempFolders().join(' or ')
+      expect(sent.err).toContain(`Copy the file to the temporary folder (${named}) first; ${path} is not in it.`)
       expect((await history(onA)).length).toBe(before)
     } finally {
       // build.bin is one name again, for a test that sends it after this one.

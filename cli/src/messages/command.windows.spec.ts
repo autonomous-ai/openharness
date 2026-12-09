@@ -9,7 +9,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { readMessageFile, readSendFile, type SendFileFs, type TempFolderOs } from './command.js'
+import { accountTempFolders, readMessageFile, readSendFile, type SendFileFs, type TempFolderOs } from './command.js'
 import { type MessageError } from './model.js'
 
 const sha = (data: Buffer): string => createHash('sha256').update(data).digest('hex')
@@ -38,7 +38,9 @@ describe('a file sent from the temporary folder on this platform', () => {
     linkSync(join(dir, 'build.zip'), join(dir, 'second-name'))
     for (const path of [join(dir, 'build.zip'), join(dir, 'second-name')]) {
       expect(codeOf(() => readSendFile(path)), path).toBe('FILE_NOT_IN_TMP')
-      expect(() => readSendFile(path)).toThrow(notInTemp(tmpdir(), path))
+      // Off Windows the refusal names the account's folders, never the environment's (accountTempFolders).
+      const named = process.platform === 'win32' ? tmpdir() : accountTempFolders().join(' or ')
+      expect(() => readSendFile(path)).toThrow(notInTemp(named, path))
     }
   })
 

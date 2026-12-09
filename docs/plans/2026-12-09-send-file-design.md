@@ -43,8 +43,13 @@ The leader's answers (7546604274, and 7546738924 after the builder check):
    temporary folder, checked by real path, refusing a link out of it and a file with another name (a hard link). The
    agent copies the file there first (`cp build.zip "$TMPDIR"/`); that copy runs under the agent's own sandbox and
    permission questions, so the boundary is the one that exists today. The agent's own folder is no boundary, since
-   the command can `cd` anywhere first. The refusal says how: `Copy the file to the temporary folder (<tmp>) first;
-   <path> is not in it.` The CLI checks the size and type, then streams the bytes to the service in chunks; the
+   the command can `cd` anywhere first. The temporary folder is the account's, never what the command's own environment
+   says (`accountTempFolders`, `command.ts`): `TMPDIR` is a setting the command picks, so it would choose the folder the
+   rule allows. On macOS it is the account's own folder as the OS names it (`/usr/bin/getconf DARWIN_USER_TEMP_DIR`;
+   a failed answer counts none) and `/tmp`; on Linux `/tmp` alone. Claude Code's sandbox gives its agents a `TMPDIR`
+   under `/tmp`, so their copy counts. Windows still takes it from the environment until #5036 reads the account's
+   `TEMP` from the registry. The refusal names the folders: `Copy the file to the temporary folder (<account temp> or
+   /tmp) first; <path> is not in it.` The CLI checks the size and type, then streams the bytes to the service in chunks; the
    service never opens a path it is given. The MCP `harness_send` tool (`agentClient/mcp.ts`), which runs outside
    any sandbox, gets no file parameter in this item, for the same reason.
 2. **The sender keeps a spool copy** in the messages data folder (mode 0700) until every recipient machine holds the

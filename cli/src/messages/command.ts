@@ -42,8 +42,39 @@ Use --json for structured output.`
 
 export interface SendArgs { names: string[]; text: string; json: boolean; fyi?: boolean; file?: string }
 
-/** The temporary folder, the one place `harness send` reads a file from. */
-const tempFolders = (): string[] => [tmpdir(), '/tmp']
+/** Runs `/usr/bin/getconf <name>`; a test's own stands in for it, on any OS. */
+export type Getconf = (name: string) => string
+
+// By its absolute path: a command's PATH could name another getconf.
+const runGetconf: Getconf = (name) =>
+  execFileSync('/usr/bin/getconf', [name], { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] })
+
+/**
+ * The temporary folders, the one place `harness send` reads a file from: the account's, never what the command's own
+ * environment says. os.tmpdir() reads TMPDIR, which a command sets for itself, so it would choose the folder the rule
+ * allows. On macOS the account's own folder, which the OS names (`getconf DARWIN_USER_TEMP_DIR`), and /tmp; elsewhere
+ * /tmp alone. Claude Code's sandbox gives its agents a TMPDIR under /tmp, so a copy there still counts. A failed or odd
+ * answer from getconf counts no folder of its own: falling back to os.tmpdir() would bring the setting back.
+ * Windows still takes its folder from the environment (TEMP) until #5036 reads the account's from the registry.
+ */
+export function accountTempFolders(platform: NodeJS.Platform = process.platform, getconf: Getconf = runGetconf): string[] {
+  if (platform === 'win32') return [tmpdir(), '/tmp']
+  if (platform !== 'darwin') return ['/tmp']
+  let own = ''
+  try { own = getconf('DARWIN_USER_TEMP_DIR').trim().replace(/\/+$/, '') } catch { /* counted as none: only /tmp */ }
+  return posix.isAbsolute(own) ? [own, '/tmp'] : ['/tmp']
+}
+
+let accountFolders: string[] | undefined
+/** Asked once a process, and only when a file flag is used. */
+const tempFolders = (): string[] => (accountFolders ??= accountTempFolders())
+
+/**
+ * The folders a refusal names, each one the agent can copy into. Windows names its first alone, as it did, until #5036:
+ * its '/tmp' is a folder on the current drive no agent is told of.
+ */
+const folderNames = (folders: readonly string[], os: TempFolderOs): string =>
+  os.platform === 'win32' ? folders[0] : folders.join(' or ')
 
 /** An OS error's code (`ENOENT`, `EACCES`), never its words: those name the real path, which the agent did not type. */
 const osCode = (error: unknown): string => (error as NodeJS.ErrnoException).code ?? 'unknown error'
@@ -172,7 +203,7 @@ export function readMessageFile(path: string, folders: readonly string[] = tempF
   const read = readInTempFolder(path, folders, fs, os)
   if ('refused' in read) {
     throw new MessageError('TEXT_FILE', read.refused === 'missing' ? `There is no file at ${path}.`
-      : `Write the message to a file in the temporary folder (${folders[0]}) first; ${path} is not one.`)
+      : `Write the message to a file in the temporary folder (${folderNames(folders, os)}) first; ${path} is not one.`)
   }
   // Only the bound is read: a file past it holds more than a message's LIMITS.text characters, which the daemon refuses
   // (TOO_LONG) as it did the whole file.
@@ -192,7 +223,7 @@ export function readSendFile(path: string, folders: readonly string[] = tempFold
   if ('refused' in read) {
     if (read.refused === 'missing') throw new MessageError('FILE_UNREADABLE', `Harness could not read ${path} (${read.code}).`)
     throw read.refused === 'not_a_file' ? new MessageError('NOT_A_FILE', `${path} is not a file. Send one file; zip a folder first.`)
-      : new MessageError('FILE_NOT_IN_TMP', `Copy the file to the temporary folder (${folders[0]}) first; ${path} is not in it.`)
+      : new MessageError('FILE_NOT_IN_TMP', `Copy the file to the temporary folder (${folderNames(folders, os)}) first; ${path} is not in it.`)
   }
   if (read.bytes.length > LIMITS.fileBytes) {
     throw new MessageError('FILE_TOO_LARGE', `${path} is ${fileSizeText(Math.max(read.size, read.bytes.length))}; a file sent holds at most 20 MB.`)

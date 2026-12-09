@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import {
   chmodSync, closeSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readSync, realpathSync, rmSync, statSync,
@@ -8,8 +9,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  formatSent, paneOwner, parseSendArgs, readMessageFile, readSendFile, realInFolders, SEND_USAGE, sendCommand, sendPane,
-  type SendFileFs, type TempFolderOs,
+  accountTempFolders, formatSent, paneOwner, parseSendArgs, readMessageFile, readSendFile, realInFolders, SEND_USAGE,
+  sendCommand, sendPane, type SendFileFs, type TempFolderOs,
 } from './command.js'
 import { MessageError } from './model.js'
 import { RefusedError, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
@@ -206,6 +207,72 @@ describe('the temporary folder a file is read from', () => {
       expect(opened).toEqual([])
     } finally {
       rmSync(own, { recursive: true, force: true })
+    }
+  })
+
+  /** [path] read with no folders given, while the command's TMPDIR names a folder outside both of the account's. */
+  const readUnderOwnTmpdir = (path: string): string => {
+    const own = outsideBoth()
+    try {
+      vi.stubEnv('TMPDIR', own)
+      writeFileSync(path, 'the build')
+      expect(readMessageFile(path)).toBe('the build')
+      return readSendFile(path).bytes.toString()
+    } finally {
+      rmSync(own, { recursive: true, force: true })
+    }
+  }
+
+  // Claude Code's sandbox gives its agents a TMPDIR under /tmp (/private/tmp on macOS): a copy there still counts.
+  it.skipIf(process.platform === 'win32')('reads a file under /tmp, where a sandboxed agent\'s TMPDIR is', () => {
+    const sandbox = mkdtempSync('/tmp/claude-send-')
+    try {
+      expect(readUnderOwnTmpdir(join(sandbox, 'build.zip'))).toBe('the build')
+    } finally {
+      rmSync(sandbox, { recursive: true, force: true })
+    }
+  })
+
+  it.runIf(process.platform === 'darwin')('reads a file in the account\'s own temporary folder on macOS', () => {
+    const account = execFileSync('/usr/bin/getconf', ['DARWIN_USER_TEMP_DIR'], { encoding: 'utf8' }).trim()
+    const folder = mkdtempSync(join(account, 'send-')), outside = outsideBoth()
+    try {
+      expect(readUnderOwnTmpdir(join(folder, 'build.zip'))).toBe('the build')
+      writeFileSync(join(outside, 'secret'), 'kept')
+      expect(() => readSendFile(join(outside, 'secret'))).toThrow(
+        `Copy the file to the temporary folder (${account.replace(/\/$/, '')} or /tmp) first; ${join(outside, 'secret')} is not in it.`)
+    } finally {
+      rmSync(folder, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true })
+    }
+  })
+
+  it('is the folder macOS names for the account, and /tmp; /tmp alone when getconf fails or answers no folder', () => {
+    const asked: string[] = []
+    const answer = (text: string) => (name: string) => { asked.push(name); return text }
+    expect(accountTempFolders('darwin', answer('/var/folders/ab/cd/T/\n'))).toEqual(['/var/folders/ab/cd/T', '/tmp'])
+    expect(asked).toEqual(['DARWIN_USER_TEMP_DIR'])
+    for (const odd of ['', '\n', 'T/', '/']) expect(accountTempFolders('darwin', answer(odd)), JSON.stringify(odd)).toEqual(['/tmp'])
+    expect(accountTempFolders('darwin', () => { throw new Error('timed out') })).toEqual(['/tmp'])
+  })
+
+  it('is /tmp alone on Linux, and on Windows still the environment\'s until #5036', () => {
+    const never = () => { throw new Error('getconf is asked on macOS only') }
+    expect(accountTempFolders('linux', never)).toEqual(['/tmp'])
+    expect(accountTempFolders('freebsd', never)).toEqual(['/tmp'])
+    expect(accountTempFolders('win32', never)).toEqual([tmpdir(), '/tmp'])
+  })
+
+  it.skipIf(process.platform === 'win32')('names /tmp alone in a refusal on Linux', () => {
+    const linux: TempFolderOs = { platform: 'linux', realpath: realpathSync.native }
+    const outside = outsideBoth()
+    try {
+      writeFileSync(join(outside, 'secret'), 'kept')
+      expect(() => readSendFile(join(outside, 'secret'), accountTempFolders('linux'), undefined, linux))
+        .toThrow(`Copy the file to the temporary folder (/tmp) first; ${join(outside, 'secret')} is not in it.`)
+      expect(() => readMessageFile(join(outside, 'secret'), accountTempFolders('linux'), undefined, linux))
+        .toThrow(`Write the message to a file in the temporary folder (/tmp) first; ${join(outside, 'secret')} is not one.`)
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
     }
   })
 })
