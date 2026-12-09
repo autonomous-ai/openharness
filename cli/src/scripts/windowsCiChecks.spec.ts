@@ -324,12 +324,12 @@ describe('bounded.ps1', () => {
     expect(text()).toMatch(/ForEach-Object \{ Quote \$_ \}\) -join ' '/)
   })
 
-  /** Runs bounded.ps1 as a step calls it, with `&` and its exit code passed on, under Windows PowerShell. */
-  const runBounded = (seconds: number, args: string[], limitMs: number) => new Promise<{ code: number | null; stdout: string; ms: number }>((resolve) => {
+  /** Runs bounded.ps1 as a step calls it, with `&` and its exit code passed on, under [shell]. */
+  const runBounded = (shell: string, seconds: number, args: string[], limitMs: number) => new Promise<{ code: number | null; stdout: string; ms: number }>((resolve) => {
     const quote = (value: string) => `'${value.replace(/'/g, "''")}'`
     const script = `& ${quote(boundedPs1)} -Seconds ${seconds} -Name 'bounded test' -FilePath ${quote(process.execPath)} -ArgumentList @(${args.map(quote).join(', ')})\nexit $LASTEXITCODE`
     const started = Date.now()
-    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = '', code: number | null = null, exited = false, ms = Infinity
     const timer = setTimeout(() => { child.kill(); resolve({ code, stdout, ms }) }, limitMs)
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk })
@@ -340,46 +340,50 @@ describe('bounded.ps1', () => {
     child.stdout.on('end', () => { ms = Date.now() - started; done() })
   })
 
-  it.runIf(process.platform === 'win32')('ends on its bound while an orphan of the command holds its output, and prints it', async () => {
-    const scratch = mkdtempSync(join(tmpdir(), 'bounded-'))
-    const pidFile = join(scratch, 'sleeper.pid')
-    // The sleeper is detached and its parent exits at once, so no tree from the command reaches it, and it holds the
-    // command's stdout and stderr as esbuild's service holds node's. The command itself never exits.
-    const sleeper = `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 600000)`
-    const intermediate = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(sleeper)}], { detached: true, stdio: 'inherit' }).unref()`
-    const command = join(scratch, 'command.cjs')
-    writeFileSync(command, `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(intermediate)}], { stdio: 'inherit' })\nprocess.stdout.write('written before the bound\\n')\nsetInterval(() => {}, 1000)\n`)
-    try {
-      // Slack for Windows PowerShell's first command, which costs up to 29 s on windows-11-arm (windowsPowerShell.ts).
-      const run = await runBounded(10, [command], 90_000)
-      expect(run.ms, run.stdout).toBeLessThan(90_000)
-      expect(run.code, run.stdout).toBe(124)
-      expect(run.stdout).toContain('written before the bound')
-      expect(run.stdout).toContain('bounded test: killed after 10 s')
-      // The case is the one it says: the orphan still runs, holding the command's output.
-      expect(() => process.kill(Number(readFileSync(pidFile, 'utf8')), 0)).not.toThrow()
-    } finally {
-      if (existsSync(pidFile)) try { process.kill(Number(readFileSync(pidFile, 'utf8'))) } catch { /* already gone */ }
-      rmSync(scratch, { recursive: true, force: true })
-    }
-  }, 120_000)
+  // Both: check-install.ps1 runs it under Windows PowerShell 5.1, the OpenCode steps under pwsh 7 (`shell: pwsh`), and
+  // each PowerShell has its own Start-Process.
+  for (const shell of ['powershell.exe', 'pwsh.exe']) {
+    it.runIf(process.platform === 'win32')(`ends on its bound while an orphan of the command holds its output, and prints it, under ${shell}`, async () => {
+      const scratch = mkdtempSync(join(tmpdir(), 'bounded-'))
+      const pidFile = join(scratch, 'sleeper.pid')
+      // The sleeper is detached and its parent exits at once, so no tree from the command reaches it, and it holds the
+      // command's stdout and stderr as esbuild's service holds node's. The command itself never exits.
+      const sleeper = `require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 600000)`
+      const intermediate = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(sleeper)}], { detached: true, stdio: 'inherit' }).unref()`
+      const command = join(scratch, 'command.cjs')
+      writeFileSync(command, `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(intermediate)}], { stdio: 'inherit' })\nprocess.stdout.write('written before the bound\\n')\nsetInterval(() => {}, 1000)\n`)
+      try {
+        // Slack for Windows PowerShell's first command, which costs up to 29 s on windows-11-arm (windowsPowerShell.ts).
+        const run = await runBounded(shell, 10, [command], 90_000)
+        expect(run.ms, run.stdout).toBeLessThan(90_000)
+        expect(run.code, run.stdout).toBe(124)
+        expect(run.stdout).toContain('written before the bound')
+        expect(run.stdout).toContain('bounded test: killed after 10 s')
+        // The case is the one it says: the orphan still runs, holding the command's output.
+        expect(() => process.kill(Number(readFileSync(pidFile, 'utf8')), 0)).not.toThrow()
+      } finally {
+        if (existsSync(pidFile)) try { process.kill(Number(readFileSync(pidFile, 'utf8'))) } catch { /* already gone */ }
+        rmSync(scratch, { recursive: true, force: true })
+      }
+    }, 120_000)
 
-  it.runIf(process.platform === 'win32')('passes on the exit code of a command that exits, its arguments whole and its output printed', async () => {
-    const scratch = mkdtempSync(join(tmpdir(), 'bounded-'))
-    mkdirSync(join(scratch, 'a folder'))
-    const command = join(scratch, 'a folder', 'command.cjs')
-    writeFileSync(command, 'process.stdout.write(JSON.stringify(process.argv.slice(2)) + "\\n"); process.stderr.write("err-line\\n"); process.exitCode = 3\n')
-    const args = ['a b', 'c"d', 'e\\', '']
-    try {
-      const run = await runBounded(60, [command, ...args], 110_000)
-      expect(run.code, run.stdout).toBe(3)
-      expect(run.stdout).toContain(JSON.stringify(args))
-      expect(run.stdout).toContain('err-line')
-      expect(run.stdout).not.toContain('killed after')
-    } finally {
-      rmSync(scratch, { recursive: true, force: true })
-    }
-  }, 120_000)
+    it.runIf(process.platform === 'win32')(`passes on the exit code of a command that exits, its arguments whole and its output printed, under ${shell}`, async () => {
+      const scratch = mkdtempSync(join(tmpdir(), 'bounded-'))
+      mkdirSync(join(scratch, 'a folder'))
+      const command = join(scratch, 'a folder', 'command.cjs')
+      writeFileSync(command, 'process.stdout.write(JSON.stringify(process.argv.slice(2)) + "\\n"); process.stderr.write("err-line\\n"); process.exitCode = 3\n')
+      const args = ['a b', 'c"d', 'e\\', '']
+      try {
+        const run = await runBounded(shell, 60, [command, ...args], 110_000)
+        expect(run.code, run.stdout).toBe(3)
+        expect(run.stdout).toContain(JSON.stringify(args))
+        expect(run.stdout).toContain('err-line')
+        expect(run.stdout).not.toContain('killed after')
+      } finally {
+        rmSync(scratch, { recursive: true, force: true })
+      }
+    }, 120_000)
+  }
 })
 
 describe('the install job', () => {
