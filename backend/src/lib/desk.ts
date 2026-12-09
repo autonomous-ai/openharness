@@ -117,17 +117,21 @@ function layoutKept(layout: DeskLayout): DeskLayout {
   return out
 }
 
-/** A tab as the desk keeps it, read, seeded or laid out: every pane, and what layoutKept keeps of its layout (none if empty). */
+const samePane = (a: DeskPane, b: { machineId: string; agentId: string }): boolean =>
+  a.machineId === b.machineId && a.agentId === b.agentId
+
+/**
+ * A tab as the desk keeps it, read, seeded or laid out: every pane once, as pane.add keeps them, and what layoutKept
+ * keeps of its layout (none if empty).
+ */
 function tabKept({ layout, ...tab }: DeskTab): DeskTab {
+  const panes = tab.panes.filter((pane, i) => tab.panes.findIndex((p) => samePane(p, pane)) === i)
   const kept = layout && layoutKept(layout)
-  return kept && Object.keys(kept).length ? { ...tab, layout: kept } : tab
+  return kept && Object.keys(kept).length ? { ...tab, panes, layout: kept } : { ...tab, panes }
 }
 
 const clampIndex = (index: number | undefined, length: number): number =>
   index === undefined ? length : Math.max(0, Math.min(index, length))
-
-const samePane = (a: DeskPane, b: { machineId: string; agentId: string }): boolean =>
-  a.machineId === b.machineId && a.agentId === b.agentId
 
 /**
  * Apply one op to a copy of `tabs`. Returns the new list and whether anything changed — an op that
@@ -208,7 +212,7 @@ export function applyDeskOp(tabs: DeskTab[], op: DeskOp): { tabs: DeskTab[]; cha
       let changed = false
       for (const tab of op.tabs) {
         if (at(tab.id) >= 0 || next.length >= DESK_MAX_TABS) continue
-        next.push(tabKept({ ...tab, panes: [...tab.panes] }))
+        next.push(tabKept(tab))
         changed = true
       }
       return { tabs: next, changed }
