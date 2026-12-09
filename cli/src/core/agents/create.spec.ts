@@ -71,9 +71,7 @@ vi.mock('../../engines/kit/nativePlugin.js', () => ({
   prepareNativePlugin: vi.fn(() => ({ verify: () => {}, commit: async () => ({ verify: () => {} }) })),
   prepareNativePluginRemoval: vi.fn(() => ({ verify: () => {}, commit: async () => ({ verify: () => {} }) })),
 }))
-vi.mock('../../engines/kit/nativeHookFiles.js', async () => ({
-  // The real hold, so a publication refused before it prepares anything (lib/publishedGridConfig.ts) throws what it does.
-  HookPreparationHeld: (await vi.importActual<typeof import('../../engines/kit/hookHeld.js')>('../../engines/kit/hookHeld.js')).HookPreparationHeld,
+vi.mock('../../engines/kit/nativeHookFiles.js', () => ({
   runHookPreparation: async (_files: string[], work: () => Promise<unknown>) => work(),
   hookPreparationRoutes: () => ({ verify: () => {}, keys: [] }),
 }))
