@@ -40,7 +40,7 @@ void pod_pet_draw(ht_scene_t *s, int x, int y, int side, const char *engine, pod
 void pod_pet_draw_flat(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
                        uint32_t clock_ms, uint32_t started_ms, uint32_t ground_rgb, unsigned zoom8);
 // pod_pet_draw on the black screens (the agent room, Talk, the Max): the pet's black twin where it has one (Codex's, without the warm rim its
-// edges carry), the pet itself otherwise. The same runs in the same places as pod_pet_draw; the listening waves still fade toward white (#4941).
+// edges carry), the pet itself otherwise. The same runs in the same places as pod_pet_draw; the listening waves fade toward black (#4941).
 void pod_pet_draw_black(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
                         uint32_t clock_ms, uint32_t started_ms, unsigned zoom8);
 uint32_t pod_pet_next_beat_ms(const char *engine, pod_scene_t scene, uint32_t clock_ms, uint32_t started_ms);
