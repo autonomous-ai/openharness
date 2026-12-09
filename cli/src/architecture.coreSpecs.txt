@@ -1011,9 +1011,11 @@ testing/dialAppEval/tierA/world.spec.ts
 testing/fakeEngineHelpProbe.spec.ts
 testing/hookInstallOutcome.spec.ts
 testing/isolatedTmux.spec.ts
+testing/localDaemon.spec.ts
 testing/nativeResumeSocket.spec.ts
 testing/registryDeadline.spec.ts
 testing/socketPathRoom.spec.ts
+testing/stackReadyLine.spec.ts
 testing/testPath.spec.ts
 testing/vitestSetupVariables.spec.ts
 tui/index.spec.ts
