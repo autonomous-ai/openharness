@@ -380,8 +380,14 @@ describe('owner authority and read-only observation', () => {
       owner.receive(client.id, 'observer_input', client.cipher.seal({ type, payload }) as any)
     const keys = (streamId: string) => Buffer.from(encodeTerminalLocal({ kind: TerminalBinaryKind.input, streamId, seq: 0,
       bytes: Buffer.from('ls\r'), compressed: false })!)
-    /** A keystroke as the guest's relay seals it: the local API's binary frame, in base64. */
-    const keystroke = (client: Client, streamId: string) => input(client, 'binary', { bytes: keys(streamId).toString('base64') })
+    /** `bytes` as the guest's relay cuts a frame (relay.ts): pieces of 32 KiB of the local API's binary frame, in
+     *  base64, in order. */
+    const piecesOf = (bytes: Buffer) => [...Array(Math.ceil(bytes.length / (32 * 1024))).keys()].map((piece, _, all) =>
+      ({ bytes: bytes.subarray(piece * 32 * 1024, (piece + 1) * 32 * 1024).toString('base64'), piece, pieces: all.length }))
+    /** A keystroke as the guest's relay seals it: one piece. */
+    const keystroke = (client: Client, streamId: string) => input(client, 'binary', piecesOf(keys(streamId))[0])
+    const pasteOf = (streamId: string, length: number) => Buffer.from(encodeTerminalLocal({ kind: TerminalBinaryKind.paste,
+      streamId, seq: 0, bytes: Buffer.alloc(length, 'p'), compressed: false })!)
     /** The guest takes control, and the daemon gives it `streamId`. */
     async function take(client: Client, streamId = S1) {
       await input(client, 'terminal_open', { ...OPEN, requestId: 'take', takeover: true })
@@ -460,6 +466,51 @@ describe('owner authority and read-only observation', () => {
       await keystroke(ken, S1)
       expect(link.sendBinary).toHaveBeenCalledTimes(1)
       expect(Buffer.from(link.sendBinary.mock.calls[0][0]).equals(keys(S1))).toBe(true)
+    })
+
+    // A write guest pastes and drops files as the owner does (#5035): its relay cuts each binary frame into pieces to
+    // cross the guest path, and an upload's start, chunks and cancel go as the owner's own remote pane sends them.
+    it('joins a write guest\'s pieces and forwards its upload, answered by its stream', async () => {
+      await write()
+      const ken = await connect()
+      await take(ken)
+      read(ken)
+      const begin = { streamId: S1, uploadKind: 'file', totalBytes: 100 * 1024, filename: 'notes.txt' }
+      await input(ken, 'terminal_chunked_upload_begin', { ...begin, requestId: 'forged', path: '/etc/passwd' })
+      const chunk = Buffer.from(encodeTerminalLocal({ kind: TerminalBinaryKind.pasteFile, streamId: S1, seq: 0,
+        bytes: Buffer.alloc(100 * 1024, 'f'), compressed: false })!)
+      const paste = pasteOf(S1, 200 * 1024)
+      for (const piece of [...piecesOf(chunk), ...piecesOf(paste)]) await input(ken, 'binary', piece)
+      await input(ken, 'terminal_chunked_upload_cancel', { streamId: S1 })
+      expect(link.send.mock.calls.slice(1)).toEqual([['terminal_chunked_upload_begin', begin],
+        ['terminal_chunked_upload_cancel', { streamId: S1 }]])
+      expect(link.sendBinary.mock.calls.map(([bytes]) => Buffer.from(bytes))).toEqual([chunk, paste])
+      const answers = [
+        { type: 'terminal_chunked_upload_begin_result', payload: { streamId: S1, accepted: true } },
+        { type: 'terminal_chunked_upload_progress', payload: { streamId: S1, bytesWritten: 102400, totalBytes: 102400 } },
+        { type: 'terminal_paste_file_result', payload: { streamId: S1, path: '/data/paste-drops/a1b2c3d4-notes.txt' } },
+      ]
+      for (const { type, payload } of answers) link.daemon.frame(type, payload)
+      expect(read(ken)).toEqual(answers)
+    })
+
+    it('drops a write guest\'s half-joined frame at a revoke, and sends only terminal_close', async () => {
+      await write()
+      const ken = await connect()
+      await take(ken)
+      timeline(ken)
+      const pieces = piecesOf(pasteOf(S1, 100 * 1024))
+      for (const piece of pieces.slice(0, 2)) await input(ken, 'binary', piece)
+      await owner.manage('harness_share_invite', { agentId: 'agent', emails: ['ken@example.com'], permission: 'read' })
+      for (const piece of pieces.slice(2)) await input(ken, 'binary', piece)
+      expect(timeline(ken)).toEqual(['link terminal_close', 'terminal_closed WRITE_REMOVED', 'terminal_error VIEW_ONLY',
+        'terminal_error VIEW_ONLY'])
+      // Given write again, its next frame starts afresh.
+      await write()
+      await take(ken, S2)
+      const next = pasteOf(S2, 100 * 1024)
+      for (const piece of piecesOf(next)) await input(ken, 'binary', piece)
+      expect(link.sendBinary.mock.calls.map(([bytes]) => Buffer.from(bytes))).toEqual([next])
     })
 
     // Input travels only in `observer_input`, which the server passes for a live write share alone: input outside it, or

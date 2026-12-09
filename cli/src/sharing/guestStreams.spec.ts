@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { deflateSync } from 'node:zlib'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentClientError } from '../agentClient/daemon.js'
@@ -30,6 +30,18 @@ const openFrame = (requestId: unknown, extra: Payload = {}): Payload =>
   ({ protocolVersion: 3, requestId, agentId: 'agent-1', cols: 80, rows: 24, compression: ['zlib'], ...extra })
 const bytesOf = (kind: TerminalBinaryKind, streamId: string): Uint8Array =>
   encodeTerminalLocal({ kind, streamId, seq: 0, bytes: Buffer.from('ls\r'), compressed: false })!
+/** A frame of `length` bytes as the owner's local API takes it. */
+const frameOf = (kind: TerminalBinaryKind, streamId: string, length: number): Buffer =>
+  Buffer.from(encodeTerminalLocal({ kind, streamId, seq: 0, bytes: Buffer.alloc(length, kind), compressed: false })!)
+/** `bytes` as the guest's relay cuts a frame (relay.ts): pieces of 32 KiB, in order. */
+const piecesOf = (bytes: Uint8Array): Payload[] => {
+  const pieces = Math.ceil(bytes.length / (32 * 1024))
+  return [...Array(pieces).keys()].map(piece => ({ piece, pieces,
+    bytes: Buffer.from(bytes.subarray(piece * 32 * 1024, (piece + 1) * 32 * 1024)).toString('base64') }))
+}
+/** Guests enough to fill what Share holds of half-joined frames, each with its stream. */
+const many = (count: number) => [...Array(count).keys()]
+  .map(n => ({ connId: `observer:${n}`, streamId: `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111` }))
 
 function setup() {
   const links: FakeLink[] = []
@@ -54,6 +66,15 @@ function holdConnect(t: Setup): () => void {
 
 /** The tagged id Share gave the guest's last open on the connection. */
 const lastOpenId = (t: Setup): string => t.link().sent.findLast(([type]) => type === 'terminal_open')![1].requestId as string
+
+/** A guest's whole frame, piece by piece. */
+async function give(t: Setup, connId: string, bytes: Uint8Array): Promise<void> {
+  for (const piece of piecesOf(bytes)) await t.guests.piece(connId, piece)
+}
+/** A frame by its digest: a frame of 512 KiB compared byte by byte took seconds. */
+const digest = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
+/** What went on the connection's binary side, in order, by digest. */
+const forwarded = (t: Setup) => t.link().bytes.map(digest)
 
 /** A guest's open, answered by the daemon with [streamId]: controlling unless [readOnly]. */
 async function ready(t: Setup, connId: string, guest: { agentId: string; name: string }, requestId: string, streamId: string,
@@ -153,7 +174,7 @@ describe("write guests' streams on the tool connection", () => {
     t.link().sent.length = 0
     await t.guests.frame(A, dana, 'terminal_ack', { streamId: S2, lastSeq: 1 }, false)
     await t.guests.frame(A, dana, 'terminal_resize', { cols: 100, rows: 30 }, false)
-    for (const type of ['terminal_input', 'terminal_paste', 'terminal_chunked_upload_begin', 'agent_send', 'agent_settings']) {
+    for (const type of ['terminal_input', 'terminal_paste', 'terminal_paste_file', 'agent_send', 'agent_settings']) {
       await t.guests.frame(A, dana, type, { streamId: S1, content: 'rm -rf ~' }, false)
     }
     expect(t.link().sent).toEqual([])
@@ -225,18 +246,169 @@ describe("write guests' streams on the tool connection", () => {
       .toEqual([[`g1:${longest}`, ['zlib', 'none']], ['g1:7.5', []], ['g1:r2', []]])
   })
 
-  it("forwards only keystrokes and pastes on the guest's own stream", async () => {
+  it("forwards only keystrokes, pastes and upload chunks on the guest's own stream", async () => {
     const t = setup()
     await ready(t, A, dana, 'r1', S1)
-    const keys = bytesOf(TerminalBinaryKind.input, S1), paste = bytesOf(TerminalBinaryKind.paste, S1)
-    await t.guests.binary(A, keys)
-    await t.guests.binary(A, paste)
-    await t.guests.binary(A, bytesOf(TerminalBinaryKind.output, S1))
-    await t.guests.binary(A, bytesOf(TerminalBinaryKind.imagePaste, S1))
-    await t.guests.binary(A, bytesOf(TerminalBinaryKind.input, S2))
-    await t.guests.binary(B, keys)
-    await t.guests.binary(A, new Uint8Array([1, 2, 3]))
-    expect(t.link().bytes.map(bytes => [...bytes])).toEqual([[...keys], [...paste]])
+    await ready(t, B, eli, 'r1', S2)
+    const sent = [TerminalBinaryKind.input, TerminalBinaryKind.paste, TerminalBinaryKind.imagePaste, TerminalBinaryKind.pasteFile]
+      .map(kind => Buffer.from(bytesOf(kind, S1)))
+    for (const bytes of sent) await give(t, A, bytes)
+    await give(t, A, bytesOf(TerminalBinaryKind.output, S1))
+    await give(t, A, bytesOf(TerminalBinaryKind.browser, S1))
+    // Another guest's stream, and a stream nobody opened here.
+    await give(t, A, bytesOf(TerminalBinaryKind.input, S2))
+    await give(t, B, bytesOf(TerminalBinaryKind.paste, S1))
+    await give(t, A, bytesOf(TerminalBinaryKind.input, S3))
+    await give(t, A, new Uint8Array([1, 2, 3]))
+    expect(forwarded(t)).toEqual(sent.map(digest))
+  })
+
+  // A write guest pastes and drops files as the owner does (#5035). Its relay cuts each frame into pieces of at most
+  // 32 KiB to cross the guest path, and Share joins them back, one frame a guest at a time.
+  it("joins a guest's pieces into one paste frame, and an upload's chunks", async () => {
+    const t = setup()
+    await ready(t, A, dana, 'r1', S1)
+    await ready(t, B, eli, 'r1', S2)
+    t.measure.mockClear()
+    const paste = frameOf(TerminalBinaryKind.paste, S1, 200 * 1024)
+    const image = frameOf(TerminalBinaryKind.imagePaste, S2, 256 * 1024)
+    const file = frameOf(TerminalBinaryKind.pasteFile, S1, 256 * 1024)
+    const [pasted, imaged] = [piecesOf(paste), piecesOf(image)]
+    expect([pasted.length, imaged.length]).toEqual([7, 9])
+    // Two guests' frames at once, their pieces between each other's: nothing goes before a frame's last piece.
+    for (let piece = 0; piece < 6; piece++) { await t.guests.piece(A, pasted[piece]); await t.guests.piece(B, imaged[piece]) }
+    expect(forwarded(t)).toEqual([])
+    await t.guests.piece(A, pasted[6])
+    for (const piece of imaged.slice(6)) await t.guests.piece(B, piece)
+    await give(t, A, file)
+    expect(forwarded(t)).toEqual([paste, image, file].map(digest))
+    expect(t.measure).not.toHaveBeenCalled()
+  })
+
+  it('drops a frame whose piece comes out of order, too large or past the kind\'s limit', async () => {
+    const t = setup()
+    await ready(t, A, dana, 'r1', S1)
+    t.measure.mockClear()
+    const paste = frameOf(TerminalBinaryKind.paste, S1, 100 * 1024), [first, second, third, last] = piecesOf(paste)
+    const broken: Payload[][] = [
+      [first, third, last], [first, second, second, third, last], [second, third, last], [first, first, second, third, last],
+      [first, { ...second, pieces: 5 }, third, last], [first, { ...second, bytes: Buffer.alloc(32 * 1024 + 1).toString('base64') }, third, last],
+      [first, { ...second, piece: '1' }, third, last],
+    ]
+    for (const pieces of broken) {
+      for (const piece of pieces) await t.guests.piece(A, piece)
+      // What is left of a broken frame goes nowhere, and the guest's next frame starts afresh.
+      await give(t, A, paste)
+    }
+    expect(forwarded(t)).toEqual(broken.map(() => digest(paste)))
+    // A piece out of turn drops the frame, and so does each of the frame's pieces after it.
+    expect(t.measure.mock.calls.slice(0, 2)).toEqual([['input_refused_piece'], ['input_refused_piece']])
+    expect(new Set(t.measure.mock.calls.map(([name]) => name))).toEqual(new Set(['input_refused_piece']))
+    t.measure.mockClear()
+    // An upload's chunk is at most the core's 256 KiB: one larger is dropped whole; a paste of that size goes.
+    for (const kind of [TerminalBinaryKind.imagePaste, TerminalBinaryKind.pasteFile]) await give(t, A, frameOf(kind, S1, 256 * 1024 + 1))
+    const longer = frameOf(TerminalBinaryKind.paste, S1, 256 * 1024 + 1)
+    await give(t, A, longer)
+    expect(forwarded(t).slice(broken.length)).toEqual([digest(longer)])
+  })
+
+  it('holds one frame a guest and at most 16 MiB across guests', async () => {
+    const t = setup()
+    const guests = many(33)
+    for (const { connId, streamId } of guests) await ready(t, connId, dana, 'r1', streamId)
+    t.measure.mockClear()
+    // 512 KiB frames, 16 pieces each: 32 of them are 16 MiB.
+    const frames = guests.map(({ streamId }) => frameOf(TerminalBinaryKind.paste, streamId, 16 * 32 * 1024 - 36))
+    const cut = frames.map(piecesOf)
+    for (const [n, { connId }] of guests.entries()) await t.guests.piece(connId, cut[n][0])
+    expect(t.measure.mock.calls).toEqual([['input_refused_busy']])
+    // The refused frame's pieces go nowhere as they come, and its guest's next frame is refused while the others wait.
+    const last = guests[32].connId
+    for (const piece of cut[32].slice(1)) await t.guests.piece(last, piece)
+    await give(t, last, frames[32])
+    expect(t.measure.mock.calls).toEqual([['input_refused_busy'], ['input_refused_busy']])
+    // One completes, and the next frame is held.
+    for (const piece of cut[0].slice(1)) await t.guests.piece(guests[0].connId, piece)
+    await give(t, last, frames[32])
+    expect(forwarded(t)).toEqual([frames[0], frames[32]].map(digest))
+    for (let piece = 1; piece < 16; piece++) for (let n = 1; n < 32; n++) await t.guests.piece(guests[n].connId, cut[n][piece])
+    expect(forwarded(t)).toEqual([frames[0], frames[32], ...frames.slice(1, 32)].map(digest))
+    expect(t.measure).toHaveBeenCalledTimes(2)
+  })
+
+  it('lets go what half-joined frames held when the tool connection is lost', async () => {
+    const t = setup()
+    const guests = many(33)
+    for (const { connId, streamId } of guests.slice(0, 32)) await ready(t, connId, dana, 'r1', streamId)
+    const frames = guests.map(({ streamId }) => frameOf(TerminalBinaryKind.paste, streamId, 16 * 32 * 1024 - 36))
+    const cut = frames.map(piecesOf)
+    for (let n = 0; n < 32; n++) await t.guests.piece(guests[n].connId, cut[n][0])
+    t.link().daemon.closed(CLOSED)
+    t.measure.mockClear()
+    // Their streams are gone: what is left of their frames goes nowhere as it comes, and holds nothing.
+    await ready(t, guests[32].connId, eli, 'r1', guests[32].streamId)
+    await give(t, guests[32].connId, frames[32])
+    for (let piece = 1; piece < 16; piece++) for (let n = 0; n < 32; n++) await t.guests.piece(guests[n].connId, cut[n][piece])
+    expect(forwarded(t)).toEqual([digest(frames[32])])
+    expect(t.measure.mock.calls).toEqual([['write_stream_opened']])
+  })
+
+  // A revoke closes the guest's streams first (`closeGuest`): what it had half sent goes with them.
+  it('a revoke between pieces drops the frame and sends only terminal_close', async () => {
+    const t = setup()
+    await ready(t, A, dana, 'r1', S1)
+    const [first, second] = piecesOf(frameOf(TerminalBinaryKind.paste, S1, 100 * 1024))
+    await t.guests.piece(A, first)
+    await t.guests.piece(A, second)
+    t.link().sent.length = 0
+    await t.guests.closeGuest(A, 'removed')
+    expect(t.link().sent).toEqual([['terminal_close', { streamId: S1 }]])
+    expect(forwarded(t)).toEqual([])
+    // Given write again, its next frame starts afresh.
+    await ready(t, A, dana, 'r2', S2)
+    const next = frameOf(TerminalBinaryKind.paste, S2, 100 * 1024)
+    await give(t, A, next)
+    expect(forwarded(t)).toEqual([digest(next)])
+  })
+
+  it('rebuilds an upload\'s start and cancel from typed fields alone', async () => {
+    const t = setup()
+    await ready(t, A, dana, 'r1', S1)
+    t.link().sent.length = 0
+    const extra = { requestId: 'g9:1', agentId: 'agent-2', path: '/etc/passwd' }
+    const begin = (payload: Payload) => t.guests.frame(A, dana, 'terminal_chunked_upload_begin', { streamId: S1, ...payload, ...extra }, false)
+    await begin({ uploadKind: 'file', totalBytes: 20 * 1024 * 1024, filename: 'n'.repeat(255) })
+    await begin({ uploadKind: 'image', totalBytes: 1 })
+    // A name the guest may leave out goes without it when it is not 1 to 255 characters: the core refuses a file with
+    // no name, and says so.
+    for (const filename of ['', 'n'.repeat(256), 5]) await begin({ uploadKind: 'file', totalBytes: 10, filename })
+    // One missing what it needs, or out of its bounds, reaches nothing.
+    const broken: Payload[] = [{ uploadKind: 'video', totalBytes: 10 }, { totalBytes: 10 }, { uploadKind: 'image', totalBytes: 0 },
+      { uploadKind: 'file', totalBytes: 20 * 1024 * 1024 + 1, filename: 'a' }, { uploadKind: 'image', totalBytes: '10' },
+      { uploadKind: 'image', totalBytes: 1.5 }, { uploadKind: 'image' }]
+    for (const payload of broken) await begin(payload)
+    await t.guests.frame(A, dana, 'terminal_chunked_upload_cancel', { streamId: S1, ...extra }, false)
+    expect(t.link().sent).toEqual([
+      ['terminal_chunked_upload_begin', { streamId: S1, uploadKind: 'file', totalBytes: 20 * 1024 * 1024, filename: 'n'.repeat(255) }],
+      ['terminal_chunked_upload_begin', { streamId: S1, uploadKind: 'image', totalBytes: 1 }],
+      ...[0, 1, 2].map(() => ['terminal_chunked_upload_begin', { streamId: S1, uploadKind: 'file', totalBytes: 10 }]),
+      ['terminal_chunked_upload_cancel', { streamId: S1 }],
+    ])
+  })
+
+  it("hands an upload's answers to the guest whose stream it is", async () => {
+    const t = setup()
+    await ready(t, A, dana, 'r1', S1)
+    await ready(t, B, eli, 'r1', S2)
+    t.toGuest.mockClear()
+    const answers: Array<[string, Payload]> = [
+      ['terminal_chunked_upload_begin_result', { streamId: S1, accepted: true }],
+      ['terminal_chunked_upload_progress', { streamId: S1, bytesWritten: 262144, totalBytes: 524288 }],
+      ['terminal_paste_file_result', { streamId: S1, path: '/data/paste-drops/a1b2c3d4-notes.txt' }],
+      ['terminal_paste_image_result', { streamId: S2 }],
+    ]
+    for (const [type, payload] of answers) t.link().daemon.frame(type, payload)
+    expect(t.toGuest.mock.calls).toEqual(answers.map(([type, payload]) => [payload.streamId === S1 ? A : B, type, payload]))
   })
 
   it('hands each answer to the guest that asked, under its own request id', async () => {
@@ -290,8 +462,8 @@ describe("write guests' streams on the tool connection", () => {
     t.toGuest.mockClear()
     await t.guests.frame(A, dana, 'terminal_ack', { streamId: S2, lastSeq: 9 }, false)
     await t.guests.frame(A, dana, 'terminal_resize', { streamId: S2, cols: 1, rows: 1, requestId: 'g2:r2' }, false)
-    await t.guests.binary(A, bytesOf(TerminalBinaryKind.input, S2))
-    await t.guests.binary(A, bytesOf(TerminalBinaryKind.paste, S2))
+    await give(t, A, bytesOf(TerminalBinaryKind.input, S2))
+    await give(t, A, bytesOf(TerminalBinaryKind.paste, S2))
     await t.guests.frame(A, dana, 'terminal_open', openFrame('g2:r2'), true)
     expect(t.link().sent).toEqual([['terminal_open', expect.objectContaining({ requestId: 'g1:g2:r2', viewId: A, client: { kind: 'guest', name: 'Dana' } })]])
     expect(t.link().bytes).toEqual([])
