@@ -101,6 +101,7 @@ Agent traffic never interrupts the person. Harness alerts only when the rate lim
 harness send <name>[,<name>…] "text"      # or --text-file PATH, a file in the temporary folder
 harness send                              # who is in this tab, the rules, and your last messages
 harness send <name> --fyi "text"          # news no one must act on now: it waits for their next tool call
+harness send <name> "text" --file PATH    # and one file, from the temporary folder (Files, below)
 ```
 
 `<name>` is a harness's name as the roster shows it; a unique prefix is enough. A name is the session's title, so two harnesses
@@ -303,6 +304,78 @@ Per sender: 30 messages in 10 minutes, then `RATE_LIMITED` and an alert to the p
 characters, eight recipients. Per daemon: the last 2,000 messages of history per tab and 500 deliveries
 waiting. Every limit refuses explicitly; nothing is silently dropped.
 
+Files (below; MB means MiB):
+
+| Limit | Value | Refusal |
+|---|---|---|
+| A file outside the temporary folder, a link out of it, or a hard link | — | `FILE_NOT_IN_TMP`, with how to copy it there |
+| Not a regular file (a folder, a device) | — | `NOT_A_FILE` |
+| File size | 20 MB, one file a message | `FILE_TOO_LARGE` |
+| Files from one harness into one tab | 100 MB per 10 minutes, each file once however many machines get it | `FILE_BUDGET`, with when it frees (the sender; the receiver too, for another account's sender) |
+| The sender's spool | 500 MB per machine | `FILE_BUDGET` ("too many files still on their way") |
+| Received files | about 500 MB per machine; first whole files whose message never came, idle 10 minutes, then the oldest delivered | `RECEIVED_FULL` when only files still waiting remain |
+| A receiver whose disk is full | — | `DISK_FULL` |
+| Files arriving on one machine | 30 from one harness, 500 in all | `RATE_LIMITED`, sent again later |
+| A shared tab's relay | 10 file frames per 1.1 s per tab, a computer's chunks and its replies together; 4 chunks in flight per tab | none: paced |
+| A file not delivered | 7 days | `FILE_EXPIRED`, the spool copy deleted |
+| A file damaged on the way | sent again once | `FILE_CORRUPT` |
+| A receiver without files | — | `FILE_UNSUPPORTED` ("update Harness on <machine name>"; another account's: "<owner>'s computer's Harness cannot take files") |
+
+### Files
+
+December 9, 2026 ([design](../plans/2026-12-09-send-file-design.md), #4995). `harness send <name> "text" --file PATH`
+gives every named teammate the text and a checked copy of one file, on this machine, another of the person's, or
+another account's through a shared tab.
+
+- **The path.** `--file` takes `--text-file`'s rule, through one shared check: the file's real path is in the
+  temporary folder, under one name. `harness send` runs with no permission question and, on Codex, outside the
+  sandbox, so it never reads for an agent what the agent could not read itself. The agent copies the file there first
+  (`cp build.zip "$TMPDIR"/`), under its own sandbox and questions: `Copy the file to the temporary folder (<tmp>)
+  first; <path> is not in it.` The CLI checks the type and size and streams the bytes in 64 KiB chunks over its local
+  line; the service never opens a path it is given. The MCP `harness_send` tool takes no file, for the same reason.
+- **The spool.** The sender's service writes the chunks to `<data>/agent-messages/outgoing/`, checks size and SHA-256,
+  records the message with a `file` header (name, size, SHA-256), and `harness send` returns: the source may then
+  change or go. The spool copy is deleted once every recipient machine holds the whole file, or has failed.
+- **Hand-overs.** A file message's hand-overs are kept in `file-outbox.json` beside `state.json`, never in the outbox
+  a release without files reads: an older release rewrites `state.json` with only the keys it knows, and would send
+  the text alone. After a downgrade such a message waits unsent; after an upgrade it goes on, or `FILE_EXPIRED` ends it.
+  The file messages themselves, with their deliveries here, are kept in `file-messages.json`, never in `state.json`,
+  where an older release would type a waiting one's text alone and list it for `harness send` alone without its file:
+  while an older release runs such a message waits unseen, and after an upgrade it is delivered with its file.
+- **To another machine.** Each machine is opened with `file_begin` (the header), then gets the chunks as `file_chunk`,
+  4 in flight; its answers name its highest whole chunk, and a lost link resumes from there. Last, today's `deliver`,
+  which the receiver takes only once the file is whole. The person's own machines go over the paired relay; another
+  account's, sealed in the shared tab's requests, each under its 128 KiB frame. Files take at most half of a shared
+  tab's relay on each computer: 10 file frames per 1.1 s per tab, its chunks and its replies to another's chunks
+  together, and 4 chunks in flight per tab; messages are never held for a file. 20 MB reaches one machine of another
+  account in about 32 s. Chunks are not messages and count toward no message limit.
+- **The receiver.** It writes `<received>/<message id>/<name>.part`, checks size and SHA-256, renames it into place,
+  and only then delivers the message, whose last line is `File: <absolute local path> (<size>)`. An agent never sees a
+  half-written file. A damaged file is sent again from the start once, then fails `FILE_CORRUPT`. On one machine the
+  spool copy is copied into the received folder the same way. An agent that reads its messages with `harness send`
+  alone reads the `File:` line too.
+- **The received folder.** `<received>/<message id>/<name>`, folder 0700, file 0600, never executable. `<received>`
+  is `received` in the daemon's own data folder: `~/.harness/cli/data/received`
+  (`%USERPROFILE%\.harness\cli\data\received` on Windows), and on Linux's XDG layout
+  `~/.local/share/harness/cli/data/received`; it moves with the data folder. Each daemon on a computer has its own, as
+  the sweep takes a file whose message its daemon does not hold. The name is cleaned on both sides: only its last
+  segment is kept; `.` and `..` become `_`; `< > : " | ? *`, control and format characters (bidi, zero-width) become
+  `_`; a name ending in `.part` ends in `_part` instead; Windows reserved names (`CON`, `COM1`…) are prefixed with `_`;
+  trailing dots and spaces are removed; it is cut to 200 bytes, keeping an extension of up to 20 bytes. A file is only
+  written, never opened or run. An agent on default settings may be asked once before it reads the folder, which is
+  outside its working folders; the engines' settings stay their defaults.
+- **Old daemons.** An older receiver refuses the unknown `file_begin`, and the sender fails that machine with
+  `FILE_UNSUPPORTED` before any text goes. The message and its file are delivered together or fail together. An older
+  Desktop shows the message without its file.
+- **The sweep.** At the service's start and hourly: received folders older than 7 days; `.part` files no transfer
+  owns, older than 1 hour; whole files whose message never came, idle 10 minutes; then, over 500 MB, the oldest
+  received files whose message has reached its pane (never one still waiting); and the spool copies of finished or
+  expired messages.
+- **What the person sees.** Show Agent Messages shows `<name> · <size>` under the message's first line; nothing to
+  click. The phone neither sends nor receives files.
+- **Logs and measures.** Named log lines only (`[agent-files] spooled`, `handed over`, `received`, `refused`,
+  `swept`, `sweep failed`): bytes, counts, seconds and failure codes, never a file's content, name, path or an id.
+
 ### Keys from the leader
 
 December 8, 2026 ([design](../plans/2026-12-08-leader-sends-keys-design.md), #4886). The tab's leader unsticks a
@@ -403,5 +476,14 @@ Experimental, its conversation views on desktop and mobile, and the backend's `t
 - In unit tests (`messages/*.spec.ts`): drafts, dialogs and refusals that may have typed; parking; restarts and a
   new core giving attempts back; a moved, stopped or restarted harness; the hand-over to another machine and its
   status over a fake relay. Not yet end to end: two daemons over the real relay.
+- Files: the name, header and limits (`messages/fileName.spec.ts`, `model.spec.ts`), budget and pacer
+  (`files.spec.ts`), the local line (`rpc.spec.ts`), spool and received folder (`fileSpool.spec.ts`,
+  `fileReceive.spec.ts`), `--file` (`command.spec.ts`), the hand-overs and the file messages with their deliveries
+  here kept apart through a downgrade (`store.spec.ts`),
+  the service on one and two machines and the sweep (`service.files.spec.ts`), shared tabs
+  (`service.sharedTabs.spec.ts`), and Windows paths on Windows CI (`fileReceive.windows.spec.ts`,
+  `command.windows.spec.ts`). End to end: one account, same machine and two (`e2e/agentFiles.e2e.ts`); another
+  account through a shared tab on the real backend (`e2e/sharedTabs.e2e.ts`). Desktop's row: `agent_messages_test.dart`, `agent_messages_view_test.dart`, and the
+  gallery's `agent-messages` images.
 - Measured: the hook's cost per tool call with nothing waiting.
 - Not claimed: model behavior (whether agents ask at the right moments) until a real team runs on it.

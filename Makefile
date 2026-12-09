@@ -4,7 +4,7 @@
 #   make install-cli ARGS="--no-restart"
 #   make release-cli ARGS="--dry-run"
 
-.PHONY: validate merge-pr desktop-test cli-test install-cli upload-cli-install-sh upload-cli-install-ps1 release-cli mcpb release-backend release-desktop release-device release-web remote-machine upload-circle upload-pro device-test
+.PHONY: validate merge-pr desktop-test cli-test install-cli upload-cli-install-sh upload-cli-install-ps1 release-cli mcpb release-backend release-desktop release-device release-web remote-machine upload-circle upload-pro upload-max device-test
 
 ## validate: bounded independent checks with logs and a source/timing receipt.
 ## See docs/validation-and-release.md. ARGS="path/to/plan.json".
@@ -122,6 +122,11 @@ upload-circle:
 ## ARGS="--check-only BIN" to just vet an image. See devices/harness-pro/firmware/README.md.
 upload-pro:
 	bash devices/harness-pro/firmware/scripts/upload-firmware.sh $(ARGS)
+
+## upload-max: the same for the Harness Max, with the Pro's script: it writes only the manifest's harness-max key and
+## refuses an app that is not harness_max. ARGS as for upload-pro.
+upload-max:
+	bash devices/harness-pro/firmware/scripts/upload-firmware.sh --board max $(ARGS)
 
 ## device-test: the firmware's host-side unit tests — frame codec, machine list, carousel ring.
 ##

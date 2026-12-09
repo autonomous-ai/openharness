@@ -1676,6 +1676,11 @@ class AppNotifier extends ChangeNotifier {
   Future<void> deskFetchForTest() => _deskFetch();
   @visibleForTesting
   Future<void> deskFlushForTest() => _deskFlush();
+
+  /// A write's body bound in place of [deskWriteMaxBytes], so a test sizes
+  /// writes without building megabytes of ops.
+  @visibleForTesting
+  int? deskWriteMaxBytesForTest;
   @visibleForTesting
   void persistLayoutForTest() => _persistLayout();
   String _activeSwarmId = 'swarm-1';
@@ -10611,6 +10616,16 @@ class AppNotifier extends ChangeNotifier {
   final StreamController<NewDeviceNotice> _deviceJoins =
       StreamController<NewDeviceNotice>.broadcast();
   Stream<NewDeviceNotice> get deviceJoins => _deviceJoins.stream;
+
+  /// Each desk write the backend refused for good ([_deskDropRefused]), at most one a minute: the
+  /// workspace says a tab change did not sync. Broadcast: with nobody listening, it is dropped,
+  /// like [deviceJoins].
+  final StreamController<void> _deskWriteRefusals =
+      StreamController<void>.broadcast();
+  Stream<void> get deskWriteRefusals => _deskWriteRefusals.stream;
+
+  /// When [deskWriteRefusals] last said so.
+  DateTime? _deskRefusalSaid;
 
   /// Devices taken out of the account by another device, not yet dismissed. Not persisted: the
   /// history is the durable record.
@@ -20022,9 +20037,12 @@ class AppNotifier extends ChangeNotifier {
   // ── desk sync ────────────────────────────────────────────────────────────
 
   /// Which tabs are the desk's business: harness tabs that are not drafts. The
-  /// Store tab, orchestrator tabs and an untouched New Tab are this window's.
+  /// Store tab, orchestrator tabs, an untouched New Tab and the tabs of a
+  /// refused seed ([DeskSyncState.untracked]) are this window's.
   bool _deskTracks(Swarm swarm) =>
-      swarm.kind == 'harness' && !isDraftSwarm(swarm.id);
+      swarm.kind == 'harness' &&
+      !isDraftSwarm(swarm.id) &&
+      !_desk.untracked.contains(swarm.id);
 
   /// `swarms` as the desk would hold them.
   List<DeskTab> _deskProjection() => [
@@ -20264,6 +20282,20 @@ class AppNotifier extends ChangeNotifier {
   /// Called from [_persistLayout]: whatever just changed, said to the desk as ops.
   void _deskQueueDiff() {
     if (!_desk.enabled) return;
+    final projection = _deskWriteProjection();
+    final ops = deskDiff(_desk.synced, projection);
+    if (ops.isEmpty) return;
+    // Optimistic: this window believes its own edit. The desk's answer (or a
+    // document from elsewhere) is applied over it, with the pending ops laid
+    // back on top until they are acknowledged.
+    _desk.synced = projection;
+    _desk.pending.addAll(ops);
+    appLog.debug('desk', 'queued ${ops.map((o) => o['op']).join(' ')}');
+    unawaited(_deskFlush());
+  }
+
+  /// [_deskProjection] as this window writes it to the desk.
+  List<DeskTab> _deskWriteProjection() {
     // A peer can prune stopped sessions while Close or a replacement is still
     // pending. Keep their local slots for history, without publishing them back
     // to the desk. The operation owns the final layout change.
@@ -20292,35 +20324,44 @@ class AppNotifier extends ChangeNotifier {
         );
       }
     }
-    final ops = deskDiff(_desk.synced, projection);
-    if (ops.isEmpty) return;
-    // Optimistic: this window believes its own edit. The desk's answer (or a
-    // document from elsewhere) is applied over it, with the pending ops laid
-    // back on top until they are acknowledged.
-    _desk.synced = projection;
-    _desk.pending.addAll(ops);
-    appLog.debug('desk', 'queued ${ops.map((o) => o['op']).join(' ')}');
-    unawaited(_deskFlush());
+    return projection;
   }
 
   Future<void> _deskFlush() async {
-    if (!_desk.enabled ||
-        _desk.inFlight ||
-        _desk.pending.isEmpty ||
-        _disposed) {
-      return;
-    }
+    if (!_desk.enabled || _desk.inFlight || _disposed) return;
+    // A refused change the read cannot undo on screen (a name on a tab whose
+    // desk name is derived, a layout) is diffed again on the next apply; left
+    // out here, it is never refused twice.
+    if (_desk.refused.isNotEmpty) _desk.pending.removeWhere(_desk.wasRefused);
+    if (_desk.pending.isEmpty) return;
     _desk.inFlight = true;
     final authRevision = _authRevision;
-    final batch = List<Map<String, dynamic>>.from(_desk.pending);
+    // No more than the route takes in one write: a queue that grew while the
+    // backend was out of reach goes in the writes after, never refused whole.
+    final batch = _desk.pending.sublist(
+      0,
+      deskWriteLength(
+        _desk.pending,
+        maxBytes: deskWriteMaxBytesForTest ?? deskWriteMaxBytes,
+      ),
+    );
     Map<String, dynamic>? raw;
     try {
       raw = await api.deskOps(batch);
     } catch (error) {
       _desk.inFlight = false;
       if (_disposed || !_authWorkCurrent(authRevision)) return;
-      // Kept, not dropped: a tab closed while the backend was unreachable is
-      // still closed everywhere once it is back. Backoff, capped at a minute.
+      // Refused for good: the same body cannot pass (a 400 is the schema or
+      // the daemon's body bound, a 413 the backend's), and kept it would hold
+      // every later edit behind it.
+      if (error case ApiException(status: final int status)
+          when status == 400 || status == 413) {
+        await _deskDropRefused(batch, status);
+        return;
+      }
+      // Anything else is kept, not dropped: a tab closed while the backend was
+      // unreachable is still closed everywhere once it is back. Backoff,
+      // capped at a minute.
       _desk.failures++;
       final wait = Duration(
         seconds: (5 * (1 << (_desk.failures - 1).clamp(0, 4))).clamp(5, 60),
@@ -20355,6 +20396,66 @@ class AppNotifier extends ChangeNotifier {
     if (_desk.pending.isNotEmpty) unawaited(_deskFlush());
   }
 
+  /// [batch], refused for good with [status], leaves the queue. The desk is
+  /// read again, which puts the refused change back as the desk has it on
+  /// screen, and what queued behind it is sent.
+  Future<void> _deskDropRefused(
+    List<Map<String, dynamic>> batch,
+    int status,
+  ) async {
+    _desk.pending.removeRange(0, batch.length.clamp(0, _desk.pending.length));
+    _desk.failures = 0;
+    _deskRetry?.cancel();
+    _deskRetry = null;
+    // A status and a count only: the ops carry tab names and ids, and the
+    // server's message can repeat them.
+    appLog.warn(
+      'desk',
+      'write refused ($status, ${batch.length} ops), dropped',
+    );
+    if (_desk.rememberRefused(batch)) {
+      appLog.warn(
+        'desk',
+        'refused ops full ($deskRefusedMemory), oldest forgotten',
+      );
+    }
+    // Once a minute at most: a burst of refusals is one thing to know. A clock
+    // set back since counts as the minute gone, or the line would stay quiet
+    // for as long as it went back.
+    final now = clock.now();
+    final said = _deskRefusalSaid;
+    if (said == null ||
+        now.isBefore(said) ||
+        now.difference(said) >= const Duration(minutes: 1)) {
+      _deskRefusalSaid = now;
+      _deskWriteRefusals.add(null);
+    }
+    // A refused seed's tabs stay on screen as this window's own for the
+    // session (the PM, issue comment 7545630939): tracked, the read would
+    // close them, as `_deskReconcile` closes tracked tabs the desk lacks,
+    // losing their names and arrangements. Out of `synced` too, else the next
+    // diff sends a `tab.close` for each, and out of the queue every edit made
+    // to them while the seed was out.
+    final seeded = {
+      for (final op in batch)
+        if (op['op'] == 'seed')
+          for (final tab in op['tabs'] as List)
+            if ((tab as Map)['id'] case final String id) id,
+    };
+    if (seeded.isNotEmpty) {
+      _desk.untracked.addAll(seeded);
+      _desk.synced = [
+        for (final tab in _desk.synced)
+          if (!seeded.contains(tab.id)) tab,
+      ];
+      _desk.pending.removeWhere(
+        (op) => seeded.contains(op['id']) || seeded.contains(op['tabId']),
+      );
+    }
+    await _deskFetch();
+    await _deskFlush();
+  }
+
   Future<void> _deskFetch() async {
     if (!_desk.enabled || _disposed) return;
     final authRevision = _authRevision;
@@ -20380,6 +20481,19 @@ class AppNotifier extends ChangeNotifier {
     final believed = _desk.synced;
     _desk.synced = target;
     _deskReconcile(target, believed: believed, joining: joining);
+    // Refused ops stay remembered only while the window would write them
+    // again now: a change this document could not undo on screen (a name on
+    // a tab whose desk name is derived, a layout) is in this diff on every
+    // apply, so it stays left out of every write and is never refused twice.
+    // One it undid is not: forgotten, the same change made again by hand (a
+    // tab closed again, the same name again) is sent and tried again (the
+    // leader's decision B, 2026-12-10). A failed read applies nothing and
+    // forgets nothing. Diffed against the desk's own tabs, not [target]: a
+    // refused op queued again while a write was out is still pending, and
+    // laid over the document it would look written and be forgotten.
+    if (_desk.refused.isNotEmpty) {
+      _desk.keepRefused(deskDiff(doc.tabs, _deskWriteProjection()));
+    }
   }
 
   /// Make `swarms` say what [target] says, and no more: tabs the desk closed go
@@ -22577,6 +22691,7 @@ class AppNotifier extends ChangeNotifier {
     unawaited(_spokenTasks.close());
     unawaited(_deviceWindowRequests.close());
     unawaited(_deviceJoins.close());
+    unawaited(_deskWriteRefusals.close());
     unawaited(_zooPushes.close());
     unawaited(_daemonFrames.close());
     unawaited(_modelsRequests.close());

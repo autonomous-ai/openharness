@@ -6,7 +6,8 @@
 //     page-working, page-done, page-needs: auth-refactor's, flaky-e2e's and fix-login's pages;
 //     talk-listening, talk-sending: Talk from auth-refactor's page, 7 s in, before and after the send tap;
 //     the Needs you screens (needs()): card, card-reply-alone, card-answer-in, card-kn, card-sending, card-again,
-//     card-not-sent, card-reply-talk, toast, bell
+//     card-not-sent, card-reply-talk, toast, bell;
+//     the update over page 1 (updating()): update-0, update-42, update-restarting, update-failed
 #include <stdio.h>
 #include <string.h>
 
@@ -153,6 +154,24 @@ static const char *needs(const char *name)
     return screen.kind == MAX_SCREEN_CARD ? NULL : "the card is not on the glass";
 }
 
+// An update to 0.1.4 over the Overview's page 1, through the feed as max_app.c drives it (M5): update-0 at its begin,
+// update-42 at 42 %, update-restarting, and update-failed, the Overview back with the failure notice. NULL, or why the
+// fixture did not reach its screen.
+static const char *updating(const char *name)
+{
+    max_feed_update_begin(&f, "0.1.4");
+    if (!strcmp(name, "update-42")) max_feed_update_pct(&f, 42);
+    if (!strcmp(name, "update-restarting")) max_feed_update_restarting(&f, "0.1.4");
+    if (!strcmp(name, "update-failed")) {
+        max_feed_update_failed(&f, NOW);
+        max_feed_screen(&f, &screen);
+        return screen.kind == MAX_SCREEN_OVERVIEW && screen.notice && screen.notice_bad ? NULL
+                                                                                         : "no failure notice";
+    }
+    max_feed_screen(&f, &screen);
+    return screen.kind == MAX_SCREEN_UPDATE ? NULL : "the update is not on the glass";
+}
+
 // Talk from the open page: the mic opens 7 s before now, then a render step every 100 ms hears speech at a fixed
 // spread of levels, so the wave and the clock read the same on every run. False when Talk is not listening.
 static bool talk(void)
@@ -175,6 +194,7 @@ int main(int argc, char **argv)
         {"card", NULL}, {"card-reply-alone", NULL}, {"card-answer-in", NULL}, {"card-kn", NULL},
         {"card-sending", NULL}, {"card-again", NULL}, {"card-not-sent", NULL}, {"card-reply-talk", NULL},
         {"toast", NULL}, {"bell", NULL},
+        {"update-0", NULL}, {"update-42", NULL}, {"update-restarting", NULL}, {"update-failed", NULL},
     };
     if (argc != 3) {
         fprintf(stderr, "usage: max_render <screen> <out.ppm>\n");
@@ -220,7 +240,7 @@ int main(int argc, char **argv)
         return 1;
     }
     const bool needing = !strncmp(name, "card", 4) || !strcmp(name, "toast") || !strcmp(name, "bell");
-    const char *why = needing ? needs(name) : NULL;
+    const char *why = needing ? needs(name) : !strncmp(name, "update-", 7) ? updating(name) : NULL;
     if (why) {
         fprintf(stderr, "max_render: %s: %s\n", name, why);
         return 1;

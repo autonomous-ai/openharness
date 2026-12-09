@@ -179,6 +179,8 @@ cc "${cc_flags[@]}" -o "$out/test_c5_hold" "$here/test_c5_hold.c" "$fw/bootloade
 python3 "$here/test_pro_app.py"
 
 python3 "$here/test_pro_hello.py"
+# The upload script's checks, merge, version and plan for both boards, offline on synthetic apps.
+bash "$here/test_upload_checks.sh"
 # The factory image: flash_args checks and the merge at 0x0, offline on synthetic parts.
 python3 -I "$here/test_factory_image.py"
 

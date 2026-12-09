@@ -13,6 +13,8 @@ import { createHash } from 'node:crypto'
  * they close, and this client speaks its protocol to it, the hello included. An op added at N is gated on the host's
  * protocol (`PtyHostClient.protocol`, as `shutdown` is), and an op N changes must keep its N−1 form here.
  */
+// Not raised in the release that dropped harness-tui.exe from the Windows payload (#5058), nor the next: a Windows CLI
+// from before it refuses the six-file payload and must first take a CLI build that needs no newer host.
 export const PTY_PROTOCOL = 2
 /** The protocols whose hosts this daemon reaches: its own, which new panes go to, and the one before, drained. */
 export const SUPPORTED_PTY_PROTOCOLS: readonly number[] = [PTY_PROTOCOL - 1, PTY_PROTOCOL].filter((p) => p >= 1)

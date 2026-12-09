@@ -537,6 +537,64 @@ void main() {
     });
   });
 
+  group('a message\'s file', () {
+    const file = {'name': 'build.zip', 'size': 19293798, 'sha256': 'ab12'};
+
+    test('a log row reads its file\'s name and size', () {
+      final message = AgentMessage.fromJson({
+        ..._row('m0000001', at: 1),
+        'file': file,
+      })!;
+      expect(message.file?.name, 'build.zip');
+      expect(message.file?.size, 19293798);
+      expect(AgentMessage.fromJson(_row('m0000002', at: 1))!.file, isNull);
+    });
+
+    test('a malformed file is dropped and the message kept', () {
+      for (final bad in <Object?>[
+        'build.zip',
+        <String, Object?>{'size': 3},
+        <String, Object?>{'name': '', 'size': 3},
+        <String, Object?>{'name': 'build.zip'},
+        <String, Object?>{'name': 'build.zip', 'size': -1},
+        <String, Object?>{'name': 'build.zip', 'size': 1.5},
+        <String, Object?>{'name': 'build.zip', 'size': '3'},
+      ]) {
+        final message = AgentMessage.fromJson({
+          ..._row('m0000001', at: 1),
+          'file': bad,
+        });
+        expect(message, isNotNull, reason: 'file $bad');
+        expect(message!.file, isNull, reason: 'file $bad');
+      }
+    });
+
+    test('another daemon\'s word on the message keeps its file', () {
+      final withFile = AgentMessage.fromJson({
+        ..._row('m0000001', at: 1),
+        'file': file,
+      })!;
+      final without = AgentMessage.fromJson(_row('m0000001', at: 1))!;
+      expect(without.merge(withFile).file?.name, 'build.zip');
+      expect(withFile.merge(without).file?.size, 19293798);
+    });
+
+    test('a file reads as its name and size', () {
+      expect(
+        agentMessageFileText(
+          const AgentMessageFile(name: 'notes.txt', size: 300),
+        ),
+        'notes.txt · 300 B',
+      );
+      expect(
+        agentMessageFileText(
+          const AgentMessageFile(name: 'build.zip', size: 19293798),
+        ),
+        'build.zip · 18.4 MB',
+      );
+    });
+  });
+
   group('other machines', () {
     // A daemon tells `messages_changed` only to its own computer's windows:
     // traffic between harnesses elsewhere is read from their logs.

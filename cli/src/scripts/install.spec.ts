@@ -3,6 +3,7 @@ import { dirname, join } from "path";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { describe, expect, it, vi } from "vitest";
+import { LAUNCHER_UNSET_LINE, NODE_START_VARIABLES } from "../lib/launchers.js";
 
 // vitest runs from cli/, so this is cli/scripts/install.sh — the file published to the CDN.
 const installer = join(process.cwd(), "scripts", "install.sh");
@@ -136,6 +137,26 @@ const markerIn = (home: string) => {
   return existsSync(path) ? { text: readFileSync(path, "utf8"), mode: statSync(path).mode & 0o777 } : null;
 };
 const MARKER = { text: "1\n", mode: 0o600 };
+
+/** Runs [launcher] on a cli.js that prints the names of its environment, with every variable Node reads at its start set
+ *  and NODE_OPTIONS naming a preload that leaves a file: the names of those the CLI was given, and whether the preload
+ *  ran. The three trust variables a start keeps are set too, and must reach it. */
+const startedWith = (launcher: string, cliJs: string, scratch: string) => {
+  writeFileSync(cliJs, "console.log(JSON.stringify(Object.keys(process.env)))\n");
+  const preload = join(scratch, "preload.cjs"), ran = join(scratch, "preloaded");
+  writeFileSync(preload, `require("node:fs").writeFileSync(${JSON.stringify(ran)}, "")\n`);
+  writeFileSync(join(scratch, "ca.pem"), "");
+  const env: Record<string, string> = {
+    PATH: "/usr/bin:/bin",
+    ...Object.fromEntries(NODE_START_VARIABLES.map((name) => [name, ""])),
+    NODE_OPTIONS: `--require=${preload}`,
+    NODE_EXTRA_CA_CERTS: join(scratch, "ca.pem"), SSL_CERT_FILE: join(scratch, "ca.pem"), SSL_CERT_DIR: scratch,
+  };
+  const run = spawnSync(launcher, [], { env, encoding: "utf8", timeout: 20_000 });
+  const names: string[] = run.status === 0 ? JSON.parse(run.stdout) : [];
+  return { status: run.status, given: names.filter((name) => name !== "PATH" && name in env).sort(), preloaded: existsSync(ran) };
+};
+const KEPT = ["NODE_EXTRA_CA_CERTS", "SSL_CERT_DIR", "SSL_CERT_FILE"];
 
 // The constants, from the manifest URLs through the first-run check: every step reads them.
 const constantsOf = (source: string) =>
@@ -1478,7 +1499,7 @@ describe("scripts/install.sh: hn", () => {
       expect(out).toContain("installed harness 9.9.9");
       const cli = join(home, ".harness", "cli", "cli.js");
       expect(readFileSync(join(home, ".local", "bin", "hn"), "utf8")).toBe(`#!/bin/sh\nexec '${join(home, ".local", "bin", "harness")}' tui "$@"\n`);
-      expect(readFileSync(join(home, ".local", "bin", "harness"), "utf8")).toBe(`#!/bin/sh\nexec '${node}' '${cli}' "$@"\n`);
+      expect(readFileSync(join(home, ".local", "bin", "harness"), "utf8")).toBe(`#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec '${node}' '${cli}' "$@"\n`);
       expect(statSync(join(home, ".local", "bin", "hn")).mode & 0o111).not.toBe(0);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
@@ -2035,9 +2056,10 @@ describe("scripts/install.sh: where it lays Harness", () => {
       const node = managedNode(join(home, runtime));
       const { code, out } = await runCliStep(scratch, home, { os });
       expect(code, out).toBe(0);
-      expect(readFileSync(join(home, ".local", "bin", "harness"), "utf8")).toBe(`#!/bin/sh\nexec '${node}' '${join(home, cli, "cli.js")}' "$@"\n`);
+      expect(readFileSync(join(home, ".local", "bin", "harness"), "utf8")).toBe(`#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec '${node}' '${join(home, cli, "cli.js")}' "$@"\n`);
       expect(readFileSync(join(home, cli, "cli.js"), "utf8")).toBe("console.log('cli')\n");
       expect(markerIn(home)).toEqual(marked ? MARKER : null);
+      expect(startedWith(join(home, ".local", "bin", "harness"), join(home, cli, "cli.js"), scratch)).toEqual({ status: 0, given: KEPT, preloaded: false });
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
@@ -2065,7 +2087,7 @@ describe("scripts/install.sh: where it lays Harness", () => {
 describe("scripts/install-cli.sh: where it lays Harness", () => {
   // The script where a checkout holds it, beside a built dist/, run with --no-build --no-restart under `home`, from
   // `scratch`, `uname` answering `os` and this test's Node on PATH.
-  const runInstallCli = (scratch: string, home: string, os: string, env: Record<string, string> = {}) => {
+  const runInstallCli = (scratch: string, home: string, os: string, env: Record<string, string> = {}, flags: string[] = []) => {
     const cli = join(scratch, "checkout", "cli");
     mkdirSync(join(cli, "scripts"), { recursive: true });
     mkdirSync(join(cli, "dist"), { recursive: true });
@@ -2073,7 +2095,7 @@ describe("scripts/install-cli.sh: where it lays Harness", () => {
     writeFileSync(join(cli, "dist", "cli.js"), "#!/usr/bin/env node\nconsole.log('0.0.0-dev.test')\n");
     writeFileSync(join(cli, "dist", "notify.mjs"), "export {}\n");
     writeUname(scratch, os);
-    return spawnSync("bash", [join(cli, "scripts", "install-cli.sh"), "--no-build", "--no-restart"], {
+    return spawnSync("bash", [join(cli, "scripts", "install-cli.sh"), "--no-build", "--no-restart", ...flags], {
       cwd: scratch,
       encoding: "utf8",
       env: { HOME: home, PATH: `${scratch}:${dirname(process.execPath)}:/usr/bin:/bin`, ...env },
@@ -2088,9 +2110,28 @@ describe("scripts/install-cli.sh: where it lays Harness", () => {
       const node = managedNode(join(home, runtime));
       const result = runInstallCli(scratch, home, os);
       expect(result.status, result.stderr).toBe(0);
-      expect(readFileSync(join(home, ".local", "bin", "harness"), "utf8")).toBe(`#!/bin/sh\nexec "${node}" "${join(home, cli, "cli.js")}" "$@"\n`);
+      expect(readFileSync(join(home, ".local", "bin", "harness"), "utf8")).toBe(`#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec "${node}" "${join(home, cli, "cli.js")}" "$@"\n`);
       expect(readdirSync(join(home, cli)).sort()).toEqual(["cli.js", "notify.mjs", "package.json"]);
       expect(markerIn(home)).toEqual(marked ? MARKER : null);
+      expect(startedWith(join(home, ".local", "bin", "harness"), join(home, cli, "cli.js"), scratch)).toEqual({ status: 0, given: KEPT, preloaded: false });
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it("the pinned launcher of --no-updates starts Node on its own settings too", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "harness-install-cli-pinned-"));
+    try {
+      const home = join(scratch, "home");
+      mkdirSync(join(home, ".local", "share", "harness"), { recursive: true });
+      managedNode(join(home, ".harness", "runtime"));
+      const result = runInstallCli(scratch, home, "Darwin", {}, ["--no-updates"]);
+      expect(result.status, result.stderr).toBe(0);
+      const launcher = join(home, ".local", "bin", "harness");
+      const lines = readFileSync(launcher, "utf8").split("\n");
+      expect(lines.slice(-3)).toEqual([LAUNCHER_UNSET_LINE, expect.stringMatching(/^exec /), ""]);
+      expect(lines).toContain("ADAPTER_UPDATE_DISABLE=true");
+      expect(startedWith(launcher, join(home, ".harness", "cli", "cli.js"), scratch)).toEqual({ status: 0, given: KEPT, preloaded: false });
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
@@ -2116,7 +2157,7 @@ describe("scripts/install-cli.sh: where it lays Harness", () => {
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout).toContain(`stopping the running adapter (pid ${daemon})`);
       expect(existsSync(join(own, "data", "adapter.pid"))).toBe(false);
-      expect(readFileSync(join(own, "bin", "harness"), "utf8")).toBe(`#!/bin/sh\nexec "${node}" "${join(own, "cli", "cli.js")}" "$@"\n`);
+      expect(readFileSync(join(own, "bin", "harness"), "utf8")).toBe(`#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec "${node}" "${join(own, "cli", "cli.js")}" "$@"\n`);
       expect(readdirSync(join(own, "cli")).sort()).toEqual(["cli.js", "notify.mjs", "package.json"]);
       expect(readdirSync(home)).toEqual([]);
     } finally {
@@ -2140,7 +2181,7 @@ describe("scripts/install-cli.sh: where it lays Harness", () => {
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout).toContain(`stopping the running adapter (pid ${daemon})`);
       expect(existsSync(join(own, "data", "adapter.pid"))).toBe(false);
-      expect(readFileSync(join(own, "bin", "harness"), "utf8")).toBe(`#!/bin/sh\nexec "${node}" "${join(own, "cli", "cli.js")}" "$@"\n`);
+      expect(readFileSync(join(own, "bin", "harness"), "utf8")).toBe(`#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec "${node}" "${join(own, "cli", "cli.js")}" "$@"\n`);
       expect(readdirSync(join(own, "cli")).sort()).toEqual(["cli.js", "notify.mjs", "package.json"]);
       expect(existsSync(join(scratch, "own"))).toBe(false);
     } finally {

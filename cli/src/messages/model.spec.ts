@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LEADER_ROLE, note, RULES, WORKER_ROLE, type Teammate } from './model.js'
+import { chunkCount, chunkLength, fileSizeText, LEADER_ROLE, note, parseMessage, rendered, RULES, WORKER_ROLE, type Teammate } from './model.js'
 
 /* The note an agent reads (docs/design/2026-10-10-agent-messages.md, "The agent's side"), and the section a tab shared
  * with other accounts adds (docs/superpowers/specs/2026-10-15-agent-messages-across-accounts-design.md, "The tab's note"). */
@@ -108,5 +108,43 @@ describe('the note', () => {
       { name: 'c', engine: 'claude', machine: 'm' },
     ], { sharedTabId: SHARE, youLead: false })
     expect(text).toContain('\n  a  Claude Code · B]0;ob\'s account · m · (x[2Jy)\n  b  Claude Code · m · shop\n  c  Claude Code · m\n')
+  })
+})
+
+/* A message with a file (docs/plans/2026-12-09-send-file-design.md): its header is checked as the message is, and
+ * the recipient reads where the file is on its own machine. */
+describe('a file header', () => {
+  const sha256 = 'a'.repeat(64)
+  const wire = (file: unknown) => ({ id: 'm1234567', tabId: 'tab1', text: 'the build',
+    from: { machineId: 'mac1', agentId: 'a1', name: 'api', engine: 'claude', machine: 'studio' },
+    to: [{ machineId: 'mac2', agentId: 'a2', name: 'web' }], at: 1, file })
+
+  it('is kept by parseMessage, its name cleaned', () => {
+    expect(parseMessage(wire({ name: 'build.zip', size: 1048576, sha256 }))?.file).toEqual({ name: 'build.zip', size: 1048576, sha256 })
+    expect(parseMessage(wire({ name: '../build.zip', size: 0, sha256 }))?.file).toEqual({ name: 'build.zip', size: 0, sha256 })
+    expect(parseMessage(wire(undefined))?.file).toBeUndefined()
+  })
+
+  it('that is present but invalid rejects the message', () => {
+    expect(parseMessage(wire({ name: 'build.zip', size: 20 * 1024 * 1024 + 1, sha256 }))).toBeNull()
+    expect(parseMessage(wire({ name: 'build.zip', size: 1, sha256: 'a'.repeat(63) }))).toBeNull()
+    expect(parseMessage(wire('build.zip'))).toBeNull()
+  })
+
+  it('ends the rendered message with the file\'s line when the recipient\'s path is given', () => {
+    const message = parseMessage(wire({ name: 'build.zip', size: 1048576, sha256 }))!
+    expect(rendered(message, undefined, '/r/m1/build.zip').endsWith('\nFile: /r/m1/build.zip (1.0 MB)')).toBe(true)
+    expect(rendered(message)).not.toContain('File:')
+  })
+
+  it('shows its size in B, KB or MB', () => {
+    expect([0, 300, 1023, 1024, 65536, 1048576, 19293798].map(fileSizeText))
+      .toEqual(['0 B', '300 B', '1023 B', '1 KB', '64 KB', '1.0 MB', '18.4 MB'])
+  })
+
+  it('splits a file into 64 KiB chunks, the last one shorter', () => {
+    expect([chunkCount(0), chunkCount(65536), chunkCount(65537)]).toEqual([0, 1, 2])
+    expect(chunkLength(65537, 0)).toBe(65536)
+    expect(chunkLength(65537, 1)).toBe(1)
   })
 })

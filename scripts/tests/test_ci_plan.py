@@ -61,7 +61,7 @@ def imported(root, source, specifier):
     """The file a relative import in `source` names, or None."""
     path = posixpath.normpath(posixpath.join(posixpath.dirname(source), specifier))
     stem = re.sub(r"\.[mc]?js$", "", path)
-    return next((name for name in (stem + ".ts", stem + ".tsx", stem + ".mts", path, stem + "/index.ts")
+    return next((name for name in (stem + ".ts", stem + ".tsx", stem + ".mts", stem + ".cts", path, stem + "/index.ts")
                  if (root / name).is_file()), None)
 
 
@@ -91,6 +91,61 @@ SPEC_IMPORT = re.compile(r"""(?m)^\s*import(?!\s+type\s)(?!\s*""" + TYPE_NAMES +
                          r"""|(?<!typeof )\b(?:import|vi\.importActual(?:<[^>]*>)?)\s*\("""
                          r"""\s*['"](\.{1,2}/[^'"]+)['"]"""
                          r"""|\bnew URL\(\s*['"](\.{1,2}/[^'"]+)['"]\s*,\s*import\.meta\.url""")
+# A re-export by a relative path, `export { a } from './x.js'` or `export * from './x.js'`: it loads the module as an
+# import does. `export type` and one whose names are all types are erased.
+RUNTIME_REEXPORT = re.compile(r"""(?m)^\s*export(?!\s+type\s)(?!\s*""" + TYPE_NAMES + r"""\s*from\b)"""
+                              r"""\s+[^'"]*?\bfrom\s+['"](\.{1,2}/[^'"]+)['"]""")
+
+
+# A relative path as a literal: quoted, or in backticks with no `${`, which a dynamic import may take.
+RELATIVE_LITERAL = r"""(?:'(\.{1,2}/[^']+)'|"(\.{1,2}/[^"]+)"|`(\.{1,2}/(?:[^`$]|\$(?!\{))+)`)"""
+# Where a statement may start: a line, or after `;`, `}` or `*/` on one.
+STATEMENT = r"""(?:^|[;}]|\*/)\s*"""
+# An import or export clause, `a, { b, c as d }` or `* as e`: at most one brace group, so a match does not run on
+# from an earlier statement into a type-only import.
+CLAUSE = r"""[^'"`;(){}=]*?(?:\{[^'"`;(){}=]*\}[^'"`;(){}=]*?)?"""
+# What a file loads by a relative path when run, for runtime_imports: SPEC_IMPORT's and RUNTIME_REEXPORT's forms, with
+# a statement that does not start its line, no space before a brace or quote, and a dynamic import in backticks.
+LOADED = re.compile(r"""(?m)""" + STATEMENT + r"""(?:import|export)(?!\s+type\s)(?!\s*""" + TYPE_NAMES
+                    + r"""\s*from\b)\b\s*""" + CLAUSE + r"""\bfrom\s*""" + RELATIVE_LITERAL
+                    + r"""|""" + STATEMENT + r"""import\s*""" + RELATIVE_LITERAL
+                    + r"""|(?<!typeof )\b(?:import|vi\.importActual(?:<[^>]*>)?)\s*\(\s*""" + RELATIVE_LITERAL
+                    + r"""|\bnew URL\(\s*""" + RELATIVE_LITERAL + r"""\s*,\s*import\.meta\.url""")
+# A type-only import or re-export, which loads nothing, and any `from` of a relative path: each such `from` must end one
+# LOADED or TYPE_ONLY reads, or runtime_imports reports it, as a statement it could not read may load the file.
+TYPE_ONLY = re.compile(r"""(?m)""" + STATEMENT + r"""(?:import|export)(?:\s+type\b\s*""" + CLAUSE
+                       + r"""|\s*""" + TYPE_NAMES + r"""\s*)\bfrom\s*""" + RELATIVE_LITERAL)
+RELATIVE_FROM = re.compile(r"""\bfrom\s*""" + RELATIVE_LITERAL)
+# A load runtime_imports cannot follow: an import() of anything but a literal, a require() of anything but a package's
+# name, createRequire (it cannot see the calls of the function it makes) and import.meta.resolve.
+UNFOLLOWED = re.compile(r"""\bimport\s*\((?!\s*(?:'[^']*'|"[^"]*"|`(?:[^`$]|\$(?!\{))*`))"""
+                        r"""|\brequire\s*\((?!\s*(?:'[^'./][^']*'|"[^"./][^"]*"))"""
+                        r"""|\bcreateRequire\b|\bimport\.meta\.resolve\b""")
+
+
+def runtime_imports(root, source):
+    """The source and every file it loads when run, through the relative imports and re-exports of each in turn: not a
+    type-only one, which TypeScript's loaders (tsx, vitest) erase. With it, each load it could not follow, as
+    'file: what': a relative path that names no file, or a form it does not read, so a missed file fails, not passes."""
+    seen, todo, unfollowed = set(), [source], []
+    while todo:
+        path = todo.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        text = (root / path).read_text()
+        read = {match.end() for pattern in (LOADED, TYPE_ONLY) for match in pattern.finditer(text)}
+        unread = [*UNFOLLOWED.finditer(text),
+                  *(match for match in RELATIVE_FROM.finditer(text) if match.end() not in read)]
+        unfollowed += [f"{path}: {text[match.start():match.start() + 60].splitlines()[0]}" for match in unread]
+        for groups in LOADED.findall(text):
+            spec = next(group for group in groups if group)
+            found = imported(root, path, spec)
+            if found:
+                todo.append(found)
+            else:
+                unfollowed.append(f"{path}: {spec} names no file")
+    return seen, unfollowed
 
 
 def windows_yml_suite_command(workflow):
@@ -185,13 +240,22 @@ def store_checks_files(root):
     return tracked, read
 
 
+def max_build_cmakelists(root):
+    """The Max's CMakeLists.txt files max_build_reads parses, each with the bases its paths start from: main/'s, and
+    every bootloader component's (IDF links each one into the bootloader by itself)."""
+    pro, fw = (root / "devices/harness-pro/firmware").resolve(), (root / "devices/harness-max/firmware").resolve()
+    return [(fw / "main/CMakeLists.txt", {"${PRO_MAIN}": pro / "main", "${PRO_FW}": pro, '"': fw / "main"}),
+            *((path, {"${PRO_FW}": pro}) for path in sorted(fw.glob("bootloader_components/*/CMakeLists.txt")))]
+
+
 def max_build_reads(root):
-    """The Pro's files Harness Max's builds read: each path in the Pro its main/CMakeLists.txt and test scripts name,
+    """The Pro's files Harness Max's builds read: each path in the Pro its main/CMakeLists.txt, each bootloader
+    component's CMakeLists.txt and its test scripts name,
     and each file a quoted #include reaches through the folders named in the same command (CMakeLists.txt is one; a
     script, one per line, with the words of each array it expands). A quoted path in CMakeLists.txt is in the Max's
     main/."""
     pro, fw = (root / "devices/harness-pro/firmware").resolve(), (root / "devices/harness-max/firmware").resolve()
-    commands = [((fw / "main/CMakeLists.txt").read_text(), {"${PRO_MAIN}": pro / "main", "${PRO_FW}": pro, '"': fw / "main"})]
+    commands = [(path.read_text(), bases) for path, bases in max_build_cmakelists(root)]
     for script in ("test/run.sh", "test/golden.sh"):
         text = (fw / script).read_text().replace("\\\n", " ")
         # An array set over several lines (run.sh's voice_inc) names the include folders of the command that expands it.
@@ -374,6 +438,19 @@ class SelectionTests(unittest.TestCase):
                      "devices/harness-pro/firmware/test/host_esp/esp_random.h"):
             self.assertIn(path, read)
         self.assertNotIn("devices/harness-pro/firmware/main/app/pro_app.c", read)
+        # The Max's bootloader compiles the Pro's wdt_pc hook where it is; c5_hold is the Pro module's alone. Every
+        # bootloader component is parsed, so a Max one that compiled c5_hold.c would put it in `read`.
+        self.assertIn("devices/harness-pro/firmware/bootloader_components/wdt_pc/wdt_pc.c", read)
+        self.assertEqual([p for p in read if "/c5_hold/" in p], [])
+        # A Max CMakeLists.txt that names the Pro is parsed above or its reads are listed by hand below; one that is
+        # neither would read Pro files the scan never sees.
+        parsed = {path.relative_to(REPOSITORY.resolve()).as_posix() for path, _ in max_build_cmakelists(REPOSITORY)}
+        by_hand = {"devices/harness-max/firmware/CMakeLists.txt"}
+        cmakelists = subprocess.check_output(["git", "ls-files", "-z", "--", "devices/harness-max/*CMakeLists.txt"],
+                                             cwd=REPOSITORY, text=True).split("\0")
+        for path in sorted(path for path in cmakelists if path and "harness-pro" in (REPOSITORY / path).read_text()):
+            with self.subTest(cmakelists=path):
+                self.assertIn(path, parsed | by_hand)
         # Two reads the scan cannot see: the top-level CMakeLists.txt puts the Pro's patched USB-Serial-JTAG driver in
         # place of IDF's (EXTRA_COMPONENT_DIRS), and test_max_icons.py runs gen_app_icons.py --max --check. The build
         # takes the driver's whole folder, so every file in it must select max, not one picked to stand for it.
@@ -389,7 +466,8 @@ class SelectionTests(unittest.TestCase):
     def test_harness_max_adds_jobs_of_its_own_and_leaves_the_dial_and_pro_jobs_as_they_were(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
         jobs = dict(re.findall(r"(?m)^  ([\w-]+):\n((?:(?:    .*)?\n)+)", workflow))
-        # A Max failure never fails a Dial or Pro job: none of them builds, tests or even names Max.
+        # A Max failure never fails a Dial or Pro job: no job's definition names the Max. firmware-checks reads the Max's
+        # hello on purpose (#5049), through the Pro's test_upload_checks.sh.
         for job in ("firmware-checks", "pro-firmware-build", "pro-golden"):
             with self.subTest(job=job):
                 self.assertNotIn("harness-max", jobs[job])
@@ -403,6 +481,36 @@ class SelectionTests(unittest.TestCase):
             for text in texts:
                 with self.subTest(job=job, text=text):
                     self.assertIn(text, jobs.get(job, ""))
+
+    def test_the_maxs_hello_flip_runs_the_upload_guards_test(self):
+        # upload-firmware.sh refuses a Max release while the Max's main/CMakeLists.txt keeps CABLE_HELLO_OTA=0, and the
+        # Pro's test_upload_checks.sh holds that refusal to the repository's own file: the PR that flips the hello must
+        # run it. It runs in firmware-checks, through the Pro's run.sh, which every devices/ change selects.
+        test = "devices/harness-pro/firmware/test"
+        full_checkout(self, ".github/workflows/ci.yml", f"{test}/run.sh", f"{test}/test_upload_checks.sh")
+        self.assertIn("firmware", planner.select(["devices/harness-max/firmware/main/CMakeLists.txt"])[0])
+        self.assertEqual(planner.JOBS["firmware"], {"firmware-checks"})
+        # The step, uncommented (ci_jobs leaves comment lines out), as a line of its own: nothing after it forgives a
+        # failure.
+        job = planner.ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())["firmware-checks"]
+        self.assertRegex(job, rf"(?m)^\s+bash {re.escape(test)}/run\.sh$")
+        self.assertNotIn("continue-on-error", job)
+        # run.sh stops on the first failure and reaches the call, which is a line of its own: no exit at the top level
+        # before it (the `exit 1`s of its checks are inside them).
+        run_sh = (REPOSITORY / f"{test}/run.sh").read_text()
+        self.assertRegex(run_sh, r"(?m)^set -euo pipefail$")
+        call = re.search(r'(?m)^bash "\$here/test_upload_checks\.sh"$', run_sh)
+        self.assertIsNotNone(call)
+        self.assertEqual(re.findall(r"(?m)^exit\b.*$", run_sh[:call.start()]), [])
+        # The test keeps the case that reads the repository's own hello (no UPLOAD_FW_HELLO_CMAKELISTS in its place, set
+        # nowhere but as a prefix of one command), and its failures fail it. The flip turns that case's hello_refused
+        # into past_hello.
+        checks = (REPOSITORY / f"{test}/test_upload_checks.sh").read_text()
+        self.assertRegex(checks, r'(?m)^(hello_refused|past_hello) "[^"\n]*" --board max --dry-run$')
+        for line in re.findall(r"(?m)^(?!\s*#).*UPLOAD_FW_HELLO_CMAKELISTS.*$", checks):
+            with self.subTest(line=line):
+                self.assertRegex(line, r'^\s*UPLOAD_FW_HELLO_CMAKELISTS="[^"]*" \w')
+        self.assertEqual(checks.rstrip("\n").rsplit("\n", 1)[-1], "exit $fail")
 
     def test_the_device_app_runs_its_own_suite_and_its_end_to_end_suites(self):
         for path, expected in {
@@ -584,23 +692,31 @@ class SelectionTests(unittest.TestCase):
                 self.assertNotIn("windows-e2e", planner.select([path])[0])
 
     def test_docs_and_images_run_no_windows_end_to_end(self):
-        # Nothing windows.yml builds or runs reads them, but the notices the TUI compiles in (tui/src/main.rs).
+        # Nothing windows.yml builds or runs reads them.
         for path in ("tui/README.md", "tui/docs/panes.png", "tui/docs/tmux-improved.md", "tui/vendor/README.md",
                      "plugins/harness-device/README.md", "plugins/harness-device-vscode/README.md", "pty/README.md",
-                     "cli/src/devices/notes.md", "tui/docs/shot.jpg"):
+                     "cli/src/devices/notes.md", "tui/docs/shot.jpg", "tui/THIRD_PARTY_NOTICES.md"):
             with self.subTest(path=path):
                 self.assertFalse(planner.windows_only(path))
                 self.assertNotIn("windows-e2e", planner.select([path])[0])
-        self.assertIn("windows-e2e", planner.select(["tui/THIRD_PARTY_NOTICES.md"])[0])
+
+    def test_the_tui_runs_no_windows_end_to_end_but_the_terminal_the_host_builds_on(self):
+        # The terminal app is no longer on Windows (#5058): windows.yml neither builds nor tests it. The host still
+        # builds on the vendored terminal in tui/vendor/, on both Windows legs.
+        for path in ("tui/src/main.rs", "tui/Cargo.toml", "tui/Cargo.lock", "tui/tests/smoke.rs"):
+            with self.subTest(path=path):
+                self.assertNotIn("windows-e2e", planner.select([path])[0])
+        self.assertTrue(planner.windows_only("tui/vendor/vte/src/lib.rs"))
+        self.assertIn("windows-e2e", planner.select(["tui/vendor/vte/src/lib.rs"])[0])
 
     def test_the_widened_paths_run_windows_end_to_end_on_x64_alone(self):
-        # Decision 4: cross-platform code with win32 branches that broke only on Windows (#4513), the TUI windows.yml
-        # tests, its specs' modules and the flasher it runs.
+        # Decision 4: cross-platform code with win32 branches that broke only on Windows (#4513), its specs' modules
+        # and the flasher it runs.
         for path in ("cli/src/devices/listenerPipe.ts", "cli/src/cable/hosts/kitty.ts", "cli/src/lib/windows/program.ts",
                      "cli/hook/notify.mjs", "plugins/harness-device/hooks/hooks.json", "plugins/harness-device-orca/src/dial.ts",
                      "plugins/harness-device-vscode/src/loop.ts", "cli/src/lib/secureState.spec.ts",
                      "cli/src/lib/secureState.ts", "cli/src/lib/uninstall/steps.ts", "cli/src/lib/tied.ts",
-                     "website/src/app/flash-circle.ps1/flash-circle.ps1", "tui/src/main.rs", "tui/Cargo.toml"):
+                     "website/src/app/flash-circle.ps1/flash-circle.ps1"):
             with self.subTest(path=path):
                 self.assertIn("windows-e2e", planner.select([path])[0])
                 self.assertFalse(planner.windows_only(path))
@@ -1335,6 +1451,40 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(suite=suite, path=path):
                 self.assertTrue(planner.reads(suite, path))
                 self.assertNotIn(suite, planner.select([path])[0])
+
+    def test_the_cli_dependencies_the_daemons_e2e_client_loads_select_daemons(self):
+        # daemons/e2e/client.mjs and its test load ws (and tsx) from cli/, and daemons-checks installs them (#4996).
+        for path in ("cli/package.json", "cli/package-lock.json"):
+            with self.subTest(path=path):
+                self.assertIn("daemons", planner.select([path])[0])
+                self.assertTrue(planner.reads("daemons", path) or planner.shared_input(path))
+        # Its `npm ci` in cli/ also reads cli/.npmrc, should one land on main: it blocks daemons' reuse as it does the
+        # CLI's, pty's and the companions', which read all of cli/.
+        self.assertTrue(planner.reads("daemons", "cli/.npmrc"))
+
+    def test_every_file_the_daemon_helper_loads_selects_daemons(self):
+        # daemons/e2e/client.mjs reaches the sandbox's harnessd through cli/src/testing/localDaemon.ts, loaded with tsx,
+        # and daemons-checks runs its test (#4996). A CLI-only PR that changes a file the helper loads must run it, or
+        # main turns red for the next daemons PR. A type-only import does not count: tsx erases it and loads nothing, and
+        # daemons-checks does not typecheck (cli-typecheck does); counting them would list ten times the files and run
+        # daemons-checks on most CLI PRs.
+        full_checkout(self, "cli/src/testing/localDaemon.ts")
+        loaded, unfollowed = runtime_imports(REPOSITORY, "cli/src/testing/localDaemon.ts")
+        # A load the follower cannot read, or a path that names no file, could hide a file the helper loads: it fails.
+        self.assertEqual(unfollowed, [])
+        for path in ("cli/src/testing/socketPathRoom.ts", "cli/src/lib/localTransport.ts", "cli/src/lib/localSocket.ts",
+                     "cli/src/lib/localCredential.ts", "cli/src/config/env.ts", "cli/src/config/harnessHome.ts"):
+            self.assertIn(path, loaded)
+        for path in sorted(loaded):
+            with self.subTest(path=path):
+                self.assertIn("daemons", planner.select([path])[0])
+        # Each is listed, not merely selected some other way. A file the helper stops loading may stay listed: a CLI PR
+        # that drops an import need not change the planner; test_every_declared_input_exists catches one deleted.
+        self.assertEqual(loaded - set(planner.PR_READS["daemons"]), set())
+        # A CLI file the helper does not load stays the CLI's alone on a PR; reuse still counts it.
+        self.assertNotIn("cli/src/lib/tmuxBackend.ts", loaded)
+        self.assertTrue(planner.reads("daemons", "cli/src/lib/tmuxBackend.ts"))
+        self.assertNotIn("daemons", planner.select(["cli/src/lib/tmuxBackend.ts"])[0])
 
     def test_every_declared_input_exists(self):
         # A declaration of a removed file selects a suite for a look-alike someone adds later, and hides nothing it reads.
@@ -2836,7 +2986,9 @@ class FullCheckoutTests(unittest.TestCase):
     """The tests ci.yml's cross-read-scan job runs on a full checkout, with CROSS_READ_SCAN_REQUIRED=1."""
     NAMES = ("SelectionTests.test_every_desktop_file_the_phone_tests_read_selects_mobile",
              "SelectionTests.test_every_pro_file_the_max_builds_read_selects_max",
+             "SelectionTests.test_the_maxs_hello_flip_runs_the_upload_guards_test",
              "SelectionTests.test_every_file_the_pro_sim_build_reads_selects_cli",
+             "SelectionTests.test_every_file_the_daemon_helper_loads_selects_daemons",
              "SelectionTests.test_the_dial_host_files_are_the_ones_cli_e2e_leaves_out",
              "SelectionTests.test_the_orca_e2e_files_are_every_linux_one_through_the_stand_in",
              "SelectionTests.test_the_hook_wait_e2e_file_and_what_it_covers_are_in_the_checkout",

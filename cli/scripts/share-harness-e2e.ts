@@ -21,6 +21,7 @@ import { readDaemonRecord } from '../src/lib/daemonRecord.js'
 import { backendListeningPortIn } from '../src/testing/backendListeningPort.js'
 import { localDaemonFetch, notYet, openLocalDaemonWs } from '../src/testing/localDaemon.js'
 import { recordFixture, teardownStack } from './lib/stackTeardown.js'
+import { stackDaemonEnv } from '../src/testing/stackDaemonEnv.js'
 
 if (!process.env.HARNESS_SHARE_E2E_SERVICES) throw new Error('Set HARNESS_SHARE_E2E_SERVICES to disposable service URLs.')
 const exec = promisify(execFile), repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -28,7 +29,7 @@ const exec = promisify(execFile), repo = resolve(dirname(fileURLToPath(import.me
 // `--import tsx` would not resolve.
 const loader = fileURLToPath(import.meta.resolve('tsx'))
 // Short: each daemon's socket lies under it (`<root>/owner/data/daemon-<port>.sock`, 91 bytes under macOS's
-// `os.tmpdir()`), and a socket path has room for 96. The preload's guard names the same prefix.
+// `os.tmpdir()`), and a socket path has room for 96.
 const root = await mkdtemp(join(tmpdir(), 'hshare-'))
 // Each fixture the daemons start records itself here as it starts, a socket named `<name>-<pid>`: the teardown ends
 // those still answering, as a daemon starts the viewer detached, out of reach of its own group's stop (#5011).
@@ -232,13 +233,7 @@ try {
     const machineId = registered.body.data.machine.machineId
     await writeFile(join(auth, 'session.json'), JSON.stringify({ version: 1, accessToken: account.token, refreshToken: 'fixture-refresh',
       expiresAt: Date.now() + 3_600_000, autonomousEnv: 'prod', computerId, machineId, updatedAt: Date.now() }), { mode: 0o600 })
-    await command('tmux', ['-S', socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'fixture-keeper'])
-    // HOME is the folder the preload gives os.homedir(). With none, an account whose shell is bash exported no HOME from
-    // `bash -ic`, so captureLaunchExecutable held every launch ("Waiting to read the engine's launch environment") and
-    // the run passed only on zsh accounts (#5011).
-    const env = { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, LANG: 'en_US.UTF-8', HOME: folder,
-      NODE_ENV: 'test', HARNESS_SHARE_TEST_HOME: folder, LOG_FRAMES: 'true',
-      NODE_OPTIONS: `--require=${join(repo, 'cli/scripts/share-harness-e2e-preload.cjs')}`,
+    const env = await stackDaemonEnv(folder, { LANG: 'en_US.UTF-8', NODE_ENV: 'test', LOG_FRAMES: 'true',
       HARNESS_GRID_BIN: join(folder, 'no-grid'), DISABLE_GRID_INSTALL: 'true',
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
       TMUX: `${socket},0,0`, PORT: String(configuredPort), HARNESS_AUTH_DIR: auth,
@@ -247,7 +242,10 @@ try {
       BACKEND_WS_URL: `ws://127.0.0.1:${backendPort}`, WEB_URL: backendUrl, HARNESS_STORE_CATALOG_URL: 'http://127.0.0.1:9/catalog',
       DISABLE_HOOK_INSTALL: 'true', ADAPTER_UPDATE_DISABLE: 'true', ANALYTICS_ENABLED: 'false', RECAP_FORCE: 'false',
       RECAP_WITHOUT_DEVICE: 'false', CABLE_DISABLE: 'true', CABLE_FW_DISABLE: 'true', TERMINAL_BACKENDS: 'tmux',
-      CLAUDE_PROJECTS_DIR: join(folder, 'claude-projects') }
+      CLAUDE_PROJECTS_DIR: join(folder, 'claude-projects') })
+    // A tmux server keeps the environment it started with and gives it to every pane: the daemon's, so its agents have
+    // the daemon's home too.
+    await command('tmux', ['-S', socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'fixture-keeper'], { env })
     if (account.name === 'owner') await command(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'dsh', 'install', fixture, '--link'], { cwd: join(repo, 'cli'), env, timeout: 30_000 })
     const child = run(account.name, join(repo, 'cli'), ['--import', loader, 'src/cli.ts', '__run'], env)
     const port = await daemonPort(`${account.name} daemon`, env)

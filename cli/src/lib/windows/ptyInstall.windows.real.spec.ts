@@ -15,11 +15,9 @@ import { Worker } from 'node:worker_threads'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { removeRoot } from '../../testing/removeRoot.js'
 import { PTY_PAYLOAD_FILES } from './ptyPayload.js'
-import { defaultPtyInstallFs, installPreparedPty, sweepAsideFiles, type PtyInstallFs } from './ptyInstall.js'
+import { defaultPtyInstallFs, installPreparedPty, retireBinFiles, sweepAsideFiles, type PtyInstallFs } from './ptyInstall.js'
 
-const BIN_FILES = ['harness.exe', 'harness-launch.exe', 'hn.exe']
-/** The payload's name for a bin file: the payload holds no hn.exe, which is its harness.exe under a second name. */
-const sourceOf = (name: string) => (name === 'hn.exe' ? 'harness.exe' : name)
+const BIN_FILES = ['harness.exe', 'harness-launch.exe']
 
 /** Polls each path every millisecond until told to stop. Shared counters: [stop, polls, missing]. */
 const POLLER = `
@@ -77,7 +75,7 @@ describe.runIf(process.platform === 'win32')('ptyInstall on real Windows', () =>
     payload(join(ptyRoot, '0.10.0'), 'old')
     writeFileSync(join(ptyRoot, 'current-pty'), '0.10.0\r\n')
     mkdirSync(bin)
-    for (const name of BIN_FILES) copyFileSync(join(ptyRoot, '0.10.0', sourceOf(name)), join(bin, name))
+    for (const name of BIN_FILES) copyFileSync(join(ptyRoot, '0.10.0', name), join(bin, name))
     const staging = join(ptyRoot, `.staging-${process.pid}-${Date.now()}`)
     payload(staging, 'new')
 
@@ -143,10 +141,10 @@ describe.runIf(process.platform === 'win32')('ptyInstall on real Windows', () =>
     for (const name of BIN_FILES) expect(existsSync(join(bin, name))).toBe(true)
 
     // 4. The new bytes are in place, and the running copies were kept aside rather than lost.
-    for (const name of BIN_FILES) expect(readFileSync(join(bin, name)).equals(readFileSync(join(ptyRoot, '0.11.0', sourceOf(name))))).toBe(true)
+    for (const name of BIN_FILES) expect(readFileSync(join(bin, name)).equals(readFileSync(join(ptyRoot, '0.11.0', name)))).toBe(true)
     const aside = () => readdirSync(bin).filter((n) => n.includes('.old-'))
     for (const name of BIN_FILES) {
-      const old = readFileSync(join(ptyRoot, '0.10.0', sourceOf(name)))
+      const old = readFileSync(join(ptyRoot, '0.10.0', name))
       expect(aside().some((n) => n.startsWith(`${name}.old-`) && readFileSync(join(bin, n)).equals(old))).toBe(true)
     }
 
@@ -161,4 +159,22 @@ describe.runIf(process.platform === 'win32')('ptyInstall on real Windows', () =>
     expect(left).toBe(0)
     expect(aside()).toEqual([])
   }, 120_000)
+
+  // The terminal app is no longer on Windows (#5058): an hn.exe an earlier install laid goes, even while it runs.
+  it('takes away a running hn.exe: aside at once, gone once it has exited', async () => {
+    const bin = join(root, 'bin')
+    mkdirSync(bin)
+    program(join(bin, 'hn.exe'), 'old')
+    const child = await started(join(bin, 'hn.exe'))
+    retireBinFiles(root)
+    expect(readdirSync(bin)).toEqual([expect.stringMatching(/^hn\.exe\.old-\d+-\d+$/)])
+    await new Promise<void>((resolve) => { child.once('exit', () => resolve()); child.kill() })
+    // Windows releases an image a moment after the process is reported gone.
+    let left = sweepAsideFiles(root)
+    for (let attempt = 0; left > 0 && attempt < 100; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      left = sweepAsideFiles(root)
+    }
+    expect(readdirSync(bin)).toEqual([])
+  }, 60_000)
 })

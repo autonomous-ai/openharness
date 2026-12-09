@@ -1,0 +1,5 @@
+# Every Windows program of this crate carries its C runtime inside itself, on x64 and arm64: it needs no Visual C++ or
+# Universal CRT library installed on the computer (#5052). tests/crt_static.rs reads their import tables to hold it.
+# Cargo reads this file from the folder it runs in: build and test from pty/, as windows.yml and release-desktop.yml do.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

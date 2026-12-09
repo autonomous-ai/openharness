@@ -4,12 +4,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { PTY_PAYLOAD_FILES, RETIRED_PAYLOAD_FILES } from '../lib/windows/ptyPayload.js'
 
 // @ts-expect-error — plain ESM with no declaration file
 const { PTY_FILES: manifestFiles } = await import('../../scripts/windows-install-manifest.mjs') as { PTY_FILES: string[] }
 
 const script = join(process.cwd(), 'scripts', 'publish-pty-payload.sh')
-const FILES = ['harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe']
+const FILES = ['harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe']
 const hasPython = spawnSync('python3', ['--version']).status === 0
 const dirs: string[] = []
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
@@ -86,10 +87,15 @@ describe.skipIf(process.platform === 'win32' || !hasPython)('publish-pty-payload
   it('ships the same files as the installer manifest and install.ps1', () => {
     const sh = readFileSync(script, 'utf8').match(/^FILES=\((.*)\)$/m)?.[1].split(/\s+/)
     const ps1 = readFileSync(join(process.cwd(), 'scripts', 'install.ps1'), 'utf8').match(/\$HarnessPtyFiles = @\((.*)\)/)?.[1].split(',').map((s) => s.trim().replace(/'/g, ''))
-    expect(FILES).toHaveLength(7)
+    expect(FILES).toHaveLength(6)
     expect(sh).toEqual(FILES)
     expect(ps1).toEqual(FILES)
     expect(manifestFiles).toEqual(FILES)
+    // install.ps1 takes a payload by the updater's rule: the same files, and the same retired ones.
+    const source = readFileSync(join(process.cwd(), 'scripts', 'install.ps1'), 'utf8')
+    const list = (name: string) => source.match(new RegExp(`^\\$${name} = @\\((.*)\\)$`, 'm'))?.[1].split(',').map((s) => s.trim().replace(/'/g, ''))
+    expect(list('HarnessPtyFiles')).toEqual(PTY_PAYLOAD_FILES)
+    expect(list('HarnessRetiredPtyFiles')).toEqual(RETIRED_PAYLOAD_FILES)
   })
 
   // Final review R3-4: a typo such as harness/cli/metadata.json would rewrite the manifest every daemon polls.

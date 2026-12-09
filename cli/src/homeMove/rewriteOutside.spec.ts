@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PLATFORM_ENV, systemdUnit } from '../harnessd/platform.js'
+import { LAUNCHER_UNSET_LINE } from '../lib/launchers.js'
 import type { Done } from './journal.js'
 import { planMove, type MovePlan } from './plan.js'
 import { restoreOutside, rewriteOutside } from './rewriteOutside.js'
@@ -101,6 +102,8 @@ describe('the move rewrites what names the old tree outside it', () => {
         + '# Self-update is off: no release will ever reach this computer on its own, not even a newer one.\n'
         + '# Re-run install-cli.sh without --no-updates (or the public installer) to rejoin the release train.\n'
         + `ADAPTER_UPDATE_DISABLE=true\nexport ADAPTER_UPDATE_DISABLE\nexec "${at(NODE)}" "${at(CLI)}" "$@"\n`,
+      // Each with the line that starts Node on its own settings (lib/launchers.ts), which is kept.
+      (at: (rest: string) => string) => `#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec ${quote(at(NODE))} ${quote(at(CLI))} "$@"\n`,
     ]
     for (const shape of shapes) {
       const { plan, binDir, unitFile, old, moved } = legacyHome()

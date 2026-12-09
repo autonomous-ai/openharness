@@ -14,6 +14,7 @@
 /// proportions are shared; viewport dimensions and terminal metrics stay local.
 library;
 
+import 'dart:convert';
 import 'dart:math';
 
 /// The most harness panes the desk keeps in one tab, mirroring the backend's
@@ -22,6 +23,48 @@ import 'dart:math';
 /// terminal keeps its floor of 40 columns and 12 rows and the pane area
 /// scrolls past it. ⌘1–⌘9 select tabs, not panes, so the digits do not bound it.
 const int deskMaxPanes = 20;
+
+/// The most ops one desk write carries: the backend's `deskOpsBodySchema`
+/// takes `.max(200)` (`backend/src/lib/desk.ts`) and refuses the whole write
+/// past it.
+const int deskWriteMaxOps = 200;
+
+/// The most bytes one desk write's body may hold: the bound on
+/// `POST /api/desk/ops` in the daemon's route table (`maxBodyBytes` in
+/// `cli/src/core/api.ts`) and in the backend (`OPS_BODY_LIMIT` in
+/// `backend/src/routes/desk.ts`), from #4963. A copy, held to both by
+/// `mobile/test/desk_write_bound_test.dart`.
+const int deskWriteMaxBytes = 2 * 1024 * 1024;
+
+/// How many refused ops a window remembers ([DeskSyncState.refused]), the
+/// oldest forgotten first: enough for any one session's refusals, bounded so a
+/// stream of them cannot grow it.
+const int deskRefusedMemory = 50;
+
+/// How many ops from the front of [pending] the next desk write carries: as
+/// many as fit [maxOps] and a body (`{"ops":[…]}`, UTF-8 JSON as Dio sends it)
+/// of at most [maxBytes]. 0 for an empty queue, else at least 1: an op over
+/// the bound on its own goes alone, and its refusal is handled as any other.
+int deskWriteLength(
+  List<Map<String, dynamic>> pending, {
+  int maxOps = deskWriteMaxOps,
+  int maxBytes = deskWriteMaxBytes,
+}) {
+  if (pending.isEmpty) return 0;
+  // `{"ops":[` and `]}`.
+  var bytes = 10 + utf8.encode(jsonEncode(pending.first)).length;
+  var count = 1;
+  while (count < pending.length && count < maxOps) {
+    // A comma before each op after the first.
+    final next = bytes + 1 + utf8.encode(jsonEncode(pending[count])).length;
+    // A body of exactly the bound goes: the daemon and Fastify refuse only
+    // what is over it.
+    if (next > maxBytes) break;
+    bytes = next;
+    count++;
+  }
+  return count;
+}
 
 class DeskPaneRef {
   const DeskPaneRef({required this.machineId, required this.agentId});
@@ -436,6 +479,37 @@ class DeskSyncState {
   bool inFlight = false;
   int failures = 0;
 
+  /// Each op the route refused for good, as its JSON, oldest first. A refused
+  /// change the read cannot undo on screen is diffed again on every apply;
+  /// remembered, it is not sent again. An apply that undoes it forgets it
+  /// ([keepRefused]).
+  final Set<String> refused = {};
+
+  /// Remembers [ops] as refused, forgetting the oldest past
+  /// [deskRefusedMemory]. True when it forgot any.
+  bool rememberRefused(Iterable<Map<String, dynamic>> ops) {
+    refused.addAll(ops.map(jsonEncode));
+    var forgot = false;
+    while (refused.length > deskRefusedMemory) {
+      refused.remove(refused.first);
+      forgot = true;
+    }
+    return forgot;
+  }
+
+  /// Forgets every refused op but those among [again].
+  void keepRefused(Iterable<Map<String, dynamic>> again) {
+    final kept = {for (final op in again) jsonEncode(op)};
+    refused.retainWhere(kept.contains);
+  }
+
+  /// Whether an op of the same JSON was refused.
+  bool wasRefused(Map<String, dynamic> op) => refused.contains(jsonEncode(op));
+
+  /// The ids of the tabs a refused `seed` carried: this window's own until
+  /// [reset], so the next sign-in or start seeds them again.
+  final Set<String> untracked = {};
+
   void reset() {
     revision = 0;
     synced = const [];
@@ -443,5 +517,7 @@ class DeskSyncState {
     enabled = false;
     inFlight = false;
     failures = 0;
+    refused.clear();
+    untracked.clear();
   }
 }

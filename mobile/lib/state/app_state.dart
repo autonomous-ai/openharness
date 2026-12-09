@@ -673,7 +673,13 @@ class AppNotifier extends ChangeNotifier {
     read: () => api.desk(),
     write: (ops) => api.deskOps(ops),
     onChanged: notifyListeners,
+    // Read when it fires, not now: the shell that says so comes up later.
+    onRefused: () => onDeskWriteRefused?.call(),
   );
+
+  /// Set by the phone shell: a tab change the desk refused for good was
+  /// dropped, and the tabs show the desk's state again.
+  VoidCallback? onDeskWriteRefused;
 
   // ── the zoo: the account's daemons and eggs ──────────────────────────────
   //

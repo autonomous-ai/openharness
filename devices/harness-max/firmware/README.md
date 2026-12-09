@@ -2,9 +2,10 @@
 
 M1, the hello and the Overview, for a Waveshare ESP32-P4-NANO-WIFI6-DB with the 8.8-DSI-TOUCH-A panel (480 x 1920,
 used landscape as a 1920 x 480 glass). It speaks the Pro's cable over the P4's USB-Serial-JTAG: the hello says
-`board:"max"` and offers no update. The bar shows the computer's agents for the shown app, three to a page, with their
-pets and states; a tap opens the agent on the computer and a sideways swipe moves a page. With no session it shows
-Not connected; with a session and no agents, No agents yet. The Wi-Fi coprocessor stays in reset.
+`board:"max"` and offers no update until the Max's first release (see "Release over the cable"). The bar shows the
+computer's agents for the shown app, three to a page, with their pets and states; a tap opens the agent on the
+computer and a sideways swipe moves a page. With no session it shows Not connected; with a session and no agents, No
+agents yet. The Wi-Fi coprocessor stays in reset.
 
 M2 adds the agent page and Talk. A tap on a cell opens the agent on the computer, as in M1, and shows its page: Back,
 the state rail, the pet, the name, the state word or chip, the activity and the last three steps (working), or the
@@ -48,6 +49,17 @@ M3 leaves out choices (tap to answer), the `Needs you · N` band, Allow and Deny
 speaker beyond the chime, Apps and the recap card's own frame (M4), OTA and the factory image (M5), the automatic
 microphone, held questions, screen sleep, following the computer's focus, Wi-Fi and Ethernet.
 
+M5 adds the update over the cable, with the Pro's `fw_update.c`. An offer is taken only behind the voice gate: while
+Talk or a Reply is open it is declined, and the daemon offers it again at the next hello. While the image is written,
+voice is held off (a start says `Updating`), no Needs you card takes the glass and no chime rings. The update screen
+shows `Updating to <version>`, `Writing the new firmware · keep the cable in` (`Checking the new firmware · keep the
+cable in` at 100) and the percent, then `Restarting into <version>` and `Almost there`. A finger already on the glass
+when the screen comes up reaches nothing. A failed update puts the screen under it back and, while linked, shows
+`Update failed · trying again later` for 3 s. After a confirmed update, the first linked screen shows `Updated to
+<version>` once, for 3 s. The hello still offers no update (`CABLE_HELLO_OTA=0` in `main/CMakeLists.txt`, no `ota`):
+the PM's first-release PR flips it together with the first `harness-max` image. The Pro's upload and factory image
+scripts serve the Max with `--board max`.
+
 ## Layout
 
 - `main/app/max_app.c`: the cable's callbacks, the render and touch tasks, brightness, Talk's and Reply's voice calls,
@@ -70,10 +82,14 @@ microphone, held questions, screen sleep, following the computer's focus, Wi-Fi 
   for the Max.
 - `main/app_main.c`: hold, describe, settings, I2C, display, the recorder, the chime, the app, the cable, and the update
   confirm.
+- `bootloader_components/wdt_pc`: the Pro's `wdt_pc` bootloader hook, compiled where it is: after a watchdog reset it
+  keeps each core's last PC for the next boot's crash record. The Pro's `c5_hold` stays out.
 - `test/`: host tests and the 1920 x 480 goldens.
 
-The Pro's cable, compositor, Pod model, pets, Needs you card (`pod_card.c`) and settings, and its voice
-(`pro_voice.c`, `pro_recorder.c`, `voice_buffer.c`), are compiled where they are, unchanged (`main/CMakeLists.txt`).
+The Pro's cable, compositor, Pod model, pets, Needs you card (`pod_card.c`), settings and update (`fw_update.c`), and
+its voice (`pro_voice.c`, `pro_recorder.c`, `voice_buffer.c`), are compiled where they are, unchanged
+(`main/CMakeLists.txt`). `max_feed.c` holds the update's gate, screen and notices; `max_view.c` draws them;
+`max_app.c` forwards `fw_update.c`'s hooks to the feed.
 
 ## Host tests
 
@@ -84,14 +100,16 @@ bash test/run.sh
 bash test/golden.sh --check
 ```
 
-`run.sh` prints eleven `checks passed` lines and two Python `OK`s. Two of them are Talk's: `test_max_talk` checks its
-rules alone, and `test_max_talk_voice` replays them over the Pro's real `pro_voice.c`, with the recorder, the cable and
-the clock as host fakes. `test_max_feed` runs the Needs you card, the toast, the bell, the chime's coalescing, Reply
-and Clarify as `max_app.c` drives them. `golden.sh --check` prints `golden: 19 screens match`: unlinked, empty, page1
-and page2 (the Overview), page-working, page-done and page-needs (the agent page), talk-listening and talk-sending,
-card, card-reply-alone, card-answer-in, card-kn, card-sending, card-again, card-not-sent and card-reply-talk (the
-card), toast and bell. `--record`
-rewrites `test/golden.txt`.
+`run.sh` prints eleven `checks passed` lines, `test_fw_update: ok` and two Python `OK`s. Two of them are Talk's:
+`test_max_talk` checks its rules alone, and `test_max_talk_voice` replays them, and the update's gate, over the Pro's
+real `pro_voice.c`, with the recorder, the cable and the clock as host fakes. `test_max_feed` runs the Needs you card,
+the toast, the bell, the chime's coalescing, Reply and Clarify, and the update's hold, screen and notices, as
+`max_app.c` drives them. `test_fw_update` is the Pro's update test built with the Max's flags; its rows include the Max
+refusing a Pro image and the Pro a Max one. `golden.sh --check` prints `golden: 23 screens match`: unlinked, empty,
+page1 and page2 (the Overview), page-working, page-done and page-needs (the agent page), talk-listening and
+talk-sending, card, card-reply-alone, card-answer-in, card-kn, card-sending, card-again, card-not-sent and
+card-reply-talk (the card), toast, bell, and update-0, update-42, update-restarting and update-failed (the update).
+`--record` rewrites `test/golden.txt`.
 
 ## Build and flash
 
@@ -105,6 +123,58 @@ idf.py -B build -p <USB-Serial-JTAG port> flash monitor
 
 The console (boot log, panic, heartbeat) is on the USB-Serial-JTAG, the port the cable speaks on, as on the Pro: plain
 text while no daemon listens, framed during a session. The image must fit `ota_0` (0x7E0000).
+
+## Release over the cable
+
+The PM releases, uploads and flashes, each time on Diego's go. Needs ESP-IDF 5.5.4 at `~/esp/esp-idf-5.5.4` and an
+authenticated `gcloud`. From the repository root:
+
+1. The first release only: flip the hello first, in the same PR as the first image. `CABLE_HELLO_OTA=1` in
+   `main/CMakeLists.txt`, the `_Static_assert` in `main/app/max_app.c`, the Max's hello in
+   `devices/harness-pro/firmware/test/test_pro_hello.py`, the comment in `pro_cable.c`, and the fake Max in
+   `cli/e2e/dialMax.e2e.ts`. Until then the hello carries no `ota`, the daemon logs `not offering firmware` and no Max
+   is offered an image. The script enforces this step: `--dry-run` and the upload refuse while `main/CMakeLists.txt`
+   does not define `CABLE_HELLO_OTA=1` (the flip's PR also turns the last case of `test_upload_checks.sh` from
+   `hello_refused` to `past_hello`).
+2. Preview: `make upload-max ARGS=--dry-run`. It reads the `harness-max` key of the shared manifest
+   (`harness/esp32/ota/metadata.json`), picks its patch + 1 (`0.1.0` the first time, when the key is absent), builds
+   into this folder's `build-release/` with a throwaway sdkconfig, checks the image, and prints the gcloud commands.
+3. Publish: `make upload-max`. It uploads `harness/esp32-max/bin/X.Y.Z.bin` (never over a published .bin), then
+   merges only `data["harness-max"]` = `{version,url,sha256,size}` into the manifest; the Pro's and the round dial's
+   keys are untouched. It aborts if the manifest cannot be read, is not an object, or any other key would change, and
+   uploads with a generation precondition (a concurrent publish aborts).
+4. Vet any image by hand: `make upload-max ARGS="--check-only BIN"`.
+
+An image is refused unless it is chip esp32p4, minimum revision v3.0, project `harness_max`, and a plain `X.Y.Z`
+version, so a Pro image never publishes as the Max's, nor the reverse. Test:
+`bash devices/harness-pro/firmware/test/test_upload_checks.sh`.
+
+The daemon offers the published version only to a Max running a plain `X.Y.Z` strictly older. The local build
+(`0.0.99-dev`) and the CI build (`0.0.99-ci`) are never offered; a Max flashed with a plain `X.Y.Z` below the published
+one is, and the update overwrites it. A new image is confirmed late: after 60 s up with a cable session that has stayed
+up 30 s, or after 180 s up with no cable. A reset before then rolls back to the previous image (the daemon does not
+offer a written version again). The Max's chime stays silent while a new image is unconfirmed, as the Pro's (#4851).
+
+## Factory image
+
+After a release build (`make upload-max` builds into `build-release/`), from `devices/harness-max/firmware`:
+
+```sh
+python3 -I ../../harness-pro/firmware/scripts/factory_image.py --board max build-release
+```
+
+It writes `build-release/harness-max-<version>-factory.bin`, one file for 0x0 (the bootloader at 0x2000, the
+partition table at 0x8000, `ota_data_initial` at 0xF000 and the app at 0x20000), and prints its size, sha256 and
+version. It refuses a Pro build or app. It builds, flashes and uploads nothing. The factory writes it on an erased
+chip:
+
+```sh
+esptool --chip esp32p4 erase-flash
+esptool --chip esp32p4 write-flash 0x0 harness-max-<version>-factory.bin
+```
+
+The version is the one published to the `harness-max` OTA key. Test:
+`python3 -I devices/harness-pro/firmware/test/test_factory_image.py`.
 
 ## Boot log
 
@@ -150,7 +220,19 @@ max_audio: spk open failed
 max_audio: spk write failed
 pro_rec: voice_ms=<ms> produced=<B> delivered=<B> ring_peak=<B> read_max_us=<us> send_max_us=<us> rx_overruns=<n> aborted=<0|1> heard=<0|1> stack_rx=<B> stack_tx=<B>
 pro_rec: DMA dropped samples; discarding this utterance
-max: update offer refused (no update screen until M5)
+fw: offer declined: <why>
+fw: accepting <version> (<size> B) into <ota_0|ota_1>
+max: update ui begin <running> -> <version>
+max: update ui pct <pct>
+max: update ui restarting
+fw: update <version> written and verified: rebooting
+fw: update failed: <why>
+fw: update abandoned: <why>
+max: update ui failed
+fw: image confirmed (<version>): rollback cancelled
+max: update confirmed
+max: no first frame in 10 s: this image is not confirmed
+fw: no first frame: rolling back
 ```
 
 - `alive` comes every 10 s. `session` is 1 while a daemon is connected; `seq_gaps`, `corrupt`, `discarded`, `isr_rx`
@@ -178,7 +260,19 @@ max: update offer refused (no update screen until M5)
 - The `pro_rec` line comes once per clip, as it ends. `rx_overruns` counts I2S overruns in that clip; `heard` is 1 when
   a voice was heard.
 - `DMA dropped samples` is an error: the clip is lost, and it counts as a `vfail`.
-- `update offer refused ...` is a warning: no daemon should offer an update before M5.
+- `offer declined: busy` is a warning: Talk or a Reply was open, and the daemon offers again at the next hello. Any
+  other reason (`bad version`, `bad sha256`, `bad size`, `no update slot`, `image does not fit`) is a wrong offer.
+- `accepting` starts a write: `update ui begin` shows the update screen (the running version is logged, never drawn),
+  and `update ui pct` follows as the percent moves. `written and verified: rebooting`, then `update ui restarting`,
+  ends a good write.
+- `update failed` is an error: the image is dropped, the running one is untouched and the daemon is told why.
+  `update abandoned` is the link lost mid-write, with nothing sent. Either way `update ui failed` follows: the screen
+  under it comes back, and the failure notice shows while linked.
+- `image confirmed` and `update confirmed` come once, on the first boot of a new image, after 60 s up with a cable
+  session that has stayed up 30 s, or after 180 s up with no cable. `update confirmed` is the cue for `Updated to
+  <version>`.
+- `no first frame in 10 s` and `no first frame: rolling back` are errors: a new image that never drew goes back to
+  the previous one at once.
 
 ## Upside down
 

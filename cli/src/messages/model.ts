@@ -6,6 +6,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { engineLabel } from '../lib/agentNames.js'
+import { cleanFileName } from './fileName.js'
 import type { KeyName } from './keys.js'
 
 /** Who sent a message, as its header names them. */
@@ -45,6 +46,16 @@ export interface Message {
   /** A key command's entry (`harness keys`), kept in the tab's history beside its messages and counted in its 2,000:
    *  the keys the leader pressed in its one teammate's pane. Its `text` is `''`, so it is never a message to deliver. */
   keys?: readonly KeyName[]
+  /** The one file sent with the message (`harness send --file`): delivered only once its copy here is whole and checked. */
+  file?: FileHeader
+}
+
+/** What a message says of its file: the cleaned name, its bytes and their SHA-256 (64 lowercase hex), which the
+ *  receiver checks the copy it wrote against before it delivers the message. */
+export interface FileHeader {
+  name: string
+  size: number
+  sha256: string
 }
 
 /** What became of a message for one recipient. A message never expires: it is queued until delivered, or
@@ -69,7 +80,11 @@ export class MessageError extends Error {
   constructor(readonly code: string, message: string) { super(message) }
 }
 
-/** The limits (docs/design/2026-10-10-agent-messages.md, "Limits"). Each refuses explicitly. */
+const MiB = 1024 * 1024
+const DAY = 24 * 60 * 60_000
+
+/** The limits (docs/design/2026-10-10-agent-messages.md, "Limits"; files: docs/plans/2026-12-09-send-file-design.md).
+ *  Each refuses explicitly. */
 export const LIMITS = {
   text: 16_000,
   recipients: 8,
@@ -82,7 +97,51 @@ export const LIMITS = {
   history: 2_000,
   /** Deliveries waiting on this machine. */
   waiting: 500,
+  /** One file's bytes: the terminal drop's bound (`TERMINAL_LOCAL_PASTE_FILE_MAX_PAYLOAD_BYTES`). */
+  fileBytes: 20 * MiB,
+  /** File bytes one sending harness may send into one tab in `window` ms, each file counted once. */
+  fileBudget: 100 * MiB,
+  /** Files this machine still holds to send. */
+  spoolBytes: 500 * MiB,
+  /** Received files this machine keeps, the oldest delivered deleted first. */
+  receivedBytes: 500 * MiB,
+  /** How long a file waits for a machine that is away before it fails `FILE_EXPIRED`. */
+  fileExpiry: 7 * DAY,
+  /** How long a received file is kept. */
+  receivedAge: 7 * DAY,
+  /** How long a `.part` file no transfer owns is left before the sweep deletes it. */
+  partIdle: 60 * 60_000,
+  /** How often the sweep runs, besides at the service's start. */
+  fileSweep: 60 * 60_000,
 } as const
+
+/** One chunk of a file, on every path: every chunk but the last is this long. */
+export const CHUNK_BYTES = 64 * 1024
+
+/** How many chunks a file of `size` bytes is sent in: none for an empty file. */
+export const chunkCount = (size: number): number => Math.ceil(size / CHUNK_BYTES)
+
+/** The length of chunk `index` (below `chunkCount(size)`) of a file of `size` bytes. */
+export const chunkLength = (size: number, index: number): number => Math.min(CHUNK_BYTES, size - index * CHUNK_BYTES)
+
+/** A file header as another machine or the CLI sent it, checked field by field, its name cleaned again; null when it
+ *  is not one. */
+export function parseFileHeader(value: unknown): FileHeader | null {
+  const v = value as Record<string, unknown> | null
+  if (!v || typeof v !== 'object' || typeof v.name !== 'string' || typeof v.size !== 'number' || !Number.isInteger(v.size)
+    || v.size < 0 || v.size > LIMITS.fileBytes || typeof v.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(v.sha256)) return null
+  return { name: cleanFileName(v.name), size: v.size, sha256: v.sha256 }
+}
+
+/** A file's size as a person reads it: `300 B`, `64 KB`, `18.4 MB` (MB being MiB, as everywhere in this feature). */
+export function fileSizeText(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < MiB) return `${Math.round(bytes / 1024)} KB`
+  return `${(bytes / MiB).toFixed(1)} MB`
+}
+
+/** The last line of a delivered message with a file: where its copy is on the recipient's machine. */
+export const fileLine = (path: string, size: number): string => `File: ${path} (${fileSizeText(size)})`
 
 /** A short ID a person and an agent can say: `m` and seven base-36 characters. */
 export function messageId(): string {
@@ -111,10 +170,13 @@ export function parseMessage(value: unknown): Message | null {
   const accountId = text(f?.accountId, 160), account = text(f?.account, 200)
   const to = Array.isArray(v.to) ? v.to.map(person) : null
   const body = text(v.text, LIMITS.text), tabId = text(v.tabId, 64)
+  // A file header that is there but not one fails the message: delivered without it, its text would point at a file
+  // that never comes.
+  const file = v.file === undefined ? undefined : parseFileHeader(v.file)
   if (!isMessageId(v.id) || !from || !engine || machine === null || !to || to.length < 1 || to.length > LIMITS.recipients
-    || to.some((r) => !r) || !body || !tabId || typeof v.at !== 'number' || !Number.isFinite(v.at)) return null
+    || to.some((r) => !r) || !body || !tabId || typeof v.at !== 'number' || !Number.isFinite(v.at) || file === null) return null
   return { id: v.id, tabId, from: { ...from, engine, machine, ...(accountId ? { accountId } : {}), ...(account ? { account } : {}) },
-    to: to as Recipient[], text: body, at: v.at, ...(v.fyi === true ? { fyi: true as const } : {}) }
+    to: to as Recipient[], text: body, at: v.at, ...(v.fyi === true ? { fyi: true as const } : {}), ...(file ? { file } : {}) }
 }
 
 /** What a header or a pane's line shows of a field another machine or account wrote: no control or format character
@@ -144,9 +206,10 @@ export function header(message: Message, ownAccountId?: string): string {
   return `[${message.id} from ${shown(from.name)}${account ? ` · ${account}'s account` : ''} · ${engineName(shown(from.engine))} · ${shown(from.machine)}${message.fyi ? ' · FYI' : ''}]`
 }
 
-/** A message as its recipient reads it. */
-export function rendered(message: Message, ownAccountId?: string): string {
-  return `${header(message, ownAccountId)}\n${message.text}`
+/** A message as its recipient reads it, ending with where its file is here (`filePath`) when it has one. */
+export function rendered(message: Message, ownAccountId?: string, filePath?: string): string {
+  const file = message.file && filePath ? `\n${fileLine(filePath, message.file.size)}` : ''
+  return `${header(message, ownAccountId)}\n${message.text}${file}`
 }
 
 /** How long the pane's line for a message is: its sender and the start of its first line. */

@@ -136,6 +136,7 @@ WINDOWS_SPECS = (
     "cli/src/core/handoffPublication.spec.ts", "cli/src/lib/agentHandoff.spec.ts", "cli/src/lib/handoffFiles.spec.ts",
     "cli/src/lib/handoffPublication.spec.ts", "cli/src/engines/kit/homeAdoption.spec.ts",
     "cli/src/engines/kit/homeCatalog.spec.ts", "cli/src/lib/engineHomes.spec.ts",
+    "cli/src/messages/fileReceive.windows.spec.ts", "cli/src/messages/command.windows.spec.ts",
     # The two real builds.
     "cli/src/lib/hostMove/hostMove.real.spec.ts", "cli/src/lib/ptyHost/drain.spec.ts",
     "cli/src/lib/windows/ptyInstall.windows.real.spec.ts", "cli/src/scripts/installPs1.spec.ts",
@@ -150,9 +151,10 @@ WINDOWS_E2E_HARNESS_PATHS = (
     *(f"cli/e2e/harness/{name}.ts" for name in ("artifacts", "artifactsSetup", "bundle", "client", "daemon", "desk",
                                                  "dialUsageDays", "fakeBackend", "fakeDial", "reaper")),
     *(f"cli/src/testing/{name}.ts" for name in ("claudeAppFixture", "codexAppFixture", "daemonEnvironment",
-                                                 "dialCarousel", "executableFixture", "ghStub", "isolatedTmux",
-                                                 "placeNode", "removeRoot", "rootProcesses", "socketPathRoom",
-                                                 "spawnedRuns", "startEnvFile", "testNode", "testPath")),
+                                                 "daemonStubs", "dialCarousel", "executableFixture", "ghStub",
+                                                 "isolatedTmux", "placeNode", "removeRoot", "rootProcesses",
+                                                 "socketPathRoom", "spawnedRuns", "startEnvFile", "testNode",
+                                                 "testPath")),
     # Run or read by a path the walk cannot see: bundle.ts and the desk's bundle.mjs build the daemon's CLI with
     # build-bundle.mjs, fakeDial.ts greets with the firmware's version, reaper.ts starts reaperProcess.mjs.
     "cli/build-bundle.mjs", "devices/harness-device/firmware/version.txt", "cli/e2e/harness/reaperProcess.mjs",
@@ -401,8 +403,12 @@ DEPENDS = {
     "companions": ("cli/", "docs/research/2026-09-30-memory-batch-extraction-cases.json",
                    "docs/research/2026-09-30-memory-extraction-cases.json"),
     # Its generators write (and its checks may compare) these outputs.
-    "daemons": ("backend/src/lib/daemonRoster.g.ts", "companions/src/companion/", "desktop/assets/daemon-art/",
-                "desktop/lib/daemons/illustrated_alignment.g.dart", "desktop/lib/daemons/plates.g.dart",
+    # daemons/e2e/client.mjs and its test load their packages from cli/ (a path built from parts); daemons-checks
+    # installs them with npm ci in cli/, which reads its package files and any cli/.npmrc, and client.mjs loads
+    # cli/src/testing/localDaemon.ts with tsx (#4996): all of cli/, as for the companions and pty, which install there.
+    "daemons": ("backend/src/lib/daemonRoster.g.ts", "cli/", "companions/src/companion/",
+                "desktop/assets/daemon-art/", "desktop/lib/daemons/illustrated_alignment.g.dart",
+                "desktop/lib/daemons/plates.g.dart",
                 "desktop/lib/daemons/roster.g.dart", "mobile/lib/daemons/plates.g.dart", "mobile/lib/daemons/roster.g.dart"),
     "firmware": ("cli/scripts/", "cli/src/", "daemons/plates/tux.mjs", "daemons/review/traits.html",
                  "daemons/tools/illustrated/daemon_art.py", "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png"),
@@ -416,9 +422,9 @@ DEPENDS = {
     # app_list.rs holds its Linux app-list entry to the vectors every writer of it reads.
     "device-app": (".github/actions/windows-signing/action.yml", ".github/workflows/release-desktop.yml",
                    ".github/workflows/release-device.yml", "tests/fixtures/app-list-entry-vectors.json"),
-    "mobile": ("backend/src/types/productHealthContract.ts", "backend/src/types/productUsage.ts", "cli/src/",
-               "daemons/banner.json", "daemons/frames.json", "daemons/plates.json", "daemons/roster.json", "desktop/",
-               "docs/performance/"),
+    "mobile": ("backend/src/lib/desk.ts", "backend/src/routes/desk.ts", "backend/src/types/productHealthContract.ts",
+               "backend/src/types/productUsage.ts", "cli/src/", "daemons/banner.json", "daemons/frames.json",
+               "daemons/plates.json", "daemons/roster.json", "desktop/", "docs/performance/"),
     # pty-checks also runs the CLI's ptyhost contract, which imports CLI code.
     # os-checks reads the CLI's dial ids (cli/src/cable/serial.ts), its version and the TUI it packages;
     # term/ by hand: the update fixture copies `git ls-files -- tui term`, which the scan cannot see.
@@ -440,13 +446,14 @@ DEPENDS = {
                 "tests/fixtures/app-list-entry-vectors.json"),
 }
 # An end-to-end suite reads what the unit suites of the code it runs read, and all of that code: windows.yml builds the
-# PTY host, the serial bridge and the TUI, and runs the CLI's specs, the dial plugins' and the website's flasher; the
-# Device jobs run the app, Desktop's install of it and the website's one-line installer. linux-e2e and dial-hosts run the
-# CLI's e2e files on its build, which inlines the dial plugins and Claude Code's marketplace; linux-e2e also starts the
-# real backend.
+# PTY host (with the terminal vendored in tui/vendor/) and the serial bridge, and runs the CLI's specs, the dial
+# plugins' and the website's flasher; the Device jobs run the app, Desktop's install of it and the website's one-line
+# installer. linux-e2e and dial-hosts run the CLI's e2e files on its build, which inlines the dial plugins and Claude
+# Code's marketplace; linux-e2e also starts the real backend.
 DEPENDS.update({
-    "windows-e2e": DEPENDS["cli"] + DEPENDS["pty"] + DEPENDS["tui"] + (
-        "cli/", "tests/", "plugins/", ".claude-plugin/marketplace.json", "pty/", "serial/", "term/", "tui/", "website/"),
+    "windows-e2e": DEPENDS["cli"] + DEPENDS["pty"] + (
+        "cli/", "tests/", "plugins/", ".claude-plugin/marketplace.json", "pty/", "serial/", "term/", "tui/vendor/",
+        "website/"),
     # device-app/src-tauri/: dialAppFilterOnDial.e2e.ts starts the Device app's debug build (with a dial, by hand).
     # .github/actions/, in both: their setup action's folder (a shared input), where the scan also places the action's
     # `../backend`.
@@ -495,8 +502,25 @@ PR_READS = {
     "companions": ("cli/", "docs/research/2026-09-30-memory-batch-extraction-cases.json",
                    "docs/research/2026-09-30-memory-extraction-cases.json"),
     # Its generators write (and its checks may compare) these outputs.
-    "daemons": ("backend/src/lib/daemonRoster.g.ts", "companions/src/companion/plates/",
-                "companions/src/companion/roster.g.ts", "desktop/assets/daemon-art/",
+    # daemons/e2e/client.mjs and its test load their packages from cli/ (a path built from parts); daemons-checks
+    # installs them, and client.mjs loads cli/src/testing/localDaemon.ts with tsx (#4996): the cli/src/ files here are
+    # the helper and every file it loads. test_ci_plan's test_every_file_the_daemon_helper_loads_selects_daemons
+    # follows its imports and fails on one missing here, or on one listed it no longer loads.
+    "daemons": ("backend/src/lib/daemonRoster.g.ts", "cli/package-lock.json", "cli/package.json",
+                "cli/src/config/env.ts", "cli/src/config/envFields.ts", "cli/src/config/harnessHome.ts",
+                "cli/src/config/loadEnv.ts", "cli/src/config/terminalConfig.ts", "cli/src/config/testIsolation.ts",
+                "cli/src/engines/kit/pane.ts", "cli/src/engines/openclaw/contract.ts", "cli/src/lib/authSession.ts",
+                "cli/src/lib/computerIdentity.ts", "cli/src/lib/daemonRecord.ts", "cli/src/lib/daemonState.ts",
+                "cli/src/lib/deleteSecretFile.ts", "cli/src/lib/hookAuth.ts", "cli/src/lib/localCredential.ts",
+                "cli/src/lib/localSocket.ts", "cli/src/lib/localTransport.ts", "cli/src/lib/log.ts",
+                "cli/src/lib/offThreadExec.ts", "cli/src/lib/ownProcess.ts", "cli/src/lib/patientExec.ts",
+                "cli/src/lib/processProof.ts", "cli/src/lib/ptyHost/client.ts", "cli/src/lib/ptyHost/instance.ts",
+                "cli/src/lib/ptyHost/launch.ts", "cli/src/lib/ptyHost/protocol.ts", "cli/src/lib/removePath.ts",
+                "cli/src/lib/secureState.ts", "cli/src/lib/terminalEnvironment.ts", "cli/src/lib/unreachable.ts",
+                "cli/src/lib/windows/daemonPipe.ts", "cli/src/lib/windows/pipeAuth.ts",
+                "cli/src/lib/windows/pipeClient.ts", "cli/src/lib/windows/processTable.ts",
+                "cli/src/testing/localDaemon.ts", "cli/src/testing/socketPathRoom.ts",
+                "companions/src/companion/plates/", "companions/src/companion/roster.g.ts", "desktop/assets/daemon-art/",
                 "desktop/lib/daemons/illustrated_alignment.g.dart", "desktop/lib/daemons/plates.g.dart",
                 "desktop/lib/daemons/roster.g.dart", "mobile/lib/daemons/plates.g.dart", "mobile/lib/daemons/roster.g.dart"),
     # test_touch_ui.py holds the dial's host names and busy fuse to the daemon's (cli/src/cable/hosts/hostDetect.ts,
@@ -505,14 +529,16 @@ PR_READS = {
     "firmware": (".github/assets/apps/", "cli/src/cable/hosts/hostDetect.ts", "cli/src/services/devices.ts",
                  "daemons/plates/tux.mjs", "daemons/review/traits.html", "daemons/tools/illustrated/daemon_art.py",
                  "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png"),
-    # The Pro files the Max's builds compile, include or bake fonts with (main/CMakeLists.txt, test/run.sh and
-    # test/golden.sh; Talk compiles the Pro's voice files, on the host over the Pro's host_esp stubs). test_ci_plan's
-    # test_every_pro_file_the_max_builds_read_selects_max fails on one missing here.
+    # The Pro files the Max's builds compile, include or bake fonts with (main/CMakeLists.txt,
+    # bootloader_components/wdt_pc/CMakeLists.txt, test/run.sh and test/golden.sh; the bootloader compiles the Pro's
+    # wdt_pc.c, Talk the Pro's voice files, and the update the Pro's fw_update.c with its test_fw_update.c, on the host
+    # over the Pro's host_esp stubs). test_ci_plan's test_every_pro_file_the_max_builds_read_selects_max
+    # fails on one missing here.
     # By hand, as that scan cannot see them: the Pro's patched USB-Serial-JTAG driver, which the Max's top-level
     # CMakeLists.txt builds instead of IDF's (EXTRA_COMPONENT_DIRS), and gen_app_icons.py, which test_max_icons.py runs
     # with --max --check against main/app/max_app_icons.c and the art in .github/assets/apps, as the Pro's run.sh does.
     "max": (".github/assets/apps/",) + tuple(f"devices/harness-pro/firmware/{path}" for path in (
-        "components/esp_driver_usb_serial_jtag/",
+        "bootloader_components/wdt_pc/wdt_pc.c", "components/esp_driver_usb_serial_jtag/",
         "fonts/Inter-Bold.ttf", "fonts/Inter-Regular.ttf", "fonts/Inter-SemiBold.ttf", "fonts/JetBrainsMono-Medium.ttf",
         "fonts/LiberationSans-Regular.ttf", "main/app/pod_glue.h", "main/app/pro_app.h", "main/app/pro_voice.h",
         "main/audio/audio_capture.h", "main/audio/beep_tone.c", "main/audio/beep_tone.h", "main/audio/pro_recorder.c",
@@ -538,9 +564,12 @@ PR_READS = {
         "main/sys/device_mac.c", "main/sys/device_mac.h", "main/sys/fw_update.c", "main/sys/fw_update.h",
         "main/sys/last_words.c", "main/sys/last_words.h", "main/sys/ram_telemetry.c", "main/sys/ram_telemetry.h",
         "main/sys/wdt_pc.h", "main/task_stacks.h",
-        "scripts/gen_app_icons.py", "scripts/gen_fonts.py", "test/host_esp/driver/gpio.h", "test/host_esp/esp_attr.h",
-        "test/host_esp/esp_err.h", "test/host_esp/esp_log.h", "test/host_esp/esp_random.h", "test/host_esp/esp_timer.h",
-        "test/host_esp/freertos/FreeRTOS.h", "test/host_esp/freertos/task.h")),
+        "scripts/gen_app_icons.py", "scripts/gen_fonts.py", "test/host_esp/driver/gpio.h",
+        "test/host_esp/esp_app_desc.h", "test/host_esp/esp_app_format.h", "test/host_esp/esp_attr.h",
+        "test/host_esp/esp_err.h", "test/host_esp/esp_log.h", "test/host_esp/esp_ota_ops.h",
+        "test/host_esp/esp_partition.h", "test/host_esp/esp_random.h", "test/host_esp/esp_system.h",
+        "test/host_esp/esp_timer.h", "test/host_esp/freertos/FreeRTOS.h", "test/host_esp/freertos/task.h",
+        "test/host_esp/hal/efuse_hal.h", "test/host_esp/mbedtls/sha256.h", "test/test_fw_update.c")),
     # Its tests run in a sparse checkout (ci.SOURCE_INPUTS["desktop"]) and read these from it. By hand: the phone's P2P and
     # E2EE files test/p2p/mobile_parity_test.dart compares (its paths are built), the phone's lockfile, store/ (its
     # agents, branding and hands-on list) and docs/images/ (the Store's example images store_discover_test.dart opens);
@@ -572,12 +601,14 @@ PR_READS = {
     # The desktop files the phone's tests read: the words and helpers its tests compare; a desktop-only change to one once
     # failed only in a batch, two batches later (River, 2026-11-03). test_ci_plan's
     # test_every_desktop_file_the_phone_tests_read_selects_mobile scans mobile/test and fails on one missing here.
-    "mobile": ("backend/src/types/productHealthContract.ts", "backend/src/types/productUsage.ts", "cli/src/engines/",
+    # desk_write_bound_test.dart reads the desk write route's bounds and Desktop's copy of them.
+    "mobile": ("backend/src/lib/desk.ts", "backend/src/routes/desk.ts", "backend/src/types/productHealthContract.ts",
+               "backend/src/types/productUsage.ts", "cli/src/core/api.ts", "cli/src/engines/",
                "cli/src/lib/e2ee/applicationFrames.ts", "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineLaunch.ts",
                "cli/src/lib/productUsageSignals.ts", "cli/src/lib/relayFrames.ts", "cli/src/lib/shellProtocol.ts",
                "cli/src/lib/viewerFrames.ts", "cli/src/messages/wire.ts", "cli/src/sharing/protocol.ts",
                "daemons/banner.json", "daemons/frames.json", "daemons/plates.json", "daemons/roster.json",
-               "desktop/lib/widgets/engine_identity.dart",
+               "desktop/lib/state/desk_sync.dart", "desktop/lib/widgets/engine_identity.dart",
                "docs/performance/"),
     # pty-checks also runs the CLI's ptyhost contract, which imports CLI code.
     # os-checks reads the CLI's dial ids (cli/src/cable/serial.ts), its version and the TUI it packages;
@@ -672,10 +703,8 @@ def owners(path):
 
 
 def windows_docs(path):
-    """Docs and images in windows-e2e's folders: nothing windows.yml builds or runs reads them, but the notices the TUI
-    compiles in (tui/src/main.rs)."""
-    return (path.endswith((".md", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"))
-            and path != "tui/THIRD_PARTY_NOTICES.md")
+    """Docs and images in windows-e2e's folders: nothing windows.yml builds or runs reads them."""
+    return path.endswith((".md", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"))
 
 
 def windows_only(path):
@@ -695,13 +724,13 @@ def windows_only(path):
 
 def windows_e2e(path):
     """What windows-e2e tests: Windows-only code, cross-platform code with win32 branches that broke only on Windows
-    (#4513: the devices, the cable, the engines' hook scripts, the dial plugins), the TUI and the flasher windows.yml
-    runs, its specs with the modules they test, what its specs in cli/src/lib/windows/ run from outside it, the inbox
-    follower its install check runs, what starts an engine's command, the Store's pipe test with what it imports,
+    (#4513: the devices, the cable, the engines' hook scripts, the dial plugins), the flasher windows.yml runs, its
+    specs with the modules they test, what its specs in cli/src/lib/windows/ run from outside it, the inbox follower
+    its install check runs, what starts an engine's command, the Store's pipe test with what it imports,
     and the dial desk bundle dialWindowsTools.e2e.ts builds and runs, with the harness and the testing helpers it and
     windows.yml's e2e config run."""
     return windows_only(path) or not windows_docs(path) and (
-        path.startswith(("cli/src/lib/windows/", "cli/src/devices/", "cli/src/cable/", "cli/hook/", "tui/",
+        path.startswith(("cli/src/lib/windows/", "cli/src/devices/", "cli/src/cable/", "cli/hook/",
                          "website/src/app/flash-circle.ps1/", "cli/scripts/windows-dial-e2e/"))
         or re.match(r"plugins/harness-device[^/]*/", path) is not None
         or path in WINDOWS_SPEC_MODULES or path in WINDOWS_E2E_HARNESS_PATHS or path in WINDOWS_STORE_PIPE_PATHS

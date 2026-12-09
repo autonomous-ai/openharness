@@ -1,9 +1,7 @@
-import { delimiter } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProcessRow } from './processTable.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import type { TerminalRootObservation, TerminalRuntimeRef } from './terminalTypes.js'
-import { SYSTEM_FOLDERS } from '../testing/testPath.js'
 
 /**
  * The grid an agent is on has to ride the LIVE discovery path, exactly like `gateway` before it.
@@ -18,10 +16,14 @@ import { SYSTEM_FOLDERS } from '../testing/testPath.js'
 
 const processRows = vi.hoisted(() => vi.fn())
 
+// The rows' pids are made up: the real image probe and held-file listing would read whatever process has them on the
+// machine running the spec (#4985). They stand in with what those gave for a pid no process has: no image, no home.
 vi.mock('./processTable.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('./processTable.js')>(),
   processRows,
+  enrichProcessRows: vi.fn(async (rows: unknown) => rows),
 }))
+vi.mock('./processHeldFiles.js', async (real) => ({ ...await real<object>(), heldHome: vi.fn(async () => undefined) }))
 
 const { probeTerminalAgents } = await import('./terminalAgentDiscovery.js')
 
@@ -49,8 +51,7 @@ function probeOne(rows: ProcessRow[] | null) {
 
 beforeEach(() => {
   // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
-  // It runs the real ps or lsof by name: the system's folders, which hold them and no engine.
-  vi.stubEnv('PATH', SYSTEM_FOLDERS.join(delimiter))
+  vi.stubEnv('PATH', '')
   processRows.mockReset()
 })
 afterEach(() => { vi.unstubAllEnvs() })
