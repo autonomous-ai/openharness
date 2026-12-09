@@ -220,7 +220,9 @@ export class HarnessShareOwner {
           ? await signedOwnerHandshake(this.deps.key, grant.machineId, grant.id, String(payload.ephemeral))
           : ownerHandshake(this.deps.identity!, grant.machineId, grant.id, String(payload.ephemeral))
         this.observers.set(connId, { grant, cipher, author, ...(link ? { linkId: link.id } : {}) })
-        if (!this.deps.send(connId, 'observer_welcome', welcome)) this.close(connId)
+        // `input`: this owner reads `observer_input`. A guest's relay sends input only to an owner that says so, as one
+        // from before #5035 closes the guest at the first.
+        if (!this.deps.send(connId, 'observer_welcome', { ...welcome, input: true })) this.close(connId)
       } catch { this.deps.send(connId, 'observer_closed', { reason: 'Invalid observer handshake' }) }
       return
     }
