@@ -183,14 +183,19 @@ describe('fresh complete native home evidence', () => {
     await expect(repair.findResumedTranscript('codex', ID)).resolves.toBe(transcript(path('codex')))
   })
 
-  it.each(['directory', 'symlink', 'dangling parent', 'write permission'])('holds unsafe native file evidence: %s', kind => {
+  const unsafe = 'holds unsafe native file evidence: %s'
+  function holdsUnsafeEvidence(kind: 'directory' | 'symlink' | 'dangling parent' | 'write permission'): void {
     fs.mkdirSync(path('data'))
     if (kind === 'directory') fs.mkdirSync(catalog())
     else if (kind === 'symlink') { fs.writeFileSync(path('target'), '{}'); fs.symlinkSync(path('target'), catalog()) }
     else if (kind === 'dangling parent') { fs.rmdirSync(path('data')); fs.symlinkSync(path('missing'), path('data')) }
     else { write({}); fs.chmodSync(catalog(), 0o666) }
     expect(() => homes.nativeSessionRoots('codex')).toThrow(/catalog/)
-  })
+  }
+  it.each(['directory', 'symlink', 'dangling parent'] as const)(unsafe, holdsUnsafeEvidence)
+  // POSIX only: Windows trusts the catalog by where it is, not by its mode bits, as NTFS reports every file writable
+  // (#4919; 'the catalog on Windows' below).
+  it.skipIf(process.platform === 'win32').each(['write permission'] as const)(unsafe, holdsUnsafeEvidence)
 
   it.each(['inspect', 'open', 'read'])('holds %s errors and succeeds on the next fresh read', stage => {
     write({ codex: [path('a')] })
