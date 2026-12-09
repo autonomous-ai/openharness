@@ -814,40 +814,44 @@ mod windows {
         assert_eq!(read.bytes, b"inside bytes");
     }
 
+    /// A link as the last name is not followed, wherever it leads, and nothing it leads to is
+    /// opened: a file in the folder, a file outside it, a device. A Mac follows one and judges
+    /// what it reaches.
     #[test]
-    fn a_link_as_the_last_name_is_followed_and_judged() {
+    fn a_link_as_the_last_name_is_refused_and_not_followed() {
         let dir = inside_dir();
-        let target = dir.path().join("target.md");
-        fs::write(&target, b"inside bytes").unwrap();
+        let inside = note_in(dir.path(), b"inside bytes");
+        assert_read(&inside, b"inside bytes");
         let link_in = dir.path().join("link-in.md");
-        if !file_link(&target, &link_in) {
+        if !file_link(&inside, &link_in) {
             return;
         }
-        assert_read(&link_in, b"inside bytes");
         let outside = outside_dir();
-        let far = outside.path().join("note.md");
-        fs::write(&far, b"outside bytes").unwrap();
+        let far = note_in(outside.path(), b"outside bytes");
         let link_out = dir.path().join("link-out.md");
         assert!(file_link(&far, &link_out));
+        // The test's own process follows each.
+        assert_eq!(fs::read(&link_in).unwrap(), b"inside bytes");
+        assert_eq!(fs::read(&link_out).unwrap(), b"outside bytes");
+        let _kept = [kept_from_every_open(&inside), kept_from_every_open(&far)];
+        assert_refused(&link_in, "outside");
         assert_refused(&link_out, "outside");
-        // Outside is answered first, whatever else the file is.
-        fs::hard_link(&far, outside.path().join("second.md")).unwrap();
-        assert_refused(&link_out, "outside");
-        // A device is never a file in the folder.
+        // A device is never a file in the folder: its link is refused before it is reached.
         let link_device = dir.path().join("link-device.md");
         assert!(file_link(Path::new(r"\\.\NUL"), &link_device));
         assert_refused(&link_device, "outside");
     }
 
-    /// Outside is answered first, before what the last name leads to is told apart.
+    /// A junction as the last name is not followed either, to a folder in the folder or outside.
     #[test]
-    fn a_junction_as_the_last_name_that_leads_outside_is_outside() {
+    fn a_junction_as_the_last_name_is_refused_and_not_followed() {
         let dir = inside_dir();
         let inner = dir.path().join("inner");
         fs::create_dir(&inner).unwrap();
+        assert_refused(&inner, "not_a_file");
         let junction_in = dir.path().join("junction-in");
         junction(&junction_in, &inner);
-        assert_refused(&junction_in, "not_a_file");
+        assert_refused(&junction_in, "outside");
         let outside = outside_dir();
         let junction_out = dir.path().join("junction-out");
         junction(&junction_out, outside.path());
