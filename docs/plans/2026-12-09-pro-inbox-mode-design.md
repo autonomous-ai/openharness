@@ -44,6 +44,11 @@ tap), the text now follows v7.
 | D23 | Link down on the empty screen (the PM's rule of D22c: never show what may be untrue): StandBy keeps the time and the date, which the Pro keeps itself, and its "N working" line gives way to today's Pets hint line until the link is back. Ripple and Orbit go the same way: Ripple's "All clear", and Orbit's dots, count, "working" and "All clear", give way to the hint line; their rings stay. | Leader (#4962 comment 7546875986) |
 | D24 | At 0 working, StandBy shows only the time and the date: no equaliser, no line, no new words (an empty list shows nothing; a moving equaliser never suggests work that is not there). The first working agent brings the line and the equaliser back. | PM (#4962, 10:20Z) |
 | D25 | Harness's own app icon (`desktop/assets/app_icon.png`, as `.github/assets/apps/harness.png`) is baked at the Inbox mode's sizes only (60, 44, 26 and 24 px, about 20 KB) for the Harness row in Apps and the Tabs title; the Pets 72 px set is unchanged. Icon budget after it: about 5 KB left under the 600 KB limit. | Leader (#4962, 11:39Z) |
+| D26 | Ripple while unlinked draws its rings and core with no ✓ (the ✓ says "All clear" in a picture; D22c/D23). | Leader, Diego's word for tonight (#4962, 14:11Z) |
+| D27 | One orange: the Inbox mode uses the Pro's existing Needs you orange `#FF7A2F` (the band's) for its dots, "Needs you" text and the header rim, so they match the band. | Leader, Diego's word for tonight (#4962, 14:11Z) |
+| D28 | Orbit at 0 working draws its rings and "All clear" only: no count, no "working" (as D24). | Leader, Diego's word for tonight (#4962, 14:11Z) |
+| D29 | An offline agent in Recents: name dimmed, no status line, a tap does nothing (as D22b). | Leader, Diego's word for tonight (#4962, 14:11Z) |
+| D30 | Unlinked, a swipe up on the empty screen does nothing (as on Pets' Home unlinked). | Leader, Diego's word for tonight (#4962, 14:11Z) |
 
 **Menu copy (leader, 2026-12-09 08:57Z, on the recommendation; Diego's later word wins):** **Screen ▸ Pets / Inbox**
 in the Harness Device menu, plus the `docs/naming-system.md` entry "**Inbox** (Harness Pro mode): the Pro shows only the
