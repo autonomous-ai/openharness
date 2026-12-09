@@ -2,7 +2,9 @@
 """Codex pet in HD -> main/pod/pets_codex.c (pod_codex_pet). Frames come from assets/codex/hd (upscale_codex.py,
 K = hd/K.txt times the 192 x 208 source); overlays are drawn at 4K and Lanczos-downsampled. Every pixel is composited
 over the room ground and given alpha 255 (source alpha >= ALPHA_CUT) or 0, then quantised per scene with
-Floyd-Steinberg dither. Timings, loops and levels are the round dial's. Usage: python3 scripts/gen_pro_codex.py [--check]"""
+Floyd-Steinberg dither. Listen, relax and send's paper plane are drawn only on black (Talk, the Recap, the agent room,
+the Max), so they are composited over BLACK instead (#4912). Timings, loops and levels are the round dial's.
+Usage: python3 scripts/gen_pro_codex.py [--check]"""
 import math
 import sys
 from pathlib import Path
@@ -14,6 +16,7 @@ HD = root / 'assets/codex/hd'
 OUT = root / 'main/pod/pets_codex.c'
 K = float((HD / 'K.txt').read_text())
 BG = (0x22, 0x1F, 0x1D)                    # PH_ROOM_BG
+BLACK = (0, 0, 0)                          # PH_AGENT_BG and the Max: listen, relax and send's plane are drawn there
 ALPHA_CUT = 24
 LEVELS = 5                                 # HT_PET_SCENE_LEVELS
 STEPS = 24                                 # HT_PET_STEPS
@@ -69,11 +72,11 @@ def ink_box(frames):
     return (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
 
 
-def quantise(pieces):
-    """RGBA pieces (prep'd, any sizes): per piece a grid of palette indices (1..), 0 where transparent; one
-    <= 255 colour palette (index 0 = transparent) for all, Floyd-Steinberg dithered."""
+def quantise(pieces, ground=BG):
+    """RGBA pieces (prep'd over `ground`, any sizes): per piece a grid of palette indices (1..), 0 where transparent;
+    one <= 255 colour palette (index 0 = transparent) for all, Floyd-Steinberg dithered."""
     flat = [p.convert('RGB') for p in pieces]
-    strip = Image.new('RGB', (sum(f.width for f in flat), max(f.height for f in flat)), BG)
+    strip = Image.new('RGB', (sum(f.width for f in flat), max(f.height for f in flat)), ground)
     x = 0
     for f in flat:
         strip.paste(f, (x, 0))
@@ -96,11 +99,11 @@ def quantise(pieces):
     return grids, palette
 
 
-def overlay_shapes(images):
-    """Overlay images (prep'd): per image its bbox crop as (cols, rows, grid, (x, y)), one shared palette; a 1 x 1
-    transparent cell (position None) for an empty image."""
+def overlay_shapes(images, ground=BG):
+    """Overlay images (prep'd over `ground`): per image its bbox crop as (cols, rows, grid, (x, y)), one shared palette;
+    a 1 x 1 transparent cell (position None) for an empty image."""
     boxes = [im.getchannel('A').getbbox() for im in images]
-    grids, palette = quantise([im.crop(b) for im, b in zip(images, boxes) if b] or [Image.new('RGBA', (1, 1))])
+    grids, palette = quantise([im.crop(b) for im, b in zip(images, boxes) if b] or [Image.new('RGBA', (1, 1))], ground)
     it, out = iter(grids), []
     for im, b in zip(images, boxes):
         out.append((b[2] - b[0], b[3] - b[1], next(it), (b[0], b[1])) if b else (1, 1, [0], None))
@@ -243,10 +246,11 @@ def scene(prefix, kind):
                                   'send': ('waving', 4, SEND_STEPS, SEND_MS, 1)}[kind]
     raw = load('scene/' + folder, n)
     rx, ry = k(RX), k(RY)
-    frames = [prep(f) for f in raw]
+    ground = BLACK if kind == 'listen' else BG    # work's and send's robot frames are also drawn on the warm screens
+    frames = [prep(f, ground) for f in raw]
     box = ink_box(frames)
     w, h = box[2] - box[0], box[3] - box[1]
-    grids, palette = quantise([f.crop(box) for f in frames])
+    grids, palette = quantise([f.crop(box) for f in frames], ground)
     out = [pal_code(f'{prefix}_pal', palette)]
     code, order, nf, nbytes = cell_frames(prefix, [(w, h, g) for g in grids], f'{prefix}_pal')
     out += code
@@ -258,12 +262,12 @@ def scene(prefix, kind):
     if kind != 'work':
         size = (k(CW), k(CH))
         if kind == 'listen':
-            c = scene_canvas(size, rx, ry); listen_bubble(c); imgs = [prep(c.out())]
-        else:
+            c = scene_canvas(size, rx, ry); listen_bubble(c); imgs = [prep(c.out(), BLACK)]
+        else:                                     # the paper plane flies only on Talk (black); the ask look has none
             imgs = []
             for s in range(len(seq)):
-                c = scene_canvas(size, rx, ry); send_overlay(c, s, len(seq)); imgs.append(prep(c.out()))
-        shapes, opal = overlay_shapes(imgs)
+                c = scene_canvas(size, rx, ry); send_overlay(c, s, len(seq)); imgs.append(prep(c.out(), BLACK))
+        shapes, opal = overlay_shapes(imgs, BLACK)
         o, on, ob = emit_overlay(prefix, shapes, opal, (rx + box[0], ry + box[1]), levels * len(seq) if kind == 'listen' else 1)
         out += o
         nf, nbytes, ovref = nf + on, nbytes + ob, f'&{prefix}_ov'
@@ -289,7 +293,7 @@ def relax_loop_at(kk):
 
 
 def relax_step(n, wave, idle, rx, ry):
-    """The robot frame and the plane's overlay image (both glass-sized, prep'd) at step n."""
+    """The robot frame (unprepared) and the plane's overlay image (glass-sized, prep'd over BLACK) at step n."""
     if n < XTHROW:
         robot = wave[1]
     elif n == XTHROW:
@@ -322,7 +326,7 @@ def relax_step(n, wave, idle, rx, ry):
         body.alpha_composite(robot, (rx, ry))
         hide = body.getchannel('A').point(lambda v: 255 if v >= ALPHA_CUT else 0)
         props.putalpha(ImageChops.subtract(props.getchannel('A'), hide))
-    return robot, prep(props)
+    return robot, prep(props, BLACK)
 
 
 def relax(prefix):
@@ -330,17 +334,17 @@ def relax(prefix):
     rx, ry = k(XROBOT_AT[0]), k(XROBOT_AT[1])
     steps = [relax_step(n, wave, idle, rx, ry) for n in range(RELAX_N)]
     robots = [wave[1], wave[2], idle[0], idle[1]]
-    pr = [prep(r) for r in robots]
+    pr = [prep(r, BLACK) for r in robots]
     box = ink_box(pr)
     w, h = box[2] - box[0], box[3] - box[1]
-    grids, palette = quantise([p.crop(box) for p in pr])
+    grids, palette = quantise([p.crop(box) for p in pr], BLACK)
     out = [pal_code(f'{prefix}_pal', palette)]
     code, order, n, nbytes = cell_frames(prefix, [(w, h, g) for g in grids], f'{prefix}_pal')
     out += code
     loop = [order[next(i for i, r in enumerate(robots) if r is robot)] for robot, _ in steps]
     out.append(f'static const uint8_t {prefix}_loop[{len(loop)}] = {{' + ','.join(map(str, loop)) + '};\n')
     out.append(f'_Static_assert(sizeof {prefix}_loop == {RELAX_N}, "{prefix}: steps");\n')
-    shapes, opal = overlay_shapes([p for _, p in steps])
+    shapes, opal = overlay_shapes([p for _, p in steps], BLACK)
     o, on, ob = emit_overlay(prefix, shapes, opal, (rx + box[0], ry + box[1]))
     out += o
     out.append(f'static const ht_pet_scene_t {prefix} = {{{w},{h},{prefix}_frames,{prefix}_loop,{RELAX_N},{RELAX_MS},&{prefix}_ov,0,0,NULL,NULL,NULL,NULL,NULL}};\n')
