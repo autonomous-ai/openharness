@@ -189,6 +189,20 @@ Write-Output ([pscustomobject]@{ Count = $watch.Count; IsArray = ($watch -is [ar
       expect(diagnosis).toContain('killed after 20 s')
     })
 
+    // Over SSH a standard user is refused taskkill (docs/windows-rules.md: "Access denied", nothing ended): harness ps
+    // runs on, so "killed" is said only once it has ended, and otherwise the line says so with taskkill's own words.
+    it('says harness ps was killed only when it ended, and otherwise what taskkill said', () => {
+      const lines = diagnosis.split('\n')
+      const kill = lines.find((line) => line.includes('taskkill.exe')) ?? ''
+      expect(kill).not.toContain('Out-Null')
+      const said = kill.match(/^\s*(\$\w+) = /)?.[1]
+      expect(said, kill).toBeTruthy()
+      expect(lines.find((line) => line.includes('killed after 20 s'))).toMatch(/^\s*if \(\$p\.WaitForExit\(5000\)\) \{ Write-Host /)
+      const notEnded = lines.find((line) => line.includes('could not be ended')) ?? ''
+      expect(notEnded).toMatch(/^\s*else \{ Write-Host "/)
+      expect(notEnded).toContain(said ?? '$said')
+    })
+
     /** Runs Show-Diagnosis under Windows PowerShell with nothing installed under [home] but what [harness] names. */
     const runDiagnosis = (home: string, harness: string) => {
       const script = `$root = '${home}'\n$harness = '${harness}'\n${diagnosis}\nShow-Diagnosis\nWrite-Output 'diagnosis done'`
