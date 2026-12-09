@@ -103,6 +103,13 @@ pub fn namespaced(path: &str) -> bool {
     [r"\\.\", r"\\?\", r"\??\"].iter().any(|prefix| path.starts_with(prefix))
 }
 
+/// The temporary folder an environment's `NAME=value` entries name: `TEMP`, else `TMP`, each name
+/// in any A-Z case. An entry for a drive's working folder (`=C:=…`) names neither.
+pub fn temp_folder<'a>(entries: &[&'a str]) -> Option<&'a str> {
+    let _ = entries;
+    unimplemented!()
+}
+
 /// Whether `path` is inside `folder`, both named in full: the folder (its trailing separators
 /// dropped) and a separator begin the path, and a name follows. Windows names have no case for
 /// A-Z, so those are folded, and nothing else: a wider folding (Unicode's takes the Kelvin sign
@@ -174,6 +181,13 @@ mod tests {
         for p in ["C:x", r"x\y", r"\x", "/x", ""] {
             assert!(!windows_absolute(p), "{p:?}")
         }
+    }
+
+    #[test]
+    fn the_folder_is_temp_else_tmp() {
+        assert_eq!(temp_folder(&[r"TMP=C:\b", r"Temp=C:\a"]), Some(r"C:\a"));
+        assert_eq!(temp_folder(&[r"=C:=C:\w", r"tmp=C:\b", r"PATH=C:\p"]), Some(r"C:\b"));
+        assert_eq!(temp_folder(&[r"=TEMP=C:\w", r"TEMPDIR=C:\c", r"XTMP=C:\d", "TEMP"]), None);
     }
 
     #[test]

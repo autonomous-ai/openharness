@@ -1,0 +1,499 @@
+//! `harness-pty read-file --max <bytes> -- <path>` run as the CLI runs it: on Windows one JSON
+//! line and the file's bytes, read only from the account's temporary folder
+//! (docs/plans/2026-12-09-windows-send-read-design.md); elsewhere `{"unsupported":true}` and
+//! exit 3, as `raise` answers. Bad arguments exit 2 on every OS, which is also what an older host
+//! answers, and stderr never names the path.
+use std::ffi::{OsStr, OsString};
+use std::process::{Command, Output};
+
+const PTY: &str = env!("CARGO_BIN_EXE_harness-pty");
+
+fn run<S: AsRef<OsStr>>(args: &[S]) -> Output {
+    Command::new(PTY).args(args).output().unwrap()
+}
+
+/// Each path carries a mark of its own, so stderr is seen to name none of them.
+#[test]
+fn bad_arguments_exit_2_and_name_no_path() {
+    let path = r"C:\path-7f3\x";
+    for args in [
+        &["read-file"][..],
+        &["read-file", "--max"],
+        &["read-file", "--max", "5"],
+        &["read-file", "--max", "5", "--"],
+        &["read-file", "--max", "0", "--", path],
+        &["read-file", "--max", "20971522", "--", path],
+        &["read-file", "--max", "x", "--", path],
+        &["read-file", "--max", "-1", "--", path],
+        &["read-file", "--max", "+5", "--", path],
+        &["read-file", "--max", "5", path],
+        &["read-file", "--", path],
+        &["read-file", "--max", "5", "--", path, r"C:\path-8a1\y"],
+        &["read-file", "--max", "5", "--", r"secret-5c2\file"],
+        &["read-file", "--max", "5", "--", "C:path-9d4"],
+        &["read-file", "--max", "5", "--", r"\path-6e5\x"],
+    ] {
+        let out = run(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        for mark in ["7f3", "8a1", "5c2", "9d4", "6e5"] {
+            assert!(!stderr.contains(mark), "{args:?}: {stderr}");
+        }
+    }
+}
+
+/// A path the OS can hold but that is no Unicode (a byte that is no UTF-8, a lone UTF-16
+/// surrogate) is refused as usage, and not named either.
+#[test]
+fn an_argument_that_is_not_unicode_exits_2_and_names_no_path() {
+    #[cfg(unix)]
+    let path = {
+        use std::os::unix::ffi::OsStringExt;
+        OsString::from_vec(b"C:\\path-3b7\\\xff".to_vec())
+    };
+    #[cfg(windows)]
+    let path = {
+        use std::os::windows::ffi::OsStringExt;
+        let units: Vec<u16> = r"C:\path-3b7\".encode_utf16().chain([0xD800]).collect();
+        OsString::from_wide(&units)
+    };
+    let out = run(&[
+        OsStr::new("read-file"),
+        OsStr::new("--max"),
+        OsStr::new("5"),
+        OsStr::new("--"),
+        &path,
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("3b7"), "{stderr}");
+}
+
+#[cfg(not(windows))]
+#[test]
+fn off_windows_it_is_unsupported() {
+    // The bounds of --max, and each form of an absolute Windows path.
+    for args in [
+        ["read-file", "--max", "1", "--", r"C:\x"],
+        ["read-file", "--max", "20971521", "--", "c:/x"],
+        ["read-file", "--max", "5", "--", r"\\srv\share\x"],
+    ] {
+        let out = run(&args);
+        assert_eq!(out.status.code(), Some(3), "{args:?}");
+        assert_eq!(out.stdout, b"{\"unsupported\":true}\n", "{args:?}");
+        assert!(out.stderr.is_empty(), "{args:?}");
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    use super::PTY;
+    use std::ffi::OsStr;
+    use std::fs::{self, File};
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::process::CommandExt;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Output, Stdio};
+    use std::sync::{OnceLock, mpsc};
+    use std::time::Duration;
+
+    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+    /// The most `--max` takes: the CLI's 20 MiB and one byte more.
+    const MAX: u64 = 20 * 1024 * 1024 + 1;
+
+    /// One answer: the exit, the first line, and the bytes after it.
+    struct Answer {
+        code: i32,
+        line: String,
+        bytes: Vec<u8>,
+    }
+
+    fn command(max: u64, path: impl AsRef<OsStr>) -> Command {
+        let mut command = Command::new(PTY);
+        command
+            .args(["read-file", "--max", &max.to_string(), "--"])
+            .arg(path);
+        command
+    }
+
+    /// [out] as an answer. Nothing ever goes to stderr.
+    fn answer(out: Output) -> Answer {
+        assert!(
+            out.stderr.is_empty(),
+            "stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let split = out
+            .stdout
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(out.stdout.len(), |at| at + 1);
+        Answer {
+            code: out.status.code().expect("an exit code"),
+            line: String::from_utf8(out.stdout[..split].to_vec()).expect("a UTF-8 line"),
+            bytes: out.stdout[split..].to_vec(),
+        }
+    }
+
+    fn read_max(max: u64, path: impl AsRef<OsStr>) -> Answer {
+        answer(command(max, path).output().unwrap())
+    }
+
+    fn read(path: impl AsRef<OsStr>) -> Answer {
+        read_max(MAX, path)
+    }
+
+    /// [path] read whole: its size, then all its bytes.
+    fn assert_read(path: impl AsRef<OsStr>, bytes: &[u8]) {
+        let path = path.as_ref();
+        let read = read(path);
+        let size = format!("{{\"size\":{}}}\n", bytes.len());
+        assert_eq!((read.code, read.line.as_str()), (0, size.as_str()), "{path:?}");
+        assert_eq!(read.bytes, bytes, "{path:?}");
+    }
+
+    /// The refusal line for [why], naming the account's folder.
+    fn refusal(why: &str) -> String {
+        let folder = serde_json::to_string(account_folder()).unwrap();
+        format!("{{\"refused\":\"{why}\",\"folder\":{folder}}}\n")
+    }
+
+    /// [answer] is [why]'s refusal, and nothing of the file follows it.
+    fn assert_refusal(answer: Answer, why: &str, path: &OsStr) {
+        assert_eq!(
+            (answer.code, answer.line.as_str()),
+            (1, refusal(why).as_str()),
+            "{path:?}"
+        );
+        assert!(answer.bytes.is_empty(), "{path:?}");
+    }
+
+    fn assert_refused(path: impl AsRef<OsStr>, why: &str) {
+        let path = path.as_ref();
+        assert_refusal(read(path), why, path);
+    }
+
+    fn assert_missing(path: impl AsRef<OsStr>, code: &str) {
+        let path = path.as_ref();
+        let read = read(path);
+        let line = format!("{{\"refused\":\"missing\",\"code\":\"{code}\"}}\n");
+        assert_eq!((read.code, read.line.as_str()), (1, line.as_str()), "{path:?}");
+        assert!(read.bytes.is_empty(), "{path:?}");
+    }
+
+    /// The account's temporary folder as `read-file` names it, from its refusal of a path
+    /// outside: files made in it are where the binary itself reads.
+    fn account_folder() -> &'static str {
+        static FOLDER: OnceLock<String> = OnceLock::new();
+        FOLDER.get_or_init(|| {
+            let outside = Path::new(env!("CARGO_TARGET_TMPDIR")).join("read-file-not-there");
+            let read = read(&outside);
+            assert_eq!(read.code, 1, "{}", read.line);
+            let line: serde_json::Value = serde_json::from_str(&read.line).unwrap();
+            assert_eq!(line["refused"], "outside", "{}", read.line);
+            line["folder"].as_str().expect("the folder is named").to_owned()
+        })
+    }
+
+    /// [path] as Windows names it, `\\?\` trimmed by hand.
+    fn resolved(path: &Path) -> String {
+        let full = fs::canonicalize(path).unwrap();
+        let full = full.to_str().unwrap();
+        full.strip_prefix(r"\\?\").unwrap_or(full).to_owned()
+    }
+
+    /// A folder of the test's own in the account's temporary folder.
+    fn inside_dir() -> tempfile::TempDir {
+        tempfile::Builder::new()
+            .prefix("read-file-")
+            .tempdir_in(account_folder())
+            .unwrap()
+    }
+
+    /// A folder outside the account's temporary folder.
+    fn outside_dir() -> tempfile::TempDir {
+        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let named = resolved(dir.path()).to_ascii_lowercase();
+        let folder = format!(r"{}\", account_folder().to_ascii_lowercase());
+        assert!(!named.starts_with(&folder), "{named} is in {folder}");
+        dir
+    }
+
+    /// [path] opened with no sharing: any other open of it fails until this is dropped.
+    fn hold(path: &Path) -> File {
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(path)
+            .unwrap()
+    }
+
+    /// [link] made a junction to [target], as `mklink /J` makes one (no privilege needed).
+    fn junction(link: &Path, target: &Path) {
+        let cmd = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join("System32")
+            .join("cmd.exe");
+        // A relative ASCII name: cmd parses the folder's own name no further.
+        let out = Command::new(cmd)
+            .current_dir(link.parent().unwrap())
+            .args(["/d", "/v:off", "/c", "mklink", "/J"])
+            .arg(link.file_name().unwrap())
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "mklink: {} {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// [link] made a file link to [target]. False, with a line on stderr, when Windows refuses
+    /// to make one (no Developer Mode or admin); under `CI` that fails instead.
+    fn file_link(target: &Path, link: &Path) -> bool {
+        match std::os::windows::fs::symlink_file(target, link) {
+            Ok(()) => true,
+            Err(err) if std::env::var_os("CI").is_none() => {
+                eprintln!("skipped: no file link could be made: {err}");
+                false
+            }
+            Err(err) => panic!("no file link could be made: {err}"),
+        }
+    }
+
+    #[test]
+    fn the_account_folder_is_this_process_temp_as_windows_names_it() {
+        assert_eq!(account_folder(), resolved(&std::env::temp_dir()));
+    }
+
+    #[test]
+    fn a_file_in_the_folder_is_read_whole_with_its_size() {
+        let dir = inside_dir();
+        let file = dir.path().join("note.md");
+        // Bytes as they are: no line ending or encoding is changed.
+        let bytes = b"build ok\r\n\0\xff\n";
+        fs::write(&file, bytes).unwrap();
+        assert_read(&file, bytes);
+    }
+
+    #[test]
+    fn an_empty_file_is_read() {
+        let dir = inside_dir();
+        let file = dir.path().join("empty.md");
+        fs::write(&file, b"").unwrap();
+        let read = read(&file);
+        assert_eq!((read.code, read.line.as_str()), (0, "{\"size\":0}\n"));
+        assert!(read.bytes.is_empty());
+    }
+
+    #[test]
+    fn max_stops_the_read_and_the_size_is_the_whole_file() {
+        let dir = inside_dir();
+        let file = dir.path().join("ten.md");
+        fs::write(&file, b"0123456789").unwrap();
+        let read = read_max(4, &file);
+        assert_eq!((read.code, read.line.as_str()), (0, "{\"size\":10}\n"));
+        assert_eq!(read.bytes, b"0123");
+    }
+
+    #[test]
+    fn the_folder_typed_short_long_in_another_case_or_with_slashes_reads_the_same_file() {
+        let dir = inside_dir();
+        let own = dir.path().file_name().unwrap().to_str().unwrap();
+        fs::write(dir.path().join("note.md"), b"same").unwrap();
+        // TEMP as this process was given it: a runner's names its user folder in its 8.3 form.
+        let temp = std::env::var("TEMP").unwrap();
+        let given = format!(r"{}\{own}\note.md", temp.trim_end_matches('\\'));
+        let long = format!(r"{}\{own}\note.md", account_folder());
+        for path in [
+            given,
+            long.clone(),
+            long.to_ascii_uppercase(),
+            long.replace('\\', "/"),
+        ] {
+            assert_read(&path, b"same");
+        }
+    }
+
+    #[test]
+    fn a_name_with_spaces_vietnamese_and_shell_characters_is_read() {
+        let dir = inside_dir();
+        let file = dir.path().join("Báo cáo & ảnh 100%.zip");
+        fs::write(&file, b"zip").unwrap();
+        assert_read(&file, b"zip");
+    }
+
+    #[test]
+    fn a_path_longer_than_max_path_is_read() {
+        let dir = inside_dir();
+        let mut folder = dir.path().to_path_buf();
+        for i in 0..4 {
+            folder.push(format!("{i}-{}", "a".repeat(80)));
+        }
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("note.md");
+        fs::write(&file, b"far").unwrap();
+        assert!(file.as_os_str().len() > 300);
+        assert_read(&file, b"far");
+    }
+
+    #[test]
+    fn a_junction_folder_on_the_path_that_leads_outside_is_refused() {
+        let dir = inside_dir();
+        let sub = dir.path().join("sub");
+        fs::create_dir(&sub).unwrap();
+        let file = sub.join("note.md");
+        fs::write(&file, b"inside bytes").unwrap();
+        assert_read(&file, b"inside bytes");
+        let outside = outside_dir();
+        fs::write(outside.path().join("note.md"), b"outside bytes").unwrap();
+        fs::remove_dir_all(&sub).unwrap();
+        junction(&sub, outside.path());
+        // The same name now leads outside: refused, and none of its bytes are written.
+        assert_eq!(fs::read(&file).unwrap(), b"outside bytes");
+        assert_refused(&file, "outside");
+    }
+
+    #[test]
+    fn a_hard_link_a_folder_and_the_folder_itself_are_refused() {
+        let dir = inside_dir();
+        let first = dir.path().join("first.md");
+        fs::write(&first, b"linked").unwrap();
+        assert_read(&first, b"linked");
+        let second = dir.path().join("second.md");
+        fs::hard_link(&first, &second).unwrap();
+        assert_refused(&first, "linked");
+        assert_refused(&second, "linked");
+        let folder = dir.path().join("folder");
+        fs::create_dir(&folder).unwrap();
+        assert_refused(&folder, "not_a_file");
+        assert_refused(account_folder(), "outside");
+        assert_refused(format!(r"{}\", account_folder()), "outside");
+    }
+
+    /// The file is held with no sharing, so an open of it would answer `missing`.
+    #[test]
+    fn a_path_outside_is_refused_unopened() {
+        let outside = outside_dir();
+        let file = outside.path().join("note.md");
+        fs::write(&file, b"outside bytes").unwrap();
+        let _held = hold(&file);
+        assert_refused(&file, "outside");
+    }
+
+    #[test]
+    fn device_and_raw_paths_are_refused_unopened() {
+        let dir = inside_dir();
+        let file = dir.path().join("note.md");
+        fs::write(&file, b"inside bytes").unwrap();
+        let plain = file.to_str().unwrap();
+        assert_read(plain, b"inside bytes");
+        let _held = hold(&file);
+        // An open of the file itself is seen.
+        assert_missing(plain, "ERROR_SHARING_VIOLATION");
+        for prefix in [r"\\.\", r"\\?\", r"\??\", "//./"] {
+            assert_refused(format!("{prefix}{plain}"), "outside");
+        }
+    }
+
+    /// A device's name is no file in the folder. Windows versions differ on whether a full path
+    /// still names the device, so either refusal is right; a read that waits on one is not.
+    #[test]
+    fn device_names_in_the_folder_are_refused_quickly() {
+        for name in ["NUL", "CON"] {
+            let path = format!(r"{}\{name}", account_folder());
+            let child = command(MAX, &path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let pid = child.id();
+            let (done, answered) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = done.send(child.wait_with_output());
+            });
+            let Ok(out) = answered.recv_timeout(Duration::from_secs(5)) else {
+                let _ = Command::new("taskkill")
+                    .args(["/F", "/PID", &pid.to_string()])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .status();
+                panic!("{name}: no answer within 5 s");
+            };
+            let read = answer(out.unwrap());
+            let line: serde_json::Value = serde_json::from_str(&read.line).unwrap();
+            assert_eq!(read.code, 1, "{name}: {}", read.line);
+            assert!(
+                line["refused"] == "outside" || line["refused"] == "missing",
+                "{name}: {}",
+                read.line
+            );
+            assert!(read.bytes.is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn its_own_temp_and_tmp_do_not_choose_the_folder() {
+        let outside = outside_dir();
+        let there = outside.path().join("note.md");
+        fs::write(&there, b"outside bytes").unwrap();
+        let dir = inside_dir();
+        let here = dir.path().join("note.md");
+        fs::write(&here, b"inside bytes").unwrap();
+        let with_own_temp = |path: &Path| {
+            answer(
+                command(MAX, path)
+                    .env("TEMP", outside.path())
+                    .env("TMP", outside.path())
+                    .output()
+                    .unwrap(),
+            )
+        };
+        assert_refusal(with_own_temp(&there), "outside", there.as_os_str());
+        let read = with_own_temp(&here);
+        assert_eq!((read.code, read.line.as_str()), (0, "{\"size\":12}\n"));
+        assert_eq!(read.bytes, b"inside bytes");
+    }
+
+    #[test]
+    fn a_link_as_the_last_name_is_followed_and_judged() {
+        let dir = inside_dir();
+        let target = dir.path().join("target.md");
+        fs::write(&target, b"inside bytes").unwrap();
+        let link_in = dir.path().join("link-in.md");
+        if !file_link(&target, &link_in) {
+            return;
+        }
+        assert_read(&link_in, b"inside bytes");
+        let outside = outside_dir();
+        let far = outside.path().join("note.md");
+        fs::write(&far, b"outside bytes").unwrap();
+        let link_out = dir.path().join("link-out.md");
+        assert!(file_link(&far, &link_out));
+        assert_refused(&link_out, "outside");
+    }
+
+    #[test]
+    fn a_missing_file_or_folder_answers_missing() {
+        let dir = inside_dir();
+        assert_missing(dir.path().join("none.md"), "ERROR_FILE_NOT_FOUND");
+        assert_missing(
+            dir.path().join("none").join("note.md"),
+            "ERROR_PATH_NOT_FOUND",
+        );
+    }
+
+    #[test]
+    fn a_file_held_without_sharing_answers_missing_with_its_code() {
+        let dir = inside_dir();
+        let file = dir.path().join("note.md");
+        fs::write(&file, b"held").unwrap();
+        assert_read(&file, b"held");
+        let _held = hold(&file);
+        assert_missing(&file, "ERROR_SHARING_VIOLATION");
+    }
+}
