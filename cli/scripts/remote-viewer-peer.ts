@@ -53,7 +53,8 @@ async function cleanup() {
   try { execFileSync('tmux', ['-S', socket, 'kill-server'], { stdio: 'ignore' }) } catch {}
   const removed = await fetch(`${base}/api/machines/${machineId}`, { method: 'DELETE', headers })
   console.log(JSON.stringify({ cleanup: true, machineId, deleted: removed.ok, status: removed.status }))
-  rmSync(join(root, 'auth'), { recursive: true, force: true })
+  // The root stays for its caller (peer-info.json, the daemon's log); the throwaway home and temporary folder go.
+  for (const name of ['auth', 'home', 't']) rmSync(join(root, name), { recursive: true, force: true })
   process.exit(removed.ok ? 0 : 1)
 }
 process.on('SIGTERM', () => { void cleanup() })

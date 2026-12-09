@@ -11,7 +11,7 @@ import { spawn, execFile, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:http'
 import { createServer as netServer } from 'node:net'
 import { createWriteStream, existsSync, readFileSync } from 'node:fs'
-import { mkdtemp, mkdir, writeFile, cp, symlink } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, cp, rm, symlink } from 'node:fs/promises'
 import { tmpdir, hostname, release } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -205,6 +205,9 @@ process.stdin.on('end', () => process.exit(0));
       DISABLE_HOOK_INSTALL: 'true', ADAPTER_UPDATE_DISABLE: 'true', ANALYTICS_ENABLED: 'false', RECAP_FORCE: 'false',
       RECAP_WITHOUT_DEVICE: 'false', CABLE_DISABLE: 'true', CABLE_FW_DISABLE: 'true', TERMINAL_BACKENDS: 'tmux',
       TMUX_REAP_INTERVAL_MS: '5000', TERMINAL_RECONCILE_INTERVAL_MS: '5000' })
+    // The root stays, with its artifacts and logs; the throwaway home and temporary folder go, once the daemon and its
+    // tmux server are stopped (cleanups run last first).
+    cleanups.push(() => Promise.all(['home', 't'].map(name => rm(join(dir, name), { recursive: true, force: true }))))
     // A tmux server keeps the environment it started with and gives it to every pane: the daemon's, so its agents have
     // the stack's home too.
     await exec('tmux', ['-S', socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'fixture-keeper'], { env })
