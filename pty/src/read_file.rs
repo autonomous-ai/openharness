@@ -380,6 +380,46 @@ mod windows {
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain([0]).collect()
     }
+
+    #[cfg(test)]
+    mod tests {
+        use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+
+        use super::*;
+
+        /// [path] with each name in its 8.3 form where it has one.
+        fn short_path(path: &str) -> String {
+            let long = wide(path);
+            let mut short = vec![0u16; MAX_PATH_UNITS + 1];
+            let len = unsafe {
+                GetShortPathNameW(long.as_ptr(), short.as_mut_ptr(), short.len() as u32)
+            } as usize;
+            assert!(len > 0 && len < short.len(), "{}", std::io::Error::last_os_error());
+            String::from_utf16(&short[..len]).unwrap()
+        }
+
+        /// An account whose `TEMP` is the long form, and a pane whose `TEMP` is the 8.3 form of
+        /// the same folder (a runner's user folder has one): the pane's paths may be in it.
+        #[test]
+        fn a_path_through_the_folders_8_3_form_may_be_in_it() {
+            let named = account_folder().expect("the account's folder").named;
+            let folder = Folder {
+                typed: named.clone(),
+                named,
+            };
+            let short = short_path(&folder.named);
+            if std::env::var_os("CI").is_some() {
+                assert!(short.contains('~'), "{short} has no 8.3 name");
+            }
+            assert!(folder.may_hold(&format!(r"{short}\note.md")), "{short}");
+            assert!(folder.may_hold(&format!(r"{short}\sub\note.md")), "{short}");
+            // Its parent, a folder beside it and the folder itself are not in it.
+            let (parent, _) = short.rsplit_once('\\').unwrap();
+            assert!(!folder.may_hold(&format!(r"{parent}\note.md")), "{short}");
+            assert!(!folder.may_hold(&format!(r"{short}-beside\note.md")), "{short}");
+            assert!(!folder.may_hold(&format!(r"{short}\")), "{short}");
+        }
+    }
 }
 
 #[cfg(test)]
