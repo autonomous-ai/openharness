@@ -424,8 +424,8 @@ says `swarms: 'members-v1'`. It needs no `screen` key, so it does not wait for A
     recording begins, even if the dial is stale` and `hands the transcriber the same audio whether the window is on
     Hachi or on an ordinary agent`.
   - `a Pro's voice to an agent outside the ring logs cable: voice outside the ring · sent`.
-  - `one to an agent not in the registry is refused as today, and logs cable: voice outside the ring · failed <code>`.
-    The code is `refused` for today's refusal, else the usage counts' failure code.
+  - `one to an agent not in the registry is refused as today, and logs cable: voice outside the ring · refused <code>`.
+    The code is today's refusal code.
   - Neither line holds an id or a name.
 - [ ] **Step 2: Run them.** Run `cd cli && npx vitest run src/cable/cableSession.spec.ts -t "names|outside the ring|is what it was"`.
   Expected: the Pro and Max tests and the Pro row FAIL (the words go to `a2`); the round dial rows PASS.
@@ -1161,9 +1161,9 @@ fake CLI, so nothing from (a) or (b) needs to be merged.
 |---|---|---|
 | Mode switch | `screen <pets\|inbox> applied`, `… held for voice`, `screen held replaced` | B10 |
 | `recents` sent | `cable: recents · <n> items · <bytes> B` | A5 |
-| `clock` sent | `cable: clock · <session\|resync\|tick\|offset>` | A3 |
+| `clock` sent | `cable: clock · <session\|tick\|offset>` | A3 |
 | Frame refused by the guard | `frame refused by the guard: <recents\|clock\|other> · <reason> · <n> B` | B3 |
-| Voice outside the ring | `cable: voice outside the ring · sent` or `· failed <code>` | A7 |
+| Voice outside the ring | `cable: voice outside the ring · sent` or `· refused <code>` | A7 |
 | `screen` write refused | `cable: screen write refused · not reported` | A1 |
 
 ## Open questions
