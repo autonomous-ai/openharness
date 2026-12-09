@@ -16,7 +16,7 @@
  */
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -25,8 +25,7 @@ import { promisify } from 'node:util'
 import { isolatedTmux, type IsolatedTmux } from '../../src/testing/isolatedTmux.js'
 import { artifactLog, artifactsEnabled } from './artifacts.js'
 import { daemonEnvironment } from '../../src/testing/daemonEnvironment.js'
-import { writeExecutable } from '../../src/testing/executableFixture.js'
-import { GH_FORBIDDEN_STUB } from '../../src/testing/ghStub.js'
+import { keepLoginPath, TILE_SHELL, writeDaemonStubs } from '../../src/testing/daemonStubs.js'
 import { NOTIFY_MODE_FILE } from '../../src/cable/notifyMode.js'
 import { hooks as claudeHooks } from '../../src/engines/claude/hookContract.js'
 import { hooks as codexHooks } from '../../src/engines/codex/hookContract.js'
@@ -37,7 +36,6 @@ import { endRootProcesses, seenNow, stillRunning } from '../../src/testing/rootP
 import { assertSocketPathFits } from '../../src/testing/socketPathRoom.js'
 import { alive, panePids, panesEnded, startTimes } from '../../src/testing/spawnedRuns.js'
 import { assertNodeAlone } from '../../src/testing/testNode.js'
-import { SYSTEM_FOLDERS } from '../../src/testing/testPath.js'
 import { forgetGroup, forgetOwn, forgetTmux, leaderGone, watchGroup, watchOwn, watchTmux } from './reaper.js'
 
 const exec = promisify(execFile)
@@ -322,11 +320,6 @@ export const until = async <T>(what: string, probe: () => Promise<T | null | und
   throw new Error(`timed out after ${ms}ms waiting for ${what}${last ? ` (last error: ${String(last)})` : ''}`)
 }
 
-/** The shell of every tile, the same on every machine and never the developer's choice: under theirs, a bash, fish or
- *  tcsh user ran every tile in it, and bash and fish run path_helper too. CI installs zsh and macOS ships it. No second
- *  shell to fall back to: that would be a second rule to keep true. */
-const TILE_SHELL = '/bin/zsh'
-
 /** How many daemons have been started beside another in this process: each gets its own folder. */
 let besideCount = 0
 
@@ -409,18 +402,8 @@ export class IsolatedDaemon {
     // Notifications on All in a data folder this makes: the tests were written for it, and Needs you, the default since
     // #4906, is set by the tests that want it. A test's own data folder is left as it is.
     if (options.dataDir === undefined) await writeFile(join(dirs.data, NOTIFY_MODE_FILE), '{"mode":"full"}\n')
-    // A tile's login zsh gets back the PATH it was handed. macOS's /etc/zprofile runs path_helper, which puts
-    // /etc/paths (/usr/local/bin first) and /etc/paths.d ahead of it, so `claude` or `codex` typed into a tile was the
-    // developer's real engine, under their login (audit of 2026-11-15; seven cases of enginehomes.e2e.ts on a
-    // developer's Mac). .zshenv is read before /etc/zprofile and notes the PATH; .zprofile is read right after it and
-    // sets it again, before any .zshrc and any later .zprofile line a test writes, which keep the last word. Noted, not
-    // written here: a daemon beside another shares this home and has a bin of its own. Not exported, so no child sees
-    // it. A test that types an engine's name appends to these two files and never truncates them. Only zsh is covered:
-    // a test that types one under bash or tcsh sets its PATH back itself.
-    if (!beside) {
-      await writeFile(join(dirs.home, '.zshenv'), 'HARNESS_E2E_PATH=$PATH\n', { flag: 'a' })
-      await writeFile(join(dirs.home, '.zprofile'), '[[ -n $HARNESS_E2E_PATH ]] && PATH=$HARNESS_E2E_PATH\n', { flag: 'a' })
-    }
+    // Noted, not written here: a daemon beside another shares this home and has a bin of its own.
+    if (!beside) await keepLoginPath(dirs.home)
     const config: EngineConfig = {
       port, dataDir: dirs.data, claudeProjectsDir: dirs.claudeProjects, codexHome: dirs.codexHome,
       claudeModel: options.claudeModel, codexModel: options.codexModel, modelControlGate: options.modelControlGate,
@@ -434,57 +417,7 @@ export class IsolatedDaemon {
       const shimConfig = { ...config, ...(name === 'claude' && options.claudeVersion ? { version: options.claudeVersion } : {}) }
       await writeFile(join(dirs.bin, name), fakeEngineShim(name, shimConfig), { mode: 0o755 })
     }
-    // A daemon never finds the developer's own gh (shared tabs' tasks run it): a stub that refuses, until a test writes its own.
-    await writeFile(join(dirs.bin, 'gh'), GH_FORBIDDEN_STUB, { mode: 0o755 })
-    // Engine probes and usage readers must not consult the person's macOS
-    // Keychain merely because the fixture itself runs on a Mac.
-    await writeFile(join(dirs.bin, 'security'), '#!/bin/sh\nexit 44\n', { mode: 0o755 })
-    // Nor does it run anything as root or as another account: a guest's harness goes through `sudo -n` and the guest
-    // helper (lib/guestAccounts.ts), which may be installed on the Mac the tests run on. Refused, as for an owner who
-    // never turned guest access on.
-    await writeFile(join(dirs.bin, 'sudo'), '#!/bin/sh\necho "sudo: a password is required" >&2\nexit 1\n', { mode: 0o755 })
-    // Nor does it ask this computer's scheme handlers: on Linux a link opens only once xdg-mime names the scheme's app
-    // (cable/hosts/appLink.ts), and one that prints nothing names none, so no link reaches the developer's own apps,
-    // until a test names the apps of its own (harness/schemeApps.ts).
-    await writeFile(join(dirs.bin, 'xdg-mime'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
-    // Nor does a tap raise a window on the developer's own X display. A daemon with no DISPLAY finds the lowest X server
-    // socket of root's or this account's in /tmp/.X11-unix (cable/hosts/linuxDesktop.ts), whatever its home, and
-    // /usr/bin's wmctrl is on its PATH: a wmctrl that refuses, until an X11 desk of the test's own links the real one
-    // (harness/x11Desk.ts).
-    await writeFile(join(dirs.bin, 'wmctrl'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
-    // Nor does its open scan see a file held outside its root. The scan reads every `codex` on the computer
-    // (sessionSearch/externals/support.ts) and the devices write the dial skill into each Codex home whose rollout one
-    // holds: every daemon with a dial attached wrote it into another test's Codex homes, and deviceDialSkill.e2e.ts
-    // failed whenever the other dial files ran beside it, and into the developer's real ones too (2026-11-19). Found by
-    // name, first on its PATH. Only the open files the scan reads (-Fpn) lose the names outside the root. A process's
-    // folder (-d cwd) is kept: adoption reads it to place an engine process with no record, and one it cannot read may
-    // hold any conversation. lsof's other callers (process images, held files) see the computer as it is. A computer
-    // with no lsof has no scan to hide. Admitted before the daemon runs it: the scan gives lsof 3 s, and macOS checks a
-    // new executable on its first exec. It exits with lsof's status, never awk's: the scan tells lsof's empty match (1,
-    // nothing said) from a failure.
-    const lsof = SYSTEM_FOLDERS.map((folder) => join(folder, 'lsof')).find((file) => existsSync(file))
-    if (lsof) writeExecutable(join(dirs.bin, 'lsof'), `#!/bin/sh
-case " $* " in
-  *" -d cwd "*) exec '${lsof}' "$@" ;;
-  *" -Fpn "*)
-    exec 4>&1
-    status=$({ { '${lsof}' "$@" 3>&- 4>&-; echo $? >&3; } | awk -v root='${root}/' 'substr($0, 1, 1) != "n" || index($0, "n" root) == 1' >&4 3>&- 4>&-; } 3>&1)
-    exit "$status" ;;
-  *) exec '${lsof}' "$@" ;;
-esac
-`)
-    // Nor does it ever reach the real Orca app on the Mac the tests run on, which every session here may be running
-    // inside: a listed Orca agent asks Orca for a list. A launcher is an `orca` whose real path is in Orca's install
-    // (devices/orcaHomes.ts), so the stub sits in one, linked from bin, and it is the Orca app's own too
-    // (HARNESS_ORCA_APP_BIN), which a daemon on a Mac runs with no launcher on its PATH: never /Applications'. Linked as
-    // `orca-ide` too: Orca's Linux .deb links /usr/bin/orca-ide, which a daemon on Linux takes before any `orca`. One file
-    // for both names, so a fake written through the link answers to both. Refused, out loud, until a test writes its own
-    // through the link (harness/fakeOrca.ts).
-    const orcaLauncher = join(own, 'orca-app', 'resources', 'bin', 'orca')
-    await mkdir(dirname(orcaLauncher), { recursive: true })
-    await writeFile(orcaLauncher, '#!/bin/sh\necho "orca: the real Orca is refused in e2e" >&2\nexit 1\n', { mode: 0o755 })
-    await symlink(orcaLauncher, join(dirs.bin, 'orca'))
-    await symlink(orcaLauncher, join(dirs.bin, 'orca-ide'))
+    const orcaLauncher = await writeDaemonStubs(dirs.bin, root, own)
     // A pick on the dial brings that app forward with `open -b` (services/devices), and dialAppFilter.e2e.ts taps and
     // picks VS Code and Ghostty: with the real open, a dial test on a Mac would bring the developer's own apps forward.
     // Out of bin: the devices run open by its path, never by name. One line of arguments per run, for `opens()`.

@@ -17,6 +17,7 @@ if (process.env.HARNESS_VIEWER_LIVE_TEST !== '1') throw new Error('Opt in with H
 // (lib/localTransport.ts, through lib/unreachable.ts).
 const { env: localEnv } = await import('../src/config/env.js')
 const { localDaemonFetch, notYet } = await import('../src/testing/localDaemon.js')
+const { stackDaemonEnv } = await import('../src/testing/stackDaemonEnv.js')
 const clientPub = process.argv[2]
 if (!clientPub || Buffer.from(clientPub, 'base64').length !== 32) throw new Error('Provide the disposable test client public key')
 const root = resolve(process.argv[3] || 'viewer-peer')
@@ -50,9 +51,11 @@ async function cleanup() {
     clearTimeout(timer)
   }
   try { execFileSync('tmux', ['-S', socket, 'kill-server'], { stdio: 'ignore' }) } catch {}
-  const removed = await fetch(`${base}/api/machines/${machineId}`, { method: 'DELETE', headers })
+  // The root stays for its caller (peer-info.json, the daemon's log); the throwaway home and temporary folder go
+  // first, so a failed DELETE cannot leave them. The DELETE needs only the headers already in memory.
+  for (const name of ['auth', 'home', 't']) rmSync(join(root, name), { recursive: true, force: true })
+  const removed = await fetch(`${base}/api/machines/${machineId}`, { method: 'DELETE', headers, signal: AbortSignal.timeout(15_000) })
   console.log(JSON.stringify({ cleanup: true, machineId, deleted: removed.ok, status: removed.status }))
-  rmSync(join(root, 'auth'), { recursive: true, force: true })
   process.exit(removed.ok ? 0 : 1)
 }
 process.on('SIGTERM', () => { void cleanup() })
@@ -106,18 +109,16 @@ process.stdin.on('end',()=>process.exit(0));
   await once(probe, 'listening')
   const port = (probe.address() as { port: number }).port
   await new Promise<void>(resolve => probe.close(() => resolve()))
-  execFileSync('tmux', ['-S', socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'fixture-keeper'])
-  const env = { ...process.env, TMUX: `${socket},0,0`, PORT: String(port), HARNESS_AUTH_DIR: join(root, 'auth'),
+  const env = await stackDaemonEnv(root, { TMUX: `${socket},0,0`, PORT: String(port), HARNESS_AUTH_DIR: join(root, 'auth'),
     ADAPTER_COMPUTER_ID: computerId, ADAPTER_COMPUTER_ID_FILE: join(root, 'computer-id'), ADAPTER_DATA_DIR: join(root, 'data'),
     ADAPTER_RUNTIME_DIR: join(root, 'runtime'), DSH_DIR: join(root, 'dsh'), CLAUDE_PATH: engine,
     CLAUDE_CONFIG_DIR: join(root, 'claude'), CLAUDE_PROJECTS_DIR: join(root, 'claude/projects'),
     BACKEND_WS_URL: status.backendUrl, WEB_URL: status.webUrl, HARNESS_STORE_CATALOG_URL: 'http://127.0.0.1:9/catalog.json',
     DISABLE_HOOK_INSTALL: 'true', ADAPTER_UPDATE_DISABLE: 'true', ANALYTICS_ENABLED: 'false', RECAP_FORCE: 'false',
-    RECAP_WITHOUT_DEVICE: 'false', CABLE_DISABLE: 'true', CABLE_FW_DISABLE: 'true', TERMINAL_BACKENDS: 'tmux',
-    // The developer's own HOME: the devices would bring the developer's VS Code and Cursor extension current with this
-    // build's (cable/vscodeExtensionSetup.ts). They look for VS Code's `code` and Cursor's `cursor` here alone, where
-    // there is none.
-    HARNESS_VSCODE_BIN: join(root, 'no-vscode', 'code'), HARNESS_CURSOR_BIN: join(root, 'no-cursor', 'cursor') }
+    RECAP_WITHOUT_DEVICE: 'false', CABLE_DISABLE: 'true', CABLE_FW_DISABLE: 'true', TERMINAL_BACKENDS: 'tmux' })
+  // A tmux server keeps the environment it started with and gives it to every pane: the daemon's, so its agents have
+  // the peer's home too.
+  execFileSync('tmux', ['-S', socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'fixture-keeper'], { env })
   child = spawn(process.execPath, ['dist/cli.js', '__run'], { cwd: cli, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
   const log = createWriteStream(join(root, 'daemon.log'))
   child.stdout!.pipe(log); child.stderr!.pipe(log)

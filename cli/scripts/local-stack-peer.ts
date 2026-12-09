@@ -5,10 +5,11 @@
 import { spawn, execFile, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:http'
 import { createServer as netServer, createConnection } from 'node:net'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { createWriteStream } from 'node:fs'
+import { once } from 'node:events'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { randomUUID } from 'node:crypto'
@@ -17,8 +18,10 @@ import { newIdentity, b64e } from '../src/lib/e2ee/core.js'
 import { RelaySessionCrypto } from '../src/lib/e2ee/relayClient.js'
 import { decodeTerminalLocal, encodeTerminalLocal } from '../src/lib/terminalBinary.js'
 import { readDaemonRecord } from '../src/lib/daemonRecord.js'
+import { LAUNCH_LOCATION_VARIABLES } from '../src/engines/kit/nativeLocations.js'
 import { backendListeningPortIn } from '../src/testing/backendListeningPort.js'
-import { localDaemonFetch, notYet } from '../src/testing/localDaemon.js'
+import { localDaemonFetch, notYet, openLocalDaemonWs } from '../src/testing/localDaemon.js'
+import { stackDaemonEnv } from '../src/testing/stackDaemonEnv.js'
 import { stackReadyLine } from '../src/testing/stackReadyLine.js'
 
 if (process.env.HARNESS_STACK_E2E !== '1') throw new Error('Opt in with HARNESS_STACK_E2E=1')
@@ -39,6 +42,8 @@ const clientIdentity = newIdentity()
 const machineIdentity = newIdentity()
 let daemon: ChildProcess | undefined
 let stopping = false
+/** The daemon reached the developer's own (assertNothingOutside): the root goes whatever the outcome. */
+let leaked = false
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 async function until(label: string, check: () => Promise<boolean>, ms = 30_000) {
   const end = Date.now() + ms
@@ -77,7 +82,8 @@ async function cleanup(code: number) {
   for (const child of children.reverse()) await stop(child)
   await exec('tmux', ['-S', socket, 'kill-server']).catch(() => {})
   for (const name of containers) await exec('docker', [...docker, 'rm', '-f', name]).catch(() => {})
-  if (code === 0 && process.env.HARNESS_STACK_KEEP !== '1') await rm(root, { recursive: true, force: true })
+  // A leak's root holds the session index of the developer's conversations: never kept.
+  if (leaked || (code === 0 && process.env.HARNESS_STACK_KEEP !== '1')) await rm(root, { recursive: true, force: true })
   else console.error(`Stack fixture logs retained at ${root}`)
   process.exit(code)
 }
@@ -167,18 +173,16 @@ setInterval(() => {}, 1000);
 // Asked for its rate limits, which nothing of Harness's ends (lib/codexRateLimits.ts).
 process.stdin.on('end', () => process.exit(0));
 `, { mode: 0o700 })
-  await exec('tmux', ['-S', socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'fixture-keeper'])
-  const daemonEnv = { ...process.env, NODE_ENV: 'test', TMUX: `${socket},0,0`, PORT: String(cliPort),
+  const daemonEnv = await stackDaemonEnv(root, { NODE_ENV: 'test', TMUX: `${socket},0,0`, PORT: String(cliPort),
     HARNESS_AUTH_DIR: authDir, ADAPTER_COMPUTER_ID: computerId, ADAPTER_COMPUTER_ID_FILE: join(root, 'computer-id'),
     ADAPTER_DATA_DIR: dataDir, DSH_DIR: join(root, 'dsh'), CODEX_PATH: engine,
     BACKEND_WS_URL: `ws://127.0.0.1:${backendPort}`, WEB_URL: backendUrl,
     DISABLE_HOOK_INSTALL: 'true', ADAPTER_UPDATE_DISABLE: 'true', ANALYTICS_ENABLED: 'false', RECAP_FORCE: 'false',
     RECAP_WITHOUT_DEVICE: 'false', CABLE_DISABLE: 'true', CABLE_FW_DISABLE: 'true',
-    TMUX_REAP_INTERVAL_MS: '5000', TERMINAL_RECONCILE_INTERVAL_MS: '5000', TERMINAL_BACKENDS: 'tmux', CLAUDE_PROJECTS_DIR: join(root, 'claude-projects'),
-    // The developer's own HOME: the devices would bring the developer's VS Code and Cursor extension current with this
-    // build's (cable/vscodeExtensionSetup.ts). They look for VS Code's `code` and Cursor's `cursor` here alone, where
-    // there is none.
-    HARNESS_VSCODE_BIN: join(root, 'no-vscode', 'code'), HARNESS_CURSOR_BIN: join(root, 'no-cursor', 'cursor') }
+    TMUX_REAP_INTERVAL_MS: '5000', TERMINAL_RECONCILE_INTERVAL_MS: '5000', TERMINAL_BACKENDS: 'tmux', CLAUDE_PROJECTS_DIR: join(root, 'claude-projects') })
+  // A tmux server keeps the environment it started with and gives it to every pane: the daemon's, so its agents have
+  // the stack's home too.
+  await exec('tmux', ['-S', socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'fixture-keeper'], { env: daemonEnv })
   const dshSource = join(root, 'harness-source')
   await mkdir(join(dshSource, 'template'), { recursive: true })
   await mkdir(join(dshSource, 'skills/example'), { recursive: true })
@@ -213,7 +217,62 @@ createServer((_, res) => res.end('Fixture viewer')).listen(Number(process.env.HA
     })
     return port!
   }
+  // The daemon reads nothing of the developer's (#5022): started with their environment, its search indexed their
+  // sessions, its Codex agents took their ~/.codex and reached their live Codex app-server, and its devices read their
+  // Orca accounts. Said in counts and names only, never a path or a session. Before the ready line, so Desktop's test
+  // fails on it.
+  async function assertNothingOutside(port: number) {
+    const inRoot = (path: string) => { const from = relative(root, path); return from !== '' && !from.startsWith('..') && !isAbsolute(from) }
+    const found: string[] = []
+    // Where its engines' homes are: no status field or log line says, so the core's environment is read by its pid, a
+    // process this script started, and only the launch locations are taken from it (engines/kit/nativeLocations.ts).
+    const { corePid } = await api(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(5_000) }).then(r => r.json()) as { corePid: number }
+    const { stdout } = await exec('ps', ['eww', '-o', 'command=', '-p', String(corePid)], { timeout: 10_000 })
+    // HOME is always set (stackDaemonEnv.ts): with none shown, ps showed no environment, and the check would pass unseen.
+    if (!/(?:^|\s)HOME=/.test(stdout)) throw new Error("ps showed no environment for the stack's core: its engine homes cannot be checked")
+    for (const name of LAUNCH_LOCATION_VARIABLES) {
+      // Lists and a program, not a place: the stub-first PATH and the pinned shell.
+      if (name === 'PATH' || name === 'SHELL') continue
+      const value = new RegExp(`(?:^|\\s)${name}=(\\S*)`).exec(stdout)?.[1]
+      if (value && !inRoot(value)) found.push(`${name} outside the root`)
+    }
+    // Its search's first pass: the stack holds no conversation yet, so every session indexed or waiting is one from
+    // outside the root. Asked until it is ready or holds one: a developer's own sessions would take minutes to index.
+    const ws = openLocalDaemonWs(dataDir, cliPort)
+    try {
+      const frames: Array<{ type?: string; payload?: { requestId?: string; indexed?: number; pending?: number; ready?: boolean } }> = []
+      // Only what this waits for: the connection and its answers, not every frame for up to a minute.
+      ws.on('message', (raw, binary) => {
+        if (binary) return
+        const frame = JSON.parse(raw.toString()) as (typeof frames)[number]
+        if (frame.type === 'connected' || frame.payload?.requestId) frames.push(frame)
+      })
+      await once(ws, 'open', { signal: AbortSignal.timeout(10_000) })
+      ws.send(JSON.stringify({ type: 'machine_select', payload: { machineId, localProtocolVersion: 1 } }))
+      await until('local connection', async () => frames.some(f => f.type === 'connected'))
+      let sessions = 0
+      await until("the session search's first pass", async () => {
+        const requestId = randomUUID()
+        ws.send(JSON.stringify({ type: 'session_search', payload: { requestId, query: '' } }))
+        await until('a session search answer', async () => frames.some(f => f.payload?.requestId === requestId), 10_000)
+        const answer = frames.find(f => f.payload?.requestId === requestId)!.payload!
+        sessions = (answer.indexed ?? 0) + (answer.pending ?? 0)
+        return answer.ready === true || sessions > 0
+      }, 60_000)
+      if (sessions > 0) found.push(`${sessions} sessions from outside the root in its search`)
+    } finally { ws.terminate() }
+    // Orca's accounts, as its devices read them (devices/orcaHomes.ts), when they have by now: with the serial ports
+    // left alone they may not run at all. A refused Orca says `not read`.
+    for (const [, claude, codex] of (await readFile(join(root, 'daemon.log'), 'utf8')).matchAll(/\[observed\] orca homes · (\d+) claude · (\d+) codex/g)) {
+      if (Number(claude) + Number(codex) > 0) found.push(`${Number(claude) + Number(codex)} Orca account homes`)
+    }
+    if (found.length) {
+      leaked = true
+      throw new Error(`The stack's daemon reached the developer's own: ${found.join('; ')}`)
+    }
+  }
   const localPort = await bootDaemon()
+  await assertNothingOutside(localPort)
 
   // Desktop sees its normal loopback protocol; the other leg uses the real
   // backend plus the production signed handshake and encrypted terminal codec.
