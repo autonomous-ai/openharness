@@ -4,13 +4,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { removeLink } from '../../lib/removePath.js'
+import { LARGE_INO, NEAR_INO, withIno } from '../../testing/largeFileId.js'
 
 const control = vi.hoisted(() => ({
   failures: new Map<string, string>(),
   afterQuery: undefined as undefined | ((path: string) => void | Promise<void>),
   afterStat: undefined as undefined | ((path: string) => void),
   /** A frozen path answers every stat with its first one, as a Windows folder does within one clock tick (#4924). */
-  frozen: new Map<string, import('node:fs').Stats | undefined>(),
+  frozen: new Map<string, import('node:fs').Stats | import('node:fs').BigIntStats | undefined>(),
+  /** A listed path's every stat answers this file id, as NTFS gives one above 2^53 (#5007). */
+  ids: new Map<string, bigint>(),
   result: undefined as undefined | import('../../lib/sqliteRead.js').SqliteReadResult,
   now: undefined as number | undefined,
   queries: [] as Array<{ path: string; options: import('../../lib/sqliteRead.js').SqliteReadOptions }>,
@@ -40,15 +43,17 @@ vi.mock('node:perf_hooks', async original => {
 vi.mock('node:fs/promises', async original => {
   const fs = await original<typeof import('node:fs/promises')>()
   return { ...fs,
-    lstat: async (path: string) => {
+    lstat: async (...args: Parameters<typeof fs.lstat>) => {
+      const path = String(args[0])
       const code = control.failures.get(`lstat:${path}`)
       if (code) throw Object.assign(new Error('controlled file inspection failure'), { code })
-      return fs.lstat(path)
+      return withId(path, await fs.lstat(...args))
     },
-    stat: async (path: string) => {
+    stat: async (...args: Parameters<typeof fs.stat>) => {
+      const path = String(args[0])
       const code = control.failures.get(`stat:${path}`)
       if (code) throw Object.assign(new Error('controlled inspection failure'), { code })
-      const answer = control.frozen.get(path) ?? await fs.stat(path)
+      const answer = control.frozen.get(path) ?? withId(path, await fs.stat(...args))
       if (control.frozen.has(path)) control.frozen.set(path, answer)
       control.afterStat?.(path)
       return answer
@@ -63,9 +68,10 @@ vi.mock('node:fs/promises', async original => {
 vi.mock('node:fs', async original => {
   const fs = await original<typeof import('node:fs')>()
   const guarded = (name: 'statSync' | 'lstatSync') => (...args: Parameters<typeof fs.statSync>) => {
-    const code = control.failures.get(`${name}:${args[0]}`)
+    const path = String(args[0])
+    const code = control.failures.get(`${name}:${path}`)
     if (code) throw Object.assign(new Error('controlled verification failure'), { code })
-    return control.frozen.get(String(args[0])) ?? fs[name](...args)
+    return control.frozen.get(path) ?? withId(path, fs[name](...args))
   }
   return { ...fs, statSync: guarded('statSync'), lstatSync: guarded('lstatSync'), opendirSync: vi.fn(fs.opendirSync) }
 })
@@ -79,6 +85,12 @@ vi.mock('../../lib/sqliteRead.js', async original => {
     return answer
   } }
 })
+
+/** [info], with the file id the test lists for [path]. */
+function withId<T extends import('node:fs').Stats | import('node:fs').BigIntStats | undefined>(path: string, info: T): T {
+  const ino = control.ids.get(path)
+  return ino === undefined || !info ? info : withIno(info, ino)
+}
 
 let root: string, home: string
 let fixtureRegistry: typeof import('../../lib/registry.js')['registry'] | undefined
@@ -130,6 +142,7 @@ afterEach(async () => {
   await fixtureRegistry?.flush({ exiting: true })
   ;(await import('../../lib/sqliteBuiltin.js')).closeSqliteHandles()
   control.failures.clear(); control.afterQuery = undefined; control.afterStat = undefined; control.frozen.clear()
+  control.ids.clear()
   control.result = undefined; control.now = undefined; control.queries = []
   control.processes = []
   vi.clearAllMocks()
@@ -218,6 +231,13 @@ it('deduplicates aliases to one physical store but retains all path evidence', a
   expect(control.queries).toHaveLength(1)
   control.afterQuery = () => { removeLink(join(home, 'profiles', 'alias')); control.afterQuery = undefined }
   await held(find())
+})
+
+it('reads two profiles whose store ids round to one Number as two stores (#5007)', async () => {
+  store(home, [])
+  const a = store(join(home, 'profiles', 'a'), [id]), b = store(join(home, 'profiles', 'b'), [other])
+  control.ids.set(a, LARGE_INO); control.ids.set(b, NEAR_INO)
+  expect(await read()).toHaveLength(2)
 })
 
 it.each(['symlink', 'hardlink'])('holds a database %s whose actual live WAL is outside the declared home', async kind => {
