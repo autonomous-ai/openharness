@@ -5,11 +5,13 @@
 // the desk joined; the tab keeps its 20 and no `pane.add` reaches the desk.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/desk_sync.dart';
 import 'package:harness/state/pane_arrangement.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/swarm.dart';
+import 'package:harness/state/swarm_navigation.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 import 'support/desk_api.dart';
@@ -227,6 +229,44 @@ void main() {
     expect(app.swarms.any((s) => s.id == f.full.id), isFalse);
     expect(f.api.batches, isEmpty);
   });
+
+  for (final way in ['Add here', 'Open']) {
+    test(
+      '$way on a stopped harness into a full tab resumes nothing, and the person is told',
+      () async {
+        final f = await _tab();
+        final app = f.app;
+        final machine = app.machineStates['m']!;
+        machine.agents = [
+          ...machine.agents,
+          const Agent(
+            id: 'saved',
+            name: 'Saved work',
+            engine: 'codex',
+            sessionId: 'conversation',
+            status: 'stopped',
+          ),
+        ];
+        final row = swarmDestinations(app)
+            .singleWhere((row) => row.agentId == 'saved');
+
+        final opening = way == 'Open'
+            ? activateSwarmDestination(app, row, destinationSwarmId: f.full.id)
+            : activateSwarmSearchSelection(
+                app,
+                SwarmSearchSelection(row, SwarmSearchAction.addHere),
+                destinationSwarmId: f.full.id,
+              );
+        await pumpEventQueue();
+
+        expect(f.machine.calls, isNot(contains('agent_resume')));
+        expect(app.lastError, _fullCopy);
+        expect(await opening, isFalse);
+        expect(f.shows('saved'), isFalse);
+        f.holdsTwenty();
+      },
+    );
+  }
 
   test(
     'a harness started from a full tab is not placed, and the person is told',

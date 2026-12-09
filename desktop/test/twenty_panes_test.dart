@@ -173,4 +173,50 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     app.dispose();
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets(
+    'a stopped harness asked for in ⌘O into a full tab is not resumed, and the person is told',
+    (tester) async {
+      final connection = RestartConnection();
+      final api = DeskApi();
+      final app = createApp(
+        connectionForTest: (_) => connection,
+        connected: true,
+      )..api = api;
+      app.machineStates['m']!.agents.add(
+        const Agent(
+          id: 'saved',
+          name: 'Saved work',
+          engine: 'codex',
+          sessionId: 'conversation',
+          status: 'stopped',
+        ),
+      );
+      for (var i = 0; i < deskMaxPanes; i++) {
+        app.adoptSessionForTest(terminal('a$i', []));
+      }
+      final full = app.activeSwarm;
+      await app.deskStartForTest();
+      await mount(tester, app);
+
+      await openHarnessPicker(tester);
+      await tester.enterText(resourceField, 'Saved work');
+      await tester.pump();
+      expect(resourceSearch(tester).selected?.agentId, 'saved');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Nothing is resumed that the tab cannot take.
+      expect(connection.types, isEmpty);
+      expect(find.text(_fullCopy), findsOneWidget);
+      expect(find.text(_goneCopy), findsNothing);
+      expect(full.panes.any((p) => p.agentId == 'saved'), isFalse);
+      expect(api.addsOf('saved'), isEmpty);
+
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 }
