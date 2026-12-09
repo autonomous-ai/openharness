@@ -143,6 +143,9 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
   /// What a new invitation lets its people do: `read` or `write`.
   String _permission = 'read';
 
+  /// The invitation whose Permission menu is open, and the menu's closer.
+  (String, VoidCallback)? _menu;
+
   /// The invitation whose control history is open, and its spans.
   String? _historyId;
   List<Map<String, dynamic>> _spans = const [];
@@ -244,6 +247,12 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
       for (final row in response['shares'] as List? ?? const [])
         Map<String, dynamic>.from(row as Map),
     ];
+    // A menu left open over a row that lost its Permission would keep no
+    // focus once the pane takes it back, and stop taking the arrows.
+    if (_menu case (final id, final close)
+        when !_personChoices.contains((id, _Person.permission))) {
+      close();
+    }
     if (kept != null) {
       final index = _personChoices.indexOf(kept);
       _choice = index < 0 ? 0 : index + 2;
@@ -473,6 +482,8 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
       ),
       focusFirst: byKey,
       minWidth: 200,
+      onOpen: (_, close) => _menu = (id, close),
+      onClose: () => _menu = null,
       children: (close) => [
         for (final (value, label) in const [
           ('read', 'Can view'),
