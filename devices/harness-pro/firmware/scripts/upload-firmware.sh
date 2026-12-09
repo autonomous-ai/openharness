@@ -155,6 +155,28 @@ PY
 
 if [ -n "$CHECK_ONLY" ]; then check_image "$CHECK_ONLY" && exit 0 || exit 1; fi
 
+# hello_offers_ota FILE: whether FILE defines CABLE_HELLO_OTA=1 on a target_compile_definitions line, and nowhere 0
+# or another value. A missing file or no define says no.
+hello_offers_ota() {
+    local vals
+    vals="$(grep -E '^[[:space:]]*target_compile_definitions[[:space:]]*\(' "$1" 2>/dev/null | sed 's/#.*//' \
+        | grep -oE 'CABLE_HELLO_OTA=[^[:space:])"]*' | cut -d= -f2)" || return 1
+    [ -n "$vals" ] && ! printf '%s\n' "$vals" | grep -qvx 1
+}
+
+# A Max image published while its hello says no update is never offered a later one; only a USB reflash moves it. So
+# the Max releases nothing, not even a dry run, until the first release's PR flips the hello. The Pro's hello already
+# offers updates. UPLOAD_FW_HELLO_CMAKELISTS is for test_upload_checks.sh's synthetic file only.
+if [ "$BOARD" = max ]; then
+    HELLO_CMAKELISTS="${UPLOAD_FW_HELLO_CMAKELISTS:-$(dirname "$0")/../../../harness-$BOARD/firmware/main/CMakeLists.txt}"
+    hello_offers_ota "$HELLO_CMAKELISTS" || {
+        echo "refused: the Max's hello offers no update: $HELLO_CMAKELISTS does not define CABLE_HELLO_OTA=1." >&2
+        echo "Flip it first, in the first release's PR (README, \"Release over the cable\", step 1). An image" \
+             "published before the flip is never offered an update and needs a USB reflash." >&2
+        exit 1
+    }
+fi
+
 # --- next version from the live manifest: patch+1, 0.1.0 when this key is absent ---
 MANIFEST="$(curl -fsS -H 'Cache-Control: no-cache' "$BASE_URL/$METADATA_PATH")" \
     || { echo "error: cannot read $BASE_URL/$METADATA_PATH" >&2; exit 1; }
