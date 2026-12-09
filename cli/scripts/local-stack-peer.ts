@@ -21,6 +21,7 @@ import { readDaemonRecord } from '../src/lib/daemonRecord.js'
 import { LAUNCH_LOCATION_VARIABLES } from '../src/engines/kit/nativeLocations.js'
 import { backendListeningPortIn } from '../src/testing/backendListeningPort.js'
 import { localDaemonFetch, notYet, openLocalDaemonWs } from '../src/testing/localDaemon.js'
+import { stackDaemonEnv } from '../src/testing/stackDaemonEnv.js'
 import { stackReadyLine } from '../src/testing/stackReadyLine.js'
 
 if (process.env.HARNESS_STACK_E2E !== '1') throw new Error('Opt in with HARNESS_STACK_E2E=1')
@@ -172,18 +173,16 @@ setInterval(() => {}, 1000);
 // Asked for its rate limits, which nothing of Harness's ends (lib/codexRateLimits.ts).
 process.stdin.on('end', () => process.exit(0));
 `, { mode: 0o700 })
-  await exec('tmux', ['-S', socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'fixture-keeper'])
-  const daemonEnv = { ...process.env, NODE_ENV: 'test', TMUX: `${socket},0,0`, PORT: String(cliPort),
+  const daemonEnv = await stackDaemonEnv(root, { NODE_ENV: 'test', TMUX: `${socket},0,0`, PORT: String(cliPort),
     HARNESS_AUTH_DIR: authDir, ADAPTER_COMPUTER_ID: computerId, ADAPTER_COMPUTER_ID_FILE: join(root, 'computer-id'),
     ADAPTER_DATA_DIR: dataDir, DSH_DIR: join(root, 'dsh'), CODEX_PATH: engine,
     BACKEND_WS_URL: `ws://127.0.0.1:${backendPort}`, WEB_URL: backendUrl,
     DISABLE_HOOK_INSTALL: 'true', ADAPTER_UPDATE_DISABLE: 'true', ANALYTICS_ENABLED: 'false', RECAP_FORCE: 'false',
     RECAP_WITHOUT_DEVICE: 'false', CABLE_DISABLE: 'true', CABLE_FW_DISABLE: 'true',
-    TMUX_REAP_INTERVAL_MS: '5000', TERMINAL_RECONCILE_INTERVAL_MS: '5000', TERMINAL_BACKENDS: 'tmux', CLAUDE_PROJECTS_DIR: join(root, 'claude-projects'),
-    // The developer's own HOME: the devices would bring the developer's VS Code and Cursor extension current with this
-    // build's (cable/vscodeExtensionSetup.ts). They look for VS Code's `code` and Cursor's `cursor` here alone, where
-    // there is none.
-    HARNESS_VSCODE_BIN: join(root, 'no-vscode', 'code'), HARNESS_CURSOR_BIN: join(root, 'no-cursor', 'cursor') }
+    TMUX_REAP_INTERVAL_MS: '5000', TERMINAL_RECONCILE_INTERVAL_MS: '5000', TERMINAL_BACKENDS: 'tmux', CLAUDE_PROJECTS_DIR: join(root, 'claude-projects') })
+  // A tmux server keeps the environment it started with and gives it to every pane: the daemon's, so its agents have
+  // the stack's home too.
+  await exec('tmux', ['-S', socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'fixture-keeper'], { env: daemonEnv })
   const dshSource = join(root, 'harness-source')
   await mkdir(join(dshSource, 'template'), { recursive: true })
   await mkdir(join(dshSource, 'skills/example'), { recursive: true })

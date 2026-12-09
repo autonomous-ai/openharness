@@ -22,6 +22,7 @@ import { once } from 'node:events'
 import { backendListeningPortIn } from '../src/testing/backendListeningPort.js'
 import { readDaemonRecord } from '../src/lib/daemonRecord.js'
 import { localDaemonFetch, notYet, openLocalDaemonWs } from '../src/testing/localDaemon.js'
+import { stackDaemonEnv } from '../src/testing/stackDaemonEnv.js'
 
 if (process.env.HARNESS_VIEWER_STACK !== '1') throw new Error('Opt in with HARNESS_VIEWER_STACK=1')
 const servicesDir = process.env.HARNESS_E2E_SERVICES_DIR
@@ -196,20 +197,18 @@ process.stdin.on('end', () => process.exit(0));
       return { id: JSON.parse(readFileSync(join(pkg, 'harness.json'), 'utf8')).id, dir: pkg,
         source: pkg, ref: null, commit: null, linked: true, installedAt: Date.now() }
     })))
-    await exec('tmux', ['-S', socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'fixture-keeper'])
-    cleanups.push(() => exec('tmux', ['-S', socket, 'kill-server']).catch(() => {}))
-    const env = { ...process.env, NODE_ENV: 'test', TMUX: `${socket},0,0`, PORT: String(configuredPort),
+    const env = await stackDaemonEnv(dir, { NODE_ENV: 'test', TMUX: `${socket},0,0`, PORT: String(configuredPort),
       HARNESS_AUTH_DIR: auth, ADAPTER_COMPUTER_ID: computerId, ADAPTER_COMPUTER_ID_FILE: join(dir, 'computer-id'),
       ADAPTER_DATA_DIR: data, ADAPTER_RUNTIME_DIR: join(dir, 'runtime'), DSH_DIR: join(dir, 'dsh'), CLAUDE_PATH: engine,
       CLAUDE_CONFIG_DIR: join(dir, 'claude'), CLAUDE_PROJECTS_DIR: join(dir, 'claude/projects'),
       BACKEND_WS_URL: base.replace('http:', 'ws:'), WEB_URL: base, HARNESS_STORE_CATALOG_URL: 'http://127.0.0.1:9/catalog.json',
       DISABLE_HOOK_INSTALL: 'true', ADAPTER_UPDATE_DISABLE: 'true', ANALYTICS_ENABLED: 'false', RECAP_FORCE: 'false',
       RECAP_WITHOUT_DEVICE: 'false', CABLE_DISABLE: 'true', CABLE_FW_DISABLE: 'true', TERMINAL_BACKENDS: 'tmux',
-      TMUX_REAP_INTERVAL_MS: '5000', TERMINAL_RECONCILE_INTERVAL_MS: '5000',
-      // The developer's own HOME: the devices would bring the developer's VS Code and Cursor extension current with this
-      // build's (cable/vscodeExtensionSetup.ts). They look for VS Code's `code` and Cursor's `cursor` here alone, where
-      // there is none.
-      HARNESS_VSCODE_BIN: join(dir, 'no-vscode', 'code'), HARNESS_CURSOR_BIN: join(dir, 'no-cursor', 'cursor') }
+      TMUX_REAP_INTERVAL_MS: '5000', TERMINAL_RECONCILE_INTERVAL_MS: '5000' })
+    // A tmux server keeps the environment it started with and gives it to every pane: the daemon's, so its agents have
+    // the stack's home too.
+    await exec('tmux', ['-S', socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'fixture-keeper'], { env })
+    cleanups.push(() => exec('tmux', ['-S', socket, 'kill-server']).catch(() => {}))
     const api = localDaemonFetch(data, configuredPort)
     let port = 0
     async function boot() {
