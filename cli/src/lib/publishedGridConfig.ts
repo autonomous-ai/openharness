@@ -54,7 +54,7 @@ async function syncDirectory(path: string, attempt: HookPreparationAttempt): Pro
   } finally { closeSync(fd) }
 }
 
-export async function publishGridConfigDir(key: string, inputFiles: readonly GridConfigFile[], inputLinks: readonly GridConfigLink[] = [], current = () => true): Promise<{ directory: string; proof: HookPreparationProof }> {
+export async function publishGridConfigDir(key: string, inputFiles: readonly GridConfigFile[], inputLinks: readonly GridConfigLink[] = [], current = () => true, platform: NodeJS.Platform = hostPlatform()): Promise<{ directory: string; proof: HookPreparationProof }> {
   const files = inputFiles.map(file => ({ ...file })), links = inputLinks.map(link => ({ ...link }))
   const names = [...files, ...links].map(item => item.name)
   if (!current() || !key || key.length > 4096 || !files.length || files.length > 16 || links.length > 8
@@ -63,6 +63,9 @@ export async function publishGridConfigDir(key: string, inputFiles: readonly Gri
     || links.some(link => !isAbsolute(link.target) || link.target.includes('\0') || link.target.length > 4096)) {
     throw new HookPreparationHeld('the generated configuration request is invalid')
   }
+  // Windows cannot hold a borrowed link: a standard user's symlink fails with EPERM, and an administrator's is a reparse
+  // point NativePaths refuses, so the launch is refused here, before anything is written (the Dell, #4938; #4945).
+  if (platform === 'win32' && links.length) throw new HookPreparationHeld('Grok on a grid model does not run on Windows.')
   const content = JSON.stringify({ version: 1, key, files, links })
   if (Buffer.byteLength(content) > 1024 * 1024) throw new HookPreparationHeld('the generated configuration exceeds its limit')
   const digest = createHash('sha256').update(content).digest('hex')
@@ -75,7 +78,7 @@ export async function publishGridConfigDir(key: string, inputFiles: readonly Gri
   const rootRoute = hookPreparationRoutes([manifest])
   const targetRoutes = links.length ? hookPreparationRoutes(links.map(link => join(link.target, '.harness-route'))) : undefined
   rootRoute.verify(); if (!current()) throw new HookPreparationHeld('the launch request changed')
-  privateDirectory(root); rootRoute.verify()
+  privateDirectory(root, true, platform); rootRoute.verify()
   let proof: HookPreparationProof | undefined
   let linkFacts: NativePathFact[] = []
   await runHookPreparation(destinations, async attempt => {
@@ -96,7 +99,7 @@ export async function publishGridConfigDir(key: string, inputFiles: readonly Gri
       mkdirSync(directory, { mode: 0o700 })
       directoryChanged(attempt, root)
     }
-    privateDirectory(directory, false)
+    privateDirectory(directory, false, platform)
     const directoryPaths = new NativePaths(new NativeEvidenceBudget()), selectedDirectory = directoryPaths.resolveSync(directory)!
     const directoryFacts = directoryPaths.snapshot()
     attempt.observe(directory, () => verifyNativePathFacts(directoryFacts))
