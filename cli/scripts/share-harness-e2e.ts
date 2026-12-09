@@ -26,8 +26,8 @@ const exec = promisify(execFile), repo = resolve(dirname(fileURLToPath(import.me
 // tsx by its path: the daemon passes its flags on to the processes it starts from its own folder, where a bare
 // `--import tsx` would not resolve.
 const loader = fileURLToPath(import.meta.resolve('tsx'))
-// Short: each daemon's socket lies under it (`<root>/owner/data/daemon-<port>.sock`, 91 bytes under macOS's 48-character
-// TMPDIR), and a socket path has room for 96. The preload's guard names the same prefix.
+// Short: each daemon's socket lies under it (`<root>/owner/data/daemon-<port>.sock`, 91 bytes under macOS's
+// `os.tmpdir()`), and a socket path has room for 96. The preload's guard names the same prefix.
 const root = await mkdtemp(join(tmpdir(), 'hshare-'))
 const services = JSON.parse(await readFile(process.env.HARNESS_SHARE_E2E_SERVICES, 'utf8'))
 const mongo = new URL(services.mongo), redis = new URL(services.redis)

@@ -200,7 +200,7 @@ createServer((_, res) => res.end('Fixture viewer')).listen(Number(process.env.HA
     { cwd: join(repo, 'cli'), env: daemonEnv, timeout: 30_000 })
   // Over the daemon's socket: its TCP port wants the local credential since audit H1, and answered a cut-down status
   // this wait never saw as connected (#4989).
-  const daemonFetch = localDaemonFetch(dataDir, cliPort)
+  const api = localDaemonFetch(dataDir, cliPort)
   async function bootDaemon() {
     daemon = run('daemon', join(repo, 'cli'), ['--import', loader, 'src/cli.ts', '__run'], daemonEnv)
     let port: number | undefined
@@ -208,7 +208,7 @@ createServer((_, res) => res.end('Fixture viewer')).listen(Number(process.env.HA
     await until('daemon connection', async () => {
       port = readDaemonRecord(dataDir, cliPort)?.port
       if (port === undefined) return false
-      const status = await daemonFetch(`http://127.0.0.1:${port}/api/status`, { headers: { 'x-adapter-local': '1' }, signal: AbortSignal.timeout(5_000) }).then(r => r.json()) as { connected?: boolean }
+      const status = await api(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(5_000) }).then(r => r.json()) as { connected?: boolean }
       return status.connected === true
     })
     return port!

@@ -33,6 +33,8 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const loader = fileURLToPath(import.meta.resolve('tsx'))
 const { chromium } = createRequire(join(repo, 'store/agents/godogen/package.json'))('playwright')
 const exec = promisify(execFile)
+// Short: each daemon's socket lies under it (`<root>/remote/data/daemon-<port>.sock`, 91 bytes under macOS's
+// `os.tmpdir()`), and a socket path has room for 96 (socketPathRoom.ts).
 const root = await mkdtemp(join(tmpdir(), 'hview-'))
 const cleanups: Array<() => unknown | Promise<unknown>> = []
 const checks: string[] = []
