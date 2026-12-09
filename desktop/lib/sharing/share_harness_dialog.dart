@@ -356,13 +356,11 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
                 ),
               )
               .length;
-          _notice = _shares.any((s) => s['error'] != null)
-              ? 'Some invitations could not be shared. Check the details below.'
-              : _shares.any((s) => s['pending'] == true)
-              ? 'Invitations saved. They will appear when the connection returns.'
-              : controlling > 0
-              ? '${controlling == 1 ? '1 person' : '$controlling people'} can now control this harness.'
-              : '${emails.length == 1 ? '1 person now has' : '${emails.length} people now have'} view-only access.';
+          _notice =
+              _answerNotice ??
+              (controlling > 0
+                  ? '${controlling == 1 ? '1 person' : '$controlling people'} can now control this harness.'
+                  : '${emails.length == 1 ? '1 person now has' : '${emails.length} people now have'} view-only access.');
         });
       }
     } catch (error) {
@@ -375,11 +373,20 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
     }
   }
 
+  /// What an invitation's answer says first: a row that could not be shared,
+  /// or one saved until the connection returns.
+  String? get _answerNotice => _shares.any((s) => s['error'] != null)
+      ? 'Some invitations could not be shared. Check the details below.'
+      : _shares.any((s) => s['pending'] == true)
+      ? 'Invitations saved. They will appear when the connection returns.'
+      : null;
+
   /// A change to one invitation; every action answers with the whole list.
+  /// [notice] reads the answer once it is taken in.
   Future<void> _change(
     String action,
     Map<String, dynamic> payload, [
-    String? notice,
+    String? Function()? notice,
   ]) async {
     if (_busy) return;
     setState(() {
@@ -393,7 +400,7 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
       if (mounted) {
         setState(() {
           _accept(response, payload);
-          _notice = notice;
+          _notice = notice?.call();
         });
       }
     } catch (error) {
@@ -408,7 +415,7 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
 
   Future<void> _remove(String id) => _change('remove', {
     'id': id,
-  }, widget.tabMode ? 'Invitation revoked.' : 'Access removed.');
+  }, () => widget.tabMode ? 'Invitation revoked.' : 'Access removed.');
 
   /// Re-inviting one email with a permission switches it; with no days its
   /// expiry stays as it is.
@@ -422,7 +429,7 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
     await _change('invite', {
       'emails': [share['email']],
       'permission': permission,
-    }, 'Access updated.');
+    }, () => _answerNotice ?? 'Access updated.');
   }
 
   Future<void> _toggleHistory(String id) async {
