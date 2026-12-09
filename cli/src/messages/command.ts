@@ -87,9 +87,12 @@ export interface RealpathOs { realpath(path: string): string }
 export type TempFolderOs = { platform: 'win32'; ptyHost(): string | null }
   | (RealpathOs & { platform: Exclude<NodeJS.Platform, 'win32'> })
 
-const NODE_OS: TempFolderOs = process.platform === 'win32'
+/** This computer's OS, read as the module loads. */
+const PLATFORM = process.platform
+
+const NODE_OS: TempFolderOs = PLATFORM === 'win32'
   ? { platform: 'win32', ptyHost: () => installedPtyHost() }
-  : { platform: process.platform, realpath: realpathSync.native }
+  : { platform: PLATFORM, realpath: realpathSync.native }
 
 /**
  * Whether `real`, a real path, is inside one of `folders`, each named by the OS's own realpath. A folder is matched with
@@ -268,11 +271,14 @@ export function parseSendArgs(argv: readonly string[], read: (path: string) => s
   return { names, text, json, ...(fyi ? { fyi } : {}), ...(file !== null ? { file } : {}) }
 }
 
-/** The daemon that made this pane: its port and data folder, from the pane's owner tag and the hook routes. */
+/**
+ * The daemon that made this pane: its port and data folder, from the pane's owner tag and the hook routes. None on
+ * Windows, which has no tmux: a `tmux` found by name there is whatever PATH or the working folder holds, so none is run.
+ */
 export function paneOwner(pane: string, tmux: (args: string[]) => string = (args) => execFileSync('tmux', args, { encoding: 'utf8', timeout: 2000 }),
-  routesDir: string = env.HARNESS_HOOK_ROUTES_DIR): { port: number; dataDir: string } | null {
+  routesDir: string = env.HARNESS_HOOK_ROUTES_DIR, platform: NodeJS.Platform = PLATFORM): { port: number; dataDir: string } | null {
   // A pty host pane (`<instance>:%N`) is no tmux pane: its daemon is this install's.
-  if (!pane.startsWith('%')) return null
+  if (platform === 'win32' || !pane.startsWith('%')) return null
   try {
     const tag = tmux(['display-message', '-p', '-t', pane, `#{${HARNESS_OWNER_OPTION}}`]).trim()
     if (!/^[0-9a-f]{16}$/.test(tag)) return null
@@ -283,9 +289,9 @@ export function paneOwner(pane: string, tmux: (args: string[]) => string = (args
 }
 
 /** The pane `harness send` runs in: tmux's `$TMUX_PANE`, or a pty host pane's `$HARNESS_PANE` (`<instance>:%N`, Windows),
- *  which has no TMUX_PANE (messages/service.ts takes both). */
-export function sendPane(vars: NodeJS.ProcessEnv): string | undefined {
-  if (vars.TMUX_PANE) return vars.TMUX_PANE
+ *  which has no TMUX_PANE (messages/service.ts takes both). Windows has no tmux, so a TMUX_PANE there names no pane. */
+export function sendPane(vars: NodeJS.ProcessEnv, platform: NodeJS.Platform = PLATFORM): string | undefined {
+  if (vars.TMUX_PANE && platform !== 'win32') return vars.TMUX_PANE
   return PTY_HOST_PANE.test(vars.HARNESS_PANE ?? '') ? vars.HARNESS_PANE : undefined
 }
 
