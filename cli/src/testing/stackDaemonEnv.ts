@@ -8,13 +8,14 @@
  * inside the stack's root and goes with it, its engines' homes are under that home, and what reaches the developer's own
  * whatever the home is stubbed (daemonStubs.ts). [own] is the script's settings, and wins.
  *
- * Refused, never fallen back from: a root that is not absolute, a home there already, and a home or engine home
- * outside the root or at the developer's real home. POSIX only, as tmux is.
+ * Refused, never fallen back from: a root that is not absolute, a home there already, and a home, engine home or
+ * other launch place outside the root or at the developer's real home. POSIX only, as tmux is.
  */
 import { existsSync, realpathSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative } from 'node:path'
+import { LAUNCH_LOCATION_VARIABLES } from '../engines/kit/nativeLocations.js'
 import { daemonEnvironment } from './daemonEnvironment.js'
 import { keepLoginPath, TILE_SHELL, writeDaemonStubs } from './daemonStubs.js'
 import { testPath } from './testPath.js'
@@ -43,7 +44,10 @@ export async function stackDaemonEnv(root: string, own: NodeJS.ProcessEnv): Prom
     TMPDIR: join(root, 't'),
   }
   const real = realpathSync(homedir())
-  for (const name of Object.keys(places)) {
+  // Its own places, and every place an engine's launch reads that the script gives (engines/kit/nativeLocations.ts):
+  // PATH and SHELL are a list and a program, set below.
+  const given = LAUNCH_LOCATION_VARIABLES.filter((name) => name !== 'PATH' && name !== 'SHELL' && own[name] !== undefined)
+  for (const name of new Set([...Object.keys(places), ...given])) {
     const value = own[name] ?? places[name]!
     if (!within(root, value) || value === root) throw new Error(`stackDaemonEnv: ${name} is outside the stack's root ${root}`)
     // The root may be a link (macOS's /var is /private/var), and the real home could sit under the root.
