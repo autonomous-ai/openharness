@@ -282,4 +282,20 @@ describe('isolated observer WebSocket boundary', () => {
     ws = new Socket(); await attach(); input(); await flush()
     expect(ws.close).toHaveBeenCalledWith(1008, 'Observer connections are view only')
   })
+  // The ws library keeps emitting what the guest sends while its close handshake waits on the guest, up to 30 s: a
+  // guest that withholds its reply kept passing input after the server ended its share.
+  it.each([
+    [4403, async () => { m.grant.mockResolvedValue(null); changed(); await flush() }],
+    [1013, async () => { m.grant.mockRejectedValue(new Error('db down')); changed(); await flush() }],
+    [1008, async () => { ws.emit('message', Buffer.from('garbage'), false); await flush() }],
+  ] as const)('passes nothing a guest sends once the server closed it with %i', async (code, end) => {
+    ws.close = vi.fn(() => { ws.readyState = 2 })
+    m.grant.mockResolvedValue(writeShare)
+    await attach(); hello(); await flush()
+    await end()
+    expect(ws.close).toHaveBeenCalledWith(code, expect.any(String))
+    input(); ws.message('observer_frame', { __e2e: { encrypted: true } }); await flush()
+    expect(passed('observer_input')).toBe(0); expect(passed('observer_frame')).toBe(0)
+    ws.emit('close')
+  })
 })
