@@ -65,6 +65,11 @@ class DataFolderRefused extends Error {
   name = 'DataFolderRefused'
 }
 
+/** The helper did not load (no tsx in cli/node_modules, no E2E_DIR for its home): no wait will load it. */
+class HelperNotLoaded extends Error {
+  name = 'HelperNotLoaded'
+}
+
 let helperLoad
 let helper
 
@@ -77,7 +82,8 @@ function sandboxHome() {
 
 /**
  * cli/src/testing/localDaemon.ts, imported once for the process. The one import: tsx gives a new module on each
- * `tsImport`, so a second would bring a second `LocalDaemonRefused` class, which `notYet` would not know.
+ * `tsImport`, so a second would bring a second `LocalDaemonRefused` class, which `notYet` would not know. A load that
+ * failed is `HelperNotLoaded` for the rest of the process.
  *
  * HOME names the sandbox's home while it loads, and the person's again once it has, or failed: its env.ts moves a
  * computer-id from the data folder into `$HOME/.harness` when that has none, which would put the sandbox's id in the
@@ -96,14 +102,17 @@ function localDaemon(state) {
       return require('tsx/esm/api').tsImport(pathToFileURL(join(REPO, 'cli/src/testing/localDaemon.ts')).href, import.meta.url)
     })()
       .finally(() => { if (home === undefined) delete process.env.HOME; else process.env.HOME = home })
-      .then((loaded) => { helper = loaded; return loaded })
+      .then((loaded) => { helper = loaded; return loaded }, (err) => {
+        throw new HelperNotLoaded(`cli/src/testing/localDaemon.ts did not load: ${err.message}`, { cause: err })
+      })
   }
   return helperLoad
 }
 
 /**
  * Polls [check] until it gives a truthy value. A failure is "not yet" and the wait goes on, but for a refusal (a data
- * folder the helper must not describe, a daemon it cannot reach over its socket), which ends it at once with its reason.
+ * folder the helper must not describe, a helper that did not load, a daemon it cannot reach over its socket), which
+ * ends it at once with its reason.
  */
 export async function until(label, check, ms = 30_000, every = 100) {
   const deadline = Date.now() + ms
@@ -113,7 +122,7 @@ export async function until(label, check, ms = 30_000, every = 100) {
       last = await check()
       if (last) return last
     } catch (err) {
-      if (err instanceof DataFolderRefused) throw err
+      if (err instanceof DataFolderRefused || err instanceof HelperNotLoaded) throw err
       helper?.notYet(err)
       last = err
     }
