@@ -1194,8 +1194,11 @@ bool canOpenSwarmGroup(
   required String destinationSwarmId,
 }) =>
     // With no tab cap a group always has somewhere to open; only its size is
-    // bounded, by what a new tab takes (the desk's 20 while it is joined).
-    destination.isGroup && destination.members.length <= app.harnessRoom(null);
+    // bounded, by what a new tab takes (the desk's 20 while it is joined). A
+    // group whose tab is already open is selected there, whatever its size.
+    destination.isGroup &&
+    (destination.members.length <= app.harnessRoom(null) ||
+        _matchingGroupSwarm(app, destination) != null);
 
 Swarm? _matchingGroupSwarm(AppNotifier app, SwarmDestination destination) {
   bool matches(Swarm swarm) =>
