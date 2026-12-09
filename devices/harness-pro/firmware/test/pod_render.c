@@ -9,7 +9,8 @@
 //   rows (needs_fixture): need:short|long|long:mid|long:end|one|answerin|pane|proceed|line|offline|again|sending|reply (the card over fw),
 //   inbox:needs, agent:fw:need, agent:be:needs (another room, the band), tabs:needs (Home on tab 0, the band), tabs:notices:needs, and a recap screen
 //   with the rows and the band: recap:<id>[:<suffix>]:need (recap:desk:short:need, recap:desk:long:need, recap:desk:long:mid:need), and the Needs
-//   mode's empty screen: needs:calm:standby|standby:h12|ripple|orbit|orbit:0|ripple:nocable|orbit:openapp (calm_screen). The demo is the
+//   mode's empty screen: needs:calm:standby|standby:h12|ripple|orbit|orbit:0|ripple:nocable|orbit:openapp (calm_screen), its Inbox page:
+//   needs:page[:3|long|said|sending|off|noapp] (page_screen), and its sent check: needs:sent. The demo is the
 //   HTML mockup's: the same agents, tabs and times. `--skin pets` is accepted and ignored (Pets is the only interface).
 #include <stdio.h>
 #include <stdlib.h>
@@ -364,10 +365,57 @@ static bool calm_screen(const char *screen)
     }
     return true;
 }
-static bool s_calm;   // a needs:calm screen: the view is drawn directly (B8 brings the Needs mode's dispatch to pod_render)
+// needs:page[:<variant>]: the Needs mode's Inbox page over the Needs you rows (needs_fixture), the apps frame naming orca and
+// vscode: billing-migrate in Orca at "billing", 4 minutes old when the frame came at 0 ms ("Orca · billing · 4m"). 3: the third page, deploy-web, whose
+// place is its app's name ("Orca · 12m"); long: billing-migrate's whole text landed; said: its Clarify answered with the agent's line;
+// sending: its Clarify on its way; off: the link down; noapp: the row names no app ("billing · 4m", no icon). needs:sent: the sent
+// check alone.
+static bool page_screen(const char *screen)
+{
+    static const pod_app_t apps[] = { {"orca", "Orca", 3, 2, 0}, {"vscode", "VS Code", 1, 1, 0} };
+    pod_model_apps(&M, apps, 2, "orca");
+    static const struct { const char *id, *app, *where; uint32_t age_s; } ROWS[] = {
+        {"n1", "orca", "billing", 240}, {"n2", "vscode", "api", 420}, {"n3", "orca", "Orca", 720},
+    };
+    for (size_t i = 0; i < sizeof ROWS / sizeof ROWS[0]; i++)
+        for (int k = 0; k < M.needs.count; k++) {
+            ht_need_t *r = &M.needs.row[k];
+            if (strcmp(r->id, ROWS[i].id)) continue;
+            snprintf(r->app, sizeof r->app, "%s", ROWS[i].app);
+            snprintf(r->where, sizeof r->where, "%s", ROWS[i].where);
+            r->age_s = ROWS[i].age_s;
+            r->got_ms = 0;   // the goldens draw at 0..5000 ms: the age reads as the frame gave it
+        }
+    const char *v = screen[10] == ':' ? screen + 11 : "";
+    if (screen[10] && screen[10] != ':') return false;
+    static const char *const VARIANTS[] = { "", "3", "long", "said", "sending", "off", "noapp" };
+    size_t i = 0;
+    while (i < sizeof VARIANTS / sizeof VARIANTS[0] && strcmp(v, VARIANTS[i])) i++;
+    if (i == sizeof VARIANTS / sizeof VARIANTS[0]) return false;
+    const char *id = !strcmp(v, "3") ? "n3" : "n1";
+    if (!ht_needs_open(&M.needs, id, false, T0)) return false;
+    if (!strcmp(v, "long")) {
+        char ask[2][16];
+        ht_need_texts_sync(&M.texts, &M.needs, true, T0, ask);
+        ht_need_texts_land(&M.texts, id, NEED_LONG);
+    }
+    static const char request[] = "c-0000000100000002";
+    if (!strcmp(v, "said") || !strcmp(v, "sending")) ht_needs_send(&M.needs, id, HT_NEED_CLARIFY, request, T0);
+    if (!strcmp(v, "said")) {   // the Clarify went through and the agent's line came back over the letter
+        ht_needs_result(&M.needs, id, request, true, NULL);
+        snprintf(M.needs.line_id, sizeof M.needs.line_id, "%s", id);
+        snprintf(M.needs.line, sizeof M.needs.line, "%s", "The dry run on staging took 41 minutes.");
+    }
+    if (!strcmp(v, "off")) pod_model_link(&M, false);
+    if (!strcmp(v, "noapp")) M.needs.row[M.needs.index].app[0] = 0;
+    return true;
+}
+static bool s_calm, s_page, s_sent;   // a needs: screen: the view is drawn directly (B8 brings the Needs mode's dispatch to pod_render)
 static void render(uint32_t now)
 {
     if (s_calm) ph_needs_calm(&F, &N, &M, now);
+    else if (s_page) ph_needs_page(&F, &N, &M, now);
+    else if (s_sent) ph_needs_sent(&F);
     else pod_render(&F, &N, &M, now);
 }
 
@@ -500,8 +548,13 @@ int main(int argc, char **argv)
     }
     s_calm = !strncmp(screen, "needs:calm:", 11);
     if (strstr(screen, "need") && !s_calm) needs_fixture();   // only the screens that read it: the older goldens keep needs off; nothing waits on a calm one
+    s_page = !strncmp(screen, "needs:page", 10);
+    s_sent = !strcmp(screen, "needs:sent");
     if (s_calm) {
         if (!calm_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
+    } else if (s_page) {
+        if (!page_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
+    } else if (s_sent) {   // the check alone: nothing of the model shows
     } else if (!strncmp(screen, "need:", 5)) {
         if (!need_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
     } else if (!strcmp(screen, "tabs:switch") || !strcmp(screen, "tabs:notices:switch") || !strncmp(screen, "apps", 4) || !strcmp(screen, "agent:chatgpt:seeit")) {   // before the tabs and agent branches

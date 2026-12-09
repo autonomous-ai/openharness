@@ -55,6 +55,7 @@ void ph_needs_page(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
     }
     ht_scene_t *s = f->scene;
     s->background = C(PH_AGENT_BG);
+    ph_need_body(f, m, true);   // first: the letter's covers paint the ground 18 px above it, where the header's second line ends
     const ht_need_t *row = ht_needs_page(&m->needs);
     if (row) {
         const char *who, *engine;
@@ -76,7 +77,6 @@ void ph_needs_page(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
         ph_fit(fitted, sizeof fitted, line, &ph_rg_24, HEAD_END - x);
         ph_text(s, x, LINE_CY, ht_pro_width(&ph_rg_24, fitted) + 2, &ph_rg_24, LINE_RGB, fitted);
     }
-    ph_need_body(f, m, true);
 }
 
 uint32_t ph_needs_page_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
