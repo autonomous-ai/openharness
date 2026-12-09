@@ -36,7 +36,8 @@
  */
 import { createHash } from 'node:crypto'
 import { hostname } from 'node:os'
-import { basename, join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import { SHARED_ACTIVITY_WINDOW_FRAME, SHARED_TABS_WINDOW_FRAME, type CoreApi, type ServiceRequests, type TabFrame, type TurnDelivery } from '../core/api.js'
 import { env } from '../config/env.js'
 import { agentProject } from '../lib/agentProject.js'
@@ -241,6 +242,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   const received = new ReceivedFiles(options.receivedRoot ?? receivedRoot())
   /** The file bytes each sending harness here sent into each tab (call 7), a file counted once however many get it. */
   const fileBudget = new ByteBudget()
+  /** The messages whose `send` made the spool's copy of their file and has not yet given it a hand-over: it waits on
+   *  other machines for names meanwhile (up to 8 s for one away), and the sweep must not take that copy. */
+  const sealing = new Set<string>()
   /** Whether a received file may go to make room for another: its message is kept here and reached every recipient
    *  here that it will reach, so no agent is still to be told where the file is. */
   const evictable = (messageId: string): boolean => !!store.entry(messageId) && !store.state.local.some((d) => d.messageId === messageId && d.state === 'queued')
@@ -299,6 +303,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   const outboxOutside = new Map<string, number>()
   let timer: ReturnType<typeof setInterval> | null = null
   let lastRemoteStatus = -Infinity
+  /** When the files' sweep last ran: at start, then from the tick once LIMITS.fileSweep has gone by. */
+  let lastFileSweep = -Infinity
   /**
    * What runs (`wake`): everything while this computer is signed in and has Agent Messages on (`awake`); while they are
    * off, only the mailbox's look until what waited has settled, and the watch on the setting's file; signed out,
@@ -993,11 +999,14 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     // named is refused and left to that pane. A transfer that is none is refused too: the text never goes without its file.
     const file = payload.transfer === undefined ? undefined
       : spool.seal(typeof payload.transfer === 'string' ? payload.transfer : '', paneHarness(payload).agentId, id)
+    if (file) sealing.add(id)
     try {
       return await sendMessage(id, payload, text, file)
     } catch (error) {
       if (file) spool.drop(id)
       throw error
+    } finally {
+      sealing.delete(id)
     }
   }
 
@@ -2007,6 +2016,38 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     }
   }
 
+  /**
+   * The files' sweep (send-file design, "Sweep"): at start in every mode, then hourly from the tick, which runs only
+   * while awake (off costs nothing: cli/AGENTS.md); its first tick after waking sweeps once the hour has gone by. The
+   * spool keeps the copies a hand-over or a send holds; the received folder gives way only for files whose message
+   * reached its panes here (`evictable`). Each rule that deleted anything is one `swept` line; a folder it cannot read
+   * is one line with its code alone (an fs error's words carry the path), and the next sweep tries again.
+   */
+  function fileSweep(): void {
+    const at = lastFileSweep = now()
+    try {
+      // fileSpool.ts gives one total, for its idle parts and its copies no longer needed alike.
+      const { count, bytes } = spool.sweep((id) => sealing.has(id) || store.state.fileOutbox.some((o) => o.messageId === id), at)
+      if (count) console.log(fileLog({ kind: 'swept', where: 'spool', rule: 'done', files: count, bytes }))
+    } catch (error) {
+      sweepFailed('spool', error)
+    }
+    try {
+      for (const { rule, count, bytes } of received.sweep(evictable, at)) console.log(fileLog({ kind: 'swept', where: 'received', rule, files: count, bytes }))
+    } catch (error) {
+      sweepFailed('received', error)
+    }
+    // A file another machine was sending here whose folder the sweep took is forgotten: its sender's next begin is a
+    // new file here, and its `received` line counts the seconds from then, not from the begin before the sweep.
+    for (const [id, begun] of arriving) {
+      if (!existsSync(dirname(received.path(id, begun.file)))) arriving.delete(id)
+    }
+  }
+
+  function sweepFailed(where: 'spool' | 'received', error: unknown): void {
+    console.log(`[agent-files] sweep failed · ${where} · ${String((error as NodeJS.ErrnoException | null)?.code ?? 'ERROR')}`)
+  }
+
   function saveQuietly(): void {
     try { store.save() } catch { /* kept in memory; the next change saves again */ }
   }
@@ -2265,6 +2306,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       void shareActivity().catch(() => {})
       void handOver()
       if (now() - lastRemoteStatus >= REMOTE_STATUS_MS) { lastRemoteStatus = now(); void remoteStatus() }
+      if (now() - lastFileSweep >= LIMITS.fileSweep) fileSweep()
     }, TICK_MS)
     timer.unref?.()
   }
@@ -2393,6 +2435,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       running = true
       mailbox.start()
       sweep()
+      fileSweep()
       wake()
     },
     stop: () => {
