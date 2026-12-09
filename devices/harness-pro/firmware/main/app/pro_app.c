@@ -1003,7 +1003,10 @@ void pro_app_button_press(void)
     }
     pro_app_lock();
     pod_out_t out = {0};
-    if (pod_ui_card_up(&s_pod)) {
+    if (s_pod.model.mode == POD_MODE_NEEDS) {   // the Inbox mode: a list goes back one level; a page and the calm screen only wake
+        if (s_pod.nav.depth > 1) out = pod_nav_act(&s_pod.nav, &s_pod.model, POD_A_BACK, 0, ms());
+        (void)pod_ui_needs_take(&s_pod, ms());   // back at the root: the page that waited shows there
+    } else if (pod_ui_card_up(&s_pod)) {
         (void)pod_ui_card_aside(&s_pod, ms());   // not within 0.7 s of a page that came by itself: the press was for what was there
     } else {
         if (pod_ui_talking(&s_pod)) out = pod_nav_act(&s_pod.nav, &s_pod.model, POD_A_TABS, 0, ms());

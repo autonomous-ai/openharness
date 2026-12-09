@@ -66,6 +66,7 @@ static void glass_moved(pod_ui_t *u) { pod_card_glass_moved(&u->nav.card); }
 static void apply_pending_focus(pod_ui_t *u);
 static void land(pod_ui_t *u);
 static void card_close(pod_ui_t *u, uint32_t now_ms);
+static void card_open(pod_ui_t *u, const char *id, uint32_t now_ms);
 static void card_apply(pod_ui_t *u, const pod_card_res_t *r);
 static pod_out_t synced(pod_ui_t *u)
 {
@@ -86,9 +87,9 @@ pod_out_t pod_ui_link(pod_ui_t *u, bool up)
     // The next link's ring is not this pick's, nor its agents this focus's.
     if (!up) { pod_ui_sweep_abort(u); u->landing[0] = u->landed[0] = u->pending_focus[0] = 0; }
     if (!up && u->model.linked) {   // the glass goes to the first screen by itself, as the round dial's view goes HOME while not connected
-        if (u->nav.depth > 1) {   // any room closes for Home
+        if (u->nav.depth > 1) {   // any room closes for Home; the Inbox mode's lists and listening for its root
             // From Talk its abort is moot: pro_app ended the recording without telling the dead cable.
-            (void)pod_nav_act(&u->nav, &u->model, POD_A_TABS, 0, u->model.clock_ms);
+            (void)pod_nav_act(&u->nav, &u->model, needs_mode(u) ? POD_A_NEEDS_HOME : POD_A_TABS, 0, u->model.clock_ms);
             u->room_lost = true;
         }
         // Needs you forgets its rows and whole texts and its card closes, a Reply or a Clarify with it (pro_app ended the
@@ -492,7 +493,15 @@ static void card_down(pod_ui_t *u, int y, uint32_t now_ms)
     u->bar = u->talk_armed = false;
     u->edge = !c->replying && y >= POD_BOTTOM_Y;
     u->sw_ok = !c->replying;
-    u->cancelled = ht_needs_dead(&u->model.needs, now_ms, now_ms);   // a page that just came by itself is not what the finger meant
+    // A page that just came by itself is not what the finger meant; but for the Inbox mode's swipe up to Talk, which presses
+    // nothing on the page (plan B9: the card goes aside with no dead time): that contact keeps its swipe up alone, no tap,
+    // page turn or letter scroll.
+    const bool dead = ht_needs_dead(&u->model.needs, now_ms, now_ms);
+    u->cancelled = dead && !(u->edge && needs_mode(u));
+    if (dead) {
+        memset(&u->hit, 0, sizeof u->hit);
+        u->hit_valid = u->sw_ok = false;
+    }
     if (c->replying && !c->reply_sending) {   // the send tap is the whole screen's, even before the scene is drawn
         memset(&u->hit, 0, sizeof u->hit);
         u->hit.w = POD_W;
@@ -565,7 +574,8 @@ static pod_out_t card_lift(pod_ui_t *u, bool was, int x, int y, uint32_t now_ms,
     if (u->edge && dy <= -POD_EDGE_SWIPE && iabs(dy) * 2 > iabs(dx) * 3) {   // a swipe up from the bottom edge sets aside
         *changed = true;
         card_close(u, now_ms);
-        return none;
+        // The Inbox mode's opens Talk over it (D4): the row waits on, in the band and at the root again
+        return needs_mode(u) ? pod_nav_act(&u->nav, &u->model, POD_A_NEEDS_TALK, 0, now_ms) : none;
     }
     if (swiped(u, x, y, now_ms)) {   // the next or the previous page; at either end nothing moves
         if (pod_card_turn(&u->model, c, dx < 0 ? 1 : -1, now_ms, &r)) {
@@ -579,6 +589,10 @@ static pod_out_t card_lift(pod_ui_t *u, bool was, int x, int y, uint32_t now_ms,
     *changed = true;
     card_apply(u, &r);
     if (!r.face[0]) return r.out;
+    if (needs_mode(u)) {   // the Inbox mode has no room to show: the Mac opens the agent, and its page stays
+        card_open(u, u->hit.id, now_ms);
+        return r.out;
+    }
     // A pane row of an agent the Pro holds: its screen, as its Notices row's tap did before (Q4).
     const int at = (int)(pod_model_find(&u->model, r.face) - u->model.agents);
     const pod_out_t o = pod_nav_act(&u->nav, &u->model, POD_A_FOLLOW, at, now_ms);
@@ -593,7 +607,20 @@ static void card_open(pod_ui_t *u, const char *id, uint32_t now_ms)
     card_apply(u, &r);
 }
 
-pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *changed)
+// The Inbox mode's root is its pages while a row waits (D2): the first shows there once nothing stands in its way (a finger,
+// listening, a list over it), whether it may take the screen or not, opened as the person's own (no dead time). The calm screen
+// the pages give way to is drawn afresh (D3). True when a page came up.
+static bool inbox_page(pod_ui_t *u, uint32_t now_ms)
+{
+    int first;
+    if (!needs_mode(u) || u->nav.depth != 1 || u->nav.card.up || u->nav.listen.on || u->down || u->ota) return false;
+    if (!ht_needs_waiting(&u->model.needs, &first)) return false;
+    card_open(u, u->model.needs.row[first].id, now_ms);
+    u->nav.calm = pod_model_calm_pick(&u->model);
+    return u->nav.card.up;
+}
+
+static pod_out_t touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *changed)
 {
     pod_out_t none;
     memset(&none, 0, sizeof none);
@@ -613,7 +640,8 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         memset(&u->hit, 0, sizeof u->hit);   // a DOWN on nothing carries nothing over from the last contact
         if (u->hands_free && !pod_ui_talking(u)) u->hands_free = false;   // Talk ended some other way
         u->talk_armed = false;
-        u->bar = !u->hands_free && y < POD_BAR_H && top(u)->view != POD_V_TALK;
+        // The Inbox mode's top edge is Talk's way back alone: its root has no Notices to open (D12)
+        u->bar = !u->hands_free && y < POD_BAR_H && top(u)->view != POD_V_TALK && (!needs_mode(u) || u->nav.depth > 1);
         u->rows_moved = false;
         u->start_x = x;
         u->start_y = y;
@@ -622,7 +650,8 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         // There is no transport line: a contact from anywhere may swipe sideways, or up (Home),
         // decided on the lift by which direction dominates.
         u->sw_ok = !u->hands_free && swipes(u);
-        u->edge = !u->hands_free && (top(u)->view == POD_V_AGENT || top(u)->view == POD_V_RECAP) && y >= POD_BOTTOM_Y;
+        const pod_view_t tv = top(u)->view;
+        u->edge = !u->hands_free && (tv == POD_V_AGENT || tv == POD_V_RECAP || tv == POD_V_CALM) && y >= POD_BOTTOM_Y;
         u->sw_on = false;
         u->sw_vx = 0;
         u->sw_last_x = x;
@@ -733,27 +762,29 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         const bool tap = iabs(dx) <= POD_TAP_SLOP && iabs(dy) <= POD_TAP_SLOP && inside(&u->hit, x, y);
         if (!tap && !(dy >= POD_BAR_SWIPE && iabs(dy) * 2 > iabs(dx) * 3)) return none;
         *changed = true;
+        if (needs_mode(u)) (void)pod_nav_act(&u->nav, &u->model, POD_A_NEEDS_HOME, 0, now_ms);   // over Talk: the Inbox is its pages
         card_open(u, u->hit.id, now_ms);   // a row gone since the draw opens nothing: the redraw shows what is left
         return none;
     }
     // A swipe down from the top band opens the Inbox; on the Inbox, nothing. Unlinked, nothing either: Home is the first
-    // screen alone, as the round dial's Home while not connected.
+    // screen alone, as the round dial's Home while not connected. The Inbox mode's comes back from Talk, listening ended.
     if (was && u->bar && u->model.linked) {
         int dx = x - u->start_x, dy = y - u->start_y;
         if (dy >= POD_BAR_SWIPE && iabs(dy) * 2 > iabs(dx) * 3) {
             *changed = true;
-            return pod_nav_act(&u->nav, &u->model, POD_A_INBOX, 0, now_ms);
+            return pod_nav_act(&u->nav, &u->model, needs_mode(u) ? POD_A_NEEDS_HOME : POD_A_INBOX, 0, now_ms);
         }
     }
     if (was) {   // a swipe up (>= 80 px, vertical dominant) that began in the bottom zone is Home; on the Inbox, Back
         const pod_view_t tv = top(u)->view;
         int dx = x - u->start_x, dy = y - u->start_y;
         const bool up = dy <= -POD_EDGE_SWIPE && iabs(dy) * 2 > iabs(dx) * 3;
-        // From anywhere else a vertical drag on a room scrolls the host's terminal pane and never goes Home.
-        if (up && u->edge && (tv == POD_V_AGENT || tv == POD_V_RECAP)) {
+        // From anywhere else a vertical drag on a room scrolls the host's terminal pane and never goes Home. The Inbox mode's
+        // calm screen opens Talk (D4).
+        if (up && u->edge && (tv == POD_V_AGENT || tv == POD_V_RECAP || tv == POD_V_CALM)) {
             u->edge = false;
             *changed = true;
-            return pod_nav_act(&u->nav, &u->model, POD_A_TABS, 0, now_ms);
+            return pod_nav_act(&u->nav, &u->model, tv == POD_V_CALM ? POD_A_NEEDS_TALK : POD_A_TABS, 0, now_ms);
         }
         // The Inbox: up goes back unless the swipe scrolled rows (so a list that cannot scroll, or one pushed past its end, goes back).
         if (up && tv == POD_V_INBOX && !u->rows_moved) {
@@ -846,6 +877,15 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     return out;
 }
 
+pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *changed)
+{
+    bool dummy;
+    if (!changed) changed = &dummy;
+    const pod_out_t o = touch(u, down, x, y, now_ms, changed);
+    if (!down && inbox_page(u, now_ms)) *changed = true;   // the lift frees the Inbox's root for the page that waited
+    return o;
+}
+
 pod_out_t pod_ui_touch_cancel(pod_ui_t *u)
 {
     pod_out_t none;
@@ -865,10 +905,11 @@ pod_out_t pod_ui_touch_cancel(pod_ui_t *u)
 
 uint32_t pod_ui_banner_shown_ms(const pod_ui_t *u) { return u->ban_until - (uint32_t)POD_TOAST_MS; }
 
+// Talk's screen, or the Inbox mode's listening over its list: the voice's own screen either way.
 bool pod_ui_talking(const pod_ui_t *u)
 {
     const pod_frame_t *f = top(u);
-    return f && f->view == POD_V_TALK;
+    return (f && f->view == POD_V_TALK) || u->nav.listen.on;
 }
 
 
@@ -1265,6 +1306,9 @@ bool pod_ui_needs_take(pod_ui_t *u, uint32_t now_ms)
     pod_card_res_t r;
     const bool took = pod_card_take(&u->model, &u->nav.card, &guard, now_ms, &r);
     card_apply(u, &r);
+    // The Inbox mode's pages are its root: a take leaves Talk's lists for it, and a row that may not take the screen shows there
+    if (took && needs_mode(u)) (void)pod_nav_act(&u->nav, &u->model, POD_A_NEEDS_HOME, 0, now_ms);
+    else (void)inbox_page(u, now_ms);
     return took;
 }
 
