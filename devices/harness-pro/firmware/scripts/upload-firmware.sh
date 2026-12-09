@@ -5,7 +5,7 @@
 #   scripts/upload-firmware.sh [--board pro|max] --dry-run          next version + build + checks; PRINT the gcloud commands
 #   scripts/upload-firmware.sh [--board pro|max]                    the same, then upload for real
 #
-# --board is pro by default. Writes only the board's key of the shared manifest (data["harness-pro"] or
+# --board is pro by default and given at most once. Writes only the board's key of the shared manifest (data["harness-pro"] or
 # data["harness-max"]); every other key, the round dial's included, is never touched.
 set -euo pipefail
 
@@ -17,10 +17,11 @@ IDF_DIR="${IDF_DIR:-$HOME/esp/esp-idf-5.5.4}"
 BUILD_DIR="build-release"
 ESPTOOL="${ESPTOOL:-$HOME/.harness/flasher/esptool-v5.3.1-macos-amd64/esptool-macos-amd64/esptool}"
 
-BOARD=pro; DRY=0; CHECK_ONLY=""; MERGE_TEST=""; VERIFY_TEST=""; VERSION_TEST=""; PLAN_TEST=""
+BOARD=""; DRY=0; CHECK_ONLY=""; MERGE_TEST=""; VERIFY_TEST=""; VERSION_TEST=""; PLAN_TEST=""
 while [ $# -gt 0 ]; do
     case "$1" in
-        --board) [ $# -ge 2 ] || { echo "$USAGE" >&2; exit 64; }; BOARD="$2"; shift 2 ;;
+        # A second --board is refused, never the last one wins: make upload-max ARGS="--board pro" adds one.
+        --board) [ -n "${2:-}" ] && [ -z "$BOARD" ] || { echo "$USAGE" >&2; exit 64; }; BOARD="$2"; shift 2 ;;
         --dry-run) DRY=1; shift ;;
         --check-only) CHECK_ONLY="${2:?--check-only needs a BIN}"; shift 2 ;;
         --merge-test) MERGE_TEST="${2:?--merge-test needs SRC.json}"; shift 2 ;;   # hidden, offline tests
@@ -30,6 +31,7 @@ while [ $# -gt 0 ]; do
         *) echo "$USAGE" >&2; exit 64 ;;
     esac
 done
+BOARD="${BOARD:-pro}"
 
 # The board's row: its manifest key, its app's project name and its folder in the bucket. A board not in the table
 # stops here, before anything is read, and never falls back to pro. Both boards are an ESP32-P4 >= v3.0.
