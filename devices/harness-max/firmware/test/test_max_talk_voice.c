@@ -1,7 +1,8 @@
 // Talk's rules (main/app/max_talk.c) over the Pro's real voice state machine (<pro>/main/audio/pro_voice.c, built
 // with -DPRO_VOICE_TEST_HOOK), as <pro>/test/test_pro_voice_gate.py replays the Pro's: the recorder, the cable and the
 // clock are host fakes, and a depth counter stands for the Max's lock. The replay functions below are max_app.c's
-// order: only the voice's atomic readers run under the lock, and every other pro_voice_* call runs after it.
+// order: only the voice's atomic readers run under the lock, and every other pro_voice_* call runs after it. The last
+// cases race an update's gate (max_feed.c) against a voice start.
 // Built: cc ... -DPRO_VOICE_TEST_HOOK -I main/app -I <pro>/main -I <pro>/main/app -I <pro>/main/display
 //        -I <pro>/main/pod -I <pro>/test/host_esp this main/app/max_talk.c main/app/max_feed.c
 //        <pro>/main/audio/pro_voice.c <pro>/main/pod/pod_card.c <pro>/main/pod/pod_model.c <pro>/main/pod/needs.c
@@ -538,6 +539,49 @@ static void feed_step(void)
     if (todo == MAX_TALK_DO_CANCEL) pro_voice_end(false);
 }
 
+// The offer's gate (pro_app_begin_update_gate) and its end (pro_app_end_update_gate): only the voice's atomic readers
+// run under the lock.
+static bool voice_busy(void) { return pro_voice_open() || pro_voice_start_pending(); }
+static bool offer_gate(void)
+{
+    lock();
+    const bool ok = max_feed_update_gate(&F, voice_busy);
+    unlock();
+    return ok;
+}
+static void end_gate(void)
+{
+    lock();
+    max_feed_update_end_gate(&F);
+    unlock();
+}
+
+// begin_voice, for Talk and a card's Reply alike. The voice goes first, as in talk_tap: the gate raises the hold before
+// it reads the voice, and a start opens the voice before it reads the hold, so one of the two always sees the other.
+static void feed_begin(const char *agent, const char *reply)
+{
+    pro_voice_begin(agent, reply[0] ? reply : NULL);
+    if (AFTER_BEGIN) AFTER_BEGIN();
+    lock();
+    const bool held = F.update.held;
+    unlock();
+    if (held) pro_voice_end(false);   // the gate came first: no recording over a firmware write
+    lock();
+    if (held) max_feed_talk_backed_out(&F, now);
+    else max_feed_talk_begun(&F, pro_voice_open(), now);
+    unlock();
+}
+
+// The page's tap on a1, through the feed's Talk.
+static max_talk_do_t feed_page_tap(void)
+{
+    lock();
+    const max_talk_do_t todo = max_talk_start(&F.talk, pod_model_find(&M, "a1"), pro_voice_open(), now);
+    unlock();
+    if (todo == MAX_TALK_DO_BEGIN) feed_begin("a1", "");
+    return todo;
+}
+
 // The card's Reply: Talk for the row's agent, then the voice with the row's id as its replyId.
 static max_talk_do_t reply_tap(const char *row)
 {
@@ -547,12 +591,7 @@ static max_talk_do_t reply_tap(const char *row)
     snprintf(agent, sizeof agent, "%s", F.talk.agent);
     snprintf(reply, sizeof reply, "%s", F.talk.reply);
     unlock();
-    if (todo == MAX_TALK_DO_BEGIN) {
-        pro_voice_begin(agent, reply[0] ? reply : NULL);
-        lock();
-        max_feed_talk_begun(&F, pro_voice_open(), now);
-        unlock();
-    }
+    if (todo == MAX_TALK_DO_BEGIN) feed_begin(agent, reply);
     return todo;
 }
 
@@ -580,8 +619,8 @@ static void feed_result(bool ok, const char *text)
     unlock();
 }
 
-// c1's card on the glass and its Reply listening, the person heard. Returns when the Reply was pressed.
-static uint32_t card_reply_listening(void)
+// A fresh boot through the feed: linked, a1 listed, the voice's notices on the feed's Talk.
+static void feed_fresh(void)
 {
     fresh();
     NOTICE = &F.talk;
@@ -589,6 +628,12 @@ static uint32_t card_reply_listening(void)
     max_feed_link(&F, true);
     const pro_agent_row_t agents[] = {{.id = "a1", .name = "Alpha"}};
     max_feed_agents(&F, agents, 1, false, true, now);
+}
+
+// c1's card on the glass by itself, past its dead time.
+static void card_on_the_glass(void)
+{
+    feed_fresh();
     max_feed_needs_on(&F, true, true);
     ht_need_t c1;
     memset(&c1, 0, sizeof c1);
@@ -605,7 +650,12 @@ static uint32_t card_reply_listening(void)
     feed_step();
     CHECK(F.card.up && !F.card.replying);
     now += 700;   // past the dead time of a card that came by itself
+}
 
+// c1's card on the glass and its Reply listening, the person heard. Returns when the Reply was pressed.
+static uint32_t card_reply_listening(void)
+{
+    card_on_the_glass();
     const uint32_t begin = now;
     CHECK(reply_tap("c1") == MAX_TALK_DO_BEGIN);
     CHECK(strcmp(REC.reply, "c1") == 0 && strcmp(REC.agent, "a1") == 0 && REC.starts == 1);
@@ -726,6 +776,123 @@ static void card_reply_refused_after_a_step(void)
     CHECK(F.card.up && !F.card.replying && F.talk.phase == MAX_TALK_IDLE);
 }
 
+// ---- an update's gate against Talk and a Reply (pro_app.c:1194-1210 and :832-834) --------------------------------
+
+static bool feed_notice_is(const char *text)
+{
+    const char *n = max_talk_notice_now(&F.talk, now);
+    return n && strcmp(n, text) == 0;
+}
+
+// The page's tap through the feed, and the mic open at the next step.
+static void feed_listen(void)
+{
+    CHECK(feed_page_tap() == MAX_TALK_DO_BEGIN);
+    REC.mic_tried = true;
+    now += 100;
+    feed_step();
+    CHECK(F.talk.phase == MAX_TALK_LISTENING && pro_voice_open() && REC.recording);
+}
+
+// 22. Talk listening: the offer's gate is refused, the recording goes on and voice is not held.
+static void gate_refused_while_listening(void)
+{
+    feed_fresh();
+    feed_listen();
+    CHECK(!offer_gate());
+    CHECK(REC.recording && !F.update.held && F.talk.phase == MAX_TALK_LISTENING);
+    now += 100;
+    feed_step();
+    CHECK(F.talk.phase == MAX_TALK_LISTENING && REC.cancels == 0);
+}
+
+// 23. The gate at each of pro_voice_begin's steps. From step 2 the begin holds the voice: the gate is refused and Talk
+// goes on. At step 1 it does not yet, so the gate comes first and the begin backs out: one of the two sees the other.
+static int GATE_AT;    // the begin's step the offer's gate runs at
+static int GATE_RAN;   // the gate's result; -1: not run
+static void gate_at_step(void)
+{
+    if (GATE_RAN < 0 && (STEPS_SEEN & (1 << GATE_AT))) GATE_RAN = offer_gate();
+}
+
+static void gate_refused_while_starting(void)
+{
+    for (GATE_AT = 1; GATE_AT <= 5; GATE_AT++) {
+        feed_fresh();
+        GATE_RAN = -1;
+        STEPS_SEEN = 0;
+        IN_BEGIN = gate_at_step;
+        CHECK(feed_page_tap() == MAX_TALK_DO_BEGIN);
+        IN_BEGIN = NULL;
+        CHECK(GATE_RAN == (GATE_AT == 1));
+        if (GATE_AT == 1) {
+            CHECK(F.update.held && F.talk.phase == MAX_TALK_IDLE && !pro_voice_open() && REC.stops == 0);
+            CHECK(feed_notice_is("Updating"));
+            continue;
+        }
+        CHECK(!F.update.held && F.talk.phase == MAX_TALK_STARTING && pro_voice_open() && REC.starts == 1);
+        REC.mic_tried = true;
+        now += 100;
+        feed_step();
+        CHECK(F.talk.phase == MAX_TALK_LISTENING && REC.cancels == 0);
+    }
+}
+
+// 24. The gate, then the page's tap: the begin sees the hold and ends the voice it opened, nothing is sent, and Talk
+// backs out with "Updating".
+static void talk_after_the_gate_backs_out(void)
+{
+    feed_fresh();
+    CHECK(offer_gate() && F.update.held);
+    CHECK(feed_page_tap() == MAX_TALK_DO_BEGIN);
+    CHECK(!pro_voice_open() && F.talk.phase == MAX_TALK_IDLE && !F.talk.begin_pending && feed_notice_is("Updating"));
+    CHECK(REC.stops == 0 && REC.cancels == 1 && F.update.held);
+    now += 100;
+    feed_step();
+    CHECK(!pro_voice_open() && F.talk.phase == MAX_TALK_IDLE && REC.stops == 0);
+}
+
+// 25. The gate between the begin's return and its judgement: the gate sees the voice, and Talk goes on listening.
+static void gate_after_begin(void) { GATE_RAN = offer_gate(); }
+
+static void gate_after_begin_sees_the_voice(void)
+{
+    feed_fresh();
+    GATE_RAN = -1;
+    AFTER_BEGIN = gate_after_begin;
+    CHECK(feed_page_tap() == MAX_TALK_DO_BEGIN);
+    AFTER_BEGIN = NULL;
+    CHECK(GATE_RAN == 0 && !F.update.held && pro_voice_open() && F.talk.phase == MAX_TALK_STARTING);
+    REC.mic_tried = true;
+    now += 100;
+    feed_step();
+    CHECK(F.talk.phase == MAX_TALK_LISTENING && REC.recording && REC.cancels == 0);
+}
+
+// 26. The gate, then a card's Reply: the card is back on its row with "Updating" on its line, and nothing is sent.
+static void reply_after_the_gate_backs_out(void)
+{
+    card_on_the_glass();
+    CHECK(offer_gate());
+    CHECK(reply_tap("c1") == MAX_TALK_DO_BEGIN);
+    CHECK(!pro_voice_open() && REC.stops == 0 && F.card.up && !F.card.replying && F.talk.phase == MAX_TALK_IDLE);
+    max_screen_t sc;
+    max_feed_screen(&F, &sc);
+    const char *line = max_feed_card_line(&M.needs, ht_needs_page(&M.needs), &F.talk, now);
+    CHECK(sc.kind == MAX_SCREEN_CARD && line && strcmp(line, "Updating") == 0);
+}
+
+// 27. The gate, then the offer refused before any screen: the page's tap listens again.
+static void end_gate_lets_talk_back(void)
+{
+    feed_fresh();
+    CHECK(offer_gate());
+    end_gate();
+    CHECK(!F.update.held);
+    feed_listen();
+    CHECK(REC.starts == 1 && REC.cancels == 0);
+}
+
 int main(void)
 {
     snprintf(A1.id, sizeof A1.id, "a1");
@@ -752,6 +919,12 @@ int main(void)
     card_reply_cap_needs_off();
     card_reply_reached_after_a_step();
     card_reply_refused_after_a_step();
+    gate_refused_while_listening();
+    gate_refused_while_starting();
+    talk_after_the_gate_backs_out();
+    gate_after_begin_sees_the_voice();
+    reply_after_the_gate_backs_out();
+    end_gate_lets_talk_back();
     printf("test_max_talk_voice: %d checks passed\n", checks);
     return 0;
 }

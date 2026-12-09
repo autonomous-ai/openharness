@@ -1,7 +1,7 @@
 // The cable's callbacks into the Pod model (main/app/max_feed.c): the list the daemon sends, the Pro's turn rules
 // (R1-R4), recaps, questions, Needs you rows, the state each agent shows on the Overview, the list's order by need,
-// its pages, the screen it describes, the library sweep, and the agent page: its frozen order, next, Back and who can
-// talk.
+// its pages, the screen it describes, the library sweep, the agent page: its frozen order, next, Back and who can
+// talk, and an update: its hold on voice, its screen and its two notices.
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -2217,6 +2217,223 @@ static void test_toast_during_reply(void)
     CHECK(sc.kind == MAX_SCREEN_TALK && sc.toast && !strcmp(sc.toast->id, "c3") && s_feed.card.replying);
 }
 
+// ---- M5: an update's hold, gate, screen and notices (pro_app.c:1185-1255, pod_glue.c:996-1026) -----------------
+
+static bool s_busy;        // what the gate's reader answers: a voice open or about to start
+static bool s_held_seen;   // the hold, as the reader saw it
+static bool reader(void)
+{
+    s_held_seen = s_feed.update.held;
+    return s_busy;
+}
+static bool gate(bool busy)
+{
+    s_busy = busy;
+    s_held_seen = false;
+    return max_feed_update_gate(&s_feed, reader);
+}
+static bool notice_shows(const char *text)
+{
+    const max_screen_t sc = screen();
+    return text ? sc.notice && !strcmp(sc.notice, text) : !sc.notice;
+}
+
+// The hold goes up before the reader looks, so a voice start that opens after it sees it; a busy voice lowers it again,
+// but never under a screen that is showing.
+static void test_update_gate(void)
+{
+    fresh();
+    CHECK(gate(false) && s_held_seen && s_feed.update.held);
+    fresh();
+    CHECK(!gate(true) && s_held_seen && !s_feed.update.held);
+    fresh();
+    max_feed_update_begin(&s_feed, "0.1.4");
+    CHECK(!gate(true) && s_feed.update.held);
+}
+
+// An offer refused after the gate, before any screen: voice is free again. Once the screen is up the hold stays.
+static void test_update_end_gate(void)
+{
+    fresh();
+    CHECK(gate(false));
+    max_feed_update_end_gate(&s_feed);
+    CHECK(!s_feed.update.held);
+    fresh();
+    max_feed_update_begin(&s_feed, "0.1.4");
+    max_feed_update_end_gate(&s_feed);
+    CHECK(s_feed.update.held && s_feed.update.on);
+}
+
+// The update screen comes over every other screen, the toast's too, and stays when the link goes.
+static void test_update_screen_owns_the_glass(void)
+{
+    needs_fresh();
+    CHECK(max_feed_open(&s_feed, "a1"));
+    max_feed_touch(&s_feed, true, 1000);
+    CHECK(feed(1, (ht_need_t[]){rung(C1)}, 1100) && !strcmp(toast_id(), "c1") && screen().kind == MAX_SCREEN_AGENT);
+    uint32_t rev = s_model.revision;
+    max_feed_update_begin(&s_feed, "0.1.4");
+    CHECK(s_model.revision != rev);   // max_app.c wakes the render task on it
+    max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_UPDATE && sc.update == &s_feed.update && !sc.toast && !sc.notice);
+    CHECK(sc.update->pct == 0 && !sc.update->restarting && !strcmp(sc.update->to, "0.1.4"));
+    rev = s_model.revision;
+    max_feed_update_pct(&s_feed, 42);
+    CHECK(screen().update->pct == 42 && s_model.revision != rev);
+    max_feed_update_pct(&s_feed, 150);
+    CHECK(screen().update->pct == 100);
+    max_feed_update_pct(&s_feed, -5);
+    CHECK(screen().update->pct == 0);
+    max_feed_update_restarting(&s_feed, "0.1.4");
+    sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_UPDATE && sc.update->pct == 100 && sc.update->restarting);
+    max_feed_link(&s_feed, false);
+    CHECK(screen().kind == MAX_SCREEN_UPDATE);
+}
+
+// esp_app_desc_t.version's 32 bytes: a longer version is cut, NUL-terminated; NULL reads as "".
+static void test_update_versions_cut(void)
+{
+    fresh();
+    char to[41];
+    memset(to, '9', 40);
+    to[40] = 0;
+    max_feed_update_begin(&s_feed, to);
+    CHECK(memchr(s_feed.update.to, 0, sizeof s_feed.update.to) && strlen(s_feed.update.to) < 32);
+    CHECK(!strncmp(s_feed.update.to, to, strlen(s_feed.update.to)));
+    max_feed_update_restarting(&s_feed, NULL);
+    CHECK(!s_feed.update.to[0]);
+}
+
+// Review Focus 1: a finger on the glass when the update screen comes up reaches nothing (pod_ui_touch_cancel).
+static void test_update_drops_the_contact(void)
+{
+    fresh();
+    max_feed_touch(&s_feed, true, 2000);
+    CHECK(!s_feed.dropped);
+    max_feed_update_begin(&s_feed, "0.1.4");
+    CHECK(s_feed.dropped);
+}
+
+// Review Focus 2: no card takes the glass over the update; after a failure it comes as usual, the notice over it.
+static void test_no_card_over_the_update(void)
+{
+    needs_fresh();
+    CHECK(feed(1, (ht_need_t[]){rung(C1)}, 1000));
+    max_feed_update_begin(&s_feed, "0.1.4");
+    tick(1000);
+    CHECK(!s_feed.card.up && screen().kind == MAX_SCREEN_UPDATE);
+    max_feed_update_failed(&s_feed, 2000);
+    CHECK(tick(2000) && s_feed.card.up);
+    const max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_CARD && sc.notice && !strcmp(sc.notice, MAX_UPDATE_FAILED) && sc.notice_bad);
+}
+
+// A failure brings back the screen under it, with the failure notice for 3 s; the tick ends it.
+static void test_update_failed_brings_back(void)
+{
+    needs_fresh();
+    CHECK(max_feed_open(&s_feed, "a1"));
+    max_feed_update_begin(&s_feed, "0.1.4");
+    const uint32_t t = 2000;
+    max_feed_update_failed(&s_feed, t);
+    const max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_AGENT && sc.cell[0] == agent("a1") && !sc.update);
+    CHECK(notice_shows(MAX_UPDATE_FAILED) && sc.notice_bad && !s_feed.update.held && !s_feed.update.on);
+    CHECK(max_feed_edge(&s_feed, t) <= MAX_UPDATE_NOTICE_MS && max_feed_edge(&s_feed, t + 2000) <= 1000);
+    tick(t + 2999);
+    CHECK(notice_shows(MAX_UPDATE_FAILED));
+    const uint32_t rev = s_model.revision;
+    CHECK(tick(t + 3000) && notice_shows(NULL) && s_model.revision != rev);
+}
+
+// Review Focus 3: the link lost mid-write. Not connected shows without the notice and voice is free; a relink within
+// the notice's 3 s shows it.
+static void test_failed_while_unlinked(void)
+{
+    fresh();
+    max_feed_update_begin(&s_feed, "0.1.4");
+    max_feed_link(&s_feed, false);
+    const uint32_t t = 2000;
+    max_feed_update_failed(&s_feed, t);
+    CHECK(screen().kind == MAX_SCREEN_UNLINKED && notice_shows(NULL) && !s_feed.update.held);
+    max_feed_link(&s_feed, true);
+    tick(t + 1000);
+    CHECK(screen().kind != MAX_SCREEN_UNLINKED && notice_shows(MAX_UPDATE_FAILED) && screen().notice_bad);
+    tick(t + 3000);
+    CHECK(notice_shows(NULL));
+}
+
+// Review Focus 4: a second fw.offer while one writes runs the gate again; the screen and the hold stay either way.
+static void test_second_offer_keeps_the_screen(void)
+{
+    fresh();
+    max_feed_update_begin(&s_feed, "0.1.4");
+    CHECK(gate(false) && s_feed.update.on && s_feed.update.held);
+    CHECK(!gate(true) && s_feed.update.on && s_feed.update.held && screen().kind == MAX_SCREEN_UPDATE);
+}
+
+// The Pro's updated_notice (test_pro_app.py): "Updated to <v>" once, on the first linked screen, for 3 s.
+static void test_updated_notice_once(void)
+{
+    fresh();
+    max_feed_link(&s_feed, false);
+    max_feed_update_confirmed(&s_feed, "0.1.0");
+    tick(30000);
+    CHECK(notice_shows(NULL) && !s_feed.update.notice[0]);
+    max_feed_link(&s_feed, true);
+    CHECK(tick(40000));
+    CHECK(notice_shows("Updated to 0.1.0") && !screen().notice_bad);
+    tick(42999);
+    CHECK(notice_shows("Updated to 0.1.0"));
+    tick(43000);
+    CHECK(notice_shows(NULL));
+    max_feed_link(&s_feed, false);
+    max_feed_link(&s_feed, true);
+    tick(44000);
+    CHECK(notice_shows(NULL));   // once only
+    // Already linked: the revision wakes the render task (max_app.c's unlock_redraw), whose tick shows it at once.
+    const uint32_t rev = s_model.revision;
+    max_feed_update_confirmed(&s_feed, "0.1.0");
+    CHECK(s_model.revision != rev);
+    CHECK(tick(50000) && notice_shows("Updated to 0.1.0"));
+}
+
+// "Updated to" waits for the update screen to go: a notice is never drawn over it.
+static void test_updated_notice_not_over_the_update(void)
+{
+    fresh();
+    max_feed_update_begin(&s_feed, "0.1.5");
+    max_feed_update_confirmed(&s_feed, "0.1.4");
+    tick(5000);
+    CHECK(screen().kind == MAX_SCREEN_UPDATE && notice_shows(NULL) && !strcmp(s_feed.update.updated, "0.1.4"));
+}
+
+// A Talk or a Reply whose start met the hold backs out with "Updating" (pro_app.c voice_begin_effect).
+static void test_talk_backed_out(void)
+{
+    fresh();
+    CHECK(max_feed_open(&s_feed, "a"));
+    CHECK(max_talk_start(&s_feed.talk, agent("a"), false, 3000) == MAX_TALK_DO_BEGIN);
+    uint32_t vfail = s_feed.talk.vfail;
+    max_feed_talk_backed_out(&s_feed, 3010);
+    CHECK(s_feed.talk.phase == MAX_TALK_IDLE && !s_feed.talk.begin_pending && s_feed.talk.vfail == vfail + 1);
+    CHECK(notice_is(3010, "Updating") && screen().kind == MAX_SCREEN_AGENT);
+    // A Talk the link already took down has nothing to say.
+    CHECK(max_talk_start(&s_feed.talk, agent("a"), false, 6000) == MAX_TALK_DO_BEGIN);
+    max_talk_link_lost(&s_feed.talk);
+    vfail = s_feed.talk.vfail;
+    max_feed_talk_backed_out(&s_feed, 6010);
+    CHECK(!s_feed.talk.begin_pending && s_feed.talk.vfail == vfail && notice_is(6010, NULL));
+    // A card's Reply: the card is back on its row, with the words on its line.
+    card_short();
+    CHECK(max_feed_reply(&s_feed, "c1", false, T_REPLY) == MAX_TALK_DO_BEGIN);
+    max_feed_talk_backed_out(&s_feed, T_REPLY + 10);
+    CHECK(screen().kind == MAX_SCREEN_CARD && !s_feed.card.replying && s_feed.talk.phase == MAX_TALK_IDLE);
+    const char *line = max_feed_card_line(&s_model.needs, ht_needs_page(&s_model.needs), &s_feed.talk, T_REPLY + 10);
+    CHECK(line && !strcmp(line, "Updating"));
+}
+
 int main(void)
 {
     test_agents();
@@ -2319,6 +2536,18 @@ int main(void)
     test_needs_off_ends_the_reply();
     test_openers_refuse_under_talk();
     test_toast_during_reply();
+    test_update_gate();
+    test_update_end_gate();
+    test_update_screen_owns_the_glass();
+    test_update_versions_cut();
+    test_update_drops_the_contact();
+    test_no_card_over_the_update();
+    test_update_failed_brings_back();
+    test_failed_while_unlinked();
+    test_second_offer_keeps_the_screen();
+    test_updated_notice_once();
+    test_updated_notice_not_over_the_update();
+    test_talk_backed_out();
     printf("test_max_feed: %d checks passed\n", checks);
     return 0;
 }
