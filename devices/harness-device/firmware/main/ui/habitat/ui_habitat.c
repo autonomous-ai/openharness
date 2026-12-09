@@ -441,7 +441,7 @@ static void notice_mark_read(cable_notif_t *n)
     r->question = n->question; r->failed = n->failed;
     n->read_on_dial = true;
     notice_flush_reads(ms());
-    // Read is not answered, removed or focused. Keep this exact card in place.
+    // Read is not answered, removed or focused: the row stays where it is filed.
     change();
 }
 // Whether NEEDS is up, or under its own voice, that voice's draft or a message, which give way to it again.
@@ -1784,7 +1784,7 @@ static void render_question(ht_scene_t *f)
         return;
     }
     if (s.q.error[0] || !s.q.valid || !s.q.supported) {
-        // A plan to approve, or a shape the inbox refused, opens to what is asked instead of a sentence that names
+        // A plan to approve, or a shape this screen refused, opens to what is asked instead of a sentence that names
         // nothing (2026-11-18). Only words Inter draws in full: a missing letter would read as a different question.
         const char *prompt = s.q.item[0].prompt;
         bool words = !s.q.error[0] && s.q.valid && prompt[0] && ui_can_display(prompt, UI_FONT, 336, INT_MAX);
@@ -3719,8 +3719,8 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
             } else if (s.view == SELECTION) {
                 // Its bounded reading cursor already consumed this vertical drag.
             } else if (surface && dy > 0 && needs.count) {
-                // Pull down from the badge: it sits at the top edge and a pull is the gesture the rest of the
-                // world already means by it. With the pill at 0 it still opens the rows a person has seen (C7);
+                // A pull down on the face opens the Needs you rows, the gesture the rest of the world already
+                // means for what is waiting. With the pill at 0 it still opens the rows a person has seen (C7);
                 // with no row it opens nothing, the notices have no list (#4940).
                 needs_open();
             } else if (surface) {
@@ -4543,7 +4543,7 @@ bool ui_notify_summary(const char *id, const char *name, const char *machine, co
     if (!level) return false;
     display_lock();
     notice_forget_read(id, false); // A fresh completion is new even if its words repeat.
-    // A full inbox of open questions refuses the row: with nothing to read, nothing rings, wakes or celebrates.
+    // Every kept notice an open question, the row is refused: with nothing filed, nothing rings, wakes or celebrates.
     bool filed = notice_add(id, name, machine, recap, false, false) != NULL;
     // The daemon decides whether the person is already with the agent: every alert it sends rings.
     bool alert = filed && level == 2;
@@ -4565,7 +4565,7 @@ bool ui_turn_error(const char *id, const char *message)
     display_lock();
     int known = find(id);
     notice_forget_read(id, false);
-    // A row refused by a full inbox of open questions leaves the toast, as an error about no agent has, and no ring.
+    // A row refused, every kept notice an open question, leaves the toast, as an error about no agent has, and no ring.
     bool ring = notice_add(id, known >= 0 ? s.agents[known].name : NULL, NULL, message, false, true);
     // Like any toast, never over a live recording or the person's own question; the drawer row still keeps the failure.
     if (!s.voice_open && !question_view(s.view)) {
