@@ -10,7 +10,7 @@ import { fakeCore } from '../testing/fakeCore.js'
 import { FILE_IN_FLIGHT, FILE_REASONS } from './files.js'
 import { deliveryKey } from './mailbox.js'
 import { CHUNK_BYTES, type DeliveryStatus, LIMITS, type Message, MessageError } from './model.js'
-import { RefusedError, type Rpc, type RpcTarget } from './rpc.js'
+import { type MessagesLine, NotSentError, RefusedError, type Rpc, type RpcTarget } from './rpc.js'
 import { type AgentMessages, REMOTE_STATUS_MS, startAgentMessages, TICK_MS } from './service.js'
 import { MessageStore } from './store.js'
 
@@ -88,7 +88,9 @@ function setup(remote: Array<{ machineId: string; agentId: string }> = [{ machin
   })
   const stateDir = join(root, 'state')
   const receivedDir = join(root, 'received')
-  const service = startAgentMessages(core, { stateDir, inboxRoot: join(root, 'inbox-root'), receivedRoot: receivedDir, rpc, now: () => Date.now() })
+  // A file's push asks its machine over a line of its own, here each request through `rpc`.
+  const openLine = async (target: RpcTarget): Promise<MessagesLine> => ({ request: (payload, timeoutMs) => rpc(target, payload, timeoutMs), close: () => {} })
+  const service = startAgentMessages(core, { stateDir, inboxRoot: join(root, 'inbox-root'), receivedRoot: receivedDir, rpc, openLine, now: () => Date.now() })
   const ask: Ask = async (payload, asker = OWNER_LOCAL) => service.requests.agent_messages!(payload, asker)
   return {
     service, delivered, rpcCalls, stateDir, receivedDir, ...cli(ask),
@@ -602,8 +604,12 @@ describe('the files\' sweep', () => {
  * file. Each machine is a service on roots of its own, and the paired relay between them is a call of the other's
  * `agent_messages`, which a test may lose, hold or damage on its way (`around`). */
 describe('a file pushed to another machine of this account', () => {
-  /** One request between the machines: the service that asked it, and its answer or its refusal's code. */
-  interface Relayed { by: AgentMessages; to: string; payload: Record<string, unknown>; answer?: Record<string, unknown>; error?: string }
+  /** A connection from one machine's daemon to the other's: a push's line, or one `rpc` opens for its request alone.
+   *  Ended, what waits on it fails with its error, and what is asked on it after fails at once, never sent. */
+  interface Connection { to: string; ended: MessageError | null; end(error: MessageError): void }
+  /** One request between the machines: the service that asked it, the connection it went on, and its answer or its
+   *  refusal's code. */
+  interface Relayed { by: AgentMessages; to: string; via: Connection; payload: Record<string, unknown>; answer?: Record<string, unknown>; error?: string }
   type Call = (payload?: Record<string, unknown>) => Promise<Record<string, unknown>>
   interface Machine extends Cli {
     service: AgentMessages
@@ -631,13 +637,42 @@ describe('a file pushed to another machine of this account', () => {
       requests: [] as Relayed[],
       /** The most of m1's file requests (`file_begin`, `file_chunk`) in flight to m2 at once. */
       mostFlying: 0,
+      /** Every line a push opened, in the order they opened. */
+      lines: [] as Connection[],
       /** What happens to each of m1's requests to m2 on its way: carried, unless a test says otherwise. */
-      around: (_payload: Record<string, unknown>, call: Call): Promise<Record<string, unknown>> => call(),
+      around: (_payload: Record<string, unknown>, call: Call, _via: Connection): Promise<Record<string, unknown>> => call(),
     }
-    const relay = async (by: AgentMessages, target: RpcTarget, payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    const connection = (to: string): Connection & { failing: Set<(error: MessageError) => void> } => {
+      const failing = new Set<(error: MessageError) => void>()
+      const c = {
+        to, ended: null as MessageError | null, failing,
+        end: (error: MessageError) => {
+          if (c.ended) return
+          c.ended = error
+          for (const fail of failing) fail(error)
+          failing.clear()
+        },
+      }
+      return c
+    }
+    /** A line to the machine `target` names, as rpc.ts opens one: `by`'s requests go on it until it is closed, or the
+     *  target's signal ends it. */
+    const openLine = async (by: () => AgentMessages, target: RpcTarget): Promise<MessagesLine> => {
+      const line = connection(target.machineId)
+      p.lines.push(line)
+      target.signal?.addEventListener('abort', () => line.end(new MessageError('CANCELLED', 'Cancelled.')), { once: true })
+      return {
+        request: (payload) => (line.ended ? Promise.reject(new NotSentError(line.ended.code, line.ended.message)) : new Promise((answered, failed) => {
+          line.failing.add(failed)
+          relay(by(), target, payload, line).then(answered, failed).finally(() => line.failing.delete(failed))
+        })),
+        close: () => line.end(new MessageError('CANCELLED', 'Cancelled.')),
+      }
+    }
+    const relay = async (by: AgentMessages, target: RpcTarget, payload: Record<string, unknown>, via = connection(target.machineId)): Promise<Record<string, unknown>> => {
       const to = target.machineId === 'm1' ? p.m1 : target.machineId === 'm2' ? p.m2 : null
       if (!to) throw new MessageError('NO_PEER_LINK', 'That machine is not paired with this one.')
-      const sent: Relayed = { by, to: target.machineId, payload }
+      const sent: Relayed = { by, to: target.machineId, via, payload }
       p.requests.push(sent)
       const call: Call = async (carried = payload) => {
         const answer = await to.service.requests.agent_messages!(carried, OWNER_REMOTE)
@@ -649,7 +684,7 @@ describe('a file pushed to another machine of this account', () => {
       }
       const file = target.machineId === 'm2' && (payload.action === 'file_begin' || payload.action === 'file_chunk')
       if (file) p.mostFlying = Math.max(p.mostFlying, ++flying)
-      try { return await (target.machineId === 'm2' ? p.around(payload, call) : call()) } finally { if (file) flying-- }
+      try { return await (target.machineId === 'm2' ? p.around(payload, call, via) : call()) } finally { if (file) flying-- }
     }
     const machine = (machineId: string, agents: RegisteredSession[]): Machine => {
       const dir = join(root, machineId)
@@ -671,7 +706,7 @@ describe('a file pushed to another machine of this account', () => {
         restart: () => {
           m.service?.stop()
           const service: AgentMessages = startAgentMessages(core, { stateDir, inboxRoot: join(dir, 'inbox'), receivedRoot: receivedDir, now: () => Date.now(),
-            rpc: (target, payload) => relay(service, target, payload) })
+            rpc: (target, payload) => relay(service, target, payload), openLine: (target) => openLine(() => service, target) })
           return (m.service = service)
         },
       }
@@ -737,6 +772,71 @@ describe('a file pushed to another machine of this account', () => {
     expect(fileOutbox(p)).toEqual([])
     expect(p.m1.outgoing()).toEqual([])
     expect(handedLines()).toEqual([`[agent-files] handed over · ${MiB} bytes · relay · 16 chunks · 0 resent · 0.0 s · ok`])
+  })
+
+  it('pushes a file over one line, not a connection a request, and closes it once handed over', async () => {
+    const p = pair()
+    await sendFile(p.m1, '%1', 'phone', randomBytes(MiB))
+    await settle()
+    expect(p.m2.delivered).toHaveLength(1)
+    // Its begin, its 16 chunks and its message, all on the one line its push opened.
+    const push = pushed(p)
+    expect(push).toHaveLength(18)
+    expect(new Set(push.map((r) => r.via)).size).toBe(1)
+    expect(p.lines).toHaveLength(1)
+    expect(push[0].via).toBe(p.lines[0])
+    expect(p.lines[0].ended).toMatchObject({ code: 'CANCELLED' })
+  })
+
+  it('ends a push whose line ends as one try, and opens a new line for the next', async () => {
+    const p = pair()
+    p.m1.service.start()
+    const bytes = randomBytes(MiB)
+    let cut = false
+    p.around = (payload, call, via) => {
+      if (payload.action !== 'file_chunk' || payload.index !== 8 || cut) return call()
+      cut = true
+      via.end(new MessageError('DISCONNECTED', 'The daemon connection closed.'))
+      return Promise.reject(via.ended)
+    }
+    const reply = await sendFile(p.m1, '%1', 'phone', bytes)
+    await settle()
+    // What was in flight failed with the line, and nothing more was asked: the message waits for the next try, its tries
+    // back to the first since the file got further.
+    expect(p.m2.delivered).toEqual([])
+    expect(await phoneStatus(p, reply.id)).toMatchObject({ state: 'queued', reason: 'that machine is away: it is handed over once it is back' })
+    expect(fileOutbox(p)).toEqual([expect.objectContaining({ messageId: reply.id, tries: 0 })])
+    expect(p.lines).toHaveLength(1)
+    const tried = pushed(p).length
+    await vi.advanceTimersByTimeAsync(TICK_MS)
+    // The next try on a line of its own, going on from what m2 holds.
+    expect(p.lines).toHaveLength(2)
+    const resumed = pushed(p).slice(tried)
+    expect(resumed.every((r) => r.via === p.lines[1])).toBe(true)
+    expect(resumed[0]).toMatchObject({ payload: { action: 'file_begin' }, answer: { have: 7 } })
+    expect(p.lines.map((line) => line.ended?.code)).toEqual(['DISCONNECTED', 'CANCELLED'])
+    expect(p.m2.delivered).toHaveLength(1)
+    expect(readFileSync(received(p, reply.id)).equals(bytes)).toBe(true)
+  })
+
+  it('closes every open line as it stops, and asks nothing more', async () => {
+    const p = pair()
+    const held: Array<() => void> = []
+    p.around = async (payload, call) => {
+      if (String(payload.action).startsWith('file_')) await new Promise<void>((go) => held.push(go))
+      return call()
+    }
+    await sendFile(p.m1, '%1', 'phone', randomBytes(MiB), 'a')
+    await sendFile(p.m1, '%2', 'phone', randomBytes(MiB), 'b')
+    await settle()
+    expect(p.lines.map((line) => line.ended)).toEqual([null, null])
+    p.m1.service.stop()
+    expect(p.lines.map((line) => line.ended?.code)).toEqual(['CANCELLED', 'CANCELLED'])
+    const asked = p.requests.length
+    for (const go of held.splice(0)) go()
+    await settle()
+    expect(p.requests).toHaveLength(asked)
+    expect(p.m2.delivered).toEqual([])
   })
 
   it('sends a lost chunk again, not one whose answer was lost, and delivers the message once', async () => {
