@@ -1778,7 +1778,7 @@ export class CableSession {
           // It held its Recents in RAM, which went with what it drew.
           await this.syncRecents(true)
           // Its clock too: it shows no time until told one.
-          await this.syncClock(true)
+          await this.syncClock('session')
           const focused = this.host.appFocus?.(this.asItself)
           if (focused) await this.followApp(focused.machineId, focused.agentId)
         }
@@ -1799,10 +1799,17 @@ export class CableSession {
         // ring is re-asserted.
         this.lastRing = []
         this.splitAt = null
-        // Nor does it hold a row. One that rebooted with its port open greets as a keepalive, so this is what says them. Not
-        // while it greets: that push is yet to say them, and what came since the greeting must ring there.
-        if (!this.greeting) this.needsDial.greeted(performance.now())
+        // Nor does it hold a row, its Recents or the time. One that rebooted with its port open greets as a keepalive, so
+        // this is what says them. Not while it greets: that push is yet to say them, and what came since the greeting must
+        // ring there.
+        if (this.greeting) {
+          await this.pushAgents()
+          return
+        }
+        this.needsDial.greeted(performance.now())
         await this.pushAgents()
+        await this.syncRecents(true)
+        await this.syncClock('session')
         return
       case 'agents.refresh':
         // A workspace receipt needs the roster, not machines, notices and history.
@@ -3764,6 +3771,7 @@ export class CableSession {
     await this.replaceNotifications()
     await this.syncNeeds(true)
     await this.syncRecents(true)
+    await this.syncClock('resync')
   }
 
   /**
@@ -3790,20 +3798,20 @@ export class CableSession {
   }
 
   /**
-   * The computer's time, to a dial that says `clock`: at the greeting (`force`), then every CLOCK_EVERY_MS, and at the
-   * tick after the offset changes (a daylight-saving change, or the computer moved). The period is checked first, so a
-   * frame sent for both is named for the period. The greeting sends the first: a tick while it waits for the attach's
-   * reads sends none.
+   * The computer's time, to a dial that says `clock`: at once when [forced], at a session the dial starts (its greeting,
+   * or its ask for the list after a reboot with the port open) or a resync (the lost frame may have been the clock); then
+   * every CLOCK_EVERY_MS, and at the tick after the offset changes (a daylight-saving change, or the computer moved). The
+   * period is checked first, so a frame sent for both is named for the period. The greeting sends the first: a tick while
+   * it waits for the attach's reads sends none.
    */
-  private async syncClock(force = false): Promise<void> {
+  private async syncClock(forced?: 'session' | 'resync'): Promise<void> {
     if (!this.clockOn) return
     await this.queued(async () => {
-      if (!this.clockOn || (!force && this.clockAt === -Infinity)) return
+      if (!this.clockOn || (!forced && this.clockAt === -Infinity)) return
       const { offsetMin, h24 } = this.host.localClock!()
       const now = Date.now()
-      const why = force ? 'session'
-        : now - this.clockAt >= CLOCK_EVERY_MS ? 'tick'
-          : offsetMin !== this.clockOffset ? 'offset' : null
+      const why = forced
+        ?? (now - this.clockAt >= CLOCK_EVERY_MS ? 'tick' : offsetMin !== this.clockOffset ? 'offset' : null)
       if (!why) return
       this.clockAt = now
       this.clockOffset = offsetMin
