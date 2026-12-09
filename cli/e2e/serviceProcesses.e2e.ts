@@ -503,7 +503,7 @@ describe('models in its own process', () => {
       const [claude, codex] = discovered
       await until('codex classified from its argv after models returns', async () => {
         const now = await row(client, codex.id)
-        return now?.sessionId === codex.sessionId && now.grid?.baseUrl === grid.baseUrl && now.grid?.model === grid.model ? now : null
+        return now && now.sessionId === codex.sessionId && now.grid?.baseUrl === grid.baseUrl && now.grid?.model === grid.model ? now : null
       }, 45_000, 250)
       // Its endpoint is in its environment alone, which the daemon never reads.
       expect((await row(client, claude.id))?.grid ?? null).toBeNull()

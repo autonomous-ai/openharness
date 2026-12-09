@@ -4,7 +4,7 @@
  * in the middle of a turn, requests for agents that are not there, clients that come and go by the
  * dozen, a storm of hooks, and a transcript deleted under its tail.
  */
-import { mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { mkdirSync, readdirSync, rmSync, type Dirent } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, type Frame } from './harness/client.js'
@@ -262,7 +262,7 @@ describe('the core under pressure', () => {
 function findTranscripts(daemon: IsolatedDaemon): string[] {
   const found: string[] = []
   const walk = (dir: string): void => {
-    let entries: ReturnType<typeof readdirSync>
+    let entries: Dirent[]
     try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
     for (const entry of entries) {
       const path = join(dir, entry.name)

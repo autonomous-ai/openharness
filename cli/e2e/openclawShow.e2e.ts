@@ -357,7 +357,7 @@ describe.runIf(process.platform !== 'win32')('an OpenClaw agent, through every s
     const connected = () => r.at((e) => e.drawn === 'gateway connected | idle')
     const taken = () => r.at((e) => e.accepted === TASK)
     let up = false
-    let heldWait: Run | null = null
+    let heldWait: Run | undefined
     // Back after the TUI's try 15 s into the outage, so its next, 31 s in, connects: the outage outlasts the hold's 10 s.
     const samples = await r.sample(() => taken() !== null, 150_000, async (s) => {
       if (!up && Date.now() >= down + 16_000) { r.step({ gateway: 'up' }); up = true }
@@ -395,7 +395,7 @@ describe.runIf(process.platform !== 'win32')('an OpenClaw agent, through every s
     const down = await r.logged('the drop', (e) => e.drawn?.startsWith('gateway disconnected'), 30_000, mark)
     const back = () => r.at((e) => e.drawn === 'gateway reconnected | idle', down)
     let up = false
-    let heldWait: Run | null = null
+    let heldWait: Run | undefined
     const samples = await r.sample(() => back() !== null, 150_000, async (s) => {
       if (!up && Date.now() >= down + 40_000) { r.step({ gateway: 'up' }); up = true }
       if (!heldWait && s.json.state === 'held') heldWait = await r.run('wait', NAME, '--timeout', '5s')

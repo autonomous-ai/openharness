@@ -76,9 +76,9 @@ describe('the daemon paused while its engines go on', () => {
 
     if (client.closed) client = await LocalClient.connect(d)
     await until('the app\'s message to be taken', async () =>
-      (await said(client, codex.sessionId).catch(() => [])).includes('sent while the daemon was paused') || null, 60_000, 500)
+      (await said(client, codex.sessionId).catch((): string[] => [])).includes('sent while the daemon was paused') || null, 60_000, 500)
     await until('the typed turn to be read', async () =>
-      (await said(client, claude.sessionId).catch(() => [])).includes('typed while the daemon was paused') || null, 60_000, 500)
+      (await said(client, claude.sessionId).catch((): string[] => [])).includes('typed while the daemon was paused') || null, 60_000, 500)
     await sleep(5_000)
     expect(await said(client, codex.sessionId)).toEqual(['before the pause (codex)', 'sent while the daemon was paused'])
     expect(await said(client, claude.sessionId)).toEqual(['before the pause (claude)', 'typed while the daemon was paused'])

@@ -89,7 +89,7 @@ describe('opening a Codex conversation Harness did not start', () => {
     const started = Date.now(); await d.start()
     expect(Date.now() - started).toBeLessThan(15_000)
     let client = await LocalClient.connect(d)
-    const held = []
+    const held: string[] = []
     for (const id of ids) {
       const answer = await client.request('agent_create', { engine: 'codex', cwd, resumeSessionId: id, bypassPermission: true }, 15_000)
       expect(answer.error, JSON.stringify(answer)).toBeUndefined()
