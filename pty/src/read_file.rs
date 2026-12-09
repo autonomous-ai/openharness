@@ -1019,9 +1019,12 @@ mod tests {
 
     /// Every Windows function the read calls, and every call it makes of std's file system, is
     /// on a list here with why it is there: anything else fails, and so does a name listed that
-    /// is no longer called. Of its opens by name, one is the drive's root in global names
-    /// ([global_root]) and every other is one name in a folder it holds open; it opens again only
-    /// from a handle or an id it holds. Its tests may call what they like, to check it.
+    /// is no longer called. No import is renamed. Of the environment it sets its own system
+    /// variables alone and reads none; it starts no process, opens no connection, loads no library
+    /// itself, and reaches the crate only by `crate::`. Of its opens by name, one is the drive's
+    /// root in global names ([global_root]) and every other is one name in a folder it holds open;
+    /// it opens again only from a handle or an id it holds. Its tests may call what they like, to
+    /// check it.
     #[test]
     fn the_read_calls_only_what_its_lists_allow() {
         let windows = [
@@ -1083,6 +1086,27 @@ mod tests {
         for word in ["Path", "PathBuf", "OpenOptions"] {
             assert!(!words.contains(&word), "{word}");
         }
+        // Each name above is the one it calls.
+        for statement in code.split(';') {
+            let words: Vec<&str> =
+                statement.split(|c: char| !(c.is_alphanumeric() || c == '_')).collect();
+            if let Some(at) = words.iter().position(|word| *word == "use") {
+                assert!(!words[at..].contains(&"as"), "an import renamed: {statement}");
+            }
+        }
+        let env: Vec<&str> = called
+            .iter()
+            .copied()
+            .filter(|path| path.split("::").any(|part| part == "env"))
+            .collect();
+        assert_eq!(env, ["std::env::set_var"], "the environment: its own system variables alone");
+        assert_eq!(words.iter().filter(|word| **word == "env").count(), env.len());
+        // No process, connection or library of its own, by any of these names in any case.
+        for word in &words {
+            let word = word.to_ascii_lowercase();
+            let names = ["process", "command", "net", "tcpstream", "udpsocket"];
+            assert!(!names.contains(&word.as_str()) && !word.contains("loadlibrary"), "{word}");
+        }
         for (at, _) in code.match_indices("crate::") {
             let used = &code[at..];
             let used = &used[..used.find([';', '(']).unwrap_or(used.len())];
@@ -1091,6 +1115,7 @@ mod tests {
             }
         }
         let code: String = code.split_whitespace().collect();
+        assert!(!code.contains("super::super"), "the crate by another way than `crate::`");
         assert_eq!(code.matches("NtCreateFile(").count(), 1, "one call opens a name");
         // `nt_open`: its own line, the drive's root, and names in a folder it holds open.
         let root = code.matches("nt_open(None,&global_root(").count();
