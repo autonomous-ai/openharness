@@ -499,12 +499,22 @@ describe('the start sweep', () => {
     expect(existsSync(join(bin, 'harness.exe.old-9-9'))).toBe(false)
   })
 
-  it('puts a missing hn.exe back from its aside file', () => {
-    renameSync(join(bin, 'hn.exe'), join(bin, 'hn.exe.old-4-200'))
+  // The terminal app is no longer on Windows (#5058): the hn.exe an earlier install laid goes at the updater's start,
+  // and is never put back from its aside file.
+  it('takes away the hn.exe an earlier install laid, and never puts it back', () => {
+    writeFileSync(join(bin, 'hn.exe.old-4-200'), 'older harness.exe')
     const lines: string[] = []
     sweepPtyLeftovers(root, (line) => lines.push(line))
-    expect(readFileSync(join(bin, 'hn.exe'), 'utf8')).toBe('old harness.exe')
-    expect(lines).toContain('[update] put bin\\hn.exe back from hn.exe.old-4-200')
+    expect(readdirSync(bin).sort()).toEqual(['harness-launch.exe', 'harness.exe'])
+    expect(lines.filter((line) => line.includes('hn.exe'))).toEqual([])
+  })
+
+  it('moves a running hn.exe aside, and sweeps it at the next start', () => {
+    const held = { rm: (path: string) => { if (path.endsWith('hn.exe')) throw Object.assign(new Error('held'), { code: 'EPERM' }); rmSync(path) } }
+    sweepPtyLeftovers(root, () => {}, held)
+    expect(readdirSync(bin).filter((name) => name.startsWith('hn.exe'))).toEqual([expect.stringMatching(/^hn\.exe\.old-\d+-\d+$/)])
+    sweepPtyLeftovers(root, () => {})
+    expect(readdirSync(bin).sort()).toEqual(['harness-launch.exe', 'harness.exe'])
   })
 
   it('puts a missing bin file back from its newest aside file, and sweeps nothing while one stays missing', () => {

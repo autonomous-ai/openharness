@@ -120,8 +120,13 @@ describe('install.ps1, as written', () => {
     expect(done).toContain('This computer is signed in and Harness is running: nothing more to set up.')
   })
 
-  it('installs hn from the payload, as the same program by that name, and never a tmux', () => {
-    expect(source).toContain("(Join-Path $PtyFolder 'harness.exe') -Destination (Join-Path $bin 'hn.exe')")
+  // The terminal app is no longer on Windows (#5058): no hn.exe is laid, one an earlier install laid goes, and the
+  // payload it checks holds no harness-tui.exe.
+  it('lays no hn.exe and takes away an earlier one, checks no harness-tui.exe, and never a tmux', () => {
+    expect(source).not.toContain("-Destination (Join-Path $bin 'hn.exe')")
+    const command = source.match(/^function Install-HarnessCommand[\s\S]*?^}\r?$/m)?.[0] ?? ''
+    expect(command).toContain("foreach ($old in @('harness.cmd', 'hn.exe'))")
+    expect(source.match(/^\$HarnessPtyFiles = .*$/m)?.[0]).not.toContain('harness-tui.exe')
     expect(source).not.toMatch(/tmux/i)
   })
 

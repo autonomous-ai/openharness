@@ -199,9 +199,10 @@ fn the_callers_pipes_end_with_the_cli_and_not_with_what_it_leaves_running() {
     assert!(stdin_ended, "whoever writes to stdin waits for what the CLI left running");
 }
 
-/// The same program by the name `hn` is the terminal app: install.ps1 copies it to `bin\hn.exe`.
+/// The terminal app is no longer on Windows (#5058): a copy of this program named `hn`, which an earlier install laid as
+/// `bin\hn.exe`, is `harness` by that name too, and its arguments reach the CLI as they are.
 #[test]
-fn named_hn_it_runs_harness_tui() {
+fn named_hn_it_is_harness() {
     let node = require_node!();
     let dir = tempfile::tempdir().unwrap();
     let exe = install(dir.path(), &node);
@@ -210,7 +211,7 @@ fn named_hn_it_runs_harness_tui() {
     let out = output_of(Command::new(&hn).args(["list-sessions", "-F", "#S"]));
     assert!(out.status.success(), "{out:?}");
     let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(report["args"], serde_json::json!(["tui", "list-sessions", "-F", "#S"]));
+    assert_eq!(report["args"], serde_json::json!(["list-sessions", "-F", "#S"]));
 }
 
 #[test]

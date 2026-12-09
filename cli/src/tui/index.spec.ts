@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { findTuiBinary, opensClient, platformKey, TUI_NOT_IN_PAYLOAD, tuiCommand } from './index.js'
+import { findTuiBinary, opensClient, platformKey, TUI_NOT_IN_PAYLOAD, TUI_NOT_ON_WINDOWS, tuiCommand } from './index.js'
 import { harnessPath } from '../config/harnessHome.js'
 import { localDaemonStatus } from '../lib/daemonEndpoint.js'
 vi.mock('../lib/daemonEndpoint.js', () => ({ localDaemonStatus: vi.fn() }))
@@ -171,6 +171,22 @@ describe('harness tui launcher', () => {
     expect(localDaemonStatus).not.toHaveBeenCalled()
     expect(fetch).not.toHaveBeenCalled()
     expect(vi.mocked(spawnSync).mock.calls.every(([command]) => command === binary)).toBe(true)
+  })
+
+  // The terminal app is no longer on Windows (#5058): one line, whatever is asked and whatever an older payload holds.
+  it('says in one line that it is not available on Windows, and starts or downloads nothing', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const logs = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const older = { port: 19418, platform: 'win32' as const, find: () => 'C:\\pty\\harness-tui.exe' }
+    for (const argv of [[], ['--where'], ['--install'], ['--version'], ['view']]) expect(await tuiCommand(argv, older), argv.join(' ')).toBe(1)
+    expect(errors.mock.calls).toEqual(Array(5).fill([`  ✗ ${TUI_NOT_ON_WINDOWS}`]))
+    expect(TUI_NOT_ON_WINDOWS).toBe('The terminal app (hn) is not available on Windows.')
+    expect(logs).not.toHaveBeenCalled()
+    expect(spawnSync).not.toHaveBeenCalled()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(localDaemonStatus).not.toHaveBeenCalled()
   })
 
   it('says how to get it on a Windows install whose payload has none, and starts or downloads nothing', async () => {
