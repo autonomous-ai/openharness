@@ -1231,11 +1231,15 @@ describe('commandAvailableInInteractiveShell', () => {
     const shell = join(dir, 'bash')
     writeFileSync(shell, '#!/bin/sh\nexec /bin/sleep 30\n')
     chmodSync(shell, 0o700)
-    const started = Date.now()
-    const result = await commandAvailableInInteractiveShell('git', shell, undefined, true)
-    expect(result).toEqual({ status: 'unverified', detail: 'Interactive shell tool probe timed out after 5 seconds.' })
-    expect(Date.now() - started).toBeLessThan(7_000)
-  }, 8_000)
+    vi.useFakeTimers()
+    try {
+      const result = commandAvailableInInteractiveShell('git', shell, undefined, true)
+      await vi.advanceTimersByTimeAsync(5_000)
+      await expect(result).resolves.toEqual({ status: 'unverified', detail: 'Interactive shell tool probe timed out after 5 seconds.' })
+    } finally {
+      vi.useRealTimers()
+    }
+  }, 2_000)
   it('uses the same bash interactive PATH that launches a new engine', async () => {
     const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-bin-'))
     dirs.push(binDir)
@@ -1267,20 +1271,31 @@ describe('commandAvailableInInteractiveShell', () => {
 })
 
 describe('commandOutputInInteractiveShell', () => {
-  it('returns both streams and the exit status from the shell a launch uses, and nothing for a hung command', async () => {
+  it('returns both streams and the exit status from the shell a launch uses', async () => {
     const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-output-'))
     dirs.push(binDir)
     writeExecutable(join(binDir, 'openclaw'), '#!/bin/sh\nprintf "%s\\n" "OpenClaw $1"\nprintf "%s\\n" "a warning" >&2\nexit 3\n')
-    writeFileSync(join(binDir, 'stuck'), '#!/bin/sh\nexec /bin/sleep 30\n')
-    chmodSync(join(binDir, 'stuck'), 0o700)
     process.env.HARNESS_ENGINE_TEST_PATH = `${binDir}:/usr/bin:/bin`
-    const shell = bashProbeShell()
-    const ran = await commandOutputInInteractiveShell('openclaw', 'openclaw', ['--version'], shell)
+    const ran = await commandOutputInInteractiveShell('openclaw', 'openclaw', ['--version'], bashProbeShell())
     expect(ran?.code).toBe(3)
     expect(ran?.output).toContain('OpenClaw --version')
     expect(ran?.output).toContain('a warning')
-    await expect(commandOutputInInteractiveShell('openclaw', 'stuck', [], shell)).resolves.toBeNull()
-  }, 8_000)
+  })
+  it('returns nothing for a command that gives no answer within 5 seconds', async () => {
+    const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-output-'))
+    dirs.push(binDir)
+    writeFileSync(join(binDir, 'stuck'), '#!/bin/sh\nexec /bin/sleep 30\n')
+    chmodSync(join(binDir, 'stuck'), 0o700)
+    process.env.HARNESS_ENGINE_TEST_PATH = `${binDir}:/usr/bin:/bin`
+    vi.useFakeTimers()
+    try {
+      const ran = commandOutputInInteractiveShell('openclaw', 'stuck', [], bashProbeShell())
+      await vi.advanceTimersByTimeAsync(5_000)
+      await expect(ran).resolves.toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  }, 2_000)
 })
 
 /** A fake engine whose `--help` prints exactly `help`, and nothing else. */
@@ -1556,6 +1571,21 @@ describe('commandSupportsFlagInInteractiveShell', () => {
       commandSupportsFlagInInteractiveShell('codex', '--approve-for-me', bashProbeShell()),
     ).resolves.toBe('unknown')
   })
+  it('does not reject a CLI whose help gives no answer within 5 seconds', async () => {
+    const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-capability-'))
+    dirs.push(binDir)
+    writeFileSync(join(binDir, 'codex'), '#!/bin/sh\nexec /bin/sleep 30\n')
+    chmodSync(join(binDir, 'codex'), 0o700)
+    process.env.HARNESS_ENGINE_TEST_PATH = binDir
+    vi.useFakeTimers()
+    try {
+      const answer = commandSupportsFlagInInteractiveShell('codex', '--approve-for-me', bashProbeShell())
+      await vi.advanceTimersByTimeAsync(5_000)
+      await expect(answer).resolves.toBe('unknown')
+    } finally {
+      vi.useRealTimers()
+    }
+  }, 2_000)
 
   // zsh makes `status` a read-only alias of `$?`, so a bare `status=$?` in the probe script is a
   // fatal error there: the shell dies with exit 1, which this function reads as `unsupported`.
