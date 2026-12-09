@@ -11,6 +11,8 @@ import { join } from 'node:path'
 // kill-server returns before its panes have exited, and a zsh among them writes its history as
 // it goes (macOS's /etc/zshrc sets HISTFILE): the folder filled up under the removal, and a
 // passing tmuxmoves.e2e.ts test failed in its teardown with ENOTEMPTY. Asked again, it is empty.
+// Under load these retries were not enough (#5028): isolatedTmux's close() waits for its panes to
+// end first (spawnedRuns.ts panesEnded), and the retries stay for whatever else writes late.
 const tree = { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }
 
 /**

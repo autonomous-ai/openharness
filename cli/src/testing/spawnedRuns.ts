@@ -124,6 +124,40 @@ export function alive(pid: number): boolean {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/** One tmux command on a given server, its output trimmed: isolatedTmux's `run`, or a test's own call naming its socket. */
+export type TmuxCall = (...args: string[]) => Promise<string>
+
+/** The pid of each pane on the server [tmux] reaches; none when no server answers. Read before kill-server, which takes
+ *  the list with it. */
+export async function panePids(tmux: TmuxCall): Promise<number[]> {
+  const listed = await tmux('list-panes', '-a', '-F', '#{pane_pid}').catch(() => '')
+  return listed.split('\n').map(Number).filter((pid) => Number.isSafeInteger(pid) && pid > 1)
+}
+
+/** How long panes get to end after kill-server. A zsh writing its history ends within milliseconds on a quiet Mac; the
+ *  removal's own retries (removeRoot.ts, about half a second) were not enough under load (#5028). */
+export const PANES_END_MS = 5_000
+
+/**
+ * Returns once every one of [pids] has ended, and fails naming those still alive after PANES_END_MS. kill-server returns
+ * before its panes' processes have exited, and a zsh among them writes its history into its home as it ends: a removal
+ * of that home meanwhile lost with ENOTEMPTY, failing a passing test in its teardown (#5028).
+ */
+export async function panesEnded(pids: readonly number[]): Promise<void> {
+  const deadline = Date.now() + PANES_END_MS
+  while (pids.some(alive) && Date.now() < deadline) await sleep(50)
+  const left = pids.filter(alive)
+  if (left.length) throw new Error(`tmux panes still running ${PANES_END_MS} ms after kill-server: pids ${left.join(', ')}`)
+}
+
+/** kill-server on the server [tmux] reaches, returning once its panes' processes have ended (panesEnded): only then is
+ *  a folder they write into safe to remove. */
+export async function killServer(tmux: TmuxCall): Promise<void> {
+  const pids = await panePids(tmux)
+  await tmux('kill-server').catch(() => { /* already gone */ })
+  await panesEnded(pids)
+}
+
 /** `pid <n> <its command line>`, for a report, of the test's own [rows]. */
 const described = (rows: readonly ProcessRow[]): string[] => {
   const commands = commandLines(rows.map((row) => row.pid))
