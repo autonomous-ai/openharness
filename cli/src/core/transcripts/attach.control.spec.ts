@@ -72,8 +72,12 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
     reattach: session => { void attach.attachSession(session, true) } })
   const normalizers = createSessionNormalizers(others.streams, { held: () => false, closed: () => {}, forget: () => {} }), emit = vi.fn(), settled = vi.fn()
   let worker = engineLiveRequests('claude')
-  const transport = createLiveTransport({ call: async (_service, type, payload) =>
-    await worker[type](payload, { owner: true, local: true }) as Record<string, unknown> })
+  const asking = new Set<{ type: string; at: number }>()
+  const transport = createLiveTransport({ call: async (_service, type, payload) => {
+    const ask = { type, at: performance.now() }
+    asking.add(ask)
+    try { return await worker[type](payload, { owner: true, local: true }) as Record<string, unknown> } finally { asking.delete(ask) }
+  } })
   transport.connected('engine-claude')
   const local = new Watcher()
   const refused = vi.fn((session: RegisteredSession) => ingest.holdTranscript(session)), announce = vi.fn()
@@ -117,6 +121,8 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
   const recover = (words = 'recovering') => { delete row.identityHold; row.evidenceRevision = (row.evidenceRevision ?? 0) + 1; row.interpretationHold = words }
   cleanups.push(async () => { attach.forget(row.sessionId); await watcher.stop(); await others.stop(); rmSync(root, { recursive: true, force: true }) })
   return { row, file, normalizers, emit, settled, stopLog, attach, cancel, cancels, hooks, profile, watcher, live, hold, recover, others, refused, announce,
+    /** The oldest request to its worker still waiting on its answer, under a deadline on whatever clock is faked. */
+    asking: () => asking.values().next().value,
     restartWorker: () => { worker = engineLiveRequests('claude') },
     failReads: (error: string) => {
       const reply = async () => ({ version: LIVE_VERSION, error })
@@ -1110,16 +1116,27 @@ const waits = (why: string) => `Waiting for transcript interpretation: ${why}`
 const unmatched = waits('Stop could not be matched to its turn; Cancel can resolve this hold')
 /** Claude Code's keep what they had to resolve: its reader replays a Cancel where it came. */
 const claudeModes = ['inline', 'worker'] as const
+/** How long a Stop waits on its worker's answer, in real time: well within `until`'s own limit, so a stuck request is named. */
+const ANSWER_MS = 10_000
 async function claudeRow(mode: typeof claudeModes[number], stopped: boolean) {
   const t = setup(mode, prompt('T1'), { on: true })
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
   await t.attach.attachSession(t.row)
   if (stopped) {
+    // Its reads are slow, as on a loaded machine. The clock moves on only while its worker owes no answer: a read the
+    // worker is still making would otherwise pass its deadline on this clock, and the worker would exit (#4992).
+    const { open } = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    vi.mocked(nativeReads.open).mockImplementation(async (...args) => { await new Promise(done => realTimeout(done, 50)); return open(...args) })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     t.hooks.onTurnStop({ sessionId: t.row.sessionId })
-    await until(() => !t.normalizers.sessionTurnOpen(t.row.sessionId), async () => { await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS) })
+    await until(() => !t.normalizers.sessionTurnOpen(t.row.sessionId), async () => {
+      const ask = t.asking()
+      if (!ask) await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+      else if (performance.now() - ask.at > ANSWER_MS) throw new Error(`its worker did not answer ${ask.type} in ${ANSWER_MS} ms`)
+    })
     vi.useRealTimers()
+    vi.mocked(nativeReads.open).mockReset()
   }
   return { ...t, held: () => t.row.identityHold ?? t.row.interpretationHold, open: () => t.normalizers.sessionTurnOpen(t.row.sessionId),
     replaced: async () => {
