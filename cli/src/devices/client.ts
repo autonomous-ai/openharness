@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { env } from '../config/env.js'
 import { localCredentialHeaders } from '../lib/localCredential.js'
 import { daemonFetch, openLocalWs } from '../lib/localTransport.js'
+import type { z } from 'zod'
 import type { ClientSocket } from '../lib/clientSocket.js'
 import { deviceSettingsPatchSchema } from '../lib/harnessDevices.js'
 import { frontAppId } from '../cable/hosts/frontApp.js'
@@ -129,6 +130,10 @@ const CODE = /^[A-Z][A-Z0-9_]{0,31}$/
 const VOICE_LANGS = ['en', 'vi', 'es', 'fr', 'ja', 'it', 'de'] as const
 type VoiceLang = (typeof VOICE_LANGS)[number]
 const isVoiceLang = (value: unknown): value is VoiceLang => (VOICE_LANGS as readonly unknown[]).includes(value)
+// The Harness Pro's screens, as the settings patch takes them: one rule for the watch line and a Screen item's click.
+type Screen = NonNullable<z.infer<typeof deviceSettingsPatchSchema.shape.screen>>
+const isScreen = (value: unknown): value is Screen =>
+  value !== undefined && deviceSettingsPatchSchema.shape.screen.safeParse(value).success
 
 /** One call per line of at most [max] bytes; a longer line is dropped whole, its start included. */
 function lines(max: number, line: (text: string) => void): (chunk: Buffer | string) => void {
@@ -161,7 +166,7 @@ export function dialWatchLine(payload: unknown): string {
     const { muted, voiceLang, screen } = settings as Record<string, unknown>
     if (typeof muted === 'boolean') line.muted = muted
     if (typeof voiceLang === 'string' && deviceSettingsPatchSchema.shape.voiceLang.safeParse(voiceLang).success) line.voiceLang = voiceLang
-    if (screen !== undefined && deviceSettingsPatchSchema.shape.screen.safeParse(screen).success) line.screen = screen
+    if (isScreen(screen)) line.screen = screen
   }
   if (line.attached === true && isNotifyMode(status.notify)) line.notify = status.notify
   return JSON.stringify(line)
@@ -346,7 +351,7 @@ export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<numbe
     }
     const sound = dialSetting<boolean>('muted', 'sound')
     const voice = dialSetting<VoiceLang>('voiceLang', 'voice')
-    const screen = dialSetting<'pets' | 'inbox'>('screen', 'screen')
+    const screen = dialSetting<Screen>('screen', 'screen')
     // Whether the last status said a dial is attached: the menu offers Notifications only then, though the setting is
     // this computer's. A change goes to the devices' listener, which keeps it, one at a time; the newest line read
     // meanwhile waits. The line moves only with the dial_status the devices send once they have kept it.
@@ -426,7 +431,7 @@ export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<numbe
       // A Voice language item's click, held to the same: exactly one of the seven, alone.
       if (isVoiceLang(value?.voiceLang) && Object.keys(value).length === 1) return voice.change(value.voiceLang)
       // A Screen item's click, held to the same: exactly one of the dial's screens, alone.
-      if ((value?.screen === 'pets' || value?.screen === 'inbox') && Object.keys(value).length === 1) return screen.change(value.screen)
+      if (isScreen(value?.screen) && Object.keys(value).length === 1) return screen.change(value.screen)
       // A Notifications item's click, held to the same: exactly one known mode, alone.
       if (isNotifyMode(value?.notify) && Object.keys(value).length === 1) return notify(value.notify)
       // Harness Device's answer to a write, `wrote` alone: told at once, each in a tell of its own, as the devices wait
