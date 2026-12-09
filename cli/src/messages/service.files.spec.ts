@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TurnDelivery } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
@@ -38,8 +38,8 @@ const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest
 const clock = (at: number): string => { const d = new Date(at); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
 
 /** lead and api on this machine (m1), and in the tab with them each harness of `remote`, one a machine: phone on m2
- *  unless said. */
-function setup(remote: Array<{ machineId: string; agentId: string }> = [{ machineId: 'm2', agentId: 'phone' }]) {
+ *  unless said. `hold` is awaited before each request to another machine is answered. */
+function setup(remote: Array<{ machineId: string; agentId: string }> = [{ machineId: 'm2', agentId: 'phone' }], hold?: (payload: Record<string, unknown>) => Promise<void> | undefined) {
   const agents = [session('lead', '%1', 'codex'), session('api', '%2')]
   const directory = {
     revision: 4,
@@ -51,6 +51,7 @@ function setup(remote: Array<{ machineId: string; agentId: string }> = [{ machin
   const rpcCalls: Array<[string, Record<string, unknown>]> = []
   const rpc: Rpc = async (target, payload) => {
     rpcCalls.push([target.machineId, payload])
+    await hold?.(payload)
     if (payload.action === 'who') return { agents: remote.filter((r) => r.machineId === target.machineId).map((r) => ({ agentId: r.agentId, name: r.agentId, engine: 'claude' })) }
     return { statuses: [] }
   }
@@ -427,6 +428,137 @@ describe('a file from another machine of this account', () => {
     expect(existsSync(join(t.receivedDir, ids[0]))).toBe(false)
     expect(await chunk(t, ids[1], 0, bytes.toString('base64'))).toEqual({ whole: true })
     expect(await begin(t, incoming(bytes, ids[0]))).toEqual({ have: -1 })
+  })
+
+  it('forgets a file the sweep took, idle over an hour, so its sender\'s next begin is measured from then', async () => {
+    const t = setup()
+    t.service.start()
+    const bytes = randomBytes(2 * CHUNK_BYTES)
+    const message = incoming(bytes)
+    expect(await begin(t, message)).toEqual({ have: -1 })
+    expect(await chunk(t, message.id, 0, piece(bytes, 0))).toEqual({ have: 0 })
+    await vi.advanceTimersByTimeAsync(2 * LIMITS.fileSweep)
+    expect(existsSync(join(t.receivedDir, message.id))).toBe(false)
+    expect(logged).toContain(`[agent-files] swept · received · part · 1 files · ${CHUNK_BYTES} bytes`)
+    // Its sender begins it again: a new file here, whose seconds start now, not two hours ago.
+    expect(await begin(t, message)).toEqual({ have: -1 })
+    vi.setSystemTime(Date.now() + 1_500)
+    expect(await chunk(t, message.id, 0, piece(bytes, 0))).toEqual({ have: 0 })
+    expect(await chunk(t, message.id, 1, piece(bytes, 1))).toEqual({ whole: true })
+    expect(receivedLines()).toEqual([`[agent-files] received · ${2 * CHUNK_BYTES} bytes · relay · 1.5 s · ok`])
+    t.service.stop()
+  })
+})
+
+/* The files' sweep (Task 12 of the plan): at the service's start and every hour while it runs, whether Agent Messages
+ * are on, off or signed out, it deletes received files 7 days old, then the oldest whose message reached its panes while
+ * they hold over 500 MB; parts idle over an hour; and spool copies no hand-over holds. Each rule that deleted anything is
+ * one line, with counts and bytes and no name. */
+describe('the files\' sweep', () => {
+  const sweptLines = (): string[] => logged.filter((line) => line.startsWith('[agent-files] swept'))
+  /** A file of `bytes` bytes (sparse) at `path`, it and its folder last changed `ago` ms ago. */
+  function put(path: string, bytes: number, ago: number): void {
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, '')
+    truncateSync(path, bytes)
+    const at = (Date.now() - ago) / 1000
+    utimesSync(path, at, at)
+    utimesSync(dirname(path), at, at)
+  }
+  const part = (c: string): string => `${c.repeat(32)}.part`
+
+  it('deletes at start received files 7 days old, idle parts and spool copies no hand-over holds, and keeps the rest', async () => {
+    const t = setup()
+    const held = (await sendFile(t, '%1', 'phone', randomBytes(10))).id as string
+    const outgoing = join(t.stateDir, 'outgoing')
+    put(join(t.receivedDir, 'm0000old', 'old.bin'), 100, LIMITS.receivedAge + 60_000)
+    put(join(t.receivedDir, 'm000part', 'half.bin.part'), 50, LIMITS.partIdle + 60_000)
+    put(join(t.receivedDir, 'm000newp', 'new.bin.part'), 20, 0)
+    put(join(t.receivedDir, 'm000keep', 'kept.bin'), 10, LIMITS.receivedAge - 60_000)
+    put(join(outgoing, 'm000copy'), 30, 0)
+    put(join(outgoing, part('a')), 40, LIMITS.partIdle + 60_000)
+    put(join(outgoing, part('b')), 60, 0)
+    t.service.start()
+    expect(readdirSync(t.receivedDir).sort()).toEqual(['m000keep', 'm000newp'])
+    expect(t.outgoing().sort()).toEqual([part('b'), held].sort())
+    // The spool's sweep gives one total for its idle parts and its copies no longer needed (fileSpool.ts).
+    expect(sweptLines()).toEqual([
+      '[agent-files] swept · spool · done · 2 files · 70 bytes',
+      '[agent-files] swept · received · age · 1 files · 100 bytes',
+      '[agent-files] swept · received · part · 1 files · 50 bytes',
+    ])
+    expect(logged.filter((line) => /m000|\.bin|aaaa/.test(line) || line.includes(held))).toEqual([])
+    t.service.stop()
+  })
+
+  it('an hour on, deletes the oldest delivered files over 500 MB but never one still waiting; none once stopped', async () => {
+    const ids = Array.from({ length: 26 }, (_, i) => `m00000${i.toString(36).padStart(2, '0')}`)
+    // Every message but the oldest's reached its panes here; the oldest's has not, so its file stays.
+    const store = new MessageStore(join(root, 'state'))
+    for (const id of ids.slice(1)) {
+      store.record({ id, tabId: 'app', text: 'the build', at: Date.now(), from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude', machine: 'laptop' },
+        to: [{ machineId: 'm1', agentId: 'api', name: 'api' }] })
+    }
+    store.save()
+    const t = setup()
+    t.service.start()
+    ids.forEach((id, i) => put(join(t.receivedDir, id, 'f.bin'), LIMITS.fileBytes, (ids.length - i) * 60_000))
+    await vi.advanceTimersByTimeAsync(LIMITS.fileSweep)
+    expect(readdirSync(t.receivedDir).sort()).toEqual([ids[0], ...ids.slice(2)])
+    expect(sweptLines()).toEqual([`[agent-files] swept · received · room · 1 files · ${LIMITS.fileBytes} bytes`])
+    t.service.stop()
+    put(join(t.receivedDir, 'm0000new', 'f.bin'), LIMITS.fileBytes, 0)
+    await vi.advanceTimersByTimeAsync(2 * LIMITS.fileSweep)
+    expect(readdirSync(t.receivedDir)).toHaveLength(26)
+    expect(sweptLines()).toHaveLength(1)
+  })
+
+  it('sweeps at start with Agent Messages off, runs no sweep while off, and sweeps again once on', async () => {
+    // Off costs nothing (cli/AGENTS.md, the edge process): no timer runs while off, so the hourly sweep waits for on.
+    setAgentSettingsForTest(root, { agentMessages: false })
+    const t = setup()
+    put(join(t.receivedDir, 'm0000old', 'old.bin'), 100, LIMITS.receivedAge + 60_000)
+    t.service.start()
+    expect(readdirSync(t.receivedDir)).toEqual([])
+    expect(sweptLines()).toEqual(['[agent-files] swept · received · age · 1 files · 100 bytes'])
+    put(join(t.receivedDir, 'm0000ol2', 'old.bin'), 200, LIMITS.receivedAge + 60_000)
+    await vi.advanceTimersByTimeAsync(2 * LIMITS.fileSweep)
+    expect(readdirSync(t.receivedDir)).toEqual(['m0000ol2'])
+    setAgentSettingsForTest(root, { agentMessages: true })
+    t.service.settingsChanged()
+    await vi.advanceTimersByTimeAsync(TICK_MS)
+    expect(readdirSync(t.receivedDir)).toEqual([])
+    expect(sweptLines()).toEqual(['[agent-files] swept · received · age · 1 files · 100 bytes', '[agent-files] swept · received · age · 1 files · 200 bytes'])
+    t.service.stop()
+  })
+
+  it('keeps the copy of a file whose send is still under way', async () => {
+    let gate: Promise<void> | undefined
+    let open = (): void => {}
+    const t = setup(undefined, (payload) => (payload.action === 'who' ? gate : undefined))
+    t.service.start()
+    const bytes = randomBytes(10)
+    const begun = await t.begin('%1', 'phone', bytes)
+    expect(await t.chunks('%1', begun.transfer, bytes)).toEqual({ ok: true })
+    // Its send waits on phone's machine for names (up to 8 s when it is away) as the hourly sweep comes.
+    await vi.advanceTimersByTimeAsync(LIMITS.fileSweep - 10_000)
+    gate = new Promise<void>((done) => { open = done })
+    const sending = t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'the build', transfer: begun.transfer })
+    await vi.advanceTimersByTimeAsync(20_000)
+    open()
+    const reply = await sending
+    expect(reply.recipients).toMatchObject([{ name: 'phone', state: 'queued' }])
+    expect(t.outgoing()).toEqual([reply.id])
+    expect(sweptLines()).toEqual([])
+    t.service.stop()
+  })
+
+  it('starts the service still when the sweep cannot read a folder, and says which by its code', () => {
+    const t = setup()
+    writeFileSync(t.receivedDir, '')
+    expect(() => t.service.start()).not.toThrow()
+    expect(logged).toEqual([expect.stringMatching(/^\[agent-files\] sweep failed · received · E[A-Z]+$/)])
+    t.service.stop()
   })
 })
 
