@@ -12,11 +12,11 @@ following links nor name the file a handle holds. This item closes the race on W
 ## Goals
 
 - On Windows, the CLI sends only bytes read through a handle whose own final path is inside a temporary folder, from a
-  regular file with exactly one name.
+  regular file with exactly one name, opened with no link or junction below the profile folder followed.
 - macOS and Linux behave as they do today, and Windows refuses only what a Mac would refuse, with the same copy. The
-  differences: on Windows 11 22H2 and later a junction the account made in the folder is not followed, where a Mac
-  reads through a link the account made (Design step 4); and a file another program holds open with the right to
-  delete it is not read until that program lets it go (Design step 6).
+  differences: a link or junction in the folder is refused as `outside`, as the last name or on the way, where a Mac
+  follows a link as the last name and judges what it reaches (Design step 4); and a file another program holds open
+  with the right to delete it is not read until that program lets it go (Design step 6).
 - When the installed `harness-pty.exe` cannot do the read, it fails closed.
 
 - The temporary folder is the account's own, never one the command's environment names (the leader, 2026-12-09:
@@ -60,9 +60,10 @@ back.
   #5043.
 - **The builder's three calls, confirmed by the leader:**
   - the base is `main` after #4995 merges;
-  - a link as the file's last name is followed, then judged by the handle's final path, as a Mac follows it (on
-    Windows 11 22H2 and later, not a junction an account that is no administrator made: the leader, after a security
-    review, 2026-12-10);
+  - no link or junction below the profile folder is followed, as the file's last name or on the way: one is refused as
+    `outside`, the answer a Mac gives a link it refuses. One at or above the profile folder is an administrator's to
+    make, and is followed (the leader, after a security review, 2026-12-10; this replaces following a link as the last
+    name and Windows' redirection trust policy);
   - the CLI's path check runs first, and device paths are refused.
 
 ## Design
@@ -80,10 +81,15 @@ back.
    the registry may hold `%SystemDrive%`, which `GetUserProfileDirectoryW` expands from the process's environment, so
    `read-file` first sets its own `SystemRoot` and `SystemDrive` from `GetSystemWindowsDirectoryW` and that folder's
    drive (none of the caller's), and names no folder if it cannot (a security review, 2026-12-10). The folder is
-   opened in its `\\?\` form as a directory (`FILE_FLAG_BACKUP_SEMANTICS`) and named by `GetFinalPathNameByHandleW`
-   (`VOLUME_NAME_DOS`, then `open_files::dos_path`). That name must be the expected path, A–Z case aside (the profile's
-   path as Windows keeps it may differ in case from the names on the disk), on a drive of this computer, and not a
-   drive's root. So a link on the way, a share or a root names no folder. If any of this fails, the answer is
+   opened one name at a time, each relative to the handle of the folder before it (`NtCreateFile`), from the root of
+   the profile's drive by its name in Windows' global names (`\GLOBAL??\C:\`). That root is the one path `read-file`
+   opens by name: a drive letter a logon session or a process defines for itself is not seen there. A link or junction
+   on the profile folder's own path is followed, as only an administrator makes one there. `AppData`, `Local` and
+   `Temp` are opened without following one (`FILE_OPEN_REPARSE_POINT`), and one that is a link or junction names no
+   folder. The folder's handle is held, and the folder is named by `GetFinalPathNameByHandleW` (`VOLUME_NAME_DOS`, then
+   `open_files::dos_path`). That name must be the expected path, A–Z case aside (the profile's path as Windows keeps
+   it may differ in case from the names on the disk), on a drive of this computer, and not a drive's root. So a link
+   on the way, a share or a root names no folder. If any of this fails, the answer is
    `{"refused":"outside"}` with no folder named. A folder Windows keeps for each logon session (`…\Temp\2`) is inside it,
    so its files count. Today's second folder, `<drive>:\tmp`, is dropped on Windows: a folder at a drive's root can be
    made by any user, so through the working folder's drive the command would choose it. Windows has no `/tmp`
@@ -92,28 +98,28 @@ back.
    (`\\.\`, `\\?\`, `\??\`). The path is also made whole with `GetFullPathNameW` (string only) and must start
    with the folder as typed or as its final path, each of the folder's names as given or in its 8.3 form (A–Z
    folded), so a path typed through the folder's 8.3 short form is not refused where a Mac reads it. The 8.3 forms are
-   the folder's own (`GetShortPathNameW` of the folder), never looked up on the typed path, which a link could lead to
-   another computer. This is a pre-filter only, so nothing on a path outside is looked up or opened; step 5 decides.
-4. Before anything is opened, `read-file` turns on Windows' redirection trust policy for its own process
-   (`SetProcessMitigationPolicy`, `ProcessRedirectionTrustPolicy`, `EnforceRedirectionTrust`; Windows 11 22H2 and
-   later): no junction an account that is no administrator made is followed, and an open through one answers
-   `{"refused":"missing","code":"ERROR_UNTRUSTED_MOUNT_POINT"}`. A Mac reads through a link the account made, so this
-   is a difference. Older Windows refuses the call, and `read-file` goes on without it, as it does if a Windows that
-   has the policy refuses: every open is still judged by its final path in step 5, and refusing every file would leave
-   the sender nothing to do. `<path>` is opened with `CreateFileW` for its attributes only, sharing read, write and
-   delete, as `OPEN_EXISTING`, with `FILE_FLAG_BACKUP_SEMANTICS` so a folder can be judged too. A link as the last
-   name is followed, as on a Mac, and what was opened is judged in step 5.
+   the folder's own, asked of the handles it was opened through (`NtQueryInformationFile`,
+   `FileAlternateNameInformation`), so no name is looked up for them. This is a pre-filter only, so nothing on a path
+   outside is looked up or opened. What it leaves is the names below the folder, which step 4 opens.
+4. Each name below the folder is opened relative to the handle of the folder before it, one name at a time
+   (`NtCreateFile`), for its attributes only, sharing read, write and delete. It is opened with
+   `FILE_OPEN_REPARSE_POINT`, so a link or junction is opened itself and never followed, and with backup intent
+   (`FILE_OPEN_FOR_BACKUP_INTENT`), so a folder can be judged too. A folder on the way that is a link or junction
+   (`FILE_ATTRIBUTE_REPARSE_POINT`) is refused as `outside`, wherever it leads. One that is missing or no folder
+   answers `missing` (`ERROR_PATH_NOT_FOUND`). The last name is judged in step 5. Every name is opened in a folder on
+   the disk, so nothing opened is a pipe or a device. A Mac follows a link as the last name, so this is a difference
+   (Goals).
 5. On that handle, in order (the final review):
-   - `GetFileType` is `FILE_TYPE_DISK`, else `outside`: a pipe or a device is never a file in the folder, so its type
-     tells nothing of what is outside (the leader, after a security review, 2026-12-10);
+   - it is no link or junction (`FILE_ATTRIBUTE_REPARSE_POINT`), else `outside`;
    - the final path (`GetFinalPathNameByHandleW`, `dos_path`) is inside the folder, else `outside`: the folder's final
      path plus a separator is a prefix, compared exactly, since both names come from Windows itself;
    - the attributes are not a directory, else `not_a_file`;
    - `NumberOfLinks` is 1, else `linked`.
-6. `read-file` reopens that same file for reading with `ReOpenFile` (`GENERIC_READ`, `FILE_FLAG_SEQUENTIAL_SCAN`, no
-   backup semantics, so the file's own access rules apply). It shares reading and writing, not deletion, so while it
-   is held no name of the file can be removed or renamed. It judges that handle again: the last three checks of step
-   5, then the file's own list of its names (`FileHardLinkInformation`) holds exactly one, whose folder, opened by its
+6. `read-file` reopens that same file for reading with `ReOpenFile` (`GENERIC_READ`, `FILE_FLAG_SEQUENTIAL_SCAN`,
+   `FILE_FLAG_OPEN_REPARSE_POINT` so a file that became a link since is not followed, no backup semantics, so the
+   file's own access rules apply). It shares reading and writing, not deletion, so while it is held no name of the
+   file can be removed or renamed. It judges that handle again: the checks of step 5, then the file's own list of its
+   names (`FileHardLinkInformation`) holds exactly one, whose folder, opened by its
    id, is the folder or inside it, and no delete is pending (else `missing`, `ERROR_DELETE_PENDING`). A name the first
    judgement saw may have gone since; this one stays. A file another program holds open with the right to delete it
    answers `missing` (`ERROR_SHARING_VIOLATION`) until that program lets it go. `read-file` reads through that
@@ -159,7 +165,8 @@ back.
   - an older binary that exits 2 refuses with `FILE_READER_OLD`;
   - so does a rolled-back host, where `current-pty` names a version without `read-file`;
   - so do a missing binary and a timeout;
-  - a header plus bytes maps to the same `SendFile` as today.
+  - a header plus bytes maps to the same `SendFile` as today;
+  - a link to a file in the folder is refused as `FILE_NOT_IN_TMP` on Windows, and read on macOS and Linux.
 - **Rust tests** on the `windows-pty` runners (`cargo test`):
   - a file in the folder is read whole, with its size;
   - `--max` stops the read;
@@ -168,11 +175,17 @@ back.
   - a process whose own `TEMP`, `TMP`, `USERPROFILE`, `LOCALAPPDATA` or `SystemDrive` names another folder, or whose
     account's registry `TEMP` and `TMP` do, still gets the profile's folder;
   - a device path is refused before anything is opened;
-  - a link as the last name pointing inside the folder is read, and one pointing outside or to a device is `outside`;
+  - a link or junction as the last name, or a link or junction folder on the way, is refused as `outside` and not
+    followed, whether it leads into the folder, out of it or to a device; what it leads to is kept from every open, so
+    a refusal shows it was never reached;
   - a file with one name in the folder and one outside is `linked` by the one and `outside` by the other, and one
     whose name in the folder went after it was opened is refused (in the binary's own tests);
-  - a junction the account made in the folder is not followed where Windows has the redirection trust policy, and is
-    read where it has not;
+  - the folder's 8.3 form, asked of the handles it was opened through, is the one Windows looks up by name
+    (`GetShortPathNameW`, in the test alone), and under CI a runner's user folder is seen to have one; a path typed
+    through it is read;
+  - the read opens one path by name, the drive's root in global names, and every other name relative to a folder it
+    holds open: the builder of that root is tested on every OS, and a test of `read_file.rs` itself finds no other
+    open or look-up by name (`CreateFileW`, `GetShortPathNameW` and the like);
   - a file no one may read is not read with the backup right on, and a folder no one may open shows the right reaches
     `read-file`;
   - a missing file answers `missing`;
@@ -190,8 +203,9 @@ back.
 
 - Within the architecture: Rust stays in a binary that already ships. `windows-sys` 0.59 already enables
   `Win32_Storage_FileSystem` and `Win32_UI_Shell` (`GetUserProfileDirectoryW`); `Wdk_Storage_FileSystem` is added,
-  for the file's list of its names (`NtQueryInformationFile`), and `Win32_System_SystemInformation`, for the
-  computer's Windows folder (`GetSystemWindowsDirectoryW`).
+  for the file's list of its names and its 8.3 name (`NtQueryInformationFile`) and for opening one name in a folder
+  (`NtCreateFile`), `Wdk_Foundation` for that open's `OBJECT_ATTRIBUTES`, and `Win32_System_SystemInformation`, for
+  the computer's Windows folder (`GetSystemWindowsDirectoryW`).
 - No content, name, path or id in a log or an error.
 - No hot path: one short process per `send --file` on Windows.
 - Platforms: Windows (x64 and arm64) is changed. macOS and Linux are unchanged and checked by their existing specs.
@@ -199,12 +213,9 @@ back.
 
 ## Known limits
 
-- A name in the temporary folder can lead to another computer, and making one needs no right. Windows contacts that
-  computer when the file is opened, before the handle is checked. No bytes are sent: the final path is outside, so the
-  file is refused. On Windows 11 22H2 and later `read-file` follows no junction an account that is no administrator
-  made (Design step 4); older Windows keeps this limit, as does a symbolic link where Developer Mode lets the account
-  make one. It is stated in the PR as a known limit, with no issue (the leader, 2026-12-09, corrected after a security
-  review, 2026-12-10).
+- A link or junction at or above the profile folder is followed: making one there is an administrator's. None below
+  it is (Design steps 2 and 4; the leader, after a security review, 2026-12-10).
+- The read uses the account's rights, not an agent sandbox's, as on macOS and Linux (#4995).
 - A `TEMP` the account moved elsewhere is not the folder (closed after a security review, 2026-12-10: the registry no
   longer chooses it). A file in the moved folder is refused `FILE_NOT_IN_TMP`, and the copy names the profile's
   `AppData\Local\Temp` to copy it into.

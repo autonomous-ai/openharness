@@ -4,8 +4,10 @@
 > (`- [ ]`) syntax for tracking.
 
 > **Changed after the security reviews:** the folder is the profile's `AppData\Local\Temp`
-> (`GetUserProfileDirectoryW`), not `TEMP` from `CreateEnvironmentBlock`; `read-file` judges again on the handle it
-> reads through and follows no junction a non-administrator made. The design is the truth where the tasks below differ.
+> (`GetUserProfileDirectoryW`), not `TEMP` from `CreateEnvironmentBlock`. `read-file` opens each name relative to the
+> folder before it, from the root of the profile's drive in Windows' global names; it follows no link or junction below
+> the profile folder, and answers `outside` for one; and it judges again on the handle it reads through. The design is
+> the truth where the tasks below differ.
 
 **Goal:** On Windows, `harness send --file` and `--text-file` send only bytes read through a handle whose own final path
 is inside the account's temporary folder, and fail closed when the installed terminal host cannot do that read.
@@ -354,8 +356,10 @@ path)`: on Windows `std::process::exit(crate::read_file::run(max, &path))`; else
       `missing` (Windows versions differ), within 5 s.
     - `its_own_temp_and_tmp_do_not_choose_the_folder`: run with `TEMP` and `TMP` set to `outside_dir()` → a file there
       is `outside` naming the account folder; a file in the account folder is still read.
-    - `a_link_as_the_last_name_is_followed_and_judged`: a file link to a file inside → read; to a file outside →
-      `outside`.
+    - `a_link_as_the_last_name_is_refused_and_not_followed`: a file link to a file inside, to a file outside and to a
+      device → `outside`, what each leads to kept from every open. The same for a junction as the last name
+      (`a_junction_as_the_last_name_is_refused_and_not_followed`) and a link or junction folder on the way
+      (`a_folder_link_on_the_path_is_refused_and_not_followed`, `a_junction_on_the_path_is_refused_and_not_followed`).
     - `a_missing_file_or_folder_answers_missing`: `ERROR_FILE_NOT_FOUND`; a missing folder on the path →
       `ERROR_PATH_NOT_FOUND`.
     - `a_file_held_without_sharing_answers_missing_with_its_code`: inside, held with `share_mode(0)` →
@@ -480,7 +484,7 @@ path)`: on Windows `std::process::exit(crate::read_file::run(max, &path))`; else
   `undefined` elsewhere.
   - The two existing reads take it; on Windows the refusal names `realpathSync.native(tmpdir())`.
   - "refuses a file outside it, and a link to one": on Windows `outside` is `outsideTemp()`; a link to a file inside
-    the folder is read (every OS).
+    the folder is read on macOS and Linux and refused as `FILE_NOT_IN_TMP` on Windows.
   - The existing swap case is `skipIf(win32)` (R1 is Windows').
   - New, Windows: `never runs a terminal host the command's environment names`: all defaults → `FILE_READER_OLD`
     (skipped when `installedPtyHost()` finds an installed host on this machine).
@@ -546,19 +550,18 @@ that touches them.
 - The folder is the account's profile folder plus `AppData\Local\Temp`, taken only where Windows names it so (spec,
   Design step 2). It no longer comes from `TEMP` in the account's registry (`HKCU\Environment`), which the account
   itself can write: the leader's rule A after a security review (2026-12-10).
-- A link inside the folder is followed by the open before any check of the handle can run (spec: a link as the last
-  name is followed); the PR body states the one case this leaves (below). On Windows 11 22H2 and later `read-file`
-  follows no junction an account that is no administrator made (spec, Design step 4).
+- No link or junction below the profile folder is followed: each name is opened relative to the folder before it,
+  from the root of the profile's drive in Windows' global names, and one that is a link or junction is refused as
+  `outside` (spec, Design steps 2 and 4). One at or above the profile folder is an administrator's to make, and is
+  followed.
 - The bytes are read through a handle that shares no deletion and is judged again, the file's own list of its names
   included (spec, Design step 6), so a name the first judgement saw cannot go between the judgement and the read.
 
 ## Pull request body notes
 
-- **Known limit** (the leader, 2026-12-09, corrected 2026-12-10; no issue, no task), in these words or shorter: "A name
-  in the temporary folder can lead to another computer, and making one needs no right. Windows contacts that computer
-  when the file is opened, before the handle is checked; no bytes are sent, as the final path is outside. On Windows
-  11 22H2 and later read-file follows no junction an account that is no administrator made; older Windows keeps this
-  limit, as does a symbolic link where Developer Mode lets the account make one." No exploit steps.
+- **Known limits** (the leader, 2026-12-10; no issue, no task), in these words or shorter: "A link or junction at or
+  above the profile folder is followed: making one there is an administrator's. None below it is." and "The read uses
+  the account's rights, not an agent sandbox's, as on macOS and Linux (#4995)." No exploit steps.
 - The links and outcomes of CI runs R and G (and any fix rerun), the Rust gate's results, the `local-checks.py --run`
   fence, the real-Windows check (Verification 3) and the platforms: Windows x64 and arm64 changed; macOS and Linux
   checked by their existing specs.

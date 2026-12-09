@@ -2,8 +2,8 @@
  * The file `harness send --file` or `--text-file` sends on Windows, read by the installed terminal host's one-shot
  * `harness-pty read-file` (pty/src/read_file.rs). Node cannot keep that read inside the account's temporary folder on
  * Windows: it looks a path up whole again on every call and cannot name the file a handle holds. The host opens the
- * file, judges the handle by its own final path against the account's `TEMP`, and reads through that same handle
- * (docs/plans/2026-12-09-windows-send-read-design.md).
+ * file one name at a time from the account's temporary folder, following no link, judges the handle by its own final
+ * path, and reads through that same file opened again (docs/plans/2026-12-09-windows-send-read-design.md).
  *
  * It fails closed: whatever is not one of the host's answers is `reader_old`, and nothing is read another way. An
  * older host answers the unknown command with its usage and exit 2, and a rolled-back one is an older one; no host, a
