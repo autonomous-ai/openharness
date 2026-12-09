@@ -1591,6 +1591,25 @@ static void test_card_x_aside(void)
     CHECK(sc.kind == MAX_SCREEN_OVERVIEW && sc.waiting == 1);
 }
 
+// A tap on the frame drawn before the card closed: the next frame no longer shows the card, so its ✕, letter and
+// Clarify (and the Clarify's mark, done under a second lock) do nothing, as a Reply does nothing (max_feed_reply).
+static void test_card_stale_tap_after_close(void)
+{
+    card_short();
+    CHECK(act(POD_A_NEED_ASIDE, "c1", T_TAKE + 700) && !s_feed.card.up);
+    const uint32_t rev = s_model.revision;
+    const uint8_t state = s_model.needs.row[0].state;
+    static const pod_action_t stale[] = {POD_A_NEED_ASIDE, POD_A_NEED_OPEN, POD_A_NEED_CLARIFY, POD_A_TALK};
+    for (unsigned i = 0; i < sizeof stale / sizeof stale[0]; i++) {
+        CHECK(!act(stale[i], "c1", T_TAKE + 710) && s_out.fx == POD_FX_NONE);
+        CHECK(s_model.revision == rev && s_model.needs.row[0].state == state && !s_feed.card.up);
+    }
+    CHECK(!max_feed_clarify(&s_feed, "c1", "a2", REQ, T_TAKE + 720));
+    CHECK(!s_model.needs.sending[0] && s_model.revision == rev && !s_feed.card.up);
+    CHECK(max_feed_reply(&s_feed, "c1", false, T_TAKE + 730) == MAX_TALK_DO_NOTHING);
+    CHECK(s_feed.talk.phase == MAX_TALK_IDLE && s_model.revision == rev && screen().kind != MAX_SCREEN_CARD);
+}
+
 // tap_letter_opens: the letter's tap opens the agent's app with the row's id (its focus does not move), and the card
 // stays.
 static void test_card_tap_letter_opens(void)
@@ -2080,6 +2099,7 @@ int main(void)
     test_cell_open();
     test_cell_open_row_gone();
     test_card_x_aside();
+    test_card_stale_tap_after_close();
     test_card_tap_letter_opens();
     test_card_tap_pane_row();
     test_card_turn();
