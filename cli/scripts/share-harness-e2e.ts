@@ -388,10 +388,11 @@ try {
   console.error(error)
   throw error
 } finally {
-  let ended = false
-  try { await endRun(); ended = true } finally {
-    // A process left running fails the run, and its logs stay for it.
-    if (success && ended && process.env.HARNESS_SHARE_KEEP !== '1') await rm(root, { recursive: true, force: true })
-    else console.error(`Sharing E2E logs: ${root}`)
-  }
+  let ended = true, leftover: unknown
+  await endRun().catch((error: unknown) => { ended = false; leftover = error })
+  // A process left running fails the run, and its logs stay for it.
+  if (success && ended && process.env.HARNESS_SHARE_KEEP !== '1') await rm(root, { recursive: true, force: true })
+  else console.error(`Sharing E2E logs: ${root}`)
+  // A run that failed already fails with its own error: thrown from `finally`, the leftover would have replaced it.
+  if (!ended) { if (success) throw leftover; console.error(leftover) }
 }
