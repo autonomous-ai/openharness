@@ -258,9 +258,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /**
    * The files other machines of this account are sending here, by message id: from whom, the header each was begun
    * with, which its message must carry (fileReceive.ts takes a begin again without comparing headers, and names the
-   * file by the header it is given), and when it began, for its `received` line. Each is a message about to wait here,
-   * and no more may wait than LIMITS.waiting: one begun past that forgets the oldest, a file its sender never finished,
-   * which that sender begins again if it still means to send it.
+   * file by the header it is given), and when it began, for its `received` line. Each is a message about to wait here:
+   * at most LIMITS.perSender from one harness and LIMITS.waiting from all, a file begun past either refused RATE_LIMITED,
+   * which its sender tries again later. None is forgotten for another's: one forgotten for the next let another
+   * account's harness, an empty file costing it a chunk of its budget, push every other sender's file out (final review).
    */
   const arriving = new Map<string, { from: FileFrom; file: FileHeader; at: number; way: 'relay' | 'tab' }>()
   // Who started which harness is the agent client's (limits, depth, who may close what), never a way to message: a
@@ -1756,8 +1757,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * checked (`receiveFile`, `receiveTabFile`). Answers how much of the file is here, which its sender goes on from: the
    * highest chunk held in order (`{ have }`), or `{ whole: true }`, as for a message from that sender already here.
    * Refused before anything is written: an id another sender's message or file holds, a header other than the one its
-   * file was begun with; a file new here over its sender's budget, for another account's harness (`budget`, its key:
-   * call 7); then by the received folder's room (`RECEIVED_FULL`, fileReceive.ts).
+   * file was begun with; a file new here past the files arriving (`arriving`, RATE_LIMITED), or over its sender's budget,
+   * for another account's harness (`budget`, its key: call 7); then by the received folder's room (`RECEIVED_FULL`,
+   * fileReceive.ts).
    */
   function beginFile(message: Message, budget?: string): FileProgress {
     const file = message.file!
@@ -1774,6 +1776,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     const whole = received.whole(message.id, from)
     let answer: FileProgress
     try {
+      if (!begun && [...arriving.values()].filter((a) => key(a.from) === key(from)).length >= LIMITS.perSender) {
+        throw new MessageError('RATE_LIMITED', `This computer has ${LIMITS.perSender} files from that harness arriving at once.`)
+      }
+      if (!begun && arriving.size >= LIMITS.waiting) throw new MessageError('RATE_LIMITED', `This computer has ${LIMITS.waiting} files arriving at once.`)
       // Each file costs a chunk at least: an empty one, whole at once, holds no room, and free it would let another
       // account make folders here without end for as long as they are kept.
       if (budget !== undefined && !begun && !tabFiles.take(budget, Math.max(file.size, CHUNK_BYTES), LIMITS.fileBudget, LIMITS.window, now())) {
@@ -1786,14 +1792,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       arrived(file.size, now(), way, error)
       throw writeRefusal(error)
     }
-    if (!begun) {
-      if (arriving.size >= LIMITS.waiting) {
-        const [oldest] = arriving.keys()
-        arriving.delete(oldest)
-        received.forget(oldest)
-      }
-      arriving.set(message.id, { from, file, at: now(), way })
-    }
+    if (!begun) arriving.set(message.id, { from, file, at: now(), way })
     if ('whole' in answer && !whole) arrived(file.size, arriving.get(message.id)!.at, way)
     return answer
   }
