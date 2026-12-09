@@ -17,11 +17,12 @@
  * of its own: it rides the gateway's sessions, and borrows the dial's walk and stroke through the core.
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync, realpathSync, statSync, writeFileSync, type Stats } from 'node:fs'
+import { existsSync, realpathSync, statSync, writeFileSync, type BigIntStats } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { env } from '../config/env.js'
 import { cursorDataDir } from '../engines/cursor/contract.js'
+import { nativeFileKey } from '../engines/kit/nativePaths.js'
 import { DEVICES_FALLBACKS, DEVICES_REQUESTS, type AgentView, type CoreApi, type CorePorts, type DeviceHookPort, type DevicesPort, type RouteAnswer, type SendResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
 import { CableFleet, testDialDiscovery, type CableFleetOptions } from '../cable/cableFleet.js'
 import { isLocalOnly } from '../lib/cardUpdate.js'
@@ -350,9 +351,9 @@ function isFile(path: string): boolean {
 }
 
 /** The socket at [path], for kitty's: null when none is there, it is no socket, or on any error. */
-function socketStat(path: string): Stats | null {
+function socketStat(path: string): BigIntStats | null {
   try {
-    const stat = statSync(path)
+    const stat = statSync(path, { bigint: true })
     return stat.isSocket() ? stat : null
   } catch {
     return null
@@ -361,13 +362,14 @@ function socketStat(path: string): Stats | null {
 
 /** The uid owning the socket at [path]. */
 function socketOwner(path: string): number | null {
-  return socketStat(path)?.uid ?? null
+  const stat = socketStat(path)
+  return stat === null ? null : Number(stat.uid)
 }
 
 /** The identity of the socket at [path] (`<dev>:<ino>`): a kitty started again there listens on a new one. */
 function socketId(path: string): string | null {
   const stat = socketStat(path)
-  return stat === null ? null : `${stat.dev}:${stat.ino}`
+  return stat === null ? null : nativeFileKey(stat)
 }
 
 /** Orca's account homes on this computer, read with its own `orca` (devices/orcaHomes.ts). */

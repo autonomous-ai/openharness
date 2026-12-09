@@ -19,7 +19,7 @@ import { connect } from 'node:net'
 import type { IncomingMessage } from 'node:http'
 import type { Socket } from 'node:net'
 import type { Duplex } from 'node:stream'
-import { chmodSync, linkSync, lstatSync, mkdirSync, renameSync, unlinkSync, type Stats } from 'node:fs'
+import { chmodSync, linkSync, lstatSync, mkdirSync, renameSync, unlinkSync, type BigIntStats } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { harnessPath } from '../config/harnessHome.js'
@@ -301,11 +301,11 @@ async function claim(staging: string, path: string): Promise<void> {
       }
     }
     if (attempt > 0) throw alreadyServing(path)
-    let found: Stats
-    try { found = lstatSync(path) } catch { continue } // gone meanwhile: try the name again
+    let found: BigIntStats
+    try { found = lstatSync(path, { bigint: true }) } catch { continue } // gone meanwhile: try the name again
     if (!found.isSocket()) throw new Error(`${path} exists and is not a socket; not replacing it`)
     await refuseLiveSocket(path)
-    try { if (lstatSync(path).ino === found.ino) unlinkSync(path) } catch { /* gone meanwhile */ }
+    try { if (lstatSync(path, { bigint: true }).ino === found.ino) unlinkSync(path) } catch { /* gone meanwhile */ }
   }
 }
 

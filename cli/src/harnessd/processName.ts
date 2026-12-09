@@ -15,7 +15,7 @@
  * not ours to write in. Anything that goes wrong leaves the process running as `node`, as before: a name
  * is never worth a process that does not start.
  */
-import { linkSync, mkdirSync, realpathSync, renameSync, statSync, unlinkSync } from 'node:fs'
+import { linkSync, mkdirSync, realpathSync, renameSync, statSync, unlinkSync, type BigIntStats } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { errorKind } from '../lib/log.js'
 
@@ -26,7 +26,7 @@ const LINK_DIR = join('libexec', 'harnessd')
 export interface NamedNodeFs {
   realpath(path: string): string
   /** The file's identity, or null when it is not there. */
-  identity(path: string): { dev: number; ino: number } | null
+  identity(path: string): Pick<BigIntStats, 'dev' | 'ino'> | null
   mkdir(path: string): void
   link(existing: string, created: string): void
   rename(from: string, to: string): void
@@ -36,7 +36,7 @@ export interface NamedNodeFs {
 export const nodeFs: NamedNodeFs = {
   realpath: realpathSync,
   identity: (path) => {
-    const stat = statSync(path, { throwIfNoEntry: false })
+    const stat = statSync(path, { bigint: true, throwIfNoEntry: false })
     return stat ? { dev: stat.dev, ino: stat.ino } : null
   },
   mkdir: (path) => { mkdirSync(path, { recursive: true }) },
