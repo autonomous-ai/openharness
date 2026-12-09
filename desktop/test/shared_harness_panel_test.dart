@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/api/api_client.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
@@ -130,6 +131,15 @@ class _GuestDaemon {
     }
     await server.close(force: true);
   }
+}
+
+/// Counts the times the app is told the shares changed.
+class _SharesApi extends ApiClient {
+  _SharesApi() : super(config: AppConfig.dev, session: AuthSession());
+  int told = 0;
+
+  @override
+  void sharesChanged() => told++;
 }
 
 void main() {
@@ -759,6 +769,47 @@ void main() {
       await draw(tester);
       await liveOn(tester, 1);
       expect(daemon.opens(1).single, containsPair('takeover', false));
+      expect(panel(tester).readOnly, isFalse);
+      expect(panel(tester).sharedGuest, isTrue);
+      await finish(tester);
+    });
+
+    // The guest's daemon read the share again on the owner's word and it is
+    // Can control now (#5035): the shares are read at once, not when the
+    // daemon passes the account's notice on, which it spreads over 10 s.
+    testWidgets('reads the shares at once when its daemon says the owner '
+        'made it Can control', (tester) async {
+      await startDaemon(tester, (_) => true);
+      final api = _SharesApi();
+      app.api = api;
+      grant = grantOf('read');
+      await draw(tester);
+      await liveOn(tester, 0);
+      daemon.send(0, 'observer_share_changed', {});
+      await settle(tester, () => api.told == 1);
+      // The grant still says read: the pane waits for the shares' answer.
+      expect(daemon.sockets, hasLength(1));
+      expect(panel(tester).readOnly, isTrue);
+      await finish(tester);
+    });
+
+    // Switched to read and back before the shares were read again: the grant
+    // here still says write, and only the daemon's word reopens the pane.
+    testWidgets('reopens as write when its daemon says so, after write was '
+        'removed', (tester) async {
+      await startDaemon(tester, (connection) => connection == 1);
+      grant = grantOf('write');
+      await draw(tester);
+      await liveOn(tester, 0);
+      daemon.send(0, 'terminal_closed', {
+        'streamId': _GuestDaemon.streamId,
+        'code': 'WRITE_REMOVED',
+      });
+      await liveOn(tester, 1);
+      expect(panel(tester).readOnly, isTrue);
+      daemon.send(1, 'observer_share_changed', {});
+      await liveOn(tester, 2);
+      expect(daemon.opens(2).single, containsPair('takeover', false));
       expect(panel(tester).readOnly, isFalse);
       expect(panel(tester).sharedGuest, isTrue);
       await finish(tester);
