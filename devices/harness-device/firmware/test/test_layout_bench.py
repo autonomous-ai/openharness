@@ -105,12 +105,12 @@ with tempfile.TemporaryDirectory(prefix='harness-layout-bench-') as d:
         '-fsanitize='+os.environ.get('SANITIZERS','undefined,bounds'),'-I',str(native),'-I',str(Path(__file__).resolve().parent),
         str(out/'bench.c'),*[str(native/f) for f in natives],
         *[str(Path(__file__).resolve().parent/f) for f in sources],
-        '-o',str(out/'bench')],check=True)
+        '-o',str(out/'bench'),'-lm'],check=True)
         subprocess.run([str(out/'bench')],check=True)
     # Host timing: the live renderer only, optimised and without sanitizers so the microseconds mean something.
     subprocess.run(['cc','-std=c11', '-D_POSIX_C_SOURCE=200809L','-Wall','-Wextra','-Werror','-O2','-DDEVICE_LAYOUT_BENCH=1',
         '-DDEVICE_LAYOUT_BASELINE82=1','-DLAYOUT_PULSE_REAL_CLOCK=1','-I',str(native),'-I',str(Path(__file__).resolve().parent),
-        str(out/'bench.c'),*[str(native/f) for f in natives],'-o',str(out/'pulse')],check=True)
+        str(out/'bench.c'),*[str(native/f) for f in natives],'-o',str(out/'pulse'),'-lm'],check=True)
     printed=subprocess.run([str(out/'pulse')],check=True,capture_output=True,text=True).stdout
     print(printed,end='')
     found={m[1]:{k:int(v) for k,v in re.findall(r'(\w+)=(\d+)',m[2])}
