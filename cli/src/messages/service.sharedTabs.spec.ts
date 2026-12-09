@@ -1,15 +1,17 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BackendNotice, TabFrame } from '../core/api.js'
 import { TabSessions } from '../gateway/tabKey.js'
 import { b64d, b64e, fingerprint, newIdentity, verify } from '../lib/e2ee/core.js'
+import { SHARED_TAB_FRAME_MAX } from '../lib/e2ee/tabSession.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { ConsentStore } from './consentStore.js'
-import { LEADER_ROLE, MessageError, WORKER_ROLE } from './model.js'
+import { CHUNK_BYTES, LEADER_ROLE, LIMITS, MessageError, WORKER_ROLE } from './model.js'
 import { keyChangeBytes, parseRoster, type SignedRoster } from './roster.js'
 import { RosterStore } from './rosterStore.js'
 import { RefusedError, type Rpc } from './rpc.js'
@@ -69,7 +71,9 @@ function setup(over: { me?: { accountId: string; email: string } | null; stateDi
   now?: () => number } = {}) {
   const identity = newIdentity(), phone = newIdentity()
   const key = new TabSessions(() => identity, () => 'm1')
-  const relay = { open: vi.fn(async () => {}), send: vi.fn(async () => true), close: vi.fn() }
+  /** When each frame was given to the relay, in the order of `relay.send`'s calls. */
+  const sentAt: number[] = []
+  const relay = { open: vi.fn(async () => {}), send: vi.fn(async () => { sentAt.push(Date.now()); return true }), close: vi.fn() }
   const shares = new Map<string, { version: number; roster: SignedRoster; tabId: string }>()
   /** The desk tab settings' leaders, as PATCH wrote them; listed only while the leader's pane is in the tab, as the backend derives it. */
   const leaders = new Map<string, { machineId: string; agentId: string } | null>()
@@ -133,12 +137,13 @@ function setup(over: { me?: { accountId: string; email: string } | null; stateDi
     account: { backend, identity: vi.fn(async () => (over.me === undefined ? { accountId: 'u-alice', email: 'alice@x.io' } : over.me)),
       tabKey: key, tabRelay: relay, onNotice: (l) => { notices.add(l); return () => notices.delete(l) } },
   })
-  const service = startAgentMessages(core, { stateDir: over.stateDir ?? join(root, 'state'), inboxRoot: join(root, 'inbox'), rpc,
+  const receivedDir = join(root, 'received')
+  const service = startAgentMessages(core, { stateDir: over.stateDir ?? join(root, 'state'), inboxRoot: join(root, 'inbox'), receivedRoot: receivedDir, rpc,
     watchSetting: () => () => {}, onTabFrame: (l) => { listeners.add(l); return () => listeners.delete(l) }, project: over.project ?? (async () => null),
     tasks: over.tasks ?? (async () => { throw new MessageError('GH_MISSING', 'No gh runs in a test that does not say how.') }), ...(over.now ? { now: over.now } : {}), ...(over.observers ? { observers: over.observers } : {}) })
   const ask = (payload: Record<string, unknown>, asker = OWNER_LOCAL) => Promise.resolve(service.requests.agent_messages(payload, asker))
   const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) }
-  return { service, ask, relay, backend, calls, shares, leaders, listeners, notices, rpcCalls, identity, phone, settle, delivered, windows: core.clients.windows, activity: core.agents.activity as ReturnType<typeof vi.fn>, summaries: core.agents.summaries as ReturnType<typeof vi.fn> }
+  return { service, ask, relay, sentAt, receivedDir, backend, calls, shares, leaders, listeners, notices, rpcCalls, identity, phone, settle, delivered, windows: core.clients.windows, activity: core.agents.activity as ReturnType<typeof vi.fn>, summaries: core.agents.summaries as ReturnType<typeof vi.fn> }
 }
 
 describe('Agent Messages\' shared tabs', () => {
@@ -1112,14 +1117,16 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
 
   /** This computer holds Carol's tab before it starts. */
   function memberOfTheirs(over: Parameters<typeof setup>[0] & { bobs?: number; long?: boolean; own?: string[]; consent?: string[]; state?: unknown
-    leader?: { machineId: string; agentId: string } | null } = {}) {
+    leader?: { machineId: string; agentId: string } | null
+    /** The other accounts' harnesses the roster lists, in place of Bob's `bobs`. */
+    harnesses?: Harness[] } = {}) {
     const stateDir = join(root, `cross-${Math.random().toString(36).slice(2)}`)
     // What an earlier daemon left, read as the service starts.
     if (over.state) { mkdirSync(stateDir, { recursive: true }); writeFileSync(join(stateDir, 'state.json'), JSON.stringify(over.state)) }
     const t = setup({ ...over, stateDir })
     const store = new RosterStore(join(stateDir, 'shared-tabs.json'))
     store.pin(THEIRS, b64e(carol.pub))
-    store.offer(resign(carol, theirRoster(t, 3, bobs(over.bobs ?? 1, over.long), over.own, over.leader)))
+    store.offer(resign(carol, theirRoster(t, 3, over.harnesses ?? bobs(over.bobs ?? 1, over.long), over.own, over.leader)))
     // This machine asked for each of its harnesses the roster lists (sharedTabs.ts `addHarness`).
     const consent = new ConsentStore(join(stateDir, 'shared-tabs-consent.json'))
     for (const agentId of over.consent ?? over.own ?? ['lead']) consent.grant(THEIRS, 'm1', agentId, true)
@@ -1134,7 +1141,9 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     const key = new TabSessions(() => identity, () => id)
     const link = { sharedTabId: tab, machineId: 'm1', peerPub: b64e(t.identity.pub) }
     const hear = (payload: Record<string, unknown>) => { for (const l of t.listeners) l({ sharedTabId: tab, from: { machineId: id, userId }, payload }) }
-    const toBob = () => t.relay.send.mock.calls.filter((c) => (c as unknown[])[0] === tab && (c as unknown[])[1] === id).map((c) => (c as unknown[])[2] as Record<string, unknown>)
+    /** What this computer gave the relay for Bob, each with when. */
+    const sends = () => t.relay.send.mock.calls.flatMap((c, i) => ((c as unknown[])[0] === tab && (c as unknown[])[1] === id ? [{ payload: (c as unknown[])[2] as Record<string, unknown>, at: t.sentAt[i] }] : []))
+    const toBob = () => sends().map((s) => s.payload)
     hear({ kind: 'knock', pub: b64e(identity.pub) })
     await t.settle()
     const hello = toBob().find((p) => p.kind === 'hello')!.hello as Record<string, unknown>
@@ -1143,13 +1152,17 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     hear({ kind: 'welcome', welcome: answer.welcome, to: hello.ephemeral })
     await t.settle()
     const frames: Record<string, unknown>[] = []
+    const sent = new Map<Record<string, unknown>, number>()
     /** Every sealed frame this computer sent Bob since the last look, opened in order. */
     const opened = async () => {
       const fresh: Record<string, unknown>[] = []
-      for (const p of toBob().slice(read)) {
+      for (const { payload: p, at } of sends().slice(read)) {
         read++
         const o = p.__e2e ? await key.open(link, p) : null
-        if (o && 'frame' in o) fresh.push(o.frame)
+        if (o && 'frame' in o) {
+          fresh.push(o.frame)
+          sent.set(o.frame, at)
+        }
       }
       frames.push(...fresh)
       return fresh
@@ -1158,6 +1171,8 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     let n = 0
     return {
       frames, opened, seal,
+      /** When this computer gave the relay a frame Bob opened. */
+      sentAt: (frame: Record<string, unknown>): number => sent.get(frame)!,
       /** Bob's request, and this computer's answer to it. */
       async ask(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
         const rid = `r${String(++n).padStart(23, '0')}`
@@ -2204,4 +2219,289 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     expect(t.rpcCalls.filter(([machineId]) => machineId === 'm-bob')).toEqual([])
     t.service.stop()
   }))
+
+  /* Files through the shared tab (Task 11 of docs/plans/2026-12-09-send-file-plan.md): this computer pushes a file to
+   * another account's harness with the tab's sealed requests, and takes one from it, each side's file frames at most
+   * half of its relay socket (calls 6 and 12). The clock is the test's, and a frame's time is when it was given to the
+   * relay. */
+  describe('files through the shared tab', () => {
+    let logged: string[]
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+      logged = []
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { logged.push(String(line)) })
+    })
+    afterEach(() => { vi.mocked(console.log).mockRestore(); vi.useRealTimers() })
+    const MiB = 1024 * 1024
+    const bob2Key = newIdentity()
+    type Member = ReturnType<typeof setup>
+    type Bob = Awaited<ReturnType<typeof bobConnects>>
+    const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+    const piece = (bytes: Buffer, index: number) => bytes.subarray(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES).toString('base64')
+    /** Bob's message with a file: the header of `bytes`, or of a file of that many bytes. */
+    const bobsFile = (id: string, file: Buffer | number, over: Record<string, unknown> = {}, to?: Array<{ machineId: string; agentId: string; name: string }>) => ({
+      ...fromBob(id, over, to).message, file: { name: 'build.zip', ...(typeof file === 'number' ? { size: file, sha256: 'a'.repeat(64) } : { size: file.length, sha256: sha(file) }) } })
+
+    /** The clock moved on 10 ms at a time, and what each step starts let run, until `done`: at most a minute of it. */
+    async function until(t: Member, done: () => boolean | Promise<boolean>): Promise<void> {
+      for (let waited = 0; waited <= 60_000; waited += 10) {
+        await t.settle()
+        if (await done()) return
+        await vi.advanceTimersByTimeAsync(10)
+      }
+      throw new Error('not done within a minute')
+    }
+
+    /** `harness send <to> "<text>" --file`, as the CLI asks it of this computer's service (command.ts). */
+    async function sendFile(t: Member, to: string, bytes: Buffer, text = 'the build'): Promise<Record<string, unknown>> {
+      const begun = await t.ask({ action: 'file_begin', pane: '%1', to, name: 'build.zip', size: bytes.length, sha256: sha(bytes) })
+      if (begun.error) return begun
+      for (let index = 0; index * CHUNK_BYTES < bytes.length; index++) {
+        const answer = await t.ask({ action: 'file_chunk', pane: '%1', transfer: begun.transfer, index, data: piece(bytes, index) })
+        if (answer.error) return answer
+      }
+      return t.ask({ action: 'send', pane: '%1', to, text, transfer: begun.transfer })
+    }
+
+    /**
+     * A daemon of Bob's taking this computer's files: what it was sent since the last look (`take`), each `file_begin`
+     * and `file_chunk` answered `after` ms once it was sent (`answer`) as a daemon with files answers, taking a chunk only
+     * after the highest it holds, or every `file_begin` as `begin` says; each `deliver` at once, its message delivered.
+     */
+    function bobTakes(bob: Bob, over: { after?: number; begin?: Record<string, unknown> } = {}) {
+      const files = new Map<string, { total: number; chunks: Buffer[] }>()
+      const frames: Array<{ action: string; at: number }> = []
+      const unanswered: Array<{ rid: unknown; due: number; reply: Record<string, unknown> }> = []
+      const messages: Array<{ id: string; tabId: string }> = []
+      let seen = bob.frames.length
+      const take = async (): Promise<void> => {
+        await bob.opened()
+        const fresh = bob.frames.slice(seen)
+        seen = bob.frames.length
+        for (const f of fresh) {
+          if (f.kind !== 'agent_messages' || !['file_begin', 'file_chunk', 'deliver'].includes(String(f.action))) continue
+          const at = bob.sentAt(f)
+          frames.push({ action: String(f.action), at })
+          const message = f.message as { id: string; tabId: string; to: Array<{ agentId: string }>; file: { size: number } }
+          if (message) messages.push({ id: message.id, tabId: message.tabId })
+          if (f.action === 'deliver') {
+            await bob.seal({ kind: 'agent_messages_result', rid: f.rid, statuses: message.to.map((r) => ({ messageId: message.id, agentId: r.agentId, state: 'delivered', via: 'hook' })) })
+            continue
+          }
+          const id = f.action === 'file_begin' ? message.id : String(f.messageId)
+          if (f.action === 'file_begin' && !files.has(id)) files.set(id, { total: Math.ceil(message.file.size / CHUNK_BYTES), chunks: [] })
+          const file = files.get(id)!
+          if (f.action === 'file_chunk' && f.index === file.chunks.length) file.chunks.push(Buffer.from(String(f.data), 'base64'))
+          const reply = f.action === 'file_begin' && over.begin ? over.begin : file.chunks.length === file.total ? { whole: true } : { have: file.chunks.length - 1 }
+          unanswered.push({ rid: f.rid, due: at + (over.after ?? 0), reply })
+        }
+      }
+      const answer = async (): Promise<void> => {
+        for (const u of unanswered.filter((u) => u.due <= Date.now())) {
+          unanswered.splice(unanswered.indexOf(u), 1)
+          await bob.seal({ ...u.reply, kind: 'agent_messages_result', rid: u.rid })
+        }
+      }
+      return { frames, take, answer, look: async () => { await take(); await answer() }, unanswered: () => unanswered.length,
+        /** The id and tab of each message it was sent, in a `file_begin` or a `deliver`. */
+        messages: () => messages,
+        /** The file of a message as it took it, its chunks in order. */
+        file: (id: string) => Buffer.concat(files.get(id)?.chunks ?? []) }
+    }
+
+    let asked = 0
+    /** Bob's requests, sealed one after another as a sender that waits for no answer: this computer's answers in the
+     *  order asked, each with when it was given to the relay. */
+    async function bobAsks(t: Member, bob: Bob, payloads: Record<string, unknown>[]): Promise<Array<{ answer: Record<string, unknown>; at: number }>> {
+      const rids = payloads.map(() => `f${String(++asked).padStart(23, '0')}`)
+      for (const [i, payload] of payloads.entries()) await bob.seal({ ...payload, kind: 'agent_messages', rid: rids[i] })
+      const answers = new Map<string, { answer: Record<string, unknown>; at: number }>()
+      await until(t, async () => {
+        await bob.opened()
+        for (const f of bob.frames) {
+          if (f.kind !== 'agent_messages_result' || !rids.includes(String(f.rid)) || answers.has(String(f.rid))) continue
+          const { kind: _kind, rid: _rid, ...answer } = f
+          answers.set(String(f.rid), { answer, at: bob.sentAt(f) })
+        }
+        return answers.size === rids.length
+      })
+      return rids.map((rid) => answers.get(rid)!)
+    }
+    const bobAsk = async (t: Member, bob: Bob, payload: Record<string, unknown>) => (await bobAsks(t, bob, [payload]))[0].answer
+
+    it('pushes a file to another account\'s harness with the tab\'s sealed requests, each within the relay\'s frame, then its message', async () => {
+      const t = memberOfTheirs()
+      t.service.start()
+      await t.settle()
+      const bob = await bobConnects(t)
+      const takes = bobTakes(bob)
+      const bytes = randomBytes(MiB)
+      const reply = await sendFile(t, 'api', bytes) as { id: string }
+      expect(reply).toMatchObject({ tab: 'theirs', recipients: [{ name: 'api', state: 'queued' }] })
+      await until(t, async () => { await takes.look(); return (await statusesOf(t))[0].state === 'delivered' })
+      expect(takes.file(reply.id).equals(bytes)).toBe(true)
+      expect(takes.frames.map((f) => f.action)).toEqual(['file_begin', ...Array(16).fill('file_chunk'), 'deliver'])
+      // On the wire, both times: the shared tab's id, the file's header, and no account of the sender's.
+      for (const action of ['file_begin', 'deliver']) {
+        const { message } = bob.frames.find((f) => f.kind === 'agent_messages' && f.action === action) as { message: { from: object } }
+        expect(message).toMatchObject({ id: reply.id, tabId: THEIRS, file: { name: 'build.zip', size: MiB, sha256: sha(bytes) } })
+        expect(message.from).not.toHaveProperty('accountId')
+      }
+      for (const [, , payload] of t.relay.send.mock.calls as unknown as Array<[string, string, unknown]>) {
+        expect(Buffer.byteLength(JSON.stringify(payload))).toBeLessThanOrEqual(SHARED_TAB_FRAME_MAX)
+      }
+      expect(t.rpcCalls.filter(([machineId]) => machineId === 'mb')).toEqual([])
+      expect(readdirSync(join(t.stateDir, 'outgoing'))).toEqual([])
+      expect(logged.filter((line) => line.startsWith('[agent-files] handed over')))
+        .toEqual([expect.stringMatching(new RegExp(`^\\[agent-files\\] handed over · ${MiB} bytes · tab · 16 chunks · 0 resent · \\d+\\.\\d s · ok$`))])
+      t.service.stop()
+    })
+
+    it('on the account that shares the tab, sends a file under the shared tab\'s id, and logs it under the desk tab', async () => {
+      const t = owningWithBob()
+      t.service.start()
+      await t.settle()
+      const takes = bobTakes(await bobConnects(t, SHARE_A))
+      const reply = await sendFile(t, 'api', randomBytes(10)) as { id: string }
+      await until(t, async () => { await takes.look(); return takes.frames.some((f) => f.action === 'deliver') })
+      expect(takes.frames.map((f) => f.action)).toEqual(['file_begin', 'file_chunk', 'deliver'])
+      expect(takes.messages()).toEqual([{ id: reply.id, tabId: SHARE_A }, { id: reply.id, tabId: SHARE_A }])
+      expect((await historyOf(t)).map((m) => [m.id, m.tabId])).toEqual([[reply.id, 'app']])
+      t.service.stop()
+    })
+
+    it('sends files\' frames into a tab at most 10 in any 1,100 ms and 4 unanswered, whatever machines they go to, and a message at once', async () => {
+      const ops = { accountId: 'u-bob', machineId: 'mb2', machinePublicKey: b64e(bob2Key.pub), agentId: 'b0b0b0b2', name: 'ops', engine: 'claude' }
+      const t = memberOfTheirs({ harnesses: [...bobs(1), ops] })
+      t.service.start()
+      await t.settle()
+      const bobs2 = [bobTakes(await bobConnects(t), { after: 50 }), bobTakes(await bobConnects(t, THEIRS, 'mb2', 'u-bob', bob2Key), { after: 50 })]
+      let most = 0
+      const look = async () => {
+        for (const b of bobs2) await b.take()
+        most = Math.max(most, bobs2[0].unanswered() + bobs2[1].unanswered())
+        for (const b of bobs2) await b.answer()
+      }
+      const fileFrames = () => bobs2.flatMap((b) => b.frames).filter((f) => f.action !== 'deliver').sort((a, b) => a.at - b.at)
+      await sendFile(t, 'api', randomBytes(MiB / 2))
+      await sendFile(t, 'ops', randomBytes(MiB / 2))
+      await until(t, async () => { await look(); return fileFrames().length >= 10 })
+      const meanwhile = t.ask({ action: 'send', pane: '%1', to: 'api', text: 'and the notes' })
+      await until(t, async () => { await look(); return (await statusesOf(t)).every((s) => s.state === 'delivered') })
+      expect(await meanwhile).toMatchObject({ recipients: [{ name: 'api', state: 'delivered' }] })
+      const at = fileFrames().map((f) => f.at)
+      expect(at).toHaveLength(18)
+      for (let i = 0; i + 10 < at.length; i++) expect(at[i + 10] - at[i]).toBeGreaterThanOrEqual(1_100)
+      expect(most).toBe(4)
+      // The message waited for no turn of the files': it went before their eleventh frame could.
+      const delivers = bobs2[0].frames.filter((f) => f.action === 'deliver').map((f) => f.at)
+      expect(delivers).toHaveLength(2)
+      expect(Math.min(...delivers)).toBeLessThan(at[10])
+      t.service.stop()
+    })
+
+    it.each([
+      ['a daemon from before files', { error: 'UNKNOWN_ACTION', detail: 'Unknown Agent Messages request.' }, 'FILE_UNSUPPORTED', 'its computer\'s Harness cannot take files: update Harness on mb'],
+      ['its computer saying the harness was never put in the tab from there', { error: 'NOT_IN_TAB', detail: 'a recipient on this computer was not put in the shared tab from here' },
+        'NOT_IN_TAB', 'a recipient on this computer was not put in the shared tab from here'],
+    ])('fails a file to %s for good, sending it neither the file nor the message', async (_, begin, code, reason) => {
+      const t = memberOfTheirs()
+      t.service.start()
+      await t.settle()
+      const takes = bobTakes(await bobConnects(t), { begin })
+      expect(await sendFile(t, 'api', randomBytes(10))).toMatchObject({ recipients: [{ name: 'api', state: 'queued' }] })
+      await until(t, async () => { await takes.look(); return (await statusesOf(t))[0].state === 'failed' })
+      expect((await statusesOf(t))[0]).toMatchObject({ machineId: 'mb', state: 'failed', code, reason })
+      await vi.advanceTimersByTimeAsync(60_000)
+      await takes.look()
+      expect(takes.frames.map((f) => f.action)).toEqual(['file_begin'])
+      expect(readdirSync(join(t.stateDir, 'outgoing'))).toEqual([])
+      t.service.stop()
+    })
+
+    it('takes Bob\'s 2 MiB file whole and delivers his message with its File: line: its 32 chunks are no messages', async () => {
+      const t = memberOfTheirs()
+      t.service.start()
+      await t.settle()
+      const bob = await bobConnects(t)
+      const bytes = randomBytes(2 * MiB)
+      const message = bobsFile('m00000f1', bytes)
+      const answers = await bobAsks(t, bob, [{ action: 'file_begin', message },
+        ...Array.from({ length: 32 }, (_, index) => ({ action: 'file_chunk', messageId: message.id, index, data: piece(bytes, index) }))])
+      expect(answers.map((a) => a.answer)).toEqual([{ have: -1 }, ...Array.from({ length: 31 }, (_, have) => ({ have })), { whole: true }])
+      const path = join(t.receivedDir, message.id, 'build.zip')
+      expect(readFileSync(path).equals(bytes)).toBe(true)
+      // Bob's harness may send 30 messages in 10 minutes here: his file's chunks were none of them.
+      expect(await bob.ask({ action: 'deliver', message })).toEqual({ statuses: [expect.objectContaining({ messageId: message.id, agentId: 'lead', state: 'queued' })] })
+      expect(t.delivered).toEqual([['lead', expect.stringContaining(`[${message.id} from api · Bob's account · Claude Code · mb]\nhello\nFile: ${path} (2.0 MB)`)]])
+      expect(t.delivered[0][1].endsWith(`\nFile: ${path} (2.0 MB)`)).toBe(true)
+      expect(logged.filter((line) => line.startsWith('[agent-files] received')))
+        .toEqual([expect.stringMatching(new RegExp(`^\\[agent-files\\] received · ${2 * MiB} bytes · tab · \\d+\\.\\d s · ok$`))])
+      t.service.stop()
+    })
+
+    it('answers Bob\'s file frames at most 10 in any 1,100 ms, and those it would answer after their sender gave up at once, unread', async () => {
+      const t = memberOfTheirs()
+      t.service.start()
+      await t.settle()
+      const bob = await bobConnects(t)
+      const bytes = randomBytes(112 * CHUNK_BYTES)
+      const message = bobsFile('m00000f2', bytes)
+      const chunk = (index: number) => ({ action: 'file_chunk', messageId: message.id, index, data: piece(bytes, index) })
+      const answers = await bobAsks(t, bob, [{ action: 'file_begin', message }, ...Array.from({ length: 110 }, (_, index) => chunk(index))])
+      // A hundred in their turns: ten at once, then ten a window, the last within the 10 s a sender waits.
+      const paced = answers.slice(0, 100)
+      expect(paced.map((a) => a.answer)).toEqual([{ have: -1 }, ...Array.from({ length: 99 }, (_, have) => ({ have }))])
+      for (let i = 0; i + 10 < paced.length; i++) expect(paced[i + 10].at - paced[i].at).toBeGreaterThanOrEqual(1_100)
+      expect(paced[99].at - paced[0].at).toBeLessThan(10_000)
+      // The other eleven would have come after their sender gave up on them: refused as they came, and not written.
+      for (const a of answers.slice(100)) expect(a).toEqual({ answer: { error: 'RATE_LIMITED', detail: expect.any(String) }, at: paced[0].at })
+      expect(await bobAsk(t, bob, chunk(99))).toEqual({ have: 99 })
+      t.service.stop()
+    })
+
+    it('refuses Bob\'s sixth 20 MiB file in 10 minutes FILE_BUDGET, counting a file begun again once and each of his harnesses apart', async () => {
+      const t = memberOfTheirs({ bobs: 2 })
+      t.service.start()
+      await t.settle()
+      const bob = await bobConnects(t)
+      const big = (n: number, over: Record<string, unknown> = {}) => ({ action: 'file_begin', message: bobsFile(`m0000bb${n}`, 20 * MiB, over) })
+      const five = [1, 2, 3, 4, 5].map((n) => big(n))
+      // Begun again by a sender that lost the answers: the same five files.
+      expect((await bobAsks(t, bob, [...five, ...five])).map((a) => a.answer)).toEqual(Array(10).fill({ have: -1 }))
+      expect(await bobAsk(t, bob, big(6))).toEqual({ error: 'FILE_BUDGET', detail: expect.any(String) })
+      expect(existsSync(join(t.receivedDir, 'm0000bb6'))).toBe(false)
+      expect(await bobAsk(t, bob, big(7, { agentId: 'b0b00002' }))).toEqual({ have: -1 })
+      t.service.stop()
+    })
+
+    it('refuses a file whose sender the roster does not list under the account the relay stamped, writing nothing, and its chunks from another machine', async () => {
+      const t = memberOfTheirs({ more: ['private', 'side'], own: ['lead', 'side'], consent: ['lead'] })
+      t.service.start()
+      await t.settle()
+      const bob = await bobConnects(t), carols = await bobConnects(t, THEIRS, 'mc', 'u-carol', carol)
+      const bytes = randomBytes(10)
+      const begin = (message: unknown) => ({ action: 'file_begin', message })
+      const refused = await bobAsks(t, bob, [
+        // A harness the roster does not list; Carol's harness, from Bob's machine; this account's unshared harness; one this
+        // machine never put in Carol's tab; a header that is none, and one over 20 MiB; a chunk of no file begun.
+        begin(bobsFile('m00000r1', bytes, { agentId: 'ghost' })),
+        begin(bobsFile('m00000r2', bytes, { machineId: 'mc', agentId: 'c0c00001' })),
+        begin(bobsFile('m00000r3', bytes, {}, [{ machineId: 'm1', agentId: 'private', name: 'private' }])),
+        begin(bobsFile('m00000r4', bytes, {}, [{ machineId: 'm1', agentId: 'side', name: 'side' }])),
+        begin({ ...bobsFile('m00000r5', bytes), file: { name: 'build.zip', size: 10, sha256: 'x' } }),
+        begin(bobsFile('m00000r6', LIMITS.fileBytes + 1)),
+        { action: 'file_chunk', messageId: 'm00000r1', index: 0, data: bytes.toString('base64') },
+      ])
+      expect(refused.map((a) => a.answer.error)).toEqual(['REFUSED', 'REFUSED', 'REFUSED', 'NOT_IN_TAB', 'INVALID_FILE', 'FILE_TOO_LARGE', 'FILE_NOT_BEGUN'])
+      expect(existsSync(t.receivedDir)).toBe(false)
+      // Begun from Bob's machine, a file takes chunks from that machine alone.
+      const message = bobsFile('m00000r7', bytes)
+      expect(await bobAsk(t, bob, begin(message))).toEqual({ have: -1 })
+      expect(await bobAsk(t, carols, { action: 'file_chunk', messageId: message.id, index: 0, data: bytes.toString('base64') })).toMatchObject({ error: 'REFUSED' })
+      expect(await bobAsk(t, bob, { action: 'file_chunk', messageId: message.id, index: 0, data: bytes.toString('base64') })).toEqual({ whole: true })
+      expect(readFileSync(join(t.receivedDir, message.id, 'build.zip')).equals(bytes)).toBe(true)
+      t.service.stop()
+    })
+  })
 })
