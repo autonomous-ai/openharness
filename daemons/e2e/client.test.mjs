@@ -12,7 +12,7 @@ import { createRequire } from 'node:module'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { connect, http, REPO, until } from './client.mjs'
@@ -273,14 +273,14 @@ test('a process whose ADAPTER_DATA_DIR names another folder is refused at once, 
 })
 
 /**
- * The first http() to [state] in a child, as the helper loads once a process and this one's is loaded, with HOME at
- * [person] and the rest of its environment [env]: what the call ended with, and HOME after it.
+ * [call], an expression of [client]'s `http` and `until`, awaited in a child, as the helper loads once a process and
+ * this one's is loaded, with HOME at [person] and the rest of its environment [env]: what it ended with, and HOME after.
  */
-async function firstHttpInChild(state, person, env) {
+async function inChild(call, person, env, client = join(HERE, 'client.mjs')) {
   const { ADAPTER_DATA_DIR: _data, E2E_DIR: _dir, ...inherited } = process.env
   const child = spawn(process.execPath, ['--input-type=module', '-e',
-    `import { http } from ${JSON.stringify(pathToFileURL(join(HERE, 'client.mjs')).href)}
-     const outcome = await http(${JSON.stringify(state)}, 'GET', '/api/status').then(() => 'reached', (e) => e.message)
+    `import { http, until } from ${JSON.stringify(pathToFileURL(client).href)}
+     const outcome = await (${call}).then(() => 'reached', (e) => e.message)
      console.log(JSON.stringify({ outcome, home: process.env.HOME }))`],
   { env: { ...inherited, ...env, HOME: person }, stdio: ['ignore', 'pipe', 'inherit'], timeout: 20_000 })
   let stdout = ''
@@ -289,6 +289,8 @@ async function firstHttpInChild(state, person, env) {
   assert.equal(code, 0)
   return JSON.parse(stdout)
 }
+
+const status = (state) => `http(${JSON.stringify(state)}, 'GET', '/api/status')`
 
 /** A sandbox whose data folder holds a computer-id, and a person's home with none: the one case in which the helper's
  *  env.ts adopts the data folder's id into the home it runs in. The sandbox's home holds its own, as sandbox.mjs's
@@ -304,16 +306,37 @@ function sandboxWithId() {
 test('loading the helper leaves the person\'s home empty and the sandbox\'s computer-id in place, and gives HOME back', async () => {
   const { c, person } = sandboxWithId()
   // No socket in its data folder: the helper loaded, and found no daemon.
-  assert.deepEqual(await firstHttpInChild(c.state, person, { E2E_DIR: c.dir }), { outcome: 'fetch failed', home: person })
+  assert.deepEqual(await inChild(status(c.state), person, { E2E_DIR: c.dir }), { outcome: 'fetch failed', home: person })
   assert.deepEqual(readdirSync(person), [])
   assert.equal(readFileSync(join(c.dataDir, 'computer-id'), 'utf8'), 'data-folder-id\n')
 })
 
 test('with no E2E_DIR the helper is not loaded, as it would load in the person\'s home', async () => {
   const { c, person } = sandboxWithId()
-  const { outcome, home } = await firstHttpInChild(c.state, person, {})
+  const { outcome, home } = await inChild(status(c.state), person, {})
   assert.match(outcome, /E2E_DIR is not set/)
   assert.equal(home, person)
   assert.deepEqual(readdirSync(person), [])
   assert.equal(readFileSync(join(c.dataDir, 'computer-id'), 'utf8'), 'data-folder-id\n')
+})
+
+/** client.mjs in a checkout whose cli/node_modules has ws but no tsx, so the helper cannot load. */
+function clientWithoutTsx() {
+  const root = scratch('/tmp/hde2e-r-')
+  mkdirSync(join(root, 'daemons', 'e2e'), { recursive: true })
+  copyFileSync(join(HERE, 'client.mjs'), join(root, 'daemons', 'e2e', 'client.mjs'))
+  mkdirSync(join(root, 'cli', 'node_modules'), { recursive: true })
+  symlinkSync(join(REPO, 'cli', 'node_modules', 'ws'), join(root, 'cli', 'node_modules', 'ws'))
+  return join(root, 'daemons', 'e2e', 'client.mjs')
+}
+
+test('a helper that cannot load ends until at once, naming why, and gives HOME back', async () => {
+  const c = box()
+  c.state.ports.daemon = fake.port
+  const person = scratch('/tmp/hde2e-p-')
+  const wait = `until('harnessd ready', () => ${status(c.state)}, 10_000)`
+  const { outcome, home } = await inChild(wait, person, { E2E_DIR: c.dir }, clientWithoutTsx())
+  assert.doesNotMatch(outcome, /^timed out/)
+  assert.match(outcome, /Cannot find module 'tsx\/esm\/api'/)
+  assert.equal(home, person)
 })
