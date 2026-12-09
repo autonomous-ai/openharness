@@ -1333,8 +1333,8 @@ async function newerPtyFor(rootDir: string): Promise<PtyEntry | null> {
 function isInstalledCli(): boolean {
   const installedCli = join(env.ADAPTER_CLI_DIR, 'cli.js')
   try {
-    const running = statSync(SCRIPT_PATH)
-    const installed = statSync(installedCli)
+    const running = statSync(SCRIPT_PATH, { bigint: true })
+    const installed = statSync(installedCli, { bigint: true })
     return running.dev === installed.dev && running.ino === installed.ino
   } catch { return SCRIPT_PATH === installedCli }
 }
