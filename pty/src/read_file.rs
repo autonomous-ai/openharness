@@ -84,6 +84,7 @@ pub fn error_name(code: u32) -> String {
         33 => "ERROR_LOCK_VIOLATION",
         123 => "ERROR_INVALID_NAME",
         303 => "ERROR_DELETE_PENDING",
+        448 => "ERROR_UNTRUSTED_MOUNT_POINT",
         1920 => "ERROR_CANT_ACCESS_FILE",
         1921 => "ERROR_CANT_RESOLVE_FILENAME",
         _ => return code.to_string(),
@@ -202,7 +203,10 @@ mod windows {
         SECURITY_SQOS_PRESENT, VOLUME_NAME_DOS,
     };
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcessToken, ProcessRedirectionTrustPolicy,
+        SetProcessMitigationPolicy,
+    };
     use windows_sys::Win32::UI::Shell::GetUserProfileDirectoryW;
 
     use super::{Answer, Why, inside, named_as_expected, namespaced, typed_inside, verbatim};
@@ -271,6 +275,7 @@ mod windows {
     /// whose own final path was judged, opened again for reading and judged again; or the answer
     /// that refuses it.
     fn read(max: u64, path: &str) -> Result<(u64, Vec<u8>), Answer> {
+        follow_no_junction_a_user_made();
         let Some(folder) = account_folder() else {
             return Err(Answer::Refused {
                 why: Why::Outside,
@@ -286,7 +291,11 @@ mod windows {
         if !folder.may_hold(&full) {
             return Err(folder.refused(Why::Outside));
         }
-        // A link as the last name is followed, as on a Mac: what was opened is judged next.
+        // A link as the last name is followed, as on a Mac, and what was opened is judged next.
+        // A name in the folder can lead to another computer, with no right needed to make it, and
+        // Windows then contacts that computer; nothing of it is read, as its final path is
+        // outside. Windows 11 22H2 and later follows no junction an account that is no
+        // administrator made ([follow_no_junction_a_user_made]); older Windows keeps this limit.
         let judged = open(&verbatim(&full)).map_err(Answer::Missing)?;
         let handle = judged.as_raw_handle() as HANDLE;
         // A pipe or a device is never a file in the folder, so what it is tells nothing of what is
@@ -307,6 +316,22 @@ mod windows {
             .read_to_end(&mut bytes)
             .map_err(|err| Answer::Missing(err.raw_os_error().unwrap_or_default() as u32))?;
         Ok((size, bytes))
+    }
+
+    /// Windows' redirection trust policy on for this process, before anything is opened (Windows
+    /// 11 22H2 and later): an open then follows no junction an account that is no administrator
+    /// made, so no such name in the folder leads it anywhere else. Older Windows has no such
+    /// policy and refuses the call, and `read-file` goes on without it there, as it does if a
+    /// Windows that has it refuses: every open is still judged by its final path, so what a link
+    /// leads to outside is never read, and refusing every file instead would leave its sender
+    /// nothing to do about it.
+    fn follow_no_junction_a_user_made() {
+        // The policy's one flag word, EnforceRedirectionTrust its lowest bit.
+        let enforce: u32 = 1;
+        let policy = (&enforce as *const u32).cast();
+        unsafe {
+            SetProcessMitigationPolicy(ProcessRedirectionTrustPolicy, policy, size_of::<u32>())
+        };
     }
 
     /// The account's own temporary folder: its profile folder as Windows keeps it for this
@@ -769,6 +794,7 @@ mod tests {
             (33, "ERROR_LOCK_VIOLATION"),
             (123, "ERROR_INVALID_NAME"),
             (303, "ERROR_DELETE_PENDING"),
+            (448, "ERROR_UNTRUSTED_MOUNT_POINT"),
             (1920, "ERROR_CANT_ACCESS_FILE"),
             (1921, "ERROR_CANT_RESOLVE_FILENAME"),
             (0, "0"),
