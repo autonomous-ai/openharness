@@ -11,17 +11,19 @@
 import { deflateSync } from 'node:zlib'
 import { AgentClientError } from '../agentClient/daemon.js'
 import type { ControlEnd } from './controlHistory.js'
+import { INPUT_PIECE_BYTES, inputKind, inputPiece } from './input.js'
 import type { ShareToolLink, ToolLinkHandlers } from './toolLink.js'
-import { decodeTerminalLocal, encodeTerminalLocal, TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
-import { clientDescriptorFrom } from '../lib/terminalStreamManager.js'
+import { decodeTerminalLocal, encodeTerminalLocal, TERMINAL_LOCAL_PASTE_FILE_MAX_PAYLOAD_BYTES, TerminalBinaryKind,
+  type TerminalBinaryClear } from '../lib/terminalBinary.js'
+import { clientDescriptorFrom, UPLOAD_CHUNK_BYTES } from '../lib/terminalStreamManager.js'
 
 type Payload = Record<string, unknown>
 type Link = Pick<ShareToolLink, 'send' | 'sendBinary' | 'close'>
 
 /** Fixed words, each a log line of Share's own process: the tool connection's failure by its code, never its words. */
 export type ShareMeasure = 'write_stream_opened' | 'guest_takeover' | 'input_refused_read'
-  | 'input_refused_outer' | 'input_refused_agent' | 'revoke_closed_control' | 'write_granted_told' | `tool_link_failed ${string}`
-  | 'tool_link_lost'
+  | 'input_refused_outer' | 'input_refused_agent' | 'input_refused_piece' | 'input_refused_busy' | 'revoke_closed_control'
+  | 'write_granted_told' | `tool_link_failed ${string}` | 'tool_link_lost'
 export type GuestControl = { connId: string; held: true } | { connId: string; held: false; end: ControlEnd; by?: string }
 export interface GuestStreamsDeps {
   connect(handlers: ToolLinkHandlers): Promise<Link>
@@ -42,6 +44,11 @@ const DEFLATE_ABOVE = 1024
 const NAME_MAX = 64
 /** A guest whose name is nothing once cleaned, as the owner names an observer with none (owner.ts `receive`). */
 const UNNAMED = { kind: 'guest', name: 'Harness user' }
+/** What guests' half-joined frames may hold together, at most (`piece`): one frame a guest, each at most 512 KiB, and up
+ *  to 100 observers would be 50 MiB. Past it a new frame is refused until one completes. */
+const JOINING_MAX_BYTES = 16 * 1024 * 1024
+/** An upload's file name, at most: what a file system names a file with. */
+const FILENAME_MAX = 255
 
 /** A whole number from `min` to `max`, else undefined. */
 const whole = (value: unknown, min: number, max: number): number | undefined =>
@@ -89,6 +96,15 @@ const ON_STREAM = new Map<string, (payload: Payload) => Payload | null>([
     cols: whole(p.cols, 1, SMALL_MAX), rows: whole(p.rows, 1, SMALL_MAX) })],
   ['terminal_scroll', (p) => needs({ direction: p.direction === 'up' || p.direction === 'down' ? p.direction : undefined,
     lines: whole(p.lines, 1, SMALL_MAX) })],
+  // An image paste, a file or image drop: the owner's own chunked upload (#5035), no larger than the core's largest, a
+  // file's 20 MiB.
+  ['terminal_chunked_upload_begin', (p) => needs({
+    uploadKind: p.uploadKind === 'image' || p.uploadKind === 'file' ? p.uploadKind : undefined,
+    totalBytes: whole(p.totalBytes, 1, TERMINAL_LOCAL_PASTE_FILE_MAX_PAYLOAD_BYTES),
+    ...optional('filename', typeof p.filename === 'string' && p.filename.length >= 1 && p.filename.length <= FILENAME_MAX
+      ? p.filename : undefined),
+  })],
+  ['terminal_chunked_upload_cancel', () => ({})],
 ])
 
 /** A guest with a frame on the connection. `reopening`: its controlling stream was closed by its own open, which is
@@ -97,12 +113,19 @@ interface Guest { tag: string; held: boolean; reopening: boolean }
 /** `zlib`: the guest asked for its output deflated (`output`). */
 interface Request { connId: string; requestId: unknown; open: boolean; zlib: boolean }
 interface Stream { connId: string; controls: boolean; zlib: boolean }
+/** A guest's binary frame, joined from its pieces as they come: `next` is the piece it waits for. `parts` is null for a
+ *  frame refused or cut off, whose pieces are let go as they come, so its guest's next frame is read from its start. */
+interface Joining { parts: Buffer[] | null; next: number; pieces: number }
 
 export class GuestStreams {
   private readonly guests = new Map<string, Guest>()
   /** By tagged request id, until the core answers. */
   private readonly requests = new Map<string, Request>()
   private readonly streams = new Map<string, Stream>()
+  /** By guest: the frame being joined. */
+  private readonly joining = new Map<string, Joining>()
+  /** What `joining` holds, each frame counted at its most. */
+  private held = 0
   private live: Link | null = null
   private connecting: Promise<Link> | null = null
   private tags = 0
@@ -134,17 +157,39 @@ export class GuestStreams {
     this.live!.send(type, { streamId, ...typed })
   }
 
-  /** Keystrokes and pastes, on a stream the guest opened here; a read-path stream or another guest's reaches nothing. */
-  async binary(connId: string, bytes: Uint8Array): Promise<void> {
-    const frame = decodeTerminalLocal(bytes)
-    if (!frame || (frame.kind !== TerminalBinaryKind.input && frame.kind !== TerminalBinaryKind.paste)
-      || !this.owns(connId, frame.streamId)) return
-    // decodeTerminalLocal checked the whole frame, to its exact length: the bytes go on as they came.
-    this.live!.sendBinary(bytes)
+  /**
+   * A piece of a guest's binary frame (input.ts `inputPiece`). The guest's relay cuts every frame into pieces to cross
+   * the guest path (relay.ts) and sends them in order, nothing between them; here one frame a guest is joined at a time
+   * into the frame it cut, and goes on whole (`forward`). A piece out of turn, or not a piece, drops the guest's frame:
+   * only a broken or forged guest sends one.
+   */
+  async piece(connId: string, payload: Payload): Promise<void> {
+    const piece = inputPiece(payload), frame = this.joining.get(connId)
+    if (!piece || piece.piece !== (frame?.next ?? 0) || (frame && piece.pieces !== frame.pieces)) {
+      this.drop(connId)
+      this.deps.measure('input_refused_piece')
+      return
+    }
+    // A keystroke, as almost every frame is, holds nothing.
+    if (piece.pieces === 1) { this.forward(connId, piece.bytes); return }
+    if (!frame) {
+      const most = piece.pieces * INPUT_PIECE_BYTES, refused = this.held + most > JOINING_MAX_BYTES
+      if (refused) this.deps.measure('input_refused_busy')
+      else this.held += most
+      this.joining.set(connId, { parts: refused ? null : [piece.bytes], next: 1, pieces: piece.pieces })
+      return
+    }
+    frame.parts?.push(piece.bytes)
+    if (++frame.next < frame.pieces) return
+    const { parts } = frame
+    this.drop(connId)
+    if (parts) this.forward(connId, Buffer.concat(parts))
   }
 
-  /** The guest's streams are closed on the connection before it is told, so no keystroke of its lands after. */
+  /** The guest's streams are closed on the connection before it is told, so no keystroke of its lands after; a frame it
+   *  had half sent goes with them. */
   async closeGuest(connId: string, end: ControlEnd): Promise<void> {
+    this.drop(connId)
     const guest = this.guests.get(connId)
     if (!guest) return
     this.guests.delete(connId)
@@ -206,6 +251,26 @@ export class GuestStreams {
       client: clientDescriptorFrom({ kind: 'guest', name: guest.name.slice(0, NAME_MAX) }) ?? UNNAMED,
     })
     if (takeover) this.deps.measure('guest_takeover')
+  }
+
+  /** A whole frame of a guest's: keystrokes, a paste or an upload's chunk, on a stream the guest opened here; a
+   *  read-path stream's or another guest's reaches nothing. */
+  private forward(connId: string, bytes: Uint8Array): void {
+    const frame = decodeTerminalLocal(bytes)
+    if (!frame || !inputKind(frame.kind) || !this.owns(connId, frame.streamId)) return
+    // A chunk larger than the core's own (UPLOAD_CHUNK_BYTES) would only fail the upload there: it goes no further.
+    const chunk = frame.kind === TerminalBinaryKind.imagePaste || frame.kind === TerminalBinaryKind.pasteFile
+    if (chunk && frame.bytes.length > UPLOAD_CHUNK_BYTES) return
+    // decodeTerminalLocal checked the whole frame, to its exact length: the bytes go on as they came.
+    this.live!.sendBinary(bytes)
+  }
+
+  /** The guest's half-joined frame goes, and what it held with it. */
+  private drop(connId: string): void {
+    const frame = this.joining.get(connId)
+    if (!frame) return
+    this.joining.delete(connId)
+    if (frame.parts) this.held -= frame.pieces * INPUT_PIECE_BYTES
   }
 
   private guestOf(connId: string): Guest {
@@ -290,6 +355,10 @@ export class GuestStreams {
     for (const [connId, guest] of this.guests) if (guest.held) this.deps.control({ connId, held: false, end: 'disconnected' })
     this.streams.clear()
     this.guests.clear()
+    // A half-joined frame has no stream left to go to. What it held goes now, and the rest of its pieces, still on their
+    // way, are let go as they come: they are no guest's fault.
+    for (const frame of this.joining.values()) frame.parts = null
+    this.held = 0
   }
 
   private output(bytes: Uint8Array): void {

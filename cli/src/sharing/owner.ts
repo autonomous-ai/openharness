@@ -268,8 +268,8 @@ export class HarnessShareOwner {
       return
     }
     if (write) {
-      // Keystrokes and pastes reach only a stream this guest opened on the tool connection.
-      if (frame.type === 'binary') { await this.guests.binary(connId, Buffer.from(String(p.bytes), 'base64')); return }
+      // Keystrokes, pastes and an upload's chunks, in pieces, reach only a stream this guest opened on the tool connection.
+      if (frame.type === 'binary') { await this.guests.piece(connId, p); return }
       // Only an open that says whether it takes control is a write guest's, whatever else it names; one with no key is
       // every open an older Desktop sends, and stays read (#5035, answer 3). Any other frame goes by the stream it names.
       if (frame.type === 'terminal_open' ? typeof p.takeover === 'boolean'
