@@ -2440,6 +2440,32 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
       t.service.stop()
     })
 
+    it('takes Bob\'s message with a file only once the file is whole here under its header, counting no try toward his limit', async () => {
+      const t = memberOfTheirs()
+      t.service.start()
+      await t.settle()
+      const bob = await bobConnects(t)
+      const bytes = randomBytes(10)
+      const message = bobsFile('m00000d1', bytes)
+      const deliver = (m: unknown) => ({ action: 'deliver', message: m })
+      // Tried again and again before its file is here: as many times as his harness may send messages in 10 minutes.
+      for (const a of await bobAsks(t, bob, Array.from({ length: 30 }, () => deliver(message)))) expect(a.answer).toMatchObject({ error: 'FILE_INCOMPLETE' })
+      expect(await bobAsk(t, bob, { action: 'file_begin', message })).toEqual({ have: -1 })
+      expect(await bobAsk(t, bob, deliver(message))).toMatchObject({ error: 'FILE_INCOMPLETE' })
+      expect(await bobAsk(t, bob, { action: 'file_chunk', messageId: message.id, index: 0, data: bytes.toString('base64') })).toEqual({ whole: true })
+      // Whole, but under another header than the one this message names.
+      expect(await bobAsk(t, bob, deliver({ ...message, file: { ...message.file, name: 'other.zip' } }))).toMatchObject({ error: 'FILE_INCOMPLETE' })
+      expect(t.delivered).toEqual([])
+      expect(await historyOf(t)).toEqual([])
+      expect(await bobAsk(t, bob, deliver(message))).toEqual({ statuses: [expect.objectContaining({ messageId: message.id, agentId: 'lead', state: 'queued' })] })
+      const path = join(t.receivedDir, message.id, 'build.zip')
+      expect(t.delivered).toEqual([['lead', expect.stringContaining(`\nhello\nFile: ${path} (10 B)`)]])
+      // Handed over again after a lost reply: the same delivery, not a second.
+      expect(await bobAsk(t, bob, deliver(message))).toEqual({ statuses: [expect.objectContaining({ messageId: message.id, state: 'queued' })] })
+      expect(t.delivered).toHaveLength(1)
+      t.service.stop()
+    })
+
     it('answers Bob\'s file frames at most 10 in any 1,100 ms, and those it would answer after their sender gave up at once, unread', async () => {
       const t = memberOfTheirs()
       t.service.start()
