@@ -117,6 +117,11 @@ pub fn temp_folder<'a>(entries: &[&'a str]) -> Option<&'a str> {
     value("TEMP").or_else(|| value("TMP"))
 }
 
+/// The `NAME=value` entries of an environment block as `CreateEnvironmentBlock` gives it.
+pub fn block_entries(_block: &[u16]) -> Option<Vec<String>> {
+    unimplemented!()
+}
+
 /// Whether `path` is inside `folder`, both final paths as Windows names them: the folder (its
 /// trailing separators dropped) and a separator begin the path, and a name follows. Final paths
 /// name things as the disk keeps them, so they are compared as they are: in a folder whose names
@@ -553,6 +558,23 @@ mod tests {
         assert_eq!(temp_folder(&[r"TMP=C:\b", r"Temp=C:\a"]), Some(r"C:\a"));
         assert_eq!(temp_folder(&[r"=C:=C:\w", r"tmp=C:\b", r"PATH=C:\p"]), Some(r"C:\b"));
         assert_eq!(temp_folder(&[r"=TEMP=C:\w", r"TEMPDIR=C:\c", r"XTMP=C:\d", "TEMP"]), None);
+    }
+
+    #[test]
+    fn an_environment_block_is_read_whole_or_not_at_all() {
+        let units = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        assert_eq!(
+            block_entries(&units("TEMP=C:\\Users\\Đức\\Temp\0TMP=C:\\b\0\0")),
+            Some(vec![r"TEMP=C:\Users\Đức\Temp".to_owned(), r"TMP=C:\b".to_owned()])
+        );
+        // The empty entry ends it: what follows is not the block's.
+        assert_eq!(block_entries(&units("A=1\0\0B=2\0\0")), Some(vec!["A=1".to_owned()]));
+        assert_eq!(block_entries(&units("\0\0")), Some(vec![]));
+        // A unit that is no UTF-16, in TEMP or in any other entry: no entries at all.
+        let temp: Vec<u16> = [units(r"TEMP=C:\"), vec![0xD800], units("\0\0")].concat();
+        assert_eq!(block_entries(&temp), None);
+        let other: Vec<u16> = [units("X="), vec![0xDC00], units("\0TEMP=C:\\a\0\0")].concat();
+        assert_eq!(block_entries(&other), None);
     }
 
     #[test]
