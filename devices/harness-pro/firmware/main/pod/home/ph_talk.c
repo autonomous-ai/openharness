@@ -78,7 +78,7 @@ void ph_talk_scene(pod_out_frame_t *f, const char *engine, const char *name, boo
     const int cx = 360, foot = PET_FOOT;
     const pod_scene_t scene = sending ? POD_SCENE_SEND : POD_SCENE_LISTEN;
     const int side = 260, h = pod_pet_ink_h(engine, scene, side, 16);   // ph_room_pet's own pet, at 2x
-    if (h) pod_pet_draw(s, cx - side / 2, foot - h / 2 - side / 2, side, engine, scene, now_ms, started_ms, 16);
+    if (h) pod_pet_draw_black(s, cx - side / 2, foot - h / 2 - side / 2, side, engine, scene, now_ms, started_ms, 16);   // on black (#4912)
     if (!sending) pod_hit_add(f, 0, 0, POD_W, POD_W, POD_A_TALK, 0);   // LAST: hits are scanned last to first, so nothing steals the send
 }
 

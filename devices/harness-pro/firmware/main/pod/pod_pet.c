@@ -20,22 +20,26 @@ const ht_pet_t *pod_pet_for(const char *engine)
         if (!strcmp(engine, ht_pets[i].engine)) return &ht_pets[i];
     return NULL;
 }
-// The ASK scene of an engine (NULL: the small pet's asking loop plays).
-static const ht_pet_scene_t *pod_ask_scene_for(const char *engine)
+// The pet the black screens draw (#4912): Codex's black twin (the same cells and timing, a black palette and an edge patch), else the pet itself.
+static const ht_pet_t *black_twin(const ht_pet_t *pet) { return pet == &pod_codex_pet ? &pod_codex_pet_black : pet; }
+// The ASK scene of an engine (NULL: the small pet's asking loop plays); `black`: its black twin where it has one.
+static const ht_pet_scene_t *pod_ask_scene_for(const char *engine, bool black)
 {
     if (!strcmp(engine, "claude")) return &pod_claude_ask;
-    if (!strcmp(engine, "codex")) return &pod_codex_ask;
+    if (!strcmp(engine, "codex")) return black ? &pod_codex_ask_black : &pod_codex_ask;
     return NULL;
 }
-static const ht_pet_scene_t *scene_of(const ht_pet_t *pet, pod_scene_t which)
+// `black` only for the art draw() plays: layout, extents and timing always come from the warm scene.
+static const ht_pet_scene_t *scene_of(const ht_pet_t *pet, pod_scene_t which, bool black)
 {
+    if (black) pet = black_twin(pet);
     switch (which) {
     case POD_SCENE_WORK: return pet->working_scene;
     case POD_SCENE_WORK_ALT: return pet->working_alt ? pet->working_alt : pet->working_scene;
     case POD_SCENE_RELAX: return pet->relaxing_scene;
     case POD_SCENE_LISTEN: return pet->listening_scene;
     case POD_SCENE_SEND: return pet->sending_scene;
-    case POD_SCENE_ASK: return pod_ask_scene_for(pet->engine);
+    case POD_SCENE_ASK: return pod_ask_scene_for(pet->engine, black);
     default: return NULL;
     }
 }
@@ -43,13 +47,13 @@ bool pod_pet_has(const char *engine, pod_scene_t scene)
 {
     const ht_pet_t *pet = pod_pet_for(engine);
     if (!pet) return false;
-    return scene == POD_SCENE_REST || scene == POD_SCENE_ASK || scene_of(pet, scene) != NULL;
+    return scene == POD_SCENE_REST || scene == POD_SCENE_ASK || scene_of(pet, scene, false) != NULL;
 }
 unsigned pod_pet_runs(const char *engine, pod_scene_t scene)
 {
     const ht_pet_t *pet = pod_pet_for(engine);
     if (!pet) return 1 + (pod_mark(engine) ? 1u : POD_DEFAULT_MARK_RUNS);   // the pale cover and the mark
-    const ht_pet_scene_t *c = scene_of(pet, scene);
+    const ht_pet_scene_t *c = scene_of(pet, scene, false);
     if (!c) return 1;                                   // the small pet, straight on the glass
     return 1 + (c->overlay ? 1 : 0) + (c->bars ? 3 : 0) + (c->waves ? 2u * c->waves->count : 0u) +
            (c->shapes ? c->shapes->count : 0u);
@@ -288,7 +292,7 @@ static uint32_t next_step_ms(const char *engine, pod_scene_t scene, uint32_t clo
 {
     const ht_pet_t *pet = pod_pet_for(engine);
     if (!pet) return 1000;   // a still logo: only the screen's own clocks move
-    const ht_pet_scene_t *e = scene_of(pet, scene);
+    const ht_pet_scene_t *e = scene_of(pet, scene, false);
     if (scene == POD_SCENE_ASK) return beat ? POD_PH_ANIM_MS - clock_ms % POD_PH_ANIM_MS : POD_PET_STEP_MS;   // the room's "?" bubble bobs: every beat (the cards' ASK is not redrawn by this)
     unsigned n = e ? e->steps : ht_pet_steps(pet), step_ms = 0, from = 0, k;
     bool hold = false;   // SEND holds its last step instead of wrapping
@@ -370,7 +374,7 @@ int pod_pet_ink_h(const char *engine, pod_scene_t scene, int side, unsigned zoom
     if (zmax > 8) side = side * (int)zmax / 8;
     const bool hd = is_hd(pet);
     zmax = hd ? 16 : 2 * zmax;
-    const ht_pet_scene_t *e = scene_of(pet, scene);
+    const ht_pet_scene_t *e = scene_of(pet, scene, false);
     if (!e) {   // the small pet (play_rest): the ink of the loop's first frame at the zoom it picks
         ht_pet_state_t state = HT_PET_IDLE;
         if (scene == POD_SCENE_ASK && loops_differ(pet, HT_PET_ASKING, HT_PET_IDLE)) state = HT_PET_ASKING;
@@ -402,7 +406,7 @@ static void put_ask_bubble(const ctx_t *c, int from, unsigned loop_ms, uint32_t 
     int y = clampi(top + 6 + bob, imax(top, c->by), c->by + c->side - pod_ask_bubble.rows);
     pod_cell16(s, x, y, &pod_ask_bubble, u < 125 ? 10u : u < 250 ? 13u : 16u);
 }
-enum { DRAW_BEAT = 1, DRAW_FLAT = 2 };
+enum { DRAW_BEAT = 1, DRAW_FLAT = 2, DRAW_BLACK = 4 };   // DRAW_BLACK: the pet's black twin where it has one (the black screens)
 static void draw(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
                  uint32_t clock_ms, uint32_t started_ms, uint32_t ground_rgb, unsigned zoom8, unsigned flags)
 {
@@ -420,14 +424,15 @@ static void draw(ht_scene_t *s, int x, int y, int side, const char *engine, pod_
     // Codex's frames are HD (pets_codex.c, K = 1.6 of the 192 x 208 art): drawn at 1x or below, in a square that is still the 2x one.
     const bool hd = is_hd(pet);
     ctx_t c = {s, x, y, side, x, y, 16, hd ? 16u : 2 * zmax, ground_rgb, (flags & DRAW_FLAT) != 0, (flags & DRAW_BEAT) != 0, hd};
-    const ht_pet_scene_t *e = scene_of(pet, scene);
+    const bool black = (flags & DRAW_BLACK) != 0;
+    const ht_pet_scene_t *e = scene_of(pet, scene, false);   // the warm scene places, sizes and times the art, so the twin lands exactly where it would
     const int first = s->count;
     const bool ask = scene == POD_SCENE_ASK && zoom8 == 16;   // the Agent room's "?" bubble
     const uint32_t age = (int32_t)(clock_ms - started_ms) >= 0 ? clock_ms - started_ms : 0;
     if (!e) {
         ht_pet_state_t state = HT_PET_IDLE;
         if (scene == POD_SCENE_ASK && loops_differ(pet, HT_PET_ASKING, HT_PET_IDLE)) state = HT_PET_ASKING;
-        play_rest(&c, pet, state, clock_ms);
+        play_rest(&c, black ? black_twin(pet) : pet, state, clock_ms);
         if (ask) put_ask_bubble(&c, first, ht_pet_steps(pet) * pet->step_ms[state], age);
         return;
     }
@@ -443,11 +448,12 @@ static void draw(ht_scene_t *s, int x, int y, int side, const char *engine, pod_
         const uint32_t step_ms = beat_step_ms(e->step_ms, c.beat);
         step = age / step_ms >= e->steps ? e->steps - 1u : age / step_ms;
     } else step = scene_clock_step(e, clock_ms, c.beat);
-    play_scene(&c, e, level, step, clock_ms);
+    play_scene(&c, black ? scene_of(pet, scene, true) : e, level, step, clock_ms);
     if (ask) put_ask_bubble(&c, first, e->steps * e->step_ms, age);
 }
 
-// Pets (the beat, white ground), Pets over a ground of one colour (the beat, and a frame below 1x baked), and the clock-stepped variant.
+// Pets (the beat, white ground), Pets over a ground of one colour (the beat, and a frame below 1x baked), Pets on the black screens, and the
+// clock-stepped variant.
 void pod_pet_draw(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
                   uint32_t clock_ms, uint32_t started_ms, unsigned zoom8)
 {
@@ -456,7 +462,12 @@ void pod_pet_draw(ht_scene_t *s, int x, int y, int side, const char *engine, pod
 void pod_pet_draw_flat(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
                        uint32_t clock_ms, uint32_t started_ms, uint32_t ground_rgb, unsigned zoom8)
 {
-    draw(s, x, y, side, engine, scene, clock_ms, started_ms, ground_rgb, zoom8, DRAW_BEAT | DRAW_FLAT);
+    draw(s, x, y, side, engine, scene, clock_ms, started_ms, ground_rgb, zoom8, DRAW_BEAT | DRAW_FLAT | (ground_rgb == 0x000000 ? DRAW_BLACK : 0u));   // the Recap's black
+}
+void pod_pet_draw_black(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
+                        uint32_t clock_ms, uint32_t started_ms, unsigned zoom8)
+{
+    draw(s, x, y, side, engine, scene, clock_ms, started_ms, 0xffffff, zoom8, DRAW_BEAT | DRAW_BLACK);   // the waves' ground stays white (#4941)
 }
 void pod_pet_draw_on(ht_scene_t *s, int x, int y, int side, const char *engine, pod_scene_t scene,
                      uint32_t clock_ms, uint32_t started_ms, uint32_t ground_rgb, unsigned zoom8)

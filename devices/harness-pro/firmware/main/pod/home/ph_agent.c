@@ -30,7 +30,7 @@ int ph_room_pet(ht_scene_t *s, const pod_model_t *m, const pod_agent_t *a, pod_s
         return foot - 80;
     }
     int cy = foot - h / 2;
-    pod_pet_draw(s, cx - side / 2, cy - side / 2, side, a->engine, scene, now_ms, started_ms, 16);
+    pod_pet_draw_black(s, cx - side / 2, cy - side / 2, side, a->engine, scene, now_ms, started_ms, 16);   // the room is black: no warm rim (#4912)
     return foot - h;
 }
 

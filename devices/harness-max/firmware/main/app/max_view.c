@@ -502,7 +502,7 @@ static uint32_t pet_at(ht_scene_t *s, const char *engine, pod_scene_t scene, int
         // The player reads an age past int32 as 0, which would freeze the "?" bubble after 24.8 days up: the start
         // keeps only the clock's top bit, so the age stays below 2^31 (and is the clock itself before then).
         const uint32_t started = now_ms & 0x80000000u;
-        pod_pet_draw(s, cx - side / 2, feet - ink / 2 - side / 2, side, engine, scene, now_ms, started, PET_ZOOM8);
+        pod_pet_draw_black(s, cx - side / 2, feet - ink / 2 - side / 2, side, engine, scene, now_ms, started, PET_ZOOM8);   // the glass is black (#4912)
         return pod_pet_next_beat_ms(engine, scene, now_ms, started);
     }
     if (!pod_logo_draw(s, cx - MARK / 2, feet - MARK, MARK, engine)) {
