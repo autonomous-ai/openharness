@@ -288,7 +288,7 @@ static void needs_voice_checks(void) {
     assert(page_is("A") && !s.voice_open && !sends && !strcmp(needs.line, "Not sent. Try again.") && s.voice_return == HOME);
     audio_active = false; talk("A");
 
-    // Reached: that agent's face, whatever other rows wait behind the bell (Diego, 2026-12-03). An agent off the roster has
+    // Reached: that agent's face, whatever other Needs you rows wait (Diego, 2026-12-03). An agent off the roster has
     // none: the page of the next row that waits on the person, also one that was set aside, else where the screen came
     // from. The list without the card comes first, or is lost: its page is not shown again.
     static const struct { const char *rows, *after; const char *page; } reached[] = {
@@ -310,12 +310,12 @@ static void needs_voice_checks(void) {
         // It came by itself: a finger on its way to the page starts no voice on it (the guard begins now).
         else if (on) { needs_closed(); assert(s.view == AGENT && s.active == 0 && gesture == (int)now); }
         else assert(back_where_it_came_from() && s.active == -1);
-        // A card whose list was lost is behind the bell, and does not come by itself.
+        // A card whose list was lost stays a Needs you row the pill counts, and does not come by itself.
         if (lost && !reached[k].page) assert(needs_row(id)->state == HT_NEED_ASIDE && !needs.sending[0]);
         if (strchr(reached[k].rows, 'p')) assert(needs_row("p")->state != HT_NEED_OPENED);
         if (reached[k].page) { dispatch((action_t){.kind = A_NEED_ASIDE}); assert(back_where_it_came_from()); }
     }
-    // C7: the page a Voice that reached brings by itself was seen by nobody, so a `once` row there still counts on the bell.
+    // C7: the page a Voice that reached brings by itself was seen by nobody, so a `once` row there still counts on the pill.
     needs_up("ab"); said("a");
     ht_need_t next = *needs_row("b"); next.once = true; ui_needs_replace(&next, 1, 1);
     now += 40; routed(false); assert(came_back("b") && ht_needs_bell(&needs) == 1);
@@ -403,7 +403,8 @@ static void needs_voice_checks(void) {
     needs_list("b"); routed(true); needs_closed(); assert(s.view == AGENT && s.active == 0);
 
     // The card ends while it records: the recording goes on and is sent as it was pinned. Reached, its agent's face, else
-    // the next page; else one that was up before it. What is behind the bell or was set aside stays there (decision 2).
+    // the next page; else one that was up before it. What waits in the Needs you rows or was set aside stays there
+    // (decision 2).
     for (int others = 0; others < 4; others++) for (int on = 0; on < 2; on++) for (int end = 0; end < 6; end++) {
         const char *id = on ? "A" : "a";
         needs_up(on ? others ? "Ab" : "A" : others ? "ab" : "a"); s.active = -1;
@@ -444,7 +445,7 @@ static void needs_voice_checks(void) {
     needs_up("A"); talk("A"); needs_list("Ab"); assert(s.view == VOICE); boot_tap(); assert(came_back("A") && needs.count == 2);
 
     // Unplugged, whatever it is at: nothing is sent, the rows go with the session, and the dial is at home as after any
-    // voice. Plugged in again the card is behind the bell and nothing is on its way.
+    // voice. Plugged in again the card is a Needs you row the pill counts, and nothing is on its way.
     for (int at = 0; at < 4; at++) {
         needs_up("Ab"); press("A"); action_t start = queued;
         if (at) { work(queued); now += 5000; }

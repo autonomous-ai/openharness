@@ -270,7 +270,7 @@ int main(int argc,char **argv) {
     ui_focus_project("b");assert(!strcmp(s.pending_focus,"b") && s.view==MESSAGE);
     b_known=true;ui_focus_project("b");assert(s.view==QUESTION && s.q.loading && !strcmp(s.q.agent,"b"));
     // A question does NOT change the screen — the home face shows it in the recap's place — but it
-    // does wake the display, and it still counts in the bell until it is answered.
+    // does wake the display and files a notice. The round counts it nowhere: the pill counts only Needs you rows.
     reset(false);view(HOME);wakes=0;notices=0;
     assert(ui_question_show("b","Other","M2","q-b2",NULL,false) && s.view==HOME && wakes==1 && notices==1);
     // Filed again with no ring (tier list: a question the dial was told, back on its drawer): no wake, no beep, the

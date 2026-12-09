@@ -122,7 +122,7 @@ static void drafted(const char *letters,const char *card){
 }
 static void command(ht_draft_op_t op){assert(ht_draft_command(&draft,op,1,0,ms()));}
 static void needs_checks(void){
-    // Send, as a voice that reached: that agent's face, whatever other rows wait behind the bell (Diego, 2026-12-03); an
+    // Send, as a voice that reached: that agent's face, whatever other Needs you rows wait (Diego, 2026-12-03); an
     // agent off the roster has none: the page of the next row that waits on the person, else where the screen came from.
     // The list without the card comes first, or is lost, or came while the draft was read. Learned by asking how it stands
     // too.
@@ -146,7 +146,7 @@ static void needs_checks(void){
         if(lost==1)assert(card_state()!=HT_NEED_AHEAD && card_state()!=HT_NEED_BEHIND);
     }
     // Discard, or the close of one that was refused: the page. Its row gone while it was read: a page that was up before it,
-    // else where the screen came from. What is behind the bell stays there.
+    // else where the screen came from. What waits in the Needs you rows stays there.
     for(int gone=0;gone<2;gone++)for(int others=0;others<3;others++){
         drafted(others?"Ab":"A","A");if(others==2)needs.row[1].state=HT_NEED_OPENED;
         if(gone)needs_list(others?"b":"");
