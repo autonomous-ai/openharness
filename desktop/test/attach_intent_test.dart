@@ -274,9 +274,11 @@ void main() {
     // the terminal — which is the frame this checks.
     expect(conn.opens, isEmpty, reason: 'nothing left to open');
     expect(
-      opened.single.containsKey('takeover'),
-      isFalse,
-      reason: 'absent is the takeover an open has always been',
+      opened.single['takeover'],
+      isTrue,
+      // Said explicitly since #5035; the daemon reads `takeover !== false`,
+      // so a person's open takes the terminal as it always has.
+      reason: 'a person\'s open asks for the terminal itself',
     );
     await finish(tester);
   });
@@ -322,8 +324,8 @@ void main() {
     await session.reopen(force: true);
     expect(sent, hasLength(2), reason: 'it asked again');
     expect(
-      sent.last.containsKey('takeover'),
-      isFalse,
+      sent.last['takeover'],
+      isTrue,
       reason: 'and asked for the terminal itself this time',
     );
   });
@@ -366,8 +368,8 @@ void main() {
 
     expect(conn.opens, hasLength(2), reason: 'both asked again');
     expect(
-      conn.opens.any((o) => o.containsKey('takeover')),
-      isFalse,
+      conn.opens.every((o) => o['takeover'] == true),
+      isTrue,
       reason: 'and asked for the terminals themselves',
     );
     await finish(tester);
@@ -450,8 +452,8 @@ void main() {
 
       expect(conn.opens, hasLength(2), reason: 'both tiles opened');
       expect(
-        conn.opens.any((o) => o.containsKey('takeover')),
-        isFalse,
+        conn.opens.every((o) => o['takeover'] == true),
+        isTrue,
         reason: 'and both asked for the terminal itself',
       );
       await finish(tester);
@@ -508,8 +510,8 @@ void main() {
       final opened0 = conn.opens.where((o) => o['agentId'] == 'a0');
       expect(opened0, hasLength(1));
       expect(
-        opened0.single.containsKey('takeover'),
-        isFalse,
+        opened0.single['takeover'],
+        isTrue,
         reason: 'a refusal must not spend the claim',
       );
       await finish(tester);
@@ -523,11 +525,8 @@ void main() {
       await machineAnswers(tester, about: 'a1');
 
       expect(
-        conn.opens
-            .where((o) => o['agentId'] == 'a0')
-            .single
-            .containsKey('takeover'),
-        isFalse,
+        conn.opens.where((o) => o['agentId'] == 'a0').single['takeover'],
+        isTrue,
         reason: 'the tab in front took its terminal',
       );
       expect(
@@ -561,8 +560,8 @@ void main() {
       final asked = conn.opens.where((o) => o['agentId'] == 'a1');
       expect(asked, hasLength(1), reason: 'the tile asked again');
       expect(
-        asked.single.containsKey('takeover'),
-        isFalse,
+        asked.single['takeover'],
+        isTrue,
         reason: 'and this time it asked for the terminal itself',
       );
       expect(
@@ -656,8 +655,8 @@ void main() {
       final asked = conn.opens.where((o) => o['agentId'] == 'a1');
       expect(asked, hasLength(1), reason: 'arriving asked again');
       expect(
-        asked.single.containsKey('takeover'),
-        isFalse,
+        asked.single['takeover'],
+        isTrue,
         reason: 'and asked for the terminal itself this time',
       );
       await finish(tester);
