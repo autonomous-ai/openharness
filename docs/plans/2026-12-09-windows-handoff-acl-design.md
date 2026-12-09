@@ -29,8 +29,12 @@ conversation's transcript. Make the folder and its files owner-only on Windows t
   `…_TIMEOUT`) and throws `HandoffError('HANDOFF_UNAVAILABLE')`. Each command bounded at 2 s (the request has 5 s,
   `HANDOFF_DEADLINE_MS`). A failed whoami is not kept: the next publication tries again.
 - `publishHandoff` (`lib/handoffPublication.ts`) takes an optional `privateFolder`; it is called right after the
-  handoff folder is made and trusted, before the ignore file or any stage is written in it, on every publication (an
-  existing folder from an earlier release is fixed on its next publication).
+  handoff folder is made and trusted, before the ignore file or any stage is written in it (an existing folder from an
+  earlier release is fixed on its next publication).
+- Once a process for a folder (review, Builder01): icacls walks every file in the folder and a handoff's stages stay, so
+  a folder is remembered by its path and file id (64 at most) and not made private again; one removed and made again
+  (another id) is. Then the folder's access list is read back (`icacls /save`, SDDL by SID): a DACL not protected, or
+  any allowed entry for another account (an explicit one `/grant:r` leaves included), holds with `ACL_OPEN` (PM).
 - `createHandoffPublisher` (`core/handoffPublication.ts`) passes one, made on Windows (`hostPlatform() === 'win32'`)
   with `runGuestCommand` and `console.warn`; none elsewhere.
 - The core spawns `icacls.exe` and `whoami.exe` (System32, by `systemProgram`), on Windows only, once per publication
