@@ -82,8 +82,7 @@ describe('the dial skill', () => {
     expect(file![2]).toContain('\n    harness device notify "<the ask>" --suggest "<your recommendation, a few words>" --proceeding   (or --waiting)\n')
   })
 
-  // The dial climb's v3 (#4819), cli/evals/dial-skill/flow-climb/v3/SKILL.md on feat/dial-eval-climb, as it passed the
-  // locked test set.
+  // The dial climb's v3 (#4819), cli/evals/dial-skill/flow-climb/v3/SKILL.md, as it passed the locked test set.
   it('Claude Code\'s text is the climb\'s v3, byte for byte', () => {
     expect(DIAL_SKILL_DESCRIPTION).toBe(DESCRIPTION)
     expect(CLAUDE_SKILL).toBe(`---

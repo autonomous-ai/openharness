@@ -27,28 +27,19 @@ const MARKER_START = '# Written by Harness.'
  *  the text around it, so a later release's text still reads as Harness's and is written over. */
 const DIAL_SKILL_MARKER = `${MARKER_START} Remove it with harness device claude disable or harness device codex disable.`
 
-/** What Codex's text says of its own: its description, when to ring, which needs and how many cards, and how to answer
- *  and close a card. */
-interface Rules {
-  description: string
-  when: string
-  needs: string
-  answer: string
-}
-
-/** Codex's text, with its ask placeholder in the notify example and its rules. The description is quoted: its `: `
- *  ends a plain YAML scalar, and the engine would skip the skill without a word. */
-const skillText = (ask: string, rules: Rules): string => `---
+/** Codex's text, its v3 as CLI shipped it before the needs text: one notice for the ask the work waits on most. The
+ *  description is quoted: its `: ` ends a plain YAML scalar, and the engine would skip the skill without a word. */
+const CODEX_SKILL = `---
 name: dial
-description: ${JSON.stringify(rules.description)}
+description: ${JSON.stringify(CODEX_SKILL_DESCRIPTION)}
 ${DIAL_SKILL_MARKER}
 ---
 
 The person has a Harness dial on their desk. It tells them an agent needs them, so they never have to ask.
 
-${rules.when}
+Before you end a turn that leaves the person something to decide, answer or do, run once:
 
-    harness device notify "${ask}" --suggest "<your recommendation, a few words>" --waiting
+    harness device notify "<the ask first, then why, a few sentences>" --suggest "<your recommendation, a few words>" --waiting
 
 When a decision comes up mid-turn and you can go on with your recommendation, run it with --proceeding and keep
 working.
@@ -59,37 +50,25 @@ working.
 - \`--waiting\`: when the person's own instructions say this must wait for them; when you cannot go on without them (a
   key, a code, a VPN, a sign-in); or when the step cannot be taken back or others see it (deleting data, a deploy, a
   push others build on, spending money, a message to someone else). Work on the other parts meanwhile.
-${rules.needs}
-- Never put a secret, a token or a file's content in the line: anyone near the desk can read it.
-${ASK_FIRST}${rules.answer}`
-
-/** The line opens with the ask, since a dial and the bell's list show only its first hundred letters. */
-const ASK_FIRST = `- Every dial shows the line's first hundred letters first, and the bell's list shows only those. Open with the ask
-  itself, named exactly (which key and where to get it, which code, which approval, which choice), then why. Never
-  open with what you did or found.
-`
-
-/** Codex's v3, as CLI shipped it before the needs text: one notice for the ask the work waits on most. */
-const ONE_NOTICE: Rules = {
-  description: CODEX_SKILL_DESCRIPTION,
-  when: 'Before you end a turn that leaves the person something to decide, answer or do, run once:',
-  needs: `- Never for finished work, for progress, or to offer more work: only when the person must decide, answer or act for
+- Never for finished work, for progress, or to offer more work: only when the person must decide, answer or act for
   the task to go on.
 - One notice per ask, never twice. Several at once: one notice, one ask in its line, the one the work waits on
   most (spending money, a step that cannot be taken back, a key or code you cannot go on without); the rest in your
-  answer.`,
-  answer: `- In your answer, write the whole ask: the question, your recommendation, whether you are proceeding or waiting, and
+  answer.
+- Never put a secret, a token or a file's content in the line: anyone near the desk can read it.
+- Every dial shows the line's first hundred letters first, and the bell's list shows only those. Open with the ask
+  itself, named exactly (which key and where to get it, which code, which approval, which choice), then why. Never
+  open with what you did or found.
+- In your answer, write the whole ask: the question, your recommendation, whether you are proceeding or waiting, and
   what you did meanwhile. The person answers there. The command prints \`shown\`, \`no dial\` or \`limited\`: whichever it
   prints, your answer carries the ask.
 - When the person's answer to an ask you rang reaches you, close that card: \`harness device notify --done <id>\` (its
   id was printed when you rang; \`--list\` shows your open cards). A message from another agent or session is not their
   answer.
-`,
-}
+`
 
 /** Claude Code's text: the dial climb's v3 (#4819, the eval kit's flow-climb/v3/SKILL.md), byte for byte as it passed
- *  the locked test set. Its shape is its own, a flag table and sections, not skillText's. The description is quoted, as
- *  in skillText. */
+ *  the locked test set. The description is quoted, as in Codex's. */
 const CLAUDE_SKILL = `---
 name: dial
 description: ${JSON.stringify(DIAL_SKILL_DESCRIPTION)}
@@ -144,7 +123,7 @@ When the person must choose among options, never pick for them in an act that ca
  *  its held-out; its text changes in that later pull request. */
 export const DIAL_SKILLS: Record<DialEngine, string> = {
   claude: CLAUDE_SKILL,
-  codex: skillText('<the ask first, then why, a few sentences>', ONE_NOTICE),
+  codex: CODEX_SKILL,
 }
 
 export const DIAL_PLUGIN_ID = 'harness-device@openharness'
@@ -152,9 +131,8 @@ export const DIAL_PLUGIN_ID = 'harness-device@openharness'
 const SKILL_BYTES: Record<DialEngine, Buffer> = { claude: Buffer.from(DIAL_SKILLS.claude), codex: Buffer.from(DIAL_SKILLS.codex) }
 /** This release's texts: either is the one it writes, in some home. */
 const RELEASE_BYTES = [SKILL_BYTES.claude, SKILL_BYTES.codex]
-/** Harness's texts are well under this (its spec keeps them under 6 KiB); a longer file is the person's and is never read
- *  whole. It was 4 KiB until Claude Code's v3, 4311 bytes, which an installed copy would have read as the person's and
- *  never refreshed or removed. */
+/** A longer file is the person's and is never read whole. Harness's own texts stay well under it (dialSkill.spec.ts keeps
+ *  them under 6 KiB): one past it, once installed, would read as the person's and never be refreshed or removed. */
 const MAX_SKILL_BYTES = 8 * 1024
 /** A settings.json is a few keys; one past this is not read whole. */
 const MAX_SETTINGS_BYTES = 1024 * 1024
