@@ -48,12 +48,13 @@ describe('recipient relay', () => {
     return { pending, ws }
   }
   function frame(ws: any, type: string, payload: unknown = {}) { ws.emit('message', Buffer.from(JSON.stringify({ type, payload }))) }
-  async function ready() {
+  /** A window opened on the share; `said` is what the owner's welcome adds to its handshake, as owner.ts sends it. */
+  async function ready(said: Record<string, unknown> = { input: true }) {
     const { pending, ws } = await begin()
     frame(ws, 'observer_connected')
     const hello = JSON.parse(ws.send.mock.calls[0][0])
     const owner = ownerHandshake(identity, 'machine', 'share', hello.payload.ephemeral)
-    frame(ws, 'observer_welcome', owner.welcome)
+    frame(ws, 'observer_welcome', { ...owner.welcome, ...said })
     // What the relay sent the owner since the last look, opened as the owner opens it: in order, each once.
     let read = ws.send.mock.calls.length
     const sent = (): { outer: string; frame: any }[] => ws.send.mock.calls.slice(read).map(([raw]: [string]) => {
@@ -193,8 +194,25 @@ describe('recipient relay', () => {
       await vi.advanceTimersByTimeAsync(0)
       const ws = state.sockets.at(-1)
       ws.emit('open'); frame(ws, 'observer_connected')
-      frame(ws, 'observer_welcome', ownerHandshake(identity, 'machine', 'read', JSON.parse(ws.send.mock.calls[0][0]).payload.ephemeral).welcome)
+      frame(ws, 'observer_welcome', { ...ownerHandshake(identity, 'machine', 'read', JSON.parse(ws.send.mock.calls[0][0]).payload.ephemeral).welcome,
+        input: true })
       expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: true } })
+    })
+
+    // An owner from before #5035 closes the guest at its first observer_input: input goes only to an owner whose welcome
+    // says it reads it.
+    it('stays read only on a write share whose owner does not say it reads input', async () => {
+      invitedToWrite()
+      const { session, ws } = await ready({})
+      expect(sink.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: true } })
+      const count = ws.send.mock.calls.length
+      await session.send({ type: 'terminal_open', payload: { requestId: 'take', agentId: 'agent', takeover: true } })
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_error', payload: { requestId: 'take', code: 'VIEW_ONLY' } })
+      await session.send({ type: 'terminal_scroll', payload: { requestId: 'scroll', streamId: STREAM, direction: 'up', lines: 1 } })
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_scroll_result', payload: { requestId: 'scroll', error: 'VIEW_ONLY' } })
+      await session.sendBinary(key(0))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(ws.send).toHaveBeenCalledTimes(count)
     })
 
     it('seals resizing and scrolling as observer_input, and the rest as observer_frame', async () => {
