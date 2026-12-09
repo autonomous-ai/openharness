@@ -389,6 +389,21 @@ class UploadCircle(unittest.TestCase):
         self.assertIn('>> current published version (from metadata.json): 1.2.2', self.out)
         self.assert_commander(self.manifest())
 
+    # The read asks caches for a fresh copy, as devices/harness-pro's script does: a cached manifest names an
+    # older version, and the merge's generation check covers only the write, never the version read here.
+    def test_published_version_is_read_past_caches(self):
+        curl_log = self.tmp / 'curl.log'
+        curl = self.tmp / 'bin' / 'curl'   # first on PATH: logs its arguments, then runs the real curl
+        curl.write_text('#!' + sys.executable + ' -I\nimport json, os, sys\n'
+                        f'open({str(curl_log)!r}, "a").write(json.dumps(sys.argv[1:]) + "\\n")\n'
+                        f'os.execv({shutil.which("curl")!r}, ["curl"] + sys.argv[1:])\n')
+        curl.chmod(0o755)
+        self.seed(META, {'commander': {'version': '1.2.2'}})
+        self.assertEqual(self.run_upload('--no-build'), 0, self.out)
+        calls = [json.loads(line) for line in curl_log.read_text().splitlines()]
+        self.assertEqual(len(calls), 1, calls)
+        self.assertIn(['-H', 'Cache-Control: no-cache'], [calls[0][i:i + 2] for i in range(len(calls[0]))])
+
     def test_generation_change_between_read_and_write_stops(self):  # (c)
         self.seed(META, {'harness-pro': {'version': '0.1.25'}})
         self.assertNotEqual(self.run_upload(FAKE_BUMP_AFTER_READ=META), 0, self.out)
