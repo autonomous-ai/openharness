@@ -83,7 +83,7 @@ issue #4963) names it, and each task confirms it on the base: `desktop/test/supp
 |---|---|---|---|
 | D1 | Desktop sizes a desk write | none | high |
 | D2 | Desktop drops a refused write, reads again, sends the rest, raises the notice | D1 | xhigh |
-| D3 | Desktop never resends an op it saw refused | D2 | high |
+| D3 | Desktop leaves out an op it saw refused until a read undoes it | D2 | high |
 | D4 | A refused seed keeps its tabs on screen, outside the desk | D3 | xhigh |
 | D5 | The workspace's snackbar, its click-through, the design doc and gallery | D2 | high |
 | M1 | The phone sizes a desk write; the one bound test | D1 | high |
@@ -203,11 +203,11 @@ _deskFetch()`, `await _deskFlush()`.
   test/twenty_panes_test.dart test/twenty_panes_paths_test.dart`. Expected: PASS.
 - [ ] **Step 5: Commit** red, then green.
 
-### Task D3: Desktop never sends an op it saw refused again this session
+### Task D3: Desktop leaves out an op it saw refused until a read undoes it
 
 **Files:**
 - Modify: `desktop/lib/state/desk_sync.dart` (`DeskSyncState`, `deskRefusedMemory`)
-- Modify: `desktop/lib/state/app_state.dart` (the start of `_deskFlush`; `_deskDropRefused`)
+- Modify: `desktop/lib/state/app_state.dart` (the start of `_deskFlush`; `_deskDropRefused`; `_deskApply`)
 - Test: `desktop/test/desk_write_test.dart`, `desktop/test/desk_refusal_test.dart`
 
 **Interfaces:**
@@ -218,12 +218,16 @@ _deskFetch()`, `await _deskFlush()`.
   - `bool DeskSyncState.rememberRefused(Iterable<Map<String, dynamic>> ops)`: adds each, forgets the oldest past
     `deskRefusedMemory`; true when it forgot any.
   - `bool DeskSyncState.wasRefused(Map<String, dynamic> op)`: whether an identical op (same JSON) is remembered.
+  - `void DeskSyncState.keepRefused(Iterable<Map<String, dynamic>> again)`: forgets every refused op but those in
+    `again`.
   - `reset()` clears `refused`.
 
 `_deskFlush`, before it sizes a write: `if (_desk.refused.isNotEmpty) _desk.pending.removeWhere(_desk.wasRefused);`,
 then returns when nothing is pending. Its comment says why: a change the read cannot undo on screen is diffed again on
 the next apply, and is left out here so it is never refused twice. `_deskDropRefused`, after the refused line: when
-`rememberRefused(batch)` forgot any, the `refused ops full` line.
+`rememberRefused(batch)` forgot any, the `refused ops full` line. `_deskApply`, after the reconcile: keeps in
+`refused` only the ops its diff of screen against the document just applied would write again, so an op the read undid
+is forgotten and a person repeating it is tried again (the leader's decision B, 2026-12-10).
 
 **Depends on:** D2. **Effort:** high.
 
@@ -236,10 +240,12 @@ the next apply, and is left out here so it is never refused twice. `_deskDropRef
       `Tab` and not by hand; `refusals = [400]`; `renameSwarm('d1', 'Mine')` → after the read the tab still shows
       `Mine`; `deskFetchForTest()` twice; exactly one write ever carried the rename to `Mine` and `pending` is empty.
       Then `renameSwarm('d1', 'Ours')` → the fake's `d1` is `Ours`.
-    - (b) `the 51st refused op forgets the first, with one log line`: `writeGate`, `refusals = [400, 400]`; rename
-      `d1` to `hold` (out); renames `n0`…`n49` (queued); complete the gate → the first write is refused, the read
-      applied, the 50 sent and refused; the `refused ops full (50), oldest forgotten` line appears exactly once. Then
-      a rename to `hold` is sent; a rename to `n0` is not.
+    - (b) `the 51st refused op forgets the first, with one log line; a change the read undid is sent again`:
+      `writeGate`, `refusals = [400, 400]`; rename `d1` to `hold` (out); renames `n0`…`n50` (queued); complete the
+      gate → the first write is refused, the read applied, the 51 sent and refused; the
+      `refused ops full (50), oldest forgotten` line appears exactly once. The read put `Hardware` back, so a rename to
+      `hold` is sent, then a rename to `n1` is too (the leader's decision B, 2026-12-10).
+    - (c) `a tab closed in a refused write, reopened by the read and closed again is sent`.
 - [ ] **Step 2: Run** `cd desktop && flutter test --no-pub test/desk_write_test.dart test/desk_refusal_test.dart`.
   Expected: FAIL; `desk_write_test.dart` does not compile (`rememberRefused`); in `desk_refusal_test.dart`, (a) finds
   the rename sent again on each read and (b) finds no line.

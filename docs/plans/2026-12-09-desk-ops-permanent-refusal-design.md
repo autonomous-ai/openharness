@@ -47,10 +47,12 @@ reads the desk again, lets the later edits go, and tells the person a change did
    write, the rest in the next write, so a long queue is never refused for its length or size. A write always holds
    at least one op: a single op over the bound (only a huge seed can be) goes alone, and a refusal of it is handled as
    any other.
-6. An op refused once is never sent again this session. Desktop remembers each refused op by its exact JSON, at most
-   50 (the oldest forgotten first, with one log line `desk: refused ops full (50), oldest forgotten` when that
-   happens), and leaves out of every later write an op identical to one it remembers. A new edit is a new op and is
-   tried. This is what stops a change the resync cannot undo on screen from being refused again and again.
+6. Desktop remembers each refused op by its exact JSON, at most 50 (the oldest forgotten first, with one log line
+   `desk: refused ops full (50), oldest forgotten` when that happens), and leaves out of every later write an op
+   identical to one it remembers. Once a desk read undoes a refused op on screen, Desktop forgets it, so a person
+   repeating an undone change (a tab closed again, the same name again) is tried again. Only a change the read cannot
+   undo stays remembered and left out: this stops it from being refused again and again. The leader's decision B on
+   2026-12-10, after the P4 review.
 7. Desktop and the phone alike, but goal 6: the phone rebuilds its tabs from the desk plus its pending ops, so the
    resync always undoes a refused change there and nothing is queued again.
 
@@ -95,7 +97,8 @@ The leader picked these in the brainstorm (issue comments 7545487101 and 7545625
   (`lastError`): rejected, it belongs to sign-in and agent launch.
 - **What to do with the refused batch.** Drop it and resync (picked) versus keep retrying with a cap: a capped retry
   still holds later edits behind a body that cannot pass.
-- **A change the resync cannot undo on screen.** Remember refused ops and never resend an identical one (picked)
+- **A change the resync cannot undo on screen.** Remember refused ops and leave out an identical one while the resync
+  has not undone it (picked)
   versus rewriting `_deskReconcile` to undo every kind of op: a large change to delicate code.
 - **A refused seed.** Keep its tabs on screen outside the desk for the session (picked by the PM) versus letting the
   resync close them: that loses their names and arrangements.
@@ -141,7 +144,7 @@ Red first, at the layer where the behavior lives.
   dropped, `desk()` is read, a later edit is written, the notice fires once for two refusals within a minute. A 409
   and a 503 are still retried. 250 queued ops go as a write of 200, then 50. Ops whose JSON passes the route's body bound
   together go in two writes, each under it (the test passes a small bound in, so it builds no 2 MiB queue). A refused rename the resync leaves on screen is not sent again; a second, different
-  rename is. The 51st refused op forgets the first, with its log line. A refused seed of 25 tabs: every tab stays on
+  rename is. A tab closed in a refused write, reopened by the resync and closed again is sent. The 51st refused op forgets the first, with its log line. A refused seed of 25 tabs: every tab stays on
   screen with its name and panes, nothing about them is sent again, and a later edit to another tab syncs.
 - Desktop Flutter click-through: a person renames a tab, the fake desk refuses the write with 400; the snackbar
   `A tab change did not sync.` shows, the tab's name is back to the desk's, and a second rename goes through.
