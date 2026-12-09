@@ -1,5 +1,5 @@
 import { chmodSync, realpathSync, statSync } from 'fs'
-import { appendFile, mkdir, mkdtemp, open, rm, symlink, writeFile } from 'fs/promises'
+import { appendFile, mkdir, mkdtemp, open, rename, rm, symlink, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -1069,10 +1069,11 @@ describe('Watcher, reading a backlog', () => {
     await mkdir(transcriptPath)
     await watcher.pollSession('s1')
     await rm(transcriptPath, { recursive: true })
-    // A loaded machine reads it between writeFile's create and its write (#4961).
-    await writeFile(transcriptPath, '')
+    // Put back whole, by a rename: a read a loaded machine landed between writeFile's create and its write saw it empty,
+    // below the tail, and read it from byte 0 as rewritten (#4961). The read still lands before it is back.
+    await writeFile(`${transcriptPath}.n`, '{"n":1}\n{"n":2}\n')
     await watcher.pollSession('s1')
-    await appendFile(transcriptPath, '{"n":1}\n{"n":2}\n')
+    await rename(`${transcriptPath}.n`, transcriptPath)
     for (let reads = 0; reads < 2; reads++) await watcher.pollSession('s1')
     expect(watches()).toBe(2 * anew)
     expect(await watcher.addSession(session)).toBeUndefined()
