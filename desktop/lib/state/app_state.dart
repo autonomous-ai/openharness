@@ -18545,13 +18545,21 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  Future<void> selectAgent(String machineId, String agentId) async {
+  /// [takeControl]: the person pressed Take control on this pane. Only that
+  /// takes a terminal a guest of a shared harness holds; a click on the tile
+  /// focuses it and leaves the guest typing (#5035).
+  Future<void> selectAgent(
+    String machineId,
+    String agentId, {
+    bool takeControl = false,
+  }) async {
     final existing = paneOfAgent(machineId, agentId);
     if (existing != null) {
       selectedMachineId = machineId;
       machineStates[machineId]?.activeAgentId = agentId;
       focusPane(existing.id);
       final terminal = existing.session;
+      if (terminal != null && terminal.heldByGuest && !takeControl) return;
       if (terminal == null) {
         // The pane wanted this agent before `_attachSession` could actually attach it (the agent's
         // terminal wasn't verified yet, the machine was briefly offline, ...). Nothing else retries a
@@ -19308,6 +19316,10 @@ class AppNotifier extends ChangeNotifier {
       // needlessly; the forced-reconnect recovery still runs if it elapses.
       resyncTimeout: const Duration(seconds: 15),
     );
+    // A guest who takes a write-shared harness is watched, not lost: the pane
+    // follows what they type. Keyed on the taker alone, so the owner's app
+    // never asks who the harness is shared with (#5035).
+    terminal.keepWatchingAfterTakeover = (by) => by?.kind == 'guest';
     pane.session = terminal;
     terminal.addListener(_onSessionChanged);
     notifyListeners();
@@ -21183,6 +21195,9 @@ class AppNotifier extends ChangeNotifier {
           !session.watching) {
         continue;
       }
+      // A guest typing into a shared harness keeps it until a person here
+      // presses Take control on that pane (#5035).
+      if (session.heldByGuest) continue;
       if (!_canAttachPane(pane)) continue;
       // `force`: a person is asking, so this open may take the terminal. A
       // plain reopen would inherit the polite claim the session was opened
