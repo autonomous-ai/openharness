@@ -165,17 +165,18 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
 {
     ev_t *e = add(EV_CLARIFY, id); put(e->a, request); put(e->b, message); e->n1 = ok;
 }
-// The Inbox mode's feeds. A build with CABLE_SCREEN_MODES 0 (the Max's) never calls them.
+// pro_app_talked's calls, outside evs[] as apps_switch's: every new session empties Recents, and the checks that a welcome
+// makes one EV_LINK stay as they are. reset() zeroes the count.
+static int talked_calls;
+// The Inbox mode's feeds: only a build with CABLE_SCREEN_MODES 1 has them, so one with 0 (the Max's) cannot call them.
+#if CABLE_SCREEN_MODES
 void pro_app_screen(bool inbox) { ev_t *e = add(EV_SCREEN, NULL); e->n1 = inbox; }
 void pro_app_wall(uint32_t epoch_s, int offset_min, bool h24)
 {
     ev_t *e = add(EV_WALL, NULL); e->n1 = epoch_s; e->n2 = offset_min; e->n3 = h24;
 }
-// Outside evs[], as apps_switch: every new session empties Recents, and the checks that a welcome makes one EV_LINK stay
-// as they are. reset() zeroes the count.
 static pod_talked_t rec_talked[POD_TALKED_MAX];   // the rows of the last pro_app_talked: the recents the Pro holds
 static int rec_talked_n = -1;                     // -1: none came
-static int talked_calls;
 void pro_app_talked(const pod_talked_t *rows, int n)
 {
     talked_calls++;
@@ -183,6 +184,7 @@ void pro_app_talked(const pod_talked_t *rows, int n)
     if (n) memcpy(rec_talked, rows, (size_t)n * sizeof *rows);
     rec_talked_n = n;
 }
+#endif
 
 // ---- the hello task on a script (hello_run), on the kernel's own delay (1 ms ticks): a wake comes on the tick `t`
 // after the one the task called in, a few µs late by an amount that varies wake to wake, as on the chip. Each wake
@@ -2907,6 +2909,8 @@ static void max_hello_has_no_clock_recents_or_screen(void)
     cJSON *hello = a_hello();
     CHECK(!cJSON_GetObjectItemCaseSensitive(hello, "clock") && !cJSON_GetObjectItemCaseSensitive(hello, "recents"));
     CHECK(cJSON_GetObjectItemCaseSensitive(hello, "settings") && !settings_screen(hello));
+    const cJSON *board = cJSON_GetObjectItemCaseSensitive(hello, "board");   // run.sh builds it with the Max's board
+    CHECK(cJSON_IsString(board) && !strcmp(board->valuestring, "max") && !cJSON_GetObjectItemCaseSensitive(hello, "ota"));
     cJSON_Delete(hello);
     welcome();
     uint32_t b0, b1, u0, u1;
