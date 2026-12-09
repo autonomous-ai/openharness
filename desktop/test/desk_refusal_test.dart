@@ -1,7 +1,8 @@
 // A desk write the backend refuses for good (400, 413) is dropped, logged by
 // its status and count, the desk read again and what queued behind it sent,
 // and the person hears of it at most once a minute (#4966, Task D2). Every
-// write fits the route's 200 ops and its body bound.
+// write fits the route's 200 ops and its body bound. An op once refused is
+// never sent again this session (Task D3).
 import 'dart:async';
 import 'dart:convert';
 
@@ -263,6 +264,71 @@ void main() {
       await pumpEventQueue();
       expect(said(), 2);
     });
+  });
+
+  test('a refused rename the read cannot undo is never sent again; a different one is', () async {
+    final api = DeskApi()
+      ..doc = const DeskDoc(
+        revision: 1,
+        tabs: [
+          DeskTab(
+            id: 'd1',
+            name: 'Tab',
+            panes: [DeskPaneRef(machineId: 'm', agentId: 'b0')],
+          ),
+        ],
+      );
+    final app = await _joined(api);
+    api.refusals.add(400);
+    app.renameSwarm('d1', 'Mine');
+    await pumpEventQueue();
+    // The desk's name is derived, so the read leaves the person's on screen,
+    // and every apply diffs it again.
+    expect(_nameOf(app, 'd1'), 'Mine');
+    await app.deskFetchForTest();
+    await pumpEventQueue();
+    await app.deskFetchForTest();
+    await pumpEventQueue();
+    expect(
+      api.batches.where((write) => write.any((op) => op['name'] == 'Mine')),
+      hasLength(1),
+    );
+    expect(app.deskSyncForTest.pending, isEmpty);
+
+    app.renameSwarm('d1', 'Ours');
+    await pumpEventQueue();
+    expect(api.tab('d1')!.name, 'Ours');
+  });
+
+  test('the 51st refused op forgets the first, with one log line', () async {
+    final log = _captureLog();
+    final api = _desk();
+    final app = await _joined(api);
+    api.writeGate = Completer<void>();
+    api.refusals.addAll([400, 400]);
+    app.renameSwarm('d1', 'hold');
+    await pumpEventQueue();
+    for (var i = 0; i < 50; i++) {
+      app.renameSwarm('d1', 'n$i');
+    }
+    api.writeGate!.complete();
+    await pumpEventQueue();
+    expect(api.refusals, isEmpty);
+    expect(app.deskSyncForTest.pending, isEmpty);
+    expect(
+      _deskWarnings(log)
+          .where((line) => line == 'refused ops full (50), oldest forgotten'),
+      hasLength(1),
+    );
+
+    final sent = api.batches.length;
+    app.renameSwarm('d1', 'hold');
+    await pumpEventQueue();
+    expect(api.tab('d1')!.name, 'hold');
+    app.renameSwarm('d1', 'n0');
+    await pumpEventQueue();
+    expect(api.tab('d1')!.name, 'hold');
+    expect([for (final op in _opsFrom(api, sent)) op['name']], ['hold']);
   });
 
   test(

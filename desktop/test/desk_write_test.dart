@@ -1,6 +1,7 @@
 // How much of the desk queue one write carries: the route refuses a write of
 // more than 200 ops or a body over its byte bound, and a refusal drops the
-// whole write, so the client never sends one it would refuse.
+// whole write, so the client never sends one it would refuse. An op the
+// route refused is remembered, so it is never sent again (#4966, Task D3).
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -67,5 +68,20 @@ void main() {
       expect(body(ops.sublist(0, 1)), greaterThan(5000));
       expect(deskWriteLength(ops, maxBytes: 1000), 1);
     });
+  });
+
+  test('remembers refused ops by their JSON, 50 at most, the oldest forgotten first', () {
+    final desk = DeskSyncState();
+    final ops = [for (var i = 0; i < 51; i++) rename(i, 'Tab $i')];
+    expect(desk.rememberRefused(ops.take(50)), isFalse);
+    expect(ops.take(50).every(desk.wasRefused), isTrue);
+
+    expect(desk.rememberRefused([ops[50]]), isTrue);
+    expect(desk.wasRefused(ops.first), isFalse);
+    expect(ops.skip(1).every(desk.wasRefused), isTrue);
+    expect(desk.wasRefused(rename(50, 'Tab 50')), isTrue);
+
+    desk.reset();
+    expect(ops.any(desk.wasRefused), isFalse);
   });
 }
