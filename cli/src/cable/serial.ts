@@ -249,7 +249,7 @@ export function createDarwinDialFinder(deps: { listDev: () => string[]; runIoreg
 
 const findDarwin = createDarwinDialFinder({
   listDev: () => readdirSync('/dev').filter(name => name.startsWith('cu.')).map(name => {
-    const { ino, rdev } = lstatSync(`/dev/${name}`)
+    const { ino, rdev } = lstatSync(`/dev/${name}`, { bigint: true })
     return `${name}:${ino}:${rdev}`
   }),
   runIoreg: async () => {
