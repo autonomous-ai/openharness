@@ -146,8 +146,49 @@ class ConnectedStackTests(unittest.TestCase):
         self.assertEqual(status['corePid'], stack['daemonPid'])
         self.assertNotIn('HARNESS_FIXTURE_SECRET_SENTINEL', env)
         self.assertEqual(env['HOME'], str(self.root / 'home'))
-        self.assertEqual(env['CODEX_HOME'], str(self.root / 'codex_home'))
+        self.assertEqual(env['CODEX_HOME'], str(self.root / 'home' / '.codex'))
         self.assertEqual(env['TMUX'].split(',')[0], str(self.root / 'tmux.sock'))
+        # The tmux wrapper, then the stubs that keep the daemon off the developer's own gh, Keychain, sudo, lsof and
+        # Orca, then the root's links to its tools: never the developer's PATH.
+        self.assertTrue(env['PATH'].startswith(f'{self.root}/bin:{self.root}/stubs:{self.root}/tools:'), env['PATH'])
+        self.assertTrue(env['HARNESS_ORCA_APP_BIN'].startswith(f'{self.root}/'), env['HARNESS_ORCA_APP_BIN'])
+        child.stdin.close()
+        self.assert_stopped(child, had_daemon=True)
+
+    def test_pane_login_shell_keeps_the_stack_path(self):
+        # A terminal pane is a login zsh, and macOS's /etc/zprofile runs path_helper, which puts /etc/paths
+        # (/usr/local/bin first) and /etc/paths.d ahead of the PATH the pane was handed: a tile found the developer's
+        # real engines by name. The home's .zshenv and .zprofile give it back (cli/src/testing/daemonStubs.ts).
+        child = self.start()
+        stack = json.loads(self.wait_for('stack.json', child).read_text())
+        self.assertEqual(len(stack['agents']), 1)
+        tmux = [self.command[3].removeprefix('--tmux='), '-S', str(self.root / 'tmux.sock')]
+        panes = [line.split() for line in subprocess.run(
+            [*tmux, 'list-panes', '-a', '-F', '#{session_name} #{pane_id} #{pane_pid}'],
+            capture_output=True, text=True, timeout=10, check=True).stdout.splitlines()]
+        agent = [pane for pane in panes if pane[0] != 'fixture-keeper']
+        self.assertEqual(len(agent), 1, panes)
+        _, pane, pid = agent[0]
+        deadline = time.monotonic() + 15
+        # The pane's launch script hands it to the shell by exec: the same pid, a login zsh once it has.
+        while subprocess.run(['/bin/ps', '-o', 'args=', '-p', pid], capture_output=True, text=True,
+                             timeout=10).stdout.strip() != '/bin/zsh -l':
+            self.assertLess(time.monotonic(), deadline, 'The terminal pane never became a login zsh')
+            time.sleep(0.1)
+        written = self.root / 'pane-path'
+        subprocess.run([*tmux, 'send-keys', '-t', pane, f"printf '%s' \"$PATH\" > {written}", 'Enter'],
+                       timeout=10, check=True)
+        deadline = time.monotonic() + 15
+        while not written.exists() or not written.read_text():
+            self.assertLess(time.monotonic(), deadline, "Waiting for the pane's PATH")
+            time.sleep(0.1)
+        path = written.read_text().split(':')
+        self.assertTrue(path[0].startswith(f'{self.root}/'), path)
+        for entry in path:
+            self.assertTrue(entry.startswith(f'{self.root}/') or entry in ('/usr/bin', '/bin', '/usr/sbin', '/sbin'),
+                            path)
+        self.assertNotIn('/usr/local/bin', path)
+        self.assertNotIn('/opt/homebrew/bin', path)
         child.stdin.close()
         self.assert_stopped(child, had_daemon=True)
 
