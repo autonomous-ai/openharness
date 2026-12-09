@@ -7,6 +7,7 @@
 
 #include <stdatomic.h>
 
+#include "board_max.h"
 #include "max_i2c.h"
 #include "pins_max.h"
 #include "task_stacks.h"
@@ -127,7 +128,7 @@ static int16_t s_block[MAX_BEEP_BLOCK];   // the chime task's block, off its sta
 
 // The amplifier is ours, not the codec driver's, as the Pro's since #4851 (its first beep after a new image once hung
 // inside esp_codec_dev_open, which also raised the amplifier): GPIO53 is high only between the open and the close.
-// board_max_hold_amp drove it low as an output from boot.
+// board_max_hold_amp drove it low as an output from boot, and audio_beep_init checks that it did.
 static bool spk_open(void *ctx)
 {
     (void)ctx;
@@ -186,6 +187,9 @@ static void speaker_init_failed(const char *why)
 void audio_beep_init(void)
 {
     if (s_chime_task) return;
+    // app_main held the amplifier off at boot; held again here for its result, as the Pro's audio_beep_init (#4851):
+    // a pin that is not an output cannot be switched on and off around a chime, so there is no speaker.
+    if (!board_max_hold_amp()) { speaker_init_failed("amplifier pin"); return; }
     if (!s_mic && !audio_capture_init()) { ESP_LOGW(TAG, "speaker: the ES8311 is unavailable"); return; }
     es8311_codec_cfg_t dac_cfg = {
         .ctrl_if = s_ctrl_if,
