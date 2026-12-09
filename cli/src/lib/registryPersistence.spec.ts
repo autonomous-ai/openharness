@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import type { BigIntStats, Stats } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
+import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
 
 const interleave = vi.hoisted(() => ({
   read: undefined as undefined | ((path: string, value: unknown) => Promise<unknown>),
   stat: undefined as undefined | ((path: string, value: unknown) => Promise<unknown>),
+  // The lock's synchronous looks (lockNow, the identity a writer keeps); a look that finds nothing is not handed in.
+  statSync: undefined as undefined | ((path: string, value: Stats | BigIntStats) => Stats | BigIntStats),
   phase: undefined as undefined | ((path: string, phase: string) => Promise<void>),
   // The lock is published by a synchronous rename, straight after the look that finds no lock.
   rename: undefined as undefined | ((from: string, to: string) => void),
@@ -16,6 +20,10 @@ const interleave = vi.hoisted(() => ({
 vi.mock('node:fs', async original => {
   const actual = await original<typeof import('node:fs')>()
   return { ...actual,
+    lstatSync: (...args: Parameters<typeof actual.lstatSync>) => {
+      const value = actual.lstatSync(...args)
+      return value && interleave.statSync ? interleave.statSync(String(args[0]), value) : value
+    },
     renameSync: (...args: Parameters<typeof actual.renameSync>) => {
       interleave.rename?.(String(args[0]), String(args[1]))
       return actual.renameSync(...args)
@@ -105,6 +113,7 @@ beforeEach(() => {
 afterEach(() => {
   interleave.read = undefined
   interleave.stat = undefined
+  interleave.statSync = undefined
   interleave.phase = undefined
   interleave.rename = undefined
   interleave.remove = undefined
@@ -168,6 +177,18 @@ it('does not reclaim a replacement after a dead owner recheck yielded', async ()
   expect(await settled).toBeInstanceOf(Error)
   expect(apply).not.toHaveBeenCalled()
   expect(JSON.parse(readFileSync(owner, 'utf8')).token).toBe('replacement-owner')
+})
+
+// NTFS gives ids above 2^53, which a Number stat rounds: another folder in the lock's place read as the lock looked at.
+it('does not reclaim a dead owner\'s lock whose second look answers another id that rounds alike (#5007)', async () => {
+  mkdirSync(lock, { mode: 0o700 })
+  publish('dead-owner', 2_147_483_647)
+  interleave.stat = async (path, value) => path === lock ? withIno(value as Stats | BigIntStats, LARGE_INO) : value
+  interleave.statSync = (path, value) => path === lock ? withIno(value, NEAR_INO) : value
+  const apply = vi.fn(async () => {})
+  expect(await registryFileLock(directory, deadline(500), apply).catch((error) => error)).toBeInstanceOf(Error)
+  expect(apply).not.toHaveBeenCalled()
+  expect(JSON.parse(readFileSync(owner, 'utf8')).token).toBe('dead-owner')
 })
 
 it('privately reads and bounds the owner at final publication', async () => {
