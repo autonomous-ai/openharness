@@ -53,10 +53,13 @@ class SharedHarnessPanel extends StatefulWidget {
   final ValueChanged<SharedAction>? onUsage;
 
   /// The workspace's file drop around a write pane's output, delivering to
-  /// [session] as an owner's pane does (#5035). From the grid, which this
-  /// panel does not import: a shared link's page draws it too, and passes
-  /// none.
-  final Widget Function(TerminalSession session, Widget child)? fileDrop;
+  /// [session] as an owner's pane does (#5035), and taking a drop only while
+  /// the output is [onScreen]: narrower than Comments beside it, Comments
+  /// take its place and the output is kept offstage, still under them, and
+  /// the drop package delivers by position. From the grid, which this panel
+  /// does not import: a shared link's page draws it too, and passes none.
+  final Widget Function(TerminalSession session, bool onScreen, Widget child)?
+  fileDrop;
 
   /// A loopback daemon fixture stands in for the Windows pipe under test
   /// ([WsConn.allowLocalTcpFixture]).
@@ -436,6 +439,7 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
             ? 360.0.clamp(280.0, size.maxWidth * .45)
             : size.maxWidth;
         final besideComments = _commentsSelected && commentsBeside;
+        final outputShown = !_commentsSelected || commentsBeside;
         final outputWidth =
             size.maxWidth - (besideComments ? commentsWidth : 0);
         final split = _hasViewer && outputWidth >= _splitWidth;
@@ -466,8 +470,8 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
                   Positioned.fill(
                     right: besideComments ? commentsWidth : 0,
                     child: Offstage(
-                      offstage: _commentsSelected && !commentsBeside,
-                      child: _output(split),
+                      offstage: !outputShown,
+                      child: _output(split, outputShown),
                     ),
                   ),
                   if (_commentsOpened)
@@ -490,10 +494,12 @@ class _SharedHarnessPanelState extends State<SharedHarnessPanel>
     );
   }
 
-  Widget _output(bool split) {
+  Widget _output(bool split, bool onScreen) {
     final output = _terminalAndViewer(split);
     final drop = widget.fileDrop;
-    return _writing && drop != null ? drop(_terminal, output) : output;
+    return _writing && drop != null
+        ? drop(_terminal, onScreen, output)
+        : output;
   }
 
   Widget _terminalAndViewer(bool split) => LayoutBuilder(

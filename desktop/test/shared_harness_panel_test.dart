@@ -704,10 +704,10 @@ void main() {
             visible: true,
             onClose: () {},
             // The grid's own drop, as it wraps a shared pane.
-            fileDrop: (session, child) => PaneFileDrop(
+            fileDrop: (session, onScreen, child) => PaneFileDrop(
               notifier: app,
               pane: pane,
-              visible: true,
+              visible: onScreen,
               session: session,
               child: child,
             ),

@@ -2000,10 +2000,10 @@ class _PaneContent extends StatelessWidget {
         hasAccess:
             machine?.machine.sharedHarnesses.any((s) => s.id == grant.id) ==
             true,
-        fileDrop: (session, child) => PaneFileDrop(
+        fileDrop: (session, onScreen, child) => PaneFileDrop(
           notifier: notifier,
           pane: pane,
-          visible: visible,
+          visible: visible && onScreen,
           session: session,
           child: child,
         ),
