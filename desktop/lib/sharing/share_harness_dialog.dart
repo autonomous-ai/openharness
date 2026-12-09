@@ -190,13 +190,19 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
   static bool _controls(Map<String, dynamic> share) =>
       share['permission'] == 'write' && !_removed(share);
 
+  /// Whether a row's Permission can switch it. The switch invites its email
+  /// again with no days, so an expired row would come back for 30 days:
+  /// adding it again is what renews it.
+  static bool _switchable(Map<String, dynamic> share) =>
+      !_removed(share) && share['expired'] != true;
+
   /// The People pane's choices after the field and Add people, in order:
   /// an invitation needs an id to be changed, and a removed one offers only
   /// its History.
   List<(String, _Person)> get _personChoices => [
     for (final share in _shares)
       if (share['id'] case final String id) ...[
-        if (!widget.tabMode && !_removed(share)) (id, _Person.permission),
+        if (!widget.tabMode && _switchable(share)) (id, _Person.permission),
         if (!widget.tabMode &&
             (_controls(share) || share['hasHistory'] == true))
           (id, _Person.history),
@@ -396,7 +402,9 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
   Future<void> _setPermission(String id, String permission) async {
     final share = _shares.where((share) => share['id'] == id).firstOrNull;
     // The list may have moved on while the menu was open.
-    if (share == null || _removed(share) || share['email'] is! String) return;
+    if (share == null || !_switchable(share) || share['email'] is! String) {
+      return;
+    }
     if ((share['permission'] ?? 'read') == permission) return;
     await _change('invite', {
       'emails': [share['email']],
