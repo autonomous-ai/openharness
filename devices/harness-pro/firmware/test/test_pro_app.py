@@ -3475,6 +3475,24 @@ static void needs_talk_send_returns_to_the_inbox(void) {
     CHECK(LOCK_DEPTH == 0 && !U.nav.listen.on && U.nav.depth == 1 && top() == POD_V_CALM);
 }
 
+// The 600 s cap stops and sends listening as its tap would: sending until the result, then the check and the Inbox's root (D18),
+// not its list with no check. Nothing more is sent or aborted.
+static void needs_cap_sends_with_the_check(void) {
+    inbox_setup();
+    to_backend();
+    expect(tap(POD_A_TALK_TO, 1), POD_FX_VOICE_BEGIN, "a2");
+    V.waiting = true;   // pro_voice_tick's cap: stopped and sent
+    memset(&R, 0, sizeof R);
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && U.nav.listen.on && U.nav.listen.sending && !U.nav.listen.checked && U.nav.depth == 4);
+    CHECK(R.end_send == 0 && R.end_abort == 0 && V.open);
+    pro_app_voice_result(PRO_VOICE_OK, "a2");
+    CHECK(LOCK_DEPTH == 0 && U.nav.listen.checked);
+    now += PH_NEEDS_SENT_MS;
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && !U.nav.listen.on && U.nav.depth == 1 && top() == POD_V_CALM);
+}
+
 // The side button under that check (D18): the Inbox's root at once, as the check's end would be, not the list the send began on;
 // nothing is aborted, its words went.
 static void needs_check_side_button_goes_to_the_inbox(void) {
@@ -3765,6 +3783,7 @@ int main(int argc, char **argv) {
         {"needs_app_pick_lists_agents", needs_app_pick_lists_agents}, {"needs_side_button_backs_one_level", needs_side_button_backs_one_level},
         {"needs_row_takes_screen_from_talk", needs_row_takes_screen_from_talk}, {"pets_gestures_unchanged", pets_gestures_unchanged},
         {"needs_reply_on_a_page", needs_reply_on_a_page}, {"needs_talk_send_returns_to_the_inbox", needs_talk_send_returns_to_the_inbox},
+        {"needs_cap_sends_with_the_check", needs_cap_sends_with_the_check},
         {"needs_check_side_button_goes_to_the_inbox", needs_check_side_button_goes_to_the_inbox},
         {"needs_clarify_on_a_page", needs_clarify_on_a_page},
         {"screen_switch_applies_at_once", screen_switch_applies_at_once},
