@@ -415,16 +415,21 @@ has none of it: its guests only view.
   unknown). Shown only while Permission is `Can control`: under that row,
   under its chooser and under People's `Invited for …` line.
 - **After Add people.** `1 person can now control this harness.` (`3 people
-  can now …`) for `Can control`; `1 person now has view-only access.` for
-  `Can view`. A changed row says `Access updated.`
+  can now …`), counting the rows the daemon answered `Can control`; else
+  `1 person now has view-only access.` A changed row says `Access updated.`
+  Either says first when a row could not be shared or waits for the
+  connection.
 - **A person's row** (People). The email, then one 13 grey line, `Can view` or
   `Can control` and `· Until 1/15/2027` (`Watching now · Can control` while
   they watch). Under it, in order: `Permission` with the row's value and a
   down chevron, which opens the row's menu, `Can view` and `Can control`, the
   current one on the menu's quiet fill; a choice invites that email again
-  with no days, so the expiry stays. Then `History`, on a `Can control` row
-  and on any row with spans, its chevron up while open. Then the red
-  `Remove <email>`.
+  with no days, so the expiry stays. Only on a row whose daemon reports its
+  permission (an older one does not). Then `History`, on an unexpired
+  `Can control` row and on any row with spans, its chevron up while open.
+  Then the red `Remove <email>`.
+- **An expired row.** `Expired · add again to renew` in amber, `History` when
+  it has spans, and `Remove`; no `Permission`: adding it again renews it.
 - **History** (`ShareControlHistoryList`, `sharing/share_control_history.dart`).
   Under its row while open, newest first, one 12 grey line a span with
   tabular figures: `Took control 14:02 – 14:30 · Taken by MacBook Pro`,
@@ -433,10 +438,10 @@ has none of it: its guests only view.
   `Removed`, `Expired` or `Owner offline`. It reads again with the list every
   5 s while open. An empty list shows nothing.
 - **A removed row.** Listed while its history is kept (30 days after the
-  invitation ends): the email, `Removed`, and only `History`. People's count
+  invitation ends): the email, `Removed` in grey, and only `History`. People's count
   and the pane's share badge leave it out.
 - **The people note.** `Viewers can comment; they cannot control your
-  agent.` under the rows, only while no row is `Can control`.
+  agent.` under the rows, only while no unexpired row is `Can control`.
 
 The gallery draws Permission at `Can view`, then at `Can control` with its
 notice, then People with a `Can control` row, its History open on three
