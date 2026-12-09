@@ -209,6 +209,9 @@ mod windows {
     };
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
     use windows_sys::Win32::System::Kernel::OBJ_CASE_INSENSITIVE;
+    use windows_sys::Win32::System::LibraryLoader::{
+        LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+    };
     use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
     use windows_sys::Win32::UI::Shell::GetUserProfileDirectoryW;
@@ -297,6 +300,10 @@ mod windows {
     /// whose own final path was judged, opened again for reading and judged again; or the answer
     /// that refuses it.
     fn read(max: u64, path: &str) -> Result<(u64, Vec<u8>), Answer> {
+        // read-file loads libraries from System32 only, before it does anything else.
+        if unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) } == 0 {
+            return Err(Answer::Missing(unsafe { GetLastError() }));
+        }
         let Some(folder) = account_folder() else {
             return Err(Answer::Refused {
                 why: Why::Outside,
