@@ -1186,6 +1186,7 @@ static void pill_counts(unsigned waiting) {
     const ht_rect_t want = HT_NEEDS_PILL_HIT, *got = &s.hits[pill].rect;
     assert(pill >= 0 && pet > pill && s.hits[pill].enabled);
     assert(got->x == want.x && got->y == want.y && got->w == want.w && got->h == want.h);
+    assert(got->x == 83 && got->y == 366 && got->w == 300 && got->h == 100);   // the spec's, not only the header's
 }
 // The run that starts with `text` on the lower arc (arc 2), or straight at y `y`.
 static bool status_run(const char *text, int y) {
@@ -1260,6 +1261,13 @@ static void pill_checks(const char *dir) {
     // A tap on the pill opens the Needs you screen at its first row.
     reset(); pill_rows(2); scene_take(); tap(1000, 233, 410);
     assert(s.view == NEEDS && needs.index == 0 && !starts);
+    // Its edges: the top row and the far corner open it too; a pixel above is the face's, which starts voice.
+    reset(); pill_rows(2); scene_take(); tap(1000, 233, 366);
+    assert(s.view == NEEDS && needs.index == 0 && !starts);
+    reset(); pill_rows(2); scene_take(); tap(1000, 84, 460);
+    assert(s.view == NEEDS && needs.index == 0 && !starts);
+    reset(); pill_rows(2); scene_take(); tap(1000, 233, 364);
+    assert(s.view == VOICE && starts == 1 && !strcmp(target, "a"));
     // A turn's news and a failed turn still beep and wake with a row waiting.
     reset(); fake_ms = 5000; pill_rows(1); wakes = 0;
     assert(ui_notify_summary("b", "B", "M2", "Built.", "alert", false, false) && wakes == 1);
@@ -6261,9 +6269,16 @@ int main(int argc, char **argv) {
     // Four rows without the optional controls (no Inbox since #4940): they fit, so nothing scrolls and
     // Nap — the only preference-shaped thing the glass kept — is on the list as it is.
     scene_take(); assert(s.offset==0 && action_enabled(A_NAP));
-    portrait(dir,"controls-core-scroll");
     dispatch((action_t){.kind=A_FIND}); assert(s.view==AGENTS && !form_actions && !starts);
     dispatch((action_t){.kind=A_LATEST,.id="a"}); assert(!visit_sends);
+    // Every optional control advertised: more rows than fit. A drag up scrolls by rows, and a second stops at the
+    // last page.
+    reset(); view(SETTINGS); scene_take(); assert(settings_count()>TAB_ROWS && s.offset==0);
+    habitat_touch(true,233,370,1000); habitat_touch(true,233,160,1250); habitat_touch(false,233,160,1300);
+    scene_take(); assert(s.offset>0 && s.offset<settings_count()-TAB_ROWS && !starts);
+    portrait(dir,"controls-scroll");
+    habitat_touch(true,233,370,2000); habitat_touch(true,233,160,2250); habitat_touch(false,233,160,2300);
+    scene_take(); assert(s.offset==settings_count()-TAB_ROWS && action_enabled(A_SELECT_BEGIN) && !starts);
     reset(); host_features=0; tap(1000,233,220); assert(starts==1 && recording);
     habitat_touch(true,233,220,2000); surface_tick(2700); assert(!s.voice_review_preview);
     habitat_touch(false,233,220,2800); assert(!stops && !reviews && recording);
