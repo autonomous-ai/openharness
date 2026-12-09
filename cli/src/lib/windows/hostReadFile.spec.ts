@@ -62,17 +62,22 @@ describe('hostReadFile', () => {
     expect(send.mock.calls[0]![2].maxBuffer).toBe(20 * 1024 * 1024 + 65)
   })
 
-  it('runs the host with no variable of the caller\'s but SystemRoot', () => {
+  it('runs the host with no variable of the caller\'s but SystemRoot, and PATH its System32 alone', () => {
     vi.stubEnv('NODE_OPTIONS', '--require ./x.js')
     vi.stubEnv('__COMPAT_LAYER', 'RunAsInvoker')
     vi.stubEnv('TEMP', 'C:\\Elsewhere')
+    vi.stubEnv('PATH', 'C:\\Elsewhere\\bin')
+    vi.stubEnv('Path', 'C:\\Elsewhere\\bin')
     vi.stubEnv('SystemRoot', 'D:\\Windows')
     const run = answering(0, HEADER_AND_BYTES)
     readWith(run)
     // With none, Windows' own folder.
     vi.stubEnv('SystemRoot', undefined)
     readWith(run)
-    expect(run.mock.calls.map((call) => call[2].env)).toEqual([{ SystemRoot: 'D:\\Windows' }, { SystemRoot: 'C:\\Windows' }])
+    expect(run.mock.calls.map((call) => call[2].env)).toEqual([
+      { SystemRoot: 'D:\\Windows', PATH: 'D:\\Windows\\System32' },
+      { SystemRoot: 'C:\\Windows', PATH: 'C:\\Windows\\System32' },
+    ])
   })
 
   it('reads an empty file, and a read of exactly max bytes with the whole file\'s size', () => {
