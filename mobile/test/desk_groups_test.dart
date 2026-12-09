@@ -105,35 +105,32 @@ void main() {
     expect(activeDeskGroup(built, groups, showing).name, 'Docker');
   });
 
-  test(
-    'a tab of more harnesses than the desk holds keeps every one',
-    () async {
-      // Another surface (the TUI, a later backend) may hold more than the
-      // desk's 20; the phone shows them all rather than drop any.
-      final ids = [for (var i = 0; i < 21; i++) 'agent-$i'];
-      final built = pagerApp(conn);
-      addTearDown(built.dispose);
-      built.stateOf('m')!
-        ..terminalCapabilityAvailable = false
-        ..agents = [
-          for (final id in ids)
-            Agent(
-              id: id,
-              name: id,
-              engine: 'claude',
-              project: const AgentProject(name: 'work', cwd: '/work'),
-              terminalAvailable: true,
-            ),
-        ];
-      built.api = DeskApi(tabs: [deskTab('t1', 'Desktop', ids)]);
-      await syncDesk(built);
+  test('a tab of more harnesses than the desk holds keeps every one', () async {
+    // Another surface (the TUI, a later backend) may hold more than the
+    // desk's 20; the phone shows them all rather than drop any.
+    final ids = [for (var i = 0; i < 21; i++) 'agent-$i'];
+    final built = pagerApp(conn);
+    addTearDown(built.dispose);
+    built.stateOf('m')!
+      ..terminalCapabilityAvailable = false
+      ..agents = [
+        for (final id in ids)
+          Agent(
+            id: id,
+            name: id,
+            engine: 'claude',
+            project: const AgentProject(name: 'work', cwd: '/work'),
+            terminalAvailable: true,
+          ),
+      ];
+    built.api = DeskApi(tabs: [deskTab('t1', 'Desktop', ids)]);
+    await syncDesk(built);
 
-      final groups = groupsOf(built);
+    final groups = groupsOf(built);
 
-      expect(groups, hasLength(1));
-      expect(agentsOf(groups.single), ids);
-    },
-  );
+    expect(groups, hasLength(1));
+    expect(agentsOf(groups.single), ids);
+  });
 
   test('with nothing on screen the tab last chosen holds the strip', () async {
     final built = await appWith(['a'], ['c']);
@@ -173,14 +170,17 @@ void main() {
       ];
     }
 
-    test('agents of one type name it by that type, as the desktop does', () async {
-      final built = await named([
-        deskTab('t1', 'Untitled Tab', ['c', 'a'], custom: false),
-      ]);
+    test(
+      'agents of one type name it by that type, as the desktop does',
+      () async {
+        final built = await named([
+          deskTab('t1', 'Untitled Tab', ['c', 'a'], custom: false),
+        ]);
 
-      // Type, project and machine each hold both agents: the stronger trait wins.
-      expect(groupsOf(built).single.name, 'code');
-    });
+        // Type, project and machine each hold both agents: the stronger trait wins.
+        expect(groupsOf(built).single.name, 'code');
+      },
+    );
 
     test('the trait most of its agents share beats a stronger one', () async {
       final built = await named([
@@ -220,28 +220,31 @@ void main() {
       expect(deskTabNames(built), {'t1': 'New Tab'});
     });
 
-    test('legacy automatic names are never shown, explicit names stand', () async {
-      const legacy = [
-        'New Swarm',
-        'New swarm',
-        'New tab',
-        'New Tab',
-        'Untitled Tab',
-        'New Harness',
-        'New Agent',
-      ];
-      final built = await named([
-        for (final (i, name) in legacy.indexed) ...[
-          deskTab('auto$i', name, [], custom: false),
-          deskTab('chosen$i', name, []),
-        ],
-      ]);
+    test(
+      'legacy automatic names are never shown, explicit names stand',
+      () async {
+        const legacy = [
+          'New Swarm',
+          'New swarm',
+          'New tab',
+          'New Tab',
+          'Untitled Tab',
+          'New Harness',
+          'New Agent',
+        ];
+        final built = await named([
+          for (final (i, name) in legacy.indexed) ...[
+            deskTab('auto$i', name, [], custom: false),
+            deskTab('chosen$i', name, []),
+          ],
+        ]);
 
-      final names = deskTabNames(built);
-      for (final (i, name) in legacy.indexed) {
-        expect(names['auto$i'], 'New Tab');
-        expect(names['chosen$i'], name);
-      }
-    });
+        final names = deskTabNames(built);
+        for (final (i, name) in legacy.indexed) {
+          expect(names['auto$i'], 'New Tab');
+          expect(names['chosen$i'], name);
+        }
+      },
+    );
   });
 }

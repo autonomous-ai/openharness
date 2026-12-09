@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import '../core/harness_file_store.dart';
 import '../core/local_key_value_store.dart';
+import 'desk_sync.dart';
 import 'terminal_pane.dart';
 import 'swarm.dart';
 
@@ -17,17 +18,6 @@ class PaneLayoutStore {
     : _storage = storage ?? HarnessFileStore.shared;
 
   static const _key = 'terminal_pane_layout';
-
-  /// The ceiling on tiles, enforced on the way IN as well as out: a file written
-  /// by a future build that allows more must not make this one try to open
-  /// terminals it has nowhere to put.
-  ///
-  /// Nine, because ⌘1–⌘9 already addresses that many and a tenth would have no
-  /// key. It is a CEILING, not a target — how many actually fit is decided by
-  /// the window, since every terminal has a floor of 40 columns and 12 rows
-  /// that both this app and the daemon enforce. On a 1280px window with the
-  /// rail open that is about three columns; on a 2560px display, six.
-  static const maxPanes = 9;
 
   final LocalKeyValueStore _storage;
   LocalKeyValueStore get storage => _storage;
@@ -61,7 +51,10 @@ class PaneLayoutStore {
           continue;
         }
         entries.add(entry);
-        if (entries.length == maxPanes) break;
+        // The cap holds on the way in as well as out: a file written by a
+        // build that allows more must not open terminals this one has no tab
+        // room for.
+        if (entries.length == deskMaxPanes) break;
       }
       return entries;
     } catch (_) {
@@ -125,7 +118,7 @@ class PaneLayoutStore {
 
   Future<void> save(List<PaneLayoutEntry> entries) async {
     try {
-      final capped = entries.take(maxPanes).map((e) => e.toJson()).toList();
+      final capped = entries.take(deskMaxPanes).map((e) => e.toJson()).toList();
       await _storage.write(_key, jsonEncode(capped));
     } catch (_) {
       // Kept in memory for this run; see above.

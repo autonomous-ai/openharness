@@ -15,6 +15,11 @@ library;
 
 import 'dart:math';
 
+/// The panes one tab holds on the desk: the backend's `DESK_MAX_PANES`, which
+/// refuses a pane added past it. Tabs read from the desk may hold more (another
+/// surface, a later backend); the phone keeps every one of those.
+const int deskMaxPanes = 20;
+
 class DeskPaneRef {
   const DeskPaneRef({required this.machineId, required this.agentId});
   final String machineId;
