@@ -401,6 +401,13 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
     case POD_A_NEED_OPEN:
     case POD_A_RECAP_TEXT:
     case POD_A_NEED_BAND:
+    // The Needs mode's actions: declared ahead of their behaviour, which B8 gives them.
+    case POD_A_NEEDS_TALK:
+    case POD_A_NEEDS_HOME:
+    case POD_A_TABS_LIST:
+    case POD_A_TAB_AGENTS:
+    case POD_A_TALK_APP:
+    case POD_A_TALK_TO:
         break;
     }
     return out_none();

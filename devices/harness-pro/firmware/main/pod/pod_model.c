@@ -38,6 +38,7 @@ void pod_model_reset(pod_model_t *m) { memset(m, 0, sizeof *m); }
 
 static uint32_t (*s_random)(void);
 void pod_model_random(uint32_t (*rnd)(void)) { s_random = rnd; }
+uint32_t pod_model_rand(void) { return s_random ? s_random() : 0; }
 
 // The model's own idea of "now": the newest now_ms any feed or the renderer has shown it. It only moves forward
 // (by signed difference, so it survives the uint32 wrap), and lets every reader apply the same stale rule.
@@ -1073,4 +1074,64 @@ int pod_model_take_reads(pod_model_t *m, pod_read_out_t out[], int max) {
     memmove(&m->reads[0], &m->reads[n], (size_t)(m->read_count - n) * sizeof m->reads[0]);
     m->read_count = (uint8_t)(m->read_count - n);
     return n;
+}
+
+// ── the Needs mode ───────────────────────────────────────────────────────────────────────────────────
+
+bool pod_model_mode(pod_model_t *m, pod_mode_t mode) {
+    if (m->mode == mode) return false;
+    m->mode = mode;
+    m->revision++;
+    return true;
+}
+
+void pod_model_wall(pod_model_t *m, uint32_t epoch_s, int offset_min, bool h24, uint32_t now_ms) {
+    if (offset_min < -720) offset_min = -720;
+    if (offset_min > 840) offset_min = 840;
+    m->wall = (pod_wall_t){.set = true, .h24 = h24, .epoch_s = epoch_s, .at_ms = now_ms, .offset_min = (int16_t)offset_min};
+    m->revision++;
+}
+
+// Cut a field that may hold no NUL to its own size, on a codepoint.
+#define TALKED_FIELD(f) do { (f)[sizeof(f) - 1] = 0; pod_copy_str((f), sizeof(f), (f)); } while (0)
+
+void pod_model_talked(pod_model_t *m, const pod_talked_t *rows, int n) {
+    if (!rows || n < 0) n = 0;
+    if (n > POD_TALKED_MAX) n = POD_TALKED_MAX;
+    bool changed = !m->talked_known || m->talked_count != n;
+    // One row at a time: the whole list is over the cable task's 1 KB frame cap.
+    for (int i = 0; i < POD_TALKED_MAX; i++) {
+        pod_talked_t r;
+        memset(&r, 0, sizeof r);
+        if (i < n) {
+            memcpy(r.id, rows[i].id, sizeof r.id);
+            memcpy(r.name, rows[i].name, sizeof r.name);
+            memcpy(r.engine, rows[i].engine, sizeof r.engine);
+            memcpy(r.app, rows[i].app, sizeof r.app);
+            TALKED_FIELD(r.id);
+            TALKED_FIELD(r.name);
+            TALKED_FIELD(r.engine);
+            TALKED_FIELD(r.app);
+            r.state = rows[i].state <= POD_TALKED_IDLE ? rows[i].state : POD_TALKED_IDLE;
+        }
+        if (memcmp(&r, &m->talked[i], sizeof r)) { m->talked[i] = r; changed = true; }
+    }
+    m->talked_count = (uint8_t)n;
+    m->talked_known = true;
+    if (changed) m->revision++;
+}
+
+pod_calm_t pod_model_calm_pick(const pod_model_t *m) {
+    static const pod_calm_t with_clock[] = {POD_CALM_STANDBY, POD_CALM_RIPPLE, POD_CALM_ORBIT};
+    // StandBy is the clock: without the wall clock (D8) it has nothing to show.
+    const pod_calm_t *from = m->wall.set ? with_clock : with_clock + 1;
+    uint32_t n = m->wall.set ? 3 : 2;
+    return from[pod_model_rand() % n];
+}
+
+const char *pod_model_app_name(const pod_model_t *m, const char *app_id) {
+    if (!app_id || !app_id[0]) return NULL;
+    for (int i = 0; i < m->app_count; i++)
+        if (!strcmp(m->apps[i].id, app_id)) return m->apps[i].name;
+    return NULL;
 }

@@ -6,7 +6,10 @@
 
 #include "pod/pod_model.h"
 
-typedef enum { POD_V_TABS, POD_V_TAB, POD_V_AGENT, POD_V_RECAP, POD_V_TALK, POD_V_INBOX } pod_view_t;
+// The Needs mode's views follow, so no Pets value moves: CALM (nothing waits: pod_nav_t.calm), Talk's list of apps and
+// recents, Tabs' list, and one tab's or app's agents.
+typedef enum { POD_V_TABS, POD_V_TAB, POD_V_AGENT, POD_V_RECAP, POD_V_TALK, POD_V_INBOX,
+               POD_V_CALM, POD_V_TALK_LIST, POD_V_TABS_LIST, POD_V_AGENTS_LIST } pod_view_t;
 // POD_TAB_RECENT: the Recent list, the agents with the most recent tasks, from every tab. POD_TAB_APP: an app's ring, the agents
 // of the app shown (pod_app_agents), tab_id the app id.
 enum { POD_TAB_RECENT = -1, POD_TAB_APP = -3 };
@@ -38,6 +41,14 @@ typedef struct {
     uint8_t text_asks;
 } pod_card_t;
 
+// The Needs mode's listening overlay over a Talk pick: the agent it records for is kept by value (a Recents agent may
+// be outside the ring), so pod_nav_sync has no frame of it to pop.
+typedef struct {
+    bool on, sending, checked;
+    char agent[ID_MAX], name[CABLE_NAME_MAX], engine[12];
+    uint32_t started_ms, checked_ms;
+} pod_listen_t;
+
 typedef struct {
     pod_frame_t stack[4];
     uint8_t depth;
@@ -54,6 +65,8 @@ typedef struct {
                                // pill's Apps cell and Home on an app's card; kept when the pill goes
     char home_app[CABLE_APP_ID_MAX];   // the app card Home is on, by id ("" none): an apps frame that reorders the list never moves the person
     pod_card_t card;
+    pod_calm_t calm;       // the Needs mode's calm screen, drawn once as it comes up (pod_model_calm_pick)
+    pod_listen_t listen;   // the Needs mode's voice: an overlay, not a TALK frame
 } pod_nav_t;
 
 typedef enum {
@@ -85,8 +98,11 @@ typedef enum {
     POD_A_NEED_OPEN,    // the letter or the name
     POD_A_RECAP_TEXT,   // hit only: the Recap bubble when its text has more than 8 rows; arg the scroll end in px. The glue
                         // scrolls the frame with it, pod_nav_act ignores it.
-    POD_A_NEED_BAND     // hit only: the `Needs you · N` band; arg N, id the first waiting row. The glue opens the card at
+    POD_A_NEED_BAND,    // hit only: the `Needs you · N` band; arg N, id the first waiting row. The glue opens the card at
                         // that row, pod_nav_act ignores it.
+    // The Needs mode's: Talk, back to its home, Tabs' list, one tab's agents (arg the tab), one app's agents (arg its
+    // index into model->apps) and a pick to talk to (arg its row).
+    POD_A_NEEDS_TALK, POD_A_NEEDS_HOME, POD_A_TABS_LIST, POD_A_TAB_AGENTS, POD_A_TALK_APP, POD_A_TALK_TO
 } pod_action_t;
 
 typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_END, POD_FX_VOICE_ABORT, POD_FX_AGENT_OPEN,
