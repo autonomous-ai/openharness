@@ -43,7 +43,7 @@ describe('TalkedLog', () => {
     expect(log.forget('a')).toBe(false)
   })
 
-  it('keep drops the agents the registry no longer lists', () => {
+  it('keep drops the agents the list no longer holds', () => {
     const log = new TalkedLog()
     log.stamp('a', 1)
     log.stamp('b', 2)

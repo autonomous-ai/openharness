@@ -3138,7 +3138,7 @@ describe('agents outside a pane, from their hooks and the open sessions (cable/h
       expect(asked()).toBe(2)
     })
 
-    it('the recents wiring lists registry agents and drops logged agents the registry no longer lists', async () => {
+    it('the recents wiring lists the Harness and outside agents and drops logged agents neither lists', async () => {
       const sessions = [{ agentId: 'h1', registeredAt: 1, engine: 'claude' }] as RegisteredSession[]
       const { port } = start({ core: fakeCore({ dataDir, agents: { advertised: vi.fn(() => sessions) } }), faults: ['fleet'] })
       await host().listAgentSnapshot()

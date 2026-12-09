@@ -32,7 +32,7 @@ export class TalkedLog {
     return this.talked.delete(agentId)
   }
 
-  /** Drops every agent the registry no longer lists; true when any went. */
+  /** Drops every agent `listed` does not hold; true when any went. */
   keep(listed: ReadonlySet<string>): boolean {
     let gone = false
     for (const id of this.talked.keys()) if (!listed.has(id)) gone = this.talked.delete(id) || gone
