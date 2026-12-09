@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { OVERRIDE_NAMES } from '../homeMove/conditions.js'
-import { ReceivedFiles, receivedRoot, type FileFrom } from './fileReceive.js'
+import { ReceivedFiles, receivedRoot, type FileFrom, type FileMessage } from './fileReceive.js'
 import { CHUNK_BYTES, chunkCount, chunkLength, LIMITS, type FileHeader } from './model.js'
 
 /* The received folder (docs/plans/2026-12-09-send-file-design.md, "Receiver's service"): a file another harness sends
@@ -301,6 +301,68 @@ describe('the received folder', () => {
     expect(files.sweep(never, T0)).toEqual([{ rule: 'part', count: 1, bytes: CHUNK_BYTES }])
     expect(codeOf(() => files.chunk(id(1), lead, 1, last!, T0))).toBe('FILE_NOT_BEGUN')
     expect(files.chunk(id(2), lead, 1, last!, T0)).toEqual({ whole: true })
+  })
+
+  /* A whole file whose message never came (phase 3's security finding): another account's harness can send whole files
+   * and never their messages, which no pane is waiting on. */
+  it('makes room by taking first the whole files whose message never came, idle 10 minutes, oldest first, then the oldest delivered', () => {
+    // 500 MB: files delivered 2 to 3 hours ago; files whose message never came, idle 12, 11 and 9 minutes; and the
+    // oldest of all, whose message still waits for its pane.
+    for (let n = 1; n <= 21; n++) left(id(n), 200 - n)
+    left(id(22), 12)
+    left(id(23), 11)
+    left(id(24), 9)
+    left(id(25), 300)
+    const message = (messageId: string): FileMessage =>
+      messageId === id(25) ? 'waiting' : [id(22), id(23), id(24)].includes(messageId) ? 'none' : 'reached'
+    const files = new ReceivedFiles(root)
+    expect(files.begin(id(26), lead, big(), message, T0)).toEqual({ have: -1 })
+    expect(existsSync(join(root, id(22)))).toBe(false)
+    expect(existsSync(join(root, id(1)))).toBe(true)
+    expect(files.begin(id(27), lead, big(), message, T0)).toEqual({ have: -1 })
+    expect(existsSync(join(root, id(23)))).toBe(false)
+    // One idle under 10 minutes may still get its message: the oldest delivered goes in its place.
+    expect(files.begin(id(28), lead, big(), message, T0)).toEqual({ have: -1 })
+    expect(existsSync(join(root, id(1)))).toBe(false)
+    expect(existsSync(join(root, id(2)))).toBe(true)
+    expect(existsSync(join(root, id(24)))).toBe(true)
+    expect(existsSync(join(root, id(25)))).toBe(true)
+    expect(files.bytes()).toBe(500 * MiB)
+  })
+
+  it('takes a file its transfer made whole 10 minutes ago whose message never came, before older delivered ones, and says so', () => {
+    const data = Buffer.from('hello')
+    const taken: string[] = []
+    for (let n = 1; n <= 24; n++) left(id(n), 120 + n)
+    const files = new ReceivedFiles(root, (messageId) => { taken.push(messageId) })
+    const message = (messageId: string): FileMessage => (messageId === id(30) ? 'none' : 'reached')
+    files.begin(id(30), lead, header(data), message, T0 - 11 * MINUTE)
+    receive(files, id(30), data, lead, T0 - 11 * MINUTE)
+    expect(files.begin(id(25), lead, big(), message, T0)).toEqual({ have: -1 })
+    expect(taken).toEqual([id(30)])
+    expect(existsSync(join(root, id(30)))).toBe(false)
+    expect(readdirSync(root)).toHaveLength(25)
+    // Its transfer went with it: its sender begins it again.
+    expect(files.whole(id(30), lead)).toBe(false)
+    expect(codeOf(() => files.chunk(id(30), lead, 0, data, T0))).toBe('FILE_NOT_BEGUN')
+  })
+
+  it('sweeps the whole files whose message never came once idle 10 minutes, and keeps the younger, the waiting and the delivered', () => {
+    const data = Buffer.from('hello')
+    const taken: string[] = []
+    left(id(1), 11, 3)
+    left(id(2), 9, 5)
+    left(id(3), 120, 7)
+    left(id(4), 120, 11)
+    const files = new ReceivedFiles(root, (messageId) => { taken.push(messageId) })
+    const message = (messageId: string): FileMessage => (messageId === id(3) ? 'waiting' : messageId === id(4) ? 'reached' : 'none')
+    files.begin(id(5), lead, header(data), message, T0 - 11 * MINUTE)
+    receive(files, id(5), data, lead, T0 - 11 * MINUTE)
+    // Counted with the idle .part files: each is a transfer its sender never ended.
+    expect(files.sweep(message, T0)).toEqual([{ rule: 'part', count: 2, bytes: 3 + data.length }])
+    expect(readdirSync(root).sort()).toEqual([id(2), id(3), id(4)])
+    expect(taken.sort()).toEqual([id(1), id(5)])
+    expect(files.whole(id(5), lead)).toBe(false)
   })
 
   it.skipIf(process.platform === 'win32')('keeps each folder 0700 and each file 0600, never executable', () => {

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -2515,6 +2515,34 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
       expect(await bobAsk(t, bob, begin('m0000cc7', Buffer.alloc(0)))).toEqual({ error: 'FILE_BUDGET', detail: expect.any(String) })
       expect(await bobAsk(t, bob, begin('m0000cc8', Buffer.alloc(1)))).toEqual({ error: 'FILE_BUDGET', detail: expect.any(String) })
       expect(readdirSync(t.receivedDir).sort()).toEqual(['m0000cc1', 'm0000cc2', 'm0000cc3', 'm0000cc4', 'm0000cc5', 'm0000cc6'])
+      t.service.stop()
+    })
+
+    it('takes Bob\'s whole files whose messages never came once idle 10 minutes, so another harness\'s file still fits', async () => {
+      const t = memberOfTheirs({ bobs: 2 })
+      // Bob's first harness filled the received folder with 500 MB of whole files and never sent their messages: written
+      // here as sparse files, as this daemon finds them when it starts (8,000 sealed chunks would take the test minutes).
+      for (let n = 0; n < 25; n++) {
+        const dir = join(t.receivedDir, `m0000e${n.toString(36).padStart(2, '0')}`)
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(join(dir, 'build.zip'), '')
+        truncateSync(join(dir, 'build.zip'), 20 * MiB)
+        // Made whole now, by this test's clock.
+        for (const path of [join(dir, 'build.zip'), dir]) utimesSync(path, Date.now() / 1000, Date.now() / 1000)
+      }
+      t.service.start()
+      await t.settle()
+      const bob = await bobConnects(t)
+      const bytes = randomBytes(10)
+      const message = bobsFile('m00000e1', bytes, { agentId: 'b0b00002' })
+      // Younger than 10 minutes, each may still get its message: none is taken.
+      expect(await bobAsk(t, bob, { action: 'file_begin', message })).toMatchObject({ error: 'RECEIVED_FULL' })
+      await vi.advanceTimersByTimeAsync(10 * 60_000 + 1_000)
+      expect(await bobAsk(t, bob, { action: 'file_begin', message })).toEqual({ have: -1 })
+      expect(await bobAsk(t, bob, { action: 'file_chunk', messageId: message.id, index: 0, data: bytes.toString('base64') })).toEqual({ whole: true })
+      expect(await bob.ask({ action: 'deliver', message })).toEqual({ statuses: [expect.objectContaining({ messageId: message.id, agentId: 'lead', state: 'queued' })] })
+      expect(t.delivered).toEqual([['lead', expect.stringContaining(`\nFile: ${join(t.receivedDir, message.id, 'build.zip')} (10 B)`)]])
+      expect(readdirSync(t.receivedDir)).toHaveLength(25)
       t.service.stop()
     })
 

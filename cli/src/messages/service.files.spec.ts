@@ -8,6 +8,7 @@ import type { RegisteredSession } from '../lib/registry.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { FILE_IN_FLIGHT, FILE_REASONS } from './files.js'
+import { deliveryKey } from './mailbox.js'
 import { CHUNK_BYTES, type DeliveryStatus, LIMITS, type Message, MessageError } from './model.js'
 import { RefusedError, type Rpc, type RpcTarget } from './rpc.js'
 import { type AgentMessages, REMOTE_STATUS_MS, startAgentMessages, TICK_MS } from './service.js'
@@ -34,6 +35,26 @@ const MiB = 1024 * 1024
 const session = (agentId: string, pane: string, engine = 'claude') =>
   ({ agentId, sessionId: `s-${agentId}`, engine, cwd: `/work/${agentId}`, tmuxPane: pane, runtimes: [{ backend: 'tmux', paneId: pane }], active: true, title: agentId }) as unknown as RegisteredSession
 const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
+/** A file of `bytes` bytes (sparse) at `path`, it and its folder last changed `ago` ms ago. */
+function put(path: string, bytes: number, ago: number): void {
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, '')
+  truncateSync(path, bytes)
+  const at = (Date.now() - ago) / 1000
+  utimesSync(path, at, at)
+  utimesSync(dirname(path), at, at)
+}
+/** Messages from phone on m2 to api here, recorded where the service's state starts: those `waiting` still wait for
+ *  api's pane, the others reached it. */
+function recorded(ids: string[], waiting: string[] = []): void {
+  const store = new MessageStore(join(root, 'state'))
+  for (const id of ids) {
+    store.record({ id, tabId: 'app', text: 'the build', at: Date.now(), from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude', machine: 'laptop' },
+      to: [{ machineId: 'm1', agentId: 'api', name: 'api' }] })
+    if (waiting.includes(id)) store.state.local.push({ key: deliveryKey(id, 'api'), messageId: id, agentId: 'api', pane: '%2', state: 'queued', tries: 0, nextTryAt: Date.now(), at: Date.now() })
+  }
+  store.save()
+}
 /** The time a person reads in a refusal: this computer's clock, hours and minutes. */
 const clock = (at: number): string => { const d = new Date(at); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
 
@@ -243,7 +264,8 @@ describe('a file sent with a message', () => {
 
   it('fails this machine\'s recipients when its received folder holds only files still waiting, with nothing typed', async () => {
     const t = setup()
-    // 500 MB of received files (sparse) whose messages this machine does not hold: none may be deleted to make room.
+    // 500 MB of received files (sparse) whose messages have not come yet, made whole just now: none may be deleted to
+    // make room.
     for (let i = 0; i < 25; i++) {
       const dir = join(t.receivedDir, `m00000${i.toString(36).padStart(2, '0')}`)
       mkdirSync(dir, { recursive: true })
@@ -400,15 +422,12 @@ describe('a file from another machine of this account', () => {
     expect(receivedLines()).toEqual(['[agent-files] received · 0 bytes · relay · 0.0 s · ok'])
   })
 
-  it('refuses a file while its received folder holds only files still waiting', async () => {
+  it('refuses a file while its received folder holds only files still waiting, however long they wait', async () => {
+    // 500 MB of received files (sparse) whose messages wait for api's pane: none may be deleted to make room.
+    const ids = Array.from({ length: 25 }, (_, i) => `m00000${i.toString(36).padStart(2, '0')}`)
+    recorded(ids, ids)
     const t = setup()
-    // 500 MB of received files (sparse) whose messages this machine does not hold: none may be deleted to make room.
-    for (let i = 0; i < 25; i++) {
-      const dir = join(t.receivedDir, `m00000${i.toString(36).padStart(2, '0')}`)
-      mkdirSync(dir, { recursive: true })
-      writeFileSync(join(dir, 'old.bin'), '')
-      truncateSync(join(dir, 'old.bin'), LIMITS.fileBytes)
-    }
+    for (const id of ids) put(join(t.receivedDir, id, 'old.bin'), LIMITS.fileBytes, 60 * 60_000)
     const message = incoming(randomBytes(10))
     expect(await begin(t, message)).toMatchObject({ error: 'RECEIVED_FULL' })
     expect(existsSync(join(t.receivedDir, message.id))).toBe(false)
@@ -448,6 +467,33 @@ describe('a file from another machine of this account', () => {
     expect(receivedLines()).toEqual([`[agent-files] received · ${2 * CHUNK_BYTES} bytes · relay · 1.5 s · ok`])
     t.service.stop()
   })
+
+  it('takes a whole file whose message never came, idle 10 minutes, before older delivered ones and never one still waiting', async () => {
+    // 480 MB here: the oldest file's message still waits for api's pane; the others' reached it, 2 hours ago and since.
+    const ids = Array.from({ length: 24 }, (_, i) => `m00000${i.toString(36).padStart(2, '0')}`)
+    recorded(ids, [ids[0]])
+    const t = setup()
+    ids.forEach((id, i) => put(join(t.receivedDir, id, 'f.bin'), LIMITS.fileBytes, (150 - i) * 60_000))
+    // A file made whole here whose message its sender never handed over.
+    const bytes = randomBytes(10)
+    const left = incoming(bytes, 'm00000l1')
+    expect(await begin(t, left)).toEqual({ have: -1 })
+    expect(await chunk(t, left.id, 0, bytes.toString('base64'))).toEqual({ whole: true })
+    // Ten minutes on, it holds room for nothing: a 20 MB file takes its place, and every other file stays.
+    vi.setSystemTime(Date.now() + 10 * 60_000)
+    const big = { ...incoming(Buffer.alloc(0), 'm00000b1'), file: { name: 'big.bin', size: LIMITS.fileBytes, sha256: '0'.repeat(64) } }
+    expect(await begin(t, big)).toEqual({ have: -1 })
+    expect(readdirSync(t.receivedDir).sort()).toEqual([...ids, big.id].sort())
+    // Its message, handed over at last, finds no file: its sender begins it again, a new file here measured from then.
+    expect(await deliver(t, left)).toMatchObject({ error: 'FILE_INCOMPLETE' })
+    expect(await begin(t, left)).toEqual({ have: -1 })
+    vi.setSystemTime(Date.now() + 1_500)
+    expect(await chunk(t, left.id, 0, bytes.toString('base64'))).toEqual({ whole: true })
+    expect(receivedLines()).toEqual(['[agent-files] received · 10 bytes · relay · 0.0 s · ok', '[agent-files] received · 10 bytes · relay · 1.5 s · ok'])
+    // Its room came from the oldest delivered file, never the one still waiting.
+    expect(existsSync(join(t.receivedDir, ids[0]))).toBe(true)
+    expect(existsSync(join(t.receivedDir, ids[1]))).toBe(false)
+  })
 })
 
 /* The files' sweep (Task 12 of the plan): at the service's start and every hour while it runs, whether Agent Messages
@@ -456,18 +502,10 @@ describe('a file from another machine of this account', () => {
  * one line, with counts and bytes and no name. */
 describe('the files\' sweep', () => {
   const sweptLines = (): string[] => logged.filter((line) => line.startsWith('[agent-files] swept'))
-  /** A file of `bytes` bytes (sparse) at `path`, it and its folder last changed `ago` ms ago. */
-  function put(path: string, bytes: number, ago: number): void {
-    mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, '')
-    truncateSync(path, bytes)
-    const at = (Date.now() - ago) / 1000
-    utimesSync(path, at, at)
-    utimesSync(dirname(path), at, at)
-  }
   const part = (c: string): string => `${c.repeat(32)}.part`
 
-  it('deletes at start received files 7 days old, idle parts and spool copies no hand-over holds, and keeps the rest', async () => {
+  it('deletes at start received files 7 days old, idle parts, files idle 10 minutes whose message never came and spool copies no hand-over holds, and keeps the rest', async () => {
+    recorded(['m000keep'])
     const t = setup()
     const held = (await sendFile(t, '%1', 'phone', randomBytes(10))).id as string
     const outgoing = join(t.stateDir, 'outgoing')
@@ -475,31 +513,29 @@ describe('the files\' sweep', () => {
     put(join(t.receivedDir, 'm000part', 'half.bin.part'), 50, LIMITS.partIdle + 60_000)
     put(join(t.receivedDir, 'm000newp', 'new.bin.part'), 20, 0)
     put(join(t.receivedDir, 'm000keep', 'kept.bin'), 10, LIMITS.receivedAge - 60_000)
+    // Whole, with no message here: one its sender left 11 minutes ago, and one that may still get its message.
+    put(join(t.receivedDir, 'm00orphn', 'left.bin'), 30, 11 * 60_000)
+    put(join(t.receivedDir, 'm00young', 'young.bin'), 40, 9 * 60_000)
     put(join(outgoing, 'm000copy'), 30, 0)
     put(join(outgoing, part('a')), 40, LIMITS.partIdle + 60_000)
     put(join(outgoing, part('b')), 60, 0)
     t.service.start()
-    expect(readdirSync(t.receivedDir).sort()).toEqual(['m000keep', 'm000newp'])
+    expect(readdirSync(t.receivedDir).sort()).toEqual(['m000keep', 'm000newp', 'm00young'])
     expect(t.outgoing().sort()).toEqual([part('b'), held].sort())
     // The spool's sweep gives one total for its idle parts and its copies no longer needed (fileSpool.ts).
     expect(sweptLines()).toEqual([
       '[agent-files] swept · spool · done · 2 files · 70 bytes',
       '[agent-files] swept · received · age · 1 files · 100 bytes',
-      '[agent-files] swept · received · part · 1 files · 50 bytes',
+      '[agent-files] swept · received · part · 2 files · 80 bytes',
     ])
-    expect(logged.filter((line) => /m000|\.bin|aaaa/.test(line) || line.includes(held))).toEqual([])
+    expect(logged.filter((line) => /m00|\.bin|aaaa/.test(line) || line.includes(held))).toEqual([])
     t.service.stop()
   })
 
   it('an hour on, deletes the oldest delivered files over 500 MB but never one still waiting; none once stopped', async () => {
     const ids = Array.from({ length: 26 }, (_, i) => `m00000${i.toString(36).padStart(2, '0')}`)
-    // Every message but the oldest's reached its panes here; the oldest's has not, so its file stays.
-    const store = new MessageStore(join(root, 'state'))
-    for (const id of ids.slice(1)) {
-      store.record({ id, tabId: 'app', text: 'the build', at: Date.now(), from: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude', machine: 'laptop' },
-        to: [{ machineId: 'm1', agentId: 'api', name: 'api' }] })
-    }
-    store.save()
+    // Every message but the oldest's reached its panes here; the oldest's still waits, so its file stays.
+    recorded(ids, [ids[0]])
     const t = setup()
     t.service.start()
     ids.forEach((id, i) => put(join(t.receivedDir, id, 'f.bin'), LIMITS.fileBytes, (ids.length - i) * 60_000))
