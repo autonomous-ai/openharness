@@ -11,6 +11,7 @@ import 'package:harness/sharing/share_control_history.dart';
 import 'package:harness/sharing/share_harness_dialog.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
+import 'package:harness/widgets/desktop_chrome.dart';
 import 'package:harness/ws/ws_conn.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
@@ -1075,12 +1076,24 @@ void main() {
     await show(tester, (action, payload) async {
       calls.add((action, payload));
       return {
-        'shares': [person('old@example.com', removed: true, hasHistory: true)],
+        'shares': [
+          // Kept past the date its invitation would have ended.
+          person(
+            'old@example.com',
+            removed: true,
+            expired: true,
+            hasHistory: true,
+          ),
+        ],
       };
     }, size: const Size(1600, 900));
     expect(find.text('Only you'), findsOneWidget);
     await field(tester, 'people');
     expect(find.text('Removed'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.text('Removed')).style?.color,
+      DesktopChrome.muted,
+    );
     expect(find.text('Remove old@example.com'), findsNothing);
     expect(find.text('Permission'), findsNothing);
     await tester.tap(find.text('History'));
